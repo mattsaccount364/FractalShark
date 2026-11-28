@@ -10,5 +10,6 @@ public import FractalSharkProofs.ReferenceOrbit.MT9.RadiusWitness
 public import FractalSharkProofs.ReferenceOrbit.ViewportPrecision
 public import FractalSharkProofs.ReferenceOrbit.PrecisionEstimate.Select
 public import FractalSharkProofs.ReferenceOrbit.PrecisionEstimate.PeriodicityWitness
+public import FractalSharkProofs.ReferenceOrbit.LAv2Handoff
 
 /-! Public entry point for the FractalShark proof library. -/

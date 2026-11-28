@@ -479,6 +479,9 @@ they are practical controls on the approximation domain, not a
 certified bound on the final pixel error. Larger margins admit more
 work to the approximation path but reduce the separation between the
 retained linear term and the omitted nonlinear terms.
+The CPU handoff proof uses those input limits and the omitted squares
+to enclose the state returned to scalar perturbation
+(\cref{subsec:reference-orbit-proof-la-handoff}).
 
 \paragraph{Parameter-offset threshold (\code{LAThresholdC}).}
 A companion threshold \code{LAThresholdC} controls validity with respect

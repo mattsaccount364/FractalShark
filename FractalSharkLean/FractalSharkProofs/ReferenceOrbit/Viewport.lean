@@ -240,13 +240,11 @@ theorem idealDelta_le_of_cap (reference : ℕ → ℂ) (offset : ℂ) (last : �
       let d := idealDelta reference offset (n + 1)
       have hp : norm1 d ≤ bound (n + 1) := ih (by omega)
       have hwithin := (hm (show n + 1 ≤ last - 1 by omega)).trans hfinal
-      have hdouble : norm1 (2 * reference (n + 1)) ≤ 2 * norm1 (reference (n + 1)) := by
-        simpa [two_mul] using norm1_add_le (reference (n + 1)) (reference (n + 1))
       have hamp : norm1 (2 * reference (n + 1) + d) ≤ factor := by
         have hsum := norm1_add_le (2 * reference (n + 1)) d
         have hs := hsize (n + 1) (by omega) (by omega)
         dsimp only [factor]
-        linarith only [hsum, hdouble, hs, hp, hwithin]
+        linarith only [hsum, norm1_double_le (reference (n + 1)), hs, hp, hwithin]
       have hfactor : 0 ≤ factor := by linarith only [hr, hc]
       change norm1 ((2 * reference (n + 1) + d) * d + offset) ≤
         factor * bound (n + 1) + offsetCap

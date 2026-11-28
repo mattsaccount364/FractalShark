@@ -58,6 +58,90 @@ checks the examples and reports the axiom dependencies of the main theorems.
 The umbrella import is \code{FractalSharkProofs}. The limb model is also
 available through \code{FractalSharkProofs.MPIR}.
 
+\subsection{Lean theorem index}
+\label{subsec:reference-orbit-proof-index}
+
+\begingroup
+\raggedright
+The following index groups the principal checked results by the sections
+that explain their models, assumptions, and guarantees. Names are relative
+to \code{FractalSharkProofs.ReferenceOrbit}, except for \code{MPIR}, which is
+relative to \code{FractalSharkProofs}.
+
+\begin{description}
+\item[MPIR arithmetic.]
+  \code{MPIR.set\_error}, \code{MPIR.add\_error}, \code{MPIR.sub\_error},
+  and \code{MPIR.mul\_bounds} bound the primitive operations
+  (\cref{subsec:reference-orbit-proof-mpir}).
+\item[Serial exact orbit.]
+  \code{SingleThreaded.exactStep\_eq} and
+  \code{SingleThreaded.exactPrefix\_eq} identify the recurrence and its
+  samples (\cref{subsec:reference-orbit-proof-st-exact}).
+\item[Error propagation.]
+  \code{prefixBound\_correct} and \code{prefix\_error\_le\_of\_tolerance}
+  bound a finite orbit prefix
+  (\cref{subsec:reference-orbit-proof-propagation,subsec:reference-orbit-proof-tolerance}).
+\item[Serial rounding.]
+  \code{SingleThreaded.step\_error} and \code{SingleThreaded.prefix\_error\_le}
+  bound the serial MPIR trajectory (\cref{subsec:reference-orbit-proof-st-precision}).
+\item[MT3.]
+  \code{MT3.exact\_at\_observed}, \code{MT3.either\_completion\_order},
+  and \code{MT3.Mailbox.corrected\_payload\_visibility} cover the exact
+  schedule and handoff; \code{MT3.error\_at\_observed} covers rounding
+  (\cref{subsec:reference-orbit-proof-mt3-exact,subsec:reference-orbit-proof-mt3-precision}).
+\item[MT9 products and fixed orbit.]
+  \code{MT9.assembled\_product}, \code{MT9.batch\_fits},
+  \code{MT9.workers\_before\_reuse}, \code{MT9.exact\_at\_observed},
+  and \code{MT9.error\_at\_observed} cover split products, handoff, and
+  the fixed orbit
+  (\cref{subsec:reference-orbit-proof-mt9-exact,subsec:reference-orbit-proof-mt9-precision}).
+\item[MT9 dynamic orbit.]
+  \code{MT9.dynamic\_local\_error}, \code{MT9.fixed\_rounding\_allowance},
+  and \code{MT9.disk\_prefix} bound the dynamic-to-fixed difference
+  (\cref{subsec:reference-orbit-proof-mt9-dynamic}).
+\item[Conversion certificates.]
+  \code{MT9.accepted\_prefix\_equivalence} and
+  \code{MT9.same\_exit\_of\_sample\_equivalence} establish equality of
+  accepted converted samples and modeled exits
+  (\cref{subsec:reference-orbit-proof-mt9-certificate}).
+\item[Viewport bounds.]
+  \code{Viewport.cpu\_roundoff\_le\_budget},
+  \code{MPIRViewportPrefix.\allowbreak reference\_error\_in\_samples}, and
+  \code{MPIRViewportPrefix.\allowbreak perturbed\_error\_in\_samples}
+  connect precision and ideal perturbation to sample spacing
+  (\cref{subsec:reference-orbit-proof-viewport,subsec:reference-orbit-proof-ideal-perturbation}).
+\item[Precision selection.]
+  \code{PrecisionEstimate.enclose\_sound},
+  \code{PrecisionEstimate.Selection.smallest},
+  \code{PrecisionEstimate.Recommendation.\allowbreak reference\_correct}, and
+  \code{PrecisionEstimate.Recommendation.\allowbreak ideal\_correct} certify
+  the calculator's enclosures and settings
+  (\cref{subsec:reference-orbit-proof-precision-estimator}).
+\item[Periodicity witness.]
+  \code{PrecisionEstimate.PeriodicityWitness.\allowbreak checked\_failure}
+  relates the retained serial sample to its viewport error
+  (\cref{subsec:reference-orbit-left-tip}).
+\item[MT9 viewport and witness.]
+  \code{MT9.viewport\_of\_recommendation},
+  \code{MT9.fixed\_sufficiency\_alone},
+  \code{MT9.RadiusWitness.counterexample},
+  \code{MT9.RadiusWitness.\allowbreak same\_radius\_failure}, and
+  \code{MT9.RadiusWitness.\allowbreak meets\_at\_recommendation} address
+  the combined budget and the fixed-versus-dynamic witness
+  (\cref{subsec:reference-orbit-proof-mt9-viewport,subsec:reference-orbit-proof-mt9-counterexample}).
+\item[Termination.]
+  \code{derivativeStep\_eq}, \code{serial\_samples}, and
+  \code{delayed\_samples} describe the derivative and sample indices
+  (\cref{subsec:reference-orbit-proof-periodicity}).
+\item[CPU LA handoff and rebasing.]
+  \code{LAv2Handoff.blockBound\_le},
+  \code{LAv2Handoff.Trace.handoff\_le}, \code{ScalarRebase.run\_exact},
+  and \code{LAv2Handoff.Trace.render\_sample\_le} enclose the state through
+  approximation and scalar continuation in sample units
+  (\cref{subsec:reference-orbit-proof-la-handoff,subsec:reference-orbit-proof-scalar-rebase}).
+\end{description}
+\endgroup
+
 \subsection{MPIR arithmetic assumptions}
 \label{subsec:reference-orbit-proof-mpir}
 
@@ -72,6 +156,8 @@ For signed mantissa $m$, used limb count $\ell$, and MPIR exponent $e$, the
 represented value is $mB^{e-\ell}$ with limb radix $B=2^{64}$. If
 $t=\code{\_mp\_prec}$, then the object has room for $t+1$ limbs, reports
 $P=64(t-1)$ bits, and yields the error unit $u=2^{-P}$.
+The normalized limb model also proves that a represented zero has no
+occupied limbs. That conclusion concerns valid modeled objects.
 The correspondence to C is established by source inspection. It assumes valid
 initialized objects, supported aliasing, exact low-level limb arithmetic, and
 exponent and size calculations within range. The working parameter, live
@@ -315,8 +401,12 @@ published index with its earlier check.
 For finite arithmetic, \code{MT9.normalize\_product} accounts for
 sign, actual occupied widths, and the exponent adjustment.
 \code{MT9.product\_bounds} trims only the assembled product to the
-output capacity. The same expanded update bound serves MT3 and MT9
-with their respective product allowances. It gives
+output capacity. Under the modeled product and store contract,
+\code{MT9.product\_zero} proves zero value, used limbs, and exponent
+when either stored input is zero. The exact expanded-step identity is
+shared with MT3, while each backend retains its own rounded-product
+contract. The same expanded update bound serves MT3 and MT9 with their
+respective product allowances. It gives
 \[
  \lVert\rho_n^{\mathrm{F}}\rVert_1
  \le u\bigl(7s_n^2+2\lVert\widetilde c_\star\rVert_1\bigr).
@@ -340,6 +430,8 @@ At iteration \(n\), the theorem \code{MT9.disk\_prefix} proves that the
 fixed state \(z_n^{\mathrm F}\) lies within distance \(E_n\) of the
 dynamic state \(z_n^{\mathrm D}\) in the complex plane. The inequality
 \(\lvert z_n^{\mathrm D}-z_n^{\mathrm F}\rvert\le E_n\) describes that disk.
+The local disk bounds use the Euclidean norm of the component error
+bounds, with exact real square roots before the modeled outward rounding.
 
 The radius starts at zero because the calculations start from identical
 values and use the same full-precision arithmetic until the first
@@ -659,6 +751,10 @@ The calculator encloses each exact reference state in a rectangle
 using rational arithmetic and rounds the two component intervals
 outward to a dyadic grid after every update. It tightens the grid
 within the configured limit when interval widths exceed one.
+For a real value contained in a rational interval,
+\code{PrecisionEstimate.Interval.square\_contains} proves that the
+interval's squared bounds contain its square. The endpoint arithmetic
+is exact; outward dyadic rounding is applied separately.
 Let \(U_n\) be the resulting bound on \(\lVert z_n^\star\rVert_1\),
 \(M=\lVert c_\star\rVert_1\), and \(T=\eta\min(h_x,h_y)\) as in
 \cref{subsec:reference-orbit-proof-viewport}. As long as the reference
@@ -813,6 +909,9 @@ In its verified range, the real inputs and their square have MPIR
 limb exponent one. The ST replay uses exact copies for the operations
 with zero, trims the square's inputs and product at their respective
 limb boundaries, and adds the negative parameter exactly.
+Its accumulated range flag can only change from true to false, so a
+successful terminal check establishes the range at every earlier
+positive replay index.
 The lower endpoint of the outward enclosure of the exact orbit
 lies more than \(T\) above the replayed state at the witness index.
 The theorem \code{PeriodicityWitness.checked\_failure} combines
@@ -908,7 +1007,9 @@ and Karatsuba squares all remaining input limbs before trimming the
 result. The aligned addition of the negative center then preserves
 the exact sum on that grid. Lean replays the fixed and dynamic
 arithmetic with exact dyadic operations and encloses the mathematical
-orbit by rounding the interval endpoints outward. The native test
+orbit by rounding the interval endpoints outward. The replay's range
+and error flags preserve their checks across the verified prefix.
+The native test
 verifies the precision change, the number of samples in the
 reference output, and agreement of the internal MPIR states with
 the dyadic replay. The runtime conversion certificate accepts every
@@ -948,3 +1049,116 @@ finite-precision observation theorems hold in each of these modes.
 The theorems concern the internal MPIR values associated with the observed
 indices. The reduced-precision conversions and comparison outcomes are
 inputs to the model, which applies the stopping rule for the selected mode.
+
+\subsection{CPU LA v2 handoff error}
+\label{subsec:reference-orbit-proof-la-handoff}
+
+The LA~v2 stage and entry gates limit the inputs to an approximation
+block (\cref{sec:la-threshold}). To continue with an orbit-state error
+bound, the scalar renderer also needs to know how far the LA block's
+output can be from the exact iterate. The theorem
+\code{LAv2Handoff.Trace.handoff\_le} computes that allowance from the
+sequence of accepted blocks. The model starts at the exact zero state
+when Approximation Transform is inactive.
+
+Here $n$ counts pixel iterations, $r$ indexes the stored reference
+$\hat z_r$, and $k$ counts updates within a block.
+Let $c$ be the exact pixel parameter and let
+$\widehat{\Delta c}$ be its computed offset. With
+$\widetilde c_\star$ the MPIR working parameter, define
+\[
+  q_r=\hat z_{r+1}-(\hat z_r^2+\widetilde c_\star),
+  \qquad
+  \eta_c=\lVert\widetilde c_\star+\widehat{\Delta c}-c\rVert_1 .
+\]
+Thus $q_r$ is the recurrence residual of the stored samples and
+$\eta_c$ includes both the working-parameter discrepancy and pixel-offset
+rounding. If the conversion errors at $r$ and $r+1$ are at most $C_r$
+and $C_{r+1}$, the theorem
+\code{ScalarRebase.Prefix.residual\_le\_of\_conversion} bounds
+$\lVert q_r\rVert_1$ by
+\[
+  \tau_r+(2\lVert z_r^{\mathrm{MPIR}}\rVert_1+C_r)C_r+C_{r+1}.
+\]
+Here $\tau_r$ bounds the MPIR arithmetic residual.
+
+The first update uses the full prepared displacement
+$\Delta z(2\hat z_r+\Delta z)$. Each subsequent update in the
+idealized block uses the linearized delta recurrence. If $\ell_k$ is its
+displacement at the $k$th intermediate state, the reconstructed orbit
+has residual $q_{r+k}-\ell_k^2$ on that update.
+The theorem \code{LAv2Handoff.coefficients\_composite} shows that
+the exact \code{Composite} formula represents the same linear tail,
+including dropping the square at a junction. The first update's
+residual is $q_r$ because \code{Prepare} retains its square.
+The theorem \code{LAv2Handoff.blockBound\_le} propagates these residuals
+from the incoming enclosure. It bounds each $\lVert\ell_k^2\rVert_1$
+using the intermediate coefficients and the two input limits from the
+gates, with a preparation rounding allowance. The endpoint adds
+allowances for coefficient and evaluation rounding. Reconstruction
+rounding enters the carried state when a rebase copies the reconstructed
+value into the new displacement.
+
+For example, take $c_\star=-1/2$ and a two-update block starting at the
+origin with $\Delta z=0$ and $\Delta c=t=2^{-27}$. The prepared input is
+zero, and both inputs pass the default thresholds $2^{-25}$ for this
+block. After appending the reference sample $-1/2$, the coefficients
+are $-1$ and $0$. The block therefore predicts zero endpoint delta.
+The first exact update gives delta $t$, and the second gives delta
+$t^2=2^{-54}$. The example isolates the omitted square even with
+exact arithmetic.
+
+The traversal model carries the bound through accepted LA blocks.
+Rejecting a stage or falling back to a finer entry preserves the bound
+and completed iteration count at the same raw boundary. The table
+contract supplies that alignment, the sampled reference spans, and
+a readable successor at the scalar entry. The model assumes the
+renderer counters fit their integer types and takes the rounding
+allowances and observed HDR comparisons as inputs. The bound concerns
+the orbit state at handoff. Certifying escape counts across skipped
+updates would also require enclosing the intermediate iterates.
+
+\subsection{CPU scalar rebasing after a reference cutoff}
+\label{subsec:reference-orbit-proof-scalar-rebase}
+
+The uncompressed CPU HDRx64 LA~v2 scalar tail represents the current
+pixel value by $w_n=\hat z_r+\Delta z$. It reads entries $r$ and $r+1$,
+updates $\Delta z$, and reconstructs the value at the new index.
+The squared-magnitude test stops the loop at values strictly above
+$256$ before rebasing or incrementing $n$. A continuing step rebases
+when the reconstructed magnitude is smaller than the displacement's
+magnitude or when $r+1$ is the last available entry. In both cases it
+stores the reconstructed value as the new displacement and sets $r=0$.
+Since $\hat z_0=0$, the carried value in exact arithmetic is the same
+on either side of the reset. The updated reference index always has a
+readable successor. \code{ScalarRebase.run\_exact} proves that with exact
+samples and offset, an exact incoming state gives the same result as
+direct iteration, including the count before a bailout.
+The reference prefix can end at any valid sample, regardless of the
+reason for termination.
+
+For example, let the reference be the prefix $[0,-1]$ for
+$c_\star=-1$, with pixel parameter $c=-3/4$. The first update gives
+$-3/4$. At the reference endpoint, the loop resets the reference index
+and stores $-3/4$ as the displacement from zero. The next update gives
+$-3/16$ and resets again. The last reference sample is $-1$ in both
+steps, while the pixel advances along its own orbit.
+
+For finite precision, let $B_n$ enclose the incoming state error,
+$Q_r$ bound $\lVert q_r\rVert_1$, $D_n$ bound rounding in the delta
+update, and $A_n$ bound reconstruction rounding. Before reconstruction
+rounding, the error at the new iterate is at most
+\[
+  (2\lVert w_n\rVert_1+B_n)B_n+\eta_c+Q_r+D_n .
+\]
+Add $A_n$ to bound the reconstructed value used by the bailout test.
+A continuing step carries that extra term forward only if it rebases.
+Copying the already reconstructed value introduces no further rounding.
+\code{ScalarRebase.ErrorBudget.run\_le} applies the bounds over the
+scalar loop. \code{LAv2Handoff.Trace.render\_le} supplies its starting
+allowance from the LA trace. If the combined bound is at most the
+chosen fraction of the smaller antialiased sample spacing,
+\code{LAv2Handoff.Trace.render\_sample\_le} bounds the error in sample
+units (\cref{subsec:reference-orbit-proof-viewport}). The comparison
+concerns orbit-state error at the iteration actually evaluated by the
+renderer.

@@ -72,8 +72,8 @@ GetPrecision(const T &radiusX, const T &radiusY, bool requiresReuse)
         std::ignore = std::frexp(radiusX, &tempExpX);
         std::ignore = std::frexp(radiusY, &tempExpY);
     } else if constexpr (std::is_same<T, CudaDblflt<MattDblflt>>::value) {
-        std::frexp(radiusX.d.head, &tempExpX);
-        std::frexp(radiusY.d.head, &tempExpY);
+        std::ignore = std::frexp(radiusX.d.head, &tempExpX);
+        std::ignore = std::frexp(radiusY.d.head, &tempExpY);
     } else if constexpr (std::is_same<HDRFloat<CudaDblflt<MattDblflt>>, T>::value) {
         tempExpX = radiusX.getExp();
         tempExpY = radiusY.getExp();

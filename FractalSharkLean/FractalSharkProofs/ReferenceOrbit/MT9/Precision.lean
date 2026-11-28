@@ -2,8 +2,8 @@ module
 
 public import FractalSharkProofs.ReferenceOrbit.MT9.Workers
 public import FractalSharkProofs.ReferenceOrbit.ViewportPrecision
+import FractalSharkProofs.ReferenceOrbit.MT3.Exact
 import Mathlib.Tactic.NormNum
-import Mathlib.Tactic.Ring
 
 /-! Fixed-precision accuracy and the checked and published MT9 indices. -/
 
@@ -31,10 +31,8 @@ theorem terminal_advance (exit : LoopExit) (h : 0 < exit.entered) :
 def exactStep (c old : ℂ) : ℂ :=
   ⟨old.re ^ 2 - old.im ^ 2 + c.re, 2 * (old.re * old.im) + c.im⟩
 
-theorem exactStep_eq (c old : ℂ) : exactStep c old = old ^ 2 + c := by
-  apply Complex.ext <;>
-    simp only [exactStep, pow_two, Complex.add_re, Complex.add_im, Complex.mul_re, Complex.mul_im];
-    ring
+theorem exactStep_eq (c old : ℂ) : exactStep c old = old ^ 2 + c :=
+  MT3.exactStep_eq c old
 
 theorem exact_at_observed (mode : PeriodicityMode) (checks : ShadowChecks) (limit : ℕ)
     (c : ℂ) (states : ℕ → ℂ) (hzero : states 0 = 0) (hfirst : states 1 = c)

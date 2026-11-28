@@ -4,6 +4,7 @@ import FractalSharkProofs
 import FractalSharkProofs.ReferenceOrbit.Checks
 import FractalSharkProofs.ReferenceOrbit.MT9.Checks
 import FractalSharkProofs.ReferenceOrbit.PrecisionEstimate.Checks
+import FractalSharkProofs.ReferenceOrbit.RebaseChecks
 import Mathlib.Data.Rat.Floor
 import Mathlib.Tactic.NormNum
 

@@ -23,6 +23,9 @@ theorem norm1_add_le (a b : ℂ) : norm1 (a + b) ≤ norm1 a + norm1 b := by
   simp only [norm1, Complex.add_re, Complex.add_im]
   linarith only [abs_add_le a.re b.re, abs_add_le a.im b.im]
 
+theorem norm1_double_le (z : ℂ) : norm1 (2 * z) ≤ 2 * norm1 z := by
+  simpa only [two_mul] using norm1_add_le z z
+
 theorem norm1_mul_le (a b : ℂ) : norm1 (a * b) ≤ norm1 a * norm1 b := by
   simp only [norm1, Complex.mul_re, Complex.mul_im]
   have h₁ : |a.re * b.re - a.im * b.im| ≤ |a.re * b.re| + |a.im * b.im| := abs_sub _ _
@@ -30,7 +33,8 @@ theorem norm1_mul_le (a b : ℂ) : norm1 (a * b) ≤ norm1 a * norm1 b := by
   simp only [abs_mul] at h₁ h₂
   nlinarith only [h₁, h₂]
 
-private theorem sq_error (a b : ℂ) :
+/-- Bound the change in the square around the represented value `a`. -/
+theorem sq_error (a b : ℂ) :
     norm1 (a ^ 2 - b ^ 2) ≤ (2 * norm1 a + norm1 (a - b)) * norm1 (a - b) := by
   have hb : norm1 b ≤ norm1 a + norm1 (a - b) := by
     have h := norm1_add_le a (-(a - b))
@@ -51,7 +55,8 @@ noncomputable def prefixBound (target working : ℂ) (w : ℕ → ℂ) (localErr
     (2 * norm1 (w (n + 1)) + previous) * previous + norm1 (working - target) +
       localError (n + 1)
 
-private theorem propagate_error (target working next w exact : ℂ)
+/-- One quadratic update with an incoming enclosure and a local arithmetic residual. -/
+theorem propagate_error (target working next w exact : ℂ)
     (bound localError : ℝ) (he : norm1 (w - exact) ≤ bound)
     (hstep : norm1 (next - (w ^ 2 + working)) ≤
       localError) :

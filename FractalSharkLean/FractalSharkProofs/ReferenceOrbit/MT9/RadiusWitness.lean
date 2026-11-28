@@ -77,22 +77,20 @@ private theorem valid_step (full : ℕ) (dynamic : Bool) :
       nearTwo (replay full dynamic i).real ∧
       RealWindow (precisionAt full dynamic (i + 1)) center.x
         (realClip (precisionAt full dynamic (i + 1)) (replay full dynamic i).real) := by
-  intro last
-  induction last with
-  | zero => intro i hi hl; omega
-  | succ last ih =>
-    intro i hi hl hvalid
-    cases last with
-    | zero => omega
-    | succ last =>
-      have h : (replay full dynamic (last + 1)).valid = true ∧
-          nearTwo (replay full dynamic (last + 1)).real ∧
-          RealWindow (precisionAt full dynamic (last + 2)) center.x
-            (realClip (precisionAt full dynamic (last + 2)) (replay full dynamic (last + 1)).real) := by
-        simpa only [replay, Bool.and_eq_true, decide_eq_true_eq] using hvalid
-      by_cases he : i = last + 1
-      · simpa only [he] using h.2
-      · exact ih i hi (by omega) h.1
+  intro last i hi hl h
+  have hm : Antitone (fun n => (replay full dynamic n).valid) := by
+    apply antitone_nat_of_succ_le
+    intro n
+    cases n with
+    | zero => simp [replay]
+    | succ n => simp only [replay]; exact Bool.and_le_left _ _
+  have hprefix : (replay full dynamic (i + 1)).valid = true :=
+    (Bool.le_iff_imp.mp (hm (show i + 1 ≤ last by omega))) h
+  cases i with
+  | zero => omega
+  | succ i =>
+    simp only [replay, Bool.and_eq_true, decide_eq_true_eq] at hprefix
+    exact hprefix.2
 
 private theorem box_contains (full : ℕ) (dynamic : Bool) (n : ℕ) :
     (replay full dynamic n).box.Contains (orbit center.value n) := by
@@ -119,41 +117,28 @@ private theorem norm1_error_eq (x : ℚ) (n : ℕ) :
 private theorem fits_at (full : ℕ) (dynamic : Bool) :
     ∀ last n, n ≤ last → (replay full dynamic last).within = true →
       fitsBox (replay full dynamic n).real (replay full dynamic n).box (budget full) = true := by
-  intro last
-  induction last with
-  | zero =>
-    intro n hn h
-    have : n = 0 := by omega
-    subst n
-    exact h
-  | succ last ih =>
-    intro n hn h
-    cases last with
-    | zero =>
-      cases n with
-      | zero =>
-        have hp : 0 < budget full := by
-          unfold budget
-          split
-          · exact grid_pos _
-          · rw [tolerance_eq]
-            exact grid_pos _
-        simpa [replay, fitsBox, Box.zero, Interval.point] using hp
-      | succ n =>
-        have : n = 0 := by omega
-        subst n
-        exact h
-    | succ last =>
-      have hboth : (replay full dynamic (last + 1)).within = true ∧
-          fitsBox (replay full dynamic (last + 2)).real (replay full dynamic (last + 2)).box
-            (budget full) = true := by
-        change ((replay full dynamic (last + 1)).within &&
-          fitsBox (replay full dynamic (last + 2)).real (replay full dynamic (last + 2)).box
-            (budget full)) = true at h
-        simpa only [Bool.and_eq_true] using h
-      by_cases he : n = last + 2
-      · simpa only [he] using hboth.2
-      · exact ih n (by omega) hboth.1
+  intro last n hn h
+  have hp : 0 < budget full := by
+    unfold budget
+    split
+    · exact grid_pos _
+    · rw [tolerance_eq]
+      exact grid_pos _
+  have hm : Antitone (fun i => (replay full dynamic i).within) := by
+    apply antitone_nat_of_succ_le
+    intro i
+    cases i with
+    | zero => simp [replay, fitsBox, Box.zero, Interval.point, hp]
+    | succ i => simp only [replay]; exact Bool.and_le_left _ _
+  have hprefix : (replay full dynamic n).within = true := (Bool.le_iff_imp.mp (hm hn)) h
+  cases n with
+  | zero => exact hprefix
+  | succ n =>
+    cases n with
+    | zero => exact hprefix
+    | succ n =>
+      simp only [replay, Bool.and_eq_true] at hprefix
+      exact hprefix.2
 
 private theorem error_lt_budget (full : ℕ) (dynamic : Bool) (n : ℕ) (hn : n ≤ witnessIndex)
     (h : (replay full dynamic witnessIndex).within = true) :

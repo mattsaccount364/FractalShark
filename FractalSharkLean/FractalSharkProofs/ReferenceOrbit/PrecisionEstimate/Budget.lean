@@ -188,9 +188,6 @@ private theorem idealWeights_eq (r : Request) (caps : Array ℚ) (bits n : ℕ) 
         (fun i => stepCost r (capAt caps i) 1) n := by
   rw [idealWeights, idealChain_eq]
 
-private theorem norm1_double_le (z : ℂ) : norm1 (2 * z) ≤ 2 * norm1 z := by
-  simpa only [two_mul] using norm1_add_le z z
-
 private theorem quadratic_error (next w z c : ℂ) (cap tolerance : ℝ)
     (hz : norm1 z ≤ cap) (herr : norm1 (w - z) ≤ tolerance) :
     norm1 (next - (z ^ 2 + c)) ≤

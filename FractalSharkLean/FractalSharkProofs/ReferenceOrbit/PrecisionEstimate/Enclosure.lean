@@ -115,23 +115,11 @@ theorem square_contains {a : Interval} {x : ℝ} (hx : a.Contains x) :
         rw [neg_sq, neg_sq] at hs
         simpa only [pow_two, Rat.cast_mul] using hs
       · simpa only [Rat.cast_zero] using sq_nonneg x
-  · rcases le_total |(a.lo : ℝ)| |(a.hi : ℝ)| with h | h
-    · have h' : |x| ≤ |(a.hi : ℝ)| := by simpa [magnitude, max_eq_right h] using habs
-      have hs := pow_le_pow_left₀ (abs_nonneg x) h' 2
-      simp only [sq_abs] at hs
-      exact hs.trans (by
-        have hh : ((a.hi ^ (2 : ℕ) : ℚ) : ℝ) ≤
-            (max (a.lo ^ (2 : ℕ)) (a.hi ^ (2 : ℕ)) : ℚ) := by
-          exact_mod_cast le_max_right (a.lo ^ (2 : ℕ)) (a.hi ^ (2 : ℕ))
-        simpa only [square, pow_two, Rat.cast_mul] using hh)
-    · have h' : |x| ≤ |(a.lo : ℝ)| := by simpa [magnitude, max_eq_left h] using habs
-      have hs := pow_le_pow_left₀ (abs_nonneg x) h' 2
-      simp only [sq_abs] at hs
-      exact hs.trans (by
-        have hh : ((a.lo ^ (2 : ℕ) : ℚ) : ℝ) ≤
-            (max (a.lo ^ (2 : ℕ)) (a.hi ^ (2 : ℕ)) : ℚ) := by
-          exact_mod_cast le_max_left (a.lo ^ (2 : ℕ)) (a.hi ^ (2 : ℕ))
-        simpa only [square, pow_two, Rat.cast_mul] using hh)
+  · have hs := pow_le_pow_left₀ (abs_nonneg x) habs 2
+    simp only [magnitude, Rat.cast_max, Rat.cast_abs] at hs
+    rw [max_pow_of_nonneg (abs_nonneg (a.lo : ℝ)) (abs_nonneg (a.hi : ℝ)) 2] at hs
+    simp only [sq_abs] at hs
+    simpa only [square, Rat.cast_max, pow_two, Rat.cast_mul] using hs
 
 end Interval
 

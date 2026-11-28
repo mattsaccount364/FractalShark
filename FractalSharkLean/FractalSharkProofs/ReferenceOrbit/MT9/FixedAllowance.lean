@@ -9,6 +9,16 @@ import Mathlib.Tactic.Positivity
 
 namespace FractalSharkProofs.ReferenceOrbit.MT9
 
+private theorem occupied_grid_below (p : MPIR.Precision) (a : MPIR.Limbs) (k : ℤ)
+    (hused : p.limbs < a.used) (h : |a.value| < MPIR.grid k) :
+    MPIR.grid (a.top - p.limbs) ≤ MPIR.grid (k - p.limbs) := by
+  have ha : a.value ≠ 0 := by
+    intro hz
+    have := MPIR.used_eq_zero_of_value_eq_zero a hz
+    omega
+  have ht := MPIR.top_le_of_abs_lt a ha h
+  exact MPIR.grid_mono (by omega)
+
 private theorem copy_below (p : MPIR.Precision) (a : MPIR.Limbs) (k : ℤ)
     (h : |a.value| < MPIR.grid k) :
     MPIR.copyAllowance p a ≤ MPIR.grid (k - p.limbs) := by
@@ -16,12 +26,7 @@ private theorem copy_below (p : MPIR.Precision) (a : MPIR.Limbs) (k : ℤ)
   split
   · exact (MPIR.grid_pos _).le
   · rename_i hn
-    have ha : a.value ≠ 0 := by
-      intro hz
-      have := MPIR.used_eq_zero_of_value_eq_zero a hz
-      omega
-    have ht := MPIR.top_le_of_abs_lt a ha h
-    exact MPIR.grid_mono (by omega)
+    exact (MPIR.grid_mono (by omega)).trans (occupied_grid_below p a k (by omega) h)
 
 private theorem sum_below (p : MPIR.Precision) (a b : MPIR.Limbs) (k : ℤ)
     (ha : |a.value| < MPIR.grid k) (hb : |b.value| < MPIR.grid k) :
@@ -48,12 +53,7 @@ private theorem product_below (p : MPIR.Precision) (r : MPIR.Limbs) (k : ℤ)
   split
   · exact (MPIR.grid_pos _).le
   · rename_i hn
-    have hr : r.value ≠ 0 := by
-      intro hz
-      have := MPIR.used_eq_zero_of_value_eq_zero r hz
-      omega
-    have ht := MPIR.top_le_of_abs_lt r hr h
-    exact MPIR.grid_mono (by omega)
+    exact (MPIR.grid_mono (by omega)).trans (occupied_grid_below p r k (by omega) h)
 
 private theorem doubling_below (p : MPIR.Precision) (a : MPIR.Limbs) (k : ℤ)
     (h : |a.value| < MPIR.grid k) : doublingAllowance p a ≤ 4 * MPIR.grid (k - p.limbs) := by
@@ -61,12 +61,7 @@ private theorem doubling_below (p : MPIR.Precision) (a : MPIR.Limbs) (k : ℤ)
   split
   · exact mul_nonneg (by norm_num) (MPIR.grid_pos _).le
   · rename_i hn
-    have ha : a.value ≠ 0 := by
-      intro hz
-      have := MPIR.used_eq_zero_of_value_eq_zero a hz
-      omega
-    have ht := MPIR.top_le_of_abs_lt a ha h
-    exact mul_le_mul_of_nonneg_left (MPIR.grid_mono (by omega)) (by norm_num)
+    exact mul_le_mul_of_nonneg_left (occupied_grid_below p a k (by omega) h) (by norm_num)
 
 /-- A normalized binary64 mantissa is strictly below two. Integer floor
 division therefore yields a strict limb cap even for negative exponents. -/

@@ -46,23 +46,22 @@ def replay (p : MPIR.Precision) (c : ℚ) : ℕ → ℚ × Bool
 private theorem replay_window (p : MPIR.Precision) (c : ℚ) :
     ∀ last i, 1 ≤ i → i ≤ last → (replay p c last).2 = true →
       RealAxisWindow p c (replay p c i).1 := by
-  intro last
-  induction last with
-  | zero => intro i hi hle; omega
-  | succ last ih =>
-    intro i hi hle h
-    cases last with
-    | zero =>
-      have he : i = 1 := by omega
-      subst i
-      simpa only [replay, decide_eq_true_eq] using h
-    | succ last =>
-      have hw : (replay p c (last + 1)).2 = true ∧
-          RealAxisWindow p c (replay p c (last + 2)).1 := by
-        simpa only [replay, Bool.and_eq_true, decide_eq_true_eq] using h
-      by_cases he : i = last + 2
-      · simpa only [he] using hw.2
-      · exact ih i hi (by omega) hw.1
+  intro last i hi hle h
+  have hm : Antitone (fun n => (replay p c n).2) := by
+    apply antitone_nat_of_succ_le
+    intro n
+    cases n with
+    | zero => simp [replay]
+    | succ n => simp only [replay]; exact Bool.and_le_left _ _
+  have hprefix : (replay p c i).2 = true := (Bool.le_iff_imp.mp (hm hle)) h
+  cases i with
+  | zero => omega
+  | succ i =>
+    cases i with
+    | zero => simpa only [replay, decide_eq_true_eq] using hprefix
+    | succ i =>
+      simp only [replay, Bool.and_eq_true, decide_eq_true_eq] at hprefix
+      exact hprefix.2
 
 -- A loose envelope for finite binary64 multiplication and aligned addition.
 -- The derivative growth factor also accounts for the additive one.

@@ -49,6 +49,15 @@ def Limbs.rational (a : Limbs) : ℚ :=
 noncomputable def Limbs.value (a : Limbs) : ℝ :=
   (a.mantissa : ℝ) * grid (a.top - a.used)
 
+theorem used_eq_zero_of_value_eq_zero (v : Limbs) (hv : v.value = 0) : v.used = 0 := by
+  rcases v.normalized with h | ⟨_, hlo, _⟩
+  · exact h.2
+  · have hm : (v.mantissa : ℝ) = 0 := (mul_eq_zero.mp hv).resolve_right (grid_pos _).ne'
+    have hm' : v.mantissa = 0 := by exact_mod_cast hm
+    have hp : (0 : ℤ) < (radix : ℤ) ^ (v.used - 1) := pow_pos (by norm_num [radix]) _
+    rw [hm', abs_zero] at hlo
+    omega
+
 theorem Limbs.cast_rational (a : Limbs) : (a.rational : ℝ) = a.value := by
   simp [Limbs.rational, Limbs.value, grid]
 
@@ -176,16 +185,8 @@ theorem keep_error (p : Precision) (a : Limbs) {n : ℕ} (hn : p.limbs ≤ n) :
   · rename_i hs
     have ha : a.value ≠ 0 := by
       intro hv
-      rcases a.normalized with ⟨_, hz⟩ | ⟨_, hlo, _⟩
-      · exact hs (hz ▸ Nat.zero_le n)
-      · have hm : a.mantissa ≠ 0 := by
-          intro hz
-          rw [hz, abs_zero] at hlo
-          have hp : 0 < (radix : ℤ) ^ (a.used - 1) := by
-            apply pow_pos
-            norm_num [radix]
-          omega
-        exact (mul_ne_zero (by exact_mod_cast hm) (grid_pos _).ne') hv
+      have hz := used_eq_zero_of_value_eq_zero a hv
+      exact hs (hz ▸ Nat.zero_le n)
     exact (truncate_bounds _ (grid_pos _)).2.trans
       (grid_cut_le p a ha (by omega))
 

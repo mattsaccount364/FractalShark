@@ -204,16 +204,7 @@ theorem product_zero {p : MPIR.Precision} {a b r : MPIR.Limbs}
     r.value = 0 ∧ r.used = 0 ∧ r.top = 0 := by
   obtain ⟨product, hp, hr, hu, he⟩ := h.stored
   have hzero : product.value = 0 := by rw [hp]; rcases hz with hz | hz <;> simp [hz]
-  have hzUsed : product.used = 0 := by
-    rcases product.normalized with hz | ⟨hused, hnorm, _⟩
-    · exact hz.2
-    · have hm : (product.mantissa : ℝ) = 0 := by
-        exact (mul_eq_zero.mp hzero).resolve_right (MPIR.grid_pos _).ne'
-      have hz : product.mantissa = 0 := by exact_mod_cast hm
-      have hpos : (0 : ℤ) < (MPIR.radix : ℤ) ^ (product.used - 1) := by
-        exact pow_pos (by norm_num [MPIR.radix]) _
-      rw [hz, abs_zero] at hnorm
-      omega
+  have hzUsed := MPIR.used_eq_zero_of_value_eq_zero product hzero
   simp [hr, MPIR.keep, hzero, hu, hzUsed, he]
 
 end FractalSharkProofs.ReferenceOrbit.MT9

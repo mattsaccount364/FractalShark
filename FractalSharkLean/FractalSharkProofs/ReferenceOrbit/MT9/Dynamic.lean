@@ -72,15 +72,11 @@ def restoreFull {active full : MPIR.Precision} (h : active.limbs ≤ full.limbs)
 theorem norm_components (z : ℂ) {x y : ℝ}
     (hx : |z.re| ≤ x) (hy : |z.im| ≤ y) :
     ‖z‖ ≤ Real.sqrt (x ^ 2 + y ^ 2) := by
+  rw [Complex.norm_eq_sqrt_sq_add_sq]
+  apply Real.sqrt_le_sqrt
   have hx2 := pow_le_pow_left₀ (abs_nonneg _) hx 2
   have hy2 := pow_le_pow_left₀ (abs_nonneg _) hy 2
-  simp only [sq_abs] at hx2 hy2
-  have hnorm : ‖z‖ ^ 2 = z.re ^ 2 + z.im ^ 2 := by
-    rw [Complex.sq_norm, Complex.normSq_apply]
-    ring
-  have hsum : 0 ≤ x ^ 2 + y ^ 2 := add_nonneg (sq_nonneg _) (sq_nonneg _)
-  nlinarith only [hx2, hy2, hnorm, Real.sq_sqrt hsum, norm_nonneg z,
-    Real.sqrt_nonneg (x ^ 2 + y ^ 2)]
+  simpa only [sq_abs] using add_le_add hx2 hy2
 
 /-- State clipping is a copy at the newly installed precision. Raising the
 metadata again restores capacity, and the previous enclosure still applies. -/

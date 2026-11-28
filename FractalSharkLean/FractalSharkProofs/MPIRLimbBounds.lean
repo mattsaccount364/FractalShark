@@ -202,15 +202,6 @@ noncomputable def sumAllowance (p : Precision) (a b : Limbs) : ℝ :=
   else if addCut p a b ≤ min (a.top - a.used) (b.top - b.used) then 0
   else 4 * grid (addCut p a b)
 
-theorem used_eq_zero_of_value_eq_zero (v : Limbs) (hv : v.value = 0) : v.used = 0 := by
-  rcases v.normalized with h | ⟨_, hlo, _⟩
-  · exact h.2
-  · have hm : (v.mantissa : ℝ) = 0 := (mul_eq_zero.mp hv).resolve_right (grid_pos _).ne'
-    have hm' : v.mantissa = 0 := by exact_mod_cast hm
-    have hp : (0 : ℤ) < (radix : ℤ) ^ (v.used - 1) := pow_pos (by norm_num [radix]) _
-    rw [hm', abs_zero] at hlo
-    omega
-
 theorem add_limb_error {p : Precision} {a b r : Limbs} (h : Add p a b r) :
     |r.value - (a.value + b.value)| ≤ sumAllowance p a b := by
   have hcopy (v : Limbs) (hr : r.value = v.value ∨ Set p v r) :

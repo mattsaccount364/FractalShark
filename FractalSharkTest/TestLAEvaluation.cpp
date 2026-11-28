@@ -3,10 +3,12 @@
 #include "LAstep.h"
 #include "TestFramework.h"
 
+#include <cmath>
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <limits>
 #include <string>
 #include <vector>
 
@@ -442,6 +444,24 @@ TEST(LAEvaluation_ZeroBudgetDoesNotReadSteps)
     ASSERT_EQ(result.m_Delta.getRe(), 0.0);
     ASSERT_EQ(result.m_Z.getRe(), 0.25);
     ASSERT_EQ(result.m_Z.getIm(), -0.5);
+}
+
+TEST(LAEvaluation_CpuStrictBailoutBoundary)
+{
+    const auto check = []<class Mantissa>() {
+        constexpr Mantissa radius = 16;
+        const auto escapes = [](Mantissa real) {
+            const HDRFloatComplex<Mantissa> value{HDRFloat<Mantissa>{real}, HDRFloat<Mantissa>{0}};
+            auto squared = value.norm_squared();
+            HdrReduce(squared);
+            return HdrCompareToBothPositiveReducedGT(squared, HDRFloat<Mantissa>{256});
+        };
+        ASSERT_FALSE(escapes(std::nextafter(radius, Mantissa{0})));
+        ASSERT_FALSE(escapes(radius));
+        ASSERT_TRUE(escapes(std::nextafter(radius, std::numeric_limits<Mantissa>::infinity())));
+    };
+    check.template operator()<float>();
+    check.template operator()<double>();
 }
 
 TEST(LAInitialization_FallbackPreservesTinyOffsets)

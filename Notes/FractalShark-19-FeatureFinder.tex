@@ -939,6 +939,23 @@ therefore preserved: the user can later invoke \emph{Resume NR
 Refinement} from the Feature Finder menu to continue from where the
 computation was interrupted.
 
+\paragraph{Checked endpoint evaluation and resume.}
+\code{FeatureEndpoint.exact\_derivatives} identifies the first and
+second complex parameter derivatives computed by the exact model of
+\code{EvaluateCriticalOrbitAndDerivsST}. Each step uses the previous
+orbit and derivative values. \code{FeatureEndpoint.prefix\_bound\_le}
+encloses all three mixed-precision outputs from local arithmetic
+residuals. The residuals include the copy to derivative precision and
+the \code{mpf\_get\_d} conversions used in the second-derivative update.
+
+\code{FeatureEndpoint.checkpoint\_resume} proves that the fresh branch
+uses the zero state and the positive resume branch uses the supplied
+state at that index. Given a faithful restoration of the represented
+state and the same candidate, precision, and deterministic step,
+resuming agrees with uninterrupted evaluation at any common completed
+index. A progress checkpoint before body $k$ describes the state after
+$k$ completed steps.
+
 \subsection{Threading model}
 \label{subsec:ff-threading}
 

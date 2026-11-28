@@ -10,7 +10,10 @@ then follow the effects of rounding through the samples each implementation
 publishes. For the fixed ST, MT3, and MT9 backends, the resulting bounds
 relate the MPIR limb count to the spacing of the calculation grid.
 For dynamic MT9, a bound on the additional drift shows when a reduced
-working precision still meets the same viewport tolerance.
+working precision still meets the same viewport tolerance. The stored and
+replayed sample bounds explain how additional error enters after MPIR.
+The CPU HDR renderer can use an orbit-state bound to certify an iteration
+count when every relevant bailout decision has sufficient margin.
 
 \paragraph{Notation.}
 The reference parameter \(c_\star=c_{\star,x}+i\,c_{\star,y}\), exact
@@ -45,9 +48,12 @@ dynamic and fixed precision. \\
 \end{center}
 
 The symbols \(\varepsilon_n\), \(\rho_n\), and \(\tau_n\) serve the same roles
-in the MT9 analysis. The replay error \(e_n\) concerns reconstruction from
-stored orbit samples, and the pixel offset \(\Delta c=c-c_\star\) concerns
-the position of a pixel relative to the reference parameter.
+in the MT9 analysis. When simple compression is involved, \(s_n^{\mathrm{conv}}\)
+denotes the converted sample before compression and \(\hat z_n\) is the sample
+the consumer reads, as in \cref{eq:decompress-replay}. The replay error \(e_n\)
+measures the difference between those two values. In the renderer proofs,
+\(z_n(c)\) is the exact pixel orbit, \(\Delta c=c-c_\star\) is the exact
+pixel offset, and \(w_n\) is the reconstructed pixel iterate.
 
 The standalone library is in \code{FractalSharkLean}. With Elan installed,
 run \code{lake build} from that directory. The toolchain file and Lake manifest pin
@@ -57,6 +63,15 @@ build products in the package's \code{.lake} directory. The default build
 checks the examples and reports the axiom dependencies of the main theorems.
 The umbrella import is \code{FractalSharkProofs}. The limb model is also
 available through \code{FractalSharkProofs.MPIR}.
+
+The CPU pixel, coefficient, derivative, and transform models use
+componentwise absolute bounds on represented arithmetic. The MPIR
+subtraction contracts apply to the pitch and anchor differences in the
+pixel map. Operations with separately supplied allowances are modeled by
+their finite results and local residuals. Source correspondence assumes
+that the recorded operands and operation order match the implementation,
+that integer extents and indices fit the source interfaces, and that the
+local bounds cover the applicable mantissa and exponent range.
 
 \subsection{Lean theorem index}
 \label{subsec:reference-orbit-proof-index}
@@ -105,6 +120,12 @@ relative to \code{FractalSharkProofs}.
   \code{MT9.same\_exit\_of\_sample\_equivalence} establish equality of
   accepted converted samples and modeled exits
   (\cref{subsec:reference-orbit-proof-mt9-certificate}).
+\item[CPU sample conversion and replay.]
+  \code{SampleConversion.convert\_error}, \code{SampleConversion.stored\_residual\_le},
+  \code{SimpleReplay.Cache.sequential\_read}, and
+  \code{SimpleReplay.skipped\_decoded\_error\_le} bound the four casts and
+  the samples reconstructed from simple waypoints
+  (\cref{subsec:reference-orbit-proof-sample-conversion,subsec:reference-orbit-proof-simple-replay}).
 \item[Viewport bounds.]
   \code{Viewport.cpu\_roundoff\_le\_budget},
   \code{MPIRViewportPrefix.\allowbreak reference\_error\_in\_samples}, and
@@ -140,6 +161,23 @@ relative to \code{FractalSharkProofs}.
   and \code{LAv2Handoff.Trace.render\_sample\_le} enclose the state through
   approximation and scalar continuation in sample units
   (\cref{subsec:reference-orbit-proof-la-handoff,subsec:reference-orbit-proof-scalar-rebase}).
+\item[CPU pixel and LA arithmetic.]
+  \code{CpuPixelOffset.offset\_error\_le},
+  \code{LAv2Coefficients.block\_coefficients\_le}, and
+  \code{LAv2Derivatives.block\_endpoint\_error\_le} bound the parameter
+  input, stored coefficients, and propagated derivative
+  (\cref{sec:la-derivatives}).
+\item[Approximation Transform and Feature Finder.]
+  \code{LAv2AT.trace\_after\_initialize\_le} bounds the state handed to LA
+  traversal. \code{FeatureEndpoint.prefix\_bound\_le} and
+  \code{FeatureEndpoint.checkpoint\_resume} cover the single-threaded
+  endpoint and its resume rule
+  (\cref{sec:attractor-transform,subsec:ff-checkpoint}).
+\item[CPU LA table and escape count.]
+  \code{LAv2Table.Partition.compose}, \code{LAv2Table.Generated.fallback\_step},
+  \code{Escape.TraceMargins.safe}, and \code{Escape.render\_count\_agrees}
+  identify the reference cursor and certify the reported bailout count
+  (\cref{subsec:reference-orbit-proof-la-table,subsec:reference-orbit-proof-escape-count}).
 \end{description}
 \endgroup
 
@@ -207,6 +245,11 @@ expressions read the same old state and give
 \code{SingleThreaded.exactPrefix\_eq} identifies the synthetic zero entry
 with $z_0^\star$, the initial loop state with $z_1^\star=c_\star$, and
 sample $j+1$ with the state observed before the update in loop body $j$.
+The induction starts with the loaded value $c_\star$. The next real
+component follows from $(x+y)(x-y)=x^2-y^2$, and the next imaginary
+component follows from $(2x)y=2xy$. Together they show that a body reading
+$z_{j+1}^\star$ leaves $z_{j+2}^\star$ for its successor, so the same
+argument applies to every continued body.
 
 \subsection{How rounding errors accumulate}
 \label{subsec:reference-orbit-proof-propagation}
@@ -282,7 +325,10 @@ explicit. It lets precision selection use ST's actual operation order when
 the renderer generates a serial reference.
 
 The serial real update rounds the sum and difference before multiplying them.
-The error of each factor therefore propagates into the product. The imaginary
+Write $a=x+y$, $b=x-y$, and let $\eta_a,\eta_b$ be the respective rounding
+errors. The rounded factors change the exact product by
+$a\eta_b+b\eta_a+\eta_a\eta_b$ before MPIR rounds the product itself. The
+imaginary
 update rounds the scaled operand before evaluating its product. The scratch
 swap preserves the resulting value. Composing the primitive bounds for both
 coordinates gives the ST allowance in \eqref{eq:reference-orbit-proof-step-budgets}.
@@ -315,6 +361,12 @@ in body $j$. The observation theorems cover the synthetic zero entry and
 both sample sequences. On MT3 early exit, the terminal calculation may
 write scratch derived from an earlier Y square. The proved prefix ends
 at the last coherent sampled state.
+For example, body zero saves the loaded $z_1^\star$ for body one while
+computing $z_2^\star$. Body one publishes $z_1^\star$ and saves the coherent
+$z_2^\star$ for body two. The induction keeps both the value and the index
+of that saved pair. Worker completion order can change the wait, while
+the two labeled square results and the caller's cross product determine
+the same next state.
 
 \paragraph{Mailbox synchronization.}
 The square, shadow, and input buffers are ordinary memory shared between
@@ -349,7 +401,10 @@ to the retained product. The primitive theorem accounts for that carry
 and bounds the doubling error by $u|2a|$ for input $a$. The square
 snapshots and the saved Y-square use equal-precision assignment. The
 independently rounded squares feed a subtraction, so their rounding errors are
-bounded directly by the two square magnitudes. Combining those bounds with the
+bounded directly by the two square magnitudes. If the two square errors
+are $\eta_x$ and $\eta_y$, the error entering the subtraction is
+$\eta_x-\eta_y$. The subsequent MPIR subtraction and addition contribute
+their own allowances. Combining those bounds with the
 cross-product and addition errors gives the MT3 allowance in
 \eqref{eq:reference-orbit-proof-step-budgets}. The Lean theorem
 \code{MT3.error\_at\_observed} uses that allowance for each coherent
@@ -371,6 +426,12 @@ the shifted middle term fits the destination range, and the full product
 leaves two zero guard limbs. The intermediate subtraction is nonnegative.
 Padding and odd split widths preserve the input integers. These theorems
 assume exact integer operations on their valid operand ranges.
+With split base $B$ and operands $u=u_0+Bu_1$ and $v=v_0+Bv_1$,
+subtracting $u_0v_0$ and $u_1v_1$ from
+$(u_0+u_1)(v_0+v_1)$ leaves $u_0v_1+u_1v_0$. Shifting the middle term by
+one split and the high term by two reconstructs $uv$. The width checks
+justify those shifts and additions before normalization; the arithmetic
+error from storing the resulting MPIR value is then charged once.
 
 The theorem \code{MT9.follower\_run\_before\_wait} gives the ordering from
 the caller's release of each follower's job to the lead's wait for it.
@@ -527,14 +588,17 @@ the conservative lower bounds used in the regular check.
 unread tail interval to lower-bound both gaps. Strict separation
 keeps the fixed and dynamic components in one normalized bin with
 the same sign. The theorem \code{MT9.sample\_equivalence} then gives
-equality of the converted pair under the supported MPIR conversion
-contract. A zero disk gives equality directly, and a real parameter
+equality of the converted pair. The concrete conversion lemma
+\code{SampleConversion.accepted\_sample\_eq} proves the constancy needed
+by that argument for the four supported formats
+(\cref{subsec:reference-orbit-proof-sample-conversion}). A zero disk gives
+equality directly, and a real parameter
 gives an independent exact-zero theorem for the imaginary component.
 An unsupported format, an invalid bound, or an ambiguous gap leaves
 the check unaccepted. Failure records the first diagnostic while
 the publication path continues.
 
-\code{MT9.accepted\_prefix\_equivalence} uses the earlier check for
+\code{SampleConversion.accepted\_prefix\_eq} uses the earlier check for
 each delayed sample and includes the shared synthetic zero.
 \code{MT9.same\_exit\_of\_sample\_equivalence} proves that agreeing
 converted samples produce the same exit and period metadata in
@@ -1121,6 +1185,158 @@ finite-precision observation theorems hold in each of these modes.
 The theorems concern the internal MPIR values associated with the observed
 indices. The reduced-precision conversions and comparison outcomes are
 inputs to the model, which applies the stopping rule for the selected mode.
+In particular, if the first terminating near-return test uses sample $m$,
+both schedules retain $z_m^{\mathrm{MPIR}}$. The serial body testing it is
+$m-1$, while the delayed body is $m$. Advancing the scratch state after
+that observation leaves the retained prefix and its rounding bound intact.
+The near-return decision uses a finite-precision shadow and a derivative
+threshold, so the schedule theorem characterizes the retained prefix;
+an exact periodicity claim would also need a theorem about that test.
+
+\subsection{MPIR conversion to the CPU sample formats}
+\label{subsec:reference-orbit-proof-sample-conversion}
+
+Increasing the MPIR limb count can tighten the internal orbit bound. The
+renderer receives a reduced sample whose error also depends on the stored
+format. A per-sample conversion allowance lets the renderer use the
+upstream bound without charging MPIR for errors introduced by the cast.
+
+For a nonzero real component $x$, define $e$ by
+$2^{e-1}\le |x|<2^e$. In the HDR paths, MPIR extracts a binary64
+mantissa, truncating toward zero. Rescaling by $2^e$ makes this a grid of
+spacing $h_{53}=2^{e-53}$ in sample units. The HDRx32 path then narrows the
+mantissa to binary32 with round-to-nearest, ties-to-even. Its grid has
+$h_{24}=2^{e-24}$. In the plain paths, MPIR converts directly to binary64
+and the plain float path additionally narrows that binary64 value to
+binary32. Gradual underflow clamps the grid spacings to at least
+$2^{-1074}$ and $2^{-149}$, respectively. The resulting absolute bound is
+\[
+ A(x)=
+ \begin{cases}
+  0, & x=0,\\
+  h_{53}, & \text{HDRx64 or plain double},\\
+  h_{53}+\tfrac12 h_{24}, & \text{HDRx32 or plain float}.
+ \end{cases}
+\]
+The grid definition handles both signs, the carry onto a power of two,
+and subnormal values that round to zero. The extra term for the 32-bit
+paths applies to the already truncated value. For example,
+$1+2^{-24}+2^{-55}$ loses its last term in the binary64 extraction and the
+resulting float midpoint rounds to $1$.
+
+\code{SampleConversion.convert\_error} proves the bound by adding the
+extraction and narrowing errors. For a complex sample,
+$C_n=A(\Re z_n^{\mathrm{MPIR}})+A(\Im z_n^{\mathrm{MPIR}})$ bounds the error
+in $\lVert\cdot\rVert_1$. The theorem
+\code{SampleConversion.stored\_residual\_le} uses the two adjacent $C_n$
+values in the stored recurrence bound in
+\cref{subsec:reference-orbit-proof-la-handoff}. The proof uses the
+MPIR binary64 extraction contract, IEEE nearest-even narrowing with
+gradual underflow, and supported finite ranges for both the plain and HDR
+paths. A cast outside those ranges has no modeled result. Native tests
+check the CPU backends at sign, tie, carry, and subnormal boundaries.
+
+For the MT9 conversion certificate, a normalized bin fixes both $e$ and
+the retained 53-bit integer. Two values in that bin with the same sign
+give the same HDR extraction. A plain subnormal grid coarsens these bins
+by an integer power of two, so it still gives the same extraction for
+both inputs. Any following narrowing is a deterministic function of the
+shared result. The theorem \code{SampleConversion.bin\_constant} proves
+the extraction argument used by
+\code{SampleConversion.accepted\_sample\_eq}. This equality applies to the
+two reduced samples even when their MPIR values differ.
+
+\subsection{Simple waypoints and reconstructed samples}
+\label{subsec:reference-orbit-proof-simple-replay}
+
+Simple compression saves converted reference samples at selected indices.
+The CPU renderer can revisit earlier indices after rebasing, so the
+reference presented to the renderer must be independent of read order.
+The replay proof describes that reference and quantifies the extra error
+that can enter between waypoints (\cref{sec:refcomp-runtime-access}).
+
+Let $a_j$ be the index of waypoint $j$, with $a_0=0$ and strict increase.
+Let $f_{\mathrm{replay}}$ be the rounded recurrence with the stored
+parameter and the operation order in \eqref{eq:replay-recurrence}. For
+$a_j\le n<a_{j+1}$, the value read at $n$ is
+\[
+  \hat z_n=f_{\mathrm{replay}}^{\,n-a_j}(s_{a_j}^{\mathrm{conv}}).
+\]
+The final segment has only a lower boundary. The binary search maintains
+that indices left of its search interval are at most $n$ and those
+right of it are greater than $n$. When the interval is empty, its
+boundary is one past the unique predecessor. A cache hit already has
+the segment value. A sequential read either takes one recurrence step
+within that segment or copies the next waypoint at its boundary. These
+cases preserve the same invariant for either native cache slot.
+\code{SimpleReplay.Cache.sequential\_read} equates the sequential result
+to lookup from the waypoint table.
+
+\code{SimpleReplay.encoder\_segment\_matches} uses induction on $n-a_j$
+to prove that the encoder's simulation agrees with the decoder after
+the placement decision. A retained waypoint stores
+$s_n^{\mathrm{conv}}$ directly. On a skipped waypoint, let $L$ and $R$
+be the actual rounded sides of the comparison and $K>0$ its stored
+scale. Let $\epsilon_L$ and $\epsilon_R$ bound the errors relative to
+$K\lVert e_n\rVert^2$ and $\lVert s_n^{\mathrm{conv}}\rVert^2$ respectively,
+using the Euclidean norm. The strict skip decision $L<R$ gives
+\[
+  K\lVert e_n\rVert^2 \le L+\epsilon_L
+  < R+\epsilon_L
+  \le \lVert s_n^{\mathrm{conv}}\rVert^2+\epsilon_L+\epsilon_R .
+\]
+Dividing by $K$ and taking a square root gives a replay allowance.
+\code{SimpleReplay.\allowbreak skipped\_decoded\_error\_le} bounds the componentwise
+distortion from the MPIR value by twice that square root plus $C_n$.
+Both sides of the placement test need rounding allowances, including the
+case of a near-zero payload. The theorem assumes ordered waypoints seeded
+at zero, the same deterministic rounded replay on both sides, and
+finite comparison arithmetic with supplied allowances. It applies to
+HDRx32, HDRx64, float, and double and covers the simple encoder and
+runtime decompressor.
+
+\subsection{CPU LA v2 table boundaries}
+\label{subsec:reference-orbit-proof-la-table}
+
+The CPU renderer can reject a coarse LA row because its input is too
+large or its length would exceed the remaining budget. Its fallback
+must resume at the same reference sample in the finer stage. Otherwise
+the next calculation would use coefficients or a raw reference value
+for a different orbit location.
+
+Let $N$ be the last readable reference index. Each stage has boundary
+indices $b_0=0<b_1<\cdots<b_M=N$. Row $j$ consumes $b_{j+1}-b_j$
+updates, and slot $M$ is a terminal boundary. Stage zero is built by
+emitting adjacent spans of the raw reference. In parallel construction,
+worker ranges join at shared endpoints. \code{LAv2Table.Partition.append}
+proves that shifting the second chunk by the first chunk's length
+preserves strict increase across the join and keeps the final boundary.
+A coarser stage groups consecutive finer rows. If $g_j$ is
+the first finer row of coarse row $j$, its raw boundary is $b_{g_j}$.
+\code{LAv2Table.Partition.compose} proves that strictly increasing group
+boundaries preserve positive lengths and the terminal boundary.
+\code{LAv2Table.Generated.fallback\_step} uses the equality of the raw
+positions to build the finer transition without changing the pixel state.
+On descent from the finest LA stage, the recorded fallback position is
+the raw index itself.
+
+Each coarse stage uses a parameter threshold no larger than the finer
+stage's threshold because composition takes minima with the initial
+child's threshold. A coarse stage accepted for the pixel offset therefore
+cannot enter a finer stage that rejects that same offset.
+\code{LAv2Table.Generated.skip\_origin} covers stage-gate rejection at
+slot zero. A row ending before the terminal boundary can keep its
+successor, and reaching the terminal boundary forces a reset. For scalar
+entry, a positive budget requires at least two reference samples, while
+an exhausted budget needs no read.
+
+These structural theorems apply to HDRx32 and HDRx64 with Approximation
+Transform inactive. The native correspondence assumes that row emission
+and worker stitching supply the described partitions, that fallback
+indices and thresholds satisfy the table contract, and that the integer
+counters fit. Native tests check these fields in both CPU construction
+modes. The numerical error of the coefficients belongs to the handoff
+bound in \cref{subsec:reference-orbit-proof-la-handoff}.
 
 \subsection{CPU LA v2 handoff error}
 \label{subsec:reference-orbit-proof-la-handoff}
@@ -1145,14 +1361,17 @@ $\widetilde c_\star$ the MPIR working parameter, define
 \]
 Thus $q_r$ is the recurrence residual of the stored samples and
 $\eta_c$ includes both the working-parameter discrepancy and pixel-offset
-rounding. If the conversion errors at $r$ and $r+1$ are at most $C_r$
-and $C_{r+1}$, the theorem
+rounding. Let $S_r$ and $S_{r+1}$ bound the differences between the samples
+read by the renderer and their MPIR values. For uncompressed samples take
+$S_r=C_r$. For simple compression, include the replay allowance from
+\cref{subsec:reference-orbit-proof-simple-replay}. The theorem
 \code{ScalarRebase.Prefix.residual\_le\_of\_conversion} bounds
 $\lVert q_r\rVert_1$ by
 \[
-  \tau_r+(2\lVert z_r^{\mathrm{MPIR}}\rVert_1+C_r)C_r+C_{r+1}.
+  \tau_r+(2\lVert z_r^{\mathrm{MPIR}}\rVert_1+S_r)S_r+S_{r+1}.
 \]
-Here $\tau_r$ bounds the MPIR arithmetic residual.
+The proof expands the difference of the two squares at $r$ and adds the
+MPIR arithmetic residual $\tau_r$ and the sample error at $r+1$.
 
 The first update uses the full prepared displacement
 $\Delta z(2\hat z_r+\Delta z)$. Each subsequent update in the
@@ -1183,17 +1402,18 @@ exact arithmetic.
 The traversal model carries the bound through accepted LA blocks.
 Rejecting a stage or falling back to a finer entry preserves the bound
 and completed iteration count at the same raw boundary. The table
-contract supplies that alignment, the sampled reference spans, and
+contract in \cref{subsec:reference-orbit-proof-la-table} supplies that alignment, the sampled reference spans, and
 a readable successor at the scalar entry. The model assumes the
 renderer counters fit their integer types and takes the rounding
 allowances and observed HDR comparisons as inputs. The bound concerns
-the orbit state at handoff. Certifying escape counts across skipped
-updates would also require enclosing the intermediate iterates.
+the orbit state at handoff. The count guarantee in
+\cref{subsec:reference-orbit-proof-escape-count} uses the same induction
+at every position inside the block.
 
 \subsection{CPU scalar rebasing after a reference cutoff}
 \label{subsec:reference-orbit-proof-scalar-rebase}
 
-The uncompressed CPU HDRx64 LA~v2 scalar tail represents the current
+The CPU HDR LA~v2 scalar-tail model represents the current
 pixel value by $w_n=\hat z_r+\Delta z$. It reads entries $r$ and $r+1$,
 updates $\Delta z$, and reconstructs the value at the new index.
 The squared-magnitude test stops the loop at values strictly above
@@ -1234,3 +1454,58 @@ chosen fraction of the smaller antialiased sample spacing,
 units (\cref{subsec:reference-orbit-proof-viewport}). The comparison
 concerns orbit-state error at the iteration actually evaluated by the
 renderer.
+
+\subsection{CPU HDR escape counts}
+\label{subsec:reference-orbit-proof-escape-count}
+
+Two orbits can be close and still lie on opposite sides of the bailout
+boundary. A certified iteration count therefore needs a margin around
+each scalar decision and a check for every exact iterate an LA block
+passes over. The count here is the number of completed updates before
+bailout, together with whether the run escaped or exhausted its budget.
+
+For an attempted scalar update at index $n$, let $w_n$ be its reconstructed
+pixel value and let $B_n$ bound $\lVert w_n-z_n(c)\rVert_1$. Let
+$\widehat M_n$ be the computed squared magnitude. If the arithmetic error
+in the magnitude measurement is at most $\epsilon_n^{\mathrm{mag}}$, then
+\[
+  |\widehat M_n-\lVert z_n(c)\rVert^2|
+  \le (2\lVert w_n\rVert+B_n)B_n+\epsilon_n^{\mathrm{mag}}
+  = H_n .
+\]
+\code{Escape.measured\_normSq\_error} adds the allowances for the two
+squares and the sum. \code{Escape.comparison\_error} factors the difference
+of squared norms, then uses the reverse triangle inequality and
+$\lVert v\rVert\le\lVert v\rVert_1$. Both paths continue when
+$\widehat M_n+H_n\le256$ and both escape when
+$\widehat M_n-H_n>256$. Equality at the threshold continues. An interval
+that straddles the threshold leaves the decision uncertified.
+\code{Escape.Tail.count\_agrees} applies the agreed branch at each
+attempt, including the case of zero remaining updates.
+
+For an accepted LA block starting at pixel index $n$ with length $L$,
+let $I_k$ be its idealized reconstructed value $k$ updates into the block.
+\code{LAv2Handoff.Block.intermediate\_le} gives its error bound $B_k^{\mathrm{LA}}$
+at every $1\le k\le L$, using the incoming state allowance, reference
+residuals, and omitted squares. The condition
+$\lVert I_k\rVert+B_k^{\mathrm{LA}}\le16$ puts the exact iterate
+$z_{n+k}(c)$ inside the bailout disk. The check includes the endpoint.
+For a synthetic illustration, take $c_\star=-1/2$, $c=17$,
+$\Delta z=0$, and $L=2$ at the origin. The two-update approximation
+ends at $-1/4$ because its parameter coefficient is zero, while the
+first exact iterate is $17$ and has already escaped.
+\code{endpoint\_alone\_misses\_escape} checks this arithmetic example
+independently of the native acceptance gates.
+
+\code{Escape.TraceMargins.safe} applies these checks to every accepted
+block with the allowance propagated from the preceding blocks. A descent
+advances zero pixel iterations. By induction, the certified blocks cover
+the full interval before the scalar handoff. Then
+\code{Escape.render\_count\_agrees} combines this interval with the
+scalar branch certificates. If LA consumes the entire iteration budget,
+the scalar part uses zero updates and the same theorem applies.
+
+The guarantee is conditional on the measured HDR values, their local
+arithmetic allowances, and the margins above. The model covers the CPU
+HDRx32 and HDRx64 paths with Approximation Transform inactive. The
+renderer uses its existing gates and bailout comparison at runtime.

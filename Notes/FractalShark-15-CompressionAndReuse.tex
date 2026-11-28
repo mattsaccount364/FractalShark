@@ -622,6 +622,9 @@ dominant sequential case.
 To accommodate both use cases efficiently, the runtime decompressor implements a
 hybrid access scheme: binary-search-based anchoring for random access, combined
 with cached linear scans for sequential access.
+For the CPU simple format, \cref{subsec:reference-orbit-proof-simple-replay}
+shows that both access paths reconstruct the same sample and bounds
+the error allowed by the rounded waypoint placement test.
 
 \paragraph{Random access via waypoint search.}
 The compressed reference orbit is stored as a strictly increasing sequence of

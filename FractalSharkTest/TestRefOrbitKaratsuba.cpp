@@ -7,6 +7,7 @@
 #include "Exceptions.h"
 #include "Fractal.h"
 #include "GpuPrecisionDispatch.h"
+#include "LAReference.h"
 #include "MenuState.h"
 #include "MenuTree.h"
 #include "PerturbationResults.h"
@@ -912,6 +913,223 @@ TEST(RefOrbitKaratsuba_StartupStorageModes)
         ASSERT_NEAR(static_cast<double>(entry.x), plainSamples[index][0], 1e-15);
         ASSERT_NEAR(static_cast<double>(entry.y), plainSamples[index][1], 1e-15);
         previousIndex = index;
+    }
+}
+
+TEST(RefOrbitCpuSampleConversion)
+{
+    MPIRPrecision restore(HighPrecision::defaultPrecisionInBits());
+    Fractal fractal(8, 8, nullptr, false, UINT64_MAX, true, GpuMode::Disabled);
+    fractal.GetRenderPool()->Drain();
+    constexpr mp_bitcnt_t precision = 2048;
+    // Keep the viewport radius representable even in plain float. The
+    // independent MPIR inputs below still exercise subnormal sample conversion.
+    ASSERT_TRUE(fractal.RecenterViewCalc(ViewAtPrecision(160)));
+    HighPrecision::defaultPrecisionInBits(precision);
+    fractal.SetNumIterations<uint64_t>(2);
+    const auto dyadic = [](unsigned exponent) {
+        HighPrecision value{1};
+        mpf_div_2exp(value.backend(), value.backend(), exponent);
+        return value;
+    };
+
+    RefOrbitCalc calculator(fractal, UINT64_MAX);
+    const auto check = [&]<class Sample, class Mantissa>(const HighPrecision &value,
+                                                         const HighPrecision &expected) {
+        calculator.ClearPerturbationResults(RefOrbitCalc::PerturbationResultType::All);
+        calculator.ResetGuess(value, -value);
+        calculator.AddPerturbationReferencePoint<uint64_t,
+                                                 Sample,
+                                                 Mantissa,
+                                                 PerturbExtras::Disable,
+                                                 RefOrbitCalc::BenchmarkMode::Enable>(fractal.GetPtz());
+        const auto *result = calculator.GetLast<uint64_t, Sample, PerturbExtras::Disable>();
+        ASSERT_TRUE(result != nullptr);
+        ASSERT_TRUE(result->GetCountOrbitEntries() >= 2);
+        const auto exactValue = [](const Sample &sample) {
+            HighPrecision exact;
+            if constexpr (std::is_floating_point_v<Sample>) {
+                mpf_set_d(exact.backend(), static_cast<double>(sample));
+            } else {
+                sample.GetHighPrecision(exact);
+            }
+            return exact;
+        };
+        ASSERT_TRUE(exactValue(result->GetOrbitData()[0].x) == HighPrecision{0});
+        ASSERT_TRUE(exactValue(result->GetOrbitData()[1].x) == expected);
+        ASSERT_TRUE(exactValue(result->GetOrbitData()[1].y) == -expected);
+    };
+    const auto allFormats = [&](const HighPrecision &value,
+                                const HighPrecision &hdr32,
+                                const HighPrecision &hdr64,
+                                const HighPrecision &plain32,
+                                const HighPrecision &plain64) {
+        check.template operator()<HDRFloat<float>, float>(value, hdr32);
+        check.template operator()<HDRFloat<double>, double>(value, hdr64);
+        check.template operator()<float, float>(value, plain32);
+        check.template operator()<double, double>(value, plain64);
+    };
+
+    const HighPrecision zero{0}, one{1};
+    // A tail beyond binary64's precision disappears before the float tie.
+    const HighPrecision floatMidpoint = one + dyadic(24);
+    const HighPrecision slightlyAbove = floatMidpoint + dyadic(55);
+    const HighPrecision carryMidpoint = one - dyadic(25);
+    const auto firstFloatSubnormal = dyadic(149);
+    const auto firstDoubleSubnormal = dyadic(1074);
+    const auto belowDoubleSubnormal = dyadic(1075);
+    for (const auto backend : {RefOrbitCalc::PerturbationAlg::STPeriodicity,
+                               RefOrbitCalc::PerturbationAlg::MTPeriodicity3,
+                               RefOrbitCalc::PerturbationAlg::MTPeriodicity9Karatsuba}) {
+        calculator.SetPerturbationAlg(backend);
+        allFormats(zero, zero, zero, zero, zero);
+        allFormats(slightlyAbove, one, floatMidpoint, one, floatMidpoint);
+        allFormats(carryMidpoint, one, carryMidpoint, one, carryMidpoint);
+        allFormats(firstFloatSubnormal,
+                   firstFloatSubnormal,
+                   firstFloatSubnormal,
+                   firstFloatSubnormal,
+                   firstFloatSubnormal);
+        allFormats(firstDoubleSubnormal,
+                   firstDoubleSubnormal,
+                   firstDoubleSubnormal,
+                   zero,
+                   firstDoubleSubnormal);
+        allFormats(belowDoubleSubnormal, belowDoubleSubnormal, belowDoubleSubnormal, zero, zero);
+    }
+}
+
+TEST(RefOrbitSimpleReplayLookupOrder)
+{
+    MPIRPrecision restore(HighPrecision::defaultPrecisionInBits());
+    Fractal fractal(8, 8, nullptr, false, UINT64_MAX, true, GpuMode::Disabled);
+    fractal.GetRenderPool()->Drain();
+    const uint64_t limit = 12;
+    constexpr mp_bitcnt_t precision = 256;
+    HighPrecision::defaultPrecisionInBits(precision);
+    const HighPrecision cx{-1}, cy{0};
+    ASSERT_TRUE(fractal.RecenterViewCalc(ViewAtPrecision(precision).Recentered(cx, cy)));
+    fractal.SetNumIterations<uint64_t>(limit - 1);
+    HighPrecision::defaultPrecisionInBits(precision);
+
+    RefOrbitCalc calculator(fractal, UINT64_MAX);
+    // Keep the exact zero returns in the sample stream for the replay test.
+    calculator.SetPerturbationAlg(RefOrbitCalc::PerturbationAlg::ST);
+    const auto check = [&, limit]<class Sample, class Mantissa>() {
+        constexpr auto storage = PerturbExtras::SimpleCompression;
+        calculator.ClearPerturbationResults(RefOrbitCalc::PerturbationResultType::All);
+        calculator.ResetGuess(cx, cy);
+        calculator.AddPerturbationReferencePoint<uint64_t,
+                                                 Sample,
+                                                 Mantissa,
+                                                 storage,
+                                                 RefOrbitCalc::BenchmarkMode::Disable>(fractal.GetPtz());
+        const auto *result = calculator.GetLast<uint64_t, Sample, storage>();
+        ASSERT_TRUE(result != nullptr);
+        ASSERT_EQ(result->GetCountOrbitEntries(), limit);
+        // Exact zeros at even indices force waypoints. The intervening -1s replay.
+        ASSERT_EQ(result->GetCompressedOrbitSize(), limit / 2);
+        for (uint64_t j = 0; j < limit / 2; ++j) {
+            ASSERT_EQ(result->GetOrbitData()[j].u.f.CompressionIndex, 2 * j);
+        }
+        RuntimeDecompressor<uint64_t, Sample, storage> cached{*result};
+        const auto asDouble = [](const Sample &value) {
+            if constexpr (std::is_floating_point_v<Sample>) {
+                return static_cast<double>(value);
+            } else {
+                return std::ldexp(static_cast<double>(value.getMantissa()), value.getExp());
+            }
+        };
+        const std::array<uint64_t, 12> reads{0, 1, 2, 2, 7, 8, 7, 3, 4, 10, 11, 0};
+        for (const auto n : reads) {
+            RuntimeDecompressor<uint64_t, Sample, storage> fresh{*result};
+            Sample cachedX, cachedY, freshX, freshY;
+            result->GetComplex(cached, n, cachedX, cachedY);
+            result->GetComplex(fresh, n, freshX, freshY);
+            ASSERT_EQ(asDouble(cachedX), asDouble(freshX));
+            ASSERT_EQ(asDouble(cachedY), asDouble(freshY));
+            ASSERT_EQ(asDouble(cachedX), n % 2 == 0 ? 0.0 : -1.0);
+            ASSERT_EQ(asDouble(cachedY), 0.0);
+        }
+    };
+    check.template operator()<HDRFloat<float>, float>();
+    check.template operator()<HDRFloat<double>, double>();
+    check.template operator()<float, float>();
+    check.template operator()<double, double>();
+}
+
+TEST(RefOrbitGeneratedCpuLaTableBoundaries)
+{
+    MPIRPrecision restore(HighPrecision::defaultPrecisionInBits());
+    Fractal fractal(8, 8, nullptr, false, UINT64_MAX, true, GpuMode::Disabled);
+    fractal.GetRenderPool()->Drain();
+    // LA parallel construction starts at 100,000 reference updates.
+    const uint64_t limit = 100'001;
+    constexpr mp_bitcnt_t precision = 256;
+    HighPrecision::defaultPrecisionInBits(precision);
+    const HighPrecision cx{-2}, cy{0};
+    ASSERT_TRUE(fractal.RecenterViewCalc(ViewAtPrecision(precision).Recentered(cx, cy)));
+    fractal.SetNumIterations<uint64_t>(limit - 1);
+    HighPrecision::defaultPrecisionInBits(precision);
+    RefOrbitCalc calculator(fractal, UINT64_MAX);
+    calculator.SetPerturbationAlg(RefOrbitCalc::PerturbationAlg::ST);
+    const auto check = [&, limit]<class Mantissa>() {
+        using Sample = HDRFloat<Mantissa>;
+        const auto asDouble = [](const Sample &value) {
+            return std::ldexp(static_cast<double>(value.getMantissa()), value.getExp());
+        };
+        calculator.ClearPerturbationResults(RefOrbitCalc::PerturbationResultType::All);
+        calculator.ResetGuess(cx, cy);
+        const auto *result =
+            calculator.GetAndCreateUsefulPerturbationResults<uint64_t,
+                                                             Sample,
+                                                             Mantissa,
+                                                             PerturbExtras::Disable,
+                                                             RefOrbitCalc::Extras::IncludeLAv2>(
+                fractal.GetPtz());
+        ASSERT_TRUE(result != nullptr);
+        ASSERT_EQ(result->GetCountOrbitEntries(), limit);
+        const auto *reference = result->GetLaReference();
+        ASSERT_TRUE(reference != nullptr);
+        ASSERT_TRUE(reference->GetLAStageCount() >= 2);
+        const auto last = result->GetCountOrbitEntries() - 1;
+        const auto &stages = reference->GetLAStages();
+        const auto &rows = reference->GetLAs();
+        std::vector<uint64_t> finerCuts;
+        for (uint64_t level = 0; level < reference->GetLAStageCount(); ++level) {
+            const auto &stage = stages[level];
+            if (level != 0) {
+                ASSERT_FALSE(HdrCompareToBothPositiveReducedGT(stage.LAThresholdC,
+                                                               stages[level - 1].LAThresholdC));
+            }
+            std::vector<uint64_t> cuts;
+            uint64_t start = 0;
+            for (uint64_t slot = 0; slot < stage.MacroItCount; ++slot) {
+                cuts.push_back(start);
+                const auto &row = rows[stage.LAIndex + slot];
+                const auto &metadata = row.GetLAi();
+                ASSERT_TRUE(metadata.StepLength > 0 && metadata.StepLength <= last - start);
+                if (level == 0) {
+                    ASSERT_EQ(metadata.NextStageLAIndex, start);
+                } else {
+                    ASSERT_TRUE(metadata.NextStageLAIndex < finerCuts.size());
+                    ASSERT_EQ(finerCuts[metadata.NextStageLAIndex], start);
+                }
+                ASSERT_EQ(asDouble(row.getRef().getRe()), asDouble(result->GetOrbitData()[start].x));
+                ASSERT_EQ(asDouble(row.getRef().getIm()), 0.0);
+                start += metadata.StepLength;
+            }
+            ASSERT_EQ(start, last);
+            const auto &terminal = rows[stage.LAIndex + stage.MacroItCount];
+            ASSERT_EQ(asDouble(terminal.getRef().getRe()), asDouble(result->GetOrbitData()[last].x));
+            finerCuts = std::move(cuts);
+        }
+    };
+    for (const auto threading : {LAParameters::LAThreadingAlgorithm::SingleThreaded,
+                                 LAParameters::LAThreadingAlgorithm::MultiThreaded}) {
+        fractal.GetLAParameters().SetThreading(threading);
+        check.template operator()<float>();
+        check.template operator()<double>();
     }
 }
 

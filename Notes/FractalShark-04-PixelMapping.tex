@@ -173,3 +173,22 @@ by $2^{-23}$. A step much smaller than that spacing can disappear when added to 
 rounded absolute coordinate. The relevant spacing depends on the coordinate's
 magnitude, whereas a reference-relative map avoids that large addition. HDR extends
 the representable exponent range; the mantissa type still determines its precision.
+
+\paragraph{Checked CPU LA v2 offset.}
+For a calculation grid with $N_x$ columns and $N_y$ rows,
+\code{CpuPixelOffset.screenSample\_eq} identifies the exact CPU sample at
+screen coordinates $(x,y)$ with lower-left grid coordinates $(x,N_y-y)$.
+Row zero uses the upper viewport edge. The CPU renderer forms the offset by
+scaling the signed pitches by the indices and subtracting the reference
+anchor relative to the same corner.
+
+\code{CpuPixelOffset.offset\_error\_le} bounds the discrepancy
+$\lVert c_\star+\widehat{\Delta c}-c\rVert_1$ used by the LA and scalar
+perturbation enclosures. The proof uses the modeled MPIR subtraction
+bound for both the span and the anchor displacement. The axis budget
+also includes local allowances for division, conversion and reduction,
+conversion of the index to the mantissa type, and the final multiply
+and subtract. It assumes that the positive grid extents reach the
+divisions as exact integers and that the represented arithmetic satisfies
+the supplied local contracts. The target sample uses the represented
+viewport bounds and reference anchor.

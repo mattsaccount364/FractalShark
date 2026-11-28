@@ -246,13 +246,42 @@ noncomputable def Block.endpointError {p : Prefix} {s : State p} {row : Row} {an
   b.evaluationError + norm1 row.stored.zCoeff * b.preparationError +
     norm1 (exactPrepared s) * b.zCoeffError + norm1 offset * b.cCoeffError
 
+def spanBudget {p : Prefix} (r : Fin p.last) (referenceBudget : Fin p.last → ℝ)
+    (k : ℕ) : ℝ :=
+  if h : r.val + k < p.last then referenceBudget ⟨r.val + k, h⟩ else 0
+
+noncomputable def Block.intermediateBound {p : Prefix} {s : State p} {row : Row}
+    {anchor offset : ℂ} (b : Block s row anchor offset) (c : ℂ)
+    (referenceBudget : Fin p.last → ℝ) (stageThreshold incoming : ℝ) (k : ℕ) : ℝ :=
+  blockBound (spanSample p s.cursor) anchor s.delta offset c (spanBudget s.cursor referenceBudget)
+    (2 * row.preparedThreshold + b.preparationError) (2 * stageThreshold) incoming k
+
+theorem Block.intermediate_le {p : Prefix} {s : State p} {row : Row} {anchor offset c : ℂ}
+    (b : Block s row anchor offset) (referenceBudget : Fin p.last → ℝ)
+    (href : ∀ r, norm1 (p.residual anchor r) ≤ referenceBudget r)
+    (stageThreshold : ℝ) (hc : chebyshev offset < stageThreshold)
+    {incoming : ℝ} (hin : norm1 (s.value - orbit c s.iteration) ≤ incoming)
+    {k : ℕ} (hk : k ≤ row.length) :
+    norm1 (idealValue (spanSample p s.cursor) s.delta offset k - orbit c (s.iteration + k)) ≤
+      b.intermediateBound c referenceBudget stageThreshold incoming k := by
+  have hr (j : ℕ) (hj : j < k) :
+      norm1 (referenceResidual (spanSample p s.cursor) anchor j) ≤
+        spanBudget s.cursor referenceBudget j := by
+    have hfit := b.fits
+    have hvalid : s.cursor.val + j < p.last := by omega
+    rw [spanSample_residual p s.cursor anchor j (by omega)]
+    simpa only [spanBudget, dite_eq_left hvalid] using href ⟨s.cursor.val + j, hvalid⟩
+  have hstart : norm1 (idealValue (spanSample p s.cursor) s.delta offset 0 -
+      orbit c s.iteration) ≤ incoming := by
+    simpa only [idealValue, spanSample_zero, State.value] using hin
+  have hoffset : norm1 offset ≤ 2 * stageThreshold :=
+    (norm1_le_twice_chebyshev offset).trans (by linarith only [hc])
+  exact blockBound_le _ anchor _ _ c _ s.iteration k hr b.prepared_le hoffset hstart
+
 noncomputable def Block.bound {p : Prefix} {s : State p} {row : Row} {anchor offset : ℂ}
     (b : Block s row anchor offset) (c : ℂ) (referenceBudget : Fin p.last → ℝ)
     (stageThreshold incoming : ℝ) (reset : Bool) : ℝ :=
-  let localBudget := fun k =>
-    if h : s.cursor.val + k < p.last then referenceBudget ⟨s.cursor.val + k, h⟩ else 0
-  blockBound (spanSample p s.cursor) anchor s.delta offset c localBudget
-    (2 * row.preparedThreshold + b.preparationError) (2 * stageThreshold) incoming row.length +
+  b.intermediateBound c referenceBudget stageThreshold incoming row.length +
     b.endpointError + if reset then b.reconstructionError else 0
 
 noncomputable def Block.commit {p : Prefix} {s : State p} {row : Row} {anchor offset : ℂ}
@@ -272,20 +301,8 @@ theorem Block.commit_le {p : Prefix} {s : State p} {row : Row} {anchor offset c 
     norm1 ((b.commit reset hnext).value - orbit c (b.commit reset hnext).iteration) ≤
       b.bound c referenceBudget stageThreshold incoming reset := by
   let x := spanSample p s.cursor
-  let localBudget := fun k =>
-    if h : s.cursor.val + k < p.last then referenceBudget ⟨s.cursor.val + k, h⟩ else 0
-  have hr (k : ℕ) (hk : k < row.length) :
-      norm1 (referenceResidual x anchor k) ≤ localBudget k := by
-    have hfit := b.fits
-    have hvalid : s.cursor.val + k < p.last := by omega
-    rw [spanSample_residual p s.cursor anchor k (by omega)]
-    simpa only [localBudget, dite_eq_left hvalid] using href ⟨s.cursor.val + k, hvalid⟩
-  have hstart : norm1 (idealValue x s.delta offset 0 - orbit c s.iteration) ≤ incoming := by
-    simpa only [idealValue, x, spanSample_zero, State.value] using hin
-  have hoffset : norm1 offset ≤ 2 * stageThreshold :=
-    (norm1_le_twice_chebyshev offset).trans (by linarith only [hc])
-  have hblock := blockBound_le x anchor s.delta offset c localBudget s.iteration row.length
-    hr b.prepared_le hoffset hstart
+  have hblock := b.intermediate_le referenceBudget href stageThreshold hc hin
+    (Nat.le_refl row.length)
   have hout : norm1 (b.output - linearDelta x s.delta offset row.tail) ≤ b.endpointError := by
     simpa only [linearDelta, x, spanSample_zero, exactPrepared, Block.endpointError] using
       evaluatedDelta_le (coefficients x row.tail) row.stored (exactPrepared s)

@@ -1,6 +1,6 @@
 module
 
-import FractalSharkProofs.ReferenceOrbit.LAv2Handoff
+import FractalSharkProofs.ReferenceOrbit.Escape
 import Mathlib.Tactic.NormNum
 
 namespace FractalSharkProofs.ReferenceOrbit
@@ -208,22 +208,48 @@ private noncomputable def firstBlock : Block fineStart.state active (-1) 0 :=
 private noncomputable def secondBlock : Block fineNext.state active (-1) 0 :=
   exactBlock fineNext.state (by decide) rfl
 
-private noncomputable def multiTrace :
-    Trace table (-1) 0 3 (initial table (by decide) rfl) scalarStart := by
-  refine .snoc (m := fineLast) (.snoc (m := fineNext) (.snoc (m := fineStart)
-    (.snoc (.nil _) ?_) ?_) ?_) ?_
+private noncomputable def twoBlocks (remaining : ℕ) :
+    Trace table (-1) 0 (remaining + 2) (initial table (by decide) rfl) fineLast := by
+  refine .snoc (m := fineNext) (.snoc (m := fineStart) (.snoc (.nil _) ?_) ?_) ?_
   · exact Transition.fallback rejected rfl rfl rfl (stageValid 2)
-      (.inr (by norm_num [rejected, table, chebyshev])) (by decide) rfl
-  · refine Transition.accepted active firstBlock (by decide) rfl rfl (by decide)
+      (.inr (by norm_num [rejected, table, chebyshev])) (by change 0 < remaining + 2; omega) rfl
+  · refine Transition.accepted active firstBlock (by decide) rfl rfl
+      (by change 1 ≤ remaining + 2; omega)
       (stageValid 1) rfl false ?_ rfl (fun _ => by decide) rfl
     simp only [Bool.false_eq_true, false_iff]
     exact fun h => h.elim (noMagnitudeRebase _) (by decide)
-  · refine Transition.accepted active secondBlock (by decide) rfl rfl (by decide)
+  · refine Transition.accepted active secondBlock (by decide) rfl rfl
+      (by change 2 ≤ remaining + 2; omega)
       (stageValid 1) rfl false ?_ rfl (fun _ => by decide) rfl
     simp only [Bool.false_eq_true, false_iff]
     exact fun h => h.elim (noMagnitudeRebase _) (by decide)
-  · exact Transition.fallback lastRejected rfl rfl rfl (stageValid 1)
-      (.inr (by norm_num [lastRejected, table, chebyshev])) (by decide) rfl
+
+private noncomputable def multiTrace :
+    Trace table (-1) 0 3 (initial table (by decide) rfl) scalarStart :=
+  .snoc (twoBlocks 1) (Transition.fallback lastRejected rfl rfl rfl (stageValid 1)
+    (.inr (by norm_num [lastRejected, table, chebyshev])) (by decide) rfl)
+
+-- When LA uses the whole budget, no scalar comparison is needed.
+example (a : Arithmetic) :
+    ((run a 0 0 fineLast.state).observed.1, (run a 0 0 fineLast.state).observed.2.isSome) =
+      ((direct (-1) 2 0).1, (direct (-1) 2 0).2.isSome) := by
+  have safe : Escape.TraceSafe (-1) (twoBlocks 0) := by
+    refine ⟨⟨⟨trivial, ?_⟩, ?_⟩, ?_⟩
+    · intro n hlo hhi
+      change 0 < n at hlo
+      change n ≤ 0 at hhi
+      omega
+    · intro n hlo hhi
+      change 0 < n at hlo
+      change n ≤ 1 at hhi
+      obtain rfl : n = 1 := by omega
+      norm_num [orbit, Complex.normSq_apply]
+    · intro n hlo hhi
+      change 1 < n at hlo
+      change n ≤ 2 at hhi
+      obtain rfl : n = 2 := by omega
+      norm_num [orbit, Complex.normSq_apply]
+  exact Escape.render_count_agrees rfl (by decide) safe (.done fineLast.state)
 
 example (c : ℂ) : (initial table (by decide) rfl).state.value = orbit c 0 :=
   initial_exact table (by decide) rfl c
@@ -246,8 +272,9 @@ private noncomputable def zeroTrace :
 example (c : ℂ) : zeroTrace.bound c (fun _ => 0) 0 = 0 := rfl
 
 example : multiTrace.bound (-1) (fun _ => 0) 0 = 0 := by
-  norm_num [multiTrace, Trace.bound, Transition.bound, Block.bound, Block.endpointError,
-    blockBound, table, firstBlock, secondBlock, exactBlock, active, Row.length]
+  norm_num [multiTrace, twoBlocks, Trace.bound, Transition.bound, Block.bound, Block.endpointError,
+    Block.intermediateBound, spanBudget, blockBound, table, firstBlock, secondBlock, exactBlock,
+    active, Row.length]
 
 example : norm1 (scalarStart.state.value - orbit (-1) scalarStart.state.iteration) ≤
     multiTrace.bound (-1) (fun _ => 0) 0 := by

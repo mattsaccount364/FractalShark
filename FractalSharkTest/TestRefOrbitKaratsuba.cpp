@@ -3855,6 +3855,7 @@ TEST(RefOrbitDynamicPrecision_FixedViewportBudget)
 
 TEST(RefOrbitDynamicPrecision_RadiusCounterexample)
 {
+    constexpr mp_bitcnt_t witnessBits = 448;
     constexpr mp_bitcnt_t centerOffsetBits = 400;
     constexpr mp_bitcnt_t zoomBits = 450;
     constexpr mp_bitcnt_t coordinateBits = 832;
@@ -3893,6 +3894,23 @@ TEST(RefOrbitDynamicPrecision_RadiusCounterexample)
             // The renderer's conversion can agree with fixed MT9 even when
             // the tighter test of the internal orbit's absolute error fails.
             ASSERT_TRUE(state.Certified);
+            if (m_Dynamic && m_Bits == witnessBits && state.StateIteration == lastIndex) {
+                ASSERT_TRUE(state.Step != nullptr);
+                const auto &disk = state.Step->OutputError;
+                ASSERT_TRUE(disk.IsFinite());
+                // The Lean derivative-centered bound is less than 18.5
+                // of these units. Compare it with the actual native disk.
+                constexpr unsigned baselineUnits = 21;
+                MpfValue baseline(witnessBits);
+                mpf_set_ui(baseline.Get(), baselineUnits);
+                mpf_div_2exp(baseline.Get(), baseline.Get(), witnessBits);
+                ASSERT_FALSE(FractalShark::RefOrbitErrorBound::Less(
+                    disk, FractalShark::RefOrbitErrorBound::FromMpfLower(baseline.Get())));
+                FractalSharkLog::LogLine(__FILE__, __LINE__)
+                    << "MT9 radius witness at Z" << state.StateIteration
+                    << ": runtime difference disk in units of 2^-448 = "
+                    << std::exp2(disk.Log2() + witnessBits);
+            }
         }
 
         void
@@ -3924,7 +3942,7 @@ TEST(RefOrbitDynamicPrecision_RadiusCounterexample)
     PointZoomBBConverter view(centerX, centerY, zoom, PointZoomBBConverter::TestMode::Disabled);
     view.SquareAspectRatio(dimension, dimension);
 
-    for (const auto bits : {mp_bitcnt_t{448}, mp_bitcnt_t{704}}) {
+    for (const auto bits : {witnessBits, mp_bitcnt_t{704}}) {
         for (const bool dynamic : {false, true}) {
             // Values near 2 have limb exponent one. The guard limb gives
             // the full square a grid of 2^-(bits + limbBits). The first lower
@@ -3977,6 +3995,55 @@ TEST(RefOrbitDynamicPrecision_RadiusCounterexample)
             ASSERT_EQ(observer.m_Checked, lastIndex);
         }
     }
+
+    RenderTests::ScopedDirectory directory("RefOrbitDynamicPrecision_RadiusCounterexample");
+    const auto renderAlgorithm =
+        GetRenderAlgorithmTupleEntry(RenderAlgorithmEnum::Cpu64PerturbedBLAV2HDR);
+    const auto renderWitness = [&](RefOrbitCalc::PerturbationAlg backend, const char *basename) {
+        HighPrecision::defaultPrecisionInBits(coordinateBits);
+        Fractal render(dimension, dimension, nullptr, false, UINT64_MAX, true, GpuMode::Disabled);
+        render.GetRenderPool()->Drain();
+        render.ResetDimensions(dimension, dimension, 1);
+        render.SetOfflineView(view);
+        ASSERT_TRUE(render.GetPtz().GetMinX() == view.GetMinX());
+        ASSERT_TRUE(render.GetPtz().GetMaxX() == view.GetMaxX());
+        ASSERT_TRUE(render.GetPtz().GetMinY() == view.GetMinY());
+        ASSERT_TRUE(render.GetPtz().GetMaxY() == view.GetMaxY());
+        render.SetIterType(IterTypeEnum::Bits64);
+        render.SetNumIterations<uint64_t>(lastIndex + 1);
+        ASSERT_TRUE(render.SetRenderAlgorithm(renderAlgorithm));
+        render.SetPerturbationAlg(backend);
+
+        // Keep the viewport endpoints at their own precision. The direct render
+        // creates its reference on this thread at the witness's MPIR default.
+        constexpr auto reducedBits = witnessBits - limbBits;
+        HighPrecision::defaultPrecisionInBits(witnessBits);
+        render.CalcFractal(true);
+        render.GetRenderPool()->Drain();
+        RefOrbitDetails details;
+        render.GetSomeDetails(details);
+        ASSERT_EQ(details.UncompressedIters, lastIndex + 1);
+        if (backend == RefOrbitCalc::PerturbationAlg::MTPeriodicity9KaratsubaDynamicPrecision) {
+            const auto tier = "[min " + std::to_string(reducedBits) + " bits,";
+            ASSERT_TRUE(details.PerturbationAlg.find(tier) != std::string::npos);
+        }
+
+        std::vector<IterTypeFull> iterations;
+        iterations.reserve(dimension * dimension);
+        const auto &buffer = render.GetCurIters();
+        for (size_t y = 0; y < dimension; ++y) {
+            for (size_t x = 0; x < dimension; ++x) {
+                iterations.push_back(buffer.GetItersArrayValSlow(x, y));
+            }
+        }
+        return std::pair{std::move(iterations), SavePixels(render, basename)};
+    };
+
+    const auto fixed = renderWitness(RefOrbitCalc::PerturbationAlg::MTPeriodicity9Karatsuba, "fixed");
+    const auto dynamic =
+        renderWitness(RefOrbitCalc::PerturbationAlg::MTPeriodicity9KaratsubaDynamicPrecision, "dynamic");
+    ASSERT_TRUE(fixed.first == dynamic.first);
+    ASSERT_TRUE(fixed.second == dynamic.second);
 }
 
 TEST(RefOrbitDynamicPrecision_FractadynePeriod410594Diagnostics)

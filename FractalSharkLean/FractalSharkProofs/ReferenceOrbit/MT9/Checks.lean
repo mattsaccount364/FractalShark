@@ -3,7 +3,10 @@ module
 import FractalSharkProofs.ReferenceOrbit.MT9.FixedAllowance
 import FractalSharkProofs.ReferenceOrbit.MT9.Certificate
 import FractalSharkProofs.ReferenceOrbit.MT9.RadiusWitness
+import FractalSharkProofs.ReferenceOrbit.MT9.ViewportTransfer
+import Mathlib.Tactic.IntervalCases
 import Mathlib.Tactic.NormNum
+import Mathlib.Tactic.Ring
 
 namespace FractalSharkProofs.ReferenceOrbit.MT9
 
@@ -78,6 +81,92 @@ example : CertificateStatus.invalid.accepted = false := rfl
 example : (publish ((⟨none⟩ : Diagnostics).record 3 .unsupported) 9 .ambiguous (42 : ℕ)) =
     (⟨some (3, .unsupported)⟩, 42) := rfl
 
+
+private theorem realStepBound (d next c g gNext bias bound drift fixedError : ℝ) :
+    derivativeRemainderBound (d : ℂ) (next : ℂ) (c : ℂ) (g : ℂ) (gNext : ℂ) (bias : ℂ)
+        bound drift fixedError =
+      2 * |d| * bound + drift ^ 2 +
+        |next - (d ^ 2 + c) - bias - bias * (gNext - (2 * d * g + 1))| + fixedError := by
+  have htwo : (2 : ℂ) = ((2 : ℝ) : ℂ) := rfl
+  have hone : (1 : ℂ) = ((1 : ℝ) : ℂ) := rfl
+  unfold derivativeRemainderBound derivativeDefect orbitResidual
+  simp only [htwo, hone, ← Complex.ofReal_pow, ← Complex.ofReal_add, ← Complex.ofReal_sub,
+    ← Complex.ofReal_mul, Complex.norm_real, Real.norm_eq_abs]
+
+private theorem realDriftBound (g bias disk bound : ℝ) :
+    derivativeDriftBound (g : ℂ) (bias : ℂ) disk bound = min disk (|bias * g| + bound) := by
+  rw [derivativeDriftBound, ← Complex.ofReal_mul, Complex.norm_real, Real.norm_eq_abs]
+
+-- Two equal signed residuals of 1/16, starting from the common Z1 = -1/2.
+private noncomputable def cancellationDynamic : ℕ → ℝ
+  | 0 => -1 / 2
+  | 1 => -3 / 16
+  | _ => -103 / 256
+
+private noncomputable def cancellationFixed : ℕ → ℝ
+  | 0 => -1 / 2
+  | 1 => -1 / 4
+  | _ => -7 / 16
+
+private noncomputable def cancellationDerivative : ℕ → ℝ
+  | 0 => 0
+  | 1 => 1
+  | _ => 5 / 8
+
+private noncomputable def cancellationDisk : ℕ → ℝ
+  | 0 => 0
+  | 1 => 1 / 16
+  | _ => 23 / 256
+
+private noncomputable def cancellationRemainder : ℕ → ℝ
+  | 0 => 0
+  | 1 => 0
+  | _ => 1 / 256
+
+-- The second update adds the same residual, but transports the first one
+-- with a negative multiplier. The old disk adds the two magnitudes.
+example : (2 * |(-3 / 16 : ℝ)| * (1 / 16) + (1 / 16) ^ 2 + 1 / 16) = 23 / 256 := by
+  norm_num
+
+example : ‖(cancellationDynamic 2 : ℂ) - (cancellationFixed 2 : ℂ)‖ ≤ (11 / 256 : ℝ) := by
+  have hOne : ‖(1 : ℂ)‖ = 1 := Complex.norm_of_nonneg (by norm_num : (0 : ℝ) ≤ 1)
+  have h := derivative_disk_prefix (fun n => (cancellationDynamic n : ℂ))
+    (fun n => (cancellationFixed n : ℂ)) (fun n => (cancellationDerivative n : ℂ))
+    ((-1 / 2 : ℝ) : ℂ) ((1 / 16 : ℝ) : ℂ)
+    cancellationDisk cancellationRemainder (fun _ => 0) 0 2 rfl
+    (by norm_num [cancellationDerivative]) (by norm_num [cancellationRemainder])
+    (by
+      intro n _ hn
+      interval_cases n <;>
+        norm_num [cancellationDynamic, cancellationFixed, cancellationDisk, ← Complex.ofReal_sub,
+          Complex.norm_real, Real.norm_eq_abs, hOne])
+    (by
+      intro n _ hn
+      interval_cases n <;>
+        norm_num [orbitResidual, cancellationFixed, ← Complex.ofReal_pow, ← Complex.ofReal_add,
+          ← Complex.ofReal_sub, Complex.norm_real, Real.norm_eq_abs])
+    (by
+      intro n _ hn
+      interval_cases n <;> rw [realStepBound, realDriftBound] <;>
+        norm_num [cancellationDynamic, cancellationDerivative, cancellationDisk,
+          cancellationRemainder, min_eq_left, min_eq_right])
+    2 (by decide) (by decide)
+  rw [realDriftBound] at h
+  norm_num [cancellationDerivative, cancellationDisk, cancellationRemainder, min_eq_right] at h ⊢
+  exact h
+
+-- A zero derivative can be used directly, including at a cancellation.
+example : derivativeDefect (-1 / 2) 1 0 = 0 := by unfold derivativeDefect; ring
+example : derivativeDriftBound 0 (1 / 16) 2 1 = 1 := by
+  norm_num [derivativeDriftBound, min_eq_right]
+
+-- At an aligned positive state the magnitude disk can be better. An
+-- overlarge derivative prediction is discarded by the minimum.
+example : derivativeDriftBound ((3 : ℝ) : ℂ) ((1 / 16 : ℝ) : ℂ)
+    (2 * (1 / 16) + (1 / 16) ^ 2) (1 / 16 + (1 / 16) ^ 2) = (33 / 256 : ℝ) := by
+  rw [realDriftBound]
+  norm_num [min_eq_left]
+
 #print axioms assembled_product
 #print axioms product_of_store
 #print axioms batch_fits
@@ -93,6 +182,10 @@ example : (publish ((⟨none⟩ : Diagnostics).record 3 .unsupported) 9 .ambiguo
 #print axioms dynamic_local_error
 #print axioms fixed_rounding_allowance
 #print axioms disk_prefix
+#print axioms anchored_derivative_defect
+#print axioms derivative_remainder_identity
+#print axioms derivative_disk_prefix
+#print axioms viewport_of_recommendation_derivative
 #print axioms dynamic_viewport_bound
 #print axioms fastTail_two_words
 #print axioms fast_gaps
@@ -109,5 +202,7 @@ example : (publish ((⟨none⟩ : Diagnostics).record 3 .unsupported) 9 .ambiguo
 #print axioms RadiusWitness.counterexample
 #print axioms RadiusWitness.same_radius_failure
 #print axioms RadiusWitness.meets_at_recommendation
+#print axioms RadiusWitness.witness_derivative_improves
+#print axioms RadiusWitness.witness_derivative_drift
 
 end FractalSharkProofs.ReferenceOrbit.MT9

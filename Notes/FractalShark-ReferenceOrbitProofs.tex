@@ -97,7 +97,8 @@ relative to \code{FractalSharkProofs}.
   (\cref{subsec:reference-orbit-proof-mt9-exact,subsec:reference-orbit-proof-mt9-precision}).
 \item[MT9 dynamic orbit.]
   \code{MT9.dynamic\_local\_error}, \code{MT9.fixed\_rounding\_allowance},
-  and \code{MT9.disk\_prefix} bound the dynamic-to-fixed difference
+  \code{MT9.disk\_prefix}, and \code{MT9.derivative\_disk\_prefix} bound
+  the dynamic-to-fixed difference
   (\cref{subsec:reference-orbit-proof-mt9-dynamic}).
 \item[Conversion certificates.]
   \code{MT9.accepted\_prefix\_equivalence} and
@@ -426,6 +427,18 @@ compute from the same copied center at the original precision.
 MT9 Dynamic tracks a bound on the difference during its own run,
 so a second orbit calculation is unnecessary.
 
+Before an update, the scheduler uses the current working state to estimate
+the next parameter derivative \(\widetilde d_{n+1}\). Given the operand scale
+estimate \(S_n\), the proposed bit count is
+\[
+  P_{\mathrm{full}}+\log_2 S_n-\log_2\lVert\widetilde d_{n+1}\rVert_\infty+112 .
+\]
+The scheduler rounds the proposal up to a precision tier. Startup and
+unusable proposals use full precision. A large derivative can therefore
+lead to fewer limbs, which can increase clipping and rounding. The
+derivative used for the near-return check is computed separately
+(\cref{subsec:ref-orbit-dynamic-sensitivity,subsec:reference-orbit-proof-periodicity}).
+
 At iteration \(n\), the theorem \code{MT9.disk\_prefix} proves that the
 fixed state \(z_n^{\mathrm F}\) lies within distance \(E_n\) of the
 dynamic state \(z_n^{\mathrm D}\) in the complex plane. The inequality
@@ -443,17 +456,63 @@ accumulated. The proof applies to every permitted sequence of working
 precisions under the limb and outward-rounding assumptions in
 \cref{subsec:ref-orbit-dynamic-enclosure}.
 
-The radius gives a bound on the extra error due to dynamic precision.
+The theorem \code{MT9.derivative\_disk\_prefix} gives a second bound that
+retains the sign and direction of part of the rounding drift. Let
+\(u_n=z_n^{\mathrm D}-z_n^{\mathrm F}\), and let \(\lambda\) be the
+signed residual of the first reduced update. To obtain that residual,
+subtract \((z_n^{\mathrm D})^2+\widetilde c_\star\) from the next computed
+state, using the state before clipping in the square. The difference
+therefore includes the precision change and the subsequent arithmetic.
+Starting with \(g_n=0\) just before that update, advance \(g\) by the
+scheduler's parameter-derivative recurrence. An approximate sequence
+can be used with its measured signed recurrence defect
+\(\xi_n=g_{n+1}-(2z_n^{\mathrm D}g_n+1)\).
+
+The product \(\lambda g_n\) follows the part of the drift that would
+result from adding the same signed residual at each step. The remaining
+drift \(v_n=u_n-\lambda g_n\) satisfies the exact identity
+\begin{equation}
+  v_{n+1}=2z_n^{\mathrm D}v_n-u_n^2+
+    (\rho_n^{\mathrm D}-\lambda-\lambda\xi_n)-\rho_n^{\mathrm F},
+  \label{eq:reference-orbit-proof-mt9-derivative-remainder}
+\end{equation}
+where the \(\rho_n\) terms are the signed arithmetic residuals.
+Lean encloses \(v_n\) with a radius \(B_n\), using the signed dynamic
+residual from the trace and the existing allowance for the unknown
+fixed residual. The term \(u_n^2\) retains the full quadratic contribution.
+The resulting drift bound is
+\[
+  \min\!\left(E_n,\;\lvert\lambda g_n\rvert+B_n\right).
+\]
+Using the minimum preserves the original disk's guarantee when the
+signed component offers little benefit. The formula has no division by
+the derivative and also applies when \(g_n\) is zero. The derivative-based
+check runs over the trace in Lean. Runtime conversion certification uses
+the original disk.
+
+For a two-update example, start with equal states at \(-1/2\), use the
+parameter \(-1/2\), and give each dynamic update the same positive
+residual \(1/16\). The first dynamic result is \(-3/16\), so the next
+linear multiplier is \(-3/8\). The old disk adds the magnitudes of the
+transported residual and the new one, giving \(23/256\). The derivative
+instead carries their signed sum. At the second endpoint \(g=5/8\),
+and the quadratic remainder contributes at most \(1/256\). The resulting
+bound is \(11/256\) using the same residuals.
+
+Either radius bounds the extra error due to dynamic precision.
 If the calculator bounds the fixed orbit's error against the exact orbit
-by \(F_n\), then \(F_n+2E_n\) bounds the dynamic orbit's error in the
-componentwise norm. The real and imaginary differences between the two
-MT9 states are each at most \(E_n\). When the sum fits the viewport budget
+by \(F_n\), adding twice the selected radius bounds the dynamic orbit's
+error in the componentwise norm. That radius bounds each component.
+The theorem \code{MT9.viewport\_of\_recommendation\_\allowbreak derivative} uses the
+smaller radius whenever it is available. When the sum fits the viewport budget
 at every iteration included in the reference output, MT9 Dynamic meets the
 same tolerance at the original starting precision. A sum above the
 budget leaves accuracy undecided. The worked example in
 \cref{subsec:reference-orbit-proof-mt9-viewport} uses this test to show
 that a run starting at 448 bits can drop to 384 bits and still meet
-the quarter-sample tolerance.
+the quarter-sample tolerance. The narrow-radius witness in
+\cref{subsec:reference-orbit-proof-mt9-counterexample} compares the two
+bounds at the first precision reduction.
 
 \subsection{MT9 accepted conversion certificates}
 \label{subsec:reference-orbit-proof-mt9-certificate}
@@ -1009,14 +1068,27 @@ the exact sum on that grid. Lean replays the fixed and dynamic
 arithmetic with exact dyadic operations and encloses the mathematical
 orbit by rounding the interval endpoints outward. The replay's range
 and error flags preserve their checks across the verified prefix.
-The native test
-verifies the precision change, the number of samples in the
-reference output, and agreement of the internal MPIR states with
-the dyadic replay. The runtime conversion certificate accepts every
-sample in the tested prefix. Those checks establish that the
-references supplied for rendering agree at the stored precision.
-The tighter viewport tolerance concerns bits of the internal MPIR
-states that the stored samples do not retain.
+At index 91, the native test measures the runtime disk at about
+\(21\cdot2^{-448}\). The Lean theorem
+\code{MT9.RadiusWitness.\allowbreak witness\_derivative\_drift} uses the
+same fixed-step rounding allowance, and
+\code{witness\_derivative\_improves} checks that the new bound is less
+than \(18.5\cdot2^{-448}\). At this first reduced step \(g\) advances
+from zero to one, so the gain here comes from measuring the complete
+signed residual. The two-update example above shows how the derivative
+can also retain cancellation between updates. The tighter bound still
+exceeds the viewport budget here.
+The replay's lower bound on the actual error establishes the failure
+of the internal orbit to meet that budget.
+
+The native test \code{RefOrbitDynamicPrecision\_\allowbreak RadiusCounterexample}
+also verifies the precision change, the length of the reference output,
+and the agreement of the internal MPIR states with the dyadic replay.
+Both references convert to the same stored samples through index 91.
+Rendering the same \(1024\times1024\) view at 448 starting bits with CPU
+HDRx64 LA~v2 gives identical iteration buffers and identical decoded PNG
+pixels. For this view and iteration limit, the internal orbit difference
+is below the resolution of the stored samples.
 
 For the same view, the calculator recommends 704 starting bits.
 Both orbits meet the quarter-sample tolerance through index 91 at

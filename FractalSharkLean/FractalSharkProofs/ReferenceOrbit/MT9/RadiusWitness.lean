@@ -1,6 +1,7 @@
 module
 
 public import FractalSharkProofs.ReferenceOrbit.MT9.RealAxis
+public import FractalSharkProofs.ReferenceOrbit.MT9.Derivative
 public import FractalSharkProofs.ReferenceOrbit.PrecisionEstimate.Budget
 import Mathlib.Tactic.Linarith
 import Mathlib.Tactic.NormNum
@@ -241,5 +242,92 @@ theorem meets_at_recommendation {dynamic : Bool} (trace : Trace 704 dynamic) (n 
   rw [trace.matches_replay (check704 dynamic).1 n hn]
   rw [← show budget 704 = tolerance by rfl]
   exact error_lt_budget 704 dynamic n hn (check704 dynamic).2
+
+
+/-- Compare the derivative-centered bound at the first reduced update with
+the disk exposed by the native witness. The fixed allowance is the same
+sixteen-quanta allowance used by the runtime at this exponent. -/
+def witnessSignedResidual : ℚ :=
+  (replay 448 true witnessIndex).real -
+    ((replay 448 true (witnessIndex - 1)).real ^ 2 + center.x)
+
+def witnessDerivativeBound : ℚ := |witnessSignedResidual| + 16 * grid 448
+
+set_option maxRecDepth 100000 in
+set_option maxHeartbeats 8000000 in
+theorem witness_derivative_improves : witnessDerivativeBound < (37 / 2) * grid 448 := by
+  decide +kernel
+
+set_option maxRecDepth 100000 in
+set_option maxHeartbeats 8000000 in
+private theorem witnessCommonInput :
+    (replay 448 true (witnessIndex - 1)).real = (replay 448 false (witnessIndex - 1)).real := by
+  decide +kernel
+
+set_option maxRecDepth 100000 in
+set_option maxHeartbeats 8000000 in
+private theorem witnessFixedInputSmall :
+    |(replay 448 false (witnessIndex - 1)).real| ≤ (2 : ℚ) := by
+  decide +kernel
+
+private theorem norm_realValue (x : ℚ) : ‖realValue x‖ = |(x : ℝ)| :=
+  Complex.norm_real _
+
+private theorem real_residual (c d next : ℚ) :
+    orbitResidual (realValue c) (realValue d) (realValue next) =
+      realValue (next - (d ^ 2 + c)) := by
+  change orbitResidual ((c : ℝ) : ℂ) ((d : ℝ) : ℂ) ((next : ℝ) : ℂ) = _
+  change _ = (((next - (d ^ 2 + c) : ℚ) : ℝ) : ℂ)
+  simp only [orbitResidual, Rat.cast_sub, Rat.cast_pow, Rat.cast_add,
+    Complex.ofReal_sub, Complex.ofReal_pow, Complex.ofReal_add]
+
+/-- The new upper bound uses the signed dynamic residual and a fixed-step
+allowance only. The fixed trace is the comparison that the theorem encloses. -/
+theorem witness_derivative_drift (fixed : Trace 448 false) (dynamic : Trace 448 true) :
+    ‖(dynamic.states witnessIndex).value - (fixed.states witnessIndex).value‖ ≤
+      (witnessDerivativeBound : ℝ) := by
+  let input := witnessIndex - 1
+  obtain ⟨clipped, hclip, hstep⟩ :=
+    fixed.step input (by decide : 1 ≤ input) (by decide : input < witnessIndex)
+  have hwidth : (precisionAt 448 false input).limbs ≤
+      (precisionAt 448 false (input + 1)).limbs := by decide
+  have hsame := clip_on_widening hclip hwidth
+  have hinput := fixed.matches_replay fixed448_check.1 input (by decide : input ≤ witnessIndex)
+  have hsmall : ‖clipped.value‖ ≤ 2 := by
+    rw [hsame, hinput, norm_realValue]
+    exact_mod_cast witnessFixedInputSmall
+  have hc : ‖fixed.working.value‖ ≤ 2 := by
+    rw [fixed.parameter, norm_realValue]
+    exact_mod_cast (show |center.x| ≤ (2 : ℚ) by decide +kernel)
+  have hscale : 8 * ((2 : ℝ) ^ 2 + 2) < MPIR.grid 1 := by
+    norm_num [MPIR.grid, MPIR.radix]
+  have hf := fixed_rounding_allowance (p := .ofRequestedBits 448) hstep 2 2 1 hsmall hc hscale
+  have hq : 16 * MPIR.grid (1 - (MPIR.Precision.ofRequestedBits 448).limbs) =
+      ((16 * grid 448 : ℚ) : ℝ) := by
+    rw [RealAxis.grid_eq_dyadic _ (by decide), Rat.cast_mul, Rat.cast_ofNat]
+    rfl
+  rw [hq] at hf
+  have hfixed : ‖orbitResidual (realValue center.x) (fixed.states input).value
+      (fixed.states witnessIndex).value‖ ≤ ((16 * grid 448 : ℚ) : ℝ) := by
+    rw [orbitResidual, ← fixed.parameter, ← hsame]
+    exact hf
+  have hdynamicInput := dynamic.matches_replay dynamic448_check.1 input (by decide : input ≤ witnessIndex)
+  have hshared : (dynamic.states input).value = (fixed.states input).value := by
+    rw [hdynamicInput, hinput, witnessCommonInput]
+  let bias := realValue witnessSignedResidual
+  have hresidual : orbitResidual (realValue center.x) (dynamic.states input).value
+      (dynamic.states witnessIndex).value = bias := by
+    rw [hdynamicInput, dynamic.matches_replay dynamic448_check.1 _ le_rfl, real_residual]
+    rfl
+  have hrem : ‖driftRemainder (dynamic.states input).value (fixed.states input).value 0 bias‖ ≤ 0 := by
+    simp [driftRemainder, hshared]
+  have hzero : ‖(dynamic.states input).value - (fixed.states input).value‖ ≤ 0 := by
+    simp only [hshared, sub_self, norm_zero, le_refl]
+  have hfirst := derivative_remainder_step (dNext := (dynamic.states witnessIndex).value)
+    (gNext := 1) hrem hzero hfixed
+  simp [derivativeRemainderBound, hresidual, derivativeDefect] at hfirst
+  have hbound := derivative_centered_drift_le hfirst
+  simpa only [mul_one, norm_realValue, witnessDerivativeBound, Rat.cast_add, Rat.cast_abs,
+    Rat.cast_mul, Rat.cast_ofNat, bias] using hbound
 
 end FractalSharkProofs.ReferenceOrbit.MT9.RadiusWitness

@@ -5,6 +5,10 @@ import FractalSharkProofs.ReferenceOrbit.GPU.Packing
 import FractalSharkProofs.ReferenceOrbit.GPU.FusedCarry
 import FractalSharkProofs.ReferenceOrbit.GPU.Protocol
 import FractalSharkProofs.ReferenceOrbit.GPU.Trace
+import FractalSharkProofs.ReferenceOrbit.GPU.Raster
+import FractalSharkProofs.ReferenceOrbit.GPU.NativeLAv2
+import FractalSharkProofs.ReferenceOrbit.GPU.ScalarEscape
+import FractalSharkProofs.ReferenceOrbit.GPU.ViewPrecisionWitness
 import FractalSharkProofs.ReferenceOrbit.GPU.Refinement
 import FractalSharkProofs.ReferenceOrbit.GPU.Transform
 import Mathlib.Tactic.NormNum
@@ -96,6 +100,30 @@ example : Trace.compareEnclosures ⟨1, 2⟩ ⟨3, 4⟩ = some true ∧
 #print axioms Trace.st_samples_agree
 #print axioms Trace.mt3_samples_agree
 #print axioms Trace.comparison_sound
+#print axioms Raster.outputPrefix_residual
+#print axioms Raster.index_injective
+#print axioms Raster.stored_count_agrees
+#print axioms Raster.viewport_counts
+#print axioms NativeLAv2.native_shift
+#print axioms NativeLAv2.native_zero_offset_counts
+#print axioms NativeLAv2.fma_error
+#print axioms NativeLAv2.scalar_rebase_fixture
+#print axioms NativeLAv2.scalar_rebase_squares_on_grid
+#print axioms NativeLAv2.scalar_narrow_caps
+#print axioms NativeLAv2.scalar_only_counts
+#print axioms NativeLAv2.strict_guard_agrees
+#print axioms NativeLAv2.capped_channel_black
+#print axioms ScalarCycle.Witness.reaches_cap
+#print axioms ScalarEscape.round_sound
+#print axioms ScalarEscape.fused_round_sound
+#print axioms ScalarEscape.parameter_exact
+#print axioms ScalarEscape.float_caps_without_repeat
+#print axioms ScalarEscape.double_escapes
+#print axioms ScalarEscape.float_escapes_later
+#print axioms ViewPrecisionWitness.view26_cap_escape
+#print axioms ViewPrecisionWitness.view26_channel_counts
+#print axioms ViewPrecisionWitness.screenPrediction_eq
+#print axioms ViewPrecisionWitness.view28_at_shift
 #print axioms Period.period_three_center
 #print axioms Period.certified_escape
 #print axioms Refinement.endpoint_bounds

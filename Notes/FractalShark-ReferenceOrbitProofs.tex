@@ -1625,6 +1625,222 @@ arithmetic allowances, and the margins above. The model covers the CPU
 HDRx32 and HDRx64 paths with Approximation Transform inactive. The
 renderer uses its existing gates and bailout comparison at runtime.
 
+\subsection{CUDA LA v2 iteration buffer}
+\label{subsec:cuda-la-v2-buffer-proof}
+
+\code{GPU.Raster.outputPrefix\_sample} restricts the GPU delivery error
+bound to the samples published by the reference loop. The same interface
+applies when periodicity ends publication. For each pair of successive
+samples, \code{outputPrefix\_residual} charges the conversion error at
+both ends, error in the high-precision update, and the difference
+between the working parameter and the rendering anchor. These are
+inputs to the residual budget for the LA table and scalar rebasing.
+
+\code{GPU.Raster.stored\_count\_agrees} combines the AT initialization
+bound, escape margins throughout AT and LA skips, and the strict
+scalar bailout certificate. It verifies the stored count for the
+exact parameter represented by the modeled sample. AT and LA must
+certify all original iterates they skip, including their endpoints.
+The model assumes that the source trace supplies the executed gates,
+arithmetic allowances, terminal scalar result, and its store into the
+iteration buffer. A high-precision reference prefix supplies the
+reference error input to this test. Sampling, format conversions, and
+rendering arithmetic contribute their own error allowances.
+
+The indexing result \code{index\_injective} covers the padded row
+stride used by \code{ConvertLocToIndex}. The theorem \code{viewport\_counts}
+extends the per-sample certificate to the top-down sample grid, including
+supersamples. When both formats certify the same exact sample and
+iteration cap, \code{precisions\_agree} gives identical counts even if
+the formats accept different skips. The theorems end at the iteration
+buffer. Palette conversion and image encoding use that buffer afterward.
+
+\subsection{Signed precision displacement in LA v2}
+\label{subsec:la-v2-signed-displacement}
+
+For stored AT coefficients, let \(A\) be the state coefficient,
+\(B\) the parameter coefficient, and \(R\) the reference endpoint.
+The transformed recurrence uses
+\[
+  w_{j+1}=w_j^2+q(\Delta c),\qquad
+  q(\Delta c)=P+S\Delta c,\qquad P=AR,\quad S=AB.
+\]
+\code{LAv2Displacement.parameter\_matches} solves for the location in
+the narrow map that produces the wide map's parameter at \(\Delta c\).
+For \(S_{32}\ne0\), the signed offset from the wide location is
+\[
+  D(\Delta c)=
+  \frac{P_{64}-P_{32}+(S_{64}-S_{32})\Delta c}{S_{32}}.
+\]
+For sample pitches \(h_x,h_y>0\), the screen displacement is
+\((\operatorname{Re}D/h_x,-\operatorname{Im}D/h_y)\).
+Equal slopes give a constant translation. Unequal slopes make the
+prediction depend on position. \code{run\_matches} gives identical
+transformed trajectories and guard decisions when starting state,
+radius, measurement, and fuel agree in the exact stored-map model.
+A matching transformed parameter alone leaves the return length,
+decoded state, and later stages to be checked.
+
+\code{parameter\_build\_error} bounds the native evaluation of each
+stored map by charging its two coefficient products, the scaled
+offset, and the final addition. The measured displacement differs
+from \(D\) by at most the sum of these two evaluation allowances
+divided by a positive lower bound on \(|S_{32}|\).
+\code{local\_displacement\_error} gives the analogous bound for a
+later endpoint using a nonzero local derivative and an allowance
+for the nonlinear remainder. \code{signed\_step} retains the sign
+of the perturbation as it propagates through subsequent quadratic
+steps. At a state \(z\) with incoming error \(e\), the transported
+error is \((2z+e)e\) before adding parameter and arithmetic errors.
+Long sequences and repeated returns can amplify an early error
+when the orbit magnifies it. The products and guard margins along
+the reached trajectory determine the accumulated error.
+
+The HDR exponent extends range. On a shared normal binade,
+\code{normal\_unit\_ratio} gives a binary64 grid spacing
+\(2^{-29}\) times the binary32 spacing. Consequently, an error in a
+coefficient on one scale can survive at a much smaller pixel pitch.
+The pair-of-floats format has its own operation error allowances.
+The binary64 grid result applies to \code{HDRFloat<double>}.
+
+The dyadic AT fixture sets \(h_x=h_y=2^{-175}\), \(A=1+i\),
+\(B=2^{140}(1-i)\), and
+\(R=(1+\epsilon)/2+i(1-\epsilon)/2\) with \(\epsilon=30\cdot2^{-34}\).
+\code{endpoint\_rounding} checks that binary32 rounds both endpoint
+components to \(1/2\), while binary64 retains both. The equal slopes
+are \(2^{141}\), and the intercepts differ by \(\epsilon\).
+\code{predicted\_shift} obtains 30 samples to the right.
+\code{zero\_offset\_counts} uses the exact stored-map recurrence
+with an illustrative squared bailout of 256. The narrow map reaches
+the 27-step cap, while the wide map first exceeds the radius on
+attempt 27 and records 26. The fixture isolates a displacement
+mechanism using the AT equation and exact evaluation of stored
+coefficients. Eligibility, native measurements, and later LA
+decisions require separate certificates for a rendered view.
+
+\code{GPU.ViewPrecisionWitness.view28\_at\_shift} checks the native
+AT parameters captured from the GPU at three center-row positions
+and the corresponding translated float positions. The View~28
+capture uses the uncompressed CUDA HDR paths with ST reference
+generation and periodicity. The observed capped-count mask shifts
+30 pixels right and 2 up. The two precisions
+have 898,521 stored reference samples and an active AT return length
+of 16,045. The signed projection of the captured affine maps is
+approximately 30.00 pixels right and 1.81 up. The intercept
+difference dominates the slope contribution, and the measured
+parameters are closer after translating by 30 pixels right and
+2 up. The proof decodes the captured finite words as exact dyadics
+and checks these comparisons in rational arithmetic. The native
+capture supplies their correspondence to the selected screen samples.
+Certifying the resulting GPU counts requires the downstream margins
+in \cref{subsec:cuda-la-v2-buffer-proof}.
+
+The scalar fixture independently encloses the exact orbit at
+\(c=i(1+32214119\cdot 2^{-50})\). The first exact escape occurs
+on attempt 24. \code{boundary\_candidate\_rounding} checks direct
+rounding of that exact endpoint on the two component grids, and
+\code{boundary\_measurements} evaluates the reduced squared norm.
+Binary32 yields 256 in the separately rounded and two contracted
+cases. Binary64 yields a value greater than 256 in all three.
+Given a shared safe prefix of 23 updates, the resulting stored
+counts at cap 24 are 24 and 23. This fixture isolates the final
+measurement using the same underlying endpoint. A native render
+also accumulates error while computing its preceding states.
+
+\subsection{Plain floating-point LA v2 and View 26}
+\label{subsec:plain-la-v2-precision}
+
+The same AT map governs \code{Gpu1x32PerturbedLAv2} and
+\code{Gpu1x64PerturbedLAv2}. \code{GPU.NativeLAv2.native\_shift}
+specializes the signed displacement to a stored slope of \(2^{43}\)
+and an unscaled sample pitch of \(2^{-65}\). The exact X pitch of
+the 200-column View~26 preset lies between \(2^{-66}\) and \(2^{-65}\).
+The endpoint rounding from \cref{subsec:la-v2-signed-displacement}
+has the same effect on the intercept, while the native-range slope
+changes the predicted displacement to \(30/4096\) of a sample.
+\code{native\_zero\_offset\_counts} certifies one capped and one escaped
+orbit in the exact stored-map fixture. Actual AT installation,
+eligibility, and measured guards require the separate margins in
+\cref{subsec:cuda-la-v2-buffer-proof}.
+
+The native model also covers operations at the exponent limit of
+binary32. The finite instruction model uses the observed operation
+schedule. \code{fma\_error} charges one rounding of the product-plus-sum,
+changes to its three operands, and any change to the rounded output.
+The FTZ model maps subnormal inputs and results to zero for instructions
+with that behavior. \code{scalar\_rebase\_fixture} uses real components
+\(z=2^{-66}\) and \(\Delta z=2^{-65}\). Both inputs are normal in
+binary32. Their squared norms \(2^{-132}\) and \(2^{-130}\) are
+representable subnormals in binary32 and normal in binary64.
+Flushing both norms changes the scalar comparison
+\(\lVert z\rVert^2<\lVert\Delta z\rVert^2\) from true to false.
+The example assumes a readable successor so reference exhaustion
+does not independently cause a rebase. \code{strict\_guard\_agrees}
+gives the condition under which each precision preserves a shared
+strict comparison. The captured Release PTX uses scalar
+\code{fma.rn.ftz.f32} and flushing additions, subtractions, and
+multiplications in the 1x32 full kernel.
+The corresponding 1x64 instructions operate on \code{.f64} values.
+
+\code{scalar\_parameter\_rounding} gives a separate scalar-only
+fixture. Delivery of \(c=i(1+32214119\cdot2^{-50})\) rounds the
+imaginary component to one on the binary32 grid and retains it on
+the binary64 grid. The exact scalar recurrence for the narrow
+delivered parameter stays in a finite cycle after its first two
+updates. \code{scalar\_narrow\_caps} proves that it reaches any
+iteration cap. At cap 24, \code{scalar\_only\_counts} gives counts
+24 and 23 for the two exactly evaluated delivered parameters.
+The fixture uses zero initial state and applies no AT. It isolates
+delivery rounding from subsequent native operations.
+
+\code{GPU.ScalarEscape.float\_caps\_without\_repeat} uses the same
+exactly representable parameter
+\(c=-391\cdot2^{-14}+(1+2^{-13})i\) in both formats. A two-entry
+zero reference makes reference exhaustion rebase each accepted
+update at index zero. The scalar fixture starts at zero and has
+no AT or LA jumps. The evaluator checks the binade's nearest-even
+round against the native mantissa contract and checks that the
+operands and results are zero or normal. The modeled instruction
+sequences cover separate products and the stated contractions for
+the two components and the squared norm. The strict escape
+threshold is the CUDA LA~v2 value of 256.
+
+At cap 50, binary32 completes all 50 updates and visits 51
+distinct represented states, including the initial state.
+\code{double\_escapes} gives 48 completed updates before the
+rejected binary64 attempt 49. \code{float\_escapes\_later} gives
+a first binary32 escape on attempt 55, 56, or 57, depending on
+the instruction sequence. These results certify a finite cap
+discrepancy due solely to the arithmetic precision on this fixture.
+
+\code{GPU.ViewPrecisionWitness.view26\_cap\_escape} checks the
+recorded plain CUDA LA~v2 scalar guards at pixel \((97,78)\) of
+View~26, with a \(200\times200\) raster, AA1, ST with periodicity,
+and a \(500{,}000{,}000\)-update cap. AT is inactive in both
+precisions. Both hand off from LA after \(4{,}505{,}476\) updates.
+Float accepts its last update at a measured squared norm of
+approximately \(8.12\cdot10^{-4}\) and fills the remaining budget.
+Double escapes at a measured squared norm of approximately
+\(2.99\cdot10^3\) after \(27{,}043{,}345\) completed updates.
+Lean decodes the exact terminal measurements and checks the strict
+threshold and completed-count accounting. The native capture
+supplies the preceding execution and its correspondence to the
+pixel. \code{view26\_channel\_counts} gives a black float channel
+and the palette entry at the double escape count. The initiating
+arithmetic difference at the captured pixel remains unresolved.
+
+\code{GPU.ScalarCycle.Witness.reaches\_cap} checks the ordering and
+bitwise equality of a proposed repeat and proves continuation for
+the remaining budget, given an accepted segment from the fixed
+native transition. In the uncompressed scalar tail, the cursor
+determines the reference sample and the raw perturbation words
+preserve both components, including the sign of zero. The pixel
+offset, stored reference, and instruction policy remain fixed
+throughout the segment. The View~26 checkpoint search found no
+matching key and leaves recurrence unresolved. The finite escape
+fixture demonstrates the observed type of discrepancy with
+distinct states through its cap.
+
 \subsection{Verifying captured CPU escape counts}
 \label{subsec:captured-cpu-escape}
 

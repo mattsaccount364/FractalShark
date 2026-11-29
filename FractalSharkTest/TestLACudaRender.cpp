@@ -80,11 +80,45 @@ CheckRender(std::string_view algorithmName, const char *broadViewCrc)
     }
 }
 
-// Raw iteration CRCs follow the same Release-only policy as decoded image goldens.
+void
+CheckLaBailoutEquality()
+{
+    RenderDirectory directory;
+    // The second row samples real parameters 14, 15, 16, and 17 exactly.
+    // Its third sample is at equality on the first attempt and escapes on the second.
+    Fractal fractal{4, 2, nullptr, false, UINT64_MAX, true, GpuMode::Auto};
+    fractal.GetRenderPool()->Drain();
+    fractal.SetResultsAutosave(AddPointOptions::DontSave);
+    RenderRequest request;
+    request.Width = 4;
+    request.Height = 2;
+    request.ViewSource = RenderRequest::ViewSourceKind::BoundingBox;
+    request.MinX = HighPrecision{14};
+    request.MinY = HighPrecision{-1};
+    request.MaxX = HighPrecision{18};
+    request.MaxY = HighPrecision{1};
+    request.Iterations = 2;
+    request.Antialiasing = 1;
+    request.Algorithm = GetRenderAlgorithmTupleEntry(RenderAlgorithmEnum::GpuHDRx32PerturbedLAv2PO);
+    request.Perturbation = RefOrbitCalc::PerturbationAlg::ST;
+    request.ClearReferenceOrbits = true;
+    request.OutPngBasename = L"bailout.png";
+    std::string error;
+    ASSERT_EQ(RenderToPng(request, fractal, &error), 0);
+    ASSERT_TRUE(std::filesystem::remove(request.OutPngBasename));
+    ASSERT_TRUE(fractal.GetRenderAlgorithm().Algorithm == request.Algorithm.Algorithm);
+    const auto &counts = fractal.GetCurIters();
+    ASSERT_EQ(counts.GetItersArrayValSlow(1, 1), uint64_t{1});
+    ASSERT_EQ(counts.GetItersArrayValSlow(2, 1), uint64_t{1});
+    ASSERT_EQ(counts.GetItersArrayValSlow(3, 1), uint64_t{0});
+}
+
+// CUDA render fixtures use Release because the Debug GPU PNG encoder can fail in CUB scan.
 const bool registered = [] {
+    TestFramework::RegisterCase("CudaLARender_BailoutEquality", CheckLaBailoutEquality, true, "", true);
     TestFramework::RegisterCase(
         "CudaLARender_Full",
-        [] { CheckRender("GpuHDRx32PerturbedLAv2", "fce327cad6f3d50d"); },
+        [] { CheckRender("GpuHDRx32PerturbedLAv2", "38a7d3f19bcfef5b"); },
         true,
         "",
         true);
@@ -96,7 +130,7 @@ const bool registered = [] {
         true);
     TestFramework::RegisterCase(
         "CudaLARender_CompressedFull",
-        [] { CheckRender("GpuHDRx32PerturbedRCLAv2", "fce327cad6f3d50d"); },
+        [] { CheckRender("GpuHDRx32PerturbedRCLAv2", "38a7d3f19bcfef5b"); },
         true,
         "",
         true);

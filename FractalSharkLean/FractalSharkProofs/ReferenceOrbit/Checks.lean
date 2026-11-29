@@ -4,6 +4,7 @@ import FractalSharkProofs.ReferenceOrbit.SingleThreaded.Schedule
 import FractalSharkProofs.ReferenceOrbit.MT3.Precision
 import FractalSharkProofs.ReferenceOrbit.MT3.Mailbox
 import FractalSharkProofs.ReferenceOrbit.ViewportPrecision
+import FractalSharkProofs.ReferenceOrbit.LAv2DisplacementFixture
 import Mathlib.Tactic.NormNum
 import Mathlib.Tactic.Positivity
 
@@ -232,5 +233,15 @@ example : radiusExample / 1600 < exampleBound (cpuRequestedBits (-70) (-71) fals
 #print axioms MT3.Mailbox.original_unordered
 #print axioms MT3.Mailbox.corrected_payload_visibility
 #print axioms MT3.Mailbox.corrected_buffer_reuse
+#print axioms LAv2Displacement.parameter_matches
+#print axioms LAv2Displacement.measured_displacement_error
+#print axioms LAv2Displacement.screenShift_error
+#print axioms LAv2Displacement.normal_unit_ratio
+#print axioms LAv2DisplacementFixture.endpoint_rounding
+#print axioms LAv2DisplacementFixture.predicted_shift
+#print axioms LAv2DisplacementFixture.zero_offset_counts
+#print axioms LAv2DisplacementFixture.boundary_exact_count
+#print axioms LAv2DisplacementFixture.boundary_candidate_rounding
+#print axioms LAv2DisplacementFixture.boundary_counts
 
 end FractalSharkProofs.ReferenceOrbit

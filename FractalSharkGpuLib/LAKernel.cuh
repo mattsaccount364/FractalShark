@@ -84,10 +84,16 @@ mandel_1xHDR_float_perturb_lav2(IterType *OutputIterMatrix,
         //////////////////////
 
         auto perturbLoop = [&](IterType maxIterations) {
+            // CPU and CUDA LA v2 use the same squared bailout. Check fuel
+            // before reading the next sample, including after a full LA jump.
+            if (iter >= maxIterations)
+                return;
+
+            const T bailoutSquared{256.0f};
             typename GPUPerturbSingleResults<IterType, T, PExtras>::SeqWorkspace workspace{Perturb,
                                                                                            RefIteration};
 
-            for (;;) {
+            while (iter < maxIterations) {
                 const T DeltaSubNXOrig{DeltaSubNX};
                 const T DeltaSubNYOrig{DeltaSubNY};
 
@@ -150,7 +156,16 @@ mandel_1xHDR_float_perturb_lav2(IterType *OutputIterMatrix,
                     normSquared = {tempZX * tempZX + tempZY * tempZY};
                 }
 
-                if (HdrCompareToBothPositiveReducedLT<T, 256>(normSquared) && iter < maxIterations) {
+                const bool withinBailout = [&] {
+                    if constexpr (IsHDR) {
+                        // A zero mantissa can retain an exponent from the operation that made it.
+                        return normSquared.getMantissa() == SubType{0} ||
+                               normSquared.compareToBothPositiveReduced(bailoutSquared) <= 0;
+                    } else {
+                        return normSquared <= bailoutSquared;
+                    }
+                }();
+                if (withinBailout) {
                     T DeltaNormSquared;
                     if constexpr (IsHDR) {
                         DeltaNormSquared = {HdrReduce(DeltaSubNX.square() + DeltaSubNY.square())};

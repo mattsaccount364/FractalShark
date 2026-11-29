@@ -219,12 +219,16 @@ paths is
 \[
 |z|^2=x^2+y^2,\qquad R_{\mathrm{bail}}^2=256.
 \]
-The CPU tail stops when $|z|^2>256$; the GPU tail continues only while
-$|z|^2<256$, so equality also stops the GPU. Both tails test the newly
-reconstructed value before increasing the stored iteration count for
-that update. The mathematical Mandelbrot escape radius~2 corresponds
+Both the CPU and CUDA tails stop when the measured $|z|^2>256$.
+Equality consumes the update and continues while budget remains.
+Both tails test the newly reconstructed value before increasing the
+stored iteration count for that update. The CUDA tail checks the
+remaining budget before attempting the next update.
+The mathematical Mandelbrot escape radius~2 corresponds
 to squared magnitude~4; the renderer uses a later bailout at radius~16.
-For HDR types, the norm is reduced before the specialized comparison.
+For HDR types, the norm is reduced before comparing with the reduced
+representation of 256. A norm with a zero mantissa is inside the disk
+regardless of its stored exponent.
 
 LA traversal itself has no rendering bailout after a block. Its
 reconstructed endpoint is used for rebasing, and a rejected block

@@ -2,6 +2,7 @@ module
 
 public import FractalSharkProofs.ReferenceOrbit.Viewport
 public import FractalSharkProofs.MPIR
+public import FractalSharkProofs.MPIRDivision
 import Mathlib.Tactic.FieldSimp
 import Mathlib.Tactic.Linarith
 import Mathlib.Tactic.Ring
@@ -98,6 +99,16 @@ theorem AxisTrace.pitchBound_le (t : AxisTrace sp ap hi lo anchor origin n i dir
   unfold AxisTrace.exactPitch
   rw [← mul_sub, abs_mul, hd, one_mul]
   exact hq
+
+/-- The primitive quotient bound supplies the axis trace's division term
+    when the positive index extent is represented exactly in MPIR. -/
+theorem AxisTrace.division_le (t : AxisTrace sp ap hi lo anchor origin n i direction)
+    {divisor result : Limbs} (hd : Div sp t.span divisor result)
+    (hn : divisor.value = n) (hq : t.quotient = result.value) :
+    |t.quotient - t.span.value / n| ≤
+      grid (quotientGridExponent sp t.span divisor) + sp.errorUnit * |t.span.value| / n := by
+  rw [hq, ← hn]
+  simpa [abs_of_nonneg (show 0 ≤ divisor.value by rw [hn]; positivity)] using div_error hd
 
 theorem AxisTrace.anchorBound_le (t : AxisTrace sp ap hi lo anchor origin n i direction) :
     |t.offsetFromOrigin - (anchor.value - origin.value)| ≤ t.anchorBound :=

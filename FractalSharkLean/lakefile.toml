@@ -17,3 +17,7 @@ name = "FractalSharkProofs"
 [[lean_exe]]
 name = "orbit-precision"
 root = "OrbitPrecision"
+
+[[lean_exe]]
+name = "cpu-render-check"
+root = "CpuRenderCheck"

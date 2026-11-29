@@ -5,7 +5,7 @@ One high-precision reference supplies the orbit samples used across a
 deep-zoom view. Perturbation evolves the offsets from that reference for
 individual pixels, so a misplaced reference sample can affect many pixel
 calculations (\cref{sec:perturbation-concept,subsec:ref-orbit-pipeline}).
-The Lean proofs connect the CPU implementations to the quadratic recurrence,
+The Lean proofs connect the reference-orbit implementations to the quadratic recurrence,
 then follow the effects of rounding through the samples each implementation
 publishes. For the fixed ST, MT3, and MT9 backends, the resulting bounds
 relate the MPIR limb count to the spacing of the calculation grid.
@@ -178,8 +178,115 @@ relative to \code{FractalSharkProofs}.
   \code{Escape.TraceMargins.safe}, and \code{Escape.render\_count\_agrees}
   identify the reference cursor and certify the reported bailout count
   (\cref{subsec:reference-orbit-proof-la-table,subsec:reference-orbit-proof-escape-count}).
+\item[CPU reuse and arithmetic.]
+  \code{Reuse.Regeneration.bound\_le}, \code{Reuse.stored\_residual\_le},
+  \code{MPIR.div\_error}, and \code{CpuArithmetic.aligned\_error}
+  bound regenerated reference data and the supported arithmetic contracts.
+\item[Captured CPU escape counts.]
+  \code{ATEscape.count\_agrees}, \code{BLAv1.no\_escape}, and
+  \code{RenderTrace.check\_correct} connect completed approximation blocks
+  and captured CPU counts to direct iteration
+  (\cref{subsec:captured-cpu-escape}).
 \end{description}
 \endgroup
+
+\subsection{Fused GPU orbit and Feature Finder}
+\label{subsec:reference-orbit-proof-gpu}
+
+The modules under \code{ReferenceOrbit.GPU} use the same exact critical
+orbit as the MPIR proofs. The GPU model decodes the fused expressions as
+\(z_n^2+\widetilde c_\star\) and \(2z_nd_n+1\), with a single truncation
+at each component's output grid. The grid spacing is set by the leading
+bit of the combined component. The local allowance therefore applies at
+the scale of the result after cancellation.
+
+\begin{description}
+\item[Montgomery arithmetic.]
+  \code{Montgomery.run\_eq} models the multiply, carry, and predicate
+  blocks in \code{NTT::MontgomeryMul} using the documented unsigned PTX
+  instruction semantics. The low word cancels, and the high word and final
+  carry retain the complete quotient. The final subtraction returns a
+  canonical residue even when it wraps as a 64-bit subtraction. The
+  source check compares the instruction literals and operand constraints
+  with the model. From \code{FractalSharkLean}, rerun it after CUDA
+  changes with
+  \begin{lstlisting}
+lake env lean FractalSharkProofs/ReferenceOrbit/GPU/PTXChecks.lean
+  \end{lstlisting}
+\item[Field and transform.]
+  \code{Field.prime\_prime} checks a Lucas certificate for the Goldilocks
+  modulus. \code{Field.exact\_root\_order} gives the exact root order
+  through stage~25, and \code{Field.input\_scale\_valid} verifies the
+  inverse-length factors used to pack the inputs. The lemma
+  \code{Packing.scaled\_b16\_eq} verifies the two folds that apply the
+  input factor to a B16 digit. \code{Field.coefficient\_headroom} checks
+  the FourWay signed recovery allowance.
+  The \code{Transform} lemmas establish the butterfly and matrix weight
+  identities, the release normalization factor, and the frequency-domain
+  product rule for cyclic convolution.
+  \code{Packing.window64\_conversion} bounds the combined loss from
+  taking the top two limbs for an HDR sample and casting the resulting
+  unsigned window. The bound takes the cast allowance as an input.
+\item[Fused gather and carry.]
+  The lemma \code{FusedCarry.multiply\_add\_exact} reconstructs the exact
+  value from the convolution coefficients and aligned linear limbs. The
+  scan uses a packed carry verified by \code{FusedCarry.carryByte\_correct}
+  and \code{FusedCarry.Transfer.compose\_apply}.
+  \code{FusedCarry.truncate\_twice} connects the storage and active
+  precision windows. See \cref{subsec:fused-ntt-carry}.
+\item[Orbit and stops.]
+  The lemma \code{rendered\_prefix} bounds the error at each modeled
+  GPU iterate. The results \code{agrees\_with\_st} and
+  \code{agrees\_with\_mt3} compare it
+  with the corresponding observed MPIR iterate using both error
+  allowances. \code{delivered\_residual} bounds the recurrence
+  defect after sample conversion. \code{Trace.first\_stop}
+  identifies the first terminating decision and which samples count.
+  The trace model pairs the GPU samples with the current CPU ST comparison
+  and the delayed MT3 comparison at their respective iteration indices.
+  The rational enclosure comparison certifies a decision when its bounds
+  resolve the strict test.
+  \code{Period.certified\_escape} proves continued growth when the
+  uncertainty in the squared shadow norm fits within the escape margin
+  and the parameter is in the radius-two disk.
+  The radius-based decision can occur for a positive real parameter
+  whose critical orbit never returns to zero. \code{Period.of\_proper\_divisors}
+  checks least period given an exact return and exclusion of each
+  proper divisor. \code{Period.period\_three\_center} gives a
+  rational bracket for a real period-three center.
+\item[Feature Finder.]
+  The lemma \code{Refinement.endpoint\_bounds} combines the fused
+  store bounds with a local HDR allowance for the second derivative.
+  The result \code{Refinement.quotient\_error} bounds the Newton or Halley
+  quotient when the computed denominator has a positive lower bound.
+  The correction selection model covers the Halley fallback and the
+  terminal Newton correction.
+  \code{Refinement.least\_period\_in\_disk} supplies a unique exact
+  center when the certified correction map preserves and contracts
+  the disk and the disk excludes all proper-divisor returns.
+  \code{Refinement.period\_two\_disk} verifies these conditions in the
+  radius-$1/4$ disk centered at $-1$.
+\item[Publication.]
+  The \code{Protocol} lemmas check the source-level ordering edges
+  for status and carry payload reads and the range of partition/batch
+  tokens. The shared-slot result uses the release and acquire of the
+  helper's ready flag and the coordinator's next-batch flag to order
+  the payload read before slot reuse. The phase-order results use the
+  synchronization guarantees of the corresponding cooperative barriers.
+  See the \href{https://docs.nvidia.com/cuda/cuda-programming-guide/05-appendices/cuda-cpp-memory-model.html}{CUDA C++ Memory Model}.
+\end{description}
+
+The proof boundary assumes source correspondence for the CUDA traversal,
+primitive conversion and HDR operation bounds, and the documented CUDA
+and PTX semantics. The arithmetic flag rules come from the
+\href{https://docs.nvidia.com/cuda/parallel-thread-execution/index.html\#extended-precision-arithmetic-instructions}{PTX ISA}.
+Barrier assumptions follow the
+\href{https://docs.nvidia.com/cuda/cuda-programming-guide/04-special-topics/cooperative-groups.html}{CUDA Cooperative Groups semantics}.
+Compiler translation and execution on the target
+device are trusted. The stop theorems take the comparison decisions
+as inputs. A numerical comparison is certified when its enclosures
+resolve the strict test. The root theorem takes a disk-specific
+self-map and contraction proof as inputs.
 
 \subsection{MPIR arithmetic assumptions}
 \label{subsec:reference-orbit-proof-mpir}
@@ -215,6 +322,10 @@ coordinates, and scratch objects use a common default precision.
       leading limbs, borrow chains through zero and maximal limbs, and
       normalization of a surviving tail. The theorem quantifies over the
       limb boundary selected by the source branch.
+\item Division prepares a dividend of $t+\ell_v$ limbs using the full
+      divisor of length $\ell_v$. Integer division truncates the signed
+      quotient on the grid $B^{e_u-e_v-t}$, which is preserved when the
+      leading zero quotient limb is removed.
 \end{itemize}
 
 The assignment error is bounded by $u|a|$, and equal-precision assignment
@@ -225,6 +336,10 @@ independently of the orbit proofs.
 The theorem \code{MPIR.add\_aligned\_bounds} also gives exact addition
 when both represented values are on the retained limb grid, including
 operands stored with trailing zero limbs.
+For a nonzero divisor, \code{MPIR.div\_error} adds one quotient grid unit
+to $u|a|/|b|$, which accounts for dividend truncation. A zero dividend
+returns exact zero. \code{CpuPixelOffset.AxisTrace.division\_le} uses this
+contract for the calculation-grid stride.
 
 \subsection{Single-threaded exact orbit}
 \label{subsec:reference-orbit-proof-st-exact}
@@ -1509,3 +1624,34 @@ The guarantee is conditional on the measured HDR values, their local
 arithmetic allowances, and the margins above. The model covers the CPU
 HDRx32 and HDRx64 paths with Approximation Transform inactive. The
 renderer uses its existing gates and bailout comparison at runtime.
+
+\subsection{Verifying captured CPU escape counts}
+\label{subsec:captured-cpu-escape}
+
+The optional native test capture records represented coordinates, orbit
+samples, emitted LA rows, and the updates that each pixel completes or
+attempts. Each finite component is serialized as signed integer limbs and a
+binary exponent. The Lean executable \code{cpu-render-check} accepts one
+capture and checks the reference origin, table spans and fallback indices,
+pixel coverage, consumed iteration budgets, and observed bailout outcomes.
+Reference samples use the same shared-exponent accessor as the renderer.
+Run the native \code{CpuProof\_*} tests with
+\code{--export-cpu-proof-traces} to produce captures in the test output
+directory. From \code{FractalSharkLean}, invoke
+\code{lake exe cpu-render-check trace.json} for each capture.
+
+The verifier expands every completed AT, LA, or BLA jump into original
+iteration positions. The intermediate candidates use the corresponding
+linearized recurrence, and the endpoint uses the captured native value.
+For successive candidates $v_n$ and $v_{n+1}$ at parameter $c$, the checker
+computes the residual $\lVert v_{n+1}-(v_n^2+c)\rVert_1$ in rational
+arithmetic. Outward rounding keeps the cumulative error bound on a fixed
+dyadic grid. The residual includes the change from the intermediate model
+to the actual endpoint. \code{RenderTrace.check\_correct} proves equality
+of the resulting count and bailout flag with exact direct iteration, and
+\code{RenderTrace.checkFrom\_state\_le} encloses the last compared state.
+
+The executable reports \code{certified}, \code{inconclusive}, or
+\code{invalid}. A finite trace with an ambiguous bailout comparison is
+inconclusive. The result assumes that capture faithfully records the
+values, transitions, and count produced by the native run.

@@ -12,6 +12,7 @@
 #include <chrono>
 #include <memory>
 #include <sstream>
+#include <type_traits>
 
 namespace HpShark {
 
@@ -91,86 +92,42 @@ InitHpSharkReferenceKernel(const HpShark::LaunchParams &launchParams,
 
     // Allocate the globally shared debug/checksum scratch used by the reference kernel.
     constexpr size_t BytesToAllocate = HpShark::AdditionalUInt64Global * sizeof(uint64_t);
-    {
-        cudaError_t cudaErr = cudaMalloc(&combo->DeviceDebugStorage, BytesToAllocate);
-        if (cudaErr != cudaSuccess) {
-            std::ostringstream oss;
-            oss << "cudaMalloc failed: " << cudaGetErrorString(cudaErr) << " (code "
-                << static_cast<int>(cudaErr) << ")";
-            throw FractalSharkSeriousException(oss.str());
-        }
-    }
-
-    if constexpr (!HpShark::TestInitCudaMemory) {
-        {
-            cudaError_t cudaErr = cudaMemset(combo->DeviceDebugStorage, 0, BytesToAllocate);
-            if (cudaErr != cudaSuccess) {
-                std::ostringstream oss;
-                oss << "cudaMemset failed: " << cudaGetErrorString(cudaErr) << " (code "
-                    << static_cast<int>(cudaErr) << ")";
-                throw FractalSharkSeriousException(oss.str());
-            }
-        }
-    } else {
-        {
-            cudaError_t cudaErr = cudaMemset(combo->DeviceDebugStorage, 0xCD, BytesToAllocate);
-            if (cudaErr != cudaSuccess) {
-                std::ostringstream oss;
-                oss << "cudaMemset failed: " << cudaGetErrorString(cudaErr) << " (code "
-                    << static_cast<int>(cudaErr) << ")";
-                throw FractalSharkSeriousException(oss.str());
-            }
-        }
-    }
+    auto debugStorage = ReferenceSetupDetail::AllocateDevice<uint64_t>(
+        BytesToAllocate, "cudaMalloc(reference debug storage)");
+    combo->DeviceDebugStorage = debugStorage.get();
+    constexpr int InitialByte = HpShark::TestInitCudaMemory ? 0xCD : 0;
+    ReferenceSetupDetail::CheckCuda(cudaMemset(debugStorage.get(), InitialByte, BytesToAllocate),
+                                    "cudaMemset(reference debug storage)");
 
     // Host only
     combo->KernelArgs[0] = (void *)&combo->DeviceResults;
     combo->KernelArgs[1] = (void *)&combo->DeviceDebugStorage;
-    combo->Stream = 0;
-
     static_assert(sizeof(cudaStream_t) == sizeof(combo->Stream),
                   "cudaStream_t size mismatch with combo->Stream");
 
+    const auto destroyStream = [](cudaStream_t stream) { cudaStreamDestroy(stream); };
+    std::unique_ptr<std::remove_pointer_t<cudaStream_t>, decltype(destroyStream)> ownedStream(
+        nullptr, destroyStream);
     if constexpr (HpShark::CustomStream) {
-        auto &stream = *reinterpret_cast<cudaStream_t *>(&combo->Stream);
-        auto res = cudaStreamCreate(&stream); // Create a stream
-
-        if (res != cudaSuccess) {
-            LogCudaError(
-                "CUDA error in creating stream", static_cast<uint32_t>(res), __FILE__, __LINE__);
-        }
+        cudaStream_t stream = nullptr;
+        ReferenceSetupDetail::CheckCuda(cudaStreamCreate(&stream), "cudaStreamCreate(reference)");
+        ownedStream.reset(stream);
     }
+    combo->Stream = reinterpret_cast<uintptr_t>(ownedStream.get());
 
-    {
-        cudaError_t cudaErr =
-            cudaMalloc(&combo->DeviceResults, sizeof(HpSharkReferenceResults<SharkFloatParams>));
-        if (cudaErr != cudaSuccess) {
-            std::ostringstream oss;
-            oss << "cudaMalloc failed: " << cudaGetErrorString(cudaErr) << " (code "
-                << static_cast<int>(cudaErr) << ")";
-            throw FractalSharkSeriousException(oss.str());
-        }
-    }
-
-    // Note; shallow copy; we will memset specific members below
-    cudaMemcpy(combo->DeviceResults,
-               combo.get(),
-               sizeof(HpSharkReferenceResults<SharkFloatParams>),
-               cudaMemcpyHostToDevice);
-
-    cudaDeviceProp prop;
-    int deviceId = 0;
+    auto deviceResults = ReferenceSetupDetail::AllocateDevice<HpSharkReferenceResults<SharkFloatParams>>(
+        sizeof(*combo), "cudaMalloc(reference results)");
+    combo->DeviceResults = deviceResults.get();
+    ReferenceSetupDetail::CheckCuda(
+        cudaMemcpy(deviceResults.get(), combo.get(), sizeof(*combo), cudaMemcpyHostToDevice),
+        "cudaMemcpy(initial reference results H2D)");
 
     if constexpr (HpShark::CustomStream) {
-        {
-            cudaError_t cudaErr = cudaGetDeviceProperties(&prop, deviceId);
-            if (cudaErr != cudaSuccess) {
-                std::ostringstream oss;
-                oss << "cudaGetDeviceProperties failed: " << cudaGetErrorString(cudaErr) << " (code "
-                    << static_cast<int>(cudaErr) << ")";
-                throw FractalSharkSeriousException(oss.str());
-            }
-        }
+        cudaDeviceProp prop{};
+        int deviceId = 0;
+        ReferenceSetupDetail::CheckCuda(cudaGetDevice(&deviceId), "cudaGetDevice(reference)");
+        ReferenceSetupDetail::CheckCuda(cudaGetDeviceProperties(&prop, deviceId),
+                                        "cudaGetDeviceProperties(reference)");
         // Set L2 persisting cache to cover our actual working set, not the full L2.
         const size_t workingSetBytes =
             sizeof(HpSharkReferenceResults<SharkFloatParams>) + BytesToAllocate;
@@ -195,9 +152,8 @@ InitHpSharkReferenceKernel(const HpShark::LaunchParams &launchParams,
                 cudaAccessPropertyStreaming; // Type of access property on cache miss.
 
             // Set the attributes to a CUDA stream of type cudaStream_t
-            auto &stream = *reinterpret_cast<cudaStream_t *>(&combo->Stream);
-            cudaError_t err =
-                cudaStreamSetAttribute(stream, cudaStreamAttributeAccessPolicyWindow, &streamAttribute);
+            cudaError_t err = cudaStreamSetAttribute(
+                ownedStream.get(), cudaStreamAttributeAccessPolicyWindow, &streamAttribute);
             if (err != cudaSuccess) {
                 std::ostringstream oss;
                 oss << "cudaStreamSetAttribute(stream, cudaStreamAttributeAccessPolicyWindow) failed: "
@@ -210,6 +166,10 @@ InitHpSharkReferenceKernel(const HpShark::LaunchParams &launchParams,
         setAccess(combo->DeviceDebugStorage, BytesToAllocate);
     }
 
+    // Shutdown owns these resources only after the initial copy and stream setup succeed.
+    ownedStream.release();
+    deviceResults.release();
+    debugStorage.release();
     return combo;
 }
 

@@ -219,6 +219,22 @@ MPIR compressor at a fixed extra precision and preserves monotone decompression
 semantics.  \code{SaveForReuse4} is broken and must not be presented as an
 available maximal intermediate compressor.
 
+\paragraph{Checked intermediate reuse.}
+\code{Reuse.copied\_reuse\_error\_le} bounds the MPIR assignment used by
+modes 1 and 2 at the indexed snapshot published by the producer.
+\code{Reuse.read\_matches} covers repeated, consecutive, and reset-to-zero
+reads of an ordered intermediate MPIR waypoint stream. The native writer
+and reader multiply the imaginary component by two at different points.
+\code{Reuse.segment\_error\_le} therefore allows separate MPIR residuals
+for the two traces. At a skipped waypoint, the rounded compression
+comparison bounds the writer's distance from the reduced payload. The
+decoder drift and the authoritative-to-intermediate copy contribute
+additional terms. \code{Reuse.Regeneration.bound\_le} carries the error
+through medium-reference generation and its rebases. The downstream bound
+combines regenerated state and delivered sample errors to enclose the
+stored reference residual. The model assumes finite MPIR operations and
+the recorded waypoint and cursor contracts.
+
 \subsubsection{CPU execution phases and thread ownership}
 \label{subsec:ref-orbit-reuse-execution}
 
@@ -588,6 +604,21 @@ simple format uses the squared Euclidean test in \eqref{eq:relerr-test}.
             for corrections and advancing-reference lookups.
     \end{enumerate}
 \end{enumerate}
+
+\paragraph{Checked maximal replay.}
+\code{ImaginaReplay.Cursor.advance\_residual} shows how the residual of an
+already materialized sample enters the self-referenced update. The
+cursor type restricts each read to an earlier index. A reset preserves the
+reconstructed value because sample zero is zero. In the backward correction
+model, the sensitivity is the product of the old segment factors and a
+nonzero sensitivity is required to divide. The theorem
+\code{ImaginaReplay.corrected\_residual\_le} includes corrections at both
+ends of an adjacent sample pair, including the quadratic term at the
+first endpoint. The resulting residual is relative to the imported anchor
+and final materialized samples.
+The CPU trace checker checks the two sentinel-terminated sequences, the
+phase switch and replay cursor, each rounded correction denominator, and
+the correspondence between imported and rendered samples.
 
 \subsubsection{Practical tradeoffs}
 

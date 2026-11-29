@@ -851,6 +851,9 @@ TryReadNRCheckpointWithInner(mpf_complex &c,
     if (header.period != expected_period || header.coordPrec != expected_prec)
         return false;
 
+    if (innerIter > header.period)
+        ThrowInvalidCheckpointField("innerIteration");
+
     const auto matchesMpf =
         [expected_prec](
             const std::string &digits, mp_exp_t exponent, mpf_srcptr expected, const char *label) {
@@ -1242,7 +1245,7 @@ RefinePeriodicPoint(mpf_complex &c_coord,        // coord_prec in/out
                                                    onProgress,
                                                    &progressCtx);
 
-        if (completed < period) {
+        if (completed != period) {
             // Compute inner-loop diagnostics for the abort checkpoint.
             const double zr = mpf_get_d(z_coord.re);
             const double zi = mpf_get_d(z_coord.im);
@@ -1534,7 +1537,7 @@ RefinePeriodicPoint(mpf_complex &c_coord,        // coord_prec in/out
                                                                        onProgress,
                                                                        &finalProgressCtx);
 
-        if (finalCompleted < period || AbortMonitor::GetStopCalculatingGlobal()) {
+        if (finalCompleted != period || AbortMonitor::GetStopCalculatingGlobal()) {
             const double zr = mpf_get_d(z_coord.re);
             const double zi = mpf_get_d(z_coord.im);
             diagState.z_mag2 = zr * zr + zi * zi;

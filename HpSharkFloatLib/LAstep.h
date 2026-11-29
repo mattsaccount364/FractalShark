@@ -37,7 +37,7 @@ Evaluate(const Complex &preparedDz, const Complex &dc, const Complex &zCoeff, co
 
 // Advance a fresh rendering pixel through initialization and the LA hierarchy.
 // The orbit reader keeps CPU decompression and GPU storage outside this operation.
-template <class Reference, typename IterType, class Complex, class OrbitReader>
+template <class Reference, typename IterType, class Complex, class OrbitReader, class Observer>
 #if defined(_MSC_VER) && !defined(__CUDACC__)
 // Inline into the CPU caller; the renderer chooses the compilation boundary.
 __forceinline
@@ -52,9 +52,16 @@ __forceinline
                  IterType &iterations,
                  IterType &referenceIteration,
                  Complex &deltaZ,
-                 Complex &z)
+                 Complex &z,
+                 Observer &observer)
 {
-    reference.InitializePixel(maxIterations, deltaC, iterations, deltaZ);
+    if constexpr (requires {
+                      reference.InitializePixel(maxIterations, deltaC, iterations, deltaZ, observer);
+                  }) {
+        reference.InitializePixel(maxIterations, deltaC, iterations, deltaZ, observer);
+    } else {
+        reference.InitializePixel(maxIterations, deltaC, iterations, deltaZ);
+    }
     referenceIteration = 0;
     z = deltaC;
 
@@ -85,6 +92,9 @@ __forceinline
             iterations += step.step;
             deltaZ = step.Evaluate(deltaC);
             z = step.getZ(deltaZ);
+            if constexpr (requires { observer.LaJump(currentStage, j, iterations, step.step, z); }) {
+                observer.LaJump(currentStage, j, iterations - step.step, step.step, z);
+            }
             ++j;
 
             auto zNorm = z.chebychevNorm();
@@ -101,6 +111,33 @@ __forceinline
             break;
         }
     }
+}
+
+template <class Reference, typename IterType, class Complex, class OrbitReader>
+CUDA_CRAP void
+AdvancePixel(Reference &reference,
+             IterType maxIterations,
+             const Complex &deltaC,
+             IterType maxRefIteration,
+             IterType referencePeriod,
+             const OrbitReader &readOrbit,
+             IterType &iterations,
+             IterType &referenceIteration,
+             Complex &deltaZ,
+             Complex &z)
+{
+    int noObserver{};
+    AdvancePixel(reference,
+                 maxIterations,
+                 deltaC,
+                 maxRefIteration,
+                 referencePeriod,
+                 readOrbit,
+                 iterations,
+                 referenceIteration,
+                 deltaZ,
+                 z,
+                 noObserver);
 }
 
 } // namespace FractalShark::LA

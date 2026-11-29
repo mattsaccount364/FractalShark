@@ -382,6 +382,19 @@ GPU performance also depends on table traffic and how consistently neighboring
 threads choose the same path. Those costs explain why both the reference and
 the pixel domain matter when comparing acceleration methods.
 
+\paragraph{Checked CPU BLA bounds.}
+\code{BLAv1.coefficients\_merge} proves the affine merge formula and
+\code{BLAv1.merged\_radius\_safe} bounds the two child inputs when the
+stored radius satisfies the transport inequality. The lookup model
+uses the aligned index $1+j2^\ell$ and a separate readable-span condition.
+The state enclosure charges an omitted square at every BLA update.
+\code{BLAv1.observed\_endpoint\_le} adds the allowance for the represented
+table coefficients and the rounded jump evaluation at the native endpoint.
+\code{BLAv1.no\_escape} checks that the exact iterate stays in the bailout
+disk at all consumed positions, including the endpoint. The CPU trace
+checker uses the recorded scalar outcomes and treats a BLA endpoint
+bailout without a certified continuation as inconclusive.
+
 \subsection{Limits that motivate LA~v2}
 
 Near a return to the critical point, $|z_r^\star|$ can be very small.

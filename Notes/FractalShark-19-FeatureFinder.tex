@@ -492,6 +492,13 @@ selects the corresponding Newton--Raphson precision specialization through
 \code{DispatchByLimbCount}, and calls
 \code{EvaluateCriticalOrbitAndDerivs\_GPU} to run the fused kernel.
 
+The GPU endpoint model bounds the orbit and its first two derivatives at the
+same completed iteration. Refinement requires a completed evaluation of the
+requested period before applying a correction. The checked Halley margin
+relates the error in the endpoint quantities to the denominator of the
+correction. A separate root enclosure can certify the least period of the
+refined candidate (\cref{subsec:reference-orbit-proof-gpu}).
+
 \subsection{Halley's method}
 \label{subsec:ff-halley}
 

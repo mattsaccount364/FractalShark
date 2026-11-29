@@ -7,6 +7,9 @@ import FractalSharkProofs.ReferenceOrbit.PrecisionEstimate.Checks
 import FractalSharkProofs.ReferenceOrbit.RebaseChecks
 import FractalSharkProofs.ReferenceOrbit.SampleDeliveryChecks
 import FractalSharkProofs.ReferenceOrbit.LAv2NumericalChecks
+import FractalSharkProofs.ReferenceOrbit.CpuRenderChecks
+import FractalSharkProofs.ReferenceOrbit.GPU.Checks
+import FractalSharkProofs.ReferenceOrbit.GPU.PTXChecks
 import Mathlib.Data.Rat.Floor
 import Mathlib.Tactic.NormNum
 

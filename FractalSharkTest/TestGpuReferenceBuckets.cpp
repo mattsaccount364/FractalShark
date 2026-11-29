@@ -1,6 +1,7 @@
 #include "GpuPrecisionDispatch.h"
 #include "HighPrecision.h"
 #include "KernelInvoke.h"
+#include "KernelInvokeReferenceSetup.h"
 #include "RenderTestSupport.h"
 #include "TestFramework.h"
 
@@ -8,6 +9,33 @@
 #include <vector>
 
 namespace {
+void
+CheckReferenceOutsidePreparedRange()
+{
+    using Params = SharkParamsBaseFamily::P1;
+    using Workspace = HpSharkReferenceWorkspace<Params>;
+    const HighPrecision cx{"0.25"};
+    HighPrecision cy{"1"};
+    // The nonzero imaginary term forces a larger convolution than the only prepared plan.
+    constexpr mp_bitcnt_t AlignmentGap = 65'536;
+    mpf_div_2exp(cy.backend(), cy.backend(), AlignmentGap);
+    HpSharkFloat<Params> x;
+    HpSharkFloat<Params> y;
+    x.MpfToHpGpu(cx.backend(), InjectNoiseInLowOrder::Disable);
+    y.MpfToHpGpu(cy.backend(), InjectNoiseInLowOrder::Disable);
+
+    const HpShark::LaunchParams launch{0, 0};
+    const auto prepared = HpShark::PrepareHpSharkReferenceTables<Params>(
+        launch, x, y, Params::GlobalNumUint32, Workspace::MinFusedStages, Workspace::MinFusedStages);
+    HpShark::GpuOrbitSession<Params> session(
+        launch, typename Params::Float{1e-30}, x, y, *prepared, nullptr);
+    session.InvokeChunk(1);
+
+    const auto &result = session.GetResults();
+    ASSERT_TRUE(result.PeriodicityStatus == PeriodicityResult::Unknown);
+    ASSERT_EQ(result.OutputIterCount, uint64_t{0});
+}
+
 template <class Family>
 void
 CheckReferenceBucket(uint32_t limbs, const std::string &caseId)
@@ -133,6 +161,8 @@ RegisterReferencePeriodicityTests(const std::string &family)
 }
 
 const bool registered = [] {
+    TestFramework::RegisterCase(
+        "GpuReferencePlan_RejectsUnpreparedStage", CheckReferenceOutsidePreparedRange, true, "", false);
     RegisterReferencePeriodicityTests<SharkParamsBaseFamily>("Float");
     RegisterReferencePeriodicityTests<SharkParamsDblFamily>("Double");
     RegisterReferencePeriodicityTests<SharkParamsDbfFamily>("Dblflt");

@@ -258,6 +258,18 @@ public:
             m_IsValid && m_UseAT, maxIterations, deltaC, FloatComplexT{}, iterations, deltaZ);
     }
 
+    template <class Observer>
+    void
+    InitializePixel(IterType maxIterations,
+                    const FloatComplexT &deltaC,
+                    IterType &iterations,
+                    FloatComplexT &deltaZ,
+                    Observer &observer) const
+    {
+        m_AT.InitializePixel(
+            m_IsValid && m_UseAT, maxIterations, deltaC, FloatComplexT{}, iterations, deltaZ, observer);
+    }
+
     IterType
     GetLAStageCount() const
     {

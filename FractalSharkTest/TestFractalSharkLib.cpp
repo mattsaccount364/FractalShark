@@ -1,4 +1,5 @@
 #include "Exceptions.h"
+#include "FeatureFinder.h"
 #include "FeatureSummary.h"
 #include "Fractal.h"
 #include "FractalPalette.h"
@@ -10,6 +11,7 @@
 #include "PointZoomBBConverter.h"
 #include "RecommendedSettings.h"
 #include "RenderAlgorithm.h"
+#include "RenderTestSupport.h"
 #include "RenderThreadPool.h"
 #include "RenderToConsole.h"
 #include "RenderToPng.h"
@@ -709,6 +711,97 @@ TEST(FractalSharkLib_OrbitEndpointResumeMatchesFreshEvaluation)
     ASSERT_NEAR(d2rFresh.toDouble(), d2rResume.toDouble(), 1e-12);
     ASSERT_NEAR(d2iFresh.toDouble(), d2iResume.toDouble(), 1e-12);
 }
+
+namespace {
+void
+CheckGpuOrbitEndpointMatchesMpirAfterResume()
+{
+    constexpr mp_bitcnt_t Precision = 256;
+    constexpr uint64_t Period = 6;
+    constexpr uint64_t Checkpoint = 3;
+    ScopedMpfComplex c{Precision};
+    ScopedMpfComplex zMpir{Precision};
+    ScopedMpfComplex dMpir{Precision};
+    ScopedMpfComplex zGpu{Precision};
+    ScopedMpfComplex dGpu{Precision};
+    // The per-iterate derivatives for the period-two center are exactly representable.
+    SetComplex(c.Value, -1, 0);
+    HDRFloat<double> qRealMpir, qImagMpir, qRealGpu, qImagGpu;
+
+    ASSERT_EQ(EvaluateCriticalOrbitAndDerivs(NRInnerLoopBackend::CpuST,
+                                             c.Value,
+                                             Period,
+                                             zMpir.Value,
+                                             dMpir.Value,
+                                             qRealMpir,
+                                             qImagMpir,
+                                             Precision,
+                                             Precision),
+              Period);
+    auto evaluateGpu = [&](uint64_t target, uint64_t start) {
+        return EvaluateCriticalOrbitAndDerivs(NRInnerLoopBackend::GPU,
+                                              c.Value,
+                                              target,
+                                              zGpu.Value,
+                                              dGpu.Value,
+                                              qRealGpu,
+                                              qImagGpu,
+                                              Precision,
+                                              Precision,
+                                              start);
+    };
+    ASSERT_EQ(evaluateGpu(Checkpoint, 0), Checkpoint);
+    ASSERT_EQ(evaluateGpu(Period, Checkpoint), Period);
+    ASSERT_EQ(mpf_cmp(zMpir.Value.re, zGpu.Value.re), 0);
+    ASSERT_EQ(mpf_cmp(zMpir.Value.im, zGpu.Value.im), 0);
+    ASSERT_EQ(mpf_cmp(dMpir.Value.re, dGpu.Value.re), 0);
+    ASSERT_EQ(mpf_cmp(dMpir.Value.im, dGpu.Value.im), 0);
+    ASSERT_EQ(qRealMpir.toDouble(), qRealGpu.toDouble());
+    ASSERT_EQ(qImagMpir.toDouble(), qImagGpu.toDouble());
+}
+
+const bool registeredGpuEndpoint = [] {
+    TestFramework::RegisterCase("GpuReferenceEndpoint_MpirAgreementAfterResume",
+                                CheckGpuOrbitEndpointMatchesMpirAfterResume,
+                                true,
+                                "",
+                                false);
+    return true;
+}();
+
+void
+CheckGpuFeatureFinderRefinesPeriodTwo()
+{
+    RenderTests::ScopedDirectory scratch{"GpuReferenceEndpoint_FeatureFinderPeriodTwo"};
+    const HighPrecision seed{"-1.05"};
+    const HighPrecision zero{0};
+    const HighPrecision radius{"0.1"};
+    constexpr IterTypeFull Period = 2;
+    constexpr mp_bitcnt_t Precision = 256;
+    // The initial residual selects Newton. The corrected candidate is
+    // close enough for the following Halley steps and final correction.
+    FeatureSummary feature{seed, zero, radius, FeatureFinderMode::PT};
+    feature.SetCandidate(
+        seed, zero, Period, HDRFloat<double>{0.00275625}, radius * radius, -4, Precision);
+
+    const FeatureFinder<uint64_t, HDRFloat<double>, PerturbExtras::Disable> finder;
+    ASSERT_TRUE(finder.RefinePeriodicPoint_HighPrecision(
+        feature, NRInnerLoopBackend::GPU, NRCheckpointSavePolicy::PreserveExisting));
+    ASSERT_TRUE(feature.IsRefined());
+    ASSERT_EQ(feature.GetPeriod(), Period);
+    ASSERT_NEAR(static_cast<double>(feature.GetFoundX()), -1.0, 1e-14);
+    ASSERT_EQ(static_cast<double>(feature.GetFoundY()), 0.0);
+}
+
+const bool registeredGpuRefinement = [] {
+    TestFramework::RegisterCase("GpuReferenceEndpoint_FeatureFinderPeriodTwo",
+                                CheckGpuFeatureFinderRefinesPeriodTwo,
+                                true,
+                                "",
+                                false);
+    return true;
+}();
+} // namespace
 
 TEST(FractalSharkLib_RenderPoolSeparatesMutationFromCommand)
 {

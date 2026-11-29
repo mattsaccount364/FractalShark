@@ -274,13 +274,21 @@ RefOrbitCalc::GetLastConst() const
 
 // External orbit-inspection callers need emitted definitions in optimized builds;
 // internal uses alone can be entirely inlined and leave these specializations unexported.
+template PerturbationResults<uint64_t, float, PerturbExtras::Disable> *RefOrbitCalc::
+    GetLast<uint64_t, float, PerturbExtras::Disable>();
 template PerturbationResults<uint64_t, double, PerturbExtras::Disable> *RefOrbitCalc::
     GetLast<uint64_t, double, PerturbExtras::Disable>();
 template PerturbationResults<uint64_t, HDRFloat<double>, PerturbExtras::Disable> *RefOrbitCalc::
     GetLast<uint64_t, HDRFloat<double>, PerturbExtras::Disable>();
 template PerturbationResults<uint64_t, HDRFloat<float>, PerturbExtras::Disable> *RefOrbitCalc::
     GetLast<uint64_t, HDRFloat<float>, PerturbExtras::Disable>();
-// Storage-mode inspection uses these HDR variants outside this translation unit as well.
+// Replay inspection uses the compressed variant of each supported CPU sample type.
+template PerturbationResults<uint64_t, float, PerturbExtras::SimpleCompression> *RefOrbitCalc::
+    GetLast<uint64_t, float, PerturbExtras::SimpleCompression>();
+template PerturbationResults<uint64_t, double, PerturbExtras::SimpleCompression> *RefOrbitCalc::
+    GetLast<uint64_t, double, PerturbExtras::SimpleCompression>();
+template PerturbationResults<uint64_t, HDRFloat<float>, PerturbExtras::SimpleCompression> *RefOrbitCalc::
+    GetLast<uint64_t, HDRFloat<float>, PerturbExtras::SimpleCompression>();
 template PerturbationResults<uint64_t, HDRFloat<double>, PerturbExtras::SimpleCompression> *
 RefOrbitCalc::GetLast<uint64_t, HDRFloat<double>, PerturbExtras::SimpleCompression>();
 template PerturbationResults<uint64_t, HDRFloat<double>, PerturbExtras::Bad> *RefOrbitCalc::
@@ -2692,20 +2700,14 @@ RefOrbitCalc::AddPerturbationReferencePointGPU(const PointZoomBBConverter &ptz,
                                                HighPrecision cx,
                                                HighPrecision cy)
 {
-    auto newArray = std::make_unique<PerturbationResults<IterType, T, PExtras>>(
+    auto results = std::make_unique<PerturbationResults<IterType, T, PExtras>>(
         m_RefOrbitOptions, GetNextGenerationNumber());
-    PushbackResults(std::move(newArray));
-    auto *results = GetLast<IterType, T, PExtras>();
-
     InitResults<IterType, T, decltype(*results), PExtras, Reuse>(*results, ptz, cx, cy);
 
-    mpf_t cx_mpf;
-    mpf_init(cx_mpf);
-    mpf_set(cx_mpf, cx.backend());
-
-    mpf_t cy_mpf;
-    mpf_init(cy_mpf);
-    mpf_set(cy_mpf, cy.backend());
+    HighPrecision cxCopy;
+    HighPrecision cyCopy;
+    mpf_set(cxCopy.backend(), cx.backend());
+    mpf_set(cyCopy.backend(), cy.backend());
 
     const uint64_t numIters = m_Fractal.GetNumIterations<IterType>();
     const uint64_t precisionInBits = HighPrecision::defaultPrecisionInBits();
@@ -2718,8 +2720,12 @@ RefOrbitCalc::AddPerturbationReferencePointGPU(const PointZoomBBConverter &ptz,
         const uint32_t effectivePrecisionLimbs = GetReferenceEffectivePrecisionLimbs(
             requestedPrecisionLimbs, SharkFloatParams::GlobalNumUint32);
 
-        HpShark::GpuOrbitSession<SharkFloatParams> session(
-            launchParams, results->GetMaxRadius(), cx_mpf, cy_mpf, effectivePrecisionLimbs, nullptr);
+        HpShark::GpuOrbitSession<SharkFloatParams> session(launchParams,
+                                                           results->GetMaxRadius(),
+                                                           cxCopy.backend(),
+                                                           cyCopy.backend(),
+                                                           effectivePrecisionLimbs,
+                                                           nullptr);
         auto &combo = session.GetResults();
 
         for (;;) {
@@ -2768,8 +2774,8 @@ RefOrbitCalc::AddPerturbationReferencePointGPU(const PointZoomBBConverter &ptz,
 
     results->template CompleteResults<ReuseMode::DontSaveForReuse>(nullptr);
 
-    mpf_clear(cx_mpf);
-    mpf_clear(cy_mpf);
+    // A CUDA initialization or transfer failure must leave the cache untouched.
+    PushbackResults(std::move(results));
 }
 
 template <typename IterType, class T, bool Authoritative, PerturbExtras PExtras>

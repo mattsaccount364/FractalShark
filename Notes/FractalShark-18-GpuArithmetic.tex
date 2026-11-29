@@ -765,6 +765,16 @@ materialize and reread four complete signed-limb arrays.  Debug builds may
 materialize them so that the host and device checkpoints remain directly
 comparable.
 
+Each shifted coefficient is split into three magnitude words with a common
+sign. An output limb combines at most three even-coefficient pieces, three
+odd-coefficient pieces, and one aligned linear word. The odd coefficient
+starts one limb later when the product's residual bit offset is at least
+16. Warp shuffles supply interior pieces and the gather explicitly reads
+the preceding coefficients required by the first lanes. With
+\(Q=2^{32}\), the resulting signed limb lies in
+\([-7(Q-1),7(Q-1)]\). An incoming carry in \([-8,7]\) produces an
+outgoing carry in the same range.
+
 A carry chain is sequential if represented only as individual carry values.
 It becomes parallel once a limb interval is represented as a transfer function
 from its bounded incoming carry to its outgoing carry.  Function composition is
@@ -803,6 +813,15 @@ FourWay mode.  A single composition instruction sequence therefore advances
 four logically independent carry chains through the same scan topology.  After
 the incoming carries are known, threads emit the final 32-bit digits in
 parallel.
+
+In the allowed carry range a limb's transfer is constant or rises by one at
+a single threshold. Each byte stores the initial output and threshold, with
+\code{0xff} reserved for the identity map. The Lean proofs check that the
+byte applies the Euclidean carry rule and that composition applies the
+earlier transfer followed by the later transfer. The signed positional
+identity includes the final carry at the weight just beyond the emitted
+words, so negative cancellation and sign extension enter the same
+conservation equation (\cref{subsec:reference-orbit-proof-gpu}).
 
 Normalization determines the sign, extracts the magnitude, finds the highest
 nonzero digit, writes the fixed \code{GlobalNumUint32}-limb storage bucket, and

@@ -15,5 +15,18 @@ public import FractalSharkProofs.ReferenceOrbit.Escape
 public import FractalSharkProofs.ReferenceOrbit.CpuPixelOffset
 public import FractalSharkProofs.ReferenceOrbit.LAv2Derivatives
 public import FractalSharkProofs.ReferenceOrbit.LAv2AT
+public import FractalSharkProofs.ReferenceOrbit.Reuse
+public import FractalSharkProofs.ReferenceOrbit.CpuArithmetic
+public import FractalSharkProofs.ReferenceOrbit.ATEscape
+public import FractalSharkProofs.ReferenceOrbit.BLAv1
+public import FractalSharkProofs.ReferenceOrbit.ImaginaReplay
+public import FractalSharkProofs.ReferenceOrbit.RenderTrace
+public import FractalSharkProofs.ReferenceOrbit.GPU.Field
+public import FractalSharkProofs.ReferenceOrbit.GPU.Packing
+public import FractalSharkProofs.ReferenceOrbit.GPU.FusedCarry
+public import FractalSharkProofs.ReferenceOrbit.GPU.Transform
+public import FractalSharkProofs.ReferenceOrbit.GPU.Protocol
+public import FractalSharkProofs.ReferenceOrbit.GPU.Trace
+public import FractalSharkProofs.ReferenceOrbit.GPU.Refinement
 
 /-! Public entry point for the FractalShark proof library. -/

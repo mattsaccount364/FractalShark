@@ -70,6 +70,7 @@ struct RunOptions {
     bool Help{};
     bool UseGpu{};
     bool GenerateGoldens{};
+    bool ExportCpuProofTraces{};
     std::string OutputDirectory;
 };
 
@@ -152,6 +153,8 @@ ParseArguments(int argc, const char *const *argv, RunOptions &options, std::stri
             options.UseGpu = true;
         } else if (argument == "--generate-goldens") {
             options.GenerateGoldens = true;
+        } else if (argument == "--export-cpu-proof-traces") {
+            options.ExportCpuProofTraces = true;
         } else {
             const auto equals = argument.find('=');
             const auto option = argument.substr(0, equals);
@@ -186,6 +189,7 @@ PrintHelp(std::ostream &output)
     output << "Usage: FractalSharkTest [--filter PATTERN] [--exclude PATTERN]\n"
               "                        [--list-tests] [--fail-fast] [--help]\n"
               "                        [--use-gpu] [--generate-goldens] [--output-dir PATH]\n"
+              "                        [--export-cpu-proof-traces]\n"
               "GPU cases require --use-gpu; disabled incomplete cases never execute.\n"
               "CRC baseline cases run only in Release builds.\n"
               "Generation writes candidate CRCs and retains images; it does not validate goldens.\n"

@@ -280,3 +280,15 @@ without repeating arbitrary-precision reference calculations for every pixel.
   exponent separately from a fixed-precision mantissa of type~\code{T}.}
 \label{fig:type-hierarchy}
 \end{figure}
+
+\paragraph{Checked CPU arithmetic contracts.}
+The Lean CPU model represents a finite value as its binary32 or binary64
+mantissa times an exact power of two. Normalization preserves the
+represented value when the mantissa and exponent remain supported.
+The sum and difference model charges dropped operands and the rounding
+in the aligned branch separately. The multiply, divide, and square-root
+theorems transport a nearest-even mantissa allowance through the exponent
+scale. The comparison theorem relates the exponent-first decision to
+value order for positive normalized operands. The model uses the native
+rounding and finite-range contracts and excludes an exponent clamp from
+successful finite arithmetic.

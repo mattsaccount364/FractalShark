@@ -116,11 +116,22 @@ public:
                                    IterType &iterations,
                                    HDRFloatComplex &deltaZ) const;
 
+    template <class Observer>
+    CUDA_CRAP void InitializePixel(bool enabled,
+                                   IterType maxIterations,
+                                   HDRFloatComplex deltaC,
+                                   const HDRFloatComplex &fallbackDeltaZ,
+                                   IterType &iterations,
+                                   HDRFloatComplex &deltaZ,
+                                   Observer &observer) const;
+
 private:
+    template <class Observer>
     CUDA_CRAP void PerformAT(IterType maxIterations,
                              HDRFloatComplex deltaC,
                              IterType &iterations,
-                             HDRFloatComplex &deltaZ) const;
+                             HDRFloatComplex &deltaZ,
+                             Observer &observer) const;
 };
 
 template <typename IterType, class HDRFloat, class SubType>
@@ -170,20 +181,37 @@ ATInfo<IterType, HDRFloat, SubType>::InitializePixel(bool enabled,
                                                      IterType &iterations,
                                                      HDRFloatComplex &deltaZ) const
 {
+    int noObserver{};
+    InitializePixel(enabled, maxIterations, deltaC, fallbackDeltaZ, iterations, deltaZ, noObserver);
+}
+
+template <typename IterType, class HDRFloat, class SubType>
+template <class Observer>
+CUDA_CRAP void
+ATInfo<IterType, HDRFloat, SubType>::InitializePixel(bool enabled,
+                                                     IterType maxIterations,
+                                                     HDRFloatComplex deltaC,
+                                                     const HDRFloatComplex &fallbackDeltaZ,
+                                                     IterType &iterations,
+                                                     HDRFloatComplex &deltaZ,
+                                                     Observer &observer) const
+{
     iterations = 0;
     // CPU and CUDA rendering use different HDR zero exponents; preserve the caller's form.
     deltaZ = fallbackDeltaZ;
     if (enabled && StepLength != 0 && isValid(deltaC)) {
-        PerformAT(maxIterations, deltaC, iterations, deltaZ);
+        PerformAT(maxIterations, deltaC, iterations, deltaZ, observer);
     }
 }
 
 template <typename IterType, class HDRFloat, class SubType>
+template <class Observer>
 CUDA_CRAP void
 ATInfo<IterType, HDRFloat, SubType>::PerformAT(IterType maxIterations,
                                                HDRFloatComplex deltaC,
                                                IterType &iterations,
-                                               HDRFloatComplex &deltaZ) const
+                                               HDRFloatComplex &deltaZ,
+                                               Observer &observer) const
 {
     HDRFloat nsq;
     const IterType ATMaxIt = maxIterations / StepLength;
@@ -206,6 +234,9 @@ ATInfo<IterType, HDRFloat, SubType>::PerformAT(IterType maxIterations,
         }
 
         z = z * z + c;
+        if constexpr (requires { observer.AtReturn(i * StepLength, StepLength, getDZ(z)); }) {
+            observer.AtReturn(i * StepLength, StepLength, getDZ(z));
+        }
     }
 
     deltaZ = getDZ(z);

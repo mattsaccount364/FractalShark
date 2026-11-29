@@ -12,6 +12,7 @@ target_sources(FractalSharkTest PRIVATE
     TestGpuReferenceBuckets.cpp
     TestTestFramework.cpp
     TestLAEvaluation.cpp
+    TestCpuRenderProof.cpp
     TestLAStorage.cpp
     TestBLA.cpp
     TestCudaDblflt.cpp

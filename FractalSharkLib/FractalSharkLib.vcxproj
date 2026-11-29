@@ -24,6 +24,7 @@
     <ClInclude Include="FeatureFinderMode.h" />
     <ClInclude Include="FeatureSummary.h" />
     <ClInclude Include="Fractal.h" />
+    <ClInclude Include="CpuRenderTrace.h" />
     <ClInclude Include="FractalSaveThreadPool.h" />
 
     <ClInclude Include="RenderThreadPool.h" />

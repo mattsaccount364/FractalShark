@@ -1,5 +1,7 @@
 #include "stdafx.h"
 
+#include "CpuRenderTrace.h"
+
 #include "ConsoleLog.h"
 #include "Environment.h"
 #include "Exceptions.h"
@@ -1699,6 +1701,18 @@ requires(PExtras == PerturbExtras::MaxCompression && !Introspection::IsTDblFlt<T
 
     const auto targetUncompressedIters = GetCountOrbitEntries(); // decompressed->GetCountOrbitEntries();
     assert(decompressed->m_UncompressedItersInOrbit == 0);
+    FractalShark::CpuTraceImport *importTrace{};
+    if (auto *trace = FractalShark::ScopedCpuRenderTrace::Get(); trace != nullptr) {
+        importTrace = &trace->m_Import.emplace();
+        importTrace->m_Rebases.assign(m_Rebases.begin(), m_Rebases.end());
+        importTrace->m_Waypoints.reserve(GetCompressedOrbitSize());
+        for (size_t index = 0; index < GetCompressedOrbitSize(); ++index) {
+            const auto &waypoint = m_FullOrbit[index];
+            importTrace->m_Waypoints.push_back(
+                {waypoint.u.f.CompressionIndex, waypoint.u.f.Rebase != 0});
+        }
+        importTrace->m_Reads.reserve(targetUncompressedIters);
+    }
 
     // Round the decompressed buffer size to a page boundary.
     static constexpr auto pageSize = 0x1000;
@@ -1756,10 +1770,15 @@ requires(PExtras == PerturbExtras::MaxCompression && !Introspection::IsTDblFlt<T
             // resultReal = (diffX * dzdcX + diffY * dzdcY) / (dzdcX * dzdcX + dzdcY * dzdcY)
             // resultImag = (diffY * dzdcX - diffX * dzdcY) / (dzdcX * dzdcX + dzdcY * dzdcY)
 
-            auto resultReal = (diffX * dzdcX + diffY * dzdcY) / (dzdcX * dzdcX + dzdcY * dzdcY);
+            const auto denominator = dzdcX * dzdcX + dzdcY * dzdcY;
+            if (importTrace != nullptr) {
+                importTrace->m_CorrectionDenominators.push_back(
+                    FractalShark::CpuTraceNumber::Capture(denominator));
+            }
+            auto resultReal = (diffX * dzdcX + diffY * dzdcY) / denominator;
             HdrReduce(resultReal);
 
-            auto resultImag = (diffY * dzdcX - diffX * dzdcY) / (dzdcX * dzdcX + dzdcY * dzdcY);
+            auto resultImag = (diffY * dzdcX - diffX * dzdcY) / denominator;
             HdrReduce(resultImag);
 
             decompressed->m_FullOrbit[i].x += resultReal;
@@ -1795,6 +1814,9 @@ requires(PExtras == PerturbExtras::MaxCompression && !Introspection::IsTDblFlt<T
         }
         uncompressedCounter++;
         decompressed->AddUncompressedIteration({zx, zy});
+        if (importTrace != nullptr) {
+            importTrace->m_Reads.push_back(std::nullopt);
+        }
 
         if constexpr (trackCountsPerIndex) {
             countsPerIndex[decompressed->GetCountOrbitEntries() - 1]++;
@@ -1813,6 +1835,9 @@ requires(PExtras == PerturbExtras::MaxCompression && !Introspection::IsTDblFlt<T
     auto dzX = zx;
     auto dzY = zy;
     for (; i < targetUncompressedIters; i++, j++) {
+        if (importTrace != nullptr) {
+            importTrace->m_Reads.push_back(j);
+        }
         zx = dzX + decompressed->m_FullOrbit[j].x;
         zy = dzY + decompressed->m_FullOrbit[j].y;
 
@@ -1877,6 +1902,16 @@ requires(PExtras == PerturbExtras::MaxCompression && !Introspection::IsTDblFlt<T
         dzY = Two * decompressed->m_FullOrbit[j].x * dzY +
               Two * decompressed->m_FullOrbit[j].y * dzXOld + Two * dzXOld * dzY;
         HdrReduce(dzY);
+    }
+
+    if (importTrace != nullptr) {
+        const auto count = decompressed->GetCountOrbitEntries();
+        importTrace->m_FinalSamples.reserve(count);
+        RuntimeDecompressor<IterType, T, PerturbExtras::Disable> reader{*decompressed};
+        for (size_t index = 0; index < count; ++index) {
+            importTrace->m_FinalSamples.push_back(
+                FractalShark::CpuTraceComplex::Capture(decompressed->GetComplex(reader, index)));
+        }
     }
 
     if constexpr (trackCountsPerIndex) {

@@ -9,6 +9,7 @@
 #include "Fractal.h"
 
 #include "BLAS.h"
+#include "CpuRenderTrace.h"
 #include "FeatureFinderOrchestrator.h"
 #include "FractalSaveThreadPool.h"
 
@@ -41,7 +42,7 @@
 namespace {
 // Compile the shared LA traversal separately so it does not increase register pressure
 // in the CPU perturbation loop. This call occurs once per pixel, before that loop.
-template <class Reference, typename IterType, class Complex, class OrbitReader>
+template <class Reference, typename IterType, class Complex, class OrbitReader, class Observer>
 #if defined(_MSC_VER)
 __declspec(noinline)
 #endif
@@ -55,7 +56,8 @@ AdvanceCpuLaPixel(Reference &reference,
                   IterType &iterations,
                   IterType &referenceIteration,
                   Complex &deltaZ,
-                  Complex &z)
+                  Complex &z,
+                  Observer &observer)
 {
     FractalShark::LA::AdvancePixel(reference,
                                    maxIterations,
@@ -66,7 +68,107 @@ AdvanceCpuLaPixel(Reference &reference,
                                    iterations,
                                    referenceIteration,
                                    deltaZ,
-                                   z);
+                                   z,
+                                   observer);
+}
+
+FractalShark::CpuTraceNumber
+CaptureMpirForTrace(const HighPrecision &coordinate)
+{
+    const auto *value = coordinate.backend();
+    FractalShark::CpuTraceNumber result;
+    const auto used = static_cast<size_t>(std::abs(value->_mp_size));
+    if (used != 0) {
+        constexpr auto limbBits = std::numeric_limits<mp_limb_t>::digits;
+        result.m_Exponent =
+            limbBits * (static_cast<int64_t>(value->_mp_exp) - static_cast<int64_t>(used));
+        result.m_Negative = value->_mp_size < 0;
+        result.m_Limbs.assign(value->_mp_d, value->_mp_d + used);
+    }
+    return result;
+}
+
+template <class IterType, class T, PerturbExtras PExtras>
+void
+CaptureCpuReference(FractalShark::CpuRenderTrace &trace,
+                    const PointZoomBBConverter &view,
+                    const PerturbationResults<IterType, T, PExtras> &results,
+                    size_t columns,
+                    size_t rows,
+                    IterType limit)
+{
+    trace = {};
+    trace.m_Columns = columns;
+    trace.m_Rows = rows;
+    trace.m_Limit = limit;
+    trace.m_Min = {CaptureMpirForTrace(view.GetMinX()), CaptureMpirForTrace(view.GetMinY())};
+    trace.m_Max = {CaptureMpirForTrace(view.GetMaxX()), CaptureMpirForTrace(view.GetMaxY())};
+    trace.m_Anchor = {CaptureMpirForTrace(results.GetHiX()), CaptureMpirForTrace(results.GetHiY())};
+    trace.m_Pixels.resize(columns * rows);
+    RuntimeDecompressor<IterType, T, PExtras> reader{results};
+    const auto count = results.GetCountOrbitEntries();
+    trace.m_Reference.reserve(count);
+    for (size_t index = 0; index < count; ++index) {
+        // Match the renderers and LA construction, which read the shared-exponent
+        // complex value. Forming it can round one of the separately stored components.
+        trace.m_Reference.push_back(
+            FractalShark::CpuTraceComplex::Capture(results.GetComplex(reader, index)));
+    }
+}
+
+template <class IterType, class T, class SubType, PerturbExtras PExtras>
+void
+CaptureCpuLaTable(FractalShark::CpuRenderTrace &trace,
+                  LAReference<IterType, T, SubType, PExtras> &reference)
+{
+    if (!reference.IsValid()) {
+        return;
+    }
+    for (IterType level = 0; level < reference.GetLAStageCount(); ++level) {
+        const auto &stage = reference.GetLAStages()[level];
+        FractalShark::CpuTraceStage record;
+        record.m_Threshold = FractalShark::CpuTraceNumber::Capture(stage.LAThresholdC);
+        record.m_Rows.reserve(stage.MacroItCount + 1);
+        for (IterType slot = 0; slot <= stage.MacroItCount; ++slot) {
+            const auto &row = reference.GetLAs()[stage.LAIndex + slot];
+            const auto &index = row.GetLAi();
+            record.m_Rows.push_back({index.StepLength,
+                                     index.NextStageLAIndex,
+                                     FractalShark::CpuTraceComplex::Capture(row.Ref),
+                                     FractalShark::CpuTraceComplex::Capture(row.ZCoeff),
+                                     FractalShark::CpuTraceComplex::Capture(row.CCoeff),
+                                     FractalShark::CpuTraceNumber::Capture(row.LAThreshold)});
+        }
+        trace.m_Stages.push_back(std::move(record));
+    }
+}
+
+template <class T>
+void
+RecordCpuBailout(FractalShark::CpuTracePixel &pixel,
+                 FractalShark::CpuTraceEvent::Kind kind,
+                 uint64_t begin,
+                 uint64_t length,
+                 uint64_t reference,
+                 const T &real,
+                 const T &imag,
+                 const T &magnitude,
+                 bool escaped)
+{
+    FractalShark::CpuTraceEvent event;
+    event.m_Kind = kind;
+    event.m_Begin = begin;
+    event.m_Length = length;
+    event.m_Reference = reference;
+    event.m_Value = {FractalShark::CpuTraceNumber::Capture(real),
+                     FractalShark::CpuTraceNumber::Capture(imag)};
+    event.m_Magnitude = FractalShark::CpuTraceNumber::Capture(magnitude);
+    event.m_HasMagnitude = true;
+    event.m_Escaped = escaped;
+    pixel.m_Events.push_back(std::move(event));
+    if (kind == FractalShark::CpuTraceEvent::Kind::Scalar && escaped) {
+        pixel.m_Escaped = true;
+    }
 }
 
 template <class T>
@@ -2390,6 +2492,15 @@ Fractal::CalcCpuPerturbationFractalBLA(CalcContext &ctx)
 
     BLAS<IterType, T> blas(*results);
     blas.Init((IterType)results->GetCountOrbitEntries(), results->GetMaxRadius());
+    auto *proofTrace = FractalShark::ScopedCpuRenderTrace::Get();
+    if (proofTrace != nullptr) {
+        CaptureCpuReference(*proofTrace,
+                            ctx.Ptz,
+                            *results,
+                            m_ScrnWidth * GetGpuAntialiasing(),
+                            m_ScrnHeight * GetGpuAntialiasing(),
+                            GetNumIterations<IterType>());
+    }
 
     T dx = T((maxX - minX) / HighPrecision{m_ScrnWidth * GetGpuAntialiasing()});
     HdrReduce(dx);
@@ -2401,13 +2512,13 @@ Fractal::CalcCpuPerturbationFractalBLA(CalcContext &ctx)
     T centerY = (T)(results->GetHiY() - maxY);
     HdrReduce(centerY);
 
-    const size_t num_threads = std::thread::hardware_concurrency();
+    const size_t numThreads = std::thread::hardware_concurrency();
     std::deque<std::atomic_uint64_t> atomics;
     std::vector<std::thread> threads;
     atomics.resize(m_ScrnHeight * GetGpuAntialiasing());
-    threads.reserve(num_threads);
+    threads.reserve(numThreads);
 
-    auto one_thread = [&]() {
+    auto oneThread = [&]<bool Capture>() {
         Environment::SetCurrentThreadName(L"CalcCpuPerturbationFractalBLA thread");
         // T dzdcX = T(1);
         // T dzdcY = T(0);
@@ -2445,6 +2556,12 @@ Fractal::CalcCpuPerturbationFractalBLA(CalcContext &ctx)
                 T DeltaSubNX = T(0);
                 T DeltaSubNY = T(0);
                 T DeltaNormSquared = T(0);
+                FractalShark::CpuTracePixel *observed{};
+                if constexpr (Capture) {
+                    observed = &proofTrace->m_Pixels[y * proofTrace->m_Columns + x];
+                    observed->m_Offset = {FractalShark::CpuTraceNumber::Capture(deltaReal),
+                                          FractalShark::CpuTraceNumber::Capture(deltaImaginary)};
+                }
 
                 while (iter < GetNumIterations<IterType>()) {
                     BLA<T> *b = nullptr;
@@ -2489,7 +2606,19 @@ Fractal::CalcCpuPerturbationFractalBLA(CalcContext &ctx)
                         HdrReduce(normSquared);
                         HdrReduce(DeltaNormSquared);
 
-                        if (HdrCompareToBothPositiveReducedGT(normSquared, T(256))) {
+                        const bool escaped = HdrCompareToBothPositiveReducedGT(normSquared, T(256));
+                        if constexpr (Capture) {
+                            RecordCpuBailout(*observed,
+                                             FractalShark::CpuTraceEvent::Kind::BLA,
+                                             iter - l,
+                                             l,
+                                             RefIteration - l,
+                                             tempZX,
+                                             tempZY,
+                                             normSquared,
+                                             escaped);
+                        }
+                        if (escaped) {
                             break;
                         }
 
@@ -2614,7 +2743,19 @@ Fractal::CalcCpuPerturbationFractalBLA(CalcContext &ctx)
                     DeltaNormSquared = DeltaSubNX * DeltaSubNX + DeltaSubNY * DeltaSubNY;
                     HdrReduce(DeltaNormSquared);
 
-                    if (HdrCompareToBothPositiveReducedGT(normSquared, T(256))) {
+                    const bool escaped = HdrCompareToBothPositiveReducedGT(normSquared, T(256));
+                    if constexpr (Capture) {
+                        RecordCpuBailout(*observed,
+                                         FractalShark::CpuTraceEvent::Kind::Scalar,
+                                         iter,
+                                         1,
+                                         RefIteration - 1,
+                                         tempZX,
+                                         tempZY,
+                                         normSquared,
+                                         escaped);
+                    }
+                    if (escaped) {
                         break;
                     }
 
@@ -2630,18 +2771,26 @@ Fractal::CalcCpuPerturbationFractalBLA(CalcContext &ctx)
                 }
 
                 ctx.ItersMemory.GetItersArray<IterType>()[y][x] = static_cast<IterType>(iter);
+                if constexpr (Capture) {
+                    observed->m_Count = ctx.ItersMemory.GetItersArray<IterType>()[y][x];
+                    observed->m_Complete = observed->m_Escaped || iter == GetNumIterations<IterType>();
+                }
             }
         }
     };
 
     m_BenchmarkData.m_PerPixel.StartTimer();
 
-    for (size_t cur_thread = 0; cur_thread < num_threads; cur_thread++) {
-        threads.emplace_back(one_thread);
+    for (size_t curThread = 0; curThread < numThreads; curThread++) {
+        if (proofTrace != nullptr) {
+            threads.emplace_back([&] { oneThread.template operator()<true>(); });
+        } else {
+            threads.emplace_back([&] { oneThread.template operator()<false>(); });
+        }
     }
 
-    for (size_t cur_thread = 0; cur_thread < threads.size(); cur_thread++) {
-        threads[cur_thread].join();
+    for (auto &thread : threads) {
+        thread.join();
     }
 }
 
@@ -2667,6 +2816,16 @@ Fractal::CalcCpuPerturbationFractalLAV2(CalcContext &ctx)
     }
 
     auto &LaReference = *results->GetLaReference();
+    auto *proofTrace = FractalShark::ScopedCpuRenderTrace::Get();
+    if (proofTrace != nullptr) {
+        CaptureCpuReference(*proofTrace,
+                            ctx.Ptz,
+                            *results,
+                            m_ScrnWidth * GetGpuAntialiasing(),
+                            m_ScrnHeight * GetGpuAntialiasing(),
+                            GetNumIterations<IterType>());
+        CaptureCpuLaTable(*proofTrace, LaReference);
+    }
 
     const auto &maxX = ctx.Ptz.GetMaxX();
     const auto &minX = ctx.Ptz.GetMinX();
@@ -2689,7 +2848,7 @@ Fractal::CalcCpuPerturbationFractalLAV2(CalcContext &ctx)
     atomics.resize(m_ScrnHeight * GetGpuAntialiasing());
     threads.reserve(numThreads);
 
-    auto oneThread = [&]() {
+    auto oneThread = [&]<bool Capture>() {
         Environment::SetCurrentThreadName(L"CalcCpuPerturbationFractalLAV2 thread");
 
         auto compressionHelper{std::make_unique<RuntimeDecompressor<IterType, T, PExtras>>(*results)};
@@ -2728,16 +2887,29 @@ Fractal::CalcCpuPerturbationFractalLAV2(CalcContext &ctx)
                 const auto readOrbit = [&](IterType index) {
                     return results->template GetComplex<SubType>(*compressionHelper, index);
                 };
-                AdvanceCpuLaPixel(LaReference,
-                                  GetNumIterations<IterType>(),
-                                  DeltaSub0,
-                                  MaxRefIteration,
-                                  results->GetPeriodMaybeZero(),
-                                  readOrbit,
-                                  iterations,
-                                  RefIteration,
-                                  DeltaSubN,
-                                  complex0);
+                auto advance = [&](auto &observer) {
+                    AdvanceCpuLaPixel(LaReference,
+                                      GetNumIterations<IterType>(),
+                                      DeltaSub0,
+                                      MaxRefIteration,
+                                      results->GetPeriodMaybeZero(),
+                                      readOrbit,
+                                      iterations,
+                                      RefIteration,
+                                      DeltaSubN,
+                                      complex0,
+                                      observer);
+                };
+                FractalShark::CpuTracePixel *observed{};
+                if constexpr (Capture) {
+                    observed = &proofTrace->m_Pixels[y * proofTrace->m_Columns + x];
+                    observed->m_Offset = FractalShark::CpuTraceComplex::Capture(DeltaSub0);
+                    FractalShark::CpuTraceJumpObserver observer{*observed};
+                    advance(observer);
+                } else {
+                    int noObserver{};
+                    advance(noObserver);
+                }
 
                 T normSquared{};
 
@@ -2766,7 +2938,19 @@ Fractal::CalcCpuPerturbationFractalLAV2(CalcContext &ctx)
                     auto DeltaNormSquared = DeltaSubN.norm_squared();
                     HdrReduce(DeltaNormSquared);
 
-                    if (HdrCompareToBothPositiveReducedGT(normSquared, T(256))) {
+                    const bool escaped = HdrCompareToBothPositiveReducedGT(normSquared, T(256));
+                    if constexpr (Capture) {
+                        RecordCpuBailout(*observed,
+                                         FractalShark::CpuTraceEvent::Kind::Scalar,
+                                         iterations,
+                                         1,
+                                         RefIteration - 1,
+                                         complex0.getRe(),
+                                         complex0.getIm(),
+                                         normSquared,
+                                         escaped);
+                    }
+                    if (escaped) {
                         break;
                     }
 
@@ -2778,6 +2962,11 @@ Fractal::CalcCpuPerturbationFractalLAV2(CalcContext &ctx)
                 }
 
                 ctx.ItersMemory.GetItersArray<IterType>()[y][x] = static_cast<IterType>(iterations);
+                if constexpr (Capture) {
+                    observed->m_Count = ctx.ItersMemory.GetItersArray<IterType>()[y][x];
+                    observed->m_Complete =
+                        observed->m_Escaped || iterations == GetNumIterations<IterType>();
+                }
             }
         }
     };
@@ -2785,7 +2974,11 @@ Fractal::CalcCpuPerturbationFractalLAV2(CalcContext &ctx)
     m_BenchmarkData.m_PerPixel.StartTimer();
 
     for (size_t curThread = 0; curThread < numThreads; curThread++) {
-        threads.emplace_back(oneThread);
+        if (proofTrace != nullptr) {
+            threads.emplace_back([&] { oneThread.template operator()<true>(); });
+        } else {
+            threads.emplace_back([&] { oneThread.template operator()<false>(); });
+        }
     }
 
     for (size_t curThread = 0; curThread < threads.size(); curThread++) {

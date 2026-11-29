@@ -5888,19 +5888,32 @@ enum class CarryPrefixLookbackStatus : uint32_t {
 };
 
 constexpr uint32_t CarryPrefixLookbackStatusMask = 3u;
+constexpr uint32_t CarryPrefixLookbackTokenBits = 30u;
+
+static __device__ bool
+CarryPrefixLookbackTokensFit(uint32_t limbCount, uint32_t blockSize)
+{
+    const uint32_t numParts = (limbCount + blockSize - 1u) / blockSize;
+    const uint32_t numWarps = blockSize / 32u;
+    const uint32_t windowsPerBatch = numWarps * 32u;
+    const uint32_t batchCount =
+        numWarps == 1u ? 1u : (numParts + windowsPerBatch - 1u) / windowsPerBatch;
+    // The low two status bits leave 30 bits for the partition/batch pair.
+    return static_cast<uint64_t>(numParts) * batchCount <= (1ull << CarryPrefixLookbackTokenBits);
+}
 
 static __device__ uint32_t
 MakeCarryPrefixLookbackToken(uint32_t part, uint32_t batch, uint32_t batchCount)
 {
     const uint64_t token = static_cast<uint64_t>(part) * batchCount + batch;
-    MattsCudaAssert(token < (1ull << 30u));
+    MattsCudaAssert(token < (1ull << CarryPrefixLookbackTokenBits));
     return static_cast<uint32_t>(token);
 }
 
 static __device__ uint32_t
 PackCarryPrefixLookbackStatus(uint32_t token, CarryPrefixLookbackStatus status)
 {
-    MattsCudaAssert(token < (1u << 30u));
+    MattsCudaAssert(token < (1u << CarryPrefixLookbackTokenBits));
     return (token << 2u) | static_cast<uint32_t>(status);
 }
 
@@ -6267,7 +6280,7 @@ ResolveCarryPrefixWindow(HpSharkReferencePackedCarryPrefixDescriptor *SharkRestr
     return __shfl_sync(0xFFFF'FFFFu, windowTransform, 0);
 }
 
-static __device__ uint32_t
+static __device__ void
 ResolveCarryPrefixBlockExclusive(HpSharkReferencePackedCarryPrefixDescriptor *SharkRestrict descriptors,
                                  uint32_t part,
                                  uint32_t lane,
@@ -6293,7 +6306,7 @@ ResolveCarryPrefixBlockExclusive(HpSharkReferencePackedCarryPrefixDescriptor *Sh
                 &packedLookbackStates[CarryPrefixControlSlot],
                 PackCarryPrefixLookbackStatus(initialToken, CarryPrefixLookbackStatus::Ready));
         }
-        return packedBlockExclusive;
+        return;
     }
 
     if (warp == 0u) {
@@ -6426,8 +6439,6 @@ ResolveCarryPrefixBlockExclusive(HpSharkReferencePackedCarryPrefixDescriptor *Sh
                 break;
         }
     }
-
-    return packedLookbackTransforms[CarryPrefixControlSlot];
 }
 
 template <class SharkFloatParams>
@@ -6716,17 +6727,18 @@ PrefixCarryTransformsDLB(cooperative_groups::grid_group &grid,
             PublishCarryPrefixDescriptorAggregate(descriptors[part], packedAggregate);
 
         // Resolve all earlier descriptor aggregates and publish this block's exclusive prefix.
-        const uint32_t resolvedBlockExclusive =
-            ResolveCarryPrefixBlockExclusive(descriptors,
-                                             part,
-                                             lane,
-                                             warp,
-                                             numWarps,
-                                             lookbackBatchCount,
-                                             packedLookbackTransforms,
-                                             packedLookbackStates);
+        ResolveCarryPrefixBlockExclusive(descriptors,
+                                         part,
+                                         lane,
+                                         warp,
+                                         numWarps,
+                                         lookbackBatchCount,
+                                         packedLookbackTransforms,
+                                         packedLookbackStates);
 
         if (threadIndex == 0u) {
+            // Only the publishing lane may read the shared result before the block barrier.
+            const uint32_t resolvedBlockExclusive = packedLookbackTransforms[CarryPrefixControlSlot];
             PublishCarryPrefixDescriptorPrefix(
                 descriptors[part], ComposePackedCarryPrefixes(resolvedBlockExclusive, packedAggregate));
         }
@@ -6986,17 +6998,17 @@ PrefixAlignedB16CarryTransformsDLB(
         if (threadIndex == 0u)
             PublishCarryPrefixDescriptorAggregate(descriptors[part], packedAggregate);
 
-        const uint32_t resolvedBlockExclusive =
-            ResolveCarryPrefixBlockExclusive(descriptors,
-                                             part,
-                                             lane,
-                                             warp,
-                                             numWarps,
-                                             lookbackBatchCount,
-                                             packedLookbackTransforms,
-                                             packedLookbackStates);
+        ResolveCarryPrefixBlockExclusive(descriptors,
+                                         part,
+                                         lane,
+                                         warp,
+                                         numWarps,
+                                         lookbackBatchCount,
+                                         packedLookbackTransforms,
+                                         packedLookbackStates);
 
         if (threadIndex == 0u) {
+            const uint32_t resolvedBlockExclusive = packedLookbackTransforms[CarryPrefixControlSlot];
             PublishCarryPrefixDescriptorPrefix(
                 descriptors[part], ComposePackedCarryPrefixes(resolvedBlockExclusive, packedAggregate));
         }
@@ -9984,7 +9996,8 @@ ExecuteReferenceMatrixIteration(cooperative_groups::grid_group &grid,
 
 template <class SharkFloatParams>
 __device__ void
-BuildReferenceIterationPlan(HpSharkReferenceResults<SharkFloatParams> *SharkRestrict combo)
+BuildReferenceIterationPlan(HpSharkReferenceResults<SharkFloatParams> *SharkRestrict combo,
+                            uint32_t blockSize)
 {
     auto &workspace = *combo->Workspace;
     auto &iterationPlan = workspace.IterationPlan;
@@ -10185,7 +10198,7 @@ BuildReferenceIterationPlan(HpSharkReferenceResults<SharkFloatParams> *SharkRest
     }
 
     const uint64_t requiredN = CeilPowerOfTwo(requiredCoefficients);
-    if (requiredN > HpSharkReferenceWorkspace<SharkFloatParams>::MaxFusedN) {
+    if (requiredN > workspace.ActiveMaxFusedN) {
         combo->PeriodicityStatus = PeriodicityResult::Unknown;
         return;
     }
@@ -10196,8 +10209,11 @@ BuildReferenceIterationPlan(HpSharkReferenceResults<SharkFloatParams> *SharkRest
     MattsCudaAssert(activeN >= workspace.ActiveMinFusedN);
     MattsCudaAssert(requiredCoefficients <= activeN);
     const uint32_t planSlot = CountTrailingZeros(activeN) - Workspace::MinFusedStages;
-    MattsCudaAssert(planSlot < Workspace::PlanCacheEntryCount);
-    MattsCudaAssert((workspace.ValidPlanMask & (1u << planSlot)) != 0u);
+    if (planSlot >= Workspace::PlanCacheEntryCount ||
+        (workspace.ValidPlanMask & (1u << planSlot)) == 0u) {
+        combo->PeriodicityStatus = PeriodicityResult::Unknown;
+        return;
+    }
     const SharkNTT::Plan &plan = workspace.Plans[planSlot];
     MattsCudaAssert(static_cast<uint32_t>(plan.N) == activeN);
 
@@ -10238,8 +10254,8 @@ BuildReferenceIterationPlan(HpSharkReferenceResults<SharkFloatParams> *SharkRest
     }
 
     const uint64_t limbCount64 = (outputBits + 31ull) / 32ull + 2ull;
-    MattsCudaAssert(limbCount64 <= workspace.ActiveMaxFusedLimbs);
-    if (limbCount64 > workspace.ActiveMaxFusedLimbs) {
+    if (limbCount64 > workspace.ActiveMaxFusedLimbs ||
+        !CarryPrefixLookbackTokensFit(static_cast<uint32_t>(limbCount64), blockSize)) {
         combo->PeriodicityStatus = PeriodicityResult::Unknown;
         return;
     }
@@ -11355,7 +11371,7 @@ __maxnreg__(HpShark::RegisterLimit)
         if (leader)
             ReferenceDetail::CheckPeriodicity<SharkFloatParams>(combo, iteration);
         if (leader && combo->PeriodicityStatus == PeriodicityResult::Continue)
-            ReferenceDetail::BuildReferenceIterationPlan<SharkFloatParams>(combo);
+            ReferenceDetail::BuildReferenceIterationPlan<SharkFloatParams>(combo, block.dim_threads().x);
         grid.sync();
         if (combo->PeriodicityStatus != PeriodicityResult::Continue)
             break;
@@ -11371,10 +11387,9 @@ __maxnreg__(HpShark::RegisterLimit)
                                                                      debugStates,
                                                                      carryPrefixShared,
                                                                      combo);
-        // Publish every output and PeriodicityStatus before any thread consumes them.
+        // Publish the completed step. The leader can write the next status as
+        // soon as it leaves this barrier, so peers only read status at loop entry.
         grid.sync();
-        if (combo->PeriodicityStatus == PeriodicityResult::Unknown)
-            break;
 
         if (leader)
             ++combo->OutputIterCount;

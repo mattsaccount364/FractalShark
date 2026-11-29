@@ -1159,6 +1159,13 @@ index zero with the original iteration count already advanced. The proof
 assumes the supplied row and endpoint samples, a compatible traversal
 boundary, and the local finite arithmetic allowances.
 
+\code{ATEscape.initial\_safe} extends the state enclosure to every original
+iterate consumed by a completed transformed return. The check uses the
+original bailout radius even when the native control flow uses a different
+transformed radius. \code{ATEscape.count\_agrees} combines a certified AT
+prefix with the LA and scalar escape checks, including a fully consumed
+iteration budget.
+
 \paragraph{Significance.}
 When the map remains applicable, AT replaces roughly $\ell$ original
 updates with one complex square and addition, while eliminating

@@ -199,6 +199,13 @@ State the checked theorem, the implementation it models, the trusted assumptions
 scope of the guarantee. Keep shared arithmetic assumptions and Lean build instructions in
 the manual's Formal Verification of Reference Orbits section.
 
+In new or substantially revised LaTeX sections, motivate each subsection, recall the
+algorithm and notation needed to follow it, and link back to prerequisite material with
+\cref{} or \eqref{}. Define symbols and units where they enter the argument. Explain how
+the key claims follow, using equations or examples where they clarify the reasoning, and
+conclude with what the result establishes and where its assumptions limit the guarantee.
+Add the corresponding explanation and proof-index entry when extending the Lean library.
+
 The LaTeX master is `Notes/FractalShark.tex`. Always use `build.ps1` from the `Notes`
 directory for Notes builds; do not run the LaTeX and bibliography passes manually. The script
 performs the required passes and opens `Notes/FractalShark.pdf`. It also closes running Acrobat

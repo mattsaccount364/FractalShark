@@ -1,0 +1,343 @@
+\section{Formal Verification of GPU Reference Orbits}
+\label{sec:gpu-reference-orbit-proofs}
+
+\subsection{From arithmetic to a published orbit}
+\label{subsec:reference-orbit-proof-gpu}
+
+The persistent GPU loop must preserve the same recurrence as the CPU
+while distributing each high-precision operation across many lanes.
+The proof chain begins with exact integer arithmetic, then shows where
+precision is lost and which samples the renderer may consume
+(\cref{subsec:ref-orbit-gpu,subsec:reference-orbit-proof-st-exact,subsec:reference-orbit-proof-mt3-exact}).
+The modules under \code{ReferenceOrbit.GPU} use the same exact critical
+orbit as the MPIR proofs. Here \(z_n\) is the current working reference
+value, \(d_n\) is its propagated parameter derivative, and
+\(\widetilde c_\star\) is the represented reference parameter. The GPU
+model decodes the fused expressions as \(z_n^2+\widetilde c_\star\) and
+\(2z_nd_n+1\), with a single truncation at each component's output grid.
+The grid spacing is set by the leading
+bit of the combined component. The local allowance therefore applies at
+the scale of the result after cancellation.
+
+The proof boundary assumes source correspondence for the CUDA traversal,
+primitive conversion and HDR operation bounds, and the documented CUDA
+and PTX semantics. The arithmetic flag rules come from the
+\href{https://docs.nvidia.com/cuda/parallel-thread-execution/index.html\#extended-precision-arithmetic-instructions}{PTX ISA}.
+Barrier assumptions follow the
+\href{https://docs.nvidia.com/cuda/cuda-programming-guide/04-special-topics/cooperative-groups.html}{CUDA Cooperative Groups semantics}.
+Compiler translation and execution on the target
+device are trusted. The stop theorems take the comparison decisions
+as inputs. A numerical comparison is certified when its enclosures
+resolve the strict test. The root theorem takes a disk-specific
+self-map and contraction proof as inputs
+(\cref{subsec:proof-feature-center}).
+The resulting guarantees connect the arithmetic, termination, and
+publication models. The renderer's use of the published data is a
+separate argument in \cref{subsec:cuda-la-v2-buffer-proof}.
+
+\subsection{PTX Montgomery reduction}
+\label{subsec:reference-orbit-proof-montgomery}
+
+Each transform butterfly uses products modulo a fixed prime. The GPU
+implements those products with fixed-width registers and carry flags
+(\cref{subsec:reference-ntt-field}). The proof has to account for a
+carry beyond both 64-bit product words, since losing it can change
+every convolution coefficient that depends on the product.
+
+Let \(p=2^{64}-2^{32}+1\) be the field modulus, \(R_{\mathrm M}=2^{64}\)
+the word radix, and \(a,b\in[0,p)\) the input residues. Let
+\(p'\equiv-p^{-1}\pmod{R_{\mathrm M}}\) be the stored negative inverse.
+For the integer product \(T=ab\), the correction multiplier \(m\)
+and the unreduced quotient \(U\) are
+\begin{equation}
+  m=(T\bmod R_{\mathrm M})p'\bmod R_{\mathrm M},
+  \qquad U=\frac{T+mp}{R_{\mathrm M}}.
+  \label{eq:proof-montgomery-quotient}
+\end{equation}
+The low word of \(T+mp\) vanishes because
+\(mp\equiv -T\pmod{R_{\mathrm M}}\). The high register \(H\) and the
+last carry flag \(\gamma\) then represent the integer quotient
+\(U=H+R_{\mathrm M}\gamma\). Since \(T<R_{\mathrm M}p\) and
+\(m<R_{\mathrm M}\), the quotient is less than \(2p\).
+The predicate for \(U\ge p\) is therefore
+\(\gamma\ne0\) or \(H\ge p\). When \(\gamma=1\), the wrapped
+subtraction from \(H\) produces the same 64-bit result as the
+integer subtraction from \(U\).
+
+\code{Montgomery.run\_eq} models the unsigned PTX multiply, carry,
+and predicate blocks in \code{NTT::\allowbreak MontgomeryMul}.
+The low word cancels, and the high word and final
+carry retain the complete quotient. The final subtraction returns a
+canonical residue even when it wraps as a 64-bit subtraction. The
+result is \(abR_{\mathrm M}^{-1}\bmod p\), because
+\(R_{\mathrm M}U\equiv ab\pmod p\).
+\code{Montgomery.host\_run\_eq} shows that the modeled host
+word operations implement the same reduction. Entry and exit
+lemmas connect the Montgomery representation \(aR_{\mathrm M}\bmod p\)
+to ordinary residues, so a proof can use the field operation downstream.
+The source check compares the instruction literals and operand constraints
+with the model. From \code{FractalSharkLean}, rerun it after CUDA
+changes with
+\begin{lstlisting}
+lake env lean FractalSharkProofs/ReferenceOrbit/GPU/PTXChecks.lean
+\end{lstlisting}
+
+\subsection{Finite-field transforms and packing}
+\label{subsec:reference-orbit-proof-transform}
+
+The transform lets the GPU multiply large significands by
+pointwise products in a finite field. The proof must justify both
+the field computation and the recovery of an integer coefficient
+from each residue. See the worked transform and recovery in
+\cref{subsec:ntt-worked-example,sec:ntt-multiply}.
+
+\code{Field.prime\_prime} checks a Lucas certificate for the
+Goldilocks modulus. The theorem
+\code{Field.\allowbreak exact\_root\_order} verifies root order
+through stage~25. The input packing uses inverse-length
+factors checked by \code{Field.\allowbreak input\_scale\_valid}.
+The two folds that scale a base-\(2^{16}\) digit are verified
+by \code{Packing.\allowbreak scaled\_b16\_eq}. The signed
+recovery allowance for FourWay follows from
+\code{Field.\allowbreak coefficient\_headroom}.
+The \code{Transform} lemmas establish the butterfly and matrix weight
+identities, the release normalization factor, and the frequency-domain
+product rule for cyclic convolution.
+\code{Packing.window64\_conversion} bounds the combined loss from
+taking the top two limbs for an HDR sample and casting the resulting
+unsigned window. The bound takes the cast allowance as an input.
+
+The primality certificate uses the factorization
+\(p-1=2^{32}\cdot3\cdot5\cdot17\cdot257\cdot65537\)
+and the witness \(g=7\). Lean checks the prime factors and
+the modular powers required by the Lucas criterion.
+For a stage \(s>0\), the root candidate is
+\(\omega=g^{(p-1)/2^s}\bmod p\). The checks give
+\(\omega^{2^s}=1\) and \(\omega^{2^{s-1}}=-1\) in the field.
+Its order must divide \(2^s\). Every proper divisor divides
+\(2^{s-1}\), so the second power rules out all shorter orders.
+
+For transform length \(N=2^s\), with \(1\le s\le25\), the stage
+uses a root \(\omega\) of exact order \(N\) modulo \(p\). Given
+digit sequences \(a_j,b_j\) with \(0\le j<N\), let
+\(C_j=\sum_{i=0}^{N-1} a_i b_{(j-i)\bmod N}\) be their cyclic
+convolution. At frequency \(k\), \(0\le k<N\), the character
+property factors the weight
+\(\omega^{k(i+t)}=\omega^{ki}\omega^{kt}\). Changing the inner
+summation index to \(t=(j-i)\bmod N\) gives
+\begin{equation}
+  \sum_{j=0}^{N-1} C_j\omega^{kj}
+    =\left(\sum_{i=0}^{N-1} a_i\omega^{ki}\right)
+     \left(\sum_{t=0}^{N-1} b_t\omega^{kt}\right)
+    \quad\text{in the field modulo }p.
+  \label{eq:proof-ntt-convolution}
+\end{equation}
+For an ordinary integer product, the packed sequences are
+zero-padded so that the highest product index is less than \(N\).
+Under that length condition no nonzero term wraps around the
+cyclic convolution.
+The input scale checks account for the inverse-length
+normalization with the Montgomery factors of the release path.
+The digit-width bound applies after alignment, where the shift
+can require an extra digit beyond the two 16-bit digits per
+32-bit word.
+
+A field equality only identifies the integer coefficient when the
+coefficient fits the signed recovery range. If \(v\) is a
+reconstructed signed convolution coefficient, the FourWay
+bound \(|v|\le12N(2^{16}-1)^2\) implies
+\(|v|<(p-1)/2\) at these lengths. In that range the representative
+of the residue closest to zero is unique and equals \(v\).
+The aligned linear addends enter after this lift, as described in
+\cref{subsec:reference-orbit-proof-fused-carry}. The end result is
+an exact integer convolution under the packing, normalization,
+and headroom bounds.
+
+\subsection{Fused multiply-add and carry propagation}
+\label{subsec:reference-orbit-proof-fused-carry}
+
+The orbit real part can subtract large, nearly equal terms.
+Trimming the products before adding the linear term can erase a
+small remainder. The fused path gathers signed coefficient
+pieces and the aligned addend together before choosing the
+storage window (\cref{subsec:fused-ntt-reference-step,subsec:fused-ntt-carry}).
+
+The lemma \code{FusedCarry.multiply\_add\_exact} reconstructs the exact
+value from the convolution coefficients and aligned linear limbs. The
+scan uses a packed carry verified by \code{FusedCarry.carryByte\_correct}
+and \code{FusedCarry.Transfer.compose\_apply}.
+\code{FusedCarry.truncate\_twice} connects the storage and active
+precision windows. See \cref{subsec:fused-ntt-carry}.
+
+Let \(B_{\mathrm L}=2^{32}\) be the limb radix, \(u_j\) the signed
+sum at limb \(j\) before carry, and \(\kappa_j\) its incoming
+signed carry. Euclidean division gives the output digit
+\(v_j=(u_j+\kappa_j)\bmod B_{\mathrm L}\) and outgoing carry
+\(\kappa_{j+1}=\lfloor(u_j+\kappa_j)/B_{\mathrm L}\rfloor\).
+Thus
+\[
+  v_j+B_{\mathrm L}\kappa_{j+1}=u_j+\kappa_j .
+\]
+Multiplying this identity by \(B_{\mathrm L}^j\) and adding over
+the \(L\) limbs cancels every intermediate carry. With incoming
+carry zero the exact reconstruction is
+\[
+  \sum_{j=0}^{L-1} v_jB_{\mathrm L}^j+B_{\mathrm L}^L\kappa_L
+  =\sum_{j=0}^{L-1}u_jB_{\mathrm L}^j .
+\]
+The last signed carry is part of the value. An aligned coefficient
+can contribute through several pieces, but the local sum contains
+at most six coefficient pieces and one linear limb. The resulting
+range \(|u_j|\le7(B_{\mathrm L}-1)\) sends an incoming carry in
+\([-8,7]\) back into that same interval. On this interval the carry
+is constant or has one threshold. It can therefore be encoded and
+composed with its neighbors. \code{FusedCarry.summary\_matches\_serial}
+uses the composition law to establish the same carry as serial
+evaluation. The parallel scan changes which lane obtains the carry,
+while the integer identity fixes the resulting digits and final sign.
+
+For example, the exact fused real component with
+\(z=1+\mathrm{i}(1-\eta)\) and \(\widetilde c_{\star,x}=-2\eta\)
+is \((1+(1-\eta))(1-(1-\eta))-2\eta=-\eta^2\).
+\code{fused\_cancellation} checks this identity for real \(\eta\).
+If \(\eta\) is small, the represented remainder can be much smaller
+than either term in the preceding subtraction. Only after
+reconstructing it does the storage rule bound the truncation by
+the sum of the grid spacings of the two components. That allowance
+is the local GPU arithmetic charge in
+\cref{subsec:reference-orbit-proof-gpu-trace}.
+
+\subsection{Ordering and publication}
+\label{subsec:reference-orbit-proof-publication}
+
+Exact arithmetic on a worker's data helps the consumer only if the
+consumer reads the corresponding publication. Each status word identifies
+a partition and batch, and consumers acquire it before reading the
+payload (\cref{subsec:ref-orbit-architecture}).
+
+The \code{Protocol} lemmas check the source-level ordering edges
+for status and carry payload reads and the range of partition/batch
+tokens. The shared-slot result uses the release and acquire of the
+helper's ready flag and the coordinator's next-batch flag to order
+the payload read before slot reuse. The phase-order results use the
+synchronization guarantees of the corresponding cooperative barriers.
+See the \href{https://docs.nvidia.com/cuda/cuda-programming-guide/05-appendices/cuda-cpp-memory-model.html}{CUDA C++ Memory Model}.
+
+For partition \(j\), batch \(b\), batch count \(B_{\mathrm{count}}\),
+and status code \(\sigma\in[0,4)\), the packed value is
+\(4(jB_{\mathrm{count}}+b)+\sigma\).
+Division by four recovers the token and the remainder recovers the
+status. Division of the token by \(B_{\mathrm{count}}\) then
+recovers the partition and batch, given \(b<B_{\mathrm{count}}\).
+\code{Protocol.same\_publication} proves this uniqueness. The tag
+must fit the 30 bits left by the status. The capacity witness
+exhibits a shape outside that bound. The release/acquire and
+barrier lemmas order the appropriate stores, reads, and slot reuse
+subject to the source synchronization edges. Those results justify
+using the same modeled payload across the publication boundary.
+
+\subsection{Orbit error, CPU comparison, and termination}
+\label{subsec:reference-orbit-proof-gpu-trace}
+
+The numerical comparison with MPIR answers how close the modeled
+backends' values are at the same iterate. A separate trace comparison
+answers whether they observe and publish the same indices.
+
+Let \(z_n^{\mathrm{GPU}}\) be the GPU value after its high-precision
+store, before a sample-format conversion, and let \(z_n^b\) be the
+internal MPIR value of backend \(b\in\{\mathrm{ST},\mathrm{MT3}\}\).
+The reference for both is \(z_n^\star\), the exact critical orbit at
+\(c_\star\). Denote their componentwise error bounds by
+\(E_n^{\mathrm{GPU}}\) and \(E_n^b\). For the GPU the local allowance
+\(\tau_n^{\mathrm{GPU}}\) is the sum of the real and imaginary
+output grid spacings used for update \(n\) to \(n+1\).
+Substituting this value in \eqref{eq:reference-orbit-proof-orbit-bound}
+gives the budget in \code{rendered\_prefix}. Its \(s_n\) is
+\(\lVert z_n^{\mathrm{GPU}}\rVert_1\) and its \(\delta\) is the
+GPU working-parameter discrepancy
+\(\lVert\widetilde c_\star-c_\star\rVert_1\). The MPIR bounds
+use their own trajectories and allowances from
+\cref{subsec:reference-orbit-proof-st-precision,subsec:reference-orbit-proof-mt3-precision}.
+
+For any \(n\) among the CPU backend's observed samples, under its
+initialization and coherent step hypotheses, the triangle
+inequality through the common exact value gives
+\begin{equation}
+  \lVert z_n^{\mathrm{GPU}}-z_n^b\rVert_1
+  \le \lVert z_n^{\mathrm{GPU}}-z_n^\star\rVert_1
+       +\lVert z_n^b-z_n^\star\rVert_1
+  \le E_n^{\mathrm{GPU}}+E_n^b .
+  \label{eq:proof-gpu-mpir-comparison}
+\end{equation}
+\code{agrees\_with\_st} and \code{agrees\_with\_mt3} check this
+bound for their respective CPU schedules. It gives an absolute
+bound on the sum of the two coordinate differences at \(n\),
+even when the individual coordinates round differently. The
+condition that the GPU publishes through \(n\) belongs to the trace
+model. After sample conversion, \code{delivered\_residual}
+bounds the recurrence defect on the delivered values
+(\cref{subsec:cuda-la-v2-buffer-proof}).
+
+The GPU tests the current shadow for a near return before escape
+or plan rejection (\cref{sec:hp-periodicity,subsec:fused-ntt-periodicity}).
+Let \(\hat z_n,\hat d_n\) be the reduced orbit and derivative
+used by that test, and \(R_{\max}\) the stored vertical
+half-height of the viewport in parameter units. The corresponding
+exact comparison on the shadow operands has the form
+\[
+  \lVert\hat z_n\rVert_\infty
+  < 2R_{\max}\lVert\hat d_n\rVert_\infty .
+\]
+Its right-hand side estimates the scale of a change in the
+orbit value across the view. An accepted comparison therefore
+identifies a candidate near return for refinement.
+If the near-return test passes, the derivative is reduced but
+does not advance. On the other branch the derivative advances
+before the escape and plan result. With \(a\) completed modeled
+updates in a dispatch, a near-return or escape stop publishes
+\(a+1\) nonorigin samples. Exhausting the fuel or rejecting the
+plan publishes \(a\). The origin \(z_0^\star=0\) is counted
+separately in the sample list. The induction in
+\code{Trace.first\_stop} consumes all prior advancing steps,
+then applies just the first terminating branch.
+
+With periodicity enabled, the ST check in loop body \(j\) observes
+sample \(n=j+1\). MT3 has an initial body with no corresponding
+check and observes \(n=j\) starting in body \(j=1\).
+The GPU trace starts at sample \(1\). The sample-list equalities
+in \code{Trace.st\_samples\_agree} and
+\code{Trace.mt3\_samples\_agree} assume that the reached decisions
+agree after this alignment, that there is no unmatched CPU abort
+or unsupported GPU plan, and that MT3 enters its initial body.
+For a strict test \(x<y\), the rational intervals
+\([x_-,x_+]\) and \([y_-,y_+]\) certify true if \(x_+<y_-\)
+and false if \(y_+\le x_-\). An unresolved comparison leaves the
+branch correspondence open even when the values satisfy
+\eqref{eq:proof-gpu-mpir-comparison}.
+
+Let \(\widehat M\) be the measured GPU reference escape quantity
+and \(H\) bound its error relative to \(|z_n^\star+c_\star|^2\).
+The sufficient conditions for \code{Period.certified\_escape}
+are \(\widehat M-H>256\) and \(|c_\star|\le2\).
+They imply \(|z_n^\star|>2\). To see why this implies eventual
+unbounded growth, use
+\(|z_{j+1}^\star|\ge|z_j^\star|^2-|c_\star|\) for \(j\ge n\).
+Each later magnitude grows by at least the initial positive
+gap \(|z_n^\star|-2\), giving
+\[
+  |z_{n+k}^\star|\ge |z_n^\star|+k(|z_n^\star|-2),
+  \qquad k\ge0.
+\]
+The tested quantity here adds the parameter to the current
+reference state. The scalar renderer tests the reconstructed
+pixel candidate itself
+(\cref{subsec:reference-orbit-proof-escape-count}).
+
+The radius-based decision can occur for a positive real parameter
+whose critical orbit never returns to zero. \code{Period.of\_proper\_divisors}
+checks least period given an exact return and exclusion of each
+proper divisor. \code{Period.period\_three\_center} gives a
+rational bracket for a real period-three center.
+The reference loop's reported near-return index gives a
+candidate for refinement. Exact period requires the return and
+divisor checks discussed in \cref{subsec:proof-feature-center}.

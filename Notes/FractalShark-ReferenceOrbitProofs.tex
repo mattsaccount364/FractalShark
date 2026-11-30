@@ -14,11 +14,23 @@ working precision still meets the same viewport tolerance. The stored and
 replayed sample bounds explain how additional error enters after MPIR.
 The CPU HDR renderer can use an orbit-state bound to certify an iteration
 count when every relevant bailout decision has sufficient margin.
+The CPU precision proofs furnish the numerical and scheduling baseline
+for the GPU reference comparison in \cref{sec:gpu-reference-orbit-proofs}.
+The Feature Finder proofs add the derivatives needed for root
+refinement, and the LA~v2 proofs follow the reference data to
+the per-sample iteration counts
+(\cref{sec:feature-finder-proofs,sec:la-v2-proofs}).
+The proof index in \cref{subsec:reference-orbit-proof-index}
+links the Lean sources and checked results to these arguments.
 
 \paragraph{Notation.}
-The reference parameter \(c_\star=c_{\star,x}+i\,c_{\star,y}\), exact
-reference orbit \(z_n^\star=x_n^\star+i\,y_n^\star\), derivative \(d_n\),
-and reduced-precision shadow \(\hat z_n\) follow
+The reference parameter \(c_\star=c_{\star,x}+i\,c_{\star,y}\)
+is the anchor in the parameter plane. Its critical orbit
+\(z_n^\star=x_n^\star+i\,y_n^\star\) starts at zero and updates by
+\(z_{n+1}^\star=(z_n^\star)^2+c_\star\).
+The derivative \(d_n\) is taken with respect to the parameter.
+The symbol \(\hat z_n\) denotes the reduced-precision shadow,
+which can serve as the delivered sample. See
 \cref{tab:notation-general,tab:notation-components,tab:notation-reference-orbit}.
 The index \(n\) counts mathematical iterates from \(z_0^\star=0\), and \(j\)
 counts loop bodies from zero. The fixed-precision proofs use the following
@@ -54,6 +66,10 @@ the consumer reads, as in \cref{eq:decompress-replay}. The replay error \(e_n\)
 measures the difference between those two values. In the renderer proofs,
 \(z_n(c)\) is the exact pixel orbit, \(\Delta c=c-c_\star\) is the exact
 pixel offset, and \(w_n\) is the reconstructed pixel iterate.
+When an enclosure uses a dyadic grid, its endpoints are integer
+multiples of a spacing \(2^{-k}\), with \(k\) a nonnegative
+integer. They can be stored and compared exactly as rational
+numbers (\cref{sec:notation}).
 
 The standalone library is in \code{FractalSharkLean}. With Elan installed,
 run \code{lake build} from that directory. The toolchain file and Lake manifest pin
@@ -73,220 +89,48 @@ that the recorded operands and operation order match the implementation,
 that integer extents and indices fit the source interfaces, and that the
 local bounds cover the applicable mantissa and exponent range.
 
-\subsection{Lean theorem index}
-\label{subsec:reference-orbit-proof-index}
+\subsection{How to read an error budget}
+\label{subsec:proof-error-budget}
 
-\begingroup
-\raggedright
-The following index groups the principal checked results by the sections
-that explain their models, assumptions, and guarantees. Names are relative
-to \code{FractalSharkProofs.ReferenceOrbit}, except for \code{MPIR}, which is
-relative to \code{FractalSharkProofs}.
+The purpose of an error budget is to turn local rounding rules
+into a guarantee at the point where an algorithm consumes a value.
+Use the following distinctions when interpreting the bounds in the
+rest of the verification sections.
 
 \begin{description}
-\item[MPIR arithmetic.]
-  \code{MPIR.set\_error}, \code{MPIR.add\_error}, \code{MPIR.sub\_error},
-  and \code{MPIR.mul\_bounds} bound the primitive operations
-  (\cref{subsec:reference-orbit-proof-mpir}).
-\item[Serial exact orbit.]
-  \code{SingleThreaded.exactStep\_eq} and
-  \code{SingleThreaded.exactPrefix\_eq} identify the recurrence and its
-  samples (\cref{subsec:reference-orbit-proof-st-exact}).
-\item[Error propagation.]
-  \code{prefixBound\_correct} and \code{prefix\_error\_le\_of\_tolerance}
-  bound a finite orbit prefix
-  (\cref{subsec:reference-orbit-proof-propagation,subsec:reference-orbit-proof-tolerance}).
-\item[Serial rounding.]
-  \code{SingleThreaded.step\_error} and \code{SingleThreaded.prefix\_error\_le}
-  bound the serial MPIR trajectory (\cref{subsec:reference-orbit-proof-st-precision}).
-\item[MT3.]
-  \code{MT3.exact\_at\_observed}, \code{MT3.either\_completion\_order},
-  and \code{MT3.Mailbox.corrected\_payload\_visibility} cover the exact
-  schedule and handoff; \code{MT3.error\_at\_observed} covers rounding
-  (\cref{subsec:reference-orbit-proof-mt3-exact,subsec:reference-orbit-proof-mt3-precision}).
-\item[MT9 products and fixed orbit.]
-  \code{MT9.assembled\_product}, \code{MT9.batch\_fits},
-  \code{MT9.workers\_before\_reuse}, \code{MT9.exact\_at\_observed},
-  and \code{MT9.error\_at\_observed} cover split products, handoff, and
-  the fixed orbit
-  (\cref{subsec:reference-orbit-proof-mt9-exact,subsec:reference-orbit-proof-mt9-precision}).
-\item[MT9 dynamic orbit.]
-  \code{MT9.dynamic\_local\_error}, \code{MT9.fixed\_rounding\_allowance},
-  \code{MT9.disk\_prefix}, and \code{MT9.derivative\_disk\_prefix} bound
-  the dynamic-to-fixed difference
-  (\cref{subsec:reference-orbit-proof-mt9-dynamic}).
-\item[Conversion certificates.]
-  \code{MT9.accepted\_prefix\_equivalence} and
-  \code{MT9.same\_exit\_of\_sample\_equivalence} establish equality of
-  accepted converted samples and modeled exits
-  (\cref{subsec:reference-orbit-proof-mt9-certificate}).
-\item[CPU sample conversion and replay.]
-  \code{SampleConversion.convert\_error}, \code{SampleConversion.stored\_residual\_le},
-  \code{SimpleReplay.Cache.sequential\_read}, and
-  \code{SimpleReplay.skipped\_decoded\_error\_le} bound the four casts and
-  the samples reconstructed from simple waypoints
-  (\cref{subsec:reference-orbit-proof-sample-conversion,subsec:reference-orbit-proof-simple-replay}).
-\item[Viewport bounds.]
-  \code{Viewport.cpu\_roundoff\_le\_budget},
-  \code{MPIRViewportPrefix.\allowbreak reference\_error\_in\_samples}, and
-  \code{MPIRViewportPrefix.\allowbreak perturbed\_error\_in\_samples}
-  connect precision and ideal perturbation to sample spacing
-  (\cref{subsec:reference-orbit-proof-viewport,subsec:reference-orbit-proof-ideal-perturbation}).
-\item[Precision selection.]
-  \code{PrecisionEstimate.enclose\_sound},
-  \code{PrecisionEstimate.Selection.smallest},
-  \code{PrecisionEstimate.Recommendation.\allowbreak reference\_correct}, and
-  \code{PrecisionEstimate.Recommendation.\allowbreak ideal\_correct} certify
-  the calculator's enclosures and settings
-  (\cref{subsec:reference-orbit-proof-precision-estimator}).
-\item[Periodicity witness.]
-  \code{PrecisionEstimate.PeriodicityWitness.\allowbreak checked\_failure}
-  relates the retained serial sample to its viewport error
-  (\cref{subsec:reference-orbit-left-tip}).
-\item[MT9 viewport and witness.]
-  \code{MT9.viewport\_of\_recommendation},
-  \code{MT9.fixed\_sufficiency\_alone},
-  \code{MT9.RadiusWitness.counterexample},
-  \code{MT9.RadiusWitness.\allowbreak same\_radius\_failure}, and
-  \code{MT9.RadiusWitness.\allowbreak meets\_at\_recommendation} address
-  the combined budget and the fixed-versus-dynamic witness
-  (\cref{subsec:reference-orbit-proof-mt9-viewport,subsec:reference-orbit-proof-mt9-counterexample}).
-\item[Termination.]
-  \code{derivativeStep\_eq}, \code{serial\_samples}, and
-  \code{delayed\_samples} describe the derivative and sample indices
-  (\cref{subsec:reference-orbit-proof-periodicity}).
-\item[CPU LA handoff and rebasing.]
-  \code{LAv2Handoff.blockBound\_le},
-  \code{LAv2Handoff.Trace.handoff\_le}, \code{ScalarRebase.run\_exact},
-  and \code{LAv2Handoff.Trace.render\_sample\_le} enclose the state through
-  approximation and scalar continuation in sample units
-  (\cref{subsec:reference-orbit-proof-la-handoff,subsec:reference-orbit-proof-scalar-rebase}).
-\item[CPU pixel and LA arithmetic.]
-  \code{CpuPixelOffset.offset\_error\_le},
-  \code{LAv2Coefficients.block\_coefficients\_le}, and
-  \code{LAv2Derivatives.block\_endpoint\_error\_le} bound the parameter
-  input, stored coefficients, and propagated derivative
-  (\cref{sec:la-derivatives}).
-\item[Approximation Transform and Feature Finder.]
-  \code{LAv2AT.trace\_after\_initialize\_le} bounds the state handed to LA
-  traversal. \code{FeatureEndpoint.prefix\_bound\_le} and
-  \code{FeatureEndpoint.checkpoint\_resume} cover the single-threaded
-  endpoint and its resume rule
-  (\cref{sec:attractor-transform,subsec:ff-checkpoint}).
-\item[CPU LA table and escape count.]
-  \code{LAv2Table.Partition.compose}, \code{LAv2Table.Generated.fallback\_step},
-  \code{Escape.TraceMargins.safe}, and \code{Escape.render\_count\_agrees}
-  identify the reference cursor and certify the reported bailout count
-  (\cref{subsec:reference-orbit-proof-la-table,subsec:reference-orbit-proof-escape-count}).
-\item[CPU reuse and arithmetic.]
-  \code{Reuse.Regeneration.bound\_le}, \code{Reuse.stored\_residual\_le},
-  \code{MPIR.div\_error}, and \code{CpuArithmetic.aligned\_error}
-  bound regenerated reference data and the supported arithmetic contracts.
-\item[Captured CPU escape counts.]
-  \code{ATEscape.count\_agrees}, \code{BLAv1.no\_escape}, and
-  \code{RenderTrace.check\_correct} connect completed approximation blocks
-  and captured CPU counts to direct iteration
-  (\cref{subsec:captured-cpu-escape}).
-\end{description}
-\endgroup
-
-\subsection{Fused GPU orbit and Feature Finder}
-\label{subsec:reference-orbit-proof-gpu}
-
-The modules under \code{ReferenceOrbit.GPU} use the same exact critical
-orbit as the MPIR proofs. The GPU model decodes the fused expressions as
-\(z_n^2+\widetilde c_\star\) and \(2z_nd_n+1\), with a single truncation
-at each component's output grid. The grid spacing is set by the leading
-bit of the combined component. The local allowance therefore applies at
-the scale of the result after cancellation.
-
-\begin{description}
-\item[Montgomery arithmetic.]
-  \code{Montgomery.run\_eq} models the multiply, carry, and predicate
-  blocks in \code{NTT::MontgomeryMul} using the documented unsigned PTX
-  instruction semantics. The low word cancels, and the high word and final
-  carry retain the complete quotient. The final subtraction returns a
-  canonical residue even when it wraps as a 64-bit subtraction. The
-  source check compares the instruction literals and operand constraints
-  with the model. From \code{FractalSharkLean}, rerun it after CUDA
-  changes with
-  \begin{lstlisting}
-lake env lean FractalSharkProofs/ReferenceOrbit/GPU/PTXChecks.lean
-  \end{lstlisting}
-\item[Field and transform.]
-  \code{Field.prime\_prime} checks a Lucas certificate for the Goldilocks
-  modulus. \code{Field.exact\_root\_order} gives the exact root order
-  through stage~25, and \code{Field.input\_scale\_valid} verifies the
-  inverse-length factors used to pack the inputs. The lemma
-  \code{Packing.scaled\_b16\_eq} verifies the two folds that apply the
-  input factor to a B16 digit. \code{Field.coefficient\_headroom} checks
-  the FourWay signed recovery allowance.
-  The \code{Transform} lemmas establish the butterfly and matrix weight
-  identities, the release normalization factor, and the frequency-domain
-  product rule for cyclic convolution.
-  \code{Packing.window64\_conversion} bounds the combined loss from
-  taking the top two limbs for an HDR sample and casting the resulting
-  unsigned window. The bound takes the cast allowance as an input.
-\item[Fused gather and carry.]
-  The lemma \code{FusedCarry.multiply\_add\_exact} reconstructs the exact
-  value from the convolution coefficients and aligned linear limbs. The
-  scan uses a packed carry verified by \code{FusedCarry.carryByte\_correct}
-  and \code{FusedCarry.Transfer.compose\_apply}.
-  \code{FusedCarry.truncate\_twice} connects the storage and active
-  precision windows. See \cref{subsec:fused-ntt-carry}.
-\item[Orbit and stops.]
-  The lemma \code{rendered\_prefix} bounds the error at each modeled
-  GPU iterate. The results \code{agrees\_with\_st} and
-  \code{agrees\_with\_mt3} compare it
-  with the corresponding observed MPIR iterate using both error
-  allowances. \code{delivered\_residual} bounds the recurrence
-  defect after sample conversion. \code{Trace.first\_stop}
-  identifies the first terminating decision and which samples count.
-  The trace model pairs the GPU samples with the current CPU ST comparison
-  and the delayed MT3 comparison at their respective iteration indices.
-  The rational enclosure comparison certifies a decision when its bounds
-  resolve the strict test.
-  \code{Period.certified\_escape} proves continued growth when the
-  uncertainty in the squared shadow norm fits within the escape margin
-  and the parameter is in the radius-two disk.
-  The radius-based decision can occur for a positive real parameter
-  whose critical orbit never returns to zero. \code{Period.of\_proper\_divisors}
-  checks least period given an exact return and exclusion of each
-  proper divisor. \code{Period.period\_three\_center} gives a
-  rational bracket for a real period-three center.
-\item[Feature Finder.]
-  The lemma \code{Refinement.endpoint\_bounds} combines the fused
-  store bounds with a local HDR allowance for the second derivative.
-  The result \code{Refinement.quotient\_error} bounds the Newton or Halley
-  quotient when the computed denominator has a positive lower bound.
-  The correction selection model covers the Halley fallback and the
-  terminal Newton correction.
-  \code{Refinement.least\_period\_in\_disk} supplies a unique exact
-  center when the certified correction map preserves and contracts
-  the disk and the disk excludes all proper-divisor returns.
-  \code{Refinement.period\_two\_disk} verifies these conditions in the
-  radius-$1/4$ disk centered at $-1$.
-\item[Publication.]
-  The \code{Protocol} lemmas check the source-level ordering edges
-  for status and carry payload reads and the range of partition/batch
-  tokens. The shared-slot result uses the release and acquire of the
-  helper's ready flag and the coordinator's next-batch flag to order
-  the payload read before slot reuse. The phase-order results use the
-  synchronization guarantees of the corresponding cooperative barriers.
-  See the \href{https://docs.nvidia.com/cuda/cuda-programming-guide/05-appendices/cuda-cpp-memory-model.html}{CUDA C++ Memory Model}.
+\item[Local allowance.] A primitive or one update charges an
+  absolute bound for the arithmetic it performs on represented
+  inputs. In the orbit recurrence, \(\tau_n\) is the bound for
+  update \(n\) to \(n+1\). A copied working parameter can also
+  differ from the exact parameter by \(\delta\).
+\item[Propagated allowance.] \(E_n^{\mathrm{orb}}\) bounds the
+  total state discrepancy after \(n\) updates. Each new step can
+  amplify the existing error, as specified in
+  \eqref{eq:reference-orbit-proof-orbit-bound}. The budget thus
+  depends on the sizes of the visited states and on the length
+  of the finite prefix. The dynamic MT9 argument also tracks
+  the extra drift from its fixed-precision baseline.
+\item[Delivery and replay.] If an internal sample has error at
+  most \(E_n^{\mathrm{orb}}\) and conversion incurs at most
+  \(C_n\), the delivered sample differs from the exact iterate
+  by at most \(E_n^{\mathrm{orb}}+C_n\). A sample reconstructed
+  from a waypoint adds its own allowance. A residual budget
+  answers a different question by checking two adjacent stored
+  samples against one step of the recurrence.
+\item[Consumer margin.] Divide an absolute coordinate bound by
+  a positive sample pitch to express it in sample units. To
+  certify a branch, instead compare the relevant error budget
+  with the gap in that branch's operands. For example, a bound on
+  the squared norm can certify which side of the bailout
+  threshold an exact iterate lies on. That bound has units of
+  squared magnitude.
 \end{description}
 
-The proof boundary assumes source correspondence for the CUDA traversal,
-primitive conversion and HDR operation bounds, and the documented CUDA
-and PTX semantics. The arithmetic flag rules come from the
-\href{https://docs.nvidia.com/cuda/parallel-thread-execution/index.html\#extended-precision-arithmetic-instructions}{PTX ISA}.
-Barrier assumptions follow the
-\href{https://docs.nvidia.com/cuda/cuda-programming-guide/04-special-topics/cooperative-groups.html}{CUDA Cooperative Groups semantics}.
-Compiler translation and execution on the target
-device are trusted. The stop theorems take the comparison decisions
-as inputs. A numerical comparison is certified when its enclosures
-resolve the strict test. The root theorem takes a disk-specific
-self-map and contraction proof as inputs.
+Each inequality is a sufficient condition. If the budget exceeds
+the allowed tolerance, the check leaves the conclusion unresolved.
+The View~26 and View~28 results demonstrate particular precision
+effects using their own assumptions and data
+(\cref{subsec:plain-la-v2-precision,subsec:proof-view28}).
 
 \subsection{MPIR arithmetic assumptions}
 \label{subsec:reference-orbit-proof-mpir}
@@ -1035,6 +879,11 @@ or enclosure limit can leave a request without a certificate.
 \subsubsection{Reference orbits near the left tip}
 \label{subsec:reference-orbit-left-tip}
 
+Near the left tip, a reference may spend a long time close
+to a repelling fixed point. This case explains why precision
+selection needs information about the trajectory as well as
+the viewport.
+
 At \(c_\star=-2\), the exact reference orbit is
 \(0,-2,2,2,\ldots\). All of its states and arithmetic intermediates are
 small integers. The orbit lands on a repelling fixed point at \(2\),
@@ -1216,6 +1065,11 @@ prefix through index 99 at the starting precision selected for fixed MT9.
 
 \subsubsection{MT9 Dynamic counterexample at 448 bits}
 \label{subsec:reference-orbit-proof-mt9-counterexample}
+
+The combined budget gives a sufficient test for reducing the
+working width. A checked counterexample tests the tempting
+rule of starting dynamic MT9 at the same width that suffices
+for fixed MT9.
 
 Use the real center \(c_\star=-2+2^{-400}\), whose orbit stays near
 the repelling point in \cref{subsec:reference-orbit-left-tip}.
@@ -1410,464 +1264,52 @@ finite comparison arithmetic with supplied allowances. It applies to
 HDRx32, HDRx64, float, and double and covers the simple encoder and
 runtime decompressor.
 
-\subsection{CPU LA v2 table boundaries}
-\label{subsec:reference-orbit-proof-la-table}
+\subsection{Reference reuse and Imagina replay}
+\label{subsec:proof-reference-reuse}
 
-The CPU renderer can reject a coarse LA row because its input is too
-large or its length would exceed the remaining budget. Its fallback
-must resume at the same reference sample in the finer stage. Otherwise
-the next calculation would use coefficients or a raw reference value
-for a different orbit location.
+A new reference can reuse high-precision intermediate values
+or read values reconstructed from a compressed stream. In each
+case the renderer eventually needs a bound for the adjacent
+reference samples it sees
+(\cref{subsec:ref-orbit-reuse-execution,sec:ref-compression-zhuoran}).
 
-Let $N$ be the last readable reference index. Each stage has boundary
-indices $b_0=0<b_1<\cdots<b_M=N$. Row $j$ consumes $b_{j+1}-b_j$
-updates, and slot $M$ is a terminal boundary. Stage zero is built by
-emitting adjacent spans of the raw reference. In parallel construction,
-worker ranges join at shared endpoints. \code{LAv2Table.Partition.append}
-proves that shifting the second chunk by the first chunk's length
-preserves strict increase across the join and keeps the final boundary.
-A coarser stage groups consecutive finer rows. If $g_j$ is
-the first finer row of coarse row $j$, its raw boundary is $b_{g_j}$.
-\code{LAv2Table.Partition.compose} proves that strictly increasing group
-boundaries preserve positive lengths and the terminal boundary.
-\code{LAv2Table.Generated.fallback\_step} uses the equality of the raw
-positions to build the finer transition without changing the pixel state.
-On descent from the finest LA stage, the recorded fallback position is
-the raw index itself.
-
-Each coarse stage uses a parameter threshold no larger than the finer
-stage's threshold because composition takes minima with the initial
-child's threshold. A coarse stage accepted for the pixel offset therefore
-cannot enter a finer stage that rejects that same offset.
-\code{LAv2Table.Generated.skip\_origin} covers stage-gate rejection at
-slot zero. A row ending before the terminal boundary can keep its
-successor, and reaching the terminal boundary forces a reset. For scalar
-entry, a positive budget requires at least two reference samples, while
-an exhausted budget needs no read.
-
-These structural theorems apply to HDRx32 and HDRx64 with Approximation
-Transform inactive. The native correspondence assumes that row emission
-and worker stitching supply the described partitions, that fallback
-indices and thresholds satisfy the table contract, and that the integer
-counters fit. Native tests check these fields in both CPU construction
-modes. The numerical error of the coefficients belongs to the handoff
-bound in \cref{subsec:reference-orbit-proof-la-handoff}.
-
-\subsection{CPU LA v2 handoff error}
-\label{subsec:reference-orbit-proof-la-handoff}
-
-The LA~v2 stage and entry gates limit the inputs to an approximation
-block (\cref{sec:la-threshold}). To continue with an orbit-state error
-bound, the scalar renderer also needs to know how far the LA block's
-output can be from the exact iterate. The theorem
-\code{LAv2Handoff.Trace.handoff\_le} computes that allowance from the
-sequence of accepted blocks. The model starts at the exact zero state
-when Approximation Transform is inactive.
-
-Here $n$ counts pixel iterations, $r$ indexes the stored reference
-$\hat z_r$, and $k$ counts updates within a block.
-Let $c$ be the exact pixel parameter and let
-$\widehat{\Delta c}$ be its computed offset. With
-$\widetilde c_\star$ the MPIR working parameter, define
+For intermediate reuse, the logical reader handles a repeated
+index, a successor, or a reset to zero. \code{Reuse.read\_matches}
+identifies those reads with the modeled indices.
+\code{Reuse.copied\_reuse\_error\_le} charges the two MPIR copies.
+For writer and reader values \(w_j,r_j\) at index \(j\), a common
+anchor cancels in the difference of their exact steps. With
+\(D_j\) bounding \(\lVert w_j-r_j\rVert_1\) and \(U_j,V_j\)
+bounding the local writer and reader residuals, the next bound
+can be taken as
 \[
-  q_r=\hat z_{r+1}-(\hat z_r^2+\widetilde c_\star),
-  \qquad
-  \eta_c=\lVert\widetilde c_\star+\widehat{\Delta c}-c\rVert_1 .
+  D_{j+1}=(2\lVert w_j\rVert_1+D_j)D_j+U_j+V_j .
 \]
-Thus $q_r$ is the recurrence residual of the stored samples and
-$\eta_c$ includes both the working-parameter discrepancy and pixel-offset
-rounding. Let $S_r$ and $S_{r+1}$ bound the differences between the samples
-read by the renderer and their MPIR values. For uncompressed samples take
-$S_r=C_r$. For simple compression, include the replay allowance from
-\cref{subsec:reference-orbit-proof-simple-replay}. The theorem
-\code{ScalarRebase.Prefix.residual\_le\_of\_conversion} bounds
-$\lVert q_r\rVert_1$ by
+The induction over this update gives \code{Reuse.segment\_error\_le}.
+
+For skipped data, the theorem \code{Reuse.skipped\_reuse\_error\_le}
+adds allowances for waypoint selection and payload copying.
+
+The regeneration trace propagates the inherited reference
+residual and each local perturbation allowance. This gives
+\code{Reuse.Regeneration.\allowbreak bound\_le}.
+The final comparison at the new anchor uses two successive
+stored samples in \code{Reuse.\allowbreak stored\_residual\_le}.
+
+For Imagina-compatible replay the cursor advances through
+reference-relative values. \code{ImaginaReplay.Cursor.advance\_residual}
+identifies the residual of the reconstructed update with the
+underlying reference step's residual. If a correction of size at
+most \(C_j\) changes the current value \(z\) and one of size
+at most \(C_{j+1}\) changes its successor, the extra residual
+allowance is
 \[
-  \tau_r+(2\lVert z_r^{\mathrm{MPIR}}\rVert_1+S_r)S_r+S_{r+1}.
+  C_{j+1}+(2\lVert z\rVert_1+C_j)C_j .
 \]
-The proof expands the difference of the two squares at $r$ and adds the
-MPIR arithmetic residual $\tau_r$ and the sample error at $r+1$.
+\code{ImaginaReplay.corrected\_residual\_le} follows from expanding
+the square on the corrected current value. The decoder and
+reuse models therefore supply local residual bounds usable in
+the rendering proofs, given bounds on the copy, replay and
+correction arithmetic.
 
-The first update uses the full prepared displacement
-$\Delta z(2\hat z_r+\Delta z)$. Each subsequent update in the
-idealized block uses the linearized delta recurrence. If $\ell_k$ is its
-displacement at the $k$th intermediate state, the reconstructed orbit
-has residual $q_{r+k}-\ell_k^2$ on that update.
-The theorem \code{LAv2Handoff.coefficients\_composite} shows that
-the exact \code{Composite} formula represents the same linear tail,
-including dropping the square at a junction. The first update's
-residual is $q_r$ because \code{Prepare} retains its square.
-The theorem \code{LAv2Handoff.blockBound\_le} propagates these residuals
-from the incoming enclosure. It bounds each $\lVert\ell_k^2\rVert_1$
-using the intermediate coefficients and the two input limits from the
-gates, with a preparation rounding allowance. The endpoint adds
-allowances for coefficient and evaluation rounding. Reconstruction
-rounding enters the carried state when a rebase copies the reconstructed
-value into the new displacement.
-
-For example, take $c_\star=-1/2$ and a two-update block starting at the
-origin with $\Delta z=0$ and $\Delta c=t=2^{-27}$. The prepared input is
-zero, and both inputs pass the default thresholds $2^{-25}$ for this
-block. After appending the reference sample $-1/2$, the coefficients
-are $-1$ and $0$. The block therefore predicts zero endpoint delta.
-The first exact update gives delta $t$, and the second gives delta
-$t^2=2^{-54}$. The example isolates the omitted square even with
-exact arithmetic.
-
-The traversal model carries the bound through accepted LA blocks.
-Rejecting a stage or falling back to a finer entry preserves the bound
-and completed iteration count at the same raw boundary. The table
-contract in \cref{subsec:reference-orbit-proof-la-table} supplies that alignment, the sampled reference spans, and
-a readable successor at the scalar entry. The model assumes the
-renderer counters fit their integer types and takes the rounding
-allowances and observed HDR comparisons as inputs. The bound concerns
-the orbit state at handoff. The count guarantee in
-\cref{subsec:reference-orbit-proof-escape-count} uses the same induction
-at every position inside the block.
-
-\subsection{CPU scalar rebasing after a reference cutoff}
-\label{subsec:reference-orbit-proof-scalar-rebase}
-
-The CPU HDR LA~v2 scalar-tail model represents the current
-pixel value by $w_n=\hat z_r+\Delta z$. It reads entries $r$ and $r+1$,
-updates $\Delta z$, and reconstructs the value at the new index.
-The squared-magnitude test stops the loop at values strictly above
-$256$ before rebasing or incrementing $n$. A continuing step rebases
-when the reconstructed magnitude is smaller than the displacement's
-magnitude or when $r+1$ is the last available entry. In both cases it
-stores the reconstructed value as the new displacement and sets $r=0$.
-Since $\hat z_0=0$, the carried value in exact arithmetic is the same
-on either side of the reset. The updated reference index always has a
-readable successor. \code{ScalarRebase.run\_exact} proves that with exact
-samples and offset, an exact incoming state gives the same result as
-direct iteration, including the count before a bailout.
-The reference prefix can end at any valid sample, regardless of the
-reason for termination.
-
-For example, let the reference be the prefix $[0,-1]$ for
-$c_\star=-1$, with pixel parameter $c=-3/4$. The first update gives
-$-3/4$. At the reference endpoint, the loop resets the reference index
-and stores $-3/4$ as the displacement from zero. The next update gives
-$-3/16$ and resets again. The last reference sample is $-1$ in both
-steps, while the pixel advances along its own orbit.
-
-For finite precision, let $B_n$ enclose the incoming state error,
-$Q_r$ bound $\lVert q_r\rVert_1$, $D_n$ bound rounding in the delta
-update, and $A_n$ bound reconstruction rounding. Before reconstruction
-rounding, the error at the new iterate is at most
-\[
-  (2\lVert w_n\rVert_1+B_n)B_n+\eta_c+Q_r+D_n .
-\]
-Add $A_n$ to bound the reconstructed value used by the bailout test.
-A continuing step carries that extra term forward only if it rebases.
-Copying the already reconstructed value introduces no further rounding.
-\code{ScalarRebase.ErrorBudget.run\_le} applies the bounds over the
-scalar loop. \code{LAv2Handoff.Trace.render\_le} supplies its starting
-allowance from the LA trace. If the combined bound is at most the
-chosen fraction of the smaller antialiased sample spacing,
-\code{LAv2Handoff.Trace.render\_sample\_le} bounds the error in sample
-units (\cref{subsec:reference-orbit-proof-viewport}). The comparison
-concerns orbit-state error at the iteration actually evaluated by the
-renderer.
-
-\subsection{CPU HDR escape counts}
-\label{subsec:reference-orbit-proof-escape-count}
-
-Two orbits can be close and still lie on opposite sides of the bailout
-boundary. A certified iteration count therefore needs a margin around
-each scalar decision and a check for every exact iterate an LA block
-passes over. The count here is the number of completed updates before
-bailout, together with whether the run escaped or exhausted its budget.
-
-For an attempted scalar update at index $n$, let $w_n$ be its reconstructed
-pixel value and let $B_n$ bound $\lVert w_n-z_n(c)\rVert_1$. Let
-$\widehat M_n$ be the computed squared magnitude. If the arithmetic error
-in the magnitude measurement is at most $\epsilon_n^{\mathrm{mag}}$, then
-\[
-  |\widehat M_n-\lVert z_n(c)\rVert^2|
-  \le (2\lVert w_n\rVert+B_n)B_n+\epsilon_n^{\mathrm{mag}}
-  = H_n .
-\]
-\code{Escape.measured\_normSq\_error} adds the allowances for the two
-squares and the sum. \code{Escape.comparison\_error} factors the difference
-of squared norms, then uses the reverse triangle inequality and
-$\lVert v\rVert\le\lVert v\rVert_1$. Both paths continue when
-$\widehat M_n+H_n\le256$ and both escape when
-$\widehat M_n-H_n>256$. Equality at the threshold continues. An interval
-that straddles the threshold leaves the decision uncertified.
-\code{Escape.Tail.count\_agrees} applies the agreed branch at each
-attempt, including the case of zero remaining updates.
-
-For an accepted LA block starting at pixel index $n$ with length $L$,
-let $I_k$ be its idealized reconstructed value $k$ updates into the block.
-\code{LAv2Handoff.Block.intermediate\_le} gives its error bound $B_k^{\mathrm{LA}}$
-at every $1\le k\le L$, using the incoming state allowance, reference
-residuals, and omitted squares. The condition
-$\lVert I_k\rVert+B_k^{\mathrm{LA}}\le16$ puts the exact iterate
-$z_{n+k}(c)$ inside the bailout disk. The check includes the endpoint.
-For a synthetic illustration, take $c_\star=-1/2$, $c=17$,
-$\Delta z=0$, and $L=2$ at the origin. The two-update approximation
-ends at $-1/4$ because its parameter coefficient is zero, while the
-first exact iterate is $17$ and has already escaped.
-\code{endpoint\_alone\_misses\_escape} checks this arithmetic example
-independently of the native acceptance gates.
-
-\code{Escape.TraceMargins.safe} applies these checks to every accepted
-block with the allowance propagated from the preceding blocks. A descent
-advances zero pixel iterations. By induction, the certified blocks cover
-the full interval before the scalar handoff. Then
-\code{Escape.render\_count\_agrees} combines this interval with the
-scalar branch certificates. If LA consumes the entire iteration budget,
-the scalar part uses zero updates and the same theorem applies.
-
-The guarantee is conditional on the measured HDR values, their local
-arithmetic allowances, and the margins above. The model covers the CPU
-HDRx32 and HDRx64 paths with Approximation Transform inactive. The
-renderer uses its existing gates and bailout comparison at runtime.
-
-\subsection{CUDA LA v2 iteration buffer}
-\label{subsec:cuda-la-v2-buffer-proof}
-
-\code{GPU.Raster.outputPrefix\_sample} restricts the GPU delivery error
-bound to the samples published by the reference loop. The same interface
-applies when periodicity ends publication. For each pair of successive
-samples, \code{outputPrefix\_residual} charges the conversion error at
-both ends, error in the high-precision update, and the difference
-between the working parameter and the rendering anchor. These are
-inputs to the residual budget for the LA table and scalar rebasing.
-
-\code{GPU.Raster.stored\_count\_agrees} combines the AT initialization
-bound, escape margins throughout AT and LA skips, and the strict
-scalar bailout certificate. It verifies the stored count for the
-exact parameter represented by the modeled sample. AT and LA must
-certify all original iterates they skip, including their endpoints.
-The model assumes that the source trace supplies the executed gates,
-arithmetic allowances, terminal scalar result, and its store into the
-iteration buffer. A high-precision reference prefix supplies the
-reference error input to this test. Sampling, format conversions, and
-rendering arithmetic contribute their own error allowances.
-
-The indexing result \code{index\_injective} covers the padded row
-stride used by \code{ConvertLocToIndex}. The theorem \code{viewport\_counts}
-extends the per-sample certificate to the top-down sample grid, including
-supersamples. When both formats certify the same exact sample and
-iteration cap, \code{precisions\_agree} gives identical counts even if
-the formats accept different skips. The theorems end at the iteration
-buffer. Palette conversion and image encoding use that buffer afterward.
-
-\subsection{Signed precision displacement in LA v2}
-\label{subsec:la-v2-signed-displacement}
-
-For stored AT coefficients, let \(A\) be the state coefficient,
-\(B\) the parameter coefficient, and \(R\) the reference endpoint.
-The transformed recurrence uses
-\[
-  w_{j+1}=w_j^2+q(\Delta c),\qquad
-  q(\Delta c)=P+S\Delta c,\qquad P=AR,\quad S=AB.
-\]
-\code{LAv2Displacement.parameter\_matches} solves for the location in
-the narrow map that produces the wide map's parameter at \(\Delta c\).
-For \(S_{32}\ne0\), the signed offset from the wide location is
-\[
-  D(\Delta c)=
-  \frac{P_{64}-P_{32}+(S_{64}-S_{32})\Delta c}{S_{32}}.
-\]
-For sample pitches \(h_x,h_y>0\), the screen displacement is
-\((\operatorname{Re}D/h_x,-\operatorname{Im}D/h_y)\).
-Equal slopes give a constant translation. Unequal slopes make the
-prediction depend on position. \code{run\_matches} gives identical
-transformed trajectories and guard decisions when starting state,
-radius, measurement, and fuel agree in the exact stored-map model.
-A matching transformed parameter alone leaves the return length,
-decoded state, and later stages to be checked.
-
-\code{parameter\_build\_error} bounds the native evaluation of each
-stored map by charging its two coefficient products, the scaled
-offset, and the final addition. The measured displacement differs
-from \(D\) by at most the sum of these two evaluation allowances
-divided by a positive lower bound on \(|S_{32}|\).
-\code{local\_displacement\_error} gives the analogous bound for a
-later endpoint using a nonzero local derivative and an allowance
-for the nonlinear remainder. \code{signed\_step} retains the sign
-of the perturbation as it propagates through subsequent quadratic
-steps. At a state \(z\) with incoming error \(e\), the transported
-error is \((2z+e)e\) before adding parameter and arithmetic errors.
-Long sequences and repeated returns can amplify an early error
-when the orbit magnifies it. The products and guard margins along
-the reached trajectory determine the accumulated error.
-
-The HDR exponent extends range. On a shared normal binade,
-\code{normal\_unit\_ratio} gives a binary64 grid spacing
-\(2^{-29}\) times the binary32 spacing. Consequently, an error in a
-coefficient on one scale can survive at a much smaller pixel pitch.
-The pair-of-floats format has its own operation error allowances.
-The binary64 grid result applies to \code{HDRFloat<double>}.
-
-The dyadic AT fixture sets \(h_x=h_y=2^{-175}\), \(A=1+i\),
-\(B=2^{140}(1-i)\), and
-\(R=(1+\epsilon)/2+i(1-\epsilon)/2\) with \(\epsilon=30\cdot2^{-34}\).
-\code{endpoint\_rounding} checks that binary32 rounds both endpoint
-components to \(1/2\), while binary64 retains both. The equal slopes
-are \(2^{141}\), and the intercepts differ by \(\epsilon\).
-\code{predicted\_shift} obtains 30 samples to the right.
-\code{zero\_offset\_counts} uses the exact stored-map recurrence
-with an illustrative squared bailout of 256. The narrow map reaches
-the 27-step cap, while the wide map first exceeds the radius on
-attempt 27 and records 26. The fixture isolates a displacement
-mechanism using the AT equation and exact evaluation of stored
-coefficients. Eligibility, native measurements, and later LA
-decisions require separate certificates for a rendered view.
-
-\code{GPU.ViewPrecisionWitness.view28\_at\_shift} checks the native
-AT parameters captured from the GPU at three center-row positions
-and the corresponding translated float positions. The View~28
-capture uses the uncompressed CUDA HDR paths with ST reference
-generation and periodicity. The observed capped-count mask shifts
-30 pixels right and 2 up. The two precisions
-have 898,521 stored reference samples and an active AT return length
-of 16,045. The signed projection of the captured affine maps is
-approximately 30.00 pixels right and 1.81 up. The intercept
-difference dominates the slope contribution, and the measured
-parameters are closer after translating by 30 pixels right and
-2 up. The proof decodes the captured finite words as exact dyadics
-and checks these comparisons in rational arithmetic. The native
-capture supplies their correspondence to the selected screen samples.
-Certifying the resulting GPU counts requires the downstream margins
-in \cref{subsec:cuda-la-v2-buffer-proof}.
-
-The scalar fixture independently encloses the exact orbit at
-\(c=i(1+32214119\cdot 2^{-50})\). The first exact escape occurs
-on attempt 24. \code{boundary\_candidate\_rounding} checks direct
-rounding of that exact endpoint on the two component grids, and
-\code{boundary\_measurements} evaluates the reduced squared norm.
-Binary32 yields 256 in the separately rounded and two contracted
-cases. Binary64 yields a value greater than 256 in all three.
-Given a shared safe prefix of 23 updates, the resulting stored
-counts at cap 24 are 24 and 23. This fixture isolates the final
-measurement using the same underlying endpoint. A native render
-also accumulates error while computing its preceding states.
-
-\subsection{Plain floating-point LA v2 and View 26}
-\label{subsec:plain-la-v2-precision}
-
-The same AT map governs \code{Gpu1x32PerturbedLAv2} and
-\code{Gpu1x64PerturbedLAv2}. \code{GPU.NativeLAv2.native\_shift}
-specializes the signed displacement to a stored slope of \(2^{43}\)
-and an unscaled sample pitch of \(2^{-65}\). The exact X pitch of
-the 200-column View~26 preset lies between \(2^{-66}\) and \(2^{-65}\).
-The endpoint rounding from \cref{subsec:la-v2-signed-displacement}
-has the same effect on the intercept, while the native-range slope
-changes the predicted displacement to \(30/4096\) of a sample.
-\code{native\_zero\_offset\_counts} certifies one capped and one escaped
-orbit in the exact stored-map fixture. Actual AT installation,
-eligibility, and measured guards require the separate margins in
-\cref{subsec:cuda-la-v2-buffer-proof}.
-
-The native model also covers operations at the exponent limit of
-binary32. The finite instruction model uses the observed operation
-schedule. \code{fma\_error} charges one rounding of the product-plus-sum,
-changes to its three operands, and any change to the rounded output.
-The FTZ model maps subnormal inputs and results to zero for instructions
-with that behavior. \code{scalar\_rebase\_fixture} uses real components
-\(z=2^{-66}\) and \(\Delta z=2^{-65}\). Both inputs are normal in
-binary32. Their squared norms \(2^{-132}\) and \(2^{-130}\) are
-representable subnormals in binary32 and normal in binary64.
-Flushing both norms changes the scalar comparison
-\(\lVert z\rVert^2<\lVert\Delta z\rVert^2\) from true to false.
-The example assumes a readable successor so reference exhaustion
-does not independently cause a rebase. \code{strict\_guard\_agrees}
-gives the condition under which each precision preserves a shared
-strict comparison. The captured Release PTX uses scalar
-\code{fma.rn.ftz.f32} and flushing additions, subtractions, and
-multiplications in the 1x32 full kernel.
-The corresponding 1x64 instructions operate on \code{.f64} values.
-
-\code{scalar\_parameter\_rounding} gives a separate scalar-only
-fixture. Delivery of \(c=i(1+32214119\cdot2^{-50})\) rounds the
-imaginary component to one on the binary32 grid and retains it on
-the binary64 grid. The exact scalar recurrence for the narrow
-delivered parameter stays in a finite cycle after its first two
-updates. \code{scalar\_narrow\_caps} proves that it reaches any
-iteration cap. At cap 24, \code{scalar\_only\_counts} gives counts
-24 and 23 for the two exactly evaluated delivered parameters.
-The fixture uses zero initial state and applies no AT. It isolates
-delivery rounding from subsequent native operations.
-
-\code{GPU.ScalarEscape.float\_caps\_without\_repeat} uses the same
-exactly representable parameter
-\(c=-391\cdot2^{-14}+(1+2^{-13})i\) in both formats. A two-entry
-zero reference makes reference exhaustion rebase each accepted
-update at index zero. The scalar fixture starts at zero and has
-no AT or LA jumps. The evaluator checks the binade's nearest-even
-round against the native mantissa contract and checks that the
-operands and results are zero or normal. The modeled instruction
-sequences cover separate products and the stated contractions for
-the two components and the squared norm. The strict escape
-threshold is the CUDA LA~v2 value of 256.
-
-At cap 50, binary32 completes all 50 updates and visits 51
-distinct represented states, including the initial state.
-\code{double\_escapes} gives 48 completed updates before the
-rejected binary64 attempt 49. \code{float\_escapes\_later} gives
-a first binary32 escape on attempt 55, 56, or 57, depending on
-the instruction sequence. These results certify a finite cap
-discrepancy due solely to the arithmetic precision on this fixture.
-
-\code{GPU.ViewPrecisionWitness.view26\_cap\_escape} checks the
-recorded plain CUDA LA~v2 scalar guards at pixel \((97,78)\) of
-View~26, with a \(200\times200\) raster, AA1, ST with periodicity,
-and a \(500{,}000{,}000\)-update cap. AT is inactive in both
-precisions. Both hand off from LA after \(4{,}505{,}476\) updates.
-Float accepts its last update at a measured squared norm of
-approximately \(8.12\cdot10^{-4}\) and fills the remaining budget.
-Double escapes at a measured squared norm of approximately
-\(2.99\cdot10^3\) after \(27{,}043{,}345\) completed updates.
-Lean decodes the exact terminal measurements and checks the strict
-threshold and completed-count accounting. The native capture
-supplies the preceding execution and its correspondence to the
-pixel. \code{view26\_channel\_counts} gives a black float channel
-and the palette entry at the double escape count. The initiating
-arithmetic difference at the captured pixel remains unresolved.
-
-\code{GPU.ScalarCycle.Witness.reaches\_cap} checks the ordering and
-bitwise equality of a proposed repeat and proves continuation for
-the remaining budget, given an accepted segment from the fixed
-native transition. In the uncompressed scalar tail, the cursor
-determines the reference sample and the raw perturbation words
-preserve both components, including the sign of zero. The pixel
-offset, stored reference, and instruction policy remain fixed
-throughout the segment. The View~26 checkpoint search found no
-matching key and leaves recurrence unresolved. The finite escape
-fixture demonstrates the observed type of discrepancy with
-distinct states through its cap.
-
-\subsection{Verifying captured CPU escape counts}
-\label{subsec:captured-cpu-escape}
-
-The optional native test capture records represented coordinates, orbit
-samples, emitted LA rows, and the updates that each pixel completes or
-attempts. Each finite component is serialized as signed integer limbs and a
-binary exponent. The Lean executable \code{cpu-render-check} accepts one
-capture and checks the reference origin, table spans and fallback indices,
-pixel coverage, consumed iteration budgets, and observed bailout outcomes.
-Reference samples use the same shared-exponent accessor as the renderer.
-Run the native \code{CpuProof\_*} tests with
-\code{--export-cpu-proof-traces} to produce captures in the test output
-directory. From \code{FractalSharkLean}, invoke
-\code{lake exe cpu-render-check trace.json} for each capture.
-
-The verifier expands every completed AT, LA, or BLA jump into original
-iteration positions. The intermediate candidates use the corresponding
-linearized recurrence, and the endpoint uses the captured native value.
-For successive candidates $v_n$ and $v_{n+1}$ at parameter $c$, the checker
-computes the residual $\lVert v_{n+1}-(v_n^2+c)\rVert_1$ in rational
-arithmetic. Outward rounding keeps the cumulative error bound on a fixed
-dyadic grid. The residual includes the change from the intermediate model
-to the actual endpoint. \code{RenderTrace.check\_correct} proves equality
-of the resulting count and bailout flag with exact direct iteration, and
-\code{RenderTrace.checkFrom\_state\_le} encloses the last compared state.
-
-The executable reports \code{certified}, \code{inconclusive}, or
-\code{invalid}. A finite trace with an ambiguous bailout comparison is
-inconclusive. The result assumes that capture faithfully records the
-values, transitions, and count produced by the native run.
+\input{FractalShark-ProofIndex}

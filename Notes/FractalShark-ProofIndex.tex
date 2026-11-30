@@ -1,0 +1,485 @@
+\subsection{Lean theorem index}
+\label{subsec:reference-orbit-proof-index}
+
+Use the index to find the reasoning behind a definition, theorem,
+or checked example in the Lean sources. Each entry lists the
+modules that support the argument and links to the corresponding
+explanation. The named results include every declaration listed
+in a \code{\#print axioms} check and additional main results.
+Supporting lemmas and anonymous examples belong to the argument
+for their module. Names are relative to
+\code{FractalSharkProofs.ReferenceOrbit}, except for \code{MPIR}
+results, modules marked \code{FractalSharkProofs}, and the two
+executable entry points.
+
+\begingroup
+\small
+\raggedright
+
+\subsubsection{CPU reference orbits and sample delivery}
+
+\begin{description}
+\item[Reference arithmetic.] Limb width, exact copying and scaling cases, and local MPIR error bounds, including division.
+  See \cref{subsec:reference-orbit-proof-mpir}.
+
+  Modules \code{FractalSharkProofs.\allowbreak MPIR},
+  \code{FractalSharkProofs.\allowbreak MPIRLimbBounds},
+  \code{FractalSharkProofs.\allowbreak MPIRDivision},
+  \code{MPIRArithmetic}.
+
+  Results \code{MPIR.\allowbreak add\_\allowbreak error},
+  \code{MPIR.\allowbreak add\_\allowbreak span\_\allowbreak bounds},
+  \code{MPIR.\allowbreak div\_\allowbreak error},
+  \code{MPIR.\allowbreak mul\_\allowbreak bounds},
+  \code{MPIR.\allowbreak mulUiTwo\_\allowbreak bounds},
+  \code{MPIR.\allowbreak Precision.\allowbreak errorUnit\_\allowbreak eq},
+  \code{MPIR.\allowbreak scale\_\allowbreak bounds},
+  \code{MPIR.\allowbreak set\_\allowbreak error},
+  \code{MPIR.\allowbreak set\_\allowbreak same\_\allowbreak precision},
+  \code{MPIR.\allowbreak sub\_\allowbreak error}.
+\item[Error propagation.] Quadratic recurrence identities, product and sum enclosures, and a uniform bound on a finite prefix.
+  See \cref{subsec:reference-orbit-proof-propagation,subsec:reference-orbit-proof-tolerance}.
+
+  Modules \code{Basic},
+  \code{Error},
+  \code{ArithmeticEnclosure}.
+
+  Results \code{affineBound\_\allowbreak geometric},
+  \code{MT3.\allowbreak error\_\allowbreak at\_\allowbreak observed\_\allowbreak of\_\allowbreak tolerance},
+  \code{parameterCopy\_\allowbreak error},
+  \code{prefix\_\allowbreak error\_\allowbreak le\_\allowbreak of\_\allowbreak tolerance},
+  \code{prefixBound\_\allowbreak correct},
+  \code{SingleThreaded.\allowbreak error\_\allowbreak at\_\allowbreak observed\_\allowbreak of\_\allowbreak tolerance}.
+\item[Serial orbit.] Operation order, exact sample meaning, and the serial finite-precision bound at observed indices.
+  See \cref{subsec:reference-orbit-proof-st-exact,subsec:reference-orbit-proof-st-precision}.
+
+  Modules \code{SingleThreaded.\allowbreak Exact},
+  \code{SingleThreaded.\allowbreak Precision},
+  \code{SingleThreaded.\allowbreak Schedule}.
+
+  Results \code{SingleThreaded.\allowbreak error\_\allowbreak at\_\allowbreak observed},
+  \code{SingleThreaded.\allowbreak exact\_\allowbreak at\_\allowbreak observed},
+  \code{SingleThreaded.\allowbreak exactPrefix\_\allowbreak eq},
+  \code{SingleThreaded.\allowbreak exactStep\_\allowbreak eq},
+  \code{SingleThreaded.\allowbreak prefix\_\allowbreak error\_\allowbreak le},
+  \code{SingleThreaded.\allowbreak step\_\allowbreak error}.
+\item[MT3 workers and rounding.] Expanded recurrence, intermediate allowances, overlap, payload visibility, and buffer reuse.
+  See \cref{subsec:reference-orbit-proof-mt3-exact,subsec:reference-orbit-proof-mt3-precision}.
+
+  Modules \code{MT3.\allowbreak Exact},
+  \code{MT3.\allowbreak Precision},
+  \code{MT3.\allowbreak Workers},
+  \code{MT3.\allowbreak Mailbox}.
+
+  Results \code{MT3.\allowbreak active\_\allowbreak stable},
+  \code{MT3.\allowbreak consume\_\allowbreak then\_\allowbreak lookahead},
+  \code{MT3.\allowbreak drain\_\allowbreak queued\_\allowbreak lookahead},
+  \code{MT3.\allowbreak either\_\allowbreak completion\_\allowbreak order},
+  \code{MT3.\allowbreak error\_\allowbreak at\_\allowbreak observed},
+  \code{MT3.\allowbreak exact\_\allowbreak at\_\allowbreak observed},
+  \code{MT3.\allowbreak exactStep\_\allowbreak eq},
+  \code{MT3.\allowbreak Mailbox.\allowbreak corrected\_\allowbreak buffer\_\allowbreak reuse},
+  \code{MT3.\allowbreak Mailbox.\allowbreak corrected\_\allowbreak payload\_\allowbreak visibility},
+  \code{MT3.\allowbreak Mailbox.\allowbreak original\_\allowbreak unordered}.
+\item[MT9 products and fixed orbit.] Split products, completed worker handoff, and the fixed MT9 trajectory and local allowances.
+  See \cref{subsec:reference-orbit-proof-mt9-exact,subsec:reference-orbit-proof-mt9-precision}.
+
+  Modules \code{MT9.\allowbreak Karatsuba},
+  \code{MT9.\allowbreak Workers},
+  \code{MT9.\allowbreak Precision}.
+
+  Results \code{MT9.\allowbreak assembled\_\allowbreak product},
+  \code{MT9.\allowbreak batch\_\allowbreak fits},
+  \code{MT9.\allowbreak current\_\allowbreak idle},
+  \code{MT9.\allowbreak error\_\allowbreak at\_\allowbreak observed},
+  \code{MT9.\allowbreak exact\_\allowbreak at\_\allowbreak observed},
+  \code{MT9.\allowbreak follower\_\allowbreak run\_\allowbreak before\_\allowbreak wait},
+  \code{MT9.\allowbreak normalize\_\allowbreak product},
+  \code{MT9.\allowbreak product\_\allowbreak of\_\allowbreak store},
+  \code{MT9.\allowbreak viewportPrefix},
+  \code{MT9.\allowbreak workers\_\allowbreak before\_\allowbreak reuse}.
+\item[MT9 dynamic orbit.] Clipping and derivative enclosures bound dynamic-to-fixed drift with a common parameter.
+  See \cref{subsec:reference-orbit-proof-mt9-dynamic}.
+
+  Modules \code{MT9.\allowbreak Dynamic},
+  \code{MT9.\allowbreak FixedAllowance},
+  \code{MT9.\allowbreak Derivative}.
+
+  Results \code{MT9.\allowbreak anchored\_\allowbreak derivative\_\allowbreak defect},
+  \code{MT9.\allowbreak clip\_\allowbreak error},
+  \code{MT9.\allowbreak derivative\_\allowbreak disk\_\allowbreak prefix},
+  \code{MT9.\allowbreak derivative\_\allowbreak remainder\_\allowbreak identity},
+  \code{MT9.\allowbreak disk\_\allowbreak prefix},
+  \code{MT9.\allowbreak dynamic\_\allowbreak local\_\allowbreak error},
+  \code{MT9.\allowbreak fixed\_\allowbreak rounding\_\allowbreak allowance}.
+\item[Conversion certificates.] Mantissa bins, transition checks, and equality of accepted converted samples and modeled exits.
+  See \cref{subsec:reference-orbit-proof-mt9-certificate}.
+
+  Modules \code{MT9.\allowbreak Certificate}.
+
+  Results \code{MT9.\allowbreak accepted\_\allowbreak prefix\_\allowbreak equivalence},
+  \code{MT9.\allowbreak fast\_\allowbreak gaps},
+  \code{MT9.\allowbreak fastTail\_\allowbreak two\_\allowbreak words},
+  \code{MT9.\allowbreak publish\_\allowbreak sample},
+  \code{MT9.\allowbreak regular\_\allowbreak gaps},
+  \code{MT9.\allowbreak same\_\allowbreak exit\_\allowbreak of\_\allowbreak sample\_\allowbreak equivalence},
+  \code{MT9.\allowbreak sample\_\allowbreak equivalence}.
+\item[Viewport budgets.] Absolute and sample-unit bounds for the reference and ideal perturbation, with a limb-count criterion.
+  See \cref{subsec:reference-orbit-proof-viewport,subsec:reference-orbit-proof-ideal-perturbation}.
+
+  Modules \code{Viewport},
+  \code{ViewportPrecision}.
+
+  Results \code{errorUnit\_\allowbreak more\_\allowbreak limbs},
+  \code{mpirViewportBound\_\allowbreak split},
+  \code{MPIRViewportPrefix.\allowbreak perturbed\_\allowbreak error\_\allowbreak in\_\allowbreak samples},
+  \code{MPIRViewportPrefix.\allowbreak reference\_\allowbreak error\_\allowbreak in\_\allowbreak samples},
+  \code{MT3.\allowbreak viewportPrefix},
+  \code{roundoffBudget\_\allowbreak le\_\allowbreak iff},
+  \code{SingleThreaded.\allowbreak viewportPrefix},
+  \code{Viewport.\allowbreak cpu\_\allowbreak roundoff\_\allowbreak le\_\allowbreak budget},
+  \code{Viewport.\allowbreak displacement\_\allowbreak le\_\allowbreak iff\_\allowbreak radius},
+  \code{Viewport.\allowbreak error\_\allowbreak le\_\allowbreak budget\_\allowbreak iff\_\allowbreak radius}.
+\item[Precision selection.] Outward enclosures, per-index and peak error profiles, and a checked search for the first sufficient setting.
+  See \cref{subsec:reference-orbit-proof-precision-estimator}.
+
+  Modules \code{PrecisionEstimate.\allowbreak Budget},
+  \code{PrecisionEstimate.\allowbreak Enclosure},
+  \code{PrecisionEstimate.\allowbreak Select}.
+
+  Results \code{PrecisionEstimate.\allowbreak enclose\_\allowbreak sound},
+  \code{PrecisionEstimate.\allowbreak Profile.\allowbreak referenceErrorAt\_\allowbreak le\_\allowbreak peak},
+  \code{PrecisionEstimate.\allowbreak Recommendation.\allowbreak copy\_\allowbreak exact},
+  \code{PrecisionEstimate.\allowbreak Recommendation.\allowbreak ideal\_\allowbreak correct},
+  \code{PrecisionEstimate.\allowbreak Recommendation.\allowbreak reference\_\allowbreak correct},
+  \code{PrecisionEstimate.\allowbreak Recommendation.\allowbreak reference\_\allowbreak error\_\allowbreak at},
+  \code{PrecisionEstimate.\allowbreak Selection.\allowbreak smallest}.
+\item[Left-tip and MT9 witnesses.] Real-axis examples for delayed observations, combined viewport budgets, and dynamic precision choices that miss or meet a tolerance.
+  See \cref{subsec:reference-orbit-left-tip,subsec:reference-orbit-proof-mt9-viewport,subsec:reference-orbit-proof-mt9-counterexample}.
+
+  Modules \code{RealAxis},
+  \code{SingleThreaded.\allowbreak RealAxis},
+  \code{PrecisionEstimate.\allowbreak PeriodicityWitness},
+  \code{MT9.\allowbreak ViewportTransfer},
+  \code{MT9.\allowbreak RealAxis},
+  \code{MT9.\allowbreak RadiusWitness}.
+
+  Results \code{MT9.\allowbreak dynamic\_\allowbreak viewport\_\allowbreak bound},
+  \code{MT9.\allowbreak fixed\_\allowbreak sufficiency\_\allowbreak alone},
+  \code{MT9.\allowbreak RadiusWitness.\allowbreak check704},
+  \code{MT9.\allowbreak RadiusWitness.\allowbreak counterexample},
+  \code{MT9.\allowbreak RadiusWitness.\allowbreak dynamic448\_\allowbreak check},
+  \code{MT9.\allowbreak RadiusWitness.\allowbreak fixed448\_\allowbreak check},
+  \code{MT9.\allowbreak RadiusWitness.\allowbreak meets\_\allowbreak at\_\allowbreak recommendation},
+  \code{MT9.\allowbreak RadiusWitness.\allowbreak same\_\allowbreak radius\_\allowbreak failure},
+  \code{MT9.\allowbreak RadiusWitness.\allowbreak witness\_\allowbreak derivative\_\allowbreak drift},
+  \code{MT9.\allowbreak RadiusWitness.\allowbreak witness\_\allowbreak derivative\_\allowbreak improves},
+  \code{MT9.\allowbreak real\_\allowbreak clip},
+  \code{MT9.\allowbreak real\_\allowbreak step},
+  \code{MT9.\allowbreak viewport\_\allowbreak of\_\allowbreak recommendation},
+  \code{MT9.\allowbreak viewport\_\allowbreak of\_\allowbreak recommendation\_\allowbreak derivative},
+  \code{PrecisionEstimate.\allowbreak mt9ViewportFixture},
+  \code{PrecisionEstimate.\allowbreak PeriodicityWitness.\allowbreak checked\_\allowbreak failure},
+  \code{PrecisionEstimate.\allowbreak PeriodicityWitness.\allowbreak entered\_\allowbreak check},
+  \code{PrecisionEstimate.\allowbreak PeriodicityWitness.\allowbreak fitted\_\allowbreak check},
+  \code{SingleThreaded.\allowbreak realAxis\_\allowbreak step}.
+\item[CPU termination schedule.] Derivative updates and the retained finite prefix under periodicity, bailout, and scheduler decisions.
+  See \cref{subsec:reference-orbit-proof-periodicity}.
+
+  Modules \code{Schedule}.
+
+  Results \code{delayed\_\allowbreak samples},
+  \code{derivativeStep\_\allowbreak eq},
+  \code{disabled\_\allowbreak reason},
+  \code{runFrom\_\allowbreak entered\_\allowbreak bounds},
+  \code{serial\_\allowbreak samples}.
+\item[Sample delivery.] Four conversion paths, encoding decisions, ordered waypoints, and read-order-independent reconstruction with error.
+  See \cref{subsec:reference-orbit-proof-sample-conversion,subsec:reference-orbit-proof-simple-replay}.
+
+  Modules \code{SampleConversion},
+  \code{SimpleReplay}.
+
+  Results \code{SampleConversion.\allowbreak accepted\_\allowbreak prefix\_\allowbreak eq},
+  \code{SampleConversion.\allowbreak accepted\_\allowbreak sample\_\allowbreak eq},
+  \code{SampleConversion.\allowbreak convert\_\allowbreak error},
+  \code{SampleConversion.\allowbreak stored\_\allowbreak residual\_\allowbreak le},
+  \code{SimpleReplay.\allowbreak Cache.\allowbreak sequential\_\allowbreak read},
+  \code{SimpleReplay.\allowbreak encoder\_\allowbreak segment\_\allowbreak matches},
+  \code{SimpleReplay.\allowbreak skipped\_\allowbreak decoded\_\allowbreak error\_\allowbreak le}.
+\item[Reuse and import.] Intermediate reads, regenerated orbit bounds, and the residual after Imagina cursor advance or correction.
+  See \cref{subsec:proof-reference-reuse}.
+
+  Modules \code{Reuse},
+  \code{ImaginaReplay}.
+
+  Results \code{ImaginaReplay.\allowbreak corrected\_\allowbreak residual\_\allowbreak le},
+  \code{ImaginaReplay.\allowbreak Cursor.\allowbreak advance\_\allowbreak residual},
+  \code{Reuse.\allowbreak copied\_\allowbreak reuse\_\allowbreak error\_\allowbreak le},
+  \code{Reuse.\allowbreak read\_\allowbreak matches},
+  \code{Reuse.\allowbreak Regeneration.\allowbreak bound\_\allowbreak le},
+  \code{Reuse.\allowbreak segment\_\allowbreak error\_\allowbreak le},
+  \code{Reuse.\allowbreak skipped\_\allowbreak reuse\_\allowbreak error\_\allowbreak le},
+  \code{Reuse.\allowbreak stored\_\allowbreak residual\_\allowbreak le}.
+\end{description}
+
+\subsubsection{GPU reference orbits and Feature Finder}
+
+\begin{description}
+\item[Montgomery reduction.] PTX source matching, unsigned register cancellation, correction and host equivalence.
+  See \cref{subsec:reference-orbit-proof-montgomery}.
+
+  Modules \code{GPU.\allowbreak Montgomery},
+  \code{GPU.\allowbreak PTXChecks}.
+
+  Results \code{GPU.\allowbreak Montgomery.\allowbreak host\_\allowbreak run\_\allowbreak eq},
+  \code{GPU.\allowbreak Montgomery.\allowbreak run\_\allowbreak eq}.
+\item[Field, transform, and packing.] Root order, finite-field normalization, signed coefficient recovery, and packed-width and sample conversion bounds.
+  See \cref{subsec:reference-orbit-proof-transform}.
+
+  Modules \code{GPU.\allowbreak Field},
+  \code{GPU.\allowbreak Packing},
+  \code{GPU.\allowbreak Transform}.
+
+  Results \code{GPU.\allowbreak Field.\allowbreak coefficient\_\allowbreak headroom},
+  \code{GPU.\allowbreak Field.\allowbreak exact\_\allowbreak root\_\allowbreak order},
+  \code{GPU.\allowbreak Field.\allowbreak input\_\allowbreak scale\_\allowbreak valid},
+  \code{GPU.\allowbreak Field.\allowbreak prime\_\allowbreak prime},
+  \code{GPU.\allowbreak Packing.\allowbreak packed\_\allowbreak width},
+  \code{GPU.\allowbreak Packing.\allowbreak scaled\_\allowbreak b16\_\allowbreak eq},
+  \code{GPU.\allowbreak Packing.\allowbreak window64\_\allowbreak conversion},
+  \code{GPU.\allowbreak Transform.\allowbreak convolution\_\allowbreak character}.
+\item[Fusion and carry.] Signed gathering and packed carry composition preserve integer values before the final output truncation.
+  See \cref{subsec:reference-orbit-proof-fused-carry}.
+
+  Modules \code{GPU.\allowbreak FusedCarry}.
+
+  Results \code{GPU.\allowbreak fused\_\allowbreak cancellation},
+  \code{GPU.\allowbreak FusedCarry.\allowbreak carryByte\_\allowbreak correct},
+  \code{GPU.\allowbreak FusedCarry.\allowbreak multiply\_\allowbreak add\_\allowbreak exact},
+  \code{GPU.\allowbreak FusedCarry.\allowbreak summary\_\allowbreak matches\_\allowbreak serial},
+  \code{GPU.\allowbreak FusedCarry.\allowbreak Transfer.\allowbreak compose\_\allowbreak apply},
+  \code{GPU.\allowbreak FusedCarry.\allowbreak truncate\_\allowbreak twice},
+  \code{GPU.\allowbreak fusedDerivative\_\allowbreak eq},
+  \code{GPU.\allowbreak fusedOrbit\_\allowbreak eq}.
+\item[Publication.] Tokens identify publications and source synchronization orders payload access and reuse.
+  See \cref{subsec:reference-orbit-proof-publication}.
+
+  Modules \code{GPU.\allowbreak Protocol}.
+
+  Results \code{GPU.\allowbreak Protocol.\allowbreak max\_\allowbreak capacity\_\allowbreak token\_\allowbreak witness},
+  \code{GPU.\allowbreak Protocol.\allowbreak payload\_\allowbreak ordered},
+  \code{GPU.\allowbreak Protocol.\allowbreak same\_\allowbreak publication},
+  \code{GPU.\allowbreak Protocol.\allowbreak shared\_\allowbreak slot\_\allowbreak ordered},
+  \code{GPU.\allowbreak Protocol.\allowbreak status\_\allowbreak ordered},
+  \code{GPU.\allowbreak Protocol.\allowbreak token\_\allowbreak fits}.
+\item[GPU orbit and termination.] Reference and CPU-comparison bounds, exact period and escape conditions, and conditional agreement of published samples.
+  See \cref{subsec:reference-orbit-proof-gpu-trace}.
+
+  Modules \code{GPU.\allowbreak Orbit},
+  \code{GPU.\allowbreak Trace},
+  \code{GPU.\allowbreak Period}.
+
+  Results \code{GPU.\allowbreak agrees\_\allowbreak with\_\allowbreak mt3},
+  \code{GPU.\allowbreak agrees\_\allowbreak with\_\allowbreak st},
+  \code{GPU.\allowbreak delivered\_\allowbreak error},
+  \code{GPU.\allowbreak delivered\_\allowbreak residual},
+  \code{GPU.\allowbreak Period.\allowbreak certified\_\allowbreak escape},
+  \code{GPU.\allowbreak Period.\allowbreak of\_\allowbreak proper\_\allowbreak divisors},
+  \code{GPU.\allowbreak Period.\allowbreak period\_\allowbreak three\_\allowbreak center},
+  \code{GPU.\allowbreak rendered\_\allowbreak prefix},
+  \code{GPU.\allowbreak Trace.\allowbreak comparison\_\allowbreak sound},
+  \code{GPU.\allowbreak Trace.\allowbreak first\_\allowbreak stop},
+  \code{GPU.\allowbreak Trace.\allowbreak mt3\_\allowbreak samples\_\allowbreak agree},
+  \code{GPU.\allowbreak Trace.\allowbreak published\_\allowbreak at},
+  \code{GPU.\allowbreak Trace.\allowbreak st\_\allowbreak samples\_\allowbreak agree}.
+\item[Feature Finder endpoint and correction.] Jet enclosures and resume, quotient margins, and disk-specific exact center and least-period certificates.
+  See \cref{subsec:proof-feature-endpoint,subsec:proof-feature-quotient,subsec:proof-feature-center}.
+
+  Modules \code{FeatureEndpoint},
+  \code{GPU.\allowbreak Refinement}.
+
+  Results \code{FeatureEndpoint.\allowbreak before\_\allowbreak body},
+  \code{FeatureEndpoint.\allowbreak checkpoint\_\allowbreak resume},
+  \code{FeatureEndpoint.\allowbreak exact\_\allowbreak derivatives},
+  \code{FeatureEndpoint.\allowbreak prefix\_\allowbreak bound\_\allowbreak le},
+  \code{GPU.\allowbreak Refinement.\allowbreak canCorrect\_\allowbreak iff},
+  \code{GPU.\allowbreak Refinement.\allowbreak endpoint\_\allowbreak agrees},
+  \code{GPU.\allowbreak Refinement.\allowbreak endpoint\_\allowbreak bounds},
+  \code{GPU.\allowbreak Refinement.\allowbreak final\_\allowbreak correction},
+  \code{GPU.\allowbreak Refinement.\allowbreak halley\_\allowbreak fallback},
+  \code{GPU.\allowbreak Refinement.\allowbreak halley\_\allowbreak margin},
+  \code{GPU.\allowbreak Refinement.\allowbreak least\_\allowbreak period\_\allowbreak in\_\allowbreak disk},
+  \code{GPU.\allowbreak Refinement.\allowbreak period\_\allowbreak two\_\allowbreak disk},
+  \code{GPU.\allowbreak Refinement.\allowbreak quotient\_\allowbreak error},
+  \code{GPU.\allowbreak Refinement.\allowbreak refinement\_\allowbreak floor},
+  \code{GPU.\allowbreak Refinement.\allowbreak root\_\allowbreak in\_\allowbreak disk}.
+\end{description}
+
+\subsubsection{Rendering and precision witnesses}
+
+\begin{description}
+\item[LA v2 inputs.] Sample coordinates, coefficient and derivative propagation, and local finite arithmetic allowances.
+  See \cref{subsec:proof-la-inputs}.
+
+  Modules \code{CpuPixelOffset},
+  \code{LAv2Coefficients},
+  \code{LAv2Derivatives},
+  \code{CpuArithmetic}.
+
+  Results \code{CpuArithmetic.\allowbreak aligned\_\allowbreak error},
+  \code{CpuArithmetic.\allowbreak divide\_\allowbreak error},
+  \code{CpuArithmetic.\allowbreak multiply\_\allowbreak error},
+  \code{CpuArithmetic.\allowbreak sqrt\_\allowbreak error},
+  \code{CpuPixelOffset.\allowbreak offset\_\allowbreak error\_\allowbreak le},
+  \code{LAv2Coefficients.\allowbreak block\_\allowbreak coefficients\_\allowbreak le},
+  \code{LAv2Derivatives.\allowbreak block\_\allowbreak endpoint\_\allowbreak error\_\allowbreak le},
+  \code{LAv2Derivatives.\allowbreak evaluate\_\allowbreak hasDerivAt}.
+\item[AT initialization.] Conjugacy, strict Prepare margins, original iteration accounting, and certification of the original states covered by AT.
+  See \cref{subsec:proof-at-initialization,subsec:cuda-la-v2-buffer-proof}.
+
+  Modules \code{LAv2AT},
+  \code{ATEscape}.
+
+  Results \code{ATEscape.\allowbreak count\_\allowbreak agrees},
+  \code{ATEscape.\allowbreak initial\_\allowbreak safe},
+  \code{LAv2AT.\allowbreak conjugacy},
+  \code{LAv2AT.\allowbreak initialize\_\allowbreak iterations\_\allowbreak le},
+  \code{LAv2AT.\allowbreak prepared\_\allowbreak lt\_\allowbreak of\_\allowbreak margin},
+  \code{LAv2AT.\allowbreak trace\_\allowbreak after\_\allowbreak initialize\_\allowbreak le}.
+\item[Table, handoff and scalar fallback.] Partitioning and fallback cursors, omission and arithmetic errors, and exact preservation of the reconstructed value on a rebase.
+  See \cref{subsec:reference-orbit-proof-la-table,subsec:reference-orbit-proof-la-handoff,subsec:reference-orbit-proof-scalar-rebase}.
+
+  Modules \code{LAv2Table},
+  \code{LAv2Handoff},
+  \code{ScalarRebase}.
+
+  Results \code{LAv2Handoff.\allowbreak blockBound\_\allowbreak le},
+  \code{LAv2Handoff.\allowbreak coefficients\_\allowbreak composite},
+  \code{LAv2Handoff.\allowbreak Trace.\allowbreak handoff\_\allowbreak le},
+  \code{LAv2Handoff.\allowbreak Trace.\allowbreak render\_\allowbreak le},
+  \code{LAv2Handoff.\allowbreak Trace.\allowbreak render\_\allowbreak sample\_\allowbreak le},
+  \code{LAv2Table.\allowbreak Generated.\allowbreak fallback\_\allowbreak step},
+  \code{LAv2Table.\allowbreak Generated.\allowbreak skip\_\allowbreak origin},
+  \code{LAv2Table.\allowbreak Partition.\allowbreak append},
+  \code{LAv2Table.\allowbreak Partition.\allowbreak compose},
+  \code{ScalarRebase.\allowbreak ErrorBudget.\allowbreak run\_\allowbreak le},
+  \code{ScalarRebase.\allowbreak Prefix.\allowbreak residual\_\allowbreak le\_\allowbreak of\_\allowbreak conversion},
+  \code{ScalarRebase.\allowbreak Result.\allowbreak sampleError\_\allowbreak le},
+  \code{ScalarRebase.\allowbreak run\_\allowbreak exact}.
+\item[Escape and the CUDA iteration buffer.] Bailout margins for individual and skipped updates, and conditional equality of the stored per-sample and direct counts.
+  See \cref{subsec:reference-orbit-proof-escape-count,subsec:cuda-la-v2-buffer-proof}.
+
+  Modules \code{Escape},
+  \code{GPU.\allowbreak Raster}.
+
+  Results \code{endpoint\_\allowbreak alone\_\allowbreak misses\_\allowbreak escape},
+  \code{Escape.\allowbreak render\_\allowbreak count\_\allowbreak agrees},
+  \code{Escape.\allowbreak TraceMargins.\allowbreak safe},
+  \code{GPU.\allowbreak Raster.\allowbreak index\_\allowbreak injective},
+  \code{GPU.\allowbreak Raster.\allowbreak outputPrefix\_\allowbreak residual},
+  \code{GPU.\allowbreak Raster.\allowbreak outputPrefix\_\allowbreak sample},
+  \code{GPU.\allowbreak Raster.\allowbreak precisions\_\allowbreak agree},
+  \code{GPU.\allowbreak Raster.\allowbreak stored\_\allowbreak count\_\allowbreak agrees},
+  \code{GPU.\allowbreak Raster.\allowbreak viewport\_\allowbreak counts}.
+\item[Captured CPU counts.] BLA omission residuals and rational verification of native captures through the reported count and bailout state.
+  See \cref{subsec:captured-cpu-escape}.
+
+  Modules \code{BLAv1},
+  \code{RenderTrace}.
+
+  Results \code{BLAv1.\allowbreak bound\_\allowbreak le},
+  \code{BLAv1.\allowbreak no\_\allowbreak escape},
+  \code{BLAv1.\allowbreak observed\_\allowbreak endpoint\_\allowbreak le},
+  \code{RenderTrace.\allowbreak check\_\allowbreak correct},
+  \code{RenderTrace.\allowbreak checkFrom\_\allowbreak state\_\allowbreak le}.
+\item[Spatial displacement and boundary rounding.] Affine matching, conversion into sample units, the View~28 capture, and a checked final-guard rounding example.
+  See \cref{subsec:la-v2-signed-displacement,subsec:proof-view28,subsec:proof-la-guard-rounding}.
+
+  Modules \code{LAv2Displacement},
+  \code{LAv2DisplacementFixture},
+  \code{GPU.\allowbreak ViewPrecisionWitness}.
+
+  Results \code{GPU.\allowbreak ViewPrecisionWitness.\allowbreak screenPrediction\_\allowbreak eq},
+  \code{GPU.\allowbreak ViewPrecisionWitness.\allowbreak view28\_\allowbreak at\_\allowbreak shift},
+  \code{LAv2Displacement.\allowbreak local\_\allowbreak displacement\_\allowbreak error},
+  \code{LAv2Displacement.\allowbreak measured\_\allowbreak displacement\_\allowbreak error},
+  \code{LAv2Displacement.\allowbreak normal\_\allowbreak unit\_\allowbreak ratio},
+  \code{LAv2Displacement.\allowbreak parameter\_\allowbreak matches},
+  \code{LAv2Displacement.\allowbreak run\_\allowbreak matches},
+  \code{LAv2Displacement.\allowbreak screenShift\_\allowbreak error},
+  \code{LAv2Displacement.\allowbreak signed\_\allowbreak step},
+  \code{LAv2DisplacementFixture.\allowbreak boundary\_\allowbreak candidate\_\allowbreak rounding},
+  \code{LAv2DisplacementFixture.\allowbreak boundary\_\allowbreak counts},
+  \code{LAv2DisplacementFixture.\allowbreak boundary\_\allowbreak exact\_\allowbreak count},
+  \code{LAv2DisplacementFixture.\allowbreak boundary\_\allowbreak measurements},
+  \code{LAv2DisplacementFixture.\allowbreak endpoint\_\allowbreak rounding},
+  \code{LAv2DisplacementFixture.\allowbreak predicted\_\allowbreak shift},
+  \code{LAv2DisplacementFixture.\allowbreak zero\_\allowbreak offset\_\allowbreak counts}.
+\item[Scalar precision and View 26.] FTZ and FMA bounds, finite cap discrepancies with or without a repeat, and exact interpretation of captured terminal values.
+  See \cref{subsec:plain-la-v2-precision}.
+
+  Modules \code{GPU.\allowbreak NativeLAv2},
+  \code{GPU.\allowbreak ScalarCycle},
+  \code{GPU.\allowbreak ScalarEscape},
+  \code{GPU.\allowbreak ViewPrecisionWitness}.
+
+  Results \code{GPU.\allowbreak NativeLAv2.\allowbreak capped\_\allowbreak channel\_\allowbreak black},
+  \code{GPU.\allowbreak NativeLAv2.\allowbreak escaped\_\allowbreak channel\_\allowbreak eq},
+  \code{GPU.\allowbreak NativeLAv2.\allowbreak fma\_\allowbreak error},
+  \code{GPU.\allowbreak NativeLAv2.\allowbreak native\_\allowbreak shift},
+  \code{GPU.\allowbreak NativeLAv2.\allowbreak native\_\allowbreak zero\_\allowbreak offset\_\allowbreak counts},
+  \code{GPU.\allowbreak NativeLAv2.\allowbreak scalar\_\allowbreak narrow\_\allowbreak caps},
+  \code{GPU.\allowbreak NativeLAv2.\allowbreak scalar\_\allowbreak only\_\allowbreak counts},
+  \code{GPU.\allowbreak NativeLAv2.\allowbreak scalar\_\allowbreak parameter\_\allowbreak rounding},
+  \code{GPU.\allowbreak NativeLAv2.\allowbreak scalar\_\allowbreak rebase\_\allowbreak fixture},
+  \code{GPU.\allowbreak NativeLAv2.\allowbreak scalar\_\allowbreak rebase\_\allowbreak squares\_\allowbreak on\_\allowbreak grid},
+  \code{GPU.\allowbreak NativeLAv2.\allowbreak strict\_\allowbreak guard\_\allowbreak agrees},
+  \code{GPU.\allowbreak ScalarCycle.\allowbreak Witness.\allowbreak reaches\_\allowbreak cap},
+  \code{GPU.\allowbreak ScalarEscape.\allowbreak double\_\allowbreak escapes},
+  \code{GPU.\allowbreak ScalarEscape.\allowbreak float\_\allowbreak caps\_\allowbreak without\_\allowbreak repeat},
+  \code{GPU.\allowbreak ScalarEscape.\allowbreak float\_\allowbreak escapes\_\allowbreak later},
+  \code{GPU.\allowbreak ScalarEscape.\allowbreak fused\_\allowbreak round\_\allowbreak sound},
+  \code{GPU.\allowbreak ScalarEscape.\allowbreak parameter\_\allowbreak exact},
+  \code{GPU.\allowbreak ScalarEscape.\allowbreak round\_\allowbreak sound},
+  \code{GPU.\allowbreak ViewPrecisionWitness.\allowbreak view26\_\allowbreak cap\_\allowbreak escape},
+  \code{GPU.\allowbreak ViewPrecisionWitness.\allowbreak view26\_\allowbreak channel\_\allowbreak counts}.
+\end{description}
+
+\subsubsection{Check drivers and executable tools}
+
+\begin{description}
+\item[Library entry points.] The umbrella import \code{FractalSharkProofs}
+  exposes the library. \code{FractalSharkProofs.\allowbreak Checks} assembles the
+  check drivers and supplies arithmetic and serial examples
+  (\cref{subsec:reference-orbit-proof-mpir,subsec:reference-orbit-proof-st-precision}).
+\item[Reference check drivers.] \code{Checks} within \code{ReferenceOrbit}
+  exercises viewport bounds, early stops, worker schedules, and signed
+  displacement (\cref{subsec:reference-orbit-proof-viewport,subsec:reference-orbit-proof-periodicity,subsec:reference-orbit-proof-mt3-exact,subsec:la-v2-signed-displacement}).
+  \code{MT9.\allowbreak Checks} covers split products, worker reuse, and
+  dynamic precision branches (\cref{subsec:reference-orbit-proof-mt9-exact,subsec:reference-orbit-proof-mt9-dynamic}).
+  \code{PrecisionEstimate.\allowbreak Checks} exercises precision choices
+  and near-boundary witnesses
+  (\cref{subsec:reference-orbit-proof-precision-estimator,subsec:reference-orbit-left-tip}).
+  \code{GPU.\allowbreak Checks} exercises instruction and carry cases,
+  trace branches, and the precision witnesses
+  (\cref{sec:gpu-reference-orbit-proofs,subsec:proof-feature-center,subsec:proof-view28,subsec:plain-la-v2-precision}).
+\item[Rendering check drivers.] \code{SampleDeliveryChecks} covers
+  conversion, replay, and table and bailout boundaries
+  (\cref{subsec:reference-orbit-proof-sample-conversion,subsec:reference-orbit-proof-simple-replay,subsec:reference-orbit-proof-escape-count}).
+  \code{RebaseChecks} exercises the LA handoff, remaining work,
+  and reference exhaustion
+  (\cref{subsec:reference-orbit-proof-la-handoff,subsec:reference-orbit-proof-scalar-rebase}).
+  \code{LAv2NumericalChecks} covers coordinate arithmetic, coefficient
+  bounds, AT initialization, and endpoint resume
+  (\cref{subsec:proof-la-inputs,subsec:proof-at-initialization,subsec:proof-feature-endpoint}).
+  \code{CpuRenderChecks} covers reuse, import, and outcomes of
+  verifying captured counts
+  (\cref{subsec:proof-reference-reuse,subsec:captured-cpu-escape}).
+\item[Executable front ends.] The tools parse inputs and invoke the precision calculator and native trace checker described at those links.
+  See \cref{subsec:reference-orbit-proof-precision-estimator,subsec:captured-cpu-escape}.
+
+  Modules \code{OrbitPrecision},
+  \code{CpuRenderCheck}.
+\end{description}
+\par
+\endgroup

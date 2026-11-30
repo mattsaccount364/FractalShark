@@ -983,6 +983,10 @@ reference-orbit lookups. Such a map can be useful near a mini-Mandelbrot
 copy, where many original iterations describe one local return. The
 LA-derived approximation makes that local return inexpensive to
 evaluate, subject to its transformed-domain and parameter checks.
+The formal verification follows these checks and the inverse
+transform in \cref{subsec:proof-at-initialization}. For the effect
+of storing the coefficients in different formats, see
+\cref{subsec:la-v2-signed-displacement}.
 
 \paragraph{Deriving the transformed recurrence.}
 The first entry starts at $z_0^\star=0$, so Prepare is simply $z^2$.

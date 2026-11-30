@@ -1,0 +1,138 @@
+\section{Formal Verification of Feature Finder}
+\label{sec:feature-finder-proofs}
+
+Feature Finder searches for parameters at which the critical orbit
+returns to zero, as in \cref{sec:feature-finder}. A small near-return
+measurement gives a candidate period. Certification requires computing
+the indicated endpoint and showing that an exact return exists with no
+shorter period. The endpoint arithmetic and the existence argument have
+different hypotheses.
+
+\subsection{Endpoint values, derivatives, and checkpoints}
+\label{subsec:proof-feature-endpoint}
+
+The outer refinement loop needs the orbit and its derivatives at the
+requested index. An off-by-one checkpoint can supply a perfectly
+accurate value of the wrong function. Let \(c\) be the parameter,
+\(p\) the proposed period, \(z_n(c)\) the critical orbit, and
+\(d_n=z_n'(c)\), \(d_n^{(2)}=z_n''(c)\) its first and second
+parameter derivatives.
+All three quantities start at zero at \(n=0\). Differentiating
+\(z_{n+1}=z_n^2+c\) once and then again gives
+\begin{align}
+  d_{n+1}&=2z_nd_n+1,\\
+  d_{n+1}^{(2)}&=2z_nd_n^{(2)}+2d_n^2.
+\end{align}
+All right-hand sides use the old state at index \(n\).
+The vector of value and derivatives is the second-order jet.
+\code{FeatureEndpoint.exact\_derivatives} identifies the two
+derivatives and \code{FeatureEndpoint.before\_body} relates the
+stored state to the index before running the next body. Starting
+from a coherent checkpoint at index \(0<m\le p\) and running \(p-m\)
+updates produces the same endpoint as a fresh run through \(p\),
+which is the substance of \code{FeatureEndpoint.checkpoint\_resume}.
+The source treats \code{startIter == 0} as fresh initialization.
+See \cref{subsubsec:ff-inner,subsec:ff-checkpoint}.
+
+The lemma \code{Refinement.endpoint\_bounds} combines the fused
+store bounds with a local HDR allowance for the second derivative.
+To propagate the bounds, subtract each exact update from its
+computed counterpart. In the first derivative update, the product
+difference splits into
+\(\widetilde z_n(\widetilde d_n-d_n)+(\widetilde z_n-z_n)d_n\),
+where the tildes denote computed values. This charges both the old
+derivative error and the error carried by the orbit. For the second
+derivative, the same product decomposition applies to \(z_nd_n^{(2)}\),
+and the difference of squares handles \(d_n^2\). Each expression
+also receives its own local arithmetic allowance. The first
+derivative uses the fused store from
+\cref{subsec:reference-orbit-proof-fused-carry}; the GPU second
+derivative bound uses the supplied HDR allowance
+(\cref{subsec:fused-ntt-derivatives,subsec:ff-inner-gpu}).
+\code{FeatureEndpoint.prefix\_bound\_le} gives the corresponding
+endpoint enclosure for the serial model, given its per-update
+allowances. If GPU and MPIR jets
+both enclose the same exact endpoint, \code{Refinement.endpoint\_agrees}
+bounds their componentwise differences by the sums of the two
+enclosure allowances, just as in
+\eqref{eq:proof-gpu-mpir-comparison}. The next stage can use those
+enclosures once the completed index equals the requested \(p\).
+
+\subsection{Error in the Newton and Halley corrections}
+\label{subsec:proof-feature-quotient}
+
+The refinement step divides by a quantity that can be small.
+Even a well-enclosed endpoint may give a poorly determined
+correction if the denominator is close to zero. For
+\(F(c)=z_p(c)\), the Newton correction is \(F/F'\) and an
+algebraic form of the Halley correction is
+\[
+  \frac{2FF'}{2(F')^2-FF''} .
+\]
+The outer loop subtracts the selected correction from \(c\).
+The implementation's evaluation and choice are described in
+\cref{subsec:ff-newton,subsec:ff-halley,subsec:ff-mixed-prec}.
+
+The result \code{Refinement.quotient\_error} bounds the Newton or Halley
+quotient when the computed denominator has a positive lower bound.
+Let \(U,V\) be the exact numerator and denominator and
+\(\widehat U,\widehat V\) their computed values. Assume \(V\ne0\),
+\(|\widehat U-U|\le E_U\), \(|\widehat V-V|\le E_V\), and
+\(|\widehat V|\ge m>0\). Subtracting the two quotients with
+a common denominator isolates the two errors:
+\begin{equation}
+  \left|\frac{\widehat U}{\widehat V}-\frac U V\right|
+  \le \frac{E_U+|U/V|E_V}{m}.
+  \label{eq:proof-feature-quotient}
+\end{equation}
+For Halley, let \(z=F(c)\), \(d=F'(c)\), and \(q=F''(c)\).
+The reverse triangle inequality gives
+\[
+  |2d^2-zq|\ge(2-\gamma)|d|^2
+  \quad\text{if}\quad |zq|\le\gamma |d|^2 .
+\]
+\code{Refinement.halley\_margin} proves this bound. For
+\(\gamma<2\) and \(d\ne0\) it is positive. A computed
+denominator also needs an error bound small enough to leave a
+positive margin in \eqref{eq:proof-feature-quotient}.
+The correction selection model covers the Halley fallback and the
+terminal Newton correction. For a contraction rate \(0\le\lambda<1\)
+and a per-step error at most \(\eta\), the recurrence
+\(E_{j+1}\le\lambda E_j+\eta\) bounds the error after correction
+\(j+1\). Summing the geometric contributions bounds the limiting
+allowance by \(\eta/(1-\lambda)\). Here \(E_j\) is the parameter
+error bound after correction \(j\). This explains why increasing
+the correction count alone can leave an arithmetic error floor.
+
+\subsection{Certifying a center and its least period}
+\label{subsec:proof-feature-center}
+
+A small correction or small \(z_p(c)\) can guide the search without
+identifying an exact root. A certificate needs a region that contains
+an exact root and excludes competing periods.
+
+\code{Refinement.least\_period\_in\_disk} supplies a unique exact
+center when the certified correction map preserves and contracts
+the disk and the disk excludes all proper-divisor returns.
+Take a closed disk \(\mathcal D\) of center \(c_0\) and radius
+\(r\ge0\). The certificate uses a fixed nonzero complex factor
+\(\alpha\) and the map \(G(c)=c-\alpha z_p(c)\).
+A fixed point of \(G\) is precisely a zero of \(z_p\). A self-map
+and a Lipschitz bound \(|G(u)-G(v)|\le\lambda|u-v|\) for
+\(u,v\in\mathcal D\) and \(0\le\lambda<1\) give a unique fixed
+point by the contraction theorem on the complete disk. These are
+disk-specific hypotheses. The correction performed by the
+search can vary from step to step.
+
+An exact return \(z_p(c)=0\) implies that the least positive return
+divides \(p\). For each proper positive divisor \(d\) of \(p\) the
+certificate therefore also requires \(z_d(c)\ne0\) throughout the
+disk. The return equation and these exclusions give least period
+\(p\).
+\code{Refinement.period\_two\_disk} verifies these conditions in the
+radius-\(1/4\) disk centered at \(-1\), where \(z_2(c)=c^2+c\) and
+the sole proper divisor requires excluding the zero of \(z_1(c)=c\).
+The rational period-three bracket in
+\cref{subsec:reference-orbit-proof-gpu-trace} illustrates a separate
+certificate on the real axis. The GPU near-return test supplies
+candidate indices for this process.

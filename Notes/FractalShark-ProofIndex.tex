@@ -9,7 +9,7 @@ in a \code{\#print axioms} check and additional main results.
 Supporting lemmas and anonymous examples belong to the argument
 for their module. Names are relative to
 \code{FractalSharkProofs.ReferenceOrbit}, except for \code{MPIR}
-results, modules marked \code{FractalSharkProofs}, and the two
+results, modules marked \code{FractalSharkProofs}, and the
 executable entry points.
 
 \begingroup
@@ -475,11 +475,57 @@ executable entry points.
   \code{CpuRenderChecks} covers reuse, import, and outcomes of
   verifying captured counts
   (\cref{subsec:proof-reference-reuse,subsec:captured-cpu-escape}).
-\item[Executable front ends.] The tools parse inputs and invoke the precision calculator and native trace checker described at those links.
-  See \cref{subsec:reference-orbit-proof-precision-estimator,subsec:captured-cpu-escape}.
+\item[Direct precision sweep.] Rounded scalar bounds, finite-time and
+  exterior certificates, exact rectangle coverage, and weighted error statistics.
+  See \cref{subsec:direct-precision-bounds}.
+
+  Modules in \code{FractalSharkProofs.\allowbreak DirectPrecision}
+  include \code{Dynamics}, \code{Format}, \code{Certificates},
+  \code{ReturnMap}, \code{PeriodicSweep}, \code{ReferenceCoverage},
+  and \code{Sweep}.
+
+  Results \code{cusp\_\allowbreak certificate},
+  \code{exterior\_\allowbreak event},
+  \code{Format.\allowbreak round\_\allowbreak error},
+  \code{Format.\allowbreak step\_\allowbreak certificate},
+  \code{exactBounds\_\allowbreak sound},
+  \code{roundedBounds\_\allowbreak sound},
+  \code{lossBounds\_\allowbreak sound},
+  \code{partition\_\allowbreak sound}, \code{partition\_\allowbreak length\_\allowbreak le},
+  \code{summarize\_\allowbreak sound}, and
+  \code{screen\_summary\_\allowbreak sound}.
+  The return certificates use \code{Phase.enclose\_step},
+  \code{Trail.check\_sound}, \code{Trail.safeAdvances\_sound},
+  \code{Trail.traps\_sound}, \code{radial\_deadline}, and
+  \code{periodic\_screen\_summary\_sound}.
+  The shared-reference coverage results include
+  \code{MarginState.advance\_sound}, \code{Trail.margins\_sound},
+  \code{Agreement.rounded\_eq\_exact},
+  \code{roundedResidual\_monotone}, \code{requiredWidth\_sound},
+  \code{viewport\_coverage\_sound}, and \code{viewport\_requiredWidth\_sound}.
+  \code{DirectPrecision.\allowbreak Checks} exercises the viewport,
+  rounding boundaries, and weighted statistics.
+\item[Viewport resolution.] \code{DirectPrecision.Resolution} proves the
+  finite, distinct, and within-tolerance pixel counts in \code{measure\_sound}.
+  \code{entries\_pixel} and \code{pixelKey\_parameter} connect the axis data
+  to the direct-render parameter. \code{collision\_outcome} and
+  \code{minimum\_some} characterize shared outcomes and the first fully
+  distinct format. \code{minimum\_none} covers exhaustion of the search.
+  See \cref{subsec:viewport-resolution}.
+\item[Direct orbit amplification.] \code{DirectPrecision.OrbitAmplification}
+  connects a uniform local rounding residual to a sufficient mantissa
+  width in \code{format\_residual}. \code{escape\_within\_one} and
+  \code{assumed\_count} bound the difference between capped escape counts
+  under an amplification budget. \code{calibrate\_minimum} checks the
+  minimum successful replay budget, and \code{calibrated\_count} gives
+  the result for the selected coordinate.
+  See \cref{subsec:viewport-orbit-amplification}.
+\item[Executable front ends.] The tools parse inputs and invoke the precision calculator,
+  native trace checker, direct precision sweep, and viewport resolution calculator.
+  See \cref{subsec:reference-orbit-proof-precision-estimator,subsec:captured-cpu-escape,subsec:direct-precision-bounds,subsec:viewport-resolution}.
 
   Modules \code{OrbitPrecision},
-  \code{CpuRenderCheck}.
+  \code{CpuRenderCheck}, \code{DirectPrecisionBound}, and \code{ViewportResolution}.
 \end{description}
 \par
 \endgroup

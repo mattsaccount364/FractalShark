@@ -1312,4 +1312,272 @@ reuse models therefore supply local residual bounds usable in
 the rendering proofs, given bounds on the copy, replay and
 correction arithmetic.
 
+\subsection{Analytic precision bounds for direct iteration}
+\label{subsec:direct-precision-bounds}
+
+An image can retain accurate iteration counts even when its working
+coordinates are rounded. The direct precision sweep quantifies that
+distinction without generating an orbit for every pixel and bit pair.
+It analyzes the same critical recurrence used for the exact reference
+in \cref{sec:reference-orbit-proofs}, applied to each pixel parameter
+\(c\) independently. A count is the number of updates completed before
+the first attempt with \(\lvert z\rvert>16\), capped at \(N\). Equality
+continues. The loss is the absolute difference between the exact and
+rounded counts in iterations per pixel. An arithmetic overflow has
+loss \(N\).
+
+\paragraph{Viewport and arithmetic.}
+For the displayed zoom \(Z>0\), the vertical span is \(4/Z\). Dividing
+the span by the height in pixels gives the pitch on both axes. The samples
+are at pixel centers and the horizontal span is the pitch times the
+width. The analyzer treats the supplied center and displayed zoom as
+exact rationals. Copying rounded viewport text therefore defines the
+view to which the bounds apply.
+
+The IEEE-style model has \(e\) exponent bits and \(p\) mantissa bits,
+including the leading bit. Coordinates are rounded once. The products,
+sum, and difference of each quadratic update round separately to nearest
+with ties to even. The squared magnitude is compared in exact arithmetic
+on the represented state. Given a bound \(M\) on an unrounded scalar
+operand, \code{Format.round\_error} charges at most
+\((M+2^{E_{\min}})2^{-p}\), where \(E_{\min}\) is the minimum normal
+exponent. The subnormal term remains an absolute allowance close to zero.
+\code{Format.step\_certificate} adds the scalar allowances in source
+order and verifies a sufficient finite range for the intermediates.
+These contracts describe the mathematical model used by the calculator.
+A native compiler and its floating-point settings are outside that model.
+
+\paragraph{Certificates for rectangles.}
+A rectangle encloses the pixel-center coordinates of one block. For the
+cusp \(c_0=1/4\), the critical orbit lies in the real interval
+\([0,1/2]\). The componentwise difference from that orbit has a bound of
+\(2jD\) at step \(j\) when \(4N^2D\le 1\). Here \(D\) bounds the
+parameter displacement together with any representation and local update
+errors. The quadratic term adds at most \(D\) to the next error while
+the bound holds. \code{cusp\_certificate} concludes that the entire
+rectangle continues through the cap.
+
+For an exterior rectangle with a lower parameter magnitude \(R>2\),
+the radial surplus grows by a factor of at least four per update after
+the first positive increase. The increase is bounded below by
+\(R(R-2)-\eta\), with \(\eta\) a bound on the rounded update residual
+and \(\eta=0\) in the exact case. \code{exterior\_event} yields a
+deadline from an integer logarithm when that increase is positive.
+Near the left tip, a whole rectangle can also round to \(-2+0i\).
+The represented states \(0,-2,2\) form a closed set under that update.
+The rectangle checks use these inequalities and constant-state facts.
+The cap enters the cusp inequality through its square. The cost of each
+check depends on the sizes of the exact rational operands, including
+the viewport coordinates and powers of two for the selected format.
+
+\paragraph{Return certificates for minibrots.}
+When the elementary checks leave a viewport undecided, a bounded
+search at its center proposes a return length. Write \(c=c_0+\delta\),
+where \(c_0\) is the dyadic search anchor, and let \(u\) be the state
+at entry to a block. At phase \(j\), the checker represents the orbit
+as a dyadic polynomial with a Euclidean remainder of radius \(E_j\):
+\[
+   z_j = q_j + A_j u^2 + B_j \delta + e_j,\qquad |e_j|\le E_j .
+\]
+In exact arithmetic the first coefficients are \((c_0,1,1)\) and
+the next coefficients are \((q_j^2+c_0,2q_j A_j,2q_j B_j+1)\).
+For \(|u|\le r\) and \(|\delta|\le d\), the next remainder covers
+\(2|q_j|E_j+(|A_j|r^2+|B_j|d+E_j)^2\), the dyadic coefficient
+errors, and the residual of the arithmetic being checked. The last
+term includes parameter and update rounding in the rounded model.
+The checker rounds the radius up and uses an integer square root to
+bound coefficient magnitudes. \code{Phase.enclose\_step} verifies
+the enclosure under those bounds.
+
+\code{Trail.check\_sound} verifies the original bailout test at each
+intermediate phase. The final state bound can feed another pass through
+the shared phase data, extending the certified count prefix. A trapping
+check retains cancellation in \(q_j+B_j\delta\) at the tile midpoint.
+If the terminal enclosure fits inside the starting disk,
+\code{Trail.traps\_sound} proves that every orbit in that tile reaches
+the cap. An exterior certificate can use a lower bound of three on the
+original state magnitude. When the parameter magnitude plus the local
+error is at most two, \code{radial\_deadline} proves escape within three
+further updates. The return hypothesis alone provides no lower bound
+of that kind.
+
+Bisection gives additional tiles to the neighborhood of the predicted
+trapping disk while preserving exact coverage. The
+\code{--certificate-steps} option defaults to 1,048,576 charged phase
+evaluations and accepts zero to select the elementary certificates.
+Discovery and checked passes use that budget independently of the
+iteration cap. The output includes the checked return length, the
+charged work, the common safe prefix, and the pixel counts assigned to
+trapping certificates. Inconclusive checks retain certified intervals.
+
+\paragraph{Viewport precision coverage.}
+One reference at the pixel nearest the viewport center can supply
+phases beyond a near return. The reference uses finite dyadic arithmetic
+with at least 512 fractional bits. Its residual is included in the
+enclosure against the exact mathematical iteration. A return check can
+reuse the prefix of that same reference. The
+\code{--reference-max-steps} option bounds reference updates separately
+from the render cap and defaults to 262,144. Zero selects the elementary
+checks and the bounded return search described above.
+
+For each rectangle, the checked affine state enclosure separates the
+spatial and reference error \(E_j\) from the additional radius
+\(K_j\eta\) for the arithmetic being analyzed. Here \(\eta\) bounds
+the local update residual including representation of the input parameter.
+\code{MarginState.advance\_sound} bounds the additional squared error
+by \(\kappa_j K_j\eta\) whenever \(K_j\eta\le\kappa_j\), and advances
+the gain \(K_j\) with upward rounding. A phase with nominal magnitude
+enclosed by \([L_j,U_j]\) after the spatial allowance continues when
+\(U_j+K_j\eta\le 16\) and escapes when \(L_j-K_j\eta>16\).
+The strongest retained restriction on \(\eta\) is sufficient for every
+phase through the checked exit. The direct state enclosure must reach
+that exit for the rectangle to provide an escape count.
+
+\code{Agreement.rounded\_eq\_exact} converts a checked tile allowance
+into count equality for the requested format. At a fixed exponent width,
+\code{roundedResidual\_monotone} verifies that the admissible mantissa
+widths are upward closed. The analyzer sums verified tile weights to
+report a lower bound on pixel coverage and searches for sufficient
+mantissa widths at 50, 90, 99, and 100 percent. Percentages are rounded
+up to a whole pixel. A blank threshold means that the accumulated
+certificates did not reach the target. The CSV paths are specified by
+\code{--csv} and \code{--tile-csv}. Tile diagnostics include the proved
+residual allowance and the exit reason for the shared-reference check.
+
+\paragraph{Mean and median guarantees.}
+\code{exactBounds\_sound} and \code{roundedBounds\_sound} place each
+count in an integer interval, with a sentinel for possible overflow in
+the rounded result. \code{lossBounds\_sound} converts the two intervals
+to a loss range. The range has upper endpoint \(N\) when overflow
+remains possible. \code{partition\_sound} verifies the weights and
+unique pixel coverage. \code{partition\_length\_le} bounds the number
+of rectangles by the tile budget. \code{summarize\_sound} compares the weighted
+mean and middle ranks of the interval endpoints with those of the
+actual pixel losses. \code{screen\_summary\_sound} combines the
+rectangle, arithmetic, and statistics results for the entire viewport.
+A statistic is exact when its endpoints coincide.
+The contribution from every unresolved rectangle remains in the bounds.
+A wide interval can reflect a coarse partition or the absence of an
+analytic certificate for that region. It leaves membership and exact
+count claims conditional on the certificate obtained for each rectangle.
+
+Run the calculator from \code{FractalSharkLean}.
+\begin{lstlisting}
+lake exe direct-precision-bound --center-x 0.25 --center-y 0 --zoom 4e1000 --max-iterations 100000000000000 --exponent-bits 8,13 --mantissa-bits 53,256,4096 --csv cusp.csv
+\end{lstlisting}
+For example, with Python 3 and Matplotlib installed, run
+\code{python ../tools/plot\_direct\_precision.py cusp.csv cusp.png}
+to plot the mean bounds. The \code{--statistic median} option plots the
+median bounds. Both plots use the certified endpoints from the CSV.
+The exponent and mantissa widths vary independently. A surface
+describes the specified viewport and cap, and unresolved regions can
+leave a gap between the lower and upper surfaces.
+
+\subsection{Viewport resolution of direct floating-point coordinates}
+\label{subsec:viewport-resolution}
+
+Direct iteration first converts each exact complex pixel center to the
+chosen floating-point format. Two pixels can already coincide at this
+step, regardless of the iteration budget. The screen convention and
+rounding model of \cref{subsec:direct-precision-bounds} give an exact
+way to measure this loss of spatial resolution before rendering.
+For displayed zoom \(Z>0\), screen height \(H>0\), and width \(W>0\),
+the pixel pitch is \(d=4/(ZH)\) in complex-plane units.
+Column \(i\) has exact coordinate
+\(x_i=c_x+(i+1/2-W/2)d\), where \(c_x\) is the horizontal viewport
+center and the first column has index zero. The vertical coordinate
+\(y_j\) uses the vertical center \(c_y\) and height \(H\) in the
+same expression, starting with the bottom row.
+
+Let \(R(x)\) denote the model's scalar conversion for the selected
+exponent and mantissa widths. It rounds to the nearest representable
+lattice point with ties to even and reports overflow when the rounded
+magnitude exceeds the largest finite value. Let \(U_x\) and \(U_y\)
+count the distinct finite coordinates after rounding on the two axes.
+Every finite rounded input belongs to the Cartesian product of the two
+axis value sets. Every pair in that product occurs on the screen.
+There are consequently exactly \(U_x U_y\) distinct finite inputs.
+The theorem \code{collision\_outcome} proves that pixels with identical
+rounded parameters follow the same direct recurrence and produce the
+same modeled outcome at every cap.
+
+For a tolerance \(t\geq 0\) measured in pixels on each axis, define
+\(A_x(t)\) to be the number of columns with finite \(R(x_i)\) and
+\(\lvert R(x_i)-x_i\rvert\leq td\). Define \(A_y(t)\) analogously.
+The theorem \code{measure\_sound} gives the exact pixel count
+\(A_x(t)A_y(t)\) within tolerance. Its fraction of the screen has
+denominator \(WH\), including pixels whose conversion overflows.
+The calculation needs \(W+H\) coordinate conversions per measured
+format. The minimum-width search checks widths in ascending order and
+may reject a width at its first overflow or collision.
+Theorems \code{minimum\_some} and \code{minimum\_none} characterize
+the first fully resolved width and exhaustion of the supported range.
+Round-to-nearest can merge a pair at a finer width after separating it
+at a coarser one, which precludes binary search on pixel distinctness.
+
+\begin{lstlisting}
+lake exe viewport-resolution --center-x -0.55 --center-y -0.58 --zoom 5e44 --width 1920 --height 1200 --exponent-bits 16 --tolerance-pixels 1/4 --csv resolution.csv
+\end{lstlisting}
+The optional \code{--groups-csv} file identifies the rounded coordinate
+or overflow for each zero-based axis index. The plotting tool
+\code{tools/plot\_direct\_precision.py} displays the percentage of
+pixels within tolerance. For the \(1920\times1200\) regression viewport
+at \(Z=4.98201309068883908096\times10^{44}\) with 16 exponent bits,
+157 mantissa bits distinguish every pixel, and 158 place every pixel
+within a quarter pixel on each axis. These guarantees assume exact
+construction of the centers followed by one modeled conversion per
+component. Escape-count accuracy after further rounded updates requires
+the dynamical hypotheses in \cref{subsec:direct-precision-bounds}.
+
+\subsection{Orbit amplification and direct mantissa estimates}
+\label{subsec:viewport-orbit-amplification}
+
+The spatial estimate in \cref{subsec:viewport-resolution} controls the
+coordinates that enter direct iteration. The optional orbit estimate
+accounts for rounding during the recurrence by allocating a separate
+budget for the accumulated state error. Let \(p\) denote mantissa
+width, \(G\) the assumed amplification in bits, and \(\eta\) the
+absolute error in one rounded update against \(w^2+c\). The error
+includes the rounded parameter used at each update. For a viewport
+inside \(\lvert c\rvert<2\) and an exponent width of at least five,
+\code{format\_residual} gives \(\eta\leq 2^{14-p}\) and proves that
+live updates fit the scalar format at the recommended width. If the
+accumulated state error is at most \(2^G\eta\), then \(p\geq G+15\)
+keeps the difference within \(1/2\) in complex-plane units through
+the first attempted bailout of either orbit or cap exhaustion.
+Theorems \code{escape\_within\_one} and \code{assumed\_count} give
+capped escape counts within one iteration. If either orbit crosses
+radius 16, a continuing orbit within the error budget already has
+magnitude above 15 and crosses on the next update if the cap allows it.
+
+Calibration evaluates one orbit on the fixed dyadic grid of
+\cref{subsec:direct-precision-bounds}. At state \(n\) it saves an
+outward-rounded upper bound \(M_n\) on the exact state magnitude. It
+stops after proving an escape or after the last allowed update. For a
+trial \(G\), the replay uses \(D_0=0\) and rounds each bound
+\[
+  D_{n+1}=(2M_n+D_n)D_n+2^{-(G+1)}
+\]
+upward. The quadratic term follows from factoring the difference of two
+squares. The smallest successful trial keeps every \(D_n\) at most
+\(1/2\). At smaller residuals the bound scales down, as checked in
+\code{calibrate\_amplification}. The proof in \code{calibrated\_count}
+applies to the chosen coordinate. A whole-viewport estimate using the
+same \(G\) assumes the budget also holds at all other pixel centers.
+
+\begin{lstlisting}
+lake exe viewport-resolution --center-x -0.55 --center-y -0.58 --zoom 5e44 --width 1920 --height 1200 --max-iterations 4718592 --calibrate-orbit --csv estimate.csv
+\end{lstlisting}
+\code{--calibrate-orbit} uses the exact supplied center.
+\code{--orbit-pixel X,Y} uses a zero-based pixel, and
+\code{--orbit-pixel center} uses the pixel with indices
+\((\lfloor W/2\rfloor,\lfloor H/2\rfloor)\).
+To reuse a reported value, pass it with
+\code{--orbit-amplification-bits} and the iteration cap. That mode uses
+zero orbit updates. The combined width is the larger of the orbit width
+and a uniform quarter-pixel placement bound. The existing
+\code{--tolerance-pixels} option controls the separate coverage statistic.
+The CSV identifies an uncertain reference, a calibration that exhausts
+the replay's precision range, or a viewport outside the proved disk.
+
 \input{FractalShark-ProofIndex}

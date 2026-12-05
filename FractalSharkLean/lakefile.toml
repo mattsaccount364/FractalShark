@@ -21,3 +21,11 @@ root = "OrbitPrecision"
 [[lean_exe]]
 name = "cpu-render-check"
 root = "CpuRenderCheck"
+
+[[lean_exe]]
+name = "direct-precision-bound"
+root = "DirectPrecisionBound"
+
+[[lean_exe]]
+name = "viewport-resolution"
+root = "ViewportResolution"

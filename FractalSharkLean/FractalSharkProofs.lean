@@ -1,5 +1,9 @@
 module
 
+public import FractalSharkProofs.DirectPrecision.ReferenceCoverage
+public import FractalSharkProofs.DirectPrecision.Resolution
+public import FractalSharkProofs.DirectPrecision.OrbitAmplification
+
 public import FractalSharkProofs.ReferenceOrbit.SingleThreaded.Schedule
 public import FractalSharkProofs.ReferenceOrbit.MT3.Precision
 public import FractalSharkProofs.ReferenceOrbit.MT3.Mailbox

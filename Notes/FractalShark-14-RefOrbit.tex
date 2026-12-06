@@ -145,6 +145,39 @@ bucket that would cap the requested precision. CPU alternatives remain subject
 to the nine-logical-processor requirement. The thresholds are fixed policy
 choices, rather than a hardware benchmark.
 
+\subsection{Manual reference orbit precision}
+\label{subsec:reference-precision-override}
+
+The \emph{Override Reference Orbit Precision} item in the
+\emph{Perturbation} menu controls the precision of newly computed
+reference orbits. Enter a width in bits or enter zero to restore the
+viewport-based calculation described in \cref{par:precision-heuristics}.
+The setting applies throughout the current GUI session, including after
+zooming or loading a location. The application retains the normal
+coordinate precision for constructing the viewport and selecting its
+reference point.
+
+For a nonzero request \(b\), an ordinary CPU reference uses fixed MPIR
+precision; the library rounds the request up to its minimum and whole
+limbs. For example, on a 64-bit-limb build a request of 214 bits uses a
+width of 256 bits. If the selected CPU backend is dynamic MT9,
+its fixed-width implementation computes the reference. Backends with
+authoritative orbit reuse request \(b+680\) bits for the authoritative
+orbit, preserving the difference between the automatic reuse and
+ordinary guards. Intermediate replay continues to request 800 bits.
+GPU generation rounds the request up to its supported limb window. An
+explicit GPU reference request above the largest supported width uses
+CPU MT3 for reference generation. Per-pixel rendering continues with
+the selected renderer.
+
+Changing the override invalidates the in-memory reference cache and
+its approximation tables. Manual mode accepts reference orbits generated
+under the corresponding width and backend in the current session.
+Loading an orbit still supplies its saved view and settings. Its
+external orbit samples are replaced by a new reference for the render.
+Render details report the requested override, the generating backend,
+and the effective width of the reference used by the render.
+
 \subsection{Single-threaded authoritative orbit}
 \label{subsec:ref-orbit-st}
 

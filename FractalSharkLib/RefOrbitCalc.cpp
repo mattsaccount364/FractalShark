@@ -58,6 +58,40 @@ constexpr uint64_t GpuReferenceLimbBits = 32;
 constexpr uint64_t AutoGpuMaximumPrecisionBits =
     static_cast<uint64_t>(MaxSupportedLimbCount) * GpuReferenceLimbBits;
 
+mp_bitcnt_t
+CpuReferencePrecisionBits(uint64_t requestedBits, RefOrbitCalc::ReuseMode reuse)
+{
+    if (requestedBits == 0) {
+        return 0;
+    }
+    const auto padding =
+        reuse == RefOrbitCalc::ReuseMode::DontSaveForReuse ? 0 : RefOrbitCalc::ReferenceReusePaddingBits;
+    return static_cast<mp_bitcnt_t>(requestedBits + padding);
+}
+
+template <class... Operands>
+void
+InitCpuReferenceOperands(mp_bitcnt_t bits, Operands &...operands)
+{
+    // Auto uses MPIR's default. Manual mode applies its width only to these
+    // operands because changing the default would also affect other threads.
+    if (bits == 0) {
+        (mpf_init(operands), ...);
+    } else {
+        (mpf_init2(operands, bits), ...);
+    }
+}
+
+template <class Results>
+uint64_t
+ReplayAnchorPrecisionBits(const Results &authoritative, RefOrbitCalc::ReuseMode reuse)
+{
+    // mpf_init2 rounds this request just as it did when allocating the source orbit.
+    const auto requestedBits = authoritative.GetReferencePrecisionKey().RequestedBits;
+    return requestedBits == 0 ? authoritative.GetAuthoritativePrecisionInBits()
+                              : CpuReferencePrecisionBits(requestedBits, reuse);
+}
+
 // Derive the supported orbit types from the render catalog once at compile time.
 // Double-float LA renderers generate their reference in OriginatingType, then convert it.
 constexpr auto AutoGpuReferenceCompatible = [] {
@@ -505,6 +539,10 @@ RefOrbitCalc::InitResults(PerturbationResultsType &results,
                         ptz.GetMaxY(),
                         m_Fractal.GetNumIterations<IterType>(),
                         m_GuessReserveSize);
+    // Only generated references reach this entry point. Imported orbits keep the default key.
+    if (const auto requestedBits = GetReferencePrecisionOverride(); requestedBits != 0) {
+        results.SetReferencePrecisionKey({requestedBits, GetPerturbationAlg()});
+    }
 }
 
 template <typename IterType,
@@ -526,6 +564,9 @@ RefOrbitCalc::AddPerturbationReferencePointST(const PointZoomBBConverter &ptz,
 
     InitResults<IterType, T, decltype(*results), PExtras, Reuse>(*results, ptz, cx, cy);
 
+    const auto referenceBits =
+        CpuReferencePrecisionBits(results->GetReferencePrecisionKey().RequestedBits, Reuse);
+
     std::unique_ptr<MPIRBoundedAllocator> boundedAllocator;
     std::unique_ptr<MPIRBumpAllocator> bumpAllocator;
 
@@ -540,28 +581,10 @@ RefOrbitCalc::AddPerturbationReferencePointST(const PointZoomBBConverter &ptz,
     }
 
     {
-        mpf_t cxMpf;
-        mpf_init(cxMpf);
+        mpf_t cxMpf, cyMpf, zx, zy, zx2, tempMpf, temp2Mpf;
+        InitCpuReferenceOperands(referenceBits, cxMpf, cyMpf, zx, zy, zx2, tempMpf, temp2Mpf);
         mpf_set(cxMpf, cx.backend());
-
-        mpf_t cyMpf;
-        mpf_init(cyMpf);
         mpf_set(cyMpf, cy.backend());
-
-        mpf_t zx;
-        mpf_init(zx);
-
-        mpf_t zy;
-        mpf_init(zy);
-
-        mpf_t zx2;
-        mpf_init(zx2);
-
-        mpf_t tempMpf;
-        mpf_init(tempMpf);
-
-        mpf_t temp2Mpf;
-        mpf_init(temp2Mpf);
 
         IterTypeFull i;
 
@@ -838,6 +861,8 @@ RefOrbitCalc::AddPerturbationReferencePointSTReuse(const PointZoomBBConverter &p
     InitResults<IterType, T, decltype(*results), PerturbExtras::Disable, ReuseMode::DontSaveForReuse>(
         *results, ptz, cx, cy);
 
+    const auto authoritativeBits = ReplayAnchorPrecisionBits(*existingResults, Reuse);
+
     mpf_t zx, zy;
     mpf_init(zx);
     mpf_init(zy);
@@ -855,12 +880,12 @@ RefOrbitCalc::AddPerturbationReferencePointSTReuse(const PointZoomBBConverter &p
     static const T TwoFiftySix = T(256.0);
 
     mpf_t DeltaReal;
-    mpf_init2(DeltaReal, existingResults->GetAuthoritativePrecisionInBits());
+    mpf_init2(DeltaReal, authoritativeBits);
     mpf_sub(DeltaReal, cx.backend(), existingResults->GetHiX().backend());
     mpf_set_prec(DeltaReal, AuthoritativeReuseExtraPrecisionInBits);
 
     mpf_t DeltaImaginary;
-    mpf_init2(DeltaImaginary, existingResults->GetAuthoritativePrecisionInBits());
+    mpf_init2(DeltaImaginary, authoritativeBits);
     mpf_sub(DeltaImaginary, cy.backend(), existingResults->GetHiY().backend());
     mpf_set_prec(DeltaImaginary, AuthoritativeReuseExtraPrecisionInBits);
 
@@ -1119,6 +1144,8 @@ RefOrbitCalc::AddPerturbationReferencePointMT3Reuse(const PointZoomBBConverter &
     InitResults<IterType, T, decltype(*results), PerturbExtras::Disable, ReuseMode::DontSaveForReuse>(
         *results, ptz, cx, cy);
 
+    const auto authoritativeBits = ReplayAnchorPrecisionBits(*existingResults, Reuse);
+
     mpf_t zx, zy;
     mpf_init(zx);
     mpf_init(zy);
@@ -1134,12 +1161,12 @@ RefOrbitCalc::AddPerturbationReferencePointMT3Reuse(const PointZoomBBConverter &
     mpf_set_d(HighTwo, 2.0);
 
     mpf_t DeltaReal;
-    mpf_init2(DeltaReal, existingResults->GetAuthoritativePrecisionInBits());
+    mpf_init2(DeltaReal, authoritativeBits);
     mpf_sub(DeltaReal, cx.backend(), existingResults->GetHiX().backend());
     mpf_set_prec(DeltaReal, AuthoritativeReuseExtraPrecisionInBits);
 
     mpf_t DeltaImaginary;
-    mpf_init2(DeltaImaginary, existingResults->GetAuthoritativePrecisionInBits());
+    mpf_init2(DeltaImaginary, authoritativeBits);
     mpf_sub(DeltaImaginary, cy.backend(), existingResults->GetHiY().backend());
     mpf_set_prec(DeltaImaginary, AuthoritativeReuseExtraPrecisionInBits);
 
@@ -1635,6 +1662,9 @@ RefOrbitCalc::AddPerturbationReferencePointMT3(const PointZoomBBConverter &ptz,
 
     InitResults<IterType, T, decltype(*results), PExtras, Reuse>(*results, ptz, cx, cy);
 
+    const auto referenceBits =
+        CpuReferencePrecisionBits(results->GetReferencePrecisionKey().RequestedBits, Reuse);
+
     std::unique_ptr<MPIRBoundedAllocator> boundedAllocator;
     std::unique_ptr<MPIRBumpAllocator> bumpAllocator;
 
@@ -1651,28 +1681,10 @@ RefOrbitCalc::AddPerturbationReferencePointMT3(const PointZoomBBConverter &ptz,
     std::unique_ptr<ThreadMemory> reusedAllocator;
 
     {
-        mpf_t cxMpf;
-        mpf_init(cxMpf);
+        mpf_t cxMpf, cyMpf, zx, zy, zx2, tempMpf, temp2Mpf, zySqOrig;
+        InitCpuReferenceOperands(referenceBits, cxMpf, cyMpf, zx, zy, zx2, tempMpf, temp2Mpf, zySqOrig);
         mpf_set(cxMpf, cx.backend());
-
-        mpf_t cyMpf;
-        mpf_init(cyMpf);
         mpf_set(cyMpf, cy.backend());
-
-        mpf_t zx;
-        mpf_init(zx);
-
-        mpf_t zy;
-        mpf_init(zy);
-
-        mpf_t zx2;
-        mpf_init(zx2);
-
-        mpf_t tempMpf;
-        mpf_init(tempMpf);
-
-        mpf_t temp2Mpf;
-        mpf_init(temp2Mpf);
 
         constexpr bool floatOrDouble = std::is_same<T, double>::value || std::is_same<T, float>::value;
         T cxCast;
@@ -1699,10 +1711,9 @@ RefOrbitCalc::AddPerturbationReferencePointMT3(const PointZoomBBConverter &ptz,
         SubType glitch = (SubType)0.0000001;
 
         struct ThreadZxData {
-            ThreadZxData()
+            explicit ThreadZxData(mp_bitcnt_t bits)
             {
-                mpf_init(zx);
-                mpf_init(zxSq);
+                InitCpuReferenceOperands(bits, zx, zxSq);
                 zxLow = T{0.0};
             }
 
@@ -1718,10 +1729,9 @@ RefOrbitCalc::AddPerturbationReferencePointMT3(const PointZoomBBConverter &ptz,
         };
 
         struct ThreadZyData {
-            ThreadZyData()
+            explicit ThreadZyData(mp_bitcnt_t bits)
             {
-                mpf_init(zy);
-                mpf_init(zySq);
+                InitCpuReferenceOperands(bits, zy, zySq);
                 zyLow = T{0.0};
             }
 
@@ -1737,11 +1747,7 @@ RefOrbitCalc::AddPerturbationReferencePointMT3(const PointZoomBBConverter &ptz,
         };
 
         struct ThreadReusedData {
-            ThreadReusedData()
-            {
-                mpf_init(zx);
-                mpf_init(zy);
-            }
+            explicit ThreadReusedData(mp_bitcnt_t bits) { InitCpuReferenceOperands(bits, zx, zy); }
 
             ~ThreadReusedData()
             {
@@ -1926,9 +1932,9 @@ RefOrbitCalc::AddPerturbationReferencePointMT3(const PointZoomBBConverter &ptz,
         auto *threadReuseddata =
             (ThreadReusedData *)Environment::AlignedAlloc(sizeof(ThreadReusedData), 64);
 
-        new (threadZxdata)(ThreadZxData){};
-        new (threadZydata)(ThreadZyData){};
-        new (threadReuseddata)(ThreadReusedData){};
+        new (threadZxdata) ThreadZxData{referenceBits};
+        new (threadZydata) ThreadZyData{referenceBits};
+        new (threadReuseddata) ThreadReusedData{referenceBits};
 
         std::unique_ptr<std::thread> tZx(DEBUG_NEW std::thread(ThreadSqZx, ThreadZxMemory));
         std::unique_ptr<std::thread> tZy(DEBUG_NEW std::thread(ThreadSqZy, ThreadZyMemory));
@@ -1950,9 +1956,6 @@ RefOrbitCalc::AddPerturbationReferencePointMT3(const PointZoomBBConverter &ptz,
 
         bool done1 = false;
         bool done2 = false;
-
-        mpf_t zySqOrig;
-        mpf_init(zySqOrig);
 
         mpf_set(zx, cxMpf);
         mpf_set(zy, cyMpf);
@@ -2417,6 +2420,7 @@ RefOrbitCalc::AddPerturbationReferencePointMT9Karatsuba(const PointZoomBBConvert
     InitResults<IterType, T, decltype(*results), PExtras, ReuseMode::DontSaveForReuse>(
         *results, ptz, cx, cy);
 
+    const auto requestedBits = results->GetReferencePrecisionKey().RequestedBits;
     const IterTypeFull iterationLimit = m_Fractal.GetNumIterations<IterType>();
     RefOrbitCompressor<IterType, T, PExtras> compressor{
         *results, m_Fractal.GetCompressionErrorExp(Fractal::CompressionError::Low)};
@@ -2426,14 +2430,18 @@ RefOrbitCalc::AddPerturbationReferencePointMT9Karatsuba(const PointZoomBBConvert
         MT9CallerTls callerTls;
         // Reverse destruction order guarantees that products and all MPIR
         // values disappear before callerTls, including on cancellation or exceptions.
-        HighPrecision cxMpf;
-        HighPrecision cyMpf;
-        HighPrecision zx;
-        HighPrecision zy;
-        HighPrecision zxSquared;
-        HighPrecision zySquared;
-        HighPrecision cross;
-        HighPrecision temporary;
+        const auto makeOperand = [requestedBits] {
+            return requestedBits == 0 ? HighPrecision{}
+                                      : HighPrecision{HighPrecision::SetPrecision::True, requestedBits};
+        };
+        auto cxMpf = makeOperand();
+        auto cyMpf = makeOperand();
+        auto zx = makeOperand();
+        auto zy = makeOperand();
+        auto zxSquared = makeOperand();
+        auto zySquared = makeOperand();
+        auto cross = makeOperand();
+        auto temporary = makeOperand();
         mpf_set(cxMpf.backend(), cx.backend());
         mpf_set(cyMpf.backend(), cy.backend());
         mpf_set(zx.backend(), cxMpf.backend());
@@ -2704,14 +2712,12 @@ RefOrbitCalc::AddPerturbationReferencePointGPU(const PointZoomBBConverter &ptz,
         m_RefOrbitOptions, GetNextGenerationNumber());
     InitResults<IterType, T, decltype(*results), PExtras, Reuse>(*results, ptz, cx, cy);
 
-    HighPrecision cxCopy;
-    HighPrecision cyCopy;
-    mpf_set(cxCopy.backend(), cx.backend());
-    mpf_set(cyCopy.backend(), cy.backend());
-
     const uint64_t numIters = m_Fractal.GetNumIterations<IterType>();
-    const uint64_t precisionInBits = HighPrecision::defaultPrecisionInBits();
-    const uint64_t requestedPrecisionLimbs = (precisionInBits + 31u) / 32u;
+    const auto requestedBits = results->GetReferencePrecisionKey().RequestedBits;
+    const auto precisionInBits =
+        requestedBits == 0 ? HighPrecision::defaultPrecisionInBits() : requestedBits;
+    const auto requestedPrecisionLimbs =
+        (precisionInBits + GpuReferenceLimbBits - 1) / GpuReferenceLimbBits;
 
     HpShark::LaunchParams launchParams{0, 0};
 
@@ -2719,6 +2725,16 @@ RefOrbitCalc::AddPerturbationReferencePointGPU(const PointZoomBBConverter &ptz,
         uint64_t totalExecutedIters = 0;
         const uint32_t effectivePrecisionLimbs = GetReferenceEffectivePrecisionLimbs(
             requestedPrecisionLimbs, SharkFloatParams::GlobalNumUint32);
+
+        HighPrecision cxCopy;
+        HighPrecision cyCopy;
+        if (requestedBits != 0) {
+            const auto effectiveBits = effectivePrecisionLimbs * GpuReferenceLimbBits;
+            cxCopy.precisionInBits(effectiveBits);
+            cyCopy.precisionInBits(effectiveBits);
+        }
+        mpf_set(cxCopy.backend(), cx.backend());
+        mpf_set(cyCopy.backend(), cy.backend());
 
         HpShark::GpuOrbitSession<SharkFloatParams> session(launchParams,
                                                            results->GetMaxRadius(),
@@ -2785,6 +2801,14 @@ RefOrbitCalc::IsPerturbationResultUsefulHere(size_t i) const
     const auto *results = GetEltConst<IterType, T, PExtras>(i);
     if (results == nullptr) {
         return false;
+    }
+
+    const auto requestedBits = GetReferencePrecisionOverride();
+    if (requestedBits != 0) {
+        const auto &key = results->GetReferencePrecisionKey();
+        if (key.RequestedBits != requestedBits || key.Backend != GetPerturbationAlg()) {
+            return false;
+        }
     }
 
     const auto maxIterations = results->GetMaxIterations();
@@ -3370,6 +3394,42 @@ RefOrbitCalc::SetPerturbationAlg(PerturbationAlg alg)
     }
 }
 
+void
+RefOrbitCalc::SetReferencePrecisionOverride(uint64_t bits)
+{
+    if (bits > MaxReferencePrecisionOverrideBits) {
+        throw FractalSharkSeriousException(
+            "Reference orbit precision override exceeds the supported range.");
+    }
+    std::lock_guard lock(m_PerturbationMutex);
+    if (bits == GetReferencePrecisionOverride()) {
+        return;
+    }
+    // The same reference location can be regenerated at the new width.
+    m_C.clear();
+    ResetLastUsedOrbit();
+    m_LastDynamicPrecisionStats.reset();
+    m_ReferencePrecisionOverride.store(bits, std::memory_order_relaxed);
+}
+
+uint64_t
+RefOrbitCalc::GetReferencePrecisionOverride() const
+{
+    return m_ReferencePrecisionOverride.load(std::memory_order_relaxed);
+}
+
+RefOrbitCalc::PerturbationAlg
+RefOrbitCalc::ResolvePrecisionOverrideBackend(PerturbationAlg backend, uint64_t bits)
+{
+    if (bits != 0 && backend == PerturbationAlg::MTPeriodicity9KaratsubaDynamicPrecision) {
+        return PerturbationAlg::MTPeriodicity9Karatsuba;
+    }
+    if (backend == PerturbationAlg::GPU && bits > AutoGpuMaximumPrecisionBits) {
+        return PerturbationAlg::MTPeriodicity3;
+    }
+    return backend;
+}
+
 std::optional<FractalShark::RefOrbitDynamicPrecisionStats>
 RefOrbitCalc::GetLastDynamicPrecisionStats() const
 {
@@ -3387,16 +3447,18 @@ RefOrbitCalc::SetMT9DiagnosticObserver(FractalShark::RefOrbitMT9DiagnosticObserv
 RefOrbitCalc::PerturbationAlg
 RefOrbitCalc::GetPerturbationAlg() const
 {
+    const auto requestedBits = GetReferencePrecisionOverride();
     if (m_PerturbationAlg != PerturbationAlg::Auto) {
-        return m_PerturbationAlg;
+        return ResolvePrecisionOverrideBackend(m_PerturbationAlg, requestedBits);
     }
 
     // GetPrecision() asks RequiresReuse(), which resolves Auto again. Estimate
     // directly from the view without reuse padding to avoid recursion and an
     // eligibility threshold that changes with the selected backend.
-    const uint64_t precisionBits = Fractal::GetPrecision(m_Fractal.GetPtz(), false);
-    return ResolveAutoPerturbationAlg(
+    const auto precisionBits = Fractal::GetPrecision(m_Fractal.GetPtz(), false);
+    const auto backend = ResolveAutoPerturbationAlg(
         precisionBits, !m_Fractal.GpuBypassed(), m_Fractal.GetRenderAlgorithm(), m_NumCpuCores);
+    return ResolvePrecisionOverrideBackend(backend, requestedBits);
 }
 
 RefOrbitCalc::PerturbationAlg
@@ -3875,7 +3937,12 @@ RefOrbitCalc::LoadOrbit(ImaginaSettings imaginaSettings,
 
     auto lambda = [&](auto &ptr) -> const PerturbationResultsBase * {
         const auto *retval = ptr.get();
-        m_LastUsedRefOrbit = retval;
+        if (GetReferencePrecisionOverride() == 0) {
+            m_LastUsedRefOrbit = retval;
+        } else {
+            // The restored view stays usable but the imported orbit lacks manual precision provenance.
+            ResetLastUsedOrbit();
+        }
         m_C.push_back(std::move(ptr));
         return retval;
     };

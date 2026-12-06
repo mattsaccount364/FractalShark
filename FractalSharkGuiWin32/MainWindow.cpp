@@ -248,6 +248,59 @@ MainWindow::OnLoadEnterLocation()
 {
     MenuLoadEnterLocation();
 }
+
+void
+MainWindow::OnOverrideReferenceOrbitPrecision()
+{
+    uint64_t bits = gFractal->GetReferencePrecisionOverride();
+    const auto dialogProc = [](HWND dialog, UINT message, WPARAM wParam, LPARAM lParam) -> INT_PTR {
+        switch (message) {
+            case WM_INITDIALOG: {
+                const auto initial = *reinterpret_cast<const uint64_t *>(lParam);
+                SetWindowLongPtrW(dialog, DWLP_USER, lParam);
+                const auto edit = GetDlgItem(dialog, IDC_EDIT_REFERENCE_PRECISION);
+                SetWindowTextW(edit, std::to_wstring(initial).c_str());
+                SendMessageW(edit, EM_SETSEL, 0, -1);
+                SetFocus(edit);
+                return FALSE;
+            }
+            case WM_COMMAND:
+                if (LOWORD(wParam) == IDOK) {
+                    const auto edit = GetDlgItem(dialog, IDC_EDIT_REFERENCE_PRECISION);
+                    const auto length = GetWindowTextLengthA(edit);
+                    std::string text(static_cast<size_t>(length) + 1, '\0');
+                    const auto count = GetWindowTextA(edit, text.data(), length + 1);
+                    const auto parsed = PortableCommandHandlers::ParseReferencePrecisionOverride(
+                        std::string_view{text.data(), static_cast<size_t>(count)});
+                    if (!parsed) {
+                        const auto error = PortableCommandHandlers::ReferencePrecisionOverrideError();
+                        MessageBoxA(dialog, error.c_str(), "Reference Orbit Precision", MB_ICONWARNING);
+                        SetFocus(edit);
+                        return TRUE;
+                    }
+                    *reinterpret_cast<uint64_t *>(GetWindowLongPtrW(dialog, DWLP_USER)) = *parsed;
+                    EndDialog(dialog, IDOK);
+                    return TRUE;
+                }
+                if (LOWORD(wParam) == IDCANCEL) {
+                    EndDialog(dialog, IDCANCEL);
+                    return TRUE;
+                }
+                break;
+            case WM_CLOSE:
+                EndDialog(dialog, IDCANCEL);
+                return TRUE;
+        }
+        return FALSE;
+    };
+    if (DialogBoxParamW(hInst,
+                        MAKEINTRESOURCEW(IDD_DIALOG_REFERENCE_PRECISION),
+                        hWnd,
+                        dialogProc,
+                        reinterpret_cast<LPARAM>(&bits)) == IDOK) {
+        ApplyReferencePrecisionOverride(bits);
+    }
+}
 void
 MainWindow::OnLoadRefOrbitImagMax()
 {

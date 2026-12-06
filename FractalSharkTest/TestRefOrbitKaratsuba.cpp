@@ -12,6 +12,7 @@
 #include "MenuTree.h"
 #include "PerturbationResults.h"
 #include "PortableCommandHandlers.h"
+#include "RecommendedSettings.h"
 #include "RefOrbitKaratsuba.h"
 #include "RefOrbitPrecision.h"
 #include "RenderTestCatalog.h"
@@ -414,6 +415,11 @@ protected:
     }
     void
     OnLoadEnterLocation() override
+    {
+    }
+
+    void
+    OnOverrideReferenceOrbitPrecision() override
     {
     }
     void
@@ -1424,6 +1430,197 @@ TEST(RefOrbitKaratsuba_MenuCommandAndCatalog)
               2);
 }
 
+TEST(RefOrbitPrecisionOverride_MenuAndParsing)
+{
+#include "MenuTreeDef.h"
+    const auto command = FractalShark::FractalCommand::OverrideReferenceOrbitPrecision;
+    const auto *node = FindNode(menu, FractalShark::IdmFromCommand(command));
+    ASSERT_TRUE(node != nullptr);
+    ASSERT_TRUE(node->checkKind == FractalShark::CheckKind::None);
+    const auto parse = FractalShark::PortableCommandHandlers::ParseReferencePrecisionOverride;
+    ASSERT_TRUE(parse("0") == 0);
+    ASSERT_TRUE(parse(" 214 ") == 214);
+    constexpr auto maximum = RefOrbitCalc::MaxReferencePrecisionOverrideBits;
+    ASSERT_TRUE(parse(std::to_string(maximum)) == maximum);
+    ASSERT_FALSE(parse(std::to_string(maximum + 1)).has_value());
+    for (const auto *text : {"", "auto", "-1", "214.5", "214 bits", "999999999999999999999"}) {
+        ASSERT_FALSE(parse(text).has_value());
+    }
+}
+
+TEST(RefOrbitPrecisionOverride_FixedCpuAndCache)
+{
+    MPIRPrecision restore(HighPrecision::defaultPrecisionInBits());
+    Fractal fractal(8, 8, nullptr, false, UINT64_MAX, true, GpuMode::Disabled);
+    fractal.GetRenderPool()->Drain();
+    // The small span needs the full coordinate width when it is added to a nonzero center.
+    constexpr uint64_t viewBits = 1024;
+    HighPrecision::defaultPrecisionInBits(viewBits);
+    // At c = -1 - delta the exact second iterate is delta + delta squared.
+    // A short reference width loses delta even though the viewport can resolve it.
+    constexpr mp_bitcnt_t deltaExponent = 700;
+    HighPrecision delta{1};
+    mpf_div_2exp(delta.backend(), delta.backend(), deltaExponent);
+    const auto center = HighPrecision{-1} - delta;
+    ASSERT_TRUE(
+        fractal.RecenterViewCalc(ViewAtPrecision(viewBits).Recentered(center, HighPrecision{0})));
+    fractal.SetNumIterations<uint64_t>(8);
+    constexpr uint64_t manualBits = 214;
+    const auto coordinateBits = fractal.GetPrecision();
+    const auto view = fractal.GetPtz();
+    const auto viewDefault = HighPrecision::defaultPrecisionInBits();
+    ASSERT_FALSE(view.Degenerate());
+    ASSERT_TRUE(view.GetPtX() == center);
+    ASSERT_EQ(coordinateBits, viewBits);
+
+    const auto checkView = [&] {
+        ASSERT_EQ(fractal.GetPrecision(), coordinateBits);
+        ASSERT_EQ(HighPrecision::defaultPrecisionInBits(), viewDefault);
+        const auto &current = fractal.GetPtz();
+        for (const auto getCoordinate : {&PointZoomBBConverter::GetMinX,
+                                         &PointZoomBBConverter::GetMinY,
+                                         &PointZoomBBConverter::GetMaxX,
+                                         &PointZoomBBConverter::GetMaxY,
+                                         &PointZoomBBConverter::GetPtX,
+                                         &PointZoomBBConverter::GetPtY,
+                                         &PointZoomBBConverter::GetZoomFactor}) {
+            const auto &expected = (view.*getCoordinate)();
+            const auto &actual = (current.*getCoordinate)();
+            ASSERT_TRUE(actual == expected);
+            ASSERT_EQ(actual.precisionInBits(), expected.precisionInBits());
+        }
+    };
+    fractal.SetReferencePrecisionOverride(manualBits);
+    ASSERT_EQ(fractal.GetReferencePrecisionOverride(), manualBits);
+    checkView();
+
+    RefOrbitCalc calculator(fractal, UINT64_MAX);
+    calculator.SetReferencePrecisionOverride(manualBits);
+    const auto getReference = [&] {
+        return calculator.GetAndCreateUsefulPerturbationResults<uint64_t,
+                                                                HDRFloat<double>,
+                                                                double,
+                                                                PerturbExtras::Disable,
+                                                                RefOrbitCalc::Extras::None>(
+            fractal.GetPtz());
+    };
+    const auto checkSecondSample = [](const auto &reference, double expectedReal) {
+        ASSERT_TRUE(reference.GetCountOrbitEntries() > 2);
+        const auto &second = reference.GetOrbitData()[2];
+        ASSERT_EQ(static_cast<double>(second.x), expectedReal);
+        ASSERT_EQ(static_cast<double>(second.y), 0.0);
+    };
+    size_t previousGeneration = 0;
+    constexpr std::array backends{
+        RefOrbitCalc::PerturbationAlg::ST,
+        RefOrbitCalc::PerturbationAlg::MTPeriodicity3,
+        RefOrbitCalc::PerturbationAlg::MTPeriodicity9KaratsubaDynamicPrecision};
+    for (const auto backend : backends) {
+        calculator.SetPerturbationAlg(backend);
+        const auto *reference = getReference();
+        ASSERT_TRUE(reference->GetGenerationNumber() > previousGeneration);
+        previousGeneration = reference->GetGenerationNumber();
+        ASSERT_EQ(reference->GetReferencePrecisionKey().RequestedBits, manualBits);
+        ASSERT_TRUE(reference->GetReferencePrecisionKey().Backend == calculator.GetPerturbationAlg());
+        checkSecondSample(*reference, 0.0);
+        ASSERT_TRUE(getReference() == reference);
+        checkView();
+    }
+    ASSERT_TRUE(calculator.GetPerturbationAlg() ==
+                RefOrbitCalc::PerturbationAlg::MTPeriodicity9Karatsuba);
+    ASSERT_FALSE(calculator.GetLastDynamicPrecisionStats().has_value());
+    calculator.SetReferencePrecisionOverride(768);
+    const auto *wider = getReference();
+    ASSERT_TRUE(wider->GetGenerationNumber() > previousGeneration);
+    previousGeneration = wider->GetGenerationNumber();
+    checkSecondSample(*wider, static_cast<double>(delta));
+    calculator.SetReferencePrecisionOverride(0);
+    ASSERT_TRUE(calculator.GetPerturbationAlg() ==
+                RefOrbitCalc::PerturbationAlg::MTPeriodicity9KaratsubaDynamicPrecision);
+    const auto checkAutomatic = [&] {
+        const auto *automatic = getReference();
+        ASSERT_TRUE(automatic->GetGenerationNumber() > previousGeneration);
+        previousGeneration = automatic->GetGenerationNumber();
+        ASSERT_EQ(automatic->GetReferencePrecisionKey().RequestedBits, 0u);
+        checkSecondSample(*automatic, static_cast<double>(delta));
+        checkView();
+    };
+    checkAutomatic();
+    const auto automaticStats = calculator.GetLastDynamicPrecisionStats();
+    ASSERT_TRUE(automaticStats.has_value());
+    ASSERT_EQ(automaticStats->FullBits, viewDefault);
+    for (const auto backend :
+         {RefOrbitCalc::PerturbationAlg::ST, RefOrbitCalc::PerturbationAlg::MTPeriodicity3}) {
+        calculator.SetPerturbationAlg(backend);
+        // Auto can reuse a suitable orbit across ST and MT3. Generate each explicitly for this check.
+        calculator.ClearPerturbationResults(RefOrbitCalc::PerturbationResultType::All);
+        checkAutomatic();
+    }
+
+    ASSERT_TRUE(fractal.RecenterViewCalc(view.ZoomedAtCenter(-0.3)));
+    ASSERT_TRUE(fractal.Back());
+    ASSERT_EQ(fractal.GetReferencePrecisionOverride(), manualBits);
+    fractal.SetReferencePrecisionOverride(0);
+    ASSERT_EQ(fractal.GetReferencePrecisionOverride(), 0u);
+}
+
+TEST(RefOrbitPrecisionOverride_Reuse)
+{
+    MPIRPrecision restore(HighPrecision::defaultPrecisionInBits());
+    Fractal fractal(8, 8, nullptr, false, UINT64_MAX, true, GpuMode::Disabled);
+    fractal.GetRenderPool()->Drain();
+    fractal.SetNumIterations<uint64_t>(32);
+    const HighPrecision nucleus{"-1.3107026413368328835635707974121807785019316276259"};
+    const HighPrecision zero{0};
+    const PointZoomBBConverter wide{
+        nucleus, zero, HighPrecision{40'000}, PointZoomBBConverter::TestMode::Disabled};
+    const auto newCenter = nucleus + HighPrecision{"0.00001"};
+    const PointZoomBBConverter narrow{
+        newCenter, zero, HighPrecision{40'000'000}, PointZoomBBConverter::TestMode::Disabled};
+    constexpr uint64_t manualBits = 214;
+    for (const auto backend : {RefOrbitCalc::PerturbationAlg::MTPeriodicity3PerturbMTHighSTMed,
+                               RefOrbitCalc::PerturbationAlg::MTPeriodicity3PerturbMTHighMTMed1}) {
+        ASSERT_TRUE(fractal.RecenterViewCalc(wide));
+        RefOrbitCalc calculator(fractal, UINT64_MAX);
+        calculator.SetPerturbationAlg(backend);
+        calculator.SetReferencePrecisionOverride(manualBits);
+        const auto getReference = [&] {
+            return calculator.GetAndCreateUsefulPerturbationResults<uint64_t,
+                                                                    HDRFloat<double>,
+                                                                    double,
+                                                                    PerturbExtras::Disable,
+                                                                    RefOrbitCalc::Extras::None>(
+                fractal.GetPtz());
+        };
+        const auto *authoritative = getReference();
+        ASSERT_TRUE(authoritative->GetAuthoritativePrecisionInBits() > 0);
+        if (backend == RefOrbitCalc::PerturbationAlg::MTPeriodicity3PerturbMTHighMTMed1) {
+            // Mode 1 stores the full-width authoritative values before replay.
+            ASSERT_TRUE(authoritative->GetReuseSize() > 1);
+            const mpf_t *x = nullptr;
+            const mpf_t *y = nullptr;
+            authoritative->GetUncompressedReuseEntries(1, x, y);
+            MpfValue authoritativePrecision{manualBits + RefOrbitCalc::ReferenceReusePaddingBits};
+            ASSERT_EQ(mpf_get_prec(*x), mpf_get_prec(authoritativePrecision.Get()));
+            ASSERT_EQ(mpf_get_prec(*y), mpf_get_prec(authoritativePrecision.Get()));
+            continue;
+        }
+
+        ASSERT_TRUE(authoritative->GetPeriodMaybeZero() >= 5);
+        ASSERT_TRUE(fractal.RecenterViewCalc(narrow));
+        const auto beforeReplay = HighPrecision::defaultPrecisionInBits();
+        calculator.ResetGuess(newCenter, zero);
+        const auto *intermediate = getReference();
+        ASSERT_TRUE(intermediate->GetGenerationNumber() > authoritative->GetGenerationNumber());
+        ASSERT_EQ(intermediate->GetAuthoritativePrecisionInBits(), 0u);
+        ASSERT_TRUE(intermediate->GetHiX() == newCenter);
+        ASSERT_EQ(intermediate->GetReferencePrecisionKey().RequestedBits, manualBits);
+        ASSERT_TRUE(intermediate->GetReferencePrecisionKey().Backend == backend);
+        ASSERT_EQ(HighPrecision::defaultPrecisionInBits(), beforeReplay);
+        ASSERT_TRUE(getReference() == intermediate);
+    }
+}
+
 TEST(RefOrbitKaratsuba_CancellationAndPeriodicity)
 {
     MPIRPrecision restore(1024);
@@ -1535,6 +1732,47 @@ TEST(RefOrbitKaratsuba_CompressionExportsAndImaginaRoundtrip)
             fractal.GetRenderPool()->Drain();
             fractal.CalcFractal(true);
             ASSERT_TRUE(SavePixels(fractal, "loaded-" + suffix) == expectedPixels);
+
+            RefOrbitCalc calculator(fractal, UINT64_MAX);
+            calculator.SetPerturbationAlg(RefOrbitCalc::PerturbationAlg::ST);
+            RecommendedSettings settings;
+            const auto importOrbit = [&] {
+                const auto hdr =
+                    GetRenderAlgorithmTupleEntry(RenderAlgorithmEnum::GpuHDRx64PerturbedLAv2);
+                return calculator.LoadOrbit(
+                    ImaginaSettings::ConvertToCurrent, compression, hdr, orbit.wstring(), &settings);
+            };
+            const auto getCached = [&] {
+                return calculator.GetUsefulPerturbationResults<uint64_t,
+                                                               HDRFloat<double>,
+                                                               double,
+                                                               PerturbExtras::Disable,
+                                                               RefOrbitCalc::Extras::None>();
+            };
+            const auto *automaticImport = importOrbit();
+            ASSERT_TRUE(automaticImport != nullptr);
+            ASSERT_TRUE((calculator.GetLast<uint64_t, HDRFloat<double>, PerturbExtras::Disable>() ==
+                         automaticImport));
+            // Match the reference center and give the saved orbit enough room under the radius check.
+            const PointZoomBBConverter importView{automaticImport->GetHiX(),
+                                                  automaticImport->GetHiY(),
+                                                  automaticImport->GetHiZoomFactor() / HighPrecision{2},
+                                                  PointZoomBBConverter::TestMode::Disabled};
+            ASSERT_TRUE(fractal.RecenterViewCalc(importView));
+            ASSERT_TRUE(getCached() == automaticImport);
+            calculator.SetReferencePrecisionOverride(214);
+            const auto *imported = importOrbit();
+            ASSERT_TRUE(imported != nullptr);
+            ASSERT_TRUE(getCached() == nullptr);
+            const auto *regenerated =
+                calculator.GetAndCreateUsefulPerturbationResults<uint64_t,
+                                                                 HDRFloat<double>,
+                                                                 double,
+                                                                 PerturbExtras::Disable,
+                                                                 RefOrbitCalc::Extras::None>(
+                    fractal.GetPtz());
+            ASSERT_TRUE(regenerated != imported);
+            ASSERT_EQ(regenerated->GetReferencePrecisionKey().RequestedBits, 214u);
         }
     }
 }

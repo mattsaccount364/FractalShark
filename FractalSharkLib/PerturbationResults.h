@@ -240,6 +240,16 @@ public:
     requires(PExtras == PerturbExtras::Bad);
 
     uint64_t GetAuthoritativePrecisionInBits() const;
+    const RefOrbitCalc::ReferencePrecisionKey &
+    GetReferencePrecisionKey() const
+    {
+        return m_ReferencePrecisionKey;
+    }
+    void
+    SetReferencePrecisionKey(RefOrbitCalc::ReferencePrecisionKey key)
+    {
+        m_ReferencePrecisionKey = key;
+    }
 
     IterType GetPeriodMaybeZero() const;
 
@@ -355,6 +365,7 @@ private:
     LAReferenceConstrainedPtr m_LaReference;
 
     uint64_t m_AuthoritativePrecisionInBits;
+    RefOrbitCalc::ReferencePrecisionKey m_ReferencePrecisionKey{};
     std::vector<HighPrecisionT<HPDestructor::False>> m_ReuseX;
     std::vector<HighPrecisionT<HPDestructor::False>> m_ReuseY;
     std::vector<IterTypeFull> m_ReuseIndices;

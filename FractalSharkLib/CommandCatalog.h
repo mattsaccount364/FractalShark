@@ -156,6 +156,7 @@ enum class FractalCommand : uint32_t {
     PerturbClearAll = 40500,
     PerturbClearMed = 40501,
     PerturbClearHigh = 40502,
+    OverrideReferenceOrbitPrecision = 40503,
 
     PerturbationAuto = 40510,
     PerturbationSinglethread = 40511,

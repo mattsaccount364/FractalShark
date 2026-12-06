@@ -7,6 +7,8 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <optional>
+#include <string>
 #include <string_view>
 
 #include "CommandCatalog.h"
@@ -27,6 +29,8 @@ public:
     virtual ~PortableCommandHandlers() = default;
 
     void ExecuteCommand(FractalCommand command);
+    static std::optional<uint64_t> ParseReferencePrecisionOverride(std::string_view text);
+    static std::string ReferencePrecisionOverrideError();
 
 protected:
     virtual Fractal &GetFractal() noexcept = 0;
@@ -56,6 +60,8 @@ protected:
     virtual void OnDiffRefOrbitImagMax() = 0;
     virtual void OnLoadLocation() = 0;
     virtual void OnLoadEnterLocation() = 0;
+    virtual void OnOverrideReferenceOrbitPrecision() = 0;
+    void ApplyReferencePrecisionOverride(uint64_t bits);
     virtual void OnLoadRefOrbitImagMax() = 0;
     virtual void OnLoadRefOrbitImagMaxSaved() = 0;
     virtual void OnLoadCustomPalette() = 0;

@@ -15,6 +15,7 @@
 
 #include "LAParameters.h"
 
+#include <charconv>
 #include <climits>
 #include <cstddef>
 #include <iostream>
@@ -37,6 +38,41 @@ TryFindAlgForCommand(FractalCommand command) noexcept
 }
 
 } // namespace
+
+std::optional<uint64_t>
+PortableCommandHandlers::ParseReferencePrecisionOverride(std::string_view text)
+{
+    constexpr std::string_view whitespace = " \t\r\n";
+    const auto first = text.find_first_not_of(whitespace);
+    if (first == std::string_view::npos) {
+        return std::nullopt;
+    }
+    text = text.substr(first, text.find_last_not_of(whitespace) - first + 1);
+    uint64_t bits{};
+    const auto last = text.data() + text.size();
+    const auto [end, error] = std::from_chars(text.data(), last, bits);
+    if (error != std::errc{} || end != last || bits > RefOrbitCalc::MaxReferencePrecisionOverrideBits) {
+        return std::nullopt;
+    }
+    return bits;
+}
+
+std::string
+PortableCommandHandlers::ReferencePrecisionOverrideError()
+{
+    return "Enter a whole number from 0 to " +
+           std::to_string(RefOrbitCalc::MaxReferencePrecisionOverrideBits) + ".";
+}
+
+void
+PortableCommandHandlers::ApplyReferencePrecisionOverride(uint64_t bits)
+{
+    // A view change can supersede a render. It must still observe this setting edit.
+    GetFractal().EnqueueCommand(
+        "override reference orbit precision",
+        [bits](Fractal &f) { f.SetReferencePrecisionOverride(bits); },
+        false);
+}
 
 void
 PortableCommandHandlers::ExecuteCommand(FractalCommand cmd)
@@ -268,6 +304,9 @@ PortableCommandHandlers::ExecuteCommand(FractalCommand cmd)
             return;
 
         // ---- Perturbation ----
+        case FractalCommand::OverrideReferenceOrbitPrecision:
+            OnOverrideReferenceOrbitPrecision();
+            return;
         case FractalCommand::PerturbClearAll:
             OnPerturbClearAll();
             return;

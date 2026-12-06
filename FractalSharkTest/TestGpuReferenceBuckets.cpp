@@ -2,11 +2,33 @@
 #include "HighPrecision.h"
 #include "KernelInvoke.h"
 #include "KernelInvokeReferenceSetup.h"
+#include "RefOrbitCalc.h"
 #include "RenderTestSupport.h"
 #include "TestFramework.h"
 
 #include <fstream>
 #include <vector>
+
+TEST(RefOrbitPrecisionOverride_GpuWidthAndFallback)
+{
+    constexpr uint64_t limbBits = 32;
+    constexpr auto minimumBucketBits = MinSupportedLimbCount * limbBits;
+    constexpr auto maximumBits = MaxSupportedLimbCount * limbBits;
+    const auto bucket = BitsToSupportedLimbCount(214);
+    ASSERT_EQ(bucket, MinSupportedLimbCount);
+    ASSERT_EQ(GetReferenceEffectivePrecisionLimbs((214 + limbBits - 1) / limbBits, bucket),
+              MinSupportedLimbCount / 2 + 1);
+    ASSERT_EQ(BitsToSupportedLimbCount(minimumBucketBits), MinSupportedLimbCount);
+    ASSERT_EQ(BitsToSupportedLimbCount(minimumBucketBits + 1), 2 * MinSupportedLimbCount);
+    ASSERT_EQ(GetReferenceEffectivePrecisionLimbs(MaxSupportedLimbCount, MaxSupportedLimbCount),
+              MaxSupportedLimbCount);
+    ASSERT_TRUE(
+        RefOrbitCalc::ResolvePrecisionOverrideBackend(RefOrbitCalc::PerturbationAlg::GPU, maximumBits) ==
+        RefOrbitCalc::PerturbationAlg::GPU);
+    ASSERT_TRUE(RefOrbitCalc::ResolvePrecisionOverrideBackend(RefOrbitCalc::PerturbationAlg::GPU,
+                                                              maximumBits + 1) ==
+                RefOrbitCalc::PerturbationAlg::MTPeriodicity3);
+}
 
 namespace {
 void

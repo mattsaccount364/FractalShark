@@ -322,6 +322,7 @@ requires Introspection::TestPExtras<PExtras>::value
     m_UncompressedItersInOrbit = other.m_UncompressedItersInOrbit;
 
     m_AuthoritativePrecisionInBits = other.m_AuthoritativePrecisionInBits;
+    m_ReferencePrecisionKey = other.m_ReferencePrecisionKey;
 
     // TODO: for reuse case, we don't copy the allocations.  This is a bug
     // but we shouldn't hit it in practice?  I think?
@@ -443,6 +444,7 @@ PerturbationResults<IterType, T, PExtras>::CopySettingsWithoutOrbit(
     m_LaReference = nullptr;
 
     m_AuthoritativePrecisionInBits = other.m_AuthoritativePrecisionInBits;
+    m_ReferencePrecisionKey = other.m_ReferencePrecisionKey;
 
     // Not supported
     m_ReuseX = {};

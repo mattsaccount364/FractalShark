@@ -33,6 +33,8 @@ void MpfNormalize(mpf_t val);
 namespace FractalLimits {
 static constexpr size_t MaxDigits = 4 * 1024 * 1024;
 static constexpr size_t MaxPrecisionLame = 4'000'000;
+// Must accommodate the largest GPU storage bucket and additional NR coordinate precision.
+inline constexpr uint64_t MaxPrecisionBits = 64'000'000;
 } // namespace FractalLimits
 
 template <HPDestructor Destructor> class HighPrecisionT {
@@ -47,16 +49,10 @@ private:
         mpf_init(m_Data);
     }
 
-    // Max precision guard — must be at least MaxSharkLimbs * 32 bits (currently
-    // 524288 * 32 = 16,777,216).  Doubled for safety margin (NR coord_prec can
-    // exceed the raw limb count).  If you add larger SharkParams aliases in
-    // HpSharkFloat.h, update this constant.
-    static constexpr uint64_t MaxPrecisionBits = 64'000'000;
-
     static void
     ValidatePrecision(uint64_t precisionInBits)
     {
-        if (precisionInBits > MaxPrecisionBits) {
+        if (precisionInBits > FractalLimits::MaxPrecisionBits) {
             throw FractalSharkSeriousException(
                 "Requested precision is too high.  This is probably a bug..");
         }

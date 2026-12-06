@@ -1011,6 +1011,21 @@ Fractal::GetPerturbationAlg() const
 }
 
 void
+Fractal::SetReferencePrecisionOverride(uint64_t bits)
+{
+    if (bits != m_RefOrbit.GetReferencePrecisionOverride()) {
+        m_RefOrbit.SetReferencePrecisionOverride(bits);
+        ForceRecalc();
+    }
+}
+
+uint64_t
+Fractal::GetReferencePrecisionOverride() const
+{
+    return m_RefOrbit.GetReferencePrecisionOverride();
+}
+
+void
 Fractal::ClearPerturbationResults(RefOrbitCalc::PerturbationResultType type)
 {
     m_RefOrbit.ClearPerturbationResults(type);
@@ -3631,8 +3646,13 @@ Fractal::GetRenderDetails(std::string &shortStr, std::string &longStr, bool incl
     const auto ActualPeriodIfAny =
         (details.InternalPeriodMaybeZero > 0) ? (details.InternalPeriodMaybeZero - 1) : 0;
 
+    std::string referencePrecision;
+    if (const auto requestedBits = GetReferencePrecisionOverride(); requestedBits != 0) {
+        referencePrecision =
+            std::format("Reference orbit precision requested = {} bits\r\n", requestedBits);
+    }
     const auto additionalDetailsStr =
-        std::string("PerturbationAlg = ") + details.PerturbationAlg + "\r\n" +
+        std::string("PerturbationAlg = ") + details.PerturbationAlg + "\r\n" + referencePrecision +
         std::string("InternalPeriodIfAny = ") + std::to_string(details.InternalPeriodMaybeZero) +
         "\r\n" + std::string("ActualPeriodIfAny = ") + std::to_string(ActualPeriodIfAny) + "\r\n" +
         std::string("CompressedIters = ") + std::to_string(details.CompressedIters) + "\r\n" +

@@ -115,6 +115,9 @@ public:
                               uint64_t numIterations,
                               EnterLocationCallback cb);
 
+    using ReferencePrecisionCallback = std::function<void(uint64_t)>;
+    void RequestReferencePrecision(uint64_t bits, ReferencePrecisionCallback callback);
+
     // Configure the drag-zoom rubber band.  active=false hides it.
     void SetDragRect(bool active, int x0, int y0, int x1, int y1);
 
@@ -142,6 +145,7 @@ private:
     void RenderFileDialog();
     void RenderPickDialog();
     void RenderEnterLocationDialog();
+    void RenderReferencePrecisionDialog();
     void RenderContextMenu();
     void RenderDragRect();
 
@@ -200,6 +204,12 @@ private:
     std::string locDlgIters_;
     std::string locDlgMessage_;
     EnterLocationCallback locDlgCallback_;
+
+    bool m_ReferencePrecisionRequested = false;
+    bool m_ReferencePrecisionOpen = false;
+    std::string m_ReferencePrecisionText;
+    std::string m_ReferencePrecisionError;
+    ReferencePrecisionCallback m_ReferencePrecisionCallback;
 
     bool dragRectActive_ = false;
     int dragX0_ = 0;

@@ -325,6 +325,7 @@ struct LinuxMainWindow : FractalShark::PortableCommandHandlers {
     void OnDiffRefOrbitImagMax() override;
     void OnLoadLocation() override;
     void OnLoadEnterLocation() override;
+    void OnOverrideReferenceOrbitPrecision() override;
     void OnLoadRefOrbitImagMax() override;
     void OnLoadRefOrbitImagMaxSaved() override;
     void OnLoadCustomPalette() override;
@@ -1421,6 +1422,14 @@ LinuxMainWindow::OnLoadEnterLocation()
             FractalShark::EnqueueEnteredLocation(
                 *fractal, {std::move(real), std::move(imaginary), std::move(zoom), numIterations});
         });
+}
+
+void
+LinuxMainWindow::OnOverrideReferenceOrbitPrecision()
+{
+    RequireUiState(fractal && overlay, "Overriding reference orbit precision");
+    overlay->RequestReferencePrecision(fractal->GetReferencePrecisionOverride(),
+                                       [this](uint64_t bits) { ApplyReferencePrecisionOverride(bits); });
 }
 
 void

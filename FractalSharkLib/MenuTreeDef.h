@@ -498,6 +498,10 @@ static const ::FractalShark::Node menu[] = {
              ::FractalShark::Rule::Always,
              /*adornment*/ ::FractalShark::RadioGroup::PerturbationMode,
 
+             ::FractalShark::Item(L"Override Reference Orbit Precision…",
+                                  ::FractalShark::FractalCommand::OverrideReferenceOrbitPrecision),
+             ::FractalShark::Sep(),
+
              ::FractalShark::Item(L"Clear Perturbation References - All",
                                   ::FractalShark::FractalCommand::PerturbClearAll),
              ::FractalShark::Item(L"Clear Perturbation References - Med",

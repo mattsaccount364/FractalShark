@@ -517,6 +517,15 @@ ImGuiOverlay::RequestEnterLocation(std::string real,
 }
 
 void
+ImGuiOverlay::RequestReferencePrecision(uint64_t bits, ReferencePrecisionCallback callback)
+{
+    AssignInputBuffer(m_ReferencePrecisionText, std::to_string(bits));
+    m_ReferencePrecisionError.clear();
+    m_ReferencePrecisionCallback = std::move(callback);
+    m_ReferencePrecisionRequested = true;
+}
+
+void
 ImGuiOverlay::SetDragRect(bool active, int x0, int y0, int x1, int y1)
 {
     dragRectActive_ = active;
@@ -542,6 +551,7 @@ ImGuiOverlay::RenderFrame()
     RenderFileDialog();
     RenderPickDialog();
     RenderEnterLocationDialog();
+    RenderReferencePrecisionDialog();
     RenderContextMenu();
     RenderDragRect();
 
@@ -917,6 +927,57 @@ ImGuiOverlay::RenderEnterLocationDialog()
 }
 
 void
+ImGuiOverlay::RenderReferencePrecisionDialog()
+{
+    constexpr const char *title = "Override Reference Orbit Precision";
+    if (m_ReferencePrecisionRequested) {
+        ImGui::OpenPopup(title);
+        m_ReferencePrecisionRequested = false;
+        m_ReferencePrecisionOpen = true;
+    }
+    if (!m_ReferencePrecisionOpen) {
+        return;
+    }
+    if (!ImGui::BeginPopupModal(title, nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
+        m_ReferencePrecisionOpen = false;
+        m_ReferencePrecisionCallback = nullptr;
+        return;
+    }
+    ImGui::TextUnformatted("Reference orbit precision in bits (0 = Auto)");
+    if (ImGui::IsWindowAppearing()) {
+        ImGui::SetKeyboardFocusHere();
+    }
+    const bool enter =
+        ImGui::InputText("##referencePrecision",
+                         m_ReferencePrecisionText.data(),
+                         m_ReferencePrecisionText.size(),
+                         ImGuiInputTextFlags_AutoSelectAll | ImGuiInputTextFlags_EnterReturnsTrue);
+    if (!m_ReferencePrecisionError.empty()) {
+        ImGui::TextWrapped("%s", m_ReferencePrecisionError.c_str());
+    }
+    const bool ok = ImGui::Button("OK") || enter;
+    ImGui::SameLine();
+    const bool cancel = ImGui::Button("Cancel") || ImGui::IsKeyPressed(ImGuiKey_Escape);
+    std::optional<uint64_t> bits;
+    if (ok && !cancel) {
+        bits =
+            PortableCommandHandlers::ParseReferencePrecisionOverride(m_ReferencePrecisionText.c_str());
+        if (!bits) {
+            m_ReferencePrecisionError = PortableCommandHandlers::ReferencePrecisionOverrideError();
+        }
+    }
+    if (bits || cancel) {
+        ImGui::CloseCurrentPopup();
+        m_ReferencePrecisionOpen = false;
+        auto callback = std::move(m_ReferencePrecisionCallback);
+        if (bits && callback) {
+            callback(*bits);
+        }
+    }
+    ImGui::EndPopup();
+}
+
+void
 ImGuiOverlay::RenderContextMenu()
 {
     FractalCommand contextCommand = FractalCommand::None;
@@ -973,7 +1034,7 @@ ImGuiOverlay::WantsTick() const
     // while an overlay can animate, consume input, or transition a queued request into an open popup.
     return inputPending_ || dragRectActive_ || contextMenuRequested_ || infoModalRequested_ ||
            infoModalOpen_ || fileDlgRequested_ || fileDlgOpen_ || pickDlgRequested_ || pickDlgOpen_ ||
-           locDlgRequested_ || locDlgOpen_;
+           locDlgRequested_ || locDlgOpen_ || m_ReferencePrecisionRequested || m_ReferencePrecisionOpen;
 }
 
 } // namespace FractalShark::Linux

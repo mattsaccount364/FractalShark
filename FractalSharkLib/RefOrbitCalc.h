@@ -5,6 +5,7 @@
 #include "RenderOverlaySnapshot.h"
 #include "Vectors.h"
 #include <array>
+#include <atomic>
 #include <mutex>
 #include <optional>
 #include <string_view>
@@ -168,6 +169,17 @@ public:
 
     enum class PerturbationResultType { None, LAOnly, MediumRes, HighRes, All };
 
+    // Runtime provenance. Imported references have no manual precision provenance.
+    struct ReferencePrecisionKey {
+        uint64_t RequestedBits{};
+        PerturbationAlg Backend{PerturbationAlg::Auto};
+    };
+
+    static constexpr uint64_t ReferenceReusePaddingBits =
+        AuthoritativeReuseExtraPrecisionInBits - AuthoritativeMinExtraPrecisionInBits;
+    static constexpr uint64_t MaxReferencePrecisionOverrideBits =
+        FractalLimits::MaxPrecisionBits - ReferenceReusePaddingBits;
+
     RefOrbitCalc(const Fractal &fractal, uint64_t commitLimitInBytes);
 
     bool RequiresReuse() const;
@@ -175,6 +187,9 @@ public:
     template <typename IterType, class T, PerturbExtras PExtras> void OptimizeMemory();
 
     void SetPerturbationAlg(PerturbationAlg alg);
+    void SetReferencePrecisionOverride(uint64_t bits);
+    uint64_t GetReferencePrecisionOverride() const;
+    static PerturbationAlg ResolvePrecisionOverrideBackend(PerturbationAlg backend, uint64_t bits);
     PerturbationAlg GetPerturbationAlg() const;
     std::string GetPerturbationAlgStr() const;
     std::optional<FractalShark::RefOrbitDynamicPrecisionStats> GetLastDynamicPrecisionStats() const;
@@ -444,6 +459,8 @@ private:
     // (GetUsefulPerturbationResultsMutable, GetUsefulPerturbationResultsConst,
     // PushbackResults) are always called within a locked scope.
     mutable std::mutex m_PerturbationMutex;
+    // Written under the cache lock on the render queue, also read by the GUI dialog.
+    std::atomic<uint64_t> m_ReferencePrecisionOverride{};
 
     // Helper to strip const and reference qualifiers
     template <typename T> struct StripQualifiers {

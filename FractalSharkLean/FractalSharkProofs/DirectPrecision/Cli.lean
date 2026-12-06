@@ -61,4 +61,26 @@ def bits (option value : String) (minWidth maxWidth : Nat) : Except String (List
     throw s!"{option} widths must be in [{minWidth}, {maxWidth}]"
   return (widths.eraseDups).mergeSort
 
+/-- A range includes its upper endpoint when the stride lands on it. Check the
+endpoints before expanding so an invalid request cannot allocate a huge list. -/
+def sweepBits (key value : String) (lo hi : Nat) : Except String (List Nat) := do
+  let readWidth := fun s => do
+    let n ← positive key s
+    unless lo ≤ n && n ≤ hi do throw s!"{key} widths must be in [{lo}, {hi}]"
+    return n
+  let mut widths := []
+  for item in value.splitOn "," do
+    match item.splitOn ".." with
+    | [single] => widths := (← readWidth single) :: widths
+    | [first,last] =>
+      let a ← readWidth first
+      let (b, step) ← match last.splitOn "/" with
+        | [n] => pure (← readWidth n, 1)
+        | [n,k] => pure (← readWidth n, ← positive key k)
+        | _ => throw s!"invalid range {item}"
+      unless a ≤ b do throw s!"descending range {item}"
+      widths := (List.range' a ((b-a)/step+1) step) ++ widths
+    | _ => throw s!"invalid range {item}"
+  return widths.eraseDups.mergeSort
+
 end FractalSharkProofs.DirectPrecision.Cli

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Plot viewport positioning coverage or certified direct escape-count bounds."""
+"""Plot viewport resolution, perturbation precision sweeps, or direct escape-count bounds."""
 
 from __future__ import annotations
 
@@ -60,7 +60,92 @@ def read_grid(path: Path, statistic: str | None):
     return view, m, e, bounds
 
 
+def draw_perturb(rows: list[dict[str, str]], output: Path) -> None:
+    """Plot measured widths only. A missing sample comparison is a gap."""
+    view = rows[0]
+    settings = ("center_x", "center_y", "zoom", "width", "height", "max_iterations",
+                "tolerance_pixels", "periodicity", "rebase", "max_tiles", "certificate_steps",
+                "sample_count")
+    pixels = int(view["width"]) * int(view["height"])
+    samples = int(view["sample_count"])
+    groups = {}
+    for row in rows:
+        if any(row[k] != view[k] for k in settings):
+            raise ValueError("inconsistent perturbation viewport or measurement settings")
+        ref = (int(row["reference_exponent_bits"]), int(row["reference_mantissa_bits"]))
+        exponent = int(row["pixel_exponent_bits"])
+        p = int(row["pixel_mantissa_bits"])
+        series = groups.setdefault(ref, {}).setdefault(exponent, {})
+        if p in series:
+            raise ValueError(f"duplicate perturbation scenario {ref}, {exponent}, {p}")
+        spatial = int(row["within_tolerance_pixels"])
+        certified = int(row["count_certified_pixels"])
+        mismatch = int(row["count_mismatch_pixels"])
+        unresolved = int(row["count_unresolved_pixels"])
+        resolved = int(row["sample_resolved"])
+        error = row["sample_max_error"]
+        if (pixels <= 0 or int(row["pixels"]) != pixels or not 0 <= spatial <= pixels
+                or min(certified, mismatch, unresolved) < 0 or certified + mismatch + unresolved != pixels
+                or not 0 <= resolved <= samples or bool(error) != bool(resolved)):
+            raise ValueError("invalid perturbation coverage or sample counts")
+        series[p] = (100 * spatial / pixels, 100 * certified / pixels,
+                     int(error) if error else math.nan, resolved, int(row["common_prefix_min"]))
+
+    # A deep scene can leave every capped count unresolved. Show the proved
+    # survival horizon in that case so the chart still conveys orbit evidence.
+    show_prefix = all(int(row["count_unresolved_pixels"]) == pixels
+                      and int(row["sample_resolved"]) == 0 for row in rows)
+    columns = 3 if samples or show_prefix else 2
+    fig, axes = plt.subplots(len(groups), columns, squeeze=False,
+                             figsize=(4.2 * columns, 3.6 * len(groups)), layout="constrained")
+    for panels, (ref, series) in zip(axes, sorted(groups.items())):
+        tested = sorted({p for values in series.values() for p in values})
+        for curve, (exponent, values) in enumerate(sorted(series.items())):
+            widths = sorted(values)
+            for index, ax in enumerate(panels):
+                metric = 4 if show_prefix and index == 2 else index
+                ax.plot(widths, [values[p][metric] for p in widths],
+                        marker=("o", "s", "^", "D")[curve % 4], markerfacecolor="none",
+                        markersize=max(4, 8 - curve), label=f"{exponent} exponent bits")
+            if samples and not show_prefix:
+                for p in widths:
+                    if values[p][3]:
+                        panels[2].annotate(f"{values[p][3]}/{samples}", (p, values[p][2]),
+                                           xytext=(0, 5), textcoords="offset points", fontsize=8)
+        titles = ("Within spatial tolerance (%)", "Count certified within one (%)",
+                  "Proved common prefix (iterations)" if show_prefix else "Largest resolved sample error (iterations)")
+        for index, ax in enumerate(panels):
+            ax.set(xlabel="Working mantissa bits", title=titles[index])
+            ax.set_xlim(tested[0] - 1, tested[-1] + 1)
+            if len(tested) <= 12:
+                ax.set_xticks(tested)
+            if index < 2:
+                ax.set_ylim(-2, 102)
+            ax.grid(axis="y", alpha=.25)
+        panels[0].set_ylabel(f"Reference: {ref[0]} exponent, {ref[1]} mantissa bits")
+        panels[0].legend()
+        if samples and not any(value[3] for data in series.values() for value in data.values()):
+            if not show_prefix:
+                panels[2].set_yticks([])
+            panels[2].text(.98, .05, f"0/{samples} sample counts resolved", ha="right",
+                           transform=panels[2].transAxes)
+    fig.suptitle(f"Perturbation precision · {view['width']} × {view['height']} · "
+                 f"cap {int(view['max_iterations']):,} · {view['tolerance_pixels']} pixel tolerance")
+    fig.savefig(output, dpi=170)
+    plt.close(fig)
+
+
 def draw(path: Path, output: Path, statistic: str | None) -> None:
+    with path.open(newline="", encoding="utf-8") as source:
+        reader = csv.DictReader(source)
+        if "pixel_mantissa_bits" in (reader.fieldnames or []):
+            if statistic is not None:
+                raise ValueError("--statistic applies only to direct escape-count CSVs")
+            rows = list(reader)
+            if not rows:
+                raise ValueError("the CSV contains no precision results")
+            draw_perturb(rows, output)
+            return
     view, mantissas, exponents, bounds = read_grid(path, statistic)
     if "tolerance_pixels" in view:
         z = bounds[:, :, 0]

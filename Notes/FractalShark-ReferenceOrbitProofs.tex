@@ -1580,4 +1580,79 @@ and a uniform quarter-pixel placement bound. The existing
 The CSV identifies an uncertain reference, a calibration that exhausts
 the replay's precision range, or a viewport outside the proved disk.
 
+\subsection{Working precision for scalar perturbation}
+\label{subsec:viewport-perturb-precision}
+
+The pixel pitch in \cref{subsec:viewport-resolution} can be much smaller
+than the spacing between representable coordinates near the center. Scalar
+perturbation stores the displacement from the center instead. The calculator
+uses a reference format $(e_r,p_r)$ and a working format $(e_w,p_w)$, where
+$e$ counts exponent bits and $p$ includes the leading significand bit.
+Both formats use the nearest-even rounding and gradual underflow of
+\cref{subsec:direct-precision-bounds}. For the $1920\times1200$ example in
+\cref{subsec:viewport-resolution}, $(8,24)$ gives only 11 distinct horizontal
+and 7 vertical offsets, or 77 distinct pixel inputs. Holding the mantissa
+fixed and increasing the exponent width to 11 distinguishes all 2,304,000
+offsets. These measurements concern the input to the iteration.
+
+Let $c_\star$ be the exact center, $c$ a pixel center, and $S_j$ the stored
+reference at cursor $j$. The calculator rounds $c_\star$ to reference
+precision, generates samples with the scalar direct recurrence, and casts
+each retained component to working precision. The pixel starts with
+$\delta=0$, $j=0$, and a working-precision offset formed by rounding
+$c-c_\star$. Each update evaluates
+\[
+  \delta'=\delta(2S_j+\delta)+(c-c_\star),\qquad z'=S_{j+1}+\delta'
+\]
+with the rounded offset and a separate working-format rounding at each
+scalar operation. Before those arithmetic roundings, a reference error
+$\epsilon_j$ contributes exactly $2\delta\epsilon_j$ to the update.
+Theorem \code{delivery\_error} bounds that term by the sum of the
+generation and conversion errors times $2|\delta|$. Reconstruction
+also introduces the successor sample error directly. The rounded
+squared norm of $z'$ is compared strictly with 256 before the pixel count
+advances. On an accepted step, rebasing sets $\delta=z'$ and $j=0$ if
+the squared norm is smaller than the delta's squared norm or the retained
+reference is exhausted.
+
+Reference periodicity uses the vertical-radius test of
+\cref{subsec:ref-orbit-periodicity}. The calculator rounds each derivative
+component once per update to reference precision. A near return ends the
+prefix at the observed sample. Subsequent pixel updates still perform the
+bailout test. The switches \code{--periodicity off} and \code{--rebase off}
+independently disable those decisions. A computational work cutoff preserves
+an unfinished prefix and never triggers a forced end-of-prefix rebase.
+
+For a rectangle of pixels, the checker runs two interval programs. One
+encloses exact direct iteration on an outward-rounded dyadic grid. The
+other encloses the modeled scalar perturbation operations and their rounded
+comparisons. An interval must establish the same branch for every represented
+pixel. Theorems \code{Arithmetic.enclose\_sound}, \code{Program.run\_sound},
+and \code{trace\_sound} carry scalar enclosures through each operation,
+branch, and cursor reset. Theorem \code{tile\_counts} gives both point-program
+counts for each pixel covered by two successful rectangle checks.
+The CSV weights each rectangle by its pixel count and distinguishes a proved
+error greater than one from an unresolved comparison. The guarantees concern
+the stated arithmetic and raster. They assume exact parsing of the viewport
+and the operation order above. Native backend arithmetic can differ.
+
+\begin{lstlisting}
+lake exe viewport-resolution-perturb --center-x -0.75 --center-y 0 --zoom 8 --width 64 --height 48 --max-iterations 128 --exponent-bits 16 --mantissa-bits 300 --sweep-pixels --calibrate-orbit --csv perturb.csv
+python ../tools/plot_direct_precision.py perturb.csv perturb.png
+\end{lstlisting}
+The default sweep crosses working exponent widths 8, 11, and 16 with
+nine mantissa widths from 12 through 64. Lists such as \code{8,11}
+and stepped ranges such as \code{16..40/2} can replace either axis.
+The direct calculator is also available as \code{viewport-resolution-direct}.
+A recommended pair must distinguish every offset, meet the axis tolerance
+at every pixel, and certify the entire viewport within one count of exact
+iteration. Recommendations compare only the tested widths for the same
+reference format. The optional sample curve shows the maximum measured error
+among resolved center and corner pixels. If every tile and sample count is
+unresolved, the plot shows the minimum number of steps for which both
+orbits have passed bailout across the viewport. The default limits of 16 tiles and
+1,024 updates per trace bound the work on deep scenes. Raising
+\code{--max-tiles} or \code{--certificate-steps} can extend coverage.
+An unresolved region remains in the denominator of the coverage fraction.
+
 \input{FractalShark-ProofIndex}

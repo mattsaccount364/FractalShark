@@ -29,3 +29,11 @@ root = "DirectPrecisionBound"
 [[lean_exe]]
 name = "viewport-resolution"
 root = "ViewportResolution"
+
+[[lean_exe]]
+name = "viewport-resolution-direct"
+root = "ViewportResolutionDirect"
+
+[[lean_exe]]
+name = "viewport-resolution-perturb"
+root = "ViewportResolutionPerturb"

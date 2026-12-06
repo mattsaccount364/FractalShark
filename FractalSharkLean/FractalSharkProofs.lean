@@ -2,6 +2,7 @@ module
 
 public import FractalSharkProofs.DirectPrecision.ReferenceCoverage
 public import FractalSharkProofs.DirectPrecision.Resolution
+public import FractalSharkProofs.PerturbSweep
 public import FractalSharkProofs.DirectPrecision.OrbitAmplification
 
 public import FractalSharkProofs.ReferenceOrbit.SingleThreaded.Schedule

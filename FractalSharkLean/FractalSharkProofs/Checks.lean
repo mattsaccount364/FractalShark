@@ -2,6 +2,7 @@ module
 
 import FractalSharkProofs
 import FractalSharkProofs.DirectPrecision.Checks
+import FractalSharkProofs.PerturbSweepChecks
 import FractalSharkProofs.ReferenceOrbit.Checks
 import FractalSharkProofs.ReferenceOrbit.MT9.Checks
 import FractalSharkProofs.ReferenceOrbit.PrecisionEstimate.Checks

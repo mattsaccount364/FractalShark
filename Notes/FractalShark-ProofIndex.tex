@@ -520,12 +520,19 @@ executable entry points.
   minimum successful replay budget, and \code{calibrated\_count} gives
   the result for the selected coordinate.
   See \cref{subsec:viewport-orbit-amplification}.
+\item[Scalar perturbation precision.] \code{PerturbPrecision} proves rounding
+  enclosure and branch-preserving trace refinement. \code{PerturbSweep}
+  instantiates the direct and perturbation programs, bounds reference delivery
+  error, and derives the rectangle count certificate in \code{tile\_counts}.
+  \code{PerturbSweepChecks} exercises exact bailout, repeated rebasing, and
+  finite-prefix and work exhaustion. See \cref{subsec:viewport-perturb-precision}.
 \item[Executable front ends.] The tools parse inputs and invoke the precision calculator,
   native trace checker, direct precision sweep, and viewport resolution calculator.
   See \cref{subsec:reference-orbit-proof-precision-estimator,subsec:captured-cpu-escape,subsec:direct-precision-bounds,subsec:viewport-resolution}.
 
   Modules \code{OrbitPrecision},
-  \code{CpuRenderCheck}, \code{DirectPrecisionBound}, and \code{ViewportResolution}.
+  \code{CpuRenderCheck}, \code{DirectPrecisionBound}, \code{ViewportResolution},
+  \code{ViewportResolutionDirect}, and \code{ViewportResolutionPerturb}.
 \end{description}
 \par
 \endgroup

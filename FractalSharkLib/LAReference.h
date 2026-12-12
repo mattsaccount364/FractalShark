@@ -377,11 +377,6 @@ private:
                         other.m_Info.GetData(),
                         other.GetSize() * sizeof(LAConstructionInfo<Float>));
         }
-        Float
-        GetThresholdC(size_t index) const
-        {
-            return m_Info[index].LAThresholdC;
-        }
     };
 
     struct OrbitStageState {
@@ -468,18 +463,21 @@ public:
         LAstep<IterType, Float, SubType, PExtras>
         getLA(IterType laIndex,
               FloatComplexT deltaZ,
+              const FloatComplexT &deltaC,
               IterType stageIteration,
               IterType iterations,
               IterType maxIterations)
     {
         const IterType entryIndex = laIndex + stageIteration;
-        const LAInfoI<IterType> &metadata = m_LAs[entryIndex].GetLAi();
+        const auto &laEntry = m_LAs[entryIndex];
+        const LAInfoI<IterType> &metadata = laEntry.GetLAi();
         LAstep<IterType, Float, SubType, PExtras> step;
 
         const IterType stepLength = metadata.StepLength;
-        const bool usable = iterations + stepLength <= maxIterations;
+        // The stage gate only checks its origin row. This limit belongs to the current row.
+        const bool usable = iterations + stepLength <= maxIterations &&
+                            !FractalShark::LA::IsThresholdExceeded(deltaC, laEntry.LAThresholdC);
         if (usable) {
-            LAInfoDeep<IterType, Float, SubType, PExtras> &laEntry = m_LAs[entryIndex];
             step = laEntry.Prepare(deltaZ);
             if (!step.unusable) {
                 step.LAjdeep = &laEntry;

@@ -193,6 +193,7 @@ structure Row where
   tail : ℕ
   stored : Coefficients
   preparedThreshold : ℝ
+  offsetThreshold : ℝ
   nextStageIndex : ℕ
 
 def Row.length (row : Row) : ℕ := row.tail + 1
@@ -441,6 +442,7 @@ inductive Transition {p : Prefix} (table : Table p) (anchor offset : ℂ) (limit
       (nextSlot : t.slot = row.nextStageIndex)
       (stageValid : chebyshev offset < table.stageThreshold s.level)
       (unusable : limit < s.state.iteration + row.length ∨
+        row.offsetThreshold ≤ chebyshev offset ∨
         row.preparedThreshold ≤ chebyshev (table.prepared s.state))
       (remaining : s.state.iteration < limit)
       (sameState : t.state = s.state) : Transition table anchor offset limit s t
@@ -450,6 +452,7 @@ inductive Transition {p : Prefix} (table : Table p) (anchor offset : ℂ) (limit
       (lookup : table.row s.level s.slot = some row)
       (withinBudget : s.state.iteration + row.length ≤ limit)
       (stageValid : chebyshev offset < table.stageThreshold s.level)
+      (rowValid : chebyshev offset < row.offsetThreshold)
       (prepared : entry.prepared = table.prepared s.state)
       (reset : Bool)
       (resetWhen : reset = true ↔ chebyshev entry.reconstructed < chebyshev entry.output ∨
@@ -463,8 +466,8 @@ noncomputable def Transition.bound {p : Prefix} {table : Table p} {anchor offset
     (referenceBudget : Fin p.last → ℝ) (incoming : ℝ) : ℝ :=
   match step with
   | .skipStage .. | .fallback .. => incoming
-  | .accepted _ entry _ _ _ _ _ _ reset _ _ _ _ =>
-    entry.bound c referenceBudget (table.stageThreshold s.level) incoming reset
+  | .accepted row entry _ _ _ _ _ _ _ reset _ _ _ _ =>
+    entry.bound c referenceBudget (min (table.stageThreshold s.level) row.offsetThreshold) incoming reset
 
 theorem Transition.bound_le {p : Prefix} {table : Table p} {anchor offset c : ℂ} {limit : ℕ}
     {s t : Location table} (step : Transition table anchor offset limit s t)
@@ -475,8 +478,9 @@ theorem Transition.bound_le {p : Prefix} {table : Table p} {anchor offset c : �
   cases step with
   | skipStage _ _ _ heq => simpa only [heq, Transition.bound] using hin
   | fallback _ _ _ _ _ _ _ heq => simpa only [heq, Transition.bound] using hin
-  | accepted _ entry _ _ _ _ hg _ reset _ _ hr heq =>
-    simpa only [heq, Transition.bound] using entry.commit_le referenceBudget href _ hg reset hr hin
+  | accepted _ entry _ _ _ _ hg ho _ reset _ _ hr heq =>
+    simpa only [heq, Transition.bound] using
+      entry.commit_le referenceBudget href _ (lt_min hg ho) reset hr hin
 
 /-- A finite sequence of LA actions ending at a specified location. -/
 inductive Trace {p : Prefix} (table : Table p) (anchor offset : ℂ) (limit : ℕ) :

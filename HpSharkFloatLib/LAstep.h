@@ -83,7 +83,7 @@ __forceinline
         const IterType macroItCount = reference.getMacroItCount(currentStage);
         IterType j = referenceIteration;
         while (iterations < maxIterations) {
-            const auto step = reference.getLA(laIndex, deltaZ, j, iterations, maxIterations);
+            const auto step = reference.getLA(laIndex, deltaZ, deltaC, j, iterations, maxIterations);
             if (step.unusable) {
                 referenceIteration = step.nextStageLAindex;
                 break;

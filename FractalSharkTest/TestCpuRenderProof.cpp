@@ -64,6 +64,8 @@ WriteRow(std::ostream &out, const FractalShark::CpuTraceRow &row)
     WritePoint(out, row.m_CCoeff);
     out << ",\"threshold\":";
     WriteNumber(out, row.m_Threshold);
+    out << ",\"offsetThreshold\":";
+    WriteNumber(out, row.m_OffsetThreshold);
     out << '}';
 }
 
@@ -129,7 +131,7 @@ Export(std::string_view name, const FractalShark::CpuRenderTrace &trace)
 {
     const auto path = RenderTests::OutputDirectory() / (std::string(name) + ".json");
     std::ofstream out(path);
-    out << std::boolalpha << "{\"version\":1,\"columns\":" << trace.m_Columns
+    out << std::boolalpha << "{\"version\":2,\"columns\":" << trace.m_Columns
         << ",\"rows\":" << trace.m_Rows << ",\"limit\":" << trace.m_Limit << ",\"min\":";
     WritePoint(out, trace.m_Min);
     out << ",\"max\":";

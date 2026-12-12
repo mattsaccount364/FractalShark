@@ -887,7 +887,7 @@ requires(PExtras != PerturbExtras::MaxCompression)
 
     auto finish = [&]() {
         for (IterType stage = 0; stage < m_LAStageCount; ++stage) {
-            m_LAStages[stage].LAThresholdC = constructionTable.GetThresholdC(m_LAStages[stage].LAIndex);
+            m_LAStages[stage].LAThresholdC = m_LAs[m_LAStages[stage].LAIndex].LAThresholdC;
         }
         m_LAStages.MutableResize(m_LAStageCount);
         m_LAs.Trim();
@@ -907,7 +907,7 @@ requires(PExtras != PerturbExtras::MaxCompression)
     }
 
     for (IterType stage = 0; stage < m_LAStageCount; ++stage) {
-        m_LAStages[stage].LAThresholdC = constructionTable.GetThresholdC(m_LAStages[stage].LAIndex);
+        m_LAStages[stage].LAThresholdC = m_LAs[m_LAStages[stage].LAIndex].LAThresholdC;
     }
     CreateATFromLA(radius, UseSmallExponents);
     m_IsValid = true;

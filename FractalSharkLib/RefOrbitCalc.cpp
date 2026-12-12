@@ -44,6 +44,7 @@
 #include <filesystem>
 #include <immintrin.h>
 #include <string>
+#include <string_view>
 #include <tuple>
 
 namespace {
@@ -57,6 +58,76 @@ constexpr uint64_t AutoGpuPrecisionBits = 32'768;
 constexpr uint64_t GpuReferenceLimbBits = 32;
 constexpr uint64_t AutoGpuMaximumPrecisionBits =
     static_cast<uint64_t>(MaxSupportedLimbCount) * GpuReferenceLimbBits;
+
+bool
+IsObsoleteNativeOrbitCache(const std::filesystem::path &metadata)
+{
+    std::error_code error;
+    if (!std::filesystem::is_regular_file(std::filesystem::symlink_status(metadata, error))) {
+        return false;
+    }
+
+    // The directory can contain unrelated .met files. Match the retired
+    // version and the typed native header before treating a file as a cache.
+    std::ifstream input(metadata, std::ios::binary);
+    std::string version, iterationType, scalarType, extras, firstField;
+    size_t orbitSize{};
+    if (!(input >> version) || version != "0.545" ||
+        !(input >> orbitSize >> iterationType >> scalarType >> extras >> firstField)) {
+        return false;
+    }
+
+    constexpr std::array<std::string_view, 6> scalarTypes{"float",
+                                                          "double",
+                                                          "CudaDblflt<MattDblflt>",
+                                                          "HDRFloat<float>",
+                                                          "HDRFloat<double>",
+                                                          "HDRFloat<CudaDblflt<MattDblflt>>"};
+    return (iterationType == "uint32_t" || iterationType == "uint64_t") &&
+           std::ranges::find(scalarTypes, std::string_view{scalarType}) != scalarTypes.end() &&
+           (extras == "PerturbExtras::Disable" || extras == "PerturbExtras::SimpleCompression" ||
+            extras == "PerturbExtras::Bad") &&
+           firstField == "PrecisionInBits:";
+}
+
+void
+RemoveObsoleteNativeOrbitCache(const std::filesystem::path &metadata)
+{
+    const auto sibling = [&](GrowableVectorTypes type) {
+        auto path = metadata;
+        path.replace_extension(GetFileExtension(type));
+        return path;
+    };
+    const std::array paths{sibling(GrowableVectorTypes::GPUReferenceIter),
+                           sibling(GrowableVectorTypes::LAInfoDeep),
+                           sibling(GrowableVectorTypes::LAStageInfo),
+                           metadata};
+
+    for (const auto &path : paths) {
+        std::error_code error;
+        const auto status = std::filesystem::symlink_status(path, error);
+        if (status.type() != std::filesystem::file_type::not_found &&
+            (error || !std::filesystem::is_regular_file(status))) {
+            FractalSharkLog::LogLine(__FILE__, __LINE__)
+                << L"Cannot remove obsolete native reference cache entry: "
+                << Environment::FromFsPath(path);
+            return;
+        }
+    }
+
+    // Keep the metadata as the version marker until all companions are gone.
+    // A locked file leaves the entry eligible for cleanup on the next load.
+    for (const auto &path : paths) {
+        std::error_code error;
+        std::filesystem::remove(path, error);
+        if (error) {
+            FractalSharkLog::LogLine(__FILE__, __LINE__)
+                << L"Cannot remove obsolete native reference cache entry: "
+                << Environment::FromFsPath(path);
+            return;
+        }
+    }
+}
 
 mp_bitcnt_t
 CpuReferencePrecisionBits(uint64_t requestedBits, RefOrbitCalc::ReuseMode reuse)
@@ -3257,6 +3328,19 @@ void
 RefOrbitCalc::LoadAllOrbits()
 {
     std::lock_guard lk(m_PerturbationMutex);
+
+    // Identify obsolete entries before attempting any typed load. Evict them
+    // after the scan so removals cannot affect directory iteration.
+    std::vector<std::filesystem::path> obsoleteMetadata;
+    const auto metadataExtension = GetFileExtension(GrowableVectorTypes::Metadata);
+    for (const auto &entry : std::filesystem::directory_iterator(".")) {
+        if (entry.path().extension() == metadataExtension && IsObsoleteNativeOrbitCache(entry.path())) {
+            obsoleteMetadata.push_back(entry.path());
+        }
+    }
+    for (const auto &metadata : obsoleteMetadata) {
+        RemoveObsoleteNativeOrbitCache(metadata);
+    }
 
     // Each native cache is an independent input boundary. A cache left
     // incomplete in the existing persistence window must not prevent loading

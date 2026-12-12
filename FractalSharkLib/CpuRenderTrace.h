@@ -76,6 +76,7 @@ struct CpuTraceRow {
     CpuTraceComplex m_ZCoeff;
     CpuTraceComplex m_CCoeff;
     CpuTraceNumber m_Threshold;
+    CpuTraceNumber m_OffsetThreshold;
 };
 
 struct CpuTraceStage {

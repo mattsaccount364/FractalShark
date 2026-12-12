@@ -135,10 +135,12 @@ private structure Row where
   zCoeff : Point
   cCoeff : Point
   threshold : Rat
+  offsetThreshold : Rat
 
 private def readRow (obj : Json) : Checked Row := do
   return ⟨← natural obj "length", ← natural obj "fallback", ← point (← field obj "reference"),
-    ← point (← field obj "zCoeff"), ← point (← field obj "cCoeff"), ← number (← field obj "threshold")⟩
+    ← point (← field obj "zCoeff"), ← point (← field obj "cCoeff"), ← number (← field obj "threshold"),
+    ← number (← field obj "offsetThreshold")⟩
 
 private structure Stage where
   threshold : Rat
@@ -225,6 +227,7 @@ private def expand (samples : Array Point) (stages : Array Stage) (cuts : Array 
         let indices ← item cuts event.stage "LA partition"
         let row ← item stage.rows event.slot "LA row"
         require (row.length = event.length && chebyshev offset < stage.threshold &&
+          chebyshev offset < row.offsetThreshold &&
           !event.escaped && event.magnitude.isNone) "LA step disagrees with its emitted row"
         item indices event.slot "LA raw boundary"
       | 2 => do
@@ -263,7 +266,7 @@ private def expand (samples : Array Point) (stages : Array Stage) (cuts : Array 
   return (observed.toList, coeffError)
 
 private def run (obj : Json) : Checked Json := do
-  require ((← natural obj "version") = 1) "unknown CPU trace version"
+  require ((← natural obj "version") = 2) "unknown CPU trace version"
   let columns ← natural obj "columns"
   let rows ← natural obj "rows"
   let limit ← natural obj "limit"

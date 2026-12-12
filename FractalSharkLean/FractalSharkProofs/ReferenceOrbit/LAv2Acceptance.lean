@@ -54,10 +54,10 @@ noncomputable def stage0Thresholds (sample : ℕ → ℂ) (preparedScale offsetS
   | k + 1 => (stage0Thresholds sample preparedScale offsetScale k).step
     (coefficients sample k) (sample (k + 1)) preparedScale offsetScale
 
-/-- The stage compares the offset against the first row's construction
-limit. The current row supplies the prepared limit. Both comparisons are strict. -/
+/-- Admitted inputs pass the stage offset gate and both row-local gates.
+The smaller offset limit is the one used in the enclosure. -/
 def Accepts (row : Thresholds) (stageOffset : ℝ) (prepared offset : ℂ) : Prop :=
-  chebyshev prepared < row.prepared ∧ chebyshev offset < stageOffset
+  chebyshev prepared < row.prepared ∧ chebyshev offset < min stageOffset row.offset
 
 private theorem chebyshev_nonneg (z : ℂ) : 0 ≤ chebyshev z :=
   (abs_nonneg z.re).trans (le_max_left _ _)
@@ -182,7 +182,6 @@ every prefix under the short-row and exact-arithmetic hypotheses. `href`
 is needed on the complete reference span, including its endpoint. -/
 theorem stage0_norm1_error_le (sample : ℕ → ℂ) (anchor delta offset : ℂ) {tail : ℕ}
     {stageOffset : ℝ} (hshort : tail + 1 ≤ 8)
-    (hstage : stageOffset ≤ (stage0Thresholds sample defaultScale defaultScale tail).offset)
     (haccept : Accepts (stage0Thresholds sample defaultScale defaultScale tail) stageOffset
       (prepare (sample 0) delta) offset)
     (href : ∀ k, k < tail + 1 → sample (k + 1) = sample k ^ 2 + anchor)
@@ -193,11 +192,12 @@ theorem stage0_norm1_error_le (sample : ℕ → ℂ) (anchor delta offset : ℂ)
   let limits := stage0Thresholds sample defaultScale defaultScale tail
   have hp : norm1 (prepare (sample 0) delta) ≤ 2 * limits.prepared :=
     (norm1_le_twice_chebyshev _).trans (by linarith only [haccept.1])
-  have hc : norm1 offset ≤ 2 * stageOffset :=
+  have hgate : chebyshev offset < min stageOffset limits.offset := haccept.2
+  have hc : norm1 offset ≤ 2 * min stageOffset limits.offset :=
     (norm1_le_twice_chebyshev _).trans (by linarith only [haccept.2])
   have hd (k : ℕ) (hk : k < tail) : norm1 (linearDelta sample delta offset k) ≤ displacementCap :=
     (linearDelta_le sample delta offset k hp hc).trans
-      (short_deltaCap_le sample hk ((chebyshev_nonneg offset).trans haccept.2.le) hstage
+      (short_deltaCap_le sample hk ((chebyshev_nonneg offset).trans hgate.le) (min_le_right _ _)
         ((chebyshev_nonneg _).trans haccept.1.le) (hbounded (k + 1) (by omega) (by omega)))
   have herror (k : ℕ) (hfit : k ≤ tail + 1) :
       norm1 (idealValue sample delta offset k - exactValue sample delta offset k) ≤ shortError k := by
@@ -236,7 +236,6 @@ theorem stage0_norm1_error_le (sample : ℕ → ℂ) (anchor delta offset : ℂ)
 /-- The concrete endpoint theorem, also valid for every nonempty prefix. -/
 theorem stage0_delta_error_le (sample : ℕ → ℂ) (anchor delta offset : ℂ) {tail : ℕ}
     {stageOffset : ℝ} (hshort : tail + 1 ≤ 8)
-    (hstage : stageOffset ≤ (stage0Thresholds sample defaultScale defaultScale tail).offset)
     (haccept : Accepts (stage0Thresholds sample defaultScale defaultScale tail) stageOffset
       (prepare (sample 0) delta) offset)
     (href : ∀ k, k < tail + 1 → sample (k + 1) = sample k ^ 2 + anchor)
@@ -245,7 +244,7 @@ theorem stage0_delta_error_le (sample : ℕ → ℂ) (anchor delta offset : ℂ)
     ‖exactDelta sample delta offset (k + 1) - linearDelta sample delta offset k‖ ≤
       shortRowTolerance := by
   rw [norm_sub_rev]
-  have h := stage0_norm1_error_le sample anchor delta offset hshort hstage haccept href hbounded
+  have h := stage0_norm1_error_le sample anchor delta offset hshort haccept href hbounded
     (show k + 1 ≤ tail + 1 by omega)
   simp only [idealValue, exactValue, add_sub_add_left_eq_sub] at h
   exact (Complex.norm_le_abs_re_add_abs_im _).trans h
@@ -254,7 +253,6 @@ theorem stage0_delta_error_le (sample : ℕ → ℂ) (anchor delta offset : ℂ)
 skipped update whose LA value is inside the certified radius margin. -/
 theorem stage0_no_escape (sample : ℕ → ℂ) (anchor delta offset : ℂ) {tail : ℕ}
     {stageOffset : ℝ} (hshort : tail + 1 ≤ 8)
-    (hstage : stageOffset ≤ (stage0Thresholds sample defaultScale defaultScale tail).offset)
     (haccept : Accepts (stage0Thresholds sample defaultScale defaultScale tail) stageOffset
       (prepare (sample 0) delta) offset)
     (href : ∀ k, k < tail + 1 → sample (k + 1) = sample k ^ 2 + anchor)
@@ -263,7 +261,7 @@ theorem stage0_no_escape (sample : ℕ → ℂ) (anchor delta offset : ℂ) {tai
     (hmargin : ‖idealValue sample delta offset length‖ + shortRowTolerance ≤ 16) :
     Complex.normSq (exactValue sample delta offset length) ≤ 256 :=
   Escape.no_escape_of_enclosure ((Complex.norm_le_abs_re_add_abs_im _).trans
-    (stage0_norm1_error_le sample anchor delta offset hshort hstage haccept href hbounded hprefix))
+    (stage0_norm1_error_le sample anchor delta offset hshort haccept href hbounded hprefix))
     hmargin
 
 /-- Start with both offset gates and tighten the two radii together. A
@@ -427,8 +425,9 @@ theorem certified_commit_le {p : Prefix} {s : State p} {row : Row} {anchor offse
     (hbudget : certifiedBound b referenceBudget limits parameterError incoming reset ≤ tolerance) :
     norm1 ((b.commit reset hnext).value - orbit target (b.commit reset hnext).iteration) ≤ tolerance := by
   have hp := b.prepared_le_of_lt haccept.1
+  have hgate : chebyshev offset < limits.offset := haccept.2.trans_le (min_le_right _ _)
   have hc : norm1 offset ≤ 2 * limits.offset :=
-    (norm1_le_twice_chebyshev _).trans (by linarith only [haccept.2])
+    (norm1_le_twice_chebyshev _).trans (by linarith only [hgate])
   have hrefSpanned (k : ℕ) : 0 ≤ spanBudget s.cursor referenceBudget k := by
     unfold spanBudget
     split

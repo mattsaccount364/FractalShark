@@ -185,6 +185,10 @@ NCU or GPU/architecture change, confirm the metric families exist with
 
 ## Notes And Generated Files
 
+Generated cache formats support the current version only. Bump the cache version when the stored
+layout changes. Automatically discard confirmed obsolete cache entries on load and regenerate them
+on demand. Apply this policy to generated caches.
+
 Do not create or update investigation notes, ad hoc analysis Markdown, validation reports, or
 similar documents unless the user explicitly requests them. Report findings and validation results
 in the conversation instead. Leave existing investigation notes untouched unless requested.

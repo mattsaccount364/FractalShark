@@ -188,6 +188,7 @@ struct EvaluationReference {
     EvaluationStep
     getLA(uint64_t index,
           const FloatComplex<double> &deltaZ,
+          const FloatComplex<double> &,
           uint64_t j,
           uint64_t iterations,
           uint64_t maxIterations)

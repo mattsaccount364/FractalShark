@@ -143,7 +143,8 @@ def stepMargins {p : Prefix} {table : LAv2Handoff.Table p} {anchor offset : ℂ}
   | .accepted row entry .. =>
     ∀ k, 1 ≤ k → k ≤ row.length →
       ‖LAv2Handoff.idealValue (LAv2Handoff.spanSample p s.state.cursor) s.state.delta offset k‖ +
-        entry.intermediateBound c referenceBudget (table.stageThreshold s.level) incoming k ≤ 16
+        entry.intermediateBound c referenceBudget (min (table.stageThreshold s.level) row.offsetThreshold)
+          incoming k ≤ 16
 
 theorem step_no_escape {p : Prefix} {table : LAv2Handoff.Table p} {anchor offset c : ℂ}
     {limit : ℕ} {s t : LAv2Handoff.Location table}
@@ -157,7 +158,7 @@ theorem step_no_escape {p : Prefix} {table : LAv2Handoff.Table p} {anchor offset
   cases step with
   | skipStage _ _ _ heq => rw [heq] at hhi; omega
   | fallback _ _ _ _ _ _ _ heq => rw [heq] at hhi; omega
-  | accepted row entry _ _ _ _ hg _ reset _ _ readable commit =>
+  | accepted row entry _ _ _ _ hg ho _ reset _ _ readable commit =>
     have hend : t.state.iteration = s.state.iteration + row.length := by
       rw [commit]
       unfold LAv2Handoff.Block.commit
@@ -167,7 +168,7 @@ theorem step_no_escape {p : Prefix} {table : LAv2Handoff.Table p} {anchor offset
     have hpos : 1 ≤ k := by dsimp [k]; omega
     have hn : s.state.iteration + k = n := by dsimp [k]; omega
     rw [← hn]
-    exact block_no_escape entry referenceBudget href _ hg hin hk (margins k hpos hk)
+    exact block_no_escape entry referenceBudget href _ (lt_min hg ho) hin hk (margins k hpos hk)
 
 def TraceMargins {p : Prefix} {table : LAv2Handoff.Table p} {anchor offset : ℂ}
     {limit : ℕ} {s t : LAv2Handoff.Location table} (c : ℂ)

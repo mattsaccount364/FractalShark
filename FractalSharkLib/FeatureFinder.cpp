@@ -2347,6 +2347,7 @@ FeatureFinder<IterType, T, PExtras>::Evaluate_LA(
         if (laRef.IsLAStageInvalid(currentLAStage, dc)) {
             const auto stageEntry = laRef.getLA(laIndex,
                                                 state.dz,
+                                                dc,
                                                 stageRefIteration,
                                                 static_cast<IterType>(state.iteration),
                                                 static_cast<IterType>(cap));
@@ -2359,6 +2360,7 @@ FeatureFinder<IterType, T, PExtras>::Evaluate_LA(
             // Get LA step descriptor for this block
             auto las = laRef.getLA(laIndex,
                                    state.dz,
+                                   dc,
                                    static_cast<IterType>(state.refIteration),
                                    static_cast<IterType>(state.iteration),
                                    static_cast<IterType>(cap));

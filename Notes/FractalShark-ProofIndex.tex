@@ -367,8 +367,8 @@ executable entry points.
   \code{ScalarRebase.\allowbreak Result.\allowbreak sampleError\_\allowbreak le},
   \code{ScalarRebase.\allowbreak run\_\allowbreak exact}.
 \item[Acceptance thresholds and absolute error.] Stage~0 prefix restrictions,
-  an eight-update error and bailout margin, a reachable later-row offset
-  mismatch, and a uniform endpoint certificate under supplied arithmetic allowances.
+  an eight-update error and bailout margin, a reachable row-local fallback,
+  and a uniform endpoint certificate under supplied arithmetic allowances.
   See \cref{subsec:reference-orbit-proof-la-acceptance}.
 
   Module \code{LAv2Acceptance}.
@@ -378,7 +378,8 @@ executable entry points.
   \code{LAv2Acceptance.\allowbreak stage0\_\allowbreak no\_\allowbreak escape},
   \code{LAv2Acceptance.\allowbreak first\_\allowbreak certified\_\allowbreak halvings},
   \code{LAv2Acceptance.\allowbreak certified\_\allowbreak commit\_\allowbreak le},
-  \code{later\_row\_\allowbreak accepted\_above\_\allowbreak offset\_limit}.
+  \code{later\_row\_\allowbreak offset\_falls\_back},
+  \code{scalar\_fallback\_\allowbreak meets\_tolerance}.
 \item[Escape and the CUDA iteration buffer.] Bailout margins for individual and skipped updates, and conditional equality of the stored per-sample and direct counts.
   See \cref{subsec:reference-orbit-proof-escape-count,subsec:cuda-la-v2-buffer-proof}.
 

@@ -243,23 +243,24 @@ The LA~v2 algorithm approximates the perturbation delta after multiple
 iterations as a linear function of two quantities: a nonlinearly transformed
 input perturbation and the parameter offset.  Concretely, each LA entry stores
 a reference orbit value \(z_\mathrm{ref}\) together with two complex
-coefficients \code{ZCoeff} and \code{CCoeff}. Runtime rows describe the
-prepared-input domain and traversal metadata:
+coefficients \code{ZCoeff} and \code{CCoeff}. Runtime rows record the
+input limits and traversal metadata:
 \begin{itemize}
   \item \code{LAThreshold} bounds the prepared perturbation.
+  \item \code{LAThresholdC} bounds the parameter offset for the row.
   \item \code{StepLength}, denoted $\ell$, counts the original
         Mandelbrot iterations covered by the entry.
   \item \code{NextStageLAIndex} identifies the same starting boundary
         in the next finer stage, or in the raw orbit for stage~0.
 \end{itemize}
-Construction keeps \code{LAThresholdC}, the parameter-offset bound, and
-\code{MinMag}, the boundary-detection state, in a parallel
-\code{LAConstructionInfo} table. A local \code{LAConstructionEntry}
-combines that metadata with a runtime row while building maps; neither field
-is carried in every runtime row. Each stage stores its starting array offset
+Construction keeps \code{MinMag}, the boundary-detection state, in a
+parallel \code{LAConstructionInfo} table. A local \code{LAConstructionEntry}
+combines that metadata with a runtime row while building maps. Each stage stores its starting array offset
 \code{LAIndex}, its number of evaluable entries \code{MacroItCount}, and
-a cached \code{LAThresholdC} copied from its first construction entry.
-The stage gate therefore reads one cached bound instead of construction data.
+a cached \code{LAThresholdC} copied from its first row for early stage rejection.
+The row limit accompanies the coefficients on the CPU, on the GPU, and in
+the native cache. Native cache loading evicts bundles with the retired
+\code{0.545} layout before reading any of their binary tables.
 An additional terminal
 entry stores the reference at the final endpoint. The reference of
 entry~$j+1$, including that terminal entry, reconstructs the output of
@@ -509,11 +510,11 @@ parameter offset satisfies the validity bound \eqref{eq:la-threshold-c}:
   \quad\Longrightarrow\quad
   \text{skip this stage entirely.}
 \]
-The gate uses the cached \code{LAThresholdC} copied from the \emph{first
-construction entry} of the stage. Parameter validity and prepared-delta validity
-are separate
-conditions: a small prepared delta does not compensate for an excessive
-parameter offset. Equality rejects the stage or prepared delta.
+The stage gate uses the cached \code{LAThresholdC} from the first row.
+For each row that traversal reaches, \code{getLA} checks that row's own
+\code{LAThresholdC} before preparing the displacement. An admitted row
+therefore requires an offset strictly below both the stage and row limits,
+and a prepared displacement strictly below \code{LAThreshold}.
 Threshold scales are constructed from their configured exponents in
 the generation scalar type by \code{LAParametersRuntime}, preserving
 that type's exponent range.
@@ -813,9 +814,9 @@ from the resulting stage~0 array by the same composition operation.
 \paragraph{Descent, fallback, and rebasing.}
 Evaluation starts at the coarsest stage. A first-entry parameter gate
 can skip that stage entirely. Otherwise \code{getLA} rejects a block
-if its full step length exceeds the remaining iteration budget or
-its prepared delta reaches the validity threshold. Neither failure
-partially applies the block. Instead, its \code{NextStageLAIndex}
+if its full step length exceeds the remaining iteration budget, its
+parameter offset reaches the row limit, or its prepared delta reaches the
+prepared limit. A rejected row leaves the pixel state unchanged. Its \code{NextStageLAIndex}
 becomes the entry index for the next finer stage. At stage~0 the same
 field gives the raw reference index for the perturbation tail.
 
@@ -841,6 +842,9 @@ for stage from coarsest to finest, if reference is valid:
     while n < iterationLimit:
         entry = stage[j]
         if n + entry.StepLength > iterationLimit:
+            referenceIndex = entry.NextStageLAIndex
+            break
+        if normInfinity(deltaC) >= entry.LAThresholdC:
             referenceIndex = entry.NextStageLAIndex
             break
         prepared = deltaZ * (2 * entry.Ref + deltaZ)

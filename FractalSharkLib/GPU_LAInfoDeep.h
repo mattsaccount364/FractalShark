@@ -25,10 +25,11 @@ CheckRowLayout()
     static_assert(offsetof(CpuRow, ZCoeff) == offsetof(GpuRow, ZCoeff));
     static_assert(offsetof(CpuRow, CCoeff) == offsetof(GpuRow, CCoeff));
     static_assert(offsetof(CpuRow, LAThreshold) == offsetof(GpuRow, LAThreshold));
+    static_assert(offsetof(CpuRow, LAThresholdC) == offsetof(GpuRow, LAThresholdC));
     static_assert(offsetof(CpuRow, LAi) == offsetof(GpuRow, LAi));
     if constexpr (std::is_same_v<typename CpuRow::HDRFloat, ::HDRFloat<float>> &&
                   std::is_same_v<decltype(CpuRow{}.LAi.StepLength), uint32_t>) {
-        static_assert(sizeof(CpuRow) == 52 && sizeof(GpuRow) == 52);
+        static_assert(sizeof(CpuRow) == 60 && sizeof(GpuRow) == 60);
         static_assert(std::is_trivially_copyable_v<CpuRow> && std::is_trivially_copyable_v<GpuRow>);
     }
 }
@@ -49,6 +50,7 @@ public:
     HDRFloatComplex ZCoeff;
     HDRFloatComplex CCoeff;
     HDRFloat LAThreshold;
+    HDRFloat LAThresholdC;
     LAInfoI<IterType> LAi;
 
     GPU_LAInfoDeep() = default;
@@ -81,6 +83,7 @@ GPU_LAInfoDeep<IterType, Float, SubType>::operator=(
 
     this->Ref = HDRFloatComplex(other.Ref);
     this->LAThreshold = HDRFloat(other.LAThreshold);
+    this->LAThresholdC = HDRFloat(other.LAThresholdC);
     this->ZCoeff = HDRFloatComplex(other.ZCoeff);
     this->CCoeff = HDRFloatComplex(other.CCoeff);
     this->LAi = other.LAi;
@@ -97,6 +100,7 @@ GPU_LAInfoDeep<IterType, Float, SubType>::operator=(
 
     this->Ref = HDRFloatComplex(other.Ref);
     this->LAThreshold = HDRFloat(other.LAThreshold);
+    this->LAThresholdC = HDRFloat(other.LAThresholdC);
     this->ZCoeff = HDRFloatComplex(other.ZCoeff);
     this->CCoeff = HDRFloatComplex(other.CCoeff);
     this->LAi = other.LAi;

@@ -131,11 +131,12 @@ public:
     CUDA_CRAP bool IsLAStageInvalid(IterType stageIndex, HDRFloatComplex dc) const;
     CUDA_CRAP IterType getLAIndex(IterType CurrentLAStage) const;
     CUDA_CRAP IterType getMacroItCount(IterType CurrentLAStage) const;
-    CUDA_CRAP GPU_LAstep<IterType, Float, SubType> getLA(IterType LAIndex,
-                                                         HDRFloatComplex dz,
-                                                         IterType j,
+    CUDA_CRAP GPU_LAstep<IterType, Float, SubType> getLA(IterType laIndex,
+                                                         HDRFloatComplex deltaZ,
+                                                         const HDRFloatComplex &deltaC,
+                                                         IterType stageIteration,
                                                          IterType iterations,
-                                                         IterType max_iterations) const;
+                                                         IterType maxIterations) const;
 };
 
 template <typename IterType, class Float, class SubType>
@@ -351,34 +352,29 @@ GPU_LAReference<IterType, Float, SubType>::getMacroItCount(IterType CurrentLASta
 
 template <typename IterType, class Float, class SubType>
 CUDA_CRAP GPU_LAstep<IterType, Float, SubType>
-GPU_LAReference<IterType, Float, SubType>::getLA(IterType LAIndex,
-                                                 HDRFloatComplex dz,
-                                                 /*HDRFloatComplex dc, */ IterType j,
+GPU_LAReference<IterType, Float, SubType>::getLA(IterType laIndex,
+                                                 HDRFloatComplex deltaZ,
+                                                 const HDRFloatComplex &deltaC,
+                                                 IterType stageIteration,
                                                  IterType iterations,
-                                                 IterType max_iterations) const
+                                                 IterType maxIterations) const
 {
-
-    const IterType LAIndexj = LAIndex + j;
-    const LAInfoI<IterType> &LAIj = LAs[LAIndexj].GetLAi();
-
+    const IterType entryIndex = laIndex + stageIteration;
+    const auto &entry = LAs[entryIndex];
+    const LAInfoI<IterType> &metadata = entry.GetLAi();
     GPU_LAstep<IterType, Float, SubType> las;
-
-    const IterType l = LAIj.StepLength;
-    const bool usable = iterations + l <= max_iterations;
-
+    const bool usable = iterations + metadata.StepLength <= maxIterations &&
+                        !FractalShark::LA::IsThresholdExceeded(deltaC, entry.LAThresholdC);
     if (usable) {
-        const GPU_LAInfoDeep<IterType, Float, SubType> &LAj = LAs[LAIndexj];
-
-        las = LAj.Prepare(dz);
-
+        las = entry.Prepare(deltaZ);
         if (!las.unusable) {
-            las.LAjdeep = &LAj;
-            las.Refp1Deep = LAs[LAIndexj + 1].getRef();
-            las.step = LAIj.StepLength;
+            las.LAjdeep = &entry;
+            las.Refp1Deep = LAs[entryIndex + 1].getRef();
+            las.step = metadata.StepLength;
         }
     }
 
-    las.nextStageLAindex = LAIj.NextStageLAIndex;
+    las.nextStageLAindex = metadata.NextStageLAIndex;
 
     return las;
 }

@@ -8,14 +8,18 @@ namespace FractalSharkProofs.ReferenceOrbit.LAv2Acceptance
 
 open LAv2Handoff
 
--- The two gates use independent max-component comparisons and reject equality.
+-- Prepared displacement, stage offset and row offset all reject equality.
 example (limits : Thresholds) (stageOffset : ℝ) (prepared offset : ℂ)
     (h : chebyshev prepared = limits.prepared) : ¬ Accepts limits stageOffset prepared offset :=
   fun accepted => (ne_of_lt accepted.1) h
 
 example (limits : Thresholds) (stageOffset : ℝ) (prepared offset : ℂ)
     (h : chebyshev offset = stageOffset) : ¬ Accepts limits stageOffset prepared offset :=
-  fun accepted => (ne_of_lt accepted.2) h
+  fun accepted => (ne_of_lt (accepted.2.trans_le (min_le_left _ _))) h
+
+example (limits : Thresholds) (stageOffset : ℝ) (prepared offset : ℂ)
+    (h : chebyshev offset = limits.offset) : ¬ Accepts limits stageOffset prepared offset :=
+  fun accepted => (ne_of_lt (accepted.2.trans_le (min_le_right _ _))) h
 
 -- A one-update row evaluates the exact perturbation, with no omitted square.
 example (sample : ℕ → ℂ) (delta offset : ℂ) :
@@ -48,7 +52,7 @@ private theorem fine_eq : fine = ⟨1 / 2 ^ 27, 2 * defaultScale / 11⟩ := by
 
 private theorem fine_accepts : Accepts fine fine.offset (prepare (reference 0) 0) (t : ℂ) := by
   rw [fine_eq]
-  norm_num [Accepts, prepare, chebyshev, max_def, reference, defaultScale, t]
+  norm_num [Accepts, prepare, chebyshev, max_def, reference, defaultScale, t, min_self]
 
 -- The single-threaded uncompressed partition for a 65-update prefix has
 -- sixteen four-update rows and one final one-update row. The coarse row
@@ -101,12 +105,12 @@ theorem default_gate_exceeds_tighter_tolerance :
 example : ‖exactDelta reference 0 (t : ℂ) 4 - linearDelta reference 0 (t : ℂ) 3‖ ≤
     shortRowTolerance :=
   stage0_delta_error_le reference (-2) 0 (t : ℂ) (tail := 3) (stageOffset := fine.offset)
-    (by decide) le_rfl fine_accepts (fun k _ => reference_step k) (fun k _ _ => reference_abs_le k)
+    (by decide) fine_accepts (fun k _ => reference_step k) (fun k _ _ => reference_abs_le k)
     (le_refl 3)
 
 example : Complex.normSq (exactValue reference 0 (t : ℂ) 4) ≤ 256 := by
   apply stage0_no_escape reference (-2) 0 (t : ℂ) (tail := 3) (stageOffset := fine.offset)
-    (by decide) le_rfl fine_accepts (fun k _ => reference_step k) (fun k _ _ => reference_abs_le k)
+    (by decide) fine_accepts (fun k _ => reference_step k) (fun k _ _ => reference_abs_le k)
     (le_refl 4)
   have h : idealValue reference 0 (t : ℂ) 4 = ((2 - 43 * t : ℝ) : ℂ) := by
     apply Complex.ext <;>
@@ -133,7 +137,8 @@ example :
         tighterTolerance := by
   rw [fine_eq]
   constructor
-  · norm_num [candidateThresholds, Accepts, prepare, chebyshev, max_def, defaultScale, reference]
+  · norm_num [candidateThresholds, Accepts, prepare, chebyshev, max_def, defaultScale, reference,
+      min_self]
   · norm_num [candidateThresholds, uniformBound, uniformMagnitude, deltaCap, coefficients,
       reference, defaultScale, tighterTolerance, norm1, Complex.mul_re, Complex.mul_im,
       Complex.add_re, Complex.add_im]

@@ -70,16 +70,18 @@ private theorem offset_between :
   norm_num [offset, chebyshev, max_def]
 
 private noncomputable def firstRow : Row :=
-  ⟨1, coefficients (spanSample referencePrefix firstCursor) 1, firstLimits.prepared, 0⟩
+  ⟨1, coefficients (spanSample referencePrefix firstCursor) 1, firstLimits.prepared, firstLimits.offset, 0⟩
 
 private noncomputable def secondRow : Row :=
-  ⟨1, coefficients (spanSample referencePrefix secondCursor) 1, secondLimits.prepared, 2⟩
+  ⟨1, coefficients (spanSample referencePrefix secondCursor) 1, secondLimits.prepared,
+    secondLimits.offset, 2⟩
 
 private noncomputable def coarseLimits : Thresholds :=
   firstLimits.composite secondLimits firstRow.stored (reference 2) defaultScale defaultScale
 
 private noncomputable def coarseRow : Row :=
-  ⟨3, firstRow.stored.composite (reference 2) secondRow.stored, coarseLimits.prepared, 0⟩
+  ⟨3, firstRow.stored.composite (reference 2) secondRow.stored, coarseLimits.prepared,
+    coarseLimits.offset, 0⟩
 
 private theorem coarse_rejects : coarseLimits.offset ≤ chebyshev (offset : ℂ) := by
   have hcoeff : firstRow.stored.cCoeff = ((-63 / 64 : ℝ) : ℂ) := by
@@ -172,8 +174,7 @@ private noncomputable def secondBlock : Block mid.state secondRow anchor (offset
   rw [reference_two, firstOutput_eq, secondLimits_eq]
   norm_num [chebyshev, prepare, max_def, Complex.mul_re, Complex.mul_im, Complex.add_re, Complex.add_im]
 
-private noncomputable def finish : Location table :=
-  ⟨1, 0, secondBlock.commit true (fun h => by cases h), rfl⟩
+private noncomputable def scalarStart : Location table := ⟨0, 2, mid.state, rfl⟩
 
 private noncomputable def toFirst :
     Transition table anchor (offset : ℂ) 4 (initial table (by decide) rfl) start :=
@@ -181,23 +182,110 @@ private noncomputable def toFirst :
 
 private noncomputable def firstJump : Transition table anchor (offset : ℂ) 4 start mid := by
   refine Transition.accepted firstRow firstBlock (by decide) rfl rfl (by decide)
-    offset_between.2 rfl false ?_ rfl (fun _ => by decide) rfl
+    offset_between.2 offset_between.2 rfl false ?_ rfl (fun _ => by decide) rfl
   simp only [Bool.false_eq_true, false_iff]
   exact fun h => h.elim first_no_rebase (by decide)
 
-private noncomputable def secondJump : Transition table anchor (offset : ℂ) 4 mid finish := by
-  refine Transition.accepted secondRow secondBlock (by decide) rfl rfl (by decide)
-    offset_between.2 rfl true ?_ rfl (fun h => by cases h) rfl
-  exact ⟨fun _ => Or.inr (by decide), fun _ => rfl⟩
+private noncomputable def secondFallback : Transition table anchor (offset : ℂ) 4 mid scalarStart :=
+  Transition.fallback secondRow rfl rfl rfl offset_between.2 (.inr (.inl offset_between.1.le))
+    (by decide) rfl
 
-/-- The later row is reached from the fresh pixel and accepted at the same
-level even though its own construction offset limit is strictly exceeded. -/
-theorem later_row_accepted_above_offset_limit :
-    Nonempty (Trace table anchor (offset : ℂ) 4 (initial table (by decide) rfl) finish) ∧
-      Nonempty (Transition table anchor (offset : ℂ) 4 mid finish) ∧
-      secondLimits.offset < chebyshev (offset : ℂ) :=
-  ⟨⟨.snoc (.snoc (.snoc (.nil _) toFirst) firstJump) secondJump⟩, ⟨secondJump⟩, offset_between.1⟩
+/-- The first row runs from the fresh pixel. The second passes the stage and
+prepared gates but fails its offset gate, leaving the pixel at raw index 2. -/
+theorem later_row_offset_falls_back :
+    Nonempty (Trace table anchor (offset : ℂ) 4 (initial table (by decide) rfl) scalarStart) ∧
+      scalarStart.state = mid.state ∧ scalarStart.state.iteration = 2 ∧ scalarStart.slot = 2 ∧
+      chebyshev (table.prepared mid.state) < secondRow.preparedThreshold ∧
+      secondRow.offsetThreshold < chebyshev (offset : ℂ) :=
+  ⟨⟨.snoc (.snoc (.snoc (.nil _) toFirst) firstJump) secondFallback⟩,
+    rfl, rfl, rfl, secondBlock.prepared_lt, offset_between.1⟩
 
-#print axioms later_row_accepted_above_offset_limit
+private noncomputable def pixelParameter : ℝ := -127 / 128 + offset
+private noncomputable def advance (z : ℝ) : ℝ := z ^ 2 + pixelParameter
+private noncomputable def firstDelta : ℝ := -33557610177 / 2 ^ 59
+private noncomputable def afterFirstValue : ℝ := -127 / 2 ^ 14 + firstDelta
+
+private theorem scalar_evaluated_real (s : State referencePrefix) {z : ℝ}
+    (hz : s.value = (z : ℂ)) :
+    ScalarRebase.evaluated ScalarRebase.exact (offset : ℂ) s = (advance z : ℂ) := by
+  have h := ScalarRebase.step_residual (reference s.cursor.val) (reference (s.cursor.val + 1))
+    anchor (offset : ℂ) s.delta
+  change ScalarRebase.evaluated ScalarRebase.exact (offset : ℂ) s -
+    (s.value ^ 2 + (anchor + (offset : ℂ))) = _ at h
+  have href : reference (s.cursor.val + 1) = reference s.cursor.val ^ 2 + anchor := rfl
+  rw [href, sub_self] at h
+  rw [sub_eq_zero.mp h, hz]
+  simp only [advance, pixelParameter, anchor, Complex.ofReal_add, Complex.ofReal_pow]
+
+private theorem scalar_start_value : scalarStart.state.value = (afterFirstValue : ℂ) := by
+  change reference 2 + firstBlock.output = _
+  rw [reference_two, firstOutput_eq]
+  simp only [afterFirstValue, firstDelta, Complex.ofReal_add]
+
+private theorem fourth_exact :
+    orbit (anchor + (offset : ℂ)) 4 = (advance (advance (advance pixelParameter)) : ℂ) := by
+  apply Complex.ext <;>
+    norm_num [orbit, advance, pixelParameter, anchor, offset, pow_two, Complex.mul_re,
+      Complex.mul_im, Complex.add_re, Complex.add_im]
+
+/-- The patched trace uses two scalar updates from the carried first jump.
+Both updates stay within the bailout disk and the result meets the budget. -/
+theorem scalar_fallback_meets_tolerance :
+    (ScalarRebase.run ScalarRebase.exact (offset : ℂ) 2 scalarStart.state).observed = (4, none) ∧
+    (ScalarRebase.run ScalarRebase.exact (offset : ℂ) 2 scalarStart.state).error
+      (anchor + (offset : ℂ)) < 1 / 2 ^ 48 := by
+  let next := ScalarRebase.commit ScalarRebase.exact (offset : ℂ) scalarStart.state
+  let last := ScalarRebase.commit ScalarRebase.exact (offset : ℂ) next
+  have heval₁ := scalar_evaluated_real scalarStart.state scalar_start_value
+  have hnext : next.value = (advance afterFirstValue : ℂ) :=
+    (ScalarRebase.exact_commit (offset : ℂ) scalarStart.state).trans heval₁
+  have heval₂ := scalar_evaluated_real next hnext
+  have hlast : last.value = (advance (advance afterFirstValue) : ℂ) :=
+    (ScalarRebase.exact_commit (offset : ℂ) next).trans heval₂
+  have hbail₁ : ¬ 256 < ScalarRebase.exact.normSq
+      (ScalarRebase.evaluated ScalarRebase.exact (offset : ℂ) scalarStart.state) := by
+    rw [heval₁]
+    norm_num [ScalarRebase.exact, Complex.normSq_apply, advance, afterFirstValue, firstDelta,
+      pixelParameter, offset]
+  have hbail₂ : ¬ 256 < ScalarRebase.exact.normSq
+      (ScalarRebase.evaluated ScalarRebase.exact (offset : ℂ) next) := by
+    rw [heval₂]
+    norm_num [ScalarRebase.exact, Complex.normSq_apply, advance, afterFirstValue, firstDelta,
+      pixelParameter, offset]
+  have hrun : ScalarRebase.run ScalarRebase.exact (offset : ℂ) 2 scalarStart.state = .limit last := by
+    rw [ScalarRebase.run, ite_eq_right hbail₁]
+    change ScalarRebase.run ScalarRebase.exact (offset : ℂ) 1 next = _
+    rw [ScalarRebase.run, ite_eq_right hbail₂]
+    rfl
+  have hcount : last.iteration = 4 := by
+    dsimp only [last, next]
+    rw [ScalarRebase.commit_iteration, ScalarRebase.commit_iteration]
+    rfl
+  rw [hrun]
+  simp only [ScalarRebase.Result.observed, ScalarRebase.Result.error, hcount, hlast, fourth_exact]
+  norm_num [norm1, advance, afterFirstValue, firstDelta, pixelParameter, offset]
+
+-- The retained secondBlock gives the old result if the row-local gate were
+-- ignored. It passes Prepare but loses one more square than the scalar path.
+theorem old_two_jumps_exceed_tolerance :
+    1 / 2 ^ 48 < norm1 (secondBlock.reconstructed - orbit (anchor + (offset : ℂ)) 4) := by
+  let z₂ : ℝ := -127 / 2 ^ 14
+  let z₃ : ℝ := -266322175 / 2 ^ 28
+  have hvalue : secondBlock.reconstructed =
+      ((z₃ ^ 2 - 127 / 128 + firstDelta * (2 * z₂ + firstDelta) * (2 * z₃) +
+        offset * (2 * z₃ + 1) : ℝ) : ℂ) := by
+    change reference 4 + (prepare (reference 2) firstBlock.output * (2 * reference 3 * 1) +
+      (offset : ℂ) * (2 * reference 3 * 1 + 1)) = _
+    rw [show reference 4 = reference 3 ^ 2 + anchor from rfl, reference_three, reference_two,
+      firstOutput_eq]
+    apply Complex.ext <;>
+      norm_num [prepare, z₂, z₃, firstDelta, anchor, offset, pow_two, Complex.mul_re,
+        Complex.mul_im, Complex.add_re, Complex.add_im, Complex.sub_re, Complex.sub_im]
+  rw [hvalue, fourth_exact]
+  norm_num [norm1, z₂, z₃, firstDelta, advance, pixelParameter, offset]
+
+#print axioms later_row_offset_falls_back
+#print axioms scalar_fallback_meets_tolerance
+#print axioms old_two_jumps_exceed_tolerance
 
 end FractalSharkProofs.ReferenceOrbit.LAv2Acceptance

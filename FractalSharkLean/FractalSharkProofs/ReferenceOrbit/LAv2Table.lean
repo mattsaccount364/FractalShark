@@ -146,7 +146,7 @@ theorem Generated.fallback_boundary {p : ScalarRebase.Prefix} {t : LAv2Handoff.T
   rw [g.boundary _ _ (by omega : level - 1 ≤ t.levels) hnext, g.boundary _ _ hmax hslot]
   exact congrArg some (Fin.ext hcut)
 
-/-- Rejection by the row length or preparation gate can move to the
+/-- Rejection by the row length, offset or preparation gate can move to the
 finer row without changing either the raw cursor or the pixel state. -/
 def Generated.fallback_step {p : ScalarRebase.Prefix} {t : LAv2Handoff.Table p}
     (g : Generated t) (s : LAv2Handoff.Location t) {anchor offset : ℂ} {limit : ℕ}
@@ -154,6 +154,7 @@ def Generated.fallback_step {p : ScalarRebase.Prefix} {t : LAv2Handoff.Table p}
     (hslot : s.slot < t.macroCount s.level) (hrow : t.row s.level s.slot = some row)
     (hgate : LAv2Handoff.chebyshev offset < t.stageThreshold s.level)
     (hunusable : limit < s.state.iteration + row.length ∨
+      row.offsetThreshold ≤ LAv2Handoff.chebyshev offset ∨
       row.preparedThreshold ≤ LAv2Handoff.chebyshev (t.prepared s.state))
     (hremaining : s.state.iteration < limit) :
     Σ next, LAv2Handoff.Transition t anchor offset limit s next := by

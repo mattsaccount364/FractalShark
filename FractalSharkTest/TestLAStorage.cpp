@@ -1,6 +1,8 @@
+#include "Fractal.h"
 #include "GPU_LAInfoDeep.h"
 #include "LAReference.h"
 #include "PerturbationResults.h"
+#include "RenderTestSupport.h"
 #include "TestFramework.h"
 
 #include <filesystem>
@@ -69,6 +71,7 @@ CheckGeneration()
         ASSERT_TRUE(left.ZCoeff == right.ZCoeff);
         ASSERT_TRUE(left.CCoeff == right.CCoeff);
         ASSERT_TRUE(left.LAThreshold == right.LAThreshold);
+        ASSERT_TRUE(left.LAThresholdC == right.LAThresholdC);
         ASSERT_EQ(left.LAi.StepLength, right.LAi.StepLength);
         ASSERT_EQ(left.LAi.NextStageLAIndex, right.LAi.NextStageLAIndex);
     }
@@ -99,8 +102,8 @@ TEST(LAStorage_LayoutCompatibilityAcrossTypes)
     CheckLayout<uint32_t, CudaDblflt<MattDblflt>, CudaDblflt<MattDblflt>>();
     CheckLayout<uint64_t, HDRFloat<CudaDblflt<MattDblflt>>, CudaDblflt<MattDblflt>>();
     ASSERT_EQ((sizeof(LAInfoDeep<uint32_t, HDRFloat<float>, float, PerturbExtras::Disable>)),
-              size_t{52});
-    ASSERT_EQ((sizeof(LAConstructionInfo<HDRFloat<float>>)), size_t{16});
+              size_t{60});
+    ASSERT_EQ((sizeof(LAConstructionInfo<HDRFloat<float>>)), size_t{8});
     ASSERT_EQ((sizeof(LAStageInfo<uint32_t, HDRFloat<float>>)), size_t{16});
 }
 
@@ -118,12 +121,12 @@ TEST(LAStorage_ConstructionMethodsKeepSeparateMetadata)
         ASSERT_NEAR(stepped.CCoeff.getRe(), 2.0, 0.0);
         ASSERT_NEAR(stepped.CCoeff.getIm(), 0.5, 0.0);
         ASSERT_NEAR(stepped.LAThreshold, 0.5 * parameters.m_LAThresholdScale, 0.0);
-        ASSERT_NEAR(stepped.m_Construction.LAThresholdC, 0.5 * parameters.m_LAThresholdCScale, 0.0);
+        ASSERT_NEAR(stepped.LAThresholdC, 0.5 * parameters.m_LAThresholdCScale, 0.0);
         if (method == 1) {
             ASSERT_NEAR(stepped.m_Construction.MinMag, 0.5, 0.0);
         }
         auto composed = stepped.Composite(parameters, entry);
-        ASSERT_TRUE(composed.m_Construction.LAThresholdC <= stepped.m_Construction.LAThresholdC);
+        ASSERT_TRUE(composed.LAThresholdC <= stepped.LAThresholdC);
         ATInfo<uint32_t, double, double> at;
         stepped.CreateAT(at, entry, false, 0.00001);
         ASSERT_NEAR(at.ThresholdC, 0.00001, 0.0);
@@ -147,10 +150,10 @@ TEST(LAStorage_StageThresholdIsIndependentOfCurrentRow)
     reference.GetLAs()[2].LAThreshold = 0;
     ASSERT_FALSE(reference.IsLAStageInvalid(0, {0.005, 0}));
     ASSERT_TRUE(reference.IsLAStageInvalid(0, {0.01, 0}));
-    ASSERT_EQ(reference.getLA(0, {}, 2, 0, 100).nextStageLAindex, uint32_t{7});
+    ASSERT_EQ(reference.getLA(0, {}, {}, 2, 0, 100).nextStageLAindex, uint32_t{7});
 }
 
-TEST(LAStorage_LaterRowAcceptsOffsetOutsideConstructionLimit)
+TEST(LAStorage_LaterRowRejectsOffsetOutsideConstructionLimit)
 {
     constexpr double anchor = -127.0 / 128.0;
     constexpr uint32_t rowLength = 2;
@@ -182,14 +185,14 @@ TEST(LAStorage_LaterRowAcceptsOffsetOutsideConstructionLimit)
     const LAParametersRuntime<double> parameters{settings};
     LAConstructionEntry<uint32_t, double, double, PerturbExtras::Disable> seed{parameters,
                                                                                readOrbit(rowLength)};
-    // Emitted rows retain the prepared threshold. Reconstruct the second
-    // row's offset threshold from the same sample and settings as the builder.
+    // Both construction limits must survive into the emitted second row.
     const auto constructed = seed.Step(parameters, readOrbit(rowLength + 1));
     const auto &second = rows[stage.LAIndex + 1];
     ASSERT_TRUE(second.ZCoeff == constructed.ZCoeff);
     ASSERT_TRUE(second.CCoeff == constructed.CCoeff);
     ASSERT_EQ(second.LAThreshold, constructed.LAThreshold);
-    const double rowOffsetLimit = constructed.m_Construction.LAThresholdC;
+    ASSERT_EQ(second.LAThresholdC, constructed.LAThresholdC);
+    const double rowOffsetLimit = second.LAThresholdC;
 
     // The exact midpoint of the two construction limits is also used in Lean.
     constexpr double offset = 532660479.0 * 0x1.0p-53;
@@ -198,6 +201,16 @@ TEST(LAStorage_LaterRowAcceptsOffsetOutsideConstructionLimit)
     ASSERT_TRUE(FractalShark::LA::IsThresholdExceeded(deltaC, rowOffsetLimit));
     ASSERT_FALSE(reference.IsLAStageInvalid(0, deltaC));
     ASSERT_TRUE(reference.IsLAStageInvalid(1, deltaC));
+
+    const FloatComplex<double> firstDelta{(2 * anchor + 1) * offset, 0};
+    ASSERT_FALSE(second.Prepare(firstDelta).unusable);
+    const auto atLimit =
+        reference.getLA(stage.LAIndex, firstDelta, {0, -rowOffsetLimit}, 1, rowLength, referenceEnd);
+    ASSERT_TRUE(atLimit.unusable);
+    ASSERT_EQ(atLimit.nextStageLAindex, rowLength);
+    const auto belowLimit =
+        reference.getLA(stage.LAIndex, firstDelta, {0, -rowOffsetLimit / 2}, 1, rowLength, referenceEnd);
+    ASSERT_FALSE(belowLimit.unusable);
 
     struct Observer {
         uint32_t m_RowLength;
@@ -208,9 +221,9 @@ TEST(LAStorage_LaterRowAcceptsOffsetOutsideConstructionLimit)
         LaJump(
             uint32_t level, uint32_t slot, uint32_t start, uint32_t length, const FloatComplex<double> &)
         {
-            // Slot 1 can only follow slot 0 if the first jump does not rebase.
+            // A jump of slot 1 would mean the row-local gate failed to reject it.
             ASSERT_EQ(level, 0u);
-            ASSERT_EQ(slot, m_Count);
+            ASSERT_EQ(slot, 0u);
             ASSERT_EQ(start, m_End);
             ASSERT_EQ(length, m_RowLength);
             ++m_Count;
@@ -233,8 +246,11 @@ TEST(LAStorage_LaterRowAcceptsOffsetOutsideConstructionLimit)
                                    deltaZ,
                                    pixel,
                                    observer);
-    ASSERT_EQ(observer.m_Count, 2u);
-    ASSERT_EQ(iterations, referenceEnd);
+    ASSERT_EQ(observer.m_Count, 1u);
+    ASSERT_EQ(iterations, rowLength);
+    ASSERT_EQ(referenceIteration, rowLength);
+    ASSERT_TRUE(deltaZ == firstDelta);
+    ASSERT_TRUE(pixel == readOrbit(rowLength) + firstDelta);
 }
 
 TEST(LAStorage_NativeCacheRoundTripAndRangeValidation)
@@ -251,12 +267,16 @@ TEST(LAStorage_NativeCacheRoundTripAndRangeValidation)
         z.Reduce();
     }
     std::vector<LAStageInfo<uint32_t, HDRFloat<float>>> expected;
+    std::vector<HDRFloat<float>> expectedRowLimits;
     size_t rowCount = 0;
     {
         LAReference<uint32_t, HDRFloat<float>, float, PerturbExtras::Disable> reference{
             LAParameters{}, AddPointOptions::EnableWithSave, rows, stages};
         reference.GenerateApproximationData(orbit, HDRFloat<float>{0.00001f}, false);
         rowCount = reference.GetLAs().GetSize();
+        for (size_t row = 0; row < rowCount; ++row) {
+            expectedRowLimits.push_back(reference.GetLAs()[row].LAThresholdC);
+        }
         for (uint32_t stage = 0; stage < reference.GetLAStageCount(); ++stage) {
             expected.push_back(reference.GetLAStages()[stage]);
         }
@@ -264,13 +284,16 @@ TEST(LAStorage_NativeCacheRoundTripAndRangeValidation)
         ASSERT_TRUE(reference.WriteMetadata(metadata));
         ASSERT_FALSE(std::filesystem::exists(rows + L".construction"));
     }
-    ASSERT_EQ(std::filesystem::file_size(rows), rowCount * 52);
+    ASSERT_EQ(std::filesystem::file_size(rows), rowCount * 60);
     ASSERT_EQ(std::filesystem::file_size(stages), expected.size() * 16);
     LAReference<uint32_t, HDRFloat<float>, float, PerturbExtras::Disable> loaded{
         AddPointOptions::OpenExistingWithSave, rows, stages};
     std::ifstream metadata(files.m_Base.string() + ".met");
     ASSERT_TRUE(loaded.ReadMetadata(metadata));
     ASSERT_EQ(loaded.GetLAs().GetSize(), rowCount);
+    for (size_t row = 0; row < rowCount; ++row) {
+        ASSERT_TRUE(loaded.GetLAs()[row].LAThresholdC == expectedRowLimits[row]);
+    }
     ASSERT_EQ(loaded.GetLAStageCount(), expected.size());
     for (size_t stage = 0; stage < expected.size(); ++stage) {
         ASSERT_TRUE(loaded.GetLAStages()[stage].LAThresholdC == expected[stage].LAThresholdC);
@@ -285,7 +308,7 @@ TEST(LAStorage_NativeCacheRoundTripAndRangeValidation)
 TEST(LAStorage_OldNativeVersionRejectedBeforeMapping)
 {
     StorageFiles files;
-    for (const char *version : {"0.46", "0.47"}) {
+    for (const char *version : {"0.46", "0.47", "0.545"}) {
         {
             std::ofstream metadata(files.m_Base.string() + ".met");
             metadata << version << '\n';
@@ -296,6 +319,56 @@ TEST(LAStorage_OldNativeVersionRejectedBeforeMapping)
         ASSERT_TRUE(old.GetLaReference() == nullptr);
         ASSERT_EQ(old.GetCompressedOrUncompressedOrbitSize(), size_t{0});
     }
+}
+
+TEST(LAStorage_LoadEvictsOnlyConfirmedObsoleteCacheBundles)
+{
+    RenderTests::ScopedDirectory directory("LAStorage_LoadEvictsOnlyConfirmedObsoleteCacheBundles");
+    StorageFiles obsolete{L"obsolete"};
+    StorageFiles unrelated{L"unrelated"};
+    StorageFiles blocked{L"blocked"};
+    StorageFiles current{L"current"};
+
+    const auto write = [](const StorageFiles &files, const wchar_t *suffix, std::string_view contents) {
+        std::ofstream output(std::filesystem::path(files.m_Base.wstring() + suffix), std::ios::binary);
+        output << contents;
+        ASSERT_TRUE(output.good());
+    };
+    // Invalid old binary tables must be removed before a typed load tries to map them.
+    constexpr std::string_view oldHeader =
+        "0.545\n1\nuint32_t\ndouble\nPerturbExtras::Disable\nPrecisionInBits: 64\n";
+    write(obsolete, L".met", oldHeader);
+    for (const auto *suffix : {L".FullOrbit", L".LAs", L".LAStages"}) {
+        write(obsolete, suffix, "old");
+    }
+    write(unrelated, L".met", "0.545\nunrelated metadata\n");
+    write(unrelated, L".LAs", "unrelated companion");
+    write(blocked, L".met", oldHeader);
+    write(blocked, L".FullOrbit", "old");
+    // A directory is outside the file-only cleanup contract. Retain the marker for retry.
+    std::filesystem::create_directory(blocked.m_Base.wstring() + L".LAs");
+    {
+        PerturbationResults<uint32_t, double, PerturbExtras::Disable> orbit{
+            current.m_Base.wstring(), AddPointOptions::EnableWithSave, 0};
+        orbit.AddUncompressedIteration({0, 0});
+        orbit.WriteMetadata();
+    }
+    {
+        Fractal fractal(8, 8, nullptr, false, UINT64_MAX, true, GpuMode::Disabled);
+        fractal.LoadPerturbationOrbits();
+    }
+    for (const auto *suffix : {L".met", L".FullOrbit", L".LAs", L".LAStages"}) {
+        ASSERT_FALSE(std::filesystem::exists(obsolete.m_Base.wstring() + suffix));
+    }
+    ASSERT_TRUE(std::filesystem::exists(unrelated.m_Base.wstring() + L".met"));
+    ASSERT_TRUE(std::filesystem::exists(unrelated.m_Base.wstring() + L".LAs"));
+    ASSERT_TRUE(std::filesystem::exists(blocked.m_Base.wstring() + L".met"));
+    ASSERT_TRUE(std::filesystem::exists(blocked.m_Base.wstring() + L".FullOrbit"));
+    ASSERT_TRUE(std::filesystem::is_directory(blocked.m_Base.wstring() + L".LAs"));
+    PerturbationResults<uint32_t, double, PerturbExtras::Disable> loaded{
+        current.m_Base.wstring(), AddPointOptions::OpenExistingWithSave, 0};
+    ASSERT_TRUE(loaded.ReadMetadata());
+    ASSERT_EQ(loaded.GetCountOrbitEntries(), uint32_t{1});
 }
 
 TEST(LAStorage_NativeVersionAndMalformedTables)
@@ -326,7 +399,7 @@ TEST(LAStorage_NativeVersionAndMalformedTables)
         std::ifstream input(files.m_Base.string() + ".met");
         metadata.assign(std::istreambuf_iterator<char>{input}, std::istreambuf_iterator<char>{});
     }
-    ASSERT_TRUE(metadata.starts_with("0.545\n"));
+    ASSERT_TRUE(metadata.starts_with("0.546\n"));
     {
         PerturbationResults<uint32_t, HDRFloat<float>, PerturbExtras::Disable> loaded{
             files.m_Base.wstring(), AddPointOptions::OpenExistingWithSave, 0};

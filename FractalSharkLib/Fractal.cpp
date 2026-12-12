@@ -137,7 +137,8 @@ CaptureCpuLaTable(FractalShark::CpuRenderTrace &trace,
                                      FractalShark::CpuTraceComplex::Capture(row.Ref),
                                      FractalShark::CpuTraceComplex::Capture(row.ZCoeff),
                                      FractalShark::CpuTraceComplex::Capture(row.CCoeff),
-                                     FractalShark::CpuTraceNumber::Capture(row.LAThreshold)});
+                                     FractalShark::CpuTraceNumber::Capture(row.LAThreshold),
+                                     FractalShark::CpuTraceNumber::Capture(row.LAThresholdC)});
         }
         trace.m_Stages.push_back(std::move(record));
     }

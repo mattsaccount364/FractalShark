@@ -16,6 +16,8 @@ struct UploadResult {
     bool BelowThreshold;
     bool AtThreshold;
     bool BudgetRejected;
+    bool RowRejected;
+    uint64_t RowFallback;
 };
 
 class TestStream {
@@ -38,7 +40,8 @@ InspectUploaded(const GPU_LAReference<IterType, Float, SubType> *reference,
                 IterType index,
                 UploadResult *output)
 {
-    const auto step = reference->getLA(0, {Float{0.125}, Float{0}}, index, 0, 100);
+    const auto step =
+        reference->getLA(0, {Float{0.125}, Float{0}}, {Float{0.0625}, Float{0}}, index, 0, 100);
     const auto value = step.Evaluate({Float{0.0625}, Float{0}});
     if constexpr (GPU_LAInfoDeep<IterType, Float, SubType>::IsHDR) {
         output->Value = value.getRe().toDouble();
@@ -51,7 +54,10 @@ InspectUploaded(const GPU_LAReference<IterType, Float, SubType> *reference,
     output->Descent = step.nextStageLAindex;
     output->BelowThreshold = reference->IsLAStageInvalid(0, {Float{0.03125}, Float{0}});
     output->AtThreshold = reference->IsLAStageInvalid(0, {Float{0.0625}, Float{0}});
-    output->BudgetRejected = reference->getLA(0, {}, index, 0, 1).unusable;
+    output->BudgetRejected = reference->getLA(0, {}, {}, index, 0, 1).unusable;
+    const auto rejected = reference->getLA(0, {}, {Float{0}, Float{-0.125}}, index, 0, 100);
+    output->RowRejected = rejected.unusable;
+    output->RowFallback = rejected.nextStageLAindex;
 }
 
 template <typename IterType, class SourceFloat, class SourceSubType, class Float, class SubType>
@@ -70,6 +76,7 @@ CheckUpload(size_t rows, FractalShark::LA::StorageLocation location)
         row.ZCoeff = {SourceFloat{2}, SourceFloat{0}};
         row.CCoeff = {SourceFloat{3}, SourceFloat{0}};
         row.LAThreshold = SourceFloat{100};
+        row.LAThresholdC = SourceFloat{0.125};
         row.LAi = LAInfoI<IterType>{2, 17};
     }
     TestStream stream;
@@ -96,6 +103,8 @@ CheckUpload(size_t rows, FractalShark::LA::StorageLocation location)
     ASSERT_FALSE(result.BelowThreshold);
     ASSERT_TRUE(result.AtThreshold);
     ASSERT_TRUE(result.BudgetRejected);
+    ASSERT_TRUE(result.RowRejected);
+    ASSERT_EQ(result.RowFallback, uint64_t{17});
 }
 
 } // namespace

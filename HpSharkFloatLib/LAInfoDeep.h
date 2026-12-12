@@ -26,6 +26,7 @@ public:
     HDRFloatComplex ZCoeff;
     HDRFloatComplex CCoeff;
     HDRFloat LAThreshold;
+    HDRFloat LAThresholdC;
     LAInfoI<IterType> LAi;
 
 public:
@@ -72,7 +73,7 @@ public:
 template <typename IterType, class Float, class SubType, PerturbExtras PExtras>
 CUDA_CRAP
 LAInfoDeep<IterType, Float, SubType, PExtras>::LAInfoDeep()
-    : Ref{}, ZCoeff{}, CCoeff{}, LAThreshold{}, LAi{}
+    : Ref{}, ZCoeff{}, CCoeff{}, LAThreshold{}, LAThresholdC{}, LAi{}
 {
 }
 
@@ -85,6 +86,7 @@ LAInfoDeep<IterType, Float, SubType, PExtras>::LAInfoDeep(
 
     this->Ref = static_cast<HDRFloatComplex>(other.Ref);
     this->LAThreshold = static_cast<HDRFloat>(other.LAThreshold);
+    this->LAThresholdC = static_cast<HDRFloat>(other.LAThresholdC);
     this->ZCoeff = static_cast<HDRFloatComplex>(other.ZCoeff);
     this->CCoeff = static_cast<HDRFloatComplex>(other.CCoeff);
     this->LAi = other.LAi;
@@ -93,7 +95,8 @@ LAInfoDeep<IterType, Float, SubType, PExtras>::LAInfoDeep(
 template <typename IterType, class Float, class SubType, PerturbExtras PExtras>
 CUDA_CRAP
 LAInfoDeep<IterType, Float, SubType, PExtras>::LAInfoDeep(HDRFloatComplex z)
-    : Ref{z}, ZCoeff{SubType{1}, SubType{0}}, CCoeff{SubType{1}, SubType{0}}, LAThreshold{1}, LAi{}
+    : Ref{z}, ZCoeff{SubType{1}, SubType{0}}, CCoeff{SubType{1}, SubType{0}}, LAThreshold{1},
+      LAThresholdC{1}, LAi{}
 {
 }
 
@@ -279,9 +282,8 @@ LAInfoDeep<IterType, Float, SubType, PExtras>::GetLAi() const
     return this->LAi;
 }
 
-// Construction metadata is stored in a parallel table, never in runtime rows.
+// The running reference minimum is needed only for construction-time period detection.
 template <class Float> struct LAConstructionInfo {
-    Float LAThresholdC{};
     Float MinMag{};
 };
 
@@ -297,7 +299,7 @@ public:
     LAConstructionEntry() = default;
     LAConstructionEntry(const LAParametersRuntime<Float> &parameters, HDRFloatComplex z)
         : LAInfoDeep<IterType, Float, SubType, PExtras>{z},
-          m_Construction{Float{1}, parameters.m_DetectionMethod == 1 ? Float{4} : Float{}}
+          m_Construction{parameters.m_DetectionMethod == 1 ? Float{4} : Float{}}
     {
     }
     LAConstructionEntry(const LAInfoDeep<IterType, Float, SubType, PExtras> &row,
@@ -382,11 +384,11 @@ LAConstructionEntry<IterType, Float, SubType, PExtras>::Step(
 
     HDRFloat outLAThreshold =
         RestrictThreshold(this->LAThreshold, ChebyMagz, ChebyMagZCoeff, parameters.m_LAThresholdScale);
-    HDRFloat outLAThresholdC = RestrictThreshold(
-        m_Construction.LAThresholdC, ChebyMagz, ChebyMagCCoeff, parameters.m_LAThresholdCScale);
+    HDRFloat outLAThresholdC =
+        RestrictThreshold(this->LAThresholdC, ChebyMagz, ChebyMagCCoeff, parameters.m_LAThresholdCScale);
 
     out.LAThreshold = outLAThreshold;
-    out.m_Construction.LAThresholdC = outLAThresholdC;
+    out.LAThresholdC = outLAThresholdC;
 
     const HDRFloatComplex z2{z * HDRFloat(2)};
     HDRFloatComplex outZCoeff{z2 * this->ZCoeff};
@@ -447,8 +449,8 @@ LAConstructionEntry<IterType, Float, SubType, PExtras>::Composite(
 
     HDRFloat outLAThreshold =
         RestrictThreshold(this->LAThreshold, ChebyMagz, ChebyMagZCoeff, parameters.m_LAThresholdScale);
-    HDRFloat outLAThresholdC = RestrictThreshold(
-        m_Construction.LAThresholdC, ChebyMagz, ChebyMagCCoeff, parameters.m_LAThresholdCScale);
+    HDRFloat outLAThresholdC =
+        RestrictThreshold(this->LAThresholdC, ChebyMagz, ChebyMagCCoeff, parameters.m_LAThresholdCScale);
 
     HDRFloatComplex z2 = z * HDRFloat(2);
     HDRFloatComplex outZCoeff = z2 * this->ZCoeff;
@@ -485,7 +487,7 @@ LAConstructionEntry<IterType, Float, SubType, PExtras>::Composite(
     HdrReduce(outCCoeff);
 
     out.LAThreshold = outLAThreshold;
-    out.m_Construction.LAThresholdC = outLAThresholdC;
+    out.LAThresholdC = outLAThresholdC;
     out.ZCoeff = outZCoeff;
     out.CCoeff = outCCoeff;
     out.Ref = this->Ref;

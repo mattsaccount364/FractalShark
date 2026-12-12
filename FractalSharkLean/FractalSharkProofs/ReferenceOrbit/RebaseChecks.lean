@@ -150,9 +150,9 @@ example : idealValue half 0 (t : ℂ) 2 = half 2 ∧
 private def boundary (_ : ℕ) (slot : ℕ) : Option (Fin longer.last) :=
   if h : slot < longer.last then some ⟨slot, h⟩ else none
 
-private def active : Row := ⟨0, ⟨1, 1⟩, 1, 0⟩
-private def rejected : Row := ⟨2, coefficients (orbit (-1)) 2, 0, 0⟩
-private def lastRejected : Row := ⟨0, ⟨1, 1⟩, 0, 2⟩
+private def active : Row := ⟨0, ⟨1, 1⟩, 1, 1, 0⟩
+private def rejected : Row := ⟨2, coefficients (orbit (-1)) 2, 0, 1, 0⟩
+private def lastRejected : Row := ⟨0, ⟨1, 1⟩, 0, 1, 2⟩
 
 private def table : Table longer where
   levels := 2
@@ -212,22 +212,22 @@ private noncomputable def twoBlocks (remaining : ℕ) :
     Trace table (-1) 0 (remaining + 2) (initial table (by decide) rfl) fineLast := by
   refine .snoc (m := fineNext) (.snoc (m := fineStart) (.snoc (.nil _) ?_) ?_) ?_
   · exact Transition.fallback rejected rfl rfl rfl (stageValid 2)
-      (.inr (by norm_num [rejected, table, chebyshev])) (by change 0 < remaining + 2; omega) rfl
+      (.inr (.inr (by norm_num [rejected, table, chebyshev]))) (by change 0 < remaining + 2; omega) rfl
   · refine Transition.accepted active firstBlock (by decide) rfl rfl
       (by change 1 ≤ remaining + 2; omega)
-      (stageValid 1) rfl false ?_ rfl (fun _ => by decide) rfl
+      (stageValid 1) (stageValid 1) rfl false ?_ rfl (fun _ => by decide) rfl
     simp only [Bool.false_eq_true, false_iff]
     exact fun h => h.elim (noMagnitudeRebase _) (by decide)
   · refine Transition.accepted active secondBlock (by decide) rfl rfl
       (by change 2 ≤ remaining + 2; omega)
-      (stageValid 1) rfl false ?_ rfl (fun _ => by decide) rfl
+      (stageValid 1) (stageValid 1) rfl false ?_ rfl (fun _ => by decide) rfl
     simp only [Bool.false_eq_true, false_iff]
     exact fun h => h.elim (noMagnitudeRebase _) (by decide)
 
 private noncomputable def multiTrace :
     Trace table (-1) 0 3 (initial table (by decide) rfl) scalarStart :=
   .snoc (twoBlocks 1) (Transition.fallback lastRejected rfl rfl rfl (stageValid 1)
-    (.inr (by norm_num [lastRejected, table, chebyshev])) (by decide) rfl)
+    (.inr (.inr (by norm_num [lastRejected, table, chebyshev]))) (by decide) rfl)
 
 -- When LA uses the whole budget, no scalar comparison is needed.
 example (a : Arithmetic) :

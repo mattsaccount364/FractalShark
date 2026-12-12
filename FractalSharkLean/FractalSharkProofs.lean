@@ -20,6 +20,7 @@ public import FractalSharkProofs.ReferenceOrbit.Escape
 public import FractalSharkProofs.ReferenceOrbit.LAv2Acceptance
 public import FractalSharkProofs.ReferenceOrbit.LAv2Omission
 public import FractalSharkProofs.ReferenceOrbit.LAv2ErrorTransfer
+public import FractalSharkProofs.ReferenceOrbit.LAv3Comparison
 public import FractalSharkProofs.ReferenceOrbit.CpuPixelOffset
 public import FractalSharkProofs.ReferenceOrbit.LAv2Derivatives
 public import FractalSharkProofs.ReferenceOrbit.LAv2AT

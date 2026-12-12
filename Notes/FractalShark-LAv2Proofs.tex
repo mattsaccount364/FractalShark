@@ -499,6 +499,113 @@ profile. The real-arithmetic equalities apply before outward rounding.
 The numerical diagnostics depend on the capture and the checker
 implementation. Native acceptance still follows \cref{sec:la-threshold}.
 
+\subsection{LA~v3 input-dependent certificates}
+\label{subsec:la-v3-certificate}
+
+A near return to zero can sharply reduce the LA~v2 junction threshold
+in \cref{sec:la-threshold}. The absolute error incurred by dropping the
+square of a tiny displacement can still be small. LA~v3 is a Lean model
+for testing whether a shared absolute error budget permits a longer
+jump in that situation. The renderer continues to use LA~v2.
+
+\paragraph{A row certificate.}
+As in \cref{subsec:la-error-transfer}, the peak controls skipped states
+and the endpoint supplies the next row's incoming error. LA~v3 uses
+complex modulus throughout the recurrence so that multiplication by
+a complex number of modulus one introduces no artificial amplification.
+Let $x$ bound the incoming absolute state error, $p$ bound the modulus
+of the exact prepared displacement, and $q$ bound the modulus of the
+parameter offset. Each bound is in orbit or parameter coordinates,
+independent of the raster resolution. Both summaries have the form
+\[
+ Q(x,p,q)=F+Gx+Up^2+Vq^2.
+\]
+Here $F$ covers fixed residuals and $G$ propagates incoming error.
+For an affine prefix with coefficient moduli $a,b$, the displacement
+is bounded by $ap+bq$. Its square is at most $2a^2p^2+2b^2q^2$.
+The difference between the latter and the former square is $(ap-bq)^2$.
+
+For construction caps $P,C>0$ on $p,q$ and an error domain $R>0$,
+let $D=aP+bC$. The factorization of the difference of two squares
+bounds the error multiplier by $H=2(|Z|+D)+R$ when the previous
+error is at most $R$. Starting with $(0,1,0,0)$, the update is
+\[
+ (F,G,U,V)\longmapsto(HF+r,HG,HU+2a^2,HV+2b^2),
+\]
+where $r$ bounds the local residual. The first update retains the
+square, uses $a=b=0$ and replaces $|Z|$ by an entry magnitude bound.
+\code{affine\_contract} derives the local hypotheses from the
+represented affine prefixes and a committed endpoint error allowance.
+The latter must include coefficient, preparation and evaluation errors
+and any reconstruction error on reset. For rounded affine recurrences,
+\code{rounded\_defect} bounds the extra local residual by the two
+coefficient defects weighted by $p,q$.
+
+The peak takes componentwise maxima over prefixes, the charged endpoint
+and $(0,1,R/P^2,R/C^2)$. Consequently $Q_{\rm peak}\leq\varepsilon\leq R$
+implies all three domain restrictions. \code{RowData.sound} uses
+that implication before induction, so the nonlinear bound is valid
+throughout the jump. \code{walk\_sound} composes accepted jumps and
+unchanged states on descent. It also excludes a missed bailout if
+each ideal magnitude plus the budget is at most 16.
+\code{scalar\_handoff} allows twice the modulus bound when entering
+the existing componentwise scalar model. The walk assumes that the
+caller supplies the correct row, cursor and committed state.
+
+\paragraph{Storage and selection.}
+Each of the eight weights occupies a modeled 16-bit word, with biased
+binary exponent and reserved zero and failure codes.
+\code{decode\_sound} requires the supplied exponent to round the
+weight upwards by less than a factor of two for positive weights.
+\code{packed\_sound} transfers acceptance of a valid decoded peak
+to the exact bound. Failure requires descent. The two four-term sums
+share squared input magnitudes. The 128 bits replace two eight-byte
+thresholds in the 60-byte HDR float row model. A pixel also needs one
+carried bound. These counts exclude table construction and make no
+prediction about instruction scheduling or GPU throughput.
+
+\code{zero\_junction} proves a strict separation. When the junction
+is zero and the incoming offset coefficient is nonzero, the LA~v2
+composite offset gate closes. A positive LA~v3 offset weight and a
+fixed term strictly below budget permit a positive offset at zero
+incoming error and prepared displacement. The certificate still
+requires the arithmetic contract and the bailout margins.
+
+\paragraph{Preset comparisons.}
+The LA-only regression uses the decimal bounds of Views~5, 26 and~28,
+their midpoint and the 63 noncentral samples on an $8\times8$ grid.
+The shared model pairs two 16,045-update rows, motivated by the return
+in \cref{subsec:proof-view28}. It disables AT, starts from zero and
+tests the same 32,090-update candidate for both policies. The View~26
+case supplies a control away from that critical return.
+\begin{center}
+\begin{tabular}{lrrrr}
+\hline
+View & LA~v2 & LA~v3 $2^{-24}$ & LA~v3 $2^{-48}$ & LA~v3 $2^{-80}$\\
+\hline
+5 & 0 & 63 & 63 & 0\\
+26 & 63 & 63 & 63 & 0\\
+28 & 0 & 63 & 63 & 63\\
+\hline
+\end{tabular}
+\end{center}
+Entries count accepted composites in the executable Lean regression.
+Both fine jumps pass on all three grids when tested separately.
+The scan uses a $2^{-384}$ coordinate grid, upward magnitude bounds,
+eight grid units of local residual allowance, and $P=C$ rounded up
+to a power of two from twice the corner radius. It records the peak
+and endpoint offset exponents and the remaining fixed and incoming
+error allowances. The kernel checks the decimal grid inequalities
+for the stated peak exponents. \code{preset\_sound} converts a successful
+grid inequality to a budget guarantee for a row satisfying its local
+contract when the offset is within the half-diagonal, the prepared
+input and initial error vanish, the offset weight is at most the
+tested power of two and the fixed term consumes at most half the
+budget. The long scan that produces those
+exponents is an executable check outside the kernel proof.
+The comparison neither establishes the native partition nor validates
+the floating-point allowances for an actual render.
+
 \subsection{CPU scalar rebasing after a reference cutoff}
 \label{subsec:reference-orbit-proof-scalar-rebase}
 

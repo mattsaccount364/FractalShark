@@ -94,8 +94,6 @@ uint64_t FromMontgomery(DebugHostCombo<SharkFloatParams> &debugCombo, uint64_t v
 template <class SharkFloatParams> uint64_t MontgomeryPow(uint64_t value, uint64_t exponent);
 
 template <class SharkFloatParams>
-uint64_t MontgomeryPow(DebugHostCombo<SharkFloatParams> &debugCombo,
-                       uint64_t value,
-                       uint64_t exponent);
+uint64_t MontgomeryPow(DebugHostCombo<SharkFloatParams> &debugCombo, uint64_t value, uint64_t exponent);
 
 } // namespace SharkNTT

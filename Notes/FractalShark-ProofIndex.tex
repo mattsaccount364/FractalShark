@@ -407,6 +407,18 @@ executable entry points.
 
   Module \code{LAv2ErrorTransferChecks} includes \code{local\_gates},
   \code{witness\_states}, \code{global\_excess}, and \code{transfer\_detects}.
+\item[LA~v3 input-dependent certificates.] Modulus propagation, compact
+  weights, critical returns and the three preset checks in
+  \cref{subsec:la-v3-certificate}.
+
+  Modules \code{LAv3Certificate}, \code{LAv3Encoding},
+  \code{LAv3Traversal}, \code{LAv3Comparison} and \code{LAv3ViewChecks}.
+
+  Results \code{advance\_sound}, \code{domain}, \code{decode\_sound},
+  \code{packed\_sound}, \code{RowData.sound}, \code{walk\_sound},
+  \code{scalar\_handoff}, \code{affine\_contract}, \code{rounded\_defect},
+  \code{zero\_junction}, \code{expansion\_prefixes}, \code{preset\_sound},
+  \code{view5\_grid}, \code{view26\_grid} and \code{view28\_grid}.
 \item[Escape and the CUDA iteration buffer.] Bailout margins for individual and skipped updates, and conditional equality of the stored per-sample and direct counts.
   See \cref{subsec:reference-orbit-proof-escape-count,subsec:cuda-la-v2-buffer-proof}.
 

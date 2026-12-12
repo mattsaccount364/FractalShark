@@ -106,6 +106,32 @@ theorem linearDelta_le (sample : ℕ → ℂ) (delta offset : ℂ) (k : ℕ)
       (norm1_mul_le _ _).trans (mul_le_mul_of_nonneg_right hc (norm1_nonneg
         (coefficients sample k).cCoeff))
 
+/-- Propagate a local omission allowance from any exact state. The first
+update retains its square, so its omission allowance can be zero. -/
+theorem idealStep_error_le (sample : ℕ → ℂ) (anchor delta offset target exact : ℂ) (k : ℕ)
+    {incoming referenceError omitted : ℝ}
+    (hin : norm1 (idealValue sample delta offset k - exact) ≤ incoming)
+    (href : norm1 (referenceResidual sample anchor k) ≤ referenceError)
+    (homit : (match k with
+      | 0 => 0
+      | j + 1 => norm1 (linearDelta sample delta offset j) ^ 2) ≤ omitted) :
+    norm1 (idealValue sample delta offset (k + 1) - (exact ^ 2 + target)) ≤
+      (2 * norm1 (idealValue sample delta offset k) + incoming) * incoming +
+        norm1 (anchor + offset - target) + (referenceError + omitted) := by
+  refine propagate_error target (anchor + offset) _ _ exact incoming _ hin ?_
+  cases k with
+  | zero =>
+    rw [first_residual]
+    linarith only [href, homit]
+  | succ j =>
+    rw [tail_residual]
+    have hsquare : norm1 (-(linearDelta sample delta offset j ^ 2)) ≤ omitted := by
+      simp only [norm1, Complex.neg_re, Complex.neg_im, abs_neg]
+      change norm1 (linearDelta sample delta offset j ^ 2) ≤ omitted
+      rw [pow_two]
+      exact (norm1_mul_le _ _).trans (by simpa only [pow_two] using homit)
+    exact (norm1_add_le _ _).trans (add_le_add href hsquare)
+
 noncomputable def blockBound (sample : ℕ → ℂ) (anchor delta offset c : ℂ)
     (referenceBudget : ℕ → ℝ) (preparedCap offsetCap incoming : ℝ) : ℕ → ℝ
   | 0 => incoming
@@ -130,24 +156,12 @@ theorem blockBound_le (sample : ℕ → ℂ) (anchor delta offset c : ℂ)
   | succ k ih =>
     have hprev := ih (fun j hj => hreference j (Nat.lt_succ_of_lt hj))
     rw [show start + (k + 1) = start + k + 1 by omega, orbit]
+    simp only [blockBound]
+    refine idealStep_error_le sample anchor delta offset c _ k hprev (hreference k (by omega)) ?_
     cases k with
-    | zero =>
-      simp only [blockBound]
-      refine propagate_error c (anchor + offset) _ _ _ _ _ hprev ?_
-      rw [first_residual, add_zero]
-      exact hreference 0 (by omega)
+    | zero => exact le_rfl
     | succ j =>
-      simp only [blockBound]
-      refine propagate_error c (anchor + offset) _ _ _ _ _ hprev ?_
-      rw [tail_residual]
-      have hd := linearDelta_le sample delta offset j hp hc
-      have hs : norm1 (-(linearDelta sample delta offset j ^ 2)) ≤
-          deltaCap sample preparedCap offsetCap j ^ 2 := by
-        simp only [norm1, Complex.neg_re, Complex.neg_im, abs_neg]
-        change norm1 (linearDelta sample delta offset j ^ 2) ≤ _
-        rw [pow_two, pow_two]
-        exact (norm1_mul_le _ _).trans (mul_self_le_mul_self (norm1_nonneg _) hd)
-      exact (norm1_add_le _ _).trans (add_le_add (hreference _ (by omega)) hs)
+      exact pow_le_pow_left₀ (norm1_nonneg _) (linearDelta_le sample delta offset j hp hc) 2
 
 /-- The stored coefficients and the two evaluation operations are rounded
 independently of the omitted-square bound. -/
@@ -229,22 +243,45 @@ structure Block {p : Prefix} (s : State p) (row : Row) (anchor offset : ℂ) whe
     (spanSample p s.cursor row.length + output)) ≤ reconstructionError
   prepared_lt : chebyshev prepared < row.preparedThreshold
 
-theorem Block.prepared_le {p : Prefix} {s : State p} {row : Row} {anchor offset : ℂ}
-    (b : Block s row anchor offset) :
+theorem Block.prepared_le_of_lt {p : Prefix} {s : State p} {row : Row} {anchor offset : ℂ}
+    (b : Block s row anchor offset) {threshold : ℝ} (hgate : chebyshev b.prepared < threshold) :
     norm1 (prepare (spanSample p s.cursor 0) s.delta) ≤
-      2 * row.preparedThreshold + b.preparationError := by
+      2 * threshold + b.preparationError := by
   rw [spanSample_zero, ← exactPrepared]
   have h := norm1_add_le b.prepared (-(b.prepared - exactPrepared s))
   rw [show b.prepared + -(b.prepared - exactPrepared s) = exactPrepared s by ring] at h
   simp only [norm1, Complex.neg_re, Complex.neg_im, abs_neg] at h
-  have hg := (norm1_le_twice_chebyshev b.prepared).trans (by linarith only [b.prepared_lt] :
-    2 * chebyshev b.prepared ≤ 2 * row.preparedThreshold)
+  have hg := (norm1_le_twice_chebyshev b.prepared).trans (by linarith only [hgate] :
+    2 * chebyshev b.prepared ≤ 2 * threshold)
   exact h.trans (add_le_add hg b.preparation_le)
+
+theorem Block.prepared_le {p : Prefix} {s : State p} {row : Row} {anchor offset : ℂ}
+    (b : Block s row anchor offset) :
+    norm1 (prepare (spanSample p s.cursor 0) s.delta) ≤
+      2 * row.preparedThreshold + b.preparationError :=
+  b.prepared_le_of_lt b.prepared_lt
 
 noncomputable def Block.endpointError {p : Prefix} {s : State p} {row : Row} {anchor offset : ℂ}
     (b : Block s row anchor offset) : ℝ :=
   b.evaluationError + norm1 row.stored.zCoeff * b.preparationError +
     norm1 (exactPrepared s) * b.zCoeffError + norm1 offset * b.cCoeffError
+
+noncomputable def Block.cappedEndpointError {p : Prefix} {s : State p} {row : Row}
+    {anchor offset : ℂ} (b : Block s row anchor offset) (preparedCap offsetCap : ℝ) : ℝ :=
+  b.evaluationError + norm1 row.stored.zCoeff * b.preparationError +
+    preparedCap * b.zCoeffError + offsetCap * b.cCoeffError
+
+theorem Block.endpointError_le_of_caps {p : Prefix} {s : State p} {row : Row} {anchor offset : ℂ}
+    (b : Block s row anchor offset) {preparedCap offsetCap : ℝ}
+    (hp : norm1 (prepare (spanSample p s.cursor 0) s.delta) ≤ preparedCap)
+    (hc : norm1 offset ≤ offsetCap) :
+    b.endpointError ≤ b.cappedEndpointError preparedCap offsetCap := by
+  rw [spanSample_zero, ← exactPrepared] at hp
+  have hz := (norm1_nonneg _).trans b.zCoeff_le
+  have hparam := (norm1_nonneg _).trans b.cCoeff_le
+  unfold Block.endpointError Block.cappedEndpointError
+  exact add_le_add (add_le_add le_rfl (mul_le_mul_of_nonneg_right hp hz))
+    (mul_le_mul_of_nonneg_right hc hparam)
 
 def spanBudget {p : Prefix} (r : Fin p.last) (referenceBudget : Fin p.last → ℝ)
     (k : ℕ) : ℝ :=
@@ -256,14 +293,16 @@ noncomputable def Block.intermediateBound {p : Prefix} {s : State p} {row : Row}
   blockBound (spanSample p s.cursor) anchor s.delta offset c (spanBudget s.cursor referenceBudget)
     (2 * row.preparedThreshold + b.preparationError) (2 * stageThreshold) incoming k
 
-theorem Block.intermediate_le {p : Prefix} {s : State p} {row : Row} {anchor offset c : ℂ}
+theorem Block.intermediate_le_of_caps {p : Prefix} {s : State p} {row : Row} {anchor offset c : ℂ}
     (b : Block s row anchor offset) (referenceBudget : Fin p.last → ℝ)
     (href : ∀ r, norm1 (p.residual anchor r) ≤ referenceBudget r)
-    (stageThreshold : ℝ) (hc : chebyshev offset < stageThreshold)
-    {incoming : ℝ} (hin : norm1 (s.value - orbit c s.iteration) ≤ incoming)
+    {preparedCap offsetCap incoming : ℝ}
+    (hp : norm1 (prepare (spanSample p s.cursor 0) s.delta) ≤ preparedCap)
+    (hc : norm1 offset ≤ offsetCap) (hin : norm1 (s.value - orbit c s.iteration) ≤ incoming)
     {k : ℕ} (hk : k ≤ row.length) :
     norm1 (idealValue (spanSample p s.cursor) s.delta offset k - orbit c (s.iteration + k)) ≤
-      b.intermediateBound c referenceBudget stageThreshold incoming k := by
+      blockBound (spanSample p s.cursor) anchor s.delta offset c (spanBudget s.cursor referenceBudget)
+        preparedCap offsetCap incoming k := by
   have hr (j : ℕ) (hj : j < k) :
       norm1 (referenceResidual (spanSample p s.cursor) anchor j) ≤
         spanBudget s.cursor referenceBudget j := by
@@ -274,9 +313,18 @@ theorem Block.intermediate_le {p : Prefix} {s : State p} {row : Row} {anchor off
   have hstart : norm1 (idealValue (spanSample p s.cursor) s.delta offset 0 -
       orbit c s.iteration) ≤ incoming := by
     simpa only [idealValue, spanSample_zero, State.value] using hin
-  have hoffset : norm1 offset ≤ 2 * stageThreshold :=
-    (norm1_le_twice_chebyshev offset).trans (by linarith only [hc])
-  exact blockBound_le _ anchor _ _ c _ s.iteration k hr b.prepared_le hoffset hstart
+  exact blockBound_le _ anchor _ _ c _ s.iteration k hr hp hc hstart
+
+theorem Block.intermediate_le {p : Prefix} {s : State p} {row : Row} {anchor offset c : ℂ}
+    (b : Block s row anchor offset) (referenceBudget : Fin p.last → ℝ)
+    (href : ∀ r, norm1 (p.residual anchor r) ≤ referenceBudget r)
+    (stageThreshold : ℝ) (hc : chebyshev offset < stageThreshold)
+    {incoming : ℝ} (hin : norm1 (s.value - orbit c s.iteration) ≤ incoming)
+    {k : ℕ} (hk : k ≤ row.length) :
+    norm1 (idealValue (spanSample p s.cursor) s.delta offset k - orbit c (s.iteration + k)) ≤
+      b.intermediateBound c referenceBudget stageThreshold incoming k :=
+  b.intermediate_le_of_caps referenceBudget href b.prepared_le
+    ((norm1_le_twice_chebyshev offset).trans (by linarith only [hc])) hin hk
 
 noncomputable def Block.bound {p : Prefix} {s : State p} {row : Row} {anchor offset : ℂ}
     (b : Block s row anchor offset) (c : ℂ) (referenceBudget : Fin p.last → ℝ)
@@ -292,17 +340,14 @@ noncomputable def Block.commit {p : Prefix} {s : State p} {row : Row} {anchor of
   else
     ⟨s.iteration + row.length, ⟨0, Nat.zero_lt_of_lt s.cursor.isLt⟩, b.reconstructed⟩
 
-theorem Block.commit_le {p : Prefix} {s : State p} {row : Row} {anchor offset c : ℂ}
-    (b : Block s row anchor offset) (referenceBudget : Fin p.last → ℝ)
-    (href : ∀ r, norm1 (p.residual anchor r) ≤ referenceBudget r)
-    (stageThreshold : ℝ) (hc : chebyshev offset < stageThreshold)
+theorem Block.commit_le_of_intermediate {p : Prefix} {s : State p} {row : Row} {anchor offset c : ℂ}
+    (b : Block s row anchor offset)
     (reset : Bool) (hnext : reset = false → s.cursor.val + row.length < p.last)
-    {incoming : ℝ} (hin : norm1 (s.value - orbit c s.iteration) ≤ incoming) :
+    {intermediate : ℝ} (hblock : norm1 (idealValue (spanSample p s.cursor) s.delta offset row.length -
+      orbit c (s.iteration + row.length)) ≤ intermediate) :
     norm1 ((b.commit reset hnext).value - orbit c (b.commit reset hnext).iteration) ≤
-      b.bound c referenceBudget stageThreshold incoming reset := by
+      intermediate + b.endpointError + if reset then b.reconstructionError else 0 := by
   let x := spanSample p s.cursor
-  have hblock := b.intermediate_le referenceBudget href stageThreshold hc hin
-    (Nat.le_refl row.length)
   have hout : norm1 (b.output - linearDelta x s.delta offset row.tail) ≤ b.endpointError := by
     simpa only [linearDelta, x, spanSample_zero, exactPrepared, Block.endpointError] using
       evaluatedDelta_le (coefficients x row.tail) row.stored (exactPrepared s)
@@ -315,7 +360,7 @@ theorem Block.commit_le {p : Prefix} {s : State p} {row : Row} {anchor offset c 
     ring
   have hcarried := (norm1_add_le _ _).trans (add_le_add hblock hout)
   rw [← hid] at hcarried
-  unfold Block.commit Block.bound
+  unfold Block.commit
   split
   · rename_i hn
     have hsample : p.sample (Fin.castSucc ⟨s.cursor.val + row.length, hnext hn⟩) =
@@ -336,6 +381,17 @@ theorem Block.commit_le {p : Prefix} {s : State p} {row : Row} {anchor offset c 
     rw [p.origin, zero_add, hid']
     simpa only [hreset, ite_true] using
       (norm1_add_le _ _).trans (add_le_add hcarried b.reconstruction_le)
+
+theorem Block.commit_le {p : Prefix} {s : State p} {row : Row} {anchor offset c : ℂ}
+    (b : Block s row anchor offset) (referenceBudget : Fin p.last → ℝ)
+    (href : ∀ r, norm1 (p.residual anchor r) ≤ referenceBudget r)
+    (stageThreshold : ℝ) (hc : chebyshev offset < stageThreshold)
+    (reset : Bool) (hnext : reset = false → s.cursor.val + row.length < p.last)
+    {incoming : ℝ} (hin : norm1 (s.value - orbit c s.iteration) ≤ incoming) :
+    norm1 ((b.commit reset hnext).value - orbit c (b.commit reset hnext).iteration) ≤
+      b.bound c referenceBudget stageThreshold incoming reset :=
+  b.commit_le_of_intermediate reset hnext
+    (b.intermediate_le referenceBudget href stageThreshold hc hin (Nat.le_refl row.length))
 
 /-- Levels count from 1 for the finest LA stage; level 0 is the raw orbit.
 Boundary metadata is supplied by the table contract. -/

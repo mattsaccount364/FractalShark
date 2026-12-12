@@ -478,14 +478,14 @@ and the coefficient is nonzero, the new restriction is zero. A simultaneous
 zero numerator and denominator is not ordinary real division, so the displayed
 ratio must not be treated as an algebraic error certificate at that boundary.
 
-These tests use max-component magnitudes and configurable margins;
-they are practical controls on the approximation domain, not a
-certified bound on the final pixel error. Larger margins admit more
-work to the approximation path but reduce the separation between the
-retained linear term and the omitted nonlinear terms.
-The CPU handoff proof uses those input limits and the omitted squares
-to enclose the state returned to scalar perturbation
-(\cref{subsec:reference-orbit-proof-la-handoff}).
+These tests use max-component magnitudes and configurable margins.
+Larger margins admit more work to the approximation path and increase the
+possible omitted-square error. The CPU handoff proof propagates the input
+limits and omitted squares to the scalar entry
+(\cref{subsec:reference-orbit-proof-la-handoff}). Under the exact-arithmetic
+and bounded-span conditions in \cref{subsec:reference-orbit-proof-la-acceptance},
+the default Stage~0 gates imply an absolute error of at most $2^{-24}$ at all
+updates of an accepted row.
 
 \paragraph{Parameter-offset threshold (\code{LAThresholdC}).}
 A companion threshold \code{LAThresholdC} controls validity with respect

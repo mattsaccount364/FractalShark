@@ -9,6 +9,8 @@ import FractalSharkProofs.ReferenceOrbit.PrecisionEstimate.Checks
 import FractalSharkProofs.ReferenceOrbit.RebaseChecks
 import FractalSharkProofs.ReferenceOrbit.SampleDeliveryChecks
 import FractalSharkProofs.ReferenceOrbit.LAv2NumericalChecks
+import FractalSharkProofs.ReferenceOrbit.LAv2AcceptanceChecks
+import FractalSharkProofs.ReferenceOrbit.LAv2StageAcceptanceChecks
 import FractalSharkProofs.ReferenceOrbit.CpuRenderChecks
 import FractalSharkProofs.ReferenceOrbit.GPU.Checks
 import FractalSharkProofs.ReferenceOrbit.GPU.PTXChecks

@@ -150,6 +150,93 @@ TEST(LAStorage_StageThresholdIsIndependentOfCurrentRow)
     ASSERT_EQ(reference.getLA(0, {}, 2, 0, 100).nextStageLAindex, uint32_t{7});
 }
 
+TEST(LAStorage_LaterRowAcceptsOffsetOutsideConstructionLimit)
+{
+    constexpr double anchor = -127.0 / 128.0;
+    constexpr uint32_t rowLength = 2;
+    constexpr uint32_t referenceEnd = 2 * rowLength;
+    PerturbationResults<uint32_t, double, PerturbExtras::Disable> orbit{AddPointOptions::DontSave, 0};
+    double z = 0;
+    for (uint32_t index = 0; index <= referenceEnd; ++index) {
+        orbit.AddUncompressedIteration({z, 0});
+        z = z * z + anchor;
+    }
+
+    const LAParameters settings;
+    LAReference<uint32_t, double, double, PerturbExtras::Disable> reference{
+        settings, AddPointOptions::DontSave, L"", L""};
+    // A zero viewport radius keeps the Approximation Transform inactive.
+    reference.GenerateApproximationData(orbit, 0.0, false);
+    ASSERT_TRUE(reference.IsValid());
+    ASSERT_TRUE(reference.ValidateTables());
+    ASSERT_EQ(reference.GetLAStageCount(), 2u);
+    const auto &stage = reference.GetLAStages()[0];
+    const auto &rows = reference.GetLAs();
+    ASSERT_EQ(stage.MacroItCount, 2u);
+    ASSERT_EQ(rows[stage.LAIndex].GetLAi().StepLength, rowLength);
+    ASSERT_EQ(rows[stage.LAIndex + 1].GetLAi().StepLength, rowLength);
+
+    const auto readOrbit = [samples = orbit.GetOrbitData()](uint32_t index) {
+        return FloatComplex<double>{samples[index].x, samples[index].y};
+    };
+    const LAParametersRuntime<double> parameters{settings};
+    LAConstructionEntry<uint32_t, double, double, PerturbExtras::Disable> seed{parameters,
+                                                                               readOrbit(rowLength)};
+    // Emitted rows retain the prepared threshold. Reconstruct the second
+    // row's offset threshold from the same sample and settings as the builder.
+    const auto constructed = seed.Step(parameters, readOrbit(rowLength + 1));
+    const auto &second = rows[stage.LAIndex + 1];
+    ASSERT_TRUE(second.ZCoeff == constructed.ZCoeff);
+    ASSERT_TRUE(second.CCoeff == constructed.CCoeff);
+    ASSERT_EQ(second.LAThreshold, constructed.LAThreshold);
+    const double rowOffsetLimit = constructed.m_Construction.LAThresholdC;
+
+    // The exact midpoint of the two construction limits is also used in Lean.
+    constexpr double offset = 532660479.0 * 0x1.0p-53;
+    ASSERT_EQ(offset, (stage.LAThresholdC + rowOffsetLimit) * 0.5);
+    const FloatComplex<double> deltaC{offset, 0};
+    ASSERT_TRUE(FractalShark::LA::IsThresholdExceeded(deltaC, rowOffsetLimit));
+    ASSERT_FALSE(reference.IsLAStageInvalid(0, deltaC));
+    ASSERT_TRUE(reference.IsLAStageInvalid(1, deltaC));
+
+    struct Observer {
+        uint32_t m_RowLength;
+        uint32_t m_Count{};
+        uint32_t m_End{};
+
+        void
+        LaJump(
+            uint32_t level, uint32_t slot, uint32_t start, uint32_t length, const FloatComplex<double> &)
+        {
+            // Slot 1 can only follow slot 0 if the first jump does not rebase.
+            ASSERT_EQ(level, 0u);
+            ASSERT_EQ(slot, m_Count);
+            ASSERT_EQ(start, m_End);
+            ASSERT_EQ(length, m_RowLength);
+            ++m_Count;
+            m_End = start + length;
+        }
+    } observer{rowLength};
+
+    uint32_t iterations{};
+    uint32_t referenceIteration{};
+    FloatComplex<double> deltaZ{};
+    FloatComplex<double> pixel{};
+    FractalShark::LA::AdvancePixel(reference,
+                                   referenceEnd,
+                                   deltaC,
+                                   referenceEnd,
+                                   uint32_t{0},
+                                   readOrbit,
+                                   iterations,
+                                   referenceIteration,
+                                   deltaZ,
+                                   pixel,
+                                   observer);
+    ASSERT_EQ(observer.m_Count, 2u);
+    ASSERT_EQ(iterations, referenceEnd);
+}
+
 TEST(LAStorage_NativeCacheRoundTripAndRangeValidation)
 {
     StorageFiles files;

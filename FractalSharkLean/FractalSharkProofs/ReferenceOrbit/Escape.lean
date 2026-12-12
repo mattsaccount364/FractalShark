@@ -96,6 +96,16 @@ theorem attempted_uncertainty_le {p : Prefix} {a : Arithmetic} {anchor offset c 
         (b.beforeReconstruct c s incoming + b.reconstruct s) magnitudeError :=
   comparison_error _ _ (b.evaluated_le s hstate) hmag
 
+/-- An enclosure inside the bailout disk makes a skipped update safe. -/
+theorem no_escape_of_enclosure {approximate exact : ℂ} {error : ℝ}
+    (hdist : ‖approximate - exact‖ ≤ error) (hwithin : ‖approximate‖ + error ≤ 16) :
+    Complex.normSq exact ≤ 256 := by
+  have ht := norm_sub_norm_le exact approximate
+  rw [norm_sub_rev] at ht
+  have hnorm : ‖exact‖ ≤ 16 := by linarith only [ht, hdist, hwithin]
+  rw [Complex.normSq_eq_norm_sq, show (256 : ℝ) = 16 ^ 2 by norm_num]
+  exact pow_le_pow_left₀ (norm_nonneg _) hnorm _
+
 /-- Every evaluated point represented by an accepted block must fit
 inside the bailout disk, including the block endpoint. -/
 theorem block_no_escape {p : Prefix} {s : State p} {row : LAv2Handoff.Row}
@@ -107,16 +117,9 @@ theorem block_no_escape {p : Prefix} {s : State p} {row : LAv2Handoff.Row}
     {k : ℕ} (hk : k ≤ row.length)
     (hwithin : ‖LAv2Handoff.idealValue (LAv2Handoff.spanSample p s.cursor) s.delta offset k‖ +
       b.intermediateBound c referenceBudget stageThreshold incoming k ≤ 16) :
-    Complex.normSq (orbit c (s.iteration + k)) ≤ 256 := by
-  have hdist := (Complex.norm_le_abs_re_add_abs_im _).trans
-    (b.intermediate_le referenceBudget href stageThreshold hc hin hk)
-  have ht := norm_sub_norm_le (orbit c (s.iteration + k))
-    (LAv2Handoff.idealValue (LAv2Handoff.spanSample p s.cursor) s.delta offset k)
-  rw [norm_sub_rev] at ht
-  have hnorm : ‖orbit c (s.iteration + k)‖ ≤ 16 := by
-    linarith only [ht, hdist, hwithin]
-  rw [Complex.normSq_eq_norm_sq, show (256 : ℝ) = 16 ^ 2 by norm_num]
-  exact pow_le_pow_left₀ (norm_nonneg _) hnorm _
+    Complex.normSq (orbit c (s.iteration + k)) ≤ 256 :=
+  no_escape_of_enclosure ((Complex.norm_le_abs_re_add_abs_im _).trans
+    (b.intermediate_le referenceBudget href stageThreshold hc hin hk)) hwithin
 
 /-- The finite trace covers a contiguous interval because every accepted
 block advances the iteration counter by its length. Each transition's

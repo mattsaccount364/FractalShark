@@ -17,6 +17,7 @@ public import FractalSharkProofs.ReferenceOrbit.PrecisionEstimate.Select
 public import FractalSharkProofs.ReferenceOrbit.PrecisionEstimate.PeriodicityWitness
 public import FractalSharkProofs.ReferenceOrbit.SimpleReplay
 public import FractalSharkProofs.ReferenceOrbit.Escape
+public import FractalSharkProofs.ReferenceOrbit.LAv2Acceptance
 public import FractalSharkProofs.ReferenceOrbit.CpuPixelOffset
 public import FractalSharkProofs.ReferenceOrbit.LAv2Derivatives
 public import FractalSharkProofs.ReferenceOrbit.LAv2AT

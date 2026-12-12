@@ -230,6 +230,118 @@ the orbit state at handoff. The count guarantee in
 \cref{subsec:reference-orbit-proof-escape-count} uses the same induction
 at every position inside the block.
 
+\subsection{An absolute error bound from the Stage 0 gates}
+\label{subsec:reference-orbit-proof-la-acceptance}
+
+The handoff enclosure gives an error bound for a specific traversal
+(\cref{subsec:reference-orbit-proof-la-handoff}). A separate question is
+whether the threshold construction alone gives a useful tolerance over
+all inputs admitted by a row. The theorem
+\code{LAv2Acceptance.stage0\_delta\_error\_le} gives that implication for
+short Stage~0 rows in exact arithmetic. Let $m\le 8$ be the row length
+in updates and let $Z_k$ be its exact local reference sample before update
+$k+1$. The theorem assumes $|Z_k|\le 2$ for $1\le k<m$, the default scale
+$s=2^{-24}$ for both limits, and the same starting displacement for
+exact perturbation and LA~v2. It also assumes that the stage-wide offset
+limit is at most the current row's construction limit. The first row
+of the stage satisfies this last condition by construction
+(\cref{sec:la-threshold}).
+
+Let $A_k,B_k$ be the exact prefix coefficients for the displacement
+$\ell_k$ after $k$ updates, and let $T_z,T_c$ be the row's two construction
+limits. Every append preserves earlier restrictions, so a position
+$1\le k<m$ satisfies
+\begin{equation}
+  \lVert A_k\rVert_\infty T_z \le s\lVert Z_k\rVert_\infty,
+  \qquad
+  \lVert B_k\rVert_\infty T_c \le s\lVert Z_k\rVert_\infty .
+  \label{eq:la-step-prefix-restrictions}
+\end{equation}
+\code{LAv2Acceptance.stage0\_prefix\_restrictions} proves
+\eqref{eq:la-step-prefix-restrictions} from the minima in
+\eqref{eq:la-threshold} and \eqref{eq:la-threshold-c}. A zero coefficient contributes
+zero in the exact model. The native certificate below takes its finite
+thresholds and arithmetic allowances from the observed block. Using
+$\lVert w\rVert_1\le 2\lVert w\rVert_\infty$ for both
+factors of each product gives
+$\lVert\ell_k\rVert_1\le 8s\lVert Z_k\rVert_\infty\le 2^{-20}$.
+The squared omitted displacement then costs at most $2^{-40}$ in the
+$1$-norm per linear update.
+
+The first update has zero omission error because \code{Prepare} retains
+its square. At the remaining positions, $|Z_k|\le 2$ implies
+$\lVert Z_k\rVert_1\le 23/8$. With an incoming error at most $2^{-24}$,
+the quadratic error propagation factor is at most
+$2(23/8+2^{-20})+2^{-24}<6$. The geometric bound over seven linear
+updates is therefore
+\begin{equation}
+  2^{-40}\sum_{j=0}^{6}6^j
+  = 55987\,2^{-40} < 2^{-24}.
+  \label{eq:la-short-row-bound}
+\end{equation}
+The same bound holds at every prefix and bounds the Euclidean displacement
+error. \code{LAv2Acceptance.stage0\_no\_escape} shows that a reconstructed
+LA value of magnitude at most $16-2^{-24}$ lies on the safe side of the
+strict bailout after accounting for the exact error. A skip is safe when
+this margin holds at each covered update
+(\cref{subsec:reference-orbit-proof-escape-count}).
+
+The default gates admit errors above tighter requested tolerances even
+with exact arithmetic. For $c_\star=-2$, the four-update origin row has
+$T_z=2^{-27}$ and $T_c=2s/11$. With initial displacement zero and
+$\Delta c=2^{-27}$, both current gates pass, and the exact endpoint
+displacement differs from the LA displacement by about $9.60\cdot10^{-15}$,+above $2^{-48}$. The checked fixture uses the four-update origin span of a
+65-update uncompressed reference and verifies the modeled coarse-stage
+rejection. Dividing both origin-row limits by $16$ gives an exact-arithmetic
+box with endpoint error at most $2^{-48}$ that still admits $\Delta c=2^{-31}$
+from the origin.
+
+\paragraph{A reachable later row above its construction offset limit.}
+The stage-wide comparison in \cref{sec:la-threshold} uses the first row's
+limit. The theorem
+\code{later\_row\_\allowbreak accepted\_above\_\allowbreak offset\_limit}
+checks a fresh traversal in which the second row executes with an offset
+above its own construction limit. For an uncompressed four-update prefix
+at $c_\star=-127/128$, the default period detector cuts at index~2 because
+$|Z_2|=|Z_1|/128<|Z_1|/64$. The two Stage~0 rows cover $[0,2)$ and $[2,4)$.
+Their construction offset limits are
+\[
+  T_0=2^{-24}|Z_1|=127\,2^{-31},\qquad
+  T_1=2^{-24}|Z_3|=266322175\,2^{-52}.
+\]
+The midpoint offset $t=(T_0+T_1)/2=532660479\,2^{-53}$ passes the Stage~0
+gate. The junction tightening in \eqref{eq:la-comp-thresh-junc} bounds
+the coarse stage's offset limit by $2^{-24}|Z_2|/|1+2Z_1|<t$, so
+traversal descends to Stage~0 at the origin.
+
+The first fine jump leaves displacement $\ell_2=(1+2Z_1)t$.
+Both $\ell_2$ and $Z_2$ are negative real values, so the reconstructed
+sample has greater magnitude than the displacement and traversal keeps
+the next row. Its prepared input $\ell_2(2Z_2+\ell_2)$ has magnitude about
+$9.02\cdot10^{-10}$, below its prepared limit $T_1\approx5.91\cdot10^{-8}$.
+Its construction offset limit is exceeded because $T_1<t$. Lean checks
+the coarse rejection and the two fine accepts in exact arithmetic. The
+native binary64 regression constructs the same table and observes both
+jumps through \code{AdvancePixel}. The witness disproves the implication
+from stage admission to a later row's construction offset bound, even
+along a reachable traversal.
+
+For a longer or composed row, \code{LAv2Acceptance.certified\_commit\_le}
+checks a row-wide bound for a candidate pair of limits. The bound uses
+all prefix coefficients, including the junctions governed by
+\eqref{eq:la-comp-z} and \eqref{eq:la-comp-c}. Given uniform bounds on reference
+residuals, incoming error, parameter error, preparation, coefficient and
+evaluation errors, and the reconstruction error when rebasing, the theorem
+compares the carried endpoint error with the requested tolerance.
+\code{LAv2Acceptance.first\_certified\_halvings} shows that halving both
+limits reaches the tolerance in finitely many steps when the certificate
+at zero radii leaves strict budget slack. The bound is continuous in both
+radii because it consists of finitely many additions and multiplications.
+The first passing pair has the fewest halvings.
+The certificate is a mathematical interface to the observed-block proof.
+Native threshold generation and acceptance continue to use the heuristic
+rules in \cref{sec:la-threshold,sec:la-composite}.
+
 \subsection{CPU scalar rebasing after a reference cutoff}
 \label{subsec:reference-orbit-proof-scalar-rebase}
 

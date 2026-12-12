@@ -606,6 +606,301 @@ exponents is an executable check outside the kernel proof.
 The comparison neither establishes the native partition nor validates
 the floating-point allowances for an actual render.
 
+\subsection{LA~v3 return maps and the perturbation tail}
+\label{subsec:la-v3-return}
+
+A long return can lose its advantage when the stored coefficients or the
+entering orbit are inaccurate. The certificate of
+\cref{subsec:la-v3-certificate} therefore needs an arithmetic contract
+and a way to carry uncertainty across changes of representation.
+All norms below are complex moduli in orbit units unless specified.
+
+\paragraph{Perturbation and table errors.}
+Write $P(z,d)=(2z+d)d$ for preparation at reference $z$ with
+displacement $d$. A one-update row gives the perturbation recurrence
+(\code{scalar\_row}). For reference error $\eta$, displacement error
+$e$ and local residual $\tau$, expansion and the triangle inequality give
+\[
+ |P(z+\eta,d+e)+\tau-P(z,d)|
+ \le (2|z+d|+|e|)|e|+2|\eta||d+e|+|\tau|.
+\]
+Thus \code{displacement\_error} charges reference conversion in proportion
+to the displacement. If the computed preparation $t$ differs from the
+true preparation by at most $\gamma$, the omission test must allow
+$|t|+\gamma$. For offset $q$, ideal coefficients $A,B$ and stored
+coefficients $\widehat A,\widehat B$, \code{prepared\_transfer} adds
+\[
+ |A|\gamma + |t||\widehat A-A|+|q||\widehat B-B|
+\]
+to the omission and evaluation allowances. Offset delivery errors must
+also enter the evaluation allowance.
+
+\paragraph{One rule for a full return.}
+At the origin the row evaluates $Z_L+A d^2+Bq$ for endpoint $Z_L$.
+With $w=\widehat A d$ and $\widehat A\ne0$, the transformed update
+targets $w^2+\widehat A(Z_L+\widehat B q)$. A residual of at most
+$\rho$ in that update contributes $\rho/|\widehat A|$ in orbit units.
+The theorem \code{transformed\_contract} combines that term and both
+coefficient discrepancies with the reference residuals to construct
+the same row contract used by \code{Walk.jump}. It uses exact shadow
+division. Any rounded decoding at exit requires its own allowance.
+For peak weights $F,G,U,V$, entry bound $x$ and budget $R$, the equivalent
+test in \code{transformed\_gate} is
+\[
+ U |w|^4 \le (R-F-Gx-V|q|^2)|\widehat A|^4 .
+\]
+The equivalence assumes exact comparisons. Rounded implementations
+must bound both sides in the appropriate direction.
+
+For a monotone nonnegative error transfer $T$ on $[0,X]$,
+$T(X)\le X$ preserves the interval by induction. For
+$T(x)=c+a x+b x^2$, $0\le a<1$, $b,c\ge0$ and
+$(1-a)^2\ge4bc$, \code{fixed\_point} supplies
+$X=2c/(1-a+\sqrt{(1-a)^2-4bc})$. The invariant requires the transfer
+bound at every return. Expanding orbits need separate checks.
+
+\paragraph{Escape and recovery.}
+The theorem \code{at\_count\_agrees} takes the existing AT initialization
+margins and error bound, a certified row walk and a scalar tail.
+The tail compares the measured squared magnitude, including measurement
+and reconstruction uncertainty, to $256$. A lower bound above $256$
+certifies escape. An upper bound at most $256$ permits the next commit
+with the scalar rebase error carried forward. The intermediate row
+margins rule out skipped escapes. The resulting count and escape flag
+agree with direct iteration at the same target and cap.
+An ambiguous comparison yields no conclusion. The theorem \code{recover}
+allows replay from any checkpoint with a certified safe prefix and
+entry error. Reentry terminates when rejection lowers the level and a
+positive-length commit decreases remaining fuel with a bounded restart
+level (\code{retry\_progress}). A cost comparison must charge every
+attempt, including rejected tests. The theorem \code{profitable} cancels
+only common work and assumes comparable cost units. For $w$ aligned
+returns that each replace at least $m\ge1$ equal-cost lower rows,
+\code{aligned\_savings} proves a strict gain if all tests together
+cost less than $w(m-1)$ row evaluations. The coverage hypothesis
+requires separate justification when rebasing changes the traversal.
+
+\paragraph{Evidence and scope.}
+The optional \code{LAv3NativeCheck.lean} diagnostic reads current Win64
+View~5 uncompressed HDR tables with 32-bit indices. It checks stage
+coverage, references, fallback boundaries and AT metadata. On a square
+$8\times8$ grid it compares up to eight full returns with a 384-bit
+fractional reference recurrence, separate rounded scalar products and
+an endpoint residual measured against the independent affine map.
+The diagnostic uses the stored table and modeled arithmetic. Its
+post hoc residual, file decoding and finite scan lie outside the
+kernel proof. A count of full returns alone omits lower-stage work.
+
+The captured samples of \cref{subsec:proof-view28,subsec:plain-la-v2-precision}
+test two distinct risks. In View~28 the exact affine maps at three
+common offsets differ by more than 29 sample pitches when normalized by
+the narrow slope magnitude and smaller wide pitch. Replacing only the
+intercept by the wide intercept reduces that ratio to at most $1/8$
+(\code{view28\_mixed}). The theorem \code{spatial} converts a residual
+bound into per-axis tolerances. The wide map is a comparator and the
+test makes no claim about final contours. In View~26 the captured cap
+and escape outcomes cannot both agree with one exact target.
+The independent scalar test at $c=-391/2^{14}+i(1+2^{-13})$
+certifies escape after 48 completed updates using a checked residual
+trace. The modeled binary32 contraction schedules reach the cap of 50.
+That example isolates scalar accumulation without resolving which
+View~26 path is correct.
+
+\subsection{Reentry and invariant return disks}
+\label{subsec:la-adaptive-reentry}
+
+After the LA~v2 handoff, scalar perturbation can reset its reference
+cursor many times. A displacement that rejected an earlier row may
+have changed substantially by the next reset. The LA~v3 model in
+\cref{subsec:la-v3-return} tests whether the same hierarchy can then
+serve another jump. The renderer retains its existing traversal.
+
+\paragraph{Composition at a fixed precision.}
+The \code{Engine} parameter of a \code{Route} fixes the scalar
+operations, error contract and row evaluator across all transitions.
+The predicate \code{Covered} records a safe prefix and the Euclidean
+distance bound to the exact target orbit at the current iteration.
+Each scalar commit converts the incoming bound to a one-norm bound
+using a factor of two, checks the bailout margin and carries the
+resulting bound through reconstruction and any reset. A certified
+row walk may follow immediately. By induction, \code{Route.sound}
+preserves coverage. With the remaining scalar guard obligations,
+\code{Route.count\_agrees} yields the direct count and escape flag.
+No step recovers precision by resetting its incoming error.
+
+At the origin, every generated stage begins at slot zero. At other
+positions, \code{promotion} uses the parent's existing descent index
+to prove equality of raw cursors. The diagnostic remembers one next
+parent slot and overwrites it on deeper descent. A failed attempt
+descends, and a successful advance may restore a higher level, as
+allowed by \code{retry\_progress} in \cref{subsec:la-v3-return}.
+For the View~26 narrow witness, at least 109 resets are necessary
+if each reset discards at most the last readable reference index
+and all other scalar commits advance by one. That accounting
+hypothesis gives no guarantee of successful reentry.
+
+\paragraph{Screening cost.}
+Let $m$ measure $|d|^2$ at the origin and let $v$ measure
+$\|d^2\|_\infty$, with absolute allowances $d_m,d_v$.
+Since $\|d^2\|_\infty\le |d|^2\le 2\|d^2\|_\infty$,
+\code{measured\_screen} proves
+\[
+ m+d_m+d_v<T \ \Longrightarrow\ v<T,\qquad
+ 2(T+d_v)\le m-d_m \ \Longrightarrow\ T\le v .
+\]
+Only the preparation gate is decided. The allowances use a relative
+term with unit roundoff $2^{-24}$ or $2^{-53}$ and an additive residual.
+The implementation must justify these allowances, including range
+exceptions, exponent alignment and operation grouping, and round the
+screen bounds conservatively. The format tag alone proves no hardware
+rounding property.
+
+For a short row with exact prepared entry, let $u$ bound the sum of
+the prepared and offset magnitudes and $r$ bound the per-step defect
+apart from omitted squares. The three linearized inputs have bounds
+$a u$ with $a=1,5,21$ when $|2Z|\le4$. Under the recurrence hypothesis
+of \code{short\_peak}, $21u\le1/4$ and $31r+591u^2\le1/4$ keep the
+feedback factor $4+2au+e$ below five. Iterating gives the peak
+$31r+591u^2$. Stored evaluation and entry errors require separate
+charges.
+
+\paragraph{Eliminating an entire tail.}
+As in the trapping argument of \cref{subsec:direct-precision-bounds},
+consider a tile of parameter radius $w$ and a return of length $L>0$.
+Write the stored return as $A d^2+H+Bq$, where $H$ includes the
+center contribution and $|q|\le w$. If the uniform residual from
+the exact return is at most $E$, then
+\[
+ |A|r^2+|H|+|B|w+E\le r
+\]
+maps the disk of radius $r$ into itself. The theorem
+\code{Covered.return\_disk} requires entry including incoming uncertainty
+and safe intermediate phases. Induction over the remaining offsets
+covers a partial final period and proves the cap outcome. For a concrete
+tile, \code{period\_two\_fresh} proves the result for every cap when
+$|c+1|\le1/64$. Indeed, $|d|\le1/8$ gives $u=d^2+c+1$ with
+$|u|\le1/32$. The first phase is $u-1$ and the second is
+$u^2-2u+c+1$, again inside the disk. This exact test requires an
+enclosed input parameter.
+
+\paragraph{Diagnostic interpretation.}
+The optional \code{la-v3-check} target compares fixed-format traversal
+policies on groups of 32 samples. It accepts View~5 metadata paths
+and uses synthetic partitions for short View~26 and View~28 prefixes.
+The period-two and exterior controls use the same artificial table.
+The executable reports changed counts and comparisons with direct
+384-fractional-bit iteration. Neither that comparator nor the
+fixed-grid simulation certifies a native run. The relaxed policy
+explores the short-row omission term alone. The budget variant
+additionally replays each proposed extra row of up to four updates.
+For the affine path $y_i$, the theorem \code{audit} propagates
+\[
+ e_{i+1}\ge(2|y_i|+R)e_i+|y_{i+1}-(y_i^2+c)|.
+\]
+Factoring the difference of squares gives the multiplier whenever
+$e_i\le R$. Testing every intermediate margin and charging the
+distance from the last affine value to the delivered state covers
+the skipped interval and endpoint. The diagnostic uses $e_0=0$
+and $R=2^{-24}$ or $2^{-48}$ for the narrow or wide configuration.
+Only the additional row is audited. Global coverage would require
+carrying uncertainty through the entire traversal. The cost proxy
+excludes this offline replay. A separate transformed policy tests
+reencoding the live state at a reset before another AT step.
+The full-period check of
+\cref{subsec:la-v3-return} remains available with \code{--returns}.
+The work proxy charges one unit per scalar round or evaluation,
+one quarter per probe and one sixteenth per screen, summing separate
+lane maxima. These weights are assumptions. The lower bound
+\code{savings\_ceiling} requires each lane to retain its prefix before
+the first successful recovery. Changed trajectories and unmodeled
+divergence limit conclusions about GPU performance.
+
+\subsection{Scheduled promotion and conservative rejection}
+\label{subsec:la-v3-scheduled}
+
+Recovering a longer row in \cref{subsec:la-adaptive-reentry} requires
+finding an aligned boundary and testing the proposed row. The Lean
+diagnostic separates the work of finding the boundary from the cost
+of complex preparation. The following optimizations preserve the
+promotion policy under their stated hypotheses.
+
+\paragraph{Scheduling a sibling.}
+A parent starting at raw reference index $i$ with length $L$ has its
+next cut at $i+L$. The generated table partitions imply that the
+finer slot matches the next sibling's fallback index exactly when its
+raw cursor reaches that cut (\code{sibling\_event}).
+Strictly increasing cuts prevent a finer
+step from crossing it. A terminal cut triggers a reset. Deeper descent
+overwrites the single pending event and a reset discards it.
+The diagnostic compares cursors instead of looking up the sibling
+after every advance. Storing one stop index and temporarily retaining
+a prepared complex value takes constant space per pixel.
+Preparation depends only on the raw state during LA descent.
+Reuse ends at the first commit or scalar handoff because scalar
+arithmetic may group operations differently.
+
+The theorem \code{scheduled\_trace} proves equality of the observable
+event at every step for the same deterministic continuation with valid
+pending cuts and conservative early rejections. A fused rejection must
+still arm the following sibling. The executable checks the committed
+sequences separately. The abstract theorem does not verify the file
+decoder or CUDA control flow.
+
+\paragraph{Using the scalar measurements.}
+Write $Z$ for the reference, $d$ for the displacement,
+$D=|d|^2$, $S=|Z+d|^2$ and $t=d(2Z+d)$. After a scalar commit without
+a reset the two squared magnitudes have already been measured.
+Expansion gives
+\[
+ |t|^2=D(2S+2|Z|^2-D)
+ \ge D_L\max(0,2S_L-D_U)
+\]
+for bounds $D_L\le D\le D_U$ and $S_L\le S$. With exact $D\le S$,
+$DS$ is another lower bound. If $v$ is the computed preparation
+magnitude and $\|t\|_\infty\le v+\eta$, a lower bound of
+$2(T+\eta)^2$ proves $v\ge T$ for the prepared threshold $T$.
+Equality rejects. All ambiguous cases continue to the ordinary gates.
+
+For measured squares $m_D,m_S$ the rounded variant uses factors
+$1023/1024$ and $1025/1024$ for the lower and upper bounds. It requires
+$1023\|t\|_\infty\le1024v+4g$, where $g=2^{-384}$ is the grid spacing.
+Substitution of $v<T$ yields the rejection test checked by
+\code{rounded\_gate}.
+
+The exponent variant uses lower powers of two $a\le m_D$, $b\le m_S$
+and an upper power $U\ge T$. Assume $0<m_D\le m_S$,
+$3m_D/4\le D\le5m_D/4$, $3m_S/4\le S$, and
+$\|t\|_\infty\le2v+U/8$. Six spare exponent bits give
+$ab\ge64U^2$, hence $|t|^2\ge3m_Dm_S/16\ge12U^2$.
+Acceptance would imply $|t|^2<2(2U+U/8)^2$, a contradiction.
+The integer comparison in \code{bin\_product} compensates for the
+squared grid denominator. The diagnostic audits these hypotheses and
+the skipped preparation offline. A hardware implementation would
+need independent rounding and range guarantees.
+
+\paragraph{Storage and cost.}
+An optional byte per Stage~0 row encodes a length from one through
+seven in three low bits and a ceiling threshold exponent from $-30$
+through $1$ in five high bits. A zero length requests the full row.
+The theorem \code{decoded} guarantees exact length and upward rounding
+for supported thresholds in $(2^{-31},2]$. The View~5 layout has
+4,185 such slots and 4,900 total records, including sentinels.
+The additional bytes occupy less than two percent of the narrow table
+and less than one percent of the wide table.
+
+The diagnostic option \code{--promotion} reports logical probes,
+full row accesses, preparation calls, scheduling and screening counts.
+It retains the prior work proxy and varies the relative costs of a
+row access and preparation across $(1,3)$, $(3,1)$ and $(1,6)$ in
+sixteenths of a scalar round. Each event setup, byte access, restart
+test and exponent test costs one such unit. Product screens cost four.
+The model assumes the scheduled stop can share the loop end comparison.
+Separate lane maxima model divergence approximately. With $N$ attempts
+and $H$ hits, \code{profitable} requires the saved work on $H$ hits
+to exceed setup and all $N$ tests. Only bypassed accesses may count as
+savings. Shadow validation, trace storage and arithmetic audits are
+excluded. The weights are sensitivity assumptions, not GPU timings.
+
 \subsection{CPU scalar rebasing after a reference cutoff}
 \label{subsec:reference-orbit-proof-scalar-rebase}
 

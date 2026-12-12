@@ -1,6 +1,6 @@
 module
 
-import FractalSharkProofs.ReferenceOrbit.LAv3Comparison
+public import FractalSharkProofs.ReferenceOrbit.LAv3Comparison
 import Mathlib.Tactic.NormNum
 import Mathlib.Tactic.Linarith
 import Mathlib.Tactic.Ring
@@ -8,6 +8,7 @@ import Mathlib.Tactic.Ring
 /-! LA-only two-return comparisons. All numerators below share the same
 binary denominator except the original decimal viewport coordinates.
 The finite scan is a regression check, separate from the real theorems. -/
+@[expose] public section
 namespace FractalSharkProofs.ReferenceOrbit.LAv3.Views
 
 structure View where

@@ -419,6 +419,34 @@ executable entry points.
   \code{scalar\_handoff}, \code{affine\_contract}, \code{rounded\_defect},
   \code{zero\_junction}, \code{expansion\_prefixes}, \code{preset\_sound},
   \code{view5\_grid}, \code{view26\_grid} and \code{view28\_grid}.
+\item[LA~v3 returns and scalar recovery.] See \cref{subsec:la-v3-return}.
+  Modules \code{LAv3ReturnMap}, \code{LAv3Escape} and \code{LAv3PrecisionChecks}.
+  Results \code{displacement\_error}, \code{scalar\_row},
+  \code{prepared\_transfer}, \code{origin\_return}, \code{transformed\_gate},
+  \code{transformed\_step}, \code{transformed\_contract}, \code{invariant},
+  \code{fixed\_point}, \code{guards\_tail}, \code{count\_agrees},
+  \code{at\_count\_agrees}, \code{recover}, \code{retry\_progress},
+  \code{profitable}, \code{aligned\_savings}, \code{view26\_conflict},
+  \code{exact\_scalar},
+  \code{scalar\_mismatch}, \code{spatial} and \code{view28\_mixed}.
+\item[Adaptive LA traversal.] See \cref{subsec:la-adaptive-reentry}.
+  Modules \code{LAv3Adaptive} and \code{LAv3PrecisionChecks}.
+  Results \code{Covered.advance}, \code{Covered.scalar}, \code{Covered.finish},
+  \code{promotion}, \code{screen}, \code{measured\_screen},
+  \code{short\_peak}, \code{audit}, \code{Route.sound}, \code{Route.count\_agrees},
+  \code{tile\_disk}, \code{Covered.trap}, \code{Covered.return\_disk},
+  \code{period\_two}, \code{period\_two\_fresh}, \code{view26\_resets}
+  and \code{savings\_ceiling}.
+\item[Scheduled promotion.] See \cref{subsec:la-v3-scheduled}.
+  Modules \code{LAv3Promotion} and \code{LAv3PromotionChecks}.
+  Results \code{decoded}, \code{disabled}, \code{footprint},
+  \code{schedule}, \code{due}, \code{sibling\_event},
+  \code{no\_crossing}, \code{reuse},
+  \code{Visit.agrees}, \code{same\_trace}, \code{scheduled\_trace},
+  \code{identity}, \code{lower}, \code{reject}, \code{exact\_gate},
+  \code{rounded\_gate}, \code{exponent}, \code{bin\_product},
+  \code{break\_even}, \code{profitable}, \code{encoding\_edges}
+  and \code{native\_bytes}.
 \item[Escape and the CUDA iteration buffer.] Bailout margins for individual and skipped updates, and conditional equality of the stored per-sample and direct counts.
   See \cref{subsec:reference-orbit-proof-escape-count,subsec:cuda-la-v2-buffer-proof}.
 

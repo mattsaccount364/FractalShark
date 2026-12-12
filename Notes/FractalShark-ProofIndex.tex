@@ -380,6 +380,33 @@ executable entry points.
   \code{LAv2Acceptance.\allowbreak certified\_\allowbreak commit\_\allowbreak le},
   \code{later\_row\_\allowbreak offset\_falls\_back},
   \code{scalar\_fallback\_\allowbreak meets\_tolerance}.
+\item[Threshold selection for local LA~v2 omission.] Quadratic scaling
+  of the full nonlinear prefix error, a least dyadic shift for a positive
+  budget, and application to composed rows in exact arithmetic.
+  See \cref{subsec:reference-orbit-proof-la-omission}.
+
+  Module \code{LAv2Omission}.
+
+  Results \code{LAv2Omission.\allowbreak difference\_le\_\allowbreak scaled\_envelope},
+  \code{LAv2Omission.\allowbreak realScale\_spec},
+  \code{LAv2Omission.\allowbreak dyadicShift\_le\_iff},
+  \code{LAv2Omission.\allowbreak dyadicThresholds\_anti\_budget},
+  \code{LAv2Omission.\allowbreak dyadic\_accepted\_error},
+  \code{LAv2Omission.\allowbreak dyadic\_composite\_error},
+  \code{LAv2Omission.\allowbreak dyadic\_built\_error}.
+\item[LA~v2 error transfer.] Quadratic majorants, endpoint agreement,
+  propagated prefix budgets, and conditional bailout safety.
+  See \cref{subsec:la-error-transfer}.
+
+  Module \code{LAv2ErrorTransfer}.
+
+  Results \code{Quad.compose\_le}, \code{Quad.domain}, \code{transfer\_bound},
+  \code{transfer\_tight}, \code{omission\_eq}, \code{scaled\_constant},
+  \code{block\_transfer},
+  \code{trace\_sound}, \code{safe}, and \code{scalar\_handoff}.
+
+  Module \code{LAv2ErrorTransferChecks} includes \code{local\_gates},
+  \code{witness\_states}, \code{global\_excess}, and \code{transfer\_detects}.
 \item[Escape and the CUDA iteration buffer.] Bailout margins for individual and skipped updates, and conditional equality of the stored per-sample and direct counts.
   See \cref{subsec:reference-orbit-proof-escape-count,subsec:cuda-la-v2-buffer-proof}.
 

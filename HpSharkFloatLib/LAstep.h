@@ -89,6 +89,9 @@ __forceinline
                 break;
             }
 
+            if constexpr (requires { observer.LaInput(deltaZ, step.newDzDeep); }) {
+                observer.LaInput(deltaZ, step.newDzDeep);
+            }
             iterations += step.step;
             deltaZ = step.Evaluate(deltaC);
             z = step.getZ(deltaZ);
@@ -101,7 +104,11 @@ __forceinline
             HdrReduce(zNorm);
             auto deltaNorm = deltaZ.chebychevNorm();
             HdrReduce(deltaNorm);
-            if (HdrCompareToBothPositiveReducedLT(zNorm, deltaNorm) || j >= macroItCount) {
+            const bool reset = HdrCompareToBothPositiveReducedLT(zNorm, deltaNorm) || j >= macroItCount;
+            if constexpr (requires { observer.LaOutput(deltaZ, z, reset); }) {
+                observer.LaOutput(deltaZ, z, reset);
+            }
+            if (reset) {
                 deltaZ = z;
                 j = 0;
             }

@@ -84,6 +84,15 @@ struct CpuTraceStage {
     std::vector<CpuTraceRow> m_Rows;
 };
 
+// Retain the displacement before reconstruction, which can absorb a tiny delta.
+struct CpuTraceLaState {
+    CpuTraceComplex m_Incoming;
+    CpuTraceComplex m_Prepared;
+    CpuTraceComplex m_Output;
+    CpuTraceComplex m_Carried;
+    bool m_Reset{};
+};
+
 struct CpuTraceEvent {
     enum class Kind { Scalar, LA, AT, BLA };
 
@@ -94,6 +103,7 @@ struct CpuTraceEvent {
     uint64_t m_Stage{};
     uint64_t m_Slot{};
     CpuTraceComplex m_Value;
+    std::optional<CpuTraceLaState> m_La;
     CpuTraceNumber m_Magnitude;
     bool m_HasMagnitude{};
     bool m_Escaped{};
@@ -155,6 +165,25 @@ private:
 
 struct CpuTraceJumpObserver {
     CpuTracePixel &m_Pixel;
+    CpuTraceLaState m_State{};
+
+    template <class Complex>
+    void
+    LaInput(const Complex &incoming, const Complex &prepared)
+    {
+        m_State.m_Incoming = CpuTraceComplex::Capture(incoming);
+        m_State.m_Prepared = CpuTraceComplex::Capture(prepared);
+    }
+
+    template <class Complex>
+    void
+    LaOutput(const Complex &output, const Complex &value, bool reset)
+    {
+        auto &state = *m_Pixel.m_Events.back().m_La;
+        state.m_Reset = reset;
+        state.m_Output = CpuTraceComplex::Capture(output);
+        state.m_Carried = CpuTraceComplex::Capture(reset ? value : output);
+    }
 
     template <class Complex>
     void
@@ -162,6 +191,7 @@ struct CpuTraceJumpObserver {
     {
         CpuTraceEvent event;
         event.m_Kind = CpuTraceEvent::Kind::LA;
+        event.m_La = std::move(m_State);
         event.m_Begin = begin;
         event.m_Length = length;
         event.m_Stage = stage;

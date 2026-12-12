@@ -86,6 +86,18 @@ WriteEvent(std::ostream &out, const FractalShark::CpuTraceEvent &event)
         << ",\"length\":" << event.m_Length << ",\"reference\":" << event.m_Reference
         << ",\"stage\":" << event.m_Stage << ",\"slot\":" << event.m_Slot << ",\"value\":";
     WritePoint(out, event.m_Value);
+    if (event.m_La) {
+        const auto &state = *event.m_La;
+        out << ",\"incoming\":";
+        WritePoint(out, state.m_Incoming);
+        out << ",\"prepared\":";
+        WritePoint(out, state.m_Prepared);
+        out << ",\"output\":";
+        WritePoint(out, state.m_Output);
+        out << ",\"carried\":";
+        WritePoint(out, state.m_Carried);
+        out << ",\"reset\":" << state.m_Reset;
+    }
     out << ",\"magnitude\":";
     WriteNumber(out, event.m_Magnitude);
     out << ",\"hasMagnitude\":" << event.m_HasMagnitude << ",\"escaped\":" << event.m_Escaped << '}';
@@ -319,6 +331,48 @@ TEST(CpuProof_NativeLaATAndBla)
     const auto mixed = Render(fractal, "cpu-proof-la-bailout");
     ASSERT_TRUE(std::ranges::any_of(mixed.m_Pixels, [](const auto &pixel) { return pixel.m_Escaped; }));
     ASSERT_TRUE(std::ranges::any_of(mixed.m_Pixels, [](const auto &pixel) { return !pixel.m_Escaped; }));
+}
+
+TEST(CpuProof_LaTransfer)
+{
+    RenderTests::ScopedDirectory directory("CpuProof_LaTransfer");
+    MPIRPrecision precision(1024);
+    const auto exercise = [](const PointZoomBBConverter &view, std::string_view name, bool expectReset) {
+        Fractal fractal(8, 8, nullptr, false, UINT64_MAX, true, GpuMode::Disabled);
+        fractal.GetLAParameters().SetThreading(LAParameters::LAThreadingAlgorithm::SingleThreaded);
+        Configure(fractal, RenderAlgorithmEnum::Cpu64PerturbedBLAV2HDR, view);
+        // Cross the 64-update partition cutoff on the two expanding orbits.
+        fractal.SetNumIterations<uint64_t>(65);
+        const auto trace = Render(fractal, name);
+        bool covered = false;
+        for (const auto &pixel : trace.m_Pixels) {
+            if (pixel.m_Offset.m_Real.m_Limbs.empty() && pixel.m_Offset.m_Imag.m_Limbs.empty()) {
+                continue;
+            }
+            size_t consecutive = 0;
+            bool afterReset = false;
+            for (const auto &event : pixel.m_Events) {
+                if (!event.m_La) {
+                    consecutive = 0;
+                    afterReset = false;
+                    continue;
+                }
+                ++consecutive;
+                covered |= expectReset ? afterReset : consecutive >= 4;
+                // A reset before the terminal row must have come from the magnitude test.
+                afterReset = event.m_La->m_Reset &&
+                             event.m_Slot + 2 < trace.m_Stages[event.m_Stage].m_Rows.size();
+            }
+        }
+        ASSERT_TRUE(covered);
+    };
+    // Small nonzero offsets reject the coarse row while retaining several fine jumps.
+    exercise(MakeView(HighPrecision{-2}, BinaryRadius(140)), "cpu-proof-la-expand", false);
+    exercise(
+        MakeView(HighPrecision{0}, HighPrecision{1}, BinaryRadius(90)), "cpu-proof-la-rotate", false);
+    // The grid straddles the period-two center, allowing cancellation at a return.
+    exercise(
+        MakeView(HighPrecision{-1} + BinaryRadius(80), BinaryRadius(79)), "cpu-proof-la-reset", true);
 }
 
 TEST(CpuProof_AutoReuse)

@@ -1,6 +1,7 @@
 module
 
-import FractalSharkProofs.ReferenceOrbit.LAv2Acceptance
+import FractalSharkProofs.ReferenceOrbit.LAv2Omission
+import Mathlib.Data.Rat.Floor
 import Mathlib.Tactic.NormNum
 import Mathlib.Tactic.Ring
 
@@ -149,5 +150,80 @@ example :
 #print axioms first_certified_halvings
 #print axioms certified_commit_le
 #print axioms default_gate_exceeds_tighter_tolerance
+
+section LocalOmission
+
+open FractalSharkProofs.ReferenceOrbit.LAv2Omission
+
+-- The existing witness takes exactly four shifts under the peak certificate.
+private theorem fine_dyadic_shift : dyadicShift (peak reference fine fine.offset 4) tighterTolerance = 4 := by
+  have he : 0 < tighterTolerance := by norm_num [tighterTolerance]
+  have h4 := dyadicShift_le_iff (bound := peak reference fine fine.offset 4) he 4
+  have h3 := dyadicShift_le_iff (bound := peak reference fine fine.offset 4) he 3
+  have hpass : ((1 / 2 : ℝ) ^ 4) ^ 2 * peak reference fine fine.offset 4 ≤ tighterTolerance := by
+    rw [fine_eq]
+    norm_num [peak, prefixMaximum, envelope_succ, envelopeStep, deltaCap, coefficients, norm1,
+      reference, defaultScale, tighterTolerance, Complex.mul_re, Complex.mul_im, Complex.add_re,
+      Complex.add_im, max_def]
+  have hfail : tighterTolerance < ((1 / 2 : ℝ) ^ 3) ^ 2 * peak reference fine fine.offset 4 := by
+    rw [fine_eq]
+    norm_num [peak, prefixMaximum, envelope_succ, envelopeStep, deltaCap, coefficients, norm1,
+      reference, defaultScale, tighterTolerance, Complex.mul_re, Complex.mul_im, Complex.add_re,
+      Complex.add_im, max_def]
+  have hupper := h4.mpr hpass
+  have hlower : ¬ dyadicShift (peak reference fine fine.offset 4) tighterTolerance ≤ 3 :=
+    fun h => (not_le_of_gt hfail) (h3.mp h)
+  omega
+
+-- The exact composite formula drops the middle square, and the selected
+-- gates bound the resulting error as well as the intermediate prefixes.
+example :
+    let offset : ℂ := ((1 : ℝ) / 2 ^ 31 : ℝ)
+    let joined := (coefficients reference 1).composite (reference 2)
+      (coefficients (fun k => reference (2 + k)) 1)
+    ‖exactDelta reference 0 offset 4 - joined.evaluate (prepare (reference 0) 0) offset‖ ≤
+      tighterTolerance := by
+  dsimp only
+  apply dyadic_composite_error reference 0 _ fine 1 1 (stageOffset := fine.offset)
+  · norm_num [tighterTolerance]
+  · rw [show 1 + 1 + 1 + 1 = 4 by decide, fine_dyadic_shift, fine_eq]
+    norm_num [candidateThresholds, Accepts, chebyshev, prepare, reference, defaultScale,
+      max_def, min_self]
+
+-- The exact power-of-four boundary uses equality, with one fewer shift failing.
+example : dyadicShift (1 / 2 ^ 32 : ℚ) (1 / 2 ^ 48) = 8 := by decide +kernel
+example : dyadicShift (1 / 2 ^ 32 + 1 / 2 ^ 50 : ℚ) (1 / 2 ^ 48) = 9 := by decide +kernel
+example : dyadicShift (0 : ℚ) (1 / 2 ^ 48) = 0 := by decide +kernel
+
+example (samples : ℕ → ℂ) (row : Thresholds) (stageOffset : ℝ) :
+    peak samples row stageOffset 1 = 0 := by simp [peak, prefixMaximum]
+
+-- The initial three samples of the exact orbit at -1/4. The third update
+-- has a smaller bound than the second, so the endpoint would miss the peak.
+private noncomputable def contracting : ℕ → ℂ
+  | 0 => 0
+  | 1 => -1 / 4
+  | _ + 2 => -3 / 16
+
+example : envelope contracting (1 / 2 ^ 11) (1 / 2 ^ 11) 3 <
+    peak contracting ⟨1 / 2 ^ 12, 1 / 2 ^ 12⟩ (1 / 2 ^ 12) 3 := by
+  calc
+    _ < envelope contracting (1 / 2 ^ 11) (1 / 2 ^ 11) 2 := by
+      norm_num [envelope_succ, envelopeStep, deltaCap, coefficients, contracting, norm1,
+        Complex.mul_re, Complex.mul_im, Complex.add_re, Complex.add_im, Complex.div_re,
+        Complex.div_im, Complex.normSq_apply]
+    _ ≤ _ := by
+      unfold peak
+      rw [min_self, show (2 * (1 / 2 ^ 12) : ℝ) = 1 / 2 ^ 11 by norm_num]
+      exact le_prefixMaximum _ (by decide)
+
+#print axioms difference_le_scaled_envelope
+#print axioms realScale_spec
+#print axioms dyadicShift_le_iff
+#print axioms dyadic_accepted_error
+#print axioms dyadic_composite_error
+#print axioms dyadic_built_error
+
+end LocalOmission
 
 end FractalSharkProofs.ReferenceOrbit.LAv2Acceptance

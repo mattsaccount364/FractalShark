@@ -343,6 +343,162 @@ The certificate is a mathematical interface to the observed-block proof.
 Native threshold generation and acceptance continue to use the heuristic
 rules in \cref{sec:la-threshold,sec:la-composite}.
 
+\subsection{Selecting thresholds for a local omission budget}
+\label{subsec:reference-orbit-proof-la-omission}
+
+The uniform row bound in \cref{subsec:reference-orbit-proof-la-acceptance}
+can select gates directly when the budget covers only the squares omitted
+by LA~v2. Consider a row of $L$ updates with reference samples $Z_k$ before
+update $k+1$. Its effective offset gate $T_c$ is the smaller of the stage
+and row offset gates, and $T_z$ is the prepared gate. Both gates test the
+Chebyshev norm. For each prefix after Prepare, the exact coefficients
+$A_k,B_k$ from \cref{subsec:reference-orbit-proof-la-handoff} give the
+componentwise sum norm bound
+\begin{equation}
+  D_k = 2 T_z \lVert A_k\rVert_1 + 2 T_c \lVert B_k\rVert_1,
+  \qquad \lVert \ell_k\rVert_1 \le \lambda D_k
+  \label{eq:la-omission-delta-cap}
+\end{equation}
+when both gates are multiplied by $\lambda\in[0,1]$. Here $\ell_k$ is
+the ideal LA displacement after $k$ updates. The factors of two convert
+the two Chebyshev input bounds into sum norm bounds.
+
+Let $e_k$ be the exact perturbation displacement minus $\ell_k$, using
+the same incoming displacement and the same reference samples in both
+sequences. Prepare keeps the first square, so $e_0=e_1=0$. At each
+linearized update,
+\[
+  e_{k+1}=(2Z_k+2\ell_k+e_k)e_k+\ell_k^2,
+  \qquad 1\le k<L .
+\]
+The unscaled envelope starts at $S_0=S_1=0$ and uses
+\begin{equation}
+  S_{k+1}=(2\lVert Z_k\rVert_1+2D_k+S_k)S_k+D_k^2 .
+  \label{eq:la-omission-envelope}
+\end{equation}
+\code{LAv2Omission.difference\_le\_scaled\_envelope} proves
+$\lVert e_k\rVert_1\le\lambda^2 S_k$ by induction. Inserting
+\eqref{eq:la-omission-delta-cap} and the previous error bound into the
+recurrence gives factors $\lambda^3$ for the mixed term and $\lambda^4$
+for the error square. Both factors are at most $\lambda^2$. The sum norm
+bound also bounds the Euclidean displacement error.
+
+Let $S=\max_{0\le k\le L} S_k$, in absolute orbit-state units. A
+contracting row can have a larger allowance at an interior prefix than at
+its endpoint. For a budget $\varepsilon\ge 0$ in the same units,
+\code{LAv2Omission.realScale\_spec} gives the largest scale certified by
+$S$, namely $\min(1,\sqrt{\varepsilon/S})$ for $S>0$, and $1$ for $S=0$.
+For $\varepsilon>0$ the integer rule uses
+\begin{equation}
+  m=\operatorname{clog}_4\!\left(\left\lceil S/\varepsilon\right\rceil_+\right),
+  \qquad \lambda=2^{-m} .
+  \label{eq:la-omission-dyadic}
+\end{equation}
+The nonnegative integer ceiling and ceiling logarithm select the least
+$m\ge 0$ with $S4^{-m}\le\varepsilon$, including equality at a power of
+four. A smaller positive budget can only increase the shift, and positive
+gates stay positive. For $S>0$, a zero budget admits no finite dyadic shift
+under this certificate.
+
+\code{LAv2Omission.dyadic\_accepted\_error} proves the budget at every
+prefix admitted by the scaled gates. The composite theorem uses the
+combined coefficients of \eqref{eq:la-comp-z} and \eqref{eq:la-comp-c},
+whose junction linearization contributes its own omitted square to
+\eqref{eq:la-omission-envelope}. \code{LAv2Omission.dyadic\_built\_error}
+applies the same bound to a generated row whose coefficient builder
+has zero arithmetic allowances. The four-update example at $c_\star=-2$
+requires four shifts for $\varepsilon=2^{-48}$ under this certificate.
+The theorem compares exact perturbations over supplied samples.
+Interpreting the result as a bound relative to a direct quadratic orbit
+requires the reference recurrence to be exact. The allowance covers
+local omission from an exact incoming state. Reference residuals, native
+rounding, and error carried into a row belong to the handoff model in
+\cref{subsec:reference-orbit-proof-la-handoff}.
+
+The offline \code{cpu-render-check --la-omission} mode uses a captured
+stage and row slot and a budget exponent $b$ for $\varepsilon=2^{-b}$.
+It recomputes ideal coefficients from the captured samples and uses
+outward rational enclosures for the certificate and the observed errors
+of selected real and complex prepared inputs and offsets. Choosing a
+shift from the upper certificate gives a budget guarantee even when
+its enclosure has width. Agreement with the shift from the lower
+endpoint also establishes minimality for the exact certificate. The
+reported ratios compare the certificate with observed prefix maxima for
+that finite sample set. The production renderer uses the threshold
+rules in \cref{sec:la-threshold,sec:la-composite}.
+
+\subsection{Propagating incoming error through LA~v2 rows}
+\label{subsec:la-error-transfer}
+
+The local budget in \cref{subsec:reference-orbit-proof-la-omission}
+starts with identical displacements. A renderer generally starts the
+next row with an error carried from earlier updates. For example,
+at $c_\star=-2$ with $t=\Delta c=3\,2^{-28}$ the first two updates
+produce LA displacement $-3t$ and exact displacement $-3t+t^2$.
+The dyadic rule in \eqref{eq:la-omission-dyadic} selects three shifts
+for $2^{-48}$. The two-update row passes, and each of three subsequent
+single-update rows applies $d\mapsto d(4+d)+t$ exactly. Despite zero
+additional omission, the final discrepancy exceeds $2^{-48}$.
+The checked example uses a constructed partition.
+
+Let $x$ denote an incoming absolute error in the componentwise sum norm,
+with $0\le x\le R$. Each ideal prefix step of the handoff enclosure in
+\cref{subsec:reference-orbit-proof-la-handoff} has a scalar majorant
+$Q(y)=q+ay+y^2$. The term $q$ covers the parameter discrepancy, the
+reference residual, and the omitted square after Prepare. The coefficient
+$a$ is twice a bound on the ideal state magnitude. At entry the
+identity $w^2=Z_0^2+\operatorname{Prepare}(Z_0,\delta)$ gives
+$\lVert w\rVert_1\le\sqrt{2(\lVert Z_0\rVert_1^2+P)}$, where $P$ is
+the prepared cap including preparation error. Later steps use
+$\lVert Z_k\rVert_1+D_k$ from \eqref{eq:la-omission-delta-cap}
+with the corresponding input caps.
+
+For $P_1(x)=C_1+A_1x+B_1x^2$ followed by
+$P_2(y)=C_2+A_2y+B_2y^2$, all coefficients nonnegative, set
+$H=A_2+2B_2C_1$. A quadratic majorant of the composition has coefficients
+\[
+ C=P_2(C_1),\qquad A=HA_1,\qquad
+ B=HB_1+B_2(A_1+B_1R)^2 .
+\]
+Indeed, the square of the variable part is bounded by
+$x^2(A_1+B_1R)^2$. The bound agrees with the scalar composition
+at $0$ and $R$. Monotonicity ensures that $P_1(R)$ within the second
+map's domain suffices for every input. Starting from the identity,
+\code{LAv2ErrorTransfer.transfer\_bound} and \code{transfer\_tight}
+prove domination and endpoint equality for finite sequences of updates.
+With zero reference and parameter allowances the constant term is
+exactly \eqref{eq:la-omission-envelope}. In that case
+\code{scaled\_constant} bounds the constant after both thresholds are
+scaled by $\lambda\in[0,1]$ by $\lambda^2$ times the original envelope.
+The estimate applies only to error introduced within the row.
+
+The committed endpoint adds the preparation, coefficient, and evaluation
+charges and includes reconstruction error on reset. A second polynomial
+takes the coefficientwise maxima over every prefix and the committed
+endpoint. Evaluating these two polynomials takes constant work once the
+row and arithmetic allowances have been summarized.
+\code{LAv2ErrorTransfer.trace\_sound} requires a valid incoming domain
+at every row and a maximum polynomial value within budget. It bounds
+every ideal prefix and carried state. Stage rejection and fallback keep
+the same state. The scalar handoff uses the final endpoint allowance.
+The separate bailout condition requires each ideal magnitude plus the
+budget to be at most $16$ as in
+\cref{subsec:reference-orbit-proof-escape-count}.
+
+The offline \code{cpu-render-check --la-transfer} mode takes a budget
+exponent and a trace. It follows consecutive LA~v2 jumps from the origin,
+using the recorded displacements before and after evaluation and the
+reset decision. The ordinary bailout checker also uses the recorded
+incoming displacement when available, since subtracting the reference
+from a rounded orbit value can lose the displacement. The transfer
+diagnostic compares gate-wide and observed-input bounds against
+direct interval iteration and scalar enclosure replay. The observed
+interior positions are ideal interpolants. A failed budget check marks
+an uncertified row, while a domain failure ends propagation of that
+profile. The real-arithmetic equalities apply before outward rounding.
+The numerical diagnostics depend on the capture and the checker
+implementation. Native acceptance still follows \cref{sec:la-threshold}.
+
 \subsection{CPU scalar rebasing after a reference cutoff}
 \label{subsec:reference-orbit-proof-scalar-rebase}
 

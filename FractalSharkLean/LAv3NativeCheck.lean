@@ -1,9 +1,12 @@
 import FractalSharkProofs.ReferenceOrbit.LAv3ViewChecks
 import FractalSharkProofs.ReferenceOrbit.LAv3Promotion
+import FractalSharkProofs.ReferenceOrbit.LAv3Memory
 
 /-! Optional adaptive traversal comparison and View 5 regression on Win64 Bits32 Store2 caches. No files
 are created. Integer coordinates are multiples of 2^-384. Representable native fields
 are decoded exactly. Run lake exe la-v3-check with optional .met paths.
+Use --memory for global access and Stage 0 fusion comparisons.
+Use --locality all all [View5.met ...] for the profile-informed model.
 Use --promotion for paired schedule and screen checks. Use --returns before the paths for the original full-period diagnostic. The simulated arithmetic uses separate rounded products. -/
 open FractalSharkProofs.ReferenceOrbit.LAv3.Views
 
@@ -302,9 +305,22 @@ def auditScreen (fast : Fast) (z d : Point) (md ms threshold : Int) (t : Point) 
     decide (3*md ≤ 4*d.sq && 4*d.sq ≤ 5*md && 3*ms ≤ 4*s &&
       8*exact ≤ (16*t.cheb+upper)*unit)
 
--- Work units count attempts, including the escaping scalar attempt.
--- 'first' marks scalar rounds already paid at the first successful recovery.
+-- A round groups contiguous field requests by issue site.
+structure Fetch where
+  site : Nat
+  addr : Nat
+  bytes : Nat
+  deriving Inhabited
+
+abbrev Round := Array Fetch
+
+-- Work includes the escaping scalar attempt. 'first' marks scalar
+-- rounds already paid at the first successful recovery.
 structure Stats where
+  trace : Array Round := #[]
+  fused : Nat := 0
+  audits : Nat := 0
+  trials : Array (Nat × Bool) := #[]
   scalar : Nat := 0
   probes : Nat := 0
   jumps : Nat := 0
@@ -376,7 +392,8 @@ def localBudget (data : Data) (row : Row) (d input center output : Point) : Bool
 -- Retain a single next-parent slot on descent. A deeper rejection
 -- overwrites it. No reverse index or per-reference array is needed.
 def traverse (data : Data) (center input : Point) (cap : Nat) (policy : Policy)
-    (fast : Fast) (packed : ByteArray) (record : Bool) :
+    (fast : Fast) (packed : ByteArray) (record : Bool) (memory : Bool := false) (merged : Array Bool := #[])
+    (train : Bool := false) (minimum : Nat := 1) :
     Option (Nat × Stats) := Id.run do
   let p := data.prec
   let q := castPoint p input
@@ -410,13 +427,22 @@ def traverse (data : Data) (center input : Point) (cap : Nat) (policy : Policy)
   let scheduled := fast != .original
   let cache := scheduled && fast != .scheduled
   let screening := cache && fast != .reuse
+  let w := if p == 24 then 4 else 8
+  let stride := 13*w+8
+  let mut bases := #[]
+  let mut base := 0
+  for stage in data.rows do
+    bases := bases.push base
+    base := base+(stage.size+1)*stride
+  let mut trace : Array Round := #[]
+  let mut enter := true
   let mut events : Array Event := #[]
   let mut dueAt := last
   let mut ready : Option Point := none
   let mut retrying := false
   let mut promoting := false
   for _ in [:(cap+1)*(top+1)] do
-    if count ≥ cap then return some (count,{stats with events})
+    if count ≥ cap then return some (count,{stats with events, trace})
     let mut reset := false
     let mut mag := false
     let mut sq : Int := 0
@@ -425,12 +451,16 @@ def traverse (data : Data) (center input : Point) (cap : Nat) (policy : Policy)
     let oldSlot := slot
     if level == 0 then
       let z := data.ref[cursor]!
+      if memory then
+        let a := 2^32+cursor*4*w
+        let r : Round := if enter then #[⟨0,a,4*w⟩] else #[]
+        trace := trace.push (r.push ⟨1,a+4*w,4*w⟩)
       let next := add (mul d (add z.twice d)) q
       cursor := cursor+1
       let value := add data.ref[cursor]! next
       sq := measure p value
       stats := {stats with scalar := stats.scalar+1}
-      if sq > 256*unit*unit then return some (count,{stats with events})
+      if sq > 256*unit*unit then return some (count,{stats with events, trace})
       count := count+1
       deltaSq := measure p next
       mag := sq < deltaSq
@@ -462,8 +492,40 @@ def traverse (data : Data) (center input : Point) (cap : Nat) (policy : Policy)
         let out := if value.cheb < next.cheb || cursor+row.len == last then value
                    else data.ref[cursor+row.len]!.add next
         return localBudget data row d input center out)
-      if row.len > cap-count || !(gate || relaxed) then
-        if cache && level > 1 then ready := some t else ready := none
+      let eligibleRow := row.len ≤ cap-count && (gate || relaxed)
+      let combined := level == 1 && merged[slot]?.getD false
+      -- Optimistic pricing excludes the offline certification oracle.
+      let accepted := eligibleRow && (!combined || Id.run do
+        let next := add (mul row.a t) (mul row.b q)
+        let endRef := data.ref[cursor+row.len]!
+        let value := add endRef next
+        let out := if value.cheb < next.cheb || cursor+row.len == last then value
+                   else endRef.add next
+        return localBudget data row d input center out)
+      if train && combined then stats := {stats with trials := stats.trials.push (slot,accepted)}
+      if combined && eligibleRow then
+        stats := {stats with audits := stats.audits+1, fused := stats.fused+accepted.toNat}
+      if memory then
+        let a := bases[level-1]!+slot*stride
+        let mut r : Round := #[]
+        if enter then
+          r := r.push ⟨2,2^33+(level-1)*(8+2*w),8+2*w⟩
+          -- LAThresholdC is already included in the stage descriptor.
+        if q.cheb < rows[0]!.q then r := r.push ⟨4,a+11*w,2*w+4⟩
+        if row.len ≤ cap-count && q.cheb < rows[0]!.q && q.cheb < row.q then
+          if ready.isNone then r := r.push ⟨5,a,3*w⟩
+          r := r.push ⟨6,a+9*w,2*w⟩
+        if eligibleRow then
+          r := r.push ⟨7,a+3*w,6*w⟩
+          r := r.push ⟨8,a+stride,3*w⟩
+        if !accepted && q.cheb < rows[0]!.q then r := r.push ⟨9,a+13*w+4,4⟩
+        trace := trace.push r
+      if !accepted then
+        enter := true
+        if cache && level > 1 then
+          if !memory || (row.len ≤ cap-count && q.cheb < rows[0]!.q && q.cheb < row.q) then
+            ready := some t
+        else ready := none
         if scheduled then
           dueAt := cursor+row.len
           stats := {stats with armed := stats.armed+1}
@@ -492,6 +554,7 @@ def traverse (data : Data) (center input : Point) (cap : Nat) (policy : Policy)
       promoting := false
       if reset then sq := measure p d
     ready := none
+    enter := reset && level == 0
     if record then
       events := events.push ⟨count,if reset then 0 else cursor,oldLevel,oldSlot,d.x,d.y,reset⟩
     if reset then
@@ -518,7 +581,11 @@ def traverse (data : Data) (center input : Point) (cap : Nat) (policy : Policy)
       if count < cap && policy != .baseline && (level == 0 || (promote && level < top)) then
         let (l,tests) := restart data q sq (cap-count) policy
         stats := {stats with screens := stats.screens+tests}
+        if memory then
+          for j in [:tests] do
+            trace := trace.push #[⟨10,bases[top-1-j]!+9*w,4*w+4⟩]
         if l > level then
+          enter := true
           if level == 0 then
             stats := {stats with retries := stats.retries+1}
             retrying := true
@@ -528,9 +595,20 @@ def traverse (data : Data) (center input : Point) (cap : Nat) (policy : Policy)
       -- The terminal cut is handled by reset above. Schedule from
       -- the rejected length, even if a deeper rejection replaces it.
       let rows := data.rows[parent-1]!
+      if memory && !scheduled && sibling < rows.size then
+        trace := trace.push #[⟨11,bases[parent-1]!+sibling*stride+13*w+4,4⟩]
       if !scheduled then stats := {stats with alignment := stats.alignment+1}
       let hit := if scheduled then cursor == dueAt
                  else sibling < rows.size && rows[sibling]!.fallback == slot
+      if hit && minimum > 1 && count < cap then
+        -- A short sibling may be bypassed only at its aligned start.
+        -- Continue in the child and arm the following sibling.
+        let len := rows[sibling]!.len
+        if memory then trace := trace.push #[⟨11,bases[parent-1]!+sibling*stride+13*w,4⟩]
+        if len < minimum then
+          dueAt := cursor+len
+          sibling := sibling+1
+          continue
       if hit then
         if screening && level == 0 && count < cap then
           let compact := fast == .compact
@@ -540,6 +618,9 @@ def traverse (data : Data) (center input : Point) (cap : Nat) (policy : Policy)
           stats := {stats with
             quick := stats.quick+1
             bytes := stats.bytes+(if compact then 1 else 0)}
+          if memory then
+            if compact then trace := trace.push #[⟨12,2^34+sibling,1⟩]
+            if !coded then trace := trace.push #[⟨13,bases[parent-1]!+sibling*stride+9*w,4*w+4⟩]
           if screenRow fast data.ref[cursor]! d deltaSq sq threshold then
             let len := if coded then span byte else rows[sibling]!.len
             -- Validation only. These reads and the reference evaluation
@@ -559,6 +640,7 @@ def traverse (data : Data) (center input : Point) (cap : Nat) (policy : Policy)
               armed := stats.armed+1
               bypass := stats.bypass+(if coded then 1 else 0)}
             continue
+        enter := true
         level := parent
         slot := sibling
         parent := 0
@@ -685,6 +767,384 @@ def compare (name : String) (data : Data) (center : Point) (offsets : Array Poin
 def grid (pitch : Int) (shift : Int := 0) : Array Point :=
   ((List.range 32).map fun i => (⟨shift+((i%8:Int)-4)*pitch,(2-(i/8:Int))*pitch⟩ : Point)).toArray
 
+-- One synchronous round per lane transition or auxiliary test. Within
+-- a site coalesce 32-byte sectors, then update a direct-mapped 32 KiB
+-- cache in site and lane order. All profiles include global hit latency.
+def price (lanes : Array (Array Round)) : Array Nat := Id.run do
+  let mut tags := Array.replicate 1024 0
+  let mut groups := 0
+  let mut sectors := 0
+  let mut misses := 0
+  let mut cold := 0
+  let mut dep := 0
+  let mut work := 0
+  let mut requests := 0
+  let mut sequential := 0
+  let mut seqSectors := 0
+  let mut sites : Array (Array Nat) := Array.replicate 14 #[]
+  for i in [:lanes.foldl (fun n lane => max n lane.size) 0] do
+    for lane in lanes do
+      if h : i < lane.size then
+        for f in lane[i] do
+          requests := requests+1
+          for k in [f.addr/32:(f.addr+f.bytes+31)/32] do
+            sites := sites.modify f.site fun a => if a.contains k then a else a.push k
+    for j in [:sites.size] do
+      let xs := sites[j]!
+      if xs.isEmpty then continue
+      groups := groups+1
+      sectors := sectors+xs.size
+      -- Dependent descriptor, gate, fallback and promotion decisions.
+      if [2,4,6,9,10,11,12,13].contains j then dep := dep+1
+      if [1,4,5,7,10,11,12,13].contains j then work := work+1
+      if j == 1 then
+        sequential := sequential+1
+        seqSectors := seqSectors+xs.size
+      let prior := misses
+      for k in xs do
+        if tags[k%1024]! != k+1 then
+          misses := misses+1
+          tags := tags.set! (k%1024) (k+1)
+      if misses > prior then cold := cold+1
+      sites := sites.set! j #[]
+  -- Base prices per issued group, extra sector, dependency. Hits
+  -- cost a quarter. Sequential profile discounts PT successor reads.
+  let score := FractalSharkProofs.ReferenceOrbit.LAv3.Memory.cost work groups sectors dep
+  return #[requests,groups,sectors,dep,work,cold,misses,score,
+    score-9*(groups-cold)-3*(sectors-misses),score-6*sequential-2*seqSectors]
+
+-- Exercise the actual coalescer and hit discount with the same
+-- 32 byte-sized requests, then force a second visit to each sector.
+def memoryEdges : IO Unit := do
+  for spacing in [0,32] do
+    let lanes := (Array.range 32).map fun lane =>
+      let r : Round := #[⟨12,lane*spacing,1⟩]
+      #[r,r]
+    let xs := price lanes
+    let n := if spacing == 0 then 1 else 32
+    requireData (xs[0]! == 64 && xs[1]! == 2 && xs[2]! == 2*n && xs[5]! == 1 &&
+      xs[6]! == n && xs[7]! == 2*(21+4*n) && xs[8]! == xs[7]!-9-3*n) "sector pricing"
+
+-- Replace consecutive Stage 0 rows only inside one parent. Leave the
+-- first offset gate unchanged. Rebuild from the stored orbit so every
+-- internal junction participates in the gate and coefficient recurrence.
+def rebuild (data : Data) (width : Nat) (chosen : Array Nat := #[]) : Data × Array Bool := Id.run do
+  if width == 1 || data.rows.size < 2 then return (data,#[])
+  let old := data.rows[0]!
+  let mut fine := #[]
+  let mut flags := #[]
+  let mut parents := #[]
+  for parent in data.rows[1]! do
+    parents := parents.push {parent with fallback := fine.size}
+    let mut i := parent.fallback
+    let stop := parent.start+parent.len
+    for _ in [:parent.len] do
+      if i ≥ old.size || old[i]!.start ≥ stop then break
+      let r := old[i]!
+      let mut j := i+1
+      let span := chosen[i]?.getD width
+      for _ in [1:span] do
+        if i == 0 || j ≥ old.size || old[j]!.start ≥ stop then break
+        j := j+1
+      let len := old[j-1]!.start+old[j-1]!.len-r.start
+      flags := flags.push (decide (j > i+1))
+      if j == i+1 then fine := fine.push r
+      else
+        let mut f : Fine := {}
+        for k in [1:len] do f := f.extend data.ref[r.start+k]!
+        let p := data.prec
+        fine := fine.push {r with
+          len, a := castPoint p f.a, b := castPoint p f.b, p := rnd p f.p, q := rnd p f.c}
+      i := j
+  return ({data with rows := (data.rows.set! 0 fine).set! 1 parents},flags)
+
+-- Train on separate half-pixel offsets. Price a single at one nominal
+-- accepted row per training lane. Credit only witnessed successful
+-- replacements, charging failed trials for the scalar span. Unobserved
+-- candidates tie singles and lose the tie. The predictor is additive,
+-- unlike the subsequent full warp replay.
+def selectWidths (data : Data) (center : Point) (inputs : Array Point) (cap : Nat) :
+    IO (Array Nat) := do
+  let old := data.rows[0]!
+  let mut indices := Array.replicate data.ref.size 0
+  for i in [:old.size] do indices := indices.set! old[i]!.start i
+  let mut prices : Array Int := Array.replicate (5*data.ref.size) 0
+  let single := FractalSharkProofs.ReferenceOrbit.LAv3.Memory.cost 3 5 5 2
+  let scalar := FractalSharkProofs.ReferenceOrbit.LAv3.Memory.cost 1 1 1 0
+  for w in [2,4] do
+    let (table,flags) := rebuild data w
+    let hintsTable := hints table
+    for x in inputs do
+      let some (_,s) := traverse table center x cap .promote .exponent hintsTable false false flags true |
+        throw (IO.userError "training alignment")
+      for (slot,ok) in s.trials do
+        let row := (table.rows[0]!)[slot]!
+        let key := 5*row.start+w
+        -- A three-child tail in the four-way table is never a candidate.
+        let count := (old.extract indices[row.start]!
+          (indices[row.start]!+w)).foldl (fun n r => n+r.len) 0
+        let startIdx := indices[row.start]!
+        let valid := count == row.len && decide (startIdx + w ≤ old.size)
+        let adjustment : Int := if ok then -(Int.ofNat ((w-1)*single)) else Int.ofNat (scalar*row.len+single)
+        prices := prices.modify key (fun x => if valid then x + adjustment else x)
+  let mut widths := Array.replicate old.size 1
+  for parent in data.rows[1]! do
+    let start := parent.fallback
+    let mut costs := #[0]
+    let mut cuts := #[0]
+    for n in [1:parent.len+1] do
+      if start+n > old.size || old[start+n-1]!.start ≥ parent.start+parent.len then break
+      let mut best := costs[n-1]!+single*inputs.size
+      let mut choice := 1
+      for w in [2,4] do
+        if w > n then continue
+        let key := 5*old[start+n-w]!.start+w
+        let price := (Int.ofNat (single*inputs.size*w)+prices[key]!).toNat
+        let total := costs[n-w]!+price
+        if total < best then
+          best := total
+          choice := w
+      costs := costs.push best
+      cuts := cuts.push choice
+    let mut n := cuts.size-1
+    for _ in [:n] do
+      if n == 0 then break
+      let w := cuts[n]!
+      n := n-w
+      widths := widths.set! (start+n) w
+  return widths
+
+def compareMemory (name : String) (data : Data) (center : Point)
+    (offsets : Array Point) (cap : Nat) : IO Unit := do
+  let reference := offsets.map fun x => direct384 (center.add x) cap
+  let mut baseline := #[]
+  let halfPitch := (offsets[1]!.x-offsets[0]!.x)/2
+  let training := #[0,10,21,31].map fun i => offsets[i]!.add ⟨halfPitch,halfPitch⟩
+  let chosen ← selectWidths data center training cap
+  for width in [1,2,4,0] do
+    let (table,flags) := rebuild data width (if width == 0 then chosen else #[])
+    -- Verify every rebuilt cut and every parent fallback even when no
+    -- test pixel reaches that parent.
+    let fine := table.rows[0]!
+    let mut cursor := 0
+    for row in fine do
+      requireData (row.start == cursor && row.fallback == cursor && row.len > 0) "bad cut"
+      cursor := cursor+row.len
+    requireData (cursor+1 == table.ref.size && fine.size ≤ data.rows[0]!.size) "row coverage"
+    for r in table.rows[1]! do requireData (fine[r.fallback]!.start == r.start) "fallback"
+    let packed := hints table
+    let mut expected := #[]
+    for (policy,fast) in [(Policy.baseline,Fast.original),(.promote,.exponent),(.promote,.compact)] do
+      if width != 1 && fast == .compact then continue
+      let mut lanes := #[]
+      let mut sums := Array.replicate 7 0
+      for i in [:offsets.size] do
+        let some (n,s) := traverse table center offsets[i]! cap policy fast packed (width == 1) true flags |
+          throw (IO.userError "invalid memory traversal")
+        if width == 1 then
+          if policy == .baseline then baseline := baseline.push n
+          else if fast == .exponent then expected := expected.push (n,s.events)
+          else requireData (expected[i]! == (n,s.events)) "hint changed traversal"
+        lanes := lanes.push s.trace
+        let counts := #[s.scalar,s.jumps,s.probes,s.audits,s.fused,(n != baseline[i]!).toNat,
+          (n != reference[i]!).toNat]
+        for k in [:counts.size] do sums := sums.modify k (·+counts[k]!)
+      IO.println s!"{name} {data.prec} x{width} rows={table.rows[0]!.size} {repr fast} {sums} {price lanes}"
+
+-- Replay fixed pixel sets under different warp shapes. Each tile has
+-- eight warps. The alternate ordering interleaves x and y bits.
+def pixelOrder (width : Nat) (i : Nat) : Nat :=
+  if width == 0 then
+    8*(i/64) + i%2 + 2*(i/4%2) + 4*(i/16%2) +
+      32*(i/2%2 + 2*(i/8%2) + 4*(i/32%2))
+  else
+    let h := 32/width
+    let warp := i/32
+    (warp%h)*width+i%width+32*((warp/h)*h+i%32/width)
+
+-- The center and seven other regions are fixed independently of the
+-- measured traversal. A separate four-pixel training grid drives cuts.
+def neighborhood (v : View) (tile : Nat) : Array Point :=
+  let (x,y) := #[(528,536),(32,32),(1008,1016),(256,808),(800,264),
+    (528,264),(256,536),(800,808)][tile]!
+  let pitch := max (v.ux-v.lx) (v.uy-v.ly)*unit/(1080*v.den)
+  (Array.range 256).map fun i =>
+    ⟨((x+i%32 : Nat)-540 : Int)*pitch,(540-((y+i/32 : Nat) : Int))*pitch⟩
+
+-- Each layout retains the same fields. A split layout moves reference,
+-- coefficients and gate records to independent aligned allocations.
+-- Address spaces here are tags, not allocation padding.
+def address (f : Fetch) (w : Nat) (split : Bool) : Nat :=
+  if !split || f.addr ≥ 2^32 then f.addr else
+    let stride := 13*w+8
+    let i := f.addr/stride
+    let k := f.addr%stride
+    if k < 3*w then i*3*w+k
+    else if k < 9*w then 2^29+i*6*w+(k-3*w)
+    else 2^30+i*(4*w+8)+(k-9*w)
+
+-- Count separately issued component loads, including the four observed
+-- scalar successor loads. Only PT gets the proposed 16-byte loads.
+-- HDR64 scalar fields are modeled as two words per HDR real.
+def chunks (f : Fetch) (w : Nat) (vector : Bool) : Nat :=
+  if f.site ≤ 1 then (if vector then w/4 else 4)
+  else if f.site == 2 then 4
+  else if f.site == 4 then 3
+  else if f.site == 9 || f.site == 11 || f.site == 12 then 1
+  else if f.site == 10 || f.site == 13 then 5
+  else f.bytes/w
+
+-- A saved reference expires after one transition. A match is possible
+-- only at the identical row address. The trace contains no mutable data.
+def carryTrace (xs : Array Round) : Array Round := Id.run do
+  let mut next := none
+  let mut result := #[]
+  for r in xs do
+    let mut kept := #[]
+    let mut following := none
+    for f in r do
+      if f.site != 5 || next != some f.addr then kept := kept.push f
+      if f.site == 8 then following := some f.addr
+      if f.site == 9 then following := none
+    next := following
+    result := result.push kept
+  return result
+
+-- Tally component requests at each issue site. Components can share
+-- sectors between lanes, but not across different instructions.
+def localityCost (traces : Array (Array Round)) (w width : Nat) (vector split : Bool) :
+    Array Nat := Id.run do
+  let mut cache := Array.replicate 1024 0
+  let mut loads := 0
+  let mut sectors := 0
+  let mut misses := 0
+  let mut deps := 0
+  let mut work := 0
+  let mut active := 0
+  let mut issues := 0
+  let mut rowFanout := 0
+  let mut probes := 0
+  let mut sites : Array (Array Nat) := Array.replicate 14 #[]
+  let mut fields : Array Fetch := Array.replicate 14 default
+  for warp in [:traces.size/32] do
+    let lanes := (Array.range 32).map fun i => traces[pixelOrder width (32*warp+i)]!
+    for k in [:lanes.foldl (fun n lane => max n lane.size) 0] do
+      for lane in lanes do
+        if h : k < lane.size then
+          for f in lane[k] do
+            let a := address f w split
+            if sites[f.site]!.isEmpty then fields := fields.set! f.site f
+            sites := sites.modify f.site fun xs => if xs.contains a then xs else xs.push a
+            if f.site == 1 || f.site == 4 then active := active+1
+      for j in [:14] do
+        let xs := sites[j]!
+        if xs.isEmpty then continue
+        if j == 4 then
+          probes := probes+1
+          rowFanout := rowFanout+xs.size
+        if j == 1 || j == 4 then issues := issues+1
+        -- Non-load instruction estimates. A full PT pass is 222+4,
+        -- a prepared probe 24+48+8, and delivery 81+9. Preparation
+        -- is attached to the gate even when the reference is carried.
+        work := work + #[0,222,15,0,24,0,48,81,0,5,12,4,4,10][j]!
+        if [2,4,6,9,10,11,12,13].contains j then deps := deps+1
+        let f := fields[j]!
+        let n := chunks f w vector
+        loads := loads+n
+        for part in [:n] do
+          let mut seen := #[]
+          for a in xs do
+            let step := if j ≤ 1 && vector then 16 else if j == 2 && part < 2 then 4 else w
+            let offset := if j == 2 && part ≥ 2 then 8+(part-2)*w else part*step
+            let b := (a+offset)/32
+            if seen.contains b then continue
+            seen := seen.push b
+            sectors := sectors+1
+            if cache[b%1024]! != b+1 then
+              misses := misses+1
+              cache := cache.set! (b%1024) (b+1)
+        sites := sites.set! j #[]
+  let inst := work+loads
+  -- Exposed penalties are sensitivities, not cycles. The profile
+  -- scenario applies the observed global-load miss fraction uniformly.
+  let expectedMiss := (sectors*43376567+2923935873)/2923935874
+  return #[inst,loads,sectors,misses,deps,active,issues,rowFanout,probes,
+    inst+expectedMiss*4+deps,inst+4*misses+deps,inst+16*misses+4*deps,
+    FractalSharkProofs.ReferenceOrbit.LAv3.Memory.cost work loads sectors deps]
+
+-- Exercise actual request aggregation. One aligned reference is shared
+-- across all 32 lanes. Packing affects issue count even with a hot cache.
+def localityEdges : IO Unit := do
+  for w in [4,8] do
+    let r : Round := #[⟨1,2^32,4*w⟩]
+    let traces := Array.replicate 256 #[r,r]
+    for vector in [false,true] do
+      let x := localityCost traces w 16 vector false
+      let loads := if vector then 4*w else 64
+      requireData (x[0]! == 16*222+loads && x[1]! == loads && x[2]! == loads &&
+        x[3]! == 1 && x[5]! == 512 && x[6]! == 16) "packed load pricing"
+    let stride := 13*w+8
+    let first : Round := #[⟨8,stride,3*w⟩]
+    let next : Round := #[⟨5,stride,3*w⟩]
+    let fallback := first.push ⟨9,stride-4,4⟩
+    let reused := carryTrace #[first,next,next,fallback,next]
+    requireData (reused[1]!.isEmpty && reused[2]!.size == 1 && reused[4]!.size == 1)
+      "reference validity"
+
+-- Eight tiles make 64 warps. Optional tile selection keeps independent
+-- batches reproducible and bounds live trace memory to one tile.
+def locality (args : List String) : IO Unit := do
+  localityEdges
+  let tile := args[0]?.bind String.toNat?
+  let which := args[1]?.getD "all"
+  requireData (args.length ≥ 2 && (tile.isSome || args[0]? == some "all") &&
+    ["5","26","28","all"].contains which && (args.length == 2 || which == "5" || which == "all"))
+    "use --locality <all|0..7> <all|5|26|28> [View5.met ...]"
+  let mut jobs := #[]
+  for file in args.drop 2 do
+    let data ← readData file
+    jobs := jobs.push (view5,data,6*half)
+  for v in [view26,view28] do
+    if which == "all" || which == toString v.id then
+      for p in [24,53] do jobs := jobs.push (v,synthetic p (anchor v) 4096,8192)
+  requireData (!jobs.isEmpty && tile.getD 0 < 8) "use --locality <all|0..7> <all|5|26|28> [View5.met ...]"
+  for width in [16,32,8,4,0] do
+    requireData (((Array.range 256).map (pixelOrder width)).qsort (· < ·) == Array.range 256) "pixel mapping"
+  IO.println "view bits tile fusion minJump | PT probes commits skipped AT attempts fused changed directDiff | mapping layout | inst loads sectors misses dep active issues rows warpProbes profile warm adverse heavy"
+  for (v,data,cap) in jobs do
+    let c := anchor v
+    let chosen ← selectWidths data c ((grid ((v.ux-v.lx)*unit/(8*v.den))).extract 0 4) cap
+    for index in [:8] do
+      if tile.isSome && tile != some index then continue
+      let pixels := neighborhood v index
+      let direct := pixels.map fun x => direct384 (c.add x) cap
+      let mut base := #[]
+      for fusion in [1,2,4,0] do
+        let (table,flags) := rebuild data fusion (if fusion == 0 then chosen else #[])
+        for minimum in [0,1,2,4,8] do
+          if minimum > 1 && fusion != 1 then continue
+          let policy := if minimum == 0 then Policy.baseline else .promote
+          let fast := if minimum == 0 then Fast.original else .exponent
+          let mut traces := #[]
+          let mut sums := Array.replicate 9 0
+          for i in [:pixels.size] do
+            let some (n,s) := traverse table c pixels[i]! cap policy fast .empty false true flags false minimum |
+              throw (IO.userError "locality traversal")
+            if minimum == 0 && fusion == 1 then base := base.push n
+            let counts := #[s.scalar,s.probes,s.jumps,n-s.scalar-s.atSteps*(data.ref.size-1),
+              s.atSteps,s.audits,s.fused,(n != base[i]!).toNat,(n != direct[i]!).toNat]
+            for j in [:counts.size] do sums := sums.modify j (·+counts[j]!)
+            traces := traces.push s.trace
+          let w := if data.prec == 24 then 4 else 8
+          let carried := traces.map carryTrace
+          for width in [16,32,8,4,0] do
+            if width != 16 && (fusion != 1 || minimum > 1) then continue
+            for layout in [0,1,2,3,4] do
+              if layout != 0 && layout != 4 && (width != 16 || fusion != 1 || minimum > 1) then continue
+              let xs := if layout == 1 || layout == 4 then carried else traces
+              let costs := localityCost xs w width (layout == 2 || layout == 4) (layout ≥ 3)
+              IO.println s!"{v.id} {data.prec} {index} {fusion} {minimum} {sums} {width} {layout} {costs}"
+
 end Native
 def fullReturns (args : List String) : IO Unit := do
   if args.isEmpty then throw (IO.userError "supply View 5 .met files")
@@ -707,11 +1167,17 @@ def fullReturns (args : List String) : IO Unit := do
 
 open Native
 def main (args : List String) : IO Unit := do
+  if args.head? == some "--locality" then return ← locality args.tail
   if args.head? == some "--returns" then return ← fullReturns args.tail
   let focused := args.head? == some "--promotion"
-  let args := if focused then args.tail else args
-  let report := if focused then comparePromotion else compare
-  if focused then
+  let memory := args.head? == some "--memory"
+  let args := if focused || memory then args.tail else args
+  let report := if memory then compareMemory else if focused then comparePromotion else compare
+  if memory then
+    memoryEdges
+    IO.println "x0 = trained, original = v2, exponent/compact = v3"
+    IO.println "PT jumps probes audits fused changed directDiff | requests groups sectors dependencies local missGroups misses cold cached sequential"
+  else if focused then
     edgeCases
     IO.println "Totals: PT eval probes rowLoads prepare reuse reject bytes align arm tests restart promoted"
   else IO.println "Totals: PT probes jumps magnitude end retries recovered promoted screens trapped extra changed escaped firstHits directDiff AT align"

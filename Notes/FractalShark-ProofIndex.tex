@@ -447,6 +447,17 @@ executable entry points.
   \code{rounded\_gate}, \code{exponent}, \code{bin\_product},
   \code{break\_even}, \code{profitable}, \code{encoding\_edges}
   and \code{native\_bytes}.
+\item[Global reads and fusion.] See \cref{subsec:la-v3-memory}.
+  Modules \code{LAv3Memory} and \code{LAv3MemoryChecks}.
+  Results \code{junction}, \code{fusion}, \code{extra\_lookup},
+  \code{Memory.break\_even}, \code{optimal}, \code{attained},
+  \code{dominance}, \code{view5\_prices}, \code{sectors} and \code{cuts}.
+\item[HDR traversal and locality.] See \cref{subsec:la-v3-locality}.
+  Modules \code{LAv3Locality} and \code{LAv3LocalityChecks}.
+  Results \code{Locality.sensitivity}, \code{Locality.promotion},
+  \code{threshold}, \code{carry}, \code{packed}, \code{sector},
+  \code{layout}, \code{mapping}, \code{Locality.view5}, \code{one\_step}
+  and \code{view5\_wait\_prices}.
 \item[Escape and the CUDA iteration buffer.] Bailout margins for individual and skipped updates, and conditional equality of the stored per-sample and direct counts.
   See \cref{subsec:reference-orbit-proof-escape-count,subsec:cuda-la-v2-buffer-proof}.
 

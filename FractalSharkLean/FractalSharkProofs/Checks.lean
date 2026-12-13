@@ -14,6 +14,8 @@ import FractalSharkProofs.ReferenceOrbit.LAv2ErrorTransferChecks
 import FractalSharkProofs.ReferenceOrbit.LAv3ViewChecks
 import FractalSharkProofs.ReferenceOrbit.LAv3PrecisionChecks
 import FractalSharkProofs.ReferenceOrbit.LAv3PromotionChecks
+import FractalSharkProofs.ReferenceOrbit.LAv3MemoryChecks
+import FractalSharkProofs.ReferenceOrbit.LAv3LocalityChecks
 import FractalSharkProofs.ReferenceOrbit.LAv2StageAcceptanceChecks
 import FractalSharkProofs.ReferenceOrbit.CpuRenderChecks
 import FractalSharkProofs.ReferenceOrbit.GPU.Checks

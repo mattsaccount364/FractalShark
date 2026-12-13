@@ -901,6 +901,204 @@ to exceed setup and all $N$ tests. Only bypassed accesses may count as
 savings. Shadow validation, trace storage and arithmetic audits are
 excluded. The weights are sensitivity assumptions, not GPU timings.
 
+\subsection{Global reads and short row fusion}
+\label{subsec:la-v3-memory}
+
+The scheduling rules of \cref{subsec:la-v3-scheduled} can exchange
+scalar updates for many short jumps. The diagnostic option
+\code{--memory} compares the descending LA~v2 traversal with scheduled
+LA~v3 using the same reference, offsets, iteration limit and memory
+prices. Each run uses one precision throughout. A scalar step reads the
+successor reference and loads the current reference on entry or reset.
+Stage descriptors, entry gates, row fields, fallback indices, restart
+tests and optional hint bytes reside in global memory. The model uses
+a $13w+8$ byte row and a $4w$ byte scalar orbit entry for a mantissa
+width $w$ of four or eight bytes. Sentinel rows occupy address space.
+
+The replay aligns 32 lanes by transition ordinal, giving auxiliary
+tests their own rounds. Within a round, each nonempty field group at
+one issue site counts once toward $G$. Its distinct 32-byte sectors
+contribute to $S$. The count $D$ charges dependent directory, gate,
+fallback and promotion decisions. The count $A$ assigns one unit to
+each active scalar step, row probe, preparation, evaluation or auxiliary
+test group, independent of precision. The cold score in model units is
+\[
+ C=A+16G+4(S-G)+8D .
+\]
+The theorem \code{extra\_lookup} charges 16 units even for an isolated
+byte in one sector, before dependencies. The checks \code{sectors}
+compare one shared sector with 32 scattered sectors. A second profile
+uses a direct-mapped cache of 1,024 sectors, initially empty, updated
+in site and lane order. It discounts the group component $12G$ and
+sector component $4S$ by three quarters for all-hit groups and hit
+sectors respectively. A third profile halves those components for
+scalar successor reads. The weights, alignment, field grouping and
+round schedule are assumptions. The scores exclude common initialization
+and transformed returns and do not predict hardware execution times.
+
+To test sensitivity to these weights, \code{dominance} compares the
+four counters $(A,G,S-G,D)$ component by component. Multiplying each
+inequality by a nonnegative integer price and adding proves the same
+ordering for every such price vector. The check \code{view5\_prices}
+uses the observed View~5 counters for both original formats and the
+trained wide table described below. In each matched comparison the
+cold score of LA~v2 is at most that of scheduled LA~v3 with exponent
+screening, even when local arithmetic is free. The trace counts are
+inputs to the proof. Cache discounts and alternative issue schedules
+require separate comparisons.
+
+\paragraph{Cost of deleting a junction.}
+Let $t$ be the prepared displacement, $q$ the parameter offset,
+$u=L(t,q)$ the first row output, $z$ the intervening reference and
+$R_z$ the second row's displacement coefficient. By expansion,
+\code{junction} gives
+\[
+ R(u(2z+u),q)-(L\mathbin{\mathrm{.composite}}_z R)(t,q)=u^2R_z .
+\]
+If the sequential delivery has endpoint error at most $e$ and the two
+deliveries differ from their respective ideal formulas by at most
+$a$ and $b$, \code{fusion} bounds the fused endpoint error by
+$e+a+|u|^2|R_z|+b$ via the triangle inequality. The inputs must agree.
+The endpoint comparison alone cannot establish intermediate escape
+safety or preservation of a rebase.
+
+The diagnostic rebuilds Stage~0 coefficients and gates from the stored
+orbit within each parent, retains the initial row, and rewrites parent
+fallbacks. It checks partition coverage and charges scalar fallback on
+failure. Each eligible merged row undergoes the offline prefix audit
+of \cref{subsec:la-adaptive-reentry} with zero incoming error and
+absolute budget $2^{-24}$ or $2^{-48}$ for the narrow or wide format.
+The audit and its bookkeeping are excluded from the optimistic scores.
+A deployable implementation would need an inexpensive certificate.
+The independent 384-bit grid comparison detects count differences
+without certifying the true escape count.
+
+\paragraph{Choosing cuts.}
+For $h$ successes and $r$ failures, let $s,m,f$ denote the costs of
+separate rows, a successful merge and a failed merge including recovery.
+The theorem \code{Memory.break\_even} gives the strict savings test
+$r(f-s)<h(s-m)$. For a fixed additive predictor $p(n,w)$ ending at
+cut $n$ with width $w$, the recurrence starts at $B(0)=0$ and uses
+\[
+ B(n)=\min_{w\in\{1,2,4\},\,w\le n}\bigl(B(n-w)+p(n,w)\bigr).
+\]
+Induction over partitions proves \code{optimal}. Choosing a minimizing
+branch at each cut proves \code{attained}. The check \code{cuts}
+exercises a case where two pairs win. The diagnostic trains on four
+half-pixel offsets using aligned pair and four-row trials. It starts
+with one nominal row cost per lane per original row, credits successful
+trials for eliminated rows and penalizes failures by one probe priced
+as a row plus the scalar span. Ties favor shorter widths. The selected
+partition and fixed groupings are replayed under both traversals on a
+separate grid. Optimality applies only to the abstract additive
+recurrence. The executable reconstruction, workload representativeness,
+cross-lane sharing and actual GPU performance remain outside the proof.
+
+\subsection{Profile-informed HDR traversal and locality}
+\label{subsec:la-v3-locality}
+
+The prices in \cref{subsec:la-v3-memory} make every access relatively
+expensive. Cached reference data can instead make arithmetic the
+dominant cost. The \code{--locality} diagnostic therefore counts issued
+instructions separately from exposed memory delays. It compares the
+same LA~v2 and experimental LA~v3 traversals under multiple assumptions.
+
+\paragraph{Calibration.}
+The check \code{Locality.view5} uses the supplied View~5 RTX~5090
+HDR32 capture, range zero, action nine. The report fingerprint is in
+\code{LAv3LocalityChecks}. Half-open SASS instruction ordinal ranges
+$[0,295)$, $[295,539)$, $[539,827)$ and $[827,856)$ cover initialization
+including AT, LA traversal, perturbation and output. The source export
+contains 44,143,931,735 executed warp instructions, distinct from the
+hardware instruction counter. Of 42,188 long scoreboard samples,
+35,828 occur in the source export and 6,360 remain outside it. No
+missing samples are assigned to a phase.
+
+Dividing the perturbation instruction total by the successor load
+execution count gives approximately 226 instructions per warp pass.
+Analogous regions $[327,415)$ and $[415,527)$ give approximately 80
+per prepared probe and 90 per delivery. These averages include branching
+and partial warps. For a full path the model assigns 222, 72 and 81
+non-load instructions respectively, then charges each component load.
+A gate alone costs 24 non-load instructions. The remaining 48 model
+preparation and threshold checking. The model estimates control work
+for stage entry, rejection, restart and screening separately. The
+same prices apply to both precisions. HDR64 uses its own widths and
+the numerical replay keeps the selected precision throughout. The
+captured HDR64 scalar path uses single-precision fused operations in
+\code{custom\_perturb2}, so its timing and arithmetic cannot validate
+a full double-precision recurrence.
+
+\paragraph{Sensitivity.}
+Let $I$ count modeled warp instructions, $D$ dependent tests, $S$
+issued sectors and $M$ estimated misses. The diagnostic reports $I$,
+$I+4\lceil 43376567 S/2923935874\rceil+D$ using the kernel-wide
+global-load miss fraction, $I+4M+D$, $I+16M+4D$ and the heavy model
+of \cref{subsec:la-v3-memory} applied to component issues. The last
+two cache-dependent terms use a 1,024-sector direct-mapped cache
+retained across eight warps per tile. Prices are illustrative. The
+kernel-wide hit fraction cannot identify the LA hit fraction.
+Initialization, AT and output are common to the paired traversals
+and excluded from the scores. A changed warp mapping can change
+their cost. The model does not simulate occupancy, instruction
+scheduling or the hardware replacement policy.
+
+For two traversals, \code{Locality.sensitivity} equates a lower
+score with instruction savings exceeding the extra miss and decision
+penalties. For $h$ successful and $r$ rejected attempts at length $k$,
+\code{Locality.promotion} cancels the rejected scalar spans, leaving
+\[
+ (h+r)(P+T)+hE < hkQ ,
+\]
+where $P,T,E,Q$ price a probe, test, delivery and scalar iteration.
+For one jump with total cost $W$ and $Q>0$, \code{threshold} gives the
+least strictly profitable length $\lfloor W/Q\rfloor+1$.
+The check \code{one\_step} illustrates the effect of a second probe.
+These statements require the specified additive costs and equal work
+outside the compared spans.
+
+The check \code{view5\_wait\_prices} uses the eight native tiles,
+original tables, default warp mapping and original layout in each
+precision. It refunds all 48 preparation instructions on every warp
+probe to scheduled LA~v3, including probes without a preparation.
+Even with that allowance, its instruction count exceeds the descending
+baseline. Both the simulated miss count and dependent test count
+also increase. Thus arbitrary nonnegative integer prices on these
+two counters preserve the ordering. The theorem takes the replay
+counters as inputs. It does not establish the cost of a different
+warp schedule, a different promotion policy or a compiled kernel.
+
+\paragraph{Replay and storage.}
+The arguments after \code{--locality} select a tile (zero through
+seven or \code{all}), synthetic view (26, 28, or \code{all}, with
+5 for native only), and optional native View~5 metadata paths.
+Eight fixed $32\times8$ tiles sample a $1080\times1080$ square viewport.
+The default $16\times2$ warp footprint follows the renderer's
+$16\times8$ blocks. Alternatives use widths 32, 8, 4 and Morton order
+(code zero). Each mapping is checked as a permutation. The theorem
+\code{mapping} recovers the independent pixel result by inverse
+permutation. A fusion width of zero selects trained cuts. A minimum
+of zero selects LA~v2, one selects scheduled LA~v3, and larger values
+suppress short scheduled sibling promotions, charging a length read.
+They do not prohibit short rows on descent.
+
+Layout codes zero through four denote original, carried reference,
+packed orbit, split LA fields and all three combined. The theorem
+\code{carry} gives identical continuation results when the immediately
+preceding successful step supplies the same immutable stage and slot.
+The replay suppresses a matching load only on the next transition.
+A carried complex value keeps two mantissas and an exponent live.
+The theorem \code{packed} recovers any word from aligned four-word
+blocks. HDR32 uses one block and HDR64 two. The theorem \code{sector}
+places each aligned HDR32 component in the same 32-byte sector as its
+entry. The proposed four-to-one replacement would remove 580,637,991
+issued loads for the measured successor count if compiled as modeled.
+It does not imply proportional DRAM savings. The identity \code{layout}
+partitions each row into reference, coefficient and gate arrays with
+unchanged payload bytes. Allocation alignment, additional pointers,
+register allocation and generated vector instructions require separate
+verification. No renderer layout is changed by the diagnostic.
+
 \subsection{CPU scalar rebasing after a reference cutoff}
 \label{subsec:reference-orbit-proof-scalar-rebase}
 

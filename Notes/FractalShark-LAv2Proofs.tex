@@ -1025,9 +1025,14 @@ preparation and threshold checking. The model estimates control work
 for stage entry, rejection, restart and screening separately. The
 same prices apply to both precisions. HDR64 uses its own widths and
 the numerical replay keeps the selected precision throughout. The
-captured HDR64 scalar path uses single-precision fused operations in
-\code{custom\_perturb2}, so its timing and arithmetic cannot validate
-a full double-precision recurrence.
+original HDR64 capture predates the precision correction in
+\code{custom\_perturb2}. Its single-precision fused operations limit
+the applicability of those timings. The current scalar helper rounds
+each mantissa product separately, aligns the products and then adds
+the offset using fused operations at the selected precision. Zero
+terms do not determine the alignment exponent. Exact cancellation
+of the products returns the reduced offset. The replay does not
+certify bitwise agreement with that instruction sequence.
 
 \paragraph{Sensitivity.}
 Let $I$ count modeled warp instructions, $D$ dependent tests, $S$
@@ -1098,6 +1103,71 @@ partitions each row into reference, coefficient and gate arrays with
 unchanged payload bytes. Allocation alignment, additional pointers,
 register allocation and generated vector instructions require separate
 verification. No renderer layout is changed by the diagnostic.
+
+\subsection{When scalar reentry saves warp work}
+\label{subsec:la-v3-warp}
+The cost of a short return to LA depends on the lanes that finish
+last. The diagnostic extends the schedules of
+\cref{subsec:la-adaptive-reentry,subsec:la-v3-scheduled} with optional
+probes at scalar resets and scheduled stage-zero boundaries. It
+compares individual decisions with unanimity among live lanes at
+the start of a round. Completed lanes abstain. Ordinary traversal
+continues independently. The diagnostic models a proposed policy
+and leaves CUDA scheduling unchanged.
+
+In \code{LAv3Warp}, \code{individual} requires a live lane and its
+own successful test even after a favorable vote. For an eligible
+positive row length, \code{progress} proves strict advance within
+the remaining iteration budget and the length and depth limits.
+\code{reentry} locates the first cut of a partition at zero.
+\code{route} applies the existing coverage theorem to the selected
+route. The fallback must already be certified, and a successful
+promotion must supply its own certified route, including numerical
+error and escape obligations. Voting alone provides none of these.
+
+For each live lane $i$, let $r_i$ be its remaining scalar updates
+in a fixed interval and $s_i$ the number removed. Put
+$R=\max_i r_i$ and $T=\max_i\max(0,r_i-s_i)$, with empty maxima
+zero. The results \code{tail\_le} and \code{critical} show $T\le R$
+and, for $0\le k\le R$, that at least $k$ rounds disappear exactly
+when every residual is at most $R-k$. For identical lanes,
+\code{uniform} gives the common saving. With a fixed scalar price
+$p$ per warp round, \code{profitable} gives the strict break-even
+test
+\[
+ C_{\rm screen}+C_{\rm probe}+C_{\rm vote}+C_{\rm delivery}
+   +C_{\rm memory}<p(R-T).
+\]
+All costs are in common model units. In \code{LAv3WarpChecks},
+\code{straggler} leaves eight rounds after 31 of 32 lanes eliminate
+all eight updates. Conversely, \code{minority} reduces a single
+16-update lane to four, tying the other 31 and saving twelve rounds
+at a modeled cost of 202 units against $12\cdot226$.
+
+For the View~5 sample of \cref{subsec:la-v3-locality},
+\code{packed\_floor} holds all other modeled work of the scheduled
+HDR32 policy fixed. Even perfect
+packing of $4{,}814{,}148$ scalar updates into groups of 32 requires
+at least $150{,}443$ rounds. Replacing $278{,}505$ rounds at price
+226 leaves at least $71{,}086{,}281$ units, above the comparator's
+$68{,}249{,}055$ for descending LA~v2. In HDR64,
+\code{packed\_floor64} similarly requires at least $150{,}504$
+rounds for $4{,}816{,}114$ updates, leaving $71{,}100{,}875$ units
+against $67{,}559{,}867$. The arithmetic assumes the supplied sample totals.
+It bounds repacking alone, excludes changes to the number of scalar
+updates, and gives no hardware timing guarantee.
+
+The diagnostic \code{--warp} takes a tile index, view, policy
+(\code{base}, \code{reset}, \code{sibling} or \code{both}), minimum
+optional length in updates, number of stages from the top (zero for
+all), warp width (16 or 4), and \code{solo} or \code{vote}.
+View~5 additionally requires native metadata paths. Views~26 and 28
+use synthetic prefixes. The variant \code{--warp-sample} selects the
+first physical warp. Each reset scan depth incurs a separate load.
+The vote model charges a participation ballot per round and a second
+ballot when any lane proposes a row, priced at 4, 8, 16 or 32 units
+each. The reported counts permit comparison with the baseline and
+its direct fixed-point replay. Counts alone cannot certify an orbit.
 
 \subsection{CPU scalar rebasing after a reference cutoff}
 \label{subsec:reference-orbit-proof-scalar-rebase}

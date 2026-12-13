@@ -1,6 +1,7 @@
 #pragma once
 
 #include <algorithm>
+#include <cmath>
 #include <format>
 #include <fstream>
 #include <limits>
@@ -730,126 +731,75 @@ public:
         return divide_mutable(other);
     }
 
+private:
+    // Keep every operand in the selected mantissa precision. __fmaf_rn
+    // accepts doubles by implicit conversion, losing their low bits.
+    static CUDA_CRAP T
+    PerturbFma(T a, T b, T c)
+    {
+        static_assert(std::is_same_v<T, float> || std::is_same_v<T, double>);
+#if defined(__CUDA_ARCH__)
+        if constexpr (std::is_same_v<T, double>) {
+            return __fma_rn(a, b, c);
+        } else {
+            return __fmaf_rn(a, b, c);
+        }
+#else
+        return std::fma(a, b, c);
+#endif
+    }
+
+public:
+    // Products round separately. Align the smaller product to the larger,
+    // then align the parameter offset in a second fused operation.
     template <bool plus>
     static CUDA_CRAP HDRFloat
-    custom_perturb1(const HDRFloat &DeltaSubNXOrig,
-                    const HDRFloat &tempSum1,
-                    const HDRFloat &DeltaSubNYOrig,
-                    const HDRFloat &tempSum2,
-                    const HDRFloat &DeltaSub0)
+    custom_perturb1(const HDRFloat &x,
+                    const HDRFloat &a,
+                    const HDRFloat &y,
+                    const HDRFloat &b,
+                    const HDRFloat &offset)
     {
-
-        const T local_mantissa1 = DeltaSubNXOrig.mantissa * tempSum1.mantissa;
-        const TExp local_exp1 = DeltaSubNXOrig.exp + tempSum1.exp;
-
-        const T local_mantissa2 = DeltaSubNYOrig.mantissa * tempSum2.mantissa;
-        const TExp local_exp2 = DeltaSubNYOrig.exp + tempSum2.exp;
-        const TExp maxexp = CudaHostMax(local_exp1, local_exp2);
-        const TExp expDiff1 = local_exp1 - local_exp2;
-        const T mul = getMultiplierNeg(-abs(expDiff1));
-
-        T mantissaSum1;
-        TExp expDiff2;
-        TExp finalMaxexp;
-        if constexpr (plus) {
-            if (local_exp1 >= local_exp2) {
-                // TODO constexpr double path
-                mantissaSum1 = __fmaf_rn(local_mantissa2, mul, local_mantissa1);
-            } else {
-                mantissaSum1 = __fmaf_rn(local_mantissa1, mul, local_mantissa2);
-            }
-        } else {
-            if (local_exp1 >= local_exp2) {
-                mantissaSum1 = __fmaf_rn(-local_mantissa2, mul, local_mantissa1);
-            } else {
-                mantissaSum1 = __fmaf_rn(local_mantissa1, mul, -local_mantissa2);
-            }
+        const T left = x.mantissa * a.mantissa;
+        const T right = (plus ? y.mantissa : -y.mantissa) * b.mantissa;
+        // A zero may retain a stale exponent. It must never determine
+        // the alignment of a nonzero term, even after cancellation.
+        const TExp leftExp = left == T{} ? GenericHdrBase::MIN_BIG_EXPONENT() : x.exp + a.exp;
+        const TExp rightExp = right == T{} ? GenericHdrBase::MIN_BIG_EXPONENT() : y.exp + b.exp;
+        const TExp productExp = CudaHostMax(leftExp, rightExp);
+        const T scale = getMultiplierNeg(-abs(leftExp - rightExp));
+        const T sum =
+            leftExp >= rightExp ? PerturbFma(right, scale, left) : PerturbFma(left, scale, right);
+        if (sum == T{}) {
+            HDRFloat result = offset;
+            HdrReduce(result);
+            return result;
         }
 
-        expDiff2 = maxexp - DeltaSub0.exp;
-        finalMaxexp = CudaHostMax(maxexp, DeltaSub0.exp);
-
-        const T mul2 = getMultiplierNeg(-abs(expDiff2));
-        HDRFloat sum2;
-        if (expDiff2 >= 0) {
-            sum2 = HDRFloat(finalMaxexp, __fmaf_rn(DeltaSub0.mantissa, mul2, mantissaSum1));
-        } else {
-            sum2 = HDRFloat(finalMaxexp, __fmaf_rn(mantissaSum1, mul2, DeltaSub0.mantissa));
-        }
-
-        HdrReduce(sum2);
-        return sum2;
+        const TExp offsetExp = offset.mantissa == T{} ? GenericHdrBase::MIN_BIG_EXPONENT() : offset.exp;
+        const T offsetScale = getMultiplierNeg(-abs(productExp - offsetExp));
+        const T value = productExp >= offsetExp ? PerturbFma(offset.mantissa, offsetScale, sum)
+                                                : PerturbFma(sum, offsetScale, offset.mantissa);
+        HDRFloat result(CudaHostMax(productExp, offsetExp), value);
+        HdrReduce(result);
+        return result;
     }
 
     static CUDA_CRAP void
-    custom_perturb2(HDRFloat &DeltaSubNX,
-                    HDRFloat &DeltaSubNY,
-                    const HDRFloat &DeltaSubNXOrig,
-                    const HDRFloat &tempSum1,
-                    const HDRFloat &DeltaSubNYOrig,
-                    const HDRFloat &tempSum2,
-                    const HDRFloat &DeltaSub0X,
-                    const HDRFloat &DeltaSub0Y)
+    custom_perturb2(HDRFloat &outX,
+                    HDRFloat &outY,
+                    const HDRFloat &x,
+                    const HDRFloat &a,
+                    const HDRFloat &y,
+                    const HDRFloat &b,
+                    const HDRFloat &offsetX,
+                    const HDRFloat &offsetY)
     {
-
-        const TExp local_exp1F = DeltaSubNXOrig.exp + tempSum1.exp;
-        const TExp local_exp2F = DeltaSubNYOrig.exp + tempSum2.exp;
-        const TExp maxexpF = CudaHostMax(local_exp1F, local_exp2F);
-        const TExp expDiff1F = local_exp1F - local_exp2F;
-        const T mulF = getMultiplierNeg(-abs(expDiff1F));
-
-        const T local_mantissa1F = DeltaSubNXOrig.mantissa * tempSum1.mantissa;
-        const T local_mantissa2F = DeltaSubNYOrig.mantissa * tempSum2.mantissa;
-        T mantissaSum1F;
-        if (expDiff1F >= 0) {
-            mantissaSum1F = __fmaf_rn(-local_mantissa2F, mulF, local_mantissa1F);
-        } else {
-            mantissaSum1F = __fmaf_rn(local_mantissa1F, mulF, -local_mantissa2F);
-        }
-
-        const TExp expDiff2F = maxexpF - DeltaSub0X.exp;
-        const TExp finalMaxexpF = CudaHostMax(maxexpF, DeltaSub0X.exp);
-        const T mul2F = getMultiplierNeg(-abs(expDiff2F));
-        // const int ZeroOrOne = (int)(expDiff2F >= 0);
-        // DeltaSubNX = HDRFloat(ZeroOrOne * finalMaxexpF, ZeroOrOne * __fmaf_rn(DeltaSub0X.mantissa,
-        // mul2F, mantissaSum1F)) +
-        //              HDRFloat((1 - ZeroOrOne) * finalMaxexpF, (1 - ZeroOrOne) *
-        //              __fmaf_rn(mantissaSum1F, mul2F, DeltaSub0X.mantissa));
-        if (expDiff2F >= 0) {
-            DeltaSubNX = HDRFloat(finalMaxexpF, __fmaf_rn(DeltaSub0X.mantissa, mul2F, mantissaSum1F));
-        } else {
-            DeltaSubNX = HDRFloat(finalMaxexpF, __fmaf_rn(mantissaSum1F, mul2F, DeltaSub0X.mantissa));
-        }
-
-        HdrReduce(DeltaSubNX);
-
-        const TExp local_exp1T = DeltaSubNXOrig.exp + tempSum2.exp;
-        const TExp local_exp2T = DeltaSubNYOrig.exp + tempSum1.exp;
-        const TExp maxexpT = CudaHostMax(local_exp1T, local_exp2T);
-        const TExp expDiff1T = local_exp1T - local_exp2T;
-        const T mulT = getMultiplierNeg(-abs(expDiff1T));
-
-        const T local_mantissa1T = DeltaSubNXOrig.mantissa * tempSum2.mantissa;
-        const T local_mantissa2T = DeltaSubNYOrig.mantissa * tempSum1.mantissa;
-        T mantissaSum1T;
-        if (expDiff1T >= 0) {
-            // TODO constexpr double path
-            mantissaSum1T = __fmaf_rn(local_mantissa2T, mulT, local_mantissa1T);
-        } else {
-            mantissaSum1T = __fmaf_rn(local_mantissa1T, mulT, local_mantissa2T);
-        }
-
-        const TExp expDiff2T = maxexpT - DeltaSub0Y.exp;
-        const TExp finalMaxexpT = CudaHostMax(maxexpT, DeltaSub0Y.exp);
-        const T mul2T = getMultiplierNeg(-abs(expDiff2T));
-
-        if (expDiff2T >= 0) {
-            DeltaSubNY = HDRFloat(finalMaxexpT, __fmaf_rn(DeltaSub0Y.mantissa, mul2T, mantissaSum1T));
-        } else {
-            DeltaSubNY = HDRFloat(finalMaxexpT, __fmaf_rn(mantissaSum1T, mul2T, DeltaSub0Y.mantissa));
-        }
-
-        HdrReduce(DeltaSubNY);
+        // (x + iy)(a + ib) + dc. Read both inputs before publishing either component.
+        const auto real = custom_perturb1<false>(x, a, y, b, offsetX);
+        const auto imaginary = custom_perturb1<true>(x, b, y, a, offsetY);
+        outX = real;
+        outY = imaginary;
     }
 
     static CUDA_CRAP void
@@ -867,22 +817,6 @@ public:
 
         DeltaSubNY = DeltaSubNXOrig * tempSum2 + DeltaSubNYOrig * tempSum1 + DeltaSub0Y;
         HdrReduce(DeltaSubNY);
-
-        // This kind of thing can have a minor positive effect but
-        // as a practical matter it's not worth the extra cost.
-        // auto temp1 = DeltaSubNXOrig * tempSum1;
-        // HdrReduce(temp1);
-        // auto temp2 = DeltaSubNYOrig * tempSum2;
-        // HdrReduce(temp2);
-        // DeltaSubNX = temp1 - temp2 + DeltaSub0X;
-        // HdrReduce(DeltaSubNX);
-
-        // auto temp3 = DeltaSubNXOrig * tempSum2;
-        // HdrReduce(temp3);
-        // auto temp4 = DeltaSubNYOrig * tempSum1;
-        // HdrReduce(temp4);
-        // DeltaSubNY = temp3 + temp4 + DeltaSub0Y;
-        // HdrReduce(DeltaSubNY);
     }
 
     template <HDROrder OtherOrder, typename OtherTExp>

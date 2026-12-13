@@ -132,3 +132,59 @@ TEST(CudaLAUpload_HostFallback)
     CheckUpload<uint32_t, HDRFloat<double>, double, HDRFloat<float>, float>(
         3, FractalShark::LA::StorageLocation::Host);
 }
+
+namespace {
+// Runtime operands keep the compiler from constant-folding the aligned
+// products. A float FMA would erase the double residual entirely.
+template <typename T>
+__global__ void
+CheckPerturbKernel(T low, int exponent, int *passed)
+{
+    using Scalar = HDRFloat<T>;
+    const Scalar one{0, T{1}};
+    const Scalar wide{0, T{1} + low};
+    const Scalar tiny{exponent, T{-1.5}};
+    const Scalar zero{0, T{0}};
+    Scalar real;
+    Scalar imag;
+    Scalar::custom_perturb2(real, imag, wide, one, one, one, zero, zero);
+    const auto residual = Scalar::template custom_perturb1<false>(wide, one, one, one, zero);
+    bool ok = real.toDouble() == static_cast<double>(low) && real.toDouble() == residual.toDouble();
+    Scalar::custom_perturb2(real, imag, one, one, one, one, tiny, zero);
+    ok = ok && real.getMantissa() == T{-1.5} && real.getExp() == exponent && imag.toDouble() == 2.0;
+    Scalar::custom_perturb2(real, imag, one, one, one, Scalar{0, T{-1}}, zero, tiny);
+    ok = ok && imag.getMantissa() == T{-1.5} && imag.getExp() == exponent && real.toDouble() == 2.0;
+
+    // Double-float must retain a nonzero tail through multiplication by unity.
+    using Pair = CudaDblflt<dblflt>;
+    using Extended = HDRFloat<Pair>;
+    const Extended x{0, Pair{1.0f, 0x1p-30f}};
+    const Extended unity{0, Pair{1.0f, 0.0f}};
+    Extended re;
+    Extended im;
+    Extended::custom_perturb3(re, im, x, unity, Extended{}, unity, Extended{}, Extended{});
+    *passed = ok && re.getMantissa().d.tail == 0x1p-30f && im.getMantissa().d.tail == 0x1p-30f;
+}
+
+template <typename T>
+void
+CheckPerturbDevice(T low, int exponent)
+{
+    TestStream stream;
+    TestDeviceBuffer<int> output;
+    CheckPerturbKernel<<<1, 1, 0, stream.m_Stream>>>(low, exponent, output.m_Data);
+    ASSERT_EQ(cudaGetLastError(), cudaSuccess);
+    int passed = 0;
+    ASSERT_EQ(
+        cudaMemcpyAsync(&passed, output.m_Data, sizeof(int), cudaMemcpyDeviceToHost, stream.m_Stream),
+        cudaSuccess);
+    ASSERT_EQ(cudaStreamSynchronize(stream.m_Stream), cudaSuccess);
+    ASSERT_EQ(passed, 1);
+}
+} // namespace
+
+TEST(CudaLA_CustomPerturb)
+{
+    CheckPerturbDevice<float>(0x1p-20f, -200);
+    CheckPerturbDevice<double>(0x1p-40, -1200);
+}

@@ -1,6 +1,7 @@
 import FractalSharkProofs.ReferenceOrbit.LAv3ViewChecks
 import FractalSharkProofs.ReferenceOrbit.LAv3Promotion
 import FractalSharkProofs.ReferenceOrbit.LAv3Memory
+import FractalSharkProofs.ReferenceOrbit.LAv3Warp
 
 /-! Optional adaptive traversal comparison and View 5 regression on Win64 Bits32 Store2 caches. No files
 are created. Integer coordinates are multiples of 2^-384. Representable native fields
@@ -1033,12 +1034,21 @@ def localityCost (traces : Array (Array Round)) (w width : Nat) (vector split : 
         if h : k < lane.size then
           for f in lane[k] do
             let a := address f w split
-            if sites[f.site]!.isEmpty then fields := fields.set! f.site f
+            -- Repeated reset screens in a lane are distinct instructions.
+            -- Coalesce only equal scan depths across the warp. Sites 14
+            -- onward are additional instances of the site-10 load.
+            while sites.size ≤ f.site do
+              sites := sites.push #[]
+              fields := fields.push default
+            if sites[f.site]!.isEmpty then
+              fields := fields.set! f.site (if f.site ≥ 14 then {f with site := 10} else f)
             sites := sites.modify f.site fun xs => if xs.contains a then xs else xs.push a
             if f.site == 1 || f.site == 4 then active := active+1
-      for j in [:14] do
-        let xs := sites[j]!
+      for index in [:sites.size] do
+        let xs := sites[index]!
         if xs.isEmpty then continue
+        let f := fields[index]!
+        let j := f.site
         if j == 4 then
           probes := probes+1
           rowFanout := rowFanout+xs.size
@@ -1048,7 +1058,6 @@ def localityCost (traces : Array (Array Round)) (w width : Nat) (vector split : 
         -- is attached to the gate even when the reference is carried.
         work := work + #[0,222,15,0,24,0,48,81,0,5,12,4,4,10][j]!
         if [2,4,6,9,10,11,12,13].contains j then deps := deps+1
-        let f := fields[j]!
         let n := chunks f w vector
         loads := loads+n
         for part in [:n] do
@@ -1063,7 +1072,7 @@ def localityCost (traces : Array (Array Round)) (w width : Nat) (vector split : 
             if cache[b%1024]! != b+1 then
               misses := misses+1
               cache := cache.set! (b%1024) (b+1)
-        sites := sites.set! j #[]
+        sites := sites.set! index #[]
   let inst := work+loads
   -- Exposed penalties are sensitivities, not cycles. The profile
   -- scenario applies the observed global-load miss fraction uniformly.
@@ -1145,6 +1154,244 @@ def locality (args : List String) : IO Unit := do
               let costs := localityCost xs w width (layout == 2 || layout == 4) (layout ≥ 3)
               IO.println s!"{v.id} {data.prec} {index} {fusion} {minimum} {sums} {width} {layout} {costs}"
 
+-- A warp round advances one scalar attempt or one table probe per live
+-- lane. Optional jumps are proposed at the *next* round after a PT
+-- rebase or a scheduled Stage 0 cut. Ordinary LA descent never votes.
+structure WarpLane where
+  enter : Bool := true
+  q : Point
+  d : Point
+  count : Nat := 0
+  cursor : Nat := 0
+  level : Nat := 0
+  slot : Nat := 0
+  due : Nat := 0
+  sibling : Nat := 0
+  reset : Bool := false
+  done : Bool := false
+  deriving Inhabited
+
+structure Rule where
+  rebase : Bool
+  scheduled : Bool
+  minimum : Nat
+  depth : Nat
+  unanimous : Bool
+  deriving Repr
+
+def initialLane (data : Data) (input : Point) (cap : Nat) : WarpLane := Id.run do
+  let p := data.prec
+  let q := castPoint p input
+  let last := data.ref.size-1
+  let mut lane : WarpLane := {q,d := zero,level := data.rows.size,due := last}
+  if data.radius > 0 && q.cheb ≤ data.threshold then
+    let c := castPoint p ((prod p data.slope q).add data.intercept)
+    let mut w := zero
+    for _ in [:cap/last] do
+      if measure p w > data.radius*unit then break
+      w := castPoint p ((prod p w w).add c)
+      lane := {lane with count := lane.count+last}
+    lane := {lane with d := prod p w data.inverse}
+  return {lane with done := lane.count ≥ cap}
+
+structure Trial where
+  accept : WarpLane
+  decline : WarpLane
+  offered : Bool := false
+  passes : Bool := false
+  reads : Round := #[]
+  delivery : Round := #[]
+  span : Nat := 0
+  scalar : Bool := false
+  mag : Bool := false
+  terminal : Bool := false
+  deriving Inhabited
+
+open FractalSharkProofs.ReferenceOrbit.LAv3.Warp
+
+-- The decline continuation never consumes fuel for an optional probe.
+-- A failed mandatory probe instead descends through the stored fallback.
+def trial (data : Data) (bases : Array Nat) (rule : Rule) (cap : Nat) (s : WarpLane) :
+    Option Trial := do
+  if s.done then return {accept := s, decline := s}
+  let p := data.prec
+  let w := if p == 24 then 4 else 8
+  let stride := 13*w+8
+  let last := data.ref.size-1
+  let top := data.rows.size
+  let add := fun x y : Point => castPoint p (x.add y)
+  let z := data.ref[s.cursor]!
+  let mut l := s.level
+  let mut j := s.slot
+  let mut no := {s with reset := false}
+  let mut reads : Round := #[]
+  let mut early := false
+  if l == 0 then
+    if s.reset && rule.rebase then
+      let sq := measure p s.d
+      for k in [:min top rule.depth] do
+        let r := (data.rows[top-1-k]!)[0]!
+        reads := reads.push ⟨if k == 0 then 10 else 13+k,bases[top-1-k]!+9*w,4*w+4⟩
+        if eligible r.len (cap-s.count) rule.minimum (top-k) top rule.depth &&
+            s.q.cheb < r.q && sq < 2*r.p*unit then
+          l := top-k
+          j := 0
+          break
+    else if rule.scheduled && s.due == s.cursor && top ≤ rule.depth then
+      let some r := (data.rows[0]!)[s.sibling]? | none
+      if r.start != s.cursor then none
+      no := {no with due := s.cursor+r.len,sibling := s.sibling+1}
+      reads := reads.push ⟨13,s.sibling*stride+9*w,4*w+4⟩
+      if eligible r.len (cap-s.count) rule.minimum 1 top rule.depth then
+        l := 1
+        j := s.sibling
+        early := screenRow .exponent z s.d (measure p s.d) (measure p (add z s.d)) r.p
+    if l == 0 then
+      let d := add (prod p s.d (add z.twice s.d)) s.q
+      let i := s.cursor+1
+      let value := add data.ref[i]! d
+      let sq := measure p value
+      let a := 2^32+s.cursor*4*w
+      if s.enter then reads := reads.push ⟨0,a,4*w⟩
+      reads := reads.push ⟨1,a+4*w,4*w⟩
+      if sq > 256*unit*unit then
+        let endLane := {s with done := true}
+        return {accept := endLane, decline := endLane, reads, scalar := true}
+      let mag := decide (sq < measure p d)
+      let reset := mag || i == last
+      let next := {no with
+        d := if reset then value else d
+        count := s.count+1, done := s.count+1 ≥ cap
+        cursor := if reset then 0 else i
+        due := if reset then last else no.due
+        slot := 1, reset, enter := reset}
+      return {accept := next,decline := next,reads,scalar := true,mag,terminal := !mag && i == last}
+  let optional := s.level == 0
+  let rows := data.rows[l-1]!
+  let some r := rows[j]? | none
+  if r.start != s.cursor || r.len == 0 then none
+  let a := bases[l-1]!+j*stride
+  if optional || s.enter then reads := reads.push ⟨2,2^33+(l-1)*(8+2*w),8+2*w⟩
+  if !optional then
+    no := {no with
+      enter := true, level := l-1, slot := if l == 1 then 0 else r.fallback
+      sibling := j+1, due := s.cursor+r.len}
+  if !early && s.q.cheb < rows[0]!.q then reads := reads.push ⟨4,a+11*w,2*w+4⟩
+  if early || r.len > cap-s.count || s.q.cheb ≥ rows[0]!.q || s.q.cheb ≥ r.q then
+    if !optional && s.q.cheb < rows[0]!.q then reads := reads.push ⟨9,a+13*w+4,4⟩
+    return {accept := no,decline := no,offered := optional,reads}
+  reads := (reads.push ⟨5,a,3*w⟩).push ⟨6,a+9*w,2*w⟩
+  let t := prod p s.d (add z.twice s.d)
+  if t.cheb ≥ r.p then
+    if !optional then reads := reads.push ⟨9,a+13*w+4,4⟩
+    return {accept := no,decline := no,offered := optional,reads}
+  let d := add (prod p r.a t) (prod p r.b s.q)
+  let i := s.cursor+r.len
+  let value := add data.ref[i]! d
+  let mag := decide (value.cheb < d.cheb)
+  let reset := mag || i == last
+  let yes := {s with
+    count := s.count+r.len,done := s.count+r.len ≥ cap
+    d := if reset then value else d
+    level := l, slot := if reset then 0 else j+1
+    cursor := if reset then 0 else i
+    due := last,reset := false,enter := false}
+  return {
+    accept := yes, decline := no, offered := optional, passes := true,
+    reads, delivery := #[⟨7,a+3*w,6*w⟩,⟨8,a+stride,3*w⟩], span := r.len,
+    mag, terminal := !mag && i == last}
+
+-- Warp votes use the same pre-transition snapshot for all lanes.
+-- Store traces by pixel, so localityCost replays the actual mapping.
+def runWarp (data : Data) (pixels : Array Point) (cap width : Nat) (rule : Rule)
+    (sample : Bool) :
+    Option (Array Nat × Array Nat × Array Nat) := do
+  let w := if data.prec == 24 then 4 else 8
+  let mut bases := #[]
+  let mut base := 0
+  for rows in data.rows do
+    bases := bases.push base
+    base := base+(rows.size+1)*(13*w+8)
+  let mut traces : Array (Array Round) := Array.replicate pixels.size #[]
+  let mut results := Array.replicate pixels.size 0
+  let mut totals := Array.replicate 10 0
+  for warp in [:(if sample then 1 else pixels.size/32)] do
+    let ids := (Array.range 32).map fun i => pixelOrder width (warp*32+i)
+    let mut lanes := ids.map fun i => initialLane data pixels[i]! cap
+    for _ in [:(cap+1)*(data.rows.size+2)] do
+      if lanes.all (·.done) then break
+      let ts ← lanes.mapM (trial data bases rule cap)
+      let mut agree := true
+      for i in [:32] do
+        if !lanes[i]!.done && !(ts[i]!.offered && ts[i]!.passes) then agree := false
+      -- One participation ballot per round, plus acceptance when a
+      -- proposal exists. No implicit free negative votes.
+      if rule.unanimous then
+        totals := totals.modify 9 (· + if ts.any (·.offered) then 2 else 1)
+      for i in [:32] do
+        let t := ts[i]!
+        let s := lanes[i]!
+        if s.done then continue
+        let go := if t.offered then approve rule.unanimous agree (!s.done) t.passes else t.passes
+        let next := if go then t.accept else t.decline
+        if next.count > cap || (go && next.count ≤ s.count) then none
+        let reads := if go then t.reads ++ t.delivery else t.reads
+        traces := traces.modify ids[i]! (·.push reads)
+        lanes := lanes.set! i next
+        let counts := #[t.scalar.toNat,t.offered.toNat,(go && t.offered).toNat,
+          (if go && t.offered then t.span else 0),go.toNat,
+          ((go || t.scalar) && t.mag).toNat,((go || t.scalar) && t.terminal).toNat,
+          (t.offered && t.passes && !go).toNat,(t.offered && s.reset && go).toNat]
+        for k in [:counts.size] do totals := totals.modify k (·+counts[k]!)
+    if !lanes.all (·.done) then none
+    for i in [:32] do results := results.set! ids[i]! lanes[i]!.count
+  return (results,totals,localityCost traces w width false false)
+
+-- Tile and policy selectors allow independent bounded batches. Group
+-- names are base, reset, sibling, both. Depth zero means all stages.
+def warpReport (args : List String) (sample : Bool) : IO Unit := do
+  let tile := args[0]?.bind String.toNat?
+  let which := args[1]?.getD ""
+  let mode := args[2]?.getD ""
+  let minimum := args[3]?.bind String.toNat?
+  let depth := args[4]?.bind String.toNat?
+  let width := args[5]?.bind String.toNat?
+  let unanimous := args[6]? == some "vote"
+  requireData (tile.getD 8 < 8 && ["base","reset","sibling","both"].contains mode &&
+    minimum.isSome && depth.isSome && [16,4].contains (width.getD 0) &&
+    ["vote","solo"].contains (args[6]?.getD "")) "warp TILE VIEW MODE MIN DEPTH WIDTH vote|solo [MET]"
+  let v := if which == "5" then view5 else if which == "26" then view26 else view28
+  let cap := if v.id == 5 then 6*half else 8192
+  let pixels := neighborhood v tile.get!
+  -- The sample is the first physical warp, not the first raster row.
+  -- Empty traces in the other seven warps have zero cost.
+  let ids := (Array.range (if sample then 32 else pixels.size)).map fun i =>
+    if sample then pixelOrder width.get! i else i
+  let mut jobs := #[]
+  if v.id == 5 then
+    for file in args.drop 7 do jobs := jobs.push (← readData file)
+  else
+    requireData (which == "26" || which == "28") "unknown view"
+    for p in [24,53] do jobs := jobs.push (synthetic p (anchor v) 4096)
+  requireData (!jobs.isEmpty) "supply native View 5 .met paths"
+  for data in jobs do
+    let rule : Rule := ⟨mode == "reset" || mode == "both",mode == "sibling" || mode == "both",
+      minimum.get!,if depth.get! == 0 then data.rows.size else depth.get!,unanimous⟩
+    let some (results,t,costs) := runWarp data pixels cap width.get! rule sample |
+      throw (IO.userError "invalid warp state")
+    let votes := t[9]!
+    let prices := #[4,8,16,32].map fun price => costs[9]!+votes*price
+    IO.println s!"{v.id} {data.prec} {tile.get!} {mode} {minimum.get!} {depth.get!} {width.get!} {unanimous} {t} {costs} {prices}"
+    IO.println s!"counts {ids.map fun i => results[i]!}"
+    -- Cross-check the unmodified path on one warp per tile.
+    if mode == "base" then
+      for lane in [:32] do
+        let i := pixelOrder width.get! lane
+        let some (n,_) := traverse data (anchor v) pixels[i]! cap .baseline .original .empty false |
+          throw (IO.userError "baseline replay")
+        requireData (n == results[i]!) "independent traversal mismatch"
+      IO.println s!"direct {ids.map fun i => direct384 ((anchor v).add pixels[i]!) cap}"
+
 end Native
 def fullReturns (args : List String) : IO Unit := do
   if args.isEmpty then throw (IO.userError "supply View 5 .met files")
@@ -1168,6 +1415,8 @@ def fullReturns (args : List String) : IO Unit := do
 open Native
 def main (args : List String) : IO Unit := do
   if args.head? == some "--locality" then return ← locality args.tail
+  if args.head? == some "--warp" then return ← warpReport args.tail false
+  if args.head? == some "--warp-sample" then return ← warpReport args.tail true
   if args.head? == some "--returns" then return ← fullReturns args.tail
   let focused := args.head? == some "--promotion"
   let memory := args.head? == some "--memory"

@@ -27,6 +27,7 @@ public import FractalSharkProofs.ReferenceOrbit.LAv3Adaptive
 public import FractalSharkProofs.ReferenceOrbit.LAv3Promotion
 public import FractalSharkProofs.ReferenceOrbit.LAv3Memory
 public import FractalSharkProofs.ReferenceOrbit.LAv3Locality
+public import FractalSharkProofs.ReferenceOrbit.LAv3Warp
 public import FractalSharkProofs.ReferenceOrbit.CpuPixelOffset
 public import FractalSharkProofs.ReferenceOrbit.LAv2Derivatives
 public import FractalSharkProofs.ReferenceOrbit.LAv2AT

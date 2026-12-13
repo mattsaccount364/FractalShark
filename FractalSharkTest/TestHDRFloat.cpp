@@ -813,3 +813,44 @@ TEST(HDR_ArithmeticZeroResult)
     ASSERT_NEAR(zero.getMantissa(), 0.0, 1e-15);
     ASSERT_EQ(zero.getExp(), HDRd::MIN_BIG_EXPONENT());
 }
+
+// Compare normalized words directly. Converting the offset to native
+// arithmetic would underflow before the assertion.
+template <typename T>
+static void
+CheckPerturbComponents(int tinyExp, T low)
+{
+    using Scalar = HDRFloat<T>;
+    const Scalar one{0, T{1}};
+    const Scalar minusOne{0, T{-1}};
+    const Scalar tiny{tinyExp, T{-1.5}};
+    const Scalar zero{2000, T{0}};
+    Scalar real;
+    Scalar imag;
+    Scalar::custom_perturb2(real, imag, one, one, one, one, tiny, zero);
+    ASSERT_EQ(real.getExp(), tinyExp);
+    ASSERT_EQ(real.getMantissa(), T{-1.5});
+    ASSERT_EQ(imag.getExp(), 1);
+    ASSERT_EQ(imag.getMantissa(), T{1});
+    Scalar::custom_perturb2(real, imag, one, one, one, minusOne, zero, tiny);
+    ASSERT_EQ(imag.getExp(), tinyExp);
+    ASSERT_EQ(imag.getMantissa(), T{-1.5});
+    ASSERT_EQ(real.getExp(), 1);
+    const Scalar wide{0, T{1} + low};
+    const auto residual = Scalar::template custom_perturb1<false>(wide, one, one, one, zero);
+    ASSERT_EQ(residual.toDouble(), static_cast<double>(low));
+    const Scalar big{2, T{1}};
+    const auto first = Scalar::template custom_perturb1<false>(one, big, one, one, minusOne);
+    const auto second = Scalar::template custom_perturb1<false>(one, one, one, big, big);
+    ASSERT_EQ(first.toDouble(), 2.0);
+    ASSERT_EQ(second.toDouble(), 1.0);
+    Scalar::custom_perturb2(real, imag, wide, one, zero, one, zero, zero);
+    ASSERT_EQ(real.getMantissa(), wide.getMantissa());
+    ASSERT_EQ(imag.getMantissa(), wide.getMantissa());
+}
+
+TEST(HDR_CustomPerturb)
+{
+    CheckPerturbComponents<float>(-200, 0x1p-20f);
+    CheckPerturbComponents<double>(-1200, 0x1p-40);
+}

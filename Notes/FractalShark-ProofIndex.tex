@@ -458,6 +458,12 @@ executable entry points.
   \code{threshold}, \code{carry}, \code{packed}, \code{sector},
   \code{layout}, \code{mapping}, \code{Locality.view5}, \code{one\_step}
   and \code{view5\_wait\_prices}.
+\item[Scalar reentry across a warp.] See \cref{subsec:la-v3-warp}.
+  Modules \code{LAv3Warp} and \code{LAv3WarpChecks}.
+  Results \code{Warp.individual}, \code{Warp.progress}, \code{Warp.reentry},
+  \code{Warp.route}, \code{tail\_le}, \code{critical}, \code{uniform},
+  \code{profitable}, \code{straggler}, \code{minority}, \code{packed\_floor}
+  and \code{packed\_floor64}.
 \item[Escape and the CUDA iteration buffer.] Bailout margins for individual and skipped updates, and conditional equality of the stored per-sample and direct counts.
   See \cref{subsec:reference-orbit-proof-escape-count,subsec:cuda-la-v2-buffer-proof}.
 

@@ -1,0 +1,124 @@
+#pragma once
+#include "LAv3Kernel.cuh"
+
+// Compiled in the renderer translation unit alongside the typed orbit
+// collection accessors and the padded output index calculation.
+template <class I, class T, class S, PerturbExtras Extras>
+uint32_t
+GPURenderer::RenderPerturbLAv3(T dx, T dy, T centerX, T centerY, I limit)
+{
+    if (!MemoryInitialized())
+        return cudaErrorNotReady;
+    auto *orbit = m_PerturbResults.GetPtr1<I, T, Extras>();
+    auto *reference = m_PerturbResults.GetLaReference1<I, T, S>();
+    if (!orbit || !reference)
+        return cudaErrorInvalidValue;
+    const dim3 grid(w_block, h_block);
+    const dim3 block(NB_THREADS_W, NB_THREADS_H);
+    mandel_1xHDR_float_perturb_lav3<I, T, S, Extras>
+        <<<grid, block, 0, m_ComputeStream>>>(static_cast<I *>(OutputIterMatrix),
+                                              *orbit,
+                                              *reference,
+                                              m_Width,
+                                              m_Height,
+                                              dx,
+                                              dy,
+                                              centerX,
+                                              centerY,
+                                              limit);
+    return cudaGetLastError();
+}
+template uint32_t GPURenderer::RenderPerturbLAv3<uint32_t, float, float, PerturbExtras::Disable>(
+    float, float, float, float, uint32_t);
+template uint32_t GPURenderer::
+    RenderPerturbLAv3<uint32_t, HDRFloat<float>, float, PerturbExtras::Disable>(
+        HDRFloat<float>, HDRFloat<float>, HDRFloat<float>, HDRFloat<float>, uint32_t);
+template uint32_t GPURenderer::RenderPerturbLAv3<uint32_t, double, double, PerturbExtras::Disable>(
+    double, double, double, double, uint32_t);
+template uint32_t GPURenderer::
+    RenderPerturbLAv3<uint32_t, HDRFloat<double>, double, PerturbExtras::Disable>(
+        HDRFloat<double>, HDRFloat<double>, HDRFloat<double>, HDRFloat<double>, uint32_t);
+template uint32_t GPURenderer::
+    RenderPerturbLAv3<uint32_t, CudaDblflt<dblflt>, CudaDblflt<dblflt>, PerturbExtras::Disable>(
+        CudaDblflt<dblflt>, CudaDblflt<dblflt>, CudaDblflt<dblflt>, CudaDblflt<dblflt>, uint32_t);
+template uint32_t GPURenderer::RenderPerturbLAv3<uint32_t,
+                                                 HDRFloat<CudaDblflt<dblflt>>,
+                                                 CudaDblflt<dblflt>,
+                                                 PerturbExtras::Disable>(HDRFloat<CudaDblflt<dblflt>>,
+                                                                         HDRFloat<CudaDblflt<dblflt>>,
+                                                                         HDRFloat<CudaDblflt<dblflt>>,
+                                                                         HDRFloat<CudaDblflt<dblflt>>,
+                                                                         uint32_t);
+template uint32_t GPURenderer::
+    RenderPerturbLAv3<uint32_t, float, float, PerturbExtras::SimpleCompression>(
+        float, float, float, float, uint32_t);
+template uint32_t GPURenderer::
+    RenderPerturbLAv3<uint32_t, HDRFloat<float>, float, PerturbExtras::SimpleCompression>(
+        HDRFloat<float>, HDRFloat<float>, HDRFloat<float>, HDRFloat<float>, uint32_t);
+template uint32_t GPURenderer::
+    RenderPerturbLAv3<uint32_t, double, double, PerturbExtras::SimpleCompression>(
+        double, double, double, double, uint32_t);
+template uint32_t GPURenderer::
+    RenderPerturbLAv3<uint32_t, HDRFloat<double>, double, PerturbExtras::SimpleCompression>(
+        HDRFloat<double>, HDRFloat<double>, HDRFloat<double>, HDRFloat<double>, uint32_t);
+template uint32_t GPURenderer::RenderPerturbLAv3<uint32_t,
+                                                 CudaDblflt<dblflt>,
+                                                 CudaDblflt<dblflt>,
+                                                 PerturbExtras::SimpleCompression>(
+    CudaDblflt<dblflt>, CudaDblflt<dblflt>, CudaDblflt<dblflt>, CudaDblflt<dblflt>, uint32_t);
+template uint32_t GPURenderer::RenderPerturbLAv3<uint32_t,
+                                                 HDRFloat<CudaDblflt<dblflt>>,
+                                                 CudaDblflt<dblflt>,
+                                                 PerturbExtras::SimpleCompression>(
+    HDRFloat<CudaDblflt<dblflt>>,
+    HDRFloat<CudaDblflt<dblflt>>,
+    HDRFloat<CudaDblflt<dblflt>>,
+    HDRFloat<CudaDblflt<dblflt>>,
+    uint32_t);
+template uint32_t GPURenderer::RenderPerturbLAv3<uint64_t, float, float, PerturbExtras::Disable>(
+    float, float, float, float, uint64_t);
+template uint32_t GPURenderer::
+    RenderPerturbLAv3<uint64_t, HDRFloat<float>, float, PerturbExtras::Disable>(
+        HDRFloat<float>, HDRFloat<float>, HDRFloat<float>, HDRFloat<float>, uint64_t);
+template uint32_t GPURenderer::RenderPerturbLAv3<uint64_t, double, double, PerturbExtras::Disable>(
+    double, double, double, double, uint64_t);
+template uint32_t GPURenderer::
+    RenderPerturbLAv3<uint64_t, HDRFloat<double>, double, PerturbExtras::Disable>(
+        HDRFloat<double>, HDRFloat<double>, HDRFloat<double>, HDRFloat<double>, uint64_t);
+template uint32_t GPURenderer::
+    RenderPerturbLAv3<uint64_t, CudaDblflt<dblflt>, CudaDblflt<dblflt>, PerturbExtras::Disable>(
+        CudaDblflt<dblflt>, CudaDblflt<dblflt>, CudaDblflt<dblflt>, CudaDblflt<dblflt>, uint64_t);
+template uint32_t GPURenderer::RenderPerturbLAv3<uint64_t,
+                                                 HDRFloat<CudaDblflt<dblflt>>,
+                                                 CudaDblflt<dblflt>,
+                                                 PerturbExtras::Disable>(HDRFloat<CudaDblflt<dblflt>>,
+                                                                         HDRFloat<CudaDblflt<dblflt>>,
+                                                                         HDRFloat<CudaDblflt<dblflt>>,
+                                                                         HDRFloat<CudaDblflt<dblflt>>,
+                                                                         uint64_t);
+template uint32_t GPURenderer::
+    RenderPerturbLAv3<uint64_t, float, float, PerturbExtras::SimpleCompression>(
+        float, float, float, float, uint64_t);
+template uint32_t GPURenderer::
+    RenderPerturbLAv3<uint64_t, HDRFloat<float>, float, PerturbExtras::SimpleCompression>(
+        HDRFloat<float>, HDRFloat<float>, HDRFloat<float>, HDRFloat<float>, uint64_t);
+template uint32_t GPURenderer::
+    RenderPerturbLAv3<uint64_t, double, double, PerturbExtras::SimpleCompression>(
+        double, double, double, double, uint64_t);
+template uint32_t GPURenderer::
+    RenderPerturbLAv3<uint64_t, HDRFloat<double>, double, PerturbExtras::SimpleCompression>(
+        HDRFloat<double>, HDRFloat<double>, HDRFloat<double>, HDRFloat<double>, uint64_t);
+template uint32_t GPURenderer::RenderPerturbLAv3<uint64_t,
+                                                 CudaDblflt<dblflt>,
+                                                 CudaDblflt<dblflt>,
+                                                 PerturbExtras::SimpleCompression>(
+    CudaDblflt<dblflt>, CudaDblflt<dblflt>, CudaDblflt<dblflt>, CudaDblflt<dblflt>, uint64_t);
+template uint32_t GPURenderer::RenderPerturbLAv3<uint64_t,
+                                                 HDRFloat<CudaDblflt<dblflt>>,
+                                                 CudaDblflt<dblflt>,
+                                                 PerturbExtras::SimpleCompression>(
+    HDRFloat<CudaDblflt<dblflt>>,
+    HDRFloat<CudaDblflt<dblflt>>,
+    HDRFloat<CudaDblflt<dblflt>>,
+    HDRFloat<CudaDblflt<dblflt>>,
+    uint64_t);

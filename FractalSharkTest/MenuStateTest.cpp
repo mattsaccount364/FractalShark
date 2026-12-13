@@ -83,6 +83,32 @@ TEST(MenuState_ZoomMovieExportIsAvailableInSharedMenu)
               static_cast<uint32_t>(IDM_EXPORT_ZOOM_MOVIE));
 }
 
+TEST(MenuState_LAv3AlgorithmCommands)
+{
+#include "MenuTreeDef.h"
+    size_t plain = 0;
+    size_t compressed = 0;
+    for (const auto &algorithm : RenderAlgorithms) {
+        if (!IsLAv3(algorithm.Algorithm)) {
+            continue;
+        }
+        ASSERT_TRUE(FractalShark::IsCliRenderAlgorithm(algorithm));
+        const auto id = CommandForAlgorithm(algorithm.Algorithm);
+        ASSERT_TRUE(id != 0);
+        const auto *node = FindMenuNode(std::span<const FractalShark::Node>{menu}, id);
+        ASSERT_TRUE(node != nullptr);
+        ASSERT_TRUE(node->radioGroup == FractalShark::RadioGroup::RenderAlgorithm);
+        ASSERT_TRUE(node->enableRule == FractalShark::Rule::EnableIfGpuActive);
+        if (algorithm.RequiresCompression) {
+            ++compressed;
+        } else {
+            ++plain;
+        }
+    }
+    ASSERT_EQ(plain, size_t{6});
+    ASSERT_EQ(compressed, size_t{6});
+}
+
 TEST(MenuState_RepaintingReflectsFractalState)
 {
     Fractal fractal(

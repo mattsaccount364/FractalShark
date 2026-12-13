@@ -24,7 +24,7 @@ ResolveLaDepth(const RenderAlgorithm &algorithm, bool gpuBypassed, long double t
     IterateRenderAlgs([&](auto index) {
         constexpr auto candidate = std::get<index.value>(RenderAlgorithmsTuple);
         if (candidate.Algorithm == algorithm.Algorithm) {
-            fullLa = candidate.LAv2 == LAv2Mode::Full || candidate.LAv2 == LAv2Mode::LAO;
+            fullLa = RequiresLATable(candidate.Algorithm, candidate.LAv2);
         }
     });
     return fullLa ? 0 : targetDepth;

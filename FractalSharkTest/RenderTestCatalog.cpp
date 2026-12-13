@@ -61,7 +61,8 @@ BuildCases()
         auto views = entry.Basic;
         const auto algorithm = GetRenderAlgorithmTupleEntry(entry.Algorithm);
         const std::string name = algorithm.AlgorithmStr;
-        if (name.find("LAv2") != std::string::npos || name.find("BLAV2") != std::string::npos) {
+        if (IsLAv3(entry.Algorithm) || name.find("LAv2") != std::string::npos ||
+            name.find("BLAV2") != std::string::npos) {
             const size_t meaningfulView = name.starts_with("Gpu1x32") || name.starts_with("Gpu2x32") ? 9
                                           : name.starts_with("GpuHDR")                               ? 11
                                                                                                      : 5;

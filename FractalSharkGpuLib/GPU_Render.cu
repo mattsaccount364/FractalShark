@@ -110,6 +110,7 @@ ConvertLocToIndex(size_t X, size_t Y, size_t OriginalWidth)
 #include "BLA.cuh"
 #include "BLAKernels.cuh"
 #include "DisabledKernels.cuh"
+#include "GPU_RenderLAv3.cuh"
 #include "LAKernel.cuh"
 #include "LowPrecisionKernels.cuh"
 #include "Perturb.cuh"

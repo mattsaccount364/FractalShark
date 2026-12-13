@@ -116,6 +116,20 @@ CheckLaBailoutEquality()
 // CUDA render fixtures use Release because the Debug GPU PNG encoder can fail in CUB scan.
 const bool registered = [] {
     TestFramework::RegisterCase("CudaLARender_BailoutEquality", CheckLaBailoutEquality, true, "", true);
+    // These inputs share the established raw count baselines. Exercise
+    // both sequential readers and counter widths through normal dispatch.
+    TestFramework::RegisterCase(
+        "CudaLARender_V3",
+        [] { CheckRender("GpuHDRx32PerturbedLAv3", "38a7d3f19bcfef5b"); },
+        true,
+        "",
+        true);
+    TestFramework::RegisterCase(
+        "CudaLARender_V3Compressed",
+        [] { CheckRender("GpuHDRx32PerturbedRCLAv3", "38a7d3f19bcfef5b"); },
+        true,
+        "",
+        true);
     TestFramework::RegisterCase(
         "CudaLARender_Full",
         [] { CheckRender("GpuHDRx32PerturbedLAv2", "38a7d3f19bcfef5b"); },

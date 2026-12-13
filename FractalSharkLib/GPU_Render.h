@@ -84,6 +84,9 @@ public:
     uint32_t RenderPerturbLAv2(
         RenderAlgorithm algorithm, T cx, T cy, T dx, T dy, T centerX, T centerY, IterType n_iterations);
 
+    template <class I, class T, class S, PerturbExtras Extras>
+    uint32_t RenderPerturbLAv3(T dx, T dy, T centerX, T centerY, I limit);
+
     // Side effect is this initializes CUDA the first time it's run
     template <typename IterType>
     uint32_t InitializeMemory(uint32_t w,            // original width * antialiasing

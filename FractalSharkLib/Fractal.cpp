@@ -1291,10 +1291,9 @@ Fractal::PrepareReferenceForCurrentView()
                     constexpr auto extras = candidate.RequiresCompression
                                                 ? PerturbExtras::SimpleCompression
                                                 : PerturbExtras::Disable;
-                    constexpr auto la =
-                        candidate.LAv2 == LAv2Mode::Full || candidate.LAv2 == LAv2Mode::LAO
-                            ? RefOrbitCalc::Extras::IncludeLAv2
-                            : RefOrbitCalc::Extras::None;
+                    constexpr auto la = RequiresLATable(candidate.Algorithm, candidate.LAv2)
+                                            ? RefOrbitCalc::Extras::IncludeLAv2
+                                            : RefOrbitCalc::Extras::None;
                     m_RefOrbit.GetAndCreateUsefulPerturbationResults<IterType,
                                                                      PreparedType,
                                                                      PreparedSubtype,
@@ -1515,6 +1514,12 @@ Fractal::CalcFractalTypedIter(RendererIndex idx, bool drawFractal, CalcContext &
 
             // LAV2
 
+        case RenderAlgorithmEnum::Gpu1x32PerturbedLAv3:
+            CalcGpuPerturbationFractalLAv2<
+                IterType,
+                RenderAlgorithmCompileTime<RenderAlgorithmEnum::Gpu1x32PerturbedLAv3>,
+                PerturbExtras::Disable>(idx, drawFractal, ctx);
+            break;
         case RenderAlgorithmEnum::Gpu1x32PerturbedLAv2:
             CalcGpuPerturbationFractalLAv2<
                 IterType,
@@ -1532,6 +1537,12 @@ Fractal::CalcFractalTypedIter(RendererIndex idx, bool drawFractal, CalcContext &
                 IterType,
                 RenderAlgorithmCompileTime<RenderAlgorithmEnum::Gpu1x32PerturbedLAv2LAO>,
                 PerturbExtras::Disable>(idx, drawFractal, ctx);
+            break;
+        case RenderAlgorithmEnum::Gpu1x32PerturbedRCLAv3:
+            CalcGpuPerturbationFractalLAv2<
+                IterType,
+                RenderAlgorithmCompileTime<RenderAlgorithmEnum::Gpu1x32PerturbedRCLAv3>,
+                PerturbExtras::SimpleCompression>(idx, drawFractal, ctx);
             break;
         case RenderAlgorithmEnum::Gpu1x32PerturbedRCLAv2:
             CalcGpuPerturbationFractalLAv2<
@@ -1552,6 +1563,12 @@ Fractal::CalcFractalTypedIter(RendererIndex idx, bool drawFractal, CalcContext &
                 PerturbExtras::SimpleCompression>(idx, drawFractal, ctx);
             break;
 
+        case RenderAlgorithmEnum::Gpu2x32PerturbedLAv3:
+            CalcGpuPerturbationFractalLAv2<
+                IterType,
+                RenderAlgorithmCompileTime<RenderAlgorithmEnum::Gpu2x32PerturbedLAv3>,
+                PerturbExtras::Disable>(idx, drawFractal, ctx);
+            break;
         case RenderAlgorithmEnum::Gpu2x32PerturbedLAv2:
             CalcGpuPerturbationFractalLAv2<
                 IterType,
@@ -1569,6 +1586,12 @@ Fractal::CalcFractalTypedIter(RendererIndex idx, bool drawFractal, CalcContext &
                 IterType,
                 RenderAlgorithmCompileTime<RenderAlgorithmEnum::Gpu2x32PerturbedLAv2LAO>,
                 PerturbExtras::Disable>(idx, drawFractal, ctx);
+            break;
+        case RenderAlgorithmEnum::Gpu2x32PerturbedRCLAv3:
+            CalcGpuPerturbationFractalLAv2<
+                IterType,
+                RenderAlgorithmCompileTime<RenderAlgorithmEnum::Gpu2x32PerturbedRCLAv3>,
+                PerturbExtras::SimpleCompression>(idx, drawFractal, ctx);
             break;
         case RenderAlgorithmEnum::Gpu2x32PerturbedRCLAv2:
             CalcGpuPerturbationFractalLAv2<
@@ -1589,6 +1612,12 @@ Fractal::CalcFractalTypedIter(RendererIndex idx, bool drawFractal, CalcContext &
                 PerturbExtras::SimpleCompression>(idx, drawFractal, ctx);
             break;
 
+        case RenderAlgorithmEnum::Gpu1x64PerturbedLAv3:
+            CalcGpuPerturbationFractalLAv2<
+                IterType,
+                RenderAlgorithmCompileTime<RenderAlgorithmEnum::Gpu1x64PerturbedLAv3>,
+                PerturbExtras::Disable>(idx, drawFractal, ctx);
+            break;
         case RenderAlgorithmEnum::Gpu1x64PerturbedLAv2:
             CalcGpuPerturbationFractalLAv2<
                 IterType,
@@ -1606,6 +1635,12 @@ Fractal::CalcFractalTypedIter(RendererIndex idx, bool drawFractal, CalcContext &
                 IterType,
                 RenderAlgorithmCompileTime<RenderAlgorithmEnum::Gpu1x64PerturbedLAv2LAO>,
                 PerturbExtras::Disable>(idx, drawFractal, ctx);
+            break;
+        case RenderAlgorithmEnum::Gpu1x64PerturbedRCLAv3:
+            CalcGpuPerturbationFractalLAv2<
+                IterType,
+                RenderAlgorithmCompileTime<RenderAlgorithmEnum::Gpu1x64PerturbedRCLAv3>,
+                PerturbExtras::SimpleCompression>(idx, drawFractal, ctx);
             break;
         case RenderAlgorithmEnum::Gpu1x64PerturbedRCLAv2:
             CalcGpuPerturbationFractalLAv2<
@@ -1626,6 +1661,12 @@ Fractal::CalcFractalTypedIter(RendererIndex idx, bool drawFractal, CalcContext &
                 PerturbExtras::SimpleCompression>(idx, drawFractal, ctx);
             break;
 
+        case RenderAlgorithmEnum::GpuHDRx32PerturbedLAv3:
+            CalcGpuPerturbationFractalLAv2<
+                IterType,
+                RenderAlgorithmCompileTime<RenderAlgorithmEnum::GpuHDRx32PerturbedLAv3>,
+                PerturbExtras::Disable>(idx, drawFractal, ctx);
+            break;
         case RenderAlgorithmEnum::GpuHDRx32PerturbedLAv2:
             CalcGpuPerturbationFractalLAv2<
                 IterType,
@@ -1643,6 +1684,12 @@ Fractal::CalcFractalTypedIter(RendererIndex idx, bool drawFractal, CalcContext &
                 IterType,
                 RenderAlgorithmCompileTime<RenderAlgorithmEnum::GpuHDRx32PerturbedLAv2LAO>,
                 PerturbExtras::Disable>(idx, drawFractal, ctx);
+            break;
+        case RenderAlgorithmEnum::GpuHDRx32PerturbedRCLAv3:
+            CalcGpuPerturbationFractalLAv2<
+                IterType,
+                RenderAlgorithmCompileTime<RenderAlgorithmEnum::GpuHDRx32PerturbedRCLAv3>,
+                PerturbExtras::SimpleCompression>(idx, drawFractal, ctx);
             break;
         case RenderAlgorithmEnum::GpuHDRx32PerturbedRCLAv2:
             CalcGpuPerturbationFractalLAv2<
@@ -1663,6 +1710,12 @@ Fractal::CalcFractalTypedIter(RendererIndex idx, bool drawFractal, CalcContext &
                 PerturbExtras::SimpleCompression>(idx, drawFractal, ctx);
             break;
 
+        case RenderAlgorithmEnum::GpuHDRx2x32PerturbedLAv3:
+            CalcGpuPerturbationFractalLAv2<
+                IterType,
+                RenderAlgorithmCompileTime<RenderAlgorithmEnum::GpuHDRx2x32PerturbedLAv3>,
+                PerturbExtras::Disable>(idx, drawFractal, ctx);
+            break;
         case RenderAlgorithmEnum::GpuHDRx2x32PerturbedLAv2:
             CalcGpuPerturbationFractalLAv2<
                 IterType,
@@ -1680,6 +1733,12 @@ Fractal::CalcFractalTypedIter(RendererIndex idx, bool drawFractal, CalcContext &
                 IterType,
                 RenderAlgorithmCompileTime<RenderAlgorithmEnum::GpuHDRx2x32PerturbedLAv2LAO>,
                 PerturbExtras::Disable>(idx, drawFractal, ctx);
+            break;
+        case RenderAlgorithmEnum::GpuHDRx2x32PerturbedRCLAv3:
+            CalcGpuPerturbationFractalLAv2<
+                IterType,
+                RenderAlgorithmCompileTime<RenderAlgorithmEnum::GpuHDRx2x32PerturbedRCLAv3>,
+                PerturbExtras::SimpleCompression>(idx, drawFractal, ctx);
             break;
         case RenderAlgorithmEnum::GpuHDRx2x32PerturbedRCLAv2:
             CalcGpuPerturbationFractalLAv2<
@@ -1700,6 +1759,12 @@ Fractal::CalcFractalTypedIter(RendererIndex idx, bool drawFractal, CalcContext &
                 PerturbExtras::SimpleCompression>(idx, drawFractal, ctx);
             break;
 
+        case RenderAlgorithmEnum::GpuHDRx64PerturbedLAv3:
+            CalcGpuPerturbationFractalLAv2<
+                IterType,
+                RenderAlgorithmCompileTime<RenderAlgorithmEnum::GpuHDRx64PerturbedLAv3>,
+                PerturbExtras::Disable>(idx, drawFractal, ctx);
+            break;
         case RenderAlgorithmEnum::GpuHDRx64PerturbedLAv2:
             CalcGpuPerturbationFractalLAv2<
                 IterType,
@@ -1717,6 +1782,12 @@ Fractal::CalcFractalTypedIter(RendererIndex idx, bool drawFractal, CalcContext &
                 IterType,
                 RenderAlgorithmCompileTime<RenderAlgorithmEnum::GpuHDRx64PerturbedLAv2LAO>,
                 PerturbExtras::Disable>(idx, drawFractal, ctx);
+            break;
+        case RenderAlgorithmEnum::GpuHDRx64PerturbedRCLAv3:
+            CalcGpuPerturbationFractalLAv2<
+                IterType,
+                RenderAlgorithmCompileTime<RenderAlgorithmEnum::GpuHDRx64PerturbedRCLAv3>,
+                PerturbExtras::SimpleCompression>(idx, drawFractal, ctx);
             break;
         case RenderAlgorithmEnum::GpuHDRx64PerturbedRCLAv2:
             CalcGpuPerturbationFractalLAv2<
@@ -3084,7 +3155,7 @@ Fractal::CalcGpuPerturbationFractalLAv2(RendererIndex idx,
     using ConditionalT = typename DoubleTo2x32Converter<T, SubType>::ConditionalT;
     using ConditionalSubType = typename DoubleTo2x32Converter<T, SubType>::ConditionalSubType;
 
-    constexpr auto RefOrbitMode = (Mode == LAv2Mode::Full || Mode == LAv2Mode::LAO)
+    constexpr auto RefOrbitMode = RequiresLATable(RenderAlg::Algorithm, Mode)
                                       ? RefOrbitCalc::Extras::IncludeLAv2
                                       : RefOrbitCalc::Extras::None;
 
@@ -3148,8 +3219,23 @@ Fractal::CalcGpuPerturbationFractalLAv2(RendererIndex idx,
     FillCoord(centerY, centerY2);
 
     m_BenchmarkData.m_PerPixel.StartTimer();
-    auto result = renderer.RenderPerturbLAv2<IterType, T, SubType, Mode, PExtras>(
-        GetRenderAlgorithm(), cx2, cy2, dx2, dy2, centerX2, centerY2, GetNumIterations<IterType>());
+    // Both kernels use the same uploaded orbit and LA table generation.
+    const auto result = [&] {
+        if constexpr (IsLAv3(RenderAlg::Algorithm)) {
+            return renderer.RenderPerturbLAv3<IterType, T, SubType, PExtras>(
+                dx2, dy2, centerX2, centerY2, GetNumIterations<IterType>());
+        } else {
+            return renderer.RenderPerturbLAv2<IterType, T, SubType, Mode, PExtras>(
+                GetRenderAlgorithm(),
+                cx2,
+                cy2,
+                dx2,
+                dy2,
+                centerX2,
+                centerY2,
+                GetNumIterations<IterType>());
+        }
+    }();
 
     if (result) {
         MessageBoxCudaError(result, __FILE__, __LINE__);

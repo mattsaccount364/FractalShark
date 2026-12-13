@@ -96,6 +96,18 @@ enum class RenderAlgorithmEnum : uint32_t {
     GpuHDRx64PerturbedRCLAv2PO,
     GpuHDRx64PerturbedRCLAv2LAO,
 
+    Gpu1x32PerturbedLAv3,
+    Gpu1x32PerturbedRCLAv3,
+    Gpu2x32PerturbedLAv3,
+    Gpu2x32PerturbedRCLAv3,
+    Gpu1x64PerturbedLAv3,
+    Gpu1x64PerturbedRCLAv3,
+    GpuHDRx32PerturbedLAv3,
+    GpuHDRx32PerturbedRCLAv3,
+    GpuHDRx2x32PerturbedLAv3,
+    GpuHDRx2x32PerturbedRCLAv3,
+    GpuHDRx64PerturbedLAv3,
+    GpuHDRx64PerturbedRCLAv3,
     AUTO,
     MAX
 };
@@ -1071,6 +1083,139 @@ public:
     using SubType = double;
 };
 
+template <>
+class RenderAlgorithmCompileTime<RenderAlgorithmEnum::Gpu1x32PerturbedLAv3>
+    : public RenderAlgorithmCompileTime<RenderAlgorithmEnum::Gpu1x32PerturbedLAv2> {
+public:
+    static constexpr RenderAlgorithmEnum Algorithm = RenderAlgorithmEnum::Gpu1x32PerturbedLAv3;
+    static constexpr char AlgorithmStr[] = "Gpu1x32PerturbedLAv3";
+    static constexpr wchar_t AlgorithmStrW[] = L"Gpu1x32PerturbedLAv3";
+    static constexpr LAv2Mode LAv2 = LAv2Mode::Invalid;
+};
+
+template <>
+class RenderAlgorithmCompileTime<RenderAlgorithmEnum::Gpu1x32PerturbedRCLAv3>
+    : public RenderAlgorithmCompileTime<RenderAlgorithmEnum::Gpu1x32PerturbedRCLAv2> {
+public:
+    static constexpr RenderAlgorithmEnum Algorithm = RenderAlgorithmEnum::Gpu1x32PerturbedRCLAv3;
+    static constexpr char AlgorithmStr[] = "Gpu1x32PerturbedRCLAv3";
+    static constexpr wchar_t AlgorithmStrW[] = L"Gpu1x32PerturbedRCLAv3";
+    static constexpr LAv2Mode LAv2 = LAv2Mode::Invalid;
+};
+
+template <>
+class RenderAlgorithmCompileTime<RenderAlgorithmEnum::Gpu2x32PerturbedLAv3>
+    : public RenderAlgorithmCompileTime<RenderAlgorithmEnum::Gpu2x32PerturbedLAv2> {
+public:
+    static constexpr RenderAlgorithmEnum Algorithm = RenderAlgorithmEnum::Gpu2x32PerturbedLAv3;
+    static constexpr char AlgorithmStr[] = "Gpu2x32PerturbedLAv3";
+    static constexpr wchar_t AlgorithmStrW[] = L"Gpu2x32PerturbedLAv3";
+    static constexpr LAv2Mode LAv2 = LAv2Mode::Invalid;
+};
+
+template <>
+class RenderAlgorithmCompileTime<RenderAlgorithmEnum::Gpu2x32PerturbedRCLAv3>
+    : public RenderAlgorithmCompileTime<RenderAlgorithmEnum::Gpu2x32PerturbedRCLAv2> {
+public:
+    static constexpr RenderAlgorithmEnum Algorithm = RenderAlgorithmEnum::Gpu2x32PerturbedRCLAv3;
+    static constexpr char AlgorithmStr[] = "Gpu2x32PerturbedRCLAv3";
+    static constexpr wchar_t AlgorithmStrW[] = L"Gpu2x32PerturbedRCLAv3";
+    static constexpr LAv2Mode LAv2 = LAv2Mode::Invalid;
+};
+
+template <>
+class RenderAlgorithmCompileTime<RenderAlgorithmEnum::Gpu1x64PerturbedLAv3>
+    : public RenderAlgorithmCompileTime<RenderAlgorithmEnum::Gpu1x64PerturbedLAv2> {
+public:
+    static constexpr RenderAlgorithmEnum Algorithm = RenderAlgorithmEnum::Gpu1x64PerturbedLAv3;
+    static constexpr char AlgorithmStr[] = "Gpu1x64PerturbedLAv3";
+    static constexpr wchar_t AlgorithmStrW[] = L"Gpu1x64PerturbedLAv3";
+    static constexpr LAv2Mode LAv2 = LAv2Mode::Invalid;
+};
+
+template <>
+class RenderAlgorithmCompileTime<RenderAlgorithmEnum::Gpu1x64PerturbedRCLAv3>
+    : public RenderAlgorithmCompileTime<RenderAlgorithmEnum::Gpu1x64PerturbedRCLAv2> {
+public:
+    static constexpr RenderAlgorithmEnum Algorithm = RenderAlgorithmEnum::Gpu1x64PerturbedRCLAv3;
+    static constexpr char AlgorithmStr[] = "Gpu1x64PerturbedRCLAv3";
+    static constexpr wchar_t AlgorithmStrW[] = L"Gpu1x64PerturbedRCLAv3";
+    static constexpr LAv2Mode LAv2 = LAv2Mode::Invalid;
+};
+
+template <>
+class RenderAlgorithmCompileTime<RenderAlgorithmEnum::GpuHDRx32PerturbedLAv3>
+    : public RenderAlgorithmCompileTime<RenderAlgorithmEnum::GpuHDRx32PerturbedLAv2> {
+public:
+    static constexpr RenderAlgorithmEnum Algorithm = RenderAlgorithmEnum::GpuHDRx32PerturbedLAv3;
+    static constexpr char AlgorithmStr[] = "GpuHDRx32PerturbedLAv3";
+    static constexpr wchar_t AlgorithmStrW[] = L"GpuHDRx32PerturbedLAv3";
+    static constexpr LAv2Mode LAv2 = LAv2Mode::Invalid;
+};
+
+template <>
+class RenderAlgorithmCompileTime<RenderAlgorithmEnum::GpuHDRx32PerturbedRCLAv3>
+    : public RenderAlgorithmCompileTime<RenderAlgorithmEnum::GpuHDRx32PerturbedRCLAv2> {
+public:
+    static constexpr RenderAlgorithmEnum Algorithm = RenderAlgorithmEnum::GpuHDRx32PerturbedRCLAv3;
+    static constexpr char AlgorithmStr[] = "GpuHDRx32PerturbedRCLAv3";
+    static constexpr wchar_t AlgorithmStrW[] = L"GpuHDRx32PerturbedRCLAv3";
+    static constexpr LAv2Mode LAv2 = LAv2Mode::Invalid;
+};
+
+template <>
+class RenderAlgorithmCompileTime<RenderAlgorithmEnum::GpuHDRx2x32PerturbedLAv3>
+    : public RenderAlgorithmCompileTime<RenderAlgorithmEnum::GpuHDRx2x32PerturbedLAv2> {
+public:
+    static constexpr RenderAlgorithmEnum Algorithm = RenderAlgorithmEnum::GpuHDRx2x32PerturbedLAv3;
+    static constexpr char AlgorithmStr[] = "GpuHDRx2x32PerturbedLAv3";
+    static constexpr wchar_t AlgorithmStrW[] = L"GpuHDRx2x32PerturbedLAv3";
+    static constexpr LAv2Mode LAv2 = LAv2Mode::Invalid;
+};
+
+template <>
+class RenderAlgorithmCompileTime<RenderAlgorithmEnum::GpuHDRx2x32PerturbedRCLAv3>
+    : public RenderAlgorithmCompileTime<RenderAlgorithmEnum::GpuHDRx2x32PerturbedRCLAv2> {
+public:
+    static constexpr RenderAlgorithmEnum Algorithm = RenderAlgorithmEnum::GpuHDRx2x32PerturbedRCLAv3;
+    static constexpr char AlgorithmStr[] = "GpuHDRx2x32PerturbedRCLAv3";
+    static constexpr wchar_t AlgorithmStrW[] = L"GpuHDRx2x32PerturbedRCLAv3";
+    static constexpr LAv2Mode LAv2 = LAv2Mode::Invalid;
+};
+
+template <>
+class RenderAlgorithmCompileTime<RenderAlgorithmEnum::GpuHDRx64PerturbedLAv3>
+    : public RenderAlgorithmCompileTime<RenderAlgorithmEnum::GpuHDRx64PerturbedLAv2> {
+public:
+    static constexpr RenderAlgorithmEnum Algorithm = RenderAlgorithmEnum::GpuHDRx64PerturbedLAv3;
+    static constexpr char AlgorithmStr[] = "GpuHDRx64PerturbedLAv3";
+    static constexpr wchar_t AlgorithmStrW[] = L"GpuHDRx64PerturbedLAv3";
+    static constexpr LAv2Mode LAv2 = LAv2Mode::Invalid;
+};
+
+template <>
+class RenderAlgorithmCompileTime<RenderAlgorithmEnum::GpuHDRx64PerturbedRCLAv3>
+    : public RenderAlgorithmCompileTime<RenderAlgorithmEnum::GpuHDRx64PerturbedRCLAv2> {
+public:
+    static constexpr RenderAlgorithmEnum Algorithm = RenderAlgorithmEnum::GpuHDRx64PerturbedRCLAv3;
+    static constexpr char AlgorithmStr[] = "GpuHDRx64PerturbedRCLAv3";
+    static constexpr wchar_t AlgorithmStrW[] = L"GpuHDRx64PerturbedRCLAv3";
+    static constexpr LAv2Mode LAv2 = LAv2Mode::Invalid;
+};
+
+// LA v3 shares reference construction, but has no LA-only or PT-only mode.
+constexpr bool
+IsLAv3(RenderAlgorithmEnum algorithm)
+{
+    return algorithm >= RenderAlgorithmEnum::Gpu1x32PerturbedLAv3 &&
+           algorithm <= RenderAlgorithmEnum::GpuHDRx64PerturbedRCLAv3;
+}
+constexpr bool
+RequiresLATable(RenderAlgorithmEnum algorithm, LAv2Mode mode)
+{
+    return IsLAv3(algorithm) || mode == LAv2Mode::Full || mode == LAv2Mode::LAO;
+}
+
 template <> class RenderAlgorithmCompileTime<RenderAlgorithmEnum::AUTO> {
 public:
     static constexpr RenderAlgorithmEnum Algorithm = RenderAlgorithmEnum::AUTO;
@@ -1242,6 +1387,18 @@ static constexpr std::array<RenderAlgorithm, static_cast<size_t>(RenderAlgorithm
         RenderAlgorithm{RenderAlgorithmCompileTime<RenderAlgorithmEnum::GpuHDRx64PerturbedRCLAv2PO>{}},
         RenderAlgorithm{RenderAlgorithmCompileTime<RenderAlgorithmEnum::GpuHDRx64PerturbedRCLAv2LAO>{}},
 
+        RenderAlgorithm{RenderAlgorithmCompileTime<RenderAlgorithmEnum::Gpu1x32PerturbedLAv3>{}},
+        RenderAlgorithm{RenderAlgorithmCompileTime<RenderAlgorithmEnum::Gpu1x32PerturbedRCLAv3>{}},
+        RenderAlgorithm{RenderAlgorithmCompileTime<RenderAlgorithmEnum::Gpu2x32PerturbedLAv3>{}},
+        RenderAlgorithm{RenderAlgorithmCompileTime<RenderAlgorithmEnum::Gpu2x32PerturbedRCLAv3>{}},
+        RenderAlgorithm{RenderAlgorithmCompileTime<RenderAlgorithmEnum::Gpu1x64PerturbedLAv3>{}},
+        RenderAlgorithm{RenderAlgorithmCompileTime<RenderAlgorithmEnum::Gpu1x64PerturbedRCLAv3>{}},
+        RenderAlgorithm{RenderAlgorithmCompileTime<RenderAlgorithmEnum::GpuHDRx32PerturbedLAv3>{}},
+        RenderAlgorithm{RenderAlgorithmCompileTime<RenderAlgorithmEnum::GpuHDRx32PerturbedRCLAv3>{}},
+        RenderAlgorithm{RenderAlgorithmCompileTime<RenderAlgorithmEnum::GpuHDRx2x32PerturbedLAv3>{}},
+        RenderAlgorithm{RenderAlgorithmCompileTime<RenderAlgorithmEnum::GpuHDRx2x32PerturbedRCLAv3>{}},
+        RenderAlgorithm{RenderAlgorithmCompileTime<RenderAlgorithmEnum::GpuHDRx64PerturbedLAv3>{}},
+        RenderAlgorithm{RenderAlgorithmCompileTime<RenderAlgorithmEnum::GpuHDRx64PerturbedRCLAv3>{}},
         RenderAlgorithm{RenderAlgorithmCompileTime<RenderAlgorithmEnum::AUTO>{}},
         RenderAlgorithm{RenderAlgorithmCompileTime<RenderAlgorithmEnum::MAX>{}}};
 
@@ -1320,6 +1477,18 @@ using RenderAlgorithmsTupleT =
                RenderAlgorithmCompileTime<RenderAlgorithmEnum::GpuHDRx64PerturbedRCLAv2PO>,
                RenderAlgorithmCompileTime<RenderAlgorithmEnum::GpuHDRx64PerturbedRCLAv2LAO>,
 
+               RenderAlgorithmCompileTime<RenderAlgorithmEnum::Gpu1x32PerturbedLAv3>,
+               RenderAlgorithmCompileTime<RenderAlgorithmEnum::Gpu1x32PerturbedRCLAv3>,
+               RenderAlgorithmCompileTime<RenderAlgorithmEnum::Gpu2x32PerturbedLAv3>,
+               RenderAlgorithmCompileTime<RenderAlgorithmEnum::Gpu2x32PerturbedRCLAv3>,
+               RenderAlgorithmCompileTime<RenderAlgorithmEnum::Gpu1x64PerturbedLAv3>,
+               RenderAlgorithmCompileTime<RenderAlgorithmEnum::Gpu1x64PerturbedRCLAv3>,
+               RenderAlgorithmCompileTime<RenderAlgorithmEnum::GpuHDRx32PerturbedLAv3>,
+               RenderAlgorithmCompileTime<RenderAlgorithmEnum::GpuHDRx32PerturbedRCLAv3>,
+               RenderAlgorithmCompileTime<RenderAlgorithmEnum::GpuHDRx2x32PerturbedLAv3>,
+               RenderAlgorithmCompileTime<RenderAlgorithmEnum::GpuHDRx2x32PerturbedRCLAv3>,
+               RenderAlgorithmCompileTime<RenderAlgorithmEnum::GpuHDRx64PerturbedLAv3>,
+               RenderAlgorithmCompileTime<RenderAlgorithmEnum::GpuHDRx64PerturbedRCLAv3>,
                RenderAlgorithmCompileTime<RenderAlgorithmEnum::AUTO>,
                RenderAlgorithmCompileTime<RenderAlgorithmEnum::MAX>>;
 

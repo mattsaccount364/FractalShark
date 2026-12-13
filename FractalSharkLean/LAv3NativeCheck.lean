@@ -2,12 +2,15 @@ import FractalSharkProofs.ReferenceOrbit.LAv3ViewChecks
 import FractalSharkProofs.ReferenceOrbit.LAv3Promotion
 import FractalSharkProofs.ReferenceOrbit.LAv3Memory
 import FractalSharkProofs.ReferenceOrbit.LAv3Warp
+import FractalSharkProofs.ReferenceOrbit.LAv3SIMT
 
 /-! Optional adaptive traversal comparison and View 5 regression on Win64 Bits32 Store2 caches. No files
 are created. Integer coordinates are multiples of 2^-384. Representable native fields
 are decoded exactly. Run lake exe la-v3-check with optional .met paths.
 Use --memory for global access and Stage 0 fusion comparisons.
 Use --locality all all [View5.met ...] for the profile-informed model.
+Use --simt SHARD SHARDS View5.met for the default-limit HDR32 warp sample.
+Combine all numeric output files with --simt-summary FILE ... .
 Use --promotion for paired schedule and screen checks. Use --returns before the paths for the original full-period diagnostic. The simulated arithmetic uses separate rounded products. -/
 open FractalSharkProofs.ReferenceOrbit.LAv3.Views
 
@@ -89,39 +92,68 @@ structure Data where
   radius : Int
   threshold : Int
 
-def readData (file : System.FilePath) : IO Data := do
+-- Reject captures from another center even when the first HDR entry
+-- rounds to the same value (notably Views 5 and 28). The saved decimal
+-- is much finer than the replay grid required for the view.
+def coordinate (lines : List String) (label : String) : IO Int := do
+  let some line := lines.find? (·.startsWith (label ++ ": ")) | throw (IO.userError label)
+  let [_,value] := line.splitOn ": " | throw (IO.userError label)
+  let [mantissa,e] := value.splitOn "e" | throw (IO.userError label)
+  let [a,b] := mantissa.splitOn "." | throw (IO.userError label)
+  let some digits := (a++b).toInt? | throw (IO.userError label)
+  let some exponent := (e.replace "+" "").toInt? | throw (IO.userError label)
+  let shift := exponent - b.length
+  requireData (shift.natAbs ≤ 10000) "invalid coordinate exponent"
+  return digits*unit*10^shift.toNat/10^(-shift).toNat
+
+def headerNat (lines : List String) (label : String) : IO Nat := do
+  let some line := lines.find? (·.startsWith (label ++ ": ")) | throw (IO.userError label)
+  let some n := (line.drop (label.length+2)).toString.toNat? | throw (IO.userError label)
+  return n
+
+def readFor (file : System.FilePath) (v : View) : IO Data := do
   let lines := (← IO.FS.readFile file).replace "\r" "" |>.splitOn "\n"
   let w := if lines[3]! == "HDRFloat<float>" then 4 else 8
-  requireData (lines[0]! == "0.546" && lines[1]! == "16046" && lines[2]! == "uint32_t" &&
+  let some size := lines[1]!.toNat? | throw (IO.userError "orbit size")
+  let levels ← headerNat lines "LAStageCount"
+  let useAT := lines.contains "UseAT(bool): 1"
+  requireData (lines[0]! == "0.546" && size > 1 && levels > 0 && lines[2]! == "uint32_t" &&
     (w == 4 || lines[3]! == "HDRFloat<double>") && lines[4]! == "PerturbExtras::Disable" &&
-    ["UseAT(bool): 1","StepLength: 16045","IsValid(bool): 1","LAStageCount: 5"].all
-      (lines.contains ·)) "expected current uncompressed View 5 CPU HDR data"
+    lines.contains "IsValid(bool): 1" && (useAT || lines.contains "UseAT(bool): 0") &&
+    (!useAT || lines.contains s!"StepLength: {size-1}"))
+    "expected current uncompressed HDR data with AT disabled or a full-period transform"
+  let center : Point := ⟨← coordinate lines "HighPrecisionReal",← coordinate lines "HighPrecisionImaginary"⟩
+  let width := max (v.ux-v.lx) (v.uy-v.ly)*unit/v.den
+  requireData ((sub center (anchor v)).cheb*108000 ≤ width) "wrong reference center"
   let raw ← IO.FS.readBinFile (file.withExtension "FullOrbit")
   let la ← IO.FS.readBinFile (file.withExtension "LAs")
   let stages ← IO.FS.readBinFile (file.withExtension "LAStages")
   let stride := 13*w+8
-  requireData (raw.size == 16046*4*w && la.size == 4900*stride &&
-    stages.size == 5*(8+2*w)) "layout mismatch"
+  requireData (raw.size == size*4*w && la.size%stride == 0 &&
+    stages.size == levels*(8+2*w)) "layout mismatch"
+  if v.id == 5 then
+    requireData (size == half+1 && la.size == 4900*stride && levels == 5 && useAT) "View 5 fixture"
   let mut ref := #[]
-  for k in [:16046] do
+  for k in [:size] do
     let i := k*4*w
     let x ← hdr raw i w
     let y ← scalar (word raw (i+3*w) w) w (signed (word raw (i+2*w) 4) 32)
     ref := ref.push (⟨x,y⟩ : Point)
-  requireData ((sub ref[1]! shadow[1]!).upper < unit/2^20) "wrong anchor"
+  requireData ((sub ref[1]! (anchor v)).upper < unit/2^20) "wrong anchor"
   let mut rows : Array (Array Row) := #[]
   let mut index := 0
-  for level in [:5] do
+  for level in [:levels] do
     let st := level*(8+2*w)
     let n := word stages (st+4) 4
-    requireData (word stages st 4 == index && n == #[4185,557,143,9,1][level]!) "stage"
+    requireData (word stages st 4 == index && n > 0 && index+n < la.size/stride &&
+      (v.id != 5 || n == #[4185,557,143,9,1][level]!)) "stage"
     let mut cut := 0
     let mut rs := #[]
     for slot in [:n+1] do
       let i := index*stride
       index := index+1
       let z ← point la i w
-      requireData (cut ≤ half && (sub z ref[cut]!).cheb == 0) "row reference"
+      requireData (cut < size && (sub z ref[cut]!).cheb == 0) "row reference"
       if slot == n then break
       let length := word la (i+13*w) 4
       let j := word la (i+13*w+4) 4
@@ -132,13 +164,18 @@ def readData (file : System.FilePath) : IO Data := do
       rs := rs.push (⟨cut,length,j,← point la (i+3*w) w,← point la (i+6*w) w,
         ← hdr la (i+9*w) w,q⟩ : Row)
       cut := cut+length
-    requireData (cut == half) "coverage"
+    requireData (cut+1 == size) "coverage"
     rows := rows.push rs
-  requireData ((sub (← metadata lines "ZCoeff") (rows[4]!)[0]!.a).cheb == 0) "AT origin"
+  requireData (index*stride == la.size) "extra rows"
+  if !useAT then return ⟨if w == 4 then 24 else 53,ref,rows,zero,zero,zero,0,0⟩
+  requireData ((rows.back!)[0]!.len == size-1 &&
+    (sub (← metadata lines "ZCoeff") (rows.back!)[0]!.a).cheb == 0) "AT origin"
   return ⟨if w == 4 then 24 else 53,ref,rows,← metadata lines "RefC",
     ← metadata lines "CCoeff",← metadata lines "InvZCoeff",
     (← metadata lines "SqrEscapeRadius").x,(← metadata lines "ThresholdC").x⟩
 
+
+def readData (file : System.FilePath) : IO Data := readFor file view5
 
 -- Separate scalar rounding, ties to even, on the fixed-point grid.
 def rnd (p : Nat) (n : Int) : Int :=
@@ -229,7 +266,7 @@ def returns (data : Data) (s : Summary) (r : Int) (q : Point) (mode : Nat) : Nat
 
 -- Synthetic controls use the same cut positions in both formats.
 -- These fixed partitions are not claims about native stage construction.
-def synthetic (p : Nat) (center : Point) (n : Nat) : Data := Id.run do
+def partitioned (p : Nat) (center : Point) (n : Nat) (irregular : Bool) : Data := Id.run do
   let mut z := zero
   let mut ref := #[zero]
   for _ in [:n] do
@@ -240,16 +277,25 @@ def synthetic (p : Nat) (center : Point) (n : Nat) : Data := Id.run do
   for len in [4,32,256,4096] do
     if len > n then break
     let mut level := #[]
+    -- Every coarse cut is a child boundary. Displace interior cuts by
+    -- up to one child without changing row counts or the mean length.
+    let cut := fun i => if !irregular || i == 0 || i == n/len then i*(len/child)
+      else i*(len/child) + ((i*2654435761+len*12345)%65537)%3 - 1
+    let startAt := fun j => if child == 1 || j == n/child then j*child
+      else ((rows.back! : Array Row)[j]!).start
     for i in [:n/len] do
-      let start := len*i
+      let start := startAt (cut i)
+      let width := startAt (cut (i+1))-start
       let mut f : Fine := {}
-      for k in [1:len] do f := f.extend ref[start+k]!
-      level := level.push (⟨start,len,start/child,castPoint p f.a,castPoint p f.b,
+      for k in [1:width] do f := f.extend ref[start+k]!
+      level := level.push (⟨start,width,cut i,castPoint p f.a,castPoint p f.b,
         rnd p f.p,rnd p f.c⟩ : Row)
     rows := rows.push level
     child := len
   return ⟨p,ref,rows,zero,zero,zero,0,0⟩
 
+
+def synthetic (p : Nat) (center : Point) (n : Nat) := partitioned p center n false
 
 -- Variants share the same transition loop and differ only in how they
 -- decide that a logical probe fails. Trace storage is diagnostic-only.
@@ -864,14 +910,18 @@ def rebuild (data : Data) (width : Nat) (chosen : Array Nat := #[]) : Data × Ar
 -- replacements, charging failed trials for the scalar span. Unobserved
 -- candidates tie singles and lose the tie. The predictor is additive,
 -- unlike the subsequent full warp replay.
-def selectWidths (data : Data) (center : Point) (inputs : Array Point) (cap : Nat) :
+def selectWidths (data : Data) (center : Point) (inputs : Array Point) (cap : Nat)
+    (simt : Bool := false) :
     IO (Array Nat) := do
   let old := data.rows[0]!
   let mut indices := Array.replicate data.ref.size 0
   for i in [:old.size] do indices := indices.set! old[i]!.start i
   let mut prices : Array Int := Array.replicate (5*data.ref.size) 0
-  let single := FractalSharkProofs.ReferenceOrbit.LAv3.Memory.cost 3 5 5 2
-  let scalar := FractalSharkProofs.ReferenceOrbit.LAv3.Memory.cost 1 1 1 0
+  -- Charge gate, preparation and delivery at the new per-issue prices
+  -- during training. Evaluation on complete warps remains independent.
+  let single := if simt then 27+53+90 else FractalSharkProofs.ReferenceOrbit.LAv3.Memory.cost 3 5 5 2
+  let scalar := if simt then FractalSharkProofs.ReferenceOrbit.LAv3.SIMT.ptPrice
+    else FractalSharkProofs.ReferenceOrbit.LAv3.Memory.cost 1 1 1 0
   for w in [2,4] do
     let (table,flags) := rebuild data w
     let hintsTable := hints table
@@ -1392,6 +1442,279 @@ def warpReport (args : List String) (sample : Bool) : IO Unit := do
         requireData (n == results[i]!) "independent traversal mismatch"
       IO.println s!"direct {ids.map fun i => direct384 ((anchor v).add pixels[i]!) cap}"
 
+namespace Replay
+
+open FractalSharkProofs.ReferenceOrbit.LAv3.SIMT
+
+def limit : Nat := 4718592
+
+-- A warp covers two adjacent rows of a 16 x 8 block. Stratify in
+-- physical warp space (68 columns by 540 bands), including the partial
+-- right edge. Integer jitter makes the same 512 warps portable.
+def location (index : Nat) : Nat × Nat :=
+  let seed := (1664525*(index+1)+1013904223)%2^32
+  let x := (1664525*seed+1013904223)%2^32
+  let y := (1664525*x+1013904223)%2^32
+  ((index%32*2^32+x)*68/(32*2^32), (index/32*2^32+y)*540/(16*2^32))
+
+def pixels (index : Nat) : Array Point := Id.run do
+  let (col,band) := location index
+  let v := view5
+  let pitch := max (v.ux-v.lx) (v.uy-v.ly)*unit/(1080*v.den)
+  let step := rnd 24 pitch
+  let center := rnd 24 (540*pitch)
+  let mut xs := #[]
+  for lane in [:32] do
+    let x := 16*col+lane%16
+    let y := 2*band+lane/16
+    if x < 1080 then
+      xs := xs.push (⟨rnd 24 (x*step)-center,center-rnd 24 (y*step)⟩ : Point)
+  return xs
+
+-- Keep only run lengths and sparse control events. Each PT run reads
+-- successive orbit entries starting just after the recorded cursor.
+structure Run where
+  cursor : Nat
+  attempts : Nat
+  deriving Inhabited
+
+structure Event where
+  ordinal : Nat
+  offset : Nat
+  elapsed : Nat
+  level : Nat
+  probe : Nat
+  site : Nat
+  deriving Inhabited
+
+structure Trace where
+  runs : Array Run := #[]
+  events : Array Event := #[]
+  count : Nat := 0
+  deriving Inhabited
+
+def trace (data : Data) (bases : Array Nat) (reenter : Bool) (input : Point) :
+    Option Trace := do
+  let rule : Rule := ⟨reenter,false,1,3,false⟩
+  let mut s := initialLane data input limit
+  let mut runs : Array Run := #[]
+  let mut events : Array Event := #[]
+  let mut cursor := 0
+  let mut offset := 0
+  let mut elapsed := 0
+  let mut probe := 0
+  for _ in [:(limit+1)*(data.rows.size+2)] do
+    if s.done then break
+    let t ← trial data bases rule limit s
+    let next := if t.passes then t.accept else t.decline
+    if next.count > limit || (t.passes && next.count ≤ s.count) then none
+    -- A failed screen can share a trial with the next scalar update.
+    -- Its issue point still belongs to the preceding reset.
+    if !t.scalar || (reenter && s.reset) then
+      let endAt := if runs.isEmpty then 0 else runs.back!.attempts
+      -- Each outer stage loop rejoins before descending. A speculative
+      -- probe is the first row at its selected level. The reset screen
+      -- has already fetched the descriptor and checked the row gate.
+      let depth := t.reads.countP fun f => f.site == 10 || f.site ≥ 14
+      let level := if t.offered then data.rows.size+1-depth else s.level
+      let recordSite := fun site => Event.mk runs.size endAt elapsed
+        (if site == 10 || site ≥ 14 then 0 else level) probe site
+      for f in t.reads do
+        if t.offered && (f.site == 2 || f.site == 4) then continue
+        if [2,4,6,9,10,14,15].contains f.site then events := events.push (recordSite f.site)
+      if t.passes then events := events.push (recordSite 7)
+      if t.offered && t.passes then events := events.push (recordSite 11)
+      probe := if t.passes then probe+1 else 0
+    if t.scalar then
+      if offset == 0 then cursor := s.cursor
+      offset := offset+1
+      elapsed := elapsed+1
+      if next.reset && !next.done then
+        runs := runs.push ⟨cursor,offset⟩
+        events := events.push ⟨runs.size,offset,elapsed,0,0,0⟩
+        offset := 0
+        probe := 0
+    s := next
+  if !s.done then none
+  if offset > 0 then runs := runs.push ⟨cursor,offset⟩
+  return ⟨runs,events,s.count⟩
+
+-- Before the outer backedge, separate reset paths are issued at
+-- different offsets of a segment. The persistent counterfactual instead
+-- aligns by cumulative PT time. Never pool all resets of one ordinal.
+def eventCounts (xs : Array Trace) (split : Bool) : Array Nat × Array Nat := Id.run do
+  let mut seen : Std.HashSet (Nat × Nat × Nat × Nat × Nat) := {}
+  let mut warp := Array.replicate 32 0
+  let mut lane := Array.replicate 32 0
+  for x in xs do
+    for e in x.events do
+      let key := (if split then e.ordinal else 0,if split then e.offset else e.elapsed,
+        e.level,e.probe,e.site)
+      let k := if e.ordinal == 0 then e.site else e.site+16
+      lane := lane.modify k (·+1)
+      if !seen.contains key then
+        seen := seen.insert key
+        warp := warp.modify k (·+1)
+  return (warp,lane)
+
+-- Each HDR32 successor entry is 16 bytes. In a 32-byte-aligned orbit
+-- the four scalar load instructions each touch the same set of sectors.
+-- Compress consecutive accesses into two sets of intervals. At times
+-- t = 2u + parity, the sector is u + floor((cursor+1-start+parity)/2).
+-- Count union lengths only for equal offsets and equal parity.
+def scalarSectors (xs : Array Trace) (starts : Array Nat) (split : Bool)
+    (wide : Bool := false) : Nat := Id.run do
+  let mut intervals : Array (Nat × Int × Nat × Nat) := #[]
+  for x in xs do
+    let mut elapsed := 0
+    for j in [:x.runs.size] do
+      let run := x.runs[j]!
+      let start := if split then starts[j]! else elapsed
+      for parity in [:2] do
+        let a := (start+1-parity)/2
+        let b := (start+run.attempts+1-parity)/2
+        if a < b then
+          -- A 32-byte HDR64 entry has one sector to itself. On either
+          -- parity subsequence its slope is two, with no division.
+          let delta := (run.cursor : Int)+1-start+parity
+          let off := if wide then delta else delta/2
+          intervals := intervals.push (parity,off,a,b)
+      elapsed := elapsed+run.attempts
+  let mut last := none
+  let mut stop := 0
+  let mut total := 0
+  let sorted := intervals.qsort fun (p,x,i,_) (q,y,j,_) =>
+    if p != q then p < q else if x != y then x < y else i < j
+  for (parity,off,a,b) in sorted do
+    if last != some (parity,off) then stop := 0
+    total := total + (b - max stop a)
+    stop := max stop b
+    last := some (parity,off)
+  return 4*total
+
+-- Compare the interval union against direct sector enumeration for
+-- ragged and partial warps, including a run starting at an odd time.
+def sectorEdges : IO Unit := do
+  let xs : Array Trace := #[{runs := #[⟨0,1⟩,⟨0,4⟩]}, {runs := #[⟨1,3⟩,⟨0,2⟩]},
+    {runs := #[⟨0,3⟩]}, {}]
+  let starts := #[0,3]
+  for split in [false,true] do
+    let mut seen : Std.HashSet (Nat × Nat) := {}
+    for x in xs do
+      let mut pos := 0
+      for j in [:x.runs.size] do
+        if split then pos := starts[j]!
+        let run := x.runs[j]!
+        for k in [:run.attempts] do
+          seen := seen.insert (pos+k,(run.cursor+k+1)/2)
+        pos := pos+run.attempts
+    requireData (scalarSectors xs starts split == 4*seen.size) "sector union"
+
+def traversal (w : Array Nat) (i : Nat) : Traversal :=
+  ⟨w[i+2]!,w[i+4]!,w[i+6]!,w[i+7]!,w[i+9]!⟩
+
+def columns (t : Traversal) : List Nat :=
+  [t.stages,t.gates,t.prepares,t.deliveries,t.fallbacks]
+
+def report (data : Data) (index : Nat) : IO Unit := do
+  let mut bases := #[]
+  let mut base := 0
+  for rows in data.rows do
+    bases := bases.push base
+    base := base+(rows.size+1)*60
+  let inputs := pixels index
+  let mut baseline := #[]
+  for reenter in [false,true] do
+    let some xs := inputs.mapM (trace data bases reenter) | throw (IO.userError "invalid trace")
+    let results := xs.map (·.count)
+    if !reenter then baseline := results
+    let diff := (results.zip baseline).countP fun (a,b) => a != b
+    let r : Runs := fun i j => ((xs[i]!.runs[j]?).getD default).attempts
+    let m := xs.foldl (fun a t => max a t.runs.size) 0
+    let attempts := (Array.range xs.size).foldl (fun a i => a+laneTotal r m i) 0
+    let starts := xs.countP fun x => !x.runs.isEmpty
+    let mut offsets := #[0]
+    for j in [:m] do offsets := offsets.push (offsets.back!+peak r xs.size j)
+    let flat := persistent r xs.size m
+    let segmented := nested r xs.size m
+    requireData (flat ≤ segmented && segmented == offsets.back! && segmented ≤ attempts &&
+      attempts ≤ xs.size*flat) "invalid PT schedule"
+    for split in [false,true] do
+      let (w,l) := eventCounts xs split
+      let passes := if split then segmented else flat
+      let sectors := scalarSectors xs offsets split
+      requireData (4*passes ≤ sectors && sectors ≤ 4*attempts &&
+        (!reenter || l[26]! == l[16]!)) "invalid sector count or missing reset"
+      let workspaces := if split then m else (starts != 0).toNat+w[16]!
+      -- Numeric rows allow independent shards to be combined without
+      -- retaining a PT trace. Order matches the summary reader below.
+      let row := [index,2*reenter.toNat+split.toNat,xs.size,diff,starts,attempts,
+        passes,workspaces,w[16]!,l[16]!,w[26]!,w[26]!+w[30]!+w[31]!,
+        l[27]!,l[7]!,l[23]!,sectors] ++ columns (traversal w 0) ++ columns (traversal w 16)
+      IO.println (String.intercalate " " (row.map toString))
+
+def sample (args : List String) : IO Unit := do
+  let [shard,total,file] := args | throw (IO.userError "--simt SHARD SHARDS View5.met")
+  let some i := shard.toNat? | throw (IO.userError "shard")
+  let some n := total.toNat? | throw (IO.userError "shards")
+  requireData (i < n && n ≤ 512) "expected 0 ≤ shard < shards ≤ 512"
+  let data ← readData file
+  requireData (data.prec == 24) "expected HDR32"
+  sectorEdges
+  for j in [:512] do
+    if j%n == i then report data j
+
+def phaseTotals (warps : Nat) (a : Array Nat) : Phases :=
+  let block := fun i => Traversal.mk a[i]! a[i+1]! a[i+2]! a[i+3]! a[i+4]!
+  ⟨warps,a[6]!,a[7]!,a[10]!,a[11]!,block 16,block 21⟩
+
+-- Aggregate raw counts before taking ratios. Each of eight interleaved
+-- groups spans all sixteen vertical strata. Their spread describes
+-- sensitivity to sample selection, not a statistical confidence bound.
+def summarizeFiles (files : List String) : IO Unit := do
+  let mut seen : Std.HashSet (Nat × Nat) := {}
+  let mut sums : Array (Array Nat) := Array.replicate 36 (Array.replicate 26 0)
+  for file in files do
+    for line in (← IO.FS.readFile file).splitOn "\n" do
+      if line.trimAscii.isEmpty then continue
+      let some cols := (line.trimAscii.toString.splitOn " ").mapM String.toNat? |
+        throw (IO.userError "invalid SIMT row")
+      let a := cols.toArray
+      requireData (a.size == 26) "wrong SIMT field count"
+      let i := a[0]!
+      let p := a[1]!
+      requireData (i < 512 && p < 4 && !seen.contains (i,p) &&
+        a[2]! == (if (location i).1 == 67 then 16 else 32)) "duplicate or invalid warp"
+      seen := seen.insert (i,p)
+      for k in [p,4+4*((i%32+i/32)%8)+p] do
+        sums := sums.modify k fun b => Array.zipWith (·+·) a b
+  requireData (seen.size == 512*4) "missing SIMT rows"
+  let expected := #[View5.baseline,View5.splitOnly,View5.candidate,View5.current]
+  let expectedSectors := #[View5.baselineSectors,29217908,View5.candidateSectors,View5.currentSectors]
+  let mut matchesFixture := true
+  IO.println "order: v2, nested without LA reentry, persistent reentry, nested reentry"
+  for group in [:9] do
+    let n := if group == 0 then 512 else 64
+    let mut prices := #[]
+    for p in [:4] do
+      let a := sums[4*group+p]!
+      let t := phaseTotals n a
+      prices := prices.push t.instructions
+      if group == 0 then
+        let attempts := if p < 2 then View5.originalAttempts else View5.reentryAttempts
+        matchesFixture := matchesFixture && t == expected[p]! && a[5]! == attempts &&
+          a[15]! == expectedSectors[p]! && a[3]! == (if p < 2 then 0 else 629)
+        IO.println s!"{p} lanes={a[2]!} changed={a[3]!} PTstarts={a[4]!} attempts={a[5]!}"
+        IO.println s!"reset warp/lane={a[8]!}/{a[9]!} hits={a[12]!} initial/resumed rows={a[13]!}/{a[14]!}"
+        IO.println s!"{repr t}"
+        IO.println s!"loads={t.loads} successor sectors={a[15]!} other={t.other} instructions={t.instructions}"
+        let times := #[9500,10000,10500].map fun rate =>
+          forecastNs View5.baselineNs prices[0]! t.instructions rate
+        IO.println s!"ns at 95/100/105 percent issue throughput={times}"
+    IO.println s!"group {group} instruction ratios (bp)={prices.map fun x => x*10000/prices[0]!}"
+  IO.println s!"matches frozen View 5 aggregates: {matchesFixture}"
+
+end Replay
 end Native
 def fullReturns (args : List String) : IO Unit := do
   if args.isEmpty then throw (IO.userError "supply View 5 .met files")
@@ -1413,7 +1736,9 @@ def fullReturns (args : List String) : IO Unit := do
 
 
 open Native
-def main (args : List String) : IO Unit := do
+def legacyMain (args : List String) : IO Unit := do
+  if args.head? == some "--simt" then return ← Replay.sample args.tail
+  if args.head? == some "--simt-summary" then return ← Replay.summarizeFiles args.tail
   if args.head? == some "--locality" then return ← locality args.tail
   if args.head? == some "--warp" then return ← warpReport args.tail false
   if args.head? == some "--warp-sample" then return ← warpReport args.tail true

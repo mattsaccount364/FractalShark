@@ -40,9 +40,11 @@ FeatureFinderOrchestrator::TryFindPeriodicPointIterType(size_t scrnX,
     switch (m_Fractal.GetRenderAlgorithm().Algorithm) {
         case RenderAlgorithmEnum::Gpu1x32:
         case RenderAlgorithmEnum::Gpu1x32PerturbedScaled:
+        case RenderAlgorithmEnum::Gpu1x32PerturbedLAv3:
         case RenderAlgorithmEnum::Gpu1x32PerturbedLAv2:
         case RenderAlgorithmEnum::Gpu1x32PerturbedLAv2PO:
         case RenderAlgorithmEnum::Gpu1x32PerturbedLAv2LAO:
+        case RenderAlgorithmEnum::Gpu1x32PerturbedRCLAv3:
         case RenderAlgorithmEnum::Gpu1x32PerturbedRCLAv2:
         case RenderAlgorithmEnum::Gpu1x32PerturbedRCLAv2PO:
         case RenderAlgorithmEnum::Gpu1x32PerturbedRCLAv2LAO:
@@ -56,15 +58,19 @@ FeatureFinderOrchestrator::TryFindPeriodicPointIterType(size_t scrnX,
         case RenderAlgorithmEnum::Gpu1x64:
         case RenderAlgorithmEnum::Gpu1x64PerturbedBLA:
         case RenderAlgorithmEnum::Gpu2x32PerturbedScaled:
+        case RenderAlgorithmEnum::Gpu2x32PerturbedLAv3:
         case RenderAlgorithmEnum::Gpu2x32PerturbedLAv2:
         case RenderAlgorithmEnum::Gpu2x32PerturbedLAv2PO:
         case RenderAlgorithmEnum::Gpu2x32PerturbedLAv2LAO:
+        case RenderAlgorithmEnum::Gpu2x32PerturbedRCLAv3:
         case RenderAlgorithmEnum::Gpu2x32PerturbedRCLAv2:
         case RenderAlgorithmEnum::Gpu2x32PerturbedRCLAv2PO:
         case RenderAlgorithmEnum::Gpu2x32PerturbedRCLAv2LAO:
+        case RenderAlgorithmEnum::Gpu1x64PerturbedLAv3:
         case RenderAlgorithmEnum::Gpu1x64PerturbedLAv2:
         case RenderAlgorithmEnum::Gpu1x64PerturbedLAv2PO:
         case RenderAlgorithmEnum::Gpu1x64PerturbedLAv2LAO:
+        case RenderAlgorithmEnum::Gpu1x64PerturbedRCLAv3:
         case RenderAlgorithmEnum::Gpu1x64PerturbedRCLAv2:
         case RenderAlgorithmEnum::Gpu1x64PerturbedRCLAv2PO:
         case RenderAlgorithmEnum::Gpu1x64PerturbedRCLAv2LAO:
@@ -80,9 +86,11 @@ FeatureFinderOrchestrator::TryFindPeriodicPointIterType(size_t scrnX,
         case RenderAlgorithmEnum::GpuHDRx32:
         case RenderAlgorithmEnum::GpuHDRx32PerturbedScaled:
         case RenderAlgorithmEnum::GpuHDRx32PerturbedBLA:
+        case RenderAlgorithmEnum::GpuHDRx32PerturbedLAv3:
         case RenderAlgorithmEnum::GpuHDRx32PerturbedLAv2:
         case RenderAlgorithmEnum::GpuHDRx32PerturbedLAv2PO:
         case RenderAlgorithmEnum::GpuHDRx32PerturbedLAv2LAO:
+        case RenderAlgorithmEnum::GpuHDRx32PerturbedRCLAv3:
         case RenderAlgorithmEnum::GpuHDRx32PerturbedRCLAv2:
         case RenderAlgorithmEnum::GpuHDRx32PerturbedRCLAv2PO:
         case RenderAlgorithmEnum::GpuHDRx32PerturbedRCLAv2LAO:
@@ -96,15 +104,19 @@ FeatureFinderOrchestrator::TryFindPeriodicPointIterType(size_t scrnX,
         case RenderAlgorithmEnum::CpuHDR64:
         case RenderAlgorithmEnum::Cpu64PerturbedBLAHDR:
         case RenderAlgorithmEnum::GpuHDRx64PerturbedBLA:
+        case RenderAlgorithmEnum::GpuHDRx2x32PerturbedLAv3:
         case RenderAlgorithmEnum::GpuHDRx2x32PerturbedLAv2:
         case RenderAlgorithmEnum::GpuHDRx2x32PerturbedLAv2PO:
         case RenderAlgorithmEnum::GpuHDRx2x32PerturbedLAv2LAO:
+        case RenderAlgorithmEnum::GpuHDRx2x32PerturbedRCLAv3:
         case RenderAlgorithmEnum::GpuHDRx2x32PerturbedRCLAv2:
         case RenderAlgorithmEnum::GpuHDRx2x32PerturbedRCLAv2PO:
         case RenderAlgorithmEnum::GpuHDRx2x32PerturbedRCLAv2LAO:
+        case RenderAlgorithmEnum::GpuHDRx64PerturbedLAv3:
         case RenderAlgorithmEnum::GpuHDRx64PerturbedLAv2:
         case RenderAlgorithmEnum::GpuHDRx64PerturbedLAv2PO:
         case RenderAlgorithmEnum::GpuHDRx64PerturbedLAv2LAO:
+        case RenderAlgorithmEnum::GpuHDRx64PerturbedRCLAv3:
         case RenderAlgorithmEnum::GpuHDRx64PerturbedRCLAv2:
         case RenderAlgorithmEnum::GpuHDRx64PerturbedRCLAv2PO:
         case RenderAlgorithmEnum::GpuHDRx64PerturbedRCLAv2LAO:

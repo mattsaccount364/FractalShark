@@ -2,6 +2,10 @@ add_library(FractalSharkGpuLib STATIC)
 
 target_sources(FractalSharkGpuLib PRIVATE
     GPU_Render.cu
+    GPU_LAv3Reference.h
+    GPU_RenderLAv3.cuh
+    LAv3Step.h
+    LAv3Kernel.cuh
     PngEncoder.cu
     PngScanlines.cu
     PngDeflate.cu

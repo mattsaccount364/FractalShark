@@ -14,6 +14,9 @@ rev = "v4.36.0"
 [[lean_lib]]
 name = "FractalSharkProofs"
 
+[[lean_lib]]
+name = "LAv3NativeCheck"
+
 [[lean_exe]]
 name = "orbit-precision"
 root = "OrbitPrecision"
@@ -24,7 +27,7 @@ root = "CpuRenderCheck"
 
 [[lean_exe]]
 name = "la-v3-check"
-root = "LAv3NativeCheck"
+root = "LAv3Study"
 
 [[lean_exe]]
 name = "direct-precision-bound"

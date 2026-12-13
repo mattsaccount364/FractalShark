@@ -464,6 +464,34 @@ executable entry points.
   \code{Warp.route}, \code{tail\_le}, \code{critical}, \code{uniform},
   \code{profitable}, \code{straggler}, \code{minority}, \code{packed\_floor}
   and \code{packed\_floor64}.
+\item[Scalar loop reconvergence.] See \cref{subsec:la-v3-simt}.
+  Modules \code{LAv3SIMT} and \code{LAv3SIMTChecks}.
+  Results \code{SIMT.lane\_le\_peak}, \code{rejoin}, \code{gap},
+  \code{common\_winner}, \code{capacity}, \code{same\_totals},
+  \code{sector\_run}, \code{recovery}, \code{packing\_limit},
+  \code{time\_budget}, \code{rejected\_reset}, \code{fewer\_attempts},
+  \code{ragged}, \code{reconcile}, \code{paired}, \code{sample\_pt},
+  \code{sample\_cost}, \code{sample\_memory}, \code{forecast},
+  \code{reversal}, \code{ideal\_ceiling} and \code{sector\_reversal}.
+\item[Reset search groups and persistent traversal.]
+  See \cref{subsec:la-v3-grouping}.
+  Modules \code{LAv3Grouping} and \code{LAv3GroupingChecks}.
+  Results \code{SIMT.partition}, \code{masks}, \code{regroup}, \code{coarsen},
+  \code{grouping\_bounds}, \code{max\_screen}, \code{phase\_margin},
+  \code{mandatory\_floor}, \code{screening\_margin}, \code{calibration},
+  \code{site\_checks}, \code{guarded\_cost}, \code{hot\_loop},
+  \code{paired\_groups}, \code{matched\_wait}, \code{scheduled\_floor},
+  \code{vote\_floor} and \code{prefix\_order}.
+\item[Adaptive sibling scheduling and pilot selection.]
+  See \cref{subsec:la-v3-scheduling}.
+  Modules \code{LAv3Scheduling} and \code{LAv3SchedulingChecks}.
+  Results \code{Scheduling.saturation}, \code{participants}, \code{disabled},
+  \code{fallback}, \code{append\_route}, \code{decreases}, \code{bounded},
+  \code{interval\_bill}, \code{critical\_lane}, \code{break\_even},
+  \code{margin}, \code{optimal}, \code{amortized}, \code{pilot\_decision},
+  \code{dense\_vote}, \code{oracle\_gap}, \code{charged\_front}, \code{dense\_cost},
+  \code{dense\_margin}, \code{reversal}, \code{pilot\_holdout}, \code{panel\_counts},
+  \code{irregular\_reversal}, \code{capped\_panel} and \code{match\_tradeoff}.
 \item[Escape and the CUDA iteration buffer.] Bailout margins for individual and skipped updates, and conditional equality of the stored per-sample and direct counts.
   See \cref{subsec:reference-orbit-proof-escape-count,subsec:cuda-la-v2-buffer-proof}.
 

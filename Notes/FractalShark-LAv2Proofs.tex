@@ -1169,6 +1169,648 @@ ballot when any lane proposes a row, priced at 4, 8, 16 or 32 units
 each. The reported counts permit comparison with the baseline and
 its direct fixed-point replay. Counts alone cannot certify an orbit.
 
+\subsection{Scalar loop structure and reconvergence in LA~v3}
+\label{subsec:la-v3-simt}
+
+The single-round argument in \cref{subsec:la-v3-warp} leaves open
+when lanes next execute a perturbation (PT) instruction together.
+The unified LA~v2 kernel refreshes its sequential reference workspace
+inside the PT loop. In \code{LAv3Kernel.cuh}, a live scalar reset
+instead invokes \code{Traverse\textless true\textgreater} and leaves the inner loop even
+when the search fails. The search inspects at most the top three
+stages before its first success. After a success ordinary descent can
+continue to finer stages. The outer loop rebuilds the workspace at
+the resulting cursor. Initialization and AT run only once.
+
+\paragraph{The price of a loop exit.}
+Let $r_{ij}$ count PT attempts by lane $i$ in its $j$th scalar run,
+including an escaping attempt even though it contributes no stored
+iteration. Pad with zeros after exit and for absent lanes. Under
+reconvergence at each scalar iteration, the warp needs $P$ PT passes.
+Under reconvergence at the end of each run, it needs $N$ passes,
+where
+\[
+ P=\max_{i<n}\sum_{j<m}r_{ij},\qquad
+ N=\sum_{j<m}\max_{i<n}r_{ij}.
+\]
+Here $n$ counts lane slots and $m$ is the maximum run count.
+An empty maximum is zero. In \code{LAv3SIMT}, \code{lane\_le\_peak},
+\code{rejoin} and \code{capacity} give
+$P\leq N\leq\sum_{ij}r_{ij}\leq nP$. For any lane $a$ attaining
+$P$, subtracting its total column by column gives \code{gap},
+\[
+ N-P=\sum_{j<m}\bigl(\max_{i<n}r_{ij}-r_{aj}\bigr).
+\]
+Every summand is nonnegative. Thus for $n>0$, \code{common\_winner}
+characterizes equality by one lane attaining every column maximum,
+allowing ties. By \code{same\_totals}, moving run boundaries preserves
+$P$ if every lane total stays fixed.
+
+For example, alternating the two run lengths $(900,100)$ and
+$(100,900)$ across a warp gives $P=1000$ and $N=1800$ even if every
+search fails. Even a persistent baseline using 1100 attempts in
+each lane issues less PT work. The checks \code{rejected\_reset},
+\code{fewer\_attempts} and \code{ragged} cover these cases and an
+early exit with an inactive lane.
+
+\paragraph{Counting instructions.}
+For $p$ PT passes and $a$ other warp instructions let
+$I(p,a)=cp+a$. If a candidate uses $q\leq p$ passes and $b$ other
+instructions, \code{recovery} gives the exact strict-win condition
+$b<a+c(p-q)$. For $A$ candidate lane attempts and width $w>0$,
+\code{packing\_limit} rules out a strict win whenever
+$wI(p,a)\leq cA+wb$, since $A\leq wq$. These bounds apply to
+instruction counts for specified issue groups. They do not specify
+the GPU scheduler.
+
+The paired View~5 RTX~5090 capture uses uncompressed HDR32 with
+32-bit iteration counts, $1080\times1080$ samples, one sample per
+pixel and a limit of $4{,}718{,}592$. The $68\times135$ blocks of
+$16\times8$ threads contain 36,720 physical warps. Range zero,
+actions 9 and 12 correspond to LA~v2 and LA~v3. The report fingerprint
+and relative SASS byte offsets appear in \code{LAv3SIMTChecks}.
+The checks \code{reconcile} and \code{paired} separate source-export
+totals from hardware counters. The former attribute over $95\%$ of
+the added instructions to PT, despite fewer lane attempts and fewer
+global read sectors. The four successor loads have identical execution
+counts within each kernel. One such count measures the number of
+warp passes, and its thread count measures lane attempts.
+
+Removing eleven instructions per workspace reload from the LA~v2
+PT region and rounding the mean gives $c=246$ instructions, including
+HDR arithmetic, bailout, control and successor loads. The separate
+capture in \cref{subsec:la-v3-locality} retains its own price of 226.
+The paired model charges both schedules 450 instructions per warp
+for initialization, AT and output and eleven per workspace.
+Stage entry, gate, preparation, delivery and fallback cost
+19, 27, 53, 90 and 6 instructions, respectively, including component
+loads. A reset search costs an estimated 19 instructions plus
+$19+27+17$ per screened depth. The first speculative preparation
+reuses that stage and gate. A failed search still incurs its cost.
+
+\paragraph{Reproducing the schedule comparison.}
+The diagnostic \code{la-v3-check --simt 0 1 FILE.met} uses the native
+View~5 HDR32 table format of \cref{subsec:la-adaptive-reentry}.
+For independent batches replace 0 and 1 by a zero-based shard index
+and the total shard count. Redirect each numeric stream to a file
+and supply all files to \code{--simt-summary}. The reader checks
+coverage and uniqueness. The sample selects one deterministic warp
+in each of $32\times16$ strata of the physical warp grid. Each warp
+spans two pixel rows. Eight sampled warps have only 16 live lanes
+at the right edge.
+
+The replay evaluates each pixel twice, with and without reentry.
+It applies both loop schedules to each resulting trace. Grouping
+searches by scalar pass in the persistent case and by run and offset
+in the nested case preserves the distinction between search and
+workspace reconvergence. Stage and within-stage probe indices separate
+LA issue groups. For aligned 16-byte orbit entries two consecutive
+entries share a 32-byte sector. The theorem \code{sector\_run}
+gives the exact interval and sector index at passes $2u+e$ for
+$e\in\{0,1\}$. For a run starting at pass $s$ and cursor $k$, the
+successor sector is $u+\lfloor(k+1-s+e)/2\rfloor$. Taking interval unions separately
+for even and odd passes counts distinct sectors per successor load.
+The four loads are issued separately. The count excludes LA and
+workspace sectors. Cache misses and exposed latency require additional
+assumptions as in \cref{subsec:la-v3-locality}.
+
+For baseline time $T$ in nanoseconds, instruction counts $I_2,I_3$
+and candidate sustained instruction throughput $u$ in basis points
+of the baseline, the forecast is
+$\lfloor 10000 T I_3/(u I_2)\rfloor$. For positive denominator,
+\code{time\_budget} checks the exact integer comparison to a time
+budget. Varying $u$ tests sensitivity to effects including register
+pressure and cache behavior. The model does not infer throughput
+from occupancy alone.
+
+\paragraph{What the sample predicts.}
+The table gives raw sample counts. The two schedules without reentry
+share one sequence of numerical decisions. The other two share the
+reset-search decisions. Consequently the comparison within each
+pair isolates the effect of the loop structure.
+\begin{center}
+\begin{tabular}{lrrr}
+\hline
+Schedule & PT attempts & PT passes & Warp instructions \\
+\hline
+LA~v2 & 75,506,756 & 2,697,750 & 670,257,156 \\
+Nested, search disabled & 75,506,756 & 3,385,260 & 838,764,887 \\
+LA~v3, nested & 73,258,299 & 3,295,203 & 830,423,368 \\
+Persistent, search enabled & 73,258,299 & 2,634,044 & 669,853,285 \\
+\hline
+\end{tabular}
+\end{center}
+The checks \code{sample\_pt} and \code{sample\_cost} compare the
+sample ratios with the paired capture by cross multiplication.
+The predicted increases in passes and hardware instructions are
+$22.15\%$ and $23.90\%$, versus $22.12\%$ and $22.07\%$ measured,
+within five percentage points each. Mean active lanes per successor
+load fall from 27.99 to 22.23, versus 27.97 to 22.21 measured, within
+1.5 lanes. The equal-throughput estimate rises from 43.51 to
+53.90~ms. The measured 55.68~ms is within the ten-percentage-point
+growth allowance. The capture also supplied the baseline prices.
+Agreement on the same view establishes retrospective consistency.
+
+The check \code{sample\_memory} identifies a significant limitation.
+Scaling by $36720/512$ gives 4.33 million search entries versus
+1.62 million measured, although the model reproduces the direction
+of the change in successor sectors. The estimated global load count
+for LA~v3 exceeds the capture by more than $5\%$. Search grouping
+and costs therefore remain uncertain. The arithmetic replay decodes
+native tables but uses a fixed-point grid and separately rounded
+products. Reentry changes the stored count for 629 of 16,256
+sampled pixels. The comparison supplies no direct-orbit accuracy
+verdict for those pixels.
+
+For the hypothetical persistent loop, \code{forecast} and
+\code{reversal} give a margin of 403,871 instructions at equal
+throughput. An additional 1,642 PT passes or seven instructions
+per search would erase it. Four of eight interleaved groups of
+64 warps favor each schedule. The estimate of 43.48~ms ranges
+from 41.41 to 45.77~ms if throughput varies by $5\%$. With only
+a uniform extra price per PT successor sector, \code{sector\_reversal}
+places the last strict win at 2,478 ten-thousandths of an instruction
+per sector. Most importantly, \code{ideal\_ceiling} bounds the
+instruction saving below $2.4\%$ even with free incremental search
+and delivery, provided the candidate PT count, common PT price and
+at least the shared baseline work remain. A larger saving would
+require a change in one of those quantities.
+
+The Lean kernel checks the schedule inequalities and arithmetic
+on the recorded aggregates. It trusts the native decoding, replay,
+sampling, source attribution and hardware counters. The forecast
+for a persistent search loop has no corresponding hardware
+measurement. It makes no claim about other views or precisions.
+
+\subsection{Grouping reset searches and comparing persistent schedules}
+\label{subsec:la-v3-grouping}
+
+The PT pass count in \cref{subsec:la-v3-simt} does not determine
+which resetting lanes execute the search together. The executable
+\code{la-v3-check} separates the numerical traversal, the assignment
+of lanes to issue groups and the placement of fields in memory.
+The following comparisons concern proposed schedules in that
+diagnostic. Only the paired LA~v2 and nested LA~v3 kernels have
+hardware measurements.
+
+\paragraph{Grouping without changing decisions.}
+An event has a unique sequence position and lane, a zero-based PT
+offset $t$ within its reset segment, and a fixed key $k$ containing
+the warp, segment, stage, visit and instruction site. For an integer
+$j\geq0$ the nested schedule groups events by
+\[
+                (k,\lfloor t/2^j\rfloor).
+\]
+The workspace following the outer backedge has one issue group per
+nonempty segment. The persistent schedule instead groups scalar
+resets at equal cumulative PT pass counts. The lane mask uses one
+bit per physical lane, including a partial final warp.
+
+In \code{LAv3Grouping}, \code{partition} sums event counts over the
+fibers of a grouping key. The check for a duplicate lane within an
+issue group supplies the injectivity assumption of \code{masks}, so
+that the sum of mask populations equals the event count.
+The theorem \code{regroup} recovers the original event set with its
+sequence positions. Lane-local decisions precede grouping. A vote
+can change the decisions and requires another numerical trace.
+Shifting the offset a second time maps each finer group to just one
+coarser group. Hence \code{coarsen} and \code{grouping\_bounds} place
+the number of issues between pooling a whole segment and issuing
+each distinct offset separately. The bounds apply to each fixed site.
+
+\paragraph{Calibrating the nested schedule.}
+The check \code{calibration} compares 16 window widths from one
+through 32,768 PT passes on the HDR32 sample in
+\cref{subsec:la-v3-simt}. It minimizes absolute error in the search
+entry count at relative PC \code{0x34b0}, scaling by $36720/512$
+before comparison. The winning window of 32 passes gives 23,720
+sample groups or 1.70 million per frame, compared with 1.62 million
+measured. The fine and pooled counts are 60,331 and 9,622 in the
+sample. The fitted window describes this capture. It imposes no
+reconvergence rule on the GPU or the persistent candidate.
+
+At that width the other instruction sites give the following
+comparisons. Counts are millions of warp issues per frame.
+\begin{center}
+\begin{tabular}{lrr}
+\hline
+Site & Extrapolated & Measured \\
+\hline
+Stage descriptor & 5.156 & 4.906 \\
+Row gate & 5.578 & 5.195 \\
+Threshold screen & 5.104 & 4.872 \\
+Preparation & 0.504 & 0.341 \\
+Delivery & 0.422 & 0.289 \\
+Fallback & 0.127 & 0.104 \\
+Workspace after reset & 0.690 & 0.685 \\
+\hline
+\end{tabular}
+\end{center}
+The check \code{site\_checks} verifies that whole-kernel loads and
+instructions extrapolate to within $1\%$ of the hardware counters
+while preparation and delivery each exceed the measurement by over
+$45\%$. The predicted search region accounts for 433 million
+instructions versus 483 million measured. The equal-throughput
+forecast is 53.40~ms versus 55.68~ms measured. Agreement in the
+aggregate leaves uncertainty in the cost of a successful search.
+
+\paragraph{Rejecting a whole search.}
+For the allowed first rows let $B_i$ be the exact stored comparison
+bound used by the replay for row $i$, twice its preparation threshold.
+Let $m$ be the already measured squared magnitude at a live scalar
+reset. A search requires $m<B_i$ in addition to sufficient remaining
+iterations and the parameter gate. Precomputing $B=\max_i B_i$
+permits immediate rejection when $m\geq B$. The empty maximum is
+zero. The theorem \code{max\_screen} proves equality of the eligible
+sets, since $m<B_i$ implies $m<B$. The order of the surviving search
+and the ordinary preparation test stay unchanged. A renderer would
+need the maximum of the actual reduced comparison bounds in the
+chosen precision. A downward-rounded substitute could reject a
+valid candidate.
+
+For the persistent depth-three policy the replay charges four
+instructions per maximum test. It reduces full searches from 67,259
+to 462 on View~5 in each precision. The HDR32 check
+\code{guarded\_cost} retains the same 2,634,044 PT passes and
+saves 13,624,740 instructions relative to unguarded reentry.
+The signed identity \code{phase\_margin} separates changes in PT,
+search, LA and workspace work. The inequality
+\code{screening\_margin} compares extra tests with avoided searches.
+For the original layout, \code{hot\_loop} admits at most five extra
+instructions per PT pass for a strict win over LA~v2. A throughput
+loss of about $2.1\%$ would also consume the advantage.
+
+\paragraph{Matched layout and schedule comparisons.}
+The diagnostic uses the carried reference, aligned packed orbit and
+split fields of \cref{subsec:la-v3-locality}, separately and in
+combination. Each of the five layouts, including the original, is
+priced with and without preparation reuse. Packed reads replace four
+PT component issues by one for HDR32 and two for HDR64. The model
+counts sectors separately for each component instruction, including
+the workspace and all LA fields. A threshold remains necessary when
+a prepared value is reused. The assumed PT price is the same in both
+precisions. Only HDR32 has a paired timing calibration.
+
+For $I$ issued instructions, $S$ sectors and $D$ dependent decisions,
+the comparison uses $10000I+uS+10000vD$ in ten-thousandths of an
+instruction. The profile scenario uses $u=144\cdot4$ and $v=1$.
+The adverse scenario uses $u=180\cdot16$ and $v=4$. These are
+illustrative exposed costs based on the approximate global L1 miss
+fractions in basis points. They do not identify a miss probability
+for an individual LA field. The theorem \code{matched\_wait} proves
+a strict saving for guarded reentry over the same combined layout
+with preparation reuse in both precisions for all integer
+$0\leq u\leq2880$ and $0\leq v\leq4$.
+
+The table gives millions of instructions on 512 View~5 warps in
+the original layout, without preparation reuse. All rows beginning
+with a reset policy use a persistent loop. The full promotion
+policy considers all stages at a reset and arms the next aligned
+sibling after descent as in \cref{subsec:la-v3-scheduled}.
+\begin{center}
+\begin{tabular}{lrr}
+\hline
+Traversal & HDR32 & HDR64 \\
+\hline
+LA~v2 descent & 670.26 & 669.21 \\
+Reset, depth three & 669.85 & 668.64 \\
+Reset, guarded depth three & 656.23 & 655.04 \\
+Reset, guarded all stages & 657.31 & 655.19 \\
+Guarded depth three with coarse siblings & 656.66 & 655.67 \\
+Full promotion with exponent rejection & 834.77 & 833.80 \\
+Guarded depth three with siblings and hints & 798.36 & 797.55 \\
+Reset, unanimous vote at price 16 & 726.86 & 725.65 \\
+\hline
+\end{tabular}
+\end{center}
+The check \code{paired\_groups} verifies the guarded depth-three
+saving in all eight interleaved groups in both precisions. Neither
+a full-period-only reset probe nor reencoding a live reset for AT
+recovered a return on this sample. A unanimous reset policy must
+identify the live participants before voting. With one ballot per
+PT pass and another per reset group, \code{vote\_floor} rules out
+an HDR32 win even at four instructions per ballot.
+
+The theorem \code{mandatory\_floor} compares work that must remain
+with a specified target. In particular, \code{scheduled\_floor}
+keeps only PT at 246 instructions per pass, post-handoff preparations
+at 53 each and deliveries at 90 each. Even subtracting the entire
+combined layout and reuse credit leaves 683,373,587 instructions
+for full promotion in HDR32, above 661,772,829 for optimized LA~v2.
+The analogous comparisons hold in HDR64 and for the guarded
+depth-three policy with sibling hints in both precisions. The
+conclusion depends on those per-site prices and traces. It rules
+out recovering the gap solely by eliminating search overhead.
+
+Fixed Stage~0 groupings use the local audit of
+\cref{subsec:la-v3-memory}. The optimistic scores exclude the audit
+itself. In HDR32 the paired and four-way tables occupy 168,740 and
+109,880 bytes versus 294,080 bytes originally, but no attempted
+merged row passed the audit. In HDR64 the paired table with guarded
+reentry accepted all 58,581 audited attempts and occupied 314,952
+bytes versus 548,920 originally. Its instruction count was slightly
+higher than guarded reentry without fusion. Training the additive
+partition on four separate half-pixel offsets with prices 170 per
+accepted row and 246 per scalar pass retains the original HDR32
+partition and reduces HDR64 storage to 546,344 bytes. The
+training optimum is independent of the evaluation sample and does
+not guarantee a warp optimum.
+
+\paragraph{Numerical and workload limits.}
+Guarded depth-three reentry changes 629 of 16,256 View~5 counts
+in HDR32 and 318 in HDR64 relative to LA~v2. Among the changes,
+306 move closer to the direct 384-bit-grid count and 323 farther
+away in HDR32. The corresponding HDR64 figures are 146 and 168,
+with four ties in absolute distance. The sum of absolute differences
+on changed pixels moves from 42,272 to 40,789 iterations in HDR32
+and from 11,283 to 11,715 in HDR64. No sampled change crosses
+between escape and the cap. The direct comparison checks only
+changed pixels and supplies no exact escape proof.
+
+The check \code{prefix\_order} illustrates a reversal on the
+synthetic 4,096-entry prefixes of Views~26 and~28 with an 8,192
+iteration limit. Full promotion saves about $14\%$ and $45\%$ in
+HDR64 respectively, while increasing the HDR32 score on both.
+Those bounded prefixes do not reproduce the long native trajectories
+in \cref{subsec:proof-view28}. The instruction comparisons do not
+resolve the precision failures of those trajectories.
+
+\paragraph{Reproduction.}
+For each family \code{reset}, \code{promotion}, \code{fusion} and
+\code{contenders}, run \code{la-v3-check --study} followed by the
+family, shard index, shard count, view number and either the native
+metadata path for View~5 or 24 or 53 for the synthetic views.
+Redirect each output to its own file. For corresponding shards,
+\code{--study-audit} takes the view, precision in bits and the four
+files. Supply the view, precision and all sample and audit files
+to \code{--study-summary}. Layout numbers zero through four follow
+\cref{subsec:la-v3-locality}. Adding five enables preparation reuse.
+The option \code{--study-sites} takes the View~5 HDR32 metadata
+path and checks individual issue sites at the fitted width.
+
+The executable uses binary64 as a carrier, separately quantizing
+operations to the selected mantissa precision and retaining the
+fixed grid's product truncation. It checks selected lanes against
+the integer traversal and the HDR32 aggregates against the earlier
+replay. The Lean kernel checks the mathematical relations and the
+arithmetic on the stated input totals. Table decoding, floating-point
+execution, profile attribution, grouping assumptions and future
+compiler behavior remain outside those proofs.
+
+\subsection{When should a warp continue promoting?}
+\label{subsec:la-v3-scheduling}
+
+The full schedule in \cref{subsec:la-v3-grouping} reduces the
+number of scalar passes on View~5 yet increases the instruction
+count. The time at which a warp attempts a promotion matters.
+A short row can advance all lanes together near the start of a
+traversal. Later the same row can occupy a warp while only one lane
+advances. The diagnostic in \code{LAv3Study} compares these choices
+on the same initial states, tables, AT results and iteration limits.
+All schedules in this subsection are Lean models. The renderer
+and its selection policy are unchanged.
+
+\paragraph{What must a promotion save?}
+Let $p_i$ and $q_i$ be the remaining scalar attempts of lane $i$
+under the two continuations from a common state. Write $P=\max_i p_i$
+and $Q=\max_i q_i$, including escaping attempts. For additional
+nonnegative work $C$ in warp instructions, \code{break\_even}
+specializes the cost model of \cref{subsec:la-v3-simt} to
+\[
+  246Q+C < 246P \quad\Longleftrightarrow\quad
+  C < 246\max(0,P-Q).
+\]
+A lane with $p_i=P$ and $q_i\geq p_i$ rules out a saving
+(\code{critical\_lane}). For $K\leq P$, suppose that admitted lanes
+satisfy $q_i\leq\max(0,p_i-K)$ and that every other lane satisfies
+$q_i\leq P-K$. Taking the maximum proves that $C<246K$ suffices
+(\code{margin}). Neither the population of an offer mask nor the
+sum of the proposed lengths establishes these hypotheses. The
+diagnostic reruns every continuation through escape or the limit.
+A change in a rounded endpoint can change all subsequent decisions.
+
+\paragraph{Execution and numerical contract.}
+The scalar clock counts cumulative PT attempts. At a reached
+sibling boundary, the eligible cohort consists of offers with equal
+clock, boundary visit and parent stage that survive the preliminary
+screen of \cref{subsec:la-v3-grouping}. Each lane retains its own
+row and displacement. The diagnostic suspends these lanes, resolves
+the earliest cohort and resumes its members. The next key for each
+member must be strictly later. Resolving cohorts in this order
+prevents a vote from depending on a future acceptance. A rejected
+sibling advances the next boundary or disables scheduling while
+retaining the current child continuation. A committed jump breaks
+the consecutive PT reference run. No per-pixel event log is required
+by the proposed rendering algorithm.
+
+Theorems \code{participants} and \code{dense\_vote} restrict a
+commit to live offers passing their individual numerical gates.
+With a quorum of 32, a partial warp always declines. In particular,
+a full ballot permits testing different slots at the same stage.
+Theorems \code{disabled} and \code{fallback} preserve the guarded
+continuation when a choice is disabled or ineligible.
+For a bound $b$ on nonadvancing work between updates, $f$ remaining
+updates and $j\leq b$ remaining search slots, \code{decreases}
+uses rank $f(b+1)+j$. A descent must consume a slot or make numerical
+progress before replenishing the slots. The proof assumes those
+transition conditions. The executable also checks finite loop
+bounds, cursor alignment, mask uniqueness and the iteration cap.
+Theorem \code{append\_route} composes two certified routes at the
+identical intermediate state and error, using the scalar and jump
+hypotheses of the earlier \code{Route.sound} theorem. A favorable
+cost or a successful LA gate alone supplies no such certificate.
+
+\paragraph{Policies and charges.}
+The guarded control scans at most three stages after a scalar
+reset. Full scheduling uses all stages, the maximum threshold screen,
+exponent rejection and upward sibling opportunities. A recovery-only
+variant waits for successful scalar reentry before arming siblings.
+Failure limits of $1,4,16,64$ and offer limits of $8,32,128$ start
+afresh after recovery. An optional renewal resets the offer counter
+on a successful sibling. For $h$ hits, $r$ misses and failure limit
+$F>0$, \code{bounded} gives $r\leq(h+1)F$. An offer limit $M>0$
+bounds $h+r$ by $M$ without renewal and by $(h+1)M$ with renewal.
+For hit and miss charges $C_h,C_r$, \code{interval\_bill} therefore
+bounds one interval by
+\[
+  h C_h + (h+1) F C_r + C_{\rm control}.
+\]
+Repeated intervals pay for activation and control each time.
+The inequality applies to a history at one accounting granularity.
+Warp issue counts come from regrouping the actual histories.
+
+The comparison includes quorums of $4,8,16,24,32$, limits of one,
+four or arbitrarily many distinct slots, and minimum offered spans
+of $32,64,128$ lane updates. The score policies use four or eight
+bits. \code{saturation} bounds stored credit after each update.
+An active score pauses below one quarter of its range and a paused
+warp resumes at half range. A lane earns two on a hit and loses one
+on a miss. A warp uses eight deliveries as its hit criterion and can
+recover credit from dense offers while paused. The model charges
+four instructions per bounded offer, eight per lane score update,
+16 per ballot, eight for a slot comparison and 24 for warp feedback
+including its ballot. These are control-price scenarios. Extra
+registers, reductions and synchronization can cost more.
+
+The one-way policy \code{front128} schedules while the clock is
+below 128 and then uses the guarded control. The hybrid \code{dense32}
+schedules without a vote below clock 32. Thereafter it requires 32
+offers for a sibling, disabling further speculation for declining
+participants until successful scalar recovery. Ordinary descent
+and accepted sequential rows continue. Both policies pay two
+instructions per initial scalar pass and four per warp for handoff.
+They use the existing table. No extra global hint array is assumed.
+
+\paragraph{Decision bounds and results.}
+A hindsight oracle chooses among complete replays, either once per
+view or separately for each warp. The single-switch oracle also
+allows both directions at scalar clocks $1,128,512,1024,2048,3072,4096$,
+with no handoff charge. A guarded prefix can start scheduling only
+at a subsequent legal opportunity. The suffix inherits the actual
+numerical state of that prefix. Theorem \code{optimal} proves that
+the finite minimum is attained and no listed alternative costs less.
+On the HDR32 View~5 sample, choosing between guarded and full for
+each warp reduces 656.23 million instructions to 655.74 million.
+Including the switches reduces the minimum to 611.03 million.
+Across all 73 choices the per-warp minimum is 601.87 million.
+The analogous HDR64 values are 655.04, 654.56, 610.25 and 602.17
+million (\code{oracle\_gap}). These minima use future information.
+
+\begin{table}[htbp]
+\centering
+\caption[Scheduled LA issue costs]{Modeled warp instructions in
+millions, with the original table layout. View~5 uses 512 native-table
+warps at the default cap. Views~26 and~28 use 64 synthetic warps each,
+4,096 reference updates and a cap of 8,192.}
+\label{tab:la-v3-scheduled}
+\small
+\begin{tabular}{lrrrr}
+\hline
+ & \multicolumn{2}{c}{View 5} & View 26 & View 28 \\
+Policy & HDR32 & HDR64 & HDR64 & HDR64 \\
+\hline
+LA~v2 & 670.26 & 669.21 & 64.56 & 64.57 \\
+Guarded & 656.23 & 655.04 & 64.56 & 52.22 \\
+Full, screened & 808.27 & 807.48 & 55.39 & 35.08 \\
+Recovery only & 722.08 & 720.14 & 55.39 & 35.08 \\
+\code{front128} & 620.87 & 619.94 & 64.20 & 52.24 \\
+\code{dense32} & 623.17 & 623.31 & 56.00 & 35.22 \\
+\hline
+\end{tabular}
+\end{table}
+
+Theorems \code{charged\_front} and \code{dense\_cost} check the
+handoff and voting arithmetic in \cref{tab:la-v3-scheduled}.
+For example, the HDR64 View~26 hybrid retains the full schedule's
+192,512 scalar passes. It adds $64(2\cdot32+4)$ instructions and
+38,272 ballots at 16 instructions each. The two short synthetic
+HDR32 samples have no comparable opportunity and regress by
+$0.23\%$ and $0.08\%$. The hybrid reduces the original-layout
+instruction count in 468 and 470 of the 512 View~5 warps in
+HDR32 and HDR64 respectively. In a diagnostic subsample of 128
+View~5 warps, the HDR32 full schedule averages 10.39 participating
+lanes per delivery group below clock 128 and 3.35 thereafter,
+when grouped by origin as well as issue site. The corresponding
+eight-warp HDR64 subsamples of Views~26 and~28 have 32 throughout.
+A quorum limits the speculative entries. Sequential deliveries
+after an entry may still have few participants.
+
+The additional View~5 memory traffic is substantial. In HDR32,
+the hybrid increases modeled sectors from 40.94 to 139.77 million.
+With the sector and dependency prices of \cref{subsec:la-v3-grouping},
+\code{dense\_margin} proves a strict saving in the four columns
+even with up to four additional instructions per PT pass and ballots
+priced at up to 32. At the adverse prices with the nominal instruction
+charges, the native margin falls to $1.76\%$ and $1.58\%$.
+Theorem \code{reversal} shows that a $2\%$ issue-rate loss can
+reverse both rankings. The model assigns the same HDR arithmetic
+price to both precisions. It cannot establish occupancy or elapsed
+kernel time for an uncompiled design.
+
+\paragraph{Selecting a policy once per reference.}
+A second design compares \code{front128} with recovery-only promotion
+on one pilot warp. Let $A$ and $B$ be their respective instruction
+counts and $W$ the number of held-out warps. The rule selects recovery
+only if $A+B<W\max(0,A-B)$. Theorems \code{amortized} and
+\code{pilot\_decision} prove equivalence to a predicted strict saving
+after both pilot runs. The executable charges both even on rejection.
+It rotates the pilot across eight spatial regions, holding out the
+other seven in full. All 16 View~5 folds select the fixed window and
+save over $6\%$ after the pilot charge. The short HDR64 synthetic
+folds select recovery and save $10.9\%$ and $43.3\%$ respectively
+(\code{pilot\_holdout}). On the short HDR32 prefixes the pilot
+overhead instead produces about $4\%$ extra work. These folds reuse
+the same reference. They test spatial variation, with no claim of
+independent reference selection or transfer to unseen views.
+
+\paragraph{Reference sensitivity and accuracy.}
+The synthetic panel varies the reference length over
+$4{,}096$, $16{,}384$ and $65{,}536$ updates independently of
+caps $8{,}192$, $32{,}768$ and $131{,}072$. A second partition
+perturbs each interior cut by up to one child while preserving nesting,
+row counts and mean lengths. One warp from each of eight tiles gives
+256 pixels per case. Across both views and precisions,
+\code{panel\_counts} checks 39 hybrid savings in 72 cases, including
+37 exceeding $5\%$. With 4,096 reference updates and a cap of
+131,072, the HDR64 View~26 baseline costs 249,913,456 instructions.
+The hybrid costs 232,180,424 on uniform cuts and 252,415,920 on
+irregular cuts (\code{irregular\_reversal}). A short synthetic
+reference has different reset opportunities from a native table.
+
+On View~5 the hybrid changes 4,376 HDR32 and 2,279 HDR64 counts
+relative to LA~v2. The comparison against direct iteration on the
+384-bit grid gains 47 and loses 66 exact matches in HDR32. It gains
+66 and loses 802 in HDR64. The 96-attempt fixed window saves
+$7.15\%$ in HDR64 and loses 367 matches net, compared with 736 for
+the hybrid and 12 for guarded reset (\code{match\_tradeoff}).
+No View~5 cap classification changes between the hybrid and LA~v2.
+The sample sizes and decisions preclude interpreting these counts
+as independent estimates of the error probability.
+
+Ten synthetic cases change every sampled count, all in HDR64
+View~28. For uniform cuts at 16,384 updates and cap 32,768, the
+baseline and hybrid return 24,990 and 24,890 respectively throughout.
+The direct comparison gives absolute-error sums of 1,991,168 and
+2,016,768. The difference saturates the triangle bound of 100 per
+pixel, so every direct count is at least 24,990. The baseline sum
+then saturates the remaining distance to the cap. Theorem
+\code{capped\_panel} recovers a direct count of 32,768 for every
+sample under those measured hypotheses. Both schedules escape
+early relative to that comparator. As in \cref{subsec:proof-view28},
+the interpretation depends on the reference and arithmetic.
+The fixed grid supplies a diagnostic comparator without proving
+the true orbit. The hybrid merits consideration as a scheduling
+policy only with a separate numerical acceptance criterion.
+
+\paragraph{Reproduction and trust boundary.}
+Use the shard interface of \cref{subsec:la-v3-grouping} with
+families \code{adaptive}, \code{bounded}, \code{credit},
+\code{cohort}, \code{switch}, \code{stop} and \code{front}.
+Use \code{--study-audit} on corresponding shards, then
+\code{--study-summary} on all samples and audits. For the oracle
+and pilot results use \code{--study-decision} with the view number,
+\code{full} and the sample files. Family \code{identity} checks a
+disabled schedule and unrestricted voting against their controls.
+Family \code{events} reports phase, origin, site, lane population,
+distinct slots, offered or delivered lengths and paired PT maxima.
+For View~5 the subsample uses shard numbers divisible by four out
+of 32. The two synthetic views use shard zero of eight.
+
+For each sensitivity case use shard zero of eight for
+\code{validation}, \code{frontPanel} and \code{hybrid}. Append
+the reference length, cap and \code{uniform} or \code{irregular}
+to each command. Use \code{panel} in the decision command and
+insert \code{--cap} and the cap before the audit file names.
+The optional native reader accepts current uncompressed, 32-bit
+index HDR captures with a matching center and either disabled AT
+or a full-period transform. A native override takes length zero,
+the chosen cap and \code{uniform}, retaining the stored cuts.
+Only View~5 has native captures in this comparison. The Lean kernel
+checks the stated implications and frozen arithmetic. Decoding,
+sample generation, numerical replays, cohort formation, issue
+prices and the correspondence to future CUDA control flow remain
+trusted inputs.
+
 \subsection{CPU scalar rebasing after a reference cutoff}
 \label{subsec:reference-orbit-proof-scalar-rebase}
 

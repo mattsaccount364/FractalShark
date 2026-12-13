@@ -1341,6 +1341,35 @@ table-construction cost, memory traffic, and the amount of perturbation
 work remaining for each pixel. Hierarchy design alone does not
 guarantee a particular speedup or accuracy ordering between the methods.
 
+\subsection{LA~v3 reentry after a scalar reset}
+\label{subsec:la-v3-renderer}
+The GPU renderer can encounter useful blocks after descending to
+scalar perturbation. LA~v3 reuses the tables of \cref{sec:la-v2-perturb}
+and checks for such blocks when scalar perturbation resets its reference
+index to zero. The reset occurs at the end of the reference or when the
+orbit magnitude is smaller than the displacement magnitude. A pixel
+retains its completed iteration count and takes the current orbit value
+as its new displacement $d$. The initial approximation transform runs
+only at pixel initialization.
+
+Since the reference starts at zero, the first prepared displacement
+is $d^2$. For a first row with displacement threshold $T_z$, the
+preliminary screen requires $|d|^2 < 2T_z$. The kernel visits at most
+the three highest stages in descending order, checking the parameter
+thresholds and the remaining iteration budget. It prepares the first
+candidate that passes the screen and requires the usual strict
+Chebyshev threshold on the prepared displacement before committing.
+Failure leaves the scalar components intact. Success resumes traversal
+at the selected stage, with subsequent descent through the stored
+fallback indices. Scalar continuation reconstructs the reference reader
+at the resulting uncompressed index, including for compressed orbits.
+
+The \code{LAv3} submenu provides combined rendering in all six GPU
+precision formats, with optional reference compression. Automatic
+selection retains its existing LA~v2 choices. Additional jumps may
+change escape counts because the thresholds do not certify every
+skipped intermediate orbit value.
+
 Both perturbation and linear approximation presuppose the existence of
 an accurate reference orbit.  The next chapter addresses how
 \FractalShark{} computes this orbit at the extreme precisions that

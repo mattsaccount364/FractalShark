@@ -128,6 +128,13 @@ public:
                              deltaZ);
     }
 
+    // Borrow the uploaded rows for LA v3, including each stage's endpoint sentinel.
+    CUDA_CRAP const GPU_LAInfoDeep<IterType, Float, SubType> *
+    Rows() const
+    {
+        return LAs;
+    }
+
     CUDA_CRAP bool IsLAStageInvalid(IterType stageIndex, HDRFloatComplex dc) const;
     CUDA_CRAP IterType getLAIndex(IterType CurrentLAStage) const;
     CUDA_CRAP IterType getMacroItCount(IterType CurrentLAStage) const;

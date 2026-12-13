@@ -3701,8 +3701,8 @@ RefOrbitCalc::GetSomeDetails(RefOrbitDetails &details) const
 
     std::visit(lambda, m_LastUsedRefOrbit);
 
-    static_assert(static_cast<int>(RenderAlgorithmEnum::MAX) == 61, "Fix me");
-    static_assert(std::tuple_size<RenderAlgorithmsTupleT>() == 62, "Fix me");
+    static_assert(static_cast<int>(RenderAlgorithmEnum::MAX) == 73, "Fix me");
+    static_assert(std::tuple_size<RenderAlgorithmsTupleT>() == 74, "Fix me");
 }
 
 void
@@ -4066,45 +4066,57 @@ RefOrbitCalc::LoadOrbit(ImaginaSettings imaginaSettings,
         };
 
         switch (renderAlg.Algorithm) {
+            case RenderAlgorithmEnum::GpuHDRx64PerturbedLAv3:
             case RenderAlgorithmEnum::GpuHDRx64PerturbedLAv2:
             case RenderAlgorithmEnum::GpuHDRx64PerturbedLAv2PO:
             case RenderAlgorithmEnum::GpuHDRx64PerturbedLAv2LAO:
+            case RenderAlgorithmEnum::GpuHDRx64PerturbedRCLAv3:
             case RenderAlgorithmEnum::GpuHDRx64PerturbedRCLAv2:
             case RenderAlgorithmEnum::GpuHDRx64PerturbedRCLAv2PO:
             case RenderAlgorithmEnum::GpuHDRx64PerturbedRCLAv2LAO:
+            case RenderAlgorithmEnum::GpuHDRx2x32PerturbedLAv3:
             case RenderAlgorithmEnum::GpuHDRx2x32PerturbedLAv2:
             case RenderAlgorithmEnum::GpuHDRx2x32PerturbedLAv2PO:
             case RenderAlgorithmEnum::GpuHDRx2x32PerturbedLAv2LAO:
+            case RenderAlgorithmEnum::GpuHDRx2x32PerturbedRCLAv3:
             case RenderAlgorithmEnum::GpuHDRx2x32PerturbedRCLAv2:
             case RenderAlgorithmEnum::GpuHDRx2x32PerturbedRCLAv2PO:
             case RenderAlgorithmEnum::GpuHDRx2x32PerturbedRCLAv2LAO:
                 return helperT.template operator()<HDRFloat<double>>();
 
+            case RenderAlgorithmEnum::Gpu1x64PerturbedLAv3:
             case RenderAlgorithmEnum::Gpu1x64PerturbedLAv2:
             case RenderAlgorithmEnum::Gpu1x64PerturbedLAv2PO:
             case RenderAlgorithmEnum::Gpu1x64PerturbedLAv2LAO:
+            case RenderAlgorithmEnum::Gpu1x64PerturbedRCLAv3:
             case RenderAlgorithmEnum::Gpu1x64PerturbedRCLAv2:
             case RenderAlgorithmEnum::Gpu1x64PerturbedRCLAv2PO:
             case RenderAlgorithmEnum::Gpu1x64PerturbedRCLAv2LAO:
+            case RenderAlgorithmEnum::Gpu2x32PerturbedLAv3:
             case RenderAlgorithmEnum::Gpu2x32PerturbedLAv2:
             case RenderAlgorithmEnum::Gpu2x32PerturbedLAv2PO:
             case RenderAlgorithmEnum::Gpu2x32PerturbedLAv2LAO:
+            case RenderAlgorithmEnum::Gpu2x32PerturbedRCLAv3:
             case RenderAlgorithmEnum::Gpu2x32PerturbedRCLAv2:
             case RenderAlgorithmEnum::Gpu2x32PerturbedRCLAv2PO:
             case RenderAlgorithmEnum::Gpu2x32PerturbedRCLAv2LAO:
                 return helperT.template operator()<double>();
 
+            case RenderAlgorithmEnum::GpuHDRx32PerturbedLAv3:
             case RenderAlgorithmEnum::GpuHDRx32PerturbedLAv2:
             case RenderAlgorithmEnum::GpuHDRx32PerturbedLAv2PO:
             case RenderAlgorithmEnum::GpuHDRx32PerturbedLAv2LAO:
+            case RenderAlgorithmEnum::GpuHDRx32PerturbedRCLAv3:
             case RenderAlgorithmEnum::GpuHDRx32PerturbedRCLAv2:
             case RenderAlgorithmEnum::GpuHDRx32PerturbedRCLAv2PO:
             case RenderAlgorithmEnum::GpuHDRx32PerturbedRCLAv2LAO:
                 return helperT.template operator()<HDRFloat<float>>();
 
+            case RenderAlgorithmEnum::Gpu1x32PerturbedLAv3:
             case RenderAlgorithmEnum::Gpu1x32PerturbedLAv2:
             case RenderAlgorithmEnum::Gpu1x32PerturbedLAv2PO:
             case RenderAlgorithmEnum::Gpu1x32PerturbedLAv2LAO:
+            case RenderAlgorithmEnum::Gpu1x32PerturbedRCLAv3:
             case RenderAlgorithmEnum::Gpu1x32PerturbedRCLAv2:
             case RenderAlgorithmEnum::Gpu1x32PerturbedRCLAv2PO:
             case RenderAlgorithmEnum::Gpu1x32PerturbedRCLAv2LAO:

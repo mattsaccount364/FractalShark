@@ -1,3 +1,4 @@
+#include "../FractalSharkGpuLib/LAv3Step.h"
 #include "ATInfo.h"
 #include "LAReference.h"
 #include "LAstep.h"
@@ -471,4 +472,79 @@ TEST(LAInitialization_FallbackPreservesTinyOffsets)
     CheckBackendFallbackZeros<uint64_t, float>();
     CheckBackendFallbackZeros<uint32_t, double>();
     CheckBackendFallbackZeros<uint64_t, double>();
+}
+
+namespace {
+// One row per stage, followed by a reference-zero endpoint. Identity
+// coefficients make the repeated terminal reset easy to verify by hand.
+struct ReentryRow {
+    uint64_t StepLength = 2;
+    uint64_t NextStageLAIndex = 0;
+    double LAThresholdC = 1;
+    double LAThreshold = 1;
+    const ReentryRow &
+    GetLAi() const
+    {
+        return *this;
+    }
+    struct Prepared {
+        bool unusable;
+        FloatComplex<double> newDzDeep;
+    };
+    Prepared
+    Prepare(const FloatComplex<double> &d) const
+    {
+        return FractalShark::LA::Prepare<Prepared>(FloatComplex<double>{0, 0}, d, LAThreshold);
+    }
+    FloatComplex<double>
+    Evaluate(const FloatComplex<double> &d, const FloatComplex<double> &dc) const
+    {
+        return d + dc;
+    }
+    FloatComplex<double>
+    getRef() const
+    {
+        return {0, 0};
+    }
+};
+struct ReentryTable {
+    EvaluationReference source;
+    ReentryRow row;
+    const ReentryRow &
+    Row(uint64_t, uint64_t slot) const
+    {
+        ASSERT_TRUE(slot <= 1);
+        return row;
+    }
+};
+} // namespace
+
+TEST(LAv3_Reentry)
+{
+    ReentryTable table;
+    uint64_t count = 3;
+    uint64_t cursor = 0;
+    FloatComplex<double> delta{0.5, 0};
+    auto resume = [&](uint64_t limit, double offset) {
+        return FractalShark::LAv3::Traverse<true>(
+            table, limit, FloatComplex<double>{offset, 0}, 0.25, count, cursor, delta);
+    };
+    ASSERT_FALSE(resume(8, 0));
+    table.source.m_Stages = {{0, 1, false}, {0, 1, true}, {0, 1, true}, {0, 1, true}};
+    ASSERT_FALSE(resume(8, 0));
+    table.source.m_Stages.pop_back();
+    ASSERT_FALSE(resume(4, 0));
+    ASSERT_FALSE(resume(8, 1));
+    table.row.LAThreshold = 0.25;
+    ASSERT_FALSE(resume(8, 0));
+    ASSERT_EQ(count, 3ULL);
+    ASSERT_EQ(delta.getRe(), 0.5);
+    ASSERT_EQ(cursor, 0ULL);
+    table.row.LAThreshold = 1;
+    ASSERT_TRUE(resume(8, 0));
+    ASSERT_EQ(count, 7ULL);
+    ASSERT_EQ(delta.getRe(), 0.0625);
+    ASSERT_EQ(cursor, 0ULL);
+    count = UINT64_MAX - 1;
+    ASSERT_FALSE(resume(UINT64_MAX, 0));
 }

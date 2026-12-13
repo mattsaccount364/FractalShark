@@ -309,6 +309,18 @@ enum class FractalCommand : uint32_t {
     AlgGpuHdr32PerturbLav2 = 41403,
     AlgGpuHdr2x32PerturbLav2 = 41404,
     AlgGpuHdr64PerturbLav2 = 41405,
+    AlgGpu1x32PerturbLav3 = 41410,
+    AlgGpu1x32PerturbRcLav3 = 41411,
+    AlgGpu2x32PerturbLav3 = 41412,
+    AlgGpu2x32PerturbRcLav3 = 41413,
+    AlgGpu1x64PerturbLav3 = 41414,
+    AlgGpu1x64PerturbRcLav3 = 41415,
+    AlgGpuHdr32PerturbLav3 = 41416,
+    AlgGpuHdr32PerturbRcLav3 = 41417,
+    AlgGpuHdr2x32PerturbLav3 = 41418,
+    AlgGpuHdr2x32PerturbRcLav3 = 41419,
+    AlgGpuHdr64PerturbLav3 = 41420,
+    AlgGpuHdr64PerturbRcLav3 = 41421,
 
     // ---- Synthetic Shortcut Commands ----
     AutoZoomFeatureWithCheckpointSave = 42000,

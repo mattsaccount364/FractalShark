@@ -31,6 +31,7 @@ public import FractalSharkProofs.ReferenceOrbit.LAv3Warp
 public import FractalSharkProofs.ReferenceOrbit.LAv3SIMT
 public import FractalSharkProofs.ReferenceOrbit.LAv3Grouping
 public import FractalSharkProofs.ReferenceOrbit.LAv3Scheduling
+public import FractalSharkProofs.ReferenceOrbit.LAv3Construction
 public import FractalSharkProofs.ReferenceOrbit.CpuPixelOffset
 public import FractalSharkProofs.ReferenceOrbit.LAv2Derivatives
 public import FractalSharkProofs.ReferenceOrbit.LAv2AT

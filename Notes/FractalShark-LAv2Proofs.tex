@@ -1811,6 +1811,215 @@ sample generation, numerical replays, cohort formation, issue
 prices and the correspondence to future CUDA control flow remain
 trusted inputs.
 
+\subsection{Choosing LA tables under a byte budget}
+\label{subsec:la-v3-construction}
+
+Changing the table can change which scalar iterations remain even
+when the traversal in \cref{subsec:la-v3-scheduling} stays fixed.
+The offline LA~v3 construction study keeps the LA~v2 one-way descent,
+including every row-specific offset check. It varies the partition,
+the coefficients that follow from it and, in a separate comparison,
+the approximation transform (AT). The study supplies no new renderer
+mode or automatic selection rule.
+
+\paragraph{Legal cuts and the cost of storage.}
+A cut is the index of a raw reference update. Each stage partitions
+the same interval, and all parent cuts must occur among the child
+cuts. For a child partition $f$ and consecutive groups $g$, parent
+$j$ starts at $f(g(j))$ and falls back to child slot $g(j)$.
+In \code{LAv3Construction}, \code{legal\_merge} combines
+\code{Partition.compose} with the offset minimum in
+\code{Thresholds.composite}. The fallback exists, its start agrees
+with the parent, the successor lies within the reference, and the
+parent's modeled offset gate implies the first child's gate. The
+result does not justify bypassing the gate on a later child or
+assuming exact division in the native builder.
+
+For $r$ evaluable rows at $l$ levels, row stride $s$ bytes and
+descriptor size $d$ bytes, the table costs
+\[
+                  (r+l)s+ld
+\]
+bytes including one sentinel per level. The common reference and
+fixed-size AT storage are excluded. The theorem \code{exchange}
+bounds the size after exchanging merges for at most as many splits
+at fixed depth. Construction scratch space is separate.
+
+\paragraph{Finite choice and optimality.}
+An edge from cut $i$ has positive width $w$, storage charge $b$
+and nonnegative additive price $c$. The graph can encode an allowed
+interval or an entire candidate table. With $k$ remaining edges and
+$B$ available bytes, the recurrence minimizes
+\[
+                 c+V(k-1,i+w,B-b)
+\]
+over listed edges with $b\le B$. The terminal costs zero. A finite
+cutoff caps all other costs, including unreachable states.
+\code{solve\_iff} equates a score at most $t$ below that cutoff with
+the existence of a feasible path costing at most $t$. With the native
+path included and cutoff one above its price, \code{optimum} proves
+attainment and dominance over every feasible path. The checker
+cross-checks whole-table selection against this recurrence. Local
+interval prices can be misleading because the input to a later row
+depends on earlier approximations. Optimality applies only to the
+specified graph and prices.
+
+The checks \code{example\_frontier} and \code{misleading\_proxies}
+illustrate the distinction. Two merged pairs cost 742 units on the
+example graph. Spending one more row on the expensive failure reduces
+the minimum to 510. A fourth row brings no further reduction.
+Neither the longest span nor the most successful jumps alone
+minimizes the charge. For repeated use, \code{amortize} requires the
+extra construction cost to be below the number of uses times the net
+saving in scalar perturbation (PT), AT and other work, all expressed
+in common units. \code{period\_break\_even} includes the setup and
+tail of a repeated return. These inequalities do not equate CPU
+construction time to a count of GPU instructions.
+
+\paragraph{Warp work when a tail remains unfinished.}
+For one lane let $h$ be the LA handoff iteration, $N$ the cap and
+$n$ the stored count. The attempt endpoint is $e=\min(n+1,N)$,
+since an escaping scalar update costs work but does not increment
+the stored count. A warp issues $P=\max_i(e_i-h_i)$ PT passes.
+The price model in \cref{subsec:la-v3-simt,subsec:la-v3-grouping}
+charges the initial workspace and one reload per distinct reset
+round. Reference successor sectors are counted by interval union.
+For $a$ entries per aligned 32-byte sector, a run starting at time
+$v$ with reference cursor $j$ reads, at $t=au+r$, sector
+\[
+                  u+\left\lfloor(j+1-v+r)/a\right\rfloor .
+\]
+The theorem \code{sector\_four} covers four FP32 entries, supplementing
+\code{SIMT.sector\_run} for two entries. A single HDR64 entry fills
+a sector. The checker tests all three strides against enumeration.
+
+A stopped prefix of $p_i$ attempts gives
+$p_i\le e_i-h_i\le N-h_i$. The theorem \code{prefix\_bounds}
+lifts these bounds to warp maxima. The observed prefix price and a
+scenario in which every open tail runs to the cap are reported
+separately. Neither establishes the final cost ratio.
+
+Suppose both constructions have common endpoints. Let $h'_i$
+denote the new handoff and $Q$ the new PT passes. The theorems
+\code{handoff\_bound}, \code{uniform\_saving} and
+\code{signed\_saving} give
+\[
+       \min_i(h'_i-h_i)\le P-Q\le\max_i(h'_i-h_i).
+\]
+The bounds allow the slowest lane to change. Sum the lower bounds
+over warps to obtain $g$. For a PT price $u$ and other charges
+$A,A'$, the change is at most $D=A'-A-ug$. Given $L\le P\le U$
+for the panel total, \code{relative\_bound} uses $A+uU$ as the
+denominator of the relative change when $D\le0$, and $A+uL$
+otherwise. The conditional model assumes equal additional workspace
+and PT memory overhead outside the inclusive pass price.
+\code{ceiling} bounds the potential gain even with free LA.
+
+\paragraph{Falsifying the endpoint premise.}
+There is a test for inconsistent counts even before both replays
+finish. Let $s_i=h'_i+p'_i$ be the observed candidate attempt
+endpoint, and charge it from the original handoff. If no candidate
+count exceeds its original count by more than $d$, then
+\[
+       \sum_{\text{warps}}\max_i (s_i-h_i)_+ \le P+Wd ,
+\]
+where $W$ is the number of warps and $P$ is the original total.
+The positive part handles an earlier candidate handoff.
+\code{projected\_passes} proves the per-warp bound by monotonicity of
+the clipped endpoint, and \code{panel\_projection} sums it.
+The analogous sum over lanes uses the original total attempts.
+
+The frozen HDR32 View~25 example in \code{LAv3ConstructionChecks}
+uses four warps totaling 2,211,793,727 original passes.
+\code{one\_period\_ceiling} limits the saving to less than
+$0.2\%$ if each warp saves at most one 900,000-update period,
+with common fixed charges. For five-update rows and groups of eight,
+\code{five\_update\_saving} would put the modeled charge below
+$64\%$ of the original under the stated pass reduction and overhead
+allowance. However, \code{endpoint\_obstruction} shows why the
+common-endpoint argument cannot certify that reduction. The projected
+maxima sum to 2,213,060,151 passes. At least one count must increase
+by 316,606 or more. The period exponent pair $(-3,-3)$ gives a
+lower bound of 1,296,142 from warp maxima. Applying the projection
+to all 128 lanes separately in \code{lane\_obstruction} strengthens
+that bound to 3,527,067. For $(-3,-1)$ the corresponding lower
+bound is 4,773,332. These are discrepancies from LA~v2,
+not errors relative to the exact Mandelbrot orbit.
+
+\code{five\_update\_reversal} checks that charging the extra rows
+against saved PT work favors the five-update choice on the sampled
+HDR32 View~5 panel but disfavors it on Views~14 and~28.
+\code{at\_guard} checks the separate View~28 warning. Reselecting
+AT with exponents $(-3,-6)$ changes 59 of 128 cap classifications
+in the supplied data, whereas retaining native AT leaves the PT
+passes slightly above baseline. With the original AT retained,
+\code{fixed\_at\_storage} checks a distinct benefit of the
+$(-3,-6)$ table. The table requires at most 15, 99, 59 and 15 percent
+of the native bytes on Views~5, 14, 25 and 28 respectively, at both
+HDR strides. The View~25 bound also holds at both plain strides.
+Those percentages exclude the common orbit and do not imply a
+reduction in rendering time. \code{historical} checks the
+View~5 HDR32 calibration. These numerical theorems check arithmetic
+on supplied counters. No theorem treats a shorter changed trajectory
+as a correct rendering.
+
+\paragraph{Reproducing the comparison.}
+The CPU test runner generates these inputs only on request.
+Select \code{LAConstructionNativeTables} in \code{FractalSharkTest}
+with \code{--filter}, enable \code{--export-cpu-proof-traces}
+and use \code{--output-dir} for the artifact root. Pass the printed
+run directory to \code{la-construction-check}. The test writes the
+uncompressed native orbit, all native rows, descriptors and AT
+metadata for local inspection. Binary snapshots depend on the
+producer's object layout. The checker reads little-endian 32-bit
+indices and verifies the native stage extents, origin gates, fallback
+cuts, shared child references and table size. It reconstructs scalar
+attempts, sector groups, reset rounds, count discrepancies and handoff
+bounds from the lane streams. It applies the frozen uncensored
+View~25 totals only to matching snapshot and lane fingerprints.
+Reference generation,
+native floating-point arithmetic, AT and LA traces, the independent
+full-tail totals and sample placement are trusted. The numerical
+checks use host arithmetic and make no CUDA rounding or timing claim.
+
+Each panel uses the preset iteration limit, STPeriodicity, the
+multithreaded builder, detection method 1 and both scale exponents
+$-24$. Views~5, 14 and 25 use $1080\times1080$ output pixels.
+View~28 uses $768\times320$. Each uses AA1, with AA4 also checked on
+View~14. Each has separate HDR32 and HDR64 runs. View~25 adds plain
+FP32 and FP64. Three training and four disjoint holdout warps consist
+of two rows of sixteen samples each. View~5 additionally replays the
+512 historical warps as a calibration check only. The diagnostic
+stops PT after one million attempts per lane without reducing LA
+fuel. Independent MPIR prefixes on the first lane of each holdout
+warp are inconclusive if the prefix ends before escape or the cap.
+
+The period grid varies the Stage~0 exponent from $-9$ through $-3$
+and the upper exponent from $-6$ through $-1$. Other choices move
+interior cuts, exchange a cold merge for a split at a training
+rejection, minimize a two-row offset-gate proxy, omit a level,
+regroup by factors of two through sixteen or use fixed raw widths.
+New rows use the native step and composition operations. The AT
+variants retain the native transform or select a usable replacement,
+including a search restricted to partial periods. A failed replacement
+keeps the native initializer.
+
+The model charges 246 instructions per HDR PT pass. The explicit
+AT iteration prices of 64 for HDR and 16 for plain arithmetic,
+the 48-unit plain PT price, plain LA prices and the sector exposure
+of table loads are assumptions. The checker varies prices and
+coalescing independently of traversal. It compares byte caps of
+75, 90, 100, 110 and 125 percent of each native table. A fixed rule
+must fit every panel. The adaptive rule uses training prices, and
+the rotation omits one view's prices when selecting the fixed rule.
+The holdout minimum is an oracle comparison. Normalized panel ratios
+are averaged within a view before taking the geometric mean across
+four equally weighted views. \code{equal\_views} checks the product
+comparison under a common positive scale. The display uses rounded
+parts per million. Cap and count screens test only the sampled
+trajectory. Neither establishes image accuracy or a universal
+performance ordering.
+
 \subsection{CPU scalar rebasing after a reference cutoff}
 \label{subsec:reference-orbit-proof-scalar-rebase}
 

@@ -13,6 +13,7 @@ target_sources(FractalSharkTest PRIVATE
     TestTestFramework.cpp
     TestLAEvaluation.cpp
     TestCpuRenderProof.cpp
+    TestLAConstruction.cpp
     TestLAStorage.cpp
     TestBLA.cpp
     TestCudaDblflt.cpp

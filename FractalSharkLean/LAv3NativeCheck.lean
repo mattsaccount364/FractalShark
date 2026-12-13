@@ -1557,27 +1557,24 @@ def eventCounts (xs : Array Trace) (split : Bool) : Array Nat × Array Nat := Id
         warp := warp.modify k (·+1)
   return (warp,lane)
 
--- Each HDR32 successor entry is 16 bytes. In a 32-byte-aligned orbit
--- the four scalar load instructions each touch the same set of sectors.
--- Compress consecutive accesses into two sets of intervals. At times
--- t = 2u + parity, the sector is u + floor((cursor+1-start+parity)/2).
--- Count union lengths only for equal offsets and equal parity.
-def scalarSectors (xs : Array Trace) (starts : Array Nat) (split : Bool)
-    (wide : Bool := false) : Nat := Id.run do
+-- For e = 1, 2 or 4 entries per aligned 32-byte sector, split time
+-- into residue classes t = e*u+r. The successor sector is then
+-- u + floor((cursor+1-start+r)/e). Fields in the same record touch
+-- the same sectors. Count each field's instruction separately.
+def successorSectors (xs : Array Trace) (starts : Array Nat) (split : Bool)
+    (entries fields : Nat) : Nat := Id.run do
   let mut intervals : Array (Nat × Int × Nat × Nat) := #[]
   for x in xs do
     let mut elapsed := 0
     for j in [:x.runs.size] do
       let run := x.runs[j]!
       let start := if split then starts[j]! else elapsed
-      for parity in [:2] do
-        let a := (start+1-parity)/2
-        let b := (start+run.attempts+1-parity)/2
+      for parity in [:entries] do
+        let a := (start+entries-1-parity)/entries
+        let b := (start+run.attempts+entries-1-parity)/entries
         if a < b then
-          -- A 32-byte HDR64 entry has one sector to itself. On either
-          -- parity subsequence its slope is two, with no division.
           let delta := (run.cursor : Int)+1-start+parity
-          let off := if wide then delta else delta/2
+          let off := delta/(entries : Int)
           intervals := intervals.push (parity,off,a,b)
       elapsed := elapsed+run.attempts
   let mut last := none
@@ -1590,7 +1587,11 @@ def scalarSectors (xs : Array Trace) (starts : Array Nat) (split : Bool)
     total := total + (b - max stop a)
     stop := max stop b
     last := some (parity,off)
-  return 4*total
+  return fields*total
+
+def scalarSectors (xs : Array Trace) (starts : Array Nat) (split : Bool)
+    (wide : Bool := false) : Nat :=
+  successorSectors xs starts split (if wide then 1 else 2) 4
 
 -- Compare the interval union against direct sector enumeration for
 -- ragged and partial warps, including a run starting at an odd time.
@@ -1599,16 +1600,17 @@ def sectorEdges : IO Unit := do
     {runs := #[⟨0,3⟩]}, {}]
   let starts := #[0,3]
   for split in [false,true] do
-    let mut seen : Std.HashSet (Nat × Nat) := {}
-    for x in xs do
-      let mut pos := 0
-      for j in [:x.runs.size] do
-        if split then pos := starts[j]!
-        let run := x.runs[j]!
-        for k in [:run.attempts] do
-          seen := seen.insert (pos+k,(run.cursor+k+1)/2)
-        pos := pos+run.attempts
-    requireData (scalarSectors xs starts split == 4*seen.size) "sector union"
+    for entries in [1,2,4] do
+      let mut seen : Std.HashSet (Nat × Nat) := {}
+      for x in xs do
+        let mut pos := 0
+        for j in [:x.runs.size] do
+          if split then pos := starts[j]!
+          let run := x.runs[j]!
+          for k in [:run.attempts] do
+            seen := seen.insert (pos+k,(run.cursor+k+1)/entries)
+          pos := pos+run.attempts
+      requireData (successorSectors xs starts split entries 4 == 4*seen.size) "sector union"
 
 def traversal (w : Array Nat) (i : Nat) : Traversal :=
   ⟨w[i+2]!,w[i+4]!,w[i+6]!,w[i+7]!,w[i+9]!⟩

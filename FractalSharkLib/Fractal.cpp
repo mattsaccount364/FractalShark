@@ -3802,7 +3802,9 @@ Fractal::GetRenderDetails(std::string &shortStr, std::string &longStr, bool incl
         std::to_string(GetBenchmark().m_FeatureFinderHP.GetDeltaInMs()) + "\r\n";
 
     shortStr = std::format("{}Using \"{}\"\r\n"
+                           "Dimensions: {} x {}\r\n"
                            "Antialiasing: {}\r\n"
+                           "Sample dimensions: {} x {}\r\n"
                            "Palette depth: {}\r\n"
                            "Coordinate precision = {};\r\n"
                            "\r\n"
@@ -3816,7 +3818,11 @@ Fractal::GetRenderDetails(std::string &shortStr, std::string &longStr, bool incl
                            "SetNumIterations<IterTypeFull>({});\r\n",
                            includeClipboardNotice ? "This text is copied to clipboard.  " : "",
                            GetRenderAlgorithmName(),
+                           GetRenderWidth(),
+                           GetRenderHeight(),
                            GetGpuAntialiasing(),
+                           GetRenderWidth() * GetGpuAntialiasing(),
+                           GetRenderHeight() * GetGpuAntialiasing(),
                            GetPaletteDepth(),
                            prec,
                            laParametersStr,

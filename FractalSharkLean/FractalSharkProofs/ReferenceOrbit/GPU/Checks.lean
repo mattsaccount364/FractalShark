@@ -11,6 +11,8 @@ import FractalSharkProofs.ReferenceOrbit.GPU.ScalarEscape
 import FractalSharkProofs.ReferenceOrbit.GPU.ViewPrecisionWitness
 import FractalSharkProofs.ReferenceOrbit.GPU.Refinement
 import FractalSharkProofs.ReferenceOrbit.GPU.Transform
+import FractalSharkProofs.ReferenceOrbit.GPU.ReplayOrbit
+import FractalSharkProofs.ReferenceOrbit.GPU.ShadowComparison
 import Mathlib.Tactic.NormNum
 
 namespace FractalSharkProofs.ReferenceOrbit.GPU
@@ -132,5 +134,23 @@ example : Trace.compareEnclosures ⟨1, 2⟩ ⟨3, 4⟩ = some true ∧
 #print axioms Refinement.refinement_floor
 #print axioms Refinement.root_in_disk
 #print axioms Refinement.period_two_disk
+
+-- Follow the integer and field proofs through the published orbit.
+#print axioms Spectral.inverse_scaled
+#print axioms Spectral.ntt_multiply_add
+#print axioms Layout.scheduled_forward
+#print axioms Layout.inversePlan_eq
+#print axioms Plan.packed_step
+#print axioms ParallelCarry.parallel_finish
+#print axioms ParallelOrbit.published_orbit
+#print axioms Dispatch.resume
+#print axioms Dispatch.render_pixel
+#print axioms WholeOrbit.backends
+#print axioms WholeOrbit.compressed_pixel
+#print axioms WholeOrbit.period_two_full
+#print axioms ReplayOrbit.replay_eq
+#print axioms ReplayOrbit.reflected_prefix
+#print axioms ShadowComparison.extra_sample
+#print axioms ShadowComparison.reduced_gt
 
 end FractalSharkProofs.ReferenceOrbit.GPU

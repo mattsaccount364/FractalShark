@@ -17,8 +17,10 @@
 #include <cuda_runtime.h>
 
 #include "Environment.h"
+#include <algorithm>
 #include <charconv>
 #include <chrono>
+#include <climits>
 #include <iostream>
 #include <limits>
 #include <optional>
@@ -30,44 +32,40 @@
 #include <vector>
 
 // -----------------------------------------------------------------------------
-// Assumed defined elsewhere
-// -----------------------------------------------------------------------------
-const char *
-BasicCorrectnessModeToString(BasicCorrectnessMode mode)
+// The numeric enum is the CLI contract. Keep descriptions, view selection and
+// option applicability together so the menu cannot drift from dispatch.
+enum class ModeKind { Exit, Correctness, Sweep, View, Newton, Random };
+struct ModeDescription {
+    BasicCorrectnessMode mode;
+    const char *label;
+    ModeKind kind;
+    size_t view;
+};
+constexpr ModeDescription Modes[] = {
+    {BasicCorrectnessMode::Error, "Error", ModeKind::Exit, 0},
+    {BasicCorrectnessMode::Correctness_P1, "Correctness (Params1)", ModeKind::Correctness, 0},
+    {BasicCorrectnessMode::Correctness_NR, "Correctness NR", ModeKind::Correctness, 0},
+    {BasicCorrectnessMode::PerfSweep, "Performance Sweep", ModeKind::Sweep, 0},
+    {BasicCorrectnessMode::PerfSingleView5, "Performance Single View5", ModeKind::View, 5},
+    {BasicCorrectnessMode::PerfSingleView30, "Performance Single View30", ModeKind::View, 30},
+    {BasicCorrectnessMode::PerfSingleView32, "Performance Single View32", ModeKind::View, 32},
+    {BasicCorrectnessMode::PerfSingleNRView5, "Performance Single NR View5", ModeKind::Newton, 5},
+    {BasicCorrectnessMode::PerfSingleNRView30, "Performance Single NR View30", ModeKind::Newton, 30},
+    {BasicCorrectnessMode::PerfSingleNRView32, "Performance Single NR View32", ModeKind::Newton, 32},
+    {BasicCorrectnessMode::Correctness_P1_to_P5, "Correctness (Params1..5)", ModeKind::Correctness, 0},
+    {BasicCorrectnessMode::PerfSingleRef, "Performance Single Reference Orbit", ModeKind::Random, 0},
+    {BasicCorrectnessMode::PerfSingleViewAny, "Performance Single View (any)", ModeKind::View, 0},
+};
+
+static const ModeDescription &
+DescribeMode(BasicCorrectnessMode mode)
 {
-    switch (mode) {
-        case BasicCorrectnessMode::Error:
-            return "Error";
-        case BasicCorrectnessMode::Correctness_P1:
-            return "Correctness (Params1)";
-        case BasicCorrectnessMode::Correctness_NR:
-            return "Correctness NR";
-        case BasicCorrectnessMode::PerfSweep:
-            return "Performance Sweep";
-        case BasicCorrectnessMode::PerfSingleView30:
-            return "Performance Single View30";
-        case BasicCorrectnessMode::PerfSingleView32:
-            return "Performance Single View32";
-        case BasicCorrectnessMode::PerfSingleView5:
-            return "Performance Single View5";
-        case BasicCorrectnessMode::PerfSingleNRView5:
-            return "Performance Single NR View5";
-        case BasicCorrectnessMode::PerfSingleNRView30:
-            return "Performance Single NR View30";
-        case BasicCorrectnessMode::PerfSingleNRView32:
-            return "Performance Single NR View32";
-        case BasicCorrectnessMode::PerfSingleRef:
-            return "Performance Single Reference Orbit";
-        case BasicCorrectnessMode::Correctness_P1_to_P5:
-            return "Correctness (Params1..5)";
-        case BasicCorrectnessMode::PerfSingleViewAny:
-            return "Performance Single View (any)";
-        default:
-            return "Unknown";
-    }
+    for (const auto &entry : Modes)
+        if (entry.mode == mode)
+            return entry;
+    return Modes[0];
 }
 
-// -----------------------------------------------------------------------------
 // Test base IDs (remove magic numbers)
 // -----------------------------------------------------------------------------
 namespace TestIds {
@@ -88,9 +86,13 @@ constexpr int kPerfSweepStart = 1000;
 // -----------------------------------------------------------------------------
 // Utilities
 // -----------------------------------------------------------------------------
+static bool waitForKey = true;
+
 static char
 PressKey()
 {
+    if (!waitForKey)
+        return 'q';
     std::cout << "Press any key to continue...";
     return static_cast<char>(Environment::ConsoleReadCharBlocking());
 }
@@ -326,36 +328,29 @@ ApplyMpirThreadingOption(int value, HpShark::TestParams::MpirThreadingMode &thre
 static bool
 IsRunPerfModesMode(BasicCorrectnessMode mode)
 {
-    return mode == BasicCorrectnessMode::PerfSweep || mode == BasicCorrectnessMode::PerfSingleView30 ||
-           mode == BasicCorrectnessMode::PerfSingleView32 ||
-           mode == BasicCorrectnessMode::PerfSingleView5 ||
-           mode == BasicCorrectnessMode::PerfSingleNRView5 ||
-           mode == BasicCorrectnessMode::PerfSingleNRView30 ||
-           mode == BasicCorrectnessMode::PerfSingleNRView32 ||
-           mode == BasicCorrectnessMode::PerfSingleViewAny;
+    const auto kind = DescribeMode(mode).kind;
+    return kind == ModeKind::Sweep || kind == ModeKind::View || kind == ModeKind::Newton;
 }
 
 static bool
 IsRunPerfBasicOpMode(BasicCorrectnessMode mode)
 {
-    return mode == BasicCorrectnessMode::PerfSingleRef;
+    const auto kind = DescribeMode(mode).kind;
+    return kind == ModeKind::Random;
 }
 
 static bool
 IsCorrectnessMode(BasicCorrectnessMode mode)
 {
-    return mode == BasicCorrectnessMode::Correctness_P1 ||
-           mode == BasicCorrectnessMode::Correctness_P1_to_P5 ||
-           mode == BasicCorrectnessMode::Correctness_NR;
+    const auto kind = DescribeMode(mode).kind;
+    return kind == ModeKind::Correctness;
 }
 
 static bool
 IsFullReferenceViewMode(BasicCorrectnessMode mode)
 {
-    return mode == BasicCorrectnessMode::PerfSingleView30 ||
-           mode == BasicCorrectnessMode::PerfSingleView32 ||
-           mode == BasicCorrectnessMode::PerfSingleView5 ||
-           mode == BasicCorrectnessMode::PerfSingleViewAny;
+    const auto kind = DescribeMode(mode).kind;
+    return kind == ModeKind::View;
 }
 
 static bool
@@ -648,6 +643,10 @@ template <typename TestSharkParams>
 static bool
 CorrectnessTests(const HpShark::TestParams &testParams, bool &allPassed)
 {
+    const bool conversionsPassed = TestConversion<TestSharkParams>(TestIds::kConversion, testParams);
+    allPassed &= conversionsPassed;
+    if (!ContinueAfterFailure(conversionsPassed))
+        return false;
     const bool res = TestAllBinaryOp<TestSharkParams, Operator::ReferenceOrbit2>(
         TestIds::kFullCorrectness, testParams);
     allPassed &= res;
@@ -729,62 +728,36 @@ RunPerfFullSweep(int numIters,
         {340, 256},
     };
 
+    // Resolve every view before launching any work so an invalid override cannot leave a partial sweep.
+    struct SweepView {
+        size_t view;
+        FullReferencePerfLimbSelection selection;
+    };
+    SweepView views[] = {{30, {}}, {32, {}}, {5, {}}};
+    for (auto &[view, selection] : views) {
+        const auto precision = GetFullReferencePerfPrecision(referenceOperator, view);
+        selection = ResolveAutomaticLimbSelection(referenceOperator, precision, limbOptions);
+        if (!IsValidFullReferencePerfLimbSelection(referenceOperator, selection)) {
+            std::cerr << "Invalid sweep limb selection for view " << view
+                      << ": storage=" << selection.m_StorageLimbs
+                      << ", effective=" << selection.m_EffectiveLimbs << "\n";
+            return false;
+        }
+    }
     for (const auto &[numBlocks, numThreads] : blockThreadPairs) {
-        const auto precision30 = GetFullReferencePerfPrecision(referenceOperator, 30);
-        const FullReferencePerfLimbSelection selection30 =
-            ResolveAutomaticLimbSelection(referenceOperator, precision30, limbOptions);
-        if (!IsValidFullReferencePerfLimbSelection(referenceOperator, selection30)) {
-            std::cerr << "Invalid sweep limb selection for view 30: storage="
-                      << selection30.m_StorageLimbs << ", effective=" << selection30.m_EffectiveLimbs
-                      << ".\n";
-            return false;
+        for (const auto &[view, selection] : views) {
+            res = TestFullReferencePerfView<referenceOperator>(Tests,
+                                                               numBlocks,
+                                                               numThreads,
+                                                               testBaseLocal,
+                                                               numIters,
+                                                               internalTestLoopCount,
+                                                               view,
+                                                               selection);
+            if (!ContinueAfterFailure(res))
+                return false;
+            testBaseLocal += std::max(100, numIters);
         }
-        res = TestFullReferencePerfView<referenceOperator>(Tests,
-                                                           numBlocks,
-                                                           numThreads,
-                                                           testBaseLocal,
-                                                           numIters,
-                                                           internalTestLoopCount,
-                                                           30,
-                                                           selection30);
-        if (!ContinueAfterFailure(res))
-            return false;
-        testBaseLocal += 100;
-
-        const auto precision32 = GetFullReferencePerfPrecision(referenceOperator, 32);
-        const FullReferencePerfLimbSelection selection32 =
-            ResolveAutomaticLimbSelection(referenceOperator, precision32, limbOptions);
-        if (!IsValidFullReferencePerfLimbSelection(referenceOperator, selection32)) {
-            std::cerr << "Invalid sweep limb selection for view 32: storage="
-                      << selection32.m_StorageLimbs << ", effective=" << selection32.m_EffectiveLimbs
-                      << ".\n";
-            return false;
-        }
-        res = TestFullReferencePerfView<referenceOperator>(Tests,
-                                                           numBlocks,
-                                                           numThreads,
-                                                           testBaseLocal,
-                                                           numIters,
-                                                           internalTestLoopCount,
-                                                           32,
-                                                           selection32);
-        if (!ContinueAfterFailure(res))
-            return false;
-        testBaseLocal += 100;
-
-        const auto precision5 = GetFullReferencePerfPrecision(referenceOperator, 5);
-        const FullReferencePerfLimbSelection selection5 =
-            ResolveAutomaticLimbSelection(referenceOperator, precision5, limbOptions);
-        if (!IsValidFullReferencePerfLimbSelection(referenceOperator, selection5)) {
-            std::cerr << "Invalid sweep limb selection for view 5: storage=" << selection5.m_StorageLimbs
-                      << ", effective=" << selection5.m_EffectiveLimbs << ".\n";
-            return false;
-        }
-        res = TestFullReferencePerfView<referenceOperator>(
-            Tests, numBlocks, numThreads, testBaseLocal, numIters, internalTestLoopCount, 5, selection5);
-        if (!ContinueAfterFailure(res))
-            return false;
-        testBaseLocal += 100;
     }
 
     return Tests.CheckAllTestsPassed();
@@ -806,10 +779,7 @@ RunPerfModes(BasicCorrectnessMode mode,
     }
 
     bool allPassed = true;
-    const bool isNRMode = (mode == BasicCorrectnessMode::PerfSingleNRView5 ||
-                           mode == BasicCorrectnessMode::PerfSingleNRView30 ||
-                           mode == BasicCorrectnessMode::PerfSingleNRView32);
-
+    const bool isNRMode = DescribeMode(mode).kind == ModeKind::Newton;
     const int internalTestLoopCount =
         ResolveIntOption(options.m_CudaIterations,
                          "CUDA iteration count? Default 1000 (NR: 0=convergence)",
@@ -828,6 +798,14 @@ RunPerfModes(BasicCorrectnessMode mode,
         options.m_NumBlocks, "NumBlocks? Default 65, 0 for auto", 65, timeoutInSec, interactiveMode);
     const int numThreads = ResolveIntOption(
         options.m_NumThreads, "NumThreads? Default 256, 0 for auto", 256, timeoutInSec, interactiveMode);
+    if (numIters <= 0 || numIters > (INT_MAX - 20000) / 45 || internalTestLoopCount < 0 ||
+        (mode == BasicCorrectnessMode::PerfSingleRef && internalTestLoopCount == 0) || numBlocks < 0 ||
+        numThreads < 0 || numThreads > 1024 || numThreads % 32 != 0 ||
+        (numBlocks > 0 && (numThreads == 0 || numBlocks > INT_MAX / numThreads))) {
+        std::cerr
+            << "Invalid iteration count or CUDA launch dimensions. Use 0 blocks for automatic launch.\n";
+        return false;
+    }
     const HpShark::LaunchParams launchParams{numBlocks, numThreads};
 
     // MPIR threading option for view modes
@@ -840,16 +818,10 @@ RunPerfModes(BasicCorrectnessMode mode,
     if (!ApplyMpirThreadingOption(mpirThreading, testParams.m_MpirThreading))
         return false;
 
-    size_t selectedView = 0;
+    size_t selectedView = DescribeMode(mode).view;
     FullReferencePerfLimbSelection selectedLimbSelection;
     if (IsFullReferenceViewMode(mode)) {
-        if (mode == BasicCorrectnessMode::PerfSingleView30) {
-            selectedView = 30;
-        } else if (mode == BasicCorrectnessMode::PerfSingleView32) {
-            selectedView = 32;
-        } else if (mode == BasicCorrectnessMode::PerfSingleView5) {
-            selectedView = 5;
-        } else {
+        if (selectedView == 0) {
             const int view = ResolveIntOption(options.m_View,
                                               "View number (1..34)?  5/30/32 use verified baselines",
                                               5,
@@ -879,17 +851,6 @@ RunPerfModes(BasicCorrectnessMode mode,
         !ResolveSweepLimbOverride(options, timeoutInSec, interactiveMode, sweepLimbOptions)) {
         return false;
     }
-    if (mode == BasicCorrectnessMode::PerfSweep) {
-        const auto precision5 = GetFullReferencePerfPrecision(referenceOperator, 5);
-        const FullReferencePerfLimbSelection selection5 =
-            ResolveAutomaticLimbSelection(referenceOperator, precision5, sweepLimbOptions);
-        if (!IsValidFullReferencePerfLimbSelection(referenceOperator, selection5)) {
-            std::cerr << "Invalid sweep limb selection for view 5: storage=" << selection5.m_StorageLimbs
-                      << ", effective=" << selection5.m_EffectiveLimbs << ".\n";
-            return false;
-        }
-    }
-
     if (IsFullReferenceViewMode(mode)) {
         TestTracker Tests(testParams);
         auto res = TestFullReferencePerfView<referenceOperator>(
@@ -914,7 +875,12 @@ RunPerfModes(BasicCorrectnessMode mode,
         bool res = true;
         auto runNrView5 = [&]<class SharkFloatParams>() {
             res = TestNewtonRaphsonView5<SharkFloatParams, referenceOperator>(
-                Tests, 0, launchParams, static_cast<uint64_t>(internalTestLoopCount), numIters);
+                Tests,
+                0,
+                launchParams,
+                static_cast<uint64_t>(internalTestLoopCount),
+                selectedLimbSelection.m_EffectiveLimbs,
+                numIters);
         };
         DispatchByLimbCount<SharkParamsNRFamily>(selectedLimbSelection.m_StorageLimbs, runNrView5);
         allPassed &= res;
@@ -975,6 +941,14 @@ RunPerfBasicOp(int testBase,
         options.m_NumBlocks, "NumBlocks? Default 65, 0 for auto", 65, timeoutInSec, interactiveMode);
     const int numThreads = ResolveIntOption(
         options.m_NumThreads, "NumThreads? Default 256, 0 for auto", 256, timeoutInSec, interactiveMode);
+    if (numIters <= 0 || numIters > (INT_MAX - 20000) / 45 || internalTestLoopCount < 0 ||
+        (mode == BasicCorrectnessMode::PerfSingleRef && internalTestLoopCount == 0) || numBlocks < 0 ||
+        numThreads < 0 || numThreads > 1024 || numThreads % 32 != 0 ||
+        (numBlocks > 0 && (numThreads == 0 || numBlocks > INT_MAX / numThreads))) {
+        std::cerr
+            << "Invalid iteration count or CUDA launch dimensions. Use 0 blocks for automatic launch.\n";
+        return false;
+    }
     const HpShark::LaunchParams launchParams{numBlocks, numThreads};
 
     const int mpirThreading = ResolveIntOption(options.m_MpirThreading,
@@ -1011,6 +985,7 @@ main(int argc, char **argv)
     }
 
     const CommandLineOptions &options = commandLine.m_Options;
+    waitForKey = !IsCommandLineSupplied(options.m_Mode);
     Environment::RegisterHeapCleanup();
 
     constexpr int kTimeoutInSec = 3;
@@ -1020,72 +995,17 @@ main(int argc, char **argv)
     const int defaultModeInt = static_cast<int>(BasicCorrectnessMode::PerfSingleView5);
     std::ostringstream modePrompt;
 
-    modePrompt << "Mode? Default=" << defaultModeInt << " "
-               << "1=Correctness(P1)" << std::endl
-               << "2=Correctness NR" << std::endl
-               << "3=PerfSweep" << std::endl
-               << "--- Non-NR Perf Views ---" << std::endl
-               << "4=PerfSingle View5" << std::endl
-               << "5=PerfSingle View30" << std::endl
-               << "6=PerfSingle View32" << std::endl
-               << "--- NR Perf Views ---" << std::endl
-               << "7=NR View5" << std::endl
-               << "8=NR View30" << std::endl
-               << "9=NR View32" << std::endl
-               << "10=Correctness(P1..P5)" << std::endl
-               << "11=PerfSingle Reference Orbit" << std::endl
-               << "12=PerfSingle View (pick 1-34)" << std::endl
-               << "anything else=Exit" << std::endl
-               << "Enter choice:";
+    modePrompt << "Mode? Default=" << defaultModeInt << "\n";
+    for (const auto &entry : Modes) {
+        if (entry.kind != ModeKind::Exit)
+            modePrompt << static_cast<int>(entry.mode) << "=" << entry.label << "\n";
+    }
+    modePrompt << "anything else=Exit\nEnter choice:";
 
     const int rawMode = ResolveIntOption(
         options.m_Mode, modePrompt.str(), defaultModeInt, kTimeoutInSec, interactiveMode);
 
-    BasicCorrectnessMode mode = BasicCorrectnessMode::PerfSingleView5;
-    switch (rawMode) {
-        case 1:
-            mode = BasicCorrectnessMode::Correctness_P1;
-            break;
-        case 2:
-            mode = BasicCorrectnessMode::Correctness_NR;
-            break;
-        case 3:
-            mode = BasicCorrectnessMode::PerfSweep;
-            break;
-        case 4:
-            mode = BasicCorrectnessMode::PerfSingleView5;
-            break;
-        case 5:
-            mode = BasicCorrectnessMode::PerfSingleView30;
-            break;
-        case 6:
-            mode = BasicCorrectnessMode::PerfSingleView32;
-            break;
-        case 7:
-            mode = BasicCorrectnessMode::PerfSingleNRView5;
-            break;
-        case 8:
-            mode = BasicCorrectnessMode::PerfSingleNRView30;
-            break;
-        case 9:
-            mode = BasicCorrectnessMode::PerfSingleNRView32;
-            break;
-        case 10:
-            mode = BasicCorrectnessMode::Correctness_P1_to_P5;
-            break;
-        case 11:
-            mode = BasicCorrectnessMode::PerfSingleRef;
-            break;
-        case 12:
-            mode = BasicCorrectnessMode::PerfSingleViewAny;
-            break;
-        default:
-            std::cout << "Invalid mode " << rawMode << " (valid range: 1..12). "
-                      << "Exiting.\n";
-            mode = BasicCorrectnessMode::Error;
-            break;
-    }
-
+    const auto mode = DescribeMode(static_cast<BasicCorrectnessMode>(rawMode)).mode;
     if (mode == BasicCorrectnessMode::Error && IsCommandLineSupplied(options.m_Mode)) {
         std::cerr << "Invalid command-line mode " << rawMode << " (valid range: 1..12).\n";
         return 1;
@@ -1094,8 +1014,8 @@ main(int argc, char **argv)
         return 1;
     }
 
-    std::cout << "Selected mode: " << static_cast<int>(mode) << " ("
-              << BasicCorrectnessModeToString(mode) << ")\n";
+    std::cout << "Selected mode: " << static_cast<int>(mode) << " (" << DescribeMode(mode).label
+              << ")\n";
 
     HpShark::TestParams testParams;
     if (mode != BasicCorrectnessMode::Error) {

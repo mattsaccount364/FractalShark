@@ -9,6 +9,19 @@
 #include <fstream>
 #include <vector>
 
+TEST(GpuPrecision_StorageAndEffectiveLimits)
+{
+    ASSERT_EQ(BitsToSupportedLimbCount(UINT64_MAX), MaxSupportedLimbCount);
+    ASSERT_FALSE(IsSupportedLimbCount(0));
+    ASSERT_FALSE(IsSupportedLimbCount(MinSupportedLimbCount / 2));
+    for (uint32_t storage = MinSupportedLimbCount; storage <= MaxSupportedLimbCount; storage *= 2) {
+        ASSERT_TRUE(IsSupportedLimbCount(storage));
+        ASSERT_FALSE(IsSupportedLimbCount(storage + 1));
+        ASSERT_EQ(GetReferenceEffectivePrecisionLimbs(0, storage), MinimumEffectiveLimbs(storage));
+        ASSERT_EQ(GetReferenceEffectivePrecisionLimbs(UINT64_MAX, storage), storage);
+    }
+}
+
 TEST(RefOrbitPrecisionOverride_GpuWidthAndFallback)
 {
     constexpr uint64_t limbBits = 32;

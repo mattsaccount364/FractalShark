@@ -29,30 +29,21 @@ RoundToSupportedLimbCount(uint64_t rawLimbs)
 inline uint32_t
 BitsToSupportedLimbCount(uint64_t precBits)
 {
-    uint64_t rawLimbs = (precBits + 31) / 32;
+    uint64_t rawLimbs = precBits / 32 + (precBits % 32 != 0);
     return RoundToSupportedLimbCount(rawLimbs);
 }
 
 inline bool
 IsSupportedLimbCount(uint32_t limbCount)
 {
-    switch (limbCount) {
-        case MinSupportedLimbCount:
-        case 512:
-        case 1024:
-        case 2048:
-        case 4096:
-        case 8192:
-        case 16384:
-        case 32768:
-        case 65536:
-        case 131072:
-        case 262144:
-        case MaxSupportedLimbCount:
-            return true;
-        default:
-            return false;
-    }
+    return limbCount >= MinSupportedLimbCount && limbCount <= MaxSupportedLimbCount &&
+           std::has_single_bit(limbCount);
+}
+
+constexpr uint32_t
+MinimumEffectiveLimbs(uint32_t storageLimbs)
+{
+    return storageLimbs / 2u + 1u;
 }
 
 // The GPU reference kernel consumes a precision window inside the selected storage bucket. Its
@@ -61,7 +52,7 @@ IsSupportedLimbCount(uint32_t limbCount)
 inline uint32_t
 GetReferenceEffectivePrecisionLimbs(uint64_t requestedLimbs, uint32_t storageLimbs)
 {
-    const uint64_t minimumLimbs = static_cast<uint64_t>(storageLimbs) / 2u + 1u;
+    const uint64_t minimumLimbs = MinimumEffectiveLimbs(storageLimbs);
     const uint64_t atLeastMinimum = requestedLimbs < minimumLimbs ? minimumLimbs : requestedLimbs;
     const uint64_t atMostStorage = atLeastMinimum > storageLimbs ? storageLimbs : atLeastMinimum;
     return static_cast<uint32_t>(atMostStorage);

@@ -1,5 +1,6 @@
 import LAv3NativeCheck
 import FractalSharkProofs.ReferenceOrbit.LAv3Construction
+import FractalSharkProofs.ReferenceOrbit.LAv3ScreenCost
 
 open FractalSharkProofs.ReferenceOrbit.LAv3
 open FractalSharkProofs.ReferenceOrbit.LAv3.Construction
@@ -1824,11 +1825,246 @@ def report (r32 r64 v32 v64 output : System.FilePath) : IO Unit := do
   IO.FS.writeFile output (layout.replace "__LA_ROWS__" (String.intercalate "\n" rows.toList))
   IO.println s!"{rows.size} comparisons in {output}"
 
+/-- Power-of-two contours can all miss the sampled detail. Choose three
+levels per line from the direct counts only. Flat lines contribute no
+locations. Compare both directions without joining adjacent lines. -/
+def localDistance (lengths truth row : Array Nat) : Nat × Distances := Id.run do
+  let mut start := 0
+  let mut s : Distances := {}
+  let mut lines := 0
+  for n in lengths do
+    let a := truth.extract start (start+n)
+    let b := row.extract start (start+n)
+    start := start+n
+    let sorted := a.qsort (· < ·)
+    if n < 2 || sorted[0]! == sorted[n-1]! then continue
+    lines := lines+1
+    let mut last := sorted[0]!
+    for k in [1:4] do
+      let threshold := sorted[n*k/4]!
+      if threshold == last then continue
+      last := threshold
+      for up in #[true,false] do
+        let x := crossings a threshold up
+        let y := crossings b threshold up
+        s := directed x y (directed y x s)
+  return (lines,s)
+
+/-- Explore one fixed table with a uniform LA iteration cap per 16 by 2
+tile. Select by coordinates only. The direct counts are used for scoring.
+A scan line can cross several physical tiles. -/
+def capped (radius : Nat) (pos : Nat × Nat) : Bool :=
+  decide (radius ≤ FastTail.distance pos.1 pos.2)
+
+def scanLocations : Array (Nat × Nat) := Id.run do
+  let mut a := #[]
+  for (x,y,vertical) in #[(524,540,false),(540,524,true),(256,136,false),(810,796,true)] do
+    for i in [:32] do
+      a := a.push (if vertical then (x,y+i) else (x+i,y))
+  return a
+
+def routing (fmt : String) (root oracle : System.FilePath) : IO Unit := do
+  for split in #["holdout","center"] do
+    let d ← reference oracle split
+    require (d.truth.all Option.isSome && d.scan.all Option.isSome) "unresolved routing witness"
+    let obs ← readStudy "validate" fmt split root d
+    let b := obs[0]!
+    let get := fun (name : String) => do
+      let some o := obs.find? (fun x => x.row.name == name)
+        | throw (IO.userError s!"missing routing observation {name}")
+      pure o
+    let full ← get "g-2-5-24-24"
+    let short ← get "g-2-5-24-24cap10"
+    require (full.row.bytes == short.row.bytes && scanLocations.size == d.scan.size)
+      "routing layout mismatch"
+    let cap := limit 25
+    let truth := d.truth.filterMap id
+    let old ← metrics cap (values (numbers b) d.truth)
+    let before := scanDistance cap d.lengths (d.scan.filterMap id) b.scan
+    let base := project cap truth b.starts b.starts
+    let (lines,localBase) := localDistance d.lengths (d.scan.filterMap id) b.scan
+    IO.println s!"{fmt} {split} native {old.report} {← summarize before}"
+    IO.println s!"quartiles nonflat {lines} {← summarize localBase}"
+    for radius in #[0,96,256,416,544] do
+      let route := capped radius
+      let mix := fun (pos : Array (Nat × Nat)) (f : Observation → Array Nat) =>
+        let x := f full
+        let y := f short
+        (Array.range pos.size).map fun i => if route pos[i]! then y[i]! else x[i]!
+      let count := (d.positions.filter route).size
+      for w in [:b.row.warps] do
+        let loc := d.positions.extract (32*w) (32*w+32)
+        require (loc.all (fun p => route p == route loc[0]!)) "nonuniform vote"
+      let stats ← metrics cap (values (mix d.positions numbers) d.truth)
+      let dist := scanDistance cap d.lengths (d.scan.filterMap id) (mix scanLocations (·.scan))
+      let spatial := stats.wrongCap ≤ old.wrongCap && dist.missing ≤ before.missing &&
+        decide (withinPixel 1 before.worst dist.worst)
+      let p := project cap truth b.starts (mix d.positions (·.starts))
+      -- Only aggregate LA and reset/sector totals were captured. For a
+      -- mixed grid charge both complete fixed bills as an upper bound.
+      -- The lower bound retains only PT. Neither predicts device time.
+      let estimates := scenarios.map fun (_,m) =>
+        let control := costAt b m base.rounds
+        let mixed := 0 < count && count < truth.size
+        let fixed := (if count < truth.size then costAt full m 0 else 0) +
+          (if count > 0 then costAt short m 0 else 0)
+        let body := 10000*SIMT.ptPrice*p.rounds
+        let upper := ratio (fixed+body) control
+        (if mixed then ratio body control else upper,upper)
+      let margin ← requiredMargin old stats
+      let worst := estimates.foldl (fun x t => max x t.2) 0
+      let label := s!"{fmt} {split} radius {radius} capped {count/32} of {b.row.warps}"
+      let work := s!"guarded {estimates[0]!} worst {worst} late {p.late}"
+      let tag := if dist.matched.isEmpty then "unresolved" else toString spatial
+      let (_,detail) := localDistance d.lengths (d.scan.filterMap id) (mix scanLocations (·.scan))
+      IO.println s!"{label} {work} ok {close old stats 10} {margin} spatial {tag} {stats.report} {← summarize dist}"
+      IO.println s!"quartiles {← summarize detail}"
+
 end Trade
+
+namespace Screening
+open Coverage
+
+/-- First and second HDR components have opposite storage orders. Decode
+the IEEE bin as well as the signed explicit exponent. A zero has no bin.
+Native dumps are little endian. Reject infinities and subnormal mantissas. -/
+def bin (data : ByteArray) (i : Nat) (wide hdr second : Bool) : IO Int := do
+  let bytes := if wide then 8 else 4
+  let m := if hdr && second then i+bytes else i
+  let high := u32 data (m+bytes-4) % 2^31
+  if high == 0 && (!wide || u32 data m == 0) then return -2^32
+  let raw : Nat := high / (if wide then 2^20 else 2^23)
+  let bias : Nat := if wide then 1023 else 127
+  require (raw > 0 && raw ≤ 2*bias) "unsupported reference mantissa"
+  let extra := if hdr then u32 data (if second then i else i+bytes) else 0
+  let exp : Int := if extra < 2^31 then extra else (extra : Int)-2^32
+  return exp + raw - bias
+
+/-- Count excluded successors in any half-open run by two prefix
+reads. Precompute once per orbit and assumed upper bound on delta. -/
+def excluded (data : ByteArray) (period : Nat) (fmt : String) (floor : Int) :
+    IO (Array Nat) := do
+  let wide := fmt.endsWith "64"
+  let hdr := fmt.startsWith "hdr"
+  let width := (if wide then 8 else 4)*(if hdr then 2 else 1)
+  let mut a := #[0]
+  let mut n := 0
+  for j in [1:period+1] do
+    let i := j*2*width
+    let e := max (← bin data i wide hdr false) (← bin data (i+width) wide hdr true)
+    if e < floor || e > 2 || j == period then n := n+1
+    a := a.push n
+  return a
+
+/-- Charge the union bound over active lanes. Reserve every reset and
+each final attempt for the original evaluator. Count no event twice
+within one lane. A pass count here is conditional on the delta window
+and local arithmetic assumptions, never a measured hit rate. -/
+def hits (r : Record) (a pref : Array Nat) : IO Nat := do
+  let mut off := 0
+  let mut total := 0
+  let mut rounds := 0
+  for w in [:r.warps] do
+    let mut losses := 0
+    let mut peak := 0
+    for _ in [:lanesInWarp r w] do
+      let n := a[off]!
+      let count := if n == 0 then 1000000 else min (limit r.view) n - a[off+1]!
+      let mut cursor := a[off+2]!
+      let nr := a[off+3]!
+      off := off+4
+      peak := max peak count
+      let mut elapsed := 0
+      for j in [:nr+1] do
+        let stop := if j == nr then count else a[off+j]!
+        if stop > elapsed then
+          let last := cursor + (stop-elapsed)
+          require (last < pref.size) "reference interval overrun"
+          losses := losses + (pref[last-1]! - pref[cursor]!) + 1
+        elapsed := stop
+        cursor := 0
+      off := off+nr
+    rounds := rounds+peak
+    total := total+(peak-losses)
+  require (rounds == r.pt && off == a.size) "screening clock mismatch"
+  return total
+
+/-- Keep observed memory traffic, AT, LA and reset costs fixed. Gross
+savings must cover the check even on a miss. Prices are in 1/10000 of
+one issue. The required fraction may exceed one (infeasible). -/
+def sensitivity (r : Record) (passes : Nat) (m : Prices) (removed check : Nat) :
+    Nat × Nat × Nat := Id.run do
+  let per := if r.fmt.startsWith "hdr" then SIMT.ptPrice else m.plainPT
+  let fixed := price {r with pt := 0} m false
+  let before := FastTail.before fixed r.pt per
+  let after := FastTail.after fixed r.pt passes per check removed
+  let target := fun (pct : Nat) =>
+    let denom := 100*10000*removed*r.pt
+    (ppm*(before*pct+100*10000*r.pt*check)+denom-1)/denom
+  return (ratio after before,target 10,target 20)
+
+def panel (root : System.FilePath) (file fmt : String) (v : Nat) (trade : Bool) : IO Unit := do
+  let (bytes,_) ← nativeLayout root file v fmt
+  let data ← IO.FS.readBinFile (root / (file++".bin"))
+  let header ← IO.FS.lines (root / (file++".txt"))
+  let period := (← number (fields header[0]!)[3]!)-1
+  let rows ← IO.FS.lines (root / (file++".dat"))
+  let counts ← IO.FS.lines (root / (file++".counts"))
+  require (rows.size == counts.size) "screening extent"
+  let mut tests := #[]
+  let mut base := #[]
+  for i in [:rows.size] do
+    let r ← parse rows[i]!
+    if trade then
+      if !#["native","g-2-5-24-24","g-2-5-24-24cap10"].contains r.name ||
+          !#["holdout","center"].contains r.split then continue
+    else if r.name != "native" || !#["test","legacy"].contains r.split then continue
+    require (r.fmt == fmt && r.view == v && (r.name != "native" || r.bytes == bytes))
+      "screening metadata"
+    let a ← payload counts[i]! r
+    if r.name == "native" then base := base.push (r.split,r.aa,a)
+    let some (_,_,b) := base.find? (fun (s,aa,_) => s == r.split && aa == r.aa)
+      | throw (IO.userError "missing matching native row")
+    tests := tests.push (← checkLanes r a b,a)
+  require (!tests.isEmpty) "empty screening panel"
+  IO.println "view format aa split table floor passes unfinished hits hit-ppm bill-ppm needed10-ppm needed20-ppm scenarios-ppm break-even-gross"
+  for floor in #[-6,-18,-40] do
+    let pref ← excluded data period fmt floor
+    for (r,a) in tests do
+      let h ← hits r a pref
+      let key := s!"{v} {fmt} {r.aa} {r.split} {r.name} {floor}"
+      if r.pt == 0 then
+        IO.println s!"{key} no scalar passes"
+        continue
+      let hdr := fmt.startsWith "hdr"
+      let gross := if hdr then 64 else 12
+      let fee := 8
+      for (_,m) in scenarios do
+        let per := if hdr then SIMT.ptPrice else m.plainPT
+        require (gross ≤ per && h ≤ r.pt &&
+          FastTail.before (price {r with pt := 0} m false) r.pt per == price r m false)
+          "screening cost decomposition mismatch"
+      let (central,t10,t20) := sensitivity r h {} gross fee
+      let costs := (scenarios.extract 0 3).map fun (_,m) => (sensitivity r h m gross fee).1
+      let minGross := if h == 0 then "infeasible" else toString (r.pt*fee/h + 1)
+      IO.println s!"{key} {r.pt} {r.unfinished} {h} {ratio h r.pt} {central} {t10} {t20} {costs} {minGross}"
+
+def study (root : System.FilePath) : IO Unit := do
+  for v in views do
+    for fmt in (if v == 25 then #["hdr32","hdr64","fp32","fp64"] else #["hdr32","hdr64"]) do
+      panel root s!"construction-{v}-{fmt}" fmt v false
+
+end Screening
 
 end ConstructionCheck
 
 def main (args : List String) : IO Unit := do
+  if let ["--route",fmt,root,oracle] := args then
+    return ← ConstructionCheck.Trade.routing fmt root oracle
+  if let ["--screen",root] := args then
+    return ← ConstructionCheck.Screening.study root
+  if let ["--screen",root,fmt] := args then
+    return ← ConstructionCheck.Screening.panel root s!"validate-25-{fmt}" fmt 25 true
   if let ["--trade-report",r32,r64,v32,v64,out] := args then
     return ← ConstructionCheck.Trade.report r32 r64 v32 v64 out
   if let ["--rounding",root] := args then

@@ -27,8 +27,9 @@ private:
 
     static AbortMonitor *s_Instance;
 
-    std::thread m_Thread;
     std::atomic<bool> m_QuitFlag;
     std::atomic<bool> m_StopCalculating;
     bool m_UseSensoCursor;
+    // Start only after all state used by Run has been initialized.
+    std::thread m_Thread;
 };

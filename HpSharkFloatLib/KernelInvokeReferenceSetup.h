@@ -154,8 +154,6 @@ AllocatePreparedTables(uint32_t actualPrecisionLimbs, uint32_t minFusedStages, u
     using PreparedTables = ReferencePreparedTables<SharkFloatParams>;
     using Workspace = typename PreparedTables::Workspace;
     constexpr uint32_t StoragePrecisionLimbs = SharkFloatParams::GlobalNumUint32;
-    constexpr size_t WorkingSpectrumCount = 4u + (SharkFloatParams::EnableNewtonRaphson ? 4u : 0u);
-    constexpr size_t LimbCount = SharkFloatParams::EnableNewtonRaphson ? 4u : 2u;
     constexpr size_t WorkspaceAlignment = 16u;
 
     ValidateStageRange<SharkFloatParams>(minFusedStages, maxFusedStages);
@@ -178,23 +176,61 @@ AllocatePreparedTables(uint32_t actualPrecisionLimbs, uint32_t minFusedStages, u
     const auto alignWorkspace = [](size_t value, size_t alignment) {
         return (value + alignment - 1u) & ~(alignment - 1u);
     };
-    size_t workspaceBytes = 0;
-    const auto addAllocation = [&](size_t count, size_t elementSize, size_t alignment) {
-        workspaceBytes = alignWorkspace(workspaceBytes, alignment);
-        workspaceBytes += count * elementSize;
-    };
-    // Keep this allocation sequence in exact lockstep with the Workspace pointer assignments below.
-    // Any added, removed, or reordered workspace field must be changed in both places.
-    addAllocation(WorkingSpectrumCount, activeMaxFusedN * sizeof(uint64_t), WorkspaceAlignment);
-    addAllocation(activeMaxCarryPrefixParts,
-                  sizeof(HpSharkReferencePackedCarryPrefixDescriptor),
-                  WorkspaceAlignment);
-    addAllocation(LimbCount, activeMaxFusedLimbs * sizeof(int64_t), WorkspaceAlignment);
-    addAllocation(2u, activeMaxFusedLimbs * sizeof(uint32_t), WorkspaceAlignment);
-    addAllocation(1u, maxFusedStages * sizeof(uint64_t), WorkspaceAlignment);
-    addAllocation(1u, maxFusedStages * sizeof(uint64_t), WorkspaceAlignment);
-    addAllocation(2u, activeMaxFusedN * sizeof(uint64_t), WorkspaceAlignment);
+    Workspace workspace{};
+    // Walk exactly the same fields twice. A null base measures the aligned allocation
+    // without doing pointer arithmetic. The second pass binds the device addresses.
+    const auto layoutWorkspace = [&](uint8_t *workspaceBase) {
+        size_t workspaceOffset = 0;
+        const auto allocateWorkspace = [&](size_t count, size_t elementSize, size_t alignment) {
+            workspaceOffset = alignWorkspace(workspaceOffset, alignment);
+            void *result = workspaceBase ? workspaceBase + workspaceOffset : nullptr;
+            workspaceOffset += count * elementSize;
+            return result;
+        };
+        const auto allocateSpectrum = [&] {
+            return static_cast<uint64_t *>(
+                allocateWorkspace(activeMaxFusedN, sizeof(uint64_t), WorkspaceAlignment));
+        };
+        const auto allocateLimbs = [&] {
+            return static_cast<int64_t *>(
+                allocateWorkspace(activeMaxFusedLimbs, sizeof(int64_t), WorkspaceAlignment));
+        };
 
+        workspace.ZReal = allocateSpectrum();
+        workspace.ZImag = allocateSpectrum();
+        if constexpr (SharkFloatParams::EnableNewtonRaphson) {
+            workspace.DzdcReal = allocateSpectrum();
+            workspace.DzdcImag = allocateSpectrum();
+        }
+        workspace.RealOutput = allocateSpectrum();
+        workspace.ImagOutput = allocateSpectrum();
+        if constexpr (SharkFloatParams::EnableNewtonRaphson) {
+            workspace.DzdcRealOutput = allocateSpectrum();
+            workspace.DzdcImagOutput = allocateSpectrum();
+        }
+        workspace.CarryPrefixDescriptors = static_cast<HpSharkReferencePackedCarryPrefixDescriptor *>(
+            allocateWorkspace(activeMaxCarryPrefixParts,
+                              sizeof(HpSharkReferencePackedCarryPrefixDescriptor),
+                              WorkspaceAlignment));
+        workspace.RealLimbs = allocateLimbs();
+        workspace.ImagLimbs = allocateLimbs();
+        if constexpr (SharkFloatParams::EnableNewtonRaphson) {
+            workspace.DzdcRealLimbs = allocateLimbs();
+            workspace.DzdcImagLimbs = allocateLimbs();
+        }
+        workspace.MagnitudeDigits = static_cast<uint32_t *>(
+            allocateWorkspace(activeMaxFusedLimbs, sizeof(uint32_t), WorkspaceAlignment));
+        workspace.Magnitude = static_cast<uint32_t *>(
+            allocateWorkspace(activeMaxFusedLimbs, sizeof(uint32_t), WorkspaceAlignment));
+        workspace.StageOmegas = static_cast<uint64_t *>(
+            allocateWorkspace(maxFusedStages, sizeof(uint64_t), WorkspaceAlignment));
+        workspace.StageOmegasInverse = static_cast<uint64_t *>(
+            allocateWorkspace(maxFusedStages, sizeof(uint64_t), WorkspaceAlignment));
+        workspace.ForwardTwiddles = allocateSpectrum();
+        workspace.InverseTwiddles = allocateSpectrum();
+        return workspaceOffset;
+    };
+    const size_t workspaceBytes = layoutWorkspace(nullptr);
     auto workspaceStorage =
         AllocateDevice<void>(workspaceBytes, "cudaMalloc(Reference workspace storage)");
     auto workspaceGpu =
@@ -202,57 +238,7 @@ AllocatePreparedTables(uint32_t actualPrecisionLimbs, uint32_t minFusedStages, u
     CheckCuda(cudaMemset(workspaceStorage.get(), 0, workspaceBytes),
               "cudaMemset(Reference workspace storage)");
 
-    auto *workspaceBase = static_cast<uint8_t *>(workspaceStorage.get());
-    size_t workspaceOffset = 0;
-    const auto allocateWorkspace = [&](size_t count, size_t elementSize, size_t alignment) {
-        workspaceOffset = alignWorkspace(workspaceOffset, alignment);
-        void *result = workspaceBase + workspaceOffset;
-        workspaceOffset += count * elementSize;
-        return result;
-    };
-    const auto allocateSpectrum = [&] {
-        return static_cast<uint64_t *>(
-            allocateWorkspace(activeMaxFusedN, sizeof(uint64_t), WorkspaceAlignment));
-    };
-    const auto allocateLimbs = [&] {
-        return static_cast<int64_t *>(
-            allocateWorkspace(activeMaxFusedLimbs, sizeof(int64_t), WorkspaceAlignment));
-    };
-
-    // Keep this assignment sequence in exact lockstep with the workspaceBytes sequence above.
-    Workspace workspace{};
-    workspace.ZReal = allocateSpectrum();
-    workspace.ZImag = allocateSpectrum();
-    if constexpr (SharkFloatParams::EnableNewtonRaphson) {
-        workspace.DzdcReal = allocateSpectrum();
-        workspace.DzdcImag = allocateSpectrum();
-    }
-    workspace.RealOutput = allocateSpectrum();
-    workspace.ImagOutput = allocateSpectrum();
-    if constexpr (SharkFloatParams::EnableNewtonRaphson) {
-        workspace.DzdcRealOutput = allocateSpectrum();
-        workspace.DzdcImagOutput = allocateSpectrum();
-    }
-    workspace.CarryPrefixDescriptors = static_cast<HpSharkReferencePackedCarryPrefixDescriptor *>(
-        allocateWorkspace(activeMaxCarryPrefixParts,
-                          sizeof(HpSharkReferencePackedCarryPrefixDescriptor),
-                          WorkspaceAlignment));
-    workspace.RealLimbs = allocateLimbs();
-    workspace.ImagLimbs = allocateLimbs();
-    if constexpr (SharkFloatParams::EnableNewtonRaphson) {
-        workspace.DzdcRealLimbs = allocateLimbs();
-        workspace.DzdcImagLimbs = allocateLimbs();
-    }
-    workspace.MagnitudeDigits = static_cast<uint32_t *>(
-        allocateWorkspace(activeMaxFusedLimbs, sizeof(uint32_t), WorkspaceAlignment));
-    workspace.Magnitude = static_cast<uint32_t *>(
-        allocateWorkspace(activeMaxFusedLimbs, sizeof(uint32_t), WorkspaceAlignment));
-    workspace.StageOmegas =
-        static_cast<uint64_t *>(allocateWorkspace(maxFusedStages, sizeof(uint64_t), WorkspaceAlignment));
-    workspace.StageOmegasInverse =
-        static_cast<uint64_t *>(allocateWorkspace(maxFusedStages, sizeof(uint64_t), WorkspaceAlignment));
-    workspace.ForwardTwiddles = allocateSpectrum();
-    workspace.InverseTwiddles = allocateSpectrum();
+    const size_t workspaceOffset = layoutWorkspace(static_cast<uint8_t *>(workspaceStorage.get()));
     workspace.ActualPrecisionLimbs = actualPrecisionLimbs;
     workspace.IgnoredPrecisionBits = (StoragePrecisionLimbs - actualPrecisionLimbs) * 32u;
     workspace.ActiveMinFusedN = activeMinFusedN;
@@ -316,14 +302,10 @@ AllocatePreparedTables(uint32_t actualPrecisionLimbs)
 template <class SharkFloatParams>
 std::unique_ptr<ReferencePreparedTables<SharkFloatParams>>
 PrepareHpSharkReferenceTables(const HpShark::LaunchParams &launchParams,
-                              const HpSharkFloat<SharkFloatParams> &cReal,
-                              const HpSharkFloat<SharkFloatParams> &cImag,
                               uint32_t actualPrecisionLimbs,
                               uint32_t minFusedStages,
                               uint32_t maxFusedStages)
 {
-    (void)cReal;
-    (void)cImag;
     auto prepared = ReferenceSetupDetail::AllocatePreparedTables<SharkFloatParams>(
         actualPrecisionLimbs, minFusedStages, maxFusedStages);
     constexpr size_t TempBytes = HpShark::AdditionalUInt64Global * sizeof(uint64_t);
@@ -342,6 +324,21 @@ PrepareHpSharkReferenceTables(const HpShark::LaunchParams &launchParams,
                                     "cudaFree(Reference setup debug scratch)");
     tempDataOwner.release();
     return prepared;
+}
+
+template <class SharkFloatParams>
+std::unique_ptr<ReferencePreparedTables<SharkFloatParams>>
+PrepareHpSharkReferenceTables(const HpShark::LaunchParams &launchParams,
+                              const HpSharkFloat<SharkFloatParams> &cReal,
+                              const HpSharkFloat<SharkFloatParams> &cImag,
+                              uint32_t actualPrecisionLimbs,
+                              uint32_t minFusedStages,
+                              uint32_t maxFusedStages)
+{
+    (void)cReal;
+    (void)cImag;
+    return PrepareHpSharkReferenceTables<SharkFloatParams>(
+        launchParams, actualPrecisionLimbs, minFusedStages, maxFusedStages);
 }
 
 template <class SharkFloatParams>
@@ -369,12 +366,10 @@ PrepareHpSharkReferenceTables(const HpShark::LaunchParams &launchParams,
                               uint32_t minFusedStages,
                               uint32_t maxFusedStages)
 {
-    auto inputReal = std::make_unique<HpSharkFloat<SharkFloatParams>>();
-    auto inputImag = std::make_unique<HpSharkFloat<SharkFloatParams>>();
-    inputReal->MpfToHpGpu(cReal, InjectNoiseInLowOrder::Enable);
-    inputImag->MpfToHpGpu(cImag, InjectNoiseInLowOrder::Enable);
+    (void)cReal;
+    (void)cImag;
     return PrepareHpSharkReferenceTables<SharkFloatParams>(
-        launchParams, *inputReal, *inputImag, actualPrecisionLimbs, minFusedStages, maxFusedStages);
+        launchParams, actualPrecisionLimbs, minFusedStages, maxFusedStages);
 }
 
 template <class SharkFloatParams>

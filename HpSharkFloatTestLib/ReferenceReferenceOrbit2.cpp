@@ -224,6 +224,7 @@ template <class SharkFloatParams> struct GlobalFusedWorkspaceStorage {
     uint32_t ActiveMinFusedStages = Cache::MinFusedStages;
     uint32_t ActiveMaxFusedStages = MaxFusedStages;
     uint32_t ActiveMaxFusedLimbs = MaxFusedLimbs;
+    uint32_t Capacity = 0;
     uint64_t LoadedPreparedTablesId = 0;
 };
 
@@ -237,28 +238,36 @@ GetGlobalFusedWorkspaceStorage()
 
 template <class SharkFloatParams>
 static void
-EnsureGlobalFusedWorkspace()
+EnsureGlobalFusedWorkspace(uint32_t capacity, uint32_t limbCapacity)
 {
     using Cache = FusedPlanCacheTraits<SharkFloatParams>;
     auto &global = GetGlobalFusedWorkspaceStorage<SharkFloatParams>();
-    if (!global.ZReal) {
-        global.ZReal = std::make_unique<uint64_t[]>(MaxFusedN);
-        global.ZImag = std::make_unique<uint64_t[]>(MaxFusedN);
-        global.RealOutput = std::make_unique<uint64_t[]>(MaxFusedN);
-        global.ImagOutput = std::make_unique<uint64_t[]>(MaxFusedN);
-        global.DzdcRealOutput = std::make_unique<uint64_t[]>(MaxFusedN);
-        global.DzdcImagOutput = std::make_unique<uint64_t[]>(MaxFusedN);
-        global.Product = std::make_unique<uint64_t[]>(MaxFusedN);
-        global.RealLimbs = std::make_unique<int64_t[]>(MaxFusedLimbs);
-        global.ImagLimbs = std::make_unique<int64_t[]>(MaxFusedLimbs);
-        global.DzdcRealLimbs = std::make_unique<int64_t[]>(MaxFusedLimbs);
-        global.DzdcImagLimbs = std::make_unique<int64_t[]>(MaxFusedLimbs);
-        global.MagnitudeDigits = std::make_unique<uint32_t[]>(MaxFusedLimbs);
-        global.Magnitude = std::make_unique<uint32_t[]>(MaxFusedLimbs);
+    // Rebind the root pointers whenever a larger prepared transform needs new backing storage.
+    if (global.Capacity >= capacity)
+        return;
+    global = GlobalFusedWorkspaceStorage<SharkFloatParams>{};
+    {
+        global.ZReal = std::make_unique<uint64_t[]>(capacity);
+        global.ZImag = std::make_unique<uint64_t[]>(capacity);
+        global.RealOutput = std::make_unique<uint64_t[]>(capacity);
+        global.ImagOutput = std::make_unique<uint64_t[]>(capacity);
+        if constexpr (SharkFloatParams::EnableNewtonRaphson)
+            global.DzdcRealOutput = std::make_unique<uint64_t[]>(capacity);
+        if constexpr (SharkFloatParams::EnableNewtonRaphson)
+            global.DzdcImagOutput = std::make_unique<uint64_t[]>(capacity);
+        global.Product = std::make_unique<uint64_t[]>(capacity);
+        global.RealLimbs = std::make_unique<int64_t[]>(limbCapacity);
+        global.ImagLimbs = std::make_unique<int64_t[]>(limbCapacity);
+        if constexpr (SharkFloatParams::EnableNewtonRaphson)
+            global.DzdcRealLimbs = std::make_unique<int64_t[]>(limbCapacity);
+        if constexpr (SharkFloatParams::EnableNewtonRaphson)
+            global.DzdcImagLimbs = std::make_unique<int64_t[]>(limbCapacity);
+        global.MagnitudeDigits = std::make_unique<uint32_t[]>(limbCapacity);
+        global.Magnitude = std::make_unique<uint32_t[]>(limbCapacity);
         global.StageOmegas = std::make_unique<uint64_t[]>(MaxFusedStages);
         global.StageOmegasInverse = std::make_unique<uint64_t[]>(MaxFusedStages);
-        global.ForwardTwiddles = std::make_unique<uint64_t[]>(MaxFusedN);
-        global.InverseTwiddles = std::make_unique<uint64_t[]>(MaxFusedN);
+        global.ForwardTwiddles = std::make_unique<uint64_t[]>(capacity);
+        global.InverseTwiddles = std::make_unique<uint64_t[]>(capacity);
         for (uint32_t slot = 0; slot < Cache::EntryCount; ++slot) {
             const uint32_t stages = Cache::MinFusedStages + slot;
             const uint32_t n = 1u << stages;
@@ -292,8 +301,8 @@ EnsureGlobalFusedWorkspace()
 
     if constexpr (SharkFloatParams::EnableNewtonRaphson) {
         if (!global.DzdcReal) {
-            global.DzdcReal = std::make_unique<uint64_t[]>(MaxFusedN);
-            global.DzdcImag = std::make_unique<uint64_t[]>(MaxFusedN);
+            global.DzdcReal = std::make_unique<uint64_t[]>(capacity);
+            global.DzdcImag = std::make_unique<uint64_t[]>(capacity);
         }
         if (!global.OrbitDzdcReal) {
             global.OrbitDzdcReal = std::make_unique<HpSharkFloat<SharkFloatParams>>();
@@ -305,6 +314,7 @@ EnsureGlobalFusedWorkspace()
             global.OutputDzdcImag = std::make_unique<HpSharkFloat<SharkFloatParams>>();
         }
     }
+    global.Capacity = capacity;
 }
 
 template <class SharkFloatParams>
@@ -360,6 +370,10 @@ LoadPreparedTables(const HpShark::ReferencePreparedTables<SharkFloatParams> &pre
     if (deviceWorkspace.ValidPlanMask != fullPlanMask)
         throw FractalSharkSeriousException("Reference prepared tables are incomplete");
 
+    EnsureGlobalFusedWorkspace<SharkFloatParams>(deviceWorkspace.ActiveMaxFusedN,
+                                                 deviceWorkspace.ActiveMaxFusedLimbs);
+    // A failed copy must never leave a partially overwritten table marked valid.
+    global.LoadedPreparedTablesId = 0;
     const auto copy = [](void *destination, const void *source, size_t bytes, const char *operation) {
         HpShark::ReferenceSetupDetail::CheckCuda(
             cudaMemcpy(destination, source, bytes, cudaMemcpyDeviceToHost), operation);
@@ -1908,7 +1922,7 @@ FusedReferenceOrbitStep(const HpSharkFloat<SharkFloatParams> &zReal,
     if (requiredN > workspace.ActiveMaxFusedN) {
         std::cerr << "Reference fused workspace exceeded: requestedCoefficients=" << requiredCoefficients
                   << " requiredN=" << requiredN << " capacity=" << workspace.ActiveMaxFusedN << '\n';
-        assert(false);
+        throw FractalSharkSeriousException("Reference transform exceeds prepared workspace");
     }
     using Cache = FusedPlanCacheTraits<SharkFloatParams>;
     const uint32_t activeN = requiredN < workspace.ActiveMinFusedN ? workspace.ActiveMinFusedN
@@ -1967,7 +1981,8 @@ FusedReferenceOrbitStep(const HpSharkFloat<SharkFloatParams> &zReal,
             outputBits, derivativeLinearBitOffset + (dzdcOneTerm.IsZero ? uint64_t{0} : linearBits));
     }
     const uint64_t limbCount64 = (outputBits + 31ull) / 32ull + 2ull;
-    assert(limbCount64 <= workspace.ActiveMaxFusedLimbs);
+    if (limbCount64 > workspace.ActiveMaxFusedLimbs)
+        throw FractalSharkSeriousException("Reference limb capacity exceeded");
     const uint32_t limbCount = static_cast<uint32_t>(limbCount64);
 
     const uint32_t zRealResidualBitShift = static_cast<uint32_t>(stateRealResidualBitShift);
@@ -2225,7 +2240,6 @@ ReferenceOrbit2Helper(const HpSharkFloat<SharkFloatParams> *cReal,
     StoreReferenceDebugValue(debugHostCombo, DebugStatePurpose::ReferenceEntryCReal, *cReal);
     StoreReferenceDebugValue(debugHostCombo, DebugStatePurpose::ReferenceEntryCImag, *cImag);
 
-    EnsureGlobalFusedWorkspace<SharkFloatParams>();
     std::unique_ptr<HpShark::ReferencePreparedTables<SharkFloatParams>> localPreparedTables;
     if (preparedTables == nullptr) {
         localPreparedTables = HpShark::PrepareHpSharkReferenceTables<SharkFloatParams>(
@@ -2581,7 +2595,6 @@ EvaluateOrbitAndDerivative2(const HpSharkFloat<SharkFloatParams> *cReal,
                             HpShark::ReferencePreparedTables<SharkFloatParams> *preparedTables,
                             HpShark::TestParams::VerboseMode verboseMode)
 {
-    EnsureGlobalFusedWorkspace<SharkFloatParams>();
     std::unique_ptr<HpShark::ReferencePreparedTables<SharkFloatParams>> localPreparedTables;
     if (preparedTables == nullptr) {
         localPreparedTables = HpShark::PrepareHpSharkReferenceTables<SharkFloatParams>(

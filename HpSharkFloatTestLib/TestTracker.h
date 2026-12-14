@@ -2,8 +2,8 @@
 
 #include "TestParams.h"
 #include <cstdint>
+#include <map>
 #include <string>
-#include <unordered_map>
 #include <vector>
 
 namespace HpShark {
@@ -12,8 +12,6 @@ struct LaunchParams;
 
 class TestTracker {
 public:
-    static constexpr size_t NumTests = 20000; // keep your existing value if different
-
     enum class VariantStatus : uint8_t { NotRun, Passed, Failed };
 
     struct VariantResult {
@@ -26,7 +24,7 @@ public:
         PerTest();
 
         // Per-variant results for this test index
-        std::unordered_map<std::string, VariantResult> Variants;
+        std::map<std::string, VariantResult> Variants;
 
         uint64_t TestMs = 0;
 
@@ -57,6 +55,6 @@ public:
                     const std::string &acceptableError);
 
 private:
-    std::vector<PerTest> m_Tests;
+    std::map<size_t, PerTest> m_Tests;
     HpShark::TestParams m_TestParams;
 };

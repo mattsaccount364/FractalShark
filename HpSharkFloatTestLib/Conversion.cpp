@@ -239,6 +239,7 @@ TestConvertNumber(TestTracker &Tests, int testNum, mpf_t mpf_x)
         }
 
         const bool ok_hex = compare_within_eps(mpf_x, outX, eps_full, "conversion/full");
+        mpf_clear(outX);
         if (!ok_hex) {
             Tests.MarkFailed(nullptr,
                              testNum,

@@ -324,6 +324,7 @@ SaveHpSharkReferenceTables(const ReferencePreparedTables<SharkFloatParams> &prep
                            uint32_t maxFusedStages)
 {
     using Workspace = HpSharkReferenceWorkspace<SharkFloatParams>;
+    ReferenceSetupDetail::ValidateStageRange<SharkFloatParams>(minFusedStages, maxFusedStages);
     const ReferenceCacheDetail::CacheLayout<SharkFloatParams> layout(minFusedStages, maxFusedStages);
     if (!Environment::DirectoryCreate(ReferenceCacheDetail::CacheDirectoryName) ||
         !Environment::DirectoryExists(ReferenceCacheDetail::CacheDirectoryName))
@@ -387,6 +388,7 @@ LoadHpSharkReferenceTables(const HpShark::LaunchParams &launchParams,
                            uint32_t maxFusedStages)
 {
     (void)launchParams;
+    ReferenceSetupDetail::ValidateStageRange<SharkFloatParams>(minFusedStages, maxFusedStages);
     const ReferenceCacheDetail::CacheLayout<SharkFloatParams> layout(minFusedStages, maxFusedStages);
     const auto path = ReferenceCacheDetail::CachePath<SharkFloatParams>(
         testNumber, sequence, actualPrecisionLimbs, minFusedStages, maxFusedStages);

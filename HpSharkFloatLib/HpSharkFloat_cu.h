@@ -442,13 +442,13 @@ HpSharkFloat<SharkFloatParams>::GenerateRandomNumber2(bool clearLowOrder)
     std::random_device rd;
     std::mt19937 generator(rd()); // Mersenne Twister for high-quality randomness
 
-    std::uniform_int_distribution<uint32_t> distributionRand(0, std::numeric_limits<uint32_t>::max());
+    std::uniform_int_distribution<uint32_t> distributionRand(1, std::numeric_limits<uint32_t>::max());
 
     mpf_t mpf_value;
     // Initialize an mpf_t variable
     mpf_init2(mpf_value, DefaultPrecBits);
     mpf_set_d(mpf_value, 1.0);
-    mpf_div_ui(mpf_value, mpf_value, distributionRand(generator) + 1);
+    mpf_div_ui(mpf_value, mpf_value, distributionRand(generator));
     // mpf_sqrt(mpf_value, mpf_value);
 
     // Convert MPF to HpSharkFloat<SharkFloatParams>

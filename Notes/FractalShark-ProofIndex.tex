@@ -690,6 +690,41 @@ executable entry points.
   error, and derives the rectangle count certificate in \code{tile\_counts}.
   \code{PerturbSweepChecks} exercises exact bailout, repeated rebasing, and
   finite-prefix and work exhaustion. See \cref{subsec:viewport-perturb-precision}.
+\item[Packed orbit and parallel carries.] See
+  \cref{subsec:gpu-packed-orbit,subsec:gpu-shadow-escape}.
+  Within \code{GPU}, \code{Spectral.orthogonal},
+  \code{inverse\_scaled}, \code{recover\_eq}, and
+  \code{ntt\_multiply\_add} connect the field and integer results
+  in \code{Spectral} and \code{Streams}.
+  \code{Layout.scheduled\_forward}, \code{Layout.inversePlan\_eq},
+  \code{Plan.packed\_step}, \code{Iteration.four\_way},
+  \code{ParallelCarry.parallel\_finish}, and
+  \code{ParallelOrbit.published\_orbit} give the exact-store result.
+  \code{Dispatch.run\_spec}, \code{resume}, and \code{render\_pixel}
+  cover stops, continuation, and direct iteration.
+  \code{WholeOrbit.backends}, \code{period\_two\_full}, and
+  \code{compressed\_pixel} cover backend agreement, representability,
+  and waypoint delivery. \code{ReplayOrbit.replay\_eq} and
+  \code{reflected\_prefix} cover rewinds and symmetry.
+  \code{ShadowComparison.extra\_sample} and \code{reduced\_gt}
+  check the comparison witness and normalization condition.
+\item[LA~v3 traversal and scalar work.] See
+  \cref{subsec:la-v3-pipeline,subsec:la-v3-fast-tail}.
+  \code{LAv3Pipeline} and \code{LAv3Execute} supply
+  \code{Recipe.generated}, \code{fuel}, \code{traverse},
+  \code{gpu\_count}, and \code{from\_reference}.
+  \code{LAv3PeriodTwo} connects \code{published\_pair} to the
+  default thresholds and proves \code{global} and \code{all\_updates}.
+  \code{LAv3FastTail} proves \code{safe} and \code{identical}.
+  \code{LAv3Mantissa} checks \code{align\_fma},
+  \code{two\_products}, \code{normal\_window}, \code{row\_rescale},
+  \code{change\_scale}, \code{ties}, and \code{fused\_witness}.
+  \code{LAv3ScreenCost} proves \code{unanimous}, \code{interval},
+  \code{target\_iff}, \code{uniform}, and \code{routed\_price}.
+  \code{LAv3PipelineChecks} checks threshold and price examples.
+  \code{LAConstructionCheck} reads the native screening and
+  tile-routing fixtures.
+
 \item[Executable front ends.] The tools parse inputs and invoke the precision calculator,
   native trace checker, direct precision sweep, and viewport resolution calculator.
   See \cref{subsec:reference-orbit-proof-precision-estimator,subsec:captured-cpu-escape,subsec:direct-precision-bounds,subsec:viewport-resolution}.

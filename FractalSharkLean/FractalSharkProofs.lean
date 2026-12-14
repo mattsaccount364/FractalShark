@@ -55,4 +55,11 @@ public import FractalSharkProofs.ReferenceOrbit.GPU.ScalarEscape
 public import FractalSharkProofs.ReferenceOrbit.GPU.ViewPrecisionWitness
 public import FractalSharkProofs.ReferenceOrbit.GPU.Refinement
 
+public import FractalSharkProofs.ReferenceOrbit.GPU.ReplayOrbit
+public import FractalSharkProofs.ReferenceOrbit.GPU.ShadowComparison
+public import FractalSharkProofs.ReferenceOrbit.LAv3Execute
+public import FractalSharkProofs.ReferenceOrbit.LAv3PeriodTwo
+public import FractalSharkProofs.ReferenceOrbit.LAv3Mantissa
+public import FractalSharkProofs.ReferenceOrbit.LAv3ScreenCost
+
 /-! Public entry point for the FractalShark proof library. -/

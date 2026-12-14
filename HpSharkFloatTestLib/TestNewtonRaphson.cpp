@@ -141,6 +141,7 @@ RunNewtonRaphsonTest(TestTracker &Tests,
                      uint64_t period,
                      const HpShark::LaunchParams &launchParams,
                      uint64_t iterCountOverride,
+                     uint32_t effectiveLimbs,
                      int numRepeats)
 {
     static_assert(IsReferenceOrbitOperator<referenceOperator>);
@@ -166,7 +167,7 @@ RunNewtonRaphsonTest(TestTracker &Tests,
     }
 
     const uint32_t maxNewtonIters = perfOnly ? static_cast<uint32_t>(numRepeats) : 32;
-    const int precBits = HpSharkFloat<SharkFloatParams>::DefaultPrecBits;
+    const int precBits = static_cast<int>(effectiveLimbs * 32u);
     const int targetExp = precBits * 2;
 
     // Shared temporaries for Newton step computation
@@ -274,7 +275,7 @@ RunNewtonRaphsonTest(TestTracker &Tests,
             hpCR->MpfToHpGpu(cR, InjectNoiseInLowOrder::Disable);
             hpCI->MpfToHpGpu(cI, InjectNoiseInLowOrder::Disable);
             preparedTables = HpShark::PrepareOrLoadHpSharkReferenceTables<SharkFloatParams>(
-                launchParams, *hpCR, *hpCI, SharkFloatParams::GlobalNumUint32, testBase, it);
+                launchParams, *hpCR, *hpCI, effectiveLimbs, testBase, it);
         }
 
         // ---- MPIR inner loop (ground truth, gated on runtime MPIR selection) ----
@@ -312,7 +313,7 @@ RunNewtonRaphsonTest(TestTracker &Tests,
                                                           hpDzdcI.get(),
                                                           &hpD2r,
                                                           &hpD2i,
-                                                          SharkFloatParams::GlobalNumUint32,
+                                                          effectiveLimbs,
                                                           debugHostCombo,
                                                           preparedTables.get(),
                                                           testParams.m_VerboseMode);
@@ -447,7 +448,7 @@ RunNewtonRaphsonTest(TestTracker &Tests,
         hpCR->MpfToHpGpu(cR, InjectNoiseInLowOrder::Disable);
         hpCI->MpfToHpGpu(cI, InjectNoiseInLowOrder::Disable);
         auto preparedTables = HpShark::PrepareOrLoadHpSharkReferenceTables<SharkFloatParams>(
-            launchParams, *hpCR, *hpCI, SharkFloatParams::GlobalNumUint32, testBase, maxNewtonIters);
+            launchParams, *hpCR, *hpCI, effectiveLimbs, testBase, maxNewtonIters);
 
         typename SharkFloatParams::Float finalD2r{}, finalD2i{};
         EvaluateOrbitAndDerivative2<SharkFloatParams>(hpCR.get(),
@@ -459,7 +460,7 @@ RunNewtonRaphsonTest(TestTracker &Tests,
                                                       hpDzdcI.get(),
                                                       &finalD2r,
                                                       &finalD2i,
-                                                      SharkFloatParams::GlobalNumUint32,
+                                                      effectiveLimbs,
                                                       debugHostCombo,
                                                       preparedTables.get(),
                                                       testParams.m_VerboseMode);
@@ -477,11 +478,13 @@ RunNewtonRaphsonTest(TestTracker &Tests,
 
     // ========== Report results ==========
     std::cout << "\n" << testName << " RESULTS:" << std::endl;
-    std::cout << testName << ": MPIR converged in iters " << hpConvergedIter << std::endl;
+    if (!perfOnly && hpConvergedIter < maxNewtonIters)
+        std::cout << testName << ": converged after " << hpConvergedIter + 1 << " iterations\n";
     constexpr const char *cpuReferenceLabel = "CPU reference";
-    std::cout << testName << ": " << cpuReferenceLabel << " per-iteration z/dzdc tolerance "
-              << (allWithinTolerance ? "PASS" : "FAIL") << std::endl;
-    if constexpr (HpShark::TestGpu) {
+    if (testParams.IsMpirEnabled() && testParams.m_TestReferenceImpl)
+        std::cout << testName << ": " << cpuReferenceLabel << " per-iteration z/dzdc tolerance "
+                  << (allWithinTolerance ? "PASS" : "FAIL") << std::endl;
+    if (HpShark::TestGpu && testParams.IsMpirEnabled()) {
         std::cout << testName << ": GPU per-iteration z/dzdc tolerance "
                   << (gpuWithinTolerance && gpuCompletedPeriod ? "PASS" : "FAIL") << std::endl;
     }
@@ -501,7 +504,7 @@ RunNewtonRaphsonTest(TestTracker &Tests,
     }
 
     // Check per-iteration z/dzdc tolerance
-    if (testParams.m_TestReferenceImpl) {
+    if (testParams.m_TestReferenceImpl && testParams.IsMpirEnabled()) {
         std::string tolName = std::string(testName) + "_CpuPerIterTolerance";
         char tolStr[256];
         gmp_snprintf(tolStr, sizeof(tolStr), "2^-(exponent:%d)", toleranceBits);
@@ -514,7 +517,10 @@ RunNewtonRaphsonTest(TestTracker &Tests,
     }
 
     if constexpr (HpShark::TestGpu) {
-        std::string tolName = std::string(testName) + "_GpuPerIterTolerance";
+        std::string tolName = std::string(testName) +
+                              (testParams.IsMpirEnabled() ? "_GpuPerIterTolerance" : "_GpuCompletion");
+        if (!testParams.IsMpirEnabled())
+            std::cout << "MPIR tolerance checks skipped (MPIR disabled).\n";
         char tolStr[256];
         gmp_snprintf(tolStr, sizeof(tolStr), "2^-(exponent:%d)", toleranceBits);
         if (gpuCompletedPeriod && gpuWithinTolerance) {
@@ -571,6 +577,7 @@ TestNewtonRaphsonView5(TestTracker &Tests,
                        int testBase,
                        const HpShark::LaunchParams &launchParams,
                        uint64_t iterCountOverride,
+                       uint32_t effectiveLimbs,
                        int numRepeats)
 {
     const char *cRealStr =
@@ -600,6 +607,7 @@ TestNewtonRaphsonView5(TestTracker &Tests,
                                                                             expectedPeriod,
                                                                             launchParams,
                                                                             iterCountOverride,
+                                                                            effectiveLimbs,
                                                                             numRepeats);
 
     mpf_clear(mpfCReal);
@@ -625,15 +633,17 @@ TestNewtonRaphsonView30(TestTracker &Tests,
     Hex64StringToMpf_Exact(strXHex, mpfCReal);
     Hex64StringToMpf_Exact(strYHex, mpfCImag);
 
-    bool result = RunNewtonRaphsonTest<SharkFloatParams, referenceOperator>(Tests,
-                                                                            testBase,
-                                                                            "NR_View30",
-                                                                            mpfCReal,
-                                                                            mpfCImag,
-                                                                            expectedPeriod,
-                                                                            launchParams,
-                                                                            iterCountOverride,
-                                                                            numRepeats);
+    bool result =
+        RunNewtonRaphsonTest<SharkFloatParams, referenceOperator>(Tests,
+                                                                  testBase,
+                                                                  "NR_View30",
+                                                                  mpfCReal,
+                                                                  mpfCImag,
+                                                                  expectedPeriod,
+                                                                  launchParams,
+                                                                  iterCountOverride,
+                                                                  SharkFloatParams::GlobalNumUint32,
+                                                                  numRepeats);
 
     mpf_clear(mpfCReal);
     mpf_clear(mpfCImag);
@@ -660,15 +670,17 @@ TestNewtonRaphsonView32(TestTracker &Tests,
     mpf_set_str(mpfCReal, strX, 10);
     mpf_set_str(mpfCImag, strY, 10);
 
-    bool result = RunNewtonRaphsonTest<SharkFloatParams, referenceOperator>(Tests,
-                                                                            testBase,
-                                                                            "NR_View32",
-                                                                            mpfCReal,
-                                                                            mpfCImag,
-                                                                            expectedPeriod,
-                                                                            launchParams,
-                                                                            iterCountOverride,
-                                                                            numRepeats);
+    bool result =
+        RunNewtonRaphsonTest<SharkFloatParams, referenceOperator>(Tests,
+                                                                  testBase,
+                                                                  "NR_View32",
+                                                                  mpfCReal,
+                                                                  mpfCImag,
+                                                                  expectedPeriod,
+                                                                  launchParams,
+                                                                  iterCountOverride,
+                                                                  SharkFloatParams::GlobalNumUint32,
+                                                                  numRepeats);
 
     mpf_clear(mpfCReal);
     mpf_clear(mpfCImag);
@@ -676,29 +688,29 @@ TestNewtonRaphsonView32(TestTracker &Tests,
 }
 
 template bool TestNewtonRaphsonView5<SharkParamsNR7, Operator::ReferenceOrbit2>(
-    TestTracker &, int, const HpShark::LaunchParams &, uint64_t, int);
+    TestTracker &, int, const HpShark::LaunchParams &, uint64_t, uint32_t, int);
 template bool TestNewtonRaphsonView5<SharkParamsNR1, Operator::ReferenceOrbit2>(
-    TestTracker &, int, const HpShark::LaunchParams &, uint64_t, int);
+    TestTracker &, int, const HpShark::LaunchParams &, uint64_t, uint32_t, int);
 template bool TestNewtonRaphsonView5<SharkParamsNR2, Operator::ReferenceOrbit2>(
-    TestTracker &, int, const HpShark::LaunchParams &, uint64_t, int);
+    TestTracker &, int, const HpShark::LaunchParams &, uint64_t, uint32_t, int);
 template bool TestNewtonRaphsonView5<SharkParamsNR3, Operator::ReferenceOrbit2>(
-    TestTracker &, int, const HpShark::LaunchParams &, uint64_t, int);
+    TestTracker &, int, const HpShark::LaunchParams &, uint64_t, uint32_t, int);
 template bool TestNewtonRaphsonView5<SharkParamsNR4, Operator::ReferenceOrbit2>(
-    TestTracker &, int, const HpShark::LaunchParams &, uint64_t, int);
+    TestTracker &, int, const HpShark::LaunchParams &, uint64_t, uint32_t, int);
 template bool TestNewtonRaphsonView5<SharkParamsNR5, Operator::ReferenceOrbit2>(
-    TestTracker &, int, const HpShark::LaunchParams &, uint64_t, int);
+    TestTracker &, int, const HpShark::LaunchParams &, uint64_t, uint32_t, int);
 template bool TestNewtonRaphsonView5<SharkParamsNR6, Operator::ReferenceOrbit2>(
-    TestTracker &, int, const HpShark::LaunchParams &, uint64_t, int);
+    TestTracker &, int, const HpShark::LaunchParams &, uint64_t, uint32_t, int);
 template bool TestNewtonRaphsonView5<SharkParamsNR8, Operator::ReferenceOrbit2>(
-    TestTracker &, int, const HpShark::LaunchParams &, uint64_t, int);
+    TestTracker &, int, const HpShark::LaunchParams &, uint64_t, uint32_t, int);
 template bool TestNewtonRaphsonView5<SharkParamsNR9, Operator::ReferenceOrbit2>(
-    TestTracker &, int, const HpShark::LaunchParams &, uint64_t, int);
+    TestTracker &, int, const HpShark::LaunchParams &, uint64_t, uint32_t, int);
 template bool TestNewtonRaphsonView5<SharkParamsNR10, Operator::ReferenceOrbit2>(
-    TestTracker &, int, const HpShark::LaunchParams &, uint64_t, int);
+    TestTracker &, int, const HpShark::LaunchParams &, uint64_t, uint32_t, int);
 template bool TestNewtonRaphsonView5<SharkParamsNR11, Operator::ReferenceOrbit2>(
-    TestTracker &, int, const HpShark::LaunchParams &, uint64_t, int);
+    TestTracker &, int, const HpShark::LaunchParams &, uint64_t, uint32_t, int);
 template bool TestNewtonRaphsonView5<SharkParamsNR12, Operator::ReferenceOrbit2>(
-    TestTracker &, int, const HpShark::LaunchParams &, uint64_t, int);
+    TestTracker &, int, const HpShark::LaunchParams &, uint64_t, uint32_t, int);
 template bool TestNewtonRaphsonView30<SharkParamsNR7, Operator::ReferenceOrbit2>(
     TestTracker &, int, const HpShark::LaunchParams &, uint64_t, int);
 template bool TestNewtonRaphsonView32<SharkParamsNR9, Operator::ReferenceOrbit2>(

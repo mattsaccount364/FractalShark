@@ -4,8 +4,8 @@
 
 #include <algorithm>
 #include <iostream>
+#include <map>
 #include <string>
-#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -29,10 +29,7 @@ TestTracker::PerTest::PerTest()
 {
 }
 
-TestTracker::TestTracker(const HpShark::TestParams &testParams)
-    : m_Tests(NumTests), m_TestParams(testParams)
-{
-}
+TestTracker::TestTracker(const HpShark::TestParams &testParams) : m_TestParams(testParams) {}
 
 const HpShark::TestParams &
 TestTracker::GetTestParams() const
@@ -44,8 +41,8 @@ bool
 TestTracker::CheckAllTestsPassed() const
 {
     // Per-variant stats (correct denominators)
-    std::unordered_map<std::string, size_t> ranByVariant;
-    std::unordered_map<std::string, size_t> failedByVariant;
+    std::map<std::string, size_t> ranByVariant;
+    std::map<std::string, size_t> failedByVariant;
 
     size_t ranTests = 0;
     size_t failedTests = 0;
@@ -54,8 +51,7 @@ TestTracker::CheckAllTestsPassed() const
     std::vector<std::pair<uint64_t, size_t>> slow; // (ms, testIndex)
     slow.reserve(m_Tests.size());
 
-    for (size_t i = 0; i < m_Tests.size(); ++i) {
-        const auto &t = m_Tests[i];
+    for (const auto &[i, t] : m_Tests) {
 
         if (!t.RanAnyVariant) {
             continue;
@@ -118,14 +114,15 @@ TestTracker::CheckAllTestsPassed() const
         for (size_t k = 0; k < topN; ++k) {
             auto ms = slow[k].first;
             auto idx = slow[k].second;
-            std::cout << "  Test " << idx << ": timeMs=" << ms << " [blocks=" << m_Tests[idx].NumBlocks
-                      << ", threadsPerBlock=" << m_Tests[idx].ThreadsPerBlock << "]\n";
+            std::cout << "  Test " << idx << ": timeMs=" << ms
+                      << " [blocks=" << m_Tests.at(idx).NumBlocks
+                      << ", threadsPerBlock=" << m_Tests.at(idx).ThreadsPerBlock << "]\n";
         }
     }
 
     if (ranTests == 0) {
         std::cout << "No tests were run.\n";
-        return true;
+        return false;
     }
 
     if (!failedByVariant.empty()) {
@@ -147,10 +144,6 @@ TestTracker::CheckAllTestsPassed() const
 void
 TestTracker::AddTime(size_t testIndex, uint64_t ms)
 {
-    if (testIndex >= m_Tests.size()) {
-        std::cerr << "AddTime: test index out of range: " << testIndex << "\n";
-        std::terminate();
-    }
     m_Tests[testIndex].TestMs = ms;
 }
 
@@ -159,10 +152,6 @@ TestTracker::MarkSuccess(const HpShark::LaunchParams *launchParams,
                          size_t testIndex,
                          const std::string &description)
 {
-    if (testIndex >= m_Tests.size()) {
-        std::cerr << "MarkSuccess: test index out of range: " << testIndex << "\n";
-        std::terminate();
-    }
 
     auto &t = m_Tests[testIndex];
     t.RanAnyVariant = true;
@@ -187,10 +176,6 @@ TestTracker::MarkFailed(const HpShark::LaunchParams *launchParams,
                         const std::string &relativeError,
                         const std::string &acceptableError)
 {
-    if (testIndex >= m_Tests.size()) {
-        std::cerr << "MarkFailed: test index out of range: " << testIndex << "\n";
-        std::terminate();
-    }
 
     auto &t = m_Tests[testIndex];
     t.RanAnyVariant = true;

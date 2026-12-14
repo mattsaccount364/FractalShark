@@ -39,14 +39,6 @@ bool ChecksumsCheck(const HpShark::LaunchParams &launchParams,
                     const DebugHostCombo<SharkFloatParams> &debugHostCombo,
                     const DebugGpuCombo &debugGpuCombo);
 
-static constexpr bool EnableTestSign1 = true;
-static constexpr bool EnableTestSign2 = true;
-static constexpr bool EnableTestSign3 = true;
-static constexpr bool EnableTestSign4 = true;
-static constexpr bool EnableTestSign5 = true;
-static constexpr bool EnableTestSign6 = true;
-static constexpr bool EnableTestSign7 = true;
-static constexpr bool EnableTestSign8 = true;
 static constexpr auto TestOutputPrecisionBits = 32;
 
 // x_(n + 1) = x_n * x_n - y_n * y_n + a
@@ -615,12 +607,13 @@ TestPerf(const HpShark::LaunchParams &launchParams,
                             hpSharkReferenceOrbit.push_back(combo.OutputIters[i]);
                         }
 
-                        if (combo.OutputIterCount == 0 &&
-                            combo.PeriodicityStatus == PeriodicityResult::Unknown) {
+                        if (combo.PeriodicityStatus == PeriodicityResult::Unknown ||
+                            (combo.OutputIterCount == 0 &&
+                             combo.PeriodicityStatus == PeriodicityResult::Continue)) {
                             Tests.MarkFailed(&launchParams,
                                              testNum,
                                              "GPU reference orbit progress",
-                                             "GPU reference orbit made no progress",
+                                             "unknown status or no progress",
                                              "a nonzero iteration count or a terminal result");
                             break;
                         }
@@ -631,11 +624,6 @@ TestPerf(const HpShark::LaunchParams &launchParams,
                                 combo.PeriodicityStatus == PeriodicityResult::Unknown || // error
                                 totalExecutedIters >= numIters) {
 
-                                // Sanity check: if periodicity is enabled, we should never exit
-                                // with "Unknown"
-                                if (combo.PeriodicityStatus == PeriodicityResult::Unknown) {
-                                    Environment::DebugBreakpoint();
-                                }
                             } else {
                                 continue;
                             }
@@ -701,7 +689,11 @@ TestPerf(const HpShark::LaunchParams &launchParams,
                         std::cout << "Error: Host and GPU reference orbit size mismatch: host="
                                   << hostReferenceOrbit.size() << " gpu=" << hpSharkReferenceOrbit.size()
                                   << std::endl;
-                        Environment::DebugBreakpoint();
+                        Tests.MarkFailed(&launchParams,
+                                         testNum,
+                                         "Orbit comparison",
+                                         "mismatch",
+                                         "matching orbit, status and count");
                     } else {
                         bool orbitMatch = true;
                         for (size_t i = 0; i < hostReferenceOrbit.size(); ++i) {
@@ -737,7 +729,11 @@ TestPerf(const HpShark::LaunchParams &launchParams,
                                     << std::endl;
 
                                 orbitMatch = false;
-                                Environment::DebugBreakpoint();
+                                Tests.MarkFailed(&launchParams,
+                                                 testNum,
+                                                 "Orbit comparison",
+                                                 "mismatch",
+                                                 "matching orbit, status and count");
                                 break;
                             }
                         }
@@ -753,7 +749,11 @@ TestPerf(const HpShark::LaunchParams &launchParams,
                             std::cout << "Error: MPIR host and CPU ref orbit size mismatch: mpir="
                                       << hostReferenceOrbit.size()
                                       << " cpuRef=" << cpuRefOrbitResult->Orbit.size() << std::endl;
-                            Environment::DebugBreakpoint();
+                            Tests.MarkFailed(&launchParams,
+                                             testNum,
+                                             "Orbit comparison",
+                                             "mismatch",
+                                             "matching orbit, status and count");
                         } else {
                             bool cpuOrbitMatch = true;
                             for (size_t i = 0; i < hostReferenceOrbit.size(); ++i) {
@@ -776,7 +776,11 @@ TestPerf(const HpShark::LaunchParams &launchParams,
                                               << " cpu.y=" << cpuValY.template ToString<false>()
                                               << std::endl;
                                     cpuOrbitMatch = false;
-                                    Environment::DebugBreakpoint();
+                                    Tests.MarkFailed(&launchParams,
+                                                     testNum,
+                                                     "Orbit comparison",
+                                                     "mismatch",
+                                                     "matching orbit, status and count");
                                     break;
                                 }
                             }
@@ -793,7 +797,11 @@ TestPerf(const HpShark::LaunchParams &launchParams,
                                 << PeriodicityStrResult(hostPeriodicityResult)
                                 << " cpuRef=" << PeriodicityStrResult(cpuRefOrbitResult->PeriodResult)
                                 << std::endl;
-                            Environment::DebugBreakpoint();
+                            Tests.MarkFailed(&launchParams,
+                                             testNum,
+                                             "Orbit comparison",
+                                             "mismatch",
+                                             "matching orbit, status and count");
                         }
 
                         if (cpuRefOrbitResult->IterationsExecuted != hostIterationsExecuted) {
@@ -801,7 +809,11 @@ TestPerf(const HpShark::LaunchParams &launchParams,
                                       << hostIterationsExecuted
                                       << " cpuRef=" << cpuRefOrbitResult->IterationsExecuted
                                       << std::endl;
-                            Environment::DebugBreakpoint();
+                            Tests.MarkFailed(&launchParams,
+                                             testNum,
+                                             "Orbit comparison",
+                                             "mismatch",
+                                             "matching orbit, status and count");
                         }
                     }
 
@@ -819,7 +831,11 @@ TestPerf(const HpShark::LaunchParams &launchParams,
                                   << PeriodicityStrResult(combo.PeriodicityStatus) << std::endl;
                         std::cout << "Escape iteration mismatch: host=" << hostIterationsExecuted
                                   << " gpu=" << totalExecutedIters << std::endl;
-                        Environment::DebugBreakpoint();
+                        Tests.MarkFailed(&launchParams,
+                                         testNum,
+                                         "Orbit comparison",
+                                         "mismatch",
+                                         "matching orbit, status and count");
                     } else {
                         std::cout << "Periodicity status: "
                                   << PeriodicityStrResult(combo.PeriodicityStatus) << std::endl;
@@ -837,7 +853,11 @@ TestPerf(const HpShark::LaunchParams &launchParams,
                         std::cout << "Error: CPU ref and GPU orbit size mismatch: cpuRef="
                                   << cpuRefOrbitResult->Orbit.size()
                                   << " gpu=" << hpSharkReferenceOrbit.size() << std::endl;
-                        Environment::DebugBreakpoint();
+                        Tests.MarkFailed(&launchParams,
+                                         testNum,
+                                         "Orbit comparison",
+                                         "mismatch",
+                                         "matching orbit, status and count");
                     } else {
                         bool cpuGpuOrbitMatch = true;
                         for (size_t i = 0; i < cpuRefOrbitResult->Orbit.size(); ++i) {
@@ -859,7 +879,11 @@ TestPerf(const HpShark::LaunchParams &launchParams,
                                           << " gpu.y=" << gpuValY.template ToString<false>()
                                           << std::endl;
                                 cpuGpuOrbitMatch = false;
-                                Environment::DebugBreakpoint();
+                                Tests.MarkFailed(&launchParams,
+                                                 testNum,
+                                                 "Orbit comparison",
+                                                 "mismatch",
+                                                 "matching orbit, status and count");
                                 break;
                             }
                         }
@@ -875,14 +899,22 @@ TestPerf(const HpShark::LaunchParams &launchParams,
                                   << PeriodicityStrResult(cpuRefOrbitResult->PeriodResult)
                                   << " gpu=" << PeriodicityStrResult(combo.PeriodicityStatus)
                                   << std::endl;
-                        Environment::DebugBreakpoint();
+                        Tests.MarkFailed(&launchParams,
+                                         testNum,
+                                         "Orbit comparison",
+                                         "mismatch",
+                                         "matching orbit, status and count");
                     }
 
                     if (cpuRefOrbitResult->IterationsExecuted != totalExecutedIters) {
                         std::cout << "Error: CPU ref vs GPU iteration count mismatch: cpuRef="
                                   << cpuRefOrbitResult->IterationsExecuted
                                   << " gpu=" << totalExecutedIters << std::endl;
-                        Environment::DebugBreakpoint();
+                        Tests.MarkFailed(&launchParams,
+                                         testNum,
+                                         "Orbit comparison",
+                                         "mismatch",
+                                         "matching orbit, status and count");
                     }
                 }
 
@@ -891,7 +923,11 @@ TestPerf(const HpShark::LaunchParams &launchParams,
                         (totalExecutedIters != static_cast<uint64_t>(expectedPeriod))) {
                         std::cout << "Error: Expected result iters " << expectedPeriod << " but got "
                                   << totalExecutedIters << std::endl;
-                        Environment::DebugBreakpoint();
+                        Tests.MarkFailed(&launchParams,
+                                         testNum,
+                                         "Orbit comparison",
+                                         "mismatch",
+                                         "matching orbit, status and count");
                     }
                 }
 
@@ -991,9 +1027,6 @@ CheckAgainstHost(const HpShark::LaunchParams &launchParams,
 {
     bool res = DiffAgainstHost<SharkFloatParams, sharkOperator>(
         launchParams, Tests, testNum, numTerms, name, mpfHostResult, gpuResult);
-    if (!res) {
-        Environment::DebugBreakpoint();
-    };
 
     return res;
 }
@@ -1043,13 +1076,11 @@ ChecksumsCheck(const HpShark::LaunchParams &launchParams,
         if (totalMultiplyCountGpu != debugHostCombo.MultiplyCounts.multiplyCount) {
             std::cerr << "Error: GPU total count does not match host count!" << std::endl;
             ChecksumFailure = true;
-            Environment::DebugBreakpoint();
         }
 
         if (totalMultiplyCountResults != launchParams.TotalThreads) {
             std::cerr << "Error: Total results does not match expected number of threads!" << std::endl;
             ChecksumFailure = true;
-            Environment::DebugBreakpoint();
         }
 
         // Print full array
@@ -1160,15 +1191,13 @@ ChecksumsCheck(const HpShark::LaunchParams &launchParams,
                 std::cerr << "Convolution: " << static_cast<int>(host.Convolution) << std::endl;
 
                 ChecksumFailure = true;
-
-                Environment::DebugBreakpoint();
             }
         }
     }
 
     if (ChecksumFailure) {
         std::cerr << "Checksum test failed" << std::endl;
-        Environment::DebugBreakpoint();
+
     } else if constexpr (HpShark::DebugChecksums) {
         std::cout << "Checksum test passed" << std::endl;
     } else {
@@ -1197,11 +1226,6 @@ CheckGPUResult(const HpShark::LaunchParams &launchParams,
         } else {
             std::cout << "GPU High Precision succeeded" << std::endl;
         }
-    }
-
-    if (!testSucceeded) {
-        // If the test failed, we should break into the debugger
-        Environment::DebugBreakpoint();
     }
 
     return testSucceeded;
@@ -1297,15 +1321,15 @@ TestCoreReferenceOrbit(const HpShark::LaunchParams &launchParams,
     DebugHostCombo<SharkFloatParams> debugHostCombo{};
     DebugGpuCombo debugGpuCombo{};
     typename SharkFloatParams::Float emptyRadius{};
-    auto preparedTables =
-        HpShark::PrepareOrLoadHpSharkReferenceTables<SharkFloatParams>(launchParams,
-                                                                       aNum,
-                                                                       bNum,
-                                                                       SharkFloatParams::GlobalNumUint32,
-                                                                       testNum,
-                                                                       0,
-                                                                       reference2MinFusedStages,
-                                                                       reference2MaxFusedStages);
+    auto preparedTables = HpShark::PrepareOrLoadHpSharkReferenceTables<SharkFloatParams>(
+        launchParams,
+        aNum,
+        bNum,
+        SharkFloatParams::GlobalNumUint32,
+        0 /* tables depend on precision and stages only */,
+        0,
+        reference2MinFusedStages,
+        reference2MaxFusedStages);
 
     // Test the HpSharkFloat CPU reference implementation against MPIR.
     if (Tests.GetTestParams().m_TestReferenceImpl) {
@@ -1500,8 +1524,14 @@ TestTernaryOperatorTwoNumbersRaw(const HpShark::LaunchParams &launchParams,
         // With three numbers, there are 8 combinations of signs
         //
 
-        if constexpr (EnableTestSign1) {
+        // The optional fourth and fifth inputs mirror the signs of the first pair.
+        for (unsigned mask = 0; mask < 8; ++mask) {
             resetCopy();
+            for (size_t index = 0; index < mpfInputLen; ++index) {
+                if (mask & (1u << (index % 3))) {
+                    negateMpfAndHp(mpfXCopy[index], xNumCopy[index]);
+                }
+            }
             printTest(testNum);
             TestTernaryOperatorTwoNumbersRawNoSignChange<SharkFloatParams, sharkOperator>(
                 launchParams,
@@ -1512,138 +1542,7 @@ TestTernaryOperatorTwoNumbersRaw(const HpShark::LaunchParams &launchParams,
                 mpfInputLen,
                 reference2MinFusedStages,
                 reference2MaxFusedStages);
-            testNum++;
-        }
-
-        if constexpr (EnableTestSign2) {
-            resetCopy();
-            negateMpfAndHp(mpfXCopy[0], xNumCopy[0]);
-            negateMpfAndHp(mpfXCopy[3], xNumCopy[3]);
-
-            printTest(testNum);
-            TestTernaryOperatorTwoNumbersRawNoSignChange<SharkFloatParams, sharkOperator>(
-                launchParams,
-                Tests,
-                testNum,
-                xNumCopy,
-                mpfXCopy.get(),
-                mpfInputLen,
-                reference2MinFusedStages,
-                reference2MaxFusedStages);
-            testNum++;
-        }
-
-        if constexpr (EnableTestSign3) {
-            resetCopy();
-            negateMpfAndHp(mpfXCopy[1], xNumCopy[1]);
-            negateMpfAndHp(mpfXCopy[4], xNumCopy[4]);
-
-            printTest(testNum);
-            TestTernaryOperatorTwoNumbersRawNoSignChange<SharkFloatParams, sharkOperator>(
-                launchParams,
-                Tests,
-                testNum,
-                xNumCopy,
-                mpfXCopy.get(),
-                mpfInputLen,
-                reference2MinFusedStages,
-                reference2MaxFusedStages);
-            testNum++;
-        }
-
-        if constexpr (EnableTestSign4) {
-            resetCopy();
-            negateMpfAndHp(mpfXCopy[0], xNumCopy[0]);
-            negateMpfAndHp(mpfXCopy[1], xNumCopy[1]);
-
-            negateMpfAndHp(mpfXCopy[3], xNumCopy[3]);
-            negateMpfAndHp(mpfXCopy[4], xNumCopy[4]);
-
-            printTest(testNum);
-            TestTernaryOperatorTwoNumbersRawNoSignChange<SharkFloatParams, sharkOperator>(
-                launchParams,
-                Tests,
-                testNum,
-                xNumCopy,
-                mpfXCopy.get(),
-                mpfInputLen,
-                reference2MinFusedStages,
-                reference2MaxFusedStages);
-            testNum++;
-        }
-
-        if constexpr (EnableTestSign5) {
-            resetCopy();
-            negateMpfAndHp(mpfXCopy[2], xNumCopy[2]);
-
-            printTest(testNum);
-            TestTernaryOperatorTwoNumbersRawNoSignChange<SharkFloatParams, sharkOperator>(
-                launchParams,
-                Tests,
-                testNum,
-                xNumCopy,
-                mpfXCopy.get(),
-                mpfInputLen,
-                reference2MinFusedStages,
-                reference2MaxFusedStages);
-            testNum++;
-        }
-
-        if constexpr (EnableTestSign6) {
-            resetCopy();
-            negateMpfAndHp(mpfXCopy[0], xNumCopy[0]);
-            negateMpfAndHp(mpfXCopy[2], xNumCopy[2]);
-            negateMpfAndHp(mpfXCopy[3], xNumCopy[3]);
-
-            printTest(testNum);
-            TestTernaryOperatorTwoNumbersRawNoSignChange<SharkFloatParams, sharkOperator>(
-                launchParams,
-                Tests,
-                testNum,
-                xNumCopy,
-                mpfXCopy.get(),
-                mpfInputLen,
-                reference2MinFusedStages,
-                reference2MaxFusedStages);
-        }
-
-        if constexpr (EnableTestSign7) {
-            resetCopy();
-            negateMpfAndHp(mpfXCopy[1], xNumCopy[1]);
-            negateMpfAndHp(mpfXCopy[2], xNumCopy[2]);
-            negateMpfAndHp(mpfXCopy[4], xNumCopy[4]);
-
-            printTest(testNum);
-            TestTernaryOperatorTwoNumbersRawNoSignChange<SharkFloatParams, sharkOperator>(
-                launchParams,
-                Tests,
-                testNum,
-                xNumCopy,
-                mpfXCopy.get(),
-                mpfInputLen,
-                reference2MinFusedStages,
-                reference2MaxFusedStages);
-        }
-
-        if constexpr (EnableTestSign8) {
-            resetCopy();
-            negateMpfAndHp(mpfXCopy[0], xNumCopy[0]);
-            negateMpfAndHp(mpfXCopy[1], xNumCopy[1]);
-            negateMpfAndHp(mpfXCopy[2], xNumCopy[2]);
-
-            negateMpfAndHp(mpfXCopy[3], xNumCopy[3]);
-            negateMpfAndHp(mpfXCopy[4], xNumCopy[4]);
-
-            printTest(testNum);
-            TestTernaryOperatorTwoNumbersRawNoSignChange<SharkFloatParams, sharkOperator>(
-                launchParams,
-                Tests,
-                testNum,
-                xNumCopy,
-                mpfXCopy.get(),
-                mpfInputLen,
-                reference2MinFusedStages,
-                reference2MaxFusedStages);
+            ++testNum;
         }
 
     } else {
@@ -1749,62 +1648,13 @@ TestTernaryOperatorTwoNumbers(const HpShark::LaunchParams &launchParams,
     // With three numbers, there are 8 combinations of signs
     //
 
-    if constexpr (EnableTestSign1) {
+    for (unsigned mask = 0; mask < 8; ++mask) {
         printTest(testNum);
         resetCopy();
-        curTest();
-    }
-
-    if constexpr (EnableTestSign2) {
-        printTest(testNum);
-        resetCopy();
-
-        mpf_neg(mpfCopy[0], mpfCopy[0]);
-        curTest();
-    }
-
-    if constexpr (EnableTestSign3) {
-        printTest(testNum);
-        resetCopy();
-        mpf_neg(mpfCopy[1], mpfCopy[1]);
-        curTest();
-    }
-
-    if constexpr (EnableTestSign4) {
-        printTest(testNum);
-        resetCopy();
-        mpf_neg(mpfCopy[0], mpfCopy[0]);
-        mpf_neg(mpfCopy[1], mpfCopy[1]);
-    }
-
-    if constexpr (EnableTestSign5) {
-        printTest(testNum);
-        resetCopy();
-        mpf_neg(mpfCopy[2], mpfCopy[2]);
-        curTest();
-    }
-
-    if constexpr (EnableTestSign6) {
-        printTest(testNum);
-        resetCopy();
-        mpf_neg(mpfCopy[0], mpfCopy[0]);
-        mpf_neg(mpfCopy[2], mpfCopy[2]);
-    }
-
-    if constexpr (EnableTestSign7) {
-        printTest(testNum);
-        resetCopy();
-        mpf_neg(mpfCopy[1], mpfCopy[1]);
-        mpf_neg(mpfCopy[2], mpfCopy[2]);
-        curTest();
-    }
-
-    if constexpr (EnableTestSign8) {
-        printTest(testNum);
-        resetCopy();
-        mpf_neg(mpfCopy[0], mpfCopy[0]);
-        mpf_neg(mpfCopy[1], mpfCopy[1]);
-        mpf_neg(mpfCopy[2], mpfCopy[2]);
+        for (size_t index = 0; index < 3; ++index) {
+            if (mask & (1u << index))
+                mpf_neg(mpfCopy[index], mpfCopy[index]);
+        }
         curTest();
     }
 
@@ -2645,7 +2495,7 @@ TestBinaryOperatorPerf(const HpShark::LaunchParams &launchParams,
         case BasicCorrectnessMode::PerfSingleRef:
             for (int i = 0; i < numIters; ++i) {
                 TestPerfRandom<SharkParamsNP7, sharkOperator>(
-                    launchParams, Tests, testBase + 1, internalTestLoopCount);
+                    launchParams, Tests, testBase + i, internalTestLoopCount);
             }
             break;
 
@@ -2760,7 +2610,7 @@ uint32_t
 GetMinimumFullReferencePerfEffectiveLimbs(Operator referenceOperator, uint32_t storageLimbs)
 {
     (void)referenceOperator;
-    return storageLimbs / 2u + 1u;
+    return MinimumEffectiveLimbs(storageLimbs);
 }
 
 uint32_t
@@ -2889,7 +2739,8 @@ TestFullReferencePerfView(TestTracker &Tests,
         mpf_t mpfZ;
         mpf_t mpfRadiusY;
         mpf_init(mpfZ);
-        mpf_init(mpfRadiusY);
+        if (viewOverride)
+            mpf_init(mpfRadiusY);
 
         if (viewOverride && viewOverride->m_InputEncoding == FullReferencePerfInputEncoding::ExactHex) {
             Hex64StringToMpf_Exact(viewOverride->m_Num1Hex, mpfX);
@@ -3197,6 +3048,8 @@ TestAllBinaryOp(int testBase, const HpShark::TestParams &testParams)
     }
 
     {
+        // Each exponent needs eight independent sign IDs, including repeated boundary probes.
+        int exponentCase = testBase + 3000;
         static constexpr auto SpecificTest1 = -129;
         static constexpr auto SpecificTest2 = -128;
         static constexpr auto SpecificTest3 = -127;
@@ -3204,12 +3057,24 @@ TestAllBinaryOp(int testBase, const HpShark::TestParams &testParams)
         static constexpr auto SpecificTest5 = 255;
         static constexpr auto SpecificTest6 = 256;
 
-        TestTernarySpecial21<SharkFloatParams, sharkOperator>(launchParams, Tests, 0, SpecificTest1);
-        TestTernarySpecial21<SharkFloatParams, sharkOperator>(launchParams, Tests, 0, SpecificTest2);
-        TestTernarySpecial21<SharkFloatParams, sharkOperator>(launchParams, Tests, 0, SpecificTest3);
-        TestTernarySpecial21<SharkFloatParams, sharkOperator>(launchParams, Tests, 0, SpecificTest4);
-        TestTernarySpecial21<SharkFloatParams, sharkOperator>(launchParams, Tests, 0, SpecificTest5);
-        TestTernarySpecial21<SharkFloatParams, sharkOperator>(launchParams, Tests, 0, SpecificTest6);
+        TestTernarySpecial21<SharkFloatParams, sharkOperator>(
+            launchParams, Tests, exponentCase, SpecificTest1);
+        exponentCase += 8;
+        TestTernarySpecial21<SharkFloatParams, sharkOperator>(
+            launchParams, Tests, exponentCase, SpecificTest2);
+        exponentCase += 8;
+        TestTernarySpecial21<SharkFloatParams, sharkOperator>(
+            launchParams, Tests, exponentCase, SpecificTest3);
+        exponentCase += 8;
+        TestTernarySpecial21<SharkFloatParams, sharkOperator>(
+            launchParams, Tests, exponentCase, SpecificTest4);
+        exponentCase += 8;
+        TestTernarySpecial21<SharkFloatParams, sharkOperator>(
+            launchParams, Tests, exponentCase, SpecificTest5);
+        exponentCase += 8;
+        TestTernarySpecial21<SharkFloatParams, sharkOperator>(
+            launchParams, Tests, exponentCase, SpecificTest6);
+        exponentCase += 8;
 
         for (auto i = HpSharkReferenceSpecial21MinExponentOverride;
              i < HpSharkReferenceSpecial21MaxExponentOverride;
@@ -3218,7 +3083,8 @@ TestAllBinaryOp(int testBase, const HpShark::TestParams &testParams)
                 std::cout << "Exponent adjustment: " << i << std::endl;
             }
 
-            TestTernarySpecial21<SharkFloatParams, sharkOperator>(launchParams, Tests, 0, i);
+            TestTernarySpecial21<SharkFloatParams, sharkOperator>(launchParams, Tests, exponentCase, i);
+            exponentCase += 8;
         }
     }
     // #endif
@@ -3232,7 +3098,7 @@ TestAllBinaryOp(int testBase, const HpShark::TestParams &testParams)
         for (auto i = 0; i < 1000; i += 10) {
             HpShark::LaunchParams randomizedlaunchParams{};
 
-            if (i % 2 == 0) {
+            if ((i / 10) % 2 == 0) {
                 x->GenerateRandomNumber();
                 y->GenerateRandomNumber();
                 z->GenerateRandomNumber();

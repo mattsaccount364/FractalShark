@@ -20,13 +20,13 @@ FractalShark includes several innovations relative to most other Mandelbrot rend
 
 FractalShark includes a working **GPU-accelerated reference orbit implementation**. To my knowledge, this implementation is unique in the context of accelerating Mandelbrot rendering. The active Ref2/v2 implementation evaluates the complete high-precision recurrence in one persistent fused CUDA kernel. It uses Number Theoretic Transforms, fused pointwise recurrence algebra, signed carry propagation, and normalization to accelerate work that is traditionally CPU-bound.
 
-The number theoretic transform is a spectacular mechanism for exploiting GPU-level parallelism in the reference orbit calculation.  Its convolution structure is similar to that of the FFT, but it avoids tricky precision issues associated with floating point.  FractalShark's implementation is taylored specifically for the Mandelbrot recurrence, and exploits as much as possible from its structure.  The implementation does nevertheless provide a nice demonstration of using the NTT for high-precision multiplies in CUDA.
+The number theoretic transform is a spectacular mechanism for exploiting GPU-level parallelism in the reference orbit calculation.  Its convolution structure is similar to that of the FFT, but it avoids tricky precision issues associated with floating point.  FractalShark's implementation is tailored specifically for the Mandelbrot recurrence, and exploits as much as possible from its structure.  The implementation does nevertheless provide a nice demonstration of using the NTT for high-precision multiplies in CUDA.
 
 As of v0.532, at a precision of 16384 32-bit limbs (≈ 158,000 decimal digits), my benchmark runs found that this GPU reference orbit implementation outperformed the existing multithreaded MPIR + AVX-2 CPU reference orbit by approximately **10× on an RTX 4090**.  The built-in View where I observed a clear benefit to the GPU-accelerated approach is View #30, which uses 16384 32-bit limbs internally.  My RTX 5090 measured slightly slower than the 4090, at ~9× faster than the existing FractalShark multithreaded CPU-based reference orbit calculator.
 
 The new v0.54 version rearchitects the reference orbit/newton-raphson implementation to improve performance further.  On the rtx 5090, I'm seeing 70x better perf at 16384 32-bit limbs vs. a single-threaded reference orbit implementation using the AVX-2 MPIR implementation.  I just realized my multithreaded CPU test is broken and I don't have the 4090 any more, so I don't have a comparable result vs. before, but the results do look promising.  Even assuming we speed up the single-threaded implementation by 3x the naive implementation here, the new GPU-accelerated design appears to easily best it.
 
-The implementation works and remains under active development, as does the rest of the project.  To try it, you'll need an RTX 2xxx series or newer, e.g. RTX 3xxx/4xxx/5xxx should all work with recent drivers.  Then, start FractalShark, manually choose the `HDRx32 GPU - LAv2` kernel, and under Perturbation choose GPU-Accelerated Reference Orbit.  Then try e.g. View #5 to see it render.  (See FractalShark.pdf §§13 and 17 for details on reference orbit computation and GPU arithmetic.)
+The implementation works and remains under active development, as does the rest of the project.  To try it, you'll need an RTX 2xxx series or newer, e.g. RTX 3xxx/4xxx/5xxx should all work with recent drivers.  Then, start FractalShark, manually choose the `HDRx32 GPU - LAv2` kernel, and under Perturbation choose GPU-Accelerated Reference Orbit.  Then try e.g. View #5 to see it render.  (See FractalShark.pdf §§14 and 22 for details on reference orbit computation and GPU arithmetic.)
 
 In my measurements, Ref2/v2 supersedes the older v1 multiply/add implementation and is substantially faster.  FractalShark now includes an example "minibrot" at ~1e650452 depth, found using this GPU-accelerated implementation.  The Internet is full of nonsense about "deepest ever" Mandelbrot rendering.  If you can identify a mini-mandelbrot at a depth deeper than this one, please post the coordinates somewhere, and I'd be happy to (a) include it in FractalShark as an example after confirming it's real, and (b) update this paragraph.
 
@@ -40,7 +40,7 @@ Several of these approaches appear to be undocumented or unpublished elsewhere, 
 
 FractalShark includes **two CUDA implementations of linear approximation**, a relatively recent technique for achieving high-performance deep-zoom rendering that builds on perturbation.
 
-I have not found another public CUDA implementation of this technique. The CUDA implementation here is ported from **FractalZoomer**, and ultimately originated from work by **Claude** and **Zhuoran**. FractalShark adapts and extends these ideas within a CUDA-centric architecture.  (See FractalShark.pdf §12 for approximation algorithms.)
+I have not found another public CUDA implementation of this technique. The CUDA implementation here is ported from **FractalZoomer**, and ultimately originated from work by **Claude** and **Zhuoran**. FractalShark adapts and extends these ideas within a CUDA-centric architecture.  (See FractalShark.pdf §§12–13 for approximation algorithms.)
 
 ### 4. Multithreaded high-performance CPU reference orbit calculation
 
@@ -52,7 +52,7 @@ The new MT9 (9-thread) path uses a clever dynamic-precision strategy combined wi
 
 Additional CPU-based reference orbit optimizations are possible, but remain unexplored; a bespoke AVX-512 implementation may beat FractalShark in its current form. The GPU-accelerated approach above may win at higher zoom depths, depending on the workload and hardware.
 
-This subsystem also includes a **custom memory allocator** supporting an optional *perturbed perturbation* mode, in which intermediate-resolution reference orbit values are cached and reused across successive zooms.  (See FractalShark.pdf §13 for reference orbit computation details.)
+This subsystem also includes a **custom memory allocator** supporting an optional *perturbed perturbation* mode, in which intermediate-resolution reference orbit values are cached and reused across successive zooms.  (See FractalShark.pdf §§14–16 for reference orbit computation details.)
 
 ### 5. Custom “2×32 + exponent” numeric type
 
@@ -66,19 +66,19 @@ This implementation is **CUDA-only**; on CPUs, native 64-bit floating-point arit
 
 FractalShark supports **reference orbit compression**.
 
-This idea was first implemented in Imagina for saving and loading reference orbits. FractalShark extends Zhuoran’s approach to **runtime per-pixel rendering**, decompressing reference orbit segments on demand during rendering.  In one high-period test case (period 600,000,000), this reduced memory usage by multiple gigabytes; the exact savings depend on the orbit and compression settings.  (See FractalShark.pdf §14 for compression details.)  FractalShark's reference orbit compression allows it to save/load Imagina-compatible save files, which include the compressed reference orbit and allow for a compact representation of a point of interest. The file format is described in Appendix B.6.
+This idea was first implemented in Imagina for saving and loading reference orbits. FractalShark extends Zhuoran’s approach to **runtime per-pixel rendering**, decompressing reference orbit segments on demand during rendering.  In one high-period test case (period 600,000,000), this reduced memory usage by multiple gigabytes; the exact savings depend on the orbit and compression settings.  (See FractalShark.pdf §15 for compression details.)  FractalShark's reference orbit compression allows it to save/load Imagina-compatible save files, which include the compressed reference orbit and allow for a compact representation of a point of interest. The file format is described in Appendix B.8.
 
 ### 7. Feature Finder / periodic point detection
 
 FractalShark includes a **Feature Finder** that locates periodic points (minibrots, fixed points, etc.) in the Mandelbrot set. Right-click on a point of interest and the Feature Finder will attempt to identify its period and refine its coordinates using Newton-Raphson iteration at high precision. It supports multiple evaluation modes — Direct, Perturbation Theory, and Linear Approximation — each with an optional grid-scanning variant that searches a neighborhood around the clicked point for the best candidate. The design is loosely inspired by similar functionality in Imagina.
 
-The Newton-Raphson inner loop can run entirely on the GPU inside the same fused NTT recurrence and shared synchronization schedule as reference-orbit computation. To my knowledge, no other Mandelbrot renderer performs Newton-Raphson periodic-point refinement using GPU-accelerated high-precision arithmetic.  (See FractalShark.pdf §18 for Feature Finder algorithms.)
+The Newton-Raphson inner loop can run entirely on the GPU inside the same fused NTT recurrence and shared synchronization schedule as reference-orbit computation. To my knowledge, no other Mandelbrot renderer performs Newton-Raphson periodic-point refinement using GPU-accelerated high-precision arithmetic.  (See FractalShark.pdf §23 for Feature Finder algorithms.)
 
 The Feature Finder has also located an ultra-deep minibrot in View #34 at the documented depth of `1e650452`, currently the deepest built-in example in this repository. It was found using GPU-accelerated Newton-Raphson together with the CUDA-accelerated reference orbit implementation. This is an example of what is possible when high-precision reference-orbit computation is accelerated on the GPU. If you know of a deeper minibrot, please send me the coordinates.
 
 ### 8. GPU antialiasing and post-processing
 
-GPU render algorithms perform **supersampled antialiasing on the GPU**: each pixel is rendered at higher resolution and downsampled to suppress the spatial aliasing that arises when intricate fractal detail falls below pixel scale. Iteration counts are mapped to colors via a **palette-based coloring system**, and per-frame iteration-count statistics are gathered via parallel GPU reduction. CPU render algorithms perform the corresponding color conversion and supersampled averaging on the host.  (See FractalShark.pdf §19 for post-iteration processing details.)
+GPU render algorithms perform **supersampled antialiasing on the GPU**: each pixel is rendered at higher resolution and downsampled to suppress the spatial aliasing that arises when intricate fractal detail falls below pixel scale. Iteration counts are mapped to colors via a **palette-based coloring system**, and per-frame iteration-count statistics are gathered via parallel GPU reduction. CPU render algorithms perform the corresponding color conversion and supersampled averaging on the host.  (See FractalShark.pdf §24 for post-iteration processing details.)
 
 ## CUDA? What are the system requirements?
 
@@ -100,7 +100,7 @@ GPU render algorithms perform **supersampled antialiasing on the GPU**: each pix
 The `Notes/` directory contains a detailed technical document ([FractalShark.pdf](https://github.com/mattsaccount364/FractalShark/releases/latest/download/FractalShark.pdf)) covering algorithms, data structures, and implementation decisions. It is organized into four parts:
 
 - **Part I — Rendering Algorithms**: pixel-to-parameter mapping, HDR floating-point types, perturbation theory, and linear/bilinear approximation.
-- **Part II — Reference Orbit Computation**: CPU and GPU reference orbit backends, NTT-based GPU arithmetic, and the Feature Finder.
+- **Part II — Reference Orbit Computation**: CPU and GPU reference orbit backends, NTT-based GPU arithmetic, and the Feature Finder. It also covers Lean proofs for reference orbits, the Feature Finder, and LA v2.
 - **Part III — Supporting Infrastructure**: the render pipeline (antialiasing, coloring, threading), and the memory system.
 - **Part IV — Further Techniques**: design decisions and future directions.
 - **Appendices**: a user guide, development notes, the OpenGL display pipeline, the Imagina-compatible orbit format, and cross-platform considerations.
@@ -119,6 +119,7 @@ The document is a work in progress — some sections are still being revised and
 - Run it. If you get a blank screen or error message and believe you meet the system requirements then let me know and I'll speculate about the problem.
 - Right-click to get a pop-up menu. Some of the options are buggy and will just crash/misbehave but most of the basic things should be fine.
 - Left-click/drag to zoom in on a box. Alternatively, use hot keys: `z` to zoom in at mouse cursor, `shift+Z` to zoom out a bit, `b` to go back, `-` to decrease iterations, or `=` to increase iterations by 24×.
+- To set the reference orbit precision in bits, choose `Perturbation → Override Reference Orbit Precision…`. Enter `0` to restore automatic precision.
 - Look at the FractalShark.pdf distributed with newer releases. The user guide is Appendix A; look in the table of contents. The rest of it you can ignore unless you're motivated.
 
 ## Can I use CPU-only rendering and try it without an NVIDIA card?
@@ -278,10 +279,11 @@ and raw iteration regression renders in full, LA-only, and compressed modes;
 running it requires CUDA hardware. It is not part of the portable CPU test run.
 
 LA runtime rows use the same compact layout on the CPU and GPU. For HDR-float with 32-bit indices,
-rows occupy 52 bytes and stage descriptors occupy 16 bytes. Matching-type GPU uploads retain the
-bulk copy with compile-time layout checks. `MinMag` and per-row `LAThresholdC` live in parallel
-construction storage that is released after setup; each stage retains its first row's threshold.
-Native reference caches use version 0.545 and reject older versions. Imagina interchange formats
+rows occupy 60 bytes and stage descriptors occupy 16 bytes. Matching-type GPU uploads retain the
+bulk copy with compile-time layout checks. Each row retains its own `LAThresholdC`, and each
+stage caches its first row's threshold for early rejection. Only construction needs `MinMag`.
+Native reference caches use format `0.547`. The loader removes confirmed obsolete `0.545` and
+`0.546` cache entries. Imagina interchange formats
 retain their existing representation.
 
 If the Linux splash screen is missing in a local source build, check `file Pics/FractalShark.png`.  It should report PNG image data; `ASCII text` means Git LFS assets were not materialized, so run `git lfs pull`.

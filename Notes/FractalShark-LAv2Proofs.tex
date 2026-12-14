@@ -2484,6 +2484,288 @@ directory containing the anchors and the output root. Run
 \code{LAConstruction25Rounding} and pass its export directory to
 \code{--rounding}.
 
+\subsection{From a published reference to a stored LA count}
+\label{subsec:la-v3-pipeline}
+
+To use the reference result in \cref{subsec:gpu-packed-orbit},
+the renderer needs a readable cursor through every descent and
+reset. The logical LA~v3 traversal in \code{LAv3Step.h} descends
+from the coarsest active level. Stage zero of the implementation
+corresponds to level 1 of the proof. Level 0 is the raw reference.
+The construction uses the contiguous partitions of
+\cref{subsec:la-v3-construction}. A coarser cut is a finer cut at
+the first child. If \(b_j\) and \(b_{j+1}\) are consecutive raw
+indices, the emitted length is \(b_{j+1}-b_j>0\). The last cut
+terminates the stage and supplies the endpoint reference.
+
+\code{Pipeline.Recipe.generated} constructs the table contract
+from cuts, groupings, and payloads. It uses cumulative minima of
+the first-row offset thresholds. When the native first-row gates
+are nested, the minima leave those gates unchanged. Equality with
+a particular native table requires that nesting and the specified
+cut and payload correspondence. In a noninitial slot, the row's
+own offset gate still applies. A rejected row descends to its first
+child. A rejected stage can be skipped at slot zero.
+\code{Pipeline.preserve} proves that any nonzero live slot still
+has a valid stage gate. \code{Pipeline.accept} derives the location
+after either a reset or an ordinary advance. A reset at the last
+row prevents the sentinel from becoming an evaluable row.
+
+Let \(M\) be the pixel limit, \(i\) its current iteration count,
+and \(k\) the level. The integer rank \(M-i+k\) strictly decreases
+at every action, even if a successful row rewinds the reference
+cursor. \code{Pipeline.fuel} bounds the total number of actions by
+the initial rank. \code{Pipeline.traverse} constructs a complete
+trace by recursion on that budget. It stops at the limit or with
+a raw cursor. The length test uses the remaining budget before
+adding the length. The proof works with natural numbers and
+requires representable indices and counts in the implementation.
+
+The numerical result uses the escape margins from
+\cref{subsec:reference-orbit-proof-escape-count,subsec:cuda-la-v2-buffer-proof}.
+For a losslessly published GPU prefix the reference residual is
+zero at every valid successor. \code{Pipeline.gpu\_count} derives
+the count and bailout flag at a scalar handoff starting at zero.
+\code{Pipeline.from\_reference} includes the optional approximation
+transform (AT), its decoded error, the LA trace, the scalar policy
+below, and the write to the indexed output array. Its conclusion is
+equality of that stored count with direct iteration. It requires the
+AT and LA intermediate enclosures, scalar measurement and decision
+margins, and correspondence of the write. The construction can use
+arbitrary represented evaluation and reconstruction functions,
+charging their realized errors. Zero reference residual alone cannot
+establish those numerical margins.
+
+\paragraph{A global bound for repeated accepted rows.}
+Local omission bounds alone do not control a long sequence of
+returns. One case where the accumulated error can be closed is
+the two-update row at the period-two reference in
+\cref{subsec:gpu-packed-orbit}. For a published prefix containing
+\(0,-1,0\), \code{PeriodTwo.published\_pair} identifies the actual
+two-update coefficient and threshold formulas.
+\code{PeriodTwo.thresholds} specializes the Stage~0 restrictions
+of \cref{subsec:reference-orbit-proof-la-acceptance} to the default
+prepared and offset thresholds \(2^{-24}\).
+
+Let the target parameter be \(-1+q\), where \(|q|\le2^{-26}\).
+At the even reference boundary the endpoint reference is zero.
+For displacement \(x\), the LA return is \(A(x)=-2x^2-q\).
+For exact state \(y\), the corresponding exact return is
+\(A(y)+(y^2+q)^2\). Suppose each delivered LA return is
+\(A(x)+b_n\) with \(|b_n|\le2^{-49}\). Both sequences start
+at zero. With \(R=2^{-25}\), both stay in the disk of radius
+\(R\), since \(2R^2+2^{-26}+2^{-49}\le R\) and the discarded
+term is bounded by \((R^2+2^{-26})^2\le2^{-50}\).
+Consequently the exact preparation \(x^2\) and offset \(q\)
+pass both strict gates. Factoring the difference of squares gives
+\[
+ |A(x)-A(y)|\le 4R|x-y|,\qquad
+ 4R\,2^{-48}+2^{-49}+2^{-50}\le 2^{-48}.
+\]
+Induction gives \code{PeriodTwo.global}. The intermediate states
+differ by \(x^2-y^2\), so the same tolerance also covers the
+ideal nonlinear first step. \code{PeriodTwo.all\_updates} proves
+acceptance whenever two iterations remain, absolute error at most
+\(2^{-48}\) at both positions for every repetition, and absence
+of exact escape for every finite pixel limit. The proof uses the
+period-two trapping result of \cref{subsec:la-adaptive-reentry}.
+It assumes that this row is selected, the gates use exact inputs,
+and the total delivered error obeys the stated allowance. It gives
+no uniform contraction claim for other references or independent
+rounding guarantee for either mantissa format.
+
+\subsection{Avoiding reconstruction on scalar passes}
+\label{subsec:la-v3-fast-tail}
+
+In the scalar tail of \code{LAv3Kernel.cuh}, a successful update
+usually carries the new displacement into the next step. The
+reconstructed candidate is needed for the bailout and reset
+decisions and, on reset, as the new displacement. The following
+alternative in Lean leaves the represented update and successor
+load intact. It asks when the comparisons and reconstruction can
+all be omitted. Both the plain and HDR models use a single
+mantissa format throughout.
+
+Let \(Z\) denote the loaded successor, \(d\) the updated displacement,
+\(x\) the candidate the original arithmetic would reconstruct, and
+\(m(v)\) the original computed squared magnitude. Write
+\(D(v)=\max(|\Re v|,|\Im v|)\) and \(u=2^e\) with
+\(u\le D(Z)<2u\). The sufficient test requires a nonterminal
+successor, \(e\le2\), and either zero displacement or a leading
+exponent \(f\) of \(D(d)\) with \(f+3\le e\).
+A zero reference uses the original path. An HDR exponent must
+describe the value's actual binade. An unreduced mantissa or a
+zero with a stale exponent cannot be classified by its stored
+exponent alone, as illustrated in \cref{subsec:gpu-shadow-escape}.
+
+The test implies \(u\le4\) and \(D(d)\le u/4\). Suppose
+\[
+ D(x-(Z+d))\le u/8,\qquad
+ \bigl|m(v)-|v|^2\bigr|\le u^2/16\quad(v=x,d).
+\]
+The triangle inequality gives \(5u/8\le D(x)\le19u/8\).
+Since \(D(v)^2\le |v|^2\le2D(v)^2\), the computed comparisons obey
+\[
+ m(d)\le 3u^2/16 < 21u^2/64\le m(x)
+       \le \bigl(2(19/8)^2+1/16\bigr)u^2 < 256 .
+\]
+Thus the original scalar path continues and carries \(d\).
+\code{FastTail.safe} proves both comparisons. Induction on remaining
+fuel in \code{FastTail.identical} gives equality of complete results,
+including the terminal state or attempted escape, for any policy
+which takes the shortcut only in certified cases. The policy can
+defer an entire warp to the original path. The theorem remains
+valid with an inaccurate incoming state, so the shortcut preserves
+any existing count error.
+
+\paragraph{Precision and evaluation order.}
+The unit roundoff \(\eta\) is \(2^{-24}\) or \(2^{-53}\).
+By \code{Scalar.\allowbreak normal\_window}, aggregate reconstruction
+error \(8\eta u\) and magnitude errors \(64\eta u^2\) suffice.
+These bounds are assumptions about the full expressions. They
+must include alignment loss, exceptional range, and flush behavior.
+\code{Scalar.align\_fma} transports the instruction bound through
+the selected HDR exponent and charges a multiplier error
+\(|a|\,|\widehat s-2^{e_a-e_b}|\,2^{e_b}\) when aligning mantissa
+\(a\) to exponent \(e_b\). \code{Scalar.two\_products} composes
+both product roundings and both aligned sums through reduction,
+as in \code{custom\_perturb1}. \code{Scalar.cancellation} covers
+returning the reduced offset after a zero sum. The instruction
+bounds have to be instantiated for each native operation.
+
+A contraction can move an error between terms. For
+\(a=4097/4096\) and \(b=2049/2048\), \(a^2-b=2^{-24}\).
+Rounding the product first in binary32 makes the difference zero.
+A fused left product retains the residual. Conversely, for
+\(a^2-a^2\), separate rounding gives zero while fusing only the
+left product produces \(2^{-24}\). The binary64 examples give the
+exact results. \code{Scalar.ties} and \code{Scalar.fused\_witness}
+check the rational cases and the corresponding fused instruction
+model. The shortcut preserves the original arithmetic order.
+
+A separate exact alternative represents the displacement and
+offset as \(su,sv\) with a common scale \(s\). In this paragraph
+\(u,v\) denote complex coordinates. \code{Scalar.rescale} proves
+\[
+ s\bigl(u(2Z+su)+v\bigr)=(su)(2Z+su)+sv .
+\]
+\code{Scalar.row\_rescale} carries the identity through a row,
+and \code{Scalar.change\_scale} permits any new nonzero scale
+and either reset decision. These identities retain the nonlinear
+term. They give no floating-point equivalence for an arbitrary
+change of scale.
+
+\paragraph{Warp cost and capture limits.}
+The instruction model in \cref{subsec:la-v3-grouping} charges the
+screen on every scalar warp pass. Let \(P\) count those passes,
+\(H\) the passes on which every active lane qualifies, \(F\) the
+unchanged cost in instruction equivalents, \(c\) the original
+per-pass price, \(t\) the screen price, and \(g\le c\) the gross
+saving. The old and new costs are
+\[
+ C=F+cP,\qquad C'=C+tP-gH.
+\]
+\code{FastTail.cheaper\_iff} and \code{FastTail.minimum\_hits}
+give \(H\ge\lfloor Pt/g\rfloor+1\) for strict improvement when
+\(g>0\). \code{FastTail.target\_iff} proves that a reduction of
+\(p\) percent requires and suffices for
+\(100gH\ge pC+100tP\). Integer prices use 10,000 units per issue.
+Reference transactions, workspace reads, and LA traffic receive no
+credit. Register pressure, spills, and a change in occupancy could
+alter the result.
+
+The \code{--screen} mode of \code{la-construction-check} accepts the
+construction capture directory, or the View~25 validation directory
+followed by \code{hdr32} or \code{hdr64}. It checks the table layout
+and recomputes warp clocks from the saved lane records. The reference
+decoder includes the IEEE bin of each nonzero mantissa and its
+explicit HDR exponent, accounting for opposite component storage
+orders. Prefix differences count exclusions in each cursor run.
+The last attempt of every run is reserved for ordinary processing.
+\code{FastTail.interval} and \code{FastTail.unanimous} justify the
+interval count and conservative subtraction of the sum of active
+lane veto counts. The check does not observe every displacement.
+
+The two scenarios in \cref{tab:la-v3-screen} assume
+\(D(d)<2^{-8}\) and \(D(d)<2^{-20}\) on the screened interior
+attempts. They require \(e\ge-6\) and \(e\ge-18\), respectively.
+The checker also reports \(e\ge-40\). The table gives the
+conditional lower bounds on unanimous coverage and the fraction
+needed for a ten percent cost reduction. It uses \(t=8\), with
+\((c,g)=(246,64)\) for HDR and \((48,12)\) for plain FP32.
+The HDR pass price comes from the earlier profile. The check and
+gross saving are illustrative prices. A required fraction above
+100 percent rules out that target under those prices.
+
+\begin{table}[htbp]
+\centering
+\small
+\begin{tabular}{lrrrr}
+\hline
+Capture & Passes & \(2^{-8}\) & \(2^{-20}\) & Required \\
+\hline
+5, HDR32, wide LA~v2 & 2,697,750 & 47.2\% & 94.8\% & 51.5\% \\
+14, HDR32, LA~v2 & 144 & 0.0\% & 0.0\% & \(>100\%\) \\
+25, FP32, LA~v2 prefix & 4,000,000 & 68.0\% & 99.7\% & 106.9\% \\
+25, HDR32, LA~v3 & 62,699,979 & 94.3\% & 99.9\% & 54.8\% \\
+25, HDR64, LA~v3 & 36,650,030 & 91.2\% & 99.9\% & 57.3\% \\
+28, HDR32, LA~v2 & 20,317 & 72.6\% & 97.2\% & 153.9\% \\
+\hline
+\end{tabular}
+\caption[Conditional scalar screening coverage]{Conditional unanimous
+coverage and the modeled ten percent cost target. The wide trace has
+512 warps. Views 14 and 28 and the censored FP32 prefix use four
+test warps. The View~25 LA~v3 rows use 16 validation warps.}
+\label{tab:la-v3-screen}
+\end{table}
+
+The View~25 LA~v3 center sample has no scalar passes. A scalar
+optimization cannot help those two warps. The other views supply
+native LA~v2 controls for the common scalar path. These are
+opportunity estimates on the captured trajectories, independent
+of the guarded common-endpoint comparison below. No hit rate,
+speedup on hardware, or full-image error follows from the windows.
+
+\paragraph{Limiting LA by tile.}
+A second offline test uses the same View~25 table at detection
+exponents \(-2,-5\) and threshold exponents \(-24,-24\).
+It caps the LA phase at ten periods on selected tiles while
+retaining the full pixel budget. \code{FastTail.uniform} proves
+that the maximum coordinate distance from \((540,540)\) to the
+integer center of a \(16\times2\) tile is common to its lanes.
+The checker selects capped evaluation at or beyond a specified
+distance. Radii 96, 256, and 416 pixels all select the same 12 of
+16 validation warps. The two central stress warps remain uncapped.
+The comparison is exploratory on the existing sample, with no
+independent validation of a chosen radius.
+
+Using the guarded endpoint convention of \cref{subsec:la-v3-tradeoff},
+the HDR32 holdout cost relative to LA~v2 is 0.869 uncapped and
+0.682 with every tile capped. For the mixed selection the available
+totals give an interval from 0.721 to 0.825. The HDR64 figures
+are 0.352, 0.595, and 0.522 to 0.624, respectively.
+\code{FastTail.routed\_price} justifies bounding the unknown fixed
+cost between zero and both complete fixed bills. The bounds exclude
+new routing overhead. The fully capped center cost is 0.993 in
+both formats, versus 0.070 uncapped.
+
+HDR32 requires 46 percent count-error slack uncapped and 45 percent
+for either capped choice. The binding statistic is the relative
+95th percentile. HDR64 needs one percent. Neither precision has
+a cap disagreement on these samples. The power-of-two scan levels
+find no matched crossings, so a spatial pass at those levels would
+be uninformative. Two of the four direct scan lines are flat.
+Choosing the three direct count quartiles on each varying line
+gives a bidirectional 95th-percentile crossing distance of four
+samples for HDR32 in both tables and two versus one for HDR64
+(LA~v2 versus LA~v3). All four comparisons have a worst matched
+distance of five samples. HDR32 LA~v2 has one unmatched crossing,
+the others zero. The three LA~v3 routing choices have identical
+scan summaries. These distances concern sampled scan lines only.
+The command \code{--route} takes the format, native validation
+directory, and direct witness directory and reports all three
+types of cost, count, and crossing information.
+
 \subsection{CPU scalar rebasing after a reference cutoff}
 \label{subsec:reference-orbit-proof-scalar-rebase}
 

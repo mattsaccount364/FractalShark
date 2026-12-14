@@ -11,6 +11,7 @@ bool TestNewtonRaphsonView5(TestTracker &Tests,
                             int testBase,
                             const HpShark::LaunchParams &launchParams,
                             uint64_t iterCountOverride,
+                            uint32_t effectiveLimbs,
                             int numRepeats);
 
 template <class SharkFloatParams, Operator referenceOperator>

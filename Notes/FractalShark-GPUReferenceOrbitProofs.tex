@@ -341,3 +341,182 @@ rational bracket for a real period-three center.
 The reference loop's reported near-return index gives a
 candidate for refinement. Exact period requires the return and
 divisor checks discussed in \cref{subsec:proof-feature-center}.
+
+\subsection{From signed digits to a complete reference orbit}
+\label{subsec:gpu-packed-orbit}
+
+Agreement of individual arithmetic operations leaves open whether their
+scales, signs, and output indices agree at the joins. The exact-store
+model connects the packing, transform, fused carry, and publication
+steps of \code{KernelHpSharkReferenceOrbit\_cu.h}. It uses the field and
+carry conventions of
+\cref{subsec:reference-orbit-proof-transform,subsec:reference-orbit-proof-fused-carry}
+and the stopping order of \cref{subsec:reference-orbit-proof-gpu-trace}.
+The following equalities describe lossless inputs and stores. The
+finite-precision grid allowances in the earlier sections remain necessary
+for a truncated implementation.
+
+\paragraph{Input and transform.}
+For a component \(a2^e\), \(a\) is a signed integer fitting in \(l\)
+32-bit limbs and \(e\) is a binary exponent. \code{Plan.decode}
+chooses a common exponent \(b\) for a pair, ignoring a zero
+operand's stale exponent. It expands \(|a|2^{e-b}\) into digits
+of radix \(2^{16}\) and gives each digit the sign of \(a\).
+Zero requires no shift. Let \(m,n\) be the resulting padded widths
+for the orbit and derivative pairs. With \(N=2^s\), the inequalities
+\(m+(m-1)\le N\) and \(m+(n-1)\le N\) suffice to avoid cyclic
+aliasing. \code{Plan.minimal} proves the least stage count for the
+given minimum and required width. \code{Plan.cache\_slot} and
+\code{Plan.capacity\_mono} locate the selected entry within capacity
+and preserve feasibility as capacity grows. These results concern
+the logical dimensions. The model uses a minimum of one stage and
+requires \(1\le s\le25\) for the arithmetic proof.
+
+In the Goldilocks field let \(\omega\) be the selected root, \(R\)
+the Montgomery radix, \(u_s\) the input scale, and \(A(X)\) the
+signed digit polynomial of the first operand. The forward bin at
+index \(k\) is \(u_sR A(\omega^k)\). A center multiplication
+consumes one Montgomery factor. With the second polynomial \(B\),
+the inverse sum for output position \(i\) is therefore
+\[
+ u_s^2 R \sum_{k=0}^{N-1} A(\omega^k)B(\omega^k)\omega^{-ki}
+   = [X^i]\, A(X)B(X).
+\]
+The exact order of \(\omega\) makes each unequal-index geometric
+sum zero, and \(Nu_s^2R=1\) cancels the equal-index factor.
+\code{Spectral.orthogonal}, \code{Spectral.center\_product}, and
+\code{Spectral.inverse\_scaled} prove these identities. The scale is
+essential because the inverse has no final division by \(N\).
+
+\code{Layout.radix} splits the forward transform by frequency
+parity. Applying that split twice proves \code{Layout.radix4}.
+\code{Layout.merge} interleaves even and odd inputs for the inverse.
+For a larger transform, write \(N=rc\), \(j=i+r\ell\), and
+\(k=k_c+ck_r\). Expanding \(jk\) removes the multiple of \(N\)
+and leaves the two local transforms and the phase
+\(\omega^{i k_c}\). \code{Layout.matrix\_eq} proves the resulting
+factorization. \code{Layout.scheduled\_forward} and
+\code{Layout.inversePlan\_eq} connect both logical layouts to the
+same transform. The model splits above 1,024 points and admits the
+balanced split used by the proof. Correspondence of lane permutations,
+physical transposes, and memory accesses to these logical indices is
+assumed.
+
+\paragraph{Integer recovery and parallel carries.}
+The stream proof propagates digit bounds through additions, signed
+differences, and convolution. The largest conservative bound used by
+the four outputs is \(12N(65535)^2\). The existing field headroom
+lemma places each coefficient strictly inside the centered residue
+interval. \code{Spectral.recover\_eq} therefore recovers the signed
+coefficient list, including negative words. For bit offset \(h\) and
+aligned linear integer \(L\), \code{Spectral.ntt\_multiply\_add}
+recovers \(A(2^{16})B(2^{16})2^h+L\), including the final carry.
+
+Each coefficient contributes to at most three 32-bit words. Starts
+are 16 bits apart, so at most six pieces reach any word.
+\code{ParallelCarry.product\_range} bounds that sum, and
+\code{ParallelOrbit.linear\_spec} supplies one more signed word
+of magnitude at most \(2^{32}-1\). The resulting seven-word bound
+closes the serial carry interval. \code{ParallelCarry.lookback\_eq}
+and \code{ParallelCarry.segmented} prove that ordered summaries give
+the same incoming carries, digits, and final carry as the serial pass.
+\code{ParallelOrbit.collect\_eq} applies that proof to each recovered
+stream, allowing any partition whose concatenation is the ordered
+gather. Empty pieces and a short last piece are permitted. The
+publication and scope assumptions in
+\cref{subsec:reference-orbit-proof-publication} still apply. In
+particular, chronological visibility of each descriptor, token fit,
+and forward progress of waiting blocks are separate obligations.
+
+\paragraph{Iteration and termination.}
+For \(z=x+iy\), \(d=a+ib\), and second derivative \(q\), the center
+uses \((x+y)(x-y)\) and \(2xy\) for the orbit. For the derivative
+it forms \(P=xa,\ Q=yb,\ T=(x+y)(a+b)\). The real output is
+\(2(P-Q)+1\) and the imaginary output is \(2(T-P-Q)\).
+\code{Iteration.four\_way} and \code{Plan.packed\_step} give
+\[
+ (z,d,q)\longmapsto
+   (z^2+c,\ 2zd+1,\ 2(d^2+zq)).
+\]
+The second derivative uses the separate component recurrence. It
+is outside the four integer streams. For the same represented
+input, \code{WholeOrbit.backends} also identifies the split signed
+integer products, the expanded three-thread expression, and the
+serial orbit step.
+
+The device loop starts at \((c,1,0)\) after the host origin. A job
+may fail to fit. Every issued job must represent the current input
+and parameter exactly. Its output is derived from the transforms.
+At each attempt the loop tests proximity and then escape before
+requiring an available job. \code{Dispatch.run\_spec} and
+\code{ParallelOrbit.published\_orbit} identify the returned sample
+list, mathematical state, reason, completed count, and published count
+for arbitrary fuel and iteration-dependent partitions. A terminal
+comparison can publish the current value without completing an
+update. \code{Dispatch.resume} proves equality after a chunk boundary
+when the first chunk advanced throughout. The mathematical jet at
+termination need not equal every ancillary shadow register after a
+terminal test.
+
+When the requested inputs fit throughout and early stopping is disabled,
+\code{WholeOrbit.packed\_orbit} gives the entire serial prefix.
+\code{WholeOrbit.period\_two\_full} discharges this hypothesis for
+every finite length at \(c=-1\). The noninitial orbit alternates
+between \(-1\) and zero and its derivative between \(1\) and
+\(-1\). One limb per integer component suffices. The second derivative
+is carried exactly in this example.
+
+\paragraph{Delivery and replay.}
+\code{Dispatch.published\_at} identifies each readable list entry.
+Consequently \code{Dispatch.residual\_zero} proves the reference
+recurrence at every valid cursor. \code{Dispatch.render\_pixel}
+then identifies the complete scalar count and attempted escape
+value for any pixel, even if the short reference is exhausted many
+times. \code{WholeOrbit.\allowbreak decompressed},
+\code{WholeOrbit.\allowbreak sequential}, and
+\code{WholeOrbit.\allowbreak compressed\_pixel} prove the corresponding
+waypoint and sequential-cache results when the waypoint payloads
+are copied from that list and replay uses exact arithmetic.
+\code{ReplayOrbit.replay\_eq} covers a zero-origin rebase before
+any self-referential displacement update. The proof uses only
+the already published prefix. It excludes lossy waypoint
+corrections and file decoding. \code{ReplayOrbit.reflected\_prefix}
+proves conjugate symmetry through the common published length
+without requiring identical stop decisions. The subsequent LA
+handoff is treated in \cref{subsec:la-v3-pipeline}.
+
+\subsection{A reduced-comparison precondition at reference escape}
+\label{subsec:gpu-shadow-escape}
+
+The stopping argument in \cref{subsec:reference-orbit-proof-gpu-trace}
+depends on the numerical predicate supplied to the loop.
+\code{CheckPeriodicity} reduces the proximity threshold but passes
+the sum of squares of \(z+c\) directly to
+\code{HdrCompareToBothPositiveReducedGT}. For a positive HDR word
+\(m2^e\), exponent-first comparison agrees with real ordering when
+\(1\le m<2\) on both sides. \code{ShadowComparison.ordered} proves
+the claim by separating equal and unequal exponents. Addition and
+multiplication can leave an unreduced positive mantissa.
+
+For \(c=3/2\) and vertical radius \(1/16\), the real orbit starts at
+\(z_1=3/2,\ z_2=15/4,\ z_3=249/16\). Its derivatives are \(1,4,31\).
+No proximity test masks the third comparison. In the modeled HDR
+arithmetic the real sum uses exponent 3, so its square has the form
+\[
+   (z_3+c)^2=\frac{74529}{16384}\,2^6
+            =\frac{74529}{256}>256=1\cdot2^8 .
+\]
+The unreduced exponent 6 loses the comparison against 8.
+All values needed to exhibit the missed decision are exact dyadics
+within binary32 precision. \code{ShadowComparison.\allowbreak missed\_escape}
+checks the arithmetic and both branch results.
+\code{ShadowComparison.\allowbreak missed\_prefix} distinguishes the stopping
+reason after three attempts. With four attempts,
+\code{ShadowComparison.\allowbreak extra\_sample} gives three completed and
+four published entries versus two completed and three published
+after normalization. Counts exclude the host origin.
+\code{ShadowComparison.reduced\_gt} proves that moving the excess
+power of two into the exponent preserves the value and restores the
+comparison when the result is canonical. The witness concerns reference
+termination with periodicity enabled. A change to a rendered pixel's
+escape count would require a separate traversal argument.

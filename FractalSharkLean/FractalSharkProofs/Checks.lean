@@ -21,6 +21,7 @@ import FractalSharkProofs.ReferenceOrbit.LAv3SIMTChecks
 import FractalSharkProofs.ReferenceOrbit.LAv3GroupingChecks
 import FractalSharkProofs.ReferenceOrbit.LAv3SchedulingChecks
 import FractalSharkProofs.ReferenceOrbit.LAv3ConstructionChecks
+import FractalSharkProofs.ReferenceOrbit.LAv3PipelineChecks
 import FractalSharkProofs.ReferenceOrbit.LAv2StageAcceptanceChecks
 import FractalSharkProofs.ReferenceOrbit.CpuRenderChecks
 import FractalSharkProofs.ReferenceOrbit.GPU.Checks

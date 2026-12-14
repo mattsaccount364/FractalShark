@@ -2,9 +2,17 @@
 
 #include <cuda_runtime.h>
 
+#include "../FractalSharkGpuLib/LAv3Step.h"
 #include "GPU_LAReference.h"
+#include "GPU_ReferenceIter.h"
 #include "LAReference.h"
+#include "PerturbationResultsHelpers.h"
 #include "TestFramework.h"
+
+// Perturb.cuh consumes the orbit descriptor and type traits above.
+#include "../FractalSharkGpuLib/Perturb.cuh"
+
+#include <vector>
 
 namespace {
 
@@ -187,4 +195,92 @@ TEST(CudaLA_CustomPerturb)
 {
     CheckPerturbDevice<float>(0x1p-20f, -200);
     CheckPerturbDevice<double>(0x1p-40, -1200);
+}
+
+namespace {
+
+// Compare the actual scalar loop with screening disabled and enabled, using
+// the same uploaded orbit. Lanes mix hits, cancellation, zeros and escape.
+template <typename I, class M, PerturbExtras Extras>
+__global__ void
+CheckScalarKernel(GPUPerturbSingleResults<I, HDRFloat<M>, Extras> orbit, int *passed)
+{
+    using T = HDRFloat<M>;
+    const unsigned lane = threadIdx.x;
+    const T dcX = lane == 0 ? T{32} : lane == 1 ? T{-0.25f} : T{-16, M{1}};
+    const T dcY = lane == 1 ? T{-0.125f} : lane == 2 ? T{} : T{-18, M{-1}};
+    bool ok = true;
+    const T zx{0.25f}, zy{0.125f};
+    const bool hit =
+        FractalShark::LAv3::Classify(zx, zy, dcX, dcY) == FractalShark::LAv3::Decision::Skip;
+    ok = ok && hit == (lane > 2);
+    // Every prefix, including the first terminal successor and several
+    // rewinds. A nonzero start also exercises random decompressor entry.
+    for (I length = 0; length <= 19; ++length) {
+        const I limit = length + 7;
+        I a = 7, b = 7, i = lane % 3, j = i;
+        T x{}, y{}, u{}, v{};
+        FractalShark::LAv3::ScalarTail<false>(orbit, limit, dcX, dcY, a, i, x, y);
+        FractalShark::LAv3::ScalarTail<true>(orbit, limit, dcX, dcY, b, j, u, v);
+        ok = ok && a == b && i == j && x.getExp() == u.getExp() && y.getExp() == v.getExp() &&
+             x.getMantissa() == u.getMantissa() && y.getMantissa() == v.getMantissa();
+        if (lane == 0)
+            ok = ok && a == 7;
+        if (lane == 3 && length == 1)
+            ok = ok && b == 8 && j == 1;
+    }
+    const int unanimous = __all_sync(0xffffffffu, ok);
+    if (lane == 0)
+        *passed = unanimous;
+}
+
+template <typename I, class M, PerturbExtras Extras>
+void
+CheckScalarDevice()
+{
+    using T = HDRFloat<M>;
+    // c = 1/4+i/8. The compressed case reconstructs z1 and z2, then
+    // loads the final waypoint. The next iteration must rewind first.
+    const T cx{0.25f}, cy{0.125f};
+    std::vector<GPUReferenceIter<T, Extras>> points;
+    T x{}, y{};
+    constexpr I last = 3;
+    for (I k = 0; k <= last; ++k) {
+        if constexpr (Extras == PerturbExtras::Disable)
+            points.emplace_back(x, y);
+        else if (k == 0 || k == last)
+            points.emplace_back(x, y, static_cast<IterTypeFull>(k));
+        const T oldX = x;
+        x = x * x - y * y + cx;
+        y = T{2} * oldX * y + cy;
+        HdrReduce(x);
+        HdrReduce(y);
+    }
+    TestStream stream;
+    GPUPerturbSingleResults<I, T, Extras> orbit{
+        static_cast<I>(points.size()), last + 1, 0, cx, cy, points.data(), stream.m_Stream};
+    ASSERT_EQ(orbit.CheckValid(), static_cast<uint32_t>(cudaSuccess));
+    TestDeviceBuffer<int> result;
+    CheckScalarKernel<I, M, Extras><<<1, 32, 0, stream.m_Stream>>>(orbit, result.m_Data);
+    ASSERT_EQ(cudaGetLastError(), cudaSuccess);
+    int passed = 0;
+    ASSERT_EQ(
+        cudaMemcpyAsync(&passed, result.m_Data, sizeof(int), cudaMemcpyDeviceToHost, stream.m_Stream),
+        cudaSuccess);
+    ASSERT_EQ(cudaStreamSynchronize(stream.m_Stream), cudaSuccess);
+    ASSERT_EQ(passed, 1);
+}
+
+} // namespace
+
+TEST(CudaLA_ScalarScreen)
+{
+    CheckScalarDevice<uint32_t, float, PerturbExtras::Disable>();
+    CheckScalarDevice<uint32_t, double, PerturbExtras::Disable>();
+    CheckScalarDevice<uint64_t, float, PerturbExtras::Disable>();
+    CheckScalarDevice<uint64_t, double, PerturbExtras::Disable>();
+    CheckScalarDevice<uint32_t, float, PerturbExtras::SimpleCompression>();
+    CheckScalarDevice<uint32_t, double, PerturbExtras::SimpleCompression>();
+    CheckScalarDevice<uint64_t, float, PerturbExtras::SimpleCompression>();
+    CheckScalarDevice<uint64_t, double, PerturbExtras::SimpleCompression>();
 }

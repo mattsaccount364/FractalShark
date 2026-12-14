@@ -11264,7 +11264,10 @@ CheckPeriodicity(HpSharkReferenceResults<SharkFloatParams> *SharkRestrict combo,
         const Hdr cy = ToNormalizedHDRFloat(combo->CImag);
         const Hdr tx = zx + cx;
         const Hdr ty = zy + cy;
-        const Hdr size = tx * tx + ty * ty;
+        Hdr size = tx * tx + ty * ty;
+        // The comparator orders exponents first. Even with reduced inputs,
+        // the sum of squares can cross several exponent boundaries.
+        HdrReduce(size);
         if (HdrCompareToBothPositiveReducedGT(size, Hdr{256.0f})) {
             combo->PeriodicityStatus = PeriodicityResult::Escaped;
             ++combo->OutputIterCount;

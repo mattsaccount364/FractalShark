@@ -1374,6 +1374,27 @@ reset rewinds the sequential reader to the reference origin and
 continues the scalar loop. The loop structure avoids a new LA
 search at each reset as discussed in \cref{subsec:la-v3-simt}.
 
+Most continuing scalar updates need only the new displacement.
+For HDR with a binary32 or binary64 mantissa, \code{ScalarTail}
+first performs the original perturbation update and loads the
+successor. If the successor is nonterminal, \code{Classify} can
+establish from the four component exponents that neither escape
+nor reset can occur. A successful test advances the count once
+without reconstructing the candidate or forming either squared norm.
+It uses the loaded components in registers and leaves the sequential
+reader at its new position. No table entry or warp vote is added.
+The two mantissa formats share the same template and retain their
+selected precision throughout. Plain formats and HDR double-float
+execute both original checks.
+
+The criterion and rounding assumptions appear in
+\cref{subsec:la-v3-fast-tail}. In particular, the test accounts for
+reference mantissas supplied by both power-of-two normalization
+conventions. Zero components and unsupported inputs take the ordinary
+path, which also handles the final reference sample. The optimization
+preserves the decisions of the scalar evaluator under the stated
+assumptions. Errors accumulated before handoff remain possible.
+
 All six GPU arithmetic formats share this traversal with both
 iteration widths and optional reference compression. The renderer
 replaces an incompatible cached orbit and table together under a new

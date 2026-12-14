@@ -4,6 +4,8 @@ import FractalSharkProofs.ReferenceOrbit.LAv3Execute
 import FractalSharkProofs.ReferenceOrbit.LAv3PeriodTwo
 import FractalSharkProofs.ReferenceOrbit.LAv3Mantissa
 import FractalSharkProofs.ReferenceOrbit.LAv3ScreenCost
+import FractalSharkProofs.ReferenceOrbit.LAv3ScalarScreen
+import FractalSharkProofs.ReferenceOrbit.GPU.ShadowComparison
 import Mathlib.Tactic.NormNum
 
 namespace FractalSharkProofs.ReferenceOrbit.LAv3
@@ -33,6 +35,27 @@ example : saves 2697750 1273910 8 64 ∧ saves 62699979 59149006 8 64 ∧
 
 example : 2697750*8/64+1 = 337219 ∧ 4000000*8/12+1 = 2666667 := by decide +kernel
 
+-- The first component has a frexp mantissa, so its stored exponent 3
+-- denotes bin 2. The same field with a reduced mantissa is too large.
+open ScalarScreen in
+example :
+    let z : Pair := ⟨⟨3,126⟩,⟨-120,127⟩⟩
+    let d : Pair := ⟨⟨-1,127⟩,⟨-120,127⟩⟩
+    accept .binary32 z d 0 2 = true ∧
+    accept .binary32 z d 0 1 = false ∧
+    accept .binary32 {z with x := ⟨3,127⟩} d 0 2 = false ∧
+    accept .binary32 z {d with y := ⟨-120,0⟩} 0 2 = false ∧
+    accept .binary32 z {d with x := ⟨0,127⟩} 0 2 = false ∧
+    accept .binary64 ⟨⟨3,1022⟩,⟨-120,1023⟩⟩ ⟨⟨-1,1023⟩,⟨-120,1023⟩⟩ 0 2 = true := by
+  decide +kernel
+
+-- Freeze the HDR32 break-even prices on the four observed prefixes.
+-- These are conditional instruction counts, with no timing hypothesis.
+example :
+    (36*63106+4*2392)/60524+1 = 38 ∧ (36*1047+4*503)/418+1 = 95 ∧
+    (36*65536+4*21)/65510+1 = 37 ∧ (36*65536+4*8567)/56969+1 = 43 := by
+  decide +kernel
+
 #print axioms Pipeline.Recipe.generated
 #print axioms Pipeline.fuel
 #print axioms Pipeline.gpu_count
@@ -40,11 +63,26 @@ example : 2697750*8/64+1 = 337219 ∧ 4000000*8/12+1 = 2666667 := by decide +ker
 #print axioms Pipeline.from_reference
 #print axioms PeriodTwo.published_pair
 #print axioms PeriodTwo.all_updates
+#print axioms PeriodTwo.ReturnRow.repeated
+#print axioms PeriodTwo.ReturnRow.period_two
 #print axioms FastTail.safe
 #print axioms FastTail.identical
 #print axioms FastTail.unanimous
 #print axioms FastTail.target_iff
 #print axioms FastTail.uniform
+#print axioms FastTail.mixed_iff
+#print axioms FastTail.least_gross
+#print axioms GPU.ShadowComparison.escape_iff
+#print axioms GPU.ShadowComparison.machine_escape
+#print axioms GPU.ShadowComparison.split_escape
+#print axioms ScalarScreen.range
+#print axioms ScalarScreen.accepted
+#print axioms ScalarScreen.flushed_sum
+#print axioms ScalarScreen.accuracy
+#print axioms ScalarScreen.same_tail
+#print axioms ScalarScreen.compressed_successor
+#print axioms ScalarScreen.compressed_pixel
+#print axioms ScalarScreen.generated_pixel
 #print axioms Scalar.align_fma
 #print axioms Scalar.two_products
 #print axioms Scalar.normal_window

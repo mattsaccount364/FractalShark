@@ -708,6 +708,9 @@ executable entry points.
   \code{reflected\_prefix} cover rewinds and symmetry.
   \code{ShadowComparison.extra\_sample} and \code{reduced\_gt}
   check the comparison witness and normalization condition.
+  \code{normalize\_positive}, \code{escape\_iff}, \code{machine\_escape}
+  and \code{split\_escape} check normalization, the strict two-component
+  decision and its effect across chunks in \cref{subsec:gpu-shadow-escape}.
 \item[LA~v3 traversal and scalar work.] See
   \cref{subsec:la-v3-pipeline,subsec:la-v3-fast-tail}.
   \code{LAv3Pipeline} and \code{LAv3Execute} supply
@@ -715,12 +718,23 @@ executable entry points.
   \code{gpu\_count}, and \code{from\_reference}.
   \code{LAv3PeriodTwo} connects \code{published\_pair} to the
   default thresholds and proves \code{global} and \code{all\_updates}.
+  \code{ReturnRow.accepts}, \code{stays}, \code{repeated} and
+  \code{period\_two} extend the disk and endpoint argument to
+  return rows with bounded residuals.
   \code{LAv3FastTail} proves \code{safe} and \code{identical}.
+  \code{LAv3ScalarScreen} derives \code{accepted} from decoded
+  fields via \code{range}, \code{component} and \code{pair\_bin}.
+  \code{unit\_bound}, \code{flushed\_sum}, \code{allowance} and \code{squares\_error}
+  imply \code{accuracy}. The execution checks are \code{same\_tail},
+  \code{same\_successor}, \code{compressed\_successor},
+  \code{compressed\_pixel} and \code{generated\_pixel}.
   \code{LAv3Mantissa} checks \code{align\_fma},
   \code{two\_products}, \code{normal\_window}, \code{row\_rescale},
   \code{change\_scale}, \code{ties}, and \code{fused\_witness}.
   \code{LAv3ScreenCost} proves \code{unanimous}, \code{interval},
   \code{target\_iff}, \code{uniform}, and \code{routed\_price}.
+  \code{mixed\_iff} and \code{least\_gross} give the extra mixed
+  pass charge and break-even credit for \code{--windows}.
   \code{LAv3PipelineChecks} checks threshold and price examples.
   \code{LAConstructionCheck} reads the native screening and
   tile-routing fixtures.

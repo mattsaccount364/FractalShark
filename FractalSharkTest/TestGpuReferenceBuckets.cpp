@@ -147,9 +147,57 @@ CheckReferencePeriodicityNormalization(bool splitChunks)
 
 template <class Family>
 void
+CheckReferenceEscapeNormalization(bool splitChunks)
+{
+    DispatchByLimbCount<Family>(MinSupportedLimbCount, [&]<class Params> {
+        // z3 = 249/16. The shadow test squares z3+c = 273/16.
+        // The unreduced square had exponent 6 and missed this escape.
+        const HighPrecision cx{"1.5"};
+        const HighPrecision cy{"0"};
+        HpShark::GpuOrbitSession<Params> session{
+            HpShark::LaunchParams{0, 0},
+            typename Params::Float{0.0625},
+            cx.backend(),
+            cy.backend(),
+            GetReferenceEffectivePrecisionLimbs(MinSupportedLimbCount, MinSupportedLimbCount),
+            nullptr};
+        if (splitChunks) {
+            session.InvokeChunk(2);
+            const auto &first = session.GetResults();
+            ASSERT_EQ(first.OutputIterCount, uint64_t{2});
+            ASSERT_TRUE(first.PeriodicityStatus == PeriodicityResult::Continue);
+        }
+        session.InvokeChunk(4);
+        const auto &results = session.GetResults();
+        ASSERT_TRUE(results.PeriodicityStatus == PeriodicityResult::Escaped);
+        ASSERT_EQ(results.OutputIterCount, splitChunks ? uint64_t{1} : uint64_t{3});
+        ASSERT_TRUE(results.OutputIters[results.OutputIterCount - 1].x ==
+                    typename Params::Float{15.5625});
+    });
+}
+
+template <class Family>
+void
 CheckReferencePeriodicityStrictBoundary()
 {
     DispatchByLimbCount<Family>(MinSupportedLimbCount, [&]<class Params> {
+        // At the first output z1=c, the shadow norm is 4*c^2. Equality must continue.
+        for (const double value : {7.875, 8.0, 8.125}) {
+            const HighPrecision cx{value};
+            const HighPrecision cy{"0"};
+            HpShark::GpuOrbitSession<Params> session{
+                HpShark::LaunchParams{0, 0},
+                typename Params::Float{0.0625},
+                cx.backend(),
+                cy.backend(),
+                GetReferenceEffectivePrecisionLimbs(MinSupportedLimbCount, MinSupportedLimbCount),
+                nullptr};
+            session.InvokeChunk(1);
+            const auto &result = session.GetResults();
+            ASSERT_EQ(result.OutputIterCount, uint64_t{1});
+            const auto expected = value > 8 ? PeriodicityResult::Escaped : PeriodicityResult::Continue;
+            ASSERT_TRUE(result.PeriodicityStatus == expected);
+        }
         // For c=1/2, z2=3/4 and d2=2. These radii place 2*R*d2 below,
         // exactly on, and above z2 without triggering the first iteration's check.
         for (const double radius : {0.15625, 0.1875, 0.21875}) {
@@ -179,6 +227,12 @@ void
 RegisterReferencePeriodicityTests(const std::string &family)
 {
     for (const bool splitChunks : {false, true}) {
+        TestFramework::RegisterCase(
+            "GpuReferencePeriodicity_Escape_" + family + (splitChunks ? "_SplitChunks" : "_SingleChunk"),
+            [splitChunks] { CheckReferenceEscapeNormalization<Family>(splitChunks); },
+            true,
+            "",
+            false);
         TestFramework::RegisterCase(
             "GpuReferencePeriodicity_NormalizedThreshold_" + family +
                 (splitChunks ? "_SplitChunks" : "_SingleChunk"),

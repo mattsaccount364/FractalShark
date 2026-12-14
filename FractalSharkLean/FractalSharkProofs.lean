@@ -60,6 +60,7 @@ public import FractalSharkProofs.ReferenceOrbit.GPU.ShadowComparison
 public import FractalSharkProofs.ReferenceOrbit.LAv3Execute
 public import FractalSharkProofs.ReferenceOrbit.LAv3PeriodTwo
 public import FractalSharkProofs.ReferenceOrbit.LAv3Mantissa
+public import FractalSharkProofs.ReferenceOrbit.LAv3ScalarScreen
 public import FractalSharkProofs.ReferenceOrbit.LAv3ScreenCost
 
 /-! Public entry point for the FractalShark proof library. -/

@@ -804,10 +804,11 @@ RefOrbitCalc::AddPerturbationReferencePointST(const PointZoomBBConverter &ptz,
             // Publish nextY without copying its limbs.
             mpf_swap(zy, temp2Mpf);
 
-            // !!!!!!!!!!!!!!!!!!!!!!!!!
             T tempZX = doubleZx + cxCast;
             T tempZY = doubleZy + cyCast;
             T znSize = tempZX * tempZX + tempZY * tempZY;
+            // Compare the completed norm in the same reduced form as the GPU.
+            HdrReduce(znSize);
             if (HdrCompareToBothPositiveReducedGT(znSize, TwoFiftySix)) {
                 break;
             }

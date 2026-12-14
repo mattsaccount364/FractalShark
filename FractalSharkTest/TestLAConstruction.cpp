@@ -526,8 +526,9 @@ template <class Sample, class Mantissa> class Panel {
 
     // Match LAKernel.cuh's uncompressed successor loop, including the
     // escaping attempt (charged but not counted), and the final rebase.
+    template <class Observer>
     void
-    Finish(Complex dc, Complex dz, uint32_t index, PixelTrace &trace) const
+    Finish(Complex dc, Complex dz, uint32_t index, PixelTrace &trace, Observer observe) const
     {
         const auto *data = m_Orbit.GetOrbitData();
         const uint32_t last = m_Orbit.GetCountOrbitEntries() - 1;
@@ -556,6 +557,7 @@ template <class Sample, class Mantissa> class Panel {
             ++index;
             const Sample zx = Sample(data[index].x) + x, zy = Sample(data[index].y) + y;
             const auto square = norm(zx, zy);
+            observe(trace.m_Attempts - 1, index, x, y, square);
             if constexpr (std::is_same_v<Sample, Mantissa>) {
                 if (!(square <= bailout))
                     break;
@@ -647,6 +649,123 @@ public:
         }
     }
 
+    // Bound only the observed scalar suffix. Keep the preset's full fuel for
+    // AT and LA, since shortening it changes the handoff and its cursor.
+    void
+    ScalarWindows(Table &table, bool v3, std::ostream &output)
+    {
+        constexpr uint32_t window = 4096;
+        m_Limit = window;
+        const auto *data = m_Orbit.GetOrbitData();
+        const uint32_t last = m_Orbit.GetCountOrbitEntries() - 1;
+        const auto read = [data](uint32_t i) { return Complex{data[i].x, data[i].y}; };
+        struct HostTable {
+            Table &source;
+            const auto &
+            Row(uint32_t stage, uint32_t slot) const
+            {
+                return source.GetLAs()[source.getLAIndex(stage) + slot];
+            }
+        };
+        struct Pass {
+            unsigned m_Active{}, m_Hits{};
+        };
+        for (size_t w = 0; w < m_First.size(); ++w) {
+            std::vector<Pass> passes(window);
+            uint32_t terminal = 0, unsupported = 0, range = 0, large = 0, close = 0;
+            uint32_t resets = 0, escapes = 0, open = 0, runs = 0, longest = 0, nearGap = 0;
+            uint64_t handoff = 0;
+            for (size_t lane = m_Bounds[w]; lane < m_Bounds[w + 1]; ++lane) {
+                const auto dc = m_Points[lane];
+                uint32_t index = 0, run = 0;
+                PixelTrace trace;
+                Complex dz{}, z{};
+                if (v3) {
+                    table.InitializePixel(m_Cap, dc, trace.m_Count, dz);
+                    FractalShark::LAv3::Traverse(HostTable{table}, m_Cap, dc, trace.m_Count, index, dz);
+                } else {
+                    FractalShark::LA::AdvancePixel(table,
+                                                   m_Cap,
+                                                   dc,
+                                                   last,
+                                                   m_Orbit.GetPeriodMaybeZero(),
+                                                   read,
+                                                   trace.m_Count,
+                                                   index,
+                                                   dz,
+                                                   z);
+                }
+                handoff += trace.m_Count;
+                Finish(
+                    dc, dz, index, trace, [&](uint32_t n, uint32_t i, Sample x, Sample y, Sample norm) {
+                        auto &pass = passes[n];
+                        ++pass.m_Active;
+                        if (i >= last) {
+                            ++terminal;
+                        } else if constexpr (std::is_same_v<Sample, Mantissa>) {
+                            // Unmodified native controls have no HDR screen.
+                            ++unsupported;
+                        } else {
+                            const auto &ref = data[i];
+                            const auto decision =
+                                FractalShark::LAv3::Classify(ref.x, Sample{ref.y}, x, y);
+                            switch (decision) {
+                                case FractalShark::LAv3::Decision::Skip: {
+                                    // The reference replay always executes both original decisions.
+                                    Sample deltaNorm = x.square() + y.square();
+                                    HdrReduce(deltaNorm);
+                                    ASSERT_TRUE(norm.getMantissa() != 0);
+                                    ASSERT_TRUE(norm.compareToBothPositiveReduced(Sample{256}) <= 0);
+                                    ASSERT_TRUE(!HdrCompareToBothPositiveReducedLT(norm, deltaNorm));
+                                    ++pass.m_Hits;
+                                    runs += run == 0;
+                                    longest = std::max(longest, ++run);
+                                    const int e = std::max(
+                                        ref.x.getExp() +
+                                            FractalShark::LAv3::MantissaBin(ref.x.getMantissa()),
+                                        ref.y.getExp() +
+                                            FractalShark::LAv3::MantissaBin(ref.y.getMantissa()));
+                                    nearGap += e - std::max(x.getExp(), y.getExp()) == 3;
+                                    return;
+                                }
+                                case FractalShark::LAv3::Decision::Representation:
+                                    ++unsupported;
+                                    break;
+                                case FractalShark::LAv3::Decision::Range:
+                                    ++range;
+                                    break;
+                                case FractalShark::LAv3::Decision::Large:
+                                    ++large;
+                                    break;
+                                case FractalShark::LAv3::Decision::Close:
+                                    ++close;
+                                    break;
+                            }
+                        }
+                        run = 0;
+                    });
+                resets += static_cast<uint32_t>(trace.m_Resets.size());
+                escapes += !trace.m_Open && trace.m_Count < m_Cap;
+                open += trace.m_Open;
+            }
+            uint32_t attempts = 0, hits = 0, active = 0, all = 0, mixed = 0;
+            for (const auto &pass : passes) {
+                if (!pass.m_Active)
+                    break;
+                attempts += pass.m_Active;
+                hits += pass.m_Hits;
+                ++active;
+                all += pass.m_Hits == pass.m_Active;
+                mixed += pass.m_Hits != 0 && pass.m_Hits < pass.m_Active;
+            }
+            output << (v3 ? 3 : 2) << ' ' << w << ' ' << m_First[w].first << ' ' << m_First[w].second
+                   << ' ' << handoff << ' ' << attempts << ' ' << hits << ' ' << active << ' ' << all
+                   << ' ' << mixed << ' ' << terminal << ' ' << unsupported << ' ' << range << ' '
+                   << large << ' ' << close << ' ' << resets << ' ' << escapes << ' ' << open << ' '
+                   << runs << ' ' << longest << ' ' << nearGap << '\n';
+        }
+    }
+
     void
     SetLaLimit(uint32_t limit)
     {
@@ -710,7 +829,7 @@ public:
                     trace.m_Attempts = hit->m_Attempts;
                     trace.m_Resets = hit->m_Resets;
                 } else {
-                    Finish(dc, dz, index, trace);
+                    Finish(dc, dz, index, trace, [](const auto &...) {});
                     cache.push_back({dz,
                                      trace.m_Open,
                                      index,
@@ -2126,6 +2245,135 @@ CheckLAv3Construction(size_t view)
 }
 
 } // namespace
+
+namespace {
+
+template <class M>
+void
+CheckScalarBins()
+{
+    using H = HDRFloat<M>;
+    const auto skip = [](H zx, H zy, H x, H y) {
+        return FractalShark::LAv3::Classify(zx, zy, x, y) == FractalShark::LAv3::Decision::Skip;
+    };
+    const H z{3, M{-0.5}}, d{-1, M{1.875}}, small{-120, M{1}};
+    ASSERT_TRUE(skip(z, small, d, small));
+    ASSERT_FALSE(skip(z, small, H{0, M{1}}, small));
+    ASSERT_FALSE(skip(H{3, M{1}}, z, d, small));
+    ASSERT_FALSE(skip(z, small, H{-1, M{0.5}}, small));
+    ASSERT_FALSE(skip(z, H{0, M{0}}, d, small));
+    ASSERT_FALSE(skip(z, small, H{INT32_MIN, M{1}}, small));
+    ASSERT_FALSE(skip(z, small, H{INT32_MAX, M{1}}, small));
+    ASSERT_FALSE(skip(z, small, H{0, std::numeric_limits<M>::infinity()}, d));
+    ASSERT_FALSE(skip(z, small, H{0, std::numeric_limits<M>::quiet_NaN()}, d));
+
+    // Exercise signed cancellation, exact bin edges, alignment on both
+    // sides of the cutoff, and the lowest permitted stored exponent.
+    for (int e : {2, 0, -1000, -(1 << 26) + 120}) {
+        for (int gap : {2, 3, 4, 119, 120}) {
+            for (M m : {M{-1}, M{1}, std::nextafter(M{2}, M{1})}) {
+                const H a{e, m}, b{e - gap, -m}, c{e - gap, m};
+                ASSERT_EQ(skip(a, b, b, c), gap >= 3);
+                if (gap < 3)
+                    continue;
+                H norm = (a + b).square() + (b + c).square();
+                H delta = b.square() + c.square();
+                HdrReduce(norm);
+                HdrReduce(delta);
+                ASSERT_TRUE(norm.compareToBothPositiveReduced(H{256}) <= 0);
+                ASSERT_TRUE(norm.compareToBothPositiveReduced(delta) >= 0);
+            }
+        }
+    }
+}
+
+template <class M>
+void
+CheckCpuEscape()
+{
+    MPIRPrecision restore(HighPrecision::defaultPrecisionInBits());
+    Fractal fractal(8, 8, nullptr, false, UINT64_MAX, true, GpuMode::Disabled);
+    fractal.GetRenderPool()->Drain();
+    fractal.SetResultsAutosave(AddPointOptions::DontSave);
+    const HighPrecision cx{"1.5"}, cy{0};
+    ASSERT_TRUE(fractal.RecenterViewCalc(
+        PointZoomBBConverter{cx, cy, HighPrecision{32}, PointZoomBBConverter::TestMode::Enabled}));
+    fractal.SetNumIterations<uint64_t>(8);
+    RefOrbitCalc calculator(fractal, UINT64_MAX);
+    calculator.SetPerturbationAlg(RefOrbitCalc::PerturbationAlg::STPeriodicity);
+    calculator.ResetGuess(cx, cy);
+    const auto *orbit =
+        calculator.GetAndCreateUsefulPerturbationResults<uint64_t,
+                                                         HDRFloat<M>,
+                                                         M,
+                                                         PerturbExtras::Disable,
+                                                         RefOrbitCalc::Extras::None>(fractal.GetPtz());
+    ASSERT_TRUE(orbit != nullptr);
+    // The CPU buffer also holds z0.
+    ASSERT_EQ(orbit->GetCountOrbitEntries(), uint64_t{4});
+    // MPIR extraction can store the same value with a frexp mantissa.
+    ASSERT_EQ(orbit->GetOrbitData()[3].x.toDouble(), 15.5625);
+}
+
+template <class Sample, class M>
+void
+CaptureWindows(size_t view, const std::string &format)
+{
+    MPIRPrecision restore(HighPrecision::defaultPrecisionInBits());
+    Fractal fractal(8, 8, nullptr, false, UINT64_MAX, true, GpuMode::Disabled);
+    fractal.GetRenderPool()->Drain();
+    fractal.SetResultsAutosave(AddPointOptions::DontSave);
+    SetStudyView(fractal, view);
+    fractal.GetLAParameters() = LAParameters{};
+    const auto path = "windows-" + std::to_string(view) + "-" + format + ".txt";
+    std::ofstream output(RenderTests::OutputDirectory() / path);
+    const auto capture = [&]<RefOrbitCalc::Extras Policy>() {
+        RefOrbitCalc calculator(fractal, UINT64_MAX);
+        calculator.SetPerturbationAlg(RefOrbitCalc::PerturbationAlg::STPeriodicity);
+        calculator.ResetGuess((fractal.GetMinX() + fractal.GetMaxX()) / HighPrecision{2},
+                              (fractal.GetMinY() + fractal.GetMaxY()) / HighPrecision{2});
+        const auto *orbit = calculator.GetAndCreateUsefulPerturbationResults<uint32_t,
+                                                                             Sample,
+                                                                             M,
+                                                                             PerturbExtras::Disable,
+                                                                             Policy>(fractal.GetPtz());
+        ASSERT_TRUE(orbit && orbit->GetLaReference() && orbit->GetLaReference()->IsValid());
+        Panel<Sample, M> panel(fractal, *orbit, 1, "sample", view);
+        panel.ScalarWindows(
+            *orbit->GetLaReference(), Policy == RefOrbitCalc::Extras::IncludeLAv3, output);
+    };
+    capture.template operator()<RefOrbitCalc::Extras::IncludeLAv2>();
+    capture.template operator()<RefOrbitCalc::Extras::IncludeLAv3>();
+    output.flush();
+    ASSERT_TRUE(output.good());
+}
+
+} // namespace
+
+TEST(LAv3_ScalarBins)
+{
+    CheckScalarBins<float>();
+    CheckScalarBins<double>();
+}
+
+TEST(RefOrbit_ReducedEscape)
+{
+    CheckCpuEscape<float>();
+    CheckCpuEscape<double>();
+}
+
+TEST(LAv3_ScalarWindows)
+{
+    if (!TestFramework::CurrentOptions().ExportCpuProofTraces)
+        return;
+    std::filesystem::create_directories(RenderTests::OutputDirectory());
+    for (size_t view : {5, 14, 25, 28}) {
+        CaptureWindows<HDRFloat<float>, float>(view, "hdr32");
+        CaptureWindows<HDRFloat<double>, double>(view, "hdr64");
+    }
+    CaptureWindows<float, float>(25, "fp32");
+    CaptureWindows<double, double>(25, "fp64");
+}
 
 TEST(LAv3_Construction)
 {

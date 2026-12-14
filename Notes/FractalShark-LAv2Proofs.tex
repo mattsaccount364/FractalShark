@@ -2574,17 +2574,39 @@ and the total delivered error obeys the stated allowance. It gives
 no uniform contraction claim for other references or independent
 rounding guarantee for either mantissa format.
 
+\paragraph{A sufficient test for other return rows.}
+At the origin the exact preparation is \(x^2\). Suppose a reset
+after the row adds the reference endpoint \(z_L\) back to the
+displacement. For the row coefficients \(A,B\) the new state is
+modeled by \(F(x)=z_L+A x^2+Bq\) plus a residual. Let \(b\) bound
+the delivered residual and \(o\) the difference between the exact
+return and \(F\) evaluated on the exact state. Both are absolute
+errors in orbit units. For a disk radius \(r\) and error budget \(E\),
+\code{ReturnRow.repeated} uses
+\[
+ |z_L+Bq|+r^2|A|+\max(b,o)\le r,\qquad
+ 2r|A|E+b+o\le E .
+\]
+The first inequality keeps both trajectories inside the disk.
+The second follows from factoring \(x^2-y^2\) and preserves the
+error budget. If \(r^2\) lies strictly below the preparation gate
+and \(|q|\) below both offset gates, every subsequent return also
+passes the ideal gates. The result allows nonzero incoming error
+up to \(E\). It requires the two residual bounds on every return
+and does not certify intermediate escape or selection of the row.
+\code{ReturnRow.period\_two} verifies these inequalities for
+\(A=-2,\ B=-1,\ z_L=0\) and the nonzero-offset range above.
+
 \subsection{Avoiding reconstruction on scalar passes}
 \label{subsec:la-v3-fast-tail}
 
 In the scalar tail of \code{LAv3Kernel.cuh}, a successful update
 usually carries the new displacement into the next step. The
 reconstructed candidate is needed for the bailout and reset
-decisions and, on reset, as the new displacement. The following
-alternative in Lean leaves the represented update and successor
-load intact. It asks when the comparisons and reconstruction can
-all be omitted. Both the plain and HDR models use a single
-mantissa format throughout.
+decisions and, on reset, as the new displacement. The HDR shortcut
+in \cref{subsec:la-v3-renderer} leaves the represented update and
+successor load intact. Its proof establishes when both comparisons
+and reconstruction can be omitted.
 
 Let \(Z\) denote the loaded successor, \(d\) the updated displacement,
 \(x\) the candidate the original arithmetic would reconstruct, and
@@ -2617,6 +2639,59 @@ which takes the shortcut only in certified cases. The policy can
 defer an entire warp to the original path. The theorem remains
 valid with an inaccurate incoming state, so the shortcut preserves
 any existing count error.
+
+\paragraph{The implemented integer test.}
+For a normal mantissa let \(b\) be the raw exponent field, \(B\)
+the bias (127 or 1023), and \(s\) the explicit HDR exponent.
+The absolute component lies in the bin beginning at \(2^{s+b-B}\).
+\code{ScalarScreen.component} and \code{pair\_bin} obtain the bin
+of the larger component by taking the maximum of these integer
+exponents. The test allows \(b-B\in\{-1,0\}\) for each reference
+component and requires \(b=B\) for each displacement component.
+Consequently any zero, including a zero carrying a stale exponent,
+takes the original path. All four stored exponents must lie in
+\([-2^{26},3]\). \code{range} proves normal field bounds and
+room for doubling and reduction. \code{accepted} derives the
+nonterminal cursor and the sufficient test above.
+
+\paragraph{From instructions to a complete run.}
+In \code{LAv3ScalarScreen}, \code{Eval} describes an exact operation,
+a nearest-even rounding on the mantissa grid, or an alignment
+that drops the smaller operand at an exponent gap of at least 120.
+Let \(k=e\) for component addition and \(k=2e\) for a square or
+sum of squares. The operation contract bounds the working exponent
+by \(k+2\) and the absolute working mantissa by 64. These allowances
+cover addition of two mantissas below 2 in magnitude, squares of
+the resulting mantissas below 4, and addition of the two squares.
+The contract assumes exact power-of-two scaling within range,
+successful native rounding and value-preserving reduction. An
+exceptional operation that fails the contract remains outside the proof.
+
+By \code{unit\_bound}, one mantissa spacing is at most \(2^{-16}\)
+in either precision. The resulting decoded half-spacing is at most
+\(2^{k+2}2^{-17}\). For binary32 aligned addition with flush-to-zero,
+\code{flushed\_sum} charges up to three minimum normal mantissas
+for the two inputs and result. With aligned magnitudes at most 32
+each, the combined mantissa error is at most \(2^{-16}\).
+A dropped operand costs at most
+\(64\cdot2^{k+2-120}\). Thus \code{allowance} bounds either loss
+by \(2^k/4096\). \code{squares\_error} adds the three charges
+for the two products and their sum. \code{accuracy} discharges
+the local error hypotheses of \code{FastTail.safe}.
+\code{same\_tail} proves equivalence for arbitrary finite fuel.
+\code{same\_successor} and \code{compressed\_successor} show that
+a successful step retains the advanced workspace and a valid
+waypoint cache at the committed cursor, assuming the reader
+delivers the modeled samples.
+
+The theorem \code{compressed\_pixel} covers exact replay from
+copied GPU samples. The theorem \code{generated\_pixel} constructs the AT seed and
+descending trace of \cref{subsec:la-v3-pipeline}, then applies
+the screened policy through the raster write. Agreement with
+direct iteration requires the GPU reference and storage contracts,
+AT and LA escape margins, and the scalar error guards for that
+particular trace. Equivalence to the ordinary scalar loop alone
+does not require those orbit accuracy margins.
 
 \paragraph{Precision and evaluation order.}
 The unit roundoff \(\eta\) is \(2^{-24}\) or \(2^{-53}\).
@@ -2725,6 +2800,66 @@ native LA~v2 controls for the common scalar path. These are
 opportunity estimates on the captured trajectories, independent
 of the guarded common-endpoint comparison below. No hit rate,
 speedup on hardware, or full-image error follows from the windows.
+
+\paragraph{Observed displacement windows.}
+The \code{--windows} mode of \code{la-construction-check} reads the
+native \code{LAv3\_ScalarWindows} capture directory. The CPU fixture
+uses default iteration limits, a periodic single-threaded MPIR
+reference, native tables for both policies and sixteen
+\(16\times2\) tiles at one sample per pixel. It records at most
+4096 scalar attempts per lane after the actual AT and LA handoff.
+The original scalar arithmetic runs on every attempt, including
+the two comparisons on each proposed hit. The checker validates
+the tile pairings, pass counts, rejection categories, and run
+totals. A mixed pass retains the full comparison cost. LA~v2
+coverage is a hypothetical application of the same predicate to
+its own trajectory. Plain View~25 controls take no shortcut.
+
+Let \(M\) count mixed passes and let \(j\) be the additional cost
+of committing the successful subset of lanes. Then
+\code{FastTail.mixed\_iff} and \code{least\_gross} give the least
+integer gross saving for strict improvement when \(H>0\),
+\[
+  g_{\min}=\left\lfloor\frac{Pt+Mj}{H}\right\rfloor+1 .
+\]
+The successful path from the cursor check through the branch over
+the ordinary comparisons occupies 36 instruction slots in the
+inspected Release kernels with 32-bit counters and uncompressed
+HDR references. The charge \(t=36\) includes the commit instructions.
+The extra \(j=4\) models sensitivity to divergence. Static slots
+are a proxy for issued instructions. Short-circuit branches,
+scheduling, register allocation and the work removed from the
+ordinary path all affect the realized price.
+
+\begin{table}[htbp]
+\centering
+\small
+\begin{tabular}{lrrrrrr}
+\hline
+View and format & \(P\) & \(H\) & \(M\) & Open lanes & \(g_{\min}\) & Relative cost \\
+\hline
+5, HDR32  & 63,106 & 60,524 & 2,392 & 324 & 38 & 0.897 \\
+5, HDR64  & 63,181 & 60,419 & 2,576 & 324 & 38 & 0.898 \\
+14, HDR32 & 1,047 & 418 & 503 & 0 & 95 & 1.050 \\
+14, HDR64 & 1,040 & 405 & 515 & 0 & 98 & 1.053 \\
+25, HDR32 & 65,536 & 65,510 & 21 & 512 & 37 & 0.886 \\
+25, HDR64 & 65,536 & 65,511 & 20 & 512 & 37 & 0.886 \\
+28, HDR32 & 65,536 & 56,969 & 8,567 & 201 & 43 & 0.922 \\
+28, HDR64 & 65,536 & 57,301 & 8,235 & 207 & 42 & 0.921 \\
+\hline
+\end{tabular}
+\caption[LA~v3 scalar windows]{LA~v3 observed CPU scalar prefixes.
+Relative cost uses \(c=246,\ g=64,\ t=36,\ j=4\) for the scalar
+phase alone. Open lanes still have fuel at the observation limit.}
+\label{tab:la-v3-observed-windows}
+\end{table}
+
+In \cref{tab:la-v3-observed-windows}, View~14 has the smallest
+number of scalar passes and many mixed passes. The assumed credit
+is insufficient there. A credit of 32 would be insufficient on
+every view. The fixture observes no later updates of open lanes,
+including every lane of View~25. The results establish neither
+whole-frame coverage nor a hardware speedup.
 
 \paragraph{Limiting LA by tile.}
 A second offline test uses the same View~25 table at detection

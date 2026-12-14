@@ -2054,11 +2054,63 @@ def study (root : System.FilePath) : IO Unit := do
     for fmt in (if v == 25 then #["hdr32","hdr64","fp32","fp64"] else #["hdr32","hdr64"]) do
       panel root s!"construction-{v}-{fmt}" fmt v false
 
+/-- Direct successor observations, limited to 4096 scalar attempts after
+the full-budget handoff. A mixed round retains the entire slow branch.
+Columns are version, tile, x, y, handoff, attempts, hits, rounds, unanimous,
+mixed, terminal, unsupported, range, large, close, resets, escapes, open,
+runs, longest run and hits on the three-bit boundary. -/
+def windows (root : System.FilePath) : IO Unit := do
+  IO.println "view format LA attempts hits rounds unanimous mixed open escapes resets longest gap3 misses[terminal,format,range,large,close] min-gross@36+4mixed PT-ppm[8/64,36/32,36/64,36/96] mixed4-ppm@36/64"
+  for v in views do
+    for fmt in (if v == 25 then #["hdr32","hdr64","fp32","fp64"] else #["hdr32","hdr64"]) do
+      let lines ← IO.FS.lines (root / s!"windows-{v}-{fmt}.txt")
+      require (lines.size == 32) "expected paired captures of sixteen warps"
+      let rows ← lines.mapM fun line => (fields line).mapM number
+      for ver in #[2,3] do
+        let mut totals := Array.replicate 21 0
+        for i in [:16] do
+          let row := rows[(ver-2)*16+i]!
+          require (row.size == 21 && row[0]! == ver && row[1]! == i &&
+            row[2]! % 16 == 0 && row[3]! % 2 == 0 &&
+            row[2]! == (rows[i]!)[2]! && row[3]! == (rows[i]!)[3]!) "unpaired tile"
+          let a := row[5]!
+          let h := row[6]!
+          let p := row[7]!
+          let u := row[8]!
+          let m := row[9]!
+          require (p ≤ 4096 && p ≤ a && a ≤ 32*p && u+m ≤ p &&
+            u+m ≤ h && h ≤ 32*u + 31*m && p-u ≤ a-h &&
+            h + (row.extract 10 15).sum == a && row[15]! + row[16]! ≤ a-h &&
+            row[16]! + row[17]! ≤ 32 && (row[17]! == 0 || p == 4096) &&
+            row[18]! ≤ h && h ≤ row[18]! * row[19]! && row[19]! ≤ p && row[20]! ≤ h &&
+            (fmt.startsWith "hdr" || h == 0)) s!"invalid scalar accounting {row}"
+          totals := (Array.range 21).map fun j =>
+            if j == 19 then max totals[j]! row[j]! else totals[j]! + row[j]!
+        let p := totals[7]!
+        let h := totals[8]!
+        let counts := (totals.extract 5 10).toList.map toString
+        let label := s!"{v} {fmt} {ver} {String.intercalate " " counts} {totals[17]!} {totals[16]!} {totals[15]!} {totals[19]!} {totals[20]!} {totals.extract 10 15}"
+        if p == 0 || !fmt.startsWith "hdr" then
+          IO.println s!"{label} n/a"
+        else
+          -- 36 instruction slots on the full successful path in the
+          -- inspected 32-bit counter, uncompressed Release kernels. The
+          -- removable work and extra cost of mixed paths are sensitivities.
+          let prices := #[(8,64),(36,32),(36,64),(36,96)]
+          let costs := prices.map fun (fee,gross) =>
+            ratio (FastTail.after 0 p h SIMT.ptPrice fee gross) (FastTail.before 0 p SIMT.ptPrice)
+          let mixed := totals[9]!
+          let need := if h == 0 then "infeasible" else toString ((36*p + 4*mixed)/h + 1)
+          let bill := FastTail.splitBill 0 p h mixed SIMT.ptPrice 36 64 4
+          IO.println s!"{label} {need} {costs} {ratio bill (FastTail.before 0 p SIMT.ptPrice)}"
+
 end Screening
 
 end ConstructionCheck
 
 def main (args : List String) : IO Unit := do
+  if let ["--windows",root] := args then
+    return ← ConstructionCheck.Screening.windows root
   if let ["--route",fmt,root,oracle] := args then
     return ← ConstructionCheck.Trade.routing fmt root oracle
   if let ["--screen",root] := args then

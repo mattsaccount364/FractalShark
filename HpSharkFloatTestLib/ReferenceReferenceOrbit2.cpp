@@ -2371,6 +2371,7 @@ ReferenceOrbit2Helper(const HpSharkFloat<SharkFloatParams> *cReal,
             typename SharkFloatParams::Float tempZX = doubleZx + cxCast;
             typename SharkFloatParams::Float tempZY = doubleZy + cyCast;
             typename SharkFloatParams::Float znSize = tempZX * tempZX + tempZY * tempZY;
+            HdrReduce(znSize);
             PrintHdrValue("escape tempZX", tempZX, verboseMode);
             PrintHdrValue("escape tempZY", tempZY, verboseMode);
             PrintHdrValue("escape znSize", znSize, verboseMode);

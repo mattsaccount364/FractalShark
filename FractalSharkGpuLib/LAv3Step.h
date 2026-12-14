@@ -1,6 +1,9 @@
 #pragma once
 #include "LAstep.h"
 
+#include <bit>
+#include <type_traits>
+
 namespace FractalShark::LAv3 {
 
 // AT has already initialized the pixel. A rejection descends to the
@@ -54,6 +57,153 @@ Traverse(const TableType &table, I limit, const Complex &dc, I &count, I &cursor
         }
     }
     cursor = slot;
+}
+
+// Read just the exponent field. Sign and fraction do not affect the bin.
+// Zeros (including stale exponents), subnormals and nonfinite values all
+// fall outside the supported fields and use the original arithmetic.
+template <class M>
+CUDA_CRAP inline int
+MantissaBin(M m)
+{
+    if constexpr (std::is_same_v<M, float>) {
+#if defined(__CUDA_ARCH__)
+        const auto bits = __float_as_uint(m);
+#else
+        const auto bits = std::bit_cast<uint32_t>(m);
+#endif
+        return static_cast<int>((bits >> 23) & 0xffu) - 127;
+    } else {
+        static_assert(std::is_same_v<M, double>);
+#if defined(__CUDA_ARCH__)
+        const auto high = static_cast<uint32_t>(__double2hiint(m));
+#else
+        const auto high = static_cast<uint32_t>(std::bit_cast<uint64_t>(m) >> 32);
+#endif
+        return static_cast<int>((high >> 20) & 0x7ffu) - 1023;
+    }
+}
+
+enum class Decision { Skip, Representation, Range, Large, Close };
+
+template <class M>
+CUDA_CRAP inline Decision
+Classify(const HDRFloat<M> &zx, const HDRFloat<M> &zy, const HDRFloat<M> &dx, const HDRFloat<M> &dy)
+{
+    // frexp reference samples may be in [1/2,1). Reduced deltas are
+    // in [1,2). Interpret both using the exponent of the decoded value.
+    const int bx = MantissaBin(zx.getMantissa()), by = MantissaBin(zy.getMantissa());
+    if (bx < -1 || bx > 0 || by < -1 || by > 0 || MantissaBin(dx.getMantissa()) != 0 ||
+        MantissaBin(dy.getMantissa()) != 0)
+        return Decision::Representation;
+
+    // Keep differences, doubled exponents and reduction shifts well clear
+    // of signed overflow and of the HDR zero sentinel (-2^28).
+    constexpr int floor = -(1 << 26);
+    if (zx.getExp() < floor || zy.getExp() < floor || dx.getExp() < floor || dy.getExp() < floor ||
+        zx.getExp() > 3 || zy.getExp() > 3 || dx.getExp() > 3 || dy.getExp() > 3)
+        return Decision::Range;
+    const int ex = zx.getExp() + bx, ey = zy.getExp() + by;
+    const int e = ex > ey ? ex : ey;
+    const int f = dx.getExp() > dy.getExp() ? dx.getExp() : dy.getExp();
+    // With u=2^e <= 4, |Z|_inf is in [u,2u) and |delta|_inf < u/4.
+    // FastTail.safe leaves rounding margins for both squared norm decisions.
+    if (e > 2)
+        return Decision::Large;
+    return f + 3 <= e ? Decision::Skip : Decision::Close;
+}
+
+// Screen=false is the unscreened differential control. The production
+// instantiation only enables the shortcut for the two native HDR mantissas.
+template <bool Screen, class Orbit, class IterType, class T>
+CUDA_CRAP inline void
+ScalarTail(Orbit &orbit,
+           IterType limit,
+           T offsetX,
+           T offsetY,
+           IterType &count,
+           IterType &cursor,
+           T &deltaX,
+           T &deltaY)
+{
+    using SubType = typename Orbit::SubType;
+    constexpr bool isHdr = Orbit::IsHDR;
+    constexpr bool canScreen = std::is_same_v<T, HDRFloat<float>> || std::is_same_v<T, HDRFloat<double>>;
+    const T bailoutSquared{256.0f};
+    // Scalar resets only rewind decompression. No lane can reenter the
+    // hierarchy while its neighbors are executing the perturbation loop.
+    if (count < limit) {
+        typename Orbit::SeqWorkspace workspace{orbit, cursor};
+        while (count < limit) {
+            const T oldX{deltaX};
+            const T oldY{deltaY};
+            T tempMulX2 = workspace.zx * T{2};
+            T tempMulY2 = workspace.zy * T{2};
+            ++cursor;
+            const auto tempSum1{tempMulY2 + oldY};
+            const auto tempSum2{tempMulX2 + oldX};
+            if constexpr (isHdr && !canScreen) {
+                T::custom_perturb3(deltaX, deltaY, oldX, tempSum2, oldY, tempSum1, offsetX, offsetY);
+            } else if constexpr (!isHdr) {
+                deltaX = oldX * tempSum2 - oldY * tempSum1 + offsetX;
+                HdrReduce(deltaX);
+                deltaY = oldX * tempSum1 + oldY * tempSum2 + offsetY;
+                HdrReduce(deltaY);
+            } else {
+                T::custom_perturb2(deltaX, deltaY, oldX, tempSum2, oldY, tempSum1, offsetX, offsetY);
+            }
+            orbit.GetIterSeq(workspace);
+            if constexpr (Screen && canScreen) {
+                // The workspace already contains the successor, including any
+                // compressed waypoint. The fast branch commits exactly this state.
+                if (cursor < orbit.GetCountOrbitEntries() - 1 &&
+                    Classify(workspace.zx, workspace.zy, deltaX, deltaY) == Decision::Skip) {
+                    ++count;
+                    continue;
+                }
+            }
+            T tempVal1X = workspace.zx;
+            T tempVal1Y = workspace.zy;
+            const T tempZX{tempVal1X + deltaX};
+            const T tempZY{tempVal1Y + deltaY};
+            T normSquared;
+            if constexpr (isHdr) {
+                normSquared = {HdrReduce(tempZX.square() + tempZY.square())};
+            } else {
+                normSquared = {tempZX * tempZX + tempZY * tempZY};
+            }
+            const bool withinBailout = [&] {
+                if constexpr (isHdr) {
+                    return normSquared.getMantissa() == SubType{0} ||
+                           normSquared.compareToBothPositiveReduced(bailoutSquared) <= 0;
+                } else {
+                    return normSquared <= bailoutSquared;
+                }
+            }();
+            if (withinBailout) {
+                T deltaNormSquared;
+                if constexpr (isHdr) {
+                    deltaNormSquared = {HdrReduce(deltaX.square() + deltaY.square())};
+                } else {
+                    deltaNormSquared = {deltaX * deltaX + deltaY * deltaY};
+                }
+
+                ++count;
+                if (count == limit)
+                    break;
+                if (HdrCompareToBothPositiveReducedLT(normSquared, deltaNormSquared) ||
+                    cursor >= orbit.GetCountOrbitEntries() - 1) {
+                    cursor = 0;
+                    deltaX = tempZX;
+                    deltaY = tempZY;
+                    workspace = {orbit, cursor};
+                }
+            } else {
+                // The escaping attempt is excluded from the stored count.
+                break;
+            }
+        }
+    }
 }
 
 } // namespace FractalShark::LAv3

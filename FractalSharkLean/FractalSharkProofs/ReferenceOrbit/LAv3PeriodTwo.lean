@@ -140,5 +140,80 @@ theorem published_pair (d : Device (-1)) (fuel : ℕ) (live : 2 ≤ (render d fu
   · rw [linearDelta,coefficients,coefficients,h 0 (by decide),h 1 (by decide)]
     rfl
 
+/- The return-row invariant for a general reference period. After
+rewinding, the next input is the full endpoint rather than a displacement
+from a fictitious zero endpoint. -/
+namespace ReturnRow
+
+def apply (a : Coefficients) (endpoint q x : ℂ) :=
+  endpoint + a.evaluate (prepare 0 x) q
+
+structure Certificate (a : Coefficients) (endpoint q : ℂ) (row : Thresholds)
+    (stage r localError omission budget : ℝ) : Prop where
+  radius : 0 ≤ r
+  error : 0 ≤ budget
+  prepared : r^2 < row.prepared
+  offset : ‖q‖ < min stage row.offset
+  closed : ‖endpoint + q * a.cCoeff‖ + r^2 * ‖a.zCoeff‖ + max localError omission ≤ r
+  transfer : budget * (r+r) * ‖a.zCoeff‖ + (localError + omission) ≤ budget
+
+variable {a : Coefficients} {endpoint q : ℂ} {row : Thresholds}
+  {stage r localError omission budget : ℝ}
+  (cert : Certificate a endpoint q row stage r localError omission budget)
+include cert
+
+theorem accepts {x : ℂ} (hx : ‖x‖ ≤ r) : Accepts row stage (prepare 0 x) q := by
+  have hc (z : ℂ) : chebyshev z ≤ ‖z‖ :=
+    max_le (Complex.abs_re_le_norm _) (Complex.abs_im_le_norm _)
+  refine ⟨(hc _).trans_lt ?_,(hc q).trans_lt cert.offset⟩
+  simp only [prepare,mul_zero,zero_add,Complex.norm_mul]
+  exact (mul_self_le_mul_self (norm_nonneg _) hx).trans_lt (by rw [← sq]; exact cert.prepared)
+
+theorem stays {x e : ℂ} (hx : ‖x‖ ≤ r) (he : ‖e‖ ≤ max localError omission) :
+    ‖apply a endpoint q x + e‖ ≤ r := by
+  rw [show apply a endpoint q x = (endpoint + q*a.cCoeff) + x^2*a.zCoeff by
+    unfold apply Coefficients.evaluate prepare; ring]
+  refine (norm_add_le _ _).trans ((add_le_add ((norm_add_le _ _).trans
+    (add_le_add le_rfl ?_)) he).trans cert.closed)
+  rw [Complex.norm_mul,Complex.norm_pow]
+  exact mul_le_mul_of_nonneg_right (pow_le_pow_left₀ (norm_nonneg _) hx 2) (norm_nonneg _)
+
+/-- The bound is uniform over any number of returns. The two residuals
+are independent and may depend on the step, including accumulated
+reference and rounding errors. No assumption about intermediate escape
+can be inferred from a return-only certificate. -/
+theorem repeated (x y : ℕ → ℂ) (start : ‖x 0‖ ≤ r) (target : ‖y 0‖ ≤ r)
+    (near : ‖x 0 - y 0‖ ≤ budget)
+    (delivery : ∀ i, ‖x (i+1) - apply a endpoint q (x i)‖ ≤ localError)
+    (exact : ∀ i, ‖y (i+1) - apply a endpoint q (y i)‖ ≤ omission) (n : ℕ) :
+    Accepts row stage (prepare 0 (x n)) q ∧ ‖x n‖ ≤ r ∧ ‖y n‖ ≤ r ∧ ‖x n-y n‖ ≤ budget := by
+  induction n with
+  | zero => exact ⟨accepts cert start,start,target,near⟩
+  | succ n ih =>
+    obtain ⟨_,hx,hy,hxy⟩ := ih
+    let f := apply a endpoint q
+    have nx := stays cert hx ((delivery n).trans (le_max_left _ _))
+    have ny := stays cert hy ((exact n).trans (le_max_right _ _))
+    rw [add_sub_cancel] at nx ny
+    refine ⟨accepts cert nx,nx,ny,?_⟩
+    have hd : ‖f (x n)-f (y n)‖ ≤ budget * (r+r) * ‖a.zCoeff‖ := by
+      rw [show f (x n)-f (y n) = (x n-y n)*(x n+y n)*a.zCoeff by
+        unfold f apply Coefficients.evaluate prepare; ring,Complex.norm_mul,Complex.norm_mul]
+      exact mul_le_mul_of_nonneg_right
+        (mul_le_mul hxy ((norm_add_le _ _).trans (add_le_add hx hy)) (norm_nonneg _) cert.error)
+        (norm_nonneg _)
+    rw [show x (n+1)-y (n+1) = f (x n)-f (y n) +
+      ((x (n+1)-f (x n))-(y (n+1)-f (y n))) by ring]
+    exact (norm_add_le _ _).trans ((add_le_add hd
+      ((norm_sub_le _ _).trans (add_le_add (delivery n) (exact n)))).trans cert.transfer)
+
+omit cert in
+theorem period_two {q : ℂ} (hq : ‖q‖ ≤ Q) :
+    Certificate ⟨-2,-1⟩ 0 q gates gates.offset R B (1/2^50) E := by
+  rw [thresholds]
+  constructor <;> norm_num [R,B,E,defaultScale] <;> unfold Q at hq <;> linarith
+
+end ReturnRow
+
 end
 end FractalSharkProofs.ReferenceOrbit.LAv3.PeriodTwo

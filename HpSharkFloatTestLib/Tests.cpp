@@ -511,6 +511,7 @@ TestPerf(const HpShark::LaunchParams &launchParams,
                 typename SharkFloatParams::Float tempZX = doubleZx + cxCast;
                 typename SharkFloatParams::Float tempZY = doubleZy + cyCast;
                 typename SharkFloatParams::Float znSize = tempZX * tempZX + tempZY * tempZY;
+                HdrReduce(znSize);
 
                 // Match the GPU's stopping checks before advancing the recurrence.
                 if (HdrCompareToBothPositiveReducedGT(znSize, TwoFiftySix)) {

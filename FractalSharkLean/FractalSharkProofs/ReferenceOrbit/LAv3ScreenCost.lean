@@ -74,4 +74,28 @@ theorem uniform (i j lane : ℕ) (h : lane < 32) :
   have hy : (2*j+lane/16)/2 = (2*j)/2 := by omega
   simp only [distance,hx,hy]
 
+/-- A partly active warp can execute the fast commit as well as the full
+comparison block. Keep that extra price separate from the common test. -/
+def splitBill (fixed passes hits mixed per fee gross extra : ℕ) :=
+  after fixed passes hits per fee gross + 10000*mixed*extra
+
+theorem mixed_iff (fixed passes hits mixed per fee gross extra : ℕ)
+    (hh : hits ≤ passes) (hg : gross ≤ per) :
+    splitBill fixed passes hits mixed per fee gross extra < before fixed passes per ↔
+    passes*fee + mixed*extra < hits*gross := by
+  have h := credit fixed passes hits per fee gross hh hg
+  simp only [Nat.mul_assoc] at h
+  unfold splitBill
+  rw [Nat.mul_assoc 10000]
+  omega
+
+/-- Smallest gross credit which covers the two fees on a fixed trace.
+Zero unanimous passes cannot yield a strict saving. -/
+theorem least_gross (fixed passes hits mixed per fee gross extra : ℕ)
+    (hh : hits ≤ passes) (hg : gross ≤ per) (pos : 0 < hits) :
+    splitBill fixed passes hits mixed per fee gross extra < before fixed passes per ↔
+    (passes*fee + mixed*extra) / hits + 1 ≤ gross := by
+  rw [mixed_iff _ _ _ _ _ _ _ _ hh hg, Nat.mul_comm hits gross, ← Nat.div_lt_iff_lt_mul pos]
+  rfl
+
 end FractalSharkProofs.ReferenceOrbit.LAv3.FastTail

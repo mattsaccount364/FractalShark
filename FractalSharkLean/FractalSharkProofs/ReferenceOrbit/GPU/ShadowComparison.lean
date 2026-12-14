@@ -2,6 +2,7 @@ module
 
 public import FractalSharkProofs.ReferenceOrbit.GPU.Trace
 import Mathlib.Algebra.Order.Field.Power
+public import Mathlib.Data.Int.Log
 import Mathlib.Tactic.NormNum
 import Mathlib.Tactic.Linarith
 
@@ -95,5 +96,96 @@ theorem extra_sample :
     Trace.runFrom (checks 0) 4 1 = ⟨3,4,.escape⟩ ∧
     Trace.runFrom (checks 2) 4 1 = ⟨2,3,.escape⟩ ∧
     gt limit limit = false := by decide +kernel
+
+/-- The bit rebias of a positive normal mantissa removes its binade.
+Zero in the squared sum is represented with the HDR zero sentinel. -/
+def normalize (w : Word) : Word :=
+  if w.mant = 0 then ⟨0,-268435456⟩ else shift w (Int.log 2 w.mant)
+
+theorem normalize_positive (w : Word) (h : 0 < w.mant) :
+    (normalize w).canonical ∧ (normalize w).value = w.value := by
+  rw [normalize, ite_eq_right h.ne']
+  refine ⟨?_, shift_preserves ..⟩
+  have lo := Int.zpow_log_le_self (by decide : 1 < 2) h
+  have hi := Int.lt_zpow_succ_log_self (by decide : 1 < 2) w.mant
+  norm_num only [Nat.cast_ofNat] at lo hi
+  rw [zpow_add₀ (by norm_num : (2:ℚ) ≠ 0), zpow_one, mul_comm] at hi
+  exact ⟨(one_le_div (by positivity)).2 lo, (div_lt_iff₀ (by positivity)).2 hi⟩
+
+/-- Strict comparison of the completed, possibly rounded shadow norm.
+The zero case uses the sentinel and equality remains a continuation. -/
+theorem escape_iff (w : Word) (h : 0 ≤ w.mant) :
+    gt (normalize w) limit = true ↔ 256 < w.value := by
+  rcases h.eq_or_lt with z | pos
+  · simp [normalize, ← z, gt, limit, Word.value]
+  obtain ⟨hc,hv⟩ := normalize_positive w pos
+  rw [ordered hc (show limit.canonical by norm_num [limit,Word.canonical]), hv]
+  norm_num [Word.value,limit]
+
+def corrected (z : Word) (d : ℚ) :=
+  Trace.decideStep (decide (z.value < 2 * (1/16) * d))
+    (gt (normalize (size z)) limit) true
+
+theorem first_escape :
+    let checks := fun n => if n = 1 then corrected param 1 else
+      if n = 2 then corrected z2 4 else corrected z3 31
+    Trace.runFrom checks 4 1 = ⟨2,3,.escape⟩ ∧
+    gt (normalize ⟨4,6⟩) limit = false ∧ gt (normalize ⟨0,0⟩) limit = false := by
+  decide +kernel
+
+/-- Exact dyadic shadow instructions for the short fixture. Zero bypasses
+alignment so that the sentinel exponent never becomes a shift count.
+The nonzero addends used by this fixture are inside the HDR cutoff. -/
+def negative (a : Word) : Word := ⟨-a.mant,a.exp⟩
+
+def reduce (a : Word) : Word :=
+  if a.mant < 0 then negative (normalize (negative a)) else normalize a
+
+def sum (a b : Word) : Word :=
+  if a.mant = 0 then b else if b.mant = 0 then a else add a b
+
+def product (a b : Word) : Word := ⟨a.mant*b.mant,a.exp+b.exp⟩
+
+def machine : Trace.ShadowArithmetic Word :=
+  ⟨sum, fun a b => sum a (negative b), product, fun w => ⟨|w.mant|,w.exp⟩,
+    reduce, fun x y => if gt x y then x else y, fun x y => gt y x, gt,
+    ⟨1,0⟩,⟨1,1⟩,limit⟩
+
+theorem machine_escape (z c : Word × Word) :
+    let x := sum (reduce z.1) c.1
+    let y := sum (reduce z.2) c.2
+    Trace.escapeCheck machine z c = true ↔ 256 < (sum (sq x) (sq y)).value := by
+  intro x y
+  have h : 0 ≤ (sum (sq x) (sq y)).mant := by
+    have a : 0 ≤ (sq x).mant := mul_self_nonneg _
+    have b : 0 ≤ (sq y).mant := mul_self_nonneg _
+    unfold sum
+    split
+    · exact b
+    split
+    · exact a
+    unfold add
+    dsimp
+    positivity
+  change gt (reduce (sum (sq x) (sq y))) limit = true ↔ _
+  rw [reduce,ite_eq_right (not_lt.mpr h),escape_iff _ h]
+
+def realPair (x : Word) : Word × Word := (x,⟨0,-268435456⟩)
+
+def stage (z : Word) (d : Word × Word) :=
+  Trace.shadowStep machine ⟨1,-4⟩ (realPair z) d (realPair param) true
+
+/-- Check the complete shadow decisions, passing the actual derivative
+state across the two updates and the chunk boundary. -/
+theorem split_escape :
+    let a := stage param (realPair ⟨1,0⟩)
+    let b := stage z2 a.2
+    let c := stage z3 b.2
+    let checks := fun i => if i = 1 then a.1 else if i = 2 then b.1 else c.1
+    Trace.runFrom checks 2 1 = ⟨2,2,.limit⟩ ∧
+    Trace.runFrom checks 4 3 = ⟨0,1,.escape⟩ ∧
+    Trace.runFrom checks 4 1 = ⟨2,3,.escape⟩ ∧
+    (reduce a.2.1).value = 4 ∧ (reduce b.2.1).value = 31 ∧ (reduce c.2.1).value = 7727/8 := by
+  decide +kernel
 
 end FractalSharkProofs.ReferenceOrbit.GPU.ShadowComparison

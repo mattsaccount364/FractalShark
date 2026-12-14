@@ -490,11 +490,13 @@ handoff is treated in \cref{subsec:la-v3-pipeline}.
 
 The stopping argument in \cref{subsec:reference-orbit-proof-gpu-trace}
 depends on the numerical predicate supplied to the loop.
-\code{CheckPeriodicity} reduces the proximity threshold but passes
-the sum of squares of \(z+c\) directly to
-\code{HdrCompareToBothPositiveReducedGT}. For a positive HDR word
+\code{CheckPeriodicity} reduces the proximity threshold and the
+completed sum of squares of \(z+c\) before the respective comparisons.
+The single-threaded MPIR reference and the two host reference checks
+also reduce the sum before \code{HdrCompareToBothPositiveReducedGT}.
+For a positive HDR word
 \(m2^e\), exponent-first comparison agrees with real ordering when
-\(1\le m<2\) on both sides. \code{ShadowComparison.ordered} proves
+\(1\le m<2\) on both sides. \code{ShadowComparison.\allowbreak ordered} proves
 the claim by separating equal and unequal exponents. Addition and
 multiplication can leave an unreduced positive mantissa.
 
@@ -520,3 +522,22 @@ power of two into the exponent preserves the value and restores the
 comparison when the result is canonical. The witness concerns reference
 termination with periodicity enabled. A change to a rendered pixel's
 escape count would require a separate traversal argument.
+
+\code{ShadowComparison.normalize\_positive} chooses the shift
+\(\lfloor\log_2 m\rfloor\) of the positive mantissa \(m\), proving
+both normalization and value preservation. With zero represented
+by the HDR sentinel, \code{escape\_iff} proves the strict test
+against 256 for every nonnegative represented sum. Equality continues.
+\code{machine\_escape} applies the result to both components of
+\code{Trace.escapeCheck}. The dyadic instruction model assumes
+exact arithmetic inside the alignment cutoff and value-preserving
+rebiasing of finite normal mantissas. The general comparison concerns
+the represented sum and does not bound its rounding error.
+
+\code{split\_escape} applies \code{Trace.shadowStep} to the example
+above. It passes the derivative from one sample to the next and obtains
+\(7727/8\) on the escaping attempt. A chunk ending after the first two
+samples reports a limit. The next chunk publishes one further sample
+and reports escape. Near return retains priority over escape, and the
+derivative advances before the escape test. The result assumes a
+supported plan and the specified samples at each attempt.

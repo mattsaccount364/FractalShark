@@ -60,7 +60,7 @@ def advanceShadow {α : Type} (a : ShadowArithmetic α) (z d : α × α) : α ×
 def escapeCheck {α : Type} (a : ShadowArithmetic α) (z c : α × α) : Bool :=
   let x := a.add (a.reduce z.1) c.1
   let y := a.add (a.reduce z.2) c.2
-  a.greater (a.add (a.mul x x) (a.mul y y)) a.escapeLimit
+  a.greater (a.reduce (a.add (a.mul x x) (a.mul y y))) a.escapeLimit
 
 /-- The shadow derivative advances before the escape or plan decision. A
 near return leaves both derivative components reduced but unadvanced. -/

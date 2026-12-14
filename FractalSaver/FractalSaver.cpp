@@ -7,6 +7,7 @@
 #include "time.h"
 
 #include <atomic>
+#include <memory>
 
 // clang-format off
 #include <windows.h>
@@ -244,45 +245,44 @@ DrawingThread(void *)
 
     glResetViewDim(rt.right, rt.bottom);
 
-    Fractal *gFractal = nullptr;
-    gFractal = DEBUG_NEW Fractal(
-        rt.right, rt.bottom, static_cast<void *>(gHWnd), true, 0, false, GpuMode::Auto);
+    {
+        std::unique_ptr<Fractal> gFractal{DEBUG_NEW Fractal(
+            rt.right, rt.bottom, static_cast<void *>(gHWnd), true, 0, false, GpuMode::Auto)};
 
-    // Autozoom
-    bool gAutoZoomDone = false;
+        // Autozoom
+        bool gAutoZoomDone = false;
 
-    Environment::ScreenRect nextView;
-    nextView.top = -1;
-    nextView.left = -1;
-    nextView.bottom = -1;
-    nextView.right = -1;
+        Environment::ScreenRect nextView;
+        nextView.top = -1;
+        nextView.left = -1;
+        nextView.bottom = -1;
+        nextView.right = -1;
 
-    for (;;) {
-        if (gAutoZoomDone == false) {
-            gFractal->ApproachTarget();
-            gAutoZoomDone = true;
+        for (;;) {
+            if (gAutoZoomDone == false) {
+                gFractal->ApproachTarget();
+                gAutoZoomDone = true;
+            }
+
+            // Render the fractal and draw it after rendering is complete.
+            gFractal->EnqueueRender("FractalSaver render").Wait();
+
+            // Find a new target
+            gFractal->FindInterestingLocation(&nextView);
+
+            // Recenter the view there
+            gFractal->RecenterViewScreen(nextView);
+            gFractal->SquareCurrentView();
+
+            // Increase iterations to ensure a high quality image
+            gFractal->SetNumIterations<uint32_t>(3 * gFractal->GetNumIterations<uint32_t>() / 2);
+
+            if (gTimeToExit == true) {
+                break;
+            }
         }
 
-        // Render the fractal and draw it after rendering is complete.
-        gFractal->EnqueueRender("FractalSaver render").Wait();
-
-        // Find a new target
-        gFractal->FindInterestingLocation(&nextView);
-
-        // Recenter the view there
-        gFractal->RecenterViewScreen(nextView);
-        gFractal->SquareCurrentView();
-
-        // Increase iterations to ensure a high quality image
-        gFractal->SetNumIterations<uint32_t>(3 * gFractal->GetNumIterations<uint32_t>() / 2);
-
-        if (gTimeToExit == true) {
-            break;
-        }
-    }
-
-    // Deallocate fractal memory
-    delete gFractal;
+    } // Destroy the renderer while the OpenGL context is still current.
 
     // OpenGL de-initialization.
     wglMakeCurrent(nullptr, nullptr);

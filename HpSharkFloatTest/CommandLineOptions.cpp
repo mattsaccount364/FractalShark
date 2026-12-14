@@ -79,29 +79,11 @@ SetLimbOption(CommandLineOptionValue<uint32_t> &option,
               std::string_view text,
               std::string &error)
 {
-    if (option.m_Kind != CommandLineValueKind::Omitted) {
-        error = "Duplicate command-line option --" + std::string(optionName);
-        return false;
-    }
-
-    if (text == "auto") {
-        option.m_Kind = CommandLineValueKind::Auto;
-        return true;
-    }
-    if (text == "production") {
+    if (option.m_Kind == CommandLineValueKind::Omitted && text == "production") {
         option.m_Kind = CommandLineValueKind::Production;
         return true;
     }
-
-    uint32_t value = 0;
-    if (!ParseUnsignedInt(text, value)) {
-        error = "Invalid value for --" + std::string(optionName) + ": " + std::string(text);
-        return false;
-    }
-
-    option.m_Kind = CommandLineValueKind::Explicit;
-    option.m_Value = value;
-    return true;
+    return SetNumericOption(option, optionName, text, error);
 }
 
 bool

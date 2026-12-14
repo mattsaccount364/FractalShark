@@ -26,6 +26,7 @@
 
 class Fractal;
 class GPURenderer;
+class PngParallelSave;
 namespace FractalShark {
 class NvencMovieEncoder;
 }
@@ -59,6 +60,7 @@ struct RenderPngWork {
     FractalShark::NvencMovieEncoder *Video = nullptr;
     size_t Surface = 0;
     std::optional<std::promise<SaveResult>> Completion{std::in_place};
+    void RunSave(PngParallelSave &save);
     ~RenderPngWork()
     {
         if (Completion) {
@@ -514,6 +516,7 @@ private:
     void DrawDragRectOverlay(size_t frameHeight);
 
     // Snapshot current Fractal state into a RenderWorkItem.
+    void RefreshSnapshot(RenderWorkItem &item) const;
     RenderWorkItem SnapshotCurrentState() const;
 
     void LogOperationEvent(const RenderWorkItem &item,

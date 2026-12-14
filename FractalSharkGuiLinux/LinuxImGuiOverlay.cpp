@@ -442,7 +442,7 @@ ImGuiOverlay::RefreshFileDialogEntries()
 
         std::string name = PathNameToString(entryPath);
         if (!name.empty()) {
-            fileDlgEntries_.push_back({std::move(name), entryPath, isDirectory});
+            fileDlgEntries_.push_back({LowerAscii(name), std::move(name), entryPath, isDirectory});
         }
     }
 
@@ -452,7 +452,7 @@ ImGuiOverlay::RefreshFileDialogEntries()
                   if (a.IsDirectory != b.IsDirectory) {
                       return a.IsDirectory;
                   }
-                  return LowerAscii(a.Name) < LowerAscii(b.Name);
+                  return a.SortKey < b.SortKey;
               });
 }
 

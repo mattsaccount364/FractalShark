@@ -5,6 +5,7 @@
 #include "GlIncludes.h"
 // clang-format on
 
+#include "NativeOpenGLContext.h"
 #include "OpenGLContext.h"
 
 #include "ConsoleLog.h"

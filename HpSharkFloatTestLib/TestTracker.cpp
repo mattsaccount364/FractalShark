@@ -69,9 +69,7 @@ TestTracker::CheckAllTestsPassed() const
         bool anyFailed = false;
         std::string failedVariants;
 
-        for (const auto &kv : t.Variants) {
-            const std::string &desc = kv.first;
-            const VariantResult &vr = kv.second;
+        for (const auto &[desc, vr] : t.Variants) {
 
             if (vr.status == VariantStatus::NotRun) {
                 continue;
@@ -132,9 +130,7 @@ TestTracker::CheckAllTestsPassed() const
 
     if (!failedByVariant.empty()) {
         std::cout << "Some tests failed! (failed=" << failedTests << ", ran=" << ranTests << ")\n";
-        for (const auto &kv : failedByVariant) {
-            const std::string &desc = kv.first;
-            const size_t failed = kv.second;
+        for (const auto &[desc, failed] : failedByVariant) {
             const size_t ran = ranByVariant[desc];
             const double pct = ran ? (failed * 100.0) / double(ran) : 0.0;
 

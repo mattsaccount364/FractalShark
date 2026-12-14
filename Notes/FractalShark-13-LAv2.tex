@@ -259,8 +259,10 @@ combines that metadata with a runtime row while building maps. Each stage stores
 \code{LAIndex}, its number of evaluable entries \code{MacroItCount}, and
 a cached \code{LAThresholdC} copied from its first row for early stage rejection.
 The row limit accompanies the coefficients on the CPU, on the GPU, and in
-the native cache. Native cache loading evicts bundles with the retired
-\code{0.545} layout before reading any of their binary tables.
+the native cache. The native cache format \code{0.547} records the LA
+version, the small-exponent AT request and the construction threading
+mode alongside the effective parameters. The loader evicts confirmed
+\code{0.545} and \code{0.546} cache bundles before mapping binary tables.
 An additional terminal
 entry stores the reference at the final endpoint. The reference of
 entry~$j+1$, including that terminal entry, reconstructs the output of
@@ -1341,34 +1343,48 @@ table-construction cost, memory traffic, and the amount of perturbation
 work remaining for each pixel. Hierarchy design alone does not
 guarantee a particular speedup or accuracy ordering between the methods.
 
-\subsection{LA~v3 reentry after a scalar reset}
+\subsection{LA~v3 table construction and scalar handoff}
 \label{subsec:la-v3-renderer}
-The GPU renderer can encounter useful blocks after descending to
-scalar perturbation. LA~v3 reuses the tables of \cref{sec:la-v2-perturb}
-and checks for such blocks when scalar perturbation resets its reference
-index to zero. The reset occurs at the end of the reference or when the
-orbit magnitude is smaller than the displacement magnitude. A pixel
-retains its completed iteration count and takes the current orbit value
-as its new displacement $d$. The initial approximation transform runs
-only at pixel initialization.
 
-Since the reference starts at zero, the first prepared displacement
-is $d^2$. For a first row with displacement threshold $T_z$, the
-preliminary screen requires $|d|^2 < 2T_z$. The kernel visits at most
-the three highest stages in descending order, checking the parameter
-thresholds and the remaining iteration budget. It prepares the first
-candidate that passes the screen and requires the usual strict
-Chebyshev threshold on the prepared displacement before committing.
-Failure leaves the scalar components intact. Success resumes traversal
-at the selected stage, with subsequent descent through the stored
-fallback indices. Scalar continuation reconstructs the reference reader
-at the resulting uncompressed index, including for compressed orbits.
+A reference can admit longer useful prefixes when a different choice
+of stage boundaries changes the grouping of its small returns.
+LA~v3 uses the row representation and acceptance rules of
+\cref{sec:la-v2-perturb}. The construction policy changes the two
+period detection exponents that determine those boundaries.
+For the configured Stage~0 and higher-stage exponents $e_0,e_h$
+of \code{Stage0PeriodDetectionThreshold2} and
+\code{PeriodDetectionThreshold2}, respectively, the builder uses
+\[
+  e'_0=e_0+4,\qquad e'_h=e_h-2.
+\]
+The default pair $(-6,-3)$ therefore becomes $(-2,-5)$.
+Both LA acceptance scale exponents remain at their configured
+values, initially $-24$. The policy operates on a copy of the
+settings. Manual adjustments remain effective across algorithm
+switches. The ordinary builder computes the coefficients, fallback
+indices and approximation transform (AT) for the resulting hierarchy.
+The transform's eligibility and period can change with the hierarchy.
 
-The \code{LAv3} submenu provides combined rendering in all six GPU
-precision formats, with optional reference compression. Automatic
-selection retains its existing LA~v2 choices. Additional jumps may
-change escape counts because the thresholds do not certify every
-skipped intermediate orbit value.
+The combined GPU kernel initializes AT once, then traverses the
+hierarchy from coarse to fine. A rejected row selects the child at
+the same starting boundary. A rebase within LA can restart the
+current stage at its origin. A Stage~0 rejection supplies the
+uncompressed cursor for scalar perturbation. A subsequent scalar
+reset rewinds the sequential reader to the reference origin and
+continues the scalar loop. The loop structure avoids a new LA
+search at each reset as discussed in \cref{subsec:la-v3-simt}.
+
+All six GPU arithmetic formats share this traversal with both
+iteration widths and optional reference compression. The renderer
+replaces an incompatible cached orbit and table together under a new
+generation. The LA~v3 submenu selects combined rendering explicitly.
+Automatic selection retains its LA~v2 choices.
+
+Different row boundaries can change escape counts even when the
+threshold scales agree. The sampled comparisons in
+\cref{subsec:la-v3-tradeoff} distinguish count errors, missed escapes
+and displacement along scans. They give no uniform accuracy or
+timing guarantee for a new reference.
 
 Both perturbation and linear approximation presuppose the existence of
 an accurate reference orbit.  The next chapter addresses how

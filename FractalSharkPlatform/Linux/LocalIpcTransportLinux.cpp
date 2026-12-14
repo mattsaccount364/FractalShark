@@ -1,4 +1,5 @@
 #include "LocalIpcTransport.h"
+#include <utility>
 
 #include <cerrno>
 #include <chrono>
@@ -85,9 +86,8 @@ LocalIpcConnection::LocalIpcConnection(std::intptr_t nativeHandle) : m_NativeHan
 LocalIpcConnection::~LocalIpcConnection() { Close(); }
 
 LocalIpcConnection::LocalIpcConnection(LocalIpcConnection &&other) noexcept
-    : m_NativeHandle(other.m_NativeHandle)
+    : m_NativeHandle(std::exchange(other.m_NativeHandle, LocalIpcDetail::InvalidNativeHandle))
 {
-    other.m_NativeHandle = LocalIpcDetail::InvalidNativeHandle;
 }
 
 LocalIpcConnection &
@@ -95,8 +95,7 @@ LocalIpcConnection::operator=(LocalIpcConnection &&other) noexcept
 {
     if (this != &other) {
         Close();
-        m_NativeHandle = other.m_NativeHandle;
-        other.m_NativeHandle = LocalIpcDetail::InvalidNativeHandle;
+        m_NativeHandle = std::exchange(other.m_NativeHandle, LocalIpcDetail::InvalidNativeHandle);
     }
     return *this;
 }

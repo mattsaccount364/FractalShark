@@ -12,6 +12,7 @@
 #include "Exceptions.h"
 #include "ImaginaOrbit.h"
 #include "LAReference.h"
+#include "LAv3Construction.h"
 #include "MpirSerialization.h"
 #include "OrbitParameterPack.h"
 #include "PointZoomBBConverter.h"
@@ -72,7 +73,7 @@ IsObsoleteNativeOrbitCache(const std::filesystem::path &metadata)
     std::ifstream input(metadata, std::ios::binary);
     std::string version, iterationType, scalarType, extras, firstField;
     size_t orbitSize{};
-    if (!(input >> version) || version != "0.545" ||
+    if (!(input >> version) || (version != "0.545" && version != "0.546") ||
         !(input >> orbitSize >> iterationType >> scalarType >> extras >> firstField)) {
         return false;
     }
@@ -342,7 +343,7 @@ RefOrbitCalc::OptimizeMemory()
             }
         };
 
-        m_C.erase(std::remove_if(m_C.begin(), m_C.end(), removalFn), m_C.end());
+        std::erase_if(m_C, removalFn);
     }
 
     commitCharge = Environment::ProcessCommitChargeBytes();
@@ -2933,8 +2934,14 @@ RefOrbitCalc::GetUsefulPerturbationResults() const
         GetUsefulPerturbationResultsConst<IterType, ConvertTType, false, PExtras>();
 
     if (resultsExisting != nullptr) {
-        if constexpr (Ex == RefOrbitCalc::Extras::IncludeLAv2) {
-            if (resultsExisting->GetLaReference() == nullptr) {
+        if constexpr (Ex != Extras::None) {
+            constexpr bool useV3 = Ex == Extras::IncludeLAv3;
+            const auto &settings = m_Fractal.GetLAParameters();
+            const auto *table = resultsExisting->GetLaReference();
+            if (!table || !table->MatchesConstruction(
+                              useV3 ? FractalShark::LAv3::ConstructionParameters(settings) : settings,
+                              useV3,
+                              !std::is_same_v<T, ConvertTType>)) {
                 resultsExisting = nullptr;
             }
         }
@@ -2970,11 +2977,36 @@ RefOrbitCalc::GetAndCreateUsefulPerturbationResults(const PointZoomBBConverter &
         (PExtras == PerturbExtras::SimpleCompression) ? PerturbExtras::Disable : PExtras;
     bool added = false;
 
-    auto GenLAResults = [&](auto &results, AddPointOptions optionsToUse) {
+    constexpr bool useV3 = Ex == Extras::IncludeLAv3;
+    const auto &settings = m_Fractal.GetLAParameters();
+    const auto parameters = useV3 ? FractalShark::LAv3::ConstructionParameters(settings) : settings;
+    if constexpr (Ex != Extras::None) {
+        // The orbit and its table share one GPU generation. Retire incompatible
+        // bundles before taking any pointers, including both sides of a 2x32
+        // conversion. A fresh orbit automatically replaces the entire upload.
+        const auto incompatible = [&]<class Scalar>(const AwesomeVariantUniquePtr &entry) {
+            using Results = PerturbationResults<IterType, Scalar, PExtras>;
+            const auto *stored = std::get_if<std::unique_ptr<Results>>(&entry);
+            const auto *table = stored && *stored ? (*stored)->GetLaReference() : nullptr;
+            return table && !table->MatchesConstruction(parameters, useV3, UsingDblflt);
+        };
+        const auto removed = std::erase_if(m_C, [&](const auto &entry) {
+            if constexpr (UsingDblflt) {
+                if (incompatible.template operator()<ConvertTType>(entry))
+                    return true;
+            }
+            return incompatible.template operator()<T>(entry);
+        });
+        if (removed)
+            ResetLastUsedOrbit();
+    }
+
+    auto generateLaResults = [&](auto &results, AddPointOptions optionsToUse) {
         if (results->GetLaReference() == nullptr) {
             if constexpr (Introspection::TestPExtras<PExtras>::value) {
                 auto temp = std::make_unique<LAReference<IterType, T, SubType, PExtras>>(
-                    m_Fractal.GetLAParameters(),
+                    parameters,
+                    useV3,
                     optionsToUse,
                     results->GenFilename(GrowableVectorTypes::LAInfoDeep, L"", true),
                     results->GenFilename(GrowableVectorTypes::LAStageInfo, L"", true));
@@ -3065,7 +3097,7 @@ RefOrbitCalc::GetAndCreateUsefulPerturbationResults(const PointZoomBBConverter &
                 GetUsefulPerturbationResultsMutable<IterType, ConvertTType, false, PExtras>();
 
             if (resultsConverted != nullptr &&
-                (Ex != Extras::IncludeLAv2 || resultsConverted->GetLaReference() != nullptr)) {
+                (Ex == Extras::None || resultsConverted->GetLaReference() != nullptr)) {
                 m_LastUsedRefOrbit = resultsConverted;
                 return resultsConverted;
             }
@@ -3129,12 +3161,10 @@ RefOrbitCalc::GetAndCreateUsefulPerturbationResults(const PointZoomBBConverter &
     if constexpr (std::is_same<T, float>::value || // TODO: these are new.  Maybe OK to keep here.
                   std::is_same<T, double>::value || std::is_same<T, HDRFloat<float>>::value ||
                   std::is_same<T, HDRFloat<double>>::value) {
-        if constexpr (Ex == Extras::IncludeLAv2) {
+        if constexpr (Ex != Extras::None) {
             static_assert(
                 PExtras == PerturbExtras::Disable || PExtras == PerturbExtras::SimpleCompression, "!");
-            GenLAResults(results, optionsToUse);
-        } else {
-            results->ClearLaReference();
+            generateLaResults(results, optionsToUse);
         }
     }
 
@@ -3154,7 +3184,7 @@ RefOrbitCalc::GetAndCreateUsefulPerturbationResults(const PointZoomBBConverter &
         // data required by this render mode.
         if (resultsExisting == nullptr ||
             resultsExisting->GetHiZoomFactor() < results->GetHiZoomFactor() ||
-            (Ex == Extras::IncludeLAv2 && resultsExisting->GetLaReference() == nullptr)) {
+            (Ex != Extras::None && resultsExisting->GetLaReference() == nullptr)) {
 
             // This save is for the 64-bit calculations.
             OptionalSave(results);
@@ -3362,92 +3392,34 @@ RefOrbitCalc::LoadAllOrbits()
         return false;
     };
 
-    // Matches the extension of a filename
-    auto extmatch = [](std::string fn) -> bool {
-        if (fn.substr(fn.find_last_of(".") + 1) == "met") {
-            return true;
-        }
-        return false;
-    };
-
-    // Removes the extension from a filename
-    auto stripext = [](std::string fn) -> std::string {
-        size_t lastindex = fn.find_last_of(".");
-        std::string n = fn.substr(0, lastindex);
-        return n;
-    };
-
-    // Convert narrow string to wide string
-    auto narrowtowide = [](std::string narrow) -> std::wstring {
-        std::wstring wide;
-        std::transform(
-            narrow.begin(), narrow.end(), std::back_inserter(wide), [](char c) { return (wchar_t)c; });
-        return wide;
-    };
-
-    // This is such a stupid implementation of this but whatever
-    // TODO: make this not stupid
-    // The idea is to load all the relevant files in the current directory.
+    // Probe in historical order. Destroy each failed mapping before opening the
+    // next representation, and assign just one generation per file in this pass.
     auto lambda = [&]<typename IterType, PerturbExtras PExtras>() {
-        std::string path = ".";
-        for (const auto &entry : std::filesystem::directory_iterator(path)) {
-            auto file = entry.path().string();
-            if (extmatch(file)) {
-                auto nextGeneration = GetNextGenerationNumber();
-                auto stripfn = stripext(file);
-                auto widefn = narrowtowide(stripfn);
-                auto results1 = std::make_unique<PerturbationResults<IterType, double, PExtras>>(
-                    widefn, AddPointOptions::OpenExistingWithSave, nextGeneration);
-                if (readMetadata(results1)) {
-                    m_C.push_back(std::move(results1));
-                    continue;
-                }
-                results1 = nullptr;
-
-                auto results2 = std::make_unique<PerturbationResults<IterType, float, PExtras>>(
-                    widefn, AddPointOptions::OpenExistingWithSave, nextGeneration);
-                if (readMetadata(results2)) {
-                    m_C.push_back(std::move(results2));
-                    continue;
-                }
-                results2 = nullptr;
-
-                auto results3 =
-                    std::make_unique<PerturbationResults<IterType, CudaDblflt<MattDblflt>, PExtras>>(
-                        widefn, AddPointOptions::OpenExistingWithSave, nextGeneration);
-                if (readMetadata(results3)) {
-                    m_C.push_back(std::move(results3));
-                    continue;
-                }
-                results3 = nullptr;
-
-                auto results4 =
-                    std::make_unique<PerturbationResults<IterType, HDRFloat<double>, PExtras>>(
-                        widefn, AddPointOptions::OpenExistingWithSave, nextGeneration);
-                if (readMetadata(results4)) {
-                    m_C.push_back(std::move(results4));
-                    continue;
-                }
-                results4 = nullptr;
-
-                auto results5 =
-                    std::make_unique<PerturbationResults<IterType, HDRFloat<float>, PExtras>>(
-                        widefn, AddPointOptions::OpenExistingWithSave, nextGeneration);
-                if (readMetadata(results5)) {
-                    m_C.push_back(std::move(results5));
-                    continue;
-                }
-                results5 = nullptr;
-
-                auto results6 = std::make_unique<
-                    PerturbationResults<IterType, HDRFloat<CudaDblflt<MattDblflt>>, PExtras>>(
-                    widefn, AddPointOptions::OpenExistingWithSave, nextGeneration);
-                if (readMetadata(results6)) {
-                    m_C.push_back(std::move(results6));
-                    continue;
-                }
-                results6 = nullptr;
-            }
+        for (const auto &entry : std::filesystem::directory_iterator(".")) {
+            const auto file = entry.path().string();
+            const auto dot = file.find_last_of('.');
+            if (std::string_view(file).substr(dot + 1) != "met")
+                continue;
+            const auto nextGeneration = GetNextGenerationNumber();
+            const auto stem = std::string_view(file).substr(0, dot);
+            const std::wstring filename(stem.begin(), stem.end());
+            auto probe = [&]<class T>() {
+                auto results = std::make_unique<PerturbationResults<IterType, T, PExtras>>(
+                    filename, AddPointOptions::OpenExistingWithSave, nextGeneration);
+                if (!readMetadata(results))
+                    return false;
+                m_C.push_back(std::move(results));
+                return true;
+            };
+            auto tryTypes = [&]<class... Types>() {
+                return (probe.template operator()<Types>() || ...);
+            };
+            tryTypes.template operator()<double,
+                                         float,
+                                         CudaDblflt<MattDblflt>,
+                                         HDRFloat<double>,
+                                         HDRFloat<float>,
+                                         HDRFloat<CudaDblflt<MattDblflt>>>();
         }
     };
 
@@ -3825,7 +3797,7 @@ RefOrbitCalc::DiffOrbit(CompressToDisk compression,
                       !Introspection::IsDblFlt<decl2>()) {
             results1->DiffOrbit(*results2, outFile);
         } else {
-            throw FractalSharkSeriousException("Different types");
+            FractalSharkLog::Write("Error diffing orbits: Different types", __FILE__, __LINE__);
         }
     };
 

@@ -248,10 +248,9 @@ static void
 WriteMpfField(std::ostream &f, const char *label, mpf_srcptr val, size_t ndigits)
 {
     mp_exp_t exp;
-    char *str = mpf_get_str(nullptr, &exp, 10, ndigits, val);
-    f << label << ": " << exp << " " << (str ? str : "0") << "\n";
-    if (str)
-        free(str);
+    std::unique_ptr<char, decltype(&std::free)> str{mpf_get_str(nullptr, &exp, 10, ndigits, val),
+                                                    &std::free};
+    f << label << ": " << exp << " " << (str ? str.get() : "0") << "\n";
 }
 
 struct NRCheckpointParams {

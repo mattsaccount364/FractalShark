@@ -1,6 +1,7 @@
 #include "Fractal.h"
 #include "GPU_LAInfoDeep.h"
 #include "LAReference.h"
+#include "LAv3Construction.h"
 #include "PerturbationResults.h"
 #include "RenderTestSupport.h"
 #include "TestFramework.h"
@@ -268,10 +269,11 @@ TEST(LAStorage_NativeCacheRoundTripAndRangeValidation)
     }
     std::vector<LAStageInfo<uint32_t, HDRFloat<float>>> expected;
     std::vector<HDRFloat<float>> expectedRowLimits;
+    const auto settings = FractalShark::LAv3::ConstructionParameters(LAParameters{});
     size_t rowCount = 0;
     {
         LAReference<uint32_t, HDRFloat<float>, float, PerturbExtras::Disable> reference{
-            LAParameters{}, AddPointOptions::EnableWithSave, rows, stages};
+            settings, true, AddPointOptions::EnableWithSave, rows, stages};
         reference.GenerateApproximationData(orbit, HDRFloat<float>{0.00001f}, false);
         rowCount = reference.GetLAs().GetSize();
         for (size_t row = 0; row < rowCount; ++row) {
@@ -290,6 +292,10 @@ TEST(LAStorage_NativeCacheRoundTripAndRangeValidation)
         AddPointOptions::OpenExistingWithSave, rows, stages};
     std::ifstream metadata(files.m_Base.string() + ".met");
     ASSERT_TRUE(loaded.ReadMetadata(metadata));
+    ASSERT_TRUE(loaded.MatchesConstruction(settings, true, false));
+    ASSERT_FALSE(loaded.MatchesConstruction(settings, false, false));
+    ASSERT_FALSE(loaded.MatchesConstruction(settings, true, true));
+    ASSERT_FALSE(loaded.MatchesConstruction(LAParameters{}, true, false));
     ASSERT_EQ(loaded.GetLAs().GetSize(), rowCount);
     for (size_t row = 0; row < rowCount; ++row) {
         ASSERT_TRUE(loaded.GetLAs()[row].LAThresholdC == expectedRowLimits[row]);
@@ -308,7 +314,7 @@ TEST(LAStorage_NativeCacheRoundTripAndRangeValidation)
 TEST(LAStorage_OldNativeVersionRejectedBeforeMapping)
 {
     StorageFiles files;
-    for (const char *version : {"0.46", "0.47", "0.545"}) {
+    for (const char *version : {"0.46", "0.47", "0.545", "0.546"}) {
         {
             std::ofstream metadata(files.m_Base.string() + ".met");
             metadata << version << '\n';
@@ -336,7 +342,7 @@ TEST(LAStorage_LoadEvictsOnlyConfirmedObsoleteCacheBundles)
     };
     // Invalid old binary tables must be removed before a typed load tries to map them.
     constexpr std::string_view oldHeader =
-        "0.545\n1\nuint32_t\ndouble\nPerturbExtras::Disable\nPrecisionInBits: 64\n";
+        "0.546\n1\nuint32_t\ndouble\nPerturbExtras::Disable\nPrecisionInBits: 64\n";
     write(obsolete, L".met", oldHeader);
     for (const auto *suffix : {L".FullOrbit", L".LAs", L".LAStages"}) {
         write(obsolete, suffix, "old");
@@ -399,7 +405,7 @@ TEST(LAStorage_NativeVersionAndMalformedTables)
         std::ifstream input(files.m_Base.string() + ".met");
         metadata.assign(std::istreambuf_iterator<char>{input}, std::istreambuf_iterator<char>{});
     }
-    ASSERT_TRUE(metadata.starts_with("0.546\n"));
+    ASSERT_TRUE(metadata.starts_with("0.547\n"));
     {
         PerturbationResults<uint32_t, HDRFloat<float>, PerturbExtras::Disable> loaded{
             files.m_Base.wstring(), AddPointOptions::OpenExistingWithSave, 0};

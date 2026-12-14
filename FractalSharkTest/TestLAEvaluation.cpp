@@ -477,12 +477,12 @@ TEST(LAInitialization_FallbackPreservesTinyOffsets)
 namespace {
 // One row per stage, followed by a reference-zero endpoint. Identity
 // coefficients make the repeated terminal reset easy to verify by hand.
-struct ReentryRow {
+struct DescentRow {
     uint64_t StepLength = 2;
     uint64_t NextStageLAIndex = 0;
     double LAThresholdC = 1;
     double LAThreshold = 1;
-    const ReentryRow &
+    const DescentRow &
     GetLAi() const
     {
         return *this;
@@ -507,10 +507,10 @@ struct ReentryRow {
         return {0, 0};
     }
 };
-struct ReentryTable {
+struct DescentTable {
     EvaluationReference source;
-    ReentryRow row;
-    const ReentryRow &
+    DescentRow row;
+    const DescentRow &
     Row(uint64_t, uint64_t slot) const
     {
         ASSERT_TRUE(slot <= 1);
@@ -519,32 +519,39 @@ struct ReentryTable {
 };
 } // namespace
 
-TEST(LAv3_Reentry)
+TEST(LAv3_OneWayDescent)
 {
-    ReentryTable table;
-    uint64_t count = 3;
-    uint64_t cursor = 0;
+    DescentTable table;
+    uint64_t count = 3, cursor = 0;
     FloatComplex<double> delta{0.5, 0};
-    auto resume = [&](uint64_t limit, double offset) {
-        return FractalShark::LAv3::Traverse<true>(
-            table, limit, FloatComplex<double>{offset, 0}, 0.25, count, cursor, delta);
+    const auto descend = [&](uint64_t limit, double offset) {
+        FractalShark::LAv3::Traverse(
+            table, limit, FloatComplex<double>{offset, 0}, count, cursor, delta);
     };
-    ASSERT_FALSE(resume(8, 0));
-    table.source.m_Stages = {{0, 1, false}, {0, 1, true}, {0, 1, true}, {0, 1, true}};
-    ASSERT_FALSE(resume(8, 0));
-    table.source.m_Stages.pop_back();
-    ASSERT_FALSE(resume(4, 0));
-    ASSERT_FALSE(resume(8, 1));
+    // An AT prefix survives rejection. A Stage 0 failure supplies the
+    // scalar cursor without attempting any more LA work.
+    table.row.NextStageLAIndex = 42;
+    table.source.m_Stages = {{0, 1, false}};
+    descend(4, 0);
+    ASSERT_EQ(cursor, 42ULL);
+    descend(8, 1);
+    ASSERT_EQ(cursor, 42ULL);
     table.row.LAThreshold = 0.25;
-    ASSERT_FALSE(resume(8, 0));
+    descend(8, 0);
+    ASSERT_EQ(cursor, 42ULL);
     ASSERT_EQ(count, 3ULL);
     ASSERT_EQ(delta.getRe(), 0.5);
-    ASSERT_EQ(cursor, 0ULL);
+
+    // Empty upper stages do not limit initial descent. Each terminal
+    // row resets to slot zero until one remaining update forces fallback.
+    table.source.m_Stages = {{0, 1, false}, {0, 1, true}, {0, 1, true}, {0, 1, true}};
     table.row.LAThreshold = 1;
-    ASSERT_TRUE(resume(8, 0));
+    descend(8, 0);
     ASSERT_EQ(count, 7ULL);
     ASSERT_EQ(delta.getRe(), 0.0625);
-    ASSERT_EQ(cursor, 0ULL);
+    ASSERT_EQ(cursor, 42ULL);
     count = UINT64_MAX - 1;
-    ASSERT_FALSE(resume(UINT64_MAX, 0));
+    descend(UINT64_MAX, 0);
+    ASSERT_EQ(count, UINT64_MAX - 1);
+    ASSERT_EQ(cursor, 42ULL);
 }

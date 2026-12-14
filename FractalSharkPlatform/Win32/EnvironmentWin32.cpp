@@ -8,8 +8,10 @@
 #include <conio.h>
 #include <cstring>
 #include <limits>
+#include <memory>
 #include <stdexcept>
 #include <system_error>
+#include <type_traits>
 #include <vector>
 
 #define WIN32_LEAN_AND_MEAN
@@ -788,34 +790,25 @@ Environment::SetClipboardText(std::string_view text)
         return false;
     }
 
-    if (!::EmptyClipboard()) {
-        ::CloseClipboard();
+    struct ClipboardSession {
+        ~ClipboardSession() { ::CloseClipboard(); }
+    } session;
+    if (!::EmptyClipboard())
         return false;
-    }
 
-    HGLOBAL textHandle = ::GlobalAlloc(GMEM_MOVEABLE, bytes);
-    if (textHandle == nullptr) {
-        ::CloseClipboard();
+    // Windows takes ownership only after successful publication.
+    std::unique_ptr<std::remove_pointer_t<HGLOBAL>, decltype(&::GlobalFree)> textHandle{
+        ::GlobalAlloc(GMEM_MOVEABLE, bytes), &::GlobalFree};
+    if (!textHandle)
         return false;
-    }
-
-    auto *clipboardBytes = ::GlobalLock(textHandle);
-    if (clipboardBytes == nullptr) {
-        ::GlobalFree(textHandle);
-        ::CloseClipboard();
+    auto *clipboardBytes = ::GlobalLock(textHandle.get());
+    if (!clipboardBytes)
         return false;
-    }
-
     std::memcpy(clipboardBytes, wideText.c_str(), bytes);
-    ::GlobalUnlock(textHandle);
-
-    if (::SetClipboardData(CF_UNICODETEXT, textHandle) == nullptr) {
-        ::GlobalFree(textHandle);
-        ::CloseClipboard();
+    ::GlobalUnlock(textHandle.get());
+    if (!::SetClipboardData(CF_UNICODETEXT, textHandle.get()))
         return false;
-    }
-
-    ::CloseClipboard();
+    textHandle.release();
     return true;
 }
 

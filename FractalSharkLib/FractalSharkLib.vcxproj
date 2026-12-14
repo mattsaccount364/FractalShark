@@ -39,6 +39,7 @@
     <ClInclude Include="Introspection.h" />
     <ClInclude Include="ItersMemoryContainer.h" />
     <ClInclude Include="LAReference.h" />
+    <ClInclude Include="LAv3Construction.h" />
     <ClInclude Include="CommandCatalog.h" />
     <ClInclude Include="GuiHelp.h" />
     <ClInclude Include="GuiFileOperations.h" />

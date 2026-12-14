@@ -22,6 +22,7 @@
 #include <set>
 #include <sstream>
 #include <thread>
+#include <utility>
 
 namespace FractalSharkCli {
 namespace {
@@ -132,7 +133,7 @@ Padded(uint64_t number)
     std::ostringstream text;
     // INT_MAX is the frame-count limit, so ten decimal digits cover every index.
     text << std::setw(10) << std::setfill('0') << number;
-    return text.str();
+    return std::move(text).str();
 }
 std::string
 MoviePercentComplete(const MovieCheckpoint &state)
@@ -451,7 +452,7 @@ MovieMetadataChecksum(std::string_view text)
     std::ostringstream checksum;
     checksum << std::hex << std::setw(8) << std::setfill('0')
              << lodepng_crc32(reinterpret_cast<const unsigned char *>(text.data()), text.size());
-    return checksum.str();
+    return std::move(checksum).str();
 }
 
 std::string

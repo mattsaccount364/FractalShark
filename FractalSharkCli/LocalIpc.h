@@ -1,6 +1,8 @@
 #pragma once
 
-#include "LocalIpcTransport.h"
+namespace Environment {
+class LocalIpcConnection;
+}
 
 #include <cstddef>
 #include <cstdint>

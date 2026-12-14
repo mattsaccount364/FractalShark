@@ -16,6 +16,7 @@
 #include <limits>
 #include <locale>
 #include <sstream>
+#include <utility>
 
 namespace FractalShark {
 namespace {
@@ -122,7 +123,7 @@ SerializeMovieConfiguration(Fractal &fractal)
     WriteMovieSetting(output, "video-average-bitrate-mbps", MovieMegabits(rate.AverageBitsPerSecond));
     WriteMovieSetting(output, "video-vbv-buffer-ms", options.BufferMilliseconds);
     WriteMovieSetting(output, "video-vbv-initial-ms", options.InitialMilliseconds);
-    return output.str();
+    return std::move(output).str();
 }
 
 } // namespace

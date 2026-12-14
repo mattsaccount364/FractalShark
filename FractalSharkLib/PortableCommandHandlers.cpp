@@ -3,6 +3,7 @@
 
 #include "stdafx.h"
 #include "PortableCommandHandlers.h"
+#include <utility>
 
 #include "AlgCmds.h"
 #include "Environment.h"
@@ -85,9 +86,9 @@ PortableCommandHandlers::ExecuteCommand(FractalCommand cmd)
 
     // Built-in view range (View1..View40) → portable index hook.
     {
-        const auto raw = static_cast<uint32_t>(cmd);
-        const auto v1 = static_cast<uint32_t>(FractalCommand::View1);
-        const auto v40 = static_cast<uint32_t>(FractalCommand::View40);
+        const auto raw = std::to_underlying(cmd);
+        const auto v1 = std::to_underlying(FractalCommand::View1);
+        const auto v40 = std::to_underlying(FractalCommand::View40);
         if (raw >= v1 && raw <= v40) {
             OnSelectBuiltInView(static_cast<size_t>(raw - v1) + 1u);
             return;

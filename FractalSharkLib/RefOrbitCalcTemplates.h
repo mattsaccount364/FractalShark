@@ -299,6 +299,100 @@ InstantiateGetAndCreateUsefulPerturbationResults1(uint64_t,
 /////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 ///////////////////////////////////////////////////////////////////
+// Explicit LA v3 uses the same arithmetic and compression matrix as LA v2.
+InstantiateGetAndCreateUsefulPerturbationResults1(
+    uint32_t, double, double, PerturbExtras::Disable, RefOrbitCalc::Extras::IncludeLAv3);
+InstantiateGetAndCreateUsefulPerturbationResults1(
+    uint32_t, float, float, PerturbExtras::Disable, RefOrbitCalc::Extras::IncludeLAv3);
+InstantiateGetAndCreateUsefulPerturbationResults2(uint32_t,
+                                                  double,
+                                                  double,
+                                                  PerturbExtras::Disable,
+                                                  RefOrbitCalc::Extras::IncludeLAv3,
+                                                  CudaDblflt<MattDblflt>);
+InstantiateGetAndCreateUsefulPerturbationResults1(
+    uint32_t, HDRFloat<double>, double, PerturbExtras::Disable, RefOrbitCalc::Extras::IncludeLAv3);
+InstantiateGetAndCreateUsefulPerturbationResults2(uint32_t,
+                                                  HDRFloat<double>,
+                                                  double,
+                                                  PerturbExtras::Disable,
+                                                  RefOrbitCalc::Extras::IncludeLAv3,
+                                                  HDRFloat<CudaDblflt<MattDblflt>>);
+InstantiateGetAndCreateUsefulPerturbationResults1(
+    uint32_t, HDRFloat<float>, float, PerturbExtras::Disable, RefOrbitCalc::Extras::IncludeLAv3);
+InstantiateGetAndCreateUsefulPerturbationResults1(
+    uint32_t, double, double, PerturbExtras::SimpleCompression, RefOrbitCalc::Extras::IncludeLAv3);
+InstantiateGetAndCreateUsefulPerturbationResults1(
+    uint32_t, float, float, PerturbExtras::SimpleCompression, RefOrbitCalc::Extras::IncludeLAv3);
+InstantiateGetAndCreateUsefulPerturbationResults2(uint32_t,
+                                                  double,
+                                                  double,
+                                                  PerturbExtras::SimpleCompression,
+                                                  RefOrbitCalc::Extras::IncludeLAv3,
+                                                  CudaDblflt<MattDblflt>);
+InstantiateGetAndCreateUsefulPerturbationResults1(uint32_t,
+                                                  HDRFloat<double>,
+                                                  double,
+                                                  PerturbExtras::SimpleCompression,
+                                                  RefOrbitCalc::Extras::IncludeLAv3);
+InstantiateGetAndCreateUsefulPerturbationResults2(uint32_t,
+                                                  HDRFloat<double>,
+                                                  double,
+                                                  PerturbExtras::SimpleCompression,
+                                                  RefOrbitCalc::Extras::IncludeLAv3,
+                                                  HDRFloat<CudaDblflt<MattDblflt>>);
+InstantiateGetAndCreateUsefulPerturbationResults1(uint32_t,
+                                                  HDRFloat<float>,
+                                                  float,
+                                                  PerturbExtras::SimpleCompression,
+                                                  RefOrbitCalc::Extras::IncludeLAv3);
+InstantiateGetAndCreateUsefulPerturbationResults1(
+    uint64_t, double, double, PerturbExtras::Disable, RefOrbitCalc::Extras::IncludeLAv3);
+InstantiateGetAndCreateUsefulPerturbationResults2(uint64_t,
+                                                  double,
+                                                  double,
+                                                  PerturbExtras::Disable,
+                                                  RefOrbitCalc::Extras::IncludeLAv3,
+                                                  CudaDblflt<MattDblflt>);
+InstantiateGetAndCreateUsefulPerturbationResults1(
+    uint64_t, float, float, PerturbExtras::Disable, RefOrbitCalc::Extras::IncludeLAv3);
+InstantiateGetAndCreateUsefulPerturbationResults1(
+    uint64_t, HDRFloat<double>, double, PerturbExtras::Disable, RefOrbitCalc::Extras::IncludeLAv3);
+InstantiateGetAndCreateUsefulPerturbationResults2(uint64_t,
+                                                  HDRFloat<double>,
+                                                  double,
+                                                  PerturbExtras::Disable,
+                                                  RefOrbitCalc::Extras::IncludeLAv3,
+                                                  HDRFloat<CudaDblflt<MattDblflt>>);
+InstantiateGetAndCreateUsefulPerturbationResults1(
+    uint64_t, HDRFloat<float>, float, PerturbExtras::Disable, RefOrbitCalc::Extras::IncludeLAv3);
+InstantiateGetAndCreateUsefulPerturbationResults1(
+    uint64_t, double, double, PerturbExtras::SimpleCompression, RefOrbitCalc::Extras::IncludeLAv3);
+InstantiateGetAndCreateUsefulPerturbationResults2(uint64_t,
+                                                  double,
+                                                  double,
+                                                  PerturbExtras::SimpleCompression,
+                                                  RefOrbitCalc::Extras::IncludeLAv3,
+                                                  CudaDblflt<MattDblflt>);
+InstantiateGetAndCreateUsefulPerturbationResults1(
+    uint64_t, float, float, PerturbExtras::SimpleCompression, RefOrbitCalc::Extras::IncludeLAv3);
+InstantiateGetAndCreateUsefulPerturbationResults1(uint64_t,
+                                                  HDRFloat<double>,
+                                                  double,
+                                                  PerturbExtras::SimpleCompression,
+                                                  RefOrbitCalc::Extras::IncludeLAv3);
+InstantiateGetAndCreateUsefulPerturbationResults2(uint64_t,
+                                                  HDRFloat<double>,
+                                                  double,
+                                                  PerturbExtras::SimpleCompression,
+                                                  RefOrbitCalc::Extras::IncludeLAv3,
+                                                  HDRFloat<CudaDblflt<MattDblflt>>);
+InstantiateGetAndCreateUsefulPerturbationResults1(uint64_t,
+                                                  HDRFloat<float>,
+                                                  float,
+                                                  PerturbExtras::SimpleCompression,
+                                                  RefOrbitCalc::Extras::IncludeLAv3);
+
 template PerturbationResults<uint32_t, float, PerturbExtras::Bad> *RefOrbitCalc::
     CopyUsefulPerturbationResults<uint32_t, double, PerturbExtras::Bad, float, PerturbExtras::Bad>(
         PerturbationResults<uint32_t, double, PerturbExtras::Bad> &);

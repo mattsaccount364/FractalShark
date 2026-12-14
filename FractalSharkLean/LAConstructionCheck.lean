@@ -69,6 +69,15 @@ def parse (s : String) : IO Record := do
 def limit (v : Nat) := match v with
   | 5 => 4718592 | 14 => 2147483646 | 25 => 1100100100 | _ => 1658880000
 
+-- Reproduce the jittered 32 by 16 sampling grid for the wide captures.
+-- A clipped tile has two incomplete scan lines.
+def lanesInWarp (r : Record) (w : Nat) : Nat :=
+  let seed := (1664525*(w+1)+1013904223)%2^32
+  let x := (1664525*seed+1013904223)%2^32
+  let width := (if r.view == 28 then 768 else 1080)*r.aa
+  let col := (w%32*2^32+x)*((width+15)/16)/(32*2^32)
+  if r.split == "legacy" || r.split == "cycles" then 2 * min 16 (width-16*col) else 32
+
 -- Count+1 encodes a completed lane. Zero denotes a right-censored tail.
 def checkLanes (r : Record) (a base : Array Nat) : IO Record := do
   require (a.size ≥ 4*r.pixels && base.size ≥ 4*r.pixels) "lane extent"
@@ -85,9 +94,6 @@ def checkLanes (r : Record) (a base : Array Nat) : IO Record := do
   t := {t with handoff := 0, changed := 0, flipped := 0, diff := 0}
   t := {t with unfinished := 0, unknown := 0, gain := 0, loss := 0}
   for w in [:r.warps] do
-    let seed := (1664525*(w+1)+1013904223)%2^32
-    let x := (1664525*seed+1013904223)%2^32
-    let clipped := r.split == "legacy" && (w%32*2^32+x)*68/(32*2^32) == 67
     let mut resets : Std.HashSet Nat := {}
     let mut paths : Array Native.Replay.Trace := #[]
     let mut passes := 0
@@ -96,7 +102,7 @@ def checkLanes (r : Record) (a base : Array Nat) : IO Record := do
     let mut loss := 0
     let mut floor : Int := cap
     let mut projectedPeak := 0
-    for _ in [:(if clipped then 16 else 32)] do
+    for _ in [:lanesInWarp r w] do
       require (off+4 ≤ a.size && refOff+4 ≤ base.size) "truncated lane header"
       let n := a[off]!
       let start := a[off+1]!
@@ -532,9 +538,1319 @@ def precision (ps : Array Panel) : IO Unit := do
           if max a[i]! b[i]! == limit r.view+1 then flips := flips+1
       IO.println s!"precision {r.view} {r.fmt} AA{r.aa} {which} changed {changed} cap {flips} unknown {openCount}"
 
+/-! Completed, fixed-AT comparisons. The four previously inspected warps
+are a separate diagnostic. Only the 16 new warps enter the view score.
+No byte limit is imposed, and setup is reported as break-even headroom. -/
+namespace Coverage
+
+def candidates := #["native", "grid-3-6-fixed", "split2", "split4", "selective",
+  "fallback2", "fallback4", "fallback8"]
+
+def splits := #["repeat", "edge", "interior"]
+
+def scenarios : Array (String × Prices) := #[
+  ("central", {}), ("cached", {sector := 0, dep := 0}),
+  ("scattered", {sector := 2880, dep := 4, occupancy := 32}),
+  ("cheap-AT-PT", {atHDR := 32, atFP := 8, plainPT := 24}),
+  ("expensive-AT-PT", {atHDR := 128, atFP := 32, plainPT := 96})]
+
+abbrev Witnesses := Std.HashMap (Nat × Nat) Nat
+
+-- An independent full-length witness is admitted only after agreement
+-- at both precisions on the same sample. Zero remains inconclusive.
+def anchors (path : System.FilePath) : IO Witnesses := do
+  let lines ← IO.FS.lines path
+  require (lines.size == 38) "incomplete View 25 MPIR anchors"
+  let mut result : Witnesses := {}
+  for i in [:19] do
+    let a ← (fields lines[i]!).mapM number
+    let b ← (fields lines[i+19]!).mapM number
+    require (a.size == 4 && b.size == 4 && a[0]! == 256 && b[0]! == 448 &&
+      a[1]! == b[1]! && a[2]! == b[2]! && a[3]! > 0 && b[3]! > 0 &&
+      max a[3]! b[3]! ≤ limit 25 + 1 && !result.contains (a[1]!,a[2]!)) "bad anchor pair"
+    result := result.insert (a[1]!,a[2]!) (if a[3]! == b[3]! then a[3]! else 0)
+  IO.println s!"View 25 paired MPIR witnesses {result.toList.filter (·.2 != 0) |>.length}/19"
+  return result
+
+structure Audit where
+  positions : Array (Nat × Nat) := #[]
+  starts : Array Nat := #[]
+  improved : Nat := 0
+  regressed : Nat := 0
+  tied : Nat := 0
+  unresolved : Nat := 0
+  wrongCap : Nat := 0
+  worstOld : Nat := 0
+  worstNew : Nat := 0
+  -- Largest witness uncertainty (in updates) for which at least one
+  -- strict preference of the indicated sign survives.
+  betterMargin : Nat := 0
+  worseMargin : Nat := 0
+  first : Nat := 0
+  fromSpan : Nat := 0
+  toSpan : Nat := 0
+  resets : Nat := 0
+  cycles : Nat := 0
+  saved : Nat := 0
+  beyond : Nat := 0
+  protectedPT : Nat := 0
+  deriving Inhabited
+
+structure Sample where
+  r : Record
+  audit : Audit
+  deriving Inhabited
+
+-- Check sample coordinates, first differing accepted jumps and AT loop
+-- maxima. A shortened trajectory gets no credit for the missing PT
+-- attempts to the old count. This diagnostic does not infer a valid orbit.
+def evidence (r b : Record) (a e reference : Array Nat) (known : Witnesses) :
+    IO Audit := do
+  let mut s : Audit := {}
+  let mut off := 0
+  let mut returns := 0
+  let cap := limit r.view
+  let width := (if r.view == 28 then 768 else 1080)*r.aa
+  let height := (if r.view == 28 then 320 else 1080)*r.aa
+  let mut seen : Std.HashSet (Nat × Nat) := {}
+  for w in [:r.warps] do
+    let mut atPeak := 0
+    let mut after := 0
+    let mut pt := 0
+    for j in [:32] do
+      let i := w*32+j
+      let k := i*9
+      let x := e[k]!
+      let y := e[k+1]!
+      let loops := e[k+3]!
+      let saved := e[k+4]!
+      let first := e[k+5]!
+      let u := e[k+6]!
+      let v := e[k+7]!
+      let start := a[off+1]!
+      off := off+4+a[off+3]!
+      let n := r.endpoints[i]!
+      let old := b.endpoints[i]!
+      require (x == reference[k]! && y == reference[k+1]! && loops == reference[k+3]! &&
+        saved == reference[k+4]! && saved ≤ loops && x < width && y < height &&
+        x%16 == j%16 && y%2 == j/16 && x == e[9*w*32]!+j%16 && y == e[9*w*32+1]!+j/16 &&
+        !seen.contains (x,y)) "changed or malformed warp"
+      seen := seen.insert (x,y)
+      s := {s with positions := s.positions.push (x,y), starts := s.starts.push start}
+      require (first == 0 && u+v == 0 || first > 0 && u+v > 0 &&
+        first-1+u < old && first-1+v ≤ start) "bad divergent jump"
+      if r.name.startsWith "fallback" then
+        require (first == 0 || u == 0) "new level changed an old accepted jump"
+      if first != 0 && (s.first == 0 || first < s.first) then
+        s := {s with first, fromSpan := u, toSpan := v}
+      if saved > 0 then s := {s with cycles := s.cycles+1}
+      atPeak := max atPeak loops
+      after := max after (loops-saved)
+      pt := max pt (min (max n old) cap-start)
+      s := {s with resets := s.resets+e[k+8]!}
+      if start ≥ old then s := {s with beyond := s.beyond+1}
+      let witness := known.getD (x,y) 0
+      let direct := e[k+2]!
+      require (direct ≤ cap+1 && (witness == 0 || direct == 0 || witness == direct))
+        "inconsistent direct witnesses"
+      if n != old then
+        let truth := max direct witness
+        if truth == 0 then
+          s := {s with unresolved := s.unresolved+1}
+        else
+          let before := countGap old truth
+          let now := countGap n truth
+          s := {s with worstOld := max s.worstOld before, worstNew := max s.worstNew now}
+          if before < now then
+            s := {s with
+              regressed := s.regressed+1
+              worseMargin := max s.worseMargin ((now-before-1)/2)}
+          else if now < before then
+            s := {s with
+              improved := s.improved+1
+              betterMargin := max s.betterMargin ((before-now-1)/2)}
+          else s := {s with tied := s.tied+1}
+          if (n == cap+1) != (truth == cap+1) then s := {s with wrongCap := s.wrongCap+1}
+    returns := returns+atPeak
+    s := {s with saved := s.saved+atPeak-after, protectedPT := s.protectedPT+pt}
+  require (returns == r.returns && s.protectedPT ≥ r.pt &&
+    s.regressed+s.improved+s.tied+s.unresolved == r.changed) "bad AT or endpoint accounting"
+  return s
+
+def payload (line : String) (r : Record) : IO (Array Nat) := do
+  let f := fields line
+  require (f.extract 0 3 == #[toString r.aa,r.name,r.split]) "misaligned evidence"
+  (f.extract 3 f.size).mapM number
+
+-- A second, wider screen measures the original table only. Split the AT
+-- loop after a fixed warm-up. Reconverge once before executing remainders,
+-- so main and remainder maxima may belong to different lanes.
+def cycleScreen (r : Record) (e : Array Nat) : IO CycleLedger := do
+  require (r.warps == 512 && r.unknown == 0 && e.size == 1+3*r.pixels && e[0]! == 256)
+    "incomplete delayed AT screen"
+  let warm := e[0]!
+  let step := if r.view == 5 || r.view == 28 then 16045 else 116694
+  let mut off := 1
+  let mut old := 0
+  let mut new := 0
+  let mut probes := 0
+  let mut checkpoints := 0
+  let mut hits := 0
+  let mut hitWarps := 0
+  let mut faster := 0
+  for w in [:r.warps] do
+    let mut peak := 0
+    let mut body := 0
+    let mut rest := 0
+    let mut hit := false
+    for _ in [:lanesInWarp r w] do
+      let n := e[off]!
+      let i := e[off+1]!
+      let p := e[off+2]!
+      off := off+3
+      require (n ≤ limit r.view / step) "AT fuel overrun"
+      peak := max peak n
+      if i == 0 then
+        require (p == 0) "missing detection point"
+        body := max body n
+      else
+        let mark := i-p
+        require (p > 0 && warm ≤ mark && mark == 2^mark.log2 && i ≤ 2*mark &&
+          i ≤ n && n == limit r.view / step) "bad guarded AT cycle"
+        let tail := (n-i)%p
+        require (i+((n-i)/p)*p+tail == n) "AT count changed"
+        body := max body i
+        rest := max rest tail
+        hits := hits+1
+        hit := true
+    old := old+peak
+    new := new+body+rest
+    probes := probes+(body-warm)
+    if body > warm then checkpoints := checkpoints+(body.log2-warm.log2+1)
+    if hit then hitWarps := hitWarps+1
+    if body+rest < peak then faster := faster+1
+  require (off == e.size && old == r.returns) "AT warp count mismatch"
+  let label := s!"{r.view}/{r.fmt}/AA{r.aa}"
+  let ledger : CycleLedger := ⟨old,new,probes,checkpoints,hitWarps⟩
+  let fixed := price {r with returns := 0} {} false
+  IO.println s!"cycle {label} non-AT work in 1/10000 units {fixed}"
+  IO.println s!"cycle {label} {r.pixels} lanes, hits {hits} in {hitWarps} warps, cheaper warps {faster}, AT {old}->{new}, probes {probes}, checkpoints {checkpoints}"
+  -- Assumed instruction equivalents. Include a loop split in every
+  -- warp and a remainder division once per warp containing a match.
+  for (labelCost,atPrice,testPrice) in #[("central",64,12),("stress",32,24)] do
+    let model : Prices := {atHDR := atPrice}
+    let before := ledger.before fixed atPrice
+    let after := ledger.after r.warps fixed atPrice testPrice
+    require (before == price r model false) "AT charge mismatch"
+    IO.println s!"cycle {label} {labelCost} whole-work ppm {ratio after before}, setup headroom ppm {ratio (before-after) before}"
+  return ledger
+
+structure Wide where
+  base : Record
+  lanes : Array Nat
+  ledger : CycleLedger
+
+def read (root : System.FilePath) (v : Nat) (fmt : String) (known : Witnesses) :
+    IO (Array Sample × Array Wide) := do
+  let file := s!"construction-{v}-{fmt}"
+  let records ← IO.FS.lines (root / (file++".dat"))
+  let counts ← IO.FS.lines (root / (file++".counts"))
+  let details ← IO.FS.lines (root / (file++".evidence"))
+  let expected := (splits.size*candidates.size + (if v == 25 then 0 else 1)) *
+    (if v == 14 then 2 else 1)
+  require (records.size == expected && details.size == expected && counts.size == expected)
+    s!"{file} expected {expected} completed records"
+  let (bytes,_) ← nativeLayout root file v fmt
+  let mut out := #[]
+  let mut matched : Std.HashSet (Nat × Nat) := {}
+  let mut wide := #[]
+  let mut position := 0
+  for aa in (if v == 14 then #[1,4] else #[1]) do
+    let mut refCounts := #[]
+    let mut refEvidence := #[]
+    let mut seen : Std.HashSet (Nat × Nat) := {}
+    let first := out.size
+    for name in candidates do
+      for j in [:splits.size] do
+        let i := position
+        position := position+1
+        let r ← parse records[i]!
+        require (r.view == v && r.fmt == fmt && r.aa == aa && r.name == name &&
+          r.split == splits[j]! && r.warps == (if j == 1 then 12 else 4) &&
+          r.pixels == r.warps*32 && r.unknown == 0 && r.unfinished == 0) "incomplete panel"
+        let a ← payload counts[i]! r
+        let e ← payload details[i]! r
+        require (e.size == 9*r.pixels) "bad evidence length"
+        if name == "native" then
+          require (r.bytes == bytes) "native size mismatch"
+          refCounts := refCounts.push a
+          refEvidence := refEvidence.push e
+          for k in [:r.pixels] do
+            let point := (e[9*k]!,e[9*k+1]!)
+            require (!seen.contains point) "overlapping validation samples"
+            seen := seen.insert point
+            if known.contains point then matched := matched.insert point
+        let r ← checkLanes r a refCounts[j]!
+        let b := if name == "native" then r else (out[first+j]! : Sample).r
+        let audit ← evidence r b a e refEvidence[j]! known
+        out := out.push ⟨r,audit⟩
+    if v != 25 then
+      let r ← parse records[position]!
+      require (r.view == v && r.fmt == fmt && r.aa == aa && r.name == "native" &&
+        r.split == "cycles" && r.bytes == bytes) "wrong delayed AT panel"
+      let a ← payload counts[position]! r
+      let base ← checkLanes r a a
+      let ledger ← cycleScreen base (← payload details[position]! r)
+      wide := wide.push (⟨base,a,ledger⟩ : Wide)
+      position := position+1
+  require (matched.size == known.size) "unmatched anchor"
+  return (out,wide)
+
+def bill (s : Sample) (m : Prices) (protect : Bool) :=
+  price {s.r with upper := s.audit.protectedPT} m protect
+
+def total (xs : Array Sample) (f : Sample → Nat) := xs.foldl (fun n x => n + f x) 0
+
+def combined (xs : Array Sample) (name : String) (m : Prices) (protect : Bool) :=
+  total (xs.filter (·.r.name == name)) (fun s => bill s m protect)
+
+def panelRatio (xs : Array Sample) (name : String) (m : Prices) (protect : Bool) :=
+  ratio (combined xs name m protect) (combined xs "native" m false)
+
+-- Report the cost of restoring missing PT passes as a sensitivity check.
+def reportPanel (xs : Array Sample) : IO Unit := do
+  let b := xs[0]!.r
+  let label := s!"{b.view}/{b.fmt}/AA{b.aa}"
+  let fresh := xs.filter (·.r.split != "repeat")
+  let base := fresh.filter (·.r.name == "native")
+  let old := combined fresh "native" {} false
+  let prior := xs[0]!
+  IO.println s!"{label} prior AT {prior.r.returns} cycle lanes {prior.audit.cycles} removable rounds {prior.audit.saved} before overhead"
+  let fixed := total base fun s =>
+    10000*(450*s.r.warps + (if b.fmt.startsWith "hdr" then 64 else 16)*s.r.returns)
+  IO.println s!"{label} fixed-AT ceiling ppm {ppm-ratio fixed old}, AT warp returns {total base (·.r.returns)}, cycle lanes {total base (·.audit.cycles)}, removable rounds {total base (·.audit.saved)}"
+  for name in candidates do
+    let rs := fresh.filter (·.r.name == name)
+    let rep := (xs.filter (fun s => s.r.split == "repeat" && s.r.name == name))[0]!
+    let charges := splits.map fun split =>
+      panelRatio (xs.filter (·.r.split == split)) name {} false
+    let s := rs[0]!
+    let a := s.audit
+    let divergence := if a.first == 0 then "none" else
+      s!"iteration {a.first-1}, spans {a.fromSpan}->{a.toSpan}"
+    IO.println s!"  {name} bytes {s.r.bytes} repeat/edge/interior ppm {charges} combined {panelRatio fresh name {} false} protected {panelRatio fresh name {} true} PT {total rs (·.r.pt)} LA {total rs (·.r.la.deliveries)} LA resets {total rs (·.audit.resets)} first edge divergence {divergence}"
+    IO.println s!"    repeat changed {rep.r.changed} max {rep.r.diff} cap {rep.r.flipped} | fresh changed {total rs (·.r.changed)} cap {total rs (·.r.flipped)} max {rs.foldl (fun n t => max n t.r.diff) 0} improved {total rs (·.audit.improved)} regressed {total rs (·.audit.regressed)} tied {total rs (·.audit.tied)} unresolved {total rs (·.audit.unresolved)} past native exit {total rs (·.audit.beyond)}"
+    if name != "native" then
+      let worst := fun (f : Audit → Nat) => rs.foldl (fun n t => max n (f t.audit)) 0
+      IO.println s!"    equivalent {512-total rs (·.r.changed)} wrong caps {total rs (·.audit.wrongCap)} largest better/worse witness radii {worst Audit.betterMargin}/{worst Audit.worseMargin}"
+      IO.println s!"    max checked error {worst Audit.worstOld}->{worst Audit.worstNew}, repeat better/worse/unknown {rep.audit.improved}/{rep.audit.regressed}/{rep.audit.unresolved}, setup allowance in modeled instructions per 16 warps {(old-combined fresh name {} true)/10000}"
+
+def score (panels : Array (Array Sample)) (name : String) (m : Prices) (protect : Bool) :=
+  views.map fun v =>
+    let xs := panels.filter (fun xs => xs[0]!.r.view == v)
+    (xs.foldl (fun n xs => n+panelRatio xs name m protect) 0)/xs.size
+
+def reportAll (allPanels : Array (Array Sample)) : IO Unit := do
+  let panels := allPanels.map fun xs => xs.filter (·.r.split != "repeat")
+  IO.println "Equal views [5,14,25,28], cost ppm. Diagnostics include changed counts."
+  for name in candidates do
+    let mut general := true
+    let mut best := Array.replicate views.size 0
+    for (scenario,m) in scenarios do
+      let actual := score panels name m false
+      let guarded := score panels name m true
+      let geo := (product guarded 0).toFloat.sqrt.sqrt / 10000
+      IO.println s!"{name} {scenario} observed {actual} protected {guarded} protected geo {geo}%"
+      general := general && product guarded 0 ≤ 950000^4 && guarded.all (· ≤ 1020000)
+      best := (Array.range views.size).map fun j => max best[j]! guarded[j]!
+    let specialized := (Array.range views.size).filter (fun j => best[j]! ≤ 900000)
+    IO.println s!"{name} cost only, general {general}, specialized {specialized.map (fun i => views[i]!)}. Use --accuracy for numerical comparisons."
+  -- FP64 is a diagnostic peer. Agreement is not evidence of correctness.
+  for xs in panels do
+    let p := xs[0]!.r
+    if !p.fmt.endsWith "32" then continue
+    let peer := if p.fmt == "hdr32" then "hdr64" else "fp64"
+    let some ys := panels.find? (fun ys => ys[0]!.r.view == p.view && ys[0]!.r.aa == p.aa &&
+      ys[0]!.r.fmt == peer) | throw (IO.userError "missing precision peer")
+    for name in candidates do
+      let keys := fun (zs : Array Sample) =>
+        (zs.filter (·.r.name == name)).flatMap (·.r.endpoints)
+      let pairs := (keys xs).zip (keys ys)
+      let changed := pairs.filter (fun (a,b) => a != b)
+      let flips := changed.filter (fun (a,b) => max a b == limit p.view+1)
+      IO.println s!"precision {p.view}/{p.fmt}/AA{p.aa} {name} changed {changed.size} cap {flips.size}"
+
+def run (root : System.FilePath) (anchorFile : Option System.FilePath)
+    (only : Option (Nat × String)) : IO Unit := do
+  let known ← match anchorFile with
+    | none => pure ({} : Witnesses)
+    | some f => anchors f
+  let mut panels := #[]
+  for v in views do
+    for fmt in (if v == 25 then #["hdr32","hdr64","fp32","fp64"] else #["hdr32","hdr64"]) do
+      if only.isSome && only != some (v,fmt) then continue
+      let (ss,_) ← read root v fmt (if v == 25 then known else {})
+      for aa in (if v == 14 then #[1,4] else #[1]) do
+        let xs := ss.filter (·.r.aa == aa)
+        reportPanel xs
+        panels := panels.push xs
+  require (!panels.isEmpty) "unknown coverage panel"
+  if only.isNone then reportAll panels
+
+end Coverage
+
+namespace Accuracy
+
+open Coverage
+
+-- Raw completed counts are stored plus one throughout the trace files.
+-- The fixed validation set precedes the lines, which can overlap it.
+structure Direct where
+  positions : Array (Nat × Nat)
+  truth : Array (Option Nat)
+  lengths : Array Nat
+  scan : Array (Option Nat)
+
+def direct (root : System.FilePath) (v aa : Nat) : IO Direct := do
+  let rows ← IO.FS.lines (root / s!"accuracy-{v}.txt")
+  require (rows.size == (if v == 14 then 4 else 2)) "missing direct replay"
+  let i := if aa == 1 then 0 else 2
+  let a ← (fields rows[i]!).mapM number
+  let b ← (fields rows[i+1]!).mapM number
+  let cap := limit v
+  let stop := if v == 14 then 1024 else if v == 28 then 32768 else cap
+  require (a.size ≥ 5 && b.size == a.size && a[0]! == aa && a[1]! == cap &&
+    a[2]! == stop && a[3]! ≥ 256 && b[3]! == a[3]!+192 &&
+    a.extract 0 3 == b.extract 0 3) "bad direct precisions or fuel"
+  let lines := a[4]!
+  let head := 5+4*lines
+  require (lines == (if v == 28 then 4 else 2) && head ≤ a.size &&
+    a.extract 4 head == b.extract 4 head) "scan layout mismatch"
+  if v == 28 then
+    require (a.extract 5 head == #[256,160,256,0,256,158,256,0,384,32,256,1,414,32,256,1])
+      "expected the horizontal and vertical View 28 translation pairs"
+  let mut lengths := #[]
+  let mut path := #[]
+  for j in [:lines] do
+    let k := 5+4*j
+    let len := a[k+2]!
+    let vert := a[k+3]!
+    require (vert ≤ 1 && len > 1 && len ≤ 1080*aa) "bad scan"
+    lengths := lengths.push len
+    for t in [:len] do
+      path := path.push (a[k]!+(1-vert)*t,a[k+1]!+vert*t)
+  require (a.size == head + 3*(512+path.size)) "direct length"
+  let mut pos := #[]
+  let mut truth := #[]
+  let mut conflicts := 0
+  let mut seen : Std.HashMap (Nat × Nat) (Nat × Nat) := {}
+  for j in [:512+path.size] do
+    let k := head+3*j
+    let p := (a[k]!,a[k+1]!)
+    let pair := (a[k+2]!,b[k+2]!)
+    require (p == (b[k]!,b[k+1]!) && (j < 512 || p == path[j-512]!) &&
+      p.1 < (if v == 28 then 768 else 1080)*aa && p.2 < (if v == 28 then 320 else 1080)*aa &&
+      seen.getD p pair == pair) "misaligned direct coordinates"
+    seen := seen.insert p pair
+    for n in #[pair.1,pair.2] do
+      require (if stop == cap then n > 0 && n ≤ cap+1 else n ≤ stop) "invalid direct endpoint"
+    if pair.1 != pair.2 then conflicts := conflicts+1
+    pos := pos.push p
+    truth := truth.push (pairedCount pair.1 pair.2)
+  let sample := truth.extract 0 512
+  let scan := truth.extract 512 truth.size
+  IO.println s!"direct {v}/AA{aa} bits {a[3]!}/{b[3]!} fuel {stop} resolved {(sample.filter Option.isSome).size}/512 scan {(scan.filter Option.isSome).size}/{scan.size} precision conflicts {conflicts}"
+  return ⟨pos.extract 0 512,sample,lengths,scan⟩
+
+-- Read scan lines separately. They are not physical warps and must never
+-- contribute to the cost ledger. Cross-check the fresh native and wide
+-- captures before transferring the delayed-cycle costs to another table.
+def scanCounts (a : Array Nat) (r : Record) : IO (Array Nat) := do
+  let mut off := 0
+  let mut result := #[]
+  for _ in [:r.pixels] do
+    require (off+4 ≤ a.size && a[off+1]! < a[off]! && a[off]! ≤ limit r.view + 1)
+      "malformed scan counts"
+    result := result.push (a[off]!-1)
+    off := off+4+a[off+3]!
+  require (off == a.size) "scan length mismatch"
+  return result
+
+def combinations (wide : Wide) (row : Record) : IO Unit := do
+  let b := wide.base
+  require (row.returns == b.returns && row.unknown == 0 && row.warps == b.warps &&
+    row.pixels == b.pixels && (row.name != "native" || row == b)) "different AT baseline"
+  for (tag,atPrice,probe) in #[("central",64,12),("stress",32,24)] do
+    let m : Prices := {atHDR := atPrice}
+    let fixed := fun (r : Record) => price {r with returns := 0} m false
+    let base := wide.ledger.before (fixed b) atPrice
+    let cycle := wide.ledger.after b.warps (fixed b) atPrice probe
+    let both := wide.ledger.after b.warps (fixed row) atPrice probe
+    require (base == price b m false && wide.ledger.before (fixed row) atPrice == price row m false)
+      "nonadditive AT charge"
+    IO.println s!"wide {b.view}/{b.fmt}/AA{b.aa} {row.name} {tag} table/cycle/both/relative-to-cycle ppm {ratio (price row m false) base}/{ratio cycle base}/{ratio both base}/{ratio both cycle} changed {row.changed} cap {row.flipped} max gap {row.diff}"
+
+def spatial (root : System.FilePath) (xs : Array Sample) (ws : Array Wide) (d : Direct) :
+    IO (Array (Array Nat)) := do
+  let b := xs[0]!.r
+  let file := s!"spatial-{b.view}-{b.fmt}"
+  let rows ← IO.FS.lines (root / (file++".dat"))
+  let counts ← IO.FS.lines (root / (file++".counts"))
+  let per := candidates.size + (if b.view == 25 then 0 else 3)
+  require (rows.size == per*(if b.view == 14 then 2 else 1) && counts.size == rows.size)
+    "incomplete spatial export"
+  let mut i := if b.aa == 1 then 0 else per
+  let mut scans := #[]
+  for name in candidates do
+    let some s := xs.find? (·.r.name == name) | throw (IO.userError "missing candidate")
+    let r ← parse rows[i]!
+    require (r.name == name && r.view == b.view && r.fmt == b.fmt && r.aa == b.aa &&
+      r.split == "scan" && r.warps == d.lengths.size && r.bytes == s.r.bytes &&
+      r.pixels == d.scan.size && r.unknown == 0) "scan configuration mismatch"
+    scans := scans.push (← scanCounts (← payload counts[i]! r) r)
+    i := i+1
+    if b.view != 25 && #["native","grid-3-6-fixed","fallback2"].contains name then
+      let some wide := ws.find? (·.base.aa == b.aa) | throw (IO.userError "missing AT ledger")
+      let w ← parse rows[i]!
+      require (w.name == name && w.view == b.view && w.fmt == b.fmt && w.aa == b.aa &&
+        w.split == "cycles" && w.bytes == s.r.bytes) "cycle configuration mismatch"
+      let a ← payload counts[i]! w
+      require (name != "native" || a == wide.lanes) "wide lane stream changed"
+      combinations wide (← checkLanes w a wide.lanes)
+      i := i+1
+  return scans
+
+-- The scalar evidence is kept as counts. Division and the noninferiority
+-- decision use exact rationals. Only printed relative errors are rounded.
+def ranks := #[50,95,99,100]
+
+def quantiles (values : Array ℚ) : IO (Array ℚ) := do
+  if values.isEmpty then return #[]
+  let sorted := values.qsort (· < ·)
+  ranks.mapM fun p => do
+    let k := rankNeeded p values.size
+    let q := sorted[k-1]!
+    require ((values.filter (· < q)).size < k && k ≤ (values.filter (· ≤ q)).size)
+      "invalid nearest rank"
+    return q
+
+-- Default depth 8, no rotation or auxiliary shift, before AA averaging.
+-- Palette phase can amplify a tiny count change or hide a large one.
+def color (cap n : Nat) : Array Nat := Id.run do
+  if n == cap then return #[0,0,0]
+  let stops : Array (Array Nat) := #[#[0,0,0],#[1,0,0],#[1,1,0],#[0,1,0],
+    #[0,1,1],#[0,0,1],#[1,0,1],#[0,0,0]]
+  let i := n/256%7
+  let t := n%256+1
+  return (Array.range 3).map fun c =>
+    ((256-t)*(stops[i]!)[c]! + t*(stops[i+1]!)[c]!)*65535/65536
+
+def colorGap (cap x y : Nat) :=
+  ((color cap x).zip (color cap y)).foldl (fun n (a,b) => max n (countGap a b)) 0
+
+structure Stats where
+  absolute : Array ℚ
+  relative : Array ℚ
+  adjusted : Array ℚ
+  wrongCap : Nat
+  report : String
+  deriving Inhabited
+
+def metrics (cap : Nat) (pairs : Array (Nat × Nat)) : IO Stats := do
+  let errors := pairs.map fun (n,t) => countGap n t
+  let relative := fun (allowance : Nat) => pairs.map fun (n,t) =>
+    ((countGap n t - allowance : Nat) : ℚ) / (max 1 t : Nat)
+  let a ← quantiles (errors.map (fun n => (n : ℚ)))
+  let r ← quantiles (relative 0)
+  let adjusted ← quantiles (relative 1)
+  let wrong := (pairs.filter (fun (n,t) => (n == cap) != (t == cap))).size
+  let tails := #[1,10,100].map fun p =>
+    (pairs.filter fun (n,t) => decide (exceedsPercent p n t)).size
+  let rgb ← quantiles (pairs.map fun (n,t) => (colorGap cap n t : ℚ))
+  let ppb := r.map fun x => (x.num.toNat*1000000000)/x.den
+  let text := s!"n {pairs.size} abs {a} rel-ppb {ppb} >1/10/100% {tails} wrong-cap {wrong} RGB8 {rgb}"
+  return ⟨a,r,adjusted,wrong,text⟩
+
+-- Compare medians and both upper quantiles. The maximum and tail counts
+-- remain visible even when they do not determine the classification.
+def close (base candidate : Stats) (margin : Nat) : Bool :=
+  !base.absolute.isEmpty && candidate.wrongCap ≤ base.wrongCap &&
+    (Array.range 3).all fun i =>
+      decide (withinMargin base.absolute[i]! (candidate.absolute[i]!-1) margin) &&
+      decide (withinMargin base.relative[i]! candidate.adjusted[i]! margin)
+
+-- A binary pass/fail can conceal a small miss or an attractive tradeoff.
+-- Solve each quantile inequality in exact arithmetic and report the
+-- smallest whole percentage, independently of caps and scan geometry.
+def requiredMargin (b c : Stats) : IO String := do
+  let mut needed := 0
+  let mut binding := "none"
+  for i in [:3] do
+    for (tag,q,t) in #[("abs",b.absolute[i]!,c.absolute[i]!-1),
+        ("relative",b.relative[i]!,c.adjusted[i]!)] do
+      if t ≤ q then continue
+      let key := s!"{tag}-p{ranks[i]!}"
+      if q == 0 then return s!"unbounded ({key})"
+      let increase := 100*(t-q)/q
+      let m := (increase.num.toNat+increase.den-1)/increase.den
+      require (decide (withinMargin q t m) && !decide (withinMargin q t (m-1)))
+        "incorrect minimum margin"
+      if needed < m then
+        needed := m
+        binding := key
+  return s!"{needed}% ({binding})"
+
+structure Distances where
+  matched : Array Nat := #[]
+  missing : Nat := 0
+  worst : Nat := 0
+  deriving Inhabited
+
+-- Compare directed crossings at the same level on the same scan line.
+-- Use both directions to detect lost and spurious features. A level
+-- missing on one side has no finite distance and is recorded separately.
+def directed (a b : Array Nat) (s : Distances) : Distances := Id.run do
+  if b.isEmpty then return {s with missing := s.missing+a.size}
+  let mut out := s
+  for x in a do
+    let d := b.foldl (fun best y => min best (countGap x y)) (countGap x b[0]!)
+    out := {out with matched := out.matched.push d, worst := max out.worst d}
+  return out
+
+def crossings (a : Array Nat) (level : Nat) (rising : Bool) :=
+  (Array.range (a.size-1)).filter fun i =>
+    (a[i]! < level) == rising && (a[i+1]! ≥ level) == rising
+
+def scanDistance (cap : Nat) (lengths base row : Array Nat) : Distances := Id.run do
+  let levels := ((Array.range (cap.log2+1)).map (fun k => 2^k)).push cap
+  let mut offset := 0
+  let mut s := {}
+  for n in lengths do
+    let a := base.extract offset (offset+n)
+    let b := row.extract offset (offset+n)
+    offset := offset+n
+    for k in levels do
+      for up in #[false,true] do
+        let old := crossings a k up
+        let new := crossings b k up
+        s := directed old new (directed new old s)
+  return s
+
+def summarize (s : Distances) : IO String := do
+  let q ← quantiles (s.matched.map fun (n : Nat) => (n : ℚ))
+  return s!"crossings {s.matched.size} sample-dist {q} unmatched {s.missing}"
+
+def margins := #[0,5,10,25]
+
+-- Project the PT body onto common independent endpoints. Reset and sector
+-- telemetry stays as observed. Once a jump crosses the direct escape, a
+-- suffix alone cannot repair it. Deny *all* PT savings for that warp.
+structure Projection where
+  rounds : Nat := 0
+  unguarded : Nat := 0
+  worstOverrun : Nat := 0
+  late : Nat := 0
+  unsafeWarps : Nat := 0
+
+def project (cap : Nat) (truth old starts : Array Nat) : Projection := Id.run do
+  let mut s : Projection := {}
+  for w in [:truth.size/32] do
+    let mut baseline := 0
+    let mut peak := 0
+    let mut late := 0
+    for i in [32*w:32*w+32] do
+      let stop := min cap (truth[i]!+1)
+      baseline := max baseline (stop-old[i]!)
+      peak := max peak (stop-starts[i]!)
+      if starts[i]! > truth[i]! then
+        late := late+1
+        s := {s with worstOverrun := max s.worstOverrun (starts[i]!-truth[i]!)}
+    if late > 0 then
+      s := {s with late := s.late+late, unsafeWarps := s.unsafeWarps+1}
+    s := {s with rounds := s.rounds+guardedRounds baseline peak late, unguarded := s.unguarded+peak}
+  return s
+
+def projectedBill (xs : Array Sample) (m : Prices) (p : Projection) :=
+  let per := if xs[0]!.r.fmt.startsWith "hdr" then SIMT.ptPrice else m.plainPT
+  let fixed := total xs fun s => price {s.r with pt := 0} m false
+  fixed + 10000 * per * p.rounds
+
+def counts (xs : Array Sample) := xs.flatMap fun s => s.r.endpoints.map (·-1)
+
+-- Report the disputed pixels, including those from the earlier holdout,
+-- without allowing their discrepancy-based selection to bias the ranks.
+def stress (known : Witnesses) (xs : Array Sample) : IO Unit := do
+  if known.isEmpty then return
+  let mut pairs := #[]
+  for s in xs do
+    for (p,n) in s.audit.positions.zip s.r.endpoints do
+      let t := known.getD p 0
+      if t > 0 then pairs := pairs.push (n-1,t-1)
+  let st ← metrics (limit 25) pairs
+  IO.println s!"  disputed-only {st.report}"
+
+structure Result where
+  label : String
+  view : Nat
+  name : String
+  costs : Array Nat
+  decisions : Array Bool
+  known : Bool
+  deriving Inhabited
+
+def evaluate (xs : Array Sample) (known : Witnesses) (d : Direct) (scans : Array (Array Nat)) :
+    IO (Array Result) := do
+  let b := xs[0]!.r
+  let cap := limit b.view
+  let label := s!"{b.view}/{b.fmt}/AA{b.aa}"
+  let fresh := xs.filter (·.r.split != "repeat")
+  let base := fresh.filter (·.r.name == "native")
+  require (base.flatMap (·.audit.positions) == d.positions) "different direct samples"
+  for (p,t) in d.positions.zip d.truth do
+    let w := known.getD p 0
+    require (w == 0 || t == some (w-1)) "anchor disagreement"
+  let independent := d.truth.all Option.isSome
+  let independentScan := d.scan.all Option.isSome
+  -- A baseline proxy can diagnose differences on deep views. It can
+  -- never turn an unresolved discrepancy into a validated improvement.
+  let old := counts base
+  let target := if independent then d.truth.filterMap id else old
+  let reference := if independentScan then d.scan.filterMap id else scans[0]!
+  let kind := if independent then "direct" else "native proxy"
+  let source := if independentScan then "direct" else "native proxy"
+  let prev ← metrics cap (old.zip target)
+  let before := scanDistance cap d.lengths reference scans[0]!
+  let starts := base.flatMap (·.audit.starts)
+  let native := project cap target starts starts
+  let mut results := #[]
+  for i in [:candidates.size] do
+    let name := candidates[i]!
+    let rows := xs.filter (·.r.name == name)
+    let ss := rows.filter (·.r.split != "repeat")
+    let actual := counts ss
+    let profile ← metrics cap (actual.zip target)
+    let dist := scanDistance cap d.lengths reference scans[i]!
+    let spatialOK := dist.missing ≤ before.missing && decide (withinPixel b.aa before.worst dist.worst)
+    let equal := actual == old && scans[i]! == scans[0]!
+    let tested := independent && independentScan
+    let decisions := margins.map fun m =>
+      if tested then spatialOK && close prev profile m else equal
+    let projection := project cap target starts (ss.flatMap (·.audit.starts))
+    let common := scenarios.map fun (_,m) =>
+      ratio (projectedBill ss m projection) (projectedBill base m native)
+    let observed := scenarios.map fun (_,m) => panelRatio fresh name m false
+    let protectedCosts := scenarios.map fun (_,m) => panelRatio fresh name m true
+    let costs := (Array.range scenarios.size).map fun j =>
+      max protectedCosts[j]! (if independent then common[j]! else observed[j]!)
+    let worst := costs.foldl max 0
+    let status :=
+      if !tested && !equal then "insufficient evidence"
+      else if !decisions[2]! then "outside tolerance"
+      else if worst ≤ 900000 then "specialized"
+      else if costs[0]! ≤ 900000 then "price-sensitive"
+      else "limited saving"
+    let improved := ((old.zip actual).zip target).filter fun ((x,y),t) => countGap y t < countGap x t
+    let worse := ((old.zip actual).zip target).filter fun ((x,y),t) => countGap x t < countGap y t
+    let screen := if tested then s!"margins {decisions}" else if equal then
+      "native equivalent" else "unresolved"
+    IO.println s!"result {label} {name} {status} {screen} cost ppm observed {observed[0]!} protected {protectedCosts[0]!} common {common[0]!} worst {worst} bytes {ss[0]!.r.bytes}"
+    IO.println s!"  {kind} {profile.report} changed {total ss (·.r.changed)}"
+    let gap := ss.foldl (fun n s => max n s.r.diff) 0
+    require (gap == ((old.zip actual).foldl (fun n (x,y) => max n (countGap x y)) 0))
+      "incorrect rank transfer bound"
+    IO.println s!"  absolute error quantile change ≤ {gap} updates for any common truth"
+    if independent then
+      let raw := ratio (projectedBill ss {} {projection with rounds := projection.unguarded})
+        (projectedBill base {} native)
+      IO.println s!"  improved/worse {improved.size}/{worse.size} minimum count margin {← requiredMargin prev profile} unguarded ppm {raw} late lanes/warps {projection.late}/{projection.unsafeWarps} worst overrun {projection.worstOverrun} PT rounds {projection.rounds}"
+    let edge := panelRatio (fresh.filter (·.r.split == "edge")) name {} false
+    let interior := panelRatio (fresh.filter (·.r.split == "interior")) name {} false
+    IO.println s!"  scan {source} {← summarize dist} pixel-test {spatialOK} repeat changes {rows[0]!.r.changed} edge/interior observed {edge}/{interior}"
+    stress known rows
+    results := results.push ⟨label,b.view,name,costs,decisions,tested || equal⟩
+  return results
+
+-- Match captures without comparing uninitialized alignment bytes after
+-- the four-byte exponents in the x64 HDR64 ABI. Other formats are packed.
+def sameNative (root extra : System.FilePath) (v : Nat) (fmt : String) : IO Unit := do
+  let old := root / s!"construction-{v}-{fmt}"
+  let new := extra / s!"spatial-{v}-{fmt}"
+  let a ← IO.FS.readBinFile (old.addExtension "bin")
+  let b ← IO.FS.readBinFile (new.addExtension "bin")
+  require (a.size == b.size && (← IO.FS.readFile (old.addExtension "train")) ==
+    (← IO.FS.readFile (new.addExtension "train"))) "different training run"
+  if fmt != "hdr64" then
+    require (a == b) "different native tables"
+    return
+  let head := fields (← IO.FS.lines (old.addExtension "txt"))[0]!
+  let stages := 32 * (← number head[3]!)
+  let rows := stages + 24 * (← number head[6]!)
+  for i in [:a.size] do
+    if a[i]! == b[i]! then continue
+    let k := (i-rows)%112
+    -- Orbit entries pair a left-ordered x with a right-ordered y.
+    -- Their exponent offsets in each 32-byte entry are 8 and 16.
+    let padding := if i < stages then (i%32)/4 == 3 || (i%32)/4 == 5 else if i < rows then
+      (i-stages)%24 ≥ 20 else if k < 72 then k%24 ≥ 20 else k < 104 && (k-72)%16 ≥ 12
+    require padding s!"different native HDR64 field {i}"
+
+-- The View 28 AT witness predicts an integer translation (+30,-2).
+-- Compare the same cap masks on their common domain, once in place
+-- and once with that predetermined translation, without fitting a shift.
+def control (single dbl : Array Nat) : IO Unit := do
+  require (single.size == 1024 && dbl.size == 1024) "View 28 control extent"
+  let mut original := 0
+  let mut translated := 0
+  for (axis,start,moved,dx,dy) in #[("x",0,256,30,0),("y",512,768,0,2)] do
+    let cap := limit 28
+    let mask := fun (n : Nat) => n == cap
+    let samples := Array.range (256-dx-dy)
+    let differences := fun (pos : Nat) => (samples.filter fun i =>
+      mask dbl[start+i+dy]! != mask single[pos+i]!).size
+    let active := (samples.filter fun i => mask dbl[start+i+dy]!).size
+    let before := differences (start+dy)
+    let after := differences (moved+dx)
+    original := original+before
+    translated := translated+after
+    IO.println s!"View 28 {axis} control cap {active}/{samples.size} disagreement in-place/shifted {before}/{after}"
+  require (translated < original) "View 28 control failed, check the viewport pitch and AT initialization"
+
+def overall (results : Array Result) : IO Unit := do
+  for name in candidates do
+    let rs := results.filter (·.name == name)
+    require (rs.size == 12) "missing accuracy panel"
+    let mut viable := true
+    for j in [:scenarios.size] do
+      let costs := views.map fun v =>
+        let parts := rs.filter (·.view == v)
+        (parts.foldl (fun n r => n+r.costs[j]!) 0)/parts.size
+      viable := viable && costs.all (· ≤ 1020000) && product costs 0 ≤ 950000^4
+      IO.println s!"overall {name} {scenarios[j]!.1} [5,14,25,28] {costs} geo {(product costs 0).toFloat.sqrt.sqrt/10000}%"
+    let pending := rs.filter (fun r => !r.known)
+    let robust := rs.filter (fun r => r.decisions[2]! && r.costs.all (· ≤ 900000))
+    IO.println s!"decision {name} general {viable && rs.all (·.decisions[2]!)} specialized {robust.map (·.label)} unresolved {pending.map (·.label)}"
+
+def run (root extra anchorsFile : System.FilePath) : IO Unit := do
+  let anchors25 ← anchors anchorsFile
+  IO.println "Nearest ranks [50,95,99,100], tolerance margins [0,5,10,25]%, lower cost ppm is better."
+  let mut results := #[]
+  let mut control32 := #[]
+  for v in #[5,25,14,28] do
+    let known := if v == 25 then anchors25 else {}
+    for fmt in (if v == 25 then #["hdr32","hdr64","fp32","fp64"] else #["hdr32","hdr64"]) do
+      let (ss,ws) ← read root v fmt known
+      sameNative root extra v fmt
+      for aa in (if v == 14 then #[1,4] else #[1]) do
+        let xs := ss.filter (·.r.aa == aa)
+        let d ← direct extra v aa
+        let scans ← spatial extra xs ws d
+        if v == 28 then
+          if fmt == "hdr32" then control32 := scans[0]! else control control32 scans[0]!
+        results := results ++ (← evaluate xs known d scans)
+  overall results
+
+end Accuracy
+
+namespace Trade
+
+open Coverage Accuracy
+
+-- Training is always the original 16 warps. The second grid offsets the
+-- samples within each cell. Keep center stress warps outside both grids.
+def tiles (split : String) : Array (Nat × Nat) := Id.run do
+  if split == "center" then return #[(528,538),(544,540)]
+  let mut a := #[]
+  for outer in #[true,false] do
+    for j in [:4] do
+      for i in [:4] do
+        if (i == 0 || i == 3 || j == 0 || j == 3) == outer then
+          let tile := fun (k size : Nat) =>
+            if split == "sample" then (2*k+1)*size/8 else (4*k+1+2*(k%2))*size/16
+          a := a.push (16*tile i 67,2*tile j 540)
+  return a
+
+def positions (split : String) :=
+  (tiles split).flatMap fun (x,y) => (Array.range 32).map fun i => (x+i%16,y+i/16)
+
+-- The direct file contains both grids of interest for independent
+-- validation (16 viewport warps, two center warps) then four lines.
+def reference (root : System.FilePath) (split : String) : IO Direct := do
+  if split == "sample" then
+    let d ← direct root 25 1
+    require (d.positions == positions split) "unexpected discovery sample"
+    return d
+  let lines ← IO.FS.lines (root / "validation-25.txt")
+  require (lines.size == 2) "expected two direct runs"
+  let a ← (fields lines[0]!).mapM number
+  let b ← (fields lines[1]!).mapM number
+  let loc := positions "holdout" ++ positions "center"
+  let mut points := loc
+  for (x,y,vertical) in #[(524,540,false),(540,524,true),(256,136,false),(810,796,true)] do
+    for i in [:32] do
+      points := points.push (if vertical then (x,y+i) else (x+i,y))
+  require (a.size == 2+3*points.size && b.size == a.size && a[0]! == 256 && b[0]! == 448 &&
+    a[1]! == limit 25 && b[1]! == limit 25) "wrong validation extent or cap"
+  let mut seen : Std.HashMap (Nat × Nat) (Nat × Nat) := {}
+  let mut truth := #[]
+  for i in [:points.size] do
+    let k := 2+3*i
+    let p := points[i]!
+    let pair := (a[k+2]!,b[k+2]!)
+    require (p == (a[k]!,a[k+1]!) && p == (b[k]!,b[k+1]!) &&
+      seen.getD p pair == pair && max pair.1 pair.2 ≤ limit 25+1) "invalid direct pair"
+    if i < loc.size then
+      require (!seen.contains p && !(positions "sample").contains p) "validation overlap"
+    seen := seen.insert p pair
+    truth := truth.push (pairedCount pair.1 pair.2)
+  let first := if split == "holdout" then 0 else 512
+  let last := if split == "holdout" then 512 else 576
+  return ⟨loc.extract first last, truth.extract first last, #[32,32,32,32],
+    truth.extract 576 truth.size⟩
+
+structure Observation where
+  row : Record
+  starts : Array Nat
+  resets : Nat
+  scan : Array Nat
+  deriving Inhabited
+
+def settings : Array String := Id.run do
+  let mut result := #["native"]
+  for first in #[3,2,4] do
+    for upper in #[6,5,4,3,2,1] do
+      for scale in #[24,25,26,28,30] do
+        result := result.push s!"g-{first}-{upper}-{scale}-{scale}"
+  return result
+
+def readStudy (mode fmt split : String) (root : System.FilePath) (d : Direct) :
+    IO (Array Observation) := do
+  let file := s!"{mode}-25-{fmt}"
+  let (bytes,_) ← nativeLayout root file 25 fmt
+  let rows ← IO.FS.lines (root / (file++".dat"))
+  let counts ← IO.FS.lines (root / (file++".counts"))
+  let details ← IO.FS.lines (root / (file++".resets"))
+  let width := if mode == "validate" then 3 else 2
+  require (rows.size == counts.size && rows.size == width*details.size && details.size > 1 &&
+    (mode != "search" || settings.size == details.size)) "incomplete View 25 study"
+  let mut base := #[]
+  let mut out := #[]
+  let mut seen : Std.HashSet String := {}
+  for j in [:details.size] do
+    let i := width*j + (if split == "center" then 1 else 0)
+    let recData ← parse rows[i]!
+    let key := recData.name
+    let rs := fields details[j]!
+    let check := fun (r : Record) => r.view == 25 && r.fmt == fmt && r.aa == 1 &&
+      r.name == key && r.returns == 0 && r.unknown == 0 && r.unfinished == 0
+    require (check recData && recData.split == split && recData.pixels == d.truth.size &&
+      recData.warps*32 == recData.pixels && rs.size == width && rs[0]! == key &&
+      !seen.contains key && (mode != "search" || key == settings[j]!)) "unpaired study row"
+    seen := seen.insert key
+    let a ← payload counts[i]! recData
+    if j == 0 then
+      require (key == "native" && recData.bytes == bytes) "missing native cost"
+      base := a
+    let r ← checkLanes recData a base
+    let mut off := 0
+    let mut starts := #[]
+    for _ in [:r.pixels] do
+      starts := starts.push a[off+1]!
+      off := off+4+a[off+3]!
+    let s := width*(j+1)-1
+    let scan ← parse rows[s]!
+    require (check scan && scan.split == "scan" && scan.pixels == d.scan.size &&
+      scan.bytes == r.bytes && scan.warps == d.lengths.size) "misaligned scan"
+    let sc ← scanCounts (← payload counts[s]! scan) scan
+    let resets ← number rs[if split == "center" then 2 else 1]!
+    out := out.push (⟨r,starts,resets,sc⟩ : Observation)
+  return out
+
+-- Compute measured, common-endpoint and guarded common-endpoint bills
+-- in the same units. Record the withheld rounds separately by warp.
+def costAt (o : Observation) (m : Prices) (rounds : Nat) :=
+  price {o.row with pt := 0} m false + 10000 * SIMT.ptPrice * rounds
+
+structure Point where
+  name : String
+  measured : Nat
+  common : Nat
+  charged : Nat
+  worst : Nat
+  count10 : Bool
+  spatial : Bool
+  missing : Nat
+  distance : Nat
+  stats : Stats
+  late : Nat
+  deriving Inhabited
+
+def values (a : Array Nat) (d : Array (Option Nat)) : Array (Nat × Nat) :=
+  (a.zip d).filterMap (fun (n,t) => t.map fun q => (n,q))
+
+def numbers (o : Observation) := o.row.endpoints.map (·-1)
+
+-- TSV is the native checker's detailed output, preserving dominated
+-- candidates and the higher-cost scenarios. Costs are ratios in ppm.
+def evaluateOne (fmt split : String) (d : Direct) (b o : Observation)
+    (old : Stats) (before : Distances) (out : IO.FS.Handle) : IO Point := do
+  let r := o.row
+  let key := r.name
+  let actual := numbers o
+  let s ← metrics (limit 25) (values actual d.truth)
+  let known := d.truth.all Option.isSome
+  let knownScan := d.scan.all Option.isSome
+  let countsOK := known && (Array.range 3).all (fun i =>
+    decide (withinMargin old.absolute[i]! (s.absolute[i]!-1) 10) &&
+    decide (withinMargin old.relative[i]! s.adjusted[i]! 10))
+  let dist := scanDistance (limit 25) d.lengths
+    (if knownScan then d.scan.filterMap id else b.scan) o.scan
+  let spatial := known && knownScan && s.wrongCap ≤ old.wrongCap && dist.missing ≤ before.missing &&
+    decide (withinPixel 1 before.worst dist.worst)
+  let truth := if known then d.truth.filterMap id else numbers b
+  let native := project (limit 25) truth b.starts b.starts
+  let p := project (limit 25) truth b.starts o.starts
+  let bills := scenarios.map fun (_,m) =>
+    let common := costAt b m native.rounds
+    (ratio (price r m false) (price b.row m false),
+     ratio (costAt o m p.unguarded) common, ratio (costAt o m p.rounds) common)
+  let (raw,free,charge) := bills[0]!
+  let worst := bills.foldl (fun v a => max v a.2.2) 0
+  let mut withheld := #[]
+  let mut without := #[]
+  for w in [:r.warps] do
+    let cut := fun (a : Array Nat) => a.extract (w*32) (w*32+32)
+    let x := project (limit 25) (cut truth) (cut b.starts) (cut o.starts)
+    withheld := withheld.push (x.rounds-x.unguarded)
+    without := without.push (ratio (costAt o {} (p.rounds-(x.rounds-x.unguarded)))
+      (costAt b {} native.rounds))
+  require (withheld.foldl (·+·) 0 == p.rounds-p.unguarded &&
+    costAt o {} r.pt == price r {} false) "inconsistent guarded charge"
+  let minimum ← if known then requiredMargin old s else pure "incomplete"
+  let mark := fun (resolved pass : Bool) => if resolved then toString pass else "unknown"
+  let row := [fmt,split,key,toString raw,toString free,toString charge,toString worst,
+    mark known countsOK,minimum,mark (known && knownScan) spatial,
+    toString ((d.truth.filter Option.isSome).size),toString ((d.scan.filter Option.isSome).size),
+    s.report,← summarize dist,toString r.bytes,toString r.la.deliveries,toString r.pt,
+    toString o.resets,toString r.resets,toString p.late,toString p.unsafeWarps,
+    toString p.worstOverrun,toString withheld,toString without,toString bills]
+  out.putStrLn (String.intercalate "\t" row)
+  return ⟨key,raw,free,charge,worst,countsOK,spatial,dist.missing,dist.worst,s,p.late⟩
+
+def rankBy (points : List Point) (metric : Point → ℚ) : List Point :=
+  points.mergeSort fun a b =>
+    if metric a != metric b then metric a < metric b
+    else if a.charged != b.charged then a.charged < b.charged else a.name ≤ b.name
+
+def pareto (points : List Point) (err : Point → ℚ) :=
+  rankBy (frontier (fun x => ⟨x.charged,err x⟩) points) (fun x => x.charged)
+
+-- Select independently on training data. Use complementary objectives,
+-- then the fastest remaining settings if two minima coincide. A setting
+-- with exactly the same measured trajectory does not consume two slots.
+def representatives (xs : List Point) : List Point := Id.run do
+  let mut result : List Point := []
+  let mut pool := xs.filter (·.name != "native")
+  let objectives : List (Point → ℚ) := [
+    fun x => x.charged, fun x => x.measured, fun x => x.stats.relative[2]!,
+    fun x => x.stats.absolute[1]!, fun x => x.missing * 1024 + x.distance,
+    fun x => x.worst]
+  for f in objectives do
+    let some best := (rankBy pool f).head? | break
+    result := result ++ [best]
+    pool := pool.filter fun p => p.name != best.name &&
+      !(p.charged == best.charged && p.measured == best.measured &&
+        p.stats.absolute == best.stats.absolute && p.stats.relative == best.stats.relative &&
+        p.missing == best.missing && p.distance == best.distance)
+  return result
+
+def magnitude (s : String) : IO ℚ := do
+  let a := (s.splitOn "e").toArray
+  let m := (a[0]!.splitOn ".").toArray
+  require (a.size ≤ 2 && m.size ≤ 2) "bad decimal"
+  let exponent := if a.size == 1 then "0" else a[1]!.replace "+" ""
+  let some e := exponent.toInt? | throw (IO.userError "invalid exponent")
+  require (e.natAbs ≤ 400) "non-finite magnitude"
+  let f := m[1]?.getD ""
+  let n ← number (m[0]!++f)
+  return (n : ℚ)*10^e.toNat/10^((-e).toNat+f.length)
+
+-- The validation set is frozen before reading any of its counts.
+-- Include the leaders of the requested subgroups as well as the
+-- unconditional speed leaders, retaining candidates that miss 10%.
+def finalists (ps : List Point) : List Point := Id.run do
+  let xs := ps.filter (·.name != "native")
+  let metric := fun (p : Point) => (p.charged : ℚ)
+  let cost := rankBy xs metric
+  let subsets := [cost,rankBy xs (fun p => p.measured),
+    cost.filter (·.count10),cost.filter (·.spatial),
+    cost.filter (fun p => p.spatial && p.count10),
+    cost.filter (fun p => p.spatial && !p.count10)]
+  let short := subsets.filterMap List.head? ++ representatives ps ++ cost
+  let mut choices : List Point := []
+  for p in short do
+    if choices.length == 6 then break
+    if choices.any (fun q => p.charged == q.charged && p.measured == q.measured &&
+      p.stats.absolute == q.stats.absolute && p.stats.relative == q.stats.relative &&
+      p.missing == q.missing && p.distance == q.distance) then continue
+    choices := choices ++ [p]
+  return choices
+
+-- Explain how much of the precision gap is associated with the
+-- first row decision that differs. Records are in paired order.
+def explain (path : System.FilePath) : IO Unit := do
+  let rows ← IO.FS.lines (path / "rounding-25.txt")
+  let out ← IO.FS.Handle.mk (path / "rounding-25.tsv") .write
+  out.putStrLn (String.intercalate "\t" ["x","y","direct_count","target","group",
+    "handoff32","handoff64","first_difference_index","bits","jump_index","begin","stage",
+    "slot","reference_start","length","rebase","z_margin","c_margin","delta_in","delta_out",
+    "incoming","propagated","omission","reference_and_offset","coefficients","evaluation",
+    "total","largest_contribution"])
+  let mut pair := #[]
+  let mut formats : Std.HashSet String := {}
+  let mut pairs := 0
+  let mut rowsSeen := 0
+  let mut first := 0
+  let mut target := false
+  let mut small := false
+  let mut late := false
+  let mut stamp := ""
+  let mut seen : Std.HashSet (Nat × Nat × Nat) := {}
+  let mut counters : Std.HashMap String Nat := {}
+  let mut change := #[]
+  let mut errors := 0
+  for line in rows do
+    let f := fields line
+    let key := f[0]!
+    if key == "pair" then
+      require (f.size == 11) "incomplete path pair"
+      let x ← number f[1]!
+      let y ← number f[2]!
+      let t ← number f[3]!
+      let u ← number f[6]!
+      let v ← number f[7]!
+      first ← number f[10]!
+      let index ← number f[5]!
+      require (index == pairs%2 && x < 1080 && y < 1080 && !seen.contains (x,y,index) &&
+        (pairs == 0 || formats.size == 2) && (index == 0 || pair.extract 1 5 == f.extract 1 5))
+        "duplicate or unpaired diagnostic"
+      pair := f
+      formats := {}
+      seen := seen.insert (x,y,index)
+      pairs := pairs+1
+      target := f[4]! == "1"
+      small := index == 1
+      late := u > t || v > t
+      stamp := (if small then "grid" else "native") ++
+        (if late then "/overrun" else if target then "/disputed" else "/controls")
+      change := #[]
+      for label in #["samples", if u == v then "same handoff" else "different handoff",
+                     if first == 18446744073709551615 then "same decisions" else "changed decisions"] do
+        let k := stamp ++ " " ++ label
+        counters := counters.insert k (counters.getD k 0+1)
+    else
+      require (pairs > 0 && (f[1]! == "32" || f[1]! == "64")) "missing diagnostic pair"
+      if key == "deny" || key == "skip" then
+        require (f.size == (if key == "skip" then 5 else 9)) "gate detail"
+        if (← number f[2]!) == first then
+          let k := stamp ++ " first divergence " ++ f[1]! ++ " " ++
+            (if key == "deny" then f[6]! else "skip")
+          counters := counters.insert k (counters.getD k 0+1)
+        continue
+      require (key == "row" && f.size == 21) "bad checkpoint extent"
+      let narrow := f[1]! == "32"
+      require (f[2]! == pair[if narrow then 6 else 7]! &&
+        (← number f[3]!) < (← number pair[if narrow then 8 else 9]!)) "inconsistent replay"
+      formats := formats.insert f[1]!
+      rowsSeen := rowsSeen+1
+      let j ← number f[3]!
+      if j == first then
+        if !change.isEmpty && change[4]! == f[4]! && change[5]! == f[5]! &&
+            change[6]! == f[6]! && change[8]! == f[8]! && change[9]! != f[9]! then
+          let k := stamp ++ " first divergence reset"
+          counters := counters.insert k (counters.getD k 0+1)
+        change := f
+      -- Blank residuals are unavailable after escape. A blank index
+      -- denotes identical accepted paths in the two formats.
+      let columns := pair.extract 1 5 ++ #[stamp,pair[6]!,pair[7]!,
+        if first == 18446744073709551615 then "" else pair[10]!,f[1]!] ++
+        (f.extract 3 21).map fun value => if value == "-1" then "" else value
+      if f[15]! == "-1" then
+        out.putStrLn (String.intercalate "\t" (columns.push "unavailable").toList)
+        continue
+      -- The MPIR diagnostics are rounded to binary64 for printing. Parse
+      -- their decimal strings as rationals before comparing magnitudes.
+      let parts ← (f.extract 14 21).mapM magnitude
+      let sum := (parts.extract 1 6).foldl (·+·) 0
+      require (parts[6]! * 1000000 ≤ 1000001 * sum + 1/(10:ℚ)^110)
+        "component envelope mismatch"
+      let labels := #["incoming","omitted","reference","coefficient","evaluation"]
+      let best := (Array.range 5).foldl (fun i k =>
+        if parts[i+1]! < parts[k+1]! then k else i) 0
+      out.putStrLn (String.intercalate "\t" (columns.push labels[best]!).toList)
+      if j == 0 || (j+1 == first && first > 1) then
+        let group := if j == 0 then " initial " else " before divergence "
+        let k := stamp ++ group ++ f[1]! ++ " " ++ labels[best]!
+        counters := counters.insert k (counters.getD k 0+1)
+      errors := errors+1
+  require (pairs > 0 && pairs%4 == 0 && formats.size == 2 && errors > 0)
+    "empty or incomplete precision replay"
+  out.flush
+  IO.println s!"{pairs/2} pixels, {rowsSeen} checkpoints, {errors} finite comparisons"
+  for k in counters.keys.toArray.qsort (· < ·) do IO.println s!"{k} {counters.getD k 0}"
+
+def analyze (mode fmt split : String) (root oracle : System.FilePath)
+    (grid : Option System.FilePath) : IO Unit := do
+  let d ← reference oracle split
+  let data ← readStudy mode fmt split root d
+  let base := data[0]!
+  let mut allRows := data
+  if let some path := grid then
+    let initial ← readStudy "search" fmt split path d
+    require (initial[0]!.row == base.row && initial[0]!.starts == base.starts &&
+      initial[0]!.scan == base.scan) "native trajectory changed during refinement"
+    allRows := initial ++ data.extract 1 data.size
+  let file := s!"{mode}-{fmt}-{split}"
+  let complete := d.truth.all Option.isSome && d.scan.all Option.isSome
+  let observed ← metrics (limit 25) (values (numbers base) d.truth)
+  let refScan := if d.scan.all Option.isSome then d.scan.filterMap id else base.scan
+  let before := scanDistance (limit 25) d.lengths refScan base.scan
+  let mut results := #[]
+  let out ← IO.FS.Handle.mk (root / (file++".tsv")) .write
+  out.putStrLn (String.intercalate "\t" ["format","sample","table","observed_ppm","common_ppm",
+    "guarded_ppm","worst_guarded_ppm","count10","minimum_margin","spatial","known",
+    "known_scan","errors_p50_p95_p99_max","crossings","bytes","LA_warp_jumps","PT_warp_rounds",
+    "LA_lane_resets","PT_lane_resets","late_lanes","late_warps","worst_overrun","held_rounds_by_warp",
+    "guarded_ppm_waiving_one_warp","scenarios_observed_common_guarded"])
+  for o in allRows do
+    results := results.push (← evaluateOne fmt split d base o observed before out)
+  out.flush
+  IO.println s!"{file} {results.size} observations, complete {complete}, scenario order {scenarios.map Prod.fst}"
+  if !complete then
+    IO.println "Unresolved witnesses. Projections use native endpoints for incomplete panels. No ranking."
+    return
+  let ps := results.toList
+  let relative := pareto ps (fun p => p.stats.relative[2]!)
+  let absolute := pareto ps (fun p => p.stats.absolute[1]!)
+  let spatial := pareto ps (fun p => p.missing * 1024 + p.distance)
+  let front ← IO.FS.Handle.mk (root / (file++".frontier.tsv")) .write
+  front.putStrLn "axis\ttable\tguarded_ppm\tobserved_ppm\tabs95\trel99_ppb\tmissing\tmax_pixels\tcount10\tspatial"
+  for (tag,curve) in [("relative99",relative),("absolute95",absolute),("location",spatial)] do
+    IO.println s!"{tag} frontier {curve.map (·.name)}"
+    for p in curve do
+      let r := p.stats.relative[2]!
+      front.putStrLn s!"{tag}\t{p.name}\t{p.charged}\t{p.measured}\t{p.stats.absolute[1]!}\t{r.num.toNat * 1000000000/r.den}\t{p.missing}\t{p.distance}\t{p.count10}\t{p.spatial}"
+  let tested := ps.filter (·.name != "native")
+  let exceptions := tested.filter (fun p => p.spatial && !p.count10)
+  for (tag,group) in [("all",tested),("count10",tested.filter (·.count10)),
+      ("spatial",tested.filter (·.spatial)),("spatial exceptions",exceptions)] do
+    let fastest := (rankBy group (fun p => p.measured)).head?.map (·.name)
+    let ordered := rankBy group (fun p => p.charged)
+    IO.println s!"{tag} n={group.length} fastest observed {fastest} guarded {(ordered.take 3).map (fun p => (p.name,p.charged))}"
+  IO.FS.writeFile (root / (file++".exceptions.txt"))
+    (String.intercalate "\n" ((rankBy exceptions (fun p => p.charged)).map (·.name)) ++ "\n")
+  if split == "sample" then
+    let six := if mode == "refine" then finalists ps else representatives ps
+    require (six.length == 6) "insufficient independent settings"
+    IO.println s!"selected {six.map (·.name)}"
+    IO.FS.writeFile (root / (file++".choices")) (String.intercalate "\n" (six.map (·.name)) ++ "\n")
+
+def run (mode fmt : String) (root oracle : System.FilePath) (grid : Option System.FilePath) :
+    IO Unit := do
+  require (#["hdr32","hdr64"].contains fmt && #["search","refine","validate"].contains mode &&
+    grid.isSome == (mode == "refine")) "bad View 25 tradeoff command"
+  for split in (if mode == "validate" then #["holdout","center"] else #["sample"]) do
+    analyze mode fmt split root oracle grid
+
+-- Freeze the union of missed exits and discrepancy-selected anchors.
+-- Keep an equally large, evenly spaced control sample disjoint.
+def probeList (single dbl oracle output : System.FilePath) : IO Unit := do
+  let d ← reference oracle "sample"
+  let mut targets ← anchors (oracle / "anchors-25.txt")
+  let mut controls := #[]
+  let mut stream := #[]
+  for (fmt,path) in #[("hdr32",single),("hdr64",dbl)] do
+    let file := path / s!"search-25-{fmt}.counts"
+    let rows ← IO.FS.lines file
+    require (rows.size == 182) "incomplete search"
+    let a := fields rows[2]!
+    require (a.extract 0 3 == #["1","g-3-6-24-24","sample"]) "missing reference setting"
+    let starts ← (a.extract 3 a.size).mapM number
+    let mut i := 0
+    for j in [:512] do
+      let some t := d.truth[j]! | throw (IO.userError "unresolved probe")
+      if starts[i+1]! > t then targets := targets.insert d.positions[j]! (t+1)
+      i := i+4+starts[i+3]!
+    require (i == starts.size) "probe stream mismatch"
+  for ((x,y),n) in targets.toList do
+    require (n > 0) "missing anchor"
+    stream := stream.push s!"{x} {y} {n-1} 1"
+  for j in [:512] do
+    if targets.contains d.positions[j]! then continue
+    let (x,y) := d.positions[j]!
+    let some n := d.truth[j]! | throw (IO.userError "missing control")
+    controls := controls.push s!"{x} {y} {n} 0"
+  for i in [:targets.size] do
+    stream := stream.push controls[i*controls.size/targets.size]!
+  IO.println s!"{targets.size} target pixels and {targets.size} controls"
+  IO.FS.writeFile (output / "probes-25.txt") (String.intercalate "\n" stream.toList ++ "\n")
+
+-- Bundle all comparisons in one offline, sortable plot. Never promote
+-- incomplete projections into the interactive ranking.
+def report (r32 r64 v32 v64 output : System.FilePath) : IO Unit := do
+  let mut rows := #[]
+  -- The renderer consumes copies of the selected names. Require identical
+  -- unions in all four held-out panels, even when the selectors overlap.
+  let mut expected := #["native","g-3-6-24-24"]
+  for (fmt,r) in #[("hdr32",r32),("hdr64",r64)] do
+    let choices ← IO.FS.lines (r / s!"refine-{fmt}-sample.choices")
+    require (choices.size == 6 && choices.toList.eraseDups.length == 6) "invalid shortlist"
+    for name in choices do
+      if !expected.contains name then expected := expected.push name
+  for (fmt,r,v) in #[("hdr32",r32,v32),("hdr64",r64,v64)] do
+    for (mode,split,path) in #[("refine","sample",r),("validate","holdout",v),
+                               ("validate","center",v)] do
+      let lines ← IO.FS.lines (path / s!"{mode}-{fmt}-{split}.tsv")
+      require (lines.size > 2) "empty comparison"
+      let mut names := #[]
+      for line in lines.extract 1 lines.size do
+        let a := (line.splitOn "\t").toArray
+        require (a.size == 25 && a[0]! == fmt && a[1]! == split && a[7]! != "unknown" &&
+          a[9]! != "unknown") "incomplete panel"
+        names := names.push a[2]!
+        rows := rows.push ((line.replace "&" "&amp;").replace "<" "&lt;")
+      require (names[0]! == "native" && names.toList.eraseDups.length == names.size &&
+        (split == "sample" || names == expected)) "unpaired finalists"
+  let layout := include_str "View25Trade.html"
+  IO.FS.writeFile output (layout.replace "__LA_ROWS__" (String.intercalate "\n" rows.toList))
+  IO.println s!"{rows.size} comparisons in {output}"
+
+end Trade
+
 end ConstructionCheck
 
 def main (args : List String) : IO Unit := do
+  if let ["--trade-report",r32,r64,v32,v64,out] := args then
+    return ← ConstructionCheck.Trade.report r32 r64 v32 v64 out
+  if let ["--rounding",root] := args then
+    return ← ConstructionCheck.Trade.explain root
+  if let ["--probes",single,dbl,oracle,out] := args then
+    return ← ConstructionCheck.Trade.probeList single dbl oracle out
+  if let ["--trade",mode,fmt,root,oracle] := args then
+    return ← ConstructionCheck.Trade.run mode fmt root oracle none
+  if let ["--trade",mode,fmt,root,oracle,grid] := args then
+    return ← ConstructionCheck.Trade.run mode fmt root oracle (some grid)
+  if let ["--accuracy",root,extra,anchors] := args then
+    return ← ConstructionCheck.Accuracy.run root extra anchors
+  if let ["--coverage",root] := args then
+    return ← ConstructionCheck.Coverage.run root none none
+  if let ["--coverage",root,anchors] := args then
+    return ← ConstructionCheck.Coverage.run root (some anchors) none
+  if let ["--panel",root,view,fmt] := args then
+    return ← ConstructionCheck.Coverage.run root none
+      (some (← ConstructionCheck.number view,fmt))
+  if let ["--panel",root,anchors,view,fmt] := args then
+    return ← ConstructionCheck.Coverage.run root (some anchors)
+      (some (← ConstructionCheck.number view,fmt))
   let [root] := args | throw (IO.userError "expected native construction capture directory")
   Native.Replay.sectorEdges
   let ps ← ConstructionCheck.readPanels root

@@ -1,6 +1,7 @@
 #include "PrecisionCalculator.h"
 #include "CudaDblflt.h"
 #include "HDRFloat.h"
+#include "PointZoomBBConverter.h"
 #include "dblflt.h"
 
 #include <algorithm>
@@ -47,7 +48,7 @@ template <typename T> struct UnsupportedType {
     static void
     trigger()
     {
-        static_assert(!std::is_same<T, T>::value, "Unsupported type for GetPrecision: ");
+        static_assert(!std::is_same_v<T, T>, "Unsupported type for GetPrecision: ");
     }
 };
 
@@ -58,23 +59,23 @@ GetPrecision(const T &radiusX, const T &radiusY, bool requiresReuse)
     int tempExpX;
     int tempExpY;
 
-    if constexpr (!std::is_same<T, HDRFloat<float>>::value &&
-                  !std::is_same<T, HDRFloat<double>>::value && !std::is_same<T, float>::value &&
-                  !std::is_same<T, double>::value && !std::is_same<T, CudaDblflt<MattDblflt>>::value &&
-                  !std::is_same<T, HDRFloat<CudaDblflt<MattDblflt>>>::value) {
+    if constexpr (!std::is_same_v<T, HDRFloat<float>> && !std::is_same_v<T, HDRFloat<double>> &&
+                  !std::is_same_v<T, float> && !std::is_same_v<T, double> &&
+                  !std::is_same_v<T, CudaDblflt<MattDblflt>> &&
+                  !std::is_same_v<T, HDRFloat<CudaDblflt<MattDblflt>>>) {
         UnsupportedType<T>::trigger();
     }
 
-    if constexpr (std::is_same<T, HDRFloat<float>>::value || std::is_same<T, HDRFloat<double>>::value) {
+    if constexpr (std::is_same_v<T, HDRFloat<float>> || std::is_same_v<T, HDRFloat<double>>) {
         tempExpX = radiusX.getExp();
         tempExpY = radiusY.getExp();
-    } else if constexpr (std::is_same<T, float>::value || std::is_same<T, double>::value) {
+    } else if constexpr (std::is_same_v<T, float> || std::is_same_v<T, double>) {
         std::ignore = std::frexp(radiusX, &tempExpX);
         std::ignore = std::frexp(radiusY, &tempExpY);
-    } else if constexpr (std::is_same<T, CudaDblflt<MattDblflt>>::value) {
+    } else if constexpr (std::is_same_v<T, CudaDblflt<MattDblflt>>) {
         std::ignore = std::frexp(radiusX.d.head, &tempExpX);
         std::ignore = std::frexp(radiusY.d.head, &tempExpY);
-    } else if constexpr (std::is_same<HDRFloat<CudaDblflt<MattDblflt>>, T>::value) {
+    } else if constexpr (std::is_same_v<HDRFloat<CudaDblflt<MattDblflt>>, T>) {
         tempExpX = radiusX.getExp();
         tempExpY = radiusY.getExp();
     }

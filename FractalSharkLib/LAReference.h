@@ -68,7 +68,18 @@ public:
                 std::wstring lasFilename,
                 std::wstring laStagesFilename)
     requires(Introspection::TestPExtras<PExtras>::value)
-        : m_AddPointOptions(addPointOptions), m_UseAT{}, m_AT{}, m_LAStageCount{},
+        : LAReference(
+              parameters, false, addPointOptions, std::move(lasFilename), std::move(laStagesFilename))
+    {
+    }
+
+    LAReference(LAParameters parameters,
+                bool useLAv3,
+                AddPointOptions addPointOptions,
+                std::wstring lasFilename,
+                std::wstring laStagesFilename)
+    requires(Introspection::TestPExtras<PExtras>::value)
+        : m_AddPointOptions(addPointOptions), m_UseLAv3{useLAv3}, m_UseAT{}, m_AT{}, m_LAStageCount{},
           m_LAParameters{parameters}, m_IsValid{}, m_LAs(addPointOptions, lasFilename.c_str()),
           m_LAStages(addPointOptions, laStagesFilename.c_str()), m_BenchmarkDataLA{}
     {
@@ -92,10 +103,21 @@ public:
     requires(Introspection::TestPExtras<PExtras>::value)
     = default;
 
+    // A source orbit built for conversion to double-float may have a
+    // different usable AT even if all detection exponents are identical.
+    bool
+    MatchesConstruction(const LAParameters &parameters, bool useLAv3, bool smallExponents) const
+    {
+        return m_UseLAv3 == useLAv3 && m_UseSmallExponents == smallExponents &&
+               m_LAParameters == parameters;
+    }
+
     bool
     WriteMetadata(std::ofstream &metafile) const
     {
         metafile << "LAReference:" << std::endl;
+        metafile << "Construction: " << (m_UseLAv3 ? 3 : 2) << ' ' << m_UseSmallExponents << ' '
+                 << static_cast<int>(m_LAParameters.GetThreading()) << std::endl;
         metafile << "AddPointOptions: " << static_cast<uint64_t>(m_AddPointOptions) << std::endl;
         metafile << "UseAT(bool): " << static_cast<uint64_t>(m_UseAT) << std::endl;
         metafile << "LAStageCount: " << static_cast<uint64_t>(m_LAStageCount) << std::endl;
@@ -114,8 +136,18 @@ public:
     {
         std::string descriptorJunk;
 
-        // "LAReference:"
-        metafile >> descriptorJunk;
+        int version, smallExponents, threading;
+        if (!(metafile >> descriptorJunk) || descriptorJunk != "LAReference:" ||
+            !(metafile >> descriptorJunk >> version >> smallExponents >> threading) ||
+            descriptorJunk != "Construction:" || (version != 2 && version != 3) ||
+            (smallExponents != 0 && smallExponents != 1) ||
+            (threading != static_cast<int>(LAParameters::LAThreadingAlgorithm::SingleThreaded) &&
+             threading != static_cast<int>(LAParameters::LAThreadingAlgorithm::MultiThreaded))) {
+            return false;
+        }
+        m_UseLAv3 = version == 3;
+        m_UseSmallExponents = smallExponents != 0;
+        m_LAParameters.SetThreading(static_cast<LAParameters::LAThreadingAlgorithm>(threading));
 
         auto convert = []<typename T>(const std::string &str) {
             return static_cast<T>(std::stoll(str));
@@ -186,6 +218,8 @@ public:
     CopyLAReference(const LAReference<IterType, OtherT, Other, PExtras> &other)
     {
         // m_AddPointOptions is defined at construction time and not changed here.
+        m_UseLAv3 = other.m_UseLAv3;
+        m_UseSmallExponents = other.m_UseSmallExponents;
         m_UseAT = other.m_UseAT;
         m_AT = other.m_AT;
         m_LAStageCount = other.m_LAStageCount;
@@ -302,6 +336,8 @@ public:
 
 private:
     AddPointOptions m_AddPointOptions;
+    bool m_UseLAv3{};
+    bool m_UseSmallExponents{};
     bool m_UseAT;
     ATInfo<IterType, Float, SubType> m_AT;
     IterType m_LAStageCount;

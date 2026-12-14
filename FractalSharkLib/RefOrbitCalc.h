@@ -238,7 +238,7 @@ public:
 
     bool RequiresReferencePoints() const;
 
-    enum class Extras { None, IncludeLAv2 };
+    enum class Extras { None, IncludeLAv2, IncludeLAv3 };
 
     template <typename IterType,
               class T,

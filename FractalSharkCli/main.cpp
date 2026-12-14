@@ -14,6 +14,7 @@
 #include "Fractal.h"
 #include "FractalPalette.h"
 #include "LocalIpc.h"
+#include "LocalIpcTransport.h"
 #include "MovieRunner.h"
 #include "PointZoomBBConverter.h"
 #include "RefOrbitCalc.h"
@@ -21,6 +22,7 @@
 #include "RenderThreadPool.h"
 #include "RenderToConsole.h"
 #include "RenderToPng.h"
+#include "SavedLocation.h"
 
 #include <algorithm>
 #include <array>
@@ -530,21 +532,9 @@ ParseArgs(const std::vector<std::string> &arguments, CliArgs &a, std::ostream &e
     return ParseArgs(static_cast<int>(argv.size()), argv.data(), a, errorOut);
 }
 
-// Simple saved-location record. Mirrors the format implemented by
-// FractalSharkLib/SavedLocation.h:
-//   width height minX minY maxX maxY num_iterations antialiasing
-//   <description line>
-struct ParsedSavedLocation {
-    size_t Width = 0;
-    size_t Height = 0;
-    uint64_t NumIterations = 0;
-    uint32_t Antialiasing = 0;
-    HighPrecision MinX, MinY, MaxX, MaxY;
-    std::string Description;
-};
-
+// Preserve the CLI's historical std::ws and EOF handling for location descriptions.
 bool
-LoadLocations(const std::string &path, std::vector<ParsedSavedLocation> &out, std::string &error)
+LoadLocations(const std::string &path, std::vector<FractalShark::SavedLocation> &out, std::string &error)
 {
     std::ifstream in(path);
     if (!in) {
@@ -553,7 +543,7 @@ LoadLocations(const std::string &path, std::vector<ParsedSavedLocation> &out, st
     }
 
     while (in.good()) {
-        ParsedSavedLocation rec;
+        FractalShark::SavedLocation rec;
         in >> rec.Width >> rec.Height;
         in >> rec.MinX >> rec.MinY >> rec.MaxX >> rec.MaxY;
         in >> rec.NumIterations >> rec.Antialiasing;
@@ -801,8 +791,8 @@ BuildRenderRequest(const CliArgs &args,
     req.ClearReferenceOrbits = args.ClearReferenceOrbits;
     req.PreserveIterationBuffer = args.Console;
 
-    std::vector<ParsedSavedLocation> locations;
-    const ParsedSavedLocation *loc = nullptr;
+    std::vector<FractalShark::SavedLocation> locations;
+    const FractalShark::SavedLocation *loc = nullptr;
     if (args.Source == ViewSource::LocationsFile) {
         if (!LoadLocations(args.LocationsFile, locations, error)) {
             return 1;
@@ -1041,8 +1031,8 @@ ExecuteBatchImage(const std::vector<std::string> &arguments,
     result.CliImageMs = static_cast<uint64_t>(
         std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - started)
             .count());
-    result.Response.Stdout = output.str();
-    result.Response.Stderr = errors.str();
+    result.Response.Stdout = std::move(output).str();
+    result.Response.Stderr = std::move(errors).str();
     return pending;
 }
 
@@ -1385,8 +1375,8 @@ RunServer(const CliArgs &serverArgs)
                 response.Status = 1;
             }
 
-            response.Stdout = requestOut.str();
-            response.Stderr = requestError.str();
+            response.Stdout = std::move(requestOut).str();
+            response.Stderr = std::move(requestError).str();
         }
 
         std::string writeError;

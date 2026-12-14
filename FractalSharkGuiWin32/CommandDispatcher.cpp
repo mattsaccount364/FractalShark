@@ -1,6 +1,8 @@
 // CommandDispatcher.cpp
 #include "StdAfx.h"
+#include "AlgCmds.h"
 #include "CommandDispatcher.h"
+#include "SavedLocation.h"
 
 #include "DynamicPopupMenu.h"
 #include "Fractal.h"

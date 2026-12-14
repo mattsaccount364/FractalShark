@@ -1205,7 +1205,9 @@ void
 LinuxMainWindow::SaveLocation(bool scaleToMaximum)
 {
     RequireUiState(fractal && overlay, "Saving a location");
-    const std::string serialized = FractalShark::AppendSavedLocation(*fractal, scaleToMaximum);
+    const std::string serialized =
+        FractalShark::SavedLocationFile{FractalShark::kSavedLocationsFilename}.Append(*fractal,
+                                                                                      scaleToMaximum);
     ShowInfo("Location", serialized);
 }
 
@@ -1370,7 +1372,8 @@ LinuxMainWindow::OnLoadLocation()
 {
     RequireUiState(fractal && overlay, "Loading a location");
     std::vector<FractalShark::SavedLocation> locations =
-        FractalShark::ReadSavedLocationsFile(FractalShark::kSavedLocationsFilename, 30);
+        FractalShark::SavedLocationFile{FractalShark::kSavedLocationsFilename}.Read(
+            FractalShark::SavedLocationMenuLimit);
     if (locations.empty()) {
         ShowInfo("Load Location", "locations.txt has no entries.");
         return;
@@ -1386,7 +1389,7 @@ LinuxMainWindow::OnLoadLocation()
             if (index >= locations.size()) {
                 throw FractalSharkSeriousException("Selected saved-location index is out of range");
             }
-            FractalShark::EnqueueSavedLocation(*fractal, locations[index]);
+            locations[index].Enqueue(*fractal);
         });
 }
 
@@ -1411,7 +1414,7 @@ void
 LinuxMainWindow::OnLoadEnterLocation()
 {
     RequireUiState(fractal && overlay, "Entering a location");
-    FractalShark::EnteredLocation current = FractalShark::CaptureEnteredLocation(*fractal);
+    FractalShark::EnteredLocation current = FractalShark::EnteredLocation::Capture(*fractal);
     overlay->RequestEnterLocation(
         std::move(current.Real),
         std::move(current.Imaginary),
@@ -1419,8 +1422,9 @@ LinuxMainWindow::OnLoadEnterLocation()
         current.NumIterations,
         [this](std::string real, std::string imaginary, std::string zoom, uint64_t numIterations) {
             RequireUiState(fractal != nullptr, "Entering a location");
-            FractalShark::EnqueueEnteredLocation(
-                *fractal, {std::move(real), std::move(imaginary), std::move(zoom), numIterations});
+            FractalShark::EnteredLocation{
+                std::move(real), std::move(imaginary), std::move(zoom), numIterations}
+                .Enqueue(*fractal);
         });
 }
 

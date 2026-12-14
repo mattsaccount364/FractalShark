@@ -6,6 +6,8 @@ class LAParameters {
 public:
     LAParameters();
 
+    bool operator==(const LAParameters &) const = default;
+
     enum class LAThreadingAlgorithm { SingleThreaded, MultiThreaded };
 
     enum class LADefaults { MaxAccuracy, MaxPerf, MinMemory };

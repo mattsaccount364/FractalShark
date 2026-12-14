@@ -1,5 +1,6 @@
 #include "StdAfx.h"
 
+#include "AlgCmds.h"
 #include "CommandDispatcher.h"
 #include "ConsoleLog.h"
 #include "ConsoleWindow.h"
@@ -735,7 +736,7 @@ void
 MainWindow::ActivateSavedOrbit(size_t index)
 {
     ClearMenu(LoadSubMenu);
-    EnqueueSavedLocation(*gFractal, gSavedLocations.at(index));
+    gSavedLocations.at(index).Enqueue(*gFractal);
 }
 
 void
@@ -1185,7 +1186,8 @@ void
 MainWindow::MenuSaveCurrentLocation()
 {
     const int response = ::MessageBox(hWnd, L"Scale dimensions to maximum?", L"Choose!", MB_YESNO);
-    const std::string serialized = AppendSavedLocation(*gFractal, response == IDYES);
+    const std::string serialized =
+        SavedLocationFile{kSavedLocationsFilename}.Append(*gFractal, response == IDYES);
     const std::wstring message(serialized.begin(), serialized.end());
     ::MessageBox(nullptr, message.c_str(), L"Location", MB_OK | MB_APPLMODAL);
 }
@@ -1193,20 +1195,23 @@ MainWindow::MenuSaveCurrentLocation()
 void
 MainWindow::MenuLoadCurrentLocation()
 {
-    gSavedLocations = ReadSavedLocationsFile(kSavedLocationsFilename, 30);
-    std::vector<std::string> labels = BuildSavedLocationLabels(gSavedLocations);
-    HMENU submenu = ::CreatePopupMenu();
-    for (size_t index = 0; index < labels.size(); ++index) {
-        const std::string &description = labels[index];
+    gSavedLocations = SavedLocationFile{kSavedLocationsFilename}.Read(SavedLocationMenuLimit);
+    UniqueHMenu submenu{::CreatePopupMenu()};
+    for (size_t index = 0; index < gSavedLocations.size(); ++index) {
+        const auto description = gSavedLocations[index].DisplayLabel();
         const std::wstring label(description.begin(), description.end());
-        ::AppendMenu(submenu, MF_STRING, IDM_VIEW_DYNAMIC_ORBIT + index, label.c_str());
+        ::AppendMenu(submenu.get(), MF_STRING, IDM_VIEW_DYNAMIC_ORBIT + index, label.c_str());
     }
 
     POINT point;
     ::GetCursorPos(&point);
-    ::TrackPopupMenu(
-        submenu, TPM_RIGHTBUTTON | TPM_LEFTALIGN | TPM_TOPALIGN, point.x, point.y, 0, hWnd, nullptr);
-    ::DestroyMenu(submenu);
+    ::TrackPopupMenu(submenu.get(),
+                     TPM_RIGHTBUTTON | TPM_LEFTALIGN | TPM_TOPALIGN,
+                     point.x,
+                     point.y,
+                     0,
+                     hWnd,
+                     nullptr);
 }
 
 // Subclass procedure for the edit controls
@@ -1260,7 +1265,7 @@ MainWindow::MenuLoadEnterLocation()
     };
 
     Values values;
-    static_cast<EnteredLocation &>(values) = CaptureEnteredLocation(*gFractal);
+    static_cast<EnteredLocation &>(values) = EnteredLocation::Capture(*gFractal);
 
     auto EnterLocationDialogProc = [](HWND hDlg, UINT message, WPARAM wParam, LPARAM lParam) -> INT_PTR {
         // TODO: static?  This is surely not the right way to do this.
@@ -1385,7 +1390,7 @@ MainWindow::MenuLoadEnterLocation()
         return;
     }
 
-    EnqueueEnteredLocation(*gFractal, values);
+    values.Enqueue(*gFractal);
 }
 
 void

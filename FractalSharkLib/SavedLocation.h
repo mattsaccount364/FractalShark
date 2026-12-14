@@ -6,6 +6,8 @@
 #include <cstdint>
 #include <iosfwd>
 #include <string>
+#include <string_view>
+#include <utility>
 #include <vector>
 
 class Fractal;
@@ -22,6 +24,13 @@ struct SavedLocation {
     IterTypeFull NumIterations = 0;
     uint32_t Antialiasing = 0;
     std::string Description;
+
+    static SavedLocation Capture(const Fractal &fractal, bool scaleToMaximum);
+    std::string Serialize() const;
+    // Leave this record unchanged when extraction fails.
+    bool Parse(std::istream &input);
+    std::string_view DisplayLabel() const;
+    void Enqueue(Fractal &fractal) const;
 };
 
 struct EnteredLocation {
@@ -29,21 +38,36 @@ struct EnteredLocation {
     std::string Imaginary;
     std::string Zoom;
     IterTypeFull NumIterations = 0;
+
+    static EnteredLocation Capture(const Fractal &fractal);
+    void Enqueue(Fractal &fractal) const;
 };
 
 inline constexpr const char *kSavedLocationsFilename = "locations.txt";
 
-SavedLocation CaptureSavedLocation(const Fractal &fractal, bool scaleToMaximum);
-std::string SerializeSavedLocation(const SavedLocation &location);
-bool ParseSavedLocation(std::istream &input, SavedLocation &location);
-std::vector<SavedLocation> ReadSavedLocations(std::istream &input, size_t maximumCount);
-std::string AppendSavedLocation(Fractal &fractal,
-                                bool scaleToMaximum,
-                                const char *filename = kSavedLocationsFilename);
-std::vector<SavedLocation> ReadSavedLocationsFile(const char *filename, size_t maximumCount);
-std::vector<std::string> BuildSavedLocationLabels(const std::vector<SavedLocation> &locations);
-void EnqueueSavedLocation(Fractal &fractal, const SavedLocation &location);
-EnteredLocation CaptureEnteredLocation(const Fractal &fractal);
-void EnqueueEnteredLocation(Fractal &fractal, const EnteredLocation &location);
+inline constexpr size_t SavedLocationMenuLimit = 30;
 
+class SavedLocationFile {
+public:
+    explicit SavedLocationFile(std::string filename) : m_Filename(std::move(filename)) {}
+    std::string Append(const Fractal &fractal, bool scaleToMaximum) const;
+    std::vector<SavedLocation> Read(size_t maximumCount) const;
+
+private:
+    std::string m_Filename;
+};
+
+// Stream entry points remain usable without a file or a renderer.
+inline std::string
+SerializeSavedLocation(const SavedLocation &location)
+{
+    return location.Serialize();
+}
+inline bool
+ParseSavedLocation(std::istream &input, SavedLocation &location)
+{
+    return location.Parse(input);
+}
+std::vector<SavedLocation> ReadSavedLocations(std::istream &input, size_t maximumCount);
+std::vector<std::string> BuildSavedLocationLabels(const std::vector<SavedLocation> &locations);
 } // namespace FractalShark

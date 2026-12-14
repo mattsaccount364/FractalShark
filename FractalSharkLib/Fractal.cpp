@@ -4,6 +4,8 @@
 #include "GlIncludes.h"
 // clang-format on
 
+#include "AbortMonitor.h"
+#include "CalcContext.h"
 #include "ConsoleLog.h"
 #include "Environment.h"
 #include "Fractal.h"
@@ -25,12 +27,12 @@
 #include "HDRFloatComplex.h"
 #include "LAInfoDeep.h"
 #include "LAReference.h"
+#include "LAv3Construction.h"
 #include "ScopedMpir.h"
 
 #include "BenchmarkData.h"
 #include "CudaDblflt.h"
 #include "Exceptions.h"
-#include "FeatureFinder.h"
 #include "FractalViewPresets.h"
 #include "Logging.h"
 #include "PerturbationResults.h"
@@ -1291,7 +1293,8 @@ Fractal::PrepareReferenceForCurrentView()
                     constexpr auto extras = candidate.RequiresCompression
                                                 ? PerturbExtras::SimpleCompression
                                                 : PerturbExtras::Disable;
-                    constexpr auto la = RequiresLATable(candidate.Algorithm, candidate.LAv2)
+                    constexpr auto la = IsLAv3(candidate.Algorithm) ? RefOrbitCalc::Extras::IncludeLAv3
+                                        : RequiresLATable(candidate.Algorithm, candidate.LAv2)
                                             ? RefOrbitCalc::Extras::IncludeLAv2
                                             : RefOrbitCalc::Extras::None;
                     m_RefOrbit.GetAndCreateUsefulPerturbationResults<IterType,
@@ -1334,14 +1337,7 @@ Fractal::QueueRenderedPng(std::unique_ptr<RenderPngWork> request, ItersMemoryCon
             [this](ItersMemoryContainer &&returned) { ReturnIterMemory(std::move(returned)); });
         return FractalSaveThreadPool::Task(
             [save = std::move(save), request = std::move(request)]() mutable {
-                // Transport errors across this worker boundary into the movie future.
-                try {
-                    request->Complete(save->Run());
-                } catch (...) {
-                    if (request->Completion) {
-                        request->Fail(std::current_exception());
-                    }
-                }
+                request->RunSave(*save);
             });
     });
 }
@@ -3155,7 +3151,8 @@ Fractal::CalcGpuPerturbationFractalLAv2(RendererIndex idx,
     using ConditionalT = typename DoubleTo2x32Converter<T, SubType>::ConditionalT;
     using ConditionalSubType = typename DoubleTo2x32Converter<T, SubType>::ConditionalSubType;
 
-    constexpr auto RefOrbitMode = RequiresLATable(RenderAlg::Algorithm, Mode)
+    constexpr auto RefOrbitMode = IsLAv3(RenderAlg::Algorithm) ? RefOrbitCalc::Extras::IncludeLAv3
+                                  : RequiresLATable(RenderAlg::Algorithm, Mode)
                                       ? RefOrbitCalc::Extras::IncludeLAv2
                                       : RefOrbitCalc::Extras::None;
 
@@ -3186,9 +3183,8 @@ Fractal::CalcGpuPerturbationFractalLAv2(RendererIndex idx,
     if (GetStopCalculating())
         return;
 
-    // Reference orbit is always required for LAv2
-    // The LaReference is not required when running perturbation only
-    if ((RefOrbitMode == RefOrbitCalc::Extras::IncludeLAv2 && results->GetLaReference() == nullptr) ||
+    // Perturbation-only rendering can operate without a hierarchy.
+    if ((RefOrbitMode != RefOrbitCalc::Extras::None && results->GetLaReference() == nullptr) ||
         results->GetOrbitData() == nullptr) {
         FractalSharkLog::LogLine(__FILE__, __LINE__) << L"Oops - a null pointer deref";
         return;
@@ -3219,7 +3215,7 @@ Fractal::CalcGpuPerturbationFractalLAv2(RendererIndex idx,
     FillCoord(centerY, centerY2);
 
     m_BenchmarkData.m_PerPixel.StartTimer();
-    // Both kernels use the same uploaded orbit and LA table generation.
+    // A generation owns both the orbit and its version-specific table.
     const auto result = [&] {
         if constexpr (IsLAv3(RenderAlg::Algorithm)) {
             return renderer.RenderPerturbLAv3<IterType, T, SubType, PExtras>(
@@ -3759,7 +3755,9 @@ Fractal::GetRenderDetails(std::string &shortStr, std::string &longStr, bool incl
         std::to_string(details.ExtraIntermediatePrecision) + "\r\n" + std::string("ZoomFactor = ") +
         zoomFactorStr + "\r\n";
 
-    const auto &laParameters = GetLAParameters();
+    const bool useV3 = IsLAv3(GetRenderAlgorithm().Algorithm);
+    const auto laParameters =
+        useV3 ? FractalShark::LAv3::ConstructionParameters(GetLAParameters()) : GetLAParameters();
     const auto threadingVal = laParameters.GetThreading();
     std::string threadingStr;
     if (threadingVal == LAParameters::LAThreadingAlgorithm::SingleThreaded) {
@@ -3771,6 +3769,7 @@ Fractal::GetRenderDetails(std::string &shortStr, std::string &longStr, bool incl
     }
 
     const auto laParametersStr =
+        std::string("LA construction = ") + (useV3 ? "v3" : "v2") + "\r\n" +
         std::string("Detection method = ") + std::to_string(laParameters.GetDetectionMethod()) + "\r\n" +
         std::string("Threshold scale = ") + std::to_string(laParameters.GetLAThresholdScaleExp()) +
         "\r\n" + std::string("Threshold C scale = ") +

@@ -31,12 +31,13 @@ mandel_1xHDR_float_perturb_lav3(IterType *output,
     FractalShark::LAv3::Table<GPU_LAReference<IterType, T, SubType>> table{reference};
     // Initialization, including the optional full-period transform, runs once.
     reference.InitializePixel(limit, dc, count, delta);
-    FractalShark::LAv3::Traverse<false>(table, limit, dc, T{0}, count, cursor, delta);
+    FractalShark::LAv3::Traverse(table, limit, dc, count, cursor, delta);
     T deltaX = delta.getRe();
     T deltaY = delta.getIm();
     const T bailoutSquared{256.0f};
-    while (count < limit) {
-        // Recreate decompression state only at a handoff or scalar reset.
+    // Scalar resets only rewind decompression. No lane can reenter the
+    // hierarchy while its neighbors are executing the perturbation loop.
+    if (count < limit) {
         typename GPUPerturbSingleResults<IterType, T, Extras>::SeqWorkspace workspace{orbit, cursor};
         while (count < limit) {
             const T oldX{deltaX};
@@ -92,18 +93,11 @@ mandel_1xHDR_float_perturb_lav3(IterType *output,
                     cursor = 0;
                     deltaX = tempZX;
                     deltaY = tempZY;
-                    Complex candidate{deltaX, deltaY};
-                    if (FractalShark::LAv3::Traverse<true>(
-                            table, limit, dc, normSquared, count, cursor, candidate)) {
-                        deltaX = candidate.getRe();
-                        deltaY = candidate.getIm();
-                    }
-                    break;
+                    workspace = {orbit, cursor};
                 }
             } else {
                 // The escaping attempt is excluded from the stored count.
-                output[ConvertLocToIndex(x, y, width)] = count;
-                return;
+                break;
             }
         }
     }

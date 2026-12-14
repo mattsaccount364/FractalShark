@@ -81,6 +81,42 @@ CheckRender(std::string_view algorithmName, const char *broadViewCrc)
 }
 
 void
+CheckLAv3Replacement()
+{
+    RenderDirectory directory;
+    Fractal fractal{32, 32, nullptr, false, UINT64_MAX, true, GpuMode::Auto};
+    fractal.GetRenderPool()->Drain();
+    fractal.SetResultsAutosave(AddPointOptions::DontSave);
+    fractal.SetPerturbationAlg(RefOrbitCalc::PerturbationAlg::STPeriodicity);
+    fractal.SetIterType(IterTypeEnum::Bits64);
+    fractal.View(5, false);
+    fractal.SetNumIterations<uint64_t>(10000);
+    fractal.ResetDimensions(32, 32, 1);
+
+    // Keep the view and the renderer alive. The first upload contains only
+    // the orbit. Later renders must replace the bundle as the policy changes.
+    const auto render = [&](RenderAlgorithmEnum algorithm) {
+        fractal.GetRenderPool()->Drain();
+        ASSERT_TRUE(fractal.SetRenderAlgorithm(GetRenderAlgorithmTupleEntry(algorithm)));
+        fractal.ForceRecalc();
+        fractal.CalcFractal(true);
+        ASSERT_EQ(fractal.SaveCurrentFractal(L"switch.png", true, SaveOverwritePolicy::SkipExisting), 0);
+        fractal.CleanupThreads(true);
+        ASSERT_TRUE(std::filesystem::remove("switch.png"));
+        ASSERT_TRUE(fractal.GetRenderAlgorithm().Algorithm == algorithm);
+        ASSERT_EQ(fractal.GetCurIters().GetItersArrayValSlow(16, 16), uint64_t{10000});
+        RefOrbitDetails details;
+        fractal.GetSomeDetails(details);
+        return details.LASize;
+    };
+    ASSERT_EQ(render(RenderAlgorithmEnum::GpuHDRx64PerturbedLAv2PO), uint64_t{0});
+    const auto v3 = render(RenderAlgorithmEnum::GpuHDRx64PerturbedLAv3);
+    const auto v2 = render(RenderAlgorithmEnum::GpuHDRx64PerturbedLAv2);
+    ASSERT_TRUE(v3 > 0 && v2 > 0 && v3 != v2);
+    ASSERT_EQ(render(RenderAlgorithmEnum::GpuHDRx64PerturbedLAv3), v3);
+}
+
+void
 CheckLaBailoutEquality()
 {
     RenderDirectory directory;
@@ -116,6 +152,7 @@ CheckLaBailoutEquality()
 // CUDA render fixtures use Release because the Debug GPU PNG encoder can fail in CUB scan.
 const bool registered = [] {
     TestFramework::RegisterCase("CudaLARender_BailoutEquality", CheckLaBailoutEquality, true, "", true);
+    TestFramework::RegisterCase("CudaLARender_V3Replacement", CheckLAv3Replacement, true, "", true);
     // These inputs share the established raw count baselines. Exercise
     // both sequential readers and counter widths through normal dispatch.
     TestFramework::RegisterCase(

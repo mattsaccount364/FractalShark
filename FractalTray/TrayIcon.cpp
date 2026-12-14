@@ -1,5 +1,7 @@
 #include "stdafx.h"
 #include "TrayIcon.h"
+#include <memory>
+#include <type_traits>
 
 TrayIcon::~TrayIcon() { Remove(); }
 
@@ -82,13 +84,13 @@ TrayIcon::OnTrayNotification(WPARAM wParam, LPARAM lParam)
         return 0;
 
     if (LOWORD(lParam) == WM_RBUTTONUP) {
-        HMENU hMenu = LoadMenu(GetModuleHandle(nullptr), MAKEINTRESOURCE(m_MenuId));
+        std::unique_ptr<std::remove_pointer_t<HMENU>, decltype(&DestroyMenu)> hMenu{
+            LoadMenu(GetModuleHandle(nullptr), MAKEINTRESOURCE(m_MenuId)), &DestroyMenu};
         if (!hMenu)
             return 0;
 
-        HMENU hSubMenu = GetSubMenu(hMenu, 0);
+        HMENU hSubMenu = GetSubMenu(hMenu.get(), 0);
         if (!hSubMenu) {
-            DestroyMenu(hMenu);
             return 0;
         }
 
@@ -102,8 +104,6 @@ TrayIcon::OnTrayNotification(WPARAM wParam, LPARAM lParam)
         // Required workaround for tray context menus.
         // See "PRB: Menus for Notification Icons Don't Work Correctly"
         PostMessage(m_Nid.hWnd, WM_NULL, 0, 0);
-
-        DestroyMenu(hMenu);
     }
 
     return 1;

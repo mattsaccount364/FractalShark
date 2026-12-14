@@ -8,6 +8,7 @@
 #include <sstream>
 #include <stdexcept>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace fs = std::filesystem;
@@ -90,8 +91,9 @@ static std::vector<std::string>
 MakeParams(const std::string &prefix)
 {
     std::vector<std::string> params;
-    params.reserve(12);
-    for (int index = 1; index <= 12; ++index)
+    constexpr int parameterCount = 12;
+    params.reserve(parameterCount);
+    for (int index = 1; index <= parameterCount; ++index)
         params.push_back(prefix + std::to_string(index));
     return params;
 }
@@ -214,7 +216,7 @@ MakeBatchFile(const Batch &batch, const std::string &tag, const std::vector<std:
     if (!batch.Namespace.empty())
         output << "} // namespace " << batch.Namespace << '\n';
     output << "\n#undef ExplicitlyInstantiate\n";
-    return output.str();
+    return std::move(output).str();
 }
 
 } // namespace

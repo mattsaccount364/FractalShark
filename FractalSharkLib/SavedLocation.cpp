@@ -14,7 +14,7 @@
 namespace FractalShark {
 
 SavedLocation
-CaptureSavedLocation(const Fractal &fractal, bool scaleToMaximum)
+SavedLocation::Capture(const Fractal &fractal, bool scaleToMaximum)
 {
     SavedLocation result;
     result.Width = fractal.GetRenderWidth();
@@ -41,19 +41,18 @@ CaptureSavedLocation(const Fractal &fractal, bool scaleToMaximum)
 }
 
 std::string
-SerializeSavedLocation(const SavedLocation &location)
+SavedLocation::Serialize() const
 {
     std::ostringstream output;
-    output << location.Width << ' ' << location.Height << ' ';
+    output << Width << ' ' << Height << ' ';
     output << std::setprecision(std::numeric_limits<HighPrecision>::max_digits10);
-    output << location.MinX << ' ' << location.MinY << ' ' << location.MaxX << ' ' << location.MaxY
-           << ' ' << location.NumIterations << ' ' << location.Antialiasing << ' '
-           << location.Description;
-    return output.str();
+    output << MinX << ' ' << MinY << ' ' << MaxX << ' ' << MaxY << ' ' << NumIterations << ' '
+           << Antialiasing << ' ' << Description;
+    return std::move(output).str();
 }
 
 bool
-ParseSavedLocation(std::istream &input, SavedLocation &location)
+SavedLocation::Parse(std::istream &input)
 {
     SavedLocation parsed;
     if (!(input >> parsed.Width >> parsed.Height >> parsed.MinX >> parsed.MinY >> parsed.MaxX >>
@@ -67,7 +66,7 @@ ParseSavedLocation(std::istream &input, SavedLocation &location)
     if (!parsed.Description.empty() && parsed.Description.back() == '\r') {
         parsed.Description.pop_back();
     }
-    location = std::move(parsed);
+    *this = std::move(parsed);
     return true;
 }
 
@@ -77,7 +76,7 @@ ReadSavedLocations(std::istream &input, size_t maximumCount)
     std::vector<SavedLocation> locations;
     while (locations.size() < maximumCount) {
         SavedLocation location;
-        if (!ParseSavedLocation(input, location)) {
+        if (!location.Parse(input)) {
             break;
         }
         locations.push_back(std::move(location));
@@ -86,12 +85,12 @@ ReadSavedLocations(std::istream &input, size_t maximumCount)
 }
 
 std::string
-AppendSavedLocation(Fractal &fractal, bool scaleToMaximum, const char *filename)
+SavedLocationFile::Append(const Fractal &fractal, bool scaleToMaximum) const
 {
-    const SavedLocation location = CaptureSavedLocation(fractal, scaleToMaximum);
-    const std::string serialized = SerializeSavedLocation(location);
+    const SavedLocation location = SavedLocation::Capture(fractal, scaleToMaximum);
+    const std::string serialized = location.Serialize();
 
-    std::ofstream file(filename, std::ios::app);
+    std::ofstream file(m_Filename, std::ios::app);
     if (!file || !(file << serialized << "\r\n")) {
         throw FractalSharkSeriousException("Could not append to locations.txt");
     }
@@ -99,13 +98,19 @@ AppendSavedLocation(Fractal &fractal, bool scaleToMaximum, const char *filename)
 }
 
 std::vector<SavedLocation>
-ReadSavedLocationsFile(const char *filename, size_t maximumCount)
+SavedLocationFile::Read(size_t maximumCount) const
 {
-    std::ifstream input(filename);
+    std::ifstream input(m_Filename);
     if (!input) {
         throw FractalSharkSeriousException("Could not open locations.txt for reading");
     }
     return ReadSavedLocations(input, maximumCount);
+}
+
+std::string_view
+SavedLocation::DisplayLabel() const
+{
+    return Description.empty() ? std::string_view{"(unnamed)"} : std::string_view{Description};
 }
 
 std::vector<std::string>
@@ -114,21 +119,17 @@ BuildSavedLocationLabels(const std::vector<SavedLocation> &locations)
     std::vector<std::string> labels;
     labels.reserve(locations.size());
     for (const SavedLocation &location : locations) {
-        labels.push_back(location.Description.empty() ? "(unnamed)" : location.Description);
+        labels.emplace_back(location.DisplayLabel());
     }
     return labels;
 }
 
 void
-EnqueueSavedLocation(Fractal &fractal, const SavedLocation &location)
+SavedLocation::Enqueue(Fractal &fractal) const
 {
-    PointZoomBBConverter view{location.MinX,
-                              location.MinY,
-                              location.MaxX,
-                              location.MaxY,
-                              PointZoomBBConverter::TestMode::Enabled};
-    const IterTypeFull numIterations = location.NumIterations;
-    const uint32_t antialiasing = location.Antialiasing;
+    PointZoomBBConverter view{MinX, MinY, MaxX, MaxY, PointZoomBBConverter::TestMode::Enabled};
+    const IterTypeFull numIterations = NumIterations;
+    const uint32_t antialiasing = Antialiasing;
     fractal.EnqueueCommand("load saved location",
                            [view = std::move(view), numIterations, antialiasing](Fractal &f) {
                                f.RecenterViewCalc(view);
@@ -138,7 +139,7 @@ EnqueueSavedLocation(Fractal &fractal, const SavedLocation &location)
 }
 
 EnteredLocation
-CaptureEnteredLocation(const Fractal &fractal)
+EnteredLocation::Capture(const Fractal &fractal)
 {
     PointZoomBBConverter view{fractal.GetMinX(),
                               fractal.GetMinY(),
@@ -152,14 +153,14 @@ CaptureEnteredLocation(const Fractal &fractal)
 }
 
 void
-EnqueueEnteredLocation(Fractal &fractal, const EnteredLocation &location)
+EnteredLocation::Enqueue(Fractal &fractal) const
 {
     HighPrecision::defaultPrecisionInBits(FractalLimits::MaxPrecisionLame);
-    PointZoomBBConverter view{HighPrecision(location.Real),
-                              HighPrecision(location.Imaginary),
-                              HighPrecision(location.Zoom),
+    PointZoomBBConverter view{HighPrecision(Real),
+                              HighPrecision(Imaginary),
+                              HighPrecision(Zoom),
                               PointZoomBBConverter::TestMode::Enabled};
-    const IterTypeFull numIterations = location.NumIterations;
+    const IterTypeFull numIterations = NumIterations;
     fractal.EnqueueCommand("load entered location", [view = std::move(view), numIterations](Fractal &f) {
         f.RecenterViewCalc(view);
         f.SetNumIterations<IterTypeFull>(numIterations);

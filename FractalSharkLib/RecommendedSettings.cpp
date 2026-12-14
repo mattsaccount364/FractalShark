@@ -4,6 +4,8 @@
 #include "PointZoomBBConverter.h"
 #include "RecommendedSettings.h"
 
+RecommendedSettings::~RecommendedSettings() = default;
+
 RecommendedSettings::RecommendedSettings()
     : PrecisionInBits{}, m_PointZoomBBConverter{}, RenderAlg{}, IterType{}, NumIterations{}
 {

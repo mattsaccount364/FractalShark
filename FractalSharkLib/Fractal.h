@@ -10,13 +10,12 @@
 
 #include <array>
 
-#include "CalcContext.h"
+struct CalcContext;
 #include "CudaDblflt.h"
 #include "FeatureFinderMode.h"
 #include "HDRFloat.h"
 #include "HighPrecision.h"
 #include "ItersMemoryContainer.h"
-#include "OpenGLContext.h"
 #include "RefOrbitCalc.h"
 #include "WPngImage/WPngImage.hh"
 
@@ -27,7 +26,7 @@
 #include "PngParallelSave.h"
 #include "Utilities.h"
 
-#include "AbortMonitor.h"
+class AbortMonitor;
 #include "LAParameters.h"
 
 #include "RefOrbitDetails.h"

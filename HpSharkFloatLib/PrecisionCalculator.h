@@ -1,7 +1,7 @@
 #pragma once
 
 #include "HighPrecision.h"
-#include "PointZoomBBConverter.h"
+class PointZoomBBConverter;
 
 #include <cstdint>
 

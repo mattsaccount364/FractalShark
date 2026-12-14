@@ -3,7 +3,7 @@
 #include "ItersMemoryContainer.h"
 #include "SaveResult.h"
 #include <functional>
-#include <ostream>
+#include <iosfwd>
 #include <string>
 #include <vector>
 

@@ -133,6 +133,7 @@ public:
 
 private:
     struct FileDialogEntry {
+        std::string SortKey; // Fold once per entry, outside the sort comparator.
         std::string Name;
         std::filesystem::path Path;
         bool IsDirectory = false;

@@ -6,7 +6,9 @@
 #include <iostream>
 #include <stdio.h>
 
+#include "BLAS.h"
 #include "GPU_Render.h"
+#include "LAstep.h"
 #include "NvencMovieEncoder.h"
 #include "QuadDouble/gqd_basic.cuh"
 #include "QuadFloat/gqf_basic.cuh"
@@ -237,9 +239,8 @@ GPURenderer::ClearLocals()
     m_ComputeStream = nullptr;
     m_DisplayStream = nullptr;
 
+    // ResetMemory releases perturbation owners before tearing down their streams.
     Pals = {};
-
-    m_PerturbResults = {};
 }
 
 template <typename IterType>
@@ -457,63 +458,69 @@ GPURenderer::InitializePerturb(size_t GenerationNumber1,
 {
     bool InstallLA = false;
 
+    // An orbit-only render may have uploaded this generation before
+    // its first LA table was constructed. Replace the bundle together.
     if (GenerationNumber1 != m_PerturbResults.GetHostGenerationNumber1() ||
-        GenerationNumber2 != m_PerturbResults.GetHostGenerationNumber2()) {
+        GenerationNumber2 != m_PerturbResults.GetHostGenerationNumber2() ||
+        (LaReferenceHost && GenerationNumber1 != m_PerturbResults.GetHostLaGenerationNumber1())) {
         m_PerturbResults.DeleteAll();
     }
 
     if (GenerationNumber1 != m_PerturbResults.GetHostGenerationNumber1()) {
-        auto *CudaResults1 =
-            new GPUPerturbSingleResults<IterType, T1, PExtras>{Perturb1->GetCompressedSize(),
-                                                               Perturb1->GetUncompressedSize(),
-                                                               Perturb1->GetPeriodMaybeZero(),
-                                                               Perturb1->GetOrbitXLow(),
-                                                               Perturb1->GetOrbitYLow(),
-                                                               Perturb1->GetFullOrbit(),
-                                                               m_ComputeStream};
+        auto cudaResults1 = std::make_unique<GPUPerturbSingleResults<IterType, T1, PExtras>>(
+            Perturb1->GetCompressedSize(),
+            Perturb1->GetUncompressedSize(),
+            Perturb1->GetPeriodMaybeZero(),
+            Perturb1->GetOrbitXLow(),
+            Perturb1->GetOrbitYLow(),
+            Perturb1->GetFullOrbit(),
+            m_ComputeStream);
 
-        auto result = CudaResults1->CheckValid();
+        auto result = cudaResults1->CheckValid();
         if (result != 0) {
+            cudaResults1.reset(); // Release partial allocations before destroying the stream.
             ResetMemory(ResetLocals::Yes, ResetPalettes::Yes, ResetPerturb::Yes, ResetStreams::Destroy);
             return result;
         }
 
-        m_PerturbResults.SetPtr1(GenerationNumber1, CudaResults1);
+        m_PerturbResults.SetPtr1(GenerationNumber1, std::move(cudaResults1));
 
         InstallLA = true;
     }
 
     if (GenerationNumber2 != m_PerturbResults.GetHostGenerationNumber2()) {
-        auto *CudaResults2 =
-            new GPUPerturbSingleResults<IterType, T2, PExtras>{Perturb2->GetCompressedSize(),
-                                                               Perturb2->GetUncompressedSize(),
-                                                               Perturb2->GetPeriodMaybeZero(),
-                                                               Perturb2->GetOrbitXLow(),
-                                                               Perturb2->GetOrbitYLow(),
-                                                               Perturb2->GetFullOrbit(),
-                                                               m_ComputeStream};
+        auto cudaResults2 = std::make_unique<GPUPerturbSingleResults<IterType, T2, PExtras>>(
+            Perturb2->GetCompressedSize(),
+            Perturb2->GetUncompressedSize(),
+            Perturb2->GetPeriodMaybeZero(),
+            Perturb2->GetOrbitXLow(),
+            Perturb2->GetOrbitYLow(),
+            Perturb2->GetFullOrbit(),
+            m_ComputeStream);
 
-        auto result = CudaResults2->CheckValid();
+        auto result = cudaResults2->CheckValid();
         if (result != 0) {
+            cudaResults2.reset(); // Release partial allocations before destroying the stream.
             ResetMemory(ResetLocals::Yes, ResetPalettes::Yes, ResetPerturb::Yes, ResetStreams::Destroy);
             return result;
         }
 
-        m_PerturbResults.SetPtr2(GenerationNumber2, CudaResults2);
+        m_PerturbResults.SetPtr2(GenerationNumber2, std::move(cudaResults2));
 
         InstallLA = true;
     }
 
     if (InstallLA && LaReferenceHost != nullptr) {
-        auto *LaReferenceCuda =
-            new GPU_LAReference<IterType, T1, SubType>{*LaReferenceHost, m_ComputeStream};
-        auto result = LaReferenceCuda->CheckValid();
+        auto laReferenceCuda =
+            std::make_unique<GPU_LAReference<IterType, T1, SubType>>(*LaReferenceHost, m_ComputeStream);
+        auto result = laReferenceCuda->CheckValid();
         if (result != 0) {
+            laReferenceCuda.reset(); // Release partial allocations before destroying the stream.
             ResetMemory(ResetLocals::Yes, ResetPalettes::Yes, ResetPerturb::Yes, ResetStreams::Destroy);
             return result;
         }
 
-        m_PerturbResults.SetLaReference1(GenerationNumber1, LaReferenceCuda);
+        m_PerturbResults.SetLaReference1(GenerationNumber1, std::move(laReferenceCuda));
     }
 
     return cudaSuccess;
@@ -767,7 +774,7 @@ GPURenderer::Render(
 
     if (algorithm == RenderAlgorithmEnum::Gpu1x64) {
         // all are doubleOnly
-        if constexpr (EnableGpu1x64 && std::is_same<T, double>::value) {
+        if constexpr (EnableGpu1x64 && std::is_same_v<T, double>) {
             switch (iteration_precision) {
                 case 1:
                     mandel_1x_double<IterType, 1>
@@ -822,7 +829,7 @@ GPURenderer::Render(
             }
         }
     } else if (algorithm == RenderAlgorithmEnum::Gpu2x64) {
-        if constexpr (EnableGpu2x64 && std::is_same<T, MattDbldbl>::value) {
+        if constexpr (EnableGpu2x64 && std::is_same_v<T, MattDbldbl>) {
             dbldbl cx2{cx.head, cx.tail};
             dbldbl cy2{cy.head, cy.tail};
             dbldbl dx2{dx.head, dx.tail};
@@ -841,7 +848,7 @@ GPURenderer::Render(
         }
     } else if (algorithm == RenderAlgorithmEnum::Gpu4x64) {
         // qdbl
-        if constexpr (EnableGpu4x64 && std::is_same<T, MattQDbldbl>::value) {
+        if constexpr (EnableGpu4x64 && std::is_same_v<T, MattQDbldbl>) {
             GQD::gqd_real cx2;
             cx2 = GQD::make_qd(cx.x, cx.y, cx.z, cx.w);
 
@@ -866,7 +873,7 @@ GPURenderer::Render(
                                                    n_iterations);
         }
     } else if (algorithm == RenderAlgorithmEnum::Gpu1x32) {
-        if constexpr (EnableGpu1x32 && std::is_same<T, float>::value) {
+        if constexpr (EnableGpu1x32 && std::is_same_v<T, float>) {
             // floatOnly
             switch (iteration_precision) {
                 case 1:
@@ -923,7 +930,7 @@ GPURenderer::Render(
         }
     } else if (algorithm == RenderAlgorithmEnum::Gpu2x32) {
         // flt
-        if constexpr (EnableGpu2x32 && std::is_same<T, MattDblflt>::value) {
+        if constexpr (EnableGpu2x32 && std::is_same_v<T, MattDblflt>) {
             dblflt cx2{cx.head, cx.tail};
             dblflt cy2{cy.head, cy.tail};
             dblflt dx2{dx.head, dx.tail};
@@ -984,7 +991,7 @@ GPURenderer::Render(
         }
     } else if (algorithm == RenderAlgorithmEnum::Gpu4x32) {
         // qflt
-        if constexpr (EnableGpu4x32 && std::is_same<T, MattQFltflt>::value) {
+        if constexpr (EnableGpu4x32 && std::is_same_v<T, MattQFltflt>) {
             GQF::gqf_real cx2;
             cx2 = GQF::make_qf(cx.x, cx.y, cx.z, cx.w);
 
@@ -1009,7 +1016,7 @@ GPURenderer::Render(
                                                    n_iterations);
         }
     } else if (algorithm == RenderAlgorithmEnum::GpuHDRx32) {
-        if constexpr (EnableGpuHDRx32 && std::is_same<T, HDRFloat<double>>::value) {
+        if constexpr (EnableGpuHDRx32 && std::is_same_v<T, HDRFloat<double>>) {
             HDRFloat<CudaDblflt<dblflt>> cx2{cx};
             HDRFloat<CudaDblflt<dblflt>> cy2{cy};
             HDRFloat<CudaDblflt<dblflt>> dx2{dx};
@@ -1237,7 +1244,7 @@ GPURenderer::RenderPerturbLAv2(
         (algorithm == RenderAlgorithmEnum::Gpu1x32PerturbedRCLAv2PO) ||
         (algorithm == RenderAlgorithmEnum::Gpu1x32PerturbedRCLAv2LAO)) {
 
-        if constexpr (EnableGpu1x32PerturbedLAv2 && std::is_same<float, T>::value) {
+        if constexpr (EnableGpu1x32PerturbedLAv2 && std::is_same_v<float, T>) {
 
             mandel_1xHDR_float_perturb_lav2<IterType, float, float, Mode>
                 <<<DEFAULT_KERNEL_LAUNCH_PARAMS>>>(static_cast<IterType *>(OutputIterMatrix),
@@ -1262,7 +1269,7 @@ GPURenderer::RenderPerturbLAv2(
                (algorithm == RenderAlgorithmEnum::Gpu2x32PerturbedRCLAv2PO) ||
                (algorithm == RenderAlgorithmEnum::Gpu2x32PerturbedRCLAv2LAO)) {
 
-        if constexpr (EnableGpu2x32PerturbedLAv2 && std::is_same<CudaDblflt<MattDblflt>, T>::value) {
+        if constexpr (EnableGpu2x32PerturbedLAv2 && std::is_same_v<CudaDblflt<MattDblflt>, T>) {
 
             CudaDblflt<dblflt> cx2{cx};
             CudaDblflt<dblflt> cy2{cy};
@@ -1300,7 +1307,7 @@ GPURenderer::RenderPerturbLAv2(
                (algorithm == RenderAlgorithmEnum::Gpu1x64PerturbedRCLAv2PO) ||
                (algorithm == RenderAlgorithmEnum::Gpu1x64PerturbedRCLAv2LAO)) {
 
-        if constexpr (EnableGpu1x64PerturbedLAv2 && std::is_same<double, T>::value) {
+        if constexpr (EnableGpu1x64PerturbedLAv2 && std::is_same_v<double, T>) {
 
             mandel_1xHDR_float_perturb_lav2<IterType, double, double, Mode, PExtras>
                 <<<DEFAULT_KERNEL_LAUNCH_PARAMS>>>(
@@ -1327,7 +1334,7 @@ GPURenderer::RenderPerturbLAv2(
                (algorithm == RenderAlgorithmEnum::GpuHDRx32PerturbedRCLAv2PO) ||
                (algorithm == RenderAlgorithmEnum::GpuHDRx32PerturbedRCLAv2LAO)) {
 
-        if constexpr (EnableGpuHDRx32PerturbedLAv2 && std::is_same<HDRFloat<float>, T>::value) {
+        if constexpr (EnableGpuHDRx32PerturbedLAv2 && std::is_same_v<HDRFloat<float>, T>) {
 
             mandel_1xHDR_float_perturb_lav2<IterType, HDRFloat<float>, float, Mode, PExtras>
                 <<<DEFAULT_KERNEL_LAUNCH_PARAMS>>>(
@@ -1354,7 +1361,7 @@ GPURenderer::RenderPerturbLAv2(
                (algorithm == RenderAlgorithmEnum::GpuHDRx64PerturbedRCLAv2PO) ||
                (algorithm == RenderAlgorithmEnum::GpuHDRx64PerturbedRCLAv2LAO)) {
 
-        if constexpr (EnableGpuHDRx64PerturbedLAv2 && std::is_same<HDRFloat<double>, T>::value) {
+        if constexpr (EnableGpuHDRx64PerturbedLAv2 && std::is_same_v<HDRFloat<double>, T>) {
 
             mandel_1xHDR_float_perturb_lav2<IterType, HDRFloat<double>, double, Mode, PExtras>
                 <<<DEFAULT_KERNEL_LAUNCH_PARAMS>>>(
@@ -1382,7 +1389,7 @@ GPURenderer::RenderPerturbLAv2(
                (algorithm == RenderAlgorithmEnum::GpuHDRx2x32PerturbedRCLAv2LAO)) {
 
         if constexpr (EnableGpuHDRx2x32PerturbedLAv2 &&
-                      std::is_same<HDRFloat<CudaDblflt<MattDblflt>>, T>::value) {
+                      std::is_same_v<HDRFloat<CudaDblflt<MattDblflt>>, T>) {
 
             HDRFloat<CudaDblflt<dblflt>> cx2{cx};
             HDRFloat<CudaDblflt<dblflt>> cy2{cy};
@@ -1670,7 +1677,7 @@ GPURenderer::RenderPerturbBLAScaled(
     }
 
     if (algorithm == RenderAlgorithmEnum::Gpu1x32PerturbedScaled) {
-        if constexpr (EnableGpu1x32PerturbedScaled && std::is_same<T, double>::value) {
+        if constexpr (EnableGpu1x32PerturbedScaled && std::is_same_v<T, double>) {
             // doubleOnly
             mandel_1x_float_perturb_scaled<IterType, T>
                 <<<DEFAULT_KERNEL_LAUNCH_PARAMS>>>(static_cast<IterType *>(OutputIterMatrix),
@@ -1688,7 +1695,7 @@ GPURenderer::RenderPerturbBLAScaled(
                                                    n_iterations);
         }
     } else if (algorithm == RenderAlgorithmEnum::GpuHDRx32PerturbedScaled) {
-        if constexpr (EnableGpuHDRx32PerturbedScaled && std::is_same<T, HDRFloat<float>>::value) {
+        if constexpr (EnableGpuHDRx32PerturbedScaled && std::is_same_v<T, HDRFloat<float>>) {
             mandel_1x_float_perturb_scaled<IterType, T>
                 <<<DEFAULT_KERNEL_LAUNCH_PARAMS>>>(static_cast<IterType *>(OutputIterMatrix),
                                                    OutputColorMatrix,
@@ -1795,7 +1802,7 @@ GPURenderer::RenderPerturbBLA(RenderAlgorithm algorithm,
     dim3 threads_per_block(NB_THREADS_W, NB_THREADS_H, 1);
 
     if (algorithm == RenderAlgorithmEnum::GpuHDRx32PerturbedBLA) {
-        if constexpr (EnableGpuHDRx32PerturbedBLA && std::is_same<T, HDRFloat<float>>::value) {
+        if constexpr (EnableGpuHDRx32PerturbedBLA && std::is_same_v<T, HDRFloat<float>>) {
             GPUPerturbSingleResults<IterType, HDRFloat<float>, PerturbExtras::Disable> cudaResults(
                 perturb->GetCompressedSize(),
                 perturb->GetUncompressedSize(),
@@ -1838,7 +1845,7 @@ GPURenderer::RenderPerturbBLA(RenderAlgorithm algorithm,
             LargeSwitch
         }
     } else if (algorithm == RenderAlgorithmEnum::GpuHDRx64PerturbedBLA) {
-        if constexpr (EnableGpuHDRx64PerturbedBLA && std::is_same<T, HDRFloat<double>>::value) {
+        if constexpr (EnableGpuHDRx64PerturbedBLA && std::is_same_v<T, HDRFloat<double>>) {
             GPUPerturbSingleResults<IterType, HDRFloat<double>, PerturbExtras::Disable> cudaResults(
                 perturb->GetCompressedSize(),
                 perturb->GetUncompressedSize(),
@@ -1881,7 +1888,7 @@ GPURenderer::RenderPerturbBLA(RenderAlgorithm algorithm,
             LargeSwitch
         }
     } else if (algorithm == RenderAlgorithmEnum::Gpu1x64PerturbedBLA) {
-        if constexpr (EnableGpu1x64PerturbedBLA && std::is_same<T, double>::value) {
+        if constexpr (EnableGpu1x64PerturbedBLA && std::is_same_v<T, double>) {
             GPUPerturbSingleResults<IterType, double, PerturbExtras::Disable> cudaResults(
                 perturb->GetCompressedSize(),
                 perturb->GetUncompressedSize(),
@@ -1924,7 +1931,7 @@ GPURenderer::RenderPerturbBLA(RenderAlgorithm algorithm,
             LargeSwitch
         }
     } else if (algorithm == RenderAlgorithmEnum::Gpu2x32PerturbedScaled) {
-        if constexpr (EnableGpu2x32PerturbedScaled && std::is_same<T, dblflt>::value) {
+        if constexpr (EnableGpu2x32PerturbedScaled && std::is_same_v<T, dblflt>) {
             // GPUPerturbSingleResults<IterType, dblflt> cudaResults(
             //     Perturb->GetCountOrbitEntries(),
             //     Perturb->GetPeriodMaybeZero(),

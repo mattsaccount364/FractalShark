@@ -2,6 +2,7 @@
 #include "Environment.h"
 #include "Exceptions.h"
 #include "FractalPalette.h"
+#include <span>
 
 #include <algorithm>
 #include <array>
@@ -99,92 +100,59 @@ FractalPalette::SetDefaults()
 void
 FractalPalette::InitializeAllPalettes()
 {
-    auto DefaultPaletteGen = [&](FractalPaletteType WhichPalette, size_t PaletteIndex, size_t Depth) {
-        Environment::SetCurrentThreadName(L"Fractal::DefaultPaletteGen");
-        int depth_total = (int)(1 << Depth);
-
-        int max_val = 65535;
-        PalTransition(WhichPalette, PaletteIndex, depth_total, max_val, 0, 0);
-        PalTransition(WhichPalette, PaletteIndex, depth_total, max_val, max_val, 0);
-        PalTransition(WhichPalette, PaletteIndex, depth_total, 0, max_val, 0);
-        PalTransition(WhichPalette, PaletteIndex, depth_total, 0, max_val, max_val);
-        PalTransition(WhichPalette, PaletteIndex, depth_total, 0, 0, max_val);
-        PalTransition(WhichPalette, PaletteIndex, depth_total, max_val, 0, max_val);
-        PalTransition(WhichPalette, PaletteIndex, depth_total, 0, 0, 0);
-
-        m_PalIters[WhichPalette][PaletteIndex] =
-            (uint32_t)m_PalInterleaved[WhichPalette][PaletteIndex].size();
+    // Each endpoint contributes exactly one transition. Patriotic starts with an
+    // extra white sample. Keep the original integer truncation and channel order.
+    constexpr int full = 65535;
+    struct Endpoint {
+        int Red, Green, Blue;
     };
-
-    auto PatrioticPaletteGen = [&](FractalPaletteType WhichPalette, size_t PaletteIndex, size_t Depth) {
-        Environment::SetCurrentThreadName(L"Fractal::PatrioticPaletteGen");
-        int depth_total = (int)(1 << Depth);
-
-        int max_val = 65535;
-
-        // R=0xBB G=0x13 B=0x3E
-        // R=0xB3 G=0x19 B=0x42
-        // R=0xBF G=0x0A B=0x30
-        const auto RR = (int)(((double)0xB3 / (double)0xFF) * max_val);
-        const auto RG = (int)(((double)0x19 / (double)0xFF) * max_val);
-        const auto RB = (int)(((double)0x42 / (double)0xFF) * max_val);
-
-        // R=0x00 G=0x21 B=0x47
-        // R=0x0A G=0x31 B=0x61
-        // R=0x00 G=0x28 B=0x68
-        const auto BR = (int)(((double)0x0A / (double)0xFF) * max_val);
-        const auto BG = (int)(((double)0x31 / (double)0xFF) * max_val);
-        const auto BB = (int)(((double)0x61 / (double)0xFF) * max_val);
-
-        m_PalInterleaved[WhichPalette][PaletteIndex].push_back({static_cast<uint16_t>(max_val),
-                                                                static_cast<uint16_t>(max_val),
-                                                                static_cast<uint16_t>(max_val),
-                                                                0});
-
-        PalTransition(WhichPalette, PaletteIndex, depth_total, RR, RG, RB);
-        PalTransition(WhichPalette, PaletteIndex, depth_total, BR, BG, BB);
-        PalTransition(WhichPalette, PaletteIndex, depth_total, max_val, max_val, max_val);
-
-        m_PalIters[WhichPalette][PaletteIndex] =
-            (uint32_t)m_PalInterleaved[WhichPalette][PaletteIndex].size();
+    constexpr Endpoint standard[] = {{full, 0, 0},
+                                     {full, full, 0},
+                                     {0, full, 0},
+                                     {0, full, full},
+                                     {0, 0, full},
+                                     {full, 0, full},
+                                     {0, 0, 0}};
+    constexpr Endpoint summer[] = {{full, 0, 0},
+                                   {0, full / 2, 0},
+                                   {full, full, 0},
+                                   {full, full, full},
+                                   {full / 2, full / 2, full},
+                                   {full, full * 2 / 3, 0},
+                                   {0, 0, 0}};
+    constexpr auto expand = [](int component) {
+        return static_cast<int>((static_cast<double>(component) / 255) * full);
     };
+    constexpr Endpoint patriotic[] = {{expand(0xB3), expand(0x19), expand(0x42)},
+                                      {expand(0x0A), expand(0x31), expand(0x61)},
+                                      {full, full, full}};
 
-    auto SummerPaletteGen = [&](FractalPaletteType WhichPalette, size_t PaletteIndex, size_t Depth) {
-        Environment::SetCurrentThreadName(L"Fractal::SummerPaletteGen");
-        int depth_total = (int)(1 << Depth);
-
-        int max_val = 65535;
-
-        PalTransition(WhichPalette, PaletteIndex, depth_total, max_val, 0, 0);
-        PalTransition(WhichPalette, PaletteIndex, depth_total, 0, max_val / 2, 0);
-        PalTransition(WhichPalette, PaletteIndex, depth_total, max_val, max_val, 0);
-        PalTransition(WhichPalette, PaletteIndex, depth_total, max_val, max_val, max_val);
-        PalTransition(WhichPalette, PaletteIndex, depth_total, max_val / 2, max_val / 2, max_val);
-        PalTransition(WhichPalette, PaletteIndex, depth_total, max_val, max_val * 2 / 3, 0);
-        PalTransition(WhichPalette, PaletteIndex, depth_total, 0, 0, 0);
-
-        m_PalIters[WhichPalette][PaletteIndex] =
-            (uint32_t)m_PalInterleaved[WhichPalette][PaletteIndex].size();
-    };
-
-    for (size_t i = 0; i < FractalPaletteType::Num; i++) {
-        m_PalIters[i].resize(NumBitDepths);
-    }
-
-    std::vector<std::thread> threads;
-    threads.reserve(FractalPaletteType::Num * NumBitDepths);
-    auto launchPaletteGenerators = [&](auto &generator, FractalPaletteType paletteType) {
-        for (size_t paletteIndex = 0; paletteIndex < NumBitDepths; ++paletteIndex) {
-            threads.emplace_back(generator, paletteType, paletteIndex, PaletteDepths[paletteIndex]);
-        }
-    };
-    launchPaletteGenerators(DefaultPaletteGen, FractalPaletteType::Default);
-    launchPaletteGenerators(PatrioticPaletteGen, FractalPaletteType::Patriotic);
-    launchPaletteGenerators(SummerPaletteGen, FractalPaletteType::Summer);
-
-    for (auto &it : threads) {
-        it.join();
-    }
+    for (auto &counts : m_PalIters)
+        counts.resize(NumBitDepths);
+    {
+        std::vector<std::jthread> threads;
+        threads.reserve(3 * NumBitDepths);
+        auto launch =
+            [&](FractalPaletteType type, std::span<const Endpoint> endpoints, const wchar_t *name) {
+                for (size_t index = 0; index < NumBitDepths; ++index) {
+                    threads.emplace_back([this, type, index, endpoints, name] {
+                        Environment::SetCurrentThreadName(name);
+                        const int length = 1 << PaletteDepths[index];
+                        auto &colors = m_PalInterleaved[type][index];
+                        const bool startsWhite = type == FractalPaletteType::Patriotic;
+                        colors.reserve(colors.size() + endpoints.size() * length + startsWhite);
+                        if (startsWhite)
+                            colors.push_back({full, full, full, 0});
+                        for (const auto &color : endpoints)
+                            PalTransition(type, index, length, color.Red, color.Green, color.Blue);
+                        m_PalIters[type][index] = static_cast<uint32_t>(colors.size());
+                    });
+                }
+            };
+        launch(FractalPaletteType::Default, standard, L"Fractal::DefaultPaletteGen");
+        launch(FractalPaletteType::Patriotic, patriotic, L"Fractal::PatrioticPaletteGen");
+        launch(FractalPaletteType::Summer, summer, L"Fractal::SummerPaletteGen");
+    } // Join before random generation and before the endpoint storage goes out of scope.
 
     // Set up random palette.
     CreateNewRandomPalette();

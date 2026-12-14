@@ -27,8 +27,8 @@ public:
     CUDA_CRAP std::string
     ToString() const
     {
-        constexpr bool isDblFlt = std::is_same<SubType, CudaDblflt<dblflt>>::value ||
-                                  std::is_same<SubType, CudaDblflt<MattDblflt>>::value;
+        constexpr bool isDblFlt = std::is_same_v<SubType, CudaDblflt<dblflt>> ||
+                                  std::is_same_v<SubType, CudaDblflt<MattDblflt>>;
 
         if constexpr (!IntegerOutput) {
             if constexpr (!isDblFlt) {
@@ -68,8 +68,8 @@ public:
     CUDA_CRAP void
     FromIStream(std::istream &is)
     {
-        constexpr bool isDblFlt = std::is_same<SubType, CudaDblflt<dblflt>>::value ||
-                                  std::is_same<SubType, CudaDblflt<MattDblflt>>::value;
+        constexpr bool isDblFlt = std::is_same_v<SubType, CudaDblflt<dblflt>> ||
+                                  std::is_same_v<SubType, CudaDblflt<MattDblflt>>;
 
         if constexpr (!IntegerOutput) {
             if constexpr (!isDblFlt) {
@@ -490,25 +490,25 @@ public:
             exp = expCombined;
         };
 
-        static_assert(std::is_same<SubType, double>::value || std::is_same<SubType, float>::value ||
-                          std::is_same<SubType, CudaDblflt<dblflt>>::value,
+        static_assert(std::is_same_v<SubType, double> || std::is_same_v<SubType, float> ||
+                          std::is_same_v<SubType, CudaDblflt<dblflt>>,
                       "!");
 
-        if constexpr (std::is_same<SubType, double>::value) {
+        if constexpr (std::is_same_v<SubType, double>) {
             uint64_t bitsReal = *reinterpret_cast<uint64_t *>(&mantissaReal);
             f_expReal = (TExp)((bitsReal & 0x7FF0'0000'0000'0000UL) >> 52UL);
 
             uint64_t bitsImag = *reinterpret_cast<uint64_t *>(&mantissaImag);
             f_expImag = (TExp)((bitsImag & 0x7FF0'0000'0000'0000UL) >> 52UL);
             helper(HDRFloat::MIN_SMALL_EXPONENT_DOUBLE());
-        } else if constexpr (std::is_same<SubType, float>::value) {
+        } else if constexpr (std::is_same_v<SubType, float>) {
             uint32_t bitsReal = *reinterpret_cast<uint32_t *>(&mantissaReal);
             f_expReal = (TExp)((bitsReal & 0x7F80'0000UL) >> 23UL);
 
             uint32_t bitsImag = *reinterpret_cast<uint32_t *>(&mantissaImag);
             f_expImag = (TExp)((bitsImag & 0x7F80'0000UL) >> 23UL);
             helper(HDRFloat::MIN_SMALL_EXPONENT_FLOAT());
-        } else if constexpr (std::is_same<SubType, CudaDblflt<dblflt>>::value) {
+        } else if constexpr (std::is_same_v<SubType, CudaDblflt<dblflt>>) {
             HDRFloat tempReal(mantissaReal);
             HDRFloat tempImag(mantissaImag);
             tempReal.Reduce();

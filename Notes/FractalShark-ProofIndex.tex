@@ -504,6 +504,32 @@ executable entry points.
   \code{historical}, \code{one\_period\_ceiling}, \code{five\_update\_saving},
   \code{five\_update\_reversal}, \code{endpoint\_obstruction},
   \code{lane\_obstruction}, \code{fixed\_at\_storage} and \code{at\_guard}.
+\item[Completed LA construction comparisons.] Subdivision, fallback
+  preservation, guarded AT repetition and count sensitivity in
+  \cref{subsec:la-v3-coverage}. Modules \code{LAv3Construction} and
+  \code{LAv3ConstructionChecks}. Results \code{refine\_span},
+  \code{fine\_origin}, \code{fine\_admission}, \code{remap\_commit},
+  \code{unchanged\_prefix}, \code{accepted\_append}, \code{skip\_cycle},
+  \code{accepted\_at}, \code{skip\_at}, \code{completed\_work},
+  \code{endpoint\_sensitivity}, \code{fixed\_ceiling},
+  \code{incompatible\_counts}, \code{view25\_conflict}, \code{grid\_completed},
+  \code{robust\_ranking}, \code{grid\_reversal}, \code{delayed\_cycle}
+  \code{view14\_cycle\_margin} and \code{view28\_cycle\_margin}.
+\item[Sampled LA accuracy.] Paired direct counts, empirical error
+  quantiles, scan distances and guarded scalar work in
+  \cref{subsec:la-v3-accuracy}. Modules \code{LAv3Construction} and
+  \code{LAv3ConstructionChecks}. Results \code{pairedCount\_iff},
+  \code{rank\_iff}, \code{exceedsPercent\_iff}, \code{margin\_mono},
+  \code{margin\_coverage}, \code{rank\_transfer}, \code{pixel\_iff}, \code{credit\_iff}
+  and \code{accuracy\_boundaries}.
+\item[View~25 table comparisons.] Guarded work, separate count and
+  scan indicators, and propagation of jump errors in
+  \cref{subsec:la-v3-tradeoff}. Modules \code{LAv3Construction} and
+  \code{LAv3ConstructionChecks}. Results \code{jump\_components},
+  \code{cascade\_bound}, \code{decision\_stable}, \code{guard\_charge},
+  \code{rebase\_norm\_error}, \code{rebase\_stable},
+  \code{minimum\_margin}, \code{frontier\_iff}, \code{view25\_guarded},
+  \code{view25\_grid\_trade} and \code{view25\_center\_margin}.
 \item[Escape and the CUDA iteration buffer.] Bailout margins for individual and skipped updates, and conditional equality of the stored per-sample and direct counts.
   See \cref{subsec:reference-orbit-proof-escape-count,subsec:cuda-la-v2-buffer-proof}.
 

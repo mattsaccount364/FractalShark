@@ -36,23 +36,18 @@ PerturbTypeHasPExtras()
     return Extract_PExtras<PerturbType> == PExtrasOther;
 }
 
-template <typename PerturbType>
-static constexpr bool
-IsDblFlt()
-{
-    return std::is_same<Extract_Float<PerturbType>, CudaDblflt<MattDblflt>>::value ||
-           std::is_same<Extract_Float<PerturbType>, CudaDblflt<dblflt>>::value ||
-           std::is_same<Extract_Float<PerturbType>, HDRFloat<CudaDblflt<MattDblflt>>>::value ||
-           std::is_same<Extract_Float<PerturbType>, HDRFloat<CudaDblflt<dblflt>>>::value;
-}
-
 template <typename T>
 static constexpr bool
 IsTDblFlt()
 {
-    return std::is_same<T, CudaDblflt<MattDblflt>>::value ||
-           std::is_same<T, CudaDblflt<dblflt>>::value ||
-           std::is_same<T, HDRFloat<CudaDblflt<MattDblflt>>>::value ||
-           std::is_same<T, HDRFloat<CudaDblflt<dblflt>>>::value;
+    return std::is_same_v<T, CudaDblflt<MattDblflt>> || std::is_same_v<T, CudaDblflt<dblflt>> ||
+           std::is_same_v<T, HDRFloat<CudaDblflt<MattDblflt>>> ||
+           std::is_same_v<T, HDRFloat<CudaDblflt<dblflt>>>;
+}
+template <typename PerturbType>
+static constexpr bool
+IsDblFlt()
+{
+    return IsTDblFlt<Extract_Float<PerturbType>>();
 }
 } // namespace Introspection

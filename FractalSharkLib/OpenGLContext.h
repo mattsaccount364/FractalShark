@@ -1,7 +1,9 @@
 // OpenGLContext.h
 #pragma once
 
-#include "NativeOpenGLContext.h"
+namespace Environment {
+class NativeOpenGLContext;
+}
 #include "PlatformTypes.h"
 
 #include <cstddef>

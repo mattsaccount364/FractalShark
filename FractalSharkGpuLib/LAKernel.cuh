@@ -18,10 +18,10 @@ mandel_1xHDR_float_perturb_lav2(IterType *OutputIterMatrix,
                                 const T centerY,
                                 IterType maxIterations)
 {
-    static constexpr bool IsHDR = std::is_same<T, ::HDRFloat<float>>::value ||
-                                  std::is_same<T, ::HDRFloat<double>>::value ||
-                                  std::is_same<T, ::HDRFloat<CudaDblflt<MattDblflt>>>::value ||
-                                  std::is_same<T, ::HDRFloat<CudaDblflt<dblflt>>>::value;
+    static constexpr bool IsHDR = std::is_same_v<T, ::HDRFloat<float>> ||
+                                  std::is_same_v<T, ::HDRFloat<double>> ||
+                                  std::is_same_v<T, ::HDRFloat<CudaDblflt<MattDblflt>>> ||
+                                  std::is_same_v<T, ::HDRFloat<CudaDblflt<dblflt>>>;
 
     const int X = blockIdx.x * blockDim.x + threadIdx.x;
     const int Y = blockIdx.y * blockDim.y + threadIdx.y;
@@ -44,9 +44,8 @@ mandel_1xHDR_float_perturb_lav2(IterType *OutputIterMatrix,
     T DeltaSubNX = T(0.0f);
     T DeltaSubNY = T(0.0f);
 
-    static constexpr bool ConditionalResult = std::is_same<T, float>::value ||
-                                              std::is_same<T, double>::value ||
-                                              std::is_same<T, CudaDblflt<dblflt>>::value;
+    static constexpr bool ConditionalResult =
+        std::is_same_v<T, float> || std::is_same_v<T, double> || std::is_same_v<T, CudaDblflt<dblflt>>;
     using TComplex = typename std::
         conditional<ConditionalResult, FloatComplex<SubType>, HDRFloatComplex<SubType>>::type;
 
@@ -105,7 +104,7 @@ mandel_1xHDR_float_perturb_lav2(IterType *OutputIterMatrix,
                 const auto tempSum1{tempMulY2 + DeltaSubNYOrig};
                 const auto tempSum2{tempMulX2 + DeltaSubNXOrig};
 
-                if constexpr (std::is_same<T, HDRFloat<CudaDblflt<dblflt>>>::value) {
+                if constexpr (std::is_same_v<T, HDRFloat<CudaDblflt<dblflt>>>) {
                     T::custom_perturb3(DeltaSubNX,
                                        DeltaSubNY,
                                        DeltaSubNXOrig,
@@ -114,8 +113,8 @@ mandel_1xHDR_float_perturb_lav2(IterType *OutputIterMatrix,
                                        tempSum1,
                                        DeltaSub0X,
                                        DeltaSub0Y);
-                } else if constexpr (std::is_same<T, float>::value || std::is_same<T, double>::value ||
-                                     std::is_same<T, CudaDblflt<dblflt>>::value) {
+                } else if constexpr (std::is_same_v<T, float> || std::is_same_v<T, double> ||
+                                     std::is_same_v<T, CudaDblflt<dblflt>>) {
                     DeltaSubNX = DeltaSubNXOrig * tempSum2 - DeltaSubNYOrig * tempSum1 + DeltaSub0X;
                     HdrReduce(DeltaSubNX);
 

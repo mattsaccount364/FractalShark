@@ -861,6 +861,7 @@ LAReference<IterType, Float, SubType, PExtras>::GenerateApproximationData(
     bool UseSmallExponents)
 requires(PExtras != PerturbExtras::MaxCompression)
 {
+    m_UseSmallExponents = UseSmallExponents;
     m_LAs.MutableResize(0);
     m_LAStages.MutableResize(0);
     if (PerturbationResults.GetCountOrbitEntries() <= 1) {

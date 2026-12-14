@@ -1,4 +1,5 @@
 #pragma once
+#include <memory>
 
 #include "PerturbationResultsHelpers.h"
 #include "RenderAlgorithm.h"
@@ -168,214 +169,26 @@ template <typename IterType, class T, class SubType> class GPU_LAReference;
 
 struct PerturbResultsCollection {
 private:
-    struct InternalResults {
-        void
-        Init()
-        {
-            m_Results32FloatDisable = nullptr;
-            m_Results32FloatEnable = nullptr;
-            m_Results32FloatRC = nullptr;
-            m_Results32DoubleDisable = nullptr;
-            m_Results32DoubleEnable = nullptr;
-            m_Results32DoubleRC = nullptr;
-            m_Results32CudaDblfltDisable = nullptr;
-            m_Results32CudaDblfltEnable = nullptr;
-            m_Results32CudaDblfltRC = nullptr;
-            m_Results32HdrFloatDisable = nullptr;
-            m_Results32HdrFloatEnable = nullptr;
-            m_Results32HdrFloatRC = nullptr;
-            m_Results32HdrDoubleDisable = nullptr;
-            m_Results32HdrDoubleEnable = nullptr;
-            m_Results32HdrDoubleRC = nullptr;
-            m_Results32HdrCudaMattDblfltDisable = nullptr;
-            m_Results32HdrCudaMattDblfltEnable = nullptr;
-            m_Results32HdrCudaMattDblfltRC = nullptr;
-
-            m_Results64FloatDisable = nullptr;
-            m_Results64FloatEnable = nullptr;
-            m_Results64FloatRC = nullptr;
-            m_Results64DoubleDisable = nullptr;
-            m_Results64DoubleEnable = nullptr;
-            m_Results64DoubleRC = nullptr;
-            m_Results64CudaDblfltDisable = nullptr;
-            m_Results64CudaDblfltEnable = nullptr;
-            m_Results64CudaDblfltRC = nullptr;
-            m_Results64HdrFloatDisable = nullptr;
-            m_Results64HdrFloatEnable = nullptr;
-            m_Results64HdrFloatRC = nullptr;
-            m_Results64HdrDoubleDisable = nullptr;
-            m_Results64HdrDoubleEnable = nullptr;
-            m_Results64HdrDoubleRC = nullptr;
-            m_Results64HdrCudaMattDblfltDisable = nullptr;
-            m_Results64HdrCudaMattDblfltEnable = nullptr;
-            m_Results64HdrCudaMattDblfltRC = nullptr;
-
-            m_GenerationNumber = 0;
-
-            m_LaReference32Float = nullptr;
-            m_LaReference32Double = nullptr;
-            m_LaReference32CudaDblflt = nullptr;
-            m_LaReference32HdrFloat = nullptr;
-            m_LaReference32HdrDouble = nullptr;
-            m_LaReference32HdrCudaMattDblflt = nullptr;
-
-            m_LaReference64Float = nullptr;
-            m_LaReference64Double = nullptr;
-            m_LaReference64CudaDblflt = nullptr;
-            m_LaReference64HdrFloat = nullptr;
-            m_LaReference64HdrDouble = nullptr;
-            m_LaReference64HdrCudaMattDblflt = nullptr;
-
-            m_LaGenerationNumber = 0;
-        }
-
-        // THIS IS AWESOME.   HOW STUPID IS THIS?  I can't believe I did this.
-
-        GPUPerturbSingleResults<uint32_t, float, PerturbExtras::Disable> *m_Results32FloatDisable;
-        GPUPerturbSingleResults<uint32_t, float, PerturbExtras::Bad> *m_Results32FloatEnable;
-        GPUPerturbSingleResults<uint32_t, float, PerturbExtras::SimpleCompression> *m_Results32FloatRC;
-        GPUPerturbSingleResults<uint32_t, double, PerturbExtras::Disable> *m_Results32DoubleDisable;
-        GPUPerturbSingleResults<uint32_t, double, PerturbExtras::Bad> *m_Results32DoubleEnable;
-        GPUPerturbSingleResults<uint32_t, double, PerturbExtras::SimpleCompression> *m_Results32DoubleRC;
-        GPUPerturbSingleResults<uint32_t, CudaDblflt<dblflt>, PerturbExtras::Disable>
-            *m_Results32CudaDblfltDisable;
-        GPUPerturbSingleResults<uint32_t, CudaDblflt<dblflt>, PerturbExtras::Bad>
-            *m_Results32CudaDblfltEnable;
-        GPUPerturbSingleResults<uint32_t, CudaDblflt<dblflt>, PerturbExtras::SimpleCompression>
-            *m_Results32CudaDblfltRC;
-        GPUPerturbSingleResults<uint32_t, HDRFloat<float>, PerturbExtras::Disable>
-            *m_Results32HdrFloatDisable;
-        GPUPerturbSingleResults<uint32_t, HDRFloat<float>, PerturbExtras::Bad>
-            *m_Results32HdrFloatEnable;
-        GPUPerturbSingleResults<uint32_t, HDRFloat<float>, PerturbExtras::SimpleCompression>
-            *m_Results32HdrFloatRC;
-        GPUPerturbSingleResults<uint32_t, HDRFloat<double>, PerturbExtras::Disable>
-            *m_Results32HdrDoubleDisable;
-        GPUPerturbSingleResults<uint32_t, HDRFloat<double>, PerturbExtras::Bad>
-            *m_Results32HdrDoubleEnable;
-        GPUPerturbSingleResults<uint32_t, HDRFloat<double>, PerturbExtras::SimpleCompression>
-            *m_Results32HdrDoubleRC;
-        GPUPerturbSingleResults<uint32_t, HDRFloat<CudaDblflt<MattDblflt>>, PerturbExtras::Disable>
-            *m_Results32HdrCudaMattDblfltDisable;
-        GPUPerturbSingleResults<uint32_t, HDRFloat<CudaDblflt<MattDblflt>>, PerturbExtras::Bad>
-            *m_Results32HdrCudaMattDblfltEnable;
-        GPUPerturbSingleResults<uint32_t,
-                                HDRFloat<CudaDblflt<MattDblflt>>,
-                                PerturbExtras::SimpleCompression> *m_Results32HdrCudaMattDblfltRC;
-
-        GPUPerturbSingleResults<uint64_t, float, PerturbExtras::Disable> *m_Results64FloatDisable;
-        GPUPerturbSingleResults<uint64_t, float, PerturbExtras::Bad> *m_Results64FloatEnable;
-        GPUPerturbSingleResults<uint64_t, float, PerturbExtras::SimpleCompression> *m_Results64FloatRC;
-        GPUPerturbSingleResults<uint64_t, double, PerturbExtras::Disable> *m_Results64DoubleDisable;
-        GPUPerturbSingleResults<uint64_t, double, PerturbExtras::Bad> *m_Results64DoubleEnable;
-        GPUPerturbSingleResults<uint64_t, double, PerturbExtras::SimpleCompression> *m_Results64DoubleRC;
-        GPUPerturbSingleResults<uint64_t, CudaDblflt<dblflt>, PerturbExtras::Disable>
-            *m_Results64CudaDblfltDisable;
-        GPUPerturbSingleResults<uint64_t, CudaDblflt<dblflt>, PerturbExtras::Bad>
-            *m_Results64CudaDblfltEnable;
-        GPUPerturbSingleResults<uint64_t, CudaDblflt<dblflt>, PerturbExtras::SimpleCompression>
-            *m_Results64CudaDblfltRC;
-        GPUPerturbSingleResults<uint64_t, HDRFloat<float>, PerturbExtras::Disable>
-            *m_Results64HdrFloatDisable;
-        GPUPerturbSingleResults<uint64_t, HDRFloat<float>, PerturbExtras::Bad>
-            *m_Results64HdrFloatEnable;
-        GPUPerturbSingleResults<uint64_t, HDRFloat<float>, PerturbExtras::SimpleCompression>
-            *m_Results64HdrFloatRC;
-        GPUPerturbSingleResults<uint64_t, HDRFloat<double>, PerturbExtras::Disable>
-            *m_Results64HdrDoubleDisable;
-        GPUPerturbSingleResults<uint64_t, HDRFloat<double>, PerturbExtras::Bad>
-            *m_Results64HdrDoubleEnable;
-        GPUPerturbSingleResults<uint64_t, HDRFloat<double>, PerturbExtras::SimpleCompression>
-            *m_Results64HdrDoubleRC;
-        GPUPerturbSingleResults<uint64_t, HDRFloat<CudaDblflt<MattDblflt>>, PerturbExtras::Disable>
-            *m_Results64HdrCudaMattDblfltDisable;
-        GPUPerturbSingleResults<uint64_t, HDRFloat<CudaDblflt<MattDblflt>>, PerturbExtras::Bad>
-            *m_Results64HdrCudaMattDblfltEnable;
-        GPUPerturbSingleResults<uint64_t,
-                                HDRFloat<CudaDblflt<MattDblflt>>,
-                                PerturbExtras::SimpleCompression> *m_Results64HdrCudaMattDblfltRC;
-
-        size_t m_GenerationNumber;
-
-        GPU_LAReference<uint32_t, float, float> *m_LaReference32Float;
-        GPU_LAReference<uint32_t, double, double> *m_LaReference32Double;
-        GPU_LAReference<uint32_t, CudaDblflt<dblflt>, CudaDblflt<dblflt>> *m_LaReference32CudaDblflt;
-        GPU_LAReference<uint32_t, HDRFloat<float>, float> *m_LaReference32HdrFloat;
-        GPU_LAReference<uint32_t, HDRFloat<double>, double> *m_LaReference32HdrDouble;
-        GPU_LAReference<uint32_t, HDRFloat<CudaDblflt<MattDblflt>>, CudaDblflt<MattDblflt>>
-            *m_LaReference32HdrCudaMattDblflt;
-
-        GPU_LAReference<uint64_t, float, float> *m_LaReference64Float;
-        GPU_LAReference<uint64_t, double, double> *m_LaReference64Double;
-        GPU_LAReference<uint64_t, CudaDblflt<dblflt>, CudaDblflt<dblflt>> *m_LaReference64CudaDblflt;
-        GPU_LAReference<uint64_t, HDRFloat<float>, float> *m_LaReference64HdrFloat;
-        GPU_LAReference<uint64_t, HDRFloat<double>, double> *m_LaReference64HdrDouble;
-        GPU_LAReference<uint64_t, HDRFloat<CudaDblflt<MattDblflt>>, CudaDblflt<MattDblflt>>
-            *m_LaReference64HdrCudaMattDblflt;
-
-        size_t m_LaGenerationNumber;
-    };
+    // The CUDA translation unit owns the complete types and their stream-bound destructors.
+    struct InternalResults;
+    std::unique_ptr<InternalResults> m_Results1;
+    std::unique_ptr<InternalResults> m_Results2;
 
 public:
     PerturbResultsCollection();
     ~PerturbResultsCollection();
 
-private:
-    template <typename Type, PerturbExtras PExtras>
-    void SetPtr32(size_t GenerationNumber,
-                  InternalResults &Results,
-                  GPUPerturbSingleResults<uint32_t, Type, PExtras> *ptr);
-
-    template <typename Type, PerturbExtras PExtras>
-    void SetPtr64(size_t GenerationNumber,
-                  InternalResults &Results,
-                  GPUPerturbSingleResults<uint64_t, Type, PExtras> *ptr);
-
-    template <typename Type, typename SubType>
-    void SetLaReferenceInternal32(size_t LaGenerationNumber,
-                                  InternalResults &Results,
-                                  GPU_LAReference<uint32_t, Type, SubType> *LaReference);
-
-    template <typename Type, typename SubType>
-    void SetLaReferenceInternal64(size_t LaGenerationNumber,
-                                  InternalResults &Results,
-                                  GPU_LAReference<uint64_t, Type, SubType> *LaReference);
-
-    template <typename Type, PerturbExtras PExtras>
-    GPUPerturbSingleResults<uint32_t, Type, PExtras> *GetPtrInternal32(InternalResults &Results);
-
-    template <typename Type, PerturbExtras PExtras>
-    GPUPerturbSingleResults<uint64_t, Type, PExtras> *GetPtrInternal64(InternalResults &Results);
+    template <typename IterType, typename Type, PerturbExtras PExtras>
+    void SetPtr1(size_t GenerationNumber,
+                 std::unique_ptr<GPUPerturbSingleResults<IterType, Type, PExtras>> ptr);
 
     template <typename IterType, typename Type, PerturbExtras PExtras>
-    GPUPerturbSingleResults<IterType, Type, PExtras> *GetPtrInternal(InternalResults &Results);
-
-    template <typename Type, typename SubType>
-    GPU_LAReference<uint32_t, Type, SubType> *GetLaReferenceInternal32(InternalResults &Results);
-
-    template <typename Type, typename SubType>
-    GPU_LAReference<uint64_t, Type, SubType> *GetLaReferenceInternal64(InternalResults &Results);
-
-    template <typename IterType, typename Type, typename SubType>
-    GPU_LAReference<IterType, Type, SubType> *GetLaReferenceInternal(InternalResults &Results);
-
-    template <typename IterType, typename Type, typename SubType>
-    void SetLaReferenceInternal(size_t LaGenerationNumber,
-                                InternalResults &Results,
-                                GPU_LAReference<IterType, Type, SubType> *LaReference);
-
-    void DeleteAllInternal(InternalResults &Results);
-
-public:
-    template <typename IterType, typename Type, PerturbExtras PExtras>
-    void SetPtr1(size_t GenerationNumber, GPUPerturbSingleResults<IterType, Type, PExtras> *ptr);
-
-    template <typename IterType, typename Type, PerturbExtras PExtras>
-    void SetPtr2(size_t GenerationNumber, GPUPerturbSingleResults<IterType, Type, PExtras> *ptr);
+    void SetPtr2(size_t GenerationNumber,
+                 std::unique_ptr<GPUPerturbSingleResults<IterType, Type, PExtras>> ptr);
 
     template <typename IterType, typename Type, typename SubType>
     void SetLaReference1(size_t LaGenerationNumber,
-                         GPU_LAReference<IterType, Type, SubType> *LaReference);
+                         std::unique_ptr<GPU_LAReference<IterType, Type, SubType>> LaReference);
 
     template <typename IterType, typename Type, PerturbExtras PExtras>
     GPUPerturbSingleResults<IterType, Type, PExtras> *GetPtr1();
@@ -395,8 +208,4 @@ public:
     GPU_LAReference<IterType, Type, SubType> *GetLaReference2();
 
     void DeleteAll();
-
-private:
-    InternalResults m_Results1;
-    InternalResults m_Results2;
 };

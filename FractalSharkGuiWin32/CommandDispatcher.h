@@ -1,13 +1,13 @@
 // CommandDispatcher.h
 #pragma once
 
-#include <array>
-#include <cstddef>
-#include <functional>
+#include <cstdint>
 #include <unordered_map>
 
-#include "AlgCmds.h"
-#include "RenderAlgorithm.h"
+enum class RenderAlgorithmEnum : uint32_t;
+namespace FractalShark {
+struct AlgCmd;
+}
 
 namespace FractalShark::Win32 {
 

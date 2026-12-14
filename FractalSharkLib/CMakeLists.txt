@@ -20,6 +20,7 @@ target_sources(FractalSharkLib PRIVATE
     ImaginaOrbit.cpp
     ItersMemoryContainer.cpp
     LAReference.cpp
+    LAv3Construction.h
     CpuRenderTrace.h
     MenuState.cpp
     OpenGLContext.cpp

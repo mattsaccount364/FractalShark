@@ -6,7 +6,9 @@
 
 #include "CommandDispatcher.h"
 #include "PortableCommandHandlers.h"
-#include "SavedLocation.h"
+namespace FractalShark {
+struct SavedLocation;
+}
 #include "SplashWindow.h"
 #include "UniqueHMenu.h"
 

@@ -1,4 +1,5 @@
 #pragma once
+#include <memory>
 
 enum class IterTypeEnum;
 
@@ -10,6 +11,7 @@ class PointZoomBBConverter;
 struct RecommendedSettings {
     // Default - initializes to empty.
     RecommendedSettings();
+    ~RecommendedSettings();
 
     // This constructor is used when the user specifies a point and zoom factor.
     RecommendedSettings(uint64_t PrecisionInBits,

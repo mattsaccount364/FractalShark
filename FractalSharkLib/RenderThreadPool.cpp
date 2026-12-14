@@ -5,6 +5,7 @@
 #include "GlIncludes.h"
 // clang-format on
 
+#include "CalcContext.h"
 #include "ConsoleLog.h"
 #include "Exceptions.h"
 #include "Fractal.h"
@@ -203,6 +204,19 @@ RenderJobHandle::IsReady() const
 // FrameCompletionQueue
 // ============================================================================
 
+void
+RenderPngWork::RunSave(PngParallelSave &save)
+{
+    // The save worker must report errors through the same future as the render
+    // worker. Complete consumes the promise, so never attempt a second delivery.
+    try {
+        Complete(save.Run());
+    } catch (...) {
+        if (Completion)
+            Fail(std::current_exception());
+    }
+}
+
 FrameCompletionQueue::FrameCompletionQueue() : m_ShutdownFlag(false) {}
 
 void
@@ -216,18 +230,17 @@ FrameCompletionQueue::Push(RenderFrame frame)
                 return true;
             }
 
-            const auto bufferedFrames =
-                std::count_if(m_Frames.begin(), m_Frames.end(), [](const RenderFrame &queued) {
-                    return queued.PresentationMode == RenderPresentationMode::PacedAnimation &&
-                           queued.IsFinal;
-                });
+            const auto bufferedFrames = std::ranges::count_if(m_Frames, [](const RenderFrame &queued) {
+                return queued.PresentationMode == RenderPresentationMode::PacedAnimation &&
+                       queued.IsFinal;
+            });
             if (bufferedFrames < MaxBufferedPacedAnimationFrames) {
                 return true;
             }
 
             // A slow earlier CUDA step must never wait behind later
             // completed steps: presentation cannot advance past the gap.
-            return std::any_of(m_Frames.begin(), m_Frames.end(), [&](const RenderFrame &queued) {
+            return std::ranges::any_of(m_Frames, [&](const RenderFrame &queued) {
                 return queued.PresentationMode == RenderPresentationMode::PacedAnimation &&
                        queued.IsFinal && frame.SequenceNumber < queued.SequenceNumber;
             });
@@ -297,7 +310,7 @@ FrameCompletionQueue::CountConsecutivePacedFinalFrames(uint64_t expectedSeqNum,
 
     size_t count = 0;
     for (uint64_t sequenceNumber = expectedSeqNum;; ++sequenceNumber) {
-        const auto it = std::find_if(m_Frames.begin(), m_Frames.end(), [&](const RenderFrame &frame) {
+        const auto it = std::ranges::find_if(m_Frames, [&](const RenderFrame &frame) {
             return frame.SequenceNumber == sequenceNumber &&
                    frame.PresentationMode == RenderPresentationMode::PacedAnimation &&
                    frame.PresentationGroup == presentationGroup && frame.IsFinal;
@@ -318,10 +331,9 @@ FrameCompletionQueue::PushTombstoneLocked(uint64_t sequenceNumber)
         return;
     }
 
-    const auto alreadyQueued =
-        std::any_of(m_Frames.begin(), m_Frames.end(), [sequenceNumber](const RenderFrame &f) {
-            return f.SequenceNumber == sequenceNumber && f.IsFinal;
-        });
+    const auto alreadyQueued = std::ranges::any_of(m_Frames, [sequenceNumber](const RenderFrame &f) {
+        return f.SequenceNumber == sequenceNumber && f.IsFinal;
+    });
     if (alreadyQueued) {
         return;
     }
@@ -379,7 +391,7 @@ FrameCompletionQueue::WaitForFrame(uint64_t expectedSeqNum)
     m_CV.wait(lk, [this, expectedSeqNum] {
         if (m_ShutdownFlag)
             return true;
-        return std::any_of(m_Frames.begin(), m_Frames.end(), [expectedSeqNum](const RenderFrame &f) {
+        return std::ranges::any_of(m_Frames, [expectedSeqNum](const RenderFrame &f) {
             return f.SequenceNumber >= expectedSeqNum;
         });
     });
@@ -393,9 +405,8 @@ FrameCompletionQueue::WaitForFrameExact(uint64_t seqNum)
     m_CV.wait(lk, [this, seqNum] {
         if (m_ShutdownFlag || m_OverlayDirty)
             return true;
-        return std::any_of(m_Frames.begin(), m_Frames.end(), [seqNum](const RenderFrame &f) {
-            return f.SequenceNumber == seqNum;
-        });
+        return std::ranges::any_of(
+            m_Frames, [seqNum](const RenderFrame &f) { return f.SequenceNumber == seqNum; });
     });
     return !m_ShutdownFlag;
 }
@@ -527,12 +538,12 @@ RenderThreadPool::AcquireFrameBuffer(size_t totalPixels)
     }
 
     for (size_t i = 0; i < PreSeedCount; ++i) {
-        m_BufferPool.emplace_back(new Color16[totalPixels]);
+        m_BufferPool.push_back(std::make_unique_for_overwrite<Color16[]>(totalPixels));
     }
 
     // Default-init (no zero-fill) — buffer is always fully overwritten
     // by ExtractItersAndColors or memcpy before use.
-    return std::unique_ptr<Color16[]>(new Color16[totalPixels]);
+    return std::make_unique_for_overwrite<Color16[]>(totalPixels);
 }
 
 void
@@ -761,6 +772,16 @@ RenderWorkItem
 RenderThreadPool::SnapshotCurrentState() const
 {
     RenderWorkItem item{};
+    RefreshSnapshot(item);
+    item.FractalPtr = m_Fractal;
+    return item;
+}
+
+// Refresh only render inputs. Preserve queue identity, completion and pacing state,
+// and copy the high-precision view directly into its final owner.
+void
+RenderThreadPool::RefreshSnapshot(RenderWorkItem &item) const
+{
     item.Ptz = m_Fractal->GetPtz();
     item.Algorithm = m_Fractal->GetRenderAlgorithm();
     item.IterType = m_Fractal->GetIterType();
@@ -776,8 +797,6 @@ RenderThreadPool::SnapshotCurrentState() const
     item.ChangedWindow = true;
     item.ChangedScrn = true;
     item.ChangedIterations = true;
-    item.FractalPtr = m_Fractal;
-    return item;
 }
 
 RenderJobHandle
@@ -1109,18 +1128,7 @@ RenderThreadPool::RunCalcFractal(Fractal *fractal,
         item.Command(*fractal);
 
         // Re-snapshot all state after the command has mutated Fractal.
-        auto fresh = SnapshotCurrentState();
-        item.Ptz = fresh.Ptz;
-        item.Algorithm = fresh.Algorithm;
-        item.IterType = fresh.IterType;
-        item.NumIterations = fresh.NumIterations;
-        item.IterationPrecision = fresh.IterationPrecision;
-        item.ScrnWidth = fresh.ScrnWidth;
-        item.ScrnHeight = fresh.ScrnHeight;
-        item.GpuAntialiasing = fresh.GpuAntialiasing;
-        item.ChangedWindow = fresh.ChangedWindow;
-        item.ChangedScrn = fresh.ChangedScrn;
-        item.ChangedIterations = fresh.ChangedIterations;
+        RefreshSnapshot(item);
 
         // Always re-acquire ItersMemoryContainer after command execution.
         // The command may have changed dimensions, antialiasing, iter type,
@@ -1671,18 +1679,7 @@ RenderThreadPool::ExecuteRecolorCurrentFrame(RenderWorkItem &item, RendererIndex
             item.Command(*fractal);
         }
 
-        auto fresh = SnapshotCurrentState();
-        item.Ptz = fresh.Ptz;
-        item.Algorithm = fresh.Algorithm;
-        item.IterType = fresh.IterType;
-        item.NumIterations = fresh.NumIterations;
-        item.IterationPrecision = fresh.IterationPrecision;
-        item.ScrnWidth = fresh.ScrnWidth;
-        item.ScrnHeight = fresh.ScrnHeight;
-        item.GpuAntialiasing = fresh.GpuAntialiasing;
-        item.ChangedWindow = fresh.ChangedWindow;
-        item.ChangedScrn = fresh.ChangedScrn;
-        item.ChangedIterations = fresh.ChangedIterations;
+        RefreshSnapshot(item);
 
         if (!fractal->GetRepaint()) {
             repaintDisabled = true;

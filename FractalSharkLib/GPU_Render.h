@@ -6,11 +6,8 @@
 #ifndef GPGPU_RENDER_GPU_HPP
 #define GPGPU_RENDER_GPU_HPP
 
-#include "BLA.h"
-#include "BLAS.h"
-#include "LAstep.h"
-
 #include "GPU_Types.h"
+template <typename I, class T, PerturbExtras Extras> class BLAS;
 
 #include <atomic>
 #include <condition_variable>
@@ -57,7 +54,7 @@ public:
     uint32_t RenderPerturbBLA(
         RenderAlgorithm algorithm,
         const GPUPerturbResults<IterType, MattDblflt, PerturbExtras::Disable> *results,
-        BLAS<IterType, MattDblflt> *blas,
+        BLAS<IterType, MattDblflt, PerturbExtras::Disable> *blas,
         MattDblflt cx,
         MattDblflt cy,
         MattDblflt dx,
@@ -70,7 +67,7 @@ public:
     template <typename IterType, class T>
     uint32_t RenderPerturbBLA(RenderAlgorithm algorithm,
                               const GPUPerturbResults<IterType, T, PerturbExtras::Disable> *results,
-                              BLAS<IterType, T> *blas,
+                              BLAS<IterType, T, PerturbExtras::Disable> *blas,
                               T cx,
                               T cy,
                               T dx,

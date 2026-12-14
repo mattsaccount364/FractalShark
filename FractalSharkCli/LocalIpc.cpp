@@ -1,6 +1,7 @@
 #include "stdafx.h"
 
 #include "LocalIpc.h"
+#include "LocalIpcTransport.h"
 
 #include <array>
 #include <utility>
@@ -81,7 +82,7 @@ BuildRequestBytes(const IpcRequest &request, std::string &error)
 {
     std::vector<uint8_t> bytes;
     AppendUint32(bytes, ProtocolMagic);
-    AppendUint32(bytes, static_cast<uint32_t>(request.Operation));
+    AppendUint32(bytes, std::to_underlying(request.Operation));
     if (request.Operation == IpcOperation::Batch) {
         if (request.BatchArguments.empty() || request.BatchArguments.size() > MaximumBatchItems) {
             error = "batch must contain 1 to 4096 images";
@@ -266,9 +267,9 @@ ReadRequest(Environment::LocalIpcConnection &connection, IpcRequest &request, st
     }
 
     const uint32_t operation = ReadUint32(header.data() + 4);
-    if (operation != static_cast<uint32_t>(IpcOperation::Render) &&
-        operation != static_cast<uint32_t>(IpcOperation::Shutdown) &&
-        operation != static_cast<uint32_t>(IpcOperation::Batch)) {
+    if (operation != std::to_underlying(IpcOperation::Render) &&
+        operation != std::to_underlying(IpcOperation::Shutdown) &&
+        operation != std::to_underlying(IpcOperation::Batch)) {
         error = "invalid FractalSharkCli IPC operation";
         return false;
     }

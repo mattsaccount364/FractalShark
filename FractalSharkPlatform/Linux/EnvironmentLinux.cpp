@@ -3,6 +3,7 @@
 
 #include "ConsoleLog.h"
 #include "Environment.h"
+#include <memory>
 
 #include <X11/Xlib.h>
 #include <X11/keysym.h>
@@ -328,20 +329,19 @@ Environment::ProcessCommitChargeBytes()
 {
     // Read VmSize from /proc/self/status — total committed virtual memory,
     // which is the closest Linux equivalent to Win32 PagefileUsage.
-    FILE *f = ::fopen("/proc/self/status", "r");
+    std::unique_ptr<FILE, decltype(&::fclose)> f{::fopen("/proc/self/status", "r"), &::fclose};
     if (f == nullptr) {
         return 0;
     }
 
     uint64_t vmSizeKB = 0;
     char line[256];
-    while (::fgets(line, sizeof(line), f) != nullptr) {
+    while (::fgets(line, sizeof(line), f.get()) != nullptr) {
         if (::strncmp(line, "VmSize:", 7) == 0) {
             ::sscanf(line + 7, " %lu", &vmSizeKB);
             break;
         }
     }
-    ::fclose(f);
     return vmSizeKB * 1024;
 }
 
@@ -356,7 +356,7 @@ bool
 Environment::IsHyperthreadingEnabled()
 {
     // Parse /proc/cpuinfo for "siblings" vs "cpu cores" on any package.
-    FILE *f = ::fopen("/proc/cpuinfo", "r");
+    std::unique_ptr<FILE, decltype(&::fclose)> f{::fopen("/proc/cpuinfo", "r"), &::fclose};
     if (f == nullptr) {
         return false;
     }
@@ -364,7 +364,7 @@ Environment::IsHyperthreadingEnabled()
     int siblings = 0;
     int cores = 0;
     char line[256];
-    while (::fgets(line, sizeof(line), f) != nullptr) {
+    while (::fgets(line, sizeof(line), f.get()) != nullptr) {
         if (::strncmp(line, "siblings", 8) == 0 && siblings == 0) {
             const char *colon = ::strchr(line, ':');
             if (colon != nullptr) {
@@ -380,7 +380,6 @@ Environment::IsHyperthreadingEnabled()
             break;
         }
     }
-    ::fclose(f);
     return siblings > 0 && cores > 0 && siblings > cores;
 }
 
@@ -415,14 +414,14 @@ bool
 Environment::IsDebuggerAttached()
 {
     // Check TracerPid in /proc/self/status.
-    FILE *f = ::fopen("/proc/self/status", "r");
+    std::unique_ptr<FILE, decltype(&::fclose)> f{::fopen("/proc/self/status", "r"), &::fclose};
     if (f == nullptr) {
         return false;
     }
 
     bool attached = false;
     char line[256];
-    while (::fgets(line, sizeof(line), f) != nullptr) {
+    while (::fgets(line, sizeof(line), f.get()) != nullptr) {
         if (::strncmp(line, "TracerPid:", 10) == 0) {
             int pid = 0;
             ::sscanf(line + 10, " %d", &pid);
@@ -430,7 +429,6 @@ Environment::IsDebuggerAttached()
             break;
         }
     }
-    ::fclose(f);
     return attached;
 }
 
@@ -829,7 +827,7 @@ uint32_t
 Environment::GetMemoryLoad()
 {
     // Parse /proc/meminfo to compute memory usage percentage.
-    FILE *f = ::fopen("/proc/meminfo", "r");
+    std::unique_ptr<FILE, decltype(&::fclose)> f{::fopen("/proc/meminfo", "r"), &::fclose};
     if (f == nullptr) {
         return 0;
     }
@@ -840,7 +838,7 @@ Environment::GetMemoryLoad()
     bool gotAvailable = false;
 
     char line[256];
-    while (::fgets(line, sizeof(line), f)) {
+    while (::fgets(line, sizeof(line), f.get())) {
         if (!gotTotal && ::strncmp(line, "MemTotal:", 9) == 0) {
             memTotal = ::strtoull(line + 9, nullptr, 10);
             gotTotal = true;
@@ -852,7 +850,6 @@ Environment::GetMemoryLoad()
             break;
         }
     }
-    ::fclose(f);
 
     if (!gotTotal || memTotal == 0) {
         return 0;

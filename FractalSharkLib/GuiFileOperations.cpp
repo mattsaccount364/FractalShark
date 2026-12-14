@@ -88,7 +88,11 @@ AppendExtensionIfMissing(std::wstring filename, std::wstring_view extension)
 std::vector<std::filesystem::path>
 FindReferenceOrbitFiles(const std::filesystem::path &directory, size_t maximumCount)
 {
-    std::vector<std::filesystem::path> files;
+    struct Candidate {
+        std::filesystem::path Path;
+        std::string SortKey;
+    };
+    std::vector<Candidate> candidates;
     for (const std::filesystem::directory_entry &entry :
          std::filesystem::directory_iterator(directory)) {
         if (!entry.is_regular_file()) {
@@ -97,19 +101,20 @@ FindReferenceOrbitFiles(const std::filesystem::path &directory, size_t maximumCo
         std::string extension = entry.path().extension().string();
         LowercaseAscii(extension);
         if (extension == ".im") {
-            files.push_back(entry.path());
+            auto key = entry.path().filename().string();
+            LowercaseAscii(key);
+            candidates.push_back({entry.path(), std::move(key)});
         }
     }
-    std::sort(files.begin(), files.end(), [](const auto &left, const auto &right) {
-        std::string leftName = left.filename().string();
-        std::string rightName = right.filename().string();
-        LowercaseAscii(leftName);
-        LowercaseAscii(rightName);
-        return leftName < rightName;
+    // Preserve the case-insensitive ordering and apply the menu limit after sorting.
+    std::sort(candidates.begin(), candidates.end(), [](const Candidate &left, const Candidate &right) {
+        return left.SortKey < right.SortKey;
     });
-    if (files.size() > maximumCount) {
-        files.resize(maximumCount);
-    }
+    const size_t count = std::min(maximumCount, candidates.size());
+    std::vector<std::filesystem::path> files;
+    files.reserve(count);
+    for (size_t index = 0; index < count; ++index)
+        files.push_back(std::move(candidates[index].Path));
     return files;
 }
 

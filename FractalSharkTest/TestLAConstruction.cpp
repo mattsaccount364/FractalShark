@@ -1,5 +1,7 @@
+#include "../FractalSharkGpuLib/LAv3Step.h"
 #include "Fractal.h"
 #include "LAReference.h"
+#include "LAv3Construction.h"
 #include "PerturbationResults.h"
 #include "RenderTestSupport.h"
 #include "RenderThreadPool.h"
@@ -12,9 +14,11 @@
 #include <cmath>
 #include <filesystem>
 #include <fstream>
+#include <future>
 #include <optional>
 #include <set>
 #include <span>
+#include <sstream>
 #include <string>
 #include <thread>
 #include <vector>
@@ -82,6 +86,10 @@ struct PixelTrace {
     uint32_t m_AtIterations{};
     uint32_t m_FirstDifference{}, m_OldSpan{}, m_NewSpan{};
     uint32_t m_LaResets{};
+    // The training pass records the most amplifying accepted coefficient
+    // per pixel. No holdout state participates in table construction.
+    double m_MaxGain{};
+    uint32_t m_GainRow{};
 
     template <class Complex>
     void
@@ -173,6 +181,8 @@ template <class Sample, class Mantissa> struct Probe {
     Table &m_Initial;
     const Transform *m_Override;
     PixelTrace &m_Trace;
+    uint32_t m_LaLimit{UINT32_MAX};
+    bool m_LearnGain{};
 
     bool
     IsValid() const
@@ -213,6 +223,9 @@ template <class Sample, class Mantissa> struct Probe {
     auto
     getLA(uint32_t base, Complex dz, const Complex &dc, uint32_t j, uint32_t n, uint32_t cap)
     {
+        // An LA-only cap forces normal descent to the correct fallback.
+        // The scalar suffix still receives the unmodified iteration cap.
+        cap = std::min(cap, m_LaLimit);
         auto step = m_Table.getLA(base, dz, dc, j, n, cap);
         auto &stage = m_Trace.m_Stages.back();
         if (step.unusable) {
@@ -222,6 +235,15 @@ template <class Sample, class Mantissa> struct Probe {
             stage.m_Prepared = row.LAi.StepLength <= cap - n &&
                                !FractalShark::LA::IsThresholdExceeded(dc, row.LAThresholdC);
         } else {
+            if (m_LearnGain) {
+                const auto &row = m_Table.GetLAs()[base + j];
+                const auto gain = row.ZCoeff.chebychevNorm();
+                const double value = static_cast<double>(static_cast<Mantissa>(gain));
+                if (value > m_Trace.m_MaxGain) {
+                    m_Trace.m_MaxGain = value;
+                    m_Trace.m_GainRow = base + j;
+                }
+            }
             ++stage.m_Accepted;
         }
         return step;
@@ -237,6 +259,220 @@ template <class Complex> struct Suffix {
     uint32_t m_Index{}, m_Start{}, m_Count{}, m_Attempts{};
     std::vector<uint32_t> m_Resets;
 };
+
+// Independent full-coordinate recurrence. All workers in a batch use
+// the same precision. The process-wide default is restored only after
+// joining. Keep squares across iterations to avoid temporary allocations.
+std::vector<uint32_t>
+ReplayDirect(const Fractal &fractal,
+             uint32_t aa,
+             const std::vector<std::pair<size_t, size_t>> &points,
+             uint64_t bits,
+             uint32_t cap,
+             uint32_t limit)
+{
+    MPIRPrecision precision(bits);
+    const auto &box = fractal.GetPtz();
+    const auto dx = box.GetDeltaX(fractal.GetRenderWidth(), aa);
+    const auto dy = box.GetDeltaY(fractal.GetRenderHeight(), aa);
+    std::vector<uint32_t> results(points.size());
+    std::atomic_size_t next{0};
+    const auto worker = [&] {
+        for (size_t i = next++; i < points.size(); i = next++) {
+            const auto [x, y] = points[i];
+            const auto cx = box.GetMinX() + dx * HighPrecision{x};
+            const auto cy = box.GetMaxY() - dy * HighPrecision{y};
+            HighPrecision real{0}, imag{0}, xx{0}, yy{0}, sum{0}, product{0};
+            for (uint32_t n = 0; n < limit; ++n) {
+                product.mulFrom(real, imag);
+                imag.addFrom(product, product);
+                imag.addFrom(imag, cy);
+                real.subFrom(xx, yy);
+                real.addFrom(real, cx);
+                xx.mulFrom(real, real);
+                yy.mulFrom(imag, imag);
+                sum.addFrom(xx, yy);
+                if (mpf_cmp_ui(sum.backend(), 256) > 0) {
+                    results[i] = n + 1;
+                    break;
+                }
+            }
+            if (!results[i] && limit == cap)
+                results[i] = cap + 1;
+        }
+    };
+    {
+        std::vector<std::jthread> workers;
+        for (size_t i = 1; i < points.size() && i < std::thread::hardware_concurrency(); ++i)
+            workers.emplace_back(worker);
+        worker();
+    }
+    return results;
+}
+
+// Validation coordinates are independent of the table, precision and
+// observed discrepancies. All formats share one direct orbit per sample.
+template <class Emit>
+void
+ValidationWarps(size_t width, size_t height, bool outer, Emit emit)
+{
+    for (size_t j = 0; j < 4; ++j) {
+        for (size_t i = 0; i < 4; ++i) {
+            if ((i == 0 || i == 3 || j == 0 || j == 3) == outer)
+                emit((2 * i + 1) * (width / 16) / 8, (2 * j + 1) * (height / 2) / 8);
+        }
+    }
+}
+
+struct Scan {
+    size_t m_X, m_Y, m_Length;
+    bool m_Vertical;
+};
+
+// Coordinates and lengths below are in samples, before AA averaging.
+// The View 28 pairs span the known translated center. View 25 includes
+// two disputed edges without using them in the statistical sample.
+std::vector<Scan>
+ScanLines(size_t view, uint32_t aa)
+{
+    if (view == 28)
+        return {
+            {256, 160, 256, false}, {256, 158, 256, false}, {384, 32, 256, true}, {414, 32, 256, true}};
+    if (view == 25)
+        return {{912, 134, 32, false}, {937, 389, 32, true}};
+    const size_t half = (view == 14 ? 256u : 64u) * aa;
+    const size_t center = 540u * aa;
+    return {{center - half, center, 2 * half, false}, {center, center - half, 2 * half, true}};
+}
+
+// View() expands the preset bounds to the current aspect ratio. Applying
+// the 768:320 preset to the initial square and only then resizing widens
+// its pitch by 768/320. Use the target aspect for both direct and LA runs.
+void
+SetStudyView(Fractal &fractal, size_t view)
+{
+    const bool wide = view == 28;
+    const size_t width = wide ? 768 : 1080;
+    const size_t height = wide ? 320 : 1080;
+    if (wide)
+        fractal.ResetDimensions(width, height, 1);
+    fractal.View(view, false);
+    fractal.SetIterType(IterTypeEnum::Bits32);
+    fractal.ResetDimensions(width, height, 1);
+    if (wide) {
+        // Binary64 pixel pitch from GPU.ViewPrecisionWitness.view28Double.
+        // Leave room for rounding in the host coordinate conversion.
+        constexpr auto witnessPitch = std::bit_cast<double>(uint64_t{3818856985100920821});
+        constexpr double relativeTolerance = 1e-12;
+        const auto &box = fractal.GetPtz();
+        ASSERT_TRUE(std::abs(static_cast<double>(box.GetDeltaX(width, 1)) / witnessPitch - 1) <
+                    relativeTolerance);
+        ASSERT_TRUE(std::abs(static_cast<double>(box.GetDeltaY(height, 1)) / witnessPitch - 1) <
+                    relativeTolerance);
+    }
+}
+
+void
+AccuracyWitnesses(size_t view)
+{
+    MPIRPrecision restore(HighPrecision::defaultPrecisionInBits());
+    Fractal fractal(8, 8, nullptr, false, UINT64_MAX, true, GpuMode::Disabled);
+    fractal.GetRenderPool()->Drain();
+    fractal.SetResultsAutosave(AddPointOptions::DontSave);
+    SetStudyView(fractal, view);
+    const auto cap = fractal.GetNumIterations<uint32_t>();
+    const auto &box = fractal.GetPtz();
+    const auto bits = std::max<uint64_t>(256, box.GetMinX().precisionInBits() + 64);
+    // Direct iteration at tens of thousands of bits cannot practically
+    // traverse billions of updates. Preserve these as lower bounds only.
+    const auto limit = view == 14 ? 1024u : view == 28 ? 32768u : cap;
+    std::ofstream out(RenderTests::OutputDirectory() / ("accuracy-" + std::to_string(view) + ".txt"));
+    for (uint32_t aa : {1u, 4u}) {
+        if (aa > 1 && view != 14)
+            continue;
+        std::vector<std::pair<size_t, size_t>> points;
+        for (bool outer : {true, false}) {
+            ValidationWarps(fractal.GetRenderWidth() * aa,
+                            fractal.GetRenderHeight() * aa,
+                            outer,
+                            [&](size_t col, size_t band) {
+                                for (size_t lane = 0; lane < 32; ++lane)
+                                    points.emplace_back(col * 16 + lane % 16, band * 2 + lane / 16);
+                            });
+        }
+        const auto lines = ScanLines(view, aa);
+        for (const auto &line : lines)
+            for (size_t k = 0; k < line.m_Length; ++k)
+                points.emplace_back(line.m_X + (line.m_Vertical ? 0 : k),
+                                    line.m_Y + (line.m_Vertical ? k : 0));
+        for (const auto precision : {bits, bits + 192}) {
+            const auto results = ReplayDirect(fractal, aa, points, precision, cap, limit);
+            out << aa << ' ' << cap << ' ' << limit << ' ' << precision << ' ' << lines.size();
+            for (const auto &line : lines)
+                out << ' ' << line.m_X << ' ' << line.m_Y << ' ' << line.m_Length << ' '
+                    << line.m_Vertical;
+            for (size_t i = 0; i < points.size(); ++i)
+                out << ' ' << points[i].first << ' ' << points[i].second << ' ' << results[i];
+            out << std::endl;
+            ASSERT_TRUE(out.good());
+        }
+    }
+}
+
+// Keep discovery, held-out viewport, and center stress samples disjoint.
+// One physical warp per cell at alternating quarter-cell positions.
+template <class Emit>
+void
+TradeWarps(bool center, Emit emit)
+{
+    if (center) {
+        emit(33, 269);
+        emit(34, 270);
+        return;
+    }
+    const auto tile = [](size_t k, size_t count) { return (4 * k + 1 + 2 * (k % 2)) * count / 16; };
+    for (bool outer : {true, false})
+        for (size_t j = 0; j < 4; ++j)
+            for (size_t i = 0; i < 4; ++i)
+                if ((i == 0 || j == 0 || i == 3 || j == 3) == outer)
+                    emit(tile(i, 1080 / 16), tile(j, 1080 / 2));
+}
+
+std::vector<Scan>
+TradeLines()
+{
+    return {{524, 540, 32, false}, {540, 524, 32, true}, {256, 136, 32, false}, {810, 796, 32, true}};
+}
+
+void
+TradeWitnesses()
+{
+    MPIRPrecision restore(HighPrecision::defaultPrecisionInBits());
+    Fractal fractal(8, 8, nullptr, false, UINT64_MAX, true, GpuMode::Disabled);
+    fractal.GetRenderPool()->Drain();
+    fractal.SetResultsAutosave(AddPointOptions::DontSave);
+    SetStudyView(fractal, 25);
+    const auto cap = fractal.GetNumIterations<uint32_t>();
+    std::vector<std::pair<size_t, size_t>> points;
+    for (bool center : {false, true})
+        TradeWarps(center, [&](size_t col, size_t band) {
+            for (size_t i = 0; i < 32; ++i)
+                points.emplace_back(col * 16 + i % 16, band * 2 + i / 16);
+        });
+    for (const auto &line : TradeLines())
+        for (size_t i = 0; i < line.m_Length; ++i)
+            points.emplace_back(line.m_X + (line.m_Vertical ? 0 : i),
+                                line.m_Y + (line.m_Vertical ? i : 0));
+    std::ofstream out(RenderTests::OutputDirectory() / "validation-25.txt");
+    for (uint32_t bits : {256u, 448u}) {
+        const auto counts = ReplayDirect(fractal, 1, points, bits, cap, cap);
+        out << bits << ' ' << cap;
+        for (size_t i = 0; i < points.size(); ++i)
+            out << ' ' << points[i].first << ' ' << points[i].second << ' ' << counts[i];
+        out << std::endl;
+        ASSERT_TRUE(out.good());
+    }
+}
 
 template <class Sample, class Mantissa> class Panel {
     using Orbit = PerturbationResults<uint32_t, Sample, PerturbExtras::Disable>;
@@ -284,6 +520,9 @@ template <class Sample, class Mantissa> class Panel {
     std::vector<uint32_t> m_Oracle;
     std::vector<uint32_t> m_Skips;
     uint32_t m_Limit;
+    uint64_t m_LaResets{};
+    uint32_t m_LaLimit{UINT32_MAX};
+    bool m_LearnGain{};
 
     // Match LAKernel.cuh's uncompressed successor loop, including the
     // escaping attempt (charged but not counted), and the final rebase.
@@ -334,9 +573,13 @@ template <class Sample, class Mantissa> class Panel {
     }
 
 public:
-    Panel(const Fractal &fractal, const Orbit &orbit, uint32_t aa, const std::string &split)
+    Panel(const Fractal &fractal, const Orbit &orbit, uint32_t aa, const std::string &split, size_t view)
         : m_Orbit(orbit), m_Cap(fractal.GetNumIterations<uint32_t>()),
-          m_Limit(split == "edge" || split == "interior" || split == "repeat" ? m_Cap : TailLimit)
+          m_Limit(split == "edge" || split == "interior" || split == "repeat" || split == "cycles" ||
+                          split == "scan" || split == "sample" || split == "holdout" ||
+                          split == "center" || split == "cross"
+                      ? m_Cap
+                      : TailLimit)
     {
         const auto &box = fractal.GetPtz();
         const size_t w = fractal.GetRenderWidth(), h = fractal.GetRenderHeight();
@@ -357,7 +600,7 @@ public:
             m_Bounds.push_back(m_Points.size());
         };
         const auto columns = (w * aa + 15) / 16, bands = h * aa / 2;
-        if (split == "legacy") {
+        if (split == "legacy" || split == "cycles") {
             // LAv3NativeCheck.Replay.location, with wrapping 32-bit jitter.
             const auto next = [](uint32_t n) { return 1664525u * n + 1013904223u; };
             constexpr uint64_t range = uint64_t{1} << 32;
@@ -366,14 +609,26 @@ public:
                 warp(((i % 32) * range + x) * columns / (32 * range),
                      ((i / 32) * range + y) * bands / (16 * range));
             }
+        } else if (split == "holdout" || split == "center") {
+            TradeWarps(split == "center", warp);
+        } else if (split == "sample") {
+            for (bool outer : {true, false})
+                ValidationWarps(w * aa, h * aa, outer, warp);
         } else if (split == "edge" || split == "interior") {
             // One physical warp per stratum. Use full tiles only, disjoint
             // from both the training set and the four earlier holdout warps.
-            for (size_t j = 0; j < 4; ++j) {
-                for (size_t i = 0; i < 4; ++i) {
-                    if ((i == 0 || i == 3 || j == 0 || j == 3) == (split == "edge"))
-                        warp((2 * i + 1) * (w * aa / 16) / 8, (2 * j + 1) * bands / 8);
+            ValidationWarps(w * aa, h * aa, split == "edge", warp);
+        } else if (split == "scan" || split == "cross") {
+            // These groups are scan lines, never costed as physical warps.
+            for (const auto &line : split == "cross" ? TradeLines() : ScanLines(view, aa)) {
+                for (size_t i = 0; i < line.m_Length; ++i) {
+                    const auto x = line.m_X + (line.m_Vertical ? 0 : i);
+                    const auto y = line.m_Y + (line.m_Vertical ? i : 0);
+                    ASSERT_TRUE(x < w * aa && y < h * aa);
+                    m_Points.emplace_back(dx * Sample(static_cast<Mantissa>(x)) - centerX,
+                                          -dy * Sample(static_cast<Mantissa>(y)) - centerY);
                 }
+                m_Bounds.push_back(m_Points.size());
             }
         } else if (split == "train") {
             warp(1, bands / 4);
@@ -386,11 +641,21 @@ public:
             warp((w * aa / 2 + 30) / 16, bands / 2 - 1);
         }
         m_Cache.resize(m_Points.size());
-        if (m_Limit == m_Cap) {
+        if (split == "repeat" || split == "edge" || split == "interior") {
             m_Prefixes.resize(Pixels());
             m_Oracle.resize(Pixels());
-            m_Skips.resize(Pixels());
         }
+    }
+
+    void
+    SetLaLimit(uint32_t limit)
+    {
+        m_LaLimit = limit;
+    }
+    void
+    LearnGain()
+    {
+        m_LearnGain = true;
     }
 
     WarpTrace
@@ -409,6 +674,8 @@ public:
                 }
                 const auto dc = m_Points[i];
                 Reader reader{table, initial, transform, trace};
+                reader.m_LaLimit = m_LaLimit;
+                reader.m_LearnGain = m_LearnGain;
                 uint32_t index = 0;
                 Complex dz{}, z{};
                 FractalShark::LA::AdvancePixel(reader,
@@ -473,7 +740,9 @@ public:
         // Encode complete endpoints as count+1. A zero marks an unfinished
         // suffix. Reset offsets let Lean regroup workspace loads and reconstruct
         // every scalar reference sector without per-iteration address logs.
+        m_LaResets = 0;
         for (const auto &lane : lanes) {
+            m_LaResets += lane.m_LaResets;
             counts << ' ' << (lane.m_Open ? 0u : lane.m_Count + 1) << ' ' << lane.m_Handoff << ' '
                    << lane.m_Cursor << ' ' << lane.m_Resets.size();
             for (const auto offset : lane.m_Resets)
@@ -488,23 +757,33 @@ public:
     // Compare raw z (not its lossy decode) to a power-of-two checkpoint.
     // A repeat before a guard failure would contradict determinism.
     void
-    ScreenCycles(Table &native, const std::optional<Transform> &at)
+    ScreenCycles(Table &native,
+                 const std::optional<Transform> &at,
+                 uint32_t warmup,
+                 std::ofstream *details)
     {
+        ASSERT_TRUE(!warmup || std::has_single_bit(warmup));
+        m_Skips.assign(Pixels(), 0);
         for (size_t lane = 0; lane < Pixels(); ++lane) {
             const auto n = m_Baseline[lane].m_AtReturns;
-            if (!n)
+            if (n <= warmup) {
+                if (details)
+                    *details << ' ' << n << " 0 0";
                 continue;
+            }
             ASSERT_TRUE(at && at->StepLength && n * at->StepLength == m_Baseline[lane].m_AtIterations);
             const auto dc = m_Points[lane], c = at->getC(dc);
             Complex z{}, checkpoint{}, accelerated{};
-            uint32_t saved = 0;
+            uint32_t saved = 0, detected = 0, period = 0;
             for (uint32_t i = 1; i <= n; ++i) {
                 z = z * z + c;
-                if (m_Skips[lane])
+                if (detected || i < warmup)
                     continue;
-                if (SameState(z, checkpoint)) {
+                if (i > warmup && SameState(z, checkpoint)) {
                     ASSERT_EQ(n, m_Cap / at->StepLength);
-                    const auto remaining = (n - i) % (i - saved);
+                    detected = i;
+                    period = i - saved;
+                    const auto remaining = (n - i) % period;
                     m_Skips[lane] = n - i - remaining;
                     accelerated = z;
                     for (uint32_t k = 0; k < remaining; ++k)
@@ -520,31 +799,10 @@ public:
             native.InitializePixel(m_Cap, dc, count, delta);
             ASSERT_EQ(count, m_Baseline[lane].m_AtIterations);
             ASSERT_TRUE(SameState(at->getDZ(z), delta));
-            ASSERT_TRUE(!m_Skips[lane] || SameState(accelerated, z));
+            ASSERT_TRUE(!detected || SameState(accelerated, z));
+            if (details)
+                *details << ' ' << n << ' ' << detected << ' ' << period;
         }
-    }
-
-    // Recompute full-coordinate orbits at two precisions. Zero is an
-    // unresolved earliest escape, including disagreement between precisions.
-    uint32_t
-    Direct(const Fractal &fractal, uint32_t aa, size_t x, size_t y, uint32_t guardBits) const
-    {
-        const auto bits = HighPrecision::defaultPrecisionInBits();
-        MPIRPrecision precision(bits + guardBits);
-        const auto &box = fractal.GetPtz();
-        const auto cx = box.GetMinX() + box.GetDeltaX(fractal.GetRenderWidth(), aa) * HighPrecision{x};
-        const auto cy = box.GetMaxY() - box.GetDeltaY(fractal.GetRenderHeight(), aa) * HighPrecision{y};
-        const HighPrecision two{2}, bailout{256};
-        HighPrecision real{0}, imag{0};
-        const auto limit = std::min(m_Cap, bits > 4096 ? 1024u : 250'000u);
-        for (uint32_t n = 0; n < limit; ++n) {
-            const auto next = real * real - imag * imag + cx;
-            imag = two * real * imag + cy;
-            real = next;
-            if (real * real + imag * imag > bailout)
-                return n + 1;
-        }
-        return limit == m_Cap ? limit + 1 : 0;
     }
 
     void
@@ -552,11 +810,18 @@ public:
     {
         // Deep panels have billion-update caps. Prioritize all changed
         // classifications and the largest changed count in each warp.
+        std::vector<size_t> selected;
+        std::vector<std::pair<size_t, size_t>> points;
+        const auto coordinate = [&](size_t i) {
+            const auto [x, y] = m_First[i / 32];
+            return std::pair{x + i % 16, y + (i % 32) / 16};
+        };
+        const auto difference = [&](size_t i) {
+            const auto n = m_Latest[i].m_Count, b = m_Baseline[i].m_Count;
+            return std::max(n, b) - std::min(n, b);
+        };
         for (size_t w = 0; w < Warps(); ++w) {
-            const auto difference = [&](size_t i) {
-                const auto n = m_Latest[i].m_Count, b = m_Baseline[i].m_Count;
-                return std::max(n,b) - std::min(n,b);
-            };
+            ASSERT_EQ(m_Bounds[w + 1] - m_Bounds[w], 32u);
             size_t worst = m_Bounds[w];
             for (size_t i = worst; i < m_Bounds[w + 1]; ++i)
                 if (difference(i) > difference(worst))
@@ -564,17 +829,28 @@ public:
             for (size_t i = m_Bounds[w]; i < m_Bounds[w + 1]; ++i) {
                 const auto &p = m_Latest[i];
                 ASSERT_TRUE(!p.m_Open && p.m_AtIterations == m_Baseline[i].m_AtIterations);
-                const auto x = m_First[w].first + (i % 16), y = m_First[w].second + (i % 32) / 16;
                 const bool flip = (p.m_Count == m_Cap) != (m_Baseline[i].m_Count == m_Cap);
                 if (!m_Oracle[i] && difference(i) && (m_Cap < 10'000'000 || flip || i == worst)) {
-                    const auto n = Direct(fractal, aa, x, y, 64);
-                    // UINT32_MAX memoizes an inconclusive prefix.
-                    m_Oracle[i] = n && n == Direct(fractal, aa, x, y, 192) ? n : UINT32_MAX;
+                    selected.push_back(i);
+                    points.push_back(coordinate(i));
                 }
-                out << ' ' << x << ' ' << y << ' ' << (m_Oracle[i] == UINT32_MAX ? 0 : m_Oracle[i])
-                    << ' ' << p.m_AtReturns << ' ' << m_Skips[i] << ' ' << p.m_FirstDifference
-                    << ' ' << p.m_OldSpan << ' ' << p.m_NewSpan << ' ' << p.m_LaResets;
             }
+        }
+        if (!selected.empty()) {
+            const auto bits = HighPrecision::defaultPrecisionInBits();
+            const auto limit = std::min(m_Cap, bits > 4096 ? 1024u : 250'000u);
+            const auto low = ReplayDirect(fractal, aa, points, bits + 64, m_Cap, limit);
+            const auto high = ReplayDirect(fractal, aa, points, bits + 192, m_Cap, limit);
+            // UINT32_MAX memoizes an unresolved prefix or precision disagreement.
+            for (size_t k = 0; k < selected.size(); ++k)
+                m_Oracle[selected[k]] = low[k] && low[k] == high[k] ? low[k] : UINT32_MAX;
+        }
+        for (size_t i = 0; i < Pixels(); ++i) {
+            const auto &p = m_Latest[i];
+            const auto [x, y] = coordinate(i);
+            out << ' ' << x << ' ' << y << ' ' << (m_Oracle[i] == UINT32_MAX ? 0 : m_Oracle[i]) << ' '
+                << p.m_AtReturns << ' ' << m_Skips[i] << ' ' << p.m_FirstDifference << ' ' << p.m_OldSpan
+                << ' ' << p.m_NewSpan << ' ' << p.m_LaResets;
         }
         out << std::endl;
         ASSERT_TRUE(out.good());
@@ -611,6 +887,11 @@ public:
                    << (n == limit && n < m_Cap ? "open" : "complete") << ' ' << lane.m_Count << ' '
                    << (lane.m_Open ? "open" : "complete") << '\n';
         }
+    }
+    uint64_t
+    LaResets() const
+    {
+        return m_LaResets;
     }
     size_t
     Warps() const
@@ -809,11 +1090,58 @@ public:
         return cuts;
     }
 
+    // Add child cuts only at training rejections. The selective version
+    // transplants just the grid's interior boundaries inside the affected
+    // Stage 1 parents, so no changed row can cross a preserved parent.
+    Hierarchy
+    Refine(uint32_t parts, uint32_t width, const Table *grid) const
+    {
+        auto result = m_Native;
+        const auto &base = m_Native.front();
+        Cuts fine{0};
+        if (grid) {
+            const auto &parent = m_Native.at(1);
+            std::set<size_t> regions;
+            for (const auto j : m_Hot)
+                regions.insert(std::upper_bound(parent.begin(), parent.end(), base[j]) - parent.begin());
+            Cuts proposed{0};
+            const auto &stage = grid->GetLAStages()[0];
+            for (uint32_t j = 0; j < stage.MacroItCount; ++j)
+                proposed.push_back(proposed.back() + grid->GetLAs()[stage.LAIndex + j].LAi.StepLength);
+            ASSERT_EQ(proposed.back(), base.back());
+            for (size_t j = 1; j < parent.size(); ++j) {
+                const auto &source = regions.contains(j) ? proposed : base;
+                fine.insert(fine.end(),
+                            std::upper_bound(source.begin(), source.end(), parent[j - 1]),
+                            std::lower_bound(source.begin(), source.end(), parent[j]));
+                fine.push_back(parent[j]);
+            }
+        } else {
+            for (uint32_t j = 0; j + 1 < base.size(); ++j) {
+                const uint32_t length = base[j + 1] - base[j];
+                if (width) {
+                    for (uint32_t k = width; k < length; k += width)
+                        fine.push_back(base[j] + k);
+                } else if (m_Hot.contains(j)) {
+                    const auto pieces = std::min(parts, length);
+                    for (uint32_t k = 1; k < pieces; ++k)
+                        fine.push_back(base[j] + uint64_t{k} * length / pieces);
+                }
+                fine.push_back(base[j + 1]);
+            }
+        }
+        if (width)
+            result.insert(result.begin(), std::move(fine));
+        else
+            result.front() = std::move(fine);
+        return result;
+    }
+
     // Rebuild from actual orbit samples with native Step and Composite,
     // including the junction restrictions. Construction minima are dead
     // once the cuts are fixed. The terminal entry supplies only its Ref.
     void
-    Emit(const Hierarchy &cuts, Table &table) const
+    Emit(const Hierarchy &cuts, Table &table, Table *preserve) const
     {
         auto &stages = table.GetLAStages();
         auto &rows = table.GetLAs();
@@ -837,6 +1165,17 @@ public:
                 Entry row;
                 if (s == 0) {
                     row = Raw(start, end);
+                } else if (preserve) {
+                    // A finer fallback must leave every old rounding decision
+                    // intact. Only the fallback slot changes at old Stage 0.
+                    const auto &old = preserve->GetLAStages()[s - 1];
+                    row = Entry(preserve->GetLAs()[old.LAIndex + j], {});
+                    const auto &fine = cuts[s - 1];
+                    ASSERT_EQ(fine[child], start);
+                    while (fine[child] < end)
+                        ++child;
+                    ASSERT_EQ(fine[child], end);
+                    ASSERT_EQ(row.LAi.StepLength, end - start);
                 } else {
                     const auto &fine = cuts[s - 1];
                     ASSERT_EQ(fine[child], start);
@@ -878,19 +1217,136 @@ public:
     }
 };
 
+// Signed binary exponents, in construction order followed by the two
+// independent runtime admission scales. Names identify configurations
+// across precision modes even when native row counts differ.
+struct TableSetting {
+    int m_First, m_Upper, m_Z, m_C;
+
+    LAParameters
+    Parameters(LAParameters settings) const
+    {
+        settings.AdjustStage0PeriodDetectionThreshold2Exponent(
+            m_First - settings.GetStage0PeriodDetectionThreshold2Exp());
+        settings.AdjustPeriodDetectionThreshold2Exponent(m_Upper -
+                                                         settings.GetPeriodDetectionThreshold2Exp());
+        settings.AdjustLAThresholdScaleExponent(m_Z - settings.GetLAThresholdScaleExp());
+        settings.AdjustLAThresholdCScaleExponent(m_C - settings.GetLAThresholdCScaleExp());
+        return settings;
+    }
+
+    std::string
+    Name() const
+    {
+        return "g" + std::to_string(m_First) + std::to_string(m_Upper) + std::to_string(m_Z) +
+               std::to_string(m_C);
+    }
+};
+
+enum class Study { Grid, Coverage, Spatial, Search, Refine, Validate };
+
+// Parse only keys produced by the Lean selector. Keep the input directory
+// separate from the runner's unique output directory for each invocation.
+struct Variant {
+    TableSetting m_Setting;
+    std::string m_Change;
+
+    std::string
+    Name() const
+    {
+        return m_Setting.Name() + m_Change;
+    }
+};
+
+std::vector<Variant>
+TradeSettings(Study study, const std::string &format)
+{
+    std::vector<Variant> result;
+    std::set<std::string> seen;
+    const auto add = [&](Variant v) {
+        if (seen.insert(v.Name()).second)
+            result.push_back(v);
+    };
+    if (study == Study::Search) {
+        for (int first : {-3, -2, -4})
+            for (int upper = -6; upper <= -1; ++upper)
+                for (int scale : {-24, -25, -26, -28, -30})
+                    add({{first, upper, scale, scale}, {}});
+        return result;
+    }
+    const bool refining = study == Study::Refine;
+    if (!refining)
+        add({{-3, -6, -24, -24}, {}});
+    for (const std::string source : {"hdr32", "hdr64"}) {
+        if (refining && source != format)
+            continue;
+        const auto file = (refining ? "search-" : "refine-") + source + "-sample.choices";
+        std::ifstream input(std::filesystem::path(TestFramework::CurrentOptions().OutputDirectory) /
+                            file);
+        ASSERT_TRUE(input.good());
+        std::set<std::string> selected;
+        std::string key;
+        while (input >> key) {
+            std::istringstream parse(key);
+            char tag{};
+            TableSetting s{};
+            parse >> tag >> s.m_First >> s.m_Upper >> s.m_Z >> s.m_C;
+            ASSERT_TRUE(!parse.fail() && tag == 'g' && s.m_First >= -4 && s.m_First <= -2 &&
+                        s.m_Upper >= -6 && s.m_Upper <= -1 && s.m_Z >= -32 && s.m_Z <= -24 &&
+                        s.m_C >= -32 && s.m_C <= -24);
+            std::string suffix;
+            parse >> suffix;
+            const std::set<std::string> changes{"split", "gain", "fan", "cap2", "cap10"};
+            ASSERT_TRUE((suffix.empty() || (!refining && changes.contains(suffix))) &&
+                        key == s.Name() + suffix && selected.insert(key).second);
+            if (refining) {
+                // Independent z and c tightening, with a matched period grid.
+                for (int shift : {1, 2}) {
+                    auto z = s, c = s;
+                    z.m_Z -= shift;
+                    c.m_C -= shift;
+                    add({z, {}});
+                    add({c, {}});
+                }
+                for (const auto &change : changes)
+                    add({s, change});
+            } else {
+                add({s, suffix});
+            }
+        }
+        ASSERT_TRUE(input.eof() && selected.size() == 6);
+    }
+    return result;
+}
+
+std::string
+StudyName(Study study)
+{
+    switch (study) {
+        case Study::Search:
+            return "search-";
+        case Study::Refine:
+            return "refine-";
+        case Study::Validate:
+            return "validate-";
+        case Study::Spatial:
+            return "spatial-";
+        default:
+            return "construction-";
+    }
+}
+
 // Native construction fixtures use the same uncompressed, periodic reference and
 // worker partitioning as the renderer. No rendering or GPU timing is involved.
 template <class Sample, class Mantissa>
 void
-CaptureConstruction(size_t view, const std::string &format)
+CaptureConstruction(size_t view, const std::string &format, Study study)
 {
     MPIRPrecision restore(HighPrecision::defaultPrecisionInBits());
     Fractal fractal(8, 8, nullptr, false, UINT64_MAX, true, GpuMode::Disabled);
     fractal.GetRenderPool()->Drain();
     fractal.SetResultsAutosave(AddPointOptions::DontSave);
-    fractal.View(view, false);
-    fractal.SetIterType(IterTypeEnum::Bits32);
-    fractal.ResetDimensions(view == 28 ? 768 : 1080, view == 28 ? 320 : 1080, 1);
+    SetStudyView(fractal, view);
     LAParameters parameters;
     parameters.SetThreading(LAParameters::LAThreadingAlgorithm::MultiThreaded);
     fractal.GetLAParameters() = parameters;
@@ -909,7 +1365,7 @@ CaptureConstruction(size_t view, const std::string &format)
     auto *native = orbit->GetLaReference();
     ASSERT_TRUE(native && native->IsValid() && native->ValidateTables());
     const auto path =
-        RenderTests::OutputDirectory() / ("construction-" + std::to_string(view) + "-" + format);
+        RenderTests::OutputDirectory() / (StudyName(study) + std::to_string(view) + "-" + format);
     std::ofstream output(path.string() + ".txt");
     output << view << ' ' << format << ' ' << fractal.GetNumIterations<uint32_t>() << ' '
            << orbit->GetCountOrbitEntries() << ' ' << orbit->GetPeriodMaybeZero() << ' '
@@ -938,11 +1394,14 @@ CaptureConstruction(size_t view, const std::string &format)
     using Experiment = Probe<Sample, Mantissa>;
     using Table = typename Experiment::Table;
     using Transform = typename Experiment::Transform;
-    std::ofstream records(path.string() + ".dat"), counts(path.string() + ".counts");
+    std::ofstream records(path.string() + ".dat"), counts(path.string() + ".counts"), evidence;
+    if (study == Study::Coverage)
+        evidence.open(path.string() + ".evidence");
     for (uint32_t aa : {1u, 4u}) {
         if (aa != 1 && view != 14)
             continue;
-        Panel<Sample, Mantissa> train(fractal, *orbit, aa, "train"), test(fractal, *orbit, aa, "test");
+        Panel<Sample, Mantissa> train(fractal, *orbit, aa, "train", view),
+            test(fractal, *orbit, aa, "test", view);
         const auto run = [&](const std::string &name,
                              Table &table,
                              Table &initial,
@@ -966,16 +1425,152 @@ CaptureConstruction(size_t view, const std::string &format)
                 run(name, table, initial, at, train, "train");
                 run(name, table, initial, at, test, "test");
             };
+        if (study == Study::Search || study == Study::Refine || study == Study::Validate) {
+            const bool validating = study == Study::Validate;
+            // Both discovery and held-out data are fully replayed. The
+            // expensive center warps and the scan lines get separate rows.
+            const std::string split = validating ? "holdout" : "sample";
+            Panel<Sample, Mantissa> sample(fractal, *orbit, aa, split, view);
+            Panel<Sample, Mantissa> center(fractal, *orbit, aa, "center", view);
+            Panel<Sample, Mantissa> scan(fractal, *orbit, aa, validating ? "cross" : "scan", view);
+            std::ofstream resets(path.string() + ".resets");
+            const auto measure = [&](const std::string &key, Table &table, uint32_t laLimit) {
+                sample.SetLaLimit(laLimit);
+                center.SetLaLimit(laLimit);
+                scan.SetLaLimit(laLimit);
+                run(key, table, *native, nullptr, sample, split);
+                resets << key << ' ' << sample.LaResets();
+                if (validating) {
+                    run(key, table, *native, nullptr, center, "center");
+                    resets << ' ' << center.LaResets();
+                }
+                resets << std::endl;
+                run(key, table, *native, nullptr, scan, "scan");
+                ASSERT_TRUE(records.good() && counts.good() && resets.good());
+            };
+            measure("native", *native, UINT32_MAX);
+            std::ofstream training(path.string() + ".train");
+            for (const auto &v : TradeSettings(study, format)) {
+                const auto settings = v.m_Setting.Parameters(parameters);
+                Table table{settings, AddPointOptions::DontSave, L"", L""};
+                table.GenerateApproximationData(*orbit, orbit->GetMaxRadius(), false);
+                ASSERT_TRUE(table.IsValid() && table.ValidateTables());
+                if (v.m_Change.empty() || v.m_Change.starts_with("cap")) {
+                    // Native reference has one extra terminal entry.
+                    const auto period = static_cast<uint32_t>(orbit->GetCountOrbitEntries() - 1);
+                    const auto limit = v.m_Change == "cap2"    ? 2 * period
+                                       : v.m_Change == "cap10" ? 10 * period
+                                                               : UINT32_MAX;
+                    measure(v.Name(), table, limit);
+                    continue;
+                }
+                // Relearn only on the historical three training warps of
+                // the target format. No count from validation enters here.
+                Panel<Sample, Mantissa> profile(fractal, *orbit, aa, "train", view);
+                profile.LearnGain();
+                training << v.Name();
+                profile.Run(table, *native, nullptr, training);
+                if (v.m_Change == "gain") {
+                    // Halve the prepared-input limit of the highest-gain
+                    // accepted row in each training lane. Never mutate the
+                    // origin's offset gate or halve the same row twice.
+                    std::set<uint32_t> hot;
+                    for (const auto &pixel : profile.Baseline())
+                        if (pixel.m_MaxGain > 0)
+                            hot.insert(pixel.m_GainRow);
+                    for (auto slot : hot) {
+                        auto &gate = table.GetLAs()[slot].LAThreshold;
+                        gate = gate * Sample{0.5};
+                        HdrReduce(gate);
+                    }
+                    measure(v.Name(), table, UINT32_MAX);
+                } else {
+                    const Construction<Sample, Mantissa> builder(*orbit, table, settings, profile);
+                    Table custom{settings, AddPointOptions::DontSave, L"", L""};
+                    const auto cuts =
+                        v.m_Change == "split" ? builder.Refine(2, 0, nullptr) : builder.Regroup(8, 0);
+                    builder.Emit(cuts, custom, nullptr);
+                    measure(v.Name(), custom, UINT32_MAX);
+                }
+            }
+            continue;
+        }
+        if (study != Study::Grid) {
+            std::ofstream training(path.string() + ".train", std::ios::app);
+            train.Run(*native, *native, nullptr, training);
+            const Construction<Sample, Mantissa> builder(*orbit, *native, parameters, train);
+            const auto at = builder.Select(*native, false);
+            auto settings = parameters;
+            settings.AdjustStage0PeriodDetectionThreshold2Exponent(
+                -3 - settings.GetStage0PeriodDetectionThreshold2Exp());
+            settings.AdjustPeriodDetectionThreshold2Exponent(-6 -
+                                                             settings.GetPeriodDetectionThreshold2Exp());
+            Table grid{settings, AddPointOptions::DontSave, L"", L""};
+            grid.GenerateApproximationData(*orbit, orbit->GetMaxRadius(), false);
+            ASSERT_TRUE(grid.IsValid() && grid.ValidateTables());
+            // Both studies must exercise the same candidate list, training, and AT choice.
+            Panel<Sample, Mantissa> scans(fractal, *orbit, aa, "scan", view);
+            Panel<Sample, Mantissa> wide(fractal, *orbit, aa, "cycles", view);
+            Panel<Sample, Mantissa> repeat(fractal, *orbit, aa, "repeat", view);
+            Panel<Sample, Mantissa> edge(fractal, *orbit, aa, "edge", view);
+            Panel<Sample, Mantissa> interior(fractal, *orbit, aa, "interior", view);
+            const auto compare = [&](const std::string &name, Table &table) {
+                if (study == Study::Spatial) {
+                    run(name, table, *native, nullptr, scans, "scan");
+                    // Price combined options on identical 512-warp traces. View 25 has no AT.
+                    if (view != 25 &&
+                        (name == "native" || name == "grid-3-6-fixed" || name == "fallback2"))
+                        run(name, table, *native, nullptr, wide, "cycles");
+                    return;
+                }
+                const auto check = [&](auto &panel, const std::string &split) {
+                    run(name, table, *native, nullptr, panel, split);
+                    if (name == "native")
+                        panel.ScreenCycles(*native, at, 0, nullptr);
+                    evidence << aa << ' ' << name << ' ' << split;
+                    panel.Evidence(fractal, aa, evidence);
+                };
+                check(repeat, "repeat");
+                check(edge, "edge");
+                check(interior, "interior");
+            };
+            compare("native", *native);
+            compare("grid-3-6-fixed", grid);
+            const auto refine = [&](const std::string &name, const Hierarchy &cuts, Table *original) {
+                Table table{parameters, AddPointOptions::DontSave, L"", L""};
+                builder.Emit(cuts, table, original);
+                compare(name, table);
+            };
+            for (uint32_t k : {2u, 4u})
+                refine("split" + std::to_string(k), builder.Refine(k, 0, nullptr), nullptr);
+            refine("selective", builder.Refine(0, 0, &grid), nullptr);
+            for (uint32_t k : {2u, 4u, 8u})
+                refine("fallback" + std::to_string(k), builder.Refine(0, k, nullptr), native);
+            if (study == Study::Spatial)
+                continue;
+            // Keep this independent of the table ranking. Most samples
+            // leave AT very early. Only arm comparisons after a short
+            // unmodified loop, retaining the native transform throughout.
+            if (view != 25) {
+                constexpr uint32_t warmup = 256;
+                run("native", *native, *native, nullptr, wide, "cycles");
+                evidence << aa << " native cycles " << warmup;
+                wide.ScreenCycles(*native, at, warmup, &evidence);
+                evidence << std::endl;
+                ASSERT_TRUE(evidence.good());
+            }
+            continue;
+        }
         evaluate("native", *native, *native, nullptr);
         test.CheckDirect(fractal, aa, output);
         if (view == 5) {
-            Panel<Sample, Mantissa> legacy(fractal, *orbit, aa, "legacy");
+            Panel<Sample, Mantissa> legacy(fractal, *orbit, aa, "legacy", view);
             run("native", *native, *native, nullptr, legacy, "legacy");
         }
         const Construction<Sample, Mantissa> builder(*orbit, *native, parameters, train);
         const auto custom = [&](const std::string &name, const Hierarchy &cuts) {
             Table table{parameters, AddPointOptions::DontSave, L"", L""};
-            builder.Emit(cuts, table);
+            builder.Emit(cuts, table, nullptr);
             evaluate(name, table, *native, nullptr);
             // A replacement AT must be independently usable. Keep the original
             // transform if the proposed hierarchy supplies no legal successor.
@@ -1018,7 +1613,575 @@ CaptureConstruction(size_t view, const std::string &format)
     ASSERT_TRUE(records.good() && counts.good() && output.good());
 }
 
+// View 25 fits entirely inside binary64's exponent range. Promote
+// stored binary words exactly before doing the diagnostic arithmetic.
+struct WideZ {
+    HighPrecision m_X, m_Y;
+    WideZ
+    operator+(const WideZ &z) const
+    {
+        return {m_X + z.m_X, m_Y + z.m_Y};
+    }
+    WideZ
+    operator-(const WideZ &z) const
+    {
+        return {m_X - z.m_X, m_Y - z.m_Y};
+    }
+    WideZ
+    operator*(const WideZ &z) const
+    {
+        return {m_X * z.m_X - m_Y * z.m_Y, m_X * z.m_Y + m_Y * z.m_X};
+    }
+    double
+    Magnitude() const
+    {
+        return std::abs(static_cast<double>(m_X)) + std::abs(static_cast<double>(m_Y));
+    }
+    template <class Complex>
+    static WideZ
+    Promote(const Complex &z)
+    {
+        const auto widen = [](auto x) {
+            return HighPrecision{std::ldexp(static_cast<double>(x.getMantissa()), x.getExp())};
+        };
+        return {widen(z.getRe()), widen(z.getIm())};
+    }
+};
+
+// First pass keeps the accepted path as compact integer decisions.
+// Replay only at the first mismatch, its neighbors and the last safe
+// jump. Never save a floating-point trajectory of millions of states.
+template <class Mantissa> struct PathReader : Probe<HDRFloat<Mantissa>, Mantissa> {
+    using Complex = HDRFloatComplex<Mantissa>;
+    using Table = typename Probe<HDRFloat<Mantissa>, Mantissa>::Table;
+    std::vector<uint64_t> &m_Path;
+    bool m_Record;
+    size_t m_Pos{}, m_First{SIZE_MAX}, m_LastSafe{SIZE_MAX}, m_Reset{SIZE_MAX};
+    uint32_t m_Truth, m_Slot{}, m_Stage{}, m_Begin{}, m_Length{};
+    Complex m_Dz{}, m_Prepared{};
+    struct Checkpoint {
+        size_t m_Index;
+        uint32_t m_Stage, m_Slot, m_Begin, m_Length, m_Base;
+        Complex m_Dz, m_Prepared, m_Out, m_Z;
+        bool m_Rebase;
+    };
+    std::vector<Checkpoint> m_Points;
+    std::set<size_t> m_Wanted;
+    std::ostream *m_Gates{};
+    uint32_t m_Level{};
+
+    static double
+    Margin(const HDRFloat<Mantissa> &gate, const Complex &value)
+    {
+        const auto x = value.chebychevNorm();
+        return std::ldexp(static_cast<double>(gate.getMantissa()), gate.getExp()) -
+               std::ldexp(static_cast<double>(x.getMantissa()), x.getExp());
+    }
+
+    bool
+    IsLAStageInvalid(uint32_t stage, Complex dc)
+    {
+        m_Level = stage;
+        const bool skip = Probe<HDRFloat<Mantissa>, Mantissa>::IsLAStageInvalid(stage, dc);
+        if (skip && m_Gates)
+            *m_Gates << "skip " << sizeof(Mantissa) * 8 << ' ' << m_Pos << ' ' << stage << ' '
+                     << Margin(this->m_Table.GetLAStages()[stage].LAThresholdC, dc) << '\n';
+        return skip;
+    }
+    auto
+    getLA(uint32_t base, Complex dz, const Complex &dc, uint32_t j, uint32_t n, uint32_t cap)
+    {
+        auto step = Probe<HDRFloat<Mantissa>, Mantissa>::getLA(base, dz, dc, j, n, cap);
+        if (step.unusable && m_Gates) {
+            const auto &row = this->m_Table.GetLAs()[base + j];
+            const bool fits = row.LAi.StepLength <= cap - n;
+            const bool prepared = this->m_Trace.m_Stages.back().m_Prepared;
+            *m_Gates << "deny " << sizeof(Mantissa) * 8 << ' ' << m_Pos << ' ' << n << ' ' << m_Level
+                     << ' ' << j << ' '
+                     << (!fits      ? "fuel"
+                         : prepared ? "z"
+                                    : "c")
+                     << ' ' << (prepared ? Margin(row.LAThreshold, step.newDzDeep) : 0) << ' '
+                     << Margin(row.LAThresholdC, dc) << '\n';
+        }
+        return step;
+    }
+    PathReader(Table &table,
+               Table &native,
+               PixelTrace &trace,
+               std::vector<uint64_t> &path,
+               bool record,
+               uint32_t truth)
+        : Probe<HDRFloat<Mantissa>, Mantissa>{table, native, nullptr, trace}, m_Path(path),
+          m_Record(record), m_Truth(truth)
+    {
+    }
+    void
+    InitializePixel(uint32_t cap, Complex dc, uint32_t &n, Complex &dz, PathReader &)
+    {
+        Probe<HDRFloat<Mantissa>, Mantissa>::InitializePixel(cap, dc, n, dz, this->m_Trace);
+    }
+    void
+    LaInput(const Complex &dz, const Complex &prepared)
+    {
+        m_Dz = dz;
+        m_Prepared = prepared;
+    }
+    void
+    LaJump(uint32_t stage, uint32_t j, uint32_t start, uint32_t span, const Complex &)
+    {
+        m_Slot = j;
+        m_Stage = stage;
+        m_Begin = start;
+        m_Length = span;
+    }
+    void
+    LaOutput(const Complex &out, const Complex &z, bool reset)
+    {
+        // Stage, reset, slot, and span fit 8, 1, 31, and 24 bits on this fixture.
+        const auto id =
+            (uint64_t{m_Stage} << 56) | (uint64_t{reset} << 55) | (uint64_t{m_Slot} << 24) | m_Length;
+        if (m_Wanted.empty()) {
+            if (m_Record)
+                m_Path.push_back(id);
+            else if (m_First == SIZE_MAX && (m_Pos >= m_Path.size() || m_Path[m_Pos] != id))
+                m_First = m_Pos;
+            if (m_Reset == SIZE_MAX && reset)
+                m_Reset = m_Pos;
+            if (m_Begin + m_Length <= m_Truth)
+                m_LastSafe = m_Pos;
+        } else if (m_Wanted.contains(m_Pos)) {
+            m_Points.push_back({m_Pos,
+                                m_Stage,
+                                m_Slot,
+                                m_Begin,
+                                m_Length,
+                                this->m_Table.getLAIndex(m_Stage),
+                                m_Dz,
+                                m_Prepared,
+                                out,
+                                z,
+                                reset});
+        }
+        ++m_Pos;
+    }
+    template <class Orbit>
+    uint32_t
+    Replay(const Orbit &orbit, const Complex &dc)
+    {
+        uint32_t n = 0, index = 0;
+        Complex dz{}, z{};
+        m_Pos = 0;
+        const auto read = [&](uint32_t i) {
+            const auto &v = orbit.GetOrbitData()[i];
+            return Complex{v.x, v.y};
+        };
+        FractalShark::LA::AdvancePixel(*this,
+                                       1100100100u,
+                                       dc,
+                                       orbit.GetCountOrbitEntries() - 1,
+                                       orbit.GetPeriodMaybeZero(),
+                                       read,
+                                       n,
+                                       index,
+                                       dz,
+                                       z,
+                                       *this);
+        return n;
+    }
+};
+
+// Advance the independent MPIR state only between successive checkpoints.
+// The full trajectory is already known to survive through the target index.
+bool
+AdvanceDirect(WideZ &z, const WideZ &c, uint32_t count)
+{
+    HighPrecision xx, yy, product;
+    for (uint32_t i = 0; i < count; ++i) {
+        xx.mulFrom(z.m_X, z.m_X);
+        yy.mulFrom(z.m_Y, z.m_Y);
+        product.mulFrom(z.m_X, z.m_Y);
+        z.m_Y.addFrom(product, product);
+        z.m_Y.addFrom(z.m_Y, c.m_Y);
+        z.m_X.subFrom(xx, yy);
+        z.m_X.addFrom(z.m_X, c.m_X);
+        if (i % 4 == 0 && z.Magnitude() > 32)
+            return false;
+    }
+    return true;
+}
+
+template <class Mantissa, class Orbit>
+void
+DescribePath(const Orbit &orbit,
+             PathReader<Mantissa> &path,
+             const HDRFloatComplex<Mantissa> &dc,
+             const WideZ &c,
+             size_t mismatch,
+             std::ostream &output)
+{
+    const auto length = path.m_Pos;
+    path.m_Wanted = {0, path.m_Reset, path.m_LastSafe, length - 1};
+    if (mismatch != SIZE_MAX)
+        for (size_t step : {0u, 1u, 2u, 8u, 64u})
+            path.m_Wanted.insert(mismatch + step);
+    if (mismatch > 0 && mismatch != SIZE_MAX)
+        path.m_Wanted.insert(mismatch - 1);
+    path.m_Gates = &output;
+    const auto n = path.Replay(orbit, dc);
+    ASSERT_EQ(path.m_Pos, length);
+    const WideZ anchor{orbit.GetHiX(), orbit.GetHiY()};
+    const auto offset = WideZ::Promote(dc);
+    WideZ exact{HighPrecision{0}, HighPrecision{0}};
+    uint32_t cursor = 0;
+    auto &table = path.m_Table;
+    for (const auto &p : path.m_Points) {
+        const auto &row = table.GetLAs()[p.m_Base + p.m_Slot];
+        const auto &next = table.GetLAs()[p.m_Base + p.m_Slot + 1];
+        uint32_t start = 0;
+        for (uint32_t slot = 0; slot < p.m_Slot; ++slot)
+            start += table.GetLAs()[p.m_Base + slot].LAi.StepLength;
+        const auto dz = WideZ::Promote(p.m_Dz);
+        const auto ref = WideZ::Promote(row.Ref);
+        const auto input = ref + dz;
+        const auto delivered = WideZ::Promote(p.m_Z);
+        // Negative residual fields indicate a checkpoint after escape.
+        double incoming = -1, propagated = -1, omitted = -1, sampling = -1, coefficient = -1,
+               evaluation = -1, total = -1;
+        if (p.m_Begin + p.m_Length <= path.m_Truth) {
+            ASSERT_TRUE(AdvanceDirect(exact, c, p.m_Begin - cursor));
+            incoming = (input - exact).Magnitude();
+            ASSERT_TRUE(AdvanceDirect(exact, c, p.m_Length));
+            cursor = p.m_Begin + p.m_Length;
+            auto restarted = input;
+            const bool survived = AdvanceDirect(restarted, c, p.m_Length);
+            // First update retains the quadratic. Later updates use
+            // the evolving local reference or the actual stored samples.
+            auto z = ref;
+            auto tail = dz * (ref + ref + dz) + (c - anchor);
+            auto sampled = dz * (ref + ref + dz) + offset;
+            z = z * z + anchor;
+            bool referenceValid = true;
+            for (uint32_t j = 1; j < p.m_Length; ++j) {
+                if (z.Magnitude() > 32) {
+                    referenceValid = false;
+                    break;
+                }
+                const auto &u = orbit.GetOrbitData()[start + j];
+                const auto r = WideZ::Promote(HDRFloatComplex<Mantissa>{u.x, u.y});
+                tail = tail * (z + z) + (c - anchor);
+                sampled = sampled * (r + r) + offset;
+                z = z * z + anchor;
+            }
+            const auto ideal = z + tail;
+            const auto end = WideZ::Promote(next.Ref);
+            const auto projected = sampled + end;
+            const auto stored = dz * (ref + ref + dz) * WideZ::Promote(row.ZCoeff) +
+                                offset * WideZ::Promote(row.CCoeff) + end;
+            if (survived && referenceValid) {
+                propagated = (restarted - exact).Magnitude();
+                omitted = (ideal - restarted).Magnitude();
+                sampling = (projected - ideal).Magnitude();
+                coefficient = (stored - projected).Magnitude();
+                evaluation = (delivered - stored).Magnitude();
+            }
+            total = (delivered - exact).Magnitude();
+        }
+        const auto margin = PathReader<Mantissa>::Margin;
+        output << "row " << sizeof(Mantissa) * 8 << ' ' << n << ' ' << p.m_Index << ' ' << p.m_Begin
+               << ' ' << p.m_Stage << ' ' << p.m_Slot << ' ' << start << ' ' << p.m_Length << ' '
+               << p.m_Rebase << ' ' << margin(row.LAThreshold, p.m_Prepared) << ' '
+               << margin(row.LAThresholdC, dc) << ' ' << dz.Magnitude() << ' '
+               << WideZ::Promote(p.m_Out).Magnitude() << ' ' << incoming << ' ' << propagated << ' '
+               << omitted << ' ' << sampling << ' ' << coefficient << ' ' << evaluation << ' ' << total
+               << '\n';
+    }
+}
+
+template <class Mantissa>
+const auto *
+DiagnosticOrbit(RefOrbitCalc &calc, const Fractal &fractal)
+{
+    calc.SetPerturbationAlg(RefOrbitCalc::PerturbationAlg::STPeriodicity);
+    calc.ResetGuess((fractal.GetMinX() + fractal.GetMaxX()) / HighPrecision{2},
+                    (fractal.GetMinY() + fractal.GetMaxY()) / HighPrecision{2});
+    const auto *orbit =
+        calc.GetAndCreateUsefulPerturbationResults<uint32_t,
+                                                   HDRFloat<Mantissa>,
+                                                   Mantissa,
+                                                   PerturbExtras::Disable,
+                                                   RefOrbitCalc::Extras::IncludeLAv2>(fractal.GetPtz());
+    ASSERT_TRUE(orbit && orbit->GetLaReference() && orbit->GetCountOrbitEntries() == 900001);
+    return orbit;
+}
+
+template <class Mantissa, class Orbit>
+HDRFloatComplex<Mantissa>
+DiagnosticOffset(const Fractal &fractal, const Orbit &orbit, size_t x, size_t y)
+{
+    const auto &box = fractal.GetPtz();
+    const HDRFloat<Mantissa> dx(box.GetDeltaX(1080, 1)), dy(box.GetDeltaY(1080, 1));
+    const HDRFloat<Mantissa> centerX(orbit.GetHiX() - box.GetMinX()),
+        centerY(orbit.GetHiY() - box.GetMaxY());
+    return HDRFloatComplex<Mantissa>{dx * HDRFloat<Mantissa>(static_cast<Mantissa>(x)) - centerX,
+                                     -dy * HDRFloat<Mantissa>(static_cast<Mantissa>(y)) - centerY};
+}
+
+void
+DiagnosePrecision()
+{
+    MPIRPrecision restore(HighPrecision::defaultPrecisionInBits());
+    Fractal fractal(8, 8, nullptr, false, UINT64_MAX, true, GpuMode::Disabled);
+    fractal.GetRenderPool()->Drain();
+    fractal.SetResultsAutosave(AddPointOptions::DontSave);
+    SetStudyView(fractal, 25);
+    LAParameters parameters;
+    parameters.SetThreading(LAParameters::LAThreadingAlgorithm::MultiThreaded);
+    fractal.GetLAParameters() = parameters;
+    RefOrbitCalc first(fractal, UINT64_MAX), second(fractal, UINT64_MAX);
+    const auto *single = DiagnosticOrbit<float>(first, fractal);
+    const auto *dbl = DiagnosticOrbit<double>(second, fractal);
+    auto &base32 = *single->GetLaReference();
+    auto &base64 = *dbl->GetLaReference();
+    const auto settings = TableSetting{-3, -6, -24, -24}.Parameters(parameters);
+    PathReader<float>::Table small32{settings, AddPointOptions::DontSave, L"", L""};
+    PathReader<double>::Table small64{settings, AddPointOptions::DontSave, L"", L""};
+    small32.GenerateApproximationData(*single, single->GetMaxRadius(), false);
+    small64.GenerateApproximationData(*dbl, dbl->GetMaxRadius(), false);
+    ASSERT_TRUE(small32.ValidateTables() && small64.ValidateTables());
+    const auto &box = fractal.GetPtz();
+    // Compute native offsets at the same coordinate precision used for
+    // rendering. Only the independent replay uses 448-bit arithmetic.
+    std::ifstream probes(std::filesystem::path(TestFramework::CurrentOptions().OutputDirectory) /
+                         "probes-25.txt");
+    struct Target {
+        size_t m_X, m_Y;
+        uint32_t m_Truth, m_Stress;
+        HDRFloatComplex<float> m_Single;
+        HDRFloatComplex<double> m_Double;
+    };
+    std::vector<Target> targets;
+    size_t x, y;
+    uint32_t truth, stress;
+    while (probes >> x >> y >> truth >> stress) {
+        ASSERT_TRUE(x < 1080 && y < 1080 && truth <= 1100100100 && stress <= 1);
+        targets.push_back({x,
+                           y,
+                           truth,
+                           stress,
+                           DiagnosticOffset<float>(fractal, *single, x, y),
+                           DiagnosticOffset<double>(fractal, *dbl, x, y)});
+    }
+    ASSERT_TRUE(probes.eof() && !targets.empty());
+
+    // Set the shared precision once, and join before restoring it. Each
+    // worker owns its trace. Futures propagate assertion failures to the
+    // test runner. Keep output ordered even for very long escape histories.
+    MPIRPrecision precision(448);
+    std::vector<std::string> results(targets.size());
+    std::atomic_size_t next{0};
+    const auto worker = [&] {
+        for (size_t i = next++; i < targets.size(); i = next++) {
+            const auto &[px, py, t, selected, a, b] = targets[i];
+            const WideZ c{box.GetMinX() + box.GetDeltaX(1080, 1) * HighPrecision{px},
+                          box.GetMaxY() - box.GetDeltaY(1080, 1) * HighPrecision{py}};
+            std::ostringstream out;
+            out.precision(17);
+            for (bool small : {false, true}) {
+                PixelTrace left, right;
+                std::vector<uint64_t> path;
+                PathReader<float> p(small ? small32 : base32, base32, left, path, true, t);
+                PathReader<double> q(small ? small64 : base64, base64, right, path, false, t);
+                const auto h32 = p.Replay(*single, a), h64 = q.Replay(*dbl, b);
+                const size_t firstMismatch =
+                    q.m_First != SIZE_MAX ? q.m_First
+                                          : (p.m_Pos == q.m_Pos ? SIZE_MAX : std::min(p.m_Pos, q.m_Pos));
+                out << "pair " << px << ' ' << py << ' ' << t << ' ' << selected << ' ' << small << ' '
+                    << h32 << ' ' << h64 << ' ' << p.m_Pos << ' ' << q.m_Pos << ' ' << firstMismatch
+                    << '\n';
+                DescribePath(*single, p, a, c, firstMismatch, out);
+                DescribePath(*dbl, q, b, c, firstMismatch, out);
+            }
+            results[i] = std::move(out).str();
+        }
+    };
+    std::vector<std::future<void>> jobs;
+    for (size_t i = 1; i < targets.size() && i < std::thread::hardware_concurrency(); ++i)
+        jobs.push_back(std::async(std::launch::async, worker));
+    worker();
+    for (auto &job : jobs)
+        job.get();
+    std::ofstream file(RenderTests::OutputDirectory() / "rounding-25.txt");
+    for (const auto &result : results)
+        file << result;
+    file.flush();
+    ASSERT_TRUE(file.good());
+}
+
 } // namespace
+
+namespace {
+
+template <class Mantissa>
+void
+CheckLAv3Construction(size_t view)
+{
+    // Use the actual production lookup, including cache replacement. Compare
+    // with an independent construction using the literal study settings.
+    using Sample = HDRFloat<Mantissa>;
+    using Table = LAReference<uint32_t, Sample, Mantissa, PerturbExtras::Disable>;
+    MPIRPrecision restore(HighPrecision::defaultPrecisionInBits());
+    Fractal fractal(8, 8, nullptr, false, UINT64_MAX, true, GpuMode::Disabled);
+    fractal.GetRenderPool()->Drain();
+    fractal.SetResultsAutosave(AddPointOptions::DontSave);
+    SetStudyView(fractal, view);
+    fractal.GetLAParameters() = LAParameters{};
+    RefOrbitCalc calculator(fractal, UINT64_MAX);
+    calculator.SetPerturbationAlg(RefOrbitCalc::PerturbationAlg::STPeriodicity);
+    calculator.ResetGuess((fractal.GetMinX() + fractal.GetMaxX()) / HighPrecision{2},
+                          (fractal.GetMinY() + fractal.GetMaxY()) / HighPrecision{2});
+    const auto acquire = [&]<RefOrbitCalc::Extras Policy>() {
+        return calculator.GetAndCreateUsefulPerturbationResults<uint32_t,
+                                                                Sample,
+                                                                Mantissa,
+                                                                PerturbExtras::Disable,
+                                                                Policy>(fractal.GetPtz());
+    };
+    constexpr auto v2 = RefOrbitCalc::Extras::IncludeLAv2;
+    constexpr auto v3 = RefOrbitCalc::Extras::IncludeLAv3;
+    const auto *orbit = acquire.template operator()<v3>();
+    ASSERT_TRUE(orbit && orbit->GetLaReference());
+    auto &table = *orbit->GetLaReference();
+    const auto settings = TableSetting{-2, -5, -24, -24}.Parameters(LAParameters{});
+    ASSERT_TRUE(table.MatchesConstruction(settings, true, false));
+    ASSERT_TRUE(table.IsValid() && table.ValidateTables());
+    Table control{settings, AddPointOptions::DontSave, L"", L""};
+    control.GenerateApproximationData(*orbit, orbit->GetMaxRadius(), false);
+    ASSERT_EQ(control.GetLAStageCount(), table.GetLAStageCount());
+    ASSERT_EQ(control.GetLAs().GetSize(), table.GetLAs().GetSize());
+    if (view == 25)
+        ASSERT_EQ(table.GetLAs().GetSize(), size_t{150589});
+    for (size_t i = 0; i < table.GetLAs().GetSize(); ++i) {
+        const auto &a = table.GetLAs()[i];
+        const auto &b = control.GetLAs()[i];
+        ASSERT_EQ(a.LAi.StepLength, b.LAi.StepLength);
+        ASSERT_EQ(a.LAi.NextStageLAIndex, b.LAi.NextStageLAIndex);
+        ASSERT_TRUE(a.LAThreshold == b.LAThreshold && a.LAThresholdC == b.LAThresholdC);
+        ASSERT_TRUE(a.Ref == b.Ref && a.ZCoeff == b.ZCoeff && a.CCoeff == b.CCoeff);
+    }
+
+    // Compare the kernel's traversal with the instrumented study path.
+    // Stop at the scalar handoff, without replaying billion-update tails.
+    struct HostTable {
+        Table &source;
+        const auto &
+        Row(uint32_t stage, uint32_t slot) const
+        {
+            return source.GetLAs()[source.getLAIndex(stage) + slot];
+        }
+    };
+    const auto readOrbit = [&](uint32_t i) {
+        const auto &z = orbit->GetOrbitData()[i];
+        return HDRFloatComplex<Mantissa>{z.x, z.y};
+    };
+    const auto length = orbit->GetCountOrbitEntries() - 1;
+    const auto limit = static_cast<uint32_t>(2 * length + 1);
+    for (const auto &dc : {HDRFloatComplex<Mantissa>{Sample{0}, Sample{0}},
+                           HDRFloatComplex<Mantissa>{orbit->GetMaxRadius(), Sample{0}}}) {
+        uint32_t count = 0, cursor = 0, expected = 0, expectedCursor = 0;
+        HDRFloatComplex<Mantissa> delta{}, expectedDelta{}, z{};
+        table.InitializePixel(limit, dc, count, delta);
+        FractalShark::LAv3::Traverse(HostTable{table}, limit, dc, count, cursor, delta);
+        FractalShark::LA::AdvancePixel(control,
+                                       limit,
+                                       dc,
+                                       static_cast<uint32_t>(length),
+                                       orbit->GetPeriodMaybeZero(),
+                                       readOrbit,
+                                       expected,
+                                       expectedCursor,
+                                       expectedDelta,
+                                       z);
+        ASSERT_EQ(count, expected);
+        ASSERT_TRUE(SameState(delta, expectedDelta));
+        if (count < limit)
+            ASSERT_EQ(cursor, expectedCursor);
+    }
+
+    if (view == 5) {
+        const auto generation = orbit->GetGenerationNumber();
+        ASSERT_EQ(acquire.template operator()<v3>()->GetGenerationNumber(), generation);
+        const auto *baseline = acquire.template operator()<v2>();
+        ASSERT_TRUE(baseline->GetLaReference()->MatchesConstruction(LAParameters{}, false, false));
+        const auto nativeGeneration = baseline->GetGenerationNumber();
+        ASSERT_TRUE(nativeGeneration != generation);
+        const auto *again = acquire.template operator()<v3>();
+        ASSERT_TRUE(again->GetGenerationNumber() != nativeGeneration);
+        ASSERT_TRUE(again->GetLaReference()->MatchesConstruction(settings, true, false));
+        fractal.GetLAParameters().AdjustLAThresholdScaleExponent(-1);
+        const auto adjusted = FractalShark::LAv3::ConstructionParameters(fractal.GetLAParameters());
+        ASSERT_TRUE(acquire.template operator()<v3>()->GetLaReference()->MatchesConstruction(
+            adjusted, true, false));
+    }
+}
+
+} // namespace
+
+TEST(LAv3_Construction)
+{
+    for (size_t view : {5, 14, 25, 28}) {
+        CheckLAv3Construction<float>(view);
+        CheckLAv3Construction<double>(view);
+    }
+}
+
+TEST(LAConstruction25Rounding)
+{
+    if (TestFramework::CurrentOptions().ExportCpuProofTraces)
+        DiagnosePrecision();
+}
+
+TEST(LAConstruction25Witnesses)
+{
+    if (TestFramework::CurrentOptions().ExportCpuProofTraces)
+        TradeWitnesses();
+}
+
+TEST(LAConstruction25Refine32)
+{
+    if (TestFramework::CurrentOptions().ExportCpuProofTraces)
+        CaptureConstruction<HDRFloat<float>, float>(25, "hdr32", Study::Refine);
+}
+
+TEST(LAConstruction25Refine64)
+{
+    if (TestFramework::CurrentOptions().ExportCpuProofTraces)
+        CaptureConstruction<HDRFloat<double>, double>(25, "hdr64", Study::Refine);
+}
+
+TEST(LAConstruction25Validate32)
+{
+    if (TestFramework::CurrentOptions().ExportCpuProofTraces)
+        CaptureConstruction<HDRFloat<float>, float>(25, "hdr32", Study::Validate);
+}
+
+TEST(LAConstruction25Validate64)
+{
+    if (TestFramework::CurrentOptions().ExportCpuProofTraces)
+        CaptureConstruction<HDRFloat<double>, double>(25, "hdr64", Study::Validate);
+}
+
+TEST(LAConstruction25Grid32)
+{
+    if (TestFramework::CurrentOptions().ExportCpuProofTraces)
+        CaptureConstruction<HDRFloat<float>, float>(25, "hdr32", Study::Search);
+}
+
+TEST(LAConstruction25Grid64)
+{
+    if (TestFramework::CurrentOptions().ExportCpuProofTraces)
+        CaptureConstruction<HDRFloat<double>, double>(25, "hdr64", Study::Search);
+}
 
 TEST(LAConstructionNativeTables)
 {
@@ -1027,11 +2190,118 @@ TEST(LAConstructionNativeTables)
     }
     std::filesystem::create_directories(RenderTests::OutputDirectory());
     for (size_t view : {5, 14, 28, 25}) {
-        CaptureConstruction<HDRFloat<float>, float>(view, "hdr32");
-        CaptureConstruction<HDRFloat<double>, double>(view, "hdr64");
+        CaptureConstruction<HDRFloat<float>, float>(view, "hdr32", Study::Grid);
+        CaptureConstruction<HDRFloat<double>, double>(view, "hdr64", Study::Grid);
         if (view == 25) {
-            CaptureConstruction<float, float>(view, "fp32");
-            CaptureConstruction<double, double>(view, "fp64");
+            CaptureConstruction<float, float>(view, "fp32", Study::Grid);
+            CaptureConstruction<double, double>(view, "fp64", Study::Grid);
         }
+    }
+}
+
+// The long scalar tails are a separate fixture so an investigation of
+// the other panels need not repeat billions of View 25 attempts.
+TEST(LAConstructionCoverage25)
+{
+    if (!TestFramework::CurrentOptions().ExportCpuProofTraces)
+        return;
+    CaptureConstruction<HDRFloat<float>, float>(25, "hdr32", Study::Coverage);
+    CaptureConstruction<HDRFloat<double>, double>(25, "hdr64", Study::Coverage);
+    CaptureConstruction<float, float>(25, "fp32", Study::Coverage);
+    CaptureConstruction<double, double>(25, "fp64", Study::Coverage);
+}
+
+TEST(LAConstructionAccuracy)
+{
+    if (!TestFramework::CurrentOptions().ExportCpuProofTraces)
+        return;
+    for (size_t view : {5, 25, 14})
+        AccuracyWitnesses(view);
+}
+
+TEST(LAConstructionSpatial)
+{
+    if (!TestFramework::CurrentOptions().ExportCpuProofTraces)
+        return;
+    for (size_t view : {5, 25, 14}) {
+        CaptureConstruction<HDRFloat<float>, float>(view, "hdr32", Study::Spatial);
+        CaptureConstruction<HDRFloat<double>, double>(view, "hdr64", Study::Spatial);
+        if (view == 25) {
+            CaptureConstruction<float, float>(view, "fp32", Study::Spatial);
+            CaptureConstruction<double, double>(view, "fp64", Study::Spatial);
+        }
+    }
+}
+
+TEST(LAConstructionCoverageAT)
+{
+    if (!TestFramework::CurrentOptions().ExportCpuProofTraces)
+        return;
+    for (size_t view : {5, 14}) {
+        CaptureConstruction<HDRFloat<float>, float>(view, "hdr32", Study::Coverage);
+        CaptureConstruction<HDRFloat<double>, double>(view, "hdr64", Study::Coverage);
+    }
+}
+
+// Keep the non-square control independently reproducible at the pitch
+// of the GPU.ViewPrecisionWitness capture.
+TEST(LAConstructionCoverage28)
+{
+    if (!TestFramework::CurrentOptions().ExportCpuProofTraces)
+        return;
+    CaptureConstruction<HDRFloat<float>, float>(28, "hdr32", Study::Coverage);
+    CaptureConstruction<HDRFloat<double>, double>(28, "hdr64", Study::Coverage);
+}
+
+TEST(LAConstructionSpatial28)
+{
+    if (!TestFramework::CurrentOptions().ExportCpuProofTraces)
+        return;
+    AccuracyWitnesses(28);
+    CaptureConstruction<HDRFloat<float>, float>(28, "hdr32", Study::Spatial);
+    CaptureConstruction<HDRFloat<double>, double>(28, "hdr64", Study::Spatial);
+}
+
+// Freeze the largest HDR32 grid discrepancy in each affected View 25
+// warp. These targeted witnesses are deliberately separate from training
+// and from the unweighted viewport comparison. Run once for all formats.
+TEST(LAConstructionAnchors)
+{
+    if (!TestFramework::CurrentOptions().ExportCpuProofTraces)
+        return;
+    MPIRPrecision restore(HighPrecision::defaultPrecisionInBits());
+    Fractal fractal(8, 8, nullptr, false, UINT64_MAX, true, GpuMode::Disabled);
+    fractal.GetRenderPool()->Drain();
+    fractal.View(25, false);
+    fractal.SetIterType(IterTypeEnum::Bits32);
+    fractal.ResetDimensions(1080, 1080, 1);
+    const auto cap = fractal.GetNumIterations<uint32_t>();
+    ASSERT_EQ(cap, 1'100'100'100u);
+    const std::vector<std::pair<size_t, size_t>> points{{1063, 810},
+                                                        {732, 361},
+                                                        {563, 538},
+                                                        {140, 135},
+                                                        {412, 135},
+                                                        {659, 135},
+                                                        {928, 134},
+                                                        {140, 405},
+                                                        {937, 405},
+                                                        {138, 675},
+                                                        {941, 675},
+                                                        {132, 945},
+                                                        {413, 945},
+                                                        {671, 945},
+                                                        {942, 945},
+                                                        {407, 405},
+                                                        {662, 404},
+                                                        {410, 675},
+                                                        {661, 675}};
+    std::ofstream out(RenderTests::OutputDirectory() / "anchors-25.txt");
+    for (uint32_t bits : {256u, 448u}) {
+        const auto results = ReplayDirect(fractal, 1, points, bits, cap, cap);
+        for (size_t i = 0; i < points.size(); ++i)
+            out << bits << ' ' << points[i].first << ' ' << points[i].second << ' ' << results[i]
+                << std::endl;
+        ASSERT_TRUE(out.good());
     }
 }

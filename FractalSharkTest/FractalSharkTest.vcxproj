@@ -61,6 +61,7 @@
     <ClCompile Include="TestTestFramework.cpp" />
     <ClCompile Include="TestLAEvaluation.cpp" />
     <ClCompile Include="TestCpuRenderProof.cpp" />
+    <ClInclude Include="QuadraticStudy.h" />
     <ClCompile Include="TestLAConstruction.cpp" />
     <ClCompile Include="TestLAStorage.cpp" />
     <ClCompile Include="TestBLA.cpp" />

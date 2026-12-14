@@ -44,6 +44,10 @@ static const ::FractalShark::Node menu[] = {
 
     FS_POPUP0(
         L"Navigate",
+        ::FractalShark::Item(L"Show Julia Orbit", ::FractalShark::FractalCommand::ShowJuliaOrbit),
+        ::FractalShark::Item(L"Show Mandelbrot Iterations",
+                             ::FractalShark::FractalCommand::ShowMandelbrotIterations),
+        ::FractalShark::Sep(),
         ::FractalShark::Item(L"Back", ::FractalShark::FractalCommand::Back),
         ::FractalShark::Sep(),
         ::FractalShark::Item(L"Center View Here", ::FractalShark::FractalCommand::CenterView),

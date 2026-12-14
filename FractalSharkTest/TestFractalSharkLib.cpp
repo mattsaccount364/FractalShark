@@ -1253,3 +1253,77 @@ TEST(FractalSharkLib_PngEncodingKeepsRgb16ForSimpleImages)
     ASSERT_TRUE(legacy.size() >= 33);
     ASSERT_TRUE(legacy[24] <= 8);
 }
+
+TEST(Julia_Density)
+{
+    FractalShark::OrbitDensity density(8, 4, -4, 2, 8, 4);
+    density.Add(-4, 2);
+    density.Add(0, 0);
+    density.Add(0, 0);
+    density.Add(4, 0);
+    density.Add(0, -2);
+    density.Add(std::numeric_limits<double>::quiet_NaN(), 1);
+    ASSERT_EQ(density.Hits()[0], uint64_t{1});
+    ASSERT_EQ(density.Hits()[20], uint64_t{2});
+    uint64_t total = 0;
+    for (auto hits : density.Hits())
+        total += hits;
+    ASSERT_EQ(total, uint64_t{3});
+    std::vector<Color16> pixels;
+    density.Colorize(pixels);
+    ASSERT_TRUE(pixels[20].r > pixels[0].r && pixels[0].g > pixels[1].g);
+}
+
+TEST(Julia_QueuedRoundTrip)
+{
+    Fractal fractal(32, 32, nullptr, false, UINT64_MAX, true, GpuMode::Disabled);
+    auto &pool = *fractal.GetRenderPool();
+    pool.Drain();
+    ASSERT_TRUE(fractal.SetRenderAlgorithm(
+        GetRenderAlgorithmTupleEntry(RenderAlgorithmEnum::Cpu64PerturbedBLA)));
+    fractal.SetNumIterations<uint32_t>(128);
+    const auto original = fractal.GetPtz();
+    // No intervening waits. The entry must retain the render it depends on.
+    auto source = fractal.EnqueueRender("source");
+    auto enter = pool.EnqueueDisplay(true);
+    fractal.EnqueueNavigation("pan", [](Fractal &f) { f.PanByFraction(0.1, 0); }, true);
+    fractal.EnqueueNavigation("zoom", [](Fractal &f) { f.ZoomAtCenter(-0.3); }, true);
+    fractal.EnqueueNavigation("resize", [](Fractal &f) { f.ResetDimensions(48, 24, UINT32_MAX); }, true);
+    auto restore = pool.EnqueueDisplay(false);
+    pool.Drain();
+    ASSERT_TRUE(source.IsReady() && enter.IsReady() && restore.IsReady());
+    ASSERT_FALSE(fractal.JuliaRequested());
+    ASSERT_TRUE(fractal.GetMinX() == original.GetMinX());
+    ASSERT_EQ(fractal.GetCurIters().m_OutputWidth, size_t{32});
+    RenderFrame first{}, julia{}, resized{}, last{};
+    ASSERT_TRUE(RenderOverlayTestAccess::PopFrame(pool, 0, first));
+    ASSERT_TRUE(RenderOverlayTestAccess::PopFrame(pool, 1, julia));
+    ASSERT_TRUE(julia.ViewState && julia.ViewState->Julia && julia.ColorData);
+    ASSERT_TRUE(julia.ViewState->Ptz.GetPtX() == HighPrecision{0});
+    ASSERT_TRUE(RenderOverlayTestAccess::PopFrame(pool, 4, resized));
+    ASSERT_TRUE(resized.ViewState && resized.ViewState->Julia);
+    ASSERT_EQ(resized.OutputWidth, size_t{48});
+    ASSERT_TRUE(RenderOverlayTestAccess::PopFrame(pool, 5, last));
+    ASSERT_TRUE(last.ViewState && !last.ViewState->Julia && first.ColorData && last.ColorData);
+    for (size_t i = 0; i < 32 * 32; ++i) {
+        ASSERT_EQ(first.ColorData[i].r, last.ColorData[i].r);
+        ASSERT_EQ(first.ColorData[i].g, last.ColorData[i].g);
+        ASSERT_EQ(first.ColorData[i].b, last.ColorData[i].b);
+    }
+    pool.EnqueueDisplay(true);
+    pool.EnqueueDisplay(false);
+    pool.EnqueueDisplay(true);
+    pool.EnqueueDisplay(false);
+    pool.Drain();
+    ASSERT_FALSE(fractal.JuliaRequested());
+}
+
+TEST(Julia_NoReference)
+{
+    Fractal fractal(16, 16, nullptr, false, UINT64_MAX, true, GpuMode::Disabled);
+    auto &pool = *fractal.GetRenderPool();
+    pool.EnqueueDisplay(true);
+    pool.Drain();
+    ASSERT_FALSE(fractal.JuliaRequested());
+    ASSERT_FALSE(fractal.CanShowJulia());
+}

@@ -6,6 +6,10 @@ import FractalSharkProofs.ReferenceOrbit.LAv3Mantissa
 import FractalSharkProofs.ReferenceOrbit.LAv3ScreenCost
 import FractalSharkProofs.ReferenceOrbit.LAv3ScalarScreen
 import FractalSharkProofs.ReferenceOrbit.GPU.ShadowComparison
+import FractalSharkProofs.ReferenceOrbit.LAv3NativePipeline
+import FractalSharkProofs.ReferenceOrbit.QuadraticEndpoint
+import FractalSharkProofs.ReferenceOrbit.QuadraticCost
+import FractalSharkProofs.ReferenceOrbit.JuliaOrbit
 import Mathlib.Tactic.NormNum
 
 namespace FractalSharkProofs.ReferenceOrbit.LAv3
@@ -89,5 +93,77 @@ example :
 #print axioms Scalar.change_scale
 #print axioms Scalar.ties
 #print axioms Scalar.fused_witness
+
+#print axioms Online.online_eq
+#print axioms Online.downstream
+#print axioms Online.counter
+#print axioms Online.plain_at
+#print axioms Online.initialize_eq
+#print axioms NativePipeline.detector
+#print axioms NativePipeline.strict_change
+#print axioms NativePipeline.clipping
+#print axioms NativePipeline.address
+#print axioms NativePipeline.monotone_origin
+#print axioms NativePipeline.actual_gate
+#print axioms NativePipeline.actual_domain
+#print axioms NativePipeline.rendered
+#print axioms QA.identities
+#print axioms QA.associative
+#print axioms QA.join_associative
+#print axioms QA.recurrence
+#print axioms QA.direct_merge
+#print axioms QA.linear_agreement
+#print axioms QA.two_exact
+#print axioms QA.derivatives
+#print axioms QA.omission
+#print axioms QA.homogeneous
+#print axioms QA.factored
+#print axioms QA.rank_one
+#print axioms QA.transformed
+#print axioms QA.reduced_decode
+#print axioms QA.cancellation
+#print axioms QA.period_two
+#print axioms QA.neutral
+#print axioms QA.parts
+#print axioms QA.propagate
+#print axioms QA.scaled_step
+#print axioms QA.cubic
+#print axioms QA.shift_iff
+#print axioms QA.tighter
+#print axioms QA.all_prefixes
+#print axioms QA.origin
+#print axioms QA.minibrot
+#print axioms QA.misiurewicz
+#print axioms QA.repelling
+#print axioms QA.parabolic
+#print axioms QA.critical_gain
+#print axioms QA.three_error
+#print axioms QA.reversal
+#print axioms QA.trapping
+#print axioms QA.unavoidable_floor
+#print axioms QA.quadratic_charge
+#print axioms QA.break_even
+#print axioms QA.safe_selection
+#print axioms QA.cache_reversal
+#print axioms QA.illustrative_shifts
+#print axioms QA.orbit_delta
+#print axioms QA.endpoint
+#print axioms QA.matching_pixel
+#print axioms NativeCost.cycles_iff
+#print axioms NativeCost.long_grids
+#print axioms NativeCost.short_grids
+#print axioms NativeCost.paired_iff
+#print axioms NativeCost.view5_limit
+#print axioms NativeCost.view14_limit
+#print axioms EndpointDisk.zero
+#print axioms EndpointDisk.difference
+#print axioms EndpointDisk.inverse
+#print axioms EndpointDisk.pixels
+#print axioms JuliaOrbit.address
+#print axioms JuliaOrbit.conservation
+#print axioms JuliaOrbit.reorder
+#print axioms JuliaOrbit.color
+#print axioms JuliaOrbit.late
+#print axioms JuliaOrbit.restore
 
 end FractalSharkProofs.ReferenceOrbit.LAv3

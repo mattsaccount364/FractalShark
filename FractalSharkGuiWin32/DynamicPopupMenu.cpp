@@ -61,7 +61,8 @@ UINT
 DynamicPopupMenu::GetEnabledState(const Node &n, const IMenuState &state) noexcept
 {
     // Convert Rule evaluation into MFS state.
-    const bool enabled = state.IsEnabled(n.enableRule);
+    const bool enabled =
+        state.IsEnabled(n.enableRule) && (n.kind != Kind::Item || state.CommandEnabled(n.id));
     return enabled ? MFS_ENABLED : MFS_DISABLED;
 }
 

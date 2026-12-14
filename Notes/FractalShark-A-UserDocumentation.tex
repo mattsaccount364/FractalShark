@@ -68,6 +68,23 @@ The Linux application requires a working X display and GLX/OpenGL
 implementation. GPU algorithms additionally require supported NVIDIA CUDA
 hardware; CPU algorithms remain available when GPU rendering is bypassed.
 
+\paragraph{Exploring the stored Julia orbit.}
+After a render that retains a reference, choose \emph{Navigate} and
+\emph{Show Julia Orbit}. The orbit fills the display with a view centered
+on zero. Pan, recenter, or zoom to inspect it at the original reference
+parameter \(c\). Cyan marks a single visit. Repeated visits move through
+gold toward white on a logarithmic scale. Saving the current image saves
+the displayed density.
+
+Only the stored critical orbit is available. A periodic reference may
+show just a few points, and a compressed reference may show only widely
+spaced absolute waypoints. No missing iterations are generated. The
+picture therefore cannot generally show the entire Julia boundary.
+Choose \emph{Show Mandelbrot Iterations} under \emph{Navigate} to return
+to the retained Mandelbrot counts. The two views have independent
+coordinates. See \cref{subsec:julia-orbit-display} for the ordering of
+queued changes.
+
 \subsubsection{Menu Structure and Behavior}
 
 The popup menu is organized into logical groups and submenus. Items fall into

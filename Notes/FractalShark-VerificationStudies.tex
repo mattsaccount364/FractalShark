@@ -1,0 +1,3251 @@
+\section{Reference and rendering precision calculations}
+\label{sec:proof-precision-design}
+The bounds of \cref{sec:proof-cpu-reference,sec:proof-scalar-chain}
+can be inverted or evaluated for a viewport. The following results
+distinguish a sufficient analytic precision from a measured success
+at selected samples.
+
+\subsection{Viewport scale and CPU limb count}
+\label{subsec:reference-orbit-proof-viewport}
+
+Expressing error in sample spacings makes the tolerance depend on what
+the renderer is asked to resolve. A deeper zoom, larger output, or denser
+antialiasing grid can require more limbs for the same orbit.
+
+The spacings \(h_x,h_y\) of the calculation grid come from the full
+horizontal and vertical spans divided by \(sW\) and \(sH\), respectively,
+where \(W\times H\) is the output size and \(s\) is the supersampling factor
+per axis. See \cref{sec:mapping,subsec:ref-orbit-view-bounds} and
+\eqref{eq:periodicity-pixel-spacing}. For a chosen fraction \(0<\eta\le1\),
+set \(T=\eta\min(h_x,h_y)\). The theorem \code{Viewport.sampleError\_le}
+shows that an orbit error \(\varepsilon\) with \(\lVert\varepsilon\rVert_1\le T\)
+satisfies
+\begin{equation}
+  \frac{|\Re\varepsilon|}{h_x}+\frac{|\Im\varepsilon|}{h_y}\le\eta .
+  \label{eq:reference-orbit-proof-sample-error}
+\end{equation}
+This comparison uses the parameter grid as a unit of length for the orbit
+error. Image displacement and escape decisions involve additional dynamics.
+
+\paragraph{An error bound for a given precision.}
+Choose a fixed error ceiling \(\overline T\) and let \(C\) cap the states
+whose errors are propagated. For the reference orbit, \(C=S\). Use the
+amplification \(A=2C+\overline T\), and define \(G_m(A)=\sum_{k=0}^{m-1}A^k\)
+for \(m=n_{\max}-1\) when \(n_{\max}\ge1\). Let \(c_{\mathrm{in}}\) be the
+represented reference coordinate supplied to MPIR, \(M\) an upper bound
+on \(\lVert c_{\mathrm{in}}\rVert_1\), and \(\beta\) an upper bound on
+\(\lVert c_{\mathrm{in}}-c_\star\rVert_1\). The working parameter
+\(\widetilde c_\star\) has norm at most \(M\). The coordinate copy contributes
+at most \(uM\), so the discrepancy in \eqref{eq:reference-orbit-proof-orbit-bound}
+is bounded by \(\beta+uM\).
+
+Substituting these bounds into the affine formula gives the split checked
+by \code{mpirViewportBound\_split}.
+\begin{align}
+  V_A &= A^m+G_m(A), \notag\\
+  E_{\mathrm{input}} &= V_A\beta,
+  & J &= V_A M+G_m(A)(KS^2+2M), \notag\\
+  E &= E_{\mathrm{input}}+2^{-P}J.
+  \label{eq:reference-orbit-proof-limb-budget}
+\end{align}
+At \(n_{\max}=0\) the bound is zero, and at \(n_{\max}=1\) only the parameter
+contributes. When \(E\le\overline T\), the amplification used to obtain
+\(E\) is valid throughout the prefix. The additional comparison \(E\le T\)
+certifies \eqref{eq:reference-orbit-proof-sample-error} at each index.
+
+With \(L=\min(\overline T,T)-E_{\mathrm{input}}\), the equivalent
+precision check is \(J\le 2^P L\). For \(J>0\) and \(L>0\), the smallest
+sufficient internal limb count is the first \(t\ge2\) for which
+\(2^{64(t-1)}L\ge J\). If \(L\le0\), a positive \(J\) prevents this check
+from passing at any finite precision. An extra limb divides the MPIR
+contribution by \(2^{64}\) at fixed \(J\). The bound on the original input
+must be established separately.
+
+For a centered square-pixel view with vertical half-height \(R_{\max}\),
+the grid spacing is \(2R_{\max}/(sH)\). The lower radius for the sample
+budget is therefore \(sH E/(2\eta)\) at fixed caps and limb count.
+The proof uses the half-height of the exact viewport, whose geometric role
+corresponds to \code{GetMaxRadius()}.
+
+\paragraph{How the current CPU request spends its guard bits.}
+The heuristic in \cref{par:precision-heuristics} extracts exponents
+\(e_x,e_y\) from the full spans via \code{HDRFloat<double>} and
+\code{mpf\_get\_2exp\_d}. It requests \(b=d+g\), where
+\(d=\max(|e_x|,|e_y|)\) and \(g\) is 120 bits in the standard path or
+800 bits when authoritative reuse is requested. The viewport setter
+installs the default used by \code{mpf\_init} in ST and MT3. In the
+64-bit MPIR model, \(t=1+\lceil\max(53,b)/64\rceil\) is the internal
+\code{\_mp\_prec}, with \(P=64(t-1)\) reported bits. For an overridden
+default, the certificate uses the precision of the initialized buffers.
+
+When the extracted exponents give lower span bounds \(2^{e_x-1}\) and
+\(2^{e_y-1}\), both spans are at least \(2^{-d-1}\). Hence the smaller
+pitch is at least \(2^{-d-1}/(s\max(W,H))\).
+For \(\beta=0\), the theorem \code{Viewport.cpu\_roundoff\_le\_budget}
+proves that the following sufficient guard-bit condition gives \(E\le T\).
+\begin{equation}
+  2s\max(W,H)J \le \eta\,2^{g+r},\qquad r=P-b .
+  \label{eq:reference-orbit-proof-cpu-guard}
+\end{equation}
+The check \(E\le\overline T\) still applies. The guard budget covers grid
+density, the requested fraction of a sample, and orbit amplification.
+The precision-selection routine supplies the request, while the Lean
+criterion uses the extracted exponent bounds and the modeled orbit
+prefix to determine whether that request is sufficient.
+
+\subsection{Selecting sufficient MPIR precision from a viewport}
+\label{subsec:reference-orbit-proof-precision-estimator}
+
+The calculator turns the error analysis into a precision request that
+can be evaluated for a particular view. Its exact-orbit enclosures include
+the amplification along that reference and give a sufficient working
+precision for the specified prefix.
+
+The standalone calculator selects the MPIR request before running the CPU
+orbit. Run the examples from \code{FractalSharkLean}.
+\begin{lstlisting}
+lake exe orbit-precision examples/viewport-st.json
+lake exe orbit-precision examples/viewport-st-zoom.json
+lake exe orbit-precision examples/viewport-st-delayed-bailout.json
+lake exe orbit-precision examples/viewport-st-periodicity.json
+\end{lstlisting}
+Specify \(c_\star\) with \code{centerX} and \code{centerY}. The viewport
+accepts either \code{minX}, \code{maxX}, \code{minY}, and \code{maxY}, or
+\code{zoomFactor}. These values accept exact decimals, including
+scientific notation. In zoom mode, the three inputs correspond to Real,
+Imaginary, and Zoom in Enter Location.
+
+Enter Location starts with a square of half-height \(2/Z\) for zoom
+\(Z>0\). Fitting the output aspect ratio gives the centered half-extents
+\begin{equation}
+  R_x=\frac{2W}{Z\min(W,H)},\qquad R_y=\frac{2H}{Z\min(W,H)} .
+\end{equation}
+The calculator uses exact rational arithmetic for the fit. The GUI
+rounds its fitted bounds and can shift the reference center.
+
+The calculation grid uses \code{width} and \code{height} for the output
+size and \code{antialiasing} for the number of samples per axis. The
+backend is \code{ST}, \code{MT3}, or fixed \code{MT9}, and \code{lastIndex} counts from
+\(z_0^\star=0\). Optional \code{sampleFraction}, \code{bailoutRadius},
+and \code{maxBits} default to \(1/4\), \(16\), and \(65{,}536\),
+respectively.
+
+The output gives separate settings for the reference and for ideal
+perturbation, and a combined setting. Set MPIR's default precision to
+\code{requestedBits} before initializing the orbit temporaries. Each
+center component is encoded as a signed integer \code{mantissa} times
+\(2^{\text{\code{binaryExponent}}}\). The mantissa fits in the destination
+slot. It can be loaded by \code{mpf\_set\_z} and scaled by a
+whole-limb power-of-two shift. Both assignments from the loaded center
+to the working parameter and the initial state preserve the value.
+The implementation checks that each encoded coordinate has magnitude
+at most that of the requested coordinate and differs by at most
+\(u\) times the requested magnitude, with \(u=2^{-P}\).
+
+\paragraph{Deriving the precision request.}
+The calculator encloses each exact reference state in a rectangle
+using rational arithmetic and rounds the two component intervals
+outward to a dyadic grid after every update. It tightens the grid
+within the configured limit when interval widths exceed one.
+For a real value contained in a rational interval,
+\code{PrecisionEstimate.Interval.square\_contains} proves that the
+interval's squared bounds contain its square. The endpoint arithmetic
+is exact; outward dyadic rounding is applied separately.
+Let \(U_n\) be the resulting bound on \(\lVert z_n^\star\rVert_1\),
+\(M=\lVert c_\star\rVert_1\), and \(T=\eta\min(h_x,h_y)\) as in
+\cref{subsec:reference-orbit-proof-viewport}. As long as the reference
+error is at most \(T\), the computed state has norm at most \(U_n+T\).
+The calculator propagates dimensionless error weights \(J_n\).
+\begin{align}
+  J_0 &= 0,\qquad J_1=M,\notag\\
+  J_{n+1} &= \left\lceil (2U_n+T)J_n+
+    M+K(U_n+T)^2+2M\right\rceil,\qquad n\ge1 .
+  \label{eq:reference-orbit-precision-estimator}
+\end{align}
+The integer ceiling bounds the new weight while keeping the arithmetic
+size manageable. If \(u\max_{0\le n\le n_{\max}}J_n\le T\), induction
+proves the reference tolerance at every observed index. The factors
+come from the supplied coordinate's orbit, and periodicity can shorten
+the prefix covered by the same request.
+
+For ideal perturbation, a second set of weights uses a reference
+error ceiling of one to bound the reference arithmetic. The pixel
+state cap at each step follows from its displacement from the exact
+reference and the configured bailout radius. Ideal perturbation
+uses exact offsets from the returned dyadic center, which is also
+the working parameter. The parameter-copy term then cancels in
+\eqref{eq:reference-orbit-proof-reconstructed-residual}. The resulting
+guarantee covers the exact pixel prefix through its first bailout
+iterate and accounts for the reference's MPIR error under ideal
+perturbation. Quantization of stored samples, acceleration, and
+escape-count equality require separate bounds.
+
+The calculator selects the first supported bit count \(P\) satisfying
+each bound by comparing the weights with \(2^P T\). The ideal setting
+also has to fit its reference error ceiling, and the combined setting
+satisfies both tests. The returned settings have the smallest limb
+counts for these inequalities. The Lean theorems
+\code{Recommendation.reference\_correct} and
+\code{Recommendation.ideal\_correct} give the guarantees under the
+MPIR and CPU prefix contracts already used in this section. A precision
+or enclosure limit can leave a request without a certificate.
+
+\subsubsection{Reference orbits near the left tip}
+\label{subsec:reference-orbit-left-tip}
+
+Near the left tip, a reference may spend a long time close
+to a repelling fixed point. This case explains why precision
+selection needs information about the trajectory as well as
+the viewport.
+
+At \(c_\star=-2\), the exact reference orbit is
+\(0,-2,2,2,\ldots\). All of its states and arithmetic intermediates are
+small integers. The orbit lands on a repelling fixed point at \(2\),
+where the derivative \(2z\) of \(z^2+c_\star\) equals \(4\).
+A small error in the orbit state can therefore grow by about a
+factor of four per step while the state remains close to \(2\).
+That amplification costs roughly two bits of accuracy per step.
+
+For a nearby real center \(c_\star=-2+\Delta c\), take
+\(w_n=z_n^\star-2\), so \(\Delta c\) here measures the displacement of
+the reference center from \(-2\). The first positive state is
+\(z_2^\star=2-3\Delta c+(\Delta c)^2\). The recurrence becomes
+\begin{equation}
+  w_{n+1}=4w_n+w_n^2+\Delta c.
+  \label{eq:reference-orbit-left-tip}
+\end{equation}
+A small \(|\Delta c|\) keeps the exact orbit near \(2\) for many
+iterations. Early arithmetic errors can grow throughout the stay near
+\(2\), and the fine sample spacing of a deep view can make low-order
+terms such as \(w_n^2\) significant while the leading digits of
+\(z_n^\star\) still barely change. The ST examples below exercise the
+first effect. The reduced-precision MT9 example in
+\cref{subsec:reference-orbit-proof-mt9-counterexample} shows how
+discarded bits can exceed the tolerance on a single update.
+
+\paragraph{Why the span-based margin can fall short.}
+The examples distinguish an inconclusive upper bound from an actual
+failure of the span-based precision request. They illustrate how
+reference error can exceed the sample spacing and change the observed
+reference bailout even when the rendered image looks normal.
+
+The first two files specify a \(5120\times2160\) view with \(s=2\),
+zoom \(2^{74}\), and \(c_\star=(-2+2^{-73})+0i\). The explicit
+box rounds the horizontal bounds outward. Both inputs use an ST
+prefix through index 80 with periodicity disabled. The standard
+120-bit margin requests 191 bits from the spans. MPIR uses 192 effective
+bits and four internal limbs. With the input coordinate loaded exactly,
+the Windows x64 MPIR operations in ST order give an absolute error of
+about \(6.606\times10^{-25}\) at index 80, as checked against an outward
+enclosure of the exact orbit. The quarter-sample tolerance is
+\(1.225\times10^{-26}\), so the error is about 54 times the tolerance.
+
+The span-based request depends on the viewport size. The required
+precision also depends on the time the orbit spends in the
+amplifying region described by \eqref{eq:reference-orbit-left-tip}. The
+calculator certifies the ST reference prefix at 256 bits, or five
+internal limbs. The combined setting is 448 bits with the default
+bailout radius.
+
+\paragraph{A delayed reference bailout.}
+The third file keeps the same viewport scale and sets
+\(c_\star=(-2-5\cdot 2^{-193})+0i\). At index 99, the exact orbit
+is about \(174.8643\). Four-limb Windows x64 MPIR with the entered
+center loaded exactly gives about \(54.6165\), an error of \(120.25\).
+The calculator recommends 320 bits for the reference prefix and
+576 bits for the combined guarantee.
+
+To reproduce either case in the GUI, use the HDRx64 GPU renderer
+with LA~v2, a \(5120\times2160\) render area, and 4x antialiasing
+(\(s=2\)). Select \emph{Single Thread (ST)} under \emph{Perturbation},
+then use \emph{Clear Perturbation References - All}. Copy the center
+and zoom from the JSON file into Enter Location and use an iteration
+limit of 8192. Enter Location preserves the selected reference mode.
+Check for \code{PerturbationAlg = ST} and \code{ActualPeriodIfAny = 0}
+in the render details.
+
+In the delayed-bailout case, the fitted center
+is \(-2-3\cdot 2^{-193}\) on Windows x64. At index 99, its exact orbit
+is about \(54.6165\), while the four-limb orbit reaches \(10.1677\).
+The resulting error is 44.45, about \(3.63\times10^{27}\) times the
+quarter-sample tolerance. The exact orbit crosses the ST reference
+bailout threshold \(\lVert z_n+c\rVert_2>16\) at index 99. The computed
+orbit crosses it at index 100. These measurements concern the internal
+reference orbit. The rendered image can still look normal.
+
+Auto selects \code{STPeriodicity} at the 191-bit coordinate request.
+For this view, \(R_y=2^{-73}\) and \(z_n\) stays close to \(2\) in the
+early iterations. The derivative grows until \(2R_y\lVert d_n\rVert_\infty\)
+rises from about \(2/3\) at index 37 to \(8/3\) at index 38, triggering
+the near-return test of \cref{subsec:ref-orbit-periodicity}. The orbit
+contains only the 38 computed entries and the initial \(z_0=0\) entry.
+The stop is a heuristic for a nearby critical return, and the exact
+orbit at the fitted center escapes.
+
+\paragraph{A precision failure with periodicity enabled.}
+The witness checks whether an early return would hide the error from the
+renderer. Lean verifies that the over-budget index remains in the sampled
+prefix under the modeled HDRx64 shadow arithmetic.
+
+The fourth file uses \(c_\star=(-2+2^{-200})+0i\) at zoom \(2^{200}\)
+and keeps the same output dimensions and sample density. The full
+vertical span gives the standard request of 317 bits, which MPIR
+rounds to 320 effective bits. At index 80, an ST replay with the
+entered center loaded exactly has error about \(2.634\times10^{-62}\).
+The quarter-sample tolerance is \(1.441\times10^{-64}\).
+The calculator recommends 384 bits through that index.
+
+For the GUI reproduction, keep the previous renderer and display
+settings and select \emph{ST + Periodicity}. Clear the cached
+references and enter the coordinates from the fourth file.
+The file's \code{backend} selects the calculator's ST arithmetic.
+The GUI's aspect fit increases the real center by \(2^{-321}\).
+With respect to the exact orbit of that fitted center, the error at
+index 80 is about \(1.140\times10^{-49}\). The Windows renderer
+reports \code{ActualPeriodIfAny = 101}, so its reference includes
+the sample at index 80.
+
+The Lean search checks a finite family of real centers near \(-2\).
+In its verified range, the real inputs and their square have MPIR
+limb exponent one. The ST replay uses exact copies for the operations
+with zero, trims the square's inputs and product at their respective
+limb boundaries, and adds the negative parameter exactly.
+Its accumulated range flag can only change from true to false, so a
+successful terminal check establishes the range at every earlier
+positive replay index.
+The lower endpoint of the outward enclosure of the exact orbit
+lies more than \(T\) above the replayed state at the witness index.
+The theorem \code{PeriodicityWitness.checked\_failure} combines
+the MPIR step model with bounds for the finite HDRx64 shadow operations.
+For this prefix the reference shadow has magnitude between one and
+two, and the derivative can grow by at most a factor \(11/2\) per step
+relative to the larger of its previous magnitude and one.
+With \(R_y=2^{-199}\), the near-return threshold stays below one
+through index 80, and the reference bailout test also stays inactive.
+The enabled schedule therefore retains a sample whose error exceeds
+the budget. The kernel checks the numerical certificate for both
+centers.
+
+\subsection{MT9 Dynamic at the fixed viewport precision}
+\label{subsec:reference-orbit-proof-mt9-viewport}
+
+Dynamic MT9 can meet the viewport tolerance even if its internal state
+differs from fixed MT9. With the same copied parameter
+\(\widetilde c_\star\) and starting precision \(P\), the theorem
+\code{Recommendation.reference\_error\_at} gives the fixed-orbit bound
+\(F_n=2^{-P}J_n\) from \eqref{eq:reference-orbit-precision-estimator}.
+The peak of the weights justifies the fixed-error induction, and the
+weight at each index gives the budget used by the combined check.
+By \code{MT9.disk\_prefix}, \(E_n\) bounds the dynamic-to-fixed
+difference in the Euclidean norm, so each component difference is at most
+\(E_n\). Consequently,
+\begin{equation}
+  \lVert z_n^{\mathrm D}-z_n^\star\rVert_1
+  \le F_n+2E_n
+  \le T,\qquad T=\eta\min(h_x,h_y).
+  \label{eq:reference-orbit-proof-mt9-viewport}
+\end{equation}
+The theorem \code{MT9.viewport\_of\_recommendation} proves the sample
+tolerance in \eqref{eq:reference-orbit-proof-sample-error} for the
+published prefix when the combined budget holds at every positive
+published index. The synthetic zero is exact. The numerical check uses
+the calculator's weights and MT9's propagated enclosure, which can be
+obtained without evaluating the fixed MPIR orbit. The theorem assumes the
+MPIR and outward-arithmetic contracts and a fixed comparison prefix
+covering the requested dynamic samples.
+
+\code{MT9.fixed\_sufficiency\_alone} shows geometrically that a fixed
+error at the boundary of the viewport budget can be pushed outside it by
+an arbitrarily small positive drift. A bound above \(T\) leaves the
+viewport tolerance undecided. The conversion tests in
+\cref{subsec:reference-orbit-proof-mt9-certificate} concern renderer
+inputs. The viewport budget can hold when conversion equivalence is
+uncertain. Production MT9 logs conversion warnings and continues.
+
+\begin{samepage}
+\paragraph{Worked same-precision example.}
+Use \((-2+2^{-200})+0i\) at zoom \(2^{200}\) with a \(5120\times2160\)
+output, \(s=2\) (4x antialiasing), and \(\eta=1/4\). The calculator
+returns 448 bits for fixed MT9 through index 99 and encodes the center
+exactly. With the same center and MPIR precision, the native MT9 Dynamic
+run with periodicity enabled lowers working precision to 384 bits.
+The native check bounds the drift by \(2^{-216}\) at every positive
+published index.
+Lean checks that the peak fixed error plus twice that dyadic cap fits
+within the quarter-sample budget. The result certifies the internal dynamic
+prefix through index 99 at the starting precision selected for fixed MT9.
+
+\end{samepage}
+
+\subsubsection{MT9 Dynamic counterexample at 448 bits}
+\label{subsec:reference-orbit-proof-mt9-counterexample}
+
+The combined budget gives a sufficient test for reducing the
+working width. A checked counterexample tests the tempting
+rule of starting dynamic MT9 at the same width that suffices
+for fixed MT9.
+
+Use the real center \(c_\star=-2+2^{-400}\), whose orbit stays near
+the repelling point in \cref{subsec:reference-orbit-left-tip}.
+Set zoom \(2^{450}\) on a \(1024\times1024\) output with \(s=1\)
+and \(\eta=1/4\).
+The quarter-sample tolerance is \(T=2^{-460}\).
+Both MT9 runs start at a specified 448 bits with the same exactly
+represented center. Both include iterations \(0\) through \(91\)
+in the reference output with periodicity enabled. The first reduction
+in the dynamic calculation occurs on the update from \(z_{90}\)
+to \(z_{91}\), at 384 bits.
+
+The proof in \code{MT9.RadiusWitness.counterexample} bounds the
+fixed orbit's internal error by less than \(2^{-478}\) throughout
+that prefix. At index 91, it bounds the dynamic orbit's error from
+below by \(2^{-447}\), more than \(8192\) times the permitted error.
+Both comparisons are against the exact mathematical orbit. The result
+establishes that the actual accuracy of fixed MT9 at a given precision
+can be sufficient for a radius that dynamic MT9 at the same starting
+precision fails to meet. The theorem
+\code{MT9.RadiusWitness.same\_radius\_failure} expresses the result
+in sample spacings.
+
+The Lean proof checks the real-axis update at the relevant limb
+exponent. The MPIR copy can remove low limbs at a precision change,
+and Karatsuba squares all remaining input limbs before trimming the
+result. The aligned addition of the negative center then preserves
+the exact sum on that grid. Lean replays the fixed and dynamic
+arithmetic with exact dyadic operations and encloses the mathematical
+orbit by rounding the interval endpoints outward. The replay's range
+and error flags preserve their checks across the verified prefix.
+At index 91, the native test measures the runtime disk at about
+\(21\cdot2^{-448}\). The Lean theorem
+\code{MT9.RadiusWitness.\allowbreak witness\_derivative\_drift} uses the
+same fixed-step rounding allowance, and
+\code{witness\_derivative\_improves} checks that the new bound is less
+than \(18.5\cdot2^{-448}\). At this first reduced step \(g\) advances
+from zero to one, so the gain here comes from measuring the complete
+signed residual. The two-update example above shows how the derivative
+can also retain cancellation between updates. The tighter bound still
+exceeds the viewport budget here.
+The replay's lower bound on the actual error establishes the failure
+of the internal orbit to meet that budget.
+
+The native test \code{RefOrbitDynamicPrecision\_\allowbreak RadiusCounterexample}
+also verifies the precision change, the length of the reference output,
+and the agreement of the internal MPIR states with the dyadic replay.
+Both references convert to the same stored samples through index 91.
+Rendering the same \(1024\times1024\) view at 448 starting bits with CPU
+HDRx64 LA~v2 gives identical iteration buffers and identical decoded PNG
+pixels. For this view and iteration limit, the internal orbit difference
+is below the resolution of the stored samples.
+
+For the same view, the calculator recommends 704 starting bits.
+Both orbits meet the quarter-sample tolerance through index 91 at
+that setting, as proved by
+\code{MT9.RadiusWitness.\allowbreak meets\_at\_recommendation}.
+
+\subsection{Analytic precision bounds for direct iteration}
+\label{subsec:direct-precision-bounds}
+
+An image can retain accurate iteration counts even when its working
+coordinates are rounded. The direct precision sweep quantifies that
+distinction without generating an orbit for every pixel and bit pair.
+It analyzes the same critical recurrence used for the exact reference
+in \cref{sec:reference-orbit-proofs}, applied to each pixel parameter
+\(c\) independently. A count is the number of updates completed before
+the first attempt with \(\lvert z\rvert>16\), capped at \(N\). Equality
+continues. The loss is the absolute difference between the exact and
+rounded counts in iterations per pixel. An arithmetic overflow has
+loss \(N\).
+
+\paragraph{Viewport and arithmetic.}
+For the displayed zoom \(Z>0\), the vertical span is \(4/Z\). Dividing
+the span by the height in pixels gives the pitch on both axes. The samples
+are at pixel centers and the horizontal span is the pitch times the
+width. The analyzer treats the supplied center and displayed zoom as
+exact rationals. Copying rounded viewport text therefore defines the
+view to which the bounds apply.
+
+The IEEE-style model has \(e\) exponent bits and \(p\) mantissa bits,
+including the leading bit. Coordinates are rounded once. The products,
+sum, and difference of each quadratic update round separately to nearest
+with ties to even. The squared magnitude is compared in exact arithmetic
+on the represented state. Given a bound \(M\) on an unrounded scalar
+operand, \code{Format.round\_error} charges at most
+\((M+2^{E_{\min}})2^{-p}\), where \(E_{\min}\) is the minimum normal
+exponent. The subnormal term remains an absolute allowance close to zero.
+\code{Format.step\_certificate} adds the scalar allowances in source
+order and verifies a sufficient finite range for the intermediates.
+These contracts describe the mathematical model used by the calculator.
+A native compiler and its floating-point settings are outside that model.
+
+\paragraph{Certificates for rectangles.}
+A rectangle encloses the pixel-center coordinates of one block. For the
+cusp \(c_0=1/4\), the critical orbit lies in the real interval
+\([0,1/2]\). The componentwise difference from that orbit has a bound of
+\(2jD\) at step \(j\) when \(4N^2D\le 1\). Here \(D\) bounds the
+parameter displacement together with any representation and local update
+errors. The quadratic term adds at most \(D\) to the next error while
+the bound holds. \code{cusp\_certificate} concludes that the entire
+rectangle continues through the cap.
+
+For an exterior rectangle with a lower parameter magnitude \(R>2\),
+the radial surplus grows by a factor of at least four per update after
+the first positive increase. The increase is bounded below by
+\(R(R-2)-\eta\), with \(\eta\) a bound on the rounded update residual
+and \(\eta=0\) in the exact case. \code{exterior\_event} yields a
+deadline from an integer logarithm when that increase is positive.
+Near the left tip, a whole rectangle can also round to \(-2+0i\).
+The represented states \(0,-2,2\) form a closed set under that update.
+The rectangle checks use these inequalities and constant-state facts.
+The cap enters the cusp inequality through its square. The cost of each
+check depends on the sizes of the exact rational operands, including
+the viewport coordinates and powers of two for the selected format.
+
+\paragraph{Return certificates for minibrots.}
+When the elementary checks leave a viewport undecided, a bounded
+search at its center proposes a return length. Write \(c=c_0+\delta\),
+where \(c_0\) is the dyadic search anchor, and let \(u\) be the state
+at entry to a block. At phase \(j\), the checker represents the orbit
+as a dyadic polynomial with a Euclidean remainder of radius \(E_j\):
+\[
+   z_j = q_j + A_j u^2 + B_j \delta + e_j,\qquad |e_j|\le E_j .
+\]
+In exact arithmetic the first coefficients are \((c_0,1,1)\) and
+the next coefficients are \((q_j^2+c_0,2q_j A_j,2q_j B_j+1)\).
+For \(|u|\le r\) and \(|\delta|\le d\), the next remainder covers
+\(2|q_j|E_j+(|A_j|r^2+|B_j|d+E_j)^2\), the dyadic coefficient
+errors, and the residual of the arithmetic being checked. The last
+term includes parameter and update rounding in the rounded model.
+The checker rounds the radius up and uses an integer square root to
+bound coefficient magnitudes. \code{Phase.enclose\_step} verifies
+the enclosure under those bounds.
+
+\code{Trail.check\_sound} verifies the original bailout test at each
+intermediate phase. The final state bound can feed another pass through
+the shared phase data, extending the certified count prefix. A trapping
+check retains cancellation in \(q_j+B_j\delta\) at the tile midpoint.
+If the terminal enclosure fits inside the starting disk,
+\code{Trail.traps\_sound} proves that every orbit in that tile reaches
+the cap. An exterior certificate can use a lower bound of three on the
+original state magnitude. When the parameter magnitude plus the local
+error is at most two, \code{radial\_deadline} proves escape within three
+further updates. The return hypothesis alone provides no lower bound
+of that kind.
+
+Bisection gives additional tiles to the neighborhood of the predicted
+trapping disk while preserving exact coverage. The
+\code{--certificate-steps} option defaults to 1,048,576 charged phase
+evaluations and accepts zero to select the elementary certificates.
+Discovery and checked passes use that budget independently of the
+iteration cap. The output includes the checked return length, the
+charged work, the common safe prefix, and the pixel counts assigned to
+trapping certificates. Inconclusive checks retain certified intervals.
+
+\paragraph{Viewport precision coverage.}
+One reference at the pixel nearest the viewport center can supply
+phases beyond a near return. The reference uses finite dyadic arithmetic
+with at least 512 fractional bits. Its residual is included in the
+enclosure against the exact mathematical iteration. A return check can
+reuse the prefix of that same reference. The
+\code{--reference-max-steps} option bounds reference updates separately
+from the render cap and defaults to 262,144. Zero selects the elementary
+checks and the bounded return search described above.
+
+For each rectangle, the checked affine state enclosure separates the
+spatial and reference error \(E_j\) from the additional radius
+\(K_j\eta\) for the arithmetic being analyzed. Here \(\eta\) bounds
+the local update residual including representation of the input parameter.
+\code{MarginState.advance\_sound} bounds the additional squared error
+by \(\kappa_j K_j\eta\) whenever \(K_j\eta\le\kappa_j\), and advances
+the gain \(K_j\) with upward rounding. A phase with nominal magnitude
+enclosed by \([L_j,U_j]\) after the spatial allowance continues when
+\(U_j+K_j\eta\le 16\) and escapes when \(L_j-K_j\eta>16\).
+The strongest retained restriction on \(\eta\) is sufficient for every
+phase through the checked exit. The direct state enclosure must reach
+that exit for the rectangle to provide an escape count.
+
+\code{Agreement.rounded\_eq\_exact} converts a checked tile allowance
+into count equality for the requested format. At a fixed exponent width,
+\code{roundedResidual\_monotone} verifies that the admissible mantissa
+widths are upward closed. The analyzer sums verified tile weights to
+report a lower bound on pixel coverage and searches for sufficient
+mantissa widths at 50, 90, 99, and 100 percent. Percentages are rounded
+up to a whole pixel. A blank threshold means that the accumulated
+certificates did not reach the target. The CSV paths are specified by
+\code{--csv} and \code{--tile-csv}. Tile diagnostics include the proved
+residual allowance and the exit reason for the shared-reference check.
+
+\paragraph{Mean and median guarantees.}
+\code{exactBounds\_sound} and \code{roundedBounds\_sound} place each
+count in an integer interval, with a sentinel for possible overflow in
+the rounded result. \code{lossBounds\_sound} converts the two intervals
+to a loss range. The range has upper endpoint \(N\) when overflow
+remains possible. \code{partition\_sound} verifies the weights and
+unique pixel coverage. \code{partition\_length\_le} bounds the number
+of rectangles by the tile budget. \code{summarize\_sound} compares the weighted
+mean and middle ranks of the interval endpoints with those of the
+actual pixel losses. \code{screen\_summary\_sound} combines the
+rectangle, arithmetic, and statistics results for the entire viewport.
+A statistic is exact when its endpoints coincide.
+The contribution from every unresolved rectangle remains in the bounds.
+A wide interval can reflect a coarse partition or the absence of an
+analytic certificate for that region. It leaves membership and exact
+count claims conditional on the certificate obtained for each rectangle.
+
+Run the calculator from \code{FractalSharkLean}.
+\begin{lstlisting}
+lake exe direct-precision-bound --center-x 0.25 --center-y 0 --zoom 4e1000 --max-iterations 100000000000000 --exponent-bits 8,13 --mantissa-bits 53,256,4096 --csv cusp.csv
+\end{lstlisting}
+With Python 3 and Matplotlib installed, the following command plots
+the mean bounds.
+\begin{lstlisting}
+python ../tools/plot_direct_precision.py cusp.csv cusp.png
+\end{lstlisting}
+The \code{--statistic median} option plots the
+median bounds. Both plots use the certified endpoints from the CSV.
+The exponent and mantissa widths vary independently. A surface
+describes the specified viewport and cap, and unresolved regions can
+leave a gap between the lower and upper surfaces.
+
+\subsection{Viewport resolution of direct floating-point coordinates}
+\label{subsec:viewport-resolution}
+
+Direct iteration first converts each exact complex pixel center to the
+chosen floating-point format. Two pixels can already coincide at this
+step, regardless of the iteration budget. The screen convention and
+rounding model of \cref{subsec:direct-precision-bounds} give an exact
+way to measure this loss of spatial resolution before rendering.
+For displayed zoom \(Z>0\), screen height \(H>0\), and width \(W>0\),
+the pixel pitch is \(d=4/(ZH)\) in complex-plane units.
+Column \(i\) has exact coordinate
+\(x_i=c_x+(i+1/2-W/2)d\), where \(c_x\) is the horizontal viewport
+center and the first column has index zero. The vertical coordinate
+\(y_j\) uses the vertical center \(c_y\) and height \(H\) in the
+same expression, starting with the bottom row.
+
+Let \(R(x)\) denote the model's scalar conversion for the selected
+exponent and mantissa widths. It rounds to the nearest representable
+lattice point with ties to even and reports overflow when the rounded
+magnitude exceeds the largest finite value. Let \(U_x\) and \(U_y\)
+count the distinct finite coordinates after rounding on the two axes.
+Every finite rounded input belongs to the Cartesian product of the two
+axis value sets. Every pair in that product occurs on the screen.
+There are consequently exactly \(U_x U_y\) distinct finite inputs.
+The theorem \code{collision\_outcome} proves that pixels with identical
+rounded parameters follow the same direct recurrence and produce the
+same modeled outcome at every cap.
+
+For a tolerance \(t\geq 0\) measured in pixels on each axis, define
+\(A_x(t)\) to be the number of columns with finite \(R(x_i)\) and
+\(\lvert R(x_i)-x_i\rvert\leq td\). Define \(A_y(t)\) analogously.
+The theorem \code{measure\_sound} gives the exact pixel count
+\(A_x(t)A_y(t)\) within tolerance. Its fraction of the screen has
+denominator \(WH\), including pixels whose conversion overflows.
+The calculation needs \(W+H\) coordinate conversions per measured
+format. The minimum-width search checks widths in ascending order and
+may reject a width at its first overflow or collision.
+Theorems \code{minimum\_some} and \code{minimum\_none} characterize
+the first fully resolved width and exhaustion of the supported range.
+Round-to-nearest can merge a pair at a finer width after separating it
+at a coarser one, which precludes binary search on pixel distinctness.
+
+\begin{lstlisting}
+lake exe viewport-resolution --center-x -0.55 --center-y -0.58 --zoom 5e44 --width 1920 --height 1200 --exponent-bits 16 --tolerance-pixels 1/4 --csv resolution.csv
+\end{lstlisting}
+The optional \code{--groups-csv} file identifies the rounded coordinate
+or overflow for each zero-based axis index. The plotting tool
+\code{tools/plot\_direct\_precision.py} displays the percentage of
+pixels within tolerance. For the \(1920\times1200\) regression viewport
+at \(Z=4.98201309068883908096\times10^{44}\) with 16 exponent bits,
+157 mantissa bits distinguish every pixel, and 158 place every pixel
+within a quarter pixel on each axis. These guarantees assume exact
+construction of the centers followed by one modeled conversion per
+component. Escape-count accuracy after further rounded updates requires
+the dynamical hypotheses in \cref{subsec:direct-precision-bounds}.
+
+\subsection{Orbit amplification and direct mantissa estimates}
+\label{subsec:viewport-orbit-amplification}
+
+The spatial estimate in \cref{subsec:viewport-resolution} controls the
+coordinates that enter direct iteration. The optional orbit estimate
+accounts for rounding during the recurrence by allocating a separate
+budget for the accumulated state error. Let \(p\) denote mantissa
+width, \(G\) the assumed amplification in bits, and \(\eta\) the
+absolute error in one rounded update against \(w^2+c\). The error
+includes the rounded parameter used at each update. For a viewport
+inside \(\lvert c\rvert<2\) and an exponent width of at least five,
+\code{format\_residual} gives \(\eta\leq 2^{14-p}\) and proves that
+live updates fit the scalar format at the recommended width. If the
+accumulated state error is at most \(2^G\eta\), then \(p\geq G+15\)
+keeps the difference within \(1/2\) in complex-plane units through
+the first attempted bailout of either orbit or cap exhaustion.
+Theorems \code{escape\_within\_one} and \code{assumed\_count} give
+capped escape counts within one iteration. If either orbit crosses
+radius 16, a continuing orbit within the error budget already has
+magnitude above 15 and crosses on the next update if the cap allows it.
+
+Calibration evaluates one orbit on the fixed dyadic grid of
+\cref{subsec:direct-precision-bounds}. At state \(n\) it saves an
+outward-rounded upper bound \(M_n\) on the exact state magnitude. It
+stops after proving an escape or after the last allowed update. For a
+trial \(G\), the replay uses \(D_0=0\) and rounds each bound
+\[
+  D_{n+1}=(2M_n+D_n)D_n+2^{-(G+1)}
+\]
+upward. The quadratic term follows from factoring the difference of two
+squares. The smallest successful trial keeps every \(D_n\) at most
+\(1/2\). At smaller residuals the bound scales down, as checked in
+\code{calibrate\_amplification}. The proof in \code{calibrated\_count}
+applies to the chosen coordinate. A whole-viewport estimate using the
+same \(G\) assumes the budget also holds at all other pixel centers.
+
+\begin{lstlisting}
+lake exe viewport-resolution --center-x -0.55 --center-y -0.58 --zoom 5e44 --width 1920 --height 1200 --max-iterations 4718592 --calibrate-orbit --csv estimate.csv
+\end{lstlisting}
+\code{--calibrate-orbit} uses the exact supplied center.
+\code{--orbit-pixel X,Y} uses a zero-based pixel, and
+\code{--orbit-pixel center} uses the pixel with indices
+\((\lfloor W/2\rfloor,\lfloor H/2\rfloor)\).
+To reuse a reported value, pass it with
+\code{--orbit-amplification-bits} and the iteration cap. That mode uses
+zero orbit updates. The combined width is the larger of the orbit width
+and a uniform quarter-pixel placement bound. The existing
+\code{--tolerance-pixels} option controls the separate coverage statistic.
+The CSV identifies an uncertain reference, a calibration that exhausts
+the replay's precision range, or a viewport outside the proved disk.
+
+\subsection{Working precision for scalar perturbation}
+\label{subsec:viewport-perturb-precision}
+
+The pixel pitch in \cref{subsec:viewport-resolution} can be much smaller
+than the spacing between representable coordinates near the center. Scalar
+perturbation stores the displacement from the center instead. The calculator
+uses a reference format $(e_r,p_r)$ and a working format $(e_w,p_w)$, where
+$e$ counts exponent bits and $p$ includes the leading significand bit.
+Both formats use the nearest-even rounding and gradual underflow of
+\cref{subsec:direct-precision-bounds}. For the $1920\times1200$ example in
+\cref{subsec:viewport-resolution}, $(8,24)$ gives only 11 distinct horizontal
+and 7 vertical offsets, or 77 distinct pixel inputs. Holding the mantissa
+fixed and increasing the exponent width to 11 distinguishes all 2,304,000
+offsets. These measurements concern the input to the iteration.
+
+Let $c_\star$ be the exact center, $c$ a pixel center, and $S_j$ the stored
+reference at cursor $j$. The calculator rounds $c_\star$ to reference
+precision, generates samples with the scalar direct recurrence, and casts
+each retained component to working precision. The pixel starts with
+$\delta=0$, $j=0$, and a working-precision offset formed by rounding
+$c-c_\star$. Each update evaluates
+\[
+  \delta'=\delta(2S_j+\delta)+(c-c_\star),\qquad z'=S_{j+1}+\delta'
+\]
+with the rounded offset and a separate working-format rounding at each
+scalar operation. Before those arithmetic roundings, a reference error
+$\epsilon_j$ contributes exactly $2\delta\epsilon_j$ to the update.
+Theorem \code{delivery\_error} bounds that term by the sum of the
+generation and conversion errors times $2|\delta|$. Reconstruction
+also introduces the successor sample error directly. The rounded
+squared norm of $z'$ is compared strictly with 256 before the pixel count
+advances. On an accepted step, rebasing sets $\delta=z'$ and $j=0$ if
+the squared norm is smaller than the delta's squared norm or the retained
+reference is exhausted.
+
+Reference periodicity uses the vertical-radius test of
+\cref{subsec:ref-orbit-periodicity}. The calculator rounds each derivative
+component once per update to reference precision. A near return ends the
+prefix at the observed sample. Subsequent pixel updates still perform the
+bailout test. The switches \code{--periodicity off} and \code{--rebase off}
+independently disable those decisions. A computational work cutoff preserves
+an unfinished prefix and never triggers a forced end-of-prefix rebase.
+
+For a rectangle of pixels, the checker runs two interval programs. One
+encloses exact direct iteration on an outward-rounded dyadic grid. The
+other encloses the modeled scalar perturbation operations and their rounded
+comparisons. An interval must establish the same branch for every represented
+pixel. Theorems \code{Arithmetic.enclose\_sound}, \code{Program.run\_sound},
+and \code{trace\_sound} carry scalar enclosures through each operation,
+branch, and cursor reset. Theorem \code{tile\_counts} gives both point-program
+counts for each pixel covered by two successful rectangle checks.
+The CSV weights each rectangle by its pixel count and distinguishes a proved
+error greater than one from an unresolved comparison. The guarantees concern
+the stated arithmetic and raster. They assume exact parsing of the viewport
+and the operation order above. Native backend arithmetic can differ.
+
+\begin{lstlisting}
+lake exe viewport-resolution-perturb --center-x -0.75 --center-y 0 --zoom 8 --width 64 --height 48 --max-iterations 128 --exponent-bits 16 --mantissa-bits 300 --sweep-pixels --calibrate-orbit --csv perturb.csv
+python ../tools/plot_direct_precision.py perturb.csv perturb.png
+\end{lstlisting}
+The default sweep crosses working exponent widths 8, 11, and 16 with
+nine mantissa widths from 12 through 64. Lists such as \code{8,11}
+and stepped ranges such as \code{16..40/2} can replace either axis.
+The direct calculator is also available as \code{viewport-resolution-direct}.
+A recommended pair must distinguish every offset, meet the axis tolerance
+at every pixel, and certify the entire viewport within one count of exact
+iteration. Recommendations compare only the tested widths for the same
+reference format. The optional sample curve shows the maximum measured error
+among resolved center and corner pixels. If every tile and sample count is
+unresolved, the plot shows the minimum number of steps for which both
+orbits have passed bailout across the viewport. The default limits of 16 tiles and
+1,024 updates per trace bound the work on deep scenes. Raising
+\code{--max-tiles} or \code{--certificate-steps} can extend coverage.
+An unresolved region remains in the denominator of the coverage fraction.
+
+\section{Alternative return maps and rendering policies}
+\label{sec:proof-alternatives}
+These models study extensions to the rendering method. Their
+hypotheses and costs are independent of the main count theorem
+in \cref{sec:proof-complete-render}.
+
+\subsection{Quadratic rows and a local error budget}
+\label{subsec:qa-row}
+
+The test evaluator retains one more polynomial degree to investigate
+whether longer skips pay for the added arithmetic. As in
+\eqref{eq:verification-row-coeff}, the variables are the prepared
+displacement \(p=d(2Z_0+d)\) and offset \(q\). Write
+\[
+ L=Ap+Bq,\qquad H=Up^2+Vpq+Wq^2.
+\]
+The first update has \(A=B=1\) and \(U=V=W=0\).
+Substituting \(L+H\) into \(2Z(L+H)+(L+H)^2+q\) and retaining
+degrees one and two gives \(L'=2ZL+q\), \(H'=2ZH+L^2\). Thus
+\begin{align*}
+ (A',B')&=(2ZA,2ZB+1),\\
+ (U',V',W')&=2Z(U,V,W)+(A^2,2AB,B^2).
+\end{align*}
+All right sides use the old coefficients. \code{QA.recurrence}
+checks the update in \code{QuadraticStudy::Jet}.
+\code{direct\_merge} includes the nonlinear junction preparation.
+Truncated substitution is associative because the row has no
+constant displacement term and discarded higher degrees cannot
+return to lower degree on substitution. The linear part is unchanged.
+At the origin \(B\) is the endpoint parameter derivative and
+\(2W\) its second derivative. For \(U\ne0\), completing the square
+shows that one square suffices precisely when \(V^2=4UW\).
+
+\paragraph{Nonlinear error after truncation.}
+Write the exact displacement as \(L+H+e\). Subtracting the
+retained terms after an update gives
+\[
+ e'=(2Z+2L+2H+e)e+(2L+H)H .
+\]
+Let \(D,J\) bound the one-norms of \(L,H\) from their coefficients
+on a fixed input box. With exact entry and construction choose
+\(E_0=0\) and
+\[
+ E'=\bigl(2(\|Z\|_1+D+J)+E\bigr)E+(2D+J)J .
+\]
+After both caps shrink by \(s\in[0,1]\), the corresponding
+homogeneous bounds are \(sD,s^2J\). If \(\|e\|_1\le s^3E\),
+each product in the recurrence contains at least three powers
+of \(s\). Induction gives \code{cubic} and \code{all\_prefixes}.
+For \(S=\max_k E_k\), \(\varepsilon>0\), the least nonnegative
+shift satisfying \(2^{-3m}S\le\varepsilon\) is
+\(\operatorname{clog}_8(\lceil S/\varepsilon\rceil)\), with zero
+for arguments at most one. \code{shift\_iff} proves minimality,
+and \code{tighter} proves monotonicity. For \(S=2^{-32}\), budgets
+\(2^{-24},2^{-48},2^{-80}\) give shifts \(0,6,16\).
+
+For stored coefficients, \code{quadratic\_charge} adds
+\(|\Delta U||p|^2+|\Delta V||p||q|+|\Delta W||q|^2\).
+A missing term has stored coefficient zero. A fixed error already
+exceeding the budget cannot be repaired by shrinking the omitted
+terms. For repeated returns, \code{trapping} uses an invariant
+radius \(X\) when \(C+AX+BX^2\le X\) for a nonnegative majorant
+and the initial error fits.
+
+\subsection{Return dynamics and the cost of the extra terms}
+\label{subsec:qa-dynamics}
+
+At the origin \(p=d^2\). With \(a=A+Vq\), \(b=Z_L+Bq+Wq^2\),
+the returned value is \(ad^2+b+Ud^4\). Multiplying through by
+\(a\ne0\) leaves the usual square in \(ad\), the parameter
+\(ab\), and a residual \(aUd^4\). Dropping the residual costs
+\(Ud^4\) after decoding. The following examples illustrate the
+limits of adding one more degree.
+\begin{itemize}
+\item At \(-1\), \code{critical\_gain} recovers the omitted
+\(q^2\) exactly. At a root of \(c^3+2c^2+c+1=0\), the first
+two iterates are nonzero and \(z_3=0\). The three-step residual
+is \(T=q^3(2(2c+1)+q)\); the linear residual is
+\((6c^2+6c+1)q^2+T\). Cancellation can make the latter zero
+even when \(T\ne0\), as \code{reversal} shows.
+\item For the Misiurewicz parameter \(\mathrm i\), the cycle
+\(-1+\mathrm i,-\mathrm i\) has squared multiplier magnitude 32.
+At \(-2\) the tail at 2 amplifies the linear coefficient by
+\(4^n\) over \(n\) updates.
+\item At the parabolic fixed point \(1/2\) for parameter \(1/4\)
+the displacement map is \(d+d^2\). The two-step displacement at
+\(-1/2\) for parameter \(-3/4\) is \(d-2d^3+d^4\).
+The latter has no quadratic correction at all.
+\end{itemize}
+
+\paragraph{Cost and validation.}
+The \code{--qa} diagnostic charges scalar work, row arithmetic,
+transform work, memory sectors and dependent accesses, including
+setup and selection. \code{safe\_selection} requires the candidate
+upper bound plus setup to be below the baseline lower bound.
+The sample fixes the shortlist before the holdout is evaluated.
+\code{--qa-pair} compares corresponding physical samples across
+precisions using the count, classification and palette measures
+of \cref{subsec:la-v3-accuracy}. An unfinished side excludes the
+pair. The wider calculation is a fallible comparator.
+
+For \(w\) warps, \(o\) original return rounds, \(r\) retained rounds,
+\(p\) probes, \(k\) checkpoint writes and \(h\) warps with matches,
+\code{NativeCost.cycles\_iff} cancels the common charges. With
+return and comparison prices \(a,b\) in instruction equivalents,
+the gain requires
+\[
+ ar+2w+bp+8k+80h<ao.
+\]
+The retained count sums separate warp maxima for search and
+remainder. On the supplied 512-warp AA1 grids,
+\code{long\_grids} proves the inequality for both HDR formats
+on Views~14 and~28 for \(a\ge32\), \(0\le b\le24\).
+\code{short\_grids} proves a loss for View~5 at all nonnegative
+prices in this model.
+
+When traversal and transform counts agree, \code{paired\_iff}
+isolates the price of the correction. At exponents \((-16,-16)\),
+the View~5 HDR32 holdout saves 178 scalar warp passes and 51
+workspace operations for 229 corrected deliveries. The largest
+affordable integer price with other charges equal is
+\(\lfloor(178\cdot246+51\cdot11-1)/229\rfloor=193\).
+On the View~14 HDR32 primary sample a single saved pass and
+workspace operation cannot fund one additional instruction on
+each of 1,264 deliveries. The quadratic payload and selector are
+test models. The comparison establishes no hardware speedup.
+
+\subsection{Reentry and invariant return disks}
+\label{subsec:la-adaptive-reentry}
+
+After the LA~v2 handoff, scalar perturbation can reset its reference
+cursor many times. A displacement that rejected an earlier row may
+have changed substantially by the next reset. The LA~v3 model in
+\cref{subsec:la-v3-return} tests whether the same hierarchy can then
+serve another jump. The renderer retains its existing traversal.
+
+\paragraph{Composition at a fixed precision.}
+The \code{Engine} parameter of a \code{Route} fixes the scalar
+operations, error contract and row evaluator across all transitions.
+The predicate \code{Covered} records a safe prefix and the Euclidean
+distance bound to the exact target orbit at the current iteration.
+Each scalar commit converts the incoming bound to a one-norm bound
+using a factor of two, checks the bailout margin and carries the
+resulting bound through reconstruction and any reset. A certified
+row walk may follow immediately. By induction, \code{Route.sound}
+preserves coverage. With the remaining scalar guard obligations,
+\code{Route.count\_agrees} yields the direct count and escape flag.
+No step recovers precision by resetting its incoming error.
+
+At the origin, every generated stage begins at slot zero. At other
+positions, \code{promotion} uses the parent's existing descent index
+to prove equality of raw cursors. The diagnostic remembers one next
+parent slot and overwrites it on deeper descent. A failed attempt
+descends, and a successful advance may restore a higher level, as
+allowed by \code{retry\_progress} in \cref{subsec:la-v3-return}.
+For the View~26 narrow witness, at least 109 resets are necessary
+if each reset discards at most the last readable reference index
+and all other scalar commits advance by one. That accounting
+hypothesis gives no guarantee of successful reentry.
+
+\paragraph{Screening cost.}
+Let $m$ measure $|d|^2$ at the origin and let $v$ measure
+$\|d^2\|_\infty$, with absolute allowances $d_m,d_v$.
+Since $\|d^2\|_\infty\le |d|^2\le 2\|d^2\|_\infty$,
+\code{measured\_screen} proves
+\[
+ m+d_m+d_v<T \ \Longrightarrow\ v<T,\qquad
+ 2(T+d_v)\le m-d_m \ \Longrightarrow\ T\le v .
+\]
+Only the preparation gate is decided. The allowances use a relative
+term with unit roundoff $2^{-24}$ or $2^{-53}$ and an additive residual.
+The implementation must justify these allowances, including range
+exceptions, exponent alignment and operation grouping, and round the
+screen bounds conservatively. The format tag alone proves no hardware
+rounding property.
+
+For a short row with exact prepared entry, let $u$ bound the sum of
+the prepared and offset magnitudes and $r$ bound the per-step defect
+apart from omitted squares. The three linearized inputs have bounds
+$a u$ with $a=1,5,21$ when $|2Z|\le4$. Under the recurrence hypothesis
+of \code{short\_peak}, $21u\le1/4$ and $31r+591u^2\le1/4$ keep the
+feedback factor $4+2au+e$ below five. Iterating gives the peak
+$31r+591u^2$. Stored evaluation and entry errors require separate
+charges.
+
+\paragraph{Eliminating an entire tail.}
+As in the trapping argument of \cref{subsec:direct-precision-bounds},
+consider a tile of parameter radius $w$ and a return of length $L>0$.
+Write the stored return as $A d^2+H+Bq$, where $H$ includes the
+center contribution and $|q|\le w$. If the uniform residual from
+the exact return is at most $E$, then
+\[
+ |A|r^2+|H|+|B|w+E\le r
+\]
+maps the disk of radius $r$ into itself. The theorem
+\code{Covered.return\_disk} requires entry including incoming uncertainty
+and safe intermediate phases. Induction over the remaining offsets
+covers a partial final period and proves the cap outcome. For a concrete
+tile, \code{period\_two\_fresh} proves the result for every cap when
+$|c+1|\le1/64$. Indeed, $|d|\le1/8$ gives $u=d^2+c+1$ with
+$|u|\le1/32$. The first phase is $u-1$ and the second is
+$u^2-2u+c+1$, again inside the disk. This exact test requires an
+enclosed input parameter.
+
+\subsection{Conservation in the Julia orbit display}
+\label{subsec:julia-orbit-proof}
+
+The retained-orbit display in \cref{subsec:julia-orbit-display}
+projects a finite list of reference samples. Half-open clipping
+followed by flooring gives \(0\le x<W\), \(0\le y<H\), hence
+\(0\le yW+x<WH\) by \code{JuliaOrbit.address}. Each accepted
+projection contributes one to exactly one bin. Summing the bins
+therefore counts accepted samples independently of their visit
+order, as checked by \code{conservation} and \code{reorder}.
+\code{color} bounds the positive-hit logarithmic coordinate by
+zero and one and proves monotonicity at a fixed peak. Coordinates
+must be finite and hit counters must fit.
+
+The publication model pairs the iteration buffer with its
+generation. \code{late} excludes an older completion replacing
+a newer pair. \code{restore} preserves the pair through any
+ordered viewport operations and obtains the same viewport as
+folding those operations before drawing. The model assumes
+exclusive ordering and compatible dimensions. Scheduling,
+color quantization and OpenGL presentation remain external.
+
+\section{Verification evidence and GPU work estimates}
+\label{sec:proof-evidence}
+
+Each comparison below is conditional on the specified inputs,
+arithmetic and accounting model. A work estimate is expressed in the
+units of that model. A measured duration requires a hardware run.
+The finite witnesses have their stated precision, image regions
+and limits.
+
+\subsection{Precision captures and independent replay}
+
+\subsubsection{View 28 overlay and captured AT displacement}
+\label{subsec:proof-view28}
+
+The two HDR renderings of View~28 make the predicted effect
+visible. The overlay in \cref{fig:proof-view28-overlay} shows
+the displaced central outlines. The numerical comparison
+uses its own capture grid.
+
+\begin{figure}[!htbp]
+  \centering
+  \includegraphics[width=0.6\linewidth]{view28_delta.png}
+  \caption[View 28 HDR float and double overlay]{Overlay of View~28 in
+    \code{HDRFloat<float>} and \code{HDRFloat<double>}. The offset outlines
+    near the center make the displacement visible. The quantitative
+    comparison uses the separate \(768\times320\) capture described in
+    \cref{subsec:proof-view28}.}
+  \label{fig:proof-view28-overlay}
+\end{figure}
+
+\code{GPU.ViewPrecisionWitness.view28\_at\_shift} checks the native
+AT parameters captured from the GPU at three center-row positions
+and the corresponding translated float positions. The View~28
+capture uses the uncompressed CUDA HDR paths with ST reference
+generation and periodicity at \(768\times320\), AA1.
+The observed capped-count mask in float is displaced 30 columns
+right and 2 rows up relative to double. For example, the
+comparison pairs double column 384, row 160 with float column
+414, row 158. In \eqref{eq:proof-at-screen-displacement} the
+vertical displacement is negative because the matching float
+sample is above the double sample. The two precisions
+have 898,521 stored reference samples and an active AT return length
+of 16,045. The signed projection of the captured affine maps is
+approximately 30.00 pixels right and 1.81 up. The intercept
+difference dominates the slope contribution. At all three
+captured positions the formal check places
+\(\Delta k\) in \([29,31]\) and \(\Delta r\) in \([-3,-1]\).
+It also checks that the distance between the measured
+transformed parameters decreases at the shifted float location.
+The proof decodes the captured finite words as exact dyadics
+and checks these comparisons in rational arithmetic. The native
+capture supplies their correspondence to the selected screen samples.
+Certifying the resulting GPU counts requires the downstream margins
+in \cref{subsec:cuda-la-v2-buffer-proof}.
+
+\subsubsection{Rounding a candidate near the bailout boundary}
+\label{subsec:proof-la-guard-rounding}
+
+Even when two formats share a safe prefix, a squared-norm test
+close to the threshold can commit a different number of updates.
+The scalar fixture independently encloses the exact orbit at
+\(c=i(1+32214119\cdot 2^{-50})\). The first exact escape occurs
+on attempt 24. \code{boundary\_candidate\_rounding} checks direct
+rounding of that exact endpoint on the two component grids, and
+\code{boundary\_measurements} evaluates the reduced squared norm.
+Binary32 yields 256 in the separately rounded and two contracted
+cases. Binary64 yields a value greater than 256 in all three.
+Given a shared safe prefix of 23 updates, the resulting stored
+counts at cap 24 are 24 and 23. This fixture isolates the final
+measurement using the same underlying endpoint. A native render
+also accumulates error while computing its preceding states.
+
+\subsection{Plain floating-point LA v2 and View 26}
+\label{subsec:plain-la-v2-precision}
+
+View~26 illustrates a different precision discrepancy. At the
+selected pixel, the plain CUDA LA~v2 paths differ after handing
+off to scalar perturbation with AT inactive. A separate fixture
+shows how rounding can produce such a discrepancy with a common
+exact parameter and distinct float states through the cap.
+
+The same AT map governs \code{Gpu1x32PerturbedLAv2} and
+\code{Gpu1x64PerturbedLAv2}. \code{GPU.NativeLAv2.native\_shift}
+specializes the signed displacement to a stored slope of \(2^{43}\)
+and an unscaled sample pitch of \(2^{-65}\). The exact X pitch of
+the 200-column View~26 preset lies between \(2^{-66}\) and \(2^{-65}\).
+The endpoint rounding from \cref{subsec:la-v2-signed-displacement}
+has the same effect on the intercept, while the native-range slope
+changes the predicted displacement to \(30/4096\) of a sample.
+\code{native\_zero\_offset\_counts} certifies one capped and one escaped
+orbit in the exact stored-map fixture. Actual AT installation,
+eligibility, and measured guards require the separate margins in
+\cref{subsec:cuda-la-v2-buffer-proof}.
+
+The native model also covers operations at the exponent limit of
+binary32. The finite instruction model uses the observed operation
+schedule. \code{fma\_error} charges one rounding of the product-plus-sum,
+changes to its three operands, and any change to the rounded output.
+The FTZ model maps subnormal inputs and results to zero for instructions
+with that behavior. \code{scalar\_rebase\_fixture} uses real components
+\(z=2^{-66}\) and \(\Delta z=2^{-65}\). Both inputs are normal in
+binary32. Their squared norms \(2^{-132}\) and \(2^{-130}\) are
+representable subnormals in binary32 and normal in binary64.
+Flushing both norms changes the scalar comparison
+\(\lVert z\rVert^2<\lVert\Delta z\rVert^2\) from true to false.
+The example assumes a readable successor so reference exhaustion
+does not independently cause a rebase. \code{strict\_guard\_agrees}
+gives the condition under which each precision preserves a shared
+strict comparison. The captured Release PTX uses scalar
+\code{fma.rn.ftz.f32} and flushing additions, subtractions, and
+multiplications in the 1x32 full kernel.
+The corresponding 1x64 instructions operate on \code{.f64} values.
+
+\code{scalar\_parameter\_rounding} gives a separate scalar-only
+fixture. Delivery of \(c=i(1+32214119\cdot2^{-50})\) rounds the
+imaginary component to one on the binary32 grid and retains it on
+the binary64 grid. The exact scalar recurrence for the narrow
+delivered parameter stays in a finite cycle after its first two
+updates. \code{scalar\_narrow\_caps} proves that it reaches any
+iteration cap. At cap 24, \code{scalar\_only\_counts} gives counts
+24 and 23 for the two exactly evaluated delivered parameters.
+The fixture uses zero initial state and applies no AT. It isolates
+delivery rounding from subsequent native operations.
+
+The theorem \code{GPU.ScalarEscape.\allowbreak float\_caps\_without\_repeat}
+uses one exactly representable parameter
+\(c=-391\cdot2^{-14}+(1+2^{-13})i\) in both formats. A two-entry
+zero reference makes reference exhaustion rebase each accepted
+update at index zero. The scalar fixture starts at zero and has
+no AT or LA jumps. The evaluator checks the binade's nearest-even
+round against the native mantissa contract and checks that the
+operands and results are zero or normal. The modeled instruction
+sequences cover separate products and the stated contractions for
+the two components and the squared norm. The strict escape
+threshold is the CUDA LA~v2 value of 256.
+
+For a real operation result in a given binade, the rational
+checker rounds to the nearest grid point and chooses the even
+grid index on a tie. \code{ScalarEscape.round\_sound} identifies
+this computation with the mantissa model. The fused version
+rounds the exact product plus its addend once. The checker
+then evaluates each instruction sequence and builds the list of
+accepted states. Each accepted update resets the reference cursor
+to zero in the two-entry fixture, so distinct pairs of scalar
+values establish distinct full evolving states through the cap.
+
+At cap 50, binary32 completes all 50 updates and visits 51
+distinct represented states, including the initial state.
+\code{double\_escapes} gives 48 completed updates before the
+rejected binary64 attempt 49. \code{float\_escapes\_later} gives
+a first binary32 escape on attempt 55, 56, or 57, depending on
+the instruction sequence. These results certify a finite cap
+discrepancy due solely to the arithmetic precision on this fixture.
+
+\paragraph{The captured View 26 pixel.}
+\Cref{fig:auto-renderer-artifact} shows the documented
+HDRx32 rendering artifact at the View~26 preset. The terminal
+guard witness below comes from the plain \code{1x32} and
+\code{1x64} rendering paths at that preset.
+
+\code{GPU.ViewPrecisionWitness.view26\_cap\_escape} checks the
+recorded plain CUDA LA~v2 scalar guards at zero-based column 97,
+row 78 of View~26, with a \(200\times200\) raster, AA1, ST with periodicity,
+and a \(500{,}000{,}000\)-update cap. AT is inactive in both
+precisions. Both hand off from LA after \(4{,}505{,}476\) updates.
+Float accepts its last update at a measured squared norm of
+approximately \(8.12\cdot10^{-4}\) and fills the remaining budget.
+Double escapes at a measured squared norm of approximately
+\(2.99\cdot10^3\) after \(27{,}043{,}345\) completed updates.
+Lean decodes the exact terminal measurements and checks the strict
+threshold and completed-count accounting. The native capture
+supplies the preceding execution and its correspondence to the
+pixel. \code{view26\_channel\_counts} gives a black float channel
+and the palette entry at the double escape count. The initiating
+arithmetic difference at the captured pixel remains unresolved.
+
+\code{GPU.ScalarCycle.Witness.reaches\_cap} checks the ordering and
+bitwise equality of a proposed repeat and proves continuation for
+the remaining budget, given an accepted segment from the fixed
+native transition. In the uncompressed scalar tail, the cursor
+determines the reference sample and the raw perturbation words
+preserve both components, including the sign of zero. The pixel
+offset, stored reference, and instruction policy remain fixed
+throughout the segment. The View~26 checkpoint search found no
+matching key and leaves recurrence unresolved. The finite escape
+fixture demonstrates the observed type of discrepancy with
+distinct states through its cap.
+
+\subsection{Verifying captured CPU escape counts}
+\label{subsec:captured-cpu-escape}
+
+Capturing a native run makes the per-update assumptions testable for
+a particular render. The trace checker is useful when the question
+concerns the counts the renderer actually produced
+(\cref{sec:testing}).
+
+The optional native test capture records represented coordinates, orbit
+samples, emitted LA rows, and the updates that each pixel completes or
+attempts. Each finite component is serialized as signed integer limbs and a
+binary exponent. The Lean executable \code{cpu-render-check} accepts one
+version~2 capture and checks the reference origin, table spans and fallback indices,
+stage and row offset admission, pixel coverage, consumed iteration budgets,
+and observed bailout outcomes.
+Reference samples use the same shared-exponent accessor as the renderer.
+Run the native \code{CpuProof\_*} tests with
+\code{--export-cpu-proof-traces} to produce captures in the test output
+directory. From \code{FractalSharkLean}, invoke
+\code{lake exe cpu-render-check trace.json} for each capture.
+
+The verifier expands every completed AT, LA, or BLA jump into original
+iteration positions. The intermediate candidates use the corresponding
+linearized recurrence, and the endpoint uses the captured native value.
+For successive candidates $v_n$ and $v_{n+1}$ at parameter $c$, the checker
+computes the residual $\lVert v_{n+1}-(v_n^2+c)\rVert_1$ in rational
+arithmetic. Outward rounding keeps the cumulative error bound on a fixed
+dyadic grid. The residual includes the change from the intermediate model
+to the actual endpoint. \code{RenderTrace.check\_correct} proves equality
+of the resulting count and bailout flag with exact direct iteration, and
+\code{RenderTrace.checkFrom\_state\_le} encloses the last compared state.
+
+The BLA~v1 branch uses the linearized perturbation recurrence from
+\cref{sec:bilinear-approx}. For a displacement \(\Delta z_k\) at internal
+block index \(k\), each suppressed quadratic term has size
+\(\lVert(\Delta z_k)^2\rVert_1\). Together with the reference
+residual it bounds that step's defect. \code{BLAv1.bound\_le}
+propagates the defects through a block. The result
+\code{BLAv1.\allowbreak observed\_endpoint\_le} includes the
+transition to the observed endpoint. \code{BLAv1.no\_escape} checks that each
+original iterate fits inside the bailout disk by the same
+intermediate-state reasoning as in
+\cref{subsec:reference-orbit-proof-escape-count}.
+
+The executable reports \code{certified}, \code{inconclusive}, or
+\code{invalid}. A finite trace with an ambiguous bailout comparison is
+inconclusive. The result assumes that capture faithfully records the
+values, transitions, and count produced by the native run.
+
+\subsection{Row and return diagnostics}
+\label{subsec:proof-return-evidence}
+
+\paragraph{Preset comparisons.}
+The LA-only regression uses the decimal bounds of Views~5, 26 and~28,
+their midpoint and the 63 noncentral samples on an $8\times8$ grid.
+The shared model pairs two 16,045-update rows, motivated by the return
+in \cref{subsec:proof-view28}. It disables AT, starts from zero and
+tests the same 32,090-update candidate for both policies. The View~26
+case supplies a control away from that critical return.
+\begin{center}
+\begin{tabular}{lrrrr}
+\hline
+View & LA~v2 & LA~v3 $2^{-24}$ & LA~v3 $2^{-48}$ & LA~v3 $2^{-80}$\\
+\hline
+5 & 0 & 63 & 63 & 0\\
+26 & 63 & 63 & 63 & 0\\
+28 & 0 & 63 & 63 & 63\\
+\hline
+\end{tabular}
+\end{center}
+Entries count accepted composites in the executable Lean regression.
+Both fine jumps pass on all three grids when tested separately.
+The scan uses a $2^{-384}$ coordinate grid, upward magnitude bounds,
+eight grid units of local residual allowance, and $P=C$ rounded up
+to a power of two from twice the corner radius. It records the peak
+and endpoint offset exponents and the remaining fixed and incoming
+error allowances. The kernel checks the decimal grid inequalities
+for the stated peak exponents. \code{preset\_sound} converts a successful
+grid inequality to a budget guarantee for a row satisfying its local
+contract when the offset is within the half-diagonal, the prepared
+input and initial error vanish, the offset weight is at most the
+tested power of two and the fixed term consumes at most half the
+budget. The long scan that produces those
+exponents is an executable check outside the kernel proof.
+The comparison neither establishes the native partition nor validates
+the floating-point allowances for an actual render.
+
+\paragraph{Evidence and scope.}
+The optional \code{LAv3NativeCheck.lean} diagnostic reads current Win64
+View~5 uncompressed HDR tables with 32-bit indices. It checks stage
+coverage, references, fallback boundaries and AT metadata. On a square
+$8\times8$ grid it compares up to eight full returns with a 384-bit
+fractional reference recurrence, separate rounded scalar products and
+an endpoint residual measured against the independent affine map.
+The diagnostic uses the stored table and modeled arithmetic. Its
+post hoc residual, file decoding and finite scan lie outside the
+kernel proof. A count of full returns alone omits lower-stage work.
+
+The captured samples of \cref{subsec:proof-view28,subsec:plain-la-v2-precision}
+test two distinct risks. In View~28 the exact affine maps at three
+common offsets differ by more than 29 sample pitches when normalized by
+the narrow slope magnitude and smaller wide pitch. Replacing only the
+intercept by the wide intercept reduces that ratio to at most $1/8$
+(\code{view28\_mixed}). The theorem \code{spatial} converts a residual
+bound into per-axis tolerances. The wide map is a comparator and the
+test makes no claim about final contours. In View~26 the captured cap
+and escape outcomes cannot both agree with one exact target.
+The independent scalar test at $c=-391/2^{14}+i(1+2^{-13})$
+certifies escape after 48 completed updates using a checked residual
+trace. The modeled binary32 contraction schedules reach the cap of 50.
+That example isolates scalar accumulation without resolving which
+View~26 path is correct.
+
+\paragraph{Diagnostic interpretation.}
+The optional \code{la-v3-check} target compares fixed-format traversal
+policies on groups of 32 samples. It accepts View~5 metadata paths
+and uses synthetic partitions for short View~26 and View~28 prefixes.
+The period-two and exterior controls use the same artificial table.
+The executable reports changed counts and comparisons with direct
+384-fractional-bit iteration. Neither that comparator nor the
+fixed-grid simulation certifies a native run. The relaxed policy
+explores the short-row omission term alone. The budget variant
+additionally replays each proposed extra row of up to four updates.
+For the affine path $y_i$, the theorem \code{audit} propagates
+\[
+ e_{i+1}\ge(2|y_i|+R)e_i+|y_{i+1}-(y_i^2+c)|.
+\]
+Factoring the difference of squares gives the multiplier whenever
+$e_i\le R$. Testing every intermediate margin and charging the
+distance from the last affine value to the delivered state covers
+the skipped interval and endpoint. The diagnostic uses $e_0=0$
+and $R=2^{-24}$ or $2^{-48}$ for the narrow or wide configuration.
+Only the additional row is audited. Global coverage would require
+carrying uncertainty through the entire traversal. The cost proxy
+excludes this offline replay. A separate transformed policy tests
+reencoding the live state at a reset before another AT step.
+The full-period check of
+\cref{subsec:la-v3-return} remains available with \code{--returns}.
+The work proxy charges one unit per scalar round or evaluation,
+one quarter per probe and one sixteenth per screen, summing separate
+lane maxima. These weights are assumptions. The lower bound
+\code{savings\_ceiling} requires each lane to retain its prefix before
+the first successful recovery. Changed trajectories and unmodeled
+divergence limit conclusions about GPU performance.
+
+\subsection{Scheduled promotion and conservative rejection}
+\label{subsec:la-v3-scheduled}
+
+Recovering a longer row in \cref{subsec:la-adaptive-reentry} requires
+finding an aligned boundary and testing the proposed row. The Lean
+diagnostic separates the work of finding the boundary from the cost
+of complex preparation. The following optimizations preserve the
+promotion policy under their stated hypotheses.
+
+\paragraph{Scheduling a sibling.}
+A parent starting at raw reference index $i$ with length $L$ has its
+next cut at $i+L$. The generated table partitions imply that the
+finer slot matches the next sibling's fallback index exactly when its
+raw cursor reaches that cut (\code{sibling\_event}).
+Strictly increasing cuts prevent a finer
+step from crossing it. A terminal cut triggers a reset. Deeper descent
+overwrites the single pending event and a reset discards it.
+The diagnostic compares cursors instead of looking up the sibling
+after every advance. Storing one stop index and temporarily retaining
+a prepared complex value takes constant space per pixel.
+Preparation depends only on the raw state during LA descent.
+Reuse ends at the first commit or scalar handoff because scalar
+arithmetic may group operations differently.
+
+The theorem \code{scheduled\_trace} proves equality of the observable
+event at every step for the same deterministic continuation with valid
+pending cuts and conservative early rejections. A fused rejection must
+still arm the following sibling. The executable checks the committed
+sequences separately. The abstract theorem does not verify the file
+decoder or CUDA control flow.
+
+\paragraph{Using the scalar measurements.}
+Write $Z$ for the reference, $d$ for the displacement,
+$D=|d|^2$, $S=|Z+d|^2$ and $t=d(2Z+d)$. After a scalar commit without
+a reset the two squared magnitudes have already been measured.
+Expansion gives
+\[
+ |t|^2=D(2S+2|Z|^2-D)
+ \ge D_L\max(0,2S_L-D_U)
+\]
+for bounds $D_L\le D\le D_U$ and $S_L\le S$. With exact $D\le S$,
+$DS$ is another lower bound. If $v$ is the computed preparation
+magnitude and $\|t\|_\infty\le v+\eta$, a lower bound of
+$2(T+\eta)^2$ proves $v\ge T$ for the prepared threshold $T$.
+Equality rejects. All ambiguous cases continue to the ordinary gates.
+
+For measured squares $m_D,m_S$ the rounded variant uses factors
+$1023/1024$ and $1025/1024$ for the lower and upper bounds. It requires
+$1023\|t\|_\infty\le1024v+4g$, where $g=2^{-384}$ is the grid spacing.
+Substitution of $v<T$ yields the rejection test checked by
+\code{rounded\_gate}.
+
+The exponent variant uses lower powers of two $a\le m_D$, $b\le m_S$
+and an upper power $U\ge T$. Assume $0<m_D\le m_S$,
+$3m_D/4\le D\le5m_D/4$, $3m_S/4\le S$, and
+$\|t\|_\infty\le2v+U/8$. Six spare exponent bits give
+$ab\ge64U^2$, hence $|t|^2\ge3m_Dm_S/16\ge12U^2$.
+Acceptance would imply $|t|^2<2(2U+U/8)^2$, a contradiction.
+The integer comparison in \code{bin\_product} compensates for the
+squared grid denominator. The diagnostic audits these hypotheses and
+the skipped preparation offline. A hardware implementation would
+need independent rounding and range guarantees.
+
+\paragraph{Storage and cost.}
+An optional byte per Stage~0 row encodes a length from one through
+seven in three low bits and a ceiling threshold exponent from $-30$
+through $1$ in five high bits. A zero length requests the full row.
+The theorem \code{decoded} guarantees exact length and upward rounding
+for supported thresholds in $(2^{-31},2]$. The View~5 layout has
+4,185 such slots and 4,900 total records, including sentinels.
+The additional bytes occupy less than two percent of the narrow table
+and less than one percent of the wide table.
+
+The diagnostic option \code{--promotion} reports logical probes,
+full row accesses, preparation calls, scheduling and screening counts.
+It retains the prior work proxy and varies the relative costs of a
+row access and preparation across $(1,3)$, $(3,1)$ and $(1,6)$ in
+sixteenths of a scalar round. Each event setup, byte access, restart
+test and exponent test costs one such unit. Product screens cost four.
+The model assumes the scheduled stop can share the loop end comparison.
+Separate lane maxima model divergence approximately. With $N$ attempts
+and $H$ hits, \code{profitable} requires the saved work on $H$ hits
+to exceed setup and all $N$ tests. Only bypassed accesses may count as
+savings. Shadow validation, trace storage and arithmetic audits are
+excluded. The weights are sensitivity assumptions, not GPU timings.
+
+\subsection{Global reads and short row fusion}
+\label{subsec:la-v3-memory}
+
+The scheduling rules of \cref{subsec:la-v3-scheduled} can exchange
+scalar updates for many short jumps. The diagnostic option
+\code{--memory} compares the descending LA~v2 traversal with scheduled
+LA~v3 using the same reference, offsets, iteration limit and memory
+prices. Each run uses one precision throughout. A scalar step reads the
+successor reference and loads the current reference on entry or reset.
+Stage descriptors, entry gates, row fields, fallback indices, restart
+tests and optional hint bytes reside in global memory. The model uses
+a $13w+8$ byte row and a $4w$ byte scalar orbit entry for a mantissa
+width $w$ of four or eight bytes. Sentinel rows occupy address space.
+
+The replay aligns 32 lanes by transition ordinal, giving auxiliary
+tests their own rounds. Within a round, each nonempty field group at
+one issue site counts once toward $G$. Its distinct 32-byte sectors
+contribute to $S$. The count $D$ charges dependent directory, gate,
+fallback and promotion decisions. The count $A$ assigns one unit to
+each active scalar step, row probe, preparation, evaluation or auxiliary
+test group, independent of precision. The cold score in model units is
+\[
+ C=A+16G+4(S-G)+8D .
+\]
+The theorem \code{extra\_lookup} charges 16 units even for an isolated
+byte in one sector, before dependencies. The checks \code{sectors}
+compare one shared sector with 32 scattered sectors. A second profile
+uses a direct-mapped cache of 1,024 sectors, initially empty, updated
+in site and lane order. It discounts the group component $12G$ and
+sector component $4S$ by three quarters for all-hit groups and hit
+sectors respectively. A third profile halves those components for
+scalar successor reads. The weights, alignment, field grouping and
+round schedule are assumptions. The scores exclude common initialization
+and transformed returns and do not predict hardware execution times.
+
+To test sensitivity to these weights, \code{dominance} compares the
+four counters $(A,G,S-G,D)$ component by component. Multiplying each
+inequality by a nonnegative integer price and adding proves the same
+ordering for every such price vector. The check \code{view5\_prices}
+uses the observed View~5 counters for both original formats and the
+trained wide table described below. In each matched comparison the
+cold score of LA~v2 is at most that of scheduled LA~v3 with exponent
+screening, even when local arithmetic is free. The trace counts are
+inputs to the proof. Cache discounts and alternative issue schedules
+require separate comparisons.
+
+\paragraph{Cost of deleting a junction.}
+Let $t$ be the prepared displacement, $q$ the parameter offset,
+$u=L(t,q)$ the first row output, $z$ the intervening reference and
+$R_z$ the second row's displacement coefficient. By expansion,
+\code{junction} gives
+\[
+ R(u(2z+u),q)-(L\mathbin{\mathrm{.composite}}_z R)(t,q)=u^2R_z .
+\]
+If the sequential delivery has endpoint error at most $e$ and the two
+deliveries differ from their respective ideal formulas by at most
+$a$ and $b$, \code{fusion} bounds the fused endpoint error by
+$e+a+|u|^2|R_z|+b$ via the triangle inequality. The inputs must agree.
+The endpoint comparison alone cannot establish intermediate escape
+safety or preservation of a rebase.
+
+The diagnostic rebuilds Stage~0 coefficients and gates from the stored
+orbit within each parent, retains the initial row, and rewrites parent
+fallbacks. It checks partition coverage and charges scalar fallback on
+failure. Each eligible merged row undergoes the offline prefix audit
+of \cref{subsec:la-adaptive-reentry} with zero incoming error and
+absolute budget $2^{-24}$ or $2^{-48}$ for the narrow or wide format.
+The audit and its bookkeeping are excluded from the optimistic scores.
+A deployable implementation would need an inexpensive certificate.
+The independent 384-bit grid comparison detects count differences
+without certifying the true escape count.
+
+\paragraph{Choosing cuts.}
+For $h$ successes and $r$ failures, let $s,m,f$ denote the costs of
+separate rows, a successful merge and a failed merge including recovery.
+The theorem \code{Memory.break\_even} gives the strict savings test
+$r(f-s)<h(s-m)$. For a fixed additive predictor $p(n,w)$ ending at
+cut $n$ with width $w$, the recurrence starts at $B(0)=0$ and uses
+\[
+ B(n)=\min_{w\in\{1,2,4\},\,w\le n}\bigl(B(n-w)+p(n,w)\bigr).
+\]
+Induction over partitions proves \code{optimal}. Choosing a minimizing
+branch at each cut proves \code{attained}. The check \code{cuts}
+exercises a case where two pairs win. The diagnostic trains on four
+half-pixel offsets using aligned pair and four-row trials. It starts
+with one nominal row cost per lane per original row, credits successful
+trials for eliminated rows and penalizes failures by one probe priced
+as a row plus the scalar span. Ties favor shorter widths. The selected
+partition and fixed groupings are replayed under both traversals on a
+separate grid. Optimality applies only to the abstract additive
+recurrence. The executable reconstruction, workload representativeness,
+cross-lane sharing and actual GPU performance remain outside the proof.
+
+\subsection{Profile-informed HDR traversal and locality}
+\label{subsec:la-v3-locality}
+
+The prices in \cref{subsec:la-v3-memory} make every access relatively
+expensive. Cached reference data can instead make arithmetic the
+dominant cost. The \code{--locality} diagnostic therefore counts issued
+instructions separately from exposed memory delays. It compares the
+same LA~v2 and experimental LA~v3 traversals under multiple assumptions.
+
+\paragraph{Calibration.}
+The check \code{Locality.view5} uses the supplied View~5 RTX~5090
+HDR32 capture, range zero, action nine. The report fingerprint is in
+\code{LAv3LocalityChecks}. Half-open SASS instruction ordinal ranges
+$[0,295)$, $[295,539)$, $[539,827)$ and $[827,856)$ cover initialization
+including AT, LA traversal, perturbation and output. The source export
+contains 44,143,931,735 executed warp instructions, distinct from the
+hardware instruction counter. Of 42,188 long scoreboard samples,
+35,828 occur in the source export and 6,360 remain outside it. No
+missing samples are assigned to a phase.
+
+Dividing the perturbation instruction total by the successor load
+execution count gives approximately 226 instructions per warp pass.
+Analogous regions $[327,415)$ and $[415,527)$ give approximately 80
+per prepared probe and 90 per delivery. These averages include branching
+and partial warps. For a full path the model assigns 222, 72 and 81
+non-load instructions respectively, then charges each component load.
+A gate alone costs 24 non-load instructions. The remaining 48 model
+preparation and threshold checking. The model estimates control work
+for stage entry, rejection, restart and screening separately. The
+same prices apply to both precisions. HDR64 uses its own widths and
+the numerical replay keeps the selected precision throughout. The
+original HDR64 capture predates the precision correction in
+\code{custom\_perturb2}. Its single-precision fused operations limit
+the applicability of those timings. The current scalar helper rounds
+each mantissa product separately, aligns the products and then adds
+the offset using fused operations at the selected precision. Zero
+terms do not determine the alignment exponent. Exact cancellation
+of the products returns the reduced offset. The replay does not
+certify bitwise agreement with that instruction sequence.
+
+\paragraph{Sensitivity.}
+Let $I$ count modeled warp instructions, $D$ dependent tests, $S$
+issued sectors and $M$ estimated misses. The diagnostic reports $I$,
+$I+4\lceil 43376567 S/2923935874\rceil+D$ using the kernel-wide
+global-load miss fraction, $I+4M+D$, $I+16M+4D$ and the heavy model
+of \cref{subsec:la-v3-memory} applied to component issues. The last
+two cache-dependent terms use a 1,024-sector direct-mapped cache
+retained across eight warps per tile. Prices are illustrative. The
+kernel-wide hit fraction cannot identify the LA hit fraction.
+Initialization, AT and output are common to the paired traversals
+and excluded from the scores. A changed warp mapping can change
+their cost. The model does not simulate occupancy, instruction
+scheduling or the hardware replacement policy.
+
+For two traversals, \code{Locality.sensitivity} equates a lower
+score with instruction savings exceeding the extra miss and decision
+penalties. For $h$ successful and $r$ rejected attempts at length $k$,
+\code{Locality.promotion} cancels the rejected scalar spans, leaving
+\[
+ (h+r)(P+T)+hE < hkQ ,
+\]
+where $P,T,E,Q$ price a probe, test, delivery and scalar iteration.
+For one jump with total cost $W$ and $Q>0$, \code{threshold} gives the
+least strictly profitable length $\lfloor W/Q\rfloor+1$.
+The check \code{one\_step} illustrates the effect of a second probe.
+These statements require the specified additive costs and equal work
+outside the compared spans.
+
+The check \code{view5\_wait\_prices} uses the eight native tiles,
+original tables, default warp mapping and original layout in each
+precision. It refunds all 48 preparation instructions on every warp
+probe to scheduled LA~v3, including probes without a preparation.
+Even with that allowance, its instruction count exceeds the descending
+baseline. Both the simulated miss count and dependent test count
+also increase. Thus arbitrary nonnegative integer prices on these
+two counters preserve the ordering. The theorem takes the replay
+counters as inputs. It does not establish the cost of a different
+warp schedule, a different promotion policy or a compiled kernel.
+
+\paragraph{Replay and storage.}
+The arguments after \code{--locality} select a tile (zero through
+seven or \code{all}), synthetic view (26, 28, or \code{all}, with
+5 for native only), and optional native View~5 metadata paths.
+Eight fixed $32\times8$ tiles sample a $1080\times1080$ square viewport.
+The default $16\times2$ warp footprint follows the renderer's
+$16\times8$ blocks. Alternatives use widths 32, 8, 4 and Morton order
+(code zero). Each mapping is checked as a permutation. The theorem
+\code{mapping} recovers the independent pixel result by inverse
+permutation. A fusion width of zero selects trained cuts. A minimum
+of zero selects LA~v2, one selects scheduled LA~v3, and larger values
+suppress short scheduled sibling promotions, charging a length read.
+They do not prohibit short rows on descent.
+
+Layout codes zero through four denote original, carried reference,
+packed orbit, split LA fields and all three combined. The theorem
+\code{carry} gives identical continuation results when the immediately
+preceding successful step supplies the same immutable stage and slot.
+The replay suppresses a matching load only on the next transition.
+A carried complex value keeps two mantissas and an exponent live.
+The theorem \code{packed} recovers any word from aligned four-word
+blocks. HDR32 uses one block and HDR64 two. The theorem \code{sector}
+places each aligned HDR32 component in the same 32-byte sector as its
+entry. The proposed four-to-one replacement would remove 580,637,991
+issued loads for the measured successor count if compiled as modeled.
+It does not imply proportional DRAM savings. The identity \code{layout}
+partitions each row into reference, coefficient and gate arrays with
+unchanged payload bytes. Allocation alignment, additional pointers,
+register allocation and generated vector instructions require separate
+verification. No renderer layout is changed by the diagnostic.
+
+\subsection{When scalar reentry saves warp work}
+\label{subsec:la-v3-warp}
+The cost of a short return to LA depends on the lanes that finish
+last. The diagnostic extends the schedules of
+\cref{subsec:la-adaptive-reentry,subsec:la-v3-scheduled} with optional
+probes at scalar resets and scheduled stage-zero boundaries. It
+compares individual decisions with unanimity among live lanes at
+the start of a round. Completed lanes abstain. Ordinary traversal
+continues independently. The diagnostic models a proposed policy
+and leaves CUDA scheduling unchanged.
+
+In \code{LAv3Warp}, \code{individual} requires a live lane and its
+own successful test even after a favorable vote. For an eligible
+positive row length, \code{progress} proves strict advance within
+the remaining iteration budget and the length and depth limits.
+\code{reentry} locates the first cut of a partition at zero.
+\code{route} applies the existing coverage theorem to the selected
+route. The fallback must already be certified, and a successful
+promotion must supply its own certified route, including numerical
+error and escape obligations. Voting alone provides none of these.
+
+For each live lane $i$, let $r_i$ be its remaining scalar updates
+in a fixed interval and $s_i$ the number removed. Put
+$R=\max_i r_i$ and $T=\max_i\max(0,r_i-s_i)$, with empty maxima
+zero. The results \code{tail\_le} and \code{critical} show $T\le R$
+and, for $0\le k\le R$, that at least $k$ rounds disappear exactly
+when every residual is at most $R-k$. For identical lanes,
+\code{uniform} gives the common saving. With a fixed scalar price
+$p$ per warp round, \code{profitable} gives the strict break-even
+test
+\[
+ C_{\rm screen}+C_{\rm probe}+C_{\rm vote}+C_{\rm delivery}
+   +C_{\rm memory}<p(R-T).
+\]
+All costs are in common model units. In \code{LAv3WarpChecks},
+\code{straggler} leaves eight rounds after 31 of 32 lanes eliminate
+all eight updates. Conversely, \code{minority} reduces a single
+16-update lane to four, tying the other 31 and saving twelve rounds
+at a modeled cost of 202 units against $12\cdot226$.
+
+For the View~5 sample of \cref{subsec:la-v3-locality},
+\code{packed\_floor} holds all other modeled work of the scheduled
+HDR32 policy fixed. Even perfect
+packing of $4{,}814{,}148$ scalar updates into groups of 32 requires
+at least $150{,}443$ rounds. Replacing $278{,}505$ rounds at price
+226 leaves at least $71{,}086{,}281$ units, above the comparator's
+$68{,}249{,}055$ for descending LA~v2. In HDR64,
+\code{packed\_floor64} similarly requires at least $150{,}504$
+rounds for $4{,}816{,}114$ updates, leaving $71{,}100{,}875$ units
+against $67{,}559{,}867$. The arithmetic assumes the supplied sample totals.
+It bounds repacking alone, excludes changes to the number of scalar
+updates, and gives no hardware timing guarantee.
+
+The diagnostic \code{--warp} takes a tile index, view, policy
+(\code{base}, \code{reset}, \code{sibling} or \code{both}), minimum
+optional length in updates, number of stages from the top (zero for
+all), warp width (16 or 4), and \code{solo} or \code{vote}.
+View~5 additionally requires native metadata paths. Views~26 and 28
+use synthetic prefixes. The variant \code{--warp-sample} selects the
+first physical warp. Each reset scan depth incurs a separate load.
+The vote model charges a participation ballot per round and a second
+ballot when any lane proposes a row, priced at 4, 8, 16 or 32 units
+each. The reported counts permit comparison with the baseline and
+its direct fixed-point replay. Counts alone cannot certify an orbit.
+
+\subsection{Scalar loop structure and reconvergence in LA~v3}
+\label{subsec:la-v3-simt}
+
+The single-round argument in \cref{subsec:la-v3-warp} leaves open
+when lanes next execute a perturbation (PT) instruction together.
+Both the unified LA~v2 kernel and the LA~v3 implementation in
+\cref{subsec:la-v3-renderer} refresh the sequential reference workspace
+inside the PT loop. The paired profile below compares LA~v2 with
+a different schedule that leaves the inner loop on every live scalar
+reset. That schedule searches up to three stages for reentry, then
+descends normally after a success. Its outer loop rebuilds the
+workspace even after a failed search. Initialization and AT run
+only once in both schedules.
+
+\paragraph{The price of a loop exit.}
+Let $r_{ij}$ count PT attempts by lane $i$ in its $j$th scalar run,
+including an escaping attempt even though it contributes no stored
+iteration. Pad with zeros after exit and for absent lanes. Under
+reconvergence at each scalar iteration, the warp needs $P$ PT passes.
+Under reconvergence at the end of each run, it needs $N$ passes,
+where
+\[
+ P=\max_{i<n}\sum_{j<m}r_{ij},\qquad
+ N=\sum_{j<m}\max_{i<n}r_{ij}.
+\]
+Here $n$ counts lane slots and $m$ is the maximum run count.
+An empty maximum is zero. In \code{LAv3SIMT}, \code{lane\_le\_peak},
+\code{rejoin} and \code{capacity} give
+$P\leq N\leq\sum_{ij}r_{ij}\leq nP$. For any lane $a$ attaining
+$P$, subtracting its total column by column gives \code{gap},
+\[
+ N-P=\sum_{j<m}\bigl(\max_{i<n}r_{ij}-r_{aj}\bigr).
+\]
+Every summand is nonnegative. Thus for $n>0$, \code{common\_winner}
+characterizes equality by one lane attaining every column maximum,
+allowing ties. By \code{same\_totals}, moving run boundaries preserves
+$P$ if every lane total stays fixed.
+
+For example, alternating the two run lengths $(900,100)$ and
+$(100,900)$ across a warp gives $P=1000$ and $N=1800$ even if every
+search fails. Even a persistent baseline using 1100 attempts in
+each lane issues less PT work. The checks \code{rejected\_reset},
+\code{fewer\_attempts} and \code{ragged} cover these cases and an
+early exit with an inactive lane.
+
+\paragraph{Counting instructions.}
+For $p$ PT passes and $a$ other warp instructions let
+$I(p,a)=cp+a$. If a candidate uses $q\leq p$ passes and $b$ other
+instructions, \code{recovery} gives the exact strict-win condition
+$b<a+c(p-q)$. For $A$ candidate lane attempts and width $w>0$,
+\code{packing\_limit} rules out a strict win whenever
+$wI(p,a)\leq cA+wb$, since $A\leq wq$. These bounds apply to
+instruction counts for specified issue groups. They do not specify
+the GPU scheduler.
+
+The paired View~5 RTX~5090 capture uses uncompressed HDR32 with
+32-bit iteration counts, $1080\times1080$ samples, one sample per
+pixel and a limit of $4{,}718{,}592$. The $68\times135$ blocks of
+$16\times8$ threads contain 36,720 physical warps. Range zero,
+actions 9 and 12 correspond to LA~v2 and the LA~v3 reentry variant.
+The report fingerprint
+and relative SASS byte offsets appear in \code{LAv3SIMTChecks}.
+The checks \code{reconcile} and \code{paired} separate source-export
+totals from hardware counters. The former attribute over $95\%$ of
+the added instructions to PT, despite fewer lane attempts and fewer
+global read sectors. The four successor loads have identical execution
+counts within each kernel. One such count measures the number of
+warp passes, and its thread count measures lane attempts.
+
+Removing eleven instructions per workspace reload from the LA~v2
+PT region and rounding the mean gives $c=246$ instructions, including
+HDR arithmetic, bailout, control and successor loads. The separate
+capture in \cref{subsec:la-v3-locality} retains its own price of 226.
+The paired model charges both schedules 450 instructions per warp
+for initialization, AT and output and eleven per workspace.
+Stage entry, gate, preparation, delivery and fallback cost
+19, 27, 53, 90 and 6 instructions, respectively, including component
+loads. A reset search costs an estimated 19 instructions plus
+$19+27+17$ per screened depth. The first speculative preparation
+reuses that stage and gate. A failed search still incurs its cost.
+
+\paragraph{Reproducing the schedule comparison.}
+The diagnostic \code{la-v3-check --simt 0 1 FILE.met} uses the native
+View~5 HDR32 table format of \cref{subsec:la-adaptive-reentry}.
+For independent batches replace 0 and 1 by a zero-based shard index
+and the total shard count. Redirect each numeric stream to a file
+and supply all files to \code{--simt-summary}. The reader checks
+coverage and uniqueness. The sample selects one deterministic warp
+in each of $32\times16$ strata of the physical warp grid. Each warp
+spans two pixel rows. Eight sampled warps have only 16 live lanes
+at the right edge.
+
+The replay evaluates each pixel twice, with and without reentry.
+It applies both loop schedules to each resulting trace. Grouping
+searches by scalar pass in the persistent case and by run and offset
+in the nested case preserves the distinction between search and
+workspace reconvergence. Stage and within-stage probe indices separate
+LA issue groups. For aligned 16-byte orbit entries two consecutive
+entries share a 32-byte sector. The theorem \code{sector\_run}
+gives the exact interval and sector index at passes $2u+e$ for
+$e\in\{0,1\}$. For a run starting at pass $s$ and cursor $k$, the
+successor sector is $u+\lfloor(k+1-s+e)/2\rfloor$. Taking interval unions separately
+for even and odd passes counts distinct sectors per successor load.
+The four loads are issued separately. The count excludes LA and
+workspace sectors. Cache misses and exposed latency require additional
+assumptions as in \cref{subsec:la-v3-locality}.
+
+For baseline time $T$ in nanoseconds, instruction counts $I_2,I_3$
+and candidate sustained instruction throughput $u$ in basis points
+of the baseline, the forecast is
+$\lfloor 10000 T I_3/(u I_2)\rfloor$. For positive denominator,
+\code{time\_budget} checks the exact integer comparison to a time
+budget. Varying $u$ tests sensitivity to effects including register
+pressure and cache behavior. The model does not infer throughput
+from occupancy alone.
+
+\paragraph{What the sample predicts.}
+The table gives raw sample counts. The two schedules without reentry
+share one sequence of numerical decisions. The other two share the
+reset-search decisions. Consequently the comparison within each
+pair isolates the effect of the loop structure.
+\begin{center}
+\begin{tabular}{lrrr}
+\hline
+Schedule & PT attempts & PT passes & Warp instructions \\
+\hline
+LA~v2 & 75,506,756 & 2,697,750 & 670,257,156 \\
+Nested, search disabled & 75,506,756 & 3,385,260 & 838,764,887 \\
+LA~v3, nested & 73,258,299 & 3,295,203 & 830,423,368 \\
+Persistent, search enabled & 73,258,299 & 2,634,044 & 669,853,285 \\
+\hline
+\end{tabular}
+\end{center}
+The checks \code{sample\_pt} and \code{sample\_cost} compare the
+sample ratios with the paired capture by cross multiplication.
+The predicted increases in passes and hardware instructions are
+$22.15\%$ and $23.90\%$, versus $22.12\%$ and $22.07\%$ measured,
+within five percentage points each. Mean active lanes per successor
+load fall from 27.99 to 22.23, versus 27.97 to 22.21 measured, within
+1.5 lanes. The equal-throughput estimate rises from 43.51 to
+53.90~ms. The measured 55.68~ms is within the ten-percentage-point
+growth allowance. The capture also supplied the baseline prices.
+Agreement on the same view establishes retrospective consistency.
+
+The check \code{sample\_memory} identifies a significant limitation.
+Scaling by $36720/512$ gives 4.33 million search entries versus
+1.62 million measured, although the model reproduces the direction
+of the change in successor sectors. The estimated global load count
+for LA~v3 exceeds the capture by more than $5\%$. Search grouping
+and costs therefore remain uncertain. The arithmetic replay decodes
+native tables but uses a fixed-point grid and separately rounded
+products. Reentry changes the stored count for 629 of 16,256
+sampled pixels. The comparison supplies no direct-orbit accuracy
+verdict for those pixels.
+
+For the hypothetical persistent loop, \code{forecast} and
+\code{reversal} give a margin of 403,871 instructions at equal
+throughput. An additional 1,642 PT passes or seven instructions
+per search would erase it. Four of eight interleaved groups of
+64 warps favor each schedule. The estimate of 43.48~ms ranges
+from 41.41 to 45.77~ms if throughput varies by $5\%$. With only
+a uniform extra price per PT successor sector, \code{sector\_reversal}
+places the last strict win at 2,478 ten-thousandths of an instruction
+per sector. Most importantly, \code{ideal\_ceiling} bounds the
+instruction saving below $2.4\%$ even with free incremental search
+and delivery, provided the candidate PT count, common PT price and
+at least the shared baseline work remain. A larger saving would
+require a change in one of those quantities.
+
+The Lean kernel checks the schedule inequalities and arithmetic
+on the recorded aggregates. It trusts the native decoding, replay,
+sampling, source attribution and hardware counters. The forecast
+for a persistent search loop has no corresponding hardware
+measurement. It makes no claim about other views or precisions.
+
+\subsection{Grouping reset searches and comparing persistent schedules}
+\label{subsec:la-v3-grouping}
+
+The PT pass count in \cref{subsec:la-v3-simt} does not determine
+which resetting lanes execute the search together. The executable
+\code{la-v3-check} separates the numerical traversal, the assignment
+of lanes to issue groups and the placement of fields in memory.
+The following comparisons concern proposed schedules in that
+diagnostic. Only the paired LA~v2 and nested LA~v3 kernels have
+hardware measurements.
+
+\paragraph{Grouping without changing decisions.}
+An event has a unique sequence position and lane, a zero-based PT
+offset $t$ within its reset segment, and a fixed key $k$ containing
+the warp, segment, stage, visit and instruction site. For an integer
+$j\geq0$ the nested schedule groups events by
+\[
+                (k,\lfloor t/2^j\rfloor).
+\]
+The workspace following the outer backedge has one issue group per
+nonempty segment. The persistent schedule instead groups scalar
+resets at equal cumulative PT pass counts. The lane mask uses one
+bit per physical lane, including a partial final warp.
+
+In \code{LAv3Grouping}, \code{partition} sums event counts over the
+fibers of a grouping key. The check for a duplicate lane within an
+issue group supplies the injectivity assumption of \code{masks}, so
+that the sum of mask populations equals the event count.
+The theorem \code{regroup} recovers the original event set with its
+sequence positions. Lane-local decisions precede grouping. A vote
+can change the decisions and requires another numerical trace.
+Shifting the offset a second time maps each finer group to just one
+coarser group. Hence \code{coarsen} and \code{grouping\_bounds} place
+the number of issues between pooling a whole segment and issuing
+each distinct offset separately. The bounds apply to each fixed site.
+
+\paragraph{Calibrating the nested schedule.}
+The check \code{calibration} compares 16 window widths from one
+through 32,768 PT passes on the HDR32 sample in
+\cref{subsec:la-v3-simt}. It minimizes absolute error in the search
+entry count at relative PC \code{0x34b0}, scaling by $36720/512$
+before comparison. The winning window of 32 passes gives 23,720
+sample groups or 1.70 million per frame, compared with 1.62 million
+measured. The fine and pooled counts are 60,331 and 9,622 in the
+sample. The fitted window describes this capture. It imposes no
+reconvergence rule on the GPU or the persistent candidate.
+
+At that width the other instruction sites give the following
+comparisons. Counts are millions of warp issues per frame.
+\begin{center}
+\begin{tabular}{lrr}
+\hline
+Site & Extrapolated & Measured \\
+\hline
+Stage descriptor & 5.156 & 4.906 \\
+Row gate & 5.578 & 5.195 \\
+Threshold screen & 5.104 & 4.872 \\
+Preparation & 0.504 & 0.341 \\
+Delivery & 0.422 & 0.289 \\
+Fallback & 0.127 & 0.104 \\
+Workspace after reset & 0.690 & 0.685 \\
+\hline
+\end{tabular}
+\end{center}
+The check \code{site\_checks} verifies that whole-kernel loads and
+instructions extrapolate to within $1\%$ of the hardware counters
+while preparation and delivery each exceed the measurement by over
+$45\%$. The predicted search region accounts for 433 million
+instructions versus 483 million measured. The equal-throughput
+forecast is 53.40~ms versus 55.68~ms measured. Agreement in the
+aggregate leaves uncertainty in the cost of a successful search.
+
+\paragraph{Rejecting a whole search.}
+For the allowed first rows let $B_i$ be the exact stored comparison
+bound used by the replay for row $i$, twice its preparation threshold.
+Let $m$ be the already measured squared magnitude at a live scalar
+reset. A search requires $m<B_i$ in addition to sufficient remaining
+iterations and the parameter gate. Precomputing $B=\max_i B_i$
+permits immediate rejection when $m\geq B$. The empty maximum is
+zero. The theorem \code{max\_screen} proves equality of the eligible
+sets, since $m<B_i$ implies $m<B$. The order of the surviving search
+and the ordinary preparation test stay unchanged. A renderer would
+need the maximum of the actual reduced comparison bounds in the
+chosen precision. A downward-rounded substitute could reject a
+valid candidate.
+
+For the persistent depth-three policy the replay charges four
+instructions per maximum test. It reduces full searches from 67,259
+to 462 on View~5 in each precision. The HDR32 check
+\code{guarded\_cost} retains the same 2,634,044 PT passes and
+saves 13,624,740 instructions relative to unguarded reentry.
+The signed identity \code{phase\_margin} separates changes in PT,
+search, LA and workspace work. The inequality
+\code{screening\_margin} compares extra tests with avoided searches.
+For the original layout, \code{hot\_loop} admits at most five extra
+instructions per PT pass for a strict win over LA~v2. A throughput
+loss of about $2.1\%$ would also consume the advantage.
+
+\paragraph{Matched layout and schedule comparisons.}
+The diagnostic uses the carried reference, aligned packed orbit and
+split fields of \cref{subsec:la-v3-locality}, separately and in
+combination. Each of the five layouts, including the original, is
+priced with and without preparation reuse. Packed reads replace four
+PT component issues by one for HDR32 and two for HDR64. The model
+counts sectors separately for each component instruction, including
+the workspace and all LA fields. A threshold remains necessary when
+a prepared value is reused. The assumed PT price is the same in both
+precisions. Only HDR32 has a paired timing calibration.
+
+For $I$ issued instructions, $S$ sectors and $D$ dependent decisions,
+the comparison uses $10000I+uS+10000vD$ in ten-thousandths of an
+instruction. The profile scenario uses $u=144\cdot4$ and $v=1$.
+The adverse scenario uses $u=180\cdot16$ and $v=4$. These are
+illustrative exposed costs based on the approximate global L1 miss
+fractions in basis points. They do not identify a miss probability
+for an individual LA field. The theorem \code{matched\_wait} proves
+a strict saving for guarded reentry over the same combined layout
+with preparation reuse in both precisions for all integer
+$0\leq u\leq2880$ and $0\leq v\leq4$.
+
+The table gives millions of instructions on 512 View~5 warps in
+the original layout, without preparation reuse. All rows beginning
+with a reset policy use a persistent loop. The full promotion
+policy considers all stages at a reset and arms the next aligned
+sibling after descent as in \cref{subsec:la-v3-scheduled}.
+\begin{center}
+\begin{tabular}{lrr}
+\hline
+Traversal & HDR32 & HDR64 \\
+\hline
+LA~v2 descent & 670.26 & 669.21 \\
+Reset, depth three & 669.85 & 668.64 \\
+Reset, guarded depth three & 656.23 & 655.04 \\
+Reset, guarded all stages & 657.31 & 655.19 \\
+Guarded depth three with coarse siblings & 656.66 & 655.67 \\
+Full promotion with exponent rejection & 834.77 & 833.80 \\
+Guarded depth three with siblings and hints & 798.36 & 797.55 \\
+Reset, unanimous vote at price 16 & 726.86 & 725.65 \\
+\hline
+\end{tabular}
+\end{center}
+The check \code{paired\_groups} verifies the guarded depth-three
+saving in all eight interleaved groups in both precisions. Neither
+a full-period-only reset probe nor reencoding a live reset for AT
+recovered a return on this sample. A unanimous reset policy must
+identify the live participants before voting. With one ballot per
+PT pass and another per reset group, \code{vote\_floor} rules out
+an HDR32 win even at four instructions per ballot.
+
+The theorem \code{mandatory\_floor} compares work that must remain
+with a specified target. In particular, \code{scheduled\_floor}
+keeps only PT at 246 instructions per pass, post-handoff preparations
+at 53 each and deliveries at 90 each. Even subtracting the entire
+combined layout and reuse credit leaves 683,373,587 instructions
+for full promotion in HDR32, above 661,772,829 for optimized LA~v2.
+The analogous comparisons hold in HDR64 and for the guarded
+depth-three policy with sibling hints in both precisions. The
+conclusion depends on those per-site prices and traces. It rules
+out recovering the gap solely by eliminating search overhead.
+
+Fixed Stage~0 groupings use the local audit of
+\cref{subsec:la-v3-memory}. The optimistic scores exclude the audit
+itself. In HDR32 the paired and four-way tables occupy 168,740 and
+109,880 bytes versus 294,080 bytes originally, but no attempted
+merged row passed the audit. In HDR64 the paired table with guarded
+reentry accepted all 58,581 audited attempts and occupied 314,952
+bytes versus 548,920 originally. Its instruction count was slightly
+higher than guarded reentry without fusion. Training the additive
+partition on four separate half-pixel offsets with prices 170 per
+accepted row and 246 per scalar pass retains the original HDR32
+partition and reduces HDR64 storage to 546,344 bytes. The
+training optimum is independent of the evaluation sample and does
+not guarantee a warp optimum.
+
+\paragraph{Numerical and workload limits.}
+Guarded depth-three reentry changes 629 of 16,256 View~5 counts
+in HDR32 and 318 in HDR64 relative to LA~v2. Among the changes,
+306 move closer to the direct 384-bit-grid count and 323 farther
+away in HDR32. The corresponding HDR64 figures are 146 and 168,
+with four ties in absolute distance. The sum of absolute differences
+on changed pixels moves from 42,272 to 40,789 iterations in HDR32
+and from 11,283 to 11,715 in HDR64. No sampled change crosses
+between escape and the cap. The direct comparison checks only
+changed pixels and supplies no exact escape proof.
+
+The check \code{prefix\_order} illustrates a reversal on the
+synthetic 4,096-entry prefixes of Views~26 and~28 with an 8,192
+iteration limit. Full promotion saves about $14\%$ and $45\%$ in
+HDR64 respectively, while increasing the HDR32 score on both.
+Those bounded prefixes do not reproduce the long native trajectories
+in \cref{subsec:proof-view28}. The instruction comparisons do not
+resolve the precision failures of those trajectories.
+
+\paragraph{Reproduction.}
+For each family \code{reset}, \code{promotion}, \code{fusion} and
+\code{contenders}, run \code{la-v3-check --study} followed by the
+family, shard index, shard count, view number and either the native
+metadata path for View~5 or 24 or 53 for the synthetic views.
+Redirect each output to its own file. For corresponding shards,
+\code{--study-audit} takes the view, precision in bits and the four
+files. Supply the view, precision and all sample and audit files
+to \code{--study-summary}. Layout numbers zero through four follow
+\cref{subsec:la-v3-locality}. Adding five enables preparation reuse.
+The option \code{--study-sites} takes the View~5 HDR32 metadata
+path and checks individual issue sites at the fitted width.
+
+The executable uses binary64 as a carrier, separately quantizing
+operations to the selected mantissa precision and retaining the
+fixed grid's product truncation. It checks selected lanes against
+the integer traversal and the HDR32 aggregates against the earlier
+replay. The Lean kernel checks the mathematical relations and the
+arithmetic on the stated input totals. Table decoding, floating-point
+execution, profile attribution, grouping assumptions and future
+compiler behavior remain outside those proofs.
+
+\subsection{When should a warp continue promoting?}
+\label{subsec:la-v3-scheduling}
+
+The full schedule in \cref{subsec:la-v3-grouping} reduces the
+number of scalar passes on View~5 yet increases the instruction
+count. The time at which a warp attempts a promotion matters.
+A short row can advance all lanes together near the start of a
+traversal. Later the same row can occupy a warp while only one lane
+advances. The diagnostic in \code{LAv3Study} compares these choices
+on the same initial states, tables, AT results and iteration limits.
+All schedules in this subsection are Lean models. The renderer
+and its selection policy are unchanged.
+
+\paragraph{What must a promotion save?}
+Let $p_i$ and $q_i$ be the remaining scalar attempts of lane $i$
+under the two continuations from a common state. Write $P=\max_i p_i$
+and $Q=\max_i q_i$, including escaping attempts. For additional
+nonnegative work $C$ in warp instructions, \code{break\_even}
+specializes the cost model of \cref{subsec:la-v3-simt} to
+\[
+  246Q+C < 246P \quad\Longleftrightarrow\quad
+  C < 246\max(0,P-Q).
+\]
+A lane with $p_i=P$ and $q_i\geq p_i$ rules out a saving
+(\code{critical\_lane}). For $K\leq P$, suppose that admitted lanes
+satisfy $q_i\leq\max(0,p_i-K)$ and that every other lane satisfies
+$q_i\leq P-K$. Taking the maximum proves that $C<246K$ suffices
+(\code{margin}). Neither the population of an offer mask nor the
+sum of the proposed lengths establishes these hypotheses. The
+diagnostic reruns every continuation through escape or the limit.
+A change in a rounded endpoint can change all subsequent decisions.
+
+\paragraph{Execution and numerical contract.}
+The scalar clock counts cumulative PT attempts. At a reached
+sibling boundary, the eligible cohort consists of offers with equal
+clock, boundary visit and parent stage that survive the preliminary
+screen of \cref{subsec:la-v3-grouping}. Each lane retains its own
+row and displacement. The diagnostic suspends these lanes, resolves
+the earliest cohort and resumes its members. The next key for each
+member must be strictly later. Resolving cohorts in this order
+prevents a vote from depending on a future acceptance. A rejected
+sibling advances the next boundary or disables scheduling while
+retaining the current child continuation. A committed jump breaks
+the consecutive PT reference run. No per-pixel event log is required
+by the proposed rendering algorithm.
+
+Theorems \code{participants} and \code{dense\_vote} restrict a
+commit to live offers passing their individual numerical gates.
+With a quorum of 32, a partial warp always declines. In particular,
+a full ballot permits testing different slots at the same stage.
+Theorems \code{disabled} and \code{fallback} preserve the guarded
+continuation when a choice is disabled or ineligible.
+For a bound $b$ on nonadvancing work between updates, $f$ remaining
+updates and $j\leq b$ remaining search slots, \code{decreases}
+uses rank $f(b+1)+j$. A descent must consume a slot or make numerical
+progress before replenishing the slots. The proof assumes those
+transition conditions. The executable also checks finite loop
+bounds, cursor alignment, mask uniqueness and the iteration cap.
+Theorem \code{append\_route} composes two certified routes at the
+identical intermediate state and error, using the scalar and jump
+hypotheses of the earlier \code{Route.sound} theorem. A favorable
+cost or a successful LA gate alone supplies no such certificate.
+
+\paragraph{Policies and charges.}
+The guarded control scans at most three stages after a scalar
+reset. Full scheduling uses all stages, the maximum threshold screen,
+exponent rejection and upward sibling opportunities. A recovery-only
+variant waits for successful scalar reentry before arming siblings.
+Failure limits of $1,4,16,64$ and offer limits of $8,32,128$ start
+afresh after recovery. An optional renewal resets the offer counter
+on a successful sibling. For $h$ hits, $r$ misses and failure limit
+$F>0$, \code{bounded} gives $r\leq(h+1)F$. An offer limit $M>0$
+bounds $h+r$ by $M$ without renewal and by $(h+1)M$ with renewal.
+For hit and miss charges $C_h,C_r$, \code{interval\_bill} therefore
+bounds one interval by
+\[
+  h C_h + (h+1) F C_r + C_{\rm control}.
+\]
+Repeated intervals pay for activation and control each time.
+The inequality applies to a history at one accounting granularity.
+Warp issue counts come from regrouping the actual histories.
+
+The comparison includes quorums of $4,8,16,24,32$, limits of one,
+four or arbitrarily many distinct slots, and minimum offered spans
+of $32,64,128$ lane updates. The score policies use four or eight
+bits. \code{saturation} bounds stored credit after each update.
+An active score pauses below one quarter of its range and a paused
+warp resumes at half range. A lane earns two on a hit and loses one
+on a miss. A warp uses eight deliveries as its hit criterion and can
+recover credit from dense offers while paused. The model charges
+four instructions per bounded offer, eight per lane score update,
+16 per ballot, eight for a slot comparison and 24 for warp feedback
+including its ballot. These are control-price scenarios. Extra
+registers, reductions and synchronization can cost more.
+
+The one-way policy \code{front128} schedules while the clock is
+below 128 and then uses the guarded control. The hybrid \code{dense32}
+schedules without a vote below clock 32. Thereafter it requires 32
+offers for a sibling, disabling further speculation for declining
+participants until successful scalar recovery. Ordinary descent
+and accepted sequential rows continue. Both policies pay two
+instructions per initial scalar pass and four per warp for handoff.
+They use the existing table. No extra global hint array is assumed.
+
+\paragraph{Decision bounds and results.}
+A hindsight oracle chooses among complete replays, either once per
+view or separately for each warp. The single-switch oracle also
+allows both directions at scalar clocks $1,128,512,1024,2048,3072,4096$,
+with no handoff charge. A guarded prefix can start scheduling only
+at a subsequent legal opportunity. The suffix inherits the actual
+numerical state of that prefix. Theorem \code{optimal} proves that
+the finite minimum is attained and no listed alternative costs less.
+On the HDR32 View~5 sample, choosing between guarded and full for
+each warp reduces 656.23 million instructions to 655.74 million.
+Including the switches reduces the minimum to 611.03 million.
+Across all 73 choices the per-warp minimum is 601.87 million.
+The analogous HDR64 values are 655.04, 654.56, 610.25 and 602.17
+million (\code{oracle\_gap}). These minima use future information.
+
+\begin{table}[htbp]
+\centering
+\caption[Scheduled LA issue costs]{Modeled warp instructions in
+millions, with the original table layout. View~5 uses 512 native-table
+warps at the default cap. Views~26 and~28 use 64 synthetic warps each,
+4,096 reference updates and a cap of 8,192.}
+\label{tab:la-v3-scheduled}
+\small
+\begin{tabular}{lrrrr}
+\hline
+ & \multicolumn{2}{c}{View 5} & View 26 & View 28 \\
+Policy & HDR32 & HDR64 & HDR64 & HDR64 \\
+\hline
+LA~v2 & 670.26 & 669.21 & 64.56 & 64.57 \\
+Guarded & 656.23 & 655.04 & 64.56 & 52.22 \\
+Full, screened & 808.27 & 807.48 & 55.39 & 35.08 \\
+Recovery only & 722.08 & 720.14 & 55.39 & 35.08 \\
+\code{front128} & 620.87 & 619.94 & 64.20 & 52.24 \\
+\code{dense32} & 623.17 & 623.31 & 56.00 & 35.22 \\
+\hline
+\end{tabular}
+\end{table}
+
+Theorems \code{charged\_front} and \code{dense\_cost} check the
+handoff and voting arithmetic in \cref{tab:la-v3-scheduled}.
+For example, the HDR64 View~26 hybrid retains the full schedule's
+192,512 scalar passes. It adds $64(2\cdot32+4)$ instructions and
+38,272 ballots at 16 instructions each. The two short synthetic
+HDR32 samples have no comparable opportunity and regress by
+$0.23\%$ and $0.08\%$. The hybrid reduces the original-layout
+instruction count in 468 and 470 of the 512 View~5 warps in
+HDR32 and HDR64 respectively. In a diagnostic subsample of 128
+View~5 warps, the HDR32 full schedule averages 10.39 participating
+lanes per delivery group below clock 128 and 3.35 thereafter,
+when grouped by origin as well as issue site. The corresponding
+eight-warp HDR64 subsamples of Views~26 and~28 have 32 throughout.
+A quorum limits the speculative entries. Sequential deliveries
+after an entry may still have few participants.
+
+The additional View~5 memory traffic is substantial. In HDR32,
+the hybrid increases modeled sectors from 40.94 to 139.77 million.
+With the sector and dependency prices of \cref{subsec:la-v3-grouping},
+\code{dense\_margin} proves a strict saving in the four columns
+even with up to four additional instructions per PT pass and ballots
+priced at up to 32. At the adverse prices with the nominal instruction
+charges, the native margin falls to $1.76\%$ and $1.58\%$.
+Theorem \code{reversal} shows that a $2\%$ issue-rate loss can
+reverse both rankings. The model assigns the same HDR arithmetic
+price to both precisions. It cannot establish occupancy or elapsed
+kernel time for an uncompiled design.
+
+\paragraph{Selecting a policy once per reference.}
+A second design compares \code{front128} with recovery-only promotion
+on one pilot warp. Let $A$ and $B$ be their respective instruction
+counts and $W$ the number of held-out warps. The rule selects recovery
+only if $A+B<W\max(0,A-B)$. Theorems \code{amortized} and
+\code{pilot\_decision} prove equivalence to a predicted strict saving
+after both pilot runs. The executable charges both even on rejection.
+It rotates the pilot across eight spatial regions, holding out the
+other seven in full. All 16 View~5 folds select the fixed window and
+save over $6\%$ after the pilot charge. The short HDR64 synthetic
+folds select recovery and save $10.9\%$ and $43.3\%$ respectively
+(\code{pilot\_holdout}). On the short HDR32 prefixes the pilot
+overhead instead produces about $4\%$ extra work. These folds reuse
+the same reference. They test spatial variation, with no claim of
+independent reference selection or transfer to unseen views.
+
+\paragraph{Reference sensitivity and accuracy.}
+The synthetic panel varies the reference length over
+$4{,}096$, $16{,}384$ and $65{,}536$ updates independently of
+caps $8{,}192$, $32{,}768$ and $131{,}072$. A second partition
+perturbs each interior cut by up to one child while preserving nesting,
+row counts and mean lengths. One warp from each of eight tiles gives
+256 pixels per case. Across both views and precisions,
+\code{panel\_counts} checks 39 hybrid savings in 72 cases, including
+37 exceeding $5\%$. With 4,096 reference updates and a cap of
+131,072, the HDR64 View~26 baseline costs 249,913,456 instructions.
+The hybrid costs 232,180,424 on uniform cuts and 252,415,920 on
+irregular cuts (\code{irregular\_reversal}). A short synthetic
+reference has different reset opportunities from a native table.
+
+On View~5 the hybrid changes 4,376 HDR32 and 2,279 HDR64 counts
+relative to LA~v2. The comparison against direct iteration on the
+384-bit grid gains 47 and loses 66 exact matches in HDR32. It gains
+66 and loses 802 in HDR64. The 96-attempt fixed window saves
+$7.15\%$ in HDR64 and loses 367 matches net, compared with 736 for
+the hybrid and 12 for guarded reset (\code{match\_tradeoff}).
+No View~5 cap classification changes between the hybrid and LA~v2.
+The sample sizes and decisions preclude interpreting these counts
+as independent estimates of the error probability.
+
+Ten synthetic cases change every sampled count, all in HDR64
+View~28. For uniform cuts at 16,384 updates and cap 32,768, the
+baseline and hybrid return 24,990 and 24,890 respectively throughout.
+The direct comparison gives absolute-error sums of 1,991,168 and
+2,016,768. The difference saturates the triangle bound of 100 per
+pixel, so every direct count is at least 24,990. The baseline sum
+then saturates the remaining distance to the cap. Theorem
+\code{capped\_panel} recovers a direct count of 32,768 for every
+sample under those measured hypotheses. Both schedules escape
+early relative to that comparator. As in \cref{subsec:proof-view28},
+the interpretation depends on the reference and arithmetic.
+The fixed grid supplies a diagnostic comparator without proving
+the true orbit. The hybrid merits consideration as a scheduling
+policy only with a separate numerical acceptance criterion.
+
+\paragraph{Reproduction and trust boundary.}
+Use the shard interface of \cref{subsec:la-v3-grouping} with
+families \code{adaptive}, \code{bounded}, \code{credit},
+\code{cohort}, \code{switch}, \code{stop} and \code{front}.
+Use \code{--study-audit} on corresponding shards, then
+\code{--study-summary} on all samples and audits. For the oracle
+and pilot results use \code{--study-decision} with the view number,
+\code{full} and the sample files. Family \code{identity} checks a
+disabled schedule and unrestricted voting against their controls.
+Family \code{events} reports phase, origin, site, lane population,
+distinct slots, offered or delivered lengths and paired PT maxima.
+For View~5 the subsample uses shard numbers divisible by four out
+of 32. The two synthetic views use shard zero of eight.
+
+For each sensitivity case use shard zero of eight for
+\code{validation}, \code{frontPanel} and \code{hybrid}. Append
+the reference length, cap and \code{uniform} or \code{irregular}
+to each command. Use \code{panel} in the decision command and
+insert \code{--cap} and the cap before the audit file names.
+The optional native reader accepts current uncompressed, 32-bit
+index HDR captures with a matching center and either disabled AT
+or a full-period transform. A native override takes length zero,
+the chosen cap and \code{uniform}, retaining the stored cuts.
+Only View~5 has native captures in this comparison. The Lean kernel
+checks the stated implications and frozen arithmetic. Decoding,
+sample generation, numerical replays, cohort formation, issue
+prices and the correspondence to future CUDA control flow remain
+trusted inputs.
+
+\subsection{Choosing LA tables under a byte budget}
+\label{subsec:la-v3-construction}
+
+Changing the table can change which scalar iterations remain even
+when the traversal in \cref{subsec:la-v3-scheduling} stays fixed.
+The offline LA~v3 construction study keeps the LA~v2 one-way descent,
+including every row-specific offset check. It varies the partition,
+the coefficients that follow from it and, in a separate comparison,
+the approximation transform (AT). The study supplies no new renderer
+mode or automatic selection rule.
+
+\paragraph{Legal cuts and the cost of storage.}
+A cut is the index of a raw reference update. Each stage partitions
+the same interval, and all parent cuts must occur among the child
+cuts. For a child partition $f$ and consecutive groups $g$, parent
+$j$ starts at $f(g(j))$ and falls back to child slot $g(j)$.
+In \code{LAv3Construction}, \code{legal\_merge} combines
+\code{Partition.compose} with the offset minimum in
+\code{Thresholds.composite}. The fallback exists, its start agrees
+with the parent, the successor lies within the reference, and the
+parent's modeled offset gate implies the first child's gate. The
+result does not justify bypassing the gate on a later child or
+assuming exact division in the native builder.
+
+For $r$ evaluable rows at $l$ levels, row stride $s$ bytes and
+descriptor size $d$ bytes, the table costs
+\[
+                  (r+l)s+ld
+\]
+bytes including one sentinel per level. The common reference and
+fixed-size AT storage are excluded. The theorem \code{exchange}
+bounds the size after exchanging merges for at most as many splits
+at fixed depth. Construction scratch space is separate.
+
+\paragraph{Finite choice and optimality.}
+An edge from cut $i$ has positive width $w$, storage charge $b$
+and nonnegative additive price $c$. The graph can encode an allowed
+interval or an entire candidate table. With $k$ remaining edges and
+$B$ available bytes, the recurrence minimizes
+\[
+                 c+V(k-1,i+w,B-b)
+\]
+over listed edges with $b\le B$. The terminal costs zero. A finite
+cutoff caps all other costs, including unreachable states.
+\code{solve\_iff} equates a score at most $t$ below that cutoff with
+the existence of a feasible path costing at most $t$. With the native
+path included and cutoff one above its price, \code{optimum} proves
+attainment and dominance over every feasible path. The checker
+cross-checks whole-table selection against this recurrence. Local
+interval prices can be misleading because the input to a later row
+depends on earlier approximations. Optimality applies only to the
+specified graph and prices.
+
+The checks \code{example\_frontier} and \code{misleading\_proxies}
+illustrate the distinction. Two merged pairs cost 742 units on the
+example graph. Spending one more row on the expensive failure reduces
+the minimum to 510. A fourth row brings no further reduction.
+Neither the longest span nor the most successful jumps alone
+minimizes the charge. For repeated use, \code{amortize} requires the
+extra construction cost to be below the number of uses times the net
+saving in scalar perturbation (PT), AT and other work, all expressed
+in common units. \code{period\_break\_even} includes the setup and
+tail of a repeated return. These inequalities do not equate CPU
+construction time to a count of GPU instructions.
+
+\paragraph{Warp work when a tail remains unfinished.}
+For one lane let $h$ be the LA handoff iteration, $N$ the cap and
+$n$ the stored count. The attempt endpoint is $e=\min(n+1,N)$,
+since an escaping scalar update costs work but does not increment
+the stored count. A warp issues $P=\max_i(e_i-h_i)$ PT passes.
+The price model in \cref{subsec:la-v3-simt,subsec:la-v3-grouping}
+charges the initial workspace and one reload per distinct reset
+round. Reference successor sectors are counted by interval union.
+For $a$ entries per aligned 32-byte sector, a run starting at time
+$v$ with reference cursor $j$ reads, at $t=au+r$, sector
+\[
+                  u+\left\lfloor(j+1-v+r)/a\right\rfloor .
+\]
+The theorem \code{sector\_four} covers four FP32 entries, supplementing
+\code{SIMT.sector\_run} for two entries. A single HDR64 entry fills
+a sector. The checker tests all three strides against enumeration.
+
+A stopped prefix of $p_i$ attempts gives
+$p_i\le e_i-h_i\le N-h_i$. The theorem \code{prefix\_bounds}
+lifts these bounds to warp maxima. The observed prefix price and a
+scenario in which every open tail runs to the cap are reported
+separately. Neither establishes the final cost ratio.
+
+Suppose both constructions have common endpoints. Let $h'_i$
+denote the new handoff and $Q$ the new PT passes. The theorems
+\code{handoff\_bound}, \code{uniform\_saving} and
+\code{signed\_saving} give
+\[
+       \min_i(h'_i-h_i)\le P-Q\le\max_i(h'_i-h_i).
+\]
+The bounds allow the slowest lane to change. Sum the lower bounds
+over warps to obtain $g$. For a PT price $u$ and other charges
+$A,A'$, the change is at most $D=A'-A-ug$. Given $L\le P\le U$
+for the panel total, \code{relative\_bound} uses $A+uU$ as the
+denominator of the relative change when $D\le0$, and $A+uL$
+otherwise. The conditional model assumes equal additional workspace
+and PT memory overhead outside the inclusive pass price.
+\code{ceiling} bounds the potential gain even with free LA.
+
+\paragraph{Falsifying the endpoint premise.}
+There is a test for inconsistent counts even before both replays
+finish. Let $s_i=h'_i+p'_i$ be the observed candidate attempt
+endpoint, and charge it from the original handoff. If no candidate
+count exceeds its original count by more than $d$, then
+\[
+       \sum_{\text{warps}}\max_i (s_i-h_i)_+ \le P+Wd ,
+\]
+where $W$ is the number of warps and $P$ is the original total.
+The positive part handles an earlier candidate handoff.
+\code{projected\_passes} proves the per-warp bound by monotonicity of
+the clipped endpoint, and \code{panel\_projection} sums it.
+The analogous sum over lanes uses the original total attempts.
+
+The frozen HDR32 View~25 example in \code{LAv3ConstructionChecks}
+uses four warps totaling 2,211,793,727 original passes.
+\code{one\_period\_ceiling} limits the saving to less than
+$0.2\%$ if each warp saves at most one 900,000-update period,
+with common fixed charges. For five-update rows and groups of eight,
+\code{five\_update\_saving} would put the modeled charge below
+$64\%$ of the original under the stated pass reduction and overhead
+allowance. However, \code{endpoint\_obstruction} shows why the
+common-endpoint argument cannot certify that reduction. The projected
+maxima sum to 2,213,060,151 passes. At least one count must increase
+by 316,606 or more. The period exponent pair $(-3,-3)$ gives a
+lower bound of 1,296,142 from warp maxima. Applying the projection
+to all 128 lanes separately in \code{lane\_obstruction} strengthens
+that bound to 3,527,067. For $(-3,-1)$ the corresponding lower
+bound is 4,773,332. These are discrepancies from LA~v2,
+not errors relative to the exact Mandelbrot orbit.
+
+\code{five\_update\_reversal} checks that charging the extra rows
+against saved PT work favors the five-update choice on the sampled
+HDR32 View~5 panel but disfavors it on Views~14 and~28.
+\code{at\_guard} checks the separate View~28 warning. Reselecting
+AT with exponents $(-3,-6)$ changes 59 of 128 cap classifications
+in the supplied data, whereas retaining native AT leaves the PT
+passes slightly above baseline. These frozen View~28 counters
+use a viewport first expanded to a square, with a pixel pitch
+$768/320$ times the pitch of \cref{subsec:proof-view28}. The
+current fixture sets the target aspect ratio before applying the
+preset. With the original AT retained,
+\code{fixed\_at\_storage} checks a distinct benefit of the
+$(-3,-6)$ table. The table requires at most 15, 99, 59 and 15 percent
+of the native bytes on Views~5, 14, 25 and 28 respectively, at both
+HDR strides. The View~25 bound also holds at both plain strides.
+Those percentages exclude the common orbit and do not imply a
+reduction in rendering time. \code{historical} checks the
+View~5 HDR32 calibration. These numerical theorems check arithmetic
+on supplied counters. No theorem treats a shorter changed trajectory
+as a correct rendering.
+
+\paragraph{Reproducing the comparison.}
+The CPU test runner generates these inputs only on request.
+Select \code{LAConstructionNativeTables} in \code{FractalSharkTest}
+with \code{--filter}, enable \code{--export-cpu-proof-traces}
+and use \code{--output-dir} for the artifact root. Pass the printed
+run directory to \code{la-construction-check}. The test writes the
+uncompressed native orbit, all native rows, descriptors and AT
+metadata for local inspection. Binary snapshots depend on the
+producer's object layout. The checker reads little-endian 32-bit
+indices and verifies the native stage extents, origin gates, fallback
+cuts, shared child references and table size. It reconstructs scalar
+attempts, sector groups, reset rounds, count discrepancies and handoff
+bounds from the lane streams. It applies the frozen uncensored
+View~25 totals only to matching snapshot and lane fingerprints.
+Reference generation,
+native floating-point arithmetic, AT and LA traces, the independent
+full-tail totals and sample placement are trusted. The numerical
+checks use host arithmetic and make no CUDA rounding or timing claim.
+
+Each panel uses the preset iteration limit, STPeriodicity, the
+multithreaded builder, detection method 1 and both scale exponents
+$-24$. Views~5, 14 and 25 use $1080\times1080$ output pixels.
+View~28 uses $768\times320$. Each uses AA1, with AA4 also checked on
+View~14. Each has separate HDR32 and HDR64 runs. View~25 adds plain
+FP32 and FP64. Three training and four disjoint holdout warps consist
+of two rows of sixteen samples each. View~5 additionally replays the
+512 historical warps as a calibration check only. The diagnostic
+stops PT after one million attempts per lane without reducing LA
+fuel. Independent MPIR prefixes on the first lane of each holdout
+warp are inconclusive if the prefix ends before escape or the cap.
+
+The period grid varies the Stage~0 exponent from $-9$ through $-3$
+and the upper exponent from $-6$ through $-1$. Other choices move
+interior cuts, exchange a cold merge for a split at a training
+rejection, minimize a two-row offset-gate proxy, omit a level,
+regroup by factors of two through sixteen or use fixed raw widths.
+New rows use the native step and composition operations. The AT
+variants retain the native transform or select a usable replacement,
+including a search restricted to partial periods. A failed replacement
+keeps the native initializer.
+
+The model charges 246 instructions per HDR PT pass. The explicit
+AT iteration prices of 64 for HDR and 16 for plain arithmetic,
+the 48-unit plain PT price, plain LA prices and the sector exposure
+of table loads are assumptions. The checker varies prices and
+coalescing independently of traversal. It compares byte caps of
+75, 90, 100, 110 and 125 percent of each native table. A fixed rule
+must fit every panel. The adaptive rule uses training prices, and
+the rotation omits one view's prices when selecting the fixed rule.
+The holdout minimum is an oracle comparison. Normalized panel ratios
+are averaged within a view before taking the geometric mean across
+four equally weighted views. \code{equal\_views} checks the product
+comparison under a common positive scale. The display uses rounded
+parts per million. Cap and count screens test only the sampled
+trajectory. Neither establishes image accuracy or a universal
+performance ordering.
+
+\subsection{Completed LA construction and stability checks}
+\label{subsec:la-v3-coverage}
+
+A table that delays scalar handoff can still increase the number of
+issued warp instructions. A trajectory that escapes earlier can also
+appear cheaper even when the escape count is less accurate.
+The completed comparison separates these effects for the CPU test
+constructions of \cref{subsec:la-v3-construction}. The renderer retains
+its original tables. Each candidate uses the same reference and
+native AT initialization as its LA~v2 baseline.
+
+\paragraph{Finer rows and unchanged prefixes.}
+Two constructions split training-rejected Stage~0 rows into up to
+two or four positive pieces. A third takes Stage~0 cuts from the
+$(-3,-6)$ period-detection grid only inside the affected Stage~1
+parents and retains their boundaries. Each rebuild uses the native
+step and composition operations. A separate family adds an entire
+finer fallback level. Its children end at the old boundary or after
+two, four or eight raw updates, whichever comes first. In that family
+each existing row retains its coefficients, length, reference and
+thresholds. Only the former Stage~0 fallback slot needs remapping.
+
+In the partition model of \cref{subsec:reference-orbit-proof-la-table},
+let $f_k$ denote the raw start of fine row $k$, and let $a$ and $b$
+denote the first child slot and the following parent boundary.
+The theorem \code{refine\_span} proves $a<b$, identifies the start
+$f_a$ on fallback, and telescopes the child lengths to
+$\sum_{k=a}^{b-1}(f_{k+1}-f_k)=f_b-f_a$. The theorem
+\code{fine\_origin} uses the successive minima of the Stage~0
+construction to show that passing the old origin gate permits descent
+into a shorter initial span. Each fine row must still pass its own
+gates. The theorem \code{fine\_admission} applies both prefix
+restrictions of \cref{subsec:reference-orbit-proof-la-acceptance}
+to every linearized update of an admitted child.
+
+For an observed block satisfying the contracts of
+\cref{subsec:reference-orbit-proof-la-handoff}, \code{remap\_commit}
+preserves both the committed state and the error allowance, including
+a possible rebase. The theorem \code{unchanged\_prefix} lifts equality
+of reachable, successful machine steps to the entire accepted prefix.
+It places no restriction on the new computation after the first
+rejection. Neither a valid partition nor an unchanged prefix bounds
+the final escape-count error on its own.
+
+\paragraph{Completed warp work.}
+For lane $i$, let $h_i$ be the scalar handoff iteration, $n_i$ the
+reported final count and $N$ the cap. The scalar loop charges an
+escaping attempt without incrementing the count. Consequently
+\code{completed\_work} gives the issued PT rounds per warp as
+\[
+  P(n,h)=\max_i\{\min(n_i+1,N)-h_i\}.
+\]
+The theorem \code{endpoint\_sensitivity} bounds the change in this
+maximum at fixed handoffs by $\max_i|n_i-n'_i|$. The checker also
+charges the candidate through the later of the two counts in each
+lane. The extra PT rounds receive the assumed load price. This
+diagnostic cannot reconstruct the missing trajectory, its resets
+or its actual memory traffic. A handoff past an old escape is
+reported separately. With fixed initialization and AT charge $F$
+and remaining baseline work $B$, \code{fixed\_ceiling} limits the
+possible fractional saving to $B/(F+B)$ even if all remaining
+work could be removed.
+
+The theorem \code{incompatible\_counts} uses the triangle inequality
+for integer counts to give an independent stability diagnostic. At
+least one of two answers must differ from any common correct count
+by at least half their separation, rounded upward. At View~25 sample
+$(563,538)$ the recorded HDR32 counts $276449560$ and $178095374$
+imply a lower bound of $49177093$ updates on that larger error
+(\code{view25\_conflict}). The result does not identify the better
+answer. On the four original warps \code{grid\_completed} checks that
+the grid's completed instruction charge falls below one tenth of
+the native charge before sector and dependency costs. The counter
+inputs are trusted. These statements do not establish a GPU speedup.
+
+Theorem \code{robust\_ranking} supplies a second diagnostic when a
+direct witness $d$ is available. If the true count lies within $r$
+updates of $d$, estimates $a,b$ with $|a-d|+2r<|b-d|$ preserve
+their strict ordering by absolute error. Moving from the witness
+to the true count can change each distance by at most $r$.
+For View~25 HDR32, \code{grid\_reversal} favors native LA~v2
+at $(928,134)$ if the true count lies within $7877054$ of $9611219$.
+It favors the grid at $(937,405)$ if the true count lies within
+$8343742$ of $8859552$. These conditional bounds quantify the
+uncertainty needed to overturn a ranking. The theorem assumes the
+stated witness accuracy.
+
+\paragraph{An exact machine-state AT screen.}
+The guard in \cref{subsec:proof-at-initialization} runs before each
+return. The function \code{accepted} therefore fails if any guard in
+the proposed prefix fails. The theorem \code{accepted\_append}
+splits such a prefix into consecutive runs. If $p>0$ successful
+returns revisit the identical state under the same deterministic
+step and guard, \code{skip\_cycle} proves that $q$ remaining returns
+require only $q\bmod p$ updates to recover the final state.
+Theorems \code{accepted\_at} and \code{skip\_at} specialize the
+result to the AT loop and restore the full raw iteration count by
+adding $\lfloor q/p\rfloor p$ returns before multiplying by the step
+length. The CPU screen compares the raw transformed state at
+power-of-two checkpoints, including zero signs and the HDR exponent.
+It checks the decoded endpoint against native initialization and
+reports removable warp rounds before detection overhead. A repeat
+in rounded arithmetic alone cannot certify the exact orbit.
+
+The theorem \code{delayed\_cycle} allows observation to begin at any
+checkpoint. If two accepted prefixes of lengths $j$ and $j+p$ reach
+the same machine state, splitting the second prefix at $j$ supplies
+the required cycle. The wider CPU screen keeps the first 256 returns
+unchanged. It saves the state at that point and subsequently at powers
+of two, comparing each new state with the most recent checkpoint.
+Every detected cycle must agree with the native final raw state,
+decoded displacement and count. The screen samples 512 warps using
+the jittered grid of \cref{subsec:la-v3-simt} for each AT-enabled panel.
+The three views retain their own dimensions, including clipped warps.
+
+Let $U$ denote original warp returns and $V$ the sum of the
+per-warp maximum search lengths, including warm-up, plus the separate
+per-warp maximum remainder lengths. Charging the maxima separately
+accounts for reconvergence between search and remainder execution.
+Let $Q$ count comparison rounds, $K$ count checkpoint saves and $H$
+count warps with at least one match. In instruction equivalents,
+\code{CycleLedger} compares
+\[
+  F + a U \qquad\text{and}\qquad
+  F + a V + 2W + bQ + 8K + 80H .
+\]
+Here $F$ is the unchanged non-AT charge, $W$ the number of warps,
+$a$ the return price and $b$ the comparison price. The assumed
+charges cover loop splitting, checkpoint copies and one division
+round per matching warp. The comparison uses $(a,b)=(64,12)$
+and a stress case $(32,24)$. Theorem \code{view14\_cycle\_margin}
+checks at least a 40 percent reduction on each of the four supplied
+View~14 ledgers provided $F\leq 15850000$, $a\geq32$ and $0\leq b\leq24$
+with integer prices. For the same price range and $F\leq 873000000$,
+\code{view28\_cycle\_margin} checks at least a 9 percent reduction
+for HDR32 and 1 percent for HDR64 on the supplied View~28 ledgers
+at the pitch of \cref{subsec:proof-view28}. The two thresholds follow
+by substitution of the observed $U,V,Q,K,H$ and bounding the remaining
+linear expression at the adverse prices. The formal cost functions use units of
+$10^{-4}$ instruction equivalents to retain sector charges.
+The result assumes unchanged non-AT execution. Register pressure,
+spilling, changed occupancy and device-specific rounding can alter
+the result on a GPU. CPU cycle frequencies and the cost model alone
+cannot establish a wall-clock speedup.
+
+\paragraph{Reproduction and scope.}
+Use the same CPU export flags as in \cref{subsec:la-v3-construction}
+with the quoted filter \code{LAConstructionCoverage*} and pass the printed directory
+to \code{la-construction-check --coverage}. The four old warps are
+reported separately. The filter selects the long View~25 fixture
+and separate fixtures for the square and wide AT-enabled presets.
+One full warp from each cell of a $4\times4$
+stratification supplies twelve outer and four inner validation warps.
+The checker recomputes completed PT, reset and sector groups using
+\cref{subsec:la-v3-simt}, checks coordinates and unchanged AT counts,
+and compares paired endpoints. Normalized costs receive equal weight
+per view across the same formats and antialiasing settings. The
+table byte count has no independent weight. The remaining modeled
+saving per sixteen warps bounds the extra setup work affordable in
+the same units, conditional on the assumed prices.
+
+Independent direct MPIR checks compare two working precisions at
+the supplied viewport coordinates. Short prefixes, including those
+on very deep views, can be inconclusive. The optional
+\code{LAConstructionAnchors} test replays nineteen disputed View~25
+samples to completion at 256 and 448 bits. Pass its
+\code{anchors-25.txt} as a second argument after the coverage
+directory. Selection uses the largest HDR32 grid discrepancy in
+each affected warp, so these witnesses diagnose failures and cannot
+estimate their prevalence. A precision disagreement leaves the
+sample unresolved. Agreement supplies numerical evidence rather
+than a rigorous enclosure. Equal counts denote equivalence to the
+baseline, which can itself be inaccurate. The separate comparison
+in \cref{subsec:la-v3-accuracy} measures both errors on a fixed sample.
+The host traces, reference construction, observed arithmetic,
+sample selection and cost assumptions remain trusted inputs.
+
+\subsection{Comparing accuracy with a fallible baseline}
+\label{subsec:la-v3-accuracy}
+
+A table can disagree with LA~v2 because either construction made an
+error. To distinguish the two cases, the offline checker compares both
+tables with the same direct recurrence and keeps the original AT
+initialization fixed. The stratified samples and cost model are those
+of \cref{subsec:la-v3-coverage}. Each precision and antialiasing
+setting receives its own numerical decision. The four older warps,
+the nineteen disputed points and additional scan lines do not add
+observations to the 512-sample count distribution.
+
+\paragraph{Independent endpoints.}
+The host computes the pixel parameter from the high-precision viewport
+and iterates $z\mapsto z^2+c$ from zero, using the strict
+$|z|^2>256$ exit test before incrementing the count. The first
+precision is at least 256 bits and at least 64 bits above the stored
+horizontal minimum's precision. The second uses another 192 bits.
+The trace encodes a completed count $t$ as $t+1$, reserving zero
+for an unfinished replay. The theorem \code{pairedCount\_iff}
+admits exactly two identical, nonzero encodings. Views~5 and~25
+use the full configured iteration cap. Views~14 and~28 stop direct
+replay after 1,024 and 32,768 updates, respectively. A surviving
+prefix supplies no evidence of eventual interior membership.
+Where the direct comparison is incomplete the checker reports
+differences from the native table. Identical sampled counts establish
+only baseline equivalence. A changed result with incomplete evidence
+remains unresolved. Even then the largest paired discrepancy $D$
+has a rigorous interpretation on the sample. For any common vector
+of true counts, every absolute-error quantile can move by at most
+$D$ updates (\code{rank\_transfer}). Each lane's absolute error
+changes by at most $D$ by the triangle inequality, so the observations
+at or below the old quantile remain within that quantile plus $D$.
+Exchanging the two tables gives the reverse bound.
+
+\paragraph{Error distribution.}
+Let $n$ denote an observed count and $t$ the common direct count.
+The absolute and relative errors are $d=|n-t|$ updates and
+$d/\max(1,t)$. The denominator handles immediate escape.
+For $N$ samples and percentile $p$, the checker uses the one-based
+rank $k=\lceil pN/100\rceil$. It verifies that fewer than $k$
+observations lie strictly below the reported quantile and at least
+$k$ lie at or below it. Theorem \code{rank\_iff} equates the latter
+condition to coverage of at least $p$ percent. For a baseline quantile
+$q_0$ and a margin $m$ in percent, the candidate must satisfy
+\[
+  100q \le (100+m)q_0
+\]
+at $p=50,95,99$ for both metrics. The candidate receives one update
+of slack. For relative error the checker takes the quantile of
+$\max(0,d-1)/\max(1,t)$, applying the allowance before division.
+For absolute error it subtracts one from the reported quantile.
+Theorem \code{margin\_coverage} proves that the quantile test covers
+at least the specified fraction at the given threshold, including
+ties. Theorem \code{margin\_mono} proves monotonicity in $m$.
+The primary margin is 10 percent. The checker also evaluates 0, 5
+and 25 percent and requires no increase in erroneous cap decisions.
+It reports the smallest whole percentage that passes all six count
+comparisons separately from the cap and scan checks. A positive
+adjusted quantile against a zero baseline admits no finite margin.
+The maximum, strict relative-error tails above 1, 10 and 100 percent
+(\code{exceedsPercent\_iff}) and the largest absolute RGB channel
+change per sample on the default depth-eight palette remain diagnostics.
+The RGB metric uses eight-bit channels before antialiasing and does
+not measure perceptual similarity.
+
+\paragraph{Location and work.}
+For horizontal and vertical scans, the checker locates crossings
+of each power-of-two count level and the cap. It matches each
+crossing to the nearest one on the same line, at the same level
+and with the same orientation, in both directions. It records
+crossings lacking a counterpart separately. The screen allows no
+increase in that number and at most one additional output pixel
+in the largest matched distance. With $a$ samples per pixel along
+one axis, \code{pixel\_iff} converts the distance allowance into
+$a$ sample intervals. \code{accuracy\_boundaries} checks the encoding,
+rank, percentage and antialiasing conventions. The View~28 control
+compares the cap masks before and after the independently predicted
+translation of 30 pixels right and two up from
+\cref{subsec:proof-view28}. The fixture verifies both axes against
+the captured binary64 pitch before collecting samples. The control
+requires fewer cap-mask disagreements in total after the prescribed
+translation on the overlapping parts of the two scans. Scan lines can miss
+features between samples. Their distances give no global bound
+on displacement in parameter space.
+
+For a complete direct panel, a separate sensitivity check replaces
+the scalar loop length of a warp by
+$\max_i\max(0,\min(t_i+1,C)-h_i)$, where $C$ is the cap and $h_i$
+is the delivered count in lane $i$. The checker retains observed
+reset and memory traffic. If any $h_i>t_i$, the warp receives at
+least the baseline scalar charge. Theorem \code{credit\_iff} proves
+that a saving requires zero such overruns and fewer projected rounds.
+The ranking uses the larger cost ratio from the projection and the
+earlier check that restores missing scalar attempts. For incomplete
+panels only the latter applies. A general recommendation requires
+at least a 5 percent reduction in the geometric mean of the four
+view ratios and at most 2 percent extra work in any view, across
+all five price scenarios. A specialized result requires at least
+10 percent saving throughout the scenarios for that configuration.
+Both require numerical acceptance or sampled baseline equivalence.
+On the wider AT sample the checker
+also combines measured table work with the delayed-cycle ledger
+from \cref{subsec:la-v3-coverage}, after verifying the native lane
+stream and AT warp totals. The test harness supplies the common AT
+initialization and observed machine states.
+
+To reproduce the comparison, run the CPU export fixtures
+\code{LAConstructionAccuracy} and the quoted filter
+\code{LAConstructionSpatial*} in one invocation. The latter includes
+the direct and spatial View~28 control. Pass \code{--accuracy} to \code{la-construction-check}
+followed by the coverage directory, the new export directory and the
+anchor file from \cref{subsec:la-v3-coverage}. The finite-sample
+results depend on the trusted native and MPIR computations, sample
+geometry, prices and selected tolerances. The proofs establish
+arithmetic properties of the checks. They give neither statistical
+confidence bounds for unseen pixels nor measured device timings.
+
+\subsection{Comparing View~25 tables at fixed precision}
+\label{subsec:la-v3-tradeoff}
+
+A longer LA prefix can reduce scalar work on a difficult pixel.
+A prefix extending past the direct escape also loses the opportunity
+to detect that escape. The CPU study in
+\code{TestLAConstruction.cpp} separates the effects by applying the
+common endpoints of \cref{subsec:la-v3-accuracy} to each physical warp.
+It compares HDR32 and HDR64 independently, with native LA~v2 as the
+control in each format. The reference has 900,001 entries, including
+the terminal entry. AT makes no returns. The study uses the configured
+cap of 1,100,100,100 updates on a $1080\times1080$ raster at AA1.
+
+\paragraph{Selection and validation.}
+The four signed exponents in a setting such as \code{g-2-5-24-24}
+specify \code{Stage0PeriodDetectionThreshold2} and
+\code{PeriodDetectionThreshold2}, then the displacement and
+parameter scales. Detection method~1 remains fixed.
+The grid uses first exponents in $\{-4,-3,-2\}$, upper exponents
+from $-6$ through $-1$ and a common scale exponent in
+$\{-30,-28,-26,-25,-24\}$. The 90 settings use native construction.
+Each precision selects six distinct measured alternatives using
+guarded work, observed work, relative p99, absolute p95, scan
+agreement and the worst guarded ratio over the five prices in
+\cref{subsec:la-v3-coverage}. Each alternative receives nine trials.
+Four lower just one scale exponent by one or two. Two limit LA
+to two or ten periods before normal scalar completion. The others
+regroup by eight, split Stage~0 rows rejected during training, or
+halve the displacement gate on each training lane's largest
+accepted coefficient in the Chebyshev norm. Each marked gate is
+halved once. The three training warps supply the row choices.
+
+The checker retains every trial, including those outside the
+10~percent count margin. It selects six finalists per precision
+from the discovery results, including leaders with and without
+accuracy restrictions. The union, the original small table and
+native LA~v2 run at both precisions. The two viewport samples
+each comprise 16 distinct $16\times2$ warps, one per stratum.
+Two further warps near the center form a separate stress sample.
+Four fresh lines of 32 samples each provide the common scan
+measurements for both validation panels. The checker verifies
+coordinates and requires paired direct counts at 256 and 448 bits
+before ranking. Center and viewport errors retain separate denominators.
+
+\paragraph{Interpreting the comparison.}
+The table reports observed work, common-endpoint work and guarded
+common-endpoint work. For projected native and candidate scalar
+rounds $b$ and $c$ in one warp and $l$ late lanes, the additional
+charge at price $p$ is
+\[
+  p\,\mathbf{1}_{l>0}\max(0,b-c).
+\]
+Theorem \code{guard\_charge} proves the identity by splitting on
+$l=0$. Observed reset and sector charges remain fixed.
+\code{view25\_guarded} checks the five HDR32 and one HDR64 warp
+debits for \code{g-3-6-24-24} on the discovery sample. They total
+34,341,061 and 7,600,002 rounds respectively. The arithmetic explains
+why a comparison of unguarded work alone can be misleading.
+\code{view25\_grid\_trade} checks the six raw quantile improvements
+and the 42~percent saving bound for the supplied HDR64 discovery
+ledger of \code{g-2-5-24-24}, allowing for truncation to integer
+parts per million.
+
+On the two center warps of \code{g-3-6-24-24}, assume a common
+cap endpoint in every lane and the recorded traversal without
+scalar work. Theorem \code{view25\_center\_margin} bounds the
+entire charge by less than 14~percent of the scalar charge alone
+for any baseline of at least 2,182,200,200 warp rounds. The native
+and ten-period ledgers both meet that lower bound. The proof permits
+up to four instruction units per dependency and $32\times0.288$
+units per LA load, covering the scattered price. The bound relies
+on the two particular center warps and does not apply to a warp
+containing a lane that escapes early.
+
+The count indicator applies the six inequalities of
+\cref{subsec:la-v3-accuracy}. For a nonnegative baseline,
+\code{minimum\_margin} uses monotonicity to show that passing at $m$
+and failing at $m-1$ for positive $m$ identifies the smallest whole
+percentage. Taking the largest required margin enforces all six.
+The separate spatial indicator allows no additional wrong cap
+decisions or unmatched crossings and at most one additional pixel
+of maximum matched displacement. A spatial exception satisfies
+that indicator while missing the count criterion. Each cost--error
+frontier retains a point exactly when no other point weakly improves
+both coordinates and strictly improves at least one
+(\code{frontier\_iff}). The scan frontier orders unmatched counts
+first and maximum distance second. A weight of 1,024 for one
+unmatched crossing exceeds every possible distance on these lines.
+
+\paragraph{Tracking the source of error.}
+At a selected accepted jump let $z_0$ denote the direct target,
+$z_1$ the exact recurrence restarted at the incoming reconstructed
+state and $z_2$ LA on a reference evolved from the row's initial
+stored sample. The first update retains its quadratic term.
+Let $z_3$ use stored reference samples and the rounded parameter
+offset, $z_4$ use stored coefficients, and $z_5$ denote the delivered
+state. All six endpoints include the reference. Repeated use of the
+triangle inequality gives \code{jump\_components},
+\[
+  \|z_5-z_0\|_1\le\sum_{j=1}^5\|z_j-z_{j-1}\|_1 .
+\]
+For row $i$, suppose that the first contribution is at most
+$g_i$ times the incoming error, with $g_i\ge0$, and that the
+remaining four sum to at most $d_i$. Theorem \code{cascade\_bound}
+then bounds the error after any number of rows by induction on
+$E_{i+1}=g_i E_i+d_i$, starting with the actual initial error.
+Neither hypothesis follows from the magnitude of the stored
+coefficient alone. For a strict gate $x<T$, \code{decision\_stable}
+proves that the decision is unchanged if the sum of input and
+threshold error bounds is strictly below $|T-x|$.
+
+In particular, before the LA reset in \cref{subsec:la-v3-renderer},
+let $\hat z,\hat d$ be the computed endpoint and displacement on
+the same row and $z,d$ their ideal values. Assume bounds
+$\|z-\hat z\|_1\le E_z$ and $\|d-\hat d\|_1\le E_d$, both in
+orbit units. Each real or imaginary component changes by at most
+the corresponding one-norm bound. Taking the maximum of their
+absolute values preserves that bound (\code{rebase\_norm\_error}).
+Consequently \code{rebase\_stable} proves agreement of the two
+reset decisions whenever
+\[
+ E_z+E_d < \bigl|\|\hat d\|_\infty-\|\hat z\|_\infty\bigr|.
+\]
+Both decisions include the unconditional stage-end reset. The
+comparison applies to a shared row and an identical stage-end flag.
+The format alone supplies neither error bound. The kernel uses
+the strict magnitude comparison directly and does not evaluate
+this sufficient condition.
+
+The fixture pairs decision paths by stage, row, length and reset.
+It inspects the first difference and neighboring jumps for the
+union of late lanes and earlier disagreement anchors, with an
+equal number of disjoint controls. The 448-bit reconstructions
+estimate individual contributions. Unavailable comparisons after
+escape or loss of the local trajectory remain unclassified.
+These measurements depend on the exported native states and on
+MPIR arithmetic. The theorems establish arithmetic implications
+given the supplied ledgers or error budgets. They give no device
+timing, proof of correct rounding or guarantee on unsampled pixels.
+
+\paragraph{Reproduction.}
+Run the CPU proof exports with one common output root, retaining
+the separate run directories. Use \code{LAConstruction25Grid32}
+and \code{LAConstruction25Grid64}, then pass \code{--trade search}
+to \code{la-construction-check} with the format (\code{hdr32}
+or \code{hdr64}), export directory and direct discovery directory
+from \cref{subsec:la-v3-accuracy}. Copy each generated
+\code{.choices} file to the output root. Repeat with
+\code{LAConstruction25Refine32} and \code{LAConstruction25Refine64}
+and \code{--trade refine}, appending the matching grid directory.
+After copying both finalist files, run \code{LAConstruction25Validate32},
+\code{LAConstruction25Validate64} and \code{LAConstruction25Witnesses}.
+Use \code{--trade validate} with the validation and witness directories.
+The \code{--trade-report} command takes the two refinement directories
+and the two validation directories, HDR32 first in each pair, followed
+by an HTML destination. For checkpoint comparisons, pass
+\code{--probes} the HDR32 and HDR64 grid directories, the discovery
+directory containing the anchors and the output root. Run
+\code{LAConstruction25Rounding} and pass its export directory to
+\code{--rounding}.
+
+\subsection{Scalar and transform accounting}
+\label{subsec:proof-tail-evidence}
+
+\paragraph{Handoff and work accounting.}
+\code{FullIteration.cause} classifies the generated action in
+the order of stage, fuel, offset and preparation tests.
+\code{local\_opportunity} proves that at a fixed state a change
+to the two row gates alone cannot repair a stage or fuel failure.
+For a completed lane with count \(n_i\), handoff \(h_i\) and
+limit \(N\), scalar attempts number
+\(\min(n_i+1,N)-h_i\), with natural subtraction. A warp pays
+the maximum across lanes. \code{matched\_endpoints} cancels
+differences of endpoints for two certified paths at the same
+handoff. The \code{--linear} diagnostic also evaluates the old
+endpoints at the new handoffs. Handoffs past an observed escape
+are flagged. For an unfinished lane only the recorded prefix is
+available.
+
+The inputs are a common stem and its \code{.dat}, \code{.counts},
+\code{.cycles} and \code{.wide} companions. The equal-footprint
+controls use linear exponents \(-24,-20,-16\) with the same AT.
+The lowest modeled sample cost fixes the selection before holdout.
+An alternate transform without repeat evidence pays all returns.
+For warmups 256, 512 and 1024, a recorded first hit \(i\) of
+period \(p\) gives the delayed candidate
+\(\max(w,i-p)+p\) at warmup \(w\) if fuel remains. The projection
+assumes finite later checkpoints. Earlier unknown hits cannot be
+inferred. The cost model in \cref{subsec:la-v3-simt} accounts for
+misses, checkpoints, separate warp maxima and hit processing.
+\code{cheaper} and \code{price} give the break-even inequalities.
+
+\begin{table}[htbp]
+\centering
+\begin{tabular}{lrrrr}
+\hline
+View and grid & HDR32 & HDR64 & Resolved pairs & Over 10\%\\
+\hline
+5, AA1  & 54.4\% & 53.7\% & 128 & 0\\
+14, AA1 & 87.7\% & 85.8\% & 128 & 0\\
+14, AA4 & 88.5\% & 88.9\% & 128 & 0\\
+25, AA1 & 17.4\% & 17.6\% & 32 & 0\\
+28, AA1 & 53.3\% & 63.1\% & 128 & 128\\
+\hline
+\end{tabular}
+\caption[Linear holdout work and precision disagreement]{Modeled
+holdout work for the selected \(-16\) control as a fraction of
+the original work at each precision. The last column compares
+the selected HDR32 counts against the original HDR64 counts.
+Each panel contains 128 samples. View~25 work covers incomplete
+traces and cannot predict total runtime.}
+\label{tab:proof-linear-controls}
+\end{table}
+
+The larger gates in \cref{tab:proof-linear-controls} are fixed
+controls, independent of the adaptive proof. On View~5 the
+HDR32 scalar count falls from 21,520 to 11,607 warp rounds.
+On View~28 it falls from 26,487 to 13,829. Yet on that view
+both the original and widened HDR32 executions disagree with
+the HDR64 comparator by over 10\% on every holdout sample,
+including 32 differences in cap classification. Substituting
+the LA~v2 transform while retaining the LA~v3 rows reduces
+those two counts to 33 and zero. The evidence motivates checking
+transform construction separately. It establishes neither the
+correct precision nor the speed of that alternate transform.
+
+\paragraph{Warp cost and capture limits.}
+The instruction model in \cref{subsec:la-v3-grouping} charges the
+screen on every scalar warp pass. Let \(P\) count those passes,
+\(H\) the passes on which every active lane qualifies, \(F\) the
+unchanged cost in instruction equivalents, \(c\) the original
+per-pass price, \(t\) the screen price, and \(g\le c\) the gross
+saving. The old and new costs are
+\[
+ C=F+cP,\qquad C'=C+tP-gH.
+\]
+\code{FastTail.cheaper\_iff} and \code{FastTail.minimum\_hits}
+give \(H\ge\lfloor Pt/g\rfloor+1\) for strict improvement when
+\(g>0\). \code{FastTail.target\_iff} proves that a reduction of
+\(p\) percent requires and suffices for
+\(100gH\ge pC+100tP\). Integer prices use 10,000 units per issue.
+Reference transactions, workspace reads, and LA traffic receive no
+credit. Register pressure, spills, and a change in occupancy could
+alter the result.
+
+The \code{--screen} mode of \code{la-construction-check} accepts the
+construction capture directory, or the View~25 validation directory
+followed by \code{hdr32} or \code{hdr64}. It checks the table layout
+and recomputes warp clocks from the saved lane records. The reference
+decoder includes the IEEE bin of each nonzero mantissa and its
+explicit HDR exponent, accounting for opposite component storage
+orders. Prefix differences count exclusions in each cursor run.
+The last attempt of every run is reserved for ordinary processing.
+\code{FastTail.interval} and \code{FastTail.unanimous} justify the
+interval count and conservative subtraction of the sum of active
+lane veto counts. The check does not observe every displacement.
+
+The two scenarios in \cref{tab:la-v3-screen} assume
+\(D(d)<2^{-8}\) and \(D(d)<2^{-20}\) on the screened interior
+attempts. They require \(e\ge-6\) and \(e\ge-18\), respectively.
+The checker also reports \(e\ge-40\). The table gives the
+conditional lower bounds on unanimous coverage and the fraction
+needed for a ten percent cost reduction. It uses \(t=8\), with
+\((c,g)=(246,64)\) for HDR and \((48,12)\) for plain FP32.
+The HDR pass price comes from the earlier profile. The check and
+gross saving are illustrative prices. A required fraction above
+100 percent rules out that target under those prices.
+
+\begin{table}[htbp]
+\centering
+\small
+\begin{tabular}{lrrrr}
+\hline
+Capture & Passes & \(2^{-8}\) & \(2^{-20}\) & Required \\
+\hline
+5, HDR32, wide LA~v2 & 2,697,750 & 47.2\% & 94.8\% & 51.5\% \\
+14, HDR32, LA~v2 & 144 & 0.0\% & 0.0\% & \(>100\%\) \\
+25, FP32, LA~v2 prefix & 4,000,000 & 68.0\% & 99.7\% & 106.9\% \\
+25, HDR32, LA~v3 & 62,699,979 & 94.3\% & 99.9\% & 54.8\% \\
+25, HDR64, LA~v3 & 36,650,030 & 91.2\% & 99.9\% & 57.3\% \\
+28, HDR32, LA~v2 & 20,317 & 72.6\% & 97.2\% & 153.9\% \\
+\hline
+\end{tabular}
+\caption[Conditional scalar screening coverage]{Conditional unanimous
+coverage and the modeled ten percent cost target. The wide trace has
+512 warps. Views 14 and 28 and the censored FP32 prefix use four
+test warps. The View~25 LA~v3 rows use 16 validation warps.}
+\label{tab:la-v3-screen}
+\end{table}
+
+The View~25 LA~v3 center sample has no scalar passes. A scalar
+optimization cannot help those two warps. The other views supply
+native LA~v2 controls for the common scalar path. These are
+opportunity estimates on the captured trajectories, independent
+of the guarded common-endpoint comparison below. No hit rate,
+speedup on hardware, or full-image error follows from the windows.
+
+\paragraph{Observed displacement windows.}
+The \code{--windows} mode of \code{la-construction-check} reads the
+native \code{LAv3\_ScalarWindows} capture directory. The CPU fixture
+uses default iteration limits, a periodic single-threaded MPIR
+reference, native tables for both policies and sixteen
+\(16\times2\) tiles at one sample per pixel. It records at most
+4096 scalar attempts per lane after the actual AT and LA handoff.
+The original scalar arithmetic runs on every attempt, including
+the two comparisons on each proposed hit. The checker validates
+the tile pairings, pass counts, rejection categories, and run
+totals. A mixed pass retains the full comparison cost. LA~v2
+coverage is a hypothetical application of the same predicate to
+its own trajectory. Plain View~25 controls take no shortcut.
+
+Let \(M\) count mixed passes and let \(j\) be the additional cost
+of committing the successful subset of lanes. Then
+\code{FastTail.mixed\_iff} and \code{least\_gross} give the least
+integer gross saving for strict improvement when \(H>0\),
+\[
+  g_{\min}=\left\lfloor\frac{Pt+Mj}{H}\right\rfloor+1 .
+\]
+The successful path from the cursor check through the branch over
+the ordinary comparisons occupies 36 instruction slots in the
+inspected Release kernels with 32-bit counters and uncompressed
+HDR references. The charge \(t=36\) includes the commit instructions.
+The extra \(j=4\) models sensitivity to divergence. Static slots
+are a proxy for issued instructions. Short-circuit branches,
+scheduling, register allocation and the work removed from the
+ordinary path all affect the realized price.
+
+\begin{table}[htbp]
+\centering
+\small
+\begin{tabular}{lrrrrrr}
+\hline
+View and format & \(P\) & \(H\) & \(M\) & Open lanes & \(g_{\min}\) & Relative cost \\
+\hline
+5, HDR32  & 63,106 & 60,524 & 2,392 & 324 & 38 & 0.897 \\
+5, HDR64  & 63,181 & 60,419 & 2,576 & 324 & 38 & 0.898 \\
+14, HDR32 & 1,047 & 418 & 503 & 0 & 95 & 1.050 \\
+14, HDR64 & 1,040 & 405 & 515 & 0 & 98 & 1.053 \\
+25, HDR32 & 65,536 & 65,510 & 21 & 512 & 37 & 0.886 \\
+25, HDR64 & 65,536 & 65,511 & 20 & 512 & 37 & 0.886 \\
+28, HDR32 & 65,536 & 56,969 & 8,567 & 201 & 43 & 0.922 \\
+28, HDR64 & 65,536 & 57,301 & 8,235 & 207 & 42 & 0.921 \\
+\hline
+\end{tabular}
+\caption[LA~v3 scalar windows]{LA~v3 observed CPU scalar prefixes.
+Relative cost uses \(c=246,\ g=64,\ t=36,\ j=4\) for the scalar
+phase alone. Open lanes still have fuel at the observation limit.}
+\label{tab:la-v3-observed-windows}
+\end{table}
+
+In \cref{tab:la-v3-observed-windows}, View~14 has the smallest
+number of scalar passes and many mixed passes. The assumed credit
+is insufficient there. A credit of 32 would be insufficient on
+every view. The fixture observes no later updates of open lanes,
+including every lane of View~25. The results establish neither
+whole-frame coverage nor a hardware speedup.
+
+\paragraph{Limiting LA by tile.}
+A second offline test uses the same View~25 table at detection
+exponents \(-2,-5\) and threshold exponents \(-24,-24\).
+It caps the LA phase at ten periods on selected tiles while
+retaining the full pixel budget. \code{FastTail.uniform} proves
+that the maximum coordinate distance from \((540,540)\) to the
+integer center of a \(16\times2\) tile is common to its lanes.
+The checker selects capped evaluation at or beyond a specified
+distance. Radii 96, 256, and 416 pixels all select the same 12 of
+16 validation warps. The two central stress warps remain uncapped.
+The comparison is exploratory on the existing sample, with no
+independent validation of a chosen radius.
+
+Using the guarded endpoint convention of \cref{subsec:la-v3-tradeoff},
+the HDR32 holdout cost relative to LA~v2 is 0.869 uncapped and
+0.682 with every tile capped. For the mixed selection the available
+totals give an interval from 0.721 to 0.825. The HDR64 figures
+are 0.352, 0.595, and 0.522 to 0.624, respectively.
+\code{FastTail.routed\_price} justifies bounding the unknown fixed
+cost between zero and both complete fixed bills. The bounds exclude
+new routing overhead. The fully capped center cost is 0.993 in
+both formats, versus 0.070 uncapped.
+
+HDR32 requires 46 percent count-error slack uncapped and 45 percent
+for either capped choice. The binding statistic is the relative
+95th percentile. HDR64 needs one percent. Neither precision has
+a cap disagreement on these samples. The power-of-two scan levels
+find no matched crossings, so a spatial pass at those levels would
+be uninformative. Two of the four direct scan lines are flat.
+Choosing the three direct count quartiles on each varying line
+gives a bidirectional 95th-percentile crossing distance of four
+samples for HDR32 in both tables and two versus one for HDR64
+(LA~v2 versus LA~v3). All four comparisons have a worst matched
+distance of five samples. HDR32 LA~v2 has one unmatched crossing,
+the others zero. The three LA~v3 routing choices have identical
+scan summaries. These distances concern sampled scan lines only.
+The command \code{--route} takes the format, native validation
+directory, and direct witness directory and reports all three
+types of cost, count, and crossing information.

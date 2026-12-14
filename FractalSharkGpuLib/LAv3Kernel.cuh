@@ -29,7 +29,12 @@ mandel_1xHDR_float_perturb_lav3(IterType *output,
     IterType cursor = 0;
     FractalShark::LAv3::Table<GPU_LAReference<IterType, T, SubType>> table{reference};
     // Initialization, including the optional full-period transform, runs once.
-    reference.InitializePixel(limit, dc, count, delta);
+    if constexpr (std::is_same_v<SubType, float> || std::is_same_v<SubType, double>) {
+        FractalShark::LAv3::AtCycle<IterType, Complex> cycle{};
+        reference.InitializeObserved(limit, dc, count, delta, cycle);
+    } else {
+        reference.InitializePixel(limit, dc, count, delta);
+    }
     FractalShark::LAv3::Traverse(table, limit, dc, count, cursor, delta);
     T deltaX = delta.getRe();
     T deltaY = delta.getIm();

@@ -6,6 +6,60 @@
 
 namespace FractalShark::LAv3 {
 
+// Compare the entire transformed representation before decoding. Floating
+// equality would conflate signed zeros, and a decoded value loses low bits.
+template <class T>
+CUDA_CRAP bool
+SameFinite(T x, T y)
+{
+    if constexpr (!std::is_floating_point_v<T>) {
+        return x.getExp() == y.getExp() && SameFinite(x.getMantissa(), y.getMantissa());
+    } else if constexpr (sizeof(T) == 4) {
+#if defined(__CUDA_ARCH__)
+        const auto a = __float_as_uint(x), b = __float_as_uint(y);
+#else
+        const auto a = std::bit_cast<uint32_t>(x), b = std::bit_cast<uint32_t>(y);
+#endif
+        return a == b && (a & 0x7f800000u) != 0x7f800000u;
+    } else {
+#if defined(__CUDA_ARCH__)
+        const auto a = __double_as_longlong(x), b = __double_as_longlong(y);
+#else
+        const auto a = std::bit_cast<uint64_t>(x), b = std::bit_cast<uint64_t>(y);
+#endif
+        return a == b && (a & 0x7ff0000000000000ULL) != 0x7ff0000000000000ULL;
+    }
+}
+
+// The transform and its guard are deterministic for one pixel. At a repeat
+// every transition around the cycle has already passed the guard. Consume
+// only whole periods, then run the residual returns at the same arithmetic site.
+template <class I, class Complex> struct AtCycle {
+    static constexpr I Warmup = 256;
+    Complex Checkpoint{};
+    I Saved{};
+
+    CUDA_CRAP I
+    SkipReturns(I done, I limit, const Complex &state)
+    {
+        if (done < Warmup || Saved == limit)
+            return 0;
+        if (Saved && SameFinite(state.getRe(), Checkpoint.getRe()) &&
+            SameFinite(state.getIm(), Checkpoint.getIm())) {
+            const I period = done - Saved;
+            const I remaining = limit - done;
+            Saved = limit;
+            return remaining - remaining % period;
+        }
+        // Check before replacing, including when done is a power of two.
+        if ((done & (done - 1)) == 0) {
+            Checkpoint = state;
+            Saved = done;
+        }
+        return 0;
+    }
+};
+
 // AT has already initialized the pixel. A rejection descends to the
 // corresponding child. At Stage 0 that child is the scalar orbit cursor.
 // Only resets within LA may restart the current stage at its origin.

@@ -1,0 +1,318 @@
+\section{Approximation Transform and guarded cycle skipping}
+\label{sec:proof-transform}
+
+A row that begins at the origin can also serve as a return map.
+The transform changes coordinates to reduce the cost of repeated returns.
+Its algebra, the numerical error of a return, and the elimination of
+repeated machine states are three separate proof obligations.
+
+\subsection{Approximation Transform and its handoff}
+\label{subsec:proof-at-initialization}
+
+AT offers a cheap way to traverse repeated long returns. Its
+initialization proof gives the following LA traversal a starting
+count, a reference cursor, and a state-error allowance. The
+return map and implementation arithmetic are given in
+\cref{sec:attractor-transform}. The scaled coordinate
+\(w=Az\), where \(A\) is the first entry's state coefficient
+\code{ZCoeff}, is reviewed explicitly in
+\cref{subsec:la-v2-signed-displacement}.
+
+To see why the transform is possible, let \(Z_L\) be the reference
+endpoint, \(d\) the displacement at the origin and \(q\) the
+represented offset. Since \(Z_0=0\), the prepared value is \(d^2\).
+Write \(A,B\) for the stored row coefficients. After resetting to
+the origin the reconstructed return is \(F(d)=Z_L+Ad^2+Bq\).
+For \(A\ne0\) set \(w=Ad\) and expand
+\begin{equation}
+ A F(d) = AZ_L+A^2d^2+ABq=w^2+u,\qquad
+ u=A(Z_L+Bq).
+ \label{eq:verified-at-conjugacy}
+\end{equation}
+A transformed update can thus use just a square and an addition.
+The cost of decoding is paid at handoff. An additive error \(r\)
+in a transformed update becomes \(r/A\) in the physical return.
+A very small scale can make decoding expensive in error units.
+
+\code{LAv2AT.conjugacy} verifies by expansion that multiplying the
+quadratic return map by \(A\) gives one update of the form
+\(w^2+c_w\), where \(c_w\) is the transformed parameter for the
+pixel offset. With \(A\ne0\), division by \(A\) recovers the
+original-coordinate return. This equality concerns the
+quadratic approximation to the block. Its agreement with the
+original Mandelbrot steps still needs an error bound.
+
+Let \(\widehat M\) be the measured squared norm of the
+transformed state, \(E_M\) its measurement allowance, \(R_w^2\)
+the stored squared AT radius, and \(T_{\mathrm{LA}}\) the
+ordinary Prepare threshold for the state. At the zero reference
+the prepared value is \((w/A)^2\), whose component maximum is
+at most \(|w|^2/|A|^2\). Thus
+\[
+  \begin{gathered}
+    \widehat M\le R_w^2,\qquad
+    |\widehat M-|w|^2|\le E_M,\qquad R_w^2+E_M<|A|^2T_{\mathrm{LA}}
+    \\[2pt]
+    \Longrightarrow\quad \lVert(w/A)^2\rVert_\infty<T_{\mathrm{LA}} .
+  \end{gathered}
+\]
+This is the strict margin used by
+\code{LAv2AT.prepared\_lt\_of\_margin}. The AT radius test
+allows equality, so passing it alone gives only a weak
+Prepare bound without the strict margin.
+
+The eligible path starts at transformed state zero and has
+fuel \(\lfloor N/\ell\rfloor\), where \(N\) is the original
+iteration limit and \(\ell>0\) the length of the selected
+block. If it completes \(j\) updates, then
+\(j\ell\le\lfloor N/\ell\rfloor\ell\le N\).
+The fallback contributes zero updates. This accounts for both
+branches of \code{LAv2AT.initialize\_iterations\_le}. For
+the eligible path, the handoff allowance combines the
+transformed run's error after decoding with the local error in
+the inverse transform. The fallback uses its own initial
+displacement allowance. \code{LAv2AT.trace\_after\_initialize\_le}
+passes that initial allowance into the LA trace induction.
+To certify escape counts as well, each original iterate
+covered by AT needs the margins in
+\cref{subsec:cuda-la-v2-buffer-proof}.
+
+\subsection{LA~v3 return maps and the perturbation tail}
+\label{subsec:la-v3-return}
+
+A long return can lose its advantage when the stored coefficients or the
+entering orbit are inaccurate. The certificate of
+\cref{subsec:la-v3-certificate} therefore needs an arithmetic contract
+and a way to carry uncertainty across changes of representation.
+All norms below are complex moduli in orbit units unless specified.
+
+\paragraph{Perturbation and table errors.}
+Write $P(z,d)=(2z+d)d$ for preparation at reference $z$ with
+displacement $d$. A one-update row gives the perturbation recurrence
+(\code{scalar\_row}). For reference error $\eta$, displacement error
+$e$ and local residual $\tau$, expansion and the triangle inequality give
+\[
+ |P(z+\eta,d+e)+\tau-P(z,d)|
+ \le (2|z+d|+|e|)|e|+2|\eta||d+e|+|\tau|.
+\]
+Thus \code{displacement\_error} charges reference conversion in proportion
+to the displacement. If the computed preparation $t$ differs from the
+true preparation by at most $\gamma$, the omission test must allow
+$|t|+\gamma$. For offset $q$, ideal coefficients $A,B$ and stored
+coefficients $\widehat A,\widehat B$, \code{prepared\_transfer} adds
+\[
+ |A|\gamma + |t||\widehat A-A|+|q||\widehat B-B|
+\]
+to the omission and evaluation allowances. Offset delivery errors must
+also enter the evaluation allowance.
+
+\paragraph{One rule for a full return.}
+At the origin the row evaluates $Z_L+A d^2+Bq$ for endpoint $Z_L$.
+With $w=\widehat A d$ and $\widehat A\ne0$, the transformed update
+targets $w^2+\widehat A(Z_L+\widehat B q)$. A residual of at most
+$\rho$ in that update contributes $\rho/|\widehat A|$ in orbit units.
+The theorem \code{transformed\_contract} combines that term and both
+coefficient discrepancies with the reference residuals to construct
+the same row contract used by \code{Walk.jump}. It uses exact shadow
+division. Any rounded decoding at exit requires its own allowance.
+For peak weights $F,G,U,V$, entry bound $x$ and budget $R$, the equivalent
+test in \code{transformed\_gate} is
+\[
+ U |w|^4 \le (R-F-Gx-V|q|^2)|\widehat A|^4 .
+\]
+The equivalence assumes exact comparisons. Rounded implementations
+must bound both sides in the appropriate direction.
+
+For a monotone nonnegative error transfer $T$ on $[0,X]$,
+$T(X)\le X$ preserves the interval by induction. For
+$T(x)=c+a x+b x^2$, $0\le a<1$, $b,c\ge0$ and
+$(1-a)^2\ge4bc$, \code{fixed\_point} supplies
+$X=2c/(1-a+\sqrt{(1-a)^2-4bc})$. The invariant requires the transfer
+bound at every return. Expanding orbits need separate checks.
+
+\paragraph{Escape and recovery.}
+The theorem \code{at\_count\_agrees} takes the existing AT initialization
+margins and error bound, a certified row walk and a scalar tail.
+The tail compares the measured squared magnitude, including measurement
+and reconstruction uncertainty, to $256$. A lower bound above $256$
+certifies escape. An upper bound at most $256$ permits the next commit
+with the scalar rebase error carried forward. The intermediate row
+margins rule out skipped escapes. The resulting count and escape flag
+agree with direct iteration at the same target and cap.
+An ambiguous comparison yields no conclusion. The theorem \code{recover}
+allows replay from any checkpoint with a certified safe prefix and
+entry error. Reentry terminates when rejection lowers the level and a
+positive-length commit decreases remaining fuel with a bounded restart
+level (\code{retry\_progress}). A cost comparison must charge every
+attempt, including rejected tests. The theorem \code{profitable} cancels
+only common work and assumes comparable cost units. For $w$ aligned
+returns that each replace at least $m\ge1$ equal-cost lower rows,
+\code{aligned\_savings} proves a strict gain if all tests together
+cost less than $w(m-1)$ row evaluations. The coverage hypothesis
+requires separate justification when rebasing changes the traversal.
+
+\subsection{The native hierarchy and online transform cycles}
+\label{subsec:la-v3-online}
+
+The choice of a row determines a return length and a map.
+The construction in \cref{subsec:proof-assembly} proves where that
+row lies. \code{Assembly.origin} uses the first row at an active
+level, its construction witness and a nonzero stored scale.
+\code{GPU.EndToEnd.readable} proves the length fits the published
+prefix. Once a row is chosen, the map and the transformed parameter
+must remain fixed throughout the following argument.
+
+Represent one guarded step by a deterministic partial function
+\(F\), undefined when the guard stops the transform. Suppose a saved
+state \(x\) has reached \(y=F^a(x)\) through \(a\) successful calls.
+If the next call succeeds with \(F(y)=x\), the witnessed period is
+\(p=a+1>0\). Every guard on that cycle has already succeeded.
+For \(n=mp+r\), \(0\le r<p\), induction on \(m\) gives
+\[
+ F^{mp+r}(x)=F^r((F^p)^m(x))=F^r(x).
+\]
+The counter receives \(mp=n-(n\bmod p)\) additional returns and
+the residual \(r\) calls run normally. For instance, after a match
+at period three with eleven returns left, nine are credited and two
+executed. Each credited return represents \(L\) physical updates.
+
+\code{Online.online\_eq} inducts on fuel. An undefined step stops
+both runs. A miss advances the saved-state age or installs a new
+checkpoint of age zero. The equality above discharges the hit case.
+\code{counter} bounds the physical count by \(N\);
+\code{downstream} and \code{initialize\_eq} preserve a deterministic
+continuation. \code{NativePipeline.rendered} specializes the result
+to the generated traversal under the numerical and raster conditions
+of \cref{sec:proof-complete-render}.
+
+\paragraph{What equality means on the GPU.}
+\code{CycleEvidence.match\_sound} checks both mantissa words and
+HDR exponents, with IEEE exponent masks excluding nonfinite values.
+The positive and negative zero words differ. Distinct encodings of
+one number can miss an opportunity without inventing a repeat.
+The proof assumes the compared state includes every bit needed for
+the next transition. A repeat establishes a property of the
+represented computation. It cannot establish an exact Mandelbrot period.
+
+For a raw-to-complex interpretation \(D\), require the initial state
+to decode to zero and valid raw states to remain valid on success.
+For each valid state \(x\), failure must coincide with failure of the
+decoded guard, and on success
+\(D(F_{\rm raw}(x))=F_{\rm decoded}(D(x))\).
+Induction on the number of calls proves \code{RawTransform.decoded}.
+First eliminating raw skipping by \code{online\_eq}, then applying
+this induction, proves \code{start\_eq}. No inverse to \(D\) is
+needed. \code{RawTransform.seed} attaches the independently proved
+state and history bounds to that same execution.
+
+The first checkpoint is at return 256. With a finite zero state and
+an identity transition, \code{fixed\_hit} verifies the armed comparison
+and the period-one branch on return 257. Its remaining ordinary
+step count is \(n\bmod 1=0\). Fewer than 257 returns preclude
+that comparison. For a positive least period, \code{rotate} and
+\code{first\_again} preserve the least period at a later checkpoint,
+since an earlier repeat there could be carried around the cycle
+to contradict minimality at the first checkpoint.
+
+\subsection{Transform drift and scalar handoff}
+\label{subsec:transform-drift}
+
+The same row expressed in HDR32 and HDR64 can produce two different
+transformed parameters \(u_a,u_b\). A mismatch in either the stored
+reference endpoint or the coefficients changes the ideal expression
+in \eqref{eq:verified-at-conjugacy}. Each construction adds its own
+arithmetic errors. \code{TransformDrift.parameter} inserts the two
+ideal expressions between the represented values and sums these
+three allowances.
+
+Let the two transformed states be \(w,v\), with \(\|w-v\|_1\le e\).
+If the next represented updates have local errors at most
+\(\sigma_a,\sigma_b\), subtracting them gives
+\begin{align*}
+ w'-v' &= (w^2-v^2)+(u_a-u_b)+(r_a-r_b),\\
+ \|w'-v'\|_1 &\le (2\|w\|_1+e)e+
+   \|u_a-u_b\|_1+\sigma_a+\sigma_b .
+\end{align*}
+The parameter error recurs on every return. If the guard compares
+a represented squared magnitude \(M\) against a squared radius \(R\),
+the gap between the two signed comparisons is at most
+\[
+ H=(2|w|+e)e+\mu_a+\mu_b+|R_a-R_b|
+\]
+with measurement errors \(\mu_a,\mu_b\). Both continue when
+\(M_a-R_a+H\le0\), and both stop when \(M_a-R_a>H\).
+\code{paired} repeats this argument up to the first stop or limit.
+Writing \(I_a,I_b\) for the stored inverse scales, the identity
+\(wI_a-vI_b=w(I_a-I_b)+(w-v)I_b\) bounds the decoding difference
+before the two local multiply fees. \code{transfer} adds that
+difference to the error of an already certified seed. The return
+lengths must match and both inputs must pass the transform gates.
+Different lengths must be compared at physical iteration indices.
+
+\paragraph{Why the distinction matters.}
+In the captured LA~v2 View~28 example of \cref{subsec:proof-view28},
+the lower-precision sample displaced 30 columns right and two rows
+up gives a closer transformed parameter. For each of the first four
+returns, \code{Captured.view28\_returns} compares squared distances
+by exact arithmetic and bounds the distance ratio strictly between
+79 and 80. The recurrence here uses the captured parameters followed
+by exact transformed updates. It isolates one source of drift.
+Separate evidence is needed for rounded execution, admission and
+the actual spatial displacement of a contour.
+
+\subsection{When reassociation can improve a numerical bound}
+\label{subsec:proof-at-orders}
+
+In \code{CreateAT} the reference and coefficient products are
+formed before the pixel offset is known. The native expression
+has the order \(q(AB)+Z_L A\). An alternative at the same precision
+is \(A(qB+Z_L)\). Write \(\tau_1,\ldots,\tau_4\) for the native
+one-norm errors in \(AB,Z_L A,q\widehat{AB}\) and the final sum.
+For the alternative let \(\nu_1,\nu_2,\nu_3\) bound the product,
+sum and final product. The two bounds follow by expanding the
+computed values,
+\begin{align*}
+ \widehat u_a-u&=q r_1+r_2+r_3+r_4,&
+ E_a&=\|q\|_1\tau_1+\tau_2+\tau_3+\tau_4,\\
+ \widehat u_b-u&=A(s_1+s_2)+s_3,&
+ E_b&=\|A\|_1(\nu_1+\nu_2)+\nu_3 .
+\end{align*}
+This calculation holds for the same represented inputs \(A,B,Z_L,q\).
+The first row of the display is \code{ParameterBuild.bound\_le};
+the second is \code{Stability.factored}. Selecting the alternative
+only when \(E_b<E_a\) gives error at most \(\min(E_a,E_b)\) by
+\code{better\_bound}. A square-and-add fee \(\sigma\) therefore
+gives local error at most \(\sigma+\min(E_a,E_b)\) by
+\code{Stability.step}. Neither order uniformly wins. In particular
+a large scale amplifies the two inner errors of the factored order.
+The alternative would move work into the pixel calculation.
+The proof compares certified allowances and gives no performance
+or accuracy claim for unmeasured HDR32 instructions.
+
+\paragraph{A checked reversal.}
+Set \(h=2^{-23}\), \(A=1+h\), \(B=1\), and round each real-axis
+operation separately to nearest with ties to even. For \(q=1+h\)
+and \(Z_L=-1\) the exact value is \(h+h^2\). In binary32 the
+product \((1+h)^2\) rounds to \(1+2h\) before cancellation.
+The native order gives \(h\), whereas the factored order retains
+\(h+h^2\). For \(q=1\) and \(Z_L=1+h\), the exact answer is
+\(2+3h+h^2\). The native order gives \(2+4h\). In the factored
+order \(2+h\) rounds to 2, giving \(2+2h\). The former error
+\(h-h^2\) is smaller than \(h+h^2\).
+\code{Stability.reversal} checks both examples and exact agreement
+for both orders in binary64. The rational evaluator checks the
+normal range of each operand and result. These examples isolate
+mantissa rounding. They do not cover arbitrary HDR exponent
+alignment or fused instructions.
+
+\paragraph{Alternative return lengths.}
+Given a finite list of certified seeds for the same target and
+limit, \code{Stability.best\_spec} proves a simple selection rule.
+Start with the fresh seed. Keep a candidate when its decoded error
+fits the nonnegative budget and its physical count is at least
+the best count already seen. Induction preserves both the budget
+and maximal count among feasible candidates. The comparison uses
+\(uL\), so a shorter row completing more returns can win.
+With no suitable candidate, the fresh seed remains available.
+Every candidate must already establish safe intermediate tests.
+Maximizing iterations covered need not minimize execution time.

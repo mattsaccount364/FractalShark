@@ -78,6 +78,11 @@ struct IMenuState {
     virtual ~IMenuState() = default;
 
     virtual bool IsEnabled(Rule rule) const noexcept = 0;
+    virtual bool
+    CommandEnabled(uint32_t) const noexcept
+    {
+        return true;
+    }
     virtual bool IsChecked(uint32_t commandId) const noexcept = 0;
     virtual uint32_t GetRadioSelection(RadioGroup group) const = 0;
 

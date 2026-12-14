@@ -40,6 +40,9 @@ enum class RenderWorkMode {
     Render,
     MutationOnly,
     RecolorCurrentFrame,
+    ShowJulia,
+    ShowMandelbrot,
+    JuliaNavigation,
     RenderToPng,
 };
 
@@ -88,6 +91,15 @@ struct RenderPngWork {
 struct RenderWorkItem {
     RenderWorkMode WorkMode = RenderWorkMode::Render;
     std::unique_ptr<RenderPngWork> Png;
+    bool Navigation{};
+    uint64_t DisplayEpoch{};
+    std::optional<size_t> OrbitGeneration;
+    bool
+    DisplayBarrier() const
+    {
+        return WorkMode == RenderWorkMode::ShowJulia || WorkMode == RenderWorkMode::ShowMandelbrot ||
+               WorkMode == RenderWorkMode::JuliaNavigation;
+    }
 
     // Human-readable description shown in the console queue log.
     std::string OperationName;
@@ -160,6 +172,8 @@ struct RenderWorkItem {
 struct PresentedViewState {
     PointZoomBBConverter Ptz;
     IterTypeFull NumIterations;
+    uint64_t DisplayEpoch{};
+    bool Julia{};
 };
 
 // A rendered frame produced by a worker thread.
@@ -334,6 +348,17 @@ public:
     // Enqueue a render job. Returns a handle for optional waiting.
     // Captures a snapshot of render state at call time.
     RenderJobHandle Enqueue(RenderWorkItem item);
+    RenderJobHandle EnqueueDisplay(bool julia);
+    bool
+    JuliaRequested() const noexcept
+    {
+        return m_JuliaRequested.load();
+    }
+    bool
+    CanShowJulia() const noexcept
+    {
+        return m_HasOrbit.load();
+    }
     std::future<SaveResult> EnqueueRenderToPng(std::string_view operationName,
                                                std::function<void(Fractal &)> prepare,
                                                std::wstring filename,
@@ -463,7 +488,10 @@ private:
                                         ItersMemoryContainer &workerIters,
                                         std::mutex &workerMutex,
                                         std::condition_variable &workerCV);
-    void PublishCompletedIters(Fractal &fractal, ItersMemoryContainer &workerIters);
+    void PublishCompletedIters(Fractal &fractal,
+                               ItersMemoryContainer &workerIters,
+                               const RenderWorkItem &item);
+    bool ExecuteDisplay(RenderWorkItem &item);
     void AbortAfterWorkerException(const std::exception &e, const char *file, int line);
 
     // Push a tombstone (empty IsFinal) frame so the GL consumer can advance
@@ -540,6 +568,14 @@ private:
     std::mutex m_WorkQueueMutex;
     std::condition_variable m_WorkQueueCV;
     std::deque<RenderWorkItem> m_WorkQueue;
+    // Barriers are admitted by the queue only when all earlier work has retired.
+    bool m_DisplayBusy{};
+    std::atomic<bool> m_JuliaRequested{false}, m_HasOrbit{false};
+    std::atomic<uint64_t> m_DisplayEpoch{0};
+    // Published with m_CurIters under the calculation lock.
+    std::optional<uint64_t> m_PublishedSequence;
+    std::optional<size_t> m_OrbitGeneration;
+    size_t m_PendingWidth{}, m_PendingHeight{};
     std::atomic<uint64_t> m_NextSequenceNumber;
     std::atomic<uint64_t> m_NextOperationId;
     // Renderer pool

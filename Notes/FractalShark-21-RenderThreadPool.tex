@@ -262,6 +262,39 @@ acquisition, \code{Calc\-Fractal}, and frame production.  Its fast
 path only acquires the calc-fractal mutex, executes the lambda, and
 signals the promise.
 
+\subsection{Displaying a retained reference orbit}
+\label{subsec:julia-orbit-display}
+
+A diagnostic view of an orbit must stay paired with the iteration
+buffer that supplied its parameter. In the pooled path of
+\cref{sec:render-thread-pool}, a successful final publication of
+matching dimensions records the generation of the reference with
+the iteration buffer. Older completions cannot replace a newer pair.
+An unavailable generation disables the orbit view. A projection
+visits the matching stored results while their owner is locked.
+No pointer into the reference survives the visit.
+
+A display change divides commands into epochs. Earlier work completes
+before the change, later work waits, and superseding stays inside an
+epoch. Julia navigation applies each gesture to an independent viewport
+in queue order. Consecutive gestures may share one final projection.
+Restoration recolors the retained Mandelbrot buffer. A window resize
+during the orbit display takes effect on the Mandelbrot backing storage
+at the next ordinary render. The worker does not wait for presentation
+by the graphical front end.
+
+For a stored point \(z=x+iy\), left edge \(l\), upper edge \(t\) and
+positive pitches \(p_x,p_y\) in orbit units per display pixel, the
+projected coordinates are \((x-l)/p_x,(t-y)/p_y\). Each coordinate
+must lie in the half-open display extent before truncation.
+The scan uses binary64 projection and counts only absolute entries.
+After a maximum-compression rebase, ordinary relative entries cannot
+be interpreted as points. The scan omits them. At a nonempty cell
+with count \(k\) and peak count \(P\), the palette coordinate is
+\(\log k/\log(\max(P,2))\). Empty cells receive a separate background.
+The mathematical invariants of the projection and ordering appear
+in \cref{subsec:julia-orbit-proof}.
+
 \subsection{Queue Superseding and Generation Counter}
 
 Rapid user input (e.g.\ holding a zoom key) can enqueue many renders of which

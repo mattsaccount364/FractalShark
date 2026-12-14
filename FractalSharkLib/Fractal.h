@@ -19,6 +19,7 @@ struct CalcContext;
 #include "RefOrbitCalc.h"
 #include "WPngImage/WPngImage.hh"
 
+#include "JuliaOrbitView.h"
 #include "PointZoomBBConverter.h"
 #include "RenderThreadPool.h"
 
@@ -177,6 +178,20 @@ public:
     // Async render pool: enqueue current state for rendering.
     // Returns a handle that can optionally be waited on.
     RenderJobHandle EnqueueRender(std::string_view operationName);
+    RenderJobHandle EnqueueNavigation(std::string_view name,
+                                      std::function<void(Fractal &)> cmd,
+                                      bool supersedable);
+    bool
+    JuliaRequested() const noexcept
+    {
+        return m_RenderPool && m_RenderPool->JuliaRequested();
+    }
+    bool
+    CanShowJulia() const noexcept
+    {
+        return m_RenderPool && m_RenderPool->CanShowJulia();
+    }
+    bool SaveJuliaImage(const std::wstring &filename) const;
 
     // Enqueue a command that mutates Fractal state on a worker thread,
     // then renders.  Keeps the UI thread responsive and race-free.
@@ -454,6 +469,14 @@ private:
 
     // Member Variables
     RefOrbitCalc m_RefOrbit;
+    // Worker-owned display state. The Mandelbrot view and iteration storage
+    // remain untouched during orbit navigation, including client resizes.
+    std::optional<FractalShark::JuliaOrbitView> m_Julia;
+    const PointZoomBBConverter &
+    NavigationView() const
+    {
+        return m_Julia ? m_Julia->View : m_Ptz;
+    }
     std::unique_ptr<FeatureFinderOrchestrator> m_FeatureOrchestrator;
 
     std::unique_ptr<FractalSaveThreadPool> m_SavePool;

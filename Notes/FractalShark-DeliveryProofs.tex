@@ -1,0 +1,263 @@
+\section{What a reference reader can rely on}
+\label{sec:proof-delivery}
+
+The high-precision state is generally unavailable to a pixel.
+Let \(X_j\) denote the internal state and \(Z_j\) the value actually
+read after conversion or replay. Even exact arithmetic on the pixel
+cannot undo a change in the reference. The following calculation
+determines the information that must accompany a delivered prefix.
+
+\subsection{MPIR conversion to the CPU sample formats}
+\label{subsec:reference-orbit-proof-sample-conversion}
+
+Increasing the MPIR limb count can tighten the internal orbit bound. The
+renderer receives a reduced sample whose error also depends on the stored
+format. A per-sample conversion allowance lets the renderer use the
+upstream bound without charging MPIR for errors introduced by the cast.
+
+For a nonzero real component $x$, define $e$ by
+$2^{e-1}\le |x|<2^e$. In the HDR paths, MPIR extracts a binary64
+mantissa, truncating toward zero. Rescaling by $2^e$ makes this a grid of
+spacing $h_{53}=2^{e-53}$ in sample units. The HDRx32 path then narrows the
+mantissa to binary32 with round-to-nearest, ties-to-even. Its grid has
+$h_{24}=2^{e-24}$. In the plain paths, MPIR converts directly to binary64
+and the plain float path additionally narrows that binary64 value to
+binary32. Gradual underflow clamps the grid spacings to at least
+$2^{-1074}$ and $2^{-149}$, respectively. The resulting absolute bound is
+\[
+ A(x)=
+ \begin{cases}
+  0, & x=0,\\
+  h_{53}, & \text{HDRx64 or plain double},\\
+  h_{53}+\tfrac12 h_{24}, & \text{HDRx32 or plain float}.
+ \end{cases}
+\]
+The grid definition handles both signs, the carry onto a power of two,
+and subnormal values that round to zero. The extra term for the 32-bit
+paths applies to the already truncated value. For example,
+$1+2^{-24}+2^{-55}$ loses its last term in the binary64 extraction and the
+resulting float midpoint rounds to $1$.
+
+\code{SampleConversion.convert\_error} proves the bound by adding the
+extraction and narrowing errors. For a complex sample,
+$C_n=A(\Re z_n^{\mathrm{MPIR}})+A(\Im z_n^{\mathrm{MPIR}})$ bounds the error
+in $\lVert\cdot\rVert_1$. The theorem
+\code{SampleConversion.stored\_residual\_le} uses the two adjacent $C_n$
+values in the stored recurrence bound in
+\cref{subsec:reference-orbit-proof-la-handoff}. The proof uses the
+MPIR binary64 extraction contract, IEEE nearest-even narrowing with
+gradual underflow, and supported finite ranges for both the plain and HDR
+paths. A cast outside those ranges has no modeled result. Native tests
+check the CPU backends at sign, tie, carry, and subnormal boundaries.
+
+For the MT9 conversion certificate, a normalized bin fixes both $e$ and
+the retained 53-bit integer. Two values in that bin with the same sign
+give the same HDR extraction. A plain subnormal grid coarsens these bins
+by an integer power of two, so it still gives the same extraction for
+both inputs. Any following narrowing is a deterministic function of the
+shared result. The theorem \code{SampleConversion.bin\_constant} proves
+the extraction argument used by
+\code{SampleConversion.accepted\_sample\_eq}. This equality applies to the
+two reduced samples even when their MPIR values differ.
+
+\subsection{Simple waypoints and reconstructed samples}
+\label{subsec:reference-orbit-proof-simple-replay}
+
+Simple compression saves converted reference samples at selected indices.
+The CPU renderer can revisit earlier indices after rebasing, so the
+reference presented to the renderer must be independent of read order.
+The replay proof describes that reference and quantifies the extra error
+that can enter between waypoints (\cref{sec:refcomp-runtime-access}).
+
+Let $a_j$ be the index of waypoint $j$, with $a_0=0$ and strict increase.
+Let $f_{\mathrm{replay}}$ be the rounded recurrence with the stored
+parameter and the operation order in \eqref{eq:replay-recurrence}. For
+$a_j\le n<a_{j+1}$, the value read at $n$ is
+\[
+  \hat z_n=f_{\mathrm{replay}}^{\,n-a_j}(s_{a_j}^{\mathrm{conv}}).
+\]
+The final segment has only a lower boundary. The binary search maintains
+that indices left of its search interval are at most $n$ and those
+right of it are greater than $n$. When the interval is empty, its
+boundary is one past the unique predecessor. A cache hit already has
+the segment value. A sequential read either takes one recurrence step
+within that segment or copies the next waypoint at its boundary. These
+cases preserve the same invariant for either native cache slot.
+\code{SimpleReplay.Cache.sequential\_read} equates the sequential result
+to lookup from the waypoint table.
+
+\code{SimpleReplay.encoder\_segment\_matches} uses induction on $n-a_j$
+to prove that the encoder's simulation agrees with the decoder after
+the placement decision. A retained waypoint stores
+$s_n^{\mathrm{conv}}$ directly. On a skipped waypoint, let $L$ and $R$
+be the actual rounded sides of the comparison and $K>0$ its stored
+scale. Let $\epsilon_L$ and $\epsilon_R$ bound the errors relative to
+$K\lVert e_n\rVert^2$ and $\lVert s_n^{\mathrm{conv}}\rVert^2$ respectively,
+using the Euclidean norm. The strict skip decision $L<R$ gives
+\[
+  K\lVert e_n\rVert^2 \le L+\epsilon_L
+  < R+\epsilon_L
+  \le \lVert s_n^{\mathrm{conv}}\rVert^2+\epsilon_L+\epsilon_R .
+\]
+Dividing by $K$ and taking a square root gives a replay allowance.
+\code{SimpleReplay.\allowbreak skipped\_decoded\_error\_le} bounds the componentwise
+distortion from the MPIR value by twice that square root plus $C_n$.
+Both sides of the placement test need rounding allowances, including the
+case of a near-zero payload. The theorem assumes ordered waypoints seeded
+at zero, the same deterministic rounded replay on both sides, and
+finite comparison arithmetic with supplied allowances. It applies to
+HDRx32, HDRx64, float, and double and covers the simple encoder and
+runtime decompressor.
+
+\subsection{Reference reuse and Imagina replay}
+\label{subsec:proof-reference-reuse}
+
+A new reference can reuse high-precision intermediate values
+or read values reconstructed from a compressed stream. In each
+case the renderer eventually needs a bound for the adjacent
+reference samples it sees
+(\cref{subsec:ref-orbit-reuse-execution,sec:ref-compression-zhuoran}).
+
+For intermediate reuse, the logical reader handles a repeated
+index, a successor, or a reset to zero. \code{Reuse.read\_matches}
+identifies those reads with the modeled indices.
+\code{Reuse.copied\_reuse\_error\_le} charges the two MPIR copies.
+For writer and reader values \(w_j,r_j\) at index \(j\), a common
+anchor cancels in the difference of their exact steps. With
+\(D_j\) bounding \(\lVert w_j-r_j\rVert_1\) and \(U_j,V_j\)
+bounding the local writer and reader residuals, the next bound
+can be taken as
+\[
+  D_{j+1}=(2\lVert w_j\rVert_1+D_j)D_j+U_j+V_j .
+\]
+The induction over this update gives \code{Reuse.segment\_error\_le}.
+
+For skipped data, the theorem \code{Reuse.skipped\_reuse\_error\_le}
+adds allowances for waypoint selection and payload copying.
+
+The regeneration trace propagates the inherited reference
+residual and each local perturbation allowance. This gives
+\code{Reuse.Regeneration.\allowbreak bound\_le}.
+The final comparison at the new anchor uses two successive
+stored samples in \code{Reuse.\allowbreak stored\_residual\_le}.
+
+For Imagina-compatible replay the cursor advances through
+reference-relative values. \code{ImaginaReplay.Cursor.advance\_residual}
+identifies the residual of the reconstructed update with the
+underlying reference step's residual. If a correction of size at
+most \(C_j\) changes the current value \(z\) and one of size
+at most \(C_{j+1}\) changes its successor, the extra residual
+allowance is
+\[
+  C_{j+1}+(2\lVert z\rVert_1+C_j)C_j .
+\]
+\code{ImaginaReplay.corrected\_residual\_le} follows from expanding
+the square on the corrected current value. The decoder and
+reuse models therefore supply local residual bounds usable in
+the rendering proofs, given bounds on the copy, replay and
+correction arithmetic.
+
+\subsection{Constructing a replay stream for the pixel proof}
+\label{subsec:proof-replay-bridge}
+
+For a concrete example of a waypoint producer, choose spacing
+\(s+1>0\) and a published last index \(m\). Store
+\(1+\lfloor m/(s+1)\rfloor\) waypoints at \(j(s+1)\).
+For \(m=7,s=2\) the indices are \(0,3,6\). Reading sample 5
+starts at 3 and takes two steps. Sample 7 uses the partial last
+segment and takes one step from 6.
+\code{GPU.Delivery.encode} proves strict ordering, the zero origin
+and range by integer division. \code{copied} identifies the payload
+of every waypoint with the published array. The predecessor theorem
+therefore applies. With exact replay, \code{Delivery.replay} gives
+the same zero residual as direct reading of the lossless stream.
+Spacing here is a concrete producer for the proof. The adaptive
+encoder's placement conditions are described in
+\cref{subsec:reference-orbit-proof-simple-replay}.
+
+A correction made after replay changes the next residual as well
+as the current sample. Let \(b_i\) be a requested defect over
+a segment of length \(l\) and
+\(D_i=\prod_{k=0}^{l-1}2Z_{i+k}\) computed from the original
+segment. The modeled correction \(t_i=b_i/D_i\) is used only
+for an in-range segment, away from the host origin, with
+\(D_i\ne0\). Otherwise the applied correction is zero.
+\code{Delivery.generated} proves \(D_it_i=b_i\) for every
+nonzero correction. This equality concerns its linear sensitivity.
+Expanding the corrected recurrence gives the exact nonlinear defect
+\[
+ (Z_{i+1}+t_{i+1})-((Z_i+t_i)^2+a)
+ =r_i+t_{i+1}-2Z_it_i-t_i^2 .
+\]
+Hence for \(\|t_i\|_1\le e_i\) the new bound is
+\(\rho_i+e_{i+1}+(2\|Z_i\|_1+e_i)e_i\).
+\code{Delivery.corrected} constructs that residual vector using
+the generated corrections. The requested defects and lengths are
+inputs. The argument does not certify the complete native file
+parser or the decision to place each correction.
+
+\subsection{Viewport-wide ideal perturbation}
+\label{subsec:reference-orbit-proof-ideal-perturbation}
+
+The reference check concerns a single trajectory. The ideal perturbation
+proof explains how arithmetic error in that reference can enter the
+reconstructed trajectories of pixels throughout the view when their
+offsets and updates are exact.
+
+For each pixel parameter \(c\), evaluate the update from
+\cref{sec:perturb-only-update} in exact arithmetic using
+\(z_n^{\mathrm{MPIR}}\) as the reference and \(c-c_{\mathrm{in}}\) as
+the offset. Denote that perturbation by \(\Delta z_n^{\mathrm{ideal}}\)
+and the reconstructed state by
+\(z_n^{\mathrm{rec}}=z_n^{\mathrm{MPIR}}+\Delta z_n^{\mathrm{ideal}}\).
+The algebra checked by \code{idealReconstruction\_residual} yields
+\begin{equation}
+  z_{n+1}^{\mathrm{rec}}=(z_n^{\mathrm{rec}})^2+c+
+    (\widetilde c_\star-c_{\mathrm{in}})+\rho_n .
+  \label{eq:reference-orbit-proof-reconstructed-residual}
+\end{equation}
+The working-parameter copy error enters each step together with the
+original MPIR residual. The comparison orbit uses the pixel parameter
+\(c\) itself, so \(\beta=0\) in its budget.
+
+The bounds \(R_x,R_y\) of \cref{subsec:ref-orbit-view-bounds}, taken relative
+to \(c_{\mathrm{in}}\), give
+\(\lVert c-c_{\mathrm{in}}\rVert_1\le R_x+R_y\) over the rectangle.
+Given a perturbation cap \(D\ge0\), apply the geometric sum to the
+perturbation recurrence. The check
+\begin{equation}
+  (R_x+R_y)\,G_{n_{\max}-1}(2S+D)\le D
+  \label{eq:reference-orbit-proof-perturbation-cap}
+\end{equation}
+bounds every perturbation used as an input to a transition through
+\(n_{\max}\ge1\). The zero prefix is exact. With \(C=S+D\) in
+\eqref{eq:reference-orbit-proof-limb-budget}, the rounding term still
+uses \(KS^2+2M\), since the MPIR operations are on the reference.
+The Lean theorem \code{perturbed\_error\_in\_samples} therefore gives
+\eqref{eq:reference-orbit-proof-sample-error} for every sample in the
+rectangle when both the geometry and error checks pass.
+
+For a centered square-pixel view about \(c_{\mathrm{in}}\),
+\(R_x+R_y=(1+W/H)R_{\max}\). If \(n_{\max}\ge2\), the upper radius is
+\(D/[(1+W/H)G_{n_{\max}-1}(2S+D)]\). The lower radius comes from the
+sample budget. The resulting interval can be empty for the chosen
+caps, precision, and prefix. The theorems use exact affine mapping and
+unre-based perturbation on the observed internal states. Bounding the
+rendered result also requires bounds for reduced samples, rebasing,
+acceleration, and escape decisions.
+
+\paragraph{Worked CPU comparison.}
+Use the \(800\times400\) dimensions and \(s=2\) of \cref{sec:mapping}.
+Take \(\eta=1/4\) and \(R_{\max}=2^{-73}\), so \(T=R_{\max}/1600\).
+Suppose \(S=M=1\), \(\beta=0\), and the observed prefix reaches index 40.
+Use \(D=\overline T=2^{-8}\). Three internal limbs (\(P=128\)) meet the
+reference budget for both backends and the ideal perturbation budget
+for MT3. Four limbs (\(P=192\)) also meet the ideal ST budget.
+
+The full spans \(4R_{\max},2R_{\max}\) have extracted exponents \(-70,-71\).
+The standard CPU request is 191 bits and rounds to four limbs. A reuse
+request for the same spans is 871 bits and rounds to 896 bits, or 15
+internal limbs. For a longer prefix through index 112, the same standard
+request leaves the reference criterion inconclusive even with the same
+size cap. The precision request depends on the spans, and the sufficient
+bound also depends on the number of transitions.

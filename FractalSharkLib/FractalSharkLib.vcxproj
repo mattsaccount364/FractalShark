@@ -27,6 +27,7 @@
     <ClInclude Include="CpuRenderTrace.h" />
     <ClInclude Include="FractalSaveThreadPool.h" />
 
+    <ClInclude Include="JuliaOrbitView.h" />
     <ClInclude Include="RenderThreadPool.h" />
     <ClInclude Include="RenderBenchmark.h" />
     <ClInclude Include="GPU_BLAS.h" />

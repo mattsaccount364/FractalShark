@@ -236,6 +236,9 @@ ATInfo<IterType, HDRFloat, SubType>::PerformAT(IterType maxIterations,
         z = z * z + c;
         if constexpr (requires { observer.AtReturn(i * StepLength, StepLength, getDZ(z)); }) {
             observer.AtReturn(i * StepLength, StepLength, getDZ(z));
+        } else if constexpr (requires { observer.SkipReturns(i, ATMaxIt, z); }) {
+            // LA v3 only. Ordinary observers still receive every logical return.
+            i += observer.SkipReturns(i + 1, ATMaxIt, z);
         }
     }
 

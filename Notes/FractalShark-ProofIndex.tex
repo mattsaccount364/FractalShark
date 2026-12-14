@@ -1,4 +1,4 @@
-\subsection{Lean theorem index}
+\section{Lean theorem index}
 \label{subsec:reference-orbit-proof-index}
 
 Use the index to find the reasoning behind a definition, theorem,
@@ -16,7 +16,7 @@ executable entry points.
 \small
 \raggedright
 
-\subsubsection{CPU reference orbits and sample delivery}
+\subsection{CPU reference orbits and sample delivery}
 
 \begin{description}
 \item[Reference arithmetic.] Limb width, exact copying and scaling cases, and local MPIR error bounds, including division.
@@ -222,7 +222,7 @@ executable entry points.
   \code{Reuse.\allowbreak stored\_\allowbreak residual\_\allowbreak le}.
 \end{description}
 
-\subsubsection{GPU reference orbits and Feature Finder}
+\subsection{GPU reference orbits and Feature Finder}
 
 \begin{description}
 \item[Montgomery reduction.] PTX source matching, unsigned register cancellation, correction and host equivalence.
@@ -315,7 +315,7 @@ executable entry points.
   \code{GPU.\allowbreak Refinement.\allowbreak root\_\allowbreak in\_\allowbreak disk}.
 \end{description}
 
-\subsubsection{Rendering and precision witnesses}
+\subsection{Rendering and precision witnesses}
 
 \begin{description}
 \item[LA v2 inputs.] Sample coordinates, coefficient and derivative propagation, and local finite arithmetic allowances.
@@ -609,7 +609,7 @@ executable entry points.
   \code{GPU.\allowbreak ViewPrecisionWitness.\allowbreak view26\_\allowbreak channel\_\allowbreak counts}.
 \end{description}
 
-\subsubsection{Check drivers and executable tools}
+\subsection{Check drivers}
 
 \begin{description}
 \item[Library entry points.] The umbrella import \code{FractalSharkProofs}
@@ -639,6 +639,9 @@ executable entry points.
   \code{CpuRenderChecks} covers reuse, import, and outcomes of
   verifying captured counts
   (\cref{subsec:proof-reference-reuse,subsec:captured-cpu-escape}).
+\end{description}
+\subsection{Viewport precision and transfer bounds}
+\begin{description}
 \item[Direct precision sweep.] Rounded scalar bounds, finite-time and
   exterior certificates, exact rectangle coverage, and weighted error statistics.
   See \cref{subsec:direct-precision-bounds}.
@@ -690,6 +693,9 @@ executable entry points.
   error, and derives the rectangle count certificate in \code{tile\_counts}.
   \code{PerturbSweepChecks} exercises exact bailout, repeated rebasing, and
   finite-prefix and work exhaustion. See \cref{subsec:viewport-perturb-precision}.
+\end{description}
+\subsection{From the reference through the rendering kernels}
+\begin{description}
 \item[Packed orbit and parallel carries.] See
   \cref{subsec:gpu-packed-orbit,subsec:gpu-shadow-escape}.
   Within \code{GPU}, \code{Spectral.orthogonal},
@@ -738,6 +744,147 @@ executable entry points.
   \code{LAv3PipelineChecks} checks threshold and price examples.
   \code{LAConstructionCheck} reads the native screening and
   tile-routing fixtures.
+
+\item[Reference delivery to the pixel kernels.]
+  \Cref{subsec:reference-consumer-chain,subsec:full-iteration-result}.
+  Module \code{GPU.CertifiedReference} connects
+  \code{gpu\_iteration\_correct}, \code{gpu\_reference\_correct},
+  \code{scheduled\_resume}, \code{Rounded.aligned},
+  \code{Rounded.read}, \code{gpu\_reference\_bounded} and
+  \code{Rounded.certified}. The \code{Residual} constructions
+  \code{exact}, \code{convert}, \code{replay} and \code{corrected}
+  include the adapters in \code{GPU.PixelChain}. The latter
+  also proves \code{Worker.identity}, \code{Shadow.decisions},
+  \code{Shadow.scheduled}, \code{Frame.exact\_guards},
+  \code{Frame.pixel\_certified}, \code{Frame.all\_samples} and
+  \code{Frame.two\_pixels}. Module \code{GPU.EndToEnd} proves
+  \code{readable} and \code{rounded\_pixel}.
+
+\item[Rounded execution and replay.]
+  \Cref{subsec:proof-rounded-resume,subsec:proof-replay-bridge}.
+  Module \code{GPU.RoundedExecution} proves \code{execution},
+  \code{resume} and \code{publication}. Module \code{RenderContract}
+  supplies \code{GPU.Delivery.encode}, \code{copied}, \code{replay},
+  \code{generated} and \code{corrected}.
+
+\item[Construction and repeated visits.]
+  \Cref{subsec:proof-assembly,subsec:proof-adaptive-traversal}.
+  Module \code{RowAssembly} derives \code{extending}, \code{emitted},
+  \code{concatenate}, \code{assembled} and \code{origin}.
+  Module \code{AdaptiveTraversal} checks \code{transfer},
+  \code{traversal} and \code{render} for \code{Uniform}.
+  Module \code{Selection} adds \code{shared\_iff},
+  \code{shared\_positive} and \code{disabled}.
+
+\item[Represented transform execution.]
+  \Cref{subsec:la-v3-online,subsec:proof-at-orders,subsec:iteration-examples}.
+  Module \code{TransformExecution} checks \code{RawTransform.decoded},
+  \code{start\_eq}, \code{fixed\_hit}, \code{Stability.factored},
+  \code{better\_bound}, \code{step} and the \code{ActiveExample}
+  results \code{first}, \code{handoff} and \code{pixel}.
+  Module \code{Selection} adds \code{Stability.reversal} and
+  \code{best\_spec}.
+
+\item[Assembled rendering and recovery.]
+  \Cref{subsec:proof-render-contract}.
+  Module \code{RenderContract} proves \code{recoverAt\_correct},
+  \code{recovery}, \code{Accelerated.gate\_eq}, \code{Accelerated.certified},
+  \code{Accelerated.adaptive} and \code{accelerated\_buffer}.
+  Module \code{GPU.CompleteFrame} joins the producer and all consumers
+  in \code{Rounded.assembled\_frame}. The example in
+  \cref{subsec:iteration-examples} uses \code{BasinFrame.inside}
+  and \code{BasinFrame.raster}.
+  Module \code{IterationChecks} audits these connections.
+
+\item[Complete pixel and buffer proofs.]
+  \Cref{subsec:full-iteration-result,subsec:iteration-examples}.
+  Modules \code{FullIteration} and \code{IterationBuffer}
+  connect \code{transform}, \code{plainSeed}, \code{accelerated},
+  \code{advance}, \code{descends}, \code{finish},
+  \code{perturbation\_pixel\_correct}, \code{lav2\_pixel\_correct},
+  \code{lav3\_pixel\_correct}, \code{Certified.correct},
+  \code{certified\_renderers\_agree}, \code{direct\_fits},
+  \code{word\_correct} and \code{viewport\_buffer\_correct}.
+  Module \code{PeriodExecution} proves \code{invariant},
+  \code{Basin.stable}, \code{exhausted}, \code{tail} and
+  \code{packed\_pixel}. Modules \code{EscapeBand} and
+  \code{EscapingExecution} prove \code{certificate},
+  \code{direct\_eq}, \code{scalar\_eq}, \code{encloses},
+  \code{band\_escape}, \code{direct\_count}, \code{packs},
+  \code{stable}, \code{handoff\_state} and \code{packed\_escape}.
+  Module \code{IterationExamples} gives \code{bounded},
+  \code{parabolic}, \code{misiurewicz}, \code{minibrot},
+  \code{equality\_continues} and \code{corrected\_escape}.
+  The axiom audit for these and the following results appears
+  in \code{IterationChecks}.
+
+\item[Adaptive linear thresholds.]
+  \Cref{subsec:adaptive-budget-gates}.
+  Modules \code{AdaptiveBudget} and \code{AdaptiveExecution}
+  prove \code{optimal}, \code{monotone}, \code{floor\_reject},
+  \code{independent}, \code{corner}, \code{usable}, \code{gate},
+  \code{maximum\_valid}, \code{delivery}, \code{contract},
+  \code{adaptive\_acceptance\_correct}, \code{accepted\_block}
+  and \code{complete}. The \code{Example} namespace includes
+  \code{cost}, \code{choose}, \code{thresholds}, \code{widened}
+  and \code{additional\_offset}.
+
+\item[Transform sensitivity, checkpoint policy and handoff.]
+  \Cref{subsec:transform-drift,subsec:full-iteration-result}.
+  Module \code{TransformDrift} proves \code{parameter},
+  \code{advance}, \code{decode}, \code{guard\_gap}, \code{paired},
+  \code{transfer}, \code{Captured.returns\_eq},
+  \code{distance\_eq} and \code{view28\_returns}.
+  Module \code{CycleEvidence} checks \code{match\_sound},
+  \code{exclusions}, \code{lav3\_cycle\_equivalent}, \code{rotate},
+  \code{first\_again}, \code{laterHit\_spec}, \code{cheaper}
+  and \code{no\_opportunity}. Module \code{HandoffStudy} proves
+  \code{enabled}, \code{cause}, \code{local\_opportunity},
+  \code{matched\_endpoints}, \code{price} and
+  \code{matching\_sample}. See \code{LAConstructionCheck}
+  for the \code{--linear} capture checker.
+
+\item[Online LA~v3 initialization and generated counts.]
+  \Cref{subsec:la-v3-online}. Module \code{LAv3Online} checks
+  \code{complete}, \code{online\_eq}, \code{downstream}, \code{counter},
+  \code{plain\_at} and \code{initialize\_eq}. Module
+  \code{LAv3NativePipeline} checks \code{detector}, \code{strict\_change},
+  \code{clipping}, \code{address}, \code{monotone\_origin},
+  \code{actual\_gate}, \code{actual\_domain} and \code{rendered}.
+
+\end{description}
+\subsection{Alternative approximations, display and executable tools}
+\begin{description}
+\item[Quadratic row algebra and budgets.]
+  \Cref{subsec:qa-row,subsec:qa-dynamics}. Module \code{QuadraticRow}
+  proves \code{identities}, \code{associative}, \code{join\_associative},
+  \code{recurrence}, \code{direct\_merge}, \code{linear\_agreement},
+  \code{two\_exact}, \code{derivatives}, \code{omission},
+  \code{homogeneous}, \code{factored}, \code{rank\_one},
+  \code{transformed}, \code{reduced\_decode}, \code{cancellation},
+  \code{period\_two} and \code{neutral}. Module \code{QuadraticBound}
+  supplies \code{parts}, \code{propagate}, \code{scaled\_step},
+  \code{cubic}, \code{shift\_iff}, \code{tighter} and \code{all\_prefixes}.
+  Module \code{QuadraticDynamics} checks \code{origin}, \code{minibrot},
+  \code{misiurewicz}, \code{repelling}, \code{parabolic},
+  \code{critical\_gain}, \code{three\_error}, \code{reversal},
+  \code{trapping}, \code{unavoidable\_floor}, \code{quadratic\_charge},
+  \code{break\_even}, \code{safe\_selection}, \code{cache\_reversal}
+  and \code{illustrative\_shifts}. The \code{--qa} mode of
+  \code{LAConstructionCheck} prices the test traces and
+  \code{--qa-pair} checks agreement across precisions.
+  Module \code{QuadraticCost} verifies \code{cycles\_iff},
+  \code{long\_grids}, \code{short\_grids}, \code{paired\_iff},
+  \code{view5\_limit} and \code{view14\_limit}.
+
+\item[Endpoint and display coordinates.]
+  \Cref{subsec:qa-endpoint,subsec:julia-orbit-proof}. Module
+  \code{EndpointDisk} checks \code{zero}, \code{difference},
+  \code{inverse} and \code{pixels}. Module \code{QuadraticEndpoint}
+  proves \code{orbit\_delta}, \code{endpoint} and \code{matching\_pixel}.
+  Module \code{JuliaOrbit} proves \code{address}, \code{conservation},
+  \code{reorder}, \code{color}, \code{late} and \code{restore}.
+  The axiom checks appear in \code{LAv3PipelineChecks}.
 
 \item[Executable front ends.] The tools parse inputs and invoke the precision calculator,
   native trace checker, direct precision sweep, and viewport resolution calculator.

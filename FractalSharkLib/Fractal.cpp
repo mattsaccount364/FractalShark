@@ -28,7 +28,9 @@
 #include "LAInfoDeep.h"
 #include "LAReference.h"
 #include "LAv3Construction.h"
+#include "SaveFileTransaction.h"
 #include "ScopedMpir.h"
+#include "WPngImage/lodepng.h"
 
 #include "BenchmarkData.h"
 #include "CudaDblflt.h"
@@ -392,6 +394,11 @@ Fractal::Uninitialize()
 void
 Fractal::ResetDimensions(size_t width, size_t height, uint32_t gpuAntialiasing)
 {
+    if (m_Julia) {
+        if (width != SIZE_MAX && height != SIZE_MAX)
+            m_Julia->Resize(width, height);
+        return;
+    }
     if (width == SIZE_MAX) {
         width = m_ScrnWidth;
     }
@@ -469,6 +476,13 @@ Fractal::GetPrecision(const PointZoomBBConverter &ptz, bool requiresReuse)
 bool
 Fractal::RecenterViewCalc(const PointZoomBBConverter &ptz)
 {
+    if (m_Julia) {
+        if (ptz.Degenerate())
+            return false;
+        m_Julia->View = ptz;
+        SquareCurrentView();
+        return true;
+    }
     SaveCurPos();
 
     m_Ptz = ptz;
@@ -500,7 +514,8 @@ Fractal::SetOfflineView(const PointZoomBBConverter &ptz)
 bool
 Fractal::RecenterViewScreen(Environment::ScreenRect rect)
 {
-    SaveCurPos();
+    if (!m_Julia)
+        SaveCurPos();
 
     HighPrecision newMinX = XFromScreenToCalc(HighPrecision{rect.left});
     HighPrecision newMaxX = XFromScreenToCalc(HighPrecision{rect.right});
@@ -531,6 +546,9 @@ Fractal::RecenterViewScreen(Environment::ScreenRect rect)
         return false;
     }
 
+    if (m_Julia)
+        return RecenterViewCalc(PointZoomBBConverter{
+            newMinX, newMinY, newMaxX, newMaxY, PointZoomBBConverter::TestMode::Disabled});
     // An offscreen selection has no visible region to use for a reference guess.
     m_RefOrbit.ResetGuess();
 
@@ -571,14 +589,14 @@ Fractal::CenterAtPoint(size_t x, size_t y)
 {
     const HighPrecision newCenterX = XFromScreenToCalc((HighPrecision)x);
     const HighPrecision newCenterY = YFromScreenToCalc((HighPrecision)y);
-    auto ptz = m_Ptz.Recentered(newCenterX, newCenterY);
+    auto ptz = NavigationView().Recentered(newCenterX, newCenterY);
     return RecenterViewCalc(ptz);
 }
 
 void
 Fractal::ZoomAtCenter(double factor)
 {
-    auto ptz = m_Ptz.ZoomedAtCenter(factor);
+    auto ptz = NavigationView().ZoomedAtCenter(factor);
     RecenterViewCalc(ptz);
 }
 
@@ -589,7 +607,7 @@ Fractal::ZoomRecentered(size_t scrnX, size_t scrnY, double factor)
 {
     const HighPrecision calcX = XFromScreenToCalc((HighPrecision)scrnX);
     const HighPrecision calcY = YFromScreenToCalc((HighPrecision)scrnY);
-    auto ptz = m_Ptz.ZoomedRecentered(calcX, calcY, factor);
+    auto ptz = NavigationView().ZoomedRecentered(calcX, calcY, factor);
     RecenterViewCalc(ptz);
 }
 
@@ -600,16 +618,18 @@ Fractal::ZoomTowardPoint(size_t scrnX, size_t scrnY, double factor)
 {
     const HighPrecision calcX = XFromScreenToCalc((HighPrecision)scrnX);
     const HighPrecision calcY = YFromScreenToCalc((HighPrecision)scrnY);
-    auto ptz = m_Ptz.ZoomedTowardPoint(calcX, calcY, factor);
+    auto ptz = NavigationView().ZoomedTowardPoint(calcX, calcY, factor);
     RecenterViewCalc(ptz);
 }
 
 void
 Fractal::PanByFraction(double fracX, double fracY)
 {
-    const HighPrecision dx = (m_Ptz.GetMaxX() - m_Ptz.GetMinX()) * HighPrecision{fracX};
-    const HighPrecision dy = (m_Ptz.GetMaxY() - m_Ptz.GetMinY()) * HighPrecision{fracY};
-    auto ptz = m_Ptz.Panned(dx, dy);
+    const HighPrecision dx =
+        (NavigationView().GetMaxX() - NavigationView().GetMinX()) * HighPrecision{fracX};
+    const HighPrecision dy =
+        (NavigationView().GetMaxY() - NavigationView().GetMinY()) * HighPrecision{fracY};
+    auto ptz = NavigationView().Panned(dx, dy);
     RecenterViewCalc(ptz);
 }
 
@@ -734,6 +754,10 @@ Fractal::View(size_t view, bool includeMsgBox)
 void
 Fractal::SquareCurrentView()
 {
+    if (m_Julia) {
+        m_Julia->View.SquareAspectRatio(m_Julia->Width, m_Julia->Height);
+        return;
+    }
     m_Ptz.SquareAspectRatio(m_ScrnWidth, m_ScrnHeight);
     m_ChangedWindow = true;
     CleanupThreads(false);
@@ -1349,6 +1373,20 @@ Fractal::EnqueueRender(std::string_view operationName)
         return m_RenderPool->EnqueueRender(operationName);
     }
     return RenderJobHandle{};
+}
+
+RenderJobHandle
+Fractal::EnqueueNavigation(std::string_view name, std::function<void(Fractal &)> cmd, bool supersedable)
+{
+    if (!m_RenderPool)
+        return {};
+    RenderWorkItem item{};
+    item.OperationName = name;
+    item.Command = std::move(cmd);
+    item.FractalPtr = this;
+    item.Navigation = true;
+    item.Supersedable = supersedable;
+    return m_RenderPool->Enqueue(std::move(item));
 }
 
 RenderJobHandle
@@ -2273,6 +2311,8 @@ Fractal::CalcCpuPerturbationFractal(CalcContext &ctx)
                                                          double,
                                                          PerturbExtras::Disable,
                                                          RefOrbitCalc::Extras::None>(ctx.Ptz);
+    if (results)
+        ctx.OrbitGeneration = results->GetGenerationNumber();
 
     if (GetStopCalculating())
         return;
@@ -2569,6 +2609,8 @@ Fractal::CalcCpuPerturbationFractalBLA(CalcContext &ctx)
                                                          SubType,
                                                          PerturbExtras::Disable,
                                                          RefOrbitCalc::Extras::None>(ctx.Ptz);
+    if (results)
+        ctx.OrbitGeneration = results->GetGenerationNumber();
 
     if (GetStopCalculating())
         return;
@@ -2889,6 +2931,8 @@ Fractal::CalcCpuPerturbationFractalLAV2(CalcContext &ctx)
                                                          SubType,
                                                          PExtras,
                                                          RefOrbitCalc::Extras::IncludeLAv2>(ctx.Ptz);
+    if (results)
+        ctx.OrbitGeneration = results->GetGenerationNumber();
 
     if (GetStopCalculating())
         return;
@@ -3085,6 +3129,8 @@ Fractal::CalcGpuPerturbationFractalBLA(RendererIndex idx,
                                                          SubType,
                                                          PerturbExtras::Disable,
                                                          RefOrbitCalc::Extras::None>(ctx.Ptz);
+    if (results)
+        ctx.OrbitGeneration = results->GetGenerationNumber();
 
     if (GetStopCalculating())
         return;
@@ -3179,6 +3225,8 @@ Fractal::CalcGpuPerturbationFractalLAv2(RendererIndex idx,
                                                                PExtras,
                                                                RefOrbitMode,
                                                                T>(ctx.Ptz);
+    if (results)
+        ctx.OrbitGeneration = results->GetGenerationNumber();
 
     if (GetStopCalculating())
         return;
@@ -3255,6 +3303,8 @@ Fractal::CalcGpuPerturbationFractalScaledBLA(RendererIndex idx,
                                                          SubType,
                                                          PerturbExtras::Bad,
                                                          RefOrbitCalc::Extras::None>(ctx.Ptz);
+    if (results)
+        ctx.OrbitGeneration = results->GetGenerationNumber();
 
     if (GetStopCalculating())
         return;
@@ -3322,6 +3372,40 @@ void
 Fractal::MessageBoxCudaError(uint32_t result, const char *file, int line)
 {
     HpShark::LogCudaError(result, file, line);
+}
+
+// Called by the current-image GUI command after draining the render queue.
+// Preserve the displayed density colors rather than recoloring Mandelbrot counts.
+bool
+Fractal::SaveJuliaImage(const std::wstring &filename) const
+{
+    if (!m_Julia)
+        return false;
+    const auto &image = *m_Julia;
+    std::vector<unsigned char> raw;
+    raw.reserve(image.Colors.size() * 6);
+    for (const auto &color : image.Colors) {
+        for (auto word : {color.r, color.g, color.b}) {
+            raw.push_back(static_cast<unsigned char>(word >> 8));
+            raw.push_back(static_cast<unsigned char>(word));
+        }
+    }
+    std::vector<unsigned char> png;
+    if (lodepng::encode(png,
+                        raw,
+                        static_cast<unsigned>(image.Width),
+                        static_cast<unsigned>(image.Height),
+                        LCT_RGB,
+                        16))
+        throw FractalSharkSeriousException("Cannot encode Julia image");
+    const auto result = SaveFileTransaction::Write(
+        filename, SaveOverwritePolicy::ReplaceExisting, [&](std::ostream &out) {
+            out.write(reinterpret_cast<const char *>(png.data()),
+                      static_cast<std::streamsize>(png.size()));
+        });
+    if (result.Outcome != SaveOutcome::Written)
+        throw FractalSharkSeriousException("Cannot save Julia image");
+    return true;
 }
 
 int
@@ -3622,7 +3706,7 @@ HighPrecision
 Fractal::XFromScreenToCalc(HighPrecision x) const
 {
     size_t aa = IncludeGpuAntialiasing ? GetGpuAntialiasing() : 1;
-    return m_Ptz.XFromScreenToCalc(std::move(x), m_ScrnWidth, aa);
+    return NavigationView().XFromScreenToCalc(std::move(x), m_Julia ? m_Julia->Width : m_ScrnWidth, aa);
 }
 
 template <bool IncludeGpuAntialiasing>
@@ -3630,7 +3714,8 @@ HighPrecision
 Fractal::YFromScreenToCalc(HighPrecision y) const
 {
     size_t aa = IncludeGpuAntialiasing ? GetGpuAntialiasing() : 1;
-    return m_Ptz.YFromScreenToCalc(std::move(y), m_ScrnHeight, aa);
+    return NavigationView().YFromScreenToCalc(
+        std::move(y), m_Julia ? m_Julia->Height : m_ScrnHeight, aa);
 }
 
 template HighPrecision Fractal::XFromScreenToCalc<false>(HighPrecision x) const;

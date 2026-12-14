@@ -532,9 +532,12 @@ MainWindow::QueueClientResize()
         return;
     }
 
-    gFractal->EnqueueCommand("resize window", [width, height](Fractal &fractal) {
-        fractal.ResetDimensions(static_cast<size_t>(width), static_cast<size_t>(height), UINT32_MAX);
-    });
+    gFractal->EnqueueNavigation(
+        "resize window",
+        [width, height](Fractal &fractal) {
+            fractal.ResetDimensions(static_cast<size_t>(width), static_cast<size_t>(height), UINT32_MAX);
+        },
+        true);
 }
 
 //
@@ -593,22 +596,28 @@ MainWindow::HandleArrowAndZoomKeys(WPARAM vk)
 
     switch (vk) {
         case VK_LEFT:
-            gFractal->EnqueueCommand("pan left", [frac](Fractal &f) { f.PanByFraction(-frac, 0.0); });
+            gFractal->EnqueueNavigation(
+                "pan left", [frac](Fractal &f) { f.PanByFraction(-frac, 0.0); }, true);
             break;
         case VK_RIGHT:
-            gFractal->EnqueueCommand("pan right", [frac](Fractal &f) { f.PanByFraction(frac, 0.0); });
+            gFractal->EnqueueNavigation(
+                "pan right", [frac](Fractal &f) { f.PanByFraction(frac, 0.0); }, true);
             break;
         case VK_UP:
-            gFractal->EnqueueCommand("pan up", [frac](Fractal &f) { f.PanByFraction(0.0, frac); });
+            gFractal->EnqueueNavigation(
+                "pan up", [frac](Fractal &f) { f.PanByFraction(0.0, frac); }, true);
             break;
         case VK_DOWN:
-            gFractal->EnqueueCommand("pan down", [frac](Fractal &f) { f.PanByFraction(0.0, -frac); });
+            gFractal->EnqueueNavigation(
+                "pan down", [frac](Fractal &f) { f.PanByFraction(0.0, -frac); }, true);
             break;
         case VK_ADD:
-            gFractal->EnqueueCommand("keypad zoom in", [](Fractal &f) { f.ZoomAtCenter(-0.3); });
+            gFractal->EnqueueNavigation(
+                "keypad zoom in", [](Fractal &f) { f.ZoomAtCenter(-0.3); }, true);
             break;
         case VK_SUBTRACT:
-            gFractal->EnqueueCommand("keypad zoom out", [](Fractal &f) { f.ZoomAtCenter(0.3); });
+            gFractal->EnqueueNavigation(
+                "keypad zoom out", [](Fractal &f) { f.ZoomAtCenter(0.3); }, true);
             break;
         default:
             break;
@@ -968,12 +977,15 @@ MainWindow::WndProc(UINT message, WPARAM wParam, LPARAM lParam)
                 newViewWin.left, newViewWin.top, newViewWin.right, newViewWin.bottom};
 
             if (gFractal) {
-                gFractal->EnqueueCommand("drag zoom", [newView, maintainAspect](Fractal &f) {
-                    if (f.RecenterViewScreen(newView)) {
-                        if (maintainAspect)
-                            f.SquareCurrentView();
-                    }
-                });
+                gFractal->EnqueueNavigation(
+                    "drag zoom",
+                    [newView, maintainAspect](Fractal &f) {
+                        if (f.RecenterViewScreen(newView)) {
+                            if (maintainAspect)
+                                f.SquareCurrentView();
+                        }
+                    },
+                    true);
             }
 
             return 0;
@@ -1049,12 +1061,12 @@ MainWindow::WndProc(UINT message, WPARAM wParam, LPARAM lParam)
             ScreenToClient(hWnd, &pt);
 
             if (GET_WHEEL_DELTA_WPARAM(wParam) > 0) {
-                gFractal->EnqueueCommand(
+                gFractal->EnqueueNavigation(
                     "wheel zoom in",
                     [x = pt.x, y = pt.y](Fractal &f) { f.ZoomTowardPoint(x, y, -0.3); },
                     false);
             } else {
-                gFractal->EnqueueCommand(
+                gFractal->EnqueueNavigation(
                     "wheel zoom out", [](Fractal &f) { f.ZoomAtCenter(0.3); }, false);
             }
 

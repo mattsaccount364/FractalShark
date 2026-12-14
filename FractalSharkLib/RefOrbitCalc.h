@@ -1,4 +1,7 @@
 #pragma once
+namespace FractalShark {
+struct JuliaOrbitView;
+}
 
 #include "HDRFloat.h"
 #include "RefOrbitPrecisionStats.h"
@@ -216,6 +219,7 @@ public:
 
     template <typename IterType, class T, PerturbExtras PExtras>
     const PerturbationResults<IterType, T, PExtras> *GetLastConst() const;
+    bool ProjectOrbit(FractalShark::JuliaOrbitView &image) const;
 
     template <typename IterType, class T, PerturbExtras PExtras>
     PerturbationResults<IterType, T, PExtras> *GetElt(size_t i);

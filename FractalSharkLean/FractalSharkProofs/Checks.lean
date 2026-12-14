@@ -26,6 +26,8 @@ import FractalSharkProofs.ReferenceOrbit.LAv2StageAcceptanceChecks
 import FractalSharkProofs.ReferenceOrbit.CpuRenderChecks
 import FractalSharkProofs.ReferenceOrbit.GPU.Checks
 import FractalSharkProofs.ReferenceOrbit.GPU.PTXChecks
+import FractalSharkProofs.ReferenceOrbit.IterationChecks
+
 import Mathlib.Data.Rat.Floor
 import Mathlib.Tactic.NormNum
 

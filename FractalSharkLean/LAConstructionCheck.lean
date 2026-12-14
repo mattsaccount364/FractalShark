@@ -1,4 +1,6 @@
 import LAv3NativeCheck
+import FractalSharkProofs.ReferenceOrbit.CycleEvidence
+
 import FractalSharkProofs.ReferenceOrbit.LAv3Construction
 import FractalSharkProofs.ReferenceOrbit.LAv3ScreenCost
 
@@ -80,7 +82,7 @@ def lanesInWarp (r : Record) (w : Nat) : Nat :=
   if r.split == "legacy" || r.split == "cycles" then 2 * min 16 (width-16*col) else 32
 
 -- Count+1 encodes a completed lane. Zero denotes a right-censored tail.
-def checkLanes (r : Record) (a base : Array Nat) : IO Record := do
+def checkLanes (r : Record) (a base : Array Nat) (tailLimit : Nat := 1000000) : IO Record := do
   require (a.size ≥ 4*r.pixels && base.size ≥ 4*r.pixels) "lane extent"
   let cap := limit r.view
   let mut off := 0
@@ -115,7 +117,7 @@ def checkLanes (r : Record) (a base : Array Nat) : IO Record := do
       let nr := a[off+3]!
       off := off+4
       require (start ≤ cap && n ≤ cap+1 && (n == 0 || n > start)) "bad endpoint"
-      let p := if n == 0 then 1000000 else min n cap - start
+      let p := if n == 0 then tailLimit else min n cap - start
       require (p ≤ cap-start) "bad scalar prefix"
       let mut elapsed := 0
       let mut runs : Array Native.Replay.Run := #[]
@@ -140,7 +142,7 @@ def checkLanes (r : Record) (a base : Array Nat) : IO Record := do
       loss := max loss (old-start)
       t := {t with handoff := t.handoff+start, attempts := t.attempts+p}
       if (n == 0 && b != 0 && b-1 < start+p) ||
-          (b == 0 && n != 0 && n-1 < old+1000000) then
+          (b == 0 && n != 0 && n-1 < old+tailLimit) then
         conflicts := conflicts+1
       if n == 0 then t := {t with unfinished := t.unfinished+1}
       if n == 0 || b == 0 then t := {t with unknown := t.unknown+1}
@@ -686,11 +688,11 @@ def payload (line : String) (r : Record) : IO (Array Nat) := do
 -- A second, wider screen measures the original table only. Split the AT
 -- loop after a fixed warm-up. Reconverge once before executing remainders,
 -- so main and remainder maxima may belong to different lanes.
-def cycleScreen (r : Record) (e : Array Nat) : IO CycleLedger := do
-  require (r.warps == 512 && r.unknown == 0 && e.size == 1+3*r.pixels && e[0]! == 256)
+def cycleScreen (r : Record) (e : Array Nat) (nativeStep : Option Nat := none) : IO CycleLedger := do
+  require ((nativeStep.isSome || (r.warps == 512 && r.unknown == 0)) && e.size == 1+3*r.pixels && e[0]! == 256)
     "incomplete delayed AT screen"
   let warm := e[0]!
-  let step := if r.view == 5 || r.view == 28 then 16045 else 116694
+  let step := nativeStep.getD (if r.view == 5 || r.view == 28 then 16045 else 116694)
   let mut off := 1
   let mut old := 0
   let mut new := 0
@@ -738,8 +740,10 @@ def cycleScreen (r : Record) (e : Array Nat) : IO CycleLedger := do
   IO.println s!"cycle {label} {r.pixels} lanes, hits {hits} in {hitWarps} warps, cheaper warps {faster}, AT {old}->{new}, probes {probes}, checkpoints {checkpoints}"
   -- Assumed instruction equivalents. Include a loop split in every
   -- warp and a remainder division once per warp containing a match.
-  for (labelCost,atPrice,testPrice) in #[("central",64,12),("stress",32,24)] do
-    let model : Prices := {atHDR := atPrice}
+  let hdr := r.fmt.startsWith "hdr"
+  for (labelCost,atPrice,testPrice) in #[("central",if hdr then 64 else 16,12),
+      ("stress",if hdr then 32 else 8,24)] do
+    let model : Prices := {atHDR := atPrice,atFP := atPrice}
     let before := ledger.before fixed atPrice
     let after := ledger.after r.warps fixed atPrice testPrice
     require (before == price r model false) "AT charge mismatch"
@@ -2106,9 +2110,309 @@ def windows (root : System.FilePath) : IO Unit := do
 
 end Screening
 
+namespace Quadratic
+
+/-- Count the extra complex products, additions, reductions and payload reads
+per issued delivery. Selective uses a conservative all-level charge. The AT
+correction is paid once per warp; it changes no loop-body operations. -/
+def extra (r : Record) (m : Prices) (factor : Nat) : Nat :=
+  let hdr := r.fmt.startsWith "hdr"
+  let transform := r.name == "qat"
+  let full := ["qa","qa16","qa20","selective"].contains r.name
+  let single := ["u","v","w"].contains r.name
+  let issued := if transform then r.warps else r.la.deliveries
+  let fields := if full then 3 else if single then 1 else if transform then 2 else 0
+  let words := if hdr then 4 else 2
+  let ops := if transform then (if hdr then 420 else 88)
+    else if full then (if hdr then 240 else 43)
+    else if single then (if hdr then 102 else 18) else 0
+  SIMT.exposed (issued*ops*factor/100) (fields*words*issued*m.occupancy)
+    (if fields > 0 then issued else 0) m.sector 1 m.dep
+
+-- Only candidates starting with the same native AT can inherit the
+-- baseline repeat evidence. An alternate transform pays for all its returns.
+def sharesTransform (name : String) :=
+  !(["v2","v2at","upper","stage0","qat","shortAT"].contains name)
+
+def bill (ledger : CycleLedger) (r : Record) (m : Prices) (upper : Bool) :=
+  if !sharesTransform r.name || ledger.original == 0 then price r m upper
+  else ledger.after r.warps (price {r with returns := 0} m upper)
+    (if r.fmt.startsWith "hdr" then m.atHDR else m.atFP) 12
+
+def run (path : String) : IO Unit := do
+  let rows ← IO.FS.lines (path ++ ".dat")
+  let counts ← IO.FS.lines (path ++ ".counts")
+  let cycles ← IO.FS.lines (path ++ ".cycles")
+  let mut history : CycleLedger := ⟨0,0,0,0,0⟩
+  let mut shortlist : Array (Nat × String) := #[]
+  let grid ← IO.FS.lines (path ++ ".wide")
+  let mut screen := 0
+  require (rows.size == counts.size && !rows.isEmpty) "missing QA counts"
+  let mut baseline := #[]
+  let mut b : Record := default
+  let mut group := 0
+  for i in [:rows.size] do
+    let raw ← parse rows[i]!
+    let a ← Coverage.payload counts[i]! raw
+    if raw.name == "v3" then
+      baseline := a
+      b ← checkLanes raw a a 8192
+      require (group < cycles.size) "missing cycle evidence"
+      let data ← Coverage.payload cycles[group]! raw
+      require (data.size == 2+raw.pixels*3 && data[0]! > 0) "bad AT descriptor"
+      history ← Coverage.cycleScreen b (data.extract 1 data.size) (some data[0]!)
+      group := group+1
+      if b.split == "sample" then
+        require (screen < grid.size) "missing transform grid"
+        let key : Record := {(default : Record) with view := b.view, fmt := b.fmt, aa := b.aa, name := "v3", split := "cycles", warps := 512}
+        let wide ← Coverage.payload grid[screen]! key
+        require (wide.size ≥ 4 && wide[2]! == data[0]! &&
+          wide[0]! == ((List.range 512).map (lanesInWarp key)).sum) "bad transform grid"
+        let t := {key with pixels := wide[0]!, returns := wide[1]!}
+        let ledger ← Coverage.cycleScreen t (wide.extract 3 wide.size) (some wide[2]!)
+        let rate := if b.fmt.startsWith "hdr" then 64 else 16
+        let work := ledger.before 0 rate
+        let bill := ledger.after 512 0 rate 12
+        let cost := if work == 0 then "n/a" else toString (ratio bill work)
+        IO.println s!"grid {b.view} {b.fmt} AA{b.aa} AT-only ppm {cost} returns {ledger.original} retained {ledger.retained} hit-warps {ledger.hitWarps}"
+        screen := screen+1
+    require (b.aa == raw.aa && b.view == raw.view && b.fmt == raw.fmt &&
+      b.split == raw.split && b.pixels == raw.pixels && b.warps == raw.warps) "mispaired QA input"
+    let r ← checkLanes raw a baseline 8192
+    require (!sharesTransform r.name || history.original == r.returns) "changed native transform"
+    let mut bad := 0
+    for j in [:r.pixels] do
+      let x := b.endpoints[j]!
+      let y := r.endpoints[j]!
+      if x > 0 && y > 0 && 10*(max x y-min x y) > x-1 then bad := bad+1
+    let mut lower := 1000000000
+    let mut upper := 0
+    let mut robust := true
+    for (_,m) in Coverage.scenarios do
+      for factor in #[50,100,200] do
+        let fee := extra r m factor
+        let cost := ratio (bill history r m false + fee) (bill history b m false)
+        lower := min lower cost
+        upper := max upper cost
+        if bill history r m true + fee ≥ bill history b m false then robust := false
+    let central := bill history r {} false + extra r {} 100
+    let original := bill history b {} false
+    -- Freeze the training decision before reading the independent tiles.
+    -- This predicts only a work reduction on the sampled prefix. Neither
+    -- agreement with v3 nor the assumed prices certify GPU performance.
+    let eligible := robust && bad == 0 && r.flipped == 0 && r.unknown == 0
+    if r.split == "sample" && eligible then shortlist := shortlist.push (r.aa,r.name)
+    let selected := shortlist.contains (r.aa,r.name)
+    let tag := s!"{r.view} {r.fmt} AA{r.aa} {r.split} {r.name}"
+    IO.println s!"qa {tag} observed-ppm {ratio central original} range {lower} {upper} robust {robust} AT {r.returns} LA {r.la.deliveries} PT {r.pt} changed {r.changed} over10 {bad} cap {r.flipped} unresolved {r.unknown} setup-headroom {(original-central)/10000} trained {selected} eligible {eligible}"
+  require (group == cycles.size && screen == grid.size) "extra cycle evidence"
+
+-- Compare the same physical tiles across precisions. An agreement between
+-- two HDR32 trajectories does not establish their agreement with HDR64.
+-- The latter is also a computed endpoint, never an accuracy oracle.
+def rowsForPair (path : String) : IO (Array Record) := do
+  let rows ← IO.FS.lines (path ++ ".dat")
+  let counts ← IO.FS.lines (path ++ ".counts")
+  require (!rows.isEmpty && rows.size == counts.size) "missing paired data"
+  let mut results := #[]
+  let mut base := #[]
+  let mut key : Record := default
+  for i in [:rows.size] do
+    let raw ← parse rows[i]!
+    let data ← Coverage.payload counts[i]! raw
+    if raw.name == "v3" then
+      key := raw
+      base := data
+    require (key.view == raw.view && key.fmt == raw.fmt && key.aa == raw.aa &&
+      key.split == raw.split && raw.pixels == key.pixels && raw.pixels == 32*raw.warps)
+      "misaligned native baseline"
+    results := results.push (← checkLanes raw data base 8192)
+  return results
+
+def pair (narrow wide : String) : IO Unit := do
+  let xs ← rowsForPair narrow
+  let ys ← rowsForPair wide
+  for x in xs do
+    let matchesTile := fun (y : Record) => x.view == y.view && x.aa == y.aa &&
+      x.split == y.split && x.pixels == y.pixels &&
+      ((x.fmt == "hdr32" && y.fmt == "hdr64") || (x.fmt == "fp32" && y.fmt == "fp64"))
+    let refs := ys.filter fun y => matchesTile y && y.name == "v3"
+    require (refs.size == 1) "missing or ambiguous high precision panel"
+    let ref := refs[0]!
+    let valid := (x.endpoints.zip ref.endpoints).filter fun (a,b) => a != 0 && b != 0
+    let label := s!"pair {x.view} {x.fmt} AA{x.aa} {x.split} {x.name} vs {ref.fmt} v3"
+    if valid.isEmpty then
+      IO.println s!"{label} unresolved {x.pixels}"
+    else
+      let stats ← Accuracy.metrics (limit x.view) (valid.map fun (a,b) => (a-1,b-1))
+      IO.println s!"{label} unresolved {x.pixels-valid.size} {stats.report}"
+
+end Quadratic
+
+namespace LinearStudy
+
+/-- Test only later power-of-two checkpoints. A first hit at an earlier
+checkpoint gives a guarded period at the new one by CycleEvidence.rotate.
+Assumes finite words at the delayed checkpoint and first-hit telemetry. -/
+def warmups (key : Record) (wide : Array Nat) : IO Unit := do
+  require (wide.size ≥ 4 && wide[2]! > 0 && wide[3]! == 256 &&
+    wide[0]! == ((List.range 512).map (lanesInWarp key)).sum &&
+    wide.size == 4+3*wide[0]!) "bad checkpoint grid"
+  let step := wide[2]!
+  let rate := if key.fmt.startsWith "hdr" then 64 else 16
+  for warm in #[256,512,1024] do
+    let mut off := 4
+    let mut s : CycleLedger := ⟨0,0,0,0,0⟩
+    for w in [:512] do
+      let mut peak := 0
+      let mut body := 0
+      let mut rest := 0
+      let mut hit := false
+      for _ in [:lanesInWarp key w] do
+        let n := wide[off]!
+        let i := wide[off+1]!
+        let p := wide[off+2]!
+        off := off+3
+        let mark := i-p
+        require (n ≤ limit key.view / step && ((i == 0 && p == 0) ||
+          (p > 0 && 256 ≤ mark && mark == 2^mark.log2 && p ≤ mark &&
+            i ≤ n && n == limit key.view / step))) "bad delayed hit"
+        let later := CycleEvidence.laterHit warm n i p
+        require (warm > 256 || later == i) "warmup mismatch"
+        peak := max peak n
+        if later == 0 then body := max body n
+        else
+          body := max body later
+          rest := max rest ((n-later)%p)
+          hit := true
+      -- The source saves a checkpoint even on the final accepted update.
+      let saved := if body ≥ warm then body.log2-warm.log2+1 else 0
+      s := ⟨s.original+peak,s.retained+body+rest,s.comparisons+(body-warm),
+        s.checkpoints+saved,s.hitWarps+(if hit then 1 else 0)⟩
+    require (off == wide.size && s.original == wide[1]!) "bad AT ledger"
+    let old := s.before 0 rate
+    let costs := if old == 0 then "off" else
+      toString (#[6,12,24].map fun fee => ratio (s.after 512 0 rate fee) old)
+    IO.println s!"delay {key.view} {key.fmt} AA{key.aa} {warm} original {s.original} retained {s.retained} hits {s.hitWarps} probes {s.comparisons} ATppm {costs}"
+
+/-- Change handoff only, keeping each old observed end fixed. At an
+unresolved lane that end is a lower bound. A handoff already beyond an
+observed escape is separately reported. Work in warp rounds, not lane sums. -/
+def decomposition (b r : Record) (base row : Array Nat) : IO Unit := do
+  let cap := limit r.view
+  let mut i := 0
+  let mut j := 0
+  let mut projected := 0
+  let mut beyond := 0
+  let mut more := 0
+  let mut less := 0
+  let mut sameCursor := 0
+  let mut over := 0
+  let mut wins := 0
+  let mut losses := 0
+  let mut saved := 0
+  for _ in [:r.warps] do
+    let mut peak := 0
+    let mut before := 0
+    let mut after := 0
+    for _ in [:32] do
+      let oldCount := base[i]!
+      let newCount := row[j]!
+      let old := base[i+1]!
+      let start := row[j+1]!
+      let stop := if oldCount == 0 then old+8192 else min oldCount cap
+      if start > old then more := more+1
+      if start < old then less := less+1
+      if start == old && base[i+2]! == row[j+2]! then sameCursor := sameCursor+1
+      if oldCount != 0 && start ≥ oldCount then beyond := beyond+1
+      if oldCount != 0 && newCount != 0 &&
+          10*(max oldCount newCount-min oldCount newCount) > oldCount-1 then over := over+1
+      peak := max peak (stop-start)
+      before := max before (stop-old)
+      after := max after (if newCount == 0 then 8192 else min newCount cap-start)
+      i := i+4+base[i+3]!
+      j := j+4+row[j+3]!
+    projected := projected+peak
+    if after < before then wins := wins+1
+    if before < after then losses := losses+1
+    saved := saved + (before-after)
+  require (i == base.size && j == row.size) "unpaired scalar decomposition"
+  let label := s!"{r.view} {r.fmt} AA{r.aa} {r.split} {r.name}"
+  IO.println s!"tail {label} rounds {b.pt} {projected} {r.pt} later {more} earlier {less} sameCursor {sameCursor} past {beyond} warpWL {wins} {losses} positive {saved} changed {r.changed} over10 {over} flips {r.flipped} unknown {r.unknown}"
+
+/-- Freeze one work-only policy per format, view and AA using the sample
+tiles. Display all alternatives, including unresolved and losing cases. -/
+def run (path : String) : IO Unit := do
+  let rows ← IO.FS.lines (path ++ ".dat")
+  let counts ← IO.FS.lines (path ++ ".counts")
+  let cycles ← IO.FS.lines (path ++ ".cycles")
+  let grid ← IO.FS.lines (path ++ ".wide")
+  require (rows.size == counts.size && !rows.isEmpty) "missing native comparison"
+  let mut history : CycleLedger := ⟨0,0,0,0,0⟩
+  let mut b : Record := default
+  let mut base := #[]
+  let mut trained : Array (Nat × String × Nat) := #[]
+  let mut group := 0
+  let mut screen := 0
+  for k in [:rows.size] do
+    let raw ← parse rows[k]!
+    unless #["v3","v2","v2rows","v2at","stage0","upper","linear20","linear16"].contains raw.name do
+      continue
+    let data ← Coverage.payload counts[k]! raw
+    if raw.name == "v3" then
+      b ← checkLanes raw data data 8192
+      base := data
+      require (group < cycles.size) "missing cycles"
+      let cy ← Coverage.payload cycles[group]! b
+      require (cy.size == 2+b.pixels*3 && cy[0]! > 0) "bad cycle header"
+      history ← Coverage.cycleScreen b (cy.extract 1 cy.size) (some cy[0]!)
+      group := group+1
+      if b.split == "sample" then
+        require (screen < grid.size) "missing AT grid"
+        let key := {b with split := "cycles", warps := 512}
+        let wide ← Coverage.payload grid[screen]! key
+        require (wide.size ≥ 4 && wide[2]! == cy[0]!) "AT length changed"
+        warmups key wide
+        screen := screen+1
+    require (b.view == raw.view && b.aa == raw.aa && b.fmt == raw.fmt &&
+      b.split == raw.split && b.pixels == raw.pixels && raw.pixels == 32*raw.warps &&
+      b.warps == raw.warps) "different sample grids"
+    let r ← checkLanes raw data base 8192
+    let policy := #["v3","linear20","linear16"].contains r.name
+    if policy then require (r.returns == b.returns && r.bytes == b.bytes) "changed transform or size"
+    let original := Quadratic.bill history b {} false
+    let cost := Quadratic.bill history r {} false
+    if r.split == "sample" && policy then trained := trained.push (r.aa,r.name,cost)
+    let mut pick := "v3"
+    let mut best := 0
+    let mut n := 0
+    for (aa,name,bill) in trained do
+      if aa == r.aa then
+        if n == 0 || bill < best then
+          pick := name
+          best := bill
+        n := n+1
+    if r.split == "holdout" then require (n == 3) "missing training controls"
+    let label := s!"{r.view} {r.fmt} AA{r.aa} {r.split} {r.name}"
+    let range : Array Nat := Coverage.scenarios.map fun (_,m) =>
+      ratio (Quadratic.bill history r m false) (Quadratic.bill history b m false)
+    let noPT := Quadratic.bill history {r with pt := 0, ws := 0, sectors := 0} {} false
+    IO.println s!"linear {label} ppm {ratio cost original} sweep {range.foldl min range[0]!} {range.foldl max 0} fixed-ppm {ratio noPT original} chosen {r.split == "holdout" && pick == r.name} bytes {r.bytes} gates {r.la.gates} prep {r.la.prepares} delivered {r.la.deliveries} fallback {r.la.fallbacks} resets {r.resets} unknown {r.unknown}"
+    if r.name != "v3" then decomposition b r base data
+  require (group == cycles.size && screen == grid.size) "unexpected cycle panel"
+
+end LinearStudy
+
 end ConstructionCheck
 
 def main (args : List String) : IO Unit := do
+  if let ["--linear",root] := args then
+    return ← ConstructionCheck.LinearStudy.run root
+
+  if let ["--qa-pair",narrow,wide] := args then
+    return ← ConstructionCheck.Quadratic.pair narrow wide
+  if let ["--qa",root] := args then
+    return ← ConstructionCheck.Quadratic.run root
   if let ["--windows",root] := args then
     return ← ConstructionCheck.Screening.windows root
   if let ["--route",fmt,root,oracle] := args then

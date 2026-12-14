@@ -1,6 +1,9 @@
 \section{Formal Verification of Feature Finder}
 \label{sec:feature-finder-proofs}
 
+The computation now branches from the same reference jet as
+\cref{subsec:reference-consumer-chain}. An escape count alone
+contains no information about the derivative of the endpoint.
 Feature Finder searches for parameters at which the critical orbit
 returns to zero, as in \cref{sec:feature-finder}. A small near-return
 measurement gives a candidate period. Certification requires computing
@@ -72,6 +75,19 @@ algebraic form of the Halley correction is
 The outer loop subtracts the selected correction from \(c\).
 The implementation's evaluation and choice are described in
 \cref{subsec:ff-newton,subsec:ff-halley,subsec:ff-mixed-prec}.
+
+The quotient is sensitive to errors in both operand expressions.
+For example, write the represented values as
+\(\widehat z=z+e_z,\widehat d=d+e_d,\widehat q=q+e_q\).
+Before including the arithmetic of the correction itself, the
+Halley denominator changes by
+\begin{align*}
+ (2\widehat d^2-\widehat z\widehat q)-(2d^2-zq)
+   &=4de_d+2e_d^2-ze_q-qe_z-e_ze_q .
+\end{align*}
+Thus a small orbit residual cannot justify division unless derivative
+errors and the local evaluation charges also leave a positive
+denominator margin.
 
 The result \code{Refinement.quotient\_error} bounds the Newton or Halley
 quotient when the computed denominator has a positive lower bound.

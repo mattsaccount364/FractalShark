@@ -187,7 +187,7 @@ RenderContextMenuNodes(std::span<const Node> nodes, const IMenuState &state, Fra
 
             case Kind::Item: {
                 const std::string label = MenuLabel(node, state);
-                const bool enabled = state.IsEnabled(node.enableRule);
+                const bool enabled = state.IsEnabled(node.enableRule) && state.CommandEnabled(node.id);
                 const bool checked = IsNodeChecked(node, state);
                 if (ImGui::MenuItem(label.c_str(), nullptr, checked, enabled)) {
                     command = CommandFromIdm(node.id);

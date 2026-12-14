@@ -1,0 +1,503 @@
+\section{From a reference computation to the stored iteration buffer}
+\label{sec:proof-complete-render}
+
+The reference producer, transform and row evaluator can all use different
+representations. Their common currency is the physical iterate at the
+requested parameter. The proof first constructs the actual traversal,
+then carries an enclosure and the history of successful bailout tests
+along it.
+
+\subsection{Why the generated LA~v3 traversal terminates}
+\label{subsec:la-v3-pipeline}
+
+To use the reference result in \cref{subsec:gpu-packed-orbit},
+the renderer needs a readable cursor through every descent and
+reset. The logical LA~v3 traversal in \code{LAv3Step.h} descends
+from the coarsest active level. Stage zero of the implementation
+corresponds to level 1 of the proof. Level 0 is the raw reference.
+The construction uses the contiguous partitions of
+\cref{subsec:la-v3-construction}. A coarser cut is a finer cut at
+the first child. If \(b_j\) and \(b_{j+1}\) are consecutive raw
+indices, the emitted length is \(b_{j+1}-b_j>0\). The last cut
+terminates the stage and supplies the endpoint reference.
+
+\code{Pipeline.Recipe.generated} constructs the table contract
+from cuts, groupings, and payloads. It uses cumulative minima of
+the first-row offset thresholds. When the native first-row gates
+are nested, the minima leave those gates unchanged. Equality with
+a particular native table requires that nesting and the specified
+cut and payload correspondence. In a noninitial slot, the row's
+own offset gate still applies. A rejected row descends to its first
+child. A rejected stage can be skipped at slot zero.
+\code{Pipeline.preserve} proves that any nonzero live slot still
+has a valid stage gate. \code{Pipeline.accept} derives the location
+after either a reset or an ordinary advance. A reset at the last
+row prevents the sentinel from becoming an evaluable row.
+
+Let \(M\) be the pixel limit, \(i\) its current iteration count,
+and \(k\) the level. The integer rank \(M-i+k\) strictly decreases
+at every action, even if a successful row rewinds the reference
+cursor. \code{Pipeline.fuel} bounds the total number of actions by
+the initial rank. \code{Pipeline.traverse} constructs a complete
+trace by recursion on that budget. It stops at the limit or with
+a raw cursor. The length test uses the remaining budget before
+adding the length. The proof works with natural numbers and
+requires representable indices and counts in the implementation.
+
+The numerical result uses the escape margins from
+\cref{subsec:reference-orbit-proof-escape-count,subsec:cuda-la-v2-buffer-proof}.
+For a losslessly published GPU prefix the reference residual is
+zero at every valid successor. \code{Pipeline.gpu\_count} derives
+the count and bailout flag at a scalar handoff starting at zero.
+\code{Pipeline.from\_reference} includes the optional approximation
+transform (AT), its decoded error, the LA trace, the scalar policy
+in \cref{subsec:la-v3-fast-tail}, and the indexed store. Its conclusion is
+equality of that stored count with direct iteration. It requires the
+AT and LA intermediate enclosures, scalar measurement and decision
+margins, and correspondence of the write. The construction can use
+arbitrary represented evaluation and reconstruction functions,
+charging their realized errors. Zero reference residual alone cannot
+establish those numerical margins.
+
+\subsection{The checkpoint invariant and the first escape}
+\label{subsec:full-iteration-result}
+
+Fix the exact parameter \(c\), limit \(N\), anchor \(a\), offset
+\(q\) and one delivered stream \(Z\). Equations
+\eqref{eq:published-local-residual} and \eqref{eq:verification-scalar-step}
+give the interface between the reference producer and the pixel.
+The physical count \(i\) records how many updates have committed.
+The cursor \(j\) determines the next reference pair. The same
+physical count can be represented at many cursors.
+
+\paragraph{Induction hypothesis.}
+A \code{FullIteration.Checkpoint} at displacement \(d\) carries
+\begin{equation}
+ \boxed{\begin{gathered}
+ i\le N,\qquad \|Z_j+d-z_i(c)\|_1\le E,\\
+ |z_k(c)|^2\le256\quad(1\le k\le i).
+ \end{gathered}}
+ \label{eq:consumer-checkpoint}
+\end{equation}
+The cursor belongs to the set of readable pairs. The first line
+alone is insufficient. A row can leave the disk and return before
+its endpoint, as in the two-update counterexample of
+\cref{subsec:reference-orbit-proof-escape-count}.
+
+\paragraph{Base case and transform.}
+\code{fresh} starts with \(i=j=0,d=0,E=0\), so the history is empty.
+For AT, \code{transform} uses the construction proof of the chosen
+origin row and restricts the reference residuals to that span.
+Suppose \(u\) complete returns of length \(L\) have executed. Since
+\(u\le\lfloor N/L\rfloor\), the physical time is \(i=uL\le N\).
+For return \(r\), indices \(rL+1,\ldots,(r+1)L\) must all satisfy
+the intermediate magnitude conditions. Their union is exactly
+\(1,\ldots,uL\). The transform radius controls execution in scaled
+coordinates. The intermediate margins prove safety in physical
+coordinates. Decoding supplies \(d\) and its error at \(j=0\).
+The equality \(Z_0=0\) converts this seed to \eqref{eq:consumer-checkpoint}.
+\code{plainSeed}, \code{accelerated} and \code{RawTransform.seed}
+differ in how they justify the returned seed.
+
+\paragraph{Induction over the generated traversal.}
+\code{handoff} executes the decision function. Assume
+\eqref{eq:consumer-checkpoint} at its current location.
+A failed gate or insufficient remaining length descends without
+changing the state. For an accepted row of length \(L\), the fuel
+test gives \(i+L\le N\). For each \(1\le k\le L\),
+\eqref{eq:verification-row-budget} gives
+\[
+ |z_{i+k}(c)|\le |I_k|+|z_{i+k}(c)-I_k|
+                 \le |I_k|+B_k\le16 .
+\]
+Every index through \(i+L\) is therefore covered either by the old
+history or by this inequality. Add the coefficient and evaluation
+charges to \(B_L\). If the row resets, also charge reconstruction,
+store the full returned value as \(d'\), and use \(j'=0\).
+Otherwise \(j'=j+L\) and the represented displacement suffices.
+These operations establish \eqref{eq:consumer-checkpoint} at the
+new time. \code{advance} is the induction over transitions.
+\code{descends} applies it to the terminating traversal. The
+alternative proof of \cref{subsec:proof-adaptive-traversal}
+replaces the per-trace row checks by a uniform table condition.
+
+\paragraph{Eliminating the prefix.}
+Write \(D_f(c,i)\) for direct execution starting at the exact
+iterate \(z_i(c)\) with \(f\) attempts left. From the history in
+\eqref{eq:consumer-checkpoint}, the first \(i\) tests all continue.
+Unfolding the direct recurrence once for each of those tests yields
+\begin{equation}
+ D(c,N)=D_{N-i}(c,i).
+ \label{eq:verification-remove-prefix}
+\end{equation}
+This is \code{Escape.direct\_after\_safe\_prefix}. The scalar loop
+has exactly \(N-i\) attempts left. On each attempt the bound
+\eqref{eq:verification-scalar-attempt} and the comparison interval
+in \cref{subsec:reference-orbit-proof-escape-count} prove the same
+branch as direct iteration. A successful test advances the
+induction. A failed test returns the preceding count. Zero fuel
+returns \(N\) with no escape. Hence \code{finish} proves equality
+of both output components and gives a bound for the final state
+or the uncommitted candidate. The fast scalar screen needs its
+separate instruction conditions in \cref{subsec:la-v3-fast-tail}.
+
+\subsection{Which assumptions remain at the final call?}
+\label{subsec:proof-render-contract}
+
+The proof can be instantiated at several levels. A certificate is
+a collection of local facts tied to the executed path. Its fields
+contain no expected count. In particular the scalar update and
+reconstruction fees in \code{scalarBudget} are the actual discrepancies
+of the specified operations. They yield useful advance guarantees
+only when separately bounded.
+
+\begin{center}
+\small
+\renewcommand{\arraystretch}{1.16}
+\begin{tabularx}{\linewidth}{@{}p{.17\linewidth}>{\raggedright\arraybackslash}X>{\raggedright\arraybackslash}X@{}}
+\hline
+Phase & Derived in the composition & Supplied by the instance\\
+\hline
+Reference & Indices, output prefix and adjacent residuals &
+Copied operands, valid schedule, represented grids and live prefix\\
+Construction & Child spans, coefficients, fallback slots and
+origin gate & Grouping, represented arithmetic and selected active level\\
+Transform & Decoded prefix, count and safe history &
+Nonzero scale, raw-step correspondence and physical margins\\
+Traversal & Accepted and rejected rows, resets, termination and raw cursor &
+Evaluation operations and either path margins or uniform box conditions\\
+Scalar & Agreement on the first escaping attempt or the limit &
+Measurement bounds, resolved guards and any screen instruction conditions\\
+Output & Count fits, sample address is unique &
+Word capacity, sufficient stride and the stated store\\
+\hline
+\end{tabularx}
+\end{center}
+
+The scalar proof \code{perturbation\_pixel\_correct} starts
+at the initial checkpoint. For an LA prefix, the suffix uses
+ordinary scalar steps in \code{lav2\_pixel\_correct} and screened
+steps in \code{lav3\_pixel\_correct}. All three yield \(D(c,N)\).
+By transitivity, \code{certified\_renderers\_agree} gives equality
+of the two results even when the executions use different
+references, arithmetic, accepted rows and handoff times.
+
+\code{GPU.EndToEnd.rounded\_pixel} starts from a scheduled truncated
+stream and a supplied recipe. The returned word agrees for both
+32 and 64 bits when \(N<2^{32}\). For the more explicit
+\code{FullIteration.Accelerated} interface, use the same
+\code{Rounded.certified} stream as the reference argument.
+\code{Assembly.origin} constructs the coefficient witness and
+\code{gate\_eq} derives the actual stage gate. The raw transform
+simulation supplies the seed. The generated descent and screened
+tail then give \code{Accelerated.certified} under the two remaining
+sets of numerical margins. \code{Accelerated.adaptive} supplies a
+second route using \code{Uniform} and the scalar guards.
+The abstraction still needs evidence that a particular native
+execution follows the represented operations.
+
+\paragraph{An unresolved comparison.}
+An estimate straddling the threshold cannot authorize committing
+the candidate. \code{recoverRow} uses the LA endpoint only if all
+row margins hold. Otherwise it returns to the certified transform
+seed. At the selected checkpoint \code{recoverAt} uses scalar
+perturbation when its comparisons can be justified. In the
+remaining case it evaluates the direct suffix in
+\eqref{eq:verification-remove-prefix}, recomputing the exact state
+at \(i\). Feeding the uncertain endpoint into an exact recurrence
+would retain the earlier error. \code{recovery} proves all branches
+have result \(D(c,N)\). The alternatives are finite and never
+retry the failed shortcut. This is a mathematical recovery policy
+using proof predicates and exact evaluation. It is not a runtime
+decision procedure.
+
+\paragraph{From one pixel to a frame.}
+For a \(b\)-bit counter the bound \(0\le i\le N<2^b\)
+implies \(i\bmod2^b=i\). \code{word\_correct} also proves
+\(\mathrm{escaped}\iff i<N\), even for the last allowed attempt.
+For a sample at column \(x\) and row \(y\), the address is \(ys+x\)
+at stride \(s\). For \(0\le x<W\le s\), division with remainder
+recovers both coordinates. \code{viewport\_buffer\_correct} and
+\code{accelerated\_buffer} apply the per-sample result at every such
+address. The latter takes constructed accelerated jobs with their
+local evidence. \code{GPU.Frame.all\_samples} discharges the
+arithmetic premises for exact scalar perturbation using any
+nonempty exact prefix. All use calculation-grid dimensions,
+including supersampling and padded strides. Launch coverage,
+allocation and asynchronous frame publication lie outside these
+store theorems.
+
+\paragraph{One producer shared by all jobs.}
+\code{GPU.Rounded.assembled\_frame} fixes the schedule, storage grids
+and shadow comparisons before constructing the pixel jobs.
+The first conclusion identifies the published prefix and exit
+with the run on the rounded states. Every job uses that very
+prefix. In particular, a near return can shorten the available
+reference without shortening the pixel limit \(N\). Given a live
+prefix, the transform, row and scalar evidence above, and the
+specified writes, the remaining conclusions are
+\[
+  (\mathrm{count}_{x,y},\mathrm{escaped}_{x,y})=D(c_{x,y},N),
+  \qquad B[ys+x]=\mathrm{count}_{x,y}
+\]
+and injectivity of the sample addresses. The escape flag belongs
+to the computation. Only the count is written to the array.
+
+\subsection{Applying the argument to a CUDA LA~v2 trace}
+\label{subsec:cuda-la-v2-buffer-proof}
+
+The CUDA LA~v2 proof starts with a supplied execution trace.
+The generated traversal of \cref{subsec:la-v3-pipeline} instead
+constructs the sequence of transitions from the table and decision
+function. The two routes have the same numerical obligation.
+For each reference pair, the producer's error bounds must imply
+a bound on the defect used in \eqref{eq:verification-scalar-step}.
+
+\code{GPU.Raster.outputPrefix\_sample} restricts the GPU delivery error
+bound to the samples published by the reference loop. The same interface
+applies when periodicity ends publication. For each pair of successive
+samples, \code{outputPrefix\_residual} charges the conversion error at
+both ends, error in the high-precision update, and the difference
+between the working parameter and the rendering anchor. These are
+inputs to the residual budget for the LA table and scalar rebasing.
+
+Let \(\hat z_j,\hat z_{j+1}\) be successive delivered samples at
+reference indices \(j,j+1\). Write \(C_j,C_{j+1}\) for bounds on
+their conversion errors relative to the associated high-precision
+values. Let \(\tau_j\) bound the high-precision update's local
+residual and \(\delta_\star\) bound the difference between its
+working parameter and the renderer's anchor \(c_\star\). The
+corresponding high-precision samples \(H_j,H_{j+1}\) were computed
+using parameter \(w\). Insert their values into the defect to obtain
+\[
+ \begin{aligned}
+ \hat z_{j+1}-(\hat z_j^2+c_\star)
+   &= (\hat z_{j+1}-H_{j+1})+(H_{j+1}-H_j^2-w)\\
+   &\quad +(H_j-\hat z_j)(H_j+\hat z_j)+(w-c_\star).
+ \end{aligned}
+\]
+Since \(\|H_j+\hat z_j\|_1\le C_j+2\|\hat z_j\|_1\), taking
+the componentwise norm and bounding each term gives
+\begin{equation}
+  \lVert\hat z_{j+1}-(\hat z_j^2+c_\star)\rVert_1
+    \le C_{j+1}+\tau_j+(2\lVert\hat z_j\rVert_1+C_j)C_j
+                  +\delta_\star .
+  \label{eq:proof-raster-reference-budget}
+\end{equation}
+The bound charges only two adjacent conversions and one update.
+Using the entire accumulated orbit error from
+\cref{subsec:reference-orbit-proof-gpu-trace} at each step can
+charge the same earlier discrepancy repeatedly.
+
+\code{GPU.Raster.stored\_count\_agrees} combines the AT initialization
+bound, escape margins throughout AT and LA skips, and the strict
+scalar bailout certificate. It verifies the stored count for the
+exact parameter represented by the modeled sample. AT and LA must
+certify all original iterates they skip, including their endpoints.
+The model assumes that the source trace supplies the executed gates,
+arithmetic allowances, terminal scalar result, and its store into the
+iteration buffer. A high-precision reference prefix supplies the
+reference error input to this test. Sampling, format conversions, and
+rendering arithmetic contribute their own error allowances.
+
+At the AT handoff, the budget translates the error in the
+transformed coordinate back into an allowance for the
+reconstructed pixel value. \code{ATEscape.initial\_safe}
+also requires margins at the original iterates represented by
+each completed transformed update. The LA table proof then
+propagates through each prepared block, and the scalar proof
+uses the squared-norm margin in
+\cref{subsec:reference-orbit-proof-escape-count}. Exhausting
+the limit during AT or LA leaves zero further updates for the
+later stages.
+
+The indexing result \code{index\_injective} covers the padded row
+stride used by \code{ConvertLocToIndex}. The theorem \code{viewport\_counts}
+extends the per-sample certificate to the top-down sample grid, including
+supersamples. When both formats certify the same exact sample and
+iteration cap, \code{precisions\_agree} gives identical counts even if
+the formats accept different skips. In the notation of
+\eqref{eq:verification-target}, both stored words equal the first
+component of \(D(c_{x,y},N)\). If the two coordinate calculations
+represent different exact parameters, an additional error allowance
+must first relate both to the common target.
+
+\subsection{Closing the recurrence over repeated returns}
+\label{subsec:proof-return-invariant}
+Local omission bounds alone do not control a long sequence of
+returns. One case where the accumulated error can be closed is
+the two-update row at the period-two reference in
+\cref{subsec:gpu-packed-orbit}. For a published prefix containing
+\(0,-1,0\), \code{PeriodTwo.published\_pair} identifies the actual
+two-update coefficient and threshold formulas.
+\code{PeriodTwo.thresholds} specializes the Stage~0 restrictions
+of \cref{subsec:reference-orbit-proof-la-acceptance} to the default
+prepared and offset thresholds \(2^{-24}\).
+
+Let the target parameter be \(-1+q\), where \(|q|\le2^{-26}\).
+At the even reference boundary the endpoint reference is zero.
+For displacement \(x\), the LA return is \(A(x)=-2x^2-q\).
+For exact state \(y\), the corresponding exact return is
+\(A(y)+(y^2+q)^2\). Suppose each delivered LA return is
+\(A(x)+b_n\) with \(|b_n|\le2^{-49}\). Both sequences start
+at zero. With \(R=2^{-25}\), both stay in the disk of radius
+\(R\), since \(2R^2+2^{-26}+2^{-49}\le R\) and the discarded
+term is bounded by \((R^2+2^{-26})^2\le2^{-50}\).
+Consequently the exact preparation \(x^2\) and offset \(q\)
+pass both strict gates. Factoring the difference of squares gives
+\[
+ |A(x)-A(y)|\le 4R|x-y|,\qquad
+ 4R\,2^{-48}+2^{-49}+2^{-50}\le 2^{-48}.
+\]
+Induction gives \code{PeriodTwo.global}. The intermediate states
+differ by \(x^2-y^2\), so the same tolerance also covers the
+ideal nonlinear first step. \code{PeriodTwo.all\_updates} proves
+acceptance whenever two iterations remain, absolute error at most
+\(2^{-48}\) at both positions for every repetition, and absence
+of exact escape for every finite pixel limit. The proof uses the
+period-two trapping result of \cref{subsec:la-adaptive-reentry}.
+It assumes that this row is selected, the gates use exact inputs,
+and the total delivered error obeys the stated allowance. It gives
+no uniform contraction claim for other references or independent
+rounding guarantee for either mantissa format.
+
+\paragraph{A sufficient test for other return rows.}
+At the origin the exact preparation is \(x^2\). Suppose a reset
+after the row adds the reference endpoint \(z_L\) back to the
+displacement. For the row coefficients \(A,B\) the new state is
+modeled by \(F(x)=z_L+A x^2+Bq\) plus a residual. Let \(b\) bound
+the delivered residual and \(o\) the difference between the exact
+return and \(F\) evaluated on the exact state. Both are absolute
+errors in orbit units. For a disk radius \(r\) and error budget \(E\),
+\code{ReturnRow.repeated} uses
+\[
+ |z_L+Bq|+r^2|A|+\max(b,o)\le r,\qquad
+ 2r|A|E+b+o\le E .
+\]
+The first inequality keeps both trajectories inside the disk.
+The second follows from factoring \(x^2-y^2\) and preserves the
+error budget. If \(r^2\) lies strictly below the preparation gate
+and \(|q|\) below both offset gates, every subsequent return also
+passes the ideal gates. The result allows nonzero incoming error
+up to \(E\). It requires the two residual bounds on every return
+and does not certify intermediate escape or selection of the row.
+\code{ReturnRow.period\_two} verifies these inequalities for
+\(A=-2,\ B=-1,\ z_L=0\) and the nonzero-offset range above.
+
+\subsection{Complete executions with and without escape}
+\label{subsec:iteration-examples}
+
+The following examples test the implications without assuming that
+the desired sequence of rows was accepted. \code{FullIteration.invariant}
+inducts over the actual generated decision function. The first two
+examples use one positive level, exact evaluation and inactive AT.
+
+\paragraph{Attraction at \(-1\).}
+The packed one-limb reference gives \(0,-1,0\).
+At \(c=-1+q\), \(|q|\le2^{-26}\), the argument in
+\cref{subsec:proof-return-invariant} preserves the disk and the
+\(2^{-48}\) error bound at each visit. The row ends at the
+sentinel, so the cursor returns to zero. The remaining length is
+the only reason the next row can fail. \code{Basin.exhausted}
+and \code{Basin.packed\_pixel} give the following states for any
+limit \(N\), with \(m=\lfloor N/2\rfloor\).
+\begin{center}
+\small
+\begin{tabularx}{\linewidth}{@{}lllcX@{}}
+\hline
+Phase & \(i\) & \(j\) & Error at most & Evidence and action\\
+\hline
+Start & 0 & 0 & 0 & Both inputs pass for sufficient fuel.\\
+Return \(k\le m\) & \(2k\) & 0 & \(2^{-48}\) &
+ \(d_{k}=-2d_{k-1}^2-q\) for \(k\ge1\). Both exact tests continue.\\
+Even limit & \(N\) & 0 & \(2^{-48}\) & No further read.\\
+Odd limit & \(N-1\) & 0 & \(2^{-48}\) & One attempt remains.
+ Its magnitude is at most \(1+2^{-50}+2^{-26}<16\).\\
+\hline
+\end{tabularx}
+\end{center}
+The stored result is \(N\) with no escape, including \(N=0\).
+The uniform error bound follows from contraction, independently
+of the number of revisits.
+
+\paragraph{A complete raster inside the attracting region.}
+For an example that supplies its own sample proofs and constructs
+its own buffer, take the rectangle
+\[
+ [-1,-1+2^{-28}]\times[-2^{-28},0].
+\]
+The sampling formula keeps every subsample in the rectangle, so
+\code{GPU.BasinFrame.inside} gives
+\(
+ |q|\le|\Re(c)+1|+|\Im(c)|\le 2^{-27}\le 2^{-26}.
+\)
+Thus the same packed prefix and the preceding row proof apply
+at every sample. For any positive dimensions and supersampling
+factor, \code{GPU.BasinFrame.raster} forms the sample result first,
+then stores its count at each valid address. Provided \(W\le s\)
+and \(N<2^b\), every such word equals \(N\). The old buffer is
+unchanged wherever \(i\bmod s\ge W\) or \(\lfloor i/s\rfloor\)
+is outside the sample rows. The model uses exact evaluation of the
+linear rows, inactive AT and an exact scalar suffix. It discharges
+the numerical conditions on a region of positive area without
+assuming the answer at any sample.
+
+\paragraph{Repulsion at \(-2\).}
+The packed reference gives \(0,-2,2\). With \(q=-2^{-30}\),
+\(c=-2+q\), the first preparation is zero and
+\((A_2,B_2)=(-4,-3)\). The first jump therefore gives
+\(w_2=2-3q\). Direct expansion gives
+\[
+ z_2=(-2+q)^2-2+q=2-3q+q^2,\qquad
+ w_2-z_2=-2^{-60}.
+\]
+The sentinel resets the cursor. Preparing \(w_2\) at zero produces
+\(w_2^2>4\), which fails the strict threshold \(2^{-23}\).
+The generated traversal therefore descends to raw slot zero at
+time two. For the remaining real states, each nonnegative interval
+\([l,u]\) maps into \([l^2+c,u^2+c]\).
+\code{EscapeBand.encloses} checks rational enclosures for both
+trajectories from their distinct starting values. Through time 17
+the upper endpoints are at most 16. At time 18 the lower endpoint
+exceeds 16. Thus \code{packed\_escape} proves that for every
+\(N\ge18\) both executions store 17 and signal escape despite the
+nonzero omission.
+
+\paragraph{A live transform, accepted row and scalar suffix.}
+\code{ActiveExample.pixel} uses a one-step reference
+\((0,1/2)\), zero offset and a transform \(w\mapsto w^2+1/2\).
+The squared transform radius is \(1/8\) and the prepared threshold
+is \(1/2\). For every \(N\ge3\) the following choices are derived.
+\begin{center}
+\small
+\begin{tabularx}{\linewidth}{@{}lllcX@{}}
+\hline
+Phase & \(i\) & \(j\) & \(d\) & Test and result\\
+\hline
+AT & 0 & 0 & 0 & \(0\le1/8\). Execute one return.\\
+Decode & 1 & 0 & \(1/2\) & \(1/4>1/8\). Leave AT.\\
+LA & 1 & 0 & \(1/2\) & \(1/4<1/2\). Commit \(1/2+1/4=3/4\) and reset.\\
+Descent & 2 & 0 & \(3/4\) & \(9/16>1/2\). Reject the next row.\\
+Scalar & 2 & 0 & \(3/4\) & Attempt \(9/16+1/2=17/16\) and continue with the remaining fuel.\\
+\hline
+\end{tabularx}
+\end{center}
+The physical values through time two are exact and safe.
+\code{ScalarRebase.run\_exact} and
+\eqref{eq:verification-remove-prefix} discharge every later test.
+The example uses controlled gates. It does not claim that the
+production selector chooses this transform.
+
+\paragraph{Other branches.}
+The exact scalar viewport at \(0,1\) returns counts 4 and 3 at
+limit 4. The equality case \(c=16\) was derived in
+\cref{subsec:proof-roadmap}. At \(c=1/4\) the disk of radius
+\(1/2\) is invariant since \(|z^2+1/4|\le1/2\) there.
+At \(c=\mathrm i\) the orbit repeats from index two. At a
+period-three center \(c^3+2c^2+c+1=0\), the identity
+\(c(c+1)^2=-1\) implies \(|c|\le2\) and the third iterate vanishes.
+The corresponding scalar proofs apply to all finite limits.
+Finally \code{corrected\_escape} adds \(2^{-10}\) to the first
+published sample at \(-1\). Its nonzero residual still leaves
+enough margin to certify an immediate escape at target 17
+with count zero.

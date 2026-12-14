@@ -9,6 +9,7 @@
 #include "Environment.h"
 #include "Exceptions.h"
 #include "Fractal.h"
+#include "MenuState.h"
 #include "RefOrbitCalc.h"
 #include "RenderAlgorithm.h"
 #include "RenderBenchmark.h"
@@ -78,6 +79,13 @@ PortableCommandHandlers::ApplyReferencePrecisionOverride(uint64_t bits)
 void
 PortableCommandHandlers::ExecuteCommand(FractalCommand cmd)
 {
+    if (!MenuState(GetFractal()).CommandEnabled(static_cast<uint32_t>(cmd)))
+        return;
+    if (cmd == FractalCommand::ShowJuliaOrbit || cmd == FractalCommand::ShowMandelbrotIterations) {
+        if (auto *pool = GetFractal().GetRenderPool())
+            pool->EnqueueDisplay(cmd == FractalCommand::ShowJuliaOrbit);
+        return;
+    }
     // Algorithm-selection commands first; they all share OnSetAlgorithm.
     if (const auto *alg = TryFindAlgForCommand(cmd); alg != nullptr) {
         OnSetAlgorithm(*alg);
@@ -723,24 +731,24 @@ void
 PortableCommandHandlers::OnCenterView()
 {
     const MenuPoint pt = GetMenuMousePos();
-    GetFractal().EnqueueCommand("center view",
-                                [x = pt.X, y = pt.Y](Fractal &f) { f.CenterAtPoint(x, y); });
+    GetFractal().EnqueueNavigation(
+        "center view", [x = pt.X, y = pt.Y](Fractal &f) { f.CenterAtPoint(x, y); }, true);
 }
 
 void
 PortableCommandHandlers::OnZoomIn()
 {
     const MenuPoint pt = GetMenuMousePos();
-    GetFractal().EnqueueCommand("zoom in",
-                                [x = pt.X, y = pt.Y](Fractal &f) { f.ZoomRecentered(x, y, -.45); });
+    GetFractal().EnqueueNavigation(
+        "zoom in", [x = pt.X, y = pt.Y](Fractal &f) { f.ZoomRecentered(x, y, -.45); }, true);
 }
 
 void
 PortableCommandHandlers::OnZoomOut()
 {
     const MenuPoint pt = GetMenuMousePos();
-    GetFractal().EnqueueCommand("zoom out",
-                                [x = pt.X, y = pt.Y](Fractal &f) { f.ZoomRecentered(x, y, 1); });
+    GetFractal().EnqueueNavigation(
+        "zoom out", [x = pt.X, y = pt.Y](Fractal &f) { f.ZoomRecentered(x, y, 1); }, true);
 }
 
 void

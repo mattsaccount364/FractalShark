@@ -1,4 +1,6 @@
 #pragma once
+#include <cstddef>
+#include <optional>
 
 struct ItersMemoryContainer;
 class PointZoomBBConverter;
@@ -13,4 +15,5 @@ struct CalcContext {
     const PointZoomBBConverter &Ptz;
     ItersMemoryContainer &ItersMemory;
     bool ResetStopCalculatingBeforeRender = true;
+    std::optional<size_t> OrbitGeneration{};
 };

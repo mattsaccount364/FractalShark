@@ -7,6 +7,7 @@
 #include "GPU_ReferenceIter.h"
 #include "LAReference.h"
 #include "PerturbationResultsHelpers.h"
+#include "QuadraticStudy.h"
 #include "TestFramework.h"
 
 // Perturb.cuh consumes the orbit descriptor and type traits above.
@@ -283,4 +284,84 @@ TEST(CudaLA_ScalarScreen)
     CheckScalarDevice<uint32_t, double, PerturbExtras::SimpleCompression>();
     CheckScalarDevice<uint64_t, float, PerturbExtras::SimpleCompression>();
     CheckScalarDevice<uint64_t, double, PerturbExtras::SimpleCompression>();
+}
+
+namespace {
+// Device-only witnesses compile the same row arithmetic as the host studies.
+// Distinct kernel instantiations keep selector flags out of the timed body.
+template <class I, class T, class M, FractalShark::QuadraticStudy::Method Method>
+__global__ void
+CheckQuadraticDevice(int *passed)
+{
+    using Complex = std::conditional_t<std::is_same_v<T, M>, FloatComplex<M>, HDRFloatComplex<M>>;
+    const Complex one{T{1}, T{0}};
+    const Complex minus{T{-1}, T{0}};
+    const Complex q{T{0.125}, T{0}};
+    FractalShark::QuadraticStudy::Jet<Complex> jet{one, one};
+    jet.Advance(minus, one);
+    const auto correction = jet.Quadratic;
+    const auto linear = jet.A * q + jet.B * q;
+    auto result = correction.Apply(Method, linear, q, q);
+    result.Reduce();
+    constexpr bool full = Method == FractalShark::QuadraticStudy::Method::Full;
+    constexpr bool parameter = Method == FractalShark::QuadraticStudy::Method::Parameter;
+    T expected{full ? -0.3125f : parameter ? -0.359375f : -0.375f};
+    T expectedC{0.19140625f};
+    HdrReduce(expected);
+    HdrReduce(expectedC);
+    const auto a = correction.Scale(jet.A, q);
+    const auto b = correction.Bias(Complex{}, jet.B, q);
+    // The period-two center has A=-2, B=-1, V=2, W=1.
+    auto c = a * b;
+    c.Reduce();
+    ATInfo<I, T, M> at{};
+    at.StepLength = 7;
+    at.ThresholdC = T{1};
+    at.SqrEscapeRadius = T{4};
+    HdrReduce(at.ThresholdC);
+    HdrReduce(at.SqrEscapeRadius);
+    at.RefC = minus;
+    at.InvZCoeff = one;
+    I n{}, m{};
+    Complex old{}, fresh{};
+    const I limit = I{8192} + threadIdx.x;
+    FractalShark::LAv3::AtCycle<I, Complex> tracker{};
+    at.InitializePixel(true, limit, Complex{}, Complex{}, n, old);
+    at.InitializePixel(true, limit, Complex{}, Complex{}, m, fresh, tracker);
+    const bool ok = n == m && tracker.Saved == limit / at.StepLength &&
+                    FractalShark::LAv3::SameFinite(old.getRe(), fresh.getRe()) &&
+                    FractalShark::LAv3::SameFinite(old.getIm(), fresh.getIm()) &&
+                    result.getRe() == expected && c.getRe() == expectedC;
+    const int all = __all_sync(0xffffffff, ok);
+    if (threadIdx.x == 0)
+        *passed = all;
+}
+template <class I, class T, class M, FractalShark::QuadraticStudy::Method Method>
+void
+RunQuadraticDevice()
+{
+    TestDeviceBuffer<int> result;
+    CheckQuadraticDevice<I, T, M, Method><<<1, 32>>>(result.m_Data);
+    ASSERT_EQ(cudaGetLastError(), cudaSuccess);
+    int passed = 0;
+    ASSERT_EQ(cudaMemcpy(&passed, result.m_Data, sizeof(int), cudaMemcpyDeviceToHost), cudaSuccess);
+    ASSERT_EQ(passed, 1);
+}
+template <class I, class T, class M>
+void
+QuadraticCases()
+{
+    RunQuadraticDevice<I, T, M, FractalShark::QuadraticStudy::Method::Linear>();
+    RunQuadraticDevice<I, T, M, FractalShark::QuadraticStudy::Method::Full>();
+    RunQuadraticDevice<I, T, M, FractalShark::QuadraticStudy::Method::Parameter>();
+}
+} // namespace
+TEST(CudaLA_QuadraticAndCycle)
+{
+    QuadraticCases<uint32_t, float, float>();
+    QuadraticCases<uint64_t, double, double>();
+    QuadraticCases<uint32_t, HDRFloat<float>, float>();
+    QuadraticCases<uint32_t, HDRFloat<double>, double>();
+    QuadraticCases<uint64_t, HDRFloat<float>, float>();
+    QuadraticCases<uint64_t, HDRFloat<double>, double>();
 }

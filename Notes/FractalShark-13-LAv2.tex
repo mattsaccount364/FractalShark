@@ -253,8 +253,8 @@ input limits and traversal metadata:
   \item \code{NextStageLAIndex} identifies the same starting boundary
         in the next finer stage, or in the raw orbit for stage~0.
 \end{itemize}
-Construction keeps \code{MinMag}, the boundary-detection state, in a
-parallel \code{LAConstructionInfo} table. A local \code{LAConstructionEntry}
+The parallel \code{LAConstructionInfo} table holds the boundary-detection
+state \code{MinMag}. A local \code{LAConstructionEntry}
 combines that metadata with a runtime row while building maps. Each stage stores its starting array offset
 \code{LAIndex}, its number of evaluable entries \code{MacroItCount}, and
 a cached \code{LAThresholdC} copied from its first row for early stage rejection.
@@ -1373,6 +1373,20 @@ uncompressed cursor for scalar perturbation. A subsequent scalar
 reset rewinds the sequential reader to the reference origin and
 continues the scalar loop. The loop structure avoids a new LA
 search at each reset as discussed in \cref{subsec:la-v3-simt}.
+
+For plain and HDR binary32 and binary64, the transform loop of
+\cref{sec:attractor-transform} can omit complete cycles of its
+finite arithmetic. The first checkpoint follows 256 successful
+returns. Each later accepted return compares the transformed state
+with the checkpoint before replacing it at a power of two. A match
+requires finite identical component bits, including signs of zero
+and any stored exponent. At return \(i\), a repeat of return \(j<i\)
+allows the remaining \(N-i\) returns to be reduced to
+\((N-i)\bmod(i-j)\), where \(N\) is the transform fuel in returns.
+The count includes the skipped complete cycles. The displacement is
+decoded only after the residual calls. Double-float formats retain
+the original loop. \Cref{subsec:la-v3-online} gives the equivalence
+argument and its arithmetic assumptions.
 
 Most continuing scalar updates need only the new displacement.
 For HDR with a binary32 or binary64 mantissa, \code{ScalarTail}

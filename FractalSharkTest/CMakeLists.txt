@@ -13,6 +13,7 @@ target_sources(FractalSharkTest PRIVATE
     TestTestFramework.cpp
     TestLAEvaluation.cpp
     TestCpuRenderProof.cpp
+    QuadraticStudy.h
     TestLAConstruction.cpp
     TestLAStorage.cpp
     TestBLA.cpp
@@ -82,6 +83,7 @@ target_link_libraries(FractalSharkTest PRIVATE CUDA::cudart_static FractalSharkL
 add_executable(FractalSharkCudaTest
     main.cpp
     GpuTestRuntime.cpp
+    QuadraticStudy.h
     TestLAUpload.cu
     TestLACudaRender.cpp
     TestPngCudaEncoder.cu

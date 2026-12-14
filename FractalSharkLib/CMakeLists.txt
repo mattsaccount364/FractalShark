@@ -1,6 +1,7 @@
 add_library(FractalSharkLib STATIC)
 
 target_sources(FractalSharkLib PRIVATE
+    JuliaOrbitView.h
     AutoZoomer.cpp
     BenchmarkData.cpp
     BLAS.cpp

@@ -1,4 +1,5 @@
 #include "stdafx.h"
+#include "JuliaOrbitView.h"
 
 #include "AbortMonitor.h"
 #include "ConsoleLog.h"
@@ -4394,3 +4395,83 @@ RefOrbitCalc::ShutdownAllocatorsIfNeeded(std::unique_ptr<MPIRBoundedAllocator> &
 }
 
 #include "RefOrbitCalcTemplates.h"
+
+bool
+RefOrbitCalc::ProjectOrbit(FractalShark::JuliaOrbitView &image) const
+{
+    if (!image.Width || !image.Height || image.Width > SIZE_MAX / image.Height)
+        return false;
+
+    const auto &view = image.View;
+    const auto sx = Convert<HighPrecision, double>(view.GetMaxX() - view.GetMinX());
+    const auto sy = Convert<HighPrecision, double>(view.GetMaxY() - view.GetMinY());
+    if (!(sx > 0 && sy > 0))
+        return false;
+    FractalShark::OrbitDensity density(image.Width,
+                                       image.Height,
+                                       Convert<HighPrecision, double>(view.GetMinX()),
+                                       Convert<HighPrecision, double>(view.GetMaxY()),
+                                       sx,
+                                       sy);
+    const auto scalar = [](const auto &v) {
+        if constexpr (requires {
+                          v.getMantissa();
+                          v.getExp();
+                      }) {
+            return std::ldexp(static_cast<double>(v.getMantissa()), v.getExp());
+        } else {
+            return static_cast<double>(v);
+        }
+    };
+    // The lock protects the owning variant for the duration of the scan. In
+    // particular a later cache lookup must never silently change the parameter.
+    bool found = false;
+    {
+        std::lock_guard lock(m_PerturbationMutex);
+        for (const auto &stored : m_C) {
+            found = std::visit(
+                [&](const auto &result) {
+                    if (!result || result->GetGenerationNumber() != image.Generation)
+                        return false;
+                    using Results = typename std::decay_t<decltype(result)>::element_type;
+                    constexpr auto extras = Results::LocalPExtras;
+                    const auto *data = result->GetOrbitData();
+                    if (!data)
+                        return false;
+                    size_t size;
+                    if constexpr (extras == PerturbExtras::SimpleCompression ||
+                                  extras == PerturbExtras::MaxCompression)
+                        size = result->GetCompressedOrbitSize();
+                    else
+                        size = result->GetCompressedOrUncompressedOrbitSize();
+                    // After the first max-compression rebase, ordinary waypoints
+                    // contain differences. Only subsequent rebases are absolute.
+                    bool relative = false;
+                    bool any = false;
+                    for (size_t i = 0; i < size; ++i) {
+                        const auto &sample = data[i];
+                        if constexpr (extras == PerturbExtras::SimpleCompression ||
+                                      extras == PerturbExtras::MaxCompression) {
+                            if (sample.u.f.CompressionIndex >= result->GetCountOrbitEntries())
+                                continue;
+                            if constexpr (extras == PerturbExtras::MaxCompression) {
+                                if (sample.u.f.Rebase)
+                                    relative = true;
+                                else if (relative)
+                                    continue;
+                            }
+                        }
+                        density.Add(scalar(sample.x), scalar(sample.y));
+                        any = true;
+                    }
+                    return any;
+                },
+                stored);
+            if (found)
+                break;
+        }
+    }
+    if (found)
+        density.Colorize(image.Colors);
+    return found;
+}

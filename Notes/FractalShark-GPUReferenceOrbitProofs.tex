@@ -382,8 +382,19 @@ the inverse sum for output position \(i\) is therefore
  u_s^2 R \sum_{k=0}^{N-1} A(\omega^k)B(\omega^k)\omega^{-ki}
    = [X^i]\, A(X)B(X).
 \]
-The exact order of \(\omega\) makes each unequal-index geometric
-sum zero, and \(Nu_s^2R=1\) cancels the equal-index factor.
+To see the cancellation, write the ordinary product as
+\(A(X)B(X)=\sum_l b_lX^l\). Padding makes its degree less than
+\(N\). Substituting in the left side and exchanging the finite
+sums gives
+\[
+ u_s^2R\sum_l b_l\sum_{k=0}^{N-1}(\omega^{l-i})^k.
+\]
+For \(l=i\) the inner sum is \(N\). Otherwise
+\(v=\omega^{l-i}\ne1\) has \(v^N=1\), so multiplying the sum by
+\(1-v\) yields \(1-v^N=0\). The surviving term is
+\(Nu_s^2R b_i=b_i\). Without padding, a term at \(i+N\) would
+survive as well. Recovery of an integer from this field identity
+still needs the signed coefficient range.
 \code{Spectral.orthogonal}, \code{Spectral.center\_product}, and
 \code{Spectral.inverse\_scaled} prove these identities. The scale is
 essential because the inverse has no final division by \(N\).
@@ -427,6 +438,19 @@ publication and scope assumptions in
 \cref{subsec:reference-orbit-proof-publication} still apply. In
 particular, chronological visibility of each descriptor, token fit,
 and forward progress of waiting blocks are separate obligations.
+
+\paragraph{From the four carry streams to one jet.}
+For \(z=x+\mathrm i y\), first derivative \(d=u+\mathrm i v\),
+and working parameter \(a+\mathrm i b\), the fused real and
+imaginary streams reconstruct \((x+y)(x-y)+a\) and \(2xy+b\).
+Put \(P=xu\), \(Q=yv\), \(T=(x+y)(u+v)\). The other two streams
+give \(2(P-Q)+1\) and \(2(T-P-Q)\). Indeed,
+\(T-P-Q=xv+yu\). The four decoded components therefore equal
+\(z^2+c\) and \(2zd+1\) before truncation. With
+\(q=\partial_c^2 z\), differentiating the latter yields
+\(2(d^2+zq)\). The separate second derivative update must use
+the same incoming jet. Replacing \(d\) by its updated value
+would differentiate a different recurrence.
 
 \paragraph{Iteration and termination.}
 For \(z=x+iy\), \(d=a+ib\), and second derivative \(q\), the center
@@ -541,3 +565,139 @@ samples reports a limit. The next chunk publishes one further sample
 and reports escape. Near return retains priority over escape, and the
 derivative advances before the escape test. The result assumes a
 supported plan and the specified samples at each attempt.
+
+\subsection{A common reference contract for the pixel kernels}
+\label{subsec:reference-consumer-chain}
+
+A reference can drift from the mathematical orbit while remaining
+useful for perturbation. The consumer needs to know how much each
+adjacent pair violates the recurrence that the pixel update assumes.
+The following argument connects the packed arithmetic in
+\cref{subsec:gpu-packed-orbit} to the scalar and LA consumers in
+\cref{subsec:full-iteration-result}. All errors in this subsection
+use \(\|z\|_1=|\Re z|+|\Im z|\).
+
+\paragraph{Execution and publication.}
+For a lossless encoding of an incoming jet \((z,d,q)\), where the
+last two components are its first and second parameter derivatives,
+\code{GPU.gpu\_iteration\_correct} identifies the four parallel carry
+streams and the separate second derivative update with
+\[
+  (z^2+c,\;2zd+1,\;2(d^2+zq)).
+\]
+The first component also agrees with the single-threaded recurrence,
+the expanded three-worker recurrence and signed split multiplication.
+The statement quantifies over the carry partitions in
+\cref{subsec:gpu-packed-orbit}. It assumes that the plan fits and
+that concatenating the ordered partitions recovers the fused stream.
+
+\code{gpu\_reference\_correct} follows a schedule that may change at
+each update. The published list with the host origin prepended equals
+the serial prefix through its reported last index. The terminal jet
+has index one plus the number of completed updates. After an
+uninterrupted first chunk, \code{scheduled\_resume} permits a different
+schedule for the continuation. \code{Shadow.scheduled} obtains the
+exit and list from the projected shadow comparisons of
+\cref{subsec:gpu-shadow-escape}. It threads the derivative of a
+continuing shadow through the checks. The initial derivative and
+projection to the shadow format are inputs. An escape or a near
+return publishes the current sample. An unsupported plan omits it.
+
+Within a prepared sweep, \code{Worker.identity} recovers the producer
+partition, batch and status from equality with a 32-bit packed load.
+The capacity condition bounds the tag by \(2^{30}-1\) and each status
+occupies two bits. The argument requires the intended publication
+to be visible and the read to belong to the same sweep. It supplies
+neither an ordering edge for a late read nor a remedy for a token
+overflow. Source ordering, device memory visibility and the correspondence
+between the emitted instructions and the arithmetic model remain
+separate obligations.
+
+\paragraph{Truncation and delivery.}
+Let \(w\) be the working parameter, \(a\) the anchor used by the
+consumer and \(Z_i\) the value read from the published list. In
+\code{Rounded.run}, a supported job executes its scheduled products
+and carries on the incoming state. The model then stores its orbit
+component on a grid with positive coordinate spacings \(h_{x,i}\)
+and \(h_{y,i}\). An arbitrary function may round the derivatives.
+Such rounding may change the exit. It cannot change the orbit update
+of a supported job whose operands satisfy the copy contract.
+
+\code{Rounded.aligned} proves by induction that the emitted list
+and the terminal orbit component use the correct indices of the
+truncated recurrence. \code{Rounded.read} recovers each in-range
+sample from the list. \code{gpu\_reference\_bounded} gives the
+absolute prefix error, while \code{Rounded.certified} constructs
+the following local contract, indexed only by readable pairs
+\begin{equation}
+  \|Z_{i+1}-(Z_i^2+a)\|_1 \le \rho_i,\qquad
+  \rho_i = \|w-a\|_1+
+  \begin{cases}
+    0 & i=0,\\
+    h_{x,i}+h_{y,i} & i>0 .
+  \end{cases}
+  \label{eq:published-local-residual}
+\end{equation}
+The first pair copies \(w\) directly. Each later pair uses the
+previous stored value as input, so its local defect needs only the
+new truncation allowance and the parameter mismatch. The bound is
+conditional on the specified store grid covering the implemented
+truncation. A live prefix requires at least one published successor.
+
+The type \code{GPU.Residual} attaches the vector \(\rho\) and its
+proof to the precise stream read by the consumer. Lossless dispatch
+and exact simple replay from copied waypoints have zero residual.
+For conversion to \(Y_i\) with \(\|Y_i-Z_i\|_1\le e_i\),
+\code{Residual.convert} charges
+\[
+  e_{i+1}+\rho_i+(2\|Y_i\|_1+e_i)e_i .
+\]
+The analogous \code{Residual.corrected} for additive corrections
+uses \(Z_i\) in the quadratic factor. It invokes the corrected
+replay identity for the Imagina representation. Each construction
+preserves the origin. Bounds on the actual conversions, replay
+errors or corrections are still required. The residual interface
+therefore permits the same pixel proof to consume these streams
+without presuming exact compression or an identical stopping index.
+
+\subsection{Stopping and resuming the rounded computation}
+\label{subsec:proof-rounded-resume}
+
+A rounded trajectory can trigger a different stopping test from the
+exact trajectory. Define \(J_1=(w,1,0)\) at the working parameter
+\(w\). For \(i\ge1\), form the exact jet update \(Y_i\) on
+the represented operands \(J_i\) as above, then set
+\[
+ J_{i+1}=\bigl(\operatorname{store}_i(Y_i.z),
+               \operatorname{roundD}_i(Y_i)_1,
+               \operatorname{roundD}_i(Y_i)_2\bigr).
+\]
+Here the grid truncates the orbit and the two derivative stores
+can have their own rounding. The auxiliary near-return comparison
+has its own shadow derivative. On a continuing step it advances
+using the projection of \(J_i.z\). Its initial value, projection
+and represented arithmetic are supplied explicitly.
+
+At index \(i\) the near-return test has priority over escape.
+Either terminal test publishes \(J_i.z\) and completes no update.
+Failure to issue a supported job publishes nothing at that index.
+Otherwise the job copies \(J_i,w\) and
+\code{ParallelOrbit.execute\_eq} identifies its result with \(Y_i\).
+Thus the head of the output is \(J_i.z\) and the remaining call
+starts at \(J_{i+1}\). Induction on fuel proves
+\code{Rounded.execution}. For \(u\) completed updates and \(v\)
+published entries, the state is \(J_{i+u}\) and the list contains
+exactly \(J_i.z,\ldots,J_{i+v-1}.z\), empty if \(v=0\).
+\code{Rounded.publication} identifies the exit using these projected
+shadow comparisons.
+
+If the first \(a\) decisions all advance, the first chunk ends
+at \(J_{i+a}\). Splitting the list at \(a\) and using the same
+absolute indices for the second schedule proves
+\code{Rounded.resume}. The second chunk may partition carries
+differently. Changing the arithmetic or reinitializing a shadow
+derivative at the seam would invalidate the argument. The first
+chunk may also be empty. Together with \code{Rounded.certified},
+the result supplies \eqref{eq:published-local-residual} for the
+prefix actually available, regardless of whether the unrounded
+reference would stop at the same index.

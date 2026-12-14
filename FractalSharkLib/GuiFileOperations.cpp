@@ -126,6 +126,8 @@ SaveFractalOutput(Fractal &fractal, FractalOutputFile type, std::wstring filenam
     }
     switch (type) {
         case FractalOutputFile::CurrentImage:
+            if (fractal.SaveJuliaImage(filename))
+                return;
             fractal.SaveCurrentFractal(std::move(filename), true, SaveOverwritePolicy::ReplaceExisting);
             return;
         case FractalOutputFile::HighResolutionImage:

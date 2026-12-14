@@ -3,6 +3,7 @@
 #include "LAReference.h"
 #include "LAv3Construction.h"
 #include "PerturbationResults.h"
+#include "QuadraticStudy.h"
 #include "RenderTestSupport.h"
 #include "RenderThreadPool.h"
 #include "ScopedMpir.h"
@@ -12,6 +13,7 @@
 #include <atomic>
 #include <bit>
 #include <cmath>
+#include <complex>
 #include <filesystem>
 #include <fstream>
 #include <future>
@@ -183,6 +185,10 @@ template <class Sample, class Mantissa> struct Probe {
     PixelTrace &m_Trace;
     uint32_t m_LaLimit{UINT32_MAX};
     bool m_LearnGain{};
+    const FractalShark::QuadraticStudy::Terms<Complex> *m_Terms{};
+    FractalShark::QuadraticStudy::Method m_Method{};
+    const FractalShark::QuadraticStudy::Terms<Complex> *m_Origin{};
+    uint32_t m_OriginIndex{};
 
     bool
     IsValid() const
@@ -213,6 +219,23 @@ template <class Sample, class Mantissa> struct Probe {
     void
     InitializePixel(uint32_t cap, Complex dc, uint32_t &count, Complex &delta, PixelTrace &observer)
     {
+        if (m_Origin && m_Override && m_Override->isValid(dc)) {
+            // Recompute both the scale and the guard after changing the
+            // coefficient. Keep the original offset gate as an outer limit.
+            auto row = m_Table.GetLAs()[m_OriginIndex];
+            auto endpoint = m_Table.GetLAs()[m_OriginIndex + 1];
+            row.ZCoeff = m_Origin->Scale(row.ZCoeff, dc);
+            row.ZCoeff.Reduce();
+            if (!row.isZCoeffZero()) {
+                endpoint.Ref = endpoint.getRef() + m_Origin->W * dc * dc;
+                Transform adjusted{};
+                row.CreateAT(adjusted, endpoint, false, m_Override->ThresholdC);
+                adjusted.StepLength = row.LAi.StepLength;
+                adjusted.InitializePixel(true, cap, dc, Complex{}, count, delta, observer);
+                observer.m_AtIterations = count;
+                return;
+            }
+        }
         if (m_Override) {
             m_Override->InitializePixel(true, cap, dc, Complex{}, count, delta, observer);
         } else {
@@ -246,7 +269,23 @@ template <class Sample, class Mantissa> struct Probe {
             }
             ++stage.m_Accepted;
         }
-        return step;
+        struct Evaluation : LAstep<uint32_t, Sample, Mantissa, PerturbExtras::Disable> {
+            const FractalShark::QuadraticStudy::Terms<Complex> *Correction;
+            FractalShark::QuadraticStudy::Method Method;
+            Complex
+            Evaluate(Complex q) const
+            {
+                const auto linear = this->LAjdeep->Evaluate(this->newDzDeep, q);
+                if (!Correction)
+                    return linear;
+                auto value = Correction->Apply(Method, linear, this->newDzDeep, q);
+                value.Reduce();
+                return value;
+            }
+        };
+        const bool selective = m_Method == FractalShark::QuadraticStudy::Method::Selective;
+        const bool eligible = m_Terms && !step.unusable && (!selective || base != m_Table.getLAIndex(0));
+        return Evaluation{step, eligible ? m_Terms + base + j : nullptr, m_Method};
     }
 };
 
@@ -611,6 +650,14 @@ public:
                 warp(((i % 32) * range + x) * columns / (32 * range),
                      ((i / 32) * range + y) * bands / (16 * range));
             }
+        } else if (split == "qaHoldout") {
+            // The earlier trade-off study uses absolute View 25 tiles. These
+            // four disjoint physical warps also fit View 28 and AA panels.
+            warp(columns / 2, bands / 2);
+            warp(columns / 3, bands / 4);
+            warp(columns - 2, bands / 3);
+            warp(1, bands - 2);
+            ASSERT_EQ(m_Points.size(), 4u * 32u);
         } else if (split == "holdout" || split == "center") {
             TradeWarps(split == "center", warp);
         } else if (split == "sample") {
@@ -777,6 +824,15 @@ public:
         m_LearnGain = true;
     }
 
+    const FractalShark::QuadraticStudy::Terms<Complex> *m_StudyTerms{};
+    FractalShark::QuadraticStudy::Method m_StudyMethod{};
+    uint32_t m_StudyOrigin{};
+    void
+    SetTailLimit(uint32_t limit)
+    {
+        m_Limit = limit;
+    }
+
     WarpTrace
     Run(Table &table, Table &initial, const Transform *transform, std::ofstream &counts)
     {
@@ -795,6 +851,12 @@ public:
                 Reader reader{table, initial, transform, trace};
                 reader.m_LaLimit = m_LaLimit;
                 reader.m_LearnGain = m_LearnGain;
+                reader.m_Method = m_StudyMethod;
+                if (m_StudyMethod == FractalShark::QuadraticStudy::Method::Transform && transform) {
+                    reader.m_OriginIndex = m_StudyOrigin;
+                    reader.m_Origin = m_StudyTerms + m_StudyOrigin;
+                } else
+                    reader.m_Terms = m_StudyTerms;
                 uint32_t index = 0;
                 Complex dz{}, z{};
                 FractalShark::LA::AdvancePixel(reader,
@@ -843,7 +905,7 @@ public:
         };
         {
             std::vector<std::jthread> workers;
-            for (unsigned i = 1; i < std::thread::hardware_concurrency(); ++i) {
+            for (unsigned i = 1; i < std::min(24u, std::thread::hardware_concurrency()); ++i) {
                 workers.emplace_back(worker);
             }
             worker();
@@ -872,6 +934,28 @@ public:
             m_Latest = std::move(lanes);
         return result;
     }
+    // Price the transform in isolation on a larger grid without censoring
+    // its fuel or paying for billions of scalar-tail iterations.
+    void
+    TransformGrid(Table &native, const std::optional<Transform> &at, std::ofstream &out)
+    {
+        m_Baseline.resize(Pixels());
+        uint64_t warpReturns = 0;
+        for (size_t w = 0; w < Warps(); ++w) {
+            uint32_t peak = 0;
+            for (size_t i = m_Bounds[w]; i < m_Bounds[w + 1]; ++i) {
+                auto &trace = m_Baseline[i];
+                Complex delta{};
+                native.InitializePixel(m_Cap, m_Points[i], trace.m_AtIterations, delta, trace);
+                peak = std::max(peak, trace.m_AtReturns);
+            }
+            warpReturns += peak;
+        }
+        out << Pixels() << ' ' << warpReturns << ' ' << (at ? at->StepLength : 1u) << " 256";
+        ScreenCycles(native, at, 256, &out);
+        out << std::endl;
+    }
+
     // Replay only the AT prefix already accepted by InitializePixel.
     // Compare raw z (not its lossy decode) to a power-of-two checkpoint.
     // A repeat before a guard failure would contradict determinism.
@@ -1319,6 +1403,14 @@ public:
     std::optional<Transform>
     Select(Table &table, bool partial) const
     {
+        uint32_t origin = 0;
+        return Select(table, partial, origin);
+    }
+
+    // Distinct stages can have equal lengths and different rounded coefficients.
+    std::optional<Transform>
+    Select(Table &table, bool partial, uint32_t &origin) const
+    {
         auto radius = m_Orbit.GetMaxRadius() * m_Orbit.GetMaxRadius();
         HdrReduce(radius);
         for (size_t s = table.GetLAStages().GetSize(); s > 0; --s) {
@@ -1329,8 +1421,10 @@ public:
             Transform at;
             row.CreateAT(at, table.GetLAs()[stage.LAIndex + 1], false, stage.LAThresholdC);
             at.StepLength = row.LAi.StepLength;
-            if (at.Usable(radius))
+            if (at.Usable(radius)) {
+                origin = stage.LAIndex;
                 return at;
+            }
         }
         return std::nullopt;
     }
@@ -2552,4 +2646,257 @@ TEST(LAConstructionAnchors)
                 << std::endl;
         ASSERT_TRUE(out.good());
     }
+}
+
+namespace {
+template <class I, class M, class T>
+void
+CheckAtCycle()
+{
+    using Complex = std::conditional_t<std::is_same_v<T, M>, FloatComplex<M>, HDRFloatComplex<M>>;
+    ATInfo<I, T, M> at{};
+    at.StepLength = 7;
+    at.ThresholdC = T{1};
+    at.InvZCoeff = Complex{T{1}, T{0}};
+    at.SqrEscapeRadius = T{4};
+    HdrReduce(at.SqrEscapeRadius);
+    HdrReduce(at.ThresholdC);
+    for (const int parameter : {0, -1, 1, -2}) {
+        at.RefC = Complex{T{static_cast<M>(parameter)}, T{0}};
+        for (I limit : {I{0}, I{1}, I{256 * 7}, I{257 * 7 + 2}, I{2048 * 7 + 5}, I{2049 * 7 + 2}}) {
+            I a{}, b{};
+            Complex old{}, fresh{};
+            FractalShark::LAv3::AtCycle<I, Complex> cycle{};
+            at.InitializePixel(true, limit, Complex{}, Complex{}, a, old);
+            at.InitializePixel(true, limit, Complex{}, Complex{}, b, fresh, cycle);
+            ASSERT_EQ(a, b);
+            ASSERT_TRUE(SameState(old, fresh));
+            if (limit > 300 * 7 && parameter == 0)
+                ASSERT_EQ(cycle.Saved, limit / at.StepLength);
+        }
+    }
+    FractalShark::LAv3::AtCycle<I, Complex> cycle{};
+    const I cap = std::numeric_limits<I>::max();
+    const Complex z{T{1}, T{0}};
+    ASSERT_EQ(cycle.SkipReturns(I{256}, cap, z), I{0});
+    ASSERT_EQ(cycle.SkipReturns(I{259}, cap, z), cap - 259 - (cap - 259) % 3);
+}
+} // namespace
+TEST(LAv3_AtCycle)
+{
+    ASSERT_FALSE(FractalShark::LAv3::SameFinite(0.0f, -0.0f));
+    ASSERT_FALSE(FractalShark::LAv3::SameFinite(INFINITY, INFINITY));
+    ASSERT_FALSE(FractalShark::LAv3::SameFinite(HDRFloat<float>(0, 1.0f), HDRFloat<float>(1, 1.0f)));
+    CheckAtCycle<uint32_t, float, float>();
+    CheckAtCycle<uint64_t, float, float>();
+    CheckAtCycle<uint32_t, double, double>();
+    CheckAtCycle<uint64_t, double, double>();
+    CheckAtCycle<uint32_t, float, HDRFloat<float>>();
+    CheckAtCycle<uint64_t, float, HDRFloat<float>>();
+    CheckAtCycle<uint32_t, double, HDRFloat<double>>();
+    CheckAtCycle<uint64_t, double, HDRFloat<double>>();
+}
+
+namespace {
+// All alternatives read the exact same native reference. The delivery path
+// keeps the source LA gates, except for the separately named scale trials.
+template <class Sample, class M>
+void
+CaptureQuadratic(size_t view, const std::string &format)
+{
+    using Reader = Probe<Sample, M>;
+    using Table = typename Reader::Table;
+    using Complex = typename Reader::Complex;
+    using Terms = FractalShark::QuadraticStudy::Terms<Complex>;
+    MPIRPrecision restore(HighPrecision::defaultPrecisionInBits());
+    Fractal fractal(8, 8, nullptr, false, UINT64_MAX, true, GpuMode::Disabled);
+    fractal.GetRenderPool()->Drain();
+    fractal.SetResultsAutosave(AddPointOptions::DontSave);
+    SetStudyView(fractal, view);
+    fractal.GetLAParameters() = LAParameters{};
+    RefOrbitCalc calculator(fractal, UINT64_MAX);
+    calculator.SetPerturbationAlg(RefOrbitCalc::PerturbationAlg::STPeriodicity);
+    calculator.ResetGuess(fractal.GetPtz().GetPtX(), fractal.GetPtz().GetPtY());
+    const auto *orbit =
+        calculator.GetAndCreateUsefulPerturbationResults<uint32_t,
+                                                         Sample,
+                                                         M,
+                                                         PerturbExtras::Disable,
+                                                         RefOrbitCalc::Extras::IncludeLAv3>(
+            fractal.GetPtz());
+    ASSERT_TRUE(orbit && orbit->GetLaReference());
+    auto &native = *orbit->GetLaReference();
+    ASSERT_TRUE(native.IsValid());
+    const auto path = RenderTests::OutputDirectory() / ("qa-" + std::to_string(view) + "-" + format);
+    std::ofstream records(path.string() + ".dat"), counts(path.string() + ".counts"),
+        cycles(path.string() + ".cycles"), grid(path.string() + ".wide");
+    const auto buildTerms = [&](Table &table) {
+        const Complex one{Sample{1}, Sample{0}};
+        std::vector<Terms> terms(table.GetLAs().GetSize());
+        for (uint32_t stage = 0; stage < table.GetLAStageCount(); ++stage) {
+            uint32_t cursor = 0;
+            for (uint32_t j = 0; j < table.getMacroItCount(stage); ++j) {
+                const auto index = table.getLAIndex(stage) + j;
+                const auto len = table.GetLAs()[index].LAi.StepLength;
+                FractalShark::QuadraticStudy::Jet<Complex> jet{one, one};
+                for (uint32_t i = 1; i < len; ++i) {
+                    const auto &point = orbit->GetOrbitData()[cursor + i];
+                    jet.Advance(Complex{point.x, point.y}, one);
+                }
+                terms[index] = jet.Quadratic;
+                cursor += len;
+            }
+            ASSERT_EQ(cursor, orbit->GetCountOrbitEntries() - 1);
+        }
+        return terms;
+    };
+    const auto terms = buildTerms(native);
+    for (uint32_t aa : {1u, 4u}) {
+        if (aa > 1 && view != 14)
+            continue;
+        for (const std::string split : {"sample", "holdout"}) {
+            Panel<Sample, M> panel(fractal, *orbit, aa, split == "holdout" ? "qaHoldout" : split, view);
+            // Retain full iteration fuel during AT and LA. Only the measured
+            // scalar suffix is censored; the Lean checker bounds its cost.
+            panel.SetTailLimit(8192);
+            const auto measure = [&](const std::string &name,
+                                     Table &table,
+                                     Table &initial,
+                                     const typename Reader::Transform *at,
+                                     FractalShark::QuadraticStudy::Method method,
+                                     const Terms *extra) {
+                counts << aa << ' ' << name << ' ' << split;
+                panel.m_StudyTerms = extra;
+                panel.m_StudyMethod = method;
+                const auto w = panel.Run(table, initial, at, counts);
+                const auto &rows = table.GetLAs();
+                const auto &stages = table.GetLAStages();
+                records << view << ' ' << format << ' ' << aa << ' ' << name << ' ' << split << ' '
+                        << rows.GetSize() << ' ' << sizeof(rows[0]) << ' ' << stages.GetSize() << ' '
+                        << sizeof(stages[0]) << ' ' << panel.Warps() << ' ' << panel.Pixels() << ' '
+                        << w.m_At << ' ' << w.m_Stages << ' ' << w.m_Gates << ' ' << w.m_Prepares << ' '
+                        << w.m_Deliveries << ' ' << w.m_Fallbacks << ' ' << w.m_Passes << ' '
+                        << w.m_Workspaces << ' ' << w.m_Attempts << ' ' << w.m_Rebases << ' '
+                        << w.m_Handoff << ' ' << w.m_Changed << ' ' << w.m_CapChanged << ' '
+                        << w.m_MaxDifference << ' ' << w.m_Open << ' ' << w.m_Unpaired << ' '
+                        << w.m_Upper << ' ' << w.m_PairedGain << ' ' << w.m_PairedLoss << std::endl;
+            };
+            constexpr auto linear = FractalShark::QuadraticStudy::Method::Linear;
+            constexpr auto full = FractalShark::QuadraticStudy::Method::Full;
+            measure("v3", native, native, nullptr, linear, nullptr);
+            Construction<Sample, M> construction(
+                *orbit, native, FractalShark::LAv3::ConstructionParameters(LAParameters{}), panel);
+            const auto at = construction.Select(native, false, panel.m_StudyOrigin);
+            if (split == "sample") {
+                Panel<Sample, M> screen(fractal, *orbit, aa, "cycles", view);
+                grid << aa << " v3 cycles ";
+                screen.TransformGrid(native, at, grid);
+            }
+            cycles << aa << " v3 " << split << ' ' << (at ? at->StepLength : 1u) << " 256";
+            panel.ScreenCycles(native, at, 256, &cycles);
+            cycles << std::endl;
+            for (const TableSetting setting : {TableSetting{-6, -3, -24, -24},
+                                               TableSetting{-2, -3, -24, -24},
+                                               TableSetting{-6, -5, -24, -24}}) {
+                Table table{setting.Parameters(LAParameters{}), AddPointOptions::DontSave, L"", L""};
+                table.GenerateApproximationData(*orbit, orbit->GetMaxRadius(), false);
+                ASSERT_TRUE(table.IsValid());
+                const std::string name = setting.m_First == -2   ? "stage0"
+                                         : setting.m_Upper == -5 ? "upper"
+                                                                 : "v2";
+                measure(name, table, table, nullptr, linear, nullptr);
+                if (name == "v2") {
+                    measure("v2rows", table, native, nullptr, linear, nullptr);
+                    measure("v2at", native, table, nullptr, linear, nullptr);
+                }
+            }
+            measure("qa", native, native, nullptr, full, terms.data());
+            measure("u",
+                    native,
+                    native,
+                    nullptr,
+                    FractalShark::QuadraticStudy::Method::Displacement,
+                    terms.data());
+            measure(
+                "v", native, native, nullptr, FractalShark::QuadraticStudy::Method::Mixed, terms.data());
+            measure("w",
+                    native,
+                    native,
+                    nullptr,
+                    FractalShark::QuadraticStudy::Method::Parameter,
+                    terms.data());
+            measure("selective",
+                    native,
+                    native,
+                    nullptr,
+                    FractalShark::QuadraticStudy::Method::Selective,
+                    terms.data());
+            if (at) {
+                measure("qat",
+                        native,
+                        native,
+                        &*at,
+                        FractalShark::QuadraticStudy::Method::Transform,
+                        terms.data());
+            }
+            const auto shorter = construction.Select(native, true);
+            if (shorter && (!at || shorter->StepLength != at->StepLength))
+                measure("shortAT", native, native, &*shorter, linear, nullptr);
+            // Test paired widened gates to separate the effects of admitting
+            // longer rows and changing the approximation inside the row.
+            for (int scale : {-20, -16}) {
+                const auto policy = TableSetting{-2, -5, scale, scale}.Parameters(LAParameters{});
+                Table wide{policy, AddPointOptions::DontSave, L"", L""};
+                wide.GenerateApproximationData(*orbit, orbit->GetMaxRadius(), false);
+                ASSERT_TRUE(wide.IsValid());
+                const auto corrections = buildTerms(wide);
+                measure("linear" + std::to_string(-scale), wide, native, nullptr, linear, nullptr);
+                measure("qa" + std::to_string(-scale), wide, native, nullptr, full, corrections.data());
+            }
+        }
+    }
+    ASSERT_TRUE(records.good() && counts.good() && cycles.good() && grid.good());
+}
+} // namespace
+
+TEST(LAv3_QuadraticNative)
+{
+    if (!TestFramework::CurrentOptions().ExportCpuProofTraces)
+        return;
+    std::filesystem::create_directories(RenderTests::OutputDirectory());
+    for (size_t view : {5, 14, 25, 28}) {
+        CaptureQuadratic<HDRFloat<float>, float>(view, "hdr32");
+        CaptureQuadratic<HDRFloat<double>, double>(view, "hdr64");
+    }
+    CaptureQuadratic<float, float>(25, "fp32");
+    CaptureQuadratic<double, double>(25, "fp64");
+}
+
+TEST(LAv3_QuadraticDynamics)
+{
+    // Compare with direct iteration, independent of the table builder.
+    // All constants and small offsets are dyadic. Three steps have an
+    // explicit cubic remainder even when the linear term vanishes.
+    using C = std::complex<long double>;
+    const FloatComplex<double> one{1, 0};
+    for (const C c : {C{0}, C{-1}, C{0, 1}, C{-2}, C{0.25}, C{-0.75}}) {
+        for (const C q : {C{1.0L / 256, -1.0L / 512}, C{-1.0L / 1024, 1.0L / 256}}) {
+            const FloatComplex<double> offset{double(q.real()), double(q.imag())};
+            FractalShark::QuadraticStudy::Jet<FloatComplex<double>> jet{one, one};
+            C base = c, shifted = c + q;
+            for (int step = 2; step <= 3; ++step) {
+                jet.Advance({double(base.real()), double(base.imag())}, one);
+                base = base * base + c;
+                shifted = shifted * shifted + c + q;
+                const auto result = jet.Quadratic.Apply(
+                    FractalShark::QuadraticStudy::Method::Full, jet.B * offset, {}, offset);
+                const C omitted = step == 2 ? C{} : q * q * q * (4.0L * c + 2.0L + q);
+                ASSERT_TRUE(shifted - base == C(result.getRe(), result.getIm()) + omitted);
+            }
+        }
+    }
+    const FractalShark::QuadraticStudy::Prediction gain{100, 80, 19, true}, tie{100, 80, 20, true},
+        slow{100, 101, 0, true}, unsafe{100, 0, 0, false}, overflow{100, 50, UINT64_MAX, true};
+    ASSERT_TRUE(gain.Choose() && !tie.Choose() && !slow.Choose() && !unsafe.Choose() &&
+                !overflow.Choose());
 }

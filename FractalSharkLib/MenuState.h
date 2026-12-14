@@ -11,6 +11,7 @@ public:
     explicit MenuState(const Fractal &fractal) noexcept;
 
     bool IsEnabled(Rule rule) const noexcept override;
+    bool CommandEnabled(uint32_t command) const noexcept override;
     bool IsChecked(uint32_t commandId) const noexcept override;
     uint32_t GetRadioSelection(RadioGroup group) const override;
 

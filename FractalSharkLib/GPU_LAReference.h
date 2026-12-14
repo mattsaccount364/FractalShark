@@ -128,6 +128,18 @@ public:
                              deltaZ);
     }
 
+    template <class Observer>
+    CUDA_CRAP void
+    InitializeObserved(IterType limit,
+                       const HDRFloatComplex &dc,
+                       IterType &count,
+                       HDRFloatComplex &delta,
+                       Observer &observer) const
+    {
+        m_AT.InitializePixel(
+            isValid && m_UseAT, limit, dc, HDRFloatComplex{Float{0}, Float{0}}, count, delta, observer);
+    }
+
     // Borrow the uploaded rows for LA v3, including each stage's endpoint sentinel.
     CUDA_CRAP const GPU_LAInfoDeep<IterType, Float, SubType> *
     Rows() const

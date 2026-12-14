@@ -41,6 +41,26 @@ constexpr std::array<int, FractalPalette::PaletteDepths.size()> kPaletteDepthCom
 MenuState::MenuState(const Fractal &fractal) noexcept : m_Fractal(fractal) {}
 
 bool
+MenuState::CommandEnabled(uint32_t command) const noexcept
+{
+    const bool julia = m_Fractal.JuliaRequested();
+    switch (static_cast<FractalCommand>(command)) {
+        case FractalCommand::ShowJuliaOrbit:
+            return !julia && m_Fractal.CanShowJulia();
+        case FractalCommand::ShowMandelbrotIterations:
+            return julia;
+        case FractalCommand::CenterView:
+        case FractalCommand::ZoomIn:
+        case FractalCommand::ZoomOut:
+        case FractalCommand::SaveBmp:
+        case FractalCommand::Exit:
+            return true;
+        default:
+            return !julia || command == 0;
+    }
+}
+
+bool
 MenuState::IsEnabled(Rule rule) const noexcept
 {
     switch (rule) {

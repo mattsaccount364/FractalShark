@@ -62,5 +62,12 @@ public import FractalSharkProofs.ReferenceOrbit.LAv3PeriodTwo
 public import FractalSharkProofs.ReferenceOrbit.LAv3Mantissa
 public import FractalSharkProofs.ReferenceOrbit.LAv3ScalarScreen
 public import FractalSharkProofs.ReferenceOrbit.LAv3ScreenCost
+public import FractalSharkProofs.ReferenceOrbit.LAv3NativePipeline
+public import FractalSharkProofs.ReferenceOrbit.QuadraticEndpoint
+public import FractalSharkProofs.ReferenceOrbit.QuadraticCost
+public import FractalSharkProofs.ReferenceOrbit.JuliaOrbit
+
+public import FractalSharkProofs.ReferenceOrbit.IterationExamples
+public import FractalSharkProofs.ReferenceOrbit.GPU.CompleteFrame
 
 /-! Public entry point for the FractalShark proof library. -/

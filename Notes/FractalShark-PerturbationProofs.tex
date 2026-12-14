@@ -1,0 +1,311 @@
+\section{From the sample grid to scalar perturbation}
+\label{sec:proof-scalar-chain}
+
+The scalar loop supplies both a complete renderer and the continuation
+of an accelerated prefix. Its correctness requires the parameter of
+the desired sample, a readable pair of reference entries, and an
+enclosure of the current physical iterate.
+
+\subsection{Locating the represented sample}
+\label{subsec:proof-la-inputs}
+
+The same exact sample is needed for a meaningful comparison of
+CPU and CUDA counts. The LA~v2 table also has to approximate the
+right recurrence for that sample. These two requirements put
+separate charges on the error budget before traversal begins.
+
+For viewport bounds \(x_{\min},x_{\max},y_{\min},y_{\max}\)
+and a grid of \(W\) columns and \(H\) rows, the positive pitches
+are \(h_x=(x_{\max}-x_{\min})/W\) and
+\(h_y=(y_{\max}-y_{\min})/H\). The exact sample at column \(k\)
+and row \(r\) is
+\[
+  c_{r,k}=(x_{\min}+k h_x)+\mathrm i(y_{\max}-r h_y).
+\]
+Here \(W,H\) are sample-grid dimensions, including supersampling
+when used. Let \(\widetilde c_\star\) be the represented reference
+anchor and \(\widehat{\Delta c}_{r,k}\) the computed sample offset.
+\code{CpuPixelOffset.offset\_error\_le} bounds
+\(\lVert \widetilde c_\star+\widehat{\Delta c}_{r,k}-c_{r,k}\rVert_1
+\le E_x+E_y\), where \(E_x,E_y\) are the respective axis
+allowances for the pitch and anchor differences and the sample
+arithmetic. The vertical sign follows from increasing row
+indices downward (\cref{sec:mapping}).
+
+\subsection{One scalar attempt}
+\label{subsec:proof-scalar-identity}
+
+Fix the delivered reference \(Z_0,\ldots,Z_m\) at anchor \(a\)
+and let \(q=\widehat{\Delta c}\). At physical iteration \(i\)
+the renderer holds a reference cursor \(j<m\) and a displacement
+\(d\). Its represented value is \(w=Z_j+d\). Define
+\[
+ r_j=Z_{j+1}-(Z_j^2+a),\qquad
+ \eta_c=\|a+q-c\|_1 .
+\]
+Take \(\|r_j\|_1\le\rho_j\) from the producer or the replay analysis
+in \cref{sec:proof-delivery}. The term \(\eta_c\) is bounded by
+the coordinate calculation above. In exact arithmetic on these
+operands, subtracting the reference update from the pixel update
+gives the displacement rule \(d'=d(2Z_j+d)+q\). Substitution gives
+the identity that matters for an inexact reference,
+\begin{align}
+ Z_{j+1}+d'
+  &= Z_j^2+a+r_j+2Z_jd+d^2+q\notag\\
+  &= (Z_j+d)^2+c+r_j+(a+q-c).
+ \label{eq:verification-scalar-step}
+\end{align}
+A residual has the same sign as the perturbation it introduces
+in the reconstructed state. An absolute error bound on \(Z_j\)
+is unnecessary once this local defect is known.
+
+Let \(\widehat d'=d'+u\) and let the computed candidate
+be \(v=Z_{j+1}+\widehat d'+t\), with
+\(\|u\|_1\le D_i\) and \(\|t\|_1\le A_i\). Combining
+\eqref{eq:verification-propagation} and \eqref{eq:verification-scalar-step}
+at \(\|w-z_i(c)\|_1\le E_i\) gives
+\begin{equation}
+ B=(2\|w\|_1+E_i)E_i+\rho_j+\eta_c+D_i,\qquad
+ \|v-z_{i+1}(c)\|_1\le B+A_i .
+ \label{eq:verification-scalar-attempt}
+\end{equation}
+The distinction between \(B\) and \(B+A_i\) determines what
+survives after the comparison.
+
+\subsection{CPU scalar rebasing after a reference cutoff}
+\label{subsec:reference-orbit-proof-scalar-rebase}
+
+The CPU HDR LA~v2 scalar-tail model represents the current
+pixel value by $w_n=\hat z_r+\Delta z$. It reads entries $r$ and $r+1$,
+updates $\Delta z$, and reconstructs the value at the new index.
+The squared-magnitude test stops the loop at values strictly above
+$256$ before rebasing or incrementing $n$. A continuing step rebases
+when the reconstructed magnitude is smaller than the displacement's
+magnitude or when $r+1$ is the last available entry. In both cases it
+stores the reconstructed value as the new displacement and sets $r=0$.
+Since $\hat z_0=0$, the carried value in exact arithmetic is the same
+on either side of the reset. The updated reference index always has a
+readable successor. \code{ScalarRebase.run\_exact} proves that with exact
+samples and offset, an exact incoming state gives the same result as
+direct iteration, including the count before a bailout.
+The reference prefix can end at any valid sample, regardless of the
+reason for termination.
+
+For example, let the reference be the prefix $[0,-1]$ for
+$c_\star=-1$, with pixel parameter $c=-3/4$. The first update gives
+$-3/4$. At the reference endpoint, the loop resets the reference index
+and stores $-3/4$ as the displacement from zero. The next update gives
+$-3/16$ and resets again. The last reference sample is $-1$ in both
+steps, while the pixel advances along its own orbit.
+
+In the notation of \eqref{eq:verification-scalar-attempt}, an ordinary
+commit stores \((j+1,\widehat d')\). The next state represents
+\(Z_{j+1}+\widehat d'\), so \(E_{i+1}=B\) suffices. A reset stores
+\((0,v)\), so \(E_{i+1}=B+A_i\) suffices because \(Z_0=0\).
+Both commits advance \(i\) by one. An escaping candidate commits
+neither update. In particular, resetting the cursor never resets the
+accumulated error.
+\code{ScalarRebase.ErrorBudget.run\_le} applies the bounds over the
+scalar loop. \code{LAv2Handoff.Trace.render\_le} supplies its starting
+allowance from the LA trace. If the combined bound is at most the
+chosen fraction of the smaller antialiased sample spacing,
+\code{LAv2Handoff.Trace.render\_sample\_le} bounds the error in sample
+units (\cref{subsec:reference-orbit-proof-viewport}). The comparison
+concerns orbit-state error at the iteration actually evaluated by the
+renderer.
+
+\subsection{CPU HDR escape counts}
+\label{subsec:reference-orbit-proof-escape-count}
+
+Two orbits can be close and still lie on opposite sides of the bailout
+boundary. A certified iteration count therefore needs a margin around
+each scalar decision and a check for every exact iterate an LA block
+passes over. The count here is the number of completed updates before
+bailout, together with whether the run escaped or exhausted its budget.
+
+For an attempted scalar update at index $n$, let $w_n$ be its reconstructed
+pixel value and let $B_n$ bound $\lVert w_n-z_n(c)\rVert_1$. Let
+$\widehat M_n$ be the computed squared magnitude. If the arithmetic error
+in the magnitude measurement is at most $\epsilon_n^{\mathrm{mag}}$, then
+\[
+  |\widehat M_n-\lVert z_n(c)\rVert^2|
+  \le (2\lVert w_n\rVert+B_n)B_n+\epsilon_n^{\mathrm{mag}}
+  = H_n .
+\]
+Indeed, let \(a=|w_n|\), \(b=|z_n(c)|\). The reverse triangle
+inequality gives \(|a-b|\le B_n\), hence \(b\le a+B_n\).
+The state part of the comparison error is
+\[
+  |a^2-b^2|=|a-b|(a+b)\le B_n(2a+B_n).
+\]
+The measurement allowance has units of squared magnitude. It is
+added after this conversion.
+\code{Escape.measured\_normSq\_error} adds the allowances for the two
+squares and the sum. \code{Escape.comparison\_error} factors the difference
+of squared norms, then uses the reverse triangle inequality and
+$\lVert v\rVert\le\lVert v\rVert_1$. Both paths continue when
+$\widehat M_n+H_n\le256$ and both escape when
+$\widehat M_n-H_n>256$. Equality at the threshold continues. An interval
+that straddles the threshold leaves the decision uncertified.
+\code{Escape.Tail.count\_agrees} applies the agreed branch at each
+attempt, including the case of zero remaining updates.
+
+For an accepted LA block starting at pixel index $n$ with length $L$,
+let $I_k$ be its idealized reconstructed value $k$ updates into the block.
+\code{LAv2Handoff.Block.intermediate\_le} gives its error bound $B_k^{\mathrm{LA}}$
+at every $1\le k\le L$, using the incoming state allowance, reference
+residuals, and omitted squares. The condition
+$\lVert I_k\rVert+B_k^{\mathrm{LA}}\le16$ puts the exact iterate
+$z_{n+k}(c)$ inside the bailout disk. The check includes the endpoint.
+For a synthetic illustration, take $c_\star=-1/2$, $c=17$,
+$\Delta z=0$, and $L=2$ at the origin. The two-update approximation
+ends at $-1/4$ because its parameter coefficient is zero, while the
+first exact iterate is $17$ and has already escaped.
+\code{endpoint\_alone\_misses\_escape} checks this arithmetic example
+independently of the native acceptance gates.
+
+\code{Escape.TraceMargins.safe} applies these checks to every accepted
+block with the allowance propagated from the preceding blocks. A descent
+advances zero pixel iterations. By induction, the certified blocks cover
+the full interval before the scalar handoff. Then
+\code{Escape.render\_count\_agrees} combines this interval with the
+scalar branch certificates. If LA consumes the entire iteration budget,
+the scalar part uses zero updates and the same theorem applies.
+
+The guarantee is conditional on the measured HDR values, their local
+arithmetic allowances, and the margins above. The model covers the CPU
+HDRx32 and HDRx64 paths with Approximation Transform inactive. The
+renderer uses its existing gates and bailout comparison at runtime.
+
+\subsection{Avoiding reconstruction on scalar passes}
+\label{subsec:la-v3-fast-tail}
+
+In the scalar tail of \code{LAv3Kernel.cuh}, a successful update
+usually carries the new displacement into the next step. The
+reconstructed candidate is needed for the bailout and reset
+decisions and, on reset, as the new displacement. The HDR shortcut
+in \cref{subsec:la-v3-renderer} leaves the represented update and
+successor load intact. Its proof establishes when both comparisons
+and reconstruction can be omitted.
+
+Let \(Z\) denote the loaded successor, \(d\) the updated displacement,
+\(x\) the candidate the original arithmetic would reconstruct, and
+\(m(v)\) the original computed squared magnitude. Write
+\(D(v)=\max(|\Re v|,|\Im v|)\) and \(u=2^e\) with
+\(u\le D(Z)<2u\). The sufficient test requires a nonterminal
+successor, \(e\le2\), and either zero displacement or a leading
+exponent \(f\) of \(D(d)\) with \(f+3\le e\).
+A zero reference uses the original path. An HDR exponent must
+describe the value's actual binade. An unreduced mantissa or a
+zero with a stale exponent cannot be classified by its stored
+exponent alone, as illustrated in \cref{subsec:gpu-shadow-escape}.
+
+The test implies \(u\le4\) and \(D(d)\le u/4\). Suppose
+\[
+ D(x-(Z+d))\le u/8,\qquad
+ \bigl|m(v)-|v|^2\bigr|\le u^2/16\quad(v=x,d).
+\]
+The triangle inequality gives \(5u/8\le D(x)\le19u/8\).
+Since \(D(v)^2\le |v|^2\le2D(v)^2\), the computed comparisons obey
+\[
+ m(d)\le 3u^2/16 < 21u^2/64\le m(x)
+       \le \bigl(2(19/8)^2+1/16\bigr)u^2 < 256 .
+\]
+Thus the original scalar path continues and carries \(d\).
+\code{FastTail.safe} proves both comparisons. Induction on remaining
+fuel in \code{FastTail.identical} gives equality of complete results,
+including the terminal state or attempted escape, for any policy
+which takes the shortcut only in certified cases. The policy can
+defer an entire warp to the original path. The theorem remains
+valid with an inaccurate incoming state, so the shortcut preserves
+any existing count error.
+
+\paragraph{The implemented integer test.}
+For a normal mantissa let \(b\) be the raw exponent field, \(B\)
+the bias (127 or 1023), and \(s\) the explicit HDR exponent.
+The absolute component lies in the bin beginning at \(2^{s+b-B}\).
+\code{ScalarScreen.component} and \code{pair\_bin} obtain the bin
+of the larger component by taking the maximum of these integer
+exponents. The test allows \(b-B\in\{-1,0\}\) for each reference
+component and requires \(b=B\) for each displacement component.
+Consequently any zero, including a zero carrying a stale exponent,
+takes the original path. All four stored exponents must lie in
+\([-2^{26},3]\). \code{range} proves normal field bounds and
+room for doubling and reduction. \code{accepted} derives the
+nonterminal cursor and the sufficient test above.
+
+\paragraph{From instructions to a complete run.}
+In \code{LAv3ScalarScreen}, \code{Eval} describes an exact operation,
+a nearest-even rounding on the mantissa grid, or an alignment
+that drops the smaller operand at an exponent gap of at least 120.
+Let \(k=e\) for component addition and \(k=2e\) for a square or
+sum of squares. The operation contract bounds the working exponent
+by \(k+2\) and the absolute working mantissa by 64. These allowances
+cover addition of two mantissas below 2 in magnitude, squares of
+the resulting mantissas below 4, and addition of the two squares.
+The contract assumes exact power-of-two scaling within range,
+successful native rounding and value-preserving reduction. An
+exceptional operation that fails the contract remains outside the proof.
+
+By \code{unit\_bound}, one mantissa spacing is at most \(2^{-16}\)
+in either precision. The resulting decoded half-spacing is at most
+\(2^{k+2}2^{-17}\). For binary32 aligned addition with flush-to-zero,
+\code{flushed\_sum} charges up to three minimum normal mantissas
+for the two inputs and result. With aligned magnitudes at most 32
+each, the combined mantissa error is at most \(2^{-16}\).
+A dropped operand costs at most
+\(64\cdot2^{k+2-120}\). Thus \code{allowance} bounds either loss
+by \(2^k/4096\). \code{squares\_error} adds the three charges
+for the two products and their sum. \code{accuracy} discharges
+the local error hypotheses of \code{FastTail.safe}.
+\code{same\_tail} proves equivalence for arbitrary finite fuel.
+\code{same\_successor} and \code{compressed\_successor} show that
+a successful step retains the advanced workspace and a valid
+waypoint cache at the committed cursor, assuming the reader
+delivers the modeled samples.
+
+The theorem \code{compressed\_pixel} covers exact replay from
+copied GPU samples. The theorem \code{generated\_pixel} constructs the AT seed and
+descending trace of \cref{subsec:la-v3-pipeline}, then applies
+the screened policy through the raster write. Agreement with
+direct iteration requires the GPU reference and storage contracts,
+AT and LA escape margins, and the scalar error guards for that
+particular trace. Equivalence to the ordinary scalar loop alone
+does not require those orbit accuracy margins.
+
+\paragraph{Precision and evaluation order.}
+The unit roundoff \(\eta\) is \(2^{-24}\) or \(2^{-53}\).
+By \code{Scalar.\allowbreak normal\_window}, aggregate reconstruction
+error \(8\eta u\) and magnitude errors \(64\eta u^2\) suffice.
+These bounds are assumptions about the full expressions. They
+must include alignment loss, exceptional range, and flush behavior.
+\code{Scalar.align\_fma} transports the instruction bound through
+the selected HDR exponent and charges a multiplier error
+\(|a|\,|\widehat s-2^{e_a-e_b}|\,2^{e_b}\) when aligning mantissa
+\(a\) to exponent \(e_b\). \code{Scalar.two\_products} composes
+both product roundings and both aligned sums through reduction,
+as in \code{custom\_perturb1}. \code{Scalar.cancellation} covers
+returning the reduced offset after a zero sum. The instruction
+bounds have to be instantiated for each native operation.
+
+A contraction can move an error between terms. For
+\(a=4097/4096\) and \(b=2049/2048\), \(a^2-b=2^{-24}\).
+Rounding the product first in binary32 makes the difference zero.
+A fused left product retains the residual. Conversely, for
+\(a^2-a^2\), separate rounding gives zero while fusing only the
+left product produces \(2^{-24}\). The binary64 examples give the
+exact results. \code{Scalar.ties} and \code{Scalar.fused\_witness}
+check the rational cases and the corresponding fused instruction
+model. The shortcut preserves the original arithmetic order.
+
+A separate exact alternative represents the displacement and
+offset as \(su,sv\) with a common scale \(s\). In this paragraph
+\(u,v\) denote complex coordinates. \code{Scalar.rescale} proves
+\[
+ s\bigl(u(2Z+su)+v\bigr)=(su)(2Z+su)+sv .
+\]
+\code{Scalar.row\_rescale} carries the identity through a row,
+and \code{Scalar.change\_scale} permits any new nonzero scale
+and either reset decision. These identities retain the nonlinear
+term. They give no floating-point equivalence for an arbitrary
+change of scale.

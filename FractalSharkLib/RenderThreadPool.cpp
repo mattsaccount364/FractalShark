@@ -580,8 +580,13 @@ public:
             // Pair the idle transition with Drain's wait mutex so the final
             // notification cannot arrive between its predicate check and sleep.
             std::lock_guard drainLock(m_Pool.m_DrainMutex);
+            std::lock_guard queueLock(m_Pool.m_WorkQueueMutex);
             m_Pool.m_InFlightCount.fetch_sub(1);
+            if (m_Item.DisplayBarrier())
+                m_Pool.m_DisplayBusy = false;
         }
+        // The last retiring worker may have made the next barrier eligible.
+        m_Pool.m_WorkQueueCV.notify_all();
         m_Pool.m_DrainCV.notify_all();
     }
 
@@ -630,6 +635,17 @@ private:
 };
 
 RenderJobHandle
+RenderThreadPool::EnqueueDisplay(bool julia)
+{
+    RenderWorkItem item{};
+    item.WorkMode = julia ? RenderWorkMode::ShowJulia : RenderWorkMode::ShowMandelbrot;
+    item.OperationName = julia ? "show Julia orbit" : "show Mandelbrot iterations";
+    item.Supersedable = false;
+    item.FractalPtr = m_Fractal;
+    return Enqueue(std::move(item));
+}
+
+RenderJobHandle
 RenderThreadPool::Enqueue(RenderWorkItem item)
 {
     auto promise = std::make_shared<std::promise<void>>();
@@ -653,6 +669,20 @@ RenderThreadPool::Enqueue(RenderWorkItem item)
             return RenderJobHandle(std::move(future));
         }
 
+        // Decide the destination at enqueue time, including when the switch
+        // itself is waiting behind an asynchronous render.
+        if (workItem.DisplayBarrier()) {
+            m_JuliaRequested = workItem.WorkMode == RenderWorkMode::ShowJulia;
+            ++m_DisplayEpoch;
+        } else if (m_JuliaRequested) {
+            if (!workItem.Navigation) {
+                workItem.CompletionPromise->set_value();
+                return RenderJobHandle(std::move(future));
+            }
+            workItem.WorkMode = RenderWorkMode::JuliaNavigation;
+            workItem.Supersedable = false;
+        }
+        workItem.DisplayEpoch = m_DisplayEpoch.load();
         if (workItem.WorkMode != RenderWorkMode::MutationOnly &&
             workItem.WorkMode != RenderWorkMode::RenderToPng) {
             workItem.SequenceNumber = m_NextSequenceNumber++;
@@ -667,7 +697,8 @@ RenderThreadPool::Enqueue(RenderWorkItem item)
         if (workItem.WorkMode != RenderWorkMode::MutationOnly &&
             workItem.WorkMode != RenderWorkMode::RenderToPng) {
             for (auto it = m_WorkQueue.begin(); it != m_WorkQueue.end();) {
-                if (it->Supersedable && it->WorkMode != RenderWorkMode::MutationOnly) {
+                if (it->DisplayEpoch == workItem.DisplayEpoch && it->Supersedable &&
+                    it->WorkMode != RenderWorkMode::MutationOnly) {
                     tombstoneSeqs.push_back(it->SequenceNumber);
                     supersededOperations.emplace_back(it->OperationId, it->OperationName);
                     if (it->CompletionPromise) {
@@ -1069,13 +1100,18 @@ bool
 RenderThreadPool::DequeueWorkItem(RenderWorkItem &item)
 {
     std::unique_lock lk(m_WorkQueueMutex);
-    m_WorkQueueCV.wait(lk, [this] { return m_ShutdownFlag.load() || !m_WorkQueue.empty(); });
+    m_WorkQueueCV.wait(lk, [this] {
+        return m_ShutdownFlag.load() ||
+               (!m_DisplayBusy && !m_WorkQueue.empty() &&
+                (!m_WorkQueue.front().DisplayBarrier() || m_InFlightCount.load() == 0));
+    });
 
     // Exit immediately on shutdown — don't process remaining items.
     if (m_ShutdownFlag.load()) {
         return false;
     }
 
+    m_DisplayBusy = m_WorkQueue.front().DisplayBarrier();
     item = std::move(m_WorkQueue.front());
     m_WorkQueue.pop_front();
     // Increment in-flight count while queue lock is held to prevent
@@ -1123,6 +1159,17 @@ RenderThreadPool::RunCalcFractal(Fractal *fractal,
         return CalcRenderResult::Failed;
     }
 
+    // Defer resizing the Mandelbrot backing store until an actual render.
+    // Restoring a resized Julia view therefore only repaints the retained image.
+    if (!item.Png && m_PendingWidth && m_PendingHeight) {
+        fractal->ResetDimensions(m_PendingWidth, m_PendingHeight, UINT32_MAX);
+        m_PendingWidth = m_PendingHeight = 0;
+        RefreshSnapshot(item);
+        if (!item.Command) {
+            fractal->ReturnIterMemory(std::move(workerIters));
+            workerIters = fractal->AcquireItersMemory();
+        }
+    }
     // Execute pre-render command if present.
     if (item.Command) {
         item.Command(*fractal);
@@ -1165,6 +1212,7 @@ RenderThreadPool::RunCalcFractal(Fractal *fractal,
     // Ptz and ItersMemory travel through CalcContext — no swap needed.
     CalcContext ctx{item.Ptz, workerIters, item.ResetStopCalculatingBeforeRender};
     fractal->CalcFractal(rendererIdx, false, ctx);
+    item.OrbitGeneration = ctx.OrbitGeneration;
     // Capture before another worker can clear features or replace the view/orbits.
     // The presenter remains independent of this lock even during long searches.
     if (!item.Png) {
@@ -1769,7 +1817,7 @@ RenderThreadPool::ExecuteRecolorCurrentFrame(RenderWorkItem &item, RendererIndex
     frame.IsRepaintPlaceholder = false;
     frame.PresentationMode = item.PresentationMode;
     frame.PresentationGroup = item.PresentationGroup;
-    frame.ViewState = PresentedViewState{item.Ptz, item.NumIterations};
+    frame.ViewState = PresentedViewState{item.Ptz, item.NumIterations, item.DisplayEpoch, false};
     frame.Overlay = item.Overlay;
     frame.BufferPixelCount = roundedColorTotal;
 
@@ -1780,7 +1828,8 @@ RenderThreadPool::ExecuteRecolorCurrentFrame(RenderWorkItem &item, RendererIndex
 bool
 RenderThreadPool::ShouldSkipRender(const RenderWorkItem &item) const
 {
-    return (item.Supersedable && item.EnqueueGeneration < m_EnqueueGeneration.load()) ||
+    return (item.Supersedable && item.DisplayEpoch == m_DisplayEpoch.load() &&
+            item.EnqueueGeneration < m_EnqueueGeneration.load()) ||
            IsPacedAnimationCancelled(item);
 }
 
@@ -1941,14 +1990,94 @@ RenderThreadPool::RenderWorkerItem(RenderWorkItem &item,
     return result;
 }
 
+bool
+RenderThreadPool::ExecuteDisplay(RenderWorkItem &item)
+{
+    // Dequeue admits this item exclusively, after all earlier frame publications.
+    // No worker waits for a GL presentation (the Linux consumer runs on the UI thread).
+    if (item.WorkMode == RenderWorkMode::ShowMandelbrot) {
+        {
+            std::lock_guard lock(m_CalcFractalMutex);
+            if (!m_Fractal->m_Julia)
+                return false;
+            m_Fractal->m_Julia.reset();
+        }
+        const auto renderer = m_RendererPool.Acquire();
+        struct Lease {
+            RendererPool &Pool;
+            RendererIndex Index;
+            ~Lease() { Pool.Release(Index); }
+        } lease{m_RendererPool, renderer};
+        return ExecuteRecolorCurrentFrame(item, renderer);
+    }
+    RenderFrame frame{};
+    {
+        std::lock_guard lock(m_CalcFractalMutex);
+        auto &view = m_Fractal->m_Julia;
+        if (item.WorkMode == RenderWorkMode::ShowJulia) {
+            if (view)
+                return false;
+            if (m_OrbitGeneration && m_HasOrbit) {
+                const size_t width = m_PendingWidth ? m_PendingWidth : m_Fractal->GetScrnWidth();
+                const size_t height = m_PendingHeight ? m_PendingHeight : m_Fractal->GetScrnHeight();
+                view.emplace(FractalShark::JuliaOrbitView{*m_OrbitGeneration, width, height});
+                view->Resize(width, height);
+            }
+        } else {
+            if (!view)
+                return false;
+            item.Command(*m_Fractal);
+            if (view->Width != m_Fractal->GetScrnWidth() || view->Height != m_Fractal->GetScrnHeight()) {
+                m_PendingWidth = view->Width;
+                m_PendingHeight = view->Height;
+            } else
+                m_PendingWidth = m_PendingHeight = 0;
+            // Apply every gesture in order, but draw only the last pending view.
+            std::lock_guard queueLock(m_WorkQueueMutex);
+            if (!m_WorkQueue.empty() && m_WorkQueue.front().WorkMode == RenderWorkMode::JuliaNavigation)
+                return false;
+        }
+        if (!view || !m_Fractal->m_RefOrbit.ProjectOrbit(*view)) {
+            if (item.WorkMode == RenderWorkMode::ShowJulia) {
+                view.reset();
+                m_HasOrbit = false;
+                std::lock_guard queueLock(m_WorkQueueMutex);
+                if (m_DisplayEpoch == item.DisplayEpoch)
+                    m_JuliaRequested = false;
+            }
+            return false;
+        }
+        frame.SequenceNumber = item.SequenceNumber;
+        frame.OutputWidth = view->Width;
+        frame.OutputHeight = view->Height;
+        frame.BufferPixelCount = view->Colors.size();
+        frame.ColorData = AcquireFrameBuffer(frame.BufferPixelCount);
+        std::copy(view->Colors.begin(), view->Colors.end(), frame.ColorData.get());
+        frame.IsFinal = true;
+        frame.ViewState =
+            PresentedViewState{view->View, m_Fractal->GetNumIterationsRT(), item.DisplayEpoch, true};
+    }
+    m_FrameQueue.Push(std::move(frame));
+    return true;
+}
+
 void
-RenderThreadPool::PublishCompletedIters(Fractal &fractal, ItersMemoryContainer &workerIters)
+RenderThreadPool::PublishCompletedIters(Fractal &fractal,
+                                        ItersMemoryContainer &workerIters,
+                                        const RenderWorkItem &item)
 {
     std::lock_guard lk(m_CalcFractalMutex);
+    // GPU completions may arrive in reverse order even at identical dimensions.
+    if ((m_PublishedSequence && item.SequenceNumber <= *m_PublishedSequence) ||
+        IsPacedAnimationCancelled(item) || item.Png)
+        return;
     if (fractal.m_CurIters.m_OutputWidth == workerIters.m_OutputWidth &&
         fractal.m_CurIters.m_OutputHeight == workerIters.m_OutputHeight &&
         fractal.m_CurIters.m_Antialiasing == workerIters.m_Antialiasing) {
         std::swap(fractal.m_CurIters, workerIters);
+        m_PublishedSequence = item.SequenceNumber;
+        m_OrbitGeneration = item.OrbitGeneration;
+        m_HasOrbit = m_OrbitGeneration.has_value();
     }
 }
 
@@ -2004,6 +2133,12 @@ RenderThreadPool::WorkerLoop(size_t workerIndex)
         LogOperationEvent(item, "started", std::numeric_limits<size_t>::max(), __FILE__, __LINE__);
         WorkerJobScope jobScope(*this, item);
         try {
+            if (item.DisplayBarrier()) {
+                if (ExecuteDisplay(item))
+                    jobScope.MarkFinalFramePushed();
+                jobScope.Complete();
+                continue;
+            }
             if (item.WorkMode == RenderWorkMode::MutationOnly) {
                 ExecuteMutationOnly(item);
                 jobScope.Complete();
@@ -2054,7 +2189,7 @@ RenderThreadPool::WorkerLoop(size_t workerIndex)
             }
 
             if (renderResult.CompletedFramePushed) {
-                PublishCompletedIters(*fractal, workerIters);
+                PublishCompletedIters(*fractal, workerIters, item);
             }
 
             fractal->ReturnIterMemory(std::move(workerIters));
@@ -2467,7 +2602,7 @@ RenderThreadPool::ProduceFrame(const RenderWorkItem &item,
     frame.IsRepaintPlaceholder = false;
     frame.PresentationMode = item.PresentationMode;
     frame.PresentationGroup = item.PresentationGroup;
-    frame.ViewState = PresentedViewState{item.Ptz, item.NumIterations};
+    frame.ViewState = PresentedViewState{item.Ptz, item.NumIterations, item.DisplayEpoch, false};
     frame.Overlay = item.Overlay;
     frame.BufferPixelCount = roundedColorTotal;
 

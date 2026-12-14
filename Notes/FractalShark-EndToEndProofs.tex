@@ -79,10 +79,11 @@ A \code{FullIteration.Checkpoint} at displacement \(d\) carries
  \end{gathered}}
  \label{eq:consumer-checkpoint}
 \end{equation}
-The cursor belongs to the set of readable pairs. The first line
-alone is insufficient. A row can leave the disk and return before
-its endpoint, as in the two-update counterexample of
-\cref{subsec:reference-orbit-proof-escape-count}.
+The cursor belongs to the set of readable pairs. An approximate
+endpoint inside the disk can conceal an exact escape, as in
+\cref{subsec:reference-orbit-proof-escape-count}. An endpoint
+whose entire error disk is inside gives the stronger conclusion
+proved in \cref{subsec:proof-window}.
 
 \paragraph{Base case and transform.}
 \code{fresh} starts with \(i=j=0,d=0,E=0\), so the history is empty.
@@ -90,8 +91,9 @@ For AT, \code{transform} uses the construction proof of the chosen
 origin row and restricts the reference residuals to that span.
 Suppose \(u\) complete returns of length \(L\) have executed. Since
 \(u\le\lfloor N/L\rfloor\), the physical time is \(i=uL\le N\).
-For return \(r\), indices \(rL+1,\ldots,(r+1)L\) must all satisfy
-the intermediate magnitude conditions. Their union is exactly
+In the per-update proof, indices \(rL+1,\ldots,(r+1)L\) of
+return \(r\) satisfy the intermediate magnitude conditions.
+Their union is exactly
 \(1,\ldots,uL\). The transform radius controls execution in scaled
 coordinates. The intermediate margins prove safety in physical
 coordinates. Decoding supplies \(d\) and its error at \(j=0\).
@@ -140,6 +142,123 @@ returns \(N\) with no escape. Hence \code{finish} proves equality
 of both output components and gives a bound for the final state
 or the uncommitted candidate. The fast scalar screen needs its
 separate instruction conditions in \cref{subsec:la-v3-fast-tail}.
+
+\subsection{Certifying a skipped interval from its endpoint}
+\label{subsec:proof-window}
+
+The history in \eqref{eq:consumer-checkpoint} can be expensive to
+check for a long return. A property of the exact critical orbit
+permits a shorter proof. For every complex parameter \(c\), the
+reverse triangle inequality gives
+\[
+ |z_{i+1}(c)|\ge |z_i(c)|^2-|c|.
+\]
+When \(|c|\le2\), a magnitude above \(16\) therefore remains above
+\(16\). When \(|c|>2\), start with \(|z_1|=|c|\). If
+\(|z_i|\ge |c|\), the lower bound is at least
+\(|z_i|(|z_i|-1)>|z_i|\). Induction proves the same persistence.
+The initial value \(z_0=0\) matters for this second argument.
+\code{Window.outside} and its contrapositive over a finite prefix,
+\code{safePrefix}, thus cover the critical orbit for every \(c\).
+
+Let \(w\) be the decoded physical value after \(i\) updates and
+suppose \(|w-z_i(c)|\le E\). The tests proved by \code{inside}
+and \code{escaped} are
+\begin{equation}
+ \begin{aligned}
+ |w|+E\le16 &\ \Longrightarrow\ |z_k(c)|\le16\quad(0\le k\le i),\\
+ |w|>16+E &\ \Longrightarrow\ |z_i(c)|>16 .
+ \end{aligned}
+ \label{eq:proof-window}
+\end{equation}
+An upper test at \(a\) on the first line and a lower test at
+\(b\le N\) on the second, with \(a<b\), give an exact count \(t\)
+in \([a,b-1]\) and certify escape. Indeed, direct execution commits
+at least \(a\) updates. If it committed \(b\), its \(b\)-th test
+would have continued, contradicting the lower bound.
+\code{Window.committed}, \code{lower} and \code{bracket} include
+the strict boundary and the uncommitted escape attempt.
+Adjacent certificates determine \(t\) exactly.
+
+For an approximate count \(m\), the relative count test is
+\(100|m-t|\le p\max(1,t)\) at a percentage \(p\).
+Below \(m\) the relative error decreases toward \(m\). Above \(m\)
+it increases, with the zero-count case handled separately.
+\code{Window.extremes} proves the test throughout a closed integer
+interval exactly when it holds at both ends.
+A direct prefix of length \(h\) also has diagnostic value without a
+known escape. If \(100m<90h\), every possible \(t\ge h\) exceeds
+the ten percent error allowance (\code{Balance.tooEarly}).
+
+\paragraph{Connection to the generated execution.}
+\code{Window.seed} uses the first line of \eqref{eq:proof-window}
+after AT decoding. \code{Window.checkpoint} then uses the endpoint
+allowance from the actual generated LA trace, including all accepted
+rows and resets. The inequality \(|v|\le\|v\|_1\) converts the trace
+bound for the test. \code{Window.render} joins that checkpoint to
+the screened scalar suffix in \cref{subsec:full-iteration-result}.
+The proof removes the separate history of magnitude tests from
+these two joins. The arithmetic bounds inside the trace, its fuel
+accounting and the remaining scalar comparisons are still required.
+
+\paragraph{A return disk.}
+Suppose the disk of center \(u\) and radius \(r\) contains zero,
+\(|u|+r\le16\), and every exact iterate in it returns to it after
+\(L>0\) steps. Induction encloses the iterate at \(NL\), which is
+at least as late as \(N\). Applying \eqref{eq:proof-window} there
+proves the cap result even if \(L\) does not divide \(N\).
+\code{Balance.disk} needs a proof of closure for the parameter
+under consideration. A repeated floating-point value alone
+does not provide one.
+
+\subsection{Separating reference, omission and delivery errors}
+\label{subsec:proof-transfer}
+
+A comparison of two mantissa formats needs to identify which error
+is amplified. The ordinary trace bound of
+\cref{subsec:reference-orbit-proof-la-handoff} uses reference
+recurrence defects. An alternative calculation follows displacement
+relative to an ideal reference. At physical index \(i\), let \(Z_i\)
+denote that reference at the chosen cursor, \(S_i=Z_i+\eta_i\)
+its stored value, and \(d_i\) the delivered displacement. Set
+\(w_i=Z_i+d_i\). All three sequences include virtual positions
+inside LA rows. Let \(Q_i=d_i^2\) at a linearized update and
+\(Q_i=0\) at a full update. Define the complex residual
+\[
+ f_i=w_{i+1}-
+ \left(Z_i^2+c+d_i(2S_i+d_i)-Q_i\right).
+\]
+When \(Z_{i+1}=Z_i^2+a\), cancellation leaves the difference
+between \(d_{i+1}\) and the modeled update with offset \(c-a\).
+On a reset \(Z_{i+1}=0\). Inserting the pre-reset displacement
+\(d'\) splits the residual into that update error and
+\(d_{i+1}-(Z_i^2+a+d')\), including the sample and reconstruction
+error folded into the reset. These are \code{Transfer.Replay.localFee}
+and \code{resetFee}.
+
+Write \(e_i=w_i-z_i(c)\). Expanding the square gives
+\begin{align*}
+ e_{i+1}&=(2w_i-e_i)e_i+2\eta_i d_i-Q_i+f_i,\\
+ |e_{i+1}|&\le(2|w_i|+|e_i|)|e_i|
+          +2|\eta_i|\,|d_i|+|Q_i|+|f_i|.
+\end{align*}
+In particular the stored sample error in an ordinary update
+is multiplied by the displacement. For a common gain \(g_i\),
+propagate four columns by \(C_{i+1}=g_i C_i+s_i\).
+Start the first at \(|e_0|\) with source zero. Start the other
+three at zero with the three additive sources above. If their
+sum \(E_i\), including the first column, satisfies
+\(2|w_i|+E_i\le g_i\), induction gives \(|e_i|\le E_i\).
+The gain must cover the nonlinear error term.
+\code{Replay.step} and \code{bound} check the expansion and induction.
+
+At handoff the actual value is \(S_i+d_i\), so \code{delivered}
+adds \(|\eta_i|\) once. \code{checkpoint} uses
+\eqref{eq:proof-window} and converts the resulting bound to the
+one-norm by a factor of two. \code{render} applies the same
+scalar suffix theorem. The caller must relate the replay to the
+delivered state, supply the gains and bound the residuals. A final
+iteration count alone cannot identify these four contributions.
 
 \subsection{Which assumptions remain at the final call?}
 \label{subsec:proof-render-contract}
@@ -383,6 +502,34 @@ up to \(E\). It requires the two residual bounds on every return
 and does not certify intermediate escape or selection of the row.
 \code{ReturnRow.period\_two} verifies these inequalities for
 \(A=-2,\ B=-1,\ z_L=0\) and the nonzero-offset range above.
+
+\paragraph{A larger acceptance box and a limiting example.}
+At the period-two origin, both exact row thresholds are the common
+scale \(s\). Take \(\|q\|_\infty<2^{-13}\). The product bound
+in \cref{subsec:proof-dial} gives \(|q|\le3/2^{14}\).
+Set \(r=2^{-12}\), \(E=2^{-24}\), \(b=2^{-27}\) and
+\(o=3/2^{26}\). The ideal return is \(F(x)=-2x^2-q\).
+The exact return adds \((x^2+q)^2\), whose magnitude is at most
+\((r^2+3/2^{14})^2\le o\). The two disk inequalities reduce to
+\[
+ 3/2^{14}+2r^2+\max(b,o)\le r,\qquad
+ 4rE+b+o\le E.
+\]
+Also \(r^2<2^{-13}\), so every prepared input clears the gate.
+\code{ScaleStudy.returns} applies the repeated-return argument,
+then bounds the intermediate error by
+\(|x^2-y^2|\le 2rE\). It proves the \(2^{-24}\) bound at
+both positions for arbitrarily many returns, starting at zero,
+provided each delivered return differs from \(F(x)\) by at
+most \(b\). The ideal intermediate uses exact preparation.
+The exact critical orbit reaches every finite cap.
+
+At \(s=2^{-12}\) choose \(q=7(1+\mathrm{i})/2^{15}\).
+Both components lie strictly below the gate. The first return
+omits \(q^2\) with magnitude \(98/2^{30}>2^{-24}\).
+The same cap conclusion still holds by the period-two disk
+argument. \code{ScaleStudy.failure} separates a failure of
+displacement accuracy from a change in the escape count.
 
 \subsection{Complete executions with and without escape}
 \label{subsec:iteration-examples}

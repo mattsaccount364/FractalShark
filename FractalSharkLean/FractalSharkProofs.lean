@@ -68,6 +68,6 @@ public import FractalSharkProofs.ReferenceOrbit.QuadraticCost
 public import FractalSharkProofs.ReferenceOrbit.JuliaOrbit
 
 public import FractalSharkProofs.ReferenceOrbit.IterationExamples
-public import FractalSharkProofs.ReferenceOrbit.GPU.CompleteFrame
+public import FractalSharkProofs.ReferenceOrbit.BalanceSkips
 
 /-! Public entry point for the FractalShark proof library. -/

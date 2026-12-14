@@ -607,6 +607,34 @@ executable entry points.
   \code{GPU.\allowbreak ScalarEscape.\allowbreak round\_\allowbreak sound},
   \code{GPU.\allowbreak ViewPrecisionWitness.\allowbreak view26\_\allowbreak cap\_\allowbreak escape},
   \code{GPU.\allowbreak ViewPrecisionWitness.\allowbreak view26\_\allowbreak channel\_\allowbreak counts}.
+\item[Critical-orbit escape history.] \code{EscapeWindow} proves
+  the endpoint and count tests in \cref{subsec:proof-window}.
+  Results in \code{LAv3.Window} are \code{outside}, \code{safePrefix},
+  \code{inside}, \code{escaped}, \code{committed}, \code{lower},
+  \code{bracket}, \code{extremes}, \code{seed}, \code{checkpoint}
+  and \code{render}.
+\item[Scale choices.] Module \code{ScaleStudy} relates the exact
+  construction gates to error and checks a repeated return and
+  a counterexample (\cref{subsec:proof-dial,subsec:proof-return-invariant}).
+  Results in \code{LAv3.ScaleStudy} are \code{box}, \code{product},
+  \code{prefixBound}, \code{grow}, \code{omission}, \code{dyadic},
+  \code{dial}, \code{sweep}, \code{failure} and \code{returns}.
+\item[Displacement relative to an ideal reference.]
+  Module \code{BalanceTransfer} carries the four contributions in
+  \cref{subsec:proof-transfer} to a scalar handoff.
+  Results in \code{LAv3.Transfer.Replay} are \code{localFee},
+  \code{resetFee}, \code{step}, \code{bound}, \code{delivered},
+  \code{checkpoint} and \code{render}.
+\item[Finite execution and scalar groups.] Module \code{BalanceSkips}
+  covers weighted reset periods, reset exclusion, the wider scalar
+  test and exact return disks
+  (\cref{subsec:balance-skip,subsec:proof-window}).
+  Results in \code{LAv3.Balance} are \code{replay}, \code{cycle},
+  \code{machineFit}, \code{selective}, \code{exampleCycle},
+  \code{disk}, \code{noReset}, \code{wider}, \code{chunk},
+  \code{chunkCeiling} and \code{tooEarly}. The
+  \code{LAConstructionCheck} comparison in \cref{subsec:balance-study}
+  is a separate executable check.
 \end{description}
 
 \subsection{Check drivers}

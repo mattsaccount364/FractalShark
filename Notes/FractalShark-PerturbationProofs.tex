@@ -118,9 +118,10 @@ renderer.
 \label{subsec:reference-orbit-proof-escape-count}
 
 Two orbits can be close and still lie on opposite sides of the bailout
-boundary. A certified iteration count therefore needs a margin around
-each scalar decision and a check for every exact iterate an LA block
-passes over. The count here is the number of completed updates before
+boundary. The following argument uses a margin around each scalar
+decision and checks the exact iterates that LA passes over. For the
+critical orbit, \cref{subsec:proof-window} derives the whole skipped
+history from a single enclosed endpoint. The count here is the number of completed updates before
 bailout, together with whether the run escaped or exhausted its budget.
 
 For an attempted scalar update at index $n$, let $w_n$ be its reconstructed

@@ -5,7 +5,8 @@ A row replaces several scalar attempts by one evaluation.
 It must preserve the physical iteration number, deliver an enclosed
 state, and leave no unexamined escape inside the row.
 The first two requirements govern the representation. The third
-requires bounds at the intermediate steps that were removed.
+can follow from intermediate bounds or from the enclosed physical
+endpoint in \cref{subsec:proof-window}.
 The argument applies to the common row arithmetic of LA~v2 and LA~v3.
 
 \subsection{Deriving the row from the scalar recurrence}
@@ -326,6 +327,67 @@ The first passing pair has the fewest halvings.
 The certificate is a mathematical interface to the observed-block proof.
 Native threshold generation and acceptance continue to use the heuristic
 rules in \cref{sec:la-threshold,sec:la-composite}.
+
+\subsection{What changes when both scale exponents move?}
+\label{subsec:proof-dial}
+
+The eight-update calculation in
+\cref{subsec:reference-orbit-proof-la-acceptance} uses the one-norm
+at every step. Working in the complex modulus gives a sharper
+test over a range of settings. Let \(s_z,s_c\) be the two scale
+factors used in construction, with \(|Z_k|\le R\) at the linear
+steps. Squaring the Cartesian components shows
+\(|a|^2\le2\|a\|_\infty^2\). Applying that bound to both factors
+of a complex product gives
+\(|ab|\le2\|a\|_\infty\|b\|_\infty\).
+Apply \eqref{eq:la-step-prefix-restrictions} separately to the two
+terms of \eqref{eq:verification-row-coeff}. For every admitted
+input,
+\[
+ |\ell_k|\le 2\|A_k\|_\infty T_z+2\|B_k\|_\infty T_c
+             \le 2R(s_z+s_c)=D .
+\]
+\code{ScaleStudy.box}, \code{product} and \code{prefixBound}
+prove these steps for the Stage~0 generator.
+
+At entry, use the same displacement for exact perturbation and
+the row. The first update agrees exactly. At later updates put
+\(e_k=d_k^{\rm exact}-\ell_k\). Then
+\[
+ e_{k+1}=(2Z_k+2\ell_k+e_k)e_k+\ell_k^2 .
+\]
+If \(2R+2D+\varepsilon\le5\), an error at most \(\varepsilon\)
+has gain at most five. With \(m\) linear steps after preparation,
+the recurrence starting at zero has majorant
+\[
+ C_0=0,\qquad C_{j+1}=5C_j+D^2,\qquad
+ C_j=D^2(5^j-1)/4 .
+\]
+The induction is valid because \(C_j\le C_m\le\varepsilon\)
+for every earlier \(j\). \code{grow} and \code{omission}
+therefore include amplification of the error and its own square.
+
+For \(R=2,\ s_z=s_c=2^{-j},\ \varepsilon=2^{-b}\), the gain
+condition holds throughout \(j\ge12,\ b\ge24\). Substituting
+\(D=8\cdot2^{-j}\) leaves the integer test
+\begin{equation}
+ 16(5^m-1)2^b\le 2^{2j}.
+ \label{eq:proof-scale-test}
+\end{equation}
+\code{dyadic} proves equivalence to the majorant test and
+\code{dial} applies the result to every prefix.
+For \(j=28,27,\ldots,12\), \code{sweep} checks the largest
+physical length \(m+1\) passing \eqref{eq:proof-scale-test} for
+\(b=24\), including failure at the very next length. The lengths are
+\[
+ 13,\ 12,\ 11,\ 10,\ 9,\ 8,\ 7,\ 7,\ 6,\ 5,\ 4,\ 3,\ 2,\ 2,\ 1,\ 1,\ 1.
+\]
+At \(b=48\) only the first two settings admit length two.
+The rest admit length one, as do all settings at \(b=80\).
+In particular the default now has a nine-update sufficient
+bound for \(b=24\). Failure of this uniform test can reflect
+overestimation. The test alone gives no necessity claim and
+does not cover rounded construction or composite rows.
 
 \subsection{Selecting thresholds for a local omission budget}
 \label{subsec:reference-orbit-proof-la-omission}

@@ -1,6 +1,6 @@
 module
 import FractalSharkProofs.ReferenceOrbit.IterationExamples
-import FractalSharkProofs.ReferenceOrbit.GPU.CompleteFrame
+import FractalSharkProofs.ReferenceOrbit.BalanceSkips
 
 /-! Audit the joins as well as the standalone fixtures. -/
 namespace FractalSharkProofs.ReferenceOrbit
@@ -114,5 +114,45 @@ namespace FractalSharkProofs.ReferenceOrbit
 #print axioms GPU.Rounded.assembled_frame
 #print axioms GPU.BasinFrame.inside
 #print axioms GPU.BasinFrame.raster
+
+#print axioms LAv3.Window.outside
+#print axioms LAv3.Window.safePrefix
+#print axioms LAv3.Window.inside
+#print axioms LAv3.Window.escaped
+#print axioms LAv3.Window.committed
+#print axioms LAv3.Window.lower
+#print axioms LAv3.Window.bracket
+#print axioms LAv3.Window.extremes
+#print axioms LAv3.Window.seed
+#print axioms LAv3.Window.checkpoint
+#print axioms LAv3.Window.render
+#print axioms LAv3.ScaleStudy.box
+#print axioms LAv3.ScaleStudy.product
+#print axioms LAv3.ScaleStudy.prefixBound
+#print axioms LAv3.ScaleStudy.grow
+#print axioms LAv3.ScaleStudy.omission
+#print axioms LAv3.ScaleStudy.dyadic
+#print axioms LAv3.ScaleStudy.dial
+#print axioms LAv3.ScaleStudy.sweep
+#print axioms LAv3.ScaleStudy.failure
+#print axioms LAv3.ScaleStudy.returns
+#print axioms LAv3.Transfer.Replay.localFee
+#print axioms LAv3.Transfer.Replay.resetFee
+#print axioms LAv3.Transfer.Replay.step
+#print axioms LAv3.Transfer.Replay.bound
+#print axioms LAv3.Transfer.Replay.delivered
+#print axioms LAv3.Transfer.Replay.checkpoint
+#print axioms LAv3.Transfer.Replay.render
+#print axioms LAv3.Balance.tooEarly
+#print axioms LAv3.Balance.chunkCeiling
+#print axioms LAv3.Balance.replay
+#print axioms LAv3.Balance.cycle
+#print axioms LAv3.Balance.machineFit
+#print axioms LAv3.Balance.selective
+#print axioms LAv3.Balance.exampleCycle
+#print axioms LAv3.Balance.disk
+#print axioms LAv3.Balance.noReset
+#print axioms LAv3.Balance.wider
+#print axioms LAv3.Balance.chunk
 
 end FractalSharkProofs.ReferenceOrbit

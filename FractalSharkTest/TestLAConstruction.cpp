@@ -342,7 +342,8 @@ ReplayDirect(const Fractal &fractal,
     };
     {
         std::vector<std::jthread> workers;
-        for (size_t i = 1; i < points.size() && i < std::thread::hardware_concurrency(); ++i)
+        for (size_t i = 1; i < points.size() && i < std::min(16u, std::thread::hardware_concurrency());
+             ++i)
             workers.emplace_back(worker);
         worker();
     }
@@ -408,6 +409,26 @@ SetStudyView(Fractal &fractal, size_t view)
                     relativeTolerance);
         ASSERT_TRUE(std::abs(static_cast<double>(box.GetDeltaY(height, 1)) / witnessPitch - 1) <
                     relativeTolerance);
+    }
+}
+
+// A physical warp covers two adjacent rows of sixteen samples each.
+// Keep coordinates identical between MPIR and native table replay.
+template <class Sink>
+void
+BalanceWarps(size_t view, bool train, size_t columns, size_t bands, Sink warp)
+{
+    if (view == 25) {
+        warp(train ? 1 : columns - 2, bands / 4);
+    } else if (train) {
+        warp(1, bands / 4);
+        warp(columns / 3, bands * 2 / 3);
+        warp(columns / 2 - 1, bands / 2 - 2);
+    } else {
+        warp(columns / 2, bands / 2);
+        warp(columns / 3, bands / 4);
+        warp(columns - 2, bands / 3);
+        warp(1, bands - 2);
     }
 }
 
@@ -679,6 +700,10 @@ public:
                 }
                 m_Bounds.push_back(m_Points.size());
             }
+        } else if (split == "centerStress") {
+            warp((w * aa / 2) / 16, bands / 2);
+        } else if (split == "balanceTrain" || split == "balanceTest") {
+            BalanceWarps(view, split == "balanceTrain", columns, bands, warp);
         } else if (split == "train") {
             warp(1, bands / 4);
             warp(columns / 3, bands * 2 / 3);
@@ -811,6 +836,301 @@ public:
                    << large << ' ' << close << ' ' << resets << ' ' << escapes << ' ' << open << ' '
                    << runs << ' ' << longest << ' ' << nearGap << '\n';
         }
+    }
+
+    // The instrumented traversal starts at the decoded AT state. Keeping
+    // the two observers separate is essential: ATInfo prioritizes AtReturn
+    // over SkipReturns when both methods exist.
+    struct CycleProbe {
+        FractalShark::LAv3::AtCycle<uint32_t, Complex> m_Cycle{};
+        uint32_t m_Hit{}, m_Period{}, m_Returns{};
+
+        uint32_t
+        SkipReturns(uint32_t done, uint32_t limit, const Complex &state)
+        {
+            const auto mark = m_Cycle.Saved;
+            // At the last power of two the checkpoint may be overwritten
+            // even on a miss. Compare the old state before advancing.
+            const bool hit = mark && mark < limit && done > mark && SameState(state, m_Cycle.Checkpoint);
+            const auto skip = m_Cycle.SkipReturns(done, limit, state);
+            if (hit) {
+                m_Hit = done;
+                m_Period = done - mark;
+            }
+            m_Returns = done + skip;
+            return skip;
+        }
+    };
+
+    struct Seeded : Reader {
+        void
+        InitializePixel(uint32_t, Complex, uint32_t &, Complex &, PixelTrace &)
+        {
+            // Already initialized by the cycle observer.
+        }
+    };
+
+    struct Visit : PixelTrace {
+        Complex m_Checkpoint{}, m_FirstInput{}, m_FirstPrepared{}, m_FirstOutput{};
+        uint32_t m_Level{UINT32_MAX}, m_Checks{}, m_HitCount{}, m_SavedCount{}, m_CycleLength{};
+        uint32_t m_FirstLevel{}, m_FirstSlot{}, m_FirstLength{}, m_Done{};
+        uint32_t m_SaveOrdinal{};
+        uint32_t m_SkipCap{};
+        bool m_Taken{}, m_PendingOutput{};
+        std::vector<bool> m_Screen;
+        CycleProbe m_At;
+
+        void
+        LaInput(const Complex &input, const Complex &prepared)
+        {
+            if (!m_FirstLength) {
+                m_FirstInput = input;
+                m_FirstPrepared = prepared;
+            }
+        }
+        void
+        LaJump(uint32_t level, uint32_t slot, uint32_t start, uint32_t span, const Complex &)
+        {
+            if (!m_FirstLength) {
+                m_FirstLength = span;
+                m_FirstLevel = level;
+                m_FirstSlot = slot;
+                m_PendingOutput = true;
+            }
+            if (m_Level != level) {
+                m_Level = level;
+                m_SaveOrdinal = 0;
+            }
+            m_Done = start + span;
+        }
+        void
+        LaOutput(const Complex &output, const Complex &value, bool reset)
+        {
+            // LaJump reports the reconstructed orbit. The dyadic witness
+            // needs the displacement before adding the endpoint sample.
+            if (m_PendingOutput) {
+                m_FirstOutput = output;
+                m_PendingOutput = false;
+            }
+            if (!reset)
+                return;
+            ++m_LaResets;
+            if (m_Taken)
+                return;
+            ++m_Checks;
+            // A repetition must be at the origin of the same stage.
+            // Record the physical length, never substitute a row count.
+            if (m_SaveOrdinal && SameState(m_Checkpoint, value)) {
+                m_HitCount = m_Done;
+                m_CycleLength = m_Done - m_SavedCount;
+                m_Taken = true;
+                // AdvancePixel holds a reference to this lane's m_Count.
+                // A full period starts and ends at this stage's slot zero
+                // with the same finite delta. Its guards have already passed.
+                if (m_SkipCap) {
+                    ASSERT_EQ(m_Count, m_Done);
+                    ASSERT_TRUE(m_CycleLength > 0 && m_Done <= m_SkipCap);
+                    const uint32_t remaining = m_SkipCap - m_Done;
+                    m_Count += remaining - remaining % m_CycleLength;
+                }
+            } else if (std::has_single_bit(++m_SaveOrdinal)) {
+                m_Checkpoint = value;
+                m_SavedCount = m_Done;
+            }
+        }
+    };
+
+    // Saved once on the native pass. A cycle must return the exact
+    // machine handoff, even when eventual counts alone would agree.
+    std::vector<Complex> m_NativeDelta;
+
+    // Each output group is a physical warp. Screen hits are counted only
+    // when every active lane bypasses both original comparisons.
+    void
+    Balance(Table &rows,
+            Table &initial,
+            const Transform *at,
+            bool disabled,
+            bool factored,
+            bool skipCycles,
+            Complex endpoint,
+            Complex slope,
+            bool control,
+            std::ostream &out)
+    {
+        const auto *data = m_Orbit.GetOrbitData();
+        const auto last = static_cast<uint32_t>(m_Orbit.GetCountOrbitEntries() - 1);
+        const auto read = [data](uint32_t j) { return Complex{data[j].x, data[j].y}; };
+        struct HostTable {
+            Table &source;
+            const auto &
+            Row(uint32_t stage, uint32_t slot) const
+            {
+                return source.GetLAs()[source.getLAIndex(stage) + slot];
+            }
+        };
+        std::vector<Visit> lanes(Pixels());
+        const bool saveNative = m_Baseline.empty();
+        if (saveNative)
+            m_NativeDelta.resize(Pixels());
+        std::atomic_size_t next{0};
+        const auto worker = [&] {
+            for (size_t i = next++; i < lanes.size(); i = next++) {
+                auto &lane = lanes[i];
+                const auto dc = m_Points[i];
+                Complex dz{}, z{};
+                uint32_t index = 0;
+                lane.m_SkipCap = skipCycles ? m_Cap : 0;
+                if (factored && at && at->isValid(dc)) {
+                    // Same mantissa throughout. Keep the original eligibility,
+                    // scale, inverse and radius. Form the constant just once.
+                    auto c = (dc * slope + endpoint) * at->ZCoeff;
+                    c.Reduce();
+                    const uint32_t fuel = m_Cap / at->StepLength;
+                    Complex w{};
+                    for (uint32_t j = 0; j < fuel; ++j) {
+                        auto sq = w.norm_squared();
+                        HdrReduce(sq);
+                        if (HdrCompareToBothPositiveReducedLT(at->SqrEscapeRadius, sq))
+                            break;
+                        w = w * w + c;
+                        j += lane.m_At.SkipReturns(j + 1, fuel, w);
+                    }
+                    dz = at->getDZ(w);
+                    lane.m_Count = lane.m_At.m_Returns * at->StepLength;
+                } else if (!disabled && at) {
+                    at->InitializePixel(true, m_Cap, dc, Complex{}, lane.m_Count, dz, lane.m_At);
+                }
+                lane.m_AtIterations = lane.m_Count;
+                lane.m_AtReturns = lane.m_At.m_Returns;
+                auto checkDelta = dz;
+                Seeded reader{{rows, initial, nullptr, lane}};
+                FractalShark::LA::AdvancePixel(reader,
+                                               m_Cap,
+                                               dc,
+                                               last,
+                                               m_Orbit.GetPeriodMaybeZero(),
+                                               read,
+                                               lane.m_Count,
+                                               index,
+                                               dz,
+                                               z,
+                                               lane);
+                lane.m_Handoff = lane.m_Count;
+                lane.m_Cursor = index;
+                if (saveNative)
+                    m_NativeDelta[i] = dz;
+                if (skipCycles) {
+                    ASSERT_EQ(lane.m_Handoff, m_Baseline[i].m_Handoff);
+                    ASSERT_EQ(lane.m_Cursor, m_Baseline[i].m_Cursor);
+                    ASSERT_TRUE(SameState(dz, m_NativeDelta[i]));
+                }
+                // Differentiate both the native initializer and CUDA traversal
+                // against the observer at representative lanes of each warp.
+                if (control && i % 32 == 0) {
+                    uint32_t count = 0, cursor = 0;
+                    Complex expected{};
+                    initial.InitializePixel(m_Cap, dc, count, expected);
+                    ASSERT_EQ(count, lane.m_AtIterations);
+                    ASSERT_TRUE(SameState(checkDelta, expected));
+                    FractalShark::LAv3::Traverse(HostTable{rows}, m_Cap, dc, count, cursor, expected);
+                    ASSERT_EQ(count, lane.m_Count);
+                    ASSERT_TRUE(count == m_Cap || cursor == index);
+                    ASSERT_TRUE(SameState(dz, expected));
+                }
+                Finish(dc, dz, index, lane, [&](uint32_t, uint32_t j, Sample x, Sample y, Sample norm) {
+                    if constexpr (!std::is_same_v<Sample, Mantissa>) {
+                        const auto hit = j < last && FractalShark::LAv3::Classify(
+                                                         data[j].x, Sample{data[j].y}, x, y) ==
+                                                         FractalShark::LAv3::Decision::Skip;
+                        if (hit) {
+                            auto sq = x.square() + y.square();
+                            HdrReduce(sq);
+                            ASSERT_TRUE(norm.getMantissa() != 0 &&
+                                        norm.compareToBothPositiveReduced(Sample{256}) <= 0 &&
+                                        !HdrCompareToBothPositiveReducedLT(norm, sq));
+                        }
+                        lane.m_Screen.push_back(hit);
+                    }
+                });
+            }
+        };
+        {
+            // Keep CPU work bounded when proofs run alongside capture.
+            std::vector<std::future<void>> jobs;
+            for (size_t i = 1; i < std::min<size_t>(16, Pixels()); ++i)
+                jobs.push_back(std::async(std::launch::async, worker));
+            worker();
+            for (auto &job : jobs)
+                job.get();
+        }
+        for (size_t w = 0; w < Warps(); ++w) {
+            const auto start = m_Bounds[w], end = m_Bounds[w + 1];
+            ASSERT_EQ(end - start, 32u);
+            std::vector<PixelTrace> base;
+            for (size_t i = start; i < end; ++i)
+                base.push_back(lanes[i]);
+            WarpTrace bill;
+            bill.AddWarp(base, base, m_Cap);
+            uint32_t unanimous = 0, mixed = 0, runs = 0, streak = 0, pairs = 0, fours = 0, eights = 0;
+            if constexpr (!std::is_same_v<Sample, Mantissa>) {
+                for (size_t j = 0; j < bill.m_Passes; ++j) {
+                    size_t hits = 0, active = 0;
+                    for (size_t i = start; i < end; ++i)
+                        if (j < lanes[i].m_Screen.size()) {
+                            ++active;
+                            hits += lanes[i].m_Screen[j];
+                        }
+                    if (active && hits == active) {
+                        ++unanimous;
+                        runs += streak == 0;
+                        ++streak;
+                        pairs += streak % 2 == 0;
+                        fours += streak % 4 == 0;
+                        eights += streak % 8 == 0;
+                    } else {
+                        streak = 0;
+                        mixed += hits > 0;
+                    }
+                }
+            }
+            out << ' ' << m_First[w].first << ' ' << m_First[w].second << ' ' << bill.m_Stages << ' '
+                << bill.m_Gates << ' ' << bill.m_Prepares << ' ' << bill.m_Deliveries << ' '
+                << bill.m_Fallbacks << ' ' << unanimous << ' ' << mixed << ' ' << runs << ' ' << pairs
+                << ' ' << fours << ' ' << eights;
+            for (size_t i = start; i < end; ++i) {
+                const auto &t = lanes[i];
+                out << ' ' << (t.m_Open ? 0 : t.m_Count + 1) << ' ' << t.m_Handoff << ' ' << t.m_Cursor
+                    << ' ' << t.m_AtReturns << ' ' << t.m_At.m_Hit << ' ' << t.m_At.m_Period << ' '
+                    << t.m_LaResets << ' ' << t.m_Checks << ' ' << t.m_HitCount << ' ' << t.m_CycleLength
+                    << ' ' << t.m_Resets.size();
+                for (auto r : t.m_Resets)
+                    out << ' ' << r;
+            }
+        }
+        out << std::endl;
+        // Only the first (native) replay seeds later training decisions.
+        // Store small stage summaries, never per-round scalar masks.
+        if (m_Baseline.empty()) {
+            m_Baseline.resize(lanes.size());
+            for (size_t i = 0; i < lanes.size(); ++i) {
+                m_Baseline[i].m_Stages = std::move(lanes[i].m_Stages);
+                m_Baseline[i].m_Handoff = lanes[i].m_Handoff;
+                m_Baseline[i].m_Cursor = lanes[i].m_Cursor;
+            }
+        }
+        // Keep one raw first-jump witness without retaining long trajectories.
+        const auto &t = lanes.front();
+        out << "w " << t.m_FirstLength;
+        if (t.m_FirstLength) {
+            const auto &row = rows.GetLAs()[rows.getLAIndex(t.m_FirstLevel) + t.m_FirstSlot];
+            out << ' ' << t.m_FirstLevel << ' ' << t.m_FirstSlot << ' '
+                << HdrToString<true>(m_Points.front()) << ' ' << HdrToString<true>(t.m_FirstInput) << ' '
+                << HdrToString<true>(t.m_FirstPrepared) << ' ' << HdrToString<true>(row.LAThreshold)
+                << ' ' << HdrToString<true>(row.LAThresholdC) << ' ' << HdrToString<true>(row.ZCoeff)
+                << ' ' << HdrToString<true>(row.CCoeff) << ' ' << HdrToString<true>(t.m_FirstOutput);
+        }
+        out << std::endl;
     }
 
     void
@@ -1177,6 +1497,17 @@ public:
         }
     }
 
+    // Change only the parenthesization of one return. The AT radius
+    // and eligibility must be derived again from the new coefficients.
+    Entry
+    Tree(uint32_t start, uint32_t end) const
+    {
+        if (end - start == 1)
+            return Raw(start, end);
+        const auto mid = start + (end - start) / 2;
+        return Tree(start, mid).Composite(m_Parameters, Tree(mid, end));
+    }
+
     // Move only cuts interior to their existing parent. The sentinel,
     // all parent boundaries and both row counts are invariant.
     Hierarchy
@@ -1455,6 +1786,281 @@ struct TableSetting {
                std::to_string(m_C);
     }
 };
+
+// Paired exponent sweep. Every row policy, including asymmetric and
+// frozen-AT controls, is constructed from this same reference. The .balance
+// stream uses count+1, reserving zero for an unfinished scalar suffix.
+enum class BalanceMode { Sweep, Complete, Center };
+
+template <class Sample, class M>
+void
+CaptureBalance(size_t view, const std::string &format, BalanceMode mode)
+{
+    const bool finish = mode == BalanceMode::Complete;
+    const bool center = mode == BalanceMode::Center;
+    using Table = typename Probe<Sample, M>::Table;
+    using Complex = typename Probe<Sample, M>::Complex;
+    MPIRPrecision restore(HighPrecision::defaultPrecisionInBits());
+    Fractal fractal(8, 8, nullptr, false, UINT64_MAX, true, GpuMode::Disabled);
+    fractal.GetRenderPool()->Drain();
+    fractal.SetResultsAutosave(AddPointOptions::DontSave);
+    SetStudyView(fractal, view);
+    fractal.GetLAParameters() = LAParameters{};
+    RefOrbitCalc calculator(fractal, UINT64_MAX);
+    calculator.SetPerturbationAlg(RefOrbitCalc::PerturbationAlg::STPeriodicity);
+    calculator.ResetGuess(fractal.GetPtz().GetPtX(), fractal.GetPtz().GetPtY());
+    const auto *orbit =
+        calculator.GetAndCreateUsefulPerturbationResults<uint32_t,
+                                                         Sample,
+                                                         M,
+                                                         PerturbExtras::Disable,
+                                                         RefOrbitCalc::Extras::IncludeLAv3>(
+            fractal.GetPtz());
+    ASSERT_TRUE(orbit && orbit->GetLaReference());
+    auto &native = *orbit->GetLaReference();
+    const auto radius = orbit->GetMaxRadius();
+    Table old{LAParameters{}, AddPointOptions::DontSave, L"", L""};
+    old.GenerateApproximationData(*orbit, radius, false);
+    ASSERT_TRUE(old.IsValid() && native.IsValid());
+    const auto file =
+        RenderTests::OutputDirectory() / ((center   ? "center-"
+                                           : finish ? "complete-"
+                                                    : "sweep-") +
+                                          std::to_string(view) + "-" + format + ".balance");
+    std::ofstream out(file);
+    const auto cap = fractal.GetNumIterations<uint32_t>();
+    const uint32_t tail = finish ? cap : 32768;
+    out << "balance2 " << view << ' ' << format << ' ' << cap << ' ' << tail << ' '
+        << orbit->GetCountOrbitEntries() << '\n';
+    for (uint32_t aa : {1u, 4u}) {
+        if (aa == 4 && view != 14)
+            continue;
+        // Separate central stress from the two viewport samples. The long
+        // View 25 cases are run as dedicated jobs, with the original fuel.
+        Panel<Sample, M> train(fractal, *orbit, aa, "balanceTrain", view);
+        Panel<Sample, M> test(fractal, *orbit, aa, center ? "centerStress" : "balanceTest", view);
+        Construction<Sample, M> builder(
+            *orbit, native, FractalShark::LAv3::ConstructionParameters(LAParameters{}), train);
+        const auto run = [&](const std::string &policy, Table &rows, Table &init, bool control) {
+            uint32_t origin = 0;
+            auto at = builder.Select(init, policy == "short", origin);
+            if (at && policy == "tree") {
+                auto row = builder.Tree(0, at->StepLength);
+                auto alternate = *at;
+                row.CreateAT(alternate, init.GetLAs()[origin + 1], false, at->ThresholdC);
+                alternate.StepLength = at->StepLength;
+                auto sq = radius * radius;
+                HdrReduce(sq);
+                if (alternate.Usable(sq))
+                    at = alternate;
+            }
+            const bool disabled = policy == "off";
+            if (disabled)
+                at.reset();
+            Complex z{}, b{};
+            if (at) {
+                z = init.GetLAs()[origin + 1].getRef();
+                b = init.GetLAs()[origin].CCoeff;
+            }
+            const auto bytes = rows.GetLAs().GetSize() * sizeof(rows.GetLAs()[0]) +
+                               rows.GetLAStages().GetSize() * sizeof(rows.GetLAStages()[0]);
+            for (auto *panel : {&train, &test}) {
+                if (center && panel == &train)
+                    continue;
+                panel->SetTailLimit(tail);
+                out << aa << ' ' << policy << ' '
+                    << (center            ? "center"
+                        : panel == &train ? "train"
+                                          : "test")
+                    << ' ' << bytes << ' ' << (at ? at->StepLength : 0) << ' ' << panel->Warps();
+                panel->Balance(rows,
+                               init,
+                               at ? &*at : nullptr,
+                               disabled,
+                               policy.starts_with("factor"),
+                               policy == "cycle",
+                               z,
+                               b,
+                               control,
+                               out);
+            }
+        };
+        run("v3", native, native, true);
+        run("cycle", native, native, false);
+        run("v2", old, old, true);
+        if (!finish && !center) {
+            run("v2at", native, old, false);
+            run("factor", native, native, false);
+            run("off", native, native, false);
+            run("short", native, native, false);
+            run("tree", native, native, false);
+            const auto knobs = FractalShark::LAv3::ConstructionParameters(LAParameters{});
+            const Construction<Sample, M> trained(*orbit, native, knobs, train);
+            for (bool finer : {true, false}) {
+                Table custom{knobs, AddPointOptions::DontSave, L"", L""};
+                const auto cuts = finer ? trained.Refine(2, 0, nullptr) : trained.Regroup(8, 0);
+                builder.Emit(cuts, custom, nullptr);
+                run(finer ? "split" : "fan8", custom, native, false);
+            }
+        }
+        for (int g : {3, 2}) {
+            auto &base = g == 3 ? native : old;
+            const auto settings =
+                g == 3 ? FractalShark::LAv3::ConstructionParameters(LAParameters{}) : LAParameters{};
+            const auto build = [&](int p, int q) {
+                auto tuned = settings;
+                tuned.AdjustLAThresholdScaleExponent(p - settings.GetLAThresholdScaleExp());
+                tuned.AdjustLAThresholdCScaleExponent(q - settings.GetLAThresholdCScaleExp());
+                Table changed{tuned, AddPointOptions::DontSave, L"", L""};
+                changed.GenerateApproximationData(*orbit, radius, false);
+                ASSERT_TRUE(changed.IsValid());
+                const auto id = std::to_string(g) + "-" + std::to_string(-p);
+                if (p != q) {
+                    run("axis" + id + "-" + std::to_string(-q), changed, base, false);
+                    return;
+                }
+                run("key" + id, changed, changed, true);
+                if (!finish && !center) {
+                    run("row" + id, changed, base, false);
+                    run("at" + id, base, changed, false);
+                    if (g == 3 && p >= -22 && p % 2 == 0)
+                        run("cross" + id, changed, old, false);
+                    if (g == 3 && (p == -20 || p == -16)) {
+                        run("factor" + id, changed, changed, false);
+                        // Keep the transform fixed. Restore both gates on
+                        // longer rows, then restore all composite gates.
+                        // Row-local C checks still apply after a reset.
+                        ASSERT_EQ(changed.GetLAStageCount(), base.GetLAStageCount());
+                        for (bool rawOnly : {false, true}) {
+                            for (uint32_t s = 0; s < changed.GetLAStageCount(); ++s) {
+                                auto &stage = changed.GetLAStages()[s];
+                                const auto &other = base.GetLAStages()[s];
+                                ASSERT_EQ(stage.MacroItCount, other.MacroItCount);
+                                for (uint32_t j = 0; j < stage.MacroItCount; ++j) {
+                                    auto &row = changed.GetLAs()[stage.LAIndex + j];
+                                    const auto &prev = base.GetLAs()[other.LAIndex + j];
+                                    ASSERT_EQ(row.LAi.StepLength, prev.LAi.StepLength);
+                                    constexpr uint32_t ShortRow = 8;
+                                    if (row.LAi.StepLength > ShortRow || (rawOnly && s != 0)) {
+                                        row.LAThreshold = prev.LAThreshold;
+                                        row.LAThresholdC = prev.LAThresholdC;
+                                    }
+                                }
+                                stage.LAThresholdC = changed.GetLAs()[stage.LAIndex].LAThresholdC;
+                            }
+                            run((rawOnly ? "raw8-" : "len8-") + id, changed, base, false);
+                        }
+                    }
+                }
+            };
+            for (int exponent = -28; exponent <= -12; ++exponent) {
+                // Complete the HDR sweep at both viewport edges. Limit
+                // additional controls to the two predeclared widened gates.
+                const bool shortList = center || (finish && (g == 2 || std::is_same_v<Sample, M>));
+                if (exponent == -24 || (shortList && exponent != -20 && exponent != -16))
+                    continue;
+                build(exponent, exponent);
+            }
+            if (!finish && !center && g == 3)
+                for (int exponent : {-22, -20, -18, -16, -14, -12}) {
+                    build(exponent, -24);
+                    build(-24, exponent);
+                }
+        }
+    }
+    ASSERT_TRUE(out.good());
+}
+
+void
+BalanceView(size_t view)
+{
+    if (!TestFramework::CurrentOptions().ExportCpuProofTraces)
+        return;
+    CaptureBalance<HDRFloat<float>, float>(view, "hdr32", BalanceMode::Sweep);
+    CaptureBalance<HDRFloat<double>, double>(view, "hdr64", BalanceMode::Sweep);
+}
+
+} // namespace
+
+TEST(LAv3Balance5) { BalanceView(5); }
+TEST(LAv3Balance14) { BalanceView(14); }
+TEST(LAv3Balance28) { BalanceView(28); }
+TEST(LAv3Balance25) { BalanceView(25); }
+
+// Direct recurrence on precisely the same grid as the timing panels. Zero
+// encodes an unfinished lane, including a budget exhausted before escape.
+void
+BalanceDirect(size_t view)
+{
+    MPIRPrecision restore(HighPrecision::defaultPrecisionInBits());
+    Fractal fractal(8, 8, nullptr, false, UINT64_MAX, true, GpuMode::Disabled);
+    fractal.GetRenderPool()->Drain();
+    fractal.SetResultsAutosave(AddPointOptions::DontSave);
+    SetStudyView(fractal, view);
+    const auto cap = fractal.GetNumIterations<uint32_t>();
+    const auto bits = std::max<uint64_t>(256, fractal.GetPtz().GetMinX().precisionInBits() + 64);
+    // Twelve million direct updates cover many exterior View 28
+    // samples and still place a useful lower bound on long-lived lanes.
+    const auto limit = view == 14 ? 1024u : view == 28 ? 12'000'000u : cap;
+    std::ofstream out(RenderTests::OutputDirectory() / ("balance-" + std::to_string(view) + ".direct"));
+    for (uint32_t aa : {1u, 4u}) {
+        if (aa == 4 && view != 14)
+            continue;
+        const auto columns = (fractal.GetRenderWidth() * aa + 15) / 16;
+        const auto bands = fractal.GetRenderHeight() * aa / 2;
+        for (bool train : {true, false}) {
+            std::vector<std::pair<size_t, size_t>> points;
+            BalanceWarps(view, train, columns, bands, [&](size_t col, size_t band) {
+                for (size_t lane = 0; lane < 32; ++lane)
+                    points.emplace_back(col * 16 + lane % 16, band * 2 + lane / 16);
+            });
+            for (const auto precision : {bits, bits + 192}) {
+                const auto counts = ReplayDirect(fractal, aa, points, precision, cap, limit);
+                out << view << ' ' << aa << ' ' << (train ? "train" : "test") << ' ' << cap << ' '
+                    << limit << ' ' << precision;
+                for (size_t i = 0; i < points.size(); ++i)
+                    out << ' ' << points[i].first << ' ' << points[i].second << ' ' << counts[i];
+                out << std::endl;
+                ASSERT_TRUE(out.good());
+            }
+        }
+    }
+}
+
+TEST(LAv3BalanceDirect)
+{
+    if (TestFramework::CurrentOptions().ExportCpuProofTraces)
+        for (size_t view : {5, 25, 28, 14})
+            BalanceDirect(view);
+}
+
+TEST(LAv3BalancePlain)
+{
+    if (TestFramework::CurrentOptions().ExportCpuProofTraces) {
+        CaptureBalance<float, float>(25, "fp32", BalanceMode::Sweep);
+        CaptureBalance<double, double>(25, "fp64", BalanceMode::Sweep);
+    }
+}
+
+TEST(LAv3BalanceCenter)
+{
+    if (TestFramework::CurrentOptions().ExportCpuProofTraces) {
+        CaptureBalance<HDRFloat<float>, float>(25, "hdr32", BalanceMode::Center);
+        CaptureBalance<HDRFloat<double>, double>(25, "hdr64", BalanceMode::Center);
+    }
+}
+
+TEST(LAv3BalanceComplete)
+{
+    if (TestFramework::CurrentOptions().ExportCpuProofTraces) {
+        CaptureBalance<float, float>(25, "fp32", BalanceMode::Complete);
+        CaptureBalance<double, double>(25, "fp64", BalanceMode::Complete);
+        CaptureBalance<HDRFloat<float>, float>(25, "hdr32", BalanceMode::Complete);
+        CaptureBalance<HDRFloat<double>, double>(25, "hdr64", BalanceMode::Complete);
+    }
+}
+
+namespace {
 
 enum class Study { Grid, Coverage, Spatial, Search, Refine, Validate };
 

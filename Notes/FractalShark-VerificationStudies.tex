@@ -3249,3 +3249,301 @@ scan summaries. These distances concern sampled scan lines only.
 The command \code{--route} takes the format, native validation
 directory, and direct witness directory and reports all three
 types of cost, count, and crossing information.
+
+\subsection{Skipping work at the same precision}
+\label{subsec:balance-skip}
+
+An extra LA evaluation can cost several scattered table reads. Avoiding
+a whole run is attractive if the remaining work starts at exactly the
+same machine state. The equal-length AT argument in
+\cref{subsec:proof-tail-evidence} counts returns. In LA the lengths
+can differ, so the quantity that must be conserved is physical time.
+
+\paragraph{Repeated resets.}
+Fix the parameter, arithmetic site and table. Let \(x\) contain
+the stage, slot, displacement representation and any other state
+used by the next transition. An accepted step from \(x\) to \(y\)
+costs \(d>0\) physical updates. Write \(R(f,x)\) for execution with
+\(f\) updates left. A step whose eligibility depends on fuel only
+through the fit test satisfies
+\[
+ R(d+f,x)=R(f,y).
+\]
+\code{Balance.machineFit} proves the identity for a traversal that
+hands every rejection and every short final row to the original
+continuation. The callback receives the current state and all
+remaining fuel. It can therefore perform normal descent.
+
+\code{Balance.Path} records accepted transitions and sums their
+lengths. Induction gives \(R(P+f,x)=R(f,y)\) for a path of total
+length \(P\) (\code{replay}). If \(y=x\) and \(P>0\), write
+\(f=\lfloor f/P\rfloor P+f\bmod P\). Applying the path identity
+once per complete lap gives
+\begin{equation}
+ R(f,x)=R(f\bmod P,x).
+ \label{eq:balance-reset}
+\end{equation}
+\code{cycle} also checks that the skipped work fits. For example,
+two rows of lengths three and eight cost eleven updates together.
+With seventeen updates left, one complete lap and the first row
+of the next leave three for fallback (\code{exampleCycle}).
+The theorem \code{selective} allows the optimization to be disabled
+for an entire table.
+
+The test observer compares the full finite displacement after
+reconstruction and reset to slot zero at the same stage. It saves at
+reset ordinals \(1,2,4,\ldots\), compares before replacement and
+keeps the physical count at the saved reset. Descending invalidates
+the checkpoint. Whole-period skipping requires bitwise equality
+including signed zeros and HDR exponents. It assumes deterministic
+execution and no independent dependence on the absolute counter.
+The comparison in \eqref{eq:balance-reset} preserves the original
+finite execution, including any errors that execution already had.
+It establishes no periodicity of the exact critical orbit.
+
+\paragraph{Avoiding a comparison or a loop boundary.}
+At a nonterminal LA endpoint write \(x=Z+d+e\), with
+\(\|e\|_\infty\le h\) for reconstruction. The triangle inequality
+gives \(\|x\|_\infty\ge\|Z\|_\infty-\|d\|_\infty-h\).
+Thus \(\|Z\|_\infty\ge2\|d\|_\infty+h\) excludes the strict LA
+reset comparison (\code{noReset}). The sentinel still forces reset.
+
+For the scalar comparison recall the arithmetic allowances in
+\cref{subsec:la-v3-fast-tail}. Suppose
+\(0<u\le4,\ u\le\|Z\|_\infty\le2u\), and the reconstruction
+allowance is \(u/8\). With \(\|d\|_\infty\le9u/32\),
+\[
+ 19u/32\le\|x\|_\infty\le77u/32.
+\]
+Even allowing \(u^2/16\) error in each squared norm, the lower
+bound \((19u/32)^2-u^2/16\) exceeds
+\(2(9u/32)^2+u^2/16\). The upper bound
+\(2(77u/32)^2+u^2/16\) is below \(256\).
+\code{wider} checks both comparisons. Testing the additional
+interval above \(u/4\) would require mantissa information.
+
+For \(k\) consecutive hits, \code{chunk} iterates
+\code{ScalarScreen.\allowbreak same\_\allowbreak successor}.
+The cursor advances
+by \(k\), and restarting the ordinary loop there gives the same
+result for every remaining fuel. The \(k\) displacement updates
+and reads are still necessary. With \(G\) disjoint groups in
+\(n\) rounds, at most \(G(k-1)\le n-G\) internal boundaries
+disappear (\code{chunkCeiling}). The capture counts groups of
+two, four and eight using consecutive unanimous warp rounds.
+The counts bound opportunities and assume no latency saving.
+
+\subsection{Gate changes and repeated resets in native tables}
+\label{subsec:balance-study}
+
+The question is whether lowering work requires accepting a less
+accurate orbit. The test-only \code{LAv3Balance} fixtures compare
+two distinct changes. Widening both linear scales changes the
+domain proved in \cref{subsec:proof-dial}. Replaying a reset cycle
+instead preserves the execution by \eqref{eq:balance-reset}.
+No GPU timing enters this comparison.
+
+\paragraph{What is held fixed.}
+Each run uses the preset iteration limit, an uncompressed host
+reference and the native constructor for one format. LA~v2 uses
+detection exponents \((-6,-3)\), LA~v3 uses \((-2,-5)\).
+The default scale exponents are \((-24,-24)\). Repeated
+\code{H} adjustments move both scales together. The checker
+compares all seventeen integer settings from \(-28\) through
+\(-12\), including the tighter direction. Each setting can affect
+both the rows and the transform selected at construction.
+
+The \code{key} rows rebuild both. The \code{row} and \code{at}
+controls change only one side of the handoff. The \code{axis}
+controls move one scale at a time. The \code{cross} control retains
+the LA~v2 transform on changed LA~v3 rows. Other trials disable AT,
+use a shorter eligible return, factor its constant, or build the
+return by balanced composition. Row trials split training rejections,
+regroup by eight, or widen only lengths through eight, optionally
+restricted to Stage~0. The last two preserve the layout and retain
+the row offset comparison. All are offline controls.
+
+The raster is \(1080\times1080\) except for View~28 at
+\(768\times320\). Views 5, 14 and 28 use three training and four
+disjoint holdout warps. View~14 also uses AA4. View~25 uses one
+warp on each edge, with a separate center stress warp. Every warp
+covers two rows of sixteen samples. The broad sweep stops scalar
+observation after 32,768 attempts per lane. A separate View~25
+edge capture completes all common HDR settings, plus selected
+plain and LA~v2 controls. An unfinished endpoint supplies no
+escape observation.
+
+\paragraph{Independent evidence and diagnostics.}
+The two MPIR runs of \cref{subsec:la-v3-accuracy} use exactly the
+same sample indices. Here the direct budget on View~28 is
+12,000,000 updates. View~14 retains a 1,024-update budget at
+over 21,000 bits of precision. The checker labels comparison with
+the original wide run as a proxy whenever direct endpoints are
+missing. It reports the additional one-sided test of
+\cref{subsec:proof-window} separately. Agreement between two finite
+MPIR precisions is empirical evidence.
+
+For completed pairs the checker reports absolute and relative
+errors at the median, 95th and 99th percentiles and the maximum.
+The raw tail counts use strict relative errors over 1, 10 and
+100 percent. A separate ten percent diagnostic compares the first
+three quantiles to the matching default after allowing one count,
+with no increase in cap mismatches. For spatial evidence it matches
+rising and falling crossings of powers of two and the cap, in both
+directions, within each complete strip. A second measurement
+uses three quartiles of the reference counts on each varying
+strip, so that fine detail between powers of two also contributes.
+The two measurements are checked separately. Missing crossings have
+their own count. A spatial exception requires matches for both
+runs, no extra missing crossings or cap errors, and worst distance
+within one additional pixel of the default. A strip with no
+crossings cannot demonstrate alignment.
+
+\paragraph{Cost and reproducibility.}
+The exposure prices in \cref{subsec:la-v3-coverage} charge both
+algorithms for the same classes of table and scalar access.
+LA~v3 pays for AT probes, checkpoints, hit processing and the
+separate maxima before and after a hit. The scalar screen costs
+36 per HDR round and four per mixed round, with 64 credited only
+on unanimous hits. For a cycle replay the model adds two per
+LA delivery, twenty per probing lane and eighty per usable hit.
+These are instruction equivalents. The checker reconstructs
+successor sectors from the cursor and ordered resets. It compares
+observed costs with an additional charge for scalar rounds needed
+to reach common endpoints. A handoff past an escape forfeits
+scalar savings in that warp. The charge does not repair the
+trajectory or predict the cost of recovering a missed escape.
+
+The capture command uses the test runner with the following options.
+\begin{lstlisting}
+FractalSharkTest --filter "LAv3Balance*" --export-cpu-proof-traces
+\end{lstlisting}
+The
+\code{la-construction-check} mode \code{--balance} accepts a
+narrow and wide \code{.balance} pair and an optional matching
+\code{.direct} file. The first-jump witness decodes the widened
+binary mantissas and exponents as dyadic rationals, checks the
+two row gates and reports upper binary exponents for preparation
+and delivery residuals. It covers one lane per panel. The checker
+trusts the host reference, construction, event counts and reported
+machine values. It does not infer a full numerical certificate
+from this witness.
+
+\paragraph{A decision on common scales.}
+The \code{--balance-defaults} mode takes the capture directory.
+For each of five price scenarios let \(r_i\) be the guarded
+work ratio of a panel to its own LA~v3 default. Each view and
+each format have equal weight. Each of the two View~14 grids
+has weight one and each other panel has weight two.
+For \(W=\sum_i w_i\), the two cost tests are
+\[
+ \prod_i r_i^{w_i}\le(95/100)^W,\qquad
+ \max_i r_i\le102/100 .
+\]
+The checker cross-multiplies the integer prices before rounding
+the geometric mean for display. It uses direct endpoints for
+complete panels and the original HDR64 proxy for a whole panel
+when any direct endpoint is missing. Proxy panels cannot settle
+the accuracy decision. Separate per-setting reports retain the
+partial MPIR results as well.
+
+\begin{table}[htbp]
+\centering
+\small
+\begin{tabular}{rrrrrrr}
+\hline
+ & \multicolumn{2}{c}{Training (\%)} & \multicolumn{2}{c}{Holdout (\%)}
+ & \multicolumn{2}{c}{View 25 holdout}\\
+Exponent & Mean & Worst & Mean & Worst & Over 10\% & Late\\
+\hline
+\(-28\) & 117.1 & 135.2 & 121.1 & 159.7 & 12/0 & 0/0 \\
+\(-27\) & 118.5 & 183.4 & 123.8 & 225.6 & 11/1 & 0/0 \\
+\(-26\) & 109.2 & 128.2 & 118.4 & 169.2 & 12/1 & 0/0 \\
+\(-25\) & 102.5 & 105.9 & 114.2 & 155.5 & 12/2 & 0/0 \\
+\(-24\) & 100.0 & 100.0 & 100.0 & 100.0 & 12/1 & 3/0 \\
+\(-23\) & 96.1 & 100.0 & 99.9 & 112.8 & 11/2 & 9/1 \\
+\(-22\) & 101.6 & 185.5 & 90.3 & 100.1 & 13/3 & 9/0 \\
+\(-21\) & 94.9 & 140.0 & 88.8 & 100.0 & 14/3 & 8/0 \\
+\(-20\) & 91.8 & 185.1 & 92.0 & 114.7 & 13/3 & 10/3 \\
+\(-19\) & 67.5 & 100.0 & 88.4 & 109.7 & 13/5 & 14/7 \\
+\(-18\) & 83.8 & 121.9 & 85.9 & 110.1 & 13/3 & 17/5 \\
+\(-17\) & 80.3 & 116.7 & 85.8 & 123.8 & 14/5 & 16/7 \\
+\(-16\) & 76.7 & 114.8 & 81.5 & 106.9 & 9/10 & 17/15 \\
+\(-15\) & 73.7 & 116.6 & 77.8 & 107.1 & 13/8 & 17/16 \\
+\(-14\) & 70.9 & 115.8 & 74.2 & 103.5 & 12/12 & 16/19 \\
+\(-13\) & 67.1 & 115.1 & 71.6 & 103.7 & 10/12 & 18/19 \\
+\(-12\) & 64.6 & 141.3 & 68.0 & 102.0 & 15/11 & 19/17 \\
+\hline
+\end{tabular}
+\caption[Joint scale sweep]{Guarded work compared with the default
+at the same precision. Means use central prices. Worst entries
+cover every panel and price. The final columns give counts out
+of 32 on the right edge, HDR32/HDR64, for relative errors above
+ten percent and handoffs past the direct escape.}
+\label{tab:balance-scales}
+\end{table}
+
+Only \(-19\) passes both work tests on training. Its worst
+holdout regression is \(9.7\%\). The holdout choices \(-22,-21\)
+and \(-12\) fail on training. None qualifies as a common default.
+The comparison in \cref{tab:balance-scales} also shows why a fast observed run
+can be misleading. At \(-16\) on the View~25 HDR64 right edge,
+the observed ratio is \(0.069\). The guarded ratio is \(1.065\),
+with 15 handoffs past the MPIR escape. The affected lanes cannot
+recover their missed escape by continuing scalar perturbation.
+
+\paragraph{Count and spatial evidence by view.}
+On View~5 no holdout count exceeds ten percent relative error at
+the default or at \(-16\). Changes can still fail the quantile
+diagnostic. A spatially promising exception in HDR32 is \(-21\),
+with guarded work \(85.5\%\), two missing local crossings versus
+three and worst matched distance five samples versus four.
+For HDR64 at \(-17\) the work is \(65.1\%\). Both the default
+and this setting have three missing local crossings and a worst
+distance of three samples, although absolute p95 increases from
+25 to 78 iterations. Changing just the prepared scale to \(-16\)
+reproduces almost all the reduction of the joint change on this
+view. Moving only the parameter scale leaves work unchanged.
+
+View~14 has no completed direct endpoints. Its fast AT execution
+makes even a small extra per-reset cost visible. On View~25,
+the default HDR64 right edge has one of 32 relative errors over
+ten percent. At \(-22\) it has three. The power-of-two distances
+look unchanged, but the worst matched local crossing moves from
+one to eight samples. The central and edge workloads therefore
+need separate interpretation.
+
+On View~28 the MPIR runs agree on 96 holdout escapes.
+All 96 default HDR32 results exceed ten percent relative error.
+The other 32 results are more than ten percent short even
+against the direct lower bound. The 32 cap differences relative
+to HDR64 remain proxy differences. The default HDR64 run itself
+misses one of the 96 resolved counts by over ten percent.
+Replacing the HDR32 transform by the LA~v2 transform with
+unchanged LA~v3 rows leaves 33 large errors on the resolved
+subset and no early violations on the rest. Disabling AT leaves
+eight large errors, at \(3.60\) times the observed work. Neither
+balanced composition nor factoring the constant resolves the
+96 errors. The transform choice is a separate numerical issue
+from the two row thresholds.
+
+\paragraph{Where reset replay helps.}
+In the View~25 warp starting at \((528,540)\), every lane finds
+a repeat in both HDR formats. Replay reduces issued LA deliveries
+from 109,942,294 to 1,933,294 in HDR32 and from 109,941,802 to
+3,932,802 in HDR64. The modeled cost ratios are \(0.0178\) and
+\(0.0362\). The test compares count, cursor and displacement bits
+against the native handoff before running the scalar suffix.
+The checker also compares completed endpoints, suffix rounds,
+workspace events and successor sectors. Both center runs reach
+the configured cap. The edge warps find no usable repeat, with
+less than \(0.3\%\) extra observed HDR work under central prices.
+
+On View~14 the extra probes instead cost \(8.2\)--\(14.1\%\)
+across the two formats and grids. Selecting replay only on tables
+without a usable AT retains the center reduction and uses the
+unmodified traversal for Views 5, 14 and 28 in this sample.
+The table property is available before any pixel evaluation.
+The result is specific to these warps. A CUDA implementation
+would also have to account for checkpoint register pressure,
+occupancy, and warp scheduling.

@@ -1,4 +1,5 @@
 import FractalSharkProofs.ReferenceOrbit.GPU.Research.Halley
+import FractalSharkProofs.ReferenceOrbit.GPU.Research.Control
 
 /-! Run from FractalSharkLean. This driver proposes fixed-point candidates.
 Only Disk.acceptPair has acceptance authority. The clipped curvature path
@@ -97,6 +98,9 @@ def viewFive (goal : Nat) : IO Unit := do
   IO.println s!"goal={goal} adaptiveNewton={control.passes.map Prod.fst} accepted=true"
   if goal == 267 then
     run "Newton" [(459,.newton)] (some false)
+    for width in [24,32,48] do
+      run s!"H{width} single" [(459,.halley width)] none
+      run s!"H{width} then Newton" [(459,.halley width),(459,.newton)] none
     for w in [53:65] do
       run s!"H{w}" [(459,.halley w)] (some (decide (61 ≤ w)))
     run "H53 twice" (List.replicate 2 (459,.halley 53)) (some true)
@@ -143,8 +147,110 @@ def deep (certify : Bool) : IO Unit := do
   compareTrial period seed check "View 14 Newton" [(bits,.newton)] none
   compareTrial period seed check "View 14 H256" [(bits,.halley 256)] none
 
+namespace ControllerStudy
+
+-- Exact floor(log2(a/b)) for positive inputs. Zero is tested separately.
+def expRatio (a b : Nat) : Int :=
+  let k := (a.log2 : Int)-b.log2
+  if a <<< (-k).toNat < b <<< k.toNat then k-1 else k
+
+structure Pass where
+  point : Parameter
+  usedH : Bool
+  e : Int
+  zero : Bool
+  small : Bool
+
+-- Charge curvature even if the gate rejects its use. Preserve low
+-- coordinate bits when a low-precision proposal updates the host center.
+def observe (p goal bits : Nat) (x : Parameter) (w : Option Nat) : Option Pass := do
+  let (z,d,h) ← endpoint p bits (w.map Step.halley |>.getD .newton) (View.encode bits x)
+  let sq := fun v => (View.square v).natAbs
+  let dd := sq d
+  if dd == 0 then none
+  let num := sq z*sq h
+  let gate := w.isSome && (num == 0 || expRatio num (dd*dd) ≤ -12)
+  let b := twiceProduct d d
+  let u := twiceProduct z h
+  let den : Point := ⟨b.x-u.x/2,b.y-u.y/2⟩
+  let ok := gate && den != View.zero
+  let delta := if ok then View.correction bits (twiceProduct z d) den else View.correction bits z d
+  let step := View.decode bits delta
+  let e := expRatio (sq delta) (1 <<< (2*bits))
+  let err := sq delta ^ 2 * sq h
+  -- Without curvature, require a zero correction or an independently
+  -- small step at the target. No zero-curvature shortcut is inferred.
+  let small := if w.isSome then err == 0 || expRatio err (dd <<< (4*bits)) ≤ -2*(goal:Int)
+    else sq delta == 0 || e ≤ -2*(goal:Int)
+  return ⟨⟨x.x-step.x,x.y-step.y⟩,ok,e,delta == View.zero,small⟩
+
+-- Zero-gap, equal-width matrix proxy. The actual derivative width, tiny
+-- path, chunking, conversions, check and recovery must be priced separately.
+def cost (bits : Nat) : Option (Nat × Nat × Nat) := do
+  let s ← Schedule.capacity (((bits+31)/32))
+  let n := Production.active s bits
+  let (_,work) ← Architectures.base true s n 0
+  return (n,work.butterflies,work.sync)
+
+def run (period goal : Nat) (seed : Parameter) (check : Parameter → Bool)
+    (width : Option Nat) (recovery : Bool) : IO Bool := do
+  let mut x := seed
+  let mut prev := none
+  let mut active := if recovery then goal else Control.first goal
+  let mut history := #[]
+  let mut first := 0
+  let mut hCount := 0
+  let mut stopped := false
+  for i in [1:33] do
+    let some pass := observe period goal active x width | break
+    history := history.push active
+    if pass.usedH then hCount := hCount+1
+    x := pass.point
+    -- The pre-correction scan is an offline oracle. Its result never
+    -- controls the iteration or displaces the mandatory final correction.
+    if first == 0 && check x then first := i
+    if (active == goal && pass.small) || Control.early goal active pass.e pass.zero recovery then
+      stopped := true
+      break
+    active := if recovery then goal else Control.next goal active pass.e prev pass.zero
+    prev := some pass.e
+  let finalBits := Control.finalWidth goal
+  let ok := stopped && (proposal period finalBits .newton x).any (fun t => check t.1)
+  let mut counts := #[]
+  let mut total := 0
+  let mut joins := 0
+  for bits in (if stopped then history.push finalBits else history) do
+    let some (n,b,j) := cost bits | throw (IO.userError "unsupported precision")
+    counts := counts.push n
+    total := total+b
+    joins := joins+j
+  IO.println s!"period={period} goal={goal} curvature={width} full={recovery} used={hCount} firstCheck={first} beforeFinal={history} final={if stopped then finalBits else 0} limbs={counts} bflyPerStepSum={total} joinsPerStepSum={joins} accepted={ok}"
+  (← IO.getStdout).flush
+  return ok
+
+def study : IO Unit := do
+  for (p,goal,start) in [
+      (2,256,(⟨-1001/1000,0⟩ : Parameter)), (3,256,⟨-123/1000,745/1000⟩),
+      (43,512,⟨-0.7431325047313953,0.1317911288697174⟩),
+      (256,4096,⟨-1.40114632582694617864728823871260634766,0⟩),
+      (1024,8192,⟨-1.40115478254661784121861253772186469868,0⟩),
+      (View.period,512,View.center),(View.period,8192,View.center)] do
+    let mut base := start
+    for _ in [:16] do
+      let some (b,k,_) := proposal p (goal+192) .newton base | throw (IO.userError "control baseline")
+      base := b
+      if k > goal+32 then break
+    let check ← checker p goal (goal+384) base
+    let reference ← run p goal start check (some 53) true
+    if !reference then throw (IO.userError "full-width common-disk control failed")
+    for w in [none,some 53,some 128,some 0] do
+      let _ ← run p goal start check w false
+
+end ControllerStudy
+
 def main (args : List String) : IO Unit := do
   match args with
+  | ["--control"] => ControllerStudy.study
   | ["14"] => deep true
   | ["14-pilot"] => deep false
   | ["8094"] => viewFive 8094
@@ -155,6 +261,16 @@ def main (args : List String) : IO Unit := do
       let some (base,_) := simulate p start (List.replicate 8 (432,.newton))
         | throw (IO.userError "simple baseline")
       let check ← checker p 256 512 base
+      for width in [24,53,128] do
+        -- Price only the first independently certified prefix. The scan
+        -- is shared for this experiment, never inferred from the update.
+        let mut x := start
+        for i in [1:9] do
+          let some (y,_,_) := proposal p 432 (.halley width) x | break
+          x := y
+          if check x then
+            IO.println s!"period={p} H{width} first verified prefix={i}"
+            break
       compareTrial p start check "H128" (List.replicate 6 (432,.halley 128)) (some true)
     viewFive 267
-  | _ => throw (IO.userError "expected no arguments, 8094, 14-pilot or 14")
+  | _ => throw (IO.userError "expected no arguments, --control, 8094, 14-pilot or 14")

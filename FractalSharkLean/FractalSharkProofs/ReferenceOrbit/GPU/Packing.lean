@@ -5,8 +5,9 @@ public import Mathlib.Basic.Real.Basic
 import Mathlib.Tactic.Linarith
 import Mathlib.Tactic.Ring
 
-/-! The B16 input packer and the output mantissa window. The input packer's
-specialized multiplier folds a product of at most 80 bits directly. -/
+/-! The input packer and the output mantissa window. The input packer's
+specialized multiplier currently uses at most 86 bits. The arithmetic proof
+also covers the wider candidate products up to 95 bits. -/
 
 @[expose] public section
 
@@ -30,9 +31,9 @@ theorem fold_mod (x : ℕ) : fold x % prime = x % prime := by
   change (lo x + hi x * foldWeight) % prime = (lo x + hi x * radix) % prime at h
   simpa only [fold, he] using h
 
-/-- A 16-bit coefficient times a 64-bit residue can overflow the first
+/-- A coefficient of up to 31 bits times a 64-bit residue can overflow the first
 folded sum. Folding that carry leaves a word strictly below the radix. -/
-theorem second_fold_fits (x : ℕ) (hx : x < radix + 65536 * foldWeight) :
+theorem second_fold_fits (x : ℕ) (hx : x < radix + 2147483648 * foldWeight) :
     fold x < radix := by
   by_cases h : x < radix
   · simp [fold, hi, lo, Nat.div_eq_of_lt h, Nat.mod_eq_of_lt h, h]
@@ -50,15 +51,15 @@ def scaledB16 (a b : ℕ) : ℕ :=
   let result := fold (fold (a * b))
   if prime ≤ result then result - prime else result
 
-theorem scaled_b16_eq (a b : ℕ) (ha : a < 65536) (hb : b < radix) :
+theorem scaled_wide_eq (a b : ℕ) (ha : a < 2147483648) (hb : b < radix) :
     scaledB16 a b = a * b % prime := by
   have hr : 0 < radix := by decide
-  have hp : hi (a * b) < 65536 :=
+  have hp : hi (a * b) < 2147483648 :=
     (Nat.div_lt_iff_lt_mul hr).mpr (Nat.mul_lt_mul_of_lt_of_lt ha hb)
   have hl : lo (a * b) < radix := Nat.mod_lt _ hr
   have hw : 0 < foldWeight := by decide
   have hm := Nat.mul_lt_mul_of_pos_right hp hw
-  have hx : fold (a * b) < radix + 65536 * foldWeight := Nat.add_lt_add hl hm
+  have hx : fold (a * b) < radix + 2147483648 * foldWeight := Nat.add_lt_add hl hm
   let result := fold (fold (a * b))
   have hfits : result < radix := second_fold_fits _ hx
   have hbelow : radix < 2 * prime := by decide
@@ -71,6 +72,10 @@ theorem scaled_b16_eq (a b : ℕ) (ha : a < 65536) (hb : b < radix) :
       Nat.mod_eq_of_lt (show result - prime < prime by omega)]
   · have hr' : result < prime := Nat.lt_of_not_ge hp'
     rw [ite_eq_right hp', Nat.mod_eq_of_lt hr']
+
+theorem scaled_b16_eq (a b : ℕ) (ha : a < 65536) (hb : b < radix) :
+    scaledB16 a b = a * b % prime :=
+  scaled_wide_eq a b (by omega) hb
 
 /-- A residual bit shift can extend the B16 support by one coefficient.
 Whole B16 shifts leave the existing number of coefficients unchanged. -/

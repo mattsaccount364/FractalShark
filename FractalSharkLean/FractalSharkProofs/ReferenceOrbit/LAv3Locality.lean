@@ -71,6 +71,66 @@ theorem layout (w n : ℕ) :
 theorem mapping {α β : Type} (pixel : α → β) (order : Equiv.Perm α) (i : α) :
     (pixel ∘ order) (order.symm i) = pixel i := by simp
 
+/-! Model the actual implicit consecutive flag. A transition can inspect
+all rounded state including the two references. The only extra state is the
+optional endpoint. Neither a stage descent nor a reset may retain it. -/
+structure Pixel (D : Type) where
+  level : ℕ
+  slot : ℕ
+  count : ℕ
+  delta : D
+
+inductive Action (D : Type) where
+  | stop
+  | descend (child : ℕ)
+  | reset (length : ℕ) (delta : D)
+  | advance (length : ℕ) (delta : D)
+
+-- The row decision incorporates the remaining fuel, DC and DZ admission,
+-- rounding, and terminal sentinel test. The final cursor and delta are
+-- part of the result even when scalar PT happens to give equal counts.
+def traverse {D R : Type} (table : ℕ → ℕ → R)
+    (row : Pixel D → R → R → Action D) (reuse : Bool) :
+    ℕ → Pixel D → Option R → Pixel D
+  | 0, s, _ => s
+  | n+1, s, saved =>
+    let here := saved.getD (table s.level s.slot)
+    let endpoint := table s.level (s.slot+1)
+    match row s here endpoint with
+    | .stop => s
+    | .descend j => traverse table row reuse n { s with level := s.level-1, slot := j } none
+    | .reset k d => traverse table row reuse n { s with slot := 0, count := s.count+k, delta := d } none
+    | .advance k d =>
+      traverse table row reuse n { s with slot := s.slot+1, count := s.count+k, delta := d }
+        (if reuse then some endpoint else none)
+
+/-- For every finite traversal prefix, the producer already fetched the
+next slot's exact value in the same immutable stage. No equality check
+or floating comparison is needed to reestablish the invariant. -/
+theorem traverse_eq {D R : Type} (table : ℕ → ℕ → R)
+    (row : Pixel D → R → R → Action D) (n : ℕ) (s : Pixel D) (saved : Option R)
+    (valid : saved = none ∨ saved = some (table s.level s.slot)) :
+    traverse table row true n s saved = traverse table row false n s none := by
+  induction n generalizing s saved with
+  | zero => rfl
+  | succ n ih =>
+    have read : saved.getD (table s.level s.slot) = table s.level s.slot := by
+      rcases valid with rfl | rfl <;> rfl
+    simp only [traverse, read, Option.getD_none, ↓reduceIte, Bool.false_eq_true]
+    cases row s (table s.level s.slot) (table s.level (s.slot+1)) with
+    | stop => rfl
+    | descend => exact ih _ _ (Or.inl rfl)
+    | reset => exact ih _ _ (Or.inl rfl)
+    | advance => exact ih _ _ (Or.inr rfl)
+
+/-- Any common AT initialization and any deterministic PT tail, including
+the full bit pattern of a paired mantissa, yield the same observable. -/
+theorem handoff {I D R O : Type} (init : I → Pixel D) (tail : Pixel D → O)
+    (table : ℕ → ℕ → R) (row : Pixel D → R → R → Action D) (n : ℕ) (i : I) :
+    tail (traverse table row true n (init i) none) =
+    tail (traverse table row false n (init i) none) :=
+  congrArg tail (traverse_eq table row n (init i) none (Or.inl rfl))
+
 end Locality
 
 end

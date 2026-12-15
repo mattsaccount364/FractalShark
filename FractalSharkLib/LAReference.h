@@ -19,6 +19,18 @@ template <typename IterType, class Float> class LAStageInfo;
 
 class RefOrbitCalc;
 
+// Explicitly attached only to a study table in the CUDA test runner. Durations
+// are in nanoseconds. Assembly is contained in the stage-zero measurement.
+struct LAConstructionStudy {
+    uint64_t StageZero{};
+    uint64_t Merge{};
+    uint64_t Composition{};
+    uint64_t Transform{};
+    size_t Ranges{};
+    size_t CopiedRows{};
+    bool Identical{true};
+};
+
 template <typename IterType, class T, PerturbExtras PExtras> class RuntimeDecompressor;
 
 template <typename IterType, class T, PerturbExtras PExtras> class PerturbationResults;
@@ -349,6 +361,7 @@ private:
     GrowableVector<LAStageInfo<IterType, Float>> m_LAStages;
 
     BenchmarkData m_BenchmarkDataLA;
+    LAConstructionStudy *m_Study{};
 
     using ConstructionEntry = LAConstructionEntry<IterType, Float, SubType, PExtras>;
     class ConstructionTable {
@@ -398,20 +411,46 @@ private:
             m_Info.PopBack();
         }
         void
-        Append(const ConstructionTable &other)
+        ResizeBoth(size_t size)
         {
-            if (other.GetSize() == 0) {
+            m_Rows.MutableResize(size);
+            m_Info.MutableResize(size);
+        }
+
+        // Keep the coefficient and construction metadata at the same offset.
+        void
+        CopyAt(const ConstructionTable &other, size_t begin)
+        {
+            if (other.GetSize() == 0)
                 return;
-            }
-            const size_t begin = GetSize();
-            m_Rows.MutableResize(begin + other.GetSize());
-            m_Info.MutableResize(begin + other.GetSize());
             std::memcpy(m_Rows.GetData() + begin,
                         other.m_Rows.GetData(),
                         other.GetSize() * sizeof(LAInfoDeep<IterType, Float, SubType, PExtras>));
             std::memcpy(m_Info.GetData() + begin,
                         other.m_Info.GetData(),
                         other.GetSize() * sizeof(LAConstructionInfo<Float>));
+        }
+
+        bool
+        MatchesAt(const ConstructionTable &other, size_t begin) const
+        {
+            return other.GetSize() == 0 ||
+                   (std::memcmp(
+                        m_Rows.GetData() + begin,
+                        other.m_Rows.GetData(),
+                        other.GetSize() * sizeof(LAInfoDeep<IterType, Float, SubType, PExtras>)) == 0 &&
+                    std::memcmp(m_Info.GetData() + begin,
+                                other.m_Info.GetData(),
+                                other.GetSize() * sizeof(LAConstructionInfo<Float>)) == 0);
+        }
+        void
+        Append(const ConstructionTable &other)
+        {
+            if (other.GetSize() == 0)
+                return;
+            const size_t begin = GetSize();
+            ResizeBoth(begin + other.GetSize());
+            CopyAt(other, begin);
         }
     };
 
@@ -471,6 +510,13 @@ private:
                           ConstructionTable &constructionTable);
 
 public:
+    // The caller keeps the observation alive for the duration of construction.
+    void
+    ObserveConstruction(LAConstructionStudy *study)
+    {
+        m_Study = study;
+    }
+
     template <typename PerturbType>
     void GenerateApproximationData(
         const PerturbationResults<IterType, PerturbType, PExtras> &PerturbationResults,

@@ -16,7 +16,10 @@ template <class T, class M> struct Panel {
     T CenterX, CenterY;
     uint32_t Width, Height;
     uint32_t Limit;
+    bool FullRaster;
 };
 
+// Full-resolution counts before palette mapping for a fixed upload.
+template <class T, class M> void Replay(const Panel<T, M> &panel, const std::filesystem::path &output);
 template <class T, class M> void Measure(const Panel<T, M> &panel, const std::filesystem::path &output);
 } // namespace LAStudy

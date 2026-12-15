@@ -11,6 +11,9 @@
 #include "PerturbationResultsHelpers.h"
 
 struct DiagnosticState {
+    // Zero in legacy checkpoints. During a pass the precision is immutable.
+    uint64_t activePrecisionBits{};
+    bool fullPrecisionRecovery{};
     HDRFloat<double> rho2{};
     HDRFloat<double> err{};
     HDRFloat<double> step_norm{};

@@ -342,6 +342,107 @@ executable entry points.
   \code{robust\_cap}, \code{early} and \code{equal\_weight} describe
   the conditional comparisons.
 
+\item[Rendering policy.] See \cref{subsec:common-orbit-policy}.
+  Module \code{GPU.Research.Dispatch} checks \code{only\_minimum},
+  \code{admissible\_iff}, \code{band}, \code{lift}, \code{waves},
+  \code{reverse\_iff}, \code{optimum}, \code{cache\_tie}, \code{shape},
+  \code{tile\_budget}, \code{normalized}, \code{trajectory} and
+  \code{repair\_limit}.
+\item[Whole-result comparisons.] See \cref{subsec:common-orbit-policy}.
+  Module \code{GPU.Research.Evidence} checks \code{spread},
+  \code{within\_budget}, \code{batch}, \code{five},
+  \code{early}, \code{split}, \code{fanIn}, \code{span\_bound},
+  \code{redundant}, \code{spectral}, \code{recover\_many} and
+  \code{unfold\_tail}. The LA checks are \code{raster}, \code{live\_warps},
+  \code{live\_sum}, \code{transform}, \code{screen\_exact},
+  \code{composed}, \code{regroup} and \code{amortize}.
+\item[Independent GPU solvers and LA construction.] See
+  \cref{subsec:independent-newton-la}.
+  Module \code{GPU.Research.Independent} checks \code{curvature},
+  \code{resume}, \code{anchored}, \code{center}, \code{rows},
+  \code{disjoint}, \code{terminal}, \code{profitable}, \code{assembly}
+  and \code{viewFive}.
+\item[Certified GPU refinement.] See \cref{subsec:independent-newton-la}.
+  \code{GPU.Research.Certified} checks \code{clipBounds}, \code{guardAddition},
+  \code{lostCarry}, \code{ceil\_bound}, \code{scaled},
+  \code{numerator}, \code{secantNumerator}, \code{nonneg}, \code{upMono},
+  \code{step}, \code{simulation}, \code{verified}, \code{samePrefix},
+  \code{reject} and \code{resume}.
+\item[Cooperative plans.] See \cref{subsec:cooperative-candidate-checks}.
+  \code{GPU.Research.Production} checks \code{covers}, \code{alignment}, \code{support},
+  \code{fallback}, \code{planned}, \code{extremal}, \code{middle}, \code{boundary},
+  \code{recoverStream}, \code{assemble}, \code{repaired} and \code{difference}.
+\item[Balanced residues.] See \cref{subsec:cooperative-candidate-checks}.
+  \code{GPU.Research.ResidueTree} checks \code{treeCost}, \code{merge}, \code{correct},
+  \code{sign}, \code{convert}, \code{montgomery}, \code{quotient}, \code{signedScale},
+  \code{delayed} and \code{aliasing}.
+\item[Exact coefficient repair.] See \cref{subsec:cooperative-candidate-checks}.
+  \code{GPU.Research.Recovery} checks \code{repairMany}, \code{complementary},
+  \code{wrapped}, \code{tensor}, \code{tile}, \code{signedDot}, \code{toom}, \code{head},
+  \code{complexRadius}, \code{progressive\_exact}, \code{butterfly}, \code{pointwise}
+  and \code{modular}.
+\item[Architecture costs.] See \cref{subsec:cooperative-candidate-checks}.
+  \code{GPU.Research.Architectures} checks \code{bracket}, \code{resource}, \code{balanced},
+  \code{tree\_count}, \code{unfoldDot}, \code{dotPacking}, \code{ceiling\_exact}
+  and \code{byteTileLimit}.
+\item[Adaptive controller.] See \cref{subsec:cooperative-candidate-checks}.
+  \code{GPU.Research.Control} checks \code{increasing}, \code{stall}, \code{recovery},
+  \code{width}, \code{checkpoint}, \code{nested}, \code{intersection}, \code{tangent},
+  \code{shooting} and \code{retry}.
+\item[Orbit witnesses.] See \cref{subsec:cooperative-candidate-checks}.
+  \code{GPU.Research.Witness} checks \code{triangle}, \code{guard}, \code{closer}
+  and \code{grow}.
+\item[Joint orbit and derivative.] See \cref{subsec:cooperative-candidate-checks}.
+  \code{GPU.Research.Pipeline} checks \code{decode}, \code{both}, \code{derivativeRange},
+  \code{slopeBound}, \code{envelope}, \code{bands}, \code{rescue}, \code{iterate}
+  and \code{robust}.
+\item[Carry and result costs.] See \cref{subsec:cooperative-candidate-checks}.
+  \code{GPU.Research.CostBounds} checks \code{uniform}, \code{terminate}, \code{adversary},
+  \code{halley}, \code{singleTrack}, \code{lowerReject}, \code{certification}
+  and \code{holdout}.
+\item[Traversal and construction.] See \cref{subsec:cooperative-candidate-checks}.
+  \code{GPU.Research.Traversal} checks \code{paired}, \code{domain}, \code{same},
+  \code{admitted}, \code{pipeline}, \code{reset}, \code{compose}, \code{dcExample},
+  \code{accounting}, \code{crossover} and \code{ceiling}.
+\item[Signed digits and residue intervals.] See \cref{subsec:orbit-window-studies}.
+  \code{GPU.Research.RadixWindow} checks \code{value}, \code{adjacent}, \code{range},
+  \code{encode}, \code{group}, \code{asymmetric}, \code{diagonal}, \code{peak},
+  \code{localBound}, \code{top} and \code{cliff}.
+\item[State and derivative support.] See \cref{subsec:orbit-window-studies}.
+  \code{GPU.Research.OperandPlan} checks \code{aligned}, \code{support}, \code{gauss},
+  \code{crossOnly}, \code{coverage}, \code{admitted} and \code{conservative}.
+\item[Root proposals and continuation.] See \cref{subsec:orbit-window-studies}.
+  \code{GPU.Research.SolverPaths} checks \code{resume}, \code{shared}, \code{inexact},
+  \code{secant}, \code{series3}, \code{fourth}, \code{cancellation}, \code{allocation}
+  and \code{earlyBudget}.
+\item[Partial transforms and block products.] See \cref{subsec:orbit-window-studies}.
+  \code{GPU.Research.PartialTransforms} checks \code{suffix}, \code{invert}, \code{truncated},
+  \code{prune}, \code{nested}, \code{overlapAdd}, \code{rectangular}, \code{middle},
+  \code{highBlock}, \code{hybrid}, \code{full}, \code{bounded} and \code{kept}.
+\item[Local carry and publication.] See \cref{subsec:orbit-window-studies}.
+  \code{GPU.Research.PrefixFusion} checks \code{four}, \code{collapse}, \code{resolve},
+  \code{speculative}, \code{negative}, \code{deferred}, \code{publish}, \code{affordable}
+  and \code{overlap}.
+\item[Ordered LA construction.] See \cref{subsec:orbit-window-studies}.
+  \code{GPU.Research.RowPlan} checks \code{concatenate}, \code{chunks}, \code{reuse},
+  \code{cover}, \code{crossing}, \code{roundtrip}, \code{skipStage}, \code{reject},
+  \code{accept}, \code{boundary}, \code{repay} and \code{span}.
+\item[Cooperative cost envelopes.] See \cref{subsec:orbit-window-studies}.
+  \code{GPU.Research.DecisionCosts} checks \code{mix}, \code{extraRoom}, \code{commonLimit},
+  \code{repair}, \code{shorten}, \code{fourthVsThird}, \code{score} and \code{priced}.
+\item[Independent pixel checks.] See \cref{subsec:orbit-window-studies}.
+  \code{GPU.Research.PixelWitness} checks \code{squareRaster}, \code{normBounds},
+  \code{gridStep}, \code{inflate}, \code{earliest}, \code{legacy}, \code{commonError}
+  and \code{rebase}.
+\item[Guarded coefficient packing.] See \cref{subsec:common-orbit-policy}.
+  \code{GPU.Packing} checks \code{second\_fold\_fits} and \code{scaled\_wide\_eq}.
+  \code{GPU.Research.Packing} checks \code{selected}, \code{admissible\_limit},
+  \code{caps}, \code{band}, \code{bounds}, \code{exact}, \code{window},
+  \code{rangeBound}, \code{safe}, \code{streams}, \code{finish}, \code{margin},
+  \code{unchangedNewton} and \code{measured}.
+\item[LA reference reuse.] See \cref{subsec:la-v3-locality}.
+  \code{LAv3.Locality.traverse\_eq} and \code{handoff} check the implicit
+  consecutive-row invariant through traversal and scalar iteration.
 \item[Two-word arithmetic.] See \cref{subsec:renderer-finite-schedules}.
   The module \code{GPU.Research.DoubleFloat} contains
   \code{convert\_bound}, \code{le\_iff}, \code{separated}, \code{bailout},
@@ -899,6 +1000,32 @@ executable entry points.
   \code{Frame.pixel\_certified}, \code{Frame.all\_samples} and
   \code{Frame.two\_pixels}. Module \code{GPU.EndToEnd} proves
   \code{readable} and \code{rounded\_pixel}.
+
+\item[Packed publication and final acceptance.]
+  \Cref{subsec:proof-published-replay}. Under \code{GPU.Research},
+  \code{Published} proves \code{trialWidth}, \code{selected},
+  \code{decodeAdd}, \code{decodeNeg}, \code{safe16}, constructs
+  \code{dispatched} with support and headroom proofs, and proves \code{component},
+  \code{step}, \code{trajectory}, \code{pipeline}, \code{stop}
+  and \code{reject}. \code{FinalAcceptance} proves \code{square},
+  constructs \code{scaled} with a proof of norm dominance, and proves
+  \code{shrink}, \code{reduce}, \code{sound}, \code{attempts},
+  \code{incomplete} and \code{checkpoint}.
+
+\item[Decision replay and row residuals.]
+  \Cref{subsec:proof-published-replay}. \code{ReplayMargin}
+  proves \code{propagate}, \code{decision}, \code{sound}, \code{scalar},
+  \code{pixel}, \code{stored} and \code{boundaries}.
+  \code{RowResidual} proves \code{initial}, \code{firstError},
+  \code{omitted}, \code{row}, \code{crossing}, \code{continuation}
+  and \code{recovery}.
+
+\item[Qualification of arithmetic and construction proposals.]
+  \Cref{subsec:proof-published-replay}. \code{Qualification}
+  proves \code{packed}, \code{sourceValue}, \code{derivative},
+  \code{localExact}, \code{highRepair}, \code{memory}, \code{budget},
+  \code{ceiling}, \code{parents}, \code{reuse} and \code{newton}.
+  The axiom checks appear in \code{GPU.Research.Checks}.
 
 \item[Rounded execution and replay.]
   \Cref{subsec:proof-rounded-resume,subsec:proof-replay-bridge}.

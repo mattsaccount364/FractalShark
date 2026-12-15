@@ -1,6 +1,7 @@
 import FractalSharkProofs.ReferenceOrbit.GPU.Research.Frontier
+import FractalSharkProofs.ReferenceOrbit.GPU.Research.Evidence
 /-! lake env lean --run StudyPortfolio.lean [--all] [--goals]
-    [--probe probes.txt] [--trials steady.csv]
+    [--probe probes.txt] [--trials steady.csv] [--published oldDir newDir]
     Budget unit is one picosecond. Prices are per total lane operation
     except that a collective is a whole-grid price. Unknowns stay explicit.
     Each row represents one dependent update of a persistent launch. -/
@@ -35,9 +36,20 @@ def holdout : IO Unit := do
   let q := errors.qsort (· < ·)
   IO.println s!"9 matched cycle observations, absolute error bp median={q[4]!} worst={q[8]!}"
 
--- Negative or noisy probe differences are unresolved. One probe step is
--- one operation on each of 65*256 lanes, or two grid synchronizations.
+-- Probe filenames are the runner's geometry tags. Occupancy in the file
+-- is a residency limit, not a grid size. Never transfer a per-lane rate
+-- or a barrier charge from one launch geometry to another.
 def probes (file : String) : IO Unit := do
+  let name := ((file.replace "\\" "/").splitOn "/").getLast!
+  let (blocks,threads) ← match (name.dropEnd 4).toString.splitOn "-" with
+    | ["probes"] => pure (65,256)
+    | ["probes",b,t] => do
+      let some grid := b.toNat? | throw (IO.userError "blocks")
+      let some block := t.toNat? | throw (IO.userError "threads")
+      pure (grid,block)
+    | _ => throw (IO.userError "expected probes.txt or probes-B-T.txt")
+  if !name.endsWith ".txt" || blocks == 0 || threads == 0 then throw (IO.userError "geometry")
+  IO.println s!"probe grid={blocks}x{threads} descriptive only, no transfer to full kernels"
   let mut values : List (String × Nat × Nat × Nat) := []
   for row in (← IO.FS.readFile file).trimAscii.toString.splitOn "\n" do
     let [name,i,steps,resident,elapsed] := row.trimAscii.toString.splitOn " "
@@ -45,8 +57,27 @@ def probes (file : String) : IO Unit := do
     let some t := i.toNat? | throw (IO.userError "trial")
     let some r := resident.toNat? | throw (IO.userError "residency")
     let some ns := elapsed.toNat? | throw (IO.userError "ns")
-    if steps != "256" || r == 0 then throw (IO.userError "shape")
+    if steps != "256" || r == 0 || t == 0 || t > 15 || ns == 0 then
+      throw (IO.userError "shape")
     values := (name,t,r,ns)::values
+  -- The specialized kernels have different work from control. Compare
+  -- each to its equal-work partner, charging the 16 joins to both streams.
+  if values.any (fun v => ["mont","reduced","fused","split"].contains v.1) then
+    for (base,op,streams) in [("mont","reduced",1),("fused","split",2)] do
+      let mut ratios := #[]
+      let mut prices := #[]
+      let mut occupancy := #[]
+      for i in [1:16] do
+        let [(_,_,a,x)] := values.filter (fun v => v.1 == base && v.2.1 == i)
+          | throw (IO.userError s!"missing or duplicate {base}")
+        let [(_,_,b,y)] := values.filter (fun v => v.1 == op && v.2.1 == i)
+          | throw (IO.userError s!"missing or duplicate {op}")
+        ratios := ratios.push ((10000*y+x/2)/x)
+        prices := prices.push (1000000*y/(streams*blocks*threads*256))
+        occupancy := occupancy.push (a,b)
+      let q := ratios.qsort (· < ·)
+      let p := prices.qsort (· < ·)
+      IO.println s!"{op}/{base} BP (4,8,12)={q[3]!},{q[7]!},{q[11]!} gross fs/result={p[7]!} residency={occupancy.toList.eraseDups}"
   for op in ["sync","publish","mul","mod","extend","dp4a","dblflt"] do
     let mut ns := #[]
     for t in [1:16] do
@@ -55,12 +86,27 @@ def probes (file : String) : IO Unit := do
       let [(_,_,b,y)] := values.filter (fun p => p.1 == "control" && p.2.1 == t)
         | throw (IO.userError "control")
       if a != b then throw (IO.userError "different occupancy")
-      let lanes := if op == "sync" || op == "publish" then 2 else 65*256
+      let lanes := if op == "sync" || op == "publish" then 2 else blocks*threads
       ns := ns.push (((x:ℤ)-y)*1000000/(lanes*256))
     let q := ns.qsort (· < ·)
     IO.println s!"{op} fs/unit (4,8,12)={q[3]!},{q[7]!},{q[11]!} positive={decide (0 < q[3]!)}"
 
 def solverOnly (m : Method) := [Method.shooting,.adaptive,.frozen,.secant,.halley,.jet].contains m
+
+-- Keep the supplied two-action report separate from the historical
+-- 10000-limb sweeps. Its kernel type alone does not identify a policy,
+-- an active precision, a grid wait cost, or a Newton pass.
+def suppliedProfile : IO Unit := do
+  for (a,i) in [Evidence.action0,Evidence.action1].zipIdx do
+    IO.println s!"action={i} grid=65x256 storage=16384 ns={a.ns} SMcycles={a.cycles} barrierBP={10000*a.barrier/a.samples} scoreboardBP={10000*a.scoreboard/a.samples} waitBP={10000*a.wait/a.samples} localLD={a.localLoads} localST={a.localStores}"
+  -- The supplied workload is a 1000-update prefix. Convert the entire
+  -- prefix to fs before charging whole-grid events. Five
+  -- interior joins still require the extra chunk-entry publication.
+  for joins in [5001,8000,20653*1000] do
+    for t in [Research.Cooperative.syncLow,Research.Cooperative.syncHigh] do
+      let cost := joins*t
+      let budget := min Evidence.action0.ns Evidence.action1.ns * 1000000
+      IO.println s!"conditional joins/1000={joins} fs/event={t} fits={decide (cost < budget)} remaining fs/update={(budget-cost)/1000}"
 
 def costRows (verbose : Bool) : IO Unit := do
   let mut rows := 0
@@ -164,6 +210,58 @@ def timingReport (path : String) : IO Unit := do
       let wins := (ratios.filter (· < 10000)).size
       IO.println s!"{mode} L={n} iters={steps} {p} ms={lowerMedian times} ratioBP={lowerMedian ratios} range={sorted[0]!}..{sorted.back!} wins={wins}/{indices.length}"
 
+-- The published-orbit test measures from a fresh calculator through
+-- publication. The first trial warms the device when repeats exist.
+-- A full orbit with just one observation remains a single observation.
+structure Published where
+  view : Nat
+  limit : Nat
+  bits : Nat
+  automatic : Nat
+  period : Nat
+  entries : Nat
+  deriving BEq, Repr
+
+def publication (dir : System.FilePath) (file : String) : IO (Published × Array Nat) := do
+  let lines := (← IO.FS.readFile (dir / file)).trimAscii.toString.splitOn "\n"
+  let mut key := none
+  let mut times := #[]
+  for line in lines, i in [:lines.length] do
+    let fields := (line.trimAscii.toString.splitOn " ").map String.toNat?
+    let [some v,some n,some bits,some gpu,some trial,some p,some count,some us] := fields
+      | throw (IO.userError s!"invalid publication record in {file}")
+    let sample : Published := ⟨v,n,bits,gpu,p,count⟩
+    if file != s!"orbit-{v}-{n}.txt" || bits == 0 || gpu > 1 || us == 0 ||
+        trial != i || count < 2 || count > n+1 || key.any (· != sample) ||
+        (p == 0 && count != n+1) then
+      throw (IO.userError s!"inconsistent publication {file} trial {i}")
+    key := some sample
+    if i > 0 || lines.length == 1 then times := times.push us
+  let some k := key | throw (IO.userError "missing publication")
+  return (k,times.qsort (· < ·))
+
+def publishedReport (oldDir newDir : System.FilePath) : IO Unit := do
+  let names := fun (dir : System.FilePath) => do
+    let files ← dir.readDir
+    return (files.toList.map (·.fileName) |>.filter (fun f =>
+      f.startsWith "orbit-" && f.endsWith ".txt")).mergeSort
+  let cases ← names oldDir
+  if cases.isEmpty || cases != (← names newDir) then throw (IO.userError "publication case set")
+  IO.println "Descriptive microseconds only. Separate runs cannot exclude system load or clock drift."
+  for file in cases do
+    let (a,x) ← publication oldDir file
+    let (b,y) ← publication newDir file
+    if a != b || x.size != y.size then throw (IO.userError s!"shape mismatch {file}")
+    -- Two int64 header values, then two (exponent, mantissa) pairs
+    -- per entry. Compare all encoded bits including the sign of zero.
+    let path := s!"orbit-{a.view}-{a.limit}.bin"
+    let data ← IO.FS.readBinFile (oldDir / path)
+    if data.size != 8*(2+4*a.entries) || data != (← IO.FS.readBinFile (newDir / path)) then
+      throw (IO.userError s!"published bytes {path}")
+    let m := x.size/2
+    let ratio := (10000*y[m]!+x[m]!/2)/x[m]!
+    IO.println s!"{file} bits={a.bits} autoGPU={a.automatic} entries={a.entries} identical n={x.size} old={x[m]!} new={y[m]!} BP={ratio} minMaxBP={10000*y[0]!/x.back!}..{rounds (10000*y.back!) x[0]!}"
+
 -- Rejected packing trial. The B20 shortcut requires reducing
 -- the transform length. At a rejected trial, any gains must come from a
 -- separate change such as pipeline scheduling or instruction placement.
@@ -192,6 +290,8 @@ def priceSensitivity : IO Unit := do
       IO.println s!"fast={fast}% setup={overhead}% maxRepairsPer1000={threshold}"
 
 def main (args : List String) : IO Unit := do
+  if let ["--published",oldDir,newDir] := args then return ← publishedReport oldDir newDir
+  suppliedProfile
   holdout
   priceSensitivity
   if let _::path::_ := args.dropWhile (· != "--trials") then timingReport path

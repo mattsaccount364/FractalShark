@@ -25,6 +25,7 @@ target_sources(FractalSharkLib PRIVATE
     CpuRenderTrace.h
     MenuState.cpp
     OpenGLContext.cpp
+    NewtonCertificate.cpp
     OrbitEndpointEvaluator.cpp
     OrbitParameterPack.cpp
     PerturbationResults.cpp

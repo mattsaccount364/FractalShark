@@ -1,6 +1,6 @@
 #pragma once
 
-// This is the representative size set exercised by HpSharkFloatTest, not every
+// This is the representative rendering size set exercised by HpSharkFloatTest, not every
 // supported HpSharkFloat size.
 #define ExplicitInstantiateAll()                                                                        \
     ExplicitlyInstantiate(SharkParamsNP1);                                                              \
@@ -16,7 +16,4 @@
     ExplicitlyInstantiate(SharkParamsNP11);                                                             \
     ExplicitlyInstantiate(SharkParamsNP12);                                                             \
     ExplicitlyInstantiate(SharkParams7);                                                                \
-    ExplicitlyInstantiate(SharkParams9);                                                                \
-    ExplicitlyInstantiate(SharkParamsNR1);                                                              \
-    ExplicitlyInstantiate(SharkParamsNR7);                                                              \
-    ExplicitlyInstantiate(SharkParamsNR9);
+    ExplicitlyInstantiate(SharkParams9);

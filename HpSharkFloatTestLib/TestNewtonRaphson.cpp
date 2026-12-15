@@ -9,6 +9,7 @@
 #include "HpSharkFloat.h"
 #include "HpSharkTestConfig.h"
 #include "KernelInvoke.h"
+#include "KernelInvokeNewton.h"
 #include "KernelInvokeReferenceCache.h"
 #include "KernelInvokeReferenceSetup.h"
 #include "MpirOrbitEval.h"
@@ -386,6 +387,9 @@ RunNewtonRaphsonTest(TestTracker &Tests,
                           << ", completed " << gpuIterationsCompleted << " of " << period << std::endl;
             }
 
+            // A short evaluation is neither a valid timing sample nor a Newton endpoint.
+            if (!gpuCompletedPeriod)
+                break;
             audit.Pair("parameter", it, cR, cI);
             audit.Pair("gpuZ", it, gpuZR, gpuZI);
             audit.Pair("gpuD", it, gpuDzdcR, gpuDzdcI);
@@ -422,6 +426,10 @@ RunNewtonRaphsonTest(TestTracker &Tests,
         }
 
         perIterTimings.push_back(iterTiming);
+        // A prefix of the critical orbit is a workload, not the requested
+        // periodic equation. Every repetition must see the original seed.
+        if (perfOnly)
+            continue;
 
         // Newton step + convergence: use best available results (MPIR > GPU)
         // Select source of z/dzdc/d2 for Newton step
@@ -465,9 +473,10 @@ RunNewtonRaphsonTest(TestTracker &Tests,
         }
     }
 
-    audit.Pair("candidate", hpConvergedIter, cR, cI);
+    if (!perfOnly && gpuCompletedPeriod)
+        audit.Pair("candidate", hpConvergedIter, cR, cI);
     // Final correction pass using the selected CPU reference.
-    if (testParams.m_TestReferenceImpl) {
+    if (!perfOnly && gpuCompletedPeriod && testParams.m_TestReferenceImpl) {
         hpCR->MpfToHpGpu(cR, InjectNoiseInLowOrder::Disable);
         hpCI->MpfToHpGpu(cI, InjectNoiseInLowOrder::Disable);
         auto preparedTables = HpShark::PrepareOrLoadHpSharkReferenceTables<SharkFloatParams>(
@@ -513,8 +522,9 @@ RunNewtonRaphsonTest(TestTracker &Tests,
     }
 
     // Always print the summary table (internal — no caller table needed)
-    PrintPerfSummaryTable(
-        testName, testParams.UseMpirMultithreading(), perIterTimings, "MPIR", cpuReferenceLabel);
+    if (!perIterTimings.empty() && gpuCompletedPeriod)
+        PrintPerfSummaryTable(
+            testName, testParams.UseMpirMultithreading(), perIterTimings, "MPIR", cpuReferenceLabel);
 
     // In perf-only mode, skip convergence test (it's expected not to converge)
     if (!perfOnly) {

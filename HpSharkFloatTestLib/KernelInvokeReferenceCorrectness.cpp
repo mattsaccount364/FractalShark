@@ -2,6 +2,7 @@
 #include "Exceptions.h"
 #include "HpSharkFloat.h"
 #include "KernelInvoke.h"
+#include "KernelInvokeNewton.h"
 #include "KernelInvokeReferenceSetup.h"
 
 #include <cuda_runtime.h>
@@ -29,15 +30,23 @@ InvokeHpSharkReferenceKernelCorrectness(const HpShark::LaunchParams &launchParam
                                         DebugGpuCombo *debugResults,
                                         ReferencePreparedTables<SharkFloatParams> &preparedTables)
 {
-    GpuOrbitSession<SharkFloatParams> session(
-        launchParams, results.RadiusY, results.CReal, results.CImag, preparedTables, debugResults);
+    // The single-step harness seeds a nonzero z with a zero slope, in
+    // contrast to a fresh endpoint solve. Keep the legacy test result layout.
+    auto session = [&]() {
+        if constexpr (SharkFloatParams::EnableNewtonRaphson)
+            return GpuNewtonSession<SharkFloatParams>{
+                launchParams, results.CReal, results.CImag, preparedTables};
+        else
+            return GpuOrbitSession<SharkFloatParams>{launchParams,
+                                                     results.RadiusY,
+                                                     results.CReal,
+                                                     results.CImag,
+                                                     preparedTables,
+                                                     debugResults};
+    }();
     auto &sessionResults = session.GetResults();
     sessionResults.ZReal = results.ZReal;
     sessionResults.ZImag = results.ZImag;
-    sessionResults.DzdcReal = results.DzdcReal;
-    sessionResults.DzdcImag = results.DzdcImag;
-    sessionResults.D2Real = results.D2Real;
-    sessionResults.D2Imag = results.D2Imag;
 
     const cudaError_t copyResult = cudaMemcpy(
         sessionResults.DeviceResults, &sessionResults, sizeof(sessionResults), cudaMemcpyHostToDevice);
@@ -55,11 +64,32 @@ InvokeHpSharkReferenceKernelCorrectness(const HpShark::LaunchParams &launchParam
 
     results.ZReal = sessionResults.ZReal;
     results.ZImag = sessionResults.ZImag;
-    results.DzdcReal = sessionResults.DzdcReal;
-    results.DzdcImag = sessionResults.DzdcImag;
-    results.D2Real = sessionResults.D2Real;
-    results.D2Imag = sessionResults.D2Imag;
-    results.PeriodicityStatus = sessionResults.PeriodicityStatus;
+    if constexpr (SharkFloatParams::EnableNewtonRaphson) {
+        results.PeriodicityStatus = PeriodicityResult::Continue;
+        if (debugResults) {
+            if constexpr (HpShark::DebugChecksums) {
+                constexpr size_t count = static_cast<size_t>(DebugStatePurpose::NumPurposes);
+                debugResults->States.resize(count);
+                ReferenceSetupDetail::CheckCuda(
+                    cudaMemcpy(debugResults->States.data(),
+                               &sessionResults.DeviceDebugStorage[HpShark::AdditionalChecksumsOffset],
+                               count * sizeof(DebugStateRaw),
+                               cudaMemcpyDeviceToHost),
+                    "Newton checksums");
+            }
+            if constexpr (HpShark::DebugGlobalState) {
+                debugResults->MultiplyCounts.resize(SharkFloatParams::NumDebugMultiplyCounts);
+                ReferenceSetupDetail::CheckCuda(
+                    cudaMemcpy(debugResults->MultiplyCounts.data(),
+                               &sessionResults.DeviceDebugStorage[HpShark::AdditionalDebugCountsOffset],
+                               SharkFloatParams::NumDebugMultiplyCounts * sizeof(DebugGlobalCountRaw),
+                               cudaMemcpyDeviceToHost),
+                    "Newton debug counters");
+            }
+        }
+    } else {
+        results.PeriodicityStatus = sessionResults.PeriodicityStatus;
+    }
     results.OutputIterCount = sessionResults.OutputIterCount;
 }
 
@@ -77,6 +107,7 @@ InvokeHpSharkReferenceKernelCorrectness(const HpShark::LaunchParams &launchParam
         ReferencePreparedTables<SharkFloatParams> &);
 
 ExplicitInstantiateAll();
+ExplicitlyInstantiate(SharkParamsNR1);
 
 #undef ExplicitlyInstantiate
 

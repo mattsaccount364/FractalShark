@@ -1,6 +1,36 @@
 module
+import FractalSharkProofs.ReferenceOrbit.GPU.Research.Published
+import FractalSharkProofs.ReferenceOrbit.GPU.Research.FinalAcceptance
+import FractalSharkProofs.ReferenceOrbit.GPU.Research.ReplayMargin
+import FractalSharkProofs.ReferenceOrbit.GPU.Research.RowResidual
+import FractalSharkProofs.ReferenceOrbit.GPU.Research.Qualification
+import FractalSharkProofs.ReferenceOrbit.GPU.Research.Independent
+import FractalSharkProofs.ReferenceOrbit.GPU.Research.Certified
+import FractalSharkProofs.ReferenceOrbit.GPU.Research.Packing
+import FractalSharkProofs.ReferenceOrbit.GPU.Research.Production
+import FractalSharkProofs.ReferenceOrbit.GPU.Research.ResidueTree
+import FractalSharkProofs.ReferenceOrbit.GPU.Research.Recovery
+import FractalSharkProofs.ReferenceOrbit.GPU.Research.Architectures
+import FractalSharkProofs.ReferenceOrbit.GPU.Research.Control
+import FractalSharkProofs.ReferenceOrbit.GPU.Research.Witness
+import FractalSharkProofs.ReferenceOrbit.GPU.Research.Pipeline
+import FractalSharkProofs.ReferenceOrbit.GPU.Research.CostBounds
+import FractalSharkProofs.ReferenceOrbit.GPU.Research.Traversal
+import FractalSharkProofs.ReferenceOrbit.GPU.Research.RadixWindow
+import FractalSharkProofs.ReferenceOrbit.GPU.Research.OperandPlan
+import FractalSharkProofs.ReferenceOrbit.GPU.Research.SolverPaths
+import FractalSharkProofs.ReferenceOrbit.GPU.Research.PartialTransforms
+import FractalSharkProofs.ReferenceOrbit.GPU.Research.PrefixFusion
+import FractalSharkProofs.ReferenceOrbit.GPU.Research.RowPlan
+import FractalSharkProofs.ReferenceOrbit.GPU.Research.DecisionCosts
+import FractalSharkProofs.ReferenceOrbit.GPU.Research.PixelWitness
+meta import FractalSharkProofs.ReferenceOrbit.GPU.Research.CostBounds
+import FractalSharkProofs.ReferenceOrbit.LAv3Locality
 
 import FractalSharkProofs.ReferenceOrbit.GPU.Research.Schedule
+import FractalSharkProofs.ReferenceOrbit.GPU.Research.Evidence
+meta import FractalSharkProofs.ReferenceOrbit.GPU.Research.Evidence
+meta import FractalSharkProofs.ReferenceOrbit.GPU.Research.Dispatch
 import FractalSharkProofs.ReferenceOrbit.GPU.Research.Search
 meta import FractalSharkProofs.ReferenceOrbit.GPU.Research.Search
 import FractalSharkProofs.ReferenceOrbit.GPU.Research.Execution
@@ -301,5 +331,311 @@ private def menu : Search.Scenario := {
 #print axioms Opportunities.robust_cap
 #print axioms Opportunities.early
 #print axioms Opportunities.equal_weight
+
+-- Both sides of every B20 boundary and an independent prepared minimum.
+#guard Schedule.supported.all fun s =>
+  let edge := 5*s/8
+  (Dispatch.trial edge (2*s) == decide (512 < s ∧ s ≤ 262144)) &&
+  !Dispatch.trial (edge+1) (2*s) && !Dispatch.trial edge (4*s)
+#guard Dispatch.chosen 2 1 == 4 && Dispatch.chosen 1 1 == 3
+#guard Dispatch.cell 8 4 (-44) 2 == some (-5) && Dispatch.cell 8 4 (-40) 1 == none
+#guard Dispatch.cell 8 4 63 1 == none && Dispatch.cell 8 4 0 0 == some 0
+#print axioms Dispatch.only_minimum
+#print axioms Dispatch.admissible_iff
+#print axioms Dispatch.band
+#print axioms Dispatch.lift
+#print axioms Dispatch.waves
+#print axioms Dispatch.reverse_iff
+#print axioms Dispatch.optimum
+#print axioms Dispatch.cache_tie
+#print axioms Dispatch.shape
+#print axioms Dispatch.tile_budget
+#print axioms Dispatch.normalized
+#print axioms Dispatch.trajectory
+#print axioms Dispatch.repair_limit
+#print axioms Evidence.spread
+#print axioms Evidence.within_budget
+#print axioms Evidence.batch
+#print axioms Evidence.five
+#print axioms Evidence.early
+#print axioms Evidence.split
+#print axioms Evidence.fanIn
+#print axioms Evidence.span_bound
+#print axioms Evidence.redundant
+#print axioms Evidence.spectral
+#print axioms Evidence.recover_many
+#print axioms Evidence.unfold_tail
+#print axioms Evidence.raster
+#print axioms Evidence.live_warps
+#print axioms Evidence.live_sum
+#guard Evidence.screen 4 5 1 0 == none && Evidence.screen 5 5 0 0 == some false
+#guard Evidence.screen 1 5 1 1 == some true && Evidence.screen 4 5 0 1 == none
+#print axioms Evidence.screen_exact
+#print axioms Evidence.transform
+#print axioms Evidence.composed
+#print axioms Evidence.regroup
+#print axioms Evidence.amortize
+
+#print axioms Independent.curvature
+#print axioms Independent.resume
+#print axioms Independent.anchored
+#print axioms Independent.center
+#print axioms Independent.rows
+#print axioms Independent.disjoint
+#print axioms Independent.terminal
+#print axioms Independent.profitable
+#print axioms Independent.assembly
+#print axioms Independent.viewFive
+#print axioms Certified.clipBounds
+#print axioms Certified.guardAddition
+#print axioms Certified.lostCarry
+#print axioms Certified.scaled
+#print axioms Certified.numerator
+#print axioms Certified.secantNumerator
+#print axioms Certified.simulation
+#print axioms Certified.verified
+#print axioms Certified.samePrefix
+#print axioms Certified.reject
+#print axioms Certified.resume
+
+#guard Control.first 8192 == 4000 && Control.finalWidth 8192 == 8320
+#guard Control.next 8192 4000 (-2821) (some (-1477)) false == 5672
+#guard Control.next 8192 4000 (-1477) (some (-1477)) false == 8192
+#guard !Control.early 8192 4256 (-4256) false false
+#guard Control.early 8192 4256 (-4257) false false
+#guard !Control.early 8192 4256 (-4257) false true
+#guard Production.candidate 16384 == some 24 && Production.candidate 32768 == some 23
+#guard (Production.current {storage := 16384, limbs := 11892, gap := 75}).map (·.width) == some 16
+#guard (Architectures.packed {storage := 16384, limbs := 11892, gap := 75}).map (·.width) == some 24
+#guard Architectures.ceiling 101 10 10 == some 9 && Architectures.ceiling 10 10 1 == none
+#guard CostBounds.propagate 4294967295 64 1 == 1
+
+#print axioms Production.covers
+#print axioms Production.alignment
+#print axioms Production.support
+#print axioms Production.fallback
+#print axioms Production.planned
+#print axioms Production.extremal
+#print axioms Production.middle
+#print axioms Production.boundary
+#print axioms Production.recoverStream
+#print axioms Production.assemble
+#print axioms Production.repaired
+#print axioms Production.difference
+
+#print axioms ResidueTree.treeCost
+#print axioms ResidueTree.merge
+#print axioms ResidueTree.correct
+#print axioms ResidueTree.sign
+#print axioms ResidueTree.convert
+#print axioms ResidueTree.montgomery
+#print axioms ResidueTree.quotient
+#print axioms ResidueTree.signedScale
+#print axioms ResidueTree.delayed
+#print axioms ResidueTree.aliasing
+
+#print axioms Recovery.repairMany
+#print axioms Recovery.complementary
+#print axioms Recovery.wrapped
+#print axioms Recovery.tensor
+#print axioms Recovery.tile
+#print axioms Recovery.signedDot
+#print axioms Recovery.toom
+#print axioms Recovery.head
+#print axioms Recovery.complexRadius
+#print axioms Recovery.progressive_exact
+#print axioms Recovery.butterfly
+#print axioms Recovery.pointwise
+#print axioms Recovery.modular
+
+#print axioms Architectures.bracket
+#print axioms Architectures.resource
+#print axioms Architectures.balanced
+#print axioms Architectures.tree_count
+#print axioms Architectures.unfoldDot
+#print axioms Architectures.dotPacking
+#print axioms Architectures.byteTileLimit
+#print axioms Architectures.ceiling_exact
+
+#print axioms Control.increasing
+#print axioms Control.stall
+#print axioms Control.recovery
+#print axioms Control.width
+#print axioms Control.checkpoint
+#print axioms Control.nested
+#print axioms Control.intersection
+#print axioms Control.tangent
+#print axioms Control.shooting
+#print axioms Control.retry
+
+#print axioms Witness.triangle
+#print axioms Witness.guard
+#print axioms Witness.closer
+#print axioms Witness.grow
+
+#print axioms Pipeline.decode
+#print axioms Pipeline.both
+#print axioms Pipeline.derivativeRange
+#print axioms Pipeline.slopeBound
+#print axioms Pipeline.envelope
+#print axioms Pipeline.bands
+#print axioms Pipeline.rescue
+#print axioms Pipeline.iterate
+#print axioms Pipeline.robust
+
+#print axioms CostBounds.uniform
+#print axioms CostBounds.terminate
+#print axioms CostBounds.adversary
+#print axioms CostBounds.halley
+#print axioms CostBounds.singleTrack
+#print axioms CostBounds.lowerReject
+#print axioms CostBounds.certification
+#print axioms CostBounds.holdout
+
+#print axioms Traversal.paired
+#print axioms Traversal.domain
+#print axioms Traversal.same
+#print axioms Traversal.admitted
+#print axioms Traversal.pipeline
+#print axioms Traversal.reset
+#print axioms Traversal.compose
+#print axioms Traversal.dcExample
+#print axioms Traversal.accounting
+#print axioms Traversal.crossover
+#print axioms Traversal.ceiling
+#print axioms RadixWindow.value
+#print axioms RadixWindow.adjacent
+#print axioms RadixWindow.range
+#print axioms RadixWindow.encode
+#print axioms RadixWindow.group
+#print axioms RadixWindow.asymmetric
+#print axioms RadixWindow.diagonal
+#print axioms RadixWindow.peak
+#print axioms RadixWindow.localBound
+#print axioms RadixWindow.top
+#print axioms RadixWindow.cliff
+#print axioms OperandPlan.aligned
+#print axioms OperandPlan.support
+#print axioms OperandPlan.gauss
+#print axioms OperandPlan.crossOnly
+#print axioms OperandPlan.coverage
+#print axioms OperandPlan.admitted
+#print axioms OperandPlan.conservative
+#print axioms SolverPaths.resume
+#print axioms SolverPaths.shared
+#print axioms SolverPaths.inexact
+#print axioms SolverPaths.secant
+#print axioms SolverPaths.series3
+#print axioms SolverPaths.fourth
+#print axioms SolverPaths.cancellation
+#print axioms SolverPaths.allocation
+#print axioms SolverPaths.earlyBudget
+#print axioms PartialTransforms.suffix
+#print axioms PartialTransforms.invert
+#print axioms PartialTransforms.truncated
+#print axioms PartialTransforms.prune
+#print axioms PartialTransforms.nested
+#print axioms PartialTransforms.overlapAdd
+#print axioms PartialTransforms.rectangular
+#print axioms PartialTransforms.middle
+#print axioms PartialTransforms.highBlock
+#print axioms PartialTransforms.hybrid
+#print axioms PartialTransforms.full
+#print axioms PartialTransforms.bounded
+#print axioms PartialTransforms.kept
+#print axioms PrefixFusion.four
+#print axioms PrefixFusion.collapse
+#print axioms PrefixFusion.resolve
+#print axioms PrefixFusion.speculative
+#print axioms PrefixFusion.negative
+#print axioms PrefixFusion.deferred
+#print axioms PrefixFusion.publish
+#print axioms PrefixFusion.affordable
+#print axioms PrefixFusion.overlap
+#print axioms RowPlan.concatenate
+#print axioms RowPlan.chunks
+#print axioms RowPlan.reuse
+#print axioms RowPlan.cover
+#print axioms RowPlan.crossing
+#print axioms RowPlan.roundtrip
+#print axioms RowPlan.skipStage
+#print axioms RowPlan.reject
+#print axioms RowPlan.accept
+#print axioms RowPlan.boundary
+#print axioms RowPlan.repay
+#print axioms RowPlan.span
+#print axioms DecisionCosts.mix
+#print axioms DecisionCosts.extraRoom
+#print axioms DecisionCosts.commonLimit
+#print axioms DecisionCosts.repair
+#print axioms DecisionCosts.shorten
+#print axioms DecisionCosts.fourthVsThird
+#print axioms DecisionCosts.score
+#print axioms DecisionCosts.priced
+#print axioms PixelWitness.squareRaster
+#print axioms PixelWitness.normBounds
+#print axioms PixelWitness.gridStep
+#print axioms PixelWitness.inflate
+#print axioms PixelWitness.earliest
+#print axioms PixelWitness.legacy
+#print axioms PixelWitness.commonError
+#print axioms PixelWitness.rebase
+
+#print axioms Packing.caps
+#print axioms Packing.band
+#print axioms Packing.bounds
+#print axioms Packing.streams
+#print axioms Packing.window
+#print axioms Packing.finish
+#print axioms Packing.margin
+#print axioms Packing.unchangedNewton
+#print axioms Packing.measured
+#print axioms Published.trialWidth
+#print axioms Published.selected
+#print axioms Published.decodeAdd
+#print axioms Published.decodeNeg
+#print axioms Published.safe16
+#print axioms Published.dispatched
+#print axioms Published.component
+#print axioms Published.step
+#print axioms Published.trajectory
+#print axioms Published.pipeline
+#print axioms Published.stop
+#print axioms Published.reject
+#print axioms FinalAcceptance.square
+#print axioms FinalAcceptance.shrink
+#print axioms FinalAcceptance.scaled
+#print axioms FinalAcceptance.reduce
+#print axioms FinalAcceptance.sound
+#print axioms FinalAcceptance.attempts
+#print axioms FinalAcceptance.incomplete
+#print axioms FinalAcceptance.checkpoint
+#print axioms ReplayMargin.propagate
+#print axioms ReplayMargin.decision
+#print axioms ReplayMargin.sound
+#print axioms ReplayMargin.scalar
+#print axioms ReplayMargin.pixel
+#print axioms ReplayMargin.stored
+#print axioms ReplayMargin.boundaries
+#print axioms RowResidual.initial
+#print axioms RowResidual.firstError
+#print axioms RowResidual.omitted
+#print axioms RowResidual.row
+#print axioms RowResidual.crossing
+#print axioms RowResidual.continuation
+#print axioms RowResidual.recovery
+#print axioms Qualification.packed
+#print axioms Qualification.sourceValue
+#print axioms Qualification.derivative
+#print axioms Qualification.localExact
+#print axioms Qualification.highRepair
+#print axioms Qualification.memory
+#print axioms Qualification.budget
+#print axioms Qualification.ceiling
+#print axioms Qualification.parents
+#print axioms Qualification.reuse
+#print axioms Qualification.newton
+#print axioms FractalSharkProofs.ReferenceOrbit.LAv3.Locality.traverse_eq
+#print axioms FractalSharkProofs.ReferenceOrbit.LAv3.Locality.handoff
 
 end FractalSharkProofs.ReferenceOrbit.GPU.Research

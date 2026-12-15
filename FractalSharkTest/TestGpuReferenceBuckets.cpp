@@ -15,6 +15,20 @@ TEST(GpuPrecision_StorageAndEffectiveLimits)
     ASSERT_FALSE(IsSupportedLimbCount(0));
     ASSERT_FALSE(IsSupportedLimbCount(MinSupportedLimbCount / 2));
     for (uint32_t storage = MinSupportedLimbCount; storage <= MaxSupportedLimbCount; storage *= 2) {
+        // Guard against promoting just one benchmark instantiation. Shape
+        // eligibility belongs to the plan, never to a view or a typedef.
+        const auto regular = []<class P> {
+            static_assert(std::is_base_of_v<HpShark::PipelinedWideOrbitPolicy,
+                                            HpShark::ReferenceOrbitPolicyFor<P>>);
+            static_assert(HpShark::OrbitExecution<P>::MinimumLength ==
+                          HpSharkReferenceWorkspace<P>::MinFusedN);
+        };
+        DispatchByLimbCount<SharkParamsBaseFamily>(storage, regular);
+        DispatchByLimbCount<SharkParamsDblFamily>(storage, regular);
+        DispatchByLimbCount<SharkParamsDbfFamily>(storage, regular);
+        DispatchByLimbCount<SharkParamsNRFamily>(storage, []<class P> {
+            static_assert(!HpShark::NewtonExecution<P>::Pipeline && !HpShark::NewtonExecution<P>::Wide);
+        });
         ASSERT_TRUE(IsSupportedLimbCount(storage));
         ASSERT_FALSE(IsSupportedLimbCount(storage + 1));
         ASSERT_EQ(GetReferenceEffectivePrecisionLimbs(0, storage), MinimumEffectiveLimbs(storage));
@@ -99,6 +113,30 @@ CheckReferenceBucket(uint32_t limbs, const std::string &caseId)
         ASSERT_TRUE(output.good());
         const std::vector<uint8_t> bytes(canonical.begin(), canonical.end());
         RenderTests::CheckChecksum(caseId, bytes);
+        // These short dyadic iterates fit even the smallest active width.
+        // Exercise both sides of the unshifted support boundary and
+        // compare every published sample to the full-width golden path.
+        const auto edge = HpShark::OrbitExecution<Params>::DigitBits * limbs / 32u;
+        for (const auto active : {MinimumEffectiveLimbs(limbs), edge, edge + 1u}) {
+            HpShark::GpuOrbitSession<Params> candidate{HpShark::LaunchParams{0, 0},
+                                                       typename Params::Float{1e-30},
+                                                       cx.backend(),
+                                                       cy.backend(),
+                                                       active,
+                                                       nullptr};
+            uint64_t offset = 0;
+            for (const auto count : {3u, 5u}) {
+                candidate.InvokeRenderChunk(count);
+                const auto &actual = candidate.GetResults();
+                ASSERT_TRUE(actual.PeriodicityStatus == results.PeriodicityStatus);
+                ASSERT_EQ(actual.OutputIterCount, static_cast<uint64_t>(count));
+                for (uint64_t i = 0; i < count; ++i) {
+                    ASSERT_TRUE(actual.OutputIters[i].x == results.OutputIters[offset + i].x);
+                    ASSERT_TRUE(actual.OutputIters[i].y == results.OutputIters[offset + i].y);
+                }
+                offset += count;
+            }
+        }
     });
 }
 

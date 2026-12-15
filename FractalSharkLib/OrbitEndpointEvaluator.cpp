@@ -3,10 +3,12 @@
 #include "OrbitEndpointEvaluator.h"
 
 #include "AbortMonitor.h"
+#include "Exceptions.h"
 #include "GpuPrecisionDispatch.h"
 #include "MpirOrbitEval.h"
 
 #include "KernelInvoke.h"
+#include "KernelInvokeNewton.h"
 
 uint64_t
 EvaluateCriticalOrbitAndDerivs(NRInnerLoopBackend backend,
@@ -57,14 +59,14 @@ EvaluateCriticalOrbitAndDerivs(HpShark::RefinementWorkspace &workspace,
 
     switch (backend) {
         case NRInnerLoopBackend::GPU: {
+            if (static_cast<uint64_t>(coordPrec) > uint64_t{MaxSupportedLimbCount} * 32u)
+                throw FractalSharkSeriousException("GPU Newton precision exceeds supported storage");
             auto runGpu = [&]<class NRParams>() {
                 const uint64_t requestedPrecisionLimbs = (static_cast<uint64_t>(coordPrec) + 31u) / 32u;
                 const uint32_t effectivePrecisionLimbs = GetReferenceEffectivePrecisionLimbs(
                     requestedPrecisionLimbs, NRParams::GlobalNumUint32);
                 HpShark::LaunchParams launchParams{0, 0};
-                if constexpr (HpShark::ReferenceOrbitHostPolicyFor<NRParams>::Tables ==
-                              HpShark::OrbitTables::Reuse)
-                    launchParams.Refinement = &workspace;
+                launchParams.Refinement = &workspace;
                 completed = HpShark::EvaluateCriticalOrbitAndDerivs_GPU<NRParams>(
                     c.re,
                     c.im,

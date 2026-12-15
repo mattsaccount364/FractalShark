@@ -2280,7 +2280,7 @@ template <class SharkFloatParams>
 static constexpr uint32_t
 HpSharkReferenceSpecial21RequiredStage()
 {
-    using Workspace = HpSharkReferenceWorkspace<SharkFloatParams>;
+    using Workspace = HpShark::NttWorkspace<SharkFloatParams>;
 
     // TestTernarySpecial21 constructs a one in the least-significant input limb and then
     // normalizes it.  The lowest exponent in its sweep therefore gives the largest gap between
@@ -2373,7 +2373,7 @@ TestTernarySpecial21(const HpShark::LaunchParams &launchParams,
         *xNum,
         *yNum,
         *zNum,
-        HpSharkReferenceWorkspace<SharkFloatParams>::MinFusedStages,
+        HpShark::NttWorkspace<SharkFloatParams>::MinFusedStages,
         HpSharkReferenceSpecial21RequiredStage<SharkFloatParams>());
 }
 
@@ -3191,6 +3191,7 @@ TestAllBinaryOp(int testBase, const HpShark::TestParams &testParams)
 #define ExplicitlyInstantiate(SharkFloatParams) REFERENCE_KERNEL(SharkFloatParams)
 
 ExplicitInstantiateAll();
+ExplicitlyInstantiate(SharkParamsNR1);
 
 OPERATOR_ONLY_INSTANTIATIONS();
 

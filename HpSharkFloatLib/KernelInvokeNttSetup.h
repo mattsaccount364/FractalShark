@@ -1,0 +1,401 @@
+#pragma once
+
+#include <cuda_runtime.h>
+
+#include "Exceptions.h"
+#include "HpSharkFloat.h"
+#include "KernelHpSharkNewton.h"
+#include "KernelHpSharkReferenceOrbit.h"
+
+#include <atomic>
+#include <cstdint>
+#include <memory>
+#include <sstream>
+#include <utility>
+
+namespace HpShark {
+
+// Only the table factory dispatches on the parameter family. Each solver
+// owns its device descriptor and setup kernel, including the carry format.
+template <class P>
+using NttWorkspace =
+    std::conditional_t<P::EnableNewtonRaphson, HpSharkNewtonWorkspace<P>, HpSharkReferenceWorkspace<P>>;
+
+struct CudaDeviceDeleter {
+    template <typename T>
+    void
+    operator()(T *pointer) const noexcept
+    {
+        if (pointer != nullptr)
+            cudaFree(pointer);
+    }
+};
+
+template <typename T> using CudaDevicePtr = std::unique_ptr<T, CudaDeviceDeleter>;
+
+template <class SharkFloatParams> class ReferencePreparedTables {
+public:
+    using Workspace = NttWorkspace<SharkFloatParams>;
+    using DescriptorPtr = CudaDevicePtr<Workspace>;
+    using StoragePtr = CudaDevicePtr<void>;
+
+private:
+    DescriptorPtr m_Descriptor;
+    StoragePtr m_Storage;
+    size_t m_StorageBytes{};
+    Workspace m_HostDescriptor{};
+    uint64_t m_Id{};
+    inline static std::atomic<uint64_t> s_NextId{1};
+
+public:
+    ReferencePreparedTables(DescriptorPtr descriptor,
+                            StoragePtr storage,
+                            size_t storageBytes,
+                            const Workspace &hostDescriptor)
+        : m_Descriptor{std::move(descriptor)}, m_Storage{std::move(storage)},
+          m_StorageBytes{storageBytes}, m_HostDescriptor{hostDescriptor},
+          m_Id{s_NextId.fetch_add(1, std::memory_order_relaxed)}
+    {
+    }
+
+    ReferencePreparedTables(Workspace *descriptor,
+                            void *storage,
+                            size_t storageBytes,
+                            const Workspace &hostDescriptor)
+        : ReferencePreparedTables{
+              DescriptorPtr{descriptor}, StoragePtr{storage}, storageBytes, hostDescriptor}
+    {
+    }
+
+    ~ReferencePreparedTables() = default;
+
+    ReferencePreparedTables(const ReferencePreparedTables &) = delete;
+    ReferencePreparedTables &operator=(const ReferencePreparedTables &) = delete;
+    ReferencePreparedTables(ReferencePreparedTables &&) = delete;
+    ReferencePreparedTables &operator=(ReferencePreparedTables &&) = delete;
+
+    Workspace *
+    GetDeviceDescriptor() const
+    {
+        return m_Descriptor.get();
+    }
+
+    const Workspace &
+    GetHostDescriptor() const
+    {
+        return m_HostDescriptor;
+    }
+
+    void
+    UpdateHostDescriptor(const Workspace &descriptor)
+    {
+        m_HostDescriptor = descriptor;
+    }
+
+    size_t
+    GetStorageBytes() const
+    {
+        return m_StorageBytes;
+    }
+
+    uint64_t
+    GetId() const
+    {
+        return m_Id;
+    }
+
+    Workspace *
+    ReleaseDescriptor()
+    {
+        return m_Descriptor.release();
+    }
+
+    void *
+    ReleaseStorage()
+    {
+        void *result = m_Storage.release();
+        m_StorageBytes = 0;
+        return result;
+    }
+};
+
+namespace ReferenceSetupDetail {
+
+template <class SharkFloatParams>
+void
+ValidateStageRange(uint32_t minFusedStages, uint32_t maxFusedStages)
+{
+    using Workspace = NttWorkspace<SharkFloatParams>;
+    if (minFusedStages < Workspace::MinFusedStages || maxFusedStages > Workspace::MaxFusedStages ||
+        minFusedStages > maxFusedStages) {
+        throw FractalSharkSeriousException(
+            "Reference fused stage range is outside the workspace limits");
+    }
+}
+
+inline void
+CheckCuda(cudaError_t error, const char *operation)
+{
+    if (error == cudaSuccess)
+        return;
+
+    std::ostringstream message;
+    message << operation << " failed: " << cudaGetErrorString(error) << " (code "
+            << static_cast<int>(error) << ")";
+    throw FractalSharkSeriousException(message.str());
+}
+
+template <class T>
+CudaDevicePtr<T>
+AllocateDevice(size_t bytes, const char *operation)
+{
+    void *devicePointer = nullptr;
+    CheckCuda(cudaMalloc(&devicePointer, bytes), operation);
+    return CudaDevicePtr<T>{static_cast<T *>(devicePointer)};
+}
+
+template <class SharkFloatParams>
+std::unique_ptr<ReferencePreparedTables<SharkFloatParams>>
+AllocatePreparedTables(uint32_t actualPrecisionLimbs, uint32_t minFusedStages, uint32_t maxFusedStages)
+{
+    using PreparedTables = ReferencePreparedTables<SharkFloatParams>;
+    using Workspace = typename PreparedTables::Workspace;
+    constexpr uint32_t StoragePrecisionLimbs = SharkFloatParams::GlobalNumUint32;
+    constexpr size_t WorkspaceAlignment = 16u;
+
+    ValidateStageRange<SharkFloatParams>(minFusedStages, maxFusedStages);
+    const uint32_t activeMinFusedN = 1u << minFusedStages;
+    const uint32_t activeMaxFusedN = 1u << maxFusedStages;
+    const uint32_t activeMaxFusedLimbs = (activeMaxFusedN * 16u) / 32u + 4u;
+    const uint32_t activeMaxCarryPrefixParts = (activeMaxFusedLimbs + 31u) / 32u;
+    const uint32_t activePlanCacheEntryCount = maxFusedStages - minFusedStages + 1u;
+
+    if (actualPrecisionLimbs <= StoragePrecisionLimbs / 2u ||
+        actualPrecisionLimbs > StoragePrecisionLimbs) {
+        throw FractalSharkSeriousException(
+            "Reference actual precision is outside the storage precision bucket");
+    }
+
+    const SharkNTT::Plan precisionPlan = SharkNTT::BuildPlan(static_cast<int>(actualPrecisionLimbs));
+    if (!precisionPlan.ok)
+        throw FractalSharkSeriousException("Unable to build the reference precision plan");
+
+    const auto alignWorkspace = [](size_t value, size_t alignment) {
+        return (value + alignment - 1u) & ~(alignment - 1u);
+    };
+    Workspace workspace{};
+    // Walk exactly the same fields twice. A null base measures the aligned allocation
+    // without doing pointer arithmetic. The second pass binds the device addresses.
+    const auto layoutWorkspace = [&](uint8_t *workspaceBase) {
+        size_t workspaceOffset = 0;
+        const auto allocateWorkspace = [&](size_t count, size_t elementSize, size_t alignment) {
+            workspaceOffset = alignWorkspace(workspaceOffset, alignment);
+            void *result = workspaceBase ? workspaceBase + workspaceOffset : nullptr;
+            workspaceOffset += count * elementSize;
+            return result;
+        };
+        const auto allocateSpectrum = [&] {
+            return static_cast<uint64_t *>(
+                allocateWorkspace(activeMaxFusedN, sizeof(uint64_t), WorkspaceAlignment));
+        };
+        const auto allocateLimbs = [&] {
+            return static_cast<int64_t *>(
+                allocateWorkspace(activeMaxFusedLimbs, sizeof(int64_t), WorkspaceAlignment));
+        };
+
+        workspace.ZReal = allocateSpectrum();
+        workspace.ZImag = allocateSpectrum();
+        if constexpr (SharkFloatParams::EnableNewtonRaphson) {
+            workspace.DzdcReal = allocateSpectrum();
+            workspace.DzdcImag = allocateSpectrum();
+        }
+        workspace.RealOutput = allocateSpectrum();
+        workspace.ImagOutput = allocateSpectrum();
+        if constexpr (SharkFloatParams::EnableNewtonRaphson) {
+            workspace.DzdcRealOutput = allocateSpectrum();
+            workspace.DzdcImagOutput = allocateSpectrum();
+        }
+        workspace.CarryPrefixDescriptors = static_cast<typename Workspace::CarryDescriptor *>(
+            allocateWorkspace(activeMaxCarryPrefixParts,
+                              sizeof(typename Workspace::CarryDescriptor),
+                              WorkspaceAlignment));
+        workspace.RealLimbs = allocateLimbs();
+        workspace.ImagLimbs = allocateLimbs();
+        if constexpr (SharkFloatParams::EnableNewtonRaphson) {
+            workspace.DzdcRealLimbs = allocateLimbs();
+            workspace.DzdcImagLimbs = allocateLimbs();
+        }
+        workspace.MagnitudeDigits = static_cast<uint32_t *>(
+            allocateWorkspace(activeMaxFusedLimbs, sizeof(uint32_t), WorkspaceAlignment));
+        workspace.Magnitude = static_cast<uint32_t *>(
+            allocateWorkspace(activeMaxFusedLimbs, sizeof(uint32_t), WorkspaceAlignment));
+        workspace.StageOmegas = static_cast<uint64_t *>(
+            allocateWorkspace(maxFusedStages, sizeof(uint64_t), WorkspaceAlignment));
+        workspace.StageOmegasInverse = static_cast<uint64_t *>(
+            allocateWorkspace(maxFusedStages, sizeof(uint64_t), WorkspaceAlignment));
+        workspace.ForwardTwiddles = allocateSpectrum();
+        workspace.InverseTwiddles = allocateSpectrum();
+        return workspaceOffset;
+    };
+    const size_t workspaceBytes = layoutWorkspace(nullptr);
+    auto workspaceStorage =
+        AllocateDevice<void>(workspaceBytes, "cudaMalloc(Reference workspace storage)");
+    auto workspaceGpu =
+        AllocateDevice<Workspace>(sizeof(Workspace), "cudaMalloc(Reference workspace descriptor)");
+    CheckCuda(cudaMemset(workspaceStorage.get(), 0, workspaceBytes),
+              "cudaMemset(Reference workspace storage)");
+
+    const size_t workspaceOffset = layoutWorkspace(static_cast<uint8_t *>(workspaceStorage.get()));
+    workspace.ActualPrecisionLimbs = actualPrecisionLimbs;
+    workspace.IgnoredPrecisionBits = (StoragePrecisionLimbs - actualPrecisionLimbs) * 32u;
+    workspace.ActiveMinFusedN = activeMinFusedN;
+    workspace.ActiveMaxFusedN = activeMaxFusedN;
+    workspace.ActiveMinFusedStages = minFusedStages;
+    workspace.ActiveMaxFusedStages = maxFusedStages;
+    workspace.ActiveMaxFusedLimbs = activeMaxFusedLimbs;
+    workspace.ActiveMaxCarryPrefixParts = activeMaxCarryPrefixParts;
+    workspace.ActivePlanCacheEntryCount = activePlanCacheEntryCount;
+    workspace.GeneratedStages = 0u;
+
+    workspace.Plans[0] = {precisionPlan.n32,
+                          precisionPlan.b,
+                          precisionPlan.L,
+                          static_cast<int>(Workspace::MinFusedN),
+                          static_cast<int>(Workspace::MinFusedStages),
+                          precisionPlan.ok};
+
+    for (uint32_t stages = minFusedStages; stages <= maxFusedStages; ++stages) {
+        const uint32_t slot = stages - Workspace::MinFusedStages;
+        const uint32_t n = 1u << stages;
+        workspace.Plans[slot] = {precisionPlan.n32,
+                                 precisionPlan.b,
+                                 precisionPlan.L,
+                                 static_cast<int>(n),
+                                 static_cast<int>(stages),
+                                 precisionPlan.ok};
+        workspace.PlanRoots[slot] = {static_cast<int32_t>(stages),
+                                     workspace.StageOmegas,
+                                     workspace.StageOmegasInverse,
+                                     static_cast<int32_t>(n),
+                                     nullptr,
+                                     0,
+                                     0,
+                                     workspace.ForwardTwiddles,
+                                     workspace.InverseTwiddles,
+                                     n - 1u,
+                                     SharkNTT::ReferenceInputScaleR(stages)};
+    }
+
+    if (workspaceOffset != workspaceBytes)
+        throw FractalSharkSeriousException("Reference workspace size does not match its layout");
+
+    CheckCuda(cudaMemcpy(workspaceGpu.get(), &workspace, sizeof(Workspace), cudaMemcpyHostToDevice),
+              "cudaMemcpy(Reference workspace descriptor H2D)");
+    return std::make_unique<PreparedTables>(
+        std::move(workspaceGpu), std::move(workspaceStorage), workspaceBytes, workspace);
+}
+
+template <class SharkFloatParams>
+std::unique_ptr<ReferencePreparedTables<SharkFloatParams>>
+AllocatePreparedTables(uint32_t actualPrecisionLimbs)
+{
+    using Workspace = NttWorkspace<SharkFloatParams>;
+    return AllocatePreparedTables<SharkFloatParams>(
+        actualPrecisionLimbs, Workspace::MinFusedStages, Workspace::MaxFusedStages);
+}
+
+} // namespace ReferenceSetupDetail
+
+template <class SharkFloatParams>
+std::unique_ptr<ReferencePreparedTables<SharkFloatParams>>
+PrepareHpSharkReferenceTables(const HpShark::LaunchParams &launchParams,
+                              uint32_t actualPrecisionLimbs,
+                              uint32_t minFusedStages,
+                              uint32_t maxFusedStages)
+{
+    auto prepared = ReferenceSetupDetail::AllocatePreparedTables<SharkFloatParams>(
+        actualPrecisionLimbs, minFusedStages, maxFusedStages);
+    constexpr size_t TempBytes = HpShark::AdditionalUInt64Global * sizeof(uint64_t);
+    auto tempDataOwner = ReferenceSetupDetail::AllocateDevice<uint64_t>(
+        TempBytes, "cudaMalloc(Reference setup debug scratch)");
+    auto *tempData = tempDataOwner.get();
+    ReferenceSetupDetail::CheckCuda(cudaMemset(tempData, 0, TempBytes),
+                                    "cudaMemset(Reference setup debug scratch)");
+
+    auto *workspace = prepared->GetDeviceDescriptor();
+    void *kernelArgs[] = {&workspace, &tempData};
+    cudaStream_t stream{};
+    if constexpr (SharkFloatParams::EnableNewtonRaphson)
+        ComputeHpSharkNewtonSetup<SharkFloatParams>(launchParams, stream, kernelArgs);
+    else
+        ComputeHpSharkReferenceSetup<SharkFloatParams>(launchParams, stream, kernelArgs);
+
+    ReferenceSetupDetail::CheckCuda(cudaFree(tempDataOwner.get()),
+                                    "cudaFree(Reference setup debug scratch)");
+    tempDataOwner.release();
+    return prepared;
+}
+
+template <class SharkFloatParams>
+std::unique_ptr<ReferencePreparedTables<SharkFloatParams>>
+PrepareHpSharkReferenceTables(const HpShark::LaunchParams &launchParams,
+                              const HpSharkFloat<SharkFloatParams> &cReal,
+                              const HpSharkFloat<SharkFloatParams> &cImag,
+                              uint32_t actualPrecisionLimbs,
+                              uint32_t minFusedStages,
+                              uint32_t maxFusedStages)
+{
+    (void)cReal;
+    (void)cImag;
+    return PrepareHpSharkReferenceTables<SharkFloatParams>(
+        launchParams, actualPrecisionLimbs, minFusedStages, maxFusedStages);
+}
+
+template <class SharkFloatParams>
+std::unique_ptr<ReferencePreparedTables<SharkFloatParams>>
+PrepareHpSharkReferenceTables(const HpShark::LaunchParams &launchParams,
+                              const HpSharkFloat<SharkFloatParams> &cReal,
+                              const HpSharkFloat<SharkFloatParams> &cImag,
+                              uint32_t actualPrecisionLimbs)
+{
+    using Workspace = NttWorkspace<SharkFloatParams>;
+    return PrepareHpSharkReferenceTables<SharkFloatParams>(launchParams,
+                                                           cReal,
+                                                           cImag,
+                                                           actualPrecisionLimbs,
+                                                           Workspace::MinFusedStages,
+                                                           Workspace::MaxFusedStages);
+}
+
+template <class SharkFloatParams>
+std::unique_ptr<ReferencePreparedTables<SharkFloatParams>>
+PrepareHpSharkReferenceTables(const HpShark::LaunchParams &launchParams,
+                              const mpf_t cReal,
+                              const mpf_t cImag,
+                              uint32_t actualPrecisionLimbs,
+                              uint32_t minFusedStages,
+                              uint32_t maxFusedStages)
+{
+    (void)cReal;
+    (void)cImag;
+    return PrepareHpSharkReferenceTables<SharkFloatParams>(
+        launchParams, actualPrecisionLimbs, minFusedStages, maxFusedStages);
+}
+
+template <class SharkFloatParams>
+std::unique_ptr<ReferencePreparedTables<SharkFloatParams>>
+PrepareHpSharkReferenceTables(const HpShark::LaunchParams &launchParams,
+                              const mpf_t cReal,
+                              const mpf_t cImag,
+                              uint32_t actualPrecisionLimbs)
+{
+    using Workspace = NttWorkspace<SharkFloatParams>;
+    return PrepareHpSharkReferenceTables<SharkFloatParams>(launchParams,
+                                                           cReal,
+                                                           cImag,
+                                                           actualPrecisionLimbs,
+                                                           Workspace::MinFusedStages,
+                                                           Workspace::MaxFusedStages);
+}
+
+} // namespace HpShark

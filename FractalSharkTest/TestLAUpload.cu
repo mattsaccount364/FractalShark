@@ -8,6 +8,7 @@
 #include "GPU_LAReference.h"
 #include "GPU_ReferenceIter.h"
 #include "KernelInvoke.h"
+#include "KernelInvokeNewton.h"
 #include "KernelInvokeReferenceSetup.h"
 #include "LAReference.h"
 #include "LAStudy.h"
@@ -20,6 +21,7 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
@@ -52,6 +54,10 @@ template <class T> class TestDeviceBuffer {
 public:
     T *m_Data{};
     TestDeviceBuffer() { ASSERT_EQ(cudaMalloc(&m_Data, sizeof(T)), cudaSuccess); }
+    explicit TestDeviceBuffer(size_t count)
+    {
+        ASSERT_EQ(cudaMalloc(&m_Data, count * sizeof(T)), cudaSuccess);
+    }
     ~TestDeviceBuffer() { cudaFree(m_Data); }
 };
 
@@ -470,7 +476,7 @@ template <class P>
 void
 CompareOrbit(uint32_t active, uint64_t limit)
 {
-    using Workspace = HpSharkReferenceWorkspace<P>;
+    using Workspace = HpShark::NttWorkspace<P>;
     OrbitOracle oracle(std::string(P::EnableNewtonRaphson ? "nr-" : "render-") + std::to_string(active) +
                        "-" + std::to_string(limit) + ".bin");
     oracle.Field(P::GlobalNumUint32);
@@ -505,8 +511,23 @@ CompareOrbit(uint32_t active, uint64_t limit)
         launch, *real, *imag, active, Workspace::MinFusedStages, Workspace::MinFusedStages + 3u);
     // View 5 radius 4.014441478963416e-45 in normalized HDR32.
     const typename P::Float radius{-148, 1.4324005845884091f};
-    HpShark::GpuOrbitSession<P> base(launch, radius, *real, *imag, *tables, nullptr);
-    HpShark::GpuOrbitSession<P> fast(launch, radius, *real, *imag, *tables, nullptr);
+    // Dropping the smallest plan forces the ordinary 16-bit transform
+    // without changing the active width, arithmetic or launch geometry.
+    auto control = HpShark::PrepareHpSharkReferenceTables<P>(
+        launch,
+        *real,
+        *imag,
+        active,
+        Workspace::MinFusedStages + (P::EnableNewtonRaphson ? 0u : 1u),
+        Workspace::MinFusedStages + 3u);
+    const auto open = [&](auto &prepared) {
+        if constexpr (P::EnableNewtonRaphson)
+            return HpShark::GpuNewtonSession<P>{launch, *real, *imag, prepared};
+        else
+            return HpShark::GpuOrbitSession<P>{launch, radius, *real, *imag, prepared, nullptr};
+    };
+    auto base = open(*control);
+    auto fast = open(*tables);
     auto &a = base.GetResults();
     auto &b = fast.GetResults();
     if constexpr (P::EnableNewtonRaphson) {
@@ -535,10 +556,16 @@ CompareOrbit(uint32_t active, uint64_t limit)
             fast.InvokeChunk(n);
         else
             fast.InvokeRenderChunk(n);
-        oracle.Field(a.PeriodicityStatus);
+        if constexpr (P::EnableNewtonRaphson) {
+            ASSERT_TRUE(a.Status == NewtonPlanStatus::Ready && b.Status == NewtonPlanStatus::Ready);
+            // The archived trace used the renderer's status encoding.
+            oracle.Field(PeriodicityResult::Continue);
+        } else {
+            oracle.Field(a.PeriodicityStatus);
+            ASSERT_TRUE(a.PeriodicityStatus == b.PeriodicityStatus);
+            ASSERT_TRUE(a.PeriodicityStatus != PeriodicityResult::Unknown);
+        }
         oracle.Field(a.OutputIterCount);
-        ASSERT_TRUE(a.PeriodicityStatus == b.PeriodicityStatus);
-        ASSERT_TRUE(a.PeriodicityStatus != PeriodicityResult::Unknown);
         ASSERT_EQ(a.OutputIterCount, b.OutputIterCount);
         ASSERT_TRUE(a.OutputIterCount > 0 && a.OutputIterCount <= n);
         if constexpr (!P::EnableNewtonRaphson) {
@@ -573,8 +600,10 @@ CompareOrbit(uint32_t active, uint64_t limit)
             }
         }
         done += a.OutputIterCount;
-        if (a.PeriodicityStatus != PeriodicityResult::Continue)
-            break;
+        if constexpr (!P::EnableNewtonRaphson) {
+            if (a.PeriodicityStatus != PeriodicityResult::Continue)
+                break;
+        }
     }
     ASSERT_EQ(done, limit);
     oracle.Finish();
@@ -593,6 +622,33 @@ TEST(CudaReference_ExactSchedules)
     CompareOrbit<SharkParamsNR7>(10000, 16045);
 }
 
+TEST(CudaReference_PackingEdges)
+{
+    // Exercise the previously rejected interval as well as both sides
+    // of the new support cliff. Arbitrary shifts can still force fallback.
+    CompareOrbit<SharkParams7>(10241, 16045);
+    CompareOrbit<SharkParams7>(11263, 1061);
+    CompareOrbit<SharkParams7>(11264, 1061);
+    CompareOrbit<SharkParams7>(11265, 1061);
+    CompareOrbit<SharkParams8>(20500, 1061);
+}
+
+TEST(CudaReference_NewtonIncompleteChunk)
+{
+    // z0=0 needs only a linear update. z1 squared needs a larger
+    // transform than this deliberately underprepared workspace provides.
+    const HpShark::LaunchParams launch{65, 256};
+    auto value = std::make_unique<HpSharkFloat<SharkParamsNR1>>();
+    value->FromHDRFloat(HDRFloat<float>{-0.75f});
+    constexpr auto stages = HpShark::NttWorkspace<SharkParamsNR1>::MinFusedStages;
+    auto tables = HpShark::PrepareHpSharkReferenceTables<SharkParamsNR1>(
+        launch, *value, *value, SharkParamsNR1::GlobalNumUint32, stages, stages);
+    HpShark::GpuNewtonSession<SharkParamsNR1> session{launch, *value, *value, *tables};
+    ASSERT_FALSE(session.Advance(2));
+    ASSERT_EQ(session.GetResults().OutputIterCount, 1ull);
+    ASSERT_TRUE(session.GetResults().Status == NewtonPlanStatus::Coefficients);
+}
+
 namespace LAStudy {
 namespace {
 // Each block contains eight complete 16x2 physical warps. Two disjoint
@@ -608,10 +664,191 @@ struct Event {
     ~Event() { cudaEventDestroy(Handle); }
 };
 
+// Preserve signed zeros and both halves of a paired mantissa. Compare the
+// actual handoff to scalar iteration even if the final counts happen to agree.
+struct Component {
+    int Exponent;
+    uint64_t Mantissa;
+    bool operator==(const Component &) const = default;
+};
+
+template <class M>
+__device__ Component
+CaptureComponent(const HDRFloat<M> &value)
+{
+    const auto m = value.getMantissa();
+    const auto e = static_cast<int>(value.getExp());
+    if constexpr (std::is_same_v<M, double>)
+        return {e, static_cast<uint64_t>(__double_as_longlong(m))};
+    else if constexpr (std::is_same_v<M, float>)
+        return {e, __float_as_uint(m)};
+    else
+        return {e, (static_cast<uint64_t>(__float_as_uint(m.d.head)) << 32) | __float_as_uint(m.d.tail)};
+}
+
 struct LaneResult {
     unsigned X, Y, AfterTransform, AfterTraversal, Count, Cursor;
+    Component Real, Imag;
     bool operator==(const LaneResult &) const = default;
 };
+
+struct ReuseAndScreen : FractalShark::LAv3::CarryReferencePolicy {
+    static constexpr bool ScreenTraversal = true;
+};
+
+// Historical handoff control. Only the missing per-row dc check differs
+// from AdvancePixel. The step length and dz admission remain identical.
+template <class T, class M> struct HistoricalRows {
+    using Complex = typename GPU_LAInfoDeep<unsigned, T, M>::HDRFloatComplex;
+    GPU_LAReference<unsigned, T, M> &Table;
+
+    __device__ bool
+    IsValid() const
+    {
+        return Table.IsValid();
+    }
+    __device__ unsigned
+    GetLAStageCount() const
+    {
+        return Table.GetLAStageCount();
+    }
+    __device__ unsigned
+    getLAIndex(unsigned i) const
+    {
+        return Table.getLAIndex(i);
+    }
+    __device__ unsigned
+    getMacroItCount(unsigned i) const
+    {
+        return Table.getMacroItCount(i);
+    }
+    __device__ bool
+    IsLAStageInvalid(unsigned i, Complex dc) const
+    {
+        return Table.IsLAStageInvalid(i, dc);
+    }
+    __device__ void
+    InitializePixel(unsigned limit, const Complex &dc, unsigned &n, Complex &dz) const
+    {
+        Table.InitializePixel(limit, dc, n, dz);
+    }
+    __device__ auto
+    getLA(unsigned start, Complex dz, const Complex &, unsigned j, unsigned n, unsigned limit) const
+    {
+        const auto &entry = Table.GetRow(start + j);
+        const auto &meta = entry.GetLAi();
+        GPU_LAstep<unsigned, T, M> step{};
+        if (meta.StepLength <= limit - n) {
+            step = entry.Prepare(dz);
+            if (!step.unusable) {
+                step.LAjdeep = &entry;
+                step.Refp1Deep = Table.GetRow(start + j + 1).getRef();
+                step.step = meta.StepLength;
+            }
+        }
+        step.nextStageLAindex = meta.NextStageLAIndex;
+        return step;
+    }
+};
+
+enum class ReplayMode { OriginalRows, CurrentRows, V3, V3WithoutAT };
+
+struct Handoff {
+    unsigned AfterAT, AfterLA, Cursor, OldEscape, Escape;
+};
+
+template <class T, class M>
+__global__ void
+ReplayPixels(GPUPerturbSingleResults<uint32_t, T, PerturbExtras::Disable> orbit,
+             GPU_LAReference<uint32_t, T, M> table,
+             T dx,
+             T dy,
+             T centerX,
+             T centerY,
+             unsigned width,
+             unsigned limit,
+             ReplayMode mode,
+             Handoff *out)
+{
+    const unsigned index = blockIdx.x * blockDim.x + threadIdx.x;
+    const T ox = dx * T(static_cast<int>(index % width)) - centerX;
+    const T oy = -dy * T(static_cast<int>(index / width)) - centerY;
+    using Complex = typename GPU_LAInfoDeep<unsigned, T, M>::HDRFloatComplex;
+    const Complex dc{ox, oy};
+    Complex delta{T{0}, T{0}}, z{};
+    unsigned n = 0, cursor = 0;
+    const auto readOrbit = [&](unsigned i) {
+        T real, imag;
+        orbit.GetIterRandom(i, real, imag);
+        return Complex{real, imag};
+    };
+    if (mode != ReplayMode::V3WithoutAT)
+        table.InitializePixel(limit, dc, n, delta);
+    Handoff trace{n, 0, 0, limit, limit};
+    if (mode == ReplayMode::V3 || mode == ReplayMode::V3WithoutAT) {
+        FractalShark::LAv3::Table<GPU_LAReference<uint32_t, T, M>> rows{table};
+        FractalShark::LAv3::Traverse<FractalShark::LAv3::ClassicPolicy>(
+            rows, limit, dc, n, cursor, delta);
+    } else {
+        n = 0;
+        delta = Complex{T{0}, T{0}};
+        auto advance = [&](auto &rows) {
+            FractalShark::LA::AdvancePixel(rows,
+                                           limit,
+                                           dc,
+                                           orbit.GetCountOrbitEntries() - 1,
+                                           orbit.GetPeriodMaybeZero(),
+                                           readOrbit,
+                                           n,
+                                           cursor,
+                                           delta,
+                                           z);
+        };
+        if (mode == ReplayMode::OriginalRows) {
+            HistoricalRows<T, M> rows{table};
+            advance(rows);
+        } else {
+            advance(table);
+        }
+    }
+    trace.AfterLA = n;
+    trace.Cursor = cursor;
+    // Follow one trajectory and record the first rejected step under each
+    // escape rule. Testing both on the same norm eliminates rounding drift.
+    if (n < limit) {
+        typename decltype(orbit)::SeqWorkspace work{orbit, cursor};
+        T x = delta.getRe(), y = delta.getIm();
+        const T bailout{256.f};
+        while (n < limit) {
+            const T a = x, b = y;
+            const auto sx = work.zx * T{2} + a;
+            const auto sy = work.zy * T{2} + b;
+            if constexpr (std::is_floating_point_v<M>)
+                T::custom_perturb2(x, y, a, sx, b, sy, ox, oy);
+            else
+                T::custom_perturb3(x, y, a, sx, b, sy, ox, oy);
+            ++cursor;
+            orbit.GetIterSeq(work);
+            const T zx{work.zx + x}, zy{work.zy + y};
+            const T norm{HdrReduce(zx.square() + zy.square())};
+            if (trace.OldEscape == limit && !HdrCompareToBothPositiveReducedLT<T, 256>(norm))
+                trace.OldEscape = n;
+            if (norm.getMantissa() != M{0} && norm.compareToBothPositiveReduced(bailout) > 0)
+                break;
+            ++n;
+            const T offset{HdrReduce(x.square() + y.square())};
+            if (n < limit && (HdrCompareToBothPositiveReducedLT(norm, offset) ||
+                              cursor >= orbit.GetCountOrbitEntries() - 1)) {
+                cursor = 0;
+                x = zx;
+                y = zy;
+                work = {orbit, cursor};
+            }
+        }
+    }
+    trace.Escape = n;
+    out[index] = trace;
+}
 
 template <class Policy, class T, class M>
 __global__ void
@@ -626,7 +863,9 @@ SamplePanel(GPUPerturbSingleResults<uint32_t, T, PerturbExtras::Disable> orbit,
             unsigned limit,
             LaneResult *results)
 {
-    const unsigned index = blockIdx.x * blockDim.x + threadIdx.x;
+    // Dense runs use the renderer's 16 by 2 physical warps. The linear
+    // diagnostic order visits each pixel exactly once, including AA samples.
+    const unsigned index = (blockIdx.y * gridDim.x + blockIdx.x) * blockDim.x + threadIdx.x;
     const unsigned warp = index / 32;
     // Alternate quarter-cell positions between training and holdout.
     const unsigned cell = warp % 16;
@@ -636,8 +875,9 @@ SamplePanel(GPUPerturbSingleResults<uint32_t, T, PerturbExtras::Disable> orbit,
                                    : width / 32 + (warp % 4) - 2;
     const unsigned band = warp < 32 ? (4 * v + 1 + 2 * ((v + warp / 16) % 2)) * (height / 2) / 16
                                     : height / 4 + ((warp - 32) / 4) - 1;
-    const unsigned x = col * 16 + index % 16;
-    const unsigned y = band * 2 + (index / 16) % 2;
+    const bool dense = gridDim.y > 1;
+    const unsigned x = (dense ? warp % (width / 16) : col) * 16 + index % 16;
+    const unsigned y = (dense ? warp / (width / 16) : band) * 2 + (index / 16) % 2;
     using Complex = typename GPU_LAInfoDeep<uint32_t, T, M>::HDRFloatComplex;
     const T ox = dx * T(static_cast<int>(x)) - centerX;
     const T oy = -dy * T(static_cast<int>(y)) - centerY;
@@ -656,9 +896,72 @@ SamplePanel(GPUPerturbSingleResults<uint32_t, T, PerturbExtras::Disable> orbit,
     const auto traversed = count;
     T a = delta.getRe(), b = delta.getIm();
     FractalShark::LAv3::ScalarTail<Policy>(orbit, limit, ox, oy, count, cursor, a, b);
-    results[index] = {x, y, initial, traversed, count, cursor};
+    results[index] = {x,
+                      y,
+                      initial,
+                      traversed,
+                      count,
+                      cursor,
+                      CaptureComponent(delta.getRe()),
+                      CaptureComponent(delta.getIm())};
 }
 } // namespace
+
+template <class T, class M>
+void
+Replay(const Panel<T, M> &panel, const std::filesystem::path &output)
+{
+    TestStream stream;
+    const auto queue = stream.m_Stream;
+    const auto start = std::chrono::steady_clock::now();
+    GPU_LAReference<uint32_t, T, M> table{panel.Table, queue};
+    ASSERT_EQ(table.CheckValid(), static_cast<uint32_t>(cudaSuccess));
+    ASSERT_EQ(cudaStreamSynchronize(queue), cudaSuccess);
+    const auto upload = std::chrono::steady_clock::now() - start;
+    GPUPerturbSingleResults<uint32_t, T, PerturbExtras::Disable> orbit{
+        panel.Size, panel.Size, panel.Period, panel.Cx, panel.Cy, panel.Points, queue};
+    ASSERT_EQ(orbit.CheckValid(), static_cast<uint32_t>(cudaSuccess));
+    const unsigned count = panel.Width * panel.Height;
+    ASSERT_EQ(count % Threads, 0u);
+    TestDeviceBuffer<Handoff> device(count);
+    std::vector<Handoff> rows(count);
+    std::ofstream file(output);
+    file << "upload_ns " << std::chrono::duration_cast<std::chrono::nanoseconds>(upload).count()
+         << " entries " << panel.Size << " limit " << panel.Limit << " AT " << table.HasUsableAT()
+         << '\n';
+    for (auto mode :
+         {ReplayMode::OriginalRows, ReplayMode::CurrentRows, ReplayMode::V3, ReplayMode::V3WithoutAT}) {
+        ReplayPixels<<<count / Threads, Threads, 0, queue>>>(orbit,
+                                                             table,
+                                                             panel.Dx,
+                                                             panel.Dy,
+                                                             panel.CenterX,
+                                                             panel.CenterY,
+                                                             panel.Width,
+                                                             panel.Limit,
+                                                             mode,
+                                                             device.m_Data);
+        ASSERT_EQ(cudaGetLastError(), cudaSuccess);
+        ASSERT_EQ(
+            cudaMemcpyAsync(
+                rows.data(), device.m_Data, count * sizeof(Handoff), cudaMemcpyDeviceToHost, queue),
+            cudaSuccess);
+        ASSERT_EQ(cudaStreamSynchronize(queue), cudaSuccess);
+        for (unsigned i = 0; i < count; ++i) {
+            const auto &v = rows[i];
+            ASSERT_TRUE(v.AfterAT <= v.AfterLA && v.AfterLA <= v.Escape && v.Escape <= panel.Limit);
+            file << static_cast<unsigned>(mode) << ' ' << i % panel.Width << ' ' << i / panel.Width
+                 << ' ' << v.AfterAT << ' ' << v.AfterLA << ' ' << v.Cursor << ' ' << v.OldEscape << ' '
+                 << v.Escape << '\n';
+        }
+    }
+    file.flush();
+    ASSERT_TRUE(file.good());
+}
+template void Replay(const Panel<HDRFloat<float>, float> &, const std::filesystem::path &);
+template void Replay(const Panel<HDRFloat<double>, double> &, const std::filesystem::path &);
+template void Replay(const Panel<HDRFloat<CudaDblflt<dblflt>>, CudaDblflt<dblflt>> &,
+                     const std::filesystem::path &);
 
 template <class T, class M>
 void
@@ -671,30 +974,36 @@ Measure(const Panel<T, M> &panel, const std::filesystem::path &output)
         panel.Size, panel.Size, panel.Period, panel.Cx, panel.Cy, panel.Points, queue};
     ASSERT_EQ(reference.CheckValid(), static_cast<uint32_t>(cudaSuccess));
     ASSERT_EQ(orbit.CheckValid(), static_cast<uint32_t>(cudaSuccess));
-    TestDeviceBuffer<std::array<LaneResult, Lanes>> buffer;
-    auto *results = reinterpret_cast<LaneResult *>(buffer.m_Data);
+    const unsigned lanes = panel.FullRaster ? panel.Width * panel.Height : Lanes;
+    const dim3 grid =
+        panel.FullRaster ? dim3(panel.Width / 16, panel.Height / 16) : dim3(Lanes / Threads);
+    ASSERT_TRUE(!panel.FullRaster || (panel.Width % 16 == 0 && panel.Height % 16 == 0 && grid.y > 1));
+    ASSERT_EQ(grid.x * grid.y * Threads, lanes);
+    TestDeviceBuffer<LaneResult> buffer(lanes);
+    auto *results = buffer.m_Data;
     Event start, stop;
     std::ofstream out(output);
     ASSERT_TRUE(out.good());
-    out << "panel " << panel.Width << ' ' << panel.Height << ' ' << panel.Limit << ' '
-        << reference.HasUsableAT() << ' ' << reference.isValid << ' ' << panel.Size << '\n';
+    out << (panel.FullRaster ? "raster " : "panel ") << panel.Width << ' ' << panel.Height << ' '
+        << panel.Limit << ' ' << reference.HasUsableAT() << ' ' << reference.isValid << ' ' << panel.Size
+        << '\n';
     std::vector<LaneResult> baseline;
-    std::vector<LaneResult> observed(Lanes);
+    std::vector<LaneResult> observed(lanes);
     unsigned batch = 1;
     // The event interval contains kernel launches alone. Copy diagnostics
     // afterwards, and compare actual per-lane results on every timing trial.
     const auto run = [&]<class Policy>(const char *name, unsigned trial) {
         const auto launch = [&] {
-            SamplePanel<Policy><<<Lanes / Threads, Threads, 0, queue>>>(orbit,
-                                                                        reference,
-                                                                        panel.Dx,
-                                                                        panel.Dy,
-                                                                        panel.CenterX,
-                                                                        panel.CenterY,
-                                                                        panel.Width,
-                                                                        panel.Height,
-                                                                        panel.Limit,
-                                                                        results);
+            SamplePanel<Policy><<<grid, Threads, 0, queue>>>(orbit,
+                                                             reference,
+                                                             panel.Dx,
+                                                             panel.Dy,
+                                                             panel.CenterX,
+                                                             panel.CenterY,
+                                                             panel.Width,
+                                                             panel.Height,
+                                                             panel.Limit,
+                                                             results);
         };
         if (!trial)
             launch();
@@ -705,7 +1014,7 @@ Measure(const Panel<T, M> &panel, const std::filesystem::path &output)
         ASSERT_EQ(cudaEventRecord(stop.Handle, queue), cudaSuccess);
         ASSERT_EQ(
             cudaMemcpyAsync(
-                observed.data(), results, sizeof(LaneResult) * Lanes, cudaMemcpyDeviceToHost, queue),
+                observed.data(), results, sizeof(LaneResult) * lanes, cudaMemcpyDeviceToHost, queue),
             cudaSuccess);
         ASSERT_EQ(cudaStreamSynchronize(queue), cudaSuccess);
         float elapsed{};
@@ -725,22 +1034,25 @@ Measure(const Panel<T, M> &panel, const std::filesystem::path &output)
             out << "time " << trial << ' ' << name << ' ' << batch << ' '
                 << static_cast<uint64_t>(elapsed * 1e6 / batch + 0.5) << '\n';
     };
-    std::vector<int> order{0, 1, 2, 3};
+    std::vector<int> order{0, 1, 2, 3, 6};
     if (reference.isValid && !reference.HasUsableAT()) {
         order.push_back(4);
         order.push_back(5);
     }
-    // 2x32 has no bitwise cycle key or mantissa screen. Only instantiate
-    // the actual 2x32 policy, and compare its lane file to the other formats.
+    // Reference reuse is independent of the scalar mantissa screen and
+    // bitwise cycle detector, neither of which is defined for paired values.
     if constexpr (!std::is_floating_point_v<M>)
-        order.resize(1);
+        order = {0, 2};
     std::mt19937 rng(16045);
     for (unsigned trial = 0; trial <= Trials; ++trial) {
         if (trial)
             std::shuffle(order.begin(), order.end(), rng);
         for (int policy : order) {
             if constexpr (!std::is_floating_point_v<M>) {
-                run.template operator()<FractalShark::LAv3::ClassicPolicy>("classic", trial);
+                if (policy == 0)
+                    run.template operator()<FractalShark::LAv3::ClassicPolicy>("classic", trial);
+                else
+                    run.template operator()<FractalShark::LAv3::CarryReferencePolicy>("carry", trial);
             } else
                 switch (policy) {
                     case 0:
@@ -764,6 +1076,9 @@ Measure(const Panel<T, M> &panel, const std::filesystem::path &output)
                     case 5:
                         run.template operator()<FractalShark::LAv3::ResetCarryPolicy>("both", trial);
                         break;
+                    case 6:
+                        run.template operator()<ReuseAndScreen>("reuse-screen", trial);
+                        break;
                 }
         }
         out.flush();
@@ -780,7 +1095,20 @@ namespace {
 // Isolated dependent chains. Timings include one common global write and
 // the loop control. Keep the chain intact and report a control run rather
 // than treating throughput or PC sample counts as a latency measurement.
-enum class Probe { Control, Modular, Extend, Dot, Packed, Multiply, Publish, Sync };
+enum class Probe {
+    Control,
+    Modular,
+    Extend,
+    Dot,
+    Packed,
+    Multiply,
+    Publish,
+    Sync,
+    Montgomery,
+    Reduced,
+    FusedPair,
+    SplitPair
+};
 constexpr unsigned ProbeThreads = 256;
 constexpr unsigned ProbeBlocks = 65;
 constexpr unsigned ProbeSteps = 256;
@@ -789,12 +1117,68 @@ struct ProbeInput {
     unsigned *Words;
     unsigned Seed;
 };
+
+// Compare the two REDC formulas on entire dependent chains, including
+// correction with an overflow out of the high word (MontgomeryVariants.fast).
+template <Probe Op>
+__device__ uint64_t
+ProbeReduction(uint64_t a, uint64_t b)
+{
+    const uint64_t low = a * b;
+    const uint64_t high = __umul64hi(a, b);
+    const uint64_t m = low * SharkNTT::MagicPrimeInv;
+    const uint64_t top = Op == Probe::Reduced ? m - (m >> 32) - ((m >> 32) < static_cast<uint32_t>(m))
+                                              : __umul64hi(m, SharkNTT::MagicPrime);
+    const uint64_t sum = high + (top + (low != 0));
+    return sum < high || sum >= SharkNTT::MagicPrime ? sum - SharkNTT::MagicPrime : sum;
+}
+
+// Two equal-sized, independent streams mimic orbit and derivative work
+// between rendezvous. The split maps each half-grid to one stream. Each
+// block owns two contiguous tiles, for exactly the same work and addresses
+// as the fused version. Neither timing includes an actual NTT or its traffic.
+template <Probe Op>
+__device__ void
+ProbeStreams(ProbeInput input, unsigned lane)
+{
+    const auto grid = cooperative_groups::this_grid();
+    const unsigned lanes = gridDim.x * blockDim.x;
+    const unsigned first = Op == Probe::SplitPair ? 2u * blockIdx.x * blockDim.x + threadIdx.x : lane;
+    const unsigned second = first + (Op == Probe::SplitPair ? blockDim.x : lanes);
+    uint64_t a = input.Seed + first;
+    uint64_t b = input.Seed + second;
+    constexpr unsigned segment = 16;
+    for (unsigned k = 0; k < ProbeSteps / segment; ++k) {
+#pragma unroll 1
+        for (unsigned i = 0; i < segment; ++i) {
+            a = ProbeReduction<Probe::Reduced>(a, a + (first < lanes ? 1ull : 3ull));
+            b = ProbeReduction<Probe::Reduced>(b, b + (second < lanes ? 1ull : 3ull));
+        }
+        grid.sync();
+    }
+    input.Words[first] = static_cast<unsigned>(a ^ (a >> 32));
+    input.Words[second] = static_cast<unsigned>(b ^ (b >> 32));
+}
+
 template <Probe Op>
 __global__ void
 ProbeKernel(ProbeInput input)
 {
     const auto grid = cooperative_groups::this_grid();
     const unsigned lane = blockIdx.x * blockDim.x + threadIdx.x;
+    if constexpr (Op == Probe::FusedPair || Op == Probe::SplitPair) {
+        ProbeStreams<Op>(input, lane);
+        return;
+    }
+    if constexpr (Op == Probe::Montgomery || Op == Probe::Reduced) {
+        uint64_t value = SharkNTT::MagicPrime - input.Seed - lane;
+#pragma unroll 1
+        for (unsigned i = 0; i < ProbeSteps; ++i)
+            value = ProbeReduction<Op>(value, value);
+        input.Words[2 * lane] = static_cast<unsigned>(value);
+        input.Words[2 * lane + 1] = static_cast<unsigned>(value >> 32);
+        return;
+    }
     unsigned x = input.Seed + lane;
     unsigned y = x | 1u;
     // These are the two 31-bit transform primes of Products.crt_exact.
@@ -823,7 +1207,7 @@ ProbeKernel(ProbeInput input)
                 input.Words[lane] = x;
             grid.sync();
             if constexpr (Op == Probe::Publish)
-                x ^= input.Words[(lane + ProbeThreads) % grid.size()];
+                x ^= input.Words[(lane + blockDim.x) % grid.size()];
             // Retire all readers before the next overwrite.
             grid.sync();
         }
@@ -833,23 +1217,28 @@ ProbeKernel(ProbeInput input)
 
 template <Probe Op>
 void
-TimeProbe(cudaStream_t stream, ProbeInput input, std::ofstream &out, const char *label)
+TimeProbe(cudaStream_t stream,
+          ProbeInput input,
+          std::ofstream &out,
+          const char *label,
+          unsigned blocks,
+          unsigned threads)
 {
     LAStudy::Event start, stop;
     int resident{};
-    ASSERT_EQ(cudaOccupancyMaxActiveBlocksPerMultiprocessor(&resident, ProbeKernel<Op>, ProbeThreads, 0),
+    ASSERT_EQ(cudaOccupancyMaxActiveBlocksPerMultiprocessor(&resident, ProbeKernel<Op>, threads, 0),
               cudaSuccess);
     int device{}, sms{};
     ASSERT_EQ(cudaGetDevice(&device), cudaSuccess);
     ASSERT_EQ(cudaDeviceGetAttribute(&sms, cudaDevAttrMultiProcessorCount, device), cudaSuccess);
-    ASSERT_TRUE(resident * sms >= static_cast<int>(ProbeBlocks));
+    ASSERT_TRUE(resident * sms >= static_cast<int>(blocks));
     void *arg = &input;
     for (unsigned trial = 0; trial <= LAStudy::Trials; ++trial) {
         input.Seed = 0x315791u + trial;
         ASSERT_EQ(cudaEventRecord(start.Handle, stream), cudaSuccess);
         ASSERT_EQ(cudaLaunchCooperativeKernel(reinterpret_cast<const void *>(ProbeKernel<Op>),
-                                              dim3(ProbeBlocks),
-                                              dim3(ProbeThreads),
+                                              dim3(blocks),
+                                              dim3(threads),
                                               &arg,
                                               0,
                                               stream),
@@ -871,18 +1260,47 @@ TEST(CudaReference_CostProbes)
     if (dir.empty())
         return;
     std::filesystem::create_directories(dir);
-    std::ofstream out(dir / "probes.txt");
     TestStream stream;
-    TestDeviceBuffer<std::array<unsigned, ProbeBlocks * ProbeThreads>> arena;
-    const ProbeInput input{reinterpret_cast<unsigned *>(arena.m_Data), 0};
-    TimeProbe<Probe::Control>(stream.m_Stream, input, out, "control");
-    TimeProbe<Probe::Modular>(stream.m_Stream, input, out, "mod");
-    TimeProbe<Probe::Extend>(stream.m_Stream, input, out, "extend");
-    TimeProbe<Probe::Dot>(stream.m_Stream, input, out, "dp4a");
-    TimeProbe<Probe::Packed>(stream.m_Stream, input, out, "dblflt");
-    TimeProbe<Probe::Multiply>(stream.m_Stream, input, out, "mul");
-    TimeProbe<Probe::Sync>(stream.m_Stream, input, out, "sync");
-    TimeProbe<Probe::Publish>(stream.m_Stream, input, out, "publish");
-    out.flush();
-    ASSERT_TRUE(out.good());
+    const auto measure = [&](unsigned blocks, unsigned threads, const char *file) {
+        std::ofstream out(dir / file);
+        const size_t words = 2ull * blocks * threads;
+        TestDeviceBuffer<unsigned> arena(words);
+        const ProbeInput input{arena.m_Data, 0};
+        const auto run = [&]<Probe Op>(const char *name) {
+            TimeProbe<Op>(stream.m_Stream, input, out, name, blocks, threads);
+        };
+        const auto read = [&] {
+            std::vector<unsigned> result(words);
+            ASSERT_EQ(cudaMemcpy(
+                          result.data(), arena.m_Data, words * sizeof(unsigned), cudaMemcpyDeviceToHost),
+                      cudaSuccess);
+            return result;
+        };
+        run.template operator()<Probe::Control>("control");
+        run.template operator()<Probe::Modular>("mod");
+        run.template operator()<Probe::Extend>("extend");
+        run.template operator()<Probe::Dot>("dp4a");
+        run.template operator()<Probe::Packed>("dblflt");
+        run.template operator()<Probe::Multiply>("mul");
+        run.template operator()<Probe::Sync>("sync");
+        run.template operator()<Probe::Publish>("publish");
+        run.template operator()<Probe::Montgomery>("mont");
+        const auto expected = read();
+        run.template operator()<Probe::Reduced>("reduced");
+        ASSERT_TRUE(read() == expected);
+        run.template operator()<Probe::FusedPair>("fused");
+        const auto fused = read();
+        run.template operator()<Probe::SplitPair>("split");
+        ASSERT_TRUE(read() == fused);
+        out.close();
+        ASSERT_TRUE(out.good());
+    };
+    measure(ProbeBlocks, ProbeThreads, "probes.txt");
+    int device{}, sms{};
+    ASSERT_EQ(cudaGetDevice(&device), cudaSuccess);
+    ASSERT_EQ(cudaDeviceGetAttribute(&sms, cudaDevAttrMultiProcessorCount, device), cudaSuccess);
+    constexpr unsigned referenceThreads = 512;
+    measure(sms,
+            referenceThreads,
+            ("probes-" + std::to_string(sms) + "-" + std::to_string(referenceThreads) + ".txt").c_str());
 }

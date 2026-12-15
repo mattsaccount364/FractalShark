@@ -351,17 +351,25 @@ static void
 LoadPreparedTables(const HpShark::ReferencePreparedTables<SharkFloatParams> &preparedTables)
 {
     using Cache = FusedPlanCacheTraits<SharkFloatParams>;
-    using DeviceWorkspace = HpSharkReferenceWorkspace<SharkFloatParams>;
     auto &global = GetGlobalFusedWorkspaceStorage<SharkFloatParams>();
     if (global.LoadedPreparedTablesId == preparedTables.GetId())
         return;
 
-    DeviceWorkspace deviceWorkspace{};
+    // The solvers have different descriptor layouts. Bind the copy to the
+    // prepared table's pointee type, including the Newton spectra.
+    typename HpShark::ReferencePreparedTables<SharkFloatParams>::Workspace deviceWorkspace{};
     HpShark::ReferenceSetupDetail::CheckCuda(cudaMemcpy(&deviceWorkspace,
                                                         preparedTables.GetDeviceDescriptor(),
                                                         sizeof(deviceWorkspace),
                                                         cudaMemcpyDeviceToHost),
                                              "cudaMemcpy(Reference prepared descriptor D2H)");
+    if (deviceWorkspace.ActiveMaxFusedN == 0 || deviceWorkspace.ActiveMaxFusedLimbs == 0 ||
+        deviceWorkspace.ActiveMinFusedStages < Cache::MinFusedStages ||
+        deviceWorkspace.ActiveMaxFusedStages < deviceWorkspace.ActiveMinFusedStages ||
+        deviceWorkspace.ActiveMaxFusedStages >= Cache::MinFusedStages + Cache::EntryCount ||
+        deviceWorkspace.ActivePlanCacheEntryCount !=
+            deviceWorkspace.ActiveMaxFusedStages - deviceWorkspace.ActiveMinFusedStages + 1u)
+        throw FractalSharkSeriousException("Invalid prepared table workspace for CPU reference");
     const uint32_t firstSlot = deviceWorkspace.ActiveMinFusedStages - Cache::MinFusedStages;
     const uint32_t activePlanMask = deviceWorkspace.ActivePlanCacheEntryCount == 32u
                                         ? ~0u
@@ -2631,6 +2639,7 @@ EvaluateOrbitAndDerivative2(const HpSharkFloat<SharkFloatParams> *cReal,
                                             HpShark::TestParams::VerboseMode);
 
 ExplicitInstantiateAll();
+ExplicitlyInstantiate(SharkParamsNR1);
 
 ExplicitlyInstantiate(SharkParams1);
 ExplicitlyInstantiate(SharkParams2);
@@ -2662,6 +2671,9 @@ ExplicitlyInstantiate(SharkParams12);
 #undef ExplicitlyInstantiate
 #define ExplicitlyInstantiate(SharkFloatParams) ExplicitlyInstantiateDerivative(SharkFloatParams)
 ExplicitInstantiateAll();
+ExplicitlyInstantiate(SharkParamsNR1);
+ExplicitlyInstantiate(SharkParamsNR7);
+ExplicitlyInstantiate(SharkParamsNR9);
 ExplicitlyInstantiateDerivative(SharkParamsNR2);
 ExplicitlyInstantiateDerivative(SharkParamsNR3);
 ExplicitlyInstantiateDerivative(SharkParamsNR4);

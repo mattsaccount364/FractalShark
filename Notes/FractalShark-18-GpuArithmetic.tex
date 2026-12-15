@@ -527,31 +527,39 @@ required length beyond $2^{25}$ cannot be represented by the workspace; the
 kernel reports an unknown status instead of allowing cyclic wraparound or an
 out-of-bounds workspace access.
 
-\paragraph{Conditional 20-bit packing.}
-The periodic reference family with a binary32 output significand
-and a 16,384-limb storage bucket (\code{SharkParams7}) specializes
-\code{ReferenceOrbitPolicyFor}. With checksums disabled it can try
-a wider digit before constructing the default plan. The trial uses
-$L_{20}=\lceil32D/20\rceil$ and reads aligned 20-bit windows, clipping
-the ends to the active input. A valid trial must have transform length
-$M_{20}$ satisfying
-\[
- 1024<M_{20}\le2^{19},\qquad M_{20}<4D-1 .
-\]
-The first bounds restrict the trial to the matrix schedule and
-limit the signed convolution coefficients. The second compares
-against the unshifted 16-bit product support $2(2D)-1$. Alignment
-can extend that support, so beating even the unshifted length
-justifies the change. Rejection consumes no orbit step. The leader
-replans with 16-bit digits.
+\paragraph{Guarded wide packing.}
+The template \code{ReferenceOrbitPolicyFor} selects
+\code{PipelinedWideOrbitPolicy} for every periodic rendering type.
+Let \(S\) denote storage in 32-bit words, \(D\) the active word count,
+and \(M=2S\) the ordinary minimum prepared transform length.
+A fixed coefficient width \(w\) per storage family permits constant
+division in the signed gather. The family uses 22 bits for
+\(M\le 2^{15}\), 21 bits through \(2^{17}\), and 20 bits above that.
+The input size is \(L_w=\lceil32D/w\rceil\) digits. Aligning the
+inputs can increase the support. All stored operands retain their
+original precision.
 
-For example, $D=10{,}000$ gives 20,000 ordinary digits or 16,000
-wide digits. Before any extra alignment, the two square products
-require 39,999 and 31,999 coefficient positions. Rounding up to powers
-of two gives 65,536 and 32,768. With the usual minimum length of
-32,768 for this bucket, the latter plan saves one transform stage.
-A shifted operand can erase that advantage. The Newton family at the
-same storage width retains the default packing.
+With checksums disabled the planner first considers the minimum
+prepared length. A successful trial requires the actual length \(M_w\)
+to satisfy
+\[
+  1024<M_w\le 2^{19-2(w-20)},\qquad M_w<4D-1 .
+\]
+The upper bound limits the signed product envelopes in
+\cref{subsec:common-orbit-policy}. The strict comparison requires
+a shorter transform than the unshifted 16-bit support. A larger
+prepared length is at least \(2M\ge4D\). The planner therefore
+skips a trial if the minimum length fails either test or
+\(2L_w-1>M\). The leader checks actual alignment, cached roots and
+carry capacity before publishing a plan. A rejection consumes no
+iteration and selects the ordinary 16-bit plan.
+
+For example, at \(D=10{,}241\) and \(S=16{,}384\), 20-bit packing
+requires \(32{,}771\) coefficient positions before alignment.
+The 22-bit product requires \(29{,}791\), which fits in
+\(32{,}768\) positions. A sufficiently large shift can still
+force a larger transform. Newton uses its own 16-bit arithmetic
+and chooses the working precision per orbit evaluation.
 
 \subsection{Finite-Field and Transform Setup}
 \label{subsec:reference-ntt-field}
@@ -908,7 +916,7 @@ The wide gather instead considers five possible coefficient indices.
 Let $E=32j+31$ be the top bit of limb $j$. A centered coefficient
 starting at bit $s$ occupies at most 64 bits. To overlap the limb it
 must satisfy $s\le E$ and $s+63\ge E-31$, or $E-94\le s\le E$.
-At a spacing of 20 bits there are at most
+At a spacing of at least 20 bits there are at most
 $\lfloor94/20\rfloor+1=5$ such starts. Adding the linear word gives
 at most six signed pieces, so the same carry interval suffices.
 
@@ -1019,9 +1027,19 @@ cooperative occupancy.  The persistent organization amortizes launch overhead
 and preserves the workspace across many sequential iterations, but it does not
 remove the cost of the necessary barriers.
 
-The default loop publishes a single plan and synchronizes the grid
-after each completed step. The \code{SharkParams7} specialization
-alternates between even and odd plan slots. On an eligible matrix
+Rendering and refinement have independent cooperative loops, transform
+schedules, carry pipelines, plan slots, and device descriptors. Both use
+the field, twiddle and tile operations in \code{OrbitArithmetic\_cu.h}.
+The renderer advances two state streams. Its HDR derivative supplies
+the periodicity probe. The Newton loop advances four streams and reads
+the old state and slope for the curvature recurrence before publishing
+the updated limbs. The Newton descriptor has no sample array, escape
+radius or periodicity probe. It reports a failed plan separately from
+the number of completed iterations.
+
+The Newton policy and the nonperiodic rendering policy each select a
+single plan and synchronize the grid after each completed step. Periodic rendering alternates between even and odd
+plan slots. On an eligible matrix
 step with another iteration in the same launch, the leader can
 prepare the next status and plan before the current step's final
 grid barrier. That barrier also publishes the new slot. The first
@@ -1029,13 +1047,16 @@ step and transitions without a prepared slot retain a separate
 synchronization before execution. The arithmetic dependency from
 $z_n$ to $z_{n+1}$ is unchanged.
 
-The generated CUDA translation units instantiate four families:
-\code{HpSharkFloat\_\allowbreak Conversions}, \code{HpShark\allowbreak Reference},
-\code{ReferenceGpu\allowbreak Loop}, and \code{SharkNTT\_\allowbreak Primitives}.  They provide
-host/device conversion, lifecycle operations, the persistent recurrence, and
-the Montgomery primitives shared with the host correctness model.  Explicit
-instantiation keeps the supported precision families finite and makes their
-workspace limits compile-time properties.
+The generator emits \code{HpSharkReference} and
+\code{ReferenceGpuLoop} for the rendering families, and
+\code{HpSharkNewton} and \code{NewtonGpuLoop} for the derivative family.
+Conversion and field primitives serve both. The Newton session keeps
+the endpoint on the device between chunks of up to 1,024 iterations.
+Only progress crosses the device boundary on unobserved chunks.
+Checkpoint callbacks, cancellation and final output require coherent
+copies of the state, slope and curvature. The table owner belongs to
+one sequential solve. A device, launch geometry, storage type or active
+width change invalidates its prepared tables.
 
 \subsection{Periodicity, Escape, and Resume Semantics}
 \label{subsec:fused-ntt-periodicity}

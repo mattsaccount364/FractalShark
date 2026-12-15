@@ -40,6 +40,17 @@
     </ClCompile>
     <ClInclude Include="HpSharkFloat_cu.h" />
     <ClInclude Include="KernelHpSharkReferenceOrbit_cu.h" />
+    <ClInclude Include="OrbitArithmetic_cu.h" />
+    <ClInclude Include="KernelHpSharkNewton_cu.h" />
+    <ClInclude Include="KernelHpSharkNewton.h" />
+    <ClInclude Include="KernelInvokeNewton.h" />
+    <ClInclude Include="KernelInvokeNewton_cu.h" />
+    <ClInclude Include="KernelInvokeNttSetup.h" />
+    <ClInclude Include="NewtonCarry_cu.h" />
+    <ClInclude Include="NewtonTransform_cu.h" />
+    <ClInclude Include="ReferenceCarry_cu.h" />
+    <ClInclude Include="ReferenceTransform_cu.h" />
+    <ClInclude Include="HpSharkNewtonResults.h" />
     <ClInclude Include="AbortMonitor.h" />
     <ClInclude Include="BenchmarkTimer.h" />
     <ClInclude Include="DbgHeap.h" />
@@ -109,12 +120,12 @@
     <CudaCompile Include="generated_inst\SharkExplicitInstantiate_HpSharkFloat_Conversions_Dbf.cu" />
     <CudaCompile Include="generated_inst\SharkExplicitInstantiate_HpSharkReference_P.cu" />
     <CudaCompile Include="generated_inst\SharkExplicitInstantiate_HpSharkReference_NP.cu" />
-    <CudaCompile Include="generated_inst\SharkExplicitInstantiate_HpSharkReference_NR.cu" />
+    <CudaCompile Include="generated_inst\SharkExplicitInstantiate_HpSharkNewton_NR.cu" />
     <CudaCompile Include="generated_inst\SharkExplicitInstantiate_HpSharkReference_Dbl.cu" />
     <CudaCompile Include="generated_inst\SharkExplicitInstantiate_HpSharkReference_Dbf.cu" />
     <CudaCompile Include="generated_inst\SharkExplicitInstantiate_ReferenceGpuLoop_P.cu" />
     <CudaCompile Include="generated_inst\SharkExplicitInstantiate_ReferenceGpuLoop_NP.cu" />
-    <CudaCompile Include="generated_inst\SharkExplicitInstantiate_ReferenceGpuLoop_NR.cu" />
+    <CudaCompile Include="generated_inst\SharkExplicitInstantiate_NewtonGpuLoop_NR.cu" />
     <CudaCompile Include="generated_inst\SharkExplicitInstantiate_ReferenceGpuLoop_Dbl.cu" />
     <CudaCompile Include="generated_inst\SharkExplicitInstantiate_ReferenceGpuLoop_Dbf.cu" />
     <CudaCompile Include="generated_inst\SharkExplicitInstantiate_SharkNTT_Primitives_P.cu" />

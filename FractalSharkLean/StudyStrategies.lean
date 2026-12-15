@@ -1,4 +1,6 @@
 import FractalSharkProofs.ReferenceOrbit.GPU.Research.Search
+import FractalSharkProofs.ReferenceOrbit.GPU.Research.Evidence
+import FractalSharkProofs.ReferenceOrbit.GPU.Research.Packing
 
 /-! Run from FractalSharkLean. --all shows individual rows. The mesh search
 uses artificial prices to expose crossovers. The separate fs ceilings use
@@ -54,7 +56,87 @@ def solvers (verbose : Bool) : IO Unit := do
       let control : ℚ := 1/2^alpha
       IO.println s!"ideal order={r} exponent={alpha} asymptotic price ratio={(1-q)/(1-control)} finite 6 vs 8 passes={Solver.series control 8/Solver.series q 6}"
 
-def targets := supported ++ [129,142,257,262,8193,10000,10240,10241,12288]
+-- Include real view widths separately from the storage limits. The planner
+-- itself has no knowledge of these samples or any test identifiers.
+-- The application uses MPIR's rounded default precision, so its input
+-- may be one 32-bit limb wider than a directly requested test precision.
+def views : List (Nat × Nat) := [(30,11892),(32,25359),(32,25360),
+                                 (33,33765),(33,33766),(34,67528)]
+def targets := supported ++ [129,142,257,262,8193,10000,10240,10241,12288] ++ views.map Prod.snd
+
+-- Encoded support used by the renderer, including an extra digit for
+-- partial-word alignment. Never infer the active width from the profile.
+def shiftedSupport (limbs gap w : Nat) : Nat :=
+  2*(rounds (32*limbs) w + rounds gap w)-1
+
+def dispatchSweep (verbose : Bool) : IO Unit := do
+  let mut checked := 0
+  let mut gained := 0
+  for s in supported do
+    let m := 2*s
+    let w := Research.Packing.width m
+    let mut eligible := 0
+    let mut selected := 0
+    for l in [s/2+1:s+1] do
+      let gate := Dispatch.trial l m
+      if gate then eligible := eligible+1
+      let wide := Research.Packing.eligible w l m
+      if wide then selected := selected+1
+      if gate && !wide then throw (IO.userError s!"lost previous packing at {l}")
+      if wide && !Products.admissible w m then throw (IO.userError s!"unsafe width {l}")
+      if wide != decide (1024 < m ∧ m ≤ Research.Packing.limit w ∧ 32*l ≤ w*s) then
+        throw (IO.userError s!"incorrect support band {l}")
+      -- Complete unshifted support, followed by alignment at the boundary.
+      -- The full plan can reject a trial, never resurrect a pruned shape.
+      let best := max m (Portfolio.trialSize l 0 0 false)
+      if gate != Portfolio.eligible l best then throw (IO.userError s!"prune mismatch {l}")
+      checked := checked+1
+    gained := gained + (selected-eligible)
+    IO.println s!"storage={s} B20={eligible} B{w}={selected}/{s/2}"
+    for l in [s/2+1,5*s/8,5*s/8+1,w*s/32-1,w*s/32,w*s/32+1,s] do
+      for gap in [0,1,75,128] do
+        let size := max m (Portfolio.trialSize l gap gap false)
+        if !Dispatch.trial l m && Portfolio.eligible l size then
+          throw (IO.userError s!"shifted plan lost {l}")
+        let tail := wrapped l gap 20 m
+        let fits := Research.Packing.eligible w l m && decide (shiftedSupport l gap w ≤ m)
+        let terms := triangular tail
+        if verbose then
+          IO.println s!"active={l} gap={gap} B20={Portfolio.eligible l size} B{w}={fits} cyclicWrap={tail} oneWrap={decide (tail ≤ m)} exactRepairTerms={terms}"
+  IO.println s!"checked widths={checked} added unshifted={gained}"
+  -- Compare two measurements from the same 65 x 256 launch, 16,045
+  -- iterations. The proxy already includes grid stalls. Only additional
+  -- collectives are priced separately. Newton is unchanged (ratio 1).
+  let oldUs := 787000
+  let smallUs := 657000
+  let fsPerUs := 1000000000
+  let budgetFs := (oldUs*9/10)*fsPerUs
+  for surcharge in [0,5,10,15,20] do
+    for extra in [0,1,2] do
+      let candidate := smallUs*(100+surcharge)/100 + rounds (16045*extra*syncHigh) fsPerUs
+      let gate := Research.Packing.qualifies oldUs candidate 1 1
+      IO.println s!"proxy us={candidate} overhead%={surcharge} extra joins={extra} equal-weight 5%={gate}"
+  for l in [10241,10752,11264,11265,15000] do
+    for gap in [0,75] do
+      let tail := wrapped l gap 20 32768
+      let work := 16045*products false*triangular tail
+      let head := 16045*products false*((l+1)^2-triangular (l-2))
+      -- Conditional price ceilings, in fs per scalar multiply, even
+      -- before paying synchronization and exact high-product fallback.
+      IO.println s!"active={l} gap={gap} cyclic repairs={work} ceiling fs={(budgetFs-smallUs*fsPerUs)/work} high terms={head} ceiling fs={budgetFs/head}"
+  for (v,l) in views do
+    let some s := capacity l | throw (IO.userError "unsupported view")
+    let m := 2*s
+    let w := Research.Packing.width m
+    let wide := Research.Packing.eligible w l m
+    let stage := (if wide then m else 2*m).log2
+    let channels := rounds (64*l+4) 31
+    let depth := (channels-1).log2 + 1
+    for blocks in [65,170] do
+      let a := rounds (tiles false stage (stage/2)) blocks
+      let b := rounds (tiles false stage (stage-stage/2)) blocks
+      let waves := if dims false true stage == 2 then Dispatch.chosen a b else 0
+      IO.println s!"view={v} limbs={l} B{w}={wide} logN={stage} blocks={blocks} twoDimWaves={waves} RNS={channels} binaryDepth={depth} byteGroups={accumulatorGroups l}"
 
 def geometry (verbose : Bool) : IO Unit := do
   for nr in [false,true] do
@@ -81,13 +163,13 @@ def geometry (verbose : Bool) : IO Unit := do
 
 -- Logical arrival traces, in abstract ticks. Delayed and dependent
 -- descriptors, two waves, and constant independent summaries are distinct.
-def carries : IO Unit := do
-  for parts in [1,32,65,79,128,256] do
+def carries (blocks : Nat) : IO Unit := do
+  for parts in [1,32,65,79,128,256,blocks,blocks+1,2*blocks+1] do
     for streams in [2,4] do
       for run in [0,1,8,parts] do
         let rows := (List.range streams).map fun j =>
           (List.range parts).map fun i =>
-            Cooperative.Part.mk (8*(1+i/capturedBlocks)+(i+3*j)%7)
+            Cooperative.Part.mk (8*(1+i/blocks)+(i+3*j)%7)
               (decide (run < parts ∧ (i+j)%(run+1) == 0))
         let packed := (List.range parts).map fun i =>
           Cooperative.Part.mk ((rows.map fun xs => (xs[i]?.map Part.arrival).getD 0).foldl max 0)
@@ -95,8 +177,8 @@ def carries : IO Unit := do
         let separate := (rows.map (fun xs => latency xs 2 3)).foldl max 0
         let together := latency packed 2 3
         if together < separate then throw (IO.userError "carry domination failed")
-        if parts == 79 then
-          IO.println s!"parts={parts} streams={streams} chain={run} packed={together} separate={separate} strict overhead < {together-separate} ticks"
+        if parts == 79 || parts == blocks+1 then
+          IO.println s!"blocks={blocks} parts={parts} streams={streams} chain={run} packed={together} separate={separate} strict overhead < {together-separate} ticks"
   for n in [1,8,256,4096] do
     if (Carry.resolve (List.replicate n 0)).isSome then throw (IO.userError "missed borrow")
   IO.println s!"real control carry polls={second.polls[4]?} waits={second.gridWait[4]?} combined path aggregate barriers={Execution.combinedPath.barrier}"
@@ -163,6 +245,14 @@ def budgets : IO Unit := do
          ("FFT pairs",work nr (s+1),calls),("high triangle",p*triangular 10000,2)] do
       let q : Quote := ⟨base,0,events,count⟩
       IO.println s!"nr={nr} {name} conditional fs ceiling optimistic={q.limit syncLow} conservativeSync={q.limit syncHigh} events={events} units={count}"
+      if !nr then
+        -- Counterfactual only. Apply this same workload to *each*
+        -- supplied 1000-update budget. Do not infer active precision
+        -- from the storage template. Charge one fill per pipeline.
+        let fill := if events == 5 then syncHigh else 0
+        for a in [Evidence.action0,Evidence.action1] do
+          let batch : Quote := ⟨a.ns*1000000,fill,1000*events,1000*count⟩
+          IO.println s!"  conditional {a.ns} ns prefix, strict fs/unit ceiling={batch.limit syncHigh}"
     IO.println s!"nr={nr} classic={repr classic} carry setup and spill must also fit"
     -- At the first rejected B20 length only the Newton control has a
     -- matching rate card. Include both repair products and the NTT budget.
@@ -191,6 +281,13 @@ def highTrace : IO Unit := do
     let mut slope := View.zero
     let mut failures := #[0,0,0,0]
     let mut solverFailures := #[0,0,0,0]
+    let mut normalizedFailures := #[0,0,0,0]
+    let lower : Nat := 2^(bits-1)
+    -- Simulate final sign/magnitude truncation on each aligned integer
+    -- before chopping back to the recurrence grid. Include the linear term.
+    let normalized := fun (x r : Int) =>
+      let unit := 2^(x.natAbs.log2+1-bits)
+      Dispatch.cell unit lower x r
     let mut firstRisk : Option Nat := none
     let mut maxSlopeWords := 0
     let radii := (Array.range 4).map fun guard =>
@@ -208,6 +305,9 @@ def highTrace : IO Unit := do
         -- 2zD has four signed contributions per diagonal. The added
         -- one in D' is an exact whole-grid displacement.
         let r := radii[guard]!
+        if (normalized (realPart+c.x*View.scale bits) r).isNone ||
+           (normalized (imagPart+c.y*View.scale bits) r).isNone then
+          normalizedFailures := normalizedFailures.set! guard (normalizedFailures[guard]!+1)
         let risk := (high realPart r (View.scale bits)).isNone ||
                     (high imagPart r (View.scale bits)).isNone
         if risk then
@@ -220,13 +320,16 @@ def highTrace : IO Unit := do
       z := View.update bits c z
       count := count+1
     let retained := (List.range 4).map fun g => (n+1)^2-triangular (n-g)
+    IO.println s!"normalized signed high-product possible repairs={normalizedFailures}/{count}"
     IO.println s!"fixed bits={bits} length={count} high guard=0..3 possible failures={failures} firstAtGuard2={firstRisk} orbit+slope={solverFailures} maxSlopeWords={maxSlopeWords} retained orbit products per scalar={retained}"
 
 def main (args : List String) : IO Unit := do
   let all := args.contains "--all"
+  if args.contains "--dispatch" then return ← dispatchSweep all
   if !args.contains "--solver-only" then
+    dispatchSweep all
     geometry all
-    carries
+    for blocks in [capturedBlocks,170] do carries blocks
     spatial all
     budgets
     highTrace

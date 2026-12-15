@@ -42,14 +42,8 @@ enum class HpSharkReferenceIterationKind : uint32_t {
 
 constexpr uint32_t HpSharkReferencePlanRealProduct = 1u << 0;
 constexpr uint32_t HpSharkReferencePlanImagProduct = 1u << 1;
-constexpr uint32_t HpSharkReferencePlanDzdcP1 = 1u << 2;
-constexpr uint32_t HpSharkReferencePlanDzdcP2 = 1u << 3;
-constexpr uint32_t HpSharkReferencePlanDzdcP3 = 1u << 4;
-constexpr uint32_t HpSharkReferencePlanDzdcProductMask =
-    HpSharkReferencePlanDzdcP1 | HpSharkReferencePlanDzdcP2 | HpSharkReferencePlanDzdcP3;
 constexpr uint32_t HpSharkReferencePlanRealLinear = 1u << 5;
 constexpr uint32_t HpSharkReferencePlanImagLinear = 1u << 6;
-constexpr uint32_t HpSharkReferencePlanDzdcOne = 1u << 7;
 
 struct alignas(16) HpSharkReferenceIterationPlan {
     uint32_t Kind;
@@ -60,30 +54,19 @@ struct alignas(16) HpSharkReferenceIterationPlan {
 
     uint32_t ZRealCoefficientShift;
     uint32_t ZImagCoefficientShift;
-    uint32_t DzdcRealCoefficientShift;
-    uint32_t DzdcImagCoefficientShift;
     uint32_t ZRealResidualBitShift;
     uint32_t ZImagResidualBitShift;
-    uint32_t DzdcRealResidualBitShift;
-    uint32_t DzdcImagResidualBitShift;
 
     uint32_t RealCoefficientCount;
     uint32_t ImagCoefficientCount;
-    uint32_t DzdcRealCoefficientCount;
-    uint32_t DzdcImagCoefficientCount;
 
     int32_t RealExponent;
     int32_t ImagExponent;
-    int32_t DzdcRealExponent;
-    int32_t DzdcImagExponent;
 
     uint64_t RealProductBitOffset;
     uint64_t ImagProductBitOffset;
-    uint64_t DzdcRealProductBitOffset;
-    uint64_t DzdcImagProductBitOffset;
     uint64_t RealLinearBitOffset;
     uint64_t ImagLinearBitOffset;
-    uint64_t DzdcRealLinearBitOffset;
 };
 
 namespace HpShark {
@@ -93,7 +76,7 @@ namespace HpShark {
 // Schedule owns the fusion dependency and packing owns the mutually exclusive
 // transform support proofs. No feature bits cross the host/device boundary.
 enum class OrbitSchedule { Classic, Fused, Pipelined };
-enum class OrbitPacking { B16, B20WhenSafe, CyclicRepair };
+enum class OrbitPacking { B16, WideWhenSafe, CyclicRepair };
 enum class OrbitLookback { Standard, EarlyPrefix };
 enum class OrbitLayout { Standard, Retiled };
 enum class OrbitCenter { Standard, Split };
@@ -116,13 +99,13 @@ struct PipelinedOrbitPolicy : EarlyPrefixOrbitPolicy {
     static constexpr auto Schedule = OrbitSchedule::Pipelined;
 };
 struct WideOrbitPolicy : ClassicOrbitPolicy {
-    static constexpr auto Packing = OrbitPacking::B20WhenSafe;
+    static constexpr auto Packing = OrbitPacking::WideWhenSafe;
 };
 struct RetiledWideOrbitPolicy : WideOrbitPolicy {
     static constexpr auto Layout = OrbitLayout::Retiled;
 };
 struct PipelinedWideOrbitPolicy : PipelinedOrbitPolicy {
-    static constexpr auto Packing = OrbitPacking::B20WhenSafe;
+    static constexpr auto Packing = OrbitPacking::WideWhenSafe;
     static constexpr auto Layout = OrbitLayout::Retiled;
 };
 struct CyclicOrbitPolicy : ClassicOrbitPolicy {
@@ -132,27 +115,30 @@ template <class Base> struct SplitCenterOrbitPolicy : Base {
     static constexpr auto Center = OrbitCenter::Split;
 };
 
-// One selection per existing explicit instantiation. Active precision within
-// a storage bucket is still checked when planning each transform.
-template <class P> struct ReferenceOrbitPolicyFor : ClassicOrbitPolicy {};
-
-// The 16,384-word periodic float renderer can drop a transform stage for
-// part of its effective precision range. Wide packing is still conditional
-// on the signed coefficient bound and a shorter transform for this step.
-// Other consumers, including the Newton family of the same size, have
-// independent code generation and keep the classic schedule by default.
-template <> struct ReferenceOrbitPolicyFor<SharkParams7> : PipelinedWideOrbitPolicy {};
+// All periodic rendering families share one schedule, independent of their
+// storage bucket and output mantissa. The planner checks the actual support
+// before each transform. Derivative and nonperiodic diagnostics stay separate.
+template <class P>
+struct ReferenceOrbitPolicyFor
+    : std::conditional_t<P::EnablePeriodicity, PipelinedWideOrbitPolicy, ClassicOrbitPolicy> {};
 
 template <class P> struct OrbitExecution : ReferenceOrbitPolicyFor<P> {
-    static_assert(P::EnableNewtonRaphson || ReferenceOrbitPolicyFor<P>::Center == OrbitCenter::Standard,
+    static_assert(ReferenceOrbitPolicyFor<P>::Center == OrbitCenter::Standard,
                   "Split center requires the four Newton products");
     static constexpr bool Fuse = ReferenceOrbitPolicyFor<P>::Schedule != OrbitSchedule::Classic;
     static constexpr bool Pipeline = ReferenceOrbitPolicyFor<P>::Schedule == OrbitSchedule::Pipelined;
-    static constexpr bool Wide = ReferenceOrbitPolicyFor<P>::Packing == OrbitPacking::B20WhenSafe;
+    static constexpr bool Wide = ReferenceOrbitPolicyFor<P>::Packing == OrbitPacking::WideWhenSafe;
+    // Packing.caps: twelve signed product envelopes fit below half the
+    // Goldilocks prime. Each extra coefficient bit costs two length bits.
+    // Fix the width per storage family so gather division stays constant.
+    static constexpr uint32_t MinimumLength = 2u * P::GlobalNumUint32;
+    static constexpr uint32_t DigitBits = MinimumLength <= (1u << 15u)   ? 22u
+                                          : MinimumLength <= (1u << 17u) ? 21u
+                                                                         : 20u;
+    static constexpr uint32_t DigitLengthLimit = 1u << (19u - 2u * (DigitBits - 20u));
     static constexpr bool Cyclic = ReferenceOrbitPolicyFor<P>::Packing == OrbitPacking::CyclicRepair;
     static constexpr bool Shortcut = ReferenceOrbitPolicyFor<P>::Lookback == OrbitLookback::EarlyPrefix;
     static constexpr bool Retile = ReferenceOrbitPolicyFor<P>::Layout == OrbitLayout::Retiled;
-    static constexpr bool Split = ReferenceOrbitPolicyFor<P>::Center == OrbitCenter::Split;
     // The early publication protocol identifies matrix calls by their
     // summary storage. Reject configurations that would silently skip it.
     static_assert(!Shortcut || Fuse, "Early prefix publication requires fused matrix summaries");
@@ -208,6 +194,7 @@ template <class P> struct HpSharkIterationStorage {
 template <class P> using HpSharkIterationSlot = typename HpSharkIterationStorage<P>::Slot;
 
 template <class SharkFloatParams> struct HpSharkReferenceWorkspace {
+    using CarryDescriptor = HpSharkReferencePackedCarryPrefixDescriptor;
     static constexpr uint32_t MaxFusedN = 32u * 1024u * 1024u;
     static constexpr uint32_t MaxFusedStages = 25;
     static constexpr uint32_t MinFusedN =
@@ -223,16 +210,10 @@ template <class SharkFloatParams> struct HpSharkReferenceWorkspace {
 
     uint64_t *ZReal;
     uint64_t *ZImag;
-    uint64_t *DzdcReal;
-    uint64_t *DzdcImag;
     uint64_t *RealOutput;
     uint64_t *ImagOutput;
-    uint64_t *DzdcRealOutput;
-    uint64_t *DzdcImagOutput;
     int64_t *RealLimbs;
     int64_t *ImagLimbs;
-    int64_t *DzdcRealLimbs;
-    int64_t *DzdcImagLimbs;
     uint32_t *MagnitudeDigits;
     uint32_t *Magnitude;
     uint64_t *StageOmegas;
@@ -275,14 +256,9 @@ template <class SharkFloatParams> struct HpSharkReferenceResults {
     alignas(16) HpSharkFloat<SharkFloatParams> ZImag;
     alignas(16) HpSharkFloat<SharkFloatParams> CReal;
     alignas(16) HpSharkFloat<SharkFloatParams> CImag;
-    alignas(16) HpSharkFloat<SharkFloatParams> DzdcReal;
-    alignas(16) HpSharkFloat<SharkFloatParams> DzdcImag;
-    alignas(16) HpSharkFloat<SharkFloatParams> One;
     alignas(16) PeriodicityResult PeriodicityStatus;
     alignas(16) typename SharkFloatParams::Float DzdcX;
     alignas(16) typename SharkFloatParams::Float DzdcY;
-    alignas(16) typename SharkFloatParams::Float D2Real;
-    alignas(16) typename SharkFloatParams::Float D2Imag;
     alignas(16) uint64_t OutputIterCount;
     alignas(16) uint64_t MaxRuntimeIters;
 
@@ -299,6 +275,8 @@ template <class SharkFloatParams> struct HpSharkReferenceResults {
     alignas(16) void *OwnedWorkspaceStorage;
     alignas(16) size_t OwnedWorkspaceStorageBytes;
 };
+
+#include "HpSharkNewtonResults.h"
 
 #ifdef _MSC_VER
 #pragma warning(pop)

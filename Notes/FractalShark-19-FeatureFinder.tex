@@ -908,18 +908,18 @@ mathematical logarithm.
 
 The CPU evaluators use $P_d$ for the copy of $z$, its doubling,
 the four derivative products, and their pairwise sums or differences.
-They copy the two components into the $P_c$-bit derivative buffer,
+They copy the two components into the host derivative buffer,
 then add one to its real component. A wider destination preserves the
 computed result without restoring discarded product bits.
 
-The GPU dispatch takes $P_c$, selects a storage bucket of
+The GPU dispatch takes the current evaluation width $P$, selects a storage bucket of
 $D_{\rm cap}$ 32-bit limbs, and sets the effective limb count to
 \[
- D=\min\{D_{\rm cap},\max(D_{\rm cap}/2+1,\lceil P_c/32\rceil)\}.
+ D=\min\{D_{\rm cap},\max(D_{\rm cap}/2+1,\lceil P/32\rceil)\}.
 \]
 The GPU call receives one effective width for its fused
 high-precision arithmetic. The returned first derivative uses
-the same $P_c$-bit host buffer as in CPU evaluation. Lower precision can reduce CPU
+the same host buffer as in CPU evaluation. Lower precision can reduce CPU
 cost and can also limit convergence. Neither policy guarantees the
 accuracy of a particular correction.
 
@@ -952,13 +952,43 @@ prevent this stop decision from certifying $P_c$ correct bits.
 \paragraph{Final correction and accept/reject.}
 On a normal run the main loop ends at the exponent test or after
 32 steps. The solver reevaluates the endpoint and applies one final
-Newton correction without the Halley gate. An incomplete evaluation,
+Newton correction without the Halley gate. Both MPIR backends compute
+the final residual and slope at $P_c+128$ bits, subject to the precision
+type's range. The host computes the quotient at $P_c$ bits. A relative slope
+error of order $2^{-b}$ introduces an error of order
+$2^{-b}|z_p/d_p|$ in the correction, which can dominate the expected
+quadratic error when $b$ is small. Earlier iterations may still use
+the lower derivative precision.
+
+All three backends form the final difference $c-\Delta c$ in a host
+temporary with 128 extra bits before copying to the coordinate buffer.
+For opposite signs, MPIR aligns and truncates the two magnitudes before
+adding them. The discarded parts can together carry into the last
+requested fractional bit. Keeping extra bits during the addition
+protects that carry. The arithmetic bound and its assumptions appear
+in \cref{subsec:independent-newton-la}.
+
+The GPU backend uses adaptive precision throughout refinement.
+The initial pass uses up to 4,000 active bits. A precision change
+starts a fresh critical orbit. The host retains the candidate at
+\(P_c\) bits, and the final evaluation adds four 32-bit guard words
+when the supported storage permits them. The requested error bound
+remains \(2^{-P_c}\). CPU MT remains the startup backend.
+
+The GPU solver can request the final pass earlier. A step
+with squared magnitude near $2^{-2b}$ predicts roughly $4b$ accurate
+bits after applying the step and one more quadratic correction. The
+predictor allows a margin for conditioning. Acceptance requires the
+independent enclosure in \cref{subsec:independent-newton-la}, including
+after reloading a completed checkpoint. An incomplete evaluation,
 cancellation, or failed division prevents acceptance. The final
 radius check compares the corrected parameter with the \emph{Phase~B
 seed} $c_0$, the candidate accepted by Phase~A. If $|c-c_0|^2>R^2$,
 the solver restores $c_0$ and rejects the result. Phase~A used the
 original search position as its center. The two checks therefore
-bound different displacements. Taken together they imply at most
+bound different displacements. The GPU certificate also requires
+the entire final coordinate error ball to fit within the Phase~B
+search disk. Taken together the displacement checks imply at most
 $2R$ from the original position by the triangle inequality.
 
 \subsection{Intrinsic radius and scale}
@@ -1022,10 +1052,13 @@ parts as decimal strings at full working precision), the detected
 period~$p$, the MPIR precision in bits, the outer Newton iteration
 index, and the inner-loop iteration count within the current $p$-step
 evaluation, the orbit state $z$, first derivative, and reduced second
-derivative.  The record also identifies the main, final-correction, or
-complete phase, and retains the seed and search-radius information needed
-for acceptance checks.  Storing the inner-loop position and its state allows resumption
-\emph{mid-evaluation}, not only at outer-step boundaries.
+derivative. The record also identifies the main, final-correction, or
+complete phase and retains the seed and search-radius information needed
+for acceptance checks. Adaptive checkpoints record the active bit width
+and whether the solver has entered full-precision recovery. A partial
+evaluation can resume at its saved index when the arithmetic width
+matches. A final pass saved with a reduced derivative width restarts
+from the critical point at the saved parameter.
 
 A checkpoint must identify both the outer candidate and the
 position in its inner evaluation. For fixed $c$, let $T_c$ advance

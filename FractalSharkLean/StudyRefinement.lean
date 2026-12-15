@@ -3,9 +3,11 @@ import FractalSharkProofs.ReferenceOrbit.GPU.Research.Proposals
 /-! lake env lean --run StudyRefinement.lean 8094
     Optional --rates <directory> <scan-ms> reads ordinary seven-repeat
     runner summaries pass-7-{129,142,256,262}.log and pass-4-129.log.
+    --menu <directory> <scan-ms> also prices alternative refresh intervals.
     The candidates share neither derivatives nor the baseline trajectory.
-    Everyone pays the same independent scan. The fixed-point proposals
-    are design experiments, not traces of a GPU floating-point kernel. -/
+    Rank verified paths with a common independent scan. Also report the
+    tighter budget against the unverified incumbent, including retries.
+    The fixed-point proposals are separate from native kernel traces. -/
 
 open FractalSharkProofs.ReferenceOrbit
 open FractalSharkProofs.ReferenceOrbit.GPU.Research
@@ -46,17 +48,25 @@ def rates (path : System.FilePath) : IO Rate := do
   let mut times := #[]
   let text ← IO.FS.readFile path
   if !(text.contains "All tests passed!") then throw (IO.userError "unsuccessful timing run")
+  if !text.contains "LaunchParams: Blocks: 65, ThreadsPerBlock: 256, TotalThreads: 16640" then
+    throw (IO.userError "pass timing requires the captured 65x256 grid")
+  let nr := path.fileName.getD "" |>.startsWith "pass-7-"
+  if !(text.startsWith (if nr then "Selected mode: 7 " else "Selected mode: 4 ")) then
+    throw (IO.userError "wrong pass mode")
   for line in text.splitOn "\n" do
     if let [i,"0","0",ms] := line.trimAscii.toString.splitOn "\t" then
       if let some k := i.toNat? then
         let some cost := ms.toNat? | throw (IO.userError "missing GPU time")
         if k != times.size || cost == 0 then throw (IO.userError "invalid trial")
         times := times.push cost
-  -- The 129-word solver may hit its convergence gate on the sixth
-  -- correction even in the seven-repeat benchmark. Count actual rows.
-  let early := path.fileName == some "pass-7-129.log" && times.size == 6
-  if times.size != 7 && !early then throw (IO.userError s!"unexpected pass count in {path}")
-  let sorted := times.qsort (· < ·)
+  -- Fixed-length repetitions must leave the original parameter unchanged.
+  -- Older batches that applied a correction do not measure the same work.
+  if times.size != 7 || (nr && text.contains "err_exp2=") ||
+      !(text.contains s!"Total\t0\t0\t{times.toList.sum}") then
+    throw (IO.userError s!"incomplete timing batch in {path}")
+  if nr && (text.splitOn "completed 16045 of 16045").length != times.size+1 then
+    throw (IO.userError "missing full period")
+  let sorted := (times.extract 1 times.size).qsort (· < ·)
   let m := (sorted[(times.size-1)/2]! + sorted[times.size/2]! + 1)/2
   return ⟨sorted[0]!,m,sorted.back!⟩
 
@@ -65,6 +75,62 @@ def addRate (a b : Rate) : Rate :=
 
 def scaleRate (a : Rate) (k : Nat) : Rate :=
   ⟨k*a.low,k*a.median,k*a.high⟩
+
+-- Independent.profitable with integer millisecond prices. A recovery
+-- repeats the entire incumbent trajectory and incurs a second scan.
+-- Show remaining strict headroom for setup and transfers at both the
+-- median and the adverse ends of the measured pass ranges. Never promote
+-- a tie or mistake saturated natural subtraction for a positive margin.
+def reportBudget (flat proposal : Rate) (scan : Nat) : IO Unit := do
+  for retries in [0,1] do
+    let checks := (retries+1)*scan
+    let total := addRate proposal (addRate (scaleRate flat retries) ⟨checks,checks,checks⟩)
+    IO.println s!"unverified incumbent ms={repr flat} retries={retries} checked candidate ms={repr total}"
+    IO.println s!"strict setup budget ms median<{flat.median-total.median} envelope<{flat.low-total.high} positive={decide (total.high < flat.low)}"
+
+-- Use actual pass widths, rejecting unavailable prices rather than
+-- predicting time by linear interpolation across an NTT stage transition.
+-- A regular orbit is an optimistic proxy for a frozen derivative pass.
+def costTrace (card : List (Nat × Bool × Rate)) (scan : Nat)
+    (passes : List (Nat × Bool)) : Option Rate := do
+  let mut total : Rate := ⟨scan,scan,scan⟩
+  for (bits,fresh) in passes do
+    let n := max 129 (rounds (bits+96) 32)
+    let some (_,_,r) := card.find? (fun q => q.1 == n && q.2.1 == fresh) | none
+    total := addRate total r
+  return total
+
+def compareMenu (goal scan : Nat) (dir : System.FilePath) (check : Parameter → Bool) :
+    IO Unit := do
+  let mut card := []
+  for n in [129,142,256,262] do
+    for mode in [4,7] do
+      let file := dir / s!"pass-{mode}-{n}.log"
+      if ← file.pathExists then
+        let r ← rates file
+        card := (n,mode == 7,r)::card
+  let mut best : Option (Strategy × Nat × Rate) := none
+  for policy in [Strategy.full,.gradual,.bucket,.early] do
+    for refresh in [1,2,3,4] do
+      let some t := ladder goal refresh policy | continue
+      let ok := check t.point
+      let price := costTrace card scan t.passes
+      let proxy := t.passes.any (fun p => !p.2)
+      IO.println s!"goal={goal} policy={repr policy} refresh={refresh} disk={ok} passes={t.passes.length} frozenProxy={proxy} scanInclusiveMs={repr price}"
+      unless ok do continue
+      let some r := price | continue
+      if best.all (fun x => r.median < x.2.2.median) then best := some (policy,refresh,r)
+  let some (p,k,r) := best | throw (IO.userError "no certified priced path")
+  IO.println s!"least modeled median among verified priced traces: {repr p} refresh={k} {repr r}"
+  -- The archived 8094-bit solve has eight native floating-point passes
+  -- at 256 words. The full fixed-point simulation needs 262 words. A
+  -- comparison to that simulation alone would overstate the benefit.
+  if goal == 8094 then
+    let flat := scaleRate (← rates (dir / "pass-7-256.log")) 8
+    let native := addRate flat ⟨scan,scan,scan⟩
+    reportBudget flat ⟨r.low-scan,r.median-scan,r.high-scan⟩ scan
+    IO.println s!"native shape (8 x 256 words) including scan ms={repr native}"
+    IO.println s!"strict extra ms below {native.low-r.high} across observed rates, five percent with extra ms ≤ {(95*native.low)/100-r.high}, attainable={decide (100*r.high ≤ 95*native.low)}"
 
 def showRates (goal scan : Nat) (dir : System.FilePath) : IO Unit := do
   let x ← rates (dir / "pass-7-129.log")
@@ -87,6 +153,7 @@ def showRates (goal scan : Nat) (dir : System.FilePath) : IO Unit := do
   let a := addRate staged v
   IO.println s!"modeled total ms including shared check baseline={repr b} early={repr a}"
   IO.println s!"strict extra-ms budget median={b.median-a.median} envelope={b.low-a.high} fivePercentAcrossEnvelope={decide (100*a.high ≤ 95*b.low)}"
+  reportBudget flat staged scan
 
 def main (args : List String) : IO Unit := do
   let some goal := (args.headD "267").toNat? | throw (IO.userError "goal")
@@ -100,6 +167,10 @@ def main (args : List String) : IO Unit := do
   if !Disk.acceptPair g base.point box ρ ε base.point base.point then
     throw (IO.userError "baseline failed final check")
   IO.println s!"goal={goal} least period={View.period} common disk radius=2^(1-goal)"
+  if let [_, "--menu", path, v] := args then
+    let some scan := v.toNat? | throw (IO.userError "scan ms")
+    compareMenu goal scan path (Disk.acceptPair g base.point box ρ ε base.point)
+    return
   if let [_, "--rates", path, v] := args then
     let some scan := v.toNat? | throw (IO.userError "scan ms")
     let some proposal := ladder goal 1 .early | throw (IO.userError "proposal")

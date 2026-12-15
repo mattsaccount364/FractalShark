@@ -111,6 +111,14 @@ private:
     cudaStream_t m_Stream;
 
 public:
+    // The caller must be in the row allocation's address space. Diagnostics
+    // use the same uploaded coefficients when replaying admission rules.
+    CUDA_CRAP const GPU_LAInfoDeep<IterType, Float, SubType> &
+    GetRow(IterType index) const
+    {
+        return LAs[index];
+    }
+
     CUDA_CRAP bool
     IsValid() const
     {

@@ -1,18 +1,23 @@
 #include "ConsoleLog.h"
+#include "CpuRenderTrace.h"
 #include "Crc64.h"
 #include "Environment.h"
 #include "Fractal.h"
 #include "LAStudy.h"
+#include "LAv3Construction.h"
 #include "PerturbationResults.h"
+#include "PointZoomBBConverter.h"
 #include "RenderThreadPool.h"
 #include "RenderToPng.h"
 #include "ScopedMpir.h"
 #include "TestFramework.h"
 
 #include <algorithm>
+#include <bit>
 #include <chrono>
 #include <cstdlib>
 #include <filesystem>
+#include <fstream>
 #include <string_view>
 #include <vector>
 
@@ -281,16 +286,211 @@ const bool registered = [] {
 
 } // namespace
 
-// Keep the production aspect ratio when constructing the viewport. Reducing
-// the frame dimensions before View() changes both the pitch and the samples.
+// A bounded raster has its own pitch. Do not pool it with the stratified
+// samples from the full-resolution viewport, even when the orbit is shared.
 namespace {
+// The direct control uses the mathematical screen coordinate and starts at
+// critical z=0. Counts exclude the first rejected iterate, as in ScalarTail.
+// Repeat with more guard bits before interpreting a chaotic sample.
+std::pair<uint32_t, uint32_t>
+DirectEscapes(const PointZoomBBConverter &box,
+              unsigned x,
+              unsigned y,
+              unsigned width,
+              unsigned height,
+              unsigned limit,
+              uint64_t bits)
+{
+    MPIRPrecision precision{bits};
+    const auto cx = box.GetMinX() + box.GetDeltaX(width, 1) * HighPrecision{x};
+    const auto cy = box.GetMaxY() - box.GetDeltaY(height, 1) * HighPrecision{y};
+    HighPrecision zr{0}, zi{0}, xx{0}, yy{0}, norm{0};
+    unsigned old = limit;
+    for (unsigned i = 0; i < limit; ++i) {
+        mpf_mul(zi.backend(), zr.backend(), zi.backend());
+        mpf_mul_2exp(zi.backend(), zi.backend(), 1);
+        mpf_add(zi.backend(), zi.backend(), cy.backend());
+        mpf_sub(zr.backend(), xx.backend(), yy.backend());
+        mpf_add(zr.backend(), zr.backend(), cx.backend());
+        mpf_mul(xx.backend(), zr.backend(), zr.backend());
+        mpf_mul(yy.backend(), zi.backend(), zi.backend());
+        mpf_add(norm.backend(), xx.backend(), yy.backend());
+        if (old == limit && mpf_cmp_ui(norm.backend(), 4) >= 0)
+            old = i;
+        if (mpf_cmp_ui(norm.backend(), 256) > 0)
+            return {old, i};
+    }
+    return {old, limit};
+}
+
+// An independent host execution over the same staged rows used for upload.
+// Preserve exact dyadics, including the common exponent of each complex value.
+// No CUDA runtime or timers are used by this observer.
+struct RowEvidence {
+    LAReference<uint32_t, HDRFloat<double>, double, PerturbExtras::Disable> &Table;
+    std::ofstream &Output;
+    HDRFloatComplex<double> Input{}, Prepared{};
+    uint32_t Next{};
+
+    void
+    Scalar(HDRFloat<double> value)
+    {
+        const auto raw = FractalShark::CpuTraceNumber::Capture(value);
+        ASSERT_TRUE(raw.m_Finite && raw.m_Limbs.size() <= 1);
+        Output << ' ' << (raw.m_Negative ? "-" : "") << (raw.m_Limbs.empty() ? 0 : raw.m_Limbs.front())
+               << ' ' << raw.m_Exponent;
+    }
+
+    void
+    Pair(const HDRFloatComplex<double> &value)
+    {
+        Scalar(value.getRe());
+        Scalar(value.getIm());
+    }
+
+    void
+    AtReturn(uint32_t start, uint32_t length, const HDRFloatComplex<double> &value)
+    {
+        ASSERT_EQ(start, Next);
+        Next += length;
+        Output << "at " << start << ' ' << length;
+        Pair(value);
+        Output << '\n';
+    }
+
+    void
+    LaInput(const HDRFloatComplex<double> &input, const HDRFloatComplex<double> &prepared)
+    {
+        Input = input;
+        Prepared = prepared;
+    }
+
+    void
+    LaJump(
+        uint32_t stage, uint32_t index, uint32_t start, uint32_t length, const HDRFloatComplex<double> &)
+    {
+        ASSERT_EQ(start, Next);
+        Next += length;
+        const auto entry = Table.getLAIndex(stage) + index;
+        const auto &row = Table.GetLAs()[entry];
+        ASSERT_EQ(row.LAi.StepLength, length);
+        Output << "row " << start << ' ' << length << ' ' << stage << ' ' << index << ' '
+               << Table.getMacroItCount(stage);
+        Scalar(row.LAThreshold);
+        Scalar(row.LAThresholdC);
+        Pair(row.Ref);
+        Pair(Table.GetLAs()[entry + 1].Ref);
+        Pair(row.ZCoeff);
+        Pair(row.CCoeff);
+        Pair(Input);
+        Pair(Prepared);
+    }
+
+    void
+    LaOutput(const HDRFloatComplex<double> &delta, const HDRFloatComplex<double> &z, bool reset)
+    {
+        Pair(delta);
+        Pair(z);
+        Output << ' ' << reset << '\n';
+    }
+};
+
+void
+CaptureHostRows(const LAStudy::Panel<HDRFloat<double>, double> &panel,
+                LAReference<uint32_t, HDRFloat<double>, double, PerturbExtras::Disable> &table,
+                const std::filesystem::path &path)
+{
+    std::ofstream output(path);
+    ASSERT_TRUE(output.good());
+    output << "rows1 " << panel.Width << ' ' << panel.Height << ' ' << panel.Size << ' ' << panel.Limit
+           << '\n';
+    const auto readOrbit = [&](uint32_t i) {
+        ASSERT_TRUE(i < panel.Size);
+        return HDRFloatComplex<double>{panel.Points[i].x, panel.Points[i].y};
+    };
+    for (const auto [x, y] : {std::pair{185, 10}, {96, 61}, {185, 245}, {96, 194}, {0, 0}}) {
+        RowEvidence trace{table, output};
+        const HDRFloatComplex<double> dc{panel.Dx * HDRFloat<double>{x} - panel.CenterX,
+                                         -panel.Dy * HDRFloat<double>{y} - panel.CenterY};
+        output << "pixel " << x << ' ' << y;
+        trace.Pair(dc);
+        output << '\n';
+        HDRFloatComplex<double> delta{HDRFloat<double>{0}, HDRFloat<double>{0}}, z{};
+        uint32_t count = 0, cursor = 0;
+        FractalShark::LA::AdvancePixel(table,
+                                       panel.Limit,
+                                       dc,
+                                       panel.Size - 1,
+                                       panel.Period,
+                                       readOrbit,
+                                       count,
+                                       cursor,
+                                       delta,
+                                       z,
+                                       trace);
+        ASSERT_EQ(trace.Next, count);
+        output << "tail " << count << ' ' << cursor;
+        trace.Pair(delta);
+        trace.Pair(readOrbit(cursor));
+        output << '\n';
+
+        // Keep the scalar operands separate after handoff. A shared complex
+        // exponent would round the smaller component before the next step.
+        auto a = delta.getRe();
+        auto b = delta.getIm();
+        while (count < panel.Limit) {
+            ASSERT_TRUE(cursor + 1 < panel.Size);
+            const auto &current = panel.Points[cursor];
+            const auto sx = current.x * HDRFloat<double>{2} + a;
+            const auto sy = current.y * HDRFloat<double>{2} + b;
+            HDRFloat<double>::custom_perturb2(a, b, a, sx, b, sy, dc.getRe(), dc.getIm());
+            const auto &next = panel.Points[++cursor];
+            const auto zx = next.x + a;
+            const auto zy = next.y + b;
+            const auto norm = HdrReduce(zx.square() + zy.square());
+            const auto offset = HdrReduce(a.square() + b.square());
+            const bool escape =
+                norm.getMantissa() != 0 && norm.compareToBothPositiveReduced(HDRFloat<double>{256}) > 0;
+            const bool reset =
+                !escape && count + 1 < panel.Limit &&
+                (HdrCompareToBothPositiveReducedLT(norm, offset) || cursor >= panel.Size - 1);
+            output << "step " << count << ' ' << cursor;
+            trace.Scalar(next.x);
+            trace.Scalar(next.y);
+            trace.Scalar(a);
+            trace.Scalar(b);
+            trace.Scalar(zx);
+            trace.Scalar(zy);
+            trace.Scalar(norm);
+            trace.Scalar(offset);
+            output << ' ' << reset << ' ' << escape << '\n';
+            if (escape)
+                break;
+            ++count;
+            if (reset) {
+                cursor = 0;
+                a = zx;
+                b = zy;
+            }
+        }
+        output << "end " << count << '\n';
+    }
+    output.close();
+    ASSERT_TRUE(output.good());
+}
+
+enum class PanelTask { Device, HostEvidence };
+
 template <class M>
 void
-CapturePanel(uint32_t view, uint32_t aa, const std::filesystem::path &directory, uint32_t budget)
+CapturePanel(
+    uint32_t view, uint32_t aa, const std::filesystem::path &directory, uint32_t budget, PanelTask task)
 {
     using T = HDRFloat<M>;
-    const uint32_t width = view == 28 ? 768 : 1080;
-    const uint32_t height = view == 28 ? 320 : 1080;
+    const bool replay = task == PanelTask::HostEvidence || BenchmarkRequested("FS_LA_REPLAY");
+    const bool raster = replay || BenchmarkRequested("FS_LA_RASTER");
+    const uint32_t width = replay ? 256 : view == 28 ? (raster ? 192 : 768) : (raster ? 128 : 1080);
+    const uint32_t height = replay ? 256 : view == 28 ? (raster ? 80 : 320) : (raster ? 128 : 1080);
     MPIRPrecision restore(HighPrecision::defaultPrecisionInBits());
     Fractal fractal(width, height, nullptr, false, UINT64_MAX, true, GpuMode::Disabled);
     fractal.GetRenderPool()->Drain();
@@ -326,10 +526,96 @@ CapturePanel(uint32_t view, uint32_t aa, const std::filesystem::path &directory,
                                      T(orbit->GetHiY() - box.GetMaxY()),
                                      width * aa,
                                      height * aa,
-                                     fractal.GetNumIterations<uint32_t>()};
-    const auto file = "panel-" + std::to_string(view) + "-" + std::to_string(aa) + "-" +
-                      (std::is_floating_point_v<M> ? std::to_string(sizeof(M) * 8) : "2x32") + "-" +
-                      std::to_string(budget) + ".txt";
+                                     fractal.GetNumIterations<uint32_t>(),
+                                     raster};
+    if (task == PanelTask::HostEvidence) {
+        if constexpr (std::is_same_v<M, double>) {
+            // Vary only the acceptance budgets. The underlying reference,
+            // pixel pitch and detector settings stay fixed within each series.
+            for (const bool v3 : {false, true}) {
+                for (const int guard : {0, 8, 16}) {
+                    auto parameters = fractal.GetLAParameters();
+                    if (v3)
+                        parameters = FractalShark::LAv3::ConstructionParameters(parameters);
+                    parameters.AdjustLAThresholdScaleExponent(-guard);
+                    parameters.AdjustLAThresholdCScaleExponent(-guard);
+                    LAReference<uint32_t, T, M, PerturbExtras::Disable> table{
+                        parameters, v3, AddPointOptions::DontSave, L"", L""};
+                    table.GenerateApproximationData(*orbit, orbit->GetMaxRadius(), false);
+                    ASSERT_TRUE(table.IsValid());
+                    CaptureHostRows(
+                        panel,
+                        table,
+                        directory / ((v3 ? "rows-v3-" : "rows-v2-") + std::to_string(guard) + ".txt"));
+                }
+            }
+        }
+        return;
+    }
+    const auto file = (raster ? "raster-" : "panel-") + std::to_string(view) + "-" + std::to_string(aa) +
+                      "-" + (std::is_floating_point_v<M> ? std::to_string(sizeof(M) * 8) : "2x32") +
+                      "-" + std::to_string(budget) + ".txt";
+    if (replay) {
+        if constexpr (std::is_same_v<M, double>) {
+            if (view == 11 && aa == 1) {
+                std::ofstream direct(directory / ("direct-" + file));
+                const uint64_t bits = HighPrecision::defaultPrecisionInBits() + 256;
+                for (const auto [x, y] : {std::pair{185u, 10u},
+                                          std::pair{96u, 61u},
+                                          std::pair{185u, 245u},
+                                          std::pair{96u, 194u},
+                                          std::pair{0u, 0u}}) {
+                    const auto a = DirectEscapes(box, x, y, width, height, panel.Limit, bits);
+                    const auto b = DirectEscapes(box, x, y, width, height, panel.Limit, bits + 256);
+                    direct << x << ' ' << y << ' ' << bits << ' ' << a.first << ' ' << a.second << ' '
+                           << b.first << ' ' << b.second << '\n';
+                    ASSERT_TRUE(a == b);
+                }
+                ASSERT_TRUE(direct.good());
+            }
+        }
+        LAStudy::Replay(panel, directory / ("v3-" + file));
+        if constexpr (std::is_floating_point_v<M>) {
+            // Freeze the source orbit across stage detectors. Keep assembly
+            // separate from composition, upload and pixel execution.
+            std::ofstream costs(directory / ("builder-" + file));
+            for (const bool v3 : {false, true}) {
+                auto parameters = fractal.GetLAParameters();
+                parameters.SetThreading(LAParameters::LAThreadingAlgorithm::MultiThreaded);
+                if (v3)
+                    parameters = FractalShark::LAv3::ConstructionParameters(parameters);
+                LAConstructionStudy study{};
+                LAReference<uint32_t, T, M, PerturbExtras::Disable> table{
+                    parameters, v3, AddPointOptions::DontSave, L"", L""};
+                table.ObserveConstruction(&study);
+                table.GenerateApproximationData(*orbit, orbit->GetMaxRadius(), false);
+                table.ObserveConstruction(nullptr);
+                ASSERT_TRUE(study.Identical);
+                costs << v3 << ' ' << table.GetLAs().GetSize() << ' ' << table.GetLAStageCount() << ' '
+                      << study.Ranges << ' ' << study.CopiedRows << ' ' << study.StageZero << ' '
+                      << study.Merge << ' ' << study.Composition << ' ' << study.Transform << '\n';
+                if (!v3) {
+                    const LAStudy::Panel<T, M> control{table,
+                                                       panel.Points,
+                                                       panel.Size,
+                                                       panel.Period,
+                                                       panel.Cx,
+                                                       panel.Cy,
+                                                       panel.Dx,
+                                                       panel.Dy,
+                                                       panel.CenterX,
+                                                       panel.CenterY,
+                                                       panel.Width,
+                                                       panel.Height,
+                                                       panel.Limit,
+                                                       true};
+                    LAStudy::Replay(control, directory / ("v2-" + file));
+                }
+            }
+            ASSERT_TRUE(costs.good());
+        }
+        return;
+    }
     LAStudy::Measure(panel, directory / file);
 }
 
@@ -341,20 +627,120 @@ CapturePanels(uint32_t view, uint32_t aa)
     const auto directory = std::filesystem::path{TestFramework::CurrentOptions().OutputDirectory};
     ASSERT_TRUE(!directory.empty());
     std::filesystem::create_directories(directory);
-    const auto cap = BenchmarkRequested("FS_LA_DEFAULT") ? 0u
-                     : BenchmarkRequested("FS_LA_LONG")  ? 16'000'000u
-                                                         : 1'000'000u;
+    const auto cap = BenchmarkRequested("FS_LA_SMOKE")     ? 8192u
+                     : BenchmarkRequested("FS_LA_DEFAULT") ? 0u
+                     : BenchmarkRequested("FS_LA_LONG")    ? 16'000'000u
+                                                           : 1'000'000u;
     if (BenchmarkRequested("FS_LA_PAIR")) {
-        CapturePanel<CudaDblflt<MattDblflt>>(view, aa, directory, cap);
+        CapturePanel<CudaDblflt<MattDblflt>>(view, aa, directory, cap, PanelTask::Device);
         return;
     }
-    CapturePanel<float>(view, aa, directory, cap);
-    CapturePanel<double>(view, aa, directory, cap);
+    CapturePanel<float>(view, aa, directory, cap, PanelTask::Device);
+    CapturePanel<double>(view, aa, directory, cap, PanelTask::Device);
 }
 } // namespace
 
+TEST(LA_HostRowEvidence)
+{
+    const auto &options = TestFramework::CurrentOptions();
+    if (!options.ExportCpuProofTraces)
+        return;
+    ASSERT_TRUE(!options.OutputDirectory.empty());
+    const auto directory = std::filesystem::absolute(options.OutputDirectory);
+    std::filesystem::create_directories(directory);
+    RenderDirectory scratch;
+    CapturePanel<double>(11, 1, directory, 0, PanelTask::HostEvidence);
+}
+
 TEST(CudaLA_Panel5) { CapturePanels(5, 1); }
+TEST(CudaLA_Panel11) { CapturePanels(11, 1); }
+TEST(CudaLA_Panel30) { CapturePanels(30, 1); }
 TEST(CudaLA_Panel14) { CapturePanels(14, 1); }
 TEST(CudaLA_Panel14AA) { CapturePanels(14, 4); }
 TEST(CudaLA_Panel25) { CapturePanels(25, 1); }
 TEST(CudaLA_Panel28) { CapturePanels(28, 1); }
+
+namespace {
+// A fresh calculator per sample includes planning, readback and publication. Keep
+// viewport initialization and the byte-for-byte comparison outside the interval.
+void
+MeasurePublishedOrbit(unsigned view, unsigned limit)
+{
+    if (!BenchmarkRequested("FS_ORBIT_BENCH"))
+        return;
+    const auto directory = std::filesystem::absolute(TestFramework::CurrentOptions().OutputDirectory);
+    std::filesystem::create_directories(directory);
+    RenderDirectory scratch;
+    MPIRPrecision restore(HighPrecision::defaultPrecisionInBits());
+    Fractal fractal(1080, 1080, nullptr, false, UINT64_MAX, true, GpuMode::Auto);
+    fractal.GetRenderPool()->Drain();
+    fractal.SetResultsAutosave(AddPointOptions::DontSave);
+    fractal.View(view, false);
+    fractal.SetIterType(IterTypeEnum::Bits32);
+    fractal.SetNumIterations<uint32_t>(limit);
+    ASSERT_TRUE(fractal.SetRenderAlgorithm(
+        GetRenderAlgorithmTupleEntry(RenderAlgorithmEnum::GpuHDRx32PerturbedLAv3)));
+    const auto &box = fractal.GetPtz();
+    const auto bits = HighPrecision::defaultPrecisionInBits();
+    const auto file = directory / ("orbit-" + std::to_string(view) + "-" + std::to_string(limit));
+    std::ofstream timings(file.string() + ".txt");
+    ASSERT_TRUE(timings.good());
+    // Long runs have separate trials across builds. Short runs include a warmup.
+    const unsigned trials = limit > 100'000 ? 1 : 6;
+    std::vector<int64_t> first;
+    for (unsigned trial = 0; trial < trials; ++trial) {
+        RefOrbitCalc calculator(fractal, UINT64_MAX);
+        const auto automatic = calculator.GetPerturbationAlg();
+        calculator.SetPerturbationAlg(RefOrbitCalc::PerturbationAlg::GPU);
+        calculator.ResetGuess((box.GetMinX() + box.GetMaxX()) / HighPrecision{2},
+                              (box.GetMinY() + box.GetMaxY()) / HighPrecision{2});
+        const auto start = std::chrono::steady_clock::now();
+        const auto *orbit =
+            calculator.GetAndCreateUsefulPerturbationResults<uint32_t,
+                                                             HDRFloat<float>,
+                                                             float,
+                                                             PerturbExtras::Disable,
+                                                             RefOrbitCalc::Extras::None>(box);
+        const auto elapsed = std::chrono::steady_clock::now() - start;
+        ASSERT_TRUE(orbit && orbit->GetCountOrbitEntries() > 1);
+        // Encode the actual published components without ABI padding, including signed zero.
+        std::vector<int64_t> words{orbit->GetPeriodMaybeZero(), orbit->GetCountOrbitEntries()};
+        for (uint32_t i = 0; i < orbit->GetCountOrbitEntries(); ++i) {
+            const auto &sample = orbit->GetOrbitData()[i];
+            const auto append = [&](const auto &value) {
+                words.push_back(value.getExp());
+                words.push_back(std::bit_cast<uint32_t>(value.getMantissa()));
+            };
+            append(sample.x);
+            append(sample.y);
+        }
+        if (trial == 0) {
+            first = words;
+            std::ofstream raw(file.string() + ".bin", std::ios::binary);
+            raw.write(reinterpret_cast<const char *>(words.data()), words.size() * sizeof(int64_t));
+            raw.close();
+            ASSERT_TRUE(raw.good());
+        }
+        ASSERT_TRUE(first == words);
+        timings << view << ' ' << limit << ' ' << bits << ' '
+                << (automatic == RefOrbitCalc::PerturbationAlg::GPU) << ' ' << trial << ' ' << words[0]
+                << ' ' << words[1] << ' '
+                << std::chrono::duration_cast<std::chrono::microseconds>(elapsed).count() << '\n';
+    }
+    timings.close();
+    ASSERT_TRUE(timings.good());
+}
+} // namespace
+
+TEST(CudaReference_PublishedPrefixes)
+{
+    for (unsigned view : {5u, 14u, 25u, 28u, 30u, 32u, 33u, 34u})
+        MeasurePublishedOrbit(view, 1024);
+    for (unsigned view : {32u, 33u, 34u})
+        MeasurePublishedOrbit(view, 8192);
+}
+TEST(CudaReference_PublishedComplete)
+{
+    MeasurePublishedOrbit(5, 20'000);
+    MeasurePublishedOrbit(30, 700'000);
+}

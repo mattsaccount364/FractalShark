@@ -1,3 +1,4 @@
+#include "ConsoleLog.h"
 #include "Exceptions.h"
 #include "FeatureFinder.h"
 #include "FeatureSummary.h"
@@ -6,6 +7,7 @@
 #include "FractalSaveThreadPool.h"
 #include "GuiFileOperations.h"
 #include "ItersMemoryContainer.h"
+#include "NewtonCertificate.h"
 #include "OrbitEndpointEvaluator.h"
 #include "OrbitParameterPack.h"
 #include "PointZoomBBConverter.h"
@@ -15,6 +17,7 @@
 #include "RenderThreadPool.h"
 #include "RenderToConsole.h"
 #include "RenderToPng.h"
+#include "ScopedMpir.h"
 #include "TestFramework.h"
 #include "WPngImage/lodepng.h"
 
@@ -712,6 +715,76 @@ TEST(FractalSharkLib_OrbitEndpointResumeMatchesFreshEvaluation)
     ASSERT_NEAR(d2iFresh.toDouble(), d2iResume.toDouble(), 1e-12);
 }
 
+TEST(NewtonCertificate_CriticalOrbitAndProperDivisors)
+{
+    constexpr mp_bitcnt_t precision = 256;
+    ScopedMpfComplex center{precision};
+    ScopedMpfComplex other{precision};
+    SetComplex(center.Value, -1, 0);
+    SetComplex(other.Value, -1, 0);
+    const auto verify = [&](uint64_t period) {
+        return FractalShark::Newton::Verify(center.Value, other.Value, period, precision, nullptr);
+    };
+    ASSERT_TRUE(verify(2) == FractalShark::Newton::Certificate::Verified);
+    ASSERT_TRUE(verify(0) == FractalShark::Newton::Certificate::Inconclusive);
+    ASSERT_TRUE(verify(4) == FractalShark::Newton::Certificate::Inconclusive);
+    ASSERT_TRUE(verify(1) == FractalShark::Newton::Certificate::Inconclusive);
+    mpf_set_ui(other.Value.im, 1);
+    mpf_div_2exp(other.Value.im, other.Value.im, precision + 4);
+    ASSERT_TRUE(verify(2) == FractalShark::Newton::Certificate::Verified);
+    mpf_mul_2exp(other.Value.im, other.Value.im, 7);
+    ASSERT_TRUE(verify(2) == FractalShark::Newton::Certificate::Inconclusive);
+    SetComplex(center.Value, 0, 0);
+    SetComplex(other.Value, 0, 0);
+    ASSERT_TRUE(verify(1) == FractalShark::Newton::Certificate::Verified);
+    ASSERT_TRUE(verify(2) == FractalShark::Newton::Certificate::Inconclusive);
+    ASSERT_TRUE(FractalShark::Newton::Verify(center.Value, other.Value, 1, precision, [] {
+                    return true;
+                }) == FractalShark::Newton::Certificate::Cancelled);
+}
+
+TEST(NewtonCertificate_EnclosedRoot)
+{
+    constexpr mp_bitcnt_t bits = 512;
+    ScopedMpfComplex center{bits}, seed{bits}, radius{bits};
+    SetComplex(center.Value, -1, 0);
+    SetComplex(seed.Value, -1, 0);
+    mpf_set_ui(radius.Value.re, 1);
+    mpf_div_2exp(radius.Value.re, radius.Value.re, 16);
+    const auto check = [&](uint64_t period) {
+        return FractalShark::Newton::VerifyRefinement(center.Value,
+                                                      seed.Value,
+                                                      period,
+                                                      bits,
+                                                      radius.Value.re,
+                                                      FractalShark::Newton::Isolation::SearchRegion,
+                                                      nullptr);
+    };
+    ASSERT_TRUE(check(2) == FractalShark::Newton::Certificate::Verified);
+    ASSERT_TRUE(check(4) == FractalShark::Newton::Certificate::Inconclusive);
+    // The coordinate is on the boundary. Its entire error ball must fit.
+    mpf_set_d(seed.Value.im, 0x1p-8);
+    ASSERT_TRUE(check(2) == FractalShark::Newton::Certificate::Inconclusive);
+    ASSERT_TRUE(FractalShark::Newton::VerifyRefinement(center.Value,
+                                                       center.Value,
+                                                       2,
+                                                       bits,
+                                                       radius.Value.re,
+                                                       FractalShark::Newton::Isolation::SearchRegion,
+                                                       [] { return true; }) ==
+                FractalShark::Newton::Certificate::Cancelled);
+}
+
+TEST(NewtonCertificate_Widths)
+{
+    ASSERT_EQ(FractalShark::Newton::FirstPassBits(256), 256u);
+    ASSERT_EQ(FractalShark::Newton::FirstPassBits(8094), 4000u);
+    ASSERT_EQ(FractalShark::Newton::NextPassBits(8094, 4000, -302), 4000u);
+    ASSERT_EQ(FractalShark::Newton::NextPassBits(8094, 4000, -2198), 4428u);
+    ASSERT_EQ(FractalShark::Newton::NextPassBits(8094, 4428, -5500), 8094u);
+    ASSERT_EQ(FractalShark::Newton::NextPassBits(8094, 8094, 0), 8094u);
+}
+
 namespace {
 void
 CheckGpuOrbitEndpointMatchesMpirAfterResume()
@@ -786,14 +859,222 @@ CheckGpuFeatureFinderRefinesPeriodTwo()
 
     const FeatureFinder<uint64_t, HDRFloat<double>, PerturbExtras::Disable> finder;
     ASSERT_TRUE(finder.RefinePeriodicPoint_HighPrecision(
-        feature, NRInnerLoopBackend::GPU, NRCheckpointSavePolicy::PreserveExisting));
+        feature, NRInnerLoopBackend::GPU, NRCheckpointSavePolicy::Save));
     ASSERT_TRUE(feature.IsRefined());
     ASSERT_EQ(feature.GetPeriod(), Period);
     ASSERT_NEAR(static_cast<double>(feature.GetFoundX()), -1.0, 1e-14);
     ASSERT_EQ(static_cast<double>(feature.GetFoundY()), 0.0);
+
+    // The application first reads the public summary, then reopens the
+    // matching checkpoint in the solver. A completed file still has to
+    // pass the independent disk check after decimal serialization.
+    NRCheckpointData saved{};
+    ASSERT_TRUE(ReadFullNRCheckpoint(saved));
+    ASSERT_TRUE(saved.phase == NRCheckpointPhase::Complete);
+    ASSERT_EQ(saved.diag.activePrecisionBits, Precision);
+    ASSERT_EQ(saved.period, Period);
+    // Replay the old spelling of a zero imaginary component in the
+    // fixture's private file. The next line must still be read as cand_re.
+    {
+        std::ifstream input("nr_checkpoint.txt");
+        std::string line, contents;
+        bool found = false;
+        while (std::getline(input, line)) {
+            if (line == "c_im: 0 0") {
+                line = "c_im: 0 ";
+                found = true;
+            }
+            contents += line + '\n';
+        }
+        ASSERT_TRUE(found);
+        input.close();
+        std::ofstream output("nr_checkpoint.txt");
+        output << contents;
+        ASSERT_TRUE(output.good());
+    }
+    FeatureSummary restored{saved.cand_re, saved.cand_im, radius, FeatureFinderMode::PT};
+    restored.SetCandidate(saved.cand_re,
+                          saved.cand_im,
+                          saved.period,
+                          HDRFloat<double>{},
+                          saved.sqrRadius,
+                          saved.scaleExp2,
+                          saved.coord_prec);
+    ASSERT_TRUE(finder.RefinePeriodicPoint_HighPrecision(
+        restored, NRInnerLoopBackend::GPU, NRCheckpointSavePolicy::PreserveExisting));
+    ASSERT_TRUE(restored.GetFoundX() == feature.GetFoundX());
+    ASSERT_TRUE(restored.GetFoundY() == feature.GetFoundY());
+}
+
+// Export integer limbs rather than rounded decimal strings. Include the
+// original seed and search radius so replay can check both root identity
+// and membership independently of the native verification return value.
+void
+WriteRootEvidence(const std::filesystem::path &directory,
+                  uint64_t period,
+                  mp_bitcnt_t bits,
+                  NRInnerLoopBackend backend,
+                  const HighPrecision &x,
+                  const HighPrecision &y,
+                  const HighPrecision &radius,
+                  const mpf_complex &proposal,
+                  const mpf_complex &comparison)
+{
+    std::filesystem::create_directories(directory);
+    std::ofstream output(directory / ((backend == NRInnerLoopBackend::GPU ? "gpu-" : "cpu-") +
+                                      std::to_string(period) + "-" + std::to_string(bits) + ".root"));
+    const auto write = [&](mpf_srcptr value) {
+        constexpr auto limbBits = std::numeric_limits<mp_limb_t>::digits;
+        const auto used = std::abs(value->_mp_size);
+        const int64_t exponent = (static_cast<int64_t>(value->_mp_exp) - used) * limbBits;
+        output << exponent << ' ' << value->_mp_size;
+        for (int i = 0; i < used; ++i)
+            output << ' ' << value->_mp_d[i];
+        output << '\n';
+    };
+    output << "root1 " << period << ' ' << bits << ' ' << std::numeric_limits<mp_limb_t>::digits << '\n';
+    write(x.backend());
+    write(y.backend());
+    write(radius.backend());
+    write(proposal.re);
+    write(proposal.im);
+    write(comparison.re);
+    write(comparison.im);
+    output.close();
+    ASSERT_TRUE(output.good());
+}
+
+// The period-1024 regression runs on both MPIR backends in normal tests.
+// Opt in to the full sweep and the longer cooperative GPU runs.
+void
+CheckNewtonRefinementStudy(NRInnerLoopBackend backend)
+{
+#ifdef _WIN32
+    size_t length{};
+    ASSERT_EQ(getenv_s(&length, nullptr, 0, "FS_NEWTON_STUDY"), 0);
+    const bool expanded = length != 0;
+#else
+    const bool expanded = std::getenv("FS_NEWTON_STUDY") != nullptr;
+#endif
+    if (!expanded && backend == NRInnerLoopBackend::GPU)
+        return;
+    const auto &options = TestFramework::CurrentOptions();
+    const bool evidence = options.ExportCpuProofTraces;
+    ASSERT_TRUE(!evidence || !options.OutputDirectory.empty());
+    const auto directory =
+        evidence ? std::filesystem::absolute(options.OutputDirectory) : std::filesystem::path{};
+    RenderTests::ScopedDirectory scratch{backend == NRInnerLoopBackend::GPU
+                                             ? "GpuReferenceEndpoint_AdaptiveViewFive"
+                                             : "NewtonCertificate_MpirCenters"};
+    const FeatureFinder<uint64_t, HDRFloat<double>, PerturbExtras::Disable> finder;
+    // Include a complex non-power-of-two period and the real doubling
+    // sequence. The decimal seeds are guesses. Each result is checked
+    // independently with the full-width MPIR comparison certificate.
+    const auto compare = [&](uint64_t period,
+                             mp_bitcnt_t bits,
+                             const char *real,
+                             const char *imag,
+                             const char *width,
+                             int scale) {
+        MPIRPrecision precision{bits};
+        const HighPrecision x{real}, y{imag}, radius{width};
+        ScopedMpfComplex proposal{bits}, cpu{bits};
+        const auto run = [&](NRInnerLoopBackend method, mpf_complex &point) {
+            FeatureSummary feature{x, y, radius, FeatureFinderMode::PT};
+            feature.SetCandidate(x, y, period, HDRFloat<double>{}, radius * radius, scale, bits);
+            const auto start =
+                evidence ? std::chrono::steady_clock::time_point{} : std::chrono::steady_clock::now();
+            const bool ok = finder.RefinePeriodicPoint_HighPrecision(
+                feature, method, NRCheckpointSavePolicy::PreserveExisting);
+            if (!evidence) {
+                const auto elapsed = std::chrono::steady_clock::now() - start;
+                FractalSharkLog::LogLine(__FILE__, __LINE__)
+                    << "Refinement period=" << period << " bits=" << bits
+                    << " backend=" << static_cast<int>(method) << " success=" << ok << " elapsed_ms="
+                    << std::chrono::duration_cast<std::chrono::milliseconds>(elapsed).count();
+            }
+            ASSERT_TRUE(ok);
+            ASSERT_EQ(feature.GetPeriod(), period);
+            mpf_set(point.re, feature.GetFoundX().backend());
+            mpf_set(point.im, feature.GetFoundY().backend());
+        };
+        run(backend, proposal.Value);
+        if (evidence) {
+            run(backend == NRInnerLoopBackend::GPU ? NRInnerLoopBackend::CpuST
+                                                   : NRInnerLoopBackend::CpuMT,
+                cpu.Value);
+            ASSERT_TRUE(FractalShark::Newton::Verify(proposal.Value, cpu.Value, period, bits, nullptr) ==
+                        FractalShark::Newton::Certificate::Verified);
+            WriteRootEvidence(directory, period, bits, backend, x, y, radius, proposal.Value, cpu.Value);
+            return;
+        }
+        if (backend == NRInnerLoopBackend::GPU) {
+            run(NRInnerLoopBackend::CpuST, cpu.Value);
+            ASSERT_TRUE(FractalShark::Newton::Verify(proposal.Value, cpu.Value, period, bits, nullptr) ==
+                        FractalShark::Newton::Certificate::Verified);
+            return;
+        }
+
+        // On the real doubling center, the final MPIR subtraction can
+        // discard a carry at the requested fractional precision. Check the
+        // published coordinates of both CPU paths on one isolating disk.
+        if (period == 1024) {
+            run(NRInnerLoopBackend::CpuMT, cpu.Value);
+            ASSERT_TRUE(FractalShark::Newton::Verify(proposal.Value, cpu.Value, period, bits, nullptr) ==
+                        FractalShark::Newton::Certificate::Verified);
+        }
+
+        // Compare both radius recurrences at the same MPIR endpoint, grid,
+        // and tight disk. Exclude the CPU solve from both scan timings.
+        ScopedMpfComplex seed{bits};
+        mpf_set(seed.Value.re, x.backend());
+        mpf_set(seed.Value.im, y.backend());
+        const HighPrecision squared = radius * radius;
+        const auto start = std::chrono::steady_clock::now();
+        const auto exact =
+            FractalShark::Newton::Verify(proposal.Value, proposal.Value, period, bits, nullptr);
+        const auto middle = std::chrono::steady_clock::now();
+        const auto shortNorm =
+            FractalShark::Newton::VerifyRefinement(proposal.Value,
+                                                   seed.Value,
+                                                   period,
+                                                   bits,
+                                                   squared.backend(),
+                                                   FractalShark::Newton::Isolation::RecoveredRoot,
+                                                   nullptr);
+        const auto end = std::chrono::steady_clock::now();
+        FractalSharkLog::LogLine(__FILE__, __LINE__)
+            << "MPIR certificate period=" << period << " bits=" << bits << " exact_us="
+            << std::chrono::duration_cast<std::chrono::microseconds>(middle - start).count()
+            << " bounded_us="
+            << std::chrono::duration_cast<std::chrono::microseconds>(end - middle).count();
+        ASSERT_TRUE(exact == FractalShark::Newton::Certificate::Verified);
+        ASSERT_TRUE(shortNorm == exact);
+    };
+    compare(1024, 8192, "-1.40115478254661784121861253772186469868", "0", "1e-28", -93);
+    if (!expanded)
+        return;
+    compare(43, 512, "-0.7431325047313953", "0.1317911288697174", "1e-12", -40);
+    compare(256, 4096, "-1.40114632582694617864728823871260634766", "0", "1e-28", -93);
+    for (const mp_bitcnt_t bits : {512u, 8192u}) {
+        compare(16045,
+                bits,
+                "-0.54820574807047570845821256754673302937669927462288245382444483459499599968089"
+                "529129972505947379718",
+                "-0.57757083890360384280510898220185055867555172845825531715837895289573690983215"
+                "542361901805676878083",
+                "4.014441478963416e-45",
+                -148);
+    }
 }
 
 const bool registeredGpuRefinement = [] {
+    TestFramework::RegisterCase(
+        "GpuReferenceEndpoint_AdaptiveViewFive",
+        [] { CheckNewtonRefinementStudy(NRInnerLoopBackend::GPU); },
+        true,
+        "",
+        false);
     TestFramework::RegisterCase("GpuReferenceEndpoint_FeatureFinderPeriodTwo",
                                 CheckGpuFeatureFinderRefinesPeriodTwo,
                                 true,
@@ -802,6 +1083,8 @@ const bool registeredGpuRefinement = [] {
     return true;
 }();
 } // namespace
+
+TEST(NewtonCertificate_MpirCenters) { CheckNewtonRefinementStudy(NRInnerLoopBackend::CpuST); }
 
 TEST(FractalSharkLib_RenderPoolSeparatesMutationFromCommand)
 {

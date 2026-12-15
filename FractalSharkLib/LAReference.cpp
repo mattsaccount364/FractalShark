@@ -8,6 +8,7 @@
 #include "RefOrbitCalc.h"
 
 #include <algorithm>
+#include <chrono>
 #include <deque>
 #include <future>
 
@@ -621,6 +622,14 @@ requires(PExtras != PerturbExtras::MaxCompression)
 
     {
         size_t lastThreadToAdd = 0;
+        struct Range {
+            size_t Worker;
+            size_t Begin;
+        };
+        std::vector<Range> ranges;
+        size_t end = constructionTable.GetSize();
+        const auto start =
+            m_Study ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
 
         size_t index = 0;
         auto j = index;
@@ -632,6 +641,10 @@ requires(PExtras != PerturbExtras::MaxCompression)
         for (; index < threads.size(); index++) {
             const auto &threadData = LAsPerThread[index];
 
+            if (m_Study && threadData.GetSize()) {
+                ranges.push_back({index, end});
+                end += threadData.GetSize();
+            }
             constructionTable.Append(threadData);
 
             // If this thread managed to search
@@ -646,6 +659,17 @@ requires(PExtras != PerturbExtras::MaxCompression)
             }
         }
 
+        if (m_Study) {
+            m_Study->Merge = std::chrono::duration_cast<std::chrono::nanoseconds>(
+                                 std::chrono::steady_clock::now() - start)
+                                 .count();
+            m_Study->Ranges = ranges.size();
+            for (const auto &range : ranges) {
+                m_Study->CopiedRows += LAsPerThread[range.Worker].GetSize();
+                m_Study->Identical &=
+                    constructionTable.MatchesAt(LAsPerThread[range.Worker], range.Begin);
+            }
+        }
         constructionTable.PushBack(LastLAPerThread[lastThreadToAdd]);
     }
 
@@ -873,6 +897,13 @@ requires(PExtras != PerturbExtras::MaxCompression)
     const IterType maxRefIteration = PerturbationResults.GetCountOrbitEntries() - 1;
 
     ScopedBenchmarkStopper stopper(m_BenchmarkDataLA);
+    auto last = m_Study ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
+    const auto lap = [&]() {
+        const auto now = std::chrono::steady_clock::now();
+        const auto elapsed = std::chrono::duration_cast<std::chrono::nanoseconds>(now - last).count();
+        last = now;
+        return elapsed;
+    };
 
     ConstructionTable constructionTable{
         m_LAs, m_AddPointOptions, m_LAs.GetFilename() + L".construction"};
@@ -886,6 +917,8 @@ requires(PExtras != PerturbExtras::MaxCompression)
             CreateLAFromOrbit(parameters, PerturbationResults, maxRefIteration, constructionTable);
     }
 
+    if (m_Study)
+        m_Study->StageZero = lap();
     auto finish = [&]() {
         for (IterType stage = 0; stage < m_LAStageCount; ++stage) {
             m_LAStages[stage].LAThresholdC = m_LAs[m_LAStages[stage].LAIndex].LAThresholdC;
@@ -910,7 +943,11 @@ requires(PExtras != PerturbExtras::MaxCompression)
     for (IterType stage = 0; stage < m_LAStageCount; ++stage) {
         m_LAStages[stage].LAThresholdC = m_LAs[m_LAStages[stage].LAIndex].LAThresholdC;
     }
+    if (m_Study)
+        m_Study->Composition = lap();
     CreateATFromLA(radius, UseSmallExponents);
+    if (m_Study)
+        m_Study->Transform = lap();
     m_IsValid = true;
 
     finish();

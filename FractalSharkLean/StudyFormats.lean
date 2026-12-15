@@ -1,4 +1,5 @@
 import FractalSharkProofs.ReferenceOrbit.GPU.Research.Renderer
+import FractalSharkProofs.ReferenceOrbit.GPU.Research.ReplayMargin
 
 /-! lake env lean --run StudyFormats.lean [length]
     Each sample is rounded independently for storage. Direct orbits instead
@@ -17,6 +18,7 @@ open DoubleFloat (single double Pair)
 namespace StudyFormats
 
 local instance : Inhabited Parameter := ⟨⟨0,0⟩⟩
+local instance : Inhabited ReplayMargin.Sample := ⟨⟨default,false⟩⟩
 
 def bin (x : ℚ) : ℤ :=
   let e := (x.num.natAbs.log2:ℤ) - x.den.log2
@@ -103,9 +105,125 @@ def run (n : Nat) : IO Unit := do
     let observed := if s.escape == 0 then "no exit observed" else
       s!"exitIndex={s.escape} publishedCount={if j < 2 then s.escape-1 else s.escape}"
     IO.println s!"{name} firstL1Above2^-16={s.first} {observed} largestL1Bin={bin s.worst}"
+-- Isolate the effect of storage on feedback by projecting both the
+-- reference and each new delta to one of three HDR formats. Between
+-- stores arithmetic is exact. In the two-step LA control only the
+-- first step retains delta squared, so the neglected term is known.
+def storeHDR (kind : Nat) (p : Parameter) : Option Parameter := do
+  let project := fun x => do
+    let (a,b,d) ← transfer x true
+    return if kind == 0 then a else if kind == 1 then b else d
+  return ⟨← project p.x,← project p.y⟩
+
+def perturbation (n : Nat) : IO Unit := do
+  let dc : Parameter := ⟨View.radius/4,-View.radius/8⟩
+  let pixel := ReturnMap.add View.center dc
+  let mut reference := Attribution.origin
+  let mut exactPixel := Attribution.origin
+  let mut states : Array Parameter := Array.replicate 6 ⟨0,0⟩
+  let mut first : Array Nat := Array.replicate 6 0
+  let mut worst : Array ℚ := Array.replicate 6 0
+  let mut differing : Array Nat := Array.replicate 2 0
+  for i in [:n] do
+    let z := reference.z
+    reference := Attribution.advance ⟨512⟩ View.center reference
+    exactPixel := Attribution.advance ⟨512⟩ pixel exactPixel
+    let ideal := ReturnMap.sub exactPixel.z reference.z
+    -- Each component is bounded by the Euclidean witness radius.
+    -- Use twice the sum of the radii for the L1 discrepancy.
+    let err := 2*(exactPixel.e+reference.e)
+    let mut errors : Array ℚ := #[]
+    for j in [:6] do
+      let save := storeHDR (j%3)
+      let some a := save z | throw (IO.userError "reference")
+      let some b := save dc | throw (IO.userError "pixel offset")
+      let old := states[j]!
+      let linear := ReturnMap.add a a
+      let factor := if j ≥ 3 && i%2 == 1 then linear else ReturnMap.add linear old
+      let raw := ReturnMap.add (ReturnMap.mul old factor) b
+      let some next := save raw | throw (IO.userError "delta")
+      states := states.set! j next
+      let e := Attribution.upper (ReturnMap.sub ideal next)
+      errors := errors.push e
+      if first[j]! == 0 && e > err + (Attribution.upper ideal+err)/2^16 then
+        first := first.set! j (i+1)
+      worst := worst.set! j (max worst[j]! (e+err))
+    for j in [:2] do
+      if errors[3*j+1]! > errors[3*j+2]!+2*err then
+        differing := differing.set! j (differing[j]!+1)
+  IO.println s!"View5 n={n} projected HDR [32,2x32,64] PT then two-step LA firstRelativeAbove2^-16={first} peakL1BoundBins={worst.map bin} definitelyWorsePair={differing}"
+
+-- Make the comparison to an exact critical orbit independent of a
+-- particular backend. Missing interior steps and changed flags are
+-- negative tests. An uncertain decision never counts as agreement.
+def certify (r : ReplayMargin.Rule) (c : Parameter) (limit : ℕ)
+    (events : Array ReplayMargin.Sample) : IO Bool := do
+  if events.isEmpty then throw (IO.userError "no attempts")
+  let read := fun xs => ReplayMargin.replay ⟨384⟩ r c xs limit 0 ⟨0,0⟩ 0
+  let some (n,escaped) := read events.toList | return false
+  unless n+escaped.toNat == events.size && escaped == events.back!.escaped do
+    throw (IO.userError "wrong count projection")
+  let head := events[0]!
+  if (read ({head with escaped := !head.escaped} :: events.toList.drop 1)).isSome ||
+      (read events.toList.dropLast).isSome then throw (IO.userError "corrupt evidence accepted")
+  return true
+
+def certificates : IO Unit := do
+  let cases : List Parameter := [⟨0,0⟩,⟨-1,0⟩,⟨1/2,1/32⟩,⟨5/4,1/4⟩,⟨-3,1/8⟩,
+    ⟨-3/4,1/8⟩,⟨2,0⟩,⟨16,0⟩,View.center]
+  let limit := 32
+  for (label,j) in ["CPU32","CPU64","GPU32rd","GPU64rd","GPU2x32","GPU2x32ftz",
+      "PT32","PT2x32","PT64","LA32","LA2x32","LA64"].zipIdx do
+    let rule := if j < 2 then ReplayMargin.Rule.cpu else if j < 6 then .gpu else .perturb
+    let mut ok := 0
+    for c in cases do
+      let f := if j%2 == 0 then single else double
+      let some pc := liftPair c | throw (IO.userError "conversion")
+      let mut pair := (DoubleFloat.Pair.mk 0 0,DoubleFloat.Pair.mk 0 0)
+      let mut z : Parameter := ⟨0,0⟩
+      let mut δ := z
+      let mut ref := z
+      let mut events := #[]
+      let offset : Parameter := ⟨1/2^20,-1/2^22⟩
+      let anchor := ReturnMap.sub c offset
+      for i in [:limit] do
+        let mut escaped := false
+        if j < 4 then
+          let some next := if j < 2 then f.step (roundParam f c) z else some (device f (roundParam f c) z)
+            | throw (IO.userError "nonfinite direct")
+          z := next
+          let sq := f.round (f.round (z.x*z.x)+f.round (z.y*z.y))
+          escaped := if j < 2 then decide (4 < sq) else decide (4 ≤ sq)
+        else if j < 6 then
+          let some (_,next) := pairStep (j == 5) pc pair | throw (IO.userError "pair update")
+          pair := next
+          z := pairValue next
+          let some (inside,_) := pairStep (j == 5) pc pair | throw (IO.userError "pair test")
+          escaped := !inside
+        else
+          let save := storeHDR (j%3)
+          let some a := save ref | throw (IO.userError "reference")
+          let some b := save offset | throw (IO.userError "offset")
+          let twice := ReturnMap.two a
+          let factor := if j ≥ 9 && i%2 == 1 then twice else ReturnMap.add twice δ
+          let some next := save (ReturnMap.add (ReturnMap.mul δ factor) b) | throw (IO.userError "PT")
+          δ := next
+          ref := ReturnMap.Grid.quantize ⟨384⟩ (ReturnMap.add (ReturnMap.mul ref ref) anchor)
+          let some after := save ref | throw (IO.userError "new reference")
+          let some out := save (ReturnMap.add after δ) | throw (IO.userError "reconstruct")
+          z := out
+          escaped := ReturnMap.normSq z > 256
+        events := events.push (ReplayMargin.Sample.mk z escaped)
+        if escaped then break
+      if ← certify rule c limit events then ok := ok+1
+    if ok == 0 || ok == cases.length then throw (IO.userError s!"missing controls {label}")
+    IO.println s!"{label} certified={ok} inconclusive={cases.length-ok} corrupted records rejected"
+
 end StudyFormats
 
 def main (args : List String) : IO Unit := do
+  if args == ["--certificates"] then return ← StudyFormats.certificates
   let some n := (args.headD "16045").toNat? | throw (IO.userError "length")
   if n == 0 || n > View.period then throw (IO.userError "outside View 5")
-  StudyFormats.run n
+  if args.drop 1 == ["--perturb"] then StudyFormats.perturbation n
+  else StudyFormats.run n

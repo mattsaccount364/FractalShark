@@ -150,7 +150,11 @@ template void InvokeHpSharkReferenceKernel<SharkFloatParams>(
 template void ShutdownHpSharkReferenceKernel<SharkFloatParams>(
     const HpShark::LaunchParams &launchParams,
     HpSharkReferenceResults<SharkFloatParams> &results,
-    DebugGpuCombo *debugResults);
+    DebugGpuCombo *debugResults);)",
+         "HpShark"},
+        {"HpSharkNewton",
+         "../KernelInvokeNewton_cu.h",
+         R"(template class GpuNewtonSession<SharkFloatParams>;
 template uint64_t EvaluateCriticalOrbitAndDerivs_GPU<SharkFloatParams>(
     const mpf_t, const mpf_t, uint64_t,
     mpf_t, mpf_t, mpf_t, mpf_t,
@@ -171,6 +175,13 @@ template uint64_t EvaluateCriticalOrbitAndDerivs_GPU<SharkFloatParams>(
          R"(template void ComputeHpSharkReferenceGpuLoop<SharkFloatParams>(
     const HpShark::LaunchParams &launchParams, cudaStream_t &stream, void *kernelArgs[]);
 template void ComputeHpSharkReferenceSetup<SharkFloatParams>(
+    const HpShark::LaunchParams &launchParams, cudaStream_t &stream, void *kernelArgs[]);)",
+         ""},
+        {"NewtonGpuLoop",
+         "../KernelHpSharkNewton_cu.h",
+         R"(template void ComputeHpSharkNewtonGpuLoop<SharkFloatParams>(
+    const HpShark::LaunchParams &launchParams, cudaStream_t &stream, void *kernelArgs[]);
+template void ComputeHpSharkNewtonSetup<SharkFloatParams>(
     const HpShark::LaunchParams &launchParams, cudaStream_t &stream, void *kernelArgs[]);)",
          ""},
         {"SharkNTT_Primitives",
@@ -234,6 +245,12 @@ main()
         const auto parameterGroups = GetParameterGroups();
         for (const Batch &batch : GetBatches()) {
             for (const ParameterGroup &group : parameterGroups) {
+                // Arithmetic conversions and scalar field routines serve all families.
+                // Endpoint kernels are emitted only for the families they actually serve.
+                const bool newton = batch.Name == "HpSharkNewton" || batch.Name == "NewtonGpuLoop";
+                const bool render = batch.Name == "HpSharkReference" || batch.Name == "ReferenceGpuLoop";
+                if ((newton && group.Name != "NR") || (render && group.Name == "NR"))
+                    continue;
                 WriteTextFile(outputDirectory / (baseName + '_' + batch.Name + '_' + group.Name + ".cu"),
                               MakeBatchFile(batch, group.Tag, group.Params),
                               overwrite);

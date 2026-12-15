@@ -102,7 +102,7 @@ Align(size_t value, size_t alignment)
 }
 
 template <class SharkFloatParams> struct CacheLayout {
-    using Workspace = HpSharkReferenceWorkspace<SharkFloatParams>;
+    using Workspace = NttWorkspace<SharkFloatParams>;
 
     static constexpr size_t PayloadAlignment = 16u;
     size_t StageBytes;
@@ -142,7 +142,7 @@ template <class SharkFloatParams>
 uint32_t
 PlanMask(uint32_t minFusedStages, uint32_t maxFusedStages)
 {
-    using Workspace = HpSharkReferenceWorkspace<SharkFloatParams>;
+    using Workspace = NttWorkspace<SharkFloatParams>;
     const uint32_t firstSlot = minFusedStages - Workspace::MinFusedStages;
     const uint32_t count = maxFusedStages - minFusedStages + 1u;
     const uint32_t rangeMask = count == 32u ? ~0u : (1u << count) - 1u;
@@ -243,7 +243,7 @@ CopyPreparedPayloadToCache(
     const CacheLayout<SharkFloatParams> &layout,
     uint8_t *payload)
 {
-    using Workspace = HpSharkReferenceWorkspace<SharkFloatParams>;
+    using Workspace = NttWorkspace<SharkFloatParams>;
     CopyDeviceToCache(payload + layout.StageOmegasOffset,
                       workspace.StageOmegas,
                       layout.StageBytes,
@@ -274,7 +274,7 @@ CopyCachePayloadToPrepared(const uint8_t *payload,
                            uint32_t actualPrecisionLimbs,
                            const CacheLayout<SharkFloatParams> &layout)
 {
-    using Workspace = HpSharkReferenceWorkspace<SharkFloatParams>;
+    using Workspace = NttWorkspace<SharkFloatParams>;
     Workspace workspace{};
     ReferenceSetupDetail::CheckCuda(
         cudaMemcpy(
@@ -323,7 +323,7 @@ SaveHpSharkReferenceTables(const ReferencePreparedTables<SharkFloatParams> &prep
                            uint32_t minFusedStages,
                            uint32_t maxFusedStages)
 {
-    using Workspace = HpSharkReferenceWorkspace<SharkFloatParams>;
+    using Workspace = NttWorkspace<SharkFloatParams>;
     ReferenceSetupDetail::ValidateStageRange<SharkFloatParams>(minFusedStages, maxFusedStages);
     const ReferenceCacheDetail::CacheLayout<SharkFloatParams> layout(minFusedStages, maxFusedStages);
     if (!Environment::DirectoryCreate(ReferenceCacheDetail::CacheDirectoryName) ||
@@ -369,7 +369,7 @@ SaveHpSharkReferenceTables(const ReferencePreparedTables<SharkFloatParams> &prep
                            uint32_t sequence,
                            uint32_t actualPrecisionLimbs)
 {
-    using Workspace = HpSharkReferenceWorkspace<SharkFloatParams>;
+    using Workspace = NttWorkspace<SharkFloatParams>;
     SaveHpSharkReferenceTables<SharkFloatParams>(prepared,
                                                  testNumber,
                                                  sequence,
@@ -417,7 +417,7 @@ LoadHpSharkReferenceTables(const HpShark::LaunchParams &launchParams,
                            uint32_t sequence,
                            uint32_t actualPrecisionLimbs)
 {
-    using Workspace = HpSharkReferenceWorkspace<SharkFloatParams>;
+    using Workspace = NttWorkspace<SharkFloatParams>;
     return LoadHpSharkReferenceTables<SharkFloatParams>(launchParams,
                                                         testNumber,
                                                         sequence,
@@ -487,7 +487,7 @@ PrepareOrLoadHpSharkReferenceTables(const HpShark::LaunchParams &launchParams,
                                     int64_t testNumber,
                                     uint32_t sequence)
 {
-    using Workspace = HpSharkReferenceWorkspace<SharkFloatParams>;
+    using Workspace = NttWorkspace<SharkFloatParams>;
     return PrepareOrLoadHpSharkReferenceTables<SharkFloatParams>(launchParams,
                                                                  cReal,
                                                                  cImag,
@@ -525,7 +525,7 @@ PrepareOrLoadHpSharkReferenceTables(const HpShark::LaunchParams &launchParams,
                                     int64_t testNumber,
                                     uint32_t sequence)
 {
-    using Workspace = HpSharkReferenceWorkspace<SharkFloatParams>;
+    using Workspace = NttWorkspace<SharkFloatParams>;
     return PrepareOrLoadHpSharkReferenceTables<SharkFloatParams>(launchParams,
                                                                  cReal,
                                                                  cImag,

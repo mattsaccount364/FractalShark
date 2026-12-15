@@ -82,6 +82,7 @@ example : Trace.compareEnclosures ⟨1, 2⟩ ⟨3, 4⟩ = some true ∧
 #print axioms Field.exact_root_order
 #print axioms Field.input_scale_valid
 #print axioms Packing.scaled_b16_eq
+#print axioms Packing.scaled_wide_eq
 #print axioms Packing.packed_width
 #print axioms Packing.window64_conversion
 #print axioms Transform.convolution_character

@@ -3,7 +3,6 @@
 #include "BenchmarkTimer.h"
 
 #include "HpSharkFloat.h"
-#include "KernelHpSharkReferenceOrbit.h"
 
 #include <algorithm>
 #include <assert.h>

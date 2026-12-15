@@ -7,6 +7,7 @@ target_sources(HpSharkFloatTestLib PRIVATE
     ReferenceReferenceOrbit2.cpp
     TestNewtonRaphson.cpp
     Tests.cpp
+    OrbitAudit.h
     TestTracker.cpp
 )
 

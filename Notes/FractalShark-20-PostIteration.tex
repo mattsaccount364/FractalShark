@@ -2,23 +2,15 @@
 \label{sec:misc-details}
 %% ===================================================================
 
-The per-pixel iteration kernels produce a buffer of raw escape-time
-counts---integers that record how many iterations each pixel survived
-before escaping.  These counts are not directly displayable: they must
-be mapped to colors, and the resulting image must be antialiased to
-suppress the severe spatial aliasing that arises at deep zooms (where
-intricate fractal features routinely fall below pixel scale).  Without
-careful post-processing, the visual output would be a noisy, jagged
-approximation of the underlying mathematics.
+A render produces integer counts at the calculation-grid positions
+of \cref{sec:mapping}. Two operations turn those counts into a display
+pixel. First a coloring rule assigns a channel value to each sample.
+Then a spatial average combines the samples belonging to the pixel.
+The order matters whenever the palette is nonlinear, including when
+it wraps or assigns black to an exhausted budget. A separate reduction
+extracts statistics from the original counts. The orchestration of these
+operations is described in \cref{sec:render-thread-pool}.
 
-This section covers the three main post-iteration stages:
-antialiasing via GPU supersampling (\cref{subsec:antialiasing}), the
-palette-based coloring system (\cref{subsec:coloring}), and
-iteration-count statistics gathered via parallel GPU reduction.  The
-subsequent section (\cref{sec:render-thread-pool}) describes the
-threading architecture that orchestrates these stages alongside the UI.
-
-% -----------------------------------------------------------------
 \subsection{Antialiasing via supersampling}
 \label{subsec:antialiasing}
 
@@ -36,6 +28,20 @@ samples, maps each iteration count to a palette color
 (\cref{subsec:coloring}), accumulates the RGB channels, and divides
 by $k^2$ to produce an averaged \code{Color16} (16-bit per channel
 RGBA) output.
+
+Let $n_{X,Y}$ be a stored count, $P_j(n)$ the color of that count
+in channel $j$, and $(x,y)$ an output pixel. Integer division gives
+\begin{equation}
+ C_j(x,y)=\left\lfloor\frac{1}{k^2}
+   \sum_{a=0}^{k-1}\sum_{b=0}^{k-1}
+   P_j(n_{kx+a,ky+b})\right\rfloor .
+ \label{eq:color-average}
+\end{equation}
+For $k=4$, the largest possible channel sum is
+$16(2^{16}-1)=1{,}048{,}560$. Accumulating in a wider integer
+prevents overflow before division. The output alpha channel is
+set to 65,535. A sample classified as unescaped contributes zero
+to each color sum and still contributes one to the denominator.
 
 \paragraph{Worked supersampling example.}
 At $k=2$, one output pixel combines four independently colored samples. If their
@@ -57,44 +63,50 @@ and palette settings until completion. Both CPU and GPU saves are queued;
 \code{SaveCurrentFractal} returns after submission, whereas
 \code{CleanupThreads(true)} waits for outstanding save work to finish.
 
-\paragraph{Kernel template.}
+\paragraph{Kernel template and row layout.}
+The shared entry point is \code{ColorIterations}, the operation
+called \code{antialiasing\_kernel} in the earlier interface.
+\code{LaunchColoring} dispatches by sample factor and iteration
+width. The explicit coloring mode selects palette lookup or Basic
+grayscale. The earlier \code{ScaledColor} template argument has no
+role in the current calculation.
 \begin{lstlisting}
-template<typename IterType,
-         uint32_t Antialiasing,
-         bool ScaledColor>
-__global__ void antialiasing_kernel(
-    const IterType *outputIterMatrix,
-    uint32_t width, uint32_t height,
-    AntialiasedColors outputColorMatrix,
-    Palette pals,
-    int colorWidth, int colorHeight,
-    IterType numIterations,
-    FractalShark::ColoringMode coloringMode);
+template <typename IterType, uint32_t Antialiasing>
+__global__ void
+ColorIterations(const IterType *__restrict__ outputIterMatrix,
+                size_t iterationStride,
+                Color16 *__restrict__ outputColors,
+                const Color16 *__restrict__ palette,
+                uint32_t paletteSize,
+                uint32_t paletteAuxDepth,
+                uint64_t paletteRotation,
+                uint64_t maxPossibleIterations,
+                uint32_t colorWidth, uint32_t colorHeight,
+                IterType numIterations,
+                FractalShark::ColoringMode coloringMode);
 \end{lstlisting}
-The explicit coloring mode selects palette lookup or Basic grayscale
-recoloring. The legacy \code{ScaledColor} template parameter is retained
-but does not alter the current calculation. Samples whose original
-iteration count reaches \code{numIterations} are left black.
+The input address for $(X,Y)$ is $Y\,s+X$ in units of iteration
+elements, where $s$ is \code{iterationStride}. For packed save
+rows $s=kW$. A render allocation can have $s>kW$ to accommodate
+whole blocks. The explicit stride allows both layouts to use
+\eqref{eq:color-average} without treating padding as samples.
 
 \paragraph{Limitations.}
-Brute-force SSAA supersamples every pixel uniformly, which is
-wasteful: most of the image consists of smooth-gradient regions where
-a single sample suffices, while visual aliasing concentrates along the
-boundary of the Mandelbrot set.  An edge-aware or adaptive
-supersampling strategy---sampling densely only near detected
-edges---would achieve comparable image quality at a fraction of the
-cost.  The current uniform approach was chosen for implementation
-simplicity on the GPU (all threads perform identical work, avoiding
-divergence), but replacing it with an adaptive scheme is a natural
-future improvement.
+Uniform supersampling multiplies the number of orbit calculations
+by $k^2$ even in regions where adjacent samples have the same color.
+The regular sample loop simplifies GPU scheduling. Boundary pixels
+can still have widely differing iteration counts. Adaptive sampling
+could concentrate work in such regions, at the cost of an edge
+criterion, additional scheduling, and the risk of missing a feature
+between the initial samples.
 
-% -----------------------------------------------------------------
 \subsection{Coloring and palette system}
 \label{subsec:coloring}
 
-After the antialiasing kernel maps iteration counts to colors, the
-mapping itself is controlled by the palette system implemented in
-\code{FractalPalette}.
+The function $P_j$ in \eqref{eq:color-average} combines the escape
+classification with a choice of palette and an index rule. Keeping
+that choice separate from orbit generation permits recoloring an
+existing iteration buffer.
 
 \paragraph{Palette types.}
 Five palettes are available, enumerated by
@@ -116,19 +128,29 @@ $2^5$, $2^6$, $2^8$, $2^{12}$, $2^{16}$, and $2^{20}$ colors
 and can be cycled at runtime.
 
 \paragraph{Iteration-to-color mapping.}
-On the GPU, the palette index for a given iteration count is computed
-as
+Let $N$ be the requested iteration limit, $M$ the value of
+\code{maxPossibleIterations}, $r$ the nonnegative rotation,
+$a$ the auxiliary depth (0 through 16), and $L$ the palette length.
+A sample with $n\ge N$ remains black. For $n<N$ the shared kernel
+computes
+\begin{align*}
+ n_r&=\min(n+r,M-1),&
+ j&=\left\lfloor n_r/2^a\right\rfloor,&
+ i&=j\bmod L .
+\end{align*}
+The implementation uses a right shift for the division. In the
+palette path the sample takes the RGB values at index $i$.
+Increasing $a$ groups $2^a$ consecutive rotated counts in one
+band. Ignoring saturation, a change of $2^aL$ counts returns
+to the same palette index.
+
+Basic grayscale uses the same shifted count $j$. For $N>0$ each
+channel receives
 \[
-  \mathrm{palIndex} \;=\;
-  \bigl(\mathtt{numIters} \gg \mathtt{palette\_aux\_depth}\bigr)
-    \bmod \mathtt{local\_palIters},
+ \bigl(j\max(1,\lfloor65536/N\rfloor)\bigr)\bmod65536 .
 \]
-Here, \code{numIters} denotes an escaped count after palette rotation and
-saturation. The \code{palette\_aux\_depth} (range 0--16) controls the iteration
-compression---higher values produce wider color bands---and
-\code{local\_palIters} is the palette size at the active bit depth.
-The modulo wrapping causes the palette to cycle when the iteration
-count exceeds the palette length.
+The mask retains the low 16 bits. For example, $N=256$ gives
+a factor of 256, whereas $N=100{,}000$ gives a factor of one.
 
 \paragraph{Worked palette lookup.}
 For an escaped count of $19$, rotation $5$, auxiliary depth $2$, and a four-entry
@@ -174,7 +196,7 @@ exist in the fractal-rendering community:
   \item \textbf{Smooth (continuous) iteration count.}  By incorporating
     the final orbit magnitude into a fractional escape count
     ($n_{\text{smooth}} = n - \log_2\!\log_2|z_n| + \text{const}$),
-    banding is eliminated and color transitions become continuous.
+    interpolation can reduce visible bands.
   \item \textbf{Distance estimation.}  The analytic derivative
     $\partial z_n/\partial c$ can yield an estimate of the distance from~$c$ to the
     Mandelbrot boundary.  Mapping distance to color emphasizes fine
@@ -182,15 +204,14 @@ exist in the fractal-rendering community:
     thin filaments.
   \item \textbf{Histogram equalization.}  Collecting a histogram of
     iteration counts across the image and mapping colors via the
-    cumulative distribution produces uniform color utilization
-    regardless of the iteration distribution---useful at deep zooms
-    where most counts cluster in a narrow range.
+    cumulative distribution can spread a cluster of distinct
+    counts across the palette. Tied counts remain tied.
   \item \textbf{Orbit-trap coloring.}  Measuring the closest approach
     of the orbit to a geometric shape (circle, cross, point) during
     iteration provides a distance metric unrelated to escape time,
     yielding distinctive visual effects.
 \end{itemize}
-\FractalShark{} currently implements only the palette-indexed method.
+\FractalShark{} uses integer-count palette lookup and Basic grayscale.
 Smooth coloring requires an escape magnitude in addition to the integer count.
 Distance estimation also requires the derivative of each rendered pixel's orbit.
 Reference-orbit and Feature Finder derivatives do not supply those per-pixel
@@ -202,26 +223,34 @@ iterations, and output storage would have to be added to the rendering path;
 \subsection{Iteration statistics via parallel reduction}
 \label{subsec:reduction}
 
-After the antialiasing kernel completes, a single reduction pass
-extracts global statistics from the iteration buffer.  The
-\code{max\_kernel} template reads every element of
-\code{OutputIterMatrix} and computes three values simultaneously:
-\begin{itemize}
-  \item the minimum iteration count,
-  \item the maximum iteration count,
-  \item the sum of all iteration counts.
-\end{itemize}
-These are stored in a \code{ReductionResults} structure
-(three \code{uint64\_t} fields: \code{Min}, \code{Max}, \code{Sum}).
+The GPU render path schedules \code{max\_kernel} after coloring
+on the same stream. The kernel examines the $k^2WH$ logical samples
+of \code{OutputIterMatrix}, excluding row padding. For a nonempty
+set $A$ of sample indices define
+\[
+ T(A)=\left(\min_{i\in A}n_i,\ \max_{i\in A}n_i,\ \sum_{i\in A}n_i\right).
+\]
+For disjoint sets with triples $(l_1,h_1,s_1)$ and $(l_2,h_2,s_2)$,
+the union has triple
+\[
+ \bigl(\min(l_1,l_2),\ \max(h_1,h_2),\ s_1+s_2\bigr).
+\]
+Associativity permits a tree of partial results. The three fields
+\code{Min}, \code{Max}, and \code{Sum} in \code{ReductionResults}
+are unsigned 64-bit integers. The sum represents the mathematical
+total whenever it fits. For example, a sufficient condition is
+$k^2WH\max_i n_i\le 2^{64}-1$.
 
-The kernel uses shared-memory accumulators within each thread block
-and atomic operations (\code{atomicMax}, \code{atomicMin},
-\code{atomicAdd}) to merge block-level results into a single global
-output.  It is launched with a $16\times16$ block grid and runs on
-the same stream as the antialiasing kernel, so no additional
-synchronization is required.  After the kernel completes, the host
-copies back the \code{ReductionResults} via \code{cudaMemcpy} in
-\code{ExtractItersAndColors}.
+The stream initializes the global minimum to all one bits and
+the maximum and sum to zero before launching a $16\times16$ grid
+of blocks. Each thread visits a strided subset of samples.
+Threads reduce their triples in shared memory, halving the number
+of active contributors at each stage. One thread per block merges
+the result with global atomic minimum, maximum, and addition
+operations. A block barrier alone could not order initialization
+against updates from other blocks. When requested,
+\code{ExtractItersAndColors} enqueues a \code{cudaMemcpyAsync}
+of the result. Host consumption requires completion of that copy.
 
 \paragraph{Worked reduction.}
 For counts $(2,4,6,8)$, two blocks can first form partial triples $(2,4,6)$ and
@@ -231,12 +260,9 @@ giving $(2,8,20)$. Those operations permit a hierarchy of independent partial
 results. The corresponding average is $20/4=5$; a histogram would retain more
 information about the distribution than these three aggregates.
 
-\paragraph{Current status.}
-The reduction results are computed every frame but are not currently
-used to drive any rendering decision (e.g.\ adaptive palette scaling
-or histogram equalization).  They exist primarily for diagnostic
-interest and as infrastructure that could support future coloring
-enhancements.
-
-
-% ===========================================================================
+\paragraph{Interpretation.}
+The render path computes the triple for diagnostic use. Minimum,
+maximum, and mean cannot determine a histogram. For instance,
+$(2,4,6,8)$ and $(2,5,5,8)$ have identical triples and different
+frequencies. A palette derived from the cumulative distribution
+would require additional information (\cref{subsec:histogram-equalization}).

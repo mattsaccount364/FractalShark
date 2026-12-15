@@ -1,46 +1,68 @@
 \section{The Mandelbrot set and escape-time rendering}
 \label{sec:mandelbrot-intro}
 
-Escape-time rendering converts a question about an infinite sequence into a finite
-pixel calculation. The distinction matters: observing escape can establish that a
-parameter lies outside the set, while failing to observe escape within a budget
-usually establishes only that more iterations may be needed.
-
-The Mandelbrot set \(M\subset\mathbb{C}\) \cite{Mandelbrot1980Fractal} is defined as the set of complex
-parameters \(c\) for which the orbit of
+For a complex parameter $c$, let $f_c(z)=z^2+c$. Its critical point
+is zero because $f'_c(z)=2z$. Repeated application of $f_c$ to that
+point defines the critical orbit
 \begin{equation}
-z_{n+1} = z_n^2 + c,\qquad z_0 = 0
+ z_0=0,\qquad z_{n+1}=f_c(z_n)=z_n^2+c .
+ \label{eq:critical-orbit}
 \end{equation}
-remains bounded. A common rendering method is \emph{escape-time}: iterate until
-the orbit magnitude exceeds a bailout threshold, or until a maximum iteration
-count is reached.
+The Mandelbrot set \cite{Mandelbrot1980Fractal} consists of parameters
+for which this orbit stays bounded,
+\[
+ M=\{c\in\mathbb C:\ \text{there exists }K<\infty
+                    \text{ such that } |z_n(c)|\le K\text{ for all }n\ge0\}.
+\]
+A single finite observation can rule out membership if it guarantees
+subsequent growth. The escape-time method rests on precisely such a test.
 
-The standard mathematical escape guarantee uses \(|z_n|^2>4\), since
-\(|z|>2\) implies divergence:
+\paragraph{Why radius two suffices.}
+Let $m$ be the first index with $|z_m|>2$ and set $a=|z_m|$.
+If $|c|>2$, then $m=1$ and $a=|c|$. Otherwise $|c|\le2<a$.
+In either case, whenever $|z_n|\ge a$ the reverse triangle inequality gives
+\begin{align*}
+ |z_{n+1}|&=|z_n^2+c|\ge |z_n|^2-|c|\\
+           &\ge |z_n|^2-|z_n|=|z_n|(|z_n|-1)
+            \ge (a-1)|z_n|.
+\end{align*}
+Since $a-1>1$, induction gives $|z_{m+j}|\ge a(a-1)^j$.
+The lower bound tends to infinity. Squaring the nonnegative magnitudes
+avoids a square root in the equivalent test
 \begin{equation}
-|z_n|^2 = \Re(z_n)^2 + \Im(z_n)^2 > 4 \quad\Rightarrow\quad \text{escaped.}
+ (\Re z_n)^2+(\Im z_n)^2>4 \quad\Longrightarrow\quad c\notin M.
+ \label{eq:strict-escape}
 \end{equation}
-For each pixel, the stored value is the smallest \(n\) (or a bounded proxy) at
-which the selected rendering bailout is observed, or the maximum iteration limit
-if no escape is observed within that budget. Kernels can use different bailout
-radii and counting conventions, as described in their algorithm sections.
+The argument uses the critical initial condition and the exact orbit.
+In finite arithmetic the computed state may lie on the opposite side
+of the threshold from the mathematical state.
+
+\paragraph{What a finite count records.}
+For a budget $N$, a mathematical reference count is
+\[
+ n_N(c)=\min\bigl(\{n:1\le n\le N,\ |z_n|^2>4\}\cup\{N\}\bigr).
+\]
+The value $N$ alone cannot distinguish first escape on the final
+update from exhaustion of the budget. A renderer may also sample the
+orbit less frequently or test a different threshold. These choices
+determine which count is available for coloring.
 
 For $c=-1$, the orbit is $0,-1,0,-1,\ldots$. Returning to the same state proves
 that this particular orbit repeats and is bounded. For $c=1$, the orbit begins
 $0,1,2,5$ and escapes at the third update. A budget of two updates would not yet
 observe that escape, illustrating why finite non-escape alone is inconclusive.
-Equality at radius two is not itself an escape theorem; \cref{sec:real-form}
-gives a bounded counterexample.
+An orbit can reach radius two and remain bounded, as the counterexample
+in \cref{sec:real-form} shows.
 
 
 \subsection*{System architecture}
 \label{sec:system-architecture}
 
-At a high level, \FractalShark{}'s rendering pipeline transforms a view
-specification (center, zoom, iteration limit) into a colored image through
-a sequence of stages.  Most stages are implemented as CUDA kernels; the CPU
-orchestrates data flow between them and handles high-precision coordinate
-arithmetic.
+A view specifies a center, magnification, and iteration limit. To
+see how those inputs produce a colored image, consider an LA~v2 render
+on the GPU. The CPU coordinates the stages and forms the high-precision
+coordinates. Reference generation can use either processor, while the
+pixel loop and coloring below run on the GPU.
 
 \begin{lstlisting}[language={},basicstyle=\ttfamily\small,columns=flexible]
   View parameters (center, zoom, iterations)
@@ -63,21 +85,28 @@ arithmetic.
    (LA stage traversal -> perturbation tail -> escape test)
           |
           v
-  Antialiasing + coloring (GPU) [antialiasing_kernel]
-   (supersample averaging, palette lookup)
+  Coloring + antialiasing (GPU) [ColorIterations]
+   (palette lookup, supersample averaging)
           |
           v
   Display (OpenGL)              [RenderThreadPool GL consumer]
 \end{lstlisting}
 
-The first two stages---coordinate mapping and reference orbit
-computation---dominate wall-clock time at extreme zoom depths, because
-the required arithmetic precision grows with the logarithm of the zoom
-factor.  Once the reference orbit is available, per-pixel perturbation
-on the GPU is comparatively fast: each pixel evolves only a low-precision
-delta relative to the shared reference
-(\cref{sec:perturbation-concept}), with linear approximation
-(\cref{sec:la-v2-perturb}) skipping the majority of iterations.
+Direct kernels enter the pixel
+calculation without a reference, and perturbation-only kernels omit
+table traversal. For $S$ samples with a total of $U$ individual updates
+and $J$ accepted jumps, a simple work estimate is
+\[
+ T_{\rm work}\approx T_{\rm map}+T_{\rm ref}+T_{\rm setup}
+    +U t_{\rm step}+J t_{\rm jump}+S t_{\rm color}.
+\]
+Here the first three terms are shared costs, and each $t$ denotes an
+average cost per indicated operation. The estimate omits concurrency,
+memory contention, and rejected lookups. At extreme depth the precision
+needed for mapping and reference generation grows approximately with
+the logarithm of magnification. Those stages can dominate when long
+jumps cover much of each orbit. With poor acceptance or a reusable
+reference, pixel evaluation can instead account for most of the work.
 
 Two rendering paths exist (\cref{subsec:two-render-paths}): the
 \emph{render pool path}, where worker threads each acquire a private
@@ -90,7 +119,7 @@ renders when the user navigates faster than the GPU can complete them.
 
 \subsection*{Document roadmap}
 
-The remainder of this document is organized as follows:
+The stages above provide a reading order for the algorithmic material.
 \begin{itemize}
   \item \textbf{Direct rendering kernels and numeric types.}
         The GPU escape-time kernels and the fixed-point and floating-point
@@ -111,6 +140,9 @@ The remainder of this document is organized as follows:
   \item \textbf{Feature Finder.}
         Periodic-point detection via Newton's method, period scanning, and
         automatic deep-zoom target selection (\cref{sec:feature-finder}).
+  \item \textbf{Formal verification.}
+        \Cref{part:verification} states the assumptions and guarantees
+        for selected mathematical and implementation models.
   \item \textbf{Rendering pipeline and memory infrastructure.}
         Antialiasing, coloring, file-backed growable vectors, and the overall
         render orchestration (\cref{sec:misc-details,sec:render-thread-pool,sec:disk_backed_growable_vectors}).
@@ -118,7 +150,9 @@ The remainder of this document is organized as follows:
         User documentation, a map of the source and build targets
         (\cref{sec:code-organization}), engineering reference material, and a
         development history recording implementation milestones and design
-        decisions.
+        decisions. The GPU PNG discussion, precision studies, alternative
+        policies, verification evidence, and Lean theorem index complete
+        the reference material.
 \end{itemize}
 
 With the overview in place, Part~I turns to the rendering kernels themselves,

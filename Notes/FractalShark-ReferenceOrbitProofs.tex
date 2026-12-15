@@ -169,6 +169,22 @@ checks the examples and reports the axiom dependencies of the main theorems.
 The umbrella import is \code{FractalSharkProofs}. The limb model is also
 available through \code{FractalSharkProofs.MPIR}.
 
+After the build, the following optional studies exercise the models in
+\cref{subsec:adaptive-gpu-solvers,subsec:gpu-reduction-width,subsec:gpu-partition-cost}.
+Run them from \code{FractalSharkLean} so that the deep preset can be
+read from the adjacent source directory.
+\begin{lstlisting}
+lake env lean --run StudyStrategies.lean
+lake env lean --run StudyHalley.lean
+lake env lean --run StudyHalley.lean 8094
+lake env lean --run StudyHalley.lean 14
+\end{lstlisting}
+The first command accepts \code{--solver-only}, \code{--hardware-only},
+or \code{--all} for individual rows. The Halley driver checks small
+periods and the 267-bit View~5 problem by default. The last two
+commands perform longer independent enclosure scans. The optional
+\code{14-pilot} argument measures the first proposal without certification.
+
 The CPU pixel, coefficient, derivative, and transform models use
 componentwise absolute bounds on represented arithmetic. The MPIR
 subtraction contracts apply to the pitch and anchor differences in the

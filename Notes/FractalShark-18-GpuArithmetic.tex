@@ -1,9 +1,12 @@
 \section{GPU Reference-Orbit Implementation (Fused v2)}
 \label{subsec:ref-orbit-gpu}
 
-The formal verification in \cref{sec:gpu-reference-orbit-proofs}
-develops the arithmetic identities, publication conditions, and
-error bounds for the implementation described here.
+A reference orbit is sequential in its iteration index. The work
+within each update, however, grows with the number of significant
+digits. The fused GPU engine distributes those digits across a grid
+of cooperating threads. \Cref{sec:gpu-reference-orbit-proofs} develops
+the corresponding arithmetic identities, publication conditions, and
+error bounds.
 
 Deep Mandelbrot views require a high-precision reference orbit before the
 perturbation renderer can evaluate nearby pixels.  The recurrence
@@ -14,21 +17,19 @@ perturbation renderer can evaluate nearby pixels.  The recurrence
 \end{align}
 uses $x_n$ and $y_n$ for the components of the reference orbit at
 $c_\star=c_x+i c_y$.
-It is simple algebraically, but its cost changes character when each component has
-thousands or millions of bits.  Ordinary machine arithmetic is then replaced
+When each component contains thousands or millions of bits, the
+three scalar products in the expanded equations account for most of
+the arithmetic.  Ordinary machine arithmetic is then replaced
 by multiplication of long coefficient sequences, followed by carry
 propagation and normalization.  At the deepest supported precisions, this work
 dominates reference construction.
 
-A CUDA GPU executes many arithmetic operations at once.  Its many threads can
-cooperate on the digits of one long number even though successive orbit
-iterations remain dependent.  The production GPU backend implements the complete recurrence inside one
-persistent cooperative CUDA kernel.  Packing, number-theoretic transforms
-(NTTs), pointwise products, signed carry propagation, normalization, derivative
-updates, periodicity checks, and bounded orbit publication are phases of that
-engine rather than independently launched arithmetic operators.  This chapter
-develops the mathematical motivation for the NTT and then relates it to the
-specific fused schedule.
+One persistent cooperative CUDA kernel performs packing, transforms,
+pointwise products, signed carry propagation and normalization.
+The same kernel handles optional derivative updates, periodicity
+checks and bounded sample publication. The mathematical progression
+below explains why the products can share transform stages and why
+each completed update must return to positional form.
 
 The implementation described here is the only supported GPU backend.  It is
 called the second-generation implementation, Ref2, or fused v2.  The removed v1
@@ -124,7 +125,13 @@ Let $B=2^b$ and write two nonnegative significands as
   \qquad 0\le a_j,c_j < B.
   \label{eq:ntt-positional-inputs}
 \end{align}
-Their product before carrying is
+Distributing the two sums gives
+\[
+ AC=\sum_{i=0}^{L-1}\sum_{j=0}^{L-1}a_i c_j B^{i+j}.
+\]
+All pairs on the diagonal $i+j=k$ contribute to the same weight
+$B^k$. The lowest index is zero and the highest is $(L-1)+(L-1)$.
+Grouping by that weight gives
 \begin{equation}
   AC = \sum_{k=0}^{2L-2} h_k B^k,
   \qquad
@@ -186,15 +193,37 @@ The inverse transform uses $\omega^{-1}$ and the modular inverse of~$M$:
   a_j = M^{-1}\sum_{k=0}^{M-1}\widehat a_k\omega^{-jk}\pmod p.
   \label{eq:ntt-inverse-definition}
 \end{equation}
-These equations are the discrete Fourier transform equations with complex roots
-of unity replaced by roots in a finite field.  Every operation is integer
-arithmetic modulo~$p$.  The inverse works because
-$\sum_{k=0}^{M-1}\omega^{tk}$ equals $M$ when $t$ is divisible by $M$,
-and zero otherwise.  In the latter case it is a geometric sum with nonunit
-ratio $\omega^t$ whose $M$th power is one.  Substituting the forward sum into
-the inverse therefore cancels every input coefficient except the requested
-one; $M^{-1}$ removes the remaining factor $M$.
+\paragraph{Inversion by cancellation.}
+In a discrete Fourier transform, powers of a complex root of unity
+separate the different frequencies. Here powers of a field element
+play the same role. Define $S(t)=\sum_{k=0}^{M-1}\omega^{tk}$ in
+$\mathbb F_p$. If $M$ divides $t$, each term is one and $S(t)=M$.
+Otherwise $r=\omega^t\ne1$, so
+\[
+ (1-r)S(t)=(1+r+\cdots+r^{M-1})-(r+\cdots+r^M)
+          =1-r^M=0 .
+\]
+The nonzero element $1-r$ has an inverse, hence $S(t)=0$.
+Substitution into \eqref{eq:ntt-inverse-definition} now gives
+\begin{align*}
+ M^{-1}\sum_{k=0}^{M-1}\widehat a_k\omega^{-jk}
+ &=M^{-1}\sum_{k=0}^{M-1}\sum_{i=0}^{M-1}a_i\omega^{(i-j)k}\\
+ &=M^{-1}\sum_{i=0}^{M-1}a_iS(i-j)=a_j .
+\end{align*}
+Only $i=j$ survives because $i,j$ are in the same length-$M$
+index range. The factor $M^{-1}$ exists because $M$ divides $p-1$.
 
+\paragraph{Which convolution the inverse produces.}
+Applying the same cancellation argument to a product of spectra
+selects pairs of indices instead of single indices. At position $j$
+the inverse gives
+\begin{align*}
+ M^{-1}\sum_{k=0}^{M-1}\widehat a_k\widehat c_k\omega^{-jk}
+ &= M^{-1}\sum_{u=0}^{M-1}\sum_{v=0}^{M-1}a_uc_vS(u+v-j)\\
+ &=\sum_{\substack{0\le u,v<M\\u+v\equiv j\pmod M}}a_uc_v .
+\end{align*}
+The result is a cyclic convolution of residues. When the support
+fits, the congruence reduces to ordinary equality of indices.
 The convolution theorem converts~\eqref{eq:ntt-linear-convolution} into
 independent pointwise products:
 \begin{equation}
@@ -250,8 +279,18 @@ result also satisfies the centered signed-recovery bound used below.
 \subsubsection{Radix-2 butterflies}
 
 A direct evaluation of~\eqref{eq:ntt-forward-definition} is still quadratic.
-The radix-2 fast transform factors it into $\log_2 M$ stages.  A decimation-in-
-frequency (DIF) butterfly combines two values $u$ and~$v$ as
+For $M\ge2$, pair inputs a half-length apart. Since
+$\omega^{M/2}=-1$ in the odd prime field, each pair contributes
+\[
+ a_j\omega^{jk}+a_{j+M/2}\omega^{(j+M/2)k}
+ =\bigl(a_j+(-1)^k a_{j+M/2}\bigr)\omega^{jk}.
+\]
+For $k=2s$ the weight becomes $(\omega^2)^{js}$, and for
+$k=2s+1$ it becomes $\omega^j(\omega^2)^{js}$. The even outputs
+therefore require a half-length transform of sums. The odd outputs
+require a half-length transform of differences multiplied by
+$\omega^j$. Repeating the split gives $\log_2 M$ stages.
+For inputs $u,v$ the decimation-in-frequency (DIF) butterfly is
 \begin{equation}
   u' = u+v\pmod p,
   \qquad
@@ -262,6 +301,12 @@ where the stage and butterfly position select the twiddle~$\tau$.  Each stage
 contains $M/2$ independent butterflies.  The inverse decimation-in-time (DIT)
 butterfly reverses this factorization with inverse twiddles and the scale in
 ~\eqref{eq:ntt-inverse-definition}.
+
+Indeed $v'\tau^{-1}=u-v$. Adding and subtracting this quantity
+from $u'$ recovers $2u$ and $2v$. Omitting division by two at each
+inverse stage accumulates the factor $2^{\log_2 M}=M$. The packing
+scale in \cref{subsec:reference-ntt-field} cancels that factor once
+for the complete product.
 
 \begin{figure}[!htbp]
 \centering
@@ -395,7 +440,7 @@ greater than half the bucket size and at most its full size.  Arithmetic reads
 the most significant $D$ limbs and ignores lower limbs, allowing one generated
 specialization to serve a range of nearby precisions.
 
-The NTT plan splits each active 32-bit limb into two base-$2^{16}$
+The default NTT plan splits each active 32-bit limb into two base-$2^{16}$
 coefficients.  Thus
 \begin{equation}
   b=16,
@@ -407,7 +452,10 @@ coefficients.  Thus
 \end{equation}
 The smaller coefficient base increases the number of transform elements but
 leaves ample field headroom for the sum of many products and for the signs and
-small integer factors in the fused recurrence.
+small integer factors in the fused recurrence. One periodic
+reference specialization can also try $b=20$. The two representations
+change the coefficient indexing while keeping the binary precision
+$32D$ fixed.
 
 Products and constants generally have different binary exponents.  The grid
 leader therefore constructs a new \code{HpSharkReferenceIterationPlan} from the
@@ -423,8 +471,19 @@ residual shift:
   0\le r<b.
   \label{eq:reference-alignment-split}
 \end{equation}
+In particular, the contribution of input digit $a_j$ at the common
+exponent is
+\[
+ a_jB^j2^{\Delta e}=(a_j2^r)B^{j+q}
+   = l_j B^{j+q}+h_j B^{j+q+1},
+\]
+where $l_j=(a_j2^r)\bmod B$ and $h_j=\lfloor a_j2^r/B\rfloor$.
+The upper piece of digit $j$ and lower piece of digit $j+1$ occupy
+disjoint bit ranges in the same output position. For $r=0$ every
+upper piece vanishes.
+
 The whole shift moves the coefficient support by~$q$ positions.  The residual
-shift combines neighboring 16-bit halves while packing.  Alignment is thus
+shift combines adjacent digits while packing.  Alignment is thus
 performed once in the input representation; the pointwise loop does not need
 a frequency-dependent spectral shift.
 
@@ -449,8 +508,9 @@ gives a last possible coefficient index
   \end{cases}
   \label{eq:reference-packed-support}
 \end{equation}
-The extra position in the second case holds bits carried out of the highest
-16-bit coefficient by the residual shift.  Thus a real product involving both
+The planner reserves one extra position for a nonzero residual
+shift, even if the highest coefficient has enough unused bits to
+absorb it.  Thus a real product involving both
 $X$ and~$Y$ needs up to $2\max(k_X,k_Y)+1$ coefficients, while $X\star Y$
 needs up to $k_X+k_Y+1$.  The same support calculation is applied to the
 enabled derivative products.
@@ -466,6 +526,32 @@ zero state with no linear contribution takes the
 required length beyond $2^{25}$ cannot be represented by the workspace; the
 kernel reports an unknown status instead of allowing cyclic wraparound or an
 out-of-bounds workspace access.
+
+\paragraph{Conditional 20-bit packing.}
+The periodic reference family with a binary32 output significand
+and a 16,384-limb storage bucket (\code{SharkParams7}) specializes
+\code{ReferenceOrbitPolicyFor}. With checksums disabled it can try
+a wider digit before constructing the default plan. The trial uses
+$L_{20}=\lceil32D/20\rceil$ and reads aligned 20-bit windows, clipping
+the ends to the active input. A valid trial must have transform length
+$M_{20}$ satisfying
+\[
+ 1024<M_{20}\le2^{19},\qquad M_{20}<4D-1 .
+\]
+The first bounds restrict the trial to the matrix schedule and
+limit the signed convolution coefficients. The second compares
+against the unshifted 16-bit product support $2(2D)-1$. Alignment
+can extend that support, so beating even the unshifted length
+justifies the change. Rejection consumes no orbit step. The leader
+replans with 16-bit digits.
+
+For example, $D=10{,}000$ gives 20,000 ordinary digits or 16,000
+wide digits. Before any extra alignment, the two square products
+require 39,999 and 31,999 coefficient positions. Rounding up to powers
+of two gives 65,536 and 32,768. With the usual minimum length of
+32,768 for this bucket, the latter plan saves one transform stage.
+A shifted operand can erase that advantage. The Newton family at the
+same storage width retains the default packing.
 
 \subsection{Finite-Field and Transform Setup}
 \label{subsec:reference-ntt-field}
@@ -511,6 +597,14 @@ the power-of-two radix, so this final division is a bit shift.  The production
 radix is $2^{64}$, but the representation and cancellation principle are the
 same.
 
+In general, $p'=-p^{-1}\bmod R_{\mathrm M}$ and
+$m=tp'\bmod R_{\mathrm M}$ give $mp\equiv-t\pmod{R_{\mathrm M}}$.
+Thus $v=(t+mp)/R_{\mathrm M}$ is integral and
+$vR_{\mathrm M}\equiv t\pmod p$. For $0\le t<pR_{\mathrm M}$ and
+$0\le m<R_{\mathrm M}$ the numerator is below $2pR_{\mathrm M}$,
+so $0\le v<2p$. At most one subtraction of $p$ is needed to
+obtain the canonical residue.
+
 The release path also absorbs transform normalization into packing.  For a
 length-$M$ product, the prepared field value~$s$ satisfies
 \begin{equation}
@@ -531,10 +625,12 @@ pointwise Montgomery product give
 The inverse stages omit their usual factor~$M^{-1}$, so the final coefficient
 is $Ms^2R_{\mathrm M}h_j=h_j\pmod p$ by
 \eqref{eq:reference-input-scale}.  It is already a standard residue ready for
-centered conversion.  For an even number $t=\log_2M$ of stages,
-$sR_{\mathrm M}=2^{32-t/2}\pmod p$, and packing uses a shift.  Odd stage
-counts use a specialized multiply of a 16-bit coefficient by the prepared
-constant.  No separate inverse-scale or Montgomery-exit pass is needed.
+centered conversion. For the default packing and an even number
+$t=\log_2M$ of stages, $sR_{\mathrm M}=2^{32-t/2}\pmod p$,
+so the packer can use a shift. Odd stage counts use a specialized
+multiplication by the prepared constant. The wide packer multiplies
+each extracted digit by that constant. Neither path needs a separate
+inverse-scale or Montgomery-exit pass.
 
 \subsection{The Fused Reference Recurrence}
 \label{subsec:fused-ntt-reference-step}
@@ -611,7 +707,9 @@ do; it is not an unshifted constant coefficient in the product polynomial.
 The Gauss-style product identity reduces four real products to three and
 shares every transform boundary with the orbit streams.
 
-The second derivative
+Differentiating \eqref{eq:fused-dzdc-complex} again gives
+$2[(\partial z_n/\partial c)d_n+z_n(\partial d_n/\partial c)]$.
+Writing $q_n=\partial d_n/\partial c$ gives the second derivative
 \begin{equation}
   q_{n+1}=2(d_n^2+z_nq_n)
 \end{equation}
@@ -680,7 +778,7 @@ In the matrix path, one nonlinear iteration proceeds as follows:
 \begin{enumerate}
   \item The grid leader inspects the normalized state, builds the alignment and
         support plan, and publishes its kind, active~$M$, offsets, and flags.
-  \item Threads pack signed base-$2^{16}$ coefficients at their aligned
+  \item Threads pack signed base-$2^b$ coefficients at their aligned
         positions and apply the input scale from
         ~\eqref{eq:reference-input-scale}.  Packing is fused into the first
         forward matrix phase, or into the center for a single-dimension plan.
@@ -698,7 +796,7 @@ In the matrix path, one nonlinear iteration proceeds as follows:
   \item A packed prefix operation resolves the carry chains.  Magnitude
         extraction and normalization publish the next orbit and derivative
         states.
-  \item If another iteration is requested, the next loop entry records the
+  \item If another iteration is requested, its preparation records the
         current low-precision orbit value and checks periodicity and escape
         when enabled.  A bounded batch is returned to the host after the launch.
 \end{enumerate}
@@ -719,7 +817,8 @@ The fused center exploits the same pairing more aggressively.  It completes
 the small forward stages, evaluates the pointwise recurrence, and starts the
 small inverse stages while a tile is resident.  The data need not be written to
 a standalone \emph{forward result} buffer and then loaded by an unrelated
-multiply operator.  This is the central meaning of \emph{fused} in v2.
+multiply operator. The term \emph{fused} in v2 refers to this reuse
+of resident transform data.
 
 \subsection{Signed Carry, Normalization, and Exactness}
 \label{subsec:fused-ntt-carry}
@@ -748,8 +847,8 @@ linear convolution coefficient has at most $M$ contributing pairs.  The factored
 product has bound $4M(B-1)^2$, while $2X\star Y$ has bound $2M(B-1)^2$.
 Writing $[P]_j$ for coefficient~$j$ of a polynomial~$P$, the derivative products
 satisfy $|[P_1]_j|,|[P_2]_j|\le M(B-1)^2$ and
-$|[P_3]_j|\le 4M(B-1)^2$.  Consequently, the largest
-conservative bound among the reconstructed nonlinear coefficients is
+$|[P_3]_j|\le 4M(B-1)^2$. For the default choice $b=16$, the
+imaginary derivative gives the largest of the resulting bounds
 \begin{equation}
   |[2(P_3-P_1-P_2)]_j|
   \le 12M(B-1)^2
@@ -757,19 +856,36 @@ conservative bound among the reconstructed nonlinear coefficients is
   < \frac{p-1}{2}.
   \label{eq:reference-centered-headroom}
 \end{equation}
+To see the factor 12, put $H=M(B-1)^2$. A product of two
+coefficient sums can have four times the bound $H$ of an ordinary
+product. Applying the triangle inequality to the imaginary
+derivative gives $2(4H+H+H)=12H$. For the largest 16-bit plan
+the bound is less than $12\cdot2^{57}=3\cdot2^{59}$, whereas
+$(p-1)/2=2^{63}-2^{31}$. The strict separation makes centered
+recovery unambiguous even for negative contributions.
+
+Wider digits require a new estimate. Substituting the trial limit
+$M\le2^{19}$ and $B=2^{20}$ in the same triangle inequality gives
+\[
+  12M(B-1)^2 < 12\cdot2^{59}
+   =3\cdot2^{61}<2^{63}-2^{31}=(p-1)/2.
+\]
+The factor 12 is conservative for the periodic orbit, which needs
+only the two orbit products. Using the full 16-bit length ceiling
+in this estimate would lose the guarantee.
 The aligned constants are added after centered recovery, so they do not
 consume this modular headroom.  Exactness here means exact coefficients for
 the finite-precision inputs before the final significand truncation; it does
 not make the entire iterated orbit exact over real numbers.
 
-After centering, adjacent base-$2^{16}$ coefficients contribute to signed
+In the default gather, adjacent centered base-$2^{16}$ coefficients contribute to signed
 base-$2^{32}$ limbs.  The fused B16 gather performs that conversion in the same
 warp that constructs the carry metadata; release builds do not need to
 materialize and reread four complete signed-limb arrays.  Debug builds may
 materialize them so that the host and device checkpoints remain directly
 comparable.
 
-Each shifted coefficient is split into three magnitude words with a common
+For $b=16$, each shifted coefficient is split into three magnitude words with a common
 sign. An output limb combines at most three even-coefficient pieces, three
 odd-coefficient pieces, and one aligned linear word. The odd coefficient
 starts one limb later when the product's residual bit offset is at least
@@ -778,6 +894,23 @@ the preceding coefficients required by the first lanes. With
 \(Q=2^{32}\), the resulting signed limb lies in
 \([-7(Q-1),7(Q-1)]\). An incoming carry in \([-8,7]\) produces an
 outgoing carry in the same range.
+
+For the seven possible contributions above,
+\[
+ -7Q-1=-7(Q-1)-8
+   \le\ell_j+\kappa_j\le7(Q-1)+7=7Q .
+\]
+Euclidean division by $Q$ and rounding the quotient downward
+therefore give an integer between $-8$ and $7$. Starting at
+$\kappa_0=0$, induction keeps every incoming carry in that range.
+
+The wide gather instead considers five possible coefficient indices.
+Let $E=32j+31$ be the top bit of limb $j$. A centered coefficient
+starting at bit $s$ occupies at most 64 bits. To overlap the limb it
+must satisfy $s\le E$ and $s+63\ge E-31$, or $E-94\le s\le E$.
+At a spacing of 20 bits there are at most
+$\lfloor94/20\rfloor+1=5$ such starts. Adding the linear word gives
+at most six signed pieces, so the same carry interval suffices.
 
 A carry chain is sequential if represented only as individual carry values.
 It becomes parallel once a limb interval is represented as a transfer function
@@ -802,6 +935,17 @@ $\kappa_j\mapsto\kappa_{j+1}$.  Prefix composition finds every incoming
 carry, after which the digits can be emitted independently, including when a
 convolution coefficient or a linear contribution is negative.
 
+The digit equation also yields a useful consistency check. Multiply
+$\ell_j+\kappa_j=d_j+Q\kappa_{j+1}$ by $Q^j$ and sum over $m$ limbs.
+Every interior carry occurs once on each side, so
+\[
+ \kappa_0+\sum_{j=0}^{m-1}\ell_jQ^j
+      =\sum_{j=0}^{m-1}d_jQ^j+\kappa_mQ^m.
+\]
+The final carry is part of the represented integer. Applying a
+transfer to a segment must therefore preserve both its low digits
+and its outgoing carry.
+
 Using a toy base $Q=10$, contributions $\ell_0=-3$ and $\ell_1=2$
 represent $-3+2(10)=17$.  With $\kappa_0=0$, the low digit is
 $d_0=7$ and its outgoing carry is $(-3-7)/10=-1$.  The next digit is
@@ -810,6 +954,14 @@ again represent $17$.  Signed carries therefore include borrows; replacing
 Euclidean remainder by a negative digit would break the required digit range.
 The prefix representation accelerates this same dependency, rather than
 removing it.
+
+For adjacent intervals with transfer functions $F$ then $G$, the
+combined transfer sends $k$ to $G(F(k))$. A third interval $H$
+gives $H(G(F(k)))$ under either grouping. A parallel scan can
+regroup the intervals while preserving their order. In the decimal
+example the two functions are $F(k)=\lfloor(k-3)/10\rfloor$ and
+$G(k)=\lfloor(k+2)/10\rfloor$. Starting at zero gives $G(F(0))=0$,
+whereas reversing their order gives $F(G(0))=-1$.
 
 The implementation packs the transfer functions for real, imaginary,
 derivative-real, and derivative-imaginary streams into one 32-bit word in
@@ -854,7 +1006,7 @@ generate their roots and twiddles.
 one reference calculation.  Repeated \code{InvokeChunk} calls launch the
 persistent recurrence for a requested number of iterations.  The production
 callers limit each request to \code{MaxOutputIters}=1024 iterations, matching
-the orbit-output capacity; \code{InvokeChunk} forwards the requested count.
+the orbit-output capacity. \code{InvokeChunk} forwards the requested count.
 The chunk limit bounds host transfer size and creates regular opportunities for cancellation and progress
 handling without introducing a kernel launch for every recurrence.
 
@@ -866,6 +1018,16 @@ must therefore respect registers, dynamic shared memory, and the device's
 cooperative occupancy.  The persistent organization amortizes launch overhead
 and preserves the workspace across many sequential iterations, but it does not
 remove the cost of the necessary barriers.
+
+The default loop publishes a single plan and synchronizes the grid
+after each completed step. The \code{SharkParams7} specialization
+alternates between even and odd plan slots. On an eligible matrix
+step with another iteration in the same launch, the leader can
+prepare the next status and plan before the current step's final
+grid barrier. That barrier also publishes the new slot. The first
+step and transitions without a prepared slot retain a separate
+synchronization before execution. The arithmetic dependency from
+$z_n$ to $z_{n+1}$ is unchanged.
 
 The generated CUDA translation units instantiate four families:
 \code{HpSharkFloat\_\allowbreak Conversions}, \code{HpShark\allowbreak Reference},

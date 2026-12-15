@@ -53,6 +53,7 @@
     <ClInclude Include="TestNewtonRaphson.h" />
     <ClInclude Include="TestParams.h" />
     <ClInclude Include="Tests.h" />
+    <ClInclude Include="OrbitAudit.h" />
     <ClInclude Include="TestTracker.h" />
   </ItemGroup>
   <ItemGroup>

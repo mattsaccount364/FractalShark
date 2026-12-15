@@ -9,6 +9,7 @@
 
 #include "FeatureFinderMode.h"
 #include "HDRFloat.h"
+#include "LaunchParams.h"
 #include "MpirComplex.h"
 
 #include <cstdint>
@@ -16,8 +17,8 @@
 // Evaluate the critical orbit z=z²+c (with dzdc and d2 derivatives) for
 // `period` iterations using the specified backend.
 //
-// coord_prec / deriv_prec: MPIR bit precision for coordinate and derivative
-//                          computations.  coord_prec is also used to select
+// coordPrec / derivPrec: MPIR bit precision for coordinate and derivative
+//                          computations.  coordPrec is also used to select
 //                          the GPU SharkParamsNR limb-count.
 //
 // startIter:  When > 0, z/dzdc/d2 must contain state at that iteration
@@ -28,6 +29,20 @@
 //
 // Returns the number of iterations completed (== period if finished,
 // < period if aborted).
+uint64_t EvaluateCriticalOrbitAndDerivs(HpShark::RefinementWorkspace &workspace,
+                                        NRInnerLoopBackend backend,
+                                        const mpf_complex &c,
+                                        uint64_t period,
+                                        mpf_complex &z,
+                                        mpf_complex &dzdc,
+                                        HDRFloat<double> &d2r,
+                                        HDRFloat<double> &d2i,
+                                        mp_bitcnt_t coordPrec,
+                                        mp_bitcnt_t derivPrec,
+                                        uint64_t startIter,
+                                        void (*onProgress)(uint64_t, void *),
+                                        void *progressCtx);
+
 uint64_t EvaluateCriticalOrbitAndDerivs(NRInnerLoopBackend backend,
                                         const mpf_complex &c,
                                         uint64_t period,
@@ -35,8 +50,8 @@ uint64_t EvaluateCriticalOrbitAndDerivs(NRInnerLoopBackend backend,
                                         mpf_complex &dzdc,
                                         HDRFloat<double> &d2r,
                                         HDRFloat<double> &d2i,
-                                        mp_bitcnt_t coord_prec,
-                                        mp_bitcnt_t deriv_prec,
+                                        mp_bitcnt_t coordPrec,
+                                        mp_bitcnt_t derivPrec,
                                         uint64_t startIter = 0,
                                         void (*onProgress)(uint64_t, void *) = nullptr,
                                         void *progressCtx = nullptr);

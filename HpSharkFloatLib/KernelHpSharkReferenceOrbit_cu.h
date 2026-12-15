@@ -3131,9 +3131,9 @@ GenerateCachedPlan(cooperative_groups::grid_group &grid,
 }
 
 static __device__ SharkForceInlineReleaseOnly uint64_t
-MultiplyB16ByMontgomeryConstant(uint64_t coefficient, uint64_t scaleR)
+MultiplyDigitByMontgomeryConstant(uint64_t coefficient, uint64_t scaleR)
 {
-    MattsCudaAssert(coefficient <= 0xffffull);
+    MattsCudaAssert(coefficient < (1ull << 20u));
 
     const uint64_t coefficient32 = static_cast<uint32_t>(coefficient);
     const uint64_t lowProduct = coefficient32 * static_cast<uint32_t>(scaleR);
@@ -3141,7 +3141,7 @@ MultiplyB16ByMontgomeryConstant(uint64_t coefficient, uint64_t scaleR)
     const uint64_t low = lowProduct + (highProduct << 32u);
     const uint64_t high = (highProduct >> 32u) + (low < lowProduct ? 1ull : 0ull);
 
-    // The input is only 16 bits, so the product is at most 80 bits. Fold the upper
+    // The input has at most 20 bits, so the product fits in 84 bits. Fold the upper
     // word with 2^64 == 2^32 - 1 (mod p), including a possible carry from the fold.
     const uint64_t folded = (high << 32u) - high;
     uint64_t result = low + folded;
@@ -3181,7 +3181,7 @@ PackAlignedForwardCoefficient(cooperative_groups::grid_group &grid,
         const uint64_t coefficient =
             ReadAlignedBits(*value, inputBitOffset, sourceBit, static_cast<int>(plan.b));
         if (plan.b == 16) {
-            packed = MultiplyB16ByMontgomeryConstant(coefficient, SharkNTT::MontgomeryR);
+            packed = MultiplyDigitByMontgomeryConstant(coefficient, SharkNTT::MontgomeryR);
         } else {
             packed = NTT::ToMontgomery<SharkFloatParams>(
                 grid, block, debugCombo, coefficient % SharkNTT::MagicPrime);
@@ -3268,7 +3268,7 @@ PackAlignedForwardCoefficientScaled(cooperative_groups::grid_group &grid,
         const uint32_t shift = 32u - stageCount / 2u;
         packed = coefficient << shift;
     } else {
-        packed = MultiplyB16ByMontgomeryConstant(coefficient, inputScaleR);
+        packed = MultiplyDigitByMontgomeryConstant(coefficient, inputScaleR);
     }
     if (negative)
         packed = SubPSerial(0ull, packed);
@@ -4101,6 +4101,50 @@ ApplyWarpDITButterfly(cooperative_groups::grid_group &grid,
     lower = NTT::SubP(originalUpper, product);
 }
 
+// Goldilocks j = 2^48, j² = -1. Split x into 16:32:16 bits. The
+// middle and high terms use 2^64 = 2^32 - 1 and 2^96 = -1 modulo p.
+// Each argument to the canonical add/subtract fits below p.
+static __device__ uint64_t
+MultiplyJ(uint64_t x)
+{
+    const uint64_t mid = (x >> 16u) & 0xffff'ffffull;
+    return SubPSerial(AddPSerial(x << 48u, mid << 32u), mid + (x >> 48u));
+}
+
+static __device__ uint64_t
+HalfResidue(uint64_t x)
+{
+    return (x >> 1u) + ((x & 1u) ? ((SharkNTT::MagicPrime + 1u) >> 1u) : 0ull);
+}
+
+// This bit is private to the matrix pointwise dispatch. Only dense
+// FourWay inputs are eligible. Sparse products retain the cheaper masks.
+constexpr uint32_t SplitCenterFlag = 1u << 31;
+
+template <class SharkFloatParams>
+static __device__ void
+SplitCenter(cooperative_groups::grid_group &grid,
+            cooperative_groups::thread_block &block,
+            DebugGlobalCount<SharkFloatParams> *debugCombo,
+            uint64_t &x,
+            uint64_t &y,
+            uint64_t &u,
+            uint64_t &v)
+{
+    const uint64_t jy = MultiplyJ(y);
+    const uint64_t jv = MultiplyJ(v);
+    const uint64_t a = AddPSerial(x, jy);
+    const uint64_t b = SubPSerial(x, jy);
+    const uint64_t p = NTT::MontgomeryMul(grid, block, debugCombo, a, a);
+    const uint64_t q = NTT::MontgomeryMul(grid, block, debugCombo, b, b);
+    const uint64_t c = NTT::MontgomeryMul(grid, block, debugCombo, a, AddPSerial(u, jv));
+    const uint64_t d = NTT::MontgomeryMul(grid, block, debugCombo, b, SubPSerial(u, jv));
+    x = HalfResidue(AddPSerial(p, q));
+    y = HalfResidue(MultiplyJ(SubPSerial(q, p)));
+    u = AddPSerial(c, d);
+    v = MultiplyJ(SubPSerial(d, c));
+}
+
 template <class SharkFloatParams, NTT::Multiway Mode>
 static __device__ SharkForceInlineReleaseOnly void
 ApplyReferenceWarpPointwise(cooperative_groups::grid_group &grid,
@@ -4114,6 +4158,12 @@ ApplyReferenceWarpPointwise(cooperative_groups::grid_group &grid,
                             uint64_t &dzdcReal,
                             uint64_t &dzdcImag)
 {
+    if constexpr (Mode == NTT::Multiway::FourWay && HpShark::OrbitExecution<SharkFloatParams>::Split) {
+        if ((dzdcProductMask & SplitCenterFlag) != 0u) {
+            SplitCenter(grid, block, debugCombo, zReal, zImag, dzdcReal, dzdcImag);
+            return;
+        }
+    }
     const uint64_t zRealInput = zReal;
     const uint64_t zImagInput = zImag;
     uint64_t real = 0ull;
@@ -5057,6 +5107,34 @@ ComputeAlignedB16SignedLimb(cooperative_groups::grid_group &grid,
                             uint32_t laneIndex)
 {
     constexpr unsigned FullWarpMask = 0xFFFF'FFFFu;
+    if constexpr (HpShark::OrbitExecution<SharkFloatParams>::Wide &&
+                  Mode == AlignedUnpackMode::StandardResidue) {
+        if (plan.b == 20) {
+            if (laneIndex >= tileLimbCount)
+                return 0;
+            const uint32_t index = limbBegin + laneIndex;
+            int64_t sum =
+                SignedLinearLimbContribution(linearValue, linearInputBitOffset, linearBitOffset, index);
+            const uint64_t end = (static_cast<uint64_t>(index) + 1u) * 32u - 1u;
+            if (coefficientCount && productBitOffset <= end) {
+                // Wide.window: the final five starts below the upper edge
+                // cover every contributing piece of a 64-bit signed residue.
+                const uint32_t last = static_cast<uint32_t>((end - productBitOffset) / 20u);
+#pragma unroll
+                for (uint32_t lag = 0; lag < 5u; ++lag) {
+                    const uint32_t k = last - lag;
+                    if (lag <= last && k < coefficientCount)
+                        sum += SignedResidueContribution(spectrum[k],
+                                                         k,
+                                                         index,
+                                                         20u,
+                                                         (SharkNTT::MagicPrime - 1u) >> 1u,
+                                                         productBitOffset);
+                }
+            }
+            return sum;
+        }
+    }
     MattsCudaAssert(plan.b == 16);
     const uint32_t limbIndex = limbBegin + laneIndex;
     const bool limbIsValid = laneIndex < tileLimbCount;
@@ -6774,9 +6852,44 @@ PrefixCarryTransformsDLB(cooperative_groups::grid_group &grid,
 // B16 path: compute the signed limb contributions in the same warp that builds the carry
 // transform.  This keeps the normal/release path from materializing and then rereading four
 // limb arrays, while MaterializeLimbs preserves the exact Debug checksum buffers.
+// Every lane participates, even in the last partial warp. The terminal
+// lane owns any sign-extension words and folds them in before publication.
+static __device__ void
+SummarizeDigits(HpSharkDigitSummary &summary,
+                const uint32_t *digits,
+                const uint32_t *control,
+                uint32_t index,
+                uint32_t count,
+                uint32_t lane)
+{
+    const uint32_t word = index < count ? digits[index] : 0u;
+    const uint32_t nonzero = __ballot_sync(0xffffffffu, word != 0u);
+    const uint32_t different = __ballot_sync(0xffffffffu, index < count && word != UINT32_MAX);
+    const uint32_t begin = index - lane;
+    if (lane == 0u) {
+        if (nonzero) {
+            atomicMin(&summary.Low, begin + __ffs(nonzero) - 1u);
+            atomicMax(&summary.High, begin + 32u - __clz(nonzero));
+        }
+        if (different)
+            atomicMax(&summary.HighNotOnes, begin + 32u - __clz(different));
+    }
+    if (index + 1u == count) {
+        for (uint32_t i = count; i < control[FinalizationDigitLengthControl]; ++i) {
+            if (digits[i] != 0u) {
+                atomicMin(&summary.Low, i);
+                atomicMax(&summary.High, i + 1u);
+            }
+            if (digits[i] != UINT32_MAX)
+                atomicMax(&summary.HighNotOnes, i + 1u);
+        }
+    }
+}
+
 template <class SharkFloatParams, AlignedUnpackMode Mode, bool MaterializeLimbs>
 __device__ void
 PrefixAlignedB16CarryTransformsDLB(
+    HpSharkCarrySummaries *summaries,
     cooperative_groups::grid_group &grid,
     cooperative_groups::thread_block &block,
     DebugGlobalCount<SharkFloatParams> *SharkRestrict debugCombo,
@@ -6843,7 +6956,7 @@ PrefixAlignedB16CarryTransformsDLB(
     uint32_t *SharkRestrict packedLookbackStates =
         packedCarryPrefixShared + CarryPrefixLookbackStatesOffset;
 
-    MattsCudaAssert(plan.b == 16);
+    MattsCudaAssert(plan.b == 16 || (plan.b == 20 && Mode == AlignedUnpackMode::StandardResidue));
     MattsCudaAssert(blockSize >= WarpSize && (blockSize & (WarpSize - 1u)) == 0u);
     MattsCudaAssert(numWarps <= CarryPrefixMaxWarps);
     MattsCudaAssert(capacity >= count);
@@ -6995,19 +7108,47 @@ PrefixAlignedB16CarryTransformsDLB(
                 __shfl_sync(0xFFFF'FFFFu, packedWarpInclusive, static_cast<int>(numWarps - 1u));
         }
 
-        if (threadIndex == 0u)
-            PublishCarryPrefixDescriptorAggregate(descriptors[part], packedAggregate);
-
-        ResolveCarryPrefixBlockExclusive(descriptors,
-                                         part,
-                                         lane,
-                                         warp,
-                                         numWarps,
-                                         lookbackBatchCount,
-                                         packedLookbackTransforms,
-                                         packedLookbackStates);
-
+        // A zero threshold in every active byte makes this transform
+        // independent of any earlier carry. Publish it before resolving our
+        // own input. A descriptor reaches Prefix only once per generation.
+        // Only matrix calls supply summaries. The small and checksum
+        // paths retain the original prefix publication protocol.
+        const bool shortcut = HpShark::OrbitExecution<SharkFloatParams>::Shortcut && summaries;
+        constexpr uint32_t thresholdMask =
+            SharkFloatParams::EnableNewtonRaphson ? 0xf0f0f0f0u : 0x0000f0f0u;
+        const bool independent = shortcut && (packedAggregate & thresholdMask) == 0u;
+        bool ready = false;
         if (threadIndex == 0u) {
+            if (independent)
+                PublishCarryPrefixDescriptorPrefix(descriptors[part], packedAggregate);
+            else
+                PublishCarryPrefixDescriptorAggregate(descriptors[part], packedAggregate);
+            if (shortcut) {
+                if (part == 0u) {
+                    packedLookbackTransforms[CarryPrefixControlSlot] = Identity;
+                    ready = true;
+                } else if (static_cast<CarryPrefixDescriptorState>(LoadCarryPrefixState(
+                               &descriptors[part - 1u].State)) == CarryPrefixDescriptorState::Prefix) {
+                    packedLookbackTransforms[CarryPrefixControlSlot] =
+                        LoadCarryPrefixTransform(&descriptors[part - 1u].PrefixTransform);
+                    ready = true;
+                }
+            }
+        }
+
+        // The vote broadcasts a uniform decision and orders the shared slot.
+        // A miss goes straight to the original ordered lookback, without spin.
+        if (!shortcut || !__syncthreads_or(ready)) {
+            ResolveCarryPrefixBlockExclusive(descriptors,
+                                             part,
+                                             lane,
+                                             warp,
+                                             numWarps,
+                                             lookbackBatchCount,
+                                             packedLookbackTransforms,
+                                             packedLookbackStates);
+        }
+        if (threadIndex == 0u && !independent) {
             const uint32_t resolvedBlockExclusive = packedLookbackTransforms[CarryPrefixControlSlot];
             PublishCarryPrefixDescriptorPrefix(
                 descriptors[part], ComposePackedCarryPrefixes(resolvedBlockExclusive, packedAggregate));
@@ -7035,6 +7176,18 @@ PrefixAlignedB16CarryTransformsDLB(
                                                            dzdcImagLimb,
                                                            dzdcImagDigits,
                                                            dzdcImagControl);
+        if constexpr (HpShark::OrbitExecution<SharkFloatParams>::Fuse) {
+            if (summaries) {
+                SummarizeDigits(summaries->Real, realDigits, realControl, index, count, lane);
+                SummarizeDigits(summaries->Imag, imagDigits, imagControl, index, count, lane);
+                if constexpr (SharkFloatParams::EnableNewtonRaphson) {
+                    SummarizeDigits(
+                        summaries->DzdcReal, dzdcRealDigits, dzdcRealControl, index, count, lane);
+                    SummarizeDigits(
+                        summaries->DzdcImag, dzdcImagDigits, dzdcImagControl, index, count, lane);
+                }
+            }
+        }
     }
     grid.sync();
 }
@@ -7042,6 +7195,7 @@ PrefixAlignedB16CarryTransformsDLB(
 template <class SharkFloatParams, AlignedUnpackMode Mode, bool MaterializeLimbs>
 __device__ void
 PrefixAlignedB16CarryTransformsTwoWay(
+    HpSharkCarrySummaries *summaries,
     cooperative_groups::grid_group &grid,
     cooperative_groups::thread_block &block,
     DebugGlobalCount<SharkFloatParams> *SharkRestrict debugCombo,
@@ -7071,6 +7225,7 @@ PrefixAlignedB16CarryTransformsTwoWay(
     uint64_t *SharkRestrict sharedStorage)
 {
     PrefixAlignedB16CarryTransformsDLB<SharkFloatParams, Mode, MaterializeLimbs>(
+        summaries,
         grid,
         block,
         debugCombo,
@@ -7121,6 +7276,7 @@ PrefixAlignedB16CarryTransformsTwoWay(
 template <class SharkFloatParams, AlignedUnpackMode Mode, bool MaterializeLimbs>
 __device__ void
 PrefixAlignedB16CarryTransformsFourWay(
+    HpSharkCarrySummaries *summaries,
     cooperative_groups::grid_group &grid,
     cooperative_groups::thread_block &block,
     DebugGlobalCount<SharkFloatParams> *SharkRestrict debugCombo,
@@ -7168,6 +7324,7 @@ PrefixAlignedB16CarryTransformsFourWay(
     uint64_t *SharkRestrict sharedStorage)
 {
     PrefixAlignedB16CarryTransformsDLB<SharkFloatParams, Mode, MaterializeLimbs>(
+        summaries,
         grid,
         block,
         debugCombo,
@@ -7707,6 +7864,18 @@ PackMatrixCoefficient(cooperative_groups::grid_group &grid,
                       uint32_t residualBitShift,
                       bool negative)
 {
+    if constexpr (HpShark::OrbitExecution<SharkFloatParams>::Wide) {
+        if (plan.b == 20) {
+            // Aligned bit reads clip both ends to the active precision, including
+            // a short high coefficient and a partial low word after a shift.
+            const int64_t bit = static_cast<int64_t>(inputBitOffset) +
+                                (static_cast<int64_t>(outputIndex) - coefficientShift) * 20ll -
+                                residualBitShift;
+            const auto digit = ReadAlignedBits(*value, inputBitOffset, bit, 20);
+            const auto scaled = MultiplyDigitByMontgomeryConstant(digit, inputScaleR);
+            return negative ? SubPSerial(0ull, scaled) : scaled;
+        }
+    }
     if (plan.b == 16) {
         return PackAlignedForwardCoefficientScaled(grid,
                                                    block,
@@ -9319,6 +9488,7 @@ MatrixInversePhase(cooperative_groups::grid_group &grid,
                    uint32_t previousF,
                    uint32_t previousBits,
                    bool finalPhase,
+                   uint32_t realCoefficientCount,
                    HpSharkReferencePackedCarryPrefixDescriptor *SharkRestrict carryDescriptors,
                    uint32_t carryCount,
                    uint32_t carryCapacity,
@@ -9326,6 +9496,20 @@ MatrixInversePhase(cooperative_groups::grid_group &grid,
                    uint32_t activeN,
                    const uint64_t *SharkRestrict rootCache)
 {
+    // Each final output has one writer. That same lane removes the folded
+    // tail before the normal inverse publication barrier and signed lift.
+    const auto unfoldOrigin = [&](uint32_t index) {
+        if constexpr (HpShark::OrbitExecution<SharkFloatParams>::Cyclic) {
+            if (realCoefficientCount > activeN && index == 0u) {
+                outputReal[0] = SubPSerial(outputReal[0], outputReal[activeN]);
+                outputImag[0] = SubPSerial(outputImag[0], outputImag[activeN]);
+                if constexpr (Mode == NTT::Multiway::FourWay) {
+                    outputDzdcReal[0] = SubPSerial(outputDzdcReal[0], outputDzdcReal[activeN]);
+                    outputDzdcImag[0] = SubPSerial(outputDzdcImag[0], outputDzdcImag[activeN]);
+                }
+            }
+        }
+    };
     if (finalPhase) {
         InitializeCarryPrefixTransformsDLB<SharkFloatParams>(
             grid, block, carryCount, carryCapacity, carryDescriptors, carryPrefixShared);
@@ -9433,6 +9617,7 @@ MatrixInversePhase(cooperative_groups::grid_group &grid,
                         outputDzdcReal[i * S + J] = derivativeRealValue;
                         outputDzdcImag[i * S + J] = derivativeImagValue;
                     }
+                    unfoldOrigin(i * S + J);
                 } else {
                     const uint32_t newJ = i * S + J;
                     outputReal[newJ * P + Q] = realValue;
@@ -9499,6 +9684,7 @@ MatrixInversePhase(cooperative_groups::grid_group &grid,
                             outputDzdcReal[i * S + J] = rowDzdcReal[i];
                             outputDzdcImag[i * S + J] = rowDzdcImag[i];
                         }
+                        unfoldOrigin(i * S + J);
                     }
                 } else {
                     const uint32_t previousQ = Q % previousF;
@@ -9567,19 +9753,66 @@ MatrixReferenceNtt(cooperative_groups::grid_group &grid,
     // The pointwise Montgomery product and unnormalized inverse therefore yield standard residues.
     // Final inverse stores must not apply Ninv again.
     const uint32_t activeN = static_cast<uint32_t>(plan.N);
+    if constexpr (HpShark::OrbitExecution<SharkFloatParams>::Cyclic) {
+        if (iterationPlan.RealCoefficientCount > activeN && grid.thread_rank() == 0u) {
+            // Products.singleton_tail. Both operands end at or before N/2.
+            // Slot N is outside every transform tile but inside the original
+            // allocation of at least 2N words. The forward barrier publishes it.
+            const auto top = [&](const auto &value, uint32_t shift, uint32_t residual) {
+                const int64_t start = static_cast<int64_t>(workspace.IgnoredPrecisionBits) +
+                                      (static_cast<int64_t>(activeN / 2u) - shift) * 16ll - residual;
+                const int64_t digit = ReadAlignedBits(value, workspace.IgnoredPrecisionBits, start, 16);
+                return value.GetNegative() ? -digit : digit;
+            };
+            // Each magnitude is below 4*65536^2, including the derivative.
+            const auto residue = [](int64_t term) {
+                return term < 0 ? SharkNTT::MagicPrime - static_cast<uint64_t>(-term)
+                                : static_cast<uint64_t>(term);
+            };
+            const int64_t x =
+                top(zReal, iterationPlan.ZRealCoefficientShift, iterationPlan.ZRealResidualBitShift);
+            const int64_t y =
+                top(zImag, iterationPlan.ZImagCoefficientShift, iterationPlan.ZImagResidualBitShift);
+            workspace.RealOutput[activeN] = residue(x * x - y * y);
+            workspace.ImagOutput[activeN] = residue(2 * x * y);
+            if constexpr (Mode == NTT::Multiway::FourWay) {
+                const int64_t u = top(dzdcReal,
+                                      iterationPlan.DzdcRealCoefficientShift,
+                                      iterationPlan.DzdcRealResidualBitShift);
+                const int64_t v = top(dzdcImag,
+                                      iterationPlan.DzdcImagCoefficientShift,
+                                      iterationPlan.DzdcImagResidualBitShift);
+                workspace.DzdcRealOutput[activeN] = residue(2 * (x * u - y * v));
+                workspace.DzdcImagOutput[activeN] = residue(2 * (x * v + y * u));
+            }
+        }
+    }
     const uint32_t stages = static_cast<uint32_t>(plan.stages);
     const uint32_t bitsPerDimension = MatrixDimensionBitsPerDimension<Mode>(sharedMemoryBytes);
     const uint32_t dimensionCount = MatrixDimensionCount<Mode>(stages, bitsPerDimension);
     const bool realProductEnabled = (iterationPlan.Flags & HpSharkReferencePlanRealProduct) != 0u;
     const bool imagProductEnabled = (iterationPlan.Flags & HpSharkReferencePlanImagProduct) != 0u;
-    const uint32_t dzdcProductMask = iterationPlan.Flags & HpSharkReferencePlanDzdcProductMask;
+    uint32_t dzdcProductMask = iterationPlan.Flags & HpSharkReferencePlanDzdcProductMask;
+    if constexpr (Mode == NTT::Multiway::FourWay && HpShark::OrbitExecution<SharkFloatParams>::Split) {
+        if (realProductEnabled && imagProductEnabled &&
+            dzdcProductMask == HpSharkReferencePlanDzdcProductMask)
+            dzdcProductMask |= SplitCenterFlag;
+    }
     const uint32_t rootCacheOffsetWords = MatrixRootCacheOffsetForSharedMemory<Mode>(sharedMemoryBytes);
     const uint64_t rootCacheTag =
         PrepareMatrixRootCache(block, sharedData, rootCacheOffsetWords, roots, iterationPlan.PlanSlot);
+    // For 2^15, place the 256-point tile outside and the 128-point
+    // tile in the center. The cached diagonals assume the canonical split.
+    const bool retile =
+        HpShark::OrbitExecution<SharkFloatParams>::Retile && stages == 15u && dimensionCount == 2u;
+    const auto bitsAt = [&](uint32_t dimension) {
+        return retile ? (dimension == 0u ? 8u : 7u)
+                      : MatrixDimensionBits(stages, dimensionCount, dimension);
+    };
     bool diagonalCacheEnabled;
     if (rootCacheTag == 0ull) {
-        diagonalCacheEnabled =
-            MatrixDiagonalCacheEligible<Mode>(sharedMemoryBytes, activeN, stages, dimensionCount);
+        diagonalCacheEnabled = !retile && MatrixDiagonalCacheEligible<Mode>(
+                                              sharedMemoryBytes, activeN, stages, dimensionCount);
         if (diagonalCacheEnabled) {
             PrepareMatrixDiagonalCache<Mode>(block, sharedData, activeN, stages, dimensionCount, roots);
         }
@@ -9596,7 +9829,7 @@ MatrixReferenceNtt(cooperative_groups::grid_group &grid,
     const uint64_t *SharkRestrict const rootCache = sharedData + rootCacheOffsetWords;
 
     for (uint32_t dimension = 0u; dimension + 1u < dimensionCount; ++dimension) {
-        const uint32_t bits = MatrixDimensionBits(stages, dimensionCount, dimension);
+        const uint32_t bits = bitsAt(dimension);
         const uint32_t prefixBits = MatrixDimensionPrefixBits(stages, dimensionCount, dimension);
         const uint32_t F = 1u << bits;
         const uint32_t P = 1u << prefixBits;
@@ -9633,12 +9866,10 @@ MatrixReferenceNtt(cooperative_groups::grid_group &grid,
     }
 
     const uint32_t centerDimension = dimensionCount - 1u;
-    const uint32_t centerBits = MatrixDimensionBits(stages, dimensionCount, centerDimension);
+    const uint32_t centerBits = bitsAt(centerDimension);
     const uint32_t centerF = 1u << centerBits;
     const uint32_t centerP = activeN / centerF;
-    const uint32_t centerPreviousF =
-        dimensionCount > 1u ? 1u << MatrixDimensionBits(stages, dimensionCount, centerDimension - 1u)
-                            : 1u;
+    const uint32_t centerPreviousF = dimensionCount > 1u ? 1u << bitsAt(centerDimension - 1u) : 1u;
     const uint32_t centerPreviousBits = dimensionCount > 1u ? CountTrailingZeros(centerPreviousF) : 0u;
     const uint32_t centerPhase = dimensionCount - 1u;
     const bool centerInputOdd = (centerPhase & 1u) != 0u;
@@ -9682,7 +9913,7 @@ MatrixReferenceNtt(cooperative_groups::grid_group &grid,
         diagonalCacheEnabled);
 
     for (uint32_t dimension = dimensionCount - 1u; dimension-- > 0u;) {
-        const uint32_t bits = MatrixDimensionBits(stages, dimensionCount, dimension);
+        const uint32_t bits = bitsAt(dimension);
         const uint32_t prefixBits = MatrixDimensionPrefixBits(stages, dimensionCount, dimension);
         const uint32_t F = 1u << bits;
         const uint32_t P = 1u << prefixBits;
@@ -9690,8 +9921,7 @@ MatrixReferenceNtt(cooperative_groups::grid_group &grid,
         const uint32_t phaseIndex = 2u * dimensionCount - 2u - dimension;
         const bool inputOdd = (phaseIndex & 1u) != 0u;
         const bool finalPhase = dimension == 0u;
-        const uint32_t previousF =
-            dimension > 0u ? 1u << MatrixDimensionBits(stages, dimensionCount, dimension - 1u) : 1u;
+        const uint32_t previousF = dimension > 0u ? 1u << bitsAt(dimension - 1u) : 1u;
         const uint32_t previousBits = dimension > 0u ? CountTrailingZeros(previousF) : 0u;
         MatrixInversePhase<SharkFloatParams, Mode>(
             grid,
@@ -9713,6 +9943,7 @@ MatrixReferenceNtt(cooperative_groups::grid_group &grid,
             previousF,
             previousBits,
             finalPhase,
+            iterationPlan.RealCoefficientCount,
             reinterpret_cast<HpSharkReferencePackedCarryPrefixDescriptor *>(carryDescriptors),
             iterationPlan.LimbCount,
             workspace.ActiveMaxFusedLimbs,
@@ -9721,10 +9952,6 @@ MatrixReferenceNtt(cooperative_groups::grid_group &grid,
             rootCache);
     }
 }
-
-template <class SharkFloatParams>
-__device__ void BuildReferenceIterationPlan(
-    HpSharkReferenceResults<SharkFloatParams> *SharkRestrict combo);
 
 template <class SharkFloatParams, NTT::Multiway Mode>
 static __device__ SharkForceInlineReleaseOnly void
@@ -9743,6 +9970,19 @@ MatrixPointwise(cooperative_groups::thread_block &block,
     const uint32_t rank = block.thread_index().x;
     const uint32_t blockSize = block.size();
     for (uint32_t index = rank; index < length; index += blockSize) {
+        if constexpr (Mode == NTT::Multiway::FourWay &&
+                      HpShark::OrbitExecution<SharkFloatParams>::Split) {
+            if ((dzdcProductMask & SplitCenterFlag) != 0u) {
+                SplitCenter(grid,
+                            block,
+                            debugCombo,
+                            real[index],
+                            imag[index],
+                            derivativeReal[index],
+                            derivativeImag[index]);
+                continue;
+            }
+        }
         const uint64_t x = real[index];
         const uint64_t y = imag[index];
         real[index] = realProductEnabled
@@ -9786,9 +10026,119 @@ MatrixPointwise(cooperative_groups::thread_block &block,
     block.sync();
 }
 
+// Carry.fused_high determines the length without rewriting the signed
+// stream. A negative stream with an all-zero payload has a virtual high 1.
+struct MagnitudeView {
+    const uint32_t *Digits;
+    uint32_t Length;
+    uint32_t Pivot;
+    uint32_t Height;
+    bool Negative;
+
+    __device__ uint32_t
+    Load(int index) const
+    {
+        const uint32_t i = static_cast<uint32_t>(index);
+        if (i >= Height)
+            return 0u;
+        if (i == Length)
+            return 1u;
+        const uint32_t x = Digits[i];
+        if (!Negative)
+            return x;
+        return i < Pivot ? 0u : (i == Pivot ? 0u - x : ~x);
+    }
+
+    // Arithmetic shift gives floor(shift / 32) even when normalizing left.
+    // Out-of-range indices read zero on either end of the magnitude.
+    __device__ uint32_t
+    Normalized(int digit, int shift) const
+    {
+        const int index = digit + (shift >> 5);
+        const uint32_t bits = static_cast<uint32_t>(shift) & 31u;
+        const uint32_t low = Load(index);
+        return bits == 0u ? low : (low >> bits) | (Load(index + 1) << (32u - bits));
+    }
+};
+
+template <class SharkFloatParams>
+static __device__ void
+NormalizeSummary(cooperative_groups::grid_group &grid,
+                 cooperative_groups::thread_block &block,
+                 const uint32_t *digits,
+                 const uint32_t *control,
+                 const HpSharkDigitSummary &summary,
+                 int32_t exponent,
+                 HpSharkFloat<SharkFloatParams> &output)
+{
+    constexpr int digitCount = SharkFloatParams::GlobalNumUint32;
+    constexpr int desiredBit = 32 * digitCount - 1;
+    const uint32_t length = control[FinalizationDigitLengthControl];
+    const uint32_t pivot = min(length, summary.Low);
+    const bool negative = control[FinalizationNegativeControl] != 0u;
+    const uint32_t height = negative ? max(pivot + 1u, summary.HighNotOnes) : summary.High;
+    const MagnitudeView view{digits, length, pivot, height, negative};
+    const int shift =
+        height == 0u ? 0
+                     : static_cast<int>(height * 32u) - 1 - __clz(view.Load(height - 1u)) - desiredBit;
+    if (IsLeader(block)) {
+        constexpr int32_t zeroExponent = -100'000'000;
+        output.Exponent = height ? exponent + shift : zeroExponent;
+        output.SetNegative(negative);
+    }
+    // IsZero and ToNormalizedHDRFloat read exactly these leading words.
+    // A single writer owns both so it can safely plan the next iteration
+    // while peers are still writing the suffix.
+    static_assert(digitCount >= 2);
+    if (IsLeader(block)) {
+        output.Digits[digitCount - 1] = view.Normalized(digitCount - 1, shift);
+        output.Digits[digitCount - 2] = view.Normalized(digitCount - 2, shift);
+    }
+    for (uint32_t i = GridThreadRank(block); i < digitCount - 2; i += grid.size())
+        output.Digits[i] = view.Normalized(i, shift);
+}
+
 template <class SharkFloatParams>
 static __device__ __noinline__ void
-ExecuteReferenceMatrixIteration(cooperative_groups::grid_group &grid,
+FinalizeMatrixSummaries(const HpSharkIterationSlot<SharkFloatParams> &slot,
+                        cooperative_groups::grid_group &grid,
+                        cooperative_groups::thread_block &block,
+                        HpSharkReferenceResults<SharkFloatParams> *combo)
+{
+    const auto &workspace = *combo->Workspace;
+    const auto &plan = slot.Plan;
+    const auto &carry = slot.Carry;
+    const uint32_t offset =
+        (workspace.ActiveMaxCarryPrefixParts * sizeof(HpSharkReferencePackedCarryPrefixDescriptor) +
+         sizeof(uint64_t) - 1u) /
+        sizeof(uint64_t);
+    // Matrix spectra are dead after the inverse pass. Their arenas now
+    // hold the signed digits followed by the terminal carry controls.
+    const auto normalize = [&](const uint64_t *arena,
+                               const HpSharkDigitSummary &summary,
+                               int32_t exponent,
+                               HpSharkFloat<SharkFloatParams> &output) {
+        NormalizeSummary(
+            grid,
+            block,
+            reinterpret_cast<const uint32_t *>(arena + offset),
+            reinterpret_cast<const uint32_t *>(arena + offset + workspace.ActiveMaxFusedLimbs),
+            summary,
+            exponent,
+            output);
+    };
+    normalize(workspace.ZReal, carry.Real, plan.RealExponent, combo->ZReal);
+    normalize(workspace.ZImag, carry.Imag, plan.ImagExponent, combo->ZImag);
+    if constexpr (SharkFloatParams::EnableNewtonRaphson) {
+        normalize(workspace.DzdcReal, carry.DzdcReal, plan.DzdcRealExponent, combo->DzdcReal);
+        normalize(workspace.DzdcImag, carry.DzdcImag, plan.DzdcImagExponent, combo->DzdcImag);
+    }
+}
+
+template <class SharkFloatParams>
+static __device__ __noinline__ void
+ExecuteReferenceMatrixIteration(HpSharkIterationSlot<SharkFloatParams> &slot,
+                                cooperative_groups::grid_group &grid,
                                 cooperative_groups::thread_block &block,
                                 uint64_t *SharkRestrict sharedData,
                                 uint32_t sharedMemoryBytes,
@@ -9800,7 +10150,10 @@ ExecuteReferenceMatrixIteration(cooperative_groups::grid_group &grid,
                                 SharkNTT::RootTables &roots)
 {
     auto &workspace = *combo->Workspace;
-    const auto &iterationPlan = workspace.IterationPlan;
+    HpSharkCarrySummaries *summaries = nullptr;
+    if constexpr (HpShark::OrbitExecution<SharkFloatParams>::Fuse)
+        summaries = &slot.Carry;
+    const auto &iterationPlan = slot.Plan;
     const auto &zReal = combo->ZReal;
     const auto &zImag = combo->ZImag;
 
@@ -9848,6 +10201,7 @@ ExecuteReferenceMatrixIteration(cooperative_groups::grid_group &grid,
         PrefixAlignedB16CarryTransformsFourWay<SharkFloatParams,
                                                AlignedUnpackMode::StandardResidue,
                                                false>(
+            summaries,
             grid,
             block,
             debugCombo,
@@ -9929,6 +10283,7 @@ ExecuteReferenceMatrixIteration(cooperative_groups::grid_group &grid,
         PrefixAlignedB16CarryTransformsTwoWay<SharkFloatParams,
                                               AlignedUnpackMode::StandardResidue,
                                               false>(
+            summaries,
             grid,
             block,
             debugCombo,
@@ -9958,6 +10313,10 @@ ExecuteReferenceMatrixIteration(cooperative_groups::grid_group &grid,
             carryPrefixShared);
     }
 
+    if constexpr (HpShark::OrbitExecution<SharkFloatParams>::Fuse) {
+        FinalizeMatrixSummaries(slot, grid, block, combo);
+        return;
+    }
     FinalizeSignedStream<SharkFloatParams>(grid,
                                            block,
                                            debugStates,
@@ -9996,20 +10355,31 @@ ExecuteReferenceMatrixIteration(cooperative_groups::grid_group &grid,
 
 template <class SharkFloatParams>
 __device__ void
-BuildReferenceIterationPlan(HpSharkReferenceResults<SharkFloatParams> *SharkRestrict combo,
+BuildReferenceIterationPlan(const SharkNTT::Plan &basePlan,
+                            HpSharkIterationSlot<SharkFloatParams> &slot,
+                            HpSharkReferenceResults<SharkFloatParams> *SharkRestrict combo,
                             uint32_t blockSize)
 {
     auto &workspace = *combo->Workspace;
-    auto &iterationPlan = workspace.IterationPlan;
+    auto &iterationPlan = slot.Plan;
     const auto &zReal = combo->ZReal;
     const auto &zImag = combo->ZImag;
     const auto &cReal = combo->CReal;
     const auto &cImag = combo->CImag;
-    const SharkNTT::Plan basePlan = workspace.Plans[0];
     const uint32_t ignoredPrecisionBits = workspace.IgnoredPrecisionBits;
     const uint32_t bitsPerCoefficient = static_cast<uint32_t>(basePlan.b);
 
     iterationPlan = {};
+    // The plan barrier separates these writes from both the preceding
+    // normalization and every atomic reduction of the new generation.
+    if constexpr (HpShark::OrbitExecution<SharkFloatParams>::Fuse) {
+        slot.Carry.Real = {};
+        slot.Carry.Imag = {};
+        if constexpr (SharkFloatParams::EnableNewtonRaphson) {
+            slot.Carry.DzdcReal = {};
+            slot.Carry.DzdcImag = {};
+        }
+    }
 
     int32_t stateCommonExponent = 0;
     const bool stateBothZero = ResolveAlignedValueExponent(&stateCommonExponent, zReal, zImag);
@@ -10263,6 +10633,18 @@ BuildReferenceIterationPlan(HpSharkReferenceResults<SharkFloatParams> *SharkRest
     iterationPlan.Kind = static_cast<uint32_t>(HpSharkReferenceIterationKind::Ntt);
     iterationPlan.PlanSlot = planSlot;
     iterationPlan.ActiveN = activeN;
+    // Wide.eligible bounds all four signed combinations. The stored plan
+    // still supplies the correct stage roots and inverse scale. Only use
+    // this path when it beats even the unshifted B16 support length.
+    if constexpr (HpShark::OrbitExecution<SharkFloatParams>::Wide) {
+        if (basePlan.b == 20 && activeN > 1024u && activeN <= (1u << 19u) &&
+            activeN < 4u * workspace.ActualPrecisionLimbs - 1u) {
+            slot.Wide = plan;
+            slot.Wide.b = 20;
+            slot.Wide.L = basePlan.L;
+            slot.Wide.ok = true;
+        }
+    }
     iterationPlan.LimbCount = static_cast<uint32_t>(limbCount64);
     iterationPlan.ZRealCoefficientShift = static_cast<uint32_t>(stateRealCoefficientShift);
     iterationPlan.ZImagCoefficientShift = static_cast<uint32_t>(stateImagCoefficientShift);
@@ -10287,11 +10669,51 @@ BuildReferenceIterationPlan(HpSharkReferenceResults<SharkFloatParams> *SharkRest
         iterationPlan.DzdcRealCoefficientCount = derivativeCoefficientCount;
         iterationPlan.DzdcImagCoefficientCount = derivativeCoefficientCount;
     }
+    // Admit exactly one wrapped coefficient and retain the full linear
+    // support for carry and normalization. Never shorten below the matrix
+    // path or use a plan outside the prepared cache.
+    if constexpr (HpShark::OrbitExecution<SharkFloatParams>::Cyclic && !HpShark::DebugChecksums) {
+        const uint32_t halfN = activeN / 2u;
+        if (plan.b == 16 && halfN > 1024u && halfN >= workspace.ActiveMinFusedN && planSlot != 0u &&
+            (workspace.ValidPlanMask & (1u << (planSlot - 1u))) != 0u &&
+            requiredCoefficients == halfN + 1u && iterationPlan.RealCoefficientCount == halfN + 1u &&
+            stateMaxLastCoefficient <= halfN / 2u && derivativeMaxLastCoefficient <= halfN / 2u) {
+            iterationPlan.PlanSlot = planSlot - 1u;
+            iterationPlan.ActiveN = halfN;
+        }
+    }
+}
+
+// The leader finishes all eligibility checks before publishing a plan.
+// A rejected wide trial consumes no iteration. Only the selected wide
+// specialization contains the trial and its B16 fallback.
+template <class SharkFloatParams>
+static __device__ SharkForceInlineReleaseOnly void
+PrepareReferenceIteration(HpSharkIterationSlot<SharkFloatParams> &slot,
+                          HpSharkReferenceResults<SharkFloatParams> *combo,
+                          uint32_t blockSize)
+{
+    const auto &workspace = *combo->Workspace;
+    const auto &base = workspace.Plans[0];
+    if constexpr (HpShark::OrbitExecution<SharkFloatParams>::Wide) {
+        slot.Wide.ok = false;
+        if (!HpShark::DebugChecksums && base.b == 16 && workspace.ActiveMinFusedN <= (1u << 19u)) {
+            auto trial = base;
+            trial.b = 20;
+            trial.L = static_cast<int>((32u * workspace.ActualPrecisionLimbs + 19u) / 20u);
+            BuildReferenceIterationPlan<SharkFloatParams>(trial, slot, combo, blockSize);
+            if (slot.Wide.ok)
+                return;
+            combo->PeriodicityStatus = PeriodicityResult::Continue;
+        }
+    }
+    BuildReferenceIterationPlan<SharkFloatParams>(base, slot, combo, blockSize);
 }
 
 template <class SharkFloatParams>
 __device__ void
-ExecuteReferenceIteration(cooperative_groups::grid_group &grid,
+ExecuteReferenceIteration(HpSharkIterationSlot<SharkFloatParams> &slot,
+                          cooperative_groups::grid_group &grid,
                           cooperative_groups::thread_block &block,
                           uint64_t *SharkRestrict sharedData,
                           uint32_t sharedMemoryBytes,
@@ -10301,7 +10723,7 @@ ExecuteReferenceIteration(cooperative_groups::grid_group &grid,
                           HpSharkReferenceResults<SharkFloatParams> *SharkRestrict combo)
 {
     auto &workspace = *combo->Workspace;
-    const auto &iterationPlan = workspace.IterationPlan;
+    const auto &iterationPlan = slot.Plan;
     const auto &zReal = combo->ZReal;
     const auto &zImag = combo->ZImag;
     const auto &cReal = combo->CReal;
@@ -10421,14 +10843,22 @@ ExecuteReferenceIteration(cooperative_groups::grid_group &grid,
     const uint32_t activeN = iterationPlan.ActiveN;
     MattsCudaAssert(iterationPlan.PlanSlot <
                     HpSharkReferenceWorkspace<SharkFloatParams>::PlanCacheEntryCount);
-    const SharkNTT::Plan &plan = workspace.Plans[iterationPlan.PlanSlot];
+    const auto &plan = [&]() -> const SharkNTT::Plan & {
+        if constexpr (HpShark::OrbitExecution<SharkFloatParams>::Wide) {
+            if (slot.Wide.ok)
+                return slot.Wide;
+        }
+        return workspace.Plans[iterationPlan.PlanSlot];
+    }();
     SharkNTT::RootTables &roots = workspace.PlanRoots[iterationPlan.PlanSlot];
     MattsCudaAssert(static_cast<uint32_t>(plan.N) == activeN);
     MattsCudaAssert(static_cast<uint32_t>(roots.N) == activeN);
 
     if constexpr (!HpShark::DebugChecksums) {
-        if (activeN > 1024u && plan.b == 16) {
-            ExecuteReferenceMatrixIteration<SharkFloatParams>(grid,
+        if (activeN > 1024u &&
+            (plan.b == 16 || (HpShark::OrbitExecution<SharkFloatParams>::Wide && plan.b == 20))) {
+            ExecuteReferenceMatrixIteration<SharkFloatParams>(slot,
+                                                              grid,
                                                               block,
                                                               sharedData,
                                                               sharedMemoryBytes,
@@ -10731,6 +11161,7 @@ ExecuteReferenceIteration(cooperative_groups::grid_group &grid,
                 PrefixAlignedB16CarryTransformsFourWay<SharkFloatParams,
                                                        AlignedUnpackMode::StandardResidue,
                                                        false>(
+                    nullptr,
                     grid,
                     block,
                     debugCombo,
@@ -10828,6 +11259,7 @@ ExecuteReferenceIteration(cooperative_groups::grid_group &grid,
                 PrefixAlignedB16CarryTransformsTwoWay<SharkFloatParams,
                                                       AlignedUnpackMode::StandardResidue,
                                                       false>(
+                    nullptr,
                     grid,
                     block,
                     debugCombo,
@@ -10978,6 +11410,7 @@ ExecuteReferenceIteration(cooperative_groups::grid_group &grid,
                 PrefixAlignedB16CarryTransformsFourWay<SharkFloatParams,
                                                        AlignedUnpackMode::NormalizedMontgomery,
                                                        true>(
+                    nullptr,
                     grid,
                     block,
                     debugCombo,
@@ -11094,6 +11527,7 @@ ExecuteReferenceIteration(cooperative_groups::grid_group &grid,
                 PrefixAlignedB16CarryTransformsTwoWay<SharkFloatParams,
                                                       AlignedUnpackMode::NormalizedMontgomery,
                                                       true>(
+                    nullptr,
                     grid,
                     block,
                     debugCombo,
@@ -11370,32 +11804,82 @@ __maxnreg__(HpShark::RegisterLimit)
         DebugStatePurpose::ReferenceEntryCImag,
         combo->CImag);
 
-    for (uint64_t iteration = 0; iteration < combo->MaxRuntimeIters; ++iteration) {
-        if (leader)
+    auto &workspace = *combo->Workspace;
+    if constexpr (!HpShark::OrbitExecution<SharkFloatParams>::Pipeline) {
+        // Preserve the original publication order and single plan. The leader
+        // can write the next status immediately after the completed-step barrier.
+        auto &slot = workspace.Iterations;
+        for (uint64_t iteration = 0; iteration < combo->MaxRuntimeIters; ++iteration) {
+            if (leader)
+                ReferenceDetail::CheckPeriodicity<SharkFloatParams>(combo, iteration);
+            if (leader && combo->PeriodicityStatus == PeriodicityResult::Continue)
+                ReferenceDetail::PrepareReferenceIteration<SharkFloatParams>(
+                    slot, combo, block.dim_threads().x);
+            grid.sync();
+            if (combo->PeriodicityStatus != PeriodicityResult::Continue)
+                break;
+
+            if (leader)
+                ReferenceDetail::UpdateD2<SharkFloatParams>(combo);
+            ReferenceDetail::ExecuteReferenceIteration<SharkFloatParams>(slot,
+                                                                         grid,
+                                                                         block,
+                                                                         sharedData,
+                                                                         sharedMemoryBytes,
+                                                                         debugCombo,
+                                                                         debugStates,
+                                                                         carryPrefixShared,
+                                                                         combo);
+            grid.sync();
+            if (leader)
+                ++combo->OutputIterCount;
+        }
+    } else {
+        // A fused matrix step publishes the next plan alongside its normalized
+        // output. First steps and nonmatrix transitions keep the probe barrier.
+        const auto prepare = [&](HpSharkIterationSlot<SharkFloatParams> &slot, uint64_t iteration) {
             ReferenceDetail::CheckPeriodicity<SharkFloatParams>(combo, iteration);
-        if (leader && combo->PeriodicityStatus == PeriodicityResult::Continue)
-            ReferenceDetail::BuildReferenceIterationPlan<SharkFloatParams>(combo, block.dim_threads().x);
-        grid.sync();
-        if (combo->PeriodicityStatus != PeriodicityResult::Continue)
-            break;
+            if (combo->PeriodicityStatus == PeriodicityResult::Continue)
+                ReferenceDetail::PrepareReferenceIteration<SharkFloatParams>(
+                    slot, combo, block.dim_threads().x);
+            slot.Status = combo->PeriodicityStatus;
+        };
+        bool prepared = false;
+        for (uint64_t iteration = 0; iteration < combo->MaxRuntimeIters; ++iteration) {
+            auto &current = (iteration & 1u) ? workspace.Iterations.Odd : workspace.Iterations.Even;
+            if (!prepared) {
+                if (leader)
+                    prepare(current, iteration);
+                grid.sync();
+            }
+            if (current.Status != PeriodicityResult::Continue)
+                break;
 
-        if (leader)
-            ReferenceDetail::UpdateD2<SharkFloatParams>(combo);
+            if (leader)
+                ReferenceDetail::UpdateD2<SharkFloatParams>(combo);
 
-        ReferenceDetail::ExecuteReferenceIteration<SharkFloatParams>(grid,
-                                                                     block,
-                                                                     sharedData,
-                                                                     sharedMemoryBytes,
-                                                                     debugCombo,
-                                                                     debugStates,
-                                                                     carryPrefixShared,
-                                                                     combo);
-        // Publish the completed step. The leader can write the next status as
-        // soon as it leaves this barrier, so peers only read status at loop entry.
-        grid.sync();
-
-        if (leader)
-            ++combo->OutputIterCount;
+            const auto &plan = current.Plan;
+            prepared = !HpShark::DebugChecksums &&
+                       plan.Kind == static_cast<uint32_t>(HpSharkReferenceIterationKind::Ntt) &&
+                       plan.ActiveN > 1024u && workspace.Plans[plan.PlanSlot].b == 16 &&
+                       iteration + 1u < combo->MaxRuntimeIters;
+            ReferenceDetail::ExecuteReferenceIteration<SharkFloatParams>(current,
+                                                                         grid,
+                                                                         block,
+                                                                         sharedData,
+                                                                         sharedMemoryBytes,
+                                                                         debugCombo,
+                                                                         debugStates,
+                                                                         carryPrefixShared,
+                                                                         combo);
+            if (leader) {
+                ++combo->OutputIterCount;
+                if (prepared)
+                    prepare((iteration & 1u) ? workspace.Iterations.Even : workspace.Iterations.Odd,
+                            iteration + 1u);
+            }
+            grid.sync();
+        }
     }
 
     ReferenceDetail::StoreReferenceDebugValueBatch<SharkFloatParams>(

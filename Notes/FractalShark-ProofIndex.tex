@@ -261,6 +261,99 @@ executable entry points.
   \code{GPU.\allowbreak FusedCarry.\allowbreak truncate\_\allowbreak twice},
   \code{GPU.\allowbreak fusedDerivative\_\allowbreak eq},
   \code{GPU.\allowbreak fusedOrbit\_\allowbreak eq}.
+\item[Cooperative experiments.] See \cref{subsec:cooperative-execution,subsec:reset-controls}.
+  In \code{GPU.Research.Execution}, \code{publish},
+  \code{packed\_publish}, \code{invert\_word}, \code{load},
+  \code{normalized}, \code{window\_origin}, and \code{preview}
+  cover carry and magnitude. The scheduling results are
+  \code{owners}, \code{schedule}, and \code{probe\_order}.
+  \code{phase\_cost}, \code{pipeline\_budget}, and
+  \code{observations} distinguish elapsed time from stall samples.
+  The arithmetic results are \code{shift48}, \code{half},
+  \code{center}, and \code{screen}.
+  \code{Wide} proves \code{packing}, \code{eligible},
+  \code{stream\_bounds}, \code{window}, \code{range20},
+  \code{safe}, \code{exact}, \code{finish20}, and \code{speed\_gate}.
+  \code{Products.singleton\_tail} specializes \code{Products.repair}.
+  \code{Disk.pair\_sound} and \code{Dynamics.solver\_gate}
+  cover shared certification and verification cost.
+\item[Independent orbit comparison.] See \cref{subsec:orbit-accuracy-cost}.
+  In \code{GPU.Research.Attribution}, \code{signed}, \code{derivative},
+  \code{curvature}, \code{account}, \code{relative\_cliff},
+  \code{allowance}, \code{advance\_valid}, \code{independent},
+  \code{upper\_bound} and \code{closer\_sound} cover decoded traces
+  and an independent enclosure.
+\item[Arithmetic alternatives.] See \cref{subsec:orbit-accuracy-cost}.
+  Module \code{GPU.Research.Alternatives} proves
+  \code{residue\_orbit}, \code{residue\_derivative}, \code{scale\_residue},
+  \code{ambiguous}, \code{extension}, \code{lift}, \code{growth},
+  \code{channels}, \code{carry\_counterexample}, \code{recover\_fft},
+  \code{fft\_budget}, \code{byte\_limit}, \code{split\_byte},
+  \code{karatsuba}, \code{high\_tail}, \code{repair\_free}, \code{jet},
+  \code{halley} and \code{secant}.
+\item[Cooperative cost bounds.] See \cref{subsec:orbit-accuracy-cost}.
+  In \code{GPU.Research.Portfolio}, \code{roof}, \code{monotone},
+  \code{calibrated}, \code{break\_even}, \code{robust}, \code{threshold},
+  \code{impossible}, \code{linear}, \code{extension\_count},
+  \code{full\_reject}, \code{full\_trial}, \code{rejected\_band},
+  \code{cliff}, \code{duplicate}, \code{solve\_threshold}, \code{balanced},
+  \code{shoot\_break} and \code{matched} check work and timing conditions.
+\item[Schedule and solver sensitivity.] See \cref{subsec:orbit-accuracy-cost}.
+  Module \code{GPU.Research.Frontier} checks \code{interval},
+  \code{control}, \code{collective}, \code{residues\_cap},
+  \code{residues\_reject}, \code{repair\_budget}, \code{refresh},
+  \code{lift\_grid}, \code{frozen}, \code{pass\_dominance} and
+  \code{sign\_tails}. Module \code{GPU.Research.Proposals} checks
+  \code{predictor}, \code{early\_budget} and \code{bound\_cost}.
+\item[Adaptive correction.] See \cref{subsec:adaptive-gpu-solvers}.
+  In \code{GPU.Research.Halley}, \code{guarded}, \code{cubic\_identity},
+  \code{sensitivity}, \code{perturb}, \code{enclose}, \code{mixed},
+  \code{expansion}, \code{coefficients}, \code{third},
+  \code{return\_remainder} and \code{inverse} connect the return map
+  to the correction. In \code{StepBound}, \code{equations}, \code{cubic},
+  \code{local\_step}, \code{curvature}, \code{guard\_bits} and
+  \code{ideal\_ceiling} bound input errors and ideal higher orders.
+\item[Adaptive prices.] See \cref{subsec:adaptive-gpu-solvers}.
+  Module \code{GPU.Research.Solver} checks \code{weighted}, \code{minimal},
+  \code{allocation}, \code{third\_precision}, \code{finite}, \code{flat},
+  \code{tail}, \code{threshold}, \code{discrete}, \code{bound},
+  \code{optimal}, \code{path\_of\_audit}, \code{certificate},
+  \code{margin\_spec} and \code{budgets}. The executable
+  \code{Search.run} checks the hypotheses of the path certificate.
+\item[Residue widths.] See \cref{subsec:gpu-reduction-width}.
+  In \code{GPU.Research.MontgomeryVariants}, \code{multiplier},
+  \code{high}, \code{lower}, \code{equivalent}, \code{domain},
+  \code{step\_spec}, \code{two\_rounds} and \code{price} describe two
+  reductions. In \code{Geometry}, \code{power}, \code{roots},
+  \code{half\_order}, \code{storage}, \code{recover}, \code{intermediate},
+  \code{cliff}, \code{two\_prime} and \code{stage\_budget} screen the fields.
+\item[Cooperative partitioning.] See \cref{subsec:gpu-partition-cost}.
+  Module \code{GPU.Research.Cooperative} checks \code{hierarchy},
+  \code{stream}, \code{one}, \code{unpack}, \code{serial},
+  \code{split\_budget}, \code{poll\_bound}, \code{observed},
+  \code{sequential\_reject}, \code{unique}, \code{disjoint}, \code{joint},
+  \code{split\_break}, \code{sharing}, \code{clipped\_support} and
+  \code{resources}.
+\item[Recovery budgets.] See \cref{subsec:gpu-partition-cost}.
+  In \code{GPU.Research.Opportunities}, \code{high\_repair}, \code{combine},
+  \code{tail\_bound}, \code{trace\_safe}, \code{omitted},
+  \code{exact\_triangle}, \code{at\_edge}, \code{accept\_fft},
+  \code{widen}, \code{mma\_limit}, \code{pipeline}, \code{cap},
+  \code{robust\_cap}, \code{early} and \code{equal\_weight} describe
+  the conditional comparisons.
+
+\item[Two-word arithmetic.] See \cref{subsec:renderer-finite-schedules}.
+  The module \code{GPU.Research.DoubleFloat} contains
+  \code{convert\_bound}, \code{le\_iff}, \code{separated}, \code{bailout},
+  \code{product\_error}, \code{correction}, \code{exponent\_rescale}
+  and \code{edge\_loss}.
+\item[Renderer schedules.] See \cref{subsec:renderer-finite-schedules}.
+  In \code{GPU.Research.Renderer}, \code{direct\_cpu}, \code{direct\_gpu},
+  \code{directed}, \code{head\_guard}, \code{head\_counterexample},
+  \code{perturb}, \code{scaled}, \code{compose}, \code{prepare},
+  \code{handoff}, \code{inside}, \code{outside}, \code{reset\_domain},
+  \code{carried}, \code{trajectory}, \code{sentinel}, \code{fuel},
+  \code{key} and \code{threshold\_flip} check local errors and decisions.
 \item[Publication.] Tokens identify publications and source synchronization orders payload access and reuse.
   See \cref{subsec:reference-orbit-proof-publication}.
 
@@ -635,6 +728,25 @@ executable entry points.
   \code{chunkCeiling} and \code{tooEarly}. The
   \code{LAConstructionCheck} comparison in \cref{subsec:balance-study}
   is a separate executable check.
+\item[Generated reset traversal.] In \cref{subsec:reset-online},
+  \code{ResetCycle} proves \code{represented}, \code{down},
+  \code{extend}, \code{progress}, \code{detected}, \code{online\_eq},
+  \code{traverse\_eq}, \code{counter} and \code{weighted} in
+  \code{LAv3.ResetCycle}. The checkpoint path assumes a sound
+  equality test and deterministic transitions. \code{ResetFrame}
+  connects \code{positive}, \code{same\_walk}, \code{done},
+  \code{retime}, \code{generated} and \code{traverse\_generated}
+  to the assembled table under time-independent preparation.
+  \code{Job.handoff\_eq}, \code{Job.execution}, \code{Job.certified},
+  \code{raster} and \code{published} separate execution equivalence
+  from direct correctness under the original numerical certificate.
+\item[Return and selection bounds.] \code{ResetBounds} checks
+  \code{select}, \code{repeated}, \code{stable}, \code{trap\_three},
+  \code{attracting}, \code{trapped}, \code{false\_interior} and
+  \code{expanding} in the same namespace. \code{ResetChecks}
+  exercises boundary cases and reports the axioms.
+  The numerical scores and native events in
+  \cref{subsec:reset-controls} supply experimental evidence only.
 \end{description}
 
 \subsection{Check drivers}

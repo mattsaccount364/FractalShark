@@ -77,7 +77,8 @@ std::unique_ptr<HpSharkReferenceResults<SharkFloatParams>> InitHpSharkReferenceK
 template <class SharkFloatParams>
 void InvokeHpSharkReferenceKernel(const HpShark::LaunchParams &launchParams,
                                   HpSharkReferenceResults<SharkFloatParams> &results,
-                                  uint64_t numIters);
+                                  uint64_t numIters,
+                                  ReferenceConsumer consumer);
 
 template <class SharkFloatParams>
 void ShutdownHpSharkReferenceKernel(const HpShark::LaunchParams &launchParams,
@@ -146,10 +147,20 @@ public:
     GpuOrbitSession(GpuOrbitSession &&) = delete;
     GpuOrbitSession &operator=(GpuOrbitSession &&) = delete;
 
+    // Only the rendering consumer can opt out of reading back the operands.
+    // Preserve full results for diagnostics and general session callers.
+    void
+    InvokeRenderChunk(uint64_t numIters)
+    {
+        InvokeHpSharkReferenceKernel<SharkFloatParams>(
+            m_LaunchParams, *m_Results, numIters, ReferenceConsumer::Render);
+    }
+
     void
     InvokeChunk(uint64_t numIters)
     {
-        InvokeHpSharkReferenceKernel<SharkFloatParams>(m_LaunchParams, *m_Results, numIters);
+        InvokeHpSharkReferenceKernel<SharkFloatParams>(
+            m_LaunchParams, *m_Results, numIters, ReferenceConsumer::Diagnostic);
     }
 
     HpSharkReferenceResults<SharkFloatParams> &

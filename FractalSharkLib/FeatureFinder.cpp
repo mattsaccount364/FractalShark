@@ -992,15 +992,15 @@ DeleteNRCheckpoint()
 // ------------------------------------------------------------
 template <typename IterType, typename T>
 static inline NRPolishResult
-RefinePeriodicPoint(mpf_complex &c_coord,        // coord_prec in/out
-                    const mpf_complex &c0_coord, // coord_prec (initial seed)
-                    mpf_t sqrRadius_coord,       // coord_prec (R^2) for final accept/reject
+RefinePeriodicPoint(mpf_complex &cCoord,        // coordPrec in/out
+                    const mpf_complex &c0Coord, // coordPrec (initial seed)
+                    mpf_t sqrRadiusCoord,       // coordPrec (R^2) for final accept/reject
                     uint64_t period,
-                    mp_bitcnt_t coord_prec,
-                    int scaleExp2_for_deriv_choice, // exponent of Scale ≈ 1/|zcoeff*dzdc|
-                    uint32_t max_nr_iters,
+                    mp_bitcnt_t coordPrec,
+                    int scaleExp2ForDerivChoice, // exponent of Scale ≈ 1/|zcoeff*dzdc|
+                    uint32_t maxNrIters,
                     NRInnerLoopBackend backend,
-                    mpf_t intrinsicRadius_mpf,
+                    mpf_t intrinsicRadiusMpf,
                     uint64_t numIterationsAtFind,
                     NRCheckpointSavePolicy checkpointSavePolicy)
 {
@@ -1014,88 +1014,87 @@ RefinePeriodicPoint(mpf_complex &c_coord,        // coord_prec in/out
     constexpr int HalleyRho2ExpThreshold = -12; // rho^2 < 2^-12
 
     // ---------------- coord temporaries ----------------
-    mpf_t denom_c, tr_c, ti_c, t1_c, t2_c, abs2_c;
-    mpf_init2(denom_c, coord_prec);
-    mpf_init2(tr_c, coord_prec);
-    mpf_init2(ti_c, coord_prec);
-    mpf_init2(t1_c, coord_prec);
-    mpf_init2(t2_c, coord_prec);
-    mpf_init2(abs2_c, coord_prec);
+    mpf_t denomC, trC, tiC, t1C, t2C, abs2C;
+    mpf_init2(denomC, coordPrec);
+    mpf_init2(trC, coordPrec);
+    mpf_init2(tiC, coordPrec);
+    mpf_init2(t1C, coordPrec);
+    mpf_init2(t2C, coordPrec);
+    mpf_init2(abs2C, coordPrec);
 
     // We keep normStep in mpf (computed from mpf step), then promote to HDRFloat.
     mpf_t normStep;
-    mpf_init2(normStep, coord_prec);
+    mpf_init2(normStep, coordPrec);
 
     // Also keep |z|^2 in mpf for the Halley gate (cheap; avoids mpf sqrt)
-    mpf_t zNormSq_mpf;
-    mpf_init2(zNormSq_mpf, coord_prec);
+    mpf_t zNormSqMpf;
+    mpf_init2(zNormSqMpf, coordPrec);
 
     // c-delta for final accept/reject
     mpf_complex dc;
-    mpf_complex_init(dc, coord_prec);
+    mpf_complex_init(dc, coordPrec);
 
     // ---------------- choose deriv precision (Imagina-like) ----------------
     // Estimate coordinate exponent from |c|
-    const int coordExp2_re = approx_ilogb_mpf(c_coord.re);
-    const int coordExp2_im = approx_ilogb_mpf(c_coord.im);
-    const int coordExp2_max_abs = std::max(coordExp2_re, coordExp2_im);
+    const int coordExp2Re = approx_ilogb_mpf(cCoord.re);
+    const int coordExp2Im = approx_ilogb_mpf(cCoord.im);
+    const int coordExp2MaxAbs = std::max(coordExp2Re, coordExp2Im);
 
-    mp_bitcnt_t deriv_prec;
+    mp_bitcnt_t derivPrec;
 
     if constexpr (UseFullPrecDerivatives) {
-        deriv_prec = coord_prec;
+        derivPrec = coordPrec;
     } else {
-        deriv_prec = ChooseDerivPrec_ImaginaStyle(
-            coord_prec, scaleExp2_for_deriv_choice, coordExp2_max_abs, /*minPrec*/ 256);
+        derivPrec = ChooseDerivPrec_ImaginaStyle(
+            coordPrec, scaleExp2ForDerivChoice, coordExp2MaxAbs, /*minPrec*/ 256);
     }
 
     FractalSharkLog::LogLine(__FILE__, __LINE__)
-        << "RefinePeriodicPoint: coord_prec(bits)=" << coord_prec << ", deriv_prec(bits)=" << deriv_prec
-        << " (scaleExp2=" << scaleExp2_for_deriv_choice << ", coordExp2_max_abs=" << coordExp2_max_abs
-        << ")";
+        << "RefinePeriodicPoint: coord_prec(bits)=" << coordPrec << ", deriv_prec(bits)=" << derivPrec
+        << " (scaleExp2=" << scaleExp2ForDerivChoice << ", coordExp2_max_abs=" << coordExp2MaxAbs << ")";
 
     // ---------------- deriv temporaries ----------------
-    mpf_t tr_d, ti_d, t1_d, t2_d;
-    mpf_init2(tr_d, deriv_prec);
-    mpf_init2(ti_d, deriv_prec);
-    mpf_init2(t1_d, deriv_prec);
-    mpf_init2(t2_d, deriv_prec);
+    mpf_t trD, tiD, t1D, t2D;
+    mpf_init2(trD, derivPrec);
+    mpf_init2(tiD, derivPrec);
+    mpf_init2(t1D, derivPrec);
+    mpf_init2(t2D, derivPrec);
 
     // ---------------- complex state (mpf) ----------------
-    mpf_complex z_coord, step_coord, dzdc_coord, tmpZ_coord;
-    mpf_complex_init(z_coord, coord_prec);
-    mpf_complex_init(step_coord, coord_prec);
-    mpf_complex_init(dzdc_coord, coord_prec);
-    mpf_complex_init(tmpZ_coord, coord_prec);
+    mpf_complex zCoord, stepCoord, dzdcCoord, tmpZCoord;
+    mpf_complex_init(zCoord, coordPrec);
+    mpf_complex_init(stepCoord, coordPrec);
+    mpf_complex_init(dzdcCoord, coordPrec);
+    mpf_complex_init(tmpZCoord, coordPrec);
 
-    mpf_complex dzdc_deriv, z_deriv, tmpB_d;
-    mpf_complex_init(dzdc_deriv, coord_prec);
-    mpf_complex_init(z_deriv, coord_prec);
-    mpf_complex_init(tmpB_d, coord_prec);
+    mpf_complex dzdcDeriv, zDeriv, tmpBD;
+    mpf_complex_init(dzdcDeriv, coordPrec);
+    mpf_complex_init(zDeriv, coordPrec);
+    mpf_complex_init(tmpBD, coordPrec);
 
     // Extra coord scratch needed for Halley (mpf-only)
-    mpf_complex d2_coord_scratch, htmp1, htmp2;
-    mpf_complex_init(d2_coord_scratch, coord_prec);
-    mpf_complex_init(htmp1, coord_prec);
-    mpf_complex_init(htmp2, coord_prec);
+    mpf_complex d2CoordScratch, htmp1, htmp2;
+    mpf_complex_init(d2CoordScratch, coordPrec);
+    mpf_complex_init(htmp1, coordPrec);
+    mpf_complex_init(htmp2, coordPrec);
 
     // ---------------- d2 output (HDRFloat) ----------------
-    HDRFloat<double> d2r_hdr{}, d2i_hdr{};
+    HDRFloat<double> d2rHdr{}, d2iHdr{};
 
     // ---------------- HDRFloat err pipeline scalars ----------------
-    HDRFloat<double> normStep_hdr{};
-    HDRFloat<double> normStep2_hdr{};
-    HDRFloat<double> d2Norm_hdr{};
-    HDRFloat<double> dzdcNorm_hdr{};
-    HDRFloat<double> err_hdr{};
+    HDRFloat<double> normStepHdr{};
+    HDRFloat<double> normStep2Hdr{};
+    HDRFloat<double> d2NormHdr{};
+    HDRFloat<double> dzdcNormHdr{};
+    HDRFloat<double> errHdr{};
 
     // Halley gate scalars
-    HDRFloat<double> zNorm_hdr{};
-    HDRFloat<double> rho2_hdr{};
-    HDRFloat<double> dzdcNormSq_hdr{}; // (|dzdc|^2)^2 i.e. |dzdc|^4
+    HDRFloat<double> zNormHdr{};
+    HDRFloat<double> rho2Hdr{};
+    HDRFloat<double> dzdcNormSqHdr{}; // (|dzdc|^2)^2 i.e. |dzdc|^4
 
     // Imagina stop threshold: Precision*2 in exponent space
-    const int targetExp = int(coord_prec) * 2;
+    const int targetExp = int(coordPrec) * 2;
 
     // Convergence diagnostics — carried forward across checkpoints.
     DiagnosticState diagState;
@@ -1116,25 +1115,25 @@ RefinePeriodicPoint(mpf_complex &c_coord,        // coord_prec in/out
         // Compute inner-loop diagnostics from live z values.
         const double zr = mpf_get_d(pctx->params->z_re);
         const double zi = mpf_get_d(pctx->params->z_im);
-        const double z_mag2 = zr * zr + zi * zi;
-        const double inner_pct =
+        const double zMag2 = zr * zr + zi * zi;
+        const double innerPct =
             (pctx->params->period > 0)
                 ? static_cast<double>(itersCompleted) / static_cast<double>(pctx->params->period) * 100.0
                 : 0.0;
 
-        pctx->diagState->z_mag2 = z_mag2;
-        pctx->diagState->inner_pct = inner_pct;
-        pctx->params->diag.z_mag2 = z_mag2;
-        pctx->params->diag.inner_pct = inner_pct;
+        pctx->diagState->z_mag2 = zMag2;
+        pctx->diagState->inner_pct = innerPct;
+        pctx->params->diag.z_mag2 = zMag2;
+        pctx->params->diag.inner_pct = innerPct;
 
         pctx->writer->TriggerWrite(std::make_unique<CheckpointSnapshot>(*pctx->params, itersCompleted));
     };
 
     auto updateCandidateDistance = [&]() {
-        mpf_complex_sub(dc, c_coord, c0_coord);
-        mpf_complex_norm(abs2_c, dc, t1_c, t2_c);
+        mpf_complex_sub(dc, cCoord, c0Coord);
+        mpf_complex_norm(abs2C, dc, t1C, t2C);
         long distExp2;
-        double distMant = mpf_get_d_2exp(&distExp2, abs2_c);
+        double distMant = mpf_get_d_2exp(&distExp2, abs2C);
         diagState.c_cand_dist2 = HDRFloat<double>(static_cast<int32_t>(distExp2), distMant);
         HdrReduce(diagState.c_cand_dist2);
     };
@@ -1149,17 +1148,17 @@ RefinePeriodicPoint(mpf_complex &c_coord,        // coord_prec in/out
     {
         uint32_t savedIter = 0;
         InnerLoopCheckpointData inner{};
-        if (TryReadNRCheckpointWithInner(c_coord,
-                                         c0_coord,
-                                         sqrRadius_coord,
+        if (TryReadNRCheckpointWithInner(cCoord,
+                                         c0Coord,
+                                         sqrRadiusCoord,
                                          period,
-                                         coord_prec,
+                                         coordPrec,
                                          savedIter,
                                          inner,
-                                         z_coord,
-                                         dzdc_deriv,
-                                         d2r_hdr,
-                                         d2i_hdr,
+                                         zCoord,
+                                         dzdcDeriv,
+                                         d2rHdr,
+                                         d2iHdr,
                                          diagState)) {
             if (inner.phase == NRCheckpointPhase::Complete) {
                 FractalSharkLog::LogLine(__FILE__, __LINE__)
@@ -1195,85 +1194,89 @@ RefinePeriodicPoint(mpf_complex &c_coord,        // coord_prec in/out
     diagState.targetExp = targetExp;
     updateCandidateDistance();
 
+    // The prepared NTT tables depend on precision and device, not the current c.
+    // Their mutable scratch is never shared across concurrent refinements.
+    HpShark::RefinementWorkspace gpuWorkspace;
     uint32_t it = startIter;
     NRPolishStatus polishStatus = NRPolishStatus::Accepted;
-    for (; !resumeFinalPass && !checkpointComplete && it < max_nr_iters; ++it) {
+    for (; !resumeFinalPass && !checkpointComplete && it < maxNrIters; ++it) {
 
         FractalSharkLog::LogLine(__FILE__, __LINE__)
-            << "  Refinement iter " << it << " of " << max_nr_iters;
+            << "  Refinement iter " << it << " of " << maxNrIters;
 
         // Full forward eval at current c
         uint64_t innerStart = (it == startIter) ? innerStartIter : 0;
         uint64_t completed = 0;
 
         // Checkpoint context for progress callbacks.
-        NRCheckpointParams periodicParams{c_coord.re,
-                                          c_coord.im,
-                                          c0_coord.re,
-                                          c0_coord.im,
-                                          sqrRadius_coord,
-                                          intrinsicRadius_mpf,
+        NRCheckpointParams periodicParams{cCoord.re,
+                                          cCoord.im,
+                                          c0Coord.re,
+                                          c0Coord.im,
+                                          sqrRadiusCoord,
+                                          intrinsicRadiusMpf,
                                           period,
-                                          coord_prec,
+                                          coordPrec,
                                           it,
                                           NRCheckpointPhase::Main,
-                                          scaleExp2_for_deriv_choice,
+                                          scaleExp2ForDerivChoice,
                                           numIterationsAtFind,
                                           0,
-                                          z_coord.re,
-                                          z_coord.im,
-                                          dzdc_deriv.re,
-                                          dzdc_deriv.im,
-                                          deriv_prec,
-                                          d2r_hdr,
-                                          d2i_hdr,
+                                          zCoord.re,
+                                          zCoord.im,
+                                          dzdcDeriv.re,
+                                          dzdcDeriv.im,
+                                          derivPrec,
+                                          d2rHdr,
+                                          d2iHdr,
                                           diagState};
 
         ProgressContext progressCtx{&periodicParams, &checkpointWriter, &diagState};
 
-        completed = EvaluateCriticalOrbitAndDerivs(backend,
-                                                   c_coord,
+        completed = EvaluateCriticalOrbitAndDerivs(gpuWorkspace,
+                                                   backend,
+                                                   cCoord,
                                                    period,
-                                                   z_coord,
-                                                   dzdc_deriv,
-                                                   d2r_hdr,
-                                                   d2i_hdr,
-                                                   coord_prec,
-                                                   deriv_prec,
+                                                   zCoord,
+                                                   dzdcDeriv,
+                                                   d2rHdr,
+                                                   d2iHdr,
+                                                   coordPrec,
+                                                   derivPrec,
                                                    innerStart,
                                                    onProgress,
                                                    &progressCtx);
 
         if (completed != period) {
             // Compute inner-loop diagnostics for the abort checkpoint.
-            const double zr = mpf_get_d(z_coord.re);
-            const double zi = mpf_get_d(z_coord.im);
+            const double zr = mpf_get_d(zCoord.re);
+            const double zi = mpf_get_d(zCoord.im);
             diagState.z_mag2 = zr * zr + zi * zi;
             diagState.inner_pct =
                 (period > 0) ? static_cast<double>(completed) / static_cast<double>(period) * 100.0
                              : 0.0;
             updateCandidateDistance();
 
-            checkpointWriter.WriteAndWait({c_coord.re,
-                                           c_coord.im,
-                                           c0_coord.re,
-                                           c0_coord.im,
-                                           sqrRadius_coord,
-                                           intrinsicRadius_mpf,
+            checkpointWriter.WriteAndWait({cCoord.re,
+                                           cCoord.im,
+                                           c0Coord.re,
+                                           c0Coord.im,
+                                           sqrRadiusCoord,
+                                           intrinsicRadiusMpf,
                                            period,
-                                           coord_prec,
+                                           coordPrec,
                                            it,
                                            NRCheckpointPhase::Main,
-                                           scaleExp2_for_deriv_choice,
+                                           scaleExp2ForDerivChoice,
                                            numIterationsAtFind,
                                            completed,
-                                           z_coord.re,
-                                           z_coord.im,
-                                           dzdc_deriv.re,
-                                           dzdc_deriv.im,
-                                           deriv_prec,
-                                           d2r_hdr,
-                                           d2i_hdr,
+                                           zCoord.re,
+                                           zCoord.im,
+                                           dzdcDeriv.re,
+                                           dzdcDeriv.im,
+                                           derivPrec,
+                                           d2rHdr,
+                                           d2iHdr,
                                            diagState});
             FractalSharkLog::LogLine(__FILE__, __LINE__)
                 << "RefinePeriodicPoint: aborted at NR iter " << it << " innerIter " << completed;
@@ -1287,26 +1290,26 @@ RefinePeriodicPoint(mpf_complex &c_coord,        // coord_prec in/out
         // ------------------------------------------------------------
 
         // |z|^2 (mpf -> HDRFloat)
-        mpf_complex_norm(zNormSq_mpf, z_coord, t1_c, t2_c);
-        zNorm_hdr = HDRFloat<double>{zNormSq_mpf};
-        HdrReduce(zNorm_hdr);
+        mpf_complex_norm(zNormSqMpf, zCoord, t1C, t2C);
+        zNormHdr = HDRFloat<double>{zNormSqMpf};
+        HdrReduce(zNormHdr);
 
         // |d2|^2 (HDRFloat)
-        d2Norm_hdr = d2r_hdr.square() + d2i_hdr.square();
-        HdrReduce(d2Norm_hdr);
+        d2NormHdr = d2rHdr.square() + d2iHdr.square();
+        HdrReduce(d2NormHdr);
 
         // |dzdc|^2 (mpf -> HDRFloat)
         {
-            HDRFloat<double> dzr{dzdc_deriv.re};
-            HDRFloat<double> dzi{dzdc_deriv.im};
+            HDRFloat<double> dzr{dzdcDeriv.re};
+            HDRFloat<double> dzi{dzdcDeriv.im};
             HdrReduce(dzr);
             HdrReduce(dzi);
 
-            dzdcNorm_hdr = dzr.square() + dzi.square();
-            HdrReduce(dzdcNorm_hdr);
+            dzdcNormHdr = dzr.square() + dzi.square();
+            HdrReduce(dzdcNormHdr);
         }
 
-        if (dzdcNorm_hdr.getMantissa() == 0.0) {
+        if (dzdcNormHdr.getMantissa() == 0.0) {
             FractalSharkLog::LogLine(__FILE__, __LINE__)
                 << "RefinePeriodicPoint: break after dzdcNorm==0";
             polishStatus = NRPolishStatus::NumericalFailure;
@@ -1319,46 +1322,46 @@ RefinePeriodicPoint(mpf_complex &c_coord,        // coord_prec in/out
         // ------------------------------------------------------------
         bool wantHalley = false;
 
-        dzdcNormSq_hdr = dzdcNorm_hdr.square(); // |dzdc|^4
-        HdrReduce(dzdcNormSq_hdr);
+        dzdcNormSqHdr = dzdcNormHdr.square(); // |dzdc|^4
+        HdrReduce(dzdcNormSqHdr);
 
-        rho2_hdr = (zNorm_hdr * d2Norm_hdr) / dzdcNormSq_hdr;
-        HdrReduce(rho2_hdr);
+        rho2Hdr = (zNormHdr * d2NormHdr) / dzdcNormSqHdr;
+        HdrReduce(rho2Hdr);
 
         if constexpr (UseHalley) {
-            // rho2_hdr.exp is ~ floor(log2(rho^2)) for reduced HDRFloat want
+            // rho2Hdr.exp is ~ floor(log2(rho^2)) for reduced HDRFloat want
             // Halley if rho^2 is tiny (exp very negative) which should almost
             // every time.
-            wantHalley = ((int)rho2_hdr.getExp() <= HalleyRho2ExpThreshold);
+            wantHalley = ((int)rho2Hdr.getExp() <= HalleyRho2ExpThreshold);
         }
 
         FractalSharkLog::LogLine(__FILE__, __LINE__)
-            << "    rho2=" << rho2_hdr.ToString<false>() << " wantHalley=" << wantHalley;
+            << "    rho2=" << rho2Hdr.ToString<false>() << " wantHalley=" << wantHalley;
 
         // ------------------------------------------------------------
         // Compute step
         // ------------------------------------------------------------
         if (wantHalley) {
             // Try Halley; fall back to Newton on failure.
-            bool ok = ComputeHalleyStep_mpf_coord_from_deriv<IterType, T>(step_coord,
-                                                                          z_coord,
-                                                                          dzdc_deriv,
-                                                                          d2r_hdr,
-                                                                          d2i_hdr,
-                                                                          dzdc_coord,
+            bool ok = ComputeHalleyStep_mpf_coord_from_deriv<IterType, T>(stepCoord,
+                                                                          zCoord,
+                                                                          dzdcDeriv,
+                                                                          d2rHdr,
+                                                                          d2iHdr,
+                                                                          dzdcCoord,
                                                                           htmp1,
                                                                           htmp2,
-                                                                          denom_c,
-                                                                          tr_c,
-                                                                          ti_c,
-                                                                          t1_c,
-                                                                          t2_c);
+                                                                          denomC,
+                                                                          trC,
+                                                                          tiC,
+                                                                          t1C,
+                                                                          t2C);
 
             if (!ok) {
                 FractalSharkLog::LogLine(__FILE__, __LINE__)
                     << "RefinePeriodicPoint: Halley denom singular, fallback to Newton";
                 ok = ComputeNewtonStep_mpf_coord_from_deriv<IterType, T>(
-                    step_coord, z_coord, dzdc_deriv, dzdc_coord, denom_c, tr_c, ti_c, t1_c, t2_c);
+                    stepCoord, zCoord, dzdcDeriv, dzdcCoord, denomC, trC, tiC, t1C, t2C);
             }
             if (!ok) {
                 FractalSharkLog::LogLine(__FILE__, __LINE__)
@@ -1369,7 +1372,7 @@ RefinePeriodicPoint(mpf_complex &c_coord,        // coord_prec in/out
         } else {
             // Newton step
             if (!ComputeNewtonStep_mpf_coord_from_deriv<IterType, T>(
-                    step_coord, z_coord, dzdc_deriv, dzdc_coord, denom_c, tr_c, ti_c, t1_c, t2_c)) {
+                    stepCoord, zCoord, dzdcDeriv, dzdcCoord, denomC, trC, tiC, t1C, t2C)) {
                 FractalSharkLog::LogLine(__FILE__, __LINE__)
                     << "RefinePeriodicPoint: break after Newton";
                 polishStatus = NRPolishStatus::NumericalFailure;
@@ -1378,8 +1381,8 @@ RefinePeriodicPoint(mpf_complex &c_coord,        // coord_prec in/out
         }
 
         // c <- c - step
-        mpf_sub(c_coord.re, c_coord.re, step_coord.re);
-        mpf_sub(c_coord.im, c_coord.im, step_coord.im);
+        mpf_sub(cCoord.re, cCoord.re, stepCoord.re);
+        mpf_sub(cCoord.im, cCoord.im, stepCoord.im);
         updateCandidateDistance();
 
         // ------------------------------------------------------------
@@ -1387,33 +1390,33 @@ RefinePeriodicPoint(mpf_complex &c_coord,        // coord_prec in/out
         //   err = |step|^4 * |d2|^2 / |dzdc|^2
         // Compute BEFORE checkpoint so diagnostics are populated.
         // ------------------------------------------------------------
-        mpf_complex_norm(normStep, step_coord, t1_c, t2_c);
+        mpf_complex_norm(normStep, stepCoord, t1C, t2C);
 
-        normStep_hdr = HDRFloat<double>(normStep);
-        HdrReduce(normStep_hdr);
+        normStepHdr = HDRFloat<double>(normStep);
+        HdrReduce(normStepHdr);
 
-        normStep2_hdr = normStep_hdr.square(); // |step|^4
-        HdrReduce(normStep2_hdr);
+        normStep2Hdr = normStepHdr.square(); // |step|^4
+        HdrReduce(normStep2Hdr);
 
-        err_hdr = (normStep2_hdr * d2Norm_hdr) / dzdcNorm_hdr;
-        HdrReduce(err_hdr);
+        errHdr = (normStep2Hdr * d2NormHdr) / dzdcNormHdr;
+        HdrReduce(errHdr);
 
         // Update convergence diagnostics.
-        diagState.rho2 = rho2_hdr;
-        diagState.err = err_hdr;
-        diagState.step_norm = normStep_hdr;
+        diagState.rho2 = rho2Hdr;
+        diagState.err = errHdr;
+        diagState.step_norm = normStepHdr;
         diagState.wantHalley = wantHalley;
         diagState.valid = true;
 
-        // Inner loop completed: z_mag2 from final z, inner_pct = 100%.
+        // Inner loop completed: zMag2 from final z, innerPct = 100%.
         {
-            const double zr = mpf_get_d(z_coord.re);
-            const double zi = mpf_get_d(z_coord.im);
+            const double zr = mpf_get_d(zCoord.re);
+            const double zi = mpf_get_d(zCoord.im);
             diagState.z_mag2 = zr * zr + zi * zi;
         }
         diagState.inner_pct = 100.0;
 
-        const int rho2Exp = (int)rho2_hdr.getExp();
+        const int rho2Exp = (int)rho2Hdr.getExp();
         diagState.normalized_bits = (rho2Exp < 0) ? (-rho2Exp / 2) : 0;
 
         if (diagState.normalized_bits > 0 && targetExp > 0) {
@@ -1432,44 +1435,44 @@ RefinePeriodicPoint(mpf_complex &c_coord,        // coord_prec in/out
 
         // Write checkpoint after each step (with diagnostics).
         checkpointWriter.TriggerWrite(
-            std::make_unique<CheckpointSnapshot>(NRCheckpointParams{c_coord.re,
-                                                                    c_coord.im,
-                                                                    c0_coord.re,
-                                                                    c0_coord.im,
-                                                                    sqrRadius_coord,
-                                                                    intrinsicRadius_mpf,
+            std::make_unique<CheckpointSnapshot>(NRCheckpointParams{cCoord.re,
+                                                                    cCoord.im,
+                                                                    c0Coord.re,
+                                                                    c0Coord.im,
+                                                                    sqrRadiusCoord,
+                                                                    intrinsicRadiusMpf,
                                                                     period,
-                                                                    coord_prec,
+                                                                    coordPrec,
                                                                     it,
                                                                     NRCheckpointPhase::Main,
-                                                                    scaleExp2_for_deriv_choice,
+                                                                    scaleExp2ForDerivChoice,
                                                                     numIterationsAtFind,
                                                                     0,
-                                                                    z_coord.re,
-                                                                    z_coord.im,
-                                                                    dzdc_deriv.re,
-                                                                    dzdc_deriv.im,
-                                                                    deriv_prec,
-                                                                    d2r_hdr,
-                                                                    d2i_hdr,
+                                                                    zCoord.re,
+                                                                    zCoord.im,
+                                                                    dzdcDeriv.re,
+                                                                    dzdcDeriv.im,
+                                                                    derivPrec,
+                                                                    d2rHdr,
+                                                                    d2iHdr,
                                                                     diagState},
                                                  0));
 
         // Print diagnostics between outer iterations.
         FractalSharkLog::LogLine(__FILE__, __LINE__)
-            << "  NR step " << it << " diag: rho2_exp2=" << rho2_hdr.getExp()
-            << " rho2_mantissa=" << rho2_hdr.getMantissa() << ", err_exp2=" << err_hdr.getExp()
-            << " err_mantissa=" << err_hdr.getMantissa() << ", step_norm_exp2=" << normStep_hdr.getExp()
-            << " step_norm_mantissa=" << normStep_hdr.getMantissa() << ", z_mag2=" << diagState.z_mag2
+            << "  NR step " << it << " diag: rho2_exp2=" << rho2Hdr.getExp()
+            << " rho2_mantissa=" << rho2Hdr.getMantissa() << ", err_exp2=" << errHdr.getExp()
+            << " err_mantissa=" << errHdr.getMantissa() << ", step_norm_exp2=" << normStepHdr.getExp()
+            << " step_norm_mantissa=" << normStepHdr.getMantissa() << ", z_mag2=" << diagState.z_mag2
             << ", |c-cand|2_exp2=" << diagState.c_cand_dist2.getExp()
             << " |c-cand|2_mantissa=" << diagState.c_cand_dist2.getMantissa()
             << ", bits=" << diagState.normalized_bits << ", est_remaining=" << diagState.est_remaining
             << (wantHalley ? " (Halley)" : " (Newton)");
 
-        const int e = (int)err_hdr.getExp();
+        const int e = (int)errHdr.getExp();
         if (-e >= targetExp) {
             FractalSharkLog::LogLine(__FILE__, __LINE__)
-                << "RefinePeriodicPoint: stop with err_hdr=" << err_hdr.ToString<false>()
+                << "RefinePeriodicPoint: stop with err_hdr=" << errHdr.ToString<false>()
                 << " (err_exp2=" << e << " >= targetExp2=" << targetExp << ")";
             break;
         }
@@ -1495,26 +1498,26 @@ RefinePeriodicPoint(mpf_complex &c_coord,        // coord_prec in/out
             << "RefinePeriodicPoint: starting final correction phase at innerIter "
             << finalInnerStartIter;
 
-        NRCheckpointParams finalParams{c_coord.re,
-                                       c_coord.im,
-                                       c0_coord.re,
-                                       c0_coord.im,
-                                       sqrRadius_coord,
-                                       intrinsicRadius_mpf,
+        NRCheckpointParams finalParams{cCoord.re,
+                                       cCoord.im,
+                                       c0Coord.re,
+                                       c0Coord.im,
+                                       sqrRadiusCoord,
+                                       intrinsicRadiusMpf,
                                        period,
-                                       coord_prec,
+                                       coordPrec,
                                        it,
                                        NRCheckpointPhase::Final,
-                                       scaleExp2_for_deriv_choice,
+                                       scaleExp2ForDerivChoice,
                                        numIterationsAtFind,
                                        finalInnerStartIter,
-                                       z_coord.re,
-                                       z_coord.im,
-                                       dzdc_deriv.re,
-                                       dzdc_deriv.im,
-                                       deriv_prec,
-                                       d2r_hdr,
-                                       d2i_hdr,
+                                       zCoord.re,
+                                       zCoord.im,
+                                       dzdcDeriv.re,
+                                       dzdcDeriv.im,
+                                       derivPrec,
+                                       d2rHdr,
+                                       d2iHdr,
                                        diagState};
 
         if (!resumeFinalPass) {
@@ -1523,48 +1526,49 @@ RefinePeriodicPoint(mpf_complex &c_coord,        // coord_prec in/out
 
         ProgressContext finalProgressCtx{&finalParams, &checkpointWriter, &diagState};
 
-        const uint64_t finalCompleted = EvaluateCriticalOrbitAndDerivs(backend,
-                                                                       c_coord,
+        const uint64_t finalCompleted = EvaluateCriticalOrbitAndDerivs(gpuWorkspace,
+                                                                       backend,
+                                                                       cCoord,
                                                                        period,
-                                                                       z_coord,
-                                                                       dzdc_deriv,
-                                                                       d2r_hdr,
-                                                                       d2i_hdr,
-                                                                       coord_prec,
-                                                                       deriv_prec,
+                                                                       zCoord,
+                                                                       dzdcDeriv,
+                                                                       d2rHdr,
+                                                                       d2iHdr,
+                                                                       coordPrec,
+                                                                       derivPrec,
                                                                        finalInnerStartIter,
                                                                        onProgress,
                                                                        &finalProgressCtx);
 
         if (finalCompleted != period || AbortMonitor::GetStopCalculatingGlobal()) {
-            const double zr = mpf_get_d(z_coord.re);
-            const double zi = mpf_get_d(z_coord.im);
+            const double zr = mpf_get_d(zCoord.re);
+            const double zi = mpf_get_d(zCoord.im);
             diagState.z_mag2 = zr * zr + zi * zi;
             diagState.inner_pct =
                 (period > 0) ? static_cast<double>(finalCompleted) / static_cast<double>(period) * 100.0
                              : 0.0;
             updateCandidateDistance();
 
-            checkpointWriter.WriteAndWait({c_coord.re,
-                                           c_coord.im,
-                                           c0_coord.re,
-                                           c0_coord.im,
-                                           sqrRadius_coord,
-                                           intrinsicRadius_mpf,
+            checkpointWriter.WriteAndWait({cCoord.re,
+                                           cCoord.im,
+                                           c0Coord.re,
+                                           c0Coord.im,
+                                           sqrRadiusCoord,
+                                           intrinsicRadiusMpf,
                                            period,
-                                           coord_prec,
+                                           coordPrec,
                                            it,
                                            NRCheckpointPhase::Final,
-                                           scaleExp2_for_deriv_choice,
+                                           scaleExp2ForDerivChoice,
                                            numIterationsAtFind,
                                            finalCompleted,
-                                           z_coord.re,
-                                           z_coord.im,
-                                           dzdc_deriv.re,
-                                           dzdc_deriv.im,
-                                           deriv_prec,
-                                           d2r_hdr,
-                                           d2i_hdr,
+                                           zCoord.re,
+                                           zCoord.im,
+                                           dzdcDeriv.re,
+                                           dzdcDeriv.im,
+                                           derivPrec,
+                                           d2rHdr,
+                                           d2iHdr,
                                            diagState});
             FractalSharkLog::LogLine(__FILE__, __LINE__)
                 << "RefinePeriodicPoint: aborted during final correction at innerIter "
@@ -1573,46 +1577,46 @@ RefinePeriodicPoint(mpf_complex &c_coord,        // coord_prec in/out
                                                                     : NRPolishStatus::NumericalFailure;
         } else {
             if (!ComputeNewtonStep_mpf_coord_from_deriv<IterType, T>(
-                    step_coord, z_coord, dzdc_deriv, dzdc_coord, denom_c, tr_c, ti_c, t1_c, t2_c)) {
+                    stepCoord, zCoord, dzdcDeriv, dzdcCoord, denomC, trC, tiC, t1C, t2C)) {
                 polishStatus = NRPolishStatus::NumericalFailure;
             } else {
-                mpf_sub(c_coord.re, c_coord.re, step_coord.re);
-                mpf_sub(c_coord.im, c_coord.im, step_coord.im);
+                mpf_sub(cCoord.re, cCoord.re, stepCoord.re);
+                mpf_sub(cCoord.im, cCoord.im, stepCoord.im);
             }
 
             // ---------------- Imagina accept/reject: stay within radius ----------------
-            mpf_complex_sub(dc, c_coord, c0_coord);
-            mpf_complex_norm(abs2_c, dc, t1_c, t2_c);
+            mpf_complex_sub(dc, cCoord, c0Coord);
+            mpf_complex_norm(abs2C, dc, t1C, t2C);
 
-            if (polishStatus == NRPolishStatus::Accepted && mpf_cmp(abs2_c, sqrRadius_coord) > 0) {
-                mpf_set(c_coord.re, c0_coord.re);
-                mpf_set(c_coord.im, c0_coord.im);
+            if (polishStatus == NRPolishStatus::Accepted && mpf_cmp(abs2C, sqrRadiusCoord) > 0) {
+                mpf_set(cCoord.re, c0Coord.re);
+                mpf_set(cCoord.im, c0Coord.im);
                 polishStatus = NRPolishStatus::Rejected;
             }
             updateCandidateDistance();
 
             if (polishStatus == NRPolishStatus::Accepted) {
                 checkpointWriter.TriggerWrite(
-                    std::make_unique<CheckpointSnapshot>(NRCheckpointParams{c_coord.re,
-                                                                            c_coord.im,
-                                                                            c0_coord.re,
-                                                                            c0_coord.im,
-                                                                            sqrRadius_coord,
-                                                                            intrinsicRadius_mpf,
+                    std::make_unique<CheckpointSnapshot>(NRCheckpointParams{cCoord.re,
+                                                                            cCoord.im,
+                                                                            c0Coord.re,
+                                                                            c0Coord.im,
+                                                                            sqrRadiusCoord,
+                                                                            intrinsicRadiusMpf,
                                                                             period,
-                                                                            coord_prec,
+                                                                            coordPrec,
                                                                             it,
                                                                             NRCheckpointPhase::Complete,
-                                                                            scaleExp2_for_deriv_choice,
+                                                                            scaleExp2ForDerivChoice,
                                                                             numIterationsAtFind,
                                                                             0,
-                                                                            z_coord.re,
-                                                                            z_coord.im,
-                                                                            dzdc_deriv.re,
-                                                                            dzdc_deriv.im,
-                                                                            deriv_prec,
-                                                                            d2r_hdr,
-                                                                            d2i_hdr,
+                                                                            zCoord.re,
+                                                                            zCoord.im,
+                                                                            dzdcDeriv.re,
+                                                                            dzdcDeriv.im,
+                                                                            derivPrec,
+                                                                            d2rHdr,
+                                                                            d2iHdr,
                                                                             diagState},
                                                          0));
             }
@@ -1620,30 +1624,30 @@ RefinePeriodicPoint(mpf_complex &c_coord,        // coord_prec in/out
     }
 
     // ---------------- cleanup ----------------
-    mpf_clear(denom_c);
-    mpf_clear(tr_c);
-    mpf_clear(ti_c);
-    mpf_clear(t1_c);
-    mpf_clear(t2_c);
-    mpf_clear(abs2_c);
+    mpf_clear(denomC);
+    mpf_clear(trC);
+    mpf_clear(tiC);
+    mpf_clear(t1C);
+    mpf_clear(t2C);
+    mpf_clear(abs2C);
     mpf_clear(normStep);
-    mpf_clear(zNormSq_mpf);
+    mpf_clear(zNormSqMpf);
 
-    mpf_clear(tr_d);
-    mpf_clear(ti_d);
-    mpf_clear(t1_d);
-    mpf_clear(t2_d);
+    mpf_clear(trD);
+    mpf_clear(tiD);
+    mpf_clear(t1D);
+    mpf_clear(t2D);
 
-    mpf_complex_clear(z_coord);
-    mpf_complex_clear(step_coord);
-    mpf_complex_clear(dzdc_coord);
-    mpf_complex_clear(tmpZ_coord);
+    mpf_complex_clear(zCoord);
+    mpf_complex_clear(stepCoord);
+    mpf_complex_clear(dzdcCoord);
+    mpf_complex_clear(tmpZCoord);
 
-    mpf_complex_clear(dzdc_deriv);
-    mpf_complex_clear(z_deriv);
-    mpf_complex_clear(tmpB_d);
+    mpf_complex_clear(dzdcDeriv);
+    mpf_complex_clear(zDeriv);
+    mpf_complex_clear(tmpBD);
 
-    mpf_complex_clear(d2_coord_scratch);
+    mpf_complex_clear(d2CoordScratch);
     mpf_complex_clear(htmp1);
     mpf_complex_clear(htmp2);
 

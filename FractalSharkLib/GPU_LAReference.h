@@ -53,6 +53,13 @@ public:
 
     bool m_Owned;
 
+    // Table-level eligibility is independent of a particular pixel's dc.
+    __host__ bool
+    HasUsableAT() const
+    {
+        return isValid && m_UseAT;
+    }
+
     uint32_t
     CheckValid() const
     {

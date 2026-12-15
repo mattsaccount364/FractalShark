@@ -1,38 +1,57 @@
 \section{Iteration chunking via \code{iteration\_precision}}
 \label{sec:chunking}
 
-A few of the base kernels described in \cref{sec:mandel-base-kernels}, which exclude linear approximation or
-perturbation, are templated on an integer \code{iteration\_precision}
-(\(1,2,4,8,16\)) and unroll multiple Mandelbrot steps inside the loop:
+In the direct kernels of \cref{sec:mandel-base-kernels}, a bailout
+check introduces a branch and a dependency on the squared
+norm. Some direct kernels amortize that work over $k$ updates by
+unrolling the recurrence inside the loop. Their source contains cases
+for $k=1,2,4,8,16$. The low-zoom menu entries labeled 1x, 2x, 3x, and
+4x dispatch $k=1,4,8,16$, respectively. The control changes the
+frequency of observation while retaining the selected arithmetic type.
+Only the native float and double, two-float, and HDR direct launches
+use this menu setting. The two-double and both four-component kernels
+advance one recurrence per loop.
 
-\begin{itemize}
-  \item Each loop iteration performs \code{iteration\_precision} updates.
-  \item The counter \code{iter} increases by that amount.
-  \item The maximum iteration \code{n\_iterations} is adjusted so \code{iter}
-        does not exceed the requested limit.
-\end{itemize}
-
-This approach reduces loop overhead. The trade-off is that the escape predicate
-is typically checked only once per chunk; therefore the reported escape
-iteration can be larger than the true first-escape iteration by up to
-\code{iteration\_precision - 1}. For strict escape iteration counts (e.g., for
-continuous/smooth coloring based on the first bailout), use a chunk size of 1 or
-insert bailout checks within the unrolled body.
+\paragraph{Delay in observing escape.}
+Suppose the selected bailout first holds after update $m>0$ and
+continues to hold at the next chunk boundary. Provided the budget
+allows that boundary and arithmetic remains usable, the first
+observation occurs at
+\[
+ m_k=k\left\lceil\frac{m}{k}\right\rceil,\qquad
+ 0\le m_k-m\le k-1 .
+\]
+Indeed, writing $m=qk+r$ with $0\le r<k$ gives delay zero for $r=0$
+and $k-r$ otherwise. The bound concerns two observations using the
+same predicate. It excludes changes caused by a different bailout,
+overflow within the chunk, or a different convention for storing the
+count.
 
 \paragraph{Worked chunk example.}
-For $c=1$, the exact orbit begins $0,1,2,5,26$. The first value strictly outside
-the radius-two circle is $z_3=5$. A loop that checks only after four updates first
-observes escape at $z_4=26$, one update late. The example counts recurrence updates;
-an individual kernel's stored-counter convention must also be considered when
-comparing output counts. More generally, a chunk of $k$ updates can postpone the
-observation by at most $k-1$ updates, provided arithmetic remains usable until the
-check. Large escaped values may overflow before the end of a chunk. The iteration
-budget must also be handled explicitly when it is not a multiple of $k$.
+For $c=1$, the exact orbit begins $0,1,2,5,26$. The first strict
+escape occurs at $m=3$, and a check after four updates observes it at
+$m_4=4$. A native loop that stops on equality would have stopped at
+$m=2$ with unit checks. With four updates per check it also returns
+four, a delay of two relative to its own unit-step result. A first
+escape time suitable for smooth coloring (\cref{subsec:smooth-coloring})
+requires observing the relevant step or reconstructing it within the
+last chunk.
 
-This optimization was mainly explored for educational purposes; in practice, the
-benefit is small compared to other optimizations such as perturbation (\cref{sec:perturbation-concept}) and linear
-approximation (\cref{sec:approx-accel}).
+\paragraph{Budget alignment.}
+For a requested budget $N$, the native \code{mandel\_1x\_float} and
+\code{mandel\_1x\_double} kernels subtract $k-1$ from the loop limit.
+When $N\ge k-1$, the integer entry test $n<N-(k-1)$ is equivalent to
+$n+k\le N$. With no bailout the loop completes $k\lfloor N/k\rfloor$
+updates. The two-float and HDR chunked loops instead test $n<N$
+before each complete group, giving $k\lceil N/k\rceil$ updates when
+the counter does not overflow. For $N=10$ and $k=4$, the respective
+counts are 8 and 12. Both give 12 for $N=12$. The subtraction argument
+requires a representable adjusted limit, since unsigned subtraction
+can wrap for smaller budgets.
 
-The kernels described above operate on standard IEEE~754 types.  The next
-chapter introduces the extended-precision and high-dynamic-range numeric types
-that \FractalShark{} employs when native precision is insufficient.
+Chunking was explored primarily as a way to study loop overhead.
+Each accepted chunk still evaluates all $k$ recurrences. Perturbation
+and the approximation methods in \cref{sec:perturbation-concept,sec:approx-accel}
+address more substantial costs. Their numerical requirements motivate
+the distinction between exponent range and significand precision
+developed next.

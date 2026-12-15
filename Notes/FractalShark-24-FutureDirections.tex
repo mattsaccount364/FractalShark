@@ -5,22 +5,21 @@
 \section{Further Techniques and Future Directions}%
 \label{sec:future-directions}
 
-Descriptions of external algorithms in this chapter are based on cited
-sources and may not reflect the latest versions of those tools.
+The preceding sections follow a particular allocation of work.
+A reference supplies shared orbit data, individual samples evolve
+deviations, and the color pass consumes integer counts. Alternative
+methods change one of these choices. Some change which trajectories
+are computed. Others change the information retained at each step or
+the way samples are combined into an image.
 
-The deep-zoom Mandelbrot rendering community has developed a rich
-collection of techniques that complement or extend the algorithms
-implemented in \FractalShark{}.  Understanding these methods is valuable
-for two reasons: several of them directly influenced \FractalShark{}'s
-design choices (e.g.\ the decision to use rebasing rather than
-glitch correction, or linear approximation rather than series
-approximation), and others represent promising avenues for future
-improvement.
-
-Each subsection below describes a technique, gives its key formulas, and
-explains how it relates to---and differs from---\FractalShark{}'s current
-approach.  \Cref{fig:design-decisions} summarizes the three principal
-design choices at a glance.
+\Cref{fig:design-decisions} summarizes three choices that shaped the
+renderer. Rebasing changes coordinates during a trajectory. Linear
+approximation replaces selected sequences of updates. The NTT
+distributes long products within the GPU reference engine. Each
+choice has a specific scope. For instance, the CPU MT9 implementation
+uses Karatsuba products (\cref{subsec:ref-orbit-mt9}). The descriptions
+of external algorithms below follow the cited accounts, which may
+differ from later versions of those programs.
 
 \begin{figure}[!htbp]
 \centering
@@ -38,8 +37,8 @@ design choices at a glance.
 
 % --- Column 1: Numerical stability ---
 \node[problem] (p1) {Orbit approximation\\errors};
-\node[option,  below left =0.8cm and -0.1cm of p1]  (a1) {Glitch detection\\+ correction};
-\node[chosen,  below right=0.8cm and -0.1cm of p1]  (b1) {Rebasing};
+\node[option,  below=0.8cm of p1, xshift=-1.92cm]  (a1) {Glitch detection\\+ correction};
+\node[chosen,  below=0.8cm of p1, xshift=1.92cm]  (b1) {Rebasing};
 \node[why, below=0.15cm of a1] {multi-pass,\\post-hoc};
 \node[why, below=0.15cm of b1] {single-pass,\\inline};
 
@@ -47,20 +46,20 @@ design choices at a glance.
 \draw[arr] (p1.south east) ++(-0.3,0) -- (b1.north);
 
 % --- Column 2: Iteration skipping ---
-\node[problem, right=2.8cm of p1] (p2) {High iteration\\count};
-\node[option,  below left =0.8cm and -0.1cm of p2]  (a2) {Series Approx.\\(SA)};
-\node[chosen,  below right=0.8cm and -0.1cm of p2]  (b2) {Linear Approx.\\(LA~v2)};
-\node[why, below=0.15cm of a2] {Taylor series,\\divergence risk};
+\node[problem, right=4.1cm of p1] (p2) {High iteration\\count};
+\node[option,  below=0.8cm of p2, xshift=-1.92cm]  (a2) {Series Approx.\\(SA)};
+\node[chosen,  below=0.8cm of p2, xshift=1.92cm]  (b2) {Linear Approx.\\(LA~v2)};
+\node[why, below=0.15cm of a2] {Taylor series,\\truncation error};
 \node[why, below=0.15cm of b2] {adaptive spans,\\validity thresholds};
 
 \draw[arr] (p2.south west) ++(0.3,0) -- (a2.north);
 \draw[arr] (p2.south east) ++(-0.3,0) -- (b2.north);
 
 % --- Column 3: Multiplication ---
-\node[problem, right=2.8cm of p2] (p3) {$O(n^2)$\\multiplication};
-\node[option,  below left =0.8cm and -0.1cm of p3]  (a3) {Karatsuba /\\Toom--Cook};
-\node[chosen,  below right=0.8cm and -0.1cm of p3]  (b3) {NTT};
-\node[why, below=0.15cm of a3] {recursive,\\$O(n^{1.58})$};
+\node[problem, right=4.1cm of p2] (p3) {$O(n^2)$\\multiplication};
+\node[option,  below=0.8cm of p3, xshift=-1.92cm]  (a3) {Karatsuba /\\Toom--Cook};
+\node[chosen,  below=0.8cm of p3, xshift=1.92cm]  (b3) {GPU NTT};
+\node[why, below=0.15cm of a3] {Karatsuba,\\$O(n^{1.585})$};
 \node[why, below=0.15cm of b3] {GPU-parallel,\\$O(n\log n)$};
 
 \draw[arr] (p3.south west) ++(0.3,0) -- (a3.north);
@@ -69,8 +68,8 @@ design choices at a glance.
 \end{tikzpicture}%
 }% end resizebox
 \caption[Algorithm design decisions]{Three principal design decisions
-  in \FractalShark{}.  Shaded boxes indicate the chosen approach;
-  italic annotations note the key trade-off in each case.}
+  in \FractalShark{}. Orange boxes mark the methods used in the
+  illustrated GPU path. The italic annotations summarize the tradeoffs.}
 \label{fig:design-decisions}
 \end{figure}
 
@@ -83,6 +82,19 @@ caused by an unsuitable reference or loss of information in the delta
 representation.  A cancellation test can identify stressed pixels for
 another reference calculation.  One remedy is a multi-pass
 detect-and-correct workflow.
+
+For a reference sample $Z$ and a deviation $u$, suppose each is
+known to relative accuracy $\epsilon$. Before rounding the final
+addition, the triangle inequality bounds absolute reconstruction
+error by $\epsilon(|Z|+|u|)$. For $Z+u\ne0$, dividing by the
+output magnitude gives a relative allowance
+\[
+ \epsilon\frac{|Z|+|u|}{|Z+u|}.
+\]
+The quotient can be large for almost opposite operands. At exact
+cancellation the relative measure is undefined and an absolute
+error measure is necessary. The following criterion monitors one
+readily available indication of this sensitivity.
 
 The \emph{Pauldelbrot criterion} flags possible glitches when cancellation
 makes the reconstructed pixel state small relative to the reference:
@@ -99,8 +111,9 @@ Comparing reference and delta magnitudes alone misses the cancellation.
 The criterion is a diagnostic heuristic, not a proof that every flagged
 pixel is wrong.  The correction procedure is to scan the rendered image for such pixels,
 compute a new reference orbit centered on a glitched location, and
-re-render only the affected region.  This process repeats until no
-glitches remain and requires multi-reference orbit support
+re-render only the affected region.  The intended stopping condition is an empty set of flagged pixels.
+The criterion alone gives no finite-pass guarantee. Recalculation
+with a different anchor requires multi-reference support
 (\cref{subsec:multi-reference}).
 
 \FractalShark{} uses \emph{rebasing} (\cref{sec:perturb-only-rebase})
@@ -141,8 +154,24 @@ one expands $\Delta z_n$ as a power series in $\Delta c$:
   \Delta z_n = A_n\,\Delta c + B_n\,(\Delta c)^2
              + C_n\,(\Delta c)^3 + \cdots
 \]
-Substituting into \cref{eq:sa-perturb-recurrence} and matching powers of
-$\Delta c$ yields recurrences for the coefficients:
+Put $t=\Delta c$ and write the coefficient of $t^j$ as $a_{n,j}$.
+For any fixed $n$ the exact deviation is a finite polynomial with
+zero constant term. Its square begins
+\begin{align*}
+ (A_nt+B_nt^2+C_nt^3+\cdots)^2
+   &=A_n^2t^2+(A_nB_n+B_nA_n)t^3\\
+   &\quad +(B_n^2+2A_nC_n)t^4+\cdots .
+\end{align*}
+A term of degree $j$ comes from each pair of positive degrees
+$k,j-k$. Including the linear and parameter terms of
+\eqref{eq:sa-perturb-recurrence} yields
+\begin{equation}
+ a_{n+1,j}=2z_n^\star a_{n,j}
+  +\sum_{k=1}^{j-1}a_{n,k}a_{n,j-k}
+  +\begin{cases}1,&j=1,\\0,&j>1.\end{cases}
+ \label{eq:sa-general-coeff}
+\end{equation}
+The sum is empty for $j=1$. The first three instances are
 \begin{align}
   A_{n+1} &= 2\,z_n^\star\,A_n + 1,
     \label{eq:sa-A} \\
@@ -167,6 +196,21 @@ The exact expression has one additional term $(\Delta c)^4$.
 At $\Delta c=0.001$, these give $0.001000998$ and
 $0.001000998001$, respectively, showing both how skipping works and what
 truncation discards.
+
+For a truncation at degree $m$ and $|t|\le r$, the exact
+remainder obeys
+\[
+ \left|\Delta z_N-\sum_{j=1}^m a_{N,j}t^j\right|
+ \le \sum_{j>m}|a_{N,j}|r^j.
+\]
+Computing the right side directly can require the omitted
+coefficients. The first $m$ coefficients can be propagated without
+them because \eqref{eq:sa-general-coeff} never reads a higher degree
+than the one being updated. The convolution uses
+$\sum_{j=1}^m(j-1)=m(m-1)/2$ ordered products per step before
+exploiting symmetry. Horner evaluation at a pixel then takes work
+linear in $m$. An effective skip requires an economical way to
+control the remainder and to account for any relevant earlier escape.
 
 \paragraph{Why the implementation uses linear approximation.}
 SA and linear approximation (BLA~v1, LA~v2) address the same
@@ -208,8 +252,10 @@ In renderers that use the glitch-detection workflow described in
 \cref{subsec:glitch-detection}, a single reference orbit may not serve
 all pixels well.  The multi-reference approach addresses this by
 computing reference orbits at multiple locations and assigning each pixel
-to the best available reference---the one that minimizes $|\Delta z_n|$
-at the iteration where the perturbation is most stressed.
+to an available reference. Minimizing $|\Delta z_n|$ at a
+particularly sensitive iteration is one possible objective. Measuring
+that quantity for every reference and every pixel could itself
+require much of the work that the selection is intended to save.
 
 Multi-reference rendering typically proceeds iteratively:
 \begin{enumerate}
@@ -218,7 +264,7 @@ Multi-reference rendering typically proceeds iteratively:
   \item Compute a new reference orbit centered on a glitched pixel's
         location.
   \item Re-render only the glitched pixels using the new reference.
-  \item Repeat until no glitches remain.
+  \item Repeat while flagged pixels remain and the correction budget permits.
 \end{enumerate}
 
 Per-pixel rebasing (\cref{sec:perturb-only-rebase}) reduces the need for
@@ -233,9 +279,12 @@ weighed against that benefit.  The approach is discussed in
 \subsection{Smooth (Continuous) Iteration Count}
 \label{subsec:smooth-coloring}
 
-Standard escape-time coloring uses integer iteration counts, producing
-visible banding in the rendered image.  The \emph{smooth iteration
-count} eliminates this artifact by computing a fractional escape count.
+An integer escape count changes by one when a sample crosses a
+level set of the bailout test. If a palette assigns noticeably
+different colors to the two integers, the transition appears as
+a band. The magnitude by which an orbit overshoots the bailout
+contains additional information about when it crossed that level.
+A smooth count uses this information to interpolate between levels.
 
 One common convention for the smooth count is
 \begin{equation}
@@ -246,23 +295,32 @@ One common convention for the smooth count is
 where $n$ counts completed recurrence steps and $z_n$ is the corresponding
 escaped orbit value.  The $+1$ and any other additive constant define the
 palette's indexing convention; they do not affect the removal of bands.
-The derivation rests on the potential function
-$G(c) = \lim_{k\to\infty} \log|z_k| / 2^k$, which is continuous across
-the exterior of the Mandelbrot set.  The escape time is related to the
-level set $G(c) = \log R / 2^n$; interpolating between successive
-iterates yields the fractional part.
-
-A threshold-aligned convention for a general bailout radius $R>1$ is
+The exterior escape potential in the normalization used here is
+$G(c)=\lim_{j\to\infty}2^{-j}\log|z_j|$, with natural logarithms.
+It is continuous on the exterior. For sufficiently large $|z_j|$,
+\[
+ \log|z_{j+1}|=2\log|z_j|+\log|1+c/z_j^2|
+                      \approx 2\log|z_j|.
+\]
+Neglecting the last term gives $\log|z_{n+k}|\approx2^k\log|z_n|$.
+Dividing by $2^{n+k}$ explains the approximate invariance of
+$2^{-n}\log|z_n|$. Interpolating this growth model to a real
+crossing time $s$ for a radius $R>1$ gives
+\begin{align*}
+ \log R&\approx2^{s-n}\log|z_n|,\\
+ s-n&\approx\log_2(\log R)-\log_2(\log|z_n|).
+\end{align*}
+The threshold-aligned convention is consequently
 \begin{equation}
   n_{\text{smooth},R} = n
     - \frac{\log\!\bigl(\log|z_n|/\log R\bigr)}{\log 2}.
   \label{eq:smooth-iter-general}
 \end{equation}
 
-The expression gives $n$ when $|z_n|=R$ and differs from
-\eqref{eq:smooth-iter} by a constant.  To derive it, neglect $c$ after
-escape so that $\log|z_{n+k}|\approx2^k\log|z_n|$, then solve for the
-fractional time at which this growth would cross $R$.
+At $|z_n|=R$ the logarithm of the ratio is zero and the result
+equals $n$. Subtracting \eqref{eq:smooth-iter} leaves the constant
+$\log_2(\log R)-1$. A different logarithm base in the inner
+logarithms of the ratio cancels.
 For $R=2$ and $|z_n|=4$, it gives $n-1$.  One further idealized square
 produces $|z_{n+1}|=16$, giving $(n+1)-2=n-1$ again: the smoothed
 count is approximately independent of which later iterate is sampled.
@@ -289,9 +347,22 @@ A commonly used potential-over-gradient distance scale is
   \label{eq:distance-estimate}
 \end{equation}
 where $z'_n = \partial z_n / \partial c$ is the \emph{pixel} orbit
-derivative after escape.  Taking $G\approx2^{-n}\log|z_n|$ gives a
-gradient magnitude approximately $2^{-n}|z'_n|/|z_n|$; dividing $G$ by
-that magnitude cancels $2^{-n}$ and yields \eqref{eq:distance-estimate}.
+derivative after escape.  To derive the expression, set $G_n=2^{-n}\log|z_n(c)|$ with
+$z_n\ne0$. For a small complex change $t$,
+\begin{align*}
+ G_n(c+t)-G_n(c)
+ &=2^{-n}\log\left|1+\frac{z'_n}{z_n}t+O(|t|^2)\right|\\
+ &=2^{-n}\Re\left(\frac{z'_n}{z_n}t\right)+O(|t|^2).
+\end{align*}
+The largest directional derivative over unit directions equals
+$2^{-n}|z'_n|/|z_n|$, attained by aligning the direction with the
+conjugate of $z'_n/z_n$. Extrapolating the linear model toward
+the zero level gives, for $z'_n\ne0$,
+\[
+ \frac{G_n}{|\nabla G_n|}
+ =\frac{2^{-n}\log|z_n|}{2^{-n}|z'_n|/|z_n|}
+ =\frac{|z_n|\log|z_n|}{|z'_n|}.
+\]
 The scale is not the exact shortest distance.  Other conventions multiply it
 by two to approximate an upper distance bound; rigorous bounds require their
 stated analytic conditions and a sufficiently accurate escaped orbit
@@ -312,8 +383,8 @@ Applications of the distance estimator include:
 \begin{itemize}
   \item Anti-aliased boundary rendering, where pixels near $\partial
         \mathcal{M}$ receive a smooth opacity falloff.
-  \item Resolution-independent thin-filament rendering, ensuring that
-        fine structures are visible regardless of pixel density.
+  \item Thin-filament rendering, with the distance scale compared to the
+        sample pitch to control the apparent width of fine structures.
   \item 3D height-field visualization, using $d(c)$ as a height value
         to produce surface renders of the set.
 \end{itemize}
@@ -349,10 +420,18 @@ Several interior coloring techniques exploit this structure:
         distance estimator (\cref{subsec:distance-estimation}).
 \end{itemize}
 
-For a cycle $z_0^*,\ldots,z_{p-1}^*$, the multiplier is
-$\lambda=\prod_{k=0}^{p-1}2z_k^*$.  A small displacement after one
-cycle is approximately multiplied by $\lambda$, so $|\lambda|<1$
-explains attraction.  At $c=0$, the fixed point $0$ has multiplier zero;
+Let $\zeta_0,\ldots,\zeta_{p-1}$ be the points of the cycle,
+with $\zeta_p=\zeta_0$. At fixed $c$ the derivative of one update
+with respect to its input is $2z$. The chain rule gives
+\[
+ \lambda=(f_c^p)'(\zeta_0)=\prod_{j=0}^{p-1}2\zeta_j,\qquad
+ f_c^p(\zeta_0+u)-\zeta_0=\lambda u+O(|u|^2).
+\]
+For $|\lambda|<1$ the linear contraction dominates the quadratic
+remainder for sufficiently small $u$. The multiplier differentiates
+with respect to the starting state. The derivative in
+\eqref{eq:dzdc-def} varies the parameter at each step and includes
+the additional term $+1$.  At $c=0$, the fixed point $0$ has multiplier zero;
 at $c=-1$, the cycle $0,-1$ also has multiplier zero.  Both remain
 unescaped, but period coloring distinguishes them.
 
@@ -362,11 +441,12 @@ without proving a mathematical cycle; numerical attracting-cycle detection
 needs tolerance and multiplier checks.  Near a neutral cycle, convergence
 can be too slow for a short iteration budget.
 
-\FractalShark{}'s Feature Finder (\cref{sec:feature-finder}) already
-detects periods via Newton's method on the equation $z_p(c) = 0$; the
-same period information could be used for interior coloring if the
-detection logic were extended to run during rendering rather than as a
-separate offline tool.
+The Feature Finder (\cref{sec:feature-finder}) searches for
+component centers via $z_p(c)=0$. A center can supply a candidate
+period for nearby samples. A general interior sample need only
+converge to an attracting cycle, so requiring its critical point to
+return exactly to zero would miss such samples. Interior coloring
+would need a per-sample test for convergence and period.
 
 % -----------------------------------------------------------
 \subsection{Boundary Tracing}
@@ -395,6 +475,14 @@ similarly enclosed filaments or islands.  A reliable implementation therefore
 needs additional interior probes, subdivision, or region-specific bounds
 before filling unsampled pixels.
 
+For a rectangular region $w$ by $h$ with both dimensions at least
+two, its border contains $2w+2h-4$ samples. A $100\times100$
+region therefore has 396 border samples and 9,604 interior samples.
+The difference is the largest possible saving in orbit evaluations
+if the interior is known to be uniform. Every additional probe and
+subdivision reduces the saving. The example explains the attraction
+of the method and why the evidence needed for filling matters.
+
 \paragraph{Trade-offs.}
 Flood-filling one constant count suits integer escape-time coloring.
 For smooth coloring (\cref{subsec:smooth-coloring}), equal integer counts
@@ -414,12 +502,12 @@ additional responsibilities.  An overview of the algorithm is given in
 \subsection{Histogram Equalization}
 \label{subsec:histogram-equalization}
 
-At deep zooms, iteration count distributions are highly skewed: most
-pixels cluster around similar counts, with a long tail of rare high
-values.  Standard palette cycling maps iteration counts to colors via
-modular indexing, which wastes most of the color palette on the
-infrequent tail values and compresses the visually dominant range into a
-narrow band.
+Some views concentrate most escaped counts in a narrow interval
+and have a long tail of infrequent values. Modular coloring assigns
+equal index increments to equal count increments, independent of
+frequency. A cluster of counts can therefore occupy a small part
+of a palette, while counts separated by a complete palette cycle
+receive the same color.
 
 \emph{Histogram equalization} addresses this by redistributing the
 palette according to the actual distribution of iteration counts:
@@ -429,8 +517,14 @@ palette according to the actual distribution of iteration counts:
   \item Compute the cumulative distribution function
         $\mathrm{CDF}(k) = \sum_{j \le k} H(j) \big/ \sum_j H(j)$.
   \item Map each pixel's iteration count~$k$ to the color at palette
-        index $\mathrm{CDF}(k)$.
+        coordinate $\mathrm{CDF}(k)$.
 \end{enumerate}
+For a palette of $L$ entries, one discrete convention uses
+$i(k)=\lfloor(L-1)\mathrm{CDF}(k)\rfloor$. The factor $L-1$
+makes the largest occupied bin select the last valid entry. When
+there are no escaped samples the denominator vanishes, so the
+exterior mapping is unnecessary and only the interior color is used.
+
 For example, four exterior pixels with count $10$, two with count $20$, and
 two with count $50$ give $\mathrm{CDF}(10)=1/2$,
 $\mathrm{CDF}(20)=3/4$, and $\mathrm{CDF}(50)=1$.
@@ -448,15 +542,15 @@ ranges may require binned or sparse histograms rather than one counter per
 possible count.  A changing per-frame CDF can also change colors during a
 zoom animation, motivating a stable shared distribution.  The technique is
 independent of the iteration algorithm and can be combined
-with smooth coloring (\cref{subsec:smooth-coloring}) for even better
-results.  A general discussion of histogram-based coloring appears in
+with smooth coloring (\cref{subsec:smooth-coloring}) by binning
+fractional counts.  A general discussion of histogram-based coloring appears in
 \cite{WikipediaPlottingAlgorithms}.
 
 The techniques surveyed in this chapter represent a broader landscape of
 fractal rendering optimizations beyond those currently implemented in
 \FractalShark{}.  Of the approaches discussed, rebasing (over glitch
 correction), linear approximation (over series approximation), and
-NTT-based multiplication (over Karatsuba) have directly shaped the
+NTT-based GPU multiplication have directly shaped the
 system's present architecture, as detailed in the preceding chapters.
 The remaining techniques---smooth coloring, distance estimation,
 interior rendering, boundary tracing, and histogram

@@ -1,8 +1,13 @@
 \section{Periodic Point Detection (Feature Finder)}
 \label{sec:feature-finder}
 
-For the endpoint error bounds and the conditions that certify a
-center of a specified least period, see
+Reference generation in \cref{subsec:ref-orbit-periodicity} asks
+whether a particular orbit returns close enough to zero to shorten
+the reference. Feature location reverses the question. Given a
+candidate return index, which nearby parameter would make the return
+exact? The derivative used to estimate sensitivity now determines
+a correction to the parameter. The endpoint bounds and conditions
+for certifying a specified least period appear in
 \cref{sec:feature-finder-proofs}.
 
 Given a viewer location and a search radius, \FractalShark{} can automatically
@@ -53,13 +58,21 @@ Locating these nuclei is useful for several reasons:
 \item \textbf{Automatic navigation.}  Given a user click, the finder can snap
   to a candidate mini-brot center and report its period and estimated scale,
   enabling one-click deep-zoom targeting.
-\item \textbf{Scale estimation.}  The derivative $\partial z_p/\partial c$ at
-  the nucleus determines the local magnification scale of the mini-brot
-  relative to the full set, which informs precision requirements for rendering.
+\item \textbf{Scale estimation.}  The parameter derivative $d_p$ and the
+  product $w_p$ along the cycle together determine a local scale
+  (\cref{subsec:ff-intrinsic-radius}). The scale informs the choice
+  of viewport and the precision needed to represent it.
 \end{itemize}
 At extreme zoom depths the nucleus coordinates may require thousands of bits of
 precision, so the finder must combine fast low-precision search with
 high-precision refinement.
+
+The divisor condition follows from determinism. If the first
+positive return is $m$ and $p=km+r$ with $0\le r<m$, then
+$z_p=z_r$. A return $z_p=0$ forces $r=0$ by minimality of $m$.
+Conversely, every multiple of $m$ is a return. A small numerical
+residual at $p$ must therefore be interpreted together with the
+possibility of earlier returns.
 
 \subsection{Design and implementation}
 \label{subsec:ff-design}
@@ -69,10 +82,10 @@ high-precision refinement.
 parameterized by the iteration-count type (\code{uint32\_t} or
 \code{uint64\_t}), the working floating-point type~$T$, and a
 \code{PerturbExtras} tag that selects compression behavior.  It inherits
-convenience typedefs from \code{TemplateHelpers} and defines a nested
-\code{Params} struct with tunable constants (maximum Newton iterations,
-relative step tolerances $2^{-40}$ and $2^{-80}$, an optional absolute
-residual accept threshold, and a print flag).
+convenience types from \code{TemplateHelpers}. Its \code{Params}
+structure controls the Phase~A iteration limit (32 by default),
+one relative tolerance shared by the step and residual tests, and
+a flag for printing the result.
 
 \paragraph{Evaluator policies (strategy pattern).}
 Phase~A must iterate the critical orbit to detect the period and compute
@@ -88,43 +101,48 @@ derivatives.  Three evaluator structs encapsulate this:
   perturbation for the remaining tail.
 \end{itemize}
 Each evaluator exposes a single templated method \code{Eval<FindPeriod>}.
-When \code{FindPeriod=true}, it searches for the smallest $n$ at which a
-periodicity trigger fires; when \code{FindPeriod=false}, it evaluates at a
-known period and returns the residual, $\partial z/\partial c$, and
-$z_{\mathrm{coeff}}$.
+With \code{FindPeriod=true}, the first successful test at an
+\emph{examined} index supplies a candidate period. Direct and PT
+searches examine individual updates. LA can pass over a return inside
+an accepted block. If no block endpoint triggers the test, a usable
+partial LA state continues in PT with its derivative and accumulated
+index. An invalid or uncertain LA state instead causes a fresh PT
+search. For a known period (\code{FindPeriod=false}), the LA evaluator
+uses PT from the beginning to recover the residual, derivative, and
+product $w_p$ needed for the scale. The placeholder product in the
+LA search result never determines that scale.
 
 \paragraph{Common Newton loop.}
-All three \code{FindPeriodicPoint} overloads delegate to
-\code{FindPeriodicPoint\_Common},
-which:
-\begin{enumerate}
-\item Calls the evaluator with \code{FindPeriod=true} to obtain a candidate
-  period~$p$.
-\item Applies an initial Newton correction
-  $c \leftarrow c - z_p / (\partial z_p/\partial c)$ in high precision
-  (the canonical $c$ is maintained as a \code{HighPrecision} value and
-  projected to $T$ for each evaluation).
-\item Runs up to \code{MaxNewtonIters} Newton steps in $T$-space, stopping when
-  either
-  $|\Delta c|^2 \le |c|^2 \cdot (2^{-40})^2$ (relative step) or
-  $|z_p|^2 \le |c|^2 \cdot (2^{-40})^2$ (relative residual).
-\item Performs a final correction pass and stores the result as a
-  \code{PeriodicPointCandidate} inside \code{FeatureSummary}, along with the
-  MPF precision needed for Phase~B.
-\end{enumerate}
+The three \code{FindPeriodicPoint} overloads delegate to
+\code{FindPeriodicPoint\_Common}. After the period search, the
+solver forms a Newton correction in the working type and subtracts
+it from the \code{HighPrecision} coordinates. It can increase the
+coordinate precision to retain a small correction. The next evaluation
+uses a fresh projection. For PT and LA, subtracting the reference
+coordinates before converting the offset preserves displacements
+that could disappear in a subtraction of rounded absolute values.
+
+The solver then allows up to \code{MaxNewtonIters} further corrections.
+The stopping tests in \cref{subsubsec:ff-outer} apply to this loop.
+A final Newton correction and a new evaluation supply the residual
+and scale. The solver rejects a candidate outside the original
+search disk or with a zero scale denominator. An accepted
+\code{PeriodicPointCandidate} in \code{FeatureSummary} includes
+the working precision requested for Phase~B.
 
 \paragraph{Phase~B: MPF refinement (\code{RefinePeriodicPoint\_HighPrecision}).}
 The method retrieves the candidate from \code{FeatureSummary}, converts
 its coordinates to GMP \code{mpf\_t} at the candidate's stored precision,
 and calls the Imagina-style mixed Newton--Halley polisher described in
 \cref{subsec:ff-newton,subsec:ff-halley,subsec:ff-mixed-prec}.  On
-completion the refined coordinates are written back to \code{FeatureSummary}
-and the candidate is marked as refined.
+acceptance the caller publishes the refined coordinates and period
+and marks the candidate as refined. The displayed residual and intrinsic
+radius retain their Phase~A values.
 
 \paragraph{Parallel orbit evaluation.}
 The high-precision forward evaluation
 (\code{Evaluate\-Critical\-Orbit\-And\-Derivs}) must perform several large
-\code{mpf\_mul} operations per iteration.  To overlap these, the code spawns
+\code{mpf\_mul} operations per iteration.  To overlap these, the multithreaded CPU evaluator spawns
 seven spin-based worker threads (four for derivative-precision products,
 three for coordinate-precision products).  Workers spin on per-slot
 \code{std::atomic\allowbreak<uint64\_t>} generation counters;
@@ -166,8 +184,14 @@ $F(c-\Delta c)\approx F(c)-F'(c)\Delta c$.  Setting that model to zero
 gives the correction in \eqref{eq:ff-newton-step}; another complete orbit
 evaluation then checks the new candidate rather than assuming the linear
 model was exact.
-Writing $z_p = z_x + i\,z_y$ and $\partial z_p/\partial c = d_x + i\,d_y$,
-the complex division expands to:
+For $z_p=z_x+iz_y$ and $F'=d_x+id_y\ne0$, multiplying numerator
+and denominator by the conjugate gives
+\[
+ \frac{z_x+iz_y}{d_x+id_y}
+ =\frac{(z_x+iz_y)(d_x-id_y)}{(d_x+id_y)(d_x-id_y)}
+ =\frac{(z_xd_x+z_yd_y)+i(z_yd_x-z_xd_y)}{d_x^2+d_y^2}.
+\]
+The two real corrections are
 \begin{align}
 \Delta c_x &= \frac{z_x\,d_x + z_y\,d_y}{d_x^2 + d_y^2}, \\[4pt]
 \Delta c_y &= \frac{z_y\,d_x - z_x\,d_y}{d_x^2 + d_y^2}.
@@ -195,19 +219,44 @@ undefined; near a simple root is an essential assumption.
 A starting point near $c=0$ can instead converge to the lower-period root.
 
 \paragraph{Convergence.}
-Standard Newton--Raphson converges quadratically near a simple root.  The
-Phase~A loop in \code{FindPeriodicPoint\_Common} uses two independent
-stopping criteria, whichever triggers first:
-\begin{enumerate}
-\item \emph{Relative step:}
-  $|\Delta c|^2 \le |c|^2 \cdot \epsilon_{\mathrm{step}}^2$
-  with $\epsilon_{\mathrm{step}} = 2^{-40}$.
-\item \emph{Relative residual:}
-  $|z_p|^2 \le |c|^2 \cdot \epsilon_{\mathrm{diff}}^2$
-  with $\epsilon_{\mathrm{diff}} = 2^{-40}$.
-\end{enumerate}
-An optional absolute residual accept (\code{Eps2Accept}) provides a third
-early-out that can be enabled via \code{Params}.
+For a simple root $c^*$, let $e=c-c^*$, $a=F'(c^*)\ne0$ and
+$b=F''(c^*)/2$. Taylor expansion gives
+\[
+ F(c)=ae+be^2+O(e^3),\qquad F'(c)=a+2be+O(e^2).
+\]
+The next error can be obtained without expanding a reciprocal,
+\[
+ e_{\rm next}=\frac{eF'(c)-F(c)}{F'(c)}
+  =\frac{be^2+O(e^3)}{a+O(e)}
+  =\frac{b}{a}e^2+O(e^3).
+\]
+The constant and the neighborhood in which the expansion is useful
+depend on the root. A finite solver must decide when to stop using
+observable quantities, since $e$ itself is unknown.
+
+\paragraph{Phase~A stopping tests.}
+Define the working coordinate $u(c)=c$ for direct iteration and
+$u(c)=c-c_\star$ for PT and LA, where $c_\star$ is the reference
+parameter. The default \code{RelStepTol} is $\tau=2^{-20}$ for a
+\code{float} subtype and $2^{-40}$ otherwise. At iterate $c_k$,
+the loop tests the residual before forming another correction.
+If it takes a step $s_k=F(c_k)/F'(c_k)$, the step test uses the
+updated coordinate $c_{k+1}=c_k-s_k$. The respective stopping
+conditions are
+\[
+\begin{aligned}
+ |F(c_k)|^2 &\le \tau^2 |u(c_k)|^2,\\
+ |s_k|^2    &\le \tau^2 |u(c_{k+1})|^2 .
+\end{aligned}
+\]
+For example, if $|c_k|\approx1$ and $|c_k-c_\star|=2^{-80}$,
+the PT residual threshold in magnitude is $2^{-80}\tau$, whereas
+the direct threshold is approximately $\tau$. When the projected
+offset is zero the relative test requires a zero left-hand side.
+There is no separate absolute residual threshold. If both components
+of the projected offset remain unchanged after an update, the loop
+also stops. Stagnation in the working type need not imply convergence
+at the precision used for refinement.
 
 \paragraph{Period detection trigger.}
 Before Newton iteration begins, the evaluator must identify the candidate
@@ -220,11 +269,19 @@ radius.  Write $d_n=\partial z_n/\partial c$ for the derivative at the
 current scan index.  The inequality is equivalent to $|z_n/d_n|<R$ when
 $d_n\ne0$: the linearized Newton displacement for a return at iteration $n$
 fits inside the search radius.  It proposes a candidate rather than proving that a root lies there.
-The test detects the moment the orbit passes close to the origin
-relative to the local stretching factor $|\partial z/\partial c|$, which is
-characteristic of near-periodic behavior.  A dynamic tightening mechanism
-(implemented in the \code{PeriodicityPP} helper) progressively shrinks the
-effective $R^2$ during the scan to reduce false triggers.
+The direct scan uses a fixed $R$. PT and LA initialize
+\code{PeriodicityPP} with $R_0=R$ and tighten the radius after
+an unsuccessful test. For $d_n\ne0$, a positive smaller candidate
+replaces the previous squared radius according to
+\[
+ R_{\rm next}^2=\min\left(R_{\rm current}^2,
+                      \frac{|z_n|^2}{16|d_n|^2}\right).
+\]
+The factor $1/16$ is the square of the radius factor $1/4$.
+For example, a miss with $|z_n/d_n|=2R_{\rm current}$ halves
+the search radius for subsequent tests. An examined squared norm
+above 4096 ends a direct or PT scan before the period test.
+In LA it requests a fresh PT search.
 
 \subsubsection{Inner loop: forward evaluation}
 \label{subsubsec:ff-inner}
@@ -278,30 +335,29 @@ effective $R^2$ during the scan to reduce false triggers.
           label={[font=\scriptsize\bfseries]above:Outer loop (CPU)}] {};
   \end{scope}
 \end{tikzpicture}
-\caption[Newton--Raphson two-level loop structure]{Newton--Raphson two-level loop structure.  The outer loop
-  (left) updates the candidate~$c$ via Newton steps on the CPU.  Each
-  step calls the inner loop (right), which iterates $p$~times to
-  evaluate $z_p$, $\mathit{dzdc}_p$, and $d2_p$ at three different
-  precision levels. All right-hand sides use the previous iteration's state.
-  The inner loop is the computational bottleneck and
-  the target for GPU acceleration.}
+\caption[Newton--Raphson two-level loop structure]{Newton--Raphson two-level loop structure.  The left panel shows the Newton update on the host. Refinement
+can also use the Halley correction in \eqref{eq:ff-halley-step}.
+The right panel shows the CPU precision assignments for a fresh
+evaluation of $p$ steps. All three right-hand sides read the same
+old state. The GPU shares one high-precision width between the orbit
+and first derivative and uses a 24-bit significand for $d2$.}
 \label{fig:newton-loops}
 \end{figure}
 
-Each Newton step requires evaluating $F(c) = z_p(c)$ and its first two
-derivatives at the current guess~$c$, as shown in \cref{fig:newton-loops}.
-This evaluation is done by iterating the
-critical orbit from $z_0 = 0$ for exactly $p$~steps, accumulating three
-quantities simultaneously at \emph{different precision levels}:
+An ordinary Newton correction needs $F(c)$ and $F'(c)$. The
+high-precision refinement in \cref{fig:newton-loops} additionally
+evaluates $F''(c)$ for the Halley decision and the stopping estimate.
+The CPU evaluator advances three quantities over the same $p$ steps,
+with the following precision assignments.
 
 \begin{enumerate}
 \item \textbf{Orbit} ($z$) --- \emph{coordinate precision} (\code{mpf\_t},
   hundreds to tens of thousands of bits):
   $z_{n+1} = z_n^2 + c$.
 \item \textbf{First derivative} ($\partial z/\partial c$, written
-  $\mathit{dzdc}$) --- \emph{derivative precision} (\code{mpf\_t}, a
-  separately selected precision $P_d$, typically reduced relative to $P_c$
-  but not always bounded by it; see \cref{subsec:ff-mixed-prec}):
+  $\mathit{dzdc}$) uses a separately selected precision $P_d\le P_c$
+for the product and sum temporaries (\cref{subsec:ff-mixed-prec}).
+The recurrence is
   $\mathit{dzdc}_{n+1} = 2\,z_n \cdot \mathit{dzdc}_n + 1$.
 \item \textbf{Second derivative} ($\partial^2 z/\partial c^2$, written
   $d2$) --- \emph{low precision} (\code{HDRFloat<double>}, ${\sim}53$-bit
@@ -320,16 +376,18 @@ Newton example without differentiating a large degree-$2^{p-1}$ polynomial.
 
 The second derivative is deliberately kept at low precision because it
 enters the Halley correction factor (\cref{subsec:ff-halley}) and a local
-error proxy (\cref{eq:ff-err}), rather than the coordinate recurrence.
+error proxy \eqref{eq:ff-err}, rather than the coordinate recurrence.
 The gate and stop decision compare exponents of quantities formed from it;
 the Halley correction itself also depends on its mantissa and phase.
 The usefulness of a 24- or 53-bit approximation therefore depends on the
 conditioning of the derivative recurrence, as analyzed in
 \cref{subsec:ff-halley}.
-The $z$ and $\mathit{dzdc}$ values are truncated to low-precision
-\code{HDRFloat} before entering the $d2$ recurrence---the $d2$
-computation never touches the high-precision \code{mpf\_t}
-representation.
+The CPU evaluators copy $z$ into derivative-precision scratch space
+and extract the real and imaginary components of that copy and the
+first derivative with \code{mpf\_get\_d}. Each value thus passes
+through an ordinary \code{double} before entering the HDR recurrence.
+A component lost in that conversion cannot be recovered by the wide
+exponent used for subsequent arithmetic.
 
 After $p$~iterations the outputs $z_p$, $\mathit{dzdc}_p$, and $d2_p$ are
 returned to the outer loop.
@@ -419,12 +477,15 @@ $d2$ ($2(\mathit{dzdc}^2 {+} z {\cdot} d2)$) & low-prec HDR &
 \end{center}
 
 \noindent
-``Muls'' in the table are full CPU $N \times N$ multiplications
-(\code{mpf\_mul})---the dominant cost at large precision.
-``$\times 2$'' denotes an $O(N)$ scaling by~two, and ``Add/subs'' includes
-constant additions.  The ``HP total'' row counts only the high-precision
-coordinate and first-derivative work; the $d2$ row contributes only cheap
-low-precision operations.
+``Muls'' in the first two rows count general \code{mpf\_mul} calls.
+The orbit row uses coordinate-precision destinations. The derivative
+row uses derivative-precision products of $2z$ and the old derivative.
+Multiplication by two is counted separately. The HDR row counts
+scalar operations at the reduced precision. For example, forming
+$\mathit{dzdc}^2$ needs three products and one doubling, while
+$z\cdot d2$ needs four products. A final doubling of each sum gives
+seven products and three doublings in all. The high-precision total
+excludes that row.
 
 The multithreaded CPU evaluator dispatches the seven expanded products to
 seven spin-based worker threads (\cref{subsec:ff-threading}).  The fused v2 GPU
@@ -476,7 +537,7 @@ between the existing cooperative-grid boundaries but does not add an independent
 high-precision pipeline.
 
 A leader thread separately computes the second-derivative update
-(\cref{eq:ff-d2-ri}) in approximately 24-bit \code{HDRFloat<float>} arithmetic from
+\eqref{eq:ff-d2-ri} in approximately 24-bit \code{HDRFloat<float>} arithmetic from
 truncated copies of the current $z$ and $\mathit{dzdc}$.  This inexpensive
 update precedes the fused high-precision phases and does not introduce another
 cooperative-grid dependency.
@@ -507,27 +568,26 @@ refined candidate (\cref{subsec:reference-orbit-proof-gpu}).
 \label{subsec:ff-halley}
 
 The second derivative $F'' = \partial^2 z_p/\partial c^2$ is computed during
-every forward evaluation, even when the Halley step itself is not taken.  This
-is because $F''$ serves two distinct purposes in the refinement loop:
+every forward evaluation. Even when the solver selects a Newton step,
+the stopping rule still needs curvature information. The two uses of
+$F''$ enter at different points in refinement.
 
 \begin{enumerate}
-\item \textbf{Halley correction.}  When the Halley gate (\cref{eq:ff-halley-gate})
+\item \textbf{Halley correction.}  When the Halley gate \eqref{eq:ff-halley-gate}
   is satisfied, $F''$ enables a cubic-convergence step that can save expensive
   forward evaluations compared to plain Newton (see below).
 \item \textbf{Error estimator.}  The stopping criterion
-  (\cref{eq:ff-err}) uses $|F''|^2$ to estimate the local coordinate error
+  \eqref{eq:ff-err} uses $|F''|^2$ to estimate the local coordinate error
   after a step.  It avoids an extra complete orbit evaluation solely to
   obtain a new residual; the estimate remains a numerical proxy.
 \end{enumerate}
 
-Because $F''$ is carried in \code{HDRFloat} (${\sim}53$~bits of
-mantissa on the CPU path, ${\sim}24$~bits on the GPU path; both with a
-wide exponent), it adds only cheap low-precision arithmetic to
-the forward evaluation: a few \code{HDRFloat} multiplies and additions per
-iteration of the period loop, compared with the expensive \code{mpf\_t}
-multiplies needed for $z$ and $\partial z/\partial c$.  The cost is therefore
-negligible relative to the rest of the evaluation, making it worthwhile to
-compute unconditionally.
+The CPU uses an HDR mantissa of approximately 53 bits for the
+second derivative and the GPU uses approximately 24 bits. Its
+per-step work therefore consists of a few fixed-width operations
+alongside the high-precision products for $z$ and $d$. The relative
+cost decreases as the high-precision operands grow, which motivates
+computing the second derivative even on steps that use Newton.
 
 Phase~B optionally upgrades from Newton to Halley iteration for cubic
 convergence.  The Halley step for $F(c) = z_p(c)$ is
@@ -559,19 +619,34 @@ D_x &= 2\,(f'^2_x - f'^2_y) - (f_x\,f''_x - f_y\,f''_y), \\
 D_y &= 2\,(2\,f'_x\,f'_y) - (f_x\,f''_y + f_y\,f''_x).
 \end{align}
 The numerator $N = 2\,F\,F'$ is a complex product, and the final step
-$\Delta_H = N / D$ is a complex division as in \cref{eq:ff-newton-step}.
+$\Delta_H = N / D$ is a complex division as in \eqref{eq:ff-newton-step}.
+
+\paragraph{Cancellation of the quadratic error.}
+Use the local expansion above and put $h=F'''(c^*)/6$. For small
+$e$, $F=ae+be^2+he^3+O(e^4)$. Substitution into the numerator
+$N$ and denominator $D$ of \eqref{eq:ff-halley-step} gives
+\begin{align*}
+ N&=2a^2e+6abe^2+(4b^2+8ah)e^3+O(e^4),\\
+ D&=2a^2+6abe+(6b^2+6ah)e^2+O(e^3).
+\end{align*}
+In $eD-N$ the linear and quadratic terms cancel. Since $a\ne0$,
+\[
+ e_{\rm next}=\frac{eD-N}{D}
+ =\left(\frac{b^2}{a^2}-\frac{h}{a}\right)e^3+O(e^4).
+\]
+The local cubic behavior assumes accurate derivatives and a
+denominator bounded away from zero. The implementation must therefore consider both the precision
+of the derivative recurrence and the size of the curvature correction.
 
 \paragraph{Second derivative recurrence.}
 The second derivative $d2 = \partial^2 z/\partial c^2$ is computed by the
 inner loop (\cref{subsubsec:ff-inner}) using the recurrence in
-\cref{eq:ff-d2-ri}.  In the code this quantity is carried as a pair of
+\eqref{eq:ff-d2-ri}.  In the code this quantity is carried as a pair of
 \code{HDRFloat} values (real and imaginary parts), which provide a
 wide exponent range at low mantissa precision---\code{HDRFloat<double>}
 (${\sim}53$-bit) on the CPU path and \code{HDRFloat<float>}
-(${\sim}24$-bit) on the GPU path.  The coordinate-precision
-quantities $z$ and $\partial z/\partial c$ are stored in \code{mpf\_t},
-while $\partial^2 z/\partial c^2$ remains in HDR throughout the forward
-evaluation.  When the Halley step is computed, the HDR second
+(${\sim}24$-bit) on the GPU path.  The host receives $z$ and $\partial z/\partial c$ in
+\code{mpf\_t} buffers and the second derivative in HDR form.  When the Halley step is computed, the HDR second
 derivative is promoted to \code{mpf\_t} at coordinate precision.
 
 \paragraph{Halley gate.}
@@ -605,7 +680,7 @@ At $e=0.001$, this is approximately $1.00300601\times10^{-9}$,
 whereas Newton leaves error approximately $-1.00200401\times10^{-6}$.
 The extra derivative can therefore save a full period-length evaluation.
 
-\paragraph{Is Halley worthwhile given low-precision $F''$?}
+\paragraph{Sensitivity to a reduced second derivative.}
 The second derivative $F''$ is accumulated in \code{HDRFloat}
 throughout the forward evaluation, providing only $b$~bits of
 mantissa (with a wide exponent range): $b \approx 53$ on the CPU path
@@ -622,10 +697,10 @@ The Halley step can be decomposed as
 \end{equation}
 where $\Delta_N = F/F'$ is the Newton step, $\rho = \sqrt{\rho^2} =
 |F|\cdot|F''|/|F'|^2$ is the first-power ratio (the gate criterion checks
-$\rho^2$; the correction factor has magnitude $\rho/2$), and $e^{i\theta}$
+$\rho^2$; the term subtracted from one has magnitude $\rho/2$), and $e^{i\theta}$
 is the complex phase of $F \cdot F'' / (F')^2$.
 
-\paragraph{Why it works: error analysis of the correction factor.}
+\paragraph{Error in the correction factor.}
 Starting from \eqref{eq:ff-halley-decomp}, suppose the computed second
 derivative has a small relative error,
 $\hat{F}'' = F''(1 + \epsilon)$.  A well-conditioned calculation can make
@@ -651,9 +726,18 @@ $\hat{F}''$ instead of $F''$ modifies this ratio by
   \;=\; \frac{F \cdot F'' \epsilon}{2(F')^2}
   \;=\; O(e_k \cdot \epsilon).
 \]
-This quantity is the product of the current error and the $b$-bit truncation noise.
-The resulting Halley step error, relative to the true Halley step, is therefore
-$O(e_k \cdot \epsilon)$, producing a next error of
+The change in the rational correction is particularly transparent
+if $v=FF''/[2(F')^2]$. For nonzero denominators,
+\begin{align*}
+ \hat\Delta_H-\Delta_H
+ &=\Delta_N\left(\frac{1}{1-v-v\epsilon}-\frac{1}{1-v}\right)\\
+ &=\Delta_N\frac{v\epsilon}{(1-v-v\epsilon)(1-v)} .
+\end{align*}
+Near a simple root $v=O(e_k)$ and $\Delta_N=O(e_k)$. When both
+denominators stay away from zero, the relative perturbation of the
+step is $O(|e_k\epsilon|)$ and its absolute perturbation is
+$O(|e_k|^2|\epsilon|)$. Combining the latter with the preceding
+cubic expansion gives
 \[
 e_{k+1}^{\text{(approx Halley)}} \;=\;
   \underbrace{O(e_k^3)}_{\text{true Halley}}
@@ -690,7 +774,7 @@ Thus ${\sim}b$ \emph{normalized} bits mark the crossover in this model;
 the coordinate error may already have approximately $b+\log_2\kappa$
 correct bits.  Strong cancellation or inaccurate $F'$ can change the model.
 
-\paragraph{Empirical confirmation ($b = 53$).}
+\paragraph{Observed convergence with a 53-bit second derivative.}
 Numerical experiments on the period-3 nucleus illustrate this local model
 for the CPU path ($b = 53$, \code{HDRFloat<double>}):
 
@@ -712,26 +796,25 @@ for the CPU path ($b = 53$, \code{HDRFloat<double>}):
 \end{tabular}
 \end{center}
 
-(Correct bits of the period-3 nucleus, starting from the same initial guess.)
-Steps~0--1 show cubic convergence for both Halley variants (ratio
-${\approx}\,3$). At step~2, the 53-bit Halley begins to diverge from the
-full-precision version (173.8 vs.\ 179.6), following its crossover near
-53 normalized bits.  By step~4, the 53-bit Halley's ratio has dropped to
-${\sim}2.1$, approaching quadratic.
+Each row reports estimated correct bits after a correction, starting
+from the same initial guess. Row~0 is the first correction. In the
+Halley columns, $60.4/20.7\approx2.92$ is consistent with early cubic
+convergence. The columns separate at row~2, with 173.8 and 179.6 bits.
+By row~4 the reduced-precision ratio is $854.2/400.6\approx2.13$,
+consistent with the transition toward quadratic convergence.
 
 \paragraph{Net benefit.}
-On the period-3 example, the low-precision Halley reaches 1761~correct bits
-in 6~steps versus Newton's 8~steps for 1624~bits---saving two full forward
-evaluations.  This saving comes from the early cubic burst: by the time the
-method degenerates to quadratic, it already has a ${\sim}3\times$ lead in
-correct bits over Newton, and this lead persists through the later quadratic
-phase.  Such savings are most pronounced when Phase~B starts below the
-${\sim}b$-normalized-bit crossover.  At already-accurate starts, the large cubic lead is
-absent, so the retained benefit is narrower: representative runs show only a
-0--1 outer-iteration advantage in this late regime, while $F''$ still remains
-useful for the Halley gate and error estimator.  For large period~$p$, even
-that one saved forward evaluation still avoids $p$~expensive
-high-precision multiplies.
+Taking 1,600 bits as a common target, the table gives eight Newton
+corrections, six with a 53-bit second derivative, and five with a
+full-precision second derivative. Thus the reduced-precision variant
+saves two forward evaluations in this example. For comparison, by
+row~2 it has accumulated $173.8/51.9\approx3.35$ times as many bits
+as Newton. That early advantage persists even as both methods approach
+quadratic convergence. These are comparisons of correction sequences.
+The production solver also applies the Halley gate, the stopping
+estimate, and a final Newton correction. Starting beyond the crossover
+can reduce the observed saving to zero or one evaluation. Each full
+evaluation still costs $p$ recurrence updates.
 
 \paragraph{Dependence on initial-guess quality.}
 The important starting-point measure is error relative to the local feature
@@ -746,7 +829,7 @@ candidate selection, derivative conditioning, and Phase~A refinement all
 affect the starting error; zoom alone does not determine the iteration saving.
 
 \paragraph{Interpreting the diagnostic metric.}
-The diagnostic ratio $\rho^2$ (\cref{eq:ff-halley-gate}) measures
+The diagnostic ratio $\rho^2$ \eqref{eq:ff-halley-gate} measures
 convergence in a normalized sense rather than counting correct bits of
 the candidate~$c$.  Near a simple root, $F \approx F' e_k$ where
 $e_k = c_k - c^*$, so
@@ -762,8 +845,11 @@ For the period-3 example, $|F''/F'| \approx 2^{2.2}$, giving a small
 $\rho^2$-derived metric understates actual correct bits by approximately
 88~bits in that example.  The normalized metric measures the local
 nonlinearity that controls the model crossover; it is not a count of correct
-coordinate bits.  The implementation reports an exponent-based integer
-approximation to that metric.
+coordinate bits. For a positive reduced ratio with exponent $E$,
+the diagnostic reports $\max(0,\lfloor -E/2\rfloor)$. For example,
+$E=-13$ gives six reported bits. The mantissa would place the
+logarithmic metric in $(6,6.5]$. A zero ratio has no finite
+logarithmic interpretation.
 
 \paragraph{GPU variant ($b = 24$).}
 The GPU NR path (\code{SharkParamsNR}) uses \code{SubType=float},
@@ -775,45 +861,70 @@ latency and register use in the leader thread.  The current implementation
 chooses the cheaper representation; a universal outer-step saving does not
 follow from its mantissa width.
 
-The wide exponent range prevents ordinary native underflow and overflow in
-these auxiliary values.  It does not make their exponent mathematically exact:
-rounding and cancellation can change the computed magnitude, including its
-exponent bin.  The Halley gate and error proxy therefore remain numerical
-decisions, even though their final comparisons use exponents.
+The wide exponent range reduces the risk of overflow and underflow
+after conversion. Rounding, loss of a component during conversion,
+and cancellation can still change the computed magnitude and its
+exponent bin. Both the Halley gate and the error proxy are numerical
+decisions.
 
 \subsection{Mixed-precision refinement}
 \label{subsec:ff-mixed-prec}
 
 The Phase~B polisher (\code{RefinePeriodicPoint}) operates with GMP
 \code{mpf\_t} coordinate arithmetic on the host and a selectable CPU or GPU
-endpoint evaluator.  It uses two distinct high-precision levels to balance cost
-and accuracy, following the strategy used in Imagina.
+endpoint evaluator.  Following the strategy used in Imagina, the CPU evaluator
+selects the derivative working precision separately from the coordinate
+precision. The two requests can coincide.
 
-\paragraph{Coordinate vs.\ derivative precision.}
-The candidate coordinate $c$ and the orbit value $z_p$ are maintained at full
-\emph{coordinate precision} $P_c$ (typically hundreds to tens of thousands of
-bits, determined by the zoom depth).  The derivative
-$\partial z_p/\partial c$ is maintained at a reduced \emph{derivative
-precision} $P_d$ chosen by
+\paragraph{Coordinate and derivative precision.}
+Let $E_{\rm scale}$ be the exponent returned by \code{frexp} for
+the Phase~A scale in \eqref{eq:ff-scale}, so its positive significand
+lies in $[1/2,1)$. Let $P_x$ be the precision of the accepted real
+coordinate in bits. The candidate requests
+\[
+ P_c=\max\{512,\ P_x,\ 256+\max(0,-E_{\rm scale})\}.
+\]
+For a nonzero candidate, $E_c$ denotes the largest component exponent
+estimated by \code{approx\_ilogb\_mpf}. The helper subtracts one from
+the exponent returned by \code{mpf\_get\_d\_2exp} for a nonzero
+component and gives zero components a sentinel below ordinary exponents.
+The host requests the following first-derivative width in bits.
 \begin{equation}\label{eq:ff-deriv-prec}
-P_d = \operatorname{clamp}\!\left(
-  \frac{-E_{\mathrm{scale}} + 32}{4},\;
-  256,\;
-  P_c + E_{\max}^{|c|} + 32
-\right),
+\begin{aligned}
+ P_0 &= \max\left(256,\operatorname{trunc}
+               \left(\frac{32-E_{\rm scale}}4\right)\right),\\
+ P_d &= \min\left(P_0,\ P_c+E_c+32,\ P_c\right).
+\end{aligned}
 \end{equation}
-where $E_{\mathrm{scale}}$ is the base-2 exponent of the scale factor
-$\text{Scale} \approx 1/|w_p \cdot \partial z_p/\partial c|$ and
-$E_{\max}^{|c|}$ is the exponent of $\max(|\Re c|,|\Im c|)$.
-The derivative must be accurate enough for the desired coordinate correction.
-Reducing its precision can lower the cost of four CPU products per orbit step,
-but its rounding error can also limit convergence.  The clamped rule is an
-implementation policy that balances those costs rather than a proof of the
-required derivative accuracy.  Integer precision calculations round the
-intermediate division before clamping.
+Integer division truncates toward zero. Both caps apply \emph{after}
+the lower bound, so the requested width can fall below 256 if the
+coordinate cap is smaller. The formula assumes that the signed cap
+is positive and representable before conversion to the unsigned
+precision type. For example,
+$E_{\rm scale}=-2000$, $P_x=1024$, and $E_c=0$ give $P_c=2256$
+and $P_d=508$ before library rounding. The rule describes a precision
+policy for ordinary nonzero inputs. The zero sentinel is not a
+mathematical logarithm.
+
+The CPU evaluators use $P_d$ for the copy of $z$, its doubling,
+the four derivative products, and their pairwise sums or differences.
+They copy the two components into the $P_c$-bit derivative buffer,
+then add one to its real component. A wider destination preserves the
+computed result without restoring discarded product bits.
+
+The GPU dispatch takes $P_c$, selects a storage bucket of
+$D_{\rm cap}$ 32-bit limbs, and sets the effective limb count to
+\[
+ D=\min\{D_{\rm cap},\max(D_{\rm cap}/2+1,\lceil P_c/32\rceil)\}.
+\]
+The GPU call receives one effective width for its fused
+high-precision arithmetic. The returned first derivative uses
+the same $P_c$-bit host buffer as in CPU evaluation. Lower precision can reduce CPU
+cost and can also limit convergence. Neither policy guarantees the
+accuracy of a particular correction.
 
 \paragraph{Error estimator and stopping criterion.}
-After each step $\Delta c$, the code computes an error proxy entirely in
+After each main-loop step $\Delta c$, the host forms an error proxy in
 \code{HDRFloat<double>}:
 \begin{equation}\label{eq:ff-err}
 \mathrm{err} \;=\;
@@ -839,13 +950,16 @@ second-derivative arithmetic, Halley steps, and finite-precision rounding
 prevent this stop decision from certifying $P_c$ correct bits.
 
 \paragraph{Final correction and accept/reject.}
-After the main loop converges (or exhausts the iteration budget), a single
-additional Newton step is applied as a final correction.  The refined $c$ is
-then checked against the initial seed $c_0$: if
-$|c - c_0|^2 > R^2$ (the squared search radius, carried in \code{mpf\_t}),
-the result is rejected and $c$ is reset to~$c_0$.  This guard prevents the
-iteration from wandering to a distant nucleus outside the user's region of
-interest.
+On a normal run the main loop ends at the exponent test or after
+32 steps. The solver reevaluates the endpoint and applies one final
+Newton correction without the Halley gate. An incomplete evaluation,
+cancellation, or failed division prevents acceptance. The final
+radius check compares the corrected parameter with the \emph{Phase~B
+seed} $c_0$, the candidate accepted by Phase~A. If $|c-c_0|^2>R^2$,
+the solver restores $c_0$ and rejects the result. Phase~A used the
+original search position as its center. The two checks therefore
+bound different displacements. Taken together they imply at most
+$2R$ from the original position by the triangle inequality.
 
 \subsection{Intrinsic radius and scale}
 \label{subsec:ff-intrinsic-radius}
@@ -875,23 +989,32 @@ The quantity is a renderer navigation scale, despite the historical
 ``intrinsic radius'' name; it is not the geometric radius or diameter of a
 hyperbolic component.  At the period-two nucleus $c^*=-1$, $w_2=-2$ and
 $d_2=-1$, giving $\mathrm{Scale}=1/2$ and $r_{\mathrm{int}}=2$.
-The actual period-two bulb, whose cycle multiplier is $4(c+1)$, has
-radius $1/4$ and diameter $1/2$, demonstrating
-the distinction.  The reported scale is stored
-as a \code{HighPrecision} value in \code{FeatureSummary} and can be used by
-the renderer to set an appropriate zoom level or to determine the additional
-bits of precision needed to render the component's interior.
+For comparison, the actual period-two bulb follows by factoring
+the exact return equation,
+\[
+ f_c(f_c(z))-z=(z^2-z+c)(z^2+z+c+1).
+\]
+The first factor accounts for fixed points. For a cycle of least
+period two the roots $z_a,z_b$ of the second factor have product
+$c+1$. The cycle multiplier is $(2z_a)(2z_b)=4(c+1)$, so
+attraction requires $|c+1|<1/4$. The bulb has radius $1/4$ and
+diameter $1/2$. The navigation scale describes the local rescaled
+map, whereas the multiplier locates the boundary of attraction.  In practice Phase~A computes the scale at its final approximate
+candidate. It stores the intrinsic radius as a \code{HighPrecision}
+value in \code{FeatureSummary} for navigation and uses the scale
+exponent to choose the refinement precision in
+\cref{subsec:ff-mixed-prec}.
 
 \subsection{Checkpoint and resume}
 \label{subsec:ff-checkpoint}
 
 High-precision Newton--Raphson refinement can require minutes to hours
 at extreme periods, because each outer step evaluates the critical orbit
-for $p$~iterations at the current working precision.  To avoid losing
-progress when the user aborts (\code{Ctrl+Alt}), closes the
-application, or encounters an error, \FractalShark{} writes periodic
-checkpoints to a file (\code{nr\_checkpoint.txt}) and resumes from the
-most recent checkpoint on the next invocation.
+for $p$~iterations at the current working precision.  With saving enabled, periodic snapshots in
+\code{nr\_checkpoint.txt} limit the amount of work lost on interruption.
+The checkpoint-preserving command leaves an existing file intact.
+The save policy controls writing independently of the compatibility
+test for reading a checkpoint.
 
 \paragraph{Checkpoint contents.}
 Each checkpoint records the current candidate~$c$ (real and imaginary
@@ -904,51 +1027,54 @@ complete phase, and retains the seed and search-radius information needed
 for acceptance checks.  Storing the inner-loop position and its state allows resumption
 \emph{mid-evaluation}, not only at outer-step boundaries.
 
-\paragraph{Asynchronous writer.}
-Converting high-precision \code{mpf\_t} values to decimal strings via
-\code{mpf\_get\_str} and writing them to disk can take non-trivial
-time at high precision.  A dedicated \code{CheckpointWriter} background
-thread accepts \code{CheckpointSnapshot} objects (which own independent
-copies of the \code{mpf\_t} data) and performs the serialization and
-file I/O without blocking the Newton iteration.  The snapshot is
-written to a temporary file and atomically renamed to the checkpoint
-path, ensuring that the on-disk checkpoint is always in a consistent
-state.
+A checkpoint must identify both the outer candidate and the
+position in its inner evaluation. For fixed $c$, let $T_c$ advance
+the triple $(z_n,d_n,q_n)$ once. Saving after $j$ steps preserves
+the decomposition
+\[
+ T_c^p(0,0,0)=T_c^{p-j}\bigl(T_c^j(0,0,0)\bigr).
+\]
+The identity requires a common $c$ and a consistent triple. A
+derivative from step $j-1$ paired with $z_j$ would violate it
+even if every saved number were individually exact.
 
-\paragraph{Save points.}
-Checkpoints are written at two granularities:
-\begin{itemize}
-  \item After an outer Newton step completes and at final-correction phase
-        transitions.
-  \item Periodically during the inner-loop evaluation, via a progress
-        callback that triggers whenever a configurable number of
-        inner iterations have elapsed.
-\end{itemize}
-Both paths route through the same asynchronous writer, so at most one
-background write is in flight at a time.
+\paragraph{Writer and save points.}
+A \code{CheckpointSnapshot} owns independent copies of the arithmetic
+state. A single \code{CheckpointWriter} thread converts the MPF
+values to decimal and writes a temporary file before renaming it.
+The progress callback and completed main-loop steps submit snapshots
+asynchronously. A newer request can replace a pending snapshot.
+A successful final correction queues the complete phase.
+
+Some transitions require an explicit wait. When saving is enabled,
+the solver calls \code{WriteAndWait} before starting a fresh final
+correction and when an interrupted endpoint evaluation returns its
+completed index. The caller waits for the writer to finish that
+request. File creation and I/O can still fail, so an interruption
+does not guarantee that the latest state has reached disk.
 
 \paragraph{Resume.}
-On entry to \code{RefinePeriodicPoint}, the code checks for an existing
-checkpoint file.  If the file exists and its stored period and precision
-match the current request, the saved candidate~$c$ and iteration state
-are loaded and the refinement loop skips ahead to the checkpointed
-position.  If the period or precision do not match (indicating a
-different feature or a re-run at different settings), the checkpoint is
-ignored and refinement starts from scratch.  The endpoint evaluators interpret
-$\code{startIter}=0$ as fresh initialization, setting $z_0=d_0=q_0=0$.
-A positive $\code{startIter}$ instead consumes all supplied checkpoint states
-and performs only the remaining steps.  For example, resuming period $1000$
-at index $600$ requires $400$ further steps at the same candidate $c$;
-resetting the derivatives or orbit would evaluate a different state.  A
-complete-phase checkpoint skips both main and final correction; a final-phase
-checkpoint resumes only the final evaluation.
+The automatic reader checks the period, coordinate precision,
+both components of the original refinement seed, and squared
+search radius. A mismatch leaves the new calculation at its start.
+Malformed required fields, unknown phases, and an out-of-range inner
+index in a matching record are errors. A valid record restores the
+working candidate separately from its original seed.
 
-\paragraph{Abort safety.}
-When the \code{AbortMonitor} sets the stop flag, the refinement loop
-exits early \emph{after} writing a final checkpoint.  Progress is
-therefore preserved: the user can later invoke \emph{Resume NR
-Refinement} from the Feature Finder menu to continue from where the
-computation was interrupted.
+In the main phase, a positive inner index resumes the saved outer
+iteration. A zero inner index denotes a completed outer step and
+the solver advances to the next outer iteration. A final-phase
+record bypasses the main loop, and a complete record bypasses both
+corrections. In an endpoint call, \code{startIter} equal to zero
+initializes $z_0=d_0=q_0=0$. A positive index consumes the supplied
+triple. For instance, a period of 1,000 with 600 completed updates
+leaves 400 evaluations of the recurrence at the same parameter.
+
+\paragraph{Interrupted refinement.}
+Cancellation prevents publication of a newly refined candidate.
+\emph{Resume NR Refinement} uses the saved file when available.
+With checkpoint preservation selected, an earlier file can still
+refer to an earlier calculation.
 
 \paragraph{Checked endpoint evaluation and resume.}
 \code{FeatureEndpoint.exact\_derivatives} identifies the first and
@@ -978,19 +1104,19 @@ described in \cref{subsubsec:ff-inner} at high precision using GMP
 each iteration are independent (\cref{subsec:ff-inner-gpu}),
 \FractalShark{} dispatches them to a pool of seven spin-based worker
 threads (\code{NWORK~=~7})---one worker per multiply.
-Synchronization uses cache-line-aligned (\code{alignas(64)}) generation
-counters with atomic acquire/release semantics---no mutexes or condition
-variables---so the main thread and workers coordinate with minimal latency.
-The main thread composes the results after each batch completes and
-advances to the next iteration.
+The job and completion counters are two arrays, each aligned to
+64~bytes. The caller publishes a job by a release store to its
+generation counter. It waits for the corresponding completion with
+an acquire load before consuming a product. The caller can combine
+a pair as soon as both products arrive. The seven workers persist
+across the orbit steps of one evaluation and are joined on return.
 
-A single-threaded fallback (\code{EvaluateCriticalOrbitAndDerivsST}) with
-identical logic is also provided.
-
-The Newton outer loop (\cref{subsubsec:ff-outer}) in
-\code{FindPeriodicPoint\_Common} is inherently sequential: each Newton step
-$c \leftarrow c - z_p / (\partial z_p / \partial c)$ depends on the
-preceding evaluation's output, so successive steps cannot overlap.
+The single-threaded evaluator \code{EvaluateCriticalOrbitAndDerivsST}
+performs the same recurrences in sequence. In either case the outer
+iteration remains serial. Each correction determines the coordinate
+at which the next endpoint must be evaluated. Phase~A uses
+\code{FindPeriodicPoint\_Common} for the initial search. Phase~B
+runs its own high-precision correction loop.
 
 GPU acceleration of the inner loop via the \code{HpSharkFloat} backend
 is described in \cref{subsec:ff-inner-gpu}; this path is fully

@@ -1,16 +1,15 @@
 \section{Per-Iteration Periodicity Checking under High-Precision Arithmetic on the GPU}
 \label{sec:hp-periodicity}
 
-The \FractalShark{} fused v2 GPU reference-orbit implementation
-(\cref{subsec:ref-orbit-gpu}) evaluates the Mandelbrot recurrence
-\(
-z_{n+1} = z_n^2 + c
-\)
-using high-precision arithmetic for the state \(z_n\), while interleaving a
-reduced-precision periodicity/termination test before the high-precision
-recurrence stages.  Early termination can avoid later arithmetic, but the
-check and its required cooperative-grid synchronization have a measurable cost
-that depends on precision and launch configuration.
+A GPU reference step can involve several global transforms and
+a carry scan (\cref{subsec:ref-orbit-gpu}). A decision made before
+the step can avoid all of that work. The fused v2 engine maintains
+the high-precision state $z_n$ for $z_{n+1}=z_n^2+c$ while using a
+reduced copy for output, near-return detection, and escape testing.
+The comparison is inexpensive relative to a large multiplication,
+but every participating block must observe the same decision.
+A cooperative-grid synchronization is therefore part of the cost
+even on iterations that continue.
 
 The CUDA engine can be selected explicitly or through the compatible-format
 \code{Auto} policy in \cref{subsec:ref-orbit-pipeline}. Its stored-output type \code{T} may be
@@ -64,6 +63,20 @@ vertical half-height through \code{GetMaxRadius()} into \code{RadiusY}.
 The GPU therefore retains the same aspect-ratio and reference-offset
 qualification as the CPU test.
 
+The comparison can be understood by expanding the endpoint for a
+small parameter change $t$,
+\[
+ z_n(c+t)=z_n(c)+d_n t+O(|t|^2).
+\]
+For $|{\Re t}|,|{\Im t}|\le R$, each component of $d_nt$ is bounded
+by $R(|d_{x,n}|+|d_{y,n}|)$. Replacing the sum by twice its largest
+term gives the scale in \eqref{eq:periodicity-ineq}. The implication
+runs in one direction. A small measured $z_n$ relative to this scale
+suggests a possible return. It does not provide a parameter solving
+the nonlinear equation. The Euclidean displacement test used in
+\cref{subsubsec:ff-outer} answers a related search question with a
+different norm and radius.
+
 The orbit components use \code{HpSharkFloat}; the checker's \code{DzdcX},
 \code{DzdcY}, and \code{RadiusY} use
 \code{SharkFloatParams::Float}, an HDR type with the selected float, double,
@@ -98,22 +111,14 @@ is zero.  The example explains why the test is useful for early termination
 and why its positive result is not an exact periodicity certificate.
 
 \paragraph{Escape test.}
-The checker also applies a reference-generation bailout in the same reduced
-domain.  It forms the cheap proxies
-\(
-\widehat{x}_n + \widehat{c}_x
-\)
-and
-\(
-\widehat{y}_n + \widehat{c}_y
-\),
-the checker evaluates
+For the reference-generation bailout the checker adds the reduced
+parameter to the sampled state component by component. It forms
 \begin{equation}
   \lVert\widehat{z}_n + \widehat{c}\rVert_2^2
   = (\widehat{x}_n + \widehat{c}_x)^2 + (\widehat{y}_n + \widehat{c}_y)^2,
   \label{eq:gpu-escape-norm}
 \end{equation}
-and declares \code{Escaped} when this value exceeds a fixed threshold
+and declares \code{Escaped} when the result exceeds the fixed threshold
 (\code{256.0} in the current implementation). As with the periodicity
 criterion, the test uses HDR arithmetic to avoid high-precision control-flow
 costs on the device. The expression
@@ -127,8 +132,8 @@ Periodicity checking is invoked once per iteration at the top of the reference
 step, before the fused high-precision stages compute
 \(z_{n+1}\). In the production kernel, a single distinguished thread
 (\code{block 0, thread 0}) executes the checker and updates the shared
-termination flag stored in the global \code{reference} structure. The kernel
-then executes a cooperative-grid barrier:
+termination flag stored in the global \code{reference} structure. The publication boundary is a
+cooperative-grid barrier,
 \begin{equation}
   \code{grid.sync()},
   \label{eq:grid-sync}
@@ -139,12 +144,13 @@ visible before subsequent work proceeds. If termination is requested, the
 iteration loop exits immediately; otherwise, the kernel proceeds into the
 fused NTT recurrence that produces the next high-precision state.
 
-The organization isolates termination logic from the fused recurrence pipeline
-while maintaining grid-wide early-exit behavior.  The checker publishes its
-status through one explicit \code{grid.sync()} per iteration.  The recurrence uses the same publication
-boundary to expose the iteration plan built by the leader.  The synchronization
-cost is amortized by the subsequent high-precision work but is not assumed to be
-negligible. A completed recurrence or a terminating sampled check increments
+The checker and the plan use the same publication boundary.
+In the default loop a dedicated barrier precedes execution. The
+pipelined specialization can instead publish the next check and
+plan at the preceding matrix step's completion barrier
+(\cref{subsec:ref-orbit-architecture}). Both schedules require
+agreement across the grid before a thread enters the next collective
+operation. A completed recurrence or a terminating sampled check increments
 \code{OutputIterCount}; a stop at local index $k$ therefore reports $k+1$
 samples for that invocation. Chunk entry resets this count and the running
 status while preserving the orbit and derivative. The host accumulates chunk
@@ -152,23 +158,27 @@ counts and translates \code{PeriodFound} into the stored maybe-periodic
 metadata. \Cref{subsec:fused-ntt-periodicity} describes the fused loop's
 publication and resume semantics.
 
-\paragraph{Alternative host-side periodicity checking.}
-An alternative design would be to retain the authoritative high-precision orbit
-state entirely on the device, periodically copy the full-precision values
-\((x_n, y_n, dz_n/dc)\) back to the host, and perform periodicity and escape
-testing on the CPU using existing MPIR-based logic. While conceptually simpler,
-this approach is impractical at large precisions: each iteration would require
-transferring hundreds to thousands of limbs per component over the PCIe bus,
-and the cumulative bandwidth and synchronization costs would dominate the total
-runtime. Moreover, host-side checking would introduce additional latency and
-force a tighter coupling between device execution and CPU control flow. By
-performing periodicity detection directly on the GPU using reduced HDR
-representations, the implementation avoids repeated large data transfers while
-preserving an early-termination mechanism integrated with the
-cooperative-grid execution model.  The cost remains one reduced check and its
-publication barrier per iteration; the gain depends on how much later
-high-precision work termination avoids.
+Suppose a launch starts at mathematical sample $n_0=101$.
+A stop at local index $k=3$ publishes the four samples numbered
+101 through 104. Only the first three require a transition to a
+successor. Counting completed recurrence bodies alone would report
+three and lose the terminating sample. Conversely, an uninterrupted
+four-step batch also emits four samples but leaves the next state
+ready at 105.
 
-The reference-orbit algorithms described above rely on high-precision arithmetic
-that must execute efficiently on the GPU.  The next chapter details the
-NTT-based arithmetic engine that provides this capability.
+\paragraph{Alternative host-side periodicity checking.}
+A host test could read the complete coordinates and derivative,
+use MPIR to evaluate the decision, and return the result to the device.
+For illustration, four components of $D$ 32-bit limbs occupy $16D$
+bytes before signs and exponents. At $D=1024$ even one snapshot
+contains 16~KiB. Checking every iteration adds a device-to-host
+transfer and a control dependency on the host response to each step.
+Checking every $k$ iterations amortizes this cost but can delay
+termination or miss an intermediate return unless the intermediate
+states are retained and examined.
+
+The device checker keeps the high-precision trajectory resident and
+pays for extraction and one publication barrier per attempted step.
+Its benefit depends on how many later steps it avoids. The following
+discussion develops the work of a continuing step, beginning with the
+integer products on which the recurrence depends.

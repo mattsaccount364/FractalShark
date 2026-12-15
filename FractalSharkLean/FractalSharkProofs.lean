@@ -54,6 +54,19 @@ public import FractalSharkProofs.ReferenceOrbit.GPU.ScalarCycle
 public import FractalSharkProofs.ReferenceOrbit.GPU.ScalarEscape
 public import FractalSharkProofs.ReferenceOrbit.GPU.ViewPrecisionWitness
 public import FractalSharkProofs.ReferenceOrbit.GPU.Refinement
+public import FractalSharkProofs.ReferenceOrbit.GPU.Research.Carry
+public import FractalSharkProofs.ReferenceOrbit.GPU.Research.Dynamics
+public import FractalSharkProofs.ReferenceOrbit.GPU.Research.Schedule
+public import FractalSharkProofs.ReferenceOrbit.GPU.Research.Execution
+public import FractalSharkProofs.ReferenceOrbit.GPU.Research.Wide
+public import FractalSharkProofs.ReferenceOrbit.GPU.Research.Attribution
+public import FractalSharkProofs.ReferenceOrbit.GPU.Research.Alternatives
+public import FractalSharkProofs.ReferenceOrbit.GPU.Research.DoubleFloat
+public import FractalSharkProofs.ReferenceOrbit.GPU.Research.Renderer
+public import FractalSharkProofs.ReferenceOrbit.GPU.Research.Portfolio
+public import FractalSharkProofs.ReferenceOrbit.GPU.Research.Frontier
+public import FractalSharkProofs.ReferenceOrbit.GPU.Research.Proposals
+public import FractalSharkProofs.ReferenceOrbit.GPU.Research.Search
 
 public import FractalSharkProofs.ReferenceOrbit.GPU.ReplayOrbit
 public import FractalSharkProofs.ReferenceOrbit.GPU.ShadowComparison
@@ -69,5 +82,6 @@ public import FractalSharkProofs.ReferenceOrbit.JuliaOrbit
 
 public import FractalSharkProofs.ReferenceOrbit.IterationExamples
 public import FractalSharkProofs.ReferenceOrbit.BalanceSkips
+public import FractalSharkProofs.ReferenceOrbit.ResetBounds
 
 /-! Public entry point for the FractalShark proof library. -/

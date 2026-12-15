@@ -4,6 +4,7 @@ import FractalSharkProofs
 import FractalSharkProofs.DirectPrecision.Checks
 import FractalSharkProofs.PerturbSweepChecks
 import FractalSharkProofs.ReferenceOrbit.Checks
+import FractalSharkProofs.ReferenceOrbit.ResetChecks
 import FractalSharkProofs.ReferenceOrbit.MT9.Checks
 import FractalSharkProofs.ReferenceOrbit.PrecisionEstimate.Checks
 import FractalSharkProofs.ReferenceOrbit.RebaseChecks
@@ -26,6 +27,7 @@ import FractalSharkProofs.ReferenceOrbit.LAv2StageAcceptanceChecks
 import FractalSharkProofs.ReferenceOrbit.CpuRenderChecks
 import FractalSharkProofs.ReferenceOrbit.GPU.Checks
 import FractalSharkProofs.ReferenceOrbit.GPU.PTXChecks
+import FractalSharkProofs.ReferenceOrbit.GPU.Research.Checks
 import FractalSharkProofs.ReferenceOrbit.IterationChecks
 
 import Mathlib.Data.Rat.Floor

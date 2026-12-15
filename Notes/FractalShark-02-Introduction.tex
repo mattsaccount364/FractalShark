@@ -1,30 +1,33 @@
 % === Introduction and motivation ===
 
-The document describes the algorithms, data structures, and implementation
-of \FractalShark{}, a high-performance, GPU-accelerated Mandelbrot set
-renderer designed for extreme deep-zoom exploration.  \FractalShark{}
-combines perturbation theory with linear approximation, NTT-based
-high-precision GPU arithmetic, and optimized reference-orbit computation to
-enable interactive navigation at zoom depths exceeding $10^{10000}$.  Its
-Feature Finder automatically locates high-period periodic points, enabling
-targeted exploration of deeply embedded structures without manual search.
-
-The project has evolved through extensive experimentation with numerical
-precision, memory management, and GPU kernel design.  As a result, this
-document serves a dual purpose: it is both \emph{technical documentation}
-of the algorithms and architecture underlying \FractalShark{}, and a
-\emph{research notebook} recording the design rationale, tradeoffs, and
-lessons learned during development.  Where relevant, alternative
-approaches that were considered or attempted are noted, along with
-explanations of why the current design was chosen.
-
-The presentation proceeds from high-level goals and mathematical background
-through the individual subsystems---rendering kernels, perturbation
-pipelines, reference-orbit computation, GPU arithmetic, and the Feature
-Finder---and concludes with infrastructure details and development history.
-
 \section{\FractalShark{} Overview}
 \label{sec:goal}
+
+Consider an image centered near a parameter of magnitude one. At a
+magnification of $10^{10000}$, specifying the width of the view takes
+only a short exponent. Specifying its position to within that width
+requires roughly $10000\log_2 10\approx33{,}219$ significant binary
+digits, even before allowing for the number of samples across the
+image. A renderer must also follow each orbit long enough to
+distinguish points with very different escape times. Increasing the
+coordinate precision alone cannot resolve the second problem.
+
+\FractalShark{} is a GPU-accelerated Mandelbrot renderer developed for
+interactive exploration, including views beyond $10^{10000}$.
+Perturbation shares the expensive part of the arithmetic among samples.
+Linear approximation reduces the number of updates executed per sample.
+A number-theoretic transform (NTT) exposes parallelism within an individual
+high-precision product. The Feature Finder uses the same orbit machinery
+to locate high-period structures that would be difficult to reach by
+manual navigation. The cost of a particular view depends on all four
+tasks and on which results can be reused.
+
+The notes document the current algorithms and architecture and retain
+the rationale for choices made during development. Where competing
+approaches are available, the discussion identifies the numerical,
+memory, and execution constraints that motivated the choice. Dated
+observations in \cref{sec:development-history} record how those choices
+evolved.
 
 \paragraph{Reader background and route through the notes.}
 The mathematical explanations assume elementary calculus, complex arithmetic, and
@@ -34,8 +37,11 @@ first establish a direct calculation, then show which work perturbation and
 approximation can share or skip. The reference-orbit chapters explain how that shared
 input is computed. Readers interested in using the application can begin with
 \cref{sec:user-documentation}; the engineering appendix and dated development history
-provide implementation and historical context. The final appendix treats GPU PNG
-encoding as a supporting technique rather than a prerequisite for fractal mathematics.
+provide implementation and historical context. The discussion of GPU PNG
+encoding in \cref{sec:gpu-png-encoding} can be read independently.
+Readers interested in the assumptions behind the numerical guarantees
+can follow the links to \cref{part:verification} and the supporting
+calculations and theorem index in the appendices.
 
 \begin{figure}[!htbp]
   \centering
@@ -44,11 +50,10 @@ encoding as a supporting technique rather than a prerequisite for fractal mathem
   \label{fig:mandelbrot}
 \end{figure}
 
-\FractalShark{} is an interactive Mandelbrot set renderer (\cref{fig:mandelbrot}) focused on
-\textbf{extreme deep-zoom exploration}, numerical correctness, and
-algorithmic experimentation.  It supports zoom depths ranging from
-conventional views to magnifications exceeding $10^{10000}$, while
-exposing internal rendering choices and precision tradeoffs to the user.
+In \cref{fig:mandelbrot}, a screen pixel represents an area of the
+parameter plane. Navigation changes which parameters are sampled.
+The following controls determine how those samples are evaluated,
+displayed, inspected, and retained.
 
 \paragraph{Interactive navigation and view control.}
 \FractalShark{} provides direct mouse-driven navigation, including centering
@@ -67,7 +72,8 @@ as repeatable test cases for performance and correctness.
 \paragraph{Explicit algorithm selection and transparency.}
 A central design goal of \FractalShark{} is to make rendering algorithms
 explicit and selectable.  Users may rely on an automatic algorithm selector
-or manually choose among many rendering paths (see \cref{subsec:ref-orbit-mt-tradeoff} for automatic selection), including:
+or manually choose among many rendering paths (see \cref{subsec:auto-algorithm} for rendering and
+\cref{subsec:ref-orbit-pipeline} for reference generation), including:
 \begin{itemize}
   \item GPU-based low-zoom renderers with selectable iteration precision and
         multiple numeric formats (single-, dual-, and quad-limb 32- and 64-bit
@@ -80,6 +86,9 @@ or manually choose among many rendering paths (see \cref{subsec:ref-orbit-mt-tra
   \item The current linear approximation (LA~v2) pipelines, including full rendering,
         linear-approximation-only, and perturbation-only variants
         (\cref{sec:la-v2-perturb}).
+  \item Explicit LA~v3 GPU modes that change the construction of stage
+        boundaries and the transition to individual updates
+        (\cref{subsec:la-v3-renderer}).
   \item Reference-compression–aware algorithms, including Imagina-compatible
         ``max'' compression formats (\cref{subsec:ref-orbit-compression-reuse}).
   \item CPU-only algorithms for very high precision, verification, and
@@ -142,11 +151,10 @@ counts, and reference orbits in multiple text and compressed formats.  It
 supports loading external reference orbits and matching Imagina-compatible
 data for cross-tool validation.
 
-\medskip
-\noindent
-Overall, \FractalShark{} functions as both a \textbf{deep-zoom Mandelbrot
-explorer} and a \textbf{research and experimentation platform} for
-high-precision fractal rendering, prioritizing transparency, correctness, and
-performance.  It is not intended as a polished end-user application, but rather
-as an experimental platform for exploring and validating advanced fractal
-rendering algorithms.
+The same view can therefore serve two purposes. For exploration, a user
+can allow the application to choose a renderer. For a controlled
+comparison, the user can fix the view, select a different arithmetic
+format or approximation policy, and compare the resulting counts.
+The project gives experimental access to these choices priority over a
+uniform end-user interface. Interpreting such comparisons requires a
+precise definition of what an iteration count measures.

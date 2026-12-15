@@ -45,27 +45,43 @@ mantissa precision remain possible.
 
 \subsection{Normalization and arithmetic}
 
-Reduced nonzero scalar values use a mantissa with $1\le |m|<2$ for the native
-mantissa types. Multiplication or addition may temporarily leave that range;
-\code{Reduce()} transfers the mantissa's binary scale into the explicit
-exponent. Performance-sensitive code can delay reduction, so normalization is
-a required property at designated operation and comparison boundaries rather
-than a claim that every intermediate is immediately normalized. Zero has a
-separate representation and does not satisfy the nonzero invariant.
+For a finite, normal \code{float} or \code{double} mantissa,
+\code{Reduce()} transfers the native binary scale into the explicit
+exponent and leaves $1\le |m|<2$. Arithmetic can temporarily violate
+that inequality. The fast path with a 32-bit exponent rebiases the
+native exponent field, which assumes a normal mantissa. A subnormal
+input lacks the implicit leading one required by that argument.
+The checked double path with a 64-bit exponent handles subnormals
+separately. A zero mantissa represents zero regardless of any exponent
+left by the fast path. Exponent-first comparison of positive reduced
+operands therefore requires both the sign and normalization preconditions.
 
-Arithmetic operations are performed as follows:
-\begin{itemize}
-\item \textbf{Multiplication} combines mantissas and adds exponents.
-\item \textbf{Addition and subtraction} align exponents explicitly before
-      operating on mantissas.
-\item \textbf{Renormalization} transfers powers of two between the mantissa and
-      exponent without changing the represented value, apart from arithmetic
-      rounding already incurred.
-\end{itemize}
+For $x=m_x2^{e_x}$ and $y=m_y2^{e_y}$ with $e_x\ge e_y$, let
+$d=e_x-e_y$. Factoring out the larger power of two yields
+\begin{align*}
+ x\pm y&=m_x2^{e_x}\pm m_y2^{e_x-d}
+       =(m_x\pm m_y2^{-d})2^{e_x},\\
+ xy&=(m_xm_y)2^{e_x+e_y},\qquad
+ x/y=(m_x/m_y)2^{e_x-e_y}\quad (y\ne0).
+\end{align*}
+For a nonzero intermediate $m2^e$, choose $j=\lfloor\log_2|m|\rfloor$.
+Then $2^j\le |m|<2^{j+1}$ and
+\[
+ m2^e=(m2^{-j})2^{e+j},\qquad 1\le |m2^{-j}|<2.
+\]
+The logarithm describes the position of the leading bit. The
+implementation can extract that position from the floating-point
+representation. Scaling by a power of two preserves the significand
+when both the mantissa and the adjusted exponent remain in range.
 
-Because mantissas are stored using fixed-precision types, these operations map
-naturally to GPU hardware while avoiding the overhead of general-purpose
-arbitrary-precision arithmetic.
+Two consequences determine where reduction is needed. First, for
+positive reduced values with $e_x>e_y$,
+$y<2^{e_y+1}\le 2^{e_x}\le x$. Exponents alone therefore decide
+the order unless they tie. Second, subtracting nearby values can
+move the leading bit many places. For example,
+$(1+2^{-20})2^e-2^e=1\cdot2^{e-20}$. An unreduced result would
+still carry exponent $e$ into the next comparison. The example
+assumes both inputs retained the difference before subtraction.
 
 \paragraph{Worked exponent alignment.}
 Let $x=1.5\cdot2^{-2000}$ and $y=1.25\cdot2^{-2002}$. Addition first uses the
@@ -109,16 +125,23 @@ work, but an extreme ratio between components can still underflow the smaller
 mantissa. Independent scalar components and shared-exponent complex values
 therefore have different representational tradeoffs.
 
-Both forms support magnitudes beyond native exponent limits. Their phase and
-magnitude accuracy remain limited by the selected mantissa arithmetic.
+For the shared form the squared magnitude is
+$|z|^2=(m_x^2+m_y^2)2^{2e}$. If $1\le\max(|m_x|,|m_y|)<2$,
+the factor in parentheses lies in $[1,8)$. The scalar norm can
+therefore require another reduction even after the complex input
+has been reduced. Losing a small component can scarcely change the
+norm while changing the phase or the sign of a later cancellation.
 
 \subsection{Role of HDR in perturbation and reference orbits}
 
 The HDR representation plays a complementary role to perturbation
-(\cref{sec:perturbation-concept}).  It extends range, not significand precision.
+(\cref{sec:perturbation-concept}).  It carries small offsets across a wide range of scales.
 The application-authoritative CPU recurrence uses MPIR, and the CUDA
-reference-orbit recurrence uses fixed-width \code{HpSharkFloat}.  Both emit
-reduced HDR samples for downstream work.
+reference-orbit recurrence uses fixed-width \code{HpSharkFloat}.
+The CPU can store samples directly in the renderer's scalar type,
+including ordinary floating point. The GPU reference path exports HDR
+samples for conversion to the requested storage type. The range of
+the stored orbit consequently depends on the destination format.
 
 HDR arithmetic is used primarily for:
 \begin{itemize}

@@ -6,6 +6,35 @@
 
 namespace FractalShark::LAv3 {
 
+// Traversal and scalar perturbation have distinct screening proofs. The
+// existing scalar HDR fast path stays enabled in every rendering policy.
+struct ClassicPolicy {
+    static constexpr bool DetectReset = false;
+    static constexpr bool CarryReference = false;
+    static constexpr bool ScreenTraversal = false;
+    static constexpr bool ScreenTail = true;
+};
+struct UnscreenedTailPolicy : ClassicPolicy {
+    static constexpr bool ScreenTail = false;
+};
+struct CarryReferencePolicy : ClassicPolicy {
+    static constexpr bool CarryReference = true;
+};
+struct ScreenTraversalPolicy : ClassicPolicy {
+    static constexpr bool ScreenTraversal = true;
+};
+template <class Base> struct WithResetCycle : Base {
+    static constexpr bool DetectReset = true;
+    // AT initialization and reset-only traversal have different entry states.
+    using WithTransform = Base;
+};
+using ResetCyclePolicy = WithResetCycle<ClassicPolicy>;
+using ResetCarryPolicy = WithResetCycle<CarryReferencePolicy>;
+
+// Match the renderer's existing dispatch, including HDR and compression.
+// Only specialize supported combinations after a differential render test.
+template <class I, class T, class S, auto Extras> struct RenderPolicyFor : ClassicPolicy {};
+
 // Compare the entire transformed representation before decoding. Floating
 // equality would conflate signed zeros, and a decoded value loses low bits.
 template <class T>
@@ -60,10 +89,39 @@ template <class I, class Complex> struct AtCycle {
     }
 };
 
+// ResetCycle.online_eq and ResetFrame.traverse_generated. An ordinal counts
+// reset events within one stage. Saved is an absolute physical iteration.
+// The state is compared only at slot zero, before replacing a checkpoint.
+template <class I, class Complex> struct ResetCycle {
+    Complex Checkpoint{};
+    I Saved{};
+    I Ordinal{};
+    bool Taken{};
+
+    CUDA_CRAP void
+    Observe(I &count, I limit, const Complex &state)
+    {
+        if (Taken || count >= limit)
+            return;
+        if (Ordinal && count > Saved && SameFinite(state.getRe(), Checkpoint.getRe()) &&
+            SameFinite(state.getIm(), Checkpoint.getIm())) {
+            const I remaining = limit - count;
+            count += remaining - remaining % (count - Saved);
+            Taken = true;
+            return;
+        }
+        ++Ordinal;
+        if ((Ordinal & (Ordinal - 1)) == 0) {
+            Saved = count;
+            Checkpoint = state;
+        }
+    }
+};
+
 // AT has already initialized the pixel. A rejection descends to the
 // corresponding child. At Stage 0 that child is the scalar orbit cursor.
 // Only resets within LA may restart the current stage at its origin.
-template <class TableType, class I, class Complex>
+template <class Policy = ClassicPolicy, class TableType, class I, class Complex>
 CUDA_CRAP void
 Traverse(const TableType &table, I limit, const Complex &dc, I &count, I &cursor, Complex &delta)
 {
@@ -73,11 +131,15 @@ Traverse(const TableType &table, I limit, const Complex &dc, I &count, I &cursor
         return;
 
     I slot = 0;
+    ResetCycle<I, Complex> cycle{};
     for (I level = ref.GetLAStageCount(); level > 0; --level) {
         const I stage = level - 1;
         const I size = ref.getMacroItCount(stage);
         if (!size || ref.IsLAStageInvalid(stage, dc))
             continue;
+        cycle.Ordinal = 0;
+        Complex previous{};
+        bool consecutive = false;
         while (count < limit && slot < size) {
             const auto &row = table.Row(stage, slot);
             const auto &info = row.GetLAi();
@@ -88,7 +150,14 @@ Traverse(const TableType &table, I limit, const Complex &dc, I &count, I &cursor
                 slot = info.NextStageLAIndex;
                 break;
             }
-            const auto step = row.Prepare(delta);
+            const auto step = [&] {
+                if constexpr (Policy::CarryReference) {
+                    if (consecutive)
+                        return FractalShark::LA::Prepare<decltype(row.Prepare(delta))>(
+                            previous, delta, row.LAThreshold);
+                }
+                return row.Prepare(delta);
+            }();
             if (step.unusable) {
                 slot = info.NextStageLAIndex;
                 break;
@@ -97,14 +166,34 @@ Traverse(const TableType &table, I limit, const Complex &dc, I &count, I &cursor
             count += length;
             delta = row.Evaluate(step.newDzDeep, dc);
             ++slot;
-            const auto value = table.Row(stage, slot).getRef() + delta;
+            const auto endpoint = table.Row(stage, slot).getRef();
+            const auto value = endpoint + delta;
             auto norm = value.chebychevNorm();
             auto deltaNorm = delta.chebychevNorm();
-            HdrReduce(norm);
-            HdrReduce(deltaNorm);
-            if (slot == size || HdrCompareToBothPositiveReducedLT(norm, deltaNorm)) {
+            // Execution.screen uses the actual reconstructed norms, including
+            // rounding. A [1,2) mantissa needs no reduction. Unnormalized,
+            // nonfinite and zero values all take the original comparison.
+            bool separated = false;
+            if constexpr (Policy::ScreenTraversal) {
+                const auto x = norm.getMantissa();
+                const auto d = deltaNorm.getMantissa();
+                separated = x >= 1 && x < 2 && d >= 1 && d < 2 && norm.getExp() > deltaNorm.getExp();
+            }
+            bool reset = slot == size;
+            if (!reset && !separated) {
+                HdrReduce(norm);
+                HdrReduce(deltaNorm);
+                reset = HdrCompareToBothPositiveReducedLT(norm, deltaNorm);
+            }
+            if (reset) {
                 delta = value;
                 slot = 0;
+                if constexpr (Policy::DetectReset)
+                    cycle.Observe(count, limit, delta);
+            }
+            if constexpr (Policy::CarryReference) {
+                consecutive = slot != 0;
+                previous = endpoint;
             }
             if (count == limit)
                 return;
@@ -167,9 +256,9 @@ Classify(const HDRFloat<M> &zx, const HDRFloat<M> &zy, const HDRFloat<M> &dx, co
     return f + 3 <= e ? Decision::Skip : Decision::Close;
 }
 
-// Screen=false is the unscreened differential control. The production
+// UnscreenedTailPolicy supplies the differential control. The production
 // instantiation only enables the shortcut for the two native HDR mantissas.
-template <bool Screen, class Orbit, class IterType, class T>
+template <class Policy, class Orbit, class IterType, class T>
 CUDA_CRAP inline void
 ScalarTail(Orbit &orbit,
            IterType limit,
@@ -207,7 +296,7 @@ ScalarTail(Orbit &orbit,
                 T::custom_perturb2(deltaX, deltaY, oldX, tempSum2, oldY, tempSum1, offsetX, offsetY);
             }
             orbit.GetIterSeq(workspace);
-            if constexpr (Screen && canScreen) {
+            if constexpr (Policy::ScreenTail && canScreen) {
                 // The workspace already contains the successor, including any
                 // compressed waypoint. The fast branch commits exactly this state.
                 if (cursor < orbit.GetCountOrbitEntries() - 1 &&

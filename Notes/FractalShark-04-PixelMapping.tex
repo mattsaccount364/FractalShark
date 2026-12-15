@@ -1,23 +1,18 @@
 \section{Pixel-to-parameter mapping}
 \label{sec:mapping}
 
-Before any fractal iteration can begin, every pixel on screen must be
-assigned a complex parameter~$c$.  At moderate zoom depths this mapping is
-a trivial affine transform, but at the extreme magnifications targeted by
-\FractalShark{}---$10^{10{,}000}$ and beyond---the pixel-to-parameter
-conversion becomes a precision-critical operation.  Adjacent pixels may
-differ by $10^{-\text{thousands}}$, so rounding an absolute coordinate too early can
-make neighboring pixels indistinguishable. The host constructs bounds and increments
-at the selected arbitrary precision (\code{HighPrecision}). Kernel threads then
-evaluate the affine map in their working type. Perturbation paths first subtract the
-reference parameter at high precision, so the kernel receives small reference-relative
-offsets instead of adding those offsets to a large rounded center.
+The viewport determines a rectangular lattice of parameters.
+A calculation thread evaluates one lattice sample. With supersampling,
+several such samples contribute to one output pixel. The distinction
+affects the spacing, the size of the iteration buffer, and the precision
+needed to represent adjacent parameters.
 
-This section describes how CUDA threads index pixels, how the coordinate
-system is oriented, and how the affine map is parameterized.
-
-Each CUDA thread computes a pixel coordinate \((X,Y)\) and maps it to a complex
-parameter \(c = x_0 + i y_0\). A typical kernel starts with:
+\subsection{Thread-to-pixel mapping}
+For an output of $W\times H$ pixels and $k$ samples per dimension,
+let $N_x=kW$ and $N_y=kH$. In the following kernel fragment,
+\code{width} and \code{height} are $N_x$ and $N_y$. The block position
+specifies the first sample of the block, and the thread position
+supplies an offset within it.
 \begin{lstlisting}
 int X = blockIdx.x * blockDim.x + threadIdx.x;
 int Y = blockIdx.y * blockDim.y + threadIdx.y;
@@ -25,10 +20,11 @@ if (X >= width || Y >= height) return;
 size_t idx = ConvertLocToIndex(X, height - Y - 1, width);
 \end{lstlisting}
 
-\subsection{Thread-to-pixel mapping}
 A 2D CUDA grid of 2D blocks covers the image (\cref{fig:cuda-grid-mapping}).
-Each thread is responsible for one pixel.
-The bounds check prevents out-of-range threads from writing.
+For a block width $b_x$, the grid requires $\lceil N_x/b_x\rceil$
+blocks across. When $b_x$ does not divide $N_x$, the last block
+contains surplus threads. The guard excludes these and the analogous
+surplus threads in the last row of blocks.
 
 \begin{figure}[!htbp]
 \centering
@@ -63,7 +59,7 @@ The bounds check prevents out-of-range threads from writing.
   {\code{blockIdx.y}};
 
 % ── Expanded block (1,1): 4 x 4 threads ──
-\begin{scope}[shift={(0, -2.7)}]
+\begin{scope}[shift={(0, -4.05)}]
   \node[font=\scriptsize\bfseries, anchor=south] at (0.54, 1.55)
     {Block $(1,\!1)$: $4\!\times\!4$ threads};
 
@@ -77,9 +73,9 @@ The bounds check prevents out-of-range threads from writing.
     at (thr-2-1) {};
 
   \foreach \tx in {0,...,3} {
-    \node[font=\tiny] at (\tx*0.36, 1.05) {\tx};
+    \node[font=\tiny] at (\tx*0.36, 0.56) {\tx};
   }
-  \node[font=\tiny, anchor=south] at (0.54, 1.15)
+  \node[font=\tiny, anchor=south] at (0.54, 0.80)
     {\code{threadIdx.x}};
   \foreach \ty in {0,...,3} {
     \node[font=\tiny] at (-0.3, -\ty*0.36) {\ty};
@@ -95,7 +91,7 @@ The bounds check prevents out-of-range threads from writing.
 % ── Formula ──
 \node[draw, rounded corners=3pt, fill=gray!5, inner sep=5pt,
       font=\scriptsize, text width=4.0cm, align=left]
-      (formula) at (5.0, -2.4) {
+      (formula) at (5.0, -3.0) {
   $X = 1 \cdot 4 + 2 = 6$\\[2pt]
   $Y = 1 \cdot 4 + 1 = 5$\\[4pt]
   \centering Pixel $(6,\; 5)$
@@ -105,13 +101,13 @@ The bounds check prevents out-of-range threads from writing.
 \draw[->, thick] ([xshift=2pt]thr-2-1.east) -- (formula.west);
 
 % ── Complex plane ──
-\begin{scope}[shift={(9.2, -1.0)}]
+\begin{scope}[shift={(9.2, -1.6)}]
   \node[font=\scriptsize\bfseries] at (1.0, 1.8) {Complex plane};
 
   \draw[->] (-0.3, -2.0) -- (2.4, -2.0)
     node[right, font=\scriptsize] {Re};
   \draw[->] (-0.2, -2.1) -- (-0.2, 1.5)
-    node[above, font=\scriptsize] {Im};
+    node[above left, font=\scriptsize] {Im};
 
   \draw[blue!25, fill=blue!3] (0.0, -1.7) rectangle (2.1, 1.2);
   \node[font=\tiny, blue!40] at (1.05, 1.35) {image};
@@ -127,7 +123,7 @@ The bounds check prevents out-of-range threads from writing.
 \end{scope}
 
 % Arrow from formula to complex plane
-\draw[->, thick] (formula.east) -- (8.85, -2.4)
+\draw[->, thick] (formula.east) -- (8.85, -3.0)
   node[midway, above, font=\scriptsize] {affine map};
 
 \end{tikzpicture}
@@ -143,22 +139,40 @@ The bounds check prevents out-of-range threads from writing.
 \end{figure}
 
 \subsection{Y-axis convention}
-The expression \code{height - Y - 1} flips \(Y\). This flip is common when the image
-buffer uses a top-left origin but the complex-plane mapping assumes a
-bottom-left origin (or vice versa).
+A bottom-up calculation row $Y$ corresponds to storage row $N_y-1-Y$
+in a top-down buffer. For instance, the last calculation row maps to
+storage row zero. The reversal permutes an existing set of samples.
+Choosing the top or bottom edge as the first sample is a separate
+geometric convention.
 
 \subsection{Affine map into the complex plane}
-The parameter \(c\) is computed by an affine transform:
-
+Dividing the viewport spans by the number of lattice intervals gives
+the positive sample pitches
+\begin{equation}
+ h_x=\frac{x_{\max}-x_{\min}}{N_x},\qquad
+ h_y=\frac{y_{\max}-y_{\min}}{N_y}.
+ \label{eq:sample-pitches}
+\end{equation}
+For $0\le X<N_x$ and $0\le Y<N_y$, the lower-left convention gives
 \begin{align}
-x_0 &= cx + dx \cdot X, \\
-y_0 &= cy + dy \cdot Y,
+ c_x(X)&=x_{\min}+Xh_x,\\
+ c_y(Y)&=y_{\min}+Yh_y .
 \end{align}
+These are the kernel's $x_0,y_0$ in \cref{fig:cuda-grid-mapping}.
+The quantities \code{cx,cy} store the corner and \code{dx,dy} the
+signed pitches. The first column samples $x_{\min}$ and the last
+samples $x_{\max}-h_x$. A top-edge origin instead gives
+$c_y(Y)=y_{\max}-Yh_y$. Reindexing a bottom-up sample by
+$Y=N_y-1-y$ yields $y_{\max}-(y+1)h_y$, one pitch below that top-edge
+sample. The distinction matters in comparisons of CPU and GPU output.
 
-where \code{cx,cy} anchor the plane (e.g., the coordinate at pixel \((0,0)\)),
-and \code{dx,dy} are per-pixel increments. Different kernels compute these
-expressions in different numeric types; the intent is always the same: map each
-pixel to its associated complex parameter \(c\).
+For a reference $c_\star$, the lower-left horizontal offset is
+\[
+ \Delta c_x=(x_{\min}-c_{\star,x})+Xh_x .
+\]
+The host forms the difference in \code{HighPrecision} before converting
+the offset and pitch to the working format. Subtracting independently
+rounded absolute coordinates can lose the entire difference.
 
 \paragraph{Worked viewport example.}
 Take bounds $[-2,2]\times[-1,1]$ and an $800\times400$ output image with
@@ -174,7 +188,22 @@ rounded absolute coordinate. The relevant spacing depends on the coordinate's
 magnitude, whereas a reference-relative map avoids that large addition. HDR extends
 the representable exponent range; the mantissa type still determines its precision.
 
-\paragraph{Checked CPU LA v2 offset.}
+\paragraph{Precision required by the lattice.}
+At magnification $Z$ with horizontal span $4/Z$, the pitch is
+$4/(ZN_x)$. Near a positive coordinate in $[1,2)$, requiring a
+$t$-bit format's spacing to be at most one pitch gives
+\[
+ 2^{1-t}\le\frac{4}{ZN_x}
+ \quad\Longleftrightarrow\quad
+ t\ge 1+\log_2(ZN_x/4).
+\]
+Doubling the horizontal sample count costs one more bit by this
+criterion. For $Z=10^{10000}$ and $N_x=4096$, the right side is
+approximately $33{,}230.3$ bits. The estimate concerns local spacing.
+It omits rounding in the map and amplification in later orbit updates
+(\cref{subsec:viewport-resolution,par:precision-heuristics}).
+
+\paragraph{Checked CPU LA~v2 offset.}
 For a calculation grid with $N_x$ columns and $N_y$ rows,
 \code{CpuPixelOffset.screenSample\_eq} identifies the exact CPU sample at
 screen coordinates $(x,y)$ with lower-left grid coordinates $(x,N_y-y)$.

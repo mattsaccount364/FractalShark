@@ -85,6 +85,7 @@ add_executable(FractalSharkCudaTest
     GpuTestRuntime.cpp
     QuadraticStudy.h
     TestLAUpload.cu
+    LAStudy.h
     TestLACudaRender.cpp
     TestPngCudaEncoder.cu
     TestPngSave.cpp

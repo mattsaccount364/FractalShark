@@ -12,43 +12,32 @@ The stored reference orbit has its own length~$n_{\mathrm{ref}}$;
 rebasing permits evaluation to continue beyond that length. Neither
 quantity is necessarily the orbit's period~$p$.
 
-Approximation methods attack this remaining bottleneck by \emph{skipping}
-large blocks of iterations entirely.  Instead of stepping through the
-perturbation recurrence one iteration at a time, they precompute linear
-maps that advance the perturbation delta by many iterations in a single
-evaluation. \FractalShark{} implements two strategies:
+A block map precomputes the reference-dependent part of a sequence of
+updates. At evaluation time the pixel supplies its incoming deviation
+and parameter offset. Two families of maps retain this mixed-precision
+organization.
 \begin{itemize}
-\item \textbf{Bilinear Approximation v1 (BLA~v1)}
-  (\cref{sec:bilinear-approx})---precomputes composable two-term linear
-  maps from the reference orbit, skipping iterations where the
-  perturbations satisfy the step's validity test.
-\item \textbf{Linear Approximation v2 (LA~v2)}
-  (\cref{sec:la-v2-perturb})---precomputes staged linear-approximation
-  coefficients that can skip entire sections of the orbit in one
-  evaluation, achieving larger skips at the cost of more complex
-  coefficient management.
+\item BLA~v1 \cite{Imagina,Thompson2023BLA} composes linear maps on
+      a binary hierarchy (\cref{fig:bla-v1-hierarchy}). The CPU and
+      GPU paths retain it for comparison and for views where setup
+      cost is important.
+\item LA~v2 retains a nonlinear operation at each block input and
+      chooses boundaries from the orbit (\cref{sec:la-v2-motivation}).
+      More elaborate construction can enable longer useful skips.
+      LA~v3 uses the same row model with a different construction
+      policy (\cref{subsec:la-v3-renderer}).
 \end{itemize}
-Both techniques preserve the perturbation framework's mixed-precision
-advantage while replacing many of the $n_{\max}$ individual updates
-with block evaluations. The achievable reduction depends on the orbit,
-the pixel offset, and the validity thresholds.
-
-BLA~v1 is the original bilinear approximation path retained in
-\FractalShark{} for CPU and GPU rendering. LA~v2 is the current
-deep-zoom approximation implementation; its motivation and differences
-from v1 are discussed in \cref{sec:la-v2-motivation}.
-
-Bilinear approximation~\cite{Imagina,Thompson2023BLA} precomputes composable linear
-maps that advance the perturbation delta by multiple iterations at once,
-avoiding per-step evaluation when the linearization error remains small
-(\cref{fig:bla-v1-hierarchy}).
+The number of updates actually replaced depends on the reference,
+the sample offset, and the applicability tests. The following
+derivation separates the algebra of composing maps from the question
+of when a map may be used.
 
 \subsection{Reference orbit and delta formulation}
 The perturbation framework (\cref{sec:perturbation-concept}) decomposes
 the orbit of a nearby pixel \(c = c_\star + \Delta c\) into a
 precomputed reference orbit \(z_n^\star\) and a delta
 \(\Delta z_n = z_n - z_n^\star\).  The exact delta recurrence
-(\cref{eq:perturb-exact}) is
+\eqref{eq:perturb-exact} is
 \[
 \Delta z_{n+1} = 2z_n^\star\,\Delta z_n + (\Delta z_n)^2 + \Delta c.
 \]
@@ -139,6 +128,25 @@ the one- and two-iteration maps recursively but stores tables starting
 at level~2, with nominal length~4. The retained levels therefore begin
 at $4,8,16,\ldots$, as shown in \cref{fig:bla-v1-hierarchy}.
 
+\paragraph{Accumulation of the omitted terms.}
+Let $u_j$ be the exact deviation and $v_j$ the result of applying
+only the linearized updates from the same starting index $a$.
+With $e_j=u_j-v_j$, subtraction gives
+\[
+ e_a=0,\qquad e_{j+1}=A_je_j+u_j^2.
+\]
+For two steps the error is $A_{a+1}u_a^2+u_{a+1}^2$. Repeating
+the substitution up to the endpoint $b$ gives
+\begin{equation}
+ e_b=\sum_{j=a}^{b-1}u_j^2\prod_{k=j+1}^{b-1}A_k .
+ \label{eq:bla-omitted-squares}
+\end{equation}
+The empty product is one. Later coefficients can amplify, attenuate,
+or rotate a contribution. The identity assumes exact coefficient
+arithmetic and a common reference throughout the block. A table
+entry need not store the intervening $u_j$, so the identity explains
+the error without supplying an inexpensive test for it.
+
 \paragraph{Worked four-iteration construction.}
 \label{sec:bla-v1-worked-map}
 Use $c_\star=-1/2$ and start at reference index~$r=1$. The reference
@@ -169,6 +177,12 @@ $\Delta z_{\mathrm{out}}\approx(553\Delta z+1337\Delta c)/2048$.
 The block's reconstructed endpoint is
 $z_5^\star+\Delta z_{\mathrm{out}}$, not the reference sample at its input.
 
+The intermediate reference values follow from $z_2^\star=1/4-1/2$
+and $z_3^\star=1/16-1/2$. Squaring once more gives
+$z_4^\star=(49-128)/256$. The pair coefficients follow the same
+order as the updates, for example
+$B_{3\to5}=(-79/128)\cdot1+1=49/128$.
+
 For a fresh neighboring pixel, the exact first update gives
 $\Delta z_1=\Delta c=t$. With $t=0.001$, the four-update BLA estimate
 is $0.0009228515625$, while repeated exact perturbation gives
@@ -178,6 +192,20 @@ it is not an example of an accepted production BLA block. The radius calculation
 below shows how a much smaller offset can pass lookup. The same reference and
 four-update span are used for the LA~v2 comparison in
 \cref{sec:la-worked-shared-map}.
+
+For comparison, the exact deviations at the intermediate boundaries
+are obtained by substituting $t$ at each update,
+\begin{align*}
+ u_1&=t,& u_2&=-t+t^2+t=t^2,\\
+ u_3&=-u_2/2+u_2^2+t,&
+ u_4&=-7u_3/8+u_3^2+t,\\
+ u_5&=-79u_4/128+u_4^2+t .
+\end{align*}
+At the indicated $t$, $u_3=0.000999500001$ and
+$u_4\approx0.000126436499377$. In \eqref{eq:bla-omitted-squares}
+the first omitted square contributes $(-553/2048)t^2$ at the endpoint.
+The remaining three terms explain why that contribution alone does
+not reproduce the observed difference.
 
 \subsection{Constructing and composing validity radii}
 \label{sec:bla-v1-validity}
@@ -199,26 +227,41 @@ $|\Delta z|<\epsilon|A_n|$ keeps that ratio below~$\epsilon$. The parameter
 term can cancel the linear term, and errors from previous blocks can accumulate,
 so that local comparison is not a relative-error bound on the complete result.
 
-For a first map with coefficients $A_1,B_1$ and radius $R_1$, followed
-by a second map with radius $R_2$, the implementation uses the stored
-maximum parameter-offset radius $R_{\max}$ to compose the bounds.
-For $|A_1|>0$, the merged radius is
+\paragraph{Transport through the first map.}
+Suppose the first and second maps admit incoming radii $R_1,R_2$,
+and the particular offsets under consideration satisfy $|\Delta c|\le D_c$.
+The triangle inequality gives a sufficient condition for admitting the
+first map's linear output to the second,
+\begin{align*}
+ |A_1\Delta z+B_1\Delta c|
+ &\le |A_1||\Delta z|+|B_1|D_c<R_2,\\
+ |A_1||\Delta z|&<R_2-|B_1|D_c .
+\end{align*}
+For $|A_1|>0$ and positive right side, division yields a second
+restriction on $|\Delta z|$. Intersecting it with the first map's
+input domain gives the minimum. A nonpositive right side leaves
+no positive radius by this argument.
+
+The implementation substitutes the stored $R_{\max}$ for $D_c$,
 \begin{equation}
 R_{\mathrm{new}}=\min\!\left(
   R_1,\ \max\!\left(0,\frac{R_2-|B_1|R_{\max}}{|A_1|}\right)
 \right).
 \label{eq:bla-v1-merged-radius}
 \end{equation}
-The first bound keeps the incoming delta within the first map's domain.
-The second follows from
-$|A_1\Delta z+B_1\Delta c|\le |A_1||\Delta z|+|B_1|R_{\max}$
-and keeps the intermediate delta within the second domain. If the
-parameter contribution consumes that domain, the merged radius becomes
-zero and the strict lookup test rejects the map.
+The strict lookup test rejects a zero radius. The geometric premise
+deserves attention. \code{GetMaxRadius()} supplies the vertical
+half-height, so even a centered square with half-width $R_{\max}$
+has corners at distance $\sqrt2 R_{\max}$. For a whole rectangular
+view, \cref{subsec:ref-orbit-view-bounds} gives the conservative choice
+$D_c=\sqrt{R_x^2+R_y^2}$ using the actual reference. The implemented
+formula has the stated transport interpretation for offsets satisfying
+$|\Delta c|\le R_{\max}$. A successful lookup alone does not establish
+that premise for every sample or bound the omitted squares.
 
 \paragraph{Worked radius composition.}
-Use the coefficients from \cref{sec:bla-v1-worked-map} and choose a view
-whose maximum parameter offset is $R_{\max}=\epsilon/8$. Expressing every
+Use the coefficients from \cref{sec:bla-v1-worked-map} and set the stored
+half-height to $R_{\max}=\epsilon/8$. Consider offsets within that disk. Expressing every
 radius in units of~$\epsilon$ keeps the calculation readable. The one-update
 radii are $1,1/2,7/8,79/128$ in those units. For the first pair,
 \[
@@ -325,13 +368,27 @@ requesting a smaller map for that lookup. LA~v2 instead descends to a
 finer stage when a block does not fit, and permits an exact budget fit
 (\cref{sec:la-stage-hierarchy}).
 
-An accepted BLA map advances both $n$ and $r$ by $\ell$, evaluates
-$A\Delta z+B\Delta c$, and updates the squared delta magnitude for
-the next lookup. Rendering reconstructs the absolute state at the
-points needed for bailout and rebasing; the exact placement of those
-tests differs between the native-double and HDR CUDA kernels. When
-rebasing is required, the absolute orbit estimate becomes the delta
-relative to the reference origin while $n$ is preserved.
+An accepted BLA map advances both $n$ and $r$ by $\ell$ and
+evaluates $A\Delta z+B\Delta c$. When rebasing occurs, the
+reconstructed state becomes the new displacement at $r=0$, leaving
+$n$ unchanged. The order of the remaining tests affects the count.
+
+\paragraph{Bailout at a block boundary.}
+The CPU and native-double CUDA paths reconstruct each accepted
+endpoint. A squared norm above 256 breaks the inner BLA loop
+\emph{after} the block length has been credited. Control then reaches
+the individual-update path if budget remains. On that path a squared
+norm above 256 ends the pixel before the individual update is counted.
+A block-end test therefore cannot locate the first escaped iterate
+inside a block.
+
+The HDR CUDA path starts with an individual update and requires a
+squared norm \emph{strictly below} 256 to count it. It can then
+chain blocks using only the displacement norm for lookup. At the
+last reference entry it reconstructs the endpoint and rebases.
+Interior block endpoints do not receive the native-double bailout
+test. Both the placement of the test and the treatment of equality
+matter when comparing counts across these kernels.
 
 \paragraph{Worked count and reference-index trace.}
 Consider the validity pattern in \cref{fig:bla-v1-hierarchy}, a reference long
@@ -369,8 +426,12 @@ per-pixel recurrence evaluations. Each retained entry contains four real
 coefficient components, one real squared radius, and one integer length.
 Nominal four-update entries are approximately $n_{\mathrm{ref}}/4$ in number,
 eight-update entries approximately $n_{\mathrm{ref}}/8$, and so on. Ignoring
-terminal rounding, their geometric sum is less than
-$n_{\mathrm{ref}}/2$. Construction therefore requires linear work and storage
+terminal rounding, the sum through level $K\ge2$ is
+\[
+ n_{\mathrm{ref}}\sum_{j=2}^{K}2^{-j}
+   =n_{\mathrm{ref}}\bigl(1/2-2^{-K}\bigr)<n_{\mathrm{ref}}/2 .
+\]
+Rounding up adds less than one entry per level. Construction therefore requires linear work and storage
 in the reference length, with constants determined by arithmetic type and
 memory layout.
 

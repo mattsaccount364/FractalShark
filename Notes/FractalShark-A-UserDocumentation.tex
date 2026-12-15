@@ -1,25 +1,26 @@
 \section{User Documentation}
 \label{sec:user-documentation}
 
-This appendix collects the user-facing guides for the interactive application,
-keyboard-driven workflows, automatic zoom modes, and headless renderers.
+For a first image, start with \cref{sec:ui-popup-menu}. The same view can
+then serve as a controlled example for comparing renderers, exploring a
+feature with the keyboard, or preparing an animation. For unattended work,
+\cref{subsec:fractaltray,sec:fractalshark-cli} describe frame sequences and
+headless renders. \Cref{subsec:render-regression-goldens} explains how to
+compare the results with saved regression images.
 
 \subsection{User Interface and Popup Menu Guide}
 \label{sec:ui-popup-menu}
 
-\FractalShark{} can be driven \emph{entirely} from the keyboard and mouse, with the
-right-click popup menu acting as the primary discovery and configuration
-surface.  Day-to-day navigation (zooming, recentering, going back, iteration
-adjustment, palette cycling, and several recomputation paths) is also exposed
-through single-key shortcuts, so common workflows do not require opening the
-menu.
+Right-click in either graphical application to see the commands available
+for the current view. On Windows, \textbf{Shift+F10} or the \textbf{Menu}
+key opens the same popup. Each time the menu opens, both front ends use
+the shared command state to determine which entries to check, enable, or
+disable. A command that depends on a stored reference, for example, may
+be unavailable until the renderer has produced one.
 
-The popup menu is context-sensitive and rebuilt dynamically each time it is
-shown. Both front ends derive checked, enabled, and disabled states from the
-same portable menu-state implementation and current rendering state. The menu
-can be invoked by mouse (\textbf{right-click}) on both
-platforms. The Win32 GUI also supports the standard keyboard context-menu
-invocation (\textbf{Shift+F10} / \textbf{Menu} key).
+The mouse and keyboard also provide direct access to zoom, recentering,
+the previous view, iteration limits, palette cycling, and several kinds of
+recalculation. \Cref{sec:keyboard-shortcuts} lists the shortcuts.
 
 \subsubsection{Basic Interaction}
 
@@ -76,10 +77,12 @@ parameter \(c\). Cyan marks a single visit. Repeated visits move through
 gold toward white on a logarithmic scale. Saving the current image saves
 the displayed density.
 
-Only the stored critical orbit is available. A periodic reference may
-show just a few points, and a compressed reference may show only widely
-spaced absolute waypoints. No missing iterations are generated. The
-picture therefore cannot generally show the entire Julia boundary.
+Interpret the colors as counts of \emph{stored} visits. A periodic
+reference may contain only a few distinct points. Compression can leave
+widely separated absolute waypoints, and the display does not reconstruct
+the intervening iterates. The density of this single critical orbit need
+not trace the entire Julia boundary.
+
 Choose \emph{Show Mandelbrot Iterations} under \emph{Navigate} to return
 to the retained Mandelbrot counts. The two views have independent
 coordinates. See \cref{subsec:julia-orbit-display} for the ordering of
@@ -153,19 +156,20 @@ choice and triggers any necessary reconfiguration.
           \item \emph{Clear All Found Features} (\code{>}) (command): Removes
           all found-feature overlays (lines and circles drawn on the fractal).
           \item \emph{Resume NR Refinement} (command): Resumes
-          Newton--Raphson precision refinement from the most recent checkpoint,
-          useful when a prior refinement was interrupted or when additional
-          precision is desired.
-          \item \emph{NR Inner Loop: GPU / CPU} (radio): Selects
-          whether the Newton--Raphson inner loop (iterating the orbit and
-          derivatives for $p$~steps) executes on the GPU via
-          \code{HpSharkFloat} or falls back to CPU-based MPIR arithmetic.
-        \end{itemize}
-      When a feature is found, a line is drawn from the search origin to the
-      detected nucleus, making its location visible.  Scan modes are useful for
-      surveying an entire view at a glance; single-point modes are faster and
-      target the area near the cursor.
+          the saved refinement at its recorded precision. A complete
+        checkpoint already contains the accepted result. See
+        \cref{subsec:ff-checkpoint} for resume conditions.
+        \item \emph{NR Inner Loop} offers \emph{GPU}, \emph{CPU MT},
+        and \emph{CPU ST}. These evaluate the orbit and derivatives
+        using \code{HpSharkFloat}, multithreaded CPU arithmetic, or
+        single-threaded CPU arithmetic, respectively. The outer
+        correction remains on the host.
     \end{itemize}
+      With one feature, a line connects the search origin to the detected
+      point. With several features, filled circles mark their positions.
+      A scan surveys the view, while a single-point search concentrates
+      on the area near the cursor.
+\end{itemize}
 
   \item \emph{Built-In Views} (submenu): Loads a predefined view/location used
   for demonstrations, debugging, or performance testing. There are 34 numbered
@@ -273,35 +277,28 @@ choice and triggers any necessary reconfiguration.
       and reference compression (\cref{subsec:ref-orbit-compression-reuse}) mean,
       and when to use each).
 
-      \item \emph{Auto (Default)} (radio): Automatically selects the
-      default/recommended renderer.  Recommended.
+      \item \emph{Auto (Default)} (radio) is the recommended starting
+      point. It lets the renderer reconsider the algorithm as the view
+      changes. To see which algorithm it chose, look for the check mark
+      beside the active renderer in the submenus. The \emph{Auto} item
+      itself stays unchecked even just after selection.
 
-      \emph{Note}: this option exhibits potentially-confusing behavior.  When
-      selected, it does not lock in a specific algorithm; rather, it allows the
-      system to choose the most appropriate algorithm based on current view
-      parameters. The radio button for "Auto" will not be checked; instead, the
-      actual algorithm in use will be checked.  Thus, selecting \emph{Auto} may
-      appear to have no effect, but navigating the submenus reveals that the
-      algorithm currently in use is checked.  This design allows users to see
-      what algorithm is active.
-
-      When GPU rendering is active, four algorithms are eligible for automatic
-      selection:
+      With GPU rendering enabled, the four choices reflect the changing
+      numerical demands of a zoom.
       \begin{itemize}
-        \item \emph{1x32 GPU}: The default low-zoom GPU renderer.  No
-              perturbation or linear approximation is used.
-        \item \emph{1x32 GPU -- Perturb only}: The default
-              perturbation-only GPU renderer (\cref{sec:perturb-only}) for
-              moderate zooms uses perturbation but no linear approximation.
-        \item \emph{1x32 GPU -- LA~v2}: A bit deeper, no high-dynamic range
-              floats but does use linear-approximation renderer and
-              perturbation.
-        \item \emph{HDRx32 GPU -- LA~v2}: Arbitrary depth (\cref{sec:la-v2-perturb,sec:hdr-float}), combines all known
-              algorithmic optimizations.  This one can result in rendering
-              artifacts at some deep locations due to numeric precision
-              limitations.  ``Auto'' mode cannot detect this, so if artifacts appear, try
-              HDRx2x32 or HDRx64 variants instead.  View \#26 is an example of a
-              point that fails with HDRx32 but works correctly with HDRx64.
+        \item \emph{1x32 GPU} evaluates the recurrence directly at low zoom.
+        \item \emph{1x32 GPU -- Perturb only} follows displacements from
+              a reference orbit at moderate zoom (\cref{sec:perturb-only}).
+        \item \emph{1x32 GPU -- LA~v2} also skips groups of iterations
+              by linear approximation while the displacements remain
+              within the ordinary floating-point range.
+        \item \emph{HDRx32 GPU -- LA~v2} extends the exponent range for
+              deep views (\cref{sec:la-v2-perturb,sec:hdr-float}). The
+              significand still has single precision. \emph{Auto} cannot
+              detect loss of detail from rounding. If the image shows
+              artifacts, repeat the same view with HDRx2x32 or HDRx64.
+              View~26 illustrates a failure with HDRx32 that resolves
+              with HDRx64.
 
               See \cref{fig:auto-renderer-artifact} for an example of
               artifacts that can arise when using HDRx32 at extreme depths.
@@ -349,15 +346,17 @@ choice and triggers any necessary reconfiguration.
 
       \item \emph{Low-Zoom Depth} (submenu): GPU renderers intended for relatively modest zoom depths and lower precision requirements.
         \begin{itemize}
-          \item \emph{Iteration Precision} (radio group submenu): Controls a
-          rendering speed/quality trade-off for low-zoom GPU paths.  The
-          internal multiplier (1, 4, 8, or~16) scales the iteration step size:
-          higher multipliers compute faster but with lower fidelity.
+          \item \emph{Iteration Precision} (radio group submenu) sets
+          how many recurrence updates the kernel performs between
+          escape checks (\cref{sec:chunking}). Larger groups can reduce
+          loop overhead but give coarser escape counts. To investigate
+          bands of equal color near a boundary, compare the same view
+          at 1x before changing the arithmetic precision.
             \begin{itemize}
-              \item \emph{4x (fast)} (radio): Multiplier~16 (fastest, lowest quality).
-              \item \emph{3x} (radio): Multiplier~8.
-              \item \emph{2x} (radio): Multiplier~4.
-              \item \emph{1x (better quality)} (radio): Multiplier~1 (slowest, highest quality).
+              \item \emph{4x (fast)} checks every 16 updates.
+              \item \emph{3x} checks every 8 updates.
+              \item \emph{2x} checks every 4 updates.
+              \item \emph{1x (better quality)} checks every update.
             \end{itemize}
 
           \item \emph{1x32 GPU} (radio)
@@ -443,6 +442,13 @@ choice and triggers any necessary reconfiguration.
           \item \emph{HDRx64 GPU -- LA~v2} (radio)
         \end{itemize}
 
+      \item \emph{LAv3} (submenu) selects the combined LA~v3 GPU path
+        explicitly. Choose among 1x32, 2x32, 1x64, HDRx32, HDRx2x32,
+        and HDRx64. The nested \emph{Reference Compression} menu offers
+        the corresponding six RC variants. To compare LA~v2 and LA~v3,
+        hold the numeric type and compression setting fixed. See
+        \cref{subsec:la-v3-renderer} for the change in table construction
+        and the return to individual iterations.
     \end{itemize}
 
   \item \emph{Iterations} (submenu): Adjusts the iteration limit and iteration counter width.
@@ -456,15 +462,19 @@ choice and triggers any necessary reconfiguration.
       \item \emph{64-Bit Iterations} (radio): Uses 64-bit iteration counters (larger range).
     \end{itemize}
 
-  \item \emph{Perturbation} (radio group submenu): Controls perturbation
-    rendering and related reference-orbit management.  \FractalShark{} supports
-    perturbation-based rendering driven by a high-precision reference orbit.
-    Menu options in this area control how the reference orbit is computed and
-    reused.  GPU-accelerated reference orbits are intended for extremely deep
-    zooms and may be slower than CPU computation at modest precision levels.
-    The implementation works and remains under active development, as does
-    the rest of \FractalShark{}.
+  \item \emph{Perturbation} controls the high-precision orbit shared
+    by nearby pixels. Its \emph{Auto} setting chooses how to generate
+    that orbit. The separate \emph{Choose Render Algorithm} menu selects
+    how to evaluate the pixels. GPU reference generation targets very
+    deep views and can take longer than CPU generation at modest precision.
     \begin{itemize}
+      \item \emph{Override Reference Orbit Precision} sets the requested
+      width in bits for newly generated references. The choice persists
+      across changes of view during the session. Changing it invalidates
+      cached references and approximation tables. Enter zero to restore
+      automatic precision. Check the effective width in the rendering
+      details because the backend may round up the request
+      (\cref{subsec:reference-precision-override}).
       \item \emph{Clear Perturbation References -- All} (command): Clears all cached perturbation references.
       \item \emph{Clear Perturbation References -- Med} (command): Clears medium-class cached references.
       \item \emph{Clear Perturbation References -- High} (command): Clears high-class cached references.
@@ -476,7 +486,7 @@ choice and triggers any necessary reconfiguration.
       with at least nine logical processors, or MT3 otherwise. At 32,768 bits
       and above, supported GPU reference generation takes priority when CUDA
       is available; otherwise the eligible CPU branch applies.
-      MT9 warns when equivalence to fixed MT9 is uncertain and continues the same calculation.
+      Dynamic MT9 continues after a warning if it cannot certify agreement with fixed MT9.
       See \cref{subsec:ref-orbit-pipeline} for eligibility details.
       Recommended for most use.
       \item \emph{Single Thread (ST)} (radio): Uses a single-threaded
@@ -484,7 +494,8 @@ choice and triggers any necessary reconfiguration.
       \item \emph{Multi Thread (MT)} (radio): Uses a multithreaded
       reference-orbit computation with no periodicity checking.
       \item \emph{ST + Periodicity} (radio): Single-threaded reference-orbit
-      computation with periodicity checking to detect convergence early.
+      computation that tests for a return near the critical point at the
+      scale of the current view (\cref{subsec:ref-orbit-periodicity}).
       \item \emph{MT2 + Periodicity} (radio): Multithreaded reference-orbit
       computation with periodicity checking: two square workers plus the caller,
       named MT3 in the implementation.
@@ -647,12 +658,13 @@ choice and triggers any necessary reconfiguration.
       \item \emph{Load Location...} (command): Loads a previously saved location/view.
       \item \emph{Enter Location} (command): Manually enters a location/view
       via a dialog where the user enters the real part, imaginary part, and zoom level.
-      \item \emph{Load Imagina Orbit (Match)...} (command): Loads an
-      Imagina-format orbit file and matches it against the current view
-      parameters (coordinates and precision) to validate compatibility.
-      \item \emph{Load Imagina Orbit (Use Saved)...} (command): Loads a
-      previously saved Imagina orbit file directly, using whatever parameters
-      are stored in the file without matching against the current view.
+      \item \emph{Load Imagina Orbit (Match)...} restores the saved
+      view and iteration limit while converting the orbit to the
+      selected renderer's representation. Select a specific renderer
+      first. With \emph{Auto}, loading follows \emph{Use Saved}.
+      \item \emph{Load Imagina Orbit (Use Saved)...} also uses the
+      recommended algorithm and counter width from the file. See
+      \cref{subsec:imagina-format} for the effect of a precision override.
     \end{itemize}
 
   Imagina is a separate Mandelbrot rendering application.  \FractalShark{}
@@ -697,14 +709,12 @@ options.  See also \cref{subsec:practical-usage}.
 \label{subsec:practical-usage}
 
 \begin{itemize}
-  \item \textbf{White reference-orbit dots.}  After each render completes, a
-  small white dot is drawn at the screen location of every stored reference
-  orbit's center.  The dots appear unconditionally and cannot currently be
-  toggled off.  When a view contains multiple reference orbits (e.g.\ after
-  re-centering without clearing references), multiple dots are visible.
-  Clearing perturbation references via the Perturbation submenu removes the
-  corresponding dots.  See \cref{par:ref-orbit-indicators} for implementation
-  details.
+  \item \textbf{White reference-orbit dots.} The final image marks
+      stored reference centers that pass the view and iteration checks
+      in \cref{par:ref-orbit-indicators}. Re-centering can leave several
+      dots visible. There is no separate visibility toggle. Clearing
+      perturbation references from the Perturbation submenu removes
+      their markers when the overlay is next captured.
   \item Long-running computations (renders, reference orbits, feature-finder
   searches, palette rotation, and autozoom) can be aborted by holding
   \code{Ctrl+Alt} for approximately three seconds.  An \code{AbortMonitor}
@@ -720,25 +730,19 @@ options.  See also \cref{subsec:practical-usage}.
   post-mortem debugging.
 \end{itemize}
 
-Despite its rough edges, the popup menu provides a unified control surface for
-exploring \FractalShark{}’s many rendering paths and numerical experiments, making
-it the primary interface for both casual exploration and deep technical
-investigation.
-
+When comparing numerical methods, use the popup menu to identify the
+active algorithm and change one setting at a time. Record the view and
+iteration limit before clearing a reference or switching precision.
 
 \subsection{Keyboard Shortcuts}
 \label{sec:keyboard-shortcuts}
 
-In addition to the popup menu, \FractalShark{} supports a set of single-key
-shortcuts for navigation, recalculation, palette exploration, and tuning of
-perturbation/linear-approximation parameters.  Most shortcuts operate relative
-to the \emph{current mouse position} (converted into client coordinates at the
-time the key is pressed), which makes them feel similar to context-menu actions.
-
-Unless otherwise noted, shortcuts are \emph{case-sensitive} in the sense that
-uppercase variants are invoked by holding \code{Shift}.  Many actions also
-explicitly clear cached perturbation results prior to recomputation, trading
-additional work for correctness or a ``clean'' run.
+Position the pointer before using a location-dependent shortcut. The
+application reads the mouse position in client coordinates when you press
+the key, just as it does for a popup command. An uppercase letter denotes
+the corresponding key with \code{Shift} held down. Some recalculation
+shortcuts clear cached perturbation results, so the next render includes
+the cost of rebuilding the reference.
 
 \paragraph{Navigation and view control.}
 \begin{itemize}
@@ -761,9 +765,9 @@ additional work for correctness or a ``clean'' run.
         saving enabled.  The command forces the
         \code{GpuHDRx32PerturbedLAv2} render algorithm, selects the already
         found feature nearest the mouse position, refines it, and computes
-        a target zoom depth. It zooms in incrementally while
-        linearly interpolating the iteration count toward the reference orbit's
-        target.
+        a target zoom depth. The animation gradually raises the iteration
+        limit only if the feature was found at a higher limit
+        (\cref{subsec:autozoom}).
   \item \code{A} (\code{Shift+a}): Autozoom using the same ``Feature''
         heuristic while preserving any existing Newton--Raphson checkpoint
         instead of writing a new checkpoint.
@@ -857,56 +861,58 @@ These keys scale the maximum iteration count aggressively for quick exploration:
 \paragraph{Feature Finder.}
 These keys invoke the periodic-point (feature) finder at the current mouse
 position, or scan the entire viewport.  See \cref{sec:feature-finder}
-for the algorithm details and \cref{sec:ui-popup-menu} for the
+for how a starting point leads to a candidate period and \cref{sec:ui-popup-menu} for the
 corresponding menu items under \emph{Navigate $\to$ Feature Finder}.
 \begin{itemize}
-  \item \code{n}: Find the nearest feature using direct iteration (single point at cursor).
+  \item \code{n}: Search from the cursor using direct iteration.
   \item \code{N} (\code{Shift+n}): Scan the viewport on a $12\times12$ grid using direct iteration.
-  \item \code{m}: Find the nearest feature using perturbation theory (single point at cursor).
+  \item \code{m}: Search from the cursor using perturbation theory.
   \item \code{M} (\code{Shift+m}): Scan the viewport on a $12\times12$ grid using perturbation theory.
-  \item \code{,}: Find the nearest feature using linear approximation (single point at cursor).
+  \item \code{,}: Search from the cursor using linear approximation.
   \item \code{<} (\code{Shift+,}): Scan the viewport on a $12\times12$ grid using linear approximation.
   \item \code{.}: Zoom to the most recently found feature (refines to high precision first if needed).
   \item \code{>} (\code{Shift+.}): Clear all found-feature overlays.
 \end{itemize}
 
-\paragraph{Responsiveness note.}
-Many shortcuts trigger a recomputation or redraw immediately.  If \FractalShark{}
-is executing a long-running render (especially a large GPU kernel), keyboard
-input may appear delayed until the render completes.  In practice, the popup
-menu and hotkeys are best used as \emph{configuration and relaunch} controls,
-not as guaranteed real-time interaction during heavy computation.
+\paragraph{Responsiveness.}
+A shortcut can request a new calculation or redraw immediately. A long
+render, particularly a large GPU kernel, can delay the visible response.
+Allow the current work to reach a point where the renderer can process
+the change before assuming the shortcut failed.
 
-\subsubsection{Commentary}
+\subsubsection{Comparing rendering modes}
 
-\begin{itemize}
-\item An interesting experiment is running with LA~v2 + ``LA only''. This
-approach actually works pretty well once Linear Approximation kicks in at
-deeper zooms --- it provides a sense of what the actual image should look like
-but is very fast, since it does no perturbation. The images it produces are not
-precise, and often leave out the fine detail; however, the mode is enjoyable to play with
-when zooming in on a specific point.
+At a depth where LA~v2 accepts many steps, try \emph{LA only} as a quick
+preview. Omitting the perturbation pass can preserve the broad outline
+while losing fine detail. Return to the full pipeline at the same view
+to see where the shorter steps matter (\cref{sec:la-v2-perturb}).
 
-\item The most interesting reference orbit calculation is at
-\code{AddPerturbation\-ReferencePointMT3}. It includes a ``bad'' calculation
-which is used for the ``scaled'' CUDA kernels. The multithreaded approach
-handily beats the single-threaded implementation on my CPU in all scenarios.
+For a comparison of reference generation, clear the stored reference
+between runs and compare ST with MT3 at the same precision. The author
+observed shorter times with MT3 in all cases tried on the development
+CPU. The gain depends on the available cores and the cost of each
+product. The routine \code{AddPerturbation\-ReferencePointMT3} also
+computes the \emph{bad} flag used by the scaled CUDA kernels.
 
-\item There are CPU renderers, but they were mostly to learn/debug more easily,
-and are not optimized heavily. They are much easier to understand and reason
-about though.
-\end{itemize}
+The CPU renderers originally served as a way to study and debug the
+algorithms. Their relatively direct control flow makes an individual
+pixel easier to trace, although several paths have received less
+performance tuning than their GPU counterparts.
 
 % -----------------------------------------------------------------
 \subsection{Automatic Zoom}
 \label{subsec:autozoom}
 
-The \code{AutoZoomer} class provides three heuristic strategies for
-automated zoom animation.  The Feature strategy has checkpoint-saving and
-checkpoint-preserving command variants. Max and FilamentTip analyze each
-completed image before choosing the next view; Feature constructs a sequence
-toward a known target. Feature's render pipeline depth of
-$4 \times \text{NumRenderers}$ keeps several frames in flight for smooth playback.
+Choose \emph{Max} or \emph{FilamentTip} to let each completed image
+determine the next center. Choose \emph{Feature} to approach a point
+already identified by Feature Finder. In the latter case
+\code{AutoZoomer} can plan several frames in advance and keep up to
+$4\times\text{NumRenderers}$ frames in flight. The two Feature commands
+differ in how they treat the refinement checkpoint.
+
+For the two image-based strategies, a zoom divisor $d$ sets the new
+horizontal half-width to $W/d$ for an old width $W$. Thus the full width
+becomes $2W/d$, and the magnification per step is $d/2$.
 
 \paragraph{Feature-autozoom walkthrough.}
 First run Direct, PT, or LA Feature Finder near a visible mini-Mandelbrot,
@@ -920,31 +926,49 @@ Hold \code{Ctrl+Alt} for approximately three seconds to abort.
 
 \begin{description}
   \item[Max (zoom divisor~32)]
-    The first pixel with the largest computed iteration count is selected,
-    and the view zooms aggressively---16$\times$ per step. The new horizontal
-    bounds are the selected center plus or minus the old width divided by~32,
-    so the new width is $2/32$ of the old width. The sequence stops when all
-    samples have the same count, when more than 500 samples reach the iteration
-    limit, or when the user aborts.
+    The search scans the full sample grid in row order and selects the first
+sample attaining the largest count. It stops immediately on a uniform
+grid. Otherwise the new horizontal bounds are the selected center plus
+or minus the old width divided by~32. The width shrinks by $2/32$, giving
+a $16\times$ zoom. If more than 500 samples in the scanned frame reached
+the iteration limit, the sequence stops after rendering that next view.
 
-  \item[FilamentTip (zoom divisor~8)]
-    A multi-stage scoring function targets isolated filament tips and zooms
-    by $8/2=4$ per step. For
-    each candidate pixel whose iteration count exceeds the image
-    average, the heuristic samples eight compass directions at a radius
-    of 12~pixels and counts high-iteration neighbors.  A composite
-    tip score combines isolation (fewer high neighbors is preferable),
-    elevation above the average, and distance from the screen center.
-    The pixel with the highest score becomes the zoom target.
+\item[FilamentTip (zoom divisor~8)]
+Each step magnifies by $8/2=4$. Let $\mu$ be the mean count over all
+$Wk\times Hk$ samples, where $k$ is the antialiasing factor. The search
+excludes an 18-sample border and considers counts $n>\mu$. It probes
+the eight nonzero offsets in $\{-12,0,12\}^2$ in sample units. A probe
+is high if its count is at least $n-1$. The candidate survives if there
+are no high probes or if all high probes lie in one contiguous run of
+at most three directions around the ring.
 
-  \item[Feature (approximately $1.1\times$ per frame)]
-    A GPU-driven strategy that forces \code{GpuHDRx32PerturbedLAv2},
-    refines the already found periodic point nearest the cursor
-    (\cref{sec:feature-finder}), and pre-computes the reference orbit
-    at the target zoom depth.  An animated sequence is then generated
-    with a $1.1\times$ zoom factor per frame.  Iteration counts are
-    linearly interpolated from the current value to the target across
-    all frames.  The checkpoint-saving variant writes the refinement
+For $h$ high probes, iteration limit $N>\mu$, and distance $d$ from
+the grid center in units of the half-diagonal, the score is
+\[
+ \left(1-\frac h4\right)
+ \left(1-\frac{\log(1+n-\mu)}{\log(1+N-\mu)}\right)
+ (0.3+0.7d).
+\]
+The highest score favors an isolated tip with modest elevation above
+the background and a position away from the center. The middle factor
+defaults to $1/2$ if $N\le\mu$. The search stops if no target survives
+or if the number of above-average interior candidates at the iteration
+limit exceeds half the size of the full grid.
+
+\item[Feature (approximately $1.1\times$ per frame)]
+The animation uses the GPU renderer
+\code{GpuHDRx32\allowbreak PerturbedLAv2}. It refines the
+previously found periodic point nearest the cursor
+(\cref{sec:feature-finder}), and prepares a reference at the target
+zoom. The animation starts centered on the feature at the original
+magnification. For a target-to-start zoom ratio $q>1$, it takes
+$S=\lceil\log(q)/\log(1.1)\rceil$ steps, each by a factor of about
+$1.1$. Otherwise it takes one step. The last step can pass the target.
+
+Let $I_0$ be the starting iteration limit and $I_1$ the limit recorded
+when the feature was found. If $I_1>I_0$, frame $j=1,\ldots,S$ uses
+$I_0+\lfloor (I_1-I_0)j/S\rfloor$. Otherwise the limit stays at $I_0$.
+The checkpoint-saving variant writes the refinement
     checkpoint, and the checkpoint-preserving variant leaves the existing
     checkpoint state unchanged.
 \end{description}
@@ -979,20 +1003,22 @@ destination coordinates---together with a scale factor and output
 resolution.  Clicking \emph{Generate} computes the complete frame
 sequence and writes it to \code{locations.txt}.
 
-Frame generation proceeds as follows.  Let $S = (S_\mathrm{minX},
-S_\mathrm{minY}, S_\mathrm{maxX}, S_\mathrm{maxY})$ and $D$
-denote the source and destination bounding boxes respectively, and
-let $f$ denote the scale factor (default~75).  Starting from $C = S$,
-each frame updates the current bounding box:
+Write the four bounds in the order
+$(x_{\min},y_{\min},x_{\max},y_{\max})$. Let $S$ and $D$ be the
+source and destination vectors, $C_j$ the bounds after $j$ steps, and
+$f$ the scale factor (default~75). Starting with $C_0=S$, each step
+moves a fraction $1/f$ of the remaining distance. Subtracting the
+update from $D$ gives
 \[
-  C \;\leftarrow\; C + \frac{D - C}{f}
+\begin{aligned}
+ C_{j+1} &= C_j + (D-C_j)/f,\\
+ D-C_{j+1} &= (1-1/f)(D-C_j),\\
+ D-C_j &= (1-1/f)^j(D-S).
+\end{aligned}
 \]
-For $f>1$, the remaining coordinate difference is multiplied by $1-1/f$
-at each step. Larger values of $f$
-produce a slower, smoother zoom with more frames; smaller values
-produce a faster zoom with fewer frames.  The iteration count is
-linearly interpolated from the source to the destination value
-across the total number of frames.
+For $f>1$ the error in every bound decreases geometrically. A larger
+$f$ gives smaller changes and more frames. The iteration limit follows
+a separate linear interpolation over the resulting frame count.
 
 For example, let one horizontal bound start at $0$ and finish at $1$, with
 $f=4$. The first generated bound is $0+(1-0)/4=0.25$; the next is
@@ -1001,16 +1027,24 @@ each time. All four bounds follow this recurrence, so changing the center and
 changing the width happen together. The default $f=75$ instead retains
 $74/75$ of the remaining distance per step.
 
-The frame count is determined by repeating the zoom step until the
-destination bounding-box area exceeds $90\%$ of the current area,
-at which point the current and destination views are effectively
-identical.
+For a zoom into a smaller box, let $j\ge1$ be the first step at which
+$\operatorname{area}(D)/\operatorname{area}(C_j)>0.9$.
+The test follows the update, and \code{CalculateFrameCount} returns the
+zero-based loop index $m=j-1$. Generation therefore writes $C_1$ through
+$C_m$, excluding the starting view and the first view to pass the test.
+If the first update passes, the file contains no frames. The area test
+alone places no bound on the distance between the two centers.
 
-Frames are written to \code{locations.txt} in \emph{reverse}
-order---deepest zoom first---so that during rendering, the first
-frame computed is the deepest.  This ordering allows the reference
-orbit computed for the deepest frame to be reused for subsequent
-(wider) frames, avoiding redundant orbit computation.
+For $m>0$, each update adds $(I_{\rm dest}-I_{\rm src})/m$ to a
+double-precision iteration limit before writing it. The reader uses
+\code{std::stoi}, so a decimal count such as $105.75$ is read as $105$.
+Each row uses the selected output resolution, the destination
+antialiasing factor, and an appended output filename.
+
+The utility reverses the rows before writing \code{locations.txt}.
+For a zoom inward, the deepest generated frame is rendered first,
+allowing subsequent wider views to reuse its reference orbit when
+the renderer's reuse criteria permit.
 
 \subsubsection*{Rendering}
 
@@ -1211,23 +1245,20 @@ height supply defaults that a render request may override. The server reads
 locations files and writes PNG files, so relative paths in client arguments
 are resolved from the server's working directory.
 
-The client prints the server's output and returns its status as an exit code.
-It also prints a frame time covering the request and response. For server
-renders, both CPU and GPU PNG encoding run through the background save queue
-and can continue after the client returns; a successful response does not
-guarantee that the PNG is complete. AUTO follows the backend of the resolved
-algorithm. The shutdown command waits for outstanding PNG saves before the
-server exits. The full PowerShell batch example is
+The client prints the server's output and returns its status as an exit
+code. For PNG output, a successful response means the server accepted the save job.
+Both CPU and GPU encoding can still be running. AUTO selects the encoder
+from the resolved rendering backend. To use every file immediately after
+a batch, wait for the shutdown command to finish. Shutdown drains the
+outstanding saves before the server exits. A complete example appears in
 \code{tools/run\_cli\_server\_example.ps1}.
 
-After each successful non-quiet render, the CLI prints the same rendering
-details shown by the GUI's Show Rendering Details command, without the GUI's
-clipboard notice. The report includes the selected algorithm, render settings,
-reference-orbit details, and benchmark timings. Its Overall time measures
-fractal calculation; the client's frame time also covers the local request and
-response through save submission. Overall time excludes PNG saving. Background
-CPU or GPU encoding that continues after a response is excluded from the
-client's frame time.
+After a successful non-quiet render, the CLI prints the GUI's
+\emph{Show Rendering Details} report without its clipboard notice. The
+report identifies the algorithm, settings, reference orbit, and timings.
+\emph{Overall} measures fractal calculation and excludes saving. The
+client's frame time also covers the request, save submission, and response.
+Neither figure includes encoding that continues after the response.
 
 \subsubsection*{Batch rendering}
 
@@ -1301,9 +1332,9 @@ Both render modes call the shared \code{RenderToPng} function in
 the view and algorithm, then uses the direct rendering path
 (\cref{subsec:two-render-paths}): \code{Drain()} followed by
 \code{CalcFractal(true)} and, when PNG output is requested,
-\code{SaveCurrentFractal}. Single-shot mode waits for PNG completion; server
-mode queues CPU and GPU PNG encoding in the background so it can overlap a later
-render. Single-shot completion waits for either backend's queued encode and write.
+\code{SaveCurrentFractal}. Single-shot mode waits for the selected
+encoder and the file write. In server mode the queued save can overlap
+the next render.
 
 The encoder architecture, compression stages, and measured costs are
 described in \cref{subsec:png-output}. Focused CPU/GPU validation and
@@ -1320,9 +1351,10 @@ exercised automatically.
 
 \code{FractalSharkTest} compares rendered images and reference artifacts
 against the shared Windows Release golden checksums. Every platform and build
-configuration validates against the same baselines. When an intentional image
-change affects only a few cases, those cases can be regenerated and verified
-without running the entire test suite.
+configuration validates against the same baselines. A discrepancy identifies a change in the result. Inspect the affected
+image and the rendering settings before deciding whether the new pixels
+are intentional. If only a few cases change, update and verify those
+cases independently of the rest of the suite.
 
 PNG checksums cover decoded RGBA16 pixels. Changing compression without
 changing pixels does not require new golden checksums. The focused PNG

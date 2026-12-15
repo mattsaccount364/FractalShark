@@ -2828,7 +2828,7 @@ RefOrbitCalc::AddPerturbationReferencePointGPU(const PointZoomBBConverter &ptz,
             }
 
             const uint64_t itersToRun = remaining > maxOutputIters ? maxOutputIters : remaining;
-            session.InvokeChunk(itersToRun);
+            session.InvokeRenderChunk(itersToRun);
             totalExecutedIters += combo.OutputIterCount;
 
             for (uint64_t i = 0; i < combo.OutputIterCount; ++i) {

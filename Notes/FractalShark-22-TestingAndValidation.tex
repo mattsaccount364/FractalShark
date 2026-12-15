@@ -10,6 +10,28 @@ including explicitly selected CUDA cases, while \code{HpSharkFloatTest} exercise
 the high-precision GPU arithmetic engine. Passing one layer does not establish
 correctness of every other layer.
 
+\paragraph{Locating a discrepancy.}
+A comparison is meaningful only after the inputs and observation
+point have been fixed. A change in the sample lattice can alter the
+entire image even if every orbit update agrees. A different bailout
+can alter counts on the same lattice. Conversely, a cyclic palette
+can conceal a count difference of one complete palette period.
+The following comparisons isolate different stages of the pipeline.
+\begin{description}
+ \item[Reference state.] Compare the same represented parameter,
+       arithmetic width, and completed iteration. A high-precision
+       comparison measures numerical disagreement before coloring.
+ \item[Stored count.] Hold the grid, iteration budget, and counting
+       convention fixed. Inspecting counts can expose differences
+       hidden by palette wrapping or supersampling.
+ \item[Decoded image.] Compare dimensions and channel values after
+       saving. The observation includes coloring and output layout
+       as well as iteration.
+\end{description}
+Agreement downstream can coexist with disagreement upstream. A
+useful investigation starts at the first observable discrepancy and
+checks the inputs to that stage.
+
 \subsection{Render regressions}
 \label{subsec:crummytest}
 
@@ -17,7 +39,7 @@ Render regression coverage formerly exposed through the \code{CrummyTest} GUI
 actions now belongs to the standalone \code{FractalSharkTest} runner. The old name
 is historical, rather than a current menu command. Render cases cover selected
 algorithm, view, iteration-width, compression, and save/load combinations;
-they do not blindly run every experimental mode.
+the selection covers a defined subset of the experimental modes.
 
 A fixture calls \code{Drain()} before direct \code{CalcFractal(true)} so the
 authoritative CPU iteration buffer is current
@@ -33,8 +55,11 @@ every decoded channel unchanged. Consequently, render checksums cover decoded
 pixels, whereas encoder tests separately verify compression and container
 integrity. A successful build alone does not exercise either contract.
 
-For example, changing a pixel's red channel from $1000$ to $1001$ must change
-its decoded-image checksum, even if an 8-bit preview displays the same color.
+For example, changing a pixel's red channel from $1000$ to $1001$
+changes the input to the decoded-image checksum even if an 8-bit
+preview displays the same color. A checksum can detect such changes
+efficiently. Direct channel comparison also identifies their locations
+and excludes ambiguity from checksum collisions.
 Re-encoding the unchanged pixels with a different valid Huffman table need not
 change that checksum. Golden updates therefore require reviewing pixel changes;
 they must not be used simply to dismiss a failing comparison. The user appendix
@@ -49,7 +74,8 @@ reference-orbit implementation described in \cref{subsec:ref-orbit-gpu}.
 Its sole operator is \code{ReferenceOrbit2}, which exercises the complete
 fused v2 recurrence.
 
-Each vector is validated through complementary comparisons:
+The correctness tests provide three complementary comparisons.
+Which comparisons run depends on the selected mode and build settings.
 
 \begin{enumerate}
   \item \textbf{GPU vs.\ MPIR.}  The fused GPU result is converted to
@@ -60,21 +86,46 @@ Each vector is validated through complementary comparisons:
         \code{ReferenceReferenceOrbit2} implementation uses the
         \code{HpSharkFloat} representation and is independently checked
         against MPIR.
-  \item \textbf{Pipeline checksums.}  Deterministic host and device
+  \item \textbf{Pipeline checksums.} With GPU testing and
+\code{DebugChecksums} enabled, deterministic host and device
         checksums compare corresponding fused-stage boundaries and identify
         the first stage at which their intermediate representations diverge.
 \end{enumerate}
 
 \noindent
-When a test fails, the checksum-guided debugging infrastructure
-(\cref{sec:checksums}) reduces the mismatch to a targeted fused pipeline
-stage.  Hardcoded and generated vectors cover signs, zero values,
-carry/borrow behavior, alignment shifts, and fused-stage bounds.  The
-Newton--Raphson cases use the same Ref2 engine to exercise first-derivative
-and checkpoint-resume paths.  Performance benchmarks exercise the full
-reference-orbit pipeline at three zoom depths: View~5
-(${\sim}16{,}000$ iterations), View~30 (${\sim}670{,}000$ iterations), and
-View~32 (${\sim}30{,}000{,}000$ iterations).
+The checksum diagnostics (\cref{sec:checksums}) can narrow a discrepancy
+to a particular stage. Hardcoded and generated vectors cover signs,
+zero values, carry and borrow propagation, alignment shifts, and
+fused-stage bounds. Newton--Raphson cases use the same Ref2 engine
+to exercise first derivatives and checkpoint resumption.
+
+For the full-reference performance runs, the iteration limit is a
+budget. Each built-in view also specifies an expected
+\code{PeriodFound} result. The two numbers differ because the
+near-return test can stop the computation early.
+\begin{center}
+\begin{tabular}{lrr}
+\hline
+View & Default iteration limit & Expected period \\
+\hline
+5  & 20,000     & 16,045 \\
+30 & 700,000    & 669,772 \\
+32 & 30,000,000 & 22,680,804 \\
+\hline
+\end{tabular}
+\end{center}
+An explicit nonzero loop count replaces the default budget. The
+expected period records the fixture's reference result and does
+not certify the least period of an exact orbit.
+
+The three comparisons answer complementary questions. If the GPU
+and the CPU model agree at every recorded boundary but both differ
+from MPIR, a useful next check is the shared choice of limb width,
+alignment, and truncation. If only the GPU diverges after the inverse
+transform, earlier agreeing checkpoints narrow the search to the
+operations between the last matching checkpoint and that inverse
+output. A mismatch localizes an observation. Its cause may still
+be an earlier input that the selected checksum omitted.
 
 \subsection{FractalSharkTest (utilities and integration)}
 \label{subsec:fractalsharktest}
@@ -126,7 +177,11 @@ bookkeeping, and worker startup/teardown. The complete-orbit workload uses
 $c=-0.1+0.1i$ and suppresses periodicity termination in benchmark mode.
 Each fixture measures 16,384 iterations at 16,384, 33,344, or 100,096 bits;
 \code{FRACTALSHARK\_REF\_ORBIT\_PROFILE\_ITERATIONS} can increase that count.
-For example:
+For a run of $m$ completed updates in elapsed time $T$, the quotient
+$T/m$ includes fixed startup costs of order $1/m$ per update. Keeping
+$m$ equal is therefore important when interpreting the paired
+complete-orbit results. The following filters select the broader
+group and the profiling subset.
 \begin{lstlisting}[language={}]
 Release\FractalSharkTest.exe --filter "RefOrbitKaratsuba_*"
 Release\FractalSharkTest.exe --filter "RefOrbitKaratsuba_Profile*"
@@ -203,7 +258,8 @@ fixtures; elapsed times do not establish a universal speedup. Agreement on
 tested inputs does not replace the enclosure proof or extend its certificate
 to compression and final-image arithmetic.
 
-The tiered allocation strategy introduced earlier in this chapter addresses one aspect of memory
-pressure.  The next chapter examines a complementary mechanism---disk-backed
-growable vectors---that manages the large reference-orbit buffers whose size
-can exceed available physical memory.
+Large validation cases exercise storage as well as arithmetic.
+A fixture can have a modest working set while addressing a much
+larger sequence of samples. The memory model in
+\cref{sec:disk_backed_growable_vectors} explains how the implementation
+retains those records and which limits still apply.

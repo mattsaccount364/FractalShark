@@ -15,6 +15,14 @@ it is not a distinct active backend.
 \subsection{Shared CPU implementation principles}
 \label{subsec:ref-orbit-cpu-principles}
 
+A worker consuming $x_n$ or $y_n$ must see the intended generation
+of both operands. The caller, in turn, may read a product only after
+its producer has finished writing it. A useful way to read each
+schedule is to identify when inputs become immutable, when a result
+is published, and when the storage becomes available for reuse.
+The mathematical independence of two products alone establishes none
+of these ordering properties.
+
 \paragraph{Persistent workers and atomic polling.}
 Workers are created once for an orbit calculation and reused for its arithmetic
 batches. A job does not create a new thread, block on a condition variable, or
@@ -250,6 +258,18 @@ benchmarks. It is a per-batch approximation, not an exact steady-state model
 of Y-square lookahead. More cores cannot eliminate the join, and shared memory bandwidth
 can make the parallel products slower than isolated ones.
 
+For the model above, canceling the common assembly cost gives
+the break-even condition
+\[
+ C_{\rm join}<
+ 2C_{\rm mul}+C_{\rm low}+C_{\rm form}
+ -\max(C_{\rm sq},C_{\rm mul}+C_{\rm low}).
+\]
+When the caller's path dominates, the right side simplifies to
+$C_{\rm mul}+C_{\rm form}$. The allowable handoff cost is then
+roughly one saved multiplication plus operand formation. The
+comparison changes if worker contention lengthens either square.
+
 Overall, single-threaded and multithreaded reference-orbit evaluation are
 treated as complementary strategies rather than a strict hierarchy: fewer limbs
 favor single-thread execution, while increasing precision increasingly favors
@@ -291,6 +311,16 @@ mantissas, including guard limbs, define
 \[
  X=X_H\beta^m+X_L,\qquad Y=Y_H\beta^m+Y_L.
 \]
+Expansion in powers of $\beta^m$ gives
+\[
+ XY=X_HY_H\beta^{2m}+(X_HY_L+X_LY_H)\beta^m+X_LY_L .
+\]
+The two middle products appear only as a sum. A single product of
+sums contains that sum together with the already available high
+and low products. Specifically,
+\[
+ (X_H+X_L)(Y_H+Y_L)-X_HY_H-X_LY_L=X_HY_L+X_LY_H .
+\]
 With exact integer products
 $A=X_HY_H$, $B=X_LY_L$, and $C=(X_H+X_L)(Y_H+Y_L)$,
 \begin{equation}
@@ -309,6 +339,19 @@ retaining $q$ limbs toward zero gives
  |\widehat{xy}-xy|<\beta^{e-q}.
  \label{eq:mt9-local-truncation}
 \end{equation}
+Indeed the discarded tail has positional weights
+$\beta^{e-q-1},\beta^{e-q-2},\ldots$. Even assigning the largest
+digit $\beta-1$ to every discarded position gives at most
+\[
+ (\beta-1)\beta^{e-q-1}\sum_{j=0}^{\infty}\beta^{-j}
+     =\beta^{e-q}.
+\]
+The integer product has only finitely many positions, giving the
+strict inequality in \eqref{eq:mt9-local-truncation}. For example,
+in base ten the split $X=23$, $Y=14$ gives $A=2$, $B=12$, $C=25$,
+hence $XY=200+110+12=322$. Retaining two leading digits gives
+320 with error $2<10^{3-2}$.
+
 The destination retains up to \code{\_mp\_prec+1} limbs. Karatsuba introduces
 no error before that final truncation. The bound concerns products of the
 stored inputs; it does not bound propagated orbit-state error or certify periodicity.
@@ -441,8 +484,16 @@ is $C S_n2^{-P}$, where $C$ accounts for the arithmetic operations and
 \end{equation}
 The scale concerns the operands. If $(z_n^\star)^2$ nearly cancels
 $c_\star$, the small result does not undo rounding already incurred in the
-products. Requiring the local parameter-normalized residual to be about
-$C2^{-P_{\mathrm{full}}-g}$ motivates the proposal
+products. For $S_n>0$ and $|d_{n+1}^\star|>0$, divide the local
+state residual model by the derivative magnitude to express its
+scale in parameter units. Targeting $C2^{-P_{\mathrm{full}}-g}$ and
+canceling the common positive constant gives
+\begin{align*}
+ S_n2^{-P}/|d_{n+1}^\star|&\le 2^{-P_{\mathrm{full}}-g},\\
+ \log_2 S_n-P-\log_2|d_{n+1}^\star|&\le-P_{\mathrm{full}}-g,\\
+ P&\ge P_{\mathrm{full}}+g+\log_2 S_n-\log_2|d_{n+1}^\star|.
+\end{align*}
+Taking the boundary of this model motivates the proposal
 \begin{equation}
  P_{n+1}^{\mathrm{proposal}}
  =P_{\mathrm{full}}+\log_2 S_n-\log_2|d_{n+1}^\star|+g,
@@ -495,7 +546,14 @@ the explicit quadratic term. Its magnitude can be bounded at each
 step, including near a return to zero.
 
 Where the relevant derivatives are nonzero, define the parameter-normalized
-error $q_n=\varepsilon_n/d_n^\star$. Substitution into the first identity gives
+error $q_n=\varepsilon_n/d_n^\star$. For $n\ge1$ with nonzero derivatives at both indices,
+the linear term in the first identity becomes
+\[
+ \frac{2z_n^\star\varepsilon_n}{d_{n+1}^\star}
+ =\frac{2z_n^\star d_n^\star}{d_{n+1}^\star}q_n
+ =\frac{d_{n+1}^\star-1}{d_{n+1}^\star}q_n.
+\]
+Dividing the remaining terms by the same derivative gives
 \begin{equation}
  q_{n+1}=\left(1-\frac{1}{d_{n+1}^\star}\right)q_n
        +\frac{\varepsilon_n^2+\rho_n}{d_{n+1}^\star}.
@@ -572,7 +630,16 @@ denote fixed MT9 at $P_{\mathrm{full}}$ bits, using the same once-copied
 coordinates $\widetilde c$ as the dynamic calculation. Define
 $\varepsilon_n^{\mathrm F}=\widetilde z_n^\star-z_n^{\mathrm F}$ and write
 the complete local arithmetic residuals as $\rho_n^{\mathrm D}$ and
-$\rho_n^{\mathrm F}$. Subtracting their recurrences gives
+$\rho_n^{\mathrm F}$. Both updates add $\widetilde c$, so the common coordinate term
+cancels. Substituting $z_n^{\mathrm F}=\widetilde z_n^\star-
+\varepsilon_n^{\mathrm F}$ into the difference of the squares gives
+\[
+ (\widetilde z_n^\star)^2-
+   (\widetilde z_n^\star-\varepsilon_n^{\mathrm F})^2
+ =2\widetilde z_n^\star\varepsilon_n^{\mathrm F}
+      -(\varepsilon_n^{\mathrm F})^2 .
+\]
+Including the two independently rounded updates therefore yields
 \[
  \varepsilon_{n+1}^{\mathrm F}
  =2\widetilde z_n^\star\varepsilon_n^{\mathrm F}
@@ -761,6 +828,13 @@ For example, with $s=0$, let $d=3/4$ and $v=3/4+2^{-55}$. The bin width is
 $2^{-53}$, so the two gaps are $2^{-55}$ and $3\cdot2^{-55}$.
 An error radius $2^{-56}$ passes; $2^{-54}$ fails. The comparison concerns
 the bin gaps, rather than the working precision alone.
+
+For a real component the disk projects to an interval of radius
+$E_n$. For the two components together the same $E_n$ must pass
+each applicable test. Even a very small positive radius can straddle
+one bin boundary. Failure means the interval cannot decide equality.
+The running computation retains the sample and reports the diagnostic
+without restarting the trajectory.
 
 The bin boundaries are exact dyadics. Boundary scratch has $256$ bits;
 gap scratch has the full working precision plus two limbs, allowing exact

@@ -86,6 +86,127 @@ struct alignas(16) HpSharkReferenceIterationPlan {
     uint64_t DzdcRealLinearBitOffset;
 };
 
+namespace HpShark {
+
+// The precision dispatch already identifies the arithmetic type and the
+// consumer family. Specialize only the selection table below to time a build.
+// Schedule owns the fusion dependency and packing owns the mutually exclusive
+// transform support proofs. No feature bits cross the host/device boundary.
+enum class OrbitSchedule { Classic, Fused, Pipelined };
+enum class OrbitPacking { B16, B20WhenSafe, CyclicRepair };
+enum class OrbitLookback { Standard, EarlyPrefix };
+enum class OrbitLayout { Standard, Retiled };
+enum class OrbitCenter { Standard, Split };
+
+struct ClassicOrbitPolicy {
+    static constexpr auto Schedule = OrbitSchedule::Classic;
+    static constexpr auto Packing = OrbitPacking::B16;
+    static constexpr auto Lookback = OrbitLookback::Standard;
+    static constexpr auto Layout = OrbitLayout::Standard;
+    static constexpr auto Center = OrbitCenter::Standard;
+};
+
+struct FusedOrbitPolicy : ClassicOrbitPolicy {
+    static constexpr auto Schedule = OrbitSchedule::Fused;
+};
+struct EarlyPrefixOrbitPolicy : FusedOrbitPolicy {
+    static constexpr auto Lookback = OrbitLookback::EarlyPrefix;
+};
+struct PipelinedOrbitPolicy : EarlyPrefixOrbitPolicy {
+    static constexpr auto Schedule = OrbitSchedule::Pipelined;
+};
+struct WideOrbitPolicy : ClassicOrbitPolicy {
+    static constexpr auto Packing = OrbitPacking::B20WhenSafe;
+};
+struct RetiledWideOrbitPolicy : WideOrbitPolicy {
+    static constexpr auto Layout = OrbitLayout::Retiled;
+};
+struct PipelinedWideOrbitPolicy : PipelinedOrbitPolicy {
+    static constexpr auto Packing = OrbitPacking::B20WhenSafe;
+    static constexpr auto Layout = OrbitLayout::Retiled;
+};
+struct CyclicOrbitPolicy : ClassicOrbitPolicy {
+    static constexpr auto Packing = OrbitPacking::CyclicRepair;
+};
+template <class Base> struct SplitCenterOrbitPolicy : Base {
+    static constexpr auto Center = OrbitCenter::Split;
+};
+
+// One selection per existing explicit instantiation. Active precision within
+// a storage bucket is still checked when planning each transform.
+template <class P> struct ReferenceOrbitPolicyFor : ClassicOrbitPolicy {};
+
+// The 16,384-word periodic float renderer can drop a transform stage for
+// part of its effective precision range. Wide packing is still conditional
+// on the signed coefficient bound and a shorter transform for this step.
+// Other consumers, including the Newton family of the same size, have
+// independent code generation and keep the classic schedule by default.
+template <> struct ReferenceOrbitPolicyFor<SharkParams7> : PipelinedWideOrbitPolicy {};
+
+template <class P> struct OrbitExecution : ReferenceOrbitPolicyFor<P> {
+    static_assert(P::EnableNewtonRaphson || ReferenceOrbitPolicyFor<P>::Center == OrbitCenter::Standard,
+                  "Split center requires the four Newton products");
+    static constexpr bool Fuse = ReferenceOrbitPolicyFor<P>::Schedule != OrbitSchedule::Classic;
+    static constexpr bool Pipeline = ReferenceOrbitPolicyFor<P>::Schedule == OrbitSchedule::Pipelined;
+    static constexpr bool Wide = ReferenceOrbitPolicyFor<P>::Packing == OrbitPacking::B20WhenSafe;
+    static constexpr bool Cyclic = ReferenceOrbitPolicyFor<P>::Packing == OrbitPacking::CyclicRepair;
+    static constexpr bool Shortcut = ReferenceOrbitPolicyFor<P>::Lookback == OrbitLookback::EarlyPrefix;
+    static constexpr bool Retile = ReferenceOrbitPolicyFor<P>::Layout == OrbitLayout::Retiled;
+    static constexpr bool Split = ReferenceOrbitPolicyFor<P>::Center == OrbitCenter::Split;
+    // The early publication protocol identifies matrix calls by their
+    // summary storage. Reject configurations that would silently skip it.
+    static_assert(!Shortcut || Fuse, "Early prefix publication requires fused matrix summaries");
+};
+
+} // namespace HpShark
+
+// Scratch lives outside the spectral arenas. Inverse tiles still read those
+// arenas when the leader initializes the next carry reductions.
+struct HpSharkDigitSummary {
+    uint32_t Low = UINT32_MAX;
+    uint32_t High = 0;
+    uint32_t HighNotOnes = 0;
+};
+
+struct HpSharkCarrySummaries {
+    HpSharkDigitSummary Real, Imag, DzdcReal, DzdcImag;
+};
+
+// Keep the classic slot exactly one plan. Each additional field has a
+// compile-time owner, so even a wide-only build needs no carry summaries.
+struct HpSharkPlanSlot {
+    HpSharkReferenceIterationPlan Plan;
+};
+static_assert(sizeof(HpSharkPlanSlot) == sizeof(HpSharkReferenceIterationPlan));
+template <class Base> struct HpSharkWideSlot : Base {
+    SharkNTT::Plan Wide;
+};
+template <class Base> struct HpSharkFusedSlot : Base {
+    HpSharkCarrySummaries Carry;
+};
+template <class Base> struct HpSharkPipelineSlot : Base {
+    PeriodicityResult Status = PeriodicityResult::Continue;
+};
+
+template <class P> struct HpSharkIterationStorage {
+    using PackingSlot = std::conditional_t<HpShark::OrbitExecution<P>::Wide,
+                                           HpSharkWideSlot<HpSharkPlanSlot>,
+                                           HpSharkPlanSlot>;
+    using CarrySlot =
+        std::conditional_t<HpShark::OrbitExecution<P>::Fuse, HpSharkFusedSlot<PackingSlot>, PackingSlot>;
+    using Slot = std::
+        conditional_t<HpShark::OrbitExecution<P>::Pipeline, HpSharkPipelineSlot<CarrySlot>, CarrySlot>;
+    struct Pair {
+        Slot Even;
+        Slot Odd;
+    };
+    // The leader prepares the opposite slot while peers normalize the suffix.
+    // A nonpipelined schedule always publishes the same single slot.
+    using Storage = std::conditional_t<HpShark::OrbitExecution<P>::Pipeline, Pair, Slot>;
+};
+
+template <class P> using HpSharkIterationSlot = typename HpSharkIterationStorage<P>::Slot;
+
 template <class SharkFloatParams> struct HpSharkReferenceWorkspace {
     static constexpr uint32_t MaxFusedN = 32u * 1024u * 1024u;
     static constexpr uint32_t MaxFusedStages = 25;
@@ -132,7 +253,7 @@ template <class SharkFloatParams> struct HpSharkReferenceWorkspace {
     uint32_t ActiveMaxFusedLimbs;
     uint32_t ActiveMaxCarryPrefixParts;
     uint32_t ActivePlanCacheEntryCount;
-    HpSharkReferenceIterationPlan IterationPlan;
+    typename HpSharkIterationStorage<SharkFloatParams>::Storage Iterations;
 };
 
 template <class SharkFloatParams>

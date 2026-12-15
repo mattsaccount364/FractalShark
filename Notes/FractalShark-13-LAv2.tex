@@ -9,7 +9,7 @@ that remain valid for its state. Near a mini-Mandelbrot copy, returns
 close to the critical point can provide useful block boundaries and
 enable long skips.
 
-LA~v2 is the current approximation implementation. CPU algorithm
+LA~v2 supplies the deep-zoom GPU tiers of automatic selection. CPU algorithm
 identifiers such as \code{Cpu64PerturbedBLAV2HDR} retain the historical
 \code{BLAV2} spelling but execute the LA~v2 pipeline described here;
 they do not denote a separate second version of the purely linear
@@ -25,6 +25,13 @@ and its one-step validity radius scales with $|2z_r^\star|$
 (\cref{sec:bla-v1-validity}). Near $z_r^\star=0$, that linear term is
 small even when the quadratic input term is significant. Composing
 more purely linear steps cannot restore the discarded term.
+
+Consider a return with $z_r^\star=0$ and a nonzero incoming
+deviation $\xi$. The exact next deviation is $\xi^2+\Delta c$,
+whereas a BLA step predicts $\Delta c$ independently of $\xi$.
+For $\Delta c=-\xi^2$ these two predictions even disagree on
+whether the deviation vanishes. Moving the boundary to the return
+and evaluating its square explicitly removes this particular loss.
 
 \paragraph{Retaining the nonlinear input.}
 LA~v2 prepares each entry's input as
@@ -172,13 +179,17 @@ The perturbation-only case is described in \cref{sec:perturb-only}.
 \end{figure}
 
 \subsection{Parameter delta per pixel}
-Each pixel constructs a parameter offset \(\Delta c\) relative to a selected
-reference center (sign conventions may incorporate the image \(Y\)-flip):
+The same sample must be represented throughout the approximation
+and the scalar tail. Using the signed corner offsets of
+\cref{sec:perturb-only-deltac} and the pitches in \eqref{eq:sample-pitches},
+the two components are
 \begin{align}
-\Delta c_x &= dx\cdot X - \code{centerX}, \\
-\Delta c_y &= -dy\cdot Y - \code{centerY},
+ \Delta c_x &= h_x X - \code{centerX},\\
+ \Delta c_y &= -h_y Y - \code{centerY}.
 \end{align}
-and packs \(\Delta c=\Delta c_x+i\Delta c_y\) into \code{DeltaSub0}.
+The kernel packs $\Delta c=\Delta c_x+i\Delta c_y$ into
+\code{DeltaSub0}. A rebase changes the orbit coordinates and leaves
+this parameter difference unchanged.
 
 \subsection{Delta state and reconstruction}
 The renderer maintains a parameter offset \code{DeltaSub0}, a changing
@@ -315,6 +326,20 @@ delegate Prepare and Evaluate to \code{FractalShark::LA} helpers.
 For an entry spanning $[a,b)$, reconstruction uses
 $z_b^\star+\Delta z_{\mathrm{out}}$, while Prepare uses $z_a^\star$.
 
+\paragraph{Why the first row has two unit coefficients.}
+Let $u_0$ denote the incoming displacement at reference index $a$,
+$t=\Delta c$, and $P=u_0(2z_a^\star+u_0)$. Then
+\begin{align*}
+ u_1&=P+t,\\
+ u_2&=2z_{a+1}^\star(P+t)+(P+t)^2+t\\
+    &=2z_{a+1}^\star P+(2z_{a+1}^\star+1)t+(P+t)^2.
+\end{align*}
+The first line gives a one-update map with unit coefficients. The
+second shows precisely where a two-update map starts to approximate
+the trajectory. It omits $P^2+2Pt+t^2$ while retaining the square
+inside $P$. Thus the stored coefficients are linear in the prepared
+variables even though the map is quadratic in the raw input.
+
 The runtime-row constructor and construction-entry seed establish
 \[
 \begin{gathered}
@@ -337,10 +362,10 @@ Method~2 uses threshold tightening instead and does not need that seed.
 \subsection{Step-forward recurrence}
 \label{sec:la-step-forward}
 
-Each call to \code{LAConstructionEntry::Step} absorbs one additional reference-orbit
-iteration into an LA entry by appending a linearized perturbation step.
-Starting from the exact perturbation recurrence (dropping the quadratic
-\((\Delta z)^2\) term for subsequent iterations after Prepare):
+After $k$ appends, the entry covers $k+1$ updates, including the
+seed. Its endpoint has reference index $n=a+k+1$. To append update
+$n\to n+1$, \code{LAConstructionEntry::Step} uses the linear part of
+\eqref{eq:perturb-exact} at that endpoint,
 \[
 \Delta z_{n+1} \approx 2\,z_n^\star\,\Delta z_n + \Delta c,
 \]
@@ -373,6 +398,20 @@ C_{y,k+1} &= 2\,(x_n^\star\,C_{y,k} + y_n^\star\,C_{x,k}).
 \end{align}
 The $+1$ contributes only to the real part of \code{CCoeff}, reflecting
 the direct $+\Delta c$ term in the Mandelbrot recurrence.
+
+To make the indexing explicit, set $a_j=2z_j^\star$ locally.
+Starting at reference index $r$, the span-$\ell$ coefficients are
+\[
+ Z_{\ell-1}=\prod_{j=r+1}^{r+\ell-1}a_j,\qquad
+ C_{\ell-1}=\sum_{m=r}^{r+\ell-1}
+              \prod_{j=m+1}^{r+\ell-1}a_j .
+\]
+Here $Z_k,C_k$ abbreviate the two coefficients in \eqref{eq:la-step}.
+Each direct injection of $\Delta c$ at update $m$ passes through
+only the subsequent factors. The last injection sees the empty
+product and contributes one. Appending a factor multiplies every
+existing product by that factor and creates one new empty product,
+recovering both recurrences.
 
 \paragraph{Connection to the orbit derivative.}
 The \code{CCoeff} recurrence
@@ -416,6 +455,13 @@ The endpoint delta is therefore
 The first two terms match the BLA map exactly; the last retains the square at
 the block input. Both methods still discard squares at subsequent summarized
 updates. Reconstruction adds $z_5^\star=-26527/65536$.
+
+The difference from BLA can also be read directly from
+\eqref{eq:bla-omitted-squares}. The first square would be multiplied
+by $(-1/2)(-7/8)(-79/128)=-553/2048$. Restoring precisely that
+term changes the BLA endpoint by $-553\xi^2/2048$. In particular,
+at $\xi=10^{-3}$ the change is $-2.7001953125\cdot10^{-7}$.
+The remaining omissions depend on the subsequent deviations.
 
 For a fresh pixel, the initial exact update gives $\xi=t$. Choosing
 $t=0.001$ exposes the difference between the algebraic models:
@@ -480,6 +526,20 @@ and the minimum retains that finite bound. If the reference magnitude is zero
 and the coefficient is nonzero, the new restriction is zero. A simultaneous
 zero numerator and denominator is not ordinary real division, so the displayed
 ratio must not be treated as an algebraic error certificate at that boundary.
+
+For example, in exact complex arithmetic the two contributions to
+an intermediate deviation $v=Z_kP+C_kt$ obey
+\[
+ \|v\|_\infty\le
+  2\|Z_k\|_\infty\|P\|_\infty+2\|C_k\|_\infty\|t\|_\infty .
+\]
+The factors of two follow from \cref{sec:notation}. If the two input
+tests individually limit the products of norms to
+$s\|z^\star\|_\infty$, their sum bounds $\|v\|_\infty$ by
+$4s\|z^\star\|_\infty$. The next omitted square has component norm
+at most $2\|v\|_\infty^2$. The estimate describes one local
+linearized input. Earlier omissions, coefficient rounding, and
+amplification to the endpoint require additional analysis.
 
 These tests use max-component magnitudes and configurable margins.
 Larger margins admit more work to the approximation path and increase the
@@ -555,8 +615,16 @@ Evaluating the second entry separately would produce
 \code{ZCoeff}_2(2z_\mathrm{ref,2}u+u^2)
  +\code{CCoeff}_2\Delta c.
 \]
-The composite drops the junction square $\code{ZCoeff}_2u^2$ and collects
-the remaining prepared-input and parameter coefficients:
+Write $P=\tilde{\Delta z}$, $t=\Delta c$,
+$z_b^\star=z_\mathrm{ref,2}$, and let $Z_i,C_i$ denote the two
+coefficients of entry $i$. Substituting $u=Z_1P+C_1t$ gives
+\begin{align*}
+ Z_2(2z_b^\star u+u^2)+C_2t
+  &=2z_b^\star Z_2(Z_1P+C_1t)+C_2t+Z_2u^2\\
+  &=(2z_b^\star Z_1Z_2)P+(2z_b^\star C_1Z_2+C_2)t+Z_2u^2 .
+\end{align*}
+A single entry in the original representation has no independent
+coefficient for the junction square. Removing $Z_2u^2$ leaves
 \begin{align}
 \code{ZCoeff}_\mathrm{comp}
   &= 2\,z_\mathrm{ref,2}\cdot\code{ZCoeff}_1\cdot\code{ZCoeff}_2,
@@ -626,9 +694,12 @@ bounds each stored coefficient against the exact linear tail for that span.
 to the existing handoff model.
 
 \paragraph{Threshold propagation during composition.}
-The composite thresholds are \emph{not} the minimum of the two
-entries' thresholds.  The computation proceeds in two stages.  First,
-one Step-like tightening is applied at the junction point:
+The two rows measure their prepared inputs at different reference
+positions. Taking the smaller of their thresholds would compare
+quantities before accounting for amplification between those positions.
+The first restriction arises because the composite discards $u^2$.
+Applying the same rule as in \eqref{eq:la-threshold} and \eqref{eq:la-threshold-c}
+at the junction gives
 \begin{align}
 T_\mathrm{junc}
   &= \min\!\bigl(
@@ -724,12 +795,20 @@ where $T=\code{LAThreshold}$ and the method's $\tau_0$ is
 At higher stages the Composite operation detects boundaries at its
 junction: method~1 tests the minimum including the junction reference,
 and method~2 tests the junction tightening from
-\cref{eq:la-comp-thresh-junc}, before the second entry's propagated
+\eqref{eq:la-comp-thresh-junc}, before the second entry's propagated
 restriction. The corresponding higher-stage factors are
 \code{PeriodDetectionThreshold2} (default $2^{-3}$) and
 \code{PeriodDetectionThreshold} (default $2^{-10}$).
 \code{DetectPeriod} also tests a prospective sample when deciding
 whether to seed the next block with one or two updates.
+
+As an example of method~1, suppose $m=1/2$ before the next
+sample. With $\tau_0=2^{-6}$ the new minimum must fall strictly
+below $1/128$. A sample of magnitude $1/128$ lowers the running
+minimum without triggering a boundary. A sample of $1/256$ in
+place of that candidate does trigger one. The comparison is relative
+to the previous minimum, so the same absolute magnitude can have
+different consequences in different blocks.
 
 \paragraph{Building stage~0.}
 Construction seeds a block at $z_0^\star=0$ and appends $z_1^\star$,
@@ -948,7 +1027,7 @@ update through the perturbation recurrence.
 \subsection{Construction, storage, and evaluation costs}
 As with BLA~v1, construction amortizes reference-dependent arithmetic over the
 image. LA entries store a reference value as well as two complex coefficients,
-a prepared-input threshold, and span/index metadata. Stage descriptors add one
+both input thresholds, and span/index metadata. Stage descriptors add one
 cached parameter threshold and array boundaries. Construction metadata remains
 separate, reducing the fields read by rendering. Adaptive boundaries can
 produce fewer long entries or more short entries depending on the reference;
@@ -963,18 +1042,33 @@ over. GPU throughput depends on these accepted spans, table traffic, and
 divergence among neighboring pixels. Neither a large stage count nor a large
 nominal block length alone predicts acceleration.
 
+For one traversal, let $J$ rows be accepted with spans
+$\ell_1,\ldots,\ell_J$, let $F$ attempts fail, and let $U$ scalar
+updates be accepted. If AT contributes $n_{\rm AT}$ updates, the
+accumulated count is
+\[
+ n=n_{\rm AT}+\sum_{j=1}^J\ell_j+U .
+\]
+Rejected attempts consume time without increasing $n$. For example,
+one accepted span of 64 followed by 16 scalar updates represents
+the same 80 updates as ten spans of eight. The two paths differ
+in table reads, nonlinear terms retained, and scalar work. Counting
+accepted rows alone could obscure all three differences.
+
 \subsection{Optional Approximation Transform (AT)}
 \label{sec:attractor-transform}
 
-AT remains part of the current implementation. Reference generation
-calls \code{LAReference::\allowbreak CreateATFromLA}, which enables a candidate
-only when its step length and reference-level usability tests pass.
-Both CPU and GPU reference wrappers expose \code{InitializePixel};
-the shared traversal calls that interface, which delegates to
-\code{ATInfo::\allowbreak InitializePixel}. The transformed recurrence lives in
-\code{ATInfo::\allowbreak PerformAT}, outside the main rendering kernel's LA loop.
-The shared interface hides the separate transform loop from those
-callers without removing the transform itself.
+A useful first row can sometimes be applied repeatedly from the
+reference origin. Expressing that row in rescaled coordinates turns
+each application into a quadratic recurrence with a fixed parameter.
+The transformed loop then needs no reference samples between returns.
+
+During setup, \code{LAReference::\allowbreak CreateATFromLA} selects a
+candidate using its span and reference-level tests. The CPU and GPU
+wrappers both expose \code{InitializePixel}, which delegates to
+\code{ATInfo::\allowbreak InitializePixel}. The separate loop in
+\code{ATInfo::\allowbreak PerformAT} supplies a starting count and
+deviation to the ordinary traversal.
 
 When AT is unavailable or a pixel is ineligible, initialization
 returns the zero delta and count, and the same LA stages still run.
@@ -1003,7 +1097,14 @@ $q=z_{\mathrm{ref,next}}$. Combining Evaluate with reconstruction gives
 z_{\mathrm{out}}\approx A z^2+B\Delta c+q.
 \label{eq:at-return-map}
 \end{equation}
-With $w=Az$, multiplying the map by $A$ gives
+For $A\ne0$, define $w=Az$, so $z=w/A$. Holding the row fixed,
+multiply both sides of \eqref{eq:at-return-map} by $A$ to obtain
+\[
+ A z_{\mathrm{out}}\approx A^2(w/A)^2+AB\Delta c+Aq
+                          = w^2+A(B\Delta c+q).
+\]
+Thus the coordinate change is invertible and eliminates the quadratic
+coefficient. Repeating the approximate return gives
 \begin{equation}
 w_{i+1}\approx w_i^2+c_w,\qquad c_w=AB\Delta c+Aq.
 \label{eq:at-recurrence}
@@ -1062,8 +1163,8 @@ The parameter cap similarly restricts the amplification of $\Delta c$.
 For a candidate with positive step length, \code{ATInfo::Usable}
 requires two strict inequalities:
 \begin{enumerate}
-  \item The reference's maximum perturbation radius $R_{\max}$ gives
-        sufficient parameter variation relative to the constant term:
+  \item The stored vertical half-height $R_{\max}$ sets the scale for
+        comparing parameter variation with the constant term,
         \[
         R_{\max}^2 \cdot \lVert\code{AT.CCoeff}\rVert^2 \cdot 2^{32}
           > \lVert\code{AT.RefC}\rVert^2.
@@ -1074,8 +1175,10 @@ requires two strict inequalities:
         \]
 \end{enumerate}
 The first inequality is a reference-level selection heuristic using
-the stored \code{factor}, whose default is $2^{32}$. It is not the
-per-pixel validity test. Even for a selected AT, each pixel must satisfy
+the stored \code{factor}, whose default is $2^{32}$. Taking square
+roots gives $2^{16}R_{\max}|AB|>|Aq|$. The half-height is a scale
+for selecting a row, with the geometric limitations discussed in
+\cref{subsec:ref-orbit-view-bounds}. Even for a selected AT, each pixel must satisfy
 \[
 \lVert\Delta c\rVert_\infty\le\code{AT.ThresholdC}.
 \]
@@ -1218,9 +1321,18 @@ provide propagation of an incoming-state derivative \code{dzdz}.
 The escape-time rendering traversal described above advances deltas
 and counts without invoking these derivative helpers.
 
-Given a single LA step with coefficients
-\((\code{ZCoeff}, \code{CCoeff})\) and reference \(z_\mathrm{ref}\), the
-derivative updates are:
+For fixed reference data set $P(u)=2z_\mathrm{ref}u+u^2$ and
+$G(u,t)=ZP(u)+Ct$, where $u=\Delta z$, $t=\Delta c$ and $Z,C$
+are the stored coefficients. For any differentiable input parameter
+$\alpha$, the chain rule yields
+\begin{align*}
+ \frac{dP}{d\alpha}&=2(z_\mathrm{ref}+u)\frac{du}{d\alpha},\\
+ \frac{dG}{d\alpha}&=2Z(z_\mathrm{ref}+u)\frac{du}{d\alpha}
+                    +C\frac{dt}{d\alpha}.
+\end{align*}
+An initial-state variation leaves $t$ fixed, whereas varying $c$ at
+fixed $c_\star$ gives $dt/dc=1$. Scaling the parameter derivative
+by a constant $S$ therefore produces the two helper updates
 \begin{align}
 \code{dzdz}' &= \code{dzdz}
   \;\cdot\; 2\,(\Delta z + z_\mathrm{ref})
@@ -1320,7 +1432,7 @@ maps, but differ in their input model and hierarchy:
 
   \item \textbf{Prepare step.} BLA~v1 applies a purely linear map at every
         step.  LA~v2 applies a nonlinear Prepare step
-        (\cref{eq:la-prepare}) that retains the quadratic term at each
+        \eqref{eq:la-prepare} that retains the quadratic term at each
         entry's reference point, then linearizes the subsequent
         iterations. Thus its map is linear in the \emph{prepared}
         delta, whereas BLA~v1 is linear in the incoming delta itself.
@@ -1365,6 +1477,15 @@ switches. The ordinary builder computes the coefficients, fallback
 indices and approximation transform (AT) for the resulting hierarchy.
 The transform's eligibility and period can change with the hierarchy.
 
+Under method~1, the Stage~0 ratio increases from $1/64$ to $1/4$,
+whereas the higher-stage ratio decreases from $1/8$ to $1/32$.
+For the same previous minimum, a drop to one tenth of that minimum
+now triggers a Stage~0 boundary and no longer triggers the
+higher-stage test. The resulting changes to the rows also change
+the sequence of minima considered later. The ratios alone cannot
+predict the number of accepted updates.
+
+\paragraph{Transition to scalar evaluation.}
 The combined GPU kernel initializes AT once, then traverses the
 hierarchy from coarse to fine. A rejected row selects the child at
 the same starting boundary. A rebase within LA can restart the
@@ -1374,6 +1495,7 @@ reset rewinds the sequential reader to the reference origin and
 continues the scalar loop. The loop structure avoids a new LA
 search at each reset as discussed in \cref{subsec:la-v3-simt}.
 
+\paragraph{Repeats in finite arithmetic.}
 For plain and HDR binary32 and binary64, the transform loop of
 \cref{sec:attractor-transform} can omit complete cycles of its
 finite arithmetic. The first checkpoint follows 256 successful
@@ -1388,6 +1510,16 @@ decoded only after the residual calls. Double-float formats retain
 the original loop. \Cref{subsec:la-v3-online} gives the equivalence
 argument and its arithmetic assumptions.
 
+For example, suppose returns 256 and 261 have identical accepted
+states and $N=284$. The remaining 23 returns comprise four complete
+cycles of length five and three residual calls. Fixed arithmetic and
+a fixed transformed parameter reproduce the same sequence of states
+and domain decisions on each complete cycle. The final displacement
+therefore requires only the three residual calls, while the count
+credits all 23. A repeat in this finite representation gives no
+corresponding assertion about the exact complex orbit.
+
+\paragraph{When a scalar norm test is redundant.}
 Most continuing scalar updates need only the new displacement.
 For HDR with a binary32 or binary64 mantissa, \code{ScalarTail}
 first performs the original perturbation update and loads the
@@ -1400,6 +1532,20 @@ reader at its new position. No table entry or warp vote is added.
 The two mantissa formats share the same template and retain their
 selected precision throughout. Plain formats and HDR double-float
 execute both original checks.
+
+Let $Z$ be the loaded successor and $u$ the new deviation. For
+nonzero supported components let $e$ and $f$ denote the largest
+decoded binary exponents of the reference and deviation components.
+With $a=2^e$, the tests $e\le2$ and $f+3\le e$ imply
+\[
+ a\le\|Z\|_\infty<2a,\quad
+ \|u\|_\infty<2^{f+1}\le a/4,\quad a\le4 .
+\]
+The triangle inequalities give $3a/4<\|Z+u\|_\infty<9a/4$.
+Thus the exact squared norm exceeds $9a^2/16$, whereas
+$|u|^2<a^2/8$. The reconstructed squared norm is also less
+than $2(9a/4)^2\le162<256$. Both decisions have slack. A failed
+screen merely requests the ordinary comparisons.
 
 The criterion and rounding assumptions appear in
 \cref{subsec:la-v3-fast-tail}. In particular, the test accounts for

@@ -513,7 +513,7 @@ struct DescentTable {
     const DescentRow &
     Row(uint64_t, uint64_t slot) const
     {
-        ASSERT_TRUE(slot <= 1);
+        ASSERT_TRUE(slot <= 2);
         return row;
     }
 };
@@ -554,4 +554,46 @@ TEST(LAv3_OneWayDescent)
     descend(UINT64_MAX, 0);
     ASSERT_EQ(count, UINT64_MAX - 1);
     ASSERT_EQ(cursor, 42ULL);
+}
+
+TEST(LAv3_ResetCycle)
+{
+    const auto check = []<class I>() {
+        using Complex = FloatComplex<double>;
+        FractalShark::LAv3::ResetCycle<I, Complex> cycle{};
+        constexpr I cap = std::numeric_limits<I>::max();
+        I count = 4;
+        cycle.Observe(count, cap, Complex{0., 1.});
+        count = 11;
+        cycle.Observe(count, cap, Complex{-0., 1.});
+        ASSERT_FALSE(cycle.Taken);
+        count = 14;
+        cycle.Observe(count, cap, Complex{0., 1.});
+        count = 18;
+        // The fourth event must compare against the second before saving.
+        cycle.Observe(count, cap, Complex{-0., 1.});
+        ASSERT_TRUE(cycle.Taken);
+        ASSERT_EQ(count, cap - (cap - 18) % 7);
+        FractalShark::LAv3::ResetCycle<I, Complex> invalid{};
+        for (I i = 1; i <= 3; ++i)
+            invalid.Observe(i, cap, Complex{std::numeric_limits<double>::infinity(), 0.});
+        ASSERT_FALSE(invalid.Taken);
+    };
+    check.template operator()<uint32_t>();
+    check.template operator()<uint64_t>();
+
+    DescentTable table;
+    table.source.m_Stages = {{0, 2, false}, {0, 1, true}};
+    table.row.NextStageLAIndex = 42;
+    // Include exact exhaustion midway through a pair and a short residual.
+    for (uint64_t cap = 1; cap < 160; ++cap) {
+        uint64_t a = 0, b = 0, ca = 0, cb = 0;
+        FloatComplex<double> x{0., 0.}, y{0., 0.}, dc{0., 0.};
+        FractalShark::LAv3::Traverse(table, cap, dc, a, ca, x);
+        FractalShark::LAv3::Traverse<FractalShark::LAv3::ResetCarryPolicy>(table, cap, dc, b, cb, y);
+        ASSERT_EQ(a, b);
+        ASSERT_EQ(ca, cb);
+        ASSERT_TRUE(FractalShark::LAv3::SameFinite(x.getRe(), y.getRe()));
+        ASSERT_TRUE(FractalShark::LAv3::SameFinite(x.getIm(), y.getIm()));
+    }
 }

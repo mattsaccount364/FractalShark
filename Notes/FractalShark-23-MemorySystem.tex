@@ -1,53 +1,50 @@
 \section{Disk-Backed Growable Vectors with Stable Virtual Addresses}
 \label{sec:disk_backed_growable_vectors}
 
-High-resolution Mandelbrot rendering, perturbation theory (\cref{sec:perturbation-concept}), and reference-orbit computation (\cref{sec:ref-orbit-calc}) impose
-extreme demands on memory management. At deep zoom levels, a single authoritative
-reference orbit may contain tens of billions of elements; for example, an orbit
-with $2.7\times10^{10}$ iterations already implies a logical memory footprint far
-beyond what can be held resident in ordinary RAM configurations. At 16 bytes per
-complex-double record, $2.7\times10^{10}$ records require $432$ GB, approximately
-$402$ GiB, before any coefficient tables or allocator overhead.
-At this scale, both the cost of allocation and the cost of relocation become
-dominant design constraints.
+A long reference orbit imposes two constraints on storage. Existing
+records may already be addressed by pointers when the next record
+arrives, and the final length may exceed physical memory. For example,
+a complex-double record occupies 16 bytes. A sample sequence of
+$2.7\times10^{10}$ such records occupies
+\[
+ (2.7\times10^{10})16=4.32\times10^{11}\ \text{bytes}
+       =432\ \text{GB}\approx402\ \text{GiB}.
+\]
+The decimal unit uses $10^9$ bytes and the binary unit uses $2^{30}$.
+Approximation tables, compression metadata, and allocator overhead
+increase this requirement. Sparse waypoint storage
+(\cref{subsec:ref-orbit-compression-reuse}) can reduce the number
+of records, but the reader must still address the retained sequence.
 
-Several subsystems in \FractalShark{}—including orbit logging (see the compressed orbit format in \cref{subsec:ref-orbit-compression-reuse}), metadata streams,
-debug outputs, and the custom heap allocator—require \emph{growable} storage
-while simultaneously maintaining \emph{stable virtual addresses} for previously
-returned pointers. This requirement arises naturally when the program hands out
-interior pointers into a buffer (e.g., into an orbit record array or a heap
-arena). Any reallocation-and-copy strategy would invalidate those pointers and
-would require copying large amounts of data, which can dominate the calculation at multi-billion-element scales.
+\paragraph{Address stability.}
+For a record size $s$ in bytes and a base address $b$, record $i$
+begins at $b+is$. A conventional reallocation can change $b$ and
+invalidate every interior pointer, even though $i$ and $s$ remain
+unchanged. A single relocation of the example above would require
+copying hundreds of gigabytes. Orbit logging, metadata streams,
+diagnostic output, and the custom heap arena therefore use
+\code{GrowableVector<EltT>}. It reserves a contiguous virtual range
+and makes additional capacity accessible within that range as needed.
+Windows uses commit or section extension, and Linux uses mappings
+and protection changes.
 
-In addition to scale and pointer stability, persistence is a first-class
-concern. Reference orbits are expensive to compute (\cref{subsec:ref-orbit-gpu}) but comparatively cheap to
-reuse. If orbit data can be left resident on disk and later reloaded simply by
-mapping the same backing file back into the process address space, recomputation
-can be avoided entirely. This persistence enables efficient multi-pass rendering workflows,
-interactive debugging, and reuse of authoritative reference orbits across program
-invocations.
+Let $V$ be the reserved view length in bytes, $C$ the accessible
+capacity in records and $n$ the number of live records. The storage
+constraint is $0\le n\le C\le\lfloor V/s\rfloor$. At a page size
+of $P$ bytes, covering $Cs$ bytes from a page-aligned base requires
+$\lceil Cs/P\rceil$ pages. The number actually resident can be
+much smaller. A workload that touches most records can still generate
+substantial memory pressure and disk traffic.
 
-A further motivation is memory pressure.  Reference orbits, LA~v2
-coefficient tables, and compressed-orbit metadata can collectively
-grow to tens of gigabytes at extreme zoom depths.  Backing these
-structures with on-disk files rather than anonymous (pagefile-backed)
-memory avoids exhausting the system-wide virtual-memory commit charge,
-which on Windows is limited by RAM plus pagefile size.  With
-file-backed storage, the operating system demand-pages data into
-physical memory as needed and evicts it back to the file under
-pressure. A small active working set can therefore use much less resident RAM
-than the logical data set, although a workload touching most records still incurs
-memory pressure and disk I/O.
-
-To address these requirements, \FractalShark{} provides a
-\code{GrowableVector<EltT>} abstraction that combines (i) a fixed,
-virtually-contiguous address range reserved up front and (ii) incremental growth
-within that range by making additional capacity accessible on demand. Windows uses
-commit or section extension; Linux uses memory mappings and protection changes.
-Growth is performed
-in place, so the base address never changes and no copying is required as
-capacity increases, up to the chosen view size. The stable address applies during
-the live mapping, rather than guaranteeing the same address in a later process.
+\paragraph{Backing and persistence.}
+On Windows, large anonymous commitments consume the system commit
+budget supported by RAM and paging files. An ordinary backing file
+can hold the data for evicted pages and reduce this pressure.
+A persistent file also permits later runs to recover stored
+reference data without repeating the computation, when the view
+and stored representation remain compatible. The address guarantee
+lasts for the live mapping. A later process can map the same data
+at a different base address.
 
 \paragraph{Worked memory accounting example.}
 Suppose the vector reserves a 16 GiB virtual view, enables 256 MiB of capacity,
@@ -143,9 +140,10 @@ without moving data. In anonymous mode, this corresponds to committing
 additional pages within the reserved region on Windows, or changing page
 protections on Linux. Windows file-backed growth extends the section; Linux
 persistent growth extends the file within a fixed mapped view, while temporary
-sparse backing already has the full view's logical length. In both cases the implementation \emph{never} allocates a second buffer and
-copy: the address stability is enforced by explicitly requesting the existing
-base address and treating any base-address change as a hard error.
+sparse backing already has the full view's logical length. A successful extension
+preserves the base address. If a mapping operation cannot preserve
+that address, growth must fail because moving the records would
+invalidate the pointers already handed to consumers.
 
 \subsection{File-backed mapping for low-commit large buffers}
 \label{sec:file_backed_mapping}
@@ -156,7 +154,7 @@ native NT section APIs (e.g., \code{NtCreateSection},
 \code{NtMapViewOfSection}, and \code{NtExtendSection}) to obtain a
 reserve-style mapping suitable for later extension.
 
-Conceptually, the pipeline is:
+The operations have a specific order.
 \begin{enumerate}
   \item \textbf{Open/Create backing file.} The file can be persistent (saved
   results) or temporary (e.g., created with delete-on-close semantics when the
@@ -172,7 +170,7 @@ Conceptually, the pipeline is:
   previously returned pointers remain valid.
 \end{enumerate}
 
-This approach has two key practical benefits:
+Two properties follow from the fixed view and the backing file.
 \begin{itemize}
   \item \textbf{Stable pointers with large logical capacity.} The program may
   reserve and grow to very large capacities (hundreds of GiB or more) without
@@ -210,7 +208,8 @@ The custom heap allocator builds its arena on top of the same
 creating a temporary file-backed growable vector for the heap arena and making
 an initial chunk accessible. When the allocator needs more space, it expands the
 arena by growing the underlying vector in-place and then updating the heap's
-wilderness block (coalescing if possible). Because the arena grows within a
+wilderness block, the free region adjoining the end of the arena.
+Adjacent free space can be coalesced with the new extent. Because the arena grows within a
 reserved and stable virtual range, all heap pointers returned to the program
 remain valid across heap expansions, and expansion does not require copying or
 relocating the heap.
@@ -239,10 +238,12 @@ must fit the selected view, and shrinking removes storage beyond the retained
 records. Linux protection changes also do not have the same commit-accounting
 semantics as Windows commits.
 
-The common ownership rule is simpler than either implementation: existing live
-records keep their addresses during successful growth, and callers release those
-records before destroying their backing vector. Persistence retains data, not a
-particular virtual address across application runs.
+For either implementation, a pointer to record $i$ survives
+successful growth while that record remains live. After a trim to
+$n'$ records, only indices $i<n'$ can still refer to live records.
+The owner must release dependents before destroying the vector.
+A persisted reference to a record can be expressed by its index,
+which the next process interprets relative to its own mapping.
 
 The preceding chapters have covered the full rendering pipeline from iteration
 kernels through memory management.  The next chapter (\cref{sec:future-directions}) surveys alternative and

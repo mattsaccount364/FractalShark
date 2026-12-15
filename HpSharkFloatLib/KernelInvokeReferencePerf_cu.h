@@ -10,6 +10,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cstdint>
 #include <memory>
 #include <sstream>
 #include <type_traits>
@@ -177,7 +178,8 @@ template <class SharkFloatParams>
 void
 InvokeHpSharkReferenceKernel(const HpShark::LaunchParams &launchParams,
                              HpSharkReferenceResults<SharkFloatParams> &combo,
-                             uint64_t numIters)
+                             uint64_t numIters,
+                             ReferenceConsumer consumer)
 {
     auto *deviceResults = combo.DeviceResults;
     auto *referenceWorkspace = combo.Workspace;
@@ -196,8 +198,28 @@ InvokeHpSharkReferenceKernel(const HpShark::LaunchParams &launchParams,
     ComputeHpSharkReferenceGpuLoop<SharkFloatParams>(
         launchParams, *reinterpret_cast<cudaStream_t *>(&combo.Stream), combo.KernelArgs);
 
-    // Note: deviceResults is a device pointer.
-    // Note: we copy everything back, even host-only stuff
+    if constexpr (ReferenceOrbitHostPolicyFor<SharkFloatParams>::Readback ==
+                  OrbitReadback::PublishedOnly) {
+        if (consumer != ReferenceConsumer::Diagnostic) {
+            // All chunk diagnostics are contiguous. The numerical operands and
+            // host ownership fields stay out of this transfer. On a short render
+            // only OutputIterCount entries in the returned window are valid.
+            // Some HDR specializations are not standard-layout. Measure the
+            // span in this host mirror, including the actual alignment gaps.
+            size_t bytes = reinterpret_cast<uintptr_t>(&combo.OutputIters) -
+                           reinterpret_cast<uintptr_t>(&combo.PeriodicityStatus);
+            if constexpr (SharkFloatParams::EnablePeriodicity)
+                bytes +=
+                    sizeof(combo.OutputIters[0]) * std::min<uint64_t>(numIters, combo.MaxOutputIters);
+            ReferenceSetupDetail::CheckCuda(cudaMemcpy(&combo.PeriodicityStatus,
+                                                       &deviceResults->PeriodicityStatus,
+                                                       bytes,
+                                                       cudaMemcpyDeviceToHost),
+                                            "cudaMemcpy(reference chunk D2H)");
+            return;
+        }
+    }
+    // General-purpose and checksum consumers need the entire result.
     {
         cudaError_t res = cudaMemcpy(&combo,
                                      deviceResults,
@@ -376,25 +398,49 @@ EvaluateCriticalOrbitAndDerivs_GPU(const mpf_t cReal,
         }
     }
     constexpr uint64_t ChunkSize = HpSharkReferenceResults<SharkFloatParams>::MaxOutputIters;
+    constexpr bool selective =
+        ReferenceOrbitHostPolicyFor<SharkFloatParams>::Readback == OrbitReadback::PublishedOnly &&
+        !SharkFloatParams::EnablePeriodicity;
     uint64_t done = startIter;
     uint64_t chunks = 0;
-    while (done < period) {
-        const uint64_t chunk = std::min(ChunkSize, period - done);
-        InvokeHpSharkReferenceKernel(externalLaunchParams, combo, chunk);
-        done += combo.OutputIterCount;
-        ++chunks;
-
+    const auto publish = [&] {
+        if constexpr (selective) {
+            // An observer may checkpoint any published endpoint, including
+            // an interrupted one. D2 is already in the chunk diagnostics.
+            const size_t bytes =
+                reinterpret_cast<uintptr_t>(&combo.One) - reinterpret_cast<uintptr_t>(&combo.ZReal);
+            ReferenceSetupDetail::CheckCuda(
+                cudaMemcpy(&combo.ZReal, &combo.DeviceResults->ZReal, bytes, cudaMemcpyDeviceToHost),
+                "cudaMemcpy(Newton state D2H)");
+        }
         combo.ZReal.HpGpuToMpf(*reinterpret_cast<mpf_t *>(&outZReal[0]));
         combo.ZImag.HpGpuToMpf(*reinterpret_cast<mpf_t *>(&outZImag[0]));
         combo.DzdcReal.HpGpuToMpf(*reinterpret_cast<mpf_t *>(&outDzdcReal[0]));
         combo.DzdcImag.HpGpuToMpf(*reinterpret_cast<mpf_t *>(&outDzdcImag[0]));
         outD2Real = HDRFloat<double>(combo.D2Real);
         outD2Imag = HDRFloat<double>(combo.D2Imag);
+    };
+    while (done < period) {
+        const uint64_t chunk = std::min(ChunkSize, period - done);
+        InvokeHpSharkReferenceKernel(
+            externalLaunchParams,
+            combo,
+            chunk,
+            selective ? ReferenceConsumer::Newton : ReferenceConsumer::Diagnostic);
+        done += combo.OutputIterCount;
+        ++chunks;
 
-        if (onProgress && (progressInterval == 0 || chunks % progressInterval == 0))
+        const bool observe = onProgress && (progressInterval == 0 || chunks % progressInterval == 0);
+        const bool published = !selective || observe || done == period || combo.OutputIterCount == 0;
+        if (published)
+            publish();
+        if (observe)
             onProgress(done, progressContext);
-        if ((shouldAbort && shouldAbort()) || combo.OutputIterCount == 0)
+        if ((shouldAbort && shouldAbort()) || combo.OutputIterCount == 0) {
+            if (!published)
+                publish();
             break;
+        }
     }
     return done;
 }
@@ -425,8 +471,46 @@ EvaluateCriticalOrbitAndDerivs_GPU(const mpf_t cReal,
     if (startIter > period)
         return startIter;
 
-    auto preparedTables = PrepareHpSharkReferenceTables<SharkFloatParams>(
-        externalLaunchParams, cReal, cImag, actualPrecisionLimbs);
+    // Eliminate the device lookup, type check and retained owner for the
+    // fresh-table policy, including in non-Newton explicit instantiations.
+    RefinementWorkspace single;
+    std::unique_ptr<ReferencePreparedTables<SharkFloatParams>> fresh;
+    ReferencePreparedTables<SharkFloatParams> *prepared = nullptr;
+    if constexpr (ReferenceOrbitHostPolicyFor<SharkFloatParams>::Tables == OrbitTables::Fresh) {
+        fresh = PrepareHpSharkReferenceTables<SharkFloatParams>(
+            externalLaunchParams, cReal, cImag, actualPrecisionLimbs);
+        prepared = fresh.get();
+    } else {
+        // This overload always prepares the full supported stage range. The
+        // coordinate is loaded by a fresh session even when the tables survive.
+        struct Owned final : RefinementWorkspace::Tables {
+            int Device{};
+            uint32_t Limbs{};
+            int32_t Blocks{};
+            int32_t Threads{};
+            std::unique_ptr<ReferencePreparedTables<SharkFloatParams>> Prepared;
+        };
+        auto &owner = externalLaunchParams.Refinement ? *externalLaunchParams.Refinement : single;
+        auto *entry = dynamic_cast<Owned *>(owner.Prepared.get());
+        int device = 0;
+        if (externalLaunchParams.Refinement)
+            ReferenceSetupDetail::CheckCuda(cudaGetDevice(&device), "cudaGetDevice(Newton)");
+        if (!entry || entry->Device != device || entry->Limbs != actualPrecisionLimbs ||
+            entry->Blocks != externalLaunchParams.NumBlocks ||
+            entry->Threads != externalLaunchParams.ThreadsPerBlock) {
+            owner.Prepared.reset();
+            auto next = std::make_unique<Owned>();
+            next->Device = device;
+            next->Limbs = actualPrecisionLimbs;
+            next->Blocks = externalLaunchParams.NumBlocks;
+            next->Threads = externalLaunchParams.ThreadsPerBlock;
+            next->Prepared = PrepareHpSharkReferenceTables<SharkFloatParams>(
+                externalLaunchParams, cReal, cImag, actualPrecisionLimbs);
+            entry = next.get();
+            owner.Prepared = std::move(next);
+        }
+        prepared = entry->Prepared.get();
+    }
     return EvaluateCriticalOrbitAndDerivs_GPU<SharkFloatParams>(cReal,
                                                                 cImag,
                                                                 period,
@@ -437,7 +521,7 @@ EvaluateCriticalOrbitAndDerivs_GPU(const mpf_t cReal,
                                                                 outD2Real,
                                                                 outD2Imag,
                                                                 externalLaunchParams,
-                                                                preparedTables.get(),
+                                                                prepared,
                                                                 startIter,
                                                                 shouldAbort,
                                                                 onProgress,

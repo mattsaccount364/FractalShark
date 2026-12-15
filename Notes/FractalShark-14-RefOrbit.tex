@@ -1,37 +1,51 @@
 \section{Reference Orbit Calculation}
 \label{sec:ref-orbit-calc}
 
-Reference-orbit construction can dominate the cost of
-deep-zoom Mandelbrot rendering.  Perturbation theory
-(\cref{sec:perturbation-concept}) allows every pixel to be rendered at
-low precision, but it requires one orbit---the \emph{reference
-orbit}---whose accuracy resolves the zoom depth. The usual fixed backends
-compute that orbit at the full configured precision. Dynamic MT9 varies
-the working precision and checks sample conversions against fixed MT9
-as a diagnostic (\cref{subsec:ref-orbit-dynamic-precision}). The Lean
-proofs relate the CPU recurrence, published samples, and MPIR precision
-to the viewport's sample spacing (\cref{sec:reference-orbit-proofs}). At
-extreme magnifications this requirement means iterating
+For a chosen $c_\star$, a reference generator solves two related
+problems. It advances a state at sufficient precision to resolve the
+view, and it publishes samples in a format that a large number of
+pixel threads can afford to read. The two formats usually differ.
+A single erroneous sample can affect an entire group of pixels because
+both perturbation and approximation tables depend on the same sequence
+(\cref{sec:perturbation-concept,sec:la-coeff-model}).
+
+\paragraph{Location and trajectory accuracy.}
+Let $h$ denote a sample pitch from \eqref{eq:sample-pitches}. For an
+absolute coordinate near one, a rounding error of order $2^{-P}$ is
+small relative to $h$ if $P$ exceeds $-\log_2 h$ by several bits.
+Resolving the initial coordinate is only the first requirement.
+For $c=c_\star$, the reference must repeatedly evaluate
 \begin{equation}
   z_{n+1} = z_n^2 + c,\qquad z,c\in\mathbb{C},
   \label{eq:mandelbrot-recurrence}
 \end{equation}
-for potentially \emph{billions} of steps, with each step carried out at
-\emph{thousands} of bits of precision.  The resulting orbit may contain
-tens of billions of elements and occupy tens of gigabytes of memory.
-Computing it efficiently, compressing it to fit in RAM, and reusing it
-across multiple renders at different perturbation precisions are
-therefore critical to the overall performance of the system.
+sometimes for billions of updates at thousands of bits per component.
+If a computed state differs from the true state by $e_n$, the next
+error before fresh rounding is $(2z_n+e_n)e_n$. Even a well-resolved
+coordinate can therefore generate a poorly resolved trajectory.
+The viewport-based precision rule in \cref{par:precision-heuristics}
+provides guard bits. The Lean results in \cref{sec:reference-orbit-proofs}
+connect the CPU recurrence, published samples, and MPIR precision to
+the sample spacing under explicit assumptions.
 
-The following sections describe how \code{RefOrbitCalc} orchestrates single-threaded and
-multithreaded MPIR backends and the CUDA implementation,
-together with storage and compression modes that trade memory footprint against
-recomputation.  The CUDA implementation uses a fused NTT recurrence while
-preserving the application contract and mathematical recurrence of the CPU
-backends.
+The fixed backends work at the selected width. Dynamic MT9 varies
+the active width and checks sample conversions against fixed MT9
+(\cref{subsec:ref-orbit-dynamic-precision}). The CUDA backend uses a
+fused NTT recurrence. All must supply samples in the order the
+consumer expects. Storage alone can dominate a calculation. At
+16 bytes per entry, $10^9$ entries require 16 decimal GB and
+$10^{10}$ require 160 GB before approximation tables. Compression
+and reuse address these costs in \cref{subsec:ref-orbit-compression-reuse}.
 
 \subsection{High-level pipeline and dispatch}
 \label{subsec:ref-orbit-pipeline}
+
+Two independent decisions precede dispatch. The renderer chosen in
+\cref{subsec:auto-algorithm} determines what a pixel consumes.
+\code{RefOrbitCalc} determines which backend can supply it. For example,
+an eligible CPU renderer can consume a reference computed on the GPU.
+Similarly, selecting a GPU renderer leaves open the possibility that
+the host constructs the reference.
 
 A reference orbit is stored in a \code{PerturbationResults<IterType,T,PExtras>}
 instance, where:
@@ -81,9 +95,13 @@ Orbit construction is initiated through \code{AddPerturbationReferencePoint()}, 
         periodicity detection, or the maximum iteration count is reached.
 \end{enumerate}
 
-To control memory pressure, \code{OptimizeMemory()} monitors process commit
-usage and opportunistically drops cached orbits that are not of the currently
-demanded variant type when the working set exceeds a configurable threshold.
+The cache routine \code{OptimizeMemory()} compares the process commit
+charge with half the configured commit limit in bytes. A zero threshold
+disables the check. Above the threshold it first drops cached variants
+whose iteration type, scalar type, or storage mode differs from the request.
+It then rechecks the charge before each further action, clearing medium
+references first and high-precision references second. Persistent excess
+triggers a diagnostic and a debug assertion.
 
 \paragraph{Complete selection catalog.}
 \Cref{tab:reference-backends} lists every \code{PerturbationAlg} value and its
@@ -124,7 +142,7 @@ value. Fixed and dynamic MT9 have separate enum values and selection names.
 \code{MTPeriodicity5} & Disabled MT5 entry point delegates to periodic MT3. \\
 \code{GPU} & Fused CUDA Ref2/v2 recurrence; explicit or automatic selection. \\
 \code{Auto} & Bit thresholds above; compatible GPU generation from
-  $32{,}768$ bits, with dynamic MT9 as the CPU alternative. \\
+  $32{,}768$ bits, with dynamic MT9 or MT3 as CPU alternatives. \\
 \code{MTPeriodicity9\-Karatsuba} & Eight workers plus caller; exact split products
   with periodicity and fixed working precision. \\
 \code{MTPeriodicity9\-Karatsuba\-DynamicPrecision} & Variable working precision;
@@ -177,6 +195,13 @@ Loading an orbit still supplies its saved view and settings. Its
 external orbit samples are replaced by a new reference for the render.
 Render details report the requested override, the generating backend,
 and the effective width of the reference used by the render.
+
+For comparison, a requested width of 214 bits with 64-bit limbs
+requires $\lceil214/64\rceil=4$ limbs. An authoritative reuse
+request at the same setting asks for $214+(800-120)=894$ bits
+before rounding, or 14 limbs (896 bits). The 680-bit increment
+preserves the difference between the two guard policies. It does
+not change the sampling lattice or the pixel arithmetic.
 
 \subsection{Single-threaded authoritative orbit}
 \label{subsec:ref-orbit-st}
@@ -370,7 +395,17 @@ Consequently, a uniform disk bound in exact arithmetic can be propagated as
  \qquad |\Delta z_n|\le D_n.
  \label{eq:periodicity-displacement-disk}
 \end{equation}
-The triangle inequality proves the induction. Such a bound can be much wider
+Indeed, $\Delta z_0=0$ establishes the initial bound, and the
+induction step is
+\begin{align*}
+ |\Delta z_{n+1}|
+ &\le 2|z_n^\star|\,|\Delta z_n|+|\Delta z_n|^2+|\Delta c|\\
+ &\le 2|z_n^\star|D_n+D_n^2+\rho =D_{n+1}.
+\end{align*}
+For example, $D_1=\rho$ and $D_2=(2|c_\star|+1)\rho+\rho^2$.
+At $c_\star=-1/2$ the true second displacement is $(\Delta c)^2$.
+The disk still contains the linear allowance $2\rho$ because the
+triangle inequality lost the cancellation. Such a bound can be much wider
 than the linear estimate; a numerical implementation would additionally
 require outward rounding and reference-error allowances. The existing
 near-return test does not propagate this disk or certify a nonlinear zero.
@@ -486,11 +521,18 @@ In exact arithmetic, \cref{eq:ref-factored-real,eq:ref-factored-imag} are
 identical to \cref{eq:ref-expanded-real,eq:ref-expanded-imag}. The difference
 lies solely in how the products are formed.
 
-From an implementation perspective, the expanded form evaluates
-$x_n^2$ and $y_n^2$ independently and makes the subtraction
-$x_n^2 - y_n^2$ explicit. This closely mirrors the mathematical definition
-of the Mandelbrot polynomial and exercises the full squaring and
-multiplication paths of the high-precision arithmetic.
+A simple error calculation explains why the choice of products
+matters. Write $s=x_n+y_n$, $d=x_n-y_n$, and let $\eta_s,\eta_d$
+be the errors incurred forming the factors. Before rounding the
+product, its discrepancy is
+\[
+ (s+\eta_s)(d+\eta_d)-sd=s\eta_d+d\eta_s+\eta_s\eta_d .
+\]
+In the expanded form, square errors $\eta_x,\eta_y$ instead enter
+as $\eta_x-\eta_y$ before rounding the subtraction. If $x_n$ and
+$y_n$ nearly agree, the exact real product can be small relative
+to either square. Both schedules then need an absolute error
+analysis through the subsequent addition of $c_x$.
 
 For serial evaluation, factoring shortens the straight-line arithmetic sequence
 from three large products to two. The saving is one product, not a shorter

@@ -1,22 +1,15 @@
 \section{Perturbation Rendering of the Mandelbrot Set}
 \label{sec:perturbation-concept}
 
-Rendering the Mandelbrot set (\cref{sec:mandelbrot-intro}) at extreme zoom levels presents a
-numerical challenge. As the image is magnified, the parameters \(c\) associated
-with individual pixels differ by increasingly small amounts, while the number
-of iterations required to determine escape behavior typically grows. Accurately
-tracking these orbits therefore requires both high numerical precision and a
-large number of iterations, making naive per-pixel evaluation
-expensive.
-
-Perturbation provides a mathematical and algorithmic framework
+The lattice in \cref{sec:mapping} suggests an alternative to increasing
+the precision of every scalar operation. A group of samples has a common
+location to many significant digits. Perturbation
 \cite{Martin2013Perturbation,HeilandAllen2013Perturbation,Wikibooks_Perturbation}
-that addresses
-this challenge by exploiting the strong coherence between nearby orbits. Rather
-than evaluating each pixel independently at full precision, perturbation
-separates the computation into a shared high-precision component and many
-pixel-local low-precision components. This section introduces the perturbation
-approach and explains how it enables efficient deep-zoom Mandelbrot rendering.
+computes one trajectory at high precision and expresses each remaining
+trajectory as a deviation from it. The algebra is exact. The numerical
+question is how accurately the renderer can evolve and reconstruct a
+deviation using the less expensive formats of
+\cref{sec:hdr-float,sec:extended-precision-types}.
 
 \subsection{Baseline iteration and its limitations}
 
@@ -29,13 +22,15 @@ where \(c \in \mathbb{C}\) is the parameter associated with a pixel and the orbi
 \(\{z_n\}\) is iterated until either escape is detected or a maximum iteration
 count is reached.
 
-At modest zoom levels, this iteration can be evaluated accurately using standard
-floating-point arithmetic. At deep zoom levels, however, the differences between
-nearby parameters \(c\) may be many orders of magnitude smaller than the values
-of \(z_n\) encountered during iteration. In such regimes, rounding error and
-loss of significance make fixed-precision arithmetic unreliable. While arbitrary
-precision arithmetic can restore accuracy, applying it independently to every
-pixel scales poorly.
+For $S$ samples followed for $N$ updates each, direct evaluation at
+a cost $C_{\rm high}$ per update requires $SN C_{\rm high}$ work.
+With a shared reference of the same length, the leading terms become
+$N C_{\rm high}+SN C_{\rm delta}$, where $C_{\rm delta}$ includes
+reading the reference. Dividing by $SN$ shows that the high-precision
+cost per sample update falls to $C_{\rm high}/S$. Actual orbit lengths
+differ, and a short computation can be dominated by constructing or
+transferring the reference. At modest zoom the direct native kernel
+may already have adequate precision and a lower cost.
 
 \subsection{Coherence of nearby orbits}
 
@@ -144,18 +139,23 @@ pixel scales poorly.
 \label{fig:perturbation-delta}
 \end{figure}
 
-A key observation underlying perturbation is that nearby parameters generate
-orbits that can remain close for many iterations, as illustrated in
-\cref{fig:perturbation-delta}. In a typical image tile, all pixel
-parameters \(c\) lie within a small neighborhood of a central value. Their
-orbits therefore share a common large-scale structure, differing only by small
-corrections. Some reference orbits amplify these corrections rapidly, so
-closeness in the parameter plane does not guarantee indefinitely close orbits.
+For any fixed index $n$, $z_n(c)$ is a polynomial in $c$.
+The first two nonconstant polynomials are $c$ and $c^2+c$. Each
+subsequent squaring doubles the degree, so $z_n$ has degree $2^{n-1}$
+for $n\ge1$. Continuity therefore guarantees closeness for sufficiently
+small parameter offsets at any fixed index. For a finite prefix one
+can take the smallest of the corresponding neighborhoods. That
+neighborhood may shrink rapidly as the prefix grows.
 
-Perturbation makes this structure explicit by selecting a single
-\emph{reference parameter} and expressing all nearby orbits relative to it. This
-transforms the problem from one of many independent high-precision computations
-into one of a single high-precision computation plus many low-precision updates.
+More quantitatively, Taylor expansion about $c_\star$ gives
+\[
+ z_n(c_\star+t)-z_n(c_\star)
+     =d_n(c_\star)t+O(|t|^2),\qquad d_n=\frac{\partial z_n}{\partial c}.
+\]
+The slope in \cref{fig:perturbation-delta} is local to the chosen
+iteration. For example, $d_2=2c_\star+1$ vanishes at $c_\star=-1/2$.
+Here the entire second displacement is $t^2$. The exact update below
+retains that contribution even when the linear term vanishes.
 
 \subsection{Reference orbit}
 
@@ -208,6 +208,24 @@ mixed-precision pipeline: expensive high-precision arithmetic is concentrated in
 a single shared orbit, while the majority of per-pixel work is performed using
 lower precision with significantly higher throughput.
 
+\paragraph{Effect of a reduced reference sample.}
+Consider one update with exact reference $Z=z_r^\star$, incoming
+deviation $u$, and parameter offset $t$. Let the stored reference be
+$Z+\eta$, the computed deviation $u+e$, and the represented offset
+$t+\sigma$. Write $\rho$ for the local arithmetic residual. Subtracting
+the exact update from the computed one gives
+\begin{align*}
+ e'&=2(Z+\eta)(u+e)+(u+e)^2+t+\sigma+\rho
+        -(2Zu+u^2+t)\\
+   &=2(Z+u)e+e^2+2\eta(u+e)+\sigma+\rho .
+\end{align*}
+Thus reference error enters this update multiplied by the current
+computed deviation. In reconstruction it enters directly, since
+$(Z+\eta)+(u+e)-(Z+u)=\eta+e$ before addition rounding. A small
+deviation can reduce the first contribution even while cancellation
+makes the relative error of the reconstruction large. The distinction
+explains the separate roles of reference precision and rebasing.
+
 \paragraph{Worked orbit comparison.}
 Take the real reference $c_\star=-1$ and nearby pixel
 $c=-0.999$, so $\Delta c=t=0.001$. The reference alternates between~0 and~$-1$.
@@ -244,7 +262,15 @@ z_n^\star &= x_n^\star + i y_n^\star, \\
 \Delta z_n &= \Delta x_n + i \Delta y_n, \\
 \Delta c &= \Delta c_x + i \Delta c_y,
 \end{align*}
-and expanding \cref{eq:perturb-exact} yields
+the two products in \eqref{eq:perturb-exact} are
+\begin{align*}
+ z_n^\star\Delta z_n
+  &=(x_n^\star\Delta x_n-y_n^\star\Delta y_n)
+      +i(x_n^\star\Delta y_n+y_n^\star\Delta x_n),\\
+ (\Delta z_n)^2&=(\Delta x_n)^2-(\Delta y_n)^2
+                            +2i\Delta x_n\Delta y_n.
+\end{align*}
+Doubling the first product and adding the second and $\Delta c$ gives
 \begin{align}
 \Delta x_{n+1}
 &= 2(x_n^\star \Delta x_n - y_n^\star \Delta y_n)
@@ -306,15 +332,12 @@ to skip multiple iterations at once. In all cases, perturbation provides
 the conceptual framework that makes efficient deep-zoom Mandelbrot rendering
 possible.
 
-\paragraph{Terminology note: HDR scalar representation.}
-In this work, the term \emph{HDR} refers to a \emph{high-dynamic-range} numeric
-representation that pairs a fixed-precision mantissa (float or double) with an
-explicitly managed integer exponent (see below for the full description).  When the GPU reference-orbit kernel or
-perturbation pipeline needs lightweight control-flow decisions---periodicity
-detection, escape testing, magnitude comparisons---it converts the full
-arbitrary-precision state into an HDR value via a lossy reduction step
-(\code{ToHDRFloat}).  The resulting HDR value preserves a wide exponent range,
-sufficient to compare magnitudes spanning many orders of magnitude, but carries
-only the fixed mantissa precision of the underlying float type rather than the
-full arbitrary-precision mantissa.  The use of the term HDR here is purely
-numerical and is unrelated to high-dynamic-range imaging.
+\paragraph{Numerical meaning of HDR.}
+In \cref{sec:hdr-float}, high dynamic range refers to a numerical
+representation independent of the image's color encoding.
+A reference sampler can extract a fixed-precision mantissa and an
+explicit exponent from high-precision state. Such a conversion
+(e.g., \code{ToHDRFloat}) retains the scale needed for periodicity,
+escape, and magnitude comparisons while discarding lower significand
+bits. The following kernel discussion distinguishes the reference
+samples available to the pixel from the state that generated them.

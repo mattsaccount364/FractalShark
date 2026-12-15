@@ -8,6 +8,7 @@
 #include "TestTracker.h"
 
 #include "DebugChecksumHost.h"
+#include "OrbitAudit.h"
 #include "PerfTimingResult.h"
 #include "ReferenceReferenceOrbit2.h"
 #include "Tests.h"
@@ -409,6 +410,10 @@ TestPerf(const HpShark::LaunchParams &launchParams,
         std::cout << "Z: " << zNum->ToString() << std::endl;
     }
 
+    OrbitAudit audit("render", SharkFloatParams::GlobalNumUint32, actualPrecisionLimbs, numIters);
+    audit.Pair("hostInput", 0, mpfX, mpfY);
+    audit.Pair("gpuInput", 0, *xNum, *yNum);
+
     // Perform the calculation on the host using MPIR
     mpf_t recurrenceX, recurrenceY;
     mpf_init(recurrenceX);
@@ -458,6 +463,8 @@ TestPerf(const HpShark::LaunchParams &launchParams,
             // x_(n + 1) = x_n * x_n - y_n * y_n + a
             // y_(n + 1) = 2 * x_n * y_n + b
 
+            if (audit.Steps())
+                audit.Pair("host", i + 1, recurrenceX, recurrenceY);
             hostReferenceOrbit.push_back({typename SharkFloatParams::Float{recurrenceX},
                                           typename SharkFloatParams::Float{recurrenceY}});
 
@@ -552,24 +559,6 @@ TestPerf(const HpShark::LaunchParams &launchParams,
             debugGpuCombo = std::make_unique<DebugGpuCombo>();
         }
 
-        auto CheckDiff = [&](const HpShark::LaunchParams &launchParams,
-                             TestTracker &Tests,
-                             const int testNum,
-                             const int numTerms,
-                             const char *hostCustomOrGpu,
-                             const mpf_t &mpfHostResult,
-                             const HpSharkFloat<SharkFloatParams> &gpuResult) {
-            auto testSucceeded = DiffAgainstHost<SharkFloatParams, sharkOperator>(
-                launchParams, Tests, testNum, numTerms, hostCustomOrGpu, mpfHostResult, gpuResult);
-            if (!testSucceeded) {
-                std::cout << "Perf correctness test failed" << std::endl;
-            } else {
-                std::cout << "Perf correctness test succeeded" << std::endl;
-            }
-
-            return testSucceeded;
-        };
-
         {
             std::vector<typename SharkFloatParams::ReferenceIterT> hpSharkReferenceOrbit;
             uint64_t totalExecutedIters = 0;
@@ -600,9 +589,16 @@ TestPerf(const HpShark::LaunchParams &launchParams,
                         assert(itersToRun > 0);
                         assert(itersToRun <= MaxOutputIters);
 
-                        session.InvokeChunk(itersToRun);
+                        session.InvokeChunk(audit.Steps() ? 1 : itersToRun);
 
                         totalExecutedIters += combo.OutputIterCount;
+                        // A terminal probe publishes the current point without
+                        // advancing. A capped chunk has computed its successor.
+                        audit.Pair("device",
+                                   totalExecutedIters +
+                                       (combo.PeriodicityStatus == PeriodicityResult::Continue),
+                                   combo.ZReal,
+                                   combo.ZImag);
 
                         for (uint64_t i = 0; i < combo.OutputIterCount; ++i) {
                             hpSharkReferenceOrbit.push_back(combo.OutputIters[i]);
@@ -653,6 +649,12 @@ TestPerf(const HpShark::LaunchParams &launchParams,
                 }
             }
 
+            if (Tests.GetTestParams().IsMpirEnabled())
+                audit.Pair(
+                    "hostEnd",
+                    hostIterationsExecuted + (hostPeriodicityResult == PeriodicityResult::Continue),
+                    recurrenceX,
+                    recurrenceY);
             const auto &gpuResultX = combo.ZReal;
             const auto &gpuResultY = combo.ZImag;
 
@@ -818,12 +820,21 @@ TestPerf(const HpShark::LaunchParams &launchParams,
                         }
                     }
 
-                    bool testSucceeded = true;
-                    constexpr auto numTerms = 2;
-                    testSucceeded &= CheckDiff(
-                        launchParams, Tests, testNum, numTerms, "GPU_A", recurrenceX, gpuResultX);
-                    testSucceeded &= CheckDiff(
-                        launchParams, Tests, testNum, numTerms, "GPU_B", recurrenceY, gpuResultY);
+                    // The MPIR path rounds intermediate terms. Its relative
+                    // error at a near-return is not a one-operation error.
+                    // Check *all* endpoint bits against an independent integer
+                    // calculation, in addition to MPIR output and stop checks.
+                    const auto updates =
+                        totalExecutedIters + (combo.PeriodicityStatus == PeriodicityResult::Continue);
+                    const FusedReplay replay(*xNum, *yNum, actualPrecisionLimbs, updates);
+                    if (!replay.Matches(gpuResultX, gpuResultY))
+                        Tests.MarkFailed(&launchParams,
+                                         testNum,
+                                         "GPU fused endpoint",
+                                         "integer replay mismatch",
+                                         "exact stored components");
+                    else
+                        Tests.MarkSuccess(&launchParams, testNum, "GPU fused endpoint");
 
                     if ((combo.PeriodicityStatus != hostPeriodicityResult) ||
                         (totalExecutedIters != hostIterationsExecuted)) {

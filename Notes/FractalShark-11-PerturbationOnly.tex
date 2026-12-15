@@ -14,20 +14,14 @@ perturbation loop against a stored reference orbit (\cref{sec:ref-orbit-calc}).
 \subsection{Rendering objective}
 \label{sec:perturb-only-goal}
 
-The goal remains standard escape-time rendering for
-\[
-z_{n+1} = z_n^2 + c,\qquad z_0=0,
-\]
-with the mathematical escape guarantee at $|z|^2>4$; equality does not guarantee
-escape. The implemented bailout is the later threshold described in
-\cref{sec:perturb-only-reconstruct}. For each pixel, the kernel computes the parameter
-\(c\), iterates until escape or \code{n\_iterations}, and stores the resulting
-iteration count in \code{OutputIterMatrix[idx]}.
-
-In perturbation rendering, the expensive high-precision orbit evaluation for
-each pixel is avoided by reusing a \emph{reference orbit} computed at a
-reference parameter \(c_\star\), then evolving only the \emph{delta orbit} for
-nearby pixels.
+The mathematical target is the orbit $z_0=0$, $z_{n+1}=z_n^2+c$
+of \eqref{eq:critical-orbit}. Its strict escape test
+\eqref{eq:strict-escape} supplies a mathematical baseline. The CUDA
+path stores a count in \code{OutputIterMatrix[idx]} using a larger
+bailout and a particular order of operations
+(\cref{sec:perturb-only-reconstruct}). To interpret that count one
+must distinguish the candidate state just computed from the most
+recent state accepted by the loop.
 
 \subsection{Reference orbit and delta formulation}
 \label{sec:perturb-only-deltas}
@@ -36,8 +30,7 @@ For a pixel parameter \(c\) near the reference parameter \(c_\star\), define
 \(\Delta c = c - c_\star\) and, before rebasing,
 \(\Delta z_n = z_n - z_n^\star\).
 Substituting into the Mandelbrot recurrence yields the exact delta recurrence
-derived in \cref{subsec:perturbation-mixed-precision}:
-\eqref{eq:perturb-exact}. After rebasing the reference index is~$r$ while the
+of \eqref{eq:perturb-exact} in \cref{subsec:perturbation-mixed-precision}. After rebasing the reference index is~$r$ while the
 accumulated count is~$n$, and the state instead represents
 $z_n=z_r^\star+\Delta z$.
 Perturbation uses this recurrence directly: it is not a linearization. The work
@@ -48,18 +41,21 @@ than recomputed in high precision.
 \label{sec:perturb-only-deltac}
 
 For each pixel \((X,Y)\), the kernel constructs a delta parameter relative to a
-chosen reference center (sign conventions incorporate the image mapping):
+reference center. With the top-edge convention of \cref{sec:mapping},
+$\code{centerX}=c_{\star,x}-x_{\min}$ and
+$\code{centerY}=c_{\star,y}-y_{\max}$. Subtracting the reference
+from $(x_{\min}+Xh_x,y_{\max}-Yh_y)$ gives the kernel expressions
 \begin{align}
-\Delta c_x &= dx \cdot X - \code{centerX}, \\
-\Delta c_y &= -dy \cdot Y - \code{centerY},
+\Delta c_x &= h_x \cdot X - \code{centerX}, \\
+\Delta c_y &= -h_y \cdot Y - \code{centerY}.
 \end{align}
-and stores this as \code{DeltaSub0} (with scalar components \code{DeltaSub0X},
+The kernel stores the pair as \code{DeltaSub0} (with scalar components \code{DeltaSub0X},
 \code{DeltaSub0Y}). The perturbation state starts at
 \[
 \Delta z_0 = 0,
 \]
 so \code{DeltaSubN} is initialized to zero. For example, with
-$dx=dy=0.001$, $\code{centerX}=0.002$, and $\code{centerY}=-0.001$, pixel
+$h_x=h_y=0.001$, $\code{centerX}=0.002$, and $\code{centerY}=-0.001$, pixel
 $(X,Y)=(3,2)$ receives $\Delta c=0.001-0.001i$. The center terms here are
 offsets in the reference-relative mapping, rather than the absolute
 high-precision coordinate~$c_\star$.
@@ -78,12 +74,12 @@ This identity is equivalent to
 \(\Delta z_{n+1} = 2 z_n^\star \Delta z_n + (\Delta z_n)^2 + \Delta c\), because
 \(\Delta z\cdot(2z^\star+\Delta z) = 2z^\star\Delta z + (\Delta z)^2\).
 
-The kernel implements \cref{eq:perturb-factor} in real arithmetic by forming
+The kernel implements \eqref{eq:perturb-factor} in real arithmetic by forming
 the sums
 \[
 (2x^\star + \Delta x),\qquad (2y^\star + \Delta y),
 \]
-then updating:
+then applying the real and imaginary parts of the complex product,
 \begin{align}
 \Delta x' &= \Delta x\,(2x^\star + \Delta x) - \Delta y\,(2y^\star + \Delta y) + \Delta c_x, \\
 \Delta y' &= \Delta x\,(2y^\star + \Delta y) + \Delta y\,(2x^\star + \Delta x) + \Delta c_y.
@@ -91,15 +87,17 @@ then updating:
 Note that both right-hand sides use the \emph{pre-update} values of
 \(\Delta x\) and \(\Delta y\).  In the code, these originals are saved as
 \code{DeltaSubNXOrig} and \code{DeltaSubNYOrig} before either component is
-overwritten.  The intermediate quantities correspond to:
+overwritten. The two sums have the following roles in the update.
 \begin{lstlisting}
 tempSum1 = 2*zy + DeltaSubNYOrig;  // (2 y^\star + \Delta y)
 tempSum2 = 2*zx + DeltaSubNXOrig;  // (2 x^\star + \Delta x)
 \end{lstlisting}
-followed by the real/imag updates. For extended or HDR types (\cref{sec:hdr-float}), the kernel routes
-the same math through type-specialized implementations
-(\code{T::custom\_perturb2} / \code{T::custom\_perturb3}) to keep the inner loop
-tight and to enforce the type's reduction/normalization rules.
+The real update multiplies the old real component by \code{tempSum2}
+and subtracts the old imaginary component times \code{tempSum1}.
+The imaginary update exchanges the two sums and adds the products.
+Each component then receives its parameter offset. The HDR specializations
+use \code{T::custom\_perturb2} or \code{T::custom\_perturb3} to implement
+these operations with the appropriate reductions (\cref{sec:hdr-float}).
 
 \subsection{Reconstructing the absolute orbit for escape testing}
 \label{sec:perturb-only-reconstruct}
@@ -120,12 +118,20 @@ The bailout test is then performed on
 |z|^2 = x^2 + y^2,
 \]
 with a squared bailout threshold of~256 in this CUDA entry point.
-The loop continues only while $|z|^2<256$, so equality stops evaluation.
-The mathematical Mandelbrot escape radius~2 gives squared magnitude~4;
-the implemented rendering bailout is later, at radius~16. The newly
-reconstructed value is tested before the stored iteration count is
-increased for that update. For HDR and related types, the norm and
-comparison use reduced values and specialized reduced comparators.
+The loop accepts a finite candidate with $|z|^2\le256$, including
+equality. The corresponding radius is 16. The HDR path reduces the
+squared norm and accounts for zero mantissas before ordering the
+operands by exponent and significand. Only an accepted update advances
+the stored count. The loop checks the budget before reading another
+reference sample.
+
+For example, suppose $c=1$, the reference is sufficiently long,
+and arithmetic reproduces the exact states. The candidates $1,2,5$
+have squared magnitudes $1,4,25$. They advance the count to three.
+The next candidate, $26$, has squared magnitude $676$ and ends the
+loop with three still stored. A budget of three would yield the
+same count without ever testing $26$. The count in isolation does
+not identify the termination event.
 
 \subsection{Reference index management and rebasing}
 \label{sec:perturb-only-rebase}
@@ -141,11 +147,18 @@ the kernel changes coordinates relative to the reference origin by setting:
 \[
 \Delta z \leftarrow z,\qquad r\leftarrow0,\qquad n\text{ unchanged}.
 \]
-Operationally, the code compares the reconstructed orbit magnitude proxy
-against the delta magnitude proxy, and also rebasing if the reference index
-reaches the end of the stored orbit samples (to avoid out-of-range sampling).
-After rebasing, perturbation continues using the same stored reference from its
-origin. The stored reference orbit and the pixel parameter are unchanged.
+To see why the next update is still valid, set $u=z_n$ at the
+new origin. Then
+\[
+ z_1^\star+u(2z_0^\star+u)+\Delta c
+     =c_\star+u^2+\Delta c=z_n^2+c=z_{n+1}.
+\]
+The kernel rebases when the computed squared norm of the reconstructed
+value is strictly smaller than that of the deviation, or when the
+successor is the last available reference sample. It resets the
+sequential reader along with $r$. Resetting only the arithmetic state
+would pair the new deviation with the old reference position.
+The pixel parameter and the stored reference remain unchanged.
 
 \paragraph{Worked rebase trace.}
 Use the orbit from \cref{subsec:perturbation-mixed-precision} with
@@ -195,7 +208,7 @@ After all pixels are computed, the antialiasing and reduction passes
 (\cref{subsec:antialiasing,subsec:reduction}) extract the final color
 image and iteration statistics.
 
-While perturbation theory drastically reduces per-pixel cost, the iteration
-count can still be enormous at extreme depths.  The next chapter introduces
-the linear approximation framework, which skips large blocks of iterations
-entirely by replacing them with a single linear map.
+Perturbation changes the cost of an update. An unescaped sample still
+requires one update per unit of the budget. The maps developed in
+\cref{sec:bilinear-approx,sec:la-v2-perturb} address the remaining
+dependence on the number of updates.

@@ -145,7 +145,8 @@ InitHpSharkReferenceKernel<SharkFloatParams>(
 template void InvokeHpSharkReferenceKernel<SharkFloatParams>(
     const HpShark::LaunchParams &launchParams,
     HpSharkReferenceResults<SharkFloatParams> &results,
-    uint64_t numIters);
+    uint64_t numIters,
+    HpShark::ReferenceConsumer consumer);
 template void ShutdownHpSharkReferenceKernel<SharkFloatParams>(
     const HpShark::LaunchParams &launchParams,
     HpSharkReferenceResults<SharkFloatParams> &results,

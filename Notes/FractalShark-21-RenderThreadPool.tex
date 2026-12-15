@@ -2,17 +2,21 @@
 \label{sec:render-thread-pool}
 % ===========================================================================
 
-The UI thread must remain responsive while fractal rendering proceeds.
-\FractalShark{} achieves this through a \emph{command-queue} architecture:
-the UI thread never mutates \code{Fractal} state directly.  Instead it wraps
-mutations in lambdas and enqueues them into a work queue consumed by a pool of
-worker threads.
+An interaction has several observable effects. A zoom changes the
+viewport, a renderer computes new counts, a frame becomes available
+for presentation, and a later save may need the completed counts.
+These events need not occur simultaneously. In particular, seeing
+a progressive image gives no assurance that a CPU buffer is ready
+for analysis.
 
-A command queue gives each operation a defined point at which it changes shared
-state. A \emph{snapshot} is the collection of settings used for one calculation;
-a \emph{mutex} prevents two threads from changing protected state simultaneously.
-A completion handle lets a caller wait without repeatedly inspecting unfinished
-buffers. Those mechanisms separate responsive input from long-running arithmetic.
+The user interface submits commands to \code{RenderThreadPool}
+instead of mutating \code{Fractal} directly. A worker applies the
+requested mutation under the calculation mutex and takes a snapshot
+of the settings for the calculation. The mutex excludes concurrent
+changes to the protected state. A completion handle lets the caller
+wait for the work item without polling its buffers. The publication
+and presentation rules below determine which results remain visible
+when a newer command arrives.
 
 \subsection{Architecture}
 
@@ -34,22 +38,21 @@ buffers. Those mechanisms separate responsive input from long-running arithmetic
   \node[gl, right=0.7cm of calc] (frame) {ProduceFrame};
   \node[gl, below=0.5cm of frame] (glc) {GL presenter};
 
-  \draw[->] (ui) -- node[above, font=\scriptsize] {enqueue} (eq);
-  \draw[->] (eq) -- node[above, font=\scriptsize] {dequeue} (w);
-  \draw[->] (w) -- node[above, font=\scriptsize] {render} (calc);
+  \draw[->] (ui) -- node[above=0.54cm, font=\scriptsize] {enqueue} (eq);
+  \draw[->] (eq) -- node[above=0.54cm, font=\scriptsize] {dequeue} (w);
+  \draw[->] (w) -- node[above=0.54cm, font=\scriptsize] {render} (calc);
   \draw[->] (calc) -- node[above, font=\scriptsize] {} (frame);
   \draw[->] (frame) -- (glc);
 
   \draw[->, dashed, gray] (eq.south) -- ++(0,-0.5) node[below, font=\scriptsize, gray, align=center] {supersede\\stale items};
 \end{tikzpicture}
 \caption[Render thread pool data flow]{Render thread pool data flow.
-  The UI thread enqueues command+render work items.  Worker threads
-  dequeue, execute the command lambda under a mutex, call
-  \code{CalcFractal} to render into a private
-  \code{Iters\-Memory\-Container}, then produce a frame for the OpenGL
-  presenter: a pool-owned consumer thread on Windows or the GUI thread on Linux.
-  Supersedable stale items in the queue are superseded by newer
-  enqueues.}
+  The UI thread submits a command and render request. A worker
+  takes the item from the queue, applies the command under a mutex,
+  calls \code{CalcFractal} with its private \code{Iters\-Memory\-Container},
+  and produces a frame. The OpenGL presenter runs on a pool consumer
+  thread on Windows and on the GUI thread on Linux. A newer request
+  can supersede a queued item when the item permits it.}
 \label{fig:render-pipeline}
 \end{figure}
 
@@ -65,14 +68,17 @@ owns the window's OpenGL context. The work queue is a \code{std::deque} of
   \item An optional \code{Ptz} (coordinates) for the render; if absent, the
         worker snapshots the live \code{m\_Ptz} after command execution.
   \item Snapshotted algorithm, iteration count, dimensions, and dirty flags.
-  \item A \code{CompletionPromise} signalled when the job finishes, enabling
+  \item A \code{CompletionPromise} signaled when the job finishes, enabling
         callers to \code{Wait()} if needed.
 \end{itemize}
 
-Workers execute a simple loop: dequeue an item, acquire a renderer and
-\code{ItersMemoryContainer} from their respective pools, lock
-\code{m\_CalcFractalMutex}, execute any command lambda, snapshot state, call
-\code{CalcFractal}, then produce frames for the GL consumer.
+For a normal render a worker dequeues an item and obtains a renderer
+and a private \code{ItersMemoryContainer}. It executes the command
+and prepares \code{CalcFractal} under the calculation lock. GPU work
+can outlive this critical section. After extraction, the color pixels
+and iteration counts have separate destinations. The presentation
+queue receives a frame, and an eligible final result can replace the
+shared iteration container. Mutation-only items omit rendering.
 
 \subsection{Work Item Structure}%
 \label{subsec:work-item-struct}
@@ -143,15 +149,24 @@ worker from inheriting a mis-sized buffer.  Valid containers are
 pushed back onto the vector and the condition variable is notified.
 
 \paragraph{Worker-to-shared swap.}
-After a successful render, the worker swaps its private
-\code{ItersMemoryContainer} into \code{m\_CurIters} under the
-calc-fractal mutex (if dimensions match).  This swap ensures that
-facilities requiring CPU-side iteration data, such as
-\code{Save\-Current\-Fractal} and \code{Find\-Interesting\-Location}, see
-the most recently completed render without requiring a separate direct-path
-call.  If dimensions do not match---e.g.\ a resize occurred between
-enqueue and completion---the swap is skipped and the old
-\code{m\_CurIters} is retained.
+\code{PublishCompletedIters} holds \code{m\_CalcFractalMutex} while
+checking the result and exchanging the worker container with
+\code{m\_CurIters}. A successful final frame is eligible only when
+width, height, and antialiasing factor match the live configuration.
+The published sequence must advance. A canceled paced animation
+or a dedicated PNG request cannot replace the interactive buffer.
+On acceptance the same operation records the reference generation
+for the retained orbit display (\cref{subsec:julia-orbit-display}).
+
+For example, suppose jobs 41 and 42 have identical dimensions and
+42 finishes first. A dimension check alone would allow 41 to overwrite
+42. The sequence check prevents this reversal. Conversely, even a
+newer job may have stale dimensions after a resize. In either case
+rejection leaves the published container intact. The former shared
+container becomes available to the worker after a successful exchange.
+Consumers such as \code{Save\-Current\-Fractal} and
+\code{Find\-Interesting\-Location} can use the published counts after
+synchronization without recomputing the frame.
 
 \subsection{Mutex Ordering and Deadlock Prevention}
 \label{subsec:mutex-ordering}
@@ -179,18 +194,29 @@ the thread that will return it.
   \item \code{m\_DrainMutex} --- guards the drain condition
         variable.
 \end{enumerate}
-Tombstone frames are pushed \emph{outside} the work-queue lock to
-avoid a nested lock between \code{m\_WorkQueueMutex} and the
-\code{FrameCompletionQueue} mutex.  The in-flight counter
-\code{m\_InFlightCount} is incremented atomically inside
-\code{DequeueWorkItem} while the work-queue lock is still held,
-closing a TOCTOU window in which \code{Drain()} could observe an
-empty queue with zero in-flight count between pop and the
-increment.
+A tombstone records a missing frame so that an ordered consumer
+can pass its sequence number. Publishing it after releasing the work
+queue lock avoids nesting the frame queue mutex inside that lock.
 
-TOCTOU means \emph{time of check to time of use}: a condition can change after one
-thread checks it. Here, removing an item and marking it active must appear as a
-single transition to a thread deciding whether rendering has drained.
+\paragraph{When the queue has drained.}
+Let $Q$ be the number of pending items and $I$ the number in flight.
+The condition in \code{Drain()} is $Q=0$ and $I=0$. Dequeueing a job
+implements
+\[
+ (Q,I)\longmapsto(Q-1,I+1).
+\]
+Although $Q+I$ is unchanged, a check between the two assignments
+could observe $(0,0)$ during the transition from $(1,0)$ to $(0,1)$.
+That time-of-check to time-of-use (TOCTOU) race would allow a reader
+to proceed while the worker still owned the result.
+
+\code{DequeueWorkItem} increments \code{m\_InFlightCount} while
+holding the queue mutex. The waiting thread holds the drain mutex
+and then takes the queue mutex to inspect the predicate. Completion
+and cancellation use the drain mutex when making the predicate true.
+The guarantee concerns work outstanding at the synchronized check.
+A subsequent enqueue can introduce new work. File output has its own
+completion condition (\cref{subsec:png-output}).
 
 \subsection{Compute Stream and Display Stream Interaction}
 \label{subsec:stream-interaction}
@@ -228,22 +254,32 @@ overlapped execution:
 
 \paragraph{Reference orbit indicators.}
 \label{par:ref-orbit-indicators}
-After every final frame, the render thread draws a white dot at the
-screen location of each stored reference orbit's center.  The overlay
-is unconditional: \code{DrawAllPerturbationResults} calls
-\code{DrawPerturbationResultsHelper}, which iterates all perturbation
-result vectors, converts each orbit's high-precision center
-(\code{GetHiX}, \code{GetHiY}) to screen coordinates, and emits an
-OpenGL \code{GL\_POINTS} vertex colored white.  When multiple
-reference orbits are stored (e.g.\ after re-centering without clearing
-references), multiple dots appear.  The dots are drawn with
-\code{GL\_COLOR\_LOGIC\_OP} disabled, so they overwrite the fractal
-image directly rather than inverting it.  The user-facing description
-of this feature appears in \cref{subsec:practical-usage}.
+The worker captures screen coordinates for the frame while it still
+holds the calculation lock. For display work, \code{CaptureRenderOverlay}
+calls \code{CollectPerturbationOverlay}, which examines the stored
+orbits under the orbit lock. Only nonempty entries with centers inside
+the frame's closed view bounds are considered. Write $M$ for an entry's
+\code{GetMaxIterations()} value, $L$ for its stored orbit length as
+reported by \code{GetCountOrbitEntries()}, and $N$ for the frame's
+iteration limit. The collector also omits the entry if
+$M\le L$ and $M<N$. In particular, a shorter orbit that stopped early
+can still have a marker even when the frame requests more iterations.
+
+The frame carries a \code{RenderOverlaySnapshot} of integer coordinates.
+The presenter draws the reference points in white with \code{GL\_POINTS}
+on the final image. It can redraw the same overlay without consulting
+a newer view or the live reference cache. A single feature contributes
+a line from the search origin to the detected point. With multiple
+features the overlay instead uses filled circles of radius six display
+pixels at the endpoints. Color inversion applies to the feature marks.
+See \cref{subsec:practical-usage} for the user controls.
 
 \subsection{Enqueue APIs}
 
-Three enqueue variants serve distinct purposes:
+The choice of operation determines whether a mutation and the render
+that depends on it belong to one work item. An atomic command is useful
+when the resulting view should reflect that specific change. A settings
+update can defer recomputation to a later render.
 
 \begin{center}
 \begin{tabularx}{\textwidth}{lccX}
@@ -295,10 +331,20 @@ with count \(k\) and peak count \(P\), the palette coordinate is
 The mathematical invariants of the projection and ordering appear
 in \cref{subsec:julia-orbit-proof}.
 
+For example, a projected horizontal coordinate of $-0.2$ lies
+outside the viewport. Truncating first would misclassify it as column
+zero. For occupied cells with $P=64$, counts $1,8,64$ map to
+$0,1/2,1$ because $\log 8=\tfrac12\log64$. A singleton peak gives
+zero for its one occupied level, with the denominator kept positive
+by the lower bound of two.
+
 \subsection{Queue Superseding and Generation Counter}
 
-Rapid user input (e.g.\ holding a zoom key) can enqueue many renders of which
-only the latest matters.  Two mechanisms discard stale work:
+A sequence number identifies a frame's position in presentation
+order. A generation identifies whether a supersedable request is
+still current. The two values answer different questions. A discarded
+request can be obsolete and still occupy a position that the
+presentation queue must acknowledge.
 
 \begin{enumerate}
   \item \textbf{Queue-level superseding.}  When a new render item is enqueued,
@@ -314,8 +360,8 @@ only the latest matters.  Two mechanisms discard stale work:
         items that were already dequeued but not yet processing.
 \end{enumerate}
 
-AutoZoomer's pipelined animation frames set \code{Supersedable = false} so they
-are never discarded.
+AutoZoomer's pipelined animation frames set \code{Supersedable = false} so a newer interactive render
+does not supersede them. Explicit animation cancellation remains possible.
 
 \paragraph{Worked queue example.}
 Suppose three zoom renders $A,B,C$ arrive before a worker starts them. If they
@@ -339,12 +385,17 @@ final frame, the worker publishes its private iteration container into
 \code{m\_CurIters} when the dimensions and antialiasing factor still match.
 
 \paragraph{Direct path (\code{CalcFractal(true)}).}
-Used by \code{FractalSharkTest} render regressions, \code{AutoZoomer} Default/Max heuristic, and save
-operations.  The caller constructs
-\code{CalcContext\{m\_Ptz,\;m\_CurIters\}} so GPU results are written directly
-into \code{m\_CurIters}.  The \code{drawFractal = true} flag triggers a
-GPU\(\to\)CPU iteration copy at the end of \code{CalcFractalTypedIter} via
-\code{RenderCurrent}.
+Render regressions and synchronous high-resolution saves can bypass
+the pool. The direct path uses a \code{CalcContext} backed by
+\code{m\_CurIters}. For GPU iteration with device coloring,
+\code{CalcFractalTypedIter} synchronizes the compute stream, calls
+\code{RenderCurrent} with a host iteration destination and no color
+destination, and synchronizes again. A stopped render can return
+before this readback. CPU iteration already writes host memory.
+
+Max and FilamentTip autozoom read the published iteration array,
+enqueue the next view as a nonsupersedable command, and wait for it
+before scanning again (\cref{subsec:autozoom}).
 
 \textbf{Invariant.}  Any code that requires a stable CPU-side
 \code{m\_CurIters} snapshot must call \code{RenderThreadPool::Drain()} first
@@ -353,7 +404,7 @@ frames into \code{m\_CurIters}; direct renders write into \code{m\_CurIters}
 for workflows that bypass the pool.
 
 \paragraph{Data-flow trace.}
-In the pool path, the data-flow sequence proceeds as follows:
+Consider a GPU render using the pool and the dedicated GL consumer.
 \begin{enumerate}
   \item The worker thread calls \code{Acquire\-Iters\-Memory} to obtain a
         private \code{Iters\-Memory\-Container} from the pool.
@@ -366,25 +417,23 @@ In the pool path, the data-flow sequence proceeds as follows:
         calls \code{ProduceFrame(isFinal\!=\!false)} to emit
         progressive (partial) frames.
   \item On compute completion, \code{ProduceFrame(isFinal\!=\!true)}
-        calls \code{RenderCurrent} to run the antialiasing and
-        color-mapping kernels, copies the resulting \code{Color16}
-        buffer from the GPU into a pooled frame buffer
-        (\code{AcquireFrameBuffer}), and pushes a
-        \code{RenderFrame} to the \code{FrameCompletionQueue}.
+        calls \code{RenderCurrent} with both the worker's iteration
+        destination and a pooled \code{Color16} frame buffer. After
+        color mapping, antialiasing, readback, and synchronization,
+        it pushes a \code{RenderFrame} to the \code{FrameCompletionQueue}.
   \item The worker swaps the completed iteration container into
-        \code{m\_CurIters} when the container still matches the live render
-        dimensions.
+        \code{m\_CurIters} when the sequence and live dimensions satisfy the
+        publication rules of \cref{subsec:iters-pool}.
   \item The GL consumer thread dequeues the frame in sequence
         order via \code{Try\-Pop\-Next\-In\-Order}, uploads the
         \code{Color16} data as a \code{GL\_RGBA16} texture, draws
         a textured quad, and returns the buffer to the pool via
         \code{Release\-Frame\-Buffer}.
 \end{enumerate}
-In the direct path, step~1 is replaced by constructing a
-\code{CalcContext} around \code{m\_CurIters}; steps~3--5 are
-replaced by an in-line \code{RenderCurrent} call at the end of
-\code{CalcFractalTypedIter} that copies iteration data back to
-CPU memory (the \code{drawFractal = true} branch).
+In a direct GPU render the caller supplies the iteration container
+in step~1 and retains the calculation in step~2. Synchronous readback
+replaces steps~3--6. No queued frame or GL consumer is needed to obtain
+the CPU iteration array.
 
 \paragraph{Choosing between paths.}
 The pool path is the default for all interactive rendering.  Its
@@ -406,11 +455,11 @@ synchronize via the display stream rather than the compute stream,
 so the iteration kernels continue executing concurrently
 (\cref{subsec:antialiasing}).
 
-The direct path is inherently serial: the caller blocks until
-\code{CalcFractal} completes, synchronizes the compute stream
-twice: once for iteration kernels and once for \code{RenderCurrent}. It
-only then returns control. It should therefore be avoided in
-latency-sensitive UI code paths.
+In the direct path the caller waits for the computation and for
+\code{RenderCurrent} to finish the requested transfers. The two
+compute-stream synchronization points order iteration and extraction.
+The caller cannot use this interval to process further input, which
+limits the value of the direct path for interactive navigation.
 
 \subsection{MPIR Allocator Lifecycle}
 \label{subsec:mpir-allocator-lifecycle}
@@ -421,8 +470,8 @@ are used to reduce allocation overhead during reference-orbit computation:
 
 \begin{itemize}
   \item \textbf{\code{MPIRBoundedAllocator}} --- four $1\,\mathrm{MB}$
-        stack-like blocks per thread (thread-local storage).  Allocs bump
-        downward; frees decrement a per-block counter.  Used for short-lived
+        stack-like blocks per thread (thread-local storage).  Allocation advances
+        downward, and each release decrements a per-block counter.  Used for short-lived
         temporaries in \code{CalcCpuHDR} and single-threaded reference-orbit
         paths.
   \item \textbf{\code{MPIRBumpAllocator}} --- backed by
@@ -435,17 +484,24 @@ are used to reduce allocation overhead during reference-orbit computation:
 allocated under a custom allocator must be destroyed \emph{before}
 \code{ShutdownTls()}.  After shutdown, \code{TlsInitialized} is false and
 \code{mpf\_clear} falls back to the default allocator, which cannot recognize
-pointers from the custom allocator.  Enclosing \code{mpf\_t} variables in
-\code{\{\,\}} scope blocks ensures they are destroyed while the allocator TLS
-is still active.
+pointers from the custom allocator.  Nested scopes destroy owning
+\code{HighPrecision} objects while the thread-local allocator is active.
+A raw \code{mpf\_t} also requires a matching \code{mpf\_clear} before
+shutdown. Scope exit alone does not release a raw MPIR value.
 
 \subsection{Shutdown}
 
-On application exit, \code{RenderThreadPool::Shutdown()} sets the shutdown flag,
-clears the work queue (signalling completion on discarded items), and joins all
-worker threads. Workers exit immediately on seeing the shutdown flag, even if
-items remain in the queue.  In-progress \code{CalcFractal} calls check
-\code{m\_ShutdownFlag} during the GPU-wait loop and abort early.
+\code{RenderThreadPool::Shutdown()} sets the shutdown flag once,
+fulfills completion promises for discarded queue entries, and clears
+the queue. A fulfilled promise alone therefore does not establish that
+a frame was rendered. The pool wakes workers and drain waiters, closes
+the frame queue, and joins the workers and any dedicated GL consumer.
+
+Workers stop taking new work on shutdown. A worker already waiting for
+the GPU checks the flag in \code{WaitForGpuAndProduceProgressiveFrames}.
+It stops generating previews and synchronizes the compute stream before
+leaving the wait loop. Shutdown suppresses final publication on this
+path but can still wait for previously submitted kernels to finish.
 
 % -----------------------------------------------------------------
 \subsection{Coordinate management}
@@ -472,17 +528,30 @@ expand one axis for a rectangular viewport; these are not every final viewport's
 bounds.
 
 \paragraph{Screen-to-complex and complex-to-screen transforms.}
-Pixel coordinates are mapped linearly:
+The input coordinates may count display pixels or subpixel samples.
+For a $W\times H$ display with supersampling factor $k$, let $(u,v)$
+count samples from the upper left. Substituting the screen coordinates
+of the complex origin into the affine map gives
 \[
-  x_{\text{calc}} = \frac{(x_{\text{px}} - X_{\mathrm{origin}})\,(x_{\max}-x_{\min})}
-                         {W \cdot k},
+\begin{aligned}
+ X_0&=-x_{\min}/h_x,& x&=(u-X_0)h_x=x_{\min}+u h_x,\\
+ Y_0&= y_{\max}/h_y,& y&=(Y_0-v)h_y=y_{\max}-v h_y,
+\end{aligned}
 \]
-where $W$ is the screen width, $k$ is the antialiasing factor, and
-$X_{\mathrm{origin}}=-x_{\min}Wk/(x_{\max}-x_{\min})$ is the calculation-grid
-coordinate of the complex plane's real origin.
-The $y$~axis is inverted (screen~$y$ increases downward; imaginary
-axis increases upward).  The inverse mapping is used to convert
-fractal coordinates back to pixel positions.
+where $h_x,h_y$ are the sample pitches in \eqref{eq:sample-pitches}.
+The minus sign in the second line accounts for screen rows increasing
+downward. For input in display pixels the caller passes $1$ in place of $k$.
+
+The reverse routines \code{XFromCalcToScreen} and \code{YFromCalcToScreen}
+always use $W,H$. Their continuous output is in display pixels,
+\[
+ x_{\rm px}=W\frac{x-x_{\min}}{x_{\max}-x_{\min}}=\frac{u}{k},
+ \qquad
+ y_{\rm px}=H\frac{y_{\max}-y}{y_{\max}-y_{\min}}=\frac{v}{k}.
+\]
+Thus a round trip from the sample grid at $k=2$ takes $(7,5)$ to
+$(3.5,2.5)$ in display units. Recovering sample indices requires
+multiplication by $k$ before any rounding to a discrete cell.
 
 \paragraph{Per-pixel stepping for the GPU.}
 For GPU kernel launches, the converter computes per-pixel deltas
@@ -505,17 +574,20 @@ kernel's type parameter~\code{T}.  Type-specific overloads of
         \code{Convert<HighPrecision, T>} conversion. A nonzero increment must
         remain representable, and its addition to an absolute origin is limited
         by the spacing between representable values at that origin's magnitude.
-  \item \textbf{\code{MattDbldbl} / \code{MattDblflt}.}  A two-component
-        head--tail split: the head stores the leading-order truncation
-        and the tail stores the residual $(\text{src} - \text{head})$,
-        effectively doubling the mantissa width.
-  \item \textbf{Quad types (\code{MattQDbldbl}, \code{MattQFltflt}).}
-        Four successive residual subtractions extend the effective mantissa
-        to roughly $4\times$ the width of the scalar type.
-  \item \textbf{\code{HDRFloat<T>}.}  Direct cast from
-        \code{HighPrecision} followed by \code{HdrReduce}, which
-        normalizes the mantissa--exponent representation so that the
-        ordinary nonzero scalar mantissa satisfies $1\le |m|<2$.
+  \item \textbf{\code{MattDbldbl} / \code{MattDblflt}.}
+The head is the scalar conversion of the input. The tail is the
+scalar conversion of the residual formed in \code{HighPrecision}.
+\item \textbf{Quad types (\code{MattQDbldbl}, \code{MattQFltflt}).}
+The first component is the scalar conversion. Each of the remaining
+three approximates the input minus all preceding components.
+\item \textbf{\code{CudaDblflt<MattDblflt>}.}
+The input passes through a single \code{double} before the constructor
+splits it into floats. Information lost in that conversion cannot be
+recovered by the split.
+\item \textbf{\code{HDRFloat<T>}.}
+The float and double overloads cast from \code{HighPrecision} and call
+\code{HdrReduce}. The HDR double-float overload constructs the HDR
+value directly from the high-precision input.
 \end{itemize}
 Because the conversion is applied identically to both the bounding-box
 origin and the per-pixel delta, the GPU kernel can reconstruct any
@@ -523,9 +595,12 @@ pixel's complex-plane coordinate as
 $c_{\text{px}} = x_{\min} + \text{px}\cdot\Delta x$ using only the
 working type, with no further access to arbitrary-precision quantities.
 
-For perturbation, the origin is instead expressed relative to the reference center
-before conversion. The high-precision subtraction avoids losing a small offset by
-subtracting two already-rounded absolute coordinates. \code{FillGpuCoords} rejects
+Perturbation kernels also receive two separately converted offsets.
+The host forms $c_{\star,x}-x_{\min}$ and $c_{\star,y}-y_{\max}$ at
+high precision. Subtracting those offsets from $(Xh_x,-Yh_y)$ gives
+the parameter delta in \cref{sec:perturb-only-deltac} without subtracting
+two rounded absolute coordinates in the kernel.
+\code{FillGpuCoords} rejects
 a nonzero high-precision step that converts to zero and directs the caller to HDR
 or Auto. HDR supplies range, while the selected mantissa supplies precision.
 
@@ -548,19 +623,20 @@ offset consistently:
                    \cdot (-x_{\min}),
 \]
 ensuring that screen coordinate $(0,0)$ maps to $(x_{\min}, y_{\max})$
-regardless of the supersampling level.  The factor~$k$ therefore
-propagates through the entire coordinate chain without special-case
-logic: the iteration kernels operate on a
-$(W\!\cdot\! k) \times (H\!\cdot\! k)$ grid, and the antialiasing
-kernel (\cref{subsec:antialiasing}) down-samples the result.
+regardless of the supersampling level. The iteration kernels operate on
+a $(Wk)\times(Hk)$ grid. The antialiasing kernel
+(\cref{subsec:antialiasing}) combines each block of $k^2$ samples.
 
 \paragraph{Zoom operations.}
-Zooming recomputes the bounding box around the current center:
-$x'_{\min} = c_x - r/d$, $x'_{\max} = c_x + r/d$ (and similarly
-for~$y$), where $d$ is the zoom divisor.  All intermediate arithmetic
-is performed at the working precision of the \code{HighPrecision}
-members, which is dynamically adjusted via \code{SetPrecision} as
-the zoom deepens.
+For a scale parameter $s$ with $1+2s>0$, the converter first computes
+$d=1/(1+2s)$ in \code{double}. The routine \code{ZoomDivisor} converts
+$d$ to \code{HighPrecision} and divides both existing half-extents by it.
+For example, with $r_x=(x_{\max}-x_{\min})/2$ the new horizontal bounds
+are $c_x\pm r_x/d$. The center and the extent arithmetic retain the
+working precision of the view. The scale factor retains the accuracy
+of the original double calculation. In particular, $s=-1/22$ gives
+$d\simeq1.1$ and reduces each span to approximately $10/11$ of its
+previous value.
 
 \paragraph{Precision selection heuristics.}
 \label{par:precision-heuristics}
@@ -607,7 +683,7 @@ the \code{frexp} and reduced-HDR mantissa conventions differ by one binary scale
 A deliberate design choice is that all coordinate quantities internal to
 \code{PointZoomBBConverter} remain as \code{HighPrecision}
 (\code{mpf\_t}) values throughout their lifecycle.  Zoom operations,
-recentring, aspect-ratio correction (\code{SquareAspectRatio}), and
+recentering, aspect-ratio correction (\code{SquareAspectRatio}), and
 bounding-box recomputation all operate on the arbitrary-precision
 members directly, using MPIR's in-place arithmetic (e.g.\
 \code{subFrom}, \code{divFrom\_ui}, \code{mulFrom}).  Down-conversion
@@ -622,16 +698,14 @@ error.
 \subsection{GPU memory allocation with host fallback}
 \label{subsec:gpu-mem-fallback}
 
-Reference orbits at deep zoom levels can be extremely large---tens of
-billions of iterations, each storing several floating-point
-values---and may exceed the GPU's physical VRAM (typically 8--24\,GB
-on consumer hardware).  However, the host system often has
-substantially more RAM available.  Rather than aborting the render
-when GPU memory is exhausted, \FractalShark{} uses a two-tier
-fallback strategy.
+At 16 bytes per entry, even a billion samples occupy 16 decimal
+GB before auxiliary tables. Such an allocation can approach or exceed
+the device capacity on a machine with 8--24~GB of GPU memory while
+remaining feasible in host memory. The reference and approximation
+allocations below provide a second storage tier.
 
 \paragraph{Allocation cascade.}
-Each large GPU allocation follows a try-device-then-host pattern:
+For the supported buffers, allocation proceeds in the following order.
 \begin{enumerate}
 \item Attempt \code{cudaMalloc} (device memory, full GPU bandwidth).
 \item If that fails, attempt \code{cudaMallocHost}
@@ -645,13 +719,14 @@ A boolean flag (e.g.\ \code{AllocHost} in
 \code{GPU\_LAReference}) records which tier succeeded.
 
 \paragraph{Transparent access.}
-Because \code{cudaMallocHost} returns a \emph{pinned} host pointer
-that is GPU-visible via unified addressing, CUDA kernels can read
-and write the buffer with no code changes---only bandwidth
-decreases (PCIe~4.0 $\approx$\,32\,GB/s versus device memory at
-$\approx$\,500--1000\,GB/s).  For data that is streamed
-sequentially (e.g.\ reference orbit look-ups during perturbation
-iteration), the performance impact is manageable.
+On systems supporting the required mapped host access and unified
+addressing, kernels can use the pinned allocation through the same
+pointer interface. The transfer cost changes. As an illustration,
+a 1~GB sequential read at 32~GB/s (approximately the nominal rate
+of PCIe~4.0 x16 in one direction) takes about 31~ms, compared with
+1--2~ms at a device bandwidth of 500--1000~GB/s. These quotients
+assume sustained bandwidth and exclude latency, caching, and overlap.
+Repeated or irregular reads can make the penalty more significant.
 
 \paragraph{Matched cleanup.}
 Destructors inspect the allocation-tier flag and call the
@@ -665,8 +740,7 @@ resource release regardless of which tier was used.
 
 When the user selects ``Auto'' mode
 (\code{RenderAlgorithmEnum::AUTO}), the system chooses a rendering
-algorithm based on the current zoom factor.  Four thresholds govern the
-selection:
+algorithm based on the current zoom factor.  Three zoom thresholds define four GPU ranges.
 \begin{itemize}
   \item \textbf{zoom $< 10^{4}$}: \code{Gpu1x32}---plain
         single-precision iteration with no perturbation.

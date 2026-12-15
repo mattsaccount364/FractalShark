@@ -1,11 +1,13 @@
 \section{Compression and Reference Orbit Reuse Modes}
 \label{subsec:ref-orbit-compression-reuse}
 
-A reference is useful only if its samples can be stored and retrieved within
-the available memory.  Compression saves space by replaying omitted samples;
-reuse saves arithmetic by constructing a nearby reference from an existing
-one.  The mechanisms can be combined, but solve different problems.  Two
-orthogonal storage decisions are made while iterating:
+Moving the viewport can leave most of a previously computed orbit
+useful. Two costs determine whether to retain it. The first is the
+space occupied by the samples. The second is the arithmetic required
+to construct a reference at a new center. Compression exchanges
+storage for replay work. Reuse exchanges a new high-precision
+calculation for a perturbation from retained data. A generator can
+retain different representations for the two consumers.
 
 \begin{enumerate}
   \item \textbf{Orbit storage} for perturbation use (\code{PExtras}):
@@ -26,21 +28,22 @@ orthogonal storage decisions are made while iterating:
   \end{itemize}
 \end{enumerate}
 
-The next two sections describe these mechanisms in more detail.
+The first choice determines what a pixel reader can recover. The
+second determines what a future reference generator can recover.
+A compressed pixel stream alone need not carry the precision required
+to regenerate a nearby reference.
 
 \subsection{Reuse-based orbit regeneration}
 \label{subsec:ref-orbit-reuse}
 
-We consider iteration of the quadratic map
-\[
-f_c(z) = z^2 + c,\qquad z,c \in \mathbb{C},
-\]
-and distinguish between an \emph{authoritative} reference orbit computed in very high precision and a hierarchy of
-\emph{intermediate precision} reference orbits constructed via perturbation from that authoritative orbit.
-The central motivation for this construction is performance at extreme zoom depths: while the authoritative orbit
-is expensive to compute, it need only be regenerated infrequently as the view parameter drifts.
-Intermediate precision orbits, by contrast, are substantially cheaper to evaluate and can be reused across many
-incremental zoom steps before their accuracy envelope is exceeded.
+Successive zoom operations change the region of interest. For
+$f_c(z)=z^2+c$, an expensive authoritative trajectory at $c_0$
+can supply the coefficients for a less expensive intermediate
+trajectory at $c_1$. That trajectory in turn supplies the
+coefficients for each pixel. The construction repeats
+\eqref{eq:perturb-exact} at two different scales. As the view
+moves, the suitability tests determine when the application must
+replace the authoritative orbit.
 
 \subsubsection{Authoritative Reference Orbit}
 
@@ -145,7 +148,9 @@ For an individual pixel parameter
 \[
 c_{\text{px}} = c_1 + \delta c,
 \]
-with $|\delta c| \ll |\Delta c_1|$, the final orbit is expressed as
+the intended regime often has $|\delta c|\ll|\Delta c_1|$.
+The identity also holds when the two centers coincide. The final
+orbit is expressed as
 \[
 z_n(c_{\text{px}}) = z^{(1)}_n + \delta z_n,
 \]
@@ -160,6 +165,20 @@ where $\delta z_n$ satisfies
 Small $|\delta c|$ makes inexpensive pixel arithmetic useful near the
 intermediate reference, subject to the same sensitivity and applicability
 checks required by ordinary perturbation rendering.
+
+To verify consistency between levels, set $U=\Delta z^{(1)}_n$,
+$v=\delta z_n$, and $Z=z_n^{(0)}$. Adding
+\eqref{eq:intermediate_perturbation} and \eqref{eq:pixel_perturbation}
+gives the total displacement after one update,
+\begin{align*}
+ U'+v'&=2ZU+U^2+\Delta c_1+2(Z+U)v+v^2+\delta c\\
+      &=2Z(U+v)+(U^2+2Uv+v^2)+(\Delta c_1+\delta c)\\
+      &=2Z(U+v)+(U+v)^2+(c_{\rm px}-c_0).
+\end{align*}
+The cross term $2Uv$ arises because the second level uses the
+intermediate orbit $Z+U$. Using the authoritative sample $Z$ at
+both levels would omit it. Independent rounding at the two levels
+can still change the numerical result.
 
 \paragraph{A two-level example.}
 Take $c_0=-1$, $c_1=-0.999$, and $\Delta c_1=0.001$.  The authoritative
@@ -390,6 +409,18 @@ stores a sparse set of \emph{waypoints} and fills gaps by recomputing
 intermediate iterations in reduced precision.  Its waypoint thresholds are
 implementation criteria, not a formal global error proof.
 
+For $N$ original records of $b$ bytes each and $K$ waypoints with
+$b$-byte payloads and $j$ bytes of metadata, the simplest storage
+model gives a retained fraction
+\[
+ \frac{K(b+j)}{Nb}=\frac{K}{N}\left(1+\frac{j}{b}\right).
+\]
+With an illustrative 16-byte payload and 8-byte index, one waypoint
+per ten samples retains 15 percent of the original volume. Storing
+two out of every three would exhaust the saving. The model excludes
+alignment, headers, separate rebase records, and temporary storage
+required by the reader.
+
 Two final-orbit formats must be distinguished.  \code{Simple\allowbreak Compression} uses
 \code{Runtime\allowbreak Decompressor}: it stores reduced values of type~\code{T}, supports
 binary-search anchoring for random access, and maintains two cached states for
@@ -441,7 +472,7 @@ $10^{-q}$.  Whenever the test succeeds, the compressor emits a
 waypoint at \(n\) and resets the replay state to the stored reduced value:
 
 \begin{equation}
-  \text{if waypoint at } n:\qquad \hat z_n \leftarrow w_n.
+  \text{if waypoint at } n:\qquad \hat z_{n_k} \leftarrow w_k \quad(n=n_k).
   \label{eq:waypoint-reset}
 \end{equation}
 
@@ -452,9 +483,12 @@ For $q=8$ and a real reduced sample $z_n=0.5$, the reset threshold is
 $5\times10^{-5}$.  A replay error $4\times10^{-5}$ gives
 $C|e_n|^2=0.16<0.25$, so no waypoint is needed; an error
 $6\times10^{-5}$ gives $0.36\ge0.25$, so the sample is stored.
-At $z_n=0$, the implemented non-strict comparison requests a waypoint even
-when the replay is also zero.  These are local placement decisions, not an
-error guarantee for the complete rendered image.
+In exact arithmetic the non-strict comparison requests a waypoint
+even when both sides vanish. In the native implementation the decision
+uses the computed norms and the comparison for type~\code{T}. The
+relative interpretation assumes a nonzero sample and a finite positive
+multiplier. The test makes a local placement decision and supplies no
+global error bound for the image.
 
 \paragraph{Compressed representation.}
 The compressed reference is thus a sparse, ordered list
@@ -466,14 +500,24 @@ where the payload \(w_k\) depends on the mode (\cref{sec:refcomp-pert}).
 
 \subsubsection{Decompression by replay}
 
-Decompression replays the same low-precision recurrence and applies waypoints as
-hard resets:
-
+For simple compression the streaming writer begins with the origin
+already stored and predicts $z_1$ with the reduced parameter. The
+bulk compressor starts at $z_0=0$ and applies the test there too.
+At index $n$ the reader first resolves whether a waypoint replaces
+the incoming replay value. It exposes the resulting sample and uses
+that value to predict the next one. Writing $v_n$ for the prediction
+before replacement and $\operatorname{fl}_T$ for the reduced update,
 \begin{equation}
-  \hat z_{n+1} = \hat z_n^2 + c \quad\text{(low precision)},\qquad
-  \text{and if } n = n_k:\ \hat z_n \leftarrow w_k.
-  \label{eq:decompress-replay}
+ \hat z_n=
+ \begin{cases}
+  w_k,& n=n_k,\\
+  v_n,& \text{otherwise},
+ \end{cases}
+ \qquad v_{n+1}=\operatorname{fl}_T(\hat z_n^2+c).
+ \label{eq:decompress-replay}
 \end{equation}
+The notation includes all intermediate roundings in the replay
+schedule. Both streams start from the same initial state.
 
 If the decompressor uses the same reduced arithmetic, recurrence, and waypoint
 indices, its replay matches the compressor's replay state.  The placement test
@@ -522,14 +566,28 @@ reconstructed prefix supplies those advancing samples.  Waypoints prevent
 the replay from depending on an insufficiently corrected part of that prefix.
 
 \paragraph{Switch criterion.}
-When the implemented Chebyshev norm satisfies
-$\max(|\Re z_n|,|\Im z_n|)<1/16$, the compressor may begin emitting waypoints
-that store \(\Delta z_n\) rather than \(z_n\).  After the switch, a waypoint
-payload becomes
+Write $u_i$ for the incoming reduced sample, $v_i$ for its prediction,
+and $\tau=\sqrt{10^q}$. Starting at $i=1$, \code{CompressMax} first
+tests $\|u_i\|_\infty<1/16$. If the test fails, an absolute waypoint
+is needed when $\tau\|v_i-u_i\|_\infty\ge\|u_i\|_\infty$.
+The first sample below $1/16$ becomes a flagged waypoint. Its absolute
+value also equals its delta against $z_0=0$.
 
+Thereafter $v_i=z_j+\Delta z$ and the compressor requests a waypoint
+when either
+\[
+ j\ge i_{\rm last}
+ \quad\text{or}\quad
+ \tau\|v_i-u_i\|_\infty\ge\|v_i\|_\infty,
+\]
+where $i_{\rm last}$ is the previous waypoint index. The first test
+keeps the advancing base within the corrected prefix. The second now
+uses the magnitude of the prediction on the right. At a reset the
+compressor recomputes the delta from the incoming sample and the
+selected base, storing
 \begin{equation}
-  w_k = \Delta z_{n_k} \quad\text{(instead of } z_{n_k}\text{)}.
-  \label{eq:pert-waypoint-payload}
+ w_k = \Delta z_{n_k}=u_{n_k}-z_j .
+ \label{eq:pert-waypoint-payload}
 \end{equation}
 
 \paragraph{Rebasing synchronization.}
@@ -539,8 +597,19 @@ It does not set the delta to zero.  After the next recurrence, $j$ advances
 to one.  If compression and decompression reset $j$ at different iterations,
 the same stored delta is added to different reference samples.
 
-The implemented format records rebases in waypoint flags or a separate ordered
-rebase-index stream.  Both tell decompression when to reset $j$.
+At a waypoint the writer flags a rebase if the corrected sample has
+smaller Chebyshev norm than its recomputed delta or if $4(i-j)<i$.
+In that case \eqref{eq:pert-waypoint-payload} uses $j=0$. Between
+waypoints the writer tests
+$\|v_i\|_\infty<\gamma\|\Delta z\|_\infty$, with $\gamma$ the
+conversion of $1+2^{-24}$ to the working type. It retains the latest
+such index since the last waypoint in the separate rebase stream.
+
+The reader gives priority to a waypoint, then to an explicit rebase
+index. If neither is present it can still rebase on the strict
+comparison $\|v_i\|_\infty<\|\Delta z\|_\infty$. Consequently the
+stored indices alone do not enumerate every reset made during replay.
+
 For a simple arithmetic illustration, let $c=-1/2$ and rebase at $i=2$,
 where $z_2=-1/4$.  Then $(j,\Delta z)=(0,-1/4)$.  One step gives
 $(j,\Delta z)=(1,1/16)$ and reconstructs
@@ -551,7 +620,7 @@ rebase, independently of the separate $1/16$ switch criterion.
 
 \subsubsection{Error propagation and correction}
 
-\code{CompressMax} decompression builds the reconstructed orbit in index order.
+\code{DecompressMax} builds the reconstructed orbit in index order.
 When it encounters a waypoint, the implementation calls \code{CorrectOrbit}
 on the already materialized preceding segment, then appends the current endpoint.
 Backward correction is interleaved with reconstruction rather than performed as
@@ -559,13 +628,28 @@ one final pass after the complete orbit is built.  The routine walks backward
 while accumulating the complex derivative
 of the iterated map, forms the complex difference between the stored waypoint
 and the reconstructed endpoint, divides that difference by the accumulated
-derivative, and applies the resulting correction to the earlier sample.  This
-is the implemented backward correction; the code is not a literal recurrence
-$e_n=e_{n+1}/(2z_n)$ at every sample.  Earlier samples must remain available
+derivative, and applies the resulting correction to the earlier sample.
+For each earlier sample the routine updates the product by one
+factor and divides the same endpoint discrepancy by that product.
+Accumulation saves recomputation of the intervening factors. The
+complex division still occurs at each corrected sample.
+Earlier samples must remain available
 until their segment's endpoint waypoint supplies the correction, and the
 advancing perturbation reference also reads the retained prefix.  Because those
 samples can change after their initial reconstruction, maximal decompression cannot provide
 the simple format's one-pass random/sequential runtime interface.
+
+To derive the backward correction, perturb a reconstructed sample
+$\hat z_t$ by $\xi_t$ at fixed $c$. One step changes the next sample
+by $2\hat z_t\xi_t+\xi_t^2$. Dropping the square and substituting
+again gives
+\[
+ \xi_{t+2}\approx (2\hat z_{t+1})(2\hat z_t)\xi_t,\qquad
+ \xi_b\approx\left(\prod_{k=t}^{b-1}2\hat z_k\right)\xi_t.
+\]
+The product depends on every intervening sample. An error in an
+early sample can therefore produce a large endpoint discrepancy
+even if all later arithmetic is accurate.
 
 The linearized sensitivity of a segment from $t$ to endpoint~$b$ is
 $D_{t,b}=\prod_{k=t}^{b-1}2\hat z_k$.  An endpoint discrepancy $\eta$
@@ -590,7 +674,7 @@ simple format uses the squared Euclidean test in \eqref{eq:relerr-test}.
             maximal format's configured norm test.
       \item If the test requests a reset, emit a reduced absolute or delta
             waypoint, reset the corresponding replay state, and continue.
-      \item If in perturbation mode, record/synchronize any rebase events (bit flag or forced waypoint).
+      \item If in perturbation mode, record a waypoint flag or update the separate rebase index as appropriate.
       \item Insert additional waypoints before an uncorrected state would be
             reused as a perturbation base.
     \end{enumerate}
@@ -598,7 +682,7 @@ simple format uses the squared Euclidean test in \eqref{eq:relerr-test}.
   \item \textbf{Decompression pass:}
     \begin{enumerate}
       \item Replay the same low-precision recurrence, applying waypoints as resets.
-      \item In perturbation mode, rebase exactly when signaled by the compressed stream.
+      \item In perturbation mode, process waypoint flags, explicit indices, and the fallback norm comparison in that order.
       \item At each waypoint, call \code{CorrectOrbit} on the already built
             preceding segment before appending the endpoint; retain prior samples
             for corrections and advancing-reference lookups.
@@ -639,20 +723,14 @@ one interchangeable streaming representation.
 \subsubsection{Supporting both random and sequential access patterns}
 \label{sec:refcomp-runtime-access}
 
-Reference-orbit consumers exhibit two different access patterns.
-On the one hand, perturbation-based evaluation and on-the-fly decompression
-naturally traverse the orbit sequentially, requesting
-\(z_0, z_1, z_2, \dots\) in order.  On the other hand, higher-level algorithms
-such as linear (or affine) approximation, reuse heuristics, and error analysis
-require \emph{direct access} to arbitrary iteration indices in order to evaluate
-local behavior around a chosen anchor.  A decompression strategy optimized only
-for sequential replay performs poorly for such random probes, while a strategy
-optimized only for random access would impose unnecessary overhead on the
-dominant sequential case.
+An individual perturbation loop normally reads successive samples.
+An approximation lookup, reuse decision, or error analysis may
+instead jump directly to an index in the middle of the orbit. The
+simple runtime decompressor uses the same ordered waypoint sequence
+for both patterns. A cached reader avoids a fresh search on each
+sequential step, and a binary search bounds the cost of locating a
+new anchor after a jump.
 
-To accommodate both use cases efficiently, the runtime decompressor implements a
-hybrid access scheme: binary-search-based anchoring for random access, combined
-with cached linear scans for sequential access.
 For the CPU simple format, \cref{subsec:reference-orbit-proof-simple-replay}
 shows that both access paths reconstruct the same sample and bounds
 the error allowed by the rounded waypoint placement test.
@@ -679,8 +757,8 @@ low-precision recurrence forward from that anchor for
   \qquad t = i_{k^\star}, \dots, n-1,
   \label{eq:replay-recurrence}
 \end{equation}
-with the same reduction/normalization operations used during compression.  This
-provides random access suitable for linear approximation
+with the same reduction/normalization operations used during compression.
+Replaying from a waypoint provides random access for linear approximation
 and analysis routines that must probe isolated iteration indices.
 
 \paragraph{Sequential access via cached linear scans.}
@@ -702,18 +780,23 @@ immediately, and near-sequential requests avoid both binary search and replay
 from older anchors.
 
 \paragraph{Combined complexity and practical behavior.}
-This hybrid design yields the desirable properties of both approaches:
+Over $m$ consecutive successors the cache advances $m$ times,
+with at most one reset or recurrence per successor. An isolated
+probe requires a search followed by replay. The resulting costs are
 \begin{align}
   \text{sequential access} &: \quad \mathcal{O}(1)\ \text{amortized per iteration}, \label{eq:sequential-complexity} \\
   \text{random access} &: \quad \mathcal{O}(\log K + \Delta), \label{eq:random-access-complexity}
 \end{align}
-where \(\Delta\) is the distance from the nearest preceding waypoint.  In typical
-compressed references, \(\Delta\) is small relative to the full orbit length,
-while sequential traversal dominates overall access volume.  The result is a
-single runtime decompressor that efficiently supports both perturbation-driven
-sequential replay and analysis-driven random probing, without duplicating
-reference representations or specializing the data structure to a single access
-pattern.
+where \(\Delta\) is the distance from the nearest preceding waypoint.  For a gap of $g$ samples between consecutive anchors,
+uniform requests over the first anchor and the following $g-1$
+positions require on average
+\[
+ \frac{1}{g}\sum_{j=0}^{g-1}j=\frac{g-1}{2}
+\]
+updates after lookup. A few large gaps can dominate random-probe
+time even if the average compression ratio is attractive. Sequential
+traversal uses the same representation with no such replay penalty
+after the first anchor.
 
 \paragraph{Example usage.}
 Suppose waypoints have indices $0,4,10$.  A request for index~$6$ anchors at

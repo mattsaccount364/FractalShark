@@ -61,6 +61,7 @@
     <ClCompile Include="TestGpuRecolor.cpp" />
     <ClInclude Include="QuadraticStudy.h" />
     <CudaCompile Include="TestLAUpload.cu" />
+    <ClInclude Include="LAStudy.h" />
     <CudaCompile Include="TestPngCudaEncoder.cu" />
     <!-- Test-only PNG adapters are compiled into this executable, never the GPU library. -->
     <CudaCompile Include="PngEncoderTestSupport.cu" />

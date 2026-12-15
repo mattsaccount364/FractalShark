@@ -1,23 +1,27 @@
 \section{Mandelbrot recurrence in real arithmetic}
 \label{sec:real-form}
 
-CUDA arithmetic operates on real scalar components, so the complex recurrence must
-first be expressed as additions and multiplications of real numbers. Expanding the
-square gives
-\[
-  (x+iy)^2=x^2+2ixy+i^2y^2=(x^2-y^2)+i(2xy),
-\]
-because $i^2=-1$. Matching real and imaginary components produces the update below.
-
-Writing \(z = x + i y\) and \(c = x_0 + i y_0\), the iteration becomes:
-
+The direct kernels evaluate \eqref{eq:critical-orbit} using real
+components. Write $z_n=x_n+iy_n$ and $c=c_x+ic_y$. The names
+\code{x0} and \code{y0} in the kernel denote $c_x,c_y$, while the
+initial orbit components satisfy $x_0=y_0=0$. Expanding before
+collecting terms gives
+\begin{align*}
+ z_{n+1}
+ &= (x_n+iy_n)(x_n+iy_n)+c_x+ic_y\\
+ &= x_n^2+ix_ny_n+iy_nx_n+i^2y_n^2+c_x+ic_y\\
+ &= (x_n^2-y_n^2+c_x)+i(2x_ny_n+c_y).
+\end{align*}
+Equality of complex numbers requires equality of both components.
+Since $i^2=-1$, the two real recurrences are
 \begin{align}
-x_{n+1} &= x_n^2 - y_n^2 + x_0, \\
-y_{n+1} &= 2 x_n y_n + y_0.
+ x_{n+1} &= x_n^2-y_n^2+c_x, \label{eq:direct-x}\\
+ y_{n+1} &= 2x_ny_n+c_y. \label{eq:direct-y}
 \end{align}
-
-Both updates consume $x_n,y_n$ from the same iteration. The new real value must be
-kept in a temporary until the imaginary update has finished using $x_n$.
+Both expressions depend on the same pair $(x_n,y_n)$. If the kernel
+overwrites $x_n$ first and uses that value in \eqref{eq:direct-y}, it
+adds the spurious term $2(x_{n+1}-x_n)y_n$. A temporary or a saved copy
+of the old components prevents that dependency.
 
 \paragraph{Worked complex update.}
 For $z_n=1+i$ and $c=-1/2+i/4$, the square is $2i$, so
@@ -25,8 +29,9 @@ $z_{n+1}=-1/2+9i/4$. The real formulas give the same result:
 $1^2-1^2-1/2=-1/2$ and $2\cdot1\cdot1+1/4=9/4$.
 Its squared magnitude is $1/4+81/16=85/16>4$.
 
-The escape test is:
-
+The squared magnitude follows from multiplication by the complex
+conjugate, $(x_n+iy_n)(x_n-iy_n)=x_n^2+y_n^2$. Consequently,
+\eqref{eq:strict-escape} takes the real form
 \begin{equation}
 x_n^2 + y_n^2 > 4 \quad\Rightarrow\quad \text{escaped.}
 \end{equation}
@@ -37,10 +42,19 @@ can use a different comparison or a larger bailout for numerical and counting
 conventions; those choices must be distinguished from the theorem. Reaching an
 iteration limit without escape does not in general prove membership in the set.
 
-Many kernels cache squares:
+\paragraph{Reusing intermediate results.}
+Let $s_x=x_n^2$ and $s_y=y_n^2$, stored as \code{zrsqr} and
+\code{zisqr}. Their sum supplies the bailout test and their difference
+supplies \eqref{eq:direct-x}. One continuing step then needs only the
+cross product $x_ny_n$ in addition to those two squares. The savings
+grow when each square is a multi-component operation.
+
+If the bailout uses a reduced copy of the orbit, another evaluation order
+becomes possible. Distributivity gives
 \[
-zrsqr = x^2,\quad zisqr = y^2,
+ (x_n+y_n)(x_n-y_n)=x_n^2-x_ny_n+y_nx_n-y_n^2=x_n^2-y_n^2 .
 \]
-so that \(x^2-y^2\) and \(x^2+y^2\) can be formed cheaply as \code{zrsqr - zisqr}
-and \code{zrsqr + zisqr}. This optimization is especially valuable when \(x\) and \(y\) are
-represented by multi-component expansion types.
+One product replaces two squares at the cost of forming both factors.
+The factored and expanded forms round different intermediate quantities
+and expose different independent operations. Their relative costs recur
+in \cref{subsec:ref-orbit-st,subsec:ref-orbit-mt-tradeoff}.

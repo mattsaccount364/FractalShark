@@ -2,9 +2,37 @@
 
 #include <cstdint>
 #include <cstdlib>
+#include <memory>
 #include <string>
 
 namespace HpShark {
+
+// A diagnostic session always receives all operands. The production
+// consumers can use a smaller readback when their host policy permits it.
+enum class ReferenceConsumer { Diagnostic, Render, Newton };
+enum class OrbitReadback { Full, PublishedOnly };
+enum class OrbitTables { Fresh, Reuse };
+
+struct ClassicOrbitHostPolicy {
+    static constexpr auto Readback = OrbitReadback::Full;
+    static constexpr auto Tables = OrbitTables::Fresh;
+};
+struct PublishedOrbitHostPolicy : ClassicOrbitHostPolicy {
+    static constexpr auto Readback = OrbitReadback::PublishedOnly;
+};
+struct ReusingOrbitHostPolicy : ClassicOrbitHostPolicy {
+    static constexpr auto Tables = OrbitTables::Reuse;
+};
+template <class P> struct ReferenceOrbitHostPolicyFor : ClassicOrbitHostPolicy {};
+
+// One owner per sequential refinement. The concrete parameter specialization
+// and CUDA resources stay private to HpSharkFloatLib.
+struct RefinementWorkspace {
+    struct Tables {
+        virtual ~Tables() = default;
+    };
+    std::unique_ptr<Tables> Prepared;
+};
 
 struct LaunchParams {
     LaunchParams(int32_t numBlocksIn, int32_t threadsPerBlockIn)
@@ -22,6 +50,7 @@ struct LaunchParams {
     int32_t NumBlocks;
     int32_t ThreadsPerBlock;
     int32_t TotalThreads;
+    RefinementWorkspace *Refinement = nullptr;
 
     std::string
     ToString() const

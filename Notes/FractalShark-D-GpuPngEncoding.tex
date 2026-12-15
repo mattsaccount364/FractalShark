@@ -1,11 +1,12 @@
 \section{GPU-Accelerated PNG Encoding}
 \label{sec:gpu-png-encoding}
 
-An expensive fractal calculation can finish before its image is ready to save: coloring,
-compression, and file output are separate tasks. PNG encoding is therefore a useful secondary
-application of GPU parallelism. FractalShark moves both coloring and lossless encoding onto the
-GPU, then returns a complete PNG byte stream to the host. The mathematical image is unchanged;
-the implementation changes how the same pixel data are packaged for storage.
+The iteration buffer determines the escape counts. The palette and
+sample averaging then determine the image to be preserved. A save
+still has to serialize those colors, compress them, and write the file.
+The GPU path keeps coloring and encoding on the device and returns a
+complete PNG stream to the host. Its correctness criterion is exact
+recovery of the specified channel values after decoding.
 
 \subsection{From a Rendered Frame to a PNG}
 \label{subsec:png-output}
@@ -38,12 +39,19 @@ return of the completed byte stream and is a separate part of save latency.}
 \label{fig:png-encoder-pipeline}
 \end{figure}
 
-Coloring converts iteration counts into red, green, and blue channels. Antialiasing averages
-the colors of the samples belonging to one output pixel. PNG stores each 16-bit channel with
-its most significant byte first, so one RGB16 pixel occupies six bytes
-\cite{PNGThirdEdition2025}. Each scanline then
-receives a filter tag followed by reversibly transformed bytes. These filters make neighboring
-pixels easier to compress; they do not reduce channel precision.
+\Cref{fig:png-encoder-pipeline} separates the operations that define
+the colors from the reversible operations that follow. Antialiasing
+averages the colors of the samples in each output pixel. For an image
+of width $W$ and height $H$ in pixels, the three 16-bit channels of
+each RGB16 pixel occupy six bytes, most significant byte first within
+each channel \cite{PNGThirdEdition2025}. A single filter tag precedes
+each scanline, so the two byte counts are
+\[
+  N_{\rm RGB}=6WH,\qquad N_{\rm filtered}=H(1+6W).
+\]
+At $3840\times2160$ the channel data occupy $49{,}766{,}400$ bytes.
+The tags add $2{,}160$ bytes. Filtering helps compression by changing
+the distribution of the bytes even though the stream initially grows.
 
 For example, take two adjacent RGB16 pixels $(16,32,48)$ and $(17,33,49)$.
 Their hexadecimal bytes are
@@ -52,32 +60,64 @@ Their hexadecimal bytes are
 \qquad
 \underbrace{00\;11\;00\;21\;00\;31}_{\text{second pixel}}.
 \]
-The Sub filter replaces each byte by its difference, modulo 256, from the byte six positions
-earlier. Missing bytes to the left are zero. The first pixel therefore remains unchanged,
-whereas the second becomes $00\;01\;00\;01\;00\;01$. A decoder adds the previous pixel's
-bytes back, modulo 256, recovering both pixels exactly. The same principle extends across
-the scanline; other PNG filters exploit the preceding scanline as well.
+Number the data bytes within a row from zero. Let $p_i$ be the
+original byte, with $p_i=0$ for $i<0$. The Sub predictor uses the
+corresponding byte of the pixel immediately to the left. Its forward
+and inverse operations are
+\[
+  r_i=(p_i-p_{i-6})\bmod 256,\qquad
+  p_i=(r_i+p_{i-6})\bmod 256.
+\]
+The first pixel is unchanged. The second becomes
+$00\;01\;00\;01\;00\;01$. The same equations cover a decreasing
+byte value. A change from 250 to 3 gives a residual of 9, and
+$(9+250)\bmod256=3$. A decoder proceeds from left to right, so the
+predictor always has the original byte available. Other PNG filters
+can also use the preceding row.
 
 \subsection{Parallel Lossless Compression}
 
-After filtering, independent regions of at most 32\,KiB provide bounded work units for the
-compressor. DEFLATE represents data with literal bytes and references to previously seen byte
-sequences; Huffman codes give frequent symbols shorter bit representations \cite{RFC1951}.
-The GPU can search
-and encode many regions concurrently, then assemble their output in order. Region boundaries
-limit the available matching history, so faster encoding can produce a larger file than a CPU
-compressor with different search and block choices.
+DEFLATE represents repeated byte sequences as length--distance
+pairs and the remaining bytes as literals \cite{RFC1951}. Searching
+the entire stream would couple distant portions of the image. The
+GPU encoder instead partitions $N_{\rm filtered}$ bytes into
+$\lceil N_{\rm filtered}/32768\rceil$ independent regions of at
+most 32\,KiB. The example above gives $1{,}519$ regions. Each can
+be searched and encoded concurrently, at the cost of forgoing matches
+across its left boundary.
 
-The encoder also computes the checksums required by the compressed stream and PNG chunks
-\cite{RFC1950,PNGThirdEdition2025}.
-Framing adds the PNG signature, image description, compressed image chunks, and end marker.
-A valid decode must reproduce the intended channel values exactly, although two encoders can
-emit different compressed bytes for those values. Pixel comparison after decoding, rather
-than byte-for-byte comparison of the files, is the relevant correctness check. Reproduction
-and validation commands are recorded in \cref{subsec:png-validation}.
+For a region of $n$ bytes, a stored block costs $n+5$ bytes. A
+Huffman-coded block of $b$ bits, including its header and end symbol,
+is followed by an empty stored block to align the next region. The
+three header bits of that block precede the padding, and the length
+and its complement occupy four bytes. The complete regional cost is
+\[
+ C(b)=\left\lceil\frac{b+3}{8}\right\rceil+4.
+\]
+The encoder first compares $C(b_{\rm fixed})$ with $n+5$, preferring
+stored data on a tie. A dynamic code can give frequent symbols shorter
+codes but must also describe its trees. The encoder accepts the dynamic
+candidate only if its complete byte cost improves on the first choice.
+Consequently each region contributes at most $n+5$ bytes before final
+stream framing.
+
+The encoder compacts the chosen regions in order and terminates the
+stream with a final empty stored block. Adler-32 covers the uncompressed
+filtered bytes in the zlib stream. Each PNG chunk has a separate CRC
+over its type and data \cite{RFC1950,PNGThirdEdition2025}. The PNG
+signature, image header, compressed image data chunks, and end marker
+complete the file. Two valid files can differ in filter choices, block
+boundaries, and checksums while decoding to identical pixels.
+\Cref{subsec:png-validation} describes the independent pixel comparison
+and checks of both checksum layers.
 
 \subsection{A Measured Speed--Size Tradeoff}
 \label{subsec:png-benchmarks}
+
+Encoding time and file size measure different consequences of the
+regional search. \Cref{tab:gpu-png-benchmarks} reports both for one
+fixed image. The timing interval begins with the colors available to
+each encoder.
 
 \begin{table}[htbp]
 \centering
@@ -98,12 +138,22 @@ Three warm repetitions were summarized by their median.}
 \label{tab:png-compression-sizes}
 \end{table}
 
-The reported GPU encoding interval includes transfer of the completed compressed bytes to the
-host. The comparison excludes input-color upload, CPU \code{WPngImage} construction, and disk
-output; neither timing includes iteration upload or coloring. The retained workspace excludes
-input and host buffers and the \code{GpuSaveEncoder} bridge buffers. The measurement therefore
-covers encoding rather than the user's complete save operation. In this case the GPU encoder
-was approximately 46 times faster and produced a file approximately 24 percent larger.
-The result illustrates a useful tradeoff rather than a universal speedup: image content,
-dimensions, hardware, and compression choices all affect the outcome. The retained workspace
-also trades GPU memory for lower overhead on later saves.
+The GPU interval includes returning the compressed bytes to the host.
+The comparison excludes iteration upload, coloring, input-color upload,
+CPU \code{WPngImage} construction, and disk output. The workspace
+measurement excludes input and host buffers and the
+\code{GpuSaveEncoder} bridge buffers.
+
+Dividing the median times and comparing the sizes relative to the CPU
+file gives
+\[
+ \frac{598.19}{13.12}\approx45.59,\qquad
+ \frac{857{,}686-692{,}127}{692{,}127}\times100\%\approx23.92\%.
+\]
+On this fixture the GPU encoder was about 46 times as fast and wrote
+about 24\% more bytes. Retaining the workspace reduces allocation
+overhead on later saves but consumes device memory between requests.
+The timing ratio applies to the measured encoding interval. End-to-end
+latency also depends on queueing, transfers, and storage, and both
+ratios can change with image content, dimensions, hardware, and
+compression choices.

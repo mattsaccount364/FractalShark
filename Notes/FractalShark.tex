@@ -62,13 +62,29 @@
 
 \vspace{1em}
 
+\begin{abstract}
+At extreme magnification, neighboring samples of the Mandelbrot set
+can differ by less than the spacing of machine numbers at the center
+of the view. \FractalShark{} separates the precision needed to locate a
+view from the work needed to resolve each sample. A high-precision
+reference orbit supplies the common trajectory. Perturbation tracks
+the deviations, and precomputed maps replace groups of updates where
+the deviations satisfy local tests. The analysis develops these
+methods from the quadratic recurrence, examines the errors introduced
+by finite arithmetic and approximation, and follows the computation
+through parallel reference generation, feature location, and image
+formation. Worked examples connect mathematical assumptions to the
+quantities the renderer actually stores and tests.
+\end{abstract}
+
 \begin{center}
-\textit{These notes are a work-in-progress summary of \FractalShark{}. Moreover,
-much of it is presently AI-generated and thus may contain errors or
-inconsistencies.  That said, I've made some effort to review and correct it, so
-it should be better than nothing.  I'll remove this warning once I'm better
-satisfied with the content.  This document has seen significant revisions
-recently and is getting better.}
+\begin{minipage}{0.87\linewidth}
+\small
+\emph{Editorial status.} These notes remain a work in progress.
+Substantial portions were generated with AI assistance and have undergone
+revision and partial review. Errors and inconsistencies may remain.
+The author intends to retain this notice until review is complete.
+\end{minipage}
 \end{center}
 
 \renewcommand\numberline[1]{#1\enspace}

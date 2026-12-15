@@ -1,20 +1,42 @@
 \section{Notation}
 \label{sec:notation}
 
-The following symbols appear throughout these notes.  Where a concept
-admits more than one notation the table lists the canonical form first
-and notes the section-local variant.
+Three indices describe the progress of a sample. The recurrence has
+advanced $n$ times, the current reference sample has index $r$, and
+a proposed approximation spans $\ell$ updates. Initially $r=n$.
+After a rebase, the same state can have $r=0$ and $n>0$. An accepted
+block advances the underlying orbit by $\ell$ even when evaluating
+that block requires only a few arithmetic operations. The count written
+by a kernel also depends on when the bailout test occurs.
 
-The tables serve as a reference while reading, rather than a list of prerequisites.
-Each algorithm introduces its symbols where they are used. In particular, a pixel's
-accumulated iteration count and its position in a reusable reference orbit can differ;
-keeping those indices separate is essential when an algorithm rebases.
+The tables give the common notation first and identify local conventions.
+Each algorithm introduces its symbols where they enter the calculation.
+In particular, the period $p$ in orbit dynamics and the prime $p$ in a
+finite-field transform have separate meanings. Similarly, $M$ denotes the
+Mandelbrot set in the introduction and a transform length in the GPU
+arithmetic discussion.
 
 For a complex number $z=x+iy$, the Euclidean magnitude is
 $|z|=\sqrt{x^2+y^2}$. Its squared magnitude $|z|^2=x^2+y^2$ avoids a square root
 in escape tests. Some approximation bounds instead use the cheaper component norm
 $\|z\|_\infty=\max(|x|,|y|)$. For $z=3+4i$, these three quantities are $5$, $25$,
-and $4$, respectively; they must not be interchanged silently.
+and $4$, respectively. A threshold stated for one quantity can give a
+different decision when applied to another.
+
+The component and Euclidean norms satisfy
+\[
+ \|z\|_\infty\le |z|\le\sqrt{2}\,\|z\|_\infty .
+\]
+The first inequality follows by retaining the larger square in $x^2+y^2$.
+Replacing both squares by the larger one gives the second.
+For a product, complex conjugation gives
+$|uv|^2=uv\overline{u}\,\overline{v}=|u|^2|v|^2$, hence
+\[
+  \|uv\|_\infty\le |uv|=|u||v|
+  \le 2\|u\|_\infty\|v\|_\infty .
+\]
+The factor two is necessary in general. For $u=v=1+i$, the product
+$2i$ attains the bound.
 
 A \emph{dyadic number} is a rational number of the form
 $m/2^k$ with integer $m$ and nonnegative integer $k$.
@@ -22,6 +44,16 @@ For example, $3/8=3/2^3$ is dyadic and has the finite binary
 expansion $0.011_2$. Every finite binary floating-point value
 is dyadic, so it can be represented exactly as a rational
 number in a proof.
+
+The notation $\operatorname{fl}(x)$ denotes rounding to a specified
+format and mode. One unit in the last place, $\operatorname{ulp}(x)$,
+is the spacing of representable values in the binary interval containing
+$|x|$. For a normal binary number with $t$ significant bits and
+$2^e\le |x|<2^{e+1}$, that spacing is $2^{e-t+1}$. Under rounding to
+nearest, half this spacing divided by $2^e$ gives the usual relative
+bound $u=2^{-t}$ away from underflow and overflow. Directed rounding
+requires its own bound. The distinction matters in
+\cref{sec:mandel-base-kernels,subsec:ep-dblflt}.
 
 \begin{table}[!htbp]
 \centering
@@ -37,7 +69,7 @@ $z_n$        & orbit value at iteration $n$  & $z_0=0$,\; $z_{n+1}=z_n^2+c$ \\
 $c$          & complex parameter (pixel)     & \\
 $z_n^\star,\; c_\star$ & reference orbit / parameter
              & $z^{(0)}_n,\; c_0$ in the reuse hierarchy (\cref{subsec:ref-orbit-reuse}) \\
-$\Delta z_n$ & perturbation $z_n - z_n^\star$ & \\
+$\Delta z_n$ & perturbation $z_n - z_n^\star$ before rebasing & \\
 $\delta z_n$ & second-level perturbation      & relative to an intermediate orbit (\cref{subsec:ref-orbit-reuse}) \\
 $\Delta c$   & parameter offset $c - c_\star$ & \\
 $d_n \equiv \partial z_n/\partial c$ & orbit derivative
@@ -58,7 +90,8 @@ $M$          & active power-of-two NTT length in the fused schedule
              & contains the complete shifted convolution support; an unshifted product needs
                $M\ge 2L-1$, rounded to a power of two, up to $2^{25}$ \\
 $b$          & packed NTT coefficient width in bits
-             & $b=16$ for the CUDA reference engine and its host reference model \\
+             & 16 by default, 20 for eligible GPU plans
+(\cref{subsec:hpfloat-model}) \\
 \hline
 \end{tabularx}
 \end{table}
@@ -71,6 +104,8 @@ $b$          & packed NTT coefficient width in bits
 \hline
 \textbf{Symbol} & \textbf{Meaning} & \textbf{Notes} \\
 \hline
+$c_x,\;c_y$ & components of $c$ & kernel names \code{x0}, \code{y0} refer to parameters even though $z_0=0$ \\
+$h_x,\;h_y$ & positive sample pitches & parameter-plane units per calculation-grid interval \\
 $x_n,\; y_n$     & components of $z_n = x_n + i\,y_n$
                   & similarly $x_n^\star, y_n^\star$ for $z_n^\star$ \\
 $\Delta x_n,\; \Delta y_n$ & components of $\Delta z_n$
@@ -134,7 +169,7 @@ $\epsilon$ & BLA construction tolerance & implementation setting, not a final-im
 $F(c) = z_p(c)$  & root-finding objective
                   & $p$-fold iterate of the critical point \\
 $w_n$             & \code{zcoeff} product $\prod_{k=1}^{n-1} 2\,z_k$
-                  & intrinsic scale of a mini-brot \\
+                  & one factor in the intrinsic scale, together with $d_p$ \\
 $e_k$             & Newton iteration error at step $k$
                   & $e_k = c_k - c^*$, where $c^*$ is the target nucleus \\
 \hline

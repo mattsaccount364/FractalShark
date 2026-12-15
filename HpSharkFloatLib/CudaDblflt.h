@@ -221,7 +221,9 @@ public:
     __device__ friend bool
     operator<=(const CudaDblflt &a, const CudaDblflt &b)
     {
-        return !(b > a);
+        // Scalar perturbation keeps bailout equality. A reversed comparison
+        // would reject small norms and continue after an escape.
+        return a < b || a == b;
     }
 
     // Implements operator>= for CudaDblflt

@@ -14,28 +14,27 @@ significand components.
 \subsection{Motivation: the perturbation precision gap}
 \label{subsec:ep-motivation}
 
-Single-precision IEEE~754 (\code{float}, 24-bit mantissa) is the fastest
-arithmetic available on consumer GPUs, but it does not always provide enough
-precision for accurate perturbation rendering.  In some cases,
+IEEE~754 single precision (\code{float}, 24 significant bits) offers
+high arithmetic throughput on consumer GPUs. Its accuracy depends on
+how a particular orbit amplifies local rounding errors.  In some cases,
 rendering artifacts appear because the per-pixel deltas lose significant bits
 during the perturbation recurrence.  Native \code{double} (53-bit mantissa)
-resolves these artifacts but incurs a substantial throughput penalty on consumer
+can resolve these artifacts but can incur a substantial throughput penalty on consumer
 GPUs, where fp64 performance is significantly slower than fp32, with throughput ratios on the order of 32:1 on some architectures.
 
 The \textbf{2$\times$32 double-float} type bridges this gap: it provides
 ${\sim}48$~bits of effective mantissa using only fp32 arithmetic. The additional
 precision resolves some cases that exceed a single float's accuracy while
 remaining on the fp32 ALUs; it is not sufficient for every orbit or view.
-This format is the extended-precision type with practical value in
-\FractalShark{}'s rendering pipeline.
+The two-component type consequently provides a practical intermediate
+choice for the perturbation paths.
 
 \FractalShark{} also includes higher-precision types (2$\times$64,
 4$\times$32, 4$\times$64) as reference implementations based on existing work,
 primarily for experimentation and completeness.  Some base (non-perturbation)
 kernels also use these types for direct Mandelbrot iteration (e.g.\
-\code{mandel\_2x\_float}, \code{mandel\_4x\_float}), but those kernels are not
-particularly useful in practice---perturbation with linear approximation is the
-primary rendering path at any serious zoom depth.
+\code{mandel\_2x\_float}, \code{mandel\_4x\_float}), although the cost of applying expansion arithmetic to
+every direct update favors perturbation and approximation at depth.
 
 \subsection{The 2\texorpdfstring{$\times$}{x}32 double-float type (\code{dblflt})}
 \label{subsec:ep-dblflt}
@@ -44,9 +43,11 @@ The core type is \code{MattDblflt} (aliased as \code{dblflt}), a struct
 containing two \code{float} values:
 \begin{description}
   \item[\code{head}] The most significant bits of the represented value.
-  \item[\code{tail}] A correction term satisfying
-    $|\mathtt{tail}| \le \tfrac{1}{2}\,\mathrm{ulp}(\mathtt{head})$,
-    so that the represented value is exactly $\mathtt{head} + \mathtt{tail}$.
+  \item[\code{tail}] The correction to the leading component.
+The mathematical value is always $\mathtt{head}+\mathtt{tail}$.
+For a normalized pair with a normal head rounded to nearest,
+$|\mathtt{tail}|\le\tfrac12\operatorname{ulp}(\mathtt{head})$.
+An arbitrary pair of stored floats need not satisfy that inequality.
 \end{description}
 Construction from a \code{double} first rounds to a float head and forms a float
 correction from the difference. Knuth's error-free sum algorithm
@@ -54,6 +55,24 @@ correction from the difference. Knuth's error-free sum algorithm
 the stored expansion exactly as a mathematical sum, but need not reproduce all
 53 bits of the original double. The total storage is 8~bytes, the same footprint
 as a single \code{double}.
+
+\paragraph{Recovering a rounding residual.}
+For two representable inputs $a,b$, a compensated sum first computes
+$s=\operatorname{fl}(a+b)$. The portion of the sum attributed to $b$
+is $v=\operatorname{fl}(s-a)$. Knuth's two-sum construction then forms
+\[
+ u=\operatorname{fl}(s-v),\quad
+ r_a=\operatorname{fl}(a-u),\quad r_b=\operatorname{fl}(b-v),\quad
+ r=\operatorname{fl}(r_a+r_b).
+\]
+The algebra behind the correction is
+$(a-u)+(b-v)=a+b-s$ when $u+v=s$.
+The error-free sum result \cite{Knuth1997TAOCP2} justifies the
+intermediate roundings under its binary round-to-nearest assumptions
+with no overflow and supported small results. The pair $(s,r)$ then
+represents the exact input sum. Combining two expansions requires
+additional operations to accumulate their tails and renormalize the
+result, which can introduce further rounding.
 
 \paragraph{Worked addition and cancellation.}
 The next float above~1 is $1+2^{-23}$, so round-to-nearest float arithmetic gives
@@ -81,7 +100,7 @@ operations:
 \code{sub\_dblflt(a, b)} & $a - b$  & compensated differences \\
 \code{mul\_dblflt(a, b)} & $a \times b$  & product residual and cross terms \\
 \code{sqr\_dblflt(a)}    & $a^2$         & optimized via $2 \cdot \mathtt{head} \cdot \mathtt{tail}$ \\
-\code{mul\_dblflt2x(a,b)}& $2ab$         & multiply then shift \\
+\code{mul\_dblflt2x(a,b)}& $2ab$         & double both product components \\
 \hline
 \end{tabular}
 \end{center}
@@ -94,6 +113,18 @@ $q=\operatorname{fma}(a,b,-p)$. For supported rounding and finite operands,
 without harmful overflow or underflow, the residual can be represented exactly
 and $p+q=ab$. Cross terms such as $a_{\mathrm{head}}b_{\mathrm{tail}}$ then
 incorporate the remaining expansion components, followed by normalization.
+
+For input pairs $(a_h,a_l)$ and $(b_h,b_l)$, the complete product is
+\begin{align*}
+ (a_h+a_l)(b_h+b_l)
+    &=a_hb_h+a_hb_l+a_lb_h+a_lb_l\\
+    &=p+\bigl(q+a_lb_l+a_hb_l+a_lb_h\bigr),
+\end{align*}
+where $p$ and $q$ are the rounded leading product and its residual.
+The implementation accumulates the three remaining products into the
+correction using FMA. In a square the cross terms coincide, producing
+$2a_ha_l$. Even when $p+q$ is exact, rounding the correction into a
+single tail can discard lower bits.
 
 For example, take the exactly representable floats $a=1+2^{-12}$ and
 $b=1-2^{-12}$. Their exact product is $1-2^{-24}$, the float immediately below~1,
@@ -135,16 +166,21 @@ combining \code{CudaDblflt} with the HDR wrapper
     \;=\; \text{12~bytes total.}
 \]
 \endgroup
-The \code{Reduce()} method on \code{HDRFloat} normalizes the two float
-components relative to the shared exponent by extracting and aligning their
-IEEE~754 exponent fields.  A \code{DoubleTo2x32Converter} utility handles
-host-side fallback paths where CUDA device code is unavailable.
+For an ordinary normalized input pair, \code{Reduce()} transfers the
+head's binary exponent to the shared exponent and adjusts the tail's
+exponent field by the same amount. The fast field manipulation assumes
+the components stay within its supported range. The extra exponent
+does not add significant bits to either component.
 
-In the render algorithm enumeration, kernel variants using this type are named
-with the \code{2x32} or \code{HDRx2x32} suffix (e.g.\
-\code{Gpu2x32PerturbedLAv2}, \code{GpuHDRx2x32PerturbedLAv2}).
+For \code{Gpu2x32PerturbedLAv2} and \code{GpuHDRx2x32PerturbedLAv2},
+the host selects a source reference type at compile time through
+\code{DoubleTo2x32Converter}. The ordinary variant uses \code{double}
+and the HDR variant uses \code{HDRFloat<double>}. Both use
+\code{double} as the source subtype. The renderer requests the
+corresponding double-float representation from the reference cache
+(\cref{sec:perturb-only-deltac}).
 
-\subsection{Higher-precision types (academic interest)}
+\subsection{Higher-precision types for comparison}
 \label{subsec:ep-higher-prec}
 
 \FractalShark{} includes additional multi-component types based on existing
@@ -169,7 +205,7 @@ on consumer GPUs despite using four components.
 
 \paragraph{4\texorpdfstring{$\times$}{x}64 quad-double (\code{GQD::gqd\_real}).}
 Four \code{double} values (${\sim}212$-bit mantissa, ${\sim}64$ decimal
-digits) stored as an aligned \code{double4} type.  This type is the highest
+digits) stored as a 16-byte-aligned \code{double4\_16a} vector.  This type is the highest
 software-only precision available before switching to arbitrary-precision
 arithmetic (MPIR \cite{MPIR_Library} on CPU or \code{HpSharkFloat} on GPU).  Also adapted from
 the QD library.
@@ -189,13 +225,13 @@ reference-orbit formats, are:
 \textbf{Type} & \textbf{Components} & \textbf{Effective bits} & \textbf{Practical role} \\
 \hline
 \code{float}                & 1$\times$fp32 & ${\sim}24$  & fastest; sometimes insufficient \\
-\code{dblflt}               & 2$\times$fp32 & ${\sim}48$  & practical sweet spot \\
+\code{dblflt}               & 2$\times$fp32 & ${\sim}48$  & compensated fp32 \\
 \code{double}               & 1$\times$fp64 & ${\sim}53$  & standard; slow on consumer GPUs \\
 \code{dbldbl}               & 2$\times$fp64 & ${\sim}104$ & academic \\
 \code{GQF::gqf\_real}       & 4$\times$fp32 & ${\sim}96$  & academic \\
 \code{GQD::gqd\_real}       & 4$\times$fp64 & ${\sim}212$ & academic \\
 MPIR                         & runtime limbs & runtime-selected & CPU reference recurrence \\
-\code{HpSharkFloat}         & fixed 32-bit limbs & fixed by specialization & CUDA reference recurrence \\
+\code{HpSharkFloat}         & fixed 32-bit limbs & runtime active width & fixed CUDA storage bucket \\
 \hline
 \end{tabularx}
 \end{center}

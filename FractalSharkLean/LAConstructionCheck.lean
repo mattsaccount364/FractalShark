@@ -1,5 +1,6 @@
 import LAv3NativeCheck
 import FractalSharkProofs.ReferenceOrbit.CycleEvidence
+import FractalSharkProofs.ReferenceOrbit.ResetCycle
 
 import FractalSharkProofs.ReferenceOrbit.LAv3Construction
 import FractalSharkProofs.ReferenceOrbit.LAv3ScreenCost
@@ -337,12 +338,16 @@ structure Prices where
   paired : Bool := false
   deriving Inhabited
 
+def rowInstructions (r : Record) : Nat :=
+  let t := r.la
+  if r.fmt.startsWith "hdr" then t.instructions else
+    12*t.stages + 14*t.gates + 12*t.prepares + 18*t.deliveries + 6*t.fallbacks
+
 def price (r : Record) (model : Prices) (upper : Bool) : Nat :=
   let hdr := r.fmt.startsWith "hdr"
   let pt := if upper then r.upper else r.pt
   let t := r.la
-  let body := if hdr then t.instructions else
-    12*t.stages + 14*t.gates + 12*t.prepares + 18*t.deliveries + 6*t.fallbacks
+  let body := rowInstructions r
   let work := 450*r.warps + 11*r.ws + body +
     (if hdr then SIMT.ptPrice else model.plainPT)*pt +
     (if hdr then model.atHDR else model.atFP)*r.returns
@@ -2876,11 +2881,328 @@ def defaults (root : System.FilePath) : IO Unit := do
           s!" complete {complete} robust {robust} direct {known}/{count} clean {clean}" ++
           s!" eligible {robust && clean == count}")
 
+namespace Reset
+open CycleEvidence
+
+def scalar (s : String) : IO Int := do
+  let some n := s.toInt? | throw (IO.userError "expected signed exponent")
+  return n
+
+def word (small : Bool) (s : String) : IO CycleEvidence.Word := do
+  let n ← number s
+  require (n < 2^(if small then 32 else 64 : Nat)) "truncated raw word"
+  return if small then .fp32 (BitVec.ofNat 32 n) else .fp64 (BitVec.ofNat 64 n)
+
+def raw (small : Bool) (a : Array String) (i : Nat) : IO Raw := do
+  return ⟨← scalar a[i+1]!,← word small a[i]!,← scalar a[i+3]!,← word small a[i+2]!⟩
+
+-- The native visit asserts agreement before entering the scalar loop.
+-- Check the actual saved and matched words independently, not a checksum.
+structure Stats where
+  checks : Nat := 0
+  saves : Nat := 0
+  resets : Nat := 0
+  participating : Nat := 0
+  partialRows : Nat := 0
+  deliveries : Nat := 0
+  deriving Inhabited
+
+def replay (s : String) := ["cycle","each","delayed","noAT","heavy","fixed"].contains s
+
+def lane (p : Panel) (a b : Array String) (i : Nat) (t : Stats) : IO Stats := do
+  let small := p.r.fmt.endsWith "32"
+  let cap := limit p.r.view
+  require (a.size == 36 && b.size == 36 && a[0]! == "lane" && a[2]! == p.r.name &&
+    a[1]! == toString p.r.aa && a[3]! == (if p.r.split == "train" then "1" else "0") &&
+    a[4]! == toString (i/32) && a[5]! == toString (i%32) &&
+    a[6]! == toString p.xy[i/32]!.1 && a[7]! == toString p.xy[i/32]!.2) "misordered lane"
+  let d ← number a[8]!
+  let resets ← number a[9]!
+  let checks ← number a[10]!
+  let saves ← number a[11]!
+  let saved ← number a[13]!
+  let hit ← number a[14]!
+  let len ← number a[15]!
+  let rest ← number a[16]!
+  let done ← number a[17]!
+  let atEnd ← number a[18]!
+  let handoff ← number a[19]!
+  require (checks ≤ resets && resets ≤ d && saves ≤ checks && handoff == p.starts[i]!)
+    "impossible detector totals"
+  if replay p.r.name then
+    require (a.extract 18 24 == b.extract 18 24 && a.extract 32 36 == b.extract 32 36)
+      "changed native handoff or suffix"
+  if hit > 0 then
+    require (same (← raw small a 24) (← raw small a 28) && atEnd < saved &&
+      saved < hit && hit ≤ cap && len == hit-saved && rest == (cap-hit)%len &&
+      hit+(cap-hit-rest) ≤ handoff && done ≤ d) "invalid reset witness"
+    IO.println s!"hit {p.r.fmt} {p.r.name} {p.r.split} {i} stage={a[12]!} saved={saved} hit={hit} period={len} rest={rest} suffix={d-done}"
+  else
+    require (len == 0 && done == 0 && rest == 0) "false period"
+  return ⟨t.checks+checks,t.saves+saves,t.resets+resets,
+    t.participating+(if len > 0 && len ≤ cap-hit then 1 else 0),
+    t.partialRows+(if hit > 0 then d-done else 0),t.deliveries+d⟩
+
+-- Split at lane boundaries before reconstruction. Never divide aggregate
+-- work by the warp count to infer where cycles helped.
+def warps (line : String) (v tail size : Nat) (fmt : String) : IO (Array Panel) := do
+  let a := fields line
+  let mut k := 6
+  let mut result := #[]
+  for _ in [:(← number a[5]!)] do
+    let start := k
+    k := k+13
+    for _ in [:32] do
+      require (k+11 ≤ a.size) "truncated warp"
+      k := k+11+(← number a[k+10]!)
+    let one := (a.extract 0 5).push "1" ++ a.extract start k
+    result := result.push (← decode v tail size fmt (String.intercalate " " one.toList))
+  require (k == a.size) "extra telemetry"
+  return result
+
+-- All prices are instruction equivalents scaled by 10,000. The pressure
+-- sweep inflates only the LA body. A disabled table dispatch has zero cost.
+def bill (p : Panel) (t : Stats) (m : Prices) (pressure : Nat) : Nat :=
+  let plain := cost {p with r := {p.r with name := "v3"}} m false 36 64
+  if !replay p.r.name || (p.r.name == "noAT" && p.transformSpan != 0) then plain else
+  let divergent := 0 < t.participating && t.participating < 32
+  let overhead := 2*p.r.la.deliveries + 20*t.checks + 8*t.saves + 80*t.participating +
+    (if divergent then 32 else 0) + pressure*rowInstructions p.r/100
+  plain + 10000*overhead
+
+def stratum (v : Nat) (train : Bool) (w : Nat) :=
+  if v != 25 || w == 0 then "control" else if train then "center" else
+  if w ≤ 2 then "adjacent" else if w ≤ 18 then "stratified" else "radial"
+
+def run (file oracle : String) : IO Unit := do
+  let ps ← read file
+  let lines ← IO.FS.lines file
+  let events ← IO.FS.lines (file ++ ".events")
+  let lanes := events.filter (·.startsWith "lane ")
+  let directRows ← IO.FS.lines oracle
+  let h := fields lines[0]!
+  let tail ← number h[4]!
+  let size ← number h[5]!
+  let mut offset := 0
+  let mut base : Std.HashMap (Nat × String) (Array (Array String) × Array Panel) := {}
+  for j in [:ps.size] do
+    let p := ps[j]!
+    let r := p.r
+    let b ← select ps p "v3"
+    let k := (r.aa,r.split)
+    let rows := (lanes.extract offset (offset+r.pixels)).map fields
+    offset := offset+r.pixels
+    require (rows.size == r.pixels) "incomplete witnesses"
+    let chunks ← warps lines[2*j+1]! r.view tail size r.fmt
+    if r.name == "v3" then base := base.insert k (rows,chunks)
+    let some (native,baseline) := base[k]? | throw (IO.userError "missing native run")
+    let mut results := #[]
+    let mut stats := #[]
+    for w in [:r.warps] do
+      let mut t : Stats := {}
+      for i in [w*32:w*32+32] do t ← lane p rows[i]! native[i]! i t
+      let q := chunks[w]!
+      let ref := baseline[w]!
+      let label := stratum r.view (r.split == "train") w
+      let prices := Coverage.scenarios.map fun (_,m) =>
+        ratio (bill q t m 0) (bill ref {} m 0)
+      let stress := [5,15,30].map fun pct => ratio (bill q t {} pct) (bill ref {} {} 0)
+      let old := bill ref {} {} 0
+      let new := bill q t {} 0
+      results := results.push (label,old,new,t.participating)
+      stats := stats.push t
+      IO.println (s!"warp {r.view} {r.fmt} {r.aa} {r.split} {r.name} {label} {w} ppm={prices} pressure={stress}" ++
+        s!" loads={q.r.la.loads} delivered={q.r.la.deliveries} saved={ref.r.la.deliveries-q.r.la.deliveries}" ++
+        s!" resets={t.resets} compare={t.checks} save={t.saves} lanes={t.participating} partial={t.partialRows}")
+    let total := fun (m : Prices) (pressure : Nat) =>
+      ratio ((chunks.zip stats).map fun (q,t) => bill q t m pressure).sum
+        (baseline.map fun ref => bill ref {} m 0).sum
+    let scenarios := Coverage.scenarios.map fun (_,m) => total m 0
+    let pressure := [5,15,30].map (total {})
+    let loads := r.la.loads
+    let dependent := r.la.gates+r.la.stages+r.ws
+    let compares := (stats.map (·.checks)).sum
+    let replacements := (stats.map (·.saves)).sum
+    IO.println (s!"aggregate {r.view} {r.fmt} {r.aa} {r.split} {r.name} ppm={scenarios} pressure={pressure}" ++
+      s!" reads={loads} dependent={dependent} delivered={r.la.deliveries} checks={compares} replacements={replacements} PT={r.pt}")
+    for label in ["all","control","center","adjacent","stratified","radial"] do
+      let xs := results.filter fun x => label == "all" || x.1 == label
+      if xs.isEmpty then continue
+      let rs := xs.map fun (_,a,z,_) => ratio z a
+      let workload := ratio (xs.map (·.2.2.1)).sum (xs.map (·.2.1)).sum
+      let n := (xs.map (·.2.2.2)).sum
+      IO.println s!"group {r.view} {r.fmt} {r.aa} {r.split} {r.name} {label} hits={n}/{32*xs.size} sample={rs.sum/xs.size} workload={workload} distribution={rs}"
+    if replay r.name then
+      require (p.starts == b.starts && r.endpoints == b.r.endpoints && r.pt == b.r.pt &&
+        r.sectors == b.r.sectors && r.ws == b.r.ws && p.residual == b.residual) "scalar suffix"
+    -- On View 25 only the first control warp has paired MPIR counts.
+    let q := if r.view == 25 then chunks[0]! else p
+    let ref := if r.view == 25 then baseline[0]! else b
+    let (truth,source) ← direct directRows q ref
+    if source.startsWith "proxy" then
+      IO.println s!"unresolved {r.view} {r.fmt} {r.aa} {r.split} {r.name} {source}"
+    else
+      -- The legacy cost field in comparePanels belongs to the older
+      -- balance study. Emit accuracy and geometry once for the native
+      -- execution. All six identical suffixes inherit those measurements.
+      if !replay r.name then comparePanels q ref truth source
+  require (offset == lanes.size) "extra witnesses"
+
+-- Value of an IEEE word times its separately stored HDR exponent.
+-- Zero exponents can be sentinels hundreds of millions of bits away.
+def datum (small : Bool) (a : Array String) (i : Nat) : IO ℚ := do
+  let v ← number a[i]!
+  let exp ← scalar a[i+1]!
+  let n := if small then 23 else 52
+  let mask := if small then 255 else 2047
+  let k := v / 2^n % (mask+1)
+  let frac := v % 2^n
+  require (k < mask && v < 2^(n+1)*(mask+1)) "nonfinite transform"
+  if frac == 0 && k == 0 then return 0
+  let e := exp + (max k 1 : Nat) - (mask/2+n : Nat)
+  require (e.natAbs < 100000) "invalid exponent"
+  let m : ℚ := (if k == 0 then frac else frac+2^n : Nat)
+  return (if v ≥ 2^n*(mask+1) then -m else m) * 2^e
+
+abbrev Pair := ℚ × ℚ
+def point (small : Bool) (a : Array String) (i : Nat) : IO Pair := do
+  return (← datum small a i, ← datum small a (i+2))
+def norm (x : Pair) := max |x.1| |x.2|
+def mul (x y : Pair) : Pair := (x.1*y.1-x.2*y.2,x.1*y.2+x.2*y.1)
+def sub (x y : Pair) : Pair := (x.1-y.1,x.2-y.2)
+def bits (x : ℚ) := if x == 0 then "=" else toString ((x.num.natAbs.log2 : Int) - x.den.log2)
+def million (x : ℚ) : Nat := (1000000*x.num.natAbs)/x.den
+
+/-- The independent wide run is a comparator. The conditioning score
+is a sensitivity estimate in pixels, not a rigorous allowance. Policies
+are selected using discovery rows only and replayed unchanged on holdout. -/
+def drift (root : System.FilePath) (v : Nat) : IO Unit := do
+  let load := fun (w : Nat) => do
+    let ls ← IO.FS.lines (root / s!"reset-{v}-hdr{w}.balance.events")
+    let lanes := (ls.filter (·.startsWith "lane ")).map fields
+    let relevant := lanes.filter fun a => !replay a[2]!
+    let ats := (ls.filter (·.startsWith "at ")).map fields
+    require (ats.size == relevant.size) "missing AT events"
+    return ats.zip relevant
+  let xs ← load 32
+  let ys ← load 64
+  require (xs.size == ys.size && !xs.isEmpty) "unpaired transform traces"
+  for aa in (if v == 14 then [1,4] else [1]) do
+    let mut estimates : Array (String × Nat × Nat × Nat) := #[]
+    for name in ["v3","v2at","short","tree","off"] do
+      for train in ["1","0"] do
+        let data := (xs.zip ys).filter fun ((a,_),_) =>
+          a[1]! == toString aa && a[2]! == name && a[3]! == train
+        let ps := data.map fun ((a,_),(b,_)) => (a,b)
+        require (ps.size == (if train == "1" then 96 else 128)) "AT sample count"
+        let span ← number ps[0]!.1[5]!
+        let pitch := norm (sub (← point false ps[1]!.2 7) (← point false ps[0]!.2 7))
+        let mut different := 0
+        let mut aligned := 0
+        let mut spread := 0
+        let mut predicted := 0
+        let mut decision := 0
+        let mut high := 0
+        let mut common := 0
+        let mut changed := 0
+        let mut scalarPairs := 0
+        let mut scalarChanges := 0
+        for ((a,la),(b,lb)) in data do
+          require (a.extract 1 5 == b.extract 1 5 && la.extract 1 8 == lb.extract 1 8)
+            "AT coordinates"
+          if la[19]! == lb[19]! then
+            common := common+1
+            if la[20]! != lb[20]! || (← point true la 32) != (← point false lb 32) then
+              changed := changed+1
+            if la[23]! != "0" && lb[23]! != "0" then
+              scalarPairs := scalarPairs+1
+              if (← point true a 15) != (← point false b 15) then scalarChanges := scalarChanges+1
+          if span == 0 || a[5]! != b[5]! then continue
+          aligned := aligned+1
+          let na ← number a[6]!
+          let nb ← number b[6]!
+          let q ← point true a 7
+          let p ← point false b 7
+          let ref ← point true a 19
+          let slope ← point true a 27
+          let c ← point true a 35
+          let w ← point false b 35
+          let base ← point false b 27
+          let unit := pitch*norm base
+          require (unit > 0 && norm slope > 0) "degenerate sensitivity"
+          let shift := million (norm (sub c w)/unit)
+          spread := max shift spread
+          -- First-order allowance for one rounding in each input.
+          let cond := million ((norm ref+2*norm q*norm slope)/(2^24*pitch*norm slope))
+          predicted := max predicted cond
+          if na != nb then
+            different := different+1
+            let first := span*min na nb
+            if decision == 0 || first < decision then decision := first
+          let localFee := norm (sub (sub c ref) (mul q slope))
+          let offsetFee := norm (mul (sub q p) base)
+          let slopeFee := norm (mul q (sub slope base))
+          let refFee := norm (sub ref (← point false b 19))
+          let e32 ← point true a 41
+          let e64 ← point false b 41
+          let z32 ← point true a 23
+          let z64 ← point false b 23
+          let refEnd := norm (sub e32 e64)
+          let conversion := norm (mul (sub e32 e64) z64)
+          let coefficient := norm (mul e32 (sub z32 z64))
+          let creation := norm (sub ref (mul e32 z32))
+          let invFee := norm (sub (← point true a 31) (← point false b 31))
+          let mut fees := #[]
+          for k in [:min 8 (1+min na nb)] do
+            let i := 45+6*k
+            require (i+6 ≤ min a.size b.size) "missing guard"
+            let guardMargin := (← datum true a 39) - (← datum true a i)
+            let z ← point true a (i+2)
+            let wideZ ← point false b (i+2)
+            let drift := norm (sub z wideZ)
+            if k < na then require (guardMargin ≥ 0) "continued beyond guard"
+            if drift > unit then high := high+1
+            fees := fees.push (bits drift,bits |guardMargin|)
+          let displacement := norm (sub (← point true a 11) (← point false b 11))
+          let exitDiff := if na == nb then bits displacement else "unaligned"
+          if a[4]! == "0" then
+            IO.println (s!"dyadic {v} aa={aa} {name} train={train} returns={na}/{nb} end={bits refEnd} inv={bits invFee}" ++
+              s!" sample={bits conversion} coeff={bits coefficient} creation={bits creation}" ++
+              s!" ref={bits refFee} slope={bits slopeFee} offset={bits offsetFee} local={bits localFee} C={bits (norm (sub c w))} initial={fees} decoded={exitDiff}")
+        IO.println (s!"drift {v} aa={aa} {name} train={train} span={span} aligned={aligned} decisions={different} first={decision}" ++
+          s!" overPitch={high} maxPPM={spread} scorePPM={predicted} LAΔ={changed}/{common} firstScalarΔ={scalarChanges}/{scalarPairs}")
+        if train == "1" && aligned == ps.size then
+          estimates := estimates.push (name,span,predicted,spread)
+    -- Equal-span ties retain native order. A half-pixel cutoff probes
+    -- whether the input discrepancy alone can predict the failures.
+    for wide in [false,true] do
+      let mut chosen := "off"
+      let mut longest := 0
+      for (name,span,predicted,spread) in estimates do
+        if (if wide then spread else predicted) ≤ 500000 && longest < span then
+          longest := span
+          chosen := name
+      IO.println s!"selection {v} aa={aa} wide={wide} holdout={chosen}"
+
+def suite (root oracles : System.FilePath) : IO Unit := do
+  for v in [5,14,28,25] do
+    let formats := if v == 25 then ["hdr32","hdr64","fp32","fp64"] else ["hdr32","hdr64"]
+    for fmt in formats do
+      run (root / s!"reset-{v}-{fmt}.balance").toString (oracles / s!"balance-{v}.direct").toString
+
+end Reset
 end Balance
 
 end ConstructionCheck
 
 def main (args : List String) : IO Unit := do
+  if let ["--reset-drift",root] := args then
+    for v in [28,14] do ConstructionCheck.Balance.Reset.drift root v
+    return
+  if let ["--reset-suite",root,oracles] := args then
+    return ← ConstructionCheck.Balance.Reset.suite root oracles
+  if let ["--reset",file,oracle] := args then
+    return ← ConstructionCheck.Balance.Reset.run file oracle
   if let ["--balance-defaults",root] := args then
     return ← ConstructionCheck.Balance.defaults root
   if let ["--balance",narrow,wide] := args then

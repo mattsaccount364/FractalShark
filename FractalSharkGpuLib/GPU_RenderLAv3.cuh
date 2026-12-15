@@ -15,18 +15,32 @@ GPURenderer::RenderPerturbLAv3(T dx, T dy, T centerX, T centerY, I limit)
         return cudaErrorInvalidValue;
     const dim3 grid(w_block, h_block);
     const dim3 block(NB_THREADS_W, NB_THREADS_H);
-    mandel_1xHDR_float_perturb_lav3<I, T, S, Extras>
-        <<<grid, block, 0, m_ComputeStream>>>(static_cast<I *>(OutputIterMatrix),
-                                              *orbit,
-                                              *reference,
-                                              m_Width,
-                                              m_Height,
-                                              dx,
-                                              dy,
-                                              centerX,
-                                              centerY,
-                                              limit);
-    return cudaGetLastError();
+    const auto run = [&]<class Policy>() {
+        mandel_1xHDR_float_perturb_lav3<I, T, S, Extras, Policy>
+            <<<grid, block, 0, m_ComputeStream>>>(static_cast<I *>(OutputIterMatrix),
+                                                  *orbit,
+                                                  *reference,
+                                                  m_Width,
+                                                  m_Height,
+                                                  dx,
+                                                  dy,
+                                                  centerX,
+                                                  centerY,
+                                                  limit);
+        return cudaGetLastError();
+    };
+    using RenderPolicy = FractalShark::LAv3::RenderPolicyFor<I, T, S, Extras>;
+    static_assert(!RenderPolicy::ScreenTraversal || std::is_same_v<T, HDRFloat<float>> ||
+                  std::is_same_v<T, HDRFloat<double>>);
+    static_assert((!RenderPolicy::DetectReset && !RenderPolicy::CarryReference) ||
+                  std::is_same_v<S, float> || std::is_same_v<S, double>);
+    if constexpr (RenderPolicy::DetectReset) {
+        // A reset cycle starts at the origin. An AT or invalid table must
+        // retain normal initialization even in a reset-enabled build.
+        if (!reference->isValid || reference->HasUsableAT())
+            return run.template operator()<typename RenderPolicy::WithTransform>();
+    }
+    return run.template operator()<RenderPolicy>();
 }
 template uint32_t GPURenderer::RenderPerturbLAv3<uint32_t, float, float, PerturbExtras::Disable>(
     float, float, float, float, uint32_t);

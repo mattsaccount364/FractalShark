@@ -5,11 +5,15 @@
 \section{Conclusion}%
 \label{sec:conclusion}
 
-The preceding sections have presented the algorithms, data structures, and
-engineering decisions underlying \FractalShark{}, a GPU-accelerated
-Mandelbrot set renderer capable of interactive exploration at zoom
-depths exceeding $10^{10000}$.  \Cref{fig:system-architecture}
-provides a high-level view of the pipeline.
+A deep-zoom image depends on three distinct numerical resolutions.
+The viewport must distinguish neighboring parameters, the reference
+must retain enough information for their trajectories, and the
+pixel calculation must resolve the differences that affect escape.
+\FractalShark{} combines these calculations in the pipeline shown in
+\cref{fig:system-architecture}. Views beyond $10^{10000}$ illustrate
+the range of the representation. The response time at such a view
+also depends on the orbit length and the amount of work shared by
+the samples.
 
 \begin{figure}[!htbp]
 \centering
@@ -68,67 +72,68 @@ provides a high-level view of the pipeline.
 \label{fig:system-architecture}
 \end{figure}
 
-The exposition began with the direct rendering kernels that map pixels
-to the complex parameter plane and evaluate the escape-time iteration
-(\cref{sec:mapping}), followed by the numeric type hierarchy---from
-native \code{float} through multi-limb \code{HpSharkFloat}---that
-provides the precision each stage requires (\cref{sec:hdr-float}).
-Building on this foundation, perturbation theory
-(\cref{sec:perturbation-concept}) reduces per-pixel work from
-arbitrary-precision arithmetic to lightweight floating-point deltas,
-and approximation methods (\cref{sec:bilinear-approx,sec:la-v2-perturb})
-skip large blocks of iterations using precomputed coefficients.
-BLA~v1 uses purely linear maps; the current LA~v2 path retains a
-nonlinear input operation before evaluating its staged maps.
+\paragraph{Where precision is spent.}
+The direct kernels of \cref{sec:mandel-base-kernels} make the
+coordinate problem visible. Once a sample pitch is smaller than the
+spacing of representable absolute coordinates, two threads can begin
+with the same parameter. Subtracting the reference at high precision
+before conversion preserves small offsets (\cref{sec:mapping}).
+HDR extends their exponent range, and multi-component arithmetic
+increases the available significant digits
+(\cref{sec:hdr-float,sec:extended-precision-types}). Neither mechanism
+alone controls amplification over a long orbit.
 
-The second half of the document addressed the computation of the
-reference orbit that perturbation demands
-(\cref{sec:ref-orbit-calc}), the NTT-based GPU arithmetic engine that
-accelerates it (\cref{subsec:ref-orbit-gpu}), and the Feature Finder
-that applies the same high-precision machinery to automatic detection
-of periodic points (\cref{sec:feature-finder}).  Supporting
-infrastructure---post-iteration processing and color mapping
-(\cref{sec:misc-details}), together with the disk-backed growable
-vectors that manage large reference orbits
-(\cref{sec:disk_backed_growable_vectors})---completes the rendering
-pipeline.
+\paragraph{Which iterations can be shared.}
+Perturbation uses one high-precision sequence to advance many
+deviations (\cref{sec:perturbation-concept}). Rebasing changes the
+reference index while retaining the estimated absolute state and
+the work already counted. It can improve subsequent conditioning,
+although it cannot restore a lost digit. The four-update example in
+\cref{sec:bla-v1-worked-map,sec:la-worked-shared-map} identifies
+a second tradeoff. BLA~v1 omits every square of the deviation in a
+block. LA~v2 retains the input square and chooses boundaries near
+useful returns. LA~v3 changes how those boundaries are selected.
+The benefit of a longer block depends on where the remaining
+nonlinear terms occur, which gates accept the block, and how much
+scalar work follows it. The optional Approximation Transform can
+reduce repeated reference reads independently of those choices.
+Series approximation offers a different division of work between
+precomputation and per-sample polynomial evaluation
+(\cref{subsec:series-approx}).
 
-The main techniques address different costs. Perturbation reduces the precision
-required for a pixel update; BLA and LA reduce how many updates must be executed.
-Parallel reference arithmetic reduces the cost of constructing their shared input.
-The resulting speed depends on the view, the validity of accepted skips, and the
-balance between reference construction and pixel work.
+\paragraph{Parallelism and storage.}
+A reference iteration needs its predecessor. The CPU schedules in
+\cref{subsec:ref-orbit-mt} expose parallelism among products and
+within split products. The GPU engine distributes a convolution
+among threads using an NTT (\cref{subsec:ref-orbit-gpu}). Exact
+recovery of integer coefficients still leaves the rounding of the
+normalized trajectory to be considered. Template specialization
+selects arithmetic, precision, and execution modes from a finite
+set of parameter combinations (\cref{sec:engineering-reference}).
+The Feature Finder uses the same arithmetic to evaluate derivatives
+and refine candidate centers (\cref{sec:feature-finder}). For large
+trajectories, sparse waypoints, reference reuse, and file-backed
+vectors exchange computation, storage, and replay costs
+(\cref{subsec:ref-orbit-compression-reuse,sec:disk_backed_growable_vectors}).
 
-Several design decisions merit emphasis. \FractalShark{} uses \emph{rebasing}
-to change a perturbation's reference index while retaining its reconstructed state.
-Rebasing reduces some cancellation problems, but does not certify the accuracy of
-every subsequent operation or eliminate every possible rendering artifact.  Linear
-approximation version~2 (LA~v2) was chosen over series approximation
-for its adaptive staged skip structure, which can enable longer
-effective jumps at deep zooms. Compared with BLA~v1, nonlinear
-preparation and useful return boundaries can reduce the individual
-updates required per pixel (\cref{sec:la-v2-motivation}), independently
-of optional AT initialization. NTT-based multiplication was preferred over
-Karatsuba for the GPU arithmetic backend, as the former maps naturally
-to the highly parallel CUDA execution model.  Throughout the
-codebase, C++ template instantiation over a fixed parameter-set
-lattice allows the compiler to specialize kernels for each combination
-of precision, sub-type, and algorithmic mode while keeping the source
-generic.
+\paragraph{What the image establishes.}
+A displayed color has passed through a stopping convention, a
+palette, and often an average over several samples
+(\cref{sec:misc-details}). A comparison of images therefore
+answers a different question from a comparison of trajectories.
+The validation procedures in \cref{sec:testing} examine both.
+The reversible filters and compression described in
+\cref{sec:gpu-png-encoding} preserve the completed color values.
+They cannot establish whether the original orbit escaped at the
+reported count.
 
-Taken together, these techniques form a layered architecture in which
-each subsystem can be understood, tested, and tuned independently.
-\Cref{sec:future-directions} surveyed several alternative and
-complementary techniques---including series approximation,
-smooth coloring, distance estimation, and histogram-based coloring---that provide
-context for possible extensions of the current design.
-
-The final appendix (\cref{sec:gpu-png-encoding}) illustrates a supporting application
-of GPU parallelism: reversible filtering and compression of the completed image.
-Its role is output efficiency; the Mandelbrot and approximation mathematics do not
-depend on the encoder.
-
-\FractalShark{} remains under active development.  As new algorithmic
-ideas emerge from the deep-zoom rendering community and as GPU
-hardware continues to evolve, the architecture described here provides
-a foundation for continued experimentation and improvement.
+\paragraph{Further work.}
+The alternatives in \cref{sec:future-directions} identify information
+that the current integer count discards. Smooth coloring requires an
+escaped magnitude, distance estimation also requires sensitivity, and
+histogram coloring requires a distribution over many samples. A
+future rendering policy must account for the cost of acquiring that
+information through skipped updates, retaining it, and testing its
+accuracy. The existing separation of reference construction, pixel
+evaluation, and presentation permits those questions to be studied
+individually as algorithms and GPU hardware evolve.

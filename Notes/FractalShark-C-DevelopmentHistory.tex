@@ -1,34 +1,42 @@
 \section{Development History}
 \label{sec:development-history}
 
-This appendix records development notes that were posted over time. The dates
-identify the implementation and validation state being reported, so a completed
-historical test run is not evidence for later changes. Present behavior is
-documented in the main chapters and the user and engineering appendices.
+The entries below follow the release announcements in reverse
+chronological order. Each describes the implementation, measurements,
+and known limitations at its date. In particular, the default renderer,
+reference-orbit strategy, and save behavior changed over time. For the
+current controls and implementation, see
+\cref{sec:user-documentation,sec:engineering-reference}.
 
 \subsection{Release Notes}
 
-\subsubsection{2026-10-4 Development --- GPU Palette Rotation and Recoloring}
+The development entries distinguish changes under test from published
+versions. A test count refers to the indicated configuration and selection
+of cases. A measured improvement applies to the workload and equipment
+reported with it.
 
-The shared GPU coloring kernel now applies palette rotation before the
-auxiliary-depth shift and palette lookup, matching CPU coloring and PNG
-saving. Escape classification precedes rotation, and saturated addition
-avoids overflow. Reused renderer allocations refresh their scalar coloring
-settings; PNG saves use the settings captured by their snapshot.
+\subsubsection{2026-10-04 Development --- GPU Palette Rotation and Recoloring}
 
-Palette-only recoloring for GPU algorithms uploads the authoritative host
-iteration buffer to a leased renderer, runs the shared coloring and
-antialiasing kernel, and synchronously downloads logical color pixels.
-The existing presentation queue retains cancellation, superseding, paced
-animation, and disabled-repaint behavior. Basic recoloring preserves the
-CPU grayscale formula. CPU algorithms and instances that bypass CUDA retain
-the CPU recolorer (\cref{subsec:coloring}). PNG compression, workspace
-management, and the CPU save thread pool remain unchanged.
+To keep a rotated display consistent with CPU coloring and saved PNGs,
+the shared GPU kernel first classified escape, applied the rotation by
+saturating addition, and then performed the auxiliary-depth shift and
+palette lookup. The order matters because rotation must leave the
+escape decision intact. Reused renderer allocations refreshed their
+scalar coloring settings. Each PNG save used its captured settings.
+
+For palette changes alone, the GPU path uploaded the authoritative
+host iteration buffer to a leased renderer, applied the common coloring
+and antialiasing kernel, and synchronously downloaded the logical
+color pixels. The presentation queue retained cancellation, supersession,
+animation pacing, and the option to disable repainting. Basic grayscale
+kept the CPU formula. CPU algorithms and instances that bypassed CUDA
+continued to use CPU recoloring (\cref{subsec:coloring}). The change
+left PNG compression, workspace management, and the CPU save pool intact.
 
 Full Windows Debug and Release rebuilds and the repository formatter passed.
 Both configurations passed twenty-three focused CUDA PNG/save/recolor cases
 and eight CPU save/PNG/recolor cases. All ten selected Release render goldens
-passed. Debug passed eight; the two AA3 GPU color cases produced
+passed. Debug passed eight. The two AA3 GPU color cases produced
 \code{61fdd74faa376fef} instead of the stored \code{6410c065e1ed8d70}.
 An isolated, unchanged Windows Debug build of commit \code{dc435cb}
 reproduced both discrepancies exactly. No golden checksums were regenerated,
@@ -36,13 +44,13 @@ and neither the full render catalog nor WSL validation was run.
 Compute Sanitizer memcheck completed all twenty-three Debug CUDA cases with
 zero errors using named-pipe transport.
 
-Validation logs in \code{Debug/} and \code{Release/} use the
-\code{validation-gpu-recolor-} prefix. The isolated comparison resides in
+The logs in \code{Debug/} and \code{Release/} used the prefix
+\code{validation-gpu-\allowbreak recolor-}. The isolated comparison used
 \code{Debug/validation-gpu-recolor-baseline/}.
 \Cref{subsec:png-validation} provides the focused commands and links the
 procedure for updating only selected goldens when pixels intentionally change.
 
-\subsubsection{2026-10-4 Development --- CUDA PNG Output}
+\subsubsection{2026-10-04 Development --- CUDA PNG Output}
 \label{subsec:png-development-record}
 
 The initial integration routed GPU render algorithms through the repository's
@@ -51,12 +59,12 @@ save thread pool. At that stage, GPU encoding and file writing finished on the
 initiating thread. The current save queue handles both backends in background
 workers, with a dedicated leased GPU save context; callers wait explicitly
 when they need a completed file (\cref{subsec:png-output}).
-The encoder preserves 16-bit pixels and automatically selects
-fixed, dynamic, or stored DEFLATE blocks by size
-(\cref{subsec:png-output}). Dynamic coding reduced the 4K Mandelbrot
-fixture from 1,180,922 to 857,686~bytes compared with the fixed/stored
-baseline; the retained timing and size example is in
-\cref{tab:png-compression-sizes}.
+The encoder preserved all 16 bits per channel and chose among fixed,
+dynamic, and stored DEFLATE blocks by size. On the 4K Mandelbrot
+fixture, allowing dynamic codes reduced the fixed/stored baseline of
+1,180,922 bytes to 857,686 bytes. The reduction of 323,236 bytes
+was about $27.4\%$ of that baseline. The separate comparison with the
+CPU encoder appears in \cref{tab:png-compression-sizes}.
 
 Full Windows Debug and Release rebuilds and the repository formatter
 passed. Each configuration passed thirteen focused CUDA PNG/save cases,
@@ -74,229 +82,173 @@ CPU/golden-test, and CPU-only-test logs. Debug also contains memcheck
 and documentation-build logs; Release contains the benchmark log.
 \Cref{subsec:png-validation} provides reproducible focused commands.
 
-\subsubsection{2026-9 News --- Version 0.543 (Upcoming)}
+\subsubsection{2026-09 --- Version 0.543 (Upcoming)}
 
-Version \code{0.543} improves repeated headless rendering and continues work on
-the fused GPU reference-orbit implementation.
-
-\begin{itemize}
-\item \textbf{Persistent CLI server.} \code{FractalSharkCli} can now run as a
-  server and accept repeated render requests from additional invocations of the
-  same executable. The server retains initialized renderer state and processes
-  requests in FIFO order. Local IPC uses named pipes on Windows and Unix-domain
-  sockets on Linux.
-
-\item \textbf{PNG output and timing.} Server renders queue PNG encoding in the
-  background so it can overlap the next frame. The original CPU/GPU completion
-  distinction has since been superseded by a shared background save queue.
-  Client output reports per-frame request time through save submission;
-  orderly server shutdown drains outstanding CPU and GPU saves. A PowerShell
-  example reports per-image and end-to-end batch timing.
-
-\item \textbf{GPU reference-orbit work.} The fused Ref2/v2 implementation
-  receives further NTT, carry-propagation, memory-layout, and test-harness
-  refinements.
-
-\item \textbf{Build targets and platform support.} Release builds explicitly
-  target compute capabilities 7.5, 8.0, 8.6, 8.9, 9.0, 10.0, and 12.0. Local
-  builds default to compute capability 12.0 unless overridden. Windows and
-  Linux remain fully supported at feature parity.
-\end{itemize}
-
-\subsubsection{2026-9-12 News --- Version 0.542}
+The September preview of \code{0.543} described two costs of repeated
+headless rendering. Starting a process for each view discarded
+initialized renderer state, and synchronous output delayed the next
+frame.
 
 \begin{itemize}
-\item \textbf{CLI high-precision initialization.} The command-line renderer now
-  initializes MPIR's default precision before parsing and converting locations,
-  matching graphical-application initialization. This fixes flat direct-coordinate
-  renders and precision failures at valid deep-zoom locations.
+\item \textbf{Persistent CLI server.} One \code{FractalSharkCli} process
+  retained the renderer and handled requests from other invocations in
+  arrival order. Local communication used named pipes on Windows and
+  Unix-domain sockets on Linux.
+
+\item \textbf{PNG output and timing.} Background saves allowed encoding
+  to overlap the next frame. Client timing ran through save submission,
+  and the PowerShell example also measured the entire batch. The shared
+  queue subsequently replaced the original CPU/GPU distinction in
+  completion behavior. Orderly shutdown drains both kinds of save
+  (\cref{sec:fractalshark-cli}).
+
+\item \textbf{GPU references.} The fused Ref2/v2 implementation received
+  further changes to NTT multiplication, carry propagation, memory layout,
+  and its test harness.
+
+\item \textbf{Build targets.} Release builds targeted compute capabilities
+  7.5, 8.0, 8.6, 8.9, 9.0, 10.0, and 12.0. Local builds defaulted to
+  12.0 unless overridden. Windows and Linux retained feature parity.
 \end{itemize}
 
-\subsubsection{2026-9-11 News --- Version 0.541}
+\subsubsection{2026-09-12 --- Version 0.542}
 
-\begin{itemize}
-\item \textbf{CUDA architecture compatibility.} CUDA code generation now
-  includes a compute-capability 7.5 target, restoring the fallback path used by
-  RTX 3xxx cards and other supported GPUs without a matching native image.
-\end{itemize}
+The command-line renderer began setting MPIR's default precision
+before parsing locations, as the graphical applications already did.
+Setting precision after conversion cannot recover significant digits
+lost while reading coordinates. The change corrected flat images from
+direct coordinates and failures at valid deep-zoom locations.
 
-\subsubsection{2026-9-7 News --- Version 0.54}
+\subsubsection{2026-09-11 --- Version 0.541}
 
-Version \code{0.54} replaces the original multi-kernel GPU high-precision
-arithmetic path with the fused Ref2/v2 reference-orbit implementation.
+Adding a compute-capability 7.5 target to CUDA code generation restored
+the fallback used by RTX 3xxx cards and other supported GPUs when a
+matching native image was unavailable.
 
-\begin{itemize}
-\item \textbf{Fused GPU reference orbit.} High-precision recurrence, NTT
-  multiplication, signed carry propagation, normalization, and output run in a
-  persistent cooperative CUDA kernel. The superseded standalone GPU add and
-  multiply implementation is removed.
+\subsubsection{2026-09-07 --- Version 0.54}
 
-\item \textbf{GPU Newton--Raphson.} Feature-finder refinement uses the same
-  fused high-precision machinery, including derivative accumulation and
-  checkpoint validation against the CPU reference implementation.
+Version \code{0.54} replaced the original multi-kernel GPU arithmetic
+path with Ref2/v2. A persistent cooperative CUDA kernel performed the
+high-precision recurrence, NTT multiplication, signed carry propagation,
+normalization, and output. The release removed the standalone GPU
+addition and multiplication implementation.
 
-\item \textbf{Extreme built-in views.} Views~\#33 and~\#34 exercise the new
-  implementation at extreme depth. View~\#33's coordinates are corrected, and
-  View~\#34 documents a feature at approximately $10^{650452}$ magnification.
+Feature Finder used the same arithmetic for Newton--Raphson refinement,
+including derivative accumulation. Checkpoint comparisons against the
+CPU reference implementation tested that path. The release also expanded
+GPU arithmetic tests, profiling tools, checksum diagnostics, and the
+technical notes for the fused implementation.
 
-\item \textbf{Validation and tooling.} GPU arithmetic tests, profiling tools,
-  checksum diagnostics, and the technical notes are expanded around Ref2/v2.
-\end{itemize}
+Built-in Views~33 and~34 exercised the implementation at extreme depth.
+The release corrected the coordinates of View~33 and documented a
+feature at approximately $10^{650452}$ magnification in View~34.
 
-\subsubsection{2026-7-4 News --- Version 0.532}
+\subsubsection{2026-07-04 --- Version 0.532}
 
-\begin{itemize}
-\item \textbf{Rendering pipeline.} The render-thread pool and frame-publication
-  path are refined, and parallel PNG saving is improved so output encoding can
-  proceed without unnecessarily blocking subsequent rendering.
+Changes to the render pool, frame publication, and parallel PNG saving
+allowed subsequent rendering to proceed while encoding was in progress.
+A bitwise implementation of HDR scaling reduced per-pixel overhead.
 
-\item \textbf{Numeric performance.} HDR scaling operations receive a bitwise
-  implementation that substantially reduces per-pixel overhead.
+Feature autozoom adopted the stateless zoom-to-feature workflow. Other
+fixes covered palette rotation, context rendering, checkpoint metadata,
+OpenGL presentation, and startup. The technical notes acquired the
+numbered sections and appendices used in this manual.
 
-\item \textbf{Interaction fixes.} Feature autozoom is simplified around the
-  stateless zoom-to-feature workflow. Palette rotation, context rendering,
-  checkpoint metadata, OpenGL presentation, and startup behavior receive
-  correctness fixes.
+\subsubsection{2026-06-27 --- Version 0.531}
 
-\item \textbf{Documentation.} The technical notes are reorganized into their
-  current numbered sections and appendices.
-\end{itemize}
+The Win32 and Linux front ends shared command handling, file operations,
+help, saved locations, and menu-state logic. Consolidating these
+operations simplified the Linux front end and brought it to feature
+parity with Win32.
 
-\subsubsection{2026-6-27 News --- Version 0.531}
+The release corrected a GPU normalization regression introduced between
+versions~0.51 and~0.52, a false heap-overrun report, repaint-state
+handling, and several graphical and numerical edge cases. It also
+expanded continuous-integration artifacts and release packages and
+standardized project names across platforms.
 
-\begin{itemize}
-\item \textbf{Shared graphical behavior.} Portable command handling, file
-  operations, help content, saved locations, and menu-state logic are shared by
-  the Win32 and Linux front ends. The Linux application is substantially
-  simplified around the same contracts and reaches feature parity with Win32.
+\subsubsection{2026-06 --- Version 0.53}
 
-\item \textbf{Correctness fixes.} This release fixes a GPU normalization
-  regression introduced between versions~0.51 and~0.52, a heap allocator false
-  overrun report, repaint-state handling, and several GUI and numeric edge cases.
+Version \code{0.53} introduced native Linux support. The CMake and
+Clang build covered the numeric core, CUDA renderer, high-precision
+GPU arithmetic, tests, CLI, and graphical application. Debug and
+Release configurations accompanied the Visual~Studio builds, with
+Ubuntu as the target for Linux release binaries.
 
-\item \textbf{Release packaging.} Continuous-integration artifacts and release
-  packages are expanded, and project naming is made consistent across the two
-  platforms.
-\end{itemize}
+\code{FractalSharkGuiLinux} used Xlib and GLX for its window and OpenGL
+presentation and Dear~ImGui for menus, help, and dialogs. Navigation,
+drag and wheel zoom, automatic zoom, feature finding, fullscreen changes,
+clipboard output, and the principal save and load operations used the
+shared renderer and command catalog. Both supported front ends evaluated
+menu availability, check marks, and radio selections through shared
+portable logic.
 
-\subsubsection{2026-6 News --- Version 0.53}
+\code{FractalSharkPlatform} consolidated allocation, file access, process
+and memory queries, threading, input, diagnostics, wait cursors, embedded
+resources, and native OpenGL contexts. Portable window and geometry
+types replaced exposed Win32 types in shared library interfaces.
 
-Version \code{0.53} introduced native Linux support.
+Linux CI built both configurations, ran portable CPU tests, performed a
+headless smoke test, checked release executables for unresolved
+dependencies, and packaged \code{FractalSharkCli} with
+\code{FractalSharkGuiLinux}. Hosted runners compiled the CUDA tests.
+Execution still required a physical GPU.
 
-\begin{itemize}
-\item \textbf{Native Linux build.} The CMake + Clang build now covers the core
-  numeric library, CUDA rendering, GPU high-precision arithmetic, tests, the
-  command-line renderer, and the native graphical application. Debug and
-  Release configurations are built in parallel with the Visual~Studio
-  solution, and Linux release binaries are targeted at Ubuntu.
+\subsubsection{2026-05-03 --- Version 0.52}
 
-\item \textbf{Native Linux GUI.} \code{FractalSharkGuiLinux} now uses Xlib and
-  GLX for its window and OpenGL presentation, with Dear~ImGui for the popup
-  menu, help, and application dialogs. Navigation,
-  drag and wheel zoom, automatic zoom, feature finding, fullscreen transitions,
-  clipboard output, and the principal save/load workflows are connected to the
-  shared renderer and command catalog. The Linux and Win32 applications are
-  fully supported and maintained at feature parity. Menu enablement, check
-  marks, and radio selections are evaluated by the same portable implementation
-  on both platforms.
+Newton--Raphson refinement moved to the GPU. The device computed the
+reference orbit using NTT products, accumulated both derivatives, and
+tested convergence. A CPU reference calculation using MPIR supplied
+comparison values. The release also corrected an occupancy calculation.
 
-\item \textbf{Portable platform services.} Operating-system dependencies are
-  consolidated in \code{FractalSharkPlatform}, including allocation, files,
-  process and memory queries, threading, input, diagnostics, wait cursors,
-  embedded resources, and native OpenGL contexts. Shared library interfaces use
-  portable window and geometry types instead of exposing Win32 types.
+The inner loop could save its full-precision derivative state. Because
+the CPU and GPU used compatible checkpoint formats, a calculation
+interrupted on one backend could resume on the other.
 
-\item \textbf{Linux validation and packaging.} Linux CI builds Debug and
-  Release, runs the portable CPU unit tests, smoke-tests the headless renderer,
-  checks the release executables for unresolved dependencies, and packages
-  \code{FractalSharkCli} with \code{FractalSharkGuiLinux}. CUDA-specific tests
-  are compiled but remain a hardware validation step because hosted runners do
-  not provide a physical GPU.
-\end{itemize}
+A CMake and Clang build accompanied the Visual~Studio solution, and
+CPU-only tests passed on Linux. The port was still incomplete. A
+proposed GTK front end subsequently gave way to the Xlib, GLX, and
+Dear~ImGui application in version~0.53.
 
-\subsubsection{2026-5-3 News --- Version 0.52}
+Other changes extracted \code{FeatureFinderOrchestrator} from the main
+class, improved the heap allocator's panic path, parallelized CI builds,
+and corrected regressions in Imagina loading and Remote Desktop
+Protocol (RDP) rendering.
 
-Version \code{0.52} focuses on GPU-accelerated Newton--Raphson and begins the
-cross-platform port to Linux.
+\subsubsection{2026-02-14 --- Version 0.51}
 
-\begin{itemize}
-\item \textbf{GPU Newton--Raphson.}  A full GPU implementation of Newton's method
-  for the feature finder is now integrated end-to-end: reference-orbit
-  computation via NTT, first- and second-derivative accumulation, and
-  convergence testing all run on the GPU.  An occupancy calculation bug is
-  fixed, and a CPU-side ``reference reference orbit'' validates correctness
-  against MPIR ground truth.
+Version \code{0.51} introduced Feature Finder
+(\cref{sec:feature-finder}). Starting near the cursor, the search used
+Newton's method to refine a candidate associated with a miniature
+Mandelbrot set or satellite bulb (\cref{subsec:ff-newton}). A line
+connected the cursor to the result. A single starting point could
+converge to a nearby feature without establishing that it was the
+nearest one.
 
-\item \textbf{Newton--Raphson checkpointing.}  The NR inner loop now supports
-  save/resume with full-precision derivative state.  CPU and GPU checkpoint
-  formats are compatible, so an interrupted computation can be resumed on
-  either backend.
+Scan mode repeated the search on a grid and marked up to 144 features
+with circles. The user chose direct iteration, perturbation, or linear
+approximation according to depth. Automatic selection was a proposed
+extension. Additional derivative calculations in the linear
+approximation path extended the search to deep views.
 
-\item \textbf{Linux port (in progress).} A CMake + Clang build system is
-  introduced alongside the existing Visual~Studio solution. At the time of
-  this release, a GTK-based GUI was proposed and the port was incomplete.
-  Version~0.53 superseded that proposal with the native Xlib/GLX and
-  Dear~ImGui application described above. CPU-only unit tests already passed on
-  Linux at this stage.
+Experimental autozoom approached a selected feature while gradually
+increasing the iteration limit to retain detail. The release also
+revised precision tracking during zoom, rewrote mouse-wheel handling
+(forward toward the cursor, backward to zoom out), and updated OpenGL
+presentation for reliability and for line and circle overlays. A
+\code{.clang-format} configuration standardized source formatting.
 
-\item \textbf{Miscellaneous.}  Extracted \code{FeatureFinderOrchestrator} from
-  the main class; improved the heap allocator panic path; parallelized the
-  CI build; fixed Imagina file loading and RDP rendering regressions.
-\end{itemize}
+\subsubsection{2026-01-18 --- Version 0.501}
 
-\subsubsection{2026-2-14 News --- Version 0.51}
+Basic CPU rendering worked under Wine~9.0 on Linux with some remaining
+interface issues. The available hardware did not permit a Wine and
+CUDA test. When no CUDA device was present, the application issued
+a warning and selected CPU rendering. The release also corrected
+windowing defects, revised the technical notes, and announced the
+project on FractalForums at
+\url{https://fractalforums.org/index.php?topic=5564.0}.
 
-Version \code{0.51} introduces the \textbf{Feature Finder} (\cref{sec:feature-finder}), a major new tool
-for exploring the Mandelbrot set, along with several usability improvements.
-
-\begin{itemize}
-\item \textbf{Feature Finder.}  Move mouse near a feature, select feature
-  finder, and \FractalShark{} will locate the nearest interesting feature---a
-  mini-Mandelbrot or satellite bulb---using Newton's method (\cref{subsec:ff-newton}).  A line is drawn
-  from the cursor to the detected feature, making its location visible.
-  The finder works at any zoom depth.  Currently, the user manually chooses between
-  direct iteration, perturbation theory, and linear approximation depending on
-  the current zoom depth.  In the future, this choice will be automatic.
-
-\item \textbf{Scan mode.}  Instead of a single click, scan mode surveys a grid
-  of points across the screen and marks up to 144 discovered features with small
-  circles.  This provides a quick overview of what is nearby before deciding
-  where to zoom next.
-
-\item \textbf{Auto-zoom to feature.}  Once a feature has been found the user can direct
-  the program to zoom into it automatically.  The iteration count is ramped up
-  smoothly during the zoom so the image stays sharp as the view approaches the target.
-  This feature remains hacky and experimental but if it works it's fun to
-  play with.
-
-\item \textbf{Mouse-wheel zoom.}  Scroll the mouse wheel forward to zoom in
-  toward the cursor, or backward to zoom out.  The code is rewritten.
-
-\item \textbf{Rendering improvements.}  Parts of the OpenGL display layer are
-  rewritten for better reliability and to support the new feature-finder
-  overlays (lines and circles drawn on top of the fractal).
-
-\item \textbf{Under the hood.}  Extended the derivative math in the
-  linear-approximation pipeline so the feature finder works at extreme depths.
-  Improved precision tracking during zoom.  Added a \code{.clang-format}
-  configuration for consistent code formatting.
-\end{itemize}
-
-\subsubsection{2026-1-18 News --- Version 0.501}
-
-\begin{itemize}
-\item \textbf{Basic Wine compatibility.}  Tested without a GPU and working under
-Wine 9.0 on Linux.   There are still some quirks, but basic rendering works in
-CPU-only mode. Whether \FractalShark{} can work with Wine + CUDA remains unknown as
-an appropriate test platform is not currently available.
-\item \textbf{Proper fallback when no GPU is present.}  The program now detects lack of a CUDA
-device and falls back to CPU-only rendering, with a warning message.
-\item \textbf{Fixed some windowing bugs.}
-\item \textbf{Improved these notes.}
-\item \textbf{Linked at FractalForums.}  See \url{https://fractalforums.org/index.php?topic=5564.0}
-\end{itemize}
-
-\subsubsection{2025-12-29 News --- Version 0.5}
+\subsubsection{2025-12-29 --- Version 0.5}
 \begin{itemize}
   \item \textbf{GPU reference-orbit prototype.} Version~0.5 introduced the v1
   CUDA reference-orbit implementation, which used separate high-precision
@@ -304,321 +256,185 @@ device and falls back to CPU-only rendering, with a warning message.
   superseded by the fused Ref2/v2 implementation documented in
   \cref{subsec:ref-orbit-gpu}.
 
-  \item \textbf{Project plumbing.} Hooks up GitHub Actions to produce “official”
-  builds, plus some refactoring; notes a startup windowing quirk.
+  \item \textbf{Builds and maintenance.} GitHub Actions began producing
+  official builds. The release also included internal refactoring and
+  identified a remaining window issue at startup.
 \end{itemize}
 
-\subsubsection{2025-07-28 News --- Version 0.46}
+\subsubsection{2025-07-28 --- Version 0.46}
 
-Version \code{0.46} was published as a pre-release, focusing on refactoring,
-reference compression experimentation, save-file compatibility, and test infrastructure.
-
-\begin{itemize}
-
-  \item Continued internal \textbf{refactoring} of core rendering and control logic.
-  
-  \item Experimental support for \textbf{Imagina-style “max” reference compression},
-        as an alternative to the existing “simple” scheme.
-  
-  \item Added preliminary support for \textbf{Imagina-compatible save files}.
-
-  \item Enhanced internal \textbf{test infrastructure} with broader coverage and tooling.
-    
-  \item Work in progress toward additional infrastructure improvements.
-
-\end{itemize}
-
-This release was published on GitHub on July 28, 2025 (UTC) and is tagged as a
-pre-release build.  
-
+Published on GitHub on July~28, 2025 (UTC), the \code{0.46} prerelease
+introduced experimental Imagina-style max compression alongside simple
+compression and preliminary support for Imagina-compatible save files.
+Work continued on the structure of the rendering and control code.
+The prerelease expanded test coverage and tooling, with further
+infrastructure changes still in progress.
 
 \subsubsection{2024-04-20 --- Version 0.45}
 
-\begin{itemize}
-  
-  \item Adds a first cut at reference compression for an intermediate “perturbed
-  perturbation” reference-orbit strategy.
-
-  \item Includes three internal variants (v1: uncompressed/3 threads; v2:
-  uncompressed/4 threads; v3: compressed/4 threads).
-
-  \item v3 becomes the default at very deep “auto” perturbation settings;
-  guidance given for when to stick to the older MT2 + periodicity workflow.
-
-\end{itemize}
-
-
-\subsubsection{2024-03-31 News --- Version 0.44}
-
-Version \code{0.44} represents a substantial internal refactor emphasizing memory management, allocator control, and reference-orbit performance.
-
-\begin{itemize}
-
-  \item Removed the Boost dependency and introduced a custom
-  \textbf{HighPrecision} wrapper.
-
-  \item Improved reference-orbit performance, especially for low-precision,
-  high-period locations.
-
-  \item Improved performance of the \textbf{perturbed perturbation} algorithm.
-
-  \item Introduced a custom file-backed \textbf{bump allocator} (\cref{sec:disk_backed_growable_vectors}) with stable
-  interior pointers.
-
-  \item Extended \code{GrowableVector} to support allocator-style usage
-  without increasing committed memory.
-  
-  \item Updated reference orbit and linear approximation save-file formats.
-
-  \item Added an \textbf{automatic perturbation mode} switching between single-threaded and multithreaded execution.
-
-  \item Instrumented for memory-leak detection and fixed all known leaks.
-
-  \item Fixed a long-standing correctness bug in BLAv1 dating back to version
-  0.21.
-
-  \item \textbf{Clarified ``perturbed perturbation'' design.} The implementation
-  is framed as storing an intermediate-resolution reference orbit (e.g.\
-  $\sim$500 bits), then using low-precision perturbation off that intermediate
-  orbit to generate subsequent nearby reference orbits more efficiently.
-
-\end{itemize}
-
-
-\subsubsection{2024-03-03 News --- Version 0.43}
-\begin{itemize}
-  
-  \item Significant performance wins for lower-precision, high-period
-  reference-orbit computation.
-  
-  \item Adds a custom per-thread bump allocator for MPIR high-precision numbers.
-  
-  \item Rebalances work across the existing 3-thread multithreaded
-  reference-orbit approach.
-
-  \item \textbf{Allocator usage guidance.} The bump allocator is primarily
-  beneficial for low-precision, high-period reference orbits; at very high
-  precision the arithmetic dominates and allocation overhead is negligible. A
-  suggested heuristic is to use the fixed-block bump allocator below roughly
-  1000 digits and fall back to the global allocator above that.
-
-  \item \textbf{Empirical sizing recommendation.} Tested successfully on a $\sim
-  1\mathrm{e}{6000}$ location with about 4\,MB of bump-allocator space;
-  recommendation is to use the smallest practical buffer (cache behavior matters).
-
-  \item \textbf{Implementation refinement note.} In the current multithreaded
-  orbit implementation, most allocations may occur on the main thread;
-  thread-local allocation may be unnecessary. A few small allocator issues were
-  identified for cleanup in the following release.
-
-\end{itemize}
-
-
-\subsubsection{2024-02-24 News --- Version 0.42}
-
-Version \code{0.42} introduced major improvements to linear approximation performance, benchmarking, and configurability.
-
-\begin{itemize}
-  \item Added \textbf{multithreaded linear approximation table generation}.
-  \item Significantly improved performance for high-period locations, especially with reference compression enabled.
-  \item Added fine-grained benchmarking and performance breakdowns.
-  \item Enabled regeneration of linear approximation tables independently of per-pixel data.
-  \item Introduced adjustable linear approximation presets trading memory, accuracy, and performance.
-\end{itemize}
-
-This release corrected a prior precision regression and restored high-accuracy defaults.
-
-
-\subsubsection{2024-01-15 News --- Version 0.41}
-
-\begin{itemize}
-  \item Fixes a minor bug in reference compression / GPU.
-  \item Memory-use overhaul for storing LA tables and reference orbit to minimize RAM needed for hard views (e.g., View \#27).
-  \item Default mode now uses temporary files + memory-mapped IO; avoids needing 2$\times$ memory during resize/copy and reduces committed-memory requirements with no measurable overhead per the release note.
-\end{itemize}
-
-
-\subsubsection{2024-01-01 News --- Version 0.4}
-
-\begin{itemize}
-  \item First working implementation of \textbf{runtime} reference compression
-  (decompress-on-demand during rendering).
-
-  \item Motivated as reducing end-to-end RAM requirements substantially on very
-  high-period locations; not enabled by default for “Auto” rendering and
-  described as work-in-progress.
-
-  \item \textbf{Motivation: memory pressure.} Reference compression is
-  explicitly framed as a response to high RAM requirements at difficult views
-  (notably after enabling 64-bit iteration counts).
-\end{itemize}
-
-
-\subsubsection{2023-12 News --- Version 0.32}
-
-Version \code{0.32} focused on usability, correctness, and incremental architectural cleanup.
-
-\begin{itemize}
-  \item Added \textbf{progressive rendering}, allowing partial image updates
-  during long GPU renders.
-  \item Added a \textbf{2x32 non-HDR linear approximation} path for numerically
-  difficult shallow zooms.
-  \item Fixed a subtle but severe correctness bug in the 2x32 implementation
-  present in version 0.31.
-  \item Added a basic regression test suite.
-  \item Refactored code and restored buildability across inactive code paths.
-\end{itemize}
-
-
-\subsubsection{2023-12-09 News --- Version 0.31}
-
-Version \code{0.31} expanded the set of available rendering algorithms and
-substantially improved default performance at shallow and mid-depth zooms.
-
-\begin{itemize}
-  \item Added \textbf{1x32 linear approximation / perturbation} for
-  high-performance shallow zooms.
-  
-  \item Added \textbf{1x64 linear approximation / perturbation}, primarily for
-  correctness testing.
-  
-  \item Implemented \textbf{automatic render-algorithm selection} based on zoom
-  depth.
-  
-  \item Eliminated unnecessary reference-orbit copying, significantly improving
-  frame-to-frame performance.
-  
-  \item Fixed several bugs, including 2x32 correctness issues and unaligned
-  HDRx64 memory access.
-
-  \item \textbf{Auto-selection policy detail.} Auto mode is described as staging
-  from direct 32-bit rendering at very shallow zooms, to 1x32 perturb-only, to
-  1x32 LA, and finally 1x32 float-exp LA at deeper zooms, with the goal of
-  improving default performance below roughly $10^{38}$.
-
-  \item \textbf{Reference-orbit reuse optimization.} Removing unnecessary
-  reference-orbit copying is called out as a major win for deep-zoom
-  frame-to-frame responsiveness when reusing a reference orbit.
-
-\end{itemize}
-
-
-\subsubsection{2023-11-26 News --- Version 0.3}
-
-\begin{itemize}
-  
-  \item Adds HDRx2x32 linear approximation: faster than LA/HDRx64 on consumer
-  cards while retaining nearly native-64-bit precision.
-  
-  \item Notes that a “Debug View 20” anomaly is resolved under HDRx2x32,
-  supporting the hypothesis that HDRx32 precision limits caused the issue.
-  
-  \item Misc performance improvements and bug fixes elsewhere.
-
-  \item \textbf{Debug View 20 consistency improvement.} The ``Debug View 20''
-  anomaly is reported as resolved under HDRx2x32, supporting the conclusion that
-  the earlier HDRx32 behavior was a precision-limit issue.
-
-  \item \textbf{HDRx2x32 precision characterization.} Described as ``Linear
-  Approximation + Float EXP'' using a pair of 32-bit floats plus an exponent,
-  with an estimated combined precision of roughly 46 bits.
-
-\end{itemize}
-
-
-\subsubsection{2023-11-12 News --- Version 0.24}
-
-\begin{itemize}
-\item \textbf{UI/UX improvements.} Adds a hotkey help view and general UI
-cleanup.
-\item \textbf{Random palette generation.} Adds a random palette generator; notes
-the palette system remains intentionally constrained and may be expanded.
-\item \textbf{Rendering diagnostics.} Adds a ``Show Rendering Details'' view for
-inspecting current algorithm/settings.
-\item \textbf{Early HDRx2x32 work.} Begins a GPU HDR 2x32 float implementation
-(explicitly noted as not working yet).
-\item \textbf{Crash diagnostics.} Automatically generates a crash dump on
-unhandled exceptions.
-\end{itemize}
-
-
-\subsubsection{2023-11-05 News --- Version 0.23}
-\begin{itemize}
-  \item Adds switchable 64-bit iteration count support (enabling tens of
-  billions of iterations per pixel, leveraging LA).
-  \item Moves antialiasing/coloring into its own CUDA kernel for better
-  performance.
-  \item Multiple memory-reduction optimizations (systems-level) and related perf
-  work.
-  \item Adds reference-orbit save/load (no compression yet), useful for
-  debugging deep spots.
-  \item Notes a known bug manifesting in built-in View \#20 under a particular
-  configuration (64-bit iterations + default HDRx32 LA~v2), with long render
-  times due to slow reference-orbit calculation.
-\end{itemize}
-
-
-\subsubsection{2023-10-14 News --- Version 0.22}
-
-\begin{itemize}
-
-  \item Significant LA~v2 performance improvements (bug fixes); notes BLAv1 still
-  winning in some cases.
-
-  \item Fixes an LA~v2 correctness bug; release note claims no known correctness
-  bugs remaining.
-
-  \item \textbf{Performance data point.} Reports a minibrot example improving
-  from roughly 470\,ms to 370\,ms (render-only; reference orbit excluded) on the
-  author’s machine.
-
-\end{itemize}
-
-
-\subsubsection{2023-10-08 News --- Version 0.21}
-\begin{itemize}
-  \item Performance improvements to BLA and LA~v2.
-  \item Memory-usage improvements (commit size / virtual address space issues
-  called out).
-  \item Generates more CUDA kernels for older GPUs (system requirements
-  unchanged).
-  \item Notes LA~v2 is strong for many deep-zoom cases but still behind older BLA
-  in some shallower cases.
-\end{itemize}
-
-
-\subsubsection{2023-09-16 News --- Version 0.2}
-
-Version \code{0.2} introduced a major algorithmic milestone: the integration
-of Imagina's linear approximation implementation as a CUDA kernel.
-
-\begin{itemize}
-  \item Added Imagina-based linear approximation (\code{LAv2}), now the
-  default rendering algorithm.
-  \item Resolved known correctness bugs in the new approximation path.
-  \item Fixed a major performance regression caused by an earlier implementation oversight.
-  \item Achieved large performance gains at deeper zoom levels compared to the
-  existing bilinear approximation.
-\end{itemize}
-
-While the legacy bilinear approximation remains faster at very shallow zooms,
-the new approach dominates once meaningful magnification is reached.
-
-
-\subsubsection{2023-07-22 News --- Version 0.11}
-
-Version \code{0.11} was released with a focus on performance improvements and
-improved diagnostics.
-
-\begin{itemize}
-  \item Approximately \textbf{+10\% performance improvement} in the HDRx32 CUDA
-  rendering path.
-  \item Fixed several minor bugs affecting correctness and stability.
-  \item Improved CUDA error reporting by displaying descriptive error strings
-  instead of numeric codes.
-\end{itemize}
-
-A long-duration technology demonstration video accompanied this release,
-showcasing a zoom to approximately $10^{4000}$ using the default HDRx32/BLA CUDA
-kernel.  Rendering and post-processing each required roughly one and a half
-days.
+The intermediate reference strategy acquired its first compression
+option. The three variants separated the cost of storing reuse data
+from the work of computing the orbit. Version~1 used three threads
+without compression. Version~2 used four threads without compression,
+and version~3 added compression to the four-thread design. Automatic
+perturbation selected version~3 at very deep zooms. The release also
+gave guidance on retaining the older MT2 with periodicity workflow.
+See \cref{subsec:ref-orbit-compression-reuse} for the role of the
+intermediate reference.
+
+\subsubsection{2024-03-31 --- Version 0.44}
+
+The release clarified the two stages of the method then called
+\emph{perturbed perturbation}. A stored intermediate orbit at, for
+example, roughly 500 bits supplied the base for low-precision
+perturbation when constructing subsequent nearby references. Changes
+improved the performance of this reuse technique and of low-precision,
+high-period reference calculations. Automatic perturbation could choose
+between single-threaded and multithreaded generation.
+
+The custom \code{HighPrecision} wrapper replaced the Boost dependency.
+A file-backed bump allocator kept interior pointers stable
+(\cref{sec:disk_backed_growable_vectors}), and \code{GrowableVector}
+gained an allocator interface without increasing committed memory.
+The release also updated the reference and linear approximation file
+formats. Leak instrumentation helped eliminate the leaks known at the
+time. A BLA~v1 correctness defect dating to version~0.21 was corrected.
+
+\subsubsection{2024-03-03 --- Version 0.43}
+
+Version~0.43 introduced a per-thread bump allocator for MPIR numbers
+and redistributed work among the three reference-orbit threads.
+The largest reported gains occurred at low precision and high period,
+where many small allocations recur. At higher precision the arithmetic
+accounted for a larger share of elapsed time. The release suggested a
+fixed-block bump allocator below roughly 1,000 digits and the global
+allocator above that threshold.
+
+A test near $10^{6000}$ magnification used about 4\,MB of allocator
+space. The recommendation to use the smallest practical buffer reflected
+cache behavior. The release also noted that the main thread might perform
+most allocations, leaving little need for thread-local storage. Several
+minor allocator issues remained for the next release.
+
+\subsubsection{2024-02-24 --- Version 0.42}
+
+Multithreaded linear approximation table construction reduced preparation
+time at high-period locations, especially with reference compression.
+Tables could be regenerated independently of the per-pixel data.
+Finer timing measurements helped separate construction cost from
+rendering cost, and adjustable presets allowed a choice among memory
+use, accuracy, and speed. The release corrected a precision regression
+and restored the high-accuracy defaults.
+
+\subsubsection{2024-01-15 --- Version 0.41}
+
+Large tables and reference orbits, especially at View~27, made temporary
+storage during resizing significant. Copying a buffer while retaining
+its predecessor could require roughly twice the storage. The new
+default used temporary files and memory-mapped I/O to reduce committed
+memory and avoid that duplication. The release reported no measurable
+overhead and also corrected a GPU reference-compression defect.
+
+\subsubsection{2024-01-01 --- Version 0.4}
+
+The move to 64-bit iteration counts made memory pressure particularly
+visible at high-period locations. Version~0.4 introduced working
+runtime reference compression to reduce the total RAM requirement.
+The renderer could decompress samples on demand during a frame.
+The implementation remained experimental, and automatic rendering
+left compression disabled by default.
+
+\subsubsection{2023-12 --- Version 0.32}
+
+Version \code{0.32} introduced progressive display of partial images
+during long GPU renders. A 2x32 linear approximation path without HDR
+addressed numerically sensitive shallow views. The release corrected a
+serious 2x32 defect present in version~0.31, added a basic regression
+suite, and restored compilation of inactive paths during refactoring.
+
+\subsubsection{2023-12-09 --- Version 0.31}
+
+The new 1x32 linear approximation and perturbation path targeted fast
+shallow renders. A corresponding 1x64 path served primarily as a
+correctness check. Automatic selection advanced with zoom depth from
+direct 32-bit rendering through 1x32 perturbation alone and 1x32 linear
+approximation to linear approximation with a separate exponent.
+The policy improved default performance at shallow and intermediate
+depths, particularly below approximately $10^{38}$ magnification.
+
+At deep views, eliminating unnecessary copies made consecutive frames
+faster when they reused a reference orbit. Other fixes addressed 2x32
+arithmetic and unaligned HDRx64 memory access.
+
+\subsubsection{2023-11-26 --- Version 0.3}
+
+The HDRx2x32 linear approximation path combined two 32-bit floating-point
+values with a separate exponent. The release described the method as
+\emph{Linear Approximation + Float EXP} and estimated about 46 bits
+of significand precision. It approached native double precision and
+ran faster than HDRx64 linear approximation on the consumer GPUs tested.
+
+The anomaly previously observed in Debug View~20 disappeared with
+HDRx2x32. The comparison supported the hypothesis that limited HDRx32
+precision contributed to the discrepancy. The release also included
+other performance improvements and defect corrections.
+
+\subsubsection{2023-11-12 --- Version 0.24}
+
+Interface revisions added hotkey help and \emph{Show Rendering Details}
+for inspecting the active algorithm and settings. A random palette
+generator extended the intentionally limited palette system, with
+further expansion under consideration. The initial GPU HDRx2x32 work
+was still inoperative. Unhandled exceptions began generating crash
+dumps automatically.
+
+\subsubsection{2023-11-05 --- Version 0.23}
+
+Selectable 64-bit counters allowed tens of billions of iterations per
+pixel in conjunction with linear approximation. Antialiasing and
+coloring moved into a separate CUDA kernel. Other system changes
+reduced memory use and improved performance.
+
+Uncompressed orbit saving and loading made deep locations easier to
+debug. One known failure involved View~20 with 64-bit counters and
+the default HDRx32 LA~v2 path. Slow reference generation made each
+attempt to reproduce it expensive.
+
+\subsubsection{2023-10-14 --- Version 0.22}
+
+The release corrected an LA~v2 error and reported no other known
+correctness defects at that date. Further fixes improved LA~v2 timing,
+although BLA~v1 remained faster in some cases. On the author's machine
+one miniature Mandelbrot view took roughly 370\,ms after the changes,
+down from 470\,ms. The reduction was approximately
+$(470-370)/470\approx21\%$ of the original rendering time. Both
+measurements excluded reference generation.
+
+\subsubsection{2023-10-08 --- Version 0.21}
+
+Both BLA and LA~v2 received performance improvements. The release
+reported favorable LA~v2 timings for many deep views while the earlier
+BLA path still led at some shallower views. Other work reduced pressure
+on committed memory and virtual address space. Additional CUDA kernels
+covered older GPUs without changing the system requirements.
+
+\subsubsection{2023-09-16 --- Version 0.2}
+
+Version \code{0.2} integrated Imagina's linear approximation method
+as a CUDA kernel and made LA~v2 (\code{LAv2}) the default at the time.
+The release corrected known errors in the new path and a substantial
+performance regression caused by an implementation oversight. The
+measurements favored the earlier bilinear approximation at very
+shallow zooms and showed large gains for LA~v2 at greater depth.
+
+\subsubsection{2023-07-22 --- Version 0.11}
+
+Version \code{0.11} reported approximately 10\% higher performance
+for the HDRx32 CUDA path, corrected minor accuracy and stability
+defects, and replaced numeric CUDA error codes in diagnostics with
+descriptive strings.
+
+A long-duration demonstration accompanied the release. The default
+HDRx32/BLA CUDA kernel produced a zoom to approximately $10^{4000}$.
+Rendering took roughly a day and a half. Post-processing required
+about the same time again.

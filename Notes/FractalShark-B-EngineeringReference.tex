@@ -1,10 +1,12 @@
 \section{Engineering Reference}
 \label{sec:engineering-reference}
 
-This appendix collects implementation-oriented material that supports the main
-algorithmic narrative without interrupting its progression.  It covers codebase
-organization, template specialization, validation tools, kernel inventory,
-display output, PNG encoding, orbit interchange, and cross-platform constraints.
+A render passes through three kinds of interface. Build targets determine
+which components can call one another, template arguments determine the
+representation of each orbit sample, and the presentation and save paths
+decide when a result becomes visible. The following sections trace these
+choices from the libraries to the kernel entry points, then describe how
+to test the result and exchange it between platforms.
 
 \subsection{Codebase Organization}
 \label{sec:code-organization}
@@ -85,48 +87,60 @@ management, render-thread coordination, persistence, PNG output, shared
 commands, and functional tests.  The principal flows appear in
 \cref{sec:ref-orbit-calc,sec:render-thread-pool,sec:disk_backed_growable_vectors}.
 
-CPU reference arithmetic is selected independently of the per-pixel renderer.
-The complete enum-to-backend contract appears in \cref{tab:reference-backends}.
+The per-pixel renderer and the reference backend are separate choices.
+\Cref{tab:reference-backends} maps each enumeration value to a backend.
+GPU generation uses the fused \code{HpSharkFloat} recurrence. On the
+CPU, fixed and dynamic MT9 illustrate how a single product engine can
+support two precision policies.
+
+\emph{Products and storage.}
 \code{RefOrbit\allowbreak Karatsuba\allowbreak ProductsT<\allowbreak DynamicPrecision>}
-owns MT9's eight persistent
-arithmetic workers, operand snapshots, and exact integer assembly buffers
-(\cref{subsec:ref-orbit-mt9}). Fixed and dynamic MT9 are separate compile-time
-specializations. Both allocate maximum capacity once; the dynamic specialization
-publishes active limb lengths with each batch, after the preceding batch joins.
-\code{RefOrbitPrecisionSchedule} proposes precision and maintains the independent
-difference disk and conversion certificate relative to fixed MT9 at the configured
-precision and identical copied coordinates. The common full-precision prefix
-has zero difference; after the first reduction the disk includes clipping,
-dynamic arithmetic, and a bounded hypothetical fixed step. No fixed orbit is run.
-Its \code{AddError} and \code{SubtractError}
-bounds follow the effective magnitude operation and account for the additional
-subtraction limb; zero operands use the copy bound. \code{RefOrbitRawPrecisionGuard} clips
-the state explicitly and restores allocation precision before destruction.
-\code{DescribeWorstCertification} reports each component's tightest checked
-bound and state index without replaying the orbit or changing route counts.
-The propagated radius bounds the current difference from fixed MT9 and can grow or contract;
-it is not a measurement of actual error or a running total of rounding losses.
-Schedule and precision-guard lifetimes, together with those of the product workers,
-remain inside the caller's MPIR allocator/TLS scope; workers and every MPIR object must be destroyed before
-their associated TLS arena is shut down. A dynamic attempt enters the reference
-cache only after completion. Certification is diagnostic: the first failed
-check prints \emph{Cannot guarantee equivalence to fixed MT9}, and the same dynamic calculation continues without
-restart or precision adjustment caused by the check. Fixed and dynamic MT9
-retain separate enum values and GUI/CLI selections. Entering or leaving either
-manual MT9 choice invalidates cached reference state so an explicit fixed choice
-after Auto recalculates the reference. Movie resume reloads deliberately selected
-native cache data after that invalidation. Statistics retain
-the first warning's reason, state, and working precision, the complete attempt's
-elapsed time, and its generation association through sample-type conversion.
-The log preserves exact finite coordinates, the limiting component, boundary,
-and headroom; rendering details identify fixed-MT9 equivalence as uncertain. The enclosure
-argument and conversion contract apply only to passing checks, as described in
-\cref{subsec:ref-orbit-dynamic-enclosure,subsec:ref-orbit-dynamic-certificate}.
-GPU reference generation instead uses the fused \code{HpSharkFloat} recurrence.
+owns eight persistent workers, operand snapshots, and buffers for
+exact integer assembly (\cref{subsec:ref-orbit-mt9}). Both compile-time
+specializations allocate maximum capacity once. After joining the
+preceding batch, the dynamic version publishes the active limb lengths
+for the next batch. \code{RefOrbitRawPrecisionGuard} clips the state
+explicitly and restores the allocation precision before destruction.
+The guard, schedule, workers, and all MPIR objects must finish their
+lifetimes within the caller's allocator scope, before shutdown of the
+associated thread-local arenas.
+
+\emph{Precision and certification.}
+\code{RefOrbitPrecisionSchedule} proposes working widths. Independently,
+it bounds the difference from fixed MT9 at the configured precision
+with the same copied coordinates. That difference is zero during the
+common full-precision prefix. After the first reduction the disk covers
+clipping, dynamic arithmetic, and a bounded hypothetical fixed step.
+The radius bounds the current difference and can grow or contract.
+The implementation neither runs a second orbit nor measures the actual
+error. \code{AddError} and \code{SubtractError} follow the effective
+magnitude operation, allowing an extra limb for subtraction. Zero
+operands use the copy bound.
+
+\emph{Diagnostics.}
+\code{DescribeWorstCertification} reports the tightest checked bound
+and state index per component without replay or changes to route counts.
+The first failed check prints \emph{Cannot guarantee equivalence to
+fixed MT9}. The calculation continues on its existing schedule without
+a restart. The log preserves exact finite coordinates, the limiting
+component, boundary, and headroom. Rendering details flag uncertainty.
+Statistics retain the first warning's reason, state, and precision,
+elapsed time for the complete attempt, and its generation association
+through sample-type conversion. The enclosure and conversion guarantees
+in \cref{subsec:ref-orbit-dynamic-enclosure,subsec:ref-orbit-dynamic-certificate}
+apply only to passing checks.
+
+\emph{Selection and reuse.}
+A dynamic attempt enters the cache only after completion. Fixed and
+dynamic MT9 have distinct enumeration values and GUI and CLI choices.
+Entering or leaving either manual choice invalidates cached reference
+state. Selecting fixed MT9 after Auto therefore recomputes the reference.
+Movie resume reloads the explicitly selected native cache data after
+invalidation.
 
 \paragraph{\code{FractalSharkGpuLib}.}
 The rendering CUDA library owns the per-pixel launch surface and kernels for
-direct escape-time rendering, perturbation, BLA and LA~v2 traversal,
+direct escape-time rendering, perturbation, BLA, LA~v2 and LA~v3 traversal,
 antialiasing, coloring, and reductions.  It consumes numeric and state types
 defined by the core and high-precision libraries; final applications link all
 required libraries together.  Kernel behavior is covered in
@@ -202,21 +216,16 @@ composition, and continuous-integration coverage are described in
 \label{sec:template-design}
 %% ===================================================================
 
-\FractalShark{} makes pervasive use of C++ templates to select numeric
-types, iteration widths, and algorithmic variants at compile time rather
-than at run time.  Two considerations motivate this choice.  First,
-the inner loops of both reference-orbit computation and per-pixel
-perturbation execute billions of arithmetic operations; virtual dispatch
-or run-time branch mispredictions on every iteration would impose
-measurable overhead.  Second, encoding precision contracts in the type
-system makes numeric conversions and storage formats explicit at template
-boundaries, which helps review the deliberate projection from high-precision
-recurrence state to reduced perturbation data.
+The user selects a rendering algorithm at run time. The dispatcher
+then chooses a compiled specialization whose loop already knows the
+iteration width, arithmetic, and sample layout. Over billions of
+updates, even the decision to read an optional field would recur at
+every sample if left in the loop. A compile-time choice lets the
+compiler omit unused operations and makes the conversion from a
+high-precision orbit to a stored sample explicit.
 
-The template parameters fall into four largely orthogonal dimensions,
-described in the following subsections.
-
-For a concrete example, consider the type:
+Four choices recur across the pipeline. The first example illustrates
+three of them in a single stored result.
 \begin{lstlisting}
 PerturbationResults<
     uint32_t, double, PerturbExtras::Disable>
@@ -330,22 +339,30 @@ bookkeeping code entirely.
 \subsubsection{Instantiation combinatorics}
 \label{subsec:template-combinatorics}
 
-The Cartesian product of the four dimensions yields a large number of
-potential type combinations.  With two \code{IterType} widths, six
-representative \code{T} values, and three commonly used
-\code{PExtras} settings (\code{Disable}, \code{Bad},
-\code{Simple\-Compression}), the \code{PerturbationResults} class
-alone accounts for $2\times 6\times 3 = 36$ concrete instantiations.
-This count is visible in the \code{AwesomeVariant} type alias defined
-in \code{RefOrbitCalc.h}, which enumerates all 36~alternatives as a
-\code{std::variant} so that perturbation results of any type
-combination can be stored and dispatched uniformly at run time.
+The number of distinct \emph{stored layouts} is easiest to count
+before considering the kernels that consume them. The six choices of
+\code{T} pair three significand types with two exponent representations.
+For each pair there are two counter widths and three metadata policies
+(\code{Disable}, \code{Bad}, and \code{Simple\-Compression}). Thus
+\[
+  N_{\mathrm{results}}
+  = \underbrace{2}_{\text{counter}}
+    \underbrace{(3\cdot2)}_{\text{sample type}}
+    \underbrace{3}_{\text{metadata}}
+  = 36.
+\]
+In \code{RefOrbitCalc.h}, \code{AwesomeVariant} is a \code{std::variant}
+over pointers to these 36 types of \code{PerturbationResults}.
+\code{AwesomeVariantUniquePtr} carries the corresponding owning pointers.
+The selected alternative identifies the layout when a cached orbit
+returns to a templated operation.
 
-Additional template parameters (\code{SubType}, benchmark modes, reuse
-modes) on related classes further multiply the instantiation count.  The
-full set of explicit instantiations is available in
-\code{RefOrbitCalcTemplates.h}.
-
+\code{SubType} affects arithmetic in the consuming operation and does
+not contribute a fourth factor to the storage count. Benchmark and reuse
+modes can also generate additional functions for a single stored type.
+\code{RefOrbitCalcTemplates.h} enumerates the supported combinations.
+The product above therefore counts neither kernel launches nor the total
+number of compiled functions.
 
 \subsubsection{Explicit instantiation strategy}
 \label{subsec:template-explicit-inst}
@@ -396,19 +413,15 @@ bundles several \code{static constexpr} members that the CUDA compiler
 can fold into kernel code:
 
 \begin{itemize}
-  \item \code{GlobalNumUint32}---the number of 32-bit limbs in each
-        high-precision operand.  Despite its name, \code{pNumDigits} is this
-        limb count, not a bit or decimal-digit count.  Because
-        the compiler knows this value at template instantiation time,
-        loop trip counts in the NTT multiply and carry-propagation
-        kernels are compile-time constants, enabling aggressive
-        unrolling and register allocation.
-  \item \code{EnablePeriodicity}---controls whether the reference-orbit
-        kernel checks for period detection at each iteration.  Disabling
-        it in the non-periodicity (\code{SharkParamsNP*}) and
-        Newton--Raphson (\code{SharkParamsNR*}) variants eliminates
-        the associated branch and storage overhead.
-  \item \code{EnableNewtonRaphson}---when set, the kernel additionally
+  \item \code{GlobalNumUint32} gives the storage capacity in 32-bit
+limbs. The template parameter \code{pNumDigits} counts these limbs.
+Static capacity determines buffer sizes and permits specialization
+of fixed-size operations. The active precision and the aligned
+transform length can both vary within a specialization.
+\item \code{EnablePeriodicity} selects the near-return check.
+The check is disabled for both \code{SharkParamsNP*}
+and \code{SharkParamsNR*}.
+\item \code{EnableNewtonRaphson}---when set, the kernel additionally
         tracks the derivative $d_n = \partial z_n/\partial c$ alongside
         the orbit, allocating extra GPU scratch memory and executing the
         derivative recurrence at each iteration.  This derivative is required by
@@ -424,9 +437,14 @@ can fold into kernel code:
 Concrete aliases such as
 \code{SharkParams1}\,--\,\code{SharkParams12} fix
 \code{pNumDigits} to powers of two from $256$ through $524{,}288$
-32-bit limbs.  The production range is therefore 8,192 through 16,777,216
-bits, or approximately 2,466 through 5,050,445 decimal digits, with
-periodicity enabled and Newton--Raphson disabled.
+32-bit limbs. The bucket capacities therefore range from 8,192
+through 16,777,216 bits, equivalent to approximately 2,466 through
+5,050,445 decimal digits. These aliases enable periodicity and
+disable Newton--Raphson updates. A capacity of $D_{\rm cap}$ limbs
+permits an active width $D$ with $D_{\rm cap}/2<D\le D_{\rm cap}$. For example, the 256-limb
+bucket can use as few as 129 limbs, or 4,128 bits. Digit packing
+and the resulting transform size are discussed in
+\cref{subsec:hpfloat-model}.
 Additional alias families---\code{SharkParamsNP*} (no periodicity),
 \code{SharkParamsNR*} (Newton--Raphson enabled),
 \code{SharkParamsDbl*} (\code{double} sub-type), and
@@ -443,8 +461,9 @@ kernels, display output, orbit interchange, and portability.
 \subsection{Functional Rendering Validation}
 \label{subsec:crummy-test}
 
-Rendering validation checks that numeric and storage changes preserve images,
-not merely that a kernel finishes. \code{FractalSharkTest} owns render goldens,
+A completed kernel can still leave an incorrect escape count or write
+a sample to the wrong row. Rendering tests check observable results.
+\code{FractalSharkTest} owns render goldens,
 reference-backend comparisons, orbit round trips, compression, and Imagina
 fixtures. The former \code{CrummyTest} application suite and its menu commands
 have been removed. The test executable provides selectable, repeatable cases
@@ -469,6 +488,8 @@ Selected golden updates are described in \cref{subsec:render-regression-goldens}
 \subsection{PNG Encoder and Save-Path Validation}
 \label{subsec:png-validation}
 
+The two encoders may choose different blocks for identical pixels.
+An independent decoder therefore provides the common comparison point.
 The PNG encoder described in \cref{subsec:png-output} has a focused
 hardware suite in \code{FractalSharkCudaTest}. The \code{CudaPng\_*}
 cases encode identical input through the GPU encoder and the CPU's
@@ -613,6 +634,7 @@ change more frequently than this appendix.
     \item \code{mandel\_1x\_double\_perturb\_bla}
     \item \code{mandel\_1xHDR\_float\_perturb\_bla} (\cref{sec:bilinear-approx})
     \item \code{mandel\_1xHDR\_float\_perturb\_lav2} (\cref{sec:la-v2-perturb,sec:perturb-only})
+    \item \code{mandel\_1xHDR\_float\_perturb\_lav3} (\cref{subsec:la-v3-renderer})
   \end{itemize}
 
 \item \textbf{High-precision GPU reference kernels}
@@ -624,9 +646,12 @@ change more frequently than this appendix.
 
 \item \textbf{Utility kernels}
   \begin{itemize}
-    \item \code{antialiasing\_kernel}
-    \item \code{max\_reduce}
-    \item \code{max\_kernel}
+    \item \code{LaunchColoring} dispatches \code{ColorIterations} for
+      palette lookup and sample averaging, the work formerly described
+      under \code{antialiasing\_kernel}.
+    \item \code{max\_kernel} performs the iteration reduction
+      (also referred to as \code{max\_reduce}) for minimum, maximum,
+      and sum.
   \end{itemize}
 
 \item \textbf{PNG encoding kernels} (\cref{subsec:png-output})
@@ -649,26 +674,35 @@ change more frequently than this appendix.
 
 \end{itemize}
 
-\subsubsection{Commentary}
+\subsubsection{Interpreting a kernel name}
 
-\begin{itemize}
+Start at the per-pixel launch in \code{GPU\_Render.cu} and inspect its
+template arguments. In particular, the operation historically described
+as \code{mandel\_1x\_float\_perturb} uses the LA~v2 kernel with
+\code{LAv2Mode::PO}. That specialization omits the approximation pass.
+The \code{LAO} specialization omits the perturbation tail, and
+\code{Full} includes both. LA~v3 has a separate launch in
+\code{GPU\_RenderLAv3.cuh}. The name of a kernel alone therefore need
+not identify the operations performed on a given pixel.
 
-\item The per-pixel rendering launch surface is in \code{gpu\_render.cu}.
-The BLA and LA~v2 kernels correspond to the two approximation chapters.
-\code{mandel\_1x\_float\_perturb} provides perturbation without linear
-approximation; the supported zoom range depends on both exponent range and
-the orbit's sensitivity, rather than a universal decimal depth limit.
+The direct \code{mandel\_1x\_float} kernel (\cref{sec:mandel-1x-float})
+uses fused multiply-add, but rounding can still map adjacent pixels to
+one coordinate. For perturbation, the useful depth depends on both the
+exponent range of the displacement and the sensitivity of the orbit.
 
-\item \code{mandel\_1x\_float} (\cref{sec:mandel-1x-float}) is the direct
-32-bit float renderer. Fused multiply-add improves its inner loop, but finite
-coordinate precision limits its useful magnification.
+The reduction kernel also illustrates why the image dimensions alone
+do not suffice to interpret a device buffer. Given a sampled width $W_s$
+and a horizontal block width $B$, its row stride in elements is
+$P=B\lceil W_s/B\rceil$. Sample $(x,y)$ has index $yP+x$ for
+$0\le x<W_s$. With $W_s=33$ and $B=16$, row one starts at index 48.
+The 15 intervening elements in row zero contain no image samples.
 
-\end{itemize}
 \subsection{OpenGL Display Pipeline}
 \label{subsec:opengl-display}
 
-Rendering computes colors; presentation must upload them without using an
-OpenGL context from the wrong thread or displaying obsolete work. Completed
+Presentation has two ordering requirements. The thread issuing a draw
+must own the current OpenGL context, and a late completion must not
+displace a more recent view. Completed
 frames enter a \code{FrameCompletionQueue}. On Windows a GL consumer thread
 inside \code{RenderThreadPool} dequeues them and makes the shared context
 current before issuing GL calls. On Linux the GUI thread owns GLX and calls
@@ -692,50 +726,76 @@ frame buffer and the bottom-left origin expected by OpenGL.
 \subsection{PNG Save Overview}
 \label{subsec:png-save-overview}
 
-Both CPU and GPU image saves capture independent iteration and palette state
-and enter the background save queue. The resolved rendering algorithm selects
-CPU coloring and encoding or the dedicated CUDA save context. Completion
-requires draining the save queue when the caller needs a finished file; the
-render pool must also be drained before capturing the authoritative CPU
-iteration buffer. The compact GPU encoding pipeline, a reversible-filter
-example, and dated measurements appear in \cref{sec:gpu-png-encoding}.
-Focused reproducible validation remains in \cref{subsec:png-validation}.
+There are two distinct waits. Before reading the shared CPU iteration
+buffer, drain the render pool so that no worker can still publish a
+frame. A save then captures its own iteration and palette state. In
+automatic mode the resolved renderer selects CPU coloring and encoding
+or a dedicated CUDA context. After submission, drain the save queue
+before opening or comparing the file. Draining the first queue alone
+cannot establish file completion.
+
+\Cref{sec:gpu-png-encoding} follows the bytes through filtering and
+compression and gives the measured encoding costs. The checks in
+\cref{subsec:png-validation} cover both save paths.
 
 \subsection{Imagina-Compatible Orbit Format}
 \label{subsec:imagina-format}
 
-\FractalShark{} can import and export reference orbits in a binary format
-compatible with the Imagina fractal viewer, enabling cross-tool validation of
-orbit computations and reuse of expensive precomputed data. For example,
-export an Imagina/max orbit from a rendered view, load it with \emph{Use Saved}
-to restore its location, then recalculate with a compatible perturbation
-renderer. Use \emph{Match} instead when checking an orbit against an already
-configured view. The \emph{Diff Imagina Orbits} command compares two exported
-files; matching image appearance alone does not validate every orbit sample.
+Interchanging reference orbits with Imagina allows a second renderer
+to reuse an expensive calculation or to compare the underlying data.
+For example, export an Imagina-compatible max-compressed orbit, load it
+with \emph{Use Saved}, and recalculate the restored view. To compare two
+exports, use \emph{Diff Imagina Orbits}. Matching colors alone can hide
+differences in orbit samples.
 
-The file layout is header-driven: a 32-byte file header
-contains a magic number (identifying either Imagina or \FractalShark{} origin), a
-reserved field, and byte offsets to the location and reference-orbit sections.
-The location section stores the reference-point coordinates and zoom metadata at
-arbitrary precision; the reference-orbit section stores orbit data together with
-precision radii (absolute and relative) and a validity radius.
+The 32-byte header contains four 64-bit fields. They hold a magic
+number, a reserved value, and byte offsets to the location and
+reference sections. The binary writer uses the Imagina magic number
+for a double subtype and the \FractalShark{} marker for a float
+subtype. The location stores a wide-range half-height $h$, a 64-bit
+iteration limit, and two arbitrary-precision coordinates. The reader
+derives the zoom factor as $2/h$. A zero reference offset denotes
+a location-only file.
 
-For orbits that include linear-approximation (LA) data, additional metadata
-accompanies the orbit payload: the reference point in single precision,
-iteration counts, periodicity status, and a flag indicating whether Approximation
-Transform (AT) acceleration is enabled.  AT parameters comprise the step
-length, escape radius, and LA coefficients (\code{ZCoeff}, \code{CCoeff},
-\code{InvZCoeff}), as well as the number of LA stages, allowing the importing
-application to reconstruct the full approximation hierarchy described in
-\cref{sec:la-stage-hierarchy}.  The format therefore supports both basic
-reference orbits (perturbation data only) and full LA-equipped orbits.
+When present, the reference section starts with an extended-range
+flag and a record for absolute precision, relative precision, and
+validity radius. The writer leaves relative precision at its default.
+The loader derives the working radius from the location's $h$.
+The following LA record includes a complex double reference point,
+iteration counts, periodicity and evaluation flags, AT fields, and a
+stage count. The writer stores the last reference index as
+$\code{RefIt}=N-1$ for $N$ uncompressed samples including the origin.
+The loader consequently reconstructs $\code{RefIt}+1$ samples.
 
-\FractalShark{} exposes four save modes: uncompressed text, simple compressed,
-max compressed, and Imagina-compatible max compressed.  The Imagina-compatible
-variant writes the orbit in Imagina's native binary layout so that the file can
-be imported directly.  Loading supports two modes: \emph{Match}, which validates
-that the loaded orbit's coordinates and precision match the current view, and
-\emph{Use Saved}, which loads unconditionally and adopts the file's parameters.
+The AT fields can describe a step length, a parameter threshold,
+a squared escape radius, a transformed reference, and the three
+coefficients \code{ZCoeff}, \code{CCoeff}, and \code{InvZCoeff}.
+The current exporter leaves the AT record at its default, disables
+\code{UseAT}, and writes a zero stage count. The payload carries
+maximal-compression waypoints and the separate rebase stream
+(\cref{sec:refcomp-pert}). A renderer requiring LA builds the
+hierarchy from the restored orbit (\cref{sec:la-stage-hierarchy}).
+The binary file supplies no precomputed table of LA rows.
+
+The four save choices are uncompressed text, simple compression,
+max compression, and Imagina-compatible max compression. The last
+choice uses Imagina's binary layout. Both import modes restore the
+saved location and iteration limit. Their difference lies in how
+the loader chooses a representation.
+\begin{description}
+  \item[Use Saved] The loader reads the saved representation and
+    applies the recommended renderer and iteration width. The
+    application warns if the renderer is unavailable.
+  \item[Match] With an explicit renderer, the loader converts the
+    samples for its numeric type, compression policy, and current
+    counter width. With automatic rendering, the loader uses
+    \emph{Use Saved}.
+\end{description}
+A manual precision override still permits restoration of the view.
+The imported samples lack the current session's precision information,
+so the renderer computes a fresh reference under the override
+(\cref{subsec:reference-precision-override}).
+
 \subsection{Cross-Platform Considerations}
 \label{sec:cross-platform}
 
@@ -874,13 +934,28 @@ source-compatible at the API level but differ in some internal representation
 details, which matters because reference-orbit files and saved views contain
 serialized arbitrary-precision integers that must round-trip across platforms.
 
-To guarantee byte-identical files, \FractalShark{} defines a single canonical
-wire format that matches MPIR's native \code{\_\_mpz\_struct} layout. On
-Windows this format is produced by direct field access into the underlying
-MPIR object. On Linux the same byte sequence is reconstructed atop GMP using
-\code{mpz\_export} and \code{mpz\_import}, which expose limb data through a
-portable interface. The two implementations are validated against a checked-in
-golden file (\code{golden\_mpir.bin}) by the \code{TestMpirSerialization}
-unit test, which runs on both platforms in CI. Any divergence in the wire
-format fails the test on whichever platform regressed, preventing silent
-incompatibility between Windows-written and Linux-written orbit files.
+The common representation follows MPIR's raw integer stream. For an
+integer $x\ne0$ with bit length $b$ in magnitude, the payload occupies
+$n=\lceil b/8\rceil$ bytes. A four-byte signed big-endian header stores
+$\operatorname{sgn}(x)n$. The magnitude follows most significant byte
+first. Zero has a zero header and no payload. For example,
+\[
+\begin{array}{r@{\quad}c@{\quad}l}
+ x & \text{header (hex)} & \text{magnitude (hex)}\\
+ 256 & \mathtt{00\ 00\ 00\ 02} & \mathtt{01\ 00}\\
+ -256 & \mathtt{FF\ FF\ FF\ FE} & \mathtt{01\ 00}
+\end{array}
+\]
+Only the header changes sign. Windows uses the MPIR raw-stream routines.
+Linux constructs the header explicitly and uses \code{mpz\_export}
+and \code{mpz\_import} for the magnitude. For a floating-point value
+the stream also carries a 32-bit exponent before the signed integer
+significand. Direct access to the underlying fields permits the writer
+to treat the significand as an integer without serializing pointers.
+
+A round trip on a single platform can miss an error shared by its
+reader and writer. The tests in \code{TestMpirSerialization.cpp}
+therefore also compare against fixed byte sequences on both platforms
+in CI. The cross-format golden binary is embedded in the test, so a
+change to the length convention or byte order can be detected even
+when local round trips still succeed.

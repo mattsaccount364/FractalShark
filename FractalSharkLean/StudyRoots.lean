@@ -1,4 +1,6 @@
-import FractalSharkProofs.ReferenceOrbit.GPU.Research.IntegerScan
+import FractalSharkProofs.ReferenceOrbit.GPU.Research.ScaledDisk
+import FractalSharkProofs.ReferenceOrbit.GPU.Research.CompletionCosts
+import FractalSharkProofs.ReferenceOrbit.GPU.Research.RootTrace
 
 /-! Independent reader for --export-cpu-proof-traces Newton endpoint pairs.
 Use a separate accuracy and period request, even when a file names them.
@@ -9,35 +11,13 @@ open FractalSharkProofs.DirectPrecision.ReturnMap
 open PrecisionEstimate (Parameter)
 
 namespace RootEvidence
-
-def scalar (width : ℕ) (line : String) : IO ℚ := do
-  let e::count::words := line.trimAscii.toString.splitOn " " | throw (IO.userError "scalar")
-  let some exponent := e.toInt? | throw (IO.userError "exponent")
-  let some n := count.toInt? | throw (IO.userError "count")
-  if n.natAbs != words.length || exponent.natAbs > 64000000 then
-    throw (IO.userError "invalid MPIR storage")
-  let mut value := 0
-  for word in words.reverse do
-    let some w := word.toNat? | throw (IO.userError "word")
-    if w ≥ 2^width then throw (IO.userError "limb overflow")
-    value := (value <<< width) + w
-  if value == 0 && n != 0 then throw (IO.userError "unnormalized MPIR zero")
-  return (if n < 0 then -(value : ℚ) else value) * (2:ℚ)^exponent
+open RootTrace
 
 def check (path : String) (period bits : ℕ) : IO Unit := do
-  let [header,a,b,r,c,d,e,f] := (← IO.FS.lines path).toList | throw (IO.userError "expected seven scalars")
-  let ["root1",p,k,w] := header.trimAscii.toString.splitOn " " | throw (IO.userError "root1")
-  let some width := w.toNat? | throw (IO.userError "width")
-  if p.toNat? != some period || k.toNat? != some bits || period == 0 || bits == 0 ||
-      bits > 16777216 || (width != 32 && width != 64) then throw (IO.userError "request mismatch")
-  let seed : Parameter := ⟨← scalar width a,← scalar width b⟩
-  let radius ← scalar width r
-  let x : Parameter := ⟨← scalar width c,← scalar width d⟩
-  let y : Parameter := ⟨← scalar width e,← scalar width f⟩
+  let (request,x,_) ← readRequest path period bits
   let g : FractalSharkProofs.DirectPrecision.ReturnMap.Grid := ⟨bits+384⟩
   let ε := 1/(2:ℚ)^bits
   let ρ := 2*ε
-  let request : FinalAcceptance.Request := ⟨seed,radius,period,bits,y⟩
   let fast : FinalAcceptance.Attempt g := ⟨x,ρ,FinalAcceptance.scaled g 128,true⟩
   let full : FinalAcceptance.Attempt g := ⟨x,ρ,⟨g.normUp,fun _ => le_rfl⟩,true⟩
   if (FinalAcceptance.check request g {fast with completed := false}).isSome then
@@ -86,10 +66,180 @@ def controls : IO Unit := do
       (FinalAcceptance.check {request with incumbent := ⟨0,0⟩} g a).isSome then
     throw (IO.userError "isolation controls")
 
+
+def twice (z : Parameter) : Parameter := ⟨2*z.x, 2*z.y⟩
+
+inductive Predictor | newton | halley | chord
+  deriving BEq, Repr
+
+-- Only the current and previous endpoint are available to a predictor.
+-- Chord uses a residual divided difference. A zero denominator means retry.
+def predict (g : IntegerScan.G) (m : Predictor) (p : Pass) (prev : Option Pass) :
+    Option Parameter := do
+  match m with
+  | .newton => CorrectingScan.proposal g p.c p.z p.d
+  | .halley =>
+    CorrectingScan.proposal g p.c (twice (mul p.z p.d))
+      (sub (twice (mul p.d p.d)) (mul p.z p.h))
+  | .chord =>
+    let prior ← prev
+    CorrectingScan.proposal g p.c (mul p.z (sub p.c prior.c)) (sub p.z prior.z)
+
+-- Floor of -log₂ of the max norm, clipped to [0, limit]. A zero step
+-- can request a certificate, but can never bypass the scan.
+def bitsNear (z : Parameter) (limit : ℕ) : ℕ :=
+  let a := Disk.lower z
+  if a == 0 then limit else
+  let k := min limit (a.den.log2 - a.num.natAbs.log2)
+  if a * (2:ℚ)^k ≤ 1 then k else k-1
+
+def price (b : Budget) (count saved : ℕ) (accepted : Bool) : IO Unit := do
+  if count == 0 then return
+  let mut lines := #[]
+  for stress in [false,true] do
+    let baseline := if stress then b.gpu.hi else b.gpu.mid
+    let suffix := if stress then saved*3/4 else saved
+    let credit := if stress then b.check.lo else b.check.mid
+    if suffix+credit ≥ baseline then throw (IO.userError "suffix exceeds full solve")
+    -- Prediction overhead, any extra transfer and actual scan work must
+    -- *together* fit the quote, amortized over counted attempts.
+    let a : CompletionCosts.Attempt :=
+      ⟨baseline-(suffix+credit),suffix,credit,count,0,accepted⟩
+    let quote := fun (deadline : ℕ) => CompletionCosts.ceiling deadline (a.time 0) count
+    let fee := if stress then b.check.hi else b.check.mid
+    let cpu := if stress then b.mt.lo else b.mt.mid
+    lines := lines.push s!"stress={stress} ns1x={a.time fee} ns2x={a.time (2*fee)} max5pct={quote (baseline*95/100)} maxMT={quote (cpu-1)}"
+  for line in lines do IO.println line
+
+inductive Study | single | guards | scaled
+  deriving BEq
+
+def configs : Study → List (Nat × Option Nat)
+  | .single => [(64,none)]
+  | .guards => [0,32,64,128].map (·,none)
+  | .scaled => [8,16,24,32,64,128,0].map (64,some ·)
+
+def replayPasses (dir : String) (period goal : ℕ) (study : Study) (log : Option String) : IO Unit := do
+  let budget ← match log with
+    | none => pure none
+    | some path => do pure (some (← timings path period goal))
+  if let some b := budget then IO.println s!"verified ns {period} {goal} {repr b}"
+  let stem := s!"{dir}/gpu-{period}-{goal}"
+  let (q,original,width) ← readRequest (stem++".root") period goal
+  let rows ← readPasses (stem++".passes") period goal width
+  let some first := rows[0]? | throw (IO.userError "empty passes")
+  if first.c.x != q.seed.x || first.c.y != q.seed.y then throw (IO.userError "seed mismatch")
+  let g : IntegerScan.G := ⟨goal+384⟩
+  let total := (rows.map (·.ns)).toList.sum
+  let launch := (rows.map (·.launch)).toList.sum
+  let tables := (rows.map (·.tables)).toList.sum
+  let mut steps := []
+  for a in rows do
+    let some x := predict g .newton a none | throw (IO.userError "zero slope")
+    steps := (bitsNear (sub a.c x) g.fractionBits) :: steps
+  IO.println s!"passStudy {period} {goal} passes={rows.size} stepBits={steps.reverse} ns={total} launch={launch} tables={tables}"
+  -- Include every failed scan in the fee. The saved work is the suffix
+  -- after the *last* attempted endpoint on a success, and zero on failure.
+  -- The executable has no access to the incumbent until after prediction.
+  for model in [Predictor.newton,.halley,.chord] do
+    if study == .scaled && model == .chord then continue
+    for (guard,width) in configs study do
+      let diskBits := (goal+1)/2 + guard
+      let r : ℤ := 2^(g.fractionBits-diskBits)
+      let mut prev := none
+      let mut trials := 0
+      let mut paid := 0
+      let mut accepted := none
+      for a in rows, i in [:rows.size] do
+        -- The last endpoint has no suffix to save. Reuse the original
+        -- path including its original certificate if the screen fails.
+        if i+1 == rows.size then break
+        paid := paid + a.ns
+        let p := predict g model a prev
+        prev := some a
+        let some x := p | continue
+        let dx := bitsNear (sub x a.c) g.fractionBits
+        let estimate := if model == .chord then dx else 2*dx
+        if min estimate a.bits < diskBits then continue
+        trials := trials+1
+        let center := CorrectingScan.center g x
+        let sim := match width with
+          | none => DualRadius.scan g 128 center r (DualRadius.wide q g r) period
+            (fun _ => false) period 0 default
+          | some w => ScaledDisk.calculate q g 128 w center r (fun _ => false)
+        let some s := sim | continue
+        let some y := DualRadius.gate q g center r s | continue
+        if width.isSome then
+          -- A second uncompressed scan is an audit only. The inclusion
+          -- theorem justifies omitting this audit from the solver fee.
+          let some uncompressed := DualRadius.run q g 128 center r (fun _ => false)
+            | throw (IO.userError "compressed false positive")
+          if y.x != uncompressed.x || y.y != uncompressed.y then
+            throw (IO.userError "changed final correction")
+        -- A live solver could stop here. In this replay we also require the
+        -- independently supplied CPU result to pass the same tight test.
+        let some w := CorrectingScan.finish q g center r (IntegerScan.box g s.small)
+          | throw (IO.userError "search success with unresolved CPU comparison")
+        if w.x != y.x || w.y != y.y then throw (IO.userError "off-center proposal changed")
+        -- This independent comparison with the published proposal is
+        -- for reporting only. Neither the threshold nor y uses it.
+        let distBits := bitsNear (sub y original) g.fractionBits
+        accepted := some (i+1,distBits)
+        break
+      let saved := if accepted.isSome then total-paid else 0
+      let extra := trials - (if accepted.isSome then 1 else 0)
+      IO.println s!"predict {period} {goal} {repr model} guard={guard} envelope={width} accepted={accepted} scans={trials} extra={extra} savedNs={saved}"
+      if let some b := budget then price b trials saved accepted.isSome
+      (← IO.getStdout).flush
+
+def passControls : IO Unit := do
+  let g : IntegerScan.G := ⟨640⟩
+  let x : Parameter := ⟨-1,0⟩
+  let q : FinalAcceptance.Request := ⟨x,1/16,2,256,x⟩
+  let c := CorrectingScan.center g ⟨-1+1/2^168,0⟩
+  let attempt := fun (r : FinalAcceptance.Request) (stop : ℕ → Bool) =>
+    CorrectingScan.run r g 128 c (2^480) stop
+  let noStop := fun _ : ℕ => false
+  let safe := fun (request : FinalAcceptance.Request) (stop : ℕ → Bool) =>
+    DualRadius.run request g 128 c (2^480) stop
+  -- Cancellation is sampled once per 64 steps. Polling at 1 would
+  -- silently change the protocol when comparing fused and old scans.
+  let tall := fun (stop : ℕ → Bool) =>
+    DualRadius.scan g 128 ⟨-(2^640),0⟩ 1 1 67 stop 67 0 default
+  let scaled := fun (r : ℤ) (stop : ℕ → Bool) => ScaledDisk.run q g 128 32 c r stop
+  if (scaled (2^480) noStop).isNone || (scaled 0 noStop).isSome ||
+      (scaled (-1) noStop).isSome || (scaled (2^480) (· == 0)).isSome ||
+      (tall noStop).isNone || (tall (· == 64)).isSome ||
+      (safe q noStop).isNone || (safe {q with radius := 2} noStop).isSome ||
+      (safe {q with incumbent := ⟨113,2⟩} noStop).isNone ||
+      (safe {q with period := 4} noStop).isSome || (safe q (· == 0)).isSome ||
+      (safe {q with bits := 0} noStop).isSome || (safe {q with period := 0} noStop).isSome ||
+      (attempt {q with bits := 0} noStop).isSome || (safe q (· == 1)).isNone ||
+      (attempt q noStop).isNone || (attempt {q with period := 4} noStop).isSome ||
+      (attempt {q with period := 0} noStop).isSome || (attempt q (· == 0)).isSome ||
+      (attempt {q with incumbent := ⟨-1+1/2^220,0⟩} noStop).isSome ||
+      (attempt {q with seed := ⟨0,0⟩} noStop).isSome ||
+      (CorrectingScan.proposal g x x ⟨0,0⟩).isSome ||
+      (← hdr "0 4607182418800017408") != 1 || (← hdr "1 13830554455654793216") != -2 then
+    throw (IO.userError "correction scan controls")
+
 end RootEvidence
 
 def main (args : List String) : IO Unit := do
   RootEvidence.controls
+  if let "--passes" :: dir :: extra := args then
+    let study := match extra.head? with
+      | some "--sweep" => RootEvidence.Study.guards
+      | some "--scaled" => .scaled
+      | _ => .single
+    let log ← match (if study == .single then extra else extra.drop 1) with
+      | [] => pure none
+      | ["--timings",path] => pure (some path)
+      | _ => throw (IO.userError "expected --passes DIR [--sweep|--scaled] [--timings runner.log]")
+    RootEvidence.passControls
+    for (p,b) in [(43,512),(256,4096),(1024,8192),(16045,512),(16045,8192)] do
+      RootEvidence.replayPasses dir p b study log
+    return
   match args with
   | [path,p,k] =>
     let some n := p.toNat? | throw (IO.userError "period")

@@ -755,7 +755,37 @@ for a double subtype and the \FractalShark{} marker for a float
 subtype. The location stores a wide-range half-height $h$, a 64-bit
 iteration limit, and two arbitrary-precision coordinates. The reader
 derives the zoom factor as $2/h$. A zero reference offset denotes
-a location-only file.
+a location-only file. For such a file the writer computes
+$h=(y_{\max}-y_{\min})/2$ at the precision of the view before converting
+to the wide-range format. A binary64 intermediate could lose the
+entire radius at deep zooms. The loader rejects a zero or negative
+radius before computing the reciprocal. Reference generation also
+rejects a radius that rounds to zero in an explicitly chosen
+fixed-range format. An HDR format preserves the exponent in that case.
+
+When the file includes an orbit, the exporter takes $h$ from the
+orbit's stored radius. The wide exponent range of \code{HRReal}
+does not recover significand bits already lost in that radius.
+For the same center, replacing $h$ by $h(1+\epsilon)$ scales each
+pixel's displacement from the center by $1+\epsilon$. A point near
+an escape boundary can acquire a different iteration count even
+for a small relative change. A comparison of the renderer and a
+fresh reference after import therefore uses the restored bounds.
+
+The location limit $N$ counts iterations per pixel. The internal
+reference limit includes the initial $z_0=0$ entry, so the loader
+restores $N+1$ and the writer subtracts one on export. The number
+of stored orbit entries can be smaller when the orbit escapes or
+the generator detects a period. Keeping these counts distinct
+preserves the requested limit and its counter width across repeated
+imports and exports.
+
+Importing a location clears the previous view's reference-point
+guess while retaining the imported orbit. A compatible renderer can
+use those samples directly. If a subsequent change of counter width
+or numeric representation requires a new orbit, the search starts at
+the imported center. Reusing the previous center could select a short
+periodic orbit far from the restored view.
 
 When present, the reference section starts with an extended-range
 flag and a record for absolute precision, relative precision, and
@@ -783,9 +813,15 @@ choice uses Imagina's binary layout. Both import modes restore the
 saved location and iteration limit. Their difference lies in how
 the loader chooses a representation.
 \begin{description}
-  \item[Use Saved] The loader reads the saved representation and
-    applies the recommended renderer and iteration width. The
-    application warns if the renderer is unavailable.
+  \item[Use Saved] The loader recommends an uncompressed GPU LA~v3
+    renderer matching the saved significand and exponent range.
+    For a location without a reference, the file signature determines
+    the significand and the zoom threshold $10^{34}$ selects the
+    extended exponent range.
+    The iteration limit selects the counter width independently.
+    The application warns if the renderer is unavailable. The GUI
+    restores an existing Auto selection after loading, so subsequent
+    frames continue to follow \cref{subsec:auto-algorithm}.
   \item[Match] With an explicit renderer, the loader converts the
     samples for its numeric type, compression policy, and current
     counter width. With automatic rendering, the loader uses

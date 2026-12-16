@@ -57,7 +57,7 @@ MovieReferenceType(const RenderAlgorithm &algorithm)
     // Auto's perturbation-only and full LA float modes consume the same
     // uncompressed float reference. Prepare it at the deepest of both ranges.
     if (algorithm == RenderAlgorithmEnum::Gpu1x32PerturbedLAv2PO) {
-        return RenderAlgorithmEnum::Gpu1x32PerturbedLAv2;
+        return RenderAlgorithmEnum::Gpu1x32PerturbedLAv3;
     }
     return algorithm.Algorithm;
 }

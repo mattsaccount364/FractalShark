@@ -850,10 +850,15 @@ PerturbationResults<IterType, T, PExtras>::InitResults(RefOrbitCalc::ReuseMode R
                                                        size_t GuessReserveSize)
 {
 
-    // Note: not using ScopedBenchmarkStopper
-    m_BenchmarkOrbit.StartTimer();
-
     HighPrecision zoomFactor{radiusY};
+    // A valid deep viewport can round to zero in an explicitly selected fixed-range
+    // orbit type. MPIR raises a hardware divide fault on zero, so reject the request
+    // before taking the reciprocal. Clamping the radius would change the viewport.
+    if (mpf_sgn(*zoomFactor.backendRaw()) <= 0) {
+        throw FractalSharkSeriousException(
+            "The reference radius is not positive in the selected format. Use an HDR orbit.");
+    }
+    m_BenchmarkOrbit.StartTimer();
     zoomFactor = HighPrecision{2} / zoomFactor;
     std::string zoomFactorStr = zoomFactor.str();
 
@@ -2183,10 +2188,13 @@ requires(PExtras == PerturbExtras::MaxCompression) // std::is_same_v<T, HDRFloat
         radius = static_cast<T>(halfH.toDouble());
     }
 
-    // Can also use static_cast<IterType>(laContent.MaxIt) instead of fileProvidedIters?
-    // Imagina itself appears to use the fileProvidedIters value.
-    InitResults(
-        RefOrbitCalc::ReuseMode::DontSaveForReuse, orbitX, orbitY, radius, fileProvidedIters - 1, 0);
+    // The location stores the pixel limit. InitResults adds the initial z=0 entry,
+    // exactly undoing the subtraction in SaveOrbitResults. Subtracting here as well
+    // lowers the limit on every re-export and can change the selected counter width.
+    if (fileProvidedIters == std::numeric_limits<IterType>::max()) {
+        throw FractalSharkSeriousException("The saved iteration limit leaves no room for z=0");
+    }
+    InitResults(RefOrbitCalc::ReuseMode::DontSaveForReuse, orbitX, orbitY, radius, fileProvidedIters, 0);
 
     if (laContent.IsPeriodic) {
         // TODO + 1?

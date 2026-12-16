@@ -58,10 +58,12 @@ theorem shrink {a b : Box} (h : Certified.Covers a b) {g : DirectPrecision.Retur
     (mul_le_mul_of_nonneg_left h.t.2 (Certified.nonneg _ _))) (step.trans ?_)⟩
   exact mul_le_mul_of_nonneg_right (sub_le_sub_left h.t.2 _) he
 
-theorem reduce {g : DirectPrecision.ReturnMap.Grid} {u : Certified.Norm g} {c y : Parameter} {ρ ε : ℚ}
+-- The corrected point x can differ from the expansion center c. In that
+-- case both off-center residual tests must survive the norm refinement.
+theorem reduce {g : DirectPrecision.ReturnMap.Grid} {u : Certified.Norm g} {c x y : Parameter} {ρ ε : ℚ}
     {p : ℕ} {b : Box} (good : Certified.run g u c ρ p p 0 initial = some b)
-    (pass : acceptPair g c b ρ ε c y = true) :
-    ∃ a, Disk.scan g c ρ p p 0 initial = some a ∧ a.d = b.d ∧ acceptPair g c a ρ ε c y = true := by
+    (pass : acceptPair g c b ρ ε x y = true) :
+    ∃ a, Disk.scan g c ρ p p 0 initial = some a ∧ a.d = b.d ∧ acceptPair g c a ρ ε x y = true := by
   simp only [acceptPair,Bool.and_eq_true] at pass ⊢
   obtain ⟨⟨test,hc⟩,hy⟩ := pass
   simp only [selfTest,decide_eq_true_eq] at test

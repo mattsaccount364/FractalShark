@@ -22,6 +22,7 @@
 #include "WPngImage/lodepng.h"
 
 #include <atomic>
+#include <bit>
 #include <chrono>
 #include <condition_variable>
 #include <cstdint>
@@ -235,6 +236,34 @@ TEST(FractalSharkLib_CustomPaletteLoadsRgb8MapsTransactionally)
     ASSERT_FALSE(static_cast<bool>(error));
 }
 
+TEST(FractalSharkLib_AutoRendererTransitions)
+{
+    // Compare at the exact production thresholds without rounding through a viewport.
+    MPIRPrecision precision{256};
+    const auto edge = [](double cutoff, bool gpu, RenderAlgorithmEnum below, RenderAlgorithmEnum at) {
+        const HighPrecision zoom{cutoff};
+        ASSERT_TRUE(Fractal::ResolveAutoRenderAlgorithm(zoom - HighPrecision{1}, gpu) == below);
+        ASSERT_TRUE(Fractal::ResolveAutoRenderAlgorithm(zoom, gpu) == at);
+        ASSERT_TRUE(Fractal::ResolveAutoRenderAlgorithm(zoom + HighPrecision{1}, gpu) == at);
+    };
+    edge(1e4, true, RenderAlgorithmEnum::Gpu1x32, RenderAlgorithmEnum::Gpu1x32PerturbedLAv2PO);
+    edge(1e9,
+         true,
+         RenderAlgorithmEnum::Gpu1x32PerturbedLAv2PO,
+         RenderAlgorithmEnum::Gpu1x32PerturbedLAv3);
+    edge(1e34,
+         true,
+         RenderAlgorithmEnum::Gpu1x32PerturbedLAv3,
+         RenderAlgorithmEnum::GpuHDRx32PerturbedLAv3);
+    edge(1e9, false, RenderAlgorithmEnum::Cpu64, RenderAlgorithmEnum::Cpu64PerturbedBLA);
+    edge(1e34,
+         false,
+         RenderAlgorithmEnum::Cpu64PerturbedBLA,
+         RenderAlgorithmEnum::Cpu64PerturbedBLAV2HDR);
+    constexpr RenderAlgorithmCompileTime<RenderAlgorithmEnum::Gpu1x32PerturbedLAv2PO> po{};
+    ASSERT_FALSE(RequiresLATable(po.Algorithm, po.LAv2));
+}
+
 TEST(FractalSharkLib_RenderAlgorithmMetadataIsIndexedAndPartitioned)
 {
     const size_t maxAlgorithm = static_cast<size_t>(RenderAlgorithmEnum::MAX);
@@ -309,6 +338,12 @@ TEST(FractalSharkLib_RecommendedSettingsAndOrbitParametersPreserveContracts)
 
     RecommendedSettings empty;
     ASSERT_THROWS(empty.GetPointZoomBBConverter(), FractalSharkSeriousException);
+    // Loading copies the decoded metadata to the caller before selecting the renderer.
+    const RecommendedSettings copied{settings};
+    empty = copied;
+    ASSERT_EQ(copied.GetPrecisionInBits(), uint64_t{256});
+    ASSERT_EQ(empty.GetPrecisionInBits(), uint64_t{256});
+    ASSERT_TRUE(empty.GetIterType() == IterTypeEnum::Bits64);
 
     OrbitParameterPack parameters;
     parameters.iterationLimit = std::numeric_limits<uint64_t>::max();
@@ -906,6 +941,78 @@ CheckGpuFeatureFinderRefinesPeriodTwo()
     ASSERT_TRUE(restored.GetFoundY() == feature.GetFoundY());
 }
 
+void
+WriteNewtonScalar(std::ostream &output, mpf_srcptr value)
+{
+    constexpr auto limbBits = std::numeric_limits<mp_limb_t>::digits;
+    const auto used = std::abs(value->_mp_size);
+    const int64_t exponent = (static_cast<int64_t>(value->_mp_exp) - used) * limbBits;
+    output << exponent << ' ' << value->_mp_size;
+    for (int i = 0; i < used; ++i)
+        output << ' ' << value->_mp_d[i];
+    output << '\n';
+}
+
+// Record the actual solver's c, z, first derivative and HDR curvature for every pass.
+// Never time the solve containing this file I/O as a performance trial. The internal
+// intervals end before serialization and include the existing CUDA synchronizations.
+class NewtonPassEvidence final : public FractalShark::ScopedNewtonStudy {
+    std::ofstream m_Out;
+    uint64_t m_Period;
+    size_t m_Passes{};
+
+public:
+    NewtonPassEvidence(const std::filesystem::path &directory, uint64_t period, uint64_t bits)
+        : m_Out{directory / ("gpu-" + std::to_string(period) + "-" + std::to_string(bits) + ".passes")},
+          m_Period{period}
+    {
+        ASSERT_TRUE(m_Out.good());
+        m_Out << "passes1 " << period << ' ' << bits << ' ' << std::numeric_limits<mp_limb_t>::digits
+              << '\n';
+    }
+
+    void
+    Record(const HpShark::NewtonPassMeasurements &sample,
+           uint64_t elapsedNs,
+           uint64_t bits,
+           uint32_t storage,
+           uint32_t active,
+           uint64_t start,
+           uint64_t completed,
+           const mpf_complex &parameter,
+           const mpf_complex &value,
+           const mpf_complex &slope,
+           const HDRFloat<double> &curvatureReal,
+           const HDRFloat<double> &curvatureImag) override
+    {
+        ASSERT_EQ(start, 0ull);
+        ASSERT_EQ(completed, m_Period);
+        ASSERT_TRUE(sample.Chunks > 0 && sample.LaunchNs > 0);
+        ASSERT_TRUE(sample.TablesNs + sample.SessionNs + sample.LaunchNs + sample.ProgressNs +
+                        sample.PublicationNs <=
+                    elapsedNs);
+        m_Out << "pass " << m_Passes++ << ' ' << bits << ' ' << storage << ' ' << active << ' ' << start
+              << ' ' << completed << ' ' << sample.Chunks << ' ' << sample.ReusedTables << ' '
+              << elapsedNs << ' ' << sample.TablesNs << ' ' << sample.SessionNs << ' ' << sample.LaunchNs
+              << ' ' << sample.ProgressNs << ' ' << sample.PublicationNs << '\n';
+        for (const auto *point : {&parameter, &value, &slope}) {
+            WriteNewtonScalar(m_Out, point->re);
+            WriteNewtonScalar(m_Out, point->im);
+        }
+        for (const auto &part : {curvatureReal, curvatureImag})
+            m_Out << part.getExp() << ' ' << std::bit_cast<uint64_t>(part.getMantissa()) << '\n';
+    }
+
+    void
+    Finish()
+    {
+        ASSERT_TRUE(m_Passes > 0);
+        m_Out << "end " << m_Passes << '\n';
+        m_Out.close();
+        ASSERT_TRUE(m_Out.good());
+    }
+};
+
 // Export integer limbs rather than rounded decimal strings. Include the
 // original seed and search radius so replay can check both root identity
 // and membership independently of the native verification return value.
@@ -923,15 +1030,7 @@ WriteRootEvidence(const std::filesystem::path &directory,
     std::filesystem::create_directories(directory);
     std::ofstream output(directory / ((backend == NRInnerLoopBackend::GPU ? "gpu-" : "cpu-") +
                                       std::to_string(period) + "-" + std::to_string(bits) + ".root"));
-    const auto write = [&](mpf_srcptr value) {
-        constexpr auto limbBits = std::numeric_limits<mp_limb_t>::digits;
-        const auto used = std::abs(value->_mp_size);
-        const int64_t exponent = (static_cast<int64_t>(value->_mp_exp) - used) * limbBits;
-        output << exponent << ' ' << value->_mp_size;
-        for (int i = 0; i < used; ++i)
-            output << ' ' << value->_mp_d[i];
-        output << '\n';
-    };
+    const auto write = [&](mpf_srcptr value) { WriteNewtonScalar(output, value); };
     output << "root1 " << period << ' ' << bits << ' ' << std::numeric_limits<mp_limb_t>::digits << '\n';
     write(x.backend());
     write(y.backend());
@@ -982,24 +1081,56 @@ CheckNewtonRefinementStudy(NRInnerLoopBackend backend)
         const auto run = [&](NRInnerLoopBackend method, mpf_complex &point) {
             FeatureSummary feature{x, y, radius, FeatureFinderMode::PT};
             feature.SetCandidate(x, y, period, HDRFloat<double>{}, radius * radius, scale, bits);
-            const auto start =
-                evidence ? std::chrono::steady_clock::time_point{} : std::chrono::steady_clock::now();
+            const auto start = std::chrono::steady_clock::now();
             const bool ok = finder.RefinePeriodicPoint_HighPrecision(
                 feature, method, NRCheckpointSavePolicy::PreserveExisting);
-            if (!evidence) {
-                const auto elapsed = std::chrono::steady_clock::now() - start;
-                FractalSharkLog::LogLine(__FILE__, __LINE__)
-                    << "Refinement period=" << period << " bits=" << bits
-                    << " backend=" << static_cast<int>(method) << " success=" << ok << " elapsed_ms="
-                    << std::chrono::duration_cast<std::chrono::milliseconds>(elapsed).count();
-            }
+            const auto solved = std::chrono::steady_clock::now();
             ASSERT_TRUE(ok);
             ASSERT_EQ(feature.GetPeriod(), period);
             mpf_set(point.re, feature.GetFoundX().backend());
             mpf_set(point.im, feature.GetFoundY().backend());
+            if (evidence)
+                return;
+
+            // The GPU includes its own isolation check. Charge the same search-region
+            // certificate to each CPU solve. The independent pair comparison below is
+            // a test assertion and is excluded from all three intervals.
+            const auto elapsed = solved - start;
+            std::chrono::steady_clock::duration check{};
+            if (backend == NRInnerLoopBackend::GPU && method != NRInnerLoopBackend::GPU) {
+                ScopedMpfComplex seed{bits};
+                mpf_set(seed.Value.re, x.backend());
+                mpf_set(seed.Value.im, y.backend());
+                const HighPrecision squared = radius * radius;
+                const auto before = std::chrono::steady_clock::now();
+                const auto result =
+                    FractalShark::Newton::VerifyRefinement(point,
+                                                           seed.Value,
+                                                           period,
+                                                           bits,
+                                                           squared.backend(),
+                                                           FractalShark::Newton::Isolation::SearchRegion,
+                                                           nullptr);
+                check = std::chrono::steady_clock::now() - before;
+                ASSERT_TRUE(result == FractalShark::Newton::Certificate::Verified);
+            }
+            FractalSharkLog::LogLine(__FILE__, __LINE__)
+                << "Refinement period=" << period << " bits=" << bits
+                << " backend=" << static_cast<int>(method) << " success=" << ok << " elapsed_ms="
+                << std::chrono::duration_cast<std::chrono::milliseconds>(elapsed).count()
+                << " additional_check_us="
+                << std::chrono::duration_cast<std::chrono::microseconds>(check).count() << " total_us="
+                << std::chrono::duration_cast<std::chrono::microseconds>(elapsed + check).count();
         };
-        run(backend, proposal.Value);
         if (evidence) {
+            if (backend == NRInnerLoopBackend::GPU) {
+                std::filesystem::create_directories(directory);
+                NewtonPassEvidence passes{directory, period, bits};
+                run(backend, proposal.Value);
+                passes.Finish();
+            } else {
+                run(backend, proposal.Value);
+            }
             run(backend == NRInnerLoopBackend::GPU ? NRInnerLoopBackend::CpuST
                                                    : NRInnerLoopBackend::CpuMT,
                 cpu.Value);
@@ -1009,11 +1140,33 @@ CheckNewtonRefinementStudy(NRInnerLoopBackend backend)
             return;
         }
         if (backend == NRInnerLoopBackend::GPU) {
-            run(NRInnerLoopBackend::CpuST, cpu.Value);
-            ASSERT_TRUE(FractalShark::Newton::Verify(proposal.Value, cpu.Value, period, bits, nullptr) ==
+            ScopedMpfComplex multi{bits};
+            // Trial zero warms all paths. Rotate the remaining three trials so every
+            // backend sees the same number of first, middle and last positions.
+            constexpr unsigned methods = 3;
+            for (unsigned trial = 0; trial <= methods; ++trial) {
+                FractalSharkLog::LogLine(__FILE__, __LINE__) << "Refinement trial=" << trial;
+                for (unsigned index = 0; index < methods; ++index) {
+                    switch ((trial + index) % methods) {
+                        case 0:
+                            run(backend, proposal.Value);
+                            break;
+                        case 1:
+                            run(NRInnerLoopBackend::CpuST, cpu.Value);
+                            break;
+                        case 2:
+                            run(NRInnerLoopBackend::CpuMT, multi.Value);
+                            break;
+                    }
+                }
+                for (const auto *other : {&cpu.Value, &multi.Value})
+                    ASSERT_TRUE(
+                        FractalShark::Newton::Verify(proposal.Value, *other, period, bits, nullptr) ==
                         FractalShark::Newton::Certificate::Verified);
+            }
             return;
         }
+        run(backend, proposal.Value);
 
         // On the real doubling center, the final MPIR subtraction can
         // discard a carry at the requested fractional precision. Check the

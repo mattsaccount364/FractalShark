@@ -1,3 +1,6 @@
+import FractalSharkProofs.ReferenceOrbit.LAv3Viewport
+import FractalSharkProofs.ReferenceOrbit.LAv3Jet
+import Std.Data.HashMap
 import FractalSharkProofs.ReferenceOrbit.GPU.Research.View
 import FractalSharkProofs.ReferenceOrbit.GPU.Research.RepairCosts
 
@@ -17,20 +20,7 @@ open GPU.Research.BuilderAccuracy
 def witnesses : List (ℕ × ℕ × ℕ) :=
   [(185,10,490099),(96,61,515592),(185,245,492389),(96,194,528596),(0,0,484125)]
 
-def preset (id : Nat) : IO (Array ℚ) := do
-  let raw ← IO.FS.readFile "../HpSharkFloatLib/FractalViewPresets.cpp"
-  let [_,a] := raw.splitOn s!"case {id}:" | throw (IO.userError "preset start")
-  let [sectionText,_] := a.splitOn s!"case {id+1}:" | throw (IO.userError "preset end")
-  let mut vals := #[]
-  for part in (sectionText.splitOn "HighPrecision{").drop 1 do
-    let value := ((part.splitOn "}").headD "").toList.filter
-      (fun ch => !ch.isWhitespace && ch != '"')
-    let [left,right] := (String.ofList value).splitOn "." | throw (IO.userError "decimal")
-    let some n := (left ++ right).toInt? | throw (IO.userError "digits")
-    vals := vals.push ((n:ℚ)/10^right.length)
-  if vals.size != 4 || vals[0]! ≥ vals[2]! || vals[1]! ≥ vals[3]! then
-    throw (IO.userError "preset layout")
-  return vals
+def preset := FractalSharkProofs.ReferenceOrbit.LAv3.Viewport.preset
 
 def corners := preset 11
 
@@ -237,7 +227,24 @@ def builders (dir : String) (view bits entries cap x y : Nat) : IO (Nat × Nat) 
   let some pair := named | throw (IO.userError "missing witness")
   return pair
 
-def checkBuilders (view p : Nat) (folder : Option String) (strict : Bool) : IO Unit := do
+-- A witness originally found in one builder/format is also an
+-- independent control for all the others. Match the exact row-major
+-- coordinates to the native buffers already CRC-checked by StudyAutoLA.
+def compareFormats (dir : String) (view cap x y direct : Nat) : IO Unit := do
+  let stem := s!"{dir}/native-{view}-256-{cap}-GpuHDRx"
+  for v in [2,3] do
+    let mut results := #[]
+    for scalar in ["32","2x32","64"] do
+      let bytes ← IO.FS.readBinFile s!"{stem}{scalar}PerturbedLAv{v}.bin"
+      if bytes.size != 256*256*8 || x ≥ 256 || y ≥ 256 then throw (IO.userError "native geometry")
+      let mut count := 0
+      for i in [:8] do count := count + (bytes[8*(256*y+x)+i]!.toNat <<< (8*i))
+      if count > cap then throw (IO.userError "native counter")
+      results := results.push count
+    let [a,b,c] := results.toList | throw (IO.userError "formats")
+    IO.println s!"  native v{v} 32/2x32/64={a}/{b}/{c} direct={direct} wideAgreeButWrong={b == c && b != direct}"
+
+def checkBuilders (view p : Nat) (folder native : Option String) (strict : Bool) : IO Unit := do
   let cases := builderCases view
   let (entries,cap,minBits) := match view with
     | 5 => (16046,4718592,896)
@@ -261,6 +268,7 @@ def checkBuilders (view p : Nat) (folder : Option String) (strict : Bool) : IO U
     let verdict := classify cap cap count clear
     IO.println s!"view={view} grid={p} pixel=({x},{y}) direct={repr verdict}"
     unless verdict == expected do throw (IO.userError "missing independent witness")
+    if let some dir := native then compareFormats dir view cap x y count
     if let some dir := folder then
       let (a,b) ← builders dir view bits entries cap x y
       IO.println s!"  v2={a} v3={b} v2Correct={a == count} v3Correct={b == count}"
@@ -402,8 +410,136 @@ def repairTrial (refs : Array Point) (dc target : Point) (cuts : Array Cut)
   let result := resumeAt refs target p stop ⟨completed,cursor,decode p delta,none⟩
   return if result < stop then some result else none
 
+-- Build the coefficients once per distinct (cursor,length), including
+-- the entire return interval used by AT. This is a storage-sensitivity
+-- study on an archived itinerary. It does not predict changed resets.
+structure Coefficients where
+  a : Point
+  b : Point
+  xx : Point
+  xy : Point
+  yy : Point
+  deriving Inhabited
+
+def rowCoefficients (refs : Array Point) (p start span : Nat) : Coefficients := Id.run do
+  let one : Point := ⟨scale p,0⟩
+  let mut r : Coefficients := ⟨one,one,zero,zero,zero⟩
+  for i in [start+1:start+span] do
+    let project := fun x => narrow (p-1) (cmul refs[i]! x)
+    r := ⟨project r.a,plus (project r.b) one,
+      plus (project r.xx) (narrow p (cmul r.a r.a)),
+      plus (project r.xy) (narrow (p-1) (cmul r.a r.b)),
+      plus (project r.yy) (narrow p (cmul r.b r.b))⟩
+  return r
+
+-- The three bits of a mask select the x², xy and y² monomials.
+-- Test all submasks with exactly the same recorded traversal. No
+-- decisions about row eligibility or table construction use the oracle.
+def mask (i : Nat) : LAv3.Jet.Mask := ⟨i.testBit 0,i.testBit 1,i.testBit 2⟩
+
+def alternatives : List (Nat × Nat) :=
+  [(0,0),(7,0),(0,7),(7,7),(0,1),(0,2),(0,4),(0,3),(0,5),(0,6)]
+
+def trim (keep : Nat) (z : Point) : Point :=
+  ⟨LAv3.Jet.trim keep z.x,LAv3.Jet.trim keep z.y⟩
+
+-- Independently vary reference loads, offset, the two original
+-- coefficients, the extra coefficient and the arithmetic/state grid.
+structure Widths where
+  reference : Nat
+  offset : Nat
+  linear : Nat
+  quadratic : Nat
+  arithmetic : Nat
+
+def uniform (n : Nat) : Widths := ⟨n,n,n,n,n⟩
+
+def combinations : List Widths :=
+  let one := uniform 24
+  let two := uniform 53
+  [one,two,{two with reference := 24},{two with offset := 24},
+    {two with linear := 24},{two with quadratic := 24},{two with arithmetic := 24},
+    {one with reference := 53},{one with offset := 53},{one with linear := 53},
+    {one with quadratic := 53},{one with arithmetic := 53},
+    {two with reference := 24,quadratic := 24},
+    {two with offset := 24,quadratic := 24},
+    {two with linear := 24,quadratic := 24},
+    {two with quadratic := 16},{two with quadratic := 12},{two with quadratic := 8}] ++
+  [28,32,36,40,44,48].map uniform
+
+def jump (p : Nat) (w : Widths) (m : LAv3.Jet.Mask) (r : Coefficients) (z delta dc : Point) :=
+  let round := trim w.arithmetic
+  let mulQ := fun a b => round (narrow p (cmul a b))
+  let addQ := fun a b => round (plus a b)
+  let u := mulQ delta (addQ (plus (trim w.reference z) (trim w.reference z)) delta)
+  let ax := if m.xx then addQ (trim w.linear r.a) (mulQ (trim w.quadratic r.xx) u) else trim w.linear r.a
+  let a := if m.xy then addQ ax (mulQ (trim w.quadratic r.xy) dc) else ax
+  let b := if m.yy then addQ (trim w.linear r.b) (mulQ (trim w.quadratic r.yy) dc) else trim w.linear r.b
+  addQ (mulQ a u) (mulQ b dc)
+
+-- Opaque controls and the exact decimal input are kept separate. The
+-- suffix always uses the high-precision reference, even on a miss.
+def jetTrial (refs : Array Point) (target dc : Point) (cuts : Array Cut)
+    (coeffs : Array Coefficients) (p stop : Nat) (w : Widths) (policy : Nat × Nat) :
+    Option (Nat × Nat) := Id.run do
+  let mut delta := zero
+  let mut cursor := 0
+  let mut completed := 0
+  let mut charged := 0
+  for cut in cuts, row in coeffs do
+    let finish := cursor+(cut.n-completed)
+    let m := mask (if cursor == 0 && finish+1 == refs.size then policy.1 else policy.2)
+    charged := charged + m.cells
+    delta := jump p w m row refs[cursor]! delta (trim w.offset dc)
+    if size delta > (32 <<< p) then return none
+    if cut.cursor == 0 then delta := trim w.arithmetic (plus (trim w.reference refs[finish]!) delta)
+    cursor := cut.cursor
+    completed := cut.n
+  let result := resumeAt refs target p stop ⟨completed,cursor,decode p delta,none⟩
+  return if result < stop then some (result,charged) else none
+
+def jets (refs : Array Point) (p stop expected : Nat) (mixed : Bool) (cuts : Array Cut)
+    (k native exactOffset : Point) (saved : Std.HashMap (Nat × Nat) Coefficients) :
+    IO (Std.HashMap (Nat × Nat) Coefficients) := do
+  let mut coeffs := #[]
+  let mut cursor := 0
+  let mut completed := 0
+  let mut cache := saved
+  for cut in cuts do
+    let span := cut.n-completed
+    let key := (cursor,span)
+    if span == 0 || cursor+span ≥ refs.size || (cut.cursor != 0 && cut.cursor != cursor+span) then
+      throw (IO.userError "invalid jump interval")
+    if !cache.contains key then cache := cache.insert key (rowCoefficients refs p cursor span)
+    coeffs := coeffs.push cache[key]!
+    cursor := cut.cursor
+    completed := cut.n
+  IO.println s!"  visits={cuts.size} uniqueThroughPixel={cache.size} masks(period,inner)={alternatives}"
+  if mixed then
+    for w in combinations do
+      let trial := fun (m : Nat) =>
+        (jetTrial refs k native cuts coeffs p stop w (0,m)).map (·.1)
+      let a := trial 0
+      let b := trial 1
+      IO.println s!"  ref/dc/lin/square/eval={w.reference}/{w.offset}/{w.linear}/{w.quadratic}/{w.arithmetic} linear={a} square={b} match={a == some expected}/{b == some expected}"
+    (← IO.getStdout).flush
+    return cache
+  for keep in [24,48,53,64,96,0] do
+    for recorded in [true,false] do
+      let dc := if recorded then native else exactOffset
+      let mut results := #[]
+      let mut charges := #[]
+      for policy in alternatives do
+        let ans := jetTrial refs k dc cuts coeffs p stop (uniform keep) policy
+        results := results.push (ans.map (·.1))
+        charges := charges.push (ans.map (·.2))
+      let matchesDirect := results.map (· == some expected)
+      IO.println s!"  keep={keep} nativeDc={recorded} results={results} matches={matchesDirect} products={charges}"
+    (← IO.getStdout).flush
+  return cache
+
 inductive RowMode where
-  | summary | deep | strict | repair
+  | summary | deep | strict | repair | jet | mix
   deriving BEq
 
 def checkRows (path : String) (p : ℕ) (mode : RowMode) : IO Unit := do
@@ -422,6 +558,7 @@ def checkRows (path : String) (p : ℕ) (mode : RowMode) : IO Unit := do
     d := deriv p refs.back! d
     refs := refs.push (update p center refs.back!)
   IO.println s!"{path} grid={p}"
+  let mut cache : Std.HashMap (Nat × Nat) Coefficients := {}
   for (x,y,expected) in witnesses do
     let (kind,v) ← numbers (← f.getLine)
     unless kind == "pixel" && v.size == 6 && v[0]! == x && v[1]! == y do
@@ -516,11 +653,15 @@ def checkRows (path : String) (p : ℕ) (mode : RowMode) : IO Unit := do
         break
       | _ => throw (IO.userError s!"unknown event {event}")
     let k := encode p c
-    let stop := max n expected + 256
+    -- A continuation that cannot resolve within the extra budget
+    -- is a miss. Do not use the independently checked count to stop.
+    let stop := min cap (n+512)
     let resumed := resumeAt refs k p stop cuts.back!
     IO.println s!"{x},{y} AT={atEnd} rows={rows} handoff={cuts.back!.n} count={n} exactTail={resumed} direct={expected}"
     (← IO.getStdout).flush
     if mode == .strict && n != expected then throw (IO.userError s!"wrong count at ({x},{y})")
+    if mode == .jet || mode == .mix then
+      cache ← jets refs p stop expected (mode == .mix) cuts k (encode p dc) (encode p exact) cache
     if mode == .repair then
       for keep in [true,false] do
         for method in [Method.linear,.split 64,.quadratic,.scalar] do
@@ -556,11 +697,11 @@ end PixelStudy
 
 def main (args : List String) : IO Unit := do
   if let mode :: view :: bits :: rest := args then
-    if ["--witnesses","--builders","--require-v2"].contains mode then
+    if ["--witnesses","--builders","--require-v2","--formats"].contains mode then
       let some [v,p] := [view,bits].mapM String.toNat? | throw (IO.userError "arguments")
-      unless rest.length == (if mode == "--witnesses" then 0 else 1) do
-        throw (IO.userError "expected --witnesses VIEW GRID or --builders|--require-v2 VIEW GRID DIR")
-      PixelStudy.checkBuilders v p rest.head? (mode == "--require-v2")
+      unless rest.length == (if mode == "--witnesses" then 0 else if mode == "--formats" then 2 else 1) do
+        throw (IO.userError "expected --witnesses VIEW GRID or --builders|--require-v2 VIEW GRID DIR or --formats VIEW GRID REPLAY NATIVE")
+      PixelStudy.checkBuilders v p rest.head? rest[1]? (mode == "--require-v2")
       return
   if let ["--paired",dir,view,bits,cap] := args then
     let some [v,p,n] := [view,bits,cap].mapM String.toNat? | throw (IO.userError "arguments")
@@ -570,6 +711,12 @@ def main (args : List String) : IO Unit := do
   if let ["--require-correct",path] := args then
     PixelStudy.checkRows path 3008 .strict
     return
+  if let [opt,path,bits] := args then
+    if opt == "--jets" || opt == "--mix" then
+      let some p := bits.toNat? | throw (IO.userError "grid")
+      if p < 2752 || p > 16384 then throw (IO.userError "grid out of range")
+      PixelStudy.checkRows path p (if opt == "--mix" then .mix else .jet)
+      return
   if let ["--repair",path,bits] := args then
     let some p := bits.toNat? | throw (IO.userError "grid")
     if p < 2752 || p > 16384 then throw (IO.userError "grid out of range")

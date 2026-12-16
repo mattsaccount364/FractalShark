@@ -86,7 +86,7 @@ or manually choose among many rendering paths (see \cref{subsec:auto-algorithm} 
   \item The current linear approximation (LA~v2) pipelines, including full rendering,
         linear-approximation-only, and perturbation-only variants
         (\cref{sec:la-v2-perturb}).
-  \item Explicit LA~v3 GPU modes that change the construction of stage
+  \item LA~v3 GPU modes that change the construction of stage
         boundaries and the transition to individual updates
         (\cref{subsec:la-v3-renderer}).
   \item Reference-compression–aware algorithms, including Imagina-compatible
@@ -98,11 +98,11 @@ or manually choose among many rendering paths (see \cref{subsec:auto-algorithm} 
 Many of these modes are exposed explicitly for testing and comparison, and
 not all are intended as default or production-quality paths.
 
-LA~v2 is the primary deep-zoom approximation path. Its nonlinear
-input preparation and adaptive stage boundaries address limitations
-of BLA~v1 (\cref{sec:la-v2-motivation}). Automatic selection can still
-use other algorithms at shallower zooms, including BLA~v1 in the CPU
-fallback tiers.
+Automatic selection uses LA~v3 for deep GPU rendering and LA~v2
+for deep CPU rendering (\cref{subsec:auto-algorithm}). Both use
+nonlinear input preparation and adaptive stage boundaries to address
+limitations of BLA~v1 (\cref{sec:la-v2-motivation}). The CPU fallback
+retains BLA~v1 at intermediate depths.
 
 \paragraph{Linear approximation configuration.}
 Linear approximation behavior can be configured for multithreaded or

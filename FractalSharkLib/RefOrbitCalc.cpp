@@ -29,6 +29,7 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <cmath>
 #include <fstream>
 #include <iomanip>
 #include <limits>
@@ -3797,6 +3798,10 @@ RefOrbitCalc::DiffOrbit(CompressToDisk compression,
         using decl2 = decltype(*results2);
         if constexpr (std::is_same_v<decl1, decl2> && !Introspection::IsDblFlt<decl1>() &&
                       !Introspection::IsDblFlt<decl2>()) {
+            if (!results1 || !results2) {
+                FractalSharkLog::Write("Cannot compare a location without an orbit", __FILE__, __LINE__);
+                return;
+            }
             results1->DiffOrbit(*results2, outFile);
         } else {
             FractalSharkLog::Write("Error diffing orbits: Different types", __FILE__, __LINE__);
@@ -3888,8 +3893,7 @@ RefOrbitCalc::SaveOrbitResults(const PerturbationResults<IterType, T, PExtras> &
 void
 RefOrbitCalc::SaveOrbitResults(std::wstring imagFilename) const
 {
-    // In this case, there's no orbit.  Instead, save only the location.
-    // This path is only relevant with double/float precision and shallow depths.
+    // A location can be saved before the first reference is available, even at HDR zooms.
 
     std::ofstream file(Environment::ToFsPath(imagFilename), std::ios::binary);
     if (!file.is_open()) {
@@ -3906,21 +3910,20 @@ RefOrbitCalc::SaveOrbitResults(std::wstring imagFilename) const
     HighPrecision orbitX, orbitY;
 
     {
-        Imagina::HRReal halfH{};
-
-        auto minX = m_Fractal.GetMinX();
-        auto maxX = m_Fractal.GetMaxX();
-        auto minY = m_Fractal.GetMinY();
-        auto maxY = m_Fractal.GetMaxY();
+        const auto minX = m_Fractal.GetMinX();
+        const auto maxX = m_Fractal.GetMaxX();
+        const auto minY = m_Fractal.GetMinY();
+        const auto maxY = m_Fractal.GetMaxY();
 
         PointZoomBBConverter zoomConverter{
             minX, minY, maxX, maxY, PointZoomBBConverter::TestMode::Enabled};
 
-        const double radiusY{double{maxY - minY} / double{2.0}};
+        // Preserve the exponent until the file's extended-range conversion. A double
+        // intermediate would write a zero radius for a deep location such as View 11.
+        const Imagina::HRReal halfH{(maxY - minY) / HighPrecision{2}};
         orbitX = zoomConverter.GetPtX();
         orbitY = zoomConverter.GetPtY();
 
-        halfH = Imagina::HRReal{radiusY};
         file.write(reinterpret_cast<const char *>(&halfH), sizeof(Imagina::HRReal));
         file.flush();
     }
@@ -3995,6 +3998,12 @@ RefOrbitCalc::LoadOrbit(ImaginaSettings imaginaSettings,
 
     auto lambda = [&](auto &ptr) -> const PerturbationResultsBase * {
         const auto *retval = ptr.get();
+        // Location-only files have no orbit to publish. Do not insert a null
+        // reference into the cache traversed by subsequent render requests.
+        if (retval == nullptr) {
+            ResetLastUsedOrbit();
+            return nullptr;
+        }
         if (GetReferencePrecisionOverride() == 0) {
             m_LastUsedRefOrbit = retval;
         } else {
@@ -4109,105 +4118,49 @@ RefOrbitCalc::LoadOrbitConst(CompressToDisk compression,
                              RecommendedSettings *recommendedSettings) const
 {
 
+    // DiffOrbit also needs the saved iteration width, even though it does not return a
+    // renderer recommendation. Decode the file once and use the same metadata in both paths.
+    RecommendedSettings localSettings{};
+    auto &settings = recommendedSettings ? *recommendedSettings : localSettings;
     OrbitParameterPack params{};
+    LoadOrbitConstInternal(params, compression, imagFilename, &settings);
 
-    LoadOrbitConstInternal(params, compression, imagFilename, recommendedSettings);
+    const auto load = [&]<RenderAlgorithmEnum Algorithm>() -> AwesomeVariantUniquePtr {
+        settings.SetRenderAlgorithm(GetRenderAlgorithmTupleEntry(Algorithm));
+        if (params.m_OrbitType != OrbitParameterPack::IncludedOrbit::OrbitIncluded)
+            return {};
 
-    // Depending on the header, read the rest of the file and determine the type
-    // Extended range implies the use of HDR types
-
-    auto TypeHelper = [&]<typename IterType, typename T, PerturbExtras PExtrasDest>()
-        -> std::unique_ptr<PerturbationResults<IterType, T, PExtrasDest>> {
-        auto results = std::make_unique<PerturbationResults<IterType, T, PerturbExtras::MaxCompression>>(
-            AddPointOptions::EnableWithoutSave, GetNextGenerationNumber());
-
-        // The range of params.iterationLimit should already be checked
-        // so we can safely cast it to IterType
-        results->LoadOrbitBin(std::move(params.orbitX),
-                              std::move(params.orbitY),
-                              static_cast<IterType>(params.iterationLimit),
-                              params.halfH,
-                              *params.file);
-
-        auto decompressedResults = results->template DecompressMax<PExtrasDest>(
-            m_Fractal.GetCompressionErrorExp(Fractal::CompressionError::Low), GetNextGenerationNumber());
-        return decompressedResults;
+        // The file records the scalar format independently of the iteration counter width.
+        // Use the recommended renderer's scalar for both decompression and subsequent reuse.
+        const auto decode = [&]<typename IterType>() -> AwesomeVariantUniquePtr {
+            using T = typename RenderAlgorithmCompileTime<Algorithm>::MainType;
+            auto results =
+                std::make_unique<PerturbationResults<IterType, T, PerturbExtras::MaxCompression>>(
+                    AddPointOptions::EnableWithoutSave, GetNextGenerationNumber());
+            results->LoadOrbitBin(std::move(params.orbitX),
+                                  std::move(params.orbitY),
+                                  static_cast<IterType>(params.iterationLimit),
+                                  params.halfH,
+                                  *params.file);
+            return results->template DecompressMax<PerturbExtras::Disable>(
+                m_Fractal.GetCompressionErrorExp(Fractal::CompressionError::Low),
+                GetNextGenerationNumber());
+        };
+        if (settings.GetIterType() == IterTypeEnum::Bits64)
+            return decode.template operator()<uint64_t>();
+        return decode.template operator()<uint32_t>();
     };
 
-    AwesomeVariantUniquePtr retval;
-    auto CombinedHelper =
-        [&]<RenderAlgorithmEnum Algorithm, typename IterType, typename T, PerturbExtras PExtrasDest>() {
-            if (recommendedSettings != nullptr) {
-                recommendedSettings->SetRenderAlgorithm(GetRenderAlgorithmTupleEntry(Algorithm));
-            }
-
-            if (params.m_OrbitType == OrbitParameterPack::IncludedOrbit::OrbitIncluded) {
-                retval = TypeHelper.template operator()<IterType, T, PerturbExtras::Disable>();
-            } else {
-                // TODO use monostate?
-                retval = {};
-            }
-        };
-
+    // LoadOrbitConstInternal has validated both supported file signatures.
+    const bool isDouble = params.fileHeader.Magic == Imagina::IMMagicNumber;
     if (params.extendedRange) {
-        if (params.fileHeader.Magic == Imagina::IMMagicNumber) {
-            if (recommendedSettings->GetIterType() == IterTypeEnum::Bits64) {
-                CombinedHelper.operator()<RenderAlgorithmEnum::GpuHDRx64PerturbedLAv2,
-                                          uint64_t,
-                                          HDRFloat<double>,
-                                          PerturbExtras::Disable>();
-            } else {
-                CombinedHelper.operator()<RenderAlgorithmEnum::GpuHDRx64PerturbedLAv2,
-                                          uint32_t,
-                                          HDRFloat<double>,
-                                          PerturbExtras::Disable>();
-            }
-        } else if (params.fileHeader.Magic == Imagina::SharksMagicNumber) {
-            if (recommendedSettings->GetIterType() == IterTypeEnum::Bits64) {
-                CombinedHelper.operator()<RenderAlgorithmEnum::GpuHDRx32PerturbedLAv2,
-                                          uint64_t,
-                                          HDRFloat<float>,
-                                          PerturbExtras::Disable>();
-            } else {
-                CombinedHelper.operator()<RenderAlgorithmEnum::GpuHDRx32PerturbedLAv2,
-                                          uint32_t,
-                                          HDRFloat<float>,
-                                          PerturbExtras::Disable>();
-            }
-        } else {
-            throw FractalSharkSeriousException("Invalid file format");
-        }
-    } else {
-        if (params.fileHeader.Magic == Imagina::IMMagicNumber) {
-            if (recommendedSettings->GetIterType() == IterTypeEnum::Bits64) {
-                CombinedHelper.operator()<RenderAlgorithmEnum::Gpu1x64PerturbedLAv2,
-                                          uint64_t,
-                                          double,
-                                          PerturbExtras::Disable>();
-            } else {
-                CombinedHelper.operator()<RenderAlgorithmEnum::Gpu1x64PerturbedLAv2,
-                                          uint32_t,
-                                          double,
-                                          PerturbExtras::Disable>();
-            }
-        } else if (params.fileHeader.Magic == Imagina::SharksMagicNumber) {
-            if (recommendedSettings->GetIterType() == IterTypeEnum::Bits64) {
-                CombinedHelper.operator()<RenderAlgorithmEnum::Gpu1x32PerturbedLAv2,
-                                          uint64_t,
-                                          float,
-                                          PerturbExtras::Disable>();
-            } else {
-                CombinedHelper.operator()<RenderAlgorithmEnum::Gpu1x32PerturbedLAv2,
-                                          uint32_t,
-                                          float,
-                                          PerturbExtras::Disable>();
-            }
-        } else {
-            throw FractalSharkSeriousException("Invalid file format");
-        }
+        if (isDouble)
+            return load.operator()<RenderAlgorithmEnum::GpuHDRx64PerturbedLAv3>();
+        return load.operator()<RenderAlgorithmEnum::GpuHDRx32PerturbedLAv3>();
     }
-
-    return retval;
+    if (isDouble)
+        return load.operator()<RenderAlgorithmEnum::Gpu1x64PerturbedLAv3>();
+    return load.operator()<RenderAlgorithmEnum::Gpu1x32PerturbedLAv3>();
 }
 
 void
@@ -4230,18 +4183,24 @@ RefOrbitCalc::LoadOrbitConstInternal(OrbitParameterPack &params,
     }
 
     // Read the header to determine the type
-    Imagina::IMFileHeader fileHeader;
+    Imagina::IMFileHeader fileHeader{};
     file->read(reinterpret_cast<char *>(&fileHeader), sizeof(fileHeader));
 
-    if (fileHeader.Magic != Imagina::IMMagicNumber && fileHeader.Magic != Imagina::SharksMagicNumber) {
-
+    if (!*file ||
+        (fileHeader.Magic != Imagina::IMMagicNumber && fileHeader.Magic != Imagina::SharksMagicNumber)) {
         throw FractalSharkSeriousException("Invalid file format");
     }
 
     // Seek to the location offset to read precision information
     file->seekg(fileHeader.LocationOffset);
-    Imagina::HRReal halfH;
+    Imagina::HRReal halfH{};
     file->read(reinterpret_cast<char *>(&halfH), sizeof(Imagina::HRReal));
+    // Older location-only files may contain a zero after underflow. Reject invalid
+    // radii before using the exponent for MPIR precision or taking the reciprocal.
+    if (!*file || !std::isfinite(halfH.getMantissa()) || halfH.getMantissa() <= 0 ||
+        halfH.getExp() == std::numeric_limits<int64_t>::min()) {
+        throw FractalSharkSeriousException("Invalid saved orbit radius");
+    }
 
     // Based on the precision of halfH, determine the type
     uint64_t precision = -std::min(static_cast<int64_t>(0), static_cast<int64_t>(halfH.getExp())) +

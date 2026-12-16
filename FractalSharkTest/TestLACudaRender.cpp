@@ -19,6 +19,7 @@
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <string>
 #include <string_view>
 #include <vector>
 
@@ -239,8 +240,200 @@ MeasureLAv3()
     }
 }
 
+// End-to-end timing includes synchronization and the iteration readback. Saving the PNG
+// and extracting the uncolored counts are deliberately outside the timed interval.
+struct NativeFrame {
+    uint64_t PrepareNs;
+    uint64_t RenderNs;
+    std::vector<uint64_t> Counts;
+};
+
+NativeFrame
+CaptureNativeFrame(Fractal &fractal)
+{
+    fractal.GetRenderPool()->Drain();
+    fractal.ForceRecalc();
+    const auto start = std::chrono::steady_clock::now();
+    fractal.PrepareReferenceForCurrentView();
+    const auto prepared = std::chrono::steady_clock::now();
+    fractal.CalcFractal(true);
+    const auto done = std::chrono::steady_clock::now();
+    ASSERT_FALSE(fractal.GetStopCalculating());
+    ASSERT_EQ(fractal.SaveCurrentFractal(L"native.png", true, SaveOverwritePolicy::SkipExisting), 0);
+    fractal.CleanupThreads(true);
+    ASSERT_TRUE(std::filesystem::remove("native.png"));
+    const auto nanos = [](auto interval) -> uint64_t {
+        return std::chrono::duration_cast<std::chrono::nanoseconds>(interval).count();
+    };
+    NativeFrame result{nanos(prepared - start), nanos(done - prepared), {}};
+    const auto &pixels = fractal.GetCurIters();
+    const size_t width = fractal.GetRenderWidth();
+    const size_t height = fractal.GetRenderHeight();
+    result.Counts.reserve(width * height);
+    for (size_t y = 0; y < height; ++y)
+        for (size_t x = 0; x < width; ++x)
+            result.Counts.push_back(pixels.GetItersArrayValSlow(x, y));
+    return result;
+}
+
+void
+CheckAutoRendering()
+{
+    RenderDirectory directory;
+    MPIRPrecision restore(HighPrecision::defaultPrecisionInBits());
+    constexpr unsigned side = 32;
+    Fractal fractal{side, side, nullptr, false, UINT64_MAX, true, GpuMode::Auto};
+    fractal.GetRenderPool()->Drain();
+    ASSERT_FALSE(fractal.GpuBypassed());
+    fractal.SetResultsAutosave(AddPointOptions::DontSave);
+    fractal.SetPerturbationAlg(RefOrbitCalc::PerturbationAlg::STPeriodicity);
+    const auto choose = [&](RenderAlgorithmEnum algorithm) {
+        ASSERT_TRUE(fractal.SetRenderAlgorithm(GetRenderAlgorithmTupleEntry(algorithm)));
+    };
+
+    // Keep the calculator alive through transitions in both directions, as for a movie.
+    // A fixed center outside the set keeps even the deepest threshold checks inexpensive.
+    const auto check = [&](double zoom, RenderAlgorithmEnum expected) {
+        choose(RenderAlgorithmEnum::AUTO);
+        const PointZoomBBConverter box{HighPrecision{-0.75},
+                                       HighPrecision{0.1},
+                                       HighPrecision{zoom},
+                                       PointZoomBBConverter::TestMode::Disabled};
+        fractal.SetOfflineView(box);
+        fractal.SetNumIterations<uint64_t>(2048);
+        ASSERT_TRUE(fractal.GetRenderAlgorithm() == expected);
+        const auto automatic = CaptureNativeFrame(fractal);
+        std::string summary;
+        std::string details;
+        fractal.GetRenderDetails(summary, details, false);
+        ASSERT_TRUE(
+            summary.contains(IsLAv3(expected) ? "LA construction = v3" : "LA construction = none"));
+        choose(expected);
+        ASSERT_TRUE(CaptureNativeFrame(fractal).Counts == automatic.Counts);
+    };
+    for (const auto width : {IterTypeEnum::Bits32, IterTypeEnum::Bits64}) {
+        fractal.SetIterType(width);
+        check(1e3, RenderAlgorithmEnum::Gpu1x32);
+        check(1e6, RenderAlgorithmEnum::Gpu1x32PerturbedLAv2PO);
+        check(1e15, RenderAlgorithmEnum::Gpu1x32PerturbedLAv3);
+        check(1e40, RenderAlgorithmEnum::GpuHDRx32PerturbedLAv3);
+        check(1e12, RenderAlgorithmEnum::Gpu1x32PerturbedLAv3);
+        check(1e5, RenderAlgorithmEnum::Gpu1x32PerturbedLAv2PO);
+
+        // Require an actual hierarchy and a nonuniform deep image, including a forced
+        // switch through v2 so a stale compatible-looking upload cannot pass unnoticed.
+        fractal.View(5, false);
+        fractal.SetIterType(width);
+        fractal.ResetDimensions(side, side, 1);
+        fractal.SetNumIterations<uint64_t>(100'000);
+        choose(RenderAlgorithmEnum::GpuHDRx32PerturbedLAv3);
+        const auto explicitV3 = CaptureNativeFrame(fractal);
+        ASSERT_TRUE(std::ranges::min(explicitV3.Counts) != std::ranges::max(explicitV3.Counts));
+        choose(RenderAlgorithmEnum::GpuHDRx32PerturbedLAv2);
+        CaptureNativeFrame(fractal);
+        choose(RenderAlgorithmEnum::AUTO);
+        ASSERT_TRUE(fractal.GetRenderAlgorithm() == RenderAlgorithmEnum::GpuHDRx32PerturbedLAv3);
+        ASSERT_TRUE(CaptureNativeFrame(fractal).Counts == explicitV3.Counts);
+        RefOrbitDetails details;
+        fractal.GetSomeDetails(details);
+        ASSERT_TRUE(details.LASize > 0);
+    }
+
+    // With no feature selected, setup stops immediately after choosing its renderer.
+    choose(RenderAlgorithmEnum::GpuHDRx32PerturbedLAv2);
+    fractal.AutoZoom<Fractal::AutoZoomHeuristic::FeatureNoSave>(0, 0);
+    fractal.GetRenderPool()->Drain();
+    ASSERT_TRUE(fractal.GetRenderAlgorithm() == RenderAlgorithmEnum::GpuHDRx32PerturbedLAv3);
+}
+
+// Use the actual renderer, including each version's native traversal. In contrast, the
+// panel replay below deliberately holds traversal fixed to isolate builder differences.
+void
+CompareNativeRenderers(unsigned view)
+{
+    if (!BenchmarkRequested("FS_LA_BENCH"))
+        return;
+    const auto &options = TestFramework::CurrentOptions();
+    ASSERT_TRUE(!options.OutputDirectory.empty());
+    const auto directory = std::filesystem::absolute(options.OutputDirectory);
+    std::filesystem::create_directories(directory);
+    RenderDirectory scratch;
+    MPIRPrecision restore(HighPrecision::defaultPrecisionInBits());
+    const int side = BenchmarkRequested("FS_LA_REPLAY") ? 256 : 128;
+    Fractal fractal{side, side, nullptr, false, UINT64_MAX, true, GpuMode::Auto};
+    fractal.GetRenderPool()->Drain();
+    ASSERT_FALSE(fractal.GpuBypassed());
+    fractal.SetResultsAutosave(AddPointOptions::DontSave);
+    fractal.SetPerturbationAlg(RefOrbitCalc::PerturbationAlg::Auto);
+    fractal.View(view, false);
+    fractal.SetIterType(IterTypeEnum::Bits32);
+    fractal.ResetDimensions(side, side, 1);
+    if (BenchmarkRequested("FS_LA_SMOKE"))
+        fractal.SetNumIterations<uint32_t>(8192);
+    else if (!BenchmarkRequested("FS_LA_DEFAULT"))
+        fractal.SetNumIterations<uint32_t>(BenchmarkRequested("FS_LA_LONG") ? 16'000'000 : 1'000'000);
+    const auto limit = fractal.GetNumIterations<uint32_t>();
+    const auto stem =
+        "native-" + std::to_string(view) + "-" + std::to_string(side) + "-" + std::to_string(limit);
+    std::ofstream timings(directory / (stem + ".txt"));
+    timings << "algorithm trial warm prepareNs renderNs rows entries period capped crc\n";
+    const auto pair = [&](RenderAlgorithmEnum v2, RenderAlgorithmEnum v3) {
+        std::vector<uint64_t> oldPixels, newPixels;
+        // Four measured pairs in alternating order, preceded by unpriced warmups.
+        constexpr unsigned pairs = 4;
+        for (unsigned trial = 0; trial <= pairs; ++trial) {
+            for (unsigned index = 0; index < 2; ++index) {
+                const bool latest = (index + trial) % 2 == 1;
+                const auto algorithm = latest ? v3 : v2;
+                auto &expected = latest ? newPixels : oldPixels;
+                const auto selected = GetRenderAlgorithmTupleEntry(algorithm);
+                ASSERT_TRUE(fractal.SetRenderAlgorithm(selected));
+                fractal.ClearPerturbationResults(RefOrbitCalc::PerturbationResultType::All);
+                for (const bool warm : {false, true}) {
+                    const auto frame = CaptureNativeFrame(fractal);
+                    ASSERT_TRUE(fractal.GetRenderAlgorithm() == algorithm);
+                    RefOrbitDetails details;
+                    fractal.GetSomeDetails(details);
+                    ASSERT_TRUE(details.UncompressedIters > 0);
+                    const auto bytes = frame.Counts.size() * sizeof(uint64_t);
+                    if (expected.empty()) {
+                        expected = frame.Counts;
+                        const auto path = directory / (stem + "-" + selected.AlgorithmStr + ".bin");
+                        std::ofstream raw(path, std::ios::binary);
+                        raw.write(reinterpret_cast<const char *>(expected.data()), bytes);
+                        raw.close();
+                        ASSERT_TRUE(raw.good());
+                    }
+                    ASSERT_TRUE(expected == frame.Counts);
+                    timings << selected.AlgorithmStr << ' ' << trial << ' ' << warm << ' '
+                            << frame.PrepareNs << ' ' << frame.RenderNs << ' ' << details.LASize << ' '
+                            << details.UncompressedIters << ' ' << details.InternalPeriodMaybeZero << ' '
+                            << std::count(expected.begin(), expected.end(), limit) << ' '
+                            << Crc64::ToHex(Crc64::Compute(expected.data(), bytes)) << '\n';
+                }
+            }
+        }
+        ASSERT_TRUE(fractal.SetRenderAlgorithm(GetRenderAlgorithmTupleEntry(RenderAlgorithmEnum::AUTO)));
+        if (fractal.GetRenderAlgorithm() == v3)
+            ASSERT_TRUE(CaptureNativeFrame(fractal).Counts == newPixels);
+    };
+    pair(RenderAlgorithmEnum::GpuHDRx32PerturbedLAv2, RenderAlgorithmEnum::GpuHDRx32PerturbedLAv3);
+    pair(RenderAlgorithmEnum::GpuHDRx64PerturbedLAv2, RenderAlgorithmEnum::GpuHDRx64PerturbedLAv3);
+    pair(RenderAlgorithmEnum::GpuHDRx2x32PerturbedLAv2, RenderAlgorithmEnum::GpuHDRx2x32PerturbedLAv3);
+    timings.close();
+    ASSERT_TRUE(timings.good());
+}
+
 // CUDA render fixtures use Release because the Debug GPU PNG encoder can fail in CUB scan.
 const bool registered = [] {
+    TestFramework::RegisterCase("CudaLARender_Auto", CheckAutoRendering, true, "", true);
+    for (unsigned view : {5u, 11u, 14u, 25u, 26u, 28u, 30u})
+        TestFramework::RegisterCase(
+            "CudaLA_Native" + std::to_string(view),
+            [view] { CompareNativeRenderers(view); },
+            true,
+            "",
+            true);
     TestFramework::RegisterCase("CudaLA_Performance", MeasureLAv3, true, "", true);
     TestFramework::RegisterCase("CudaLARender_BailoutEquality", CheckLaBailoutEquality, true, "", true);
     TestFramework::RegisterCase("CudaLARender_V3Replacement", CheckLAv3Replacement, true, "", true);
@@ -693,6 +886,7 @@ TEST(CudaLA_Panel30) { CapturePanels(30, 1); }
 TEST(CudaLA_Panel14) { CapturePanels(14, 1); }
 TEST(CudaLA_Panel14AA) { CapturePanels(14, 4); }
 TEST(CudaLA_Panel25) { CapturePanels(25, 1); }
+TEST(CudaLA_Panel26) { CapturePanels(26, 1); }
 TEST(CudaLA_Panel28) { CapturePanels(28, 1); }
 
 namespace {

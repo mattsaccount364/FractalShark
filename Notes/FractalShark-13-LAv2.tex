@@ -9,11 +9,11 @@ that remain valid for its state. Near a mini-Mandelbrot copy, returns
 close to the critical point can provide useful block boundaries and
 enable long skips.
 
-LA~v2 supplies the deep-zoom GPU tiers of automatic selection. CPU algorithm
-identifiers such as \code{Cpu64PerturbedBLAV2HDR} retain the historical
-\code{BLAV2} spelling but execute the LA~v2 pipeline described here;
-they do not denote a separate second version of the purely linear
-BLA~v1 map.
+The deep-zoom GPU tiers of automatic selection use the LA~v3 variant
+described in \cref{subsec:la-v3-renderer}. LA~v2 remains available
+explicitly on the GPU. CPU algorithm identifiers such as
+\code{Cpu64PerturbedBLAV2HDR} retain the historical \code{BLAV2}
+spelling for the LA~v2 pipeline described here.
 
 \subsection{Motivation: improving on BLA~v1}
 \label{sec:la-v2-motivation}
@@ -1559,7 +1559,8 @@ All six GPU arithmetic formats share this traversal with both
 iteration widths and optional reference compression. The renderer
 replaces an incompatible cached orbit and table together under a new
 generation. The LA~v3 submenu selects combined rendering explicitly.
-Automatic selection retains its LA~v2 choices.
+Automatic GPU selection uses the uncompressed binary32 variants
+with ordinary or extended exponent range (\cref{subsec:auto-algorithm}).
 
 Different row boundaries can change escape counts even when the
 threshold scales agree. The sampled comparisons in

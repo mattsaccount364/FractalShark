@@ -12,7 +12,8 @@ RecommendedSettings::RecommendedSettings()
 }
 
 RecommendedSettings::RecommendedSettings(const RecommendedSettings &other)
-    : m_PointZoomBBConverter{other.m_PointZoomBBConverter
+    : PrecisionInBits{other.PrecisionInBits},
+      m_PointZoomBBConverter{other.m_PointZoomBBConverter
                                  ? std::make_unique<PointZoomBBConverter>(*other.m_PointZoomBBConverter)
                                  : nullptr},
       RenderAlg{other.RenderAlg}, IterType{other.IterType}, NumIterations{other.NumIterations}
@@ -27,6 +28,7 @@ RecommendedSettings::operator=(const RecommendedSettings &other)
             other.m_PointZoomBBConverter
                 ? std::make_unique<PointZoomBBConverter>(*other.m_PointZoomBBConverter)
                 : nullptr;
+        PrecisionInBits = other.PrecisionInBits;
         RenderAlg = other.RenderAlg;
         IterType = other.IterType;
         NumIterations = other.NumIterations;

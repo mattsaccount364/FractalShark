@@ -5,6 +5,8 @@
 #include <filesystem>
 #include <fstream>
 #include <stdexcept>
+#include <string>
+#include <vector>
 
 namespace RenderTests {
 namespace {
@@ -36,8 +38,8 @@ Configure(Fractal &fractal, const RenderCase &test, size_t view)
         const auto expected =
             test.AutoGpu ? (zoom < HighPrecision{1e4}    ? RenderAlgorithmEnum::Gpu1x32
                             : zoom < HighPrecision{1e9}  ? RenderAlgorithmEnum::Gpu1x32PerturbedLAv2PO
-                            : zoom < HighPrecision{1e34} ? RenderAlgorithmEnum::Gpu1x32PerturbedLAv2
-                                                         : RenderAlgorithmEnum::GpuHDRx32PerturbedLAv2)
+                            : zoom < HighPrecision{1e34} ? RenderAlgorithmEnum::Gpu1x32PerturbedLAv3
+                                                         : RenderAlgorithmEnum::GpuHDRx32PerturbedLAv3)
                          : (zoom < HighPrecision{1e9}    ? RenderAlgorithmEnum::Cpu64
                             : zoom < HighPrecision{1e34} ? RenderAlgorithmEnum::Cpu64PerturbedBLA
                                                          : RenderAlgorithmEnum::Cpu64PerturbedBLAV2HDR);
@@ -46,12 +48,23 @@ Configure(Fractal &fractal, const RenderCase &test, size_t view)
     fractal.ForceRecalc();
 }
 
-bool
-Render(Fractal &fractal, const RenderCase &test, std::string_view id)
+void
+Calculate(Fractal &fractal, const RenderCase &test)
 {
     fractal.GetRenderPool()->Drain();
     fractal.CalcFractal(true);
     ASSERT_FALSE(fractal.GetStopCalculating());
+    if (test.Algorithm.Algorithm == RenderAlgorithmEnum::AUTO) {
+        const auto algorithm = fractal.GetRenderAlgorithm().Algorithm;
+        const auto construction = algorithm == RenderAlgorithmEnum::Cpu64PerturbedBLAV2HDR
+                                      ? "LA construction = v2"
+                                  : IsLAv3(algorithm) ? "LA construction = v3"
+                                                      : "LA construction = none";
+        std::string summary;
+        std::string details;
+        fractal.GetRenderDetails(summary, details, false);
+        ASSERT_TRUE(summary.contains(construction));
+    }
     if (test.Kind == Scenario::ReferenceBackend && test.View == 5 &&
         test.Algorithm.Algorithm == RenderAlgorithmEnum::Cpu64PerturbedBLAV2HDR &&
         (test.Reference == RefOrbitCalc::PerturbationAlg::ST ||
@@ -61,13 +74,33 @@ Render(Fractal &fractal, const RenderCase &test, std::string_view id)
         ASSERT_NE(iters.GetItersArrayValSlow(0, 0),
                   iters.GetItersArrayValSlow(MatrixDimension() / 2, MatrixDimension() / 2));
     }
+}
+
+bool
+Render(Fractal &fractal, const RenderCase &test, std::string_view id)
+{
+    Calculate(fractal, test);
     return SaveAndCheck(fractal, id);
+}
+
+std::vector<uint64_t>
+CaptureIterations(const Fractal &fractal)
+{
+    const auto &pixels = fractal.GetCurIters();
+    const auto width = fractal.GetRenderWidth();
+    const auto height = fractal.GetRenderHeight();
+    std::vector<uint64_t> counts;
+    counts.reserve(width * height);
+    for (size_t y = 0; y < height; ++y)
+        for (size_t x = 0; x < width; ++x)
+            counts.push_back(pixels.GetItersArrayValSlow(x, y));
+    return counts;
 }
 
 void
 ReferenceRoundtrip(Fractal &fractal, const RenderCase &test)
 {
-    Render(fractal, test, test.Name + "_Original");
+    const bool originalHasDetail = Render(fractal, test, test.Name + "_Original");
     const auto expectedIterations = fractal.GetNumIterations<uint64_t>();
     const auto save = [&](CompressToDisk compression, std::string_view suffix) {
         const auto path = std::filesystem::current_path() / ("orbit-" + std::string{suffix});
@@ -94,13 +127,41 @@ ReferenceRoundtrip(Fractal &fractal, const RenderCase &test)
     fractal.LoadRefOrbit(
         nullptr, CompressToDisk::MaxCompressionImagina, test.LoadSettings, saved.wstring());
     ASSERT_EQ(fractal.GetNumIterations<uint64_t>(), expectedIterations);
+    if (test.LoadSettings == ImaginaSettings::UseSaved) {
+        const auto savedWidth = expectedIterations <= Fractal::GetMaxIterations<uint32_t>()
+                                    ? IterTypeEnum::Bits32
+                                    : IterTypeEnum::Bits64;
+        ASSERT_TRUE(fractal.GetIterType() == savedWidth);
+        if (test.Algorithm.Gpu == RequiresGpu::Yes)
+            ASSERT_TRUE(IsLAv3(fractal.GetRenderAlgorithm().Algorithm));
+    }
     if (test.Algorithm.Gpu == RequiresGpu::No) {
         ASSERT_TRUE(fractal.SetRenderAlgorithm(test.Algorithm));
     }
+    // Exercise the original counter width even when the loader recommended a
+    // narrower one. A cache miss must regenerate at the loaded center, not View 0.
+    const bool counterChanged = fractal.GetIterType() != test.Bits;
     fractal.SetIterType(test.Bits);
     fractal.ResetDimensions(MatrixDimension(), MatrixDimension(), test.Antialiasing);
     fractal.ForceRecalc();
-    Render(fractal, test, test.Name + "_Decompressed");
+    Calculate(fractal, test);
+    // SaveAndCheck transfers ownership of the iteration buffer to the PNG writer.
+    const auto loaded = counterChanged ? CaptureIterations(fractal) : std::vector<uint64_t>{};
+    const bool loadedHasDetail = SaveAndCheck(fractal, test.Name + "_Decompressed");
+    ASSERT_TRUE(!originalHasDetail || loadedHasDetail);
+    if (counterChanged) {
+        // Recompute independently at the restored bounds. A preset can have a
+        // different radius after conversion through the file's HRReal format.
+        // Compare every raw count so palette collisions cannot hide a bad guess.
+        const auto selected = fractal.GetRenderAlgorithm();
+        fractal.ClearPerturbationResults(RefOrbitCalc::PerturbationResultType::All);
+        ASSERT_TRUE(fractal.SetRenderAlgorithm(selected));
+        fractal.ForceRecalc();
+        Calculate(fractal, test);
+        ASSERT_EQ(fractal.SaveCurrentFractal(L"fresh.png", true, SaveOverwritePolicy::SkipExisting), 0);
+        fractal.CleanupThreads(true);
+        ASSERT_TRUE(loaded == CaptureIterations(fractal));
+    }
 }
 
 void

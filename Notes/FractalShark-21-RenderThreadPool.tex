@@ -746,16 +746,19 @@ algorithm based on the current zoom factor.  Three zoom thresholds define four G
         single-precision iteration with no perturbation.
   \item \textbf{$10^{4} \le \text{zoom} < 10^{9}$}:
         \code{Gpu1x32PerturbedLAv2PO}---perturbation-only mode that
-        skips the linear-approximation stage traversal.
+        uses the reference orbit without constructing an LA hierarchy.
   \item \textbf{$10^{9} \le \text{zoom} < 10^{34}$}:
-        \code{Gpu1x32PerturbedLAv2}---the full LA~v2 pipeline.
+        \code{Gpu1x32PerturbedLAv3}---the full LA~v3 pipeline.
   \item \textbf{zoom $\ge 10^{34}$}:
-        \code{GpuHDRx32PerturbedLAv2}---HDR arithmetic for extreme
+        \code{GpuHDRx32PerturbedLAv3}---HDR arithmetic for extreme
         zoom depths.
 \end{itemize}
-These boundaries are practical selection heuristics, rather than sharp accuracy
-limits. For example, zoom $10^6$ selects perturbation-only execution, while zoom
-$10^{40}$ selects HDR LA~v2. When GPU rendering is bypassed, Auto selects
+The middle two tiers share an uncompressed float reference. Movie preparation
+can therefore prepare the reference at the deepest frame of their combined
+range. Only the LA~v3 tier requires the hierarchy described in
+\cref{subsec:la-v3-renderer}. The boundaries are practical heuristics.
+For example, zoom $10^6$ selects perturbation-only execution, while zoom
+$10^{40}$ selects HDR LA~v3. When GPU rendering is bypassed, Auto selects
 \code{Cpu64} below $10^9$, \code{Cpu64PerturbedBLA} below $10^{34}$, and
 \code{Cpu64PerturbedBLAV2HDR} beyond that. The $10^{34}$ boundary leaves margin
 before very small native-float values become unusable; it is not the exact

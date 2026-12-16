@@ -34,6 +34,18 @@ struct RefinementWorkspace {
     std::unique_ptr<Tables> Prepared;
 };
 
+// Optional host observations of one Newton endpoint evaluation. Times are disjoint
+// steady-clock intervals in nanoseconds. Launch includes the existing device wait.
+struct NewtonPassMeasurements {
+    uint64_t TablesNs{};
+    uint64_t SessionNs{};
+    uint64_t LaunchNs{};
+    uint64_t ProgressNs{};
+    uint64_t PublicationNs{};
+    uint64_t Chunks{};
+    bool ReusedTables{};
+};
+
 struct LaunchParams {
     LaunchParams(int32_t numBlocksIn, int32_t threadsPerBlockIn)
         : NumBlocks{numBlocksIn}, ThreadsPerBlock{threadsPerBlockIn},
@@ -51,6 +63,7 @@ struct LaunchParams {
     int32_t ThreadsPerBlock;
     int32_t TotalThreads;
     RefinementWorkspace *Refinement = nullptr;
+    NewtonPassMeasurements *Measurements = nullptr;
 
     std::string
     ToString() const

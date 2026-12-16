@@ -10,6 +10,8 @@
 #include "KernelInvoke.h"
 #include "KernelInvokeNewton.h"
 
+#include <chrono>
+
 uint64_t
 EvaluateCriticalOrbitAndDerivs(NRInnerLoopBackend backend,
                                const mpf_complex &c,
@@ -67,6 +69,12 @@ EvaluateCriticalOrbitAndDerivs(HpShark::RefinementWorkspace &workspace,
                     requestedPrecisionLimbs, NRParams::GlobalNumUint32);
                 HpShark::LaunchParams launchParams{0, 0};
                 launchParams.Refinement = &workspace;
+                auto *study = FractalShark::ScopedNewtonStudy::Current();
+                HpShark::NewtonPassMeasurements measurements{};
+                if (study)
+                    launchParams.Measurements = &measurements;
+                const auto start =
+                    study ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
                 completed = HpShark::EvaluateCriticalOrbitAndDerivs_GPU<NRParams>(
                     c.re,
                     c.im,
@@ -84,6 +92,21 @@ EvaluateCriticalOrbitAndDerivs(HpShark::RefinementWorkspace &workspace,
                     onProgress,
                     progressCtx,
                     64);
+                if (study) {
+                    const auto elapsed = std::chrono::steady_clock::now() - start;
+                    study->Record(measurements,
+                                  std::chrono::duration_cast<std::chrono::nanoseconds>(elapsed).count(),
+                                  coordPrec,
+                                  NRParams::GlobalNumUint32,
+                                  effectivePrecisionLimbs,
+                                  startIter,
+                                  completed,
+                                  c,
+                                  z,
+                                  dzdc,
+                                  d2r,
+                                  d2i);
+                }
             };
             DispatchByLimbCount<SharkParamsNRFamily>(BitsToSupportedLimbCount(coordPrec), runGpu);
         } break;

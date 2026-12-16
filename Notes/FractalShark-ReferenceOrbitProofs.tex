@@ -185,6 +185,63 @@ periods and the 267-bit View~5 problem by default. The last two
 commands perform longer independent enclosure scans. The optional
 \code{14-pilot} argument measures the first proposal without certification.
 
+The CPU-only studies in
+\cref{subsec:proof-coop-products,subsec:proof-two-disks,subsec:proof-coop-prices}
+use the same directory and toolchain. The first three commands require
+only the source tree. The wide options include a longer fixed-grid
+View~5 sweep. Replace the capitalized paths in the remaining commands
+with existing test captures. No replay launches CUDA.
+\begin{lstlisting}
+lake env lean --run StudyShort.lean --wide
+lake env lean --run StudySegments.lean --wide
+lake env lean --run StudyRedesign.lean
+lake env lean --run StudyRedesign.lean COST ORBITS PASSES LOG PACK
+lake env lean --run StudyRoots.lean PASSES gpu
+lake env lean --run StudyRoots.lean --passes PASSES --sweep --timings LOG
+lake env lean --run StudyRoots.lean --passes PASSES --scaled --timings LOG
+\end{lstlisting}
+\code{COST} contains the resident-grid probe file,
+\code{ORBITS} the publication times and raw samples,
+\code{PACK} the full packing comparison, and \code{PASSES} the
+paired \code{.root} and \code{.passes} records.
+\code{LOG} is a separate native refinement log with one warmup and
+three timed verified solves per case and backend. The pass reader checks
+precision, limb width, chunk counts, reuse, timing containment and
+completion before reconstructing proposals. The guard sweep varies
+the trigger and the scaled sweep varies the bound precision. A width
+of zero disables additional shortening. The predictor cannot use
+the CPU result. A separate comparison verifies that result after
+the proposal has passed.
+
+The following optional commands exercise
+\cref{subsec:proof-la-auto,subsec:proof-la-sparse}. Without arguments
+\code{StudyAutoLA.lean} checks selection boundaries and synthetic
+construction continuations. \code{NATIVE} holds the three 256-square
+native panels, \code{RASTERS} their builder timings and traversal
+replays, \code{MORE} the 128-square panels for Views~25, 26 and~28,
+and \code{SMOKE} the capped View~30 panel. \code{GOLDEN} contains
+the reference-save case directories for Views~5 and~14.
+\code{ROWFILE} is one View~11 event capture for a particular builder
+and guard setting.
+\begin{lstlisting}
+lake env lean --run StudyAutoLA.lean
+lake env lean --run StudyAutoLA.lean NATIVE RASTERS MORE SMOKE
+lake env lean --run StudySavedLA.lean GOLDEN
+lake env lean --run StudyPixels.lean --formats 5 896 RASTERS NATIVE
+lake env lean --run StudyPixels.lean --formats 11 3008 RASTERS NATIVE
+lake env lean --run StudyPixels.lean --formats 14 23104 RASTERS NATIVE
+lake env lean --run StudyPixels.lean --jets ROWFILE 3008
+lake env lean --run StudyPixels.lean --mix ROWFILE 3008
+\end{lstlisting}
+The native reader recomputes frame checksums, matches trial metadata
+and checks both traversals against each fixed table. The pixel reader
+compares selected coordinates with an independent recurrence or a
+certified return-map prefix and continuation. The two row sweeps vary
+monomial selection and operand widths separately. A reported match
+describes the specified samples and operations. File parsing, faithful
+capture, correspondence to the compiled programs and elapsed times
+remain outside the Lean kernel.
+
 The CPU pixel, coefficient, derivative, and transform models use
 componentwise absolute bounds on represented arithmetic. The MPIR
 subtraction contracts apply to the pitch and anchor differences in the

@@ -289,11 +289,11 @@ choice and triggers any necessary reconfiguration.
         \item \emph{1x32 GPU} evaluates the recurrence directly at low zoom.
         \item \emph{1x32 GPU -- Perturb only} follows displacements from
               a reference orbit at moderate zoom (\cref{sec:perturb-only}).
-        \item \emph{1x32 GPU -- LA~v2} also skips groups of iterations
+        \item \emph{1x32 GPU -- LA~v3} also skips groups of iterations
               by linear approximation while the displacements remain
               within the ordinary floating-point range.
-        \item \emph{HDRx32 GPU -- LA~v2} extends the exponent range for
-              deep views (\cref{sec:la-v2-perturb,sec:hdr-float}). The
+        \item \emph{HDRx32 GPU -- LA~v3} extends the exponent range for
+              deep views (\cref{subsec:la-v3-renderer,sec:hdr-float}). The
               significand still has single precision. \emph{Auto} cannot
               detect loss of detail from rounding. If the image shows
               artifacts, repeat the same view with HDRx2x32 or HDRx64.
@@ -663,7 +663,8 @@ choice and triggers any necessary reconfiguration.
       selected renderer's representation. Select a specific renderer
       first. With \emph{Auto}, loading follows \emph{Use Saved}.
       \item \emph{Load Imagina Orbit (Use Saved)...} also uses the
-      recommended algorithm and counter width from the file. See
+      matching LA~v3 GPU renderer for the saved scalar format and
+      chooses the counter width from the iteration limit. See
       \cref{subsec:imagina-format} for the effect of a precision override.
     \end{itemize}
 
@@ -763,7 +764,7 @@ the cost of rebuilding the reference.
 \begin{itemize}
   \item \code{a}: Autozoom using the ``Feature'' heuristic with checkpoint
         saving enabled.  The command forces the
-        \code{GpuHDRx32PerturbedLAv2} render algorithm, selects the already
+        \code{GpuHDRx32PerturbedLAv3} render algorithm, selects the already
         found feature nearest the mouse position, refines it, and computes
         a target zoom depth. The animation gradually raises the iteration
         limit only if the feature was found at a higher limit
@@ -957,7 +958,7 @@ limit exceeds half the size of the full grid.
 
 \item[Feature (approximately $1.1\times$ per frame)]
 The animation uses the GPU renderer
-\code{GpuHDRx32\allowbreak PerturbedLAv2}. It refines the
+\code{GpuHDRx32\allowbreak PerturbedLAv3}. It refines the
 previously found periodic point nearest the cursor
 (\cref{sec:feature-finder}), and prepares a reference at the target
 zoom. The animation starts centered on the feature at the original

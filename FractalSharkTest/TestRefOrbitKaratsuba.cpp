@@ -7,6 +7,7 @@
 #include "Exceptions.h"
 #include "Fractal.h"
 #include "GpuPrecisionDispatch.h"
+#include "ImaginaOrbit.h"
 #include "LAReference.h"
 #include "MenuState.h"
 #include "MenuTree.h"
@@ -1318,7 +1319,14 @@ TEST(RefOrbitAuto_GpuTypeAndFormatCompatibility)
                                RenderAlgorithmEnum::GpuHDRx64PerturbedLAv2LAO,
                                RenderAlgorithmEnum::GpuHDRx64PerturbedRCLAv2,
                                RenderAlgorithmEnum::GpuHDRx64PerturbedRCLAv2PO,
-                               RenderAlgorithmEnum::GpuHDRx64PerturbedRCLAv2LAO};
+                               RenderAlgorithmEnum::GpuHDRx64PerturbedRCLAv2LAO,
+                               // v3 consumes the same reference formats as full v2. As with
+                               // v2, converting a compressed double-float orbit requires CPU.
+                               RenderAlgorithmEnum::GpuHDRx32PerturbedLAv3,
+                               RenderAlgorithmEnum::GpuHDRx32PerturbedRCLAv3,
+                               RenderAlgorithmEnum::GpuHDRx2x32PerturbedLAv3,
+                               RenderAlgorithmEnum::GpuHDRx64PerturbedLAv3,
+                               RenderAlgorithmEnum::GpuHDRx64PerturbedRCLAv3};
     for (const auto &renderer : RenderAlgorithms) {
         const bool compatible =
             std::find(supported.begin(), supported.end(), renderer.Algorithm) != supported.end();
@@ -1697,6 +1705,154 @@ TEST(RefOrbitKaratsuba_BenchmarkPeriodicityGuard)
         generate.template operator()<RefOrbitCalc::BenchmarkMode::Disable>(escapingX, zero);
     ASSERT_EQ(ordinaryEscape->GetPeriodMaybeZero(), uint64_t{0});
     ASSERT_EQ(ordinaryEscape->GetCountOrbitEntries(), uint64_t{2});
+}
+
+TEST(RefOrbit_FixedRangeRadiusUnderflow)
+{
+    MPIRPrecision restore(HighPrecision::defaultPrecisionInBits());
+    RenderTests::ScopedDirectory directory("RefOrbit_FixedRangeRadiusUnderflow");
+    Fractal fractal(32, 32, nullptr, false, UINT64_MAX, true, GpuMode::Disabled);
+    fractal.GetRenderPool()->Drain();
+    fractal.View(1, false);
+    fractal.SetIterType(IterTypeEnum::Bits64);
+    fractal.SetNumIterations<uint64_t>(256);
+    RefOrbitCalc calculator(fractal, UINT64_MAX);
+    calculator.SetPerturbationAlg(RefOrbitCalc::PerturbationAlg::ST);
+    // View 1 has a positive radius well below the smallest FP32 subnormal. Forcing
+    // that format must fail before MPIR division, without clamping the radius.
+    const auto generate = [&]<typename T>() {
+        return calculator.GetAndCreateUsefulPerturbationResults<uint64_t,
+                                                                T,
+                                                                float,
+                                                                PerturbExtras::Disable,
+                                                                RefOrbitCalc::Extras::None>(
+            fractal.GetPtz());
+    };
+    ASSERT_THROWS(generate.operator()<float>(), FractalSharkSeriousException);
+    const auto *hdr = generate.operator()<HDRFloat<float>>();
+    ASSERT_TRUE(hdr != nullptr);
+    ASSERT_TRUE(hdr->GetHiZoomFactor() > HighPrecision{1e45});
+}
+
+TEST(RefOrbit_SavedRendererRecommendations)
+{
+    MPIRPrecision restore(HighPrecision::defaultPrecisionInBits());
+    RenderTests::ScopedDirectory directory("RefOrbit_SavedRendererRecommendations");
+    Fractal fractal(32, 32, nullptr, false, UINT64_MAX, true, GpuMode::Disabled);
+    fractal.GetRenderPool()->Drain();
+    fractal.SetResultsAutosave(AddPointOptions::DontSave);
+    // An escaping center keeps the orbit short even when the requested limit
+    // straddles the counter boundary. Its radius fits all four scalar formats.
+    fractal.SetOfflineView(PointZoomBBConverter{HighPrecision{-0.75},
+                                                HighPrecision{0.1},
+                                                HighPrecision{1e12},
+                                                PointZoomBBConverter::TestMode::Disabled});
+    fractal.SetIterType(IterTypeEnum::Bits64);
+    constexpr auto compression = CompressToDisk::MaxCompressionImagina;
+    constexpr uint64_t last32 = Fractal::GetMaxIterations<uint32_t>();
+    // Inspect the recommendation before CPU-only mode can substitute its fallback.
+    const auto check = [&]<typename T, typename Mantissa>(RenderAlgorithmEnum expected) {
+        const auto roundTrip = [&]<typename Counter>(uint64_t limit, IterTypeEnum width) {
+            fractal.SetNumIterations<uint64_t>(limit);
+            RefOrbitCalc calculator(fractal, UINT64_MAX);
+            calculator.SetPerturbationAlg(RefOrbitCalc::PerturbationAlg::ST);
+            const auto *orbit =
+                calculator.GetAndCreateUsefulPerturbationResults<uint64_t,
+                                                                 T,
+                                                                 Mantissa,
+                                                                 PerturbExtras::Disable,
+                                                                 RefOrbitCalc::Extras::None>(
+                    fractal.GetPtz());
+            ASSERT_TRUE(orbit != nullptr);
+            calculator.SaveOrbitResults(*orbit, L"stored.im");
+            RecommendedSettings settings;
+            const auto recommended = calculator.LoadOrbitConst(compression, L"stored.im", &settings);
+            ASSERT_TRUE(settings.GetRenderAlgorithm() == expected);
+            ASSERT_TRUE(settings.GetIterType() == width);
+            ASSERT_EQ(settings.GetNumIterations(), limit);
+            ASSERT_TRUE(settings.GetPrecisionInBits() > 0);
+            const auto *decoded =
+                std::get_if<std::unique_ptr<PerturbationResults<Counter, T, PerturbExtras::Disable>>>(
+                    &recommended);
+            ASSERT_TRUE(decoded && *decoded);
+            // DiffOrbit omits settings and still needs the right component and counter widths.
+            const auto forDiff = calculator.LoadOrbitConst(compression, L"stored.im", nullptr);
+            ASSERT_EQ(recommended.index(), forDiff.index());
+            ASSERT_TRUE(std::visit([](const auto &value) { return value != nullptr; }, forDiff));
+
+            // Save the imported reference again. The internal initial z=0 entry must
+            // neither lower the iteration limit nor switch the counter on the next load.
+            calculator.SaveOrbitResults(**decoded, L"again.im");
+            const auto again = calculator.LoadOrbitConst(compression, L"again.im", &settings);
+            ASSERT_EQ(settings.GetNumIterations(), limit);
+            ASSERT_TRUE(settings.GetIterType() == width);
+            ASSERT_TRUE(settings.GetRenderAlgorithm() == expected);
+            ASSERT_EQ(again.index(), recommended.index());
+            ASSERT_EQ((*decoded)->GetMaxIterations(), orbit->GetMaxIterations());
+        };
+        roundTrip.template operator()<uint64_t>(last32 + 1, IterTypeEnum::Bits64);
+        roundTrip.template operator()<uint32_t>(last32, IterTypeEnum::Bits32);
+    };
+    check.operator()<float, float>(RenderAlgorithmEnum::Gpu1x32PerturbedLAv3);
+    check.operator()<double, double>(RenderAlgorithmEnum::Gpu1x64PerturbedLAv3);
+    check.operator()<HDRFloat<float>, float>(RenderAlgorithmEnum::GpuHDRx32PerturbedLAv3);
+    check.operator()<HDRFloat<double>, double>(RenderAlgorithmEnum::GpuHDRx64PerturbedLAv3);
+
+    // A location-only file has no reference header. The saved zoom chooses the range,
+    // and a large limit can request a 64-bit counter without computing a long orbit.
+    fractal.SetNumIterations<uint64_t>(last32 + 1);
+    RefOrbitCalc calculator(fractal, UINT64_MAX);
+    calculator.SaveOrbitResults(L"location.im");
+    RecommendedSettings settings;
+    const auto location = calculator.LoadOrbitConst(compression, L"location.im", &settings);
+    ASSERT_TRUE(settings.GetIterType() == IterTypeEnum::Bits64);
+    ASSERT_TRUE(settings.GetRenderAlgorithm() == RenderAlgorithmEnum::Gpu1x64PerturbedLAv3);
+    ASSERT_TRUE(std::visit([](const auto &value) { return value == nullptr; }, location));
+
+    // Exercise the publishing path as well as the decoder. Saving all cached
+    // references after this import must walk an empty cache, with no null entry.
+    const auto *published = calculator.LoadOrbit(ImaginaSettings::UseSaved,
+                                                 compression,
+                                                 GetRenderAlgorithmTupleEntry(RenderAlgorithmEnum::AUTO),
+                                                 L"location.im",
+                                                 &settings);
+    ASSERT_TRUE(published == nullptr);
+    calculator.SaveAllOrbits();
+    RefOrbitDetails details;
+    calculator.GetSomeDetails(details);
+    ASSERT_EQ(details.UncompressedIters, uint64_t{0});
+
+    // The stored location limit occupies the word immediately after the half-height.
+    // Even a 64-bit reference cannot represent UINT64_MAX plus the initial entry.
+    {
+        std::fstream file("stored.im", std::ios::binary | std::ios::in | std::ios::out);
+        file.seekp(sizeof(Imagina::IMFileHeader) + sizeof(Imagina::HRReal));
+        constexpr uint64_t noRoom = std::numeric_limits<uint64_t>::max();
+        file.write(reinterpret_cast<const char *>(&noRoom), sizeof(noRoom));
+        ASSERT_TRUE(file.good());
+    }
+    ASSERT_THROWS(calculator.LoadOrbitConst(compression, L"stored.im", &settings),
+                  FractalSharkSeriousException);
+
+    // A location beyond the binary64 exponent range must retain its own exponent.
+    fractal.View(11, false);
+    calculator.SaveOrbitResults(L"deep.im");
+    (void)calculator.LoadOrbitConst(compression, L"deep.im", &settings);
+    ASSERT_TRUE(settings.GetRenderAlgorithm() == RenderAlgorithmEnum::GpuHDRx64PerturbedLAv3);
+    const auto &zoom = settings.GetPointZoomBBConverter().GetZoomFactor();
+    const auto ratio = zoom / fractal.GetPtz().GetZoomFactor();
+    ASSERT_TRUE(abs(ratio - HighPrecision{1}) < HighPrecision{1e-14});
+
+    // Simulate a location saved by a writer that narrowed the radius to zero.
+    {
+        std::fstream file("deep.im", std::ios::binary | std::ios::in | std::ios::out);
+        file.seekp(sizeof(Imagina::IMFileHeader));
+        const Imagina::HRReal zero{0.0};
+        file.write(reinterpret_cast<const char *>(&zero), sizeof(zero));
+        ASSERT_TRUE(file.good());
+    }
+    ASSERT_THROWS(calculator.LoadOrbitConst(compression, L"deep.im", &settings),
+                  FractalSharkSeriousException);
 }
 
 TEST(RefOrbitKaratsuba_CompressionExportsAndImaginaRoundtrip)

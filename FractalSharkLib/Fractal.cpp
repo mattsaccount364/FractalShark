@@ -1092,44 +1092,35 @@ Fractal::ResetNumIterations()
     m_ChangedIterations = true;
 }
 
+RenderAlgorithmEnum
+Fractal::ResolveAutoRenderAlgorithm(const HighPrecision &zoomFactor, bool gpuAvailable)
+{
+    if (!gpuAvailable) {
+        if (zoomFactor < HighPrecision{1e9})
+            return RenderAlgorithmEnum::Cpu64;
+        if (zoomFactor < HighPrecision{1e34})
+            return RenderAlgorithmEnum::Cpu64PerturbedBLA;
+        return RenderAlgorithmEnum::Cpu64PerturbedBLAV2HDR;
+    }
+
+    if (zoomFactor < HighPrecision{1e4})
+        return RenderAlgorithmEnum::Gpu1x32;
+    // The legacy PO renderer consumes only the orbit. Avoid building a table here.
+    if (zoomFactor < HighPrecision{1e9})
+        return RenderAlgorithmEnum::Gpu1x32PerturbedLAv2PO;
+    // Match the range transition for location-only imports. HDR extends the exponent
+    // range while retaining a single-precision significand.
+    if (zoomFactor < HighPrecision{1e34})
+        return RenderAlgorithmEnum::Gpu1x32PerturbedLAv3;
+    return RenderAlgorithmEnum::GpuHDRx32PerturbedLAv3;
+}
+
 RenderAlgorithm
 Fractal::GetRenderAlgorithm() const
 {
-    //
-    // Returns the render algorithm to use
-    //
-
-    if (m_RenderAlgorithm.Algorithm == RenderAlgorithmEnum::AUTO) {
-        HighPrecision zoomFactor = GetZoomFactor();
-        if (m_BypassGpu) {
-            // GPU is unavailable. Fall back to CPU algorithms with the same
-            // zoom-factor tiering shape as the GPU path.
-            if (zoomFactor < HighPrecision{1e9}) {
-                return GetRenderAlgorithmTupleEntry(RenderAlgorithmEnum::Cpu64);
-            } else if (zoomFactor < HighPrecision{1e34}) {
-                return GetRenderAlgorithmTupleEntry(RenderAlgorithmEnum::Cpu64PerturbedBLA);
-            } else {
-                return GetRenderAlgorithmTupleEntry(RenderAlgorithmEnum::Cpu64PerturbedBLAV2HDR);
-            }
-        }
-        if (zoomFactor < HighPrecision{1e4}) {
-            // A bit borderline at 3840x1600 x16 AA
-            return GetRenderAlgorithmTupleEntry(RenderAlgorithmEnum::Gpu1x32);
-        } else if (zoomFactor < HighPrecision{1e9}) {
-            // Safe, maybe even full LA is a little better but barely
-            return GetRenderAlgorithmTupleEntry(RenderAlgorithmEnum::Gpu1x32PerturbedLAv2PO);
-        } else if (zoomFactor < HighPrecision{1e34}) {
-            // This seems to work at x16 AA 3840x1600
-            // This 1e34 is the same as at RefOrbitCalc::LoadOrbitConstInternal
-            return GetRenderAlgorithmTupleEntry(RenderAlgorithmEnum::Gpu1x32PerturbedLAv2);
-        } else {
-            // Falls apart at high iteration counts with a lot of LA
-            return GetRenderAlgorithmTupleEntry(RenderAlgorithmEnum::GpuHDRx32PerturbedLAv2);
-        }
-    } else {
-        // User-selected forced algorithm selection
+    if (m_RenderAlgorithm.Algorithm != RenderAlgorithmEnum::AUTO)
         return m_RenderAlgorithm;
-    }
+    return GetRenderAlgorithmTupleEntry(ResolveAutoRenderAlgorithm(GetZoomFactor(), !m_BypassGpu));
 }
 
 bool
@@ -3661,6 +3652,10 @@ Fractal::LoadRefOrbit(RecommendedSettings *oldSettings,
 
     const auto &ptz = recommendedSettings.GetPointZoomBBConverter();
     m_Ptz = ptz;
+    // Keep the imported orbit, but discard the previous viewport's reference guess.
+    // A different counter width, renderer or precision can require a fresh orbit.
+    // In that case the calculator must start at the newly loaded center.
+    m_RefOrbit.ResetGuess();
 
     ChangedMakeDirty();
 }
@@ -3840,35 +3835,48 @@ Fractal::GetRenderDetails(std::string &shortStr, std::string &longStr, bool incl
         std::to_string(details.ExtraIntermediatePrecision) + "\r\n" + std::string("ZoomFactor = ") +
         zoomFactorStr + "\r\n";
 
-    const bool useV3 = IsLAv3(GetRenderAlgorithm().Algorithm);
-    const auto laParameters =
-        useV3 ? FractalShark::LAv3::ConstructionParameters(GetLAParameters()) : GetLAParameters();
-    const auto threadingVal = laParameters.GetThreading();
-    std::string threadingStr;
-    if (threadingVal == LAParameters::LAThreadingAlgorithm::SingleThreaded) {
-        threadingStr = "Single threaded";
-    } else if (threadingVal == LAParameters::LAThreadingAlgorithm::MultiThreaded) {
-        threadingStr = "Multi threaded";
-    } else {
-        threadingStr = "Unknown";
-    }
+    const auto algorithm = GetRenderAlgorithm().Algorithm;
+    const bool useV3 = IsLAv3(algorithm);
+    // Use the same table requirement as PrepareReferenceForCurrentView. In particular,
+    // the legacy LAv2PO identifier in Auto's middle range performs perturbation only.
+    bool usesTable = false;
+    IterateRenderAlgs([&](auto index) {
+        constexpr auto candidate = std::get<index.value>(RenderAlgorithmsTuple);
+        if (algorithm == candidate.Algorithm)
+            usesTable = RequiresLATable(candidate.Algorithm, candidate.LAv2);
+    });
+    std::string laParametersStr{"LA construction = none\r\n"};
+    if (usesTable) {
+        const auto laParameters =
+            useV3 ? FractalShark::LAv3::ConstructionParameters(GetLAParameters()) : GetLAParameters();
+        const auto threadingVal = laParameters.GetThreading();
+        std::string threadingStr;
+        if (threadingVal == LAParameters::LAThreadingAlgorithm::SingleThreaded) {
+            threadingStr = "Single threaded";
+        } else if (threadingVal == LAParameters::LAThreadingAlgorithm::MultiThreaded) {
+            threadingStr = "Multi threaded";
+        } else {
+            threadingStr = "Unknown";
+        }
 
-    const auto laParametersStr =
-        std::string("LA construction = ") + (useV3 ? "v3" : "v2") + "\r\n" +
-        std::string("Detection method = ") + std::to_string(laParameters.GetDetectionMethod()) + "\r\n" +
-        std::string("Threshold scale = ") + std::to_string(laParameters.GetLAThresholdScaleExp()) +
-        "\r\n" + std::string("Threshold C scale = ") +
-        std::to_string(laParameters.GetLAThresholdCScaleExp()) + "\r\n" +
-        std::string("Stage 0 period detection threshold 2 = ") +
-        std::to_string(laParameters.GetStage0PeriodDetectionThreshold2Exp()) + "\r\n" +
-        std::string("Period detection threshold 2 = ") +
-        std::to_string(laParameters.GetPeriodDetectionThreshold2Exp()) + "\r\n" +
-        std::string("Stage 0 period detection threshold = ") +
-        std::to_string(laParameters.GetStage0PeriodDetectionThresholdExp()) + "\r\n" +
-        std::string("Period detection threshold = ") +
-        std::to_string(laParameters.GetPeriodDetectionThresholdExp()) + "\r\n" +
-        std::string("LA Threading: ") + threadingStr + "\r\n" + std::string("LA size: ") +
-        std::to_string(details.LASize) + "\r\n";
+        laParametersStr = std::string("LA construction = ") + (useV3 ? "v3" : "v2") + "\r\n" +
+                          std::string("Detection method = ") +
+                          std::to_string(laParameters.GetDetectionMethod()) + "\r\n" +
+                          std::string("Threshold scale = ") +
+                          std::to_string(laParameters.GetLAThresholdScaleExp()) + "\r\n" +
+                          std::string("Threshold C scale = ") +
+                          std::to_string(laParameters.GetLAThresholdCScaleExp()) + "\r\n" +
+                          std::string("Stage 0 period detection threshold 2 = ") +
+                          std::to_string(laParameters.GetStage0PeriodDetectionThreshold2Exp()) + "\r\n" +
+                          std::string("Period detection threshold 2 = ") +
+                          std::to_string(laParameters.GetPeriodDetectionThreshold2Exp()) + "\r\n" +
+                          std::string("Stage 0 period detection threshold = ") +
+                          std::to_string(laParameters.GetStage0PeriodDetectionThresholdExp()) + "\r\n" +
+                          std::string("Period detection threshold = ") +
+                          std::to_string(laParameters.GetPeriodDetectionThresholdExp()) + "\r\n" +
+                          std::string("LA Threading: ") + threadingStr + "\r\n" +
+                          std::string("LA size: ") + std::to_string(details.LASize) + "\r\n";
+    }
 
     const auto benchmarkData =
         std::string("Overall (ms) = ") + std::to_string(GetBenchmark().m_Overall.GetDeltaInMs()) +

@@ -18,6 +18,28 @@
 
 namespace HpShark {
 
+// The diagnostic path observes existing synchronous host boundaries. In particular,
+// measuring a chunk must never force an additional synchronization or operand readback.
+class NewtonObservationTimer {
+    std::chrono::steady_clock::time_point m_Last{};
+
+public:
+    explicit NewtonObservationTimer(const NewtonPassMeasurements *measurements)
+    {
+        if (measurements)
+            m_Last = std::chrono::steady_clock::now();
+    }
+
+    uint64_t
+    LapNs()
+    {
+        const auto now = std::chrono::steady_clock::now();
+        const auto elapsed = now - m_Last;
+        m_Last = now;
+        return std::chrono::duration_cast<std::chrono::nanoseconds>(elapsed).count();
+    }
+};
+
 template <class SharkFloatParams>
 GpuNewtonSession<SharkFloatParams>::GpuNewtonSession(
     const LaunchParams &launchParams,
@@ -129,11 +151,19 @@ GpuNewtonSession<P>::Advance(uint64_t count)
 {
     auto &state = *m_Results;
     auto *device = state.DeviceResults;
+    auto *measurements = m_Launch.Measurements;
+    NewtonObservationTimer timer{measurements};
     ReferenceSetupDetail::CheckCuda(
         cudaMemcpy(&device->MaxRuntimeIters, &count, sizeof(count), cudaMemcpyHostToDevice),
         "cudaMemcpy(Newton iteration limit)");
+    if (measurements)
+        measurements->ProgressNs += timer.LapNs();
     ComputeHpSharkNewtonGpuLoop<P>(
         m_Launch, *reinterpret_cast<cudaStream_t *>(&state.Stream), state.KernelArgs);
+    if (measurements) {
+        measurements->LaunchNs += timer.LapNs();
+        ++measurements->Chunks;
+    }
     // Unobserved chunks keep all large operands resident. Never advance past
     // an unsupported plan, including a failure partway through a chunk.
     ReferenceSetupDetail::CheckCuda(cudaMemcpy(&state.OutputIterCount,
@@ -141,6 +171,8 @@ GpuNewtonSession<P>::Advance(uint64_t count)
                                                sizeof(state.OutputIterCount),
                                                cudaMemcpyDeviceToHost),
                                     "cudaMemcpy(Newton progress)");
+    if (measurements)
+        measurements->ProgressNs += timer.LapNs();
     if (state.OutputIterCount == count)
         return true;
 
@@ -214,6 +246,8 @@ EvaluateCriticalOrbitAndDerivs_GPU(const mpf_t cReal,
     if (startIter > period)
         return startIter;
 
+    auto *measurements = externalLaunchParams.Measurements;
+    NewtonObservationTimer sessionTimer{measurements};
     auto hpCR = std::make_unique<HpSharkFloat<SharkFloatParams>>();
     auto hpCI = std::make_unique<HpSharkFloat<SharkFloatParams>>();
     hpCR->MpfToHpGpu(*reinterpret_cast<const mpf_t *>(&cReal[0]), InjectNoiseInLowOrder::Disable);
@@ -249,11 +283,14 @@ EvaluateCriticalOrbitAndDerivs_GPU(const mpf_t cReal,
             throw FractalSharkSeriousException(oss.str());
         }
     }
+    if (measurements)
+        measurements->SessionNs += sessionTimer.LapNs();
     constexpr uint64_t ChunkSize = HpSharkNewtonResults<SharkFloatParams>::ChunkIterations;
     uint64_t done = startIter;
     uint64_t chunks = 0;
     uint64_t lastPublished = startIter;
     const auto publish = [&] {
+        NewtonObservationTimer timer{measurements};
         session.Publish();
         combo.ZReal.HpGpuToMpf(*reinterpret_cast<mpf_t *>(&outZReal[0]));
         combo.ZImag.HpGpuToMpf(*reinterpret_cast<mpf_t *>(&outZImag[0]));
@@ -261,6 +298,8 @@ EvaluateCriticalOrbitAndDerivs_GPU(const mpf_t cReal,
         combo.DzdcImag.HpGpuToMpf(*reinterpret_cast<mpf_t *>(&outDzdcImag[0]));
         outD2Real = HDRFloat<double>(combo.D2Real);
         outD2Imag = HDRFloat<double>(combo.D2Imag);
+        if (measurements)
+            measurements->PublicationNs += timer.LapNs();
     };
     while (done < period) {
         const uint64_t chunk = std::min(ChunkSize, period - done);
@@ -313,6 +352,8 @@ EvaluateCriticalOrbitAndDerivs_GPU(const mpf_t cReal,
     if (startIter > period)
         return startIter;
 
+    auto *measurements = externalLaunchParams.Measurements;
+    NewtonObservationTimer tableTimer{measurements};
     RefinementWorkspace single;
     std::unique_ptr<ReferencePreparedTables<SharkFloatParams>> fresh;
     ReferencePreparedTables<SharkFloatParams> *prepared = nullptr;
@@ -348,9 +389,13 @@ EvaluateCriticalOrbitAndDerivs_GPU(const mpf_t cReal,
                 externalLaunchParams, cReal, cImag, actualPrecisionLimbs);
             entry = next.get();
             owner.Prepared = std::move(next);
+        } else if (measurements) {
+            measurements->ReusedTables = true;
         }
         prepared = entry->Prepared.get();
     }
+    if (measurements)
+        measurements->TablesNs += tableTimer.LapNs();
     return EvaluateCriticalOrbitAndDerivs_GPU<SharkFloatParams>(cReal,
                                                                 cImag,
                                                                 period,

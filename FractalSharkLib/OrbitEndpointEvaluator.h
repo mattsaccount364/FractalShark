@@ -14,6 +14,43 @@
 
 #include <cstdint>
 
+namespace FractalShark {
+
+// A synchronous diagnostic sink for the calling thread. The solver retains ownership
+// of the values, which can be overwritten as soon as Record returns. No observation
+// changes the chunk boundaries, progress callbacks or numerical state.
+class ScopedNewtonStudy {
+public:
+    ScopedNewtonStudy() : m_Previous{s_Current} { s_Current = this; }
+    virtual ~ScopedNewtonStudy() { s_Current = m_Previous; }
+    ScopedNewtonStudy(const ScopedNewtonStudy &) = delete;
+    ScopedNewtonStudy &operator=(const ScopedNewtonStudy &) = delete;
+
+    static ScopedNewtonStudy *
+    Current()
+    {
+        return s_Current;
+    }
+    virtual void Record(const HpShark::NewtonPassMeasurements &measurements,
+                        uint64_t elapsedNs,
+                        uint64_t bits,
+                        uint32_t storage,
+                        uint32_t active,
+                        uint64_t start,
+                        uint64_t completed,
+                        const mpf_complex &parameter,
+                        const mpf_complex &value,
+                        const mpf_complex &slope,
+                        const HDRFloat<double> &curvatureReal,
+                        const HDRFloat<double> &curvatureImag) = 0;
+
+private:
+    inline static thread_local ScopedNewtonStudy *s_Current{};
+    ScopedNewtonStudy *m_Previous;
+};
+
+} // namespace FractalShark
+
 // Evaluate the critical orbit z=z²+c (with dzdc and d2 derivatives) for
 // `period` iterations using the specified backend.
 //

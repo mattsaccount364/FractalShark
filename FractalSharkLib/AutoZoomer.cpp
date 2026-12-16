@@ -344,7 +344,7 @@ AutoZoomer::RunFeatureAtPoint(int clientX, int clientY, NRCheckpointSavePolicy c
     Environment::WaitCursor waitCursor;
 
     FractalSharkLog::LogLine(__FILE__, __LINE__)
-        << "Forcing GPU HDRx32 Perturbed LAv2 for AutoZoom(Feature) since it relies on "
+        << "Forcing GPU HDRx32 Perturbed LAv3 for AutoZoom(Feature) since it relies on "
            "perturbation results to perform the zoom.";
 
     m_Fractal.ResetStopCalculating();
@@ -390,7 +390,7 @@ AutoZoomer::SetupFeatureZoom(Fractal &f,
     const FeatureZoomStep startingStep{startingPtz, startingIters};
 
     [[maybe_unused]] const bool success =
-        f.SetRenderAlgorithm(GetRenderAlgorithmTupleEntry(RenderAlgorithmEnum::GpuHDRx32PerturbedLAv2));
+        f.SetRenderAlgorithm(GetRenderAlgorithmTupleEntry(RenderAlgorithmEnum::GpuHDRx32PerturbedLAv3));
     if (!success) {
         FractalSharkLog::LogLine(__FILE__, __LINE__)
             << "Error: could not set render algorithm for AutoZoom(Feature).";

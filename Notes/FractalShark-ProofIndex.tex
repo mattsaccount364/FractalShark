@@ -1093,6 +1093,103 @@ executable entry points.
   in whole basis points for a measured rendering time ratio.
   \code{GPU.Research.Checks} audits the proof dependencies.
 
+\item[Signed short products and repair.]
+  \Cref{subsec:proof-coop-products}. Under \code{GPU.Research},
+  \code{ShortProduct} proves \code{square}, \code{positive},
+  \code{recurrence}, \code{enclosure}, \code{aligned}, \code{fits},
+  \code{add\_ok}, \code{sub\_ok}, \code{twice\_ok}, \code{high\_ok},
+  \code{mantissa\_ok}, \code{orbit\_ok}, \code{slope\_ok}, \code{repair} and
+  \code{all\_steps}.
+  \code{StripedProduct} proves \code{add\_eq}, \code{safe}, \code{headroom},
+  \code{stripe}, \code{coverage} and \code{transfer}.
+  \code{ReducedProduct} proves \code{square\_bound}, \code{slope\_bound},
+  \code{read\_ok}, \code{same\_step}, \code{trajectory}, \code{growth},
+  \code{headroom}, \code{saving} and \code{wins}.
+  The trajectory results apply to the fixed grid. The carry and work bounds
+  have separate width assumptions.
+
+\item[Shift transforms and bounded lifting.]
+  \Cref{subsec:proof-coop-products}. Under \code{GPU.Research},
+  \code{BoundedLift} proves \code{first\_spec}, \code{extremes},
+  \code{exact\_iff}, \code{unique}, \code{signed} and \code{boundary}.
+  \code{FermatShift} proves \code{halves}, \code{thin}, \code{dyadic},
+  \code{orthogonal}, \code{turn}, \code{fold}, \code{scale\_ok} and
+  \code{modes}.
+  \code{FermatProduct} proves \code{basis}, \code{read\_sum},
+  \code{read\_product}, \code{multiply}, \code{bound}, \code{channel\_eq},
+  \code{mix\_bound}, \code{recover\_eq} and \code{exact\_channel}.
+  \code{FermatButterfly} proves \code{split\_spec}, \code{repeat\_spec},
+  \code{exact\_fft}, \code{count}, \code{half\_turn}, \code{forward\_eq},
+  \code{backward\_eq}, \code{channel\_fast}, \code{five\_eq}, \code{full},
+  \code{canonical}, \code{rotate} and \code{child}.
+  The forward and inverse butterfly graph refines the coefficient sums even
+  for a composite modulus.
+
+\item[Verified correction and isolation.]
+  \Cref{subsec:proof-two-disks}. Under \code{GPU.Research},
+  \code{CorrectingScan} proves \code{cancel}, \code{proposed},
+  \code{upper\_eq}, \code{next\_eq}, \code{scan\_eq} and \code{sound}.
+  \code{DualRadius} proves \code{small\_step}, \code{large\_step},
+  \code{projections}, \code{covers}, \code{independent},
+  \code{wide\_unique}, \code{sound} and \code{agreement}.
+  \code{ScaledDisk} proves \code{enlarged}, \code{ceil\_iff},
+  \code{positive}, \code{compare}, \code{projection}, \code{next},
+  \code{small\_grow}, \code{guard}, \code{inside}, \code{refine\_scan},
+  \code{self}, \code{finish}, \code{gate}, \code{refine\_run}, \code{sound},
+  \code{width}, \code{shifted\_product} and \code{savings}.
+  The generalized \code{FinalAcceptance.reduce} transports off-center
+  accuracy tests. \code{RootTrace} reads the optional replay inputs.
+
+\item[Time partitions and completion budgets.]
+  \Cref{subsec:proof-coop-prices}. Under \code{GPU.Research},
+  \code{SegmentPilot} proves \code{acceptance}, \code{progress},
+  \code{finish}, \code{endpoint}, \code{emitted}, \code{cover},
+  \code{entire}, \code{no\_gain}, \code{budget} and \code{max\_length}.
+  \code{RedesignCost} proves \code{short\_count}, \code{saved\_count},
+  \code{replay}, \code{input\_fit}, \code{width\_fit}, \code{stride\_fit},
+  \code{capacity}, \code{shift\_count}, \code{budget\_ok},
+  \code{shortCost\_eq} and \code{amortize}.
+  \code{CompletionCosts} proves \code{balance}, \code{breakEven},
+  \code{fallback}, \code{quoted}, \code{impossible}, \code{meets},
+  \code{equalWeight} and \code{robust}.
+  \code{GPU.Research.RedesignChecks} checks the arithmetic, solver and cost
+  proof dependencies.
+
+\item[Automatic selection and saved geometry.]
+  \Cref{subsec:proof-la-auto}. Under \code{LAv3},
+  \code{Auto} proves \code{literal}, \code{cpu}, \code{gpu}, \code{noGpuV2},
+  \code{explicit}, \code{same}, \code{embedded\_format}, \code{location},
+  \code{unsigned\_capacity}, \code{usable\_count}, \code{roundtrip},
+  \code{many}, \code{boundary} and \code{guarded}.
+  \code{Viewport} proves \code{movement}, \code{identity}, \code{bin\_iff},
+  \code{unstable}, \code{stable} and \code{inversion}.
+  The dispatch result uses fixed renderer inputs. The viewport bounds treat
+  loader quantization separately.
+
+\item[Base orbit and construction reuse.]
+  \Cref{subsec:proof-la-auto}. Under \code{LAv3},
+  \code{Reuse} proves \code{routes}, \code{different\_width},
+  \code{prepare\_eq}, \code{sequence\_eq}, \code{savings}, \code{peak},
+  \code{minimum} and \code{too\_large}.
+  \code{BuildWindow} proves \code{strict}, \code{tighten},
+  \code{record\_iff}, \code{summary}, \code{unchanged}, \code{split\_build},
+  \code{resume}, \code{two\_axes} and \code{break\_even}.
+  The generation proof requires atomic publication. The prefix result
+  assumes fixed operands and complete comparison instrumentation.
+
+\item[Selective quadratic rows and warp tails.]
+  \Cref{subsec:proof-la-sparse}. Under \code{LAv3},
+  \code{Jet} proves \code{local\_rule}, \code{forward}, \code{row},
+  \code{value}, \code{expansion}, \code{omission}, \code{trim\_bound},
+  \code{payback}, \code{partial\_row}, \code{sparse\_payback},
+  \code{prepare\_change}, \code{sparse\_build}, \code{sensitivity} and
+  \code{row\_loss}.
+  \code{PairTail} proves \code{stopped}, \code{partition}, \code{preserve},
+  \code{whole}, \code{attempts\_bound}, \code{holes}, \code{disjoint},
+  \code{saving}, \code{earliest}, \code{break\_even} and \code{target}.
+  \code{LAv3AutoChecks} checks examples and the dependencies of the LA~v3
+  selection, reuse, error and scheduling theorems.
+
 \item[Rounded execution and replay.]
   \Cref{subsec:proof-rounded-resume,subsec:proof-replay-bridge}.
   Module \code{GPU.RoundedExecution} proves \code{execution},

@@ -115,6 +115,8 @@ public:
     IterTypeEnum GetIterType() const;
     void ResetNumIterations();
 
+    static RenderAlgorithmEnum ResolveAutoRenderAlgorithm(const HighPrecision &zoomFactor,
+                                                          bool gpuAvailable);
     RenderAlgorithm GetRenderAlgorithm() const;
     [[nodiscard]] bool SetRenderAlgorithm(RenderAlgorithm alg);
     const char *GetRenderAlgorithmName() const;

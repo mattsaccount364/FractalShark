@@ -1,6 +1,7 @@
 import FractalSharkProofs.ReferenceOrbit.LAv3Auto
-import FractalSharkProofs.ReferenceOrbit.LAv3Reuse
+import FractalSharkProofs.ReferenceOrbit.LAv3ReuseBudget
 import FractalSharkProofs.ReferenceOrbit.LAv3PairTail
+import FractalSharkProofs.ReferenceOrbit.LAv3Attribution
 
 /-! Analyze completed native frames, not just a directory of screenshots.
 The runner checks all 60 captures against the first raw image per variant.
@@ -238,8 +239,208 @@ def bill (label : String) (work : Array Nat) (renderNs : Nat) : IO Unit := do
   let ns := if issued == 0 then 0 else renderNs*saved/issued
   IO.println s!"{label} issued={issued} saved={saved} polls={polls} merges={merged} moved={moved} minTailPermilleFor5pct={share 0}/{share fees} optimisticNs={ns}"
 
+namespace LeaseStudy
+open Leases ReuseBudget
+
+-- The numeric IDs here name distinct, immutable requests. The prices
+-- below come from captures. These sequences are scenarios, not an
+-- estimate of how often users issue the corresponding commands.
+def initial (kind : Auto.Scalar) : Key :=
+  let b : Reuse.Base := ⟨1,320,4718592,32,kind,true,0⟩
+  let original := if kind == .pair then some {b with conversion := .double} else none
+  ⟨⟨b,original⟩,⟨true,false,BuildWindow.promoted ⟨-6,-3⟩,24,1⟩⟩
+
+def edit (x : Key) (period : Bool) : Key :=
+  let s := x.config.shift
+  let p : BuildWindow.Settings := ⟨s.stageZero+1,s.general+1⟩
+  if period then {x with config := {x.config with shift := p}}
+  else {x with config := {x.config with parameters := x.config.parameters-1}}
+
+def actions (kind : Auto.Scalar) : IO Mix := do
+  let x := initial kind
+  let invalid := {x with bases := {x.bases with original := none}}
+  if !complete x.bases || (kind == .pair && complete invalid.bases) then
+    throw (IO.userError "incomplete conversion")
+  let t := edit x false
+  let d := edit x true
+  -- One cold frame plus threshold up/down, period up/down, LA rebuild.
+  let settings : List (Key × Force) :=
+    [(x,.normal),(t,.table),(x,.table),(d,.table),(x,.table),(x,.table)]
+  let mut s := Leases.empty
+  let mut first := 0
+  let mut edits := 0
+  for (q,op) in settings do
+    let (a,ticket) := beginJob s q op
+    let (b,token) := finish a ticket .success
+    let some handle := token | throw (IO.userError "missing publication")
+    if handle.key != q || handle.table != s.clock+1 then throw (IO.userError "stale table")
+    let cpu := select s.live q op
+    let gpu := upload s.device handle
+    if handle.base != 1 || cpu != gpu then throw (IO.userError "bundle generation mismatch")
+    if cpu == .both then first := first+1
+    if cpu == .table then edits := edits+1
+    s := b
+  if first != 1 || edits != 5 then throw (IO.userError "settings mix")
+  let some last := s.live | throw (IO.userError "last")
+  let (pending,j) := beginJob (pin s last) t .table
+  let (newer,k) := beginJob pending d .table
+  let (old,token) := finish newer j .success
+  if old != newer || token.isSome then throw (IO.userError "superseded publication")
+  for fail in [Status.buildFailure,.transferFailure,.canceled] do
+    let (preserved,result) := finish newer k fail
+    if preserved.live != s.live || preserved.device != s.device || result.isSome ||
+        preserved.want.isSome || preserved.pins != [last] then throw (IO.userError "failed staging")
+    let retried := run preserved ⟨x,.table,.success⟩
+    let some fresh := retried.live | throw (IO.userError "retry")
+    if fresh.table ≤ k.number || fresh.base != last.base then throw (IO.userError "stale retry")
+    let retired := evict (pin retried fresh)
+    if retired.pins != [fresh,last] || (release retired fresh).pins != [last] ||
+        (finish retired k .success).2.isSome then throw (IO.userError "premature free")
+  let b := x.bases.output
+  let collision := {x.bases with original := x.bases.original.map (fun o => {o with workingBits := 640})}
+  if kind == .pair && select s.live {x with bases := collision} .normal != .both then
+    throw (IO.userError "source side changed")
+  for z in [{b with source := 2},{b with limit := 4718593},{b with counterBits := 64},
+            {b with workingBits := 640},{b with hdr := false},{b with compression := 1}] do
+    if select s.live {x with bases := {x.bases with output := z}} .normal != .both then
+      throw (IO.userError "missed base invalidation")
+  if select s.live x .all != .both || upload none last != .both ||
+      upload (some ⟨last.base,none⟩) last != .table || upload s.device last != .hit then
+    throw (IO.userError "forced clear or first table")
+  return ⟨settings.length,first,edits,0⟩
+
+def estimate (label : String) (f : Frame) (first higher uploadNs : Nat) : IO Unit := do
+  let kind := if label.contains "/64/" then Auto.Scalar.double else .single
+  let mix ← actions kind
+  let prep := median (f.fresh.map (·.prep))
+  let warm := median (f.warm.map (·.prep))
+  let middle := prep-warm
+  let paired := ((f.fresh.zip f.warm).map (fun (a,b) => a.prep-b.prep)).foldl min middle
+  for stress in [false,true] do
+    let delta := if stress then paired else middle
+    let cost := if stress then 2 else 1
+    let extra := cost*(first+higher+uploadNs)
+    let frame := if stress then (f.warm.map Time.total).foldl max 0 else median (f.warm.map Time.total)
+    let fee := if stress then (frame+delta+99)/100 else 0
+    let limit := fun n => uploadLimit frame delta (cost*(first+higher)) fee n cost
+    -- Price the original observed upload, before any stress multiplier.
+    -- Even an incompatible run can constrain the target for a repeat.
+    IO.println s!"repeat {label} stress={stress} uploadNs={uploadNs} maxNs100/250/1000={limit 100}/{limit 250}/{limit 1000}"
+    if delta < extra then
+      IO.println s!"reuse {label} stress={stress} incompatibleLedger={delta}/{extra} noCredit"
+      continue
+    let room := delta-extra
+    -- Only the synchronized LA table upload was isolated by Replay.
+    -- Attribute 0%, 10% or all residual preparation to orbit upload.
+    -- Splitting the residual does not affect the full-retention price.
+    let perThousand := Reuse.need (frame+delta) room fee
+    IO.println s!"reuse {label} stress={stress} orbitResidualNs={room} tableBuildNs={cost*(first+higher)} tableUploadNs={cost*uploadNs} minColdEdits={perThousand} feeNs={fee}"
+    for fraction in [0,10,100] do
+      let send := room*fraction/100
+      let fees : Fees := ⟨frame,room-send,cost*first,cost*higher,send,cost*uploadNs⟩
+      let quote := fun (m : Mix) (resident hits : Nat) =>
+        let n := new fees m resident hits (fee*m.frames)
+        let d := old fees m
+        (1000*n+d-1)/d
+      let changes : Mix := ⟨64,1,1,0⟩
+      let lost : Mix := ⟨64,1,1,1⟩
+      let hot : Mix := ⟨64,1,0,0⟩
+      -- Only the two period changes might qualify as prefix hits.
+      -- The explicit LA recalc never reuses the table.
+      IO.println s!"  orbitTransferPct={fraction} editsHost={quote mix 0 0} editsBoth={quote mix 5 0} editsBothPrefix2={quote mix 5 2} oneIn64={quote changes 1 0} lostDevice={quote lost 0 0} warmControl={quote hot 0 0}"
+
+end LeaseStudy
+
+structure Replay where
+  enabled : Array Attribution.Lane
+  disabled : Array Attribution.Lane
+  frame : Array Nat
+
+-- The four fields in ReplayPixels are cumulative counts. The legacy
+-- rejection is observed on the new trajectory and is censored at the cap
+-- when no legacy rejection was encountered. Never replay from that sentinel.
+def crossover (view limit : Nat) (scalar : String) (a b : Replay) : IO Unit := do
+  let mut same := 0
+  let mut start := 0
+  let mut table := 0
+  let mut tail := 0
+  let mut hidden := 0
+  let mut persists := 0
+  let mut off := 0
+  let mut atOnly := 0
+  let mut interaction := 0
+  let mut early := 0
+  let mut onlyNew := 0
+  for t in a.enabled, u in b.enabled, v in a.disabled, w in b.disabled do
+    if u.legacy < u.done then early := early+1
+    if u.done < u.legacy then onlyNew := onlyNew+1
+    if Attribution.effect t u != Attribution.effect v w then interaction := interaction+1
+    if v.done != w.done then off := off+1
+    if t.done == u.done then
+      same := same+1
+      if t.afterLA != u.afterLA || t.cursor != u.cursor then hidden := hidden+1
+      continue
+    if v.done != w.done then persists := persists+1 else atOnly := atOnly+1
+    if t.afterAT != u.afterAT then start := start+1
+    else if t.afterLA != u.afterLA || t.cursor != u.cursor then table := table+1
+    else tail := tail+1
+  if same+start+table+tail != 65536 || persists+atOnly != start+table+tail then
+    throw (IO.userError "crossover coverage")
+  IO.println s!"crossover {view}/{scalar} firstDiffAT/LA/tail={start}/{table}/{tail} persistsOff={persists} offOnly={off-persists} onOnly={atOnly} interaction={interaction} sameResultDifferentHandoff={hidden} v3LegacyEarlier/Later={early}/{onlyNew}"
+  for (_,x,y,n) in Attribution.panel view do
+    let i := y*256+x
+    let mut oldCorrect := 0
+    let mut resolved := 0
+    let mut blocked := 0
+    for (id,t) in [("v2",a.enabled[i]!),("v3",b.enabled[i]!),("off2",a.disabled[i]!),("off3",b.disabled[i]!)] do
+      if t.done == n then resolved := resolved+1
+      if t.legacy == n && (t.legacy != limit || t.done == limit) then oldCorrect := oldCorrect+1
+      if n < t.afterLA then blocked := blocked+1
+      let label := match Attribution.boundary t n with
+        | .matches => "hit"
+        | .transform => "pastAT"
+        | .table => "pastLA"
+        | .later => "unresolvedStage"
+      IO.println s!"  witness {view}/{scalar} xy={x},{y} {id} truth={n} AT={t.afterAT} handoff={t.afterLA}:{t.cursor} legacy={t.legacy} done={t.done} {label}"
+    IO.println s!"  scores matches={resolved} legacyMatches={oldCorrect} pastBeforeTail={blocked}"
+  if view == 14 && scalar == "64" then
+    let mut differOff := 0
+    let mut diverge := 0
+    let mut hand := 0
+    for (x,y) in SavedGrid.panel do
+      let i := y*256+x
+      let t := a.enabled[i]!
+      let u := b.enabled[i]!
+      if t.done == u.done then throw (IO.userError "saved crossover witness")
+      if a.disabled[i]!.done != b.disabled[i]!.done then differOff := differOff+1
+      if t.afterAT != u.afterAT then diverge := diverge+1
+      if t.afterLA != u.afterLA || t.cursor != u.cursor then hand := hand+1
+    IO.println s!"  savedPanel={SavedGrid.panel.length} differentAT={diverge} differentHandoff={hand} differentOff={differOff}"
+
+-- All formats have native frames. Only 32 and 64 have matching
+-- 256-square four-way controls. Do not synthesize an off-AT paired count.
+def agreement (view limit : Nat) (frames : Array (Array Nat)) : IO Unit := do
+  if frames.size != 6 then throw (IO.userError "expected three pairs of frames")
+  for (_,x,y,n) in Attribution.panel view do
+    let values := frames.map (·[y*256+x]!)
+    if values.any (· > limit) then throw (IO.userError "wrong cap")
+    IO.println s!"agreement {view} xy={x},{y} target={n} hits32/64/paired(v2,v3)={values.map (· == n)} counts={values}"
+  for j in [:2] do
+    let mut both := 0
+    let mut single := 0
+    let mut other := 0
+    let mut cap := 0
+    for x in frames[j]!, y in frames[j+2]!, z in frames[j+4]! do
+      if y == z then
+        if x != y then both := both+1
+      else
+        if x == z then single := single+1
+        if x != z && x != y then other := other+1
+        if z == limit || y == limit then cap := cap+1
+    IO.println s!"  v{j+2} 64=paired≠32:{both} 32=paired≠64:{single} distinct:{other} cap64vsPair:{cap}"
+
 def replay (dir : String) (view limit : Nat) (scalar : String) (v3 : Bool) (f : Frame) :
-    IO (Array Nat) := do
+    IO Replay := do
   let tag := if v3 then "v3" else "v2"
   let stem := s!"raster-{view}-1-{scalar}-0.txt"
   let label := s!"{view}/{scalar}/{tag}"
@@ -265,12 +466,22 @@ def replay (dir : String) (view limit : Nat) (scalar : String) (v3 : Bool) (f : 
     let fee := (worst+99)/100
     IO.println s!"{label} coldWarmPrepNs={cold}/{warm} orbitRoomNs={credit}/{low} requiredPermille(stage0,table,base,baseStress)={stage},{all},{Reuse.need fresh credit 0},{Reuse.need worst low fee}"
   let file ← IO.FS.Handle.mk s!"{dir}/{tag}-{stem}" .read
-  let ["upload_ns",_, "entries",nRef,"limit",budget,"AT",atFlag] :=
+  let ["upload_ns",upload, "entries",nRef,"limit",budget,"AT",atFlag] :=
     (← file.getLine).trimAscii.toString.splitOn " " | throw (IO.userError "replay header")
   if nRef.toNat? != some f.fresh[0]!.entries || budget.toNat? != some limit ||
       (atFlag != "0" && atFlag != "1") then throw (IO.userError "replay mismatch")
+  let some uploadNs := upload.toNat? | throw (IO.userError "table upload")
+  if uploadNs == 0 then throw (IO.userError "missing table upload")
+  if v3 then LeaseStudy.estimate label f firstStage (higher+atTime) uploadNs
   let mut work := Array.replicate (256*256) 0
   let mut original := #[]
+  let mut enabled := #[]
+  let mut disabled := #[]
+  let mut historical := #[]
+  let mut rowMode := #[]
+  let mut rowDiff := 0
+  let mut liveDiff := 0
+  let mut historicalDiff := 0
   let mut current := #[]
   let mut plain := #[]
   let mut oldChanged := 0
@@ -282,8 +493,17 @@ def replay (dir : String) (view limit : Nat) (scalar : String) (v3 : Bool) (f : 
       let [m,x,y,atCount,handoff,cursor,legacy,done] ← numbers
         ((← file.getLine).trimAscii.toString.splitOn " ") | throw (IO.userError "handoff row")
       if mode != m || x != i%256 || y != i/256 || atCount > handoff || handoff > done ||
-          done > limit || legacy > limit || (mode == 3 && atCount != 0) then
+          done > limit || legacy > limit || legacy < handoff || (mode == 3 && atCount != 0) then
         throw (IO.userError "handoff counters/order")
+      let lane : Attribution.Lane := ⟨atCount,handoff,cursor,legacy,done⟩
+      if mode == 0 then historical := historical.push lane
+      if mode == 1 then rowMode := rowMode.push lane
+      if mode == 2 then
+        enabled := enabled.push lane
+        if historical[i]! != lane then historicalDiff := historicalDiff+1
+        if rowMode[i]! != lane then rowDiff := rowDiff+1
+        if Attribution.live rowMode[i]! limit != Attribution.live lane limit then liveDiff := liveDiff+1
+      if mode == 3 then disabled := disabled.push lane
       if atCount != 0 then atUsed := atUsed+1
       if done != f.data[i]! then different := different+1
       if mode == 0 then original := original.push done
@@ -305,23 +525,28 @@ def replay (dir : String) (view limit : Nat) (scalar : String) (v3 : Bool) (f : 
   IO.println s!"{label} historicalVsCurrent={oldChanged} handoffs={active}"
   diff (label++" AT-off") current plain limit
   if v3 then bill label work (median (f.warm.map (·.render)))
-  return current
+  IO.println s!"{label} allHandoffFieldsHistoricalDiff={historicalDiff} currentDiff={rowDiff} liveDiff={liveDiff}"
+  if liveDiff != 0 then throw (IO.userError "changed live handoff on fixed rows")
+  return ⟨enabled,disabled,current⟩
 
 def study (dir : String) (opt : Option String) (view side limit : Nat) : IO Unit := do
   let stem := s!"{dir}/native-{view}-{side}-{limit}"
   let all ← readTimes stem
   let mut results := #[]
+  let mut frames := #[]
   for scalar in ["32","64","2x32"] do
     let label := s!"{view}/{scalar}"
     let old ← capture stem s!"GpuHDRx{scalar}PerturbedLAv2" all side limit
     let new ← capture stem s!"GpuHDRx{scalar}PerturbedLAv3" all side limit
     compare label old new limit
+    frames := frames.push old.data |>.push new.data
     results := results.push new.data
     if scalar != "2x32" then
       if let some path := opt then
         let a ← replay path view limit scalar false old
         let b ← replay path view limit scalar true new
-        diff (label++" builder-only") a b limit
+        diff (label++" builder-only") a.frame b.frame limit
+        crossover view limit scalar a b
         if view == 11 && scalar == "64" then
           let direct ← IO.FS.lines s!"{path}/direct-raster-11-1-64-0.txt"
           if direct.size != 5 then throw (IO.userError "direct samples")
@@ -331,15 +556,17 @@ def study (dir : String) (opt : Option String) (view side limit : Nat) : IO Unit
             if x ≥ side || y ≥ side || p != 2752 || u != u2 || v != v2 then
               throw (IO.userError "direct control")
             let i := y*side+x
-            IO.println s!"direct {x},{y} reference={v} v2={old.data[i]!} v3={b[i]!} v3UsingV2Rows={a[i]!}"
+            IO.println s!"direct {x},{y} reference={v} v2={old.data[i]!} v3={b.frame[i]!} v3UsingV2Rows={a.frame[i]!}"
     (← IO.getStdout).flush
   diff s!"{view}/v3 32-64" results[0]! results[1]! limit
   diff s!"{view}/v3 2x32-64" results[2]! results[1]! limit
+  if side == 256 then agreement view limit frames
 
 end AutoStudy
 
 def main (args : List String) : IO Unit := do
   AutoStudy.controls
+  let _ ← AutoStudy.LeaseStudy.actions .pair
   match args with
   | [] => return
   | [dir] | [dir,_] =>

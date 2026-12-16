@@ -1,6 +1,7 @@
 import FractalSharkProofs.ReferenceOrbit.GPU.Research.ScaledDisk
 import FractalSharkProofs.ReferenceOrbit.GPU.Research.CompletionCosts
 import FractalSharkProofs.ReferenceOrbit.GPU.Research.RootTrace
+import FractalSharkProofs.ReferenceOrbit.GPU.Research.StoredCorrection
 
 /-! Independent reader for --export-cpu-proof-traces Newton endpoint pairs.
 Use a separate accuracy and period request, even when a file names them.
@@ -111,13 +112,41 @@ def price (b : Budget) (count saved : ℕ) (accepted : Bool) : IO Unit := do
     lines := lines.push s!"stress={stress} ns1x={a.time fee} ns2x={a.time (2*fee)} max5pct={quote (baseline*95/100)} maxMT={quote (cpu-1)}"
   for line in lines do IO.println line
 
-inductive Study | single | guards | scaled
+inductive Study | single | guards | scaled | publication
   deriving BEq
 
 def configs : Study → List (Nat × Option Nat)
   | .single => [(64,none)]
   | .guards => [0,32,64,128].map (·,none)
   | .scaled => [8,16,24,32,64,128,0].map (64,some ·)
+  | .publication => [0,32,64,128,160].flatMap fun guard =>
+      [16,32,64,0].map (guard,some ·)
+
+-- The trace records the input radius before its square is stored. Use
+-- the exact square here. Live publication must use the native squared
+-- argument. Test three possible destination word budgets on one scan.
+def publish (q : FinalAcceptance.Request) (g : IntegerScan.G) (a : IntegerScan.Pair)
+    (r : ℤ) (s : DualRadius.Joint) (x original : Parameter) (width : Nat) : IO Bool := do
+  let some t := DivisionGrid.correct g a s.small.z s.small.d
+    | throw (IO.userError "singular after gate")
+  let precise := IntegerScan.pair g t
+  if x.x != precise.x || x.y != precise.y then throw (IO.userError "signed division mismatch")
+  let sq := q.radius^2
+  let mut mask := 0
+  let mut digits := #[]
+  let mut same := 0
+  for extra in [0,1,2] do
+    let stored := DivisionGrid.store t width ((q.bits+width-1)/width+extra)
+    let y := IntegerScan.pair g stored
+    if StoredCorrection.check q sq g a r s y then mask := mask + 2^extra
+    if y.x == original.x && y.y == original.y then same := same + 2^extra
+    digits := digits.push (bitsNear (sub x y) g.fractionBits)
+  if StoredCorrection.check q sq g a r s (⟨x.x+4*q.ε,x.y⟩ : Parameter) then
+    throw (IO.userError "accepted displaced copy")
+  IO.println s!"  publication mask={mask} same={same} lossBits={digits}"
+  -- Model two extra words as seen in the saved MPIR pairs. No actual
+  -- copy is trusted on its width alone. Check y again in production.
+  return mask ≥ 4
 
 def replayPasses (dir : String) (period goal : ℕ) (study : Study) (log : Option String) : IO Unit := do
   let budget ← match log with
@@ -125,8 +154,8 @@ def replayPasses (dir : String) (period goal : ℕ) (study : Study) (log : Optio
     | some path => do pure (some (← timings path period goal))
   if let some b := budget then IO.println s!"verified ns {period} {goal} {repr b}"
   let stem := s!"{dir}/gpu-{period}-{goal}"
-  let (q,original,width) ← readRequest (stem++".root") period goal
-  let rows ← readPasses (stem++".passes") period goal width
+  let (q,original,limbWidth) ← readRequest (stem++".root") period goal
+  let rows ← readPasses (stem++".passes") period goal limbWidth
   let some first := rows[0]? | throw (IO.userError "empty passes")
   if first.c.x != q.seed.x || first.c.y != q.seed.y then throw (IO.userError "seed mismatch")
   let g : IntegerScan.G := ⟨goal+384⟩
@@ -142,14 +171,14 @@ def replayPasses (dir : String) (period goal : ℕ) (study : Study) (log : Optio
   -- after the *last* attempted endpoint on a success, and zero on failure.
   -- The executable has no access to the incumbent until after prediction.
   for model in [Predictor.newton,.halley,.chord] do
-    if study == .scaled && model == .chord then continue
+    if (study == .scaled || study == .publication) && model == .chord then continue
     for (guard,width) in configs study do
       let diskBits := (goal+1)/2 + guard
       let r : ℤ := 2^(g.fractionBits-diskBits)
       let mut prev := none
       let mut trials := 0
       let mut paid := 0
-      let mut accepted := none
+      let mut accepted : Option (Nat × Nat) := none
       for a in rows, i in [:rows.size] do
         -- The last endpoint has no suffix to save. Reuse the original
         -- path including its original certificate if the screen fails.
@@ -169,7 +198,10 @@ def replayPasses (dir : String) (period goal : ℕ) (study : Study) (log : Optio
           | some w => ScaledDisk.calculate q g 128 w center r (fun _ => false)
         let some s := sim | continue
         let some y := DualRadius.gate q g center r s | continue
-        if width.isSome then
+        if study == Study.publication then
+          if !(← publish q g center r s y original limbWidth) then
+            continue
+        else if width.isSome then
           -- A second uncompressed scan is an audit only. The inclusion
           -- theorem justifies omitting this audit from the solver fee.
           let some uncompressed := DualRadius.run q g 128 center r (fun _ => false)
@@ -231,11 +263,12 @@ def main (args : List String) : IO Unit := do
     let study := match extra.head? with
       | some "--sweep" => RootEvidence.Study.guards
       | some "--scaled" => .scaled
+      | some "--publication" => .publication
       | _ => .single
     let log ← match (if study == .single then extra else extra.drop 1) with
       | [] => pure none
       | ["--timings",path] => pure (some path)
-      | _ => throw (IO.userError "expected --passes DIR [--sweep|--scaled] [--timings runner.log]")
+      | _ => throw (IO.userError "expected --passes DIR [--sweep|--scaled|--publication] [--timings runner.log]")
     RootEvidence.passControls
     for (p,b) in [(43,512),(256,4096),(1024,8192),(16045,512),(16045,8192)] do
       RootEvidence.replayPasses dir p b study log

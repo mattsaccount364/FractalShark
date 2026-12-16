@@ -1140,6 +1140,76 @@ executable entry points.
   The generalized \code{FinalAcceptance.reduce} transports off-center
   accuracy tests. \code{RootTrace} reads the optional replay inputs.
 
+\item[Stored Newton correction and retries.]
+  \Cref{subsec:proof-stored-correction}. Under \code{GPU.Research},
+  \code{DivisionGrid} proves \code{component\_eq}, \code{scale},
+  \code{signed}, \code{loss} and \code{stable}.
+  \code{ExactCorrection} proves \code{diagonal}, \code{actual} and
+  \code{pair}.
+  \code{StoredCorrection} proves \code{checked}, \code{sound} and
+  \code{agreement}.
+  \code{FinishProtocol} proves \code{append}, \code{restart}, \code{resume},
+  \code{interrupted}, \code{cancel}, \code{misses}, \code{safe} and
+  \code{deadline}.
+  Theorems \code{residual} in \code{Disk} and \code{witness} in
+  \code{ScaledDisk} expose the residual estimate and the paired
+  enclosures used at publication.
+
+\item[Native precision and joint publication.]
+  \Cref{subsec:proof-native-guard}. Under \code{GPU.Research},
+  \code{NativeWord} proves \code{shift\_eq}, \code{range}, \code{canon},
+  \code{project}, \code{hdr}, \code{mono}, \code{between} and \code{unique}.
+  \code{EndpointCopy} proves \code{cap}, \code{unaligned}, \code{aligned},
+  \code{cascade}, \code{import\_error}, \code{nearest} and \code{binade}.
+  \code{AlignedHigh} proves \code{base\_le}, \code{aligned}, \code{value},
+  \code{lift}, \code{structural}, \code{dependence}, \code{z\_bounds},
+  \code{gauss\_bounds} and \code{d\_bounds}.
+  \code{OutputGuard} proves \code{agrees}, \code{joint}, \code{repair},
+  \code{projection}, \code{equivalent}, \code{trace} and \code{backfill}.
+  All components share the pre-update inputs and the repair decision.
+
+\item[Direct word products and signed columns.]
+  \Cref{subsec:proof-native-guard}. Under \code{GPU.Research},
+  \code{HeadTiles} proves \code{carry}, \code{fits}, \code{triangle},
+  \code{count} and \code{incoming}.
+  \code{TileStream} proves \code{high\_add}, \code{strip}, \code{expand},
+  \code{scale}, \code{rectangle}, \code{split}, \code{realizes}, \code{tally},
+  \code{add}, \code{pad}, \code{digit\_bound}, \code{sum\_bound}, \code{peak},
+  \code{zero\_right} and \code{zero\_tail}.
+  \code{SignedStream} proves \code{negative}, \code{neg\_bound},
+  \code{absolute}, \code{radius}, \code{leaf}, \code{sum}, \code{difference}
+  and \code{doubled}.
+  \code{WideCarry} proves \code{partial\_sum}, \code{gather}, \code{capacity},
+  \code{closed}, \code{split}, \code{apply}, \code{packed}, \code{scan},
+  \code{conservation}, \code{encodable}, \code{merge} and
+  \code{packed\_prefix}.
+  The sign, the bias and the terminal carry remain part of the representation.
+
+\item[Single-pass normalization.]
+  \Cref{subsec:proof-native-guard}. Under \code{GPU.Research},
+  \code{GuardWindow} proves \code{cell}, \code{extraction}, \code{room} and
+  \code{accepts}.
+  \code{EndpointSpan} proves \code{product}, \code{add}, \code{sub},
+  \code{double}, \code{square\_eq}, \code{slope\_eq}, \code{budget},
+  \code{enclosure}, \code{correct}, \code{emits} and \code{repair}.
+  \code{ColumnFinish} proves \code{constant}, \code{alignment}, \code{bias},
+  \code{fused\_eq}, \code{safe}, \code{pairs}, \code{all\_safe},
+  \code{exact\_total}, \code{endpoint}, \code{checked} and \code{accepts}.
+  The bit test is sufficient for an exact accepted value. A miss still
+  requires repair.
+
+\item[Collective work and repair budgets.]
+  \Cref{subsec:proof-native-price}. Under \code{GPU.Research},
+  \code{CutBudget} proves \code{slack}, \code{capacity}, \code{no\_triangle},
+  \code{capacity\_paid}, \code{margin} and \code{lost}.
+  \code{ColumnCost} proves \code{traffic}, \code{provision}, \code{plateau},
+  \code{direct}, \code{strictly\_faster}, \code{retained} and
+  \code{no\_overlap}.
+  \code{CarryBill} proves \code{cover}, \code{depth}, \code{joins},
+  \code{two\_pass}, \code{serial\_gain}, \code{concurrent} and \code{limit}.
+  The costs apply to a specified cooperative schedule.
+  \code{GPU.Research.NativeChecks} checks edge cases and proof dependencies.
+
 \item[Time partitions and completion budgets.]
   \Cref{subsec:proof-coop-prices}. Under \code{GPU.Research},
   \code{SegmentPilot} proves \code{acceptance}, \code{progress},
@@ -1189,6 +1259,46 @@ executable entry points.
   \code{saving}, \code{earliest}, \code{break\_even} and \code{target}.
   \code{LAv3AutoChecks} checks examples and the dependencies of the LA~v3
   selection, reuse, error and scheduling theorems.
+
+\item[Geometry and the first irreversible count.]
+  \Cref{subsec:proof-la-attribution}. Under \code{LAv3},
+  \code{SavedGrid} proves \code{additive}, \code{distinct}, \code{interaction}
+  and \code{corpus}.
+  \code{Attribution} proves \code{cap\_cursor}, \code{past\_transform},
+  \code{past\_table}, \code{cannot\_recover}, \code{matches\_iff},
+  \code{hidden}, \code{interaction}, \code{persists} and \code{coalesce}.
+  The conclusions use the live fields of an observed handoff and independent
+  physical counts.
+
+\item[Generation and upload accounting.]
+  \Cref{subsec:proof-la-leases}. Under \code{LAv3},
+  \code{Leases} proves \code{pair\_source}, \code{convert\_change},
+  \code{forced}, \code{exact\_hit}, \code{selected\_key}, \code{fresh},
+  \code{resident}, \code{orbit\_only}, \code{late}, \code{failed},
+  \code{atomic}, \code{after\_evict}, \code{refill}, \code{generations},
+  \code{semantics}, \code{maintain}, \code{stale}, \code{readers},
+  \code{duplicate} and \code{drained}.
+  \code{ReuseBudget} proves \code{compatible}, \code{prefix\_sound},
+  \code{ledger}, \code{five}, \code{ceiling}, \code{enough}, \code{budget},
+  \code{fits} and \code{price\_of\_copy}.
+  The proofs require exact immutable keys and serialized publication with
+  protected readers.
+
+\item[Rebuilding and selecting additional coefficients.]
+  \Cref{subsec:proof-la-rebuild}. Under \code{LAv3},
+  \code{JetGuard} proves \code{physical}, \code{one}, \code{chain},
+  \code{coefficients}, \code{remainder}, \code{selected}, \code{build\_error},
+  \code{drop\_cost} and \code{skip}.
+  \code{Rebuild} proves \code{bridge}, \code{project}, \code{through},
+  \code{equivalent}, \code{product\_loss}, \code{quadratic\_loss},
+  \code{count}, \code{floor} and \code{gain}.
+  \code{JetRoute} proves \code{relative}, \code{retry}, \code{progress},
+  \code{rebase}, \code{robust}, \code{reject}, \code{aggregate},
+  \code{break\_even}, \code{amortize}, \code{leading}, \code{magnitude},
+  \code{lookup}, \code{surcharge} and \code{selector}.
+  The routing checks include failed probes and the scalar suffix.
+  \code{LAv3DecisionChecks} checks the generation, attribution and
+  construction dependencies.
 
 \item[Rounded execution and replay.]
   \Cref{subsec:proof-rounded-resume,subsec:proof-replay-bridge}.

@@ -213,6 +213,31 @@ of zero disables additional shortening. The predictor cannot use
 the CPU result. A separate comparison verifies that result after
 the proposal has passed.
 
+To check the stored destination and the floating-point step, the
+following commands use the same captures as
+\cref{subsec:proof-stored-correction,subsec:proof-native-guard,subsec:proof-native-price}.
+The example uses shell redirection to save the text streams. Each
+capitalized name denotes an input path or an output file chosen by
+the caller. The pricing step reads the same completed publication,
+guard sweep and width audit, including the pass identifiers.
+\begin{lstlisting}
+lake env lean --run StudyRoots.lean --passes PASSES --publication --timings LOG > CHECKS
+lake env lean --run StudyHigh.lean --columns
+lake env lean --run StudyHigh.lean --audit PASSES ORBITS > WIDTHS
+lake env lean --run StudyHigh.lean --sweep PASSES 8 > CUTS
+lake env lean --run StudyHigh.lean --window PASSES 8 32 > WINDOW
+lake env lean --run StudyRedesign.lean --guarded COST ORBITS PASSES LOG CHECKS CUTS WIDTHS
+lake env lean --run StudyRedesign.lean --guarded COST ORBITS PASSES LOG CHECKS WINDOW WIDTHS
+\end{lstlisting}
+The sweep argument is a tile size in 32-bit words. A value of one
+exercises the finest diagonal cuts. The last argument to
+\code{--window} limits the number of discarded bits examined in a
+single carried endpoint to between one and 32. The separate
+\code{--columns} mode checks the wide carry, signed digit products and
+affine restoration without external records. The audit compares the
+published HDR32 sequence and the recorded high-precision endpoint
+copies. The replay does not check unrecorded device words.
+
 The following optional commands exercise
 \cref{subsec:proof-la-auto,subsec:proof-la-sparse}. Without arguments
 \code{StudyAutoLA.lean} checks selection boundaries and synthetic
@@ -241,6 +266,27 @@ monomial selection and operand widths separately. A reported match
 describes the specified samples and operations. File parsing, faithful
 capture, correspondence to the compiled programs and elapsed times
 remain outside the Lean kernel.
+
+For the location, reuse and coefficient experiments in
+\cref{subsec:proof-la-attribution,subsec:proof-la-leases,subsec:proof-la-rebuild},
+\code{SAVED} is the maximum-compression View~14 location file and
+\code{ROWS} contains the View~11 row captures for both builders at
+guard settings 0, 8 and 16. The four-directory \code{StudyAutoLA}
+invocation above includes the generation and upload budgets.
+\begin{lstlisting}
+lake env lean --run StudyPixels.lean --locations SAVED NATIVE 23104
+lake env lean --run StudyPixels.lean --locations SAVED NATIVE 24000
+lake env lean --run StudyPixels.lean --dynamic ROWS 3008
+lake env lean --run StudyPixels.lean --holdout ROWS/rows-v2-0.txt NATIVE 3776 > HELD2
+lake env lean --run StudyPixels.lean --holdout ROWS/rows-v3-0.txt NATIVE 3520 > HELD3
+lake env lean --run StudyPixels.lean --construction ROWS 3008 HELD2 HELD3
+\end{lstlisting}
+The last command requires agreeing control coordinates and counts at
+different precisions. It reports the original witnesses, additional
+disagreements and regular lattice separately. Only the zero-guard
+captures use the additional controls. For other guard settings the
+last two populations are empty. The build widths and the scalar suffix
+limit are independent of the expected pixel count.
 
 The CPU pixel, coefficient, derivative, and transform models use
 componentwise absolute bounds on represented arithmetic. The MPIR

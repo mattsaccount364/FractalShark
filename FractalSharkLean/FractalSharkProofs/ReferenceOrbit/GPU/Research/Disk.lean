@@ -164,7 +164,9 @@ theorem scan_sound {g : Grid} {c : Parameter} {ρ : ℚ} {p n i : ℕ} {b out : 
         ((lower_bound _).trans hb)
     exact s x hx j (by omega) pos lt dvd
 
-private theorem residual {g : Grid} {c x : Parameter} {ρ ε : ℚ} {p : ℕ} {b : Box}
+-- Expose the unscaled residual as well as the frozen inverse test.
+-- A diagonal secant then bounds the actual Newton step at a stored copy.
+theorem residual {g : Grid} {c x : Parameter} {ρ ε : ℚ} {p : ℕ} {b : Box}
     (v : Valid c ρ p b) (hc : c.value ∈ ball c ρ) (h : accepts g c b ρ ε x = true) :
     x.value ∈ ball c ρ ∧ 0 ≤ (ε : ℝ) ∧
     ‖orbit x.value p‖ ≤ (‖b.d.value‖ - (b.t : ℝ))*(ε : ℝ) := by

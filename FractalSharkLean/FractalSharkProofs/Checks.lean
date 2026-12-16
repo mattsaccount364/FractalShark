@@ -24,12 +24,14 @@ import FractalSharkProofs.ReferenceOrbit.LAv3SchedulingChecks
 import FractalSharkProofs.ReferenceOrbit.LAv3ConstructionChecks
 import FractalSharkProofs.ReferenceOrbit.LAv3PipelineChecks
 import FractalSharkProofs.ReferenceOrbit.LAv3AutoChecks
+import FractalSharkProofs.ReferenceOrbit.LAv3DecisionChecks
 import FractalSharkProofs.ReferenceOrbit.LAv2StageAcceptanceChecks
 import FractalSharkProofs.ReferenceOrbit.CpuRenderChecks
 import FractalSharkProofs.ReferenceOrbit.GPU.Checks
 import FractalSharkProofs.ReferenceOrbit.GPU.PTXChecks
 import FractalSharkProofs.ReferenceOrbit.GPU.Research.Checks
 import FractalSharkProofs.ReferenceOrbit.GPU.Research.RedesignChecks
+import FractalSharkProofs.ReferenceOrbit.GPU.Research.NativeChecks
 import FractalSharkProofs.ReferenceOrbit.IterationChecks
 
 import Mathlib.Data.Rat.Floor

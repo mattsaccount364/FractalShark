@@ -2235,6 +2235,155 @@ quotient by a positive unit exactly when those two quotients agree.
 An ambiguous lift that straddles a quotient boundary requires repair.
 Neither the sign nor a plausible orbit value can select a representative.
 
+\subsection{Guarded products at the native floating-point widths}
+\label{subsec:proof-native-guard}
+
+The fixed-grid bounds in \cref{subsec:proof-coop-products} do not by
+themselves justify omitting low products in a normalized floating-point
+iteration. A near cancellation can make those products significant.
+The following candidate preserves the observations of a full direct
+convolution, including its rounding at the selected storage width.
+
+\paragraph{Active precision and publication.}
+The model of \code{NormalizeSummary} and \code{FinalizeSignedStream}
+stores a sign, a magnitude and a signed bit exponent. Write
+\(P_b(e,x)\) for the result of keeping the leading \(b>0\) magnitude
+bits of \(x2^e\), with an exponent adjustment and a separate zero
+encoding. Let \(H_d\) remove \(d\) low bits and increase the exponent
+by \(d\). The shift identity and range bounds in \code{NativeWord}
+give
+\begin{equation}
+ H_d(P_{b+d}(e,x))=P_b(e,x).
+ \label{eq:native-word-projection}
+\end{equation}
+Both sides truncate the magnitude. A read of the first 64 bits is
+also identical for \(b\geq64\). The \code{EndpointCopy} model for
+\code{ToNormalizedHDRFloat} rounds that 64-bit window to 24 significant
+bits with ties to even, allowing a carry into the next binade.
+
+The host MPIR import has two possible truncations, at word import
+and after exponent adjustment. With \(h\) magnitude bits, a signed
+low exponent \(e\) and capacity parameter \(W\) in 64-bit words, the
+combined low-bit discard is the larger of the two discards. For a full
+word-aligned width \(h\) and \(64\) dividing \(e\) it is \(\max(0,h-64(W+1))\), and for an
+unaligned exponent it is \(\max(0,h-64W)\). Theorems \code{cascade} and \code{import\_error}
+justify the combined truncation and its absolute error bound under
+those capacity assumptions. The raw trace audit checks the capacities
+against recorded endpoints. The acceptance result in
+\cref{subsec:proof-stored-correction} remains independent of the
+choice of import model.
+
+\paragraph{Omitting a triangle.}
+Let \(w>0\) be a tile width in 32-bit words and \(A=2^{32w}\).
+For two magnitudes, omit precisely the products with tile indices
+\(i+j<k\), starting at the least significant end. With retained sum
+\(h\), \code{HeadTiles.carry} proves
+\[
+   0\leq |xy|-h\leq kA^{k+1}.
+\]
+At each cut the omitted part of one tile row is bounded by the
+product of a digit and a low prefix of the other factor. Summing
+the shifted bounds gives the stated inequality. A zero low prefix
+on either operand can make the product exact. Sign restoration
+reverses the interval on a negative product.
+
+The strip identity in \code{TileStream} separates the lowest left
+tile from the remaining rows. Its rectangle uses the right operand
+above the omitted columns. Recursion on the remaining left tiles
+reduces \(k\) by one. For \(m,n\) input words with
+\(kw\leq\min(m,n)\), \code{realizes}, \code{tally} and \code{peak}
+prove the value, the number of retained word products
+\[
+    mn-\frac{k(k+1)w^2}{2},
+\]
+and a bound \(m(2^{32}-1)^2\) on the magnitude of each column.
+These results connect the abstract bound to ordinary digit products
+and a signed incoming carry at the first retained word.
+
+The \code{AlignedHigh} model uses the smaller exponent of the nonzero
+components of each input pair. Its affine lines add \(c\) or the real
+unit after product alignment and before normalization. The ordinary
+route uses three real products for \(z^2\) and four additional ones
+for \(2zd\). The reduced route uses \((x+y)(x-y)\) for the real
+square and three products for the complex derivative. Both use the
+pre-update \(z\). If both cross products vanish, the imaginary slope
+is exactly zero. Subtracting dependent interval copies can lose that
+fact. Theorems \code{structural} and \code{dependence} justify the
+special treatment of the algebraic zero for every precision.
+
+\paragraph{A single carried endpoint.}
+The first guard, \code{NativeWord.unique}, accepts a singleton or
+a same-sign interval whose endpoints agree in binade and retained
+bits. A second option avoids carrying both endpoints. A span stores
+a lower endpoint \(L\) and an unsigned multiplier of \(A^{k+1}\).
+Subtraction consumes the upper bound of its second operand.
+\code{EndpointSpan} proves that the resulting spans represent the
+same square and slope intervals. The largest multiplier is \(6k\),
+from the doubled difference of three products. After an affine
+left shift by \(s\), a positive multiplier \(j\) permits the bound
+\[
+    0\leq X-L\leq 2^z,\qquad
+    z=\lfloor\log_2 j\rfloor+1+32w(k+1)+s ,
+\]
+where \(L\) now includes the affine term. Zero uncertainty permits
+direct acceptance.
+
+For \(L\ne0\), let \(d\) count discarded low bits of \(|L|\).
+Given a maximum lookahead \(r\), use
+\(q=\min(r,\max(0,d-z))\). Reject \(q=0\). The leading \(q\)
+discarded bits select a bucket of width \(2^{d-q}\), at least
+\(2^z\). For positive \(L\) reject the last bucket. For negative
+\(L\) reject the first, since the uncertainty moves the value toward
+zero. Theorems \code{cell}, \code{extraction}, \code{room} and
+\code{accepts} in \code{GuardWindow} prove that the retained quotient,
+sign and exponent cannot change on acceptance. The test remains
+conservative near either edge.
+
+\paragraph{Signed columns and the last carry.}
+With radix \(B=2^{32}\), \code{SignedStream} represents the lower
+endpoint as the column value minus \(j_0 A^{k+1}\), where
+\(0\leq j_0\leq j\). Subtraction replaces the second bias by
+\(j-j_0\) for that operand. The proof covers signs, addition,
+subtraction and doubling. The operand divisibility tests give the
+uncertainty count without evaluating an upper product.
+
+A bit shift applied directly to a wide column sum could overflow.
+For a line \(x2^s+a\), \code{ColumnFinish} instead carries
+\(x+\lfloor a/2^s\rfloor\), then restores the exponent shift and
+the residue \(a\bmod 2^s\). The Euclidean remainder handles negative
+constants as well. Include the sign and exponent padding in the
+operand width \(m\). For at most six product contributions and
+\(k\leq m\), a column has magnitude at most
+\[
+   D=6m(B-1)^2+(B-1)+6m .
+\]
+For \(m\leq2^{20}\), \code{WideCarry} proves that
+\(C=6m(B-1)+2\) bounds every incoming and outgoing carry,
+\(D+C\leq BC<2^{95}\), and \(2C<B^2\).
+Thus a signed 96-bit accumulator suffices. Across two columns the
+possible quotient changes at most once over \([-C,C]\). Testing
+the low residue from input \(-C\) gives a constant or a threshold
+transfer. Outputs and active thresholds have magnitude below
+\(2^{55}\) even after composition. The prefix proof retains the
+signed terminal carry and permits a zero partner for an odd stream.
+Theorem \code{ColumnFinish.accepts} combines column conservation
+with the normalization test when the constant fits its allocation.
+
+\paragraph{Joint repair.}
+A failure in any required component sends the whole cooperative grid
+through an exact step from the retained inputs. \code{OutputGuard}
+proves joint acceptance, repair and equality of the visible sequence
+for an arbitrary schedule of full publications. The single-pass
+version in \code{EndpointSpan.repair} gives the same full step.
+Internal reads require only \eqref{eq:native-word-projection}.
+A checkpoint or unexpected stop that exports raw limbs must compute
+the storage-width result, possibly by one replay of the saved input.
+These statements assume exact input alignment, sufficient workspace,
+representable exponents, the specified consumer windows and an exact
+fallback. The arithmetic proof does not establish CUDA memory ordering,
+native arithmetic correspondence or success of the repair path on
+hardware.
+
 \subsection{Verifying a corrected point before the last solver pass}
 \label{subsec:proof-two-disks}
 
@@ -2326,6 +2475,88 @@ the bound updates exactly when \(4c_s+h<7c_f\), with \(c_f\)
 the comparison price of a full bound product. Centers, norms, final
 checks and all other common work remain payable. An elapsed-time
 claim additionally requires a measured verifier.
+
+\subsection{Certifying the coordinate that the caller receives}
+\label{subsec:proof-stored-correction}
+
+The correction in \cref{subsec:proof-two-disks} is calculated on an
+integer grid. Copying the proposed parameter to an MPIR destination
+may discard significant bits. For a sensitive parameter, proximity
+of the proposal to a zero says little about the delivered residual.
+The candidate therefore checks the destination before publication.
+
+\paragraph{Signed division and the copy.}
+Let \(S=2^f\) denote the scale of the working grid. Let \(a,z,d\)
+be integer pairs representing the center, endpoint and slope in
+units of \(1/S\). With \(D=d_x^2+d_y^2>0\), form
+\[
+  n_x=z_xd_x+z_yd_y,\qquad n_y=z_yd_x-z_xd_y,\qquad
+  t_j=\left\lfloor\frac{a_jD-Sn_j}{D}\right\rfloor .
+\]
+Theorems \code{component\_eq}, \code{scale} and \code{signed} in
+\code{DivisionGrid} identify the decoded result with downward rounding
+of the complex Newton update. Flooring the quotient before subtracting
+can change a component by one grid unit. A zero denominator rejects the
+proposal. Truncating an MPIR magnitude toward zero is a different
+operation. Theorems \code{loss} and \code{stable} bound the effect of
+discarding low bits and prove that repeating the same truncation leaves
+the result unchanged.
+
+\paragraph{One scan, two coordinate checks.}
+Write \(F(c)=z_p(c)\) for the return at requested period \(p\).
+Let \(y\) be the value read back from the destination, \(s\) the
+original seed, \(D_0\) the requested squared search radius and
+\(\varepsilon=2^{-b}\) the requested absolute accuracy. The scan uses
+an outer radius \(R\geq0\). With the upward norm \(U\) from
+\cref{subsec:proof-two-disks}, the additional containment tests are
+\begin{equation}
+    \bigl(U(y-s)+\varepsilon\bigr)^2\leq D_0\leq R^2 .
+    \label{eq:stored-search}
+\end{equation}
+The enlarged disk excludes competing zeros. The small disk checks the
+proposal and the actual copy with the same period evaluation.
+\code{ScaledDisk.witness} supplies both uncompressed enclosures needed
+to justify the repeated check. The first inequality in
+\eqref{eq:stored-search} places the certified root inside the original
+region by the triangle inequality. Rounding up a square root alone
+would leave a possible acceptance outside that region.
+
+The secant of the return polynomial on the diagonal equals its
+derivative by \code{ExactCorrection.diagonal}. The disk estimate
+bounds the slope variation by \(T\) around a represented slope \(d_0\).
+Consequently \(\lvert F'(y)\rvert\geq\lvert d_0\rvert-T>0\).
+Applying \code{Disk.residual} with that lower bound proves
+\[
+   \left|\frac{F(y)}{F'(y)}\right|\leq\varepsilon,\qquad
+   |y-c_*|\leq\varepsilon .
+\]
+Theorems \code{actual} and \code{pair} cover both checked coordinates.
+\code{StoredCorrection.checked} and \code{sound} also prove that
+\(c_*\) is the unique zero of \(F\) in the requested disk and has
+least period \(p\). Theorem \code{agreement} identifies the root
+across successful runs with the same seed, squared radius and period.
+Their coordinates differ by at most the sum of their error tolerances.
+The result permits different predictors, grids and stopping passes.
+
+\paragraph{Publication and fallback.}
+The \code{FinishProtocol} model splits the scan at an arbitrary index
+while preserving absolute polling positions every 64 steps. Index zero
+starts fresh. A positive resume index requires a matching key and the
+exact completed prefix. A polled interruption rejects that scan, and
+a canceled attempt terminates the loop without a result. Every miss
+is charged before retry. Only a verified destination may be emitted.
+If a success removes \(S_0\) nanoseconds of an original cost \(B\),
+\code{deadline} solves \(100(B-S_0+H)\leq p_0 B\) for additional
+fees \(H\), with \(p_0\) the target percentage. On failure all fees
+remain payable in addition to the incumbent path.
+
+The replay uses a grid with \(b+384\) fractional bits, varies outward
+bound precision independently of center precision, and tests destination
+budgets with zero, one and two additional limbs. The recorded radius
+is squared exactly for the replay. A live check must use the caller's
+actual squared argument and the actual stored value. Correct extraction,
+atomic publication, cancellation delivery and elapsed costs remain
+implementation obligations. The proofs impose no convergence order.
 
 \subsection{Comparing time to a usable orbit and a verified root}
 \label{subsec:proof-coop-prices}
@@ -2438,6 +2669,82 @@ and upper candidate times. The driver also checks each component
 individually so that an unequal trade remains visible. Transferring
 probe prices to different memory traffic, occupancy or grid residency
 remains a hypothesis requiring a native measurement.
+
+\subsection{Pricing a repairable direct product on a resident grid}
+\label{subsec:proof-native-price}
+
+The direct and guarded products of \cref{subsec:proof-native-guard}
+use the completion budgets of \cref{subsec:proof-coop-prices}.
+Their comparison separates work removed from the multiplication
+table from work removed from the slowest cooperative group.
+
+\paragraph{Width and occupancy.}
+For \(a\) active input words, \(b\geq a\) requested output words,
+guard allowance \(g\) in bits and tile width \(w\) in words, the
+candidate sets
+\[
+ t=\left\lfloor\frac{\max(0,64a-1-32b-g)}{32w}\right\rfloor,
+ \qquad k=\max(0,t-1).
+\]
+The spare tile covers the unit in the uncertainty bound. The interval
+test still determines correctness. \code{CutBudget} proves the
+available slack and \(kw\leq a\). For \(a=129\), \(w=8\) and \(g=32\),
+an active output omits 14 tile diagonals. A full 256-word output
+omits none. Forcing the latter at every step can erase the opportunity.
+
+With \(m\) words after sign and alignment padding, each product
+uses \(2m-1-kw\) surviving columns. A team of \(u\) warps uses at
+most \(\lceil m/(32u)\rceil\) term rounds per column. For \(G\)
+resident blocks of \(L\) threads with \(32u\) dividing \(L\), the
+quote groups up to \(G L/(32u)\) columns in each wave. Theorems
+\code{traffic}, \code{capacity\_paid} and \code{provision} bound
+the digit count by this issue capacity. All columns in a wave pay
+for the longest column, the three-word reduction and operand visits.
+The reduced formulas also pay for forming the sum and difference
+inputs. At equal wave count, operand width and preparation,
+\code{plateau} identifies the full price of an additional collective.
+Theorem \code{direct} covers the case in which the full product is
+already cheaper at both publication widths.
+
+\paragraph{Carry depth and scheduling.}
+For up to \(h\) additional alignment bits, the pair allocation is
+\(P=m+\lfloor h/64\rfloor+2\). It covers the product, the alignment
+and the final sign. The prefix has \(d=\lceil\log_2 P\rceil\) levels.
+\code{CarryBill} charges four word visits per level and eight fixed
+visits per wave. Each additional 512-way tier incurs a summary and a
+return synchronization. The two endpoint streams may share a wave
+only in the optimistic scenario. Serialization doubles the carry
+charge. With one lower endpoint the price includes two word reads,
+field alignment and a predicate. In the serialized case the single
+stream wins precisely when that price plus the extra repairs is below
+one carry charge. In the concurrent case equal wave counts leave the
+extra field work uncovered.
+
+The executable varies resident capacity, word visits, explicit grid
+joins, guard size, tile width, active width and precision compensation
+through a doubling of the input. The 12 supported storage capacities
+bound eligibility. The profiles use gross operation times when the
+paired arithmetic difference is unresolved. The sensitivity range
+includes halving the available subteams, doubling the repair charge
+and delaying publication. The resident cooperative launch owns the
+full update and fallback. The quote includes no intervening host
+launch. A word visit and a reduction round are modeled quantities
+whose transfer to a new kernel needs measurement.
+
+\paragraph{Completion thresholds.}
+If \(F\) includes preserved work, every initial probe and each
+required raw output, and one in-grid repair costs \(C>0\), then
+\code{margin} and \code{lost} bound the permissible repair count
+\(j\) by \(100(F+jC)\leq95B\) for incumbent time \(B\). All times
+use nanoseconds. \code{strictly\_faster} compares the added work
+with the reclaimed portion of the incumbent. \code{retained} protects
+the measured nonreplaceable time. For an early certificate
+\code{no\_overlap} separates the skipped suffix and old verification
+from the arithmetic replaced in the remaining prefix. The driver
+charges a failed attempt even if the original path then succeeds.
+The sweep compares the equal-weight completion ratios and reports
+both components. Raw prefix measurements and unresolved operation
+prices cannot establish an end-to-end speedup.
 
 \subsection{Independent accuracy and cost checks for cooperative orbits}
 \label{subsec:orbit-accuracy-cost}
@@ -5244,6 +5551,135 @@ unsupported comparisons invalidate the certificate. Capture and
 lookup costs must be smaller than the avoided prefix work over
 actual hits. The full cache key remains necessary for publication.
 
+\subsection{Attributing a changed count to geometry or traversal}
+\label{subsec:proof-la-attribution}
+
+The selection contract of \cref{subsec:proof-la-auto} fixes the
+algorithm. A saved orbit, however, can supply a different center and
+radius. The comparison must hold those inputs fixed before attributing
+a change to the LA builder. The tests below concern individual physical
+pixel counts on a 256 by 256 raster with one sample per pixel.
+
+\paragraph{Four coordinate maps.}
+For center \(s\), radius \(r\) and normalized pixel direction \(u\),
+write \(P(s,r)=s+ru\). The exact displacement has independent center
+and radius contributions, so
+\[
+ P(s_0,r_0)+P(s_1,r_1)=P(s_0,r_1)+P(s_1,r_0).
+\]
+\code{SavedGrid.additive} proves the identity before rounding.
+\code{interaction} describes the situation in which neither individual
+substitution changes a measured result but both together do. A
+discontinuous bin selection or escape test can have that behavior.
+\code{distinct} permits a different color to witness different counts
+under a common deterministic coloring function. Equal colors may have
+more than one preimage.
+
+The \code{SavedGrid} reader extracts the saved location and checks
+record lengths and the positive reciprocal used by the loader. Its
+finite corpus groups the distinct color comparisons between the preset,
+both substituted bounds and the restored image. Theorem \code{corpus}
+checks uniqueness, raster bounds and the two 18-position differences
+in the 21-position union. The file contents and the grouping of the
+RGB16 samples are external inputs. The location replay independently
+evaluates all four physical coordinates at each position. It reuses a
+bounded critical return for a safe prefix, then continues the original
+recurrence. An uncertain escape or an incomplete continuation cannot
+supply a target count. Those coordinates describe the ideal viewport,
+before the device converts them to its working format.
+
+\paragraph{Which phase passed the target?}
+Let \(a\) be the iteration after the analytic transform (AT), \(b\)
+the iteration after LA traversal, \(c\) the terminal count and \(L\)
+the cap. For valid records \(a\leq b\leq c\leq L\). If the direct
+count \(n<a\), the transform has already passed the target. If
+\(a\leq n<b\), the first observed crossing is in LA. In both cases
+\code{Attribution.cannot\_recover} excludes recovery by any forward
+scalar continuation. A disagreement first observed later need not
+originate there. \code{hidden} and \code{coalesce} distinguish counts
+from the full state of a trajectory. At the cap the tail cannot
+observe the final reference cursor, as proved by \code{cap\_cursor}.
+
+For builders \(i=2,3\), write \(c_{i,0},c_{i,1}\) for outcomes
+without and with AT. Theorems \code{interaction} and \code{persists}
+separate the enabled difference into the disabled difference and
+\((c_{3,1}-c_{3,0})-(c_{2,1}-c_{2,0})\).
+A nonzero disabled difference precludes attributing the entire effect
+to enabling AT. The fixed-table replay compares the live handoff
+fields of the traversals separately from changing the table. The six
+control coordinates cover Views~5, 11 and~14 in three precision
+formats. Missing counterfactual captures are left unclassified.
+
+\subsection{Keeping an immutable reference through an LA rebuild}
+\label{subsec:proof-la-leases}
+
+Repeated settings edits can invalidate a table while leaving the
+underlying perturbation data usable. The split-key candidate of
+\cref{subsec:proof-la-auto} requires an explicit lifetime protocol.
+The current cache can retire the orbit during a table refresh. The
+following proofs specify a possible replacement for that behavior.
+
+\paragraph{Publishing a complete generation.}
+The \code{Leases} model records a base generation and a table
+generation. A converted pair requires its original double-precision
+base with matching provenance, counter size, limit and HDR mode.
+Any change to the pair of base keys or a forced full recomputation
+requires a new base. A forced table rebuild retains a compatible base
+but receives a fresh table token. With deterministic generation and
+complete immutable keys, \code{fresh} proves equality to construction
+from scratch. The device needs only a table transfer when its base
+generation matches and its table is absent or stale.
+
+A job publishes only if its ticket is current, both bases are complete
+when required, and construction and transfer have succeeded. Later
+requests and eviction supersede older tickets. Failure leaves the
+previous live generation available. Theorems \code{atomic},
+\code{semantics}, \code{maintain} and \code{stale} establish the
+publication and generation properties over sequences of requests.
+Readers pin a live bundle until their completion. A matching release
+removes one occurrence. Two readers of the same bundle therefore keep
+the storage live after the first completion. Reclamation requires
+that neither the live bundle nor any pin refer to the allocation.
+The model assumes serialized ownership transitions, unique tickets
+without wrap, correct completion notifications and no mutation of
+retained data. It does not implement device synchronization.
+
+\paragraph{Reuse budget.}
+The prefix check in \code{ReuseBudget} freezes every setting except
+the two period shifts. Its preservation proof requires the complete
+comparison window of \cref{subsec:proof-la-auto} and a deterministic
+build state. Let \(E\) count eligible edits, \(D\leq E\) the ones
+retaining the device base and \(H\leq E\) those with a certified
+prefix. Let \(o,u,p\) be the respective times to generate the host
+base, upload the base and build the reusable prefix. For common price
+units and additional overhead \(h\), the ledger gives
+\[
+   T_{\mathrm{new}}+Eo+Du+Hp=T_{\mathrm{old}}+h .
+\]
+Warm draws, forced misses, uploads after eviction, the rest of the
+table and the replacement table transfer remain separately payable.
+Theorem \code{five} gives the exact five percent test. Theorems
+\code{fits} and \code{price\_of\_copy} charge distinct retired
+allocations, the live base and table, the staged replacement and
+any second base, separately in host and device bytes.
+
+Let \(F\) denote warm frame time, \(\Delta\) the measured preparation
+increment on a cold frame, \(K\) the charged table construction cost,
+\(U\) an isolated upload time, and \(j>0\) its stress multiplier.
+At \(e>0\) eligible edits per thousand cold requests with both bases
+retained and overhead \(h_0\) per request, a five percent saving requires
+\begin{equation}
+ K+jU+
+ \left\lceil\frac{50(F+\Delta)+1000h_0}{e}\right\rceil
+ \leq\Delta .
+ \label{eq:la-upload-budget}
+\end{equation}
+Theorems \code{enough} and \code{budget} solve \eqref{eq:la-upload-budget}
+for the largest unscaled upload in nanoseconds. An isolated measurement
+exceeding the entire cold increment gets no credit. It still yields
+a repeat-measurement target when a feasible bound exists. Eligibility,
+residency and the transfer split require measurement on the same work.
+
 \subsection{Selective quadratic correction and scalar tail grouping}
 \label{subsec:proof-la-sparse}
 
@@ -5305,6 +5741,131 @@ when one source stays in place. The price comparison charges polls,
 state transfers, scatter and lost residency. \code{target} relates
 the resulting savings to the entire render. Counting saved warp
 iterations alone supplies no guarantee of shorter frame time.
+
+\subsection{Rebuilding and selecting the prepared-square term}
+\label{subsec:proof-la-rebuild}
+
+A changed result under higher precision can originate in construction,
+the row inputs or the state passed to the next row. The following
+model separates these effects using the prepared variables \(u,v\)
+of \cref{subsec:proof-la-sparse}. Here \(u=\delta(2Z+\delta)\)
+and \(v=\Delta c\). The archive holds accepted rows and their
+thresholds. The experiment changes the coefficients and the traversal
+decisions while keeping that set of available rows fixed.
+
+\paragraph{A remainder relative to physical iteration.}
+For successive reference values \(Z,Z'\) and reference parameter
+\(c\), put \(f=Z^2+c-Z'\). The exact displacement advances by
+\(2Z\delta+\delta^2+v+f\). Ignoring \(f\) would silently require
+an exact reference orbit. Split the row approximation into its
+linear part \(L\) and quadratic part \(Q\), initially \(u+v\)
+and zero. The initial error covers the first reference defect.
+A subsequent step takes \(L'=2ZL+v\), \(Q'=2ZQ+L^2\).
+If \(|\delta-L-Q|\leq E\), then the new error is bounded by
+\begin{equation}
+ E'=E(2|Z|+2|L+Q|+E)+|Q|(2|L|+|Q|)+|f|.
+ \label{eq:la-row-envelope}
+\end{equation}
+Expanding the square separates the transported error from
+\(2LQ+Q^2\). Theorems \code{physical}, \code{one}, \code{chain},
+\code{coefficients} and \code{remainder} in \code{JetGuard} give the
+physical recurrence, its induction and the connection to the polynomial
+in \cref{subsec:proof-la-sparse}. Theorem \code{selected} adds the
+variation due to coefficient and input changes and the local evaluation
+error. That variation includes any omitted mixed and parameter-square
+terms. A finite implementation must supply outward bounds for the
+reference defects and all operations in \eqref{eq:la-row-envelope}.
+
+\paragraph{Composition at a physical boundary.}
+The sparse representation stores \(a,b,q\) for \(au+bv+qu^2\).
+To combine left and right rows at reference \(Z\), prepare the left
+output through second degree,
+\[
+   A=2Za_l,\qquad B=2Zb_l,\qquad P=2Zq_l+a_l^2 .
+\]
+The combined triple is
+\begin{equation}
+   (a_r A,\ a_r B+b_r,\ a_r P+q_r A^2).
+   \label{eq:la-row-merge}
+\end{equation}
+The right row supplies the parameter term. Adding it during preparation
+would count it twice. The first two coordinates correspond to
+\code{LAConstructionEntry::Step} and \code{Composite}. The third is
+experimental. Theorems \code{bridge}, \code{project}, \code{through}
+and \code{equivalent} in \code{Rebuild} prove equivalence to serial
+construction for every tree of adjacent intervals in exact arithmetic.
+The boundary occurs once. Theorems \code{product\_loss},
+\code{quadratic\_loss} and \code{JetGuard.build\_error} separate
+operand deviations and local rounding. They permit different finite
+results at different tree shapes.
+
+With \(n\) interior reference positions and \(j\) joins, the linear
+and sparse builds require \(2n+2j\) and \(4n+5j\) complex products,
+respectively, counting a complex square as one product. A node
+replaces a serial step by a join, with four linear or nine sparse
+products. The critical path under unlimited child concurrency uses
+the longer child plus the join. \code{count}, \code{floor} and
+\code{gain} distinguish work, dependency span and the savings per
+application required to pay for construction. A finite builder must
+also pay for its precision, intermediate storage, threshold tests,
+worker scheduling and data transfers. A shorter span alone cannot
+predict its elapsed time.
+
+\paragraph{Selection and traversal.}
+Omitting the prepared-square contribution changes the ideal sparse
+evaluation by \(|q||u|^2\). On a grid of scale \(2^p\), let \(M_x\)
+be the larger absolute integer component of \(x\). The test uses
+\(M_x\leq 2^p|x|\leq2M_x\). For linear output \(\ell\) and requested
+relative allowance \(2^{-b}\), \code{JetRoute.relative} proves that a
+passing exponent test implies
+\[
+   (2M_q)(2M_u)^2\,2^b\leq 2^{2p} M_\ell .
+\]
+Truncating each nonzero component to its leading bits preserves its
+binary exponent, including for a negative component. Theorems
+\code{leading}, \code{magnitude} and \code{lookup} show that the
+decision therefore uses only the short stored coefficient, provided
+that the format preserves its exponent range. Width zero in the study
+denotes no trimming.
+Zero linear output cannot justify dropping a nonzero contribution.
+Theorems \code{drop\_cost} and \code{skip} add the incremental loss
+to the sparse bound. A selection based on relative size alone
+cannot certify a pixel's escape count.
+
+The replay locates rows by physical cursor and level, checks both
+strict thresholds on the current state and checks remaining iteration
+and reference capacity. A missing or rejected row descends without
+advancing. A wider retry commits only after reevaluation. An accepted
+row advances the physical count, even if the reference cursor resets
+to zero. \code{retry}, \code{progress} and \code{rebase} justify those
+transitions, and \code{robust} and \code{reject} give sufficient
+interval tests. A scalar continuation that runs out of reference
+coverage remains unresolved.
+
+The study varies coefficient arithmetic and reference precision during
+construction independently of final storage. It compares a serial
+build with balanced subdivisions of fixed physical rows. It also tests
+both the captured AT output and an independent start at zero. The
+control sample uses two agreeing direct grids and excludes the original
+witnesses. The finite arithmetic truncates components after complex
+operations. A 48-bit budget therefore represents a sensitivity test,
+without specifying the arithmetic of a pair of floats. The available
+archive omits unvisited rows, so changed native thresholds or a new
+hierarchy require a fresh capture. The cost ledger charges probes,
+accepted rows, extra squares, wide retries and scalar steps. Theorems
+\code{aggregate}, \code{break\_even} and \code{amortize} solve the
+additional-work and reuse budgets in common cost units.
+
+Theorem \code{surcharge} separates row reads from failed lookups
+and selection work. The dynamic pricing sweep charges one probe for
+each missing entry and a further probe for every available row on a
+guarded path. For routes with the same remaining costs,
+\code{selector} proves the exact comparison against always computing
+the square. For \(p\) probes at fee \(f\), \(n\) accepted rows,
+\(k\leq n\) retained squares and square cost \(c\), the selective
+test is cheaper precisely when \(pf<(n-k)c\). Reusing that inequality
+when the reset path or the scalar suffix changes would omit part of
+the work.
 
 \subsection{Comparing accuracy with a fallible baseline}
 \label{subsec:la-v3-accuracy}

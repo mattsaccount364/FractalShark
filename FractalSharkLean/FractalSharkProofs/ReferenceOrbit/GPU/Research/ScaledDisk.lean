@@ -256,12 +256,14 @@ theorem gate {q : FinalAcceptance.Request} {g : G} {a : Pair} {r : ℤ} {x : Par
       exact ⟨test.1,self h test.2⟩
   · contradiction
 
--- A successful compressed calculation implies success of the full
--- dual scan, with exactly the same proposed and checked correction.
-theorem refine_run {q : FinalAcceptance.Request} {g : G} {norm keep : ℕ} {a : Pair}
-    {r : ℤ} {stop : ℕ → Bool} {x : Parameter} (ok : run q g norm keep a r stop = some x) :
-    DualRadius.run q g norm a r stop = some x := by
-  simp only [run,calculate,Option.bind_eq_bind,Option.pure_def] at ok
+-- Recover both enclosures before deciding which points to check. The
+-- off-center publication test also needs the small enclosure.
+theorem witness {q : FinalAcceptance.Request} {g : G} {norm keep : ℕ} {a : Pair}
+    {r : ℤ} {stop : ℕ → Bool} {w : DualRadius.Joint}
+    (ok : calculate q g norm keep a r stop = some w) :
+    ∃ b, DualRadius.scan g norm a r (DualRadius.wide q g r) q.period stop q.period 0
+      default = some b ∧ Encloses b.small w.small ∧ Encloses b.large w.large := by
+  simp only [calculate,Option.bind_eq_bind,Option.pure_def] at ok
   split at ok
   · rename_i tests
     simp only [Bool.and_eq_true,decide_eq_true_eq] at tests
@@ -270,9 +272,10 @@ theorem refine_run {q : FinalAcceptance.Request} {g : G} {norm keep : ℕ} {a : 
     cases e : scan g norm keep a r C q.period stop q.period 0 default with
     | none => simp [R,C] at e; simp [e] at ok
     | some s =>
-      have accepted : DualRadius.gate q g a r (dual C s) = some x := by
+      have accepted : dual C s = w := by
         simp only [C,R] at e ⊢
-        simpa only [e,Option.bind_some] using ok
+        simpa only [e,Option.bind_some,Option.some.injEq] using ok
+      subst w
       have L : Encloses (default : DualRadius.Joint).small default := by
         constructor <;> first | rfl | exact ⟨le_rfl,le_rfl⟩
       have H : Encloses (default : DualRadius.Joint).large (grow C default) := by
@@ -280,11 +283,19 @@ theorem refine_run {q : FinalAcceptance.Request} {g : G} {norm keep : ℕ} {a : 
           ⟨⟨0,0⟩,⟨0,0⟩,0,0,0⟩ by rfl,show (default : DualRadius.Joint) = ⟨default,0,0⟩ by rfl]
       have wide : r ≤ R := le_max_left _ _
       obtain ⟨result,proof,big,small⟩ := refine_scan tests.1.2 tests.1.1.le wide tests.2 L H e
-      have good := gate (w := dual C s) big small accepted
-      unfold R at proof
-      simp only [DualRadius.run,proof,Option.bind_eq_bind,Option.bind_some]
-      exact good
+      exact ⟨result,proof,big,small⟩
   · simp at ok
+
+-- A successful compressed calculation implies success of the full
+-- dual scan, with exactly the same proposed and checked correction.
+theorem refine_run {q : FinalAcceptance.Request} {g : G} {norm keep : ℕ} {a : Pair}
+    {r : ℤ} {stop : ℕ → Bool} {x : Parameter} (ok : run q g norm keep a r stop = some x) :
+    DualRadius.run q g norm a r stop = some x := by
+  simp only [run,Option.bind_eq_bind,Option.bind_eq_some_iff] at ok
+  obtain ⟨w,h,checked⟩ := ok
+  obtain ⟨b,proof,l,u⟩ := witness h
+  simp only [DualRadius.run,proof,Option.bind_eq_bind,Option.bind_some]
+  exact gate l u checked
 
 theorem sound {q : FinalAcceptance.Request} {g : G} {norm keep : ℕ} {a : Pair}
     {r : ℤ} {stop : ℕ → Bool} {x : Parameter} (ok : run q g norm keep a r stop = some x) :

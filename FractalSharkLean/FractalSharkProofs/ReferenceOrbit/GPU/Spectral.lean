@@ -69,30 +69,35 @@ theorem twiddle_period {s : ℕ} (hs : s ≤ 25) : root s ^ (2^s) = 1 := by
   rw [← Field.exact_root_order s hs]
   exact pow_orderOf_eq_one _
 
-theorem orthogonal {s i j : ℕ} (hs : s ≤ 25) (hi : i < 2^s) (hj : j < 2^s) :
-    ∑ k ∈ Finset.range (2^s), (root s ^ k)^j * ((root s ^ k)^i)⁻¹ =
-      if i = j then (↑(2^s : ℕ) : K) else 0 := by
-  have hn : root s ≠ 0 := by
+/-- Both binary transforms and products with odd radices use the same
+inverse. The order, rather than a choice of butterfly, is the invariant. -/
+theorem period {n : ℕ} {ζ : K} (hs : orderOf ζ = n) : ζ^n = 1 := by
+  rw [← hs, pow_orderOf_eq_one]
+
+theorem orthogonalOrder {n i j : ℕ} {ζ : K} (hs : orderOf ζ = n) (pos : 0 < n) (hi : i < n) (hj : j < n) :
+    ∑ k ∈ Finset.range (n), (ζ ^ k)^j * ((ζ ^ k)^i)⁻¹ =
+      if i = j then (↑(n : ℕ) : K) else 0 := by
+  have hn : ζ ≠ 0 := by
     intro hz
-    have h := twiddle_period hs
-    rw [hz, zero_pow (by positivity)] at h
+    have h := period hs
+    rw [hz, zero_pow pos.ne'] at h
     exact zero_ne_one h
   by_cases h : i = j
   · subst j
     simp [mul_inv_cancel₀ (pow_ne_zero _ (pow_ne_zero _ hn))]
   rw [ite_eq_right h]
-  let a := root s ^ j / root s ^ i
+  let a := ζ ^ j / ζ ^ i
   have hne : a ≠ 1 := by
     intro e
     have he := (div_eq_one_iff_eq (pow_ne_zero i hn)).mp e
-    have ho : orderOf (root s) = 2^s := Field.exact_root_order s hs
-    exact h (pow_injOn_Iio_orderOf (x := root s)
-      (show i < orderOf (root s) by rwa [ho]) (show j < orderOf (root s) by rwa [ho]) he.symm)
-  have hp : a ^ (2^s) = 1 := by
+    have ho : orderOf (ζ) = n := hs
+    exact h (pow_injOn_Iio_orderOf (x := ζ)
+      (show i < orderOf (ζ) by rwa [ho]) (show j < orderOf (ζ) by rwa [ho]) he.symm)
+  have hp : a ^ (n) = 1 := by
     unfold a
     rw [div_pow, ← pow_mul, ← pow_mul, Nat.mul_comm j, Nat.mul_comm i, pow_mul,
-      pow_mul, twiddle_period hs, one_pow, one_pow, div_one]
-  have hsum := geom_sum_mul a (2^s)
+      pow_mul, period hs, one_pow, one_pow, div_one]
+  have hsum := geom_sum_mul a (n)
   rw [hp, sub_self] at hsum
   rw [← (mul_eq_zero.mp hsum).resolve_right (sub_ne_zero.mpr hne)]
   refine Finset.sum_congr rfl fun k _ => ?_
@@ -102,11 +107,11 @@ theorem orthogonal {s i j : ℕ} (hs : s ≤ 25) (hi : i < 2^s) (hj : j < 2^s) :
 
 /-- At frequency k the inverse uses the reciprocal twiddle. The extra
 power j locates the first coefficient of a suffix in the input stream. -/
-theorem extract_aux {s i : ℕ} (hs : s ≤ 25) (hi : i < 2^s) (xs : List ℤ)
-    (j : ℕ) (fits : j + xs.length ≤ 2^s) :
-    ∑ k ∈ Finset.range (2^s),
-      ((root s ^ k)^j * atRoot (root s ^ k) xs * ((root s ^ k)^i)⁻¹) =
-      (↑(2^s : ℕ) : K) * (if j ≤ i then ((xs[i-j]?.getD 0 : ℤ) : K) else 0) := by
+theorem extractOrder {n i : ℕ} {ζ : K} (hs : orderOf ζ = n) (pos : 0 < n) (hi : i < n) (xs : List ℤ)
+    (j : ℕ) (fits : j + xs.length ≤ n) :
+    ∑ k ∈ Finset.range (n),
+      ((ζ ^ k)^j * atRoot (ζ ^ k) xs * ((ζ ^ k)^i)⁻¹) =
+      (↑(n : ℕ) : K) * (if j ≤ i then ((xs[i-j]?.getD 0 : ℤ) : K) else 0) := by
   induction xs generalizing j with
   | nil => simp [atRoot]
   | cons x xs ih =>
@@ -117,7 +122,7 @@ theorem extract_aux {s i : ℕ} (hs : s ≤ 25) (hi : i < 2^s) (xs : List ℤ)
       rw [atRoot, pow_succ]
       ring
     simp_rw [e]
-    rw [Finset.sum_add_distrib, ← Finset.sum_mul, orthogonal hs hi (by omega), h]
+    rw [Finset.sum_add_distrib, ← Finset.sum_mul, orthogonalOrder hs pos hi (by omega), h]
     rcases lt_trichotomy i j with hlt | he | hgt
     · simp [hlt.ne, show ¬ j ≤ i by omega, show ¬ j + 1 ≤ i by omega]
     · subst i
@@ -125,6 +130,18 @@ theorem extract_aux {s i : ℕ} (hs : s ≤ 25) (hi : i < 2^s) (xs : List ℤ)
     · rw [ite_eq_right hgt.ne', ite_eq_left (by omega), ite_eq_left hgt.le,
         show i - j = i - (j+1) + 1 by omega]
       simp
+
+theorem orthogonal {s i j : ℕ} (hs : s ≤ 25) (hi : i < 2^s) (hj : j < 2^s) :
+    ∑ k ∈ Finset.range (2^s), (root s ^ k)^j * ((root s ^ k)^i)⁻¹ =
+      if i = j then (↑(2^s : ℕ) : K) else 0 := by
+  exact orthogonalOrder (ζ := root s) (Field.exact_root_order s hs) (by positivity) hi hj
+
+theorem extract_aux {s i : ℕ} (hs : s ≤ 25) (hi : i < 2^s) (xs : List ℤ)
+    (j : ℕ) (fits : j + xs.length ≤ 2^s) :
+    ∑ k ∈ Finset.range (2^s),
+      ((root s ^ k)^j * atRoot (root s ^ k) xs * ((root s ^ k)^i)⁻¹) =
+      (↑(2^s : ℕ) : K) * (if j ≤ i then ((xs[i-j]?.getD 0 : ℤ) : K) else 0) := by
+  exact extractOrder (ζ := root s) (Field.exact_root_order s hs) (by positivity) hi xs j fits
 
 def inverse (s : ℕ) (freq : ℕ → K) (i : ℕ) : K :=
   ∑ k ∈ Finset.range (2^s), freq k * ((root s ^ k)^i)⁻¹

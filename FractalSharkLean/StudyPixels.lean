@@ -15,12 +15,12 @@ namespace PixelStudy
 def witnesses : List (ℕ × ℕ × ℕ) :=
   [(185,10,490099),(96,61,515592),(185,245,492389),(96,194,528596),(0,0,484125)]
 
-def corners : IO (Array ℚ) := do
+def preset (id : Nat) : IO (Array ℚ) := do
   let raw ← IO.FS.readFile "../HpSharkFloatLib/FractalViewPresets.cpp"
-  let [_,a] := raw.splitOn "case 11:" | throw (IO.userError "case 11")
-  let [section11,_] := a.splitOn "case 12:" | throw (IO.userError "case 12")
+  let [_,a] := raw.splitOn s!"case {id}:" | throw (IO.userError "preset start")
+  let [sectionText,_] := a.splitOn s!"case {id+1}:" | throw (IO.userError "preset end")
   let mut vals := #[]
-  for part in (section11.splitOn "HighPrecision{").drop 1 do
+  for part in (sectionText.splitOn "HighPrecision{").drop 1 do
     let value := ((part.splitOn "}").headD "").toList.filter
       (fun ch => !ch.isWhitespace && ch != '"')
     let [left,right] := (String.ofList value).splitOn "." | throw (IO.userError "decimal")
@@ -29,6 +29,8 @@ def corners : IO (Array ℚ) := do
   if vals.size != 4 || vals[0]! ≥ vals[2]! || vals[1]! ≥ vals[3]! then
     throw (IO.userError "preset layout")
   return vals
+
+def corners := preset 11
 
 def coordinate (a : Array ℚ) (x y : Nat) : Parameter :=
   let w := max (a[2]!-a[0]!) (a[3]!-a[1]!)
@@ -70,6 +72,129 @@ def replay (c : Parameter) (p stop : Nat) : IO (Nat × Nat × Nat × Nat) := do
     if r.log2 > p+8 then return (old,stop,uncertain,peak)
   return (old,stop,uncertain,peak)
 
+-- Pair observations by physical lane. Check both files independently of
+-- their timing fields. Counts are the number of committed safe advances.
+def lanes (path : String) (budget entries : Nat) : IO (Array (Nat × Nat × Nat)) := do
+  let mut result := #[]
+  let h ← IO.FS.Handle.mk path .read
+  let ["raster","128","128",cap,"1","1",length] := (← h.getLine).trimAscii.toString.splitOn " "
+    | throw (IO.userError "expected 128 square raster")
+  unless cap.toNat? == some budget && length.toNat? == some entries do
+    throw (IO.userError "wrong budget or reference length")
+  for i in [:16384] do
+    let ["lane",a,b,_,_,k,_] := (← h.getLine).trimAscii.toString.splitOn " "
+      | throw (IO.userError "lane layout")
+    let some [x,y,n] := [a,b,k].mapM String.toNat? | throw (IO.userError "lane numbers")
+    if x != i/32%8*16+i%16 || y != i/256*2+i/16%2 || n > budget then
+      throw (IO.userError "coordinate or count")
+    result := result.push (x,y,n)
+  return result
+
+-- Compute one independent critical return q + a*u²/h + b*dc/h.
+-- h=2^-k bounds each argument. The two coefficients are stored after
+-- multiplication by h, so the same absolute grid works for all three.
+-- No AT coefficients, LA rows or rendered reference values enter here.
+structure Return where
+  q : Point
+  a : Point
+  b : Point
+  err : Nat
+
+def upperPoint (z : Point) : Nat :=
+  let s := (size z).log2-80
+  (lower s z+3) <<< s
+
+def cmul (a b : Point) : Point :=
+  ⟨a.x*b.x-a.y*b.y,a.x*b.y+a.y*b.x⟩
+
+def buildReturn (p k period : Nat) (center : Point) : IO Return := do
+  let h : Int := 1 <<< (p-k)
+  let mut q := center
+  let mut a : Point := ⟨h,0⟩
+  let mut b := a
+  -- q + dc equals the floored pixel parameter on the first step.
+  -- Its distance from the exact preset pixel is at most two grid units.
+  let mut e := 2
+  for i in [1:period] do
+    let dev := upperPoint a + upperPoint b + e
+    -- Three complex floors, the pixel parameter's two floor units,
+    -- and one upward unit on the combined error numerator.
+    e := ((2*upperPoint q*e + dev*dev) >>> p) + 9
+    if e.log2 > p then throw (IO.userError s!"return disk exceeded at {i}")
+    a := narrow (p-1) (cmul q a)
+    let d := narrow (p-1) (cmul q b)
+    b := ⟨d.x+h,d.y⟩
+    q := update p center q
+  IO.println s!"return p={p} k={k} q={size q |>.log2} a={size a |>.log2} e={e.log2}"
+  (← IO.getStdout).flush
+  return ⟨q,a,b,e⟩
+
+-- A rejected jump leaves both the starting point and error intact.
+-- Window.safePrefix lets a *certified* inside endpoint cover the jump.
+-- Fall back to the physical recurrence to identify the first escape.
+def iterateReturn (p k period stop : Nat) (center c : Point) (r : Return) : IO (Nat × Nat) := do
+  let dc : Point := ⟨c.x-center.x,c.y-center.y⟩
+  let mut x := zero
+  let mut e := 0
+  let mut n := 0
+  let limit : Nat := 16 <<< p
+  while n+period ≤ stop do
+    let u := upperPoint x
+    if (u+e)^2 > (1 <<< (2*p-k) : Nat) || upperPoint dc > (1 <<< (p-k) : Nat) then break
+    let a := narrow (2*p-k) (cmul r.a (cmul x x))
+    let b := narrow (p-k) (cmul r.b dc)
+    let next : Point := ⟨r.q.x+a.x+b.x,r.q.y+a.y+b.y⟩
+    let err := r.err + ((upperPoint r.a*(2*u+e)*e) >>> (2*p-k)) + 5
+    if upperPoint next + err > limit then break
+    x := next
+    e := err
+    n := n+period
+  IO.println s!"safePrefix={n} remaining={stop-n} radiusBits={e.log2}"
+  (← IO.getStdout).flush
+  -- An uninformative return model cannot justify an unbounded scalar run.
+  -- Report a missing witness separately from a resolved direct count.
+  for i in [n:min stop (n+6*period)] do
+    e := (((2*upperPoint x+e)*e) >>> p)+5
+    x := update p c x
+    if upperPoint x+e > limit then
+      let s := (size x).log2 - 80
+      if (lower s x <<< s) > limit+e then return (i,stop)
+      return (stop,i)
+  return (stop,stop)
+
+def compareRaster (dir : String) (id p budget : Nat) : IO Unit := do
+  let box ← preset id
+  let entries := if id == 14 then 116695 else if id == 11 then 52860 else 16046
+  let a ← lanes s!"{dir}/la1/raster-{id}-1-64-0.txt" budget entries
+  let b ← lanes s!"{dir}/laPair1/raster-{id}-1-2x32-0.txt" budget entries
+  let center := encode p (coordinate box 128 128)
+  let period := entries-1
+  let k := 18200
+  let mut model := none
+  if id == 14 then
+    if p < 22000 then throw (IO.userError "use at least 22000 bits for View 14")
+    model := some (← buildReturn p k period center)
+  let mut stats := #[0,0,0,0]
+  for (x,y,m) in a, (u,v,n) in b do
+    unless x == u && y == v do throw (IO.userError "lane order")
+    if n == m then continue
+    -- Leave several full returns beyond the larger observation. A
+    -- budget exhaustion is never interpreted as an escape.
+    let stop := if id == 14 then budget else min budget (max m n + 4096)
+    let target := coordinate box (2*x) (2*y)
+    let (k,uncertain) ← match model with
+      | some r => iterateReturn p k period stop center (encode p target) r
+      | none => do
+        let (_,i,u,_) ← replay target p stop
+        pure (i,u)
+    let verdict := if k == stop || uncertain != stop then 3 else if k == m then 0
+                   else if k == n then 1 else 2
+    stats := stats.set! verdict (stats[verdict]!+1)
+    let direct := if verdict == 3 then "unknown" else toString k
+    IO.println s!"{x},{y} f64={m} pair={n} direct={direct} stop={stop} class={verdict}"
+    (← IO.getStdout).flush
+  IO.println s!"view={id} grid={p} [64,pair,neither,unresolved]={stats}"
+
 open FractalSharkProofs.DirectPrecision.ReturnMap
 local instance : Inhabited Parameter := ⟨⟨0,0⟩⟩
 
@@ -106,16 +231,22 @@ def resumeAt (refs : Array Point) (k : Point) (p stop : ℕ) (cut : Cut) : ℕ :
     if square z > (256 <<< (2*p) : ℕ) then return i
   return stop
 
--- Rebuild a non-reset row from individual reference points. Retain
--- the initial square and suppress subsequent delta squares exactly
--- as in the linear recurrence. No stored coefficient enters this path.
-def rebuild (refs : Array Point) (dc : Parameter) (p : ℕ) (before after : Cut) : Parameter := Id.run do
+-- Compare the ordinary row with its quadratic correction and a scalar
+-- control, all starting at the same archived row entry. The variables
+-- of the expansion are the post-prepare delta and parameter offset.
+def rebuild (refs : Array Point) (dc : Parameter) (p : ℕ) (before after : Cut) :
+    Parameter × Parameter × Parameter := Id.run do
+  let round := fun v => decode p (encode p v)
   let mut d := before.δ
+  let mut corr : Parameter := ⟨0,0⟩
+  let mut full := d
   for i in [before.cursor:after.cursor] do
     let u := two (decode p refs[i]!)
     let factor := if i == before.cursor then add u d else u
-    d := decode p (encode p (add (mul d factor) dc))
-  return d
+    if i != before.cursor then corr := round (add (mul corr u) (mul d d))
+    full := round (add (mul full (add u full)) dc)
+    d := round (add (mul d factor) dc)
+  return (d,add d corr,full)
 
 def checkRows (path : String) (p : ℕ) (deep strict : Bool) : IO Unit := do
   let f ← IO.FS.Handle.mk path .read
@@ -244,9 +375,11 @@ def checkRows (path : String) (p : ℕ) (deep strict : Bool) : IO Unit := do
           let exactRow := cut.idealRow.map fun v => resumeAt refs k p stop {cut with δ := v}
           let rebuilt := if cut.cursor > before.cursor &&
               cut.cursor-before.cursor == cut.n-before.n then
-            some (resumeAt refs k p stop {cut with δ := rebuild refs dc p before cut})
+            let (linear,quadratic,scalar) := rebuild refs dc p before cut
+            let test := fun v => resumeAt refs k p stop {cut with δ := v}
+            some (test linear,test quadratic,test scalar)
             else none
-          IO.println s!" at={cut.n} cursor={cut.cursor} continuation={result} idealRow={exactRow} rebuilt={rebuilt}"
+          IO.println s!" at={cut.n} cursor={cut.cursor} continuation={result} idealRow={exactRow} linear,quadratic,scalar={rebuilt}"
           (← IO.getStdout).flush
         prev := result
         before := cut
@@ -255,6 +388,11 @@ def checkRows (path : String) (p : ℕ) (deep strict : Bool) : IO Unit := do
 end PixelStudy
 
 def main (args : List String) : IO Unit := do
+  if let ["--paired",dir,view,bits,cap] := args then
+    let some [v,p,n] := [view,bits,cap].mapM String.toNat? | throw (IO.userError "arguments")
+    unless [5,11,14].contains v && p ≥ 128 && n > 0 do throw (IO.userError "preset or grid")
+    PixelStudy.compareRaster dir v p n
+    return
   if let ["--require-correct",path] := args then
     PixelStudy.checkRows path 3008 false true
     return

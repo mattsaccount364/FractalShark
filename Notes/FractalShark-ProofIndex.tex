@@ -1027,6 +1027,43 @@ executable entry points.
   \code{ceiling}, \code{parents}, \code{reuse} and \code{newton}.
   The axiom checks appear in \code{GPU.Research.Checks}.
 
+\item[Guarded operands and integer certificates.]
+  \Cref{subsec:proof-frontier}. Under \code{GPU.Research},
+  \code{PackedState} proves \code{fits}, \code{resources},
+  \code{result}, \code{chop\_error}, \code{disagreement},
+  \code{stale}, \code{cancelled}, \code{identify} and \code{cliff}.
+  \code{IntegerScan} proves \code{scale}, \code{floor},
+  \code{ceil}, \code{magnitude}, \code{norm}, \code{step\_eq},
+  \code{refinement}, \code{residual} and \code{identity}.
+  \code{FrontierBridge} proves \code{fromTrial} and \code{fromScan}.
+
+\item[Transform lengths and exact repair.]
+  \Cref{subsec:proof-frontier}. \code{GPU.Spectral} proves
+  \code{period}, \code{orthogonalOrder} and \code{extractOrder},
+  specializing to \code{orthogonal} and \code{extract\_aux}.
+  \code{MixedTransform} proves \code{three}, \code{five},
+  \code{fifteen}, \code{extend}, \code{split}, \code{unique}
+  and \code{product}. \code{Correction} proves \code{omission},
+  \code{repair}, \code{difference}, \code{defect}, \code{compose},
+  \code{regroup}, \code{scanPrefix}, \code{quadratic}, \code{tail}
+  and \code{reuse}.
+
+\item[Row construction and escape witnesses.]
+  \Cref{subsec:proof-frontier}. \code{RowAudit} proves
+  \code{partition}, \code{fallback}, \code{generate},
+  \code{safeCuts}, \code{counterExamples}, \code{depth},
+  \code{scaledStep}, \code{remainder}, \code{restart}
+  and \code{sparse}. \code{FrontierBridge} proves
+  \code{coefficients}, \code{associative} and \code{omitted}.
+  \code{ReplayMargin} proves \code{exactRadius} and extends
+  \code{propagate} to the exact case.
+
+\item[Completion costs across workloads.]
+  \Cref{subsec:proof-frontier}. \code{FrontierCosts} proves
+  \code{counts}, \code{admissible}, \code{allRuns},
+  \code{cache}, \code{oneTrack} and \code{overlap}.
+  \code{GPU.Research.Checks} audits the proof dependencies.
+
 \item[Rounded execution and replay.]
   \Cref{subsec:proof-rounded-resume,subsec:proof-replay-bridge}.
   Module \code{GPU.RoundedExecution} proves \code{execution},

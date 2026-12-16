@@ -1669,6 +1669,202 @@ The host fixtures use \code{--export-cpu-proof-traces} with
 \code{FS\_NEWTON\_STUDY}. The row diagnostic reports discrepancies,
 whereas the strict comparison rejects a wrong count.
 
+\subsection{Checking speculative changes against physical results}
+\label{subsec:proof-frontier}
+
+A faster convolution, a quicker proposal and a shorter table can
+each increase the time needed to obtain a usable result.
+\Cref{subsec:proof-published-replay} specifies the observations that
+must survive each change. The following extensions connect those
+observations to guarded arithmetic and to independent checks of
+rendered pixels. Candidate algorithms in the study are mathematical
+models. Their inclusion does not change the runtime dispatch.
+
+\paragraph{Aligned operands and finite precision.}
+For \(n\) active 32-bit words, digit width \(w>0\) and nonnegative
+alignment shift \(g\) in bits, the planner reserves
+\[
+  L(g)=\lceil 32n/w\rceil+\lceil g/w\rceil .
+\]
+The separate ceilings allow the last partial digit to move across
+a digit boundary. Let \(m\) be the larger reservation for the two
+operands plus a terminal digit for balanced encoding, and let \(D\)
+bound each digit magnitude. For a transform of length \(2^s\) over
+the field of order \(p=2^{64}-2^{32}+1\), the real and imaginary
+square channels require
+\[
+  2m-1\leq 2^s,\qquad 2mD^2\leq (p-1)/2 .
+\]
+The second constraint allows a unique signed lift of each coefficient.
+With balanced 25-bit digits \(D=2^{24}\), the last admissible
+\(m\) is \(16383\). Padding the support up to half a transform can
+therefore change eligibility.
+
+\code{PackedState} proves both bounds from a successful operand
+trial and checks the word, plan and token limits. The theorem
+\code{FrontierBridge.fromTrial} constructs a frame from the two raw
+magnitudes and their signs. For aligned integers \(X,Y\), a common
+output shift \(j\) and integer parameter terms \(C_x,C_y\), execution
+under any admitted carry schedule returns the normalized pair
+\[
+   ((X^2-Y^2)2^j+C_x,\;2XY2^j+C_y).
+\]
+The caller supplies the physical exponents, zero-component encoding,
+supported gather, scale and plan validity. A chop in units of \(u>0\)
+loses strictly less than \(u\) in the integer grid. Two computations
+within \(u,v\) of the same value differ by at most \(u+v\).
+The latter comparison requires independent error bounds at the same
+iteration. Agreement on an escape count alone supplies neither bound.
+
+The publication model starts a new generation only after the
+initialization fences. A reset erases prior payloads, cancellation
+prevents publication until reset, and an in-range matching token
+identifies its partition, batch and status. These statements use the
+device ordering assumptions of the carry protocol. They do not
+establish that an arbitrary compiled execution has those fences.
+
+\paragraph{Odd transform lengths and guarded products.}
+\code{GPU.Spectral} proves orthogonality and coefficient extraction
+for any field element of the specified positive order.
+\code{MixedTransform} checks orders \(3,5,15\) and combines each
+with the existing order \(2^s\) for \(s\leq25\).
+For coprime \(m,n\), the addresses \(am+bn\bmod mn\), with
+\(0\leq a<n\) and \(0\leq b<m\), are distinct. In the product of
+two addresses the cross terms contain \(mn\), so their twiddle is
+one. The resulting two-dimensional transform recovers a convolution
+that fits the length, after division by the nonzero field length.
+The proof specifies the required inverse normalization. It does not
+supply a mixed-length Montgomery scale, cache or memory schedule.
+
+For operands \(Bx+u,By+v\) the shortened product
+\(B(Bxy+xv+yu)\) omits \(uv\). If \(|u|\leq R\) and \(|v|\leq T\),
+the missing contribution after multiplication by \(a\) is bounded
+by \(|a|RT\). For two squares with a common limit \(R\), the bound
+on their difference is \(R^2\) because both omitted squares lie in
+\([0,R^2]\). \code{Correction.repair} applies the signed binade and
+chopping-cell test of \cref{subsec:proof-published-replay}. An
+ambiguous interval invokes the complete product, so cancellation
+does not relax the precision contract.
+
+\paragraph{Checking a completed Newton solve.}
+In \code{IntegerScan} the integer unit is \(U=2^f\) for \(f\)
+fraction bits. An integer \(a\) represents \(a/U\).
+The model of \code{NewtonCertificate::Scan} uses
+\(\lfloor a/U\rfloor+b\) for a signed center update and
+\(-\lfloor -a/U\rfloor+b\) for an outward radius update.
+Restoring the exponent of a shortened norm before the final division
+preserves the rational upper bound. Induction through the proper
+divisor tests, radius checks and cancellation polls yields exactly
+the rational scan state for every successful integer scan.
+Clearing \(U^2\) in the residual inequality gives the same decision
+in integer units.
+
+\code{FrontierBridge.fromScan} starts at the zero critical state.
+With positive requested period and accuracy, the search-radius guard
+and both final correction tests, the returned box satisfies
+\code{FinalAcceptance.Valid}. The common disk contains a unique
+root of the requested least period, and both the incumbent and
+proposal meet the requested distance and correction bounds.
+\code{IntegerScan.identity} identifies a previously known root in
+the search region if the proposal lies there and its isolation
+radius covers twice the search radius. A small retry disk alone
+does not guarantee that coverage.
+\code{Correction.reuse} permits additional candidates to use the
+same successful scan when each passes its own residual check on
+that disk. The argument is independent of the solver trajectory.
+Native conversion to the grid, MPIR storage and the faithful
+capture of completed calls remain trusted.
+
+\paragraph{Constructing rows and recovering a failed approximation.}
+\code{RowAudit} requires each row to have positive length, fit the
+remaining span and refer to a live child at its physical start.
+A valid stage partitions the whole span. Emitting a parent for each
+nonempty consecutive child group preserves these properties under
+the stated child offsets. A sentinel is readable only as an endpoint.
+The depth bound requires the next stage to have at most half as
+many rows, rounded up. For \(i\leq N\), the predicate
+\(i+p\leq N\) is equivalent to \(p\leq N-i\). For \(N>0\),
+\(64s<N\) is equivalent to \(s\leq\lfloor(N-1)/64\rfloor\).
+The counterexamples show why evaluating the original expressions
+in a wrapping 32-bit type needs separate bounds.
+
+Let \(x\) be the prepared delta and \(y\) the parameter offset.
+A candidate row has linear part \(L=ax+by\) and quadratic part
+\(Q=ux^2+vxy+wy^2\). In a second row with subscript \(2\),
+composition retains \(L_2(L,y)\) and \(a_2Q+Q_2(L,y)\).
+\code{FrontierBridge} proves the five coefficient identities,
+associativity at this order and the exact omitted term
+\[
+  Q(2u_2 L+u_2 Q+v_2 y).
+\]
+For a scalar multiplier \(d\), incoming linear and quadratic
+parts \(L,Q\) and previous remainder \(r\), the new remainder is
+\(dr+2L(Q+r)+(Q+r)^2\). \code{Correction.tail} bounds it by
+the triangle inequality. Likewise a proposed reference step from
+\(a\) to \(b\) has defect \(a^2+c-b\). The perturbation step adds
+that defect to \(2ae+e^2\) for incoming error \(e\).
+Affine prefix composition preserves the exact linear centers.
+Domain checks, discarded terms and rounding must still be bounded
+before using either parallel construction.
+
+\paragraph{Independent escape witnesses.}
+\code{ReplayMargin} preserves radius zero when both defect components
+and the incoming radius are exactly zero. A nonzero uncertainty
+still requires the entire decision interval to clear the applicable
+boundary. The executable format controls require every test case
+to resolve, including equality at the CPU and GPU boundaries.
+
+For long critical returns the independent pixel checker uses
+\(q+a z^2/h+b\,\delta c/h\) with both normalized inputs bounded
+by one. The coefficients include the scale \(h\).
+If the linear contribution has norm at most \(B\), the incoming
+error is at most \(E\), and the new rounding allowance is \(F\),
+\code{RowAudit.remainder} bounds the next error by
+\(2|q|E+(B+E)^2+F\).
+Restarting at a point within \(E\) of \(x\) adds at most
+\(|a|(2|x|+E)E/h\) to the return error.
+A failed jump leaves the last accepted endpoint intact.
+The escape-window argument allows an inside endpoint to certify
+its prefix. Adjacent inside and outside enclosures at radius 16
+then identify the exact committed count. The arithmetic lemmas
+require valid enclosures. File parsing, coordinate extraction and
+the executable rounding allowances remain separate checks. The
+paired comparison examines only lanes with differing counts.
+Unresolved lanes and agreement between two formats provide no
+independent accuracy certificate.
+
+\paragraph{Pricing the alternatives.}
+For \(t\) transforms of length \(m2^s\), the direct odd stage costs
+\(t2^s m^2\) input-output terms, and the binary part costs
+\(tm2^s s/2\) butterflies. \code{FrontierCosts} proves the counts
+and checks the inclusive price ceiling against every supplied run.
+The cost model uses one cooperative launch. Reordering, extra
+collectives, skew, preparation, replay and verification consume
+the same remaining time budget. A ceiling is conditional on the
+reserved costs and the applicability of the historical controls.
+
+For \(H\) exact table hits and \(M\) misses, let \(T\) denote
+the reusable construction and transfer time, \(P\) the common
+per-frame work, and \(A\) the lookup cost per frame, all in the
+same units. A five percent saving is equivalent to
+\[
+   (H+M)(5(T+P)+100A)\leq100HT .
+\]
+Reuse requires identical validated inputs and a live table.
+The overlap bound charges a common certificate plus the slower
+independent branch and the join. With equal weights on normalized
+time to a usable orbit and time to a verified root, a five percent
+joint saving requires ten percent on one track if the other is
+unchanged. The study reports conditional ceilings separately from
+observed times.
+
+\begin{lstlisting}
+lake env lean --run StudyFrontier.lean --all
+lake env lean --run StudyCarry.lean --wide
+lake env lean --run StudyPixels.lean --paired ARCHIVE 5 896 4718592
+lake env lean --run StudyPixels.lean --paired ARCHIVE 14 23104 2147483646
+\end{lstlisting}
+
 \subsection{Independent accuracy and cost checks for cooperative orbits}
 \label{subsec:orbit-accuracy-cost}
 

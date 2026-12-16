@@ -1,4 +1,11 @@
 module
+import FractalSharkProofs.ReferenceOrbit.GPU.Research.IntegerScan
+import FractalSharkProofs.ReferenceOrbit.GPU.Research.RowAudit
+import FractalSharkProofs.ReferenceOrbit.GPU.Research.PackedState
+import FractalSharkProofs.ReferenceOrbit.GPU.Research.MixedTransform
+import FractalSharkProofs.ReferenceOrbit.GPU.Research.Correction
+import FractalSharkProofs.ReferenceOrbit.GPU.Research.FrontierCosts
+import FractalSharkProofs.ReferenceOrbit.GPU.Research.FrontierBridge
 import FractalSharkProofs.ReferenceOrbit.GPU.Research.Published
 import FractalSharkProofs.ReferenceOrbit.GPU.Research.FinalAcceptance
 import FractalSharkProofs.ReferenceOrbit.GPU.Research.ReplayMargin
@@ -637,5 +644,66 @@ private def menu : Search.Scenario := {
 #print axioms Qualification.newton
 #print axioms FractalSharkProofs.ReferenceOrbit.LAv3.Locality.traverse_eq
 #print axioms FractalSharkProofs.ReferenceOrbit.LAv3.Locality.handoff
+
+#print axioms Spectral.period
+#print axioms Spectral.orthogonalOrder
+#print axioms Spectral.extractOrder
+#print axioms ReplayMargin.exactRadius
+#print axioms IntegerScan.scale
+#print axioms IntegerScan.floor
+#print axioms IntegerScan.ceil
+#print axioms IntegerScan.magnitude
+#print axioms IntegerScan.norm
+#print axioms IntegerScan.step_eq
+#print axioms IntegerScan.refinement
+#print axioms IntegerScan.residual
+#print axioms IntegerScan.identity
+#print axioms RowAudit.partition
+#print axioms RowAudit.fallback
+#print axioms RowAudit.generate
+#print axioms RowAudit.safeCuts
+#print axioms RowAudit.counterExamples
+#print axioms RowAudit.depth
+#print axioms RowAudit.scaledStep
+#print axioms RowAudit.remainder
+#print axioms RowAudit.restart
+#print axioms RowAudit.sparse
+#print axioms PackedState.fits
+#print axioms PackedState.resources
+#print axioms PackedState.result
+#print axioms PackedState.chop_error
+#print axioms PackedState.disagreement
+#print axioms PackedState.stale
+#print axioms PackedState.cancelled
+#print axioms PackedState.identify
+#print axioms PackedState.cliff
+#print axioms MixedTransform.three
+#print axioms MixedTransform.five
+#print axioms MixedTransform.fifteen
+#print axioms MixedTransform.extend
+#print axioms MixedTransform.split
+#print axioms MixedTransform.unique
+#print axioms MixedTransform.product
+#print axioms Correction.omission
+#print axioms Correction.repair
+#print axioms Correction.difference
+#print axioms Correction.defect
+#print axioms Correction.compose
+#print axioms Correction.regroup
+#print axioms Correction.scanPrefix
+#print axioms Correction.quadratic
+#print axioms Correction.tail
+#print axioms Correction.reuse
+#print axioms FrontierCosts.counts
+#print axioms FrontierCosts.admissible
+#print axioms FrontierCosts.allRuns
+#print axioms FrontierCosts.cache
+#print axioms FrontierCosts.oneTrack
+#print axioms FrontierCosts.overlap
+#print axioms FrontierBridge.fromTrial
+#print axioms FrontierBridge.fromScan
+#print axioms FrontierBridge.coefficients
+#print axioms FrontierBridge.associative
+#print axioms FrontierBridge.omitted
 
 end FractalSharkProofs.ReferenceOrbit.GPU.Research

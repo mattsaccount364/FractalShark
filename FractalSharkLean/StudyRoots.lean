@@ -1,4 +1,4 @@
-import FractalSharkProofs.ReferenceOrbit.GPU.Research.FinalAcceptance
+import FractalSharkProofs.ReferenceOrbit.GPU.Research.IntegerScan
 
 /-! Independent reader for --export-cpu-proof-traces Newton endpoint pairs.
 Use a separate accuracy and period request, even when a file names them.
@@ -44,6 +44,21 @@ def check (path : String) (period bits : ℕ) : IO Unit := do
     throw (IO.userError "incomplete endpoint accepted")
   let some (_,_,box) := FinalAcceptance.accept request g [fast,full]
     | throw (IO.userError "seed, proper divisor, isolation or final correction rejected")
+  -- Keep the absolute grid fixed for the independent signed-integer pass.
+  -- Match the same short-norm attempt or its exact retry componentwise.
+  let center : IntegerScan.Pair := ⟨⌊x.x*g.scale⌋,⌊x.y*g.scale⌋⟩
+  let encoded := IntegerScan.pair g center
+  if encoded.x != x.x || encoded.y != x.y then throw (IO.userError "off-grid proposal")
+  let mut matched := false
+  for keep in [128,0] do
+    let some st := IntegerScan.scan g keep center (2^385) period (fun _ => false) period 0 default
+      | continue
+    let checked := IntegerScan.box g st
+    if checked.z.x == box.z.x && checked.z.y == box.z.y && checked.d.x == box.d.x &&
+        checked.d.y == box.d.y && checked.e == box.e && checked.r == box.r && checked.t == box.t then
+      matched := true
+      break
+  unless matched do throw (IO.userError "integer and rational scans diverged")
   -- A second point outside the isolating disk must fail even if the
   -- original comparison succeeded. Never trust the native success flag.
   if Disk.acceptPair g x box ρ ε x ⟨x.x+3*ε,x.y⟩ then throw (IO.userError "negative control")
@@ -58,6 +73,11 @@ def controls : IO Unit := do
   let request : FinalAcceptance.Request := ⟨x,1/16,2,256,x⟩
   let a : FinalAcceptance.Attempt g := ⟨x,2*request.ε,FinalAcceptance.scaled g 128,true⟩
   let large := {a with radius := 2}
+  let test := fun (stop : ℕ → Bool) =>
+    IntegerScan.scan g 128 ⟨-(2^640),0⟩ 1 67 stop 67 0 default
+  if (test (fun _ => false)).isNone || (test (· == 64)).isSome ||
+      IntegerScan.down g (-1) 0 != -1 || IntegerScan.up g (-1) 0 != 0 then
+    throw (IO.userError "cancellation or signed rounding controls")
   if (FinalAcceptance.check request g large).isSome ||
       (FinalAcceptance.accept request g [large,a]).isNone ||
       (FinalAcceptance.check {request with period := 4} g a).isSome ||

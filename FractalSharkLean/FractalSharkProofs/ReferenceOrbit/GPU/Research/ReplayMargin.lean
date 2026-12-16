@@ -19,12 +19,34 @@ structure Sample where
 -- A certificate may provide auxiliary interior points for a jump, but
 -- each is subject to the same escape check as a physical scalar step.
 def defect (c x y : Parameter) := sub (add (mul x x) c) y
+-- The generic upper square root includes one grid unit even at zero.
+-- Do not invent uncertainty on an exactly represented critical prefix.
+def exactStep (c x y : Parameter) (e : ℚ) :=
+  e = 0 ∧ (defect c x y).x = 0 ∧ (defect c x y).y = 0
+
+instance (c x y : Parameter) (e : ℚ) : Decidable (exactStep c x y e) := by
+  unfold exactStep
+  infer_instance
+
 def update (g : DirectPrecision.ReturnMap.Grid) (c x y : Parameter) (e : ℚ) :=
-  g.up ((2*g.normUp x+e)*e+g.normUp (defect c x y))
+  if exactStep c x y e then 0 else g.up ((2*g.normUp x+e)*e+g.normUp (defect c x y))
+
+theorem exactRadius (g : DirectPrecision.ReturnMap.Grid) (c x : Parameter) :
+    update g c x (add (mul x x) c) 0 = 0 := by
+  simp [update,exactStep,defect,sub]
 
 theorem propagate (g : DirectPrecision.ReturnMap.Grid) (c x y : Parameter) (i : ℕ) (e : ℚ)
     (h : ‖orbit c.value i-x.value‖ ≤ (e:ℝ)) :
     ‖orbit c.value (i+1)-y.value‖ ≤ (update g c x y e : ℝ) := by
+  unfold update
+  split
+  · rename_i exact
+    obtain ⟨rfl,hx,hy⟩ := exact
+    have hz : orbit c.value i = x.value := sub_eq_zero.mp (norm_le_zero_iff.mp (by simpa using h))
+    have hd : (defect c x y).value = 0 := by
+      apply Complex.ext <;> simp [Parameter.value,hx,hy]
+    rw [defect,value_sub,value_add,value_mul] at hd
+    simp [orbit,hz,pow_two,hd]
   let z := orbit c.value i
   have h₁ := g.normUp_bound x
   have h₂ : ‖z+x.value‖ ≤ 2*(g.normUp x : ℝ)+(e:ℝ) := by

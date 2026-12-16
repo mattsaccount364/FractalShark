@@ -3082,6 +3082,41 @@ CheckLAv3Construction(size_t view)
         return HDRFloatComplex<Mantissa>{z.x, z.y};
     };
     const auto length = orbit->GetCountOrbitEntries() - 1;
+    // Validate against the raw orbit, independently of the second invocation
+    // of the same builder. Descent must preserve the physical starting index.
+    // A terminal reference is readable, but is never a fallback destination.
+    std::vector<uint64_t> previousStarts;
+    size_t nextBase = 0;
+    for (uint32_t stage = 0; stage < table.GetLAStageCount(); ++stage) {
+        const auto &descriptor = table.GetLAStages()[stage];
+        ASSERT_EQ(static_cast<size_t>(descriptor.LAIndex), nextBase);
+        // Reserve the terminal slot before indexing a potentially bad descriptor.
+        ASSERT_TRUE(nextBase < table.GetLAs().GetSize());
+        ASSERT_TRUE(descriptor.MacroItCount > 0 &&
+                    descriptor.MacroItCount < table.GetLAs().GetSize() - nextBase);
+        std::vector<uint64_t> starts;
+        uint64_t physical = 0;
+        for (uint32_t slot = 0; slot < descriptor.MacroItCount; ++slot) {
+            const auto &row = table.GetLAs()[nextBase + slot];
+            const auto &meta = row.GetLAi();
+            ASSERT_TRUE(meta.StepLength > 0 && meta.StepLength <= length - physical);
+            ASSERT_TRUE(row.getRef() == readOrbit(static_cast<uint32_t>(physical)));
+            if (stage == 0) {
+                ASSERT_EQ(static_cast<uint64_t>(meta.NextStageLAIndex), physical);
+            } else {
+                ASSERT_TRUE(meta.NextStageLAIndex < previousStarts.size());
+                ASSERT_EQ(previousStarts[meta.NextStageLAIndex], physical);
+            }
+            starts.push_back(physical);
+            physical += meta.StepLength;
+        }
+        ASSERT_EQ(physical, static_cast<uint64_t>(length));
+        nextBase += descriptor.MacroItCount;
+        ASSERT_TRUE(table.GetLAs()[nextBase].getRef() == readOrbit(static_cast<uint32_t>(length)));
+        ++nextBase;
+        previousStarts.swap(starts);
+    }
+    ASSERT_EQ(nextBase, table.GetLAs().GetSize());
     const auto limit = static_cast<uint32_t>(2 * length + 1);
     for (const auto &dc : {HDRFloatComplex<Mantissa>{Sample{0}, Sample{0}},
                            HDRFloatComplex<Mantissa>{orbit->GetMaxRadius(), Sample{0}}}) {
@@ -3255,7 +3290,7 @@ TEST(LAv3_ScalarWindows)
 
 TEST(LAv3_Construction)
 {
-    for (size_t view : {5, 14, 25, 28}) {
+    for (size_t view : {5, 11, 14, 25, 28}) {
         CheckLAv3Construction<float>(view);
         CheckLAv3Construction<double>(view);
     }

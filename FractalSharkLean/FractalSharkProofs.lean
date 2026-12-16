@@ -87,6 +87,13 @@ public import FractalSharkProofs.ReferenceOrbit.GPU.Research.CostBounds
 public import FractalSharkProofs.ReferenceOrbit.GPU.Research.Traversal
 public import FractalSharkProofs.ReferenceOrbit.GPU.Research.RadixWindow
 public import FractalSharkProofs.ReferenceOrbit.GPU.Research.OperandPlan
+public import FractalSharkProofs.ReferenceOrbit.GPU.Research.IntegerScan
+public import FractalSharkProofs.ReferenceOrbit.GPU.Research.RowAudit
+public import FractalSharkProofs.ReferenceOrbit.GPU.Research.PackedState
+public import FractalSharkProofs.ReferenceOrbit.GPU.Research.MixedTransform
+public import FractalSharkProofs.ReferenceOrbit.GPU.Research.Correction
+public import FractalSharkProofs.ReferenceOrbit.GPU.Research.FrontierCosts
+public import FractalSharkProofs.ReferenceOrbit.GPU.Research.FrontierBridge
 public import FractalSharkProofs.ReferenceOrbit.GPU.Research.SolverPaths
 public import FractalSharkProofs.ReferenceOrbit.GPU.Research.PartialTransforms
 public import FractalSharkProofs.ReferenceOrbit.GPU.Research.PrefixFusion

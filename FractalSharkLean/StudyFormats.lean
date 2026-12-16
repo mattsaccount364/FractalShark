@@ -216,7 +216,8 @@ def certificates : IO Unit := do
         events := events.push (ReplayMargin.Sample.mk z escaped)
         if escaped then break
       if ← certify rule c limit events then ok := ok+1
-    if ok == 0 || ok == cases.length then throw (IO.userError s!"missing controls {label}")
+      else IO.println s!"{label} undecided c=({c.x},{c.y})"
+    if ok != cases.length then throw (IO.userError s!"inconclusive controls {label}")
     IO.println s!"{label} certified={ok} inconclusive={cases.length-ok} corrupted records rejected"
 
 end StudyFormats

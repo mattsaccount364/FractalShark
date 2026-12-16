@@ -652,6 +652,40 @@ TEST(LA_HostRowEvidence)
     CapturePanel<double>(11, 1, directory, 0, PanelTask::HostEvidence);
 }
 
+TEST(LA_HostDirectControls)
+{
+    // Independent MPIR controls for the 128-square View 5 raster used by
+    // StudyPixels --paired. Both grids must agree on the first rejected
+    // radius-16 sample. No LA table or GPU configuration participates.
+    constexpr unsigned side = 128;
+    constexpr unsigned budget = 4'718'592;
+    MPIRPrecision restore(HighPrecision::defaultPrecisionInBits());
+    Fractal fractal(side, side, nullptr, false, UINT64_MAX, true, GpuMode::Disabled);
+    fractal.GetRenderPool()->Drain();
+    fractal.SetResultsAutosave(AddPointOptions::DontSave);
+    fractal.View(5, false);
+    fractal.ResetDimensions(side, side, 1);
+    struct Witness {
+        unsigned X;
+        unsigned Y;
+        unsigned Safe;
+    };
+    for (const auto &sample : {Witness{30, 1, 79996},
+                               Witness{75, 18, 82479},
+                               Witness{55, 38, 84939},
+                               Witness{36, 63, 90668},
+                               Witness{108, 73, 81293},
+                               Witness{8, 107, 81603},
+                               Witness{36, 117, 82637},
+                               Witness{99, 127, 79531}}) {
+        for (const unsigned bits : {576u, 832u}) {
+            const auto count =
+                DirectEscapes(fractal.GetPtz(), sample.X, sample.Y, side, side, budget, bits);
+            ASSERT_EQ(count.second, sample.Safe);
+        }
+    }
+}
+
 TEST(CudaLA_Panel5) { CapturePanels(5, 1); }
 TEST(CudaLA_Panel11) { CapturePanels(11, 1); }
 TEST(CudaLA_Panel30) { CapturePanels(30, 1); }

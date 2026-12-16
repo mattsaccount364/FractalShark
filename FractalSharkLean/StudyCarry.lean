@@ -110,7 +110,11 @@ def trial (p w stride : Nat) (signed : Bool) : IO Unit := do
 
 end CarryStudy
 
-def main : IO Unit := do
+def main (args : List String) : IO Unit := do
+  if args != [] && args != ["--wide"] then throw (IO.userError "expected [--wide]")
+  -- Compare the two proposed render widths against the identical source
+  -- orbit and slope samples. Eligibility at device widths is separate.
+  let modes := if args.isEmpty then [(16,false),(24,true)] else [(24,false),(25,true)]
   for (p,stride) in [(256,1),(512,17),(8192,251)] do
-    for (w,signed) in [(16,false),(24,true)] do
+    for (w,signed) in modes do
       CarryStudy.trial p w stride signed

@@ -22,6 +22,19 @@ TEST(GpuPrecision_StorageAndEffectiveLimits)
                                             HpShark::ReferenceOrbitPolicyFor<P>>);
             static_assert(HpShark::OrbitExecution<P>::MinimumLength ==
                           HpSharkReferenceWorkspace<P>::MinFusedN);
+            constexpr auto length = HpShark::OrbitExecution<P>::MinimumLength;
+            // The signed encoding remains available in the test control.
+            // Production can select it only above the single-block limit.
+            constexpr bool signedMatrix = length > 1024u && length <= 32768u;
+            static_assert(HpShark::OrbitExecution<P>::WideThreshold ==
+                          HpShark::TwoWayMatrix::SingleBlockLimit);
+            static_assert((length > HpShark::OrbitExecution<P>::WideThreshold) == (length >= 4096u));
+            static_assert(HpShark::OrbitExecution<P>::Balanced == signedMatrix);
+            if constexpr (signedMatrix) {
+                static_assert(HpShark::OrbitExecution<P>::DigitBits == 25u);
+                static_assert(HpShark::ReferenceDigitBounds<HpShark::OrbitExecution<P>>::MaxDigits ==
+                              16383u);
+            }
         };
         DispatchByLimbCount<SharkParamsBaseFamily>(storage, regular);
         DispatchByLimbCount<SharkParamsDblFamily>(storage, regular);
@@ -116,7 +129,14 @@ CheckReferenceBucket(uint32_t limbs, const std::string &caseId)
         // These short dyadic iterates fit even the smallest active width.
         // Exercise both sides of the unshifted support boundary and
         // compare every published sample to the full-width golden path.
-        const auto edge = HpShark::OrbitExecution<Params>::DigitBits * limbs / 32u;
+        // The centered bound can be tighter than the transform half-length.
+        // Reserve a column for the final carry before converting to words.
+        constexpr auto maxDigits =
+            HpShark::ReferenceDigitBounds<HpShark::OrbitExecution<Params>>::MaxDigits;
+        const auto room = static_cast<uint32_t>(maxDigits < limbs ? maxDigits : limbs);
+        const auto edge = HpShark::OrbitExecution<Params>::DigitBits *
+                          (room - static_cast<uint32_t>(HpShark::OrbitExecution<Params>::Balanced)) /
+                          32u;
         for (const auto active : {MinimumEffectiveLimbs(limbs), edge, edge + 1u}) {
             HpShark::GpuOrbitSession<Params> candidate{HpShark::LaunchParams{0, 0},
                                                        typename Params::Float{1e-30},

@@ -2,6 +2,7 @@
 
 #include "Exceptions.h"
 #include "HpSharkFloat.h"
+#include "KernelHpSharkReferenceOrbit.h"
 #include "KernelInvoke.h"
 #include "KernelInvokeInternal.h"
 #include "KernelInvokeReferenceSetup.h"
@@ -162,12 +163,14 @@ InitHpSharkReferenceKernel(const HpShark::LaunchParams &launchParams,
     return combo;
 }
 
-template <class SharkFloatParams>
+// Keep launch preparation and the published-window copy identical for
+// every packing specialization. Only the device digit policy varies.
+template <class SharkFloatParams, class DigitPolicy>
 void
-InvokeHpSharkReferenceKernel(const HpShark::LaunchParams &launchParams,
-                             HpSharkReferenceResults<SharkFloatParams> &combo,
-                             uint64_t numIters,
-                             ReferenceConsumer consumer)
+InvokePackedReferenceKernel(const HpShark::LaunchParams &launchParams,
+                            HpSharkReferenceResults<SharkFloatParams> &combo,
+                            uint64_t numIters,
+                            ReferenceConsumer consumer)
 {
     auto *deviceResults = combo.DeviceResults;
     auto *referenceWorkspace = combo.Workspace;
@@ -183,7 +186,7 @@ InvokeHpSharkReferenceKernel(const HpShark::LaunchParams &launchParams,
             throw FractalSharkSeriousException(oss.str());
         }
     }
-    ComputeHpSharkReferenceGpuLoop<SharkFloatParams>(
+    ComputeHpSharkReferenceGpuLoop<SharkFloatParams, DigitPolicy>(
         launchParams, *reinterpret_cast<cudaStream_t *>(&combo.Stream), combo.KernelArgs);
 
     if constexpr (ReferenceOrbitHostPolicyFor<SharkFloatParams>::Readback ==
@@ -224,6 +227,17 @@ InvokeHpSharkReferenceKernel(const HpShark::LaunchParams &launchParams,
     combo.Workspace = referenceWorkspace;
     combo.OwnedWorkspaceStorage = referenceWorkspaceStorage;
     combo.OwnedWorkspaceStorageBytes = ownedWorkspaceStorageBytes;
+}
+
+template <class SharkFloatParams>
+void
+InvokeHpSharkReferenceKernel(const HpShark::LaunchParams &launchParams,
+                             HpSharkReferenceResults<SharkFloatParams> &combo,
+                             uint64_t numIters,
+                             ReferenceConsumer consumer)
+{
+    InvokePackedReferenceKernel<SharkFloatParams, OrbitExecution<SharkFloatParams>>(
+        launchParams, combo, numIters, consumer);
 }
 
 template <class SharkFloatParams>

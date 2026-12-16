@@ -79,10 +79,40 @@ def select (a : Space) (w : ℕ) (enable : Bool) :=
     (trial a w).or (trial a 16)
   else trial a 16
 
-def current (a : Space) :=
+-- The unsigned subplanner is retained for larger storage and for
+-- comparison with the original rendering schedule.
+def unsignedPlan (a : Space) :=
   let n := 2*a.storage
   let w := Packing.width n
   select a w (n ≤ Packing.limit w)
+
+-- The terminal digit is present even when the final sign bit is zero.
+-- The leader checks the last coefficient index, before centering either
+-- product. A rejected trial has made no arithmetic state transition.
+def balancedBucket (s : ℕ) := decide (1024 < 2*s ∧ 2*s ≤ 32768)
+def balancedLimit := (prime-1)/(4*(2^24)*(2^24))
+def balancedSlots (a : Space) := span 25 a.limbs a.gap
+
+def balancedTrial (a : Space) : Option Shape :=
+  let m := balancedSlots a
+  let minN := 2*a.storage
+  let stage := minN.log2
+  let k := rounds (max (a.productOffset+(2*m+1)*25) a.linearEnd) 32 + 2
+  if 2*a.storage < 4*a.limbs-1 ∧ 2*m+1 ≤ minN ∧ m < balancedLimit ∧
+      stage ≤ a.maxStage ∧ a.valid stage ∧ k ≤ 2^a.maxStage/2+4 ∧
+      tokens k a.threads ≤ 2^30 then some ⟨25,stage,k⟩ else none
+
+def unguarded (a : Space) :=
+  if balancedBucket a.storage then (balancedTrial a).or (trial a 16)
+  else unsignedPlan a
+
+-- One row covers the complete two-way transform up through 11 stages.
+-- Wide trials can win the strict length test only at the minimum length.
+-- Apply the shape guard before allocating any output or reading cache tags.
+def singleBlockLimit : ℕ := 2^11
+
+def current (a : Space) :=
+  if 2*a.storage ≤ singleBlockLimit then trial a 16 else unguarded a
 
 theorem fallback (a : Space) (w : ℕ) (on : Bool) (failure : trial a w = none) :
     select a w on = trial a 16 := by

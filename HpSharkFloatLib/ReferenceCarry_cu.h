@@ -4,7 +4,7 @@
 
 // Carry publication, prefix resolution and signed normalization for the two orbit components.
 namespace OrbitArithmetic::ReferenceDetail {
-template <class SharkFloatParams, AlignedUnpackMode Mode>
+template <class SharkFloatParams, AlignedUnpackMode Mode, class DigitPolicy>
 static __device__ SharkForceInlineReleaseOnly int64_t
 ComputeAlignedB16SignedLimb(cooperative_groups::grid_group &grid,
                             cooperative_groups::thread_block &block,
@@ -24,7 +24,7 @@ ComputeAlignedB16SignedLimb(cooperative_groups::grid_group &grid,
     constexpr unsigned FullWarpMask = 0xFFFF'FFFFu;
     if constexpr (HpShark::OrbitExecution<SharkFloatParams>::Wide &&
                   Mode == AlignedUnpackMode::StandardResidue) {
-        constexpr uint32_t digitBits = HpShark::OrbitExecution<SharkFloatParams>::DigitBits;
+        constexpr uint32_t digitBits = DigitPolicy::DigitBits;
         if (plan.b == digitBits) {
             if (laneIndex >= tileLimbCount)
                 return 0;
@@ -1084,7 +1084,7 @@ SummarizeDigits(HpSharkDigitSummary &summary,
     }
 }
 
-template <class SharkFloatParams, AlignedUnpackMode Mode, bool MaterializeLimbs>
+template <class SharkFloatParams, AlignedUnpackMode Mode, bool MaterializeLimbs, class DigitPolicy>
 __device__ void
 PrefixAlignedB16CarryTransformsDLB(HpSharkCarrySummaries *summaries,
                                    cooperative_groups::grid_group &grid,
@@ -1136,8 +1136,8 @@ PrefixAlignedB16CarryTransformsDLB(HpSharkCarrySummaries *summaries,
     uint32_t *SharkRestrict packedLookbackStates =
         packedCarryPrefixShared + CarryPrefixLookbackStatesOffset;
 
-    MattsCudaAssert(plan.b == 16 || (plan.b == HpShark::OrbitExecution<SharkFloatParams>::DigitBits &&
-                                     Mode == AlignedUnpackMode::StandardResidue));
+    MattsCudaAssert(plan.b == 16 ||
+                    (plan.b == DigitPolicy::DigitBits && Mode == AlignedUnpackMode::StandardResidue));
     MattsCudaAssert(blockSize >= WarpSize && (blockSize & (WarpSize - 1u)) == 0u);
     MattsCudaAssert(numWarps <= CarryPrefixMaxWarps);
     MattsCudaAssert(capacity >= count);
@@ -1171,34 +1171,36 @@ PrefixAlignedB16CarryTransformsDLB(HpSharkCarrySummaries *summaries,
         int64_t imagLimb = 0;
 
         if (tileLimbCount != 0u) {
-            realLimb = ComputeAlignedB16SignedLimb<SharkFloatParams, Mode>(grid,
-                                                                           block,
-                                                                           debugCombo,
-                                                                           realSpectrum,
-                                                                           plan,
-                                                                           roots,
-                                                                           realCoefficientCount,
-                                                                           realProductBitOffset,
-                                                                           realLinearValue,
-                                                                           realLinearInputBitOffset,
-                                                                           realLinearBitOffset,
-                                                                           limbBegin,
-                                                                           tileLimbCount,
-                                                                           lane);
-            imagLimb = ComputeAlignedB16SignedLimb<SharkFloatParams, Mode>(grid,
-                                                                           block,
-                                                                           debugCombo,
-                                                                           imagSpectrum,
-                                                                           plan,
-                                                                           roots,
-                                                                           imagCoefficientCount,
-                                                                           imagProductBitOffset,
-                                                                           imagLinearValue,
-                                                                           imagLinearInputBitOffset,
-                                                                           imagLinearBitOffset,
-                                                                           limbBegin,
-                                                                           tileLimbCount,
-                                                                           lane);
+            realLimb = ComputeAlignedB16SignedLimb<SharkFloatParams, Mode, DigitPolicy>(
+                grid,
+                block,
+                debugCombo,
+                realSpectrum,
+                plan,
+                roots,
+                realCoefficientCount,
+                realProductBitOffset,
+                realLinearValue,
+                realLinearInputBitOffset,
+                realLinearBitOffset,
+                limbBegin,
+                tileLimbCount,
+                lane);
+            imagLimb = ComputeAlignedB16SignedLimb<SharkFloatParams, Mode, DigitPolicy>(
+                grid,
+                block,
+                debugCombo,
+                imagSpectrum,
+                plan,
+                roots,
+                imagCoefficientCount,
+                imagProductBitOffset,
+                imagLinearValue,
+                imagLinearInputBitOffset,
+                imagLinearBitOffset,
+                limbBegin,
+                tileLimbCount,
+                lane);
         }
 
         if constexpr (MaterializeLimbs) {
@@ -1315,7 +1317,7 @@ PrefixAlignedB16CarryTransformsDLB(HpSharkCarrySummaries *summaries,
     grid.sync();
 }
 
-template <class SharkFloatParams, AlignedUnpackMode Mode, bool MaterializeLimbs>
+template <class SharkFloatParams, AlignedUnpackMode Mode, bool MaterializeLimbs, class DigitPolicy>
 __device__ void
 PrefixAlignedB16CarryTransformsTwoWay(
     HpSharkCarrySummaries *summaries,
@@ -1347,7 +1349,7 @@ PrefixAlignedB16CarryTransformsTwoWay(
     HpSharkReferencePackedCarryPrefixDescriptor *SharkRestrict descriptors,
     uint64_t *SharkRestrict sharedStorage)
 {
-    PrefixAlignedB16CarryTransformsDLB<SharkFloatParams, Mode, MaterializeLimbs>(
+    PrefixAlignedB16CarryTransformsDLB<SharkFloatParams, Mode, MaterializeLimbs, DigitPolicy>(
         summaries,
         grid,
         block,

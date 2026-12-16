@@ -1,4 +1,4 @@
-import FractalSharkProofs.ReferenceOrbit.GPU.Research.RowPlan
+import FractalSharkProofs.ReferenceOrbit.GPU.Research.RepairCosts
 
 /-! Read the existing builder captures and the upload observation of
 each corresponding table. No pixel timing is spliced in from another
@@ -9,7 +9,38 @@ namespace Rows
 
 def ceilDiv (a b : Nat) := (a+b-1)/b
 
-def report (file : String) : IO Unit := do
+-- Price a 256-square raster in ns. Use measured table phases but vary
+-- the *same* certified pixel cost on the two sides. The fee is everything
+-- extra per issued warp including verification. A repaired warp costs
+-- one or ten times its amortized share of the assumed whole frame.
+def sensitivity (label : String) (z m c t u : Nat) : IO Unit := do
+  let table := z+c+t+u
+  if RepairCosts.parallel z m c t u 1 != table then throw (IO.userError "invalid stage timing")
+  let groups := 256*256/32
+  let cases := [("cold",1,1,1),("split4",1,1,4),("partial",4,2,1),
+                ("resident",4,1,1),("resident16",16,1,1),("combined",4,1,4)]
+  for (name,frames,misses,workers) in cases do
+    let fresh := RepairCosts.parallel z m c t u workers
+    for factor in [1,10] do
+      let pixel := factor*table
+      let total := frames*(table+pixel)
+      let batch : RepairCosts.Batch :=
+        ⟨0,frames-misses,misses,fresh,0,pixel,groups*frames,0⟩
+      let price := ceilDiv pixel groups
+      let fee := RepairCosts.ceiling total batch price
+      let slow := RepairCosts.retryLimit total batch 0 (10*price)
+      let some _ := fee | do
+        IO.println s!"{label} {name} frame/table={factor} infeasible"
+        continue
+      let budget := fee.getD 0
+      if 100*batch.time budget price > 95*total || 100*batch.time (budget+1) price ≤ 95*total then
+        throw (IO.userError "nonmaximal fee")
+      let limit := slow.getD 0
+      let stress := {batch with retries := ceilDiv batch.warps 100}
+      let stressed := RepairCosts.ceiling total stress (10*price)
+      IO.println s!"{label} {name} frame/table={factor} feeNs={budget} tenfoldRetryBP={min 10000 (10000*limit/batch.warps)} feeWith1pctNs={stressed}"
+
+def report (file : String) (costs : Bool) : IO Unit := do
   let [dir,label] := file.splitOn "builder-raster-" | throw (IO.userError "builder name")
   let lines := (← IO.FS.readFile file).trimAscii.toString.splitOn "\n"
   -- The released builder emits one construction per version. Older
@@ -39,6 +70,7 @@ def report (file : String) : IO Unit := do
     let ["upload_ns",raw,"entries",_,"limit",_,"AT",_] :=
       (← fd.getLine).trimAscii.toString.splitOn " " | throw (IO.userError "upload header")
     let some u := raw.toNat? | throw (IO.userError "upload")
+    if costs && v == 0 && k == 0 then sensitivity label z m c t u
     let cost := Traversal.build z m c t u
     if cost != RowPlan.price (z+c+t) u 0 0 then throw (IO.userError "merge counted twice")
     builds := builds.push cost
@@ -63,5 +95,7 @@ def report (file : String) : IO Unit := do
 end Rows
 
 def main (args : List String) : IO Unit := do
-  if args.isEmpty then throw (IO.userError "builder-raster-* files expected")
-  for file in args do Rows.report file
+  let costs := args.head? == some "--costs"
+  let files := if costs then args.drop 1 else args
+  if files.isEmpty then throw (IO.userError "[--costs] builder-raster-* files expected")
+  for file in files do Rows.report file costs

@@ -2,6 +2,12 @@ module
 import FractalSharkProofs.ReferenceOrbit.GPU.Research.IntegerScan
 import FractalSharkProofs.ReferenceOrbit.GPU.Research.RowAudit
 import FractalSharkProofs.ReferenceOrbit.GPU.Research.PackedState
+import FractalSharkProofs.ReferenceOrbit.GPU.Research.MatrixGuard
+meta import FractalSharkProofs.ReferenceOrbit.GPU.Research.MatrixGuard
+import FractalSharkProofs.ReferenceOrbit.GPU.Research.BuilderAccuracy
+meta import FractalSharkProofs.ReferenceOrbit.GPU.Research.BuilderAccuracy
+import FractalSharkProofs.ReferenceOrbit.GPU.Research.RepairCosts
+meta import FractalSharkProofs.ReferenceOrbit.GPU.Research.RepairCosts
 import FractalSharkProofs.ReferenceOrbit.GPU.Research.MixedTransform
 import FractalSharkProofs.ReferenceOrbit.GPU.Research.Correction
 import FractalSharkProofs.ReferenceOrbit.GPU.Research.FrontierCosts
@@ -412,7 +418,65 @@ private def menu : Search.Scenario := {
 #guard Control.early 8192 4256 (-4257) false false
 #guard !Control.early 8192 4256 (-4257) false true
 #guard Production.candidate 16384 == some 24 && Production.candidate 32768 == some 23
-#guard (Production.current {storage := 16384, limbs := 11892, gap := 75}).map (·.width) == some 16
+#guard (Production.unsignedPlan {storage := 16384, limbs := 11892, gap := 75}).map (·.width) == some 16
+#guard (Production.current {storage := 16384, limbs := 11892, gap := 75}).map (·.width) == some 25
+#guard (Production.current {storage := 16384, limbs := 12798, gap := 0}).map (·.width) == some 25
+#guard (Production.current {storage := 16384, limbs := 12798, gap := 1}).map (·.width) == some 16
+#guard (Production.current {storage := 16384, limbs := 12799, gap := 0}).map (·.width) == some 16
+#print axioms RenderPacking.centered
+#print axioms RenderPacking.window
+#print axioms RenderPacking.capacity
+#print axioms RenderPacking.preservesSupport
+#print axioms RenderPacking.fallback
+#print axioms RenderPacking.unmodified
+#print axioms RenderPacking.bypass
+#print axioms RenderPacking.unchanged
+#print axioms RenderPacking.wideMinimum
+#print axioms RenderPacking.issued
+#print axioms MatrixGuard.cutoff
+#print axioms MatrixGuard.transition
+#print axioms MatrixGuard.allWide
+#print axioms MatrixGuard.restored
+#print axioms RenderPacking.previousIssued
+#print axioms RenderPacking.admittedFrame
+#print axioms MatrixGuard.ordinaryFrame
+#print axioms MatrixGuard.rerouted
+#print axioms MatrixGuard.reversal
+#print axioms MatrixGuard.budget
+
+#guard (Production.unguarded {storage := 1024,limbs := 750,gap := 0}).map (·.stage) == some 11
+#guard (Production.current {storage := 1024,limbs := 750,gap := 0}).map (·.stage) == some 12
+#guard (Production.current {storage := 1024,limbs := 750,gap := 0,valid := (· == 11)}).isNone
+#guard (Production.current {storage := 512,limbs := 400,gap := 0}).map (·.stage) == some 11
+#guard (Production.current {storage := 2048,limbs := 1500,gap := 0}).map (·.width) == some 25
+#print axioms RenderPacking.admitted
+#print axioms RenderPacking.execute
+#print axioms RenderPacking.selectedFrame
+#print axioms BuilderAccuracy.fromBuild
+#print axioms BuilderAccuracy.native
+#print axioms BuilderAccuracy.paired
+#print axioms BuilderAccuracy.count
+#print axioms BuilderAccuracy.capped
+#print axioms BuilderAccuracy.corrected
+#print axioms BuilderAccuracy.fullCap
+#print axioms BuilderAccuracy.firstEscape
+#print axioms RepairCosts.boundary
+#print axioms RepairCosts.lastRead
+#print axioms RepairCosts.reuse
+#print axioms RepairCosts.residual
+#print axioms RepairCosts.repair
+#print axioms RepairCosts.profit
+#print axioms RepairCosts.retries
+#print axioms RepairCosts.serial
+#print axioms RepairCosts.floor
+
+#guard BuilderAccuracy.classify 100 99 99 99 == .unresolved
+#guard BuilderAccuracy.classify 100 100 99 98 == .unresolved
+#guard BuilderAccuracy.classify 100 100 100 100 == .capped
+#guard BuilderAccuracy.classify 100 99 98 99 == .escaped 98
+#guard RepairCosts.ceiling 100 ⟨0,0,1,10,0,65,5,1⟩ 10 == some 2
+#guard RepairCosts.retryLimit 100 ⟨0,0,1,10,0,65,5,1⟩ 2 10 == some 1
+#guard RepairCosts.ceiling 100 ⟨0,0,1,10,0,65,5,3⟩ 10 == none
 #guard (Architectures.packed {storage := 16384, limbs := 11892, gap := 75}).map (·.width) == some 24
 #guard Architectures.ceiling 101 10 10 == some 9 && Architectures.ceiling 10 10 1 == none
 #guard CostBounds.propagate 4294967295 64 1 == 1
@@ -699,6 +763,7 @@ private def menu : Search.Scenario := {
 #print axioms FrontierCosts.allRuns
 #print axioms FrontierCosts.cache
 #print axioms FrontierCosts.oneTrack
+#print axioms FrontierCosts.jointBudget
 #print axioms FrontierCosts.overlap
 #print axioms FrontierBridge.fromTrial
 #print axioms FrontierBridge.fromScan

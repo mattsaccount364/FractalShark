@@ -23,7 +23,7 @@ theorem trialWidth {a : Space} {p : Shape} {w : ℕ} (h : trial a w = some p) :
 
 theorem selected {a : Space} {p : Shape} {j : ℕ}
     (storage : 2*a.storage = 2^j) (supported : a.maxStage ≤ 25)
-    (ok : current a = some p) :
+    (ok : unsignedPlan a = some p) :
     trial a p.width = some p ∧ p.stage ≤ 25 ∧
     (p.width = 16 ∨ Packing.Digit p.width) ∧ admissible p.width (2^p.stage) = true := by
   have ordinary (h : trial a 16 = some p) :
@@ -36,7 +36,7 @@ theorem selected {a : Space} {p : Shape} {j : ℕ}
     simp only [admissible,decide_eq_true_eq]
     unfold Montgomery.prime
     omega
-  unfold current select at ok
+  unfold unsignedPlan select at ok
   dsimp only at ok
   split at ok
   · rename_i gate
@@ -159,7 +159,7 @@ theorem step (a : Frame w s m u) (q : ParallelOrbit.Schedule) :
 -- The planner reserves the full aligned span even for leading zeroes.
 def dispatched {a : Space} {p : Shape} {j : ℕ}
     (storage : 2*a.storage = 2^j) (supported : a.maxStage ≤ 25)
-    (ok : current a = some p) (lo : 1 ≤ p.stage)
+    (ok : unsignedPlan a = some p) (lo : 1 ≤ p.stage)
     (x y : Source p.stage (span p.width a.limbs a.gap) (2^p.width-1))
     (cx cy : ℤ) :
     Frame p.width p.stage (span p.width a.limbs a.gap) (2^p.width-1) := by

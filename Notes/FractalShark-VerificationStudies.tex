@@ -1490,9 +1490,10 @@ mathematical orbit.
 \paragraph{A packed iteration and its publication.}
 For radix \(B=2^w\), let \(m\) bound the aligned digit count,
 \(u\) bound each absolute digit, and \(2^s\) be the transform
-length. The planner in \code{Published.selected} chooses either
-the ordinary 16-bit trial or a 20-, 21- or 22-bit trial satisfying
-the field bound. The proof uses a power-of-two minimum transform
+length. The unsigned planner in \code{Published.selected} covers
+the ordinary 16-bit trial and the 20-, 21- and 22-bit alternatives.
+The rendering selector in \code{RenderPacking} also checks the
+balanced 25-bit representation described in \cref{subsec:proof-frontier}. The proof uses a power-of-two minimum transform
 length and the supported stage ceiling. A successful trial must
 provide valid roots and enough space for the aligned support and
 carry summaries. The constructor \code{dispatched} derives
@@ -1864,6 +1865,269 @@ lake env lean --run StudyCarry.lean --wide
 lake env lean --run StudyPixels.lean --paired ARCHIVE 5 896 4718592
 lake env lean --run StudyPixels.lean --paired ARCHIVE 14 23104 2147483646
 \end{lstlisting}
+
+\paragraph{From the LA~v2 builder to a pixel count.}
+A disagreement at the end of a long orbit can originate before the
+first ordinary row. The contract in \code{BuilderAccuracy} separates
+error from the initial approximating transform (AT), construction of
+the table, row traversal and scalar iteration. It uses the return
+bounds of \cref{subsec:proof-published-replay,subsec:proof-frontier}.
+For a reference sample \(Z\), an incoming delta \(d\) and a parameter
+offset \(y\), the row evaluates
+\[
+    x=d(2Z+d),\qquad d'=Ax+By .
+\]
+Here \(A,B\) are the stored coefficients. The constructor
+\code{fromBuild} combines the error of the ordered construction tree
+with the errors of preparing \(x\), evaluating \(d'\) and recovering
+the physical state when the reference changes. Each predecessor
+contributes its error before the next operation rounds.
+For native components, \code{native} adds half a local spacing for
+each successfully rounded real component. For two-component
+single precision, \code{paired} sums the absolute residuals of the
+ordered product and its final renormalization. The latter estimate
+requires the actual intermediate values and accounts for cancellation.
+
+Theorem \code{count} seeds the trace with the AT enclosure, propagates
+the row error and checks that the handoff index identifies the raw
+sample. Let \(v\) be the handoff value and \(E\) its error radius.
+The margin \(\lVert v\rVert+E\le16\) certifies the skipped prefix
+by the escape window. The remaining guarded scalar comparisons
+then give the same count and escape flag as direct iteration at
+the target parameter. At the full cap, \code{capped} uses the
+same margin without a suffix. The hypotheses require an actual
+trace, valid reference defects, construction and operation bounds,
+and sufficient comparison margins. They do not establish these
+conditions for every production pixel.
+
+\paragraph{Separating truncation from rounding.}
+Retaining the first quadratic correction after preparation gives
+the following ordered update at a reference sample \(Z\)
+\[
+ L'=2ZL+y,\qquad Q'=2ZQ+L^2,\qquad
+ e'=2Ze+(Q+e)(2L+Q+e).
+\]
+The prepared linear state starts with \(Q=0\). Substitution of
+\(L+Q+e\) into the exact recurrence gives the third identity.
+Theorem \code{RepairCosts.residual} iterates it over the whole row.
+Theorem \code{repair} adds a bound on the difference between the
+finite result and \(L+Q\) at the exit. For two composed rows,
+\code{BuilderAccuracy.corrected} adds the local evaluation error
+to the norm bound on the omitted terms of \code{FrontierBridge}.
+A correction needs a valid incoming enclosure even when the
+coefficients have unlimited precision.
+
+The executable checker holds recorded cuts and resets fixed.
+It can preserve the captured AT prefix or replace the corresponding
+intervals by high-precision rows starting at the origin. It compares
+linear, subdivided, quadratic and scalar continuations on a dyadic
+grid. These counterfactual trajectories diagnose the source of
+error. A matching count on one trajectory supplies no error bound
+for any other pixel. The separate direct checker reads the preset
+coordinates and uses outward error estimates. Theorems
+\code{fullCap} and \code{firstEscape} check the decision logic
+given the first unverified comparison. A short horizon or an
+ambiguous comparison cannot certify a capped pixel. The accuracy
+of the input files and execution of the integer checker remain
+assumptions. The following commands use a directory of captured
+builder rasters and a file of View~11 row events.
+\begin{lstlisting}
+lake env lean --run StudyPixels.lean --builders 5 896 RASTERS
+lake env lean --run StudyPixels.lean --builders 11 3008 RASTERS
+lake env lean --run StudyPixels.lean --builders 14 23104 RASTERS
+lake env lean --run StudyPixels.lean --repair rows-v2-0.txt 3008
+lake env lean --run StudyRows.lean --costs builder-raster-11-1-64-0.txt
+\end{lstlisting}
+The option \code{--witnesses} omits the raster directory and checks
+the fixed direct witnesses alone. The option \code{--require-v2}
+also requires the LA~v2 counts at those coordinates to agree.
+Builder disagreements are reported for both linear groups of 32
+lanes and physical groups of \(16\times2\) pixels. Their observed
+lifetimes are a work estimate. Equal counts can hide common errors.
+
+\paragraph{Reuse and the price of repair.}
+The first dirty sample limits how much of a table can be retained.
+For a row starting at sample \(i\) and advancing \(l\) iterations,
+the terminal read is \(i+l\). With first dirty index \(d\),
+\code{RepairCosts.boundary} requires \(i+l<d\) and a matching key.
+The check \code{lastRead} rejects the case \(i=252,l=4,d=256\).
+Theorem \code{reuse} proves equality of the exact row result and
+the terminal sample by induction on the unchanged coefficient inputs.
+Reuse of finite rows also requires identical formats, settings,
+incoming detector state, arithmetic order, thresholds and routing.
+The table must still be valid for the requested viewport.
+
+Let \(F\) count frames, \(M\) cache misses, \(W\) issued warps and
+\(R\) warps requiring replay. Write \(H\) for fixed work, \(T\)
+for one construction and upload, \(A\) for each lookup and \(P\)
+for the common pixel work per frame. At prices \(b\) per check
+and \(r\) per replay, all in nanoseconds, the batch takes
+\[
+   C=H+MT+F(A+P)+Wb+Rr .
+\]
+For a baseline \(C_0\) satisfying the same accuracy requirements,
+\code{profit} gives the largest integer \(b\) consistent with
+\(100C\le95C_0\) when \(W>0\). Theorem \code{retries} instead
+bounds \(R\) for \(r>0\). Theorem \code{floor} rejects proposals
+whose shared work already exceeds the budget. Theorem \code{serial}
+checks the one-worker limit of the parallel estimate, counting
+the merge inside stage zero exactly once. The sweep uses observed
+construction and upload times. Pixel prices, parallel efficiency,
+residency and replay frequency are sensitivity parameters. Any
+synchronization, invalidation and extra memory traffic must fit
+within the remaining allowance.
+
+\paragraph{Checking the packing guard on the device.}
+The periodic rendering loop uses the same compile-time policy for
+every storage family in the balanced range. Let \(d_i\) denote the
+unsigned digit and \(s_i\) its high bit, with \(s_{-1}=0\).
+The packer reads one overlapping bit to form
+\[
+   d_i+s_{i-1}-2^{25}s_i .
+\]
+The last carry enters an extra terminal digit. The terms in \(s_i\)
+cancel at adjacent positions, preserving the aligned integer.
+The leader checks the shifted support against the centered lift bound
+of \cref{subsec:proof-frontier} before publishing the plan.
+Failure selects the ordinary 16-bit path for that iteration.
+
+Let \(S\) denote the storage capacity and \(n\) the active precision
+in 32-bit words. For an exponent gap \(g\) in bits,
+\code{RenderPacking.capacity} expresses the two requirements on
+support and coefficient magnitude as one inequality
+\[
+  32n+25(\lceil g/25\rceil+1)\le25\min(S,16383).
+\]
+The terminal digit accounts for the extra one. The proof of
+\code{centered} converts the bound on the sum of two products
+into a division by \(4(2^{24})^2\) to avoid overflow.
+Theorem \code{window} connects the overlapping bit extraction to
+the integer recoding. For \(1024<2S\le32768\),
+\code{preservesSupport} derives this inequality whenever the
+unsigned 22-bit support fits. Cached roots, output offsets and
+temporary storage remain independent constraints.
+
+Theorems \code{fallback}, \code{unmodified} and \code{issued}
+separate rejection, other storage families and successful dispatch.
+For the last case, \code{admitted} checks the stage, storage, carry
+and field limits. The constructor \code{selectedFrame} supplies
+the signed, aligned inputs to \code{execute}. Its result after
+the modeled transform, carry and normalization equals the direct
+integer calculation in \cref{subsec:proof-published-replay} at the
+same output precision. The proof assumes bounded input magnitudes,
+correct exponents, a power-of-two workspace and the arithmetic and
+scheduling contracts of that section. It does not check the machine
+instructions or establish the accuracy of the source orbit.
+
+\paragraph{Preserving parallelism at the matrix boundary.}
+The product support test determines whether a shorter transform
+fits. To determine whether the cooperative grid can share the work,
+\code{MatrixGuard} uses the actual two-way decomposition in
+\code{MatrixDimensionCount}, \code{MatrixDimensionBits} and
+\code{MatrixRowsPerTile}. Let \(s\) denote the stage count and
+\(f\) the exponent of the row length in one pass. A block takes
+\(k=2\) rows for \(f\le10\) and one otherwise. The pass exposes
+\(\lceil 2^{s-f}/k\rceil\) tiles. Theorem \code{cutoff} checks
+every supported stage through 25. All passes expose multiple
+tiles exactly when \(2^s>2^{11}\). Reversing the two factors
+preserves the set of row lengths. Actual block residency and
+the number of waves depend on the launch.
+
+Theorems \code{RenderPacking.bypass}, \code{unchanged} and
+\code{wideMinimum} establish the selector branches. A successful
+wide plan has a minimum length above the cutoff. Theorem
+\code{MatrixGuard.allWide} transfers the tile condition to
+every such selected stage. At the boundary \(2S=2^{11}\),
+active precision \(n>S/2\) forces \(4n-1>2^{11}\).
+Theorem \code{restored} therefore proves that a successful
+ordinary plan exposes multiple tiles there, for any alignment.
+A miss in the larger stage cache or insufficient output storage
+can still reject the ordinary plan.
+
+The constructor \code{admittedFrame} uses \code{previousIssued}
+to recover the earlier balanced plan. The constructor
+\code{ordinaryFrame} bounds the shifted magnitudes and field
+coefficients of its 16-bit replacement. Under the arithmetic
+contracts of \cref{subsec:proof-published-replay}, \code{rerouted}
+proves equality of the normalized real and imaginary components
+whenever both plans succeed on the same input. The plans may
+use independent carry partitions. The proof assumes the same
+linear terms, alignment, input signs and target precision.
+
+For the two adjacent lengths, \code{transition} checks one tile
+at stage 11 and 32 tiles per pass at stage 12. Theorem
+\code{reversal} counts radix-two butterflies. Total work increases
+from 45,056 to 98,304, but when all 32 tiles fit in a single wave
+the busiest tile in each pass accounts for only
+\(768+1536+768=3072\) butterflies across the three passes.
+Let \(H\) be common time, \(N\) the number of affected updates,
+\(a,b\) the respective time prices per critical butterfly, and
+\(E\) additional time per split update. In any consistent integral
+time unit, \code{budget} gives the five percent saving condition
+\[
+  5H+100N(3072b+E)\le95N(45056a).
+\]
+The comparison charges synchronization, traffic and all remaining
+differential work to the timing model. The tile counts alone do
+not predict elapsed time.
+
+\paragraph{Device comparison.}
+With \code{FS\_PACKING\_STUDY=1}, the
+\code{CudaReference\_PackingPanel} test covers storage and support
+boundaries. The \code{CudaReference\_PackingComplete} test compares
+full orbits. Both use \code{FractalSharkCudaTest} with
+\code{--use-gpu} and a separate \code{--output-dir}.
+After warming both paths they alternate the production kernel
+and a test control in four matched pairs. At the single-row
+boundary the control enables the unguarded balanced trial. The
+production path must report no wide plan and must use a larger
+transform on sampled matrix steps. Distributed shapes retain
+the unsigned 22-bit control. The two time columns measure session setup
+and cooperative execution including the normal host readback, in
+nanoseconds. The harness checks every published coordinate, the
+derivative, status and exact operand words at chunk boundaries.
+The extra diagnostic copies and comparisons lie outside the timed
+intervals. The last plan of a continuing chunk provides one sample
+of dispatch. Sample counts cannot establish the frequency of use
+over all iterations. The device comparison establishes agreement
+on the tested inputs, subject to the production arithmetic and
+publication contracts of \cref{subsec:proof-published-replay}.
+
+\paragraph{Replaying a measured comparison.}
+A faster reference orbit may leave the solver unchanged.
+Let \(r>0\) and \(a\) be the control and trial times for rendering,
+each including setup and readback. Let \(p\) be a prospective
+reduction in time to a verified root, in basis points, with
+\(0\leq p\leq 10000\). The five percent joint target requires
+\[
+   10000a+(10000-p)r\leq19000r.
+\]
+Dividing by \(r\), rounding the required saving upward and
+clamping at zero gives the equivalent test
+\[
+   \max\{0,\lceil10000a/r\rceil-9000\}\leq p .
+\]
+\code{FrontierCosts.jointBudget} proves the equivalence in integer
+arithmetic. A requirement exceeding 10000 is infeasible.
+
+For each run, store the test console output in \code{runner.log}
+in its output directory. From the Lean project, use distinct
+directories for independent repeats of the same panel.
+\begin{lstlisting}
+lake env lean --run StudyFrontier.lean --packing full RUN1 RUN2
+lake env lean --run StudyFrontier.lean --packing edges EDGE1 EDGE2
+\end{lstlisting}
+The reader requires a passing test and the complete warmup and
+trial sequence for each case. It also accepts archived three-policy
+rotations separately. It checks the precision, order, completion and
+sample counts before excluding warmups. \code{renderCapNs} is the
+additional time per run allowed by the five percent rendering
+target on every pair. \code{newtonBP} uses the ratio of median
+times, while \code{worstBP} takes the largest requirement over
+matched pairs. For even sample counts the calculation retains
+twice each median to avoid rounding. These figures rely on
+faithful captures and comparable timing conditions. They neither
+predict a Newton improvement nor include later image processing.
 
 \subsection{Independent accuracy and cost checks for cooperative orbits}
 \label{subsec:orbit-accuracy-cost}
@@ -2375,13 +2639,14 @@ The condition \(12M(2^w-1)^2<(p-1)/2\) for the Goldilocks prime
 and the respective maximum lengths \(2^{19},2^{17},2^{15}\).
 The next power of two fails this sufficient test in each case.
 The actual orbit combinations in \code{streams} need only two
-product envelopes. The implementation retains the twelve-envelope
-bound to allow the established signed-lift contract.
+product envelopes. The unsigned planner retains the twelve-envelope
+bound. The balanced planner uses the two-product estimate proved
+in \cref{subsec:proof-frontier}.
 
 The two-word reads in \code{bounds} include an extra digit for
 a residual shift. \code{GPU.Packing.scaled\_wide\_eq} extends the
-folded multiplier through 31-bit digits. The current 22-bit maximum
-gives an 86-bit product with a 64-bit scale. The wider proof allows
+folded multiplier through 31-bit digits. A 25-bit digit
+requires at most 89 product bits with a 64-bit scale. The wider proof allows
 up to 95 bits and \code{second\_fold\_fits} checks
 the carry fold. In the signed gather \code{window} bounds the
 number of contributing starts by five. Theorems \code{rangeBound}

@@ -17,12 +17,13 @@ def frame (s n d : Nat) (x y u v : Exponent) : Frame :=
 
 def baseline (a : Frame) : Outcome :=
   let ref := trial a 16 false
-  if a.derivative != 0 || a.storage ≤ 512 then ref else
-  let w := Research.Packing.width (2*a.storage)
+  if a.derivative != 0 || 2*a.storage ≤ Production.singleBlockLimit then ref else
+  let signed := Production.balancedBucket a.storage
+  let w := if signed then 25 else Research.Packing.width (2*a.storage)
   let minimum := 2*a.storage
-  let wideTrial := trial a w false
-  if minimum > Research.Packing.limit w || minimum ≥ 4*a.limbs-1 ||
-      2*digits a.limbs w false-1 > minimum then ref
+  let wideTrial := trial a w signed
+  if (!signed && minimum > Research.Packing.limit w) || minimum ≥ 4*a.limbs-1 ||
+      2*digits a.limbs w signed-1 > minimum then ref
   else match wideTrial with
     | .ok t _ => if t == minimum.log2 then wideTrial else ref
     | _ => ref
@@ -37,6 +38,12 @@ def wide (s : Nat) (nr signed : Bool) : Nat :=
 
 def stage (x : Outcome) := match x with | .ok s _ => s | _ => 0
 
+-- Use the same minimum-length guard for speculative variants of
+-- the two-way pipeline. The independent Newton schedule keeps its
+-- previous matrix threshold.
+def eligible (s : Nat) (nr : Bool) :=
+  if nr then decide (s > 512) else decide (2*s > Production.singleBlockLimit)
+
 def stress : IO Unit := do
   for h in [1,2,4,8] do
     for x in [:(2*h)^4] do
@@ -44,6 +51,10 @@ def stress : IO Unit := do
       let b := RadixWindow.recode h 0 a
       if b.length != 5 || Products.decode (2*h) b != x || b.any (·.natAbs > h) then
         throw (IO.userError "recoding")
+  for s in [512,1024,2048] do
+    let a := frame s (3*s/4) 0 (some 0) (some 0) none none
+    let expected := if 2*s ≤ Production.singleBlockLimit then trial a 16 false else trial a 25 true
+    if baseline a != expected then throw (IO.userError "single-block boundary")
   let f := frame 16384 11892 11892 (some (-10)) (some (-85)) (some (-3)) (some (-13))
   let g := {f with x := none,y := none}
   let a := {f with cx := some 0,cy := some 0,one := some 0}
@@ -73,10 +84,10 @@ def sweep : IO Unit := do
         let b := baseline a
         let t := trial a w true
         if stage b == 0 then throw (IO.userError "missing native plan")
-        if stage t == (2*s).log2 && s > 512 then
+        if stage t == (2*s).log2 && eligible s nr then
           if edge != 0 && edge+1 != i then throw (IO.userError "disjoint band")
           edge := i
-        if stage (choose b t) < stage b && s > 512 then count := count+1
+        if stage (choose b t) < stage b && eligible s nr then count := count+1
       all := all+half
       wins := wins+count
       IO.println s!"nr={nr} storage={s} signed=B{w} edge={edge} shorter={count}"
@@ -176,7 +187,7 @@ def file (dir : System.FilePath) (id limit width : Nat) : IO Unit := do
         let b := trial a w true
         let idx := match old,b with
           | .linear _,_ | .zero,_ => 0
-          | .ok st _,.ok nt _ => if nt < st && s > 512 then 1 else 2
+          | .ok st _,.ok nt _ => if nt < st && eligible s (d != 0) then 1 else 2
           | .ok ..,.range => 3
           | .ok ..,_ => 4
           | _,_ => 5
@@ -186,7 +197,7 @@ def file (dir : System.FilePath) (id limit width : Nat) : IO Unit := do
           if idx == 1 then saved := saved+k*(Schedule.work (d != 0) (stage old)-
             Schedule.work (d != 0) (stage b))
           let unsigned := trial a (w-1) false
-          if stage (choose old unsigned) < stage old && s > 512 then
+          if stage (choose old unsigned) < stage old && eligible s (d != 0) then
             totals := totals.set! 6 (totals[6]!+k)
       if (totals.toList.take 6).sum != entries-1 then throw (IO.userError "accounting")
       IO.println s!"view={id} auto={automatic} precision={bits} tangentProxy={width} n={n} d={d} B{w} frames={entries-1} bins={hist.size} [linear,short,tieOrLong,range,resources,invalidBase,unsignedShort]={totals} savedButterfliesBP={10000*saved/(max 1 work)}"

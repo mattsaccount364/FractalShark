@@ -111,16 +111,21 @@ def sweep (verbose : Bool) : IO Unit := do
           let some (p,work0) := Architectures.base nr s n gap | throw (IO.userError "base")
           for dg in (if nr then [gap,gap+32,2*gap+1] else [0]) do
             let a := frame s n (if nr then n else 0) gap dg
-            let .ok stage _ := trial a p.width false | throw (IO.userError "control")
+            let balanced := !nr && Production.balancedBucket s && p.width == 25
+            let .ok stage _ := trial a p.width balanced | throw (IO.userError "control")
             let control := Schedule.work nr stage
             cases := cases+1
             let mut best := control
             let mut short := control
-            for (width,sign) in [(w,true),(w-1,false),(p.width,false)] do
+            for (width,sign) in [(w,true),(w-1,false),(p.width,balanced)] do
               let .ok k _ := trial a width sign | continue
+              -- The optional binary trials share the production two-way
+              -- layout. A one-row reduction must not count as a saving.
+              -- Mixed-radix alternatives below have their own schedule.
+              if !nr && 2^k ≤ Production.singleBlockLimit then continue
               best := min best (Schedule.work nr k)
             -- Compare odd lengths against the best admitted binary trial.
-            for (width,sign) in [(w,true),(w-1,false),(p.width,false)] do
+            for (width,sign) in [(w,true),(w-1,false),(p.width,balanced)] do
               let .ok k _ := trial a width sign | continue
               let need := max (2*s) (counts a width sign).need
               for m in [3,5,15] do
@@ -245,10 +250,149 @@ def tables : IO Unit := do
             ⟨build+copy+pixel+shared,rounds build 2+copy+pixel+shared,1⟩)
           IO.println s!"view={view} warpSavings={saved}/{warp} frames={frames} misses={misses} sharedNs={shared} hostReuseCapNs={host} residentReuseCapNs={both} halfBuildCapNs={construction}"
 
+-- Read only finished CUDA tests. The runner compares the operand words
+-- and samples after emitting a timing row, so a complete-looking file
+-- alone is not sufficient evidence. Warmups never enter the medians.
+structure Sample where
+  view : Nat
+  storage : Nat
+  active : Nat
+  limit : Nat
+  trial : Nat
+  bits : Nat
+  ns : Nat
+  execution : Nat
+  count : Nat
+  status : Nat
+  wide : Nat
+  probes : Nat
+  deriving Inhabited
+
+def Sample.key (s : Sample) := (s.view,s.storage,s.active,s.limit,s.count,s.status)
+
+-- Historical panels warmed B22/B24/B25 and rotated three triples.
+-- Newer panels warm production first, then alternate four pairs.
+-- For single-row trials the previous B25 plan is the control for B16.
+structure Panel where
+  columns : Nat
+  size : Nat
+  data : Array Sample
+  deriving Inhabited
+
+def rotation (old : Bool) (i : Nat) : Nat :=
+  if old then #[22,24,25][(i%3+(i/3-1))%3]!
+  else if (i+i/2)%2 == 0 then 25 else 22
+
+#guard (List.range 10).map (rotation false) == [25,22,22,25,25,22,22,25,25,22]
+#guard (List.range 12).map (rotation true) == [22,24,25,22,24,25,24,25,22,25,22,24]
+
+def policyAt (old guarded : Bool) (i : Nat) :=
+  let bits := rotation old i
+  if guarded then (if bits == 25 then 16 else 25) else bits
+
+#guard (List.range 10).map (policyAt false true) == [16,25,25,16,16,25,25,16,16,25]
+
+def readPacking (dir : String) (full : Bool) : IO Panel := do
+  let name := if full then "PackingComplete" else "PackingPanel"
+  let log ← IO.FS.readFile s!"{dir}/runner.log"
+  unless log.contains s!"PASS: CudaReference_{name}" && log.contains "RESULT: PASSED" do
+    throw (IO.userError s!"missing successful {name} in {dir}")
+  let file := if full then "packing-full.txt" else "packing-edges.txt"
+  let lines ← IO.FS.lines s!"{dir}/{file}"
+  let header := "view storage active limit trial bits setupNs executionNs " ++
+    "completed status wideEnds probes"
+  unless lines.size > 1 && lines[0]!.trimAscii.toString == header do
+    throw (IO.userError "unknown packing schema")
+  let old := (lines[1]!.trimAscii.toString.splitOn " ")[5]? == some "22"
+  let columns := if old then 3 else 2
+  let size := if old then 12 else 10
+  unless (lines.size-1)%size == 0 do throw (IO.userError "incomplete rotation")
+  let mut data : Array Sample := #[]
+  for line in lines.extract 1 lines.size do
+    let some [v,s,n,l,t,b,h,x,c,k,w,m] := (line.trimAscii.toString.splitOn " ").mapM String.toNat?
+      | throw (IO.userError s!"invalid sample {line}")
+    let row : Sample := ⟨v,s,n,l,t,b,h+x,x,c,k,w,m⟩
+    let i := data.size%size
+    let j := i/columns
+    let first := if i == 0 then row else data[data.size-i]!
+    let control := if i == 0 || i == columns then row
+                   else data[data.size-i+(if i < columns then 0 else columns)]!
+    let guarded := !old && first.bits == 16
+    let expected := policyAt old guarded i
+    if guarded && (2*s > Production.singleBlockLimit || (b == 16 && w != 0)) then
+      throw (IO.userError "invalid guarded width or wide plan on fallback")
+    let endPeriod := full && j != 0
+    -- Only continuing chunks contribute a plan sample. A terminal
+    -- chunk ending at an exact multiple of 1024 is still excluded.
+    let probes := if endPeriod then (c-1)/1024 else (c+1023)/1024
+    unless (v,s,n) == (first.view,first.storage,first.active) && row.key == control.key &&
+        s/2 < n && n ≤ s && supported.contains s && t == j && b == expected &&
+        x > 0 && h > 0 && c > 0 && c ≤ l && w ≤ m && m == probes &&
+        (if endPeriod then k == 2 else k == 1 && c == l) do
+      throw (IO.userError s!"invalid launch, rotation or completion {line}")
+    data := data.push row
+  return ⟨columns,size,data⟩
+
+-- Keep twice the median in integer nanoseconds. Equal factors cancel in
+-- ratios, including the average of the middle two times for even sizes.
+def medianTwice (times : List Nat) : Nat :=
+  let sorted := times.mergeSort
+  sorted[(times.length-1)/2]! + sorted[times.length/2]!
+
+#guard medianTwice [5,7,1,2] == 7 && medianTwice [5,7,1] == 10
+
+def packing (kind : String) (dirs : List String) : IO Unit := do
+  unless ["full","edges"].contains kind && !dirs.isEmpty && dirs == dirs.eraseDups do
+    throw (IO.userError "expected full|edges and distinct run directories")
+  let panels ← dirs.mapM fun dir => readPacking dir (kind == "full")
+  let first := panels.head!
+  unless panels.all (fun p => p.columns == first.columns && p.data.size == first.data.size) do
+    throw (IO.userError "incompatible policy sets or panel lengths")
+  for group in [:first.data.size/first.size] do
+    let base := first.size*group
+    let control := first.data[base+first.columns]!
+    for bits in (if first.columns == 3 then [24,25] else [first.data[base]!.bits]) do
+      let mut runs : List Run := []
+      let mut execution : List Run := []
+      let mut refWide := 0
+      let mut wide := 0
+      let mut probes := 0
+      for panel in panels do
+        let k := panel.columns
+        for t in [:panel.size/k-1] do
+          let start := base+k+k*t
+          -- Undo the left rotation, including the alternating pair.
+          let slot := fun (policy : Nat) => panel.data[start+(policy+k-t%k)%k]!
+          let ref := slot 0
+          let test := slot (if bits == 24 then 1 else k-1)
+          unless ref.key == control.key && ref.bits == (if bits == 16 then 25 else 22) && test.bits == bits do
+            throw (IO.userError "unmatched packing trials")
+          runs := ⟨ref.ns,test.ns,1⟩ :: runs
+          execution := ⟨ref.execution,test.execution,1⟩ :: execution
+          refWide := refWide+ref.wide
+          wide := wide+test.wide
+          probes := probes+test.probes
+      let cap ← robust runs
+      let r := medianTwice (runs.map (·.total))
+      let a := medianTwice (runs.map (·.known))
+      let er := medianTwice (execution.map (·.total))
+      let ea := medianTwice (execution.map (·.known))
+      let wins := (runs.filter fun run => run.known < run.total).length
+      let need := requiredNewtonBP r a
+      let worst := (runs.map fun x => requiredNewtonBP x.total x.known).max!
+      IO.println <| s!"view={control.view} n={control.active} steps={control.count} B{bits} " ++
+        s!"control=B{control.bits} pairs={runs.length} wins={wins} refWide={refWide} wideEnds={wide}/{probes} " ++
+        s!"controlNs={r/2} candidateNs={a/2} execControlNs={er/2} execCandidateNs={ea/2} " ++
+        s!"renderCapNs={cap} newtonBP={need} worstBP={worst}"
+
 end FrontierStudy
 
 def main (args : List String) : IO Unit := do
-  if args != [] && args != ["--all"] then throw (IO.userError "expected [--all]")
+  if let "--packing" :: kind :: dirs := args then
+    FrontierStudy.packing kind dirs
+    return
+  if args != [] && args != ["--all"] then throw (IO.userError
+    "expected [--all] or --packing full|edges DIR ...")
   FrontierStudy.controls
   FrontierStudy.high
   FrontierStudy.sweep (!args.isEmpty)

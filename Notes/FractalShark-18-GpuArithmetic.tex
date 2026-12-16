@@ -528,37 +528,54 @@ kernel reports an unknown status instead of allowing cyclic wraparound or an
 out-of-bounds workspace access.
 
 \paragraph{Guarded wide packing.}
-The template \code{ReferenceOrbitPolicyFor} selects
-\code{PipelinedWideOrbitPolicy} for every periodic rendering type.
+All periodic rendering types share one compile-time policy.
+The template \code{ReferenceOrbitPolicyFor} selects the pipelined
+schedule with guarded packing, \code{PipelinedWideOrbitPolicy}.
 Let \(S\) denote storage in 32-bit words, \(D\) the active word count,
 and \(M=2S\) the ordinary minimum prepared transform length.
 A fixed coefficient width \(w\) per storage family permits constant
-division in the signed gather. The family uses 22 bits for
-\(M\le 2^{15}\), 21 bits through \(2^{17}\), and 20 bits above that.
-The input size is \(L_w=\lceil32D/w\rceil\) digits. Aligning the
-inputs can increase the support. All stored operands retain their
-original precision.
+division in the signed gather. For \(2^{11}<M\le 2^{15}\) the
+rendering matrix can use balanced 25-bit digits. The larger families
+use unsigned magnitudes with 21 bits through \(2^{17}\) and 20 bits
+above that. All stored operands retain their original precision.
+
+The selector requires more than one tile in the optional transform.
+A two-way local transform supports up to eleven binary stages.
+At \(M=2^{11}\) the center has one row, so one block performs the
+entire transform while the rest of the cooperative grid waits.
+At \(2^{12}\) the two factors each have length 64. Each pass has
+64 rows, two per tile, providing work for 32 blocks. The selector
+therefore bypasses optional packing when \(M\le2^{11}\).
+The limit follows the actual per-dimension capacity in
+\code{TwoWayMatrix}. The ordinary 16-bit path remains available
+at every size. The scheduling argument and its limits appear in
+\cref{subsec:proof-frontier}.
 
 With checksums disabled the planner first considers the minimum
 prepared length. A successful trial requires the actual length \(M_w\)
-to satisfy
+to satisfy \(M_w<4D-1\), a shorter transform than the unshifted
+16-bit support. A larger prepared length is at least \(2M\ge4D\).
+For an alignment gap \(g\) in bits the leader reserves
 \[
-  1024<M_w\le 2^{19-2(w-20)},\qquad M_w<4D-1 .
+  L_w=\lceil32D/w\rceil+\lceil g/w\rceil+\mathbf{1}_{w=25}
 \]
-The upper bound limits the signed product envelopes in
-\cref{subsec:common-orbit-policy}. The strict comparison requires
-a shorter transform than the unshifted 16-bit support. A larger
-prepared length is at least \(2M\ge4D\). The planner therefore
-skips a trial if the minimum length fails either test or
-\(2L_w-1>M\). The leader checks actual alignment, cached roots and
-carry capacity before publishing a plan. A rejection consumes no
-iteration and selects the ordinary 16-bit plan.
+digits. The last term permits the carry out of the highest balanced
+digit. The trial requires \(2L_w-1\le M\). Each balanced digit has
+absolute value at most \(2^{24}\), so each coefficient of either
+\(X^2-Y^2\) or \(2XY\) has magnitude at most \(2L_w 2^{48}\).
+Centered lifting modulo the prime in \eqref{eq:reference-goldilocks-prime}
+requires \(L_w\le 16383\) under that bound. Even one more digit would
+violate the bound at \(M=32768\). Unsigned widths retain the length
+ceiling \(2^{19-2(w-20)}\) of \cref{subsec:common-orbit-policy}.
+The leader checks cached roots, the output span and carry capacity
+before publishing a plan. A rejection consumes no iteration and
+selects the ordinary 16-bit plan in the same cooperative kernel.
 
 For example, at \(D=10{,}241\) and \(S=16{,}384\), 20-bit packing
 requires \(32{,}771\) coefficient positions before alignment.
-The 22-bit product requires \(29{,}791\), which fits in
-\(32{,}768\) positions. A sufficiently large shift can still
-force a larger transform. Newton uses its own 16-bit arithmetic
+Balanced 25-bit packing requires \(26{,}219\) positions including
+the terminal digit. A sufficiently large shift can still force
+a larger transform. Newton uses its own 16-bit arithmetic
 and chooses the working precision per orbit evaluation.
 
 \subsection{Finite-Field and Transform Setup}

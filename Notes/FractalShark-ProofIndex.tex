@@ -1058,10 +1058,39 @@ executable entry points.
   \code{ReplayMargin} proves \code{exactRadius} and extends
   \code{propagate} to the exact case.
 
+\item[Balanced rendering dispatch.]
+  \Cref{subsec:proof-published-replay,subsec:proof-frontier}.
+  \code{RenderPacking} proves \code{centered}, \code{window},
+  \code{capacity}, \code{preservesSupport}, \code{fallback},
+  \code{unmodified}, \code{issued} and \code{admitted}.
+  The constructor \code{selectedFrame} links the accepted plan
+  to normalized integer reconstruction in \code{execute}.
+  \code{RenderPacking} also proves \code{bypass}, \code{unchanged},
+  \code{wideMinimum} and \code{previousIssued}.
+
+\item[Cooperative matrix shape guard.]
+  \Cref{subsec:proof-frontier}. \code{MatrixGuard} proves
+  \code{cutoff}, \code{transition}, \code{allWide} and
+  \code{restored}. The constructors \code{RenderPacking.admittedFrame}
+  and \code{MatrixGuard.ordinaryFrame} supply the two executions
+  compared by \code{rerouted}. Theorems \code{reversal} and
+  \code{budget} check the tile work and the break-even condition.
+
+\item[LA~v2 construction, correction and reuse.]
+  \Cref{subsec:proof-frontier}. \code{BuilderAccuracy} constructs
+  \code{fromBuild} and proves \code{native}, \code{paired},
+  \code{count}, \code{capped}, \code{corrected}, \code{fullCap}
+  and \code{firstEscape}. \code{RepairCosts} proves
+  \code{boundary}, \code{lastRead}, \code{reuse}, \code{residual},
+  \code{repair}, \code{profit}, \code{retries}, \code{serial}
+  and \code{floor}.
+
 \item[Completion costs across workloads.]
   \Cref{subsec:proof-frontier}. \code{FrontierCosts} proves
   \code{counts}, \code{admissible}, \code{allRuns},
-  \code{cache}, \code{oneTrack} and \code{overlap}.
+  \code{cache}, \code{oneTrack}, \code{jointBudget} and
+  \code{overlap}. The joint bound gives the minimum Newton saving
+  in whole basis points for a measured rendering time ratio.
   \code{GPU.Research.Checks} audits the proof dependencies.
 
 \item[Rounded execution and replay.]

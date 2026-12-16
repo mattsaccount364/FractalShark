@@ -47,8 +47,12 @@ def sweep : IO Unit := do
   let mut deriv := Array.replicate 6 0
   let mut counts := Array.replicate 6 0
   let mut losses := Array.replicate 6 0
+  let mut promotedWins := Array.replicate 6 0
+  let mut restored := Array.replicate 6 0
   for s in supported do
-    let w := Research.Packing.width (2*s)
+    let promoted := Production.balancedBucket s
+    let guarded := 2*s ≤ Production.singleBlockLimit
+    let w := if guarded then 16 else if promoted then 25 else Research.Packing.width (2*s)
     let some next := Production.candidate s | throw (IO.userError "no safe packing")
     let some joint := Production.candidate (2*s) | throw (IO.userError "derivative width")
     let mut old := 0
@@ -61,7 +65,7 @@ def sweep : IO Unit := do
       for gap in gaps, i in [:6] do
         let a : Production.Space := {storage := s,limbs := n,gap}
         let some current := Production.current a | throw (IO.userError "missing native")
-        let some trial := Production.select a next true | throw (IO.userError "missing trial")
+        let some trial := Production.select a next (!guarded) | throw (IO.userError "missing trial")
         let some b16 := Production.trial a 16 | throw (IO.userError "Newton control")
         let some nr := Production.select a joint true | throw (IO.userError "Newton trial")
         if nr.stage > b16.stage || (nr.width > 16 &&
@@ -73,13 +77,31 @@ def sweep : IO Unit := do
           if trial.width != 16 then new := new+1
         if trial.stage < current.stage then counts := counts.set! i (counts[i]!+1)
         if trial.stage > current.stage then losses := losses.set! i (losses[i]!+1)
-        for shape in [current,trial] do
-          let z := Production.span shape.width n gap
-          if 2*z-1 > 2^shape.stage || (shape.width > 16 &&
-              (z > s || !Production.liftable s shape.width)) then throw (IO.userError "unsafe shape")
+        -- A hypothetical unsigned stream may also have width 25.
+        -- Only the production plan in a promoted bucket uses a terminal.
+        for (shape,signed) in [(current,promoted && current.width == 25),(trial,false)] do
+          let z := Production.span shape.width n gap + signed.toNat
+          let safe := if signed then z ≤ Production.balancedLimit
+                      else Production.liftable s shape.width
+          if 2*z-1 > 2^shape.stage || (shape.width > 16 && (z > s || !safe)) then
+            throw (IO.userError "unsafe shape")
+        -- The guard deliberately trades a short single-tile transform
+        -- for more parallel work. Count those separately from radix gains.
+        if guarded then
+          let some previous := Production.unguarded a | throw (IO.userError "prior plan")
+          unless current == b16 do throw (IO.userError s!"bypass {n}/{gap}")
+          if current != previous then
+            unless previous.stage == 11 && 11 < current.stage && previous.width == 25 do
+              throw (IO.userError s!"unexpected reroute {n}/{gap}")
+            restored := restored.set! i (restored[i]!+1)
+        else if promoted then
+          let some prior := Production.unsignedPlan a | throw (IO.userError "unsigned control")
+          if current.stage > prior.stage then throw (IO.userError s!"unexpected stage {n}/{gap}")
+          if current.stage < prior.stage then promotedWins := promotedWins.set! i (promotedWins[i]!+1)
     IO.println s!"storage={s} native=B{w}:{old} stream=B{next}:{new} derivative=B{joint} unshiftedUpper={if new == 0 then 0 else s/2+new}"
   if total != 524160 then throw (IO.userError "width coverage")
-  IO.println s!"checked={total} gaps=[0,1,16,32,75,128] shorter={counts} longer={losses} NewtonVsB16={deriv}"
+  IO.println s!"checked={total} gaps=[0,1,16,32,75,128] distributedShorterVsUnsigned={promotedWins} restoredVsUnguarded={restored}"
+  IO.println s!"streamVsCurrent shorter={counts} longer={losses} NewtonVsB16={deriv}"
 
 -- Upper errors in units of 2^-192. Assume |twiddle error| ≤ 2u and
 -- bound the combined butterfly / pointwise rounding by c*u times the

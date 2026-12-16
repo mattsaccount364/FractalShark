@@ -3136,7 +3136,7 @@ GenerateCachedPlan(cooperative_groups::grid_group &grid,
 static __device__ SharkForceInlineReleaseOnly uint64_t
 MultiplyDigitByMontgomeryConstant(uint64_t coefficient, uint64_t scaleR)
 {
-    MattsCudaAssert(coefficient < (1ull << 22u));
+    MattsCudaAssert(coefficient <= (1ull << 24u));
 
     const uint64_t coefficient32 = static_cast<uint32_t>(coefficient);
     const uint64_t lowProduct = coefficient32 * static_cast<uint32_t>(scaleR);
@@ -3144,7 +3144,7 @@ MultiplyDigitByMontgomeryConstant(uint64_t coefficient, uint64_t scaleR)
     const uint64_t low = lowProduct + (highProduct << 32u);
     const uint64_t high = (highProduct >> 32u) + (low < lowProduct ? 1ull : 0ull);
 
-    // The input has at most 22 bits, so the product fits in 86 bits. Fold the upper
+    // The magnitude is at most 2^24, so the product fits in 88 bits. Fold the upper
     // word with 2^64 == 2^32 - 1 (mod p), including a possible carry from the fold.
     const uint64_t folded = (high << 32u) - high;
     uint64_t result = low + folded;
@@ -5811,7 +5811,7 @@ MatrixDimensionBitsPerDimension(uint32_t sharedMemoryBytes)
 {
     if constexpr (Mode == NTT::Multiway::FourWay)
         return sharedMemoryBytes >= 96u * 1024u ? 11u : 10u;
-    return 11u;
+    return HpShark::TwoWayMatrix::DimensionBits;
 }
 
 static __device__ SharkForceInlineReleaseOnly uint32_t

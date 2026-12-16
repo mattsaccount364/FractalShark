@@ -1,4 +1,5 @@
 import FractalSharkProofs.ReferenceOrbit.GPU.Research.View
+import FractalSharkProofs.ReferenceOrbit.GPU.Research.RepairCosts
 
 /-! Independent square-raster check for TestLACudaRender.DirectEscapes.
 Read exact preset decimals. All coordinates and recurrence steps use integers.
@@ -9,6 +10,7 @@ open FractalSharkProofs.ReferenceOrbit.GPU.Research.View
 open PrecisionEstimate (Parameter)
 
 namespace PixelStudy
+open GPU.Research.BuilderAccuracy
 
 -- The direct audit and the row diagnostic must refer to precisely the
 -- same five observations. A duplicated control cannot replace a failure.
@@ -153,14 +155,118 @@ def iterateReturn (p k period stop : Nat) (center c : Point) (r : Return) : IO (
   (← IO.getStdout).flush
   -- An uninformative return model cannot justify an unbounded scalar run.
   -- Report a missing witness separately from a resolved direct count.
-  for i in [n:min stop (n+6*period)] do
+  let checked := min stop (n+6*period)
+  for i in [n:checked] do
     e := (((2*upperPoint x+e)*e) >>> p)+5
     x := update p c x
     if upperPoint x+e > limit then
       let s := (size x).log2 - 80
       if (lower s x <<< s) > limit+e then return (i,stop)
       return (stop,i)
-  return (stop,stop)
+  -- The first unchecked index cannot certify an entire requested cap.
+  return (stop,checked)
+
+-- Builder witnesses use a 256-square raster and AA1. Their expected
+-- answers come from independent physical iteration, never either table.
+-- Rechecking a new build still visits these pixels even if both tables
+-- silently converge to the same wrong count.
+def builderCases (view : Nat) : List (Nat × Nat × Nat × Verdict) :=
+  match view with
+  | 5 => [(64,10,99,.escaped 81468),(32,112,131,.escaped 2714762)]
+  | 11 => [(64,85,250,.escaped 496096),(32,118,146,.escaped 2488535)]
+  | 14 => [(64,154,149,.capped),(32,102,134,.escaped 192318805)]
+  | _ => []
+
+-- Keep the traversal fixed at CurrentRows and exchange only the builder.
+-- Reject mismatched grids, source lengths and caps before comparing lanes.
+def builders (dir : String) (view bits entries cap x y : Nat) : IO (Nat × Nat) := do
+  let plane := fun (version : Nat) => do
+    let path := s!"{dir}/v{version}-raster-{view}-1-{bits}-0.txt"
+    let f ← IO.FS.Handle.mk path .read
+    let ["upload_ns",_,"entries",n,"limit",budget,"AT",atFlag] :=
+      (← f.getLine).trimAscii.toString.splitOn " " | throw (IO.userError path)
+    unless n.toNat? == some entries && budget.toNat? == some cap && ["0","1"].contains atFlag do
+      throw (IO.userError s!"inconsistent raster {path}")
+    for _ in [:65536] do discard f.getLine
+    return f
+  let left ← plane 2
+  let right ← plane 3
+  let mut changed := 0
+  let mut caps := 0
+  -- Full raster reordered into physical 16 by 2 render warps. Also
+  -- retain the linear 32 by 1 layout used by ReplayPixels in the test.
+  let mut render := Array.replicate 2048 false
+  let mut replayGroups := Array.replicate 2048 false
+  let mut durations := Array.replicate 2048 0
+  let mut high := 0
+  let mut worst := (0,0)
+  let mut named := none
+  for i in [:65536] do
+    let lane := fun (f : IO.FS.Handle) => do
+      let some [1,u,v,init,handoff,cursor,old,e] :=
+        ((← f.getLine).trimAscii.toString.splitOn " ").mapM String.toNat?
+        | throw (IO.userError "expected CurrentRows")
+      unless u == i%256 && v == i/256 && init ≤ handoff && handoff ≤ e && e ≤ cap &&
+          old ≤ cap && cursor < entries do throw (IO.userError "invalid lane")
+      return e
+    let a ← lane left
+    let b ← lane right
+    if i == y*256+x then named := some (a,b)
+    let group := (i/256/2)*16+(i%256)/16
+    durations := durations.set! group (max durations[group]! (max a b))
+    if a != b then
+      changed := changed+1
+      render := render.set! group true
+      replayGroups := replayGroups.set! (i/32) true
+    if (a == cap) != (b == cap) then caps := caps+1
+    let d := ((a:Int)-b).natAbs
+    if d > high then
+      high := d
+      worst := (i%256,i/256)
+  IO.println s!"v={view} bits={bits} changed={changed} capChanges={caps} max={high} at={worst}"
+  -- Disagreement is only a workload proxy. It misses common errors.
+  -- As a stress test, price replay of each affected warp at the longer
+  -- observed lifetime. The denominator is a full restart of *all* warps.
+  let mut restarts := 0
+  for cost in durations, dirty in render do
+    if dirty then restarts := restarts+cost
+  let dirty := (render.filter id).size
+  let weight := 10000*restarts/durations.sum
+  let trial := GPU.Research.RepairCosts.ceiling durations.sum ⟨restarts,0,0,0,0,0,render.size,0⟩ 0
+  IO.println s!"  disagreementWarps16x2={dirty}/2048 test32x1={(replayGroups.filter id).size}/2048 restartWorkBP={weight} otherStepsPerWarpAt5%={trial}"
+  let some pair := named | throw (IO.userError "missing witness")
+  return pair
+
+def checkBuilders (view p : Nat) (folder : Option String) (strict : Bool) : IO Unit := do
+  let cases := builderCases view
+  let (entries,cap,minBits) := match view with
+    | 5 => (16046,4718592,896)
+    | 11 => (52860,2880000,3008)
+    | 14 => (116695,2147483646,23104)
+    | _ => (0,0,0)
+  if cases.isEmpty || p < minBits then throw (IO.userError "unsupported view or insufficient grid")
+  let box ← preset view
+  let center := encode p (coordinate box 128 128)
+  let scale := 18200
+  let mut model := none
+  if view == 14 then model := some (← buildReturn p scale (entries-1) center)
+  let mut failures := 0
+  for (bits,x,y,expected) in cases do
+    let c := coordinate box x y
+    let (count,clear) ← match model with
+      | some r => iterateReturn p scale (entries-1) cap center (encode p c) r
+      | none => do
+        let (_,n,u,_) ← replay c p cap
+        pure (n,u)
+    let verdict := classify cap cap count clear
+    IO.println s!"view={view} grid={p} pixel=({x},{y}) direct={repr verdict}"
+    unless verdict == expected do throw (IO.userError "missing independent witness")
+    if let some dir := folder then
+      let (a,b) ← builders dir view bits entries cap x y
+      IO.println s!"  v2={a} v3={b} v2Correct={a == count} v3Correct={b == count}"
+      if a != count then failures := failures+1
+    (← IO.getStdout).flush
+  if strict && failures > 0 then throw (IO.userError s!"LA v2 failed {failures} direct checks")
 
 def compareRaster (dir : String) (id p budget : Nat) : IO Unit := do
   let box ← preset id
@@ -187,10 +293,11 @@ def compareRaster (dir : String) (id p budget : Nat) : IO Unit := do
       | none => do
         let (_,i,u,_) ← replay target p stop
         pure (i,u)
-    let verdict := if k == stop || uncertain != stop then 3 else if k == m then 0
+    let decision := classify budget stop k uncertain
+    let verdict := if decision == .unresolved then 3 else if k == m then 0
                    else if k == n then 1 else 2
     stats := stats.set! verdict (stats[verdict]!+1)
-    let direct := if verdict == 3 then "unknown" else toString k
+    let direct := repr decision
     IO.println s!"{x},{y} f64={m} pair={n} direct={direct} stop={stop} class={verdict}"
     (← IO.getStdout).flush
   IO.println s!"view={id} grid={p} [64,pair,neither,unresolved]={stats}"
@@ -248,7 +355,58 @@ def rebuild (refs : Array Point) (dc : Parameter) (p : ℕ) (before after : Cut)
     d := round (add (mul d factor) dc)
   return (d,add d corr,full)
 
-def checkRows (path : String) (p : ℕ) (deep strict : Bool) : IO Unit := do
+-- Re-run exactly the captured intervals with high-precision references.
+-- Never change a reset, a cut, or the scalar suffix when changing the row
+-- arithmetic. With keepAT=false the AT intervals become ordinary rows of
+-- the same length. This is a counterfactual trajectory, not an AT emulator.
+inductive Method where
+  | linear | split (width : ℕ) | quadratic | scalar
+  deriving BEq, Repr
+
+def plus (a b : Point) : Point := ⟨a.x+b.x,a.y+b.y⟩
+
+def repairTrial (refs : Array Point) (dc target : Point) (cuts : Array Cut)
+    (p atEnd stop : ℕ) (keepAT : Bool) (method : Method) : IO (Option ℕ) := do
+  let mut delta := zero
+  let mut cursor := 0
+  let mut completed := 0
+  for cut in cuts do
+    let span := cut.n-completed
+    let finish := cursor+span
+    unless span > 0 && finish < refs.size && (cut.cursor == 0 || cut.cursor == finish) do
+      throw (IO.userError "discontinuous interval")
+    if keepAT && cut.n ≤ atEnd then
+      delta := encode p cut.δ
+    else
+      -- The first Prepare retains the square. Subsequent terms of degree
+      -- two in the prepared input and parameter offset accumulate in q.
+      let width := match method with
+        | .split w => w
+        | .scalar => 1
+        | _ => span
+      let mut q := zero
+      for j in [:span] do
+        let z := refs[cursor+j]!
+        let prepare := j % width == 0
+        let linear := narrow (p-1) (cmul z delta)
+        if !prepare && method == .quadratic then
+          q := plus (narrow (p-1) (cmul z q)) (narrow p (cmul delta delta))
+        let next := if prepare then plus linear (narrow p (cmul delta delta)) else linear
+        delta := plus next dc
+        -- Do not propagate an unbounded state through a stale itinerary.
+        if size delta > (32 <<< p) || size q > (32 <<< p) then return none
+      delta := plus delta q
+      if cut.cursor == 0 then delta := plus refs[finish]! delta
+    completed := cut.n
+    cursor := cut.cursor
+  let result := resumeAt refs target p stop ⟨completed,cursor,decode p delta,none⟩
+  return if result < stop then some result else none
+
+inductive RowMode where
+  | summary | deep | strict | repair
+  deriving BEq
+
+def checkRows (path : String) (p : ℕ) (mode : RowMode) : IO Unit := do
   let f ← IO.FS.Handle.mk path .read
   let (tag,h) ← numbers (← f.getLine)
   unless tag == "rows1" && h.size == 4 && h[0]! == 256 && h[1]! == 256 && h[2]! > 1 &&
@@ -362,8 +520,17 @@ def checkRows (path : String) (p : ℕ) (deep strict : Bool) : IO Unit := do
     let resumed := resumeAt refs k p stop cuts.back!
     IO.println s!"{x},{y} AT={atEnd} rows={rows} handoff={cuts.back!.n} count={n} exactTail={resumed} direct={expected}"
     (← IO.getStdout).flush
-    if strict && n != expected then throw (IO.userError s!"wrong count at ({x},{y})")
-    if deep && n != expected then
+    if mode == .strict && n != expected then throw (IO.userError s!"wrong count at ({x},{y})")
+    if mode == .repair then
+      for keep in [true,false] do
+        for method in [Method.linear,.split 64,.quadratic,.scalar] do
+          -- Keep the four other pixels as negative controls for the
+          -- proposed correction, including previously matching counts.
+          if n == expected && (keep || (method != .quadratic && method != .scalar)) then continue
+          let result ← repairTrial refs (encode p dc) k cuts p atEnd stop keep method
+          IO.println s!"  keepAT={keep} {repr method} continuation={result} directMatch={result == some expected}"
+          (← IO.getStdout).flush
+    if mode == .deep && n != expected then
       let shifted := encode p (add ref dc)
       let dcOnly := resumeAt refs shifted p stop ⟨0,0,⟨0,0⟩,none⟩
       let mut prev := expected
@@ -388,20 +555,32 @@ def checkRows (path : String) (p : ℕ) (deep strict : Bool) : IO Unit := do
 end PixelStudy
 
 def main (args : List String) : IO Unit := do
+  if let mode :: view :: bits :: rest := args then
+    if ["--witnesses","--builders","--require-v2"].contains mode then
+      let some [v,p] := [view,bits].mapM String.toNat? | throw (IO.userError "arguments")
+      unless rest.length == (if mode == "--witnesses" then 0 else 1) do
+        throw (IO.userError "expected --witnesses VIEW GRID or --builders|--require-v2 VIEW GRID DIR")
+      PixelStudy.checkBuilders v p rest.head? (mode == "--require-v2")
+      return
   if let ["--paired",dir,view,bits,cap] := args then
     let some [v,p,n] := [view,bits,cap].mapM String.toNat? | throw (IO.userError "arguments")
     unless [5,11,14].contains v && p ≥ 128 && n > 0 do throw (IO.userError "preset or grid")
     PixelStudy.compareRaster dir v p n
     return
   if let ["--require-correct",path] := args then
-    PixelStudy.checkRows path 3008 false true
+    PixelStudy.checkRows path 3008 .strict
+    return
+  if let ["--repair",path,bits] := args then
+    let some p := bits.toNat? | throw (IO.userError "grid")
+    if p < 2752 || p > 16384 then throw (IO.userError "grid out of range")
+    PixelStudy.checkRows path p .repair
     return
   if let "--rows" :: dir :: rest := args then
     let some p := (rest.headD "3008").toNat? | throw (IO.userError "grid")
     if p < 2752 || p > 16384 then throw (IO.userError "grid out of range")
     for guard in [0,8,16] do
       for builder in ["v3","v2"] do
-        PixelStudy.checkRows s!"{dir}/rows-{builder}-{guard}.txt" p (guard == 0) false
+        PixelStudy.checkRows s!"{dir}/rows-{builder}-{guard}.txt" p (if guard == 0 then .deep else .summary)
     return
   let path :: rest := args | throw (IO.userError "direct-raster-11-1-64-0.txt [rows]")
   let a ← PixelStudy.corners

@@ -7,6 +7,7 @@
 #include "LAv3Construction.h"
 #include "PerturbationResults.h"
 #include "PointZoomBBConverter.h"
+#include "ReferencePackingStudy.h"
 #include "RenderThreadPool.h"
 #include "RenderToPng.h"
 #include "ScopedMpir.h"
@@ -778,3 +779,77 @@ TEST(CudaReference_PublishedComplete)
     MeasurePublishedOrbit(5, 20'000);
     MeasurePublishedOrbit(30, 700'000);
 }
+
+namespace {
+void
+PackingCase(std::ofstream &out,
+            unsigned view,
+            unsigned active,
+            uint64_t limit,
+            unsigned repeats,
+            uint64_t period)
+{
+    MPIRPrecision restore(HighPrecision::defaultPrecisionInBits());
+    constexpr unsigned side = 1080;
+    Fractal fractal(side, side, nullptr, false, UINT64_MAX, true, GpuMode::Disabled);
+    fractal.GetRenderPool()->Drain();
+    fractal.SetResultsAutosave(AddPointOptions::DontSave);
+    fractal.View(view, false);
+    fractal.SetIterType(IterTypeEnum::Bits32);
+    fractal.SetNumIterations<uint32_t>(static_cast<uint32_t>(limit));
+    const auto &box = fractal.GetPtz();
+    const auto x = (box.GetMinX() + box.GetMaxX()) / HighPrecision{2};
+    const auto y = (box.GetMinY() + box.GetMaxY()) / HighPrecision{2};
+    const auto radius = HDRFloat<float>{box.GetMaxY() - box.GetMinY()} / HDRFloat<float>{2.0f};
+    const auto limbs = active == 0 ? (HighPrecision::defaultPrecisionInBits() + 31) / 32 : active;
+    ASSERT_TRUE(limbs <= UINT32_MAX);
+    ReferencePackingStudy::Run(
+        {view, static_cast<unsigned>(limbs), limit, repeats, period, x.backend(), y.backend(), radius},
+        out);
+}
+
+void
+PackingPanel(bool complete)
+{
+    if (!BenchmarkRequested("FS_PACKING_STUDY"))
+        return;
+    const auto dir = std::filesystem::absolute(TestFramework::CurrentOptions().OutputDirectory);
+    std::filesystem::create_directories(dir);
+    RenderDirectory scratch;
+    std::ofstream out(dir / (complete ? "packing-full.txt" : "packing-edges.txt"));
+    ASSERT_TRUE(out.good());
+    out << "view storage active limit trial bits setupNs executionNs completed status wideEnds probes\n";
+    constexpr unsigned pairs = 4;
+    if (complete) {
+        // Full traversals within the old band, inside the extension and
+        // beyond both policies, plus the natural View 30 precision.
+        // Cover the single-row center, its support edge, and the next
+        // distributed size under exactly the same full-orbit protocol.
+        for (unsigned active :
+             {600u, 705u, 750u, 798u, 800u, 900u, 1500u, 5400u, 6200u, 10000u, 11892u, 12500u, 14000u})
+            PackingCase(out, 5, active, 20000, pairs, 16045);
+        PackingCase(out, 30, 0, 700000, pairs, 669772);
+    } else {
+        // Exercise all five signed storage sizes. The centered lift
+        // reserves a slot for the terminal, even at zero alignment gap.
+        constexpr unsigned centeredCapacity = 16383;
+        for (unsigned storage = 1024; storage <= 16384; storage *= 2) {
+            const auto oldEdge = 22u * storage / 32u;
+            const auto newEdge = 25u * (std::min(storage, centeredCapacity) - 1u) / 32u;
+            for (unsigned active : {storage / 2u + 1u,
+                                    oldEdge - 1u,
+                                    oldEdge,
+                                    oldEdge + 1u,
+                                    newEdge - 1u,
+                                    newEdge,
+                                    newEdge + 1u,
+                                    storage})
+                PackingCase(out, 5, active, 1061, pairs, 0);
+        }
+        PackingCase(out, 30, 0, 8192, pairs, 0);
+    }
+}
+} // namespace
+
+TEST(CudaReference_PackingPanel) { PackingPanel(false); }
+TEST(CudaReference_PackingComplete) { PackingPanel(true); }

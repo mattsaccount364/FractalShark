@@ -115,6 +115,15 @@ template <class Base> struct SplitCenterOrbitPolicy : Base {
     static constexpr auto Center = OrbitCenter::Split;
 };
 
+// The two-way matrix keeps up to this many binary stages in one
+// dimension. With only one dimension, the center pass has one row
+// and a single block performs the entire transform. Keep the planner
+// and the actual decomposition tied to the same hardware layout.
+struct TwoWayMatrix {
+    static constexpr uint32_t DimensionBits = 11u;
+    static constexpr uint32_t SingleBlockLimit = 1u << DimensionBits;
+};
+
 // All periodic rendering families share one schedule, independent of their
 // storage bucket and output mantissa. The planner checks the actual support
 // before each transform. Derivative and nonperiodic diagnostics stay separate.
@@ -128,20 +137,42 @@ template <class P> struct OrbitExecution : ReferenceOrbitPolicyFor<P> {
     static constexpr bool Fuse = ReferenceOrbitPolicyFor<P>::Schedule != OrbitSchedule::Classic;
     static constexpr bool Pipeline = ReferenceOrbitPolicyFor<P>::Schedule == OrbitSchedule::Pipelined;
     static constexpr bool Wide = ReferenceOrbitPolicyFor<P>::Packing == OrbitPacking::WideWhenSafe;
-    // Packing.caps: twelve signed product envelopes fit below half the
-    // Goldilocks prime. Each extra coefficient bit costs two length bits.
-    // Fix the width per storage family so gather division stays constant.
+    // The render matrix can use signed 25-bit digits through length 32768.
+    // Its two product streams have a smaller envelope than Newton's. The
+    // leader checks the actual aligned extent before each matrix step.
     static constexpr uint32_t MinimumLength = 2u * P::GlobalNumUint32;
-    static constexpr uint32_t DigitBits = MinimumLength <= (1u << 15u)   ? 22u
-                                          : MinimumLength <= (1u << 17u) ? 21u
-                                                                         : 20u;
-    static constexpr uint32_t DigitLengthLimit = 1u << (19u - 2u * (DigitBits - 20u));
+    static constexpr uint32_t MatrixThreshold = 1024u;
+    // A shorter wide transform is only beneficial if the center still
+    // spans blocks. The mandatory B16 path has no such restriction.
+    static constexpr uint32_t WideThreshold = TwoWayMatrix::SingleBlockLimit;
+    static constexpr uint32_t BalancedLengthLimit = 1u << 15u;
+    static constexpr bool Balanced =
+        Wide && MinimumLength > MatrixThreshold &&MinimumLength <= BalancedLengthLimit;
+    static constexpr uint32_t DigitBits = Balanced                               ? 25u
+                                          : MinimumLength <= BalancedLengthLimit ? 22u
+                                          : MinimumLength <= (1u << 17u)         ? 21u
+                                                                                 : 20u;
+    // The remaining unsigned widths retain the conservative Packing.caps bound.
+    static constexpr uint32_t DigitLengthLimit =
+        Balanced ? BalancedLengthLimit : 1u << (19u - 2u * (DigitBits - 20u));
     static constexpr bool Cyclic = ReferenceOrbitPolicyFor<P>::Packing == OrbitPacking::CyclicRepair;
     static constexpr bool Shortcut = ReferenceOrbitPolicyFor<P>::Lookback == OrbitLookback::EarlyPrefix;
     static constexpr bool Retile = ReferenceOrbitPolicyFor<P>::Layout == OrbitLayout::Retiled;
     // The early publication protocol identifies matrix calls by their
     // summary storage. Reject configurations that would silently skip it.
     static_assert(!Shortcut || Fuse, "Early prefix publication requires fused matrix summaries");
+};
+
+// RenderPacking.centered bounds |x²-y²| and |2xy| by 2*m*D² per
+// coefficient. Computing the maximum m by division avoids overflow.
+// The terminal digit counts as one occupied column, even if it is zero.
+template <class DigitPolicy> struct ReferenceDigitBounds {
+    static constexpr uint32_t Bits = DigitPolicy::DigitBits;
+    static_assert(Bits >= 20 && Bits <= (DigitPolicy::Balanced ? 25 : 24));
+    static constexpr uint64_t Magnitude =
+        DigitPolicy::Balanced ? (1ull << (Bits - 1u)) : (1ull << Bits) - 1u;
+    static constexpr uint64_t MaxDigits = (SharkNTT::MagicPrime - 1u) / (4u * Magnitude * Magnitude);
+    static constexpr bool AllFit = DigitPolicy::DigitLengthLimit / 2u <= MaxDigits;
 };
 
 } // namespace HpShark

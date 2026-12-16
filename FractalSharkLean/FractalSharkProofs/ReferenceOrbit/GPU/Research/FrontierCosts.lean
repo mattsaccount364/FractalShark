@@ -67,6 +67,22 @@ theorem oneTrack (r a n : ℕ) (hn : 0 < n) :
       ← add_mul, Nat.mul_le_mul_right_iff hn]
   omega
 
+-- Pay for a measured render ratio a/r with an independent Newton saving
+-- of p basis points. Round the required saving up, even for a one-tick
+-- deficit. A requirement above 10000 has no feasible Newton-only offset.
+def requiredNewtonBP (r a : ℕ) := (10000*a+r-1)/r - 9000
+
+private theorem jointScaled (r a p scale keep : ℕ) (hr : 0 < r) (hp : p ≤ scale) :
+    (scale*a+r-1)/r - keep ≤ p ↔ scale*a + (scale-p)*r ≤ (scale+keep)*r := by
+  rw [Nat.sub_le_iff_le_add, ← Nat.lt_succ_iff, Nat.div_lt_iff_lt_mul hr,
+      Nat.succ_mul, Nat.add_mul, Nat.add_mul, Nat.sub_mul]
+  have := Nat.mul_le_mul_right r hp
+  omega
+
+theorem jointBudget (r a p : ℕ) (hr : 0 < r) (hp : p ≤ 10000) :
+    requiredNewtonBP r a ≤ p ↔ 10000*a + (10000-p)*r ≤ 19000*r := by
+  exact jointScaled r a p 10000 9000 hr hp
+
 -- For a small speculative correction, even perfectly overlapping the
 -- two independent jobs cannot hide the shared certificate or the join.
 theorem overlap (total shared left right join : ℕ) :

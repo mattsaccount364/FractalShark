@@ -500,5 +500,4 @@ public:
     void MaybeAddCompressedIteration(const mpf_t incomingZx, const mpf_t incomingZy, IterTypeFull index);
 
     void CompleteResults();
-    void WriteResultsForTesting();
 };

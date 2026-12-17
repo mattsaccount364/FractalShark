@@ -139,11 +139,6 @@ MainWindow::OnMinimize()
     ::PostMessage(hWnd, WM_SYSCOMMAND, SC_MINIMIZE, 0);
 }
 void
-MainWindow::OnCurPos()
-{
-    MenuGetCurPos();
-}
-void
 MainWindow::OnExit()
 {
     ::DestroyWindow(hWnd);
@@ -1176,22 +1171,9 @@ MainWindow::MenuWindowed(bool square)
 }
 
 void
-MainWindow::MenuGetCurPos()
+MainWindow::ShowRenderDetails(const char *title, const std::string &body)
 {
-    std::string shortStr, longStr;
-    gFractal->GetRenderDetails(shortStr, longStr);
-
-    if (!Environment::SetClipboardText(longStr)) {
-        FractalSharkLog::LogLine(__FILE__, __LINE__)
-            << L"Copying the current position to the clipboard failed.";
-        return;
-    }
-
-    if (shortStr.length() < 5000) {
-        ::MessageBoxA(hWnd, shortStr.c_str(), "Current Position", MB_OK | MB_APPLMODAL);
-    } else {
-        FractalSharkLog::LogLine(__FILE__, __LINE__) << L"Location copied to clipboard.";
-    }
+    ::MessageBoxA(hWnd, body.c_str(), title, MB_OK | MB_APPLMODAL);
 }
 
 void

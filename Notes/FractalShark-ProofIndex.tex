@@ -713,7 +713,8 @@ executable entry points.
   quantiles, scan distances and guarded scalar work in
   \cref{subsec:la-v3-accuracy}. Modules \code{LAv3Construction} and
   \code{LAv3ConstructionChecks}. Results \code{pairedCount\_iff},
-  \code{rank\_iff}, \code{exceedsPercent\_iff}, \code{margin\_mono},
+  \code{boundedPair\_iff}, \code{rank\_iff},
+  \code{exceedsPercent\_iff}, \code{margin\_mono},
   \code{margin\_coverage}, \code{rank\_transfer}, \code{pixel\_iff}, \code{credit\_iff}
   and \code{accuracy\_boundaries}.
 \item[View~25 table comparisons.] Guarded work, separate count and
@@ -1223,6 +1224,11 @@ executable entry points.
   \code{coherent}, \code{history}, \code{exactlyOnce}, \code{separated},
   \code{incumbent}, \code{change}, \code{objective} and \code{viewFive} for the
   launch, observation and publication model given a valid device snapshot.
+  \code{division\_price}, \code{price\_fits}, \code{width\_boundary},
+  \code{host\_rounding}, \code{effective\_window}, \code{quote\_rounding},
+  \code{production\_boundary}, \code{production\_change} and
+  \code{transition\_cases} check the integer cutoff for fresh tables
+  and its translation to active limbs in \cref{subsec:proof-column-routing}.
   \code{StudyService.lean} checks the interval and weighting assumptions.
 
 \item[Signed products and selective repair.]
@@ -1281,7 +1287,8 @@ executable entry points.
   \code{outside} for the dyadic radius implementation subject to the stated
   machine ranges.
   Under \code{LAv3},
-  \code{Publication} proves \code{project}, \code{strict}, \code{closest},
+  \code{Publication} proves \code{project}, \code{mask}, \code{guarded\_exact},
+  \code{missing\_bit}, \code{strict}, \code{closest},
   \code{encoding}, \code{signed}, \code{response}, \code{composed}, \code{gate}
   and \code{consensus} for rounding, local sensitivity and decided records.
   \code{StudyPublication.lean} checks the two witness passes,
@@ -1398,8 +1405,9 @@ executable entry points.
   finite heads and bounded cycle counters.
   \code{TailStream} proves \code{hasLatest}, \code{initialized},
   \code{nextSlot}, \code{gap}, \code{advance}, \code{readIndex}, \code{many},
+  \code{midpoint}, \code{upper\_correct}, \code{searched\_span},
   \code{lookahead}, \code{uncovered} and \code{finalGap} for an ordered
-  waypoint stream with a checked lookahead.
+  waypoint stream with a bounded search and checked lookahead.
   \code{StreamReplay} proves \code{branch}, \code{terminal},
   \code{continueLive}, \code{same}, \code{bounds} and \code{pixel} for a sound
   scalar decision and common handoff.
@@ -1579,7 +1587,18 @@ executable entry points.
   \code{inverse} and \code{pixels}. Module \code{QuadraticEndpoint}
   proves \code{orbit\_delta}, \code{endpoint} and \code{matching\_pixel}.
   Module \code{JuliaOrbit} proves \code{address}, \code{conservation},
-  \code{reorder}, \code{color}, \code{late} and \code{restore}.
+  \code{reorder}, \code{tile\_roundtrip}, \code{pixel\_local},
+  \code{color}, \code{late} and \code{restore}.
+  \code{unmodified\_slot} and \code{activity\_window} verify the
+  eight published endpoints and their ages in the live indicator.
+  \code{append\_hits}, \code{batch\_fold}, \code{batch\_count} and
+  \code{counter\_bound} cover incremental histograms.
+  \code{coalesce}, \code{stale}, \code{retired}, \code{cancel},
+  \code{cadence}, \code{schedule\_gap} and \code{schedule\_bound}
+  check the pending preview and publication schedule.
+  \code{replace\_late}, \code{layout\_rejected}, \code{shown\_history},
+  \code{recolor\_source} and \code{empty\_recolor} cover retained
+  iterations and frame provenance between presentations.
   The axiom checks appear in \code{LAv3PipelineChecks}.
 
 \item[Executable front ends.] The tools parse inputs and invoke the precision calculator,

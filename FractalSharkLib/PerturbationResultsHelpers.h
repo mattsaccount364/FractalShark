@@ -40,7 +40,7 @@ public:
     RuntimeDecompressor(const RuntimeDecompressor &other) = default;
 
     void
-    GetCompressedComplex(size_t uncompressed_index, T &outX, T &outY) const
+    GetCompressedComplex(size_t uncompressedIndex, T &outX, T &outY) const
     {
         auto runOneIter = [&](auto &zx, auto &zy) {
             auto zx_old = zx;
@@ -50,20 +50,20 @@ public:
             HdrReduce(zy);
         };
 
-        if (CachedIter1.UncompressedIter == uncompressed_index) {
+        if (CachedIter1.UncompressedIter == uncompressedIndex) {
             outX = CachedIter1.zx;
             outY = CachedIter1.zy;
             return;
         }
 
-        if (CachedIter2.UncompressedIter == uncompressed_index) {
+        if (CachedIter2.UncompressedIter == uncompressedIndex) {
             outX = CachedIter2.zx;
             outY = CachedIter2.zy;
             return;
         }
 
         auto LinearScan = [&](CachedIter<T> &iter, CachedIter<T> &other) -> bool {
-            if (iter.UncompressedIter + 1 == uncompressed_index) {
+            if (iter.UncompressedIter + 1 == uncompressedIndex) {
                 bool condition = (iter.CompressedIter + 1 < results.GetCompressedOrbitSize() &&
                                   (iter.UncompressedIter + 1 <
                                    results.m_FullOrbit[iter.CompressedIter + 1].u.f.CompressionIndex)) ||
@@ -72,7 +72,7 @@ public:
                 if (condition) {
                     other = iter;
                     runOneIter(iter.zx, iter.zy);
-                    iter.UncompressedIter = uncompressed_index;
+                    iter.UncompressedIter = uncompressedIndex;
                 } else {
                     other = iter;
                     iter.CompressedIter++;
@@ -106,18 +106,18 @@ public:
         // m_FullOrbit array for the nearest UncompressedIndex that's less than or equal
         // to the provided uncompressed index.  Return the compressed index for that
         // uncompressed index.
-        auto BinarySearch = [&](size_t uncompressed_index) {
+        auto BinarySearch = [&](size_t uncompressedIndex) {
             assert(results.GetCompressedOrbitSize() > 0);
 
             size_t low = 0;
             size_t high = results.GetCompressedOrbitSize() - 1;
 
             while (low <= high) {
-                size_t mid = (low + high) / 2;
+                const size_t mid = low + (high - low) / 2;
 
-                if (results.m_FullOrbit[mid].u.f.CompressionIndex < uncompressed_index) {
+                if (results.m_FullOrbit[mid].u.f.CompressionIndex < uncompressedIndex) {
                     low = mid + 1;
-                } else if (results.m_FullOrbit[mid].u.f.CompressionIndex > uncompressed_index) {
+                } else if (results.m_FullOrbit[mid].u.f.CompressionIndex > uncompressedIndex) {
                     high = mid - 1;
                 } else {
                     return mid;
@@ -127,19 +127,18 @@ public:
             return high;
         };
 
-        auto BestCompressedIndexGuess = BinarySearch(uncompressed_index);
+        auto BestCompressedIndexGuess = BinarySearch(uncompressedIndex);
 
         T zx = results.m_FullOrbit[BestCompressedIndexGuess].x;
         T zy = results.m_FullOrbit[BestCompressedIndexGuess].y;
 
-        for (size_t cur_uncompressed_index =
-                 results.m_FullOrbit[BestCompressedIndexGuess].u.f.CompressionIndex;
-             cur_uncompressed_index < results.GetCountOrbitEntries();
-             cur_uncompressed_index++) {
+        for (size_t logicalIndex = results.m_FullOrbit[BestCompressedIndexGuess].u.f.CompressionIndex;
+             logicalIndex < results.GetCountOrbitEntries();
+             logicalIndex++) {
 
-            if (cur_uncompressed_index == uncompressed_index) {
+            if (logicalIndex == uncompressedIndex) {
                 CachedIter2 = CachedIter1;
-                CachedIter1 = CachedIter<T>(zx, zy, cur_uncompressed_index, BestCompressedIndexGuess);
+                CachedIter1 = CachedIter<T>(zx, zy, logicalIndex, BestCompressedIndexGuess);
                 outX = zx;
                 outY = zy;
                 return;

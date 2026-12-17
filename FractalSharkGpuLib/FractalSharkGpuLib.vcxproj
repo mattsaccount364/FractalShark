@@ -90,6 +90,7 @@
     <ClInclude Include="LAKernel.cuh" />
     <ClInclude Include="GPU_LAv3Reference.h" />
     <ClInclude Include="GPU_RenderLAv3.cuh" />
+    <ClInclude Include="CompressedOrbit.h" />
     <ClInclude Include="LAv3Step.h" />
     <ClInclude Include="LAv3Kernel.cuh" />
     <ClInclude Include="LowPrecisionKernels.cuh" />

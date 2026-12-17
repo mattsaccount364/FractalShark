@@ -22,34 +22,6 @@ ComputeAlignedB16SignedLimb(cooperative_groups::grid_group &grid,
                             uint32_t laneIndex)
 {
     constexpr unsigned FullWarpMask = 0xFFFF'FFFFu;
-    if constexpr (HpShark::NewtonExecution<SharkFloatParams>::Wide &&
-                  Mode == AlignedUnpackMode::StandardResidue) {
-        if (plan.b == 20) {
-            if (laneIndex >= tileLimbCount)
-                return 0;
-            const uint32_t index = limbBegin + laneIndex;
-            int64_t sum =
-                SignedLinearLimbContribution(linearValue, linearInputBitOffset, linearBitOffset, index);
-            const uint64_t end = (static_cast<uint64_t>(index) + 1u) * 32u - 1u;
-            if (coefficientCount && productBitOffset <= end) {
-                // Wide.window: the final five starts below the upper edge
-                // cover every contributing piece of a 64-bit signed residue.
-                const uint32_t last = static_cast<uint32_t>((end - productBitOffset) / 20u);
-#pragma unroll
-                for (uint32_t lag = 0; lag < 5u; ++lag) {
-                    const uint32_t k = last - lag;
-                    if (lag <= last && k < coefficientCount)
-                        sum += SignedResidueContribution(spectrum[k],
-                                                         k,
-                                                         index,
-                                                         20u,
-                                                         (SharkNTT::MagicPrime - 1u) >> 1u,
-                                                         productBitOffset);
-                }
-            }
-            return sum;
-        }
-    }
     MattsCudaAssert(plan.b == 16);
     const uint32_t limbIndex = limbBegin + laneIndex;
     const bool limbIsValid = laneIndex < tileLimbCount;
@@ -1144,44 +1116,9 @@ PrefixCarryTransformsDLB(cooperative_groups::grid_group &grid,
 // B16 path: compute the signed limb contributions in the same warp that builds the carry
 // transform.  This keeps the normal/release path from materializing and then rereading four
 // limb arrays, while MaterializeLimbs preserves the exact Debug checksum buffers.
-// Every lane participates, even in the last partial warp. The terminal
-// lane owns any sign-extension words and folds them in before publication.
-static __device__ void
-SummarizeDigits(HpSharkDigitSummary &summary,
-                const uint32_t *digits,
-                const uint32_t *control,
-                uint32_t index,
-                uint32_t count,
-                uint32_t lane)
-{
-    const uint32_t word = index < count ? digits[index] : 0u;
-    const uint32_t nonzero = __ballot_sync(0xffffffffu, word != 0u);
-    const uint32_t different = __ballot_sync(0xffffffffu, index < count && word != UINT32_MAX);
-    const uint32_t begin = index - lane;
-    if (lane == 0u) {
-        if (nonzero) {
-            atomicMin(&summary.Low, begin + __ffs(nonzero) - 1u);
-            atomicMax(&summary.High, begin + 32u - __clz(nonzero));
-        }
-        if (different)
-            atomicMax(&summary.HighNotOnes, begin + 32u - __clz(different));
-    }
-    if (index + 1u == count) {
-        for (uint32_t i = count; i < control[FinalizationDigitLengthControl]; ++i) {
-            if (digits[i] != 0u) {
-                atomicMin(&summary.Low, i);
-                atomicMax(&summary.High, i + 1u);
-            }
-            if (digits[i] != UINT32_MAX)
-                atomicMax(&summary.HighNotOnes, i + 1u);
-        }
-    }
-}
-
 template <class SharkFloatParams, AlignedUnpackMode Mode, bool MaterializeLimbs>
 __device__ void
 PrefixAlignedB16CarryTransformsDLB(
-    HpSharkCarrySummaries *summaries,
     cooperative_groups::grid_group &grid,
     cooperative_groups::thread_block &block,
     DebugGlobalCount<SharkFloatParams> *SharkRestrict debugCombo,
@@ -1248,7 +1185,7 @@ PrefixAlignedB16CarryTransformsDLB(
     uint32_t *SharkRestrict packedLookbackStates =
         packedCarryPrefixShared + CarryPrefixLookbackStatesOffset;
 
-    MattsCudaAssert(plan.b == 16 || (plan.b == 20 && Mode == AlignedUnpackMode::StandardResidue));
+    MattsCudaAssert(plan.b == 16);
     MattsCudaAssert(blockSize >= WarpSize && (blockSize & (WarpSize - 1u)) == 0u);
     MattsCudaAssert(numWarps <= CarryPrefixMaxWarps);
     MattsCudaAssert(capacity >= count);
@@ -1392,46 +1329,19 @@ PrefixAlignedB16CarryTransformsDLB(
                 __shfl_sync(0xFFFF'FFFFu, packedWarpInclusive, static_cast<int>(numWarps - 1u));
         }
 
-        // A zero threshold in every active byte makes this transform
-        // independent of any earlier carry. Publish it before resolving our
-        // own input. A descriptor reaches Prefix only once per generation.
-        // Only matrix calls supply summaries. The small and checksum
-        // paths retain the original prefix publication protocol.
-        const bool shortcut = HpShark::NewtonExecution<SharkFloatParams>::Shortcut && summaries;
-        constexpr uint32_t thresholdMask = 0xf0f0f0f0u;
-        const bool independent = shortcut && (packedAggregate & thresholdMask) == 0u;
-        bool ready = false;
+        // Each block publishes its aggregate, resolves its incoming carry and
+        // then publishes the inclusive prefix for the following blocks.
+        if (threadIndex == 0u)
+            PublishCarryPrefixDescriptorAggregate(descriptors[part], packedAggregate);
+        ResolveCarryPrefixBlockExclusive(descriptors,
+                                         part,
+                                         lane,
+                                         warp,
+                                         numWarps,
+                                         lookbackBatchCount,
+                                         packedLookbackTransforms,
+                                         packedLookbackStates);
         if (threadIndex == 0u) {
-            if (independent)
-                PublishCarryPrefixDescriptorPrefix(descriptors[part], packedAggregate);
-            else
-                PublishCarryPrefixDescriptorAggregate(descriptors[part], packedAggregate);
-            if (shortcut) {
-                if (part == 0u) {
-                    packedLookbackTransforms[CarryPrefixControlSlot] = Identity;
-                    ready = true;
-                } else if (static_cast<CarryPrefixDescriptorState>(LoadCarryPrefixState(
-                               &descriptors[part - 1u].State)) == CarryPrefixDescriptorState::Prefix) {
-                    packedLookbackTransforms[CarryPrefixControlSlot] =
-                        LoadCarryPrefixTransform(&descriptors[part - 1u].PrefixTransform);
-                    ready = true;
-                }
-            }
-        }
-
-        // The vote broadcasts a uniform decision and orders the shared slot.
-        // A miss goes straight to the original ordered lookback, without spin.
-        if (!shortcut || !__syncthreads_or(ready)) {
-            ResolveCarryPrefixBlockExclusive(descriptors,
-                                             part,
-                                             lane,
-                                             warp,
-                                             numWarps,
-                                             lookbackBatchCount,
-                                             packedLookbackTransforms,
-                                             packedLookbackStates);
-        }
-        if (threadIndex == 0u && !independent) {
             const uint32_t resolvedBlockExclusive = packedLookbackTransforms[CarryPrefixControlSlot];
             PublishCarryPrefixDescriptorPrefix(
                 descriptors[part], ComposePackedCarryPrefixes(resolvedBlockExclusive, packedAggregate));
@@ -1459,16 +1369,6 @@ PrefixAlignedB16CarryTransformsDLB(
                                                            dzdcImagLimb,
                                                            dzdcImagDigits,
                                                            dzdcImagControl);
-        if constexpr (HpShark::NewtonExecution<SharkFloatParams>::Fuse) {
-            if (summaries) {
-                SummarizeDigits(summaries->Real, realDigits, realControl, index, count, lane);
-                SummarizeDigits(summaries->Imag, imagDigits, imagControl, index, count, lane);
-                SummarizeDigits(
-                    summaries->DzdcReal, dzdcRealDigits, dzdcRealControl, index, count, lane);
-                SummarizeDigits(
-                    summaries->DzdcImag, dzdcImagDigits, dzdcImagControl, index, count, lane);
-            }
-        }
     }
     grid.sync();
 }
@@ -1476,7 +1376,6 @@ PrefixAlignedB16CarryTransformsDLB(
 template <class SharkFloatParams, AlignedUnpackMode Mode, bool MaterializeLimbs>
 __device__ void
 PrefixAlignedB16CarryTransformsFourWay(
-    HpSharkCarrySummaries *summaries,
     cooperative_groups::grid_group &grid,
     cooperative_groups::thread_block &block,
     DebugGlobalCount<SharkFloatParams> *SharkRestrict debugCombo,
@@ -1524,7 +1423,6 @@ PrefixAlignedB16CarryTransformsFourWay(
     uint64_t *SharkRestrict sharedStorage)
 {
     PrefixAlignedB16CarryTransformsDLB<SharkFloatParams, Mode, MaterializeLimbs>(
-        summaries,
         grid,
         block,
         debugCombo,

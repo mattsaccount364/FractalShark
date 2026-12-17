@@ -28,6 +28,7 @@
     <ClInclude Include="FractalSaveThreadPool.h" />
 
     <ClInclude Include="JuliaOrbitView.h" />
+    <ClInclude Include="OrbitProgress.h" />
     <ClInclude Include="RenderThreadPool.h" />
     <ClInclude Include="RenderBenchmark.h" />
     <ClInclude Include="GPU_BLAS.h" />
@@ -103,6 +104,8 @@
     <ClCompile Include="Fractal.cpp" />
     <ClCompile Include="FractalSaveThreadPool.cpp" />
     <ClCompile Include="RenderThreadPool.cpp" />
+    <ClCompile Include="OrbitProgress.cpp" />
+    <ClCompile Include="JuliaOrbitView.cpp" />
     <ClCompile Include="RenderBenchmark.cpp" />
     <ClCompile Include="ImaginaOrbit.cpp" />
     <ClCompile Include="ItersMemoryContainer.cpp" />

@@ -363,7 +363,7 @@ protected:
     {
     }
     void
-    OnCurPos() override
+    ShowRenderDetails(const char *, const std::string &) override
     {
     }
     void
@@ -1530,6 +1530,13 @@ TEST(RefOrbitPrecisionOverride_FixedCpuAndCache)
         previousGeneration = reference->GetGenerationNumber();
         ASSERT_EQ(reference->GetReferencePrecisionKey().RequestedBits, manualBits);
         ASSERT_TRUE(reference->GetReferencePrecisionKey().Backend == calculator.GetPerturbationAlg());
+        // The menu request, the resolved producer and MPIR's limb-rounded
+        // precision are distinct. All three facts must survive a cache hit.
+        MpfValue expectedPrecision{manualBits};
+        ASSERT_EQ(reference->GetReferencePrecisionKey().WorkingBits,
+                  mpf_get_prec(expectedPrecision.Get()));
+        ASSERT_TRUE(reference->GetReferencePrecisionKey().Generator == calculator.GetPerturbationAlg());
+        ASSERT_EQ(reference->GetReferencePrecisionKey().ReplayAnchorBits, 0u);
         checkSecondSample(*reference, 0.0);
         ASSERT_TRUE(getReference() == reference);
         checkView();
@@ -1602,13 +1609,15 @@ TEST(RefOrbitPrecisionOverride_Reuse)
         };
         const auto *authoritative = getReference();
         ASSERT_TRUE(authoritative->GetAuthoritativePrecisionInBits() > 0);
+        MpfValue authoritativePrecision{manualBits + RefOrbitCalc::ReferenceReusePaddingBits};
+        ASSERT_EQ(authoritative->GetReferencePrecisionKey().WorkingBits,
+                  mpf_get_prec(authoritativePrecision.Get()));
         if (backend == RefOrbitCalc::PerturbationAlg::MTPeriodicity3PerturbMTHighMTMed1) {
             // Mode 1 stores the full-width authoritative values before replay.
             ASSERT_TRUE(authoritative->GetReuseSize() > 1);
             const mpf_t *x = nullptr;
             const mpf_t *y = nullptr;
             authoritative->GetUncompressedReuseEntries(1, x, y);
-            MpfValue authoritativePrecision{manualBits + RefOrbitCalc::ReferenceReusePaddingBits};
             ASSERT_EQ(mpf_get_prec(*x), mpf_get_prec(authoritativePrecision.Get()));
             ASSERT_EQ(mpf_get_prec(*y), mpf_get_prec(authoritativePrecision.Get()));
             continue;
@@ -1624,6 +1633,11 @@ TEST(RefOrbitPrecisionOverride_Reuse)
         ASSERT_TRUE(intermediate->GetHiX() == newCenter);
         ASSERT_EQ(intermediate->GetReferencePrecisionKey().RequestedBits, manualBits);
         ASSERT_TRUE(intermediate->GetReferencePrecisionKey().Backend == backend);
+        MpfValue replayPrecision{AuthoritativeReuseExtraPrecisionInBits};
+        ASSERT_EQ(intermediate->GetReferencePrecisionKey().WorkingBits,
+                  mpf_get_prec(replayPrecision.Get()));
+        ASSERT_EQ(intermediate->GetReferencePrecisionKey().ReplayAnchorBits,
+                  mpf_get_prec(authoritativePrecision.Get()));
         ASSERT_EQ(HighPrecision::defaultPrecisionInBits(), beforeReplay);
         ASSERT_TRUE(getReference() == intermediate);
     }

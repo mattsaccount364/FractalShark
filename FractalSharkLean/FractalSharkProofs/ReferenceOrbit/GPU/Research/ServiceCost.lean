@@ -189,4 +189,120 @@ theorem viewFive :
     barriers 16045 0 0 false = 48135 ∧
     (current 16).endpoints - (proposed 16 1).endpoints = 15 := by decide
 
+/-- Generalize the division in Policy::Select to a study budget.
+The production credit is fixed. The zero-credit guard accommodates
+the sweep, and the division avoids multiplying a 64-bit step count. -/
+def quoteAt (s : Solver) (w n budget : ℕ) (fresh : Bool) : Bool :=
+  decide (129 ≤ w ∧ w ≤ 4096) &&
+    (decide (w ≤ ColumnRouting.sustained s) ||
+      (fresh && decide (0 < budget) && decide (n ≤ (budget-1)/ColumnRouting.extra s w)))
+
+theorem division_price (s : Solver) (w n budget : ℕ) (fresh : Bool) :
+    quoteAt s w n budget fresh = select s w n budget fresh := by
+  by_cases hi : 4096 < w
+  · simp [quoteAt,select,not_le.mpr hi]
+  by_cases small : w ≤ ColumnRouting.sustained s
+  · simp [quoteAt,select,small]
+  have pos := (ColumnRouting.price_width s w (by omega)).2 (by omega)
+  apply Bool.eq_iff_iff.mpr
+  cases budget with
+  | zero => simp [quoteAt,select,small]
+  | succ b => simp [quoteAt,select,small,Nat.le_div_iff_mul_le pos]
+
+/-- A single bound covers the loaded price, credit subtraction and
+quotient in the machine expression. It does not bound the mathematical
+product n * extra, which need not be representable. -/
+theorem price_fits (s : Solver) (w budget : ℕ)
+    (wide : ColumnRouting.sustained s < w) (ok : w ≤ 4096)
+    (nonzero : 0 < budget) (fits : budget < 2^64) :
+    0 < ColumnRouting.extra s w ∧ ColumnRouting.extra s w < 2^32 ∧
+    budget-1+1 = budget ∧ (budget-1)/ColumnRouting.extra s w < 2^64 := by
+  obtain ⟨bound,pos⟩ := ColumnRouting.price_width s w ok
+  have q := Nat.div_le_self (budget-1) (ColumnRouting.extra s w)
+  exact ⟨pos wide,by omega,by omega,by omega⟩
+
+def lastDirect (s : Solver) (n budget : ℕ) :=
+  min 4096 (ColumnRouting.sustained s + (budget-1)/(n*ColumnRouting.slope s))
+
+/-- Invert the strict cost bound in the other direction for a fresh
+reference. These are active word counts, not padded storage buckets. -/
+theorem width_boundary (s : Solver) (w n budget : ℕ) (steps : 0 < n) (price : 0 < budget) :
+    quoteAt s w n budget true = true ↔ 129 ≤ w ∧ w ≤ lastDirect s n budget := by
+  have slope : 0 < ColumnRouting.slope s := by cases s <;> decide
+  have pos := Nat.mul_pos steps slope
+  rw [division_price]
+  simp [select,lastDirect,le_min_iff]
+  unfold ColumnRouting.extra
+  rw [show n * ((w-ColumnRouting.sustained s)*ColumnRouting.slope s) =
+      (w-ColumnRouting.sustained s) * (n*ColumnRouting.slope s) by ring]
+  have crossing : (w-ColumnRouting.sustained s) * (n*ColumnRouting.slope s) < budget ↔
+      w ≤ ColumnRouting.sustained s + (budget-1)/(n*ColumnRouting.slope s) := by
+    rw [Nat.add_comm,← Nat.sub_le_iff_le_add,Nat.le_div_iff_mul_le pos]
+    exact (Nat.le_sub_one_iff_lt price).symm
+  rw [crossing]
+  have le := Nat.le_add_right (ColumnRouting.sustained s)
+    ((budget-1)/(n*ColumnRouting.slope s))
+  omega
+
+/-- Host limbs are 64 bits in the supported builds. A manual override is
+rounded directly to a device word. The difference is at most one word. -/
+def activeWords (bits : ℕ) (manual : Bool) :=
+  if manual then (bits+31)/32 else 2*((bits+63)/64)
+
+theorem host_rounding (bits : ℕ) :
+    activeWords bits true ≤ activeWords bits false ∧
+    activeWords bits false ≤ activeWords bits true+1 ∧
+    (activeWords bits false ≠ activeWords bits true ↔ (bits+31)/32%2 = 1) := by
+  simp [activeWords]
+  omega
+
+theorem effective_window (requested storage : ℕ)
+    (lower : storage/2 < requested) (upper : requested ≤ storage) :
+    min storage (max requested (storage/2+1)) = requested := by
+  omega
+
+/-- A one-word misquote matters exactly at a cliff. In that case
+rounding cannot turn a transform into a direct session. -/
+theorem quote_rounding (s : Solver) (bits n budget : ℕ) (steps : 0 < n)
+    (price : 0 < budget) (eligible : 129 ≤ activeWords bits true) :
+    (quoteAt s (activeWords bits true) n budget true = true ∧
+      quoteAt s (activeWords bits false) n budget true ≠ true) ↔
+      activeWords bits true = lastDirect s n budget ∧ (bits+31)/32%2 = 1 := by
+  have h := host_rounding bits
+  simp only [ne_eq,width_boundary s _ n budget steps price]
+  omega
+
+/-- The production cutoff agrees with the fresh-session price model at
+every width. Cooperative residency is a separate launch precondition. -/
+theorem production_boundary (s : Solver) (w n : ℕ) (steps : 0 < n) :
+    ColumnRouting.direct s w n true = true ↔
+      129 ≤ w ∧ w ≤ lastDirect s n ColumnRouting.credit := by
+  rw [← incumbent, ← division_price]
+  exact width_boundary s w n ColumnRouting.credit steps (by decide)
+
+/-- The wider cold-start band cannot take a cached table or a previously
+selected Direct step away from either solver. -/
+theorem production_change (s : Solver) (w n : ℕ) (fresh : Bool) :
+    select s w n 20000000 fresh ≠ ColumnRouting.direct s w n fresh ↔
+    129 ≤ w ∧ w ≤ 4096 ∧ ColumnRouting.sustained s < w ∧ fresh = true ∧
+      20000000 ≤ n * ColumnRouting.extra s w ∧ n * ColumnRouting.extra s w < 40000000 := by
+  rw [← incumbent]
+  unfold ColumnRouting.credit
+  have noReverse : ¬(select s w n 40000000 fresh = false ∧
+      select s w n 20000000 fresh = true) := by
+    rw [ServiceCost.change]
+    omega
+  rw [← ServiceCost.change s w n 20000000 40000000 fresh]
+  cases a : select s w n 20000000 fresh <;>
+    cases b : select s w n 40000000 fresh <;> simp_all
+
+theorem transition_cases :
+    lastDirect .render 1024 ColumnRouting.credit = 4096 ∧
+    lastDirect .render 2048 ColumnRouting.credit = 3460 ∧
+    lastDirect .render 4096 ColumnRouting.credit = 2850 ∧
+    lastDirect .render 16045 ColumnRouting.credit = 2395 ∧
+    lastDirect .render 20000 ColumnRouting.credit = 2364 ∧
+    lastDirect .newton 1024 ColumnRouting.credit = 2989 ∧
+    lastDirect .newton 16045 ColumnRouting.credit = 2227 := by decide
+
 end FractalSharkProofs.ReferenceOrbit.GPU.Research.ServiceCost

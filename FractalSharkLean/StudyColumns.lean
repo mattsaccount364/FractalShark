@@ -1,4 +1,5 @@
 import FractalSharkProofs.ReferenceOrbit.GPU.Research.ColumnFit
+import FractalSharkProofs.ReferenceOrbit.GPU.Research.ServiceCost
 import Std.Data.HashMap
 
 /-! Process the existing runner's orbit-columns.txt and orbit-backends.txt.
@@ -159,24 +160,29 @@ def against (a b : Groups) : IO Unit := do
         let y := hold[0]!
         requireThat (x[9]! == y[9]! && x[10]! == y[10]! && x[2]! == y[2]!) "changed work"
         keys := keys.push k
-    let mut guardWins := 0
-    let mut robust := 0
-    let mut robustHot := 0
-    let mut widths := #[]
-    for k in keys do
-      let (_,w,_,_) := k
-      let quotes := fun (g : Groups) (f : Bool) => #[0,1,2].map (fun m => measured g[k]! m f)
-      let x := quotes a true
-      let y := quotes b true
-      if x[2]!.mid < x[1]!.mid && y[2]!.mid < y[1]!.mid then
-        guardWins := guardWins+1
-      if both x y 2 1 then
-        robust := robust+1
-        widths := widths.push w
-      if both (quotes a false) (quotes b false) 2 1 then robustHot := robustHot+1
-    IO.println s!"solver {solver}, groups {keys.size}, guarded beats direct median {guardWins}, disjoint fresh {robust} hot {robustHot}, widths {(widths.qsort (· < ·))}"
-    alternatives a b keys
-    model a b keys
+    -- Archived captures include guarded arithmetic. New runs contain only
+    -- the two public engines. Never fabricate a third arm or its counters.
+    if keys.all (fun k => (a[k]!)[0]!.size == 15 && (b[k]!)[0]!.size == 15) then
+      let mut guardWins := 0
+      let mut robust := 0
+      let mut robustHot := 0
+      let mut widths := #[]
+      for k in keys do
+        let (_,w,_,_) := k
+        let quotes := fun (g : Groups) (f : Bool) => #[0,1,2].map (fun m => measured g[k]! m f)
+        let x := quotes a true
+        let y := quotes b true
+        if x[2]!.mid < x[1]!.mid && y[2]!.mid < y[1]!.mid then
+          guardWins := guardWins+1
+        if both x y 2 1 then
+          robust := robust+1
+          widths := widths.push w
+        if both (quotes a false) (quotes b false) 2 1 then robustHot := robustHot+1
+      IO.println s!"solver {solver}, groups {keys.size}, guarded beats direct median {guardWins}, disjoint fresh {robust} hot {robustHot}, widths {(widths.qsort (· < ·))}"
+      alternatives a b keys
+      model a b keys
+    else
+      IO.println s!"solver {solver}, {keys.size} groups with production timings"
     for budget in [0,10000000,20000000,30000000,40000000,50000000,60000000] do
       let mut choices := 0
       let mut missed := 0
@@ -211,40 +217,48 @@ def against (a b : Groups) : IO Unit := do
       IO.println s!"credit-ms {budget/1000000}, D {choices}, miss-D {missed}, loss-D {slower}, disjoint {robustMiss}/{robustLoss}, changed {changed}, confirmed {gained}, mean holdout regret bp {cost/keys.size}"
 
 def kernel (rows : Rows) : IO Groups := do
+  requireThat (!rows.isEmpty) "missing column trials"
+  let legacy := rows[0]!.size == 15
+  let methods := if legacy then 3 else 2
   let mut groups : Std.HashMap (Nat × Nat × Nat × Nat) (Array (Array Nat)) := {}
   for r in rows do
     let a ← r.mapM nat
-    requireThat (a.size == 15 && a[1]! ≤ 1 && a[3]! ≤ a[2]! && a[3]!*2 > a[2]!) "invalid storage width"
-    if a[5]! == 0 then continue
-    requireThat (a[9]! > 0 && a[9]! ≤ a[4]! && a[6]! ≤ 2 && a[10]! ≤ 1 &&
+    requireThat (a.size == (if legacy then 15 else 11) && a[1]! ≤ 1 &&
+      a[3]! ≤ a[2]! && a[3]!*2 > a[2]!) "invalid storage width or column schema"
+    requireThat (a[9]! > 0 && a[9]! ≤ a[4]! && a[6]! < methods && a[10]! ≤ 1 &&
       (a[10]! == 0 && a[9]! == a[4]! || a[10]! == 1 && a[1]! == 0) &&
-      a[12]! ≤ a[11]! && a[11]!+a[14]!+a[10]! ≤ a[9]! && a[13]! ≤ a[10]! &&
-      (a[13]! == 0 || a[9]!%1024 != 1))
-      "invalid repair or completion count"
-    if a[6]! == 1 then
-      requireThat (a[11]! == 0 && a[12]! == 0) "complete product requested a repair"
+      a[7]! > 0 && a[8]! > 0) "invalid timing or completion count"
+    if legacy then
+      requireThat (a[12]! ≤ a[11]! && a[11]!+a[14]!+a[10]! ≤ a[9]! && a[13]! ≤ a[10]! &&
+        (a[13]! == 0 || a[9]!%1024 != 1)) "invalid repair or replay count"
+      if a[6]! == 1 then
+        requireThat (a[11]! == 0 && a[12]! == 0) "complete product requested a repair"
+    if a[5]! == 0 then continue
     let k := (a[1]!,a[3]!,a[0]!,a[4]!)
     groups := groups.insert k ((groups.getD k #[]).push a)
   let keys := groups.keys.toArray.qsort (fun a b =>
     let key := fun (w,x,y,z) => [w,x,y,z]
     compare (key a) (key b) == Ordering.lt)
   requireThat (!keys.isEmpty) "no completed column groups"
-  IO.println "solver limbs scene limit ntt/direct/guarded-ns direct-to-ntt-steps bands full-rate price-model fresh-selection"
+  let labels := if legacy then "ntt/direct/guarded-ns" else "ntt/direct-ns"
+  IO.println s!"solver limbs scene limit {labels} direct-to-ntt-steps bands full-rate price-model fresh-selection"
   for k in keys do
     let (solver,w,v,limit) := k
     let g := groups[k]!
     let n := (g[0]!)[9]!
     requireThat (g.all (fun r => r[9]! == n && r[10]! == (g[0]!)[10]!)) "termination mismatch"
-    requireThat (g.size%3 == 0) "partial column trial"
-    for trial in [1:g.size/3+1] do
+    requireThat (g.size%methods == 0) "partial column trial"
+    for trial in [1:g.size/methods+1] do
       let tests := g.filter (fun r => r[5]! == trial)
-      requireThat (tests.size == 3 && [0,1,2].all (fun m => tests.any (fun r => r[6]! == m)))
-        "missing experimental arm"
-      for rank in [:3] do
-        requireThat ((tests[rank]!)[6]! == (rank+trial-1)%3) "invalid method rotation"
+      requireThat (tests.size == methods) "missing method"
+      for rank in [:methods] do
+        requireThat ((tests[rank]!)[6]! == (rank+trial-1)%methods) "invalid method rotation"
     let (ln,ntt,hn) ← quote g 0 n
     let (ld,dc,hd) ← quote g 1 n
-    let (_,gc,_) ← quote g 2 n
+    let mut rates := s!"{ntt.step/n}/{dc.step/n}"
+    if legacy then
+      let (_,gc,_) ← quote g 2 n
+      rates := rates ++ s!"/{gc.step/n}"
     let threshold := if dc.setup ≤ ntt.setup && ntt.step < dc.step then
       toString (first dc ntt) else "-"
     if dc.setup ≤ ntt.setup && ntt.step < dc.step then
@@ -275,56 +289,159 @@ def kernel (rows : Rows) : IO Groups := do
     let mut retired := 0
     for r in g do
       if r[6]! != 0 then
-        let joins := barriers n r[12]! r[13]! (r[10]! == 1)
-        requireThat (joins == 3*(n-r[10]!)+r[10]!+2*(r[12]!+r[13]!)) "bad join count"
+        -- Direct republishes the padded checkpoint when a noninitial
+        -- period probe stops a partial active-width chunk. No device
+        -- counter is necessary to derive the synchronization count.
+        let repairs := if legacy then r[12]! else 0
+        let replay := if legacy then r[13]! else
+          (r[10]! == 1 && n%1024 != 1 && w < r[2]!).toNat
+        let joins := barriers n repairs replay (r[10]! == 1)
+        requireThat (joins == 3*(n-r[10]!)+r[10]!+2*(repairs+replay)) "bad join count"
         retired := retired+joins
-    IO.println s!"{solver} {w} {v} {limit} {ntt.step/n}/{dc.step/n}/{gc.step/n} {threshold} {String.join bands} {sign dc.step ntt.step} {model} {String.join predicted} barriers {retired}"
+    IO.println s!"{solver} {w} {v} {limit} {rates} {threshold} {String.join bands} {sign dc.step ntt.step} {model} {String.join predicted} modeled barriers {retired}"
 
   return groups
 
-def render (rows : Rows) : IO Unit := do
+def render (rows : Rows) (sustainedPanel : Bool) : IO Unit := do
+  requireThat (!rows.isEmpty) "missing orbit runs"
+  let width := rows[0]!.size
+  requireThat (width == 17 || width == 18) "unknown orbit table"
   let mut groups : Std.HashMap (Nat × Nat × Nat) Rows := {}
   for r in rows do
-    requireThat (r.size == 18 && r[14]! == "0" && r[16]! == "0") "failure or decoded mismatch"
-    if r[2]! == "0" then continue
+    requireThat (r.size == width && r[14]! == "0" && r[16]! == "0" &&
+      (← nat r[15]!) > 0) "failure, decoded mismatch or nonpositive time"
     let k := (← nat r[6]!,← nat r[0]!,← nat r[1]!)
     groups := groups.insert k ((groups.getD k #[]).push r)
   let keys := groups.keys.toArray.qsort (fun a b =>
     let key := fun (x,y,z) => [x,y,z]
     compare (key a) (key b) == Ordering.lt)
   requireThat (!keys.isEmpty) "missing published orbits"
-  IO.println "limbs view requested ST/MT3/MT9/NTT/direct/guarded-us all-CPU wins"
+  IO.println "limbs view requested backends median-us direct-wins"
   for k in keys do
     let (bits,v,limit) := k
-    let g := groups[k]!
-    let names := if bits ≤ 4096*32 then #["st","mt3","mt9","ntt","direct","guarded"]
-      else #["st","mt3","mt9","ntt"]
+    let all := groups[k]!
+    let names := if sustainedPanel then #["mt9","ntt"]
+      else if bits > 4096*32 then #["st","mt3","mt9","ntt"]
+      else if width == 18 then #["st","mt3","mt9","ntt","direct","guarded"]
+      else #["st","mt3","mt9","ntt","direct"]
+    let g := all.filter (fun r => r[2]! != "0")
+    requireThat (all.size == names.size*(names.size+1)) "incomplete rotation"
+    let first := all[0]!
+    for i in [:all.size] do
+      let r := all[i]!
+      let rank := i%names.size
+      let trial := i/names.size
+      requireThat (r[2]! == toString trial && r[3]! == toString rank &&
+        r[4]! == names[(rank+trial)%names.size]!) "invalid orbit rotation"
+      requireThat (r[7]! == first[7]! && r[8]! == first[8]!) "unequal length or period"
+      if sustainedPanel then
+        let period ← nat r[8]!
+        let entries ← nat r[7]!
+        requireThat ((entries == limit + 1 && period == 0) ||
+          (period == entries && 1 < entries && entries ≤ limit + 1)) "invalid sustained endpoint"
+        if r[4]! == "mt9" then
+          requireThat ((← nat r[10]!) == bits && (← nat r[11]!) > 0 &&
+            (← nat r[11]!) ≤ bits && (← nat r[12]!) < entries) "invalid dynamic CPU precision"
     let mut times := #[]
     for name in names do
       let data ← (g.filter (fun r => r[4]! == name)).mapM (fun r => nat r[15]!)
       requireThat (data.size == names.size) s!"missing method {name}"
       times := times.push (median data/1000)
-    requireThat (g.all (fun r => r[7]! == (g[0]!)[7]! && r[8]! == (g[0]!)[8]!))
-      "unequal published length or period"
     let mut wins := 0
     for trial in [1:names.size+1] do
       let group := g.filter (fun r => r[2]! == toString trial)
-      requireThat (group.size == names.size && names.all (fun s => group.any (fun r => r[4]! == s)))
-        "unpaired render"
-      for rank in [:names.size] do
-        let arm := group[rank]!
-        requireThat (arm[3]! == toString rank && arm[4]! == names[(rank+trial)%names.size]!)
-          "invalid rotation"
-      if names.size == 6 then
+      if names.size ≥ 5 then
         let elapsed ← names.mapM fun s => do
           let some row := group.find? (fun r => r[4]! == s) | throw (IO.userError "missing rank")
           nat row[15]!
         if elapsed[4]! < min elapsed[0]! (min elapsed[1]! elapsed[2]!) then wins := wins+1
-    IO.println s!"{bits/32} {v} {limit} {times} {if names.size == 6 then toString wins else "-"}"
+    IO.println s!"{bits/32} {v} {limit} {names} {times} {if names.size ≥ 5 then toString wins else "-"}"
+    if sustainedPanel then
+      let cpu ← (g.filter (fun r => r[4]! == "mt9")).mapM (fun r => nat r[15]!)
+      let gpu ← (g.filter (fun r => r[4]! == "ntt")).mapM (fun r => nat r[15]!)
+      IO.println s!"MT9/NTT ×1000 {1000 * median cpu / median gpu}, entries {first[7]!}, period {first[8]!}"
+
+/-- Current packing captures use only the production NTT. A successful
+nonterminal chunk supplies one plan observation. A stopping probe need
+not plan a product, even when it fills a chunk exactly. -/
+def packing (rows : Rows) : IO Unit := do
+  let mut groups : Std.HashMap (Nat × Nat × Nat) (Array (Array Nat)) := {}
+  for row in rows do
+    let r ← row.mapM nat
+    requireThat (r.size == 12 && [1024,2048,4096,8192,16384].contains r[1]! &&
+      r[1]!/2 < r[2]! && r[2]! ≤ r[1]! && r[6]! > 0 && r[7]! > 0) "invalid matrix sample"
+    let small := r[1]! == 1024
+    requireThat (r[5]! == (if small then 16 else 25) && (!small || r[10]! == 0))
+      "wide packing on a single-block center"
+    let stopped := r[9]! == 2
+    let probes := if stopped then (r[8]!-1)/1024 else (r[8]!+1023)/1024
+    requireThat (r[8]! > 0 && r[8]! ≤ r[3]! && r[10]! ≤ r[11]! && r[11]! == probes &&
+      (stopped || (r[9]! == 1 && r[3]! == r[8]!))) "inconsistent checkpoint count"
+    if r[4]! == 0 then continue
+    let k := (r[0]!,r[2]!,r[3]!)
+    let g := groups.getD k #[]
+    requireThat (r[4]! == g.size+1 &&
+      g.all (fun t => t[8]! == r[8]! && t[9]! == r[9]!)) "missing trial or changed endpoint"
+    groups := groups.insert k (g.push r)
+  requireThat (!groups.isEmpty) "empty packing sweep"
+  for k in groups.keys do
+    let g := groups[k]!
+    requireThat (g.size ≥ 2) "missing packing replication"
+    let setup := median (g.map (fun r => r[6]!))
+    let run := median (g.map (fun r => r[7]!))
+    let first := g[0]!
+    IO.println s!"view {k.1} active {k.2.1} completed {first[8]!} setup/run ns {setup}/{run}"
+
+/-- Sweep every active width in the compiled buckets, then test each
+division boundary at the last direct step and the first transform step.
+These are policy checks, independent of the saved performance captures. -/
+def boundaries : IO Unit := do
+  let mut checked := 0
+  for power in [8:20] do
+    let storage := 2^power
+    for w in [storage/2+1:storage+1] do
+      let low := (w-1)*32+1
+      let high := w*32
+      requireThat (ServiceCost.activeWords low true == w &&
+        ServiceCost.activeWords high true == w &&
+        ServiceCost.activeWords low false == w + w%2 &&
+        ServiceCost.activeWords high false == w + w%2 &&
+        min storage (max w (storage/2+1)) == w) s!"invalid width {w}"
+      for s in [Solver.render,Solver.newton] do
+        requireThat (ServiceCost.quoteAt s w 1 credit true == direct s w 1 true &&
+          (w ≤ 4096 || !ServiceCost.quoteAt s w 1 40000000 true)) s!"capacity {w}"
+        if sustained s < w && w ≤ 4096 then
+          for budget in [20000000,credit] do
+            let edge := (budget-1)/extra s w
+            requireThat (ServiceCost.quoteAt s w edge budget true &&
+              !ServiceCost.quoteAt s w (edge+1) budget true &&
+              !ServiceCost.quoteAt s w edge budget false &&
+              !ServiceCost.quoteAt s w (2^64-1) budget true) s!"break-even {w}"
+      checked := checked+1
+  requireThat (checked == 524288-128) "missing supported widths"
+  IO.println s!"{checked} active widths, storage 256 through 524288 words"
+  IO.println "solver steps setup_ns last_manual last_even_auto eligible_changes"
+  for s in [Solver.render,Solver.newton] do
+    for steps in [1,43,256,1024,2048,4096,16045,20000,32768,669772,1000000,2500000,2^64-1] do
+      for budget in [20000000,credit] do
+        let bound := ServiceCost.lastDirect s steps budget
+        let mut changed := 0
+        for w in [128:4098] do
+          let actual := ServiceCost.quoteAt s w steps budget true
+          requireThat (actual == decide (129 ≤ w ∧ w ≤ bound) &&
+            actual == ServiceCost.select s w steps budget true &&
+            ServiceCost.quoteAt s w steps budget false == direct s w steps false)
+            s!"unexpected route {steps} {w}"
+          if actual != direct s w steps true then changed := changed+1
+        requireThat (changed == ServiceCost.lastDirect s steps credit - bound)
+          "width change count disagrees"
+        let name := if s == .render then "render" else "newton"
+        IO.println s!"{name} {steps} {budget} {bound} {bound-bound%2} {changed}"
 
 end StudyColumns
 
 def main (args : List String) : IO Unit := do
+  if args == ["--boundaries"] then return ← StudyColumns.boundaries
   StudyColumns.requireThat (!args.isEmpty) "supply orbit-columns.txt or orbit-backends.txt"
   let mut files := #[]
   for path in args do
@@ -334,6 +451,9 @@ def main (args : List String) : IO Unit := do
     IO.println path
     if input[0]!.startsWith "view newton storage active" then
       files := files.push (← StudyColumns.kernel rows)
-    else if input[0]!.startsWith "view requested trial rank" then StudyColumns.render rows
+    else if input[0]!.startsWith "view storage active limit trial eligibleBits" then
+      StudyColumns.packing rows
+    else if input[0]!.startsWith "view requested trial rank" then
+      StudyColumns.render rows (path.endsWith "orbit-sustained.txt")
     else throw (IO.userError "unknown report layout")
   if files.size == 2 then StudyColumns.against files[0]! files[1]!

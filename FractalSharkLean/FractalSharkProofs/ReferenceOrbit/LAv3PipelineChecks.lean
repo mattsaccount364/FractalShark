@@ -162,8 +162,28 @@ example :
 #print axioms JuliaOrbit.address
 #print axioms JuliaOrbit.conservation
 #print axioms JuliaOrbit.reorder
+#print axioms JuliaOrbit.tile_roundtrip
 #print axioms JuliaOrbit.color
+#print axioms JuliaOrbit.pixel_local
+#print axioms JuliaOrbit.unmodified_slot
+#print axioms JuliaOrbit.activity_window
 #print axioms JuliaOrbit.late
 #print axioms JuliaOrbit.restore
+#print axioms JuliaOrbit.append_hits
+#print axioms JuliaOrbit.batch_fold
+#print axioms JuliaOrbit.batch_count
+#print axioms JuliaOrbit.counter_bound
+#print axioms JuliaOrbit.coalesce
+#print axioms JuliaOrbit.stale
+#print axioms JuliaOrbit.retired
+#print axioms JuliaOrbit.cancel
+#print axioms JuliaOrbit.cadence
+#print axioms JuliaOrbit.schedule_gap
+#print axioms JuliaOrbit.schedule_bound
+#print axioms JuliaOrbit.replace_late
+#print axioms JuliaOrbit.layout_rejected
+#print axioms JuliaOrbit.shown_history
+#print axioms JuliaOrbit.recolor_source
+#print axioms JuliaOrbit.empty_recolor
 
 end FractalSharkProofs.ReferenceOrbit.LAv3

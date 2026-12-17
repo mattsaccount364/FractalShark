@@ -31,6 +31,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <span>
+#include <string>
 #include <string_view>
 
 // X11 (Xlib.h) defines `None` and `Always` as preprocessor macros that
@@ -92,8 +93,10 @@ struct IMenuState {
         return 0;
     }
 
-    virtual std::wstring_view
-    GetCommandLabel(uint32_t /*commandId*/) const noexcept
+    // A live menu label owns its text. The producer can publish a different
+    // frame as soon as the state lock is released.
+    virtual std::wstring
+    GetCommandLabel(uint32_t /*commandId*/) const
     {
         return {};
     }

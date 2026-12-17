@@ -557,6 +557,24 @@ theorem pairedCount_iff (a b n : ℕ) :
   unfold pairedCount
   split <;> simp <;> omega
 
+/-- DirectEscapes returns the probe budget on exhaustion. An unfinished
+prefix cannot label a pixel unless the budget is the requested cap. -/
+def boundedPair (limit budget a b : ℕ) : Option ℕ :=
+  let encode := fun x => if x < budget ∨ x = limit then x+1 else 0
+  pairedCount (encode a) (encode b)
+
+theorem boundedPair_iff {limit budget a b n : ℕ}
+    (fuel : budget ≤ limit) (ha : a ≤ budget) (hb : b ≤ budget) :
+    boundedPair limit budget a b = some n ↔
+      a = n ∧ b = n ∧ (n < budget ∨ n = budget ∧ budget = limit) := by
+  have complete (x : ℕ) (hx : x ≤ budget) :
+      (if x < budget ∨ x = limit then x+1 else 0) = n+1 ↔
+        x = n ∧ (n < budget ∨ n = budget ∧ budget = limit) := by
+    split <;> omega
+  unfold boundedPair
+  rw [pairedCount_iff, complete a ha, complete b hb]
+  tauto
+
 /-- One-based nearest rank. The checker also verifies the order statistic
 by counting the values strictly below and at or below the reported value. -/
 def rankNeeded (percent size : ℕ) := (percent*size+99)/100

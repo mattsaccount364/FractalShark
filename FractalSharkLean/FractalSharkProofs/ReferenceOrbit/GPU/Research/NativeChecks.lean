@@ -453,6 +453,13 @@ example :
 #print axioms ServiceCost.separated
 #print axioms ServiceCost.incumbent
 #print axioms ServiceCost.change
+#print axioms ServiceCost.division_price
+#print axioms ServiceCost.price_fits
+#print axioms ServiceCost.width_boundary
+#print axioms ServiceCost.host_rounding
+#print axioms ServiceCost.effective_window
+#print axioms ServiceCost.quote_rounding
+#print axioms ServiceCost.transition_cases
 #print axioms ServiceCost.objective
 #print axioms ServiceCost.viewFive
 

@@ -600,7 +600,7 @@ static const ::FractalShark::Node menu[] = {
              ::FractalShark::Radio(L"ST + Periodicity",
                                    ::FractalShark::FractalCommand::PerturbationSinglethreadPeriodicity,
                                    ::FractalShark::RadioGroup::PerturbationMode),
-             ::FractalShark::Radio(L"MT2 + Periodicity",
+             ::FractalShark::Radio(L"MT3 + Periodicity",
                                    ::FractalShark::FractalCommand::PerturbationMultithread2Periodicity,
                                    ::FractalShark::RadioGroup::PerturbationMode),
              ::FractalShark::Radio(
@@ -612,23 +612,23 @@ static const ::FractalShark::Node menu[] = {
                  ::FractalShark::FractalCommand::PerturbationMultithread9KaratsubaDynamicPrecision,
                  ::FractalShark::RadioGroup::PerturbationMode),
              ::FractalShark::Radio(
-                 L"MT2 + Periodicity + Perturb ST",
+                 L"MT3 + Periodicity + Perturb ST",
                  ::FractalShark::FractalCommand::PerturbationMultithread2PeriodicityPerturbMthighStmed,
                  ::FractalShark::RadioGroup::PerturbationMode),
              ::FractalShark::Radio(
-                 L"MT2 + Periodicity + Perturb MT v1",
+                 L"MT3 + Periodicity + Perturb MT v1",
                  ::FractalShark::FractalCommand::PerturbationMultithread2PeriodicityPerturbMthighMtmed1,
                  ::FractalShark::RadioGroup::PerturbationMode),
              ::FractalShark::Radio(
-                 L"MT2 + Periodicity + Perturb MT v2",
+                 L"MT3 + Periodicity + Perturb MT v2",
                  ::FractalShark::FractalCommand::PerturbationMultithread2PeriodicityPerturbMthighMtmed2,
                  ::FractalShark::RadioGroup::PerturbationMode),
              ::FractalShark::Radio(
-                 L"MT2 + Periodicity + Perturb MT v3",
+                 L"MT3 + Periodicity + Perturb MT v3",
                  ::FractalShark::FractalCommand::PerturbationMultithread2PeriodicityPerturbMthighMtmed3,
                  ::FractalShark::RadioGroup::PerturbationMode),
              ::FractalShark::Radio(
-                 L"MT2 + Periodicity + Perturb MT v4 (broken)",
+                 L"MT3 + Periodicity + Perturb MT v4 (broken)",
                  ::FractalShark::FractalCommand::PerturbationMultithread2PeriodicityPerturbMthighMtmed4,
                  ::FractalShark::RadioGroup::PerturbationMode),
 
@@ -726,7 +726,8 @@ static const ::FractalShark::Node menu[] = {
                                     ::FractalShark::FractalCommand::PerturbAutosaveOff,
                                     ::FractalShark::RadioGroup::MemoryAutosave)),
 
-    ::FractalShark::Item(L"Show Rendering Details", ::FractalShark::FractalCommand::CurPos),
+    ::FractalShark::Item(L"Show Displayed Render Details", ::FractalShark::FractalCommand::CurPos),
+    ::FractalShark::Item(L"Show Current Settings", ::FractalShark::FractalCommand::CurrentSettings),
 
     FS_POPUP0(
         L"Save",

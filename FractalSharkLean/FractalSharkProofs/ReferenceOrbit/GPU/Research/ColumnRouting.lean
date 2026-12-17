@@ -21,7 +21,7 @@ def slope : Solver → ℕ
   | .render => 16
   | .newton => 48
 
-def credit := 20000000
+def credit := 40000000
 def extra (s : Solver) (w : ℕ) := (w - sustained s) * slope s
 
 /-- Width eligibility and the *prelaunch* division test used by
@@ -114,8 +114,8 @@ theorem edges :
     direct .render 128 1 true = false ∧ direct .newton 129 1 false = true ∧
     direct .render 2240 (2^64-1) false = true ∧ direct .render 2241 1 false = false ∧
     direct .newton 2176 (2^64-1) false = true ∧ direct .newton 2177 1 false = false ∧
-    direct .render 4096 673 true = true ∧ direct .render 4096 674 true = false ∧
-    direct .newton 4096 217 true = true ∧ direct .newton 4096 218 true = false ∧
+    direct .render 4096 1346 true = true ∧ direct .render 4096 1347 true = false ∧
+    direct .newton 4096 434 true = true ∧ direct .newton 4096 435 true = false ∧
     direct .render 4097 1 true = false ∧
     gpu 191 (2^64-1) true = false ∧ gpu 200 799 true = false ∧
     gpu 200 800 true = true ∧ gpu 524288 1 false = false := by decide +kernel

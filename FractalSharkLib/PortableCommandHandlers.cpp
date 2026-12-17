@@ -18,8 +18,10 @@
 #include "LAParameters.h"
 
 #include <charconv>
+#include <chrono>
 #include <climits>
 #include <cstddef>
+#include <future>
 #include <iostream>
 #include <string>
 
@@ -138,16 +140,12 @@ PortableCommandHandlers::ExecuteCommand(FractalCommand cmd)
             OnLaPeriodDetectionDecrease();
             return;
         case FractalCommand::RecalcCurrentCopyDetails:
-            OnRecalcCurrentCopyDetails();
-            return;
         case FractalCommand::RecalcClearMediumCopyDetails:
-            OnRecalcClearMediumCopyDetails();
-            return;
         case FractalCommand::RecalcClearAllCopyDetails:
-            OnRecalcClearAllCopyDetails();
-            return;
         case FractalCommand::RecalcClearLaCopyDetails:
-            OnRecalcClearLaCopyDetails();
+        case FractalCommand::CurrentSettings:
+        case FractalCommand::CurPos:
+            OnDetails(cmd);
             return;
         case FractalCommand::IntermediateCompressionIncrease:
             OnIntermediateCompressionIncrease();
@@ -198,9 +196,6 @@ PortableCommandHandlers::ExecuteCommand(FractalCommand cmd)
             return;
         case FractalCommand::Minimize:
             OnMinimize();
-            return;
-        case FractalCommand::CurPos:
-            OnCurPos();
             return;
         case FractalCommand::Exit:
             OnExit();
@@ -609,51 +604,53 @@ PortableCommandHandlers::OnLaPeriodDetectionDecrease()
 }
 
 void
-PortableCommandHandlers::OnRecalcCurrentCopyDetails()
+PortableCommandHandlers::OnDetails(FractalCommand command)
 {
-    GetFractal()
-        .EnqueueCommand("recalculate render details", [](Fractal &f) { f.ForceRecalc(); })
-        .Wait();
-    OnCurPos();
-}
+    auto *pool = GetFractal().GetRenderPool();
+    if (!pool)
+        return;
 
-void
-PortableCommandHandlers::OnRecalcClearMediumCopyDetails()
-{
-    GetFractal()
-        .EnqueueCommand("recalculate after clearing medium perturbation",
-                        [](Fractal &f) {
-                            f.ClearPerturbationResults(RefOrbitCalc::PerturbationResultType::MediumRes);
-                            f.ForceRecalc();
-                        })
-        .Wait();
-    OnCurPos();
-}
+    const bool settings = command == FractalCommand::CurrentSettings;
+    const bool displayed = command == FractalCommand::CurPos;
+    const char *title = settings    ? "Current Settings"
+                        : displayed ? "Displayed Render Details"
+                                    : "Recalculated Render Details";
+    std::optional<PresentedViewState> view;
+    std::string body;
+    std::string clipboard;
+    if (settings)
+        view = pool->GetCurrentSettings();
+    else if (displayed)
+        pool->DescribeDisplayed(body, clipboard);
+    else {
+        // Recalculation hotkeys request this exact calculation. Waiting for
+        // the next swap can pick up an older frame or deadlock a host presenter.
+        auto pending = pool->RecalculateForDetails("recalculate render details", [command](Fractal &f) {
+            if (command == FractalCommand::RecalcClearMediumCopyDetails)
+                f.ClearPerturbationResults(RefOrbitCalc::PerturbationResultType::MediumRes);
+            else if (command == FractalCommand::RecalcClearAllCopyDetails)
+                f.ClearPerturbationResults(RefOrbitCalc::PerturbationResultType::All);
+            else if (command == FractalCommand::RecalcClearLaCopyDetails)
+                f.ClearPerturbationResults(RefOrbitCalc::PerturbationResultType::LAOnly);
+            f.ForceRecalc();
+        });
+        while (pending.wait_for(std::chrono::milliseconds(33)) != std::future_status::ready)
+            PumpDetailsWait();
+        view = pending.get();
+    }
 
-void
-PortableCommandHandlers::OnRecalcClearAllCopyDetails()
-{
-    GetFractal()
-        .EnqueueCommand("recalculate after clearing perturbation",
-                        [](Fractal &f) {
-                            f.ClearPerturbationResults(RefOrbitCalc::PerturbationResultType::All);
-                            f.ForceRecalc();
-                        })
-        .Wait();
-    OnCurPos();
-}
-
-void
-PortableCommandHandlers::OnRecalcClearLaCopyDetails()
-{
-    GetFractal()
-        .EnqueueCommand("recalculate after clearing LA perturbation",
-                        [](Fractal &f) {
-                            f.ClearPerturbationResults(RefOrbitCalc::PerturbationResultType::LAOnly);
-                            f.ForceRecalc();
-                        })
-        .Wait();
-    OnCurPos();
+    if (!view && body.empty()) {
+        ShowRenderDetails(
+            title, displayed ? "No render has been displayed yet." : "Render details are unavailable.");
+        return;
+    }
+    if (view)
+        Fractal::FormatRenderDetails(*view, settings, false, body, clipboard);
+    if (Environment::SetClipboardText(clipboard))
+        body += "\r\nDetails and coordinates copied to the clipboard.";
+    else
+        body += "\r\nCould not copy details to the clipboard.";
+    ShowRenderDetails(title, body);
 }
 
 void

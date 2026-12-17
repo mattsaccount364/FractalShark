@@ -49,6 +49,8 @@ MenuState::CommandEnabled(uint32_t command) const noexcept
             return !julia && m_Fractal.CanShowJulia();
         case FractalCommand::ShowMandelbrotIterations:
             return julia;
+        case FractalCommand::CurPos:
+        case FractalCommand::CurrentSettings:
         case FractalCommand::CenterView:
         case FractalCommand::ZoomIn:
         case FractalCommand::ZoomOut:
@@ -102,6 +104,16 @@ MenuState::IsChecked(uint32_t commandId) const noexcept
         default:
             return false;
     }
+}
+
+std::wstring
+MenuState::GetCommandLabel(uint32_t commandId) const
+{
+    if (commandId != IDM_PERTURBATION_AUTO)
+        return {};
+
+    const std::string label = m_Fractal.AutoReferenceLabel();
+    return {label.begin(), label.end()};
 }
 
 uint32_t

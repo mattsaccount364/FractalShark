@@ -1,4 +1,5 @@
 #pragma once
+#include "CompressedOrbit.h"
 
 ////////////////////////////////////////////////////////////////////////////////////////
 // Perturbation results
@@ -145,61 +146,39 @@ public:
 
     CUDA_CRAP
     void
-    GetIterRandom(IterType uncompressed_index, Type &x, Type &y) const
+    GetIterRandom(IterType index, Type &x, Type &y) const
     {
         if constexpr (PExtras == PerturbExtras::Disable || PExtras == PerturbExtras::Bad) {
-            x = FullOrbit[uncompressed_index].x;
-            y = FullOrbit[uncompressed_index].y;
+            x = FullOrbit[index].x;
+            y = FullOrbit[index].y;
         } else {
-            auto ret = GetCompressedComplex(uncompressed_index);
-            x = ret.getRe();
-            y = ret.getIm();
+            FractalShark::CompressedOrbitCursor<IterType, Type> cursor;
+            cursor.Seek(FullOrbit, OrbitSize, UncompressedItersInOrbit, index, OrbitXLow, OrbitYLow);
+            x = cursor.zx;
+            y = cursor.zy;
         }
     }
 
-    struct SeqWorkspace {
+    struct SeqWorkspace : FractalShark::CompressedOrbitCursor<IterType, Type> {
         CUDA_CRAP
-        SeqWorkspace(GPUPerturbSingleResults &results, IterType startUncompressedIndex)
+        SeqWorkspace(const GPUPerturbSingleResults &results, IterType start)
         {
-
             if constexpr (PExtras == PerturbExtras::Disable || PExtras == PerturbExtras::Bad) {
-                uncompressed_index = startUncompressedIndex;
-                compressed_index = startUncompressedIndex + 1;
-                zx = results.FullOrbit[startUncompressedIndex].x;
-                zy = results.FullOrbit[startUncompressedIndex].y;
-                return;
+                this->Index = start;
+                this->zx = results.FullOrbit[start].x;
+                this->zy = results.FullOrbit[start].y;
             } else {
-                compressed_index = results.BinarySearch(startUncompressedIndex);
-                uncompressed_index = results.FullOrbit[compressed_index].u.f.CompressionIndex;
-                zx = results.FullOrbit[compressed_index].x;
-                zy = results.FullOrbit[compressed_index].y;
-
-                compressed_index++;
-
-                for (; uncompressed_index < results.UncompressedItersInOrbit; uncompressed_index++) {
-
-                    if (uncompressed_index == startUncompressedIndex) {
-                        return;
-                    }
-
-                    auto zx_old = zx;
-                    zx = zx * zx - zy * zy + results.OrbitXLow;
-                    HdrReduce(zx);
-                    zy = Type{2} * zx_old * zy + results.OrbitYLow;
-                    HdrReduce(zy);
-                }
-
-                *this = {};
+                this->Seek(results.FullOrbit,
+                           results.OrbitSize,
+                           results.UncompressedItersInOrbit,
+                           start,
+                           results.OrbitXLow,
+                           results.OrbitYLow);
             }
         }
 
         CUDA_CRAP
-        SeqWorkspace() : compressed_index{}, uncompressed_index{}, zx{}, zy{} {}
-
-        IterType compressed_index;
-        IterType uncompressed_index;
-        Type zx;
-        Type zy;
+        SeqWorkspace() = default;
     };
 
     // Returns the value multiplied by two
@@ -217,11 +196,11 @@ public:
     GetIterSeq(SeqWorkspace &workspace) const
     {
         if constexpr (PExtras == PerturbExtras::Disable || PExtras == PerturbExtras::Bad) {
-            workspace.uncompressed_index++;
-            workspace.zx = FullOrbit[workspace.uncompressed_index].x;
-            workspace.zy = FullOrbit[workspace.uncompressed_index].y;
+            ++workspace.Index;
+            workspace.zx = FullOrbit[workspace.Index].x;
+            workspace.zy = FullOrbit[workspace.Index].y;
         } else if constexpr (PExtras == PerturbExtras::SimpleCompression) {
-            GetCompressedComplexSeq(workspace);
+            workspace.Advance(FullOrbit, OrbitSize, OrbitXLow, OrbitYLow);
         } else {
             // This is a bug, we should never get here
             workspace = {};
@@ -236,92 +215,6 @@ public:
     }
 
 private:
-    // Do a binary search.  Given the uncompressed index, search the compressed
-    // m_FullOrbit array for the nearest UncompressedIndex that's less than or equal
-    // to the provided uncompressed index.  Return the compressed index for that
-    // uncompressed index.
-    CUDA_CRAP
-    IterType
-    BinarySearch(IterType uncompressed_index) const
-    {
-        if constexpr (PExtras == PerturbExtras::Disable) {
-            return uncompressed_index;
-        } else {
-            IterType low = 0;
-            IterType high = OrbitSize - 1;
-
-            while (low <= high) {
-                IterType mid = (low + high) / 2;
-
-                if (FullOrbit[mid].u.f.CompressionIndex < uncompressed_index) {
-                    low = mid + 1;
-                } else if (FullOrbit[mid].u.f.CompressionIndex > uncompressed_index) {
-                    high = mid - 1;
-                } else {
-                    return mid;
-                }
-            }
-
-            return high;
-        }
-    }
-
-    CUDA_CRAP
-    HDRFloatComplex<SubType>
-    GetCompressedComplex(IterType uncompressed_index) const
-    {
-        auto BestCompressedIndexGuess = BinarySearch(uncompressed_index);
-
-        Type zx = FullOrbit[BestCompressedIndexGuess].x;
-        Type zy = FullOrbit[BestCompressedIndexGuess].y;
-
-        for (IterType cur_uncompressed_index = FullOrbit[BestCompressedIndexGuess].u.f.CompressionIndex;
-             cur_uncompressed_index < UncompressedItersInOrbit;
-             cur_uncompressed_index++) {
-
-            if (cur_uncompressed_index == uncompressed_index) {
-                return {zx, zy};
-            }
-
-            auto zx_old = zx;
-            zx = zx * zx - zy * zy + OrbitXLow;
-            HdrReduce(zx);
-            zy = Type{2} * zx_old * zy + OrbitYLow;
-            HdrReduce(zy);
-        }
-
-        // TODO This is an error condition, but we don't have a good way to report it
-        return {};
-    }
-
-    CUDA_CRAP
-    void
-    GetCompressedComplexSeq(SeqWorkspace &workspace) const
-    {
-        workspace.uncompressed_index++;
-        // compressed already points to the next one
-
-        // TODO do we ever walk off the end here
-        // some notes
-        //    it looks GPU specific
-        //    64-bit specific
-        //    non-deterministic
-        //    maybe copying compressed orbit to gpu wrong / uninitialized memory somewhere?
-
-        auto nextIndex = FullOrbit[workspace.compressed_index].u.f.CompressionIndex;
-        if (nextIndex == workspace.uncompressed_index) {
-            workspace.zx = FullOrbit[workspace.compressed_index].x;
-            workspace.zy = FullOrbit[workspace.compressed_index].y;
-            workspace.compressed_index++;
-        } else {
-            auto zx_old = workspace.zx;
-            workspace.zx = workspace.zx * workspace.zx - workspace.zy * workspace.zy + OrbitXLow;
-            HdrReduce(workspace.zx);
-            workspace.zy = Type{2} * zx_old * workspace.zy + OrbitYLow;
-            HdrReduce(workspace.zy);
-        }
-    }
-
     const GPUReferenceIter<Type, PExtras> *__restrict__ FullOrbit;
     IterType OrbitSize;
     IterType UncompressedItersInOrbit;

@@ -2,7 +2,7 @@
 
 // Cooperative integer convolution. The caller supplies ordinary
 // normalized HpSharkFloat operands. Widely separated terms keep their own exponents.
-// A shortened product is committed only if the retained bits are unique.
+// Every product column contributes to the carry before normalization.
 #include "ColumnSession.h"
 #include <cooperative_groups.h>
 #include <cuda_runtime.h>
@@ -12,8 +12,6 @@ enum class Alignment { Common, Separate };
 enum class Component : int { Real, Imag, SlopeReal, SlopeImag };
 
 constexpr int WordBits = 32;
-constexpr int TileWords = 8;
-constexpr int GuardBits = 32;
 constexpr int AlignmentWords = 8;
 constexpr int Stride = MaxActive + AlignmentWords;
 constexpr int Warp = 32;
@@ -27,7 +25,7 @@ constexpr int MaxPairs = (3 * MaxColumns + 2 * (MaxActive + 2)) / 2;
 constexpr int ZeroExponent = -100'000'000;
 
 // A column contains at most 2 * Stride products, possibly doubled.
-// Its signed value fits in 96 bits, including the error debit. Storing the
+// Its signed value fits in 96 bits. Storing the
 // sign in the top word makes a floor division by 2^64 a signed load.
 struct Column {
     uint32_t Low;
@@ -102,7 +100,6 @@ struct Snapshot {
     uint32_t Y[Stride];
     uint32_t Dx[Stride];
     uint32_t Dy[Stride];
-    int Repair;
     Alignment Mode;
     int XWord, YWord, DxWord, DyWord;
     int StateExponent;
@@ -114,7 +111,6 @@ struct Snapshot {
 };
 
 struct Workspace {
-    Report Counters;
     Snapshot Even;
     Snapshot Odd;
     Column Columns[4 * MaxColumns];
@@ -225,29 +221,23 @@ Capture(State &state, Snapshot &slot, int active)
         slot.YWord = y >> 5;
         slot.XNegative = state.ZReal.GetNegative();
         slot.YNegative = state.ZImag.GetNegative();
-        slot.Repair = 0;
     }
 }
 
-// Each complete 8-by-8 tile with tile indices summing to less than k
-// is skipped. Only the first seven retained columns have partial tiles.
 // One warp owns a column, with no atomics on the product stream.
 template <Component C, Alignment Mode>
 __device__ inline void
-Convolve(const Snapshot &s, Column *dest, Column *second, int column, int length, int skip)
+Convolve(const Snapshot &s, Column *dest, Column *second, int column, int length)
 {
     const int lane = threadIdx.x % Warp;
     const int first = max(column - length + 1, 0);
     const int last = min(column, length - 1);
-    const bool boundary = skip && column < (skip + 1) * TileWords - 1;
     Column a{};
     Column b{};
     constexpr bool square = C == Component::Real;
     const int end = square ? min(last, (column - 1) >> 1) : last;
     for (int i = first + lane; i <= end; i += Warp) {
         const int j = column - i;
-        if (boundary && i % TileWords > column % TileWords)
-            continue;
         if constexpr (square) {
             Accumulate(a, s.X[i], s.X[j]);
             Accumulate(b, s.Y[i], s.Y[j]);
@@ -269,7 +259,7 @@ Convolve(const Snapshot &s, Column *dest, Column *second, int column, int length
             a = Plus(a, a);
             b = Plus(b, b);
             const int i = column >> 1;
-            if (!(column & 1) && i < length && 2 * (i / TileWords) >= skip) {
+            if (!(column & 1) && i < length) {
                 Accumulate(a, s.X[i], s.X[i]);
                 Accumulate(b, s.Y[i], s.Y[i]);
             }
@@ -399,34 +389,6 @@ struct Magnitude {
     }
 };
 
-__device__ inline int
-NegativeUnits(Component component, const Snapshot &s)
-{
-    if (component == Component::Real)
-        return 1;
-    if (component == Component::Imag)
-        return 2 * int(s.XNegative != s.YNegative);
-    if (component == Component::SlopeReal)
-        return 2 * (int(s.XNegative != s.DxNegative) + int(s.YNegative == s.DyNegative));
-    return 2 * (int(s.XNegative != s.DyNegative) + int(s.YNegative != s.DxNegative));
-}
-
-// In radix R=2^256 the sum of omitted unsigned tile products is
-// strictly below k*R^(k+1) for k>0. Debit the negative summands and
-// bound the exact result ABOVE that carried integer. A short top window
-// suffices to rule out crossing a normalized truncation boundary.
-__device__ inline bool
-Certain(const Magnitude &mag, int discard, int skip, int units)
-{
-    const int errorBits = (skip + 1) * TileWords * WordBits + (32 - __clz(skip * units));
-    const int inspected = min(GuardBits, discard - errorBits);
-    if (inspected <= 0 || mag.Size == 0)
-        return false;
-    const uint32_t mask = UINT32_MAX >> (32 - inspected);
-    const uint32_t window = mag.At(discard - inspected) & mask;
-    return window != (mag.Negative ? 0u : mask);
-}
-
 // Convolution origins and the constant can be very far apart. Overlaps
 // are unchanged. Between disjoint runs retain at least a whole checkpoint
 // and two guard words, then restore the removed exponent at publication.
@@ -492,12 +454,10 @@ Finish(Component component,
        const Column *columns,
        Workspace &work,
        int active,
-       int skip,
        int required,
        int origin,
        const HpSharkFloat<P> *constant,
        HpSharkFloat<P> &output,
-       int &repair,
        uint64_t *shared)
 {
     const int t = threadIdx.x;
@@ -529,7 +489,6 @@ Finish(Component component,
         incomingHigh = 0;
         incomingBit = 0;
     }
-    const int debit = skip ? skip * NegativeUnits(component, s) : 0;
     __syncthreads();
     for (int start = 0; start < pairs; start += Threads) {
         const int i = start + t;
@@ -544,7 +503,7 @@ Finish(Component component,
             };
             even = term(2 * i);
             odd = term(2 * i + 1);
-        } else if (i < productPairs && 2 * i >= skip * TileWords) {
+        } else if (i < productPairs) {
             even = columns[2 * i];
             odd = columns[2 * i + 1];
         }
@@ -554,8 +513,6 @@ Finish(Component component,
                            0};
             even = constant->GetNegative() ? Minus(even, c) : Plus(even, c);
         }
-        if (2 * i == (skip + 1) * TileWords)
-            even = Minus(even, {unsigned(debit), 0u, 0});
         const uint64_t middle = uint64_t(even.Middle) + odd.Low;
         const uint64_t low = (middle << 32) | even.Low;
         const int64_t high =
@@ -604,9 +561,6 @@ Finish(Component component,
             origin = layout.Expand(bits);
         output.Exponent = height ? origin + offset : ZeroExponent;
         output.SetNegative(negative);
-        const int units = component == Component::Real || component == Component::Imag ? 2 : 4;
-        if (skip && !Certain(mag, bits - required * WordBits, skip, units))
-            atomicExch(&repair, 1);
     }
     for (int i = storage - required + t; i < storage; i += Threads)
         output.Digits[i] = mag.At(offset + i * WordBits);
@@ -623,32 +577,28 @@ Step(cooperative_groups::grid_group &grid,
      Snapshot &s,
      int active,
      int required,
-     int skip,
      uint64_t *shared)
 {
     constexpr int channels = P::EnableNewtonRaphson ? 4 : 2;
     const int length = active + AlignmentWords;
-    const int width = 2 * length + 4;
-    const int omitted = skip * TileWords;
-    const int span = width - omitted;
+    const int span = 2 * length + 4;
     const int rank = (blockIdx.x * blockDim.x + threadIdx.x) / Warp;
     for (int i = rank; i < span * channels; i += Warps * int(gridDim.x)) {
         const int channel = i % channels;
         const int index = i / channels;
         // Interleave long and short columns across the resident blocks.
-        const int j = index & 1 ? (span - 1 - index / 2) : index / 2;
-        const int column = omitted + j;
+        const int column = index & 1 ? (span - 1 - index / 2) : index / 2;
         auto *target = work.Columns + channel * MaxColumns;
         auto *second = work.Second + channel * MaxColumns;
         if (channel == 0)
-            Convolve<Component::Real, Mode>(s, target, second, column, length, skip);
+            Convolve<Component::Real, Mode>(s, target, second, column, length);
         else if (channel == 1)
-            Convolve<Component::Imag, Mode>(s, target, second, column, length, skip);
+            Convolve<Component::Imag, Mode>(s, target, second, column, length);
         else if constexpr (P::EnableNewtonRaphson) {
             if (channel == 2)
-                Convolve<Component::SlopeReal, Mode>(s, target, second, column, length, skip);
+                Convolve<Component::SlopeReal, Mode>(s, target, second, column, length);
             else
-                Convolve<Component::SlopeImag, Mode>(s, target, second, column, length, skip);
+                Convolve<Component::SlopeImag, Mode>(s, target, second, column, length);
         }
     }
     grid.sync();
@@ -669,12 +619,10 @@ Step(cooperative_groups::grid_group &grid,
                         work.Columns + blockIdx.x * MaxColumns,
                         work,
                         active,
-                        skip,
                         required,
                         origin,
                         constant,
                         *output,
-                        s.Repair,
                         shared);
     }
     grid.sync();
@@ -693,7 +641,7 @@ SeparateStep(cooperative_groups::grid_group &grid,
              int required,
              uint64_t *shared)
 {
-    Step<P, Alignment::Separate>(grid, state, work, s, active, required, 0, shared);
+    Step<P, Alignment::Separate>(grid, state, work, s, active, required, shared);
 }
 
 template <class P, class State>
@@ -709,52 +657,7 @@ CompleteStep(cooperative_groups::grid_group &grid,
     if (s.Mode == Alignment::Separate)
         SeparateStep<P>(grid, state, work, s, active, required, shared);
     else
-        Step<P, Alignment::Common>(grid, state, work, s, active, required, 0, shared);
-}
-
-template <Product Strategy>
-__host__ __device__ inline int
-Skip(int active, int required)
-{
-    if constexpr (Strategy == Product::Complete)
-        return 0;
-    const int bits = (2 * active - required) * WordBits - 1 - GuardBits;
-    const int tiles = bits / (TileWords * WordBits) - 1;
-    return tiles > 0 ? tiles : 0;
-}
-
-template <class P, Product Strategy, class State>
-__device__ inline void
-Advance(cooperative_groups::grid_group &grid,
-        State &state,
-        Workspace &work,
-        Snapshot &s,
-        int active,
-        bool checkpoint,
-        uint64_t *shared)
-{
-    const int required = checkpoint ? int(P::GlobalNumUint32) : active;
-    if (s.Mode == Alignment::Separate) {
-        if (grid.thread_rank() == 0)
-            ++work.Counters.SeparateSteps;
-        SeparateStep<P>(grid, state, work, s, active, required, shared);
-        return;
-    }
-    const int skip = Skip<Strategy>(active, required);
-    Step<P, Alignment::Common>(grid, state, work, s, active, required, skip, shared);
-    if constexpr (Strategy == Product::Guarded) {
-        if (skip) {
-            if (grid.thread_rank() == 0)
-                ++work.Counters.GuardedSteps;
-            // Repair flags alternate with snapshots: a fast block may already
-            // prepare the next input while a peer still reads this decision.
-            if (s.Repair) {
-                if (grid.thread_rank() == 0)
-                    ++work.Counters.Repairs;
-                Step<P, Alignment::Common>(grid, state, work, s, active, required, 0, shared);
-            }
-        }
-    }
+        Step<P, Alignment::Common>(grid, state, work, s, active, required, shared);
 }
 
 // Reserve exchange slots for each warp in addition to the digit pairs.

@@ -51,7 +51,7 @@ price in nanoseconds per extra word per iteration. Direct convolution
 is selected at $w\leq w_0$. Above $w_0$ it also qualifies when
 the transform tables would be fresh and
 \[
-  n (w-w_0)s < 20{,}000{,}000\ \mathrm{ns}.
+  n (w-w_0)s < 40{,}000{,}000\ \mathrm{ns}.
 \]
 An existing compatible Newton table earns no preparation credit.
 The cooperative grid must fit on the device. Automatic selection
@@ -558,9 +558,10 @@ kernel reports an unknown status instead of allowing cyclic wraparound or an
 out-of-bounds workspace access.
 
 \paragraph{Guarded wide packing.}
-All periodic rendering types share one compile-time policy.
-The template \code{ReferenceOrbitPolicyFor} selects the pipelined
-schedule with guarded packing, \code{PipelinedWideOrbitPolicy}.
+All periodic renderers pipeline the next plan while normalizing the
+current result. The template \code{ReferencePacking} derives the
+digit width and coefficient bounds from the storage capacity. Newton
+refinement uses a single plan and the ordinary 16-bit matrix path.
 Let \(S\) denote storage in 32-bit words, \(D\) the active word count,
 and \(M=2S\) the ordinary minimum prepared transform length.
 A fixed coefficient width \(w\) per storage family permits constant

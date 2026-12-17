@@ -1,7 +1,8 @@
 #pragma once
 namespace FractalShark {
 struct JuliaOrbitView;
-}
+struct OrbitProgressSink;
+} // namespace FractalShark
 
 #include "HDRFloat.h"
 #include "RefOrbitPrecisionStats.h"
@@ -173,10 +174,19 @@ public:
 
     enum class PerturbationResultType { None, LAOnly, MediumRes, HighRes, All };
 
-    // Runtime provenance. Imported references have no manual precision provenance.
+    // Runtime only. RequestedBits and Backend are the manual-precision cache
+    // key. The remaining fields travel with the orbit through conversion and
+    // compression. A file with no generating process has no Generator.
     struct ReferencePrecisionKey {
         uint64_t RequestedBits{};
         PerturbationAlg Backend{PerturbationAlg::Auto};
+        PerturbationAlg Generator{PerturbationAlg::Auto};
+        size_t Generation{};
+        uint64_t WorkingBits{};
+        uint64_t ReplayAnchorBits{};
+        uint32_t ActiveLimbs{};
+        uint32_t StorageLimbs{};
+        std::optional<FractalShark::RefOrbitDynamicPrecisionStats> Dynamic{};
     };
 
     static constexpr uint64_t ReferenceReusePaddingBits =
@@ -188,7 +198,23 @@ public:
 
     bool RequiresReuse() const;
 
-    template <typename IterType, class T, PerturbExtras PExtras> void OptimizeMemory();
+    // A sink borrows a single calculation's callbacks. Its owner serializes
+    // use of the calculator, and the scope must end before the callbacks die.
+    class ProgressScope {
+    public:
+        ProgressScope(RefOrbitCalc &calculator, const FractalShark::OrbitProgressSink *sink)
+            : m_Calculator(calculator), m_Previous(calculator.m_ProgressSink)
+        {
+            m_Calculator.m_ProgressSink = sink;
+        }
+        ~ProgressScope() { m_Calculator.m_ProgressSink = m_Previous; }
+        ProgressScope(const ProgressScope &) = delete;
+        ProgressScope &operator=(const ProgressScope &) = delete;
+
+    private:
+        RefOrbitCalc &m_Calculator;
+        const FractalShark::OrbitProgressSink *m_Previous;
+    };
 
     void SetPerturbationAlg(PerturbationAlg alg);
     void SetReferencePrecisionOverride(uint64_t bits);
@@ -199,7 +225,7 @@ public:
     PerturbationAlg
     GetRequestedPerturbationAlg() const
     {
-        return m_PerturbationAlg;
+        return m_PerturbationAlg.load();
     }
     static constexpr bool
     IsGpuReference(PerturbationAlg alg)
@@ -208,6 +234,8 @@ public:
     }
     PerturbationAlg GetPerturbationAlg() const;
     std::string GetPerturbationAlgStr() const;
+    static const char *DisplayName(PerturbationAlg algorithm);
+    static PerturbationAlg ResolveGpuReferenceArithmetic(uint64_t workingBits, uint64_t iterations);
     std::optional<FractalShark::RefOrbitDynamicPrecisionStats> GetLastDynamicPrecisionStats() const;
     // Non-owning, opt-in observer. Set only while idle; callbacks run under this
     // calculator's lock and must not reenter it or retain borrowed arithmetic pointers.
@@ -322,6 +350,11 @@ public:
                                     FractalShark::RenderOverlaySnapshot &overlay) const;
 
 private:
+    // Neither the callbacks nor their borrowed storage enter the cache.
+    const FractalShark::OrbitProgressSink *m_ProgressSink{};
+    // Both operations require the caller to hold m_PerturbationMutex.
+    template <typename IterType, class T, PerturbExtras PExtras> void OptimizeMemory();
+    void ClearPerturbationResultsLocked();
     static constexpr size_t MaxStoredOrbits = 64;
 
     template <typename DestIterType, class DestT, PerturbExtras DestPExtras>
@@ -448,7 +481,8 @@ private:
                                int64_t &deltaPrecision,
                                int64_t &extraPrecision) const;
 
-    PerturbationAlg m_PerturbationAlg;
+    // The popup can read the requested radio selection during a long build.
+    std::atomic<PerturbationAlg> m_PerturbationAlg;
     std::optional<FractalShark::RefOrbitDynamicPrecisionStats> m_LastDynamicPrecisionStats;
     FractalShark::RefOrbitMT9DiagnosticObserver *m_MT9DiagnosticObserver{};
     const Fractal &m_Fractal;
@@ -462,6 +496,8 @@ private:
 
     size_t GetNextGenerationNumber() const;
     mutable size_t m_GenerationNumber;
+    // A new materialization (LA or 2x32) can still use a cached source orbit.
+    mutable size_t m_GenerationBeforeLookup{};
 
     size_t m_NumCpuCores;
     bool m_HyperthreadingEnabled;

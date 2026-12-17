@@ -2,7 +2,7 @@
 #include "KernelHpSharkNewton_cu.h"
 
 namespace HpShark::Columns {
-template <class P, Product Strategy>
+template <class P>
 __global__ void
 Newton(Endpoint<P> *state, Workspace *work, int active, int count)
 {
@@ -19,7 +19,8 @@ Newton(Endpoint<P> *state, Workspace *work, int active, int count)
             OrbitArithmetic::NewtonDetail::UpdateD2<P>(state);
         Capture<P>(*state, slot, active);
         grid.sync();
-        Advance<P, Strategy>(grid, *state, *work, slot, active, step + 1 == count, scratch);
+        const int required = step + 1 == count ? int(P::GlobalNumUint32) : active;
+        CompleteStep<P>(grid, *state, *work, slot, active, required, scratch);
         if (leader)
             ++state->OutputIterCount;
     }

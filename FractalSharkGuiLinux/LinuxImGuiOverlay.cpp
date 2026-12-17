@@ -134,14 +134,16 @@ StripMenuMnemonics(std::string label)
 std::string
 MenuLabel(const Node &node, const IMenuState &state)
 {
-    std::wstring label(node.text);
+    auto label = state.GetCommandLabel(node.id);
+    if (label.empty())
+        label.assign(node.text);
     if (node.kind == Kind::Popup && node.adornGroup != RadioGroup::None) {
         uint32_t adornId = state.GetPopupAdornmentCommandId(node.adornGroup);
         if (adornId == 0) {
             adornId = state.GetRadioSelection(node.adornGroup);
         }
         if (adornId != 0) {
-            const std::wstring_view selection = state.GetCommandLabel(adornId);
+            const auto selection = state.GetCommandLabel(adornId);
             if (!selection.empty()) {
                 label += L" (";
                 label += selection;

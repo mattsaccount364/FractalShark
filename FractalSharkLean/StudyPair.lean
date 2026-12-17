@@ -1,4 +1,5 @@
 import FractalSharkProofs.ReferenceOrbit.LAv3CriticalCost
+import FractalSharkProofs.ReferenceOrbit.LAv3Construction
 import Std.Data.HashSet
 
 /-! Run with `lean --run StudyPair.lean OUTPUT-DIRECTORY VIEW` on the
@@ -170,6 +171,89 @@ def traces (file : System.FilePath) (maxChecks : Nat) (boundary : Bool) : IO Uni
   requireThat (lines.size > 0 && (boundary || lines.size%2027 == 0)) "missing raster samples"
   if boundary then requireThat (nonzero == checked && hits == 0) "false guard at boundary"
   IO.println s!"samples {lines.size}, capped {capped}, replayed {checked}, shortcut {hits}, escape/reset {nonzero}, unchecked unique {skipped}"
+
+/-- AA1 captures store every count as an unsigned little-endian 64-bit word. -/
+def frameWord (plane : ByteArray) (i : Nat) : Nat := Id.run do
+  let mut value := 0
+  for k in [:8] do
+    value := value*256 + plane[8*i+7-k]!.toNat
+  return value
+
+/-- Reconstruct the three population sizes and each sampled raster rank
+from both complete images. Only paired, finished MPIR counts contribute
+to the accuracy comparison. Unfinished and conflicting runs stay visible. -/
+def boundedLabels (dir : System.FilePath) (view : String) : IO Unit := do
+  let file := dir / s!"bounded-{view}.txt"
+  if !(← file.pathExists) then return
+  let rows ← readRows file false
+  let header := "group x y v2 v3 bits direct guarded budget limit population"
+  requireThat (rows.size > 1 && rows[0]! == (header.splitOn " ").toArray) "missing MPIR evidence"
+  let frames ← readRows (dir / s!"frame-{view}.txt") true
+  requireThat (!frames.isEmpty && frames.all (·.size == 9)) "missing frame metadata"
+  let limit ← nat (frames[0]!)[3]!
+  requireThat (limit > 0 && frames.all (fun r => r[3]! == toString limit)) "inconsistent cap"
+  let width := 3840
+  let height := 2160
+  let left ← IO.FS.readBinFile (dir / s!"frame-{view}-2.bin")
+  let right ← IO.FS.readBinFile (dir / s!"frame-{view}-3.bin")
+  requireThat (left.size == width*height*8 && right.size == left.size) "incorrect frame sizes"
+  let groups := #["control", "escape", "crossing"]
+  let quotas := #[8, 32, 4]
+  let mut chosen : Std.HashSet Nat := {}
+  let mut data : Array (Array Nat) := #[]
+  for r in rows.extract 1 rows.size do
+    requireThat (r.size == 11 && groups.contains r[0]!) "malformed replay row"
+    let v ← (r.extract 1 r.size).mapM nat
+    let i := v[1]!*width+v[0]!
+    requireThat (v[0]! < width && v[1]! < height && !chosen.contains i) "invalid coordinate"
+    requireThat (frameWord left i == v[2]! && frameWord right i == v[3]!) "count mismatch"
+    chosen := chosen.insert i
+    data := data.push v
+  let bits := (data[0]!)[4]!
+  let costBits := max 1024 (bits+256)
+  let budget := min limit (max 1 (12000000*1024*1024 / (costBits*costBits)))
+  let mut populations := #[0, 0, 0]
+  let mut ranks : Std.HashMap Nat (Nat × Nat) := {}
+  for i in [:width*height] do
+    let a := frameWord left i
+    let b := frameWord right i
+    if max a b > limit then throw (IO.userError s!"out-of-range count at {i}")
+    let g := if a == b then 0 else if max a b < limit then 1 else 2
+    if chosen.contains i then ranks := ranks.insert i (g, populations[g]!)
+    populations := populations.modify g (·+1)
+  for g in [:groups.size] do
+    let pop := populations[g]!
+    let n := min pop quotas[g]!
+    let mut taken := 0
+    let mut unfinished := 0
+    let mut conflicts := 0
+    let mut exactTwo := 0
+    let mut exactThree := 0
+    let mut closerTwo := 0
+    let mut closerThree := 0
+    for k in [:data.size] do
+      if (rows[k+1]!)[0]! != groups[g]! then continue
+      let v := data[k]!
+      let i := v[1]!*width+v[0]!
+      let rank := (2*taken+1)*pop / (2*n)
+      requireThat (taken < n && ranks[i]? == some (g,rank) && v[9]! == pop) "bad raster rank"
+      let a := v[5]!
+      let b := v[6]!
+      requireThat (bits ≥ 256 && v[4]! == bits && v[7]! == budget && v[8]! == limit &&
+        max a b ≤ budget) "invalid MPIR budget"
+      taken := taken+1
+      match Construction.boundedPair limit budget a b with
+      | none =>
+        if a == b then unfinished := unfinished+1 else conflicts := conflicts+1
+      | some observed =>
+        let x := (Int.ofNat v[2]! - Int.ofNat observed).natAbs
+        let y := (Int.ofNat v[3]! - Int.ofNat observed).natAbs
+        if x == 0 then exactTwo := exactTwo+1
+        if y == 0 then exactThree := exactThree+1
+        if x < y then closerTwo := closerTwo+1
+        if y < x then closerThree := closerThree+1
+    requireThat (taken == n) "missing replay rows"
+    IO.println s!"{groups[g]!} population {pop} bits {bits} budget {budget} resolved {n-unfinished-conflicts}/{n} prefix {unfinished} conflict {conflicts} exact {exactTwo}/{exactThree} closer {closerTwo}/{closerThree}"
 
 def labels (path : System.FilePath) : IO Unit := do
   if !(← path.pathExists) then return
@@ -370,6 +454,7 @@ def main (args : List String) : IO Unit := do
   if rest == ["trials"] then
     PairStudy.candidates (path "pair")
     if ← (path "frame").pathExists then PairStudy.timing (path "frame") true
+    PairStudy.boundedLabels (System.FilePath.mk dir) view
     if ← (path "chains").pathExists then
       PairStudy.chains (path "chains")
       PairStudy.traces (path "steps") 100000 false

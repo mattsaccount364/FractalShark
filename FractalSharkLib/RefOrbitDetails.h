@@ -16,6 +16,15 @@ struct RefOrbitDetails {
     uint64_t LASize;
     std::string PerturbationAlg;
     HighPrecision ZoomFactor;
+    // Independent of the current selection and the lifetime of the cache.
+    std::string Generator;
+    size_t Generation{};
+    bool Imported{};
+    bool Cached{};
+    uint64_t WorkingBits{};
+    uint64_t ReplayAnchorBits{};
+    uint32_t ActiveLimbs{};
+    uint32_t StorageLimbs{};
 
     RefOrbitDetails()
         : InternalPeriodMaybeZero{}, CompressedIters{}, UncompressedIters{},

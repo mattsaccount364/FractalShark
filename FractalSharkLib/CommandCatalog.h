@@ -348,6 +348,7 @@ enum class FractalCommand : uint32_t {
     PaletteAuxDepthPrevious = 42017,
     PaletteDepthNext = 42018,
     RecalcClearAllSquareView = 42019,
+    CurrentSettings = 42020,
 };
 
 // Convert FractalCommand to the native command-id value used by menu dispatch.

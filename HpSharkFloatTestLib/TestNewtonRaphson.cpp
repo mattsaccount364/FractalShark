@@ -3,6 +3,7 @@
 #include "Tests.h"
 
 #include "BenchmarkTimer.h"
+#include "ConsoleLog.h"
 #include "DebugChecksumHost.h"
 #include "HDRFloat.h"
 #include "HighPrecision.h"
@@ -209,11 +210,8 @@ RunNewtonRaphsonTest(TestTracker &Tests,
     mpf_init(mpirDzdcR);
     mpf_init(mpirDzdcI);
 
-    mpf_t iterDiffZR, iterDiffZI, iterDiffDzdcR, iterDiffDzdcI;
-    mpf_init(iterDiffZR);
-    mpf_init(iterDiffZI);
-    mpf_init(iterDiffDzdcR);
-    mpf_init(iterDiffDzdcI);
+    mpf_t difference;
+    mpf_init(difference);
 
     // Tolerance for per-iteration comparison
     const int singleOpMargin = 98;
@@ -235,9 +233,9 @@ RunNewtonRaphsonTest(TestTracker &Tests,
     mpf_set_ui(tolerance, 1);
     mpf_div_2exp(tolerance, tolerance, toleranceBits);
 
-    bool allWithinTolerance = true;
+    bool cpuVerified = true;
+    bool gpuVerified = true;
     uint32_t replayed = 0;
-    bool gpuWithinTolerance = true;
     bool gpuCompletedPeriod = true;
     uint32_t hpConvergedIter = maxNewtonIters;
 
@@ -251,21 +249,49 @@ RunNewtonRaphsonTest(TestTracker &Tests,
     mpf_init(gpuDzdcR);
     mpf_init(gpuDzdcI);
 
-    mpf_t gpuDiffZR, gpuDiffZI, gpuDiffDzdcR, gpuDiffDzdcI;
-    mpf_init(gpuDiffZR);
-    mpf_init(gpuDiffZI);
-    mpf_init(gpuDiffDzdcR);
-    mpf_init(gpuDiffDzdcI);
-
-    const auto isWithinTolerance = [&](mpf_t diff, mpf_t reference) {
-        mpf_abs(absDiff, diff);
+    // MPIR and fused arithmetic round at different points. Near a root,
+    // |z| can be as small as the absolute rounding error, so a failed
+    // relative comparison needs an independent check of the recurrence.
+    const auto compareComponent = [&](const char *backend,
+                                      uint32_t iteration,
+                                      const char *component,
+                                      const mpf_t actual,
+                                      const mpf_t reference) {
+        mpf_sub(difference, actual, reference);
+        mpf_abs(absDiff, difference);
         mpf_abs(absRef, reference);
-        if (mpf_sgn(absRef) == 0) {
-            return mpf_cmp(absDiff, tolerance) <= 0;
+        const bool relative = mpf_sgn(absRef) != 0;
+        if (relative)
+            mpf_div(relError, absDiff, absRef);
+        const bool agrees = mpf_cmp(relative ? relError : absDiff, tolerance) <= 0;
+        if (!agrees) {
+            char message[256];
+            gmp_snprintf(
+                message,
+                sizeof(message),
+                "%s iter %u %s needs integer replay (MPIR %+.6Fe, diff %+.6Fe, %s tolerance 2^-%d)",
+                backend,
+                iteration,
+                component,
+                reference,
+                difference,
+                relative ? "relative" : "absolute",
+                toleranceBits);
+            FractalSharkLog::Write(message, __FILE__, __LINE__);
         }
-
-        mpf_div(relError, absDiff, absRef);
-        return mpf_cmp(relError, tolerance) <= 0;
+        return agrees;
+    };
+    const auto compareEndpoint = [&](const char *backend,
+                                     uint32_t iteration,
+                                     const mpf_t x,
+                                     const mpf_t y,
+                                     const mpf_t u,
+                                     const mpf_t v) {
+        bool agrees = compareComponent(backend, iteration, "z.real", x, mpirZR);
+        agrees &= compareComponent(backend, iteration, "z.imag", y, mpirZI);
+        agrees &= compareComponent(backend, iteration, "dzdc.real", u, mpirDzdcR);
+        agrees &= compareComponent(backend, iteration, "dzdc.imag", v, mpirDzdcI);
+        return agrees;
     };
 
     OrbitAudit audit(testParams.IsMpirEnabled() ? "mpirNewton" : "gpuNewton",
@@ -285,7 +311,7 @@ RunNewtonRaphsonTest(TestTracker &Tests,
                 launchParams, *hpCR, *hpCI, effectiveLimbs, testBase, it);
         }
 
-        // ---- MPIR inner loop (ground truth, gated on runtime MPIR selection) ----
+        // The independent MPIR baseline also drives the correction when enabled.
         HDRFloat<double> mpirD2r{}, mpirD2i{};
         if (testParams.IsMpirEnabled()) {
             BenchmarkTimer mpirTimer;
@@ -334,24 +360,6 @@ RunNewtonRaphsonTest(TestTracker &Tests,
             hpZI->HpGpuToMpf(zI);
             hpDzdcR->HpGpuToMpf(dzdcR);
             hpDzdcI->HpGpuToMpf(dzdcI);
-
-            // CPU-ref vs MPIR comparison
-            mpf_sub(iterDiffZR, zR, mpirZR);
-            mpf_sub(iterDiffZI, zI, mpirZI);
-            mpf_sub(iterDiffDzdcR, dzdcR, mpirDzdcR);
-            mpf_sub(iterDiffDzdcI, dzdcI, mpirDzdcI);
-            char buf[256];
-            gmp_snprintf(buf, sizeof(buf), "    CPU iter %u z_real diff:    %+.6Fe", it, iterDiffZR);
-            std::cout << buf << std::endl;
-            gmp_snprintf(buf, sizeof(buf), "    CPU iter %u dzdc_real diff: %+.6Fe", it, iterDiffDzdcR);
-            std::cout << buf << std::endl;
-
-            if (testParams.IsMpirEnabled()) {
-                allWithinTolerance &= isWithinTolerance(iterDiffZR, mpirZR);
-                allWithinTolerance &= isWithinTolerance(iterDiffZI, mpirZI);
-                allWithinTolerance &= isWithinTolerance(iterDiffDzdcR, mpirDzdcR);
-                allWithinTolerance &= isWithinTolerance(iterDiffDzdcI, mpirDzdcI);
-            }
         }
 
         // ---- Selected GPU reference inner loop (if TestGpu) — same c as MPIR ----
@@ -397,31 +405,24 @@ RunNewtonRaphsonTest(TestTracker &Tests,
                 audit.Pair("hostZ", it, mpirZR, mpirZI);
                 audit.Pair("hostD", it, mpirDzdcR, mpirDzdcI);
             }
-            // GPU vs MPIR comparison (only if MPIR ran)
-            if (testParams.IsMpirEnabled()) {
-                mpf_sub(gpuDiffZR, gpuZR, mpirZR);
-                mpf_sub(gpuDiffZI, gpuZI, mpirZI);
-                mpf_sub(gpuDiffDzdcR, gpuDzdcR, mpirDzdcR);
-                mpf_sub(gpuDiffDzdcI, gpuDzdcI, mpirDzdcI);
-                char buf[256];
-                gmp_snprintf(buf, sizeof(buf), "    GPU iter %u z_real diff:    %+.6Fe", it, gpuDiffZR);
-                std::cout << buf << std::endl;
-                gmp_snprintf(
-                    buf, sizeof(buf), "    GPU iter %u dzdc_real diff: %+.6Fe", it, gpuDiffDzdcR);
-                std::cout << buf << std::endl;
-                // As z approaches zero, ordinary absolute rounding error can
-                // dominate the entire residual. Preserve the MPIR diagnostic
-                // and require an exact integer replay on every disputed step.
-                const bool agrees = isWithinTolerance(gpuDiffZR, mpirZR) &&
-                                    isWithinTolerance(gpuDiffZI, mpirZI) &&
-                                    isWithinTolerance(gpuDiffDzdcR, mpirDzdcR) &&
-                                    isWithinTolerance(gpuDiffDzdcI, mpirDzdcI);
-                if (!agrees) {
-                    const FusedReplay replay(*hpCR, *hpCI, effectiveLimbs, period);
-                    const bool exact = replay.Matches(gpuZR, gpuZI, gpuDzdcR, gpuDzdcI);
-                    gpuWithinTolerance &= exact;
-                    ++replayed;
-                }
+        }
+
+        if (testParams.IsMpirEnabled()) {
+            const bool cpuAgrees =
+                !testParams.m_TestReferenceImpl || compareEndpoint("CPU", it, zR, zI, dzdcR, dzdcI);
+            const bool gpuAgrees =
+                !HpShark::TestGpu || compareEndpoint("GPU", it, gpuZR, gpuZI, gpuDzdcR, gpuDzdcI);
+            // Both paths implement the same fused arithmetic. If either
+            // disagrees, verify all four components of every participating
+            // endpoint against a single exact replay of this seed. Agreement
+            // between the two implementations alone cannot pass the test.
+            if (!cpuAgrees || !gpuAgrees) {
+                const FusedReplay replay(*hpCR, *hpCI, effectiveLimbs, period);
+                if (testParams.m_TestReferenceImpl)
+                    cpuVerified &= replay.Matches(zR, zI, dzdcR, dzdcI);
+                if constexpr (HpShark::TestGpu)
+                    gpuVerified &= replay.Matches(gpuZR, gpuZI, gpuDzdcR, gpuDzdcI);
+                ++replayed;
             }
         }
 
@@ -442,10 +443,10 @@ RunNewtonRaphsonTest(TestTracker &Tests,
             const HDRFloat<double> &useD2r = testParams.IsMpirEnabled() ? mpirD2r : gpuD2r;
             const HDRFloat<double> &useD2i = testParams.IsMpirEnabled() ? mpirD2i : gpuD2i;
 
-            HDRFloat<double> dzr_h(useDzdcR), dzi_h(useDzdcI);
-            HdrReduce(dzr_h);
-            HdrReduce(dzi_h);
-            HDRFloat<double> dzdcNorm = dzr_h.square() + dzi_h.square();
+            HDRFloat<double> slopeReal(useDzdcR), slopeImag(useDzdcI);
+            HdrReduce(slopeReal);
+            HdrReduce(slopeImag);
+            HDRFloat<double> dzdcNorm = slopeReal.square() + slopeImag.square();
             HdrReduce(dzdcNorm);
             if (dzdcNorm.getMantissa() == 0.0) {
                 std::cout << "    break: dzdcNorm==0" << std::endl;
@@ -514,12 +515,13 @@ RunNewtonRaphsonTest(TestTracker &Tests,
         std::cout << testName << ": converged after " << hpConvergedIter + 1 << " iterations\n";
     constexpr const char *cpuReferenceLabel = "CPU reference";
     if (testParams.IsMpirEnabled() && testParams.m_TestReferenceImpl)
-        std::cout << testName << ": " << cpuReferenceLabel << " per-iteration z/dzdc tolerance "
-                  << (allWithinTolerance ? "PASS" : "FAIL") << std::endl;
-    if (HpShark::TestGpu && testParams.IsMpirEnabled()) {
-        std::cout << testName << ": GPU per-iteration z/dzdc (integer replays=" << replayed << ") "
-                  << (gpuWithinTolerance && gpuCompletedPeriod ? "PASS" : "FAIL") << std::endl;
-    }
+        FractalSharkLog::LogLine(__FILE__, __LINE__)
+            << testName << ": CPU reference per-iteration z/dzdc (integer replays=" << replayed << ") "
+            << (cpuVerified ? "PASS" : "FAIL");
+    if (HpShark::TestGpu && testParams.IsMpirEnabled())
+        FractalSharkLog::LogLine(__FILE__, __LINE__)
+            << testName << ": GPU per-iteration z/dzdc (integer replays=" << replayed << ") "
+            << (gpuVerified && gpuCompletedPeriod ? "PASS" : "FAIL");
 
     // Always print the summary table (internal — no caller table needed)
     if (!perIterTimings.empty() && gpuCompletedPeriod)
@@ -541,11 +543,11 @@ RunNewtonRaphsonTest(TestTracker &Tests,
         std::string tolName = std::string(testName) + "_CpuPerIterTolerance";
         char tolStr[256];
         gmp_snprintf(tolStr, sizeof(tolStr), "2^-(exponent:%d)", toleranceBits);
-        if (allWithinTolerance) {
+        if (cpuVerified) {
             Tests.MarkSuccess(nullptr, testBase + 1, tolName);
         } else {
             Tests.MarkFailed(
-                nullptr, testBase + 1, tolName, "per-iteration diff exceeded tolerance", tolStr);
+                nullptr, testBase + 1, tolName, "CPU endpoint differs from exact fused replay", tolStr);
         }
     }
 
@@ -556,12 +558,12 @@ RunNewtonRaphsonTest(TestTracker &Tests,
             std::cout << "MPIR tolerance checks skipped (MPIR disabled).\n";
         char tolStr[256];
         gmp_snprintf(tolStr, sizeof(tolStr), "2^-(exponent:%d)", toleranceBits);
-        if (gpuCompletedPeriod && gpuWithinTolerance) {
+        if (gpuCompletedPeriod && gpuVerified) {
             Tests.MarkSuccess(nullptr, testBase + 2, tolName);
         } else {
             const char *message =
                 gpuCompletedPeriod
-                    ? "GPU disagrees with MPIR and exact fused replay"
+                    ? "GPU endpoint differs from exact fused replay"
                     : "GPU reference implementation did not complete the requested period";
             Tests.MarkFailed(nullptr, testBase + 2, tolName, message, tolStr);
         }
@@ -584,18 +586,11 @@ RunNewtonRaphsonTest(TestTracker &Tests,
     mpf_clear(mpirZI);
     mpf_clear(mpirDzdcR);
     mpf_clear(mpirDzdcI);
-    mpf_clear(iterDiffZR);
-    mpf_clear(iterDiffZI);
-    mpf_clear(iterDiffDzdcR);
-    mpf_clear(iterDiffDzdcI);
+    mpf_clear(difference);
     mpf_clear(gpuZR);
     mpf_clear(gpuZI);
     mpf_clear(gpuDzdcR);
     mpf_clear(gpuDzdcI);
-    mpf_clear(gpuDiffZR);
-    mpf_clear(gpuDiffZI);
-    mpf_clear(gpuDiffDzdcR);
-    mpf_clear(gpuDiffDzdcI);
     mpf_clear(tolerance);
     mpf_clear(absDiff);
     mpf_clear(absRef);

@@ -383,7 +383,7 @@ FusedAlignedPointwiseTransform(cooperative_groups::grid_group &grid,
     grid.sync();
 }
 
-template <class SharkFloatParams, class DigitPolicy>
+template <class SharkFloatParams>
 static __device__ SharkForceInlineReleaseOnly uint64_t
 PackMatrixCoefficient(cooperative_groups::grid_group &grid,
                       cooperative_groups::thread_block &block,
@@ -397,15 +397,15 @@ PackMatrixCoefficient(cooperative_groups::grid_group &grid,
                       uint32_t residualBitShift,
                       bool negative)
 {
-    if constexpr (HpShark::OrbitExecution<SharkFloatParams>::Wide) {
-        constexpr int digitBits = DigitPolicy::DigitBits;
+    if constexpr (SharkFloatParams::EnablePeriodicity) {
+        constexpr int digitBits = HpShark::ReferencePacking<SharkFloatParams>::DigitBits;
         if (plan.b == digitBits) {
             // Aligned bit reads clip both ends to the active precision, including
             // a short high coefficient and a partial low word after a shift.
             const int64_t bit = static_cast<int64_t>(inputBitOffset) +
                                 (static_cast<int64_t>(outputIndex) - coefficientShift) * digitBits -
                                 residualBitShift;
-            if constexpr (DigitPolicy::Balanced) {
+            if constexpr (HpShark::ReferencePacking<SharkFloatParams>::Balanced) {
                 // RadixWindow.change uses the preceding raw sign bit as carry-in.
                 // Read both in a single clipped window. The extra leading digit
                 // receives the last carry even when all its own bits are zero.
@@ -447,7 +447,7 @@ PackMatrixCoefficient(cooperative_groups::grid_group &grid,
                                          negative);
 }
 
-template <class SharkFloatParams, class DigitPolicy>
+template <class SharkFloatParams>
 static __device__ SharkForceInlineReleaseOnly void
 MatrixForwardPhase(cooperative_groups::grid_group &grid,
                    cooperative_groups::thread_block &block,
@@ -502,30 +502,30 @@ MatrixForwardPhase(cooperative_groups::grid_group &grid,
                 const uint32_t M = F * S;
                 const uint32_t inputIndex = Q * M + i * S + j;
                 if (canonicalInput) {
-                    rowReal[i] = PackMatrixCoefficient<SharkFloatParams, DigitPolicy>(
-                        grid,
-                        block,
-                        debugCombo,
-                        &zReal,
-                        plan,
-                        roots.InputScaleR,
-                        inputIndex,
-                        ignoredPrecisionBits,
-                        iterationPlan.ZRealCoefficientShift,
-                        iterationPlan.ZRealResidualBitShift,
-                        zReal.GetNegative());
-                    rowImag[i] = PackMatrixCoefficient<SharkFloatParams, DigitPolicy>(
-                        grid,
-                        block,
-                        debugCombo,
-                        &zImag,
-                        plan,
-                        roots.InputScaleR,
-                        inputIndex,
-                        ignoredPrecisionBits,
-                        iterationPlan.ZImagCoefficientShift,
-                        iterationPlan.ZImagResidualBitShift,
-                        zImag.GetNegative());
+                    rowReal[i] =
+                        PackMatrixCoefficient<SharkFloatParams>(grid,
+                                                                block,
+                                                                debugCombo,
+                                                                &zReal,
+                                                                plan,
+                                                                roots.InputScaleR,
+                                                                inputIndex,
+                                                                ignoredPrecisionBits,
+                                                                iterationPlan.ZRealCoefficientShift,
+                                                                iterationPlan.ZRealResidualBitShift,
+                                                                zReal.GetNegative());
+                    rowImag[i] =
+                        PackMatrixCoefficient<SharkFloatParams>(grid,
+                                                                block,
+                                                                debugCombo,
+                                                                &zImag,
+                                                                plan,
+                                                                roots.InputScaleR,
+                                                                inputIndex,
+                                                                ignoredPrecisionBits,
+                                                                iterationPlan.ZImagCoefficientShift,
+                                                                iterationPlan.ZImagResidualBitShift,
+                                                                zImag.GetNegative());
 
                 } else {
                     rowReal[i] = inputReal[inputIndex];
@@ -593,30 +593,30 @@ MatrixForwardPhase(cooperative_groups::grid_group &grid,
                 for (uint32_t i = rank; i < F; i += blockSize) {
                     const uint32_t inputIndex = Q * M + i * S + j;
                     if (canonicalInput) {
-                        rowReal[i] = PackMatrixCoefficient<SharkFloatParams, DigitPolicy>(
-                            grid,
-                            block,
-                            debugCombo,
-                            &zReal,
-                            plan,
-                            roots.InputScaleR,
-                            inputIndex,
-                            ignoredPrecisionBits,
-                            iterationPlan.ZRealCoefficientShift,
-                            iterationPlan.ZRealResidualBitShift,
-                            zReal.GetNegative());
-                        rowImag[i] = PackMatrixCoefficient<SharkFloatParams, DigitPolicy>(
-                            grid,
-                            block,
-                            debugCombo,
-                            &zImag,
-                            plan,
-                            roots.InputScaleR,
-                            inputIndex,
-                            ignoredPrecisionBits,
-                            iterationPlan.ZImagCoefficientShift,
-                            iterationPlan.ZImagResidualBitShift,
-                            zImag.GetNegative());
+                        rowReal[i] =
+                            PackMatrixCoefficient<SharkFloatParams>(grid,
+                                                                    block,
+                                                                    debugCombo,
+                                                                    &zReal,
+                                                                    plan,
+                                                                    roots.InputScaleR,
+                                                                    inputIndex,
+                                                                    ignoredPrecisionBits,
+                                                                    iterationPlan.ZRealCoefficientShift,
+                                                                    iterationPlan.ZRealResidualBitShift,
+                                                                    zReal.GetNegative());
+                        rowImag[i] =
+                            PackMatrixCoefficient<SharkFloatParams>(grid,
+                                                                    block,
+                                                                    debugCombo,
+                                                                    &zImag,
+                                                                    plan,
+                                                                    roots.InputScaleR,
+                                                                    inputIndex,
+                                                                    ignoredPrecisionBits,
+                                                                    iterationPlan.ZImagCoefficientShift,
+                                                                    iterationPlan.ZImagResidualBitShift,
+                                                                    zImag.GetNegative());
 
                     } else {
                         rowReal[i] = inputReal[inputIndex];
@@ -685,7 +685,7 @@ static __device__ SharkForceInlineReleaseOnly void MatrixPointwise(
     bool realProductEnabled,
     bool imagProductEnabled);
 
-template <class SharkFloatParams, class DigitPolicy>
+template <class SharkFloatParams>
 static __device__ SharkForceInlineReleaseOnly void
 MatrixCenterPhase(cooperative_groups::grid_group &grid,
                   cooperative_groups::thread_block &block,
@@ -748,30 +748,30 @@ MatrixCenterPhase(cooperative_groups::grid_group &grid,
 
                     for (uint32_t i = rank; i < F; i += blockSize) {
                         const uint32_t inputIndex = row * F + i;
-                        rowReal[i] = PackMatrixCoefficient<SharkFloatParams, DigitPolicy>(
-                            grid,
-                            block,
-                            debugCombo,
-                            &zReal,
-                            plan,
-                            roots.InputScaleR,
-                            inputIndex,
-                            ignoredPrecisionBits,
-                            iterationPlan.ZRealCoefficientShift,
-                            iterationPlan.ZRealResidualBitShift,
-                            zReal.GetNegative());
-                        rowImag[i] = PackMatrixCoefficient<SharkFloatParams, DigitPolicy>(
-                            grid,
-                            block,
-                            debugCombo,
-                            &zImag,
-                            plan,
-                            roots.InputScaleR,
-                            inputIndex,
-                            ignoredPrecisionBits,
-                            iterationPlan.ZImagCoefficientShift,
-                            iterationPlan.ZImagResidualBitShift,
-                            zImag.GetNegative());
+                        rowReal[i] =
+                            PackMatrixCoefficient<SharkFloatParams>(grid,
+                                                                    block,
+                                                                    debugCombo,
+                                                                    &zReal,
+                                                                    plan,
+                                                                    roots.InputScaleR,
+                                                                    inputIndex,
+                                                                    ignoredPrecisionBits,
+                                                                    iterationPlan.ZRealCoefficientShift,
+                                                                    iterationPlan.ZRealResidualBitShift,
+                                                                    zReal.GetNegative());
+                        rowImag[i] =
+                            PackMatrixCoefficient<SharkFloatParams>(grid,
+                                                                    block,
+                                                                    debugCombo,
+                                                                    &zImag,
+                                                                    plan,
+                                                                    roots.InputScaleR,
+                                                                    inputIndex,
+                                                                    ignoredPrecisionBits,
+                                                                    iterationPlan.ZImagCoefficientShift,
+                                                                    iterationPlan.ZImagResidualBitShift,
+                                                                    zImag.GetNegative());
                     }
                 }
                 block.sync();
@@ -891,30 +891,30 @@ MatrixCenterPhase(cooperative_groups::grid_group &grid,
                 for (uint32_t i = rank; i < F; i += blockSize) {
                     const uint32_t inputIndex = row * F + i;
                     if (canonicalInput) {
-                        rowReal[i] = PackMatrixCoefficient<SharkFloatParams, DigitPolicy>(
-                            grid,
-                            block,
-                            debugCombo,
-                            &zReal,
-                            plan,
-                            roots.InputScaleR,
-                            inputIndex,
-                            ignoredPrecisionBits,
-                            iterationPlan.ZRealCoefficientShift,
-                            iterationPlan.ZRealResidualBitShift,
-                            zReal.GetNegative());
-                        rowImag[i] = PackMatrixCoefficient<SharkFloatParams, DigitPolicy>(
-                            grid,
-                            block,
-                            debugCombo,
-                            &zImag,
-                            plan,
-                            roots.InputScaleR,
-                            inputIndex,
-                            ignoredPrecisionBits,
-                            iterationPlan.ZImagCoefficientShift,
-                            iterationPlan.ZImagResidualBitShift,
-                            zImag.GetNegative());
+                        rowReal[i] =
+                            PackMatrixCoefficient<SharkFloatParams>(grid,
+                                                                    block,
+                                                                    debugCombo,
+                                                                    &zReal,
+                                                                    plan,
+                                                                    roots.InputScaleR,
+                                                                    inputIndex,
+                                                                    ignoredPrecisionBits,
+                                                                    iterationPlan.ZRealCoefficientShift,
+                                                                    iterationPlan.ZRealResidualBitShift,
+                                                                    zReal.GetNegative());
+                        rowImag[i] =
+                            PackMatrixCoefficient<SharkFloatParams>(grid,
+                                                                    block,
+                                                                    debugCombo,
+                                                                    &zImag,
+                                                                    plan,
+                                                                    roots.InputScaleR,
+                                                                    inputIndex,
+                                                                    ignoredPrecisionBits,
+                                                                    iterationPlan.ZImagCoefficientShift,
+                                                                    iterationPlan.ZImagResidualBitShift,
+                                                                    zImag.GetNegative());
 
                     } else {
                         rowReal[i] = inputReal[inputIndex];
@@ -1024,7 +1024,6 @@ MatrixInversePhase(cooperative_groups::grid_group &grid,
                    uint32_t previousF,
                    uint32_t previousBits,
                    bool finalPhase,
-                   uint32_t realCoefficientCount,
                    HpSharkReferencePackedCarryPrefixDescriptor *SharkRestrict carryDescriptors,
                    uint32_t carryCount,
                    uint32_t carryCapacity,
@@ -1032,16 +1031,6 @@ MatrixInversePhase(cooperative_groups::grid_group &grid,
                    uint32_t activeN,
                    const uint64_t *SharkRestrict rootCache)
 {
-    // Each final output has one writer. That same lane removes the folded
-    // tail before the normal inverse publication barrier and signed lift.
-    const auto unfoldOrigin = [&](uint32_t index) {
-        if constexpr (HpShark::OrbitExecution<SharkFloatParams>::Cyclic) {
-            if (realCoefficientCount > activeN && index == 0u) {
-                outputReal[0] = SubPSerial(outputReal[0], outputReal[activeN]);
-                outputImag[0] = SubPSerial(outputImag[0], outputImag[activeN]);
-            }
-        }
-    };
     if (finalPhase) {
         InitializeCarryPrefixTransformsDLB<SharkFloatParams>(
             grid, block, carryCount, carryCapacity, carryDescriptors, carryPrefixShared);
@@ -1122,8 +1111,6 @@ MatrixInversePhase(cooperative_groups::grid_group &grid,
                 if (finalPhase) {
                     outputReal[i * S + J] = realValue;
                     outputImag[i * S + J] = imagValue;
-
-                    unfoldOrigin(i * S + J);
                 } else {
                     const uint32_t newJ = i * S + J;
                     outputReal[newJ * P + Q] = realValue;
@@ -1177,8 +1164,6 @@ MatrixInversePhase(cooperative_groups::grid_group &grid,
                     for (uint32_t i = rank; i < F; i += blockSize) {
                         outputReal[i * S + J] = rowReal[i];
                         outputImag[i * S + J] = rowImag[i];
-
-                        unfoldOrigin(i * S + J);
                     }
                 } else {
                     const uint32_t previousQ = Q % previousF;
@@ -1221,7 +1206,7 @@ MatrixInversePhase(cooperative_groups::grid_group &grid,
     grid.sync();
 }
 
-template <class SharkFloatParams, class DigitPolicy>
+template <class SharkFloatParams>
 static __device__ SharkForceInlineReleaseOnly void
 MatrixReferenceNtt(cooperative_groups::grid_group &grid,
                    cooperative_groups::thread_block &block,
@@ -1241,30 +1226,6 @@ MatrixReferenceNtt(cooperative_groups::grid_group &grid,
     // The pointwise Montgomery product and unnormalized inverse therefore yield standard residues.
     // Final inverse stores must not apply Ninv again.
     const uint32_t activeN = static_cast<uint32_t>(plan.N);
-    if constexpr (HpShark::OrbitExecution<SharkFloatParams>::Cyclic) {
-        if (iterationPlan.RealCoefficientCount > activeN && grid.thread_rank() == 0u) {
-            // Products.singleton_tail. Both operands end at or before N/2.
-            // Slot N is outside every transform tile but inside the original
-            // allocation of at least 2N words. The forward barrier publishes it.
-            const auto top = [&](const auto &value, uint32_t shift, uint32_t residual) {
-                const int64_t start = static_cast<int64_t>(workspace.IgnoredPrecisionBits) +
-                                      (static_cast<int64_t>(activeN / 2u) - shift) * 16ll - residual;
-                const int64_t digit = ReadAlignedBits(value, workspace.IgnoredPrecisionBits, start, 16);
-                return value.GetNegative() ? -digit : digit;
-            };
-            // Each magnitude is below 4*65536^2, including both cross terms.
-            const auto residue = [](int64_t term) {
-                return term < 0 ? SharkNTT::MagicPrime - static_cast<uint64_t>(-term)
-                                : static_cast<uint64_t>(term);
-            };
-            const int64_t x =
-                top(zReal, iterationPlan.ZRealCoefficientShift, iterationPlan.ZRealResidualBitShift);
-            const int64_t y =
-                top(zImag, iterationPlan.ZImagCoefficientShift, iterationPlan.ZImagResidualBitShift);
-            workspace.RealOutput[activeN] = residue(x * x - y * y);
-            workspace.ImagOutput[activeN] = residue(2 * x * y);
-        }
-    }
     const uint32_t stages = static_cast<uint32_t>(plan.stages);
     const uint32_t bitsPerDimension = MatrixDimensionBitsPerDimension<TransformWidth>(sharedMemoryBytes);
     const uint32_t dimensionCount = MatrixDimensionCount<TransformWidth>(stages, bitsPerDimension);
@@ -1277,7 +1238,7 @@ MatrixReferenceNtt(cooperative_groups::grid_group &grid,
         PrepareMatrixRootCache(block, sharedData, rootCacheOffsetWords, roots, iterationPlan.PlanSlot);
     // The decision is uniform and stable for this plan slot throughout the
     // cooperative launch. Cached diagonals assume the canonical split.
-    const bool retile = HpShark::OrbitExecution<SharkFloatParams>::Retile &&
+    const bool retile = SharkFloatParams::EnablePeriodicity &&
                         PreferReversedMatrixSplit<TransformWidth>(activeN, stages, dimensionCount);
     const auto bitsAt = [&](uint32_t dimension) {
         return MatrixDimensionBits(stages, dimensionCount, retile ? 1u - dimension : dimension);
@@ -1309,28 +1270,27 @@ MatrixReferenceNtt(cooperative_groups::grid_group &grid,
         const uint32_t P = 1u << prefixBits;
         const uint32_t S = activeN / (P * F);
         const bool oddPhase = (dimension & 1u) != 0u;
-        MatrixForwardPhase<SharkFloatParams, DigitPolicy>(
-            grid,
-            block,
-            debugCombo,
-            sharedData,
-            plan,
-            roots,
-            zReal,
-            zImag,
-            iterationPlan,
-            oddPhase ? workspace.RealOutput : workspace.ZReal,
-            oddPhase ? workspace.ImagOutput : workspace.ZImag,
-            oddPhase ? workspace.ZReal : workspace.RealOutput,
-            oddPhase ? workspace.ZImag : workspace.ImagOutput,
-            activeN,
-            F,
-            P,
-            S,
-            workspace.IgnoredPrecisionBits,
-            dimension == 0u,
-            rootCache,
-            dimension == 0u && diagonalCacheEnabled);
+        MatrixForwardPhase<SharkFloatParams>(grid,
+                                             block,
+                                             debugCombo,
+                                             sharedData,
+                                             plan,
+                                             roots,
+                                             zReal,
+                                             zImag,
+                                             iterationPlan,
+                                             oddPhase ? workspace.RealOutput : workspace.ZReal,
+                                             oddPhase ? workspace.ImagOutput : workspace.ZImag,
+                                             oddPhase ? workspace.ZReal : workspace.RealOutput,
+                                             oddPhase ? workspace.ZImag : workspace.ImagOutput,
+                                             activeN,
+                                             F,
+                                             P,
+                                             S,
+                                             workspace.IgnoredPrecisionBits,
+                                             dimension == 0u,
+                                             rootCache,
+                                             dimension == 0u && diagonalCacheEnabled);
     }
 
     const uint32_t centerDimension = dimensionCount - 1u;
@@ -1343,7 +1303,7 @@ MatrixReferenceNtt(cooperative_groups::grid_group &grid,
     const bool centerInputOdd = (centerPhase & 1u) != 0u;
     const bool centerCanonical = dimensionCount == 1u;
     const bool initializeCarry = dimensionCount == 1u;
-    MatrixCenterPhase<SharkFloatParams, DigitPolicy>(
+    MatrixCenterPhase<SharkFloatParams>(
         grid,
         block,
         debugCombo,
@@ -1400,7 +1360,6 @@ MatrixReferenceNtt(cooperative_groups::grid_group &grid,
             previousF,
             previousBits,
             finalPhase,
-            iterationPlan.RealCoefficientCount,
             reinterpret_cast<HpSharkReferencePackedCarryPrefixDescriptor *>(carryDescriptors),
             iterationPlan.LimbCount,
             workspace.ActiveMaxFusedLimbs,

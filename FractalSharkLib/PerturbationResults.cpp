@@ -2768,20 +2768,6 @@ MaxIntermediateOrbitCompressor<IterType, T, PExtras>::~MaxIntermediateOrbitCompr
 
 template <typename IterType, class T, PerturbExtras PExtras>
 void
-MaxIntermediateOrbitCompressor<IterType, T, PExtras>::WriteResultsForTesting()
-{
-    // Iterate over the intermediate results, convert to HdrFloat, and write to file.
-    // Use GetUncompressedReuseEntries
-    std::ofstream out("uncompressedReuseEntries.txt");
-    for (size_t i = 0; i < results.m_ReuseX.size(); i++) {
-        out << "m_ReuseX[" << i << "]: " << HdrToString<false>(results.m_ReuseX[i]) << std::endl;
-        out << "m_ReuseY[" << i << "]: " << HdrToString<false>(results.m_ReuseY[i]) << std::endl;
-        out << "m_ReuseIndices[" << i << "]: " << results.m_ReuseIndices[i] << std::endl;
-    }
-}
-
-template <typename IterType, class T, PerturbExtras PExtras>
-void
 MaxIntermediateOrbitCompressor<IterType, T, PExtras>::MaybeAddCompressedIteration(const mpf_t incomingZx,
                                                                                   const mpf_t incomingZy,
                                                                                   IterTypeFull index)
@@ -3012,11 +2998,6 @@ MaxIntermediateOrbitCompressor<IterType, T, PExtras>::CompleteResults()
     assert(PhaseDone == 2);
     results.AddUncompressedReusedEntry(Dzx, Dzy, ~0ull);
     results.m_Rebases.push_back(~0ull);
-
-    constexpr bool EnableWriteResultsForTesting = true;
-    if constexpr (EnableWriteResultsForTesting) {
-        WriteResultsForTesting();
-    }
 }
 
 #define InstantiateMaxIntermediateOrbitCompressor(T, PExtras)                                           \

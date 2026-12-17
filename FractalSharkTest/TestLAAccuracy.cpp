@@ -1,3 +1,4 @@
+#include "../FractalSharkGpuLib/CompressedOrbit.h"
 #include "../FractalSharkGpuLib/LAv3Step.h"
 #include "Fractal.h"
 #include "LAReference.h"
@@ -954,6 +955,85 @@ MeasureBuild(const std::filesystem::path &directory,
 } // namespace
 
 namespace {
+// The production cursor accepts an indexable view. Check the physical
+// address before fetching, including the case where logical successors
+// remain but the last real waypoint has already been consumed.
+template <class T> struct CheckedWaypoints {
+    const GPUReferenceIter<T, PerturbExtras::SimpleCompression> *m_Data;
+    size_t m_Size;
+    const auto &
+    operator[](size_t i) const
+    {
+        ASSERT_TRUE(i < m_Size);
+        return m_Data[i];
+    }
+};
+
+template <class I, class M>
+void
+CheckCompressedCursor()
+{
+    using T = HDRFloat<M>;
+    const T cx{0.25f}, cy{0.125f};
+    constexpr I entries = 12;
+    for (const auto &slots : {std::vector<I>{0}, std::vector<I>{0, 3, 4, 8}, std::vector<I>{0, 11}}) {
+        std::vector<GPUReferenceIter<T, PerturbExtras::SimpleCompression>> points;
+        std::vector<std::pair<T, T>> decoded;
+        T x{}, y{};
+        for (I i = 0; i < entries; ++i) {
+            if (std::ranges::find(slots, i) != slots.end()) {
+                // Reset to a distinct exact dyadic to catch skipped anchors.
+                x = T{static_cast<M>(i) / M{32}};
+                y = T{-static_cast<M>(i) / M{64}};
+                points.emplace_back(x, y, static_cast<IterTypeFull>(i));
+            }
+            decoded.emplace_back(x, y);
+            const auto oldX = x;
+            x = x * x - y * y + cx;
+            HdrReduce(x);
+            y = T{2} * oldX * y + cy;
+            HdrReduce(y);
+        }
+        CheckedWaypoints<T> table{points.data(), points.size()};
+        const auto stored = static_cast<I>(points.size());
+        FractalShark::CompressedOrbitCursor<I, T> cursor;
+        for (I start = entries; start > 0; --start) {
+            cursor.Seek(table, stored, entries, start - 1, cx, cy);
+            for (I i = start - 1; i < entries; ++i) {
+                const auto &[real, imag] = decoded[i];
+                ASSERT_EQ(cursor.Index, i);
+                ASSERT_EQ(cursor.NextSlot,
+                          static_cast<I>(std::ranges::upper_bound(slots, i) - slots.begin()));
+                ASSERT_TRUE(cursor.zx.getExp() == real.getExp() &&
+                            cursor.zx.getMantissa() == real.getMantissa() &&
+                            cursor.zy.getExp() == imag.getExp() &&
+                            cursor.zy.getMantissa() == imag.getMantissa());
+                if (i + 1 < entries)
+                    cursor.Advance(table, stored, cx, cy);
+            }
+        }
+    }
+    // A virtual table reaches the high half of the index range without
+    // allocating billions of entries. CompressionIndex has 63 usable bits.
+    constexpr I count = (std::numeric_limits<I>::max)() >> (sizeof(I) == 8 ? 1 : 0);
+    const auto virtualTable = [](I slot) {
+        return GPUReferenceIter<T, PerturbExtras::SimpleCompression>{
+            T{}, T{}, static_cast<IterTypeFull>(slot)};
+    };
+    struct Dense {
+        decltype(virtualTable) m_Point;
+        auto
+        operator[](I slot) const
+        {
+            return m_Point(slot);
+        }
+    };
+    FractalShark::CompressedOrbitCursor<I, T> cursor;
+    cursor.Seek(Dense{virtualTable}, count, count, count - 1, cx, cy);
+    ASSERT_EQ(cursor.NextSlot, count);
+    ASSERT_EQ(cursor.Index, count - 1);
+}
+
 // Materialize the exact host descriptor used for InitializePerturb.
 // In the gap after the final stored waypoint a sequential reader must
 // advance arithmetically. No sentinel at index GetCompressedSize() is
@@ -988,32 +1068,24 @@ TraceCompressedOrbit(std::ostream &out, unsigned view, IterType cappedAt)
     const auto *points = descriptor.GetFullOrbit();
     ASSERT_EQ(points[0].u.f.CompressionIndex, 0ull);
     RuntimeDecompressor<IterType, HDRFloat<T>, extras> reader{*source};
-    auto x = points[0].x;
-    auto y = points[0].y;
-    size_t next = 1;
+    CheckedWaypoints<HDRFloat<T>> table{points, static_cast<size_t>(stored)};
+    FractalShark::CompressedOrbitCursor<IterType, HDRFloat<T>> cursor;
+    cursor.Seek(
+        table, static_cast<IterType>(stored), count, 0, source->GetOrbitXLow(), source->GetOrbitYLow());
     size_t afterLast = 0;
     for (IterType i = 1; i < count; ++i) {
-        if (next < stored && points[next].u.f.CompressionIndex == i) {
-            x = points[next].x;
-            y = points[next].y;
-            ++next;
-        } else {
-            if (next == stored)
-                ++afterLast;
-            const auto oldX = x;
-            x = x * x - y * y + source->GetOrbitXLow();
-            HdrReduce(x);
-            y = HDRFloat<T>{2} * oldX * y + source->GetOrbitYLow();
-            HdrReduce(y);
-        }
-
+        if (cursor.NextSlot == stored)
+            ++afterLast;
+        cursor.Advance(
+            table, static_cast<IterType>(stored), source->GetOrbitXLow(), source->GetOrbitYLow());
         HDRFloat<T> actualX, actualY;
         reader.GetCompressedComplex(i, actualX, actualY);
-        ASSERT_TRUE(x.getExp() == actualX.getExp() && y.getExp() == actualY.getExp());
-        ASSERT_TRUE(x.getMantissa() == actualX.getMantissa() &&
-                    y.getMantissa() == actualY.getMantissa());
+        ASSERT_EQ(cursor.Index, i);
+        ASSERT_TRUE(cursor.zx.getExp() == actualX.getExp() && cursor.zy.getExp() == actualY.getExp());
+        ASSERT_TRUE(cursor.zx.getMantissa() == actualX.getMantissa() &&
+                    cursor.zy.getMantissa() == actualY.getMantissa());
     }
-    ASSERT_EQ(next, stored);
+    ASSERT_EQ(cursor.NextSlot, stored);
     const auto last = points[stored - 1].u.f.CompressionIndex;
     ASSERT_EQ(last + afterLast + 1, count);
     out << view << ' ' << std::numeric_limits<IterType>::digits << ' ' << cappedAt << ' '
@@ -1022,6 +1094,14 @@ TraceCompressedOrbit(std::ostream &out, unsigned view, IterType cappedAt)
     return afterLast;
 }
 } // namespace
+
+TEST(LAAccuracy_CompressedCursor)
+{
+    CheckCompressedCursor<uint32_t, float>();
+    CheckCompressedCursor<uint32_t, double>();
+    CheckCompressedCursor<uint64_t, float>();
+    CheckCompressedCursor<uint64_t, double>();
+}
 
 TEST(LAAccuracy_CompressedTail)
 {
@@ -1076,6 +1156,8 @@ struct Publication {
     HDRFloat<double> m_TowardZero;
     HDRFloat<double> m_Window;
     HDRFloat<double> m_Nearest;
+    HDRFloat<double> m_Repaired;
+    bool m_InspectedTail{};
 };
 
 // An independent integer projection. Keep 53 bits of magnitude, then
@@ -1105,7 +1187,21 @@ Project(const Integer &value, int bits)
         HdrReduce(out);
         return out;
     };
-    return {sample(false), sample(round(width - 64)), sample(round(0))};
+    // A 64-bit window has eleven low bits below the binary64 significand.
+    // Only an even significand at exactly half can change when the omitted
+    // magnitude is nonzero. Inspect the tail only for that bit pattern.
+    // Use divisibility, independent of the full oracle's scan for a set bit.
+    constexpr unsigned windowBits = 64;
+    constexpr unsigned discarded = windowBits - std::numeric_limits<double>::digits;
+    constexpr unsigned evenHalf = 1u << (discarded - 1);
+    constexpr unsigned lowMaskModulus = 1u << (discarded + 1);
+    const unsigned outside = width - windowBits;
+    Integer window;
+    mpz_fdiv_q_2exp(window, magnitude, outside);
+    const bool inspect = outside && mpz_fdiv_ui(window, lowMaskModulus) == evenHalf;
+    const bool repair = inspect && !mpz_divisible_2exp_p(magnitude, outside);
+    const bool increment = round(outside);
+    return {sample(false), sample(increment), sample(round(0)), sample(increment || repair), inspect};
 }
 
 bool
@@ -1250,23 +1346,29 @@ TEST(LAAccuracy_RoundingTies)
             Integer a{x};
             if (negative)
                 mpz_neg(a, a);
-            return Project(a, fractionalBits);
+            const auto result = Project(a, fractionalBits);
+            ASSERT_TRUE(SamePublished(result.m_Repaired, result.m_Nearest));
+            return result;
         };
         const auto even = project();
+        ASSERT_TRUE(even.m_InspectedTail);
         ASSERT_TRUE(SamePublished(even.m_TowardZero, even.m_Window));
         ASSERT_TRUE(SamePublished(even.m_Nearest, even.m_Window));
         mpz_setbit(x, 0);
         const auto outside = project();
+        ASSERT_TRUE(outside.m_InspectedTail);
         ASSERT_TRUE(SamePublished(outside.m_Window, even.m_Window));
         ASSERT_FALSE(SamePublished(outside.m_Window, outside.m_Nearest));
         mpz_setbit(x, bottomWindowBit);
         const auto inside = project();
+        ASSERT_FALSE(inside.m_InspectedTail);
         ASSERT_TRUE(SamePublished(inside.m_Window, outside.m_Nearest));
         ASSERT_TRUE(SamePublished(inside.m_Nearest, inside.m_Window));
         mpz_clrbit(x, 0);
         mpz_clrbit(x, bottomWindowBit);
         mpz_setbit(x, halfBit + 1);
         const auto odd = project();
+        ASSERT_FALSE(odd.m_InspectedTail);
         ASSERT_TRUE(SamePublished(odd.m_TowardZero, inside.m_Window));
         ASSERT_FALSE(SamePublished(odd.m_Window, odd.m_TowardZero));
         ASSERT_TRUE(SamePublished(odd.m_Window, odd.m_Nearest));
@@ -1308,12 +1410,14 @@ TEST(LAAccuracy_ProjectedRows)
     // in this control so a change of representation is visible on its own.
     HostOrbit canonical{AddPointOptions::DontSave, 0};
     HostOrbit window{AddPointOptions::DontSave, 0}, nearest{AddPointOptions::DontSave, 0};
-    size_t rounded{}, mismatches{};
+    size_t rounded{}, mismatches{}, inspected{};
     std::ofstream components{directory / "projection.txt"};
     components << "index component truncated window nearest exponent\n";
     const auto observe =
         [&](uint32_t index, char component, const Publication &quote, HDRFloat<double> native) {
             ASSERT_TRUE(SamePublished(native, quote.m_TowardZero));
+            ASSERT_TRUE(SamePublished(quote.m_Repaired, quote.m_Nearest));
+            inspected += quote.m_InspectedTail;
             rounded += !SamePublished(quote.m_TowardZero, quote.m_Window);
             if (!SamePublished(quote.m_Window, quote.m_Nearest)) {
                 ++mismatches;
@@ -1338,6 +1442,12 @@ TEST(LAAccuracy_ProjectedRows)
     // original publication study, without assuming either frame correct.
     ASSERT_EQ(rounded, 116478u);
     ASSERT_EQ(mismatches, 72u);
+    ASSERT_TRUE(inspected >= mismatches);
+    std::ofstream summary{directory / "tail-checks.txt"};
+    summary << "components inspected corrected unresolved\n"
+            << 2 * (AnchorLength + 1) << ' ' << inspected << ' ' << mismatches << " 0\n";
+    summary.close();
+    ASSERT_TRUE(summary.good());
     components.close();
     ASSERT_TRUE(components.good());
     ReplayPublication(directory, samples, box, *actual, *actual, "truncate");

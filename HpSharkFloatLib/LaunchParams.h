@@ -8,28 +8,12 @@
 namespace HpShark {
 
 namespace Columns {
-// Session dispatch is host-only. Complete and guarded kernels are separate
-// instantiations. Only the complete product participates in automatic routing.
-enum class Product { Automatic, Transform, Complete, Guarded };
+// Auto dispatches once per session. Both forced engines are explicit user choices.
+enum class Product { Automatic, Transform, Complete };
 } // namespace Columns
 
-// A diagnostic session always receives all operands. The production
-// consumers can use a smaller readback when their host policy permits it.
-enum class ReferenceConsumer { Diagnostic, Render, Newton };
-enum class OrbitReadback { Full, PublishedOnly };
+enum class ReferenceConsumer { Render, Newton };
 enum class OrbitTables { Fresh, Reuse };
-
-struct ClassicOrbitHostPolicy {
-    static constexpr auto Readback = OrbitReadback::Full;
-    static constexpr auto Tables = OrbitTables::Fresh;
-};
-struct PublishedOrbitHostPolicy : ClassicOrbitHostPolicy {
-    static constexpr auto Readback = OrbitReadback::PublishedOnly;
-};
-struct ReusingOrbitHostPolicy : ClassicOrbitHostPolicy {
-    static constexpr auto Tables = OrbitTables::Reuse;
-};
-template <class P> struct ReferenceOrbitHostPolicyFor : ClassicOrbitHostPolicy {};
 
 // One owner per sequential refinement. The concrete parameter specialization
 // and CUDA resources stay private to HpSharkFloatLib.

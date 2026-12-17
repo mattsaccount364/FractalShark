@@ -168,6 +168,9 @@ example :
 #print axioms Reuse.too_large
 
 #print axioms Publication.project
+#print axioms Publication.mask
+#print axioms Publication.guarded_exact
+#print axioms Publication.missing_bit
 #print axioms Publication.strict
 #print axioms Publication.closest
 #print axioms Publication.encoding
@@ -204,6 +207,9 @@ example :
 #print axioms TailStream.advance
 #print axioms TailStream.readIndex
 #print axioms TailStream.many
+#print axioms TailStream.midpoint
+#print axioms TailStream.upper_correct
+#print axioms TailStream.searched_span
 #print axioms TailStream.lookahead
 #print axioms TailStream.uncovered
 #print axioms TailStream.finalGap

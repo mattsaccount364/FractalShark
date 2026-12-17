@@ -18,29 +18,32 @@ TEST(GpuPrecision_StorageAndEffectiveLimits)
         // Guard against promoting just one benchmark instantiation. Shape
         // eligibility belongs to the plan, never to a view or a typedef.
         const auto regular = []<class P> {
-            static_assert(std::is_base_of_v<HpShark::PipelinedWideOrbitPolicy,
-                                            HpShark::ReferenceOrbitPolicyFor<P>>);
-            static_assert(HpShark::OrbitExecution<P>::MinimumLength ==
+            static_assert(P::EnablePeriodicity);
+            static_assert(std::is_same_v<HpSharkIterationSlot<P>, HpSharkRenderSlot>);
+            static_assert(sizeof(HpSharkReferenceWorkspace<P>::Iterations) ==
+                          2 * sizeof(HpSharkRenderSlot));
+            static_assert(HpShark::ReferencePacking<P>::MinimumLength ==
                           HpSharkReferenceWorkspace<P>::MinFusedN);
-            constexpr auto length = HpShark::OrbitExecution<P>::MinimumLength;
-            // The signed encoding remains available in the test control.
-            // Production can select it only above the single-block limit.
+            constexpr auto length = HpShark::ReferencePacking<P>::MinimumLength;
+            // The signed matrix encoding is available at these lengths.
+            // The packing guard excludes single-block centers at launch.
             constexpr bool signedMatrix = length > 1024u && length <= 32768u;
-            static_assert(HpShark::OrbitExecution<P>::WideThreshold ==
+            static_assert(HpShark::ReferencePacking<P>::WideThreshold ==
                           HpShark::TwoWayMatrix::SingleBlockLimit);
-            static_assert((length > HpShark::OrbitExecution<P>::WideThreshold) == (length >= 4096u));
-            static_assert(HpShark::OrbitExecution<P>::Balanced == signedMatrix);
+            static_assert((length > HpShark::ReferencePacking<P>::WideThreshold) == (length >= 4096u));
+            static_assert(HpShark::ReferencePacking<P>::Balanced == signedMatrix);
             if constexpr (signedMatrix) {
-                static_assert(HpShark::OrbitExecution<P>::DigitBits == 25u);
-                static_assert(HpShark::ReferenceDigitBounds<HpShark::OrbitExecution<P>>::MaxDigits ==
-                              16383u);
+                static_assert(HpShark::ReferencePacking<P>::DigitBits == 25u);
+                static_assert(HpShark::ReferencePacking<P>::MaxDigits == 16383u);
             }
         };
         DispatchByLimbCount<SharkParamsBaseFamily>(storage, regular);
         DispatchByLimbCount<SharkParamsDblFamily>(storage, regular);
         DispatchByLimbCount<SharkParamsDbfFamily>(storage, regular);
         DispatchByLimbCount<SharkParamsNRFamily>(storage, []<class P> {
-            static_assert(!HpShark::NewtonExecution<P>::Pipeline && !HpShark::NewtonExecution<P>::Wide);
+            static_assert(P::EnableNewtonRaphson);
+            static_assert(sizeof(HpSharkNewtonWorkspace<P>::Iteration) ==
+                          sizeof(HpSharkNewtonIterationPlan));
         });
         ASSERT_TRUE(IsSupportedLimbCount(storage));
         ASSERT_FALSE(IsSupportedLimbCount(storage + 1));
@@ -131,11 +134,10 @@ CheckReferenceBucket(uint32_t limbs, const std::string &caseId)
         // compare every published sample to the full-width golden path.
         // The centered bound can be tighter than the transform half-length.
         // Reserve a column for the final carry before converting to words.
-        constexpr auto maxDigits =
-            HpShark::ReferenceDigitBounds<HpShark::OrbitExecution<Params>>::MaxDigits;
+        constexpr auto maxDigits = HpShark::ReferencePacking<Params>::MaxDigits;
         const auto room = static_cast<uint32_t>(maxDigits < limbs ? maxDigits : limbs);
-        const auto edge = HpShark::OrbitExecution<Params>::DigitBits *
-                          (room - static_cast<uint32_t>(HpShark::OrbitExecution<Params>::Balanced)) /
+        const auto edge = HpShark::ReferencePacking<Params>::DigitBits *
+                          (room - static_cast<uint32_t>(HpShark::ReferencePacking<Params>::Balanced)) /
                           32u;
         for (const auto active : {MinimumEffectiveLimbs(limbs), edge, edge + 1u}) {
             HpShark::GpuOrbitSession<Params> candidate{HpShark::LaunchParams{0, 0},

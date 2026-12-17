@@ -46,7 +46,13 @@ protected:
     virtual void OnWindowed() = 0;
     virtual void OnWindowedSq() = 0;
     virtual void OnMinimize() = 0;
-    virtual void OnCurPos() = 0;
+    virtual void ShowRenderDetails(const char *title, const std::string &body) = 0;
+    // Host-driven presenters can display reference progress while the caller
+    // waits for a specific recalculation. Win32 has its own GL thread.
+    virtual void
+    PumpDetailsWait()
+    {
+    }
     virtual void OnExit() = 0;
 
     virtual void OnSaveLocation() = 0;
@@ -76,10 +82,7 @@ private:
     void OnLaThresholdScaleDecrease();
     void OnLaPeriodDetectionIncrease();
     void OnLaPeriodDetectionDecrease();
-    void OnRecalcCurrentCopyDetails();
-    void OnRecalcClearMediumCopyDetails();
-    void OnRecalcClearAllCopyDetails();
-    void OnRecalcClearLaCopyDetails();
+    void OnDetails(FractalCommand command);
     void OnIntermediateCompressionIncrease();
     void OnIntermediateCompressionDecrease();
     void OnLowCompressionIncrease();

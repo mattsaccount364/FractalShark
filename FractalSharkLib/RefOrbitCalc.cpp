@@ -1,5 +1,6 @@
 #include "stdafx.h"
 #include "JuliaOrbitView.h"
+#include "OrbitProgress.h"
 
 #include "AbortMonitor.h"
 #include "ConsoleLog.h"
@@ -155,6 +156,18 @@ InitCpuReferenceOperands(mp_bitcnt_t bits, Operands &...operands)
     } else {
         (mpf_init2(operands, bits), ...);
     }
+}
+
+// Record MPIR's actual allocation after rounding, including the separate
+// source and working widths when replaying a higher precision anchor.
+template <class Results>
+void
+RecordCpuPrecision(Results &results, mp_bitcnt_t working, mp_bitcnt_t anchor)
+{
+    auto origin = results.GetReferencePrecisionKey();
+    origin.WorkingBits = working;
+    origin.ReplayAnchorBits = anchor;
+    results.SetReferencePrecisionKey(origin);
 }
 
 template <class Results>
@@ -325,16 +338,16 @@ template <typename IterType, class T, PerturbExtras PExtras>
 void
 RefOrbitCalc::OptimizeMemory()
 {
-    const size_t OMGAlotOfMemory = m_CommitLimitInBytes / 2;
+    const size_t evictionThreshold = m_CommitLimitInBytes / 2;
 
-    if (OMGAlotOfMemory == 0) {
+    if (evictionThreshold == 0) {
         return;
     }
 
     auto commitCharge = Environment::ProcessCommitChargeBytes();
 
     // Clear out the memory if the type of the orbit is different from the currently selected algorithm.
-    if (commitCharge > OMGAlotOfMemory) {
+    if (commitCharge > evictionThreshold) {
         // Iterate over all elements in the vector and remove the ones that are not of the desired type.
         auto removalFn = [](auto &elt) {
             using eltType = std::decay_t<decltype(elt)>;
@@ -346,21 +359,19 @@ RefOrbitCalc::OptimizeMemory()
             }
         };
 
-        std::erase_if(m_C, removalFn);
+        if (std::erase_if(m_C, removalFn))
+            ResetLastUsedOrbit();
     }
 
     commitCharge = Environment::ProcessCommitChargeBytes();
-    if (commitCharge > OMGAlotOfMemory) {
-        ClearPerturbationResults(PerturbationResultType::MediumRes);
+    if (commitCharge > evictionThreshold) {
+        // PushbackResults already owns the non-recursive cache lock.
+        // The cache currently clears every resolution in a single pass.
+        ClearPerturbationResultsLocked();
     }
 
     commitCharge = Environment::ProcessCommitChargeBytes();
-    if (commitCharge > OMGAlotOfMemory) {
-        ClearPerturbationResults(PerturbationResultType::HighRes);
-    }
-
-    commitCharge = Environment::ProcessCommitChargeBytes();
-    if (commitCharge > OMGAlotOfMemory) {
+    if (commitCharge > evictionThreshold) {
         FractalSharkLog::LogLine(__FILE__, __LINE__)
             << L"Watch the memory use... this is just a warning";
         assert(false);
@@ -614,10 +625,13 @@ RefOrbitCalc::InitResults(PerturbationResultsType &results,
                         ptz.GetMaxY(),
                         m_Fractal.GetNumIterations<IterType>(),
                         m_GuessReserveSize);
-    // Only generated references reach this entry point. Imported orbits keep the default key.
-    if (const auto requestedBits = GetReferencePrecisionOverride(); requestedBits != 0) {
-        results.SetReferencePrecisionKey({requestedBits, GetPerturbationAlg()});
-    }
+    // Keep the original generator separate from the lookup key. Changing
+    // a setting or converting a cached orbit must never rename the producer.
+    const auto requestedBits = GetReferencePrecisionOverride();
+    const auto backend = GetPerturbationAlg();
+    const auto generator =
+        backend == PerturbationAlg::MTPeriodicity5 ? PerturbationAlg::MTPeriodicity3 : backend;
+    results.SetReferencePrecisionKey({requestedBits, backend, generator, results.GetGenerationNumber()});
 }
 
 template <typename IterType,
@@ -658,6 +672,7 @@ RefOrbitCalc::AddPerturbationReferencePointST(const PointZoomBBConverter &ptz,
     {
         mpf_t cxMpf, cyMpf, zx, zy, zx2, tempMpf, temp2Mpf;
         InitCpuReferenceOperands(referenceBits, cxMpf, cyMpf, zx, zy, zx2, tempMpf, temp2Mpf);
+        RecordCpuPrecision(*results, mpf_get_prec(zx), 0);
         mpf_set(cxMpf, cx.backend());
         mpf_set(cyMpf, cy.backend());
 
@@ -957,6 +972,7 @@ RefOrbitCalc::AddPerturbationReferencePointSTReuse(const PointZoomBBConverter &p
 
     mpf_t DeltaReal;
     mpf_init2(DeltaReal, authoritativeBits);
+    RecordCpuPrecision(*results, mpf_get_prec(zx), mpf_get_prec(DeltaReal));
     mpf_sub(DeltaReal, cx.backend(), existingResults->GetHiX().backend());
     mpf_set_prec(DeltaReal, AuthoritativeReuseExtraPrecisionInBits);
 
@@ -1238,6 +1254,7 @@ RefOrbitCalc::AddPerturbationReferencePointMT3Reuse(const PointZoomBBConverter &
 
     mpf_t DeltaReal;
     mpf_init2(DeltaReal, authoritativeBits);
+    RecordCpuPrecision(*results, mpf_get_prec(zx), mpf_get_prec(DeltaReal));
     mpf_sub(DeltaReal, cx.backend(), existingResults->GetHiX().backend());
     mpf_set_prec(DeltaReal, AuthoritativeReuseExtraPrecisionInBits);
 
@@ -1759,6 +1776,7 @@ RefOrbitCalc::AddPerturbationReferencePointMT3(const PointZoomBBConverter &ptz,
     {
         mpf_t cxMpf, cyMpf, zx, zy, zx2, tempMpf, temp2Mpf, zySqOrig;
         InitCpuReferenceOperands(referenceBits, cxMpf, cyMpf, zx, zy, zx2, tempMpf, temp2Mpf, zySqOrig);
+        RecordCpuPrecision(*results, mpf_get_prec(zx), 0);
         mpf_set(cxMpf, cx.backend());
         mpf_set(cyMpf, cy.backend());
 
@@ -2511,6 +2529,7 @@ RefOrbitCalc::AddPerturbationReferencePointMT9Karatsuba(const PointZoomBBConvert
                                       : HighPrecision{HighPrecision::SetPrecision::True, requestedBits};
         };
         auto cxMpf = makeOperand();
+        RecordCpuPrecision(*results, mpf_get_prec(cxMpf.backend()), 0);
         auto cyMpf = makeOperand();
         auto zx = makeOperand();
         auto zy = makeOperand();
@@ -2721,6 +2740,9 @@ RefOrbitCalc::AddPerturbationReferencePointMT9Karatsuba(const PointZoomBBConvert
         m_LastDynamicPrecisionStats->PublishedGenerationNumber = results->GetGenerationNumber();
         dynamicTimer.StopTimer();
         m_LastDynamicPrecisionStats->ElapsedMilliseconds = dynamicTimer.GetDeltaInMs();
+        auto origin = results->GetReferencePrecisionKey();
+        origin.Dynamic = m_LastDynamicPrecisionStats;
+        results->SetReferencePrecisionKey(origin);
         // Report each component's tightest checked certificate, including its limit
         // and state index. Current/max use the same full precision unit; their
         // difference is the conservative headroom at that check, before display rounding.
@@ -2784,6 +2806,10 @@ RefOrbitCalc::AddPerturbationReferencePointGPU(const PointZoomBBConverter &ptz,
                                                HighPrecision cx,
                                                HighPrecision cy)
 {
+    std::optional<FractalShark::OrbitProgress> progress;
+    if (m_ProgressSink)
+        progress.emplace(*m_ProgressSink, std::chrono::steady_clock::now());
+
     auto results = std::make_unique<PerturbationResults<IterType, T, PExtras>>(
         m_RefOrbitOptions, GetNextGenerationNumber());
     InitResults<IterType, T, decltype(*results), PExtras, Reuse>(*results, ptz, cx, cy);
@@ -2824,7 +2850,15 @@ RefOrbitCalc::AddPerturbationReferencePointGPU(const PointZoomBBConverter &ptz,
         mpf_set(cxCopy.backend(), cx.backend());
         mpf_set(cyCopy.backend(), cy.backend());
 
-        const auto publish = [&](auto &session) {
+        const auto publish = [&](auto &session, PerturbationAlg generator) {
+            // A capacity check can choose NTT after the initial Direct quote.
+            // Only the session that actually runs may identify the producer.
+            auto origin = results->GetReferencePrecisionKey();
+            origin.Generator = generator;
+            origin.WorkingBits = uint64_t{effectivePrecisionLimbs} * GpuReferenceLimbBits;
+            origin.ActiveLimbs = effectivePrecisionLimbs;
+            origin.StorageLimbs = SharkFloatParams::GlobalNumUint32;
+            results->SetReferencePrecisionKey(origin);
             auto &combo = session.GetResults();
 
             for (;;) {
@@ -2845,10 +2879,25 @@ RefOrbitCalc::AddPerturbationReferencePointGPU(const PointZoomBBConverter &ptz,
                     results->AddUncompressedIteration(combo.OutputIters[i]);
                 }
 
-                if (combo.PeriodicityStatus == PeriodicityResult::PeriodFound ||
-                    combo.PeriodicityStatus == PeriodicityResult::Escaped ||
-                    combo.PeriodicityStatus == PeriodicityResult::Unknown ||
-                    totalExecutedIters >= numIters) {
+                const bool terminal = combo.PeriodicityStatus == PeriodicityResult::PeriodFound ||
+                                      combo.PeriodicityStatus == PeriodicityResult::Escaped ||
+                                      combo.PeriodicityStatus == PeriodicityResult::Unknown ||
+                                      totalExecutedIters >= numIters;
+                if (progress) {
+                    // The append above already owns the complete host prefix. No
+                    // extra device reads or synchronization for either product.
+                    progress->Batch(std::span{results->GetOrbitData(),
+                                              results->GetCompressedOrUncompressedOrbitSize()},
+                                    generator == PerturbationAlg::GpuDirect
+                                        ? FractalShark::OrbitProgressBackend::Direct
+                                        : FractalShark::OrbitProgressBackend::Ntt,
+                                    effectivePrecisionLimbs,
+                                    totalExecutedIters,
+                                    numIters,
+                                    terminal,
+                                    std::chrono::steady_clock::now());
+                }
+                if (terminal) {
                     break;
                 }
             }
@@ -2872,7 +2921,7 @@ RefOrbitCalc::AddPerturbationReferencePointGPU(const PointZoomBBConverter &ptz,
                 imag->MpfToHpGpu(cyCopy.backend(), InjectNoiseInLowOrder::Disable);
                 HpShark::Columns::Session<SharkFloatParams> columns(
                     launchParams, results->GetMaxRadius(), *real, *imag, plan);
-                publish(columns);
+                publish(columns, PerturbationAlg::GpuDirect);
                 return;
             }
         }
@@ -2882,7 +2931,7 @@ RefOrbitCalc::AddPerturbationReferencePointGPU(const PointZoomBBConverter &ptz,
                                                            cyCopy.backend(),
                                                            effectivePrecisionLimbs,
                                                            nullptr);
-        publish(session);
+        publish(session, PerturbationAlg::GPU);
     };
 
     const uint32_t limbCount = RoundToSupportedLimbCount(requestedPrecisionLimbs);
@@ -2964,6 +3013,7 @@ RefOrbitCalc::GetUsefulPerturbationResults() const
 {
     std::lock_guard lk(m_PerturbationMutex);
 
+    m_GenerationBeforeLookup = m_GenerationNumber;
     const auto *resultsExisting =
         GetUsefulPerturbationResultsConst<IterType, ConvertTType, false, PExtras>();
 
@@ -2997,13 +3047,14 @@ RefOrbitCalc::GetAndCreateUsefulPerturbationResults(const PointZoomBBConverter &
 {
     std::lock_guard lk(m_PerturbationMutex);
 
+    m_GenerationBeforeLookup = m_GenerationNumber;
     // Trim before any lookup so a later lookup during double-float conversion
     // cannot evict the source orbit selected earlier in this call.
     if (m_C.size() > MaxStoredOrbits) {
+        ResetLastUsedOrbit();
         m_C.erase(m_C.begin());
     }
 
-    constexpr bool ForceCompressDecompressForTesting = false;
     constexpr bool IsHdrDblflt = std::is_same<ConvertTType, HDRFloat<CudaDblflt<MattDblflt>>>::value;
     constexpr bool IsDblflt = std::is_same<ConvertTType, CudaDblflt<MattDblflt>>::value;
     constexpr bool UsingDblflt = IsHdrDblflt || IsDblflt;
@@ -3160,20 +3211,6 @@ RefOrbitCalc::GetAndCreateUsefulPerturbationResults(const PointZoomBBConverter &
                 PushbackResults(std::move(compressedResults));
             }
         }
-
-        // This is a hack for testing, but it's only a hack
-        // if ForceCompressDecompressForTesting is true.
-        if constexpr (ForceCompressDecompressForTesting && PExtras == PerturbExtras::Disable) {
-            auto compressedResults =
-                results->CompressMax(m_Fractal.GetCompressionErrorExp(Fractal::CompressionError::Low),
-                                     GetNextGenerationNumber(),
-                                     true);
-
-            auto decompressedResults = compressedResults->DecompressMax<PerturbExtras::Disable>(
-                m_Fractal.GetCompressionErrorExp(Fractal::CompressionError::Low),
-                GetNextGenerationNumber());
-            results = PushbackResults(std::move(decompressedResults));
-        }
     }
 
     // This is a weird case.  Suppose you generate a Perturbation-only set of results
@@ -3230,8 +3267,6 @@ RefOrbitCalc::GetAndCreateUsefulPerturbationResults(const PointZoomBBConverter &
 
             auto *results2Raw = results2.get();
 
-            m_LastUsedRefOrbit = results2Raw;
-
             // Save those.
             OptionalSave(results2Raw);
             // Cache insertion may retire the source type under memory pressure.
@@ -3240,6 +3275,7 @@ RefOrbitCalc::GetAndCreateUsefulPerturbationResults(const PointZoomBBConverter &
                 m_LastDynamicPrecisionStats.has_value() &&
                 m_LastDynamicPrecisionStats->PublishedGenerationNumber == results->GetGenerationNumber();
             PushbackResults(std::move(results2));
+            m_LastUsedRefOrbit = results2Raw;
             if (tracksPrecisionAttempt) {
                 // Double-float consumers receive a new cached generation after conversion.
                 // Keep warning diagnostics attached to that final render reference.
@@ -3333,7 +3369,12 @@ void
 RefOrbitCalc::ClearPerturbationResults([[maybe_unused]] PerturbationResultType type)
 {
     std::lock_guard lk(m_PerturbationMutex);
+    ClearPerturbationResultsLocked();
+}
 
+void
+RefOrbitCalc::ClearPerturbationResultsLocked()
+{
     m_C.clear();
 
     ResetGuess();
@@ -3468,14 +3509,15 @@ RefOrbitCalc::LoadAllOrbits()
 void
 RefOrbitCalc::SetPerturbationAlg(PerturbationAlg alg)
 {
-    if (alg != m_PerturbationAlg) {
+    const auto previous = GetRequestedPerturbationAlg();
+    if (alg != previous) {
         // Explicit fixed/dynamic choices must recalculate rather than reuse an orbit
         // from the previous backend, including one generated while Auto was selected.
-        if (IsGpuReference(alg) || IsGpuReference(m_PerturbationAlg) ||
+        if (IsGpuReference(alg) || IsGpuReference(previous) ||
             alg == PerturbationAlg::MTPeriodicity9Karatsuba ||
             alg == PerturbationAlg::MTPeriodicity9KaratsubaDynamicPrecision ||
-            m_PerturbationAlg == PerturbationAlg::MTPeriodicity9Karatsuba ||
-            m_PerturbationAlg == PerturbationAlg::MTPeriodicity9KaratsubaDynamicPrecision) {
+            previous == PerturbationAlg::MTPeriodicity9Karatsuba ||
+            previous == PerturbationAlg::MTPeriodicity9KaratsubaDynamicPrecision) {
             ClearPerturbationResults(PerturbationResultType::All);
         }
         // Match the diagnostics reader lock when retiring the last attempt.
@@ -3539,8 +3581,9 @@ RefOrbitCalc::PerturbationAlg
 RefOrbitCalc::GetPerturbationAlg() const
 {
     const auto requestedBits = GetReferencePrecisionOverride();
-    if (m_PerturbationAlg != PerturbationAlg::Auto) {
-        return ResolvePrecisionOverrideBackend(m_PerturbationAlg, requestedBits);
+    const auto selection = GetRequestedPerturbationAlg();
+    if (selection != PerturbationAlg::Auto) {
+        return ResolvePrecisionOverrideBackend(selection, requestedBits);
     }
 
     // GetPrecision() asks RequiresReuse(), which resolves Auto again. Estimate
@@ -3549,20 +3592,29 @@ RefOrbitCalc::GetPerturbationAlg() const
     const auto precisionBits = Fractal::GetPrecision(m_Fractal.GetPtz(), false);
     const auto backend = ResolveAutoPerturbationAlg(
         precisionBits, !m_Fractal.GpuBypassed(), m_Fractal.GetRenderAlgorithm(), m_NumCpuCores);
-    // The first stage chooses CPU or GPU for this renderer. Report the
-    // arithmetic selected for the actual precision, including overrides.
+    // Eligibility uses the unpadded view. Quote the arithmetic at the
+    // same working width as the launch, including MPIR's limb rounding.
     if (backend == PerturbationAlg::GPU) {
-        const auto bits = requestedBits ? requestedBits : precisionBits;
-        const auto limbs = (bits + GpuReferenceLimbBits - 1) / GpuReferenceLimbBits;
-        if (limbs <= HpShark::Columns::MaxActive &&
-            HpShark::Columns::Policy::Select(
-                HpShark::ReferenceConsumer::Render,
-                GetReferenceEffectivePrecisionLimbs(limbs, RoundToSupportedLimbCount(limbs)),
-                m_Fractal.GetNumIterations<IterTypeFull>(),
-                HpShark::OrbitTables::Fresh) == HpShark::Columns::Product::Complete)
-            return PerturbationAlg::GpuDirect;
+        const auto bits = requestedBits ? requestedBits : HighPrecision::defaultPrecisionInBits();
+        return ResolveGpuReferenceArithmetic(bits, m_Fractal.GetNumIterationsRT());
     }
     return ResolvePrecisionOverrideBackend(backend, requestedBits);
+}
+
+RefOrbitCalc::PerturbationAlg
+RefOrbitCalc::ResolveGpuReferenceArithmetic(uint64_t workingBits, uint64_t iterations)
+{
+    if (workingBits > AutoGpuMaximumPrecisionBits)
+        return PerturbationAlg::MTPeriodicity3;
+    const auto limbs = (workingBits + GpuReferenceLimbBits - 1) / GpuReferenceLimbBits;
+    if (limbs <= HpShark::Columns::MaxActive &&
+        HpShark::Columns::Policy::Select(
+            HpShark::ReferenceConsumer::Render,
+            GetReferenceEffectivePrecisionLimbs(limbs, RoundToSupportedLimbCount(limbs)),
+            iterations,
+            HpShark::OrbitTables::Fresh) == HpShark::Columns::Product::Complete)
+        return PerturbationAlg::GpuDirect;
+    return PerturbationAlg::GPU;
 }
 
 RefOrbitCalc::PerturbationAlg
@@ -3610,42 +3662,60 @@ RefOrbitCalc::GetAutoPerturbationPolicyDescription()
            << AutoKaratsubaMinimumLogicalProcessors << " logical processors; otherwise MTPeriodicity3\n"
            << "                      " << AutoGpuPrecisionBits << '-' << AutoGpuMaximumPrecisionBits
            << ": eligible GPU reference generation takes priority\n"
-           << "                    GPU eligibility requires working CUDA and a compatible HDR format\n";
+           << "                    GPU eligibility requires working CUDA and a compatible HDR format\n"
+           << "                    GPU Direct through "
+           << HpShark::Columns::Policy::Render.SustainedWords << " active 32-bit limbs. Up to "
+           << HpShark::Columns::MaxActive << " limbs, Direct if\n"
+           << "                    (limbs - " << HpShark::Columns::Policy::Render.SustainedWords
+           << ") * iterations * " << HpShark::Columns::Policy::Render.ExtraWordNs << " < "
+           << HpShark::Columns::Policy::SetupCreditNs << " ns. Otherwise GPU NTT.\n";
     return policy.str();
 }
 
 std::string
 RefOrbitCalc::GetPerturbationAlgStr() const
 {
-    switch (GetPerturbationAlg()) {
+    const auto backend = GetPerturbationAlg();
+    for (const auto &item : FractalShark::PerturbationAlgorithms)
+        if (item.Value == backend)
+            return std::string(item.Name);
+    return "Unknown";
+}
+
+const char *
+RefOrbitCalc::DisplayName(PerturbationAlg algorithm)
+{
+    switch (algorithm) {
+        case PerturbationAlg::Auto:
+            return "Auto";
         case PerturbationAlg::ST:
-            return "ST";
+            return "Single Thread (ST)";
         case PerturbationAlg::MT:
-            return "MT";
+            return "Multi Thread (MT)";
         case PerturbationAlg::STPeriodicity:
-            return "STPeriodicity";
+            return "ST + Periodicity";
         case PerturbationAlg::MTPeriodicity3:
-            return "MTPeriodicity3";
+            return "MT3 + Periodicity";
         case PerturbationAlg::MTPeriodicity3PerturbMTHighSTMed:
-            return "MTPeriodicity3PerturbMTHighSTMed";
+            return "MT3 + Periodicity + Perturb ST";
         case PerturbationAlg::MTPeriodicity3PerturbMTHighMTMed1:
-            return "MTPeriodicity3PerturbMTHighMTMed1";
+            return "MT3 + Periodicity + Perturb MT v1";
         case PerturbationAlg::MTPeriodicity3PerturbMTHighMTMed2:
-            return "MTPeriodicity3PerturbMTHighMTMed2";
+            return "MT3 + Periodicity + Perturb MT v2";
         case PerturbationAlg::MTPeriodicity3PerturbMTHighMTMed3:
-            return "MTPeriodicity3PerturbMTHighMTMed3";
+            return "MT3 + Periodicity + Perturb MT v3";
         case PerturbationAlg::MTPeriodicity3PerturbMTHighMTMed4:
-            return "MTPeriodicity3PerturbMTHighMTMed4";
+            return "MT3 + Periodicity + Perturb MT v4";
         case PerturbationAlg::MTPeriodicity5:
-            return "MTPeriodicity5";
+            return "MT5 + Periodicity";
         case PerturbationAlg::MTPeriodicity9Karatsuba:
-            return "MTPeriodicity9Karatsuba";
+            return "MT9 + Periodicity + Karatsuba";
         case PerturbationAlg::MTPeriodicity9KaratsubaDynamicPrecision:
-            return "MTPeriodicity9KaratsubaDynamicPrecision";
+            return "MT9 + Periodicity + Karatsuba + Dynamic Precision";
         case PerturbationAlg::GPU:
-            return "GPU";
+            return "GPU NTT";
         case PerturbationAlg::GpuDirect:
-            return "GPUDirect";
+            return "GPU Direct Convolution";
         default:
             return "Unknown";
     }
@@ -3675,9 +3745,11 @@ RefOrbitCalc::GetSomeDetails(RefOrbitDetails &details) const
         int64_t extraPrecisionCached = 0;
         arg->GetIntermediatePrecision(deltaPrecisionCached, extraPrecisionCached);
 
-        // Build perturbation algorithm string with SubType for GPU path
-        std::string algStr = GetPerturbationAlgStr();
-        if (IsGpuReference(GetPerturbationAlg()) || GetPerturbationAlg() == PerturbationAlg::Auto) {
+        const auto &origin = arg->GetReferencePrecisionKey();
+        const bool imported = origin.Generator == PerturbationAlg::Auto;
+        const auto *generator = imported ? "Unknown (loaded orbit)" : DisplayName(origin.Generator);
+        std::string algStr = generator;
+        if (IsGpuReference(origin.Generator)) {
             using ResultT = std::remove_pointer_t<std::decay_t<decltype(arg)>>;
             using OrbitT = typename ResultT::Type;
             if constexpr (std::is_same_v<OrbitT, HDRFloat<float>>) {
@@ -3690,10 +3762,8 @@ RefOrbitCalc::GetSomeDetails(RefOrbitDetails &details) const
         }
 
         uint64_t orbitMilliseconds = arg->GetBenchmarkOrbit();
-        if (GetPerturbationAlg() == PerturbationAlg::MTPeriodicity9KaratsubaDynamicPrecision &&
-            m_LastDynamicPrecisionStats.has_value() &&
-            m_LastDynamicPrecisionStats->PublishedGenerationNumber == arg->GetGenerationNumber()) {
-            const auto &stats = *m_LastDynamicPrecisionStats;
+        if (origin.Dynamic) {
+            const auto &stats = *origin.Dynamic;
             orbitMilliseconds = stats.ElapsedMilliseconds;
             if (stats.Failure != FractalShark::RefOrbitPrecisionFailure::None) {
                 algStr += " [fixed-MT9 equivalence uncertain at Z" +
@@ -3718,6 +3788,14 @@ RefOrbitCalc::GetSomeDetails(RefOrbitDetails &details) const
                    LASize,
                    algStr,
                    arg->GetHiZoomFactor()};
+        details.Generator = generator;
+        details.Generation = arg->GetGenerationNumber();
+        details.Imported = imported;
+        details.Cached = !imported && origin.Generation <= m_GenerationBeforeLookup;
+        details.WorkingBits = origin.WorkingBits;
+        details.ReplayAnchorBits = origin.ReplayAnchorBits;
+        details.ActiveLimbs = origin.ActiveLimbs;
+        details.StorageLimbs = origin.StorageLimbs;
     };
 
     std::visit(lambda, m_LastUsedRefOrbit);
@@ -4418,16 +4496,6 @@ RefOrbitCalc::ProjectOrbit(FractalShark::JuliaOrbitView &image) const
                                        Convert<HighPrecision, double>(view.GetMaxY()),
                                        sx,
                                        sy);
-    const auto scalar = [](const auto &v) {
-        if constexpr (requires {
-                          v.getMantissa();
-                          v.getExp();
-                      }) {
-            return std::ldexp(static_cast<double>(v.getMantissa()), v.getExp());
-        } else {
-            return static_cast<double>(v);
-        }
-    };
     // The lock protects the owning variant for the duration of the scan. In
     // particular a later cache lookup must never silently change the parameter.
     bool found = false;
@@ -4466,7 +4534,7 @@ RefOrbitCalc::ProjectOrbit(FractalShark::JuliaOrbitView &image) const
                                     continue;
                             }
                         }
-                        density.Add(scalar(sample.x), scalar(sample.y));
+                        density.AddSample(sample);
                         any = true;
                     }
                     return any;

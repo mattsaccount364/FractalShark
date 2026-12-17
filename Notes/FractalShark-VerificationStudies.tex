@@ -804,17 +804,15 @@ at 10,000 limbs. The first attributes 337,581 of 567,633 grid-wait
 samples to planning and carry, and the second attributes 339,121
 of 570,120. Sampling measures where warps wait. The measurements
 alone do not determine the elapsed time saved by removing a barrier.
-The following specializations keep the same cooperative launch and
-the same active limb count. The type \code{ReferenceOrbitPolicyFor}
-selects a schedule, packing, lookback, tile layout, and pointwise
-product for each existing arithmetic type. Rendering and Newton
-refinement therefore have independent selections even at the same
-storage precision. Every periodic rendering type selects fused carry
+The following models keep the same cooperative launch and
+the same active limb count. Rendering and Newton refinement have
+separate implementations even at the same storage precision.
+Every periodic rendering type uses fused carry
 summaries, early prefix publication, pipelining, a choice of matrix
 orientation and a guarded wide packing trial. The single-plan schedule
 for Newton refinement and nonperiodic diagnostics contains one iteration plan.
-Only the pipelined schedule publishes alternating slots, and only the
-wider packing stores a trial plan. All blocks consume the same plan
+Only the periodic renderer publishes alternating slots. Each slot
+stores a trial packing plan. All blocks consume the same plan
 after publication. The active limb count and coefficient support
 remain inputs to the checks in \cref{subsec:common-orbit-policy}.
 A separate host policy controls readback and prepared-table lifetime.
@@ -2476,7 +2474,8 @@ lower quote over independent price intervals. Measured extrema bound
 the observations only. A plan reused across calls requires its own
 setup price.
 
-The guarded implementation can omit \(j>0\) tiles of eight words when
+The production direct kernel computes every column. A speculative
+guarded variant can omit \(j>0\) tiles of eight words when
 \(256(j+1)+33\leq32(2a-w_0)\), for active width \(a\) and required
 width \(w_0\) in words. A full checkpoint uses the storage width.
 With \(m\) eligible attempts and \(r\) repairs, the guarded route
@@ -2491,7 +2490,11 @@ sample. Only the \(n-t\) advances and the repeated steps pay two
 additional joins each. Theorems \code{schedule}, \code{stop\_delta}
 and \code{chunks} give \(n+2(n-t+r+b)\) grid rendezvous across
 the complete sequence. \code{boundaries} checks limiting cases.
-The count excludes block-local synchronization.
+For the complete product \(r=0\). A stopping probe replays the
+preceding step when the checkpoint includes inactive words and the
+probe follows an advance in the same chunk. This condition determines
+\(b\) without a separate device counter. The count excludes block-local
+synchronization.
 \code{sync\_bill} isolates the extra grid work. Actual residency,
 latencies and correct barrier participation remain external assumptions.
 
@@ -2566,8 +2569,9 @@ only when the solve has not already certified the answer.
 \code{StudyService.lean} reads refinement logs and \code{passes1}
 records. It checks rotation, completion, recorded certificate status,
 precision, chunk counts and nonoverlapping intervals. The
-\code{--paired} mode compares either direct products with transforms
-or guarded products with complete products. It uses one median per
+\code{--paired} mode compares direct products with transforms. It
+also accepts archived measurements of guarded and complete products.
+It uses one median per
 workload after warm-up, normalizes within a workload and weights the
 two task means equally. The Cartesian product of the two workload
 sets tests sensitivity to the mixture. Its size is not a count of
@@ -2845,6 +2849,16 @@ Write a nonnegative integer magnitude as
 give \(k\). The lower bits can affect a nearest-even decision
 only when \(k=1024\). \code{LAv3.Publication.project} expresses the
 difference by a sticky bit for \(r\ne0\).
+The low twelve bits of \(2048q+k\) include the parity of the retained
+significand. \code{mask} proves that their value is \(1024\) exactly
+when \(k=1024\) and \(q\) is even. In every other case the window
+already gives the nearest-even result, including an odd midpoint which
+rounds upward for either value of the sticky bit. \code{guarded\_exact}
+therefore justifies consulting the omitted tail only at an even
+midpoint. \code{missing\_bit} exhibits magnitudes with a common window
+and distinct answers. The test models a normalized 64-bit leading
+word and an exact nonzero test on all remaining bits. It does not
+assume that the production converter already supplies such a test.
 \code{strict} shows that whenever the decisions differ, using the
 complete remainder reduces the absolute integer error by \(2r\).
 \code{closest}, \code{encoding} and \code{signed} prove the
@@ -2948,7 +2962,7 @@ The dispatch test in \cref{subsec:gpu-product-routing} must work for a
 would overflow. For the selected solver let \(w_0\) and \(s\) denote
 its sustained width and marginal price. For \(w\) active words define
 \(e=s\max(0,w-w_0)\) in nanoseconds per iteration. The credit for
-fresh transform tables is \(C=20{,}000{,}000\) nanoseconds.
+fresh transform tables is \(C=40{,}000{,}000\) nanoseconds.
 \code{ColumnRouting.eligible} restricts the direct route to the
 supported window. In this window \code{price\_width} bounds \(e\)
 by \(92{,}160\) and proves it positive above \(w_0\). By
@@ -2958,6 +2972,40 @@ by \(92{,}160\) and proves it positive above \(w_0\). By
 \]
 The implementation evaluates only the left side. With an existing
 table \code{reused} permits direct selection only through \(w_0\).
+
+For a given iteration budget, the inverse question determines the
+largest eligible width. In \code{ServiceCost}, \code{division\_price}
+proves the division test for any integer credit, including zero.
+\code{price\_fits} bounds the implemented operands. For \(C,n>0\),
+\code{width\_boundary} gives the exact upper endpoint in active words
+for a fresh session,
+\[
+ w_{\max}=\min\left(4096,\;w_0+
+                  \left\lfloor\frac{C-1}{ns}\right\rfloor\right).
+\]
+The lower endpoint is 129. At \(n=16{,}045\) and
+\((w_0,s)=(2240,16)\) the endpoint is 2395, even though allocation
+rounds the containing buffer up to 4096. The quoted budget is the
+requested iteration count. The eventual escape iteration is unknown
+at dispatch. Theorem \code{production\_boundary} specializes the
+bound to the actual division in \code{ColumnRouting.direct}.
+Theorem \code{production\_change} compares the selected credit with
+a 20-millisecond estimate. A different decision requires fresh tables,
+a supported width above \(w_0\), and \(20{,}000{,}000\leq ne<C\).
+In that band only the complete direct product gains eligibility.
+Both statements assume the same active precision and remaining work.
+
+For an input of \(b\) bits, an explicit precision requests
+\(\lceil b/32\rceil\) words. With a 64-bit MPIR limb the default
+precision supplies \(2\lceil b/64\rceil\) words.
+\code{host\_rounding} proves that the latter adds one word exactly
+when the former count is odd. \code{effective\_window} and
+\code{quote\_rounding} account for the minimum active window of a
+storage bucket. \code{transition\_cases} and the executable
+\code{StudyColumns.lean --boundaries} check representative requests
+and supported widths. The results describe arithmetic eligibility
+under the given prices. The actual launch also needs sufficient
+device resources, and no timing follows from the width alone.
 
 Suppose setup and service prices are recorded in units of \(1/k\)
 nanoseconds for a positive integer \(k\). The theorem
@@ -3446,9 +3494,13 @@ values, including the extra MPIR words. Rendering traces with at most
 512 storage limbs use one update per diagnostic chunk. They have no
 timing interpretation. The integer replay in \code{FusedReplay} aligns
 exact products and sums, chops the active input and stored output
-separately, and compares the resulting endpoint. The Newton test also
-checks both derivative components on a tolerance miss. Sample and
-termination checks against MPIR remain separate. A replay assumes
+separately, and compares the resulting endpoint. In the Newton test,
+a tolerance miss against MPIR by either the CPU emulation or the GPU
+triggers one replay at that parameter. Each participating implementation
+must then match both components of \(z\) and both components of \(D\)
+exactly. A near-zero residual can fail the relative comparison even
+when both implementations follow the specified rounding rules.
+Sample and termination checks against MPIR remain separate. A replay assumes
 a fresh orbit with the specified precision and the supplied parameter.
 It cannot certify a checkpoint, a derivative of higher order, or an
 unobserved intermediate.
@@ -3907,7 +3959,7 @@ endpoint qualifies for this comparison.
 The cooperative schedule in \cref{subsec:cooperative-execution} has to
 work at intermediate precisions as well as at the storage limits.
 The module \code{GPU.Research.Dispatch} separates the runtime support
-test from the template choice in \code{ReferenceOrbitPolicyFor}.
+test from the digit bounds in \code{ReferencePacking}.
 Let \(S\) be the storage capacity in 32-bit words, \(D\) the active
 count, and \(M=2^j\ge 2D\) the minimum prepared transform length
 in coefficients. Any strictly larger prepared power of two is at
@@ -4367,9 +4419,26 @@ followed by flooring gives \(0\le x<W\), \(0\le y<H\), hence
 projection contributes one to exactly one bin. Summing the bins
 therefore counts accepted samples independently of their visit
 order, as checked by \code{conservation} and \code{reorder}.
-\code{color} bounds the positive-hit logarithmic coordinate by
-zero and one and proves monotonicity at a fixed peak. Coordinates
-must be finite and hit counters must fit.
+For a positive count \(k\), \code{color} proves that the logarithmic
+exposure \(E(k)\) of \cref{subsec:julia-orbit-display} lies in
+\([0,1)\) and increases monotonically with the count. Clearing the
+positive denominators reduces the comparison to monotonicity of the
+logarithm. By \code{pixel\_local}, a suffix with no visits to a cell
+preserves its color under any fixed function of its count. The result
+assumes the one-pixel drawing rule. Floating-point rounding, channel
+quantization and the live overlay remain outside the theorem.
+
+For a cell \((x,y)\) in a \(W\times H\) window, write
+\(u=x\bmod16\) and \(v=y\bmod16\). The implementation in
+\cref{subsec:julia-orbit-display} stores the tile origin
+\(a=(y-v)W+x-u\) and the local index \(b=16v+u\).
+Theorem \code{tile\_roundtrip} proves \(a<HW\), \(b<256\), and
+\[
+  (a\bmod W+b\bmod16,\ \lfloor a/W\rfloor+\lfloor b/16\rfloor)=(x,y).
+\]
+The inverse recovers the original cell even for partially filled edge
+tiles, so different cells cannot share an address pair. The result
+assumes representable image dimensions and correctly zeroed storage.
 
 The publication model pairs the iteration buffer with its
 generation. \code{late} excludes an older completion replacing
@@ -4378,6 +4447,52 @@ ordered viewport operations and obtains the same viewport as
 folding those operations before drawing. The model assumes
 exclusive ordering and compatible dimensions. Scheduling,
 color quantization and OpenGL presentation remain external.
+
+\paragraph{A growing prefix.}
+The live display of \cref{subsec:julia-orbit-display} uses a cursor
+because successive callbacks expose overlapping prefixes. For a
+previous prefix \(A\) and a suffix \(B\), \code{append\_hits} proves
+that discarding the first \(\lvert A\rvert\) entries of their
+concatenation and adding the remaining hits gives the same histogram
+as a complete projection. \code{batch\_fold} and \code{batch\_count}
+extend the result to any partition, including skipped callbacks.
+\code{counter\_bound} bounds every cell by the physical sample count,
+which must fit in 64 bits. The model assumes stable projections and
+an append-only sequence including the initial zero.
+
+For time \(t\) in milliseconds from the start of the build,
+\code{schedule\_gap}, \code{cadence} and \code{schedule\_bound} show
+that an accepted schedule emits at most \(\lfloor t/500\rfloor\)
+previews. Induction adds at least \(500\)~ms
+to the preceding timestamp at each emission. Delayed callbacks do
+not create a burst. \code{coalesce}, \code{stale} and \code{retired}
+verify replacement of pending previews, rejection of stale work and
+priority of terminal frames. \code{cancel} preserves the previous
+frame through any number of previews. These checks assume correct
+clock, epoch and cancellation observations.
+
+The live indicator tracks published endpoints, which can differ from
+the last eight GPU batch boundaries when callbacks are throttled. Write
+\(j\) for the zero-based publication number. Its address, or a missing
+value after clipping, goes into slot \(j\bmod 8\). The lemma
+\code{unmodified\_slot} checks that writes to other slots leave a
+selected slot intact. For \(0\le a<8\) later publications,
+\code{activity\_window} then recovers the original address and proves
+that subtracting the two slot numbers modulo eight gives exactly
+the age \(a\). The result assumes that the queue carries a snapshot
+of the producer's slots and does not certify the drawing geometry.
+
+\paragraph{Frame provenance.}
+\code{shown\_history} verifies that an arbitrary sequence of settings
+changes, cache clears, allocations and worker completions between two
+presentation events leaves the displayed frame unchanged.
+\code{replace\_late} preserves the publication watermark across
+buffer replacement, and \code{layout\_rejected} excludes mismatched
+storage. \code{recolor\_source} preserves the reference generation
+through a palette mapping. \code{empty\_recolor} yields no frame for
+a newly allocated buffer. The model assumes the generation was
+captured with the correct pixels, sequence numbers remain ordered,
+and the mutation and presentation locks serialize the modeled events.
 
 \section{Verification evidence and GPU work estimates}
 \label{sec:proof-evidence}
@@ -6574,6 +6689,36 @@ changes by at most $D$ by the triangle inequality, so the observations
 at or below the old quantile remain within that quantile plus $D$.
 Exchanging the two tables gives the reverse bound.
 
+\paragraph{Native HDR two-float frames.}
+To distinguish a change in count from an improvement in accuracy,
+\code{LAAccuracy\_NativePairReplay} replays selected pixels from the
+$3840\times2160$ LA~v2 and LA~v3 count planes at one sample per pixel.
+The three disjoint groups are equal counts, unequal counts below the
+render cap $L$, and unequal counts with one at the cap. The respective
+sample quotas are 8, 32, and 4. In a group of size $N$, let $n$ be the
+smaller of $N$ and the quota. The selected zero-based raster ranks are
+$\lfloor(2j+1)N/(2n)\rfloor$ for $0\le j<n$. The \code{StudyPair}
+checker reconstructs the group sizes, ranks, and sampled counts from
+both complete frames. The group quotas deliberately emphasize
+disagreement, so a pooled sample fraction cannot estimate frame accuracy.
+
+The two MPIR precisions are $p$ and $p+256$ bits, where $p$ exceeds
+the working precision of the view by 256 bits. To bound the expense of
+direct iteration, the probe scales its budget inversely with the
+square of the larger operand width. With $w=\max(1024,p+256)$ bits,
+the budget in updates is
+\[
+ B=\min\!\left(L,\max\!\left(1,
+ \left\lfloor 12{,}000{,}000\,(1024/w)^2\right\rfloor\right)\right).
+\]
+Each run returns $B$ on exhaustion. For observed counts $a,b\le B\le L$,
+\code{boundedPair\_iff} proves that the checker accepts $t$ exactly when
+$a=b=t$ and either $t<B$ or $t=B=L$. In particular, two exhausted
+short probes supply no label. The checker reports such prefixes and
+disagreements between precisions separately. The theorem certifies the
+decision on the supplied counts. The captured coordinates, arithmetic
+and convergence of the MPIR comparisons remain empirical assumptions.
+
 \paragraph{Error distribution.}
 Let $n$ denote an observed count and $t$ the common direct count.
 The absolute and relative errors are $d=|n-t|$ updates and
@@ -7236,21 +7381,30 @@ the first unread slot \(q\) satisfies
        \quad(0\leq j<M).
 \]
 \code{TailStream.hasLatest} establishes existence of a latest
-waypoint. Given the contract of \code{BinarySearch},
+waypoint. \code{midpoint} bounds the midpoint
+\(\ell+\lfloor(h-\ell)/2\rfloor\) of the half-open interval
+\([\ell,h)\) and proves strict progress for both branches.
+\code{upper\_correct} proves that a search beginning at \([1,M)\)
+returns the slot after the last waypoint at or before \(i\).
+The zeroth waypoint is the assumed absolute initial sample.
 \code{initialized} establishes the invariant and the exact decoded
 state after replaying the arithmetic gap. \code{nextSlot},
 \code{gap}, \code{advance} and \code{many} preserve it under a
 reader which tests \(q<M\) before fetching the next waypoint.
-The reference semantics here are those of the same rounded
-decompressor.
+\code{searched\_span} links the search to every subsequent live
+sequential read in \code{CompressedOrbit.h}. The comparison uses
+the same deterministic rounded recurrence as the decompressor,
+assuming sorted absolute waypoints and accurate physical and logical
+lengths. It establishes no equivalence to an uncompressed MPIR orbit.
 
 \code{lookahead}, \code{uncovered} and \code{finalGap} identify a
-limitation of \code{GetCompressedComplexSeq} in \code{Perturb.cuh}.
-The current unconditional read requires some later waypoint. A
+limitation of unconditional lookahead in a compressed stream.
+An unconditional read requires some later waypoint. A
 valid logical successor \(i+1<N\) alone cannot justify the read.
 When \(p_{M-1}<N-1\), the first missing lookahead occurs on leaving
 the final stored waypoint. A complete walk encounters
-\(N-1-p_{M-1}\) such positions. The CPU trace
+\(N-1-p_{M-1}\) such positions. The bounded CUDA reader continues
+the arithmetic recurrence across the final gap. The CPU trace
 \code{LAAccuracy\_CompressedTail} reconstructs the transfer, tests
 the bounded reader against \code{RuntimeDecompressor} and reports
 the gap for \code{StudyPublication.lean --waypoints}.

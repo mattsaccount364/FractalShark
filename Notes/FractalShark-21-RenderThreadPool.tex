@@ -326,17 +326,80 @@ must lie in the half-open display extent before truncation.
 The scan uses binary64 projection and counts only absolute entries.
 After a maximum-compression rebase, ordinary relative entries cannot
 be interpreted as points. The scan omits them. At a nonempty cell
-with count \(k\) and peak count \(P\), the palette coordinate is
-\(\log k/\log(\max(P,2))\). Empty cells receive a separate background.
+with \(k\) visits, the fraction of the distance from cyan to white is
+\[
+ E(k)=\frac{\log_2 k}{\log_2 k+6}.
+\]
+The fixed offset keeps the color of a cell independent of the maximum
+elsewhere. The renderer adds visits to integral counters before color
+conversion, avoiding the saturation of repeated color additions.
 The mathematical invariants of the projection and ordering appear
 in \cref{subsec:julia-orbit-proof}.
 
 For example, a projected horizontal coordinate of $-0.2$ lies
 outside the viewport. Truncating first would misclassify it as column
-zero. For occupied cells with $P=64$, counts $1,8,64$ map to
-$0,1/2,1$ because $\log 8=\tfrac12\log64$. A singleton peak gives
-zero for its one occupied level, with the denominator kept positive
-by the lower bound of two.
+zero. Counts \(1,8,64\) map to \(0,1/3,1/2\) because their base-two
+logarithms are \(0,3,6\). An unvisited cell retains the background
+color. The renderer evaluates no logarithm for that cell.
+
+\paragraph{Drawing sparse visits.}
+Even a long orbit can revisit the same few display pixels. Both Julia
+views count visits at the native drawable resolution, allocating a
+\(16\times16\) tile of 64-bit counters on its first visit. Copying only
+occupied tiles keeps the cost of queuing a sparse histogram independent
+of the empty area of the window. A dense \(3840\times2160\) array of
+counters alone would occupy about 63~MiB per update.
+
+The drawing pass writes one physical pixel per occupied cell. Adjacent
+cells remain distinguishable even at high counts. Each pixel depends
+only on its own count, so tile traversal order cannot alter the result.
+
+\paragraph{A temporary density during a GPU build.}
+Waiting for a long orbit otherwise leaves no indication of the visited
+region. A scoped observer in the interactive worker reads the host prefix
+after each cooperative batch has already returned. Direct convolution
+and NTT share the same observer. It requires no additional device copy
+or synchronization. After a delay of \(500\)~ms, the first eligible
+nonterminal batch projects the whole prefix including \(z_0\). Later
+updates process only samples beyond the previous cursor, at least
+\(500\)~ms apart. Each callback reacquires the array address because
+appending a batch can relocate storage.
+
+Many successive batches can end on the same display pixel. Each
+publication records the last projected address in an eight-slot
+circular buffer, advancing one slot even when clipping rejects that
+address. A copy of the buffer travels with the histogram. The presenter
+draws a thin ring around the newest endpoint when it is visible and
+there is room. The current sector is amber. Earlier sectors are teal
+if their endpoints coincide with the current pixel, with brightness
+decreasing by age. The ring colors only background pixels. Repaints
+reuse the same image, so the indicator advances only as the worker
+publishes data.
+
+The queue keeps the newest pending histogram for the sequence. The
+presenter checks the request generation and display epoch before and
+after colorization. It draws directly at the window dimensions and
+adds the progress strip to the live frame alone. Two alternating
+preview buffers keep the last preview intact during colorization.
+The previous Mandelbrot frame remains available for cancellation.
+While waiting for a long batch, the presenter checks for cancellation
+at \(125\)~ms intervals without regenerating the preview.
+The preview carries no iteration buffer and never advances the final
+sequence number. A final frame or cancellation supersedes it. The
+corresponding mathematical model appears in \cref{subsec:julia-orbit-proof}.
+
+\paragraph{Which settings describe an image.}
+The worker copies the applied settings while it owns the calculation
+lock. It pairs the completed counts with their actual reference
+generation, computation times and table settings. Publication requires
+matching dimensions, sample rate and counter width. Replacing the
+buffer retires that association without discarding the displayed
+image. A recolor takes its origin from the retained counts. Only
+presentation changes the displayed report. A separate report of
+current settings can therefore estimate a fresh calculation while the
+previous image still identifies a cached or loaded reference. The
+menu reads copies under the presentation-state lock and never waits
+for an orbit build to relinquish its cache lock.
 
 \subsection{Queue Superseding and Generation Counter}
 

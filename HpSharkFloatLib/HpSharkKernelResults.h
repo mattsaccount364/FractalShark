@@ -71,50 +71,6 @@ struct alignas(16) HpSharkReferenceIterationPlan {
 
 namespace HpShark {
 
-// The precision dispatch already identifies the arithmetic type and the
-// consumer family. Specialize only the selection table below to time a build.
-// Schedule owns the fusion dependency and packing owns the mutually exclusive
-// transform support proofs. No feature bits cross the host/device boundary.
-enum class OrbitSchedule { Classic, Fused, Pipelined };
-enum class OrbitPacking { B16, WideWhenSafe, CyclicRepair };
-enum class OrbitLookback { Standard, EarlyPrefix };
-enum class OrbitLayout { Standard, Retiled };
-enum class OrbitCenter { Standard, Split };
-
-struct ClassicOrbitPolicy {
-    static constexpr auto Schedule = OrbitSchedule::Classic;
-    static constexpr auto Packing = OrbitPacking::B16;
-    static constexpr auto Lookback = OrbitLookback::Standard;
-    static constexpr auto Layout = OrbitLayout::Standard;
-    static constexpr auto Center = OrbitCenter::Standard;
-};
-
-struct FusedOrbitPolicy : ClassicOrbitPolicy {
-    static constexpr auto Schedule = OrbitSchedule::Fused;
-};
-struct EarlyPrefixOrbitPolicy : FusedOrbitPolicy {
-    static constexpr auto Lookback = OrbitLookback::EarlyPrefix;
-};
-struct PipelinedOrbitPolicy : EarlyPrefixOrbitPolicy {
-    static constexpr auto Schedule = OrbitSchedule::Pipelined;
-};
-struct WideOrbitPolicy : ClassicOrbitPolicy {
-    static constexpr auto Packing = OrbitPacking::WideWhenSafe;
-};
-struct RetiledWideOrbitPolicy : WideOrbitPolicy {
-    static constexpr auto Layout = OrbitLayout::Retiled;
-};
-struct PipelinedWideOrbitPolicy : PipelinedOrbitPolicy {
-    static constexpr auto Packing = OrbitPacking::WideWhenSafe;
-    static constexpr auto Layout = OrbitLayout::Retiled;
-};
-struct CyclicOrbitPolicy : ClassicOrbitPolicy {
-    static constexpr auto Packing = OrbitPacking::CyclicRepair;
-};
-template <class Base> struct SplitCenterOrbitPolicy : Base {
-    static constexpr auto Center = OrbitCenter::Split;
-};
-
 // The two-way matrix keeps up to this many binary stages in one
 // dimension. With only one dimension, the center pass has one row
 // and a single block performs the entire transform. Keep the planner
@@ -124,19 +80,9 @@ struct TwoWayMatrix {
     static constexpr uint32_t SingleBlockLimit = 1u << DimensionBits;
 };
 
-// All periodic rendering families share one schedule, independent of their
-// storage bucket and output mantissa. The planner checks the actual support
-// before each transform. Derivative and nonperiodic diagnostics stay separate.
-template <class P>
-struct ReferenceOrbitPolicyFor
-    : std::conditional_t<P::EnablePeriodicity, PipelinedWideOrbitPolicy, ClassicOrbitPolicy> {};
-
-template <class P> struct OrbitExecution : ReferenceOrbitPolicyFor<P> {
-    static_assert(ReferenceOrbitPolicyFor<P>::Center == OrbitCenter::Standard,
-                  "Split center requires the four Newton products");
-    static constexpr bool Fuse = ReferenceOrbitPolicyFor<P>::Schedule != OrbitSchedule::Classic;
-    static constexpr bool Pipeline = ReferenceOrbitPolicyFor<P>::Schedule == OrbitSchedule::Pipelined;
-    static constexpr bool Wide = ReferenceOrbitPolicyFor<P>::Packing == OrbitPacking::WideWhenSafe;
+// The render planner derives its packing bounds solely from operand capacity.
+// Periodic renders try the shorter matrix only when its actual support fits.
+template <class P> struct ReferencePacking {
     // The render matrix can use signed 25-bit digits through length 32768.
     // Its two product streams have a smaller envelope than Newton's. The
     // leader checks the actual aligned extent before each matrix step.
@@ -147,7 +93,7 @@ template <class P> struct OrbitExecution : ReferenceOrbitPolicyFor<P> {
     static constexpr uint32_t WideThreshold = TwoWayMatrix::SingleBlockLimit;
     static constexpr uint32_t BalancedLengthLimit = 1u << 15u;
     static constexpr bool Balanced =
-        Wide && MinimumLength > MatrixThreshold &&MinimumLength <= BalancedLengthLimit;
+        P::EnablePeriodicity && MinimumLength > MatrixThreshold &&MinimumLength <= BalancedLengthLimit;
     static constexpr uint32_t DigitBits = Balanced                               ? 25u
                                           : MinimumLength <= BalancedLengthLimit ? 22u
                                           : MinimumLength <= (1u << 17u)         ? 21u
@@ -155,24 +101,15 @@ template <class P> struct OrbitExecution : ReferenceOrbitPolicyFor<P> {
     // The remaining unsigned widths retain the conservative Packing.caps bound.
     static constexpr uint32_t DigitLengthLimit =
         Balanced ? BalancedLengthLimit : 1u << (19u - 2u * (DigitBits - 20u));
-    static constexpr bool Cyclic = ReferenceOrbitPolicyFor<P>::Packing == OrbitPacking::CyclicRepair;
-    static constexpr bool Shortcut = ReferenceOrbitPolicyFor<P>::Lookback == OrbitLookback::EarlyPrefix;
-    static constexpr bool Retile = ReferenceOrbitPolicyFor<P>::Layout == OrbitLayout::Retiled;
-    // The early publication protocol identifies matrix calls by their
-    // summary storage. Reject configurations that would silently skip it.
-    static_assert(!Shortcut || Fuse, "Early prefix publication requires fused matrix summaries");
-};
 
-// RenderPacking.centered bounds |x²-y²| and |2xy| by 2*m*D² per
-// coefficient. Computing the maximum m by division avoids overflow.
-// The terminal digit counts as one occupied column, even if it is zero.
-template <class DigitPolicy> struct ReferenceDigitBounds {
-    static constexpr uint32_t Bits = DigitPolicy::DigitBits;
-    static_assert(Bits >= 20 && Bits <= (DigitPolicy::Balanced ? 25 : 24));
+    // RenderPacking.centered bounds each coefficient by 2*m*D², where D
+    // bounds the digit magnitude. Division avoids overflowing the field.
+    // Count the terminal digit as occupied even when its value is zero.
+    static_assert(DigitBits >= 20 && DigitBits <= (Balanced ? 25 : 24));
     static constexpr uint64_t Magnitude =
-        DigitPolicy::Balanced ? (1ull << (Bits - 1u)) : (1ull << Bits) - 1u;
+        Balanced ? (1ull << (DigitBits - 1u)) : (1ull << DigitBits) - 1u;
     static constexpr uint64_t MaxDigits = (SharkNTT::MagicPrime - 1u) / (4u * Magnitude * Magnitude);
-    static constexpr bool AllFit = DigitPolicy::DigitLengthLimit / 2u <= MaxDigits;
+    static constexpr bool AllFit = DigitLengthLimit / 2u <= MaxDigits;
 };
 
 } // namespace HpShark
@@ -186,40 +123,30 @@ struct HpSharkDigitSummary {
 };
 
 struct HpSharkCarrySummaries {
-    HpSharkDigitSummary Real, Imag, DzdcReal, DzdcImag;
+    HpSharkDigitSummary Real, Imag;
 };
 
-// Keep the classic slot exactly one plan. Each additional field has a
-// compile-time owner, so even a wide-only build needs no carry summaries.
+// Diagnostics use one plain plan. A periodic renderer also publishes the
+// chosen matrix, its two carry reductions and the termination decision.
+// The leader can prepare the other slot while peers normalize this one.
 struct HpSharkPlanSlot {
     HpSharkReferenceIterationPlan Plan;
 };
-static_assert(sizeof(HpSharkPlanSlot) == sizeof(HpSharkReferenceIterationPlan));
-template <class Base> struct HpSharkWideSlot : Base {
+
+struct HpSharkRenderSlot {
+    HpSharkReferenceIterationPlan Plan;
     SharkNTT::Plan Wide;
-};
-template <class Base> struct HpSharkFusedSlot : Base {
     HpSharkCarrySummaries Carry;
-};
-template <class Base> struct HpSharkPipelineSlot : Base {
     PeriodicityResult Status = PeriodicityResult::Continue;
 };
 
 template <class P> struct HpSharkIterationStorage {
-    using PackingSlot = std::conditional_t<HpShark::OrbitExecution<P>::Wide,
-                                           HpSharkWideSlot<HpSharkPlanSlot>,
-                                           HpSharkPlanSlot>;
-    using CarrySlot =
-        std::conditional_t<HpShark::OrbitExecution<P>::Fuse, HpSharkFusedSlot<PackingSlot>, PackingSlot>;
-    using Slot = std::
-        conditional_t<HpShark::OrbitExecution<P>::Pipeline, HpSharkPipelineSlot<CarrySlot>, CarrySlot>;
+    using Slot = std::conditional_t<P::EnablePeriodicity, HpSharkRenderSlot, HpSharkPlanSlot>;
     struct Pair {
         Slot Even;
         Slot Odd;
     };
-    // The leader prepares the opposite slot while peers normalize the suffix.
-    // A nonpipelined schedule always publishes the same single slot.
-    using Storage = std::conditional_t<HpShark::OrbitExecution<P>::Pipeline, Pair, Slot>;
+    using Storage = std::conditional_t<P::EnablePeriodicity, Pair, Slot>;
 };
 
 template <class P> using HpSharkIterationSlot = typename HpSharkIterationStorage<P>::Slot;

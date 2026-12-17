@@ -116,7 +116,7 @@ DynamicPopupMenu::BuildPopupLabel(const Node &n,
         return;
     }
 
-    const std::wstring_view selLabel = state.GetCommandLabel(selId);
+    const auto selLabel = state.GetCommandLabel(selId);
     if (selLabel.empty()) {
         return; // no label available => no adornment
     }
@@ -205,9 +205,11 @@ DynamicPopupMenu::InsertItemAtEnd(HMENU menu, const Node &n, const IMenuState &s
 
     mii.fState = stateFlags;
 
+    const auto label = state.GetCommandLabel(n.id);
+    const std::wstring_view text = label.empty() ? n.text : std::wstring_view(label);
     // InsertMenuItemW uses non-const pointer type; Windows won't modify it.
-    mii.dwTypeData = const_cast<wchar_t *>(n.text.data());
-    mii.cch = static_cast<UINT>(n.text.size());
+    mii.dwTypeData = const_cast<wchar_t *>(text.data());
+    mii.cch = static_cast<UINT>(text.size());
 
     const UINT pos = GetMenuItemCountSafe(menu);
     return ::InsertMenuItemW(menu, pos, TRUE /*by position*/, &mii) != FALSE;

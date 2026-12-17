@@ -166,6 +166,9 @@ theorem view28_cycle_margin (fixed atPrice probePrice : ℕ)
 AA4 one-pixel shift exercise the conventions used in the trace reader. -/
 theorem accuracy_boundaries :
     pairedCount 101 101 = some 100 ∧ pairedCount 0 0 = none ∧
+    boundedPair 100 9 9 9 = none ∧ boundedPair 100 9 8 8 = some 8 ∧
+    boundedPair 100 100 100 100 = some 100 ∧ boundedPair 100 9 7 8 = none ∧
+    boundedPair 100 9 0 0 = some 0 ∧
     pairedCount 8 9 = none ∧ rankNeeded 99 512 = 507 ∧
     ¬ exceedsPercent 10 110 100 ∧ exceedsPercent 10 111 100 ∧
     withinPixel 4 3 7 ∧ ¬ withinPixel 4 3 8 := by

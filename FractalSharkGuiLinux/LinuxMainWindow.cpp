@@ -310,7 +310,8 @@ struct LinuxMainWindow : FractalShark::PortableCommandHandlers {
     void OnWindowed() override;
     void OnWindowedSq() override;
     void OnMinimize() override;
-    void OnCurPos() override;
+    void ShowRenderDetails(const char *title, const std::string &body) override;
+    void PumpDetailsWait() override;
     void OnExit() override;
 
     void OnSaveLocation() override;
@@ -925,20 +926,16 @@ LinuxMainWindow::OnMinimize()
 }
 
 void
-LinuxMainWindow::OnCurPos()
+LinuxMainWindow::ShowRenderDetails(const char *title, const std::string &body)
 {
-    RequireUiState(fractal && overlay, "Copying the current position");
-    std::string shortStr;
-    std::string longStr;
-    fractal->GetRenderDetails(shortStr, longStr);
-    if (!Environment::SetClipboardText(longStr)) {
-        FractalSharkLog::LogLine(__FILE__, __LINE__) << "Could not copy location to clipboard.";
-    }
-    if (shortStr.size() < 5000) {
-        ShowInfo("Current Position", shortStr);
-    } else {
-        FractalSharkLog::LogLine(__FILE__, __LINE__) << "Location copied to clipboard.";
-    }
+    RequireUiState(fractal && overlay, "Showing render details");
+    ShowInfo(title, body);
+}
+
+void
+LinuxMainWindow::PumpDetailsWait()
+{
+    PresentRenderTick();
 }
 
 void

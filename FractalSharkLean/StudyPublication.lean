@@ -134,6 +134,9 @@ def phases (path : System.FilePath) (data : Samples) : IO Unit := do
   for name in ["truncate","canonical","window","nearest"] do
     let mut current : Std.HashMap Nat (Array Nat) := {}
     let mut matchesTruth := 0
+    let mut capMatches := 0
+    let mut closer := 0
+    let mut farther := 0
     let mut first := 0
     let mut atEnd := 0
     let mut la := 0
@@ -146,7 +149,10 @@ def phases (path : System.FilePath) (data : Samples) : IO Unit := do
         r[3]! ≤ r[8]! && r[8]! ≤ r[13]! && r[13]! ≤ r[19]! && r[19]! ≤ limit)
         "bad handoff, duplicate or incomplete replay"
       if r[19]! == q.truth then matchesTruth := matchesTruth+1
+      if (r[19]! == limit) == (q.truth == limit) then capMatches := capMatches+1
       if let some old := prev[i]? then
+        if distance r[19]! q.truth < distance old[19]! q.truth then closer := closer+1
+        if distance r[19]! q.truth > distance old[19]! q.truth then farther := farther+1
         if old.extract 3 8 != r.extract 3 8 then first := first+1
         if old.extract 8 13 != r.extract 8 13 then atEnd := atEnd+1
         if old.extract 13 19 != r.extract 13 19 then la := la+1
@@ -156,6 +162,7 @@ def phases (path : System.FilePath) (data : Samples) : IO Unit := do
     if name == "canonical" then
       ensure (first+atEnd+la+changed == 0) "encoding-only control changed"
     IO.println s!"{name} HDR64 exact {matchesTruth} changed first/AT/LA/count {first}/{atEnd}/{la}/{changed}"
+    IO.println s!"{name} HDR64 cap agreement {capMatches}/{data.size} closer/farther {closer}/{farther}"
     prev := current
 
 def ties (path : System.FilePath) : IO Unit := do
@@ -170,6 +177,15 @@ def ties (path : System.FilePath) : IO Unit := do
       y%2 == 0 && y+1 == z && z < 2^64 && r[5]!.toInt?.isSome) "expected even midpoint"
     seen := seen.insert key true
   IO.println s!"midpoint components {seen.size}"
+  let checks := path / "tail-checks.txt"
+  if ← checks.pathExists then
+    let summary ← rows checks 4
+    ensure (summary.size == 1) "expected one tail summary"
+    let counts ← summary[0]!.mapM nat
+    ensure (counts[0]! == 2*116695 && counts[1]! ≤ counts[0]! &&
+      counts[2]! ≤ counts[1]! && counts[2]! == seen.size && counts[3]! == 0)
+      "tail guard disagrees with the complete projection"
+    IO.println s!"tails inspected {counts[1]!}/{counts[0]!}, repaired {counts[2]!}, residual {counts[3]!}"
 
 -- Express each finite mantissa in units of its smallest subnormal.
 -- Comparing head+tail in binary64 would discard a sufficiently small

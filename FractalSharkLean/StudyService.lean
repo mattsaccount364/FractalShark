@@ -233,7 +233,7 @@ def render (file : System.FilePath) (guarded : Bool) : IO (Array Comparison) := 
   let rows := (fileLines.extract 1 fileLines.size).map split
   let mut keys := #[]
   for r in rows do
-    ensure (r.size == 18 && r[14]! == "0" && r[16]! == "0" && (← number r[15]!) > 0)
+    ensure ((r.size == 17 || r.size == 18) && r[14]! == "0" && r[16]! == "0" && (← number r[15]!) > 0)
       "failed publication, decoded mismatch or nonpositive time"
     let key := (r[0]!,r[1]!,r[6]!)
     if !keys.contains key then keys := keys.push key
@@ -241,8 +241,12 @@ def render (file : System.FilePath) (guarded : Bool) : IO (Array Comparison) := 
   for k in keys do
     let g := rows.filter (fun r => (r[0]!,r[1]!,r[6]!) == k)
     let narrow := (← number k.2.2) ≤ 4096*32
-    let methods := if narrow then #["st","mt3","mt9","ntt","direct","guarded"]
-                   else #["st","mt3","mt9","ntt"]
+    let archived := g[0]!.size == 18
+    ensure (g.all (fun r => r.size == g[0]!.size) && (!guarded || archived))
+      "guarded comparisons require archived columns"
+    let methods := if !narrow then #["st","mt3","mt9","ntt"]
+      else if archived then #["st","mt3","mt9","ntt","direct","guarded"]
+      else #["st","mt3","mt9","ntt","direct"]
     let n := methods.size
     ensure (g.size == n*(n+1)) "incomplete rotation"
     for i in [:g.size] do
@@ -255,10 +259,11 @@ def render (file : System.FilePath) (guarded : Bool) : IO (Array Comparison) := 
     for name in methods do
       let values ← (g.filter (fun r => r[2]! != "0" && r[4]! == name)).mapM (fun r => number r[15]!)
       arms := arms.push (values.qsort (· < ·))
-    let m := fun i => ((arms[i]!)[2]!+(arms[i]!)[3]! : Nat)
+    -- Twice the median preserves the half-nanosecond in even panels.
+    let m := fun i => ((arms[i]!)[(n-1)/2]!+(arms[i]!)[n/2]! : Nat)
     let a := if guarded then 5 else 4
     let b := a-1
-    let v : Comparison := ⟨m a,m b,2*(arms[a]!)[5]!,2*(arms[b]!)[0]!⟩
+    let v : Comparison := ⟨m a,m b,2*(arms[a]!).back!,2*(arms[b]!)[0]!⟩
     estimates := estimates.push v
     let cpu := min (m 0) (min (m 1) (m 2))
     IO.println s!"orbit view {k.1} limit {k.2.1} bits {k.2.2} us {m a/2000}/{m b/2000} CPU {cpu/2000}"

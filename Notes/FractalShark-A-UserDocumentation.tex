@@ -73,9 +73,10 @@ hardware; CPU algorithms remain available when GPU rendering is bypassed.
 After a render that retains a reference, choose \emph{Navigate} and
 \emph{Show Julia Orbit}. The orbit fills the display with a view centered
 on zero. Pan, recenter, or zoom to inspect it at the original reference
-parameter \(c\). Cyan marks a single visit. Repeated visits move through
-gold toward white on a logarithmic scale. Saving the current image saves
-the displayed density.
+parameter \(c\). Each visited location lights one display pixel. A
+single visit appears cyan. Further visits to that pixel brighten it
+toward white on a logarithmic scale. Visits elsewhere leave its color
+unchanged. Saving the current image preserves the displayed colors.
 
 Interpret the colors as counts of \emph{stored} visits. A periodic
 reference may contain only a few distinct points. Compression can leave
@@ -87,6 +88,26 @@ Choose \emph{Show Mandelbrot Iterations} under \emph{Navigate} to return
 to the retained Mandelbrot counts. The two views have independent
 coordinates. See \cref{subsec:julia-orbit-display} for the ordering of
 queued changes.
+
+\paragraph{Watching a reference build.}
+In an interactive render, GPU Direct Convolution and GPU NTT can show
+the same density automatically. After half a second, the next completed
+nonterminal batch fills the window at its native resolution with the
+orbit so far. The live caption shows the backend, active limb count,
+and completed iterations against the requested limit. Small windows
+show only the progress bar. A period or escape can end the orbit early.
+
+The preview updates at most twice per second. A thin ring surrounds the
+latest endpoint when it is visible and there is room. The amber segment
+advances one position with each update. A teal segment means that an
+earlier update among the last eight ended at that same pixel. Older
+returns appear fainter. The ring stays still between updates. Saved
+Julia images omit both the ring and the status strip.
+
+The preview disappears when the renderer displays the
+Mandelbrot image. Canceling restores the preceding display.
+The preview leaves the zoom and navigation mode alone. CPU reference
+builds, cached references, refinement and offline saves skip the preview.
 
 \subsubsection{Menu Structure and Behavior}
 
@@ -487,9 +508,14 @@ choice and triggers any necessary reconfiguration.
       algorithm using estimated precision bits. It selects ST below 640 bits,
       MT3 from 640 through 4,095 bits, and MT3 with compressed reference reuse
       from 4,096 through 8,191 bits. From 8,192 bits the CPU branch selects dynamic MT9
-      with at least nine logical processors, or MT3 otherwise. At 12,288 bits
-      and above, supported GPU reference generation takes priority when CUDA
-      is available; otherwise the eligible CPU branch applies.
+      with at least nine logical processors, or MT3 otherwise. From 12,288
+      through 16,777,216 bits, supported GPU reference generation takes
+      priority when CUDA is available. The menu keeps \emph{Auto} checked
+      and names the actual generator when available. A separate fresh
+      estimate appears if the configured route differs from the displayed
+      orbit. For example, a cache hit can keep a CPU orbit after a change
+      in settings. The GPU choice depends on the active 32-bit limbs and
+      the requested iteration budget (\cref{subsec:gpu-product-routing}).
       Dynamic MT9 continues after a warning if it cannot certify agreement with fixed MT9.
       See \cref{subsec:ref-orbit-pipeline} for eligibility details.
       Recommended for most use.
@@ -586,10 +612,17 @@ choice and triggers any necessary reconfiguration.
       \item \emph{Disable Auto-Save Orbit} (radio): Disables automatic orbit saving.
     \end{itemize}
 
-  \item \emph{Show Rendering Details} (command): Displays current rendering
-  status and diagnostics, including position coordinates (real, imaginary,
-  zoom level), the active render algorithm, and perturbation/LA state.
-  The information is shown in a modal dialog and also copied to the clipboard.
+  \item \emph{Show Displayed Render Details} reports the image on screen.
+  It identifies the per-pixel algorithm and, where applicable, the
+  reference generator, precision and source. A palette change keeps the
+  origin of the underlying iterations. During a live preview the report
+  instead describes the in-progress orbit.
+
+  \item \emph{Show Current Settings} describes the most recently applied
+  configuration. The reference estimate assumes a fresh build. It
+  excludes cache hits and runtime capacity checks. Both commands copy
+  the report to the clipboard. A recalculate-and-copy command reports
+  its own completed calculation, even if presentation is still pending.
 
   \item \emph{Save} (submenu): Output and benchmarking commands.
     \begin{itemize}
@@ -1189,7 +1222,10 @@ API names differ from the descriptive labels in the graphical menu.
     Reference-orbit algorithm. Canonical selection strings are listed below;
     \cref{tab:reference-backends} explains their actual dispatch.
     GPU reference generation requires CUDA and an HDR perturbation render algorithm.
-    Fixed and dynamic MT9 are separate explicit selections; Auto uses dynamic MT9.
+    Fixed and dynamic MT9 are separate explicit selections. Auto uses
+    dynamic MT9 when the CPU selection reaches the nine-thread band.
+    \code{GPU} forces NTT and \code{GPUDirect} forces direct convolution.
+    For the GPU Auto cutoff see \cref{subsec:gpu-product-routing}.
 \par\noindent
 \begin{minipage}{\linewidth}
 \begin{lstlisting}[language={}]

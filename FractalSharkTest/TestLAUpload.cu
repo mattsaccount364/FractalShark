@@ -237,6 +237,34 @@ CheckScalarKernel(GPUPerturbSingleResults<I, HDRFloat<M>, Extras> orbit, int *pa
     const bool hit =
         FractalShark::LAv3::Classify(zx, zy, dcX, dcY) == FractalShark::LAv3::Decision::Skip;
     ok = ok && hit == (lane > 2);
+    // The first three iterations at this parameter are exact dyadics in
+    // either format. Compare every compressed start and successor against
+    // an independent recurrence, including a gap after the last allocation.
+    if constexpr (Extras == PerturbExtras::SimpleCompression) {
+        for (I start = 0; start < orbit.GetCountOrbitEntries(); ++start) {
+            typename GPUPerturbSingleResults<I, T, Extras>::SeqWorkspace cursor{orbit, start};
+            T x{}, y{};
+            for (I i = 0; i < orbit.GetCountOrbitEntries(); ++i) {
+                if (i >= start) {
+                    T rx{}, ry{};
+                    orbit.GetIterRandom(i, rx, ry);
+                    ok = ok && cursor.Index == i && cursor.zx.getExp() == x.getExp() &&
+                         cursor.zx.getMantissa() == x.getMantissa() &&
+                         cursor.zy.getExp() == y.getExp() &&
+                         cursor.zy.getMantissa() == y.getMantissa() && rx.getExp() == x.getExp() &&
+                         rx.getMantissa() == x.getMantissa() && ry.getExp() == y.getExp() &&
+                         ry.getMantissa() == y.getMantissa();
+                    if (i + 1 < orbit.GetCountOrbitEntries())
+                        orbit.GetIterSeq(cursor);
+                }
+                const T oldX = x;
+                x = x * x - y * y + zx;
+                HdrReduce(x);
+                y = T{2} * oldX * y + zy;
+                HdrReduce(y);
+            }
+        }
+    }
     // Every prefix, including the first terminal successor and several
     // rewinds. A nonzero start also exercises random decompressor entry.
     for (I length = 0; length <= 19; ++length) {
@@ -261,11 +289,10 @@ CheckScalarKernel(GPUPerturbSingleResults<I, HDRFloat<M>, Extras> orbit, int *pa
 
 template <typename I, class M, PerturbExtras Extras>
 void
-CheckScalarDevice()
+CheckScalarDevice(I lastStored)
 {
     using T = HDRFloat<M>;
-    // c = 1/4+i/8. The compressed case reconstructs z1 and z2, then
-    // loads the final waypoint. The next iteration must rewind first.
+    // c = 1/4+i/8. Allocate only actual waypoints, with no sentinel.
     const T cx{0.25f}, cy{0.125f};
     std::vector<GPUReferenceIter<T, Extras>> points;
     T x{}, y{};
@@ -273,7 +300,7 @@ CheckScalarDevice()
     for (I k = 0; k <= last; ++k) {
         if constexpr (Extras == PerturbExtras::Disable)
             points.emplace_back(x, y);
-        else if (k == 0 || k == last)
+        else if (k == 0 || k == lastStored)
             points.emplace_back(x, y, static_cast<IterTypeFull>(k));
         const T oldX = x;
         x = x * x - y * y + cx;
@@ -300,14 +327,16 @@ CheckScalarDevice()
 
 TEST(CudaLA_ScalarScreen)
 {
-    CheckScalarDevice<uint32_t, float, PerturbExtras::Disable>();
-    CheckScalarDevice<uint32_t, double, PerturbExtras::Disable>();
-    CheckScalarDevice<uint64_t, float, PerturbExtras::Disable>();
-    CheckScalarDevice<uint64_t, double, PerturbExtras::Disable>();
-    CheckScalarDevice<uint32_t, float, PerturbExtras::SimpleCompression>();
-    CheckScalarDevice<uint32_t, double, PerturbExtras::SimpleCompression>();
-    CheckScalarDevice<uint64_t, float, PerturbExtras::SimpleCompression>();
-    CheckScalarDevice<uint64_t, double, PerturbExtras::SimpleCompression>();
+    CheckScalarDevice<uint32_t, float, PerturbExtras::Disable>(3);
+    CheckScalarDevice<uint32_t, double, PerturbExtras::Disable>(3);
+    CheckScalarDevice<uint64_t, float, PerturbExtras::Disable>(3);
+    CheckScalarDevice<uint64_t, double, PerturbExtras::Disable>(3);
+    for (uint32_t lastStored : {0u, 1u, 3u}) {
+        CheckScalarDevice<uint32_t, float, PerturbExtras::SimpleCompression>(lastStored);
+        CheckScalarDevice<uint32_t, double, PerturbExtras::SimpleCompression>(lastStored);
+        CheckScalarDevice<uint64_t, float, PerturbExtras::SimpleCompression>(lastStored);
+        CheckScalarDevice<uint64_t, double, PerturbExtras::SimpleCompression>(lastStored);
+    }
 }
 
 namespace {

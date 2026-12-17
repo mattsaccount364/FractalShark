@@ -4,116 +4,9 @@
 // Iteration planning and execution for z, dz/dc and the HDR curvature recurrence.
 namespace OrbitArithmetic::NewtonDetail {
 
-// Carry.fused_high determines the length without rewriting the signed
-// stream. A negative stream with an all-zero payload has a virtual high 1.
-struct MagnitudeView {
-    const uint32_t *Digits;
-    uint32_t Length;
-    uint32_t Pivot;
-    uint32_t Height;
-    bool Negative;
-
-    __device__ uint32_t
-    Load(int index) const
-    {
-        const uint32_t i = static_cast<uint32_t>(index);
-        if (i >= Height)
-            return 0u;
-        if (i == Length)
-            return 1u;
-        const uint32_t x = Digits[i];
-        if (!Negative)
-            return x;
-        return i < Pivot ? 0u : (i == Pivot ? 0u - x : ~x);
-    }
-
-    // Arithmetic shift gives floor(shift / 32) even when normalizing left.
-    // Out-of-range indices read zero on either end of the magnitude.
-    __device__ uint32_t
-    Normalized(int digit, int shift) const
-    {
-        const int index = digit + (shift >> 5);
-        const uint32_t bits = static_cast<uint32_t>(shift) & 31u;
-        const uint32_t low = Load(index);
-        return bits == 0u ? low : (low >> bits) | (Load(index + 1) << (32u - bits));
-    }
-};
-
-template <class SharkFloatParams>
-static __device__ void
-NormalizeSummary(cooperative_groups::grid_group &grid,
-                 cooperative_groups::thread_block &block,
-                 const uint32_t *digits,
-                 const uint32_t *control,
-                 const HpSharkDigitSummary &summary,
-                 int32_t exponent,
-                 HpSharkFloat<SharkFloatParams> &output)
-{
-    constexpr int digitCount = SharkFloatParams::GlobalNumUint32;
-    constexpr int desiredBit = 32 * digitCount - 1;
-    const uint32_t length = control[FinalizationDigitLengthControl];
-    const uint32_t pivot = min(length, summary.Low);
-    const bool negative = control[FinalizationNegativeControl] != 0u;
-    const uint32_t height = negative ? max(pivot + 1u, summary.HighNotOnes) : summary.High;
-    const MagnitudeView view{digits, length, pivot, height, negative};
-    const int shift =
-        height == 0u ? 0
-                     : static_cast<int>(height * 32u) - 1 - __clz(view.Load(height - 1u)) - desiredBit;
-    if (IsLeader(block)) {
-        constexpr int32_t zeroExponent = -100'000'000;
-        output.Exponent = height ? exponent + shift : zeroExponent;
-        output.SetNegative(negative);
-    }
-    // IsZero and ToNormalizedHDRFloat read exactly these leading words.
-    // A single writer owns both so it can safely plan the next iteration
-    // while peers are still writing the suffix.
-    static_assert(digitCount >= 2);
-    if (IsLeader(block)) {
-        output.Digits[digitCount - 1] = view.Normalized(digitCount - 1, shift);
-        output.Digits[digitCount - 2] = view.Normalized(digitCount - 2, shift);
-    }
-    for (uint32_t i = GridThreadRank(block); i < digitCount - 2; i += grid.size())
-        output.Digits[i] = view.Normalized(i, shift);
-}
-
 template <class SharkFloatParams>
 static __device__ __noinline__ void
-FinalizeMatrixSummaries(const HpSharkNewtonIterationSlot<SharkFloatParams> &slot,
-                        cooperative_groups::grid_group &grid,
-                        cooperative_groups::thread_block &block,
-                        HpSharkNewtonResults<SharkFloatParams> *combo)
-{
-    const auto &workspace = *combo->Workspace;
-    const auto &plan = slot.Plan;
-    const auto &carry = slot.Carry;
-    const uint32_t offset =
-        (workspace.ActiveMaxCarryPrefixParts * sizeof(HpSharkNewtonPackedCarryPrefixDescriptor) +
-         sizeof(uint64_t) - 1u) /
-        sizeof(uint64_t);
-    // Matrix spectra are dead after the inverse pass. Their arenas now
-    // hold the signed digits followed by the terminal carry controls.
-    const auto normalize = [&](const uint64_t *arena,
-                               const HpSharkDigitSummary &summary,
-                               int32_t exponent,
-                               HpSharkFloat<SharkFloatParams> &output) {
-        NormalizeSummary(
-            grid,
-            block,
-            reinterpret_cast<const uint32_t *>(arena + offset),
-            reinterpret_cast<const uint32_t *>(arena + offset + workspace.ActiveMaxFusedLimbs),
-            summary,
-            exponent,
-            output);
-    };
-    normalize(workspace.ZReal, carry.Real, plan.RealExponent, combo->ZReal);
-    normalize(workspace.ZImag, carry.Imag, plan.ImagExponent, combo->ZImag);
-    normalize(workspace.DzdcReal, carry.DzdcReal, plan.DzdcRealExponent, combo->DzdcReal);
-    normalize(workspace.DzdcImag, carry.DzdcImag, plan.DzdcImagExponent, combo->DzdcImag);
-}
-
-template <class SharkFloatParams>
-static __device__ __noinline__ void
-ExecuteNewtonMatrixIteration(HpSharkNewtonIterationSlot<SharkFloatParams> &slot,
+ExecuteNewtonMatrixIteration(const HpSharkNewtonIterationPlan &iterationPlan,
                              cooperative_groups::grid_group &grid,
                              cooperative_groups::thread_block &block,
                              uint64_t *SharkRestrict sharedData,
@@ -126,10 +19,6 @@ ExecuteNewtonMatrixIteration(HpSharkNewtonIterationSlot<SharkFloatParams> &slot,
                              SharkNTT::RootTables &roots)
 {
     auto &workspace = *combo->Workspace;
-    HpSharkCarrySummaries *summaries = nullptr;
-    if constexpr (HpShark::NewtonExecution<SharkFloatParams>::Fuse)
-        summaries = &slot.Carry;
-    const auto &iterationPlan = slot.Plan;
     const auto &zReal = combo->ZReal;
     const auto &zImag = combo->ZImag;
 
@@ -177,7 +66,6 @@ ExecuteNewtonMatrixIteration(HpSharkNewtonIterationSlot<SharkFloatParams> &slot,
         PrefixAlignedB16CarryTransformsFourWay<SharkFloatParams,
                                                AlignedUnpackMode::StandardResidue,
                                                false>(
-            summaries,
             grid,
             block,
             debugCombo,
@@ -225,10 +113,6 @@ ExecuteNewtonMatrixIteration(HpSharkNewtonIterationSlot<SharkFloatParams> &slot,
             carryPrefixShared);
     }
 
-    if constexpr (HpShark::NewtonExecution<SharkFloatParams>::Fuse) {
-        FinalizeMatrixSummaries(slot, grid, block, combo);
-        return;
-    }
     FinalizeSignedStream<SharkFloatParams>(grid,
                                            block,
                                            debugStates,
@@ -257,13 +141,12 @@ ExecuteNewtonMatrixIteration(HpSharkNewtonIterationSlot<SharkFloatParams> &slot,
 
 template <class SharkFloatParams>
 __device__ void
-BuildNewtonIterationPlan(const SharkNTT::Plan &basePlan,
-                         HpSharkNewtonIterationSlot<SharkFloatParams> &slot,
-                         HpSharkNewtonResults<SharkFloatParams> *SharkRestrict combo,
-                         uint32_t blockSize)
+PrepareNewtonIteration(HpSharkNewtonIterationPlan &iterationPlan,
+                       HpSharkNewtonResults<SharkFloatParams> *SharkRestrict combo,
+                       uint32_t blockSize)
 {
     auto &workspace = *combo->Workspace;
-    auto &iterationPlan = slot.Plan;
+    const auto &basePlan = workspace.Plans[0];
     const auto &zReal = combo->ZReal;
     const auto &zImag = combo->ZImag;
     const auto &cReal = combo->CReal;
@@ -272,15 +155,6 @@ BuildNewtonIterationPlan(const SharkNTT::Plan &basePlan,
     const uint32_t bitsPerCoefficient = static_cast<uint32_t>(basePlan.b);
 
     iterationPlan = {};
-    // The plan barrier separates these writes from both the preceding
-    // normalization and every atomic reduction of the new generation.
-    if constexpr (HpShark::NewtonExecution<SharkFloatParams>::Fuse) {
-        slot.Carry.Real = {};
-        slot.Carry.Imag = {};
-        slot.Carry.DzdcReal = {};
-        slot.Carry.DzdcImag = {};
-    }
-
     int32_t stateCommonExponent = 0;
     const bool stateBothZero = ResolveAlignedValueExponent(&stateCommonExponent, zReal, zImag);
     const bool stateRealZero = IsZero(zReal);
@@ -477,8 +351,7 @@ BuildNewtonIterationPlan(const SharkNTT::Plan &basePlan,
         combo->Status = NewtonPlanStatus::MissingPlan;
         return;
     }
-    const SharkNTT::Plan &plan = workspace.Plans[planSlot];
-    MattsCudaAssert(static_cast<uint32_t>(plan.N) == activeN);
+    MattsCudaAssert(static_cast<uint32_t>(workspace.Plans[planSlot].N) == activeN);
 
     const uint64_t linearBits =
         static_cast<uint64_t>(SharkFloatParams::GlobalNumUint32) * 32ull - ignoredPrecisionBits;
@@ -527,18 +400,6 @@ BuildNewtonIterationPlan(const SharkNTT::Plan &basePlan,
     iterationPlan.Kind = static_cast<uint32_t>(HpSharkNewtonIterationKind::Ntt);
     iterationPlan.PlanSlot = planSlot;
     iterationPlan.ActiveN = activeN;
-    // Wide.eligible bounds all four signed combinations. The stored plan
-    // still supplies the correct stage roots and inverse scale. Only use
-    // this path when it beats even the unshifted B16 support length.
-    if constexpr (HpShark::NewtonExecution<SharkFloatParams>::Wide) {
-        if (basePlan.b == 20 && activeN > 1024u && activeN <= (1u << 19u) &&
-            activeN < 4u * workspace.ActualPrecisionLimbs - 1u) {
-            slot.Wide = plan;
-            slot.Wide.b = 20;
-            slot.Wide.L = basePlan.L;
-            slot.Wide.ok = true;
-        }
-    }
     iterationPlan.LimbCount = static_cast<uint32_t>(limbCount64);
     iterationPlan.ZRealCoefficientShift = static_cast<uint32_t>(stateRealCoefficientShift);
     iterationPlan.ZImagCoefficientShift = static_cast<uint32_t>(stateImagCoefficientShift);
@@ -563,61 +424,11 @@ BuildNewtonIterationPlan(const SharkNTT::Plan &basePlan,
         iterationPlan.DzdcRealCoefficientCount = derivativeCoefficientCount;
         iterationPlan.DzdcImagCoefficientCount = derivativeCoefficientCount;
     }
-    // Admit exactly one wrapped coefficient and retain the full linear
-    // support for carry and normalization. Never shorten below the matrix
-    // path or use a plan outside the prepared cache.
-    if constexpr (HpShark::NewtonExecution<SharkFloatParams>::Cyclic && !HpShark::DebugChecksums) {
-        const uint32_t halfN = activeN / 2u;
-        if (plan.b == 16 && halfN > 1024u && halfN >= workspace.ActiveMinFusedN && planSlot != 0u &&
-            (workspace.ValidPlanMask & (1u << (planSlot - 1u))) != 0u &&
-            requiredCoefficients == halfN + 1u && iterationPlan.RealCoefficientCount == halfN + 1u &&
-            stateMaxLastCoefficient <= halfN / 2u && derivativeMaxLastCoefficient <= halfN / 2u) {
-            iterationPlan.PlanSlot = planSlot - 1u;
-            iterationPlan.ActiveN = halfN;
-        }
-    }
-}
-
-// The leader finishes all eligibility checks before publishing a plan.
-// A rejected wide trial consumes no iteration. Only the selected wide
-// specialization contains the trial and its B16 fallback.
-template <class SharkFloatParams>
-static __device__ SharkForceInlineReleaseOnly void
-PrepareNewtonIteration(HpSharkNewtonIterationSlot<SharkFloatParams> &slot,
-                       HpSharkNewtonResults<SharkFloatParams> *combo,
-                       uint32_t blockSize)
-{
-    const auto &workspace = *combo->Workspace;
-    const auto &base = workspace.Plans[0];
-    if constexpr (HpShark::NewtonExecution<SharkFloatParams>::Wide) {
-        slot.Wide.ok = false;
-        // The smallest prepared length covers at least twice the storage
-        // limbs. Its successor is already >= 4 * active limbs, so it cannot
-        // pass the strict B16 comparison. Even perfect alignment needs
-        // 2*digits-1 coefficients. Avoid building and rejecting a full plan
-        // when these necessary conditions fail. The shifted trial below
-        // remains authoritative, including status and carry capacity checks.
-        constexpr uint32_t wideBits = 20;
-        constexpr uint32_t wideBound = 1u << 19u;
-        const uint32_t digits = (32u * workspace.ActualPrecisionLimbs + wideBits - 1u) / wideBits;
-        const uint32_t minimum = workspace.ActiveMinFusedN;
-        if (!HpShark::DebugChecksums && base.b == 16 && minimum > 1024u && minimum <= wideBound &&
-            minimum < 4u * workspace.ActualPrecisionLimbs - 1u && 2u * digits - 1u <= minimum) {
-            auto trial = base;
-            trial.b = wideBits;
-            trial.L = static_cast<int>(digits);
-            BuildNewtonIterationPlan<SharkFloatParams>(trial, slot, combo, blockSize);
-            if (slot.Wide.ok)
-                return;
-            combo->Status = NewtonPlanStatus::Ready;
-        }
-    }
-    BuildNewtonIterationPlan<SharkFloatParams>(base, slot, combo, blockSize);
 }
 
 template <class SharkFloatParams>
 __device__ void
-ExecuteNewtonIteration(HpSharkNewtonIterationSlot<SharkFloatParams> &slot,
+ExecuteNewtonIteration(const HpSharkNewtonIterationPlan &iterationPlan,
                        cooperative_groups::grid_group &grid,
                        cooperative_groups::thread_block &block,
                        uint64_t *SharkRestrict sharedData,
@@ -628,7 +439,6 @@ ExecuteNewtonIteration(HpSharkNewtonIterationSlot<SharkFloatParams> &slot,
                        HpSharkNewtonResults<SharkFloatParams> *SharkRestrict combo)
 {
     auto &workspace = *combo->Workspace;
-    const auto &iterationPlan = slot.Plan;
     const auto &zReal = combo->ZReal;
     const auto &zImag = combo->ZImag;
     const auto &cReal = combo->CReal;
@@ -710,21 +520,14 @@ ExecuteNewtonIteration(HpSharkNewtonIterationSlot<SharkFloatParams> &slot,
     const uint32_t activeN = iterationPlan.ActiveN;
     MattsCudaAssert(iterationPlan.PlanSlot <
                     HpSharkNewtonWorkspace<SharkFloatParams>::PlanCacheEntryCount);
-    const auto &plan = [&]() -> const SharkNTT::Plan & {
-        if constexpr (HpShark::NewtonExecution<SharkFloatParams>::Wide) {
-            if (slot.Wide.ok)
-                return slot.Wide;
-        }
-        return workspace.Plans[iterationPlan.PlanSlot];
-    }();
+    const auto &plan = workspace.Plans[iterationPlan.PlanSlot];
     SharkNTT::RootTables &roots = workspace.PlanRoots[iterationPlan.PlanSlot];
     MattsCudaAssert(static_cast<uint32_t>(plan.N) == activeN);
     MattsCudaAssert(static_cast<uint32_t>(roots.N) == activeN);
 
     if constexpr (!HpShark::DebugChecksums) {
-        if (activeN > 1024u &&
-            (plan.b == 16 || (HpShark::NewtonExecution<SharkFloatParams>::Wide && plan.b == 20))) {
-            ExecuteNewtonMatrixIteration<SharkFloatParams>(slot,
+        if (activeN > 1024u && plan.b == 16) {
+            ExecuteNewtonMatrixIteration<SharkFloatParams>(iterationPlan,
                                                            grid,
                                                            block,
                                                            sharedData,
@@ -910,7 +713,6 @@ ExecuteNewtonIteration(HpSharkNewtonIterationSlot<SharkFloatParams> &slot,
             PrefixAlignedB16CarryTransformsFourWay<SharkFloatParams,
                                                    AlignedUnpackMode::StandardResidue,
                                                    false>(
-                nullptr,
                 grid,
                 block,
                 debugCombo,
@@ -1066,7 +868,6 @@ ExecuteNewtonIteration(HpSharkNewtonIterationSlot<SharkFloatParams> &slot,
                 PrefixAlignedB16CarryTransformsFourWay<SharkFloatParams,
                                                        AlignedUnpackMode::NormalizedMontgomery,
                                                        true>(
-                    nullptr,
                     grid,
                     block,
                     debugCombo,
@@ -1315,78 +1116,31 @@ __maxnreg__(HpShark::RegisterLimit)
         combo->CImag);
 
     auto &workspace = *combo->Workspace;
-    if constexpr (!HpShark::NewtonExecution<SharkFloatParams>::Pipeline) {
-        // Preserve the original publication order and single plan. The leader
-        // can write the next plan immediately after the completed-step barrier.
-        auto &slot = workspace.Iterations;
-        for (uint64_t iteration = 0; iteration < combo->MaxRuntimeIters; ++iteration) {
-            if (leader)
-                OrbitArithmetic::NewtonDetail::PrepareNewtonIteration<SharkFloatParams>(
-                    slot, combo, block.dim_threads().x);
-            grid.sync();
-            if (combo->Status != NewtonPlanStatus::Ready)
-                break;
-
-            if (leader)
-                OrbitArithmetic::NewtonDetail::UpdateD2<SharkFloatParams>(combo);
-            OrbitArithmetic::NewtonDetail::ExecuteNewtonIteration<SharkFloatParams>(slot,
-                                                                                    grid,
-                                                                                    block,
-                                                                                    sharedData,
-                                                                                    sharedMemoryBytes,
-                                                                                    debugCombo,
-                                                                                    debugStates,
-                                                                                    carryPrefixShared,
-                                                                                    combo);
-            grid.sync();
-            if (leader)
-                ++combo->OutputIterCount;
-        }
-    } else {
-        // A fused matrix step publishes the next plan alongside its normalized
-        // output. First steps and nonmatrix transitions keep the preparation barrier.
-        const auto prepare = [&](HpSharkNewtonIterationSlot<SharkFloatParams> &slot,
-                                 uint64_t iteration) {
+    // All four streams must be normalized before the leader plans the next
+    // derivative step. A failed plan breaks before either recurrence commits.
+    auto &plan = workspace.Iteration;
+    for (uint64_t iteration = 0; iteration < combo->MaxRuntimeIters; ++iteration) {
+        if (leader)
             OrbitArithmetic::NewtonDetail::PrepareNewtonIteration<SharkFloatParams>(
-                slot, combo, block.dim_threads().x);
-            slot.Status = combo->Status;
-        };
-        bool prepared = false;
-        for (uint64_t iteration = 0; iteration < combo->MaxRuntimeIters; ++iteration) {
-            auto &current = (iteration & 1u) ? workspace.Iterations.Odd : workspace.Iterations.Even;
-            if (!prepared) {
-                if (leader)
-                    prepare(current, iteration);
-                grid.sync();
-            }
-            if (current.Status != NewtonPlanStatus::Ready)
-                break;
+                plan, combo, block.dim_threads().x);
+        grid.sync();
+        if (combo->Status != NewtonPlanStatus::Ready)
+            break;
 
-            if (leader)
-                OrbitArithmetic::NewtonDetail::UpdateD2<SharkFloatParams>(combo);
-
-            const auto &plan = current.Plan;
-            prepared = !HpShark::DebugChecksums &&
-                       plan.Kind == static_cast<uint32_t>(HpSharkNewtonIterationKind::Ntt) &&
-                       plan.ActiveN > 1024u && workspace.Plans[plan.PlanSlot].b == 16 &&
-                       iteration + 1u < combo->MaxRuntimeIters;
-            OrbitArithmetic::NewtonDetail::ExecuteNewtonIteration<SharkFloatParams>(current,
-                                                                                    grid,
-                                                                                    block,
-                                                                                    sharedData,
-                                                                                    sharedMemoryBytes,
-                                                                                    debugCombo,
-                                                                                    debugStates,
-                                                                                    carryPrefixShared,
-                                                                                    combo);
-            if (leader) {
-                ++combo->OutputIterCount;
-                if (prepared)
-                    prepare((iteration & 1u) ? workspace.Iterations.Even : workspace.Iterations.Odd,
-                            iteration + 1u);
-            }
-            grid.sync();
-        }
+        if (leader)
+            OrbitArithmetic::NewtonDetail::UpdateD2<SharkFloatParams>(combo);
+        OrbitArithmetic::NewtonDetail::ExecuteNewtonIteration<SharkFloatParams>(plan,
+                                                                                grid,
+                                                                                block,
+                                                                                sharedData,
+                                                                                sharedMemoryBytes,
+                                                                                debugCombo,
+                                                                                debugStates,
+                                                                                carryPrefixShared,
+                                                                                combo);
+        grid.sync();
+        if (leader)
+            ++combo->OutputIterCount;
     }
 
     OrbitArithmetic::StoreReferenceDebugValueBatch<SharkFloatParams>(

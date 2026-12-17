@@ -116,4 +116,36 @@ theorem consensus {v w : Verdict} {cap : ℕ} (a : decided v cap) (b : decided w
   obtain ⟨j,y,t⟩ := w
   cases s <;> cases t <;> simp [decided] at * <;> omega
 
+/-- The independent CPU experiment looks at twelve low bits of the
+64-bit magnitude. The twelfth bit is the parity of the retained integer. -/
+theorem mask (q k : ℕ) (bin : k < 2048) :
+    (2048*q+k)%4096 = 1024 ↔ k = 1024 ∧ q%2 = 0 := by
+  omega
+
+/-- B is the radix of the omitted suffix. B=1 means no omitted bits.
+The expensive divisibility query is confined to potential even ties. -/
+def guarded (q k r B : ℕ) :=
+  if 1 < B ∧ (2048*q+k)%4096 = 1024 then
+    if 0 < r then q+1 else window q k
+  else window q k
+
+theorem guarded_exact (q k r B : ℕ) (bin : k < 2048) (tail : r < B) :
+    guarded q k r B = nearest q k r := by
+  unfold guarded
+  simp only [mask q k bin]
+  by_cases h : window q k = nearest q k r
+  · have no := mt (discrepancy q k r).mpr (not_not.mpr h)
+    split_ifs <;> first | exact h | omega
+  · obtain ⟨rfl,even,nz⟩ := (discrepancy q k r).mp h
+    have above : 1 < B := by omega
+    simp [nearest,above,even,nz]
+
+/-- No deterministic function of the leading window alone can reproduce
+both answers when an even tie may hide at least one more bit. -/
+theorem missing_bit (q : ℕ) (even : q%2 = 0) (pick : ℕ → ℕ) :
+    pick (2048*q+1024) ≠ nearest q 1024 0 ∨
+      pick (2048*q+1024) ≠ nearest q 1024 1 := by
+  simp [nearest,even]
+  omega
+
 end FractalSharkProofs.ReferenceOrbit.LAv3.Publication

@@ -179,4 +179,67 @@ theorem finalGap (j : Fin t.stored) (last : j.val+1 = t.stored)
   have v := initialized t (t.pos j) j (t.inside j) latest
   exact ⟨_,v,live,last,advance v live,by simp [read,seek,last]⟩
 
+/-- Half-open binary search. The C++ midpoint and the successor are
+representable even when the physical length is the largest word. -/
+theorem midpoint {lo hi maximum : ℕ} (live : lo < hi) (cap : hi ≤ maximum) :
+    let mid := lo + (hi-lo)/2
+    lo ≤ mid ∧ mid < hi ∧ mid+1 ≤ maximum ∧
+      hi-(mid+1) < hi-lo ∧ mid-lo < hi-lo := by
+  dsimp
+  omega
+
+/-- Executable upper_bound in the stored array. Each comparison is
+indexed by a proof of physical occupancy, independently of the logical
+length. A decreasing interval replaces a potentially wrapping fuel sum. -/
+def upper (t : Table α) (i lo hi : ℕ) (cap : hi ≤ t.stored) : ℕ :=
+  if live : lo < hi then
+    let mid := lo + (hi-lo)/2
+    have inside : mid < hi := (midpoint live cap).2.1
+    if t.pos ⟨mid,inside.trans_le cap⟩ ≤ i then
+      upper t i (mid+1) hi cap
+    else
+      upper t i lo mid (inside.le.trans cap)
+  else lo
+termination_by hi-lo
+decreasing_by all_goals omega
+
+/-- The closed interval of possible answers contains exactly the
+insertion slot immediately following the last matching waypoint at exit. -/
+theorem upper_correct (t : Table α) (i : ℕ) (j : Fin t.stored) (last : Latest t i j)
+    (lo hi : ℕ) (cap : hi ≤ t.stored) (left : lo ≤ j.val+1) (right : j.val+1 ≤ hi) :
+    upper t i lo hi cap = j.val+1 := by
+  rw [upper]
+  split
+  · rename_i live
+    dsimp only
+    split
+    · rename_i hit
+      have le := Fin.le_def.mp (last.2 _ hit)
+      simp only at le
+      exact upper_correct t i j last _ hi cap (by omega) right
+    · rename_i miss
+      have gt : j.val < lo + (hi-lo)/2 := by
+        by_contra! le
+        exact miss ((t.sorted.monotone (show (⟨lo + (hi-lo)/2,by omega⟩ : Fin t.stored) ≤ j
+          from le)).trans last.1)
+      exact upper_correct t i j last lo _ (by omega) left gt
+  · omega
+termination_by hi-lo
+decreasing_by all_goals omega
+
+/-- End-to-end link from the concrete search through the rewind and
+any live sequential span. In particular the slot may equal stored at
+both ends without being dereferenced. -/
+theorem searched_span (t : Table α) (i count : ℕ) (live : i+count < t.entries) :
+    ∃ j : Fin t.stored,
+      upper t i 1 t.stored le_rfl = j.val+1 ∧
+      Valid t (seek t i j) ∧
+      Valid t ((read t)^[count] (seek t i j)) ∧
+      ((read t)^[count] (seek t i j)).z = t.sample (i+count) := by
+  obtain ⟨j,last⟩ := hasLatest t (i := i)
+  have v := initialized t i j (by omega) last
+  obtain ⟨valid,eq⟩ := many v count live
+  exact ⟨j,upper_correct t i j last 1 t.stored le_rfl (by omega) j.isLt,
+    v,valid,valid.equal.trans (congrArg t.sample eq)⟩
+
 end FractalSharkProofs.ReferenceOrbit.LAv3.TailStream

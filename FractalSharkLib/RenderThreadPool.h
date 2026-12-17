@@ -1,9 +1,13 @@
 #pragma once
 
+#include "BenchmarkData.h"
 #include "GPU_Types.h"
 #include "ItersMemoryContainer.h"
+#include "LAParameters.h"
 #include "OpenGLContext.h"
+#include "OrbitProgress.h"
 #include "PointZoomBBConverter.h"
+#include "RefOrbitDetails.h"
 #include "RenderAlgorithm.h"
 #include "RenderOverlaySnapshot.h"
 #include "SaveResult.h"
@@ -86,11 +90,48 @@ struct RenderPngWork {
     }
 };
 
-// Snapshot of all render-relevant state, captured at enqueue time.
-// Workers read exclusively from this, never from live Fractal members.
+// Value-only diagnostics travel with the pixels. No pointers into the
+// reference cache, mutable timers or configuration survive a calculation.
+struct RenderFacts {
+    RenderAlgorithm Algorithm;
+    IterTypeEnum IterType{};
+    bool AutoPixels{};
+    bool AutoReference{};
+    std::string RequestedReference;
+    std::string PlannedReference;
+    std::optional<RefOrbitDetails> Reference;
+    std::optional<LAParameters> Table;
+    size_t Width{}, Height{};
+    uint32_t Antialiasing{}, PaletteDepth{};
+    uint64_t CoordinateBits{}, PolicyBits{}, ReferenceOverride{};
+    uint64_t OverallMs{}, PixelMs{}, SaveMs{}, LoadMs{}, FeatureMs{}, RefinementMs{};
+    bool Recolored{};
+    bool Progressive{};
+};
+
+struct PresentedViewState {
+    PointZoomBBConverter Ptz;
+    IterTypeFull NumIterations;
+    uint64_t DisplayEpoch{};
+    bool Julia{};
+    RenderFacts Facts{};
+};
+
+// A recalculation hotkey owns its result until retirement. Cancellation
+// and queue teardown deliver an empty result rather than a previous frame.
+struct RenderDetailsRequest {
+    std::promise<std::optional<PresentedViewState>> Completion;
+    std::optional<PresentedViewState> Result;
+    ~RenderDetailsRequest() { Completion.set_value(std::move(Result)); }
+};
+
 struct RenderWorkItem {
     RenderWorkMode WorkMode = RenderWorkMode::Render;
     std::unique_ptr<RenderPngWork> Png;
+    std::unique_ptr<RenderDetailsRequest> Details;
+    RenderFacts Facts;
+    // Another worker can launch before this one finishes readback.
+    BenchmarkData OverallTimer, PixelTimer;
     bool Navigation{};
     uint64_t DisplayEpoch{};
     std::optional<size_t> OrbitGeneration;
@@ -169,13 +210,6 @@ struct RenderWorkItem {
     std::shared_ptr<std::promise<void>> CompletionPromise;
 };
 
-struct PresentedViewState {
-    PointZoomBBConverter Ptz;
-    IterTypeFull NumIterations;
-    uint64_t DisplayEpoch{};
-    bool Julia{};
-};
-
 // A rendered frame produced by a worker thread.
 // Contains owned color data ready for GL texture upload.
 struct RenderFrame {
@@ -202,6 +236,9 @@ struct RenderFrame {
     RenderPresentationMode PresentationMode;
     uint64_t PresentationGroup;
     std::optional<PresentedViewState> ViewState;
+
+    // A preview shares the sequence of its eventual frame, never its pixels.
+    std::unique_ptr<FractalShark::OrbitProgressFrame> Progress;
 
     FractalShark::RenderOverlaySnapshot Overlay;
 
@@ -400,6 +437,11 @@ public:
     void CancelPacedAnimation(uint64_t presentationGroup);
 
     std::optional<PresentedViewState> GetLastPresentedView() const;
+    std::optional<PresentedViewState> GetCurrentSettings() const;
+    void DescribeDisplayed(std::string &body, std::string &clipboard) const;
+    std::string AutoReferenceLabel() const;
+    std::future<std::optional<PresentedViewState>> RecalculateForDetails(
+        std::string_view operationName, std::function<void(Fractal &)> command);
 
     // Enqueue a mutation-only command: executes the lambda under the lock
     // but does NOT trigger CalcFractal or frame production.
@@ -445,6 +487,12 @@ public:
 private:
     // Headless regression tests consume the same completed frames as GL presentation.
     friend class RenderOverlayTestAccess;
+    friend class Fractal;
+
+    // Fractal replaces or directly fills the retained buffer during a
+    // serialized mutation or after Drain(). Keep its provenance with it.
+    void InvalidatePublishedIters();
+    void RememberDirectIters(std::optional<size_t> orbitGeneration);
 
     static constexpr size_t NumWorkers = NumRenderers;
     static constexpr size_t PacedAnimationPreRollFrames = 4;
@@ -545,6 +593,10 @@ private:
 
     // Snapshot current Fractal state into a RenderWorkItem.
     void RefreshSnapshot(RenderWorkItem &item) const;
+    void RememberSettings(const PresentedViewState &view);
+    bool PreviewIsCurrent(uint64_t displayEpoch, uint64_t enqueueGeneration) const;
+    bool PreparePreview(RenderFrame &frame);
+    void ForgetPreview();
     RenderWorkItem SnapshotCurrentState() const;
 
     void LogOperationEvent(const RenderWorkItem &item,
@@ -635,6 +687,8 @@ private:
     // overlay-only repaints via RepresentLastFrame.  ColorData is
     // released back to the pool only when superseded by a newer frame.
     RenderFrame m_HostLastFrame{};
+    // Only accessed by the active presenter (native worker or host GL thread).
+    RenderFrame m_VisiblePreview{};
 
     // Presenter-thread-only paced-animation state.  In Windows mode this
     // is owned by the GL consumer; in host-owned mode it is owned by the
@@ -647,6 +701,10 @@ private:
 
     mutable std::mutex m_LastPresentedViewMutex;
     std::optional<PresentedViewState> m_LastPresentedView;
+    std::optional<FractalShark::OrbitProgressInfo> m_DisplayedProgress;
+    std::optional<PresentedViewState> m_CurrentSettings;
+    // Owned with m_CurIters under the calculation lock for palette changes.
+    std::optional<PresentedViewState> m_PublishedView;
 
     // --- Drag-zoom selection rectangle overlay ---
     // Written by the UI thread via SetDragRect(), read by the GL consumer.

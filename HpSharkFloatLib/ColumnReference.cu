@@ -4,7 +4,7 @@
 namespace HpShark::Columns {
 // Keep the two recurrences separate. The render probe observes z before
 // multiplication, and can request publication of the previous full state.
-template <class P, Product Strategy>
+template <class P>
 __global__ void
 Render(Endpoint<P> *state, Workspace *work, int active, int count)
 {
@@ -22,17 +22,16 @@ Render(Endpoint<P> *state, Workspace *work, int active, int count)
         Capture<P>(*state, slot, active);
         grid.sync();
         if (state->PeriodicityStatus != PeriodicityResult::Continue) {
-            // The probe read only the two certified most significant words.
+            // The probe read only the two most significant words.
             // Recreate the entire checkpoint without running the probe twice.
-            if (step && (active < P::GlobalNumUint32 || Skip<Strategy>(active, active))) {
+            if (step && active < P::GlobalNumUint32) {
                 auto &previous = step & 1 ? work->Even : work->Odd;
                 CompleteStep<P>(grid, *state, *work, previous, active, P::GlobalNumUint32, scratch);
-                if (leader)
-                    ++work->Counters.Replays;
             }
             return;
         }
-        Advance<P, Strategy>(grid, *state, *work, slot, active, step + 1 == count, scratch);
+        const int required = step + 1 == count ? int(P::GlobalNumUint32) : active;
+        CompleteStep<P>(grid, *state, *work, slot, active, required, scratch);
         if (leader)
             ++state->OutputIterCount;
     }

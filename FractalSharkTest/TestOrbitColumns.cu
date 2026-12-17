@@ -64,9 +64,9 @@ struct Evidence {
     bool operator==(const Evidence &) const = default;
 };
 
-enum class Method { Ntt, Direct, Guarded };
+enum class Method { Ntt, Direct };
 
-// All three contenders get identical converted inputs. A new allocation
+// Both engines get identical converted inputs. A new allocation
 // for each trial exposes the cost of planning and preparing the real NTT.
 // The comparison interval also includes synchronous checkpoint readback.
 template <class P, Method M>
@@ -79,7 +79,6 @@ Measure(const ReferencePackingStudy::Request &r,
         uint64_t limit)
 {
     Evidence evidence;
-    Report report{};
     const auto begin = std::chrono::steady_clock::now();
     auto setup = begin;
     std::chrono::steady_clock::duration execution{};
@@ -106,15 +105,14 @@ Measure(const ReferencePackingStudy::Request &r,
             evidence.Append<P>(session.GetResults());
         }
     } else {
-        constexpr Product strategy = M == Method::Direct ? Product::Complete : Product::Guarded;
         const HpShark::LaunchParams launch{0, 0};
-        Session<P> session(launch, typename P::Float{r.Radius}, x, y, int(r.Active), strategy);
+        const auto plan = Session<P>::Select(r.Active, limit, OrbitTables::Fresh, Product::Complete);
+        Session<P> session(launch, typename P::Float{r.Radius}, x, y, plan);
         setup = std::chrono::steady_clock::now();
         while (evidence.Completed < limit && !evidence.Stopped) {
             const auto start = std::chrono::steady_clock::now();
             const auto complete = session.Advance(next());
             execution += std::chrono::steady_clock::now() - start;
-            report = session.GetReport();
             evidence.Append<P>(session.GetResults());
             ASSERT_TRUE(complete || evidence.Stopped);
         }
@@ -124,8 +122,7 @@ Measure(const ReferencePackingStudy::Request &r,
     };
     out << r.View << ' ' << P::EnableNewtonRaphson << ' ' << P::GlobalNumUint32 << ' ' << r.Active << ' '
         << limit << ' ' << trial << ' ' << int(M) << ' ' << ns(setup - begin) << ' ' << ns(execution)
-        << ' ' << evidence.Completed << ' ' << evidence.Stopped << ' ' << report.GuardedSteps << ' '
-        << report.Repairs << ' ' << report.Replays << ' ' << report.SeparateSteps << '\n';
+        << ' ' << evidence.Completed << ' ' << evidence.Stopped << '\n';
     out.flush();
     ASSERT_TRUE(out.good());
     return evidence;
@@ -142,12 +139,12 @@ Compare(const ReferencePackingStudy::Request &r, std::ofstream &out)
     Evidence oracle;
     for (unsigned trial = 0; trial <= r.Repeats; ++trial) {
         const auto limit = trial ? r.Limit : std::min<uint64_t>(257, r.Limit);
-        for (int rank = 0; rank < 3; ++rank) {
-            const int method = (rank + (trial ? trial - 1 : 0)) % 3;
+        constexpr int methods = 2;
+        for (int rank = 0; rank < methods; ++rank) {
+            const int method = (rank + (trial ? trial - 1 : 0)) % methods;
             const auto run = [&]<Method M>() { return Measure<P, M>(r, *x, *y, trial, out, limit); };
-            auto result = method == 0   ? run.template operator()<Method::Ntt>()
-                          : method == 1 ? run.template operator()<Method::Direct>()
-                                        : run.template operator()<Method::Guarded>();
+            auto result = method == 0 ? run.template operator()<Method::Ntt>()
+                                      : run.template operator()<Method::Direct>();
             if (trial <= 1 && !rank) {
                 if (trial && r.ExpectedPeriod && !P::EnableNewtonRaphson) {
                     ASSERT_TRUE(result.Stopped);
@@ -210,7 +207,7 @@ struct Exact {
 };
 
 void
-CheckWide(int gap, unsigned variant, Product strategy)
+CheckWide(int gap, unsigned variant)
 {
     using Parameters = SharkParamsNR1;
     constexpr int words = Parameters::GlobalNumUint32;
@@ -232,7 +229,8 @@ CheckWide(int gap, unsigned variant, Product strategy)
     make(cx, variant == 1 ? -gap : -1, (variant & 1) != 0);
     make(cy, variant == 2 ? -gap : -2, variant != 1);
     const HpShark::LaunchParams launch{0, 0};
-    Session<Parameters> columns{launch, HDRFloat<float>{0}, cx, cy, active, strategy};
+    const auto plan = Session<Parameters>::Select(active, 1, OrbitTables::Fresh, Product::Complete);
+    Session<Parameters> columns{launch, HDRFloat<float>{0}, cx, cy, plan};
     auto &state = columns.GetResults();
     make(state.ZReal, variant == 3 ? -gap : -1, variant == 0);
     make(state.ZImag, variant == 3 ? -2 : -gap, variant == 2);
@@ -276,7 +274,6 @@ CheckWide(int gap, unsigned variant, Product strategy)
     ASSERT_EQ(cudaMemcpy(state.DeviceResults, &state, sizeof(state), cudaMemcpyHostToDevice),
               cudaSuccess);
     ASSERT_TRUE(columns.Advance(1));
-    ASSERT_EQ(columns.GetReport().SeparateSteps, 1u);
     const auto check = [&](Exact &expected, const HpSharkFloat<Parameters> &actual) {
         const auto sign = mpz_sgn(expected.Value);
         ASSERT_EQ(actual.GetNegative(), sign < 0);
@@ -317,19 +314,20 @@ CheckGap(int gap)
             return HpShark::GpuOrbitSession<P>{launch, radius, x, y, *tables, nullptr};
     };
     auto ntt = open();
-    Session<P> columns{launch, radius, x, y, active, Product::Guarded};
-    for (const unsigned steps : {1u, 7u, 33u}) {
+    // Three differently sized chunks exercise the first step and both
+    // snapshot slots across a chunk boundary.
+    constexpr unsigned first = 1, second = 7, third = 33;
+    const auto plan =
+        Session<P>::Select(active, first + second + third, OrbitTables::Fresh, Product::Complete);
+    Session<P> columns{launch, radius, x, y, plan};
+    for (const unsigned steps : {first, second, third}) {
         ntt.InvokeChunk(steps);
         ASSERT_TRUE(columns.Advance(steps));
         Evidence a, b;
         a.Append<P>(ntt.GetResults());
         b.Append<P>(columns.GetResults());
         ASSERT_TRUE(a == b);
-        if (steps == 1 && !P::EnableNewtonRaphson)
-            ASSERT_EQ(columns.GetReport().SeparateSteps, unsigned(gap > 256));
     }
-    if (gap > 256)
-        ASSERT_TRUE(columns.GetReport().SeparateSteps != 0);
 }
 } // namespace
 
@@ -337,8 +335,7 @@ TEST(CudaReference_ColumnSeparateExponents)
 {
     for (int gap : {289, 1023, 4129, 8192, 12288, 16385, 32767})
         for (unsigned variant = 0; variant != 4; ++variant)
-            for (auto strategy : {Product::Complete, Product::Guarded})
-                CheckWide(gap, variant, strategy);
+            CheckWide(gap, variant);
 }
 
 TEST(CudaReference_ColumnAlignment)

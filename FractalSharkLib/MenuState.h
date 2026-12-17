@@ -14,6 +14,7 @@ public:
     bool CommandEnabled(uint32_t command) const noexcept override;
     bool IsChecked(uint32_t commandId) const noexcept override;
     uint32_t GetRadioSelection(RadioGroup group) const override;
+    std::wstring GetCommandLabel(uint32_t commandId) const override;
 
 private:
     const Fractal &m_Fractal;

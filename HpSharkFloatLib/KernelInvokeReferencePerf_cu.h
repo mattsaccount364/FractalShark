@@ -163,14 +163,13 @@ InitHpSharkReferenceKernel(const HpShark::LaunchParams &launchParams,
     return combo;
 }
 
-// Keep launch preparation and the published-window copy identical for
-// every packing specialization. Only the device digit policy varies.
-template <class SharkFloatParams, class DigitPolicy>
+// Both rendering and diagnostics read the full checkpoint. Preserve the
+// host's owning workspace across the borrowed device mirror copy.
+template <class SharkFloatParams>
 void
-InvokePackedReferenceKernel(const HpShark::LaunchParams &launchParams,
-                            HpSharkReferenceResults<SharkFloatParams> &combo,
-                            uint64_t numIters,
-                            ReferenceConsumer consumer)
+InvokeHpSharkReferenceKernel(const HpShark::LaunchParams &launchParams,
+                             HpSharkReferenceResults<SharkFloatParams> &combo,
+                             uint64_t numIters)
 {
     auto *deviceResults = combo.DeviceResults;
     auto *referenceWorkspace = combo.Workspace;
@@ -186,31 +185,9 @@ InvokePackedReferenceKernel(const HpShark::LaunchParams &launchParams,
             throw FractalSharkSeriousException(oss.str());
         }
     }
-    ComputeHpSharkReferenceGpuLoop<SharkFloatParams, DigitPolicy>(
+    ComputeHpSharkReferenceGpuLoop<SharkFloatParams>(
         launchParams, *reinterpret_cast<cudaStream_t *>(&combo.Stream), combo.KernelArgs);
 
-    if constexpr (ReferenceOrbitHostPolicyFor<SharkFloatParams>::Readback ==
-                  OrbitReadback::PublishedOnly) {
-        if (consumer != ReferenceConsumer::Diagnostic) {
-            // All chunk diagnostics are contiguous. The numerical operands and
-            // host ownership fields stay out of this transfer. On a short render
-            // only OutputIterCount entries in the returned window are valid.
-            // Some HDR specializations are not standard-layout. Measure the
-            // span in this host mirror, including the actual alignment gaps.
-            size_t bytes = reinterpret_cast<uintptr_t>(&combo.OutputIters) -
-                           reinterpret_cast<uintptr_t>(&combo.PeriodicityStatus);
-            if constexpr (SharkFloatParams::EnablePeriodicity)
-                bytes +=
-                    sizeof(combo.OutputIters[0]) * std::min<uint64_t>(numIters, combo.MaxOutputIters);
-            ReferenceSetupDetail::CheckCuda(cudaMemcpy(&combo.PeriodicityStatus,
-                                                       &deviceResults->PeriodicityStatus,
-                                                       bytes,
-                                                       cudaMemcpyDeviceToHost),
-                                            "cudaMemcpy(reference chunk D2H)");
-            return;
-        }
-    }
-    // General-purpose and checksum consumers need the entire result.
     {
         cudaError_t res = cudaMemcpy(&combo,
                                      deviceResults,
@@ -227,17 +204,6 @@ InvokePackedReferenceKernel(const HpShark::LaunchParams &launchParams,
     combo.Workspace = referenceWorkspace;
     combo.OwnedWorkspaceStorage = referenceWorkspaceStorage;
     combo.OwnedWorkspaceStorageBytes = ownedWorkspaceStorageBytes;
-}
-
-template <class SharkFloatParams>
-void
-InvokeHpSharkReferenceKernel(const HpShark::LaunchParams &launchParams,
-                             HpSharkReferenceResults<SharkFloatParams> &combo,
-                             uint64_t numIters,
-                             ReferenceConsumer consumer)
-{
-    InvokePackedReferenceKernel<SharkFloatParams, OrbitExecution<SharkFloatParams>>(
-        launchParams, combo, numIters, consumer);
 }
 
 template <class SharkFloatParams>

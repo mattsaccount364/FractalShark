@@ -6,6 +6,7 @@
 
 #include "AbortMonitor.h"
 #include "CalcContext.h"
+#include "ColumnSession.h"
 #include "ConsoleLog.h"
 #include "Environment.h"
 #include "Fractal.h"
@@ -292,6 +293,8 @@ Fractal::InitializeMemory()
 
     m_CurIters = std::move(m_ItersMemoryStorage.back());
     m_ItersMemoryStorage.pop_back();
+    if (m_RenderPool)
+        m_RenderPool->InvalidatePublishedIters();
 }
 
 uint32_t
@@ -368,6 +371,8 @@ void
 Fractal::SetCurItersMemory()
 {
     m_CurIters = AcquireItersMemory();
+    if (m_RenderPool)
+        m_RenderPool->InvalidatePublishedIters();
 }
 
 void
@@ -1244,9 +1249,18 @@ Fractal::CalcFractal(bool drawFractal)
 void
 Fractal::CalcFractal(bool drawFractal, bool resetStopCalculatingBeforeRender)
 {
-    ScopedBenchmarkStopper stopper(m_BenchmarkData.m_Overall);
+    // Direct builds bypass publication by the worker pool. Invalidate the
+    // old provenance before writing so an abort cannot label partial data.
+    const bool updating = m_RenderPool && ChangedIsDirty() && m_ScrnWidth && m_ScrnHeight;
+    if (updating)
+        m_RenderPool->InvalidatePublishedIters();
     CalcContext ctx{m_Ptz, m_CurIters, resetStopCalculatingBeforeRender};
-    CalcFractal(RendererIndex::Renderer0, drawFractal, ctx);
+    {
+        ScopedBenchmarkStopper stopper(m_BenchmarkData.m_Overall);
+        CalcFractal(RendererIndex::Renderer0, drawFractal, ctx);
+    }
+    if (updating && !GetStopCalculating() && (drawFractal || RequiresUseLocalColor()))
+        m_RenderPool->RememberDirectIters(ctx.OrbitGeneration);
 }
 
 void
@@ -3760,19 +3774,80 @@ Fractal::GetRenderDetails(std::string &shortStr, std::string &longStr) const
     GetRenderDetails(shortStr, longStr, true);
 }
 
+RenderFacts
+Fractal::CaptureRenderFacts(const PointZoomBBConverter &ptz, RenderAlgorithm algorithm) const
+{
+    RenderFacts facts;
+    facts.Algorithm = algorithm;
+    facts.IterType = GetIterType();
+    facts.AutoPixels = m_RenderAlgorithm.Algorithm == RenderAlgorithmEnum::AUTO;
+    facts.Width = GetRenderWidth();
+    facts.Height = GetRenderHeight();
+    facts.Antialiasing = GetGpuAntialiasing();
+    facts.PaletteDepth = GetPaletteDepth();
+    facts.ReferenceOverride = GetReferencePrecisionOverride();
+    facts.PolicyBits = GetPrecision(ptz, false);
+    facts.CoordinateBits = ptz.GetMinX().precisionInBits();
+    const auto requested = GetRequestedPerturbationAlg();
+    facts.AutoReference = requested == RefOrbitCalc::PerturbationAlg::Auto;
+    facts.RequestedReference = RefOrbitCalc::DisplayName(requested);
+    facts.PlannedReference = "Not used";
+    if (algorithm.RequiresReferencePoints) {
+        const auto planned = GetPerturbationAlg();
+        facts.PlannedReference = RefOrbitCalc::DisplayName(planned);
+        if (planned == RefOrbitCalc::PerturbationAlg::GpuDirect &&
+            (facts.ReferenceOverride ? facts.ReferenceOverride
+                                     : HighPrecision::defaultPrecisionInBits()) >
+                static_cast<uint64_t>(HpShark::Columns::MaxActive) * 32)
+            facts.PlannedReference += " (exceeds supported width)";
+        IterateRenderAlgs([&](auto index) {
+            constexpr auto candidate = std::get<index.value>(RenderAlgorithmsTuple);
+            if (algorithm == candidate.Algorithm && RequiresLATable(candidate.Algorithm, candidate.LAv2))
+                facts.Table = IsLAv3(candidate.Algorithm)
+                                  ? FractalShark::LAv3::ConstructionParameters(GetLAParameters())
+                                  : GetLAParameters();
+        });
+    }
+    facts.SaveMs = GetBenchmark().m_RefOrbitSave.GetDeltaInMs();
+    facts.LoadMs = GetBenchmark().m_RefOrbitLoad.GetDeltaInMs();
+    facts.FeatureMs = GetBenchmark().m_FeatureFinder.GetDeltaInMs();
+    facts.RefinementMs = GetBenchmark().m_FeatureFinderHP.GetDeltaInMs();
+    return facts;
+}
+
+std::string
+Fractal::AutoReferenceLabel() const
+{
+    return m_RenderPool ? m_RenderPool->AutoReferenceLabel() : "Auto (default)";
+}
+
 void
 Fractal::GetRenderDetails(std::string &shortStr, std::string &longStr, bool includeClipboardNotice) const
 {
+    // Synchronous callers inspect the retained CPU buffer after Drain().
+    // A new buffer can only describe current settings until its first render.
+    if (m_RenderPool && m_RenderPool->m_PublishedView) {
+        FormatRenderDetails(
+            *m_RenderPool->m_PublishedView, false, includeClipboardNotice, shortStr, longStr);
+        return;
+    }
+    PresentedViewState view{
+        m_Ptz, GetNumIterationsRT(), 0, false, CaptureRenderFacts(m_Ptz, GetRenderAlgorithm())};
+    FormatRenderDetails(view, true, includeClipboardNotice, shortStr, longStr);
+}
 
-    HighPrecision minX, minY;
-    HighPrecision maxX, maxY;
-
-    const auto prec = GetPrecision();
-
-    minX = GetMinX();
-    minY = GetMinY();
-    maxX = GetMaxX();
-    maxY = GetMaxY();
+void
+Fractal::FormatRenderDetails(const PresentedViewState &view,
+                             bool settingsOnly,
+                             bool includeClipboardNotice,
+                             std::string &shortStr,
+                             std::string &longStr)
+{
+    const auto &facts = view.Facts;
+    const auto &minX = view.Ptz.GetMinX();
+    const auto &minY = view.Ptz.GetMinY();
+    const auto &maxX = view.Ptz.GetMaxX();
+    const auto &maxY = view.Ptz.GetMaxY();
 
     std::stringstream ss;
     std::string s;
@@ -3797,7 +3872,7 @@ Fractal::GetRenderDetails(std::string &shortStr, std::string &longStr, bool incl
     s = setupSS(maxY);
     const auto smaxY = std::string(s.begin(), s.end());
 
-    const PointZoomBBConverter pz{minX, minY, maxX, maxY, PointZoomBBConverter::TestMode::Enabled};
+    const auto &pz = view.Ptz;
     s = setupSS(pz.GetPtX());
     const auto ptXStr = std::string(s.begin(), s.end());
 
@@ -3809,52 +3884,67 @@ Fractal::GetRenderDetails(std::string &shortStr, std::string &longStr, bool incl
     s = setupSS(reducedPrecZF);
     const auto zoomFactorStr = std::string(s.begin(), s.end());
 
-    RefOrbitDetails details;
-    GetSomeDetails(details);
-
-    const auto ActualPeriodIfAny =
-        (details.InternalPeriodMaybeZero > 0) ? (details.InternalPeriodMaybeZero - 1) : 0;
-
-    std::string referencePrecision;
-    if (const auto requestedBits = GetReferencePrecisionOverride(); requestedBits != 0) {
-        referencePrecision =
-            std::format("Reference orbit precision requested = {} bits\r\n", requestedBits);
+    const std::string reference = settingsOnly                              ? facts.PlannedReference
+                                  : facts.Reference                         ? facts.Reference->Generator
+                                  : facts.Algorithm.RequiresReferencePoints ? "Unavailable"
+                                                                            : "Not used";
+    shortStr = includeClipboardNotice ? "This text is copied to clipboard.\r\n" : "";
+    shortStr += std::format("Per-pixel algorithm = {}{}\r\n"
+                            "Reference orbit{} = {}\r\n"
+                            "Reference selection = {}\r\n",
+                            view.Julia ? "Julia orbit density" : facts.Algorithm.AlgorithmStr,
+                            !view.Julia && facts.AutoPixels ? " (Auto)" : "",
+                            settingsOnly ? " (fresh estimate)" : "",
+                            reference,
+                            facts.RequestedReference);
+    if (facts.Recolored)
+        shortStr += "Recolored from retained iterations\r\n";
+    if (facts.Progressive)
+        shortStr += "Rendering in progress\r\n";
+    if (facts.ReferenceOverride)
+        shortStr +=
+            std::format("Reference orbit precision requested = {} bits\r\n", facts.ReferenceOverride);
+    if (facts.Reference) {
+        const auto &orbit = *facts.Reference;
+        shortStr += std::format("Reference source = {} (generation {})\r\n",
+                                orbit.Imported ? "Loaded"
+                                : orbit.Cached ? "Cached"
+                                               : "Generated",
+                                orbit.Generation);
+        if (orbit.WorkingBits)
+            shortStr += std::format("Reference working precision = {} bits\r\n", orbit.WorkingBits);
+        if (orbit.ReplayAnchorBits)
+            shortStr += std::format("Replay anchor precision = {} bits\r\n", orbit.ReplayAnchorBits);
+        if (orbit.ActiveLimbs)
+            shortStr += std::format("GPU precision = {} active / {} storage limbs (32-bit)\r\n",
+                                    orbit.ActiveLimbs,
+                                    orbit.StorageLimbs);
     }
-    const auto additionalDetailsStr =
-        std::string("PerturbationAlg = ") + details.PerturbationAlg + "\r\n" + referencePrecision +
-        std::string("InternalPeriodIfAny = ") + std::to_string(details.InternalPeriodMaybeZero) +
-        "\r\n" + std::string("ActualPeriodIfAny = ") + std::to_string(ActualPeriodIfAny) + "\r\n" +
-        std::string("CompressedIters = ") + std::to_string(details.CompressedIters) + "\r\n" +
-        std::string("UncompressedIters = ") + std::to_string(details.UncompressedIters) + "\r\n" +
-        std::string("Compression ratio = ") +
-        std::to_string((double)details.UncompressedIters / (double)details.CompressedIters) + "\r\n" +
-        std::string("Compression error exp = ") + std::to_string(details.CompressionErrorExp) + "\r\n" +
-        std::string("CompressedIntermediateIters = ") +
-        std::to_string(details.CompressedIntermediateIters) + "\r\n" +
-        std::string("Reuse compression error exp = ") +
-        std::to_string(details.IntermediateCompressionErrorExp) + "\r\n" +
-        std::string("Reuse compression ratio = ") +
-        std::to_string((double)details.UncompressedIters / (double)details.CompressedIntermediateIters) +
-        "\r\n" + std::string("DeltaIntermediatePrecision = ") +
-        std::to_string(details.DeltaIntermediatePrecision) + "\r\n" +
-        std::string("ExtraIntermediatePrecision = ") +
-        std::to_string(details.ExtraIntermediatePrecision) + "\r\n" + std::string("ZoomFactor = ") +
-        zoomFactorStr + "\r\n";
-
-    const auto algorithm = GetRenderAlgorithm().Algorithm;
-    const bool useV3 = IsLAv3(algorithm);
-    // Use the same table requirement as PrepareReferenceForCurrentView. In particular,
-    // the legacy LAv2PO identifier in Auto's middle range performs perturbation only.
-    bool usesTable = false;
-    IterateRenderAlgs([&](auto index) {
-        constexpr auto candidate = std::get<index.value>(RenderAlgorithmsTuple);
-        if (algorithm == candidate.Algorithm)
-            usesTable = RequiresLATable(candidate.Algorithm, candidate.LAv2);
-    });
+    shortStr += std::format("Iteration limit = {}\r\n"
+                            "Iteration counter = {} bits\r\n"
+                            "Dimensions: {} x {}\r\n"
+                            "Antialiasing: {}\r\n"
+                            "Sample dimensions: {} x {}\r\n"
+                            "Palette depth: {}\r\n"
+                            "Coordinate precision = {} bits\r\n",
+                            view.NumIterations,
+                            facts.IterType == IterTypeEnum::Bits32 ? 32 : 64,
+                            facts.Width,
+                            facts.Height,
+                            facts.Antialiasing,
+                            facts.Width * facts.Antialiasing,
+                            facts.Height * facts.Antialiasing,
+                            facts.PaletteDepth,
+                            facts.CoordinateBits);
+    if (facts.AutoReference && facts.Algorithm.RequiresReferencePoints)
+        shortStr +=
+            std::format("Auto view estimate = {} bits (before reuse padding)\r\n", facts.PolicyBits);
+    if (settingsOnly)
+        shortStr += "Fresh estimate excludes cache hits and runtime capacity checks.\r\n";
     std::string laParametersStr{"LA construction = none\r\n"};
-    if (usesTable) {
-        const auto laParameters =
-            useV3 ? FractalShark::LAv3::ConstructionParameters(GetLAParameters()) : GetLAParameters();
+    if (facts.Table && !view.Julia) {
+        const auto &laParameters = *facts.Table;
+        const bool useV3 = IsLAv3(facts.Algorithm.Algorithm);
         const auto threadingVal = laParameters.GetThreading();
         std::string threadingStr;
         if (threadingVal == LAParameters::LAThreadingAlgorithm::SingleThreaded) {
@@ -3880,54 +3970,60 @@ Fractal::GetRenderDetails(std::string &shortStr, std::string &longStr, bool incl
                           std::to_string(laParameters.GetStage0PeriodDetectionThresholdExp()) + "\r\n" +
                           std::string("Period detection threshold = ") +
                           std::to_string(laParameters.GetPeriodDetectionThresholdExp()) + "\r\n" +
-                          std::string("LA Threading: ") + threadingStr + "\r\n" +
-                          std::string("LA size: ") + std::to_string(details.LASize) + "\r\n";
+                          std::string("LA Threading: ") + threadingStr + "\r\n";
+        if (facts.Reference)
+            laParametersStr += std::format("LA size: {}\r\n", facts.Reference->LASize);
     }
 
-    const auto benchmarkData =
-        std::string("Overall (ms) = ") + std::to_string(GetBenchmark().m_Overall.GetDeltaInMs()) +
-        "\r\n" + std::string("Per pixel (ms) = ") +
-        std::to_string(GetBenchmark().m_PerPixel.GetDeltaInMs()) + "\r\n" +
-        std::string("RefOrbit save (ms) = ") +
-        std::to_string(GetBenchmark().m_RefOrbitSave.GetDeltaInMs()) + "\r\n" +
-        std::string("RefOrbit load (ms) = ") +
-        std::to_string(GetBenchmark().m_RefOrbitLoad.GetDeltaInMs()) + "\r\n" +
-        std::string("RefOrbit (ms) = ") + std::to_string(details.OrbitMilliseconds) + "\r\n" +
-        std::string("LA generation time (ms) = ") + std::to_string(details.LAMilliseconds) + "\r\n" +
-        std::string("Feature Finder time low-prec (ms) = ") +
-        std::to_string(GetBenchmark().m_FeatureFinder.GetDeltaInMs()) + "\r\n" +
-        std::string("Feature Finder time high-prec (ms) = ") +
-        std::to_string(GetBenchmark().m_FeatureFinderHP.GetDeltaInMs()) + "\r\n";
-
-    shortStr = std::format("{}Using \"{}\"\r\n"
-                           "Dimensions: {} x {}\r\n"
-                           "Antialiasing: {}\r\n"
-                           "Sample dimensions: {} x {}\r\n"
-                           "Palette depth: {}\r\n"
-                           "Coordinate precision = {};\r\n"
-                           "\r\n"
-                           "LA parameters:\r\n"
-                           "{}\r\n"
-                           "Benchmark data:\r\n"
-                           "{}\r\n"
-                           "\r\n"
-                           "Additional details:\r\n"
-                           "{}\r\n"
-                           "SetNumIterations<IterTypeFull>({});\r\n",
-                           includeClipboardNotice ? "This text is copied to clipboard.  " : "",
-                           GetRenderAlgorithmName(),
-                           GetRenderWidth(),
-                           GetRenderHeight(),
-                           GetGpuAntialiasing(),
-                           GetRenderWidth() * GetGpuAntialiasing(),
-                           GetRenderHeight() * GetGpuAntialiasing(),
-                           GetPaletteDepth(),
-                           prec,
-                           laParametersStr,
-                           benchmarkData,
-                           additionalDetailsStr,
-                           GetNumIterations<IterTypeFull>());
-
+    if (!view.Julia)
+        shortStr += "\r\nLA parameters:\r\n" + laParametersStr;
+    if (!settingsOnly && !view.Julia && !facts.Progressive) {
+        shortStr += std::format("\r\nBenchmark data:\r\nOverall (ms) = {}\r\nPer pixel (ms) = {}\r\n"
+                                "Last RefOrbit save (ms) = {}\r\nLast RefOrbit load (ms) = {}\r\n"
+                                "Last Feature Finder time low-prec (ms) = {}\r\n"
+                                "Last Feature Finder time high-prec (ms) = {}\r\n",
+                                facts.OverallMs,
+                                facts.PixelMs,
+                                facts.SaveMs,
+                                facts.LoadMs,
+                                facts.FeatureMs,
+                                facts.RefinementMs);
+    }
+    if (facts.Reference) {
+        const auto &orbit = *facts.Reference;
+        // A stored build duration is not time spent regenerating a cache hit.
+        if (!orbit.Imported)
+            shortStr += std::format("Original RefOrbit build (ms) = {}\r\n", orbit.OrbitMilliseconds);
+        if (facts.Table && !view.Julia)
+            shortStr += std::format("LA generation time (ms) = {}\r\n", orbit.LAMilliseconds);
+        const auto ratio = [&](uint64_t stored) {
+            return stored ? std::to_string(static_cast<double>(orbit.UncompressedIters) / stored)
+                          : std::string{"n/a"};
+        };
+        shortStr +=
+            std::format("\r\nAdditional details:\r\nPerturbationAlg = {}\r\n"
+                        "InternalPeriodIfAny = {}\r\nActualPeriodIfAny = {}\r\n"
+                        "CompressedIters = {}\r\nUncompressedIters = {}\r\n"
+                        "Compression ratio = {}\r\nCompression error exp = {}\r\n"
+                        "CompressedIntermediateIters = {}\r\nReuse compression error exp = {}\r\n"
+                        "Reuse compression ratio = {}\r\nDeltaIntermediatePrecision = {}\r\n"
+                        "ExtraIntermediatePrecision = {}\r\n",
+                        orbit.PerturbationAlg,
+                        orbit.InternalPeriodMaybeZero,
+                        orbit.InternalPeriodMaybeZero ? orbit.InternalPeriodMaybeZero - 1 : 0,
+                        orbit.CompressedIters,
+                        orbit.UncompressedIters,
+                        ratio(orbit.CompressedIters),
+                        orbit.CompressionErrorExp,
+                        orbit.CompressedIntermediateIters,
+                        orbit.IntermediateCompressionErrorExp,
+                        ratio(orbit.CompressedIntermediateIters),
+                        orbit.DeltaIntermediatePrecision,
+                        orbit.ExtraIntermediatePrecision);
+    }
+    shortStr += std::format("ZoomFactor = {}\r\n\r\nSetNumIterations<IterTypeFull>({});\r\n",
+                            zoomFactorStr,
+                            view.NumIterations);
     longStr = shortStr;
 
     // Put some extra information on the clipboard.

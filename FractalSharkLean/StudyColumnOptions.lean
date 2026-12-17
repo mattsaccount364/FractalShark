@@ -95,7 +95,7 @@ def sweep : IO Unit := do
           for fresh in [false,true] do
             let a := ServiceCost.select solver w n 20000000 fresh
             let b := ServiceCost.select solver w n 40000000 fresh
-            check (a == ColumnRouting.direct solver w n fresh && (!a || b) &&
+            check (b == ColumnRouting.direct solver w n fresh && (!a || b) &&
               (fresh || a == b)) "credit or reuse"
             routes := routes+1
     for w in [capacity/2+1,capacity] do

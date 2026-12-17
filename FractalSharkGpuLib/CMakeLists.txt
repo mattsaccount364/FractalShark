@@ -2,6 +2,7 @@ add_library(FractalSharkGpuLib STATIC)
 
 target_sources(FractalSharkGpuLib PRIVATE
     GPU_Render.cu
+    CompressedOrbit.h
     GPU_LAv3Reference.h
     GPU_RenderLAv3.cuh
     LAv3Step.h

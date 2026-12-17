@@ -48,7 +48,7 @@ public:
     void OnWindowed() override;
     void OnWindowedSq() override;
     void OnMinimize() override;
-    void OnCurPos() override;
+    void ShowRenderDetails(const char *title, const std::string &body) override;
     void OnExit() override;
 
     // Navigate
@@ -163,7 +163,6 @@ private:
     // Controlling functions
     void MenuStandardView(size_t i);
     void MenuWindowed(bool square);
-    void MenuGetCurPos();
     void MenuSaveCurrentLocation();
     void MenuLoadCurrentLocation();
     static LRESULT EditSubclassProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM lParam);

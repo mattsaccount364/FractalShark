@@ -1,28 +1,10 @@
 #pragma once
 
-// Included with the arithmetic types by HpSharkFloat.h. Newton owns the plan,
-// carry descriptors and ping-pong state. Only the immutable policy vocabulary
-// and field operations are shared with the renderer.
+// Newton owns its iteration plan and four-stream carry descriptors. The
+// NTT consumes a single validated plan, shared by all resident blocks.
 // A failed plan commits no state. Keep causes distinct so the host can report
 // which resource prevented a complete orbit without copying a partial endpoint.
 enum class NewtonPlanStatus : uint32_t { Ready, Coefficients, MissingPlan, Limbs, CarryTokens };
-namespace HpShark {
-template <class P> struct NewtonPolicyFor : ClassicOrbitPolicy {};
-template <class P> struct NewtonExecution : NewtonPolicyFor<P> {
-    static constexpr bool Fuse = NewtonPolicyFor<P>::Schedule != OrbitSchedule::Classic;
-    static constexpr bool Pipeline = NewtonPolicyFor<P>::Schedule == OrbitSchedule::Pipelined;
-    static constexpr bool Wide = NewtonPolicyFor<P>::Packing == OrbitPacking::WideWhenSafe;
-    static constexpr bool Cyclic = NewtonPolicyFor<P>::Packing == OrbitPacking::CyclicRepair;
-    static constexpr bool Shortcut = NewtonPolicyFor<P>::Lookback == OrbitLookback::EarlyPrefix;
-    static constexpr bool Retile = NewtonPolicyFor<P>::Layout == OrbitLayout::Retiled;
-    static constexpr bool Split = NewtonPolicyFor<P>::Center == OrbitCenter::Split;
-    // The early publication protocol identifies matrix calls by their
-    // summary storage. Reject configurations that would silently skip it.
-    static_assert(!Shortcut || Fuse, "Early prefix publication requires fused matrix summaries");
-};
-
-} // namespace HpShark
-
 struct alignas(16) HpSharkNewtonPackedCarryPrefixDescriptor {
     uint32_t AggregateTransform;
     uint32_t PrefixTransform;
@@ -82,36 +64,6 @@ struct alignas(16) HpSharkNewtonIterationPlan {
     uint64_t DzdcRealLinearBitOffset;
 };
 
-// Keep the classic slot exactly one plan. Each additional field has a
-// compile-time owner, so even a wide-only build needs no carry summaries.
-struct HpSharkNewtonPlanSlot {
-    HpSharkNewtonIterationPlan Plan;
-};
-static_assert(sizeof(HpSharkNewtonPlanSlot) == sizeof(HpSharkNewtonIterationPlan));
-template <class Base> struct HpSharkNewtonPipelineSlot : Base {
-    NewtonPlanStatus Status = NewtonPlanStatus::Ready;
-};
-
-template <class P> struct HpSharkNewtonIterationStorage {
-    using PackingSlot = std::conditional_t<HpShark::NewtonExecution<P>::Wide,
-                                           HpSharkWideSlot<HpSharkNewtonPlanSlot>,
-                                           HpSharkNewtonPlanSlot>;
-    using CarrySlot = std::
-        conditional_t<HpShark::NewtonExecution<P>::Fuse, HpSharkFusedSlot<PackingSlot>, PackingSlot>;
-    using Slot = std::conditional_t<HpShark::NewtonExecution<P>::Pipeline,
-                                    HpSharkNewtonPipelineSlot<CarrySlot>,
-                                    CarrySlot>;
-    struct Pair {
-        Slot Even;
-        Slot Odd;
-    };
-    // The leader prepares the opposite slot while peers normalize the suffix.
-    // A nonpipelined schedule always publishes the same single slot.
-    using Storage = std::conditional_t<HpShark::NewtonExecution<P>::Pipeline, Pair, Slot>;
-};
-
-template <class P> using HpSharkNewtonIterationSlot = typename HpSharkNewtonIterationStorage<P>::Slot;
-
 template <class SharkFloatParams> struct HpSharkNewtonWorkspace {
     using CarryDescriptor = HpSharkNewtonPackedCarryPrefixDescriptor;
     static constexpr uint32_t MaxFusedN = 32u * 1024u * 1024u;
@@ -159,7 +111,7 @@ template <class SharkFloatParams> struct HpSharkNewtonWorkspace {
     uint32_t ActiveMaxFusedLimbs;
     uint32_t ActiveMaxCarryPrefixParts;
     uint32_t ActivePlanCacheEntryCount;
-    typename HpSharkNewtonIterationStorage<SharkFloatParams>::Storage Iterations;
+    HpSharkNewtonIterationPlan Iteration;
 };
 
 template <class SharkFloatParams> struct HpSharkNewtonResults {

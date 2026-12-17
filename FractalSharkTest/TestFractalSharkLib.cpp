@@ -1,3 +1,4 @@
+#include "AlgCmds.h"
 #include "ColumnSession.h"
 #include "ConsoleLog.h"
 #include "Exceptions.h"
@@ -6,8 +7,10 @@
 #include "Fractal.h"
 #include "FractalPalette.h"
 #include "FractalSaveThreadPool.h"
+#include "GpuPrecisionDispatch.h"
 #include "GuiFileOperations.h"
 #include "ItersMemoryContainer.h"
+#include "MenuState.h"
 #include "NewtonCertificate.h"
 #include "OrbitEndpointEvaluator.h"
 #include "OrbitParameterPack.h"
@@ -22,15 +25,18 @@
 #include "TestFramework.h"
 #include "WPngImage/lodepng.h"
 
+#include <algorithm>
 #include <atomic>
 #include <bit>
 #include <chrono>
 #include <condition_variable>
 #include <cstdint>
 #include <filesystem>
+#include <format>
 #include <fstream>
 #include <limits>
 #include <mutex>
+#include <numeric>
 #include <optional>
 #include <set>
 #include <sstream>
@@ -41,6 +47,42 @@
 
 class RenderOverlayTestAccess {
 public:
+    static void
+    Present(RenderThreadPool &pool, const RenderFrame &frame)
+    {
+        pool.RecordPresentedFrame(frame, std::chrono::steady_clock::now());
+    }
+
+    static bool
+    PresentPreview(RenderThreadPool &pool, RenderFrame &frame)
+    {
+        if (!pool.PreparePreview(frame))
+            return false;
+        Present(pool, pool.m_VisiblePreview);
+        return true;
+    }
+
+    static void
+    CancelPreview(RenderThreadPool &pool)
+    {
+        pool.ForgetPreview();
+    }
+
+    static void
+    SetCurrent(RenderThreadPool &pool, const PresentedViewState &current)
+    {
+        pool.RememberSettings(current);
+    }
+
+    static bool
+    WorkersJoined(RenderThreadPool &pool)
+    {
+        for (const auto &worker : pool.m_Workers)
+            if (worker.joinable())
+                return false;
+        return !pool.m_GlConsumerThread.joinable();
+    }
+
     static bool
     PopFrame(RenderThreadPool &pool, uint64_t sequenceNumber, RenderFrame &frame)
     {
@@ -958,6 +1000,8 @@ CheckGpuOrbitEndpointMatchesMpirAfterResume()
     // must retain all six coordinates regardless of its producer.
     for (const auto &[first, second] :
          {std::pair{NRInnerLoopBackend::GPU, NRInnerLoopBackend::GPU},
+          std::pair{NRInnerLoopBackend::GpuDirect, NRInnerLoopBackend::GpuDirect},
+          std::pair{NRInnerLoopBackend::GpuNtt, NRInnerLoopBackend::GpuNtt},
           std::pair{NRInnerLoopBackend::GpuDirect, NRInnerLoopBackend::GpuNtt},
           std::pair{NRInnerLoopBackend::GpuNtt, NRInnerLoopBackend::GpuDirect}}) {
         ASSERT_EQ(evaluateGpu(first, Checkpoint, 0), Checkpoint);
@@ -981,7 +1025,7 @@ const bool registeredGpuEndpoint = [] {
 }();
 
 void
-CheckGpuFeatureFinderRefinesPeriodTwo()
+CheckGpuFeatureFinderRefinesPeriodTwo(NRInnerLoopBackend method)
 {
     RenderTests::ScopedDirectory scratch{"GpuReferenceEndpoint_FeatureFinderPeriodTwo"};
     const HighPrecision seed{"-1.05"};
@@ -996,8 +1040,8 @@ CheckGpuFeatureFinderRefinesPeriodTwo()
         seed, zero, Period, HDRFloat<double>{0.00275625}, radius * radius, -4, Precision);
 
     const FeatureFinder<uint64_t, HDRFloat<double>, PerturbExtras::Disable> finder;
-    ASSERT_TRUE(finder.RefinePeriodicPoint_HighPrecision(
-        feature, NRInnerLoopBackend::GPU, true, NRCheckpointSavePolicy::Save));
+    ASSERT_TRUE(
+        finder.RefinePeriodicPoint_HighPrecision(feature, method, true, NRCheckpointSavePolicy::Save));
     ASSERT_TRUE(feature.IsRefined());
     ASSERT_EQ(feature.GetPeriod(), Period);
     ASSERT_NEAR(static_cast<double>(feature.GetFoundX()), -1.0, 1e-14);
@@ -1039,7 +1083,7 @@ CheckGpuFeatureFinderRefinesPeriodTwo()
                           saved.scaleExp2,
                           saved.coord_prec);
     ASSERT_TRUE(finder.RefinePeriodicPoint_HighPrecision(
-        restored, NRInnerLoopBackend::GPU, true, NRCheckpointSavePolicy::PreserveExisting));
+        restored, method, true, NRCheckpointSavePolicy::PreserveExisting));
     ASSERT_TRUE(restored.GetFoundX() == feature.GetFoundX());
     ASSERT_TRUE(restored.GetFoundY() == feature.GetFoundY());
 }
@@ -1340,21 +1384,12 @@ CheckNewtonRefinementStudy(NRInnerLoopBackend backend)
         const auto run = [&](NRInnerLoopBackend method, mpf_complex &point) {
             FeatureSummary feature{x, y, radius, FeatureFinderMode::PT};
             feature.SetCandidate(x, y, period, HDRFloat<double>{}, radius * radius, scale, bits);
-            const auto *columns =
-                method == backend && compareBackends ? HpShark::Columns::Trial::Current() : nullptr;
-            const auto attempted = columns ? columns->GuardedSteps : 0;
-            const auto repaired = columns ? columns->Repairs : 0;
             const auto start = std::chrono::steady_clock::now();
             const bool ok = finder.RefinePeriodicPoint_HighPrecision(
                 feature, method, true, NRCheckpointSavePolicy::PreserveExisting);
             const auto solved = std::chrono::steady_clock::now();
             ASSERT_TRUE(ok);
             ASSERT_EQ(feature.GetPeriod(), period);
-            if (columns)
-                FractalSharkLog::LogLine(__FILE__, __LINE__)
-                    << "Column refinement period=" << period << " bits=" << bits
-                    << " guarded=" << columns->GuardedSteps - attempted
-                    << " repairs=" << columns->Repairs - repaired;
             mpf_set(point.re, feature.GetFoundX().backend());
             mpf_set(point.im, feature.GetFoundY().backend());
             if (evidence)
@@ -1474,15 +1509,17 @@ CheckNewtonRefinementStudy(NRInnerLoopBackend backend)
         ASSERT_TRUE(shortNorm == exact);
     };
     if (wide && expanded && compareBackends) {
-        // A complex orbit can certify a high product, whereas the
-        // identically zero imaginary stream of a real orbit forces repair.
-        // Include the complete adaptive solve and its independent disk check.
-        // Exercise complex products in both the 2,048- and 4,096-word
-        // storage buckets. The real case is the repair stress control.
+        // Check the complete adaptive solve on both complex and real
+        // centers. Less accurate real seeds exercise later precision
+        // passes in the 4,096-word bucket before certification.
         constexpr mp_bitcnt_t firstGoal = 48 * 1024, secondGoal = 80 * 1024;
         for (const auto goal : {firstGoal, secondGoal})
             compare(43, goal, "-0.7431325047313953", "0.1317911288697174", "1e-12", -40);
         compare(1024, firstGoal, "-1.40115478254661784121861253772186469868", "0", "1e-28", -93);
+        if (backend == NRInnerLoopBackend::GPU) {
+            compare(1024, 90'112, "-1.4011547825466178412186125", "0", "1e-23", -76);
+            compare(1024, 98'304, "-1.40115478254661784121861254", "0", "1e-23", -76);
+        }
         return;
     }
     compare(1024, 8192, "-1.40115478254661784121861253772186469868", "0", "1e-28", -93);
@@ -1522,41 +1559,21 @@ const bool registeredGpuRefinement = [] {
         "",
         false);
     TestFramework::RegisterCase(
-        "GpuReferenceEndpoint_ColumnResume",
+        "GpuReferenceEndpoint_ColumnRefinement",
+        [] { CheckNewtonRefinementStudy(NRInnerLoopBackend::GpuDirect); },
+        true,
+        "",
+        false);
+    TestFramework::RegisterCase(
+        "GpuReferenceEndpoint_FeatureFinderPeriodTwo",
         [] {
-            for (const auto strategy :
-                 {HpShark::Columns::Product::Complete, HpShark::Columns::Product::Guarded}) {
-                HpShark::Columns::Trial trial{strategy};
-                CheckGpuOrbitEndpointMatchesMpirAfterResume();
-                CheckGpuFeatureFinderRefinesPeriodTwo();
-                ASSERT_TRUE(trial.Sessions > 0 && trial.Chunks > 0);
-            }
+            for (const auto backend :
+                 {NRInnerLoopBackend::GPU, NRInnerLoopBackend::GpuDirect, NRInnerLoopBackend::GpuNtt})
+                CheckGpuFeatureFinderRefinesPeriodTwo(backend);
         },
         true,
         "",
         false);
-    const auto columns = [](const char *name, HpShark::Columns::Product method) {
-        TestFramework::RegisterCase(
-            name,
-            [method] {
-                HpShark::Columns::Trial trial{method};
-                CheckNewtonRefinementStudy(NRInnerLoopBackend::GpuDirect);
-                FractalSharkLog::LogLine(__FILE__, __LINE__)
-                    << "Newton columns sessions=" << trial.Sessions << " chunks=" << trial.Chunks
-                    << " max_words=" << trial.MaxWords << " guarded=" << trial.GuardedSteps
-                    << " repairs=" << trial.Repairs << " separate=" << trial.SeparateSteps;
-            },
-            true,
-            "",
-            false);
-    };
-    columns("GpuReferenceEndpoint_ColumnRefinement", HpShark::Columns::Product::Complete);
-    columns("GpuReferenceEndpoint_GuardedRefinement", HpShark::Columns::Product::Guarded);
-    TestFramework::RegisterCase("GpuReferenceEndpoint_FeatureFinderPeriodTwo",
-                                CheckGpuFeatureFinderRefinesPeriodTwo,
-                                true,
-                                "",
-                                false);
     return true;
 }();
 } // namespace
@@ -1616,18 +1633,37 @@ TEST(OrbitDispatch_AutoAndForcedPaths)
     ASSERT_TRUE(choose(render, 128, 1, fresh) == ntt);
     ASSERT_TRUE(choose(render, 129, UINT64_MAX, fresh) == direct);
     ASSERT_TRUE(choose(render, 2240, UINT64_MAX, fresh) == direct);
-    ASSERT_TRUE(choose(render, 2241, 1'249'999, fresh) == direct);
-    ASSERT_TRUE(choose(render, 2241, 1'250'000, fresh) == ntt);
+    ASSERT_TRUE(choose(render, 2241, 2'499'999, fresh) == direct);
+    ASSERT_TRUE(choose(render, 2241, 2'500'000, fresh) == ntt);
     ASSERT_TRUE(choose(solve, 2176, UINT64_MAX, reused) == direct);
-    ASSERT_TRUE(choose(solve, 2177, 416'666, fresh) == direct);
-    ASSERT_TRUE(choose(solve, 2177, 416'667, fresh) == ntt);
+    ASSERT_TRUE(choose(solve, 2177, 833'333, fresh) == direct);
+    ASSERT_TRUE(choose(solve, 2177, 833'334, fresh) == ntt);
     ASSERT_TRUE(choose(solve, 2177, 1, reused) == ntt);
     for (const auto who : {render, solve}) {
         ASSERT_TRUE(choose(who, 4096, 1, fresh) == direct);
         ASSERT_TRUE(choose(who, 4096, UINT64_MAX, fresh) == ntt);
         ASSERT_TRUE(choose(who, 4097, 1, fresh) == ntt);
+        const auto rate =
+            who == render ? HpShark::Columns::Policy::Render : HpShark::Columns::Policy::Newton;
+        // Exhaust each active width at the adjacent integer step counts.
+        // Derive the answer independently from the price of one extra step.
+        for (uint32_t words = rate.SustainedWords + 1; words <= HpShark::Columns::MaxActive; ++words) {
+            const uint64_t price = (words - rate.SustainedWords) * rate.ExtraWordNs;
+            constexpr auto credit = HpShark::Columns::Policy::SetupCreditNs;
+            const uint64_t crossing = (credit + price - 1) / price;
+            ASSERT_TRUE(choose(who, words, crossing - 1, fresh) == direct);
+            ASSERT_TRUE(choose(who, words, crossing, fresh) == ntt);
+            ASSERT_TRUE(choose(who, words, crossing - 1, reused) == ntt);
+            ASSERT_TRUE(choose(who, words, UINT64_MAX, fresh) == ntt);
+        }
     }
-
+    for (const uint64_t steps : {1, 1024, 2048, 4096, 16'045, 20'000, 1'000'000, 2'500'000}) {
+        const uint64_t last = std::min<uint64_t>(4096, 2240 + 2'499'999 / steps);
+        ASSERT_TRUE(RefOrbitCalc::ResolveGpuReferenceArithmetic(last * 32, steps) ==
+                    RefOrbitCalc::PerturbationAlg::GpuDirect);
+        ASSERT_TRUE(RefOrbitCalc::ResolveGpuReferenceArithmetic(last * 32 + 1, steps) ==
+                    RefOrbitCalc::PerturbationAlg::GPU);
+    }
     const auto expect =
         [](uint64_t period, uint64_t bits, bool gpu, size_t workers, NRInnerLoopBackend backend) {
             ASSERT_TRUE(FractalShark::Newton::SelectBackend(period, bits, gpu, workers) == backend);
@@ -2164,19 +2200,629 @@ TEST(Julia_Density)
     density.Add(4, 0);
     density.Add(0, -2);
     density.Add(std::numeric_limits<double>::quiet_NaN(), 1);
-    ASSERT_EQ(density.Hits()[0], uint64_t{1});
-    ASSERT_EQ(density.Hits()[20], uint64_t{2});
+    std::vector<uint64_t> observed(32);
     uint64_t total = 0;
-    for (auto hits : density.Hits())
+    density.ForEachOccupied([&](size_t x, size_t y, uint64_t hits) {
+        observed.at(y * 8 + x) = hits;
         total += hits;
+    });
+    ASSERT_EQ(observed[0], uint64_t{1});
+    ASSERT_EQ(observed[20], uint64_t{2});
     ASSERT_EQ(total, uint64_t{3});
     std::vector<Color16> pixels;
     density.Colorize(pixels);
     ASSERT_TRUE(pixels[20].r > pixels[0].r && pixels[0].g > pixels[1].g);
 }
 
+TEST(Julia_SinglePixelExposure)
+{
+    // Non-multiple dimensions leave partial tiles on both axes. Cross a
+    // tile seam and exercise all four outer edges without coloring neighbors.
+    constexpr size_t width = 129, height = 97;
+    FractalShark::OrbitDensity forward(width, height, 0, height, width, height);
+    auto reverse = forward;
+    struct Visit {
+        size_t X, Y, Count;
+    };
+    const std::vector<Visit> visits{{0, 0, 1},
+                                    {128, 0, 1},
+                                    {0, 96, 1},
+                                    {128, 96, 1},
+                                    {15, 32, 1},
+                                    {16, 32, 3},
+                                    {48, 48, 1},
+                                    {96, 48, 10000}};
+    const auto insert = [&](FractalShark::OrbitDensity &image, const Visit &v) {
+        for (size_t i = 0; i < v.Count; ++i)
+            image.Add(double(v.X), double(height - v.Y));
+    };
+    for (const auto &v : visits)
+        insert(forward, v);
+    for (auto it = visits.rbegin(); it != visits.rend(); ++it)
+        insert(reverse, *it);
+    const auto frozen = forward;
+    insert(forward, {16, 32, 20000});
+    ASSERT_FALSE(forward.SameCounts(frozen));
+    ASSERT_TRUE(reverse.SameCounts(frozen));
+    size_t occupied = 0;
+    frozen.ForEachOccupied([&](size_t x, size_t y, uint64_t hits) {
+        ASSERT_TRUE(std::ranges::any_of(
+            visits, [&](const Visit &v) { return v.X == x && v.Y == y && v.Count == hits; }));
+        ++occupied;
+    });
+    ASSERT_EQ(occupied, visits.size());
+    std::vector<Color16> a, b;
+    frozen.Colorize(a);
+    reverse.Colorize(b);
+    ASSERT_TRUE(std::ranges::equal(a, b, [](Color16 p, Color16 q) {
+        return p.r == q.r && p.g == q.g && p.b == q.b && p.a == q.a;
+    }));
+    constexpr auto background = FractalShark::OrbitDensity::Background;
+    size_t lit = 0;
+    for (const auto &p : a)
+        if (p.r != background.r || p.g != background.g || p.b != background.b)
+            ++lit;
+    ASSERT_EQ(lit, visits.size());
+    for (const auto &v : visits)
+        ASSERT_TRUE(a[v.Y * width + v.X].g > background.g);
+    // A new maximum elsewhere must never dim a stationary point. Revisit
+    // just one pixel and check every other channel against the frozen copy.
+    forward.Colorize(b);
+    constexpr size_t changed = 32 * width + 16;
+    for (size_t i = 0; i < a.size(); ++i) {
+        if (i == changed) {
+            ASSERT_TRUE(b[i].r > a[i].r && b[i].g > a[i].g && b[i].b > a[i].b);
+        } else {
+            ASSERT_TRUE(a[i].r == b[i].r && a[i].g == b[i].g && a[i].b == b[i].b);
+        }
+    }
+    ASSERT_TRUE(a[changed].r > a[changed - 1].r);
+    ASSERT_TRUE(a[48 * width + 96].r > a[changed].r);
+    ASSERT_TRUE(frozen.SameCounts(reverse));
+}
+
+namespace {
+
+// Synthetic host prefix. These cases use neither CUDA initialization nor a GL context.
+RenderFrame
+PreviewFixture(uint64_t sequence, uint64_t completed, uint64_t epoch)
+{
+    RenderFrame frame{};
+    frame.SequenceNumber = sequence;
+    frame.IsProgressive = true;
+    frame.OutputWidth = 480;
+    frame.OutputHeight = 270;
+    const FractalShark::OrbitProgressInfo info{
+        FractalShark::OrbitProgressBackend::Ntt, 3072, completed, 16'045, 480, 270};
+    frame.Progress = std::make_unique<FractalShark::OrbitProgressFrame>(
+        info, epoch, uint64_t{0}, FractalShark::OrbitDensity{480, 270, -4, 2, 8, 4});
+    return frame;
+}
+
+} // namespace
+
+// Replay the native output of CudaReference_PublishedPrefixes without
+// launching a renderer or calculating another orbit. The first two words
+// are the period and entry count. Each HDR component stores its exponent
+// and the raw bits of its binary32 mantissa in separate 64-bit words.
+TEST(Julia_PublishedPrefixes)
+{
+    const auto &options = TestFramework::CurrentOptions();
+    if (!options.ExportCpuProofTraces || options.OutputDirectory.empty())
+        return;
+    const auto folder = std::filesystem::absolute(options.OutputDirectory);
+    if (!std::filesystem::is_directory(folder))
+        return;
+    for (const auto &file : std::filesystem::directory_iterator(folder)) {
+        const auto stem = file.path().stem().string();
+        if (file.path().extension() != ".bin" || !stem.starts_with("orbit-"))
+            continue;
+        unsigned view{}, bits{}, autoGpu{}, trial{};
+        uint64_t limit{}, period{}, entries{};
+        std::ifstream metadata(folder / (stem + ".txt"));
+        ASSERT_TRUE(bool(metadata >> view >> limit >> bits >> autoGpu >> trial >> period >> entries));
+        ASSERT_TRUE(entries > 1 && entries - 1 <= limit);
+        ASSERT_EQ(stem, std::format("orbit-{}-{}", view, limit));
+        std::ifstream input(file.path(), std::ios::binary);
+        const auto word = [&] {
+            int64_t value{};
+            ASSERT_TRUE(bool(input.read(reinterpret_cast<char *>(&value), sizeof(value))));
+            return value;
+        };
+        ASSERT_EQ(uint64_t(word()), period);
+        ASSERT_EQ(uint64_t(word()), entries);
+        ASSERT_EQ((file.file_size() - 16) / 32, entries);
+        struct Sample {
+            double x, y;
+        };
+        const auto component = [&] {
+            const auto exponent = word();
+            const auto mantissa = std::bit_cast<float>(uint32_t(word()));
+            return std::ldexp(double(mantissa), int(exponent));
+        };
+        std::vector<Sample> samples;
+        samples.reserve(entries);
+        for (size_t i = 0; i < entries; ++i)
+            samples.push_back({component(), component()});
+        ASSERT_TRUE(input.peek() == std::char_traits<char>::eof());
+        // The capture reports the requested precision. A short orbit can
+        // still need the minimum active window of the smallest GPU bucket.
+        constexpr uint64_t limbBits = std::numeric_limits<uint32_t>::digits;
+        const auto active = GetReferenceEffectivePrecisionLimbs((bits + limbBits - 1) / limbBits,
+                                                                BitsToSupportedLimbCount(bits));
+        for (const unsigned height : {1080u, 2160u}) {
+            const unsigned width = height * 16 / 9;
+            FractalShark::JuliaOrbitView image{1, width, height};
+            image.Resize(width, height);
+            const auto &v = image.View;
+            FractalShark::OrbitDensity full(width,
+                                            height,
+                                            double(v.GetMinX()),
+                                            double(v.GetMaxY()),
+                                            double(v.GetMaxX() - v.GetMinX()),
+                                            double(v.GetMaxY() - v.GetMinY()));
+            for (const auto &sample : samples)
+                full.AddSample(sample);
+            const auto save = [&](std::string_view name, std::span<const Color16> pixels, size_t pitch) {
+                std::vector<unsigned char> rgb;
+                rgb.reserve(3 * pixels.size());
+                for (const auto &pixel : pixels) {
+                    rgb.push_back(static_cast<unsigned char>(pixel.r >> 8));
+                    rgb.push_back(static_cast<unsigned char>(pixel.g >> 8));
+                    rgb.push_back(static_cast<unsigned char>(pixel.b >> 8));
+                }
+                const auto path = folder / std::format("{}-{}-{}.png", stem, height, name);
+                ASSERT_EQ(lodepng::encode(path.string(),
+                                          rgb,
+                                          unsigned(pitch),
+                                          unsigned(pixels.size() / pitch),
+                                          LCT_RGB,
+                                          8),
+                          0u);
+            };
+            // Replay the real 1024-step output boundaries. At each tick the
+            // producer sees the growing prefix. As on a busy display, consume
+            // only the newest publication at the end of the trace.
+            size_t updates = 0;
+            FractalShark::OrbitProgressSink sink{
+                width,
+                height,
+                [] { return true; },
+                [&](const FractalShark::OrbitProgressInfo &info,
+                    const FractalShark::OrbitDensity &density) {
+                    ASSERT_EQ(info.Activity.Latest, updates % FractalShark::OrbitActivity::Slots);
+                    ++updates;
+                    ASSERT_EQ(info.Width, width);
+                    ASSERT_EQ(info.Height, height);
+                    if (info.Completed != entries - 1)
+                        return;
+                    // Quantization can conceal a missing hit. Compare exact
+                    // counts before drawing the live display and stored image.
+                    ASSERT_TRUE(full.SameCounts(density));
+                    FractalShark::OrbitProgressFrame frame{info, 0, 0, density};
+                    std::vector<Color16> pixels(info.Width * info.Height);
+                    frame.Colorize(pixels);
+                    save("live", pixels, info.Width);
+                }};
+            const std::chrono::steady_clock::time_point start{};
+            FractalShark::OrbitProgress progress{sink, start};
+            constexpr size_t chunk = 1024;
+            const std::span<const Sample> prefix{samples};
+            const size_t batches = (prefix.size() - 2) / chunk + 1;
+            for (size_t batch = 1; batch <= batches; ++batch) {
+                const auto done = std::min(batch * chunk, prefix.size() - 1);
+                progress.Batch(prefix.first(done + 1),
+                               FractalShark::OrbitProgressBackend::Ntt,
+                               active,
+                               done,
+                               limit,
+                               false,
+                               start + std::chrono::milliseconds(500 * batch));
+            }
+            ASSERT_EQ(updates, batches);
+            full.Colorize(image.Colors);
+            save("stored", image.Colors, width);
+        }
+    }
+}
+
+TEST(Julia_BatchDensity)
+{
+    struct Sample {
+        double x, y;
+    };
+    const std::vector<Sample> data{{0, 0}, {1, 1}, {1, 1}, {-0.5, 0.5}, {8, 9}, {-1, 0}};
+    const std::span<const Sample> prefix{data};
+    const std::chrono::steady_clock::time_point start{};
+    bool current = true;
+    size_t calls = 0;
+    FractalShark::OrbitProgressSink sink{
+        3840,
+        2160,
+        [&] { return current; },
+        [&](const FractalShark::OrbitProgressInfo &info, const FractalShark::OrbitDensity &density) {
+            ++calls;
+            ASSERT_EQ(info.Width, sink.Width);
+            ASSERT_EQ(info.Height, sink.Height);
+            ASSERT_EQ(info.Limit, uint64_t{16'045});
+            ASSERT_EQ(info.ActiveLimbs, uint32_t{2304});
+            ASSERT_TRUE(info.Description().find("GPU Direct Convolution") != std::string::npos);
+            ASSERT_EQ(info.Completed, calls == 1 ? uint64_t{2} : uint64_t{5});
+            uint64_t total = 0;
+            density.ForEachOccupied([&](size_t, size_t, uint64_t count) { total += count; });
+            ASSERT_EQ(total, calls == 1 ? uint64_t{3} : uint64_t{5});
+            // Match a full independent redraw, including points arriving
+            // during the throttle interval and an off-screen point.
+            FractalShark::JuliaOrbitView image{1, info.Width, info.Height};
+            image.Resize(info.Width, info.Height);
+            const auto &v = image.View;
+            FractalShark::OrbitDensity full(info.Width,
+                                            info.Height,
+                                            double(v.GetMinX()),
+                                            double(v.GetMaxY()),
+                                            double(v.GetMaxX() - v.GetMinX()),
+                                            double(v.GetMaxY() - v.GetMinY()));
+            for (const auto &sample : prefix.first(info.Completed + 1))
+                full.Add(sample.x, sample.y);
+            ASSERT_TRUE(full.SameCounts(density));
+        }};
+    FractalShark::OrbitProgress progress{sink, start};
+    const auto batch = [&](uint64_t done, int ms, bool terminal) {
+        progress.Batch(prefix.first(done + 1),
+                       FractalShark::OrbitProgressBackend::Direct,
+                       2304,
+                       done,
+                       16'045,
+                       terminal,
+                       start + std::chrono::milliseconds(ms));
+    };
+    batch(1, 499, false);
+    ASSERT_EQ(calls, size_t{0});
+    batch(2, 500, false);
+    batch(3, 625, false);
+    batch(3, 999, false);
+    batch(2, 1000, false);
+    current = false;
+    batch(4, 1000, false);
+    ASSERT_EQ(calls, size_t{1});
+    current = true;
+    batch(5, 1000, true);
+    ASSERT_EQ(calls, size_t{2});
+
+    FractalShark::OrbitProgress shortRun{sink, start};
+    shortRun.Batch(prefix,
+                   FractalShark::OrbitProgressBackend::Ntt,
+                   3072,
+                   5,
+                   5,
+                   true,
+                   start + std::chrono::seconds(1));
+    ASSERT_EQ(calls, size_t{2});
+
+    // At nonstandard aspect ratios, an ulp in the half-width or half-height
+    // can move the origin over a bin boundary. Include both orientations.
+    for (const auto [width, height] : {std::pair{992u, 600u},
+                                       std::pair{600u, 992u},
+                                       std::pair{2046u, 1080u},
+                                       std::pair{1080u, 2046u},
+                                       std::pair{1279u, 719u}}) {
+        calls = 0;
+        sink.Width = width;
+        sink.Height = height;
+        FractalShark::OrbitProgress resized{sink, start};
+        resized.Batch(prefix.first(3),
+                      FractalShark::OrbitProgressBackend::Direct,
+                      2304,
+                      2,
+                      16'045,
+                      false,
+                      start + FractalShark::OrbitProgress::Delay);
+        ASSERT_EQ(calls, size_t{1});
+    }
+}
+
+TEST(Julia_LiveActivity)
+{
+    // Forty growing prefixes arrive in five seconds. Only ten of them
+    // should publish. Include a clipped endpoint and a return after a gap.
+    struct Sample {
+        double x, y;
+    };
+    constexpr size_t width = 320, height = 180;
+    std::vector<Sample> samples(41, Sample{0, 0});
+    samples[12] = {100, 0};
+    samples[24] = {1, 0};
+    size_t updates = 0;
+    std::optional<size_t> origin;
+    std::optional<FractalShark::OrbitActivity> first;
+    std::vector<Color16> prior;
+    const auto equal = [](Color16 a, Color16 b) {
+        return a.r == b.r && a.g == b.g && a.b == b.b && a.a == b.a;
+    };
+    FractalShark::OrbitProgressSink sink{
+        width,
+        height,
+        [] { return true; },
+        [&](const FractalShark::OrbitProgressInfo &info, const FractalShark::OrbitDensity &density) {
+            const auto &activity = info.Activity;
+            ASSERT_EQ(activity.Latest, updates % FractalShark::OrbitActivity::Slots);
+            ++updates;
+            ASSERT_EQ(info.Completed, 4 * updates);
+            const auto endpoint = activity.Endpoints[activity.Latest];
+            if (updates == 1) {
+                first = activity;
+                origin = endpoint;
+                ASSERT_TRUE(origin.has_value());
+            }
+            ASSERT_EQ(endpoint.has_value(), updates != 3);
+            ASSERT_EQ(endpoint == origin, updates != 3 && updates != 6);
+
+            std::vector<Color16> stored, live(width * height);
+            density.Colorize(stored);
+            FractalShark::OrbitProgressFrame frame{info, 0, 0, density};
+            frame.Colorize(live);
+            uint64_t total = 0;
+            density.ForEachOccupied([&](size_t x, size_t y, uint64_t count) {
+                total += count;
+                ASSERT_TRUE(equal(stored[y * width + x], live[y * width + x]));
+            });
+            ASSERT_EQ(total, info.Completed + 1 - (updates >= 3 ? 1 : 0));
+            // Ignore the top strip and the actual data pixels. Repeated
+            // arrivals at one pixel must visibly advance the cursor, while
+            // a clipped endpoint must leave no stale cursor behind.
+            size_t marks = 0, changed = 0;
+            for (size_t i = width * (height / 3); i < live.size(); ++i) {
+                if (!equal(live[i], stored[i])) {
+                    ++marks;
+                    if (!prior.empty() && !equal(prior[i], live[i]))
+                        ++changed;
+                }
+            }
+            ASSERT_EQ(marks != 0, endpoint.has_value());
+            if (updates == 2)
+                ASSERT_TRUE(changed > 0);
+            prior = std::move(live);
+        }};
+    const std::chrono::steady_clock::time_point start{};
+    FractalShark::OrbitProgress progress{sink, start};
+    const std::span<const Sample> prefix{samples};
+    for (size_t i = 1; i < samples.size(); ++i)
+        progress.Batch(prefix.first(i + 1),
+                       FractalShark::OrbitProgressBackend::Ntt,
+                       3072,
+                       i,
+                       16'045,
+                       false,
+                       start + std::chrono::milliseconds(125 * i));
+    ASSERT_EQ(updates, size_t{10});
+    ASSERT_TRUE(first && first->Latest == 0 && !first->Endpoints[1]);
+}
+
+TEST(Julia_PreviewQueue)
+{
+    FrameCompletionQueue queue;
+    queue.Push(PreviewFixture(1, 1024, 0));
+    queue.Push(PreviewFixture(0, 1024, 0));
+    queue.Push(PreviewFixture(0, 2048, 0));
+    RenderFrame first{};
+    ASSERT_TRUE(queue.TryPopNextInOrder(0, first));
+    ASSERT_TRUE(first.Progress && !first.IsFinal);
+    ASSERT_EQ(first.Progress->Info.Completed, uint64_t{2048});
+    ASSERT_FALSE(queue.TryPopNextInOrder(0, first));
+    queue.PushTombstone(1);
+    RenderFrame tombstone{};
+    ASSERT_TRUE(queue.TryPopNextInOrder(1, tombstone));
+    ASSERT_TRUE(tombstone.IsFinal && !tombstone.Progress && !tombstone.ColorData);
+    queue.Push(PreviewFixture(2, 1024, 0));
+    RenderFrame finalFrame{};
+    finalFrame.SequenceNumber = 2;
+    finalFrame.IsFinal = true;
+    queue.Push(std::move(finalFrame));
+    queue.Push(PreviewFixture(2, 2048, 0));
+    ASSERT_TRUE(queue.TryPopNextInOrder(2, finalFrame));
+    ASSERT_TRUE(!finalFrame.Progress && finalFrame.IsFinal);
+    ASSERT_FALSE(queue.TryPopNextInOrder(2, finalFrame));
+
+    // Exercise the text strip and its small-window bar-only fallback.
+    for (const size_t width : {1, 128, 480, 1280}) {
+        const size_t height = std::max<size_t>(1, width / 2);
+        auto &frame = *first.Progress;
+        frame.Info.Width = width;
+        frame.Info.Height = height;
+        frame.Density.emplace(width, height, -4, 2, 8, 4);
+        std::vector<Color16> colors(width * height);
+        frame.Colorize(colors);
+        ASSERT_FALSE(frame.Density.has_value());
+        ASSERT_TRUE(colors.back().a == UINT16_MAX);
+
+        // Both engines publish the same ink for the same visits. Only
+        // windows with space for the caption should expose the backend.
+        auto direct = frame.Info;
+        direct.Backend = FractalShark::OrbitProgressBackend::Direct;
+        FractalShark::OrbitProgressFrame other{
+            direct, 0, 0, FractalShark::OrbitDensity{width, height, -4, 2, 8, 4}};
+        std::vector<Color16> alternate(width * height);
+        other.Colorize(alternate);
+        const bool same = std::ranges::equal(colors, alternate, [](Color16 a, Color16 b) {
+            return a.r == b.r && a.g == b.g && a.b == b.b && a.a == b.a;
+        });
+        ASSERT_EQ(same, width <= 128);
+    }
+}
+
+TEST(RenderDetails_PresentedAndCurrent)
+{
+    Fractal fractal(32, 32, nullptr, false, UINT64_MAX, true, GpuMode::Disabled);
+    auto &pool = *fractal.GetRenderPool();
+    pool.Drain();
+    std::string body, clipboard;
+    pool.DescribeDisplayed(body, clipboard);
+    ASSERT_TRUE(body.empty());
+    ASSERT_TRUE(fractal.SetRenderAlgorithm(
+        GetRenderAlgorithmTupleEntry(RenderAlgorithmEnum::Cpu64PerturbedBLA)));
+    fractal.SetNumIterations<uint32_t>(128);
+    fractal.SetPerturbationAlg(RefOrbitCalc::PerturbationAlg::STPeriodicity);
+    auto exact = pool.RecalculateForDetails("details fixture", [](Fractal &f) { f.ForceRecalc(); });
+    const auto first = exact.get();
+    ASSERT_TRUE(first && first->Facts.Reference);
+    const auto &original = *first->Facts.Reference;
+    ASSERT_TRUE(!original.Cached && !original.Imported && original.WorkingBits > 0);
+    ASSERT_EQ(original.Generator, std::string("ST + Periodicity"));
+    ASSERT_TRUE(!pool.GetLastPresentedView());
+    RenderFrame source{};
+    ASSERT_TRUE(RenderOverlayTestAccess::PopFrame(pool, 0, source));
+    RenderOverlayTestAccess::Present(pool, source);
+
+    // MT3 can reuse a suitable ST reference. An Auto or manual request is
+    // not evidence that the existing coefficients came from that generator.
+    auto cached = pool.RecalculateForDetails(
+                          "details reuse",
+                          [](Fractal &f) {
+                              f.SetPerturbationAlg(RefOrbitCalc::PerturbationAlg::MTPeriodicity3);
+                              f.ForceRecalc();
+                          })
+                      .get();
+    ASSERT_TRUE(cached && cached->Facts.Reference && cached->Facts.Reference->Cached);
+    ASSERT_EQ(cached->Facts.Reference->Generation, original.Generation);
+    ASSERT_EQ(cached->Facts.Reference->Generator, original.Generator);
+    ASSERT_EQ(cached->Facts.PlannedReference, std::string("MT3 + Periodicity"));
+    RenderFrame second{};
+    ASSERT_TRUE(RenderOverlayTestAccess::PopFrame(pool, 1, second));
+    RenderOverlayTestAccess::Present(pool, second);
+
+    fractal
+        .EnqueueMutation("change without rendering",
+                         [](Fractal &f) {
+                             f.SetNumIterations<uint32_t>(257);
+                             f.SetPerturbationAlg(RefOrbitCalc::PerturbationAlg::Auto);
+                             f.ClearPerturbationResults(RefOrbitCalc::PerturbationResultType::All);
+                         })
+        .Wait();
+    const auto settings = pool.GetCurrentSettings();
+    ASSERT_TRUE(settings && settings->NumIterations == 257 && !settings->Facts.Reference);
+    Fractal::FormatRenderDetails(*settings, true, false, body, clipboard);
+    ASSERT_TRUE(body.contains("fresh estimate") && !body.contains("Benchmark data"));
+    pool.DescribeDisplayed(body, clipboard);
+    ASSERT_TRUE(body.contains("Reference source = Cached") && body.contains("Iteration limit = 128"));
+    ASSERT_TRUE(body.contains("Reference orbit = ST + Periodicity"));
+    ASSERT_TRUE(body.contains("Reference selection = MT3 + Periodicity"));
+    ASSERT_TRUE(clipboard.contains("Bounding box"));
+    const FractalShark::MenuState menu(fractal);
+    ASSERT_EQ(menu.GetRadioSelection(FractalShark::RadioGroup::PerturbationMode),
+              uint32_t{IDM_PERTURBATION_AUTO});
+    ASSERT_TRUE(
+        menu.CommandEnabled(static_cast<uint32_t>(FractalShark::FractalCommand::CurrentSettings)));
+    auto predicted = *settings;
+    predicted.Facts.PlannedReference = "GPU Direct Convolution";
+    RenderOverlayTestAccess::SetCurrent(pool, predicted);
+    ASSERT_TRUE(pool.AutoReferenceLabel().contains("fresh: GPU Direct Convolution"));
+    ASSERT_TRUE(pool.AutoReferenceLabel().contains("shown: ST + Periodicity, cached"));
+    ASSERT_EQ(fractal.AutoReferenceLabel(), pool.AutoReferenceLabel());
+
+    auto stale = PreviewFixture(2, 1024, 1);
+    ASSERT_FALSE(RenderOverlayTestAccess::PresentPreview(pool, stale));
+    auto preview = PreviewFixture(2, 2048, 0);
+    ASSERT_TRUE(RenderOverlayTestAccess::PresentPreview(pool, preview));
+    ASSERT_FALSE(fractal.JuliaRequested());
+    ASSERT_TRUE(pool.AutoReferenceLabel().contains("building: GPU NTT"));
+    pool.DescribeDisplayed(body, clipboard);
+    ASSERT_TRUE(body.contains("GPU NTT") && body.contains("2048 / 16045"));
+    ASSERT_TRUE(pool.GetLastPresentedView()->NumIterations == 128);
+    RenderOverlayTestAccess::CancelPreview(pool);
+    pool.DescribeDisplayed(body, clipboard);
+    ASSERT_TRUE(body.contains("Reference source = Cached"));
+
+    fractal.EnqueuePaletteRecolor("keep original counts", [](Fractal &) {}, false).Wait();
+    RenderFrame recolor{};
+    ASSERT_TRUE(RenderOverlayTestAccess::PopFrame(pool, 2, recolor));
+    ASSERT_TRUE(recolor.ViewState && recolor.ViewState->Facts.Recolored);
+    ASSERT_EQ(recolor.ViewState->NumIterations, IterTypeFull{128});
+    ASSERT_TRUE(recolor.ViewState->Facts.Reference->Generator == original.Generator);
+    ASSERT_TRUE(pool.GetCurrentSettings()->NumIterations == 257);
+    RenderFrame blank{};
+    blank.IsRepaintPlaceholder = true;
+    RenderOverlayTestAccess::Present(pool, blank);
+    pool.DescribeDisplayed(body, clipboard);
+    ASSERT_TRUE(body.empty() && clipboard.empty());
+}
+
+TEST(RenderDetails_RetainedBufferLifetime)
+{
+    Fractal fractal(32, 32, nullptr, false, UINT64_MAX, true, GpuMode::Disabled);
+    auto &pool = *fractal.GetRenderPool();
+    pool.Drain();
+    fractal.SetIterType(IterTypeEnum::Bits32);
+    fractal.SetNumIterations<uint32_t>(128);
+    ASSERT_TRUE(fractal.SetRenderAlgorithm(
+        GetRenderAlgorithmTupleEntry(RenderAlgorithmEnum::Cpu64PerturbedBLA)));
+    fractal.SetPerturbationAlg(RefOrbitCalc::PerturbationAlg::STPeriodicity);
+    fractal.ForceRecalc();
+    fractal.CalcFractal(true);
+
+    // Direct builds supply recolorable counts without presenting anything.
+    ASSERT_FALSE(pool.GetLastPresentedView().has_value());
+    bool switched = false;
+    fractal
+        .EnqueueMutation("switch renderer",
+                         [&switched](Fractal &f) {
+                             switched = f.SetRenderAlgorithm(
+                                 GetRenderAlgorithmTupleEntry(RenderAlgorithmEnum::Cpu64));
+                             f.SetNumIterations<uint32_t>(257);
+                             f.ClearPerturbationResults(RefOrbitCalc::PerturbationResultType::All);
+                         })
+        .Wait();
+    ASSERT_TRUE(switched);
+    std::string body, clipboard;
+    fractal.GetRenderDetails(body, clipboard, false);
+    ASSERT_TRUE(body.contains("Reference orbit = ST + Periodicity"));
+    ASSERT_TRUE(body.contains("Iteration limit = 128") && body.contains("Iteration counter = 32 bits"));
+    fractal.EnqueuePaletteRecolor("direct recolor", [](Fractal &) {}, false).Wait();
+    RenderFrame recolor{};
+    ASSERT_TRUE(RenderOverlayTestAccess::PopFrame(pool, 0, recolor));
+    ASSERT_TRUE(recolor.ViewState && recolor.ViewState->Facts.Recolored);
+    ASSERT_TRUE(recolor.ViewState->Facts.Algorithm.Algorithm == RenderAlgorithmEnum::Cpu64PerturbedBLA);
+    RenderOverlayTestAccess::Present(pool, recolor);
+
+    // Same geometry, different counter width. The blank replacement cannot
+    // be recolored using the retired generator or the new configuration.
+    fractal.EnqueueMutation("replace counters", [](Fractal &f) { f.SetIterType(IterTypeEnum::Bits64); })
+        .Wait();
+    fractal.EnqueuePaletteRecolor("no counts yet", [](Fractal &) {}, false).Wait();
+    RenderFrame empty{};
+    ASSERT_TRUE(RenderOverlayTestAccess::PopFrame(pool, 1, empty));
+    ASSERT_TRUE(empty.IsFinal && !empty.ColorData && !empty.ViewState);
+    fractal.GetRenderDetails(body, clipboard, false);
+    ASSERT_TRUE(body.contains("Iteration counter = 64 bits") && !body.contains("Reference source"));
+    pool.DescribeDisplayed(body, clipboard);
+    ASSERT_TRUE(body.contains("Iteration counter = 32 bits") && body.contains("ST + Periodicity"));
+    const auto replacement =
+        pool.RecalculateForDetails("new counters", [](Fractal &f) { f.ForceRecalc(); }).get();
+    ASSERT_TRUE(replacement && !replacement->Facts.Reference);
+    ASSERT_TRUE(replacement->Facts.IterType == IterTypeEnum::Bits64);
+    ASSERT_TRUE(replacement->Facts.Algorithm.Algorithm == RenderAlgorithmEnum::Cpu64);
+}
+
+TEST(RenderDetails_WorkerFailureRetiresRequest)
+{
+    // The fatal-exception handler intentionally traps an attached debugger.
+    if (Environment::IsDebuggerAttached())
+        return;
+    Fractal fractal(32, 32, nullptr, false, UINT64_MAX, true, GpuMode::Disabled);
+    auto &pool = *fractal.GetRenderPool();
+    pool.Drain();
+    auto failed = pool.RecalculateForDetails("injected failure", [](Fractal &) {
+        throw FractalSharkSeriousException("Expected worker failure in shutdown regression test");
+    });
+    ASSERT_FALSE(failed.get().has_value());
+    // Stopping from a worker must not prevent the owner from joining it.
+    pool.Shutdown();
+    ASSERT_TRUE(RenderOverlayTestAccess::WorkersJoined(pool));
+    ASSERT_FALSE(pool.RecalculateForDetails("retired", [](Fractal &) {}).get().has_value());
+}
+
 TEST(Julia_QueuedRoundTrip)
 {
+    RenderTests::ScopedDirectory scratch{"Julia_QueuedRoundTrip"};
     Fractal fractal(32, 32, nullptr, false, UINT64_MAX, true, GpuMode::Disabled);
     auto &pool = *fractal.GetRenderPool();
     pool.Drain();
@@ -2212,6 +2858,25 @@ TEST(Julia_QueuedRoundTrip)
         ASSERT_EQ(first.ColorData[i].b, last.ColorData[i].b);
     }
     pool.EnqueueDisplay(true);
+    pool.Drain();
+    RenderFrame stored{};
+    ASSERT_TRUE(RenderOverlayTestAccess::PopFrame(pool, 6, stored));
+    ASSERT_TRUE(stored.ViewState && stored.ViewState->Julia && stored.ColorData);
+    // Saving the stored orbit must preserve all 16 bits of the displayed
+    // image and must not decorate it with live status text or a progress bar.
+    ASSERT_TRUE(fractal.SaveJuliaImage(L"stored.png"));
+    std::vector<unsigned char> decoded, expected;
+    unsigned width{}, height{};
+    ASSERT_EQ(lodepng::decode(decoded, width, height, "stored.png", LCT_RGB, 16), 0u);
+    ASSERT_EQ(width, stored.OutputWidth);
+    ASSERT_EQ(height, stored.OutputHeight);
+    for (size_t i = 0; i < stored.BufferPixelCount; ++i) {
+        const auto &pixel = stored.ColorData[i];
+        AppendPngChannel(expected, pixel.r);
+        AppendPngChannel(expected, pixel.g);
+        AppendPngChannel(expected, pixel.b);
+    }
+    ASSERT_TRUE(decoded == expected);
     pool.EnqueueDisplay(false);
     pool.EnqueueDisplay(true);
     pool.EnqueueDisplay(false);

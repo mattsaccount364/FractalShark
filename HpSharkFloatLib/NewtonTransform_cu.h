@@ -84,50 +84,6 @@ AccumulateAlignedOutputSpectra(cooperative_groups::grid_group &grid,
                                                     activeN);
 }
 
-// Goldilocks j = 2^48, j² = -1. Split x into 16:32:16 bits. The
-// middle and high terms use 2^64 = 2^32 - 1 and 2^96 = -1 modulo p.
-// Each argument to the canonical add/subtract fits below p.
-static __device__ uint64_t
-MultiplyJ(uint64_t x)
-{
-    const uint64_t mid = (x >> 16u) & 0xffff'ffffull;
-    return SubPSerial(AddPSerial(x << 48u, mid << 32u), mid + (x >> 48u));
-}
-
-static __device__ uint64_t
-HalfResidue(uint64_t x)
-{
-    return (x >> 1u) + ((x & 1u) ? ((SharkNTT::MagicPrime + 1u) >> 1u) : 0ull);
-}
-
-// This bit is private to the matrix pointwise dispatch. Only dense
-// FourWay inputs are eligible. Sparse products retain the cheaper masks.
-constexpr uint32_t SplitCenterFlag = 1u << 31;
-
-template <class SharkFloatParams>
-static __device__ void
-SplitCenter(cooperative_groups::grid_group &grid,
-            cooperative_groups::thread_block &block,
-            DebugGlobalCount<SharkFloatParams> *debugCombo,
-            uint64_t &x,
-            uint64_t &y,
-            uint64_t &u,
-            uint64_t &v)
-{
-    const uint64_t jy = MultiplyJ(y);
-    const uint64_t jv = MultiplyJ(v);
-    const uint64_t a = AddPSerial(x, jy);
-    const uint64_t b = SubPSerial(x, jy);
-    const uint64_t p = NTT::MontgomeryMul(grid, block, debugCombo, a, a);
-    const uint64_t q = NTT::MontgomeryMul(grid, block, debugCombo, b, b);
-    const uint64_t c = NTT::MontgomeryMul(grid, block, debugCombo, a, AddPSerial(u, jv));
-    const uint64_t d = NTT::MontgomeryMul(grid, block, debugCombo, b, SubPSerial(u, jv));
-    x = HalfResidue(AddPSerial(p, q));
-    y = HalfResidue(MultiplyJ(SubPSerial(q, p)));
-    u = AddPSerial(c, d);
-    v = MultiplyJ(SubPSerial(d, c));
-}
-
 template <class SharkFloatParams>
 static __device__ SharkForceInlineReleaseOnly void
 ApplyNewtonWarpPointwise(cooperative_groups::grid_group &grid,
@@ -141,12 +97,6 @@ ApplyNewtonWarpPointwise(cooperative_groups::grid_group &grid,
                          uint64_t &dzdcReal,
                          uint64_t &dzdcImag)
 {
-    if constexpr (HpShark::NewtonExecution<SharkFloatParams>::Split) {
-        if ((dzdcProductMask & SplitCenterFlag) != 0u) {
-            SplitCenter(grid, block, debugCombo, zReal, zImag, dzdcReal, dzdcImag);
-            return;
-        }
-    }
     const uint64_t zRealInput = zReal;
     const uint64_t zImagInput = zImag;
     uint64_t real = 0ull;
@@ -596,18 +546,6 @@ PackMatrixCoefficient(cooperative_groups::grid_group &grid,
                       uint32_t residualBitShift,
                       bool negative)
 {
-    if constexpr (HpShark::NewtonExecution<SharkFloatParams>::Wide) {
-        if (plan.b == 20) {
-            // Aligned bit reads clip both ends to the active precision, including
-            // a short high coefficient and a partial low word after a shift.
-            const int64_t bit = static_cast<int64_t>(inputBitOffset) +
-                                (static_cast<int64_t>(outputIndex) - coefficientShift) * 20ll -
-                                residualBitShift;
-            const auto digit = ReadAlignedBits(*value, inputBitOffset, bit, 20);
-            const auto scaled = MultiplyDigitByMontgomeryConstant(digit, inputScaleR);
-            return negative ? SubPSerial(0ull, scaled) : scaled;
-        }
-    }
     if (plan.b == 16) {
         return PackAlignedForwardCoefficientScaled(grid,
                                                    block,
@@ -1354,7 +1292,6 @@ MatrixInversePhase(cooperative_groups::grid_group &grid,
                    uint32_t previousF,
                    uint32_t previousBits,
                    bool finalPhase,
-                   uint32_t realCoefficientCount,
                    HpSharkNewtonPackedCarryPrefixDescriptor *SharkRestrict carryDescriptors,
                    uint32_t carryCount,
                    uint32_t carryCapacity,
@@ -1362,18 +1299,6 @@ MatrixInversePhase(cooperative_groups::grid_group &grid,
                    uint32_t activeN,
                    const uint64_t *SharkRestrict rootCache)
 {
-    // Each final output has one writer. That same lane removes the folded
-    // tail before the normal inverse publication barrier and signed lift.
-    const auto unfoldOrigin = [&](uint32_t index) {
-        if constexpr (HpShark::NewtonExecution<SharkFloatParams>::Cyclic) {
-            if (realCoefficientCount > activeN && index == 0u) {
-                outputReal[0] = SubPSerial(outputReal[0], outputReal[activeN]);
-                outputImag[0] = SubPSerial(outputImag[0], outputImag[activeN]);
-                outputDzdcReal[0] = SubPSerial(outputDzdcReal[0], outputDzdcReal[activeN]);
-                outputDzdcImag[0] = SubPSerial(outputDzdcImag[0], outputDzdcImag[activeN]);
-            }
-        }
-    };
     if (finalPhase) {
         InitializeCarryPrefixTransformsDLB<SharkFloatParams>(
             grid, block, carryCount, carryCapacity, carryDescriptors, carryPrefixShared);
@@ -1473,7 +1398,6 @@ MatrixInversePhase(cooperative_groups::grid_group &grid,
                     outputImag[i * S + J] = imagValue;
                     outputDzdcReal[i * S + J] = derivativeRealValue;
                     outputDzdcImag[i * S + J] = derivativeImagValue;
-                    unfoldOrigin(i * S + J);
                 } else {
                     const uint32_t newJ = i * S + J;
                     outputReal[newJ * P + Q] = realValue;
@@ -1534,7 +1458,6 @@ MatrixInversePhase(cooperative_groups::grid_group &grid,
                         outputImag[i * S + J] = rowImag[i];
                         outputDzdcReal[i * S + J] = rowDzdcReal[i];
                         outputDzdcImag[i * S + J] = rowDzdcImag[i];
-                        unfoldOrigin(i * S + J);
                     }
                 } else {
                     const uint32_t previousQ = Q % previousF;
@@ -1601,66 +1524,23 @@ MatrixNewtonNtt(cooperative_groups::grid_group &grid,
     // The pointwise Montgomery product and unnormalized inverse therefore yield standard residues.
     // Final inverse stores must not apply Ninv again.
     const uint32_t activeN = static_cast<uint32_t>(plan.N);
-    if constexpr (HpShark::NewtonExecution<SharkFloatParams>::Cyclic) {
-        if (iterationPlan.RealCoefficientCount > activeN && grid.thread_rank() == 0u) {
-            // Products.singleton_tail. Both operands end at or before N/2.
-            // Slot N is outside every transform tile but inside the original
-            // allocation of at least 2N words. The forward barrier publishes it.
-            const auto top = [&](const auto &value, uint32_t shift, uint32_t residual) {
-                const int64_t start = static_cast<int64_t>(workspace.IgnoredPrecisionBits) +
-                                      (static_cast<int64_t>(activeN / 2u) - shift) * 16ll - residual;
-                const int64_t digit = ReadAlignedBits(value, workspace.IgnoredPrecisionBits, start, 16);
-                return value.GetNegative() ? -digit : digit;
-            };
-            // Each magnitude is below 4*65536^2, including the derivative.
-            const auto residue = [](int64_t term) {
-                return term < 0 ? SharkNTT::MagicPrime - static_cast<uint64_t>(-term)
-                                : static_cast<uint64_t>(term);
-            };
-            const int64_t x =
-                top(zReal, iterationPlan.ZRealCoefficientShift, iterationPlan.ZRealResidualBitShift);
-            const int64_t y =
-                top(zImag, iterationPlan.ZImagCoefficientShift, iterationPlan.ZImagResidualBitShift);
-            workspace.RealOutput[activeN] = residue(x * x - y * y);
-            workspace.ImagOutput[activeN] = residue(2 * x * y);
-            {
-                const int64_t u = top(dzdcReal,
-                                      iterationPlan.DzdcRealCoefficientShift,
-                                      iterationPlan.DzdcRealResidualBitShift);
-                const int64_t v = top(dzdcImag,
-                                      iterationPlan.DzdcImagCoefficientShift,
-                                      iterationPlan.DzdcImagResidualBitShift);
-                workspace.DzdcRealOutput[activeN] = residue(2 * (x * u - y * v));
-                workspace.DzdcImagOutput[activeN] = residue(2 * (x * v + y * u));
-            }
-        }
-    }
     const uint32_t stages = static_cast<uint32_t>(plan.stages);
     const uint32_t bitsPerDimension = MatrixDimensionBitsPerDimension<TransformWidth>(sharedMemoryBytes);
     const uint32_t dimensionCount = MatrixDimensionCount<TransformWidth>(stages, bitsPerDimension);
     const bool realProductEnabled = (iterationPlan.Flags & HpSharkNewtonPlanRealProduct) != 0u;
     const bool imagProductEnabled = (iterationPlan.Flags & HpSharkNewtonPlanImagProduct) != 0u;
-    uint32_t dzdcProductMask = iterationPlan.Flags & HpSharkNewtonPlanDzdcProductMask;
-    if constexpr (HpShark::NewtonExecution<SharkFloatParams>::Split) {
-        if (realProductEnabled && imagProductEnabled &&
-            dzdcProductMask == HpSharkNewtonPlanDzdcProductMask)
-            dzdcProductMask |= SplitCenterFlag;
-    }
+    const uint32_t dzdcProductMask = iterationPlan.Flags & HpSharkNewtonPlanDzdcProductMask;
     const uint32_t rootCacheOffsetWords =
         MatrixRootCacheOffsetForSharedMemory<TransformWidth>(sharedMemoryBytes);
     const uint64_t rootCacheTag =
         PrepareMatrixRootCache(block, sharedData, rootCacheOffsetWords, roots, iterationPlan.PlanSlot);
-    // The decision is uniform and stable for this plan slot throughout the
-    // cooperative launch. Cached diagonals assume the canonical split.
-    const bool retile = HpShark::NewtonExecution<SharkFloatParams>::Retile &&
-                        PreferReversedMatrixSplit<TransformWidth>(activeN, stages, dimensionCount);
     const auto bitsAt = [&](uint32_t dimension) {
-        return MatrixDimensionBits(stages, dimensionCount, retile ? 1u - dimension : dimension);
+        return MatrixDimensionBits(stages, dimensionCount, dimension);
     };
     bool diagonalCacheEnabled;
     if (rootCacheTag == 0ull) {
-        diagonalCacheEnabled = !retile && MatrixDiagonalCacheEligible<TransformWidth>(
-                                              sharedMemoryBytes, activeN, stages, dimensionCount);
+        diagonalCacheEnabled = MatrixDiagonalCacheEligible<TransformWidth>(
+            sharedMemoryBytes, activeN, stages, dimensionCount);
         if (diagonalCacheEnabled) {
             PrepareMatrixDiagonalCache<TransformWidth>(
                 block, sharedData, activeN, stages, dimensionCount, roots);
@@ -1791,7 +1671,6 @@ MatrixNewtonNtt(cooperative_groups::grid_group &grid,
             previousF,
             previousBits,
             finalPhase,
-            iterationPlan.RealCoefficientCount,
             reinterpret_cast<HpSharkNewtonPackedCarryPrefixDescriptor *>(carryDescriptors),
             iterationPlan.LimbCount,
             workspace.ActiveMaxFusedLimbs,
@@ -1818,18 +1697,6 @@ MatrixPointwise(cooperative_groups::thread_block &block,
     const uint32_t rank = block.thread_index().x;
     const uint32_t blockSize = block.size();
     for (uint32_t index = rank; index < length; index += blockSize) {
-        if constexpr (HpShark::NewtonExecution<SharkFloatParams>::Split) {
-            if ((dzdcProductMask & SplitCenterFlag) != 0u) {
-                SplitCenter(grid,
-                            block,
-                            debugCombo,
-                            real[index],
-                            imag[index],
-                            derivativeReal[index],
-                            derivativeImag[index]);
-                continue;
-            }
-        }
         const uint64_t x = real[index];
         const uint64_t y = imag[index];
         real[index] = realProductEnabled

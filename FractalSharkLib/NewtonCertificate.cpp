@@ -93,6 +93,88 @@ AdvanceRadius(
     mpz_cdiv_q_2exp(radius, radius, bits);
     mpz_add_ui(radius, radius, 2);
 }
+
+// Both checks use this integer recurrence. The derivative is taken at
+// the old point. Keep all products signed and full width until each
+// complete numerator is ready for its one floor division.
+void
+AdvanceCenter(Point &z,
+              Point &d,
+              const Point &c,
+              const Integer &one,
+              mp_bitcnt_t bits,
+              Integer &a,
+              Integer &b,
+              Point &sums)
+{
+    if (mpz_sgn(z.Y.Value) == 0 && mpz_sgn(d.Y.Value) == 0) {
+        // Includes the initial step even when the parameter is complex.
+        // Preserve MPIR's specialized square for a real trajectory.
+        mpz_mul(a, z.X, d.X);
+        mpz_fdiv_q_2exp(d.X, a, bits - 1);
+        mpz_add(d.X, d.X, one);
+        mpz_mul(a, z.X, z.X);
+        mpz_fdiv_q_2exp(z.X, a, bits);
+        mpz_add(z.X, z.X, c.X);
+        mpz_set(z.Y, c.Y);
+        return;
+    }
+
+    // Reuse x+y in both (x+y)(u+v)-xu-yv and (x+y)(x-y).
+    // The old d.X is dead after forming the sums and the two diagonals.
+    mpz_add(sums.X, z.X, z.Y);
+    mpz_add(sums.Y, d.X, d.Y);
+    mpz_mul(a, z.X, d.X);
+    mpz_mul(b, z.Y, d.Y);
+    mpz_mul(d.X, sums.X, sums.Y);
+    mpz_sub(d.X, d.X, a);
+    mpz_sub(d.X, d.X, b);
+    mpz_fdiv_q_2exp(d.Y, d.X, bits - 1);
+    mpz_sub(a, a, b);
+    mpz_fdiv_q_2exp(d.X, a, bits - 1);
+    mpz_add(d.X, d.X, one);
+
+    mpz_sub(sums.Y, z.X, z.Y);
+    mpz_mul(a, sums.X, sums.Y);
+    mpz_mul(b, z.X, z.Y);
+    mpz_fdiv_q_2exp(z.X, a, bits);
+    mpz_add(z.X, z.X, c.X);
+    mpz_fdiv_q_2exp(z.Y, b, bits - 1);
+    mpz_add(z.Y, z.Y, c.Y);
+}
+
+bool
+ResidualWithin(const Point &z,
+               const Point &d,
+               const Point &delta,
+               const Integer &one,
+               const Integer &e,
+               const Integer &t,
+               const Integer &h,
+               const Integer &lower,
+               mp_bitcnt_t bits,
+               Integer &a,
+               Integer &b)
+{
+    // The comparison residual uses z + delta*d at double grid precision.
+    // Round its Euclidean norm upward before adding the secant allowance.
+    mpz_mul(a, z.X, one);
+    mpz_addmul(a, delta.X, d.X);
+    mpz_submul(a, delta.Y, d.Y);
+    mpz_mul(b, z.Y, one);
+    mpz_addmul(b, delta.X, d.Y);
+    mpz_addmul(b, delta.Y, d.X);
+    mpz_mul(a, a, a);
+    mpz_addmul(a, b, b);
+    mpz_cdiv_q_2exp(a, a, 2 * bits);
+    mpz_sqrt(a, a);
+    mpz_add_ui(a, a, 1);
+    mpz_add(a, a, e);
+    mpz_mul_2exp(a, a, bits);
+    mpz_addmul(a, h, t);
+    return mpz_cmp(a, lower) <= 0;
+}
+
 Certificate
 Scan(const mpf_complex &candidate,
      const mpf_complex &comparison,
@@ -169,21 +251,7 @@ Scan(const mpf_complex &candidate,
         AdvanceRadius(r, u, zShift, bits, a);
         mpz_add(r, r, radius);
 
-        mpz_mul(a, z.X, d.X);
-        mpz_submul(a, z.Y, d.Y);
-        mpz_mul(b, z.X, d.Y);
-        mpz_addmul(b, z.Y, d.X);
-        mpz_fdiv_q_2exp(d.X, a, bits - 1);
-        mpz_add(d.X, d.X, one);
-        mpz_fdiv_q_2exp(d.Y, b, bits - 1);
-
-        mpz_mul(a, z.X, z.X);
-        mpz_submul(a, z.Y, z.Y);
-        mpz_mul(b, z.X, z.Y);
-        mpz_fdiv_q_2exp(z.X, a, bits);
-        mpz_add(z.X, z.X, c.X);
-        mpz_fdiv_q_2exp(z.Y, b, bits - 1);
-        mpz_add(z.Y, z.Y, c.Y);
+        AdvanceCenter(z, d, c, one, bits, a, b, scratch);
     }
     Lower(lower, d);
     mpz_sub(lower, lower, t);
@@ -213,25 +281,228 @@ Scan(const mpf_complex &candidate,
     if (mpz_sgn(delta.X.Value) == 0 && mpz_sgn(delta.Y.Value) == 0)
         return Certificate::Verified;
 
-    // The comparison residual uses z + delta*d at double grid precision.
-    // Round its Euclidean norm upward before adding the secant allowance.
-    mpz_mul(a, z.X, one);
-    mpz_addmul(a, delta.X, d.X);
-    mpz_submul(a, delta.Y, d.Y);
-    mpz_mul(b, z.Y, one);
-    mpz_addmul(b, delta.X, d.Y);
-    mpz_addmul(b, delta.Y, d.X);
-    mpz_mul(a, a, a);
-    mpz_addmul(a, b, b);
-    mpz_cdiv_q_2exp(a, a, 2 * bits);
-    mpz_sqrt(a, a);
-    mpz_add_ui(a, a, 1);
-    mpz_add(a, a, e);
-    mpz_mul_2exp(a, a, bits);
-    mpz_addmul(a, h, t);
-    return mpz_cmp(a, lower) <= 0 ? Certificate::Verified : Certificate::Inconclusive;
+    return ResidualWithin(z, d, delta, one, e, t, h, lower, bits, a, b) ? Certificate::Verified
+                                                                        : Certificate::Inconclusive;
+}
+
+// The bounds in ScaledDisk.step are nonnegative. Keep 32 high bits
+// rounded toward +infinity. The center and its derivative stay full width.
+constexpr mp_bitcnt_t BoundBits = 32;
+constexpr mp_bitcnt_t NormBits = 128;
+constexpr mp_bitcnt_t ScanGuard = 384;
+
+void
+RoundBound(Integer &value)
+{
+    const auto width = mpz_sizeinbase(value, 2);
+    if (width > BoundBits) {
+        const auto shift = static_cast<mp_bitcnt_t>(width - BoundBits);
+        mpz_cdiv_q_2exp(value, value, shift);
+        mpz_mul_2exp(value, value, shift);
+    }
+}
+
+// cap(a+b)*c. Do the multiplication before restoring the shift. Upward
+// rounding happens after addition so that a low positive addend cannot
+// disappear even when the summands are separated by many limbs.
+void
+BoundProduct(Integer &out, const Integer &a, const Integer &b, const Integer &c)
+{
+    mpz_add(out, a, b);
+    const auto width = mpz_sizeinbase(out, 2);
+    const auto shift = width > BoundBits ? static_cast<mp_bitcnt_t>(width - BoundBits) : 0;
+    mpz_cdiv_q_2exp(out, out, shift);
+    mpz_mul(out, out, c);
+    mpz_mul_2exp(out, out, shift);
+}
+
+void
+FinishBound(Integer &value, const Integer &numerator, mp_bitcnt_t bits)
+{
+    mpz_cdiv_q_2exp(value, numerator, bits);
+    mpz_add_ui(value, value, 2);
+    RoundBound(value);
+}
+
+struct Stored {
+    mpf_complex Point;
+    explicit Stored(mp_bitcnt_t bits) { mpf_complex_init(Point, bits); }
+    ~Stored() { mpf_complex_clear(Point); }
+    Stored(const Stored &) = delete;
+    Stored &operator=(const Stored &) = delete;
+};
+
+// Form both components of floor(S*c - S*z/d), S = 2^bits. In
+// particular, subtract the numerator before the signed floor division.
+// Rounding z/d first changes the last bit for nonintegral quotients.
+bool
+Correct(Point &proposal,
+        const Point &c,
+        const Point &z,
+        const Point &d,
+        mp_bitcnt_t bits,
+        Integer &denominator)
+{
+    mpz_mul(denominator, d.X, d.X);
+    mpz_addmul(denominator, d.Y, d.Y);
+    if (mpz_sgn(denominator.Value) == 0)
+        return false;
+    mpz_mul(proposal.X, z.X, d.X);
+    mpz_addmul(proposal.X, z.Y, d.Y);
+    mpz_mul(proposal.Y, z.Y, d.X);
+    mpz_submul(proposal.Y, z.X, d.Y);
+    const auto divide = [&](Integer &out, const Integer &center) {
+        mpz_mul_2exp(out, out, bits);
+        mpz_neg(out, out);
+        mpz_addmul(out, center, denominator);
+        mpz_fdiv_q(out, out, denominator);
+    };
+    divide(proposal.X, c.X);
+    divide(proposal.Y, c.Y);
+    return true;
+}
+
+Certificate
+CorrectingScan(mpf_complex &destination,
+               const mpf_complex &seed,
+               uint64_t period,
+               mp_bitcnt_t goal,
+               mpf_srcptr squared,
+               bool (*cancel)())
+{
+    if (!period || !goal || goal > (std::numeric_limits<mp_bitcnt_t>::max)() / 2 - ScanGuard ||
+        mpf_sgn(squared) <= 0 || mpf_get_prec(destination.re) != mpf_get_prec(destination.im))
+        return Certificate::Inconclusive;
+    const mp_bitcnt_t bits = goal + ScanGuard;
+    const mp_bitcnt_t radiusBits = bits - ((goal + 1) / 2 + CorrectionGuard);
+    Point c, start, z, d, temp;
+    Integer square, search, one, tight, wide, bound, a, b, u, v, e, r, t, lower;
+    if (!Encode(c.X, destination.re, bits) || !Encode(c.Y, destination.im, bits) ||
+        !Encode(start.X, seed.re, bits) || !Encode(start.Y, seed.im, bits) ||
+        !Encode(square, squared, 2 * bits))
+        return Certificate::Inconclusive;
+    mpz_setbit(one, bits);
+    mpz_setbit(tight, radiusBits);
+    mpz_sqrt(search, square);
+    mpz_add_ui(search, search, 1);
+    mpz_sub(temp.X, c.X, start.X);
+    mpz_sub(temp.Y, c.Y, start.Y);
+    NormUp(a, temp);
+    if (mpz_cmp(a, search) > 0)
+        return Certificate::Inconclusive;
+    // C = 2^scale covers the original search from this displaced center.
+    // The smaller disk bounds the quality of a Newton correction. The
+    // larger disk identifies a unique root shared with the incumbent.
+    mpz_add_ui(wide, search, 1);
+    mpz_mul_2exp(wide, wide, 1);
+    if (mpz_cmp(wide, tight) < 0)
+        mpz_set(wide, tight);
+    mpz_sub_ui(a, wide, 1);
+    const auto scale = static_cast<mp_bitcnt_t>(mpz_sizeinbase(a, 2)) - radiusBits;
+    for (uint64_t i = 0; i < period; ++i) {
+        if (cancel && i % 64 == 0 && cancel())
+            return Certificate::Cancelled;
+        mpz_mul_2exp(bound, r, scale);
+        if (mpz_cmp(bound, one) > 0)
+            return Certificate::Inconclusive;
+        if (i && period % i == 0) {
+            Lower(lower, z);
+            if (mpz_cmp(lower, bound) <= 0)
+                return Certificate::Inconclusive;
+        }
+        const auto zShift = ScaledNorm(u, z, temp, NormBits);
+        const auto dShift = ScaledNorm(v, d, temp, NormBits);
+        mpz_mul_2exp(u, u, 1);
+        // The slope enclosure consumes *old* r,t and derivative. Round
+        // the orbit error, parameter radius and slope error outward.
+        ScaledProduct(a, u, t, zShift);
+        mpz_mul_2exp(v, v, dShift);
+        mpz_mul_2exp(lower, t, scale);
+        BoundProduct(b, v, lower, r);
+        mpz_mul_2exp(b, b, 1);
+        mpz_add(a, a, b);
+        FinishBound(t, a, bits);
+        mpz_mul_2exp(u, u, zShift);
+        BoundProduct(a, u, e, e);
+        FinishBound(e, a, bits);
+        BoundProduct(a, u, bound, r);
+        mpz_cdiv_q_2exp(r, a, bits);
+        mpz_add(r, r, tight);
+        mpz_add_ui(r, r, 2);
+        RoundBound(r);
+        AdvanceCenter(z, d, c, one, bits, a, b, temp);
+    }
+
+    // Both disks must map into themselves with a positive slope margin.
+    Lower(lower, d);
+    NormUp(bound, z);
+    mpz_add(bound, bound, e);
+    mpz_mul_2exp(bound, bound, bits);
+    const auto self = [&](const Integer &radius, mp_bitcnt_t shift) {
+        mpz_mul_2exp(a, t, shift);
+        mpz_sub(a, lower, a);
+        if (mpz_sgn(a.Value) <= 0)
+            return false;
+        mpz_mul(b, a, radius);
+        return mpz_cmp(bound, b) <= 0;
+    };
+    if (!self(wide, scale) || !self(tight, 0))
+        return Certificate::Inconclusive;
+
+    Point proposal, actual, delta;
+    if (!Correct(proposal, c, z, d, bits, a))
+        return Certificate::Inconclusive;
+    Integer epsilon, allowed;
+    mpz_setbit(epsilon, ScanGuard);
+    mpz_sub(allowed, lower, t);
+    mpz_mul_2exp(allowed, allowed, ScanGuard);
+    const auto accepts = [&](const Point &point) {
+        mpz_sub(temp.X, point.X, start.X);
+        mpz_sub(temp.Y, point.Y, start.Y);
+        NormUp(a, temp);
+        mpz_add(a, a, epsilon);
+        mpz_mul(a, a, a);
+        if (mpz_cmp(a, square) > 0)
+            return false;
+        mpz_sub(delta.X, point.X, c.X);
+        mpz_sub(delta.Y, point.Y, c.Y);
+        NormUp(bound, delta);
+        return mpz_cmp(bound, tight) <= 0 &&
+               ResidualWithin(z, d, delta, one, e, t, bound, allowed, bits, a, b);
+    };
+    if (!accepts(proposal))
+        return Certificate::Inconclusive;
+    // Store into a same-precision MPIR object. Read the resulting dyadics
+    // back, check them independently and swap only after both checks pass.
+    Stored full{bits + 3 * GMP_NUMB_BITS};
+    Stored copy{mpf_get_prec(destination.re)};
+    const auto store = [&](mpf_ptr out, mpf_ptr tmp, const Integer &value, Integer &read) {
+        mpf_set_z(tmp, value);
+        mpf_div_2exp(tmp, tmp, bits);
+        mpf_set(out, tmp);
+        return Encode(read, out, bits);
+    };
+    if (!store(copy.Point.re, full.Point.re, proposal.X, actual.X) ||
+        !store(copy.Point.im, full.Point.im, proposal.Y, actual.Y) || !accepts(actual))
+        return Certificate::Inconclusive;
+    if (cancel && cancel())
+        return Certificate::Cancelled;
+    mpf_swap(destination.re, copy.Point.re);
+    mpf_swap(destination.im, copy.Point.im);
+    return Certificate::Verified;
 }
 } // namespace
+
+Certificate
+CorrectAndVerify(mpf_complex &destination,
+                 const mpf_complex &seed,
+                 uint64_t period,
+                 mp_bitcnt_t goal,
+                 mpf_srcptr squared,
+                 bool (*cancel)())
+{
+    return CorrectingScan(destination, seed, period, goal, squared, cancel);
+}
 
 Certificate
 Verify(const mpf_complex &candidate,

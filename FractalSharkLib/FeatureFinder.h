@@ -103,10 +103,10 @@ public:
                            LAReference<IterType, T, SubType, PExtras> &laRef,
                            FeatureSummary &feature) const;
 
-    bool RefinePeriodicPoint_HighPrecision(
-        FeatureSummary &feature,
-        NRInnerLoopBackend backend,
-        NRCheckpointSavePolicy checkpointSavePolicy = NRCheckpointSavePolicy::Save) const;
+    bool RefinePeriodicPoint_HighPrecision(FeatureSummary &feature,
+                                           NRInnerLoopBackend backend,
+                                           bool gpuAvailable,
+                                           NRCheckpointSavePolicy checkpointSavePolicy) const;
 
 private:
     struct PeriodSearchState;
@@ -249,7 +249,7 @@ private:
                                                mp_bitcnt_t coordPrec,
                                                const HighPrecision &sqrRadiusHp,
                                                int scaleExp2ForDeriv,
-                                               NRInnerLoopBackend backend,
+                                               FractalShark::Newton::RefinementPlan plan,
                                                const HighPrecision &intrinsicRadius,
                                                uint64_t numIterationsAtFind,
                                                NRCheckpointSavePolicy checkpointSavePolicy) const;

@@ -159,11 +159,15 @@ choice and triggers any necessary reconfiguration.
           the saved refinement at its recorded precision. A complete
         checkpoint already contains the accepted result. See
         \cref{subsec:ff-checkpoint} for resume conditions.
-        \item \emph{NR Inner Loop} offers \emph{GPU}, \emph{CPU MT},
-        and \emph{CPU ST}. These evaluate the orbit and derivatives
-        using \code{HpSharkFloat}, multithreaded CPU arithmetic, or
-        single-threaded CPU arithmetic, respectively. The outer
-        correction remains on the host.
+        \item \emph{NR Inner Loop} starts in \emph{Auto (CPU or GPU)}.
+        The period, precision, and available hardware determine the backend.
+        \emph{CPU ST} and \emph{CPU MT} select serial or multithreaded
+        CPU evaluation. \emph{GPU Auto} chooses the product on each pass.
+        \emph{GPU Direct Convolution} and \emph{GPU NTT} force that
+        arithmetic. Direct refinement supports up to $130{,}944$ requested
+        bits including room in storage for four additional guard words.
+        The outer correction remains on the host
+        (\cref{subsec:ff-inner-gpu}).
     \end{itemize}
       With one feature, a line connects the search origin to the detected
       point. With several features, filled circles mark their positions.
@@ -482,8 +486,8 @@ choice and triggers any necessary reconfiguration.
       \item \emph{Auto (default)} (radio): Automatically selects the perturbation
       algorithm using estimated precision bits. It selects ST below 640 bits,
       MT3 from 640 through 4,095 bits, and MT3 with compressed reference reuse
-      from 4,096 through 8,191 bits. From 8,192 bits the CPU branch selects MT9
-      with at least nine logical processors, or MT3 otherwise. At 32,768 bits
+      from 4,096 through 8,191 bits. From 8,192 bits the CPU branch selects dynamic MT9
+      with at least nine logical processors, or MT3 otherwise. At 12,288 bits
       and above, supported GPU reference generation takes priority when CUDA
       is available; otherwise the eligible CPU branch applies.
       Dynamic MT9 continues after a warning if it cannot certify agreement with fixed MT9.
@@ -528,13 +532,12 @@ choice and triggers any necessary reconfiguration.
       See \cref{subsec:ref-orbit-mt9,subsec:ref-orbit-dynamic-precision} for
       the numerical contracts and the scope of the sample certificate.
 
-      \item \emph{GPU-Accelerated (see README)} (radio): Selects the fused
-      Ref2/v2 implementation, which evaluates the complete high-precision
-      reference-orbit recurrence on the GPU.  This option is a mode selection
-      (radio button), not a one-shot action.  Intended for extremely deep zooms
-      where CPU-based reference computation is prohibitively slow; may be
-      slower than CPU at modest precision levels.  See
-      \cref{subsec:ref-orbit-gpu} for details.
+      \item \emph{GPU Direct Convolution} and \emph{GPU NTT} (radio)
+      force one reference-orbit product. Direct convolution supports
+      up to $4{,}096$ active 32-bit words. For automatic CPU and GPU
+      selection, choose \emph{Auto}. Supported renderers become eligible
+      for GPU generation from $12{,}288$ bits. See
+      \cref{subsec:ref-orbit-pipeline,subsec:gpu-product-routing}.
 
       \item \emph{Clear and Reload Reference Orbits} (command): Clears reference-orbit state and reloads it from persistent storage.
       \item \emph{Save Reference Orbits} (command): Saves reference-orbit state to persistent storage.
@@ -1204,6 +1207,7 @@ MTPeriodicity5
 MTPeriodicity9Karatsuba
 MTPeriodicity9KaratsubaDynamicPrecision
 GPU
+GPUDirect
 \end{lstlisting}
 \end{minipage}
 \par

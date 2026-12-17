@@ -21,3 +21,7 @@ struct Request {
 
 void Run(const Request &request, std::ofstream &out);
 } // namespace ReferencePackingStudy
+
+namespace HpShark::Columns {
+void Run(const ReferencePackingStudy::Request &request, std::ofstream &out);
+}

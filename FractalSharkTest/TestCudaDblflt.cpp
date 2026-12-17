@@ -1,4 +1,5 @@
 #include "CudaDblflt.h"
+#include "HDRFloat.h"
 #include "TestFramework.h"
 #include "dblflt.h"
 
@@ -14,6 +15,22 @@ using CDf = CudaDblflt<MattDblflt>;
 // ---------------------------------------------------------------------------
 // MattDblflt construction: Knuth two-sum algorithm
 // ---------------------------------------------------------------------------
+
+TEST(Dblflt_NormalizeScalar)
+{
+    // The old exponent splice turned (2^-120,0) into (1,2^-7)
+    // after normalization. Check every finite, normal head exponent.
+    for (int e = -126; e <= 127; ++e) {
+        const float head = std::ldexp(1.0f, e);
+        for (const float sign : {-1.0f, 1.0f}) {
+            HDRFloat<CDf> point{17, CDf{sign * head, 0.0f}};
+            point.Reduce();
+            ASSERT_EQ(point.getExp(), 17 + e);
+            ASSERT_EQ(point.getMantissa().d.head, sign);
+            ASSERT_EQ(point.getMantissa().d.tail, 0.0f);
+        }
+    }
+}
 
 TEST(Dblflt_MattDblflt_FromDouble)
 {

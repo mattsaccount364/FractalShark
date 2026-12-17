@@ -151,7 +151,7 @@ MenuState::GetRadioSelection(RadioGroup group) const
                        : IDM_LA_SINGLETHREADED;
 
         case RG::PerturbationMode:
-            switch (m_Fractal.GetPerturbationAlg()) {
+            switch (m_Fractal.GetRequestedPerturbationAlg()) {
                 case RefOrbitCalc::PerturbationAlg::Auto:
                     return IDM_PERTURBATION_AUTO;
                 case RefOrbitCalc::PerturbationAlg::ST:
@@ -178,6 +178,8 @@ MenuState::GetRadioSelection(RadioGroup group) const
                     return IDM_PERTURBATION_MULTITHREAD2_PERIODICITY_PERTURB_MTHIGH_MTMED4;
                 case RefOrbitCalc::PerturbationAlg::MTPeriodicity5:
                     return IDM_PERTURBATION_MULTITHREAD5_PERIODICITY;
+                case RefOrbitCalc::PerturbationAlg::GpuDirect:
+                    return IDM_PERTURBATION_GPU_DIRECT;
                 case RefOrbitCalc::PerturbationAlg::GPU:
                     return IDM_PERTURBATION_GPU;
                 default:
@@ -234,6 +236,12 @@ MenuState::GetRadioSelection(RadioGroup group) const
 
         case RG::NRInnerLoopBackend:
             switch (m_Fractal.GetNRInnerLoopBackend()) {
+                case NRInnerLoopBackend::Auto:
+                    return IDM_NR_INNERLOOP_AUTO;
+                case NRInnerLoopBackend::GpuDirect:
+                    return IDM_NR_INNERLOOP_GPU_DIRECT;
+                case NRInnerLoopBackend::GpuNtt:
+                    return IDM_NR_INNERLOOP_GPU_NTT;
                 case NRInnerLoopBackend::GPU:
                     return IDM_NR_INNERLOOP_GPU;
                 case NRInnerLoopBackend::CpuMT:
@@ -241,7 +249,7 @@ MenuState::GetRadioSelection(RadioGroup group) const
                 case NRInnerLoopBackend::CpuST:
                     return IDM_NR_INNERLOOP_CPUST;
                 default:
-                    return IDM_NR_INNERLOOP_GPU;
+                    return IDM_NR_INNERLOOP_AUTO;
             }
 
         case RG::None:

@@ -166,6 +166,7 @@ public:
         Auto,
         MTPeriodicity9Karatsuba,
         MTPeriodicity9KaratsubaDynamicPrecision,
+        GpuDirect,
         // Keep Count last: CLI catalog validation covers every preceding, contiguous value.
         Count
     };
@@ -193,6 +194,18 @@ public:
     void SetReferencePrecisionOverride(uint64_t bits);
     uint64_t GetReferencePrecisionOverride() const;
     static PerturbationAlg ResolvePrecisionOverrideBackend(PerturbationAlg backend, uint64_t bits);
+    // Preserve the user's Auto checkmark independently of a specific
+    // view's effective backend. The historical GPU identifier forces NTT.
+    PerturbationAlg
+    GetRequestedPerturbationAlg() const
+    {
+        return m_PerturbationAlg;
+    }
+    static constexpr bool
+    IsGpuReference(PerturbationAlg alg)
+    {
+        return alg == PerturbationAlg::GPU || alg == PerturbationAlg::GpuDirect;
+    }
     PerturbationAlg GetPerturbationAlg() const;
     std::string GetPerturbationAlgStr() const;
     std::optional<FractalShark::RefOrbitDynamicPrecisionStats> GetLastDynamicPrecisionStats() const;
@@ -503,7 +516,8 @@ inline constexpr auto PerturbationAlgorithms = std::array{
                                 RefOrbitCalc::PerturbationAlg::MTPeriodicity9Karatsuba},
     PerturbationAlgorithmOption{"MTPeriodicity9KaratsubaDynamicPrecision",
                                 RefOrbitCalc::PerturbationAlg::MTPeriodicity9KaratsubaDynamicPrecision},
-    PerturbationAlgorithmOption{"GPU", RefOrbitCalc::PerturbationAlg::GPU}};
+    PerturbationAlgorithmOption{"GPU", RefOrbitCalc::PerturbationAlg::GPU},
+    PerturbationAlgorithmOption{"GPUDirect", RefOrbitCalc::PerturbationAlg::GpuDirect}};
 
 template <std::size_t N>
 consteval bool

@@ -60,6 +60,12 @@ EvaluateCriticalOrbitAndDerivs(HpShark::RefinementWorkspace &workspace,
     uint64_t completed = 0;
 
     switch (backend) {
+        case NRInnerLoopBackend::Auto:
+            // Candidate selection must precede checkpoint loading. Changing
+            // CPU/GPU in the middle of an adaptive solve is ambiguous.
+            throw FractalSharkSeriousException("Unresolved Newton backend");
+        case NRInnerLoopBackend::GpuNtt:
+        case NRInnerLoopBackend::GpuDirect:
         case NRInnerLoopBackend::GPU: {
             if (static_cast<uint64_t>(coordPrec) > uint64_t{MaxSupportedLimbCount} * 32u)
                 throw FractalSharkSeriousException("GPU Newton precision exceeds supported storage");
@@ -69,6 +75,10 @@ EvaluateCriticalOrbitAndDerivs(HpShark::RefinementWorkspace &workspace,
                     requestedPrecisionLimbs, NRParams::GlobalNumUint32);
                 HpShark::LaunchParams launchParams{0, 0};
                 launchParams.Refinement = &workspace;
+                if (backend == NRInnerLoopBackend::GpuNtt)
+                    launchParams.Arithmetic = HpShark::Columns::Product::Transform;
+                if (backend == NRInnerLoopBackend::GpuDirect)
+                    launchParams.Arithmetic = HpShark::Columns::Product::Complete;
                 auto *study = FractalShark::ScopedNewtonStudy::Current();
                 HpShark::NewtonPassMeasurements measurements{};
                 if (study)

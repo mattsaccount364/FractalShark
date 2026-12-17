@@ -78,5 +78,5 @@ private:
 
     Fractal &m_Fractal;
     std::vector<std::unique_ptr<FeatureSummary>> m_FeatureSummaries;
-    NRInnerLoopBackend m_NRInnerLoopBackend = NRInnerLoopBackend::CpuMT;
+    NRInnerLoopBackend m_NRInnerLoopBackend = NRInnerLoopBackend::Auto;
 };

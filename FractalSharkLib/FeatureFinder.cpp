@@ -6,7 +6,9 @@
 #include "stdafx.h"
 
 #include "AbortMonitor.h"
+#include "ColumnSession.h"
 #include "ConsoleLog.h"
+#include "Environment.h"
 #include "Exceptions.h"
 #include "FeatureFinder.h"
 #include "FeatureSummary.h"
@@ -36,6 +38,35 @@
 #include <stdexcept>
 #include <string>
 #include <thread>
+
+NRInnerLoopBackend
+FractalShark::Newton::SelectBackend(uint64_t period,
+                                    uint64_t bits,
+                                    bool gpuAvailable,
+                                    size_t logicalProcessors)
+{
+    // A conservative work estimate for a whole refinement. Tiny mantissas
+    // favor the serial MPIR loop even for long periods. Above that floor,
+    // the leading direct-product cost grows quadratically in active words.
+    // Charge at least 32 million word pairs before choosing the GPU.
+    constexpr uint64_t minGpuWords = 192;
+    constexpr uint64_t minimumPairs = 32'000'000;
+    constexpr uint64_t wordBits = 32;
+    const uint64_t words = bits / wordBits + (bits % wordBits != 0);
+    if (gpuAvailable && words >= minGpuWords && words <= MaxSupportedLimbCount &&
+        period > (minimumPairs - 1) / (words * words))
+        return NRInnerLoopBackend::GPU;
+
+    // Avoid creating the MPIR worker team for short, narrow endpoints.
+    // Wide CPU-only requests keep the existing multithreaded algorithm.
+    constexpr uint64_t parallelWords = 1024;
+    constexpr uint64_t parallelPeriod = 2048;
+    constexpr size_t minWorkers = 3;
+    if (logicalProcessors >= minWorkers &&
+        (words >= parallelWords || (words >= minGpuWords && period >= parallelPeriod)))
+        return NRInnerLoopBackend::CpuMT;
+    return NRInnerLoopBackend::CpuST;
+}
 
 // ------------------------------------------------------------
 // Complex step computation in COORD precision:
@@ -1018,7 +1049,7 @@ DeleteNRCheckpoint()
 //   err = |step|^4 * |d2|^2 / |dzdc|^2
 //   stop when −ilogb(err) ≥ 2 * coord_prec
 // ------------------------------------------------------------
-enum class RefinementAttempt { Initial, FullPrecisionRecovery };
+enum class RefinementAttempt { Initial, Automatic, FullPrecisionRecovery };
 
 template <typename IterType, typename T>
 static inline NRPolishResult
@@ -1035,7 +1066,7 @@ RefinePeriodicPoint(mpf_complex &cCoord,        // coordPrec in/out
                     NRCheckpointSavePolicy checkpointSavePolicy,
                     RefinementAttempt attempt)
 {
-    const bool certified = backend == NRInnerLoopBackend::GPU;
+    const bool certified = FractalShark::Newton::IsGpu(backend);
     // A full-precision derivative alone cannot recover low bits lost in
     // the residual. Reevaluate both at four extra 32-bit words, including
     // on MPIR. The host addition also needs space for the low carry.
@@ -1088,7 +1119,7 @@ RefinePeriodicPoint(mpf_complex &cCoord,        // coordPrec in/out
 
     mp_bitcnt_t derivPrec;
 
-    if (UseFullPrecDerivatives || certified) {
+    if (UseFullPrecDerivatives || certified || recovery) {
         derivPrec = coordPrec;
     } else {
         derivPrec = ChooseDerivPrec_ImaginaStyle(
@@ -1193,6 +1224,7 @@ RefinePeriodicPoint(mpf_complex &cCoord,        // coordPrec in/out
     uint64_t finalInnerStartIter = 0;
     bool resumeFinalPass = false;
     bool checkpointComplete = false;
+    bool scanVerified = false;
 
     // Resume only within the same arithmetic regime. A legacy checkpoint
     // has no active width and continues at the original full precision.
@@ -1223,6 +1255,11 @@ RefinePeriodicPoint(mpf_complex &cCoord,        // coordPrec in/out
                     ThrowInvalidCheckpointField("activePrecisionBits");
                 if (inner.phase != NRCheckpointPhase::Main)
                     activeBits = coordPrec;
+            } else if (diagState.fullPrecisionRecovery && diagState.activePrecisionBits == 0) {
+                // A CPU recovery uses a full-width slope. Resume it under
+                // that same contract, including its final disk check.
+                recovery = true;
+                derivPrec = coordPrec;
             }
             if (inner.phase == NRCheckpointPhase::Complete) {
                 FractalSharkLog::LogLine(__FILE__, __LINE__)
@@ -1249,9 +1286,10 @@ RefinePeriodicPoint(mpf_complex &cCoord,        // coordPrec in/out
                 startIter = savedIter;
                 // A legacy CPU checkpoint may not have retained the full slope.
                 // Preserve the parameter but replay an incompatible partial orbit.
-                const bool matchingWidth = certified ? diagState.activePrecisionBits == activeBits &&
-                                                           inner.deriv_prec == derivPrec
-                                                     : diagState.activePrecisionBits == 0;
+                const bool matchingWidth =
+                    certified
+                        ? diagState.activePrecisionBits == activeBits && inner.deriv_prec == derivPrec
+                        : diagState.activePrecisionBits == 0 && inner.deriv_prec == derivPrec;
                 innerStartIter = matchingWidth ? inner.innerIteration : 0;
             } else {
                 // Resuming at completed NR step: outer loop at savedIter + 1
@@ -1571,6 +1609,40 @@ RefinePeriodicPoint(mpf_complex &cCoord,        // coordPrec in/out
             (atTarget || static_cast<int64_t>(passBits) >= halfGoal + predictionGuard) &&
             (mpf_sgn(normStep) == 0 ||
              static_cast<int64_t>(normStepHdr.getExp()) < -halfGoal - predictionGuard);
+        // The prediction only schedules work. Even an exact zero in the
+        // approximate endpoint cannot accept a root. Commit the correcting
+        // scan only after verifying the rounded stored coordinate.
+        if (certified && !recovery) {
+            const int64_t diskBits = halfGoal + FractalShark::Newton::CorrectionGuard;
+            const auto exponent = static_cast<int64_t>(normStepHdr.getExp());
+            const int64_t stepBits = mpf_sgn(normStep) == 0 ? diskBits : -(exponent + 1) / 2;
+            if (static_cast<int64_t>(passBits) >= diskBits && 2 * stepBits >= diskBits) {
+                const auto before = std::chrono::steady_clock::now();
+                const auto outcome =
+                    FractalShark::Newton::CorrectAndVerify(cCoord,
+                                                           c0Coord,
+                                                           period,
+                                                           coordPrec,
+                                                           sqrRadiusCoord,
+                                                           AbortMonitor::GetStopCalculatingGlobal);
+                FractalSharkLog::LogLine(__FILE__, __LINE__)
+                    << "Newton correcting scan period=" << period << " bits=" << coordPrec
+                    << " verified=" << (outcome == FractalShark::Newton::Certificate::Verified)
+                    << " elapsed_us="
+                    << std::chrono::duration_cast<std::chrono::microseconds>(
+                           std::chrono::steady_clock::now() - before)
+                           .count();
+                if (outcome == FractalShark::Newton::Certificate::Verified) {
+                    scanVerified = true;
+                    updateCandidateDistance();
+                    break;
+                }
+                if (outcome == FractalShark::Newton::Certificate::Cancelled) {
+                    polishStatus = NRPolishStatus::Cancelled;
+                    break;
+                }
+            }
+        }
         if ((atTarget && -static_cast<int64_t>(e) >= targetExp) || tryEarly) {
             FractalSharkLog::LogLine(__FILE__, __LINE__)
                 << "RefinePeriodicPoint: entering final correction, error exponent=" << e
@@ -1592,6 +1664,12 @@ RefinePeriodicPoint(mpf_complex &cCoord,        // coordPrec in/out
     if (AbortMonitor::GetStopCalculatingGlobal()) {
         polishStatus = NRPolishStatus::Cancelled;
     }
+    // A short MPIR slope can make progress nearly linear in its bit
+    // width. At the iteration limit one more full Newton step may still
+    // be thousands of bits short. Check the final coordinate, including
+    // an old completed checkpoint that stopped at the same limit.
+    const bool mustVerify =
+        certified || attempt == RefinementAttempt::Automatic || recovery || it >= maxNrIters;
     const auto verify = [&]() {
         // A wide isolation disk covers every root the incumbent could
         // publish inside the original search region. If this is inconclusive,
@@ -1603,8 +1681,8 @@ RefinePeriodicPoint(mpf_complex &cCoord,        // coordPrec in/out
             period,
             coordPrec,
             sqrRadiusCoord,
-            recovery ? FractalShark::Newton::Isolation::RecoveredRoot
-                     : FractalShark::Newton::Isolation::SearchRegion,
+            certified && recovery ? FractalShark::Newton::Isolation::RecoveredRoot
+                                  : FractalShark::Newton::Isolation::SearchRegion,
             AbortMonitor::GetStopCalculatingGlobal);
         FractalSharkLog::LogLine(__FILE__, __LINE__)
             << "Newton disk check period=" << period << " bits=" << coordPrec << " recovery=" << recovery
@@ -1618,7 +1696,7 @@ RefinePeriodicPoint(mpf_complex &cCoord,        // coordPrec in/out
                                : NRPolishStatus::NumericalFailure;
         }
     };
-    if (checkpointComplete && certified && polishStatus == NRPolishStatus::Accepted) {
+    if (checkpointComplete && mustVerify && polishStatus == NRPolishStatus::Accepted) {
         mpf_complex_sub(dc, cCoord, c0Coord);
         mpf_complex_norm(abs2C, dc, t1C, t2C);
         if (mpf_cmp(abs2C, sqrRadiusCoord) > 0)
@@ -1626,7 +1704,36 @@ RefinePeriodicPoint(mpf_complex &cCoord,        // coordPrec in/out
         else
             verify();
     }
-    if (!checkpointComplete && polishStatus == NRPolishStatus::Accepted) {
+    const auto publishComplete = [&]() {
+        if (certified)
+            diagState.activePrecisionBits = coordPrec;
+        checkpointWriter.TriggerWrite(
+            std::make_unique<CheckpointSnapshot>(NRCheckpointParams{cCoord.re,
+                                                                    cCoord.im,
+                                                                    c0Coord.re,
+                                                                    c0Coord.im,
+                                                                    sqrRadiusCoord,
+                                                                    intrinsicRadiusMpf,
+                                                                    period,
+                                                                    coordPrec,
+                                                                    it,
+                                                                    NRCheckpointPhase::Complete,
+                                                                    scaleExp2ForDerivChoice,
+                                                                    numIterationsAtFind,
+                                                                    0,
+                                                                    zCoord.re,
+                                                                    zCoord.im,
+                                                                    dzdcDeriv.re,
+                                                                    dzdcDeriv.im,
+                                                                    derivPrec,
+                                                                    d2rHdr,
+                                                                    d2iHdr,
+                                                                    diagState},
+                                                 0));
+    };
+    if (scanVerified && polishStatus == NRPolishStatus::Accepted) {
+        publishComplete();
+    } else if (!checkpointComplete && polishStatus == NRPolishStatus::Accepted) {
         // A mixed-precision slope bounds the bits gained by a Newton
         // correction, even when the residual was computed at full width.
         // Recompute the final residual and derivative at the same guarded width.
@@ -1741,36 +1848,11 @@ RefinePeriodicPoint(mpf_complex &cCoord,        // coordPrec in/out
                 polishStatus = NRPolishStatus::Rejected;
             }
             updateCandidateDistance();
-            if (certified && polishStatus == NRPolishStatus::Accepted)
+            if (mustVerify && polishStatus == NRPolishStatus::Accepted)
                 verify();
 
-            if (polishStatus == NRPolishStatus::Accepted) {
-                if (certified)
-                    diagState.activePrecisionBits = coordPrec;
-                checkpointWriter.TriggerWrite(
-                    std::make_unique<CheckpointSnapshot>(NRCheckpointParams{cCoord.re,
-                                                                            cCoord.im,
-                                                                            c0Coord.re,
-                                                                            c0Coord.im,
-                                                                            sqrRadiusCoord,
-                                                                            intrinsicRadiusMpf,
-                                                                            period,
-                                                                            coordPrec,
-                                                                            it,
-                                                                            NRCheckpointPhase::Complete,
-                                                                            scaleExp2ForDerivChoice,
-                                                                            numIterationsAtFind,
-                                                                            0,
-                                                                            zCoord.re,
-                                                                            zCoord.im,
-                                                                            dzdcDeriv.re,
-                                                                            dzdcDeriv.im,
-                                                                            derivPrec,
-                                                                            d2rHdr,
-                                                                            d2iHdr,
-                                                                            diagState},
-                                                         0));
-            }
+            if (polishStatus == NRPolishStatus::Accepted)
+                publishComplete();
         }
     }
 
@@ -1827,7 +1909,7 @@ FeatureFinder<IterType, T, PExtras>::RefinePeriodicPoint_WithMPF(
     mp_bitcnt_t coordPrec,
     const HighPrecision &sqrRadiusHp,
     int scaleExp2ForDeriv,
-    NRInnerLoopBackend backend,
+    FractalShark::Newton::RefinementPlan plan,
     const HighPrecision &intrinsicRadius,
     uint64_t numIterationsAtFind,
     NRCheckpointSavePolicy checkpointSavePolicy) const
@@ -1861,6 +1943,7 @@ FeatureFinder<IterType, T, PExtras>::RefinePeriodicPoint_WithMPF(
 
     // ---- Run Imagina-style polish ----
     const uint32_t maxPolish = 32;
+    const auto backend = plan.Backend;
 
     const auto solve = [&](RefinementAttempt attempt) {
         return RefinePeriodicPoint<IterType, T>(c,
@@ -1876,13 +1959,19 @@ FeatureFinder<IterType, T, PExtras>::RefinePeriodicPoint_WithMPF(
                                                 checkpointSavePolicy,
                                                 attempt);
     };
-    NRPolishResult result = solve(RefinementAttempt::Initial);
-    if (backend == NRInnerLoopBackend::GPU &&
-        (result.status == NRPolishStatus::Rejected ||
-         result.status == NRPolishStatus::NumericalFailure) &&
-        !AbortMonitor::GetStopCalculatingGlobal()) {
+    NRPolishResult result =
+        solve(plan.Automatic ? RefinementAttempt::Automatic : RefinementAttempt::Initial);
+    // An automatic CPU choice verifies the same requested disk as the
+    // GPU. Inconclusive checks retry from the seed with a full derivative.
+    const bool retryGpu =
+        FractalShark::Newton::IsGpu(backend) &&
+        (result.status == NRPolishStatus::Rejected || result.status == NRPolishStatus::NumericalFailure);
+    const bool retryCpu = !FractalShark::Newton::IsGpu(backend) &&
+                          (plan.Automatic || result.iterations >= maxPolish) &&
+                          result.status == NRPolishStatus::NumericalFailure;
+    if ((retryGpu || retryCpu) && !AbortMonitor::GetStopCalculatingGlobal()) {
         FractalSharkLog::LogLine(__FILE__, __LINE__)
-            << "Adaptive refinement inconclusive. Restarting at full precision.";
+            << "Refinement inconclusive. Restarting at full precision.";
         mpf_set(c.re, c0.re);
         mpf_set(c.im, c0.im);
         result = solve(RefinementAttempt::FullPrecisionRecovery);
@@ -2777,6 +2866,7 @@ bool
 FeatureFinder<IterType, T, PExtras>::RefinePeriodicPoint_HighPrecision(
     FeatureSummary &feature,
     NRInnerLoopBackend backend,
+    bool gpuAvailable,
     NRCheckpointSavePolicy checkpointSavePolicy) const
 {
     auto *cand = feature.GetCandidate();
@@ -2799,14 +2889,32 @@ FeatureFinder<IterType, T, PExtras>::RefinePeriodicPoint_HighPrecision(
     // Use the candidate's stored radius^2 so Phase B is independent of the FeatureSummary radius.
     const HighPrecision &sqrRadiusHp = cand->sqrRadius_hp;
 
-    // MPF polish only
+    const bool automatic = backend == NRInnerLoopBackend::Auto;
+    if (automatic)
+        backend = FractalShark::Newton::SelectBackend(
+            period, cand->mpfPrecBits, gpuAvailable, Environment::LogicalProcessorCount());
+    if (!gpuAvailable && FractalShark::Newton::IsGpu(backend)) {
+        FractalSharkLog::LogLine(__FILE__, __LINE__) << "GPU refinement requires CUDA.";
+        return false;
+    }
+    // Reserve the guard words of the final orbit before opening a
+    // checkpoint. A forced direct solve must never change arithmetic.
+    constexpr uint64_t guardWords = 4;
+    constexpr uint64_t maxDirectBits = (HpShark::Columns::MaxActive - guardWords) * 32;
+    if (backend == NRInnerLoopBackend::GpuDirect && cand->mpfPrecBits > maxDirectBits) {
+        FractalSharkLog::LogLine(__FILE__, __LINE__)
+            << "GPU Direct refinement supports up to " << maxDirectBits
+            << " bits. Select Auto or GPU NTT.";
+        return false;
+    }
+    const FractalShark::Newton::RefinementPlan plan{backend, automatic};
     const NRPolishResult polish = RefinePeriodicPoint_WithMPF(cXHp,
                                                               cYHp,
                                                               period,
                                                               cand->mpfPrecBits,
                                                               sqrRadiusHp,
                                                               cand->scaleExp2_for_mpf,
-                                                              backend,
+                                                              plan,
                                                               feature.GetIntrinsicRadius(),
                                                               feature.GetNumIterationsAtFind(),
                                                               checkpointSavePolicy);

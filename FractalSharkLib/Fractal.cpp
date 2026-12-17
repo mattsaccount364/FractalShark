@@ -1032,6 +1032,12 @@ Fractal::SetPerturbationAlg(RefOrbitCalc::PerturbationAlg alg)
 }
 
 RefOrbitCalc::PerturbationAlg
+Fractal::GetRequestedPerturbationAlg() const
+{
+    return m_RefOrbit.GetRequestedPerturbationAlg();
+}
+
+RefOrbitCalc::PerturbationAlg
 Fractal::GetPerturbationAlg() const
 {
     return m_RefOrbit.GetPerturbationAlg();

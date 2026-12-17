@@ -13,6 +13,7 @@
 #include <fstream>
 #include <limits>
 #include <span>
+#include <utility>
 
 namespace {
 
@@ -122,6 +123,39 @@ TEST(MenuState_RepaintingReflectsFractalState)
 
     ASSERT_FALSE(state.IsChecked(IDM_WINDOWED));
     ASSERT_FALSE(state.IsChecked(IDM_WINDOWED_SQ));
+}
+
+TEST(MenuState_OrbitAndNewtonChoices)
+{
+    Fractal fractal(
+        32, 32, nullptr, false, std::numeric_limits<uint64_t>::max(), true, GpuMode::Disabled);
+    FractalShark::MenuState state(fractal);
+    const auto nr = [&] {
+        return state.GetRadioSelection(FractalShark::RadioGroup::NRInnerLoopBackend);
+    };
+    const auto reference = [&] {
+        return state.GetRadioSelection(FractalShark::RadioGroup::PerturbationMode);
+    };
+    ASSERT_EQ(nr(), static_cast<uint32_t>(IDM_NR_INNERLOOP_AUTO));
+    ASSERT_EQ(reference(), static_cast<uint32_t>(IDM_PERTURBATION_AUTO));
+    ASSERT_FALSE(state.IsEnabled(FractalShark::Rule::EnableIfGpuActive));
+    for (const auto &[mode, command] :
+         {std::pair{NRInnerLoopBackend::GPU, IDM_NR_INNERLOOP_GPU},
+          std::pair{NRInnerLoopBackend::GpuDirect, IDM_NR_INNERLOOP_GPU_DIRECT},
+          std::pair{NRInnerLoopBackend::GpuNtt, IDM_NR_INNERLOOP_GPU_NTT},
+          std::pair{NRInnerLoopBackend::CpuST, IDM_NR_INNERLOOP_CPUST},
+          std::pair{NRInnerLoopBackend::CpuMT, IDM_NR_INNERLOOP_CPU},
+          std::pair{NRInnerLoopBackend::Auto, IDM_NR_INNERLOOP_AUTO}}) {
+        fractal.SetNRInnerLoopBackend(mode);
+        ASSERT_EQ(nr(), static_cast<uint32_t>(command));
+    }
+    fractal.SetPerturbationAlg(RefOrbitCalc::PerturbationAlg::GpuDirect);
+    ASSERT_EQ(reference(), static_cast<uint32_t>(IDM_PERTURBATION_GPU_DIRECT));
+    fractal.SetPerturbationAlg(RefOrbitCalc::PerturbationAlg::GPU);
+    ASSERT_EQ(reference(), static_cast<uint32_t>(IDM_PERTURBATION_GPU));
+    fractal.SetPerturbationAlg(RefOrbitCalc::PerturbationAlg::Auto);
+    ASSERT_EQ(reference(), static_cast<uint32_t>(IDM_PERTURBATION_AUTO));
+    ASSERT_EQ(nr(), static_cast<uint32_t>(IDM_NR_INNERLOOP_AUTO));
 }
 
 TEST(MenuState_RadioGroupsFollowFractalState)

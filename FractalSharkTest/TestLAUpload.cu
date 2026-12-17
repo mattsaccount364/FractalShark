@@ -1196,8 +1196,12 @@ ProbeKernel(ProbeInput input)
             const unsigned residue = x % P;
             y = static_cast<unsigned>((static_cast<uint64_t>(residue) * y + i) % Q);
         }
-        if constexpr (Op == Probe::Dot)
-            x = __dp4a(x, y, x);
+        if constexpr (Op == Probe::Dot) {
+            // CUDA 13.5 rejects the unsigned __dp4a intrinsic in device
+            // debug builds. Measure the same unsigned four-byte dot
+            // product and accumulate into the dependent register.
+            asm("dp4a.u32.u32 %0, %0, %1, %0;" : "+r"(x) : "r"(y));
+        }
         if constexpr (Op == Probe::Packed)
             a *= b;
         if constexpr (Op == Probe::Multiply)

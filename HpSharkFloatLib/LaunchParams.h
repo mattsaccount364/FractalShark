@@ -7,6 +7,12 @@
 
 namespace HpShark {
 
+namespace Columns {
+// Session dispatch is host-only. Complete and guarded kernels are separate
+// instantiations. Only the complete product participates in automatic routing.
+enum class Product { Automatic, Transform, Complete, Guarded };
+} // namespace Columns
+
 // A diagnostic session always receives all operands. The production
 // consumers can use a smaller readback when their host policy permits it.
 enum class ReferenceConsumer { Diagnostic, Render, Newton };
@@ -62,6 +68,7 @@ struct LaunchParams {
     int32_t NumBlocks;
     int32_t ThreadsPerBlock;
     int32_t TotalThreads;
+    Columns::Product Arithmetic = Columns::Product::Automatic;
     RefinementWorkspace *Refinement = nullptr;
     NewtonPassMeasurements *Measurements = nullptr;
 

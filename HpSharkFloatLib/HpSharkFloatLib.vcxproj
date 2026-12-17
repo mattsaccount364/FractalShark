@@ -12,6 +12,11 @@
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="ATInfo.h" />
+    <ClInclude Include="ColumnSession.h" />
+    <ClInclude Include="ColumnSession_cu.h" />
+    <ClInclude Include="OrbitColumns.cuh" />
+    <CudaCompile Include="ColumnReference.cu" />
+    <CudaCompile Include="ColumnNewton.cu" />
     <ClInclude Include="Exceptions.h" />
     <ClInclude Include="FloatComplex.h" />
     <ClInclude Include="heap_allocator\include\HeapPanic.h" />

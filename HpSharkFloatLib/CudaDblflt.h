@@ -3,6 +3,7 @@
 #ifdef __CUDACC__
 #include "dblflt.cuh"
 #endif
+#include <cmath>
 #include <iomanip>
 #include <limits>
 #include <sstream>
@@ -37,6 +38,24 @@ public:
     bit_cast(const From &src) noexcept
     {
         return *reinterpret_cast<const To *>(&src);
+    }
+
+    // Normalize a tail together with its finite, normal binary32 head.
+    // Replacing exponent bits would turn an exact zero into a nonzero
+    // number and would miss the implicit leading bit at underflow.
+    // The factor 2^-127 itself is subnormal, hence the special encoding.
+    static CUDA_CRAP float
+    ScaleTail(float tail, int32_t headExponent)
+    {
+#if defined(__CUDA_ARCH__)
+        const uint32_t scale = headExponent == 127 ? 0x00400000u : (uint32_t(127 - headExponent) << 23);
+        float result;
+        // Preserve the binary32 scaling boundary even with fast math.
+        asm("mul.rn.f32 %0, %1, %2;" : "=f"(result) : "f"(tail), "f"(__uint_as_float(scale)));
+        return result;
+#else
+        return std::ldexp(tail, -headExponent);
+#endif
     }
 
     // Constructs a CudaDblflt that zeros out the head and tail
@@ -264,21 +283,16 @@ public:
     }
 
     __device__ void
-    Reduce(int32_t &out_exp)
+    Reduce(int32_t &outExp)
     {
-        const auto bits_y = bit_cast<uint32_t>(this->d.head);
-        const auto bits_x = bit_cast<uint32_t>(this->d.tail);
-        const auto f_exp_y = (int32_t)((bits_y & 0x7F80'0000UL) >> 23UL) + MIN_SMALL_EXPONENT_INT();
-        const auto f_exp_x = (int32_t)((bits_x & 0x7F80'0000UL) >> 23UL);
-        const auto val_y = (bits_y & 0x807F'FFFF) | 0x3F80'0000;
-        const auto newexp = f_exp_x - f_exp_y;
-        const auto satexp = newexp <= 0 ? 0 : newexp;
-        const auto val_x = (bits_x & 0x807F'FFFF) | (satexp << 23U);
-        const auto f_val_y = bit_cast<const float>(val_y);
-        const auto f_val_x = bit_cast<const float>(val_x);
-        d.head = f_val_y;
-        d.tail = f_val_x;
-        out_exp = f_exp_y - MIN_SMALL_EXPONENT_INT();
+        const auto bits = bit_cast<uint32_t>(d.head);
+        const auto field = int32_t((bits >> 23) & 255u);
+        outExp = field;
+        if (field == 0 || field == 255)
+            return;
+        const auto head = (bits & 0x807F'FFFFU) | 0x3F80'0000U;
+        d.head = bit_cast<const float>(head);
+        d.tail = ScaleTail(d.tail, field + MIN_SMALL_EXPONENT_INT());
     }
 #endif
 };

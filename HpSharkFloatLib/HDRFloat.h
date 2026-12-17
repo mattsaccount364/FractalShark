@@ -496,19 +496,20 @@ public:
             }
 
             const auto headBits = bit_cast<uint32_t>(this->Base::mantissa.d.head);
-            const auto tailBits = bit_cast<uint32_t>(this->Base::mantissa.d.tail);
-            const auto headExponent =
-                static_cast<TExp>(((headBits & 0x7F80'0000UL) >> 23UL)) + MIN_SMALL_EXPONENT_INT_FLOAT();
-            const auto tailExponent = static_cast<TExp>(((tailBits & 0x7F80'0000UL) >> 23UL));
+            const auto field = static_cast<TExp>((headBits >> 23) & 255u);
+            if (field == 0 || field == 255) {
+                // Leave exceptional and nonnormalized heads intact. They
+                // have no implicit leading one to move into [1,2).
+                if constexpr (GetExpAmt)
+                    *destExp = 0;
+                return *this;
+            }
+            const auto headExponent = field + MIN_SMALL_EXPONENT_INT_FLOAT();
             const auto headValue = (headBits & 0x807F'FFFFU) | 0x3F80'0000U;
-            const auto newExponent = tailExponent - headExponent;
-            const auto saturatedExponent = newExponent <= 0 ? 0 : newExponent;
-            const auto tailValue = (tailBits & 0x807F'FFFFU) | (saturatedExponent << 23U);
-            const auto headMantissa = bit_cast<float>(headValue);
-            const auto tailMantissa = bit_cast<float>(tailValue);
             Base::exp += headExponent;
-            Base::mantissa.d.head = headMantissa;
-            Base::mantissa.d.tail = tailMantissa;
+            Base::mantissa.d.head = bit_cast<float>(headValue);
+            Base::mantissa.d.tail =
+                T::ScaleTail(Base::mantissa.d.tail, static_cast<int32_t>(headExponent));
 
             if constexpr (GetExpAmt) {
                 *destExp = headExponent;

@@ -652,6 +652,19 @@ public:
         return HDRFloat(exp, mantissaImag);
     }
 
+    // Transform recurrence identity needs the stored words. Building two
+    // HDR scalars through getRe/getIm can renormalize a head-tail pair.
+    template <class Equal>
+    CUDA_CRAP bool
+    SamePairWords(const HDRFloatComplex &other, Equal equal) const
+    requires std::is_same_v<SubType, CudaDblflt<MattDblflt>>
+    {
+        return exp == other.exp && equal(mantissaReal.d.head, other.mantissaReal.d.head) &&
+               equal(mantissaReal.d.tail, other.mantissaReal.d.tail) &&
+               equal(mantissaImag.d.head, other.mantissaImag.d.head) &&
+               equal(mantissaImag.d.tail, other.mantissaImag.d.tail);
+    }
+
     TExp CUDA_CRAP
     getExp() const
     {

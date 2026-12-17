@@ -18,7 +18,7 @@ FractalShark includes several innovations relative to most other Mandelbrot rend
 
 ### 1. GPU-accelerated reference orbit computation
 
-FractalShark includes a working **GPU-accelerated reference orbit implementation**. To my knowledge, this implementation is unique in the context of accelerating Mandelbrot rendering. The active Ref2/v2 implementation evaluates the complete high-precision recurrence in one persistent fused CUDA kernel. It uses Number Theoretic Transforms, fused pointwise recurrence algebra, signed carry propagation, and normalization to accelerate work that is traditionally CPU-bound.
+FractalShark includes a working **GPU-accelerated reference orbit implementation**. To my knowledge, this implementation is unique in the context of accelerating Mandelbrot rendering. The renderer advances up to 1,024 high-precision iterations per cooperative CUDA launch. At moderate precision it can multiply directly in columns. At high precision it uses Number Theoretic Transforms (NTTs) with fused pointwise recurrence algebra. Both paths propagate signed carries and normalize on the GPU.
 
 The number theoretic transform is a spectacular mechanism for exploiting GPU-level parallelism in the reference orbit calculation.  Its convolution structure is similar to that of the FFT, but it avoids tricky precision issues associated with floating point.  FractalShark's implementation is tailored specifically for the Mandelbrot recurrence, and exploits as much as possible from its structure.  The implementation does nevertheless provide a nice demonstration of using the NTT for high-precision multiplies in CUDA.
 
@@ -26,7 +26,7 @@ As of v0.532, at a precision of 16384 32-bit limbs (≈ 158,000 decimal digits),
 
 The new v0.54 version rearchitects the reference orbit/newton-raphson implementation to improve performance further.  On the rtx 5090, I'm seeing 70x better perf at 16384 32-bit limbs vs. a single-threaded reference orbit implementation using the AVX-2 MPIR implementation.  I just realized my multithreaded CPU test is broken and I don't have the 4090 any more, so I don't have a comparable result vs. before, but the results do look promising.  Even assuming we speed up the single-threaded implementation by 3x the naive implementation here, the new GPU-accelerated design appears to easily best it.
 
-The implementation works and remains under active development, as does the rest of the project.  To try it, you'll need an RTX 2xxx series or newer, e.g. RTX 3xxx/4xxx/5xxx should all work with recent drivers.  Then, start FractalShark, manually choose the `HDRx32 GPU - LAv2` kernel, and under Perturbation choose GPU-Accelerated Reference Orbit.  Then try e.g. View #5 to see it render.  (See FractalShark.pdf §§14 and 22 for details on reference orbit computation and GPU arithmetic.)
+The implementation works and remains under active development, as does the rest of the project.  To try it, you'll need an RTX 2xxx series or newer, e.g. RTX 3xxx/4xxx/5xxx should all work with recent drivers.  Leave **Perturbation → Auto** selected to try GPU reference generation from 12,288 bits on supported renderers. Auto weighs precision and iteration budget when choosing the GPU arithmetic. You can also force **GPU Direct Convolution** (up to 4,096 32-bit limbs) or **GPU NTT**. Try View #14 for direct convolution and View #30 for NTT. View #5 is a quick functional check with a forced backend.  (See FractalShark.pdf §§14 and 22 for details on reference orbit computation and GPU arithmetic.)
 
 In my measurements, Ref2/v2 supersedes the older v1 multiply/add implementation and is substantially faster.  FractalShark now includes an example "minibrot" at ~1e650452 depth, found using this GPU-accelerated implementation.  The Internet is full of nonsense about "deepest ever" Mandelbrot rendering.  If you can identify a mini-mandelbrot at a depth deeper than this one, please post the coordinates somewhere, and I'd be happy to (a) include it in FractalShark as an example after confirming it's real, and (b) update this paragraph.
 
@@ -38,7 +38,7 @@ Several of these approaches appear to be undocumented or unpublished elsewhere, 
 
 ### 3. CUDA-based linear approximation implementations
 
-FractalShark includes **two CUDA implementations of linear approximation**, a relatively recent technique for achieving high-performance deep-zoom rendering that builds on perturbation.
+FractalShark includes **two CUDA implementations of linear approximation**, a relatively recent technique for achieving high-performance deep-zoom rendering that builds on perturbation. With CUDA available, Auto uses perturbation alone from 10⁴ up to 10⁹ zoom, LA v3 from 10⁹, and HDR LA v3 from 10³⁴. LA v2 remains available for manual selection.
 
 I have not found another public CUDA implementation of this technique. The CUDA implementation here is ported from **FractalZoomer**, and ultimately originated from work by **Claude** and **Zhuoran**. FractalShark adapts and extends these ideas within a CUDA-centric architecture.  (See FractalShark.pdf §§12–13 for approximation algorithms.)
 
@@ -48,7 +48,7 @@ FractalShark includes several **multithreaded CPU reference orbit implementation
 
 The standard MT3 path uses three computation threads total—two dedicated to squaring and one coordinating—and has empirically provided the best performance on an AMD 5950X. Reference orbit computation is the dominant bottleneck at extreme magnifications, making this optimization particularly important. Reuse modes can use four computation threads. In my measurements, once the zoom depth exceeds approximately 1e10000, the GPU-accelerated approach above is typically faster; at shallower depths, the CPU is more likely to win.
 
-The new MT9 (9-thread) path uses a clever dynamic-precision strategy combined with a decomposed Karatsuba approach for getting a bit more per-iteration parallelism.  I learned of it via Fractadyne, but the idea apparently originated earlier.  The FractalShark notes provide more detail on the design.  Using this implementation is likely most appropriate in the 1e5000-1e10000 zoom regime, which is slightly too low for the GPU-accelerated orbit to exhibit much benefit, but large enough that its increased per-iteration synchronization overhead is dwarfed by its superior per-iteration parallelism.
+The new MT9 (9-thread) path uses a clever dynamic-precision strategy combined with a decomposed Karatsuba approach for getting a bit more per-iteration parallelism.  I learned of it via Fractadyne, but the idea apparently originated earlier.  The FractalShark notes provide more detail on the design.  It remains useful at high precision on CPU-only systems.
 
 Additional CPU-based reference orbit optimizations are possible, but remain unexplored; a bespoke AVX-512 implementation may beat FractalShark in its current form. The GPU-accelerated approach above may win at higher zoom depths, depending on the workload and hardware.
 
@@ -72,7 +72,7 @@ This idea was first implemented in Imagina for saving and loading reference orbi
 
 FractalShark includes a **Feature Finder** that locates periodic points (minibrots, fixed points, etc.) in the Mandelbrot set. Right-click on a point of interest and the Feature Finder will attempt to identify its period and refine its coordinates using Newton-Raphson iteration at high precision. It supports multiple evaluation modes — Direct, Perturbation Theory, and Linear Approximation — each with an optional grid-scanning variant that searches a neighborhood around the clicked point for the best candidate. The design is loosely inspired by similar functionality in Imagina.
 
-The Newton-Raphson inner loop can run entirely on the GPU inside the same fused NTT recurrence and shared synchronization schedule as reference-orbit computation. To my knowledge, no other Mandelbrot renderer performs Newton-Raphson periodic-point refinement using GPU-accelerated high-precision arithmetic.  (See FractalShark.pdf §23 for Feature Finder algorithms.)
+Feature Finder defaults to **NR Inner Loop → Auto (CPU or GPU)**. It considers the period, precision, and available hardware. You can force CPU ST, CPU MT, GPU Direct Convolution, or GPU NTT. GPU Auto chooses the arithmetic for each refinement pass. GPU refinement adapts precision and checks the proposed root, period, and final correction on the CPU.  (See FractalShark.pdf §23 for Feature Finder algorithms.)
 
 The Feature Finder has also located an ultra-deep minibrot in View #34 at the documented depth of `1e650452`, currently the deepest built-in example in this repository. It was found using GPU-accelerated Newton-Raphson together with the CUDA-accelerated reference orbit implementation. This is an example of what is possible when high-precision reference-orbit computation is accelerated on the GPU. If you know of a deeper minibrot, please send me the coordinates.
 
@@ -100,7 +100,7 @@ GPU render algorithms perform **supersampled antialiasing on the GPU**: each pix
 The `Notes/` directory contains a detailed technical document ([FractalShark.pdf](https://github.com/mattsaccount364/FractalShark/releases/latest/download/FractalShark.pdf)) covering algorithms, data structures, and implementation decisions. It is organized into four parts:
 
 - **Part I — Rendering Algorithms**: pixel-to-parameter mapping, HDR floating-point types, perturbation theory, and linear/bilinear approximation.
-- **Part II — Reference Orbit Computation**: CPU and GPU reference orbit backends, NTT-based GPU arithmetic, and the Feature Finder. It also covers Lean proofs for reference orbits, the Feature Finder, and LA v2.
+- **Part II — Reference Orbit Computation**: CPU and GPU reference orbit backends, direct and NTT-based GPU arithmetic, and the Feature Finder. It also covers Lean proofs for reference orbits, the Feature Finder, and both LA v2 and LA v3.
 - **Part III — Supporting Infrastructure**: the render pipeline (antialiasing, coloring, threading), and the memory system.
 - **Part IV — Further Techniques**: design decisions and future directions.
 - **Appendices**: a user guide, development notes, the OpenGL display pipeline, the Imagina-compatible orbit format, and cross-platform considerations.

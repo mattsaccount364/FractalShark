@@ -57,10 +57,13 @@
     <ClCompile Include="main.cpp" />
     <ClCompile Include="GpuTestRuntime.cpp" />
     <ClCompile Include="TestLACudaRender.cpp" />
+    <ClCompile Include="LAWideStudy.cpp" />
     <ClCompile Include="TestPngSave.cpp" />
     <ClCompile Include="TestGpuRecolor.cpp" />
     <ClInclude Include="QuadraticStudy.h" />
     <CudaCompile Include="TestLAUpload.cu" />
+    <CudaCompile Include="TestLAPair.cu" />
+    <CudaCompile Include="TestOrbitColumns.cu" />
     <ClInclude Include="ReferencePackingStudy.h" />
     <CudaCompile Include="ReferencePackingStudy.cu" />
     <ClInclude Include="LAStudy.h" />

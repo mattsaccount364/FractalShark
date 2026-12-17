@@ -1,4 +1,4 @@
-\section{GPU Reference-Orbit Implementation (Fused v2)}
+\section{GPU Reference-Orbit Arithmetic}
 \label{subsec:ref-orbit-gpu}
 
 A reference orbit is sequential in its iteration index. The work
@@ -24,18 +24,48 @@ by multiplication of long coefficient sequences, followed by carry
 propagation and normalization.  At the deepest supported precisions, this work
 dominates reference construction.
 
-One persistent cooperative CUDA kernel performs packing, transforms,
-pointwise products, signed carry propagation and normalization.
-The same kernel handles optional derivative updates, periodicity
-checks and bounded sample publication. The mathematical progression
-below explains why the products can share transform stages and why
-each completed update must return to positional form.
+The renderer and Newton solver each own a cooperative CUDA loop. One
+launch advances a chunk of iterations with the same product engine.
+Carry propagation, alignment and normalization take place on the
+device before each next step. The host receives completed checkpoints.
 
-The implementation described here is the only supported GPU backend.  It is
-called the second-generation implementation, Ref2, or fused v2.  The removed v1
-backend composed separate high-precision multiply and add/subtract operators.
-Unless a test symbol is quoted explicitly, \emph{GPU reference orbit} hereafter
-means the fused v2 engine.
+\subsection{Choosing the product before a launch}
+\label{subsec:gpu-product-routing}
+
+A short orbit can finish before preparing a large transform pays off.
+For moderate precision, direct convolution assigns signed columns to
+lanes, combines pairs of 96-bit accumulators in radix $2^{64}$ and
+propagates a three-valued residual across the grid. The separate
+exponent case combines the aligned products in the same launch.
+\Cref{subsec:proof-column-scan} derives the carry transfer and the
+limits on retained words. The production kernel computes complete
+products. Neither near cancellation nor an exponent gap requires a
+mid-orbit switch to the NTT.
+
+Let $w$ denote active 32-bit words and $n$ the remaining iteration
+budget for this evaluation. In a compatible GPU session the automatic
+choice considers direct convolution for $129\leq w\leq4{,}096$.
+For rendering set $(w_0,s)=(2{,}240,16)$, and for the Newton
+derivative recurrence set $(w_0,s)=(2{,}176,48)$. Here $s$ is a
+price in nanoseconds per extra word per iteration. Direct convolution
+is selected at $w\leq w_0$. Above $w_0$ it also qualifies when
+the transform tables would be fresh and
+\[
+  n (w-w_0)s < 20{,}000{,}000\ \mathrm{ns}.
+\]
+An existing compatible Newton table earns no preparation credit.
+The cooperative grid must fit on the device. Automatic selection
+can choose the transform before allocation when the grid is too
+large. A forced direct request reports a capacity error in that case.
+These prices summarize measurements on one device. They give a
+selection rule with a conditional cost guarantee
+(\cref{subsec:proof-column-routing}), not a universal crossover.
+
+At larger widths the fused NTT engine (Ref2 or fused v2) distributes
+packing, transforms, pointwise products and signed carry propagation
+across the grid. The following sections describe this engine. The
+algebra explains why products can share transform stages and why
+each step must return to positional form.
 
 \subsection{The Parallelism Available in a Sequential Orbit}
 \label{subsec:gpu-reference-parallelism}
@@ -1144,9 +1174,10 @@ orbit because the next iteration needs their result.  The implementation
 concentrates on removing avoidable boundaries while retaining the mathematical
 ones.
 
-The application exposes one production selector for this engine.  The portable
-menu labels it \emph{GPU-Accelerated Reference Orbit}, the Feature Finder labels
-its backend \emph{NR Inner Loop: GPU}, and the CLI accepts \code{GPU}.
+The portable menus label the transform choice \emph{GPU NTT}.
+The CLI spelling for a forced transform is \code{GPU}, and
+\code{GPUDirect} selects direct convolution. Automatic dispatch
+uses the rule in \cref{subsec:gpu-product-routing}.
 Reference-orbit rendering uses \code{GpuOrbitSession}; the Feature Finder calls
 \code{EvaluateCriticalOrbitAnd\allowbreak Derivs\_\allowbreak GPU} through
 \code{OrbitEndpoint\allowbreak Evaluator}.  The CUDA test harness retains

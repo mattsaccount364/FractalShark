@@ -1229,9 +1229,9 @@ TEST(RefOrbitAuto_PrecisionBoundaries)
         SelectionCase{8'191, RefOrbitCalc::PerturbationAlg::MTPeriodicity3PerturbMTHighMTMed3},
         SelectionCase{8'192, RefOrbitCalc::PerturbationAlg::MTPeriodicity9KaratsubaDynamicPrecision},
         SelectionCase{8'193, RefOrbitCalc::PerturbationAlg::MTPeriodicity9KaratsubaDynamicPrecision},
-        SelectionCase{32'767, RefOrbitCalc::PerturbationAlg::MTPeriodicity9KaratsubaDynamicPrecision},
-        SelectionCase{32'768, RefOrbitCalc::PerturbationAlg::GPU},
-        SelectionCase{32'769, RefOrbitCalc::PerturbationAlg::GPU}};
+        SelectionCase{12'287, RefOrbitCalc::PerturbationAlg::MTPeriodicity9KaratsubaDynamicPrecision},
+        SelectionCase{12'288, RefOrbitCalc::PerturbationAlg::GPU},
+        SelectionCase{12'289, RefOrbitCalc::PerturbationAlg::GPU}};
     for (const auto &test : cases) {
         ASSERT_TRUE(RefOrbitCalc::ResolveAutoPerturbationAlg(test.PrecisionBits, true, renderer, 9) ==
                     test.Expected);
@@ -1270,8 +1270,8 @@ TEST(RefOrbitAuto_LogicalProcessorEligibility)
                 : RefOrbitCalc::PerturbationAlg::MTPeriodicity3;
         for (const uint64_t bits : {uint64_t{8'192},
                                     uint64_t{8'193},
-                                    uint64_t{32'767},
-                                    uint64_t{32'768},
+                                    uint64_t{12'287},
+                                    uint64_t{12'288},
                                     maximumGpuBits,
                                     maximumGpuBits + 1,
                                     std::numeric_limits<uint64_t>::max()}) {
@@ -1279,7 +1279,7 @@ TEST(RefOrbitAuto_LogicalProcessorEligibility)
                             bits, false, renderer, logicalProcessorCount) == expectedCpu);
             ASSERT_TRUE(RefOrbitCalc::ResolveAutoPerturbationAlg(
                             bits, true, incompatibleRenderer, logicalProcessorCount) == expectedCpu);
-            const auto expectedWithGpu = bits >= 32'768 && bits <= maximumGpuBits
+            const auto expectedWithGpu = bits >= 12'288 && bits <= maximumGpuBits
                                              ? RefOrbitCalc::PerturbationAlg::GPU
                                              : expectedCpu;
             ASSERT_TRUE(RefOrbitCalc::ResolveAutoPerturbationAlg(
@@ -1333,10 +1333,10 @@ TEST(RefOrbitAuto_GpuTypeAndFormatCompatibility)
         const auto expected =
             compatible ? RefOrbitCalc::PerturbationAlg::GPU
                        : RefOrbitCalc::PerturbationAlg::MTPeriodicity9KaratsubaDynamicPrecision;
-        ASSERT_TRUE(RefOrbitCalc::ResolveAutoPerturbationAlg(32'768, true, renderer, 9) == expected);
-        ASSERT_TRUE(RefOrbitCalc::ResolveAutoPerturbationAlg(32'767, true, renderer, 9) ==
+        ASSERT_TRUE(RefOrbitCalc::ResolveAutoPerturbationAlg(12'288, true, renderer, 9) == expected);
+        ASSERT_TRUE(RefOrbitCalc::ResolveAutoPerturbationAlg(12'287, true, renderer, 9) ==
                     RefOrbitCalc::PerturbationAlg::MTPeriodicity9KaratsubaDynamicPrecision);
-        ASSERT_TRUE(RefOrbitCalc::ResolveAutoPerturbationAlg(32'768, false, renderer, 9) ==
+        ASSERT_TRUE(RefOrbitCalc::ResolveAutoPerturbationAlg(12'288, false, renderer, 9) ==
                     RefOrbitCalc::PerturbationAlg::MTPeriodicity9KaratsubaDynamicPrecision);
     }
 }

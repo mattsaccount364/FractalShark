@@ -26,6 +26,17 @@ Certificate VerifyRefinement(const mpf_complex &candidate,
                              Isolation isolation,
                              bool (*cancel)());
 
+// A correcting scan can replace the final GPU pass only if its integer
+// enclosure proves uniqueness over the original search and certifies
+// the actual MPIR destination. Failure and cancellation are transactional.
+inline constexpr mp_bitcnt_t CorrectionGuard = 64;
+Certificate CorrectAndVerify(mpf_complex &destination,
+                             const mpf_complex &seed,
+                             uint64_t period,
+                             mp_bitcnt_t goal,
+                             mpf_srcptr squared,
+                             bool (*cancel)());
+
 // The predictor controls the next fresh orbit evaluation only. Acceptance
 // always requires the independent check, even after a zero correction.
 constexpr uint64_t

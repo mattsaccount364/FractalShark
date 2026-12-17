@@ -1,5 +1,6 @@
 #pragma once
 
+#include "ColumnSession.h"
 #include "ConsoleLog.h"
 #include "Exceptions.h"
 #include "HpSharkFloat.h"
@@ -224,42 +225,27 @@ GpuNewtonSession<P>::InvokeChunk(uint64_t count)
     Publish();
 }
 
-template <class SharkFloatParams>
+// Both arithmetic engines use the same positive-resume, progress,
+// cancellation and publication protocol. At iteration zero the session's
+// zero endpoint remains authoritative even if the caller has stale outputs.
+template <class SharkFloatParams, class Session>
 uint64_t
-EvaluateCriticalOrbitAndDerivs_GPU(const mpf_t cReal,
-                                   const mpf_t cImag,
-                                   uint64_t period,
-                                   mpf_t outZReal,
-                                   mpf_t outZImag,
-                                   mpf_t outDzdcReal,
-                                   mpf_t outDzdcImag,
-                                   HDRFloat<double> &outD2Real,
-                                   HDRFloat<double> &outD2Imag,
-                                   const HpShark::LaunchParams &externalLaunchParams,
-                                   ReferencePreparedTables<SharkFloatParams> *preparedTables,
-                                   uint64_t startIter,
-                                   bool (*shouldAbort)(),
-                                   void (*onProgress)(uint64_t, void *),
-                                   void *progressContext,
-                                   uint64_t progressInterval)
+RunNewtonSession(Session &session,
+                 NewtonObservationTimer &sessionTimer,
+                 NewtonPassMeasurements *measurements,
+                 uint64_t period,
+                 mpf_t outZReal,
+                 mpf_t outZImag,
+                 mpf_t outDzdcReal,
+                 mpf_t outDzdcImag,
+                 HDRFloat<double> &outD2Real,
+                 HDRFloat<double> &outD2Imag,
+                 uint64_t startIter,
+                 bool (*shouldAbort)(),
+                 void (*onProgress)(uint64_t, void *),
+                 void *progressContext,
+                 uint64_t progressInterval)
 {
-    if (startIter > period)
-        return startIter;
-
-    auto *measurements = externalLaunchParams.Measurements;
-    NewtonObservationTimer sessionTimer{measurements};
-    auto hpCR = std::make_unique<HpSharkFloat<SharkFloatParams>>();
-    auto hpCI = std::make_unique<HpSharkFloat<SharkFloatParams>>();
-    hpCR->MpfToHpGpu(*reinterpret_cast<const mpf_t *>(&cReal[0]), InjectNoiseInLowOrder::Disable);
-    hpCI->MpfToHpGpu(*reinterpret_cast<const mpf_t *>(&cImag[0]), InjectNoiseInLowOrder::Disable);
-
-    std::unique_ptr<ReferencePreparedTables<SharkFloatParams>> ownedPreparedTables;
-    if (preparedTables == nullptr) {
-        ownedPreparedTables = PrepareHpSharkReferenceTables<SharkFloatParams>(
-            externalLaunchParams, *hpCR, *hpCI, SharkFloatParams::GlobalNumUint32);
-        preparedTables = ownedPreparedTables.get();
-    }
-    GpuNewtonSession<SharkFloatParams> session(externalLaunchParams, *hpCR, *hpCI, *preparedTables);
     auto &combo = session.GetResults();
     // A new session already uploaded the zero endpoint. Only a genuine
     // checkpoint replaces it, without a second full upload on fresh passes.
@@ -342,6 +328,59 @@ EvaluateCriticalOrbitAndDerivs_GPU(const mpf_t cReal,
                                    HDRFloat<double> &outD2Real,
                                    HDRFloat<double> &outD2Imag,
                                    const HpShark::LaunchParams &externalLaunchParams,
+                                   ReferencePreparedTables<SharkFloatParams> *preparedTables,
+                                   uint64_t startIter,
+                                   bool (*shouldAbort)(),
+                                   void (*onProgress)(uint64_t, void *),
+                                   void *progressContext,
+                                   uint64_t progressInterval)
+{
+    if (startIter > period)
+        return startIter;
+
+    auto *measurements = externalLaunchParams.Measurements;
+    NewtonObservationTimer sessionTimer{measurements};
+    auto hpCR = std::make_unique<HpSharkFloat<SharkFloatParams>>();
+    auto hpCI = std::make_unique<HpSharkFloat<SharkFloatParams>>();
+    hpCR->MpfToHpGpu(*reinterpret_cast<const mpf_t *>(&cReal[0]), InjectNoiseInLowOrder::Disable);
+    hpCI->MpfToHpGpu(*reinterpret_cast<const mpf_t *>(&cImag[0]), InjectNoiseInLowOrder::Disable);
+
+    std::unique_ptr<ReferencePreparedTables<SharkFloatParams>> ownedPreparedTables;
+    if (preparedTables == nullptr) {
+        ownedPreparedTables = PrepareHpSharkReferenceTables<SharkFloatParams>(
+            externalLaunchParams, *hpCR, *hpCI, SharkFloatParams::GlobalNumUint32);
+        preparedTables = ownedPreparedTables.get();
+    }
+    GpuNewtonSession<SharkFloatParams> session(externalLaunchParams, *hpCR, *hpCI, *preparedTables);
+    return RunNewtonSession<SharkFloatParams>(session,
+                                              sessionTimer,
+                                              measurements,
+                                              period,
+                                              outZReal,
+                                              outZImag,
+                                              outDzdcReal,
+                                              outDzdcImag,
+                                              outD2Real,
+                                              outD2Imag,
+                                              startIter,
+                                              shouldAbort,
+                                              onProgress,
+                                              progressContext,
+                                              progressInterval);
+}
+
+template <class SharkFloatParams>
+uint64_t
+EvaluateCriticalOrbitAndDerivs_GPU(const mpf_t cReal,
+                                   const mpf_t cImag,
+                                   uint64_t period,
+                                   mpf_t outZReal,
+                                   mpf_t outZImag,
+                                   mpf_t outDzdcReal,
+                                   mpf_t outDzdcImag,
+                                   HDRFloat<double> &outD2Real,
+                                   HDRFloat<double> &outD2Imag,
+                                   const HpShark::LaunchParams &externalLaunchParams,
                                    uint32_t actualPrecisionLimbs,
                                    uint64_t startIter,
                                    bool (*shouldAbort)(),
@@ -354,7 +393,58 @@ EvaluateCriticalOrbitAndDerivs_GPU(const mpf_t cReal,
 
     auto *measurements = externalLaunchParams.Measurements;
     NewtonObservationTimer tableTimer{measurements};
-    RefinementWorkspace single;
+    // A cached transform only removes setup at this exact width on
+    // this device. A different precision pass gets a fresh quote.
+    struct Owned final : RefinementWorkspace::Tables {
+        int Device{};
+        uint32_t Limbs{};
+        int32_t Blocks{};
+        int32_t Threads{};
+        std::unique_ptr<ReferencePreparedTables<SharkFloatParams>> Prepared;
+    };
+    auto *owner = externalLaunchParams.Refinement;
+    auto *entry = owner ? dynamic_cast<Owned *>(owner->Prepared.get()) : nullptr;
+    int device = 0;
+    if (owner)
+        ReferenceSetupDetail::CheckCuda(cudaGetDevice(&device), "cudaGetDevice(Newton)");
+    const bool reusable = entry && entry->Device == device && entry->Limbs == actualPrecisionLimbs &&
+                          entry->Blocks == externalLaunchParams.NumBlocks &&
+                          entry->Threads == externalLaunchParams.ThreadsPerBlock;
+    if constexpr (SharkFloatParams::GlobalNumUint32 <= Columns::MaxActive) {
+        const auto plan = Columns::Session<SharkFloatParams>::Select(
+            actualPrecisionLimbs,
+            period - startIter,
+            reusable ? OrbitTables::Reuse : OrbitTables::Fresh,
+            externalLaunchParams.Arithmetic);
+        if (plan.Blocks) {
+            if (measurements)
+                measurements->TablesNs += tableTimer.LapNs();
+            NewtonObservationTimer sessionTimer{measurements};
+            auto real = std::make_unique<HpSharkFloat<SharkFloatParams>>();
+            auto imag = std::make_unique<HpSharkFloat<SharkFloatParams>>();
+            real->MpfToHpGpu(*reinterpret_cast<const mpf_t *>(cReal), InjectNoiseInLowOrder::Disable);
+            imag->MpfToHpGpu(*reinterpret_cast<const mpf_t *>(cImag), InjectNoiseInLowOrder::Disable);
+            Columns::Session<SharkFloatParams> session(
+                externalLaunchParams, typename SharkFloatParams::Float{}, *real, *imag, plan);
+            return RunNewtonSession<SharkFloatParams>(session,
+                                                      sessionTimer,
+                                                      measurements,
+                                                      period,
+                                                      outZReal,
+                                                      outZImag,
+                                                      outDzdcReal,
+                                                      outDzdcImag,
+                                                      outD2Real,
+                                                      outD2Imag,
+                                                      startIter,
+                                                      shouldAbort,
+                                                      onProgress,
+                                                      progressContext,
+                                                      progressInterval);
+        }
+    } else if (externalLaunchParams.Arithmetic == Columns::Product::Complete) {
+        throw FractalSharkSeriousException("GPU Direct Newton pass exceeds 4096 limbs.");
+    }
     std::unique_ptr<ReferencePreparedTables<SharkFloatParams>> fresh;
     ReferencePreparedTables<SharkFloatParams> *prepared = nullptr;
     if (!externalLaunchParams.Refinement) {
@@ -364,22 +454,8 @@ EvaluateCriticalOrbitAndDerivs_GPU(const mpf_t cReal,
     } else {
         // This overload always prepares the full supported stage range. The
         // coordinate is loaded by a fresh session even when the tables survive.
-        struct Owned final : RefinementWorkspace::Tables {
-            int Device{};
-            uint32_t Limbs{};
-            int32_t Blocks{};
-            int32_t Threads{};
-            std::unique_ptr<ReferencePreparedTables<SharkFloatParams>> Prepared;
-        };
-        auto &owner = externalLaunchParams.Refinement ? *externalLaunchParams.Refinement : single;
-        auto *entry = dynamic_cast<Owned *>(owner.Prepared.get());
-        int device = 0;
-        if (externalLaunchParams.Refinement)
-            ReferenceSetupDetail::CheckCuda(cudaGetDevice(&device), "cudaGetDevice(Newton)");
-        if (!entry || entry->Device != device || entry->Limbs != actualPrecisionLimbs ||
-            entry->Blocks != externalLaunchParams.NumBlocks ||
-            entry->Threads != externalLaunchParams.ThreadsPerBlock) {
-            owner.Prepared.reset();
+        if (!reusable) {
+            owner->Prepared.reset();
             auto next = std::make_unique<Owned>();
             next->Device = device;
             next->Limbs = actualPrecisionLimbs;
@@ -388,7 +464,7 @@ EvaluateCriticalOrbitAndDerivs_GPU(const mpf_t cReal,
             next->Prepared = PrepareHpSharkReferenceTables<SharkFloatParams>(
                 externalLaunchParams, cReal, cImag, actualPrecisionLimbs);
             entry = next.get();
-            owner.Prepared = std::move(next);
+            owner->Prepared = std::move(next);
         } else if (measurements) {
             measurements->ReusedTables = true;
         }

@@ -246,14 +246,23 @@ PortableCommandHandlers::ExecuteCommand(FractalCommand cmd)
         case FractalCommand::FeatureFinderResume:
             OnFeatureFinderResume();
             return;
+        case FractalCommand::NrInnerLoopAuto:
+            OnNrInnerLoop(NRInnerLoopBackend::Auto);
+            return;
         case FractalCommand::NrInnerLoopGpu:
-            OnNrInnerLoopGpu();
+            OnNrInnerLoop(NRInnerLoopBackend::GPU);
+            return;
+        case FractalCommand::NrInnerLoopGpuDirect:
+            OnNrInnerLoop(NRInnerLoopBackend::GpuDirect);
+            return;
+        case FractalCommand::NrInnerLoopGpuNtt:
+            OnNrInnerLoop(NRInnerLoopBackend::GpuNtt);
             return;
         case FractalCommand::NrInnerLoopCpu:
-            OnNrInnerLoopCpu();
+            OnNrInnerLoop(NRInnerLoopBackend::CpuMT);
             return;
         case FractalCommand::NrInnerLoopCpuSt:
-            OnNrInnerLoopCpuSt();
+            OnNrInnerLoop(NRInnerLoopBackend::CpuST);
             return;
 
         // ---- Built-In Views ----
@@ -363,6 +372,11 @@ PortableCommandHandlers::ExecuteCommand(FractalCommand cmd)
             return;
         case FractalCommand::PerturbationMultithread5Periodicity:
             OnPerturbationMultithread5Periodicity();
+            return;
+        case FractalCommand::PerturbationGpuDirect:
+            GetFractal().EnqueueMutation("use direct GPU reference orbit", [](Fractal &f) {
+                f.SetPerturbationAlg(RefOrbitCalc::PerturbationAlg::GpuDirect);
+            });
             return;
         case FractalCommand::PerturbationGpu:
             OnPerturbationGpu();
@@ -830,24 +844,10 @@ PortableCommandHandlers::OnFeatureFinderResume()
 }
 
 void
-PortableCommandHandlers::OnNrInnerLoopGpu()
+PortableCommandHandlers::OnNrInnerLoop(NRInnerLoopBackend backend)
 {
-    GetFractal().EnqueueMutation("use GPU Newton refinement",
-                                 [](Fractal &f) { f.SetNRInnerLoopBackend(NRInnerLoopBackend::GPU); });
-}
-
-void
-PortableCommandHandlers::OnNrInnerLoopCpu()
-{
-    GetFractal().EnqueueMutation("use multithreaded CPU Newton refinement",
-                                 [](Fractal &f) { f.SetNRInnerLoopBackend(NRInnerLoopBackend::CpuMT); });
-}
-
-void
-PortableCommandHandlers::OnNrInnerLoopCpuSt()
-{
-    GetFractal().EnqueueMutation("use single-threaded CPU Newton refinement",
-                                 [](Fractal &f) { f.SetNRInnerLoopBackend(NRInnerLoopBackend::CpuST); });
+    GetFractal().EnqueueMutation("select Newton refinement backend",
+                                 [backend](Fractal &f) { f.SetNRInnerLoopBackend(backend); });
 }
 
 // ---- Built-In Views -------------------------------------------------------
@@ -1125,7 +1125,7 @@ PortableCommandHandlers::OnPerturbationMultithread5Periodicity()
 void
 PortableCommandHandlers::OnPerturbationGpu()
 {
-    GetFractal().EnqueueMutation("set perturbation algorithm GPU", [](Fractal &f) {
+    GetFractal().EnqueueMutation("use NTT GPU reference orbit", [](Fractal &f) {
         f.SetPerturbationAlg(RefOrbitCalc::PerturbationAlg::GPU);
     });
 }

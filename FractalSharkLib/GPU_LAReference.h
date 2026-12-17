@@ -60,6 +60,16 @@ public:
         return isValid && m_UseAT;
     }
 
+    // Borrow the same uploaded rows for a transform-off control. The caller
+    // must retain the owning descriptor through completion on its stream.
+    __host__ GPU_LAReference
+    WithoutTransform() const
+    {
+        GPU_LAReference view{*this};
+        view.m_UseAT = false;
+        return view;
+    }
+
     uint32_t
     CheckValid() const
     {

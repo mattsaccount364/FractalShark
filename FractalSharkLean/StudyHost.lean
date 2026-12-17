@@ -1,0 +1,150 @@
+import FractalSharkProofs.ReferenceOrbit.GPU.Research.HostFive
+import FractalSharkProofs.ReferenceOrbit.LAv3BuilderVariants
+
+/-! Check rotated host-only captures from NewtonCertificate_EndpointReplay
+and LAAccuracy_HostBuild. One observation is a whole process. The repeated
+calls inside each process do not count as independent votes. -/
+namespace StudyHost
+open System (FilePath)
+
+def ensure (v : Bool) (message : String) : IO Unit :=
+  unless v do throw (IO.userError message)
+
+def nat (v : String) : IO Nat := do
+  let some n := v.toNat? | throw (IO.userError s!"invalid natural {v}")
+  return n
+
+def read (file : FilePath) (heading : String) : IO (Array (Array String)) := do
+  let a ← IO.FS.lines file
+  ensure (a.size > 1 && a[0]!.trimAscii.toString == heading) s!"bad header {file}"
+  return (a.extract 1 a.size).map fun v => (v.trimAscii.toString.splitOn " ").toArray
+
+def median (t : Array ℚ) : ℚ :=
+  let a := t.qsort (· < ·)
+  (a[(a.size-1)/2]!+a[a.size/2]!)/2
+
+structure Observation where
+  name : String
+  time : ℚ
+  deriving Inhabited
+
+structure Batch where
+  observations : Array Observation
+  files : Array String
+  deriving Inhabited
+
+def roots (d : FilePath) : IO Batch := do
+  let rows ← read (d / "certificate-times.txt") "fixture period recorded goal operation repeats totalNs"
+  let mut times := #[]
+  let mut keys := #[]
+  for row in rows do
+    ensure (row.size == 7) "certificate columns"
+    let p ← nat row[1]!
+    let bits ← nat row[2]!
+    let goal ← nat row[3]!
+    let n ← nat row[5]!
+    let t ← nat row[6]!
+    let name := s!"{p}/{bits}/{goal}/{row[4]!}"
+    ensure (row[0]! == s!"gpu-{p}-{bits}" && p > 0 && bits > 0 && goal ≥ bits &&
+      (goal == bits || (p == 43 && bits == 49152 && goal == 81920)) && n > 0 && t > 0 &&
+      ["correct","region","recovered"].contains row[4]! && !keys.contains name) "invalid fixture"
+    keys := keys.push name
+    times := times.push (⟨name,(t:ℚ)/n⟩ : Observation)
+  ensure (times.size == 24) "missing certificate cases"
+  return ⟨times,#["certificate-answers.txt"]⟩
+
+def tables (d : FilePath) : IO Batch := do
+  let rows ← read (d / "la-host.txt")
+    "view format version trial entries stages rows firstNs mergeNs higherNs atNs buildNs convertNs fullNs"
+  ensure (rows.size == 8*12) "missing table trials"
+  let mut times := #[]
+  let mut files := #[]
+  for i in [:8] do
+    let head := rows[12*i]!
+    let name := s!"{head[1]!}-{head[0]!}-{head[2]!}"
+    ensure (["hdr64","serial","compressed","hdr32"].contains head[1]! &&
+      ["5","11","14","28"].contains head[0]! && ["2","3"].contains head[2]! &&
+      !files.contains (name++".fields")) "invalid table key"
+    let mut build := #[]
+    let mut total := #[]
+    for j in [:12] do
+      let row := rows[12*i+j]!
+      ensure (row.size == 14 && row.extract 0 3 == head.extract 0 3 &&
+        row.extract 4 7 == head.extract 4 7 && row[3]! == toString ((j:Int)-1)) "invalid table case"
+      let a ← (row.extract 4 14).mapM nat
+      ensure (a[0]! > 1 && a[1]! > 0 && a[2]! > 0 && a[7]! > 0 &&
+        a[7]!+a[8]! == a[9]!) "table accounting"
+      if j != 0 then
+        build := build.push (a[7]! : ℚ)
+        total := total.push (a[9]! : ℚ)
+    times := times.push (⟨name++"/build",median build⟩ : Observation)
+    times := times.push ⟨name++"/total",median total⟩
+    for suffix in ["","-pair"] do
+      if suffix.isEmpty || head[1]! == "hdr64" || head[1]! == "serial" then
+        for ext in [".fields",".metadata"] do files := files.push (name++suffix++ext)
+  ensure (files.size == 28) "missing row or metadata evidence"
+  return ⟨times,files⟩
+
+/-- Each measured pair is adjacent. Swap the starting arm in each
+quartet, then repeat in reverse order. Skip a warm-up from both arms. -/
+def armB (i : Nat) : Bool :=
+  if i < 2 then i == 1 else [1,2,4,7].contains ((i-2)%8)
+
+def folder (root : FilePath) (i : Nat) :=
+  let id := (if i < 10 then "00" else "0") ++ toString i
+  root / (id ++ if armB i then "B" else "A")
+
+def check (root : FilePath) (la : Bool) : IO Unit := do
+  let n := if la then 4 else 8
+  let load := if la then tables else roots
+  let start ← load (folder root 0)
+  let mut data := #[]
+  for i in [:2+2*n] do
+    let d := folder root i
+    let b ← load d
+    ensure (b.files == start.files && b.observations.map (·.name) ==
+      start.observations.map (·.name)) "inconsistent test order"
+    if i ≥ 2 then data := data.push b.observations
+  for name in start.files do
+    let original ← IO.FS.readBinFile (folder root 0 / name)
+    ensure (original.size > 0) "empty answer"
+    for i in [1:2+2*n] do
+      ensure (original == (← IO.FS.readBinFile (folder root i / name))) s!"changed {name} run {i}"
+  IO.println s!"{root}, {start.files.size} identical files per run, {n} measured pairs"
+  IO.println "case A-us B-us savings-bp wins first-half-bp second-half-bp"
+  let mut repeated := 0
+  let mut losses := 0
+  for col in [:start.observations.size] do
+    let mut old := #[]
+    let mut new := #[]
+    let mut delta := #[]
+    let mut wins := 0
+    for j in [:n] do
+      let i := j*2
+      let flip := armB (i+2)
+      ensure (flip != armB (i+3)) "unpaired comparison"
+      let a := (data[if flip then i+1 else i]!)[col]!.time
+      let b := (data[if flip then i else i+1]!)[col]!.time
+      old := old.push a
+      new := new.push b
+      delta := delta.push (10000*(1-b/a))
+      if b < a then wins := wins+1
+    let a := median old
+    let b := median new
+    let change := 10000*(1-b/a)
+    let early := median (delta.extract 0 (n/2))
+    let late := median (delta.extract (n/2) n)
+    let name := (start.observations[col]!).name
+    IO.println s!"{name} {⌊a/1000⌋} {⌊b/1000⌋} {⌊change⌋} {wins} {⌊early⌋} {⌊late⌋}"
+    -- Promotion counts the delivered table, with conversion charged once.
+    if !la || name.endsWith "/total" then
+      if change ≥ 500 && min early late ≥ 500 then repeated := repeated+1
+      if change < -200 && max early late < -200 then losses := losses+1
+  IO.println s!"repeated five percent wins {repeated}, repeated losses above two percent {losses}"
+
+end StudyHost
+
+def main (args : List String) : IO Unit := do
+  let mode :: dirs := args | throw (IO.userError "expected roots or tables and capture directories")
+  StudyHost.ensure (!dirs.isEmpty && (mode == "roots" || mode == "tables")) "invalid arguments"
+  for dir in dirs do StudyHost.check dir (mode == "tables")

@@ -166,11 +166,27 @@ combining \code{CudaDblflt} with the HDR wrapper
     \;=\; \text{12~bytes total.}
 \]
 \endgroup
-For an ordinary normalized input pair, \code{Reduce()} transfers the
-head's binary exponent to the shared exponent and adjusts the tail's
-exponent field by the same amount. The fast field manipulation assumes
-the components stay within its supported range. The extra exponent
-does not add significant bits to either component.
+An HDR pair represents $(h+t)2^E$, with binary32 head $h$, tail $t$,
+and shared exponent $E$. For a finite normal head, let
+$e=\lfloor\log_2|h|\rfloor$. The \code{Reduce()} operation produces
+\[
+ (h',t',E') =
+ \bigl(h\,2^{-e},\ \operatorname{RN}_{32}(t\,2^{-e}),\ E+e\bigr),
+\]
+where $\operatorname{RN}_{32}$ rounds to the nearest binary32 value
+with ties to even. The head update changes only its exponent field.
+The tail requires arithmetic scaling because zero and subnormal
+values lack an implicit leading one. For example, $(2^{-120},0,E)$
+must become $(1,0,E-120)$. Adding 120 to the zero tail's exponent
+field would introduce a spurious $2^{-7}$ into the mantissa.
+
+The host uses \code{ldexp}. The device issues \code{mul.rn.f32}
+with gradual underflow, including the subnormal factor $2^{-127}$
+when $e=127$. The scaling preserves a signed zero tail. A head
+with a zero or all-ones exponent field is left unchanged. The
+guarantee concerns the stored result of scaling. Later arithmetic
+compiled with flush-to-zero can still discard a subnormal component,
+and the shared exponent supplies no additional significant bits.
 
 For \code{Gpu2x32PerturbedLAv2} and \code{GpuHDRx2x32PerturbedLAv2},
 the host selects a source reference type at compile time through

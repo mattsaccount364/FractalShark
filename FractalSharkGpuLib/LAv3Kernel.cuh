@@ -2,6 +2,18 @@
 #include "GPU_LAv3Reference.h"
 #include "LAv3Step.h"
 
+namespace FractalShark::LAv3 {
+// The paired renderer uses raw five-word checkpoints for AT cycles
+// and the separate paired scalar guard. No per-pixel policy switch.
+template <>
+struct RenderPolicyFor<uint32_t,
+                       HDRFloat<CudaDblflt<MattDblflt>>,
+                       CudaDblflt<MattDblflt>,
+                       PerturbExtras::Disable> : WithPairScreen<ClassicPolicy> {
+    using TransformObserver = AtCycle<uint32_t, HDRFloatComplex<CudaDblflt<MattDblflt>>>;
+};
+} // namespace FractalShark::LAv3
+
 template <class IterType, class T, class SubType, PerturbExtras Extras, class Policy>
 __global__ void
 mandel_1xHDR_float_perturb_lav3(IterType *output,
@@ -32,6 +44,9 @@ mandel_1xHDR_float_perturb_lav3(IterType *output,
     if constexpr (Policy::DetectReset) {
         // Dispatched only on valid tables without an AT. Initialization
         // leaves both the physical count and displacement at the origin.
+    } else if constexpr (requires { typename Policy::TransformObserver; }) {
+        typename Policy::TransformObserver observer{};
+        reference.InitializeObserved(limit, dc, count, delta, observer);
     } else if constexpr (std::is_same_v<SubType, float> || std::is_same_v<SubType, double>) {
         FractalShark::LAv3::AtCycle<IterType, Complex> cycle{};
         reference.InitializeObserved(limit, dc, count, delta, cycle);

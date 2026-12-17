@@ -222,8 +222,8 @@ the minimum precision margin and excluding reuse padding. It selects
 \code{STPeriodicity} below $640$ bits, \code{MTPeriodicity3} from $640$ through
 $4{,}095$ bits, and \code{MTPeriodicity3\-PerturbMTHigh\-MTMed3} from $4{,}096$
 through $8{,}191$ bits. From $8{,}192$ bits, the CPU branch selects
-\code{MTPeriodicity9\-Karatsuba} when at least nine logical processors are
-available; otherwise it selects MT3. From $32{,}768$ bits, eligible GPU reference
+dynamic MT9 when at least nine logical processors are
+available. Otherwise it selects MT3. From $12{,}288$ bits, eligible GPU reference
 generation takes priority independently of the logical processor count.
 Eligibility and capacity limits appear in \cref{subsec:ref-orbit-pipeline}.
 

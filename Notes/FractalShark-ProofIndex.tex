@@ -1198,6 +1198,119 @@ executable entry points.
   The bit test is sufficient for an exact accepted value. A miss still
   requires repair.
 
+\item[Cooperative direct-product trials.]
+  \Cref{subsec:proof-column-scan}. Under \code{GPU.Research},
+  \code{ColumnWarp} proves \code{order}, \code{fold},
+  \code{lane\_zero}, \code{limbs} and \code{fits} for the warp
+  reductions given full participation and bounded inputs.
+  \code{ColumnScan} proves \code{slots}, \code{identity}, \code{merged},
+  \code{adjustment}, \code{encoded}, \code{overlap}, \code{advance},
+  \code{prefix\_correct}, \code{grouping}, \code{exact\_stream} and
+  \code{published} for bounded signed columns and ordered transfers.
+  \code{ColumnGap} proves \code{leading}, \code{divide},
+  \code{sign\_and\_prefix}, \code{enough}, \code{layout}, \code{contracted},
+  \code{cancelled} and \code{boundary} for separated groups.
+  \code{ColumnTrial} proves \code{dominates}, \code{crossover}, \code{robust},
+  \code{savings}, \code{no\_gain}, \code{checkpoint}, \code{selected},
+  \code{schedule}, \code{stop\_delta}, \code{chunks}, \code{boundaries},
+  \code{sync\_bill}, \code{earlier} and \code{normalized} under the stated
+  schedule and prices. \code{StudyColumns.lean} checks the runner's sweeps.
+
+\item[Cooperative request cost.]
+  \Cref{subsec:proof-column-service}. Under \code{GPU.Research},
+  \code{ServiceCost} proves \code{lastChunk}, \code{publication},
+  \code{reconciles}, \code{hidden}, \code{deferred}, \code{observedOnly},
+  \code{coherent}, \code{history}, \code{exactlyOnce}, \code{separated},
+  \code{incumbent}, \code{change}, \code{objective} and \code{viewFive} for the
+  launch, observation and publication model given a valid device snapshot.
+  \code{StudyService.lean} checks the interval and weighting assumptions.
+
+\item[Signed products and selective repair.]
+  \Cref{subsec:proof-column-options}. Under \code{GPU.Research},
+  \code{ColumnOptions} proves \code{delta}, \code{recombine}, \code{operand},
+  \code{product}, \code{masked}, \code{stream}, \code{accumulator},
+  \code{assemble}, \code{signedHigh}, \code{zeroRepair}, \code{axis} and
+  \code{trajectory} for a common alignment and bounded signed reductions.
+  \code{ColumnRepair} proves \code{empty}, \code{omitted}, \code{exact},
+  \code{bound}, \code{sum}, \code{stable}, \code{selective}, \code{checkpoint},
+  \code{history} and \code{width\_witness} for signed intervals at the
+  requested publication width.
+
+\item[Segmented carry and normalization.]
+  \Cref{subsec:proof-column-parallel}. Under \code{GPU.Research},
+  \code{ColumnSegments} proves \code{independent}, \code{rooms},
+  \code{summary}, \code{cut}, \code{partition}, \code{parallel}, \code{serial}
+  and \code{publish} for ordered partitions of bounded digit pairs.
+  \code{ColumnMagnitude} proves \code{emitted}, \code{first\_append},
+  \code{last\_append}, \code{aggregate}, \code{reduce}, \code{cut},
+  \code{sign}, \code{inverted}, \code{negative}, \code{inverted\_top},
+  \code{height}, \code{extent}, \code{below}, \code{flip}, \code{borrow},
+  \code{load\_positive}, \code{load\_negative} and \code{window} for sign,
+  significant digits and extraction under the signed width bound.
+  \code{ColumnPrices} proves \code{diagonal}, \code{room}, \code{square\_cost},
+  \code{price}, \code{uncut}, \code{gauss\_price}, \code{required},
+  \code{share}, \code{visits}, \code{checkpoint}, \code{split\_wins},
+  \code{first\_win}, \code{no\_cut}, \code{progress}, \code{replay},
+  \code{partial\_wins}, \code{all\_repaired}, \code{imbalance}, \code{edges},
+  \code{removed}, \code{trajectory}, \code{completeTarget} and
+  \code{passBound} under the stated concurrency, launch and work
+  hypotheses.
+  \code{ColumnFit} proves \code{leastSquares} and \code{band} for the rational
+  normal equations and supplied residual bounds.
+  \code{StudyColumnOptions.lean} and \code{StudyColumns.lean}
+  exercise the width and timing models.
+
+\item[Binary64 publication for HDR 2x32.]
+  \Cref{subsec:proof-window-publication}.
+  \code{GPU.Research.WindowPublication} proves \code{adjacent},
+  \code{exact\_decision}, \code{discrepancy} and \code{error}.
+  The local result relates truncation and a rounded 64-bit window
+  for the same input. \code{CudaReference\_PairPublication} exercises
+  both publishers.
+
+\item[Witness for a disputed escape count.]
+  \Cref{subsec:proof-pixel-blocks}. Under \code{GPU.Research},
+  \code{PixelBlocks} proves \code{magnitude}, \code{sum}, \code{product},
+  \code{append}, \code{bound}, \code{leaf}, \code{join}, \code{evaluate},
+  \code{scalar}, \code{rebase}, \code{trim}, \code{sticky}, \code{checked},
+  \code{firstEscape} and \code{coordinate} for outward disks, verified
+  intermediate bounds and the stored viewport.
+  \code{PixelUpper} proves \code{upper}, \code{least}, \code{carry},
+  \code{shifted}, \code{normalize}, \code{head}, \code{multiply}, \code{add},
+  \code{order}, \code{compare}, \code{axis}, \code{square}, \code{norm} and
+  \code{outside} for the dyadic radius implementation subject to the stated
+  machine ranges.
+  Under \code{LAv3},
+  \code{Publication} proves \code{project}, \code{strict}, \code{closest},
+  \code{encoding}, \code{signed}, \code{response}, \code{composed}, \code{gate}
+  and \code{consensus} for rounding, local sensitivity and decided records.
+  \code{StudyPublication.lean} checks the two witness passes,
+  projected tables and count planes.
+
+\item[Cooperative arithmetic selection.]
+  \Cref{subsec:proof-column-routing}. \code{GPU.Research.ColumnRouting}
+  proves \code{eligible}, \code{price\_width}, \code{threshold},
+  \code{fresh\_wins} and \code{reused} for the prelaunch product choice
+  and its conditional cost. \code{rounding}, \code{dispatch},
+  \code{square\_fits}, \code{final\_width} and \code{edges} check the
+  solver thresholds, word capacity and boundary cases. The executable
+  \code{StudyColumns.lean} checks the price hypotheses.
+
+\item[Host certificate arithmetic.]
+  \Cref{subsec:proof-host-five}. Under \code{GPU.Research},
+  \code{HostFive} proves \code{signed}, \code{half}, \code{formula},
+  \code{conventional}, \code{correcting}, \code{sameScan}, \code{away},
+  \code{positiveLow}, \code{squareFits}, \code{slopeFits}, \code{commonShift}
+  and \code{wins} for full signed products, the grid scans and conditional
+  radius and work bounds.
+  \code{StudyHost.lean} checks native answer files and timing pairs.
+
+\item[Bounded derivative precision.]
+  \Cref{subsec:proof-stored-correction}. \code{GPU.Research.SlopeLimit}
+  proves \code{small\_error}, \code{linear}, \code{run}, \code{correction},
+  \code{width} and \code{exhausted}. The polynomial example rules out
+  certification from the exhausted pass count and one final correction.
+
 \item[Collective work and repair budgets.]
   \Cref{subsec:proof-native-price}. Under \code{GPU.Research},
   \code{CutBudget} proves \code{slack}, \code{capacity}, \code{no\_triangle},
@@ -1259,6 +1372,49 @@ executable entry points.
   \code{saving}, \code{earliest}, \code{break\_even} and \code{target}.
   \code{LAv3AutoChecks} checks examples and the dependencies of the LA~v3
   selection, reuse, error and scheduling theorems.
+
+\item[Paired HDR perturbation and work.]
+  \Cref{subsec:proof-la-pair}. Under \code{LAv3},
+  \code{PairArithmetic} proves \code{scale}, \code{zero\_sign},
+  \code{zero\_witness}, \code{rescale\_error}, \code{boundary},
+  \code{ignored}, \code{aligned}, \code{sound}, \code{exclusions} and
+  \code{repeated}. Numerical replay assumes the stated binary32 semantics.
+  \code{PairScreen} proves \code{component}, \code{box}, \code{window},
+  \code{norm\_local}, \code{local\_budget}, \code{margins}, \code{ordered},
+  \code{decisions} and \code{identical} under local error and representation
+  bounds.
+  \code{PairCost} proves \code{screen\_price}, \code{screen\_wins},
+  \code{minimum\_hits}, \code{beats\_other}, \code{robust}, \code{periods},
+  \code{cycle\_wins}, \code{balanced}, \code{crossed}, \code{fewer\_rows},
+  \code{calibration}, \code{transfer}, \code{long\_lane},
+  \code{critical\_wins} and \code{handoff} for explicit work and price models.
+  \code{StudyPair.lean} checks the native and candidate captures.
+
+\item[Paired dispatch and compressed reads.]
+  \Cref{subsec:proof-pair-dispatch}. Under \code{LAv3},
+  \code{PairDispatch} proves \code{routes}, \code{covered}, \code{plainSound},
+  \code{plainReplay}, \code{transition}, \code{noWrap}, \code{headRange},
+  \code{valid}, \code{admitted} and \code{exponents} for the type matrix,
+  finite heads and bounded cycle counters.
+  \code{TailStream} proves \code{hasLatest}, \code{initialized},
+  \code{nextSlot}, \code{gap}, \code{advance}, \code{readIndex}, \code{many},
+  \code{lookahead}, \code{uncovered} and \code{finalGap} for an ordered
+  waypoint stream with a checked lookahead.
+  \code{StreamReplay} proves \code{branch}, \code{terminal},
+  \code{continueLive}, \code{same}, \code{bounds} and \code{pixel} for a sound
+  scalar decision and common handoff.
+
+\item[Construction and full frame cost.]
+  \Cref{subsec:proof-pair-construction}. Under \code{LAv3},
+  \code{BuilderVariants} proves \code{same}, \code{replay}, \code{sample},
+  \code{stateful}, \code{once}, \code{transform}, \code{gate}, \code{reads} and
+  \code{amortize} under the common minimum detector and reader side conditions.
+  \code{CriticalCost} proves \code{wins}, \code{ceiling}, \code{amortize},
+  \code{residual}, \code{bound}, \code{impossible}, \code{errorFloor},
+  \code{minimax} and \code{overlap} for nonnegative packet prices and explicit
+  overlap and error assumptions.
+  \code{StudyHost.lean} and \code{StudyPair.lean} check the native
+  table captures and the transfer of prices to full kernels.
 
 \item[Geometry and the first irreversible count.]
   \Cref{subsec:proof-la-attribution}. Under \code{LAv3},

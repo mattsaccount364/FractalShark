@@ -30,8 +30,8 @@ the sample spacing under explicit assumptions.
 
 The fixed backends work at the selected width. Dynamic MT9 varies
 the active width and checks sample conversions against fixed MT9
-(\cref{subsec:ref-orbit-dynamic-precision}). The CUDA backend uses a
-fused NTT recurrence. All must supply samples in the order the
+(\cref{subsec:ref-orbit-dynamic-precision}). The CUDA backends use direct convolution or
+a fused NTT recurrence (\cref{subsec:gpu-product-routing}). All must supply samples in the order the
 consumer expects. Storage alone can dominate a calculation. At
 16 bytes per entry, $10^9$ entries require 16 decimal GB and
 $10^{10}$ require 160 GB before approximation tables. Compression
@@ -83,10 +83,11 @@ Orbit construction is initiated through \code{AddPerturbationReferencePoint()}, 
         below $640$ bits, \code{MTPeriodicity3} from $640$ through $4{,}095$ bits,
         \code{MTPeriodicity3PerturbMTHighMTMed3} from $4{,}096$ through
         $8{,}191$ bits, and MT9 from $8{,}192$ bits when at least nine logical
-        processors are available; otherwise that CPU branch uses MT3. At $32{,}768$ bits and above, \code{GPU} is
-        selected when CUDA is available and the effective render algorithm
-        supports GPU reference generation within its precision capacity;
-        otherwise, the eligible CPU branch applies. The estimate includes the minimum
+        processors are available. The CPU branch otherwise uses MT3.
+        At $12{,}288$ bits and above, CUDA takes priority if the
+        effective renderer supports GPU reference generation and
+        the requested width fits. The product choice then follows
+        \cref{subsec:gpu-product-routing}. The estimate includes the minimum
         precision margin and excludes reuse padding. Explicit selections bypass Auto.
         Auto uses dynamic MT9; fixed MT9 remains an explicit selection. A failed
         dynamic certificate prints a warning and calculation continues.
@@ -140,9 +141,10 @@ value. Fixed and dynamic MT9 have separate enum values and selection names.
 \code{MTPeriodicity3\-PerturbMTHigh\-MTMed4} & Broken reuse-v4 selection;
   not a supported reference backend. \\
 \code{MTPeriodicity5} & Disabled MT5 entry point delegates to periodic MT3. \\
-\code{GPU} & Fused CUDA Ref2/v2 recurrence; explicit or automatic selection. \\
-\code{Auto} & Bit thresholds above; compatible GPU generation from
-  $32{,}768$ bits, with dynamic MT9 or MT3 as CPU alternatives. \\
+\code{GPU} & CUDA NTT recurrence. \\
+\code{GpuDirect} & CUDA direct convolution through $4{,}096$ active words. \\
+\code{Auto} & Bit thresholds above. Compatible GPU generation from
+  $12{,}288$ bits, with dynamic MT9 or MT3 as CPU alternatives. \\
 \code{MTPeriodicity9\-Karatsuba} & Eight workers plus caller; exact split products
   with periodicity and fixed working precision. \\
 \code{MTPeriodicity9\-Karatsuba\-DynamicPrecision} & Variable working precision;
@@ -184,8 +186,9 @@ authoritative orbit reuse request \(b+680\) bits for the authoritative
 orbit, preserving the difference between the automatic reuse and
 ordinary guards. Intermediate replay continues to request 800 bits.
 GPU generation rounds the request up to its supported limb window. An
-explicit GPU reference request above the largest supported width uses
-CPU MT3 for reference generation. Per-pixel rendering continues with
+explicit NTT reference request above the largest supported width uses
+CPU MT3 for reference generation. A forced direct request exceeding
+$4{,}096$ words reports a capacity error. Per-pixel rendering continues with
 the selected renderer.
 
 Changing the override invalidates the in-memory reference cache and

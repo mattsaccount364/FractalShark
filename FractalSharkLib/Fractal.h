@@ -155,6 +155,7 @@ public:
     HighPrecision GetZoomFactor() const;
     void SetPerturbationAlg(RefOrbitCalc::PerturbationAlg alg);
     RefOrbitCalc::PerturbationAlg GetPerturbationAlg() const;
+    RefOrbitCalc::PerturbationAlg GetRequestedPerturbationAlg() const;
     void SetReferencePrecisionOverride(uint64_t bits);
     uint64_t GetReferencePrecisionOverride() const;
     void ClearPerturbationResults(RefOrbitCalc::PerturbationResultType type);

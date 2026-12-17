@@ -22,6 +22,7 @@
 #include "RenderAlgorithm.h"
 #include "ScopedMpir.h"
 
+#include "ColumnSession.h"
 #include "GpuPrecisionDispatch.h"
 #include "HpSharkFloat.h"
 #include "KernelInvoke.h"
@@ -57,7 +58,7 @@ constexpr uint64_t AutoReusePrecisionBits = 4'096;
 constexpr uint64_t AutoKaratsubaPrecisionBits = 8'192;
 // MT9 spins eight product workers while the calling thread computes the ninth product.
 constexpr size_t AutoKaratsubaMinimumLogicalProcessors = 9;
-constexpr uint64_t AutoGpuPrecisionBits = 32'768;
+constexpr uint64_t AutoGpuPrecisionBits = HpShark::Columns::Policy::AutoMinimumBits;
 constexpr uint64_t GpuReferenceLimbBits = 32;
 constexpr uint64_t AutoGpuMaximumPrecisionBits =
     static_cast<uint64_t>(MaxSupportedLimbCount) * GpuReferenceLimbBits;
@@ -552,7 +553,7 @@ RefOrbitCalc::AddPerturbationReferencePoint(const PointZoomBBConverter &ptz)
                                          PExtras,
                                          ReuseMode::DontSaveForReuse>(
             ptz, m_PerturbationGuessCalcX, m_PerturbationGuessCalcY);
-    } else if (GetPerturbationAlg() == PerturbationAlg::GPU) {
+    } else if (IsGpuReference(GetPerturbationAlg())) {
         if constexpr (std::is_same_v<T, HDRFloat<float>>) {
             AddPerturbationReferencePointGPU<IterType,
                                              HDRFloat<float>,
@@ -2794,7 +2795,19 @@ RefOrbitCalc::AddPerturbationReferencePointGPU(const PointZoomBBConverter &ptz,
     const auto requestedPrecisionLimbs =
         (precisionInBits + GpuReferenceLimbBits - 1) / GpuReferenceLimbBits;
 
+    // Auto may choose either engine before the first chunk. Forced
+    // selections never change the arithmetic or truncate a wide request.
+    const auto requested = GetRequestedPerturbationAlg();
+    if (requested == PerturbationAlg::GpuDirect && requestedPrecisionLimbs > HpShark::Columns::MaxActive)
+        throw FractalSharkSeriousException(
+            "GPU Direct supports up to 4096 limbs. Select Auto or GPU NTT.");
+    if (requestedPrecisionLimbs > MaxSupportedLimbCount)
+        throw FractalSharkSeriousException("Reference precision exceeds the GPU storage limit.");
     HpShark::LaunchParams launchParams{0, 0};
+    if (requested == PerturbationAlg::GPU)
+        launchParams.Arithmetic = HpShark::Columns::Product::Transform;
+    if (requested == PerturbationAlg::GpuDirect)
+        launchParams.Arithmetic = HpShark::Columns::Product::Complete;
 
     auto runReference = [&]<class SharkFloatParams>() {
         uint64_t totalExecutedIters = 0;
@@ -2811,47 +2824,65 @@ RefOrbitCalc::AddPerturbationReferencePointGPU(const PointZoomBBConverter &ptz,
         mpf_set(cxCopy.backend(), cx.backend());
         mpf_set(cyCopy.backend(), cy.backend());
 
+        const auto publish = [&](auto &session) {
+            auto &combo = session.GetResults();
+
+            for (;;) {
+                constexpr uint64_t maxOutputIters =
+                    HpSharkReferenceResults<SharkFloatParams>::MaxOutputIters;
+
+                const uint64_t remaining =
+                    numIters > totalExecutedIters ? numIters - totalExecutedIters : 0;
+                if (remaining == 0) {
+                    break;
+                }
+
+                const uint64_t itersToRun = remaining > maxOutputIters ? maxOutputIters : remaining;
+                session.InvokeRenderChunk(itersToRun);
+                totalExecutedIters += combo.OutputIterCount;
+
+                for (uint64_t i = 0; i < combo.OutputIterCount; ++i) {
+                    results->AddUncompressedIteration(combo.OutputIters[i]);
+                }
+
+                if (combo.PeriodicityStatus == PeriodicityResult::PeriodFound ||
+                    combo.PeriodicityStatus == PeriodicityResult::Escaped ||
+                    combo.PeriodicityStatus == PeriodicityResult::Unknown ||
+                    totalExecutedIters >= numIters) {
+                    break;
+                }
+            }
+
+            if (combo.PeriodicityStatus == PeriodicityResult::PeriodFound) {
+                results->SetPeriodMaybeZero(
+                    static_cast<IterType>(results->GetCompressedOrUncompressedOrbitSize()));
+            } else {
+                results->SetPeriodMaybeZero(0);
+            }
+
+            m_GuessReserveSize = results->GetCompressedOrUncompressedOrbitSize();
+        };
+        if constexpr (SharkFloatParams::GlobalNumUint32 <= HpShark::Columns::MaxActive) {
+            const auto plan = HpShark::Columns::Session<SharkFloatParams>::Select(
+                effectivePrecisionLimbs, numIters, HpShark::OrbitTables::Fresh, launchParams.Arithmetic);
+            if (plan.Blocks) {
+                auto real = std::make_unique<HpSharkFloat<SharkFloatParams>>();
+                auto imag = std::make_unique<HpSharkFloat<SharkFloatParams>>();
+                real->MpfToHpGpu(cxCopy.backend(), InjectNoiseInLowOrder::Disable);
+                imag->MpfToHpGpu(cyCopy.backend(), InjectNoiseInLowOrder::Disable);
+                HpShark::Columns::Session<SharkFloatParams> columns(
+                    launchParams, results->GetMaxRadius(), *real, *imag, plan);
+                publish(columns);
+                return;
+            }
+        }
         HpShark::GpuOrbitSession<SharkFloatParams> session(launchParams,
                                                            results->GetMaxRadius(),
                                                            cxCopy.backend(),
                                                            cyCopy.backend(),
                                                            effectivePrecisionLimbs,
                                                            nullptr);
-        auto &combo = session.GetResults();
-
-        for (;;) {
-            constexpr uint64_t maxOutputIters =
-                HpSharkReferenceResults<SharkFloatParams>::MaxOutputIters;
-
-            const uint64_t remaining = numIters > totalExecutedIters ? numIters - totalExecutedIters : 0;
-            if (remaining == 0) {
-                break;
-            }
-
-            const uint64_t itersToRun = remaining > maxOutputIters ? maxOutputIters : remaining;
-            session.InvokeRenderChunk(itersToRun);
-            totalExecutedIters += combo.OutputIterCount;
-
-            for (uint64_t i = 0; i < combo.OutputIterCount; ++i) {
-                results->AddUncompressedIteration(combo.OutputIters[i]);
-            }
-
-            if (combo.PeriodicityStatus == PeriodicityResult::PeriodFound ||
-                combo.PeriodicityStatus == PeriodicityResult::Escaped ||
-                combo.PeriodicityStatus == PeriodicityResult::Unknown ||
-                totalExecutedIters >= numIters) {
-                break;
-            }
-        }
-
-        if (combo.PeriodicityStatus == PeriodicityResult::PeriodFound) {
-            results->SetPeriodMaybeZero(
-                static_cast<IterType>(results->GetCompressedOrUncompressedOrbitSize()));
-        } else {
-            results->SetPeriodMaybeZero(0);
-        }
-
-        m_GuessReserveSize = results->GetCompressedOrUncompressedOrbitSize();
+        publish(session);
     };
 
     const uint32_t limbCount = RoundToSupportedLimbCount(requestedPrecisionLimbs);
@@ -3113,7 +3144,7 @@ RefOrbitCalc::GetAndCreateUsefulPerturbationResults(const PointZoomBBConverter &
         if constexpr (PExtras == PerturbExtras::SimpleCompression && !UsingDblflt) {
             // The GPU reference backend produces an uncompressed orbit even for a
             // compressed request. Materialize the requested type before returning.
-            if (GetPerturbationAlg() == PerturbationAlg::GPU) {
+            if (IsGpuReference(GetPerturbationAlg())) {
                 FractalSharkLog::LogLine(__FILE__, __LINE__)
                     << "Warning: GPU reference backend returned an uncompressed orbit for a "
                        "compressed request; avoid this path.";
@@ -3440,7 +3471,8 @@ RefOrbitCalc::SetPerturbationAlg(PerturbationAlg alg)
     if (alg != m_PerturbationAlg) {
         // Explicit fixed/dynamic choices must recalculate rather than reuse an orbit
         // from the previous backend, including one generated while Auto was selected.
-        if (alg == PerturbationAlg::MTPeriodicity9Karatsuba ||
+        if (IsGpuReference(alg) || IsGpuReference(m_PerturbationAlg) ||
+            alg == PerturbationAlg::MTPeriodicity9Karatsuba ||
             alg == PerturbationAlg::MTPeriodicity9KaratsubaDynamicPrecision ||
             m_PerturbationAlg == PerturbationAlg::MTPeriodicity9Karatsuba ||
             m_PerturbationAlg == PerturbationAlg::MTPeriodicity9KaratsubaDynamicPrecision) {
@@ -3517,6 +3549,19 @@ RefOrbitCalc::GetPerturbationAlg() const
     const auto precisionBits = Fractal::GetPrecision(m_Fractal.GetPtz(), false);
     const auto backend = ResolveAutoPerturbationAlg(
         precisionBits, !m_Fractal.GpuBypassed(), m_Fractal.GetRenderAlgorithm(), m_NumCpuCores);
+    // The first stage chooses CPU or GPU for this renderer. Report the
+    // arithmetic selected for the actual precision, including overrides.
+    if (backend == PerturbationAlg::GPU) {
+        const auto bits = requestedBits ? requestedBits : precisionBits;
+        const auto limbs = (bits + GpuReferenceLimbBits - 1) / GpuReferenceLimbBits;
+        if (limbs <= HpShark::Columns::MaxActive &&
+            HpShark::Columns::Policy::Select(
+                HpShark::ReferenceConsumer::Render,
+                GetReferenceEffectivePrecisionLimbs(limbs, RoundToSupportedLimbCount(limbs)),
+                m_Fractal.GetNumIterations<IterTypeFull>(),
+                HpShark::OrbitTables::Fresh) == HpShark::Columns::Product::Complete)
+            return PerturbationAlg::GpuDirect;
+    }
     return ResolvePrecisionOverrideBackend(backend, requestedBits);
 }
 
@@ -3599,6 +3644,8 @@ RefOrbitCalc::GetPerturbationAlgStr() const
             return "MTPeriodicity9KaratsubaDynamicPrecision";
         case PerturbationAlg::GPU:
             return "GPU";
+        case PerturbationAlg::GpuDirect:
+            return "GPUDirect";
         default:
             return "Unknown";
     }
@@ -3630,8 +3677,7 @@ RefOrbitCalc::GetSomeDetails(RefOrbitDetails &details) const
 
         // Build perturbation algorithm string with SubType for GPU path
         std::string algStr = GetPerturbationAlgStr();
-        if (GetPerturbationAlg() == PerturbationAlg::GPU ||
-            GetPerturbationAlg() == PerturbationAlg::Auto) {
+        if (IsGpuReference(GetPerturbationAlg()) || GetPerturbationAlg() == PerturbationAlg::Auto) {
             using ResultT = std::remove_pointer_t<std::decay_t<decltype(arg)>>;
             using OrbitT = typename ResultT::Type;
             if constexpr (std::is_same_v<OrbitT, HDRFloat<float>>) {

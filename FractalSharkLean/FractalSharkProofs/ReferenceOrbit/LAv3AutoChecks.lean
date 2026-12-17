@@ -4,6 +4,15 @@ import FractalSharkProofs.ReferenceOrbit.LAv3Auto
 import FractalSharkProofs.ReferenceOrbit.LAv3BuildWindow
 import FractalSharkProofs.ReferenceOrbit.LAv3Jet
 import FractalSharkProofs.ReferenceOrbit.LAv3PairTail
+import FractalSharkProofs.ReferenceOrbit.LAv3PairArithmetic
+import FractalSharkProofs.ReferenceOrbit.LAv3PairScreen
+import FractalSharkProofs.ReferenceOrbit.LAv3PairCost
+import FractalSharkProofs.ReferenceOrbit.LAv3Publication
+import FractalSharkProofs.ReferenceOrbit.LAv3BuilderVariants
+import FractalSharkProofs.ReferenceOrbit.LAv3CriticalCost
+import FractalSharkProofs.ReferenceOrbit.LAv3TailStream
+import FractalSharkProofs.ReferenceOrbit.LAv3PairDispatch
+import FractalSharkProofs.ReferenceOrbit.LAv3StreamReplay
 import FractalSharkProofs.ReferenceOrbit.LAv3Viewport
 import FractalSharkProofs.ReferenceOrbit.LAv3Reuse
 
@@ -106,6 +115,43 @@ example :
 #print axioms PairTail.earliest
 #print axioms PairTail.break_even
 #print axioms PairTail.target
+
+#print axioms PairArithmetic.scale
+#print axioms PairArithmetic.zero_sign
+#print axioms PairArithmetic.zero_witness
+#print axioms PairArithmetic.rescale_error
+#print axioms PairArithmetic.boundary
+#print axioms PairArithmetic.ignored
+#print axioms PairArithmetic.aligned
+#print axioms PairArithmetic.sound
+#print axioms PairArithmetic.exclusions
+#print axioms PairArithmetic.repeated
+
+#print axioms PairScreen.component
+#print axioms PairScreen.box
+#print axioms PairScreen.window
+#print axioms PairScreen.norm_local
+#print axioms PairScreen.local_budget
+#print axioms PairScreen.margins
+#print axioms PairScreen.ordered
+#print axioms PairScreen.decisions
+#print axioms PairScreen.identical
+
+#print axioms PairCost.screen_price
+#print axioms PairCost.screen_wins
+#print axioms PairCost.minimum_hits
+#print axioms PairCost.beats_other
+#print axioms PairCost.robust
+#print axioms PairCost.periods
+#print axioms PairCost.cycle_wins
+#print axioms PairCost.balanced
+#print axioms PairCost.crossed
+#print axioms PairCost.fewer_rows
+#print axioms PairCost.calibration
+#print axioms PairCost.transfer
+#print axioms PairCost.long_lane
+#print axioms PairCost.critical_wins
+#print axioms PairCost.handoff
 #print axioms Viewport.movement
 #print axioms Viewport.identity
 #print axioms Viewport.bin_iff
@@ -120,5 +166,64 @@ example :
 #print axioms Reuse.peak
 #print axioms Reuse.minimum
 #print axioms Reuse.too_large
+
+#print axioms Publication.project
+#print axioms Publication.strict
+#print axioms Publication.closest
+#print axioms Publication.encoding
+#print axioms Publication.signed
+#print axioms Publication.response
+#print axioms Publication.composed
+#print axioms Publication.gate
+#print axioms Publication.consensus
+
+#print axioms BuilderVariants.same
+#print axioms BuilderVariants.replay
+#print axioms BuilderVariants.sample
+#print axioms BuilderVariants.stateful
+#print axioms BuilderVariants.once
+#print axioms BuilderVariants.transform
+#print axioms BuilderVariants.gate
+#print axioms BuilderVariants.reads
+#print axioms BuilderVariants.amortize
+
+#print axioms CriticalCost.wins
+#print axioms CriticalCost.ceiling
+#print axioms CriticalCost.amortize
+#print axioms CriticalCost.residual
+#print axioms CriticalCost.bound
+#print axioms CriticalCost.impossible
+#print axioms CriticalCost.errorFloor
+#print axioms CriticalCost.minimax
+#print axioms CriticalCost.overlap
+
+#print axioms TailStream.hasLatest
+#print axioms TailStream.initialized
+#print axioms TailStream.nextSlot
+#print axioms TailStream.gap
+#print axioms TailStream.advance
+#print axioms TailStream.readIndex
+#print axioms TailStream.many
+#print axioms TailStream.lookahead
+#print axioms TailStream.uncovered
+#print axioms TailStream.finalGap
+
+#print axioms PairDispatch.routes
+#print axioms PairDispatch.covered
+#print axioms PairDispatch.plainSound
+#print axioms PairDispatch.plainReplay
+#print axioms PairDispatch.transition
+#print axioms PairDispatch.noWrap
+#print axioms PairDispatch.headRange
+#print axioms PairDispatch.valid
+#print axioms PairDispatch.admitted
+#print axioms PairDispatch.exponents
+
+#print axioms StreamReplay.branch
+#print axioms StreamReplay.terminal
+#print axioms StreamReplay.continueLive
+#print axioms StreamReplay.same
+#print axioms StreamReplay.bounds
+#print axioms StreamReplay.pixel
 
 end FractalSharkProofs.ReferenceOrbit.LAv3

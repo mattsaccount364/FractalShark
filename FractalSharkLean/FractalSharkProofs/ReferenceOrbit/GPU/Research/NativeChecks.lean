@@ -18,6 +18,23 @@ import FractalSharkProofs.ReferenceOrbit.GPU.Research.EndpointSpan
 import FractalSharkProofs.ReferenceOrbit.GPU.Research.TileStream
 import FractalSharkProofs.ReferenceOrbit.GPU.Research.SignedStream
 import FractalSharkProofs.ReferenceOrbit.GPU.Research.ColumnFinish
+import FractalSharkProofs.ReferenceOrbit.GPU.Research.ColumnScan
+import FractalSharkProofs.ReferenceOrbit.GPU.Research.ColumnWarp
+import FractalSharkProofs.ReferenceOrbit.GPU.Research.ColumnGap
+import FractalSharkProofs.ReferenceOrbit.GPU.Research.ColumnTrial
+import FractalSharkProofs.ReferenceOrbit.GPU.Research.ColumnRouting
+import FractalSharkProofs.ReferenceOrbit.GPU.Research.ColumnOptions
+import FractalSharkProofs.ReferenceOrbit.GPU.Research.ColumnSegments
+import FractalSharkProofs.ReferenceOrbit.GPU.Research.ColumnMagnitude
+import FractalSharkProofs.ReferenceOrbit.GPU.Research.ColumnRepair
+import FractalSharkProofs.ReferenceOrbit.GPU.Research.ColumnPrices
+import FractalSharkProofs.ReferenceOrbit.GPU.Research.ColumnFit
+import FractalSharkProofs.ReferenceOrbit.GPU.Research.HostFive
+import FractalSharkProofs.ReferenceOrbit.GPU.Research.ServiceCost
+import FractalSharkProofs.ReferenceOrbit.GPU.Research.PixelBlocks
+import FractalSharkProofs.ReferenceOrbit.GPU.Research.PixelUpper
+import FractalSharkProofs.ReferenceOrbit.GPU.Research.WindowPublication
+import FractalSharkProofs.ReferenceOrbit.GPU.Research.SlopeLimit
 
 namespace FractalSharkProofs.ReferenceOrbit.GPU.Research
 
@@ -266,5 +283,208 @@ example :
 #print axioms ColumnFinish.endpoint
 #print axioms ColumnFinish.checked
 #print axioms ColumnFinish.accepts
+
+#print axioms ColumnScan.slots
+#print axioms ColumnScan.identity
+#print axioms ColumnScan.merged
+#print axioms ColumnScan.adjustment
+#print axioms ColumnScan.encoded
+#print axioms ColumnScan.overlap
+#print axioms ColumnScan.advance
+#print axioms ColumnScan.prefix_correct
+#print axioms ColumnScan.grouping
+#print axioms ColumnScan.exact_stream
+#print axioms ColumnScan.published
+
+#print axioms ColumnWarp.order
+#print axioms ColumnWarp.fold
+#print axioms ColumnWarp.lane_zero
+#print axioms ColumnWarp.limbs
+#print axioms ColumnWarp.fits
+
+#print axioms ColumnGap.leading
+#print axioms ColumnGap.divide
+#print axioms ColumnGap.sign_and_prefix
+#print axioms ColumnGap.enough
+#print axioms ColumnGap.layout
+#print axioms ColumnGap.contracted
+#print axioms ColumnGap.cancelled
+#print axioms ColumnGap.boundary
+
+#print axioms ColumnTrial.dominates
+#print axioms ColumnTrial.crossover
+#print axioms ColumnTrial.robust
+#print axioms ColumnTrial.savings
+#print axioms ColumnTrial.no_gain
+#print axioms ColumnTrial.checkpoint
+#print axioms ColumnTrial.selected
+#print axioms ColumnTrial.schedule
+#print axioms ColumnTrial.stop_delta
+#print axioms ColumnTrial.chunks
+#print axioms ColumnTrial.boundaries
+#print axioms ColumnTrial.sync_bill
+#print axioms ColumnTrial.earlier
+#print axioms ColumnTrial.normalized
+
+#print axioms ColumnRouting.eligible
+#print axioms ColumnRouting.price_width
+#print axioms ColumnRouting.threshold
+#print axioms ColumnRouting.fresh_wins
+#print axioms ColumnRouting.reused
+#print axioms ColumnRouting.rounding
+#print axioms ColumnRouting.dispatch
+#print axioms ColumnRouting.square_fits
+#print axioms ColumnRouting.final_width
+#print axioms ColumnRouting.edges
+
+#print axioms WindowPublication.adjacent
+#print axioms WindowPublication.discrepancy
+#print axioms WindowPublication.exact_decision
+#print axioms WindowPublication.error
+
+#print axioms SlopeLimit.small_error
+#print axioms SlopeLimit.linear
+#print axioms SlopeLimit.run
+#print axioms SlopeLimit.correction
+#print axioms SlopeLimit.width
+#print axioms SlopeLimit.exhausted
+
+#print axioms ColumnOptions.delta
+#print axioms ColumnOptions.recombine
+#print axioms ColumnOptions.operand
+#print axioms ColumnOptions.product
+#print axioms ColumnOptions.masked
+#print axioms ColumnOptions.stream
+#print axioms ColumnOptions.accumulator
+#print axioms ColumnOptions.assemble
+#print axioms ColumnOptions.signedHigh
+#print axioms ColumnOptions.zeroRepair
+#print axioms ColumnOptions.axis
+#print axioms ColumnOptions.trajectory
+
+#print axioms ColumnSegments.independent
+#print axioms ColumnSegments.rooms
+#print axioms ColumnSegments.summary
+#print axioms ColumnSegments.cut
+#print axioms ColumnSegments.partition
+#print axioms ColumnSegments.parallel
+#print axioms ColumnSegments.serial
+#print axioms ColumnSegments.publish
+
+#print axioms ColumnMagnitude.emitted
+#print axioms ColumnMagnitude.first_append
+#print axioms ColumnMagnitude.last_append
+#print axioms ColumnMagnitude.aggregate
+#print axioms ColumnMagnitude.reduce
+#print axioms ColumnMagnitude.cut
+#print axioms ColumnMagnitude.sign
+#print axioms ColumnMagnitude.inverted
+#print axioms ColumnMagnitude.negative
+#print axioms ColumnMagnitude.inverted_top
+#print axioms ColumnMagnitude.height
+#print axioms ColumnMagnitude.extent
+#print axioms ColumnMagnitude.below
+#print axioms ColumnMagnitude.flip
+#print axioms ColumnMagnitude.borrow
+#print axioms ColumnMagnitude.load_positive
+#print axioms ColumnMagnitude.load_negative
+#print axioms ColumnMagnitude.window
+
+#print axioms ColumnRepair.empty
+#print axioms ColumnRepair.omitted
+#print axioms ColumnRepair.exact
+#print axioms ColumnRepair.bound
+#print axioms ColumnRepair.sum
+#print axioms ColumnRepair.stable
+#print axioms ColumnRepair.selective
+#print axioms ColumnRepair.checkpoint
+#print axioms ColumnRepair.history
+#print axioms ColumnRepair.width_witness
+
+#print axioms ColumnPrices.diagonal
+#print axioms ColumnPrices.room
+#print axioms ColumnPrices.square_cost
+#print axioms ColumnPrices.price
+#print axioms ColumnPrices.uncut
+#print axioms ColumnPrices.gauss_price
+#print axioms ColumnPrices.required
+#print axioms ColumnPrices.share
+#print axioms ColumnPrices.visits
+#print axioms ColumnPrices.checkpoint
+#print axioms ColumnPrices.split_wins
+#print axioms ColumnPrices.first_win
+#print axioms ColumnPrices.no_cut
+#print axioms ColumnPrices.progress
+#print axioms ColumnPrices.replay
+#print axioms ColumnPrices.partial_wins
+#print axioms ColumnPrices.all_repaired
+#print axioms ColumnPrices.imbalance
+#print axioms ColumnPrices.edges
+#print axioms ColumnPrices.removed
+#print axioms ColumnPrices.trajectory
+#print axioms ColumnPrices.completeTarget
+#print axioms ColumnPrices.passBound
+
+#print axioms ColumnFit.leastSquares
+#print axioms ColumnFit.band
+
+#print axioms HostFive.signed
+#print axioms HostFive.half
+#print axioms HostFive.formula
+#print axioms HostFive.conventional
+#print axioms HostFive.correcting
+#print axioms HostFive.sameScan
+#print axioms HostFive.away
+#print axioms HostFive.positiveLow
+#print axioms HostFive.squareFits
+#print axioms HostFive.slopeFits
+#print axioms HostFive.commonShift
+#print axioms HostFive.wins
+
+#print axioms ServiceCost.lastChunk
+#print axioms ServiceCost.publication
+#print axioms ServiceCost.reconciles
+#print axioms ServiceCost.hidden
+#print axioms ServiceCost.deferred
+#print axioms ServiceCost.observedOnly
+#print axioms ServiceCost.coherent
+#print axioms ServiceCost.history
+#print axioms ServiceCost.exactlyOnce
+#print axioms ServiceCost.separated
+#print axioms ServiceCost.incumbent
+#print axioms ServiceCost.change
+#print axioms ServiceCost.objective
+#print axioms ServiceCost.viewFive
+
+#print axioms PixelBlocks.magnitude
+#print axioms PixelBlocks.sum
+#print axioms PixelBlocks.product
+#print axioms PixelBlocks.append
+#print axioms PixelBlocks.bound
+#print axioms PixelBlocks.leaf
+#print axioms PixelBlocks.join
+#print axioms PixelBlocks.evaluate
+#print axioms PixelBlocks.scalar
+#print axioms PixelBlocks.rebase
+#print axioms PixelBlocks.trim
+#print axioms PixelBlocks.sticky
+#print axioms PixelBlocks.checked
+#print axioms PixelBlocks.firstEscape
+#print axioms PixelBlocks.coordinate
+
+#print axioms PixelUpper.upper
+#print axioms PixelUpper.least
+#print axioms PixelUpper.carry
+#print axioms PixelUpper.shifted
+#print axioms PixelUpper.normalize
+#print axioms PixelUpper.head
+#print axioms PixelUpper.multiply
+#print axioms PixelUpper.add
+#print axioms PixelUpper.order
+#print axioms PixelUpper.compare
+#print axioms PixelUpper.axis
+#print axioms PixelUpper.square
+#print axioms PixelUpper.norm
+#print axioms PixelUpper.outside
 
 end FractalSharkProofs.ReferenceOrbit.GPU.Research

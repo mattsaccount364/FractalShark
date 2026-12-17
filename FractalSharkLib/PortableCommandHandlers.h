@@ -15,6 +15,7 @@
 
 class Fractal;
 enum class FeatureFinderMode;
+enum class NRInnerLoopBackend;
 enum class RenderAlgorithmEnum : uint32_t;
 
 namespace FractalShark {
@@ -107,9 +108,7 @@ private:
     void OnFeatureFinderZoom();
     void OnFeatureFinderClear();
     void OnFeatureFinderResume();
-    void OnNrInnerLoopGpu();
-    void OnNrInnerLoopCpu();
-    void OnNrInnerLoopCpuSt();
+    void OnNrInnerLoop(NRInnerLoopBackend backend);
 
     void OnStandardView();
     void OnSelectBuiltInView(size_t oneBasedIndex);

@@ -275,7 +275,7 @@ FeatureFinderOrchestrator::ZoomToFoundFeature(FeatureSummary &feature,
         auto featureFinder = std::make_unique<FeatureFinder<IterType, T, PExtras>>();
 
         if (!featureFinder->RefinePeriodicPoint_HighPrecision(
-                feature, m_NRInnerLoopBackend, checkpointSavePolicy)) {
+                feature, m_NRInnerLoopBackend, !m_Fractal.GpuBypassed(), checkpointSavePolicy)) {
             return false;
         }
 

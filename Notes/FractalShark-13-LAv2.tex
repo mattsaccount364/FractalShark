@@ -1496,9 +1496,10 @@ continues the scalar loop. The loop structure avoids a new LA
 search at each reset as discussed in \cref{subsec:la-v3-simt}.
 
 \paragraph{Repeats in finite arithmetic.}
-For plain and HDR binary32 and binary64, the transform loop of
-\cref{sec:attractor-transform} can omit complete cycles of its
-finite arithmetic. The first checkpoint follows 256 successful
+The transform loop of \cref{sec:attractor-transform} can omit
+complete cycles of its finite arithmetic for plain and HDR binary32
+and binary64. The uncompressed HDR 2x32 renderer with a 32-bit
+iteration counter also uses this rule. The first checkpoint follows 256 successful
 returns. Each later accepted return compares the transformed state
 with the checkpoint before replacing it at a power of two. A match
 requires finite identical component bits, including signs of zero
@@ -1506,9 +1507,11 @@ and any stored exponent. At return \(i\), a repeat of return \(j<i\)
 allows the remaining \(N-i\) returns to be reduced to
 \((N-i)\bmod(i-j)\), where \(N\) is the transform fuel in returns.
 The count includes the skipped complete cycles. The displacement is
-decoded only after the residual calls. Double-float formats retain
-the original loop. \Cref{subsec:la-v3-online} gives the equivalence
-argument and its arithmetic assumptions.
+decoded only after the residual calls. The HDR 2x32 key includes
+the shared exponent and both words of both components. The remaining
+double-float variants execute every return.
+\Cref{subsec:la-v3-online,subsec:proof-la-pair} give the equivalence
+arguments and their arithmetic assumptions.
 
 For example, suppose returns 256 and 261 have identical accepted
 states and $N=284$. The remaining 23 returns comprise four complete
@@ -1530,8 +1533,8 @@ without reconstructing the candidate or forming either squared norm.
 It uses the loaded components in registers and leaves the sequential
 reader at its new position. No table entry or warp vote is added.
 The two mantissa formats share the same template and retain their
-selected precision throughout. Plain formats and HDR double-float
-execute both original checks.
+selected precision throughout. Plain formats execute both original
+checks.
 
 Let $Z$ be the loaded successor and $u$ the new deviation. For
 nonzero supported components let $e$ and $f$ denote the largest
@@ -1554,6 +1557,16 @@ conventions. Zero components and unsupported inputs take the ordinary
 path, which also handles the final reference sample. The optimization
 preserves the decisions of the scalar evaluator under the stated
 assumptions. Errors accumulated before handoff remain possible.
+
+For uncompressed HDR 2x32 and a 32-bit iteration counter, the same
+exponent separation can also avoid both squared norms. The separate
+\code{SkipPair} guard checks the stored leading words, nonzero
+normalization bins and low-word magnitudes before comparing
+exponents. Each low word must have magnitude at most \(2^{-20}\)
+in mantissa units. The proof in \cref{subsec:proof-la-pair} allows
+for the resulting uncertainty at the bin edges. A failed guard or
+a terminal sample retains the ordinary decision. The displacement
+update always uses both words.
 
 All six GPU arithmetic formats share this traversal with both
 iteration widths and optional reference compression. The renderer

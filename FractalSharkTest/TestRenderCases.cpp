@@ -205,7 +205,7 @@ Execute(const RenderCase &test)
     const bool useGpu = test.AutoGpu ||
                         (test.Algorithm.Algorithm != RenderAlgorithmEnum::AUTO &&
                          test.Algorithm.Gpu == RequiresGpu::Yes) ||
-                        test.Reference == RefOrbitCalc::PerturbationAlg::GPU;
+                        RefOrbitCalc::IsGpuReference(test.Reference);
     Fractal fractal{static_cast<int>(MatrixDimension()),
                     static_cast<int>(MatrixDimension()),
                     nullptr,

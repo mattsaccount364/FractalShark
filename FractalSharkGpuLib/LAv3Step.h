@@ -68,13 +68,24 @@ template <class I, class Complex> struct AtCycle {
     Complex Checkpoint{};
     I Saved{};
 
+    CUDA_CRAP bool
+    Matches(const Complex &state) const
+    {
+        const auto same = [](float x, float y) { return SameFinite(x, y); };
+        if constexpr (requires { state.SamePairWords(Checkpoint, same); }) {
+            return state.SamePairWords(Checkpoint, same);
+        } else {
+            return SameFinite(state.getRe(), Checkpoint.getRe()) &&
+                   SameFinite(state.getIm(), Checkpoint.getIm());
+        }
+    }
+
     CUDA_CRAP I
     SkipReturns(I done, I limit, const Complex &state)
     {
         if (done < Warmup || Saved == limit)
             return 0;
-        if (Saved && SameFinite(state.getRe(), Checkpoint.getRe()) &&
-            SameFinite(state.getIm(), Checkpoint.getIm())) {
+        if (Saved && Matches(state)) {
             const I period = done - Saved;
             const I remaining = limit - done;
             Saved = limit;
@@ -144,9 +155,15 @@ Traverse(const TableType &table, I limit, const Complex &dc, I &count, I &cursor
             const auto &row = table.Row(stage, slot);
             const auto &info = row.GetLAi();
             const I length = info.StepLength;
+            // The diagnostics table observes the same row fetch as the
+            // renderer. The ordinary table has no instrumentation methods.
+            if constexpr (requires { table.Attempt(stage, slot); })
+                table.Attempt(stage, slot);
             // Subtraction keeps the fuel check valid near the counter maximum.
             if (!length || length > limit - count ||
                 FractalShark::LA::IsThresholdExceeded(dc, row.LAThresholdC)) {
+                if constexpr (requires { table.RejectLimit(true); })
+                    table.RejectLimit(!length || length > limit - count);
                 slot = info.NextStageLAIndex;
                 break;
             }
@@ -159,6 +176,8 @@ Traverse(const TableType &table, I limit, const Complex &dc, I &count, I &cursor
                 return row.Prepare(delta);
             }();
             if (step.unusable) {
+                if constexpr (requires { table.RejectDelta(); })
+                    table.RejectDelta();
                 slot = info.NextStageLAIndex;
                 break;
             }
@@ -185,6 +204,8 @@ Traverse(const TableType &table, I limit, const Complex &dc, I &count, I &cursor
                 HdrReduce(deltaNorm);
                 reset = HdrCompareToBothPositiveReducedLT(norm, deltaNorm);
             }
+            if constexpr (requires { table.Accepted(stage, reset); })
+                table.Accepted(stage, reset);
             if (reset) {
                 delta = value;
                 slot = 0;
@@ -256,8 +277,33 @@ Classify(const HDRFloat<M> &zx, const HDRFloat<M> &zy, const HDRFloat<M> &dx, co
     return f + 3 <= e ? Decision::Skip : Decision::Close;
 }
 
-// UnscreenedTailPolicy supplies the differential control. The production
-// instantiation only enables the shortcut for the two native HDR mantissas.
+// PairScreen.Pass tests the stored words. Copying a CudaDblflt by
+// value would renormalize the head and tail before testing the guard.
+template <class Base> struct WithPairScreen : Base {
+    template <class PairNumber>
+    static CUDA_CRAP bool
+    SkipPair(const PairNumber &zx, const PairNumber &zy, const PairNumber &dx, const PairNumber &dy)
+    {
+        const auto bin = [](const PairNumber &a) {
+            constexpr int floor = -(1 << 26);
+            constexpr float tailLimit = 0x1p-20f;
+            const auto &m = a.mantissa.d;
+            const int exponent = a.getExp();
+            if (exponent < floor || exponent > 3 || !(fabsf(m.tail) <= tailLimit))
+                return -128;
+            return FractalShark::LAv3::MantissaBin(m.head);
+        };
+        const int x = bin(zx), y = bin(zy);
+        if (x < -1 || x > 0 || y < -1 || y > 0 || bin(dx) != 0 || bin(dy) != 0)
+            return false;
+        const int ex = zx.getExp() + x, ey = zy.getExp() + y;
+        const int e = ex > ey ? ex : ey;
+        const int f = dx.getExp() > dy.getExp() ? dx.getExp() : dy.getExp();
+        return e <= 2 && f + 3 <= e;
+    }
+};
+
+// The native and paired mantissa shortcuts have separate guards.
 template <class Policy, class Orbit, class IterType, class T>
 CUDA_CRAP inline void
 ScalarTail(Orbit &orbit,
@@ -296,7 +342,17 @@ ScalarTail(Orbit &orbit,
                 T::custom_perturb2(deltaX, deltaY, oldX, tempSum2, oldY, tempSum1, offsetX, offsetY);
             }
             orbit.GetIterSeq(workspace);
-            if constexpr (Policy::ScreenTail && canScreen) {
+            if constexpr (requires { orbit.Predict(workspace, deltaX, deltaY, cursor); })
+                orbit.Predict(workspace, deltaX, deltaY, cursor);
+            if constexpr (requires { Policy::SkipPair(workspace.zx, workspace.zy, deltaX, deltaY); }) {
+                // The paired-mantissa path has separate representation
+                // and rounding hypotheses. Never bypass the terminal rebase.
+                if (cursor < orbit.GetCountOrbitEntries() - 1 &&
+                    Policy::SkipPair(workspace.zx, workspace.zy, deltaX, deltaY)) {
+                    ++count;
+                    continue;
+                }
+            } else if constexpr (Policy::ScreenTail && canScreen) {
                 // The workspace already contains the successor, including any
                 // compressed waypoint. The fast branch commits exactly this state.
                 if (cursor < orbit.GetCountOrbitEntries() - 1 &&
@@ -331,17 +387,30 @@ ScalarTail(Orbit &orbit,
                     deltaNormSquared = {deltaX * deltaX + deltaY * deltaY};
                 }
 
+                if constexpr (requires { orbit.Outcome(true); })
+                    orbit.Outcome(cursor < orbit.GetCountOrbitEntries() - 1 &&
+                                  !HdrCompareToBothPositiveReducedLT(normSquared, deltaNormSquared));
                 ++count;
                 if (count == limit)
                     break;
                 if (HdrCompareToBothPositiveReducedLT(normSquared, deltaNormSquared) ||
                     cursor >= orbit.GetCountOrbitEntries() - 1) {
+                    if constexpr (requires {
+                                      orbit.Record(true, count, cursor, offsetX, offsetY, oldX, oldY);
+                                  })
+                        orbit.Record(true, count - 1, cursor - 1, offsetX, offsetY, oldX, oldY);
                     cursor = 0;
                     deltaX = tempZX;
                     deltaY = tempZY;
                     workspace = {orbit, cursor};
                 }
             } else {
+                if constexpr (requires { orbit.Outcome(false); })
+                    orbit.Outcome(false);
+                if constexpr (requires {
+                                  orbit.Record(false, count, cursor, offsetX, offsetY, oldX, oldY);
+                              })
+                    orbit.Record(false, count, cursor - 1, offsetX, offsetY, oldX, oldY);
                 // The escaping attempt is excluded from the stored count.
                 break;
             }

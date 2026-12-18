@@ -5,8 +5,13 @@ import FractalSharkProofs.ReferenceOrbit.LAv3Attribution
 import FractalSharkProofs.ReferenceOrbit.LAv3JetGuard
 import FractalSharkProofs.ReferenceOrbit.LAv3JetRoute
 import FractalSharkProofs.ReferenceOrbit.LAv3Leases
+import FractalSharkProofs.ReferenceOrbit.LAv3HostCache
+import FractalSharkProofs.ReferenceOrbit.LAv3PairOps
 import FractalSharkProofs.ReferenceOrbit.LAv3ReuseBudget
 import FractalSharkProofs.ReferenceOrbit.LAv3Rebuild
+import FractalSharkProofs.ReferenceOrbit.LAv3ATContract
+import FractalSharkProofs.ReferenceOrbit.LAv3ATLedger
+import FractalSharkProofs.ReferenceOrbit.LAv3ATMetrics
 
 namespace FractalSharkProofs.ReferenceOrbit.LAv3
 
@@ -175,5 +180,92 @@ example :
 #print axioms Rebuild.count
 #print axioms Rebuild.floor
 #print axioms Rebuild.gain
+
+-- One worker still holds the first v3 image after another has detached
+-- and rebuilt an identical table. Only a completed replacement may draw.
+example :
+    let q : Reuse.Config := ⟨true,true,⟨-9,-11⟩,0,1⟩
+    let a := HostCache.assign ⟨0,fun _ => none⟩ ⟨1,some q⟩
+    let b := HostCache.change a.1 a.2 none false
+    let c := HostCache.change b.1 b.2 (some q) false
+    let same := HostCache.change c.1 c.2 (some q) false
+    a.2.image = c.2.image ∧ a.2.serial = 1 ∧ b.2.serial = 2 ∧ c.2.serial = 3 ∧
+    same.2.serial = 3 ∧ HostCache.upload (some a.2) c.2 false = none ∧
+    HostCache.upload (some b.2) c.2 true = some c.2 := by decide +kernel
+
+#print axioms HostCache.coverage
+#print axioms HostCache.prepared
+#print axioms HostCache.orphan
+#print axioms HostCache.issue
+#print axioms HostCache.unique
+#print axioms HostCache.replace
+#print axioms HostCache.drawable
+#print axioms HostCache.failed
+#print axioms HostCache.detach_rebuild
+#print axioms PairOps.one
+#print axioms PairOps.renorm
+#print axioms PairOps.twoSum
+#print axioms PairOps.multiply
+#print axioms PairOps.add
+#print axioms PairOps.discarded
+#print axioms PairOps.combine
+#print axioms PairOps.products
+#print axioms PairOps.budget
+#print axioms PairOps.decisions
+#print axioms PairOps.identical
+
+-- The constructor examples cover a real coefficient, a head carry,
+-- the sharp residual tie, a subnormal copy, and range rejection.
+-- StudyAT also checks every component of each saved AT section.
+set_option maxHeartbeats 2000000 in
+example :
+    ATDyadic.predict 0xbff0e441d5e1da47 =
+      some ⟨0xbff0e441d5e1da47,0xbff0e441e0000000,0x3e643c4b80000000⟩ ∧
+    ATDyadic.signedUlps ⟨0xbff0e441d5e1da47,0xbff0e441e0000000,0x3e643c4b80000000⟩ =
+      some 7 ∧
+    ATDyadic.predict 0x3ff0000010000001 =
+      some ⟨0x3ff0000010000001,0x3ff0000000000000,0x3e70000000000000⟩ ∧
+    ATDyadic.predict 0x47f0000000000000 = none := by decide +kernel
+
+#print axioms ATGrid.nearest
+#print axioms ATGrid.word
+#print axioms ATGrid.optimal
+#print axioms ATGrid.sharp
+#print axioms ATGrid.eight
+#print axioms ATGrid.subtraction
+#print axioms ATGrid.tiny
+#print axioms ATGrid.separated
+#print axioms ATGrid.renormalize
+#print axioms ATGrid.recopy
+#print axioms ATGrid.hdr_fits
+#print axioms ATGrid.total
+#print axioms ATGrid.rejected
+#print axioms ATGrid.constructor_result
+#print axioms ATGrid.shared
+#print axioms ATGrid.through_double
+#print axioms ATGrid.double_midpoint
+#print axioms ATGrid.tight
+#print axioms ATGrid.carry
+#print axioms ATGrid.extremes
+#print axioms ATBias.grouped
+#print axioms ATBias.inward
+#print axioms ATBias.disk
+#print axioms ATBias.accumulate
+#print axioms ATBias.unavoidable
+#print axioms ATBias.projected
+#print axioms ATBias.view28_loss
+#print axioms ATLedger.local_step
+#print axioms ATLedger.local_join
+#print axioms ATLedger.ratio
+#print axioms ATLedger.normalized_B
+#print axioms ATLedger.two_factors
+#print axioms ATLedger.factor
+#print axioms ATLedger.undo
+#print axioms ATLedger.reciprocal
+#print axioms ATLedger.bits
+#print axioms ATLedger.disk_step
+#print axioms ATLedger.serial_price
+#print axioms ATLedger.extra_pass
+#print axioms ATLedger.sticky_price
 
 end FractalSharkProofs.ReferenceOrbit.LAv3

@@ -30,10 +30,6 @@ NRInnerLoopBackend SelectBackend(uint64_t period,
                                  bool gpuAvailable,
                                  size_t logicalProcessors);
 
-struct RefinementPlan {
-    NRInnerLoopBackend Backend;
-    bool Automatic;
-};
 } // namespace FractalShark::Newton
 
 enum class NRCheckpointSavePolicy { Save, PreserveExisting };

@@ -387,38 +387,23 @@ FeatureFinderOrchestrator::ResumeFromCheckpoint()
         return false;
     }
 
-    const bool checkpointComplete = ckpt.phase == NRCheckpointPhase::Complete;
     FractalSharkLog::LogLine(__FILE__, __LINE__)
         << "Resuming NR refinement: period=" << ckpt.period << " prec(bits)=" << ckpt.coord_prec
         << " iter=" << ckpt.iteration << " phase=" << NRCheckpointPhaseName(ckpt.phase)
-        << " innerIter=" << ckpt.innerIteration
-        << (checkpointComplete ? "; complete checkpoint uses c_* coordinates."
-                               : "; feature seed uses cand_* coordinates.");
+        << " innerIter=" << ckpt.innerIteration;
 
-    // Keep resumed radius invariants separate: constructor/search radius is linear,
-    // candidate.sqrRadius_hp is squared for Phase B, and intrinsicRadius drives final zoom.
-    const HighPrecision &featureX = checkpointComplete ? ckpt.c_re : ckpt.cand_re;
-    const HighPrecision &featureY = checkpointComplete ? ckpt.c_im : ckpt.cand_im;
+    // A completed file supplies a proposal, never a verified FeatureSummary.
+    // Phase B reopens it with the original seed and squared search radius.
+    // The intrinsic radius controls only the destination zoom.
     auto fs = std::make_unique<FeatureSummary>(
-        featureX, featureY, ckpt.intrinsicRadius, FeatureFinderMode::Direct);
-
-    HDRFloat<double> residual2{}; // not stored in checkpoint, use default
-
-    if (!checkpointComplete) {
-        fs->SetCandidate(ckpt.cand_re,
-                         ckpt.cand_im,
-                         (IterTypeFull)ckpt.period,
-                         residual2,
-                         ckpt.sqrRadius,
-                         ckpt.scaleExp2,
-                         ckpt.coord_prec);
-    }
-
-    // Set intrinsic radius so ComputeZoomFactor works correctly
-    fs->SetFound(featureX, featureY, (IterTypeFull)ckpt.period, residual2, ckpt.intrinsicRadius);
-    if (checkpointComplete) {
-        fs->SetRefined();
-    }
+        ckpt.cand_re, ckpt.cand_im, ckpt.intrinsicRadius, FeatureFinderMode::Direct);
+    fs->SetCandidate(ckpt.cand_re,
+                     ckpt.cand_im,
+                     ckpt.period,
+                     HDRFloat<double>{},
+                     ckpt.sqrRadius,
+                     ckpt.scaleExp2,
+                     ckpt.coord_prec);
     fs->SetNumIterationsAtFind(ckpt.numIterationsAtFind);
 
     // Save current iteration settings so we can restore them if NR fails/aborts.
@@ -432,15 +417,17 @@ FeatureFinderOrchestrator::ResumeFromCheckpoint()
     }
     m_Fractal.SetNumIterations<IterTypeFull>(ckpt.numIterationsAtFind);
 
-    m_FeatureSummaries.clear();
-    m_FeatureSummaries.emplace_back(std::move(fs));
-
-    // Non-complete checkpoints still refine through the checkpoint-aware NR path.
-    // Complete checkpoints have no candidate, so ZoomToFoundFeature only recenters and renders.
-    auto *feature = m_FeatureSummaries.back().get();
-    const HighPrecision z = feature->ComputeZoomFactor(m_Fractal.m_Ptz);
-    const bool ok = ZoomToFoundFeature(*feature, &z);
-
+    // Keep the currently displayed feature on rejection. A completed file
+    // stays read-only even if recovering it requires another solve.
+    const HighPrecision z = fs->ComputeZoomFactor(m_Fractal.m_Ptz);
+    const auto policy = ckpt.phase == NRCheckpointPhase::Complete
+                            ? NRCheckpointSavePolicy::PreserveExisting
+                            : NRCheckpointSavePolicy::Save;
+    const bool ok = ZoomToFoundFeature(*fs, &z, policy);
+    if (ok) {
+        m_FeatureSummaries.clear();
+        m_FeatureSummaries.emplace_back(std::move(fs));
+    }
     if (!ok) {
         // NR aborted or failed — restore iteration settings to pre-resume values.
         m_Fractal.SetIterType(savedIterType);

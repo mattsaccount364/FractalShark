@@ -417,8 +417,10 @@ EvaluateCriticalOrbitAndDerivs_GPU(const mpf_t cReal,
             reusable ? OrbitTables::Reuse : OrbitTables::Fresh,
             externalLaunchParams.Arithmetic);
         if (plan.Blocks) {
-            if (measurements)
+            if (measurements) {
+                measurements->Arithmetic = Columns::Product::Complete;
                 measurements->TablesNs += tableTimer.LapNs();
+            }
             NewtonObservationTimer sessionTimer{measurements};
             auto real = std::make_unique<HpSharkFloat<SharkFloatParams>>();
             auto imag = std::make_unique<HpSharkFloat<SharkFloatParams>>();
@@ -470,8 +472,10 @@ EvaluateCriticalOrbitAndDerivs_GPU(const mpf_t cReal,
         }
         prepared = entry->Prepared.get();
     }
-    if (measurements)
+    if (measurements) {
+        measurements->Arithmetic = Columns::Product::Transform;
         measurements->TablesNs += tableTimer.LapNs();
+    }
     return EvaluateCriticalOrbitAndDerivs_GPU<SharkFloatParams>(cReal,
                                                                 cImag,
                                                                 period,

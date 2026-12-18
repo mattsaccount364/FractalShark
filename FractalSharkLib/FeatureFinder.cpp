@@ -23,6 +23,7 @@
 #include "PerturbationResults.h"
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <cmath>
@@ -402,7 +403,9 @@ WriteNRCheckpoint(const NRCheckpointParams &p)
 
     f << "previewZoom: " << ComputeCheckpointPreviewZoom(p) << "\n";
 
-    if (p.diag.activePrecisionBits) {
+    // CPU recovery has no active GPU window. Preserve its full-width
+    // derivative flag as well, so a partial continuation can be checked.
+    if (p.diag.activePrecisionBits || p.diag.fullPrecisionRecovery) {
         f << "activePrecisionBits: " << p.diag.activePrecisionBits << "\n"
           << "fullPrecisionRecovery: " << static_cast<unsigned>(p.diag.fullPrecisionRecovery) << "\n";
     }
@@ -770,6 +773,20 @@ ReadCheckpointPhase(std::ifstream &f)
                              "; refusing to resume or overwrite it.");
 }
 
+// The stored index is zero-based in the main loop. A final or
+// completed checkpoint can also name the first step beyond that loop.
+constexpr uint32_t MaxPolishIterations = 32;
+constexpr mp_bitcnt_t FinalGuardBits = 4 * 32;
+constexpr mp_bitcnt_t MaxPolishBits = (std::numeric_limits<int>::max)() / 2;
+
+static mp_bitcnt_t
+GuardedPolishBits(mp_bitcnt_t bits, bool gpu)
+{
+    const mp_bitcnt_t ceiling =
+        gpu ? MaxSupportedLimbCount * 32 : (std::numeric_limits<mp_bitcnt_t>::max)();
+    return bits <= ceiling - FinalGuardBits ? bits + FinalGuardBits : bits;
+}
+
 struct NRCheckpointHeader {
     uint64_t period;
     mp_bitcnt_t coordPrec;
@@ -787,6 +804,13 @@ ReadNRCheckpointHeader(std::ifstream &f)
     ReadRequiredField(f, "scaleExp2", header.scaleExp2);
     ReadRequiredField(f, "iteration", header.iteration);
     header.phase = ReadCheckpointPhase(f);
+    if (!header.period)
+        ThrowInvalidCheckpointField("period");
+    if (!header.coordPrec || header.coordPrec > MaxPolishBits)
+        ThrowInvalidCheckpointField("coord_prec");
+    if (header.iteration > MaxPolishIterations ||
+        (header.iteration == MaxPolishIterations && header.phase == NRCheckpointPhase::Main))
+        ThrowInvalidCheckpointField("iteration");
     return header;
 }
 
@@ -840,6 +864,30 @@ ReadOptionalCheckpointDiagnostics(std::ifstream &f, DiagnosticState &diag)
     }
 }
 
+// A zero active width identifies a CPU or legacy checkpoint. A nonzero
+// width records a GPU pass. Validate the saved regime before adapting it
+// to the requested backend, including when a recovery is already underway.
+static void
+ValidateCheckpointWidths(const NRCheckpointHeader &header,
+                         mp_bitcnt_t derivative,
+                         const DiagnosticState &diag)
+{
+    const auto target = header.coordPrec;
+    if (!derivative || derivative > GuardedPolishBits(target, false))
+        ThrowInvalidCheckpointField("deriv_prec");
+    const auto saved = diag.activePrecisionBits;
+    if (saved == 0)
+        return;
+    const auto minimum =
+        diag.fullPrecisionRecovery ? target : FractalShark::Newton::FirstPassBits(target);
+    const bool valid = header.phase == NRCheckpointPhase::Main
+                           ? minimum <= saved && saved <= target
+                           : saved == target || (header.phase == NRCheckpointPhase::Final &&
+                                                 saved == GuardedPolishBits(target, true));
+    if (!valid)
+        ThrowInvalidCheckpointField("activePrecisionBits");
+}
+
 static void
 ValidateExistingNRCheckpointPhase()
 {
@@ -851,20 +899,20 @@ ValidateExistingNRCheckpointPhase()
 }
 
 // Reads checkpoint with label verification on every field.
-// Returns true if the checkpoint matches expected_period/expected_prec.
+// Returns true if the checkpoint matches expectedPeriod/expectedPrec.
 static bool
 TryReadNRCheckpointWithInner(mpf_complex &c,
                              const mpf_complex &expectedCandidate,
                              const mpf_t expectedRadius,
-                             uint64_t expected_period,
-                             mp_bitcnt_t expected_prec,
-                             uint32_t &out_iteration,
+                             uint64_t expectedPeriod,
+                             mp_bitcnt_t expectedPrec,
+                             uint32_t &outIteration,
                              InnerLoopCheckpointData &inner,
-                             mpf_complex &out_z,
-                             mpf_complex &out_dzdc,
-                             HDRFloat<double> &out_d2r,
-                             HDRFloat<double> &out_d2i,
-                             DiagnosticState &out_diag)
+                             mpf_complex &outZ,
+                             mpf_complex &outDerivative,
+                             HDRFloat<double> &outD2r,
+                             HDRFloat<double> &outD2i,
+                             DiagnosticState &outDiag)
 {
     std::ifstream f;
     if (!OpenExistingNRCheckpoint(f))
@@ -872,32 +920,32 @@ TryReadNRCheckpointWithInner(mpf_complex &c,
 
     const NRCheckpointHeader header = ReadNRCheckpointHeader(f);
 
-    mp_exp_t exp_re, exp_im;
-    std::string digits_re, digits_im;
-    ReadRequiredMpfField(f, "c_re", exp_re, digits_re);
-    ReadRequiredMpfField(f, "c_im", exp_im, digits_im);
+    mp_exp_t realExp, imagExp;
+    std::string realDigits, imagDigits;
+    ReadRequiredMpfField(f, "c_re", realExp, realDigits);
+    ReadRequiredMpfField(f, "c_im", imagExp, imagDigits);
 
-    mp_exp_t candidateRealExp, candidateImagExp, radiusExp, skip_exp;
-    std::string candidateRealDigits, candidateImagDigits, radiusDigits, skip_str;
+    mp_exp_t candidateRealExp, candidateImagExp, radiusExp, skipExp;
+    std::string candidateRealDigits, candidateImagDigits, radiusDigits, skipStr;
     ReadRequiredMpfField(f, "cand_re", candidateRealExp, candidateRealDigits);
     ReadRequiredMpfField(f, "cand_im", candidateImagExp, candidateImagDigits);
     ReadRequiredMpfField(f, "sqrRadius", radiusExp, radiusDigits);
-    ReadRequiredMpfField(f, "intrinsicRadius", skip_exp, skip_str);
+    ReadRequiredMpfField(f, "intrinsicRadius", skipExp, skipStr);
 
-    uint64_t skip_numIters;
-    ReadRequiredField(f, "numIterationsAtFind", skip_numIters);
+    uint64_t skipNumIters;
+    ReadRequiredField(f, "numIterationsAtFind", skipNumIters);
 
     uint64_t innerIter = 0;
     mp_bitcnt_t derivPrec;
     ReadRequiredField(f, "innerIteration", innerIter);
     ReadRequiredField(f, "deriv_prec", derivPrec);
 
-    mp_exp_t z_exp_re, z_exp_im, dz_exp_re, dz_exp_im;
-    std::string z_d_re, z_d_im, dz_d_re, dz_d_im;
-    ReadRequiredMpfField(f, "z_re", z_exp_re, z_d_re);
-    ReadRequiredMpfField(f, "z_im", z_exp_im, z_d_im);
-    ReadRequiredMpfField(f, "dzdc_re", dz_exp_re, dz_d_re);
-    ReadRequiredMpfField(f, "dzdc_im", dz_exp_im, dz_d_im);
+    mp_exp_t zRealExp, zImagExp, dRealExp, dImagExp;
+    std::string zRealDigits, zImagDigits, dRealDigits, dImagDigits;
+    ReadRequiredMpfField(f, "z_re", zRealExp, zRealDigits);
+    ReadRequiredMpfField(f, "z_im", zImagExp, zImagDigits);
+    ReadRequiredMpfField(f, "dzdc_re", dRealExp, dRealDigits);
+    ReadRequiredMpfField(f, "dzdc_im", dImagExp, dImagDigits);
 
     HDRFloat<double> d2r, d2i;
     ReadRequiredHdrField(f, "d2r", d2r);
@@ -906,16 +954,17 @@ TryReadNRCheckpointWithInner(mpf_complex &c,
     DiagnosticState diag;
     ReadOptionalCheckpointDiagnostics(f, diag);
 
-    if (header.period != expected_period || header.coordPrec != expected_prec)
+    if (header.period != expectedPeriod || header.coordPrec != expectedPrec)
         return false;
 
     if (innerIter > header.period)
         ThrowInvalidCheckpointField("innerIteration");
+    ValidateCheckpointWidths(header, derivPrec, diag);
 
     const auto matchesMpf =
-        [expected_prec](
+        [expectedPrec](
             const std::string &digits, mp_exp_t exponent, mpf_srcptr expected, const char *label) {
-            HighPrecision parsed{HighPrecision::SetPrecision::True, expected_prec};
+            HighPrecision parsed{HighPrecision::SetPrecision::True, expectedPrec};
             const std::string value = ReconstructMpfString(digits, exponent);
             if (mpf_set_str(parsed.backend(), value.c_str(), 10) != 0)
                 ThrowInvalidCheckpointField(label);
@@ -934,18 +983,18 @@ TryReadNRCheckpointWithInner(mpf_complex &c,
                 ThrowInvalidCheckpointField(label);
         };
 
-    setMpf(c.re, digits_re, exp_re, "c_re");
-    setMpf(c.im, digits_im, exp_im, "c_im");
-    setMpf(out_z.re, z_d_re, z_exp_re, "z_re");
-    setMpf(out_z.im, z_d_im, z_exp_im, "z_im");
-    setMpf(out_dzdc.re, dz_d_re, dz_exp_re, "dzdc_re");
-    setMpf(out_dzdc.im, dz_d_im, dz_exp_im, "dzdc_im");
+    setMpf(c.re, realDigits, realExp, "c_re");
+    setMpf(c.im, imagDigits, imagExp, "c_im");
+    setMpf(outZ.re, zRealDigits, zRealExp, "z_re");
+    setMpf(outZ.im, zImagDigits, zImagExp, "z_im");
+    setMpf(outDerivative.re, dRealDigits, dRealExp, "dzdc_re");
+    setMpf(outDerivative.im, dImagDigits, dImagExp, "dzdc_im");
 
-    out_iteration = header.iteration;
+    outIteration = header.iteration;
     inner = {innerIter, derivPrec, header.phase};
-    out_d2r = d2r;
-    out_d2i = d2i;
-    out_diag = diag;
+    outD2r = d2r;
+    outD2i = d2i;
+    outDiag = diag;
 
     return true;
 }
@@ -968,15 +1017,15 @@ ReadFullNRCheckpoint(NRCheckpointData &out)
     out.innerIteration = 0;
     out.diag = {};
 
-    mp_exp_t exp_cre, exp_cim, exp_candre, exp_candim, exp_rad, exp_ir;
-    std::string d_cre, d_cim, d_candre, d_candim, d_rad, d_ir;
+    mp_exp_t realExp, imagExp, seedRealExp, seedImagExp, radiusExp, intrinsicExp;
+    std::string realDigits, imagDigits, seedRealDigits, seedImagDigits, radiusDigits, intrinsicDigits;
 
-    ReadRequiredMpfField(f, "c_re", exp_cre, d_cre);
-    ReadRequiredMpfField(f, "c_im", exp_cim, d_cim);
-    ReadRequiredMpfField(f, "cand_re", exp_candre, d_candre);
-    ReadRequiredMpfField(f, "cand_im", exp_candim, d_candim);
-    ReadRequiredMpfField(f, "sqrRadius", exp_rad, d_rad);
-    ReadRequiredMpfField(f, "intrinsicRadius", exp_ir, d_ir);
+    ReadRequiredMpfField(f, "c_re", realExp, realDigits);
+    ReadRequiredMpfField(f, "c_im", imagExp, imagDigits);
+    ReadRequiredMpfField(f, "cand_re", seedRealExp, seedRealDigits);
+    ReadRequiredMpfField(f, "cand_im", seedImagExp, seedImagDigits);
+    ReadRequiredMpfField(f, "sqrRadius", radiusExp, radiusDigits);
+    ReadRequiredMpfField(f, "intrinsicRadius", intrinsicExp, intrinsicDigits);
 
     ReadRequiredField(f, "numIterationsAtFind", out.numIterationsAtFind);
 
@@ -989,12 +1038,12 @@ ReadFullNRCheckpoint(NRCheckpointData &out)
         return hp;
     };
 
-    out.c_re = toHP(d_cre, exp_cre, "c_re");
-    out.c_im = toHP(d_cim, exp_cim, "c_im");
-    out.cand_re = toHP(d_candre, exp_candre, "cand_re");
-    out.cand_im = toHP(d_candim, exp_candim, "cand_im");
-    out.sqrRadius = toHP(d_rad, exp_rad, "sqrRadius");
-    out.intrinsicRadius = toHP(d_ir, exp_ir, "intrinsicRadius");
+    out.c_re = toHP(realDigits, realExp, "c_re");
+    out.c_im = toHP(imagDigits, imagExp, "c_im");
+    out.cand_re = toHP(seedRealDigits, seedRealExp, "cand_re");
+    out.cand_im = toHP(seedImagDigits, seedImagExp, "cand_im");
+    out.sqrRadius = toHP(radiusDigits, radiusExp, "sqrRadius");
+    out.intrinsicRadius = toHP(intrinsicDigits, intrinsicExp, "intrinsicRadius");
 
     mp_bitcnt_t derivPrec;
     mp_exp_t skipExp;
@@ -1002,6 +1051,8 @@ ReadFullNRCheckpoint(NRCheckpointData &out)
     HDRFloat<double> ignoredHdr;
 
     ReadRequiredField(f, "innerIteration", out.innerIteration);
+    if (out.innerIteration > header.period)
+        ThrowInvalidCheckpointField("innerIteration");
     ReadRequiredField(f, "deriv_prec", derivPrec);
     ReadRequiredMpfField(f, "z_re", skipExp, skipStr);
     ReadRequiredMpfField(f, "z_im", skipExp, skipStr);
@@ -1011,6 +1062,7 @@ ReadFullNRCheckpoint(NRCheckpointData &out)
     ReadRequiredHdrField(f, "d2i", ignoredHdr);
 
     ReadOptionalCheckpointDiagnostics(f, out.diag);
+    ValidateCheckpointWidths(header, derivPrec, out.diag);
 
     return true;
 }
@@ -1049,7 +1101,43 @@ DeleteNRCheckpoint()
 //   err = |step|^4 * |d2|^2 / |dzdc|^2
 //   stop when −ilogb(err) ≥ 2 * coord_prec
 // ------------------------------------------------------------
-enum class RefinementAttempt { Initial, Automatic, FullPrecisionRecovery };
+// The comparison is a private full-width MPIR proposal. It cannot open
+// a checkpoint, write a completed result or start a further comparison.
+enum class RefinementAttempt { Initial, FullPrecisionRecovery, Comparison };
+
+namespace {
+
+// The checkpoint reader, writer and backend can all fail after allocation.
+// Keep each group of equal-precision temporaries alive until its last user
+// (in particular the checkpoint writer) has stopped, including on exception.
+template <class Value, size_t Count> struct NewtonTemporaries {
+    std::array<Value, Count> m_Values;
+
+    explicit NewtonTemporaries(mp_bitcnt_t bits)
+    {
+        for (auto &value : m_Values) {
+            if constexpr (std::is_same_v<Value, mpf_complex>)
+                mpf_complex_init(value, bits);
+            else
+                mpf_init2(value, bits);
+        }
+    }
+
+    ~NewtonTemporaries()
+    {
+        for (auto &value : m_Values) {
+            if constexpr (std::is_same_v<Value, mpf_complex>)
+                mpf_complex_clear(value);
+            else
+                mpf_clear(value);
+        }
+    }
+
+    NewtonTemporaries(const NewtonTemporaries &) = delete;
+    NewtonTemporaries &operator=(const NewtonTemporaries &) = delete;
+};
+
+} // namespace
 
 template <typename IterType, typename T>
 static inline NRPolishResult
@@ -1066,24 +1154,19 @@ RefinePeriodicPoint(mpf_complex &cCoord,        // coordPrec in/out
                     NRCheckpointSavePolicy checkpointSavePolicy,
                     RefinementAttempt attempt)
 {
-    const bool certified = FractalShark::Newton::IsGpu(backend);
+    const bool gpu = FractalShark::Newton::IsGpu(backend);
     // A full-precision derivative alone cannot recover low bits lost in
     // the residual. Reevaluate both at four extra 32-bit words, including
     // on MPIR. The host addition also needs space for the low carry.
-    constexpr mp_bitcnt_t finalGuardBits = 4 * 32;
-    constexpr mp_bitcnt_t gpuMaximum = MaxSupportedLimbCount * 32;
-    const mp_bitcnt_t ceiling = certified ? gpuMaximum : (std::numeric_limits<mp_bitcnt_t>::max)();
-    const mp_bitcnt_t finalBits =
-        coordPrec <= ceiling - finalGuardBits ? coordPrec + finalGuardBits : coordPrec;
-    bool recovery = attempt == RefinementAttempt::FullPrecisionRecovery;
+    const mp_bitcnt_t finalBits = GuardedPolishBits(coordPrec, gpu);
+    const bool comparison = attempt == RefinementAttempt::Comparison;
+    bool recovery = attempt != RefinementAttempt::Initial;
     // A retry must use the original seed. Never promote a rounded trajectory
     // or consume a speculative checkpoint in the full-width recovery pass.
-    uint64_t activeBits =
-        certified && !recovery ? FractalShark::Newton::FirstPassBits(coordPrec) : coordPrec;
+    uint64_t activeBits = gpu && !recovery ? FractalShark::Newton::FirstPassBits(coordPrec) : coordPrec;
 
     // Compile-time enable, runtime gating below.
     constexpr bool UseHalley = true;
-    constexpr bool UseFullPrecDerivatives = false;
 
     // Gate: require rho^2 < 2^-k (k bigger => more conservative)
     // With rho^2 = |z|^2*|d2|^2 / |dzdc|^4.
@@ -1091,25 +1174,8 @@ RefinePeriodicPoint(mpf_complex &cCoord,        // coordPrec in/out
     constexpr int HalleyRho2ExpThreshold = -12; // rho^2 < 2^-12
 
     // ---------------- coord temporaries ----------------
-    mpf_t denomC, trC, tiC, t1C, t2C, abs2C;
-    mpf_init2(denomC, coordPrec);
-    mpf_init2(trC, coordPrec);
-    mpf_init2(tiC, coordPrec);
-    mpf_init2(t1C, coordPrec);
-    mpf_init2(t2C, coordPrec);
-    mpf_init2(abs2C, coordPrec);
-
-    // We keep normStep in mpf (computed from mpf step), then promote to HDRFloat.
-    mpf_t normStep;
-    mpf_init2(normStep, coordPrec);
-
-    // Also keep |z|^2 in mpf for the Halley gate (cheap; avoids mpf sqrt)
-    mpf_t zNormSqMpf;
-    mpf_init2(zNormSqMpf, coordPrec);
-
-    // c-delta for final accept/reject
-    mpf_complex dc;
-    mpf_complex_init(dc, coordPrec);
+    NewtonTemporaries<mpf_t, 8> scalars{coordPrec};
+    auto &[denomC, trC, tiC, t1C, t2C, abs2C, normStep, zNormSqMpf] = scalars.m_Values;
 
     // ---------------- choose deriv precision (Imagina-like) ----------------
     // Estimate coordinate exponent from |c|
@@ -1119,7 +1185,7 @@ RefinePeriodicPoint(mpf_complex &cCoord,        // coordPrec in/out
 
     mp_bitcnt_t derivPrec;
 
-    if (UseFullPrecDerivatives || certified || recovery) {
+    if (gpu || recovery) {
         derivPrec = coordPrec;
     } else {
         derivPrec = ChooseDerivPrec_ImaginaStyle(
@@ -1130,34 +1196,14 @@ RefinePeriodicPoint(mpf_complex &cCoord,        // coordPrec in/out
         << "RefinePeriodicPoint: coord_prec(bits)=" << coordPrec << ", deriv_prec(bits)=" << derivPrec
         << " (scaleExp2=" << scaleExp2ForDerivChoice << ", coordExp2_max_abs=" << coordExp2MaxAbs << ")";
 
-    // ---------------- deriv temporaries ----------------
-    mpf_t trD, tiD, t1D, t2D;
-    mpf_init2(trD, derivPrec);
-    mpf_init2(tiD, derivPrec);
-    mpf_init2(t1D, derivPrec);
-    mpf_init2(t2D, derivPrec);
-
     // ---------------- complex state (mpf) ----------------
-    mpf_complex zCoord, stepCoord, dzdcCoord, corrected;
-    mpf_complex_init(zCoord, finalBits);
-    mpf_complex_init(stepCoord, coordPrec);
-    mpf_complex_init(dzdcCoord, coordPrec);
+    NewtonTemporaries<mpf_complex, 5> coordinates{coordPrec};
+    auto &[dc, stepCoord, dzdcCoord, htmp1, htmp2] = coordinates.m_Values;
+    NewtonTemporaries<mpf_complex, 2> endpoint{finalBits};
+    auto &[zCoord, dzdcDeriv] = endpoint.m_Values;
     // The host can guard the subtraction even at the last device bucket.
-    const auto correctionBits = coordPrec <= (std::numeric_limits<mp_bitcnt_t>::max)() - finalGuardBits
-                                    ? coordPrec + finalGuardBits
-                                    : coordPrec;
-    mpf_complex_init(corrected, correctionBits);
-
-    mpf_complex dzdcDeriv, zDeriv, tmpBD;
-    mpf_complex_init(dzdcDeriv, finalBits);
-    mpf_complex_init(zDeriv, coordPrec);
-    mpf_complex_init(tmpBD, coordPrec);
-
-    // Extra coord scratch needed for Halley (mpf-only)
-    mpf_complex d2CoordScratch, htmp1, htmp2;
-    mpf_complex_init(d2CoordScratch, coordPrec);
-    mpf_complex_init(htmp1, coordPrec);
-    mpf_complex_init(htmp2, coordPrec);
+    NewtonTemporaries<mpf_complex, 1> subtraction{GuardedPolishBits(coordPrec, false)};
+    auto &corrected = subtraction.m_Values.front();
 
     // ---------------- d2 output (HDRFloat) ----------------
     HDRFloat<double> d2rHdr{}, d2iHdr{};
@@ -1243,16 +1289,14 @@ RefinePeriodicPoint(mpf_complex &cCoord,        // coordPrec in/out
                                          d2rHdr,
                                          d2iHdr,
                                          diagState)) {
-            if (certified) {
+
+            if (gpu) {
                 // Missing width means legacy arithmetic. It does not establish
                 // that a full-width recovery was started from the original seed.
                 recovery = diagState.fullPrecisionRecovery && diagState.activePrecisionBits != 0;
                 activeBits = recovery || !diagState.activePrecisionBits ? coordPrec
                                                                         : diagState.activePrecisionBits;
-                if (activeBits < FractalShark::Newton::FirstPassBits(coordPrec) ||
-                    (activeBits > coordPrec &&
-                     (inner.phase != NRCheckpointPhase::Final || activeBits != finalBits)))
-                    ThrowInvalidCheckpointField("activePrecisionBits");
+
                 if (inner.phase != NRCheckpointPhase::Main)
                     activeBits = coordPrec;
             } else if (diagState.fullPrecisionRecovery && diagState.activePrecisionBits == 0) {
@@ -1270,7 +1314,7 @@ RefinePeriodicPoint(mpf_complex &cCoord,        // coordPrec in/out
             } else if (inner.phase == NRCheckpointPhase::Final) {
                 // A low-precision partial slope cannot supply the missing
                 // bits of a full-precision final correction.
-                const bool matchingFinal = !certified || diagState.activePrecisionBits == finalBits;
+                const bool matchingFinal = diagState.activePrecisionBits == (gpu ? finalBits : 0);
                 finalInnerStartIter =
                     matchingFinal && inner.deriv_prec == finalBits ? inner.innerIteration : 0;
                 FractalSharkLog::LogLine(__FILE__, __LINE__)
@@ -1287,8 +1331,7 @@ RefinePeriodicPoint(mpf_complex &cCoord,        // coordPrec in/out
                 // A legacy CPU checkpoint may not have retained the full slope.
                 // Preserve the parameter but replay an incompatible partial orbit.
                 const bool matchingWidth =
-                    certified
-                        ? diagState.activePrecisionBits == activeBits && inner.deriv_prec == derivPrec
+                    gpu ? diagState.activePrecisionBits == activeBits && inner.deriv_prec == derivPrec
                         : diagState.activePrecisionBits == 0 && inner.deriv_prec == derivPrec;
                 innerStartIter = matchingWidth ? inner.innerIteration : 0;
             } else {
@@ -1303,7 +1346,7 @@ RefinePeriodicPoint(mpf_complex &cCoord,        // coordPrec in/out
     // targetExp is authoritative — always restore after checkpoint read
     // (the reader zeros diagState, which would lose a pre-set targetExp).
     diagState.targetExp = targetExp;
-    diagState.activePrecisionBits = certified ? activeBits : 0;
+    diagState.activePrecisionBits = gpu ? activeBits : 0;
     diagState.fullPrecisionRecovery = recovery;
     updateCandidateDistance();
 
@@ -1321,7 +1364,7 @@ RefinePeriodicPoint(mpf_complex &cCoord,        // coordPrec in/out
         // partially computed z or derivatives from another width.
         const auto passBits = activeBits;
         const bool atTarget = passBits == coordPrec;
-        diagState.activePrecisionBits = certified ? activeBits : 0;
+        diagState.activePrecisionBits = gpu ? activeBits : 0;
         uint64_t innerStart = (it == startIter) ? innerStartIter : 0;
         uint64_t completed = 0;
 
@@ -1551,7 +1594,7 @@ RefinePeriodicPoint(mpf_complex &cCoord,        // coordPrec in/out
             diagState.est_remaining = -1;
         }
 
-        if (certified) {
+        if (gpu) {
             activeBits =
                 stalled || mpf_sgn(normStep) == 0
                     ? coordPrec
@@ -1605,14 +1648,14 @@ RefinePeriodicPoint(mpf_complex &cCoord,        // coordPrec in/out
         constexpr int64_t predictionGuard = 160;
         const int64_t halfGoal = (static_cast<int64_t>(coordPrec) + 1) / 2;
         const bool tryEarly =
-            certified && !recovery &&
+            gpu && !recovery &&
             (atTarget || static_cast<int64_t>(passBits) >= halfGoal + predictionGuard) &&
             (mpf_sgn(normStep) == 0 ||
              static_cast<int64_t>(normStepHdr.getExp()) < -halfGoal - predictionGuard);
         // The prediction only schedules work. Even an exact zero in the
         // approximate endpoint cannot accept a root. Commit the correcting
         // scan only after verifying the rounded stored coordinate.
-        if (certified && !recovery) {
+        if (gpu && !recovery) {
             const int64_t diskBits = halfGoal + FractalShark::Newton::CorrectionGuard;
             const auto exponent = static_cast<int64_t>(normStepHdr.getExp());
             const int64_t stepBits = mpf_sgn(normStep) == 0 ? diskBits : -(exponent + 1) / 2;
@@ -1664,26 +1707,53 @@ RefinePeriodicPoint(mpf_complex &cCoord,        // coordPrec in/out
     if (AbortMonitor::GetStopCalculatingGlobal()) {
         polishStatus = NRPolishStatus::Cancelled;
     }
-    // A short MPIR slope can make progress nearly linear in its bit
-    // width. At the iteration limit one more full Newton step may still
-    // be thousands of bits short. Check the final coordinate, including
-    // an old completed checkpoint that stopped at the same limit.
-    const bool mustVerify =
-        certified || attempt == RefinementAttempt::Automatic || recovery || it >= maxNrIters;
+    // All public solvers, including explicitly selected CPU modes and
+    // completed checkpoints, certify the stored point. A short slope can
+    // limit convergence to its own bit width per step.
     const auto verify = [&]() {
-        // A wide isolation disk covers every root the incumbent could
-        // publish inside the original search region. If this is inconclusive,
-        // recompute the incumbent from its seed and certify it on a tight disk.
         const auto started = std::chrono::steady_clock::now();
-        const auto result = FractalShark::Newton::VerifyRefinement(
-            cCoord,
-            c0Coord,
-            period,
-            coordPrec,
-            sqrRadiusCoord,
-            certified && recovery ? FractalShark::Newton::Isolation::RecoveredRoot
-                                  : FractalShark::Newton::Isolation::SearchRegion,
-            AbortMonitor::GetStopCalculatingGlobal);
+        auto result =
+            FractalShark::Newton::VerifyRefinement(cCoord,
+                                                   c0Coord,
+                                                   period,
+                                                   coordPrec,
+                                                   sqrRadiusCoord,
+                                                   FractalShark::Newton::Isolation::SearchRegion,
+                                                   AbortMonitor::GetStopCalculatingGlobal);
+        if (recovery && result == FractalShark::Newton::Certificate::Inconclusive) {
+            // The wide disk need not isolate a unique root. A local check
+            // must identify the very same root as a fresh, full-precision
+            // single-threaded solve. The distance scratch is dead here and
+            // already has the requested destination precision.
+            mpf_complex_set(dc, c0Coord);
+            const auto independent =
+                RefinePeriodicPoint<IterType, T>(dc,
+                                                 c0Coord,
+                                                 sqrRadiusCoord,
+                                                 period,
+                                                 coordPrec,
+                                                 scaleExp2ForDerivChoice,
+                                                 maxNrIters,
+                                                 NRInnerLoopBackend::CpuST,
+                                                 intrinsicRadiusMpf,
+                                                 numIterationsAtFind,
+                                                 NRCheckpointSavePolicy::PreserveExisting,
+                                                 RefinementAttempt::Comparison);
+            if (independent.status == NRPolishStatus::Cancelled) {
+                result = FractalShark::Newton::Certificate::Cancelled;
+            } else if (independent.status == NRPolishStatus::Accepted) {
+                result =
+                    FractalShark::Newton::VerifyRecoveryPair(cCoord,
+                                                             dc,
+                                                             c0Coord,
+                                                             period,
+                                                             coordPrec,
+                                                             sqrRadiusCoord,
+                                                             AbortMonitor::GetStopCalculatingGlobal);
+            }
+        }
+        if (AbortMonitor::GetStopCalculatingGlobal())
+            result = FractalShark::Newton::Certificate::Cancelled;
         FractalSharkLog::LogLine(__FILE__, __LINE__)
             << "Newton disk check period=" << period << " bits=" << coordPrec << " recovery=" << recovery
             << " verified=" << (result == FractalShark::Newton::Certificate::Verified) << " elapsed_us="
@@ -1696,7 +1766,7 @@ RefinePeriodicPoint(mpf_complex &cCoord,        // coordPrec in/out
                                : NRPolishStatus::NumericalFailure;
         }
     };
-    if (checkpointComplete && mustVerify && polishStatus == NRPolishStatus::Accepted) {
+    if (checkpointComplete && polishStatus == NRPolishStatus::Accepted) {
         mpf_complex_sub(dc, cCoord, c0Coord);
         mpf_complex_norm(abs2C, dc, t1C, t2C);
         if (mpf_cmp(abs2C, sqrRadiusCoord) > 0)
@@ -1705,7 +1775,7 @@ RefinePeriodicPoint(mpf_complex &cCoord,        // coordPrec in/out
             verify();
     }
     const auto publishComplete = [&]() {
-        if (certified)
+        if (gpu)
             diagState.activePrecisionBits = coordPrec;
         checkpointWriter.TriggerWrite(
             std::make_unique<CheckpointSnapshot>(NRCheckpointParams{cCoord.re,
@@ -1738,7 +1808,7 @@ RefinePeriodicPoint(mpf_complex &cCoord,        // coordPrec in/out
         // correction, even when the residual was computed at full width.
         // Recompute the final residual and derivative at the same guarded width.
         derivPrec = finalBits;
-        if (certified)
+        if (gpu)
             diagState.activePrecisionBits = finalBits;
         // ---------------- Imagina final correction pass ----------------
         // Keep this Newton-only (matches Imagina + avoids Halley denom corner cases).
@@ -1848,43 +1918,13 @@ RefinePeriodicPoint(mpf_complex &cCoord,        // coordPrec in/out
                 polishStatus = NRPolishStatus::Rejected;
             }
             updateCandidateDistance();
-            if (mustVerify && polishStatus == NRPolishStatus::Accepted)
+            if (!comparison && polishStatus == NRPolishStatus::Accepted) {
                 verify();
-
-            if (polishStatus == NRPolishStatus::Accepted)
-                publishComplete();
+                if (polishStatus == NRPolishStatus::Accepted)
+                    publishComplete();
+            }
         }
     }
-
-    // ---------------- cleanup ----------------
-    mpf_clear(denomC);
-    mpf_clear(trC);
-    mpf_clear(tiC);
-    mpf_clear(t1C);
-    mpf_clear(t2C);
-    mpf_clear(abs2C);
-    mpf_clear(normStep);
-    mpf_clear(zNormSqMpf);
-
-    mpf_clear(trD);
-    mpf_clear(tiD);
-    mpf_clear(t1D);
-    mpf_clear(t2D);
-
-    mpf_complex_clear(zCoord);
-    mpf_complex_clear(stepCoord);
-    mpf_complex_clear(dzdcCoord);
-    mpf_complex_clear(corrected);
-
-    mpf_complex_clear(dzdcDeriv);
-    mpf_complex_clear(zDeriv);
-    mpf_complex_clear(tmpBD);
-
-    mpf_complex_clear(d2CoordScratch);
-    mpf_complex_clear(htmp1);
-    mpf_complex_clear(htmp2);
-
-    mpf_complex_clear(dc);
 
     return {polishStatus, it};
 }
@@ -1909,19 +1949,20 @@ FeatureFinder<IterType, T, PExtras>::RefinePeriodicPoint_WithMPF(
     mp_bitcnt_t coordPrec,
     const HighPrecision &sqrRadiusHp,
     int scaleExp2ForDeriv,
-    FractalShark::Newton::RefinementPlan plan,
+    NRInnerLoopBackend backend,
     const HighPrecision &intrinsicRadius,
     uint64_t numIterationsAtFind,
     NRCheckpointSavePolicy checkpointSavePolicy) const
 {
     ValidateExistingNRCheckpointPhase();
 
-    // ---- Convert inputs to MPF at coordPrec ----
-    mpf_complex c;
-    mpf_complex_init(c, coordPrec);
-
-    mpf_complex c0;
-    mpf_complex_init(c0, coordPrec);
+    // The stop threshold uses twice the coordinate width in a signed exponent.
+    if (period == 0 || coordPrec == 0 || coordPrec > MaxPolishBits)
+        return {NRPolishStatus::Rejected, 0};
+    NewtonTemporaries<mpf_complex, 2> coordinates{coordPrec};
+    auto &[c, c0] = coordinates.m_Values;
+    NewtonTemporaries<mpf_t, 2> radii{coordPrec};
+    auto &[sqrRadiusMpf, intrinsicRadiusMpf] = radii.m_Values;
 
     // Seed from HighPrecision backends
     // NOTE: HighPrecision::backend() is expected to be an mpf_t-compatible pointer.
@@ -1932,18 +1973,10 @@ FeatureFinder<IterType, T, PExtras>::RefinePeriodicPoint_WithMPF(
     mpf_set(c0.re, c.re);
     mpf_set(c0.im, c.im);
 
-    mpf_t sqrRadiusMpf;
-    mpf_init2(sqrRadiusMpf, coordPrec);
     mpf_set(sqrRadiusMpf, sqrRadiusHp.backend());
-
-    // Convert intrinsicRadius to mpf for checkpoint persistence
-    mpf_t intrinsicRadiusMpf;
-    mpf_init2(intrinsicRadiusMpf, coordPrec);
     mpf_set(intrinsicRadiusMpf, (mpf_srcptr)intrinsicRadius.backend());
 
     // ---- Run Imagina-style polish ----
-    const uint32_t maxPolish = 32;
-    const auto backend = plan.Backend;
 
     const auto solve = [&](RefinementAttempt attempt) {
         return RefinePeriodicPoint<IterType, T>(c,
@@ -1952,24 +1985,20 @@ FeatureFinder<IterType, T, PExtras>::RefinePeriodicPoint_WithMPF(
                                                 static_cast<uint64_t>(period),
                                                 coordPrec,
                                                 scaleExp2ForDeriv,
-                                                maxPolish,
+                                                MaxPolishIterations,
                                                 backend,
                                                 intrinsicRadiusMpf,
                                                 numIterationsAtFind,
                                                 checkpointSavePolicy,
                                                 attempt);
     };
-    NRPolishResult result =
-        solve(plan.Automatic ? RefinementAttempt::Automatic : RefinementAttempt::Initial);
-    // An automatic CPU choice verifies the same requested disk as the
-    // GPU. Inconclusive checks retry from the seed with a full derivative.
-    const bool retryGpu =
-        FractalShark::Newton::IsGpu(backend) &&
-        (result.status == NRPolishStatus::Rejected || result.status == NRPolishStatus::NumericalFailure);
-    const bool retryCpu = !FractalShark::Newton::IsGpu(backend) &&
-                          (plan.Automatic || result.iterations >= maxPolish) &&
-                          result.status == NRPolishStatus::NumericalFailure;
-    if ((retryGpu || retryCpu) && !AbortMonitor::GetStopCalculatingGlobal()) {
+    NRPolishResult result = solve(RefinementAttempt::Initial);
+    // A failed check may be an exhausted mixed-width solve. Retry once
+    // from the seed with a full derivative on the same selected backend.
+    const bool retry =
+        result.status == NRPolishStatus::NumericalFailure ||
+        (FractalShark::Newton::IsGpu(backend) && result.status == NRPolishStatus::Rejected);
+    if (retry && !AbortMonitor::GetStopCalculatingGlobal()) {
         FractalSharkLog::LogLine(__FILE__, __LINE__)
             << "Refinement inconclusive. Restarting at full precision.";
         mpf_set(c.re, c0.re);
@@ -1981,12 +2010,6 @@ FeatureFinder<IterType, T, PExtras>::RefinePeriodicPoint_WithMPF(
         cXHp = HighPrecision{c.re};
         cYHp = HighPrecision{c.im};
     }
-
-    // ---- Cleanup ----
-    mpf_clear(intrinsicRadiusMpf);
-    mpf_clear(sqrRadiusMpf);
-    mpf_complex_clear(c0);
-    mpf_complex_clear(c);
 
     return result;
 }
@@ -2882,7 +2905,9 @@ FeatureFinder<IterType, T, PExtras>::RefinePeriodicPoint_HighPrecision(
 
     // period conversion
     IterType period{};
-    if (cand->period > (IterType)std::numeric_limits<IterType>::max())
+    if (!cand->period || cand->period > std::numeric_limits<IterType>::max() || !cand->mpfPrecBits ||
+        cand->mpfPrecBits > std::numeric_limits<int>::max() / 2 ||
+        mpf_sgn(cand->sqrRadius_hp.backend()) <= 0)
         return false;
     period = (IterType)cand->period;
 
@@ -2907,14 +2932,14 @@ FeatureFinder<IterType, T, PExtras>::RefinePeriodicPoint_HighPrecision(
             << " bits. Select Auto or GPU NTT.";
         return false;
     }
-    const FractalShark::Newton::RefinementPlan plan{backend, automatic};
+
     const NRPolishResult polish = RefinePeriodicPoint_WithMPF(cXHp,
                                                               cYHp,
                                                               period,
                                                               cand->mpfPrecBits,
                                                               sqrRadiusHp,
                                                               cand->scaleExp2_for_mpf,
-                                                              plan,
+                                                              backend,
                                                               feature.GetIntrinsicRadius(),
                                                               feature.GetNumIterationsAtFind(),
                                                               checkpointSavePolicy);

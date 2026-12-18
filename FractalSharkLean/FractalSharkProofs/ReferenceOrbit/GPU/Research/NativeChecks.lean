@@ -35,6 +35,11 @@ import FractalSharkProofs.ReferenceOrbit.GPU.Research.PixelBlocks
 import FractalSharkProofs.ReferenceOrbit.GPU.Research.PixelUpper
 import FractalSharkProofs.ReferenceOrbit.GPU.Research.WindowPublication
 import FractalSharkProofs.ReferenceOrbit.GPU.Research.SlopeLimit
+import FractalSharkProofs.ReferenceOrbit.GPU.Research.NewtonResume
+import FractalSharkProofs.ReferenceOrbit.GPU.Research.OrbitAgreement
+import FractalSharkProofs.ReferenceOrbit.GPU.Research.PixelReturn
+import FractalSharkProofs.ReferenceOrbit.GPU.Research.CriticalOrder
+import FractalSharkProofs.ReferenceOrbit.GPU.Research.ColumnInput
 
 namespace FractalSharkProofs.ReferenceOrbit.GPU.Research
 
@@ -493,5 +498,103 @@ example :
 #print axioms PixelUpper.square
 #print axioms PixelUpper.norm
 #print axioms PixelUpper.outside
+
+-- Signed operands, an odd column, a middle product and zero padding.
+example :
+    OrbitAgreement.square [-7,4,-1] 0 = 49 ∧ OrbitAgreement.square [-7,4,-1] 1 = -56 ∧
+    OrbitAgreement.square [-7,4,-1] 2 = 30 ∧ OrbitAgreement.square [-7,4,-1] 4 = 1 ∧
+    OrbitAgreement.square [-7,4,-1] 5 = 0 ∧ OrbitAgreement.dot [2,-3] [7,5] 1 = -11 := by
+  decide +kernel
+
+example :
+    let c : NewtonResume.Saved := ⟨2,512,32,.final,2,640,0,true⟩
+    NewtonResume.resume c 0 640 = some ⟨32,.final,2⟩ ∧
+    NewtonResume.resume c 640 640 = some ⟨32,.final,0⟩ ∧
+    NewtonResume.resume {c with slope := 512} 0 640 = some ⟨32,.final,0⟩ ∧
+    NewtonResume.resume {c with phase := .main} 0 640 = none ∧
+    NewtonResume.resume {c with inner := 3} 0 640 = none ∧
+    NewtonResume.resume {c with active := 511} 0 640 = none ∧
+    NewtonResume.resume {c with phase := .complete} 0 640 = some ⟨32,.complete,0⟩ ∧
+    NewtonResume.derivative 512 256 0 (-(2^31)) = 512 ∧
+    NewtonResume.derivative 512 256 0 (-544) = 512 ∧
+    NewtonResume.derivative 512 256 0 (-543) = 1 := by decide +kernel
+
+-- Once the transform has passed the first escape, no forward suffix can repair the count.
+example : LAv3.Attribution.boundary ⟨52980590,53001545,3150,53004913,53004913⟩
+    42786538 = .transform := by decide +kernel
+
+-- Whole and residual shifts, sign, a predecessor crossing bit 31, and
+-- the two-word constant in the even column of a pair.
+example :
+    ColumnInput.capture 0 1 [5,7] = [5,7] ∧
+    ColumnInput.capture 32 (-1) [1,3] = [0,-1,-3] ∧
+    ColumnInput.capture 63 1 [4294967295,1] = [0,2147483648,4294967295,0] ∧
+    ColumnInput.together [-1,-1,4] = [-4294967297,0,4] := by decide +kernel
+
+#print axioms ColumnInput.window
+#print axioms ColumnInput.split
+#print axioms ColumnInput.shifted
+#print axioms ColumnInput.captured
+#print axioms ColumnInput.active
+#print axioms ColumnInput.separate
+#print axioms ColumnInput.together_eq
+#print axioms ColumnInput.together_bound
+#print axioms ColumnInput.withConstant
+#print axioms ColumnInput.finish
+#print axioms CriticalOrder.seed
+#print axioms CriticalOrder.omitted
+#print axioms CriticalOrder.bound
+#print axioms CriticalOrder.orders
+#print axioms CriticalOrder.scaled
+#print axioms CriticalOrder.physical
+#print axioms CriticalOrder.field_error
+#print axioms CriticalOrder.returns
+#print axioms CriticalOrder.output
+#print axioms CriticalOrder.inverse
+#print axioms CriticalOrder.cell
+#print axioms CriticalOrder.past
+#print axioms OrbitAgreement.outside
+#print axioms OrbitAgreement.interleave
+#print axioms OrbitAgreement.lanes
+#print axioms OrbitAgreement.positional
+#print axioms OrbitAgreement.scale_value
+#print axioms OrbitAgreement.scaled
+#print axioms OrbitAgreement.convolution_bound
+#print axioms OrbitAgreement.direct_bound
+#print axioms OrbitAgreement.streams
+#print axioms OrbitAgreement.room
+#print axioms OrbitAgreement.signed96
+#print axioms OrbitAgreement.dot_eq
+#print axioms OrbitAgreement.symmetry
+#print axioms OrbitAgreement.ordinary
+#print axioms OrbitAgreement.symmetric
+#print axioms OrbitAgreement.product
+#print axioms OrbitAgreement.align_value
+#print axioms OrbitAgreement.Carry.exact
+#print axioms OrbitAgreement.render
+#print axioms OrbitAgreement.newton
+#print axioms OrbitAgreement.packed
+#print axioms OrbitAgreement.trajectory
+#print axioms NewtonPublication.corrections
+#print axioms NewtonPublication.contained
+#print axioms NewtonPublication.early
+#print axioms NewtonPublication.same_iff
+#print axioms NewtonPublication.sound
+#print axioms NewtonPublication.agree
+#print axioms NewtonResume.safe
+#print axioms NewtonResume.tiny
+#print axioms NewtonResume.bounds
+#print axioms NewtonResume.complete
+#print axioms NewtonResume.endpoint
+#print axioms NewtonResume.replay
+#print axioms NewtonResume.verified
+#print axioms PixelReturn.square
+#print axioms PixelReturn.propagate
+#print axioms PixelReturn.scalar
+#print axioms PixelReturn.sound
+#print axioms PixelReturn.chain
+#print axioms PixelReturn.agree
+#print axioms PixelReturn.capped
+#print axioms PixelReturn.escaped
 
 end FractalSharkProofs.ReferenceOrbit.GPU.Research

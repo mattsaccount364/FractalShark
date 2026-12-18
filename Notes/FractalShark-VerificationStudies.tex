@@ -2566,8 +2566,12 @@ limits prevent a large gain on one task from masking a material loss
 on the other. \code{exactlyOnce} charges a required external check
 only when the solve has not already certified the answer.
 
-\code{StudyService.lean} reads refinement logs and \code{passes1}
-records. It checks rotation, completion, recorded certificate status,
+\code{StudyService.lean} reads refinement logs and \code{passes2}
+records. The header gives the requested arithmetic and each endpoint
+records the selected engine. Direct passes do not consume or replace
+the prepared transform. The reader also accepts archived \code{passes1}
+records, whose engine attribution depends on the original run
+configuration. It checks rotation, completion, recorded certificate status,
 precision, chunk counts and nonoverlapping intervals. The
 \code{--paired} mode compares direct products with transforms. It
 also accepts archived measurements of guarded and complete products.
@@ -2675,6 +2679,72 @@ Theorems \code{serial} and \code{publish} reassemble the final raw
 quotient, the residual carry and all emitted digits to recover the
 whole signed integer. The hypotheses include an exact, ordered cover
 of the adjusted digits, without omission or double counting.
+
+\paragraph{Agreement between Direct and NTT.}
+A carry proof alone leaves open whether the two engines formed the
+same columns before rounding. Let \(B=2^{32}\) and let \(m\) count
+padded Direct words per component. For signed digits \(a_i,b_j\)
+extended by zero, column \(k\) is
+\(\sum_{i=0}^{k}a_i b_{k-i}\). In \code{OrbitAgreement},
+\code{interleave} inverts the alternating low and high column order
+on all \(2m+4\) positions, including the padding.
+For \(l=\max(0,k+1-m)\), \code{lanes} assigns term \(i\) uniquely to
+lane \((i-l)\bmod 32\) on pass \(\lfloor(i-l)/32\rfloor\).
+The triangular square of \cref{subsec:proof-column-options}
+doubles each \(2i<k\) term and counts the central term once.
+Theorems \code{ordinary}, \code{symmetric} and \code{product} recover
+the integer product by evaluation at \(B\).
+
+For state \(x+iy\) and derivative \(b+id\), the four streams before
+alignment are \(x^2-y^2,\ 2xy,\ 2(xb-yd),\ 2(xd+yb)\).
+Each product has at most \(m\) terms per column of magnitude at
+most \((B-1)^2\). Theorems \code{streams}, \code{room} and
+\code{signed96} bound the streams by \(4m(B-1)^2\) and cover an
+additional aligned constant word, such as the derivative's unit.
+For a shift by whole words and \(m\leq 2^{20}\), the carry envelope
+\(6m(B-1)^2+B-1+6m\) is strictly below \(2^{95}\).
+The identity \code{align\_value} also holds for a shift by an
+arbitrary nonnegative bit count. An integer identity alone does
+not bound a column multiplied by a large power of two.
+
+The CUDA implementation in \code{OrbitColumns.cuh} shifts operands
+before multiplying. Let \(s\in\{0,\ldots,31\}\) be the residual shift,
+\(r=2^s\), and \(a_i\) an unsigned input word. A funnel read forms
+\[
+  (a_i r\bmod B)+\left\lfloor a_{i-1}r/B\right\rfloor
+\]
+with zero extension at both ends. The low field is a multiple of
+\(r\) and the previous high field is below \(r\), so the fields
+never overlap. In \code{ColumnInput}, \code{window} first drops
+the inactive low words of a checkpoint magnitude by integer division.
+Theorems \code{split}, \code{shifted}, \code{captured} and \code{active}
+recover the signed shifted integer within the given capacity.
+The zero residual needs no additional word. Theorem \code{separate}
+allows each signed product its own whole-word origin. Each multiplier
+has magnitude at most two, giving the same four-product bound.
+
+During normalization the kernel adds the signed constant words
+\(c_{2i}+B c_{2i+1}\) in column \(2i\) and adds zero in the next.
+Theorems \code{together\_eq} and \code{together\_bound} preserve the
+value and bound each injection by \(B^2-1\). Even for \(m=1\),
+\(4m(B-1)^2+B^2-1\) fits the carry envelope. Theorems
+\code{withConstant} and \code{finish} therefore discharge the
+range premise of segmented carry for this arrangement. The proofs
+require correct input word extraction and signed origins. Contracting
+an empty interval between distant exponents still requires the gap
+conditions of \cref{subsec:proof-column-scan}.
+
+Given the ordered partition above, \code{Carry.exact} recovers each
+aligned integer. Theorems \code{render} and \code{newton} identify
+those integers with the NTT model under its field recovery bounds
+and equality of the signed inputs on that grid. Theorems
+\code{packed} and \code{trajectory} apply the same native normalizer
+and induct over the scheduled steps, allowing the choice of engine
+to change between steps. The stored samples and the final state
+agree when scheduling, stopping and observation depend on the same
+normalized state. The argument assumes faithful CUDA execution,
+including the carry partition and exponent preparation. It does
+not assert equality to an independently rounded MPIR orbit.
 
 \paragraph{Locating the magnitude.}
 In the low-to-high digit sequence, record the first nonzero position
@@ -2954,6 +3024,362 @@ and host HDR64 count changes. The host replay
 does not emulate the entire paired CUDA kernel. Stratified samples
 do not estimate the population error rate.
 
+\paragraph{Long returns with a first-escape guarantee.}
+Near a critical return, the affine block test can run out of
+useful steps well before the iteration cap. The independent
+\code{LAAccuracy} replay can use the bivariate return polynomial
+in \code{ReturnMap}. Write \(u=z^2\) for the squared state at entry
+and \(v=c-c_0\) for the displacement from the reference parameter.
+The first step is exactly \(u+c_0+v\). At each following step
+group the retained terms by total degree \(i\leq d\), calling
+their sums \(p_i\). Bounds \(b_i\geq\lvert p_i\rvert\) may be
+formed from coefficient enclosures and a domain
+\(\lvert u\rvert\leq U,\ \lvert v\rvert\leq V\).
+Given a remainder radius \(r\), one valid radius after squaring is
+\[
+ r'=\left(2\sum_{i=0}^d b_i+r\right)r+
+     \sum_{\substack{0\leq i,j\leq d\\i+j>d}} b_i b_j .
+\]
+The first term encloses propagation of the old remainder.
+The second counts ordered omitted products, so a mixed term
+appears with its full multiplicity. In \code{PixelReturn},
+\code{square} and \code{propagate} prove the inequality.
+Theorem \code{sound} requires an upper bound of \(16\) on the
+modulus at \emph{every} intermediate step, including its remainder.
+Theorem \code{chain} adds the enclosure from evaluating the retained
+polynomial. A block may be used only inside its domain and within
+the remaining iteration budget. Theorem \code{scalar} accounts for
+the grid errors when falling back to single steps.
+
+The returned count is the number of safe steps before the first
+strict escape, limited by the cap. Theorems \code{escaped},
+\code{capped} and \code{agree} show why two conclusive walks for
+the same exact parameter must return the same count, even with
+different block partitions. An interval overlapping the escape
+boundary requires more evidence. The result assumes the native
+coefficient bounds, domain tests, outward arithmetic and correct
+pixel coordinates. A return near zero need not be periodic.
+
+\paragraph{Separating the transform from its suffix.}
+In the notation of \cref{subsec:proof-la-attribution,subsec:proof-la-rebuild},
+fix the number of returns made by the approximation transform (AT).
+For one return let \(C\) be the constant, let
+\(L=Au+Bv\), and let \(Q=D u^2+Euv+Fv^2\).
+Theorems \code{CriticalOrder.seed}, \code{omitted} and \code{bound}
+show that one more Mandelbrot step on \(C+L+Q\) drops exactly
+\((2L+Q)Q\) beyond degree two, in addition to any propagated error.
+Theorem \code{orders} separates the state term \(D u^2\) from
+the mixed and parameter terms. With \(w=Az\), one affine return
+in \(u,v\) gives \(w'=w^2+AC+ABv\). Theorems \code{scaled} and
+\code{physical} prove the conjugacy for any fixed return count,
+with \(A\ne0\) for the inverse. They assume the stated coefficients
+in exact arithmetic. They do not equate the native finite-precision
+AT stopping rule with a first-escape test.
+Theorem \code{past} combines the first-escape witness with the
+handoff counters. Once AT has committed more iterations than the
+true count, every forward suffix also misses it.
+
+The normalized constant in \code{ATInfo} uses the stored fields
+\code{RefC} and \code{CCoeff}, denoted by \(a\) and \(b\).
+For two encodings
+\((a,b,h)\) and \((a',b',h')\) with inverse factors
+\(h,h'\), \code{field\_error} bounds the change in \(a+bv\) by
+\(G=|a-a'|+|b-b'||v|\). Let \(y_i\) denote the second normalized
+trajectory and let \(\eta_i\) bound its local residual relative
+to \(y_i^2+a'+b'v\). Starting both at zero, \code{returns} bounds
+their difference by \(r_i\), where
+\[
+   r_0=0,\qquad r_{i+1}=(2|y_i|+r_i)r_i+G+\eta_i .
+\]
+Theorem \code{output} then bounds the difference after exact inverse
+scaling by \(r_i|h|+|y_i||h-h'|\). A native final multiplication
+requires its own rounding bound. The recurrence explains how a
+small coefficient difference can grow across many returns. It
+supplies no unconditional bound on a compiled kernel's residuals.
+
+The \code{--native} mode of \code{StudyPublication.lean} reselects
+pixels from both 4K planes, including all cap crossings.
+The \code{--transform} mode uses the same LA~v3 hierarchy with
+AT enabled and disabled. It separates samples where LA~v2 agrees
+with LA~v3, samples where they differ and unchanged controls.
+The CPU replay checks the nominal raster and the exact sum of
+the two recorded binary32 offset components separately.
+The \code{--order} mode matches the recorded View~28 handoffs to
+synthetic prefixes using \(C+L\), \(C+L+D u^2\) and \(C+L+Q\),
+followed by the enclosed recurrence. Two further prefixes use
+the binary64 builder coefficients and their paired conversion.
+The host reconstructs the hierarchy from an authoritative orbit,
+checks the saved orbit length, period and table dimensions and
+decodes the metadata as exact dyadics. Matching dimensions alone
+cannot establish identity with an unrecorded original table.
+
+To separate accumulation during construction from final storage,
+the replay also rounds high-precision enclosures of \(AC\), \(AB\)
+and \(1/A\) once to 48, 53, 64, 80 or 96 significant bits per
+real component. The 48-bit format is a uniform precision control.
+The actual paired encoding has two independently scaled significands
+in each mantissa. Theorem \code{CriticalOrder.inverse} verifies a
+reciprocal guess \(h\) through its residual. If
+\(\lvert Ah-1\rvert\leq e\leq 1/2\), then
+\(\lvert 1/A-h\rvert\leq 2e\lvert h\rvert\).
+Theorem \code{cell} proves unique nearest rounding to \(q\) when
+the interval center \(x\) and radius \(r\) satisfy
+\(\lvert x-q\rvert+r<u/2\) and every competing value lies at
+least \(u\) from \(q\). The host excludes binade boundaries and
+ties and checks both independent enclosures. The reader checks
+the narrower interval supplied by the 96-bit control against the
+coarser words. The tests of representable spacing and the field
+extraction remain implementation assumptions.
+
+Each prefix uses the same number of \(16\,045\)-step returns
+as the recorded transform.
+A modeled return outside the bailout supplies no first-escape
+index within that return. The reader checks the two precision
+tiers, coverage and step accounting. The files and native
+enclosures are trusted. Agreement of synthetic models alone
+cannot certify a rendered pixel or identify a rounding instruction.
+
+\subsection{Locating precision loss in AT coefficients}\label{subsec:proof-at-inputs}
+
+The transform of \cref{subsec:proof-pixel-blocks} has two distinct
+precision boundaries. The reference producer publishes samples for
+the LA builder. Later, \code{CopyLAReference} converts the completed
+binary64 table to pairs of binary32 words. To locate a loss before
+the first application of the transform, fix its length \(N\) and
+write \(C=z_N\), \(a=AC\), \(b=AB\), \(h=1/A\). The four fields
+\code{ZCoeff}, \code{RefC}, \code{CCoeff} and \code{InvZCoeff}
+then store \(A,a,b,h\), respectively. The value of \code{CCoeff}
+inside the row, before \code{CreateAT}, is \(B\).
+
+\paragraph{Best representation of a given double.}
+Let \(x\) be one binary64 mantissa and \(R\) the binary32
+round-to-nearest operation with ties to even and gradual underflow.
+The binary64 constructor of \code{MattDblflt} computes
+\[
+  u=R(x),\qquad r=x-u,\qquad v=R(r),\qquad s=R(u+v).
+\]
+\code{ATGrid.subtraction} proves that \(r\) is exactly representable
+in binary64. Both operands are integer multiples of the original
+binary64 spacing and \(|r|\leq |x|\). The magnitude bound follows
+by comparing \(u\) with the candidate zero.
+
+The six binary32 operations in \code{sum2} recover the pair
+\((s,v-(s-u))\). In particular, the second rounding may change
+the head. By \code{separated}, \(4|v|\leq |u|\), including the
+ties to zero on the subnormal grid. Nearest rounding gives
+\(|s-(u+v)|\leq |v|\) and hence \(|s-u|\leq 2|v|\).
+The differences \(s-u\) and \(v-(s-u)\) lie on the respective
+result grids. Theorems \code{renormalize} and \code{recopy}
+verify the intermediate operations and show that a second
+normalization preserves both numerical words.
+
+The comparison in \code{optimal} permits any two binary32 words
+\(p,q\), including overlapping words. If \(|p|\leq |r|\), matching
+the sign of \(r\) with \(|p|\) proves
+\[
+ |v-r|\leq |r|-|p|\leq |x-q|-|p|\leq |x-p-q|.
+\]
+The same argument applies to \(q\). Otherwise \(p,q,u\) are all
+multiples of the spacing at \(r\), so \(p+q-u\) is another
+candidate on the residual grid. The nearest candidate cannot be
+farther away. Theorem \code{constructor\_result} connects the
+comparison, exact sum, repeated copy and error bound to a successful
+\code{DoubleFloat.convert} trace. Theorems \code{hdr\_fits},
+\code{total} and \code{rejected} separate the finite range from an
+overflow of the head or normalized sum.
+
+For \(x\ne0\) put \(E=\max(-126,\lfloor\log_2|x|\rfloor)\).
+With shared HDR exponent \(e\), \code{sharp} and \code{bound} give
+\begin{equation}
+  |2^e(u+v)-2^e x|\ \leq\ 2^e\max(2^{-150},2^{E-49}).
+  \label{eq:proof-at-pair-bound}
+\end{equation}
+Indeed, \(|r|\leq 2^{E-24}\). The upper endpoint, when representable,
+rounds exactly. Below it the spacing is at most half the endpoint
+spacing, subject to the subnormal floor. For \(E\geq-101\) the
+bound is eight source ulps. The input
+\(1+2^{-25}+2^{-49}\) attains it. Below that range an absolute
+floor is essential. For a normalized complex mantissa with maximum
+component magnitude \(1\leq m<2\), \code{shared} bounds the relative
+maximum-norm error by \(2^{-49}\), even for a tiny second component.
+The rational proof identifies the two signed zeros. Raw bit checks
+in \code{StudyAT.lean} distinguish them. A device copy with
+flush-to-zero requires an additional check, as \code{extremes}
+demonstrates. The value proof assumes the stated operation order
+and an unchanged exponent.
+
+For example, the real part of \code{RefC} in the View~28
+capture has mantissa bits \code{0xbff0e441d5e1da47} and \(e=-1\).
+In units of the source mantissa ulp, its exact residual after
+rounding the head is \(169\,747\,897\). The binary32 tail has
+spacing 16 in those units. Its nearest value is \(169\,747\,904\),
+so the decoded error is \(+7\cdot 2^{-53}\). The adjacent lower
+tail would give \(-9\cdot 2^{-53}\). The theorem excludes a
+smaller error even if the leading word is allowed to change.
+
+For a wider starting value \(y\), let \(x\) be its correctly rounded
+binary64 approximation. Theorem \code{through\_double} bounds the
+excess error against any direct pair by \(2|x-y|\), at most one
+binary64 spacing at \(y\). The bound follows by applying the triangle
+inequality on either side of the optimality comparison at \(x\).
+Theorem \code{double\_midpoint} attains the bound at
+\(y=1+2^{-25}+2^{-49}+2^{-53}\). The intermediate double lands
+on the tail midpoint and the direct split rounds up. The argument
+requires a single nearest rounding to binary64. It cannot be applied
+to the entire accumulated error of an LA row.
+
+\paragraph{A systematic scale error before conversion.}
+For the critical row, \(A_1=B_1=1\) and
+\[
+ A_{i+1}=2z_i A_i,\qquad B_{i+1}=2z_i B_i+1,\qquad
+ A=A_N=\prod_{i=1}^{N-1}2z_i .
+\]
+By \code{ATBias.grouped} and the bridge construction in
+\cref{subsec:proof-la-rebuild}, this product holds for any adjacent
+partition in exact arithmetic. Publishing both coordinates toward
+zero gives samples \(w_i\) with \(|w_i|\leq|z_i|\).
+Consequently the radial losses cannot cancel under rotation.
+Choose lower bounds \(t_i\geq0\) such that
+\((1+t_i)|w_i|^2\leq |z_i|^2\) and let \(S=\sum_i t_i\).
+Theorems \code{disk} and \code{accumulate} combine interval
+tests on the individual samples into
+\[
+ (1+S)|\widehat A|^2\leq |A|^2,\qquad
+ \widehat A=\prod_{i=1}^{N-1}2w_i .
+\]
+The induction drops only nonnegative cross terms. For \(A\ne0\)
+and \(0\leq\rho\leq1\), the test
+\((1+S){(1-\rho)}^2>1\) then implies
+\(|A-\widehat A|>\rho |A|\) by the reverse triangle inequality.
+Theorem \code{projected} allows different trees on the two sides.
+Rounding within either tree must be evaluated separately.
+
+The parameter derivative includes an additive term. In particular,
+the monotone product argument alone does not apply to \(B\).
+Theorem \code{ATLedger.normalized\_B} instead gives, for nonzero \(A\),
+\[
+ \frac{B}{A}=1+\sum_{i=1}^{N-1}\frac{1}{A_{i+1}},
+ \qquad b=A^2\frac{B}{A}.
+\]
+A common scale error can therefore enter \(b\) twice. Theorem
+\code{two\_factors} isolates the remaining change by cross
+multiplication. The identities \code{local\_step} and
+\code{local\_join} separate sample changes, inherited row errors
+and local arithmetic, including the prepared bridge with no extra
+parameter increment. Theorems \code{factor}, \code{undo} and
+\code{reciprocal} separate the last complex products, reciprocal
+and storage. For example, decoded values \(a',A',C',h'\)
+satisfy \(a'h'-C'=(a'-A'C')h'+C'(A'h'-1)\).
+
+\paragraph{Reproducible coefficient controls.}
+The executable \code{StudyAT.lean} contains the saved AT words
+from the reconstructed View~28 table and four View~14 tables.
+Its integer oracle uses \(2^{-1074}\) as the binary64 mantissa
+unit. It predicts both widened words, checks the rational operation
+trace and tests a repeat copy with gradual underflow and with
+flush-to-zero. The \code{--sweep} mode samples both signs and all
+finite binary64 exponent fields at selected significands. The
+\code{--audit} mode compares the original metadata and dyadic
+controls and checks the packed View~14 rows, including their
+thresholds, exponents and links. These finite tests complement
+the value proof. They assume the stated serialization and byte order.
+
+The View~28 reconstruction takes the midpoint of the decimal
+preset on a \(2^{-640}\) grid. If the combined coordinate and
+recurrence perturbation per step is at most \(2^{-300}\) in
+Euclidean norm, \code{disk\_step} propagates a radius \(r\)
+about the computed sample \(z\) by
+\[
+ r' \geq (2U+r)r+2^{-300}+2^{-640}, \qquad U\geq |z|.
+\]
+The last term covers rounding the two components on the fixed
+grid. The executable checks upper roots, tests both interval
+endpoints for each monotone publication rule and rounds the
+weights \(t_i\) down in units of \(2^{-120}\). After rounding
+each coefficient product to the requested precision on the doubled
+grid, the replay checks that reverse scaling discards no further
+bits. The \(16\,044\)
+interior factors imply a relative scale loss exceeding
+\(1.362\times 10^{-12}\) under truncation, even before rounding
+any coefficient product. Theorem \code{view28\_loss} checks
+the numerical implication from the accumulated lower bound on
+\(S\). The sample checks are executable calculations. The input
+allowance remains a hypothesis about the actual viewport and MPIR
+recurrence.
+
+The study replays method~1 with the natural period boundaries
+\(30,115,1760,16045\). It checks every row boundary used in the
+selected block across the hierarchy variants. The original
+projection with separately rounded binary64 products reproduces
+all 17 stored double components. The limiting threshold branches
+are checked for consistency with the recorded fields. The study
+assumes selection of that AT block and the recorded limiting
+branches. It does not replay selection across the full hierarchy.
+
+Let \(\|x\|_\infty\) denote the larger absolute component. For a
+candidate \(y\), the reported bit count is
+\[
+ k=\left\lfloor\log_2
+   \frac{\|x\|_\infty}{\|x-y\|_\infty}\right\rfloor
+\]
+relative to the ideal field \(x\). Theorem \code{bits} checks
+both inequalities defining the floor over the entire rounding
+box of the 96-bit control. The enclosure for \(A\) follows from
+\code{CriticalOrder.inverse} applied to the enclosure for \(h\).
+The independent 160-bit serial calculation also reproduces all
+15 coarser and fine control fields in
+\cref{subsec:proof-pixel-blocks}.
+
+\begin{table}[htbp]
+\centering
+\caption[View 28 coefficient precision]{View~28 relative bits
+after storage as a pair of binary32 words. Widths count significant
+bits per real component. The selected block has \(N=16\,045\).
+The wider arithmetic and alternative projections are controls.}\label{tab:proof-at-inputs}
+\begin{tabular}{@{}llrrrr@{}}
+\textbf{Published sample} & \textbf{Builder} &
+\(\boldsymbol{A}\) & \(\boldsymbol{a}\) & \(\boldsymbol{b}\) & \(\boldsymbol{h}\) \\[0.5ex]
+Truncate to 53 & 53-bit tree & 39 & 39 & 38 & 39 \\
+Truncate to 53 & 160-bit serial & 39 & 39 & 38 & 39 \\
+64-bit window to 53 & 53-bit tree & 45 & 45 & 44 & 45 \\
+Nearest to 53 & 53-bit tree & 45 & 45 & 44 & 45 \\
+Nearest to 53 & 64-bit tree & 48 & 48 & 47 & 47 \\
+Nearest to 64 & 64-bit tree & 51 & 53 & 52 & 53 \\
+\end{tabular}
+\end{table}
+
+In \cref{tab:proof-at-inputs}, the builder stores the selected
+fields as binary64 before conversion. The conversion alone retains
+\(49,50,50\) relative bits in \(a,b,h\) against the builder.
+The errors already present exceed or equal the conversion changes
+by factors of \(1004,4827,1860\), respectively. Removing the two
+scale factors in \(b\) by cross multiplication leaves 45 bits
+against the wide calculation. The View~14 comparison uses a
+\(116\,694\)-step block and has no independent 96-bit target here.
+Truncation and nearest publication differ at \(36,35,36\)
+relative bits in \(a,b,h\), using the nearest variant as denominator.
+Those differences measure sensitivity only.
+
+\paragraph{Work and scope.}
+With \(n=N-1\) interior samples and \(j\) joins, the original
+tree uses \(2n+2j\) complex products for the linear coefficients,
+against \(2n\) for serial reconstruction by \cref{subsec:proof-la-rebuild}.
+The example has \(j=556\), giving \(33\,200\) and \(32\,088\)
+products, respectively. Theorem \code{serial\_price} compares
+replacement costs. If the ordinary table is retained,
+\code{extra\_pass} charges a separate reconstruction including
+\(n+1\) source reads. At cost \(K\) and saving \(s>0\) per use,
+strict improvement requires more than \(\lfloor K/s\rfloor\)
+uses. Theorem \code{sticky\_price} charges extra tail reads in
+\cref{subsec:proof-window-publication} only at ambiguous midpoints.
+The selected prefix has eight such components out of \(32\,090\).
+The arithmetic counts give no timing guarantee. The reconstruction
+assumes the source samples are available at the indicated precision,
+the stated order and rounding of operations, sufficient exponent
+range and faithful integer replay. Neither a better coefficient
+nor agreement with a reconstructed host table certifies a pixel
+or an unrecorded device table.
+
 \subsection{A conservative direct-product boundary}
 \label{subsec:proof-column-routing}
 
@@ -3218,10 +3644,63 @@ For \(a=512\), \(b=256\) and \(n=32\), \code{exhausted} proves that
 the error after correction exceeds \(2^{-49152}\). The example is a
 counterexample to a stopping rule based solely on the pass count.
 It models a possible slope error and makes no assertion about the
-sign or size of an individual MPIR rounding error. The CPU refinement
-path checks the stored result on exhaustion and can retry from the
-original seed with a full-width derivative. The disk and period
-conditions above still govern any certified result.
+sign or size of an individual MPIR rounding error.
+
+\paragraph{One publication rule across solvers.}
+Both CPU solvers and all GPU routes check the stored parameter,
+including an apparent success before the pass limit or a completed
+checkpoint. In \code{NewtonPublication}, \code{corrections} derives
+the true derivative and correction checks for both points from
+the integer scan of \cref{subsec:proof-two-disks}.
+Theorems \code{contained} and \code{early} enforce
+\eqref{eq:stored-search} on the original squared radius, including
+the early correction read back from its destination.
+
+An inconclusive check can trigger one fresh attempt from the seed
+with the full derivative width. The requested region can itself
+contain several zeros. When the wide check remains inconclusive
+on recovery, the implementation obtains a separate full-width
+single-threaded proposal \(a\) from the same seed. That calculation
+neither resumes nor publishes. The joint check uses the disk of
+radius \(2\varepsilon\) centered at \(a\), checks both \(a\) and the
+candidate \(y\), and applies the seed margin in
+\eqref{eq:stored-search} at \(a\). The common center is essential.
+Certifying two unrelated small disks would allow two different
+roots. Theorem \code{sound} proves a least-period root inside the
+requested region, a coordinate error and a true final correction
+of at most \(\varepsilon\), and uniqueness on the applicable disk.
+Theorem \code{agree} gives the same root and distance at most
+\(2\varepsilon\) between any two accepted coordinates for the same
+request. A wide success isolates the root throughout the search
+region, so its uniqueness also applies to a local success there.
+Two local successes require the same comparison point. The proof
+assumes a reproducible comparison calculation, correct extraction
+of the stored values and faithful execution of the integer tests.
+It does not require equal Newton iterates or prove convergence.
+
+\paragraph{Restoring a partial evaluation.}
+Let \(b>0\) be the coordinate width in bits and let \(e\) be the
+binary exponent used to cap the derivative. The modeled cap loses
+\(\max(0,-32-e)\) bits. If no positive width remains, the solver
+uses \(b\) bits. Theorems \code{NewtonResume.safe} and \code{tiny}
+bound the selected width between one and \(b\), including the
+sentinel for zero. Native exponent arithmetic must widen before
+negation. Theorems \code{bounds}, \code{complete} and \code{endpoint}
+check phase, pass and precision constraints. An endpoint at
+inner index \(p\) is legal and leaves zero updates, as in the
+\code{Control} and \code{FinalAcceptance} checkpoint models.
+Incompatible valid widths retain the candidate and restart the
+inner orbit. Theorem \code{replay} identifies the suffix with a
+fresh walk only given a consistent prefix for the same recurrence.
+Theorem \code{verified} needs no such premise for publication.
+Even the complete phase must satisfy the independent root check.
+
+The \code{--compare} mode of \code{StudyRoots.lean} checks the
+requested and recorded arithmetic in the Direct, NTT, GPU Auto
+and global Auto traces. It checks pass data separately from the
+common CPU root evidence. A CPU routing decision requires no GPU
+pass. The checks assume that the traces faithfully record the
+actual arithmetic, input and stored coordinate.
 
 \subsection{Exact center updates in the host certificate}
 \label{subsec:proof-host-five}
@@ -6286,10 +6765,10 @@ orbit generation and iteration. A possible bin change alone cannot
 identify its cause.
 
 \paragraph{Keeping an immutable base orbit.}
-The current cache in \code{RefOrbitCalc} retires incompatible bundles
-because a reference and its table share an upload generation.
-\code{LAv3Reuse} models a possible separate lifetime for the immutable
-base. The exact key includes source identity and stopping policy,
+\code{RefOrbitCalc} can replace a hierarchy while retaining a
+compatible orbit. The abstract \code{LAv3Reuse} model describes
+separate lifetimes for the immutable base and its table. The exact
+key includes source identity and stopping policy,
 precision, limit, counter and scalar formats, conversion and
 compression. The table key also includes the builder, both detector
 shifts, small-exponent treatment, remaining settings and radius.
@@ -6401,12 +6880,54 @@ formats. Missing counterfactual captures are left unclassified.
 \label{subsec:proof-la-leases}
 
 Repeated settings edits can invalidate a table while leaving the
-underlying perturbation data usable. The split-key candidate of
-\cref{subsec:proof-la-auto} requires an explicit lifetime protocol.
-The current cache can retire the orbit during a table refresh. The
-following proofs specify a possible replacement for that behavior.
+underlying perturbation data usable. The key distinction in
+\cref{subsec:proof-la-auto} permits a bounded implementation.
+\code{RefOrbitCalc} keeps at most one attached hierarchy per retained
+orbit. Each renderer caches a complete upload of the selected
+orbit and its optional table.
 
-\paragraph{Publishing a complete generation.}
+\paragraph{Host lookup and converted samples.}
+The common lookup checks the requested representation and the
+existing usefulness tests before ranking qualifying render references
+by depth and recency. In \code{HostCache}, \code{coverage} records
+the iteration-limit condition and the positive generation radius
+required for a periodic stop. The geometry and precision predicates
+are inputs. A table hit also requires the effective construction
+parameters, including the builder version and small-exponent policy.
+The orbit identity stays fixed through a table-only clear or a
+settings edit. An explicit full clear can retire both.
+
+A converted pair of binary32 words is insufficient to repeat a
+decision made from the original binary64 sample. A matching
+self-contained pair and table can still be used after eviction
+of their source. For a rebuild, the conversion records its source
+generation. The host constructs the table on that exact source
+and converts the result. Theorems \code{prepared} and \code{orphan}
+prove equivalence to this construction and rejection of a missing
+or mismatched source on a table miss. These results assume sound
+input records, deterministic construction and complete settings
+keys. Transient generation numbers are local to the process.
+Replacing a retained file-backed table uses temporary storage so
+that a prior saved orbit remains internally consistent. An explicit
+save takes a new snapshot.
+
+\paragraph{Whole uploads and failure.}
+Let \(g\) denote the orbit identity and \(t\) the upload serial.
+Under the calculator lock, attaching, detaching or rebuilding a
+table changes \(t\) while preserving \(g\). Theorems \code{issue},
+\code{unique} and \code{replace} show that a serial identifies one
+image. The proof history is mathematical bookkeeping and requires
+no runtime list of retired tables. Returning to the same settings
+after a clear still invalidates both older uploads by
+\code{detach\_rebuild}. Theorems \code{drawable} and \code{failed}
+require a matching serial or successful completion of all copies.
+On a miss the renderer stages the upload and drains queued copies
+before publishing or releasing their storage. The proof assumes a
+nonwrapping serial source, serialized host access, correct CUDA
+status reports and the actual stream and ownership discipline.
+It does not establish concurrent memory safety from the serial alone.
+
+\paragraph{Alternative with separate device transfers.}
 The \code{Leases} model records a base generation and a table
 generation. A converted pair requires its original double-precision
 base with matching provenance, counter size, limit and HDR mode.
@@ -7274,6 +7795,36 @@ attempts retain the original decisions. The argument assumes the
 local rounding bounds and the correspondence of the stored components
 to the model. It does not assume an exact reference orbit or prove the
 bounds for every compiled instruction sequence.
+
+\paragraph{Deriving the local budget from individual residuals.}
+The \code{PairOps} model follows the paired operations used by
+the scalar screen. Let \(U=u\) for a reconstruction and \(U=u^2\)
+for the squared norm. For each modeled rounded instruction with
+exact argument \(x\) and result \(y\), suppose
+\[
+ |x|\leq128U,\qquad |y-x|\leq |x|\,2^{-23}+U\,2^{-16}.
+\]
+The absolute term must include any loss from subnormal operands
+or flushing to zero. Theorem \code{one} gives the common bound
+\(\delta=U/32768\). In a renormalization the rounded head cancels
+when its residual is added back. Theorems \code{renorm} and
+\code{twoSum} give \(2\delta\) and \(4\delta\) respectively.
+Following the fused cross terms and the low product, \code{multiply}
+gives \(6\delta\). The two sums and renormalizations in \code{add}
+give \(14\delta\). Alignment by an exact power of two in decoded
+units followed by addition therefore costs at most \(20\delta\).
+Theorems \code{discarded} and \code{combine} include the separate
+case of an operand removed at the 120-bit cutoff.
+
+Theorem \code{products} pays one further residual for the final
+tail rescaling. Theorems \code{budget}, \code{decisions} and
+\code{identical} then supply the screen proof above from the
+instruction hypotheses at each hit. The result still requires
+finite valid encodings, the stated normalization and residual
+bounds, and a matching sequence of fused and separate operations.
+It proves preservation of the scalar decisions under those
+conditions. Accuracy relative to direct iteration is a separate
+question addressed in \cref{subsec:proof-pixel-blocks}.
 
 \paragraph{An exact transform repeat.}
 The uncompressed HDR paired-mantissa renderer with a 32-bit iteration

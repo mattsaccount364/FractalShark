@@ -2,6 +2,7 @@ module
 
 public import FractalSharkProofs.ReferenceOrbit.GPU.Research.FinalAcceptance
 public import FractalSharkProofs.ReferenceOrbit.GPU.Research.Schedule
+public import FractalSharkProofs.ReferenceOrbit.GPU.Research.ColumnRouting
 
 /-! Shared, strict readers for the native refinement and verification traces.
 These observations are inputs to studies, never mathematical premises for
@@ -48,6 +49,7 @@ structure Pass where
   ns : ℕ
   tables : ℕ
   launch : ℕ
+  direct : Bool
 
 def hdr (line : String) : IO ℚ := do
   let [e,w] := line.trimAscii.toString.splitOn " " | throw (IO.userError "curvature fields")
@@ -63,21 +65,37 @@ def hdr (line : String) : IO ℚ := do
 
 def readPasses (file : String) (period bits width : ℕ) : IO (Array Pass) := do
   let lines ← IO.FS.lines file
-  if lines.size < 11 || (lines.size-2)%9 != 0 ||
-      lines[0]!.trimAscii.toString != s!"passes1 {period} {bits} {width}" then
-    throw (IO.userError "pass file shape, period, bits or limb width")
+  if lines.size < 11 || (lines.size-2)%9 != 0 then
+    throw (IO.userError "pass file shape")
+  let header := lines[0]!.trimAscii.toString
+  let legacy := header == s!"passes1 {period} {bits} {width}"
+  let mode := header.splitOn " " |>.getLast?.getD ""
+  if !legacy && (header != s!"passes2 {period} {bits} {width} {mode}" ||
+      !(["auto","ntt","direct"].contains mode)) then
+    throw (IO.userError "pass file selection, period, bits or limb width")
   let count := (lines.size-2)/9
   if lines.back!.trimAscii.toString != s!"end {count}" then throw (IO.userError "pass footer")
   let mut passes : Array Pass := #[]
   let mut last := none
   for i in [:count] do
     let j := 1+9*i
-    let "pass" :: fields := lines[j]!.trimAscii.toString.splitOn " " | throw (IO.userError "pass")
+    let engine :: fields := lines[j]!.trimAscii.toString.splitOn " " | throw (IO.userError "pass")
+    if !(if legacy then engine == "pass" else
+        (engine == "direct" || engine == "ntt") && (mode == "auto" || mode == engine)) then
+      throw (IO.userError s!"wrong engine in pass {i}")
+    let direct := engine == "direct"
     let some [index,prec,storage,active,start,done,chunks,reuse,ns,tables,session,launch,progress,pub] :=
       fields.mapM String.toNat? | throw (IO.userError "measurement fields")
     let limbs := (prec+31)/32
     let activeExpected := max (storage/2+1) limbs
-    let reused := some (storage,active) == last
+    -- A Direct pass neither consumes nor replaces the prepared transform.
+    -- A forced engine must match exactly. Automatic can use a transform
+    -- on a policy-eligible width if the cooperative plan does not fit.
+    let warm := some (storage,active) == last
+    let reused := !direct && warm
+    if direct && (active > 4096 || active < 129 ||
+        (mode == "auto" && !ColumnRouting.direct .newton active period (!warm))) then
+      throw (IO.userError s!"ineligible direct pass {i}")
     if index != i || prec == 0 || prec > bits + 128 || Schedule.capacity limbs != some storage ||
         active != activeExpected || start != 0 || done != period || chunks != (period+1023)/1024 ||
         reuse != (if reused then 1 else 0) || launch == 0 ||
@@ -88,8 +106,8 @@ def readPasses (file : String) (period bits width : ℕ) : IO (Array Pass) := do
       let y ← scalar width lines[j+offset+1]!
       pure (⟨x,y⟩ : Parameter)
     passes := passes.push ⟨prec,active,← point 1,← point 3,← point 5,
-      ⟨← hdr lines[j+7]!,← hdr lines[j+8]!⟩,ns,tables,launch⟩
-    last := some (storage,active)
+      ⟨← hdr lines[j+7]!,← hdr lines[j+8]!⟩,ns,tables,launch,direct⟩
+    if !direct then last := some (storage,active)
   return passes
 
 -- Native timing and the instrumented pass file are different runs. Use

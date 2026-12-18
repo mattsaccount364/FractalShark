@@ -85,18 +85,24 @@ approx_ilogb_mpf_abs2(const mpf_t re, const mpf_t im, mpf_t t1, mpf_t t2, mpf_t 
 }
 
 mp_bitcnt_t
-ChooseDerivPrec_ImaginaStyle(mp_bitcnt_t coord_prec,
+ChooseDerivPrec_ImaginaStyle(mp_bitcnt_t coordPrec,
                              int scaleExp2,
-                             int coordExp2_max_abs,
+                             int coordExp2MaxAbs,
                              mp_bitcnt_t minPrec)
 {
-    long dp = (long)((-scaleExp2 + 32) / 4);
-    if (dp < (long)minPrec)
-        dp = (long)minPrec;
-    long cap = (long)coord_prec + (long)coordExp2_max_abs + 32;
-    if (dp > cap)
-        dp = cap;
-    if (dp > (long)coord_prec)
-        dp = (long)coord_prec;
-    return (mp_bitcnt_t)dp;
+    // Compute both exponent differences in a wide signed type. Zero has
+    // the INT32_MIN exponent sentinel, and a finite seed may be so small
+    // that the relative-precision estimate has no positive range. In
+    // either case use the full slope instead of wrapping the unsigned width.
+    constexpr int64_t guardBits = 32;
+    constexpr int64_t precisionDivisor = 4;
+    const int64_t exponentCap = guardBits + coordExp2MaxAbs;
+    const auto lost = exponentCap < 0 ? static_cast<mp_bitcnt_t>(-exponentCap) : 0;
+    if (lost >= coordPrec)
+        return coordPrec;
+    const auto cap = coordPrec - lost;
+    const int64_t estimate = (guardBits - scaleExp2) / precisionDivisor;
+    const auto requested = estimate > 0 ? static_cast<mp_bitcnt_t>(estimate) : 0;
+    const auto width = requested > minPrec ? requested : minPrec;
+    return width == 0 ? coordPrec : (width < cap ? width : cap);
 }

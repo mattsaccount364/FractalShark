@@ -517,6 +517,29 @@ Verify(const mpf_complex &candidate,
 }
 
 Certificate
+VerifyRecoveryPair(const mpf_complex &candidate,
+                   const mpf_complex &reference,
+                   const mpf_complex &seed,
+                   uint64_t period,
+                   mp_bitcnt_t goal,
+                   mpf_srcptr searchRadiusSquared,
+                   bool (*cancel)())
+{
+    // Center on the fresh full-width reference. Two backends that need
+    // local recovery must prove uniqueness on the very same disk, even
+    // when their stored proposals are on opposite sides of that root.
+    return Scan(reference,
+                candidate,
+                period,
+                goal,
+                &seed,
+                searchRadiusSquared,
+                Isolation::RecoveredRoot,
+                0,
+                cancel);
+}
+
+Certificate
 VerifyRefinement(const mpf_complex &candidate,
                  const mpf_complex &seed,
                  uint64_t period,

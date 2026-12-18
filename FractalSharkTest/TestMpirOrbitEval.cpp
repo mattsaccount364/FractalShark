@@ -155,6 +155,20 @@ TEST(MpirEval_ChooseDerivPrec_CapByCoordPrec)
     ASSERT_EQ(prec, static_cast<mp_bitcnt_t>(512));
 }
 
+TEST(MpirEval_ChooseDerivPrec_ExtremeExponents)
+{
+    constexpr mp_bitcnt_t bits = 512;
+    constexpr mp_bitcnt_t minimum = 256;
+    // The zero-coordinate sentinel and a zero/negative cap must never
+    // become an oversized MPIR allocation. Preserve the last positive cap.
+    ASSERT_EQ(ChooseDerivPrec_ImaginaStyle(bits, 0, INT32_MIN, minimum), bits);
+    ASSERT_EQ(ChooseDerivPrec_ImaginaStyle(bits, 0, -545, minimum), bits);
+    ASSERT_EQ(ChooseDerivPrec_ImaginaStyle(bits, 0, -544, minimum), bits);
+    ASSERT_EQ(ChooseDerivPrec_ImaginaStyle(bits, 0, -543, minimum), 1u);
+    ASSERT_EQ(ChooseDerivPrec_ImaginaStyle(bits, INT32_MIN, 0, minimum), bits);
+    ASSERT_EQ(ChooseDerivPrec_ImaginaStyle(bits, INT32_MAX, INT32_MAX, minimum), minimum);
+}
+
 TEST(MpirEval_ChooseDerivPrec_CapByCap)
 {
     // dp exceeds cap

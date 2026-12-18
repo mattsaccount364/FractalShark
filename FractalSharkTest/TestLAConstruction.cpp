@@ -3141,14 +3141,19 @@ CheckLAv3Construction(size_t view)
     }
 
     if (view == 5) {
+        // The sample generation is stable across table replacements.
+        // Only the upload containing the table needs a fresh identity.
         const auto generation = orbit->GetGenerationNumber();
-        ASSERT_EQ(acquire.template operator()<v3>()->GetGenerationNumber(), generation);
+        const auto initialUpload = orbit->GetUploadGeneration();
+        ASSERT_EQ(acquire.template operator()<v3>()->GetUploadGeneration(), initialUpload);
         const auto *baseline = acquire.template operator()<v2>();
         ASSERT_TRUE(baseline->GetLaReference()->MatchesConstruction(LAParameters{}, false, false));
-        const auto nativeGeneration = baseline->GetGenerationNumber();
-        ASSERT_TRUE(nativeGeneration != generation);
+        const auto nativeUpload = baseline->GetUploadGeneration();
+        ASSERT_EQ(baseline->GetGenerationNumber(), generation);
+        ASSERT_TRUE(nativeUpload > initialUpload);
         const auto *again = acquire.template operator()<v3>();
-        ASSERT_TRUE(again->GetGenerationNumber() != nativeGeneration);
+        ASSERT_EQ(again->GetGenerationNumber(), generation);
+        ASSERT_TRUE(again->GetUploadGeneration() > nativeUpload);
         ASSERT_TRUE(again->GetLaReference()->MatchesConstruction(settings, true, false));
         fractal.GetLAParameters().AdjustLAThresholdScaleExponent(-1);
         const auto adjusted = FractalShark::LAv3::ConstructionParameters(fractal.GetLAParameters());

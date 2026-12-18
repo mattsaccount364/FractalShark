@@ -530,8 +530,8 @@ pairs in a schoolbook endpoint. It is a scheduling heuristic, not a
 bound on Newton iterations. On the CPU branch, a machine with at
 least three logical processors uses CPU MT for $w\geq1{,}024$ or
 for $w\geq192$ and $p\geq2{,}048$. Other cases use CPU ST.
-CPU refinement selected by Auto requires the final search-region
-check in \cref{subsec:independent-newton-la}.
+All refinement routes require the final check in
+\cref{subsec:independent-newton-la,subsec:proof-stored-correction}.
 
 A forced backend bypasses this whole-solve choice. GPU Auto applies
 \cref{subsec:gpu-product-routing} separately to each endpoint at its
@@ -914,9 +914,10 @@ The host requests the following first-derivative width in bits.
 \end{equation}
 Integer division truncates toward zero. Both caps apply \emph{after}
 the lower bound, so the requested width can fall below 256 if the
-coordinate cap is smaller. The formula assumes that the signed cap
-is positive and representable before conversion to the unsigned
-precision type. For example,
+coordinate cap is smaller. The solver widens the exponent before
+computing the signed cap. If the cap is nonpositive, including at
+the zero sentinel, the solver uses the full coordinate width
+instead of converting the cap to an unsigned precision. For example,
 $E_{\rm scale}=-2000$, $P_x=1024$, and $E_c=0$ give $P_c=2256$
 and $P_d=508$ before library rounding. The rule describes a precision
 policy for ordinary nonzero inputs. The zero sentinel is not a
@@ -988,14 +989,17 @@ A 32-step limit can expire well before the stopping test succeeds.
 For example, a 256-bit slope can limit the gain per step to about
 256 bits even when the host stores tens of thousands of bits. Doubling
 the number of correct bits in one final Newton step may then be
-insufficient. A CPU refinement that reaches the limit must pass the
-search-region check in \cref{subsec:independent-newton-la}. The same
-check applies when reopening a completed checkpoint at the limit.
-If the check is inconclusive, the solver makes one fresh attempt from
-the original seed with the first derivative at $P_c$ bits. The retry
-also requires the search-region check. Cancellation prevents a retry.
-Ordinary CPU solves that reach the stopping test before the limit
-retain the mixed-precision procedure in \eqref{eq:ff-deriv-prec}.
+insufficient. Every refinement checks the stored coordinate,
+including a result that satisfies the stopping test early or is
+read from a completed checkpoint. If the certificate is inconclusive,
+the solver makes one fresh attempt from the original seed with the
+first derivative at $P_c$ bits. Cancellation prevents a retry.
+When the search region is too broad to isolate a single zero,
+recovery can verify the candidate and a fresh full-width CPU ST
+proposal in the same small disk. Both must satisfy the requested
+accuracy and correction tests. The root must have least period $p$
+and lie inside the original refinement region. The precise conditions
+appear in \cref{subsec:proof-stored-correction}.
 
 The GPU backend uses adaptive precision throughout refinement.
 The initial pass uses up to 4,000 active bits. A precision change
@@ -1039,9 +1043,10 @@ radius check compares the corrected parameter with the \emph{Phase~B
 seed} $c_0$, the candidate accepted by Phase~A. If $|c-c_0|^2>R^2$,
 the solver restores $c_0$ and rejects the result. Phase~A used the
 original search position as its center. The two checks therefore
-bound different displacements. The GPU certificate also requires
-the entire final coordinate error ball to fit within the Phase~B
-search disk. Taken together the displacement checks imply at most
+bound different displacements. The certificate fits the error ball
+about the checked center inside the Phase~B search disk. Local
+recovery uses the independently computed CPU center for that test.
+Taken together the displacement checks imply at most
 $2R$ from the original position by the triangle inequality.
 
 \subsection{Intrinsic radius and scale}
@@ -1107,11 +1112,12 @@ index, and the inner-loop iteration count within the current $p$-step
 evaluation, the orbit state $z$, first derivative, and reduced second
 derivative. The record also identifies the main, final-correction, or
 complete phase and retains the seed and search-radius information needed
-for acceptance checks. Adaptive checkpoints record the active bit width
-and whether the solver has entered full-precision recovery. A partial
-evaluation can resume at its saved index when the arithmetic width
-matches. A final pass saved with a reduced derivative width restarts
-from the critical point at the saved parameter.
+for acceptance checks. A positive active width identifies a GPU
+evaluation. CPU records use zero. The recovery flag records a
+full-precision retry on either backend. A partial evaluation can
+resume at its saved index when both the active and derivative widths
+match. A legal mismatch restarts the critical orbit at the saved
+parameter.
 
 A checkpoint must identify both the outer candidate and the
 position in its inner evaluation. For fixed $c$, let $T_c$ advance
@@ -1130,7 +1136,7 @@ state. A single \code{CheckpointWriter} thread converts the MPF
 values to decimal and writes a temporary file before renaming it.
 The progress callback and completed main-loop steps submit snapshots
 asynchronously. A newer request can replace a pending snapshot.
-A successful final correction queues the complete phase.
+Successful verification queues the complete phase when saving is enabled.
 
 Some transitions require an explicit wait. When saving is enabled,
 the solver calls \code{WriteAndWait} before starting a fresh final
@@ -1144,17 +1150,24 @@ The automatic reader checks the period, coordinate precision,
 both components of the original refinement seed, and squared
 search radius. A mismatch leaves the new calculation at its start.
 Malformed required fields, unknown phases, and an out-of-range inner
-index in a matching record are errors. A valid record restores the
-working candidate separately from its original seed.
+index in a matching record are errors. The reader also checks the
+outer pass, derivative width and phase-specific active width. A
+valid record restores the working candidate separately from its
+original seed.
 
 In the main phase, a positive inner index resumes the saved outer
 iteration. A zero inner index denotes a completed outer step and
 the solver advances to the next outer iteration. A final-phase
 record bypasses the main loop, and a complete record bypasses both
-corrections. In an endpoint call, \code{startIter} equal to zero
+corrections. The complete record still requires independent
+verification before publication. In an endpoint call,
+\code{startIter} equal to zero
 initializes $z_0=d_0=q_0=0$. A positive index consumes the supplied
 triple. For instance, a period of 1,000 with 600 completed updates
 leaves 400 evaluations of the recurrence at the same parameter.
+An index equal to the period leaves zero updates. The replay
+assumptions and publication guarantee are distinct, as shown in
+\cref{subsec:proof-stored-correction}.
 
 \paragraph{Interrupted refinement.}
 Cancellation prevents publication of a newly refined candidate.

@@ -3249,7 +3249,7 @@ Fractal::CalcGpuPerturbationFractalLAv2(RendererIndex idx,
         return;
     }
 
-    GPUPerturbResults<IterType, T, PExtras> gpu_results{
+    GPUPerturbResults<IterType, T, PExtras> gpuResults{
         (IterType)results->GetCompressedOrUncompressedOrbitSize(),
         results->GetCountOrbitEntries(),
         results->GetOrbitXLow(),
@@ -3259,7 +3259,7 @@ Fractal::CalcGpuPerturbationFractalLAv2(RendererIndex idx,
 
     auto &renderer = GetRenderer(idx);
     err = renderer.InitializePerturb<IterType, T, SubType, PExtras, T>(
-        results->GetGenerationNumber(), &gpu_results, 0, nullptr, results->GetLaReference());
+        results->GetUploadGeneration(), &gpuResults, 0, nullptr, results->GetLaReference());
     if (err) {
         MessageBoxCudaError(err, __FILE__, __LINE__);
         return;

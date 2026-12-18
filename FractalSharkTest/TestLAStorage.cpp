@@ -397,7 +397,9 @@ TEST(LAStorage_NativeVersionAndMalformedTables)
                 files.m_Base.wstring() + L".LAStages");
         reference->GenerateApproximationData(orbit, HDRFloat<float>{0.00001f}, false);
         ASSERT_TRUE(reference->IsValid());
-        orbit.SetLaReference(std::move(reference));
+        orbit.SetLaReference(std::move(reference), 1);
+        ASSERT_THROWS(orbit.SetLaReference(nullptr, 1), FractalSharkSeriousException);
+        ASSERT_TRUE(orbit.GetLaReference() && orbit.GetUploadGeneration() == 1);
         orbit.WriteMetadata();
     }
     std::string metadata;

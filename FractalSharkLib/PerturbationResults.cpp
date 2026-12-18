@@ -199,19 +199,14 @@ PerturbationResults<IterType, T, PExtras>::GetGenerationNumber() const
 
 template <typename IterType, class T, PerturbExtras PExtras>
 void
-PerturbationResults<IterType, T, PExtras>::ClearLaReference()
-{
-    m_LaReference = nullptr;
-}
-
-template <typename IterType, class T, PerturbExtras PExtras>
-void
 PerturbationResults<IterType, T, PExtras>::SetLaReference(
-    std::unique_ptr<LAReference<IterType, T, SubType, PExtras>> laReference)
+    std::unique_ptr<LAReference<IterType, T, SubType, PExtras>> laReference, size_t uploadGeneration)
 requires Introspection::TestPExtras<PExtras>::value
 {
-
+    if (uploadGeneration <= m_UploadGeneration)
+        throw FractalSharkSeriousException("Replacing a hierarchy requires a fresh upload generation.");
     m_LaReference = std::move(laReference);
+    m_UploadGeneration = uploadGeneration;
 }
 
 template <typename IterType, class T, PerturbExtras PExtras>
@@ -323,6 +318,9 @@ requires Introspection::TestPExtras<PExtras>::value
 
     m_AuthoritativePrecisionInBits = other.m_AuthoritativePrecisionInBits;
     m_ReferencePrecisionKey = other.m_ReferencePrecisionKey;
+    // Equal zoom is insufficient to pair a hierarchy with converted
+    // samples. Only the source of this specific conversion may supply it.
+    m_ConversionSourceGeneration = other.GetGenerationNumber();
 
     // TODO: for reuse case, we don't copy the allocations.  This is a bug
     // but we shouldn't hit it in practice?  I think?

@@ -1,6 +1,8 @@
 #pragma once
 #include "CompressedOrbit.h"
 
+#include <limits>
+
 ////////////////////////////////////////////////////////////////////////////////////////
 // Perturbation results
 ////////////////////////////////////////////////////////////////////////////////////////
@@ -24,7 +26,7 @@ public:
                             IterType PeriodMaybeZero,
                             Type OrbitXLow,
                             Type OrbitYLow,
-                            const GPUReferenceIter<Other, PExtras> *in_iters,
+                            const GPUReferenceIter<Other, PExtras> *input,
                             cudaStream_t stream)
         : FullOrbit{}, OrbitSize(CompressedOrbitSize), UncompressedItersInOrbit(UncompressedOrbitSize),
           PeriodMaybeZero(PeriodMaybeZero), OrbitXLow(OrbitXLow), OrbitYLow(OrbitYLow), err(cudaSuccess),
@@ -49,12 +51,21 @@ public:
         check_size<GPUReferenceIter<HDRFloat<CudaDblflt<dblflt>>, PerturbExtras::Disable>, 24>();
         check_size<GPUReferenceIter<dblflt, PerturbExtras::Disable>, 16>();
 
+        // Validate before allocation. A truncated byte count would leave
+        // the device with a larger logical extent than the actual copy.
+        constexpr size_t stride = sizeof(GPUReferenceIter<Type, PExtras>);
+        if (!input || !OrbitSize || !UncompressedItersInOrbit ||
+            OrbitSize > (std::numeric_limits<size_t>::max)() / stride) {
+            err = cudaErrorInvalidValue;
+            return;
+        }
+        const auto bytes = OrbitSize * stride;
         GPUReferenceIter<Type, PExtras> *tempIters;
         AllocHost = false;
-        err = cudaMallocAsync(&tempIters, OrbitSize * sizeof(GPUReferenceIter<Type, PExtras>), stream);
+        err = cudaMallocAsync(&tempIters, bytes, stream);
         if (err != cudaSuccess) {
             AllocHost = true;
-            err = cudaMallocHost(&tempIters, OrbitSize * sizeof(GPUReferenceIter<Type, PExtras>));
+            err = cudaMallocHost(&tempIters, bytes);
             if (err != cudaSuccess) {
                 OrbitSize = 0;
                 return;
@@ -63,21 +74,9 @@ public:
 
         FullOrbit = tempIters;
 
-        // Cast to void -- it's logically const
-        cudaMemcpyAsync((void *)FullOrbit,
-                        in_iters,
-                        OrbitSize * sizeof(GPUReferenceIter<Type, PExtras>),
-                        cudaMemcpyDefault,
-                        stream);
-
-        // err = cudaMemAdvise(m_FullOrbit,
-        //     size * sizeof(GPUReferenceIter<Type>),
-        //     cudaMemAdviseSetReadMostly,
-        //     0);
-        // if (err != cudaSuccess) {
-        //     size = 0;
-        //     return;
-        // }
+        // CheckValid must also reject a failed transfer after allocation.
+        // The renderer fences this upload before committing its generation.
+        err = cudaMemcpyAsync(tempIters, input, bytes, cudaMemcpyDefault, stream);
     }
 
     GPUPerturbSingleResults(const GPUPerturbSingleResults &other)
@@ -120,6 +119,8 @@ public:
                 if (!AllocHost) {
                     cudaFreeAsync((void *)FullOrbit, m_Stream);
                 } else {
+                    // Pinned fallback storage has no stream-ordered free.
+                    cudaStreamSynchronize(m_Stream);
                     cudaFreeHost((void *)FullOrbit);
                 }
             }

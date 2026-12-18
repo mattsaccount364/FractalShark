@@ -19,6 +19,7 @@ FeatureSummary::SetFound(const HighPrecision &foundX,
                          HDRFloat<double> residual2,
                          const HighPrecision &intrinsicRadius)
 {
+    Refined = false;
     FoundX = foundX;
     FoundY = foundY;
     Period = period;
@@ -47,6 +48,8 @@ FeatureSummary::HasCandidate() const
 void
 FeatureSummary::SetCandidate(std::unique_ptr<PeriodicPointCandidate> cand)
 {
+    // A certificate belongs to one seed, period, search radius and goal.
+    Refined = false;
     m_candidate = std::move(cand);
 }
 
@@ -69,7 +72,7 @@ FeatureSummary::SetCandidate(const HighPrecision &candidateX,
     cand->mpfPrecBits = mpfPrecBits;
     cand->sqrRadius_hp = sqrRadius_hp;
 
-    m_candidate = std::move(cand);
+    SetCandidate(std::move(cand));
 }
 
 const PeriodicPointCandidate *

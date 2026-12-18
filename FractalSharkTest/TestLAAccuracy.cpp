@@ -5,6 +5,7 @@
 #include "LAv3Construction.h"
 #include "PerturbationResults.h"
 #include "PointZoomBBConverter.h"
+#include "RenderTestSupport.h"
 #include "RenderThreadPool.h"
 #include "ScopedMpir.h"
 #include "TestFramework.h"
@@ -21,6 +22,8 @@
 #include <future>
 #include <limits>
 #include <mutex>
+#include <optional>
+#include <sstream>
 #include <string>
 #include <type_traits>
 #include <utility>
@@ -304,7 +307,7 @@ Compose(const Block &left, const Block &right, Upper pitch, int precision)
     return result;
 }
 
-enum class Verdict { Escaped, Capped, Overlap, Budget };
+enum class Verdict { Escaped, Capped, Overlap, Budget, ModelOutside };
 struct Evidence {
     Verdict m_Verdict{Verdict::Budget};
     uint32_t m_Prefix{};
@@ -313,6 +316,50 @@ struct Evidence {
     uint32_t m_Longest{};
     uint32_t m_Rebases{};
     int m_ErrorExponent{NoDomain};
+};
+
+// A separate scalar path checks the shorter captures without any anchor
+// or rebasing. Floor the exact pixel to a 2^-precision grid. The nested
+// floors of center + offset round just once because center is on the
+// finer grid. The pixel error and each complex multiplication each cost
+// less than two grid units. Radius propagation also covers the square of
+// the previous error, which matters near an escape.
+struct ScalarOracle {
+    const Point &m_Center;
+    int m_Bits;
+    int m_Precision;
+
+    Evidence
+    Evaluate(const Point &offset, uint32_t limit, std::chrono::steady_clock::time_point stop) const
+    {
+        ASSERT_TRUE(m_Precision <= m_Bits);
+        Point c, z;
+        const auto coordinate = [&](Integer &out, const Integer &center, const Integer &delta) {
+            mpz_add(out, center, delta);
+            mpz_fdiv_q_2exp(out, out, m_Bits - m_Precision);
+        };
+        coordinate(c.m_X, m_Center.m_X, offset.m_X);
+        coordinate(c.m_Y, m_Center.m_Y, offset.m_Y);
+        const auto local = Upper::Power(2 - m_Precision);
+        Evidence result;
+        Upper size, radius;
+        while (result.m_Prefix < limit) {
+            if (result.m_Prefix % 256 == 0 && std::chrono::steady_clock::now() >= stop)
+                return result;
+            radius = (size * Upper::Power(1) + radius) * radius + local;
+            Advance(z, c, m_Precision);
+            ++result.m_Scalar;
+            size = Norm(z, -m_Precision);
+            result.m_ErrorExponent = radius.CeilingExponent();
+            if (!(size + radius <= Upper::Power(BailoutExponent))) {
+                result.m_Verdict = radius.Outside(z, -m_Precision) ? Verdict::Escaped : Verdict::Overlap;
+                return result;
+            }
+            ++result.m_Prefix;
+        }
+        result.m_Verdict = Verdict::Capped;
+        return result;
+    }
 };
 
 // Keep the immutable tree in one contiguous arena. Storing a full MPIR
@@ -525,6 +572,331 @@ public:
     }
 };
 
+// Arithmetic in the reconstructed transform is enclosed at high precision.
+// Only the three stored coefficient values differ from the ideal affine
+// model. The GPU's original handoff index, not a new stopping rule, fixes
+// how many times the transformed recurrence is applied.
+struct TransformFields {
+    Point m_Reference;
+    Point m_Parameter;
+    Point m_Inverse;
+};
+
+struct TransformTables {
+    TransformFields m_Builder;
+    TransformFields m_Pair;
+};
+
+TransformTables RebuildTransforms(Fractal &camera,
+                                  int bits,
+                                  const std::filesystem::path &planes,
+                                  const std::filesystem::path &directory);
+
+// Independently enclose a near-critical return, including *every*
+// intermediate iterate. P(u,v) approximates f_{c+v}^k(z), u=z^2. On
+// |u|<=U, |v|<=V, the retained coefficients are disks. A separate
+// uniform radius covers the omitted terms, even across repeated returns.
+// The length is a proposed skip, never an assumption of periodicity.
+class ReturnMap {
+    int m_Degree;
+    int m_Precision;
+    uint32_t m_Length;
+    Upper m_SquaredDomain, m_Pitch;
+    Disk m_Center;
+    std::vector<Disk> m_Coefficients;
+    Upper m_Tail;
+
+    // Triangular layout, indexed by the powers of u and v respectively.
+    static size_t
+    Index(int a, int b)
+    {
+        return size_t((a + b) * (a + b + 1) / 2 + a);
+    }
+
+    void
+    Build()
+    {
+        Disk one;
+        mpz_set_ui(one.m_Center.m_X, 1);
+        one.Trim(m_Precision);
+        m_Coefficients[Index(0, 0)] = m_Center;
+        m_Coefficients[Index(1, 0)] = one;
+        m_Coefficients[Index(0, 1)] = one;
+        std::vector<Upper> weights(m_Coefficients.size());
+        weights[0] = Upper::Power(0);
+        for (int d = 1; d <= m_Degree; ++d) {
+            weights[Index(0, d)] = weights[Index(0, d - 1)] * m_Pitch;
+            for (int a = 1; a <= d; ++a)
+                weights[Index(a, d - a)] = weights[Index(a - 1, d - a)] * m_SquaredDomain;
+        }
+
+        std::vector<Upper> norms(m_Degree + 1);
+        for (uint32_t step = 1;; ++step) {
+            Upper total;
+            for (int d = 0; d <= m_Degree; ++d) {
+                Upper norm;
+                for (int a = 0; a <= d; ++a) {
+                    const auto i = Index(a, d - a);
+                    norm = norm + m_Coefficients[i].Full() * weights[i];
+                }
+                norms[d] = norm;
+                total = total + norm;
+            }
+            ASSERT_TRUE(total + m_Tail <= Upper::Power(BailoutExponent));
+            if (step == m_Length)
+                return;
+
+            // (P+e)^2-P^2 = (2P+e)e. Charge every ordered product
+            // above the cutoff, as well as both cross terms with e.
+            Upper tail = (total * Upper::Power(1) + m_Tail) * m_Tail;
+            std::vector<Disk> next(m_Coefficients.size());
+            for (int d = 0; d <= m_Degree; ++d) {
+                for (int e = 0; e <= m_Degree; ++e) {
+                    if (d + e > m_Degree) {
+                        tail = tail + norms[d] * norms[e];
+                        continue;
+                    }
+                    for (int a = 0; a <= d; ++a) {
+                        const auto i = Index(a, d - a);
+                        if (m_Coefficients[i].Full().Empty())
+                            continue;
+                        for (int b = 0; b <= e; ++b) {
+                            const auto j = Index(b, e - b);
+                            if (j < i || m_Coefficients[j].Full().Empty())
+                                continue;
+                            const auto term =
+                                Multiply(m_Coefficients[i], m_Coefficients[j], m_Precision);
+                            auto &coefficient = next[Index(a + b, d + e - a - b)];
+                            coefficient = Add(coefficient, i == j ? term : term.Twice(), m_Precision);
+                        }
+                    }
+                }
+            }
+            next[0] = Add(next[0], m_Center, m_Precision);
+            next[Index(0, 1)] = Add(next[Index(0, 1)], one, m_Precision);
+            m_Coefficients.swap(next);
+            m_Tail = tail;
+        }
+    }
+
+public:
+    ReturnMap(const Point &center,
+              int bits,
+              int precision,
+              int degree,
+              uint32_t length,
+              Upper squaredDomain,
+              Upper pitch)
+        : m_Degree{degree}, m_Precision{precision}, m_Length{length}, m_SquaredDomain{squaredDomain},
+          m_Pitch{pitch}, m_Center{Disk::FromGrid(center, bits, precision, {})},
+          m_Coefficients(Index(0, degree + 1))
+    {
+        ASSERT_TRUE(degree >= 1 && length > 1 && precision < bits);
+        Build();
+    }
+
+    Evidence
+    Evaluate(const Disk &dc,
+             uint32_t limit,
+             std::chrono::steady_clock::time_point stop,
+             bool allowBlocks) const
+    {
+        return Continue(dc, {}, 0, limit, stop, allowBlocks);
+    }
+
+    enum class Order { Linear, OnlySquaredState, Quadratic };
+
+    // A counterfactual, never a reference for accepting pixels. Freeze the
+    // recorded number of AT returns, use the exact Taylor coefficients up
+    // to the selected order, then continue without LA. Here u = z^2, v = dc.
+    // Deliberately omit the Taylor remainder ONLY in the simulated prefix.
+    // Disk arithmetic still bounds all rounding in this artificial model.
+    Evidence
+    Model(const Disk &dc,
+          uint32_t handoff,
+          Order order,
+          uint32_t limit,
+          std::chrono::steady_clock::time_point stop) const
+    {
+        ASSERT_TRUE(m_Degree >= 2 && handoff <= limit && handoff % m_Length == 0);
+        const auto product = [&](const Disk &x, const Disk &y) { return Multiply(x, y, m_Precision); };
+        const auto sum = [&](const Disk &x, const Disk &y) { return Add(x, y, m_Precision); };
+        const auto coefficient = [&](int a, int b) -> const Disk & {
+            return m_Coefficients[Index(a, b)];
+        };
+        auto constant = coefficient(0, 1);
+        auto linear = coefficient(1, 0);
+        if (order == Order::Quadratic) {
+            constant = sum(constant, product(coefficient(0, 2), dc));
+            linear = sum(linear, product(coefficient(1, 1), dc));
+        }
+        constant = sum(coefficient(0, 0), product(constant, dc));
+        Disk z;
+        for (uint32_t n = 0; n < handoff; n += m_Length) {
+            const auto u = product(z, z);
+            auto slope = linear;
+            if (order != Order::Linear)
+                slope = sum(slope, product(coefficient(2, 0), u));
+            z = sum(constant, product(slope, u));
+            if (!(z.Full() <= Upper::Power(BailoutExponent))) {
+                // A modeled return outside the bailout cannot identify an
+                // escape within the skipped block. Keep that outcome distinct.
+                Evidence result;
+                result.m_Verdict = z.m_Radius.Outside(z.m_Center, z.m_Exponent) ? Verdict::ModelOutside
+                                                                                : Verdict::Overlap;
+                result.m_Prefix = n + m_Length;
+                return result;
+            }
+        }
+        return Continue(dc, std::move(z), handoff, limit, stop, true);
+    }
+
+    // Reconstruct the normalized coefficients before any binary64 LA
+    // composition. The inverse uses an integer quotient only as a guess.
+    // If |A*r - 1| <= e <= 1/2, then |1/A - r| <= 2*e*|r|.
+    TransformFields
+    Rounded(int bits, int significant) const
+    {
+        const auto &a = m_Coefficients[Index(1, 0)];
+        const auto &b = m_Coefficients[Index(0, 1)];
+        const auto &c = m_Coefficients[Index(0, 0)];
+        const auto &x = a.m_Center.m_X;
+        const auto &y = a.m_Center.m_Y;
+        Integer denominator;
+        mpz_mul(denominator, x, x);
+        mpz_addmul(denominator, y, y);
+        ASSERT_TRUE(mpz_sgn(denominator.m_Value) > 0 && bits > a.m_Exponent);
+        const auto quotient = [&](const Integer &v) {
+            Integer numerator;
+            mpz_mul_2exp(numerator, v, static_cast<mp_bitcnt_t>(bits - a.m_Exponent));
+            mpz_tdiv_q(numerator, numerator, denominator);
+            return numerator;
+        };
+        Point r{quotient(x), quotient(y)};
+        mpz_neg(r.m_Y, r.m_Y);
+        auto inverse = Disk::FromGrid(r, bits, m_Precision, {});
+        Disk minusOne;
+        mpz_set_si(minusOne.m_Center.m_X, -1);
+        minusOne.Trim(m_Precision);
+        const auto residual = Add(Multiply(a, inverse, m_Precision), minusOne, m_Precision).Full();
+        ASSERT_TRUE(residual <= Upper::Power(-1));
+        inverse.m_Radius = inverse.m_Radius + Upper::Power(1) * residual * inverse.Full();
+
+        // Round each real component once. Require an open nearest cell
+        // around a non-boundary significand. A tie or a binade boundary
+        // is intentionally inconclusive for this controlled experiment.
+        const auto round = [&](const Disk &z) {
+            const auto component = [&](const Integer &v) {
+                const int shift = int(mpz_sizeinbase(v, 2)) - significant;
+                ASSERT_TRUE(shift > 0 && bits + z.m_Exponent + shift >= 0);
+                Integer half, q, error;
+                mpz_setbit(half, shift - 1);
+                mpz_add(q, v, half);
+                mpz_fdiv_q_2exp(q, q, shift);
+                mpz_abs(error, q);
+                ASSERT_TRUE(int(mpz_sizeinbase(error, 2)) == significant && mpz_popcount(error) > 1);
+                mpz_mul_2exp(error, q, shift);
+                mpz_sub(error, error, v);
+                mpz_abs(error, error);
+                mpz_sub(half, half, error);
+                ASSERT_TRUE(mpz_sgn(half.m_Value) > 0);
+                const int margin = int(mpz_sizeinbase(half, 2)) - 1 + z.m_Exponent;
+                ASSERT_TRUE(z.m_Radius.CeilingExponent() < margin);
+                mpz_mul_2exp(q, q, static_cast<mp_bitcnt_t>(bits + z.m_Exponent + shift));
+                return q;
+            };
+            return Point{component(z.m_Center.m_X), component(z.m_Center.m_Y)};
+        };
+        return {round(Multiply(a, c, m_Precision)), round(Multiply(a, b, m_Precision)), round(inverse)};
+    }
+
+    // ATInfo stores normalized coefficients. Keep the stored inverse
+    // independent of the forward coefficients, including its rounding.
+    Evidence
+    Encoded(const Disk &dc,
+            uint32_t handoff,
+            const TransformFields &fields,
+            int bits,
+            uint32_t limit,
+            std::chrono::steady_clock::time_point stop) const
+    {
+        ASSERT_TRUE(handoff <= limit && handoff % m_Length == 0);
+        const auto field = [&](const Point &p) { return Disk::FromGrid(p, bits, m_Precision, {}); };
+        const auto constant = Add(field(fields.m_Reference),
+                                  Multiply(field(fields.m_Parameter), dc, m_Precision),
+                                  m_Precision);
+        const auto inverse = field(fields.m_Inverse);
+        Disk w, z;
+        for (uint32_t n = 0; n < handoff; n += m_Length) {
+            w = Add(Multiply(w, w, m_Precision), constant, m_Precision);
+            z = Multiply(w, inverse, m_Precision);
+            if (!(z.Full() <= Upper::Power(BailoutExponent))) {
+                Evidence result;
+                result.m_Verdict = z.m_Radius.Outside(z.m_Center, z.m_Exponent) ? Verdict::ModelOutside
+                                                                                : Verdict::Overlap;
+                result.m_Prefix = n + m_Length;
+                return result;
+            }
+        }
+        return Continue(dc, std::move(z), handoff, limit, stop, true);
+    }
+
+private:
+    Evidence
+    Continue(const Disk &dc,
+             Disk z,
+             uint32_t handoff,
+             uint32_t limit,
+             std::chrono::steady_clock::time_point stop,
+             bool allowBlocks) const
+    {
+        ASSERT_TRUE(dc.Full() <= m_Pitch);
+        // Specialize P in v once per pixel. Horner evaluation retains
+        // the uncertainty of the exact rational pixel displacement.
+        std::vector<Disk> coefficients;
+        for (int a = 0; a <= m_Degree; ++a) {
+            Disk term = m_Coefficients[Index(a, m_Degree - a)];
+            for (int b = m_Degree - a - 1; b >= 0; --b)
+                term = Add(Multiply(term, dc, m_Precision), m_Coefficients[Index(a, b)], m_Precision);
+            coefficients.push_back(std::move(term));
+        }
+
+        Evidence result;
+        result.m_Prefix = handoff;
+        const auto parameter = Add(m_Center, dc, m_Precision);
+        while (result.m_Prefix < limit) {
+            if ((result.m_Scalar + result.m_Blocks) % 256 == 0 &&
+                std::chrono::steady_clock::now() >= stop)
+                return result;
+            const auto u = Multiply(z, z, m_Precision);
+            if (allowBlocks && m_Length <= limit - result.m_Prefix && u.Full() <= m_SquaredDomain) {
+                z = coefficients.back();
+                for (int i = m_Degree - 1; i >= 0; --i)
+                    z = Add(Multiply(z, u, m_Precision), coefficients[i], m_Precision);
+                z.m_Radius = z.m_Radius + m_Tail;
+                result.m_Prefix += m_Length;
+                result.m_Longest = m_Length;
+                ++result.m_Blocks;
+            } else {
+                // Outside the enclosure or near the cap, re-enter the
+                // scalar recurrence. A first escape never counts as safe.
+                z = Add(u, parameter, m_Precision);
+                ++result.m_Scalar;
+                if (!(z.Full() <= Upper::Power(BailoutExponent))) {
+                    result.m_ErrorExponent = z.m_Radius.CeilingExponent();
+                    result.m_Verdict = z.m_Radius.Outside(z.m_Center, z.m_Exponent) ? Verdict::Escaped
+                                                                                    : Verdict::Overlap;
+                    return result;
+                }
+                ++result.m_Prefix;
+            }
+            result.m_ErrorExponent = z.m_Radius.CeilingExponent();
+        }
+        result.m_Verdict = Verdict::Capped;
+        return result;
+    }
+};
+
 constexpr uint32_t WidthPixels = 3840;
 constexpr uint32_t HeightPixels = 2160;
 constexpr uint32_t Limit = 2'147'483'646;
@@ -566,9 +938,11 @@ struct Axis {
 
 struct Sample {
     size_t m_Index;
-    uint32_t m_Truncated;
-    uint32_t m_Window;
+    uint32_t m_First;
+    uint32_t m_Second;
     std::string m_Group;
+    std::optional<Point> m_DeviceOffset{};
+    uint32_t m_AfterTransform{};
 };
 
 std::vector<uint64_t>
@@ -585,16 +959,16 @@ ReadPlane(const std::filesystem::path &path)
 }
 
 std::vector<Sample>
-SelectSamples(const std::filesystem::path &directory)
+SelectSamples(const std::filesystem::path &first, const std::filesystem::path &second, uint32_t limit)
 {
-    const auto a = ReadPlane(directory / "st-v3.bin");
-    const auto b = ReadPlane(directory / "direct-v3.bin");
+    const auto a = ReadPlane(first);
+    const auto b = ReadPlane(second);
     std::vector<size_t> crossing, different, equal;
     for (size_t i = 0; i < a.size(); ++i) {
-        ASSERT_TRUE(a[i] <= Limit && b[i] <= Limit);
+        ASSERT_TRUE(a[i] <= limit && b[i] <= limit);
         if (a[i] == b[i])
             equal.push_back(i);
-        else if (a[i] == Limit || b[i] == Limit)
+        else if (a[i] == limit || b[i] == limit)
             crossing.push_back(i);
         else
             different.push_back(i);
@@ -612,7 +986,7 @@ SelectSamples(const std::filesystem::path &directory)
     // Every cap crossing plus deterministic strata of the strictly
     // escaping differences and spatially distributed matched controls.
     constexpr size_t strata = 32;
-    ASSERT_TRUE(different.size() >= strata && equal.size() >= strata && !crossing.empty());
+    ASSERT_TRUE(different.size() >= strata && equal.size() >= strata);
     for (size_t i = 0; i < std::max(strata, crossing.size()); ++i) {
         if (i < strata) {
             append(different[i * (different.size() - 1) / (strata - 1)], "escape");
@@ -621,6 +995,123 @@ SelectSamples(const std::filesystem::path &directory)
         if (i < crossing.size())
             append(crossing[i], "crossing");
     }
+    return cases;
+}
+
+// Decode a captured HDR 2x32 displacement exactly onto the oracle grid.
+// Binary32 subnormals have the minimum normal exponent and no leading one.
+// Add the two signed significands as integers, avoiding a binary64 sum.
+Integer
+DecodePair(int64_t exponent, uint32_t head, uint32_t tail, int bits)
+{
+    Integer result;
+    for (const uint32_t word : {head, tail}) {
+        constexpr int fraction = 23;
+        const auto field = (word >> fraction) & 255u;
+        ASSERT_TRUE(field < 255);
+        const auto hidden = 1u << fraction;
+        const auto magnitude = (word & (hidden - 1)) + (field ? hidden : 0u);
+        if (!magnitude)
+            continue;
+        ASSERT_TRUE(exponent >= -bits && exponent <= 3);
+        const auto shift = bits + exponent + std::max(field, 1u) - 127 - fraction;
+        ASSERT_TRUE(shift >= 0);
+        Integer part;
+        mpz_set_ui(part, magnitude);
+        mpz_mul_2exp(part, part, static_cast<mp_bitcnt_t>(shift));
+        if (word >> 31)
+            mpz_sub(result, result, part);
+        else
+            mpz_add(result, result, part);
+    }
+    return result;
+}
+
+// TestLAPair records the same hierarchy twice with AT switched on/off.
+// Split changes by whether the original v2/v3 comparison could detect
+// them. Compare both the exact raster and the captured device coordinate.
+std::vector<Sample>
+SelectTransform(const std::filesystem::path &planes, unsigned view, uint32_t limit, int bits)
+{
+    const auto stem = "frame-" + std::to_string(view);
+    const auto v2 = ReadPlane(planes / (stem + "-2.bin"));
+    const auto v3 = ReadPlane(planes / (stem + "-3.bin"));
+    constexpr size_t stride = 4093; // TestLAPair::SampleStride
+    struct Capture {
+        uint32_t m_Count;
+        std::optional<Point> m_Offset;
+        uint32_t m_AfterTransform;
+    };
+    std::vector<Capture> on, off;
+    std::ifstream file{planes / ("steps-" + std::to_string(view) + ".txt")};
+    ASSERT_TRUE(file.good());
+    std::string line;
+    while (std::getline(file, line)) {
+        std::istringstream row{line};
+        int builder, traversal, enabled;
+        uint32_t index, cap, length, afterTransform, afterRows, cursor, count;
+        row >> builder >> traversal >> enabled >> index >> cap >> length >> afterTransform >>
+            afterRows >> cursor >> count;
+        ASSERT_TRUE(row && builder == 3 && traversal == 3 && (enabled == 0 || enabled == 1));
+        auto &target = enabled ? on : off;
+        ASSERT_TRUE(index == stride * target.size() && index < v3.size() && cap == limit && length > 0);
+        ASSERT_TRUE(afterTransform <= afterRows && afterRows <= count && count <= limit);
+        ASSERT_TRUE((enabled || !afterTransform) && (!enabled || v3[index] == count));
+        Capture entry{count, std::nullopt, afterTransform};
+        if (afterRows < limit) {
+            // The handoff delta precedes the two parameter components.
+            const auto read = [&] {
+                int64_t exponent;
+                uint32_t head, tail;
+                row >> exponent >> head >> tail;
+                ASSERT_TRUE(bool(row));
+                return DecodePair(exponent, head, tail, bits);
+            };
+            read();
+            read();
+            entry.m_Offset = Point{read(), read()};
+        }
+        target.push_back(std::move(entry));
+    }
+    ASSERT_TRUE(file.eof() && on.size() == off.size() && on.size() == (v3.size() + stride - 1) / stride);
+    std::vector<size_t> shared, different, controls;
+    for (size_t i = 0; i < on.size(); ++i) {
+        const auto &a = on[i];
+        const auto &b = off[i];
+        // A capped AT-only handoff has no scalar trace. Never silently
+        // drop a changed row or claim that such a handoff was observed.
+        if (!a.m_Offset || !b.m_Offset) {
+            ASSERT_TRUE(a.m_Count == limit && b.m_Count == limit);
+            continue;
+        }
+        ASSERT_TRUE(mpz_cmp(a.m_Offset->m_X, b.m_Offset->m_X) == 0 &&
+                    mpz_cmp(a.m_Offset->m_Y, b.m_Offset->m_Y) == 0);
+        if (a.m_Count == b.m_Count) {
+            if (a.m_Count < limit)
+                controls.push_back(i);
+        } else if (v2[i * stride] == a.m_Count)
+            shared.push_back(i);
+        else
+            different.push_back(i);
+    }
+    std::vector<Sample> cases;
+    const auto select = [&](const auto &group, size_t budget, const std::string &label) {
+        const size_t n = std::min(budget, group.size());
+        for (size_t j = 0; j < n; ++j) {
+            const auto i = group[n == 1 ? 0 : j * (group.size() - 1) / (n - 1)];
+            cases.push_back({i * stride, on[i].m_Count, off[i].m_Count, label});
+            cases.push_back({i * stride,
+                             on[i].m_Count,
+                             off[i].m_Count,
+                             "pair-" + label,
+                             on[i].m_Offset,
+                             on[i].m_AfterTransform});
+        }
+    };
+    select(shared, 32, "shared");
+    select(different, 32, "different");
+    select(controls, 8, "control");
+    ASSERT_FALSE(cases.empty());
     return cases;
 }
 
@@ -656,6 +1147,8 @@ Describe(Verdict verdict)
             return "overlap";
         case Verdict::Budget:
             return "budget";
+        case Verdict::ModelOutside:
+            return "outside";
     }
     return "invalid";
 }
@@ -699,46 +1192,104 @@ TEST(LAAccuracy_DiskBlocks)
     ASSERT_FALSE(Upper::Power(0) + Upper::Power(-21824) <= Upper::Power(0));
 }
 
-TEST(LAAccuracy_Publication14)
+TEST(LAAccuracy_ReturnMap)
 {
-    // The two files are produced by CudaReference_PairPublication. This
-    // replay uses no GPU. Keep the expensive investigation out of CI.
+    constexpr int bits = 512;
+    constexpr int precision = 224;
+    constexpr uint32_t length = 7;
+    constexpr uint32_t limit = 103;
+    const auto noDeadline = std::chrono::steady_clock::time_point::max();
+    const ReturnMap bounded{Point{}, bits, precision, 3, length, Upper::Power(-6), Upper::Power(-10)};
+    // A separate small domain is needed for the truncated map. Use a
+    // nonzero displacement so the v terms and discarded tail participate.
+    Point offset;
+    mpz_setbit(offset.m_Y, bits - 12);
+    const auto dc = Disk::FromGrid(offset, bits, precision, {});
+    const auto byBlocks = bounded.Evaluate(dc, limit, noDeadline, true);
+    const auto byScalar = bounded.Evaluate(dc, limit, noDeadline, false);
+    ASSERT_TRUE(byBlocks.m_Verdict == Verdict::Capped && byScalar.m_Verdict == Verdict::Capped);
+    ASSERT_EQ(byBlocks.m_Blocks, limit / length);
+    ASSERT_EQ(byBlocks.m_Scalar, limit % length);
+    ASSERT_EQ(byBlocks.m_Prefix, byScalar.m_Prefix);
+    ASSERT_TRUE(bounded.Evaluate(dc, limit, {}, true).m_Verdict == Verdict::Budget);
+
+    // An escaping parameter fits the two-step enclosure only at the
+    // origin. The walk must return to scalar steps and stop before z4.
+    Point one;
+    mpz_setbit(one.m_X, bits);
+    const ScalarOracle scalar{one, bits, precision};
+    ASSERT_EQ(scalar.Evaluate(offset, limit, noDeadline).m_Prefix, 3u);
+    ASSERT_TRUE(scalar.Evaluate(offset, 3, noDeadline).m_Verdict == Verdict::Capped);
+    ASSERT_TRUE(scalar.Evaluate(offset, limit, {}).m_Verdict == Verdict::Budget);
+    const ReturnMap escaping{one, bits, precision, 2, 2, Upper::Power(-4), Upper::Power(-10)};
+    const auto escape = escaping.Evaluate(dc, limit, noDeadline, true);
+    ASSERT_TRUE(escape.m_Verdict == Verdict::Escaped);
+    ASSERT_EQ(escape.m_Blocks, 1u);
+    ASSERT_EQ(escape.m_Prefix, 3u);
+    ASSERT_EQ(escape.m_Prefix, escaping.Evaluate(dc, limit, noDeadline, false).m_Prefix);
+}
+
+namespace {
+enum class Planes { Publication, Hierarchy, Transform };
+
+void
+CheckCountPlanes(unsigned view, Planes kind, uint32_t anchorLength)
+{
+    // Only the opt-in CPU proof export consumes externally captured frames.
     const auto *saved = std::getenv("FS_PUBLICATION_PLANES");
-    const auto &options = TestFramework::CurrentOptions();
-    if (!options.ExportCpuProofTraces || !saved)
+    if (!TestFramework::CurrentOptions().ExportCpuProofTraces || !saved)
         return;
     const auto directory = StudyDirectory();
-    const auto start = std::chrono::steady_clock::now();
-    const auto stop = start + std::chrono::minutes(90);
-    const auto samples = SelectSamples(std::filesystem::absolute(saved));
-    std::ofstream report{directory / "publication-oracle.txt"};
-    report << "group index x y st direct accuracy grid verdict prefix scalar blocks longest rebases "
-              "errorExp ms\n";
+    const auto planes = std::filesystem::absolute(saved);
+    const auto stop = std::chrono::steady_clock::now() + std::chrono::minutes(90);
+    const bool native = kind != Planes::Publication;
+    const bool transform = kind == Planes::Transform;
+    const auto stem = "frame-" + std::to_string(view);
+
     MPIRPrecision restore{HighPrecision::defaultPrecisionInBits()};
     Fractal camera(WidthPixels, HeightPixels, nullptr, false, UINT64_MAX, true, GpuMode::Disabled);
-    SetCamera(camera, 14);
+    SetCamera(camera, view);
+    const auto limit = camera.GetNumIterations<uint32_t>();
     const auto &box = camera.GetPtz();
-    ASSERT_EQ(HighPrecision::defaultPrecisionInBits(), 21824ull);
-    constexpr int bits = 21'824 + 2048;
+    const int bits = int(HighPrecision::defaultPrecisionInBits()) + 2048;
+    const auto samples = transform ? SelectTransform(planes, view, limit, bits)
+                                   : SelectSamples(planes / (native ? stem + "-2.bin" : "st-v3.bin"),
+                                                   planes / (native ? stem + "-3.bin" : "direct-v3.bin"),
+                                                   limit);
+    const auto filename = transform ? stem + "-transform.txt"
+                          : native  ? stem + "-oracle.txt"
+                                    : "publication-oracle.txt";
+    std::ofstream report{directory / filename};
+    report << "group index x y "
+           << (transform ? "on off"
+               : native  ? "v2 v3"
+                         : "st direct")
+           << " accuracy grid verdict prefix scalar blocks longest rebases errorExp "
+           << (native ? "degree" : "ms") << '\n';
+    if (view == 14) {
+        ASSERT_EQ(limit, Limit);
+        ASSERT_EQ(bits, 23872);
+    }
     const Axis x{box.GetMinX(), box.GetMaxX(), WidthPixels, bits};
     const Axis y{box.GetMaxY(), box.GetMinY(), HeightPixels, bits};
     const Point center{x.m_Center, y.m_Center};
     const auto pitch = Norm(Point{x.m_Span, y.m_Span}, -bits);
-    ASSERT_TRUE(pitch <= Upper::Power(-21000) && !pitch.Empty());
+    ASSERT_FALSE(pitch.Empty());
+    if (view == 14)
+        ASSERT_TRUE(pitch <= Upper::Power(-21000));
 
     // Spend a bounded share on every sample. A second pass increases
     // precision for overlaps and checks completed cases against a different
     // partition. Timeout or overlap is never classified by agreement.
     // The host allocator serializes MPIR temporaries across workers.
     constexpr unsigned workers = 2;
-    std::vector<Evidence> answers(samples.size());
-    for (int accuracy : {160, 640, 1536}) {
-        if (std::chrono::steady_clock::now() >= stop ||
-            (accuracy > 640 && std::all_of(answers.begin(), answers.end(), [](const Evidence &row) {
-                 return row.m_Verdict == Verdict::Escaped || row.m_Verdict == Verdict::Capped;
-             })))
-            break;
-        const Oracle oracle{center, bits, AnchorLength, pitch, accuracy};
+    struct Answer {
+        Evidence m_First;
+        unsigned m_Checked{};
+    };
+    std::vector<Answer> answers(samples.size());
+    const auto complete = [](const Answer &answer) { return answer.m_Checked >= 2; };
+    const auto evaluate = [&](const auto &oracle, int accuracy, int degree) {
         std::atomic<size_t> next{};
         std::mutex output;
         const auto run = [&] {
@@ -747,8 +1298,7 @@ TEST(LAAccuracy_Publication14)
                 if (i >= samples.size())
                     return;
                 auto &prior = answers[i];
-                if (accuracy > 640 &&
-                    (prior.m_Verdict == Verdict::Escaped || prior.m_Verdict == Verdict::Capped))
+                if (complete(prior))
                     continue;
                 const auto &sample = samples[i];
                 const auto column = uint32_t(sample.m_Index % WidthPixels);
@@ -756,26 +1306,45 @@ TEST(LAAccuracy_Publication14)
                 Point offset;
                 x.Offset(offset.m_X, column);
                 y.Offset(offset.m_Y, row);
-                const auto dc = Disk::FromGrid(offset, bits, accuracy + 64, Upper::Power(1 - bits));
+                if (sample.m_DeviceOffset) {
+                    // Catch coordinate sign, stride or origin mistakes before
+                    // attributing any escape difference to arithmetic.
+                    Point difference;
+                    mpz_sub(difference.m_X, offset.m_X, sample.m_DeviceOffset->m_X);
+                    mpz_sub(difference.m_Y, offset.m_Y, sample.m_DeviceOffset->m_Y);
+                    ASSERT_TRUE(Norm(difference, -bits) <= pitch * Upper::Power(-36));
+                    offset = *sample.m_DeviceOffset;
+                }
                 const auto before = std::chrono::steady_clock::now();
-                const auto budget = std::chrono::seconds(accuracy == 160 ? 40 : 90);
-                const auto proof = oracle.Evaluate(dc, Limit, std::min(stop, before + budget), true);
+                const auto budget = std::chrono::seconds(accuracy == 160 ? 40 : 180);
+                const auto deadline = std::min(stop, before + budget);
+                const auto proof = [&] {
+                    if constexpr (std::is_same_v<std::remove_cvref_t<decltype(oracle)>, ScalarOracle>) {
+                        return oracle.Evaluate(offset, limit, deadline);
+                    } else {
+                        const auto dc =
+                            Disk::FromGrid(offset, bits, accuracy + 64, Upper::Power(1 - bits));
+                        return oracle.Evaluate(dc, limit, deadline, true);
+                    }
+                }();
                 const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(
                     std::chrono::steady_clock::now() - before);
                 if (proof.m_Verdict == Verdict::Capped || proof.m_Verdict == Verdict::Escaped) {
-                    if (prior.m_Verdict == Verdict::Capped || prior.m_Verdict == Verdict::Escaped) {
-                        ASSERT_EQ(prior.m_Prefix, proof.m_Prefix);
-                        ASSERT_TRUE(prior.m_Verdict == proof.m_Verdict);
+                    if (prior.m_Checked != 0) {
+                        ASSERT_EQ(prior.m_First.m_Prefix, proof.m_Prefix);
+                        ASSERT_TRUE(prior.m_First.m_Verdict == proof.m_Verdict);
+                    } else {
+                        prior.m_First = proof;
                     }
-                    prior = proof;
+                    ++prior.m_Checked;
                 }
                 std::lock_guard lock{output};
                 report << sample.m_Group << ' ' << sample.m_Index << ' ' << column << ' ' << row << ' '
-                       << sample.m_Truncated << ' ' << sample.m_Window << ' ' << accuracy << ' ' << bits
+                       << sample.m_First << ' ' << sample.m_Second << ' ' << accuracy << ' ' << bits
                        << ' ' << Describe(proof.m_Verdict) << ' ' << proof.m_Prefix << ' '
                        << proof.m_Scalar << ' ' << proof.m_Blocks << ' ' << proof.m_Longest << ' '
-                       << proof.m_Rebases << ' ' << proof.m_ErrorExponent << ' ' << elapsed.count()
-                       << '\n';
+                       << proof.m_Rebases << ' ' << proof.m_ErrorExponent << ' '
+                       << (native ? degree : elapsed.count()) << '\n';
                 report.flush();
                 ASSERT_TRUE(report.good());
             }
@@ -785,14 +1354,149 @@ TEST(LAAccuracy_Publication14)
             tasks.push_back(std::async(std::launch::async, run));
         for (auto &task : tasks)
             task.get();
+    };
+    // The two shorter views permit two full scalar replays. The first
+    // pass already needs thousands of bits at the late View 5 escapes.
+    // Keep a third, wider tier for overlaps, never for a tie-break.
+    const auto schedule = view == 5    ? std::vector<int>{1920, 2176, 2368}
+                          : view == 11 ? std::vector<int>{3200, 3840, 4544}
+                                       : std::vector<int>{160, 640, 1280, 1536};
+    for (int accuracy : schedule) {
+        if (std::chrono::steady_clock::now() >= stop ||
+            std::all_of(answers.begin(), answers.end(), complete))
+            break;
+        if (view == 5 || view == 11) {
+            const ScalarOracle oracle{center, bits, accuracy};
+            evaluate(oracle, accuracy, 0);
+        } else if (view == 28) {
+            // View 28 lies near a 16045-step return at |z| about 2^-76.
+            // The first step sees z^2. A generous 2^-146 bound leaves
+            // room for excursions and is checked again at every skip.
+            const int degree = accuracy == 160 ? 4 : accuracy == 640 ? 6 : accuracy == 1280 ? 8 : 10;
+            const ReturnMap oracle{
+                center, bits, accuracy + 64, degree, anchorLength, Upper::Power(-146), pitch};
+            evaluate(oracle, accuracy, degree);
+        } else {
+            const Oracle oracle{center, bits, anchorLength, pitch, accuracy};
+            evaluate(oracle, accuracy, 0);
+        }
     }
     report.close();
     ASSERT_TRUE(report.good());
     // The authoritative report distinguishes exhaustion from an
     // inconclusive comparison. An incomplete sample set fails the study.
-    ASSERT_TRUE(std::all_of(answers.begin(), answers.end(), [](const Evidence &row) {
-        return row.m_Verdict == Verdict::Escaped || row.m_Verdict == Verdict::Capped;
-    }));
+    ASSERT_TRUE(std::all_of(answers.begin(), answers.end(), complete));
+}
+} // namespace
+
+TEST(LAAccuracy_Publication14) { CheckCountPlanes(14, Planes::Publication, AnchorLength); }
+
+TEST(LAAccuracy_Native5) { CheckCountPlanes(5, Planes::Hierarchy, 0); }
+
+TEST(LAAccuracy_Native11) { CheckCountPlanes(11, Planes::Hierarchy, 0); }
+
+TEST(LAAccuracy_Native14) { CheckCountPlanes(14, Planes::Hierarchy, AnchorLength); }
+
+TEST(LAAccuracy_Native28) { CheckCountPlanes(28, Planes::Hierarchy, 16'045); }
+
+TEST(LAAccuracy_Transform5) { CheckCountPlanes(5, Planes::Transform, 0); }
+
+TEST(LAAccuracy_Transform11) { CheckCountPlanes(11, Planes::Transform, 0); }
+
+TEST(LAAccuracy_Transform14) { CheckCountPlanes(14, Planes::Transform, AnchorLength); }
+
+TEST(LAAccuracy_Transform28) { CheckCountPlanes(28, Planes::Transform, 16'045); }
+
+TEST(LAAccuracy_TransformOrder28)
+{
+    const auto *saved = std::getenv("FS_PUBLICATION_PLANES");
+    if (!TestFramework::CurrentOptions().ExportCpuProofTraces || !saved)
+        return;
+    MPIRPrecision restore{HighPrecision::defaultPrecisionInBits()};
+    Fractal camera(WidthPixels, HeightPixels, nullptr, false, UINT64_MAX, true, GpuMode::Disabled);
+    SetCamera(camera, 28);
+    const auto limit = camera.GetNumIterations<uint32_t>();
+    const auto &box = camera.GetPtz();
+    const int bits = int(HighPrecision::defaultPrecisionInBits()) + 2048;
+    const Axis x{box.GetMinX(), box.GetMaxX(), WidthPixels, bits};
+    const Axis y{box.GetMaxY(), box.GetMinY(), HeightPixels, bits};
+    const Point center{x.m_Center, y.m_Center};
+    const auto pitch = Norm(Point{x.m_Span, y.m_Span}, -bits);
+    const auto planes = std::filesystem::absolute(saved);
+    const auto samples = SelectTransform(planes, 28, limit, bits);
+    const auto reconstructed = RebuildTransforms(camera, bits, planes, StudyDirectory());
+    constexpr uint32_t length = 16'045;
+    std::ofstream report{StudyDirectory() / "frame-28-order.txt"};
+    report << "index handoff model precision verdict prefix scalar blocks\n";
+    // Two independently built coefficient enclosures. These are comparisons
+    // between mathematical models, never GPU performance measurements.
+    const ReturnMap first{center, bits, 704, 6, length, Upper::Power(-146), pitch};
+    const ReturnMap second{center, bits, 1344, 8, length, Upper::Power(-146), pitch};
+    // Keep storage precision separate from the arithmetic precision of
+    // each walk. The 48-bit control is uniform, unlike a pair of floats.
+    const auto controls = std::vector<int>{48, 53, 64, 80, 96};
+    std::vector<TransformFields> rounded;
+    std::ofstream fields{StudyDirectory() / "frame-28-fields.txt"};
+    fields << "width grid field x y\n";
+    for (int width : controls) {
+        const auto &a = rounded.emplace_back(first.Rounded(bits, width));
+        const auto b = second.Rounded(bits, width);
+        const auto store = [&](const char *name, const Point &p, const Point &q) {
+            ASSERT_TRUE(mpz_cmp(p.m_X, q.m_X) == 0 && mpz_cmp(p.m_Y, q.m_Y) == 0);
+            const auto decimal = [](const Integer &v) {
+                std::vector<char> digits(mpz_sizeinbase(v, 10) + 3);
+                return std::string(mpz_get_str(digits.data(), 10, v));
+            };
+            fields << width << ' ' << bits << ' ' << name << ' ' << decimal(p.m_X) << ' '
+                   << decimal(p.m_Y) << '\n';
+        };
+        store("RefC", a.m_Reference, b.m_Reference);
+        store("CCoeff", a.m_Parameter, b.m_Parameter);
+        store("InvZCoeff", a.m_Inverse, b.m_Inverse);
+    }
+    fields.close();
+    ASSERT_TRUE(fields.good());
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::minutes(30);
+    for (const auto &sample : samples) {
+        if (!sample.m_DeviceOffset)
+            continue;
+        const auto compare = [&](const char *name, const auto &evaluate) {
+            const auto run = [&](const ReturnMap &map, int precision) {
+                const auto dc = Disk::FromGrid(*sample.m_DeviceOffset, bits, precision, {});
+                const auto result = evaluate(map, dc);
+                report << sample.m_Index << ' ' << sample.m_AfterTransform << ' ' << name << ' '
+                       << precision << ' ' << Describe(result.m_Verdict) << ' ' << result.m_Prefix << ' '
+                       << result.m_Scalar << ' ' << result.m_Blocks << '\n';
+                report.flush();
+                ASSERT_TRUE(report.good());
+                ASSERT_TRUE(result.m_Verdict != Verdict::Budget && result.m_Verdict != Verdict::Overlap);
+                return result;
+            };
+            const auto a = run(first, 704);
+            const auto b = run(second, 1344);
+            ASSERT_TRUE(a.m_Verdict == b.m_Verdict);
+            ASSERT_EQ(a.m_Prefix, b.m_Prefix);
+        };
+        const auto ideal = [&](ReturnMap::Order order, const char *name) {
+            compare(name, [&](const ReturnMap &map, const Disk &dc) {
+                return map.Model(dc, sample.m_AfterTransform, order, limit, deadline);
+            });
+        };
+        const auto encoded = [&](const TransformFields &fields, const char *name) {
+            compare(name, [&](const ReturnMap &map, const Disk &dc) {
+                return map.Encoded(dc, sample.m_AfterTransform, fields, bits, limit, deadline);
+            });
+        };
+        ideal(ReturnMap::Order::Linear, "linear");
+        ideal(ReturnMap::Order::OnlySquaredState, "uu");
+        ideal(ReturnMap::Order::Quadratic, "quadratic");
+        encoded(reconstructed.m_Builder, "builder");
+        encoded(reconstructed.m_Pair, "pair");
+        for (size_t i = 0; i < controls.size(); ++i) {
+            const auto name = "round" + std::to_string(controls[i]);
+            encoded(rounded[i], name.c_str());
+        }
+    }
 }
 
 namespace {
@@ -892,6 +1596,298 @@ Reference(RefOrbitCalc &calculator, const PointZoomBBConverter &box)
     ASSERT_TRUE(original && original->GetCountOrbitEntries() > 1);
     return original;
 }
+
+// The normal cache writer emits the raw shared exponent and binary64
+// patterns. Each binary32 component is widened exactly for serialization.
+// Decode them separately on the integer grid to avoid renormalizing or
+// summing a head-tail pair through a host floating point operation.
+TransformFields
+ReadTransform(const std::filesystem::path &path, int bits, bool pair)
+{
+    std::ifstream input{path};
+    ASSERT_TRUE(input.good());
+    bool enabled = false;
+    bool length = false;
+    std::optional<Point> reference, parameter, inverse;
+    std::string line;
+    while (std::getline(input, line)) {
+        if (line == "UseAT(bool): 1")
+            enabled = true;
+        if (line == "StepLength: 16045")
+            length = true;
+        std::istringstream row{line};
+        std::string key;
+        row >> key;
+        if (key != "RefC:" && key != "CCoeff:" && key != "InvZCoeff:")
+            continue;
+        const auto read = [&](const char *label) {
+            std::string name, value;
+            row >> name >> value;
+            ASSERT_TRUE(row && name == label);
+            return std::stoull(value, nullptr, 16);
+        };
+        const auto real = read(pair ? "mantissaOneBits(base16):" : "mantissaRealBits(base16):");
+        const auto realLow = pair ? read("mantissaTwoBits(base16):") : 0;
+        const auto imag = read(pair ? "mantissaOneBits(base16):" : "mantissaImagBits(base16):");
+        const auto imagLow = pair ? read("mantissaTwoBits(base16):") : 0;
+        const auto exponent = std::bit_cast<int64_t>(read("exp2(base16):"));
+        ASSERT_TRUE(-bits < exponent && exponent < bits);
+        const auto component = [&](uint64_t high, uint64_t low) {
+            Integer result;
+            for (const auto word : {high, low}) {
+                const double value = std::bit_cast<double>(word);
+                ASSERT_TRUE(std::isfinite(value));
+                if (pair)
+                    ASSERT_TRUE(static_cast<double>(static_cast<float>(value)) == value);
+                if (value == 0)
+                    continue;
+                int scale;
+                constexpr int digits = std::numeric_limits<double>::digits;
+                const auto fraction = std::frexp(value, &scale);
+                const auto shift = bits + exponent + scale - digits;
+                ASSERT_TRUE(shift >= 0);
+                Integer term;
+                mpz_set_d(term, std::ldexp(fraction, digits));
+                mpz_mul_2exp(term, term, static_cast<mp_bitcnt_t>(shift));
+                mpz_add(result, result, term);
+            }
+            return result;
+        };
+        auto &field = key == "RefC:" ? reference : key == "CCoeff:" ? parameter : inverse;
+        ASSERT_FALSE(field.has_value());
+        field = Point{component(real, realLow), component(imag, imagLow)};
+    }
+    ASSERT_TRUE(input.eof() && enabled && length && reference && parameter && inverse);
+    return {*reference, *parameter, *inverse};
+}
+
+TransformTables
+RebuildTransforms(Fractal &camera,
+                  int bits,
+                  const std::filesystem::path &planes,
+                  const std::filesystem::path &directory)
+{
+    // The archived GPU study retained counts and shape, but no table
+    // bytes. Reconstruct using the authoritative CPU orbit and reject a
+    // different shape. Matching dimensions alone cannot prove equal rows.
+    std::ifstream build{planes / "build-28.txt"};
+    std::string kind;
+    uint64_t first, second, entries, period, limit, start, finish;
+    build >> kind >> first >> second >> entries >> period >> limit >> start >> finish;
+    ASSERT_TRUE(build && kind == "orbit" && limit == camera.GetNumIterations<uint32_t>());
+    RefOrbitCalc calculator(camera, UINT64_MAX);
+    const auto *source =
+        Reference<uint32_t, double, PerturbExtras::Disable>(calculator, camera.GetPtz());
+    ASSERT_EQ(entries, source->GetCountOrbitEntries());
+    ASSERT_EQ(period, source->GetPeriodMaybeZero());
+    const auto parameters = FractalShark::LAv3::ConstructionParameters(camera.GetLAParameters());
+    LAReference<uint32_t, HDRFloat<double>, double, PerturbExtras::Disable> table{
+        parameters, true, AddPointOptions::DontSave, L"", L""};
+    table.GenerateApproximationData(*source, source->GetMaxRadius(), true);
+    PairTable pair{AddPointOptions::DontSave, L"", L""};
+    pair.CopyLAReference(table);
+    ASSERT_TRUE(table.IsValid() && pair.IsValid() && table.ValidateTables() && pair.ValidateTables());
+    for (const unsigned version : {2u, 3u}) {
+        uint64_t recorded, stages, rows;
+        build >> kind >> recorded >> stages >> rows >> start >> finish;
+        ASSERT_TRUE(build && kind == "table" && recorded == version);
+        if (version == 3) {
+            ASSERT_EQ(stages, pair.GetLAStageCount());
+            ASSERT_EQ(rows, pair.GetLAs().GetSize());
+        }
+    }
+    const auto extract = [&](const auto &hierarchy, const std::string &name, bool converted) {
+        const auto path = directory / (name + ".metadata");
+        std::ofstream output{path};
+        ASSERT_TRUE(hierarchy.WriteMetadata(output));
+        output.close();
+        ASSERT_TRUE(output.good());
+        return ReadTransform(path, bits, converted);
+    };
+    return {extract(table, "order28-double", false), extract(pair, "order28-pair", true)};
+}
+
+// Reuse is legal for the same stored samples. The hierarchy, including
+// the AT policy, is replaceable. A fresh lookup must be indistinguishable
+// from rebuilding on the original double source and then converting.
+template <class IterType, PerturbExtras extras>
+void
+CheckHierarchyLifetime()
+{
+    MPIRPrecision restore{HighPrecision::defaultPrecisionInBits()};
+    Fractal camera(96, 60, nullptr, false, UINT64_MAX, true, GpuMode::Disabled);
+    camera.GetRenderPool()->Drain();
+    camera.SetResultsAutosave(AddPointOptions::DontSave);
+    camera.View(5, false);
+    camera.SetIterType(sizeof(IterType) == 4 ? IterTypeEnum::Bits32 : IterTypeEnum::Bits64);
+    camera.SetNumIterations<IterType>(18'000);
+    constexpr auto v2 = RefOrbitCalc::Extras::IncludeLAv2;
+    constexpr auto v3 = RefOrbitCalc::Extras::IncludeLAv3;
+    constexpr auto none = RefOrbitCalc::Extras::None;
+    const auto &box = camera.GetPtz();
+    RefOrbitCalc cache{camera, UINT64_MAX};
+    cache.SetOptions(AddPointOptions::DontSave);
+    const auto *source = Reference<IterType, double, extras>(cache, box);
+    const auto *original = source->GetOrbitData();
+    const auto sourceId = source->GetGenerationNumber();
+    const auto fetch = [&]<RefOrbitCalc::Extras mode, class Output>() {
+        return cache.GetAndCreateUsefulPerturbationResults<IterType,
+                                                           HDRFloat<double>,
+                                                           double,
+                                                           extras,
+                                                           mode,
+                                                           Output>(box);
+    };
+    const auto peek = [&]<RefOrbitCalc::Extras mode, class Output>() {
+        return cache
+            .GetUsefulPerturbationResults<IterType, HDRFloat<double>, double, extras, mode, Output>();
+    };
+
+    ASSERT_TRUE(source->GetLaReference() == nullptr);
+    ASSERT_TRUE((peek.template operator()<v3, PairSample>() == nullptr));
+    const auto *pair = fetch.template operator()<v3, PairSample>();
+    ASSERT_TRUE(pair && pair->GetLaReference() && pair->GetLaReference()->ValidateTables());
+    ASSERT_TRUE(source->GetLaReference() && source->GetLaReference()->ValidateTables());
+    const auto expected = TableWords(*pair->GetLaReference());
+    const auto pairId = pair->GetGenerationNumber();
+    const auto *converted = pair->GetOrbitData();
+    const auto initialUpload = pair->GetUploadGeneration();
+    ASSERT_EQ(pair->GetConversionSourceGeneration(), sourceId);
+    ASSERT_TRUE((peek.template operator()<v3, PairSample>() == pair));
+    ASSERT_TRUE((peek.template operator()<v2, PairSample>() == nullptr));
+    ASSERT_TRUE((fetch.template operator()<v3, PairSample>() == pair));
+    ASSERT_EQ(initialUpload, pair->GetUploadGeneration());
+
+    // A native double request needs a different AT exponent policy.
+    // It can replace the source hierarchy without invalidating a good
+    // converted table, whose sample lineage has not changed.
+    ASSERT_TRUE((peek.template operator()<v3, HDRFloat<double>>() == nullptr));
+    ASSERT_TRUE((fetch.template operator()<v3, HDRFloat<double>>() == source));
+    ASSERT_TRUE((peek.template operator()<v3, HDRFloat<double>>() == source));
+    ASSERT_TRUE((fetch.template operator()<v3, PairSample>() == pair));
+    ASSERT_EQ(pair->GetUploadGeneration(), initialUpload);
+
+    ASSERT_TRUE((fetch.template operator()<v2, PairSample>() == pair));
+    const auto v2Upload = pair->GetUploadGeneration();
+    ASSERT_TRUE(v2Upload > initialUpload);
+    ASSERT_TRUE((peek.template operator()<v3, PairSample>() == nullptr));
+    ASSERT_TRUE((fetch.template operator()<v3, PairSample>() == pair));
+    ASSERT_TRUE(pair->GetUploadGeneration() > v2Upload);
+    ASSERT_TRUE(TableWords(*pair->GetLaReference()) == expected);
+
+    auto &settings = camera.GetLAParameters();
+    const auto defaults = settings;
+    const auto previous = pair->GetUploadGeneration();
+    settings.AdjustLAThresholdCScaleExponent(-1);
+    ASSERT_TRUE((peek.template operator()<v3, PairSample>() == nullptr));
+    ASSERT_TRUE((fetch.template operator()<v3, PairSample>() == pair));
+    ASSERT_TRUE(pair->GetUploadGeneration() > previous);
+    ASSERT_TRUE(TableWords(*pair->GetLaReference()) != expected);
+    const auto changed = pair->GetUploadGeneration();
+    settings = defaults;
+    cache.ClearPerturbationResults(RefOrbitCalc::PerturbationResultType::LAOnly);
+    ASSERT_TRUE(!source->GetLaReference() && !pair->GetLaReference());
+    const auto detached = pair->GetUploadGeneration();
+    ASSERT_TRUE(detached > changed);
+    ASSERT_TRUE((peek.template operator()<none, PairSample>() == pair));
+    ASSERT_TRUE((fetch.template operator()<none, PairSample>() == pair));
+    ASSERT_EQ(pair->GetUploadGeneration(), detached);
+    ASSERT_TRUE((fetch.template operator()<v3, PairSample>() == pair));
+    ASSERT_TRUE(pair->GetUploadGeneration() > detached);
+    ASSERT_TRUE(TableWords(*pair->GetLaReference()) == expected);
+    ASSERT_EQ(pair->GetGenerationNumber(), pairId);
+    ASSERT_EQ(source->GetGenerationNumber(), sourceId);
+    ASSERT_TRUE(source->GetOrbitData() == original && pair->GetOrbitData() == converted);
+    const auto lastUpload = pair->GetUploadGeneration();
+
+    // Fresh allocation must not revive an old upload, even after a full
+    // clear. Compare all logical row words, including fallback links.
+    cache.ClearPerturbationResults(RefOrbitCalc::PerturbationResultType::All);
+    ASSERT_TRUE((peek.template operator()<none, PairSample>() == nullptr));
+    const auto *fresh = fetch.template operator()<v3, PairSample>();
+    ASSERT_TRUE(fresh && fresh->GetLaReference());
+    ASSERT_TRUE(fresh->GetGenerationNumber() > lastUpload);
+    ASSERT_TRUE(TableWords(*fresh->GetLaReference()) == expected);
+    cache.SetReferencePrecisionOverride(1024);
+    ASSERT_TRUE((peek.template operator()<none, PairSample>() == nullptr));
+}
+
+} // namespace
+
+// Exercise the real autosave and explicit-save lifetime. The first bundle
+// is still mapped when its replacement is built. Closing both calculators
+// must leave two independent snapshots with the correct rows and metadata.
+TEST(LAStorage_SavedHierarchyLifetime)
+{
+    RenderTests::ScopedDirectory directory{"LAStorage_SavedHierarchyLifetime"};
+    MPIRPrecision restore{HighPrecision::defaultPrecisionInBits()};
+    Fractal camera(96, 60, nullptr, false, UINT64_MAX, true, GpuMode::Disabled);
+    camera.GetRenderPool()->Drain();
+    camera.SetResultsAutosave(AddPointOptions::DontSave);
+    camera.View(5, false);
+    camera.SetIterType(IterTypeEnum::Bits32);
+    camera.SetNumIterations<uint32_t>(18'000);
+    const auto &box = camera.GetPtz();
+    constexpr auto v2 = RefOrbitCalc::Extras::IncludeLAv2;
+    constexpr auto v3 = RefOrbitCalc::Extras::IncludeLAv3;
+    const auto prepare = [&](RefOrbitCalc &cache) {
+        cache.SetOptions(AddPointOptions::EnableWithSave);
+        cache.SetPerturbationAlg(RefOrbitCalc::PerturbationAlg::STPeriodicity);
+        cache.ResetGuess((box.GetMinX() + box.GetMaxX()) / HighPrecision{2},
+                         (box.GetMinY() + box.GetMaxY()) / HighPrecision{2});
+    };
+    const auto fetch = [&]<RefOrbitCalc::Extras mode>(RefOrbitCalc &cache) {
+        return cache.GetAndCreateUsefulPerturbationResults<uint32_t,
+                                                           HDRFloat<double>,
+                                                           double,
+                                                           PerturbExtras::Disable,
+                                                           mode,
+                                                           PairSample>(box);
+    };
+    std::vector<uint64_t> first;
+    std::vector<uint64_t> second;
+    {
+        RefOrbitCalc writer{camera, UINT64_MAX};
+        prepare(writer);
+        const auto *pair = fetch.template operator()<v3>(writer);
+        ASSERT_TRUE(pair && pair->GetLaReference() && pair->GetLaReference()->ValidateTables());
+        first = TableWords(*pair->GetLaReference());
+        const auto initial = pair->GetUploadGeneration();
+        ASSERT_TRUE(fetch.template operator()<v2>(writer) == pair);
+        ASSERT_TRUE(pair->GetUploadGeneration() > initial);
+        ASSERT_TRUE(pair->GetLaReference() && pair->GetLaReference()->ValidateTables());
+        second = TableWords(*pair->GetLaReference());
+        writer.SaveAllOrbits();
+        writer.ClearPerturbationResults(RefOrbitCalc::PerturbationResultType::LAOnly);
+    }
+    RefOrbitCalc reader{camera, UINT64_MAX};
+    prepare(reader);
+    reader.LoadAllOrbits();
+    const auto check = [&]<RefOrbitCalc::Extras mode>(const std::vector<uint64_t> &expected) {
+        const auto *saved = reader.GetUsefulPerturbationResults<uint32_t,
+                                                                HDRFloat<double>,
+                                                                double,
+                                                                PerturbExtras::Disable,
+                                                                mode,
+                                                                PairSample>();
+        // A mapped pair owns its table. It does not inherit the source
+        // generation of an unrelated double orbit loaded from disk.
+        ASSERT_TRUE(saved && saved->GetLaReference() && saved->GetLaReference()->ValidateTables());
+        ASSERT_EQ(saved->GetConversionSourceGeneration(), 0u);
+        ASSERT_TRUE(TableWords(*saved->GetLaReference()) == expected);
+        ASSERT_TRUE(fetch.template operator()<mode>(reader) == saved);
+    };
+    check.template operator()<v3>(first);
+    check.template operator()<v2>(second);
+}
+
+TEST(LAStorage_ConvertedHierarchyLifetime)
+{
+    CheckHierarchyLifetime<uint32_t, PerturbExtras::Disable>();
+    CheckHierarchyLifetime<uint64_t, PerturbExtras::SimpleCompression>();
+}
+
+namespace {
 
 template <class T, PerturbExtras extras>
 void
@@ -1306,7 +2302,7 @@ ReplayPublication(const std::filesystem::path &directory,
         HDRFloatComplex<double> delta{};
         TransformStart first;
         table.InitializePixel(Limit, dc, count, delta, first);
-        std::vector<uint64_t> words{point.m_Index, point.m_Truncated, point.m_Window, first.m_Length};
+        std::vector<uint64_t> words{point.m_Index, point.m_First, point.m_Second, first.m_Length};
         EncodeComplex(words, first.m_Delta);
         words.push_back(count);
         EncodeComplex(words, delta);
@@ -1392,7 +2388,8 @@ TEST(LAAccuracy_ProjectedRows)
     if (!TestFramework::CurrentOptions().ExportCpuProofTraces || !saved)
         return;
     const auto directory = StudyDirectory();
-    const auto samples = SelectSamples(std::filesystem::absolute(saved));
+    const auto planes = std::filesystem::absolute(saved);
+    const auto samples = SelectSamples(planes / "st-v3.bin", planes / "direct-v3.bin", Limit);
     MPIRPrecision restore{HighPrecision::defaultPrecisionInBits()};
     Fractal camera(WidthPixels, HeightPixels, nullptr, false, UINT64_MAX, true, GpuMode::Disabled);
     SetCamera(camera, 14);

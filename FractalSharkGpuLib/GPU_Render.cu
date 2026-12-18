@@ -450,80 +450,70 @@ template uint32_t GPURenderer::InitializeMemory<uint64_t>(uint32_t antialiasWidt
 
 template <typename IterType, class T1, class SubType, PerturbExtras PExtras, class T2>
 uint32_t
-GPURenderer::InitializePerturb(size_t GenerationNumber1,
-                               const GPUPerturbResults<IterType, T1, PExtras> *Perturb1,
-                               size_t GenerationNumber2,
-                               const GPUPerturbResults<IterType, T2, PExtras> *Perturb2,
-                               const LAReference<IterType, T1, SubType, PExtras> *LaReferenceHost)
+GPURenderer::InitializePerturb(size_t generation1,
+                               const GPUPerturbResults<IterType, T1, PExtras> *first,
+                               size_t generation2,
+                               const GPUPerturbResults<IterType, T2, PExtras> *second,
+                               const LAReference<IterType, T1, SubType, PExtras> *table)
 {
-    bool InstallLA = false;
+    if (!m_ComputeStream || !first || !generation1 || ((second != nullptr) != (generation2 != 0)))
+        return cudaErrorInvalidValue;
 
-    // An orbit-only render may have uploaded this generation before
-    // its first LA table was constructed. Replace the bundle together.
-    if (GenerationNumber1 != m_PerturbResults.GetHostGenerationNumber1() ||
-        GenerationNumber2 != m_PerturbResults.GetHostGenerationNumber2() ||
-        (LaReferenceHost && GenerationNumber1 != m_PerturbResults.GetHostLaGenerationNumber1())) {
-        m_PerturbResults.DeleteAll();
-    }
+    // Each renderer owns one upload. The host assigns a new ID whenever
+    // rows change, even if the underlying orbit has never moved.
+    if (generation1 == m_PerturbResults.GetHostGenerationNumber1() &&
+        generation2 == m_PerturbResults.GetHostGenerationNumber2() &&
+        (!table || generation1 == m_PerturbResults.GetHostLaGenerationNumber1()))
+        return cudaSuccess;
 
-    if (GenerationNumber1 != m_PerturbResults.GetHostGenerationNumber1()) {
-        auto cudaResults1 = std::make_unique<GPUPerturbSingleResults<IterType, T1, PExtras>>(
-            Perturb1->GetCompressedSize(),
-            Perturb1->GetUncompressedSize(),
-            Perturb1->GetPeriodMaybeZero(),
-            Perturb1->GetOrbitXLow(),
-            Perturb1->GetOrbitYLow(),
-            Perturb1->GetFullOrbit(),
-            m_ComputeStream);
+    m_PerturbResults.DeleteAll();
+    const auto upload = [&]() -> uint32_t {
+        std::unique_ptr<GPUPerturbSingleResults<IterType, T1, PExtras>> orbit1;
+        std::unique_ptr<GPUPerturbSingleResults<IterType, T2, PExtras>> orbit2;
+        std::unique_ptr<GPU_LAReference<IterType, T1, SubType>> rows;
+        // The next worker may replace host rows as soon as calculation
+        // unlocks. Finish the copies on this stream before publication,
+        // including on errors. Declare the fence last so it runs before
+        // any partially initialized allocation is released.
+        PendingRendererWork copies(m_ComputeStream);
+        const auto stage = [&]<class T>(const GPUPerturbResults<IterType, T, PExtras> &source) {
+            return std::make_unique<GPUPerturbSingleResults<IterType, T, PExtras>>(
+                source.GetCompressedSize(),
+                source.GetUncompressedSize(),
+                source.GetPeriodMaybeZero(),
+                source.GetOrbitXLow(),
+                source.GetOrbitYLow(),
+                source.GetFullOrbit(),
+                m_ComputeStream);
+        };
 
-        auto result = cudaResults1->CheckValid();
-        if (result != 0) {
-            cudaResults1.reset(); // Release partial allocations before destroying the stream.
-            ResetMemory(ResetLocals::Yes, ResetPalettes::Yes, ResetPerturb::Yes, ResetStreams::Destroy);
-            return result;
+        orbit1 = stage(*first);
+        if (const auto error = orbit1->CheckValid())
+            return error;
+        if (second) {
+            orbit2 = stage(*second);
+            if (const auto error = orbit2->CheckValid())
+                return error;
         }
-
-        m_PerturbResults.SetPtr1(GenerationNumber1, std::move(cudaResults1));
-
-        InstallLA = true;
-    }
-
-    if (GenerationNumber2 != m_PerturbResults.GetHostGenerationNumber2()) {
-        auto cudaResults2 = std::make_unique<GPUPerturbSingleResults<IterType, T2, PExtras>>(
-            Perturb2->GetCompressedSize(),
-            Perturb2->GetUncompressedSize(),
-            Perturb2->GetPeriodMaybeZero(),
-            Perturb2->GetOrbitXLow(),
-            Perturb2->GetOrbitYLow(),
-            Perturb2->GetFullOrbit(),
-            m_ComputeStream);
-
-        auto result = cudaResults2->CheckValid();
-        if (result != 0) {
-            cudaResults2.reset(); // Release partial allocations before destroying the stream.
-            ResetMemory(ResetLocals::Yes, ResetPalettes::Yes, ResetPerturb::Yes, ResetStreams::Destroy);
-            return result;
+        if (table) {
+            rows = std::make_unique<GPU_LAReference<IterType, T1, SubType>>(*table, m_ComputeStream);
+            if (const auto error = rows->CheckValid())
+                return error;
         }
+        if (const auto error = copies.Finish(cudaSuccess))
+            return error;
 
-        m_PerturbResults.SetPtr2(GenerationNumber2, std::move(cudaResults2));
-
-        InstallLA = true;
-    }
-
-    if (InstallLA && LaReferenceHost != nullptr) {
-        auto laReferenceCuda =
-            std::make_unique<GPU_LAReference<IterType, T1, SubType>>(*LaReferenceHost, m_ComputeStream);
-        auto result = laReferenceCuda->CheckValid();
-        if (result != 0) {
-            laReferenceCuda.reset(); // Release partial allocations before destroying the stream.
-            ResetMemory(ResetLocals::Yes, ResetPalettes::Yes, ResetPerturb::Yes, ResetStreams::Destroy);
-            return result;
-        }
-
-        m_PerturbResults.SetLaReference1(GenerationNumber1, std::move(laReferenceCuda));
-    }
-
-    return cudaSuccess;
+        m_PerturbResults.SetPtr1(generation1, std::move(orbit1));
+        if (orbit2)
+            m_PerturbResults.SetPtr2(generation2, std::move(orbit2));
+        if (rows)
+            m_PerturbResults.SetLaReference1(generation1, std::move(rows));
+        return cudaSuccess;
+    };
+    const auto result = upload();
+    if (result != cudaSuccess)
+        ResetMemory(ResetLocals::Yes, ResetPalettes::Yes, ResetPerturb::Yes, ResetStreams::Destroy);
+    return result;
 }
 
 #define DefineInitializePerturb(IterType, T1, SubType, PExtras, T2)                                     \

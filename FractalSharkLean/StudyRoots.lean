@@ -1,7 +1,7 @@
 import FractalSharkProofs.ReferenceOrbit.GPU.Research.ScaledDisk
 import FractalSharkProofs.ReferenceOrbit.GPU.Research.CompletionCosts
 import FractalSharkProofs.ReferenceOrbit.GPU.Research.RootTrace
-import FractalSharkProofs.ReferenceOrbit.GPU.Research.StoredCorrection
+import FractalSharkProofs.ReferenceOrbit.GPU.Research.NewtonPublication
 
 /-! Independent reader for --export-cpu-proof-traces Newton endpoint pairs.
 Use a separate accuracy and period request, even when a file names them.
@@ -255,10 +255,68 @@ def passControls : IO Unit := do
       (← hdr "0 4607182418800017408") != 1 || (← hdr "1 13830554455654793216") != -2 then
     throw (IO.userError "correction scan controls")
 
+-- Unlike the cost study, compare exact numerical data only. A forced
+-- engine label is evidence about the execution path, never the arithmetic.
+def passes (dir mode : String) (p b width : ℕ) : IO (Array Pass) := do
+  let path := s!"{dir}/gpu-{p}-{b}.passes"
+  let some line := (← IO.FS.lines path)[0]? | throw (IO.userError "empty pass trace")
+  if line.trimAscii.toString != s!"passes2 {p} {b} {width} {mode}" then
+    throw (IO.userError s!"wrong engine request in {path}")
+  readPasses path p b width
+
+def comparePasses (p b : ℕ) (mode : String) (a z : Array Pass) : IO Unit := do
+  if a.isEmpty || a.size != z.size then throw (IO.userError s!"{mode} pass count")
+  for i in [:a.size] do
+    let some x := a[i]? | throw (IO.userError "missing Direct state")
+    let some y := z[i]? | throw (IO.userError "missing comparison state")
+    unless x.bits == y.bits && x.active == y.active &&
+        NewtonPublication.same x.c y.c && NewtonPublication.same x.z y.z &&
+        NewtonPublication.same x.d y.d && NewtonPublication.same x.h y.h do
+      throw (IO.userError s!"{mode} changed numerical state at {p}/{b} pass {i}")
+
+-- Recompute the common disk on the fresh ST endpoint. A Global Auto
+-- selection that resolves to the CPU cannot be expected to emit GPU passes
+-- or follow the same trajectory. It must still isolate the same root.
+def compareEngines (direct ntt auto global : String) (p b : ℕ) : IO Unit := do
+  let gpu := ColumnRouting.gpu (ColumnRouting.words b) p true
+  let stem := fun (dir : String) (device : Bool) =>
+    s!"{dir}/{if device then "gpu" else "cpu"}-{p}-{b}.root"
+  let (q,x,width) ← readRequest (stem direct true) p b
+  let initial ← passes direct "direct" p b width
+  let mut endpoints := [x]
+  for (dir,mode,device) in [(ntt,"ntt",true),(auto,"auto",true),(global,"auto",gpu)] do
+    let (r,y,w) ← readRequest (stem dir device) p b
+    unless width == w && q.radius == r.radius && NewtonPublication.same q.seed r.seed do
+      throw (IO.userError s!"{dir} compared a different request")
+    if device then
+      comparePasses p b mode initial (← passes dir mode p b w)
+      unless NewtonPublication.same x y && NewtonPublication.same q.incumbent r.incumbent do
+        throw (IO.userError s!"{dir} output or CPU comparator changed")
+    else
+      if ← System.FilePath.pathExists s!"{dir}/gpu-{p}-{b}.passes" then
+        throw (IO.userError "unexpected GPU trace for CPU selection")
+      endpoints := y :: r.incumbent :: endpoints
+  let g : IntegerScan.G := ⟨b+384⟩
+  let a : FinalAcceptance.Attempt g := ⟨q.incumbent,2*q.ε,FinalAcceptance.scaled g 128,true⟩
+  let mut checked : List Parameter := []
+  for z in endpoints do
+    if checked.any (NewtonPublication.same z) then continue
+    let verify := fun (attempt : FinalAcceptance.Attempt g) =>
+      NewtonPublication.admit q (q.radius^2) g attempt z true false
+    unless verify a || verify {a with norm := ⟨g.normUp,fun _ => le_rfl⟩} do
+      throw (IO.userError s!"{p}/{b} failed common isolation or correction")
+    checked := z :: checked
+  IO.println s!"{p}/{b} identical GPU passes={initial.size}, global GPU={gpu}, certified common root"
+  (← IO.getStdout).flush
+
 end RootEvidence
 
 def main (args : List String) : IO Unit := do
   RootEvidence.controls
+  if let ["--compare",direct,ntt,auto,global] := args then
+    for (p,b) in [(43,512),(256,4096),(1024,8192),(16045,512),(16045,8192)] do
+      RootEvidence.compareEngines direct ntt auto global p b
+    return
   if let "--passes" :: dir :: extra := args then
     let study := match extra.head? with
       | some "--sweep" => RootEvidence.Study.guards

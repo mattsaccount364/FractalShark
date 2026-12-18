@@ -254,6 +254,26 @@ struct NativeFrame {
     std::vector<uint64_t> Counts;
 };
 
+// Persist the uncolored counts after the render has completed. The
+// correctness fixtures below never depend on timing or on a palette.
+std::vector<uint64_t>
+ReadNativePixels(Fractal &fractal)
+{
+    ASSERT_FALSE(fractal.GetStopCalculating());
+    ASSERT_EQ(fractal.SaveCurrentFractal(L"native.png", true, SaveOverwritePolicy::SkipExisting), 0);
+    fractal.CleanupThreads(true);
+    ASSERT_TRUE(std::filesystem::remove("native.png"));
+    std::vector<uint64_t> counts;
+    const auto &pixels = fractal.GetCurIters();
+    const size_t width = fractal.GetRenderWidth();
+    const size_t height = fractal.GetRenderHeight();
+    counts.reserve(width * height);
+    for (size_t y = 0; y < height; ++y)
+        for (size_t x = 0; x < width; ++x)
+            counts.push_back(pixels.GetItersArrayValSlow(x, y));
+    return counts;
+}
+
 NativeFrame
 CaptureNativeFrame(Fractal &fractal)
 {
@@ -264,22 +284,68 @@ CaptureNativeFrame(Fractal &fractal)
     const auto prepared = std::chrono::steady_clock::now();
     fractal.CalcFractal(true);
     const auto done = std::chrono::steady_clock::now();
-    ASSERT_FALSE(fractal.GetStopCalculating());
-    ASSERT_EQ(fractal.SaveCurrentFractal(L"native.png", true, SaveOverwritePolicy::SkipExisting), 0);
-    fractal.CleanupThreads(true);
-    ASSERT_TRUE(std::filesystem::remove("native.png"));
     const auto nanos = [](auto interval) -> uint64_t {
         return std::chrono::duration_cast<std::chrono::nanoseconds>(interval).count();
     };
-    NativeFrame result{nanos(prepared - start), nanos(done - prepared), {}};
-    const auto &pixels = fractal.GetCurIters();
-    const size_t width = fractal.GetRenderWidth();
-    const size_t height = fractal.GetRenderHeight();
-    result.Counts.reserve(width * height);
-    for (size_t y = 0; y < height; ++y)
-        for (size_t x = 0; x < width; ++x)
-            result.Counts.push_back(pixels.GetItersArrayValSlow(x, y));
-    return result;
+    return {nanos(prepared - start), nanos(done - prepared), ReadNativePixels(fractal)};
+}
+
+void
+CheckCachedHierarchy(unsigned view,
+                     IterTypeEnum width,
+                     bool compressed,
+                     RefOrbitCalc::PerturbationAlg producer)
+{
+    RenderDirectory directory;
+    MPIRPrecision restore{HighPrecision::defaultPrecisionInBits()};
+    constexpr unsigned columns = 96;
+    constexpr unsigned rows = 54;
+    Fractal camera{columns, rows, nullptr, false, UINT64_MAX, true, GpuMode::Auto};
+    camera.GetRenderPool()->Drain();
+    ASSERT_FALSE(camera.GpuBypassed());
+    camera.SetResultsAutosave(AddPointOptions::DontSave);
+    camera.View(view, false);
+    camera.SetPerturbationAlg(producer);
+    camera.SetIterType(width);
+    camera.ResetDimensions(columns, rows, 1);
+    camera.SetNumIterations<uint64_t>(view == 5 ? 120'000 : 800'000);
+    const auto v2 = compressed ? RenderAlgorithmEnum::GpuHDRx2x32PerturbedRCLAv2
+                               : RenderAlgorithmEnum::GpuHDRx2x32PerturbedLAv2;
+    const auto v3 = compressed ? RenderAlgorithmEnum::GpuHDRx2x32PerturbedRCLAv3
+                               : RenderAlgorithmEnum::GpuHDRx2x32PerturbedLAv3;
+    const auto capture = [&](RenderAlgorithmEnum algorithm) {
+        camera.GetRenderPool()->Drain();
+        ASSERT_TRUE(camera.SetRenderAlgorithm(GetRenderAlgorithmTupleEntry(algorithm)));
+        camera.ForceRecalc();
+        camera.CalcFractal(true);
+        auto pixels = ReadNativePixels(camera);
+        RefOrbitDetails details;
+        camera.GetSomeDetails(details);
+        ASSERT_TRUE(details.Generation != 0 && details.LASize > 0);
+        ASSERT_TRUE(details.Generator == RefOrbitCalc::DisplayName(producer));
+        return std::pair{std::move(pixels), details.Generation};
+    };
+
+    const auto first = capture(v3);
+    ASSERT_TRUE(capture(v3) == first);
+    const auto second = capture(v2);
+    ASSERT_EQ(second.second, first.second);
+    if (view == 5 && !compressed)
+        ASSERT_TRUE(first.first != second.first);
+    ASSERT_TRUE(capture(v3) == first);
+    auto &parameters = camera.GetLAParameters();
+    const auto defaults = parameters;
+    parameters.AdjustLAThresholdCScaleExponent(-2);
+    const auto adjusted = capture(v3);
+    ASSERT_EQ(adjusted.second, first.second);
+    camera.ClearPerturbationResults(RefOrbitCalc::PerturbationResultType::LAOnly);
+    ASSERT_TRUE(capture(v3) == adjusted);
+    camera.ClearPerturbationResults(RefOrbitCalc::PerturbationResultType::All);
+    const auto fresh = capture(v3);
+    ASSERT_TRUE(fresh.second > first.second && fresh.first == adjusted.first);
+    parameters = defaults;
+    ASSERT_TRUE(capture(v2).first == second.first);
+    ASSERT_TRUE(capture(v3).first == first.first);
 }
 
 void
@@ -433,6 +499,23 @@ CompareNativeRenderers(unsigned view)
 // CUDA render fixtures use Release because the Debug GPU PNG encoder can fail in CUB scan.
 const bool registered = [] {
     TestFramework::RegisterCase("CudaLARender_Auto", CheckAutoRendering, true, "", true);
+    TestFramework::RegisterCase(
+        "CudaLARender_CachedHierarchy",
+        [] {
+            constexpr auto cpu = RefOrbitCalc::PerturbationAlg::STPeriodicity;
+            CheckCachedHierarchy(5, IterTypeEnum::Bits32, false, cpu);
+            CheckCachedHierarchy(5, IterTypeEnum::Bits64, true, cpu);
+            CheckCachedHierarchy(11, IterTypeEnum::Bits32, false, cpu);
+            CheckCachedHierarchy(14, IterTypeEnum::Bits64, false, cpu);
+            // GPU producers first publish plain doubles. The compressed
+            // pair must retain that exact source across table changes.
+            CheckCachedHierarchy(
+                5, IterTypeEnum::Bits32, true, RefOrbitCalc::PerturbationAlg::GpuDirect);
+            CheckCachedHierarchy(5, IterTypeEnum::Bits64, true, RefOrbitCalc::PerturbationAlg::GPU);
+        },
+        true,
+        "",
+        true);
     for (unsigned view : {5u, 11u, 14u, 25u, 26u, 28u, 30u})
         TestFramework::RegisterCase(
             "CudaLA_Native" + std::to_string(view),

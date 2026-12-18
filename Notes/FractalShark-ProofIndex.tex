@@ -1149,6 +1149,14 @@ executable entry points.
   \code{pair}.
   \code{StoredCorrection} proves \code{checked}, \code{sound} and
   \code{agreement}.
+  \code{NewtonPublication} proves \code{corrections}, \code{contained},
+  \code{early}, \code{same\_iff}, \code{sound} and \code{agree} for the
+  checked stored value under wide isolation or a common recovery disk.
+  \code{NewtonResume} proves \code{safe}, \code{tiny}, \code{bounds},
+  \code{complete}, \code{endpoint}, \code{replay} and \code{verified}
+  for width selection, legal prefixes and independent acceptance.
+  The \code{Control} and \code{FinalAcceptance} checkpoint results
+  include the endpoint with no remaining updates.
   \code{FinishProtocol} proves \code{append}, \code{restart}, \code{resume},
   \code{interrupted}, \code{cancel}, \code{misses}, \code{safe} and
   \code{deadline}.
@@ -1242,6 +1250,23 @@ executable entry points.
   \code{history} and \code{width\_witness} for signed intervals at the
   requested publication width.
 
+\item[Direct and NTT orbit agreement.]
+  \Cref{subsec:proof-column-parallel}. Under \code{GPU.Research},
+  \code{OrbitAgreement} proves \code{outside}, \code{interleave},
+  \code{lanes}, \code{dot\_eq}, \code{symmetry}, \code{ordinary},
+  \code{symmetric}, \code{positional}, \code{product},
+  \code{scale\_value}, \code{align\_value}, \code{Carry.exact},
+  \code{scaled}, \code{convolution\_bound}, \code{direct\_bound},
+  \code{streams}, \code{room}, \code{signed96}, \code{render},
+  \code{newton}, \code{packed} and \code{trajectory}.
+  Equal aligned inputs, recovery bounds, ordered partitions and a
+  common observer give equal native words and sample sequences.
+  \code{ColumnInput} proves \code{window}, \code{split},
+  \code{shifted}, \code{captured}, \code{active}, \code{separate},
+  \code{together\_eq}, \code{together\_bound}, \code{withConstant}
+  and \code{finish} for active-word truncation, residual shifts,
+  separate origins and the two-word constant in a signed column.
+
 \item[Segmented carry and normalization.]
   \Cref{subsec:proof-column-parallel}. Under \code{GPU.Research},
   \code{ColumnSegments} proves \code{independent}, \code{rooms},
@@ -1276,6 +1301,16 @@ executable entry points.
 
 \item[Witness for a disputed escape count.]
   \Cref{subsec:proof-pixel-blocks}. Under \code{GPU.Research},
+  \code{PixelReturn} proves \code{square}, \code{propagate},
+  \code{scalar}, \code{sound}, \code{chain}, \code{agree},
+  \code{capped} and \code{escaped} for polynomial blocks with
+  intermediate safety and outward evaluation bounds.
+  \code{CriticalOrder} proves \code{seed}, \code{omitted},
+  \code{bound}, \code{orders}, \code{scaled}, \code{physical},
+  \code{field\_error}, \code{returns}, \code{output}, \code{inverse},
+  \code{cell} and \code{past} for the return expansion, fixed-count
+  transform conjugacy, stored coefficient perturbations, reciprocal
+  and rounding checks and irreversible overshoot.
   \code{PixelBlocks} proves \code{magnitude}, \code{sum}, \code{product},
   \code{append}, \code{bound}, \code{leaf}, \code{join}, \code{evaluate},
   \code{scalar}, \code{rebase}, \code{trim}, \code{sticky}, \code{checked},
@@ -1293,6 +1328,46 @@ executable entry points.
   and \code{consensus} for rounding, local sensitivity and decided records.
   \code{StudyPublication.lean} checks the two witness passes,
   projected tables and count planes.
+
+\item[AT coefficient precision and publication.]
+  \Cref{subsec:proof-at-inputs}. Under \code{ReferenceOrbit},
+  \code{ATGrid} establishes the binary lattices with
+  \code{grid\_zero}, \code{grid\_power}, \code{Grid.finer},
+  \code{Grid.neg}, \code{Grid.sub}, \code{Grid.of\_abs},
+  \code{index\_mono}, \code{smaller}, \code{Word.neg} and
+  \code{Word.on\_grid}. It proves nearest rounding across binade boundaries
+  (\code{fixed}, \code{nearest\_lattice}, \code{nearest}, \code{word}),
+  optimality among two-word sums (\code{short}, \code{small\_addend},
+  \code{optimal}) and the spacing bounds (\code{sharp}, \code{eight},
+  \code{small\_radius}, \code{shared}). The spacing arguments use
+  \code{lattice}, \code{half}, \code{zero\_bound}, \code{shift},
+  \code{single\_index} and \code{single\_half}.
+  Theorems \code{checked\_fixed}, \code{plus\_rn}, \code{plus\_fixed}
+  and \code{plus\_zero} connect the exact steps to checked additions.
+  Theorems \code{subtraction},
+  \code{tiny}, \code{separated}, \code{renormalize}, \code{recopy},
+  \code{hdr\_fits}, \code{total}, \code{rejected}, \code{best},
+  \code{bound} and \code{constructor\_result} cover the host
+  double-to-pair constructor and scaling. Theorems
+  \code{normalized\_value} and \code{value\_pair} identify the
+  decoded sums. Theorems \code{tight},
+  \code{carry} and \code{extremes} check ties, a changed head,
+  underflow, flushing and overflow. Theorems \code{through\_double}
+  and \code{double\_midpoint} bound the cost in accuracy of a
+  correctly rounded binary64 intermediate and show sharpness.
+  Under \code{LAv3}, \code{ATBias} proves \code{forward},
+  \code{grouped}, \code{inward}, \code{disk}, \code{accumulate},
+  \code{unavoidable}, \code{projected} and \code{view28\_loss}
+  for the multiplicative scale and a conditional lower bound.
+  \code{ATLedger} proves \code{local\_step}, \code{local\_join},
+  \code{ratio}, \code{normalized\_B}, \code{two\_factors},
+  \code{factor}, \code{undo} and \code{reciprocal} for the
+  separate error contributions. Theorems \code{triangle},
+  \code{reverse}, \code{stable}, \code{bits} and \code{disk\_step}
+  justify interval tests. Theorems \code{serial\_price},
+  \code{extra\_pass} and \code{sticky\_price} compare operation
+  costs. The \code{StudyAT.lean} executable checks the integer reconstruction,
+  stored coefficients, exponent sweep and optional raw captures.
 
 \item[Cooperative arithmetic selection.]
   \Cref{subsec:proof-column-routing}. \code{GPU.Research.ColumnRouting}
@@ -1390,6 +1465,10 @@ executable entry points.
   \code{norm\_local}, \code{local\_budget}, \code{margins}, \code{ordered},
   \code{decisions} and \code{identical} under local error and representation
   bounds.
+  \code{PairOps} proves \code{one}, \code{renorm}, \code{twoSum},
+  \code{multiply}, \code{add}, \code{discarded}, \code{combine},
+  \code{products}, \code{budget}, \code{decisions} and \code{identical}
+  from the residual assumptions on the individual paired operations.
   \code{PairCost} proves \code{screen\_price}, \code{screen\_wins},
   \code{minimum\_hits}, \code{beats\_other}, \code{robust}, \code{periods},
   \code{cycle\_wins}, \code{balanced}, \code{crossed}, \code{fewer\_rows},
@@ -1436,6 +1515,11 @@ executable entry points.
 
 \item[Generation and upload accounting.]
   \Cref{subsec:proof-la-leases}. Under \code{LAv3},
+  \code{HostCache} proves \code{coverage}, \code{prepared},
+  \code{orphan}, \code{issue}, \code{unique}, \code{replace},
+  \code{drawable}, \code{failed} and \code{detach\_rebuild}
+  for one replaceable hierarchy per orbit, source identity and
+  serialized whole uploads.
   \code{Leases} proves \code{pair\_source}, \code{convert\_change},
   \code{forced}, \code{exact\_hit}, \code{selected\_key}, \code{fresh},
   \code{resident}, \code{orbit\_only}, \code{late}, \code{failed},

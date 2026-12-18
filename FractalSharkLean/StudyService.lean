@@ -154,7 +154,10 @@ structure Track where
 def passes (lines : Array String) : IO Track := do
   ensure (!lines.isEmpty) "empty pass record"
   let header := split lines[0]!
-  ensure (header.size == 4 && header[0]! == "passes1") "expected passes1"
+  let legacy := header.size == 4 && header[0]! == "passes1"
+  ensure (legacy || (header.size == 5 && header[0]! == "passes2" &&
+    ["auto","direct","ntt"].contains header[4]!)) "invalid pass header"
+  let mut allDirect := true
   let n ← number header[1]!
   let target ← number header[2]!
   let limb ← number header[3]!
@@ -176,7 +179,10 @@ def passes (lines : Array String) : IO Track := do
   for i in [:count] do
     let atLine := 1+i*9
     let row := split lines[atLine]!
-    ensure (row.size == 15 && row[0]! == "pass") "missing pass"
+    ensure (row.size == 15 && (if legacy then row[0]! == "pass" else
+      ["direct","ntt"].contains row[0]! &&
+      (header[4]! == "auto" || header[4]! == row[0]!))) "missing or invalid pass"
+    allDirect := allDirect && row[0]! == "direct"
     let a ← (row.extract 1 15).mapM number
     let w := a[3]!
     ensure (a[0]! == i && a[1]! > 0 && w == max 129 ((a[1]!+31)/32) &&
@@ -212,7 +218,9 @@ def passes (lines : Array String) : IO Track := do
   ensure (tables+session+launch+progress+publish+rest == total) "pass accounting mismatch"
   IO.println s!"passes {n} {target} widths {widths} real {axis} reuse {hits} chunks {count*chunks n} unobserved {count*(chunks n-1)}"
   IO.println s!"ns total {total} tables {tables} session {session} launch {launch} progress {progress} publish {publish} residual {rest}"
-  return ⟨n,target,stages,total,tables == 0 && hits == 0 && widths.all (· ≤ 4096)⟩
+  -- Only legacy records need the historical zero-table-time inference.
+  return ⟨n,target,stages,total,(if legacy then tables == 0 else allDirect) &&
+    hits == 0 && widths.all (· ≤ 4096)⟩
 
 /-- Distinct render and root workloads need an explicit weighting. Report
 the mean of the normalized costs in each track, with one vote per case.
@@ -313,7 +321,7 @@ with zero added cost for differences or imbalance. The non-guarded
 profile and the verified-root benchmark are independent runs. Report
 both denominators, never add or subtract their measured intervals. -/
 def budget (price : Nat) (solver : String) (files : List String) : IO Unit := do
-  ensure (price > 0 && !files.isEmpty) "provide product fs, direct log and passes1 records"
+  ensure (price > 0 && !files.isEmpty) "provide product fs, direct log and pass records"
   let verified ← logs (← IO.FS.lines solver)
   let mut seen := #[]
   for file in files do
@@ -352,5 +360,6 @@ def main (args : List String) : IO Unit := do
     let lines ← IO.FS.lines path
     StudyService.ensure (!lines.isEmpty) "empty input"
     IO.println path
-    if lines[0]!.startsWith "passes1 " then discard <| StudyService.passes lines
+    if lines[0]!.startsWith "passes1 " || lines[0]!.startsWith "passes2 " then
+      discard <| StudyService.passes lines
     else discard <| StudyService.logs lines

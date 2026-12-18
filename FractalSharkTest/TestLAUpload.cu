@@ -136,6 +136,26 @@ CheckUpload(size_t rows, FractalShark::LA::StorageLocation location)
 
 } // namespace
 
+TEST(CudaLAUpload_RejectsInvalidOrbit)
+{
+    TestStream stream;
+    const GPUReferenceIter<double, PerturbExtras::Disable> sample{1.0, -1.0};
+    const auto status = [&](uint64_t stored,
+                            uint64_t length,
+                            const GPUReferenceIter<double, PerturbExtras::Disable> *data) {
+        const GPUPerturbSingleResults<uint64_t, double, PerturbExtras::Disable> device{
+            stored, length, 0, 0.0, 0.0, data, stream.m_Stream};
+        return device.CheckValid();
+    };
+    ASSERT_EQ(status(1, 1, nullptr), cudaErrorInvalidValue);
+    ASSERT_EQ(status(0, 1, &sample), cudaErrorInvalidValue);
+    ASSERT_EQ(status(1, 0, &sample), cudaErrorInvalidValue);
+    ASSERT_EQ(status(UINT64_MAX, UINT64_MAX, &sample), cudaErrorInvalidValue);
+    // A rejected descriptor must leave the stream usable.
+    ASSERT_EQ(status(1, 1, &sample), cudaSuccess);
+    ASSERT_EQ(cudaStreamSynchronize(stream.m_Stream), cudaSuccess);
+}
+
 TEST(CudaLAUpload_MatchingLayouts)
 {
     CheckUpload<uint32_t, HDRFloat<float>, float, HDRFloat<float>, float>(

@@ -249,7 +249,7 @@ private:
                                                mp_bitcnt_t coordPrec,
                                                const HighPrecision &sqrRadiusHp,
                                                int scaleExp2ForDeriv,
-                                               FractalShark::Newton::RefinementPlan plan,
+                                               NRInnerLoopBackend backend,
                                                const HighPrecision &intrinsicRadius,
                                                uint64_t numIterationsAtFind,
                                                NRCheckpointSavePolicy checkpointSavePolicy) const;

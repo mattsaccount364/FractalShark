@@ -150,6 +150,12 @@ public import FractalSharkProofs.ReferenceOrbit.GPU.Research.StripedProduct
 public import FractalSharkProofs.ReferenceOrbit.GPU.Research.ReducedProduct
 public import FractalSharkProofs.ReferenceOrbit.GPU.Research.SegmentPilot
 public import FractalSharkProofs.ReferenceOrbit.GPU.Research.RootTrace
+public import FractalSharkProofs.ReferenceOrbit.GPU.Research.NewtonPublication
+public import FractalSharkProofs.ReferenceOrbit.GPU.Research.NewtonResume
+public import FractalSharkProofs.ReferenceOrbit.GPU.Research.OrbitAgreement
+public import FractalSharkProofs.ReferenceOrbit.GPU.Research.PixelReturn
+public import FractalSharkProofs.ReferenceOrbit.GPU.Research.CriticalOrder
+public import FractalSharkProofs.ReferenceOrbit.GPU.Research.ColumnInput
 
 public import FractalSharkProofs.ReferenceOrbit.GPU.ReplayOrbit
 public import FractalSharkProofs.ReferenceOrbit.GPU.ShadowComparison
@@ -165,6 +171,7 @@ public import FractalSharkProofs.ReferenceOrbit.LAv3Jet
 public import FractalSharkProofs.ReferenceOrbit.LAv3PairTail
 public import FractalSharkProofs.ReferenceOrbit.LAv3PairArithmetic
 public import FractalSharkProofs.ReferenceOrbit.LAv3PairScreen
+public import FractalSharkProofs.ReferenceOrbit.LAv3PairOps
 public import FractalSharkProofs.ReferenceOrbit.LAv3PairCost
 public import FractalSharkProofs.ReferenceOrbit.LAv3Publication
 public import FractalSharkProofs.ReferenceOrbit.LAv3BuilderVariants
@@ -179,8 +186,12 @@ public import FractalSharkProofs.ReferenceOrbit.LAv3Attribution
 public import FractalSharkProofs.ReferenceOrbit.LAv3JetGuard
 public import FractalSharkProofs.ReferenceOrbit.LAv3JetRoute
 public import FractalSharkProofs.ReferenceOrbit.LAv3Leases
+public import FractalSharkProofs.ReferenceOrbit.LAv3HostCache
 public import FractalSharkProofs.ReferenceOrbit.LAv3ReuseBudget
 public import FractalSharkProofs.ReferenceOrbit.LAv3Rebuild
+public import FractalSharkProofs.ReferenceOrbit.LAv3ATContract
+public import FractalSharkProofs.ReferenceOrbit.LAv3ATLedger
+public import FractalSharkProofs.ReferenceOrbit.LAv3ATMetrics
 public import FractalSharkProofs.ReferenceOrbit.QuadraticEndpoint
 public import FractalSharkProofs.ReferenceOrbit.QuadraticCost
 public import FractalSharkProofs.ReferenceOrbit.JuliaOrbit

@@ -49,17 +49,19 @@ structure Key where
   deriving DecidableEq
 
 def start {α : Type} (key saved : Key) (n period : ℕ) (seed value : α) :=
-  if key = saved ∧ 0 < n ∧ n < period then (n,value) else (0,seed)
+  -- A callback on the last chunk can run before the outer update. Its
+  -- endpoint is usable with zero remaining steps. Zero denotes fresh.
+  if key = saved ∧ 0 < n ∧ n ≤ period then (n,value) else (0,seed)
 
 theorem checkpoint {α : Type} (key saved : Key) (n period : ℕ) (seed value : α)
-    (f : α → α) (valid : key = saved → 0 < n → n < period → value = f^[n] seed) :
+    (f : α → α) (valid : key = saved → 0 < n → n ≤ period → value = f^[n] seed) :
     let item := start key saved n period seed value
     f^[period-item.1] item.2 = f^[period] seed := by
   unfold start
   split
   · rename_i h
     dsimp only
-    rw [valid h.1 h.2.1 h.2.2,Independent.resume,Nat.add_sub_of_le h.2.2.le]
+    rw [valid h.1 h.2.1 h.2.2,Independent.resume,Nat.add_sub_of_le h.2.2]
   · simp
 
 -- A local retry can share an incumbent root if its entire certified disk

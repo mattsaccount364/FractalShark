@@ -159,7 +159,7 @@ theorem incomplete (r : Request) (g : DirectPrecision.ReturnMap.Grid) (a : Attem
     check r g a = none := by simp [check,h]
 
 theorem checkpoint {α : Type} (key saved : Control.Key) (n p : ℕ) (seed value : α)
-    (f : α → α) (valid : key = saved → 0 < n → n < p → value = f^[n] seed)
+    (f : α → α) (valid : key = saved → 0 < n → n ≤ p → value = f^[n] seed)
     (store : α → Parameter) :
     let item := Control.start key saved n p seed value
     store (f^[p-item.1] item.2) = store (f^[p] seed) :=

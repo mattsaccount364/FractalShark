@@ -224,17 +224,67 @@ ReferenceRadiusForView(const HighPrecision &height)
     }
 }
 
-template <bool Authoritative, class Results>
-bool
-PreferCachedReference(const Results &candidate, const Results *selected)
-{
-    // Authoritative reuse has its own offset and precision checks. Render
-    // references favor depth, with more recent entries winning ties.
-    if constexpr (Authoritative) {
-        return true;
-    } else {
-        return selected == nullptr || candidate.GetHiZoomFactor() >= selected->GetHiZoomFactor();
+// The orbit lookup checks geometry, precision and storage first. Both
+// the renderer preflight and the builder must then apply the same table
+// key, including the small-exponent policy of the double-to-pair path.
+struct RequestedHierarchy {
+    RefOrbitCalc::Extras m_Mode;
+    bool m_SmallExponents;
+    LAParameters m_Parameters;
+
+    RequestedHierarchy(RefOrbitCalc::Extras mode, bool smallExponents, const LAParameters &settings)
+        : m_Mode{mode}, m_SmallExponents{smallExponents},
+          m_Parameters{mode == RefOrbitCalc::Extras::IncludeLAv3
+                           ? FractalShark::LAv3::ConstructionParameters(settings)
+                           : settings}
+    {
     }
+
+    template <class Results>
+    bool
+    Matches(const Results &results) const
+    {
+        if (m_Mode == RefOrbitCalc::Extras::None)
+            return true;
+        const auto *table = results.GetLaReference();
+        return table && table->MatchesConstruction(
+                            m_Parameters, m_Mode == RefOrbitCalc::Extras::IncludeLAv3, m_SmallExponents);
+    }
+};
+
+// All lookups run under the calculator lock. Rank only entries which can
+// satisfy this request. In particular a deeper orphaned conversion must
+// not hide an exact conversion of the selected source.
+template <class IterType,
+          class T,
+          bool Authoritative,
+          PerturbExtras extras,
+          class Calculator,
+          class Eligible>
+auto *
+FindCachedReference(Calculator &cache, size_t count, Eligible eligible)
+{
+    const auto entry = [&](size_t index) {
+        if constexpr (std::is_const_v<Calculator>)
+            return cache.template GetEltConst<IterType, T, extras>(index);
+        else
+            return cache.template GetElt<IterType, T, extras>(index);
+    };
+    decltype(entry(0)) selected = nullptr;
+    for (size_t i = 0; i < count; ++i) {
+        auto *candidate = entry(i);
+        if (!candidate || !eligible(*candidate))
+            continue;
+        // Authoritative reuse applies its own offset/precision tests.
+        // Render references favor depth, then the most recent insertion.
+        if constexpr (!Authoritative) {
+            if (selected && candidate->GetHiZoomFactor() < selected->GetHiZoomFactor())
+                continue;
+        }
+        if (cache.template IsPerturbationResultUsefulHere<IterType, T, Authoritative, extras>(i))
+            selected = candidate;
+    }
+    return selected;
 }
 
 } // namespace
@@ -600,8 +650,10 @@ RefOrbitCalc::AddPerturbationReferencePoint(const PointZoomBBConverter &ptz)
 size_t
 RefOrbitCalc::GetNextGenerationNumber() const
 {
-    ++m_GenerationNumber;
-    return m_GenerationNumber;
+    // Zero denotes an empty renderer slot. Never revive an old upload.
+    if (m_GenerationNumber == std::numeric_limits<size_t>::max())
+        throw FractalSharkSeriousException("Reference generation exhausted.");
+    return ++m_GenerationNumber;
 }
 
 template <typename IterType,
@@ -3014,25 +3066,10 @@ RefOrbitCalc::GetUsefulPerturbationResults() const
     std::lock_guard lk(m_PerturbationMutex);
 
     m_GenerationBeforeLookup = m_GenerationNumber;
-    const auto *resultsExisting =
-        GetUsefulPerturbationResultsConst<IterType, ConvertTType, false, PExtras>();
-
-    if (resultsExisting != nullptr) {
-        if constexpr (Ex != Extras::None) {
-            constexpr bool useV3 = Ex == Extras::IncludeLAv3;
-            const auto &settings = m_Fractal.GetLAParameters();
-            const auto *table = resultsExisting->GetLaReference();
-            if (!table || !table->MatchesConstruction(
-                              useV3 ? FractalShark::LAv3::ConstructionParameters(settings) : settings,
-                              useV3,
-                              !std::is_same_v<T, ConvertTType>)) {
-                resultsExisting = nullptr;
-            }
-        }
-
-        m_LastUsedRefOrbit = resultsExisting;
-    }
-
+    const RequestedHierarchy request{Ex, !std::is_same_v<T, ConvertTType>, m_Fractal.GetLAParameters()};
+    const auto *resultsExisting = FindCachedReference<IterType, ConvertTType, false, PExtras>(
+        *this, m_C.size(), [&](const auto &entry) { return request.Matches(entry); });
+    m_LastUsedRefOrbit = resultsExisting;
     return resultsExisting;
 }
 
@@ -3063,48 +3100,7 @@ RefOrbitCalc::GetAndCreateUsefulPerturbationResults(const PointZoomBBConverter &
     bool added = false;
 
     constexpr bool useV3 = Ex == Extras::IncludeLAv3;
-    const auto &settings = m_Fractal.GetLAParameters();
-    const auto parameters = useV3 ? FractalShark::LAv3::ConstructionParameters(settings) : settings;
-    if constexpr (Ex != Extras::None) {
-        // The orbit and its table share one GPU generation. Retire incompatible
-        // bundles before taking any pointers, including both sides of a 2x32
-        // conversion. A fresh orbit automatically replaces the entire upload.
-        const auto incompatible = [&]<class Scalar>(const AwesomeVariantUniquePtr &entry) {
-            using Results = PerturbationResults<IterType, Scalar, PExtras>;
-            const auto *stored = std::get_if<std::unique_ptr<Results>>(&entry);
-            const auto *table = stored && *stored ? (*stored)->GetLaReference() : nullptr;
-            return table && !table->MatchesConstruction(parameters, useV3, UsingDblflt);
-        };
-        const auto removed = std::erase_if(m_C, [&](const auto &entry) {
-            if constexpr (UsingDblflt) {
-                if (incompatible.template operator()<ConvertTType>(entry))
-                    return true;
-            }
-            return incompatible.template operator()<T>(entry);
-        });
-        if (removed)
-            ResetLastUsedOrbit();
-    }
-
-    auto generateLaResults = [&](auto &results, AddPointOptions optionsToUse) {
-        if (results->GetLaReference() == nullptr) {
-            if constexpr (Introspection::TestPExtras<PExtras>::value) {
-                auto temp = std::make_unique<LAReference<IterType, T, SubType, PExtras>>(
-                    parameters,
-                    useV3,
-                    optionsToUse,
-                    results->GenFilename(GrowableVectorTypes::LAInfoDeep, L"", true),
-                    results->GenFilename(GrowableVectorTypes::LAStageInfo, L"", true));
-
-                // TODO the presumption here is results size fits in the target IterType size
-                temp->GenerateApproximationData(*results, results->GetMaxRadius(), UsingDblflt);
-
-                added = true;
-
-                results->SetLaReference(std::move(temp));
-            }
-        }
-    };
+    const RequestedHierarchy request{Ex, UsingDblflt, m_Fractal.GetLAParameters()};
 
     if (RequiresReuse()) {
         if (!m_HasPerturbationGuess) {
@@ -3172,33 +3168,26 @@ RefOrbitCalc::GetAndCreateUsefulPerturbationResults(const PointZoomBBConverter &
 
     PerturbationResults<IterType, T, PExtras> *results =
         GetUsefulPerturbationResultsMutable<IterType, T, false, PExtras>();
-    if (results == nullptr) {
-        if (added) {
-            FractalSharkLog::LogLine(__FILE__, __LINE__) << L"Why didn't this work! :(";
+    if constexpr (UsingDblflt) {
+        // A self-contained converted hit needs neither its original double
+        // table nor the original double orbit. Only a rebuild needs both.
+        auto *ready = FindCachedReference<IterType, ConvertTType, false, PExtras>(
+            *this, m_C.size(), [&](const auto &entry) { return request.Matches(entry); });
+        if (ready && (!results || ready->GetHiZoomFactor() >= results->GetHiZoomFactor())) {
+            m_LastUsedRefOrbit = ready;
+            return ready;
         }
-
-        if constexpr (UsingDblflt) {
-            PerturbationResults<IterType, ConvertTType, PExtras> *resultsConverted =
-                GetUsefulPerturbationResultsMutable<IterType, ConvertTType, false, PExtras>();
-
-            if (resultsConverted != nullptr &&
-                (Ex == Extras::None || resultsConverted->GetLaReference() != nullptr)) {
-                m_LastUsedRefOrbit = resultsConverted;
-                return resultsConverted;
-            }
-        }
-
+    }
+    if (!results) {
         AddPerturbationReferencePoint<IterType, T, SubType, PExtras, BenchmarkMode::Disable>(ptz);
         added = true;
 
         results = GetLast<IterType, T, PExtras>();
-        if constexpr (PExtras == PerturbExtras::SimpleCompression && !UsingDblflt) {
+        if constexpr (PExtras == PerturbExtras::SimpleCompression) {
             // The GPU reference backend produces an uncompressed orbit even for a
             // compressed request. Materialize the requested type before returning.
             if (IsGpuReference(GetPerturbationAlg())) {
-                FractalSharkLog::LogLine(__FILE__, __LINE__)
-                    << "Warning: GPU reference backend returned an uncompressed orbit for a "
-                       "compressed request; avoid this path.";
+
                 auto *plainResults = GetLast<IterType, T, PerturbExtras::Disable>();
                 if (plainResults == nullptr) {
                     throw FractalSharkSeriousException(
@@ -3229,17 +3218,30 @@ RefOrbitCalc::GetAndCreateUsefulPerturbationResults(const PointZoomBBConverter &
         optionsToUse = AddPointOptions::DontSave;
     }
 
-    if constexpr (std::is_same<T, float>::value || // TODO: these are new.  Maybe OK to keep here.
-                  std::is_same<T, double>::value || std::is_same<T, HDRFloat<float>>::value ||
-                  std::is_same<T, HDRFloat<double>>::value) {
-        if constexpr (Ex != Extras::None) {
-            static_assert(
-                PExtras == PerturbExtras::Disable || PExtras == PerturbExtras::SimpleCompression, "!");
-            generateLaResults(results, optionsToUse);
+    // Stage a complete replacement before detaching the previous table.
+    // A retained file-backed orbit may already own the canonical LA files.
+    // Keep its on-disk snapshot intact: a replacement uses scratch storage
+    // and an explicit save writes a fresh, self-contained bundle.
+    const auto tableStorage = [](AddPointOptions original, bool newOrbit) {
+        if (newOrbit || original == AddPointOptions::DontSave)
+            return original;
+        return AddPointOptions::EnableWithoutSave;
+    };
+    if constexpr (Ex != Extras::None) {
+        static_assert(PExtras == PerturbExtras::Disable || PExtras == PerturbExtras::SimpleCompression);
+        if (!request.Matches(*results)) {
+            auto table = std::make_unique<LAReference<IterType, T, SubType, PExtras>>(
+                request.m_Parameters,
+                useV3,
+                tableStorage(optionsToUse, added),
+                results->GenFilename(GrowableVectorTypes::LAInfoDeep, L"", true),
+                results->GenFilename(GrowableVectorTypes::LAStageInfo, L"", true));
+            table->GenerateApproximationData(*results, results->GetMaxRadius(), UsingDblflt);
+            results->SetLaReference(std::move(table), GetNextGenerationNumber());
         }
     }
 
-    auto OptionalSave = [&](const auto *results) {
+    const auto saveSource = [&] {
         if ((optionsToUse == AddPointOptions::EnableWithSave ||
              optionsToUse == AddPointOptions::EnableWithoutSave) &&
             added) {
@@ -3248,17 +3250,12 @@ RefOrbitCalc::GetAndCreateUsefulPerturbationResults(const PointZoomBBConverter &
     };
 
     if constexpr (UsingDblflt) {
-        auto *resultsExisting =
-            GetUsefulPerturbationResultsMutable<IterType, ConvertTType, false, PExtras>();
-
-        // A converted orbit can predate a deeper source or be missing the LA
-        // data required by this render mode.
-        if (resultsExisting == nullptr ||
-            resultsExisting->GetHiZoomFactor() < results->GetHiZoomFactor() ||
-            (Ex != Extras::None && resultsExisting->GetLaReference() == nullptr)) {
-
-            // This save is for the 64-bit calculations.
-            OptionalSave(results);
+        auto *resultsExisting = FindCachedReference<IterType, ConvertTType, false, PExtras>(
+            *this, m_C.size(), [&](const auto &entry) {
+                return entry.GetConversionSourceGeneration() == results->GetGenerationNumber();
+            });
+        if (!resultsExisting) {
+            saveSource();
 
             // Now generate the 2x32 results:
             auto results2(std::make_unique<PerturbationResults<IterType, ConvertTType, PExtras>>(
@@ -3267,8 +3264,11 @@ RefOrbitCalc::GetAndCreateUsefulPerturbationResults(const PointZoomBBConverter &
 
             auto *results2Raw = results2.get();
 
-            // Save those.
-            OptionalSave(results2Raw);
+            // A new converted orbit owns its own persistent files even
+            // when the source was retained from an earlier render.
+            if (optionsToUse == AddPointOptions::EnableWithSave ||
+                optionsToUse == AddPointOptions::EnableWithoutSave)
+                results2Raw->WriteMetadata();
             // Cache insertion may retire the source type under memory pressure.
             // Read its generation before insertion can release that source.
             const bool tracksPrecisionAttempt =
@@ -3284,13 +3284,28 @@ RefOrbitCalc::GetAndCreateUsefulPerturbationResults(const PointZoomBBConverter &
             }
             return results2Raw;
         } else {
+            if constexpr (Ex != Extras::None) {
+                if (!request.Matches(*resultsExisting)) {
+                    // The source rows were built at double precision. Repeating
+                    // the builder on rounded 2x32 samples changes decisions.
+                    auto converted = std::make_unique<LAReference<
+                        IterType,
+                        ConvertTType,
+                        typename PerturbationResults<IterType, ConvertTType, PExtras>::SubType,
+                        PExtras>>(
+                        tableStorage(resultsExisting->GetRefOrbitOptions(), false),
+                        resultsExisting->GenFilename(GrowableVectorTypes::LAInfoDeep, L"", true),
+                        resultsExisting->GenFilename(GrowableVectorTypes::LAStageInfo, L"", true));
+                    converted->CopyLAReference(*results->GetLaReference());
+                    resultsExisting->SetLaReference(std::move(converted), GetNextGenerationNumber());
+                }
+            }
             m_LastUsedRefOrbit = resultsExisting;
-            OptionalSave(resultsExisting);
             return resultsExisting;
         }
     } else {
         m_LastUsedRefOrbit = results;
-        OptionalSave(results);
+        saveSource();
         return results;
     }
 }
@@ -3299,30 +3314,16 @@ template <typename IterType, class T, bool Authoritative, PerturbExtras PExtras>
 PerturbationResults<IterType, T, PExtras> *
 RefOrbitCalc::GetUsefulPerturbationResultsMutable()
 {
-    PerturbationResults<IterType, T, PExtras> *selected = nullptr;
-    for (size_t i = 0; i < m_C.size(); i++) {
-        auto *candidate = GetElt<IterType, T, PExtras>(i);
-        if (candidate != nullptr && PreferCachedReference<Authoritative>(*candidate, selected) &&
-            IsPerturbationResultUsefulHere<IterType, T, Authoritative, PExtras>(i)) {
-            selected = candidate;
-        }
-    }
-    return selected;
+    return FindCachedReference<IterType, T, Authoritative, PExtras>(
+        *this, m_C.size(), [](const auto &) { return true; });
 }
 
 template <typename IterType, class T, bool Authoritative, PerturbExtras PExtras>
 const PerturbationResults<IterType, T, PExtras> *
 RefOrbitCalc::GetUsefulPerturbationResultsConst() const
 {
-    const PerturbationResults<IterType, T, PExtras> *selected = nullptr;
-    for (size_t i = 0; i < m_C.size(); i++) {
-        const auto *candidate = GetEltConst<IterType, T, PExtras>(i);
-        if (candidate != nullptr && PreferCachedReference<Authoritative>(*candidate, selected) &&
-            IsPerturbationResultUsefulHere<IterType, T, Authoritative, PExtras>(i)) {
-            selected = candidate;
-        }
-    }
-    return selected;
+    return FindCachedReference<IterType, T, Authoritative, PExtras>(
+        *this, m_C.size(), [](const auto &) { return true; });
 }
 
 template <typename IterType,
@@ -3366,9 +3367,22 @@ requires((SrcEnableBad == PerturbExtras::Bad && DestEnableBad == PerturbExtras::
 }
 
 void
-RefOrbitCalc::ClearPerturbationResults([[maybe_unused]] PerturbationResultType type)
+RefOrbitCalc::ClearPerturbationResults(PerturbationResultType type)
 {
     std::lock_guard lk(m_PerturbationMutex);
+    if (type == PerturbationResultType::LAOnly) {
+        // Invalidate source and converted tables under the same lock. The
+        // samples, generation radius, reference guess and provenance survive.
+        for (auto &entry : m_C) {
+            std::visit(
+                [&](auto &results) {
+                    if (results && results->GetLaReference())
+                        results->SetLaReference(nullptr, GetNextGenerationNumber());
+                },
+                entry);
+        }
+        return;
+    }
     ClearPerturbationResultsLocked();
 }
 

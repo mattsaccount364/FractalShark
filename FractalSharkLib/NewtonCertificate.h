@@ -15,9 +15,17 @@ Certificate Verify(const mpf_complex &candidate,
                    mp_bitcnt_t goal,
                    bool (*cancel)());
 
-// SearchRegion proves uniqueness over the original search. Only a fresh
-// full-width solve may designate the target on a smaller isolation disk.
+// SearchRegion identifies the target throughout the original search.
+// RecoveredRoot alone proves local accuracy only. A recovered proposal
+// needs a common disk with a fresh reference before it can be published.
 enum class Isolation { SearchRegion, RecoveredRoot };
+Certificate VerifyRecoveryPair(const mpf_complex &candidate,
+                               const mpf_complex &reference,
+                               const mpf_complex &seed,
+                               uint64_t period,
+                               mp_bitcnt_t goal,
+                               mpf_srcptr searchRadiusSquared,
+                               bool (*cancel)());
 Certificate VerifyRefinement(const mpf_complex &candidate,
                              const mpf_complex &seed,
                              uint64_t period,

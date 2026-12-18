@@ -3,10 +3,10 @@ module
 public import FractalSharkProofs.ReferenceOrbit.LAv3Reuse
 import Mathlib.Tactic.Ring
 
-/-! Proposed split lifetime of an immutable orbit and its LA hierarchy.
-The production container still clears both. Commit is one serialized
-operation after both host builds and the requested device copies finish.
-A reader pin lasts through the stream's last use, including cancellation. -/
+/-! Alternative pinned-reader design for asynchronous replacement.
+The serialized production cache is modeled in LAv3HostCache. The
+alternative below retains a reader pin through a stream's last use,
+including cancellation, and publishes only after all copies finish. -/
 @[expose] public section
 namespace FractalSharkProofs.ReferenceOrbit.LAv3.Leases
 open Reuse

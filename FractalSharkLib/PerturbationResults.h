@@ -117,9 +117,22 @@ public:
 
     size_t GetGenerationNumber() const;
 
-    void ClearLaReference();
+    // A renderer caches one upload (samples and optional table). Changing
+    // the table must invalidate every renderer without changing the identity
+    // used by Julia, displayed-frame diagnostics and orbit provenance.
+    size_t
+    GetUploadGeneration() const
+    {
+        return m_UploadGeneration;
+    }
+    size_t
+    GetConversionSourceGeneration() const
+    {
+        return m_ConversionSourceGeneration;
+    }
 
-    void SetLaReference(std::unique_ptr<LAReference<IterType, T, SubType, PExtras>> laReference)
+    void SetLaReference(std::unique_ptr<LAReference<IterType, T, SubType, PExtras>> laReference,
+                        size_t uploadGeneration)
     requires Introspection::TestPExtras<PExtras>::value;
 
     LAReference<IterType, T, SubType, PExtras> *GetLaReference() const
@@ -357,6 +370,10 @@ private:
     std::vector<IterTypeFull> m_Rebases;
     IterType m_UncompressedItersInOrbit;
     const size_t m_GenerationNumber;
+    // Runtime identities only. A newly created or loaded orbit owns its
+    // first upload. An imported pair has no known live double source.
+    size_t m_UploadGeneration{m_GenerationNumber};
+    size_t m_ConversionSourceGeneration{};
 
     using LAReferenceConstrainedPtr =
         std::conditional<Introspection::TestPExtras<PExtras>::value,

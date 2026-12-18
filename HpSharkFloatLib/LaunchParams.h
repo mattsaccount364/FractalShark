@@ -34,6 +34,9 @@ struct NewtonPassMeasurements {
     uint64_t PublicationNs{};
     uint64_t Chunks{};
     bool ReusedTables{};
+    // Observed after cooperative eligibility is resolved. A repeated
+    // Direct width does not imply that an NTT plan was reused.
+    Columns::Product Arithmetic{Columns::Product::Automatic};
 };
 
 struct LaunchParams {

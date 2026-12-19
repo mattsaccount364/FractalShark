@@ -226,6 +226,9 @@ Execute(const RenderCase &test)
             Imagina(fractal, test);
             break;
         case Scenario::Reuse:
+            // The second camera is much deeper. A replay that overestimates its
+            // source precision can yield a uniform frame. Reject that outcome
+            // even when generating replacement checksums.
             if (test.Algorithm.Algorithm == RenderAlgorithmEnum::Gpu1x64PerturbedLAv2 ||
                 test.Algorithm.Algorithm == RenderAlgorithmEnum::Gpu1x64PerturbedRCLAv2) {
                 // Both deep views exceed the range of these two original non-HDR selections.
@@ -236,14 +239,14 @@ Execute(const RenderCase &test)
                     test.Algorithm.RequiresCompression ? RenderAlgorithmEnum::GpuHDRx64PerturbedRCLAv2
                                                        : RenderAlgorithmEnum::GpuHDRx64PerturbedLAv2);
                 Configure(fractal, hdrTest, test.View);
-                Render(fractal, hdrTest, test.Name + "_HdrOriginal");
+                ASSERT_TRUE(Render(fractal, hdrTest, test.Name + "_HdrOriginal"));
                 Configure(fractal, hdrTest, 12);
-                Render(fractal, hdrTest, test.Name + "_HdrPerturbed");
+                ASSERT_TRUE(Render(fractal, hdrTest, test.Name + "_HdrPerturbed"));
                 break;
             }
-            Render(fractal, test, test.Name + "_Original");
+            ASSERT_TRUE(Render(fractal, test, test.Name + "_Original"));
             Configure(fractal, test, 12);
-            Render(fractal, test, test.Name + "_Perturbed");
+            ASSERT_TRUE(Render(fractal, test, test.Name + "_Perturbed"));
             break;
         default:
             Render(fractal, test, test.Name);

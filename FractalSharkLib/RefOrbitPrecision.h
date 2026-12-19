@@ -11,6 +11,10 @@
 
 namespace FractalShark {
 
+// Native formats have a finite exponent range. The binary64 formats also
+// need nearest publication beside the original truncated control value.
+enum class RefOrbitSampleFormat { Native32, Native64, Hdr32, Hdr64 };
+
 // A nonnegative binary magnitude with an extended exponent. Upper operations round
 // outward; FromMpfLower deliberately truncates and is used only for certification gaps.
 // HDRFloat supplies the representation and arithmetic; this wrapper adds directed
@@ -161,7 +165,7 @@ public:
                      mpf_ptr temporary,
                      mpf_srcptr cx,
                      mpf_srcptr cy);
-    bool Certify(mpf_srcptr x, mpf_srcptr y, bool nativeDouble);
+    bool Certify(mpf_srcptr x, mpf_srcptr y, RefOrbitSampleFormat format);
     const RefOrbitDynamicPrecisionStats &GetStats() const;
     // Difference from fixed MT9, including state clipping and transported residuals.
     RefOrbitErrorBound GetError() const;
@@ -172,7 +176,7 @@ public:
     // On-demand diagnostic replay for a warning or observer; never changes attempt status.
     RefOrbitCertificationDiagnostics DescribeCertification(mpf_srcptr x,
                                                            mpf_srcptr y,
-                                                           bool nativeDouble);
+                                                           RefOrbitSampleFormat format);
 
     static RefOrbitErrorBound CopyError(mpf_srcptr source, mpf_srcptr destination);
     static RefOrbitErrorBound ProductError(mpf_srcptr product);
@@ -198,6 +202,7 @@ private:
     // Raw regular-certificate results are shared by production and on-demand
     // diagnostics. They own no limbs and never update attempt history or counters.
     struct GapCertificate {
+        bool Midpoint{};
         RefOrbitErrorBound Rounding;
         RefOrbitErrorBound Comparison;
         RefOrbitErrorBound Gap;
@@ -218,11 +223,13 @@ private:
                              int64_t componentExponent,
                              bool passes);
     RefOrbitPrecisionFailure CertifyComponent(mpf_srcptr value,
-                                              bool nativeDouble,
+                                              RefOrbitSampleFormat format,
                                               CertificationRecord &record);
     // A false fast result is inconclusive; only the regular certificate may reject.
-    bool TryCertifyComponentFast(mpf_srcptr value, bool nativeDouble, CertificationRecord &record);
-    ComponentCertificate EvaluateComponent(mpf_srcptr value, bool nativeDouble, bool detailed);
+    bool TryCertifyComponentFast(mpf_srcptr value,
+                                 RefOrbitSampleFormat format,
+                                 CertificationRecord &record);
+    ComponentCertificate EvaluateComponent(mpf_srcptr value, RefOrbitSampleFormat format, bool detailed);
     RefOrbitComponentErrorBudget DescribeBudget(RefOrbitErrorBudgetStatus status,
                                                 uint64_t stateIteration,
                                                 RefOrbitErrorBound comparison,

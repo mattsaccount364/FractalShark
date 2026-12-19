@@ -282,9 +282,10 @@ LA runtime rows use the same compact layout on the CPU and GPU. For HDR-float wi
 rows occupy 60 bytes and stage descriptors occupy 16 bytes. Matching-type GPU uploads retain the
 bulk copy with compile-time layout checks. Each row retains its own `LAThresholdC`, and each
 stage caches its first row's threshold for early rejection. Only construction needs `MinMag`.
-Native reference caches use format `0.547`. The loader removes confirmed obsolete `0.545` and
-`0.546` cache entries. Imagina interchange formats
-retain their existing representation.
+Native reference caches use format `0.548` for double and 2×32 samples, including HDR.
+These orbits now round the binary64 significand to nearest, ties to even, before any 2×32 split.
+Float and HDR float caches still use `0.547`. The loader discards confirmed obsolete entries for
+the affected types. The Imagina interchange format is unchanged.
 
 If the Linux splash screen is missing in a local source build, check `file Pics/FractalShark.png`.  It should report PNG image data; `ASCII text` means Git LFS assets were not materialized, so run `git lfs pull`.
 

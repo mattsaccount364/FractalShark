@@ -7,7 +7,7 @@ import Mathlib.Tactic.Linarith
 import Mathlib.Tactic.Ring
 
 /-! Absolute error of the four CPU reference sample conversions. The model
-uses the IEEE MPIR extraction and nearest-even narrowing contracts. -/
+keeps control extraction separate from stored nearest-even samples. -/
 
 @[expose] public section
 
@@ -102,11 +102,30 @@ theorem nearestEven_scale (x unit scale : ℝ) (hs : 0 < scale) :
   simp only [nearestEven, mul_div_mul_right _ _ hs.ne']
   split <;> ring
 
-/-- Scaling a rounded mantissa by its power of two gives the same absolute
-grid as scaling the unit first. Keeping the grid in sample units also
-accounts for a rounded HDRx32 mantissa of magnitude one. -/
+/-- The CPU restores the sign after rounding the magnitude. At a binary64
+underflow the extraction unit is the final subnormal grid, so this is one
+rounding even when fewer than 53 bits survive. -/
+noncomputable def rounded (x unit : ℝ) : ℝ :=
+  if x < 0 then -nearestEven |x| unit else nearestEven |x| unit
+
+theorem rounded_error (x : ℝ) {unit : ℝ} (hu : 0 < unit) :
+    |rounded x unit - x| ≤ unit/2 := by
+  have h := nearestEven_error |x| hu
+  unfold rounded
+  split
+  · rename_i s
+    rw [abs_of_neg s] at h ⊢
+    rw [show -nearestEven (-x) unit - x = -(nearestEven (-x) unit - -x) by ring, abs_neg]
+    exact h
+  · rename_i s
+    rw [abs_of_nonneg (not_lt.mp s)] at h ⊢
+    exact h
+
+/-- The 32-bit paths retain their historical MPIR truncation followed by
+nearest-even narrowing. Double and HDR double round the occupied limbs. -/
 noncomputable def extract (f : Format) (e : ℤ) (x : ℝ) : ℝ :=
-  MPIR.truncate x (f.extractionUnit e)
+  if f.narrows then MPIR.truncate x (f.extractionUnit e)
+  else rounded x (f.extractionUnit e)
 
 noncomputable def finish (f : Format) (e : ℤ) (intermediate : ℝ) : Option ℝ :=
   match f with
@@ -117,7 +136,8 @@ noncomputable def finish (f : Format) (e : ℤ) (intermediate : ℝ) : Option �
   | .float32 =>
       let narrowed := nearestEven intermediate (f.narrowingUnit e)
       if e ≤ 1024 ∧ |narrowed| ≤ (2 : ℝ) ^ (128 : ℕ) - 2 ^ (104 : ℕ) then some narrowed else none
-  | .float64 => if e ≤ 1024 then some intermediate else none
+  | .float64 =>
+      if e ≤ 1024 ∧ |intermediate| < (2:ℝ)^(1024:ℕ) then some intermediate else none
 
 /-- Unsupported exponent/magnitude combinations cannot supply an error
 certificate. Zero denotes the numerical zero, independent of its encoding. -/
@@ -126,8 +146,8 @@ noncomputable def convert (f : Format) (x : ℝ) : Option ℝ :=
 
 noncomputable def allowance (f : Format) (x : ℝ) : ℝ :=
   if x = 0 then 0
-  else f.extractionUnit (exponent x) +
-    if f.narrows then f.narrowingUnit (exponent x) / 2 else 0
+  else if f.narrows then f.extractionUnit (exponent x) + f.narrowingUnit (exponent x) / 2
+  else f.extractionUnit (exponent x) / 2
 
 theorem convert_zero (f : Format) : convert f 0 = some 0 := by simp [convert]
 
@@ -148,10 +168,16 @@ theorem convert_error {f : Format} {x y : ℝ} (h : convert f x = some y) :
   · rw [convert, ite_eq_right hz] at h
     rw [allowance, ite_eq_right hz]
     have hh := finish_error h
-    have he := (MPIR.truncate_bounds x (f.extractionUnit_pos (exponent x))).2
     have hs := abs_sub_le y (extract f (exponent x) x) x
-    unfold extract at hh hs
-    linarith only [hs, he, hh]
+    split
+    · rename_i hn
+      have he := (MPIR.truncate_bounds x (f.extractionUnit_pos (exponent x))).2
+      simp only [extract,hn,ite_true] at hh hs
+      linarith only [hs,he,hh]
+    · rename_i hn
+      have he := rounded_error x (f.extractionUnit_pos (exponent x))
+      simp only [extract,hn,Bool.false_eq_true,ite_false] at hh hs
+      linarith only [hs,he,hh]
 
 noncomputable def complexAllowance (f : Format) (z : ℂ) : ℝ :=
   allowance f z.re + allowance f z.im
@@ -178,11 +204,45 @@ theorem stored_residual_le (f : Format) (p : ScalarRebase.Prefix)
   · exact hstep
 
 
-/-- The IEEE extraction only merges bins when the native binary64 unit
-becomes coarser in the subnormal range. It never splits an MPIR bin. -/
+/-- Raw control and stored publication are separate observables. The
+derivative, return and escape checks see only the first projection. -/
+noncomputable def control (f : Format) (x : ℝ) : Option ℝ :=
+  if x = 0 then some 0 else
+    finish f (exponent x) (MPIR.truncate x (f.extractionUnit (exponent x)))
+
+noncomputable def project (f : Format) (x : ℝ) := (control f x, convert f x)
+
+theorem narrow_unchanged {f : Format} (h : f.narrows = true) (x : ℝ) :
+    convert f x = control f x := by simp only [convert,control,extract,h,ite_true]
+
+/-- On native normal and HDR double bins the stored magnitude is the
+nearer endpoint. Only an exact state may rely on endpoint tie parity. -/
+private theorem rounded_on_side {x y q : ℝ} {s : ℕ}
+    (hq : 0 < q) (hx : ⌊|x| / q⌋ = (s : ℤ)) (hy : ⌊|y| / q⌋ = (s : ℤ))
+    (sign : x < 0 ↔ y < 0)
+    (side : (|x| < (s + 1/2)*q ∧ |y| < (s + 1/2)*q) ∨
+      ((s + 1/2)*q < |x| ∧ (s + 1/2)*q < |y|)) :
+    rounded x q = rounded y q := by
+  have h : nearestEven |x| q = nearestEven |y| q := by
+    simp only [nearestEven,hx,hy,Int.cast_natCast]
+    rcases side with ⟨a,b⟩ | ⟨a,b⟩
+    · simp only [(div_lt_iff₀ hq).mpr a,(div_lt_iff₀ hq).mpr b,true_or,ite_true]
+    · have a' := (lt_div_iff₀ hq).mpr a
+      have b' := (lt_div_iff₀ hq).mpr b
+      simp only [a'.not_gt,b'.not_gt,a'.ne',b'.ne',false_and,false_or,ite_false]
+  simp only [rounded,h,sign]
+
+/-- The unsplit bin suffices for the control, including any coarser
+extraction grid. The double publication additionally needs the common
+side of its midpoint and the normal-grid check from SupportsConversion. -/
 theorem bin_constant (f : Format) (bin : MT9.ConversionBin) {x y : ℝ}
     (normalized : bin.normalized) (hx : bin.contains x) (hy : bin.contains y)
-    (sign : x < 0 ↔ y < 0) : convert f x = convert f y := by
+    (sign : x < 0 ↔ y < 0)
+    (guard : f.narrows = false →
+      f.extractionShift (exponent x) = exponent x - 53 ∧
+      ((|x| < bin.midpoint ∧ |y| < bin.midpoint) ∨
+        (bin.midpoint < |x| ∧ bin.midpoint < |y|))) :
+    project f x = project f y := by
   obtain ⟨s, e, hslo, hshi, hlo, hhi⟩ := normalized
   let q : ℝ := (2 : ℝ) ^ (e - 53)
   have hq : 0 < q := zpow_pos (by norm_num) _
@@ -225,30 +285,74 @@ theorem bin_constant (f : Format) (bin : MT9.ConversionBin) {x y : ℝ}
     intro he
     have h := bin.lower_pos.trans_le hz.1
     simp [he] at h
-  rw [convert, convert, ite_eq_right (nz x hx), ite_eq_right (nz y hy), band x hx, band y hy]
-  congr 1
-  unfold extract MPIR.truncate
-  rw [floorExtract x hx, floorExtract y hy]
-  by_cases hneg : x < 0
-  · rw [ite_eq_left hneg, ite_eq_left (sign.mp hneg)]
-  · rw [ite_eq_right hneg, ite_eq_right (fun h => hneg (sign.mpr h))]
+  have controlEq : MPIR.truncate x (f.extractionUnit e) =
+      MPIR.truncate y (f.extractionUnit e) := by
+    unfold MPIR.truncate
+    rw [floorExtract x hx, floorExtract y hy]
+    simp only [sign]
+  have storedEq : extract f e x = extract f e y := by
+    cases h : f.narrows
+    · obtain ⟨scale,side⟩ := guard h
+      rw [band x hx] at scale
+      have hm : bin.midpoint = (s + 1/2)*q := by
+        unfold MT9.ConversionBin.midpoint q
+        rw [hlo,hhi]
+        ring
+      rw [hm] at side
+      simp only [extract,h,Bool.false_eq_true,ite_false,Format.extractionUnit,scale]
+      exact rounded_on_side hq (floorBase x hx) (floorBase y hy) sign side
+    · simpa only [extract,h,ite_true] using controlEq
+  simp only [project,control,convert,ite_eq_right (nz x hx),ite_eq_right (nz y hy),
+    band x hx,band y hy,controlEq,storedEq]
 
-/-- Instantiate the existing diagnostic equality proof with the four casts. -/
+/-- The certificate observes a normalized control bin. For a 64-bit
+sample its two tested gaps are those of the selected half-bin. -/
+inductive Certified (f : Format) (x y E : ℝ) : Prop where
+  | exact (zero : E = 0) (bound : |x - y| ≤ E)
+  | axis (hx : x = 0) (hy : y = 0)
+  | bracket (bin : MT9.ConversionBin) (upper : Bool) (norm : bin.normalized)
+      (bound : |x - y| ≤ E)
+      (scale : f.narrows = false → f.extractionShift (exponent x) = exponent x - 53)
+      (low : E < |x| - (if f.narrows then bin else bin.half upper).lower)
+      (high : E < (if f.narrows then bin else bin.half upper).upper - |x|)
+
+theorem accepted_component_eq {f : Format} {x y E : ℝ} (h : Certified f x y E) :
+    project f x = project f y := by
+  cases h with
+  | exact hz hb =>
+    have he := abs_le.mp hb
+    exact congrArg (project f) (by linarith only [hz,he.1,he.2])
+  | axis hx hy => rw [hx,hy]
+  | bracket bin upper norm bound scale lo hi =>
+    cases hn : f.narrows
+    · simp only [hn,Bool.false_eq_true,ite_false] at lo hi
+      obtain ⟨hx,hy,hs,side⟩ := MT9.half_bin_stable bound lo hi
+      exact bin_constant f bin norm hx hy hs (fun h => ⟨scale h,side⟩)
+    · simp only [hn,ite_true] at lo hi
+      obtain ⟨hx,hy,hs⟩ := MT9.conversion_bin_stable bound lo hi
+      exact bin_constant f bin norm hx hy hs (by simp [hn])
+
+/-- Equality covers both observables on both coordinates, even when a
+rounded value carries to a new binade. -/
 theorem accepted_sample_eq (f : Format) {dynamic fixed : ℂ} {radius : ℝ}
-    (hx : MT9.AcceptedComponent dynamic.re fixed.re radius)
-    (hy : MT9.AcceptedComponent dynamic.im fixed.im radius) :
-    (convert f dynamic.re, convert f dynamic.im) = (convert f fixed.re, convert f fixed.im) :=
-  MT9.sample_equivalence (convert f) (bin_constant f) hx hy
+    (hx : Certified f dynamic.re fixed.re radius)
+    (hy : Certified f dynamic.im fixed.im radius) :
+    (project f dynamic.re, project f dynamic.im) = (project f fixed.re, project f fixed.im) :=
+  Prod.ext (accepted_component_eq hx) (accepted_component_eq hy)
 
 theorem accepted_prefix_eq (f : Format) (exit : LoopExit) (dynamic fixed : ℕ → ℂ)
     (bound : ℕ → ℝ) (hzero : dynamic 0 = fixed 0)
     (haccepted : ∀ n ∈ exit.samples .mt9, n ∈ MT9.checkedStates exit →
-      MT9.AcceptedComponent (dynamic n).re (fixed n).re (bound n) ∧
-      MT9.AcceptedComponent (dynamic n).im (fixed n).im (bound n)) :
+      Certified f (dynamic n).re (fixed n).re (bound n) ∧
+      Certified f (dynamic n).im (fixed n).im (bound n)) :
     ∀ n ∈ exit.samples .mt9,
-      (convert f (dynamic n).re, convert f (dynamic n).im) =
-        (convert f (fixed n).re, convert f (fixed n).im) :=
-  MT9.accepted_prefix_equivalence (convert f) (bin_constant f) exit dynamic fixed bound hzero
-    haccepted
+      (project f (dynamic n).re, project f (dynamic n).im) =
+        (project f (fixed n).re, project f (fixed n).im) := by
+  intro n hn
+  cases n with
+  | zero => rw [hzero]
+  | succ n =>
+    obtain ⟨hx,hy⟩ := haccepted _ hn (MT9.checked_before_publication exit (Nat.succ_pos n) hn)
+    exact accepted_sample_eq f hx hy
 
 end FractalSharkProofs.ReferenceOrbit.SampleConversion

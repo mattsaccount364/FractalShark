@@ -884,6 +884,120 @@ ExecuteReferenceIteration(HpSharkIterationSlot<SharkFloatParams> &slot,
                                                     combo->ZImag);
 }
 
+// Use the normalized *storage* digits, never the wider unshifted carry stream.
+// An even midpoint is the only case where casting the top two words can
+// miss. A nonempty suffix makes it round up without a binade carry.
+template <class P>
+static __device__ SharkForceInlineReleaseOnly bool
+HasPublicationTail(const HpSharkFloat<P> &value, uint32_t second, unsigned lane)
+{
+    constexpr int top = P::GlobalNumUint32 - 1;
+    constexpr int warp = 32;
+    constexpr unsigned all = 0xffff'ffffu;
+    if (!HpSharkReferenceResults<P>::NeedsPublicationTail(second))
+        return false;
+
+    // The guard is warp uniform. Check stripes from the most significant
+    // omitted word down, stopping on the first nonempty ballot. Keep this
+    // cold loop rolled so its static trip count cannot inflate the register
+    // allocation for every thread in the resident cooperative grid.
+#pragma unroll 1
+    for (int start = top - 2; start >= 0; start -= warp) {
+        const int index = start - int(lane);
+        if (__any_sync(all, index >= 0 && value.Digits[index] != 0u))
+            return true;
+    }
+    return false;
+}
+
+template <class P, HDROrder Order>
+static __device__ SharkForceInlineReleaseOnly void
+RepairComponent(const HpSharkFloat<P> &value,
+                HDRFloat<typename P::SubType, Order> &sample,
+                unsigned lane)
+{
+    constexpr int top = P::GlobalNumUint32 - 1;
+    const uint32_t second = value.Digits[top - 1];
+    const bool repair = HasPublicationTail(value, second, lane);
+    if (lane != 0)
+        return;
+
+    if constexpr (std::is_same_v<typename P::SubType, double>) {
+        // Both signs use increasing magnitude bits. The probe already
+        // normalized its provisional mantissa to [1,2).
+        if (repair)
+            sample = typename P::Float{
+                sample.getExp(), __longlong_as_double(__double_as_longlong(sample.getMantissa()) + 1)};
+    } else {
+        // The paired double constructor is host-only. A device conversion
+        // through HDRFloat would silently select the single-float overload,
+        // even away from ties. Split the rounded binary64 sample explicitly
+        // here, leaving the leader's probe and derivative arithmetic alone.
+        const uint32_t first = value.Digits[top];
+        if (first == 0u)
+            return; // The provisional zero is already canonical.
+        const uint64_t window = (uint64_t{first} << 32) | second;
+        const double magnitude = __ull2double_rn(window | uint64_t{repair}) * 0x1p-63;
+        HDRFloat<double> normalized{value.Exponent + top * 32 + 31,
+                                    value.GetNegative() ? -magnitude : magnitude};
+        HdrReduce(normalized); // A non-midpoint can round up to the next binade.
+        const double mantissa = normalized.getMantissa();
+        const float head = __double2float_rn(mantissa);
+        const float tail = __double2float_rn(__dsub_rn(mantissa, static_cast<double>(head)));
+        sample = typename P::Float{normalized.getExp(), typename P::SubType{head, tail}};
+    }
+}
+
+// Every probe writes one provisional sample. Its existing grid barrier
+// publishes that store and the normalized digits. These grids are 1-D
+// with whole warps. Assign the second warp so the leader can continue,
+// or use the sole warp in the smallest explicit launch.
+static __device__ SharkForceInlineReleaseOnly bool
+OwnsPublication()
+{
+    constexpr unsigned warp = 32;
+    const unsigned rank = threadIdx.x + blockIdx.x * blockDim.x;
+    return rank / warp == unsigned(blockDim.x > warp || gridDim.x > 1);
+}
+
+template <class P>
+static __device__ SharkForceInlineReleaseOnly void
+RepairPublication(HpSharkReferenceResults<P> *combo, uint64_t iteration)
+{
+    if (iteration < HpSharkReferenceResults<P>::MaxOutputIters) {
+        constexpr unsigned warp = 32;
+        auto &sample = combo->OutputIters[iteration];
+        RepairComponent(combo->ZReal, sample.x, threadIdx.x % warp);
+        RepairComponent(combo->ZImag, sample.y, threadIdx.x % warp);
+    }
+}
+
+// Keep the publication logic out of the transform's register allocation.
+// Only the owning warp enters this function. A continuing NTT consumes Z
+// and crosses a barrier before replacing it. The zero/linear shortcuts
+// have Z == 0 and can overwrite immediately. A stopping probe has no
+// successor or valid plan but still owns its last sample.
+template <class P>
+static __device__ __noinline__ void
+RepairTransformPublication(HpSharkReferenceResults<P> *combo, const HpSharkIterationSlot<P> &current)
+{
+    // Use the count already published by the probe barrier. Passing the
+    // kernel's 64-bit loop index here forces an additional local-memory
+    // reload in the transform. Only successful stopping probes have
+    // counted their own sample. An invalid plan publishes no new sample.
+    const auto status = current.Status;
+    if (status == PeriodicityResult::Continue) {
+        if (current.Plan.Kind != static_cast<uint32_t>(HpSharkReferenceIterationKind::Ntt))
+            return;
+    } else if (status != PeriodicityResult::Escaped && status != PeriodicityResult::PeriodFound) {
+        return;
+    }
+    // The next NTT cannot increment this count until the owner reaches
+    // its first grid barrier. Stopping probes have no subsequent writer.
+    const uint64_t index = combo->OutputIterCount - uint64_t(status != PeriodicityResult::Continue);
+    RepairPublication(combo, index);
+}
+
 template <class SharkFloatParams>
 __device__ bool
 CheckPeriodicity(HpSharkReferenceResults<SharkFloatParams> *SharkRestrict combo, uint64_t iteration)
@@ -1075,6 +1189,10 @@ __maxnreg__(HpShark::RegisterLimit)
                 if (leader)
                     prepare(current, iteration);
                 grid.sync();
+            }
+            if constexpr (HpSharkReferenceResults<SharkFloatParams>::PublishesBinary64) {
+                if (OrbitArithmetic::ReferenceDetail::OwnsPublication())
+                    OrbitArithmetic::ReferenceDetail::RepairTransformPublication(combo, current);
             }
             if (current.Status != PeriodicityResult::Continue)
                 break;

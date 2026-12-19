@@ -82,25 +82,100 @@ theorem fastTail_two_words (normalizedHigh normalizedLow : ℕ) :
 
 /-- Unread bits lie within one tail quantum. The smaller number of complete
 quanta to either boundary is a lower bound for both true gaps. -/
+private theorem fast_gaps_of_width (width : ℕ) {bin : ConversionBin} {dynamic E q : ℝ} {tail : ℕ}
+    (ht : tail < 2 ^ width) (hq : 0 < q)
+    (hwidth : bin.upper = bin.lower + (2 : ℝ) ^ width * q)
+    (hlo : bin.lower + tail * q ≤ |dynamic|)
+    (hhi : |dynamic| < bin.lower + (tail + 1) * q)
+    (hpass : E < (min tail (2 ^ width - 1 - tail) : ℕ) * q) :
+    E < |dynamic| - bin.lower ∧ E < bin.upper - |dynamic| := by
+  have h₁ : ((min tail (2 ^ width - 1 - tail) : ℕ) : ℝ) ≤ tail := by
+    exact_mod_cast min_le_left tail (2 ^ width - 1 - tail)
+  have h₂ : ((min tail (2 ^ width - 1 - tail) : ℕ) : ℝ) ≤
+      (2 : ℝ) ^ width - 1 - tail := by
+    have hsub : tail ≤ 2 ^ width - 1 := by omega
+    have hpow : (1 : ℕ) ≤ 2 ^ width := by omega
+    have hm : ((min tail (2 ^ width - 1 - tail) : ℕ) : ℝ) ≤
+        ((2 ^ width - 1 - tail : ℕ) : ℝ) := by exact_mod_cast min_le_right tail _
+    rw [Nat.cast_sub hsub, Nat.cast_sub hpow, Nat.cast_pow, Nat.cast_ofNat, Nat.cast_one] at hm
+    exact hm
+  exact ⟨by nlinarith only [hlo, hpass, mul_le_mul_of_nonneg_right h₁ hq.le],
+    by nlinarith only [hwidth, hhi, hpass, mul_le_mul_of_nonneg_right h₂ hq.le]⟩
+
 theorem fast_gaps {bin : ConversionBin} {dynamic E q : ℝ} {tail : ℕ}
     (ht : tail < 2 ^ tailWidth) (hq : 0 < q)
     (hwidth : bin.upper = bin.lower + (2 : ℝ) ^ tailWidth * q)
     (hlo : bin.lower + tail * q ≤ |dynamic|)
     (hhi : |dynamic| < bin.lower + (tail + 1) * q)
     (hpass : E < (min tail (2 ^ tailWidth - 1 - tail) : ℕ) * q) :
-    E < |dynamic| - bin.lower ∧ E < bin.upper - |dynamic| := by
-  have h₁ : ((min tail (2 ^ tailWidth - 1 - tail) : ℕ) : ℝ) ≤ tail := by
-    exact_mod_cast min_le_left tail (2 ^ tailWidth - 1 - tail)
-  have h₂ : ((min tail (2 ^ tailWidth - 1 - tail) : ℕ) : ℝ) ≤
-      (2 : ℝ) ^ tailWidth - 1 - tail := by
-    have hsub : tail ≤ 2 ^ tailWidth - 1 := by omega
-    have hpow : (1 : ℕ) ≤ 2 ^ tailWidth := by omega
-    have hm : ((min tail (2 ^ tailWidth - 1 - tail) : ℕ) : ℝ) ≤
-        ((2 ^ tailWidth - 1 - tail : ℕ) : ℝ) := by exact_mod_cast min_le_right tail _
-    rw [Nat.cast_sub hsub, Nat.cast_sub hpow, Nat.cast_pow, Nat.cast_ofNat, Nat.cast_one] at hm
-    exact hm
-  exact ⟨by nlinarith only [hlo, hpass, mul_le_mul_of_nonneg_right h₁ hq.le],
-    by nlinarith only [hwidth, hhi, hpass, mul_le_mul_of_nonneg_right h₂ hq.le]⟩
+    E < |dynamic| - bin.lower ∧ E < bin.upper - |dynamic| :=
+  fast_gaps_of_width tailWidth ht hq hwidth hlo hhi hpass
+
+/-- A 64-bit output must preserve both the truncation used for control and
+the rounded value stored for LA. Their common refinement splits the control
+bin at its exact midpoint. The regular gap proof applies to either half. -/
+noncomputable def ConversionBin.midpoint (b : ConversionBin) := (b.lower + b.upper) / 2
+
+noncomputable def ConversionBin.half (b : ConversionBin) (upper : Bool) : ConversionBin :=
+  if upper then
+    ⟨b.midpoint,b.upper,by unfold midpoint; linarith [b.ordered,b.lower_pos],
+      by unfold midpoint; linarith [b.ordered]⟩
+  else ⟨b.lower,b.midpoint,b.lower_pos,by unfold midpoint; linarith [b.ordered]⟩
+
+/-- Bit 31 of the 32-bit tail selects the half. The other bits measure
+whole quanta in that half with the *original* scale. Losing a quantum on
+the upper side accounts for all the unread bits. -/
+theorem fast_half_gaps {b : ConversionBin} {dynamic E q : ℝ} {tail : ℕ}
+    (ht : tail < 2 ^ tailWidth) (hq : 0 < q)
+    (hwidth : b.upper = b.lower + (2 : ℝ) ^ tailWidth * q)
+    (hlo : b.lower + tail * q ≤ |dynamic|)
+    (hhi : |dynamic| < b.lower + (tail + 1) * q)
+    (hpass : E < (min (tail % 2^31) (2^31 - 1 - tail % 2^31) : ℕ) * q) :
+    let cell := b.half (decide (2^31 ≤ tail))
+    E < |dynamic| - cell.lower ∧ E < cell.upper - |dynamic| := by
+  have ht' : tail % 2^31 < 2^31 := Nat.mod_lt _ (by decide)
+  dsimp only
+  let cell := b.half (decide (2^31 ≤ tail))
+  have offset : cell.lower + (tail % 2^31 : ℕ) * q = b.lower + tail * q := by
+    by_cases h : 2^31 ≤ tail
+    · have he : (tail : ℝ) = (tail % 2^31 : ℕ) + (2:ℝ)^31 := by
+        exact_mod_cast (show tail = tail % 2^31 + 2^31 from by unfold tailWidth at ht; omega)
+      simp only [cell,ConversionBin.half,decide_eq_true h,ite_true,ConversionBin.midpoint]
+      rw [he,hwidth]
+      unfold tailWidth
+      ring
+    · simp only [cell,ConversionBin.half,decide_eq_false h,Bool.false_eq_true,ite_false,
+        Nat.mod_eq_of_lt (lt_of_not_ge h)]
+  refine fast_gaps_of_width 31 ht' hq ?_ (offset.trans_le hlo) ?_ hpass
+  · norm_num [ConversionBin.half,ConversionBin.midpoint,tailWidth] at hwidth ⊢
+    split <;> dsimp only <;> linarith
+  · rw [add_mul,← add_assoc,offset,add_assoc,← add_mul]
+    exact hhi
+
+/-- A positive-error certificate excludes a midpoint even on the inward
+side. Equality at an endpoint is admissible only via the exact path. -/
+theorem half_bin_stable {b : ConversionBin} {upper : Bool} {x y E : ℝ}
+    (herr : |x-y| ≤ E)
+    (lo : E < |x| - (b.half upper).lower)
+    (hi : E < (b.half upper).upper - |x|) :
+    b.contains x ∧ b.contains y ∧ (x < 0 ↔ y < 0) ∧
+    ((|x| < b.midpoint ∧ |y| < b.midpoint) ∨
+     (b.midpoint < |x| ∧ b.midpoint < |y|)) := by
+  have hmid : b.lower < b.midpoint ∧ b.midpoint < b.upper := by
+    unfold ConversionBin.midpoint; constructor <;> linarith [b.ordered]
+  have h₁ := (abs_sub_abs_le_abs_sub x y).trans herr
+  have h₂ := abs_sub_abs_le_abs_sub y x
+  rw [abs_sub_comm y x] at h₂
+  have he := (abs_nonneg _).trans herr
+  have hlow : E < |x| - b.lower := by
+    cases upper <;> simp [ConversionBin.half] at lo <;> linarith
+  have hhigh : E < b.upper - |x| := by
+    cases upper <;> simp [ConversionBin.half] at hi <;> linarith
+  obtain ⟨hx,hy,hs⟩ := conversion_bin_stable herr hlow hhigh
+  refine ⟨hx,hy,hs,?_⟩
+  cases upper
+  · left; simp [ConversionBin.half] at hi; constructor <;> linarith
+  · right; simp [ConversionBin.half] at lo; constructor <;> linarith
 
 inductive CertificateStatus where
   | exact | realAxisZero | regular | fast | ambiguous | unsupported | invalid

@@ -10,6 +10,7 @@
 #include "RefOrbitCalc.h"
 #include "RefOrbitKaratsuba.h"
 #include "RefOrbitPrecision.h"
+#include "RefOrbitPublication.h"
 
 #include "Exceptions.h"
 #include "ImaginaOrbit.h"
@@ -77,10 +78,13 @@ IsObsoleteNativeOrbitCache(const std::filesystem::path &metadata)
     std::ifstream input(metadata, std::ios::binary);
     std::string version, iterationType, scalarType, extras, firstField;
     size_t orbitSize{};
-    if (!(input >> version) || (version != "0.545" && version != "0.546") ||
+    if (!(input >> version) || (version != "0.545" && version != "0.546" && version != "0.547") ||
         !(input >> orbitSize >> iterationType >> scalarType >> extras >> firstField)) {
         return false;
     }
+    // These two producers still have the original float publication format.
+    if (version == "0.547" && (scalarType == "float" || scalarType == "HDRFloat<float>"))
+        return false;
 
     constexpr std::array<std::string_view, 6> scalarTypes{"float",
                                                           "double",
@@ -134,11 +138,20 @@ RemoveObsoleteNativeOrbitCache(const std::filesystem::path &metadata)
     }
 }
 
+template <class Results>
 mp_bitcnt_t
-CpuReferencePrecisionBits(uint64_t requestedBits, RefOrbitCalc::ReuseMode reuse)
+CpuReferencePrecisionBits(const Results &results, RefOrbitCalc::ReuseMode reuse)
 {
+    const auto requestedBits = results.GetReferencePrecisionKey().RequestedBits;
     if (requestedBits == 0) {
-        return 0;
+        // A viewport may have been installed before the user selected reuse.
+        // Its MPIR default then lacks the extra digits promised to later
+        // replays. Give every operand (including the worker scratch) at
+        // least the advertised anchor width without changing the viewport.
+        const auto anchor = results.GetAuthoritativePrecisionInBits();
+        return anchor == 0 ? 0
+                           : static_cast<mp_bitcnt_t>(
+                                 std::max<uint64_t>(anchor, HighPrecision::defaultPrecisionInBits()));
     }
     const auto padding =
         reuse == RefOrbitCalc::ReuseMode::DontSaveForReuse ? 0 : RefOrbitCalc::ReferenceReusePaddingBits;
@@ -149,8 +162,8 @@ template <class... Operands>
 void
 InitCpuReferenceOperands(mp_bitcnt_t bits, Operands &...operands)
 {
-    // Auto uses MPIR's default. Manual mode applies its width only to these
-    // operands because changing the default would also affect other threads.
+    // Ordinary automatic references use the current default. Explicit
+    // widths stay local because changing the default affects other threads.
     if (bits == 0) {
         (mpf_init(operands), ...);
     } else {
@@ -168,16 +181,6 @@ RecordCpuPrecision(Results &results, mp_bitcnt_t working, mp_bitcnt_t anchor)
     origin.WorkingBits = working;
     origin.ReplayAnchorBits = anchor;
     results.SetReferencePrecisionKey(origin);
-}
-
-template <class Results>
-uint64_t
-ReplayAnchorPrecisionBits(const Results &authoritative, RefOrbitCalc::ReuseMode reuse)
-{
-    // mpf_init2 rounds this request just as it did when allocating the source orbit.
-    const auto requestedBits = authoritative.GetReferencePrecisionKey().RequestedBits;
-    return requestedBits == 0 ? authoritative.GetAuthoritativePrecisionInBits()
-                              : CpuReferencePrecisionBits(requestedBits, reuse);
 }
 
 // Derive the supported orbit types from the render catalog once at compile time.
@@ -299,14 +302,15 @@ static_assert(alignof(ThreadPtrs<int>) == 64);
 
 // Authoritative workers publish with release ordering so the caller's acquire
 // claim makes the square and its low-precision shadow visible.
-template <std::memory_order SuccessOrder, class Job>
+template <class Job>
 static void
 PublishWorkerResult(ThreadPtrs<Job> *mailbox, Job *job)
 {
     for (;;) {
         // A failed CAS updates expected. Each retry must still require an empty slot.
         Job *expected = nullptr;
-        if (mailbox->Out.compare_exchange_weak(expected, job, SuccessOrder, std::memory_order_relaxed)) {
+        if (mailbox->Out.compare_exchange_weak(
+                expected, job, std::memory_order_release, std::memory_order_relaxed)) {
             return;
         }
         _mm_pause();
@@ -705,8 +709,7 @@ RefOrbitCalc::AddPerturbationReferencePointST(const PointZoomBBConverter &ptz,
 
     InitResults<IterType, T, decltype(*results), PExtras, Reuse>(*results, ptz, cx, cy);
 
-    const auto referenceBits =
-        CpuReferencePrecisionBits(results->GetReferencePrecisionKey().RequestedBits, Reuse);
+    const auto referenceBits = CpuReferencePrecisionBits(*results, Reuse);
 
     std::unique_ptr<MPIRBoundedAllocator> boundedAllocator;
     std::unique_ptr<MPIRBumpAllocator> bumpAllocator;
@@ -778,23 +781,17 @@ RefOrbitCalc::AddPerturbationReferencePointST(const PointZoomBBConverter &ptz,
 
             mpf_mul_2exp(zx2, zx, 1); // Multiply by 2
 
-            T doubleZx;
-            T doubleZy;
-
-            if constexpr (floatOrDouble) {
-                doubleZx = (T)mpf_get_d(zx);
-                doubleZy = (T)mpf_get_d(zy);
-            } else {
-                doubleZx = T{zx};
-                doubleZy = T{zy};
-            }
+            const auto x = FractalShark::ProjectOrbitSample<T>(zx);
+            const auto y = FractalShark::ProjectOrbitSample<T>(zy);
+            T doubleZx = x.Control;
+            T doubleZy = y.Control;
 
             if constexpr (PExtras == PerturbExtras::Disable) {
-                results->AddUncompressedIteration({doubleZx, doubleZy});
+                results->AddUncompressedIteration({x.Published, y.Published});
             } else if constexpr (PExtras == PerturbExtras::SimpleCompression) {
-                compressor.MaybeAddCompressedIteration({doubleZx, doubleZy, i + 1});
+                compressor.MaybeAddCompressedIteration({x.Published, y.Published, i + 1});
             } else if constexpr (PExtras == PerturbExtras::Bad) {
-                results->AddUncompressedIteration({doubleZx, doubleZy, false});
+                results->AddUncompressedIteration({x.Published, y.Published, false});
             }
 
             if constexpr (Reuse == RefOrbitCalc::ReuseMode::SaveForReuse1 ||
@@ -914,14 +911,14 @@ RefOrbitCalc::GetEstimatedPrecision(uint64_t authoritativePrecisionInBits,
                                     int64_t &extraPrecision) const
 {
 
-    const bool reuse = RequiresReuse();
-    // const bool reuse = false;
-    const auto NewPrec = PrecisionCalculator::GetPrecision(
-        m_Fractal.GetMinX(), m_Fractal.GetMinY(), m_Fractal.GetMaxX(), m_Fractal.GetMaxY(), reuse);
-    // const int64_t NewPrec = m_Fractal.GetMinX().precisionInBits();
-    deltaPrecision = static_cast<int64_t>(NewPrec - authoritativePrecisionInBits);
-    extraPrecision = static_cast<int64_t>(AuthoritativeReuseExtraPrecisionInBits -
-                                          AuthoritativeMinExtraPrecisionInBits);
+    const auto newPrecision = PrecisionCalculator::GetPrecision(m_Fractal.GetMinX(),
+                                                                m_Fractal.GetMinY(),
+                                                                m_Fractal.GetMaxX(),
+                                                                m_Fractal.GetMaxY(),
+                                                                RequiresReuse());
+    deltaPrecision =
+        static_cast<int64_t>(newPrecision) - static_cast<int64_t>(authoritativePrecisionInBits);
+    extraPrecision = static_cast<int64_t>(ReferenceReusePaddingBits);
 }
 
 template <typename IterType, class T>
@@ -935,15 +932,17 @@ RefOrbitCalc::GetReuseResults(
 
     int64_t deltaPrecision;
     int64_t extraPrecision;
-    GetEstimatedPrecision(
-        existingAuthoritativeResults.GetAuthoritativePrecisionInBits(), deltaPrecision, extraPrecision);
-
-    // This all generally works and only starts to suffer precision problems after
-    // about 2^AuthoritativeReuseExtraPrecisionInBits. The problem naturally is the original
-    // reference orbit is calculated only to so many digits.
+    // Never credit a source with bits it did not compute. In particular,
+    // the manual override can be narrower than the geometric estimate.
+    // A larger allocation does not extend the stored reuse error budget.
+    const auto working = existingAuthoritativeResults.GetReferencePrecisionKey().WorkingBits;
+    const auto advertised = existingAuthoritativeResults.GetAuthoritativePrecisionInBits();
+    if (working == 0)
+        return false;
+    GetEstimatedPrecision(std::min(working, advertised), deltaPrecision, extraPrecision);
     if (deltaPrecision >= extraPrecision) {
         FractalSharkLog::LogLine(__FILE__, __LINE__)
-            << L"Regenerating authoritative orbit is required 1";
+            << "Reference replay exceeds the available source precision. Regenerating the orbit.";
         return false;
     }
 
@@ -1004,7 +1003,7 @@ RefOrbitCalc::AddPerturbationReferencePointSTReuse(const PointZoomBBConverter &p
     InitResults<IterType, T, decltype(*results), PerturbExtras::Disable, ReuseMode::DontSaveForReuse>(
         *results, ptz, cx, cy);
 
-    const auto authoritativeBits = ReplayAnchorPrecisionBits(*existingResults, Reuse);
+    const auto authoritativeBits = existingResults->GetReferencePrecisionKey().WorkingBits;
 
     mpf_t zx, zy;
     mpf_init(zx);
@@ -1056,7 +1055,7 @@ RefOrbitCalc::AddPerturbationReferencePointSTReuse(const PointZoomBBConverter &p
     T zxCopy;
     T zyCopy;
 
-    T zn_size;
+    T znSize;
     T normDeltaSubN;
 
     T tempZXLow;
@@ -1074,11 +1073,11 @@ RefOrbitCalc::AddPerturbationReferencePointSTReuse(const PointZoomBBConverter &p
     mpf_t DeltaSubNYOrig;
     mpf_init(DeltaSubNYOrig);
 
-    mpf_t temp_mpf;
-    mpf_init(temp_mpf);
+    mpf_t tempMpf;
+    mpf_init(tempMpf);
 
-    mpf_t temp2_mpf;
-    mpf_init(temp2_mpf);
+    mpf_t temp2Mpf;
+    mpf_init(temp2Mpf);
 
     IntermediateRuntimeDecompressor<IterType, T, PerturbExtras::Disable> intermediateCompressor{
         *existingResults};
@@ -1113,26 +1112,26 @@ RefOrbitCalc::AddPerturbationReferencePointSTReuse(const PointZoomBBConverter &p
         //     DeltaSubNXOrig * ((*ReuseX) * HighTwo + DeltaSubNXOrig) -
         //     DeltaSubNYOrig * ((*ReuseY) * HighTwo + DeltaSubNYOrig) +
         //     DeltaSub0X;
-        mpf_mul(temp_mpf, *ReuseX, HighTwo);
-        mpf_add(temp_mpf, temp_mpf, DeltaSubNXOrig);
-        mpf_mul(temp2_mpf, *ReuseY, HighTwo);
-        mpf_add(temp2_mpf, temp2_mpf, DeltaSubNYOrig);
-        mpf_mul(DeltaSubNX, DeltaSubNXOrig, temp_mpf);
-        mpf_mul(temp_mpf, DeltaSubNYOrig, temp2_mpf);
-        mpf_sub(DeltaSubNX, DeltaSubNX, temp_mpf);
+        mpf_mul(tempMpf, *ReuseX, HighTwo);
+        mpf_add(tempMpf, tempMpf, DeltaSubNXOrig);
+        mpf_mul(temp2Mpf, *ReuseY, HighTwo);
+        mpf_add(temp2Mpf, temp2Mpf, DeltaSubNYOrig);
+        mpf_mul(DeltaSubNX, DeltaSubNXOrig, tempMpf);
+        mpf_mul(tempMpf, DeltaSubNYOrig, temp2Mpf);
+        mpf_sub(DeltaSubNX, DeltaSubNX, tempMpf);
         mpf_add(DeltaSubNX, DeltaSubNX, DeltaSub0X);
 
         // DeltaSubNY =
         //     DeltaSubNXOrig * ((*ReuseY) * HighTwo + DeltaSubNYOrig) +
         //     DeltaSubNYOrig * ((*ReuseX) * HighTwo + DeltaSubNXOrig) +
         //     DeltaSub0Y;
-        mpf_mul(temp_mpf, *ReuseY, HighTwo);
-        mpf_add(temp_mpf, temp_mpf, DeltaSubNYOrig);
-        mpf_mul(temp2_mpf, *ReuseX, HighTwo);
-        mpf_add(temp2_mpf, temp2_mpf, DeltaSubNXOrig);
-        mpf_mul(DeltaSubNY, DeltaSubNXOrig, temp_mpf);
-        mpf_mul(temp_mpf, DeltaSubNYOrig, temp2_mpf);
-        mpf_add(DeltaSubNY, DeltaSubNY, temp_mpf);
+        mpf_mul(tempMpf, *ReuseY, HighTwo);
+        mpf_add(tempMpf, tempMpf, DeltaSubNYOrig);
+        mpf_mul(temp2Mpf, *ReuseX, HighTwo);
+        mpf_add(temp2Mpf, temp2Mpf, DeltaSubNXOrig);
+        mpf_mul(DeltaSubNY, DeltaSubNXOrig, tempMpf);
+        mpf_mul(tempMpf, DeltaSubNYOrig, temp2Mpf);
+        mpf_add(DeltaSubNY, DeltaSubNY, tempMpf);
         mpf_add(DeltaSubNY, DeltaSubNY, DeltaSub0Y);
 
         // tempDeltaSubNXLow = (T)DeltaSubNX;
@@ -1161,12 +1160,12 @@ RefOrbitCalc::AddPerturbationReferencePointSTReuse(const PointZoomBBConverter &p
         // zy = (*ReuseY) + DeltaSubNY;
         mpf_add(zy, *ReuseY, DeltaSubNY);
 
-        zn_size = tempZXLow * tempZXLow + tempZYLow * tempZYLow;
-        HdrReduce(zn_size);
+        znSize = tempZXLow * tempZXLow + tempZYLow * tempZYLow;
+        HdrReduce(znSize);
         normDeltaSubN = tempDeltaSubNXLow * tempDeltaSubNXLow + tempDeltaSubNYLow * tempDeltaSubNYLow;
         HdrReduce(normDeltaSubN);
 
-        if (HdrCompareToBothPositiveReducedLT(zn_size, normDeltaSubN) ||
+        if (HdrCompareToBothPositiveReducedLT(znSize, normDeltaSubN) ||
             RefIteration == MaxRefIteration) {
             // DeltaSubNX = zx;
             mpf_set(DeltaSubNX, zx);
@@ -1215,21 +1214,12 @@ RefOrbitCalc::AddPerturbationReferencePointSTReuse(const PointZoomBBConverter &p
             }
         }
 
-        if (HdrCompareToBothPositiveReducedGT(zn_size, TwoFiftySix)) {
+        if (HdrCompareToBothPositiveReducedGT(znSize, TwoFiftySix)) {
             break;
         }
 
-        if constexpr (floatOrDouble) {
-            T reducedZx = (T)mpf_get_d(zx);
-            T reducedZy = (T)mpf_get_d(zy);
-
-            results->AddUncompressedIteration({reducedZx, reducedZy});
-        } else {
-            T reducedZx = T{zx};
-            T reducedZy = T{zy};
-
-            results->AddUncompressedIteration({reducedZx, reducedZy});
-        }
+        results->AddUncompressedIteration({FractalShark::ProjectOrbitSample<T>(zx).Published,
+                                           FractalShark::ProjectOrbitSample<T>(zy).Published});
     }
 
     mpf_clear(zx);
@@ -1244,8 +1234,8 @@ RefOrbitCalc::AddPerturbationReferencePointSTReuse(const PointZoomBBConverter &p
     mpf_clear(DeltaSubNY);
     mpf_clear(DeltaSubNXOrig);
     mpf_clear(DeltaSubNYOrig);
-    mpf_clear(temp_mpf);
-    mpf_clear(temp2_mpf);
+    mpf_clear(tempMpf);
+    mpf_clear(temp2Mpf);
 
     results->template CompleteResults<ReuseMode::DontSaveForReuse>(nullptr);
     m_GuessReserveSize = results->GetCompressedOrUncompressedOrbitSize();
@@ -1288,7 +1278,7 @@ RefOrbitCalc::AddPerturbationReferencePointMT3Reuse(const PointZoomBBConverter &
     InitResults<IterType, T, decltype(*results), PerturbExtras::Disable, ReuseMode::DontSaveForReuse>(
         *results, ptz, cx, cy);
 
-    const auto authoritativeBits = ReplayAnchorPrecisionBits(*existingResults, Reuse);
+    const auto authoritativeBits = existingResults->GetReferencePrecisionKey().WorkingBits;
 
     mpf_t zx, zy;
     mpf_init(zx);
@@ -1338,7 +1328,7 @@ RefOrbitCalc::AddPerturbationReferencePointMT3Reuse(const PointZoomBBConverter &
     T zxCopy;
     T zyCopy;
 
-    T zn_size;
+    T znSize;
     T normDeltaSubN;
 
     mpf_set(zx, cx.backend());
@@ -1366,7 +1356,7 @@ RefOrbitCalc::AddPerturbationReferencePointMT3Reuse(const PointZoomBBConverter &
         const mpf_t *DeltaSub0X;
         mpf_t DeltaSubNX;
         mpf_t OutZx;
-        T OutZxLow;
+        FractalShark::RefOrbitSample<T> OutZxLow;
         T OutDeltaSubNXLow;
     };
 
@@ -1392,7 +1382,7 @@ RefOrbitCalc::AddPerturbationReferencePointMT3Reuse(const PointZoomBBConverter &
         const mpf_t *DeltaSub0Y;
         mpf_t DeltaSubNY;
         mpf_t OutZy;
-        T OutZyLow;
+        FractalShark::RefOrbitSample<T> OutZyLow;
         T OutDeltaSubNYLow;
     };
 
@@ -1419,11 +1409,11 @@ RefOrbitCalc::AddPerturbationReferencePointMT3Reuse(const PointZoomBBConverter &
     auto ThreadSqZx = [&](ThreadPtrs<ThreadZxData> *ThreadMemory) {
         Environment::SetCurrentThreadName(L"AddPerturbationReferencePointMT3Reuse SqZxThread");
 
-        mpf_t temp_mpf;
-        mpf_init(temp_mpf);
+        mpf_t tempMpf;
+        mpf_init(tempMpf);
 
-        mpf_t temp2_mpf;
-        mpf_init(temp2_mpf);
+        mpf_t temp2Mpf;
+        mpf_init(temp2Mpf);
 
         IntermediateRuntimeDecompressor<IterType, T, PerturbExtras::Disable> intermediateDecompressor{
             *existingResults};
@@ -1465,13 +1455,13 @@ RefOrbitCalc::AddPerturbationReferencePointMT3Reuse(const PointZoomBBConverter &
             //     (*ok->DeltaSubNYOrig) * ((*ReuseY) * HighTwo + (*ok->DeltaSubNYOrig)) +
             //     (*ok->DeltaSub0X);
 
-            mpf_mul(temp_mpf, *ReuseX, HighTwo);
-            mpf_add(temp_mpf, temp_mpf, *ok->DeltaSubNXOrig);
-            mpf_mul(temp2_mpf, *ReuseY, HighTwo);
-            mpf_add(temp2_mpf, temp2_mpf, *ok->DeltaSubNYOrig);
-            mpf_mul(ok->DeltaSubNX, *ok->DeltaSubNXOrig, temp_mpf);
-            mpf_mul(temp_mpf, *ok->DeltaSubNYOrig, temp2_mpf);
-            mpf_sub(ok->DeltaSubNX, ok->DeltaSubNX, temp_mpf);
+            mpf_mul(tempMpf, *ReuseX, HighTwo);
+            mpf_add(tempMpf, tempMpf, *ok->DeltaSubNXOrig);
+            mpf_mul(temp2Mpf, *ReuseY, HighTwo);
+            mpf_add(temp2Mpf, temp2Mpf, *ok->DeltaSubNYOrig);
+            mpf_mul(ok->DeltaSubNX, *ok->DeltaSubNXOrig, tempMpf);
+            mpf_mul(tempMpf, *ok->DeltaSubNYOrig, temp2Mpf);
+            mpf_sub(ok->DeltaSubNX, ok->DeltaSubNX, tempMpf);
             mpf_add(ok->DeltaSubNX, ok->DeltaSubNX, *ok->DeltaSub0X);
 
             // TODO
@@ -1490,29 +1480,28 @@ RefOrbitCalc::AddPerturbationReferencePointMT3Reuse(const PointZoomBBConverter &
             }
 
             mpf_add(ok->OutZx, *ReuseX, ok->DeltaSubNX);
+            ok->OutZxLow = FractalShark::ProjectOrbitSample<T>(ok->OutZx);
             if constexpr (floatOrDouble) {
                 ok->OutDeltaSubNXLow = (T)mpf_get_d(ok->DeltaSubNX);
-                ok->OutZxLow = (T)mpf_get_d(ok->OutZx);
             } else {
                 ok->OutDeltaSubNXLow = T(ok->DeltaSubNX);
-                ok->OutZxLow = T{ok->OutZx};
             }
 
-            PublishWorkerResult<std::memory_order_relaxed>(ThreadMemory, ok);
+            PublishWorkerResult(ThreadMemory, ok);
         }
 
-        mpf_clear(temp_mpf);
-        mpf_clear(temp2_mpf);
+        mpf_clear(tempMpf);
+        mpf_clear(temp2Mpf);
     };
 
     auto ThreadSqZy = [&](ThreadPtrs<ThreadZyData> *ThreadMemory) {
         Environment::SetCurrentThreadName(L"AddPerturbationReferencePointMT3Reuse SqZyThread");
 
-        mpf_t temp_mpf;
-        mpf_init(temp_mpf);
+        mpf_t tempMpf;
+        mpf_init(tempMpf);
 
-        mpf_t temp2_mpf;
-        mpf_init(temp2_mpf);
+        mpf_t temp2Mpf;
+        mpf_init(temp2Mpf);
 
         IntermediateRuntimeDecompressor<IterType, T, PerturbExtras::Disable> intermediateDecompressor{
             *existingResults};
@@ -1554,13 +1543,13 @@ RefOrbitCalc::AddPerturbationReferencePointMT3Reuse(const PointZoomBBConverter &
             //     (*ok->DeltaSubNYOrig) * ((*ReuseX) * HighTwo + (*ok->DeltaSubNXOrig)) +
             //     (*ok->DeltaSub0Y);
 
-            mpf_mul(temp_mpf, *ReuseY, HighTwo);
-            mpf_add(temp_mpf, temp_mpf, *ok->DeltaSubNYOrig);
-            mpf_mul(temp2_mpf, *ReuseX, HighTwo);
-            mpf_add(temp2_mpf, temp2_mpf, *ok->DeltaSubNXOrig);
-            mpf_mul(ok->DeltaSubNY, *ok->DeltaSubNXOrig, temp_mpf);
-            mpf_mul(temp_mpf, *ok->DeltaSubNYOrig, temp2_mpf);
-            mpf_add(ok->DeltaSubNY, ok->DeltaSubNY, temp_mpf);
+            mpf_mul(tempMpf, *ReuseY, HighTwo);
+            mpf_add(tempMpf, tempMpf, *ok->DeltaSubNYOrig);
+            mpf_mul(temp2Mpf, *ReuseX, HighTwo);
+            mpf_add(temp2Mpf, temp2Mpf, *ok->DeltaSubNXOrig);
+            mpf_mul(ok->DeltaSubNY, *ok->DeltaSubNXOrig, tempMpf);
+            mpf_mul(tempMpf, *ok->DeltaSubNYOrig, temp2Mpf);
+            mpf_add(ok->DeltaSubNY, ok->DeltaSubNY, tempMpf);
             mpf_add(ok->DeltaSubNY, ok->DeltaSubNY, *ok->DeltaSub0Y);
 
             // TODO
@@ -1579,19 +1568,18 @@ RefOrbitCalc::AddPerturbationReferencePointMT3Reuse(const PointZoomBBConverter &
             }
 
             mpf_add(ok->OutZy, *ReuseY, ok->DeltaSubNY);
+            ok->OutZyLow = FractalShark::ProjectOrbitSample<T>(ok->OutZy);
             if constexpr (floatOrDouble) {
                 ok->OutDeltaSubNYLow = (T)mpf_get_d(ok->DeltaSubNY);
-                ok->OutZyLow = (T)mpf_get_d(ok->OutZy);
             } else {
                 ok->OutDeltaSubNYLow = T(ok->DeltaSubNY);
-                ok->OutZyLow = T{ok->OutZy};
             }
 
-            PublishWorkerResult<std::memory_order_relaxed>(ThreadMemory, ok);
+            PublishWorkerResult(ThreadMemory, ok);
         }
 
-        mpf_clear(temp_mpf);
-        mpf_clear(temp2_mpf);
+        mpf_clear(tempMpf);
+        mpf_clear(temp2Mpf);
     };
 
     auto *threadZxdata = (ThreadZxData *)Environment::AlignedAlloc(sizeof(ThreadZxData), 64);
@@ -1610,8 +1598,8 @@ RefOrbitCalc::AddPerturbationReferencePointMT3Reuse(const PointZoomBBConverter &
     T tempDeltaSubNYLow = T(0);
 
     T Low256 = T(256);
-    T tempZYLow = T(0);
-    T tempZXLow = T(0);
+    FractalShark::RefOrbitSample<T> tempZYLow;
+    FractalShark::RefOrbitSample<T> tempZXLow;
 
     bool RanOnce = false;
     for (i = 0; i < m_Fractal.GetNumIterations<IterType>(); i++) {
@@ -1632,14 +1620,14 @@ RefOrbitCalc::AddPerturbationReferencePointMT3Reuse(const PointZoomBBConverter &
         threadZydata->DeltaSubNYOrig = &DeltaSubNY;
         threadZydata->DeltaSub0Y = &DeltaSub0Y;
 
-        ThreadZyMemory->In.store(threadZydata, std::memory_order_relaxed);
+        ThreadZyMemory->In.store(threadZydata, std::memory_order_release);
 
         ++RefIteration;
 
         // TODO Lame conditional.
         // Could erase first elt but that's O(n) in size of vector
         if (RanOnce) {
-            results->AddUncompressedIteration({tempZXLow, tempZYLow});
+            results->AddUncompressedIteration({tempZXLow.Published, tempZYLow.Published});
         }
 
         if constexpr (Periodicity) {
@@ -1695,8 +1683,9 @@ RefOrbitCalc::AddPerturbationReferencePointMT3Reuse(const PointZoomBBConverter &
             expectedZy = threadZydata;
 
             _mm_pause();
-            if (!done2 && ThreadZyMemory->Out.compare_exchange_weak(
-                              expectedZy, nullptr, std::memory_order_release)) {
+            if (!done2 &&
+                ThreadZyMemory->Out.compare_exchange_weak(
+                    expectedZy, nullptr, std::memory_order_acquire, std::memory_order_relaxed)) {
                 done2 = true;
                 mpf_set(zy, threadZydata->OutZy);
 
@@ -1707,8 +1696,9 @@ RefOrbitCalc::AddPerturbationReferencePointMT3Reuse(const PointZoomBBConverter &
             expectedZx = threadZxdata;
 
             _mm_pause();
-            if (!done1 && ThreadZxMemory->Out.compare_exchange_weak(
-                              expectedZx, nullptr, std::memory_order_release)) {
+            if (!done1 &&
+                ThreadZxMemory->Out.compare_exchange_weak(
+                    expectedZx, nullptr, std::memory_order_acquire, std::memory_order_relaxed)) {
                 done1 = true;
                 mpf_set(zx, threadZxdata->OutZx);
 
@@ -1724,16 +1714,16 @@ RefOrbitCalc::AddPerturbationReferencePointMT3Reuse(const PointZoomBBConverter &
         mpf_set(DeltaSubNX, threadZxdata->DeltaSubNX);
         mpf_set(DeltaSubNY, threadZydata->DeltaSubNY);
 
-        zn_size = tempZXLow * tempZXLow + tempZYLow * tempZYLow;
-        HdrReduce(zn_size);
+        znSize = tempZXLow.Control * tempZXLow.Control + tempZYLow.Control * tempZYLow.Control;
+        HdrReduce(znSize);
         normDeltaSubN = tempDeltaSubNXLow * tempDeltaSubNXLow + tempDeltaSubNYLow * tempDeltaSubNYLow;
         HdrReduce(normDeltaSubN);
 
-        if (HdrCompareToBothPositiveReducedGT(zn_size, Low256)) {
+        if (HdrCompareToBothPositiveReducedGT(znSize, Low256)) {
             break;
         }
 
-        if (HdrCompareToBothPositiveReducedLT(zn_size, normDeltaSubN) ||
+        if (HdrCompareToBothPositiveReducedLT(znSize, normDeltaSubN) ||
             RefIteration == MaxRefIteration) {
             mpf_set(DeltaSubNX, zx);
             mpf_set(DeltaSubNY, zy);
@@ -1807,8 +1797,7 @@ RefOrbitCalc::AddPerturbationReferencePointMT3(const PointZoomBBConverter &ptz,
 
     InitResults<IterType, T, decltype(*results), PExtras, Reuse>(*results, ptz, cx, cy);
 
-    const auto referenceBits =
-        CpuReferencePrecisionBits(results->GetReferencePrecisionKey().RequestedBits, Reuse);
+    const auto referenceBits = CpuReferencePrecisionBits(*results, Reuse);
 
     std::unique_ptr<MPIRBoundedAllocator> boundedAllocator;
     std::unique_ptr<MPIRBumpAllocator> bumpAllocator;
@@ -1857,11 +1846,7 @@ RefOrbitCalc::AddPerturbationReferencePointMT3(const PointZoomBBConverter &ptz,
         SubType glitch = (SubType)0.0000001;
 
         struct ThreadZxData {
-            explicit ThreadZxData(mp_bitcnt_t bits)
-            {
-                InitCpuReferenceOperands(bits, zx, zxSq);
-                zxLow = T{0.0};
-            }
+            explicit ThreadZxData(mp_bitcnt_t bits) { InitCpuReferenceOperands(bits, zx, zxSq); }
 
             ~ThreadZxData()
             {
@@ -1871,15 +1856,11 @@ RefOrbitCalc::AddPerturbationReferencePointMT3(const PointZoomBBConverter &ptz,
 
             mpf_t zx;
             mpf_t zxSq;
-            T zxLow;
+            FractalShark::RefOrbitSample<T> zxLow;
         };
 
         struct ThreadZyData {
-            explicit ThreadZyData(mp_bitcnt_t bits)
-            {
-                InitCpuReferenceOperands(bits, zy, zySq);
-                zyLow = T{0.0};
-            }
+            explicit ThreadZyData(mp_bitcnt_t bits) { InitCpuReferenceOperands(bits, zy, zySq); }
 
             ~ThreadZyData()
             {
@@ -1889,7 +1870,7 @@ RefOrbitCalc::AddPerturbationReferencePointMT3(const PointZoomBBConverter &ptz,
 
             mpf_t zy;
             mpf_t zySq;
-            T zyLow;
+            FractalShark::RefOrbitSample<T> zyLow;
         };
 
         struct ThreadReusedData {
@@ -1966,19 +1947,12 @@ RefOrbitCalc::AddPerturbationReferencePointMT3(const PointZoomBBConverter &ptz,
                 CheckStartCriteria;
                 // PrefetchHighPrec(ok->zx);
 
-                // ok->zxLow = (T)mpf_get_d(ok->zx);
-                if constexpr (floatOrDouble) {
-                    ok->zxLow = (T)mpf_get_d(ok->zx);
-                } else {
-                    int32_t zxExponent;
-                    double zxMantissa;
-                    zxExponent = static_cast<int32_t>(mpf_get_2exp_d(&zxMantissa, ok->zx));
-                    ok->zxLow = T{zxExponent, static_cast<SubType>(zxMantissa)};
-                }
+                // Copy both projections before squaring or handing the scratch back.
+                ok->zxLow = FractalShark::ProjectPipelinedOrbitSample<T>(ok->zx);
 
                 mpf_mul(ok->zxSq, ok->zx, ok->zx);
 
-                PublishWorkerResult<std::memory_order_release>(ThreadMemory, ok);
+                PublishWorkerResult(ThreadMemory, ok);
             }
 
             ShutdownTls();
@@ -1996,19 +1970,12 @@ RefOrbitCalc::AddPerturbationReferencePointMT3(const PointZoomBBConverter &ptz,
                 CheckStartCriteria;
                 // PrefetchHighPrec(ok->zy);
 
-                // ok->zyLow = (T)mpf_get_d(ok->zy);
-                if constexpr (floatOrDouble) {
-                    ok->zyLow = (T)mpf_get_d(ok->zy);
-                } else {
-                    int32_t zyExponent;
-                    double zyMantissa;
-                    zyExponent = static_cast<int32_t>(mpf_get_2exp_d(&zyMantissa, ok->zy));
-                    ok->zyLow = T{zyExponent, static_cast<SubType>(zyMantissa)};
-                }
+                // Copy both projections before squaring or handing the scratch back.
+                ok->zyLow = FractalShark::ProjectPipelinedOrbitSample<T>(ok->zy);
 
                 mpf_mul(ok->zySq, ok->zy, ok->zy);
 
-                PublishWorkerResult<std::memory_order_release>(ThreadMemory, ok);
+                PublishWorkerResult(ThreadMemory, ok);
             }
 
             ShutdownTls();
@@ -2059,7 +2026,7 @@ RefOrbitCalc::AddPerturbationReferencePointMT3(const PointZoomBBConverter &ptz,
 
                         index++;
 
-                        PublishWorkerResult<std::memory_order_relaxed>(ThreadMemory, ok);
+                        PublishWorkerResult(ThreadMemory, ok);
                     }
 
                     if constexpr (Reuse == RefOrbitCalc::ReuseMode::SaveForReuse4) {
@@ -2112,8 +2079,8 @@ RefOrbitCalc::AddPerturbationReferencePointMT3(const PointZoomBBConverter &ptz,
         static const T HighTwo = T{2.0};
         bool zyStarted = false;
 
-        T doubleZxLast = T{0.0};
-        T doubleZyLast = T{0.0};
+        FractalShark::RefOrbitSample<T> previousX;
+        FractalShark::RefOrbitSample<T> previousY;
 
         RefOrbitCompressor<IterType, T, PExtras> compressor{
             *results, m_Fractal.GetCompressionErrorExp(Fractal::CompressionError::Low)};
@@ -2140,18 +2107,19 @@ RefOrbitCalc::AddPerturbationReferencePointMT3(const PointZoomBBConverter &ptz,
                 zyStarted = true;
             }
 
-            T doubleZx = doubleZxLast;
-            T doubleZy = doubleZyLast;
+            T doubleZx = previousX.Control;
+            T doubleZy = previousY.Control;
 
             SubType znSize;
 
             if (i > 0) {
                 if constexpr (PExtras == PerturbExtras::Disable) {
-                    results->AddUncompressedIteration({doubleZx, doubleZy});
+                    results->AddUncompressedIteration({previousX.Published, previousY.Published});
                 } else if constexpr (PExtras == PerturbExtras::SimpleCompression) {
-                    compressor.MaybeAddCompressedIteration({doubleZx, doubleZy, i});
+                    compressor.MaybeAddCompressedIteration(
+                        {previousX.Published, previousY.Published, i});
                 } else if constexpr (PExtras == PerturbExtras::Bad) {
-                    results->AddUncompressedIteration({doubleZx, doubleZy, false});
+                    results->AddUncompressedIteration({previousX.Published, previousY.Published, false});
                 }
 
                 if constexpr (PExtras == PerturbExtras::Bad) {
@@ -2208,8 +2176,10 @@ RefOrbitCalc::AddPerturbationReferencePointMT3(const PointZoomBBConverter &ptz,
                         expectedReused = threadReuseddata;
 
                         _mm_pause();
-                        if (ThreadReusedMemory->Out.compare_exchange_weak(
-                                expectedReused, nullptr, std::memory_order_release)) {
+                        if (ThreadReusedMemory->Out.compare_exchange_weak(expectedReused,
+                                                                          nullptr,
+                                                                          std::memory_order_acquire,
+                                                                          std::memory_order_relaxed)) {
                             break;
                         }
                     }
@@ -2265,7 +2235,7 @@ RefOrbitCalc::AddPerturbationReferencePointMT3(const PointZoomBBConverter &ptz,
 
                     if (!quitting) {
                         mpf_set(zySqOrig, threadZydata->zySq);
-                        doubleZyLast = threadZydata->zyLow;
+                        previousY = threadZydata->zyLow;
 
                         // Restart right away!
                         mpf_set(threadZydata->zy, zy);
@@ -2282,7 +2252,7 @@ RefOrbitCalc::AddPerturbationReferencePointMT3(const PointZoomBBConverter &ptz,
                         expectedZx, nullptr, std::memory_order_acquire, std::memory_order_relaxed)) {
                     done1 = true;
 
-                    doubleZxLast = threadZxdata->zxLow;
+                    previousX = threadZxdata->zxLow;
                     PrefetchHighPrec(threadZxdata->zxSq);
                 }
 
@@ -2391,7 +2361,7 @@ public:
 
 template <class T, class SubType>
 T
-ConvertMT9Sample(mpf_srcptr value)
+ConvertMT9Coordinate(mpf_srcptr value)
 {
     if constexpr (std::is_same_v<T, double> || std::is_same_v<T, float>) {
         return static_cast<T>(mpf_get_d(value));
@@ -2463,7 +2433,7 @@ RecordMT9CertificationFailure(FractalShark::RefOrbitPrecisionSchedule &schedule,
                               const HighPrecision &cy,
                               mpf_srcptr x,
                               mpf_srcptr y,
-                              bool nativeDouble,
+                              FractalShark::RefOrbitSampleFormat format,
                               uint64_t generation,
                               IterTypeFull orbitIteration,
                               IterTypeFull iterationLimit,
@@ -2496,7 +2466,7 @@ RecordMT9CertificationFailure(FractalShark::RefOrbitPrecisionSchedule &schedule,
     const auto margin = schedule.DescribeWorstCertification();
     // Extra gap replay and formatting happen only for the first warning. Both
     // source components are still live, so the limiting budget belongs to this state.
-    const auto current = schedule.DescribeCertification(x, y, nativeDouble);
+    const auto current = schedule.DescribeCertification(x, y, format);
     std::ostringstream message;
     message << std::setprecision(std::numeric_limits<double>::max_digits10) << summary.str()
             << ", certification_target=fixed_mt9, generation=" << stats.GenerationNumber
@@ -2611,7 +2581,11 @@ RefOrbitCalc::AddPerturbationReferencePointMT9Karatsuba(const PointZoomBBConvert
                                    cross.backend(),
                                    temporary.backend());
         }
-        constexpr bool nativeDouble = std::is_same_v<T, double> || std::is_same_v<T, float>;
+        constexpr auto format = std::is_same_v<T, double>  ? FractalShark::RefOrbitSampleFormat::Native64
+                                : std::is_same_v<T, float> ? FractalShark::RefOrbitSampleFormat::Native32
+                                : std::is_same_v<T, HDRFloat<double>>
+                                    ? FractalShark::RefOrbitSampleFormat::Hdr64
+                                    : FractalShark::RefOrbitSampleFormat::Hdr32;
         // Certify and observe the same live state that is converted below. Only
         // the schedule's first failure transition emits a warning; replay is observational.
         const auto checkState = [&](uint64_t stateIteration) {
@@ -2619,7 +2593,7 @@ RefOrbitCalc::AddPerturbationReferencePointMT9Karatsuba(const PointZoomBBConvert
             if constexpr (DynamicPrecision) {
                 const bool previouslyFailed =
                     schedule->GetStats().Failure != FractalShark::RefOrbitPrecisionFailure::None;
-                certified = schedule->Certify(zx.backend(), zy.backend(), nativeDouble);
+                certified = schedule->Certify(zx.backend(), zy.backend(), format);
                 if (!certified && !previouslyFailed) {
                     RecordMT9CertificationFailure(*schedule,
                                                   *m_LastDynamicPrecisionStats,
@@ -2627,7 +2601,7 @@ RefOrbitCalc::AddPerturbationReferencePointMT9Karatsuba(const PointZoomBBConvert
                                                   cy,
                                                   zx.backend(),
                                                   zy.backend(),
-                                                  nativeDouble,
+                                                  format,
                                                   results->GetGenerationNumber(),
                                                   stateIteration,
                                                   iterationLimit,
@@ -2641,7 +2615,7 @@ RefOrbitCalc::AddPerturbationReferencePointMT9Karatsuba(const PointZoomBBConvert
             const FractalShark::RefOrbitCertificationDiagnostics *certificate = nullptr;
             const FractalShark::RefOrbitStepDiagnostics *step = nullptr;
             if constexpr (DynamicPrecision) {
-                diagnostics = schedule->DescribeCertification(zx.backend(), zy.backend(), nativeDouble);
+                diagnostics = schedule->DescribeCertification(zx.backend(), zy.backend(), format);
                 certificate = &diagnostics;
                 step = &schedule->GetStepDiagnostics();
             }
@@ -2656,8 +2630,8 @@ RefOrbitCalc::AddPerturbationReferencePointMT9Karatsuba(const PointZoomBBConvert
                                               step});
         };
         FractalShark::RefOrbitKaratsubaProductsT<DynamicPrecision> products(mpf_get_prec(zx.backend()));
-        const T cxCast = ConvertMT9Sample<T, SubType>(cxMpf.backend());
-        const T cyCast = ConvertMT9Sample<T, SubType>(cyMpf.backend());
+        const T cxCast = ConvertMT9Coordinate<T, SubType>(cxMpf.backend());
+        const T cyCast = ConvertMT9Coordinate<T, SubType>(cyMpf.backend());
         const T highOne{1.0};
         const T highTwo{2.0};
         // Match MT3: escape is tested against radius 16, and Bad uses float-normal range.
@@ -2666,8 +2640,8 @@ RefOrbitCalc::AddPerturbationReferencePointMT9Karatsuba(const PointZoomBBConvert
         const SubType glitch = static_cast<SubType>(0.0000001);
         T dzdcX{1.0};
         T dzdcY{0.0};
-        T doubleZxLast{0.0};
-        T doubleZyLast{0.0};
+        FractalShark::RefOrbitSample<T> previousX;
+        FractalShark::RefOrbitSample<T> previousY;
 
         // One update sequence keeps startup and steady-state arithmetic identical.
         // Workers snapshot occupied widths after clipping, including exact zero inputs.
@@ -2704,11 +2678,11 @@ RefOrbitCalc::AddPerturbationReferencePointMT9Karatsuba(const PointZoomBBConvert
             // or updating the periodicity derivative. The steady loop has a preceding sample, so
             // its publication and periodicity work need no per-iteration startup condition.
             checkState(1);
-            const T firstX = ConvertMT9Sample<T, SubType>(zx.backend());
-            const T firstY = ConvertMT9Sample<T, SubType>(zy.backend());
+            const auto firstX = FractalShark::ProjectPipelinedOrbitSample<T>(zx.backend());
+            const auto firstY = FractalShark::ProjectPipelinedOrbitSample<T>(zy.backend());
             advanceState(1, false);
-            doubleZxLast = firstX;
-            doubleZyLast = firstY;
+            previousX = firstX;
+            previousY = firstY;
 
             for (IterTypeFull i = 1; i < iterationLimit; ++i) {
                 if ((i & (AbortMonitor::AbortCheckInterval - 1)) == 0 &&
@@ -2716,17 +2690,18 @@ RefOrbitCalc::AddPerturbationReferencePointMT9Karatsuba(const PointZoomBBConvert
                     break;
                 }
                 checkState(i + 1);
-                const T currentX = ConvertMT9Sample<T, SubType>(zx.backend());
-                const T currentY = ConvertMT9Sample<T, SubType>(zy.backend());
-                T doubleZx = doubleZxLast;
-                T doubleZy = doubleZyLast;
+                const auto currentX = FractalShark::ProjectPipelinedOrbitSample<T>(zx.backend());
+                const auto currentY = FractalShark::ProjectPipelinedOrbitSample<T>(zy.backend());
+                T doubleZx = previousX.Control;
+                T doubleZy = previousY.Control;
                 [[maybe_unused]] bool periodicityShouldBreak = false;
                 if constexpr (PExtras == PerturbExtras::Disable) {
-                    results->AddUncompressedIteration({doubleZx, doubleZy});
+                    results->AddUncompressedIteration({previousX.Published, previousY.Published});
                 } else if constexpr (PExtras == PerturbExtras::SimpleCompression) {
-                    compressor.MaybeAddCompressedIteration({doubleZx, doubleZy, i});
+                    compressor.MaybeAddCompressedIteration(
+                        {previousX.Published, previousY.Published, i});
                 } else if constexpr (PExtras == PerturbExtras::Bad) {
-                    results->AddUncompressedIteration({doubleZx, doubleZy, false});
+                    results->AddUncompressedIteration({previousX.Published, previousY.Published, false});
                     const T norm = HdrReduce((doubleZx * doubleZx + doubleZy * doubleZy) * glitch);
                     const auto zxReduced = HdrReduce(HdrAbs(doubleZx));
                     const auto zyReduced = HdrReduce(HdrAbs(doubleZy));
@@ -2756,8 +2731,8 @@ RefOrbitCalc::AddPerturbationReferencePointMT9Karatsuba(const PointZoomBBConvert
                     dzdcY = highTwo * (doubleZx * dzdcY + doubleZy * dzdcXOrig);
                 }
                 advanceState(i + 1, true);
-                doubleZxLast = currentX;
-                doubleZyLast = currentY;
+                previousX = currentX;
+                previousY = currentY;
                 // Benchmark mode retains derivative work but compiles out periodicity termination.
                 if constexpr (BenchmarkState == BenchmarkMode::Disable) {
                     if (periodicityShouldBreak) {

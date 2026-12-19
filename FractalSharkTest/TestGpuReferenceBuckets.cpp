@@ -1,12 +1,17 @@
+#include "ColumnSession.h"
 #include "GpuPrecisionDispatch.h"
 #include "HighPrecision.h"
 #include "KernelInvoke.h"
 #include "KernelInvokeReferenceSetup.h"
 #include "RefOrbitCalc.h"
+#include "RefOrbitPublication.h"
 #include "RenderTestSupport.h"
 #include "TestFramework.h"
 
+#include <algorithm>
+#include <bit>
 #include <fstream>
+#include <type_traits>
 #include <vector>
 
 TEST(GpuPrecision_StorageAndEffectiveLimits)
@@ -74,6 +79,200 @@ TEST(RefOrbitPrecisionOverride_GpuWidthAndFallback)
 }
 
 namespace {
+// Build inputs in storage order. A last-word one is invisible to the
+// provisional conversion, including to a hypothetical eight-word prefix.
+template <class P>
+void
+SetMidpoint(HpSharkFloat<P> &value, int exponent, bool negative, uint32_t low, bool sticky)
+{
+    constexpr int words = P::GlobalNumUint32;
+    std::fill_n(value.Digits, words, 0u);
+    value.Digits[words - 1] = 0x8000'0000u;
+    value.Digits[words - 2] = low;
+    value.Digits[0] = sticky ? 1u : 0u;
+    value.Exponent = exponent - (words * 32 - 1);
+    value.SetNegative(negative);
+}
+
+template <class P, class Run>
+void
+WithRenderSession(const HpSharkFloat<P> &x,
+                  const HpSharkFloat<P> &y,
+                  uint32_t active,
+                  typename P::Float radius,
+                  HpShark::Columns::Product engine,
+                  const HpShark::LaunchParams &launch,
+                  Run run)
+{
+    if (engine == HpShark::Columns::Product::Complete) {
+        const auto plan =
+            HpShark::Columns::Session<P>::Select(active, 2, HpShark::OrbitTables::Fresh, engine);
+        HpShark::Columns::Session<P> direct(launch, radius, x, y, plan);
+        run(direct);
+    } else {
+        HpShark::GpuOrbitSession<P> ntt(launch, radius, x, y, active, nullptr);
+        run(ntt);
+    }
+}
+
+constexpr double FirstDoubleAfterOne = 1.0 + 0x1p-52;
+
+template <class P>
+void
+CheckPublishedMidpoints(HpShark::Columns::Product engine, const HpShark::LaunchParams &launch)
+{
+    constexpr auto words = P::GlobalNumUint32;
+    constexpr uint32_t evenTie = 0x400u;
+    HpSharkFloat<P> x, y;
+    SetMidpoint(x, 0, false, evenTie, true);
+    SetMidpoint(y, 0, true, evenTie, true);
+    // The uncorrected probe sees 1 < FirstDoubleAfterOne. Feeding the published sample
+    // back to the probe would give equality and change the termination.
+    WithRenderSession<P>(
+        x, y, words, typename P::Float{FirstDoubleAfterOne * 0.5}, engine, launch, [](auto &session) {
+            session.InvokeRenderChunk(1);
+            const auto &result = session.GetResults();
+            ASSERT_TRUE(result.PeriodicityStatus == PeriodicityResult::PeriodFound);
+            ASSERT_EQ(result.OutputIterCount, uint64_t{1});
+            ASSERT_EQ(result.OutputIters[0].x.getExp(), 0);
+            ASSERT_EQ(result.OutputIters[0].y.getExp(), 0);
+            ASSERT_EQ(result.ZReal.Digits[0], 1u);
+            ASSERT_EQ(result.ZImag.Digits[0], 1u);
+            ASSERT_EQ(result.ZReal.Digits[P::GlobalNumUint32 - 2], 0x400u);
+            ASSERT_EQ(result.ZImag.Digits[P::GlobalNumUint32 - 2], 0x400u);
+            // Report the exact encoding on failure. Default decimal precision
+            // prints both sides of an adjacent-double comparison as 1.
+            ASSERT_EQ(
+                std::bit_cast<uint64_t>(static_cast<double>(result.OutputIters[0].x.getMantissa())),
+                std::bit_cast<uint64_t>(FirstDoubleAfterOne));
+            ASSERT_EQ(
+                std::bit_cast<uint64_t>(static_cast<double>(result.OutputIters[0].y.getMantissa())),
+                std::bit_cast<uint64_t>(-FirstDoubleAfterOne));
+            ASSERT_EQ(static_cast<double>(result.DzdcX.getMantissa()), 1.0);
+        });
+
+    // Exact even/odd ties and an escape on the first probe.
+    SetMidpoint(x, 4, true, evenTie, false);
+    SetMidpoint(y, 4, false, evenTie + 0x800u, false);
+    WithRenderSession<P>(x, y, words, typename P::Float{0.125}, engine, launch, [&](auto &session) {
+        session.InvokeRenderChunk(1);
+        const auto &result = session.GetResults();
+        ASSERT_TRUE(result.PeriodicityStatus == PeriodicityResult::Escaped);
+        ASSERT_EQ(result.OutputIterCount, uint64_t{1});
+        ASSERT_EQ(static_cast<double>(result.OutputIters[0].x.getMantissa()), -1.0);
+        ASSERT_EQ(static_cast<double>(result.OutputIters[0].y.getMantissa()), 1.0 + 0x1p-51);
+    });
+
+    // This is not a binary64 midpoint. It rounds upward in the first
+    // float, so the second float must be negative. In the other component
+    // a rounded carry must advance the exponent before the pair is split.
+    SetMidpoint(x, 4, false, 0x8000u, false);
+    x.Digits[words - 1] |= 0x80u;
+    SetMidpoint(y, 4, true, 0xffff'ffffu, false);
+    y.Digits[words - 1] = 0xffff'ffffu;
+    WithRenderSession<P>(x, y, words, typename P::Float{0.125}, engine, launch, [](auto &session) {
+        session.InvokeRenderChunk(1);
+        const auto &result = session.GetResults();
+        ASSERT_TRUE(result.PeriodicityStatus == PeriodicityResult::Escaped);
+        ASSERT_EQ(result.OutputIterCount, uint64_t{1});
+        const auto &sample = result.OutputIters[0];
+        ASSERT_EQ(sample.x.getExp(), 4);
+        ASSERT_EQ(sample.y.getExp(), 5);
+        ASSERT_EQ(static_cast<double>(sample.x.getMantissa()), 1.0 + 0x1p-24 + 0x1p-48);
+        ASSERT_EQ(static_cast<double>(sample.y.getMantissa()), -1.0);
+        if constexpr (!std::is_same_v<typename P::SubType, double>) {
+            ASSERT_EQ(sample.x.getMantissa().head(), 1.0f + 0x1p-23f);
+            ASSERT_EQ(sample.x.getMantissa().tail(), -0x1p-24f + 0x1p-48f);
+        }
+    });
+}
+
+template <class P>
+void
+CheckPublicationBoundary(HpShark::Columns::Product engine)
+{
+    constexpr unsigned words = P::GlobalNumUint32;
+    constexpr auto active = MinimumEffectiveLimbs(words);
+    // c = (1+2^-53)*2^-k. The leading words of c+c^2 are identical
+    // to c, but its first nonzero suffix bit lies *below* the active
+    // prefix. A partial write leaving old zeros there misses the repair.
+    constexpr int k = int(active) * 32 + 8;
+    HpSharkFloat<P> x, y;
+    SetMidpoint(x, -k, false, 0x400u, false);
+    std::fill_n(y.Digits, words, 0u);
+    y.Exponent = -k;
+    y.SetNegative(false);
+    const HpShark::LaunchParams launch{0, 0};
+    for (const bool split : {false, true}) {
+        WithRenderSession<P>(
+            x,
+            y,
+            active,
+            typename P::Float{-k - 4, typename P::SubType{1}},
+            engine,
+            launch,
+            [&](auto &session) {
+                if (split) {
+                    session.InvokeRenderChunk(1);
+                    const auto &first = session.GetResults();
+                    ASSERT_EQ(first.OutputIterCount, uint64_t{1});
+                    ASSERT_EQ(static_cast<double>(first.OutputIters[0].x.getMantissa()), 1.0);
+                    ASSERT_TRUE(first.ZReal.Digits[words - 1 - k / 32] != 0);
+                }
+                session.InvokeRenderChunk(split ? 1 : 2);
+                const auto &result = session.GetResults();
+                ASSERT_TRUE(result.PeriodicityStatus == PeriodicityResult::Continue);
+                ASSERT_EQ(result.OutputIterCount, split ? uint64_t{1} : uint64_t{2});
+                if (!split)
+                    ASSERT_EQ(static_cast<double>(result.OutputIters[0].x.getMantissa()), 1.0);
+                const auto &sample = result.OutputIters[split ? 0 : 1];
+                ASSERT_EQ(sample.x.getExp(), -k);
+                ASSERT_EQ(static_cast<double>(sample.x.getMantissa()), 1.0 + 0x1p-52);
+                ASSERT_EQ(static_cast<double>(sample.y.getMantissa()), 0.0);
+            });
+    }
+}
+
+void
+RegisterReferencePublicationTests()
+{
+    for (const auto engine :
+         {HpShark::Columns::Product::Complete, HpShark::Columns::Product::Transform}) {
+        const std::string name = engine == HpShark::Columns::Product::Complete
+                                     ? "GpuReference_Publication_Direct_"
+                                     : "GpuReference_Publication_NTT_";
+        TestFramework::RegisterCase(
+            name + "Double",
+            [engine] { CheckPublishedMidpoints<SharkParamsDbl1>(engine, {0, 0}); },
+            true,
+            "",
+            false);
+        TestFramework::RegisterCase(
+            name + "Pair",
+            [engine] { CheckPublishedMidpoints<SharkParamsDbf1>(engine, {0, 0}); },
+            true,
+            "",
+            false);
+        TestFramework::RegisterCase(
+            name + "Chunks",
+            [engine] {
+                CheckPublicationBoundary<SharkParamsDbl1>(engine);
+                CheckPublicationBoundary<SharkParamsDbl3>(engine);
+                CheckPublicationBoundary<SharkParamsDbl5>(engine);
+            },
+            true,
+            "",
+            false);
+    }
+    // The smallest explicit NTT launch has no nonleader warp.
+    TestFramework::RegisterCase(
+        "GpuReference_Publication_NTT_SingleWarp",
+        [] { CheckPublishedMidpoints<SharkParamsDbl1>(HpShark::Columns::Product::Transform, {1, 32}); },
+        true,
+        "",
+        false);
+}
+
 void
 CheckReferenceOutsidePreparedRange()
 {
@@ -101,6 +300,35 @@ CheckReferenceOutsidePreparedRange()
     ASSERT_EQ(result.OutputIterCount, uint64_t{0});
 }
 
+// For c = 1/8 + i/4 the denominator exponent at z_n is at most
+// 3 * 2^(n-1). Even the last of these eight states fits exactly in
+// 512 bits. Check the device result against a separate CPU recurrence
+// before comparing or generating a serialized reference checksum.
+constexpr uint64_t ReferenceBucketSteps = 8;
+
+template <class P>
+void
+CheckDyadicSamples(const HpSharkReferenceResults<P> &results,
+                   const HighPrecision &cx,
+                   const HighPrecision &cy)
+{
+    constexpr uint64_t bits = 512;
+    static_assert((3u << (ReferenceBucketSteps - 1)) + 2 <= bits);
+    HighPrecision x{HighPrecision::SetPrecision::True, bits};
+    HighPrecision y{HighPrecision::SetPrecision::True, bits};
+    const auto project = [](const HighPrecision &coordinate) {
+        const auto projected = FractalShark::ProjectOrbitSample<HDRFloat<double>>(coordinate.backend());
+        return typename P::Float{projected.Published};
+    };
+    for (uint64_t i = 0; i < ReferenceBucketSteps; ++i) {
+        const auto xy = x * y;
+        x = x * x - y * y + cx;
+        y = xy + xy + cy;
+        ASSERT_TRUE(results.OutputIters[i].x == project(x));
+        ASSERT_TRUE(results.OutputIters[i].y == project(y));
+    }
+}
+
 template <class Family>
 void
 CheckReferenceBucket(uint32_t limbs, const std::string &caseId)
@@ -115,10 +343,12 @@ CheckReferenceBucket(uint32_t limbs, const std::string &caseId)
                                                  cy.backend(),
                                                  GetReferenceEffectivePrecisionLimbs(limbs, limbs),
                                                  nullptr};
-        session.InvokeChunk(8);
+        session.InvokeChunk(ReferenceBucketSteps);
         const auto &results = session.GetResults();
-        ASSERT_EQ(results.OutputIterCount, uint64_t{8});
+        ASSERT_EQ(results.OutputIterCount, ReferenceBucketSteps);
         ASSERT_TRUE(results.PeriodicityStatus == PeriodicityResult::Continue);
+        if constexpr (HpSharkReferenceResults<Params>::PublishesBinary64)
+            CheckDyadicSamples(results, cx, cy);
         std::string canonical;
         for (uint64_t i = 0; i < results.OutputIterCount; ++i) {
             canonical += HdrToString<true>(results.OutputIters[i].x) + "\n";
@@ -310,6 +540,7 @@ RegisterReferencePeriodicityTests(const std::string &family)
 }
 
 const bool registered = [] {
+    RegisterReferencePublicationTests();
     TestFramework::RegisterCase(
         "GpuReferencePlan_RejectsUnpreparedStage", CheckReferenceOutsidePreparedRange, true, "", false);
     RegisterReferencePeriodicityTests<SharkParamsBaseFamily>("Float");

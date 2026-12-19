@@ -203,6 +203,9 @@ example : radiusExample / 1600 < exampleBound (cpuRequestedBits (-70) (-71) fals
     norm_num [radiusExample]).trans_le (mul_le_mul_of_nonneg_left hweight (by positivity))
 
 #print axioms Viewport.cpu_roundoff_le_budget
+#print axioms ReplayPrecision.eligible_iff
+#print axioms ReplayPrecision.automatic
+#print axioms ReplayPrecision.insufficient
 #print axioms Viewport.error_le_budget_iff_radius
 #print axioms Viewport.displacement_le_iff_radius
 #print axioms errorUnit_more_limbs

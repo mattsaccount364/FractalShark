@@ -798,12 +798,16 @@ differ.
 \code{MT9.regular\_gaps} subtracts the gap measurement error from
 the conservative lower bounds used in the regular check.
 \code{MT9.fast\_gaps} uses the leading 32 discarded bits and the
-unread tail interval to lower-bound both gaps. Strict separation
-keeps the fixed and dynamic components in one normalized bin with
-the same sign. The theorem \code{MT9.sample\_equivalence} then gives
-equality of the converted pair. The concrete conversion lemma
-\code{SampleConversion.accepted\_sample\_eq} proves the constancy needed
-by that argument for the four supported formats
+unread tail interval to lower-bound both control gaps. In a double
+sample, bit 31 of this unsigned tail selects the lower or upper
+half of the bin. Theorem \code{MT9.fast\_half\_gaps} proves the
+same bounds inside the selected half using the remaining 31 bits
+at the original quantum. The regular proof applies to these same
+two endpoints. Given a valid difference disk, strict bounds imply
+equal signs and a common side of the midpoint by
+\code{MT9.half\_bin\_stable}. The concrete conversion lemma
+\code{SampleConversion.accepted\_sample\_eq} gives equality of both
+the control and the published pair for the four supported formats
 (\cref{subsec:reference-orbit-proof-sample-conversion}). A zero disk gives
 equality directly, and a real parameter
 gives an independent exact-zero theorem for the imaginary component.
@@ -814,7 +818,7 @@ the publication path continues.
 \code{SampleConversion.accepted\_prefix\_eq} uses the earlier check for
 each delayed sample and includes the shared synthetic zero.
 \code{MT9.same\_exit\_of\_sample\_equivalence} proves that agreeing
-converted samples produce the same exit and period metadata in
+control samples produce the same exit and period metadata in
 the modeled loop when the center, viewport radius, shadow arithmetic,
 and cancellation decisions agree. The proof covers the samples
 entering storage or compression.

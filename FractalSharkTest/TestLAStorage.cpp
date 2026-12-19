@@ -334,6 +334,9 @@ TEST(LAStorage_LoadEvictsOnlyConfirmedObsoleteCacheBundles)
     StorageFiles unrelated{L"unrelated"};
     StorageFiles blocked{L"blocked"};
     StorageFiles current{L"current"};
+    StorageFiles truncated{L"truncated"};
+    StorageFiles converted{L"converted"};
+    StorageFiles single{L"single"};
 
     const auto write = [](const StorageFiles &files, const wchar_t *suffix, std::string_view contents) {
         std::ofstream output(std::filesystem::path(files.m_Base.wstring() + suffix), std::ios::binary);
@@ -349,6 +352,23 @@ TEST(LAStorage_LoadEvictsOnlyConfirmedObsoleteCacheBundles)
     }
     write(unrelated, L".met", "0.545\nunrelated metadata\n");
     write(unrelated, L".LAs", "unrelated companion");
+    write(
+        truncated,
+        L".met",
+        "0.547\n1\nuint64_t\nHDRFloat<double>\nPerturbExtras::SimpleCompression\nPrecisionInBits: 64\n");
+    write(converted,
+          L".met",
+          "0.547\n1\nuint32_t\nCudaDblflt<MattDblflt>\nPerturbExtras::Disable\nPrecisionInBits: 64\n");
+    for (const auto *file : {&truncated, &converted}) {
+        write(*file, L".FullOrbit", "before nearest");
+        write(*file, L".LAs", "before nearest");
+    }
+    {
+        PerturbationResults<uint32_t, float, PerturbExtras::Disable> orbit{
+            single.m_Base.wstring(), AddPointOptions::EnableWithSave, 0};
+        orbit.AddUncompressedIteration({0, 0});
+        orbit.WriteMetadata();
+    }
     write(blocked, L".met", oldHeader);
     write(blocked, L".FullOrbit", "old");
     // A directory is outside the file-only cleanup contract. Retain the marker for retry.
@@ -365,7 +385,13 @@ TEST(LAStorage_LoadEvictsOnlyConfirmedObsoleteCacheBundles)
     }
     for (const auto *suffix : {L".met", L".FullOrbit", L".LAs", L".LAStages"}) {
         ASSERT_FALSE(std::filesystem::exists(obsolete.m_Base.wstring() + suffix));
+        ASSERT_FALSE(std::filesystem::exists(truncated.m_Base.wstring() + suffix));
+        ASSERT_FALSE(std::filesystem::exists(converted.m_Base.wstring() + suffix));
     }
+    PerturbationResults<uint32_t, float, PerturbExtras::Disable> unchanged{
+        single.m_Base.wstring(), AddPointOptions::OpenExistingWithSave, 0};
+    ASSERT_TRUE(unchanged.ReadMetadata());
+    ASSERT_EQ(unchanged.GetCountOrbitEntries(), uint32_t{1});
     ASSERT_TRUE(std::filesystem::exists(unrelated.m_Base.wstring() + L".met"));
     ASSERT_TRUE(std::filesystem::exists(unrelated.m_Base.wstring() + L".LAs"));
     ASSERT_TRUE(std::filesystem::exists(blocked.m_Base.wstring() + L".met"));

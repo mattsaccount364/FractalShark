@@ -53,25 +53,25 @@ inline constexpr std::array<GoldenChecksum, 2583> GoldenChecksums{{
      "151e429f3a8f4a3c"},
     {"RenderGolden_AutoSelection_AutoSelect_View5_Bits32_Store0_Ref2_AA1_Step1_Comp20_LA0_Threads1_"
      "Load0",
-     "88184a0787aa341c"},
+     "f18753ed4cfdc552"},
     {"RenderGolden_AutoSelection_AutoSelect_View5_Bits32_Store0_Ref2_AA1_Step1_Comp20_LA0_Threads1_"
      "Load0_AutoGpu",
      "cdaf8823ba9c063a"},
     {"RenderGolden_AutoSelection_AutoSelect_View5_Bits64_Store0_Ref2_AA1_Step1_Comp20_LA0_Threads1_"
      "Load0",
-     "88184a0787aa341c"},
+     "f18753ed4cfdc552"},
     {"RenderGolden_AutoSelection_AutoSelect_View5_Bits64_Store0_Ref2_AA1_Step1_Comp20_LA0_Threads1_"
      "Load0_AutoGpu",
      "cdaf8823ba9c063a"},
     {"RenderGolden_AutoSelection_AutoSelect_View9_Bits32_Store0_Ref2_AA1_Step1_Comp20_LA0_Threads1_"
      "Load0",
-     "53c17b6ed0107da9"},
+     "8713f579a64b8aaf"},
     {"RenderGolden_AutoSelection_AutoSelect_View9_Bits32_Store0_Ref2_AA1_Step1_Comp20_LA0_Threads1_"
      "Load0_AutoGpu",
      "983d23d1c9a5263c"},
     {"RenderGolden_AutoSelection_AutoSelect_View9_Bits64_Store0_Ref2_AA1_Step1_Comp20_LA0_Threads1_"
      "Load0",
-     "53c17b6ed0107da9"},
+     "8713f579a64b8aaf"},
     {"RenderGolden_AutoSelection_AutoSelect_View9_Bits64_Store0_Ref2_AA1_Step1_Comp20_LA0_Threads1_"
      "Load0_AutoGpu",
      "983d23d1c9a5263c"},
@@ -197,16 +197,16 @@ inline constexpr std::array<GoldenChecksum, 2583> GoldenChecksums{{
      "3619b44004dd609b"},
     {"RenderGolden_Basic_Cpu64PerturbedBLAV2HDR_View5_Bits32_Store0_Ref2_AA1_Step1_Comp20_LA0_Threads1_"
      "Load0",
-     "88184a0787aa341c"},
+     "f18753ed4cfdc552"},
     {"RenderGolden_Basic_Cpu64PerturbedBLAV2HDR_View5_Bits32_Store2_Ref2_AA1_Step1_Comp20_LA0_Threads1_"
      "Load0",
-     "88184a0787aa341c"},
+     "f18753ed4cfdc552"},
     {"RenderGolden_Basic_Cpu64PerturbedBLAV2HDR_View5_Bits64_Store0_Ref2_AA1_Step1_Comp20_LA0_Threads1_"
      "Load0",
-     "88184a0787aa341c"},
+     "f18753ed4cfdc552"},
     {"RenderGolden_Basic_Cpu64PerturbedBLAV2HDR_View5_Bits64_Store2_Ref2_AA1_Step1_Comp20_LA0_Threads1_"
      "Load0",
-     "88184a0787aa341c"},
+     "f18753ed4cfdc552"},
     {"RenderGolden_Basic_Cpu64PerturbedBLA_View0_Bits32_Store0_Ref2_AA1_Step1_Comp20_LA0_Threads1_Load0",
      "3619b44004dd609b"},
     {"RenderGolden_Basic_Cpu64PerturbedBLA_View0_Bits32_Store2_Ref2_AA1_Step1_Comp20_LA0_Threads1_Load0",
@@ -229,16 +229,16 @@ inline constexpr std::array<GoldenChecksum, 2583> GoldenChecksums{{
      "3619b44004dd609b"},
     {"RenderGolden_Basic_Cpu64PerturbedRCBLAV2HDR_View5_Bits32_Store0_Ref2_AA1_Step1_Comp20_LA0_"
      "Threads1_Load0",
-     "2258571d542f1530"},
+     "bc73c4a814fc6a7c"},
     {"RenderGolden_Basic_Cpu64PerturbedRCBLAV2HDR_View5_Bits32_Store2_Ref2_AA1_Step1_Comp20_LA0_"
      "Threads1_Load0",
-     "2258571d542f1530"},
+     "bc73c4a814fc6a7c"},
     {"RenderGolden_Basic_Cpu64PerturbedRCBLAV2HDR_View5_Bits64_Store0_Ref2_AA1_Step1_Comp20_LA0_"
      "Threads1_Load0",
-     "2258571d542f1530"},
+     "bc73c4a814fc6a7c"},
     {"RenderGolden_Basic_Cpu64PerturbedRCBLAV2HDR_View5_Bits64_Store2_Ref2_AA1_Step1_Comp20_LA0_"
      "Threads1_Load0",
-     "2258571d542f1530"},
+     "bc73c4a814fc6a7c"},
     {"RenderGolden_Basic_Cpu64_View0_Bits32_Store0_Ref2_AA1_Step1_Comp20_LA0_Threads1_Load0",
      "8eee9f298276208d"},
     {"RenderGolden_Basic_Cpu64_View0_Bits32_Store2_Ref2_AA1_Step1_Comp20_LA0_Threads1_Load0",
@@ -429,16 +429,16 @@ inline constexpr std::array<GoldenChecksum, 2583> GoldenChecksums{{
      "fca8dd146910aa44"},
     {"RenderGolden_Basic_Gpu1x32PerturbedScaled_View5_Bits32_Store0_Ref2_AA1_Step1_Comp20_LA0_Threads1_"
      "Load0",
-     "f08c5e53697db44f"},
+     "26d71f309ab7777c"},
     {"RenderGolden_Basic_Gpu1x32PerturbedScaled_View5_Bits32_Store2_Ref2_AA1_Step1_Comp20_LA0_Threads1_"
      "Load0",
-     "f08c5e53697db44f"},
+     "26d71f309ab7777c"},
     {"RenderGolden_Basic_Gpu1x32PerturbedScaled_View5_Bits64_Store0_Ref2_AA1_Step1_Comp20_LA0_Threads1_"
      "Load0",
-     "f08c5e53697db44f"},
+     "26d71f309ab7777c"},
     {"RenderGolden_Basic_Gpu1x32PerturbedScaled_View5_Bits64_Store2_Ref2_AA1_Step1_Comp20_LA0_Threads1_"
      "Load0",
-     "f08c5e53697db44f"},
+     "26d71f309ab7777c"},
     {"RenderGolden_Basic_Gpu1x32_View0_Bits32_Store0_Ref2_AA1_Step1_Comp20_LA0_Threads1_Load0",
      "ad1e24a1ba6ae5e8"},
     {"RenderGolden_Basic_Gpu1x32_View0_Bits32_Store2_Ref2_AA1_Step1_Comp20_LA0_Threads1_Load0",
@@ -461,16 +461,16 @@ inline constexpr std::array<GoldenChecksum, 2583> GoldenChecksums{{
      "2547a04ce83b3c97"},
     {"RenderGolden_Basic_Gpu1x64PerturbedBLA_View5_Bits32_Store0_Ref2_AA1_Step1_Comp20_LA0_Threads1_"
      "Load0",
-     "5d387238abb77f8b"},
+     "ebe82bbde2f05426"},
     {"RenderGolden_Basic_Gpu1x64PerturbedBLA_View5_Bits32_Store2_Ref2_AA1_Step1_Comp20_LA0_Threads1_"
      "Load0",
-     "5d387238abb77f8b"},
+     "ebe82bbde2f05426"},
     {"RenderGolden_Basic_Gpu1x64PerturbedBLA_View5_Bits64_Store0_Ref2_AA1_Step1_Comp20_LA0_Threads1_"
      "Load0",
-     "5d387238abb77f8b"},
+     "ebe82bbde2f05426"},
     {"RenderGolden_Basic_Gpu1x64PerturbedBLA_View5_Bits64_Store2_Ref2_AA1_Step1_Comp20_LA0_Threads1_"
      "Load0",
-     "5d387238abb77f8b"},
+     "ebe82bbde2f05426"},
     {"RenderGolden_Basic_Gpu1x64PerturbedLAv2LAO_View0_Bits32_Store0_Ref2_AA1_Step1_Comp20_LA0_Threads1_"
      "Load0",
      "554343e3db1ae089"},
@@ -509,16 +509,16 @@ inline constexpr std::array<GoldenChecksum, 2583> GoldenChecksums{{
      "2547a04ce83b3c97"},
     {"RenderGolden_Basic_Gpu1x64PerturbedLAv2PO_View5_Bits32_Store0_Ref2_AA1_Step1_Comp20_LA0_Threads1_"
      "Load0",
-     "e836bfa6fcaaabe9"},
+     "ab4574da4c3e3925"},
     {"RenderGolden_Basic_Gpu1x64PerturbedLAv2PO_View5_Bits32_Store2_Ref2_AA1_Step1_Comp20_LA0_Threads1_"
      "Load0",
-     "e836bfa6fcaaabe9"},
+     "ab4574da4c3e3925"},
     {"RenderGolden_Basic_Gpu1x64PerturbedLAv2PO_View5_Bits64_Store0_Ref2_AA1_Step1_Comp20_LA0_Threads1_"
      "Load0",
-     "e836bfa6fcaaabe9"},
+     "ab4574da4c3e3925"},
     {"RenderGolden_Basic_Gpu1x64PerturbedLAv2PO_View5_Bits64_Store2_Ref2_AA1_Step1_Comp20_LA0_Threads1_"
      "Load0",
-     "e836bfa6fcaaabe9"},
+     "ab4574da4c3e3925"},
     {"RenderGolden_Basic_Gpu1x64PerturbedLAv2_View0_Bits32_Store0_Ref2_AA1_Step1_Comp20_LA0_Threads1_"
      "Load0",
      "2547a04ce83b3c97"},
@@ -533,16 +533,16 @@ inline constexpr std::array<GoldenChecksum, 2583> GoldenChecksums{{
      "2547a04ce83b3c97"},
     {"RenderGolden_Basic_Gpu1x64PerturbedLAv2_View5_Bits32_Store0_Ref2_AA1_Step1_Comp20_LA0_Threads1_"
      "Load0",
-     "c070612cfacbdc58"},
+     "0e396d17f0cddb94"},
     {"RenderGolden_Basic_Gpu1x64PerturbedLAv2_View5_Bits32_Store2_Ref2_AA1_Step1_Comp20_LA0_Threads1_"
      "Load0",
-     "c070612cfacbdc58"},
+     "0e396d17f0cddb94"},
     {"RenderGolden_Basic_Gpu1x64PerturbedLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp20_LA0_Threads1_"
      "Load0",
-     "c070612cfacbdc58"},
+     "0e396d17f0cddb94"},
     {"RenderGolden_Basic_Gpu1x64PerturbedLAv2_View5_Bits64_Store2_Ref2_AA1_Step1_Comp20_LA0_Threads1_"
      "Load0",
-     "c070612cfacbdc58"},
+     "0e396d17f0cddb94"},
     {"RenderGolden_Basic_Gpu1x64PerturbedRCLAv2LAO_View0_Bits32_Store0_Ref2_AA1_Step1_Comp20_LA0_"
      "Threads1_Load0",
      "554343e3db1ae089"},
@@ -581,16 +581,16 @@ inline constexpr std::array<GoldenChecksum, 2583> GoldenChecksums{{
      "2547a04ce83b3c97"},
     {"RenderGolden_Basic_Gpu1x64PerturbedRCLAv2PO_View5_Bits32_Store0_Ref2_AA1_Step1_Comp20_LA0_"
      "Threads1_Load0",
-     "74eb33a4c3c03bc8"},
+     "93e5000821d9dd36"},
     {"RenderGolden_Basic_Gpu1x64PerturbedRCLAv2PO_View5_Bits32_Store2_Ref2_AA1_Step1_Comp20_LA0_"
      "Threads1_Load0",
-     "74eb33a4c3c03bc8"},
+     "93e5000821d9dd36"},
     {"RenderGolden_Basic_Gpu1x64PerturbedRCLAv2PO_View5_Bits64_Store0_Ref2_AA1_Step1_Comp20_LA0_"
      "Threads1_Load0",
-     "74eb33a4c3c03bc8"},
+     "93e5000821d9dd36"},
     {"RenderGolden_Basic_Gpu1x64PerturbedRCLAv2PO_View5_Bits64_Store2_Ref2_AA1_Step1_Comp20_LA0_"
      "Threads1_Load0",
-     "74eb33a4c3c03bc8"},
+     "93e5000821d9dd36"},
     {"RenderGolden_Basic_Gpu1x64PerturbedRCLAv2_View0_Bits32_Store0_Ref2_AA1_Step1_Comp20_LA0_Threads1_"
      "Load0",
      "2547a04ce83b3c97"},
@@ -605,16 +605,16 @@ inline constexpr std::array<GoldenChecksum, 2583> GoldenChecksums{{
      "2547a04ce83b3c97"},
     {"RenderGolden_Basic_Gpu1x64PerturbedRCLAv2_View5_Bits32_Store0_Ref2_AA1_Step1_Comp20_LA0_Threads1_"
      "Load0",
-     "1fa413faf41d1adb"},
+     "77723762b1110d13"},
     {"RenderGolden_Basic_Gpu1x64PerturbedRCLAv2_View5_Bits32_Store2_Ref2_AA1_Step1_Comp20_LA0_Threads1_"
      "Load0",
-     "1fa413faf41d1adb"},
+     "77723762b1110d13"},
     {"RenderGolden_Basic_Gpu1x64PerturbedRCLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp20_LA0_Threads1_"
      "Load0",
-     "1fa413faf41d1adb"},
+     "77723762b1110d13"},
     {"RenderGolden_Basic_Gpu1x64PerturbedRCLAv2_View5_Bits64_Store2_Ref2_AA1_Step1_Comp20_LA0_Threads1_"
      "Load0",
-     "1fa413faf41d1adb"},
+     "77723762b1110d13"},
     {"RenderGolden_Basic_Gpu1x64_View0_Bits32_Store0_Ref2_AA1_Step1_Comp20_LA0_Threads1_Load0",
      "9b6046d9985b1311"},
     {"RenderGolden_Basic_Gpu1x64_View0_Bits32_Store2_Ref2_AA1_Step1_Comp20_LA0_Threads1_Load0",
@@ -661,16 +661,16 @@ inline constexpr std::array<GoldenChecksum, 2583> GoldenChecksums{{
      "edbdf54e3a370ec6"},
     {"RenderGolden_Basic_Gpu2x32PerturbedLAv2PO_View9_Bits32_Store0_Ref2_AA1_Step1_Comp20_LA0_Threads1_"
      "Load0_Iters50000",
-     "3756774c527ea068"},
+     "f053aea93b8b8a6a"},
     {"RenderGolden_Basic_Gpu2x32PerturbedLAv2PO_View9_Bits32_Store2_Ref2_AA1_Step1_Comp20_LA0_Threads1_"
      "Load0_Iters50000",
-     "3756774c527ea068"},
+     "f053aea93b8b8a6a"},
     {"RenderGolden_Basic_Gpu2x32PerturbedLAv2PO_View9_Bits64_Store0_Ref2_AA1_Step1_Comp20_LA0_Threads1_"
      "Load0_Iters50000",
-     "3756774c527ea068"},
+     "f053aea93b8b8a6a"},
     {"RenderGolden_Basic_Gpu2x32PerturbedLAv2PO_View9_Bits64_Store2_Ref2_AA1_Step1_Comp20_LA0_Threads1_"
      "Load0_Iters50000",
-     "3756774c527ea068"},
+     "f053aea93b8b8a6a"},
     {"RenderGolden_Basic_Gpu2x32PerturbedLAv2_View0_Bits32_Store0_Ref2_AA1_Step1_Comp20_LA0_Threads1_"
      "Load0",
      "edbdf54e3a370ec6"},
@@ -685,16 +685,16 @@ inline constexpr std::array<GoldenChecksum, 2583> GoldenChecksums{{
      "edbdf54e3a370ec6"},
     {"RenderGolden_Basic_Gpu2x32PerturbedLAv2_View9_Bits32_Store0_Ref2_AA1_Step1_Comp20_LA0_Threads1_"
      "Load0_Iters50000",
-     "01b12527092ad4ca"},
+     "23c6ce8a06066ab0"},
     {"RenderGolden_Basic_Gpu2x32PerturbedLAv2_View9_Bits32_Store2_Ref2_AA1_Step1_Comp20_LA0_Threads1_"
      "Load0_Iters50000",
-     "01b12527092ad4ca"},
+     "23c6ce8a06066ab0"},
     {"RenderGolden_Basic_Gpu2x32PerturbedLAv2_View9_Bits64_Store0_Ref2_AA1_Step1_Comp20_LA0_Threads1_"
      "Load0_Iters50000",
-     "01b12527092ad4ca"},
+     "23c6ce8a06066ab0"},
     {"RenderGolden_Basic_Gpu2x32PerturbedLAv2_View9_Bits64_Store2_Ref2_AA1_Step1_Comp20_LA0_Threads1_"
      "Load0_Iters50000",
-     "01b12527092ad4ca"},
+     "23c6ce8a06066ab0"},
     {"RenderGolden_Basic_Gpu2x32PerturbedRCLAv2LAO_View0_Bits32_Store0_Ref2_AA1_Step1_Comp20_LA0_"
      "Threads1_Load0",
      "554343e3db1ae089"},
@@ -733,16 +733,16 @@ inline constexpr std::array<GoldenChecksum, 2583> GoldenChecksums{{
      "edbdf54e3a370ec6"},
     {"RenderGolden_Basic_Gpu2x32PerturbedRCLAv2PO_View9_Bits32_Store0_Ref2_AA1_Step1_Comp20_LA0_"
      "Threads1_Load0_Iters50000",
-     "32d6e6f1e9c7a8dc"},
+     "65bdf57f4ef60eb7"},
     {"RenderGolden_Basic_Gpu2x32PerturbedRCLAv2PO_View9_Bits32_Store2_Ref2_AA1_Step1_Comp20_LA0_"
      "Threads1_Load0_Iters50000",
-     "32d6e6f1e9c7a8dc"},
+     "65bdf57f4ef60eb7"},
     {"RenderGolden_Basic_Gpu2x32PerturbedRCLAv2PO_View9_Bits64_Store0_Ref2_AA1_Step1_Comp20_LA0_"
      "Threads1_Load0_Iters50000",
-     "32d6e6f1e9c7a8dc"},
+     "65bdf57f4ef60eb7"},
     {"RenderGolden_Basic_Gpu2x32PerturbedRCLAv2PO_View9_Bits64_Store2_Ref2_AA1_Step1_Comp20_LA0_"
      "Threads1_Load0_Iters50000",
-     "32d6e6f1e9c7a8dc"},
+     "65bdf57f4ef60eb7"},
     {"RenderGolden_Basic_Gpu2x32PerturbedRCLAv2_View0_Bits32_Store0_Ref2_AA1_Step1_Comp20_LA0_Threads1_"
      "Load0",
      "edbdf54e3a370ec6"},
@@ -757,16 +757,16 @@ inline constexpr std::array<GoldenChecksum, 2583> GoldenChecksums{{
      "edbdf54e3a370ec6"},
     {"RenderGolden_Basic_Gpu2x32PerturbedRCLAv2_View9_Bits32_Store0_Ref2_AA1_Step1_Comp20_LA0_Threads1_"
      "Load0_Iters50000",
-     "fe0e18a77e4b8626"},
+     "04c72b59114b853e"},
     {"RenderGolden_Basic_Gpu2x32PerturbedRCLAv2_View9_Bits32_Store2_Ref2_AA1_Step1_Comp20_LA0_Threads1_"
      "Load0_Iters50000",
-     "fe0e18a77e4b8626"},
+     "04c72b59114b853e"},
     {"RenderGolden_Basic_Gpu2x32PerturbedRCLAv2_View9_Bits64_Store0_Ref2_AA1_Step1_Comp20_LA0_Threads1_"
      "Load0_Iters50000",
-     "fe0e18a77e4b8626"},
+     "04c72b59114b853e"},
     {"RenderGolden_Basic_Gpu2x32PerturbedRCLAv2_View9_Bits64_Store2_Ref2_AA1_Step1_Comp20_LA0_Threads1_"
      "Load0_Iters50000",
-     "fe0e18a77e4b8626"},
+     "04c72b59114b853e"},
     {"RenderGolden_Basic_Gpu2x32PerturbedScaled_View0_Bits32_Store0_Ref2_AA1_Step1_Comp20_LA0_Threads1_"
      "Load0",
      "INCOMPLETE"},
@@ -873,28 +873,28 @@ inline constexpr std::array<GoldenChecksum, 2583> GoldenChecksums{{
      "e1084fb00a5cbaa8"},
     {"RenderGolden_Basic_GpuHDRx2x32PerturbedLAv2PO_View11_Bits32_Store0_Ref2_AA1_Step1_Comp20_LA0_"
      "Threads1_Load0",
-     "6c4962034601d9df"},
+     "0891d8f47810977d"},
     {"RenderGolden_Basic_GpuHDRx2x32PerturbedLAv2PO_View11_Bits32_Store2_Ref2_AA1_Step1_Comp20_LA0_"
      "Threads1_Load0",
-     "6c4962034601d9df"},
+     "0891d8f47810977d"},
     {"RenderGolden_Basic_GpuHDRx2x32PerturbedLAv2PO_View11_Bits64_Store0_Ref2_AA1_Step1_Comp20_LA0_"
      "Threads1_Load0",
-     "6c4962034601d9df"},
+     "0891d8f47810977d"},
     {"RenderGolden_Basic_GpuHDRx2x32PerturbedLAv2PO_View11_Bits64_Store2_Ref2_AA1_Step1_Comp20_LA0_"
      "Threads1_Load0",
-     "6c4962034601d9df"},
+     "0891d8f47810977d"},
     {"RenderGolden_Basic_GpuHDRx2x32PerturbedLAv2PO_View5_Bits32_Store0_Ref2_AA1_Step1_Comp20_LA0_"
      "Threads1_Load0",
-     "6b1cea3b7a895943"},
+     "b57590e14b8d4572"},
     {"RenderGolden_Basic_GpuHDRx2x32PerturbedLAv2PO_View5_Bits32_Store2_Ref2_AA1_Step1_Comp20_LA0_"
      "Threads1_Load0",
-     "6b1cea3b7a895943"},
+     "b57590e14b8d4572"},
     {"RenderGolden_Basic_GpuHDRx2x32PerturbedLAv2PO_View5_Bits64_Store0_Ref2_AA1_Step1_Comp20_LA0_"
      "Threads1_Load0",
-     "6b1cea3b7a895943"},
+     "b57590e14b8d4572"},
     {"RenderGolden_Basic_GpuHDRx2x32PerturbedLAv2PO_View5_Bits64_Store2_Ref2_AA1_Step1_Comp20_LA0_"
      "Threads1_Load0",
-     "6b1cea3b7a895943"},
+     "b57590e14b8d4572"},
     {"RenderGolden_Basic_GpuHDRx2x32PerturbedLAv2_View0_Bits32_Store0_Ref2_AA1_Step1_Comp20_LA0_"
      "Threads1_Load0",
      "e1084fb00a5cbaa8"},
@@ -921,16 +921,16 @@ inline constexpr std::array<GoldenChecksum, 2583> GoldenChecksums{{
      "INCOMPLETE"},
     {"RenderGolden_Basic_GpuHDRx2x32PerturbedLAv2_View11_Bits32_Store0_Ref2_AA1_Step1_Comp20_LA0_"
      "Threads1_Load0",
-     "54607c2fe7bca6f6"},
+     "ec83721236240521"},
     {"RenderGolden_Basic_GpuHDRx2x32PerturbedLAv2_View11_Bits32_Store2_Ref2_AA1_Step1_Comp20_LA0_"
      "Threads1_Load0",
-     "54607c2fe7bca6f6"},
+     "ec83721236240521"},
     {"RenderGolden_Basic_GpuHDRx2x32PerturbedLAv2_View11_Bits64_Store0_Ref2_AA1_Step1_Comp20_LA0_"
      "Threads1_Load0",
-     "54607c2fe7bca6f6"},
+     "ec83721236240521"},
     {"RenderGolden_Basic_GpuHDRx2x32PerturbedLAv2_View11_Bits64_Store2_Ref2_AA1_Step1_Comp20_LA0_"
      "Threads1_Load0",
-     "54607c2fe7bca6f6"},
+     "ec83721236240521"},
     {"RenderGolden_Basic_GpuHDRx2x32PerturbedRCLAv2LAO_View0_Bits32_Store0_Ref2_AA1_Step1_Comp20_LA0_"
      "Threads1_Load0",
      "554343e3db1ae089"},
@@ -957,16 +957,16 @@ inline constexpr std::array<GoldenChecksum, 2583> GoldenChecksums{{
      "INCOMPLETE"},
     {"RenderGolden_Basic_GpuHDRx2x32PerturbedRCLAv2LAO_View11_Bits32_Store0_Ref2_AA1_Step1_Comp20_LA0_"
      "Threads1_Load0",
-     "076871aa0e17d8ba"},
+     "04a0ad9aec7e8de2"},
     {"RenderGolden_Basic_GpuHDRx2x32PerturbedRCLAv2LAO_View11_Bits32_Store2_Ref2_AA1_Step1_Comp20_LA0_"
      "Threads1_Load0",
-     "076871aa0e17d8ba"},
+     "04a0ad9aec7e8de2"},
     {"RenderGolden_Basic_GpuHDRx2x32PerturbedRCLAv2LAO_View11_Bits64_Store0_Ref2_AA1_Step1_Comp20_LA0_"
      "Threads1_Load0",
-     "076871aa0e17d8ba"},
+     "04a0ad9aec7e8de2"},
     {"RenderGolden_Basic_GpuHDRx2x32PerturbedRCLAv2LAO_View11_Bits64_Store2_Ref2_AA1_Step1_Comp20_LA0_"
      "Threads1_Load0",
-     "076871aa0e17d8ba"},
+     "04a0ad9aec7e8de2"},
     {"RenderGolden_Basic_GpuHDRx2x32PerturbedRCLAv2PO_View0_Bits32_Store0_Ref2_AA1_Step1_Comp20_LA0_"
      "Threads1_Load0",
      "e1084fb00a5cbaa8"},
@@ -981,28 +981,28 @@ inline constexpr std::array<GoldenChecksum, 2583> GoldenChecksums{{
      "e1084fb00a5cbaa8"},
     {"RenderGolden_Basic_GpuHDRx2x32PerturbedRCLAv2PO_View11_Bits32_Store0_Ref2_AA1_Step1_Comp20_LA0_"
      "Threads1_Load0",
-     "e830035f35408f4e"},
+     "0d755b08eb807d48"},
     {"RenderGolden_Basic_GpuHDRx2x32PerturbedRCLAv2PO_View11_Bits32_Store2_Ref2_AA1_Step1_Comp20_LA0_"
      "Threads1_Load0",
-     "e830035f35408f4e"},
+     "0d755b08eb807d48"},
     {"RenderGolden_Basic_GpuHDRx2x32PerturbedRCLAv2PO_View11_Bits64_Store0_Ref2_AA1_Step1_Comp20_LA0_"
      "Threads1_Load0",
-     "e830035f35408f4e"},
+     "0d755b08eb807d48"},
     {"RenderGolden_Basic_GpuHDRx2x32PerturbedRCLAv2PO_View11_Bits64_Store2_Ref2_AA1_Step1_Comp20_LA0_"
      "Threads1_Load0",
-     "e830035f35408f4e"},
+     "0d755b08eb807d48"},
     {"RenderGolden_Basic_GpuHDRx2x32PerturbedRCLAv2PO_View5_Bits32_Store0_Ref2_AA1_Step1_Comp20_LA0_"
      "Threads1_Load0",
-     "3653e68932cd08e9"},
+     "135f9d2a69ac03f9"},
     {"RenderGolden_Basic_GpuHDRx2x32PerturbedRCLAv2PO_View5_Bits32_Store2_Ref2_AA1_Step1_Comp20_LA0_"
      "Threads1_Load0",
-     "3653e68932cd08e9"},
+     "135f9d2a69ac03f9"},
     {"RenderGolden_Basic_GpuHDRx2x32PerturbedRCLAv2PO_View5_Bits64_Store0_Ref2_AA1_Step1_Comp20_LA0_"
      "Threads1_Load0",
-     "3653e68932cd08e9"},
+     "135f9d2a69ac03f9"},
     {"RenderGolden_Basic_GpuHDRx2x32PerturbedRCLAv2PO_View5_Bits64_Store2_Ref2_AA1_Step1_Comp20_LA0_"
      "Threads1_Load0",
-     "3653e68932cd08e9"},
+     "135f9d2a69ac03f9"},
     {"RenderGolden_Basic_GpuHDRx2x32PerturbedRCLAv2_View0_Bits32_Store0_Ref2_AA1_Step1_Comp20_LA0_"
      "Threads1_Load0",
      "e1084fb00a5cbaa8"},
@@ -1029,16 +1029,16 @@ inline constexpr std::array<GoldenChecksum, 2583> GoldenChecksums{{
      "INCOMPLETE"},
     {"RenderGolden_Basic_GpuHDRx2x32PerturbedRCLAv2_View11_Bits32_Store0_Ref2_AA1_Step1_Comp20_LA0_"
      "Threads1_Load0",
-     "cbeb5d705c443794"},
+     "6ec2d776a75a95f3"},
     {"RenderGolden_Basic_GpuHDRx2x32PerturbedRCLAv2_View11_Bits32_Store2_Ref2_AA1_Step1_Comp20_LA0_"
      "Threads1_Load0",
-     "cbeb5d705c443794"},
+     "6ec2d776a75a95f3"},
     {"RenderGolden_Basic_GpuHDRx2x32PerturbedRCLAv2_View11_Bits64_Store0_Ref2_AA1_Step1_Comp20_LA0_"
      "Threads1_Load0",
-     "cbeb5d705c443794"},
+     "6ec2d776a75a95f3"},
     {"RenderGolden_Basic_GpuHDRx2x32PerturbedRCLAv2_View11_Bits64_Store2_Ref2_AA1_Step1_Comp20_LA0_"
      "Threads1_Load0",
-     "cbeb5d705c443794"},
+     "6ec2d776a75a95f3"},
     {"RenderGolden_Basic_GpuHDRx2x32PerturbedRCLAv2_View27_Bits32_Store0_Ref2_AA1_Step1_Comp20_LA0_"
      "Threads1_Load0",
      "INCOMPLETE"},
@@ -1053,16 +1053,16 @@ inline constexpr std::array<GoldenChecksum, 2583> GoldenChecksums{{
      "INCOMPLETE"},
     {"RenderGolden_Basic_GpuHDRx2x32PerturbedRCLAv2_View5_Bits32_Store0_Ref2_AA1_Step1_Comp20_LA0_"
      "Threads1_Load0",
-     "9ee5687d10eea487"},
+     "14f27b6ec093a2fa"},
     {"RenderGolden_Basic_GpuHDRx2x32PerturbedRCLAv2_View5_Bits32_Store2_Ref2_AA1_Step1_Comp20_LA0_"
      "Threads1_Load0",
-     "9ee5687d10eea487"},
+     "14f27b6ec093a2fa"},
     {"RenderGolden_Basic_GpuHDRx2x32PerturbedRCLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp20_LA0_"
      "Threads1_Load0",
-     "9ee5687d10eea487"},
+     "14f27b6ec093a2fa"},
     {"RenderGolden_Basic_GpuHDRx2x32PerturbedRCLAv2_View5_Bits64_Store2_Ref2_AA1_Step1_Comp20_LA0_"
      "Threads1_Load0",
-     "9ee5687d10eea487"},
+     "14f27b6ec093a2fa"},
     {"RenderGolden_Basic_GpuHDRx32PerturbedBLA_View0_Bits32_Store0_Ref2_AA1_Step1_Comp20_LA0_Threads1_"
      "Load0",
      "133514f8b492253c"},
@@ -1397,28 +1397,28 @@ inline constexpr std::array<GoldenChecksum, 2583> GoldenChecksums{{
      "133514f8b492253c"},
     {"RenderGolden_Basic_GpuHDRx64PerturbedBLA_View11_Bits32_Store0_Ref2_AA1_Step1_Comp20_LA0_Threads1_"
      "Load0",
-     "65f0a66a25ef28cc"},
+     "b09725620a192fa7"},
     {"RenderGolden_Basic_GpuHDRx64PerturbedBLA_View11_Bits32_Store2_Ref2_AA1_Step1_Comp20_LA0_Threads1_"
      "Load0",
-     "65f0a66a25ef28cc"},
+     "b09725620a192fa7"},
     {"RenderGolden_Basic_GpuHDRx64PerturbedBLA_View11_Bits64_Store0_Ref2_AA1_Step1_Comp20_LA0_Threads1_"
      "Load0",
-     "65f0a66a25ef28cc"},
+     "b09725620a192fa7"},
     {"RenderGolden_Basic_GpuHDRx64PerturbedBLA_View11_Bits64_Store2_Ref2_AA1_Step1_Comp20_LA0_Threads1_"
      "Load0",
-     "65f0a66a25ef28cc"},
+     "b09725620a192fa7"},
     {"RenderGolden_Basic_GpuHDRx64PerturbedBLA_View5_Bits32_Store0_Ref2_AA1_Step1_Comp20_LA0_Threads1_"
      "Load0",
-     "3530de8bd1d666aa"},
+     "ce3c678a6198a762"},
     {"RenderGolden_Basic_GpuHDRx64PerturbedBLA_View5_Bits32_Store2_Ref2_AA1_Step1_Comp20_LA0_Threads1_"
      "Load0",
-     "3530de8bd1d666aa"},
+     "ce3c678a6198a762"},
     {"RenderGolden_Basic_GpuHDRx64PerturbedBLA_View5_Bits64_Store0_Ref2_AA1_Step1_Comp20_LA0_Threads1_"
      "Load0",
-     "3530de8bd1d666aa"},
+     "ce3c678a6198a762"},
     {"RenderGolden_Basic_GpuHDRx64PerturbedBLA_View5_Bits64_Store2_Ref2_AA1_Step1_Comp20_LA0_Threads1_"
      "Load0",
-     "3530de8bd1d666aa"},
+     "ce3c678a6198a762"},
     {"RenderGolden_Basic_GpuHDRx64PerturbedLAv2LAO_View0_Bits32_Store0_Ref2_AA1_Step1_Comp20_LA0_"
      "Threads1_Load0",
      "554343e3db1ae089"},
@@ -1469,28 +1469,28 @@ inline constexpr std::array<GoldenChecksum, 2583> GoldenChecksums{{
      "133514f8b492253c"},
     {"RenderGolden_Basic_GpuHDRx64PerturbedLAv2PO_View11_Bits32_Store0_Ref2_AA1_Step1_Comp20_LA0_"
      "Threads1_Load0",
-     "53424444659ba7e0"},
+     "43dca9febff040a9"},
     {"RenderGolden_Basic_GpuHDRx64PerturbedLAv2PO_View11_Bits32_Store2_Ref2_AA1_Step1_Comp20_LA0_"
      "Threads1_Load0",
-     "53424444659ba7e0"},
+     "43dca9febff040a9"},
     {"RenderGolden_Basic_GpuHDRx64PerturbedLAv2PO_View11_Bits64_Store0_Ref2_AA1_Step1_Comp20_LA0_"
      "Threads1_Load0",
-     "53424444659ba7e0"},
+     "43dca9febff040a9"},
     {"RenderGolden_Basic_GpuHDRx64PerturbedLAv2PO_View11_Bits64_Store2_Ref2_AA1_Step1_Comp20_LA0_"
      "Threads1_Load0",
-     "53424444659ba7e0"},
+     "43dca9febff040a9"},
     {"RenderGolden_Basic_GpuHDRx64PerturbedLAv2PO_View5_Bits32_Store0_Ref2_AA1_Step1_Comp20_LA0_"
      "Threads1_Load0",
-     "3b00d515fe28f70b"},
+     "1f0debbc03e2f505"},
     {"RenderGolden_Basic_GpuHDRx64PerturbedLAv2PO_View5_Bits32_Store2_Ref2_AA1_Step1_Comp20_LA0_"
      "Threads1_Load0",
-     "3b00d515fe28f70b"},
+     "1f0debbc03e2f505"},
     {"RenderGolden_Basic_GpuHDRx64PerturbedLAv2PO_View5_Bits64_Store0_Ref2_AA1_Step1_Comp20_LA0_"
      "Threads1_Load0",
-     "3b00d515fe28f70b"},
+     "1f0debbc03e2f505"},
     {"RenderGolden_Basic_GpuHDRx64PerturbedLAv2PO_View5_Bits64_Store2_Ref2_AA1_Step1_Comp20_LA0_"
      "Threads1_Load0",
-     "3b00d515fe28f70b"},
+     "1f0debbc03e2f505"},
     {"RenderGolden_Basic_GpuHDRx64PerturbedLAv2_View0_Bits32_Store0_Ref2_AA1_Step1_Comp20_LA0_Threads1_"
      "Load0",
      "133514f8b492253c"},
@@ -1517,28 +1517,28 @@ inline constexpr std::array<GoldenChecksum, 2583> GoldenChecksums{{
      "INCOMPLETE"},
     {"RenderGolden_Basic_GpuHDRx64PerturbedLAv2_View11_Bits32_Store0_Ref2_AA1_Step1_Comp20_LA0_Threads1_"
      "Load0",
-     "0bdde180bc6c013e"},
+     "ec83721236240521"},
     {"RenderGolden_Basic_GpuHDRx64PerturbedLAv2_View11_Bits32_Store2_Ref2_AA1_Step1_Comp20_LA0_Threads1_"
      "Load0",
-     "0bdde180bc6c013e"},
+     "ec83721236240521"},
     {"RenderGolden_Basic_GpuHDRx64PerturbedLAv2_View11_Bits64_Store0_Ref2_AA1_Step1_Comp20_LA0_Threads1_"
      "Load0",
-     "0bdde180bc6c013e"},
+     "ec83721236240521"},
     {"RenderGolden_Basic_GpuHDRx64PerturbedLAv2_View11_Bits64_Store2_Ref2_AA1_Step1_Comp20_LA0_Threads1_"
      "Load0",
-     "0bdde180bc6c013e"},
+     "ec83721236240521"},
     {"RenderGolden_Basic_GpuHDRx64PerturbedLAv2_View5_Bits32_Store0_Ref2_AA1_Step1_Comp20_LA0_Threads1_"
      "Load0",
-     "991bea00f2bc22fd"},
+     "f25b656a1dcda6e2"},
     {"RenderGolden_Basic_GpuHDRx64PerturbedLAv2_View5_Bits32_Store2_Ref2_AA1_Step1_Comp20_LA0_Threads1_"
      "Load0",
-     "991bea00f2bc22fd"},
+     "f25b656a1dcda6e2"},
     {"RenderGolden_Basic_GpuHDRx64PerturbedLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp20_LA0_Threads1_"
      "Load0",
-     "991bea00f2bc22fd"},
+     "f25b656a1dcda6e2"},
     {"RenderGolden_Basic_GpuHDRx64PerturbedLAv2_View5_Bits64_Store2_Ref2_AA1_Step1_Comp20_LA0_Threads1_"
      "Load0",
-     "991bea00f2bc22fd"},
+     "f25b656a1dcda6e2"},
     {"RenderGolden_Basic_GpuHDRx64PerturbedRCLAv2LAO_View0_Bits32_Store0_Ref2_AA1_Step1_Comp20_LA0_"
      "Threads1_Load0",
      "554343e3db1ae089"},
@@ -1565,16 +1565,16 @@ inline constexpr std::array<GoldenChecksum, 2583> GoldenChecksums{{
      "INCOMPLETE"},
     {"RenderGolden_Basic_GpuHDRx64PerturbedRCLAv2LAO_View11_Bits32_Store0_Ref2_AA1_Step1_Comp20_LA0_"
      "Threads1_Load0",
-     "076871aa0e17d8ba"},
+     "04a0ad9aec7e8de2"},
     {"RenderGolden_Basic_GpuHDRx64PerturbedRCLAv2LAO_View11_Bits32_Store2_Ref2_AA1_Step1_Comp20_LA0_"
      "Threads1_Load0",
-     "076871aa0e17d8ba"},
+     "04a0ad9aec7e8de2"},
     {"RenderGolden_Basic_GpuHDRx64PerturbedRCLAv2LAO_View11_Bits64_Store0_Ref2_AA1_Step1_Comp20_LA0_"
      "Threads1_Load0",
-     "076871aa0e17d8ba"},
+     "04a0ad9aec7e8de2"},
     {"RenderGolden_Basic_GpuHDRx64PerturbedRCLAv2LAO_View11_Bits64_Store2_Ref2_AA1_Step1_Comp20_LA0_"
      "Threads1_Load0",
-     "076871aa0e17d8ba"},
+     "04a0ad9aec7e8de2"},
     {"RenderGolden_Basic_GpuHDRx64PerturbedRCLAv2PO_View0_Bits32_Store0_Ref2_AA1_Step1_Comp20_LA0_"
      "Threads1_Load0",
      "133514f8b492253c"},
@@ -1589,28 +1589,28 @@ inline constexpr std::array<GoldenChecksum, 2583> GoldenChecksums{{
      "133514f8b492253c"},
     {"RenderGolden_Basic_GpuHDRx64PerturbedRCLAv2PO_View11_Bits32_Store0_Ref2_AA1_Step1_Comp20_LA0_"
      "Threads1_Load0",
-     "dcd9d5f20a259d0c"},
+     "b0ba163f0f63aabe"},
     {"RenderGolden_Basic_GpuHDRx64PerturbedRCLAv2PO_View11_Bits32_Store2_Ref2_AA1_Step1_Comp20_LA0_"
      "Threads1_Load0",
-     "dcd9d5f20a259d0c"},
+     "b0ba163f0f63aabe"},
     {"RenderGolden_Basic_GpuHDRx64PerturbedRCLAv2PO_View11_Bits64_Store0_Ref2_AA1_Step1_Comp20_LA0_"
      "Threads1_Load0",
-     "dcd9d5f20a259d0c"},
+     "b0ba163f0f63aabe"},
     {"RenderGolden_Basic_GpuHDRx64PerturbedRCLAv2PO_View11_Bits64_Store2_Ref2_AA1_Step1_Comp20_LA0_"
      "Threads1_Load0",
-     "dcd9d5f20a259d0c"},
+     "b0ba163f0f63aabe"},
     {"RenderGolden_Basic_GpuHDRx64PerturbedRCLAv2PO_View5_Bits32_Store0_Ref2_AA1_Step1_Comp20_LA0_"
      "Threads1_Load0",
-     "1ac929aec82f2435"},
+     "823fc74c8a75fc1d"},
     {"RenderGolden_Basic_GpuHDRx64PerturbedRCLAv2PO_View5_Bits32_Store2_Ref2_AA1_Step1_Comp20_LA0_"
      "Threads1_Load0",
-     "1ac929aec82f2435"},
+     "823fc74c8a75fc1d"},
     {"RenderGolden_Basic_GpuHDRx64PerturbedRCLAv2PO_View5_Bits64_Store0_Ref2_AA1_Step1_Comp20_LA0_"
      "Threads1_Load0",
-     "1ac929aec82f2435"},
+     "823fc74c8a75fc1d"},
     {"RenderGolden_Basic_GpuHDRx64PerturbedRCLAv2PO_View5_Bits64_Store2_Ref2_AA1_Step1_Comp20_LA0_"
      "Threads1_Load0",
-     "1ac929aec82f2435"},
+     "823fc74c8a75fc1d"},
     {"RenderGolden_Basic_GpuHDRx64PerturbedRCLAv2_View0_Bits32_Store0_Ref2_AA1_Step1_Comp20_LA0_"
      "Threads1_Load0",
      "133514f8b492253c"},
@@ -1637,748 +1637,748 @@ inline constexpr std::array<GoldenChecksum, 2583> GoldenChecksums{{
      "INCOMPLETE"},
     {"RenderGolden_Basic_GpuHDRx64PerturbedRCLAv2_View11_Bits32_Store0_Ref2_AA1_Step1_Comp20_LA0_"
      "Threads1_Load0",
-     "b3d889e50bd4d66b"},
+     "1fa66ed99fa891ee"},
     {"RenderGolden_Basic_GpuHDRx64PerturbedRCLAv2_View11_Bits32_Store2_Ref2_AA1_Step1_Comp20_LA0_"
      "Threads1_Load0",
-     "b3d889e50bd4d66b"},
+     "1fa66ed99fa891ee"},
     {"RenderGolden_Basic_GpuHDRx64PerturbedRCLAv2_View11_Bits64_Store0_Ref2_AA1_Step1_Comp20_LA0_"
      "Threads1_Load0",
-     "b3d889e50bd4d66b"},
+     "1fa66ed99fa891ee"},
     {"RenderGolden_Basic_GpuHDRx64PerturbedRCLAv2_View11_Bits64_Store2_Ref2_AA1_Step1_Comp20_LA0_"
      "Threads1_Load0",
-     "b3d889e50bd4d66b"},
+     "1fa66ed99fa891ee"},
     {"RenderGolden_Basic_GpuHDRx64PerturbedRCLAv2_View5_Bits32_Store0_Ref2_AA1_Step1_Comp20_LA0_"
      "Threads1_Load0",
-     "34332c958151daae"},
+     "86e5065d51aff01b"},
     {"RenderGolden_Basic_GpuHDRx64PerturbedRCLAv2_View5_Bits32_Store2_Ref2_AA1_Step1_Comp20_LA0_"
      "Threads1_Load0",
-     "34332c958151daae"},
+     "86e5065d51aff01b"},
     {"RenderGolden_Basic_GpuHDRx64PerturbedRCLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp20_LA0_"
      "Threads1_Load0",
-     "34332c958151daae"},
+     "86e5065d51aff01b"},
     {"RenderGolden_Basic_GpuHDRx64PerturbedRCLAv2_View5_Bits64_Store2_Ref2_AA1_Step1_Comp20_LA0_"
      "Threads1_Load0",
-     "34332c958151daae"},
+     "86e5065d51aff01b"},
     {"RenderGolden_Compression_Gpu1x64PerturbedLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp10_LA0_"
      "Threads1_Load0_Decompressed",
-     "b64150409176794a"},
+     "29708d5f6417de82"},
     {"RenderGolden_Compression_Gpu1x64PerturbedLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp10_LA0_"
      "Threads1_Load0_Original",
-     "c070612cfacbdc58"},
+     "0e396d17f0cddb94"},
     {"RenderGolden_Compression_Gpu1x64PerturbedLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp10_LA0_"
      "Threads1_Load0_Reset",
      "2547a04ce83b3c97"},
     {"RenderGolden_Compression_Gpu1x64PerturbedLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp11_LA0_"
      "Threads1_Load0_Decompressed",
-     "be1bee334185ad79"},
+     "98a85927fb1944c9"},
     {"RenderGolden_Compression_Gpu1x64PerturbedLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp11_LA0_"
      "Threads1_Load0_Original",
-     "c070612cfacbdc58"},
+     "0e396d17f0cddb94"},
     {"RenderGolden_Compression_Gpu1x64PerturbedLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp11_LA0_"
      "Threads1_Load0_Reset",
      "2547a04ce83b3c97"},
     {"RenderGolden_Compression_Gpu1x64PerturbedLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp12_LA0_"
      "Threads1_Load0_Decompressed",
-     "0e09d01ce50bf24d"},
+     "707d69a080c78bd7"},
     {"RenderGolden_Compression_Gpu1x64PerturbedLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp12_LA0_"
      "Threads1_Load0_Original",
-     "c070612cfacbdc58"},
+     "0e396d17f0cddb94"},
     {"RenderGolden_Compression_Gpu1x64PerturbedLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp12_LA0_"
      "Threads1_Load0_Reset",
      "2547a04ce83b3c97"},
     {"RenderGolden_Compression_Gpu1x64PerturbedLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp13_LA0_"
      "Threads1_Load0_Decompressed",
-     "7686be236a566194"},
+     "f45b63e81ff7d3df"},
     {"RenderGolden_Compression_Gpu1x64PerturbedLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp13_LA0_"
      "Threads1_Load0_Original",
-     "c070612cfacbdc58"},
+     "0e396d17f0cddb94"},
     {"RenderGolden_Compression_Gpu1x64PerturbedLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp13_LA0_"
      "Threads1_Load0_Reset",
      "2547a04ce83b3c97"},
     {"RenderGolden_Compression_Gpu1x64PerturbedLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp14_LA0_"
      "Threads1_Load0_Decompressed",
-     "a422b2f8435facc8"},
+     "b6fa29854bf149ba"},
     {"RenderGolden_Compression_Gpu1x64PerturbedLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp14_LA0_"
      "Threads1_Load0_Original",
-     "c070612cfacbdc58"},
+     "0e396d17f0cddb94"},
     {"RenderGolden_Compression_Gpu1x64PerturbedLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp14_LA0_"
      "Threads1_Load0_Reset",
      "2547a04ce83b3c97"},
     {"RenderGolden_Compression_Gpu1x64PerturbedLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp15_LA0_"
      "Threads1_Load0_Decompressed",
-     "a4d49b84121033cc"},
+     "e8d8d693b3d0eab3"},
     {"RenderGolden_Compression_Gpu1x64PerturbedLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp15_LA0_"
      "Threads1_Load0_Original",
-     "c070612cfacbdc58"},
+     "0e396d17f0cddb94"},
     {"RenderGolden_Compression_Gpu1x64PerturbedLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp15_LA0_"
      "Threads1_Load0_Reset",
      "2547a04ce83b3c97"},
     {"RenderGolden_Compression_Gpu1x64PerturbedLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp16_LA0_"
      "Threads1_Load0_Decompressed",
-     "0501567ebefe3c56"},
+     "e8d8d693b3d0eab3"},
     {"RenderGolden_Compression_Gpu1x64PerturbedLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp16_LA0_"
      "Threads1_Load0_Original",
-     "c070612cfacbdc58"},
+     "0e396d17f0cddb94"},
     {"RenderGolden_Compression_Gpu1x64PerturbedLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp16_LA0_"
      "Threads1_Load0_Reset",
      "2547a04ce83b3c97"},
     {"RenderGolden_Compression_Gpu1x64PerturbedLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp17_LA0_"
      "Threads1_Load0_Decompressed",
-     "8a45ecc3dc2d26ea"},
+     "f2acca93ec3c91de"},
     {"RenderGolden_Compression_Gpu1x64PerturbedLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp17_LA0_"
      "Threads1_Load0_Original",
-     "c070612cfacbdc58"},
+     "0e396d17f0cddb94"},
     {"RenderGolden_Compression_Gpu1x64PerturbedLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp17_LA0_"
      "Threads1_Load0_Reset",
      "2547a04ce83b3c97"},
     {"RenderGolden_Compression_Gpu1x64PerturbedLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp18_LA0_"
      "Threads1_Load0_Decompressed",
-     "332cc1e873db7b75"},
+     "cce5267807a6c8c3"},
     {"RenderGolden_Compression_Gpu1x64PerturbedLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp18_LA0_"
      "Threads1_Load0_Original",
-     "c070612cfacbdc58"},
+     "0e396d17f0cddb94"},
     {"RenderGolden_Compression_Gpu1x64PerturbedLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp18_LA0_"
      "Threads1_Load0_Reset",
      "2547a04ce83b3c97"},
     {"RenderGolden_Compression_Gpu1x64PerturbedLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp19_LA0_"
      "Threads1_Load0_Decompressed",
-     "290dae6875ac9e53"},
+     "7b00a59ad8af55c7"},
     {"RenderGolden_Compression_Gpu1x64PerturbedLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp19_LA0_"
      "Threads1_Load0_Original",
-     "c070612cfacbdc58"},
+     "0e396d17f0cddb94"},
     {"RenderGolden_Compression_Gpu1x64PerturbedLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp19_LA0_"
      "Threads1_Load0_Reset",
      "2547a04ce83b3c97"},
     {"RenderGolden_Compression_Gpu1x64PerturbedLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp1_LA0_"
      "Threads1_Load0_Decompressed",
-     "c20d96f4f6e3ec7b"},
+     "5eb4a0a8569f4956"},
     {"RenderGolden_Compression_Gpu1x64PerturbedLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp1_LA0_"
      "Threads1_Load0_Original",
-     "c070612cfacbdc58"},
+     "0e396d17f0cddb94"},
     {"RenderGolden_Compression_Gpu1x64PerturbedLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp1_LA0_"
      "Threads1_Load0_Reset",
      "2547a04ce83b3c97"},
     {"RenderGolden_Compression_Gpu1x64PerturbedLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp20_LA0_"
      "Threads1_Load0_Decompressed",
-     "f76cb61610eb1f8d"},
+     "5fca6716df6869d3"},
     {"RenderGolden_Compression_Gpu1x64PerturbedLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp20_LA0_"
      "Threads1_Load0_Original",
-     "c070612cfacbdc58"},
+     "0e396d17f0cddb94"},
     {"RenderGolden_Compression_Gpu1x64PerturbedLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp20_LA0_"
      "Threads1_Load0_Reset",
      "2547a04ce83b3c97"},
     {"RenderGolden_Compression_Gpu1x64PerturbedLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp2_LA0_"
      "Threads1_Load0_Decompressed",
-     "c20d96f4f6e3ec7b"},
+     "5eb4a0a8569f4956"},
     {"RenderGolden_Compression_Gpu1x64PerturbedLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp2_LA0_"
      "Threads1_Load0_Original",
-     "c070612cfacbdc58"},
+     "0e396d17f0cddb94"},
     {"RenderGolden_Compression_Gpu1x64PerturbedLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp2_LA0_"
      "Threads1_Load0_Reset",
      "2547a04ce83b3c97"},
     {"RenderGolden_Compression_Gpu1x64PerturbedLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp3_LA0_"
      "Threads1_Load0_Decompressed",
-     "c20d96f4f6e3ec7b"},
+     "35513ab23da74756"},
     {"RenderGolden_Compression_Gpu1x64PerturbedLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp3_LA0_"
      "Threads1_Load0_Original",
-     "c070612cfacbdc58"},
+     "0e396d17f0cddb94"},
     {"RenderGolden_Compression_Gpu1x64PerturbedLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp3_LA0_"
      "Threads1_Load0_Reset",
      "2547a04ce83b3c97"},
     {"RenderGolden_Compression_Gpu1x64PerturbedLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp4_LA0_"
      "Threads1_Load0_Decompressed",
-     "7d05ed0859888bec"},
+     "51f2c232b98b23e6"},
     {"RenderGolden_Compression_Gpu1x64PerturbedLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp4_LA0_"
      "Threads1_Load0_Original",
-     "c070612cfacbdc58"},
+     "0e396d17f0cddb94"},
     {"RenderGolden_Compression_Gpu1x64PerturbedLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp4_LA0_"
      "Threads1_Load0_Reset",
      "2547a04ce83b3c97"},
     {"RenderGolden_Compression_Gpu1x64PerturbedLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp5_LA0_"
      "Threads1_Load0_Decompressed",
-     "f18c7d33cf1602aa"},
+     "712052d433781017"},
     {"RenderGolden_Compression_Gpu1x64PerturbedLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp5_LA0_"
      "Threads1_Load0_Original",
-     "c070612cfacbdc58"},
+     "0e396d17f0cddb94"},
     {"RenderGolden_Compression_Gpu1x64PerturbedLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp5_LA0_"
      "Threads1_Load0_Reset",
      "2547a04ce83b3c97"},
     {"RenderGolden_Compression_Gpu1x64PerturbedLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp6_LA0_"
      "Threads1_Load0_Decompressed",
-     "516da9791046bc60"},
+     "896a67779bd27d21"},
     {"RenderGolden_Compression_Gpu1x64PerturbedLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp6_LA0_"
      "Threads1_Load0_Original",
-     "c070612cfacbdc58"},
+     "0e396d17f0cddb94"},
     {"RenderGolden_Compression_Gpu1x64PerturbedLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp6_LA0_"
      "Threads1_Load0_Reset",
      "2547a04ce83b3c97"},
     {"RenderGolden_Compression_Gpu1x64PerturbedLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp7_LA0_"
      "Threads1_Load0_Decompressed",
-     "3e517901b2d50105"},
+     "ba76f6bc0098ffe7"},
     {"RenderGolden_Compression_Gpu1x64PerturbedLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp7_LA0_"
      "Threads1_Load0_Original",
-     "c070612cfacbdc58"},
+     "0e396d17f0cddb94"},
     {"RenderGolden_Compression_Gpu1x64PerturbedLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp7_LA0_"
      "Threads1_Load0_Reset",
      "2547a04ce83b3c97"},
     {"RenderGolden_Compression_Gpu1x64PerturbedLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp8_LA0_"
      "Threads1_Load0_Decompressed",
-     "957f49231eb206a9"},
+     "a8c303f3b0e13772"},
     {"RenderGolden_Compression_Gpu1x64PerturbedLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp8_LA0_"
      "Threads1_Load0_Original",
-     "c070612cfacbdc58"},
+     "0e396d17f0cddb94"},
     {"RenderGolden_Compression_Gpu1x64PerturbedLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp8_LA0_"
      "Threads1_Load0_Reset",
      "2547a04ce83b3c97"},
     {"RenderGolden_Compression_Gpu1x64PerturbedLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp9_LA0_"
      "Threads1_Load0_Decompressed",
-     "2939270a89371dcc"},
+     "85ca4cb600c938f9"},
     {"RenderGolden_Compression_Gpu1x64PerturbedLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp9_LA0_"
      "Threads1_Load0_Original",
-     "c070612cfacbdc58"},
+     "0e396d17f0cddb94"},
     {"RenderGolden_Compression_Gpu1x64PerturbedLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp9_LA0_"
      "Threads1_Load0_Reset",
      "2547a04ce83b3c97"},
     {"RenderGolden_Compression_Gpu1x64PerturbedRCLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp10_LA0_"
      "Threads1_Load0_Decompressed",
-     "cf8d7f3e8d8af2f8"},
+     "7fe39f6345f984b3"},
     {"RenderGolden_Compression_Gpu1x64PerturbedRCLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp10_LA0_"
      "Threads1_Load0_Original",
-     "9e88c88f7ac46f5e"},
+     "78576857eb877894"},
     {"RenderGolden_Compression_Gpu1x64PerturbedRCLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp10_LA0_"
      "Threads1_Load0_Reset",
      "2547a04ce83b3c97"},
     {"RenderGolden_Compression_Gpu1x64PerturbedRCLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp11_LA0_"
      "Threads1_Load0_Decompressed",
-     "50e9bedb990832ea"},
+     "329bcc44fe1a5ec3"},
     {"RenderGolden_Compression_Gpu1x64PerturbedRCLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp11_LA0_"
      "Threads1_Load0_Original",
-     "883d62311978a9e5"},
+     "ac83e7ff5d711d8c"},
     {"RenderGolden_Compression_Gpu1x64PerturbedRCLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp11_LA0_"
      "Threads1_Load0_Reset",
      "2547a04ce83b3c97"},
     {"RenderGolden_Compression_Gpu1x64PerturbedRCLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp12_LA0_"
      "Threads1_Load0_Decompressed",
-     "0afd40557d646cb8"},
+     "ea8c377d2919ff17"},
     {"RenderGolden_Compression_Gpu1x64PerturbedRCLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp12_LA0_"
      "Threads1_Load0_Original",
-     "dd33adf0607cb066"},
+     "a6d1a8510c464f24"},
     {"RenderGolden_Compression_Gpu1x64PerturbedRCLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp12_LA0_"
      "Threads1_Load0_Reset",
      "2547a04ce83b3c97"},
     {"RenderGolden_Compression_Gpu1x64PerturbedRCLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp13_LA0_"
      "Threads1_Load0_Decompressed",
-     "f298fd96a6ed5a73"},
+     "50845d3d60051fe0"},
     {"RenderGolden_Compression_Gpu1x64PerturbedRCLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp13_LA0_"
      "Threads1_Load0_Original",
-     "d38330c47db2a868"},
+     "d0c582c481d9633f"},
     {"RenderGolden_Compression_Gpu1x64PerturbedRCLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp13_LA0_"
      "Threads1_Load0_Reset",
      "2547a04ce83b3c97"},
     {"RenderGolden_Compression_Gpu1x64PerturbedRCLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp14_LA0_"
      "Threads1_Load0_Decompressed",
-     "e65e329590e57404"},
+     "1a9a8ae24693bcda"},
     {"RenderGolden_Compression_Gpu1x64PerturbedRCLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp14_LA0_"
      "Threads1_Load0_Original",
-     "54026d34471b3258"},
+     "31ba5b58747ae2a1"},
     {"RenderGolden_Compression_Gpu1x64PerturbedRCLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp14_LA0_"
      "Threads1_Load0_Reset",
      "2547a04ce83b3c97"},
     {"RenderGolden_Compression_Gpu1x64PerturbedRCLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp15_LA0_"
      "Threads1_Load0_Decompressed",
-     "fa49bc6df61b62c8"},
+     "bfab82896117c365"},
     {"RenderGolden_Compression_Gpu1x64PerturbedRCLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp15_LA0_"
      "Threads1_Load0_Original",
-     "2b72269cf3efeac0"},
+     "b5d7f165911f5bb7"},
     {"RenderGolden_Compression_Gpu1x64PerturbedRCLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp15_LA0_"
      "Threads1_Load0_Reset",
      "2547a04ce83b3c97"},
     {"RenderGolden_Compression_Gpu1x64PerturbedRCLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp16_LA0_"
      "Threads1_Load0_Decompressed",
-     "aa9df4f02c4f0bda"},
+     "3b3319604931ab6b"},
     {"RenderGolden_Compression_Gpu1x64PerturbedRCLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp16_LA0_"
      "Threads1_Load0_Original",
-     "3c32cab2300b57ac"},
+     "1a3de6698cd121d5"},
     {"RenderGolden_Compression_Gpu1x64PerturbedRCLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp16_LA0_"
      "Threads1_Load0_Reset",
      "2547a04ce83b3c97"},
     {"RenderGolden_Compression_Gpu1x64PerturbedRCLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp17_LA0_"
      "Threads1_Load0_Decompressed",
-     "16b1d074f7cb534f"},
+     "f1b8d47d473bb4f2"},
     {"RenderGolden_Compression_Gpu1x64PerturbedRCLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp17_LA0_"
      "Threads1_Load0_Original",
-     "4117c9697e84cc9a"},
+     "f3bdb0b93ec9e931"},
     {"RenderGolden_Compression_Gpu1x64PerturbedRCLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp17_LA0_"
      "Threads1_Load0_Reset",
      "2547a04ce83b3c97"},
     {"RenderGolden_Compression_Gpu1x64PerturbedRCLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp18_LA0_"
      "Threads1_Load0_Decompressed",
-     "9d60e548adc3de60"},
+     "85664e08c224b657"},
     {"RenderGolden_Compression_Gpu1x64PerturbedRCLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp18_LA0_"
      "Threads1_Load0_Original",
-     "3bb6a547f326ff7c"},
+     "e4d93e0bb700bb7b"},
     {"RenderGolden_Compression_Gpu1x64PerturbedRCLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp18_LA0_"
      "Threads1_Load0_Reset",
      "2547a04ce83b3c97"},
     {"RenderGolden_Compression_Gpu1x64PerturbedRCLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp19_LA0_"
      "Threads1_Load0_Decompressed",
-     "7bc0e440de289637"},
+     "b6d87cbeb5d54eda"},
     {"RenderGolden_Compression_Gpu1x64PerturbedRCLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp19_LA0_"
      "Threads1_Load0_Original",
-     "e9b0a81cfe1f41ed"},
+     "cda72ede080bf4e1"},
     {"RenderGolden_Compression_Gpu1x64PerturbedRCLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp19_LA0_"
      "Threads1_Load0_Reset",
      "2547a04ce83b3c97"},
     {"RenderGolden_Compression_Gpu1x64PerturbedRCLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp1_LA0_"
      "Threads1_Load0_Decompressed",
-     "5e864a16c1a6a151"},
+     "ac1a339acd16b794"},
     {"RenderGolden_Compression_Gpu1x64PerturbedRCLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp1_LA0_"
      "Threads1_Load0_Original",
-     "086e6df8d82dac96"},
+     "c637ea84b1bd31d7"},
     {"RenderGolden_Compression_Gpu1x64PerturbedRCLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp1_LA0_"
      "Threads1_Load0_Reset",
      "2547a04ce83b3c97"},
     {"RenderGolden_Compression_Gpu1x64PerturbedRCLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp20_LA0_"
      "Threads1_Load0_Decompressed",
-     "a1af5bda205c87ec"},
+     "830d2eff1c48793f"},
     {"RenderGolden_Compression_Gpu1x64PerturbedRCLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp20_LA0_"
      "Threads1_Load0_Original",
-     "1fa413faf41d1adb"},
+     "77723762b1110d13"},
     {"RenderGolden_Compression_Gpu1x64PerturbedRCLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp20_LA0_"
      "Threads1_Load0_Reset",
      "2547a04ce83b3c97"},
     {"RenderGolden_Compression_Gpu1x64PerturbedRCLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp2_LA0_"
      "Threads1_Load0_Decompressed",
-     "a2daab257a3ec1d9"},
+     "8133f92b8e3fad30"},
     {"RenderGolden_Compression_Gpu1x64PerturbedRCLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp2_LA0_"
      "Threads1_Load0_Original",
-     "5726adf3463ca4f2"},
+     "3ba592555351ee60"},
     {"RenderGolden_Compression_Gpu1x64PerturbedRCLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp2_LA0_"
      "Threads1_Load0_Reset",
      "2547a04ce83b3c97"},
     {"RenderGolden_Compression_Gpu1x64PerturbedRCLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp3_LA0_"
      "Threads1_Load0_Decompressed",
-     "f5765a1ca84364d8"},
+     "3e409e261e05d243"},
     {"RenderGolden_Compression_Gpu1x64PerturbedRCLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp3_LA0_"
      "Threads1_Load0_Original",
-     "26e5b02768679e94"},
+     "a51aa348fd1a2084"},
     {"RenderGolden_Compression_Gpu1x64PerturbedRCLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp3_LA0_"
      "Threads1_Load0_Reset",
      "2547a04ce83b3c97"},
     {"RenderGolden_Compression_Gpu1x64PerturbedRCLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp4_LA0_"
      "Threads1_Load0_Decompressed",
-     "10ef917c694b43ce"},
+     "4afe192ce2852e22"},
     {"RenderGolden_Compression_Gpu1x64PerturbedRCLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp4_LA0_"
      "Threads1_Load0_Original",
-     "63f47e942444c204"},
+     "6d19fc9c5c7efa1d"},
     {"RenderGolden_Compression_Gpu1x64PerturbedRCLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp4_LA0_"
      "Threads1_Load0_Reset",
      "2547a04ce83b3c97"},
     {"RenderGolden_Compression_Gpu1x64PerturbedRCLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp5_LA0_"
      "Threads1_Load0_Decompressed",
-     "7fa34dd1638e76d1"},
+     "8abb2e0ef605ebc0"},
     {"RenderGolden_Compression_Gpu1x64PerturbedRCLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp5_LA0_"
      "Threads1_Load0_Original",
-     "340df171a93b0eb6"},
+     "868faefd679afece"},
     {"RenderGolden_Compression_Gpu1x64PerturbedRCLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp5_LA0_"
      "Threads1_Load0_Reset",
      "2547a04ce83b3c97"},
     {"RenderGolden_Compression_Gpu1x64PerturbedRCLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp6_LA0_"
      "Threads1_Load0_Decompressed",
-     "a1249e1d0443f9b3"},
+     "45f2a2063a68159b"},
     {"RenderGolden_Compression_Gpu1x64PerturbedRCLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp6_LA0_"
      "Threads1_Load0_Original",
-     "38cc06210465ae65"},
+     "aead492f0e387300"},
     {"RenderGolden_Compression_Gpu1x64PerturbedRCLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp6_LA0_"
      "Threads1_Load0_Reset",
      "2547a04ce83b3c97"},
     {"RenderGolden_Compression_Gpu1x64PerturbedRCLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp7_LA0_"
      "Threads1_Load0_Decompressed",
-     "b390fa00dc403696"},
+     "ccc643903886d132"},
     {"RenderGolden_Compression_Gpu1x64PerturbedRCLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp7_LA0_"
      "Threads1_Load0_Original",
-     "90ce2877e7dbbd0d"},
+     "deedb7fd0f855f80"},
     {"RenderGolden_Compression_Gpu1x64PerturbedRCLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp7_LA0_"
      "Threads1_Load0_Reset",
      "2547a04ce83b3c97"},
     {"RenderGolden_Compression_Gpu1x64PerturbedRCLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp8_LA0_"
      "Threads1_Load0_Decompressed",
-     "45b130ad88f82ca4"},
+     "4e1781bf445f9870"},
     {"RenderGolden_Compression_Gpu1x64PerturbedRCLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp8_LA0_"
      "Threads1_Load0_Original",
-     "5937e515e6c7f102"},
+     "539935f0f68114c4"},
     {"RenderGolden_Compression_Gpu1x64PerturbedRCLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp8_LA0_"
      "Threads1_Load0_Reset",
      "2547a04ce83b3c97"},
     {"RenderGolden_Compression_Gpu1x64PerturbedRCLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp9_LA0_"
      "Threads1_Load0_Decompressed",
-     "3ddd0b78b270126a"},
+     "b8c2db4c976d6ed6"},
     {"RenderGolden_Compression_Gpu1x64PerturbedRCLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp9_LA0_"
      "Threads1_Load0_Original",
-     "58a9a405e761141f"},
+     "e23fe61ea3ad414f"},
     {"RenderGolden_Compression_Gpu1x64PerturbedRCLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp9_LA0_"
      "Threads1_Load0_Reset",
      "2547a04ce83b3c97"},
     {"RenderGolden_Compression_GpuHDRx2x32PerturbedLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp10_LA0_"
      "Threads1_Load0_Decompressed",
-     "5f0b0420a365fe5d"},
+     "642c88e9388ac23f"},
     {"RenderGolden_Compression_GpuHDRx2x32PerturbedLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp10_LA0_"
      "Threads1_Load0_Original",
-     "4252cdd30991636c"},
+     "9198461d26362b20"},
     {"RenderGolden_Compression_GpuHDRx2x32PerturbedLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp10_LA0_"
      "Threads1_Load0_Reset",
-     "e1084fb00a5cbaa8"},
+     "edbdf54e3a370ec6"},
     {"RenderGolden_Compression_GpuHDRx2x32PerturbedLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp11_LA0_"
      "Threads1_Load0_Decompressed",
-     "1533de080a843a77"},
+     "10feae3501c2b545"},
     {"RenderGolden_Compression_GpuHDRx2x32PerturbedLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp11_LA0_"
      "Threads1_Load0_Original",
-     "4252cdd30991636c"},
+     "9198461d26362b20"},
     {"RenderGolden_Compression_GpuHDRx2x32PerturbedLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp11_LA0_"
      "Threads1_Load0_Reset",
-     "e1084fb00a5cbaa8"},
+     "edbdf54e3a370ec6"},
     {"RenderGolden_Compression_GpuHDRx2x32PerturbedLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp12_LA0_"
      "Threads1_Load0_Decompressed",
-     "7aabc8671c700c4e"},
+     "44e72ef614c1e591"},
     {"RenderGolden_Compression_GpuHDRx2x32PerturbedLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp12_LA0_"
      "Threads1_Load0_Original",
-     "4252cdd30991636c"},
+     "9198461d26362b20"},
     {"RenderGolden_Compression_GpuHDRx2x32PerturbedLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp12_LA0_"
      "Threads1_Load0_Reset",
-     "e1084fb00a5cbaa8"},
+     "edbdf54e3a370ec6"},
     {"RenderGolden_Compression_GpuHDRx2x32PerturbedLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp13_LA0_"
      "Threads1_Load0_Decompressed",
-     "7aabc8671c700c4e"},
+     "2a11302baa833384"},
     {"RenderGolden_Compression_GpuHDRx2x32PerturbedLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp13_LA0_"
      "Threads1_Load0_Original",
-     "4252cdd30991636c"},
+     "9198461d26362b20"},
     {"RenderGolden_Compression_GpuHDRx2x32PerturbedLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp13_LA0_"
      "Threads1_Load0_Reset",
-     "e1084fb00a5cbaa8"},
+     "edbdf54e3a370ec6"},
     {"RenderGolden_Compression_GpuHDRx2x32PerturbedLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp14_LA0_"
      "Threads1_Load0_Decompressed",
-     "7aabc8671c700c4e"},
+     "2a11302baa833384"},
     {"RenderGolden_Compression_GpuHDRx2x32PerturbedLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp14_LA0_"
      "Threads1_Load0_Original",
-     "4252cdd30991636c"},
+     "9198461d26362b20"},
     {"RenderGolden_Compression_GpuHDRx2x32PerturbedLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp14_LA0_"
      "Threads1_Load0_Reset",
-     "e1084fb00a5cbaa8"},
+     "edbdf54e3a370ec6"},
     {"RenderGolden_Compression_GpuHDRx2x32PerturbedLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp15_LA0_"
      "Threads1_Load0_Decompressed",
-     "1acf9e61df5ef954"},
+     "2a11302baa833384"},
     {"RenderGolden_Compression_GpuHDRx2x32PerturbedLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp15_LA0_"
      "Threads1_Load0_Original",
-     "4252cdd30991636c"},
+     "9198461d26362b20"},
     {"RenderGolden_Compression_GpuHDRx2x32PerturbedLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp15_LA0_"
      "Threads1_Load0_Reset",
-     "e1084fb00a5cbaa8"},
+     "edbdf54e3a370ec6"},
     {"RenderGolden_Compression_GpuHDRx2x32PerturbedLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp16_LA0_"
      "Threads1_Load0_Decompressed",
-     "bcf898c6a9ff7a14"},
+     "2a11302baa833384"},
     {"RenderGolden_Compression_GpuHDRx2x32PerturbedLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp16_LA0_"
      "Threads1_Load0_Original",
-     "4252cdd30991636c"},
+     "9198461d26362b20"},
     {"RenderGolden_Compression_GpuHDRx2x32PerturbedLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp16_LA0_"
      "Threads1_Load0_Reset",
-     "e1084fb00a5cbaa8"},
+     "edbdf54e3a370ec6"},
     {"RenderGolden_Compression_GpuHDRx2x32PerturbedLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp17_LA0_"
      "Threads1_Load0_Decompressed",
-     "e5dbfa35eec8ab8c"},
+     "789b004cd4307d4b"},
     {"RenderGolden_Compression_GpuHDRx2x32PerturbedLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp17_LA0_"
      "Threads1_Load0_Original",
-     "4252cdd30991636c"},
+     "9198461d26362b20"},
     {"RenderGolden_Compression_GpuHDRx2x32PerturbedLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp17_LA0_"
      "Threads1_Load0_Reset",
-     "e1084fb00a5cbaa8"},
+     "edbdf54e3a370ec6"},
     {"RenderGolden_Compression_GpuHDRx2x32PerturbedLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp18_LA0_"
      "Threads1_Load0_Decompressed",
-     "7ed78700db2345ac"},
+     "789b004cd4307d4b"},
     {"RenderGolden_Compression_GpuHDRx2x32PerturbedLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp18_LA0_"
      "Threads1_Load0_Original",
-     "4252cdd30991636c"},
+     "9198461d26362b20"},
     {"RenderGolden_Compression_GpuHDRx2x32PerturbedLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp18_LA0_"
      "Threads1_Load0_Reset",
-     "e1084fb00a5cbaa8"},
+     "edbdf54e3a370ec6"},
     {"RenderGolden_Compression_GpuHDRx2x32PerturbedLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp19_LA0_"
      "Threads1_Load0_Decompressed",
-     "5032b6722f196dd1"},
+     "bed014ac2ae6294e"},
     {"RenderGolden_Compression_GpuHDRx2x32PerturbedLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp19_LA0_"
      "Threads1_Load0_Original",
-     "4252cdd30991636c"},
+     "9198461d26362b20"},
     {"RenderGolden_Compression_GpuHDRx2x32PerturbedLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp19_LA0_"
      "Threads1_Load0_Reset",
-     "e1084fb00a5cbaa8"},
+     "edbdf54e3a370ec6"},
     {"RenderGolden_Compression_GpuHDRx2x32PerturbedLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp1_LA0_"
      "Threads1_Load0_Decompressed",
-     "c2310b67ffbb4613"},
+     "4e20cc96fa010449"},
     {"RenderGolden_Compression_GpuHDRx2x32PerturbedLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp1_LA0_"
      "Threads1_Load0_Original",
-     "4252cdd30991636c"},
+     "9198461d26362b20"},
     {"RenderGolden_Compression_GpuHDRx2x32PerturbedLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp1_LA0_"
      "Threads1_Load0_Reset",
-     "e1084fb00a5cbaa8"},
+     "edbdf54e3a370ec6"},
     {"RenderGolden_Compression_GpuHDRx2x32PerturbedLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp20_LA0_"
      "Threads1_Load0_Decompressed",
-     "81e6d6004ab25a85"},
+     "3eb04d6471d5ed50"},
     {"RenderGolden_Compression_GpuHDRx2x32PerturbedLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp20_LA0_"
      "Threads1_Load0_Original",
-     "4252cdd30991636c"},
+     "9198461d26362b20"},
     {"RenderGolden_Compression_GpuHDRx2x32PerturbedLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp20_LA0_"
      "Threads1_Load0_Reset",
-     "e1084fb00a5cbaa8"},
+     "edbdf54e3a370ec6"},
     {"RenderGolden_Compression_GpuHDRx2x32PerturbedLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp2_LA0_"
      "Threads1_Load0_Decompressed",
-     "c2310b67ffbb4613"},
+     "7de052be5c88835c"},
     {"RenderGolden_Compression_GpuHDRx2x32PerturbedLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp2_LA0_"
      "Threads1_Load0_Original",
-     "4252cdd30991636c"},
+     "9198461d26362b20"},
     {"RenderGolden_Compression_GpuHDRx2x32PerturbedLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp2_LA0_"
      "Threads1_Load0_Reset",
-     "e1084fb00a5cbaa8"},
+     "edbdf54e3a370ec6"},
     {"RenderGolden_Compression_GpuHDRx2x32PerturbedLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp3_LA0_"
      "Threads1_Load0_Decompressed",
-     "c2310b67ffbb4613"},
+     "7de052be5c88835c"},
     {"RenderGolden_Compression_GpuHDRx2x32PerturbedLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp3_LA0_"
      "Threads1_Load0_Original",
-     "4252cdd30991636c"},
+     "9198461d26362b20"},
     {"RenderGolden_Compression_GpuHDRx2x32PerturbedLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp3_LA0_"
      "Threads1_Load0_Reset",
-     "e1084fb00a5cbaa8"},
+     "edbdf54e3a370ec6"},
     {"RenderGolden_Compression_GpuHDRx2x32PerturbedLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp4_LA0_"
      "Threads1_Load0_Decompressed",
-     "23adaf3218ee5efd"},
+     "7de052be5c88835c"},
     {"RenderGolden_Compression_GpuHDRx2x32PerturbedLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp4_LA0_"
      "Threads1_Load0_Original",
-     "4252cdd30991636c"},
+     "9198461d26362b20"},
     {"RenderGolden_Compression_GpuHDRx2x32PerturbedLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp4_LA0_"
      "Threads1_Load0_Reset",
-     "e1084fb00a5cbaa8"},
+     "edbdf54e3a370ec6"},
     {"RenderGolden_Compression_GpuHDRx2x32PerturbedLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp5_LA0_"
      "Threads1_Load0_Decompressed",
-     "23adaf3218ee5efd"},
+     "d04e09dcd75a80bc"},
     {"RenderGolden_Compression_GpuHDRx2x32PerturbedLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp5_LA0_"
      "Threads1_Load0_Original",
-     "4252cdd30991636c"},
+     "9198461d26362b20"},
     {"RenderGolden_Compression_GpuHDRx2x32PerturbedLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp5_LA0_"
      "Threads1_Load0_Reset",
-     "e1084fb00a5cbaa8"},
+     "edbdf54e3a370ec6"},
     {"RenderGolden_Compression_GpuHDRx2x32PerturbedLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp6_LA0_"
      "Threads1_Load0_Decompressed",
-     "23adaf3218ee5efd"},
+     "62cf5478d89afacf"},
     {"RenderGolden_Compression_GpuHDRx2x32PerturbedLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp6_LA0_"
      "Threads1_Load0_Original",
-     "4252cdd30991636c"},
+     "9198461d26362b20"},
     {"RenderGolden_Compression_GpuHDRx2x32PerturbedLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp6_LA0_"
      "Threads1_Load0_Reset",
-     "e1084fb00a5cbaa8"},
+     "edbdf54e3a370ec6"},
     {"RenderGolden_Compression_GpuHDRx2x32PerturbedLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp7_LA0_"
      "Threads1_Load0_Decompressed",
-     "412e2b3e00b1acd2"},
+     "a916f9ceca5f6496"},
     {"RenderGolden_Compression_GpuHDRx2x32PerturbedLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp7_LA0_"
      "Threads1_Load0_Original",
-     "4252cdd30991636c"},
+     "9198461d26362b20"},
     {"RenderGolden_Compression_GpuHDRx2x32PerturbedLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp7_LA0_"
      "Threads1_Load0_Reset",
-     "e1084fb00a5cbaa8"},
+     "edbdf54e3a370ec6"},
     {"RenderGolden_Compression_GpuHDRx2x32PerturbedLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp8_LA0_"
      "Threads1_Load0_Decompressed",
-     "0bbdc09e61247172"},
+     "6f2dea8f2a9deb5f"},
     {"RenderGolden_Compression_GpuHDRx2x32PerturbedLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp8_LA0_"
      "Threads1_Load0_Original",
-     "4252cdd30991636c"},
+     "9198461d26362b20"},
     {"RenderGolden_Compression_GpuHDRx2x32PerturbedLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp8_LA0_"
      "Threads1_Load0_Reset",
-     "e1084fb00a5cbaa8"},
+     "edbdf54e3a370ec6"},
     {"RenderGolden_Compression_GpuHDRx2x32PerturbedLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp9_LA0_"
      "Threads1_Load0_Decompressed",
-     "0d8f47b82f062619"},
+     "6534798d78c71692"},
     {"RenderGolden_Compression_GpuHDRx2x32PerturbedLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp9_LA0_"
      "Threads1_Load0_Original",
-     "4252cdd30991636c"},
+     "9198461d26362b20"},
     {"RenderGolden_Compression_GpuHDRx2x32PerturbedLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp9_LA0_"
      "Threads1_Load0_Reset",
-     "e1084fb00a5cbaa8"},
+     "edbdf54e3a370ec6"},
     {"RenderGolden_Compression_GpuHDRx2x32PerturbedRCLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp10_LA0_"
      "Threads1_Load0_Decompressed",
-     "54321aa7098cef23"},
+     "335c0a88cfc4712b"},
     {"RenderGolden_Compression_GpuHDRx2x32PerturbedRCLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp10_LA0_"
      "Threads1_Load0_Original",
-     "aa062b14b037de7c"},
+     "94250a341e40f4f1"},
     {"RenderGolden_Compression_GpuHDRx2x32PerturbedRCLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp10_LA0_"
      "Threads1_Load0_Reset",
-     "e1084fb00a5cbaa8"},
+     "edbdf54e3a370ec6"},
     {"RenderGolden_Compression_GpuHDRx2x32PerturbedRCLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp11_LA0_"
      "Threads1_Load0_Decompressed",
-     "639430974d104435"},
+     "0f0f17400a980bf7"},
     {"RenderGolden_Compression_GpuHDRx2x32PerturbedRCLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp11_LA0_"
      "Threads1_Load0_Original",
-     "c5434be0bc681ee8"},
+     "bff1f741985e8fd3"},
     {"RenderGolden_Compression_GpuHDRx2x32PerturbedRCLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp11_LA0_"
      "Threads1_Load0_Reset",
-     "e1084fb00a5cbaa8"},
+     "edbdf54e3a370ec6"},
     {"RenderGolden_Compression_GpuHDRx2x32PerturbedRCLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp12_LA0_"
      "Threads1_Load0_Decompressed",
-     "9623b29d77808b78"},
+     "4bd6066b06f188c4"},
     {"RenderGolden_Compression_GpuHDRx2x32PerturbedRCLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp12_LA0_"
      "Threads1_Load0_Original",
-     "b01f2f9893afde80"},
+     "06f3829b1c20a700"},
     {"RenderGolden_Compression_GpuHDRx2x32PerturbedRCLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp12_LA0_"
      "Threads1_Load0_Reset",
-     "e1084fb00a5cbaa8"},
+     "edbdf54e3a370ec6"},
     {"RenderGolden_Compression_GpuHDRx2x32PerturbedRCLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp13_LA0_"
      "Threads1_Load0_Decompressed",
-     "37ac44e91d665bf7"},
+     "41be2b3359b5c60e"},
     {"RenderGolden_Compression_GpuHDRx2x32PerturbedRCLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp13_LA0_"
      "Threads1_Load0_Original",
-     "e3aa1f781df53ec5"},
+     "0f4d746491557c22"},
     {"RenderGolden_Compression_GpuHDRx2x32PerturbedRCLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp13_LA0_"
      "Threads1_Load0_Reset",
-     "e1084fb00a5cbaa8"},
+     "edbdf54e3a370ec6"},
     {"RenderGolden_Compression_GpuHDRx2x32PerturbedRCLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp14_LA0_"
      "Threads1_Load0_Decompressed",
-     "ce9b3a0b1667cde3"},
+     "57774d5a87b3de64"},
     {"RenderGolden_Compression_GpuHDRx2x32PerturbedRCLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp14_LA0_"
      "Threads1_Load0_Original",
-     "fb1f813002462887"},
+     "9b92b7bc0a5af8c3"},
     {"RenderGolden_Compression_GpuHDRx2x32PerturbedRCLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp14_LA0_"
      "Threads1_Load0_Reset",
-     "e1084fb00a5cbaa8"},
+     "edbdf54e3a370ec6"},
     {"RenderGolden_Compression_GpuHDRx2x32PerturbedRCLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp15_LA0_"
      "Threads1_Load0_Decompressed",
-     "9e9eab56b3cc9534"},
+     "72caefa4aa718b0a"},
     {"RenderGolden_Compression_GpuHDRx2x32PerturbedRCLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp15_LA0_"
      "Threads1_Load0_Original",
-     "44c37585fb66796f"},
+     "78ea849057e2924e"},
     {"RenderGolden_Compression_GpuHDRx2x32PerturbedRCLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp15_LA0_"
      "Threads1_Load0_Reset",
-     "e1084fb00a5cbaa8"},
+     "edbdf54e3a370ec6"},
     {"RenderGolden_Compression_GpuHDRx2x32PerturbedRCLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp16_LA0_"
      "Threads1_Load0_Decompressed",
-     "61a3491c82c80ade"},
+     "88a8736015ab1f6c"},
     {"RenderGolden_Compression_GpuHDRx2x32PerturbedRCLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp16_LA0_"
      "Threads1_Load0_Original",
-     "ec347718491fe3bb"},
+     "20f0e4d8972eb35b"},
     {"RenderGolden_Compression_GpuHDRx2x32PerturbedRCLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp16_LA0_"
      "Threads1_Load0_Reset",
-     "e1084fb00a5cbaa8"},
+     "edbdf54e3a370ec6"},
     {"RenderGolden_Compression_GpuHDRx2x32PerturbedRCLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp17_LA0_"
      "Threads1_Load0_Decompressed",
-     "e00ad8cde4d817be"},
+     "73aa9c69dc3f976a"},
     {"RenderGolden_Compression_GpuHDRx2x32PerturbedRCLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp17_LA0_"
      "Threads1_Load0_Original",
-     "0057a25689983762"},
+     "111a24453e8a2ba0"},
     {"RenderGolden_Compression_GpuHDRx2x32PerturbedRCLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp17_LA0_"
      "Threads1_Load0_Reset",
-     "e1084fb00a5cbaa8"},
+     "edbdf54e3a370ec6"},
     {"RenderGolden_Compression_GpuHDRx2x32PerturbedRCLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp18_LA0_"
      "Threads1_Load0_Decompressed",
-     "c8360b430acd3f83"},
+     "2f1205e68ed40432"},
     {"RenderGolden_Compression_GpuHDRx2x32PerturbedRCLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp18_LA0_"
      "Threads1_Load0_Original",
-     "f92223b34eb7defb"},
+     "6a2194197e922c79"},
     {"RenderGolden_Compression_GpuHDRx2x32PerturbedRCLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp18_LA0_"
      "Threads1_Load0_Reset",
-     "e1084fb00a5cbaa8"},
+     "edbdf54e3a370ec6"},
     {"RenderGolden_Compression_GpuHDRx2x32PerturbedRCLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp19_LA0_"
      "Threads1_Load0_Decompressed",
-     "bc17ac08c67cf0cf"},
+     "3a97f078172573fa"},
     {"RenderGolden_Compression_GpuHDRx2x32PerturbedRCLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp19_LA0_"
      "Threads1_Load0_Original",
-     "c6f0e2bde026764a"},
+     "6ee3fd0956fad012"},
     {"RenderGolden_Compression_GpuHDRx2x32PerturbedRCLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp19_LA0_"
      "Threads1_Load0_Reset",
-     "e1084fb00a5cbaa8"},
+     "edbdf54e3a370ec6"},
     {"RenderGolden_Compression_GpuHDRx2x32PerturbedRCLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp1_LA0_"
      "Threads1_Load0_Decompressed",
-     "93f4e599e04e83e4"},
+     "a50a894948d10d4d"},
     {"RenderGolden_Compression_GpuHDRx2x32PerturbedRCLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp1_LA0_"
      "Threads1_Load0_Original",
-     "ff9b41d7f39a9e1b"},
+     "71f988116b098eb2"},
     {"RenderGolden_Compression_GpuHDRx2x32PerturbedRCLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp1_LA0_"
      "Threads1_Load0_Reset",
-     "e1084fb00a5cbaa8"},
+     "edbdf54e3a370ec6"},
     {"RenderGolden_Compression_GpuHDRx2x32PerturbedRCLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp20_LA0_"
      "Threads1_Load0_Decompressed",
-     "d22556a0dfa18151"},
+     "32380f51f4e7dc9a"},
     {"RenderGolden_Compression_GpuHDRx2x32PerturbedRCLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp20_LA0_"
      "Threads1_Load0_Original",
-     "9ee5687d10eea487"},
+     "14f27b6ec093a2fa"},
     {"RenderGolden_Compression_GpuHDRx2x32PerturbedRCLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp20_LA0_"
      "Threads1_Load0_Reset",
-     "e1084fb00a5cbaa8"},
+     "edbdf54e3a370ec6"},
     {"RenderGolden_Compression_GpuHDRx2x32PerturbedRCLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp2_LA0_"
      "Threads1_Load0_Decompressed",
-     "e0cbf2c8ca03b31c"},
+     "9c5cb88346e6c626"},
     {"RenderGolden_Compression_GpuHDRx2x32PerturbedRCLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp2_LA0_"
      "Threads1_Load0_Original",
-     "3eddfa9a6e238aed"},
+     "d0a77f336a8b65b8"},
     {"RenderGolden_Compression_GpuHDRx2x32PerturbedRCLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp2_LA0_"
      "Threads1_Load0_Reset",
-     "e1084fb00a5cbaa8"},
+     "edbdf54e3a370ec6"},
     {"RenderGolden_Compression_GpuHDRx2x32PerturbedRCLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp3_LA0_"
      "Threads1_Load0_Decompressed",
-     "2e1b6b0e6d7c3f82"},
+     "d9e62f9a73f12a6e"},
     {"RenderGolden_Compression_GpuHDRx2x32PerturbedRCLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp3_LA0_"
      "Threads1_Load0_Original",
-     "65b028a757c802ba"},
+     "6c75171ba193cfd5"},
     {"RenderGolden_Compression_GpuHDRx2x32PerturbedRCLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp3_LA0_"
      "Threads1_Load0_Reset",
-     "e1084fb00a5cbaa8"},
+     "edbdf54e3a370ec6"},
     {"RenderGolden_Compression_GpuHDRx2x32PerturbedRCLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp4_LA0_"
      "Threads1_Load0_Decompressed",
-     "957be35d97db057f"},
+     "66d2177eef9be15c"},
     {"RenderGolden_Compression_GpuHDRx2x32PerturbedRCLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp4_LA0_"
      "Threads1_Load0_Original",
-     "9b5d7b70ae0262c0"},
+     "8eb31cdb15a1882a"},
     {"RenderGolden_Compression_GpuHDRx2x32PerturbedRCLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp4_LA0_"
      "Threads1_Load0_Reset",
-     "e1084fb00a5cbaa8"},
+     "edbdf54e3a370ec6"},
     {"RenderGolden_Compression_GpuHDRx2x32PerturbedRCLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp5_LA0_"
      "Threads1_Load0_Decompressed",
-     "e8042bd48a941a4a"},
+     "1c2b55f3289d0fb3"},
     {"RenderGolden_Compression_GpuHDRx2x32PerturbedRCLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp5_LA0_"
      "Threads1_Load0_Original",
-     "d83b07732a89e181"},
+     "57adb096fcf2f6e8"},
     {"RenderGolden_Compression_GpuHDRx2x32PerturbedRCLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp5_LA0_"
      "Threads1_Load0_Reset",
-     "e1084fb00a5cbaa8"},
+     "edbdf54e3a370ec6"},
     {"RenderGolden_Compression_GpuHDRx2x32PerturbedRCLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp6_LA0_"
      "Threads1_Load0_Decompressed",
-     "1e2af0ac77050de0"},
+     "35d4ca897883b51b"},
     {"RenderGolden_Compression_GpuHDRx2x32PerturbedRCLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp6_LA0_"
      "Threads1_Load0_Original",
-     "f16d668086d9b34b"},
+     "641105564efd8621"},
     {"RenderGolden_Compression_GpuHDRx2x32PerturbedRCLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp6_LA0_"
      "Threads1_Load0_Reset",
-     "e1084fb00a5cbaa8"},
+     "edbdf54e3a370ec6"},
     {"RenderGolden_Compression_GpuHDRx2x32PerturbedRCLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp7_LA0_"
      "Threads1_Load0_Decompressed",
-     "62e625eb0f0c4db5"},
+     "31c6041a88081e36"},
     {"RenderGolden_Compression_GpuHDRx2x32PerturbedRCLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp7_LA0_"
      "Threads1_Load0_Original",
-     "12e1d0d12cbceade"},
+     "cf272b3dd6f3be81"},
     {"RenderGolden_Compression_GpuHDRx2x32PerturbedRCLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp7_LA0_"
      "Threads1_Load0_Reset",
-     "e1084fb00a5cbaa8"},
+     "edbdf54e3a370ec6"},
     {"RenderGolden_Compression_GpuHDRx2x32PerturbedRCLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp8_LA0_"
      "Threads1_Load0_Decompressed",
-     "a2d058deccdf967f"},
+     "48b8f0aeccf71e13"},
     {"RenderGolden_Compression_GpuHDRx2x32PerturbedRCLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp8_LA0_"
      "Threads1_Load0_Original",
-     "ca7c2d22c9baf315"},
+     "deda1b86a27f26f9"},
     {"RenderGolden_Compression_GpuHDRx2x32PerturbedRCLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp8_LA0_"
      "Threads1_Load0_Reset",
-     "e1084fb00a5cbaa8"},
+     "edbdf54e3a370ec6"},
     {"RenderGolden_Compression_GpuHDRx2x32PerturbedRCLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp9_LA0_"
      "Threads1_Load0_Decompressed",
-     "e18a74443563c8b0"},
+     "3895cae5b340e827"},
     {"RenderGolden_Compression_GpuHDRx2x32PerturbedRCLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp9_LA0_"
      "Threads1_Load0_Original",
-     "f7e9514b4568a9cf"},
+     "13725ee65fdf8a88"},
     {"RenderGolden_Compression_GpuHDRx2x32PerturbedRCLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp9_LA0_"
      "Threads1_Load0_Reset",
-     "e1084fb00a5cbaa8"},
+     "edbdf54e3a370ec6"},
     {"RenderGolden_Compression_GpuHDRx32PerturbedLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp10_LA0_"
      "Threads1_Load0_Decompressed",
      "eff381da06dfd442"},
@@ -2741,364 +2741,364 @@ inline constexpr std::array<GoldenChecksum, 2583> GoldenChecksums{{
      "133514f8b492253c"},
     {"RenderGolden_Compression_GpuHDRx64PerturbedLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp10_LA0_"
      "Threads1_Load0_Decompressed",
-     "946f9804d772ac92"},
+     "e347e3f3930112fe"},
     {"RenderGolden_Compression_GpuHDRx64PerturbedLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp10_LA0_"
      "Threads1_Load0_Original",
-     "991bea00f2bc22fd"},
+     "f25b656a1dcda6e2"},
     {"RenderGolden_Compression_GpuHDRx64PerturbedLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp10_LA0_"
      "Threads1_Load0_Reset",
-     "133514f8b492253c"},
+     "3619b44004dd609b"},
     {"RenderGolden_Compression_GpuHDRx64PerturbedLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp11_LA0_"
      "Threads1_Load0_Decompressed",
-     "b7afa91385a9ad9a"},
+     "b2692f5f536e4df5"},
     {"RenderGolden_Compression_GpuHDRx64PerturbedLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp11_LA0_"
      "Threads1_Load0_Original",
-     "991bea00f2bc22fd"},
+     "f25b656a1dcda6e2"},
     {"RenderGolden_Compression_GpuHDRx64PerturbedLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp11_LA0_"
      "Threads1_Load0_Reset",
-     "133514f8b492253c"},
+     "3619b44004dd609b"},
     {"RenderGolden_Compression_GpuHDRx64PerturbedLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp12_LA0_"
      "Threads1_Load0_Decompressed",
-     "f16dab136b1014e2"},
+     "8eaeb98af4aa0f7d"},
     {"RenderGolden_Compression_GpuHDRx64PerturbedLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp12_LA0_"
      "Threads1_Load0_Original",
-     "991bea00f2bc22fd"},
+     "f25b656a1dcda6e2"},
     {"RenderGolden_Compression_GpuHDRx64PerturbedLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp12_LA0_"
      "Threads1_Load0_Reset",
-     "133514f8b492253c"},
+     "3619b44004dd609b"},
     {"RenderGolden_Compression_GpuHDRx64PerturbedLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp13_LA0_"
      "Threads1_Load0_Decompressed",
-     "f16dab136b1014e2"},
+     "ea4ee4076da29240"},
     {"RenderGolden_Compression_GpuHDRx64PerturbedLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp13_LA0_"
      "Threads1_Load0_Original",
-     "991bea00f2bc22fd"},
+     "f25b656a1dcda6e2"},
     {"RenderGolden_Compression_GpuHDRx64PerturbedLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp13_LA0_"
      "Threads1_Load0_Reset",
-     "133514f8b492253c"},
+     "3619b44004dd609b"},
     {"RenderGolden_Compression_GpuHDRx64PerturbedLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp14_LA0_"
      "Threads1_Load0_Decompressed",
-     "f16dab136b1014e2"},
+     "ea4ee4076da29240"},
     {"RenderGolden_Compression_GpuHDRx64PerturbedLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp14_LA0_"
      "Threads1_Load0_Original",
-     "991bea00f2bc22fd"},
+     "f25b656a1dcda6e2"},
     {"RenderGolden_Compression_GpuHDRx64PerturbedLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp14_LA0_"
      "Threads1_Load0_Reset",
-     "133514f8b492253c"},
+     "3619b44004dd609b"},
     {"RenderGolden_Compression_GpuHDRx64PerturbedLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp15_LA0_"
      "Threads1_Load0_Decompressed",
-     "efd2121674c7b2a8"},
+     "ea4ee4076da29240"},
     {"RenderGolden_Compression_GpuHDRx64PerturbedLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp15_LA0_"
      "Threads1_Load0_Original",
-     "991bea00f2bc22fd"},
+     "f25b656a1dcda6e2"},
     {"RenderGolden_Compression_GpuHDRx64PerturbedLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp15_LA0_"
      "Threads1_Load0_Reset",
-     "133514f8b492253c"},
+     "3619b44004dd609b"},
     {"RenderGolden_Compression_GpuHDRx64PerturbedLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp16_LA0_"
      "Threads1_Load0_Decompressed",
-     "164bf2c3efcfc25a"},
+     "ea4ee4076da29240"},
     {"RenderGolden_Compression_GpuHDRx64PerturbedLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp16_LA0_"
      "Threads1_Load0_Original",
-     "991bea00f2bc22fd"},
+     "f25b656a1dcda6e2"},
     {"RenderGolden_Compression_GpuHDRx64PerturbedLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp16_LA0_"
      "Threads1_Load0_Reset",
-     "133514f8b492253c"},
+     "3619b44004dd609b"},
     {"RenderGolden_Compression_GpuHDRx64PerturbedLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp17_LA0_"
      "Threads1_Load0_Decompressed",
-     "ba8a0002a79f26f6"},
+     "bea87dd6cbe6f7d4"},
     {"RenderGolden_Compression_GpuHDRx64PerturbedLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp17_LA0_"
      "Threads1_Load0_Original",
-     "991bea00f2bc22fd"},
+     "f25b656a1dcda6e2"},
     {"RenderGolden_Compression_GpuHDRx64PerturbedLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp17_LA0_"
      "Threads1_Load0_Reset",
-     "133514f8b492253c"},
+     "3619b44004dd609b"},
     {"RenderGolden_Compression_GpuHDRx64PerturbedLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp18_LA0_"
      "Threads1_Load0_Decompressed",
-     "47d97d519b578fca"},
+     "bea87dd6cbe6f7d4"},
     {"RenderGolden_Compression_GpuHDRx64PerturbedLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp18_LA0_"
      "Threads1_Load0_Original",
-     "991bea00f2bc22fd"},
+     "f25b656a1dcda6e2"},
     {"RenderGolden_Compression_GpuHDRx64PerturbedLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp18_LA0_"
      "Threads1_Load0_Reset",
-     "133514f8b492253c"},
+     "3619b44004dd609b"},
     {"RenderGolden_Compression_GpuHDRx64PerturbedLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp19_LA0_"
      "Threads1_Load0_Decompressed",
-     "62f88686ec72da01"},
+     "ba594fb93cdf6c95"},
     {"RenderGolden_Compression_GpuHDRx64PerturbedLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp19_LA0_"
      "Threads1_Load0_Original",
-     "991bea00f2bc22fd"},
+     "f25b656a1dcda6e2"},
     {"RenderGolden_Compression_GpuHDRx64PerturbedLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp19_LA0_"
      "Threads1_Load0_Reset",
-     "133514f8b492253c"},
+     "3619b44004dd609b"},
     {"RenderGolden_Compression_GpuHDRx64PerturbedLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp1_LA0_"
      "Threads1_Load0_Decompressed",
-     "5892892b0605bf45"},
+     "0dc4b5cc2740a41f"},
     {"RenderGolden_Compression_GpuHDRx64PerturbedLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp1_LA0_"
      "Threads1_Load0_Original",
-     "991bea00f2bc22fd"},
+     "f25b656a1dcda6e2"},
     {"RenderGolden_Compression_GpuHDRx64PerturbedLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp1_LA0_"
      "Threads1_Load0_Reset",
-     "133514f8b492253c"},
+     "3619b44004dd609b"},
     {"RenderGolden_Compression_GpuHDRx64PerturbedLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp20_LA0_"
      "Threads1_Load0_Decompressed",
-     "de569a2881ec0dec"},
+     "958a3cc8cf728c67"},
     {"RenderGolden_Compression_GpuHDRx64PerturbedLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp20_LA0_"
      "Threads1_Load0_Original",
-     "991bea00f2bc22fd"},
+     "f25b656a1dcda6e2"},
     {"RenderGolden_Compression_GpuHDRx64PerturbedLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp20_LA0_"
      "Threads1_Load0_Reset",
-     "133514f8b492253c"},
+     "3619b44004dd609b"},
     {"RenderGolden_Compression_GpuHDRx64PerturbedLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp2_LA0_"
      "Threads1_Load0_Decompressed",
-     "5892892b0605bf45"},
+     "1cd9f2c512f129d8"},
     {"RenderGolden_Compression_GpuHDRx64PerturbedLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp2_LA0_"
      "Threads1_Load0_Original",
-     "991bea00f2bc22fd"},
+     "f25b656a1dcda6e2"},
     {"RenderGolden_Compression_GpuHDRx64PerturbedLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp2_LA0_"
      "Threads1_Load0_Reset",
-     "133514f8b492253c"},
+     "3619b44004dd609b"},
     {"RenderGolden_Compression_GpuHDRx64PerturbedLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp3_LA0_"
      "Threads1_Load0_Decompressed",
-     "5892892b0605bf45"},
+     "1cd9f2c512f129d8"},
     {"RenderGolden_Compression_GpuHDRx64PerturbedLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp3_LA0_"
      "Threads1_Load0_Original",
-     "991bea00f2bc22fd"},
+     "f25b656a1dcda6e2"},
     {"RenderGolden_Compression_GpuHDRx64PerturbedLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp3_LA0_"
      "Threads1_Load0_Reset",
-     "133514f8b492253c"},
+     "3619b44004dd609b"},
     {"RenderGolden_Compression_GpuHDRx64PerturbedLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp4_LA0_"
      "Threads1_Load0_Decompressed",
-     "9bb33e3f4cc940bc"},
+     "1cd9f2c512f129d8"},
     {"RenderGolden_Compression_GpuHDRx64PerturbedLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp4_LA0_"
      "Threads1_Load0_Original",
-     "991bea00f2bc22fd"},
+     "f25b656a1dcda6e2"},
     {"RenderGolden_Compression_GpuHDRx64PerturbedLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp4_LA0_"
      "Threads1_Load0_Reset",
-     "133514f8b492253c"},
+     "3619b44004dd609b"},
     {"RenderGolden_Compression_GpuHDRx64PerturbedLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp5_LA0_"
      "Threads1_Load0_Decompressed",
-     "9bb33e3f4cc940bc"},
+     "f7328116a4373510"},
     {"RenderGolden_Compression_GpuHDRx64PerturbedLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp5_LA0_"
      "Threads1_Load0_Original",
-     "991bea00f2bc22fd"},
+     "f25b656a1dcda6e2"},
     {"RenderGolden_Compression_GpuHDRx64PerturbedLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp5_LA0_"
      "Threads1_Load0_Reset",
-     "133514f8b492253c"},
+     "3619b44004dd609b"},
     {"RenderGolden_Compression_GpuHDRx64PerturbedLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp6_LA0_"
      "Threads1_Load0_Decompressed",
-     "9bb33e3f4cc940bc"},
+     "cb6e905da101c2c7"},
     {"RenderGolden_Compression_GpuHDRx64PerturbedLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp6_LA0_"
      "Threads1_Load0_Original",
-     "991bea00f2bc22fd"},
+     "f25b656a1dcda6e2"},
     {"RenderGolden_Compression_GpuHDRx64PerturbedLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp6_LA0_"
      "Threads1_Load0_Reset",
-     "133514f8b492253c"},
+     "3619b44004dd609b"},
     {"RenderGolden_Compression_GpuHDRx64PerturbedLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp7_LA0_"
      "Threads1_Load0_Decompressed",
-     "39b49be89fe5a11a"},
+     "6963e046d7dfc392"},
     {"RenderGolden_Compression_GpuHDRx64PerturbedLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp7_LA0_"
      "Threads1_Load0_Original",
-     "991bea00f2bc22fd"},
+     "f25b656a1dcda6e2"},
     {"RenderGolden_Compression_GpuHDRx64PerturbedLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp7_LA0_"
      "Threads1_Load0_Reset",
-     "133514f8b492253c"},
+     "3619b44004dd609b"},
     {"RenderGolden_Compression_GpuHDRx64PerturbedLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp8_LA0_"
      "Threads1_Load0_Decompressed",
-     "52ca41260ca92cbb"},
+     "d5c1aa80dc496b9d"},
     {"RenderGolden_Compression_GpuHDRx64PerturbedLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp8_LA0_"
      "Threads1_Load0_Original",
-     "991bea00f2bc22fd"},
+     "f25b656a1dcda6e2"},
     {"RenderGolden_Compression_GpuHDRx64PerturbedLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp8_LA0_"
      "Threads1_Load0_Reset",
-     "133514f8b492253c"},
+     "3619b44004dd609b"},
     {"RenderGolden_Compression_GpuHDRx64PerturbedLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp9_LA0_"
      "Threads1_Load0_Decompressed",
-     "10f349c2a4d89367"},
+     "d35062f135f9ebf8"},
     {"RenderGolden_Compression_GpuHDRx64PerturbedLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp9_LA0_"
      "Threads1_Load0_Original",
-     "991bea00f2bc22fd"},
+     "f25b656a1dcda6e2"},
     {"RenderGolden_Compression_GpuHDRx64PerturbedLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp9_LA0_"
      "Threads1_Load0_Reset",
-     "133514f8b492253c"},
+     "3619b44004dd609b"},
     {"RenderGolden_Compression_GpuHDRx64PerturbedRCLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp10_LA0_"
      "Threads1_Load0_Decompressed",
-     "5ebc1e9b080cd542"},
+     "27f220986e18a4f5"},
     {"RenderGolden_Compression_GpuHDRx64PerturbedRCLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp10_LA0_"
      "Threads1_Load0_Original",
-     "8050c742b7dfd048"},
+     "61ebe03eaafd9c00"},
     {"RenderGolden_Compression_GpuHDRx64PerturbedRCLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp10_LA0_"
      "Threads1_Load0_Reset",
-     "133514f8b492253c"},
+     "3619b44004dd609b"},
     {"RenderGolden_Compression_GpuHDRx64PerturbedRCLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp11_LA0_"
      "Threads1_Load0_Decompressed",
-     "718c98c24948693d"},
+     "945245981899e9f9"},
     {"RenderGolden_Compression_GpuHDRx64PerturbedRCLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp11_LA0_"
      "Threads1_Load0_Original",
-     "1a9e7dcf96d61794"},
+     "bb97764030b7d2bd"},
     {"RenderGolden_Compression_GpuHDRx64PerturbedRCLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp11_LA0_"
      "Threads1_Load0_Reset",
-     "133514f8b492253c"},
+     "3619b44004dd609b"},
     {"RenderGolden_Compression_GpuHDRx64PerturbedRCLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp12_LA0_"
      "Threads1_Load0_Decompressed",
-     "6e6dceca00237c40"},
+     "88fdec0af42ca906"},
     {"RenderGolden_Compression_GpuHDRx64PerturbedRCLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp12_LA0_"
      "Threads1_Load0_Original",
-     "4af46c8aa332b6cb"},
+     "ebe5754c9621af5a"},
     {"RenderGolden_Compression_GpuHDRx64PerturbedRCLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp12_LA0_"
      "Threads1_Load0_Reset",
-     "133514f8b492253c"},
+     "3619b44004dd609b"},
     {"RenderGolden_Compression_GpuHDRx64PerturbedRCLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp13_LA0_"
      "Threads1_Load0_Decompressed",
-     "ff6f59e8ed0e69a1"},
+     "ac7e1a4befd083cf"},
     {"RenderGolden_Compression_GpuHDRx64PerturbedRCLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp13_LA0_"
      "Threads1_Load0_Original",
-     "8746677e03981697"},
+     "2032938fac8e3f6f"},
     {"RenderGolden_Compression_GpuHDRx64PerturbedRCLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp13_LA0_"
      "Threads1_Load0_Reset",
-     "133514f8b492253c"},
+     "3619b44004dd609b"},
     {"RenderGolden_Compression_GpuHDRx64PerturbedRCLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp14_LA0_"
      "Threads1_Load0_Decompressed",
-     "07be65858ceeb61e"},
+     "8dc22db248262c2e"},
     {"RenderGolden_Compression_GpuHDRx64PerturbedRCLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp14_LA0_"
      "Threads1_Load0_Original",
-     "85ced31ec44cd54d"},
+     "4ecaa656aeb21afa"},
     {"RenderGolden_Compression_GpuHDRx64PerturbedRCLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp14_LA0_"
      "Threads1_Load0_Reset",
-     "133514f8b492253c"},
+     "3619b44004dd609b"},
     {"RenderGolden_Compression_GpuHDRx64PerturbedRCLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp15_LA0_"
      "Threads1_Load0_Decompressed",
-     "65315e56714b0793"},
+     "76c36ae6bf55f01e"},
     {"RenderGolden_Compression_GpuHDRx64PerturbedRCLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp15_LA0_"
      "Threads1_Load0_Original",
-     "cce61ce28d6a5e70"},
+     "79f7d8d93fd2ab92"},
     {"RenderGolden_Compression_GpuHDRx64PerturbedRCLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp15_LA0_"
      "Threads1_Load0_Reset",
-     "133514f8b492253c"},
+     "3619b44004dd609b"},
     {"RenderGolden_Compression_GpuHDRx64PerturbedRCLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp16_LA0_"
      "Threads1_Load0_Decompressed",
-     "b42516b945d91e90"},
+     "dcdabe14498ce254"},
     {"RenderGolden_Compression_GpuHDRx64PerturbedRCLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp16_LA0_"
      "Threads1_Load0_Original",
-     "1f20a2fce54c4217"},
+     "9b7fb61e04268f88"},
     {"RenderGolden_Compression_GpuHDRx64PerturbedRCLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp16_LA0_"
      "Threads1_Load0_Reset",
-     "133514f8b492253c"},
+     "3619b44004dd609b"},
     {"RenderGolden_Compression_GpuHDRx64PerturbedRCLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp17_LA0_"
      "Threads1_Load0_Decompressed",
-     "6abb6ffeaf278f9d"},
+     "4d2953952e020fbb"},
     {"RenderGolden_Compression_GpuHDRx64PerturbedRCLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp17_LA0_"
      "Threads1_Load0_Original",
-     "838eae160675ae0b"},
+     "1a6cadfc98d23ce4"},
     {"RenderGolden_Compression_GpuHDRx64PerturbedRCLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp17_LA0_"
      "Threads1_Load0_Reset",
-     "133514f8b492253c"},
+     "3619b44004dd609b"},
     {"RenderGolden_Compression_GpuHDRx64PerturbedRCLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp18_LA0_"
      "Threads1_Load0_Decompressed",
-     "01beb59666df1001"},
+     "35d081f2d7ce1b3c"},
     {"RenderGolden_Compression_GpuHDRx64PerturbedRCLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp18_LA0_"
      "Threads1_Load0_Original",
-     "5a82fdd89b116b4d"},
+     "2ef9c0fa7ed6d869"},
     {"RenderGolden_Compression_GpuHDRx64PerturbedRCLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp18_LA0_"
      "Threads1_Load0_Reset",
-     "133514f8b492253c"},
+     "3619b44004dd609b"},
     {"RenderGolden_Compression_GpuHDRx64PerturbedRCLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp19_LA0_"
      "Threads1_Load0_Decompressed",
-     "9ac81c97be4cc179"},
+     "6d84f996fa9d74fe"},
     {"RenderGolden_Compression_GpuHDRx64PerturbedRCLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp19_LA0_"
      "Threads1_Load0_Original",
-     "02b6ef261812e5bc"},
+     "ceba517c0c0688a8"},
     {"RenderGolden_Compression_GpuHDRx64PerturbedRCLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp19_LA0_"
      "Threads1_Load0_Reset",
-     "133514f8b492253c"},
+     "3619b44004dd609b"},
     {"RenderGolden_Compression_GpuHDRx64PerturbedRCLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp1_LA0_"
      "Threads1_Load0_Decompressed",
-     "c922f6b0b0f6ca0b"},
+     "03fba1f2df41bc0b"},
     {"RenderGolden_Compression_GpuHDRx64PerturbedRCLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp1_LA0_"
      "Threads1_Load0_Original",
-     "af5364d724761014"},
+     "692301a20c4e4c68"},
     {"RenderGolden_Compression_GpuHDRx64PerturbedRCLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp1_LA0_"
      "Threads1_Load0_Reset",
-     "133514f8b492253c"},
+     "3619b44004dd609b"},
     {"RenderGolden_Compression_GpuHDRx64PerturbedRCLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp20_LA0_"
      "Threads1_Load0_Decompressed",
-     "389a50fd8c20f3c4"},
+     "2c73ce7c3bb18877"},
     {"RenderGolden_Compression_GpuHDRx64PerturbedRCLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp20_LA0_"
      "Threads1_Load0_Original",
-     "34332c958151daae"},
+     "86e5065d51aff01b"},
     {"RenderGolden_Compression_GpuHDRx64PerturbedRCLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp20_LA0_"
      "Threads1_Load0_Reset",
-     "133514f8b492253c"},
+     "3619b44004dd609b"},
     {"RenderGolden_Compression_GpuHDRx64PerturbedRCLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp2_LA0_"
      "Threads1_Load0_Decompressed",
-     "3c585ddda4d0a4d5"},
+     "749433f7ee0fcab3"},
     {"RenderGolden_Compression_GpuHDRx64PerturbedRCLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp2_LA0_"
      "Threads1_Load0_Original",
-     "80b7404974aaa0d2"},
+     "e60a376f307ce59e"},
     {"RenderGolden_Compression_GpuHDRx64PerturbedRCLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp2_LA0_"
      "Threads1_Load0_Reset",
-     "133514f8b492253c"},
+     "3619b44004dd609b"},
     {"RenderGolden_Compression_GpuHDRx64PerturbedRCLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp3_LA0_"
      "Threads1_Load0_Decompressed",
-     "2a6f040630da5d5f"},
+     "88d7573f0659b99d"},
     {"RenderGolden_Compression_GpuHDRx64PerturbedRCLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp3_LA0_"
      "Threads1_Load0_Original",
-     "d6bd95caf9c4b6bc"},
+     "704cfbae9c7cfae5"},
     {"RenderGolden_Compression_GpuHDRx64PerturbedRCLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp3_LA0_"
      "Threads1_Load0_Reset",
-     "133514f8b492253c"},
+     "3619b44004dd609b"},
     {"RenderGolden_Compression_GpuHDRx64PerturbedRCLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp4_LA0_"
      "Threads1_Load0_Decompressed",
-     "62332ca5cdaa03db"},
+     "10eb355e315b3876"},
     {"RenderGolden_Compression_GpuHDRx64PerturbedRCLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp4_LA0_"
      "Threads1_Load0_Original",
-     "94fb1928f602bac2"},
+     "17f6c6c12e7c0a72"},
     {"RenderGolden_Compression_GpuHDRx64PerturbedRCLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp4_LA0_"
      "Threads1_Load0_Reset",
-     "133514f8b492253c"},
+     "3619b44004dd609b"},
     {"RenderGolden_Compression_GpuHDRx64PerturbedRCLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp5_LA0_"
      "Threads1_Load0_Decompressed",
-     "fff3782e3a043926"},
+     "8a15cdff000ac1a0"},
     {"RenderGolden_Compression_GpuHDRx64PerturbedRCLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp5_LA0_"
      "Threads1_Load0_Original",
-     "6cf1a04c4c97aee0"},
+     "196e51b6eac477fd"},
     {"RenderGolden_Compression_GpuHDRx64PerturbedRCLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp5_LA0_"
      "Threads1_Load0_Reset",
-     "133514f8b492253c"},
+     "3619b44004dd609b"},
     {"RenderGolden_Compression_GpuHDRx64PerturbedRCLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp6_LA0_"
      "Threads1_Load0_Decompressed",
-     "2cbd1210b2ab8b30"},
+     "19e664578ade796e"},
     {"RenderGolden_Compression_GpuHDRx64PerturbedRCLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp6_LA0_"
      "Threads1_Load0_Original",
-     "9c007ede584aa24e"},
+     "ef203bcb9fa116de"},
     {"RenderGolden_Compression_GpuHDRx64PerturbedRCLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp6_LA0_"
      "Threads1_Load0_Reset",
-     "133514f8b492253c"},
+     "3619b44004dd609b"},
     {"RenderGolden_Compression_GpuHDRx64PerturbedRCLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp7_LA0_"
      "Threads1_Load0_Decompressed",
-     "daf081dcdadf5a33"},
+     "6677bdf4c364c1d9"},
     {"RenderGolden_Compression_GpuHDRx64PerturbedRCLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp7_LA0_"
      "Threads1_Load0_Original",
-     "9e664d56515077a7"},
+     "cb19a89dcfad4b26"},
     {"RenderGolden_Compression_GpuHDRx64PerturbedRCLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp7_LA0_"
      "Threads1_Load0_Reset",
-     "133514f8b492253c"},
+     "3619b44004dd609b"},
     {"RenderGolden_Compression_GpuHDRx64PerturbedRCLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp8_LA0_"
      "Threads1_Load0_Decompressed",
-     "e0b7e08631e48843"},
+     "333863618f0f87d1"},
     {"RenderGolden_Compression_GpuHDRx64PerturbedRCLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp8_LA0_"
      "Threads1_Load0_Original",
-     "0852c00db25984b7"},
+     "f33acbac49e2f708"},
     {"RenderGolden_Compression_GpuHDRx64PerturbedRCLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp8_LA0_"
      "Threads1_Load0_Reset",
-     "133514f8b492253c"},
+     "3619b44004dd609b"},
     {"RenderGolden_Compression_GpuHDRx64PerturbedRCLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp9_LA0_"
      "Threads1_Load0_Decompressed",
-     "fb8ee6660650e074"},
+     "86ea9824d3a92acf"},
     {"RenderGolden_Compression_GpuHDRx64PerturbedRCLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp9_LA0_"
      "Threads1_Load0_Original",
-     "9af8b2e8d68a14f0"},
+     "1824c35ffa03837c"},
     {"RenderGolden_Compression_GpuHDRx64PerturbedRCLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp9_LA0_"
      "Threads1_Load0_Reset",
-     "133514f8b492253c"},
+     "3619b44004dd609b"},
     {"RenderGolden_CpuReferenceSave_Cpu64PerturbedBLAV2HDR_View0_Bits32_Store0_Ref2_AA1_Step1_Comp20_"
      "LA0_Threads1_Load0_Decompressed",
      "3619b44004dd609b"},
@@ -3137,37 +3137,37 @@ inline constexpr std::array<GoldenChecksum, 2583> GoldenChecksums{{
      "3619b44004dd609b"},
     {"RenderGolden_CpuReferenceSave_Cpu64PerturbedBLAV2HDR_View5_Bits32_Store0_Ref2_AA1_Step1_Comp20_"
      "LA0_Threads1_Load0_Decompressed",
-     "a1733492a246bb8e"},
+     "379b7745d704d9ea"},
     {"RenderGolden_CpuReferenceSave_Cpu64PerturbedBLAV2HDR_View5_Bits32_Store0_Ref2_AA1_Step1_Comp20_"
      "LA0_Threads1_Load0_Original",
-     "88184a0787aa341c"},
+     "f18753ed4cfdc552"},
     {"RenderGolden_CpuReferenceSave_Cpu64PerturbedBLAV2HDR_View5_Bits32_Store0_Ref2_AA1_Step1_Comp20_"
      "LA0_Threads1_Load0_Reset",
      "3619b44004dd609b"},
     {"RenderGolden_CpuReferenceSave_Cpu64PerturbedBLAV2HDR_View5_Bits32_Store0_Ref2_AA1_Step1_Comp20_"
      "LA0_Threads1_Load1_Decompressed",
-     "a1733492a246bb8e"},
+     "379b7745d704d9ea"},
     {"RenderGolden_CpuReferenceSave_Cpu64PerturbedBLAV2HDR_View5_Bits32_Store0_Ref2_AA1_Step1_Comp20_"
      "LA0_Threads1_Load1_Original",
-     "88184a0787aa341c"},
+     "f18753ed4cfdc552"},
     {"RenderGolden_CpuReferenceSave_Cpu64PerturbedBLAV2HDR_View5_Bits32_Store0_Ref2_AA1_Step1_Comp20_"
      "LA0_Threads1_Load1_Reset",
      "3619b44004dd609b"},
     {"RenderGolden_CpuReferenceSave_Cpu64PerturbedBLAV2HDR_View5_Bits64_Store0_Ref2_AA1_Step1_Comp20_"
      "LA0_Threads1_Load0_Decompressed",
-     "a1733492a246bb8e"},
+     "379b7745d704d9ea"},
     {"RenderGolden_CpuReferenceSave_Cpu64PerturbedBLAV2HDR_View5_Bits64_Store0_Ref2_AA1_Step1_Comp20_"
      "LA0_Threads1_Load0_Original",
-     "88184a0787aa341c"},
+     "f18753ed4cfdc552"},
     {"RenderGolden_CpuReferenceSave_Cpu64PerturbedBLAV2HDR_View5_Bits64_Store0_Ref2_AA1_Step1_Comp20_"
      "LA0_Threads1_Load0_Reset",
      "3619b44004dd609b"},
     {"RenderGolden_CpuReferenceSave_Cpu64PerturbedBLAV2HDR_View5_Bits64_Store0_Ref2_AA1_Step1_Comp20_"
      "LA0_Threads1_Load1_Decompressed",
-     "88184a0787aa341c"},
+     "f18753ed4cfdc552"},
     {"RenderGolden_CpuReferenceSave_Cpu64PerturbedBLAV2HDR_View5_Bits64_Store0_Ref2_AA1_Step1_Comp20_"
      "LA0_Threads1_Load1_Original",
-     "88184a0787aa341c"},
+     "f18753ed4cfdc552"},
     {"RenderGolden_CpuReferenceSave_Cpu64PerturbedBLAV2HDR_View5_Bits64_Store0_Ref2_AA1_Step1_Comp20_"
      "LA0_Threads1_Load1_Reset",
      "3619b44004dd609b"},
@@ -3187,40 +3187,40 @@ inline constexpr std::array<GoldenChecksum, 2583> GoldenChecksums{{
     {"RenderGolden_GpuColors_AA4_Bits32_Pass1", "6e87284e076e38a2"},
     {"RenderGolden_GpuColors_AA4_Bits64_Pass0", "6e87284e076e38a2"},
     {"RenderGolden_GpuColors_AA4_Bits64_Pass1", "6e87284e076e38a2"},
-    {"RenderGolden_GpuReferenceBucket_1024_Dblflt", "1b62814c061a0f80"},
+    {"RenderGolden_GpuReferenceBucket_1024_Dblflt", "aad115d4f4dba249"},
     {"RenderGolden_GpuReferenceBucket_1024_Double", "a590b21058b320d5"},
     {"RenderGolden_GpuReferenceBucket_1024_Float", "922654ed7c75473e"},
-    {"RenderGolden_GpuReferenceBucket_131072_Dblflt", "1b62814c061a0f80"},
+    {"RenderGolden_GpuReferenceBucket_131072_Dblflt", "aad115d4f4dba249"},
     {"RenderGolden_GpuReferenceBucket_131072_Double", "a590b21058b320d5"},
     {"RenderGolden_GpuReferenceBucket_131072_Float", "922654ed7c75473e"},
-    {"RenderGolden_GpuReferenceBucket_16384_Dblflt", "1b62814c061a0f80"},
+    {"RenderGolden_GpuReferenceBucket_16384_Dblflt", "aad115d4f4dba249"},
     {"RenderGolden_GpuReferenceBucket_16384_Double", "a590b21058b320d5"},
     {"RenderGolden_GpuReferenceBucket_16384_Float", "922654ed7c75473e"},
-    {"RenderGolden_GpuReferenceBucket_2048_Dblflt", "1b62814c061a0f80"},
+    {"RenderGolden_GpuReferenceBucket_2048_Dblflt", "aad115d4f4dba249"},
     {"RenderGolden_GpuReferenceBucket_2048_Double", "a590b21058b320d5"},
     {"RenderGolden_GpuReferenceBucket_2048_Float", "922654ed7c75473e"},
-    {"RenderGolden_GpuReferenceBucket_256_Dblflt", "1b62814c061a0f80"},
+    {"RenderGolden_GpuReferenceBucket_256_Dblflt", "aad115d4f4dba249"},
     {"RenderGolden_GpuReferenceBucket_256_Double", "a590b21058b320d5"},
     {"RenderGolden_GpuReferenceBucket_256_Float", "922654ed7c75473e"},
-    {"RenderGolden_GpuReferenceBucket_262144_Dblflt", "1b62814c061a0f80"},
+    {"RenderGolden_GpuReferenceBucket_262144_Dblflt", "aad115d4f4dba249"},
     {"RenderGolden_GpuReferenceBucket_262144_Double", "a590b21058b320d5"},
     {"RenderGolden_GpuReferenceBucket_262144_Float", "922654ed7c75473e"},
-    {"RenderGolden_GpuReferenceBucket_32768_Dblflt", "1b62814c061a0f80"},
+    {"RenderGolden_GpuReferenceBucket_32768_Dblflt", "aad115d4f4dba249"},
     {"RenderGolden_GpuReferenceBucket_32768_Double", "a590b21058b320d5"},
     {"RenderGolden_GpuReferenceBucket_32768_Float", "922654ed7c75473e"},
-    {"RenderGolden_GpuReferenceBucket_4096_Dblflt", "1b62814c061a0f80"},
+    {"RenderGolden_GpuReferenceBucket_4096_Dblflt", "aad115d4f4dba249"},
     {"RenderGolden_GpuReferenceBucket_4096_Double", "a590b21058b320d5"},
     {"RenderGolden_GpuReferenceBucket_4096_Float", "922654ed7c75473e"},
-    {"RenderGolden_GpuReferenceBucket_512_Dblflt", "1b62814c061a0f80"},
+    {"RenderGolden_GpuReferenceBucket_512_Dblflt", "aad115d4f4dba249"},
     {"RenderGolden_GpuReferenceBucket_512_Double", "a590b21058b320d5"},
     {"RenderGolden_GpuReferenceBucket_512_Float", "922654ed7c75473e"},
-    {"RenderGolden_GpuReferenceBucket_524288_Dblflt", "1b62814c061a0f80"},
+    {"RenderGolden_GpuReferenceBucket_524288_Dblflt", "aad115d4f4dba249"},
     {"RenderGolden_GpuReferenceBucket_524288_Double", "a590b21058b320d5"},
     {"RenderGolden_GpuReferenceBucket_524288_Float", "922654ed7c75473e"},
-    {"RenderGolden_GpuReferenceBucket_65536_Dblflt", "1b62814c061a0f80"},
+    {"RenderGolden_GpuReferenceBucket_65536_Dblflt", "aad115d4f4dba249"},
     {"RenderGolden_GpuReferenceBucket_65536_Double", "a590b21058b320d5"},
     {"RenderGolden_GpuReferenceBucket_65536_Float", "922654ed7c75473e"},
-    {"RenderGolden_GpuReferenceBucket_8192_Dblflt", "1b62814c061a0f80"},
+    {"RenderGolden_GpuReferenceBucket_8192_Dblflt", "aad115d4f4dba249"},
     {"RenderGolden_GpuReferenceBucket_8192_Double", "a590b21058b320d5"},
     {"RenderGolden_GpuReferenceBucket_8192_Float", "922654ed7c75473e"},
     {"RenderGolden_GpuReference_GpuHDRx2x32PerturbedLAv2_View11_Bits32_Store0_Ref10_AA1_Step1_Comp20_"
@@ -3264,31 +3264,31 @@ inline constexpr std::array<GoldenChecksum, 2583> GoldenChecksums{{
      "3619b44004dd609b"},
     {"RenderGolden_Imagina_Cpu64PerturbedBLAV2HDR_View0_Bits64_Store0_Ref2_AA1_Step1_Comp20_LA0_"
      "Threads1_Load0_ViewEasy1.im_Imagina",
-     "28429533bdced930"},
+     "0ae2aa1674883196"},
     {"RenderGolden_Imagina_Cpu64PerturbedBLAV2HDR_View14_Bits64_Store0_Ref2_AA1_Step1_Comp20_LA0_"
      "Threads1_Load0_View14.im_Imagina",
-     "d7e7706e85183e28"},
+     "efc6f3f521bf6c82"},
     {"RenderGolden_Imagina_Cpu64PerturbedBLAV2HDR_View14_Bits64_Store0_Ref2_AA1_Step1_Comp20_LA0_"
      "Threads1_Load0_View14.im_Original",
-     "d7e7706e85183e28"},
+     "efc6f3f521bf6c82"},
     {"RenderGolden_Imagina_Cpu64PerturbedBLAV2HDR_View15_Bits64_Store0_Ref2_AA1_Step1_Comp20_LA0_"
      "Threads1_Load0_View15.im_Imagina",
-     "4b8974bac4b9d79f"},
+     "91963853ccb2e589"},
     {"RenderGolden_Imagina_Cpu64PerturbedBLAV2HDR_View15_Bits64_Store0_Ref2_AA1_Step1_Comp20_LA0_"
      "Threads1_Load0_View15.im_Original",
-     "4b8974bac4b9d79f"},
+     "91963853ccb2e589"},
     {"RenderGolden_Imagina_Cpu64PerturbedBLAV2HDR_View19_Bits64_Store0_Ref2_AA1_Step1_Comp20_LA0_"
      "Threads1_Load0_View19.im_Imagina",
-     "5919d354046a8f96"},
+     "1fc91b441bfe10b4"},
     {"RenderGolden_Imagina_Cpu64PerturbedBLAV2HDR_View19_Bits64_Store0_Ref2_AA1_Step1_Comp20_LA0_"
      "Threads1_Load0_View19.im_Original",
-     "5919d354046a8f96"},
+     "1fc91b441bfe10b4"},
     {"RenderGolden_Imagina_Cpu64PerturbedBLAV2HDR_View5_Bits64_Store0_Ref2_AA1_Step1_Comp20_LA0_"
      "Threads1_Load0_View5.im_Imagina",
-     "88184a0787aa341c"},
+     "f18753ed4cfdc552"},
     {"RenderGolden_Imagina_Cpu64PerturbedBLAV2HDR_View5_Bits64_Store0_Ref2_AA1_Step1_Comp20_LA0_"
      "Threads1_Load0_View5.im_Original",
-     "88184a0787aa341c"},
+     "f18753ed4cfdc552"},
     {"RenderGolden_Imagina_GpuHDRx64PerturbedLAv2_View0_Bits64_Store0_Ref2_AA1_Step1_Comp20_LA0_"
      "Threads1_Load0_View0.im_Imagina",
      "191a9f91f59489d5"},
@@ -3297,94 +3297,94 @@ inline constexpr std::array<GoldenChecksum, 2583> GoldenChecksums{{
      "3619b44004dd609b"},
     {"RenderGolden_Imagina_GpuHDRx64PerturbedLAv2_View0_Bits64_Store0_Ref2_AA1_Step1_Comp20_LA0_"
      "Threads1_Load0_ViewEasy1.im_Imagina",
-     "28429533bdced930"},
+     "0ae2aa1674883196"},
     {"RenderGolden_Imagina_GpuHDRx64PerturbedLAv2_View14_Bits64_Store0_Ref2_AA1_Step1_Comp20_LA0_"
      "Threads1_Load0_View14.im_Imagina",
-     "99bcdaa7ba84902f"},
+     "6e641cb85a606b5e"},
     {"RenderGolden_Imagina_GpuHDRx64PerturbedLAv2_View14_Bits64_Store0_Ref2_AA1_Step1_Comp20_LA0_"
      "Threads1_Load0_View14.im_Original",
-     "99bcdaa7ba84902f"},
+     "6e641cb85a606b5e"},
     {"RenderGolden_Imagina_GpuHDRx64PerturbedLAv2_View15_Bits64_Store0_Ref2_AA1_Step1_Comp20_LA0_"
      "Threads1_Load0_View15.im_Imagina",
-     "af75e2dbaf0125db"},
+     "ad6232cf8b557ee8"},
     {"RenderGolden_Imagina_GpuHDRx64PerturbedLAv2_View15_Bits64_Store0_Ref2_AA1_Step1_Comp20_LA0_"
      "Threads1_Load0_View15.im_Original",
-     "af75e2dbaf0125db"},
+     "ad6232cf8b557ee8"},
     {"RenderGolden_Imagina_GpuHDRx64PerturbedLAv2_View19_Bits64_Store0_Ref2_AA1_Step1_Comp20_LA0_"
      "Threads1_Load0_View19.im_Imagina",
-     "8eecb811338bf7fa"},
+     "1e31128feb296a64"},
     {"RenderGolden_Imagina_GpuHDRx64PerturbedLAv2_View19_Bits64_Store0_Ref2_AA1_Step1_Comp20_LA0_"
      "Threads1_Load0_View19.im_Original",
-     "8eecb811338bf7fa"},
+     "1e31128feb296a64"},
     {"RenderGolden_Imagina_GpuHDRx64PerturbedLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp20_LA0_"
      "Threads1_Load0_View5.im_Imagina",
-     "b54792044177e79d"},
+     "f25b656a1dcda6e2"},
     {"RenderGolden_Imagina_GpuHDRx64PerturbedLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp20_LA0_"
      "Threads1_Load0_View5.im_Original",
-     "b54792044177e79d"},
+     "f25b656a1dcda6e2"},
     {"RenderGolden_LASettings_Cpu64PerturbedBLAV2HDR_View5_Bits64_Store0_Ref2_AA1_Step1_Comp20_LA0_"
      "Threads0_Load0",
-     "88184a0787aa341c"},
+     "f18753ed4cfdc552"},
     {"RenderGolden_LASettings_Cpu64PerturbedBLAV2HDR_View5_Bits64_Store0_Ref2_AA1_Step1_Comp20_LA0_"
      "Threads1_Load0",
-     "88184a0787aa341c"},
+     "f18753ed4cfdc552"},
     {"RenderGolden_LASettings_Cpu64PerturbedBLAV2HDR_View5_Bits64_Store0_Ref2_AA1_Step1_Comp20_LA1_"
      "Threads0_Load0",
-     "0a1bb8834167596c"},
+     "bd1affe9e521cb0c"},
     {"RenderGolden_LASettings_Cpu64PerturbedBLAV2HDR_View5_Bits64_Store0_Ref2_AA1_Step1_Comp20_LA1_"
      "Threads1_Load0",
-     "0a1bb8834167596c"},
+     "bd1affe9e521cb0c"},
     {"RenderGolden_LASettings_Cpu64PerturbedBLAV2HDR_View5_Bits64_Store0_Ref2_AA1_Step1_Comp20_LA2_"
      "Threads0_Load0",
-     "85c56b126c17d952"},
+     "55a9e2bcced7780e"},
     {"RenderGolden_LASettings_Cpu64PerturbedBLAV2HDR_View5_Bits64_Store0_Ref2_AA1_Step1_Comp20_LA2_"
      "Threads1_Load0",
-     "85c56b126c17d952"},
+     "55a9e2bcced7780e"},
     {"RenderGolden_Legacy_view0-cpu64", "8eee9f298276208d"},
     {"RenderGolden_Legacy_view0-cpu64-aa4", "ccb0a5811b8c13b8"},
     {"RenderGolden_Legacy_view0-cpuhdr", "accf6b90d46ad55e"},
     {"RenderGolden_Legacy_view0-cpuhdr64", "8eee9f298276208d"},
     {"RenderGolden_Legacy_view1-cpu-bla", "408ab08e4feb17f1"},
     {"RenderGolden_Legacy_view5-cpu-bla-v2", "00579b31ca3aa41e"},
-    {"RenderGolden_Legacy_view5-cpu-perturbed-bla", "b7221b9cad319c8f"},
+    {"RenderGolden_Legacy_view5-cpu-perturbed-bla", "b8958892c2b0d55f"},
     {"RenderGolden_Legacy_view5-cpu32-bla-hdr", "8e2e1d1730c2e8f4"},
     {"RenderGolden_Legacy_view5-cpu32-rc-bla-v2", "3a8313703a7428b6"},
-    {"RenderGolden_Legacy_view5-cpu64-bla-hdr", "f64dad356c7780ba"},
-    {"RenderGolden_Legacy_view5-cpu64-bla-v2", "88184a0787aa341c"},
-    {"RenderGolden_Legacy_view5-cpu64-rc-bla-v2", "2258571d542f1530"},
+    {"RenderGolden_Legacy_view5-cpu64-bla-hdr", "5f7b1eeed1f319df"},
+    {"RenderGolden_Legacy_view5-cpu64-bla-v2", "f18753ed4cfdc552"},
+    {"RenderGolden_Legacy_view5-cpu64-rc-bla-v2", "bc73c4a814fc6a7c"},
     {"RenderGolden_OutputPaths_Dotted", "c86d7f6e0cc3ae67"},
     {"RenderGolden_OutputPaths_Extension", "c86d7f6e0cc3ae67"},
     {"RenderGolden_OutputPaths_Unicode", "c86d7f6e0cc3ae67"},
     {"RenderGolden_PerturbedPerturb_Gpu1x64PerturbedLAv2_View14_Bits32_Store0_Ref7_AA4_Step1_Comp20_LA0_"
      "Threads1_Load0_HdrOriginal",
-     "682dc236b6847859"},
+     "1fa0eb9033cce142"},
     {"RenderGolden_PerturbedPerturb_Gpu1x64PerturbedLAv2_View14_Bits32_Store0_Ref7_AA4_Step1_Comp20_LA0_"
      "Threads1_Load0_HdrPerturbed",
-     "874dffe0b36db093"},
+     "f6f1e3f7837393a8"},
     {"RenderGolden_PerturbedPerturb_Gpu1x64PerturbedRCLAv2_View14_Bits32_Store0_Ref7_AA4_Step1_Comp20_"
      "LA0_Threads1_Load0_HdrOriginal",
-     "a0e5c1fe48259c39"},
+     "8c9822a941c232fb"},
     {"RenderGolden_PerturbedPerturb_Gpu1x64PerturbedRCLAv2_View14_Bits32_Store0_Ref7_AA4_Step1_Comp20_"
      "LA0_Threads1_Load0_HdrPerturbed",
-     "243613e19e2f739d"},
+     "01331a8d27531088"},
     {"RenderGolden_PerturbedPerturb_GpuHDRx2x32PerturbedLAv2_View14_Bits32_Store0_Ref7_AA4_Step1_Comp20_"
      "LA0_Threads1_Load0_Original",
-     "3d3c8d3abd797329"},
+     "fd505ffc95e11e4e"},
     {"RenderGolden_PerturbedPerturb_GpuHDRx2x32PerturbedLAv2_View14_Bits32_Store0_Ref7_AA4_Step1_Comp20_"
      "LA0_Threads1_Load0_Perturbed",
-     "09768f6ee087b664"},
+     "f6f1e3f7837393a8"},
     {"RenderGolden_PerturbedPerturb_GpuHDRx2x32PerturbedRCLAv2_View14_Bits32_Store0_Ref7_AA4_Step1_"
      "Comp20_LA0_Threads1_Load0_Original",
-     "0a290b8c0836a81c"},
+     "80e2d6b4667c6f51"},
     {"RenderGolden_PerturbedPerturb_GpuHDRx2x32PerturbedRCLAv2_View14_Bits32_Store0_Ref7_AA4_Step1_"
      "Comp20_LA0_Threads1_Load0_Perturbed",
-     "76d85a86b8905c2c"},
+     "8d89c1fbcd0753ba"},
     {"RenderGolden_PerturbedPerturb_GpuHDRx32PerturbedLAv2_View14_Bits32_Store0_Ref7_AA4_Step1_Comp20_"
      "LA0_Threads1_Load0_Original",
-     "40d26a28bfb5f74b"},
+     "e5b3173ca881816e"},
     {"RenderGolden_PerturbedPerturb_GpuHDRx32PerturbedLAv2_View14_Bits32_Store0_Ref7_AA4_Step1_Comp20_"
      "LA0_Threads1_Load0_Perturbed",
-     "84295ea9f4ebf930"},
+     "f35e89341f8da668"},
     {"RenderGolden_PerturbedPerturb_GpuHDRx32PerturbedRCLAv2_View14_Bits32_Store0_Ref7_AA4_Step1_Comp20_"
      "LA0_Threads1_Load0_Original",
      "b98812440c0f422c"},
@@ -3393,16 +3393,16 @@ inline constexpr std::array<GoldenChecksum, 2583> GoldenChecksums{{
      "04e60d1e78c35cb1"},
     {"RenderGolden_PerturbedPerturb_GpuHDRx64PerturbedLAv2_View14_Bits32_Store0_Ref7_AA4_Step1_Comp20_"
      "LA0_Threads1_Load0_Original",
-     "682dc236b6847859"},
+     "1fa0eb9033cce142"},
     {"RenderGolden_PerturbedPerturb_GpuHDRx64PerturbedLAv2_View14_Bits32_Store0_Ref7_AA4_Step1_Comp20_"
      "LA0_Threads1_Load0_Perturbed",
-     "874dffe0b36db093"},
+     "f6f1e3f7837393a8"},
     {"RenderGolden_PerturbedPerturb_GpuHDRx64PerturbedRCLAv2_View14_Bits32_Store0_Ref7_AA4_Step1_Comp20_"
      "LA0_Threads1_Load0_Original",
-     "a0e5c1fe48259c39"},
+     "8c9822a941c232fb"},
     {"RenderGolden_PerturbedPerturb_GpuHDRx64PerturbedRCLAv2_View14_Bits32_Store0_Ref7_AA4_Step1_Comp20_"
      "LA0_Threads1_Load0_Perturbed",
-     "243613e19e2f739d"},
+     "01331a8d27531088"},
     {"RenderGolden_Precision_Gpu1x32_View0_Bits32_Store0_Ref2_AA1_Step16_Comp20_LA0_Threads1_Load0",
      "9c640c5cc55d01c8"},
     {"RenderGolden_Precision_Gpu1x32_View0_Bits32_Store0_Ref2_AA1_Step1_Comp20_LA0_Threads1_Load0",
@@ -3469,100 +3469,100 @@ inline constexpr std::array<GoldenChecksum, 2583> GoldenChecksums{{
      "7ff6acbff23743bd"},
     {"RenderGolden_ReferenceBackend_Cpu64PerturbedBLAV2HDR_View5_Bits32_Store0_Ref0_AA1_Step1_Comp20_"
      "LA0_Threads1_Load0",
-     "331fb878ae2fc4ce"},
+     "d42a880126d34d24"},
     {"RenderGolden_ReferenceBackend_Cpu64PerturbedBLAV2HDR_View5_Bits32_Store0_Ref10_AA1_Step1_Comp20_"
      "LA0_Threads1_Load0",
-     "f54bf88bfb103b50"},
+     "f18753ed4cfdc552"},
     {"RenderGolden_ReferenceBackend_Cpu64PerturbedBLAV2HDR_View5_Bits32_Store0_Ref11_AA1_Step1_Comp20_"
      "LA0_Threads1_Load0",
-     "88184a0787aa341c"},
+     "f18753ed4cfdc552"},
     {"RenderGolden_ReferenceBackend_Cpu64PerturbedBLAV2HDR_View5_Bits32_Store0_Ref1_AA1_Step1_Comp20_"
      "LA0_Threads1_Load0",
-     "331fb878ae2fc4ce"},
+     "d42a880126d34d24"},
     {"RenderGolden_ReferenceBackend_Cpu64PerturbedBLAV2HDR_View5_Bits32_Store0_Ref2_AA1_Step1_Comp20_"
      "LA0_Threads1_Load0",
-     "88184a0787aa341c"},
+     "f18753ed4cfdc552"},
     {"RenderGolden_ReferenceBackend_Cpu64PerturbedBLAV2HDR_View5_Bits32_Store0_Ref3_AA1_Step1_Comp20_"
      "LA0_Threads1_Load0",
-     "88184a0787aa341c"},
+     "f18753ed4cfdc552"},
     {"RenderGolden_ReferenceBackend_Cpu64PerturbedBLAV2HDR_View5_Bits32_Store0_Ref4_AA1_Step1_Comp20_"
      "LA0_Threads1_Load0",
-     "88184a0787aa341c"},
+     "f18753ed4cfdc552"},
     {"RenderGolden_ReferenceBackend_Cpu64PerturbedBLAV2HDR_View5_Bits32_Store0_Ref4_AA1_Step1_Comp20_"
      "LA0_Threads1_Load0_ReusedAfterZoom",
-     "1c574576a8406fd3"},
+     "6262eab8990aff61"},
     {"RenderGolden_ReferenceBackend_Cpu64PerturbedBLAV2HDR_View5_Bits32_Store0_Ref5_AA1_Step1_Comp20_"
      "LA0_Threads1_Load0",
-     "88184a0787aa341c"},
+     "f18753ed4cfdc552"},
     {"RenderGolden_ReferenceBackend_Cpu64PerturbedBLAV2HDR_View5_Bits32_Store0_Ref5_AA1_Step1_Comp20_"
      "LA0_Threads1_Load0_ReusedAfterZoom",
-     "1c574576a8406fd3"},
+     "6262eab8990aff61"},
     {"RenderGolden_ReferenceBackend_Cpu64PerturbedBLAV2HDR_View5_Bits32_Store0_Ref6_AA1_Step1_Comp20_"
      "LA0_Threads1_Load0",
-     "88184a0787aa341c"},
+     "f18753ed4cfdc552"},
     {"RenderGolden_ReferenceBackend_Cpu64PerturbedBLAV2HDR_View5_Bits32_Store0_Ref6_AA1_Step1_Comp20_"
      "LA0_Threads1_Load0_ReusedAfterZoom",
-     "1c574576a8406fd3"},
+     "6262eab8990aff61"},
     {"RenderGolden_ReferenceBackend_Cpu64PerturbedBLAV2HDR_View5_Bits32_Store0_Ref7_AA1_Step1_Comp20_"
      "LA0_Threads1_Load0",
-     "88184a0787aa341c"},
+     "f18753ed4cfdc552"},
     {"RenderGolden_ReferenceBackend_Cpu64PerturbedBLAV2HDR_View5_Bits32_Store0_Ref7_AA1_Step1_Comp20_"
      "LA0_Threads1_Load0_ReusedAfterZoom",
-     "1c574576a8406fd3"},
+     "6262eab8990aff61"},
     {"RenderGolden_ReferenceBackend_Cpu64PerturbedBLAV2HDR_View5_Bits32_Store0_Ref8_AA1_Step1_Comp20_"
      "LA0_Threads1_Load0",
      "INCOMPLETE"},
     {"RenderGolden_ReferenceBackend_Cpu64PerturbedBLAV2HDR_View5_Bits32_Store0_Ref9_AA1_Step1_Comp20_"
      "LA0_Threads1_Load0",
-     "88184a0787aa341c"},
+     "f18753ed4cfdc552"},
     {"RenderGolden_ReferenceBackend_Cpu64PerturbedBLAV2HDR_View5_Bits64_Store0_Ref0_AA1_Step1_Comp20_"
      "LA0_Threads1_Load0",
-     "331fb878ae2fc4ce"},
+     "d42a880126d34d24"},
     {"RenderGolden_ReferenceBackend_Cpu64PerturbedBLAV2HDR_View5_Bits64_Store0_Ref10_AA1_Step1_Comp20_"
      "LA0_Threads1_Load0",
-     "f54bf88bfb103b50"},
+     "f18753ed4cfdc552"},
     {"RenderGolden_ReferenceBackend_Cpu64PerturbedBLAV2HDR_View5_Bits64_Store0_Ref11_AA1_Step1_Comp20_"
      "LA0_Threads1_Load0",
-     "88184a0787aa341c"},
+     "f18753ed4cfdc552"},
     {"RenderGolden_ReferenceBackend_Cpu64PerturbedBLAV2HDR_View5_Bits64_Store0_Ref1_AA1_Step1_Comp20_"
      "LA0_Threads1_Load0",
-     "331fb878ae2fc4ce"},
+     "d42a880126d34d24"},
     {"RenderGolden_ReferenceBackend_Cpu64PerturbedBLAV2HDR_View5_Bits64_Store0_Ref2_AA1_Step1_Comp20_"
      "LA0_Threads1_Load0",
-     "88184a0787aa341c"},
+     "f18753ed4cfdc552"},
     {"RenderGolden_ReferenceBackend_Cpu64PerturbedBLAV2HDR_View5_Bits64_Store0_Ref3_AA1_Step1_Comp20_"
      "LA0_Threads1_Load0",
-     "88184a0787aa341c"},
+     "f18753ed4cfdc552"},
     {"RenderGolden_ReferenceBackend_Cpu64PerturbedBLAV2HDR_View5_Bits64_Store0_Ref4_AA1_Step1_Comp20_"
      "LA0_Threads1_Load0",
-     "88184a0787aa341c"},
+     "f18753ed4cfdc552"},
     {"RenderGolden_ReferenceBackend_Cpu64PerturbedBLAV2HDR_View5_Bits64_Store0_Ref4_AA1_Step1_Comp20_"
      "LA0_Threads1_Load0_ReusedAfterZoom",
-     "1c574576a8406fd3"},
+     "6262eab8990aff61"},
     {"RenderGolden_ReferenceBackend_Cpu64PerturbedBLAV2HDR_View5_Bits64_Store0_Ref5_AA1_Step1_Comp20_"
      "LA0_Threads1_Load0",
-     "88184a0787aa341c"},
+     "f18753ed4cfdc552"},
     {"RenderGolden_ReferenceBackend_Cpu64PerturbedBLAV2HDR_View5_Bits64_Store0_Ref5_AA1_Step1_Comp20_"
      "LA0_Threads1_Load0_ReusedAfterZoom",
-     "1c574576a8406fd3"},
+     "6262eab8990aff61"},
     {"RenderGolden_ReferenceBackend_Cpu64PerturbedBLAV2HDR_View5_Bits64_Store0_Ref6_AA1_Step1_Comp20_"
      "LA0_Threads1_Load0",
-     "88184a0787aa341c"},
+     "f18753ed4cfdc552"},
     {"RenderGolden_ReferenceBackend_Cpu64PerturbedBLAV2HDR_View5_Bits64_Store0_Ref6_AA1_Step1_Comp20_"
      "LA0_Threads1_Load0_ReusedAfterZoom",
-     "1c574576a8406fd3"},
+     "6262eab8990aff61"},
     {"RenderGolden_ReferenceBackend_Cpu64PerturbedBLAV2HDR_View5_Bits64_Store0_Ref7_AA1_Step1_Comp20_"
      "LA0_Threads1_Load0",
-     "88184a0787aa341c"},
+     "f18753ed4cfdc552"},
     {"RenderGolden_ReferenceBackend_Cpu64PerturbedBLAV2HDR_View5_Bits64_Store0_Ref7_AA1_Step1_Comp20_"
      "LA0_Threads1_Load0_ReusedAfterZoom",
-     "1c574576a8406fd3"},
+     "6262eab8990aff61"},
     {"RenderGolden_ReferenceBackend_Cpu64PerturbedBLAV2HDR_View5_Bits64_Store0_Ref8_AA1_Step1_Comp20_"
      "LA0_Threads1_Load0",
      "INCOMPLETE"},
     {"RenderGolden_ReferenceBackend_Cpu64PerturbedBLAV2HDR_View5_Bits64_Store0_Ref9_AA1_Step1_Comp20_"
      "LA0_Threads1_Load0",
-     "88184a0787aa341c"},
+     "f18753ed4cfdc552"},
     {"RenderGolden_ReferenceSave_Gpu1x32_View0_Bits64_Store0_Ref2_AA1_Step1_Comp20_LA0_Threads1_Load0_"
      "Decompressed",
      "ad1e24a1ba6ae5e8"},
@@ -3607,19 +3607,19 @@ inline constexpr std::array<GoldenChecksum, 2583> GoldenChecksums{{
      "INCOMPLETE"},
     {"RenderGolden_ReferenceSave_Gpu1x64PerturbedLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp20_LA0_"
      "Threads1_Load0_Decompressed",
-     "f76cb61610eb1f8d"},
+     "5fca6716df6869d3"},
     {"RenderGolden_ReferenceSave_Gpu1x64PerturbedLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp20_LA0_"
      "Threads1_Load0_Original",
-     "c070612cfacbdc58"},
+     "0e396d17f0cddb94"},
     {"RenderGolden_ReferenceSave_Gpu1x64PerturbedLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp20_LA0_"
      "Threads1_Load0_Reset",
      "2547a04ce83b3c97"},
     {"RenderGolden_ReferenceSave_Gpu1x64PerturbedLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp20_LA0_"
      "Threads1_Load1_Decompressed",
-     "cffcdc91b1d8c869"},
+     "729d575616f63189"},
     {"RenderGolden_ReferenceSave_Gpu1x64PerturbedLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp20_LA0_"
      "Threads1_Load1_Original",
-     "c070612cfacbdc58"},
+     "0e396d17f0cddb94"},
     {"RenderGolden_ReferenceSave_Gpu1x64PerturbedLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp20_LA0_"
      "Threads1_Load1_Reset",
      "2547a04ce83b3c97"},
@@ -3649,19 +3649,19 @@ inline constexpr std::array<GoldenChecksum, 2583> GoldenChecksums{{
      "INCOMPLETE"},
     {"RenderGolden_ReferenceSave_Gpu1x64PerturbedRCLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp20_LA0_"
      "Threads1_Load0_Decompressed",
-     "a1af5bda205c87ec"},
+     "830d2eff1c48793f"},
     {"RenderGolden_ReferenceSave_Gpu1x64PerturbedRCLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp20_LA0_"
      "Threads1_Load0_Original",
-     "1fa413faf41d1adb"},
+     "77723762b1110d13"},
     {"RenderGolden_ReferenceSave_Gpu1x64PerturbedRCLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp20_LA0_"
      "Threads1_Load0_Reset",
      "2547a04ce83b3c97"},
     {"RenderGolden_ReferenceSave_Gpu1x64PerturbedRCLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp20_LA0_"
      "Threads1_Load1_Decompressed",
-     "cffcdc91b1d8c869"},
+     "729d575616f63189"},
     {"RenderGolden_ReferenceSave_Gpu1x64PerturbedRCLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp20_LA0_"
      "Threads1_Load1_Original",
-     "1fa413faf41d1adb"},
+     "77723762b1110d13"},
     {"RenderGolden_ReferenceSave_Gpu1x64PerturbedRCLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp20_LA0_"
      "Threads1_Load1_Reset",
      "2547a04ce83b3c97"},
@@ -3727,22 +3727,22 @@ inline constexpr std::array<GoldenChecksum, 2583> GoldenChecksums{{
      "INCOMPLETE"},
     {"RenderGolden_ReferenceSave_GpuHDRx2x32PerturbedLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp20_LA0_"
      "Threads1_Load0_Decompressed",
-     "298011e376f5f008"},
+     "3eb04d6471d5ed50"},
     {"RenderGolden_ReferenceSave_GpuHDRx2x32PerturbedLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp20_LA0_"
      "Threads1_Load0_Original",
-     "0220515bd48fb457"},
+     "9198461d26362b20"},
     {"RenderGolden_ReferenceSave_GpuHDRx2x32PerturbedLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp20_LA0_"
      "Threads1_Load0_Reset",
-     "923206ca3ec2d82f"},
+     "edbdf54e3a370ec6"},
     {"RenderGolden_ReferenceSave_GpuHDRx2x32PerturbedLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp20_LA0_"
      "Threads1_Load1_Decompressed",
-     "dac5ee49a680f65a"},
+     "85e1e5033f7e4bf3"},
     {"RenderGolden_ReferenceSave_GpuHDRx2x32PerturbedLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp20_LA0_"
      "Threads1_Load1_Original",
-     "0220515bd48fb457"},
+     "9198461d26362b20"},
     {"RenderGolden_ReferenceSave_GpuHDRx2x32PerturbedLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp20_LA0_"
      "Threads1_Load1_Reset",
-     "923206ca3ec2d82f"},
+     "edbdf54e3a370ec6"},
     {"RenderGolden_ReferenceSave_GpuHDRx2x32PerturbedRCLAv2_View0_Bits64_Store0_Ref2_AA1_Step1_Comp20_"
      "LA0_Threads1_Load0_Decompressed",
      "923206ca3ec2d82f"},
@@ -3769,22 +3769,22 @@ inline constexpr std::array<GoldenChecksum, 2583> GoldenChecksums{{
      "INCOMPLETE"},
     {"RenderGolden_ReferenceSave_GpuHDRx2x32PerturbedRCLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp20_"
      "LA0_Threads1_Load0_Decompressed",
-     "914b7e0b73ed76d4"},
+     "32380f51f4e7dc9a"},
     {"RenderGolden_ReferenceSave_GpuHDRx2x32PerturbedRCLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp20_"
      "LA0_Threads1_Load0_Original",
-     "71f6b67971b82661"},
+     "14f27b6ec093a2fa"},
     {"RenderGolden_ReferenceSave_GpuHDRx2x32PerturbedRCLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp20_"
      "LA0_Threads1_Load0_Reset",
-     "923206ca3ec2d82f"},
+     "edbdf54e3a370ec6"},
     {"RenderGolden_ReferenceSave_GpuHDRx2x32PerturbedRCLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp20_"
      "LA0_Threads1_Load1_Decompressed",
-     "dac5ee49a680f65a"},
+     "85e1e5033f7e4bf3"},
     {"RenderGolden_ReferenceSave_GpuHDRx2x32PerturbedRCLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp20_"
      "LA0_Threads1_Load1_Original",
-     "71f6b67971b82661"},
+     "14f27b6ec093a2fa"},
     {"RenderGolden_ReferenceSave_GpuHDRx2x32PerturbedRCLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp20_"
      "LA0_Threads1_Load1_Reset",
-     "923206ca3ec2d82f"},
+     "edbdf54e3a370ec6"},
     {"RenderGolden_ReferenceSave_GpuHDRx32PerturbedLAv2_View0_Bits64_Store0_Ref2_AA1_Step1_Comp20_LA0_"
      "Threads1_Load0_Decompressed",
      "43fdb635f9fe669c"},
@@ -3985,55 +3985,55 @@ inline constexpr std::array<GoldenChecksum, 2583> GoldenChecksums{{
      "INCOMPLETE"},
     {"RenderGolden_ReferenceSave_GpuHDRx64PerturbedLAv2_View13_Bits64_Store0_Ref2_AA1_Step1_Comp20_LA0_"
      "Threads1_Load0_Decompressed",
-     "cf31dd23a853f666"},
+     "38c6ede0cade053e"},
     {"RenderGolden_ReferenceSave_GpuHDRx64PerturbedLAv2_View13_Bits64_Store0_Ref2_AA1_Step1_Comp20_LA0_"
      "Threads1_Load0_Original",
-     "4b8bcaa0e588e781"},
+     "cf6fdd9321071cd3"},
     {"RenderGolden_ReferenceSave_GpuHDRx64PerturbedLAv2_View13_Bits64_Store0_Ref2_AA1_Step1_Comp20_LA0_"
      "Threads1_Load0_Reset",
      "3619b44004dd609b"},
     {"RenderGolden_ReferenceSave_GpuHDRx64PerturbedLAv2_View13_Bits64_Store0_Ref2_AA1_Step1_Comp20_LA0_"
      "Threads1_Load1_Decompressed",
-     "26d04868d5b66334"},
+     "0ea73433bcbf87b8"},
     {"RenderGolden_ReferenceSave_GpuHDRx64PerturbedLAv2_View13_Bits64_Store0_Ref2_AA1_Step1_Comp20_LA0_"
      "Threads1_Load1_Original",
-     "4b8bcaa0e588e781"},
+     "cf6fdd9321071cd3"},
     {"RenderGolden_ReferenceSave_GpuHDRx64PerturbedLAv2_View13_Bits64_Store0_Ref2_AA1_Step1_Comp20_LA0_"
      "Threads1_Load1_Reset",
      "3619b44004dd609b"},
     {"RenderGolden_ReferenceSave_GpuHDRx64PerturbedLAv2_View14_Bits64_Store0_Ref2_AA1_Step1_Comp20_LA0_"
      "Threads1_Load0_Decompressed",
-     "049a9b6887446f21"},
+     "95a57a7d18628240"},
     {"RenderGolden_ReferenceSave_GpuHDRx64PerturbedLAv2_View14_Bits64_Store0_Ref2_AA1_Step1_Comp20_LA0_"
      "Threads1_Load0_Original",
-     "99bcdaa7ba84902f"},
+     "6e641cb85a606b5e"},
     {"RenderGolden_ReferenceSave_GpuHDRx64PerturbedLAv2_View14_Bits64_Store0_Ref2_AA1_Step1_Comp20_LA0_"
      "Threads1_Load0_Reset",
      "3619b44004dd609b"},
     {"RenderGolden_ReferenceSave_GpuHDRx64PerturbedLAv2_View14_Bits64_Store0_Ref2_AA1_Step1_Comp20_LA0_"
      "Threads1_Load1_Decompressed",
-     "768437c1bfb205b0"},
+     "e1d04abb14ebea77"},
     {"RenderGolden_ReferenceSave_GpuHDRx64PerturbedLAv2_View14_Bits64_Store0_Ref2_AA1_Step1_Comp20_LA0_"
      "Threads1_Load1_Original",
-     "99bcdaa7ba84902f"},
+     "6e641cb85a606b5e"},
     {"RenderGolden_ReferenceSave_GpuHDRx64PerturbedLAv2_View14_Bits64_Store0_Ref2_AA1_Step1_Comp20_LA0_"
      "Threads1_Load1_Reset",
      "3619b44004dd609b"},
     {"RenderGolden_ReferenceSave_GpuHDRx64PerturbedLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp20_LA0_"
      "Threads1_Load0_Decompressed",
-     "30606c0ba2f9d232"},
+     "958a3cc8cf728c67"},
     {"RenderGolden_ReferenceSave_GpuHDRx64PerturbedLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp20_LA0_"
      "Threads1_Load0_Original",
-     "b54792044177e79d"},
+     "f25b656a1dcda6e2"},
     {"RenderGolden_ReferenceSave_GpuHDRx64PerturbedLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp20_LA0_"
      "Threads1_Load0_Reset",
      "3619b44004dd609b"},
     {"RenderGolden_ReferenceSave_GpuHDRx64PerturbedLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp20_LA0_"
      "Threads1_Load1_Decompressed",
-     "dac5ee49a680f65a"},
+     "85e1e5033f7e4bf3"},
     {"RenderGolden_ReferenceSave_GpuHDRx64PerturbedLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp20_LA0_"
      "Threads1_Load1_Original",
-     "b54792044177e79d"},
+     "f25b656a1dcda6e2"},
     {"RenderGolden_ReferenceSave_GpuHDRx64PerturbedLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp20_LA0_"
      "Threads1_Load1_Reset",
      "3619b44004dd609b"},
@@ -4063,55 +4063,55 @@ inline constexpr std::array<GoldenChecksum, 2583> GoldenChecksums{{
      "INCOMPLETE"},
     {"RenderGolden_ReferenceSave_GpuHDRx64PerturbedRCLAv2_View13_Bits64_Store0_Ref2_AA1_Step1_Comp20_"
      "LA0_Threads1_Load0_Decompressed",
-     "bb808060787674e8"},
+     "eb616349687af264"},
     {"RenderGolden_ReferenceSave_GpuHDRx64PerturbedRCLAv2_View13_Bits64_Store0_Ref2_AA1_Step1_Comp20_"
      "LA0_Threads1_Load0_Original",
-     "215093184f204f7a"},
+     "6a28e99099d0dc7e"},
     {"RenderGolden_ReferenceSave_GpuHDRx64PerturbedRCLAv2_View13_Bits64_Store0_Ref2_AA1_Step1_Comp20_"
      "LA0_Threads1_Load0_Reset",
      "3619b44004dd609b"},
     {"RenderGolden_ReferenceSave_GpuHDRx64PerturbedRCLAv2_View13_Bits64_Store0_Ref2_AA1_Step1_Comp20_"
      "LA0_Threads1_Load1_Decompressed",
-     "26d04868d5b66334"},
+     "0ea73433bcbf87b8"},
     {"RenderGolden_ReferenceSave_GpuHDRx64PerturbedRCLAv2_View13_Bits64_Store0_Ref2_AA1_Step1_Comp20_"
      "LA0_Threads1_Load1_Original",
-     "215093184f204f7a"},
+     "6a28e99099d0dc7e"},
     {"RenderGolden_ReferenceSave_GpuHDRx64PerturbedRCLAv2_View13_Bits64_Store0_Ref2_AA1_Step1_Comp20_"
      "LA0_Threads1_Load1_Reset",
      "3619b44004dd609b"},
     {"RenderGolden_ReferenceSave_GpuHDRx64PerturbedRCLAv2_View14_Bits64_Store0_Ref2_AA1_Step1_Comp20_"
      "LA0_Threads1_Load0_Decompressed",
-     "f0623e4ebca58c8f"},
+     "bc5959f29e58655d"},
     {"RenderGolden_ReferenceSave_GpuHDRx64PerturbedRCLAv2_View14_Bits64_Store0_Ref2_AA1_Step1_Comp20_"
      "LA0_Threads1_Load0_Original",
-     "fd6c597e30cbe569"},
+     "87cf54e9cd86de39"},
     {"RenderGolden_ReferenceSave_GpuHDRx64PerturbedRCLAv2_View14_Bits64_Store0_Ref2_AA1_Step1_Comp20_"
      "LA0_Threads1_Load0_Reset",
      "3619b44004dd609b"},
     {"RenderGolden_ReferenceSave_GpuHDRx64PerturbedRCLAv2_View14_Bits64_Store0_Ref2_AA1_Step1_Comp20_"
      "LA0_Threads1_Load1_Decompressed",
-     "768437c1bfb205b0"},
+     "e1d04abb14ebea77"},
     {"RenderGolden_ReferenceSave_GpuHDRx64PerturbedRCLAv2_View14_Bits64_Store0_Ref2_AA1_Step1_Comp20_"
      "LA0_Threads1_Load1_Original",
-     "fd6c597e30cbe569"},
+     "87cf54e9cd86de39"},
     {"RenderGolden_ReferenceSave_GpuHDRx64PerturbedRCLAv2_View14_Bits64_Store0_Ref2_AA1_Step1_Comp20_"
      "LA0_Threads1_Load1_Reset",
      "3619b44004dd609b"},
     {"RenderGolden_ReferenceSave_GpuHDRx64PerturbedRCLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp20_LA0_"
      "Threads1_Load0_Decompressed",
-     "b8cdac7b8d24ce4e"},
+     "2c73ce7c3bb18877"},
     {"RenderGolden_ReferenceSave_GpuHDRx64PerturbedRCLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp20_LA0_"
      "Threads1_Load0_Original",
-     "9211fe184df1729e"},
+     "86e5065d51aff01b"},
     {"RenderGolden_ReferenceSave_GpuHDRx64PerturbedRCLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp20_LA0_"
      "Threads1_Load0_Reset",
      "3619b44004dd609b"},
     {"RenderGolden_ReferenceSave_GpuHDRx64PerturbedRCLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp20_LA0_"
      "Threads1_Load1_Decompressed",
-     "dac5ee49a680f65a"},
+     "85e1e5033f7e4bf3"},
     {"RenderGolden_ReferenceSave_GpuHDRx64PerturbedRCLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp20_LA0_"
      "Threads1_Load1_Original",
-     "9211fe184df1729e"},
+     "86e5065d51aff01b"},
     {"RenderGolden_ReferenceSave_GpuHDRx64PerturbedRCLAv2_View5_Bits64_Store0_Ref2_AA1_Step1_Comp20_LA0_"
      "Threads1_Load1_Reset",
      "3619b44004dd609b"},
@@ -5160,10 +5160,10 @@ inline constexpr std::array<GoldenChecksum, 2583> GoldenChecksums{{
     {"RenderRegression_VectorBillion", "INCOMPLETE"},
     {"RefOrbitKaratsuba_ReferenceBackend_Cpu64PerturbedBLAV2HDR_View5_Bits32_Store0_Ref12_AA1_Step1_"
      "Comp20_LA0_Threads1_Load0",
-     "88184a0787aa341c"},
+     "f18753ed4cfdc552"},
     {"RefOrbitKaratsuba_ReferenceBackend_Cpu64PerturbedBLAV2HDR_View5_Bits64_Store0_Ref12_AA1_Step1_"
      "Comp20_LA0_Threads1_Load0",
-     "88184a0787aa341c"},
+     "f18753ed4cfdc552"},
     {"RenderGolden_Basic_Gpu1x32PerturbedLAv3_View0_Bits32_Store0_Ref2_AA1_Step1_Comp20_LA0_Threads1_"
      "Load0",
      "2a554db9f2e6c6dd"},
@@ -5226,16 +5226,16 @@ inline constexpr std::array<GoldenChecksum, 2583> GoldenChecksums{{
      "2547a04ce83b3c97"},
     {"RenderGolden_Basic_Gpu1x64PerturbedLAv3_View5_Bits32_Store0_Ref2_AA1_Step1_Comp20_LA0_Threads1_"
      "Load0",
-     "05ffaaf1014702b6"},
+     "729d575616f63189"},
     {"RenderGolden_Basic_Gpu1x64PerturbedLAv3_View5_Bits32_Store2_Ref2_AA1_Step1_Comp20_LA0_Threads1_"
      "Load0",
-     "05ffaaf1014702b6"},
+     "729d575616f63189"},
     {"RenderGolden_Basic_Gpu1x64PerturbedLAv3_View5_Bits64_Store0_Ref2_AA1_Step1_Comp20_LA0_Threads1_"
      "Load0",
-     "05ffaaf1014702b6"},
+     "729d575616f63189"},
     {"RenderGolden_Basic_Gpu1x64PerturbedLAv3_View5_Bits64_Store2_Ref2_AA1_Step1_Comp20_LA0_Threads1_"
      "Load0",
-     "05ffaaf1014702b6"},
+     "729d575616f63189"},
     {"RenderGolden_Basic_Gpu1x64PerturbedRCLAv3_View0_Bits32_Store0_Ref2_AA1_Step1_Comp20_LA0_Threads1_"
      "Load0",
      "2547a04ce83b3c97"},
@@ -5250,16 +5250,16 @@ inline constexpr std::array<GoldenChecksum, 2583> GoldenChecksums{{
      "2547a04ce83b3c97"},
     {"RenderGolden_Basic_Gpu1x64PerturbedRCLAv3_View5_Bits32_Store0_Ref2_AA1_Step1_Comp20_LA0_Threads1_"
      "Load0",
-     "cdcf71de989f84b7"},
+     "9df2fd6a292b7699"},
     {"RenderGolden_Basic_Gpu1x64PerturbedRCLAv3_View5_Bits32_Store2_Ref2_AA1_Step1_Comp20_LA0_Threads1_"
      "Load0",
-     "cdcf71de989f84b7"},
+     "9df2fd6a292b7699"},
     {"RenderGolden_Basic_Gpu1x64PerturbedRCLAv3_View5_Bits64_Store0_Ref2_AA1_Step1_Comp20_LA0_Threads1_"
      "Load0",
-     "cdcf71de989f84b7"},
+     "9df2fd6a292b7699"},
     {"RenderGolden_Basic_Gpu1x64PerturbedRCLAv3_View5_Bits64_Store2_Ref2_AA1_Step1_Comp20_LA0_Threads1_"
      "Load0",
-     "cdcf71de989f84b7"},
+     "9df2fd6a292b7699"},
     {"RenderGolden_Basic_Gpu2x32PerturbedLAv3_View0_Bits32_Store0_Ref2_AA1_Step1_Comp20_LA0_Threads1_"
      "Load0",
      "edbdf54e3a370ec6"},
@@ -5274,16 +5274,16 @@ inline constexpr std::array<GoldenChecksum, 2583> GoldenChecksums{{
      "edbdf54e3a370ec6"},
     {"RenderGolden_Basic_Gpu2x32PerturbedLAv3_View9_Bits32_Store0_Ref2_AA1_Step1_Comp20_LA0_Threads1_"
      "Load0_Iters50000",
-     "582a03e30871c2d7"},
+     "a121f297be476f68"},
     {"RenderGolden_Basic_Gpu2x32PerturbedLAv3_View9_Bits32_Store2_Ref2_AA1_Step1_Comp20_LA0_Threads1_"
      "Load0_Iters50000",
-     "582a03e30871c2d7"},
+     "a121f297be476f68"},
     {"RenderGolden_Basic_Gpu2x32PerturbedLAv3_View9_Bits64_Store0_Ref2_AA1_Step1_Comp20_LA0_Threads1_"
      "Load0_Iters50000",
-     "582a03e30871c2d7"},
+     "a121f297be476f68"},
     {"RenderGolden_Basic_Gpu2x32PerturbedLAv3_View9_Bits64_Store2_Ref2_AA1_Step1_Comp20_LA0_Threads1_"
      "Load0_Iters50000",
-     "582a03e30871c2d7"},
+     "a121f297be476f68"},
     {"RenderGolden_Basic_Gpu2x32PerturbedRCLAv3_View0_Bits32_Store0_Ref2_AA1_Step1_Comp20_LA0_Threads1_"
      "Load0",
      "edbdf54e3a370ec6"},
@@ -5298,16 +5298,16 @@ inline constexpr std::array<GoldenChecksum, 2583> GoldenChecksums{{
      "edbdf54e3a370ec6"},
     {"RenderGolden_Basic_Gpu2x32PerturbedRCLAv3_View9_Bits32_Store0_Ref2_AA1_Step1_Comp20_LA0_Threads1_"
      "Load0_Iters50000",
-     "c15b7980fb809d5e"},
+     "52f24f76e919c8cf"},
     {"RenderGolden_Basic_Gpu2x32PerturbedRCLAv3_View9_Bits32_Store2_Ref2_AA1_Step1_Comp20_LA0_Threads1_"
      "Load0_Iters50000",
-     "c15b7980fb809d5e"},
+     "52f24f76e919c8cf"},
     {"RenderGolden_Basic_Gpu2x32PerturbedRCLAv3_View9_Bits64_Store0_Ref2_AA1_Step1_Comp20_LA0_Threads1_"
      "Load0_Iters50000",
-     "c15b7980fb809d5e"},
+     "52f24f76e919c8cf"},
     {"RenderGolden_Basic_Gpu2x32PerturbedRCLAv3_View9_Bits64_Store2_Ref2_AA1_Step1_Comp20_LA0_Threads1_"
      "Load0_Iters50000",
-     "c15b7980fb809d5e"},
+     "52f24f76e919c8cf"},
     {"RenderGolden_Basic_GpuHDRx2x32PerturbedLAv3_View0_Bits32_Store0_Ref2_AA1_Step1_Comp20_LA0_"
      "Threads1_Load0",
      "923206ca3ec2d82f"},
@@ -5322,16 +5322,16 @@ inline constexpr std::array<GoldenChecksum, 2583> GoldenChecksums{{
      "923206ca3ec2d82f"},
     {"RenderGolden_Basic_GpuHDRx2x32PerturbedLAv3_View11_Bits32_Store0_Ref2_AA1_Step1_Comp20_LA0_"
      "Threads1_Load0",
-     "5d92344242b85b6f"},
+     "709cfdbc2a245ce5"},
     {"RenderGolden_Basic_GpuHDRx2x32PerturbedLAv3_View11_Bits32_Store2_Ref2_AA1_Step1_Comp20_LA0_"
      "Threads1_Load0",
-     "5d92344242b85b6f"},
+     "709cfdbc2a245ce5"},
     {"RenderGolden_Basic_GpuHDRx2x32PerturbedLAv3_View11_Bits64_Store0_Ref2_AA1_Step1_Comp20_LA0_"
      "Threads1_Load0",
-     "5d92344242b85b6f"},
+     "709cfdbc2a245ce5"},
     {"RenderGolden_Basic_GpuHDRx2x32PerturbedLAv3_View11_Bits64_Store2_Ref2_AA1_Step1_Comp20_LA0_"
      "Threads1_Load0",
-     "5d92344242b85b6f"},
+     "709cfdbc2a245ce5"},
     {"RenderGolden_Basic_GpuHDRx2x32PerturbedRCLAv3_View0_Bits32_Store0_Ref2_AA1_Step1_Comp20_LA0_"
      "Threads1_Load0",
      "923206ca3ec2d82f"},
@@ -5346,16 +5346,16 @@ inline constexpr std::array<GoldenChecksum, 2583> GoldenChecksums{{
      "923206ca3ec2d82f"},
     {"RenderGolden_Basic_GpuHDRx2x32PerturbedRCLAv3_View11_Bits32_Store0_Ref2_AA1_Step1_Comp20_LA0_"
      "Threads1_Load0",
-     "d576a0e6f9de4303"},
+     "67a604d60fb6f23b"},
     {"RenderGolden_Basic_GpuHDRx2x32PerturbedRCLAv3_View11_Bits32_Store2_Ref2_AA1_Step1_Comp20_LA0_"
      "Threads1_Load0",
-     "d576a0e6f9de4303"},
+     "67a604d60fb6f23b"},
     {"RenderGolden_Basic_GpuHDRx2x32PerturbedRCLAv3_View11_Bits64_Store0_Ref2_AA1_Step1_Comp20_LA0_"
      "Threads1_Load0",
-     "d576a0e6f9de4303"},
+     "67a604d60fb6f23b"},
     {"RenderGolden_Basic_GpuHDRx2x32PerturbedRCLAv3_View11_Bits64_Store2_Ref2_AA1_Step1_Comp20_LA0_"
      "Threads1_Load0",
-     "d576a0e6f9de4303"},
+     "67a604d60fb6f23b"},
     {"RenderGolden_Basic_GpuHDRx32PerturbedLAv3_View0_Bits32_Store0_Ref2_AA1_Step1_Comp20_LA0_Threads1_"
      "Load0",
      "43fdb635f9fe669c"},
@@ -5418,16 +5418,16 @@ inline constexpr std::array<GoldenChecksum, 2583> GoldenChecksums{{
      "3619b44004dd609b"},
     {"RenderGolden_Basic_GpuHDRx64PerturbedLAv3_View11_Bits32_Store0_Ref2_AA1_Step1_Comp20_LA0_Threads1_"
      "Load0",
-     "5d92344242b85b6f"},
+     "709cfdbc2a245ce5"},
     {"RenderGolden_Basic_GpuHDRx64PerturbedLAv3_View11_Bits32_Store2_Ref2_AA1_Step1_Comp20_LA0_Threads1_"
      "Load0",
-     "5d92344242b85b6f"},
+     "709cfdbc2a245ce5"},
     {"RenderGolden_Basic_GpuHDRx64PerturbedLAv3_View11_Bits64_Store0_Ref2_AA1_Step1_Comp20_LA0_Threads1_"
      "Load0",
-     "5d92344242b85b6f"},
+     "709cfdbc2a245ce5"},
     {"RenderGolden_Basic_GpuHDRx64PerturbedLAv3_View11_Bits64_Store2_Ref2_AA1_Step1_Comp20_LA0_Threads1_"
      "Load0",
-     "5d92344242b85b6f"},
+     "709cfdbc2a245ce5"},
     {"RenderGolden_Basic_GpuHDRx64PerturbedRCLAv3_View0_Bits32_Store0_Ref2_AA1_Step1_Comp20_LA0_"
      "Threads1_Load0",
      "3619b44004dd609b"},
@@ -5442,16 +5442,16 @@ inline constexpr std::array<GoldenChecksum, 2583> GoldenChecksums{{
      "3619b44004dd609b"},
     {"RenderGolden_Basic_GpuHDRx64PerturbedRCLAv3_View11_Bits32_Store0_Ref2_AA1_Step1_Comp20_LA0_"
      "Threads1_Load0",
-     "5481aad60ebcbc5e"},
+     "20ed91a7abd2a6d0"},
     {"RenderGolden_Basic_GpuHDRx64PerturbedRCLAv3_View11_Bits32_Store2_Ref2_AA1_Step1_Comp20_LA0_"
      "Threads1_Load0",
-     "5481aad60ebcbc5e"},
+     "20ed91a7abd2a6d0"},
     {"RenderGolden_Basic_GpuHDRx64PerturbedRCLAv3_View11_Bits64_Store0_Ref2_AA1_Step1_Comp20_LA0_"
      "Threads1_Load0",
-     "5481aad60ebcbc5e"},
+     "20ed91a7abd2a6d0"},
     {"RenderGolden_Basic_GpuHDRx64PerturbedRCLAv3_View11_Bits64_Store2_Ref2_AA1_Step1_Comp20_LA0_"
      "Threads1_Load0",
-     "5481aad60ebcbc5e"},
+     "20ed91a7abd2a6d0"},
 }};
 inline constexpr std::string_view IncompleteCrc = "INCOMPLETE";
 } // namespace RenderTests

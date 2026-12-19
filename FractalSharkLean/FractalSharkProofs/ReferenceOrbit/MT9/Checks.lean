@@ -189,6 +189,8 @@ example : derivativeDriftBound ((3 : ℝ) : ℂ) ((1 / 16 : ℝ) : ℂ)
 #print axioms dynamic_viewport_bound
 #print axioms fastTail_two_words
 #print axioms fast_gaps
+#print axioms fast_half_gaps
+#print axioms half_bin_stable
 #print axioms regular_gaps
 #print axioms sample_equivalence
 #print axioms accepted_prefix_equivalence

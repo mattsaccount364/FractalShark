@@ -174,6 +174,7 @@ public import FractalSharkProofs.ReferenceOrbit.LAv3PairScreen
 public import FractalSharkProofs.ReferenceOrbit.LAv3PairOps
 public import FractalSharkProofs.ReferenceOrbit.LAv3PairCost
 public import FractalSharkProofs.ReferenceOrbit.LAv3Publication
+public import FractalSharkProofs.ReferenceOrbit.OrbitPublication
 public import FractalSharkProofs.ReferenceOrbit.LAv3BuilderVariants
 public import FractalSharkProofs.ReferenceOrbit.LAv3CriticalCost
 public import FractalSharkProofs.ReferenceOrbit.LAv3TailStream

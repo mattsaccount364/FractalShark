@@ -8,6 +8,7 @@ import FractalSharkProofs.ReferenceOrbit.LAv3PairArithmetic
 import FractalSharkProofs.ReferenceOrbit.LAv3PairScreen
 import FractalSharkProofs.ReferenceOrbit.LAv3PairCost
 import FractalSharkProofs.ReferenceOrbit.LAv3Publication
+import FractalSharkProofs.ReferenceOrbit.OrbitPublication
 import FractalSharkProofs.ReferenceOrbit.LAv3BuilderVariants
 import FractalSharkProofs.ReferenceOrbit.LAv3CriticalCost
 import FractalSharkProofs.ReferenceOrbit.LAv3TailStream
@@ -168,6 +169,25 @@ example :
 #print axioms Reuse.too_large
 
 #print axioms Publication.project
+#print axioms OrbitPublication.leading_words
+#print axioms OrbitPublication.half_grid
+#print axioms OrbitPublication.stripes
+#print axioms OrbitPublication.suffix
+#print axioms OrbitPublication.low_word
+#print axioms OrbitPublication.patch
+#print axioms OrbitPublication.partial_stores
+#print axioms OrbitPublication.ordered
+#print axioms OrbitPublication.observed
+#print axioms OrbitPublication.exclusive
+#print axioms OrbitPublication.nearest_grid
+#print axioms OrbitPublication.scaled_grid
+#print axioms OrbitPublication.pair_repair
+#print axioms OrbitPublication.publication_grid
+#print axioms OrbitPublication.pair_window
+#print axioms OrbitPublication.device_pair
+#print axioms OrbitPublication.pair_witness
+#print axioms OrbitPublication.visible_index
+#print axioms OrbitPublication.stored_encoding
 #print axioms Publication.mask
 #print axioms Publication.guarded_exact
 #print axioms Publication.missing_bit

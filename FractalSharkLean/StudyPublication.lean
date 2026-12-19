@@ -64,13 +64,17 @@ def selection (st direct : ByteArray) (records : Samples) (cap : Nat) : IO Unit 
     else
       different := different.push (min a b,i)
   let strata := 32
-  ensure (equal ≥ strata && different.size ≥ strata && control.size == strata &&
-    records.size == 2*strata+crosses) "incomplete sample coverage"
+  let escapes := min strata different.size
+  ensure (equal ≥ strata && control.size == strata &&
+    records.size == strata+escapes+crosses) "incomplete sample coverage"
   let ranked := different.qsort fun a b => a.1 < b.1 || a.1 == b.1 && a.2 < b.2
   for i in [:strata] do
-    let key := ranked[i*(ranked.size-1)/(strata-1)]!.2
-    ensure (control[i]! == i*(equal-1)/(strata-1) && records.contains key)
-      "incorrect control or disagreement stratum"
+    ensure (control[i]! == i*(equal-1)/(strata-1)) "incorrect control stratum"
+  -- A corrected producer can remove all count differences. Require every
+  -- remaining difference when fewer than 32 remain, including a singleton.
+  for i in [:escapes] do
+    let rank := if ranked.size < strata then i else i*(ranked.size-1)/(strata-1)
+    ensure (records.contains ranked[rank]!.2) "incorrect disagreement stratum"
   IO.println s!"4K counts {width*height}, disagreements {different.size+crosses}, crossings {crosses}"
 
 inductive Comparison where
@@ -261,7 +265,7 @@ def summary (samples : Samples) (cap : Nat) (requireCrossings : Bool) : IO Unit 
     IO.println s!"Escape count changed by quantizing the offset {changed.length}/{samples.size/2}"
   for group in groups do
     let a := samples.toList.map Prod.snd |>.filter (·.tag == group)
-    if a.isEmpty && (atStudy || (!requireCrossings && group == "crossing")) then continue
+    if a.isEmpty && (atStudy || (!requireCrossings && group != "control")) then continue
     ensure (!a.isEmpty) "missing sample group"
     let total := fun (f : Count → Bool) => (a.filter f).length
     let bounded := total (·.truth == cap)
@@ -274,9 +278,15 @@ def summary (samples : Samples) (cap : Nat) (requireCrossings : Bool) : IO Unit 
     let lg := total (fun r => distance r.direct r.truth < distance r.st r.truth)
     IO.println s!"{group} n {a.length} cap {bounded} exact {first}/{second} neither {neither} cap decision {cs}/{cg} closer {ls}/{lg}"
 
+def projections (path : System.FilePath) : IO (List String) := do
+  let legacy := ["truncate","canonical","window","nearest"]
+  if ← (path / "published.fields").pathExists then
+    return legacy ++ ["published"]
+  return legacy
+
 def phases (path : System.FilePath) (data : Samples) : IO Unit := do
   let mut prev : Std.HashMap Nat (Array Nat) := {}
-  for name in ["truncate","canonical","window","nearest"] do
+  for name in ← projections path do
     let mut current : Std.HashMap Nat (Array Nat) := {}
     let mut matchesTruth := 0
     let mut capMatches := 0
@@ -304,7 +314,7 @@ def phases (path : System.FilePath) (data : Samples) : IO Unit := do
         if old[19]! != r[19]! then changed := changed+1
       current := current.insert i r
     ensure (current.size == data.size) "partial phase export"
-    if name == "canonical" then
+    if name == "canonical" || name == "published" then
       ensure (first+atEnd+la+changed == 0) "encoding-only control changed"
     IO.println s!"{name} HDR64 exact {matchesTruth} changed first/AT/LA/count {first}/{atEnd}/{la}/{changed}"
     IO.println s!"{name} HDR64 cap agreement {capMatches}/{data.size} closer/farther {closer}/{farther}"
@@ -362,7 +372,7 @@ def equivalent (a b : Array Nat) (i : Nat) (pair : Bool) : IO Bool := do
 def tables (path : System.FilePath) (pair : Bool) : IO Unit := do
   let mut prev : Array Nat := #[]
   let mut priorMeta := ""
-  for source in ["truncate","canonical","window","nearest"] do
+  for source in ← projections path do
     let name := if pair then source ++ "-pair" else source
     let f ← IO.FS.readBinFile (path / (name ++ ".fields"))
     let atInfo ← IO.FS.readFile (path / (name ++ ".metadata"))
@@ -390,7 +400,11 @@ def tables (path : System.FilePath) (pair : Bool) : IO Unit := do
             if !(← equivalent prev a (j+2*col) pair) then
               numeric := numeric+1
               break
-      if source == "canonical" then
+      if source == "published" then
+        -- Check the raw alignment exponents too. A numerically equivalent
+        -- frexp encoding can still change a later paired cancellation.
+        ensure (a == prev && priorMeta == atInfo) "stored table differs from nearest-even"
+      else if source == "canonical" then
         ensure (thresholds+numeric == 0 && priorMeta == atInfo) "numerical encoding mismatch"
       IO.println s!"{name} rows {count} changed raw {raw} numeric {numeric} stages {thresholds} metadata {priorMeta != atInfo}"
     prev := a
@@ -619,6 +633,9 @@ def main (args : List String) : IO Unit := do
     IO.println s!"View {view} AT on / off"
     let s ← PublicationStudy.load report planes (.transform view)
     return ← PublicationStudy.summary s spec.cap false
+  if let ["--publication",planes,report] := args then
+    let s ← PublicationStudy.load report planes .publication
+    return ← PublicationStudy.summary s PublicationStudy.limit false
   if let ["--native",v,planes,report] := args then
     let view ← PublicationStudy.nat v
     let spec ← PublicationStudy.setup (.hierarchy view)

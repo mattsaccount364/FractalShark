@@ -813,21 +813,35 @@ exponent. Its positive-magnitude conversion bin is
  [d\,2^s,\operatorname{nextafter}(d,+\infty)\,2^s).
  \label{eq:dynamic-conversion-bin}
 \end{equation}
-Every exact value of the same sign whose magnitude lies in that bin has the
-same normalized conversion. Since the complex error disk bounds each
-component error, the strict test
+All values of the same sign in that bin have the same control value.
+The CPU renderer also needs the published value of
+\cref{subsec:reference-orbit-proof-sample-conversion}. A double sample
+uses the nearest endpoint. Its common interval with the control is
+therefore one half of the bin. Let $M=(B_0+B_1)/2$. Use endpoints
+$(L,U)=(B_0,M)$ for $|v|<M$ and $(L,U)=(M,B_1)$ otherwise. A float
+sample narrows the control value and uses $(L,U)=(B_0,B_1)$.
+Since the complex error disk bounds each component error, the strict test
 \begin{equation}
- E_n<\min(|v|-B_0,\;B_1-|v|)
+ E_n<\min(|v|-L,\;U-|v|)
  \label{eq:dynamic-conversion-test}
 \end{equation}
-places the entire component enclosure inside the bin and preserves its sign.
-It therefore certifies the conversion. Zero error certifies equality directly;
-strict inequalities otherwise conservatively reject inclusive bin endpoints.
+places the entire component enclosure inside the selected interval and
+preserves its sign. Zero error certifies equality directly, including
+at a tie. A positive radius touching a boundary leaves the check uncertain.
 
 For example, with $s=0$, let $d=3/4$ and $v=3/4+2^{-55}$. The bin width is
-$2^{-53}$, so the two gaps are $2^{-55}$ and $3\cdot2^{-55}$.
-An error radius $2^{-56}$ passes; $2^{-54}$ fails. The comparison concerns
-the bin gaps, rather than the working precision alone.
+$2^{-53}$. The control gaps are $2^{-55}$ and $3\cdot2^{-55}$.
+For double publication the midpoint reduces the second gap to $2^{-55}$.
+An error radius $2^{-56}$ passes and $2^{-54}$ fails.
+
+The fast check reads the first 32 discarded bits as an unsigned
+integer $t$ in units of $q=2^{s-53-32}$. Let $w=31$ for double and
+$w=32$ for float. The residue $u=t\bmod 2^w$ counts whole quanta
+above $L$. The smaller of $u$ and $2^w-1-u$, multiplied by $q$,
+is a conservative distance to either boundary. The subtraction of one
+quantum allows for all unread bits. If that distance is insufficient,
+the regular check constructs the midpoint by an exact MPIR sum and
+division by two. A binary64 sum could discard the distinguishing bit.
 
 For a real component the disk projects to an interval of radius
 $E_n$. For the two components together the same $E_n$ must pass
@@ -854,14 +868,14 @@ records. The fast certificate remains independent of diagnostic replay.
 Under the enclosure proposition's hypotheses and the supported conversion
 semantics, every component accepted by the conversion test equals the
 conversion of fixed MT9 at the configured precision and identical copied
-coordinates. The proof is enclosure containment in one conversion bin, with the exact-zero cases above.
-Certifying the normalized binary64/exponent pair also certifies the existing
-deterministic casts to the renderer's sample types. This theorem holds for
+coordinates. Containment in the selected interval certifies both
+the control and the published sample, with the exact-zero cases above.
+The theorem holds for
 any allowed precision schedule. An approximate derivative can affect the
 amount of work or the likelihood of rejection, but cannot invalidate an
 accepted sample when the theorem's hypotheses hold.
 
-When all published conversions agree, the prefix theorem also gives the
+When all control conversions agree, the prefix theorem also gives the
 same modeled near-return or bailout result under common shadow arithmetic
 and cancellation decisions (\cref{subsec:reference-orbit-proof-mt9-certificate}).
 

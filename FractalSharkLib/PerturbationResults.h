@@ -81,10 +81,13 @@ public:
     friend class SimpleIntermediateOrbitCompressor<IterType, T, PExtras>;
     friend class MaxIntermediateOrbitCompressor<IterType, T, PExtras>;
 
-    static constexpr char Version[] = "0.547";
-
     static constexpr bool Is2X32 = (std::is_same<T, HDRFloat<CudaDblflt<MattDblflt>>>::value ||
                                     std::is_same<T, CudaDblflt<MattDblflt>>::value);
+
+    // Double-float orbits and tables inherit the projection of their binary64
+    // source. A pre-rounding native cache cannot recover its omitted bits.
+    static constexpr const char *Version =
+        Is2X32 || std::is_same_v<T, double> || std::is_same_v<T, HDRFloat<double>> ? "0.548" : "0.547";
 
     // Generates a filename "base" for all the orbit files.
     std::wstring GenBaseFilename(size_t generation_number) const;

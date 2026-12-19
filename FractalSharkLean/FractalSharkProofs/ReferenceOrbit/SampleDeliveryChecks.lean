@@ -13,6 +13,10 @@ example : Format.float32.narrowingShift (-149) = -149 := by decide
 example : Format.hdr32.narrowingShift (-149) = -173 := by decide
 example : finish .hdr64 2147483647 1 = none := by norm_num [finish]
 example : finish .float64 1025 1 = none := by norm_num [finish]
+example : finish .float64 1024 ((2:ℝ)^(1024:ℕ)) = none := by
+  simp [finish,abs_of_pos (by positivity : (0:ℝ) < 2^(1024:ℕ))]
+example : rounded (-5 / 2) 1 = -2 := by norm_num [rounded,nearestEven]
+example : rounded (-7 / 2) 1 = -4 := by norm_num [rounded,nearestEven]
 
 private def maxFloat32 : ℝ := 2 ^ (128 : ℕ) - 2 ^ (104 : ℕ)
 
@@ -66,6 +70,10 @@ theorem endpoint_alone_misses_escape :
   norm_num [orbit, Complex.normSq_apply, Complex.div_re, Complex.div_im]
 
 #print axioms SampleConversion.convert_error
+#print axioms SampleConversion.rounded_error
+#print axioms SampleConversion.narrow_unchanged
+#print axioms SampleConversion.bin_constant
+#print axioms SampleConversion.accepted_component_eq
 #print axioms SampleConversion.stored_residual_le
 #print axioms SampleConversion.accepted_sample_eq
 #print axioms SampleConversion.accepted_prefix_eq

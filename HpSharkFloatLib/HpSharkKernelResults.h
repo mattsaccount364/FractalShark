@@ -209,6 +209,20 @@ HpSharkReferenceOneShotRequiredStage()
 }
 
 template <class SharkFloatParams> struct HpSharkReferenceResults {
+    // The double and paired render paths both start with a binary64 projection.
+    // Of 64 leading bits, 53 are retained. The low twelve include the parity bit.
+    // Only an even midpoint can round differently when more digits are present.
+    static constexpr bool PublishesBinary64 = !std::is_same_v<typename SharkFloatParams::SubType, float>;
+
+    CUDA_CRAP static constexpr bool
+    NeedsPublicationTail(uint32_t secondWord)
+    {
+        constexpr uint32_t discarded = 64 - 53;
+        constexpr uint32_t parityAndTail = (1u << (discarded + 1)) - 1u;
+        constexpr uint32_t half = 1u << (discarded - 1);
+        return (secondWord & parityAndTail) == half;
+    }
+
     alignas(16) typename SharkFloatParams::Float RadiusY;
     alignas(16) HpSharkFloat<SharkFloatParams> ZReal;
     alignas(16) HpSharkFloat<SharkFloatParams> ZImag;

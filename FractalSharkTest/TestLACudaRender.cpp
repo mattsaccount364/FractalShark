@@ -971,27 +971,32 @@ TEST(LA_HostDirectControls)
 
 namespace {
 
+// Timing and correctness runs must construct the same AA1 camera, including
+// Auto reference selection and the iteration width used to capture the baseline.
+std::unique_ptr<Fractal>
+PairCamera(unsigned view, RenderAlgorithmEnum algorithm)
+{
+    auto f = std::make_unique<Fractal>(
+        LAStudy::Width, LAStudy::Height, nullptr, false, UINT64_MAX, true, GpuMode::Auto);
+    f->GetRenderPool()->Drain();
+    ASSERT_FALSE(f->GpuBypassed());
+    f->SetResultsAutosave(AddPointOptions::DontSave);
+    f->View(view, false);
+    f->SetIterType(IterTypeEnum::Bits32);
+    f->ResetDimensions(LAStudy::Width, LAStudy::Height, 1);
+    f->SetPerturbationAlg(RefOrbitCalc::PerturbationAlg::Auto);
+    ASSERT_TRUE(f->SetRenderAlgorithm(GetRenderAlgorithmTupleEntry(algorithm)));
+    return f;
+}
+
 // Native render validation. The two cameras are independent so both
 // full uploads remain warm when the experiment alternates algorithms.
 void
 PairNative(unsigned view, const std::filesystem::path &directory)
 {
     MPIRPrecision restore(HighPrecision::defaultPrecisionInBits());
-    const auto camera = [&](RenderAlgorithmEnum algorithm) {
-        auto f = std::make_unique<Fractal>(
-            LAStudy::Width, LAStudy::Height, nullptr, false, UINT64_MAX, true, GpuMode::Auto);
-        f->GetRenderPool()->Drain();
-        ASSERT_FALSE(f->GpuBypassed());
-        f->SetResultsAutosave(AddPointOptions::DontSave);
-        f->View(view, false);
-        f->SetIterType(IterTypeEnum::Bits32);
-        f->ResetDimensions(LAStudy::Width, LAStudy::Height, 1);
-        f->SetPerturbationAlg(RefOrbitCalc::PerturbationAlg::Auto);
-        ASSERT_TRUE(f->SetRenderAlgorithm(GetRenderAlgorithmTupleEntry(algorithm)));
-        return f;
-    };
-    auto v2 = camera(RenderAlgorithmEnum::GpuHDRx2x32PerturbedLAv2);
-    auto v3 = camera(RenderAlgorithmEnum::GpuHDRx2x32PerturbedLAv3);
+    auto v2 = PairCamera(view, RenderAlgorithmEnum::GpuHDRx2x32PerturbedLAv2);
+    auto v3 = PairCamera(view, RenderAlgorithmEnum::GpuHDRx2x32PerturbedLAv3);
     const auto limit = v3->GetNumIterations<uint32_t>();
     ASSERT_EQ(limit, v2->GetNumIterations<uint32_t>());
     if (view == 5)
@@ -1351,6 +1356,43 @@ TEST(CudaLA_4kView5) { PairStudy(5); }
 TEST(CudaLA_4kView11) { PairStudy(11); }
 TEST(CudaLA_4kView14) { PairStudy(14); }
 TEST(CudaLA_4kView28) { PairStudy(28); }
+
+// Export one independent render per case for the two-precision CPU disk
+// oracle. No warmup, timing loop or environment benchmark switches are needed.
+TEST(CudaLA_PublishedPlanes)
+{
+    const auto &options = TestFramework::CurrentOptions();
+    if (!options.ExportCpuProofTraces || options.OutputDirectory.empty())
+        return;
+    const auto directory = std::filesystem::absolute(options.OutputDirectory);
+    std::filesystem::create_directories(directory);
+    RenderDirectory scratch;
+    for (unsigned view : {5u, 11u, 14u, 28u}) {
+        for (const auto algorithm : {RenderAlgorithmEnum::GpuHDRx2x32PerturbedLAv2,
+                                     RenderAlgorithmEnum::GpuHDRx2x32PerturbedLAv3}) {
+            MPIRPrecision restore{HighPrecision::defaultPrecisionInBits()};
+            auto camera = PairCamera(view, algorithm);
+            camera->GetRenderPool()->Drain();
+            camera->ForceRecalc();
+            camera->CalcFractal(true);
+            const auto pixels = ReadNativePixels(*camera);
+            ASSERT_EQ(pixels.size(), size_t(LAStudy::Width) * LAStudy::Height);
+            ASSERT_TRUE(camera->GetRenderAlgorithm() == algorithm);
+            RefOrbitDetails details;
+            camera->GetSomeDetails(details);
+            ASSERT_TRUE(details.UncompressedIters > 0 && details.LASize > 0);
+            const bool v3 = algorithm == RenderAlgorithmEnum::GpuHDRx2x32PerturbedLAv3;
+            const auto stem = "frame-" + std::to_string(view) + (v3 ? "-3" : "-2");
+            std::ofstream raw(directory / (stem + ".bin"), std::ios::binary);
+            raw.write(reinterpret_cast<const char *>(pixels.data()), pixels.size() * sizeof(uint64_t));
+            raw.close();
+            ASSERT_TRUE(raw.good());
+            FractalSharkLog::LogLine(__FILE__, __LINE__)
+                << stem << " cap=" << camera->GetNumIterations<uint32_t>()
+                << " entries=" << details.UncompressedIters << " rows=" << details.LASize;
+        }
+    }
+}
 
 // Replay existing AA1 frames without creating a CUDA context. Sampling by
 // raster rank keeps the sample independent of the size or direction of
@@ -1726,9 +1768,9 @@ CompareOrbitBackends(unsigned view,
 
 namespace {
 // Both paired LA builders consume a binary64 reference before converting
-// to two floats. Distinguish the CPU's toward-zero export from the GPU's
-// nearest-even conversion of a normalized 64-bit window. A low bit beyond
-// that window matters only if the window itself is exactly at a midpoint.
+// to two floats. Retain the old toward-zero and 64-bit window projections
+// as negative controls. The reference for every backend is now the exact
+// nearest-even projection, including sticky bits beyond a tied window.
 struct PublicationQuote {
     HDRFloat<double> Truncated;
     HDRFloat<double> Nearest;
@@ -1795,26 +1837,18 @@ QuoteOrbit(const HighPrecision &cx, const HighPrecision &cy, uint32_t count, uin
     }
     return expected;
 }
-} // namespace
 
 // The same viewport and table code are used for all five paths. Two
 // independent MPIR widths check whether a changed pixel buffer originated
 // in projection to double or an earlier divergence of the orbit itself.
-TEST(CudaReference_PairPublication)
+void
+CheckPairPublication(unsigned view, uint32_t fullCount, const std::filesystem::path &directory)
 {
     MPIRPrecision restore{HighPrecision::defaultPrecisionInBits()};
-    const bool full = BenchmarkRequested("FS_ORBIT_CROSSOVER");
-    // Resolve relative paths before the render fixture changes the working
-    // directory. The ordinary prefix test requires no output directory.
-    std::filesystem::path directory;
-    if (full) {
-        const auto &output = TestFramework::CurrentOptions().OutputDirectory;
-        ASSERT_FALSE(output.empty());
-        directory = std::filesystem::absolute(output);
+    const bool full = !directory.empty();
+    if (full)
         std::filesystem::create_directories(directory);
-    }
     RenderDirectory scratch;
-    constexpr unsigned view = 14;
     constexpr uint32_t prefix = 2048;
     std::vector<PublicationQuote> anchor;
     std::vector<uint64_t> cpuFrame;
@@ -1845,8 +1879,7 @@ TEST(CudaReference_PairPublication)
                                                              RefOrbitCalc::Extras::None>(box);
         ASSERT_TRUE(orbit && orbit->GetCountOrbitEntries() > 1);
         const auto count = orbit->GetCountOrbitEntries();
-        if (!full)
-            ASSERT_EQ(count, prefix + 1);
+        ASSERT_EQ(count, full ? fullCount : prefix + 1);
         const auto bits = HighPrecision::defaultPrecisionInBits();
         if (anchor.empty()) {
             anchor = QuoteOrbit(cx, cy, count, bits + 512);
@@ -1860,19 +1893,21 @@ TEST(CudaReference_PairPublication)
         ASSERT_EQ(size_t(count) * 2, anchor.size());
         const bool gpu = RefOrbitCalc::IsGpuReference(calculator.GetPerturbationAlg());
         size_t nearest = 0, truncated = 0, window = 0, mismatches = 0;
-        const auto observe = [&](HDRFloat<double> value, size_t index) {
-            HdrReduce(value);
+        // Compare stored exponents too. A second reduction here would hide
+        // equal values whose different encodings can change LA alignment.
+        const auto observe = [&](const HDRFloat<double> &value, size_t index) {
             const auto &expected = anchor[index];
             nearest += SameSample(value, expected.Nearest);
             truncated += SameSample(value, expected.Truncated);
             window += SameSample(value, expected.Window);
-            if (!SameSample(value, gpu ? expected.Window : expected.Truncated)) {
+            if (!SameSample(value, expected.Nearest)) {
                 if (mismatches == 0)
                     FractalSharkLog::LogLine(__FILE__, __LINE__)
-                        << "First publication difference " << name << " component=" << index
-                        << " exponent=" << value.getExp() << " expected=" << expected.Truncated.getExp()
+                        << "First publication difference " << name << " view=" << view
+                        << " component=" << index << " exponent=" << value.getExp()
+                        << " expected=" << expected.Nearest.getExp()
                         << " mantissa=" << std::bit_cast<uint64_t>(value.getMantissa())
-                        << " target=" << std::bit_cast<uint64_t>(expected.Window.getMantissa());
+                        << " target=" << std::bit_cast<uint64_t>(expected.Nearest.getMantissa());
                 ++mismatches;
             }
         };
@@ -1882,24 +1917,28 @@ TEST(CudaReference_PairPublication)
             observe(sample.y, 2 * size_t(i) + 1);
         }
         FractalSharkLog::LogLine(__FILE__, __LINE__)
-            << "Pair publication " << name << " bits=" << bits << " components=" << anchor.size()
-            << " nearest=" << nearest << " truncated=" << truncated << " window=" << window
-            << " mismatches=" << mismatches;
+            << "Pair publication " << name << " view=" << view << " bits=" << bits
+            << " components=" << anchor.size() << " nearest=" << nearest << " truncated=" << truncated
+            << " window=" << window << " mismatches=" << mismatches;
         ASSERT_EQ(mismatches, size_t{0});
         if (!full)
             return;
-        auto frame = CaptureNativeFrame(camera);
-        ASSERT_EQ(frame.Counts.size(), size_t(LAStudy::Width) * LAStudy::Height);
+        ASSERT_TRUE(nearest > truncated && nearest > window);
+        camera.GetRenderPool()->Drain();
+        camera.ForceRecalc();
+        camera.CalcFractal(true);
+        auto pixels = ReadNativePixels(camera);
+        ASSERT_EQ(pixels.size(), size_t(LAStudy::Width) * LAStudy::Height);
         auto &expected = gpu ? gpuFrame : cpuFrame;
         if (expected.empty()) {
-            expected = std::move(frame.Counts);
+            expected = std::move(pixels);
             std::ofstream raw(directory / (name + "-v3.bin"), std::ios::binary);
             raw.write(reinterpret_cast<const char *>(expected.data()),
                       expected.size() * sizeof(uint64_t));
             raw.close();
             ASSERT_TRUE(raw.good());
         } else {
-            ASSERT_TRUE(expected == frame.Counts);
+            ASSERT_TRUE(expected == pixels);
         }
     };
     check(RefOrbitCalc::PerturbationAlg::STPeriodicity, "st");
@@ -1907,6 +1946,26 @@ TEST(CudaReference_PairPublication)
     check(RefOrbitCalc::PerturbationAlg::GpuDirect, "direct");
     check(RefOrbitCalc::PerturbationAlg::GPU, "ntt");
     check(RefOrbitCalc::PerturbationAlg::Auto, "auto");
+    if (full)
+        ASSERT_TRUE(cpuFrame == gpuFrame);
+}
+} // namespace
+
+TEST(CudaReference_PairPublication)
+{
+    // Resolve paths before either render fixture changes the working directory.
+    // Retain the View 14 filenames consumed by the Lean replay. The shorter
+    // return uses a separate directory and the same arithmetic checks.
+    const auto &options = TestFramework::CurrentOptions();
+    std::filesystem::path directory;
+    if (options.ExportCpuProofTraces || BenchmarkRequested("FS_ORBIT_CROSSOVER")) {
+        ASSERT_FALSE(options.OutputDirectory.empty());
+        directory = std::filesystem::absolute(options.OutputDirectory);
+    }
+    // Counts include z_0 and the final published component pair. An early
+    // stop common to all five producers must not silently shorten the oracle.
+    CheckPairPublication(5, 16'046, directory.empty() ? directory : directory / "view-5");
+    CheckPairPublication(14, 116'695, directory);
 }
 
 TEST(CudaReference_ArithmeticRouting)

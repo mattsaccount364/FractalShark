@@ -25,6 +25,49 @@ theorem requestedBits_le (requested : ℕ) :
   change requested ≤ 64 * ((max 53 requested + 127) / 64 - 1)
   omega
 
+namespace ReplayPrecision
+
+/-- The replay test compares a signed precision increase with the difference
+between the reuse and ordinary margins. A source needs both a geometric
+allowance and a measured MPIR working width. All quantities are bits. -/
+def eligible (advertised working : ℕ) (eX eY : ℤ) : Prop :=
+  0 < working ∧
+    (cpuRequestedBits eX eY true : ℤ) - (min advertised working : ℕ) < 800 - 120
+
+/-- The entire ordinary viewport requirement must fit strictly inside
+*both* bounds. Rounding the replay subtraction at a higher precision
+cannot replace bits missing in the original calculation. -/
+theorem eligible_iff (advertised working : ℕ) (eX eY : ℤ) :
+    eligible advertised working eX eY ↔
+      cpuRequestedBits eX eY false < advertised ∧ cpuRequestedBits eX eY false < working := by
+  simp only [eligible, cpuRequestedBits, Bool.false_eq_true, ↓reduceIte]
+  omega
+
+/-- Automatic ST/MT3 operands request at least the reuse width regardless
+of whether the viewport or the backend was selected first. MPIR may
+round up the allocation. The excess never expands the geometric limit. -/
+theorem automatic (advertised current : ℕ) (eX eY : ℤ) :
+    let working := (MPIR.Precision.ofRequestedBits (max advertised current)).bits
+    advertised ≤ working ∧ current ≤ working ∧
+      (eligible advertised working eX eY ↔ cpuRequestedBits eX eY false < advertised) := by
+  have h := requestedBits_le (max advertised current)
+  dsimp only
+  rw [eligible_iff]
+  omega
+
+/-- A smaller recorded width, including a manual override, can invalidate
+an apparently safe zoom. Equality to the ordinary requirement is excluded. -/
+theorem insufficient (advertised working : ℕ) (eX eY : ℤ)
+    (nominal : cpuRequestedBits eX eY false < advertised)
+    (missing : working ≤ cpuRequestedBits eX eY false) :
+    (cpuRequestedBits eX eY true : ℤ) - advertised < 800 - 120 ∧
+      ¬ eligible advertised working eX eY := by
+  rw [eligible_iff]
+  simp only [cpuRequestedBits, Bool.false_eq_true, ↓reduceIte] at *
+  omega
+
+end ReplayPrecision
+
 /-- MPIR's padding supplies a sufficient sample budget when the extracted
 exponents bracket the actual spans and the input error contribution is zero. -/
 theorem Viewport.cpu_roundoff_le_budget (v : Viewport) (eX eY : ℤ) (requiresReuse : Bool)

@@ -986,12 +986,17 @@ SelectSamples(const std::filesystem::path &first, const std::filesystem::path &s
     // Every cap crossing plus deterministic strata of the strictly
     // escaping differences and spatially distributed matched controls.
     constexpr size_t strata = 32;
-    ASSERT_TRUE(different.size() >= strata && equal.size() >= strata);
+    // Correct publication can eliminate every disagreement. In that case
+    // retain the controls and never invent or duplicate an escaping witness.
+    ASSERT_TRUE(equal.size() >= strata);
     for (size_t i = 0; i < std::max(strata, crossing.size()); ++i) {
-        if (i < strata) {
-            append(different[i * (different.size() - 1) / (strata - 1)], "escape");
-            append(equal[i * (equal.size() - 1) / (strata - 1)], "control");
+        if (i < std::min(strata, different.size())) {
+            const size_t rank =
+                different.size() < strata ? i : i * (different.size() - 1) / (strata - 1);
+            append(different[rank], "escape");
         }
+        if (i < strata)
+            append(equal[i * (equal.size() - 1) / (strata - 1)], "control");
         if (i < crossing.size())
             append(crossing[i], "crossing");
     }
@@ -2402,17 +2407,23 @@ TEST(LAAccuracy_ProjectedRows)
     const Axis y{box.GetMaxY(), box.GetMinY(), HeightPixels, bits};
     const Point center{x.m_Center, y.m_Center};
     Point z;
-    // The CPU producer stores a frexp fraction and the GPU producer
-    // stores a normalized significand. Keep the truncation bits fixed
-    // in this control so a change of representation is visible on its own.
-    HostOrbit canonical{AddPointOptions::DontSave, 0};
+    // Reconstruct the historical CPU frexp fraction alongside its
+    // normalized encoding. Keep the same truncation bits in both controls
+    // to separate the effects of encoding and rounding.
+    HostOrbit truncated{AddPointOptions::DontSave, 0}, canonical{AddPointOptions::DontSave, 0};
+    const auto frexpForm = [](const HDRFloat<double> &value) {
+        if (value.getMantissa() == 0)
+            return HDRFloat<double>{};
+        return HDRFloat<double>{value.getExp() + 1, value.getMantissa() * 0.5};
+    };
     HostOrbit window{AddPointOptions::DontSave, 0}, nearest{AddPointOptions::DontSave, 0};
     size_t rounded{}, mismatches{}, inspected{};
     std::ofstream components{directory / "projection.txt"};
     components << "index component truncated window nearest exponent\n";
     const auto observe =
         [&](uint32_t index, char component, const Publication &quote, HDRFloat<double> native) {
-            ASSERT_TRUE(SamePublished(native, quote.m_TowardZero));
+            ASSERT_EQ(native.getExp(), quote.m_Nearest.getExp());
+            ASSERT_EQ(native.getMantissa(), quote.m_Nearest.getMantissa());
             ASSERT_TRUE(SamePublished(quote.m_Repaired, quote.m_Nearest));
             inspected += quote.m_InspectedTail;
             rounded += !SamePublished(quote.m_TowardZero, quote.m_Window);
@@ -2430,6 +2441,7 @@ TEST(LAAccuracy_ProjectedRows)
         const auto imag = Project(z.m_Y, bits);
         observe(i, 'x', real, actual->GetOrbitData()[i].x);
         observe(i, 'y', imag, actual->GetOrbitData()[i].y);
+        truncated.AddUncompressedIteration({frexpForm(real.m_TowardZero), frexpForm(imag.m_TowardZero)});
         canonical.AddUncompressedIteration({real.m_TowardZero, imag.m_TowardZero});
         window.AddUncompressedIteration({real.m_Window, imag.m_Window});
         nearest.AddUncompressedIteration({real.m_Nearest, imag.m_Nearest});
@@ -2447,8 +2459,9 @@ TEST(LAAccuracy_ProjectedRows)
     ASSERT_TRUE(summary.good());
     components.close();
     ASSERT_TRUE(components.good());
-    ReplayPublication(directory, samples, box, *actual, *actual, "truncate");
+    ReplayPublication(directory, samples, box, *actual, truncated, "truncate");
     ReplayPublication(directory, samples, box, *actual, canonical, "canonical");
     ReplayPublication(directory, samples, box, *actual, window, "window");
     ReplayPublication(directory, samples, box, *actual, nearest, "nearest");
+    ReplayPublication(directory, samples, box, *actual, *actual, "published");
 }

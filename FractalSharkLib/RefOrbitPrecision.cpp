@@ -1,6 +1,7 @@
 #include "stdafx.h"
 
 #include "RefOrbitPrecision.h"
+#include "RefOrbitPublication.h"
 
 #include <algorithm>
 #include <bit>
@@ -44,13 +45,20 @@ HasBoundableExponent(mpf_srcptr value)
 }
 
 bool
-SupportsConversion(mpf_srcptr value, int64_t exponent, bool nativeDouble)
+CertifiesNearest(RefOrbitSampleFormat format)
+{
+    return format == RefOrbitSampleFormat::Native64 || format == RefOrbitSampleFormat::Hdr64;
+}
+
+bool
+SupportsConversion(mpf_srcptr value, int64_t exponent, RefOrbitSampleFormat format)
 {
     // Native subnormals/overflow and HDR exponent overflow retain their existing
     // unsupported status, even when dynamic and fixed states are exactly equal.
     return exponent >= std::numeric_limits<int32_t>::min() &&
            exponent <= std::numeric_limits<int32_t>::max() &&
-           (!nativeDouble || value->_mp_size == 0 ||
+           ((format == RefOrbitSampleFormat::Hdr64 || format == RefOrbitSampleFormat::Hdr32) ||
+            value->_mp_size == 0 ||
             (exponent >= std::numeric_limits<double>::min_exponent &&
              exponent <= std::numeric_limits<double>::max_exponent));
 }
@@ -696,15 +704,15 @@ RefOrbitPrecisionSchedule::RecordCertification(CertificationRecord &record,
 
 RefOrbitPrecisionFailure
 RefOrbitPrecisionSchedule::CertifyComponent(mpf_srcptr value,
-                                            bool nativeDouble,
+                                            RefOrbitSampleFormat format,
                                             CertificationRecord &record)
 {
-    if (TryCertifyComponentFast(value, nativeDouble, record)) {
+    if (TryCertifyComponentFast(value, format, record)) {
         ++m_Stats.FastCertifiedComponents;
         return RefOrbitPrecisionFailure::None;
     }
     ++m_Stats.RegularCertificationComponents;
-    const auto certificate = EvaluateComponent(value, nativeDouble, false);
+    const auto certificate = EvaluateComponent(value, format, false);
     if (certificate.Status != RefOrbitErrorBudgetStatus::Bounded) {
         RecordCertificationStatus(record, certificate.Status);
         return certificate.Status == RefOrbitErrorBudgetStatus::Exact ? RefOrbitPrecisionFailure::None
@@ -729,7 +737,7 @@ RefOrbitPrecisionSchedule::CertifyComponent(mpf_srcptr value,
 
 bool
 RefOrbitPrecisionSchedule::TryCertifyComponentFast(mpf_srcptr value,
-                                                   bool nativeDouble,
+                                                   RefOrbitSampleFormat format,
                                                    CertificationRecord &record)
 {
     // The bit layout below is deliberately restricted to the supported x64 limb
@@ -747,7 +755,7 @@ RefOrbitPrecisionSchedule::TryCertifyComponentFast(mpf_srcptr value,
         // HasBoundableExponent leaves enough int64_t room for normalization and
         // the additional 85-bit shift, even at the supported exponent endpoints.
         const int64_t exponent = size == 0 ? 0 : static_cast<int64_t>(value->_mp_exp) * WordBits - shift;
-        if (!SupportsConversion(value, exponent, nativeDouble)) {
+        if (!SupportsConversion(value, exponent, format)) {
             return false;
         }
         // Preserve conversion restrictions even when the state has exact zero
@@ -773,13 +781,18 @@ RefOrbitPrecisionSchedule::TryCertifyComponentFast(mpf_srcptr value,
         constexpr int TailBitsInLow = FastCertificateTailBits - TailBitsInHigh;
         const auto tail = static_cast<uint32_t>((normalizedHigh << TailBitsInLow) |
                                                 (normalizedLow >> (WordBits - TailBitsInLow)));
-        const uint32_t coefficient = std::min(tail, std::numeric_limits<uint32_t>::max() - tail);
+        // Binary64 publication adds the midpoint to the two control
+        // boundaries. Select its half-cell without changing the quantum.
+        constexpr uint32_t full = std::numeric_limits<uint32_t>::max();
+        const uint32_t mask = CertifiesNearest(format) ? full >> 1 : full;
+        const uint32_t local = tail & mask;
+        const uint32_t coefficient = std::min(local, mask - local);
         if (coefficient == 0) {
             return false;
         }
         // If U=2^(exponent-53), q=U/2^32, and t is the extracted prefix, the
         // unread tail gives t*q <= |v|-B0 < (t+1)*q. Both boundary distances
-        // therefore exceed or equal min(t,2^32-1-t)*q. Its 32-bit coefficient
+        // in the selected cell are at least min(local,mask-local)*q. That coefficient
         // converts to double exactly; HDR normalization preserves the exact dyadic
         // lower bound. Upward-rounded multiplication would be unsound here.
         const auto gap =
@@ -794,7 +807,9 @@ RefOrbitPrecisionSchedule::TryCertifyComponentFast(mpf_srcptr value,
 }
 
 RefOrbitPrecisionSchedule::ComponentCertificate
-RefOrbitPrecisionSchedule::EvaluateComponent(mpf_srcptr value, bool nativeDouble, bool detailed)
+RefOrbitPrecisionSchedule::EvaluateComponent(mpf_srcptr value,
+                                             RefOrbitSampleFormat format,
+                                             bool detailed)
 {
     ComponentCertificate result;
     double mantissa = 0.0;
@@ -802,7 +817,7 @@ RefOrbitPrecisionSchedule::EvaluateComponent(mpf_srcptr value, bool nativeDouble
     if (boundable) {
         result.Exponent = mpf_get_2exp_d(&mantissa, value);
     }
-    if (!boundable || !SupportsConversion(value, result.Exponent, nativeDouble)) {
+    if (!boundable || !SupportsConversion(value, result.Exponent, format)) {
         result.Status = RefOrbitErrorBudgetStatus::UnsupportedConversion;
         return result;
     }
@@ -813,9 +828,14 @@ RefOrbitPrecisionSchedule::EvaluateComponent(mpf_srcptr value, bool nativeDouble
         result.Status = RefOrbitErrorBudgetStatus::ZeroGap;
         return result;
     }
-    // A positive magnitude truncated to d lies in [d, nextafter(d,+inf)). Enclose
-    // both distances by exact dyadic subtraction plus a defensive rounding bound.
-    // Requiring strict positive gaps is conservative at inclusive bin endpoints.
+    // A control value d locates the truncation bin [d,next(d)). The
+    // first discarded bit selects which side of its exact midpoint also
+    // certifies publication. Positive gaps exclude a tie when E > 0.
+    const bool nearest = CertifiesNearest(format);
+    constexpr uint64_t half = uint64_t{1} << (OrbitPublication::GuardBits - 1);
+    const bool upperHalf = nearest && (OrbitPublication::ReadLeading(value).Window & half) != 0;
+    const double lo = std::abs(mantissa);
+    const double hi = std::nextafter(lo, std::numeric_limits<double>::infinity());
     // This descriptor borrows the input limbs. It changes only the sign and must
     // never be cleared or used as an arithmetic destination.
     __mpf_struct magnitude = *value;
@@ -823,10 +843,17 @@ RefOrbitPrecisionSchedule::EvaluateComponent(mpf_srcptr value, bool nativeDouble
     result.Status = RefOrbitErrorBudgetStatus::Bounded;
     for (auto &boundary : result.Gaps) {
         const bool upper = result.GapCount != 0;
-        const double endpoint =
-            upper ? std::nextafter(std::abs(mantissa), std::numeric_limits<double>::infinity())
-                  : std::abs(mantissa);
-        mpf_set_d(m_Boundary.Get(), endpoint);
+        boundary.Midpoint = nearest && upper != upperHalf;
+        if (boundary.Midpoint) {
+            // A binary64 sum would lose the distinguishing 54th bit.
+            // Reuse the gap scratch until subtraction begins.
+            mpf_set_d(m_Boundary.Get(), lo);
+            mpf_set_d(m_Gap.Get(), hi);
+            mpf_add(m_Boundary.Get(), m_Boundary.Get(), m_Gap.Get());
+            mpf_div_2exp(m_Boundary.Get(), m_Boundary.Get(), 1);
+        } else {
+            mpf_set_d(m_Boundary.Get(), upper ? hi : lo);
+        }
         if (result.Exponent >= 0) {
             mpf_mul_2exp(m_Boundary.Get(), m_Boundary.Get(), static_cast<mp_bitcnt_t>(result.Exponent));
         } else {
@@ -850,7 +877,7 @@ RefOrbitPrecisionSchedule::EvaluateComponent(mpf_srcptr value, bool nativeDouble
 }
 
 bool
-RefOrbitPrecisionSchedule::Certify(mpf_srcptr x, mpf_srcptr y, bool nativeDouble)
+RefOrbitPrecisionSchedule::Certify(mpf_srcptr x, mpf_srcptr y, RefOrbitSampleFormat format)
 {
     // Keep checking after a warning, but latch its original cause and state. Later
     // checks and error propagation are diagnostics and never steer the schedule.
@@ -862,12 +889,12 @@ RefOrbitPrecisionSchedule::Certify(mpf_srcptr x, mpf_srcptr y, bool nativeDouble
     } else {
         // A real coordinate has an exactly zero imaginary recurrence independently
         // of the real error disk.
-        failure = CertifyComponent(x, nativeDouble, m_WorstReal);
+        failure = CertifyComponent(x, format, m_WorstReal);
         if (failure == RefOrbitPrecisionFailure::None) {
             if (m_RealAxis && y->_mp_size == 0) {
                 RecordCertificationStatus(m_WorstImaginary, RefOrbitErrorBudgetStatus::Exact);
             } else {
-                failure = CertifyComponent(y, nativeDouble, m_WorstImaginary);
+                failure = CertifyComponent(y, format, m_WorstImaginary);
             }
         }
     }
@@ -927,7 +954,7 @@ RefOrbitPrecisionSchedule::DescribeWorstCertification() const
 }
 
 RefOrbitCertificationDiagnostics
-RefOrbitPrecisionSchedule::DescribeCertification(mpf_srcptr x, mpf_srcptr y, bool nativeDouble)
+RefOrbitPrecisionSchedule::DescribeCertification(mpf_srcptr x, mpf_srcptr y, RefOrbitSampleFormat format)
 {
     RefOrbitCertificationDiagnostics result;
     result.Real.StateIteration = result.Imaginary.StateIteration = m_Stats.Steps + 1;
@@ -947,7 +974,7 @@ RefOrbitPrecisionSchedule::DescribeCertification(mpf_srcptr x, mpf_srcptr y, boo
     for (int component = 0; component < 2; ++component) {
         const auto certificate = component == 1 && m_RealAxis && y->_mp_size == 0
                                      ? ComponentCertificate{}
-                                     : EvaluateComponent(component == 0 ? x : y, nativeDouble, true);
+                                     : EvaluateComponent(component == 0 ? x : y, format, true);
         const char *componentName = component == 0 ? "real" : "imaginary";
         auto &budget = component == 0 ? result.Real : result.Imaginary;
         budget.Status = certificate.Status;
@@ -994,7 +1021,9 @@ RefOrbitPrecisionSchedule::DescribeCertification(mpf_srcptr x, mpf_srcptr y, boo
             }
             if (!aggregateComplete && headroom < result.HeadroomBits) {
                 result.Component = componentName;
-                result.Boundary = index == 0 ? "lower_magnitude" : "upper_magnitude";
+                result.Boundary = boundary.Midpoint ? "rounding_midpoint"
+                                  : index == 0      ? "lower_magnitude"
+                                                    : "upper_magnitude";
                 result.GapRoundingBoundLog2 = boundary.Rounding.Log2();
                 result.ComparisonErrorBoundLog2 = boundary.Comparison.Log2();
                 result.GapLowerBoundLog2 = boundary.Gap.Log2();

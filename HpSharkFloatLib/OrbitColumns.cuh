@@ -564,6 +564,19 @@ Finish(Component component,
     }
     for (int i = storage - required + t; i < storage; i += Threads)
         output.Digits[i] = mag.At(offset + i * WordBits);
+
+    if constexpr (!P::EnableNewtonRaphson && HpSharkReferenceResults<P>::PublishesBinary64) {
+        // A partial step normally omits storage-required low digits.
+        // Complete just the ambiguous components from the same immutable
+        // signed magnitude. The next probe then sees the same suffix as a
+        // full checkpoint, without reading stale digits or adding a barrier.
+        // Warp one writes a region disjoint from the active stores above.
+        if (warp == 1 && required < storage &&
+            HpSharkReferenceResults<P>::NeedsPublicationTail(mag.At(bits - 2 * WordBits))) {
+            for (int i = lane; i < storage - required; i += Warp)
+                output.Digits[i] = mag.At(offset + i * WordBits);
+        }
+    }
 }
 
 // The resident grid first produces all columns, then assigns one block

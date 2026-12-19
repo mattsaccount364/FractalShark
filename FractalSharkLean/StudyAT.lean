@@ -3,7 +3,8 @@ import FractalSharkProofs.ReferenceOrbit.LAv3ATMetrics
 /-!
   lake env lean --run StudyAT.lean
   lake env lean --run StudyAT.lean --sweep
-  lake env lean --run StudyAT.lean --audit <order28-directory> <projected-rows-directory>
+  lake env lean --run StudyAT.lean --audit <historical-order28> <historical-projected-rows>
+  lake env lean --run StudyAT.lean --published <order28-directory> <projected-rows-directory>
 
 Coefficient-only study. No files are needed for the built-in controls.
 The optional file comparison rejects any difference from the captures.
@@ -95,17 +96,20 @@ def checkRows (dir : System.FilePath) (name : String) : IO Unit := do
   ensure (count == 8*rows+levels) "incomplete coverage"
   IO.println s!"{name} {rows} rows, {count} packed pairs, all exponents and links exact"
 
+def checkIntervals (d28 : System.FilePath) : IO Unit := do
+  let mut lines := #["width grid field x y"]
+  for c in ATCases.controls do
+    let expand (x e : Int) := x <<< (2368+e).toNat
+    lines := lines.push s!"{c.width} 2368 {c.key} {expand c.re c.reShift} {expand c.im c.imShift}"
+  checkFile (d28 / "frame-28-fields.txt") (String.intercalate "\n" lines.toList)
+
 def audit (d28 d14 : System.FilePath) : IO Unit := do
   for (name,n,fs) in ATCases.captures do
     let dir := if name == "order28" then d28 else d14
     let raw := if name == "order28" then "order28-double" else name
     checkFile (dir / (raw ++ ".metadata")) (metadata n fs false)
     checkFile (dir / (name ++ "-pair.metadata")) (metadata n fs true)
-  let mut lines := #["width grid field x y"]
-  for c in ATCases.controls do
-    let expand (x e : Int) := x <<< (2368+e).toNat
-    lines := lines.push s!"{c.width} 2368 {c.key} {expand c.re c.reShift} {expand c.im c.imShift}"
-  checkFile (d28 / "frame-28-fields.txt") (String.intercalate "\n" lines.toList)
+  checkIntervals d28
   IO.println "All ten metadata files and all 15 interval controls match"
   for name in ["canonical","truncate","window","nearest"] do checkRows d14 name
 
@@ -206,6 +210,57 @@ def storage (f : Frame) : IO Frame := do
   let some pair := storePair (f.map (precision 53)) | throw (IO.userError "small mantissa")
   return pair
 
+-- Keep the established key order and shared exponents, but predict all
+-- mantissas and both binary32 words from the recomputed nearest-even orbit.
+-- Decoding the candidate back to an integer rejects any hidden rounding.
+def fields28 (f : Frame) : IO (Array ATCases.Field) := do
+  let values := derived binary64 f
+  ensure (values.size == ATCases.view28.size) "missing derived fields"
+  let mut result := #[]
+  for field in ATCases.view28, z in values do
+    let shift := (1074-grid : Int)-field.exponent
+    ensure (z.exactGrid && shift ≥ 0 && (field.parts.size == 2 || z.y == 0)) "invalid AT grid"
+    let mut parts := #[]
+    for coord in #[z.x,z.y].extract 0 field.parts.size do
+      let x := coord <<< shift.toNat
+      let k := x.natAbs.log2
+      ensure (52 ≤ k && k < 2098) "expected normal binary64 component"
+      let bits := (if x < 0 then 2^63 else 0) + (k-51)*2^52 + (x.natAbs >>> (k-52))%2^52
+      ensure (decode bits == some x) "inexact raw field"
+      let some part := predict bits | throw (IO.userError "unsupported paired mantissa")
+      ensure (agrees part) "inconsistent head or residual"
+      parts := parts.push part
+    result := result.push { field with parts }
+  return result
+
+def published (d28 d14 : System.FilePath) : IO Unit := do
+  let o ← IO.ofExcept orbit
+  let truth := frame high (serial high o.zs 0 steps) o.zs[steps]!
+  ensure (o.minBits ≥ 64 && checkControls truth) "unresolved wide orbit"
+  let some ref := reference truth.a | throw (IO.userError "missing interval reference")
+  let zs := o.zs.map (·.map (project (.nearest 53)))
+  let t ← IO.ofExcept (table binary64 zs)
+  ensure (t.periods == #[30,115,1760,16045] && t.sizes == #[557,143,9,1] &&
+    t.joins == 556) "current View 28 hierarchy"
+  let f := frame binary64 t.row zs[steps]!
+  let pair ← storage f
+  let predicted ← fields28 f
+  ensure (report ref f == "45 45 44 45" && report ref pair == report ref f) "unexpected RN53 accuracy"
+  ensure (predicted != ATCases.view28) "truncation is not a positive control"
+  checkFile (d28 / "order28-double.metadata") (metadata steps predicted false)
+  checkFile (d28 / "order28-pair.metadata") (metadata steps predicted true)
+  checkIntervals d28
+  IO.println s!"View 28, all 17 fields, A P Q h bits, double {report ref f}, pair {report ref pair}"
+  for (name,n,fs) in ATCases.captures do
+    if name == "order28" then continue
+    checkFile (d14 / (name ++ ".metadata")) (metadata n fs false)
+    checkFile (d14 / (name ++ "-pair.metadata")) (metadata n fs true)
+    checkRows d14 name
+  checkFile (d14 / "published.metadata") (metadata 116694 ATCases.nearest false)
+  checkFile (d14 / "published-pair.metadata") (metadata 116694 ATCases.nearest true)
+  checkRows d14 "published"
+  IO.println "View 14, current metadata equals the independent RN53 reconstruction"
+
 def emit (ref : Array Box) (title : String) (f : Frame) : IO Unit := do
   let pair ← storage f
   let some direct := storePair f | throw (IO.userError "small direct mantissa")
@@ -256,13 +311,13 @@ def replay : IO Unit := do
   let raw := o.zs.map (·.map (chop 53))
   let t ← IO.ofExcept (table binary64 raw)
   let native := frame binary64 t.row raw[steps]!
-  ensure (native == actual && (← storage native) == stored) "native AT mismatch"
+  ensure (native == actual && (← storage native) == stored) "historical truncated AT mismatch"
   ensure (allFields binary64 native) "derived or limiting field differs from the native metadata"
   ensure (s == 3623416929247624879373660 && k == 1362) "projection witness changed"
   ensure (t.periods == #[30,115,1760,16045] && t.sizes == #[557,143,9,1] &&
     t.joins == 556) "View 28 hierarchy regression"
   IO.println s!"Periods {t.periods}, rows {t.sizes}, {t.joins} joins, all 17 components exact"
-  IO.println (s!"A P Q h bits, builder {report ref actual}, " ++
+  IO.println (s!"Historical truncated A P Q h bits, builder {report ref actual}, " ++
     s!"pair {report ref stored}, cast {scores actual stored}")
   IO.println s!"Lower bound on preexisting error / cast delta {ratios ref actual stored}"
   ensure (report ref actual == "39 39 38 39" && report ref stored == report ref actual &&
@@ -303,6 +358,7 @@ def main (args : List String) : IO Unit := do
   StudyAT.variation14
   match args with
   | [] => StudyAT.replay
+  | ["--published",d28,d14] => StudyAT.published d28 d14
   | ["--sweep"] => StudyAT.sweep
   | ["--audit",d28,d14] => StudyAT.audit d28 d14
-  | _ => throw (IO.userError "expected no arguments, --sweep, or --audit <order28> <projected-rows>")
+  | _ => throw (IO.userError "expected no arguments, --sweep, or (--audit | --published) <order28> <projected-rows>")

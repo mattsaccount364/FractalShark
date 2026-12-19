@@ -16,19 +16,20 @@ format. A per-sample conversion allowance lets the renderer use the
 upstream bound without charging MPIR for errors introduced by the cast.
 
 For a nonzero real component $x$, define $e$ by
-$2^{e-1}\le |x|<2^e$. In the HDR paths, MPIR extracts a binary64
-mantissa, truncating toward zero. Rescaling by $2^e$ makes this a grid of
-spacing $h_{53}=2^{e-53}$ in sample units. The HDRx32 path then narrows the
-mantissa to binary32 with round-to-nearest, ties-to-even. Its grid has
-$h_{24}=2^{e-24}$. In the plain paths, MPIR converts directly to binary64
-and the plain float path additionally narrows that binary64 value to
-binary32. Gradual underflow clamps the grid spacings to at least
+$2^{e-1}\le |x|<2^e$. The HDR grids have spacings $h_{53}=2^{e-53}$
+and $h_{24}=2^{e-24}$ in sample units. The CPU reference producer
+retains the MPIR extraction toward zero for its control arithmetic.
+For binary64 storage, \code{ProjectOrbitSample} rounds the occupied
+limbs directly to the nearest grid point, resolving ties in favor of
+the even integer. The 32-bit formats still narrow the control value
+to binary32 by nearest-even rounding. In the plain formats gradual
+underflow clamps the grid spacings to at least
 $2^{-1074}$ and $2^{-149}$, respectively. The resulting absolute bound is
 \[
  A(x)=
  \begin{cases}
   0, & x=0,\\
-  h_{53}, & \text{HDRx64 or plain double},\\
+  \tfrac12 h_{53}, & \text{HDRx64 or plain double},\\
   h_{53}+\tfrac12 h_{24}, & \text{HDRx32 or plain float}.
  \end{cases}
 \]
@@ -38,27 +39,35 @@ paths applies to the already truncated value. For example,
 $1+2^{-24}+2^{-55}$ loses its last term in the binary64 extraction and the
 resulting float midpoint rounds to $1$.
 
-\code{SampleConversion.convert\_error} proves the bound by adding the
-extraction and narrowing errors. For a complex sample,
+\code{SampleConversion.rounded\_error} bounds the signed result by
+applying the nearest-even estimate to its magnitude. The theorem
+\code{narrow\_unchanged} identifies the 32-bit output with the control
+conversion. Theorem \code{convert\_error} combines the cases.
+For a complex sample,
 $C_n=A(\Re z_n^{\mathrm{MPIR}})+A(\Im z_n^{\mathrm{MPIR}})$ bounds the error
 in $\lVert\cdot\rVert_1$. The theorem
 \code{SampleConversion.stored\_residual\_le} uses the two adjacent $C_n$
 values in the stored recurrence bound in
 \cref{subsec:reference-orbit-proof-la-handoff}. The proof uses the
-MPIR binary64 extraction contract, IEEE nearest-even narrowing with
+MPIR limb representation and binary64 control extraction contract,
+the grid rounding of \cref{subsec:proof-window-publication},
+IEEE nearest-even narrowing with
 gradual underflow, and supported finite ranges for both the plain and HDR
 paths. A cast outside those ranges has no modeled result. Native tests
 check the CPU backends at sign, tie, carry, and subnormal boundaries.
 
-For the MT9 conversion certificate, a normalized bin fixes both $e$ and
-the retained 53-bit integer. Two values in that bin with the same sign
-give the same HDR extraction. A plain subnormal grid coarsens these bins
-by an integer power of two, so it still gives the same extraction for
-both inputs. Any following narrowing is a deterministic function of the
-shared result. The theorem \code{SampleConversion.bin\_constant} proves
-the extraction argument used by
-\code{SampleConversion.accepted\_sample\_eq}. This equality applies to the
-two reduced samples even when their MPIR values differ.
+For the MT9 certificate, one signed truncation bin fixes $e$ and
+the 53-bit control integer. For a double sample the two magnitudes
+must also lie strictly on the same side of the midpoint, unless the
+states are known to be equal. In the supported normal range, the
+nearest endpoint then agrees. A following binary32 narrowing depends
+only on the control. The theorem \code{SampleConversion.bin\_constant}
+establishes both equalities. Theorems \code{accepted\_component\_eq}
+and \code{accepted\_sample\_eq} apply them to one component and then
+to both coordinates under the checks of
+\cref{subsec:reference-orbit-proof-mt9-certificate}. The local
+subnormal rounding estimate remains valid even where MT9 declines
+to certify a conversion.
 
 \subsection{Simple waypoints and reconstructed samples}
 \label{subsec:reference-orbit-proof-simple-replay}

@@ -119,6 +119,8 @@ executable entry points.
 
   Results \code{MT9.\allowbreak accepted\_\allowbreak prefix\_\allowbreak equivalence},
   \code{MT9.\allowbreak fast\_\allowbreak gaps},
+  \code{MT9.\allowbreak fast\_\allowbreak half\_\allowbreak gaps},
+  \code{MT9.\allowbreak half\_\allowbreak bin\_\allowbreak stable},
   \code{MT9.\allowbreak fastTail\_\allowbreak two\_\allowbreak words},
   \code{MT9.\allowbreak publish\_\allowbreak sample},
   \code{MT9.\allowbreak regular\_\allowbreak gaps},
@@ -135,6 +137,9 @@ executable entry points.
   \code{MPIRViewportPrefix.\allowbreak perturbed\_\allowbreak error\_\allowbreak in\_\allowbreak samples},
   \code{MPIRViewportPrefix.\allowbreak reference\_\allowbreak error\_\allowbreak in\_\allowbreak samples},
   \code{MT3.\allowbreak viewportPrefix},
+  \code{ReplayPrecision.\allowbreak automatic},
+  \code{ReplayPrecision.\allowbreak eligible\_\allowbreak iff},
+  \code{ReplayPrecision.\allowbreak insufficient},
   \code{roundoffBudget\_\allowbreak le\_\allowbreak iff},
   \code{SingleThreaded.\allowbreak viewportPrefix},
   \code{Viewport.\allowbreak cpu\_\allowbreak roundoff\_\allowbreak le\_\allowbreak budget},
@@ -201,6 +206,10 @@ executable entry points.
 
   Results \code{SampleConversion.\allowbreak accepted\_\allowbreak prefix\_\allowbreak eq},
   \code{SampleConversion.\allowbreak accepted\_\allowbreak sample\_\allowbreak eq},
+  \code{SampleConversion.\allowbreak accepted\_\allowbreak component\_\allowbreak eq},
+  \code{SampleConversion.\allowbreak bin\_\allowbreak constant},
+  \code{SampleConversion.\allowbreak narrow\_\allowbreak unchanged},
+  \code{SampleConversion.\allowbreak rounded\_\allowbreak error},
   \code{SampleConversion.\allowbreak convert\_\allowbreak error},
   \code{SampleConversion.\allowbreak stored\_\allowbreak residual\_\allowbreak le},
   \code{SimpleReplay.\allowbreak Cache.\allowbreak sequential\_\allowbreak read},
@@ -1295,9 +1304,19 @@ executable entry points.
   \Cref{subsec:proof-window-publication}.
   \code{GPU.Research.WindowPublication} proves \code{adjacent},
   \code{exact\_decision}, \code{discrepancy} and \code{error}.
-  The local result relates truncation and a rounded 64-bit window
-  for the same input. \code{CudaReference\_PairPublication} exercises
-  both publishers.
+  Module \code{OrbitPublication} relates the occupied limbs to the real
+  nearest grid via \code{leading\_words}, \code{half\_grid},
+  \code{nearest\_grid} and \code{scaled\_grid}. Theorem
+  \code{stored\_encoding} checks the normalized HDR exponent. Results
+  \code{low\_word}, \code{patch}, \code{pair\_repair},
+  \code{pair\_window}, \code{publication\_grid}, \code{stripes},
+  \code{suffix}, \code{partial\_stores}, \code{ordered}, \code{observed},
+  \code{exclusive} and \code{visible\_index} cover the device correction
+  under the stated visibility and indexing assumptions. Theorems \code{device\_pair}
+  and \code{pair\_witness} connect the explicit split to the host
+  constructor and witness loss in a single float.
+  \code{CudaReference\_PairPublication}
+  exercises both publishers.
 
 \item[Witness for a disputed escape count.]
   \Cref{subsec:proof-pixel-blocks}. Under \code{GPU.Research},

@@ -73,7 +73,7 @@ The heuristic in \cref{par:precision-heuristics} extracts exponents
 \code{mpf\_get\_2exp\_d}. It requests \(b=d+g\), where
 \(d=\max(|e_x|,|e_y|)\) and \(g\) is 120 bits in the standard path or
 800 bits when authoritative reuse is requested. The viewport setter
-installs the default used by \code{mpf\_init} in ST and MT3. In the
+installs the default for ordinary ST and MT3 references. In the
 64-bit MPIR model, \(t=1+\lceil\max(53,b)/64\rceil\) is the internal
 \code{\_mp\_prec}, with \(P=64(t-1)\) reported bits. For an overridden
 default, the certificate uses the precision of the initialized buffers.
@@ -92,6 +92,37 @@ density, the requested fraction of a sample, and orbit amplification.
 The precision-selection routine supplies the request, while the Lean
 criterion uses the extracted exponent bounds and the modeled orbit
 prefix to determine whether that request is sufficient.
+
+\paragraph{Precision available to a later replay.}
+The renderer may select reuse after it sets the viewport. In that
+order the MPIR default can still carry the ordinary margin. Let \(D\)
+be the default in bits, \(A\) the source width advertised by the
+orbit's radius estimate, and \(P\) the working width reported by
+\code{mpf\_get\_prec}. For an automatic reference saved for reuse,
+\code{CpuReferencePrecisionBits} requests \(\max(A,D)\) for the
+source recurrence and its workers. Theorem
+\code{ReplayPrecision.automatic} proves that MPIR limb rounding
+preserves both lower bounds. A manual request retains its explicit
+width plus the existing reuse margin.
+
+Theorem \code{ReplayPrecision.eligible\_iff} characterizes the
+signed comparison for a new viewport with span exponent magnitude
+\(d'\). Given a known working width \(P>0\), it proves
+\[
+  (d'+800)-\min(A,P)<680
+  \quad\Longleftrightarrow\quad
+  d'+120<A\ \land\ d'+120<P .
+\]
+Thus allocation padding cannot extend the geometric budget. Both
+widths must exceed the ordinary precision request for the new view.
+
+Theorem \code{ReplayPrecision.insufficient} shows why testing only
+\(A\) can accept an underallocated source. The subtraction
+forming the parameter displacement uses the recorded source width.
+The result assumes valid span exponents, the stated MPIR limb model
+and signed differences in range. It checks the admission rule.
+Bounds on replayed values still require the arithmetic and input
+error hypotheses of \cref{sec:proof-cpu-reference}.
 
 \subsection{Selecting sufficient MPIR precision from a viewport}
 \label{subsec:reference-orbit-proof-precision-estimator}
@@ -2865,12 +2896,15 @@ sample supplies no such guarantee for a different workload.
 A change in reference backend can affect rendering before the LA
 walker of \cref{subsec:la-v3-renderer} starts. The HDR 2x32 path
 builds its table from binary64 components before it converts the
-coefficients to paired words. The MPIR routine
+coefficients to paired words. Control arithmetic retains the
+original probes. The MPIR routine
 \code{mpf\_get\_2exp\_d} truncates the magnitude. The GPU helper
 \code{ToNormalizedHDRFloat} rounds the leading 64 bits to binary64.
-The direct and transform loops share this conversion. A comparison
-must distinguish raw HDR exponents from decoded values, since the
-two publishers also place the leading bit in different bins.
+The direct and transform loops share that probe. Both CPU and GPU
+round the significand of their own stored state to the nearest
+binary64 significand, with ties to even. The probes use different
+HDR exponent conventions. The two publishers use the same normalized
+encoding wherever the adjusted exponent fits.
 
 One binary64 unit in the last place (ulp) spans \(2048\) units of
 the 64-bit window. After extracting a common sign and power of two,
@@ -2895,10 +2929,100 @@ the error of truncation and strictly below
 least half an ulp of discarded magnitude. A downward decision
 discards less than \(1025B\). Both statements assume a common
 input, normalized nonzero significands and the stated cast and
-scale semantics. Zero uses a separate representation. The
-\code{CudaReference\_PairPublication} test checks decoded samples
-against two higher-precision MPIR recurrences. Its full mode also
-compares native 4K counts within each publication convention.
+scale semantics. Zero uses a separate representation.
+
+\paragraph{From limbs to a rounded sample.}
+The CPU must discard only bits below the final rounding grid.
+In \code{OrbitPublication.leading\_words}, write the occupied
+magnitude as \(X=(a(sd)+z)b+r\), where \(sd\) is the limb radix,
+\(s\) is the normalization multiplier, \(a,z\) are the two most
+significant words, and \(0\le r<b\) collects the lower words.
+Division by \(db\) yields \(as+\lfloor z/d\rfloor\) and remainder
+\((z\bmod d)b+r\). Testing only the occupied suffix and the
+unconsumed part of \(z\) therefore suffices. A shorter magnitude
+can be padded with low zeros at a compensating scale.
+
+For a grid cell of width \(2mb\), let \(q\) be its quotient and
+write the residual as \(hb+r\), \(0\le h<2m\).
+Theorem \code{half\_grid} justifies rounding outward for \(h>m\),
+or for \(h=m\) when \(q\) is odd or \(r>0\).
+Theorems \code{nearest\_grid} and \code{scaled\_grid} identify the
+integer result with \code{SampleConversion.nearestEven} after any
+positive rescaling. The argument allows \(q=0\), including the
+midpoint between zero and the least native subnormal.
+
+The stored HDR exponent affects alignment before the next reduction.
+For a nonzero component let \(n\) denote the rounded integer in
+\([2^{52},2^{53}]\) and let \(e\) be the CPU exponent. The value
+\((n/2^{53})2^e\) normally has stored mantissa \(n/2^{52}\)
+and exponent \(e-1\). When \(n=2^{53}\) the stored pair is
+\((1,e)\). Theorem \code{stored\_encoding} proves equality of
+the resulting significand and exponent with the normalized GPU
+encoding, assuming the adjusted exponent fits. The periodicity
+probe retains its original input convention.
+
+\paragraph{Device correction and visibility.}
+Theorems \code{low\_word} and \code{patch} check the twelve-bit
+test on the second leading word and the one-unit update of a tied
+even magnitude. An even significand cannot be the final odd
+significand of its binade, so this update preserves the exponent.
+For paired output, \code{pair\_repair} and \code{pair\_window}
+justify setting the lowest window bit only on the correction path.
+The bit is then clear and adding one fits in the unsigned window.
+Theorem \code{publication\_grid} relates both device operations
+to the CPU grid. For a suffix of radix \(B\) and a least stored
+bit of weight \(\lambda>0\), the spacing is
+\(U=2048B\lambda\). Both operations select the same binary64
+integer, and restoring either sign gives absolute error at most
+\(U/2\) before the optional paired split. The comparison holds
+for identical stored input digits, independently of any earlier
+roundoff in the high-precision recurrence.
+Theorems \code{stripes} and
+\code{suffix} equate the warp's nonzero test with a positive
+integer suffix. The direct kernel can omit low words between
+checkpoints. Theorem \code{partial\_stores} proves disjoint coverage
+of those words and the active prefix when a correction is possible.
+
+The model assigns phases to completed writes, the probe barrier,
+and the next use of the storage. Theorems \code{ordered} and
+\code{observed} give the same result as a full projection even
+with arbitrary old contents. Theorem \code{exclusive} identifies
+the unique writing lane, including the one-warp case. At index
+\(i\) within a chunk, \(i\) completed recurrences precede the probe.
+The NTT leader counts a terminal sample during the probe and counts
+a continuing sample after the recurrence. Theorem \code{visible\_index}
+therefore recovers \(i\) from either visible count, excluding invalid
+plans and zero shortcuts from the repair. The argument
+assumes complete warps, the cooperative synchronization and
+input-consumption order in \cref{subsec:gpu-product-routing},
+valid normalized indices, and faithful digit and cast operations.
+It models the visibility contract without verifying CUDA compilation
+or the high-precision recurrence itself.
+
+The device can also publish a pair of floats directly. For a signed
+binary64 mantissa \(x\) with \(1\le |x|<2\), the device rounds a
+head to binary32, subtracts that head in binary64, and rounds the
+residual to binary32 before normalizing the pair. Theorem
+\code{device\_pair} applies the subtraction and summation contracts
+of \cref{subsec:proof-at-inputs} to this specific grid. With
+round-to-nearest operations and the stated TwoSum order, the pair
+agrees with the host split and its absolute error at exponent \(e\)
+is at most \(2^{e-49}\). In \code{pair\_witness}, a single float
+maps \(1+2^{-52}\) to \(1\) and discards the entire residual.
+The explicit split preserves both signs of this example and
+also handles an upward-rounded head with a negative residual.
+
+The \code{CudaReference\_PairPublication} test checks stored samples
+against two higher-precision MPIR recurrences on Views~5 and~14.
+Its full mode checks the expected orbit lengths including \(z_0\)
+and compares native 4K counts across the reference producers.
+Checking the lengths independently excludes a common early stop.
+The GPU reference bucket tests use an exact control at
+\(c=1/8+i/4\). The denominator of \(z_n\) divides
+\(2^{3\cdot 2^{n-1}}\), so a 512-bit MPIR recurrence suffices
+for the first eight bounded iterates. The tests compare double
+and paired samples against the host projection at each supported
+storage width and across chunk boundaries.
 Neither agreement of the two control widths nor a local rounding
 bound certifies the exact escape iteration of a nearby pixel.
 
@@ -2927,8 +3051,8 @@ rounds upward for either value of the sticky bit. \code{guarded\_exact}
 therefore justifies consulting the omitted tail only at an even
 midpoint. \code{missing\_bit} exhibits magnitudes with a common window
 and distinct answers. The test models a normalized 64-bit leading
-word and an exact nonzero test on all remaining bits. It does not
-assume that the production converter already supplies such a test.
+word and an exact nonzero test on all remaining bits. The connection
+to the implementation is given in \cref{subsec:proof-window-publication}.
 \code{strict} shows that whenever the decisions differ, using the
 complete remainder reduces the absolute integer error by \(2r\).
 \code{closest}, \code{encoding} and \code{signed} prove the
@@ -3097,8 +3221,11 @@ requires its own rounding bound. The recurrence explains how a
 small coefficient difference can grow across many returns. It
 supplies no unconditional bound on a compiled kernel's residuals.
 
-The \code{--native} mode of \code{StudyPublication.lean} reselects
-pixels from both 4K planes, including all cap crossings.
+The \code{--native} and \code{--publication} modes of
+\code{StudyPublication.lean} reselect pixels from both 4K planes,
+including all cap crossings. They require 32 matched controls and up
+to 32 stratified escaping differences, taking all such differences
+when fewer remain. Identical planes still require the matched controls.
 The \code{--transform} mode uses the same LA~v3 hierarchy with
 AT enabled and disabled. It separates samples where LA~v2 agrees
 with LA~v3, samples where they differ and unchanged controls.
@@ -3209,7 +3336,7 @@ demonstrates. The value proof assumes the stated operation order
 and an unchanged exponent.
 
 For example, the real part of \code{RefC} in the View~28
-capture has mantissa bits \code{0xbff0e441d5e1da47} and \(e=-1\).
+truncation control has mantissa bits \code{0xbff0e441d5e1da47} and \(e=-1\).
 In units of the source mantissa ulp, its exact residual after
 rounding the head is \(169\,747\,897\). The binary32 tail has
 spacing 16 in those units. Its nearest value is \(169\,747\,904\),
@@ -3281,7 +3408,11 @@ flush-to-zero. The \code{--sweep} mode samples both signs and all
 finite binary64 exponent fields at selected significands. The
 \code{--audit} mode compares the original metadata and dyadic
 controls and checks the packed View~14 rows, including their
-thresholds, exponents and links. These finite tests complement
+thresholds, exponents and links. The \code{--published} mode
+predicts the View~28 metadata for the nearest-even inputs,
+including both binary32 words in each mantissa, and checks the
+current View~14 output against the independent nearest-even control.
+These finite tests complement
 the value proof. They assume the stated serialization and byte order.
 
 The View~28 reconstruction takes the midpoint of the decimal
@@ -3309,9 +3440,10 @@ recurrence.
 
 The study replays method~1 with the natural period boundaries
 \(30,115,1760,16045\). It checks every row boundary used in the
-selected block across the hierarchy variants. The original
-projection with separately rounded binary64 products reproduces
-all 17 stored double components. The limiting threshold branches
+selected block across the hierarchy variants. The reconstruction
+checks all 17 stored components with separately rounded binary64
+products for the truncation control and the nearest-even path.
+The limiting threshold branches
 are checked for consistency with the recorded fields. The study
 assumes selection of that AT block and the recorded limiting
 branches. It does not replay selection across the full hierarchy.
@@ -3349,7 +3481,9 @@ Nearest to 64 & 64-bit tree & 51 & 53 & 52 & 53 \\
 \end{table}
 
 In \cref{tab:proof-at-inputs}, the builder stores the selected
-fields as binary64 before conversion. The conversion alone retains
+fields as binary64 before conversion. The nearest-to-53 row with
+the 53-bit tree models the published path. In the truncation
+control the conversion alone retains
 \(49,50,50\) relative bits in \(a,b,h\) against the builder.
 The errors already present exceed or equal the conversion changes
 by factors of \(1004,4827,1860\), respectively. Removing the two

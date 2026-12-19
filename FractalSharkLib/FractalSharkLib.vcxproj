@@ -76,6 +76,7 @@
     <ClInclude Include="RefOrbitKaratsuba.h" />
     <ClInclude Include="RefOrbitPrecision.h" />
     <ClInclude Include="RefOrbitPrecisionStats.h" />
+    <ClInclude Include="RefOrbitPublication.h" />
     <ClInclude Include="RefOrbitCalcTemplates.h" />
     <ClInclude Include="RefOrbitDetails.h" />
     <ClInclude Include="RenderAlgorithm.h" />

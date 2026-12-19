@@ -21,6 +21,12 @@ Render(Endpoint<P> *state, Workspace *work, int active, int count)
             OrbitArithmetic::ReferenceDetail::CheckPeriodicity<P>(state, step);
         Capture<P>(*state, slot, active);
         grid.sync();
+        // All capture reads are complete. Both an ordinary convolution
+        // and a terminal checkpoint replay synchronize before replacing Z.
+        if constexpr (HpSharkReferenceResults<P>::PublishesBinary64) {
+            if (OrbitArithmetic::ReferenceDetail::OwnsPublication())
+                OrbitArithmetic::ReferenceDetail::RepairPublication(state, step);
+        }
         if (state->PeriodicityStatus != PeriodicityResult::Continue) {
             // The probe read only the two most significant words.
             // Recreate the entire checkpoint without running the probe twice.

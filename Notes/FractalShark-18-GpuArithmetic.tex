@@ -67,6 +67,33 @@ across the grid. The following sections describe this engine. The
 algebra explains why products can share transform stages and why
 each step must return to positional form.
 
+\paragraph{Publishing a rendering sample.}
+The next high-precision step and the low-precision renderer have
+different input requirements. Periodicity, escape and derivative
+tests retain their leading 64-bit projection. For binary64 and
+paired output the reference kernel corrects the provisional sample
+at an even midpoint if any lower stored word is nonzero
+(\cref{subsec:proof-window-publication}). The direct path supplies
+the omitted digits of that component during normalization, even
+on a step which would otherwise write only an active prefix.
+
+The existing probe barrier makes the provisional sample and the
+normalized digits visible. A designated warp tests the suffix
+before the next convolution or transform can replace the state.
+In the transform loop the warp obtains the output index from the
+published count. A stopping probe has already counted its own sample.
+For direct paired output the warp explicitly splits the rounded
+binary64 value into a float head and a rounded residual. The
+single-argument double constructor of the paired type is host-only.
+The LA builder can instead receive a binary64 orbit and perform
+the same split on the host.
+An early exit retains the last correction, including when direct
+convolution replays a checkpoint. A continuing zero state needs
+no correction. The operation requires neither an additional grid
+barrier nor a launch or a larger host transfer. It changes only
+the rendering sample. Newton and the binary32 path retain their
+existing arithmetic.
+
 \subsection{The Parallelism Available in a Sequential Orbit}
 \label{subsec:gpu-reference-parallelism}
 

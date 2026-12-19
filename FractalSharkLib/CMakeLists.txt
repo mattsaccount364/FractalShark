@@ -38,6 +38,7 @@ target_sources(FractalSharkLib PRIVATE
     RefOrbitCalc.cpp
     RefOrbitKaratsuba.cpp
     RefOrbitPrecision.cpp
+    RefOrbitPublication.h
     RenderAlgorithm.cpp
     RenderThreadPool.cpp
     RenderOverlaySnapshot.h

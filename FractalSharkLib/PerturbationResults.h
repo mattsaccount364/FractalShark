@@ -122,7 +122,7 @@ public:
 
     // A renderer caches one upload (samples and optional table). Changing
     // the table must invalidate every renderer without changing the identity
-    // used by Julia, displayed-frame diagnostics and orbit provenance.
+    // used by the orbit viewer, displayed-frame diagnostics and orbit provenance.
     size_t
     GetUploadGeneration() const
     {

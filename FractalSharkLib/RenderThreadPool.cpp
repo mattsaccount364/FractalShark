@@ -655,11 +655,11 @@ private:
 };
 
 RenderJobHandle
-RenderThreadPool::EnqueueDisplay(bool julia)
+RenderThreadPool::EnqueueDisplay(bool orbitView)
 {
     RenderWorkItem item{};
-    item.WorkMode = julia ? RenderWorkMode::ShowJulia : RenderWorkMode::ShowMandelbrot;
-    item.OperationName = julia ? "show Julia orbit" : "show Mandelbrot iterations";
+    item.WorkMode = orbitView ? RenderWorkMode::ShowReferenceOrbit : RenderWorkMode::ShowMandelbrot;
+    item.OperationName = orbitView ? "show reference orbit" : "show Mandelbrot iterations";
     item.Supersedable = false;
     item.FractalPtr = m_Fractal;
     return Enqueue(std::move(item));
@@ -692,14 +692,14 @@ RenderThreadPool::Enqueue(RenderWorkItem item)
         // Decide the destination at enqueue time, including when the switch
         // itself is waiting behind an asynchronous render.
         if (workItem.DisplayBarrier()) {
-            m_JuliaRequested = workItem.WorkMode == RenderWorkMode::ShowJulia;
+            m_OrbitViewRequested = workItem.WorkMode == RenderWorkMode::ShowReferenceOrbit;
             ++m_DisplayEpoch;
-        } else if (m_JuliaRequested) {
+        } else if (m_OrbitViewRequested) {
             if (!workItem.Navigation) {
                 workItem.CompletionPromise->set_value();
                 return RenderJobHandle(std::move(future));
             }
-            workItem.WorkMode = RenderWorkMode::JuliaNavigation;
+            workItem.WorkMode = RenderWorkMode::OrbitNavigation;
             workItem.Supersedable = false;
         }
         workItem.DisplayEpoch = m_DisplayEpoch.load();
@@ -1249,7 +1249,7 @@ RenderThreadPool::RunCalcFractal(Fractal *fractal,
     }
 
     // Defer resizing the Mandelbrot backing store until an actual render.
-    // Restoring a resized Julia view therefore only repaints the retained image.
+    // Restoring a resized reference orbit view therefore only repaints the retained image.
     if (!item.Png && m_PendingWidth && m_PendingHeight) {
         fractal->ResetDimensions(m_PendingWidth, m_PendingHeight, UINT32_MAX);
         m_PendingWidth = m_PendingHeight = 0;
@@ -1273,6 +1273,10 @@ RenderThreadPool::RunCalcFractal(Fractal *fractal,
         workerIters = fractal->AcquireItersMemory();
     }
 
+    // Commands that own the abort latch (feature searches and animation)
+    // must not launch a follow-up render or publish partial results on stop.
+    if (!item.ResetStopCalculatingBeforeRender && fractal->GetStopCalculating())
+        return CalcRenderResult::Cancelled;
     if (!item.Png) {
         item.Facts = fractal->CaptureRenderFacts(item.Ptz, fractal->GetRenderAlgorithm());
         RememberSettings({item.Ptz, item.NumIterations, item.DisplayEpoch, false, item.Facts});
@@ -1308,7 +1312,7 @@ RenderThreadPool::RunCalcFractal(Fractal *fractal,
     // install a sink. No GUI lifetime is extended by a queued histogram.
     std::optional<FractalShark::OrbitProgressSink> sink;
     if (m_NativeWindow && item.WorkMode == RenderWorkMode::Render &&
-        item.PresentationMode == RenderPresentationMode::Immediate && !fractal->GpuBypassed()) {
+        item.PresentationMode == RenderPresentationMode::Immediate) {
         const auto generation = item.Supersedable ? item.EnqueueGeneration : uint64_t{0};
         sink.emplace(FractalShark::OrbitProgressSink{
             item.ScrnWidth,
@@ -2058,6 +2062,8 @@ RenderThreadPool::RenderWorkerItem(RenderWorkItem &item,
     item.OverallTimer.StartTimer();
 
     const CalcRenderResult calcResult = RunCalcFractal(fractal, item, rendererIdx, workerIters);
+    if (calcResult == CalcRenderResult::Cancelled)
+        return result;
     if (calcResult != CalcRenderResult::Rendered) {
         if (calcResult == CalcRenderResult::RepaintDisabled) {
             PushRepaintPlaceholder(item);
@@ -2156,9 +2162,9 @@ RenderThreadPool::ExecuteDisplay(RenderWorkItem &item)
     if (item.WorkMode == RenderWorkMode::ShowMandelbrot) {
         {
             std::lock_guard lock(m_CalcFractalMutex);
-            if (!m_Fractal->m_Julia)
+            if (!m_Fractal->m_OrbitView)
                 return false;
-            m_Fractal->m_Julia.reset();
+            m_Fractal->m_OrbitView.reset();
         }
         const auto renderer = m_RendererPool.Acquire();
         struct Lease {
@@ -2171,14 +2177,14 @@ RenderThreadPool::ExecuteDisplay(RenderWorkItem &item)
     RenderFrame frame{};
     {
         std::lock_guard lock(m_CalcFractalMutex);
-        auto &view = m_Fractal->m_Julia;
-        if (item.WorkMode == RenderWorkMode::ShowJulia) {
+        auto &view = m_Fractal->m_OrbitView;
+        if (item.WorkMode == RenderWorkMode::ShowReferenceOrbit) {
             if (view)
                 return false;
             if (m_OrbitGeneration && m_HasOrbit) {
                 const size_t width = m_PendingWidth ? m_PendingWidth : m_Fractal->GetScrnWidth();
                 const size_t height = m_PendingHeight ? m_PendingHeight : m_Fractal->GetScrnHeight();
-                view.emplace(FractalShark::JuliaOrbitView{*m_OrbitGeneration, width, height});
+                view.emplace(FractalShark::ReferenceOrbitView{*m_OrbitGeneration, width, height});
                 view->Resize(width, height);
             }
         } else {
@@ -2192,16 +2198,16 @@ RenderThreadPool::ExecuteDisplay(RenderWorkItem &item)
                 m_PendingWidth = m_PendingHeight = 0;
             // Apply every gesture in order, but draw only the last pending view.
             std::lock_guard queueLock(m_WorkQueueMutex);
-            if (!m_WorkQueue.empty() && m_WorkQueue.front().WorkMode == RenderWorkMode::JuliaNavigation)
+            if (!m_WorkQueue.empty() && m_WorkQueue.front().WorkMode == RenderWorkMode::OrbitNavigation)
                 return false;
         }
         if (!view || !m_Fractal->m_RefOrbit.ProjectOrbit(*view)) {
-            if (item.WorkMode == RenderWorkMode::ShowJulia) {
+            if (item.WorkMode == RenderWorkMode::ShowReferenceOrbit) {
                 view.reset();
                 m_HasOrbit = false;
                 std::lock_guard queueLock(m_WorkQueueMutex);
                 if (m_DisplayEpoch == item.DisplayEpoch)
-                    m_JuliaRequested = false;
+                    m_OrbitViewRequested = false;
             }
             return false;
         }

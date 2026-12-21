@@ -1,4 +1,5 @@
 module
+import FractalSharkProofs.ReferenceOrbit.GPU.Research.CarryProtocol
 import FractalSharkProofs.ReferenceOrbit.GPU.Research.IntegerScan
 import FractalSharkProofs.ReferenceOrbit.GPU.Research.RowAudit
 import FractalSharkProofs.ReferenceOrbit.GPU.Research.PackedState
@@ -329,6 +330,33 @@ private def menu : Search.Scenario := {
 #print axioms Cooperative.sharing
 #print axioms Cooperative.clipped_support
 #print axioms Cooperative.resources
+#print axioms Cooperative.owners
+#print axioms Cooperative.distinct_groups
+#print axioms Cooperative.warp_order
+#print axioms Cooperative.unpack_status
+#print axioms CarryProtocol.next_batch
+#print axioms CarryProtocol.token_match
+#print axioms CarryProtocol.layout
+#print axioms CarryProtocol.invariant
+#print axioms CarryProtocol.reachable
+#print axioms CarryProtocol.reuse
+#print axioms CarryProtocol.authorized
+#print axioms CarryProtocol.terminal
+#print axioms CarryProtocol.advance_requires_read
+#print axioms CarryProtocol.payload_order
+#print axioms CarryProtocol.schedules
+#print axioms CarryProtocol.weakened
+#print axioms CarryProtocol.stale
+#print axioms CarryProtocol.group
+#print axioms CarryProtocol.cross_round
+#print axioms CarryProtocol.disjoint
+#print axioms CarryProtocol.uniform
+#print axioms CarryProtocol.independent
+#print axioms CarryProtocol.need_input
+
+example :
+    ((List.range 32).filter fun i =>
+      Cooperative.splitOwner i != Cooperative.adjacentOwner i).length = 30 := by decide +kernel
 #print axioms Opportunities.high_repair
 #print axioms Opportunities.tail_bound
 #print axioms Opportunities.trace_safe

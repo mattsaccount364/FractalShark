@@ -9,7 +9,7 @@ import FractalSharkProofs.ReferenceOrbit.GPU.ShadowComparison
 import FractalSharkProofs.ReferenceOrbit.LAv3NativePipeline
 import FractalSharkProofs.ReferenceOrbit.QuadraticEndpoint
 import FractalSharkProofs.ReferenceOrbit.QuadraticCost
-import FractalSharkProofs.ReferenceOrbit.JuliaOrbit
+import FractalSharkProofs.ReferenceOrbit.ReferenceOrbitView
 import Mathlib.Tactic.NormNum
 
 namespace FractalSharkProofs.ReferenceOrbit.LAv3
@@ -159,31 +159,33 @@ example :
 #print axioms EndpointDisk.difference
 #print axioms EndpointDisk.inverse
 #print axioms EndpointDisk.pixels
-#print axioms JuliaOrbit.address
-#print axioms JuliaOrbit.conservation
-#print axioms JuliaOrbit.reorder
-#print axioms JuliaOrbit.tile_roundtrip
-#print axioms JuliaOrbit.color
-#print axioms JuliaOrbit.pixel_local
-#print axioms JuliaOrbit.unmodified_slot
-#print axioms JuliaOrbit.activity_window
-#print axioms JuliaOrbit.late
-#print axioms JuliaOrbit.restore
-#print axioms JuliaOrbit.append_hits
-#print axioms JuliaOrbit.batch_fold
-#print axioms JuliaOrbit.batch_count
-#print axioms JuliaOrbit.counter_bound
-#print axioms JuliaOrbit.coalesce
-#print axioms JuliaOrbit.stale
-#print axioms JuliaOrbit.retired
-#print axioms JuliaOrbit.cancel
-#print axioms JuliaOrbit.cadence
-#print axioms JuliaOrbit.schedule_gap
-#print axioms JuliaOrbit.schedule_bound
-#print axioms JuliaOrbit.replace_late
-#print axioms JuliaOrbit.layout_rejected
-#print axioms JuliaOrbit.shown_history
-#print axioms JuliaOrbit.recolor_source
-#print axioms JuliaOrbit.empty_recolor
+#print axioms ReferenceOrbitView.address
+#print axioms ReferenceOrbitView.conservation
+#print axioms ReferenceOrbitView.reorder
+#print axioms ReferenceOrbitView.tile_roundtrip
+#print axioms ReferenceOrbitView.color
+#print axioms ReferenceOrbitView.pixel_local
+#print axioms ReferenceOrbitView.unmodified_slot
+#print axioms ReferenceOrbitView.activity_window
+#print axioms ReferenceOrbitView.late
+#print axioms ReferenceOrbitView.restore
+#print axioms ReferenceOrbitView.append_hits
+#print axioms ReferenceOrbitView.batch_fold
+#print axioms ReferenceOrbitView.batch_count
+#print axioms ReferenceOrbitView.sparse_tick
+#print axioms ReferenceOrbitView.stable_tick
+#print axioms ReferenceOrbitView.counter_bound
+#print axioms ReferenceOrbitView.coalesce
+#print axioms ReferenceOrbitView.stale
+#print axioms ReferenceOrbitView.retired
+#print axioms ReferenceOrbitView.cancel
+#print axioms ReferenceOrbitView.cadence
+#print axioms ReferenceOrbitView.schedule_gap
+#print axioms ReferenceOrbitView.schedule_bound
+#print axioms ReferenceOrbitView.replace_late
+#print axioms ReferenceOrbitView.layout_rejected
+#print axioms ReferenceOrbitView.shown_history
+#print axioms ReferenceOrbitView.recolor_source
+#print axioms ReferenceOrbitView.empty_recolor
 
 end FractalSharkProofs.ReferenceOrbit.LAv3

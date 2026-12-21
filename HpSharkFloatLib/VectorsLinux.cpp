@@ -8,6 +8,7 @@
 #include <cassert>
 #include <cerrno>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <cwchar>
 #include <fcntl.h>
@@ -71,6 +72,37 @@ WideToUtf8Buffer(const wchar_t *wide, char *dst, size_t dstSize)
     }
 
     dst[offset] = '\0';
+    return true;
+}
+
+// A temporary descriptor is already unlinked when the sparse view is
+// sized. Some mounted filesystems (including WSL 9p) lose the pathname
+// required by ftruncate and return ENOENT even though the descriptor is
+// live. Sizing before unlink can allocate the entire RAM-sized view there.
+// Keep the original descriptor on failure. This also runs before malloc
+// is available, so use the native unnamed file operation directly.
+bool
+SizeTemporaryBacking(int &fd, off_t bytes)
+{
+    if (ftruncate(fd, bytes) == 0)
+        return true;
+    if (errno != ENOENT)
+        return false;
+
+    const char *dir = std::getenv("TMPDIR");
+    if (!dir || !*dir)
+        dir = P_tmpdir;
+    const int replacement = open(dir, O_TMPFILE | O_RDWR | O_CLOEXEC, S_IRUSR | S_IWUSR);
+    if (replacement < 0)
+        return false;
+    if (ftruncate(replacement, bytes) != 0) {
+        const int error = errno;
+        close(replacement);
+        errno = error;
+        return false;
+    }
+    close(fd);
+    fd = replacement;
     return true;
 }
 
@@ -749,22 +781,24 @@ GrowableVector<EltT>::MutableFileCommit(size_t capacity)
         throw FractalSharkSeriousException("GrowableVector capacity exceeds sparse backing view");
     }
 
-    // Set the initial file size via ftruncate (analogous to NtCreateSection
-    // with initialSize). Temporary file-backed vectors use the full sparse
-    // backing file immediately; disk blocks are still allocated only as pages
-    // are written.
-    off_t initialSize;
+    // Only disposable storage can change backing descriptors. Persistent
+    // files must retain their identity even when the initial resize fails.
     if (m_AddPointOptions == AddPointOptions::EnableWithoutSave) {
-        initialSize = static_cast<off_t>(viewSize);
-    } else if (m_AddPointOptions != AddPointOptions::OpenExistingWithSave) {
-        initialSize = static_cast<off_t>(capacityBytes);
+        if (!SizeTemporaryBacking(fd, static_cast<off_t>(viewSize))) {
+            char buf[256];
+            snprintf(buf, sizeof(buf), "Failed to size temporary backing: %s", strerror(errno));
+            throw FractalSharkSeriousException(buf);
+        }
+        m_FileHandle = reinterpret_cast<void *>(static_cast<intptr_t>(fd));
     } else {
-        initialSize = existingFileSize;
-    }
-    if (ftruncate(fd, initialSize) != 0) {
-        char buf[256];
-        snprintf(buf, sizeof(buf), "Failed to set initial file size: %s", strerror(errno));
-        throw FractalSharkSeriousException(buf);
+        const off_t initialSize = m_AddPointOptions == AddPointOptions::OpenExistingWithSave
+                                      ? existingFileSize
+                                      : static_cast<off_t>(capacityBytes);
+        if (ftruncate(fd, initialSize) != 0) {
+            char buf[256];
+            snprintf(buf, sizeof(buf), "Failed to set initial file size: %s", strerror(errno));
+            throw FractalSharkSeriousException(buf);
+        }
     }
 
     // mmap the file.

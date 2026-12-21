@@ -399,9 +399,9 @@ Fractal::Uninitialize()
 void
 Fractal::ResetDimensions(size_t width, size_t height, uint32_t gpuAntialiasing)
 {
-    if (m_Julia) {
+    if (m_OrbitView) {
         if (width != SIZE_MAX && height != SIZE_MAX)
-            m_Julia->Resize(width, height);
+            m_OrbitView->Resize(width, height);
         return;
     }
     if (width == SIZE_MAX) {
@@ -481,10 +481,10 @@ Fractal::GetPrecision(const PointZoomBBConverter &ptz, bool requiresReuse)
 bool
 Fractal::RecenterViewCalc(const PointZoomBBConverter &ptz)
 {
-    if (m_Julia) {
+    if (m_OrbitView) {
         if (ptz.Degenerate())
             return false;
-        m_Julia->View = ptz;
+        m_OrbitView->View = ptz;
         SquareCurrentView();
         return true;
     }
@@ -519,7 +519,7 @@ Fractal::SetOfflineView(const PointZoomBBConverter &ptz)
 bool
 Fractal::RecenterViewScreen(Environment::ScreenRect rect)
 {
-    if (!m_Julia)
+    if (!m_OrbitView)
         SaveCurPos();
 
     HighPrecision newMinX = XFromScreenToCalc(HighPrecision{rect.left});
@@ -551,7 +551,7 @@ Fractal::RecenterViewScreen(Environment::ScreenRect rect)
         return false;
     }
 
-    if (m_Julia)
+    if (m_OrbitView)
         return RecenterViewCalc(PointZoomBBConverter{
             newMinX, newMinY, newMaxX, newMaxY, PointZoomBBConverter::TestMode::Disabled});
     // An offscreen selection has no visible region to use for a reference guess.
@@ -759,8 +759,8 @@ Fractal::View(size_t view, bool includeMsgBox)
 void
 Fractal::SquareCurrentView()
 {
-    if (m_Julia) {
-        m_Julia->View.SquareAspectRatio(m_Julia->Width, m_Julia->Height);
+    if (m_OrbitView) {
+        m_OrbitView->View.SquareAspectRatio(m_OrbitView->Width, m_OrbitView->Height);
         return;
     }
     m_Ptz.SquareAspectRatio(m_ScrnWidth, m_ScrnHeight);
@@ -3388,11 +3388,11 @@ Fractal::MessageBoxCudaError(uint32_t result, const char *file, int line)
 // Called by the current-image GUI command after draining the render queue.
 // Preserve the displayed density colors rather than recoloring Mandelbrot counts.
 bool
-Fractal::SaveJuliaImage(const std::wstring &filename) const
+Fractal::SaveReferenceOrbitImage(const std::wstring &filename) const
 {
-    if (!m_Julia)
+    if (!m_OrbitView)
         return false;
-    const auto &image = *m_Julia;
+    const auto &image = *m_OrbitView;
     std::vector<unsigned char> raw;
     raw.reserve(image.Colors.size() * 6);
     for (const auto &color : image.Colors) {
@@ -3408,14 +3408,14 @@ Fractal::SaveJuliaImage(const std::wstring &filename) const
                         static_cast<unsigned>(image.Height),
                         LCT_RGB,
                         16))
-        throw FractalSharkSeriousException("Cannot encode Julia image");
+        throw FractalSharkSeriousException("Cannot encode reference orbit image");
     const auto result = SaveFileTransaction::Write(
         filename, SaveOverwritePolicy::ReplaceExisting, [&](std::ostream &out) {
             out.write(reinterpret_cast<const char *>(png.data()),
                       static_cast<std::streamsize>(png.size()));
         });
     if (result.Outcome != SaveOutcome::Written)
-        throw FractalSharkSeriousException("Cannot save Julia image");
+        throw FractalSharkSeriousException("Cannot save reference orbit image");
     return true;
 }
 
@@ -3721,7 +3721,8 @@ HighPrecision
 Fractal::XFromScreenToCalc(HighPrecision x) const
 {
     size_t aa = IncludeGpuAntialiasing ? GetGpuAntialiasing() : 1;
-    return NavigationView().XFromScreenToCalc(std::move(x), m_Julia ? m_Julia->Width : m_ScrnWidth, aa);
+    return NavigationView().XFromScreenToCalc(
+        std::move(x), m_OrbitView ? m_OrbitView->Width : m_ScrnWidth, aa);
 }
 
 template <bool IncludeGpuAntialiasing>
@@ -3730,7 +3731,7 @@ Fractal::YFromScreenToCalc(HighPrecision y) const
 {
     size_t aa = IncludeGpuAntialiasing ? GetGpuAntialiasing() : 1;
     return NavigationView().YFromScreenToCalc(
-        std::move(y), m_Julia ? m_Julia->Height : m_ScrnHeight, aa);
+        std::move(y), m_OrbitView ? m_OrbitView->Height : m_ScrnHeight, aa);
 }
 
 template HighPrecision Fractal::XFromScreenToCalc<false>(HighPrecision x) const;
@@ -3892,8 +3893,8 @@ Fractal::FormatRenderDetails(const PresentedViewState &view,
     shortStr += std::format("Per-pixel algorithm = {}{}\r\n"
                             "Reference orbit{} = {}\r\n"
                             "Reference selection = {}\r\n",
-                            view.Julia ? "Julia orbit density" : facts.Algorithm.AlgorithmStr,
-                            !view.Julia && facts.AutoPixels ? " (Auto)" : "",
+                            view.OrbitView ? "Reference orbit density" : facts.Algorithm.AlgorithmStr,
+                            !view.OrbitView && facts.AutoPixels ? " (Auto)" : "",
                             settingsOnly ? " (fresh estimate)" : "",
                             reference,
                             facts.RequestedReference);
@@ -3942,7 +3943,7 @@ Fractal::FormatRenderDetails(const PresentedViewState &view,
     if (settingsOnly)
         shortStr += "Fresh estimate excludes cache hits and runtime capacity checks.\r\n";
     std::string laParametersStr{"LA construction = none\r\n"};
-    if (facts.Table && !view.Julia) {
+    if (facts.Table && !view.OrbitView) {
         const auto &laParameters = *facts.Table;
         const bool useV3 = IsLAv3(facts.Algorithm.Algorithm);
         const auto threadingVal = laParameters.GetThreading();
@@ -3975,9 +3976,9 @@ Fractal::FormatRenderDetails(const PresentedViewState &view,
             laParametersStr += std::format("LA size: {}\r\n", facts.Reference->LASize);
     }
 
-    if (!view.Julia)
+    if (!view.OrbitView)
         shortStr += "\r\nLA parameters:\r\n" + laParametersStr;
-    if (!settingsOnly && !view.Julia && !facts.Progressive) {
+    if (!settingsOnly && !view.OrbitView && !facts.Progressive) {
         shortStr += std::format("\r\nBenchmark data:\r\nOverall (ms) = {}\r\nPer pixel (ms) = {}\r\n"
                                 "Last RefOrbit save (ms) = {}\r\nLast RefOrbit load (ms) = {}\r\n"
                                 "Last Feature Finder time low-prec (ms) = {}\r\n"
@@ -3994,7 +3995,7 @@ Fractal::FormatRenderDetails(const PresentedViewState &view,
         // A stored build duration is not time spent regenerating a cache hit.
         if (!orbit.Imported)
             shortStr += std::format("Original RefOrbit build (ms) = {}\r\n", orbit.OrbitMilliseconds);
-        if (facts.Table && !view.Julia)
+        if (facts.Table && !view.OrbitView)
             shortStr += std::format("LA generation time (ms) = {}\r\n", orbit.LAMilliseconds);
         const auto ratio = [&](uint64_t stored) {
             return stored ? std::to_string(static_cast<double>(orbit.UncompressedIters) / stored)

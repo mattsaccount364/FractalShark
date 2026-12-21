@@ -5,7 +5,8 @@
 
 namespace FractalShark::Newton {
 
-// All precisions are absolute bits. Endpoints may use any iteration method.
+// Independent certificates for the test runner. Interactive refinement has
+// no dependency on this header. All precisions are absolute bits.
 // A successful result certifies a unique root of least period p on the disk
 // and bounds both distance and inverse-scaled residual for each candidate.
 enum class Certificate { Verified, Inconclusive, Cancelled };
@@ -45,26 +46,4 @@ Certificate CorrectAndVerify(mpf_complex &destination,
                              mpf_srcptr squared,
                              bool (*cancel)());
 
-// The predictor controls the next fresh orbit evaluation only. Acceptance
-// always requires the independent check, even after a zero correction.
-constexpr uint64_t
-FirstPassBits(uint64_t target)
-{
-    // Smallest supported active window, less four words of headroom.
-    constexpr uint64_t floor = 129 * 32 - 128;
-    return target < floor ? target : floor;
-}
-
-constexpr uint64_t
-NextPassBits(uint64_t target, uint64_t active, int64_t stepSquaredExponent)
-{
-    if (active >= target || stepSquaredExponent >= 0 ||
-        stepSquaredExponent <= -static_cast<int64_t>(target))
-        return target;
-    const uint64_t good = static_cast<uint64_t>(-stepSquaredExponent) / 2;
-    const uint64_t prediction = 4 * good + 32;
-    // Holding the same inexpensive width for multiple improving passes
-    // is essential when the minimum window already exceeds 4*good.
-    return prediction < active ? active : (prediction < target ? prediction : target);
-}
 } // namespace FractalShark::Newton

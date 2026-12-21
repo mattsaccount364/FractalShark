@@ -4,7 +4,7 @@ public import FractalSharkProofs.ReferenceOrbit.GPU.Research.Architectures
 import Mathlib.Tactic.Linarith
 import Mathlib.Tactic.Ring
 
-/-! FeatureFinder's predictor consumes exponents, never a proof of convergence.
+/-! The experimental adaptive predictor consumes exponents, never a proof of convergence.
 A checkpoint covers one phase of one request. The independent root test is
 shared by all proposal generators, including segmented proposals. -/
 @[expose] public section

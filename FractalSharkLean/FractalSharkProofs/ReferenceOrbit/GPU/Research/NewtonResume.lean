@@ -2,10 +2,9 @@ module
 
 public import FractalSharkProofs.ReferenceOrbit.GPU.Research.NewtonPublication
 
-/-! A saved pass can contain the full orbit and still need a correction.
-The complete phase can skip the trajectory, but cannot skip verification.
-The caller first matches the exact request, including seed and squared
-radius. A stored partial state is never assumed accurate for publication. -/
+/-! The application checks a completed file with a fresh guarded numerical
+endpoint. The caller matches the request, including seed and squared radius.
+The separate publication theorem below describes the independent test oracle. -/
 @[expose] public section
 namespace FractalSharkProofs.ReferenceOrbit.GPU.Research.NewtonResume
 
@@ -15,7 +14,9 @@ namespace FractalSharkProofs.ReferenceOrbit.GPU.Research.NewtonResume
 -- an ordinary coordinate cap can be smaller than the predictor floor.
 def derivative (target minimum : ℕ) (scale exponent : ℤ) : ℕ :=
   let lost := (-(32+exponent)).toNat
-  let width := max ((32-scale).toNat / 4) minimum
+  -- P = 256 - scale at a scale-dominated request. A higher user target
+  -- imposes the same quarter-width floor using the implied depth P - 256.
+  let width := max (max (32-scale).toNat (target-224) / 4) minimum
   if target ≤ lost ∨ width = 0 then target else min width (target-lost)
 
 theorem safe {t : ℕ} (pos : 0 < t) (m : ℕ) (s e : ℤ) :
@@ -29,6 +30,22 @@ theorem tiny {t : ℕ} {e : ℤ} (low : e + 32 + t ≤ 0) (m : ℕ) (s : ℤ) :
   unfold derivative
   dsimp only
   split <;> omega
+
+/-- Once the user width dominates, the scale cannot make the slope
+arbitrarily narrow. The coordinate exponent cap still applies last. -/
+theorem floor {t : ℕ} (m : ℕ) (s e : ℤ) :
+    min ((t-224)/4) (t - (-(32+e)).toNat) ≤ derivative t m s e := by
+  unfold derivative
+  dsimp only
+  split <;> omega
+
+theorem ordinary (t m : ℕ) (s e : ℤ) (scale : (t : ℤ) ≤ 256 - s) :
+    derivative t m s e =
+      let lost := (-(32+e)).toNat
+      let width := max ((32-s).toNat/4) m
+      if t ≤ lost ∨ width = 0 then t else min width (t-lost) := by
+  unfold derivative
+  rw [max_eq_left (show t-224 ≤ (32-s).toNat by omega)]
 
 inductive Phase
   | main | final | complete
@@ -110,7 +127,7 @@ theorem replay {α : Type} {c : Saved} {a d : ℕ} {p : Plan}
     rw [← idx] at eq
     simp only [zero, ↓reduceIte,eq,Independent.resume,Nat.add_sub_of_le le]
 
--- No hypothesis about the saved orbit or its provenance is needed for
+-- Test oracle only. No hypothesis about the saved orbit or its provenance is needed for
 -- the root theorem. It applies in particular to a forged Complete flag.
 def publish (c : Saved) (a d : ℕ) (q : FinalAcceptance.Request) (sq : ℚ)
     (g : IntegerScan.G) (attempt : FinalAcceptance.Attempt g) (x : PrecisionEstimate.Parameter)

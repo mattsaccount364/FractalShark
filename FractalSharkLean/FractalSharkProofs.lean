@@ -152,6 +152,8 @@ public import FractalSharkProofs.ReferenceOrbit.GPU.Research.SegmentPilot
 public import FractalSharkProofs.ReferenceOrbit.GPU.Research.RootTrace
 public import FractalSharkProofs.ReferenceOrbit.GPU.Research.NewtonPublication
 public import FractalSharkProofs.ReferenceOrbit.GPU.Research.NewtonResume
+public import FractalSharkProofs.ReferenceOrbit.GPU.Research.InteractiveNewton
+public import FractalSharkProofs.ReferenceOrbit.GPU.Research.CarryProtocol
 public import FractalSharkProofs.ReferenceOrbit.GPU.Research.OrbitAgreement
 public import FractalSharkProofs.ReferenceOrbit.GPU.Research.PixelReturn
 public import FractalSharkProofs.ReferenceOrbit.GPU.Research.CriticalOrder
@@ -195,7 +197,7 @@ public import FractalSharkProofs.ReferenceOrbit.LAv3ATLedger
 public import FractalSharkProofs.ReferenceOrbit.LAv3ATMetrics
 public import FractalSharkProofs.ReferenceOrbit.QuadraticEndpoint
 public import FractalSharkProofs.ReferenceOrbit.QuadraticCost
-public import FractalSharkProofs.ReferenceOrbit.JuliaOrbit
+public import FractalSharkProofs.ReferenceOrbit.ReferenceOrbitView
 
 public import FractalSharkProofs.ReferenceOrbit.IterationExamples
 public import FractalSharkProofs.ReferenceOrbit.BalanceSkips

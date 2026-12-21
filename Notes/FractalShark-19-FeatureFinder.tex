@@ -530,8 +530,9 @@ pairs in a schoolbook endpoint. It is a scheduling heuristic, not a
 bound on Newton iterations. On the CPU branch, a machine with at
 least three logical processors uses CPU MT for $w\geq1{,}024$ or
 for $w\geq192$ and $p\geq2{,}048$. Other cases use CPU ST.
-All refinement routes require the final check in
-\cref{subsec:independent-newton-la,subsec:proof-stored-correction}.
+All refinement routes use the numerical final correction in
+\cref{subsec:ff-mixed-prec}. The test suite can independently enclose
+a root using \cref{subsec:independent-newton-la,subsec:proof-stored-correction}.
 
 A forced backend bypasses this whole-solve choice. GPU Auto applies
 \cref{subsec:gpu-product-routing} separately to each endpoint at its
@@ -561,9 +562,9 @@ cooperative-grid dependency.
 \medskip
 \noindent
 The outer Newton loop (typically ${\sim}10$--$30$ iterations) runs on
-the host; the inner loop---$p$ iterations of high-precision
-arithmetic per Newton step---runs on the GPU.  The host reads back
-$z_p$, $\mathit{dzdc}_p$, and $d2_p$ after each $p$-iteration batch,
+the host. The GPU executes the $p$ high-precision updates for each step
+in cooperative chunks of at most 1,024 updates. At the endpoint the
+host reads back $z_p$, $\mathit{dzdc}_p$, and $d2_p$,
 computes the Newton/Halley step, updates~$c$, and relaunches the inner
 loop.  For large $p$ and $N$, the transform arithmetic volume is approximately
 $O(p \cdot N \log N)$ per Newton step when aligned support scales with
@@ -908,7 +909,7 @@ The host requests the following first-derivative width in bits.
 \begin{equation}\label{eq:ff-deriv-prec}
 \begin{aligned}
  P_0 &= \max\left(256,\operatorname{trunc}
-               \left(\frac{32-E_{\rm scale}}4\right)\right),\\
+               \left(\frac{\max(32-E_{\rm scale},P_c-224)}4\right)\right),\\
  P_d &= \min\left(P_0,\ P_c+E_c+32,\ P_c\right).
 \end{aligned}
 \end{equation}
@@ -923,11 +924,25 @@ and $P_d=508$ before library rounding. The rule describes a precision
 policy for ordinary nonzero inputs. The zero sentinel is not a
 mathematical logarithm.
 
+When the scale determines $P_c$, substitution gives
+$P_c-224=32-E_{\rm scale}$. A larger requested coordinate width
+raises the derivative floor as well. For example, $P_c=49{,}152$
+and $E_{\rm scale}=0$ require $12{,}232$ derivative bits before
+the coordinate cap. A fixed 256-bit slope in such a solve can limit
+the gain to roughly 256 bits per step and exhaust the 32-step budget.
+The checked bounds on this rule appear in \cref{subsec:proof-interactive-newton}.
+
 The CPU evaluators use $P_d$ for the copy of $z$, its doubling,
 the four derivative products, and their pairwise sums or differences.
 They copy the two components into the host derivative buffer,
 then add one to its real component. A wider destination preserves the
 computed result without restoring discarded product bits.
+For the second derivative, both evaluators extract the binary exponent
+and significand separately from MPIR before the reduced update. Even
+a bounded orbit can have derivatives outside the range of a
+\code{double}. At $c=-2$, for example, $z_n=2$ for $n\geq 2$ and
+$d_{n+1}=4d_n+1$ with $d_2=-3$. The exponent grows by approximately
+two bits per step.
 
 The GPU dispatch takes the current evaluation width $P$, selects a storage bucket of
 $D_{\rm cap}$ 32-bit limbs, and sets the effective limb count to
@@ -966,88 +981,64 @@ is therefore approximately $2^{-P_c}$ under the local model.  Reduced
 second-derivative arithmetic, Halley steps, and finite-precision rounding
 prevent this stop decision from certifying $P_c$ correct bits.
 
-\paragraph{Final correction and accept/reject.}
-On a normal run the main loop ends at the exponent test or after
-32 steps. The solver reevaluates the endpoint and applies one final
-Newton correction without the Halley gate. Both MPIR backends compute
-the final residual and slope at $P_c+128$ bits, subject to the precision
-type's range. The host computes the quotient at $P_c$ bits. A relative slope
-error of order $2^{-b}$ introduces an error of order
-$2^{-b}|z_p/d_p|$ in the correction, which can dominate the expected
-quadratic error when $b$ is small. Earlier iterations may still use
-the lower derivative precision.
+\paragraph{Numerical acceptance and final correction.}
+The solver keeps the requested period $p$ and the stored coordinate
+width $P_c$ fixed throughout the solve. Both GPU engines request
+$P_c$ from the first main step. Ordinary CPU steps evaluate the orbit
+at $P_c$ with the slope width in \eqref{eq:ff-deriv-prec}. The diagnostic derived from $\rho^2$
+estimates local convergence. It does not specify the working width.
+A converging sequence can therefore report increasing estimates at
+constant precision. Keeping the full coordinate width protects the
+low bits of the seed when the search disk is very small.
 
-All three backends form the final difference $c-\Delta c$ in a host
-temporary with 128 extra bits before copying to the coordinate buffer.
-For opposite signs, MPIR aligns and truncates the two magnitudes before
-adding them. The discarded parts can together carry into the last
-requested fractional bit. Keeping extra bits during the addition
-protects that carry. The arithmetic bound and its assumptions appear
-in \cref{subsec:independent-newton-la}.
+Each step requires a completed endpoint and a nonzero first derivative.
+The solver takes the full proposed step, using Newton if the Halley
+gate fails. It forms $c-\Delta c$ in a host temporary with 128 extra
+bits before copying the result into the coordinate buffer. Opposite
+signs can make the discarded tails carry into a retained bit during
+MPIR alignment. Extra precision protects that carry. Both the guarded
+result and the stored coordinate must remain in the Phase~B disk
+$|c-c_0|^2\le R^2$, centered at the accepted Phase~A seed $c_0$.
+An out-of-disk step ends the attempt. Phase~A used a disk of radius
+$R$ about the original search position, so the triangle inequality
+bounds total displacement from that position by $2R$.
 
-A 32-step limit can expire well before the stopping test succeeds.
-For example, a 256-bit slope can limit the gain per step to about
-256 bits even when the host stores tens of thousands of bits. Doubling
-the number of correct bits in one final Newton step may then be
-insufficient. Every refinement checks the stored coordinate,
-including a result that satisfies the stopping test early or is
-read from a completed checkpoint. If the certificate is inconclusive,
-the solver makes one fresh attempt from the original seed with the
-first derivative at $P_c$ bits. Cancellation prevents a retry.
-When the search region is too broad to isolate a single zero,
-recovery can verify the candidate and a fresh full-width CPU ST
-proposal in the same small disk. Both must satisfy the requested
-accuracy and correction tests. The root must have least period $p$
-and lie inside the original refinement region. The precise conditions
-appear in \cref{subsec:proof-stored-correction}.
+On the CPU, the last evaluation can serve as the final correction
+without another pass over all $p$ orbit points. After a main step,
+let $s=|\Delta c|^2$ and $E=\mathrm{err}$ in \eqref{eq:ff-err}.
+For positive $s,E$, the last estimate gives $K=E/s^2$. Substituting
+$E$ for the next squared step length gives the forecast $K E^2$.
+If the forecast is at most $2^{-2(P_c+128)}$, the next CPU pass
+requests $P_c+128$ bits for the orbit and slope.
 
-The GPU backend uses adaptive precision throughout refinement.
-The initial pass uses up to 4,000 active bits. A precision change
-starts a fresh critical orbit. The host retains the candidate at
-\(P_c\) bits, and the final evaluation adds four 32-bit guard words
-when the supported storage permits them. The requested error bound
-remains \(2^{-P_c}\).
+The solver recomputes the Newton step and \eqref{eq:ff-err} from
+that guarded endpoint. The step can finish the solve only if
+$\rho^2$ is finite and positive with normalized binary exponent
+at most $-12$ and the new estimate is positive and at most
+$2^{-2(P_c+128)}$. The same subtraction and radius tests still
+apply. If the numerical test fails, the endpoint supplies the
+ordinary main step with the usual Halley decision. The forecast
+therefore affects scheduling even when its error estimate is poor.
+\Cref{par:proof-newton-probe,par:proof-newton-correction} separate
+the work bound from the conditions for numerical accuracy.
 
-A host scan can combine the last correction and its verification.
-Let $d=\lceil P_c/2\rceil+64$ bits. Once the active width reaches
-$d$ bits and twice the estimated number of accurate bits in the
-latest step reaches $d$, the solver may attempt a correcting scan.
-An apparent zero step also qualifies at that width. A successful
-scan certifies the rounded coordinate that the application will
-store, including the requested period, search disk and final
-correction (\cref{subsec:proof-stored-correction}). It then replaces
-a separate final GPU endpoint. An inconclusive scan leaves the
-candidate uncommitted and the usual final-pass logic in force.
-Cancellation terminates refinement.
+Otherwise, an error estimate of zero or satisfaction of \eqref{eq:ff-stop}
+after an ordinary update schedules a single separate final Newton
+correction. Exhausting 32 main steps without a successful guarded
+step or a convergence trigger rejects the attempt. The last evaluation requests
+$P_c+128$ bits for both the orbit and slope, retaining $P_c$ at the
+GPU storage ceiling if four more words do not fit. The quotient uses
+$P_c$ bits. The same subtraction and disk checks apply. No independent
+disk scan or automatic second solve runs during interactive zoom,
+Feature AutoZoom, or checkpoint resume.
 
-Both the ordinary disk check and the correcting scan use the same
-host integer update. For orbit coordinates \(x,y\) and derivative
-coordinates \(u,v\), the scan forms \(xu\), \(yv\) and
-\((x+y)(u+v)\). Subtracting the first two products from the third
-gives \(xv+yu\). The orbit update reuses \(x+y\) in
-\((x+y)(x-y)\) and forms \(xy\) separately. Each coordinate is
-rounded down once after its complete numerator is available.
-For \(y=v=0\) a square and one product suffice.
-\Cref{subsec:proof-host-five} proves equality of the signed integer
-updates and explains the real case. The search region, period and
-final correction tests are unchanged.
-
-The GPU solver can request the final pass earlier. A step
-with squared magnitude near $2^{-2b}$ predicts roughly $4b$ accurate
-bits after applying the step and one more quadratic correction. The
-predictor allows a margin for conditioning. Acceptance requires the
-independent enclosure in \cref{subsec:independent-newton-la}, including
-after reloading a completed checkpoint. An incomplete evaluation,
-cancellation, or failed division prevents acceptance. The final
-radius check compares the corrected parameter with the \emph{Phase~B
-seed} $c_0$, the candidate accepted by Phase~A. If $|c-c_0|^2>R^2$,
-the solver restores $c_0$ and rejects the result. Phase~A used the
-original search position as its center. The two checks therefore
-bound different displacements. The certificate fits the error ball
-about the checked center inside the Phase~B search disk. Local
-recovery uses the independently computed CPU center for that test.
-Taken together the displacement checks imply at most
-$2R$ from the original position by the triangle inequality.
+The equation $F(c)=z_p(c)=0$ also holds at a center whose least period
+divides $p$. For example, $c=-1$ satisfies both $z_2=0$ and $z_4=0$.
+The numerical checks alone cannot distinguish these cases or prove
+the requested error bound. The independent test procedure in
+\cref{subsec:proof-stored-correction} can check least period,
+accuracy and membership in a common isolating disk. Its host
+arithmetic is described in \cref{subsec:proof-host-five}.
 
 \subsection{Intrinsic radius and scale}
 \label{subsec:ff-intrinsic-radius}
@@ -1113,8 +1104,9 @@ evaluation, the orbit state $z$, first derivative, and reduced second
 derivative. The record also identifies the main, final-correction, or
 complete phase and retains the seed and search-radius information needed
 for acceptance checks. A positive active width identifies a GPU
-evaluation. CPU records use zero. The recovery flag records a
-full-precision retry on either backend. A partial evaluation can
+evaluation. CPU records use zero. Older records can also describe a narrow GPU pass or a
+full-width recovery. The reader recognizes the legacy recovery field.
+New solves have no recovery phase. A partial evaluation can
 resume at its saved index when both the active and derivative widths
 match. A legal mismatch restarts the critical orbit at the saved
 parameter.
@@ -1128,7 +1120,13 @@ the decomposition
 \]
 The identity requires a common $c$ and a consistent triple. A
 derivative from step $j-1$ paired with $z_j$ would violate it
-even if every saved number were individually exact.
+even if every saved number were individually exact. The identity
+describes the recurrence in exact arithmetic. Decimal checkpoint
+conversion can alter MPIR guard bits beyond the requested precision.
+A resumed answer can therefore differ in its low words from an
+uninterrupted answer. The independent comparison in
+\cref{subsec:proof-interactive-newton} checks the root, least period
+and final corrections on one isolating disk.
 
 \paragraph{Writer and save points.}
 A \code{CheckpointSnapshot} owns independent copies of the arithmetic
@@ -1136,10 +1134,20 @@ state. A single \code{CheckpointWriter} thread converts the MPF
 values to decimal and writes a temporary file before renaming it.
 The progress callback and completed main-loop steps submit snapshots
 asynchronously. A newer request can replace a pending snapshot.
-Successful verification queues the complete phase when saving is enabled.
+A successful final correction queues the complete phase. The
+preserve-existing policy skips the writer and the periodic snapshots.
+
+For an evaluation with $m$ remaining updates at entry, the inner loop
+offers $\lfloor\max(0,m-1)/2^{19}\rfloor$ periodic saves. The CPU tests
+the low 19 bits of the count since entry. The GPU tests the low nine
+bits of the number of completed 1,024-step chunks. A partial final
+chunk and the terminal endpoint are excluded. Thus a period of
+452,276 has no interior save and a period of 1,903,002 has three
+when started at zero. Cancellation checks are separate. The CPU
+polls at multiples of $2^{14}$ updates and the GPU at chunk boundaries.
 
 Some transitions require an explicit wait. When saving is enabled,
-the solver calls \code{WriteAndWait} before starting a fresh final
+the solver calls \code{WriteAndWait} before starting a separate final
 correction and when an interrupted endpoint evaluation returns its
 completed index. The caller waits for the writer to finish that
 request. File creation and I/O can still fail, so an interruption
@@ -1156,18 +1164,24 @@ valid record restores the working candidate separately from its
 original seed.
 
 In the main phase, a positive inner index resumes the saved outer
-iteration. A zero inner index denotes a completed outer step and
-the solver advances to the next outer iteration. A final-phase
-record bypasses the main loop, and a complete record bypasses both
-corrections. The complete record still requires independent
-verification before publication. In an endpoint call,
+iteration. A partial CPU pass with slope width $P_c+128$ resumes
+at guarded precision. Its phase remains main until the measured
+step qualifies. Ordinary slopes are at most $P_c$, so the two
+cases use distinct widths. A zero inner index denotes a completed
+outer step and the solver advances to the next outer iteration. A final-phase
+record bypasses the main loop. An out-of-disk saved parameter is
+rejected before evaluating an orbit. A complete record receives one
+fresh guarded evaluation at its stored parameter. Its derivative must
+be nonzero and the computed correction must satisfy
+$|F/F'|^2\,2^{2P_c}\leq 1$. The check keeps the saved coordinate and
+file unchanged. In an endpoint call,
 \code{startIter} equal to zero
 initializes $z_0=d_0=q_0=0$. A positive index consumes the supplied
 triple. For instance, a period of 1,000 with 600 completed updates
 leaves 400 evaluations of the recurrence at the same parameter.
 An index equal to the period leaves zero updates. The replay
-assumptions and publication guarantee are distinct, as shown in
-\cref{subsec:proof-stored-correction}.
+assumptions and numerical acceptance rule are detailed in
+\cref{subsec:proof-interactive-newton}.
 
 \paragraph{Interrupted refinement.}
 Cancellation prevents publication of a newly refined candidate.
@@ -1182,7 +1196,7 @@ second complex parameter derivatives computed by the exact model of
 orbit and derivative values. \code{FeatureEndpoint.prefix\_bound\_le}
 encloses all three mixed-precision outputs from local arithmetic
 residuals. The residuals include the copy to derivative precision and
-the \code{mpf\_get\_d} conversions used in the second-derivative update.
+the extended-exponent conversions used in the second-derivative update.
 
 \code{FeatureEndpoint.checkpoint\_resume} proves that the fresh branch
 uses the zero state and the positive resume branch uses the supplied

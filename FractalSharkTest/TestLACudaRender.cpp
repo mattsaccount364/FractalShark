@@ -2154,8 +2154,8 @@ TEST(CudaReference_LiveProgress)
                                 elapsed >= FractalShark::OrbitProgress::Delay +
                                                FractalShark::OrbitProgress::Interval * (updates - 1));
                     // Reproject the published prefix independently using
-                    // the manual Julia viewport, including the initial z0.
-                    FractalShark::JuliaOrbitView image{1, sink.Width, sink.Height};
+                    // the manual reference orbit viewport, including the initial z0.
+                    FractalShark::ReferenceOrbitView image{1, sink.Width, sink.Height};
                     image.Resize(sink.Width, sink.Height);
                     const auto &view = image.View;
                     FractalShark::OrbitDensity full(sink.Width,

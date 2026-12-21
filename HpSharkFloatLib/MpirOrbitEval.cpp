@@ -2,6 +2,7 @@
 #include "AbortMonitor.h"
 #include "ConsoleLog.h"
 #include "Environment.h"
+#include "NewtonProgress.h"
 
 #include <atomic>
 #include <chrono>
@@ -23,8 +24,8 @@ struct alignas(64) MulJob {
 struct MulWorkerParams {
     int idx{};
     MulJob *jobs{};
-    std::atomic<uint64_t> *job_gen{};
-    std::atomic<uint64_t> *done_gen{};
+    std::atomic<uint64_t> *jobGen{};
+    std::atomic<uint64_t> *doneGen{};
 };
 
 static void
@@ -36,7 +37,7 @@ MulWorkerMain(MulWorkerParams p)
     for (;;) {
         uint64_t g;
         do {
-            g = p.job_gen[p.idx].load(std::memory_order_acquire);
+            g = p.jobGen[p.idx].load(std::memory_order_acquire);
             if (g == (std::numeric_limits<uint64_t>::max)())
                 return;
         } while (g == seen);
@@ -44,7 +45,7 @@ MulWorkerMain(MulWorkerParams p)
         const MulJob &jb = p.jobs[p.idx];
         mpf_mul(jb.out, jb.a, jb.b);
 
-        p.done_gen[p.idx].store(g, std::memory_order_release);
+        p.doneGen[p.idx].store(g, std::memory_order_release);
         seen = g;
     }
 }
@@ -54,92 +55,91 @@ MulWorkerMain(MulWorkerParams p)
 // ============================================================
 
 uint64_t
-EvaluateCriticalOrbitAndDerivsMT(const mpf_complex &c_coord,
+EvaluateCriticalOrbitAndDerivsMT(const mpf_complex &cCoord,
                                  uint64_t period,
-                                 mpf_complex &z_coord,
-                                 mpf_complex &dzdc_deriv,
-                                 HDRFloat<double> &d2r_hdr,
-                                 HDRFloat<double> &d2i_hdr,
-                                 mp_bitcnt_t deriv_prec,
-                                 mp_bitcnt_t coord_prec,
+                                 mpf_complex &zCoord,
+                                 mpf_complex &dzdcDeriv,
+                                 HDRFloat<double> &d2rHdr,
+                                 HDRFloat<double> &d2iHdr,
+                                 mp_bitcnt_t derivPrec,
+                                 mp_bitcnt_t coordPrec,
                                  uint64_t startIter,
                                  void (*onProgress)(uint64_t, void *),
-                                 void *progressContext,
-                                 uint64_t progressInterval)
+                                 void *progressContext)
 {
     // Scratch temporaries
-    mpf_complex z_deriv, tmpB_deriv, tmpZ_coord;
-    mpf_complex_init(z_deriv, deriv_prec);
-    mpf_complex_init(tmpB_deriv, deriv_prec);
-    mpf_complex_init(tmpZ_coord, coord_prec);
+    mpf_complex zDeriv, tmpBDeriv, tmpZCoord;
+    mpf_complex_init(zDeriv, derivPrec);
+    mpf_complex_init(tmpBDeriv, derivPrec);
+    mpf_complex_init(tmpZCoord, coordPrec);
 
-    mpf_t tr_d, ti_d, t1_d, t2_d, tr_c, ti_c, t1_c, t2_c;
-    mpf_init2(tr_d, deriv_prec);
-    mpf_init2(ti_d, deriv_prec);
-    mpf_init2(t1_d, deriv_prec);
-    mpf_init2(t2_d, deriv_prec);
-    mpf_init2(tr_c, coord_prec);
-    mpf_init2(ti_c, coord_prec);
-    mpf_init2(t1_c, coord_prec);
-    mpf_init2(t2_c, coord_prec);
+    mpf_t trD, tiD, t1D, t2D, trC, tiC, t1C, t2C;
+    mpf_init2(trD, derivPrec);
+    mpf_init2(tiD, derivPrec);
+    mpf_init2(t1D, derivPrec);
+    mpf_init2(t2D, derivPrec);
+    mpf_init2(trC, coordPrec);
+    mpf_init2(tiC, coordPrec);
+    mpf_init2(t1C, coordPrec);
+    mpf_init2(t2C, coordPrec);
 
     // Initialize state (only when starting fresh; on resume, caller provides state)
     if (startIter == 0) {
-        mpf_set_ui(z_coord.re, 0);
-        mpf_set_ui(z_coord.im, 0);
-        mpf_set_ui(dzdc_deriv.re, 0);
-        mpf_set_ui(dzdc_deriv.im, 0);
+        mpf_set_ui(zCoord.re, 0);
+        mpf_set_ui(zCoord.im, 0);
+        mpf_set_ui(dzdcDeriv.re, 0);
+        mpf_set_ui(dzdcDeriv.im, 0);
     }
 
     using T = HDRFloat<double>;
-    T local_d2r = (startIter == 0) ? T{} : T{d2r_hdr};
-    T local_d2i = (startIter == 0) ? T{} : T{d2i_hdr};
+    T localD2r = (startIter == 0) ? T{} : T{d2rHdr};
+    T localD2i = (startIter == 0) ? T{} : T{d2iHdr};
     T zr, zi, dzr, dzi;
     T dz2r, dz2i, zd2r, zd2i, sumr, sumi;
 
     static constexpr int NWORK = 7;
 
-    alignas(64) MulJob w_job[NWORK];
-    alignas(64) std::atomic<uint64_t> job_gen[NWORK];
-    alignas(64) std::atomic<uint64_t> done_gen[NWORK];
+    alignas(64) MulJob wJob[NWORK];
+    alignas(64) std::atomic<uint64_t> jobGen[NWORK];
+    alignas(64) std::atomic<uint64_t> doneGen[NWORK];
 
     for (int k = 0; k < NWORK; ++k) {
-        job_gen[k].store(0, std::memory_order_relaxed);
-        done_gen[k].store(0, std::memory_order_relaxed);
+        jobGen[k].store(0, std::memory_order_relaxed);
+        doneGen[k].store(0, std::memory_order_relaxed);
     }
 
-    mpf_t w_out_deriv[4];
-    mpf_t w_out_coord[3];
+    mpf_t wOutDeriv[4];
+    mpf_t wOutCoord[3];
     for (int k = 0; k < 4; ++k)
-        mpf_init2(w_out_deriv[k], deriv_prec);
+        mpf_init2(wOutDeriv[k], derivPrec);
     for (int k = 0; k < 3; ++k)
-        mpf_init2(w_out_coord[k], coord_prec);
+        mpf_init2(wOutCoord[k], coordPrec);
 
-    MulWorkerParams w_params[NWORK];
+    MulWorkerParams wParams[NWORK];
     for (int k = 0; k < NWORK; ++k) {
-        w_params[k].idx = k;
-        w_params[k].jobs = w_job;
-        w_params[k].job_gen = job_gen;
-        w_params[k].done_gen = done_gen;
+        wParams[k].idx = k;
+        wParams[k].jobs = wJob;
+        wParams[k].jobGen = jobGen;
+        wParams[k].doneGen = doneGen;
     }
 
-    std::thread w_threads[NWORK];
+    std::thread wThreads[NWORK];
     for (int k = 0; k < NWORK; ++k)
-        w_threads[k] = std::thread(MulWorkerMain, w_params[k]);
+        wThreads[k] = std::thread(MulWorkerMain, wParams[k]);
 
-    uint64_t main_gen[NWORK]{};
+    uint64_t mainGen[NWORK]{};
 
-    auto dispatch_mul = [&](int idx, mpf_ptr out, mpf_srcptr a, mpf_srcptr b) {
-        w_job[idx].out = out;
-        w_job[idx].a = a;
-        w_job[idx].b = b;
-        const uint64_t g = ++main_gen[idx];
-        job_gen[idx].store(g, std::memory_order_release);
+    auto dispatchMul = [&](int idx, mpf_ptr out, mpf_srcptr a, mpf_srcptr b) {
+        wJob[idx].out = out;
+        wJob[idx].a = a;
+        wJob[idx].b = b;
+        const uint64_t g = ++mainGen[idx];
+        jobGen[idx].store(g, std::memory_order_release);
     };
 
-    auto wait_done = [&](int idx) {
-        const uint64_t g = main_gen[idx];
-        while (done_gen[idx].load(std::memory_order_acquire) != g) {
+    auto waitDone = [&](int idx) {
+        const uint64_t g = mainGen[idx];
+        while (doneGen[idx].load(std::memory_order_acquire) != g) {
             // spin
         }
     };
@@ -154,9 +154,9 @@ EvaluateCriticalOrbitAndDerivsMT(const mpf_complex &c_coord,
             }
         }
 
-        if (progressInterval > 0 && i > startIter && (i - startIter) % progressInterval == 0) {
-            d2r_hdr = HDRFloat<double>(local_d2r);
-            d2i_hdr = HDRFloat<double>(local_d2i);
+        if (onProgress && HpShark::NewtonCheckpointDue<1>(i - startIter)) {
+            d2rHdr = HDRFloat<double>(localD2r);
+            d2iHdr = HDRFloat<double>(localD2i);
 
             auto now = std::chrono::steady_clock::now();
             double elapsedSec = std::chrono::duration<double>(now - startTime).count();
@@ -166,40 +166,40 @@ EvaluateCriticalOrbitAndDerivsMT(const mpf_complex &c_coord,
             {
                 auto log = FractalSharkLog::LogLine(__FILE__, __LINE__);
                 log << "    CPU-MT inner: " << i << " / " << period;
-                const double zr = mpf_get_d(z_coord.re);
-                const double zi = mpf_get_d(z_coord.im);
-                log << " |z|^2=" << std::setprecision(4) << (zr * zr + zi * zi);
+                T magnitude = T(zCoord.re).square() + T(zCoord.im).square();
+                HdrReduce(magnitude);
+                log << " |z|^2=" << magnitude.ToString<false>();
                 if (itersPerSec > 0) {
                     log << " (" << static_cast<uint64_t>(itersPerSec) << " iter/s, ETA: " << std::fixed
                         << std::setprecision(1) << etaHours << " hrs)";
                 }
             }
 
-            if (onProgress) {
-                onProgress(i, progressContext);
-            }
+            onProgress(i, progressContext);
         }
 
-        dispatch_mul(4, w_out_coord[0], z_coord.re, z_coord.re);
-        dispatch_mul(5, w_out_coord[1], z_coord.im, z_coord.im);
-        dispatch_mul(6, w_out_coord[2], z_coord.re, z_coord.im);
+        dispatchMul(4, wOutCoord[0], zCoord.re, zCoord.re);
+        dispatchMul(5, wOutCoord[1], zCoord.im, zCoord.im);
+        dispatchMul(6, wOutCoord[2], zCoord.re, zCoord.im);
 
-        mpf_set(z_deriv.re, z_coord.re);
-        mpf_mul_ui(tmpB_deriv.re, z_deriv.re, 2);
-        dispatch_mul(0, w_out_deriv[0], dzdc_deriv.re, tmpB_deriv.re);
+        mpf_set(zDeriv.re, zCoord.re);
+        mpf_mul_ui(tmpBDeriv.re, zDeriv.re, 2);
+        dispatchMul(0, wOutDeriv[0], dzdcDeriv.re, tmpBDeriv.re);
 
-        mpf_set(z_deriv.im, z_coord.im);
-        mpf_mul_ui(tmpB_deriv.im, z_deriv.im, 2);
+        mpf_set(zDeriv.im, zCoord.im);
+        mpf_mul_ui(tmpBDeriv.im, zDeriv.im, 2);
 
-        dispatch_mul(1, w_out_deriv[1], dzdc_deriv.im, tmpB_deriv.im);
-        dispatch_mul(2, w_out_deriv[2], dzdc_deriv.re, tmpB_deriv.im);
-        dispatch_mul(3, w_out_deriv[3], dzdc_deriv.im, tmpB_deriv.re);
+        dispatchMul(1, wOutDeriv[1], dzdcDeriv.im, tmpBDeriv.im);
+        dispatchMul(2, wOutDeriv[2], dzdcDeriv.re, tmpBDeriv.im);
+        dispatchMul(3, wOutDeriv[3], dzdcDeriv.im, tmpBDeriv.re);
 
         // d2 update (HDRFloat, overlaps with multiply workers)
-        zr = T(mpf_get_d(z_deriv.re));
-        zi = T(mpf_get_d(z_deriv.im));
-        dzr = T(mpf_get_d(dzdc_deriv.re));
-        dzi = T(mpf_get_d(dzdc_deriv.im));
+        // A bounded orbit can have an enormous derivative. Construct HDR
+        // directly so MPIR extracts the exponent before binary64 rounding.
+        zr = T(zDeriv.re);
+        zi = T(zDeriv.im);
+        dzr = T(dzdcDeriv.re);
+        dzi = T(dzdcDeriv.im);
 
         {
             const T dzr2 = dzr * dzr;
@@ -211,9 +211,9 @@ EvaluateCriticalOrbitAndDerivsMT(const mpf_complex &c_coord,
         }
 
         {
-            zd2r = zr * local_d2r - zi * local_d2i;
+            zd2r = zr * localD2r - zi * localD2i;
             HdrReduce(zd2r);
-            zd2i = zr * local_d2i + zi * local_d2r;
+            zd2i = zr * localD2i + zi * localD2r;
             HdrReduce(zd2i);
         }
 
@@ -222,63 +222,63 @@ EvaluateCriticalOrbitAndDerivsMT(const mpf_complex &c_coord,
         HdrReduce(sumr);
         HdrReduce(sumi);
 
-        local_d2r = T{2.0} * sumr;
-        local_d2i = T{2.0} * sumi;
+        localD2r = T{2.0} * sumr;
+        localD2i = T{2.0} * sumi;
 
-        wait_done(0);
-        wait_done(1);
-        mpf_sub(tr_d, w_out_deriv[0], w_out_deriv[1]);
+        waitDone(0);
+        waitDone(1);
+        mpf_sub(trD, wOutDeriv[0], wOutDeriv[1]);
 
-        wait_done(2);
-        wait_done(3);
-        mpf_add(ti_d, w_out_deriv[2], w_out_deriv[3]);
+        waitDone(2);
+        waitDone(3);
+        mpf_add(tiD, wOutDeriv[2], wOutDeriv[3]);
 
-        mpf_set(dzdc_deriv.re, tr_d);
-        mpf_set(dzdc_deriv.im, ti_d);
-        mpf_add_ui(dzdc_deriv.re, dzdc_deriv.re, 1);
+        mpf_set(dzdcDeriv.re, trD);
+        mpf_set(dzdcDeriv.im, tiD);
+        mpf_add_ui(dzdcDeriv.re, dzdcDeriv.re, 1);
 
-        wait_done(4);
-        wait_done(5);
-        mpf_sub(tr_c, w_out_coord[0], w_out_coord[1]);
+        waitDone(4);
+        waitDone(5);
+        mpf_sub(trC, wOutCoord[0], wOutCoord[1]);
 
-        wait_done(6);
-        mpf_mul_ui(ti_c, w_out_coord[2], 2);
+        waitDone(6);
+        mpf_mul_ui(tiC, wOutCoord[2], 2);
 
-        mpf_set(tmpZ_coord.re, tr_c);
-        mpf_set(tmpZ_coord.im, ti_c);
+        mpf_set(tmpZCoord.re, trC);
+        mpf_set(tmpZCoord.im, tiC);
 
-        mpf_add(z_coord.re, tmpZ_coord.re, c_coord.re);
-        mpf_add(z_coord.im, tmpZ_coord.im, c_coord.im);
+        mpf_add(zCoord.re, tmpZCoord.re, cCoord.re);
+        mpf_add(zCoord.im, tmpZCoord.im, cCoord.im);
 
         itersCompleted = i + 1;
     }
 
-    d2r_hdr = HDRFloat<double>(local_d2r);
-    d2i_hdr = HDRFloat<double>(local_d2i);
+    d2rHdr = HDRFloat<double>(localD2r);
+    d2iHdr = HDRFloat<double>(localD2i);
 
     // Tear down workers
     for (int k = 0; k < NWORK; ++k)
-        job_gen[k].store((std::numeric_limits<uint64_t>::max)(), std::memory_order_release);
+        jobGen[k].store((std::numeric_limits<uint64_t>::max)(), std::memory_order_release);
     for (int k = 0; k < NWORK; ++k)
-        if (w_threads[k].joinable())
-            w_threads[k].join();
+        if (wThreads[k].joinable())
+            wThreads[k].join();
 
     for (int k = 0; k < 4; ++k)
-        mpf_clear(w_out_deriv[k]);
+        mpf_clear(wOutDeriv[k]);
     for (int k = 0; k < 3; ++k)
-        mpf_clear(w_out_coord[k]);
+        mpf_clear(wOutCoord[k]);
 
-    mpf_clear(tr_d);
-    mpf_clear(ti_d);
-    mpf_clear(t1_d);
-    mpf_clear(t2_d);
-    mpf_clear(tr_c);
-    mpf_clear(ti_c);
-    mpf_clear(t1_c);
-    mpf_clear(t2_c);
-    mpf_complex_clear(z_deriv);
-    mpf_complex_clear(tmpB_deriv);
-    mpf_complex_clear(tmpZ_coord);
+    mpf_clear(trD);
+    mpf_clear(tiD);
+    mpf_clear(t1D);
+    mpf_clear(t2D);
+    mpf_clear(trC);
+    mpf_clear(tiC);
+    mpf_clear(t1C);
+    mpf_clear(t2C);
+    mpf_complex_clear(zDeriv);
+    mpf_complex_clear(tmpBDeriv);
+    mpf_complex_clear(tmpZCoord);
 
     return itersCompleted;
 }
@@ -289,46 +289,45 @@ EvaluateCriticalOrbitAndDerivsMT(const mpf_complex &c_coord,
 // ============================================================
 
 uint64_t
-EvaluateCriticalOrbitAndDerivsST(const mpf_complex &c_coord,
+EvaluateCriticalOrbitAndDerivsST(const mpf_complex &cCoord,
                                  uint64_t period,
-                                 mpf_complex &z_coord,
-                                 mpf_complex &dzdc_deriv,
-                                 HDRFloat<double> &d2r_hdr,
-                                 HDRFloat<double> &d2i_hdr,
-                                 mp_bitcnt_t deriv_prec,
-                                 mp_bitcnt_t coord_prec,
+                                 mpf_complex &zCoord,
+                                 mpf_complex &dzdcDeriv,
+                                 HDRFloat<double> &d2rHdr,
+                                 HDRFloat<double> &d2iHdr,
+                                 mp_bitcnt_t derivPrec,
+                                 mp_bitcnt_t coordPrec,
                                  uint64_t startIter,
                                  void (*onProgress)(uint64_t, void *),
-                                 void *progressContext,
-                                 uint64_t progressInterval)
+                                 void *progressContext)
 {
     // Scratch temporaries
-    mpf_complex z_deriv, tmpB_deriv, tmpZ_coord;
-    mpf_complex_init(z_deriv, deriv_prec);
-    mpf_complex_init(tmpB_deriv, deriv_prec);
-    mpf_complex_init(tmpZ_coord, coord_prec);
+    mpf_complex zDeriv, tmpBDeriv, tmpZCoord;
+    mpf_complex_init(zDeriv, derivPrec);
+    mpf_complex_init(tmpBDeriv, derivPrec);
+    mpf_complex_init(tmpZCoord, coordPrec);
 
-    mpf_t tr_d, ti_d, t1_d, t2_d, tr_c, ti_c, t1_c, t2_c;
-    mpf_init2(tr_d, deriv_prec);
-    mpf_init2(ti_d, deriv_prec);
-    mpf_init2(t1_d, deriv_prec);
-    mpf_init2(t2_d, deriv_prec);
-    mpf_init2(tr_c, coord_prec);
-    mpf_init2(ti_c, coord_prec);
-    mpf_init2(t1_c, coord_prec);
-    mpf_init2(t2_c, coord_prec);
+    mpf_t trD, tiD, t1D, t2D, trC, tiC, t1C, t2C;
+    mpf_init2(trD, derivPrec);
+    mpf_init2(tiD, derivPrec);
+    mpf_init2(t1D, derivPrec);
+    mpf_init2(t2D, derivPrec);
+    mpf_init2(trC, coordPrec);
+    mpf_init2(tiC, coordPrec);
+    mpf_init2(t1C, coordPrec);
+    mpf_init2(t2C, coordPrec);
 
     // Initialize state (only when starting fresh; on resume, caller provides state)
     if (startIter == 0) {
-        mpf_set_ui(z_coord.re, 0);
-        mpf_set_ui(z_coord.im, 0);
-        mpf_set_ui(dzdc_deriv.re, 0);
-        mpf_set_ui(dzdc_deriv.im, 0);
+        mpf_set_ui(zCoord.re, 0);
+        mpf_set_ui(zCoord.im, 0);
+        mpf_set_ui(dzdcDeriv.re, 0);
+        mpf_set_ui(dzdcDeriv.im, 0);
     }
 
     using T = HDRFloat<double>;
-    T local_d2r = (startIter == 0) ? T{} : T{d2r_hdr};
-    T local_d2i = (startIter == 0) ? T{} : T{d2i_hdr};
+    T localD2r = (startIter == 0) ? T{} : T{d2rHdr};
+    T localD2i = (startIter == 0) ? T{} : T{d2iHdr};
     T zr, zi, dzr, dzi;
     T dz2r, dz2i, zd2r, zd2i, sumr, sumi;
 
@@ -342,9 +341,9 @@ EvaluateCriticalOrbitAndDerivsST(const mpf_complex &c_coord,
             }
         }
 
-        if (progressInterval > 0 && i > startIter && (i - startIter) % progressInterval == 0) {
-            d2r_hdr = HDRFloat<double>(local_d2r);
-            d2i_hdr = HDRFloat<double>(local_d2i);
+        if (onProgress && HpShark::NewtonCheckpointDue<1>(i - startIter)) {
+            d2rHdr = HDRFloat<double>(localD2r);
+            d2iHdr = HDRFloat<double>(localD2i);
 
             auto now = std::chrono::steady_clock::now();
             double elapsedSec = std::chrono::duration<double>(now - startTime).count();
@@ -354,29 +353,29 @@ EvaluateCriticalOrbitAndDerivsST(const mpf_complex &c_coord,
             {
                 auto log = FractalSharkLog::LogLine(__FILE__, __LINE__);
                 log << "    CPU-ST inner: " << i << " / " << period;
-                const double zr = mpf_get_d(z_coord.re);
-                const double zi = mpf_get_d(z_coord.im);
-                log << " |z|^2=" << std::setprecision(4) << (zr * zr + zi * zi);
+                T magnitude = T(zCoord.re).square() + T(zCoord.im).square();
+                HdrReduce(magnitude);
+                log << " |z|^2=" << magnitude.ToString<false>();
                 if (itersPerSec > 0) {
                     log << " (" << static_cast<uint64_t>(itersPerSec) << " iter/s, ETA: " << std::fixed
                         << std::setprecision(1) << etaHours << " hrs)";
                 }
             }
 
-            if (onProgress) {
-                onProgress(i, progressContext);
-            }
+            onProgress(i, progressContext);
         }
 
-        // Round z from coord_prec -> deriv_prec
-        mpf_set(z_deriv.re, z_coord.re);
-        mpf_set(z_deriv.im, z_coord.im);
+        // Round z from coordPrec -> derivPrec
+        mpf_set(zDeriv.re, zCoord.re);
+        mpf_set(zDeriv.im, zCoord.im);
 
         // d2 update (HDRFloat): d2 <- 2*(dzdc^2 + z*d2)
-        zr = T(mpf_get_d(z_deriv.re));
-        zi = T(mpf_get_d(z_deriv.im));
-        dzr = T(mpf_get_d(dzdc_deriv.re));
-        dzi = T(mpf_get_d(dzdc_deriv.im));
+        // A bounded orbit can have an enormous derivative. Construct HDR
+        // directly so MPIR extracts the exponent before binary64 rounding.
+        zr = T(zDeriv.re);
+        zi = T(zDeriv.im);
+        dzr = T(dzdcDeriv.re);
+        dzi = T(dzdcDeriv.im);
 
         {
             const T dzr2 = dzr * dzr;
@@ -388,9 +387,9 @@ EvaluateCriticalOrbitAndDerivsST(const mpf_complex &c_coord,
         }
 
         {
-            zd2r = zr * local_d2r - zi * local_d2i;
+            zd2r = zr * localD2r - zi * localD2i;
             HdrReduce(zd2r);
-            zd2i = zr * local_d2i + zi * local_d2r;
+            zd2i = zr * localD2i + zi * localD2r;
             HdrReduce(zd2i);
         }
 
@@ -399,53 +398,53 @@ EvaluateCriticalOrbitAndDerivsST(const mpf_complex &c_coord,
         HdrReduce(sumr);
         HdrReduce(sumi);
 
-        local_d2r = T{2.0} * sumr;
-        local_d2i = T{2.0} * sumi;
+        localD2r = T{2.0} * sumr;
+        localD2i = T{2.0} * sumi;
 
-        // dzdc update (mpf, deriv_prec): dzdc <- 2*z*dzdc + 1
-        mpf_mul_ui(tmpB_deriv.re, z_deriv.re, 2);
-        mpf_mul_ui(tmpB_deriv.im, z_deriv.im, 2);
+        // dzdc update (mpf, derivPrec): dzdc <- 2*z*dzdc + 1
+        mpf_mul_ui(tmpBDeriv.re, zDeriv.re, 2);
+        mpf_mul_ui(tmpBDeriv.im, zDeriv.im, 2);
 
-        mpf_mul(t1_d, dzdc_deriv.re, tmpB_deriv.re);
-        mpf_mul(t2_d, dzdc_deriv.im, tmpB_deriv.im);
-        mpf_sub(tr_d, t1_d, t2_d);
+        mpf_mul(t1D, dzdcDeriv.re, tmpBDeriv.re);
+        mpf_mul(t2D, dzdcDeriv.im, tmpBDeriv.im);
+        mpf_sub(trD, t1D, t2D);
 
-        mpf_mul(t1_d, dzdc_deriv.re, tmpB_deriv.im);
-        mpf_mul(t2_d, dzdc_deriv.im, tmpB_deriv.re);
-        mpf_add(ti_d, t1_d, t2_d);
+        mpf_mul(t1D, dzdcDeriv.re, tmpBDeriv.im);
+        mpf_mul(t2D, dzdcDeriv.im, tmpBDeriv.re);
+        mpf_add(tiD, t1D, t2D);
 
-        mpf_set(dzdc_deriv.re, tr_d);
-        mpf_set(dzdc_deriv.im, ti_d);
-        mpf_add_ui(dzdc_deriv.re, dzdc_deriv.re, 1);
+        mpf_set(dzdcDeriv.re, trD);
+        mpf_set(dzdcDeriv.im, tiD);
+        mpf_add_ui(dzdcDeriv.re, dzdcDeriv.re, 1);
 
-        // Orbit update (mpf, coord_prec): z <- z^2 + c
-        mpf_mul(t1_c, z_coord.re, z_coord.re);
-        mpf_mul(t2_c, z_coord.im, z_coord.im);
-        mpf_sub(tr_c, t1_c, t2_c);
+        // Orbit update (mpf, coordPrec): z <- z^2 + c
+        mpf_mul(t1C, zCoord.re, zCoord.re);
+        mpf_mul(t2C, zCoord.im, zCoord.im);
+        mpf_sub(trC, t1C, t2C);
 
-        mpf_mul(t1_c, z_coord.re, z_coord.im);
-        mpf_mul_ui(ti_c, t1_c, 2);
+        mpf_mul(t1C, zCoord.re, zCoord.im);
+        mpf_mul_ui(tiC, t1C, 2);
 
-        mpf_add(z_coord.re, tr_c, c_coord.re);
-        mpf_add(z_coord.im, ti_c, c_coord.im);
+        mpf_add(zCoord.re, trC, cCoord.re);
+        mpf_add(zCoord.im, tiC, cCoord.im);
 
         itersCompleted = i + 1;
     }
 
-    d2r_hdr = HDRFloat<double>(local_d2r);
-    d2i_hdr = HDRFloat<double>(local_d2i);
+    d2rHdr = HDRFloat<double>(localD2r);
+    d2iHdr = HDRFloat<double>(localD2i);
 
-    mpf_clear(tr_d);
-    mpf_clear(ti_d);
-    mpf_clear(t1_d);
-    mpf_clear(t2_d);
-    mpf_clear(tr_c);
-    mpf_clear(ti_c);
-    mpf_clear(t1_c);
-    mpf_clear(t2_c);
-    mpf_complex_clear(z_deriv);
-    mpf_complex_clear(tmpB_deriv);
-    mpf_complex_clear(tmpZ_coord);
+    mpf_clear(trD);
+    mpf_clear(tiD);
+    mpf_clear(t1D);
+    mpf_clear(t2D);
+    mpf_clear(trC);
+    mpf_clear(tiC);
+    mpf_clear(t1C);
+    mpf_clear(t2C);
+    mpf_complex_clear(zDeriv);
+    mpf_complex_clear(tmpBDeriv);
+    mpf_complex_clear(tmpZCoord);
 
     return itersCompleted;
 }

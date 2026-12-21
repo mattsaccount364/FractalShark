@@ -13,7 +13,7 @@
 struct DiagnosticState {
     // Zero in legacy checkpoints. During a pass the precision is immutable.
     uint64_t activePrecisionBits{};
-    bool fullPrecisionRecovery{};
+    bool fullPrecisionRecovery{}; // Read only for legacy checkpoint compatibility.
     HDRFloat<double> rho2{};
     HDRFloat<double> err{};
     HDRFloat<double> step_norm{};
@@ -24,7 +24,7 @@ struct DiagnosticState {
     bool valid{};                    // true after first completed NR step populates convergence fields
     double z_mag2{};                 // |z|² at last progress/abort — orbit bounded if ~1-2
     double inner_pct{};              // innerIteration / period * 100
-    HDRFloat<double> c_cand_dist2{}; // |c - cand|² — distance from seed; should shrink each NR step
+    HDRFloat<double> c_cand_dist2{}; // |c - cand|² — squared displacement from the Phase B seed
 };
 
 enum class NRCheckpointPhase { Main, Final, Complete };
@@ -57,7 +57,14 @@ template <typename IterType, class Float, class SubType, PerturbExtras PExtras> 
 
 class FeatureSummary;
 
-enum class NRPolishStatus { Accepted, Cancelled, Rejected, NumericalFailure };
+enum class NRPolishStatus {
+    Accepted,
+    Cancelled,
+    Rejected,
+    SingularDerivative,
+    IterationLimit,
+    NumericalFailure
+};
 
 struct NRPolishResult {
     NRPolishStatus status;
@@ -110,7 +117,7 @@ public:
 
 private:
     struct PeriodSearchState;
-    enum class LASearchResult { Found, ContinuePT, RetryPT };
+    enum class LASearchResult { Found, ContinuePT, RetryPT, Cancelled };
 
     // Evaluator policy for direct iteration (no perturbation)
     struct DirectEvaluator {

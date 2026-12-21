@@ -37,6 +37,7 @@ target_sources(HpSharkFloatLib PRIVATE
     LAParameters.cpp
     MpirComplex.cpp
     MpirOrbitEval.cpp
+    NewtonProgress.h
     MpirSerialization.cpp
     PointZoomBBConverter.cpp
     PrecisionCalculator.cpp

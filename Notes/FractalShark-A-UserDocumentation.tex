@@ -69,9 +69,9 @@ The Linux application requires a working X display and GLX/OpenGL
 implementation. GPU algorithms additionally require supported NVIDIA CUDA
 hardware; CPU algorithms remain available when GPU rendering is bypassed.
 
-\paragraph{Exploring the stored Julia orbit.}
+\paragraph{Exploring the stored reference orbit.}
 After a render that retains a reference, choose \emph{Navigate} and
-\emph{Show Julia Orbit}. The orbit fills the display with a view centered
+\emph{Show Reference Orbit}. The orbit fills the display with a view centered
 on zero. Pan, recenter, or zoom to inspect it at the original reference
 parameter \(c\). Each visited location lights one display pixel. A
 single visit appears cyan. Further visits to that pixel brighten it
@@ -86,14 +86,15 @@ not trace the entire Julia boundary.
 
 Choose \emph{Show Mandelbrot Iterations} under \emph{Navigate} to return
 to the retained Mandelbrot counts. The two views have independent
-coordinates. See \cref{subsec:julia-orbit-display} for the ordering of
+coordinates. See \cref{subsec:reference-orbit-display} for the ordering of
 queued changes.
 
 \paragraph{Watching a reference build.}
-In an interactive render, GPU Direct Convolution and GPU NTT can show
-the same density automatically. After half a second, the next completed
-nonterminal batch fills the window at its native resolution with the
-orbit so far. The live caption shows the backend, active limb count,
+During an interactive render, CPU ST, MT3, MT9, GPU Direct Convolution
+and GPU NTT can show the same density automatically. After half a
+second, the next eligible update fills the window at native resolution
+with the orbit so far. The CPU adapts its sampling interval to the
+cost per iteration. The GPU updates between completed batches. The live caption shows the backend, active limb count,
 and completed iterations against the requested limit. Small windows
 show only the progress bar. A period or escape can end the orbit early.
 
@@ -102,7 +103,7 @@ latest endpoint when it is visible and there is room. The amber segment
 advances one position with each update. A teal segment means that an
 earlier update among the last eight ended at that same pixel. Older
 returns appear fainter. The ring stays still between updates. Saved
-Julia images omit both the ring and the status strip.
+reference orbit images omit both the ring and the status strip.
 
 The preview disappears when the renderer displays the
 Mandelbrot image. Canceling restores the preceding display.
@@ -175,11 +176,14 @@ choice and triggers any necessary reconfiguration.
           at low precision, a high-precision GMP refinement pass is performed
           automatically before zooming.
           \item \emph{Clear All Found Features} (\code{>}) (command): Removes
-          all found-feature overlays (lines and circles drawn on the fractal).
-          \item \emph{Resume NR Refinement} (command): Resumes
-          the saved refinement at its recorded precision. A complete
-        checkpoint already contains the accepted result. See
-        \cref{subsec:ff-checkpoint} for resume conditions.
+          all found-feature lines and circles and redraws the window.
+          Press \code{Ctrl+Alt} to stop a search or refinement. A
+          canceled scan retains the previous features.
+          \item \emph{Resume NR Refinement} continues a compatible
+          partial orbit from its saved position. A completed checkpoint
+          receives one fresh numerical check at the saved parameter.
+          A failed check leaves the current view in place. See
+          \cref{subsec:ff-checkpoint} for the resume conditions.
         \item \emph{NR Inner Loop} starts in \emph{Auto (CPU or GPU)}.
         The period, precision, and available hardware determine the backend.
         \emph{CPU ST} and \emph{CPU MT} select serial or multithreaded
@@ -839,15 +843,19 @@ clearing cached perturbation results.
   \item \code{e}: Clear all perturbation results, reset compression error exponents to defaults,
         and repaint.
   \item \code{q}: Clear all perturbation results; \emph{increase} intermediate compression error
-        exponent by 10 (more error, less memory).
+        exponent by 10 (tighter tolerance).
   \item \code{Q} (\code{Shift+q}): Clear all perturbation results; \emph{decrease} intermediate compression
-        error exponent by 10 (less error, more memory).
+        error exponent by 10 (looser tolerance).
   \item \code{w}: Clear all perturbation results; \emph{increase} low-error compression exponent by 1.
   \item \code{W} (\code{Shift+w}): Clear all perturbation results; \emph{decrease} low-error compression exponent by 1.
 \end{itemize}
-\emph{Practical interpretation:} increasing the error exponent generally favors
-memory reduction and speed at the expense of fidelity in reconstructed reference
-segments; decreasing it pushes toward higher fidelity and higher memory use.
+For simple compression, a larger exponent \(e\) tightens the
+relative error tolerance to \(10^{-e/2}\). The test compares
+\(10^e\lvert z-\widehat z\rvert^2\) with \(\lvert z\rvert^2\).
+A larger exponent generally stores more waypoints and requires more
+memory. Smaller values favor compression and can erase fine detail,
+especially at exponents 1 and 2. The comparison controls a local
+orbit error, so it cannot guarantee a pixel's escape count.
 
 \paragraph{Linear approximation parameter tuning (powers-of-two adjustments).}
 These keys adjust linear-approximation thresholds and period-detection thresholds.

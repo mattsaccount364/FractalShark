@@ -2,11 +2,14 @@ module
 
 public import FractalSharkProofs.ReferenceOrbit.GPU.Research.StoredCorrection
 import Mathlib.Tactic.Linarith
+import Mathlib.Data.Nat.Sqrt
+import Mathlib.Algebra.Order.Floor.Semiring
 
 /-! The publication gate is independent of the candidate's trajectory.
 The request's incumbent denotes a fresh full-width single-threaded solve
 from the seed. It is needed only for a local recovery, and is checked
-like the other proposal. Its disk center is fixed across all backends. -/
+like the other proposal. Agreement uses one disk. A separately centered
+resume scan can use it after the additional distance check below. -/
 @[expose] public section
 namespace FractalSharkProofs.ReferenceOrbit.GPU.Research.NewtonPublication
 open PrecisionEstimate FractalSharkProofs.DirectPrecision.ReturnMap
@@ -59,6 +62,39 @@ theorem contained {q : Request} {sq : ℚ} {g : G} {x : Parameter} {z : ℂ}
     rw [Rat.cast_add,add_comm]
     exact (dist_triangle z x.value q.seed.value).trans (add_le_add (by rwa [dist_comm]) h)
   exact (pow_le_pow_left₀ dist_nonneg radius 2).trans (by exact_mod_cast margin)
+
+/-- The squared-radius input in both scans is a dyadic MPIR value. In
+squared grid units it can have fractional low bits even when both centers
+are exactly representable. An integer margin test loses no cases by
+discarding them. The outer isolation cover still rounds strictly up. -/
+theorem radius_grid {s : ℚ} (hs : 0 ≤ s) (b : ℕ) :
+    (b ^ 2 ≤ ⌊s⌋₊ ↔ (b : ℚ)^2 ≤ s) ∧
+    s < ((Nat.sqrt ⌊s⌋₊ : ℚ) + 1)^2 := by
+  constructor
+  · rw [Nat.le_floor_iff hs, Nat.cast_pow]
+  · have h := Nat.lt_succ_sqrt' ⌊s⌋₊
+    have step : (⌊s⌋₊ : ℚ) + 1 ≤ ((Nat.sqrt ⌊s⌋₊ : ℚ) + 1)^2 := by
+      exact_mod_cast Nat.succ_le_of_lt h
+    exact (Nat.lt_floor_add_one s).trans_le step
+
+/-- Lift the two integer comparisons back to physical coordinate units.
+Here k is the grid scale, e.g. 2^(goal+384), and b includes the full
+requested accuracy margin. The square root is the integer MPIR operation. -/
+theorem radius_bounds {sq k : ℚ} (hs : 0 ≤ sq) (hk : 0 < k) (b : ℕ) :
+    (b^2 ≤ ⌊sq * k^2⌋₊ ↔ ((b : ℚ) / k)^2 ≤ sq) ∧
+    sq < (((Nat.sqrt ⌊sq * k^2⌋₊ : ℚ) + 1) / k)^2 := by
+  rw [div_pow, div_le_iff₀ (pow_pos hk 2), div_pow, lt_div_iff₀ (pow_pos hk 2)]
+  exact radius_grid (mul_nonneg hs (sq_nonneg k)) b
+
+/-- The corrected conversion supplies the exact premise of 'contained'
+for the original search disk, including a stored comparison point. -/
+theorem grid_contained {q : Request} {sq k : ℚ} {g : G} {x : Parameter} {z : ℂ}
+    (near : dist x.value z ≤ (q.ε:ℝ)) (hs : 0 ≤ sq) (hk : 0 < k)
+    (b : ℕ) (units : g.normUp (sub x q.seed) + q.ε = (b : ℚ)/k)
+    (fits : b^2 ≤ ⌊sq * k^2⌋₊) : inSearch q sq z := by
+  apply contained (g := g) near
+  rw [units]
+  exact (radius_bounds hs hk b).1.mp fits
 
 -- The successful early finish reads back the actual MPIR destination
 -- and checks it using the same squared-radius guard.
@@ -126,6 +162,28 @@ theorem sound {q : Request} {sq : ℚ} {g : G} {a : Attempt g} {x : Parameter}
     rw [center,radius] at mem unique
     rw [center] at left ca
     exact ⟨mem,unique,left,ca⟩
+
+/-- A resumed calculation can have different MPIR guard words. Each independent
+scan may then be centered at its own answer. A separation of at most ε places
+the second certified root inside the first 2ε disk. Retain the first isolation
+witness and the second answer's actual correction bound. -/
+theorem recenter {q : Request} {sq : ℚ} {x y : Parameter} {g : G}
+    (first : Valid q sq x) (second : Valid { q with incumbent := y } sq y)
+    (gap : g.normUp (sub q.incumbent y) ≤ q.ε) : Valid q sq y := by
+  obtain ⟨_,z,least,inside,_,isolation⟩ := first
+  obtain ⟨correct,w,other,within,near,_⟩ := second
+  have distance := g.normUp_bound (sub q.incumbent y)
+  rw [value_sub,← dist_eq_norm] at distance
+  have centers : dist q.incumbent.value y.value ≤ (q.ε:ℝ) :=
+    distance.trans (by exact_mod_cast gap)
+  have id : w = z := by
+    rcases isolation with wide | ⟨_,unique,_⟩
+    · exact wide w within other.2.1
+    apply unique w _ other.2.1
+    rw [localDisk,Disk.ball,Metric.mem_closedBall,dist_comm,Rat.cast_mul,Rat.cast_ofNat,two_mul]
+    exact (dist_triangle _ y.value _).trans (add_le_add centers near)
+  subst w
+  exact ⟨correct,z,least,inside,near,isolation⟩
 
 -- Mixed wide/local results agree because both roots are in the seed
 -- region. Two local results use exactly the same comparison disk.

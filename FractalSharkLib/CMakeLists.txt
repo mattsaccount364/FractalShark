@@ -1,8 +1,8 @@
 add_library(FractalSharkLib STATIC)
 
 target_sources(FractalSharkLib PRIVATE
-    JuliaOrbitView.h
-    JuliaOrbitView.cpp
+    ReferenceOrbitView.h
+    ReferenceOrbitView.cpp
     OrbitProgress.h
     OrbitProgress.cpp
     AutoZoomer.cpp

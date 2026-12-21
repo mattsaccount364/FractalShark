@@ -75,6 +75,7 @@
   <!-- No ProjectReference — compiles in parallel with all other projects -->
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
   <ImportGroup Label="ExtensionTargets">
-    <Import Project="$(SolutionDir)CudaAuto.targets" />
+    <!-- CUDA 13.5's IntelliSense target requires a CudaCompile item. This project has none. -->
+    <Import Project="$(SolutionDir)CudaAuto.targets" Condition="'$(DesignTimeBuild)' != 'true'" />
   </ImportGroup>
 </Project>

@@ -1,6 +1,6 @@
 #include "stdafx.h"
-#include "JuliaOrbitView.h"
 #include "OrbitProgress.h"
+#include "ReferenceOrbitView.h"
 
 #include "AbortMonitor.h"
 #include "ConsoleLog.h"
@@ -182,6 +182,59 @@ RecordCpuPrecision(Results &results, mp_bitcnt_t working, mp_bitcnt_t anchor)
     origin.ReplayAnchorBits = anchor;
     results.SetReferencePrecisionKey(origin);
 }
+
+// Local to one generation, including a failed reuse attempt. Only the
+// thread appending the public orbit may inspect its contiguous prefix.
+// MPIR worker scratch and the intermediate reuse stream stay private.
+class CpuOrbitProgress {
+public:
+    CpuOrbitProgress(const FractalShark::OrbitProgressSink *sink,
+                     FractalShark::OrbitProgressBackend backend,
+                     uint64_t limit)
+        : m_Backend(backend), m_Limit(limit)
+    {
+        if (sink) {
+            m_LastTime = std::chrono::steady_clock::now();
+            m_Progress.emplace(*sink, m_LastTime);
+            m_Next = InitialSteps;
+        }
+    }
+
+    template <class Results>
+    void
+    Observe(uint64_t steps, const Results &results, mpf_srcptr working)
+    {
+        if (steps != m_Next || !m_Progress)
+            return;
+        const auto now = std::chrono::steady_clock::now();
+        const auto stride = FractalShark::OrbitProgress::CpuStride(steps - m_Last, now - m_LastTime);
+        m_Last = steps;
+        m_LastTime = now;
+        m_Next = steps + stride;
+        // The logical count includes z0. The physical vector can contain
+        // just the absolute waypoints for a simple-compression reference.
+        const auto completed = static_cast<uint64_t>(results.GetCountOrbitEntries()) - 1;
+        const auto limbs =
+            static_cast<uint32_t>((static_cast<uint64_t>(mpf_get_prec(working)) + 31) / 32);
+        m_Progress->Batch(
+            std::span{results.GetOrbitData(), results.GetCompressedOrUncompressedOrbitSize()},
+            m_Backend,
+            limbs,
+            completed,
+            m_Limit,
+            completed >= m_Limit,
+            now);
+    }
+
+private:
+    // Start small so even the widest MPIR jobs get an early observation.
+    static constexpr uint64_t InitialSteps = 16;
+    FractalShark::OrbitProgressBackend m_Backend;
+    uint64_t m_Limit;
+    uint64_t m_Last{}, m_Next{};
+    std::chrono::steady_clock::time_point m_LastTime{};
+    std::optional<FractalShark::OrbitProgress> m_Progress;
+};
 
 // Derive the supported orbit types from the render catalog once at compile time.
 // Double-float LA renderers generate their reference in OriginatingType, then convert it.
@@ -702,6 +755,9 @@ RefOrbitCalc::AddPerturbationReferencePointST(const PointZoomBBConverter &ptz,
                                               HighPrecision cx,
                                               HighPrecision cy)
 {
+    CpuOrbitProgress progress{BenchmarkState == BenchmarkMode::Disable ? m_ProgressSink : nullptr,
+                              FractalShark::OrbitProgressBackend::CpuST,
+                              m_Fractal.GetNumIterations<IterType>()};
     auto newArray = std::make_unique<PerturbationResults<IterType, T, PExtras>>(
         m_RefOrbitOptions, GetNextGenerationNumber());
     PushbackResults(std::move(newArray));
@@ -817,6 +873,7 @@ RefOrbitCalc::AddPerturbationReferencePointST(const PointZoomBBConverter &ptz,
                                         HdrCompareToBothPositiveReducedLE(norm, smallFloat));
                 results->SetBad(underflow);
             }
+            progress.Observe(i + 1, *results, zx);
 
             if constexpr (Periodicity) {
                 // x^2+2*I*x*y-y^2
@@ -979,6 +1036,9 @@ RefOrbitCalc::AddPerturbationReferencePointSTReuse(const PointZoomBBConverter &p
                                                    HighPrecision cx,
                                                    HighPrecision cy)
 {
+    CpuOrbitProgress progress{BenchmarkState == BenchmarkMode::Disable ? m_ProgressSink : nullptr,
+                              FractalShark::OrbitProgressBackend::CpuST,
+                              m_Fractal.GetNumIterations<IterType>()};
     auto newArray = std::make_unique<PerturbationResults<IterType, T, PerturbExtras::Disable>>(
         m_RefOrbitOptions, GetNextGenerationNumber());
     PushbackResults(std::move(newArray));
@@ -1220,6 +1280,7 @@ RefOrbitCalc::AddPerturbationReferencePointSTReuse(const PointZoomBBConverter &p
 
         results->AddUncompressedIteration({FractalShark::ProjectOrbitSample<T>(zx).Published,
                                            FractalShark::ProjectOrbitSample<T>(zy).Published});
+        progress.Observe(i + 1, *results, zx);
     }
 
     mpf_clear(zx);
@@ -1254,6 +1315,9 @@ RefOrbitCalc::AddPerturbationReferencePointMT3Reuse(const PointZoomBBConverter &
                                                     HighPrecision cx,
                                                     HighPrecision cy)
 {
+    CpuOrbitProgress progress{BenchmarkState == BenchmarkMode::Disable ? m_ProgressSink : nullptr,
+                              FractalShark::OrbitProgressBackend::CpuMT3,
+                              m_Fractal.GetNumIterations<IterType>()};
     auto newArray = std::make_unique<PerturbationResults<IterType, T, PerturbExtras::Disable>>(
         m_RefOrbitOptions, GetNextGenerationNumber());
     PushbackResults(std::move(newArray));
@@ -1628,6 +1692,7 @@ RefOrbitCalc::AddPerturbationReferencePointMT3Reuse(const PointZoomBBConverter &
         // Could erase first elt but that's O(n) in size of vector
         if (RanOnce) {
             results->AddUncompressedIteration({tempZXLow.Published, tempZYLow.Published});
+            progress.Observe(i, *results, zx);
         }
 
         if constexpr (Periodicity) {
@@ -1790,6 +1855,9 @@ RefOrbitCalc::AddPerturbationReferencePointMT3(const PointZoomBBConverter &ptz,
                                                HighPrecision cx,
                                                HighPrecision cy)
 {
+    CpuOrbitProgress progress{BenchmarkState == BenchmarkMode::Disable ? m_ProgressSink : nullptr,
+                              FractalShark::OrbitProgressBackend::CpuMT3,
+                              m_Fractal.GetNumIterations<IterType>()};
     auto newArray = std::make_unique<PerturbationResults<IterType, T, PExtras>>(
         m_RefOrbitOptions, GetNextGenerationNumber());
     PushbackResults(std::move(newArray));
@@ -2132,6 +2200,7 @@ RefOrbitCalc::AddPerturbationReferencePointMT3(const PointZoomBBConverter &ptz,
                                             HdrCompareToBothPositiveReducedLE(norm, smallFloat));
                     results->SetBad(underflow);
                 }
+                progress.Observe(i, *results, zx);
 
                 // Note: not T.
                 const SubType tempZX = (SubType)doubleZx + (SubType)cxCast;
@@ -2518,6 +2587,9 @@ RefOrbitCalc::AddPerturbationReferencePointMT9Karatsuba(const PointZoomBBConvert
                                                         HighPrecision cx,
                                                         HighPrecision cy)
 {
+    CpuOrbitProgress progress{BenchmarkState == BenchmarkMode::Disable ? m_ProgressSink : nullptr,
+                              FractalShark::OrbitProgressBackend::CpuMT9,
+                              m_Fractal.GetNumIterations<IterType>()};
     auto newArray = std::make_unique<PerturbationResults<IterType, T, PExtras>>(
         m_RefOrbitOptions, GetNextGenerationNumber());
     auto *results = newArray.get();
@@ -2709,6 +2781,7 @@ RefOrbitCalc::AddPerturbationReferencePointMT9Karatsuba(const PointZoomBBConvert
                                     HdrCompareToBothPositiveReducedLE(zyReduced, smallFloat) ||
                                     HdrCompareToBothPositiveReducedLE(norm, smallFloat));
                 }
+                progress.Observe(i, *results, zx.backend());
                 const SubType tempZX = static_cast<SubType>(doubleZx) + static_cast<SubType>(cxCast);
                 const SubType tempZY = static_cast<SubType>(doubleZy) + static_cast<SubType>(cyCast);
                 const SubType znSize = tempZX * tempZX + tempZY * tempZY;
@@ -4469,7 +4542,7 @@ RefOrbitCalc::ShutdownAllocatorsIfNeeded(std::unique_ptr<MPIRBoundedAllocator> &
 #include "RefOrbitCalcTemplates.h"
 
 bool
-RefOrbitCalc::ProjectOrbit(FractalShark::JuliaOrbitView &image) const
+RefOrbitCalc::ProjectOrbit(FractalShark::ReferenceOrbitView &image) const
 {
     if (!image.Width || !image.Height || image.Width > SIZE_MAX / image.Height)
         return false;

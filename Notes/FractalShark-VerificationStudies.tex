@@ -1239,6 +1239,9 @@ An unresolved interval needs exact repair. The argument establishes no
 particular vendor transform's rounding constants or throughput.
 
 \paragraph{Adaptive proposals and recovery.}
+The following scheduling study evaluates a possible alternative to
+the fixed coordinate width in \cref{subsec:ff-mixed-prec}. Its
+accuracy claims require an independent certificate.
 The \code{Control} model consumes the logged exponent \(e\) of the
 squared correction. It starts at \(\min(P,4000)\) bits. With improving
 nonzero steps and \(-P<e<0\), the new width is
@@ -3398,6 +3401,68 @@ parameter increment. Theorems \code{factor}, \code{undo} and
 and storage. For example, decoded values \(a',A',C',h'\)
 satisfy \(a'h'-C'=(a'-A'C')h'+C'(A'h'-1)\).
 
+\paragraph{Separating input and construction error on an AT prefix.}
+\label{par:proof-at-prefix}
+Recomputing the two columns of a selected row can only address
+part of the error described in \cref{subsec:proof-at-inputs}.
+The \code{LAAccuracy\_Builders} tests form two controls for the
+same prefix of length \(N\). One uses the published HDR samples.
+The other advances the original MPIR parameter on a finer integer
+grid with an outward error radius. Both accumulate \(A,B\) in
+256-bit complex disks for samples \(1,\ldots,N-1\). Sample \(N\)
+is reserved for \(Az_N\). Matching the first control tests row
+arithmetic. Comparing the two controls tests sensitivity to the
+input orbit.
+
+For complex centers \(x,y\) and absolute error bounds \(a,b\),
+\code{ATLedger.Prefix.product} bounds the product error by
+\[
+    P(x,y,a,b)=(|x|+a)b+|y|a.
+\]
+The mixed term \(ab\) enters once. With local rounding bound \(e\),
+sample center \(z\) and sample radius \(r\), \code{bridge} bounds
+the error of \(2zx+d\) by \(e+P(2z,x,2r,a)\).
+Theorem \code{all\_steps} iterates the bound with \(d=0,1\)
+for the two columns. For a grouped row, \code{composite} first
+uses \(d=0\) at the bridge and charges the right row's offset
+only after multiplication, as in \cref{subsec:proof-la-rebuild}.
+If \(|Au-1|\leq e\leq1/2\), then \(|Au|\geq1/2\) and
+\code{inverse} gives \(|1/A-u|\leq2e|u|\).
+Theorem \code{conservative} verifies that the smaller of two
+thresholds preserves both original comparisons at the same input.
+A different trajectory may reach a different input.
+
+In the uncompressed paired HDR path of
+\cref{sec:attractor-transform}, \code{RefinePairedTransform}
+represents a real coefficient by \(h+\ell\).
+It multiplies the leading part by \(y\) to obtain \(p\), then uses
+a fused multiply-add for \(hy-p\). The identity
+\code{compensated} cancels the first product's rounding and retains
+the errors of the fused residual, the low product, their sum and
+renormalization. The assumptions include a valid enclosure for
+each local operation, the stated sampling grid and the actual
+operation order. No uniform bit count for binary64 follows.
+For \(N\geq1\), \code{counted} charges \(N-1\) reads,
+\(8(N-1)\) real products, \(4(N-1)\) real sums, \(N-1\) injections
+of unity and \(2(N-1)\) normalizations, plus final field construction.
+Prices depend on the chosen arithmetic. For extra construction
+cost \(W\) and positive saving \(s\) per use in the same units,
+\code{amortized} requires more than \(\lfloor W/s\rfloor\) uses
+for a strict time improvement.
+
+The \code{--prefix} mode of \code{StudyPublication.lean} replays
+the recorded partitions, fallback indices and binary64 coefficient
+operations. A separate 160-bit serial recurrence checks rounding
+of the rebuilt fields. The \code{--panels} mode reconstructs
+disjoint controls from the original count planes and requires two
+completed oracle evaluations per pixel. The \code{--builders} mode
+combines these checks with the stored two-word conversions and
+host traversal. It ranks errors in cap decisions, then unequal
+finite counts, then absolute finite count differences. The
+deliberate sampling of difficult pixels cannot estimate the
+error rate across a whole image. The replay assumes the exported
+samples and host arithmetic and makes no claim about device timing.
+
 \paragraph{Reproducible coefficient controls.}
 The executable \code{StudyAT.lean} contains the saved AT words
 from the reconstructed View~28 table and four View~14 tables.
@@ -3589,8 +3654,8 @@ in \code{SelectBackend} implements the \(p w^2\) test in
 direct solve. \code{edges} checks the boundary examples, including
 the effect of table reuse. These are integer selection results.
 They assume the caller reports device availability, remaining work,
-and table ownership accurately. Numerical acceptance still requires
-the independent checks of \cref{subsec:proof-stored-correction}.
+and table ownership accurately. The stronger accuracy guarantee
+requires the independent checks of \cref{subsec:proof-stored-correction}.
 
 \subsection{Verifying a corrected point before the last solver pass}
 \label{subsec:proof-two-disks}
@@ -3691,7 +3756,9 @@ The correction in \cref{subsec:proof-two-disks} is calculated on an
 integer grid. Copying the proposed parameter to an MPIR destination
 may discard significant bits. For a sensitive parameter, proximity
 of the proposal to a zero says little about the delivered residual.
-The candidate therefore checks the destination before publication.
+The independent test oracle therefore checks the destination.
+The interactive solver uses the numerical policy in
+\cref{subsec:proof-interactive-newton}.
 
 \paragraph{Signed division and the copy.}
 Let \(S=2^f\) denote the scale of the working grid. Let \(a,z,d\)
@@ -3780,37 +3847,75 @@ counterexample to a stopping rule based solely on the pass count.
 It models a possible slope error and makes no assertion about the
 sign or size of an individual MPIR rounding error.
 
-\paragraph{One publication rule across solvers.}
-Both CPU solvers and all GPU routes check the stored parameter,
-including an apparent success before the pass limit or a completed
-checkpoint. In \code{NewtonPublication}, \code{corrections} derives
+\paragraph{One independent check across solvers.}
+The same test can check a proposal from either CPU solver, any
+GPU route, or a completed checkpoint. In \code{NewtonPublication}, \code{corrections} derives
 the true derivative and correction checks for both points from
 the integer scan of \cref{subsec:proof-two-disks}.
 Theorems \code{contained} and \code{early} enforce
 \eqref{eq:stored-search} on the original squared radius, including
 the early correction read back from its destination.
 
-An inconclusive check can trigger one fresh attempt from the seed
-with the full derivative width. The requested region can itself
-contain several zeros. When the wide check remains inconclusive
-on recovery, the implementation obtains a separate full-width
-single-threaded proposal \(a\) from the same seed. That calculation
-neither resumes nor publishes. The joint check uses the disk of
+An MPIR search radius can have more fractional bits than the
+squared coordinate grid. Let \(K=2^{p+384}\) be the integer scale
+for a target of \(p\) bits, let \(R^2\) denote the original squared
+radius and let \(S=K^2R^2\). The integer bound \(b\) includes both the
+distance from the seed rounded up and the requested accuracy margin
+in grid units. The two scans in \code{NewtonCertificate.cpp} use
+\(A=\lfloor S\rfloor\) in two directions. Since \(b^2\) is an integer,
+\[
+  b^2\leq A \iff (b/K)^2\leq R^2,\qquad
+  R^2 < \left(\frac{\lfloor\sqrt{A}\rfloor+1}{K}\right)^2 .
+\]
+The second inequality follows because the next integer square exceeds
+\(A\) by at least one and \(S<A+1\). Thus the containment comparison
+retains the original margin, while the wider isolation scan still
+covers the whole disk. Theorems \code{radius\_grid} and
+\code{radius\_bounds} prove the comparisons, and
+\code{grid\_contained} supplies the premise of \code{contained}.
+The argument assumes exact power-of-two scaling, truncation toward
+zero of a nonnegative MPIR value, and exact grid coordinates.
+It does not permit rounding a seed or a proposal to obtain a certificate.
+
+The requested region can itself contain several zeros. In the
+comparison model, a separate full-width single-threaded calculation
+supplies a proposal \(a\) from the same seed. The joint check uses the disk of
 radius \(2\varepsilon\) centered at \(a\), checks both \(a\) and the
 candidate \(y\), and applies the seed margin in
-\eqref{eq:stored-search} at \(a\). The common center is essential.
-Certifying two unrelated small disks would allow two different
-roots. Theorem \code{sound} proves a least-period root inside the
+\eqref{eq:stored-search} at \(a\). Certifying two unrelated
+small disks would allow two different roots. Theorem \code{sound} proves a least-period root inside the
 requested region, a coordinate error and a true final correction
 of at most \(\varepsilon\), and uniqueness on the applicable disk.
 Theorem \code{agree} gives the same root and distance at most
 \(2\varepsilon\) between any two accepted coordinates for the same
 request. A wide success isolates the root throughout the search
 region, so its uniqueness also applies to a local success there.
-Two local successes require the same comparison point. The proof
-assumes a reproducible comparison calculation, correct extraction
-of the stored values and faithful execution of the integer tests.
-It does not require equal Newton iterates or prove convergence.
+
+\paragraph{Connecting independent checkpoint scans.}
+A late restart can change the guard words of the final coordinate.
+In \code{NewtonCheckpoint\_CheckSeed}, the independent scan in
+\code{VerifyRecoveryPair} uses the new answer as the center, so
+two scans can have different centers. Suppose the fresh scan
+isolates \(z\) on the closed disk of radius \(2\varepsilon\)
+about \(a\). The second scan certifies a root \(w\) within
+\(\varepsilon\) of the resumed answer \(y\). If the upward norm
+of \(a-y\) on the integer grid is at most \(\varepsilon\), then
+\[
+ |w-a|\leq |w-y|+|y-a|\leq 2\varepsilon.
+\]
+Uniqueness on the first disk gives \(w=z\). Theorem
+\code{NewtonPublication.recenter} transfers the second answer
+to the first isolation witness and retains its own final correction
+bound. If the first scan isolates throughout the search region,
+membership of the second root there gives the same conclusion.
+
+The \code{--resumes} mode of \code{StudyRoots.lean} decodes the
+binary MPIR words, checks the period, precision, seed and squared
+radius, and checks the separation bound at scale \(2^{p+384}\).
+It reports rounding agreement separately. The theorem assumes
+valid scans for both answers and faithful extraction of their
+stored values. Small separation alone supplies neither a root
+certificate nor a convergence proof.
 
 \paragraph{Restoring a partial evaluation.}
 Let \(b>0\) be the coordinate width in bits and let \(e\) be the
@@ -3826,8 +3931,9 @@ inner index \(p\) is legal and leaves zero updates, as in the
 Incompatible valid widths retain the candidate and restart the
 inner orbit. Theorem \code{replay} identifies the suffix with a
 fresh walk only given a consistent prefix for the same recurrence.
-Theorem \code{verified} needs no such premise for publication.
-Even the complete phase must satisfy the independent root check.
+Theorem \code{verified} needs no such premise when the caller
+applies the independent root check to the result. That premise is
+specific to a certified comparison.
 
 The \code{--compare} mode of \code{StudyRoots.lean} checks the
 requested and recorded arithmetic in the Direct, NTT, GPU Auto
@@ -3835,6 +3941,234 @@ and global Auto traces. It checks pass data separately from the
 common CPU root evidence. A CPU routing decision requires no GPU
 pass. The checks assume that the traces faithfully record the
 actual arithmetic, input and stored coordinate.
+
+\subsection{A bounded numerical refinement for interactive use}
+\label{subsec:proof-interactive-newton}
+
+Repeated full-period evaluations dominate a long interactive refinement.
+The scheduler in \cref{subsec:ff-mixed-prec} uses a single trajectory
+with a fixed period and target coordinate width. The separate verifier
+in \cref{subsec:proof-stored-correction} can test the resulting points.
+The Lean model \code{GPU.Research.InteractiveNewton} describes the
+work and acceptance conditions of the trajectory itself.
+
+For a requested width \(P\) and scale exponent \(s\),
+\code{NewtonResume.ordinary} proves that \eqref{eq:ff-deriv-prec}
+retains the scale-based width when \(P\leq256-s\).
+Theorem \code{floor} gives at least
+\(\lfloor\max(0,P-224)/4\rfloor\) slope bits subject to the
+coordinate exponent cap. It bounds the request to MPIR. The arithmetic
+error still depends on the orbit.
+
+A request fixes \(p,P\), a disk predicate and two endpoint operations.
+A main operation returns a parameter and a convergence decision or
+fails. The guarded operation applies one final correction. Theorem
+\code{single\_pass} bounds a run with budget \(n\) by \(n\) main
+operations and one guarded operation. Every accepted parameter is
+the in-disk result of a guarded operation on an in-disk input.
+Theorems \code{stopped} and \code{out\_of\_region} exclude a retry
+when an operation stops or a proposed main step leaves the disk.
+The application sets \(n=32\) for a fresh solve. At a nonzero
+slope \(d\), \code{completed} proves the equivalence
+\[
+  |f/d|^2 2^{2P}\leq 1 \quad\Longleftrightarrow\quad |f|\leq |d|/2^P
+\]
+used at a completed checkpoint with computed residual \(f\).
+If errors in the quotient, guarded subtraction, and final copy are
+bounded by \(e_s,e_g,e_p\) in coordinate units, \code{subtraction}
+bounds the deviation from the ideal step by \(e_p+e_g+e_s\)
+by inserting the two intermediate values and using the triangle
+inequality. These error bounds and the fidelity of the endpoint
+operations are assumptions. Theorems about stopping cannot establish
+convergence or least period. Theorem \code{smaller\_period} checks the
+counterexample \(z_2(-1)=z_4(-1)=0\), \(z'_4(-1)=-1\).
+
+\paragraph{Reusing a guarded endpoint.}
+\label{par:proof-newton-probe}
+A main pass followed by a separate final correction can repeat
+nearly the same full-period evaluation. The CPU scheduling model
+\code{InteractiveNewton.Probe} allows the upcoming pass to evaluate
+the orbit and slope at \(P+128\) bits. With the notation of
+\cref{subsec:ff-mixed-prec}, write \(f=z_p(c)\), \(d=z'_p(c)\),
+\(q=z''_p(c)\), \(K=|q/d|^2\) and \(s=|\Delta|^2\) for the squared
+length of the last applied step. Its squared error estimate is
+\(E=Ks^2\). Theorem \code{predict} recovers \(KE^2\) as
+\(E^3/s^2\) for \(s>0\), using the two saved diagnostics. The
+forecast selects a width only. A favorable forecast does not
+justify accepting the previous coordinate.
+
+At the new endpoint, \code{measured} gives the identity
+\[
+    |f/d|^4 K=|f/d|^2\rho^2,\qquad
+    \rho^2=|f|^2|q|^2/|d|^4.
+\]
+The numerical shortcut requires a regular slope, a finite positive
+\(\rho^2\) with normalized exponent at most \(-12\), and a positive
+measured squared estimate at most \(2^{-2(P+128)}\). The exponent
+test implies \(\rho^2<2^{-11}\) by \code{local\_gate}.
+A miss supplies the same endpoint to the ordinary main step.
+Theorem \code{one\_correction} proves that even arbitrary forecasts
+allow at most one terminal correction and that every published point
+uses a complete \(p\)-step guarded endpoint with in-disk input and
+output. The endpoint and disk operations are hypotheses. Theorem
+\code{compatible} recovers the guarded or ordinary CPU main pass
+from a positive saved index and the derivative width when the
+ordinary width is at most \(P\). A zero index cannot supply a prefix.
+
+For comparable remaining trajectories, let \(M,G\) be the costs
+of ordinary and guarded passes in a common time unit, \(H,L\) the
+numbers of hits and misses, and \(O\) all extra overhead.
+Theorem \code{break\_even} gives a strict saving exactly when
+\(LG+O<(H+L)M\). With \(n\) unchanged main passes, one hit and
+no other common work, \code{five\_percent} reduces a five percent
+saving to \(nM+G+20O\leq19M\). Different numbers of subsequent
+steps require measuring the complete solves.
+
+\paragraph{From arithmetic error to coordinate accuracy.}
+\label{par:proof-newton-correction}
+A local curvature estimate alone cannot control higher derivatives
+over an entire search disk. The separate bounds in
+\code{InteractiveNewton.Correction} state sufficient conditions.
+Write \(F(c)=z_p(c)\), \(D(c)=z'_p(c)\). Suppose a computed
+residual \(z\) and slope \(d\) differ from \(F(c),D(c)\) by at
+most \(e_z,e_d\) in complex norm, with \(e_d<|d|\).
+For the computed step \(s\), let \(e_r\geq |sd-z|\) include
+the division error. Theorem \code{conditioned} expands
+\(sD-F=(sd-z)+(z-F)+s(D-d)\) and uses \(|D|\geq|d|-e_d\) to give
+\[
+   |s-F/D|\leq \frac{e_r+e_z+|s|e_d}{|d|-e_d}.
+\]
+Theorem \code{full\_step} imports the orbit and derivative bounds
+from \code{FeatureEndpoint.prefixBound}. An evaluation at rounded
+parameter \(\widehat c\) charges \(|\widehat c-c|\) in every
+recurrence update and once more at subtraction. The errors in
+guarded subtraction and storage enter as in
+\cref{subsec:proof-interactive-newton}.
+
+For an offset \(h\) of length at most \(r\), let \(R_j\) bound
+the norm of \(z_j(c+h)-z_j(c)-z'_j(c)h\). Theorems
+\code{rem\_succ} and \code{encloses} expand the square and apply
+the triangle inequality to obtain
+\[
+ R_0=0,\qquad
+ R_{j+1}=2|z_j(c)|R_j+\bigl(|z'_j(c)|r+R_j\bigr)^2 .
+\]
+If \(c+h\) is a root and the stored result differs from the
+exact Newton update by at most \(e\), \code{accuracy} bounds its
+distance to that root by \(e+R_p/|D(c)|\).
+These statements require local arithmetic bounds and a root in
+the specified neighborhood. The separate disk check in
+\cref{subsec:proof-stored-correction} addresses existence,
+uniqueness, least period and final corrections for concrete results.
+
+\paragraph{Representability of a search disk.}
+\label{par:proof-newton-grid}
+Before evaluating an orbit, a reduced parameter width must preserve
+enough coordinate information to distinguish the selected region.
+Let \(x+iy\) be the seed, \(S\) the squared search radius and
+\(R_b\) rounding to a nearest binary word with \(b\) significant
+bits. The components may have different exponents. Using the word
+lattices of \cref{subsec:proof-at-inputs}, define
+\[
+    g_b=(R_b(x)-x)^2+(R_b(y)-y)^2 .
+\]
+In \code{InteractiveNewton.SeedGrid}, theorem \code{fits} proves
+that \(g_b\leq S\) holds exactly when some pair of words belongs
+to the closed disk. Each component separately minimizes its
+squared contribution, and the rounded pair attains their sum.
+Theorem \code{monotone} uses the inclusion of each lattice in the
+next finer lattice at a fixed exponent range. Hence \code{minimum}
+certifies the first feasible width \(b\) from \(g_b\leq S\) and,
+when \(b>1\), \(g_{b-1}>S\). An exclusion applies to any rounding
+rule, including truncation in a parameter conversion.
+
+The \code{--checkpoint-grid} mode of \code{StudyRoots.lean} takes
+a checkpoint path, the requested period and the target bit count.
+It checks the two request fields and reads decimal seed coordinates,
+the saved iterate and \(S\) as exact rationals. The reader checks
+both adjacent widths after binary search and compares the disk
+with the storage sizes from \code{GpuPrecisionDispatch.h} up to
+the bucket containing the target. For a nonzero distance \(d\)
+it reports \(\lfloor\log_2(d/\sqrt{S})\rfloor\), computed from the
+squared ratio. It also tests whether the saved iterate lies in the
+small disk treated in \cref{par:proof-newton-origin}.
+
+The model uses the full significand capacity and a 32-bit exponent
+with no upper overflow restriction. Feasibility is a necessary
+condition for representing an in-disk parameter directly. It
+does not bound the orbit error, guarantee that a specific converter
+chooses an in-disk word, or apply to a separately stored high-precision
+base plus an offset. The input boundary is the decimal file, so
+the analysis makes no assumption of a bitwise MPIR round trip.
+
+The \code{--cpu-widths} mode reads the x64 MPIR words of a fresh
+solve and the \code{NewtonCheckpoint\_SeedWidth} trace. It recomputes
+the displacement exponent and disk membership at each tested width
+using the binary seed. At fixed rounded input the native sweep
+compares a reduced evaluation with a wider one. At fixed wide
+arithmetic it compares the rounded seed with the original seed.
+The first sampled escape is recorded at a 16-step boundary or the
+end of the period. These are numerical observations. The arithmetic
+comparison neither proves an exact escape index nor bounds all the
+local errors required in \cref{par:proof-newton-correction}.
+
+\paragraph{Cubic convergence to a smaller-period center.}
+\label{par:proof-newton-origin}
+A small correction can look convincing even when the parameter
+has left the search disk. Consider the exact Halley update in
+\eqref{eq:ff-halley-step} for any requested period \(p\geq 1\).
+Write \(r=|c|\) in parameter units and suppose \(r\leq 1/64\).
+At each orbit index \(j\), write \(f=z_j(c)\), \(d=z'_j(c)\)
+and \(q=z''_j(c)\). A superscript \(+\) denotes the next orbit
+index at the same parameter. The recurrences
+\[
+   f^+=f^2+c,\qquad d^+=2fd+1,\qquad q^+=2(d^2+fq)
+\]
+preserve \(|f|\leq 2r\), \(|d|\leq 2\) and \(|q|\leq 16\)
+from the zero initial values. Theorem \code{origin\_jet} checks
+this induction. If \(z_p(c)=0\), then \(r=|z_{p-1}(c)|^2\leq 4r^2\),
+which forces \(r=0\) in the disk. Conversely, \(z_p(0)=0\) and
+\(z'_p(0)=1\) by \code{origin\_center}. The only center in this
+disk has least period one for every requested return length.
+
+To bound one parameter update, define \(E=cd-f\) and
+\(G=2E-c^2q\). Substitution gives
+\[
+  E^+=2cfd-f^2,\qquad G^+=-2E^2-2fc^2q.
+\]
+Thus \(|E|\leq 12r^2\) and \(|G|\leq 72r^3\). At \(j=p\)
+the slope satisfies \(|1-d|\leq 8r\), so the Halley denominator
+\(D=2d^2-fq\) satisfies \(|D|\geq 2(7/8)^2-32r\geq 1\).
+The identity \(cD-2fd=dG+cqE\) gives the uniform bound proved
+by \code{origin\_halley},
+\[
+  |c-\Delta_H|\leq 512r^3\leq r/8.
+\]
+In particular, \(r\leq 2^{-b}\) for \(b\geq 6\) yields at least
+\(3b-9\) bits of absolute accuracy relative to zero after one exact
+update. For a sequence of parameters \(c_k\), \code{origin\_limit}
+allows an error of at most \(|c_k|/8\) in each complete update.
+The triangle inequality yields \(|c_k|\leq 4^{-k}|c_0|\), hence
+convergence to zero. The theorem assumes that error bound and
+continued Halley steps. It neither verifies a particular rounded
+trajectory nor determines which step entered the disk. The search
+region check in \cref{subsec:proof-interactive-newton} can reject
+a displaced iterate even when its numerical convergence is rapid.
+
+\paragraph{A fixed cadence independent of precision.}
+For \(m\) remaining orbit updates, \code{cadence} identifies a
+positive count with its low \(b\) bits clear as a positive multiple
+of \(2^b\). Theorem \code{gpu\_cpu} equates nine bits of the completed
+chunk count to 19 bits of the update count for 1,024-step chunks.
+Theorem \code{periodic\_prefix} enumerates the interior multiples by
+\(1\leq k\leq\lfloor\max(0,m-1)/2^{19}\rfloor\). A terminal partial
+chunk is never periodic. Theorem \code{next\_cpu\_poll} bounds the
+distance to a CPU cancellation boundary by \(2^{14}\) updates.
+Theorem \code{restored\_jet} specializes \code{FeatureEndpoint}
+to all three restored components at the same positive index. It
+requires their values to match the corresponding recurrence prefix.
+The model excludes I/O success, rounding in text conversion and the
+elapsed time of a single update.
 
 \subsection{Exact center updates in the host certificate}
 \label{subsec:proof-host-five}
@@ -4461,6 +4795,27 @@ elapsed-time comparisons below use one unit consistently within a
 scenario. Abstract ticks, profile samples, and femtoseconds have
 different meanings.
 
+\paragraph{Ordering an in-place warp layout change.}
+\label{par:proof-ntt-warp-order}
+The five local stages of the matrix transform in
+\cref{subsec:fused-ntt-reference-step} use one warp per pair of
+32-coefficient groups. In each group, lane \(\ell\) first reads slots
+\(\ell,\ell+16\) and eventually writes \(2\ell,2\ell+1\). The inverse
+reverses these assignments. For slot \(k\in[0,32)\), the two owners
+are \(k\bmod16\) and \(\lfloor k/2\rfloor\).
+Theorem \code{Cooperative.owners} recovers the slot from both
+decompositions and proves that the owners coincide only at \(0,31\).
+For example, lane~2 reads slot~2 before lane~1 can safely overwrite it.
+Register shuffles alone do not specify shared-memory ordering.
+
+Theorem \code{distinct\_groups} separates the two address ranges.
+Under the memory ordering guarantee of \code{\_\_syncwarp()},
+\code{warp\_order} covers all 32 lanes in both directions. One
+warp wait before the first store covers both streams of the pair.
+The model assumes that every lane executes the same chunk, group
+bases are disjoint, and the implementation honors the collective.
+It does not establish device timing or ordering between blocks.
+
 \paragraph{Carry publication.}
 A partition with a constant transfer may publish its outgoing carry
 before it receives the incoming carry. Its own digits still need the
@@ -4474,6 +4829,104 @@ the flattened transfer. The endpoint test resolves a bounded halo
 or uses the complete ordered prefix by \code{stream}. A chain of
 \(n\) dependent descriptors arriving at zero still incurs \(np\)
 ticks of publication latency.
+
+For the block-local lookback, let \(a\) be a part index,
+\(b\) a batch index, \(B\) the batch count and \(s<4\) the status.
+Theorem \code{Cooperative.unpack\_status} decodes
+\(4(aB+b)+s\) into exactly \(a,b,s\) and bounds it below \(2^{32}\)
+if \(b<B\) and the number of parts times \(B\) is at most \(2^{30}\).
+Thus a previous batch cannot satisfy a new generation test within
+a launch. Visibility of the payload additionally requires the producer
+to store the status with release ordering after the payload, the
+consumer to observe that status with acquire ordering before reading
+the payload, and the initial state to be established before reuse.
+The lemma checks the encoding and bounds only.
+
+\paragraph{Reusing a lookback slot.}
+\label{par:proof-carry-slots}
+The two cooperative solvers use the same control protocol in
+\code{ResolveCarryPrefixBlockExclusive}. In the layout of
+\cref{par:proof-ntt-warp-order}, the block reserves four ranges of
+32 words each. Worker warp \(w>0\) writes its payload at \(64+w\)
+and its status at \(96+w\). The coordinator owns the two slots for
+\(w=0\). In \code{GPU.Research.CarryProtocol}, \code{layout} checks
+these offsets and \code{token\_match} applies the status decoding
+above. The single-warp path has no worker handoff. With \(W>1\)
+warps, a full batch examines up to \(32W\) predecessor parts.
+\code{next\_batch} shows that a continuing last window leaves room
+for the next token in the allocated batch count.
+
+For one worker, let \(w_b\) be its zero-based batch, \(b\) the
+coordinator batch, \(s\) the number of payloads published by the
+worker and \(r\) the number consumed. A worker may finish writing
+after another window has ended the search. The coordinator may
+advance only after reading every worker in a continuing batch.
+Theorems \code{invariant} and \code{reachable} establish
+\[
+       w_b\leq b\leq r\leq s\leq w_b+1 .
+\]
+A new write requires \(s=w_b\), hence \(r=s\). A new batch requires
+\(r=b+1\), hence this worker has already posted its result.
+Theorems \code{reuse}, \code{authorized} and
+\code{advance\_requires\_read} give these implications for the
+projected event sequence. By \code{terminal}, a worker observing
+the final command can lag at most one batch. It must recognize
+\code{Ready} for either batch. The finite check \code{schedules}
+enumerates the projected states for one through four batches.
+\code{weakened} exhibits a missed command and a premature overwrite
+if the corresponding protocol requirements are removed.
+
+The non-atomic payload also requires an ordering guarantee.
+\code{payload\_order} composes the producer's release and the
+coordinator's matching acquire, then the release of the next command
+and the worker's matching acquire. The model assumes block-scope
+atomic semantics, program order, correct initialization before each
+use of the shared scratch space and a block join before recycling it.
+An early finish can discard an unread suffix. The model excludes
+unread overwrites within a continuing part under these assumptions.
+It does not establish scheduler fairness, instruction-level ordering
+in a particular binary or the behavior of a race detector.
+
+\paragraph{Reusing the arrays across partitions.}
+\label{par:proof-carry-round}
+The two block joins in \code{ReferenceCarry\_cu.h} and
+\code{NewtonCarry\_cu.h} serve different purposes. To see why both
+matter, number the partitions processed by one block from round \(i=0\).
+Their indices are \(a_i=k+gi\), where \(k\) is the block index
+and \(g>0\) is the number of participating blocks.
+Under the token bound of \cref{par:proof-carry-slots}, \code{stale}
+proves that matching a positive status forces the same round and
+batch and excludes the initial \code{Pending} value. The result
+allows arbitrarily many intervening partitions to bypass lookback.
+Theorem \code{group} combines the worker projections under a common
+coordinator command. Their batch numbers differ by at most one,
+every worker can recognize termination, and a continuation requires
+every posted payload to have been read.
+
+Count unconditional block joins from the start of the loop. Warp
+aggregates are written at count \(2i\) and read at \(2i+1\).
+The exclusive warp prefixes and the control payload are written
+at \(2i+1\) and read during digit emission at \(2i+2\). Worker
+payloads stay within \(2i+1\), where the matching atomic operations
+of \cref{par:proof-carry-slots} must order their accesses.
+Theorem \code{cross\_round} places each buffer's last access before
+its next use in this model. Emission and the next aggregate writes
+share a count. Theorem \code{disjoint} separates their addresses.
+The model assumes that all threads reach each join, that the joins
+order shared memory, and that a grid join separates initialization
+and reuse across calls. It cannot infer those facts from device code.
+
+The two-stream B16 reference path can publish a constant output
+early. Theorem \code{independent} extracts the high nibbles of the
+two active bytes under mask \code{0x0000f0f0}. When both vanish,
+each transfer gives the same output for any input carry. For example,
+the limb 8 has this property but gives different digits with carries
+0 and 1 by \code{need\_input}. The owner still needs an exclusive
+input. In \code{uniform}, only thread zero can vote for an available
+input, either at the first partition or after reading a predecessor
+prefix. Under the uniform block-vote contract all participants take
+the same branch. The result does not apply the two-byte test to
+the four-stream Newton path.
 
 A packed descriptor waits for every active component. If an individual
 stream arrives no later and can take every shortcut available to the
@@ -5022,18 +5475,18 @@ $|u|\le1/32$. The first phase is $u-1$ and the second is
 $u^2-2u+c+1$, again inside the disk. This exact test requires an
 enclosed input parameter.
 
-\subsection{Conservation in the Julia orbit display}
-\label{subsec:julia-orbit-proof}
+\subsection{Conservation in the reference orbit display}
+\label{subsec:reference-orbit-proof}
 
-The retained-orbit display in \cref{subsec:julia-orbit-display}
+The retained-orbit display in \cref{subsec:reference-orbit-display}
 projects a finite list of reference samples. Half-open clipping
 followed by flooring gives \(0\le x<W\), \(0\le y<H\), hence
-\(0\le yW+x<WH\) by \code{JuliaOrbit.address}. Each accepted
+\(0\le yW+x<WH\) by \code{ReferenceOrbitView.address}. Each accepted
 projection contributes one to exactly one bin. Summing the bins
 therefore counts accepted samples independently of their visit
 order, as checked by \code{conservation} and \code{reorder}.
 For a positive count \(k\), \code{color} proves that the logarithmic
-exposure \(E(k)\) of \cref{subsec:julia-orbit-display} lies in
+exposure \(E(k)\) of \cref{subsec:reference-orbit-display} lies in
 \([0,1)\) and increases monotonically with the count. Clearing the
 positive denominators reduces the comparison to monotonicity of the
 logarithm. By \code{pixel\_local}, a suffix with no visits to a cell
@@ -5043,7 +5496,7 @@ quantization and the live overlay remain outside the theorem.
 
 For a cell \((x,y)\) in a \(W\times H\) window, write
 \(u=x\bmod16\) and \(v=y\bmod16\). The implementation in
-\cref{subsec:julia-orbit-display} stores the tile origin
+\cref{subsec:reference-orbit-display} stores the tile origin
 \(a=(y-v)W+x-u\) and the local index \(b=16v+u\).
 Theorem \code{tile\_roundtrip} proves \(a<HW\), \(b<256\), and
 \[
@@ -5062,7 +5515,7 @@ exclusive ordering and compatible dimensions. Scheduling,
 color quantization and OpenGL presentation remain external.
 
 \paragraph{A growing prefix.}
-The live display of \cref{subsec:julia-orbit-display} uses a cursor
+The live display of \cref{subsec:reference-orbit-display} uses a cursor
 because successive callbacks expose overlapping prefixes. For a
 previous prefix \(A\) and a suffix \(B\), \code{append\_hits} proves
 that discarding the first \(\lvert A\rvert\) entries of their
@@ -5070,8 +5523,14 @@ concatenation and adding the remaining hits gives the same histogram
 as a complete projection. \code{batch\_fold} and \code{batch\_count}
 extend the result to any partition, including skipped callbacks.
 \code{counter\_bound} bounds every cell by the physical sample count,
-which must fit in 64 bits. The model assumes stable projections and
-an append-only sequence including the initial zero.
+which must fit in 64 bits. A CPU observer may advance its logical
+count without appending a compressed waypoint. Theorem
+\code{sparse\_tick} leaves every cell unchanged in that case.
+Given an append-only physical prefix with at most \(n+1\) stored
+entries after \(n\) updates, \code{stable\_tick} recovers the full
+histogram and bounds every bin by \(n+1\). The extra entry accounts
+for the initial zero. The model assumes stable projection and excludes
+real-time scheduling, storage relocation and the cost of drawing.
 
 For time \(t\) in milliseconds from the start of the build,
 \code{schedule\_gap}, \code{cadence} and \code{schedule\_bound} show
@@ -7010,6 +7469,64 @@ fields of the traversals separately from changing the table. The six
 control coordinates cover Views~5, 11 and~14 in three precision
 formats. Missing counterfactual captures are left unclassified.
 
+\paragraph{Separating construction from storage error.}
+A difference in stored approximation transforms can arise while
+building the hierarchies or when splitting each coefficient into two
+binary32 words. To separate these effects, the \code{StudyPublication}
+replay reads the HDR64 mantissa and both words for each transform
+field. It checks each split against \code{DoubleFloat.convert} from
+\cref{subsec:renderer-finite-schedules}, including the residual and the final
+sum with its rounding error. It also checks the outer exponents and
+requires a common return length before comparing builders.
+
+Write \(a,b\) for the two HDR64 coefficients and \(p,q\) for their
+respective paired values. The replay aligns the exponents on a
+common dyadic grid and sums each pair as integers in grid units.
+For a real field the imaginary part is zero. With
+\(D(x,y)=\max(|\Re(x-y)|,|\Im(x-y)|)\) in these units, set
+\(B=D(a,p)+D(b,q)\). Theorem \code{Attribution.conversion\_bounds}
+applies the triangle inequality in both directions to obtain
+\[
+  \bigl|D(a,b)-D(p,q)\bigr|\le B .
+\]
+When \(D(a,b)>B\), the two paired fields must differ even after
+allowing for both measured conversion errors. The conclusion assumes
+faithful metadata and the modeled binary rounding operations. It
+does not identify the more accurate builder or bound the effect of
+iterating either transform.
+
+\paragraph{Exchanging the transform at a fixed pixel.}
+The host replay \code{LAAccuracy\_PairReplay} constructs both LA
+hierarchies from a common reference. It evaluates the paired HDR
+transform and passes the resulting iteration and complex displacement
+to each traversal. The test uses \code{AdvancePixel} for LA~v2,
+\code{Traverse} for LA~v3 and the common scalar continuation.
+Let \(c_{ij}\) be the count obtained with the transform from builder
+\(i\) and the remaining calculation from builder \(j\).
+For a cap \(L\), define \(H_{ij}=[c_{ij}=L]\).
+When \(H_{22}\ne H_{33}\), \code{Attribution.crossover} proves that
+\[
+  H_{23}=H_{22}\quad\text{and}\quad H_{32}=H_{33}
+\]
+are necessary and sufficient for the cap decision to depend on the
+transform choice alone over these four combinations. Equality of
+cap decisions imposes no equality of the counts below the cap.
+
+The \code{StudyPublication} replay audit requires the two native
+endpoints to match the archived counts and two completed independent
+checks per pixel. It distinguishes all cap disagreements, a stratified
+sample of differing escape counts and controls with equal counts.
+It also compares removal of the transform, wider arithmetic in the
+transform alone, unconverted coefficients, wider scalar continuation
+and wider reference samples. Theorem \code{net\_repairs} balances
+corrected decisions against new errors. Theorem \code{censored}
+explains why an exhausted scalar budget cannot supply an outcome.
+The inference assumes the recorded phase boundaries, the host
+arithmetic model of \cref{subsec:proof-la-pair}, the common coordinate
+map and the independent count enclosures. Agreement with a stored
+endpoint does not establish equality of internal GPU states.
+The selected samples do not estimate a whole-image error rate.
+
 \subsection{Keeping an immutable reference through an LA rebuild}
 \label{subsec:proof-la-leases}
 
@@ -7880,6 +8397,18 @@ zero tail would give \(2^{-7}\) when \(h=2^{-120}\), by
 finite tail rounding, \code{rescale\_error} bounds the change in
 decoded value by the binary32 rounding error at the scaled tail
 times \(2^{a+k}\).
+
+The replay also checks operation order. In \code{replay\_products}
+the paired inputs \(1+2^{-25}\) and \(1-2^{-25}\) give the pair
+\((1,0)\) after multiplication. The low product \(-2^{-50}\)
+rounds away when combined with the first cross term. The two
+cross terms then cancel. The single-word inputs
+\(1+2^{-23}\) and \(1-2^{-23}\) retain the residual
+\(-2^{-46}\). The Lean evaluation checks both examples and the
+paired subtraction with and without subnormal flushing. The
+\code{LAAccuracy\_HostPairOperations} test uses the same operands.
+These finite checks depend on nearest binary32 rounding and the
+specified fused multiply-add order in \code{dblflt.cuh}.
 
 The executable \code{PairArithmetic.step} evaluates the two sums
 \(2Z_x+d_x,2Z_y+d_y\) at the old cursor and then the products and

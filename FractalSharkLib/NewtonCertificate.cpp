@@ -27,15 +27,27 @@ bool
 Encode(Integer &out, mpf_srcptr value, mp_bitcnt_t bits)
 {
     // Extra limbs cover MPIR's partially used leading limb and carry limb.
-    // Reject any off-grid center instead of silently moving the proposal.
+    // The return value reports exactness. Every coordinate must be exact.
     mpf_t scaled;
     mpf_init2(scaled, mpf_get_prec(value) + 3 * GMP_NUMB_BITS);
     mpf_mul_2exp(scaled, value, bits);
     const bool exact = mpf_integer_p(scaled) != 0;
-    if (exact)
-        mpz_set_f(out, scaled);
+    mpz_set_f(out, scaled);
     mpf_clear(scaled);
     return exact;
+}
+
+// Let S be the nonnegative squared search radius in squared grid units.
+// For any integer distance bound B, B^2 <= floor(S) iff B^2 <= S.
+// The isolation scan still covers the entire original disk because
+// floor(sqrt(floor(S))) + 1 is strictly larger than sqrt(S).
+bool
+EncodeSquaredRadius(Integer &out, mpf_srcptr squared, mp_bitcnt_t bits)
+{
+    if (mpf_sgn(squared) <= 0)
+        return false;
+    (void)Encode(out, squared, 2 * bits);
+    return mpz_sgn(out.Value) > 0;
 }
 
 void
@@ -206,7 +218,7 @@ Scan(const mpf_complex &candidate,
         // The root, not just the rounded coordinate, must be in the
         // original search disk. Reserve the entire certified error epsilon.
         if (!Encode(scratch.X, seed->re, bits) || !Encode(scratch.Y, seed->im, bits) ||
-            !Encode(a, searchRadiusSquared, 2 * bits) || mpz_sgn(a.Value) < 0)
+            !EncodeSquaredRadius(a, searchRadiusSquared, bits))
             return Certificate::Inconclusive;
         mpz_sub(scratch.X, scratch.X, c.X);
         mpz_sub(scratch.Y, scratch.Y, c.Y);
@@ -371,7 +383,7 @@ CorrectingScan(mpf_complex &destination,
                bool (*cancel)())
 {
     if (!period || !goal || goal > (std::numeric_limits<mp_bitcnt_t>::max)() / 2 - ScanGuard ||
-        mpf_sgn(squared) <= 0 || mpf_get_prec(destination.re) != mpf_get_prec(destination.im))
+        mpf_get_prec(destination.re) != mpf_get_prec(destination.im))
         return Certificate::Inconclusive;
     const mp_bitcnt_t bits = goal + ScanGuard;
     const mp_bitcnt_t radiusBits = bits - ((goal + 1) / 2 + CorrectionGuard);
@@ -379,7 +391,7 @@ CorrectingScan(mpf_complex &destination,
     Integer square, search, one, tight, wide, bound, a, b, u, v, e, r, t, lower;
     if (!Encode(c.X, destination.re, bits) || !Encode(c.Y, destination.im, bits) ||
         !Encode(start.X, seed.re, bits) || !Encode(start.Y, seed.im, bits) ||
-        !Encode(square, squared, 2 * bits))
+        !EncodeSquaredRadius(square, squared, bits))
         return Certificate::Inconclusive;
     mpz_setbit(one, bits);
     mpz_setbit(tight, radiusBits);

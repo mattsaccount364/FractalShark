@@ -43,12 +43,12 @@ MenuState::MenuState(const Fractal &fractal) noexcept : m_Fractal(fractal) {}
 bool
 MenuState::CommandEnabled(uint32_t command) const noexcept
 {
-    const bool julia = m_Fractal.JuliaRequested();
+    const bool orbitView = m_Fractal.OrbitViewRequested();
     switch (static_cast<FractalCommand>(command)) {
-        case FractalCommand::ShowJuliaOrbit:
-            return !julia && m_Fractal.CanShowJulia();
+        case FractalCommand::ShowReferenceOrbit:
+            return !orbitView && m_Fractal.CanShowReferenceOrbit();
         case FractalCommand::ShowMandelbrotIterations:
-            return julia;
+            return orbitView;
         case FractalCommand::CurPos:
         case FractalCommand::CurrentSettings:
         case FractalCommand::CenterView:
@@ -58,7 +58,7 @@ MenuState::CommandEnabled(uint32_t command) const noexcept
         case FractalCommand::Exit:
             return true;
         default:
-            return !julia || command == 0;
+            return !orbitView || command == 0;
     }
 }
 

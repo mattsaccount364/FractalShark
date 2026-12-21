@@ -106,4 +106,86 @@ def panel (view : ℕ) : List (ℕ × ℕ × ℕ × ℕ) :=
   | 14 => [(64,154,149,2147483646),(32,102,134,192318805)]
   | _ => []
 
+/-- Maximum component difference on a common integer grid. The two
+components of a complex AT coefficient share the outer HDR exponent. -/
+def fieldGap (a b : ℤ × ℤ) : ℕ :=
+  max (a.1 - b.1).natAbs (a.2 - b.2).natAbs
+
+/-- Compare two HDR64 builders a,b with their paired outputs p,q.
+The total conversion error bounds how much the distance can change.
+If the original gap exceeds that budget, conversion cannot erase it.
+The claim concerns stored values, not the iterated return map. -/
+theorem conversion_bounds (a b p q : ℤ × ℤ) :
+    let budget := fieldGap a p + fieldGap b q
+    fieldGap a b ≤ fieldGap p q + budget ∧
+      fieldGap p q ≤ fieldGap a b + budget ∧
+      (budget < fieldGap a b → p ≠ q) := by
+  have tri (x y z : ℤ × ℤ) : fieldGap x z ≤ fieldGap x y + fieldGap y z := by
+    unfold fieldGap
+    omega
+  have sym (x y : ℤ × ℤ) : fieldGap x y = fieldGap y x := by
+    unfold fieldGap
+    omega
+  have lo : fieldGap a b ≤ fieldGap p q + (fieldGap a p + fieldGap b q) := by
+    have := tri a p b
+    have h := tri p q b
+    rw [sym q b] at h
+    omega
+  refine ⟨lo, ?_, ?_⟩
+  · have h := tri p a q
+    rw [sym p a] at h
+    have := tri a b q
+    omega
+  · intro gap same
+    have zero : fieldGap p q = 0 := by simp [same,fieldGap]
+    omega
+
+/-- The first argument of the response chooses the AT donor, the second
+chooses the subsequent traversal and scalar tail. A replay run changes
+only the donor's count and delta. The two diagonal outcomes are compared
+against the archived counts before making a claim about a crossing. -/
+def follows (response : Bool → Bool → ℕ) (cap : ℕ) : Bool :=
+  ((response true false == cap) == (response true true == cap)) &&
+  ((response false true == cap) == (response false false == cap))
+
+/-- On a cap crossing, the two off-diagonal tests are necessary and
+sufficient for independence of the downstream choice AND sensitivity to
+the donor choice, over exactly the two alternatives under study. -/
+theorem crossover {response : Bool → Bool → ℕ} {cap : ℕ}
+    (cross : (response false false == cap) ≠ (response true true == cap)) :
+    follows response cap = true ↔
+      (∀ donor downstream, (response donor downstream == cap) =
+        (response donor donor == cap)) ∧
+      (∀ downstream, (response false downstream == cap) ≠
+        (response true downstream == cap)) := by
+  simp only [follows, Bool.and_eq_true, beq_iff_eq]
+  constructor
+  · rintro ⟨a,b⟩
+    constructor
+    · intro donor downstream
+      cases donor <;> cases downstream <;> simp [a,b]
+    · intro downstream
+      cases downstream <;> simp only [a,b] <;> exact cross
+  · rintro ⟨same,_⟩
+    exact ⟨same true false, same false true⟩
+
+/-- A change in the number of wrong classifications is net repairs.
+Reporting repairs and regressions separately matters on strata where
+the two initial renderers already agree. -/
+def wrong (cap truth result : ℕ) := (result == cap) != (truth == cap)
+
+theorem net_repairs (cap truth before after : ℕ) :
+    let a := wrong cap truth before
+    let b := wrong cap truth after
+    a.toNat + (!a && b).toNat = b.toNat + (a && !b).toNat := by
+  dsimp only
+  cases wrong cap truth before <;> cases wrong cap truth after <;> decide
+
+/-- At an unfinished scalar budget equal to the reported count there
+are indistinguishable prefixes that escape now or reach the cap. -/
+theorem censored {start fuel limit : ℕ} (short : start + fuel < limit) :
+    ∃ a b : ℕ, start ≤ a ∧ b ≤ limit ∧
+      min a (start+fuel) = min b (start+fuel) ∧ a ≠ limit ∧ b = limit := by
+  exact ⟨start+fuel,limit,by omega,le_rfl,by omega,by omega,rfl⟩
+
 end FractalSharkProofs.ReferenceOrbit.LAv3.Attribution

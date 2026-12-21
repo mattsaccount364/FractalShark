@@ -1150,6 +1150,50 @@ executable entry points.
   The generalized \code{FinalAcceptance.reduce} transports off-center
   accuracy tests. \code{RootTrace} reads the optional replay inputs.
 
+\item[Interactive Newton refinement.]
+  \Cref{subsec:proof-interactive-newton}. Under \code{GPU.Research},
+  \code{NewtonResume.floor} and \code{NewtonResume.ordinary} check the
+  derivative request. \code{InteractiveNewton} proves \code{cadence},
+  \code{gpu\_cpu}, \code{periodic\_prefix}, \code{next\_cpu\_poll}
+  and \code{restored\_jet} for the masks and restored state.
+  Theorems \code{single\_pass}, \code{out\_of\_region} and
+  \code{stopped} bound the work and check the disk predicates.
+  Theorems \code{completed}, \code{subtraction} and
+  \code{smaller\_period} explain the numerical test and its limits.
+  \Cref{par:proof-newton-probe} covers \code{Probe.predict},
+  \code{local\_gate}, \code{measured}, \code{one\_correction},
+  \code{compatible}, \code{break\_even} and \code{five\_percent}
+  for width selection, publication, resume and pass costs.
+  \Cref{par:proof-newton-correction} gives \code{Correction.conditioned},
+  \code{full\_step}, \code{rem\_succ}, \code{encloses} and
+  \code{accuracy} for the conditional coordinate bound.
+  \Cref{par:proof-newton-grid} covers \code{SeedGrid.fits},
+  \code{SeedGrid.monotone} and \code{SeedGrid.minimum} for the
+  smallest binary format that can represent a point in the disk.
+  \code{StudyRoots.lean} compares the decimal and binary input
+  boundaries in \code{--checkpoint-grid} and \code{--cpu-widths}.
+  \Cref{par:proof-newton-origin} gives the period-independent bounds
+  \code{origin\_jet}, \code{origin\_center} and \code{origin\_halley}.
+  Theorem \code{origin\_limit} proves convergence to the period-one
+  center under a per-step error assumption.
+
+\item[In-place NTT and carry state.]
+  \Cref{par:proof-ntt-warp-order}. In \code{GPU.Research.Cooperative},
+  \code{owners}, \code{distinct\_groups} and \code{warp\_order} check
+  the two layouts under a warp ordering assumption.
+  \code{unpack\_status} checks 32-bit generation and status packing.
+  \Cref{par:proof-carry-slots} covers \code{GPU.Research.CarryProtocol}.
+  \code{next\_batch}, \code{token\_match} and \code{layout} check the
+  generation and slot bounds. \code{invariant}, \code{reachable},
+  \code{reuse}, \code{authorized}, \code{terminal} and
+  \code{advance\_requires\_read} check the worker protocol.
+  \code{payload\_order} assumes matching acquire and release operations.
+  \code{schedules} and \code{weakened} check finite schedules and
+  counterexamples. \Cref{par:proof-carry-round} adds \code{stale},
+  \code{group}, \code{cross\_round} and \code{disjoint} for multiwarp
+  reuse. Theorems \code{uniform}, \code{independent} and
+  \code{need\_input} check the two-stream shortcut.
+
 \item[Stored Newton correction and retries.]
   \Cref{subsec:proof-stored-correction}. Under \code{GPU.Research},
   \code{DivisionGrid} proves \code{component\_eq}, \code{scale},
@@ -1159,8 +1203,12 @@ executable entry points.
   \code{StoredCorrection} proves \code{checked}, \code{sound} and
   \code{agreement}.
   \code{NewtonPublication} proves \code{corrections}, \code{contained},
+  \code{radius\_grid}, \code{radius\_bounds}, \code{grid\_contained},
   \code{early}, \code{same\_iff}, \code{sound} and \code{agree} for the
   checked stored value under wide isolation or a common recovery disk.
+  Theorem \code{recenter} transfers an independently certified
+  checkpoint answer to the first disk when the upward distance
+  bound between the two centers is at most the requested tolerance.
   \code{NewtonResume} proves \code{safe}, \code{tiny}, \code{bounds},
   \code{complete}, \code{endpoint}, \code{replay} and \code{verified}
   for width selection, legal prefixes and independent acceptance.
@@ -1387,6 +1435,12 @@ executable entry points.
   \code{extra\_pass} and \code{sticky\_price} compare operation
   costs. The \code{StudyAT.lean} executable checks the integer reconstruction,
   stored coefficients, exponent sweep and optional raw captures.
+  \Cref{par:proof-at-prefix} covers \code{ATLedger.Prefix.product},
+  \code{bridge}, \code{composite}, \code{all\_steps}, \code{inverse},
+  \code{conservative} and \code{compensated} for the selected row.
+  Theorems \code{counted} and \code{amortized} price a second pass.
+  \code{StudyPublication.lean} checks the row traces, paired casts
+  and independent pixel panels.
 
 \item[Cooperative arithmetic selection.]
   \Cref{subsec:proof-column-routing}. \code{GPU.Research.ColumnRouting}
@@ -1476,7 +1530,8 @@ executable entry points.
 
 \item[Paired HDR perturbation and work.]
   \Cref{subsec:proof-la-pair}. Under \code{LAv3},
-  \code{PairArithmetic} proves \code{scale}, \code{zero\_sign},
+  \code{PairArithmetic} proves \code{replay\_products}, \code{scale},
+  \code{zero\_sign},
   \code{zero\_witness}, \code{rescale\_error}, \code{boundary},
   \code{ignored}, \code{aligned}, \code{sound}, \code{exclusions} and
   \code{repeated}. Numerical replay assumes the stated binary32 semantics.
@@ -1528,8 +1583,11 @@ executable entry points.
   and \code{corpus}.
   \code{Attribution} proves \code{cap\_cursor}, \code{past\_transform},
   \code{past\_table}, \code{cannot\_recover}, \code{matches\_iff},
-  \code{hidden}, \code{interaction}, \code{persists} and \code{coalesce}.
-  The conclusions use the live fields of an observed handoff and independent
+  \code{hidden}, \code{interaction}, \code{persists}, \code{coalesce},
+  \code{conversion\_bounds}, \code{crossover}, \code{net\_repairs}
+  and \code{censored}. The coefficient bound uses a common integer
+  grid for both builders and both stored pairs. The handoff results
+  use the live fields of the observed states and independent
   physical counts.
 
 \item[Generation and upload accounting.]
@@ -1685,17 +1743,19 @@ executable entry points.
   \code{view5\_limit} and \code{view14\_limit}.
 
 \item[Endpoint and display coordinates.]
-  \Cref{subsec:qa-endpoint,subsec:julia-orbit-proof}. Module
+  \Cref{subsec:qa-endpoint,subsec:reference-orbit-proof}. Module
   \code{EndpointDisk} checks \code{zero}, \code{difference},
   \code{inverse} and \code{pixels}. Module \code{QuadraticEndpoint}
   proves \code{orbit\_delta}, \code{endpoint} and \code{matching\_pixel}.
-  Module \code{JuliaOrbit} proves \code{address}, \code{conservation},
+  Module \code{ReferenceOrbitView} proves \code{address}, \code{conservation},
   \code{reorder}, \code{tile\_roundtrip}, \code{pixel\_local},
   \code{color}, \code{late} and \code{restore}.
   \code{unmodified\_slot} and \code{activity\_window} verify the
   eight published endpoints and their ages in the live indicator.
   \code{append\_hits}, \code{batch\_fold}, \code{batch\_count} and
   \code{counter\_bound} cover incremental histograms.
+  \code{sparse\_tick} and \code{stable\_tick} check unchanged and
+  growing physical prefixes against the logical iteration count.
   \code{coalesce}, \code{stale}, \code{retired}, \code{cancel},
   \code{cadence}, \code{schedule\_gap} and \code{schedule\_bound}
   check the pending preview and publication schedule.

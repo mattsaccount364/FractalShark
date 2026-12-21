@@ -77,7 +77,7 @@ enum class FractalCommand : uint32_t {
     Back = 40100,       // IDM_BACK
     CenterView = 40101, // IDM_CENTERVIEW
     ZoomIn = 40102,     // IDM_ZOOMIN
-    ShowJuliaOrbit = 40119,
+    ShowReferenceOrbit = 40119,
     ShowMandelbrotIterations = 40120,
     ZoomOut = 40103,                              // IDM_ZOOMOUT
     AutoZoomFeatureWithoutCheckpointSave = 40104, // IDM_AUTOZOOM_FEATURE_WITHOUT_CHECKPOINT_SAVE

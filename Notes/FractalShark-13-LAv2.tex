@@ -1154,6 +1154,36 @@ $\lVert\cdot\rVert_\infty$ is the Chebyshev norm. The cap is
 selected scalar family, including HDR arithmetic when that family
 requires it (\cref{sec:la-dp-conversion}).
 
+\paragraph{Refining the LA~v3 transform before paired conversion.}
+The first row may have accumulated rounding error through several
+levels of composition. For an uncompressed HDR \(2\times32\)
+target, LA~v3 therefore revisits only the chosen first block on
+the host. In the notation of \eqref{eq:at-return-map}, let
+\(z_j^\star\) denote the binary64 HDR samples that supplied the
+table. The first transition has \(A_1=B_1=1\). For
+\(1\leq j<\ell\), the coefficient of \(z^2\) and the coefficient
+of \(\Delta c\) obey
+\[
+ A_{j+1}=2z_j^\star A_j,\qquad B_{j+1}=2z_j^\star B_j+1.
+\]
+The sample \(z_\ell^\star\) supplies the endpoint \(q\). Including
+it in the product would advance the transform one step too far.
+
+\code{RefinePairedTransform} retains the low part of each binary64
+component using a compensated sum and a fused product residual.
+It normalizes each complex coefficient with a shared exponent.
+A local copy of the selected row supplies \(A_\ell,B_\ell\) to
+the same field construction as above. Both thresholds are bounded
+above by their original values. If the coefficients cannot be
+represented or the transform fails the usability test in
+\cref{sec:at-usability}, the original transform remains in place.
+The extra pass reads \(\ell-1\) samples and uses constant scratch
+space. It changes neither the traversal rows nor the orbit. Existing
+saved tables retain their stored fields. The construction can reduce
+accumulation error relative to the stored orbit. It cannot recover
+bits lost before sample publication or guarantee an exact escape
+count (\cref{subsec:proof-at-inputs}).
+
 The transformed radius has a validity interpretation. Since
 $|w|^2=|A|^2|z|^2$ and
 $\lVert z^2\rVert_\infty\le|z|^2$, keeping $|w|^2$ below

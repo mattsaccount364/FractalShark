@@ -156,7 +156,7 @@ width, height, and antialiasing factor match the live configuration.
 The published sequence must advance. A canceled paced animation
 or a dedicated PNG request cannot replace the interactive buffer.
 On acceptance the same operation records the reference generation
-for the retained orbit display (\cref{subsec:julia-orbit-display}).
+for the retained orbit display (\cref{subsec:reference-orbit-display}).
 
 For example, suppose jobs 41 and 42 have identical dimensions and
 42 finishes first. A dimension check alone would allow 41 to overwrite
@@ -299,7 +299,7 @@ path only acquires the calc-fractal mutex, executes the lambda, and
 signals the promise.
 
 \subsection{Displaying a retained reference orbit}
-\label{subsec:julia-orbit-display}
+\label{subsec:reference-orbit-display}
 
 A diagnostic view of an orbit must stay paired with the iteration
 buffer that supplied its parameter. In the pooled path of
@@ -312,7 +312,7 @@ No pointer into the reference survives the visit.
 
 A display change divides commands into epochs. Earlier work completes
 before the change, later work waits, and superseding stays inside an
-epoch. Julia navigation applies each gesture to an independent viewport
+epoch. Orbit navigation applies each gesture to an independent viewport
 in queue order. Consecutive gestures may share one final projection.
 Restoration recolors the retained Mandelbrot buffer. A window resize
 during the orbit display takes effect on the Mandelbrot backing storage
@@ -334,7 +334,7 @@ The fixed offset keeps the color of a cell independent of the maximum
 elsewhere. The renderer adds visits to integral counters before color
 conversion, avoiding the saturation of repeated color additions.
 The mathematical invariants of the projection and ordering appear
-in \cref{subsec:julia-orbit-proof}.
+in \cref{subsec:reference-orbit-proof}.
 
 For example, a projected horizontal coordinate of $-0.2$ lies
 outside the viewport. Truncating first would misclassify it as column
@@ -343,7 +343,7 @@ logarithms are \(0,3,6\). An unvisited cell retains the background
 color. The renderer evaluates no logarithm for that cell.
 
 \paragraph{Drawing sparse visits.}
-Even a long orbit can revisit the same few display pixels. Both Julia
+Even a long orbit can revisit the same few display pixels. Both reference orbit
 views count visits at the native drawable resolution, allocating a
 \(16\times16\) tile of 64-bit counters on its first visit. Copying only
 occupied tiles keeps the cost of queuing a sparse histogram independent
@@ -354,16 +354,27 @@ The drawing pass writes one physical pixel per occupied cell. Adjacent
 cells remain distinguishable even at high counts. Each pixel depends
 only on its own count, so tile traversal order cannot alter the result.
 
-\paragraph{A temporary density during a GPU build.}
-Waiting for a long orbit otherwise leaves no indication of the visited
-region. A scoped observer in the interactive worker reads the host prefix
-after each cooperative batch has already returned. Direct convolution
-and NTT share the same observer. It requires no additional device copy
-or synchronization. After a delay of \(500\)~ms, the first eligible
-nonterminal batch projects the whole prefix including \(z_0\). Later
-updates process only samples beyond the previous cursor, at least
-\(500\)~ms apart. Each callback reacquires the array address because
-appending a batch can relocate storage.
+\paragraph{A temporary density during a reference build.}
+The interactive worker attaches one scoped observer to the reference
+builder. GPU Direct Convolution and GPU NTT offer the prefix after
+each cooperative batch has returned, without an additional device
+copy or synchronization. The CPU ST, MT3 and MT9 producers offer the
+stable prefix after appending results. Only the producer inspects
+the growing storage. A callback obtains the current pointer each
+time because appending can relocate it.
+
+The first CPU probe follows 16 updates. For \(a\) advances over
+\(\Delta t\) milliseconds the next interval approximates
+\(100a/\Delta t\) updates, limited to \([1,2^{20}]\).
+The target of five opportunities per half second adapts to arithmetic
+cost without a clock read on every iteration. The display waits at
+least 500~ms before opening and at least 500~ms between publications.
+The first eligible nonterminal observation projects the prefix
+including \(z_0\). Subsequent observations project just the new
+physical entries. With compressed storage the logical iteration
+counter may advance without a new waypoint. The caption then advances
+while no hit or new endpoint is drawn. See
+\cref{subsec:reference-orbit-proof} for the prefix invariants.
 
 Many successive batches can end on the same display pixel. Each
 publication records the last projected address in an eight-slot
@@ -386,7 +397,7 @@ While waiting for a long batch, the presenter checks for cancellation
 at \(125\)~ms intervals without regenerating the preview.
 The preview carries no iteration buffer and never advances the final
 sequence number. A final frame or cancellation supersedes it. The
-corresponding mathematical model appears in \cref{subsec:julia-orbit-proof}.
+corresponding mathematical model appears in \cref{subsec:reference-orbit-proof}.
 
 \paragraph{Which settings describe an image.}
 The worker copies the applied settings while it owns the calculation

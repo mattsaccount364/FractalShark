@@ -65,6 +65,23 @@ Calculate(Fractal &fractal, const RenderCase &test)
         fractal.GetRenderDetails(summary, details, false);
         ASSERT_TRUE(summary.contains(construction));
     }
+    if (test.Kind == Scenario::Basic && test.View == 0 && test.Antialiasing == 1 &&
+        test.Algorithm.Algorithm == RenderAlgorithmEnum::GpuHDRx32) {
+        // The HDR direct kernel represents each mantissa with two floats.
+        // View 0 spans [-2,2]^2, with device row y stored at height-1-y.
+        // For c=i, the exact orbit is i, -1+i, -i, -1+i, ... . Its
+        // conjugate is also bounded. A fabricated tail on a zero component
+        // can make either one escape. Check counts before palette mapping.
+        const auto side = MatrixDimension();
+        ASSERT_EQ(side % 4, 0u);
+        const auto &counts = fractal.GetCurIters();
+        const uint64_t limit = fractal.GetNumIterations<uint64_t>();
+        for (const auto y : {side / 4, 3 * side / 4}) {
+            const auto count = counts.GetItersArrayValSlow(side / 2, side - 1 - y);
+            ASSERT_TRUE(count >= limit);
+            ASSERT_TRUE(count - limit < test.Step);
+        }
+    }
     if (test.Kind == Scenario::ReferenceBackend && test.View == 5 &&
         test.Algorithm.Algorithm == RenderAlgorithmEnum::Cpu64PerturbedBLAV2HDR &&
         (test.Reference == RefOrbitCalc::PerturbationAlg::ST ||
@@ -148,7 +165,12 @@ ReferenceRoundtrip(Fractal &fractal, const RenderCase &test)
     // SaveAndCheck transfers ownership of the iteration buffer to the PNG writer.
     const auto loaded = counterChanged ? CaptureIterations(fractal) : std::vector<uint64_t>{};
     const bool loadedHasDetail = SaveAndCheck(fractal, test.Name + "_Decompressed");
-    ASSERT_TRUE(!originalHasDetail || loadedHasDetail);
+    // The deliberately lossy sweep includes settings that erase detail.
+    // SaveAndCheck still checks the decoded pixel checksum for each setting.
+    constexpr auto normal =
+        Fractal::DefaultCompressionExp[static_cast<size_t>(Fractal::CompressionError::Low)];
+    if (test.Kind != Scenario::Compression || test.Compression == normal)
+        ASSERT_TRUE(!originalHasDetail || loadedHasDetail);
     if (counterChanged) {
         // Recompute independently at the restored bounds. A preset can have a
         // different radius after conversion through the file's HRReal format.

@@ -48,8 +48,7 @@ uint64_t EvaluateCriticalOrbitAndDerivs_GPU(const mpf_t cReal,
                                             uint64_t startIter,
                                             bool (*shouldAbort)(),
                                             void (*onProgress)(uint64_t, void *),
-                                            void *progressContext,
-                                            uint64_t progressInterval);
+                                            void *progressContext);
 
 template <class SharkFloatParams>
 uint64_t EvaluateCriticalOrbitAndDerivs_GPU(const mpf_t cReal,
@@ -66,7 +65,6 @@ uint64_t EvaluateCriticalOrbitAndDerivs_GPU(const mpf_t cReal,
                                             uint64_t startIter,
                                             bool (*shouldAbort)(),
                                             void (*onProgress)(uint64_t, void *),
-                                            void *progressContext,
-                                            uint64_t progressInterval);
+                                            void *progressContext);
 
 } // namespace HpShark

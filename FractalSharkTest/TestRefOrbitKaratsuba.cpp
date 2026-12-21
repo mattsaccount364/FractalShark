@@ -11,6 +11,7 @@
 #include "LAReference.h"
 #include "MenuState.h"
 #include "MenuTree.h"
+#include "OrbitProgress.h"
 #include "PerturbationResults.h"
 #include "PortableCommandHandlers.h"
 #include "RecommendedSettings.h"
@@ -880,6 +881,86 @@ TEST(RefOrbitKaratsuba_WorkerHandoffStress)
     }
 }
 
+TEST(ReferenceOrbitView_CpuProducersPublishBeforeCancellation)
+{
+    MPIRPrecision restore{HighPrecision::defaultPrecisionInBits()};
+    Fractal fractal(64, 64, nullptr, false, UINT64_MAX, true, GpuMode::Disabled);
+    fractal.GetRenderPool()->Drain();
+    constexpr uint64_t width = 16'384;
+    constexpr uint64_t limit = 1u << 20;
+    HighPrecision::defaultPrecisionInBits(width);
+    // This bounded orbit stays away from zero after startup. The deep
+    // viewport avoids a premature periodicity exit in the MT9 producer.
+    const HighPrecision x{"-0.1"}, y{"0.1"};
+    ASSERT_TRUE(fractal.RecenterViewCalc(ViewAtPrecision(width).Recentered(x, y)));
+    fractal.SetNumIterations<uint64_t>(limit);
+    AbortMonitor abort{false};
+    const auto observe = [&](RefOrbitCalc::PerturbationAlg algorithm,
+                             FractalShark::OrbitProgressBackend expected) {
+        RefOrbitCalc calculator(fractal, UINT64_MAX);
+        calculator.SetPerturbationAlg(algorithm);
+        calculator.ResetGuess(x, y);
+        // Snapshot the real producer data at the queue boundary. The
+        // producer's density is gone by the time the headless consumer
+        // observes the queued frame after cancellation.
+        FrameCompletionQueue frames;
+        constexpr uint64_t sequence = 0;
+        // Stop at publication, without assuming how many updates fit in
+        // the initial half second. There is no second reference calculation.
+        const FractalShark::OrbitProgressSink sink{
+            64,
+            64,
+            [&] { return !abort.GetStopCalculating(); },
+            [&](const FractalShark::OrbitProgressInfo &info, const FractalShark::OrbitDensity &density) {
+                RenderFrame frame{};
+                frame.SequenceNumber = sequence;
+                frame.OutputWidth = info.Width;
+                frame.OutputHeight = info.Height;
+                frame.IsProgressive = true;
+                frame.Progress = std::make_unique<FractalShark::OrbitProgressFrame>(
+                    info, uint64_t{0}, uint64_t{0}, density);
+                frames.Push(std::move(frame));
+                abort.SetStopCalculating(true);
+            }};
+        RefOrbitCalc::ProgressScope observer{calculator, &sink};
+        calculator.AddPerturbationReferencePoint<uint64_t,
+                                                 HDRFloat<double>,
+                                                 double,
+                                                 PerturbExtras::Disable,
+                                                 RefOrbitCalc::BenchmarkMode::Disable>(fractal.GetPtz());
+        ASSERT_TRUE(abort.GetStopCalculating());
+        abort.ResetStopCalculating();
+        RenderFrame queued{};
+        ASSERT_TRUE(frames.TryPopNextInOrder(sequence, queued));
+        ASSERT_TRUE(queued.IsProgressive && !queued.IsFinal && queued.Progress);
+        const auto &first = queued.Progress->Info;
+        ASSERT_TRUE(first.Backend == expected);
+        ASSERT_EQ(first.Limit, limit);
+        ASSERT_TRUE(first.Completed > 0 && first.Completed < limit);
+        ASSERT_TRUE(first.ActiveLimbs > 0);
+        ASSERT_TRUE(queued.Progress->Density.has_value());
+        uint64_t hits = 0;
+        queued.Progress->Density->ForEachOccupied(
+            [&](size_t, size_t, uint64_t count) { hits += count; });
+        ASSERT_EQ(hits, first.Completed + 1);
+        std::vector<Color16> colors(first.Width * first.Height);
+        queued.Progress->Colorize(colors);
+        ASSERT_FALSE(queued.Progress->Density.has_value());
+        frames.PushTombstone(sequence);
+        RenderFrame cancelled{};
+        ASSERT_TRUE(frames.TryPopNextInOrder(sequence, cancelled));
+        ASSERT_TRUE(cancelled.IsFinal && !cancelled.ColorData && !cancelled.Progress);
+        const auto *results = calculator.GetLast<uint64_t, HDRFloat<double>, PerturbExtras::Disable>();
+        ASSERT_TRUE(results != nullptr);
+        ASSERT_TRUE(results->GetCountOrbitEntries() > first.Completed);
+        ASSERT_TRUE(results->GetCountOrbitEntries() < limit);
+    };
+    observe(RefOrbitCalc::PerturbationAlg::ST, FractalShark::OrbitProgressBackend::CpuST);
+    observe(RefOrbitCalc::PerturbationAlg::MT, FractalShark::OrbitProgressBackend::CpuMT3);
+    observe(RefOrbitCalc::PerturbationAlg::MTPeriodicity9Karatsuba,
+            FractalShark::OrbitProgressBackend::CpuMT9);
+}
+
 TEST(RefOrbitKaratsuba_StartupStorageModes)
 {
     MPIRPrecision restore(HighPrecision::defaultPrecisionInBits());
@@ -1598,6 +1679,20 @@ TEST(RefOrbitKaratsuba_AutoSelectionAndExplicitOverride)
             ASSERT_TRUE(fractal.GetPerturbationAlg() == explicitAlg);
         }
     }
+}
+
+TEST(ReferenceOrbitView_ViewerAndRenderMenu)
+{
+#include "MenuTreeDef.h"
+    const auto *viewer = FindNode(menu, 40119);
+    ASSERT_TRUE(viewer != nullptr);
+    ASSERT_TRUE(viewer->text.find(L"Reference Orbit") != std::wstring_view::npos);
+    const auto render = std::find_if(std::begin(menu), std::end(menu), [](const auto &node) {
+        return node.kind == FractalShark::Kind::Popup && node.text == L"Choose Render Algorithm";
+    });
+    ASSERT_TRUE(render != std::end(menu));
+    ASSERT_FALSE(render->kids.empty());
+    ASSERT_TRUE(render->kids.back().kind != FractalShark::Kind::Separator);
 }
 
 TEST(RefOrbitKaratsuba_MenuCommandAndCatalog)

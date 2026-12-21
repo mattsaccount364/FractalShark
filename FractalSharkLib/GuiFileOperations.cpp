@@ -126,7 +126,7 @@ SaveFractalOutput(Fractal &fractal, FractalOutputFile type, std::wstring filenam
     }
     switch (type) {
         case FractalOutputFile::CurrentImage:
-            if (fractal.SaveJuliaImage(filename))
+            if (fractal.SaveReferenceOrbitImage(filename))
                 return;
             fractal.SaveCurrentFractal(std::move(filename), true, SaveOverwritePolicy::ReplaceExisting);
             return;

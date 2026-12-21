@@ -1,6 +1,6 @@
 #pragma once
 namespace FractalShark {
-struct JuliaOrbitView;
+struct ReferenceOrbitView;
 struct OrbitProgressSink;
 } // namespace FractalShark
 
@@ -260,7 +260,7 @@ public:
 
     template <typename IterType, class T, PerturbExtras PExtras>
     const PerturbationResults<IterType, T, PExtras> *GetLastConst() const;
-    bool ProjectOrbit(FractalShark::JuliaOrbitView &image) const;
+    bool ProjectOrbit(FractalShark::ReferenceOrbitView &image) const;
 
     template <typename IterType, class T, PerturbExtras PExtras>
     PerturbationResults<IterType, T, PExtras> *GetElt(size_t i);

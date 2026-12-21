@@ -2,10 +2,10 @@ module
 public import Mathlib.Analysis.SpecialFunctions.Log.Basic
 import Mathlib.Tactic.Linarith
 
-/-! The Julia orbit display operates on stored samples. A missing sample
+/-! The reference orbit display operates on stored samples. A missing sample
 or a rejected projection contributes nothing to any cell. -/
 @[expose] public section
-namespace FractalSharkProofs.ReferenceOrbit.JuliaOrbit
+namespace FractalSharkProofs.ReferenceOrbit.ReferenceOrbitView
 
 theorem address {x y : ℝ} {w h : ℕ} (hx : 0 ≤ x) (hy : 0 ≤ y)
     (right : x < w) (bottom : y < h) :
@@ -174,6 +174,24 @@ theorem batch_count (prior : List (Option (Fin n))) (batches : List (List (Optio
       ((prior ++ batches.flatten).filter Option.isSome).length := by
   rw [batch_fold,conservation]
 
+/-- CPU progress counts logical iterations. A compressed prefix with no
+additional stored waypoint does not duplicate the last physical sample. -/
+theorem sparse_tick (prior : List (Option (Fin n))) :
+    accumulate (hits prior) (prior.drop prior.length) = hits prior := by
+  simpa using append_hits prior []
+
+/-- A prefix can be sparse and its vector can move between observations.
+Counting each new stored waypoint exactly once bounds every bin by the
+logical number of orbit samples, including the initial zero. -/
+theorem stable_tick (prior current : List (Option (Fin n)))
+    (stable : prior <+: current) (done : ℕ) (sparse : current.length ≤ done+1) (i : Fin n) :
+    let h := accumulate (hits prior) (current.drop prior.length)
+    h = hits current ∧ h i ≤ done+1 := by
+  obtain ⟨tail, rfl⟩ := stable
+  dsimp only
+  rw [append_hits]
+  exact ⟨rfl, le_trans List.count_le_length sparse⟩
+
 /-- With the physical prefix length representable, no individual 64-bit
 histogram increment can overflow. The bound includes the initial zero. -/
 theorem counter_bound (samples : List (Option (Fin n))) (i : Fin n)
@@ -316,4 +334,4 @@ theorem recolor_source (b : Buffer α) (color : α → β) :
 theorem empty_recolor (b : Buffer α) (color : α → β) :
     recolor (replace b) color = none := by rfl
 
-end FractalSharkProofs.ReferenceOrbit.JuliaOrbit
+end FractalSharkProofs.ReferenceOrbit.ReferenceOrbitView

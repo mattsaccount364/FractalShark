@@ -19,8 +19,8 @@ struct CalcContext;
 #include "RefOrbitCalc.h"
 #include "WPngImage/WPngImage.hh"
 
-#include "JuliaOrbitView.h"
 #include "PointZoomBBConverter.h"
+#include "ReferenceOrbitView.h"
 #include "RenderThreadPool.h"
 
 #include "BenchmarkDataCollection.h"
@@ -185,16 +185,16 @@ public:
                                       std::function<void(Fractal &)> cmd,
                                       bool supersedable);
     bool
-    JuliaRequested() const noexcept
+    OrbitViewRequested() const noexcept
     {
-        return m_RenderPool && m_RenderPool->JuliaRequested();
+        return m_RenderPool && m_RenderPool->OrbitViewRequested();
     }
     bool
-    CanShowJulia() const noexcept
+    CanShowReferenceOrbit() const noexcept
     {
-        return m_RenderPool && m_RenderPool->CanShowJulia();
+        return m_RenderPool && m_RenderPool->CanShowReferenceOrbit();
     }
-    bool SaveJuliaImage(const std::wstring &filename) const;
+    bool SaveReferenceOrbitImage(const std::wstring &filename) const;
 
     // Enqueue a command that mutates Fractal state on a worker thread,
     // then renders.  Keeps the UI thread responsive and race-free.
@@ -483,11 +483,11 @@ private:
     RefOrbitCalc m_RefOrbit;
     // Worker-owned display state. The Mandelbrot view and iteration storage
     // remain untouched during orbit navigation, including client resizes.
-    std::optional<FractalShark::JuliaOrbitView> m_Julia;
+    std::optional<FractalShark::ReferenceOrbitView> m_OrbitView;
     const PointZoomBBConverter &
     NavigationView() const
     {
-        return m_Julia ? m_Julia->View : m_Ptz;
+        return m_OrbitView ? m_OrbitView->View : m_Ptz;
     }
     std::unique_ptr<FeatureFinderOrchestrator> m_FeatureOrchestrator;
 

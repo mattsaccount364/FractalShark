@@ -1,4 +1,5 @@
 #include "MpirComplex.h"
+#include <algorithm>
 
 #include <climits>
 
@@ -101,7 +102,14 @@ ChooseDerivPrec_ImaginaStyle(mp_bitcnt_t coordPrec,
     if (lost >= coordPrec)
         return coordPrec;
     const auto cap = coordPrec - lost;
-    const int64_t estimate = (guardBits - scaleExp2) / precisionDivisor;
+    // Phase A normally requests 256 bits beyond the feature scale. When a
+    // wider coordinate is requested independently, apply the same quarter-
+    // width rule to that implied scale. A fixed short slope can otherwise
+    // limit progress to a few hundred bits per full orbit.
+    constexpr int64_t scaleMargin = 256;
+    const int64_t implied = static_cast<int64_t>(coordPrec) - scaleMargin;
+    const int64_t depth = (std::max)(-static_cast<int64_t>(scaleExp2), implied);
+    const int64_t estimate = (guardBits + depth) / precisionDivisor;
     const auto requested = estimate > 0 ? static_cast<mp_bitcnt_t>(estimate) : 0;
     const auto width = requested > minPrec ? requested : minPrec;
     return width == 0 ? coordPrec : (width < cap ? width : cap);

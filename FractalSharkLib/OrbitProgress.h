@@ -1,6 +1,6 @@
 #pragma once
 
-#include "JuliaOrbitView.h"
+#include "ReferenceOrbitView.h"
 #include <array>
 #include <chrono>
 #include <functional>
@@ -11,7 +11,7 @@
 
 namespace FractalShark {
 
-enum class OrbitProgressBackend { Direct, Ntt };
+enum class OrbitProgressBackend { Direct, Ntt, CpuST, CpuMT3, CpuMT9 };
 
 // One slot per published update. A missing address means the actual endpoint
 // was clipped. Keeping this small history on the producer preserves its time
@@ -38,6 +38,7 @@ struct OrbitProgressInfo {
     size_t Width, Height;
     OrbitActivity Activity{};
     const char *Generator() const;
+    const char *CaptionLabel() const;
     std::string Description() const;
 };
 
@@ -59,6 +60,10 @@ public:
     {
     }
 
+    // Only the producer samples its clock. The cadence for a slow wide
+    // multiply and a cheap reuse step should feel the same to the viewer.
+    static uint64_t CpuStride(uint64_t advances, std::chrono::steady_clock::duration elapsed);
+
     // The input is the physical prefix including z0. It can move between
     // chunks. Keep just a cursor, and backfill exactly once at the first tick.
     template <class Sample>
@@ -73,16 +78,20 @@ public:
     {
         if (!m_Sink.Width || !m_Sink.Height ||
             m_Sink.Width > SIZE_MAX / sizeof(Color16) / m_Sink.Height || now < m_NextUpdate ||
-            completed == 0 || prefix.size() <= m_Consumed || (terminal && !m_Density) ||
-            !m_Sink.Current())
+            completed <= m_Completed || prefix.empty() || prefix.size() < m_Consumed ||
+            (terminal && !m_Density) || !m_Sink.Current())
             return;
         if (!m_Density)
             Initialize();
         const auto incoming = prefix.subspan(m_Consumed);
-        for (const auto &sample : incoming.first(incoming.size() - 1))
-            m_Density->AddSample(sample);
-        const auto endpoint = m_Density->AddSample(incoming.back());
+        // Simple compression may advance many logical iterations without
+        // storing a new absolute waypoint. Update the count without adding
+        // another hit or inventing an endpoint for that interval.
+        std::optional<size_t> endpoint;
+        for (const auto &sample : incoming)
+            endpoint = m_Density->AddSample(sample);
         m_Consumed = prefix.size();
+        m_Completed = completed;
         m_NextUpdate = now + Interval;
         if (m_Sink.Current()) {
             m_Activity.Advance(endpoint);
@@ -97,6 +106,7 @@ private:
     const OrbitProgressSink &m_Sink;
     std::chrono::steady_clock::time_point m_NextUpdate;
     size_t m_Consumed{};
+    uint64_t m_Completed{};
     OrbitActivity m_Activity;
     std::optional<OrbitDensity> m_Density;
 };

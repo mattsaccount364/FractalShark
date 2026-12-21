@@ -118,6 +118,7 @@ example :
 #print axioms PairTail.target
 
 #print axioms PairArithmetic.scale
+#print axioms PairArithmetic.replay_products
 #print axioms PairArithmetic.zero_sign
 #print axioms PairArithmetic.zero_witness
 #print axioms PairArithmetic.rescale_error

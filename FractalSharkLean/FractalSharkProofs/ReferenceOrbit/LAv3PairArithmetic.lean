@@ -12,6 +12,16 @@ of zero, even though a rational replay cannot distinguish those signs. -/
 namespace FractalSharkProofs.ReferenceOrbit.LAv3.PairArithmetic
 open GPU.Research.DoubleFloat FractalSharkProofs.DirectPrecision
 
+/-- Word-level checks used by LAAccuracy_HostPairOperations. For opposite
+low words the low-low term is rounded out before the last FMA. With
+single-word inputs the product residual survives. These are different
+rounding histories even though the two real products are close to one. -/
+theorem replay_products (f : Bool) :
+    sub f ⟨1,1/2^25⟩ ⟨1,-1/2^25⟩ = some ⟨1/2^24,0⟩ ∧
+    mul f ⟨1,1/2^25⟩ ⟨1,-1/2^25⟩ = some ⟨1,0⟩ ∧
+    mul f ⟨1+1/2^23,0⟩ ⟨1-1/2^23,0⟩ = some ⟨1,-1/2^46⟩ := by
+  cases f <;> decide +kernel
+
 def fraction : ℕ := 2^23
 def sign : ℕ := 2^31
 

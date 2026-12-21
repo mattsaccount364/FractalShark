@@ -294,25 +294,30 @@ GlobalHeap()
 void
 HeapCpp::InitGlobalHeap()
 {
-    // Thread-safe single-initialization guard using atomic CAS.
-    // Can't use std::call_once or std::mutex - those may allocate, and this
-    // runs before the heap is ready.
-    static volatile int32_t init_lock = 0;
-    while (Environment::InterlockedCAS32(&init_lock, 1, 0) != 0) {
-        // Another thread is initializing - spin until done.
-        // After init, Initialized==true and we return early above on next call.
+    // An exception from the first backing allocation can itself call
+    // malloc before we have a heap. The initializing thread cannot wait
+    // for its own lock. Use a constant-initialized TLS flag so recognizing
+    // that case needs no constructor, allocation, or exit registration.
+    static constinit thread_local bool initializing = false;
+    if (initializing) {
+        HeapPanic("Recursive allocation while initializing the global heap backing store");
+    }
+
+    static volatile int32_t initLock = 0;
+    while (Environment::InterlockedCAS32(&initLock, 1, 0) != 0) {
         Environment::SleepMs(0);
     }
 
     auto &globalHeap = GlobalHeap();
 
     if (globalHeap.Initialized) {
-        Environment::InterlockedCAS32(&init_lock, 0, 1);
+        Environment::InterlockedCAS32(&initLock, 0, 1);
         return;
     }
 
     static_assert(sizeof(GrowableVector<uint8_t>) <= GrowableVectorSize);
 
+    initializing = true;
     globalHeap.Growable =
         std::construct_at(reinterpret_cast<GrowableVector<uint8_t> *>(globalHeap.GrowableVectorMemory),
                           AddPointOptions::EnableWithoutSave,
@@ -320,8 +325,9 @@ HeapCpp::InitGlobalHeap()
 
     globalHeap.Growable->MutableResize(GrowByAmtBytes);
     globalHeap.Init();
+    initializing = false;
 
-    Environment::InterlockedCAS32(&init_lock, 0, 1);
+    Environment::InterlockedCAS32(&initLock, 0, 1);
 }
 
 HeapCpp::HeapCpp()

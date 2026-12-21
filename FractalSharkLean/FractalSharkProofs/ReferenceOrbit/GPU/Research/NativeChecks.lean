@@ -36,6 +36,7 @@ import FractalSharkProofs.ReferenceOrbit.GPU.Research.PixelUpper
 import FractalSharkProofs.ReferenceOrbit.GPU.Research.WindowPublication
 import FractalSharkProofs.ReferenceOrbit.GPU.Research.SlopeLimit
 import FractalSharkProofs.ReferenceOrbit.GPU.Research.NewtonResume
+import FractalSharkProofs.ReferenceOrbit.GPU.Research.InteractiveNewton
 import FractalSharkProofs.ReferenceOrbit.GPU.Research.OrbitAgreement
 import FractalSharkProofs.ReferenceOrbit.GPU.Research.PixelReturn
 import FractalSharkProofs.ReferenceOrbit.GPU.Research.CriticalOrder
@@ -577,10 +578,58 @@ example :
 #print axioms OrbitAgreement.trajectory
 #print axioms NewtonPublication.corrections
 #print axioms NewtonPublication.contained
+#print axioms NewtonPublication.radius_grid
+#print axioms NewtonPublication.radius_bounds
+#print axioms NewtonPublication.grid_contained
 #print axioms NewtonPublication.early
 #print axioms NewtonPublication.same_iff
 #print axioms NewtonPublication.sound
+#print axioms NewtonPublication.recenter
 #print axioms NewtonPublication.agree
+-- The actual View 31 pass has no periodic snapshot. A 1,903,002
+-- iteration pass has three. A resumed suffix counts from its own start.
+example :
+    InteractiveNewton.snapshots 452276 = 0 ∧
+    InteractiveNewton.snapshots 524288 = 0 ∧
+    InteractiveNewton.snapshots 524289 = 1 ∧
+    InteractiveNewton.snapshots 1903002 = 3 ∧
+    InteractiveNewton.snapshots (1903002 - 1114112) = 1 ∧
+    NewtonResume.derivative 5010 256 (-4754) 0 = 1196 ∧
+    NewtonResume.derivative 49152 256 0 0 = 12232 ∧
+    NewtonResume.derivative 43587 256 (-43331) 0 = 10840 := by decide +kernel
+
+#print axioms InteractiveNewton.cadence
+#print axioms InteractiveNewton.gpu_cpu
+#print axioms InteractiveNewton.periodic_prefix
+#print axioms InteractiveNewton.next_cpu_poll
+#print axioms InteractiveNewton.restored_jet
+#print axioms InteractiveNewton.single_pass
+#print axioms InteractiveNewton.out_of_region
+#print axioms InteractiveNewton.stopped
+#print axioms InteractiveNewton.completed
+#print axioms InteractiveNewton.subtraction
+#print axioms InteractiveNewton.Correction.conditioned
+#print axioms InteractiveNewton.Correction.full_step
+#print axioms InteractiveNewton.Correction.rem_succ
+#print axioms InteractiveNewton.Correction.encloses
+#print axioms InteractiveNewton.Correction.accuracy
+#print axioms InteractiveNewton.Probe.predict
+#print axioms InteractiveNewton.Probe.local_gate
+#print axioms InteractiveNewton.Probe.measured
+#print axioms InteractiveNewton.Probe.one_correction
+#print axioms InteractiveNewton.Probe.compatible
+#print axioms InteractiveNewton.Probe.break_even
+#print axioms InteractiveNewton.Probe.five_percent
+#print axioms InteractiveNewton.smaller_period
+#print axioms InteractiveNewton.origin_jet
+#print axioms InteractiveNewton.origin_center
+#print axioms InteractiveNewton.origin_halley
+#print axioms InteractiveNewton.origin_limit
+#print axioms InteractiveNewton.SeedGrid.fits
+#print axioms InteractiveNewton.SeedGrid.monotone
+#print axioms InteractiveNewton.SeedGrid.minimum
+#print axioms NewtonResume.floor
+#print axioms NewtonResume.ordinary
 #print axioms NewtonResume.safe
 #print axioms NewtonResume.tiny
 #print axioms NewtonResume.bounds

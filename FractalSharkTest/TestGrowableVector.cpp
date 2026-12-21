@@ -183,6 +183,34 @@ TEST(GrowableVector_TemporaryMappedPointerStability)
 #endif
 }
 
+#ifndef _WIN32
+// Use the process working directory, which may be a Windows-mounted
+// filesystem under WSL. The heap uses exactly this unnamed temporary
+// path before main. The descriptor must still refer to the live mapping
+// when a different filesystem was needed to reserve the sparse view.
+TEST(GrowableVector_UnnamedTemporaryBacking)
+{
+    constexpr size_t viewBytes = 8 * 1024 * 1024;
+    GrowableVector<uint8_t> vec(AddPointOptions::EnableWithoutSave, L"", viewBytes);
+    vec.MutableResize(4096);
+    const auto fd = static_cast<int>(vec.GetFileHandleForDiagnostics());
+    struct stat info{};
+    ASSERT_EQ(fstat(fd, &info), 0);
+    ASSERT_TRUE(S_ISREG(info.st_mode));
+    ASSERT_EQ(static_cast<size_t>(info.st_size), viewBytes);
+    ASSERT_FALSE(Environment::FileSizeBytes(vec.GetFilenameForDiagnostics()).has_value());
+
+    auto *data = vec.GetData();
+    ASSERT_TRUE(data != nullptr);
+    vec.MutableResize(viewBytes);
+    ASSERT_TRUE(vec.GetData() == data);
+    vec[viewBytes - 1] = 0xA5;
+    uint8_t value{};
+    ASSERT_EQ(pread(fd, &value, sizeof(value), static_cast<off_t>(viewBytes - 1)), ssize_t{1});
+    ASSERT_EQ(value, uint8_t{0xA5});
+}
+#endif
+
 // ---------------------------------------------------------------------------
 // Linux sparse files should report a large logical size without allocating
 // matching disk blocks until mapped pages are actually written.

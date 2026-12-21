@@ -5427,6 +5427,11 @@ MatrixForwardWarpLocalPair(cooperative_groups::grid_group &grid,
         }
         // The DIF regrouping changes each lane's ownership from the input
         // half-group pair to two adjacent output coefficients.
+        // This is an in-place layout change. Slot k was read by lane k % 16
+        // but is overwritten by lane k / 2 in this half warp. Shuffles order
+        // register exchange only. One warp-uniform wait covers both streams
+        // and all five stages before the first shared-memory overwrite.
+        __syncwarp();
         StoreWarpAdjacentPair(streamA + groupBase, subgroupLane, upperA, lowerA);
         StoreWarpAdjacentPair(streamB + groupBase, subgroupLane, upperB, lowerB);
     }
@@ -5515,6 +5520,10 @@ MatrixInverseWarpLocalPair(cooperative_groups::grid_group &grid,
             ApplyWarpDITButterfly(grid, block, debugCombo, twiddle, upper, lower);
             ApplyWarpDITButterfly(grid, block, debugCombo, twiddle, upperB, lowerB);
         }
+        // Inverse changes ownership in the opposite direction. Every lane
+        // of the warp executes this chunk. Order its adjacent loads before
+        // the split stores without involving other warps or blocks.
+        __syncwarp();
         outputA[upperIndex] = upper;
         outputA[lowerIndex] = lower;
         outputB[upperIndex] = upperB;

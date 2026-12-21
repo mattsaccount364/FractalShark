@@ -44,7 +44,8 @@ static const ::FractalShark::Node menu[] = {
 
     FS_POPUP0(
         L"Navigate",
-        ::FractalShark::Item(L"Show Julia Orbit", ::FractalShark::FractalCommand::ShowJuliaOrbit),
+        ::FractalShark::Item(L"Show Reference Orbit",
+                             ::FractalShark::FractalCommand::ShowReferenceOrbit),
         ::FractalShark::Item(L"Show Mandelbrot Iterations",
                              ::FractalShark::FractalCommand::ShowMandelbrotIterations),
         ::FractalShark::Sep(),
@@ -552,8 +553,7 @@ static const ::FractalShark::Node menu[] = {
                       ::FractalShark::Radio(L"HDRx64 GPU - RC LAv3",
                                             ::FractalShark::FractalCommand::AlgGpuHdr64PerturbRcLav3,
                                             ::FractalShark::RadioGroup::RenderAlgorithm,
-                                            ::FractalShark::Rule::EnableIfGpuActive))),
-        ::FractalShark::Sep()),
+                                            ::FractalShark::Rule::EnableIfGpuActive)))),
 
     FS_POPUP0(
         L"Iterations",

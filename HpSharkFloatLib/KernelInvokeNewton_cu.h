@@ -9,6 +9,7 @@
 #include "KernelInvokeNttSetup.h"
 #include "LaunchParams.h"
 #include "Logging.h"
+#include "NewtonProgress.h"
 
 #include <algorithm>
 #include <chrono>
@@ -243,8 +244,7 @@ RunNewtonSession(Session &session,
                  uint64_t startIter,
                  bool (*shouldAbort)(),
                  void (*onProgress)(uint64_t, void *),
-                 void *progressContext,
-                 uint64_t progressInterval)
+                 void *progressContext)
 {
     auto &combo = session.GetResults();
     // A new session already uploaded the zero endpoint. Only a genuine
@@ -299,7 +299,7 @@ RunNewtonSession(Session &session,
         done += chunk;
         ++chunks;
 
-        const bool observe = onProgress && (progressInterval == 0 || chunks % progressInterval == 0);
+        const bool observe = onProgress && done < period && NewtonCheckpointDue<ChunkSize>(chunks);
         const bool published = observe || done == period;
         if (published) {
             publish();
@@ -332,8 +332,7 @@ EvaluateCriticalOrbitAndDerivs_GPU(const mpf_t cReal,
                                    uint64_t startIter,
                                    bool (*shouldAbort)(),
                                    void (*onProgress)(uint64_t, void *),
-                                   void *progressContext,
-                                   uint64_t progressInterval)
+                                   void *progressContext)
 {
     if (startIter > period)
         return startIter;
@@ -365,8 +364,7 @@ EvaluateCriticalOrbitAndDerivs_GPU(const mpf_t cReal,
                                               startIter,
                                               shouldAbort,
                                               onProgress,
-                                              progressContext,
-                                              progressInterval);
+                                              progressContext);
 }
 
 template <class SharkFloatParams>
@@ -385,8 +383,7 @@ EvaluateCriticalOrbitAndDerivs_GPU(const mpf_t cReal,
                                    uint64_t startIter,
                                    bool (*shouldAbort)(),
                                    void (*onProgress)(uint64_t, void *),
-                                   void *progressContext,
-                                   uint64_t progressInterval)
+                                   void *progressContext)
 {
     if (startIter > period)
         return startIter;
@@ -441,8 +438,7 @@ EvaluateCriticalOrbitAndDerivs_GPU(const mpf_t cReal,
                                                       startIter,
                                                       shouldAbort,
                                                       onProgress,
-                                                      progressContext,
-                                                      progressInterval);
+                                                      progressContext);
         }
     } else if (externalLaunchParams.Arithmetic == Columns::Product::Complete) {
         throw FractalSharkSeriousException("GPU Direct Newton pass exceeds 4096 limbs.");
@@ -490,8 +486,7 @@ EvaluateCriticalOrbitAndDerivs_GPU(const mpf_t cReal,
                                                                 startIter,
                                                                 shouldAbort,
                                                                 onProgress,
-                                                                progressContext,
-                                                                progressInterval);
+                                                                progressContext);
 }
 
 } // namespace HpShark

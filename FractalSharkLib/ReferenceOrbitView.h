@@ -14,7 +14,7 @@ namespace FractalShark {
 
 // The reference generation is the identity of the orbit (including its exact c).
 // Coordinates are projected once per redraw. No orbit pointers survive the visit.
-struct JuliaOrbitView {
+struct ReferenceOrbitView {
     static constexpr double InitialZoom = 0.95;
     size_t Generation;
     size_t Width;

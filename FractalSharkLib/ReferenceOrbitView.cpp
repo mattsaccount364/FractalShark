@@ -1,6 +1,6 @@
 #include "stdafx.h"
 
-#include "JuliaOrbitView.h"
+#include "ReferenceOrbitView.h"
 
 #include <algorithm>
 #include <cmath>

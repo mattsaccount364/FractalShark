@@ -62,7 +62,7 @@ EvaluateCriticalOrbitAndDerivs(HpShark::RefinementWorkspace &workspace,
     switch (backend) {
         case NRInnerLoopBackend::Auto:
             // Candidate selection must precede checkpoint loading. Changing
-            // CPU/GPU in the middle of an adaptive solve is ambiguous.
+            // CPU/GPU mid-orbit would invalidate the saved arithmetic state.
             throw FractalSharkSeriousException("Unresolved Newton backend");
         case NRInnerLoopBackend::GpuNtt:
         case NRInnerLoopBackend::GpuDirect:
@@ -100,8 +100,7 @@ EvaluateCriticalOrbitAndDerivs(HpShark::RefinementWorkspace &workspace,
                     startIter,
                     AbortMonitor::GetStopCalculatingGlobal,
                     onProgress,
-                    progressCtx,
-                    64);
+                    progressCtx);
                 if (study) {
                     const auto elapsed = std::chrono::steady_clock::now() - start;
                     study->Record(measurements,

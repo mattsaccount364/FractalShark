@@ -406,8 +406,11 @@ AutoZoomer::SetupFeatureZoom(Fractal &f,
         return;
     }
 
-    if (!f.ZoomToFoundFeature(*feature, nullptr, checkpointSavePolicy)) {
-        FractalSharkLog::LogLine(__FILE__, __LINE__) << "AutoZoom(Feature): feature refinement failed.";
+    if (f.GetStopCalculating() || !f.ZoomToFoundFeature(*feature, nullptr, checkpointSavePolicy) ||
+        f.GetStopCalculating()) {
+        if (!f.GetStopCalculating())
+            FractalSharkLog::LogLine(__FILE__, __LINE__)
+                << "AutoZoom(Feature): feature refinement failed.";
         out.Failed = true;
         return;
     }

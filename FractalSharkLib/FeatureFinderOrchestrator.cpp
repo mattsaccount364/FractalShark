@@ -163,7 +163,11 @@ FeatureFinderOrchestrator::TryFindPeriodicPointSearch(size_t scrnX, size_t scrnY
     using SubType = typename TemplateHelpers<IterType, T, PExtras>::SubType;
 
     auto featureFinder = std::make_unique<FeatureFinder<IterType, T, PExtras>>();
-    m_FeatureSummaries.clear();
+    if (m_Fractal.GetStopCalculating())
+        return;
+    // Publish all positions together. A cancelled search must not replace
+    // the features that still belong to the displayed frame.
+    std::vector<std::unique_ptr<FeatureSummary>> candidates;
 
     const bool scan = mode == FeatureFinderMode::DirectScan || mode == FeatureFinderMode::PTScan ||
                       mode == FeatureFinderMode::LAScan;
@@ -198,6 +202,8 @@ FeatureFinderOrchestrator::TryFindPeriodicPointSearch(size_t scrnX, size_t scrnY
                                                                            RefOrbitCalc::Extras::None>(
                     m_Fractal.m_Ptz);
         }
+        if (!results || m_Fractal.GetStopCalculating())
+            return;
         decompressor = std::make_unique<RuntimeDecompressor<IterType, T, PExtras>>(*results);
     }
 
@@ -225,7 +231,7 @@ FeatureFinderOrchestrator::TryFindPeriodicPointSearch(size_t scrnX, size_t scrnY
 
         if (found) {
             feature->SetNumIterationsAtFind(m_Fractal.GetNumIterations<IterTypeFull>());
-            m_FeatureSummaries.emplace_back(std::move(feature));
+            candidates.emplace_back(std::move(feature));
         }
     };
 
@@ -240,11 +246,16 @@ FeatureFinderOrchestrator::TryFindPeriodicPointSearch(size_t scrnX, size_t scrnY
             const size_t y = (height * (2 * gy + 1)) / (2 * NY);
             for (size_t gx = 0; gx < NX; ++gx) {
                 const size_t x = (width * (2 * gx + 1)) / (2 * NX);
+                if (m_Fractal.GetStopCalculating())
+                    return;
                 runOne(x, y);
             }
         }
     }
 
+    if (m_Fractal.GetStopCalculating())
+        return;
+    m_FeatureSummaries = std::move(candidates);
     if (m_FeatureSummaries.empty())
         FractalSharkLog::LogLine(__FILE__, __LINE__) << "No periodic points found.";
     else
@@ -264,6 +275,8 @@ FeatureFinderOrchestrator::ZoomToFoundFeature(FeatureSummary &feature,
                                               const HighPrecision *zoomFactor,
                                               NRCheckpointSavePolicy checkpointSavePolicy)
 {
+    if (m_Fractal.GetStopCalculating())
+        return false;
     // If we only have a candidate, refine now
     if (feature.HasCandidate()) {
         ScopedBenchmarkStopper stopper(m_Fractal.m_BenchmarkData.m_FeatureFinderHP);
@@ -418,7 +431,7 @@ FeatureFinderOrchestrator::ResumeFromCheckpoint()
     m_Fractal.SetNumIterations<IterTypeFull>(ckpt.numIterationsAtFind);
 
     // Keep the currently displayed feature on rejection. A completed file
-    // stays read-only even if recovering it requires another solve.
+    // stays read-only during its guarded endpoint check.
     const HighPrecision z = fs->ComputeZoomFactor(m_Fractal.m_Ptz);
     const auto policy = ckpt.phase == NRCheckpointPhase::Complete
                             ? NRCheckpointSavePolicy::PreserveExisting

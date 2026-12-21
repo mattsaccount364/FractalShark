@@ -22,8 +22,7 @@
         uint64_t,                                                                                       \
         bool (*)(),                                                                                     \
         void (*)(uint64_t, void *),                                                                     \
-        void *,                                                                                         \
-        uint64_t);                                                                                      \
+        void *);                                                                                        \
     template uint64_t EvaluateCriticalOrbitAndDerivs_GPU<SharkFloatParams>(                             \
         const mpf_t,                                                                                    \
         const mpf_t,                                                                                    \
@@ -39,8 +38,7 @@
         uint64_t,                                                                                       \
         bool (*)(),                                                                                     \
         void (*)(uint64_t, void *),                                                                     \
-        void *,                                                                                         \
-        uint64_t);                                                                                      \
+        void *);                                                                                        \
     /* end */
 
 namespace HpShark {

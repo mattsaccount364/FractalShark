@@ -1,4 +1,5 @@
 import FractalSharkProofs.ReferenceOrbit.LAv3Publication
+import FractalSharkProofs.ReferenceOrbit.LAv3ATDyadic
 import FractalSharkProofs.ReferenceOrbit.LAv3PairArithmetic
 import FractalSharkProofs.ReferenceOrbit.LAv3Attribution
 import Std.Data.HashMap
@@ -174,19 +175,58 @@ def transformSelection (dir : System.FilePath) (view cap grid : Nat)
       selected := selected.insert (x.index+width*height) ⟨"pair-"++label,x.count,y.count,0⟩
   return selected
 
+/-- The 64 validation pixels are selected from the old planes, before
+any experimental result is loaded. Recover the original rank order from
+the controls themselves. The horizontal neighbors never cross a row. -/
+def heldOut (left right : ByteArray) (initial : Samples) (cap : Nat) : IO Samples := do
+  let order := fun (p q : Nat × Count) =>
+    let a := min p.2.st p.2.direct
+    let b := min q.2.st q.2.direct
+    a < b || a == b && p.1 < q.1
+  let prior := initial.toList.toArray.qsort order
+  let mut reserve : Samples := {}
+  for tag in ["crossing","escape"] do
+    for (i,s) in prior do
+      let j := i ^^^ 1
+      if reserve.size < 16 && s.tag == tag && !initial.contains j && !reserve.contains j then
+        ensure (i/width == j/width) "off-row neighbor"
+        reserve := reserve.insert j ⟨"neighbor",word left j,word right j,0⟩
+  ensure (reserve.size == 16) "not enough independent neighbors"
+  let mut pools : Array (Array Nat) := #[#[],#[],#[]]
+  for i in [:width*height] do
+    if initial.contains i || reserve.contains i then continue
+    let a := word left i
+    let b := word right i
+    let k := if a != b then 2 else if a == cap then 0 else 1
+    if k == 2 then ensure (max a b < cap) "unexamined cap crossing"
+    pools := pools.modify k (·.push i)
+  let groups := #["capped","matched","different"]
+  for k in [:3] do
+    let pool := pools[k]!
+    ensure (16 ≤ pool.size) "undersized holdout pool"
+    for j in [:16] do
+      let i := pool[(2*j+1)*pool.size/32]!
+      reserve := reserve.insert i ⟨groups[k]!,word left i,word right i,0⟩
+  ensure (reserve.size == 64) "duplicate validation sample"
+  return reserve
+
 /-- Check coverage of the actual 4K planes independently of the export.
 An overlap or a timeout only consumes a precision tier. Require two
 distinct completed tiers on every pixel, in the declared order. -/
-def load (path planes : System.FilePath) (kind : Comparison) : IO Samples := do
+def readPanel (path planes : System.FilePath) (kind : Comparison)
+    (holdout : Option Samples) : IO Samples := do
   let spec ← setup kind
   let cap := spec.cap
   let left ← IO.FS.readBinFile (planes / spec.left)
   let right ← IO.FS.readBinFile (planes / spec.right)
   ensure (left.size == width*height*8 && right.size == left.size) "unexpected 4K layout"
-  let expected ← match kind with
-    | .transform v => some <$> transformSelection planes v cap spec.grid left right
-    | _ => pure none
-  let file := path / spec.file
+  let expected ← match kind, holdout with
+    | .transform v, none => some <$> transformSelection planes v cap spec.grid left right
+    | .hierarchy _, some first => some <$> heldOut left right first cap
+    | _, _ => pure none
+  let file := match kind, holdout with
+    | .hierarchy v, some _ => path / s!"frame-{v}-holdout.txt"
+    | _, _ => path / spec.file
   let header := s!"group index x y {spec.labels} accuracy grid verdict prefix scalar blocks longest rebases errorExp {spec.finalLabel}"
   let raw ← IO.FS.lines file
   ensure (raw.size > 1 && raw[0]!.trimAscii.toString == header) "incorrect comparison or report header"
@@ -212,7 +252,7 @@ def load (path planes : System.FilePath) (kind : Comparison) : IO Samples := do
     consumed := consumed.insert key (attempt+1)
     let tag := r[0]!
     if let some pairs := expected then
-      ensure (pairs[key]? == some ⟨tag,a,b,0⟩) "unexpected transform comparison"
+      ensure (pairs[key]? == some ⟨tag,a,b,0⟩) "unexpected comparison pixel or category"
     else
       ensure (key == i && a == word left i && b == word right i &&
         tag == (if a == b then "control" else if max a b == cap then "crossing" else "escape"))
@@ -249,11 +289,14 @@ def load (path planes : System.FilePath) (kind : Comparison) : IO Samples := do
       samples := samples.insert key v
   ensure (confirmed.size == consumed.size && confirmed.size > 0) "incomplete checks"
   if let some pairs := expected then
-    ensure (pairs.size == confirmed.size) "incomplete transform strata"
+    ensure (pairs.size == confirmed.size) "incomplete comparison strata"
   else
     selection left right confirmed cap
   IO.println s!"two completed checks per pixel, {overlaps} inconclusive passes"
   return confirmed
+
+def load (path planes : System.FilePath) (kind : Comparison) : IO Samples :=
+  readPanel path planes kind none
 
 def summary (samples : Samples) (cap : Nat) (requireCrossings : Bool) : IO Unit := do
   let atStudy := samples.toList.any (fun (i,_) => i ≥ width*height)
@@ -450,22 +493,42 @@ def hex (s : String) : IO Nat := do
     x := 16*x+d
   return x
 
-def readField (source : Array String) (label : String) (pair : Bool) : IO (Int × Int × Int) := do
-  let rows := source.filter (·.startsWith (label++": "))
-  ensure (rows.size == 1) "missing transform coefficient"
-  let a := (rows[0]!.trimAscii.toString.splitOn " ").toArray
+/-- Stored words of each component in units of the smallest binary64
+subnormal. Keep both words for checking the split, including cancellation.
+A real threshold has a zero imaginary component. -/
+structure FieldWords where
+  re : Int × Int
+  im : Int × Int
+  exp : Int
+
+def FieldWords.total (f : FieldWords) : Int × Int :=
+  (f.re.1+f.re.2,f.im.1+f.im.2)
+
+def readWords (source : Array String) (label : String) (pair : Bool) : IO FieldWords := do
+  let data := source.filter (·.startsWith (label++": "))
+  ensure (data.size == 1) s!"missing or duplicate transform field {label}"
+  let a := (data[0]!.trimAscii.toString.splitOn " ").toArray
+  let scalar := ["ThresholdC","SqrEscapeRadius","CCoeffNormSqr","RefCNormSqr","factor"].contains label
   let stride := if pair then 4 else 2
-  ensure (a.size == 3+2*stride && a[a.size-2]! == "exp2(base16):") "coefficient layout"
-  let part := fun (i : Nat) => do
+  let components := if scalar then 1 else 2
+  ensure (a.size == 3+components*stride && a[a.size-2]! == "exp2(base16):")
+    s!"coefficient layout {label}"
+  let part := fun (i : Nat) (name : String) => do
+    ensure (a[i-1]! == name++"(base16):") s!"unexpected mantissa type {label}"
     let some x := coefficient (← hex a[i]!) 52 2048 | throw (IO.userError "nonfinite field")
     return x
-  let coord := fun (i : Nat) => do
-    let x ← part i
-    if !pair then return x
-    return x+(← part (i+2))
+  let coord := fun (i : Nat) (name : String) => do
+    if pair then return (← part i "mantissaOneBits",← part (i+2) "mantissaTwoBits")
+    return (← part i name,0)
   let e := signedExp (← hex a[a.size-1]!)
-  ensure (e.natAbs < 2368) "coefficient outside View 28 grid"
-  return (← coord 2,← coord (2+stride),e)
+  let re ← coord 2 (if scalar then "mantissaBits" else "mantissaRealBits")
+  let im ← if scalar then pure (0,0) else coord (2+stride) "mantissaImagBits"
+  return ⟨re,im,e⟩
+
+def readField (source : Array String) (label : String) (pair : Bool) : IO (Int × Int × Int) := do
+  let w ← readWords source label pair
+  ensure (w.exp.natAbs < 2368) "coefficient outside View 28 grid"
+  return (w.total.1,w.total.2,w.exp)
 
 def fieldWidths := [48,53,64,80,96]
 
@@ -621,9 +684,526 @@ def orderStudy (planes report modeled : System.FilePath) : IO Unit := do
         distance r.count r.observed.truth > distance r.observed.st r.observed.truth
       IO.println s!"{label} {name} n {group.size} outside {group.size-scores.size} exact {exact.size} match AT {native.size} closer {closer.size} worse {worse.size}"
 
+
+open FractalSharkProofs.ReferenceOrbit.LAv3.Attribution
+
+/-- Use the host conversion model on the exact HDR64 mantissas rather
+than estimating conversion loss from the distance between two builders.
+An integer in the metadata represents u * 2^(-1074) before HDR scaling. -/
+def checkedFields (wide pair : Array String) (key : String) :
+    IO (FieldWords × FieldWords) := do
+  let a ← readWords wide key false
+  let b ← readWords pair key true
+  ensure (a.exp == b.exp) s!"conversion changed outer exponent {key}"
+  let toQ := fun (u : Int) => (u : Rat) / 2^1074
+  for (x,(hi,lo)) in [(a.re.1,b.re),(a.im.1,b.im)] do
+    let some p := FractalSharkProofs.ReferenceOrbit.GPU.Research.DoubleFloat.convert (toQ x)
+      | throw (IO.userError s!"conversion overflow {key}")
+    ensure (p.hi == toQ hi && p.lo == toQ lo) s!"stored conversion disagrees for {key}"
+  return (a,b)
+
+/-- Align the two builders before measuring any error. Report separation
+only when the HDR64 gap exceeds the sum of the two measured conversion
+errors. Neither builder is assumed to be the exact return map. -/
+def replayFields (view : Nat) (dir : System.FilePath) : IO Unit := do
+  let loadPair := fun (version : Nat) (kind : String) => do
+    let metadata ← IO.FS.lines (dir / s!"frame-{view}-{version}-{kind}.metadata")
+    ensure (metadata.contains "IsValid(bool): 1" && metadata.contains "UseAT(bool): 1") "inactive transform"
+    let steps := metadata.filter (·.startsWith "StepLength: ")
+    ensure (steps.size == 1) "ambiguous transform length"
+    return (metadata,steps[0]!)
+  let (w,l) ← loadPair 2 "wide"
+  let (p,u) ← loadPair 2 "pair"
+  let (v,m) ← loadPair 3 "wide"
+  let (q,n) ← loadPair 3 "pair"
+  ensure (l == u && l == m && l == n) "different transform lengths"
+  IO.println s!"Matched AT lengths, {l}"
+  for key in ["ThresholdC","SqrEscapeRadius","RefC","ZCoeff","CCoeff","InvZCoeff"] do
+    let (a,b) ← checkedFields w p key
+    let (c,d) ← checkedFields v q key
+    -- The absolute HDR exponent can greatly exceed the View 28 grid.
+    -- Only its difference enters alignment. Nonzero finite binary64
+    -- mantissas span exponents -1074 through 1023.
+    ensure ((a.exp-c.exp).natAbs ≤ 1023+1074) s!"disjoint mantissa ranges {key}"
+    let align := fun (f : FieldWords) =>
+      let factor : Int := 2^(f.exp - min a.exp c.exp).toNat
+      (factor*f.total.1,factor*f.total.2)
+    let x := align a
+    let y := align c
+    let r := align b
+    let s := align d
+    let before := fieldGap x y
+    let after := fieldGap r s
+    let budget := fieldGap x r + fieldGap y s
+    ensure (before ≤ after + budget && after ≤ before + budget) "conversion gap inconsistency"
+    let score := fun (t z : Int × Int) => accuracy t.1 t.2 z.1 z.2
+    let wide ← score x y
+    let pair ← score r s
+    let second ← score x r
+    let third ← score y s
+    IO.println s!"AT {key} HDR64 gap={wide}, pair gap={pair}, v2 split={second}, v3 split={third}, separated={decide (budget < before)}"
+
+/-- Only full endpoints may serve as comparisons. Every trial is keyed by
+pixel, receiving builder and perturbation of one phase. -/
+structure Trial where
+  atCount : Nat
+  handoff : Nat
+  cursor : Nat
+  result : Nat
+  deriving Inhabited
+
+def modes := ["pair","tail64","noAT","otherAT","atMath64","atTable64",
+              "math64","table64","orbit64"]
+
+def readTrials (file : System.FilePath) (samples : Samples) (cap : Nat)
+    (valid : Nat → String → Bool) : IO (Std.HashMap (Nat × Nat × String) Trial) := do
+  let expectedHeader := "group index version mode expected at handoff cursor jumps resets fuel offset delta rebases firstRebase final complete match"
+  ensure ((← IO.FS.lines file)[0]?.map (·.trimAscii.toString) == some expectedHeader)
+    "unexpected replay header"
+  let mut data : Std.HashMap (Nat × Nat × String) Trial := {}
+  for a in ← rows file 18 do
+    let i ← nat a[1]!
+    let v ← nat a[2]!
+    let m := a[3]!
+    let some s := samples[i]? | throw (IO.userError "unexpected pixel")
+    ensure (s.tag == a[0]! && (v == 2 || v == 3) && valid v m &&
+      !data.contains (i,v,m)) "bad replay key"
+    let expected := if v == 2 then s.st else s.direct
+    let nums ← (a.extract 4 a.size).mapM nat
+    let t : Trial := ⟨nums[1]!,nums[2]!,nums[3]!,nums[11]!⟩
+    let jumps := nums[4]!
+    let resets := nums[5]!
+    let rebases := nums[9]!
+    let first := nums[10]!
+    ensure (nums[0]! == expected && t.atCount + jumps ≤ t.handoff &&
+      (jumps == 0) == (t.atCount == t.handoff) && resets ≤ jumps &&
+      t.handoff + rebases ≤ t.result && t.result ≤ cap &&
+      (if rebases == 0 then first == 0 else t.handoff < first && first ≤ t.result) &&
+      nums[12]! == 1 && nums[13]! == (t.result == expected).toNat) "invalid or censored path"
+    if m == "pair" then ensure (t.result == expected) s!"unmatched archive at {i}"
+    if m == "noAT" then ensure (t.atCount == 0) "unexpected transform"
+    data := data.insert (i,v,m) t
+  return data
+
+/- Floating-point replay on integer significands and unbounded binary
+exponents. This handles the 10,823-bit scale in View 14 without fitting
+the whole record to View 28's 640-bit grid. -/
+namespace Coefficients
+open FractalSharkProofs.ReferenceOrbit.ATDyadic (roundShift even)
+
+structure Part where
+  m : Int
+  e : Int
+  deriving Inhabited, BEq, Repr
+
+-- The nonzero output has exactly p significant bits. A carry from
+-- ties-to-even rounding advances the binade.
+def rounded (p : Nat) (m e : Int) : Part := Id.run do
+  if m == 0 then return ⟨0,0⟩
+  let d := (m.natAbs.log2 : Int) + 1 - p
+  let u := if d ≤ 0 then m <<< (-d).toNat else roundShift m d.toNat
+  return if u.natAbs.log2 == p then ⟨u/2,e+d+1⟩ else ⟨u,e+d⟩
+
+def Part.widen (a : Part) (p : Nat) := rounded p a.m a.e
+def Part.mul (p : Nat) (a b : Part) := rounded p (a.m*b.m) (a.e+b.e)
+def Part.neg (a : Part) : Part := ⟨-a.m,a.e⟩
+
+def Part.plus (p : Nat) (a b : Part) : Part := Id.run do
+  if a.m == 0 then return b
+  if b.m == 0 then return a
+  -- With normalized p-bit inputs the discarded part is strictly
+  -- below half the spacing even just below a binade boundary.
+  if (a.e-b.e).natAbs > p+2 then return if a.e > b.e then a else b
+  let e := min a.e b.e
+  return rounded p ((a.m <<< (a.e-e).toNat) + (b.m <<< (b.e-e).toNat)) e
+
+def Part.recip (p : Nat) (a : Part) : Part :=
+  -- a is the positive rounded squared norm. A power of two gives
+  -- an exact integer quotient and may need one final normalization.
+  let n := 2*p-1
+  rounded p (even (1 <<< n) a.m.natAbs) (-a.e-n)
+
+structure Number where
+  x : Part
+  y : Part
+  outer : Int
+  deriving Inhabited, BEq, Repr
+
+def Number.reduce (a : Number) : Number :=
+  let top := fun (x : Part) => x.e + x.m.natAbs.log2
+  { a with outer := if a.x.m == 0 then top a.y else if a.y.m == 0 then top a.x
+                    else max (top a.x) (top a.y) }
+
+def Number.atWidth (a : Number) (p : Nat) : Number :=
+  ⟨a.x.widen p,a.y.widen p,a.outer⟩
+
+def Number.from (x y e : Int) : Number :=
+  ⟨rounded 53 x (e-1074),rounded 53 y (e-1074),e⟩
+
+def Number.twice (z : Number) : Number :=
+  ⟨{z.x with e := z.x.e+1},{z.y with e := z.y.e+1},z.outer+1⟩
+
+def mul (p : Nat) (a b : Number) : Number :=
+  let m := Part.mul p
+  ⟨Part.plus p (m a.x b.x) (m a.y b.y).neg,
+    Part.plus p (m a.x b.y) (m a.y b.x), a.outer+b.outer⟩
+
+def inverse (p : Nat) (a : Number) : Number :=
+  let m := Part.mul p
+  let inv := Part.recip p (Part.plus p (m a.x a.x) (m a.y a.y))
+  Number.reduce ⟨m a.x inv, (m a.y inv).neg, -a.outer⟩
+
+def add (p : Nat) (a b : Number) : Number :=
+  -- In the native HDR64 sum the *whole* smaller operand disappears
+  -- at 120 bits. The wider control aligns the components independently.
+  if p == 53 && (a.outer-b.outer).natAbs ≥ 120 then
+    if a.outer > b.outer then a else b
+  else ⟨Part.plus p a.x b.x,Part.plus p a.y b.y,max a.outer b.outer⟩
+
+structure Row where
+  a : Number
+  b : Number
+  deriving Inhabited, BEq, Repr
+
+def unit (p : Nat) : Number := ⟨rounded p 1 0,⟨0,0⟩,0⟩
+def initial (p : Nat) : Row := ⟨unit p,unit p⟩
+
+def step (p : Nat) (l : Row) (sample : Number) : Row :=
+  let z := (sample.atWidth p).twice
+  ⟨(mul p z l.a).reduce, (add p (mul p z l.b) (unit p)).reduce⟩
+
+def join (p : Nat) (l : Row) (sample : Number) (r : Row) : Row :=
+  let z := (sample.atWidth p).twice
+  let bridgeA := (mul p z l.a).reduce
+  let bridgeB := (mul p z l.b).reduce
+  ⟨(mul p bridgeA r.a).reduce,(add p (mul p bridgeB r.a) r.b).reduce⟩
+
+/-- Compare in the maximum norm without first rounding one side to the
+other format. A score of 256 also serves as a sentinel for equality. -/
+def gap (a b : Number) : Nat := Id.run do
+  let e := min (min a.x.e a.y.e) (min b.x.e b.y.e)
+  let scale := fun (x : Part) => x.m <<< (x.e-e).toNat
+  let size := max (scale a.x).natAbs (scale a.y).natAbs
+  let difference := max (scale a.x - scale b.x).natAbs (scale a.y - scale b.y).natAbs
+  return if difference == 0 then 256 else min 256 (size/difference).log2
+
+def Row.bits (a b : Row) := min (gap a.a b.a) (gap a.b b.b)
+
+def point (a : Array String) (i : Nat) : IO Number := do
+  let some e := a[i]!.toInt? | throw (IO.userError "invalid shared exponent")
+  ensure (e.natAbs < 1000000) "out-of-range HDR exponent"
+  let component := fun j => do
+    let raw ← nat a[j]!
+    ensure (raw < 2^64) "oversized binary64 word"
+    let some z := coefficient raw 52 2048 | throw (IO.userError "invalid binary64 word")
+    return z
+  return Number.from (← component (i+1)) (← component (i+2)) e
+
+structure Block where
+  start : Nat
+  stop : Nat
+  lower : Nat
+  row : Row
+  deriving Inhabited
+
+structure Capture where
+  samples : Array Number
+  layers : Array (Array (Array Block))
+
+def read (path : System.FilePath) : IO Capture := do
+  let raw ← IO.FS.lines path
+  let ["prefix1",n] := raw[0]!.trimAscii.toString.splitOn " " |
+    throw (IO.userError "bad prefix header")
+  let length ← nat n
+  let mut points := #[unit 53]
+  let mut layers : Array (Array (Array Block)) := #[#[],#[]]
+  for line in raw.extract 1 raw.size do
+    let a := (line.trimAscii.toString.splitOn " ").toArray
+    match a[0]! with
+    | "sample" =>
+      ensure (a.size == 5 && (← nat a[1]!) == points.size) "nonconsecutive samples"
+      points := points.push (← point a 2)
+    | "row" =>
+      ensure (a.size == 12) "bad construction record"
+      let version ← nat a[1]!
+      let k ← nat a[2]!
+      let l ← nat a[3]!
+      let r ← nat a[4]!
+      let lower ← nat a[5]!
+      ensure (version == 2 || version == 3) "bad hierarchy"
+      let row : Row := ⟨← point a 6,← point a 9⟩
+      let idx := version-2
+      ensure (k ≤ layers[idx]!.size && l < r && r ≤ length) "bad partition"
+      if k == layers[idx]!.size then layers := layers.modify idx (·.push #[])
+      layers := layers.modify idx (fun v => v.modify k (·.push ⟨l,r,lower,row⟩))
+    | "prefix" => if a[1]! == n then IO.println line
+    | "accuracy" | "extraNs" => IO.println line
+    | _ => throw (IO.userError "unrecognized construction evidence")
+  ensure (points.size == length+1 && length > 1) "missing orbit samples"
+  return ⟨points,layers⟩
+
+def wide := 160
+
+/-- Replay bottom up. Each row must actually match its recorded two
+coefficients. A period rule inferred from the final AT would miss the
+index of the first arithmetic discrepancy. -/
+def grouped (zs : Array Number) (layers : Array (Array Block)) (version : Nat) :
+    IO Row := do
+  let n := zs.size-1
+  let mut previous : Array Block := #[]
+  let mut reference : Array Row := #[]
+  let mut joins := 0
+  let mut steps := 0
+  let mut first : Option (Nat × Nat × Nat) := none
+  for k in [:layers.size] do
+    let layer := layers[k]!
+    let mut cursor := 0
+    let mut i := 0
+    let mut next := #[]
+    let mut worst := 256
+    for row in layer do
+      ensure (row.start == i && row.stop ≤ n) "partition gap or overlap"
+      let mut native := initial 53
+      let mut control := initial wide
+      if k == 0 then
+        ensure (row.lower == i) "wrong scalar link"
+        for j in [i+1:row.stop] do
+          native := step 53 native zs[j]!
+          control := step wide control zs[j]!
+          steps := steps+1
+      else
+        ensure (cursor < previous.size && row.lower == cursor) "wrong child link"
+        let child := previous[cursor]!
+        ensure (child.start == i) "misaligned first child"
+        native := child.row
+        control := reference[cursor]!
+        i := child.stop
+        cursor := cursor+1
+        while i < row.stop do
+          ensure (cursor < previous.size) "missing child"
+          let right := previous[cursor]!
+          ensure (right.start == i && right.stop > i) "misaligned join"
+          native := join 53 native zs[i]! right.row
+          control := join wide control zs[i]! reference[cursor]!
+          i := right.stop
+          cursor := cursor+1
+          joins := joins+1
+        ensure (i == row.stop) "split child"
+      i := row.stop
+      ensure (native == row.row)
+        s!"v{version} stage={k} [{row.start},{i}) reconstructed {repr native}, stored {repr row.row}"
+      let bits := control.bits native
+      worst := min bits worst
+      if bits < 48 && first.isNone then first := some (k,row.start,i)
+      next := next.push control
+    ensure (i == n && cursor == previous.size) "incomplete partition"
+    IO.println s!"v{version} stage={k} rows={layer.size} least bits vs wide grouped={worst}"
+    previous := layer
+    reference := next
+  ensure (previous.size == 1 && steps+joins+1 == n) "incorrect operation count"
+  IO.println (s!"v{version} first row below 48 bits={first}, steps={steps}, " ++
+    s!"joins={joins}, complex products={2*steps+4*joins}")
+  return previous[0]!.row
+
+def number (w : FieldWords) := Number.from w.total.1 w.total.2 w.exp
+
+/-- Check the widened and paired words from the native writer, including
+all derived fields, before attributing any pixel difference to a builder. -/
+def fields (dir : System.FilePath) (stem : String) (n : Nat) : IO (Array Number) := do
+  let a ← IO.FS.lines (dir / s!"{stem}-wide.metadata")
+  let b ← IO.FS.lines (dir / s!"{stem}-pair.metadata")
+  for m in [a,b] do
+    ensure ((m.filter (·.startsWith "StepLength: ")) == #[s!"StepLength: {n}"])
+      "AT length changed"
+  let mut data := #[]
+  for label in ["ZCoeff","RefC","CCoeff","InvZCoeff","CCoeffInvZCoeff","CCoeffSqrInvZCoeff",
+      "CCoeffNormSqr","RefCNormSqr","ThresholdC","SqrEscapeRadius","factor"] do
+    let (w,_) ← checkedFields a b label
+    data := data.push (number w)
+  return data
+
+def audit (view : Nat) (dir : System.FilePath) : IO Unit := do
+  let stem := s!"frame-{view}"
+  let trace ← read (dir / s!"{stem}-coefficients.txt")
+  let zs := trace.samples
+  let n := zs.size-1
+  let mut serial := initial wide
+  let mut low := initial 53
+  let mut first : Option Nat := none
+  for j in [1:n] do
+    serial := step wide serial zs[j]!
+    low := step 53 low zs[j]!
+    if first.isNone && serial.bits low < 48 then first := some (j+1)
+  IO.println s!"view={view} length={n} serial bits={serial.bits low} first below 48={first}"
+  let mut legacy : Array Number := #[]
+  for version in [2,3] do
+    let row ← grouped zs trace.layers[version-2]! version
+    let data ← fields dir s!"{stem}-{version}" n
+    ensure (data[0]! == row.a && data[1]! == (mul 53 row.a zs[n]!).reduce &&
+      data[2]! == (mul 53 row.a row.b).reduce && data[3]! == inverse 53 row.a)
+      s!"inconsistent CreateAT for v{version}"
+    IO.println s!"v{version} final bits vs wide serial A={gap serial.a row.a} B={gap serial.b row.b}"
+    legacy := data
+  let a := (serial.a.atWidth 53).reduce
+  let b := (serial.b.atWidth 53).reduce
+  let mut prior : Array Number := #[]
+  for name in ["compensated","prefix","fields"] do
+    let values ← fields dir s!"{stem}-{name}" n
+    -- The 160-bit independent recurrence and the 256-bit native
+    -- enclosure need only agree at the published width.
+    let (p,x,y) := if name == "fields" then (wide,serial.a,serial.b) else (53,a,b)
+    let project := fun (z : Number) => (z.atWidth 53).reduce
+    let direct := #[a,project (mul p x (zs[n]!.atWidth p)),project (mul p x y),project (inverse p x)]
+    let same := (values.extract 0 4) == direct
+    -- This is a check on the supplied captures. The production prefix
+    -- must also reproduce all four reference values at publication width.
+    ensure same s!"{name} disagrees with independent prefix"
+    for idx in [8,9] do
+      let old := legacy[idx]!.x
+      let new := values[idx]!.x
+      ensure (0 < new.m && (new.m <<< (new.e-old.e).toNat) ≤
+        (old.m <<< (old.e-new.e).toNat)) "widened threshold"
+    IO.println (s!"{name} matches rounded 160-bit model={same}, " ++
+      s!"same fields as preceding variant={values == prior}")
+    prior := values
+
+end Coefficients
+
+/-- Counts are deliberately ordered with the cap decision first.
+Only two finite counts contribute to the last two components. -/
+structure Score where
+  caps : Nat := 0
+  finite : Nat := 0
+  error : Nat := 0
+  repaired : Nat := 0
+  lost : Nat := 0
+  deriving Inhabited, Repr
+
+def Score.add (s : Score) (cap truth old proposed : Nat) : Score :=
+  let was := wrong cap truth old
+  let now := wrong cap truth proposed
+  let gap := if max truth proposed < cap then (truth - proposed) + (proposed - truth) else 0
+  ⟨s.caps + now.toNat, s.finite + (gap != 0).toNat, s.error + gap,
+   s.repaired + (was && !now).toNat, s.lost + (!was && now).toNat⟩
+
+def Score.better (s t : Score) : Bool :=
+  s.caps < t.caps || s.caps == t.caps &&
+    (s.finite < t.finite || s.finite == t.finite && s.error < t.error)
+
+def Score.line (s : Score) :=
+  s!"cap={s.caps} finite={s.finite} totalError={s.error} repaired={s.repaired} lost={s.lost}"
+
+def builderModes := #["v2","v3","compensated","prefix","fields"]
+
+def checkedPanel (view : Nat) (planes oracle reserve : System.FilePath) :
+    IO (Samples × Samples) := do
+  let original ← load oracle planes (.hierarchy view)
+  let fresh ← readPanel reserve planes (.hierarchy view) (some original)
+  ensure (fresh.toList.all (fun (i,_) => !original.contains i)) "repeated validation pixel"
+  return (original,fresh)
+
+def builders (planes oracle reserve dir : System.FilePath) : IO Unit := do
+  let mut total : Array Score := Array.replicate builderModes.size {}
+  let mut validation := total
+  let mut pixels := 0
+  for view in [5,11,14,28] do
+    let cap := (← setup (.hierarchy view)).cap
+    Coefficients.audit view dir
+    let (original,fresh) ← checkedPanel view planes oracle reserve
+    let mut samples := original
+    for (i,s) in fresh do samples := samples.insert i s
+    let all ← readTrials (dir / s!"frame-{view}-builders.txt") samples cap
+      (fun v m => ["pair","tail64"].contains m ||
+        (v == 3 && ["compensated","prefix","fields"].contains m))
+    ensure (all.size == 7*samples.size) "incomplete builder comparisons"
+    pixels := pixels + samples.size
+    IO.println s!"view={view} pixels={samples.size} held out={fresh.size}"
+    for k in [:builderModes.size] do
+      let arm := builderModes[k]!
+      let version := if k == 0 then 2 else 3
+      let mode := if k < 2 then "pair" else arm
+      let mut scene : Score := {}
+      let mut check : Score := {}
+      for (i,s) in samples do
+        let result := all[(i,version,mode)]!.result
+        let score := fun (a : Score) => a.add cap s.truth s.direct result
+        scene := score scene
+        total := total.modify k score
+        if fresh.contains i then
+          check := score check
+          validation := validation.modify k score
+      IO.println s!"  {arm}: {scene.line}, held out {check.line}"
+  let mut best := 1
+  for k in [:builderModes.size] do
+    if k > 1 && total[k]!.better total[best]! then best := k
+    IO.println s!"{builderModes[k]!} n={pixels} {total[k]!.line}, held out {validation[k]!.line}"
+  IO.println s!"best v3 by cap, finite, error (grouped wins ties) = {builderModes[best]!}"
+
+def replay (view : Nat) (planes oracle dir : System.FilePath) : IO Unit := do
+  let cap := (← setup (.hierarchy view)).cap
+  replayFields view dir
+  let samples ← load oracle planes (.hierarchy view)
+  let file := dir / s!"frame-{view}-replay.txt"
+  let data ← readTrials file samples cap (fun _ m => modes.contains m)
+  ensure (data.size == samples.size * 2 * modes.length) "incomplete crossover"
+  for group in ["control","escape","crossing"] do
+    let subset := samples.toList.filter (fun (_,s) => s.tag == group)
+    if subset.isEmpty then continue
+    let mut donor := 0
+    let mut sameCount := 0
+    for (i,_) in subset do
+      let f := fun (a b : Bool) =>
+        data[(i,if b then 3 else 2,if a == b then "pair" else "otherAT")]!.result
+      if follows f cap then donor := donor+1
+      if f true false == f true true && f false true == f false false then
+        sameCount := sameCount+1
+      for v in [2,3] do
+        let p := data[(i,v,"pair")]!
+        let tail := data[(i,v,"tail64")]!
+        ensure (p.atCount == tail.atCount && p.handoff == tail.handoff && p.cursor == tail.cursor &&
+          p.atCount == data[(i,5-v,"otherAT")]!.atCount &&
+          data[(i,v,"math64")]!.atCount == data[(i,v,"atMath64")]!.atCount &&
+          data[(i,v,"atTable64")]!.atCount == data[(i,v,"table64")]!.atCount &&
+          data[(i,v,"table64")]!.atCount == data[(i,v,"orbit64")]!.atCount)
+          "handoff changed under a downstream-only intervention"
+    IO.println s!"{group} n={subset.length} both donors control cap={donor} exact count={sameCount}"
+    for v in [2,3] do
+      for m in modes do
+        let mut exact := 0
+        let mut capWrong := 0
+        let mut fixes := 0
+        let mut losses := 0
+        let mut changed := 0
+        let mut pastAT := 0
+        let mut pastLA := 0
+        for (i,s) in subset do
+          let p := data[(i,v,"pair")]!
+          let t := data[(i,v,m)]!
+          let original := wrong cap s.truth p.result
+          let now := wrong cap s.truth t.result
+          exact := exact + (t.result == s.truth).toNat
+          changed := changed + (p.result != t.result).toNat
+          capWrong := capWrong + now.toNat
+          fixes := fixes + (original && !now).toNat
+          losses := losses + (!original && now).toNat
+          if s.truth < t.atCount then pastAT := pastAT+1
+          else if s.truth < t.handoff then pastLA := pastLA+1
+        IO.println s!"v{v} {m} exact={exact} changed={changed} capWrong={capWrong} repaired={fixes} lost={losses} pastAT={pastAT} pastLA={pastLA}"
+
 end PublicationStudy
 
 def main (args : List String) : IO Unit := do
+  if let ["--prefix",view,dir] := args then
+    return ← PublicationStudy.Coefficients.audit (← PublicationStudy.nat view) dir
+  if let ["--panels",planes,oracle,reserve] := args then
+    for view in [5,11,14,28] do
+      let (old,fresh) ← PublicationStudy.checkedPanel view planes oracle reserve
+      IO.println s!"view={view} original={old.size} new={fresh.size}"
+    return
+  if let ["--builders",planes,oracle,reserve,dir] := args then
+    return ← PublicationStudy.builders planes oracle reserve dir
+  if let ["--replay",v,planes,oracle,dir] := args then
+    return ← PublicationStudy.replay (← PublicationStudy.nat v) planes oracle dir
   if let ["--order",planes,report,modeled] := args then
     return ← PublicationStudy.orderStudy planes report modeled
   if let ["--waypoints",dir] := args then return ← PublicationStudy.waypoints dir

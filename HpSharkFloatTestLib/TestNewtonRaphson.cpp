@@ -51,10 +51,10 @@ RunMpirOrbitWithD2(mpf_t cR,
 
     if (useMpirMultithreading) {
         EvaluateCriticalOrbitAndDerivsMT(
-            c_coord, period, z_coord, dzdc_deriv, d2rOut, d2iOut, prec, prec);
+            c_coord, period, z_coord, dzdc_deriv, d2rOut, d2iOut, prec, prec, 0, nullptr, nullptr);
     } else {
         EvaluateCriticalOrbitAndDerivsST(
-            c_coord, period, z_coord, dzdc_deriv, d2rOut, d2iOut, prec, prec);
+            c_coord, period, z_coord, dzdc_deriv, d2rOut, d2iOut, prec, prec, 0, nullptr, nullptr);
     }
 
     mpf_set(outZR, z_coord.re);
@@ -384,8 +384,7 @@ RunNewtonRaphsonTest(TestTracker &Tests,
                                                                                   0,
                                                                                   nullptr,
                                                                                   nullptr,
-                                                                                  nullptr,
-                                                                                  64);
+                                                                                  nullptr);
                 gpuTimer.StopTimer();
                 const double gpuMs = static_cast<double>(gpuTimer.GetDeltaInMs());
                 iterTiming.gpuMs = gpuMs;

@@ -90,6 +90,7 @@
     <ClInclude Include="MontgomeryCoreConstexpr.h" />
     <ClInclude Include="MpirComplex.h" />
     <ClInclude Include="MpirOrbitEval.h" />
+    <ClInclude Include="NewtonProgress.h" />
     <ClInclude Include="MpirSerialization.h" />
     <ClInclude Include="NTTConstexprGenerator.h" />
     <ClInclude Include="ReferenceNTT.h" />

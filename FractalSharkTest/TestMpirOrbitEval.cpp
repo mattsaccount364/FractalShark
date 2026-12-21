@@ -1,4 +1,6 @@
+#include "AbortMonitor.h"
 #include "MpirOrbitEval.h"
+#include "NewtonProgress.h"
 #include "TestFramework.h"
 
 #include <climits>
@@ -126,6 +128,12 @@ TEST(MpirEval_IlogbAbs2)
 
 // ---------------------------------------------------------------------------
 // ChooseDerivPrec_ImaginaStyle
+TEST(MpirOrbitEval_ScaleAndRequestedWidth)
+{
+    ASSERT_EQ(ChooseDerivPrec_ImaginaStyle(5010, -4754, 0, 256), 1196u);
+    ASSERT_EQ(ChooseDerivPrec_ImaginaStyle(49'152, -40, 0, 256), 12'232u);
+}
+
 // ---------------------------------------------------------------------------
 
 TEST(MpirEval_ChooseDerivPrec_MinPrec)
@@ -178,4 +186,91 @@ TEST(MpirEval_ChooseDerivPrec_CapByCap)
     // dp(2032) > coord_prec(2000), so dp = 2000
     auto prec = ChooseDerivPrec_ImaginaStyle(2000, -10000, 0, 256);
     ASSERT_EQ(prec, static_cast<mp_bitcnt_t>(2000));
+}
+
+TEST(MpirEval_UnboundedDerivativeExponentAndResume)
+{
+    // At c=-2, z=2 from index two onward. The orbit remains bounded
+    // while D and H grow through binary64 overflow. Compute an independent
+    // integer reference at a width sufficient for all 600 steps.
+    constexpr uint64_t period = 600;
+    constexpr mp_bitcnt_t bits = 2560;
+    ScopedMpfComplex c{bits}, z{bits}, d{bits};
+    mpf_set_si(c.z.re, -2);
+    ScopedMpf oracleD{bits}, oracleH{bits}, square{bits};
+    mpf_set_si(oracleD.val, -3);
+    mpf_set_ui(oracleH.val, 2);
+    for (uint64_t i = 2; i < period; ++i) {
+        mpf_mul(square.val, oracleD.val, oracleD.val);
+        mpf_mul_2exp(oracleH.val, oracleH.val, 1);
+        mpf_add(oracleH.val, oracleH.val, square.val);
+        mpf_mul_2exp(oracleH.val, oracleH.val, 1);
+        mpf_mul_2exp(oracleD.val, oracleD.val, 2);
+        mpf_add_ui(oracleD.val, oracleD.val, 1);
+    }
+    HDRFloat<double> expected{oracleH.val};
+    HdrReduce(expected);
+    ASSERT_TRUE(expected.getExp() > 2300);
+    for (const auto evaluate : {EvaluateCriticalOrbitAndDerivsST, EvaluateCriticalOrbitAndDerivsMT}) {
+        HDRFloat<double> hRe{}, hIm{};
+        const auto run = [&](uint64_t start, uint64_t stop) {
+            ASSERT_EQ(evaluate(c.z, stop, z.z, d.z, hRe, hIm, bits, bits, start, nullptr, nullptr),
+                      stop);
+        };
+        const auto check = [&] {
+            HdrReduce(hRe);
+            ASSERT_EQ(mpf_cmp_ui(z.z.re, 2), 0);
+            ASSERT_EQ(mpf_cmp(d.z.re, oracleD.val), 0);
+            ASSERT_EQ(mpf_sgn(d.z.im), 0);
+            ASSERT_EQ(hIm.getMantissa(), 0.0);
+            ASSERT_TRUE(std::isfinite(hRe.getMantissa()));
+            ASSERT_EQ(hRe.getExp(), expected.getExp());
+            ASSERT_NEAR(hRe.getMantissa(), expected.getMantissa(), 1e-13);
+        };
+        run(0, period);
+        check();
+        constexpr uint64_t prefix = 560;
+        run(0, prefix);
+        run(prefix, period);
+        check();
+    }
+}
+
+TEST(MpirEval_CheckpointAndCancelFromNonalignedPrefix)
+{
+    // An odd saved index distinguishes a relative checkpoint mask from
+    // the absolute cancellation mask. At -1 the odd state is (-1, 1, 2).
+    constexpr mp_bitcnt_t bits = 256;
+    constexpr uint64_t prefix = 3;
+    constexpr uint64_t stop = HpShark::NewtonCheckpointIterations + AbortMonitor::AbortCheckInterval;
+    constexpr uint64_t period = stop + 1;
+    ScopedMpfComplex c{bits}, z{bits}, d{bits};
+    mpf_set_si(c.z.re, -1);
+    HDRFloat<double> hRe{}, hIm{};
+    AbortMonitor abort{false};
+    uint64_t saves = 0, boundary = 0;
+    bool consistent = false;
+    auto record = [&](uint64_t i) {
+        ++saves;
+        boundary = i;
+        consistent =
+            mpf_cmp_si(z.z.re, -1) == 0 && mpf_cmp_ui(d.z.re, 1) == 0 && static_cast<double>(hRe) == 2.0;
+        abort.SetStopCalculating(true);
+    };
+    const auto callback = +[](uint64_t i, void *ctx) { (*static_cast<decltype(record) *>(ctx))(i); };
+    const auto run = [&](uint64_t start, uint64_t end) {
+        return EvaluateCriticalOrbitAndDerivsST(
+            c.z, end, z.z, d.z, hRe, hIm, bits, bits, start, callback, &record);
+    };
+    ASSERT_EQ(run(0, prefix), prefix);
+    ASSERT_EQ(run(prefix, period), stop);
+    abort.ResetStopCalculating();
+    ASSERT_EQ(saves, 1u);
+    ASSERT_EQ(boundary, prefix + HpShark::NewtonCheckpointIterations);
+    ASSERT_TRUE(consistent);
+    ASSERT_EQ(run(stop, period), period);
+    ASSERT_EQ(saves, 1u);
+    ASSERT_EQ(mpf_cmp_si(z.z.re, -1), 0);
+    ASSERT_EQ(mpf_cmp_ui(d.z.re, 1), 0);
+    ASSERT_EQ(static_cast<double>(hRe), 2.0);
 }

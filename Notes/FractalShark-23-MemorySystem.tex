@@ -194,8 +194,8 @@ The vector supports multiple policies that control whether data is persisted:
   \code{Trim()}, the view can be remapped to match the used size while
   \emph{reusing the same base address}. This remapping reduces the mapped span without
   sacrificing the addresses of retained records. Windows deletes the temporary
-  file on close; Linux unlinks it after opening, and its storage survives through
-  the live descriptor and mapping.
+  file on close. Linux retains the storage through a descriptor and mapping
+  after removing the directory entry or opening an unnamed file.
   \item \textbf{Anonymous (\code{DontSave}).} Trimming is a logical operation
   (used size changes) while the reserved region remains as the stable anchor.
 \end{itemize}
@@ -214,6 +214,13 @@ reserved and stable virtual range, all heap pointers returned to the program
 remain valid across heap expansions, and expansion does not require copying or
 relocating the heap.
 
+The first arena allocation can precede the program entry point. If the
+backing operation fails, even constructing an exception may require
+an allocation. A constant-initialized thread-local flag distinguishes
+recursion on the initializing thread from contention by another thread.
+Recursive entry invokes the allocation-free heap panic handler because
+waiting for the same thread to finish would deadlock.
+
 \subsection{Portability and backing-file considerations}
 \label{sec:disk_backed_portability_notes}
 
@@ -226,10 +233,18 @@ charging committed storage, and making a page resident are separate events.
 On Linux, anonymous storage reserves an \code{mmap} region with
 \code{PROT\_NONE}; growth enables pages with \code{mprotect}. File-backed storage
 uses a fixed \code{MAP\_SHARED} view. Persistent files grow through
-\code{ftruncate}. Temporary mode gives a sparse file the full view's logical
-length once, unlinks the file after opening, and subsequently grows capacity within
-that existing view. A sparse file allocates disk blocks for written regions rather
-than requiring physical storage for its complete logical length.
+\code{ftruncate}. Temporary mode unlinks the file after opening it, sets
+its logical length to the full view once and grows capacity within that
+mapping. A sparse file allocates disk blocks as regions are written.
+
+Some mounted filesystems return \code{ENOENT} when resizing a live
+descriptor after unlinking. For this error on temporary storage,
+\code{SizeTemporaryBacking} opens a private unnamed file with
+\code{O\_TMPFILE} in \code{TMPDIR} or the system temporary directory
+when that variable is empty or unset. The replacement must accept
+the full logical size before the vector releases its first descriptor.
+Persistent files retain their original backing. The temporary directory
+must support unnamed files for the retry to succeed.
 
 Temporary Linux trimming uses \code{mremap} without permission to move the mapping
 and checks that the address stayed fixed. Persistent trimming truncates the backing

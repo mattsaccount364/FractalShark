@@ -44,9 +44,9 @@ enum class RenderWorkMode {
     Render,
     MutationOnly,
     RecolorCurrentFrame,
-    ShowJulia,
+    ShowReferenceOrbit,
     ShowMandelbrot,
-    JuliaNavigation,
+    OrbitNavigation,
     RenderToPng,
 };
 
@@ -113,7 +113,7 @@ struct PresentedViewState {
     PointZoomBBConverter Ptz;
     IterTypeFull NumIterations;
     uint64_t DisplayEpoch{};
-    bool Julia{};
+    bool OrbitView{};
     RenderFacts Facts{};
 };
 
@@ -138,8 +138,8 @@ struct RenderWorkItem {
     bool
     DisplayBarrier() const
     {
-        return WorkMode == RenderWorkMode::ShowJulia || WorkMode == RenderWorkMode::ShowMandelbrot ||
-               WorkMode == RenderWorkMode::JuliaNavigation;
+        return WorkMode == RenderWorkMode::ShowReferenceOrbit ||
+               WorkMode == RenderWorkMode::ShowMandelbrot || WorkMode == RenderWorkMode::OrbitNavigation;
     }
 
     // Human-readable description shown in the console queue log.
@@ -385,14 +385,14 @@ public:
     // Enqueue a render job. Returns a handle for optional waiting.
     // Captures a snapshot of render state at call time.
     RenderJobHandle Enqueue(RenderWorkItem item);
-    RenderJobHandle EnqueueDisplay(bool julia);
+    RenderJobHandle EnqueueDisplay(bool orbitView);
     bool
-    JuliaRequested() const noexcept
+    OrbitViewRequested() const noexcept
     {
-        return m_JuliaRequested.load();
+        return m_OrbitViewRequested.load();
     }
     bool
-    CanShowJulia() const noexcept
+    CanShowReferenceOrbit() const noexcept
     {
         return m_HasOrbit.load();
     }
@@ -551,6 +551,7 @@ private:
 
     enum class CalcRenderResult {
         Rendered,
+        Cancelled,
         RepaintDisabled,
         Failed,
     };
@@ -622,7 +623,7 @@ private:
     std::deque<RenderWorkItem> m_WorkQueue;
     // Barriers are admitted by the queue only when all earlier work has retired.
     bool m_DisplayBusy{};
-    std::atomic<bool> m_JuliaRequested{false}, m_HasOrbit{false};
+    std::atomic<bool> m_OrbitViewRequested{false}, m_HasOrbit{false};
     std::atomic<uint64_t> m_DisplayEpoch{0};
     // Published with m_CurIters under the calculation lock.
     std::optional<uint64_t> m_PublishedSequence;

@@ -2,6 +2,8 @@ import FractalSharkProofs.ReferenceOrbit.GPU.Research.ScaledDisk
 import FractalSharkProofs.ReferenceOrbit.GPU.Research.CompletionCosts
 import FractalSharkProofs.ReferenceOrbit.GPU.Research.RootTrace
 import FractalSharkProofs.ReferenceOrbit.GPU.Research.NewtonPublication
+import FractalSharkProofs.ReferenceOrbit.GPU.Research.InteractiveNewton
+import FractalSharkProofs.ReferenceOrbit.GPU.Research.Schedule
 
 /-! Independent reader for --export-cpu-proof-traces Newton endpoint pairs.
 Use a separate accuracy and period request, even when a file names them.
@@ -309,10 +311,159 @@ def compareEngines (direct ntt auto global : String) (p b : ℕ) : IO Unit := do
   IO.println s!"{p}/{b} identical GPU passes={initial.size}, global GPU={gpu}, certified common root"
   (← IO.getStdout).flush
 
+-- Checkpoint coordinates are printed as signed digits with an implicit
+-- point before the first digit and a decimal, not binary, scale exponent.
+-- Read the serialized rational exactly, without first rounding through MPIR.
+private def field (lines : Array String) (name : String) : IO (List String) := do
+  let [row] := (lines.filter (·.startsWith (name ++ ": "))).toList
+    | throw (IO.userError s!"missing or duplicate {name}")
+  return (row.trimAscii.toString.splitOn " ").drop 1
+
+private def decimal (lines : Array String) (name : String) : IO ℚ := do
+  let [e,d] ← field lines name | throw (IO.userError s!"invalid {name}")
+  let some exp := e.toInt? | throw (IO.userError "decimal exponent")
+  let some num := d.toInt? | throw (IO.userError "decimal digits")
+  let digits := d.length - (d.startsWith "-").toNat
+  if exp.natAbs > 64000000 || digits > 16777216 then
+    throw (IO.userError "checkpoint value exceeds reader limits")
+  return (num:ℚ) * (10:ℚ)^(exp - (digits:ℤ))
+
+/-- Necessary geometric test for a proposed first evaluation width.
+This says nothing about the accuracy of the orbit at a passing width. -/
+def checkpointGrid (path period target : String) : IO Unit := do
+  let some p := period.toNat? | throw (IO.userError "period")
+  let some bits := target.toNat? | throw (IO.userError "target")
+  let lines ← IO.FS.lines path
+  if p == 0 || bits == 0 || bits > 16777216 || (← field lines "period") != [toString p] ||
+      (← field lines "coord_prec") != [toString bits] then
+    throw (IO.userError "checkpoint request mismatch")
+  let x ← decimal lines "cand_re"
+  let y ← decimal lines "cand_im"
+  let s ← decimal lines "sqrRadius"
+  let u ← decimal lines "c_re"
+  let v ← decimal lines "c_im"
+  unless 0 < s do throw (IO.userError "positive squared search radius required")
+  let distance := (u-x)^2 + (v-y)^2
+  let gap := fun b => InteractiveNewton.SeedGrid.gap ⟨32,b⟩ x y
+  let logRatio := fun (g : ℚ) =>
+    if g == 0 then "exact" else toString (Int.log 2 (g/s) / 2)
+  IO.println s!"period={p} target={bits} inDisk={decide (distance ≤ s)} originDisk={decide (u^2+v^2 ≤ 1/64^2)}"
+  IO.println s!"floor(log2(distance/radius)) for saved iterate = {logRatio distance}"
+  -- The two adjacent tests are the witnesses in SeedGrid.minimum.
+  let mut lo := 1
+  let mut hi := bits
+  while lo < hi do
+    let mid := (lo+hi)/2
+    if gap mid ≤ s then hi := mid else lo := mid+1
+  if s < gap bits then
+    IO.println "no representable point up to the target width"
+  else
+    unless gap lo ≤ s && (lo == 1 || s < gap (lo-1)) do
+      throw (IO.userError "minimum precision witnesses disagree")
+    IO.println s!"minimum significand bits to reach search disk = {lo}"
+  for limbs in Schedule.supported do
+    let width := 32*limbs
+    let best := gap width
+    IO.println s!"storage={limbs} bits={width} fits={decide (best ≤ s)} floor(log2(best distance/radius))={logRatio best}"
+    if bits ≤ width then break
+
+structure CpuAnswer where
+  seed : Parameter
+  square : ℚ
+  center : Parameter
+
+/-- Decode the raw 64-bit MPIR limbs independently of the decimal checkpoint.
+The expected period and target width come from the caller. -/
+def cpuAnswer (path : String) (period bits : ℕ) : IO CpuAnswer := do
+  let [request,re,im,r,u,v] := (← IO.FS.lines path).toList
+    | throw (IO.userError "expected CPU answer")
+  let [p,b] := request.trimAscii.toString.splitOn " " | throw (IO.userError "request")
+  unless p == toString period && b == toString bits && period > 0 && bits > 0 && bits ≤ 16777216 do
+    throw (IO.userError "wrong CPU request")
+  let x ← scalar 64 re
+  let y ← scalar 64 im
+  let s ← scalar 64 r
+  let a ← scalar 64 u
+  let d ← scalar 64 v
+  unless 0 < s && (a-x)^2 + (d-y)^2 ≤ s do throw (IO.userError "answer outside seed disk")
+  return ⟨⟨x,y⟩,s,⟨a,d⟩⟩
+
+/-- Discharge the separation hypothesis of NewtonPublication.recenter on exact
+saved answers. The independent scans of both centers are still required.
+Agreement at the requested significand width is a separate observation. -/
+def resumes (period bits : ℕ) (fresh : String) (paths : List String) : IO Unit := do
+  let ref ← cpuAnswer fresh period bits
+  let g : FractalSharkProofs.DirectPrecision.ReturnMap.Grid := ⟨bits+384⟩
+  let f : FractalSharkProofs.DirectPrecision.Format := ⟨32,bits⟩
+  let ε := 1/(2:ℚ)^bits
+  if paths.isEmpty then throw (IO.userError "missing comparison answer")
+  for path in paths do
+    let a ← cpuAnswer path period bits
+    unless NewtonPublication.same a.seed ref.seed && a.square == ref.square do
+      throw (IO.userError "different search disks")
+    let gap := g.normUp (sub ref.center a.center)
+    unless gap ≤ ε do throw (IO.userError "separate centers need a common scan")
+    let equal := NewtonPublication.same ref.center a.center
+    let rounded := f.round a.center.x == f.round ref.center.x &&
+      f.round a.center.y == f.round ref.center.y
+    IO.println s!"{path} raw={equal} requested rounding={rounded} log2(distance upper)={Int.log 2 gap}"
+
+/-- Check the native seed displacement on *binary* MPIR inputs independently
+of the decimal checkpoint reader. Escape indices are the first sampled
+prefix with a large component. They are observations, not escape proofs. -/
+def cpuWidths (answer sweep : String) : IO Unit := do
+  let ⟨⟨x,y⟩,s,_⟩ ← cpuAnswer answer 1903002 43587
+  let rows ← IO.FS.lines sweep
+  let widths := #[4000,4128,8192,16384,22293,22294,32768,43587]
+  let header := "bits round inDisk narrowEscape wideEscape seedZ seedD evalZ evalD " ++
+    "proposed stepDistance stepError proposedInDisk"
+  unless rows.size == widths.size+1 && rows[0]!.trimAscii.toString == header do
+    throw (IO.userError "incomplete width sweep")
+  for i in [:widths.size] do
+    let width := widths[i]!
+    let row ← (rows[i+1]!.trimAscii.toString.splitOn " ").toArray.mapM fun token => do
+      let some z := token.toInt? | throw (IO.userError "width field")
+      pure z
+    let dist := InteractiveNewton.SeedGrid.gap ⟨32,width⟩ x y
+    let exponent := if dist == 0 then -(2^31:ℤ) else Int.log 2 dist
+    let inside := decide (dist ≤ s)
+    unless row.size ≥ 5 && row[0]! == width && row[1]! == exponent &&
+        row[2]! == inside.toNat && inside == (width ≥ 22294) do
+      throw (IO.userError s!"binary seed displacement at {width}")
+    let narrow := row[3]!
+    let wide := row[4]!
+    for endIndex in [narrow,wide] do
+      unless 0 ≤ endIndex && endIndex ≤ 1903002 &&
+          (endIndex == 1903002 || endIndex % 16 == 0) do
+        throw (IO.userError "invalid sampled escape")
+    let fields := if wide != 0 then 5 else if narrow != 0 then 7 else 13
+    unless row.size == fields && (width < 43587 || fields == 13) do
+      throw (IO.userError "missing or extraneous endpoint fields")
+    if fields < 13 then
+      IO.println s!"{width} seed in disk={inside} escaped by narrow={narrow} wide={wide}"
+    else
+      -- Rounding the parameter changes the orbit even in wide arithmetic.
+      -- Subtracting the two orbits at the same input isolates arithmetic.
+      let proposed := row[9]!
+      let disk := Int.log 2 s
+      unless (row[12]! == 1 && proposed ≤ disk || row[12]! == 0 && disk ≤ proposed) &&
+          (width < 43587 || row[12]! == 1) do
+        throw (IO.userError "inconsistent correction distance")
+      IO.println (s!"{width} seed in disk={inside} squared error exponents " ++
+        s!"from input z={row[5]!} d={row[6]!} from arithmetic z={row[7]!} d={row[8]!} " ++
+        s!"proposal vs wide seed={row[11]!}, in disk={row[12]!}")
+
 end RootEvidence
 
 def main (args : List String) : IO Unit := do
   RootEvidence.controls
+  if let "--resumes" :: p :: b :: fresh :: paths := args then
+    let some n := p.toNat? | throw (IO.userError "period")
+    let some k := b.toNat? | throw (IO.userError "bits")
+    return ← RootEvidence.resumes n k fresh paths
+  if let ["--cpu-widths",answer,sweep] := args then return ← RootEvidence.cpuWidths answer sweep
+  if let ["--checkpoint-grid",path,period,bits] := args then
+    return ← RootEvidence.checkpointGrid path period bits
   if let ["--compare",direct,ntt,auto,global] := args then
     for (p,b) in [(43,512),(256,4096),(1024,8192),(16045,512),(16045,8192)] do
       RootEvidence.compareEngines direct ntt auto global p b

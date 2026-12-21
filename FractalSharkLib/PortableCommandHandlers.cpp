@@ -83,9 +83,9 @@ PortableCommandHandlers::ExecuteCommand(FractalCommand cmd)
 {
     if (!MenuState(GetFractal()).CommandEnabled(static_cast<uint32_t>(cmd)))
         return;
-    if (cmd == FractalCommand::ShowJuliaOrbit || cmd == FractalCommand::ShowMandelbrotIterations) {
+    if (cmd == FractalCommand::ShowReferenceOrbit || cmd == FractalCommand::ShowMandelbrotIterations) {
         if (auto *pool = GetFractal().GetRenderPool())
-            pool->EnqueueDisplay(cmd == FractalCommand::ShowJuliaOrbit);
+            pool->EnqueueDisplay(cmd == FractalCommand::ShowReferenceOrbit);
         return;
     }
     // Algorithm-selection commands first; they all share OnSetAlgorithm.
@@ -778,9 +778,18 @@ void
 PortableCommandHandlers::OnFeatureFinder(FeatureFinderMode mode)
 {
     const MenuPoint pt = GetMenuMousePos();
-    GetFractal().EnqueueCommand("find periodic point", [x = pt.X, y = pt.Y, mode](Fractal &f) {
-        f.TryFindPeriodicPoint(x, y, mode);
-    });
+    // Reset before the command. An abort inside the search must also stop
+    // the render that would otherwise follow it.
+    GetFractal().EnqueueCommand(
+        "find periodic point",
+        [x = pt.X, y = pt.Y, mode](Fractal &f) {
+            f.ResetStopCalculating();
+            f.TryFindPeriodicPoint(x, y, mode);
+        },
+        true,
+        RenderPresentationMode::Immediate,
+        0,
+        false);
 }
 
 void
@@ -823,21 +832,45 @@ void
 PortableCommandHandlers::OnFeatureFinderZoom()
 {
     const MenuPoint pt = GetMenuMousePos();
-    GetFractal().EnqueueCommand("zoom to found feature",
-                                [x = pt.X, y = pt.Y](Fractal &f) { f.ZoomToFoundFeature(x, y); });
+    GetFractal().EnqueueCommand(
+        "zoom to found feature",
+        [x = pt.X, y = pt.Y](Fractal &f) {
+            f.ResetStopCalculating();
+            f.ZoomToFoundFeature(x, y);
+        },
+        true,
+        RenderPresentationMode::Immediate,
+        0,
+        false);
 }
 
 void
 PortableCommandHandlers::OnFeatureFinderClear()
 {
-    GetFractal().EnqueueCommand("clear found features", [](Fractal &f) { f.ClearAllFoundFeatures(); });
+    // Clearing is an ordered state change. Publish a new overlay snapshot
+    // even if another render arrives immediately after this command.
+    GetFractal().EnqueueCommand(
+        "clear found features",
+        [](Fractal &f) { f.ClearAllFoundFeatures(); },
+        false,
+        RenderPresentationMode::Immediate,
+        0,
+        true);
 }
 
 void
 PortableCommandHandlers::OnFeatureFinderResume()
 {
-    GetFractal().EnqueueCommand("resume Newton refinement",
-                                [](Fractal &f) { f.ResumeNRFromCheckpoint(); });
+    GetFractal().EnqueueCommand(
+        "resume Newton refinement",
+        [](Fractal &f) {
+            f.ResetStopCalculating();
+            f.ResumeNRFromCheckpoint();
+        },
+        true,
+        RenderPresentationMode::Immediate,
+        0,
+        false);
 }
 
 void

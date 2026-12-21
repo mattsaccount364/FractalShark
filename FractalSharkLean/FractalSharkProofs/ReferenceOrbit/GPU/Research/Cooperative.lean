@@ -213,4 +213,57 @@ theorem resources (z d h cap lanes blocks : ℕ) :
   unfold resident
   simp only [max_mul_of_nonneg _ _ (Nat.zero_le _),max_le_iff]
 
+/-! Shared memory in MatrixForwardWarpLocalPair and MatrixInverseWarpLocalPair.
+A warp processes two disjoint groups of 32 coefficients. Within each group,
+the split layout gives each lane two slots 16 apart and the adjacent layout
+gives each lane two consecutive slots. -/
+def splitOwner (slot : ℕ) := slot % 16
+def adjacentOwner (slot : ℕ) := slot / 2
+
+theorem owners {slot : ℕ} (h : slot < 32) :
+    splitOwner slot < 16 ∧ adjacentOwner slot < 16 ∧
+    splitOwner slot + 16 * (slot / 16) = slot ∧
+    2 * adjacentOwner slot + slot % 2 = slot ∧
+    (splitOwner slot = adjacentOwner slot ↔ slot = 0 ∨ slot = 31) := by
+  unfold splitOwner adjacentOwner
+  omega
+
+theorem distinct_groups {a b i j : ℕ} (groups : a ≠ b) (hi : i < 32) (hj : j < 32) :
+    32 * a + i ≠ 32 * b + j := by omega
+
+/-- Assume one collective orders every participant's old reads before
+every participant's new writes. The assumptions refer only to one warp.
+The two implications cover forward and inverse ownership respectively. -/
+theorem warp_order {slot half : ℕ} (h : slot < 32) (sub : half < 2)
+    (ordered : ℕ → ℕ → Prop)
+    (sync : ∀ i j, i < 32 → j < 32 → ordered i j) :
+    ordered (16 * half + splitOwner slot) (16 * half + adjacentOwner slot) ∧
+    ordered (16 * half + adjacentOwner slot) (16 * half + splitOwner slot) := by
+  obtain ⟨hs, ha, _⟩ := owners h
+  constructor <;> apply sync <;> omega
+
+/-- MakeCarryPrefixLookbackToken and PackCarryPrefixLookbackStatus use
+two low bits for the status. The layout check reserves 30 bits for the
+generation. The result excludes mistaking an older batch of this launch
+for the requested one. Atomic semantics and initialization are external. -/
+def packedStatus (part count batch status : ℕ) :=
+  4 * (part * count + batch) + status
+
+theorem unpack_status {part count batch status parts : ℕ}
+    (hp : part < parts) (hb : batch < count) (hs : status < 4)
+    (fits : parts * count ≤ 2^30) :
+    let word := packedStatus part count batch status
+    word < 2^32 ∧ word % 4 = status ∧ word / 4 % count = batch ∧
+      word / 4 / count = part := by
+  have limit := Nat.mul_le_mul_right count hp
+  rw [Nat.succ_mul] at limit
+  have countPos : 0 < count := by omega
+  unfold packedStatus
+  dsimp only
+  have extract : (4 * (part * count + batch) + status) / 4 = part * count + batch := by omega
+  have quotient : (part * count + batch) / count = part := by
+    rw [Nat.mul_comm part count, Nat.mul_add_div countPos, Nat.div_eq_of_lt hb, Nat.add_zero]
+  rw [extract, Nat.mul_add_mod_self_right, Nat.mod_eq_of_lt hb, quotient]
+  omega
+
 end FractalSharkProofs.ReferenceOrbit.GPU.Research.Cooperative

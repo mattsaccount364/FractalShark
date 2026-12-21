@@ -16,15 +16,51 @@ namespace FractalShark {
 const char *
 OrbitProgressInfo::Generator() const
 {
-    return RefOrbitCalc::DisplayName(Backend == OrbitProgressBackend::Direct
-                                         ? RefOrbitCalc::PerturbationAlg::GpuDirect
-                                         : RefOrbitCalc::PerturbationAlg::GPU);
+    switch (Backend) {
+        case OrbitProgressBackend::Direct:
+            return RefOrbitCalc::DisplayName(RefOrbitCalc::PerturbationAlg::GpuDirect);
+        case OrbitProgressBackend::Ntt:
+            return RefOrbitCalc::DisplayName(RefOrbitCalc::PerturbationAlg::GPU);
+        default:
+            return CaptionLabel();
+    }
+}
+
+const char *
+OrbitProgressInfo::CaptionLabel() const
+{
+    switch (Backend) {
+        case OrbitProgressBackend::CpuST:
+            return "CPU ST";
+        case OrbitProgressBackend::CpuMT3:
+            return "CPU MT3";
+        case OrbitProgressBackend::CpuMT9:
+            return "CPU MT9";
+        case OrbitProgressBackend::Direct:
+            return "GPU DIRECT";
+        case OrbitProgressBackend::Ntt:
+            return "GPU NTT";
+    }
+    return "";
+}
+
+uint64_t
+OrbitProgress::CpuStride(uint64_t advances, std::chrono::steady_clock::duration elapsed)
+{
+    // Aim for five opportunities per display interval. Limit extrapolation
+    // when elapsed time is below clock resolution or the precision changes.
+    constexpr auto probe = Interval / 5;
+    constexpr uint64_t maximum = uint64_t{1} << 20;
+    const double milliseconds = std::chrono::duration<double, std::milli>(elapsed).count();
+    const double estimate =
+        static_cast<double>(advances) * probe.count() / std::max(milliseconds, 0.001);
+    return static_cast<uint64_t>(std::clamp(estimate, 1.0, static_cast<double>(maximum)));
 }
 
 std::string
 OrbitProgressInfo::Description() const
 {
-    return std::format("Julia orbit density (live)\r\nReference orbit = {}\r\n"
+    return std::format("Reference orbit density (live)\r\nReference orbit = {}\r\n"
                        "Completed iterations = {} / {}\r\nActive limbs = {} ({} bits)\r\n"
                        "Preview = {}x{} (native)\r\n",
                        Generator(),
@@ -47,7 +83,7 @@ OrbitProgress::Initialize()
     constexpr auto projectionBits =
         std::numeric_limits<size_t>::digits + 2 * std::numeric_limits<double>::digits;
     HighPrecision denominator{HighPrecision::SetPrecision::True, projectionBits};
-    mpf_set_d(denominator.backend(), JuliaOrbitView::InitialZoom);
+    mpf_set_d(denominator.backend(), ReferenceOrbitView::InitialZoom);
     mpf_mul_ui(denominator.backend(), denominator.backend(), std::min(m_Sink.Width, m_Sink.Height));
     const auto extent = [&](size_t side) {
         HighPrecision half{HighPrecision::SetPrecision::True, projectionBits};
@@ -435,8 +471,7 @@ OrbitProgressFrame::Colorize(std::span<Color16> pixels)
 
     // The 42-unit strip scales from a 1080p reference. Omit the caption
     // when it would collide or consume more than a quarter of the image.
-    const std::string_view backend =
-        Info.Backend == OrbitProgressBackend::Direct ? "GPU DIRECT" : "GPU NTT";
+    const std::string_view backend = Info.CaptionLabel();
     const auto precision = Grouped(Info.ActiveLimbs) + " LIMBS";
     const auto completed = Grouped(Info.Completed);
     const auto limit = " / " + Grouped(Info.Limit);

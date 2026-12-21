@@ -97,6 +97,10 @@ example :
 #print axioms Attribution.interaction
 #print axioms Attribution.persists
 #print axioms Attribution.coalesce
+#print axioms Attribution.conversion_bounds
+#print axioms Attribution.crossover
+#print axioms Attribution.net_repairs
+#print axioms Attribution.censored
 #print axioms JetGuard.physical
 #print axioms JetGuard.one
 #print axioms JetGuard.chain
@@ -267,5 +271,18 @@ example :
 #print axioms ATLedger.serial_price
 #print axioms ATLedger.extra_pass
 #print axioms ATLedger.sticky_price
+#print axioms ATLedger.Prefix.product
+#print axioms ATLedger.Prefix.bridge
+#print axioms ATLedger.Prefix.composite
+#print axioms ATLedger.Prefix.all_steps
+#print axioms ATLedger.Prefix.inverse
+#print axioms ATLedger.Prefix.conservative
+#print axioms ATLedger.Prefix.compensated
+#print axioms ATLedger.Prefix.counted
+#print axioms ATLedger.Prefix.amortized
+
+example : [16045,52859,116694,16045].map
+    (fun n => ATLedger.Prefix.cost n 0 1 0 0 0 0) =
+    [128352,422864,933544,128352] := by decide +kernel
 
 end FractalSharkProofs.ReferenceOrbit.LAv3

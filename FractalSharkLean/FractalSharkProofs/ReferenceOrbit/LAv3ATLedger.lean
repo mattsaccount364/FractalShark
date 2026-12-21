@@ -152,4 +152,134 @@ theorem sticky_price (components inspected base scan full : ℕ) :
     components*base+inspected*scan < components*(base+full) ↔
     inspected*scan < components*full := by rw [mul_add,Nat.add_lt_add_iff_left]
 
+
+/-! Bounds for a reconstruction from the published samples. Both the
+sequential walk and the grouped tree use a bridge multiplication. The
+input disks and local arithmetic residuals are independent obligations. -/
+namespace Prefix
+noncomputable section
+
+/-- Product error using the *observed* centers. The mixed term occurs
+exactly once, including when both disks have nonzero radii. -/
+def productRadius (x y : ℂ) (a b : ℝ) := (‖x‖ + a)*b + ‖y‖*a
+
+theorem product {x y X Y : ℂ} {a b : ℝ}
+    (left : ‖x-X‖ ≤ a) (right : ‖y-Y‖ ≤ b) :
+    ‖x*y-X*Y‖ ≤ productRadius x y a b := by
+  have bound : ‖X‖ ≤ ‖x‖ + a := by
+    have h := norm_sub_norm_le X x
+    rw [norm_sub_rev] at h
+    linarith
+  rw [show x*y-X*Y = X*(y-Y)+y*(x-X) by ring]
+  apply (norm_add_le _ _).trans
+  rw [norm_mul, norm_mul]
+  exact add_le_add (mul_le_mul bound right (norm_nonneg _) ((norm_nonneg _).trans bound))
+    (mul_le_mul_of_nonneg_left left (norm_nonneg _))
+
+/-- The bridge is also an entire serial step, with offset zero for A
+and one for B. A local residual includes both rounding operations. -/
+def bridgeRadius (z x : ℂ) (ez ex localCost : ℝ) :=
+  localCost + productRadius (2*z) x (2*ez) ex
+
+theorem bridge {z x Z X next d : ℂ} {ez ex rounding : ℝ}
+    (sample : ‖z-Z‖ ≤ ez) (left : ‖x-X‖ ≤ ex)
+    (op : ‖next-(2*z*x+d)‖ ≤ rounding) :
+    ‖next-(2*Z*X+d)‖ ≤ bridgeRadius z x ez ex rounding := by
+  have h : ‖2*z-2*Z‖ ≤ 2*ez := by
+    rw [← mul_sub, norm_mul, Complex.norm_ofNat]
+    exact mul_le_mul_of_nonneg_left sample (by norm_num)
+  rw [show next-(2*Z*X+d) = next-(2*z*x+d) + (2*z*x-2*Z*X) by ring]
+  exact (norm_add_le ..).trans (add_le_add op (product h left))
+
+/-- Composite multiplies the rounded bridge by the right A, then adds
+the right B for a parameter column. The bridge itself never adds one. -/
+theorem composite {z Z x X r R d D mid out : ℂ} {ez ex er ed first last : ℝ}
+    (sample : ‖z-Z‖ ≤ ez) (left : ‖x-X‖ ≤ ex)
+    (right : ‖r-R‖ ≤ er) (offset : ‖d-D‖ ≤ ed)
+    (op : ‖mid-(2*z*x+0)‖ ≤ first) (final : ‖out-(mid*r+d)‖ ≤ last) :
+    ‖out-(2*Z*X*R+D)‖ ≤ last + productRadius mid r (bridgeRadius z x ez ex first) er + ed := by
+  have h := bridge sample left op
+  rw [add_zero] at h
+  rw [show out-(2*Z*X*R+D) = out-(mid*r+d)+(mid*r-2*Z*X*R)+(d-D) by ring]
+  exact (norm_add_le ..).trans
+    (add_le_add ((norm_add_le ..).trans (add_le_add final (product h right))) offset)
+
+def exact (sample : ℕ → ℂ) (d : ℂ) : ℕ → ℂ
+  | 0 => 1
+  | k+1 => 2*sample (k+1)*exact sample d k+d
+
+def budget (sample observed : ℕ → ℂ) (radius rounding : ℕ → ℝ) : ℕ → ℝ
+  | 0 => 0
+  | k+1 => bridgeRadius (sample (k+1)) (observed k) (radius (k+1))
+    (budget sample observed radius rounding k) (rounding k)
+
+/-- n updates consume samples 1 through n. Sample n+1 is reserved for
+RefC. The statement applies twice with d=0,1 to each selected prefix. -/
+theorem all_steps (sample trueSample observed : ℕ → ℂ) (radius rounding : ℕ → ℝ)
+    (d : ℂ) (n : ℕ) (start : observed 0 = 1)
+    (points : ∀ k, k < n → ‖sample (k+1) - trueSample (k+1)‖ ≤ radius (k+1))
+    (ops : ∀ k, k < n → ‖observed (k+1)-(2*sample (k+1)*observed k+d)‖ ≤ rounding k) :
+    ‖observed n - exact trueSample d n‖ ≤ budget sample observed radius rounding n := by
+  induction n with
+  | zero => simp [start,exact,budget]
+  | succ k ih =>
+    rw [exact,budget]
+    exact bridge (points k k.lt_succ_self)
+      (ih (fun i lt => points i (by omega)) (fun i lt => ops i (by omega)))
+      (ops k k.lt_succ_self)
+
+/-- A quotient of integers is only a candidate for the reciprocal.
+The residual test used by the independent disk replay encloses it. -/
+theorem inverse {a r : ℂ} {e : ℝ} (residual : ‖a*r-1‖ ≤ e) (small : e ≤ 1/2) :
+    a ≠ 0 ∧ ‖a⁻¹-r‖ ≤ 2*e*‖r‖ := by
+  have h := norm_sub_norm_le (1:ℂ) (a*r)
+  rw [norm_one, norm_sub_rev] at h
+  have positive : 1/2 ≤ ‖a*r‖ := by linarith
+  have nz : a ≠ 0 := by
+    intro ha
+    simp [ha] at positive
+    linarith
+  refine ⟨nz, ?_⟩
+  have bound := mul_le_mul_of_nonneg_left positive (norm_nonneg (a⁻¹-r))
+  rw [← norm_mul, show (a⁻¹-r)*(a*r) = (1-a*r)*r by
+    rw [sub_mul,← mul_assoc,inv_mul_cancel₀ nz]; ring,
+    norm_mul,norm_sub_rev (1:ℂ)] at bound
+  linarith only [bound,mul_le_mul_of_nonneg_right residual (norm_nonneg r)]
+
+/-- The final stage may tighten an escape or parameter threshold.
+It may never broaden either acceptance region. -/
+theorem conservative {x y oldX oldY trialX trialY : ℝ}
+    (parameter : x ≤ min oldX trialX) (escape : y < min oldY trialY) :
+    x ≤ oldX ∧ y < oldY ∧ x ≤ trialX ∧ y < trialY :=
+  ⟨(le_min_iff.mp parameter).1,(lt_min_iff.mp escape).1,
+   (le_min_iff.mp parameter).2,(lt_min_iff.mp escape).2⟩
+
+/-- Error accounting for a two-word times one-word product. The first
+rounding of h*y cancels against the fused residual. Any non-exact FMA,
+rounding of l*y, their addition and normalization remain explicit. -/
+theorem compensated (h l y p f v u top tail : ℝ) :
+    (top+tail)-(h+l)*y =
+      (f-(h*y-p)) + (v-l*y) + (u-(f+v)) + ((top+tail)-(p+u)) := by ring
+
+end
+
+/-- Both complex columns use four real products per interior sample.
+The extra +1 in B is charged separately. There are no per-pixel terms. -/
+def cost (length read mul add inject normalize finish : ℕ) :=
+  (length-1)*(read + 8*mul + 4*add + inject + 2*normalize) + finish
+
+theorem counted (n read mul add inject normalize finish : ℕ) :
+    cost (n+1) read mul add inject normalize finish =
+      n*read + 8*n*mul + 4*n*add + n*inject + 2*n*normalize + finish := by
+  simp only [cost,Nat.add_sub_cancel]
+  ring
+
+/-- The experiment must do less work elsewhere to break even on time.
+Numerical benefit may be assessed independently from this condition. -/
+theorem amortized (work uses savings base : ℕ) (pos : 0 < savings) :
+    base + work < base + uses*savings ↔ work/savings < uses := by
+  rw [Nat.add_lt_add_iff_left,Nat.div_lt_iff_lt_mul pos]
+
+end Prefix
+
 end FractalSharkProofs.ReferenceOrbit.LAv3.ATLedger

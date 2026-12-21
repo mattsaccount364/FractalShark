@@ -25,6 +25,7 @@
 #include <optional>
 #include <sstream>
 #include <string>
+#include <string_view>
 #include <type_traits>
 #include <utility>
 #include <vector>
@@ -1003,6 +1004,60 @@ SelectSamples(const std::filesystem::path &first, const std::filesystem::path &s
     return cases;
 }
 
+// Freeze a second panel from the original count planes before looking at
+// the output of a new builder. Disjoint raster quantiles cover both types
+// of agreement and finite disagreements. Also probe one horizontal neighbor
+// of a previous crossing (or of a finite disagreement if crossings are rare).
+std::vector<Sample>
+SelectHoldout(const std::filesystem::path &first, const std::filesystem::path &second, uint32_t limit)
+{
+    const auto original = SelectSamples(first, second, limit);
+    const auto a = ReadPlane(first);
+    const auto b = ReadPlane(second);
+    std::vector<bool> used(a.size());
+    for (const auto &sample : original)
+        used[sample.m_Index] = true;
+
+    constexpr size_t perGroup = 16;
+    std::vector<Sample> result;
+    const auto append = [&](size_t i, const char *group) {
+        ASSERT_FALSE(used[i]);
+        result.push_back({i, uint32_t(a[i]), uint32_t(b[i]), group});
+        used[i] = true;
+    };
+    // The other pixel of a two-column pair stays in the same scanline.
+    static_assert(WidthPixels % 2 == 0);
+    for (const auto *group : {"crossing", "escape"}) {
+        for (const auto &sample : original) {
+            const auto neighbor = sample.m_Index ^ size_t(1);
+            if (result.size() < perGroup && sample.m_Group == group && !used[neighbor])
+                append(neighbor, "neighbor");
+        }
+    }
+    ASSERT_EQ(result.size(), perGroup);
+    std::vector<size_t> capped, matched, different;
+    for (size_t i = 0; i < a.size(); ++i) {
+        if (used[i])
+            continue;
+        if (a[i] == b[i])
+            (a[i] == limit ? capped : matched).push_back(i);
+        else {
+            // All crossings are already in the original study.
+            ASSERT_TRUE(a[i] < limit && b[i] < limit);
+            different.push_back(i);
+        }
+    }
+    const auto stratify = [&](const auto &pool, const char *group) {
+        ASSERT_TRUE(pool.size() >= perGroup);
+        for (size_t j = 0; j < perGroup; ++j)
+            append(pool[(2 * j + 1) * pool.size() / (2 * perGroup)], group);
+    };
+    stratify(capped, "capped");
+    stratify(matched, "matched");
+    stratify(different, "different");
+    return result;
+}
+
 // Decode a captured HDR 2x32 displacement exactly onto the oracle grid.
 // Binary32 subnormals have the minimum normal exponent and no leading one.
 // Add the two signed significands as integers, avoiding a binary64 sum.
@@ -1235,7 +1290,7 @@ TEST(LAAccuracy_ReturnMap)
 }
 
 namespace {
-enum class Planes { Publication, Hierarchy, Transform };
+enum class Planes { Publication, Hierarchy, Transform, Holdout };
 
 void
 CheckCountPlanes(unsigned view, Planes kind, uint32_t anchorLength)
@@ -1257,13 +1312,17 @@ CheckCountPlanes(unsigned view, Planes kind, uint32_t anchorLength)
     const auto limit = camera.GetNumIterations<uint32_t>();
     const auto &box = camera.GetPtz();
     const int bits = int(HighPrecision::defaultPrecisionInBits()) + 2048;
-    const auto samples = transform ? SelectTransform(planes, view, limit, bits)
-                                   : SelectSamples(planes / (native ? stem + "-2.bin" : "st-v3.bin"),
-                                                   planes / (native ? stem + "-3.bin" : "direct-v3.bin"),
-                                                   limit);
-    const auto filename = transform ? stem + "-transform.txt"
-                          : native  ? stem + "-oracle.txt"
-                                    : "publication-oracle.txt";
+    const bool holdout = kind == Planes::Holdout;
+    const auto samples =
+        holdout     ? SelectHoldout(planes / (stem + "-2.bin"), planes / (stem + "-3.bin"), limit)
+        : transform ? SelectTransform(planes, view, limit, bits)
+                    : SelectSamples(planes / (native ? stem + "-2.bin" : "st-v3.bin"),
+                                    planes / (native ? stem + "-3.bin" : "direct-v3.bin"),
+                                    limit);
+    const auto filename = holdout     ? stem + "-holdout.txt"
+                          : transform ? stem + "-transform.txt"
+                          : native    ? stem + "-oracle.txt"
+                                      : "publication-oracle.txt";
     std::ofstream report{directory / filename};
     report << "group index x y "
            << (transform ? "on off"
@@ -1395,6 +1454,14 @@ CheckCountPlanes(unsigned view, Planes kind, uint32_t anchorLength)
 } // namespace
 
 TEST(LAAccuracy_Publication14) { CheckCountPlanes(14, Planes::Publication, AnchorLength); }
+
+TEST(LAAccuracy_Holdout5) { CheckCountPlanes(5, Planes::Holdout, 0); }
+
+TEST(LAAccuracy_Holdout11) { CheckCountPlanes(11, Planes::Holdout, 0); }
+
+TEST(LAAccuracy_Holdout14) { CheckCountPlanes(14, Planes::Holdout, AnchorLength); }
+
+TEST(LAAccuracy_Holdout28) { CheckCountPlanes(28, Planes::Holdout, 16'045); }
 
 TEST(LAAccuracy_Native5) { CheckCountPlanes(5, Planes::Hierarchy, 0); }
 
@@ -2465,3 +2532,1171 @@ TEST(LAAccuracy_ProjectedRows)
     ReplayPublication(directory, samples, box, *actual, nearest, "nearest");
     ReplayPublication(directory, samples, box, *actual, *actual, "published");
 }
+
+namespace {
+namespace PairedReplay {
+
+// The device operators in dblflt.cuh are unavailable to the host compiler.
+// Use its binary32 rounding points, including each fused cross product. Never
+// rebuild a stored pair through MattDblflt(head, tail), which runs TwoSum.
+struct Word {
+    struct {
+        float head{}, tail{};
+    } d;
+    Word() = default;
+    explicit Word(int n) : d{static_cast<float>(n), 0.0f} {}
+    explicit Word(PairWord x) : d{x.d.head, x.d.tail} {}
+    Word(float hi, float lo) : d{hi, lo} {}
+    PairWord
+    Stored() const
+    {
+        PairWord value;
+        value.d.head = d.head;
+        value.d.tail = d.tail;
+        return value;
+    }
+
+    friend bool
+    operator==(Word a, Word b)
+    {
+        return a.d.head == b.d.head && a.d.tail == b.d.tail;
+    }
+    friend bool
+    operator<(Word a, Word b)
+    {
+        return a.d.head == b.d.head ? a.d.tail < b.d.tail : a.d.head < b.d.head;
+    }
+    friend Word
+    operator-(Word a)
+    {
+        return {-a.d.head, -a.d.tail};
+    }
+    friend Word
+    operator+(Word a, Word b)
+    {
+        const float high = a.d.head + b.d.head;
+        const float split = high - a.d.head;
+        float error = (a.d.head + (split - high)) + (b.d.head - split);
+        const float low = a.d.tail + b.d.tail;
+        const float part = low - a.d.tail;
+        const float rest = (a.d.tail + (part - low)) + (b.d.tail - part);
+        error += low;
+        const float sum = high + error;
+        error = ((high - sum) + error) + rest;
+        const float result = sum + error;
+        return {result, (sum - result) + error};
+    }
+    friend Word
+    operator-(Word a, Word b)
+    {
+        return a + (-b);
+    }
+    friend Word
+    operator*(Word a, Word b)
+    {
+        const float high = a.d.head * b.d.head;
+        float low = std::fma(a.d.head, b.d.head, -high);
+        low = std::fma(a.d.tail, b.d.tail, low);
+        low = std::fma(a.d.head, b.d.tail, low);
+        low = std::fma(a.d.tail, b.d.head, low);
+        const float sum = high + low;
+        return {sum, (high - sum) + low};
+    }
+};
+
+constexpr int ZeroExponent = PairSample::MIN_BIG_EXPONENT();
+Word
+Multiplier(int exp)
+{
+    return Word{PairSample::getMultiplier(exp)};
+}
+
+// Keep the device distinction between an unreduced intermediate and a
+// normalized comparison operand. Reuse the production pair normalization.
+struct Scalar {
+    Word mantissa{};
+    int m_Exponent = ZeroExponent;
+    Scalar() = default;
+    Scalar(int exp, Word word) : mantissa{word}, m_Exponent{exp} {}
+    template <HDROrder order>
+    explicit Scalar(const HDRFloat<PairWord, order> &v) : Scalar{v.getExp(), Word{v.getMantissa()}}
+    {
+    }
+    explicit Scalar(int n) : Scalar{PairSample{n}} {}
+    explicit Scalar(float n) : Scalar{PairSample{n}} {}
+    int
+    getExp() const
+    {
+        return m_Exponent;
+    }
+    Word
+    getMantissa() const
+    {
+        return mantissa;
+    }
+    Scalar
+    square() const
+    {
+        return {2 * m_Exponent, mantissa * mantissa};
+    }
+    void
+    Reduce()
+    {
+        PairSample temp{m_Exponent, mantissa.Stored()};
+        temp.Reduce();
+        *this = Scalar{temp};
+    }
+    friend void
+    HdrReduce(Scalar &v)
+    {
+        v.Reduce();
+    }
+    friend Scalar
+    HdrReduce(Scalar &&v)
+    {
+        v.Reduce();
+        return v;
+    }
+    int
+    compareToBothPositiveReduced(Scalar b) const
+    {
+        if (m_Exponent != b.m_Exponent)
+            return m_Exponent < b.m_Exponent ? -1 : 1;
+        return int(b.mantissa < mantissa) - int(mantissa < b.mantissa);
+    }
+    friend bool
+    HdrCompareToBothPositiveReducedGE(Scalar a, Scalar b)
+    {
+        return a.compareToBothPositiveReduced(b) >= 0;
+    }
+    friend bool
+    HdrCompareToBothPositiveReducedLT(Scalar a, Scalar b)
+    {
+        return a.compareToBothPositiveReduced(b) < 0;
+    }
+    friend Scalar
+    operator-(Scalar v)
+    {
+        return {v.m_Exponent, -v.mantissa};
+    }
+    friend Scalar
+    operator*(Scalar a, Scalar b)
+    {
+        return {std::max(ZeroExponent, a.m_Exponent + b.m_Exponent), a.mantissa * b.mantissa};
+    }
+    friend Scalar
+    operator+(Scalar a, Scalar b)
+    {
+        const int diff = a.m_Exponent - b.m_Exponent;
+        if (diff >= PairSample::EXPONENT_DIFF_IGNORED)
+            return a;
+        if (diff <= PairSample::MINUS_EXPONENT_DIFF_IGNORED)
+            return b;
+        const Word sum = diff >= 0 ? a.mantissa + b.mantissa * Multiplier(-diff)
+                                   : a.mantissa * Multiplier(diff) + b.mantissa;
+        return sum == Word{} ? Scalar{} : Scalar{std::max(a.m_Exponent, b.m_Exponent), sum};
+    }
+    friend Scalar
+    operator-(Scalar a, Scalar b)
+    {
+        return a + (-b);
+    }
+    static void
+    custom_perturb3(Scalar &x, Scalar &y, Scalar a, Scalar u, Scalar b, Scalar v, Scalar dx, Scalar dy)
+    {
+        x = a * u - b * v + dx;
+        y = a * v + b * u + dy;
+        x.Reduce();
+        y.Reduce();
+    }
+};
+
+struct Vector {
+    int m_Exponent = ZeroExponent;
+    Word m_X{}, m_Y{};
+    Vector() = default;
+    Vector(int e, Word x, Word y) : m_Exponent{e}, m_X{x}, m_Y{y} {}
+    explicit Vector(const HDRFloatComplex<PairWord> &v)
+        : Vector{v.getExp(), Word{v.getRe().getMantissa()}, Word{v.getIm().getMantissa()}}
+    {
+    }
+    Vector(Scalar x, Scalar y)
+        : m_Exponent{std::max(x.getExp(), y.getExp())},
+          m_X{x.mantissa * Multiplier(x.getExp() - m_Exponent)},
+          m_Y{y.mantissa * Multiplier(y.getExp() - m_Exponent)}
+    {
+    }
+    Scalar
+    getRe() const
+    {
+        return {m_Exponent, m_X};
+    }
+    Scalar
+    getIm() const
+    {
+        return {m_Exponent, m_Y};
+    }
+    Scalar
+    chebychevNorm() const
+    {
+        return {m_Exponent, std::max(m_X < Word{} ? -m_X : m_X, m_Y < Word{} ? -m_Y : m_Y)};
+    }
+    template <class Equal>
+    bool
+    SamePairWords(const Vector &v, Equal same) const
+    {
+        return m_Exponent == v.m_Exponent && same(m_X.d.head, v.m_X.d.head) &&
+               same(m_X.d.tail, v.m_X.d.tail) && same(m_Y.d.head, v.m_Y.d.head) &&
+               same(m_Y.d.tail, v.m_Y.d.tail);
+    }
+    Scalar
+    NormSquared() const
+    {
+        return {2 * m_Exponent, m_X * m_X + m_Y * m_Y};
+    }
+    void
+    Reduce()
+    {
+        if (m_X == Word{} && m_Y == Word{})
+            return;
+        Scalar x{0, m_X}, y{0, m_Y};
+        x.Reduce();
+        y.Reduce();
+        const int old = m_Exponent;
+        *this = Vector{x, y};
+        m_Exponent += old;
+    }
+    friend Vector
+    operator+(Vector a, Vector b)
+    {
+        const int diff = a.m_Exponent - b.m_Exponent;
+        if (diff >= PairSample::EXPONENT_DIFF_IGNORED)
+            return a;
+        if (diff <= PairSample::MINUS_EXPONENT_DIFF_IGNORED)
+            return b;
+        const Word k = Multiplier(-std::abs(diff));
+        return diff >= 0 ? Vector{a.m_Exponent, a.m_X + b.m_X * k, a.m_Y + b.m_Y * k}
+                         : Vector{b.m_Exponent, a.m_X * k + b.m_X, a.m_Y * k + b.m_Y};
+    }
+    friend Vector
+    operator*(Vector a, Vector b)
+    {
+        return {std::max(ZeroExponent, a.m_Exponent + b.m_Exponent),
+                a.m_X * b.m_X - a.m_Y * b.m_Y,
+                a.m_X * b.m_Y + a.m_Y * b.m_X};
+    }
+    friend Vector
+    operator*(Vector a, Scalar b)
+    {
+        return {
+            std::max(ZeroExponent, a.m_Exponent + b.getExp()), a.m_X * b.mantissa, a.m_Y * b.mantissa};
+    }
+};
+
+// Serialization exposes the converted AT fields without a test accessor on
+// LAReference. The table writer and reader preserve the stored binary words.
+template <class Mantissa> struct Transform {
+    bool m_Enabled{};
+    ATInfo<uint32_t, HDRFloat<Mantissa>, Mantissa> m_Data;
+
+    Transform() = default;
+    template <class Table> Transform(const Table &table, const std::filesystem::path &path)
+    {
+        {
+            std::ofstream output{path};
+            ASSERT_TRUE(table.WriteMetadata(output));
+            output.close();
+            ASSERT_TRUE(output.good());
+        }
+        std::ifstream file{path};
+        std::string line;
+        bool seen = false;
+        while (file) {
+            const auto pos = file.tellg();
+            if (!std::getline(file, line))
+                break;
+            if (line == "UseAT(bool): 1" || line == "UseAT(bool): 0") {
+                seen = true;
+                m_Enabled = line.back() == '1';
+            }
+            if (line.starts_with("StepLength: ")) {
+                ASSERT_TRUE(seen);
+                file.seekg(pos);
+                ASSERT_TRUE(m_Data.ReadMetadata(file));
+                ASSERT_FALSE(file.fail());
+                return;
+            }
+        }
+        ASSERT_TRUE(false);
+    }
+};
+
+// In the paired case only the short AT loop has device-only arithmetic.
+// Preserve its pre-step bailout and division of the iteration budget.
+void
+Initialize(const Transform<PairWord> &at, uint32_t limit, Vector dc, uint32_t &count, Vector &delta)
+{
+    const auto &data = at.m_Data;
+    if (!at.m_Enabled || !data.StepLength ||
+        dc.chebychevNorm().compareToBothPositiveReduced(Scalar{data.ThresholdC}) > 0)
+        return;
+    auto c = dc * Vector{data.CCoeff} + Vector{data.RefC};
+    c.Reduce();
+    Vector z{};
+    const auto steps = limit / data.StepLength;
+    FractalShark::LAv3::AtCycle<uint32_t, Vector> cycle;
+    uint32_t i = 0;
+    while (i < steps) {
+        auto norm = z.NormSquared();
+        norm.Reduce();
+        if (norm.compareToBothPositiveReduced(Scalar{data.SqrEscapeRadius}) > 0)
+            break;
+        z = z * z + c;
+        ++i;
+        i += cycle.SkipReturns(i, steps, z);
+    }
+    delta = z * Vector{data.InvZCoeff};
+    delta.Reduce();
+    count = i * data.StepLength;
+}
+
+template <class Mantissa>
+void
+Initialize(const Transform<Mantissa> &at,
+           uint32_t limit,
+           HDRFloatComplex<double> dc,
+           uint32_t &count,
+           HDRFloatComplex<double> &delta)
+{
+    const ATInfo<uint32_t, HDRFloat<double>, double> data{at.m_Data};
+    FractalShark::LAv3::AtCycle<uint32_t, HDRFloatComplex<double>> cycle;
+    data.InitializePixel(at.m_Enabled, limit, dc, {}, count, delta, cycle);
+}
+
+struct Path {
+    uint32_t m_Transform{}, m_Handoff{}, m_Cursor{}, m_Final{};
+    uint32_t m_Jumps{}, m_Resets{}, m_TailResets{};
+    uint32_t m_FirstRebase{}, m_Fuel{}, m_Offset{}, m_Delta{};
+    bool m_Complete{};
+    void
+    Jump(bool reset)
+    {
+        ++m_Jumps;
+        m_Resets += reset;
+    }
+};
+
+// Adapt the same stored rows to AdvancePixel (v2) and Traverse (v3).
+// The observer fields are deliberately separate from the actual input state.
+template <class Real, class Complex, class Table> struct Rows {
+    const Table &m_Table;
+    Path &m_Trace;
+    struct Step {
+        Complex newDzDeep{}, m_Z{}, m_C{}, m_End{};
+        bool unusable = true;
+        uint32_t step{}, nextStageLAindex{};
+        Complex
+        Evaluate(const Complex &dc) const
+        {
+            return FractalShark::LA::Evaluate(newDzDeep, dc, m_Z, m_C);
+        }
+        Complex
+        getZ(const Complex &dz) const
+        {
+            return m_End + dz;
+        }
+    };
+    struct Entry {
+        const LAInfoI<uint32_t> &m_Info;
+        Complex m_Ref, m_Z, m_C;
+        Real m_Threshold, LAThresholdC;
+        const auto &
+        GetLAi() const
+        {
+            return m_Info;
+        }
+        Complex
+        getRef() const
+        {
+            return m_Ref;
+        }
+        Step
+        Prepare(const Complex &dz) const
+        {
+            return FractalShark::LA::Prepare<Step>(m_Ref, dz, m_Threshold);
+        }
+        Complex
+        Evaluate(const Complex &dz, const Complex &dc) const
+        {
+            return FractalShark::LA::Evaluate(dz, dc, m_Z, m_C);
+        }
+    };
+    Entry
+    Read(uint32_t i) const
+    {
+        const auto &row = m_Table.GetLAs()[i];
+        return {row.LAi,
+                Complex{row.Ref},
+                Complex{row.ZCoeff},
+                Complex{row.CCoeff},
+                Real{row.LAThreshold},
+                Real{row.LAThresholdC}};
+    }
+    bool
+    IsValid() const
+    {
+        return m_Table.IsValid();
+    }
+    uint32_t
+    GetLAStageCount() const
+    {
+        return m_Table.GetLAStageCount();
+    }
+    uint32_t
+    getLAIndex(uint32_t level) const
+    {
+        return m_Table.GetLAStages()[level].LAIndex;
+    }
+    uint32_t
+    getMacroItCount(uint32_t level) const
+    {
+        return m_Table.GetLAStages()[level].MacroItCount;
+    }
+    bool
+    IsLAStageInvalid(uint32_t level, const Complex &dc) const
+    {
+        return FractalShark::LA::IsThresholdExceeded(dc,
+                                                     Real{m_Table.GetLAStages()[level].LAThresholdC});
+    }
+    // AT is run once by the caller for both traversals.
+    void
+    InitializePixel(uint32_t, const Complex &, uint32_t &, Complex &) const
+    {
+    }
+    Step
+    getLA(uint32_t base,
+          const Complex &delta,
+          const Complex &dc,
+          uint32_t j,
+          uint32_t count,
+          uint32_t limit) const
+    {
+        const auto row = Read(base + j);
+        Step s;
+        if (count + row.m_Info.StepLength > limit)
+            ++m_Trace.m_Fuel;
+        else if (FractalShark::LA::IsThresholdExceeded(dc, row.LAThresholdC))
+            ++m_Trace.m_Offset;
+        else {
+            s = row.Prepare(delta);
+            if (s.unusable)
+                ++m_Trace.m_Delta;
+            else {
+                s.step = row.m_Info.StepLength;
+                s.m_Z = row.m_Z;
+                s.m_C = row.m_C;
+                s.m_End = Read(base + j + 1).getRef();
+            }
+        }
+        s.nextStageLAindex = row.m_Info.NextStageLAIndex;
+        return s;
+    }
+    void
+    LaJump(uint32_t, uint32_t, uint32_t, uint32_t, const Complex &) const
+    {
+        m_Trace.Jump(false);
+    }
+    void
+    LaOutput(const Complex &, const Complex &, bool reset) const
+    {
+        m_Trace.m_Resets += reset;
+    }
+    struct Traversal {
+        const Rows &source;
+        Entry
+        Row(uint32_t level, uint32_t j) const
+        {
+            return source.Read(source.getLAIndex(level) + j);
+        }
+        void
+        Accepted(uint32_t, bool reset) const
+        {
+            source.m_Trace.Jump(reset);
+        }
+        void
+        RejectLimit(bool fuel) const
+        {
+            ++(fuel ? source.m_Trace.m_Fuel : source.m_Trace.m_Offset);
+        }
+        void
+        RejectDelta() const
+        {
+            ++source.m_Trace.m_Delta;
+        }
+    };
+};
+
+template <class Real, class Points> struct Tail {
+    using SubType = decltype(Real{}.getMantissa());
+    static constexpr bool IsHDR = true;
+    const Points &m_Orbit;
+    Path &m_Trace;
+    struct SeqWorkspace {
+        uint32_t m_Index;
+        Real zx, zy;
+        SeqWorkspace(const Tail &src, uint32_t i)
+            : m_Index{i}, zx{src.m_Orbit.GetOrbitData()[i].x}, zy{src.m_Orbit.GetOrbitData()[i].y}
+        {
+        }
+    };
+    uint32_t
+    GetCountOrbitEntries() const
+    {
+        return m_Orbit.GetCountOrbitEntries();
+    }
+    void
+    GetIterSeq(SeqWorkspace &s) const
+    {
+        const auto &p = m_Orbit.GetOrbitData()[++s.m_Index];
+        s.zx = Real{p.x};
+        s.zy = Real{p.y};
+    }
+    void
+    Record(bool reset, uint32_t count, uint32_t, Real, Real, Real, Real) const
+    {
+        if (reset && ++m_Trace.m_TailResets == 1)
+            m_Trace.m_FirstRebase = count + 1;
+    }
+};
+
+template <class Policy, class Real, class Points>
+Path
+Finish(const Points &points, uint32_t limit, Real x, Real y, Real a, Real b, Path path)
+{
+    Tail<Real, Points> orbit{points, path};
+    auto cursor = path.m_Cursor;
+    auto count = path.m_Handoff;
+    // Budget exhaustion is an unresolved prefix, even when it equals a
+    // recorded escape count. Never classify it as an interior sample.
+    constexpr uint32_t maxTail = 2'000'000;
+    const auto stop = count + std::min(limit - count, maxTail);
+    FractalShark::LAv3::ScalarTail<Policy>(orbit, stop, x, y, count, cursor, a, b);
+    path.m_Complete = count < stop || stop == limit;
+    path.m_Final = count;
+    return path;
+}
+
+HDRFloat<double>
+Widen(Scalar s)
+{
+    return {s.getExp(), static_cast<double>(s.mantissa.d.head) + s.mantissa.d.tail};
+}
+
+void
+Write(std::ostream &out, const Sample &sample, unsigned version, const char *mode, const Path &p)
+{
+    const auto expected = version == 2 ? sample.m_First : sample.m_Second;
+    out << sample.m_Group << ' ' << sample.m_Index << ' ' << version << ' ' << mode << ' ' << expected
+        << ' ' << p.m_Transform << ' ' << p.m_Handoff << ' ' << p.m_Cursor << ' ' << p.m_Jumps << ' '
+        << p.m_Resets << ' ' << p.m_Fuel << ' ' << p.m_Offset << ' ' << p.m_Delta << ' '
+        << p.m_TailResets << ' ' << p.m_FirstRebase << ' ' << p.m_Final << ' ' << p.m_Complete << ' '
+        << (p.m_Complete && p.m_Final == expected) << '\n';
+}
+
+// Change one input to a replay at a time. In particular a widened tail gets
+// the same paired inputs and the same LA handoff as its paired counterpart.
+template <class Complex> struct Start {
+    uint32_t m_Count{};
+    Complex m_Delta{};
+};
+
+template <class Complex, class Mantissa>
+Start<Complex>
+FromTransform(const Transform<Mantissa> &at, uint32_t limit, const Complex &dc)
+{
+    Start<Complex> start;
+    Initialize(at, limit, dc, start.m_Count, start.m_Delta);
+    return start;
+}
+
+// After an HDR64 transform, round the handoff exactly once into the
+// representation expected by the paired traversal.
+Start<Vector>
+Narrow(const Start<HDRFloatComplex<double>> &start)
+{
+    return {start.m_Count, Vector{HDRFloatComplex<PairWord>{start.m_Delta}}};
+}
+
+template <class Real, class Complex, class Table, class Points>
+void
+Replay(std::ostream &out,
+       const Sample &sample,
+       unsigned version,
+       uint32_t limit,
+       const char *mode,
+       const Start<Complex> &start,
+       const Table &table,
+       const Points &orbit,
+       Real x,
+       Real y)
+{
+    Path p;
+    const Complex dc{x, y};
+    Complex dz = start.m_Delta;
+    uint32_t count = start.m_Count, cursor{};
+    p.m_Transform = count;
+    Rows<Real, Complex, Table> rows{table, p};
+    if (version == 2) {
+        Complex z{};
+        const auto read = [&](uint32_t i) {
+            const auto &v = orbit.GetOrbitData()[i];
+            return Complex{Real{v.x}, Real{v.y}};
+        };
+        FractalShark::LA::AdvancePixel(rows,
+                                       limit,
+                                       dc,
+                                       static_cast<uint32_t>(orbit.GetCountOrbitEntries() - 1),
+                                       static_cast<uint32_t>(orbit.GetPeriodMaybeZero()),
+                                       read,
+                                       count,
+                                       cursor,
+                                       dz,
+                                       z,
+                                       rows);
+    } else {
+        FractalShark::LAv3::Traverse(
+            typename Rows<Real, Complex, Table>::Traversal{rows}, limit, dc, count, cursor, dz);
+    }
+    ASSERT_TRUE(count <= limit);
+    ASSERT_TRUE(count == limit || cursor + 1 < orbit.GetCountOrbitEntries());
+    p.m_Handoff = count;
+    p.m_Cursor = cursor;
+    const auto a = dz.getRe(), b = dz.getIm();
+    const auto base = Finish<FractalShark::LAv3::UnscreenedTailPolicy>(orbit, limit, x, y, a, b, p);
+    Write(out, sample, version, mode, base);
+    if constexpr (std::is_same_v<Real, Scalar>) {
+        if (std::string_view{mode} != "pair")
+            return;
+        // Counterfactuals require an exact saved endpoint as the control.
+        ASSERT_TRUE(base.m_Complete);
+        ASSERT_EQ(base.m_Final, version == 2 ? sample.m_First : sample.m_Second);
+        if (version == 3) {
+            const auto fast =
+                Finish<FractalShark::LAv3::WithPairScreen<FractalShark::LAv3::ClassicPolicy>>(
+                    orbit, limit, x, y, a, b, p);
+            ASSERT_EQ(fast.m_Final, base.m_Final);
+            ASSERT_EQ(fast.m_Complete, base.m_Complete);
+            ASSERT_EQ(fast.m_TailResets, base.m_TailResets);
+            ASSERT_EQ(fast.m_FirstRebase, base.m_FirstRebase);
+        }
+        Write(out,
+              sample,
+              version,
+              "tail64",
+              Finish<FractalShark::LAv3::UnscreenedTailPolicy>(
+                  orbit, limit, Widen(x), Widen(y), Widen(a), Widen(b), p));
+    }
+}
+
+// Both builders see the same immutable reference. Keep both tables until
+// the cross-over checks have exchanged the AT state in both directions.
+struct Panel {
+    LAReference<uint32_t, HDRFloat<double>, double, PerturbExtras::Disable> m_Wide;
+    PairTable m_Pair{AddPointOptions::DontSave, L"", L""};
+    Panel(const LAParameters &parameters, bool newest, const HostOrbit &source)
+        : m_Wide{parameters, newest, AddPointOptions::DontSave, L"", L""}
+    {
+        m_Wide.GenerateApproximationData(source, source.GetMaxRadius(), true);
+        m_Pair.CopyLAReference(m_Wide);
+        ASSERT_TRUE(m_Wide.IsValid() && m_Wide.ValidateTables());
+        ASSERT_TRUE(m_Pair.IsValid() && m_Pair.ValidateTables());
+    }
+};
+
+constexpr int CoefficientBits = 256;
+
+// Express both mantissas on a common dyadic grid without rounding
+// through another floating-point format or applying the HDR exponent.
+Disk
+Stored(const HDRFloatComplex<double> &value)
+{
+    const auto x = value.getRe().getMantissa(), y = value.getIm().getMantissa();
+    int ex{}, ey{};
+    const auto a = std::frexp(x, &ex), b = std::frexp(y, &ey);
+    const int base = std::min(ex, ey);
+    constexpr int width = std::numeric_limits<double>::digits;
+    Disk result;
+    const auto encode = [&](Integer &out, double fraction, int exponent) {
+        mpz_set_d(out, std::scalbn(fraction, width));
+        mpz_mul_2exp(out, out, exponent - base);
+    };
+    encode(result.m_Center.m_X, a, ex);
+    encode(result.m_Center.m_Y, b, ey);
+    result.m_Exponent = value.getExp() + base - width;
+    result.Trim(CoefficientBits);
+    return result;
+}
+
+Disk
+Unit(int sign)
+{
+    Disk result;
+    mpz_set_si(result.m_Center.m_X, sign);
+    result.Trim(CoefficientBits);
+    return result;
+}
+
+struct EnclosedPrefix {
+    Disk m_A{Unit(1)}, m_B{Unit(1)};
+    Disk m_One{Unit(1)};
+
+    void
+    Step(const Disk &z)
+    {
+        const auto twice = z.Twice();
+        m_A = Multiply(twice, m_A, CoefficientBits);
+        m_B = Add(Multiply(twice, m_B, CoefficientBits), m_One, CoefficientBits);
+    }
+};
+
+// Retain both sources of uncertainty. In particular a 256-bit product
+// of published samples need not approximate the true derivative to 256 bits.
+int
+RelativeBits(const Disk &actual, const Disk &expected)
+{
+    const int top = Width(expected.m_Center) - 1 + expected.m_Exponent;
+    ASSERT_TRUE(expected.m_Radius <= Upper::Power(top - 1));
+    auto negative = expected;
+    mpz_neg(negative.m_Center.m_X, negative.m_Center.m_X);
+    mpz_neg(negative.m_Center.m_Y, negative.m_Center.m_Y);
+    const auto error = Add(actual, negative, CoefficientBits).Full();
+    // At least one component has magnitude >= 2^top before radius inflation.
+    return std::min(CoefficientBits, top - 1 - error.CeilingExponent());
+}
+
+// Round integer centers once, nearest with ties to even. mpz_get_d
+// truncates, which would introduce a second, directional rounding error.
+HDRFloatComplex<double>
+Publish(const Disk &value)
+{
+    const int top = Width(value.m_Center) - 1;
+    const auto component = [&](const Integer &v) {
+        constexpr int width = std::numeric_limits<double>::digits;
+        const int shift = std::max(0, int(mpz_sizeinbase(v, 2)) - width);
+        Integer a, q;
+        mpz_abs(a, v);
+        mpz_tdiv_q_2exp(q, a, shift);
+        if (shift && mpz_tstbit(a, shift - 1) &&
+            (mpz_tstbit(q, 0) || mpz_scan1(a, 0) < static_cast<unsigned>(shift - 1)))
+            mpz_add_ui(q, q, 1);
+        const auto result = std::scalbn(mpz_get_d(q), shift - top);
+        return mpz_sgn(v.m_Value) < 0 ? -result : result;
+    };
+    HDRFloatComplex<double> rounded{
+        component(value.m_Center.m_X), component(value.m_Center.m_Y), value.m_Exponent + top};
+    HdrReduce(rounded);
+    return rounded;
+}
+
+Disk
+Reciprocal(const Disk &a)
+{
+    // Integer division provides a guess. Enclose the reciprocal via
+    // |1/A-r| <= 2 |1-Ar| |r| when the residual is at most one half.
+    constexpr int scale = 2 * CoefficientBits;
+    Integer denominator;
+    const auto &x = a.m_Center.m_X;
+    const auto &y = a.m_Center.m_Y;
+    mpz_mul(denominator, x, x);
+    mpz_addmul(denominator, y, y);
+    ASSERT_TRUE(mpz_sgn(denominator.m_Value) > 0);
+    Disk r;
+    mpz_mul_2exp(r.m_Center.m_X, x, scale);
+    mpz_mul_2exp(r.m_Center.m_Y, y, scale);
+    mpz_tdiv_q(r.m_Center.m_X, r.m_Center.m_X, denominator);
+    mpz_tdiv_q(r.m_Center.m_Y, r.m_Center.m_Y, denominator);
+    mpz_neg(r.m_Center.m_Y, r.m_Center.m_Y);
+    r.m_Exponent = -scale - a.m_Exponent;
+    r.Trim(CoefficientBits);
+    const auto residual = Add(Multiply(a, r, CoefficientBits), Unit(-1), CoefficientBits).Full();
+    ASSERT_TRUE(residual <= Upper::Power(-1));
+    r.m_Radius = r.m_Radius + Upper::Power(1) * residual * r.Full();
+    return r;
+}
+
+void
+Field(std::ostream &out, const HDRFloatComplex<double> &z)
+{
+    out << ' ' << z.getExp() << ' ' << std::bit_cast<uint64_t>(z.getRe().getMantissa()) << ' '
+        << std::bit_cast<uint64_t>(z.getIm().getMantissa());
+}
+
+// Record the actual partition rather than reconstructing thread boundaries
+// or assuming the period detector took the same branch in v2 and v3.
+size_t
+SelectedRow(const Panel &panel, unsigned version, uint32_t length, std::ostream &out)
+{
+    const auto &rows = panel.m_Wide.GetLAs();
+    const auto &stages = panel.m_Wide.GetLAStages();
+    std::optional<size_t> selected;
+    for (size_t i = 0; i < stages.GetSize(); ++i) {
+        const auto &stage = stages[i];
+        uint64_t start = 0;
+        for (size_t j = 0; j < stage.MacroItCount && start < length; ++j) {
+            const auto &row = rows[stage.LAIndex + j];
+            const auto stop = start + row.LAi.StepLength;
+            if (stop > length)
+                break;
+            ASSERT_TRUE(stop > start);
+            out << "row " << version << ' ' << i << ' ' << start << ' ' << stop << ' '
+                << row.LAi.NextStageLAIndex;
+            Field(out, row.ZCoeff);
+            Field(out, row.CCoeff);
+            out << '\n';
+            if (!start && stop == length)
+                selected = stage.LAIndex;
+            start = stop;
+        }
+    }
+    ASSERT_TRUE(selected.has_value());
+    return *selected;
+}
+
+struct Coefficients {
+    EnclosedPrefix m_Source, m_Stored;
+    Disk m_Final, m_Endpoint;
+};
+
+Coefficients
+Accumulate(const HostOrbit &orbit, uint32_t length, std::ostream &out)
+{
+    // The original MPIR parameter lies exactly on this fine integer grid.
+    // Bound the radius before trimming each sample to the coefficient grid.
+    // Every step charges the two floors in Advance, including the last one.
+    const int bits = static_cast<int>(std::max(mpf_get_prec(orbit.GetHiX().backend()),
+                                               mpf_get_prec(orbit.GetHiY().backend()))) +
+                     2048;
+    const Axis x{orbit.GetHiX(), orbit.GetHiX(), 1, bits};
+    const Axis y{orbit.GetHiY(), orbit.GetHiY(), 1, bits};
+    const Point c{x.m_Center, y.m_Center};
+    Point z = c;
+    Upper radius;
+    Coefficients result;
+    ASSERT_TRUE(length > 1 && length < orbit.GetCountOrbitEntries());
+    for (uint32_t i = 1; i <= length; ++i) {
+        const auto &entry = orbit.GetOrbitData()[i];
+        const HDRFloatComplex<double> value{entry.x, entry.y};
+        const auto sample = Stored(value);
+        const auto direct = Disk::FromGrid(z, bits, CoefficientBits, radius);
+        out << "sample " << i;
+        Field(out, value);
+        out << '\n';
+        // Include both the exact source and the published sample effect
+        // at dyadic checkpoints, before the boundary is incorporated.
+        if (std::has_single_bit(i) || i == length) {
+            out << "prefix " << i << ' ' << RelativeBits(sample, direct) << ' '
+                << RelativeBits(result.m_Stored.m_A, result.m_Source.m_A) << ' '
+                << RelativeBits(result.m_Stored.m_B, result.m_Source.m_B) << '\n';
+        }
+        if (i == length) {
+            result.m_Final = direct;
+            result.m_Endpoint = sample;
+            break;
+        }
+        result.m_Source.Step(direct);
+        result.m_Stored.Step(sample);
+        radius = (Norm(z, -bits) * Upper::Power(1) + radius) * radius + Upper::Power(1 - bits);
+        ASSERT_TRUE(radius <= Upper::Power(-64));
+        Advance(z, c, bits);
+    }
+    return result;
+}
+
+struct Variant {
+    const char *m_Name;
+    Transform<PairWord> m_Transform;
+};
+
+std::vector<Variant>
+BuildVariants(const HostOrbit &orbit,
+              const Panel &second,
+              const Panel &third,
+              Transform<double> &baseline,
+              Transform<PairWord> &baselinePair,
+              const std::filesystem::path &dir,
+              const std::string &stem)
+{
+    const auto length = baseline.m_Data.StepLength;
+    ASSERT_TRUE(baseline.m_Enabled);
+    std::ofstream trace{dir / (stem + "-coefficients.txt")};
+    trace << "prefix1 " << length << '\n';
+    const auto index2 = SelectedRow(second, 2, length, trace);
+    const auto index3 = SelectedRow(third, 3, length, trace);
+    const auto &rows = third.m_Wide.GetLAs();
+    const auto &current = rows[index3];
+    // Replay the archived grouped builder from the selected immutable row.
+    // The compensated arm comes from the application's actual table copy,
+    // including its narrowing to two binary32 words. No test switch is
+    // needed in the production builder.
+    const auto promoted = baseline;
+    const auto promotedPair = baselinePair;
+    auto grouped = current;
+    grouped.CreateAT(baseline.m_Data, rows[index3 + 1], true, current.LAThresholdC);
+    baselinePair.m_Data = ATInfo<uint32_t, PairSample, PairWord>{baseline.m_Data};
+    const auto write = [&](const char *name, const auto &at, const auto &pair) {
+        const auto key = stem + "-" + name;
+        std::ofstream output{dir / (key + "-wide.metadata")};
+        ASSERT_TRUE(at.WriteMetadata(output));
+        output.close();
+        ASSERT_TRUE(output.good());
+        std::ofstream converted{dir / (key + "-pair.metadata")};
+        ASSERT_TRUE(pair.WriteMetadata(converted));
+        converted.close();
+        ASSERT_TRUE(converted.good());
+    };
+    write("3", baseline.m_Data, baselinePair.m_Data);
+    write("compensated", promoted.m_Data, promotedPair.m_Data);
+    const auto prefix = Accumulate(orbit, length, trace);
+    const auto &wide = prefix.m_Stored;
+
+    const auto report = [&](const char *name, const auto &a, const auto &b, const auto &at) {
+        trace << "accuracy " << name;
+        const auto compare = [&](const auto &field, const Disk &stored, const Disk &source) {
+            const auto value = Stored(field);
+            trace << ' ' << RelativeBits(value, stored) << ' ' << RelativeBits(value, source);
+        };
+        const auto &s = prefix.m_Source;
+        compare(a, wide.m_A, s.m_A);
+        compare(b, wide.m_B, s.m_B);
+        compare(at.RefC,
+                Multiply(wide.m_A, prefix.m_Endpoint, CoefficientBits),
+                Multiply(s.m_A, prefix.m_Final, CoefficientBits));
+        compare(at.CCoeff,
+                Multiply(wide.m_A, wide.m_B, CoefficientBits),
+                Multiply(s.m_A, s.m_B, CoefficientBits));
+        compare(at.InvZCoeff, Reciprocal(wide.m_A), Reciprocal(s.m_A));
+        trace << '\n';
+    };
+    const auto &prior = second.m_Wide.GetLAs()[index2];
+    const Transform<double> v2{second.m_Wide, dir / (stem + "-2-wide.metadata")};
+    report("v2", prior.ZCoeff, prior.CCoeff, v2.m_Data);
+    report("v3", current.ZCoeff, current.CCoeff, baseline.m_Data);
+
+    // Only A and the derived (A*B)/A are stored in the production AT.
+    // The second comparison includes both of those rounding operations.
+    report("compensated", promoted.m_Data.ZCoeff, promoted.m_Data.CCoeffInvZCoeff, promoted.m_Data);
+
+    std::vector<Variant> variants{{"compensated", promotedPair}};
+    const auto build = [&](const char *name, auto a, auto b, bool full) {
+        auto row = current;
+        row.ZCoeff = a;
+        row.CCoeff = b;
+        auto at = baseline.m_Data;
+        row.CreateAT(at, rows[index3 + 1], true, current.LAThresholdC);
+        if (full) {
+            // Compute each dependent field before publishing its binary64
+            // components. Leave the original thresholds as upper bounds.
+            const auto product = Multiply(wide.m_A, wide.m_B, CoefficientBits);
+            at.CCoeff = Publish(product);
+            at.InvZCoeff = Publish(Reciprocal(wide.m_A));
+            at.CCoeffSqrInvZCoeff = Publish(Multiply(product, wide.m_B, CoefficientBits));
+            at.CCoeffInvZCoeff = b;
+            at.RefC = Publish(Multiply(wide.m_A, prefix.m_Endpoint, CoefficientBits));
+            at.RefCNormSqr = at.RefC.norm_squared();
+            at.CCoeffNormSqr = at.CCoeff.norm_squared();
+            HdrReduce(at.RefCNormSqr);
+            HdrReduce(at.CCoeffNormSqr);
+            const HDRFloat<double> limit{32, 1.};
+            at.ThresholdC = HDRFloat<double>::minBothPositive(current.LAThresholdC,
+                                                              limit / at.CCoeff.chebychevNorm());
+        }
+        at.ThresholdC = HDRFloat<double>::minBothPositive(at.ThresholdC, baseline.m_Data.ThresholdC);
+        at.SqrEscapeRadius =
+            HDRFloat<double>::minBothPositive(at.SqrEscapeRadius, baseline.m_Data.SqrEscapeRadius);
+        auto squared = orbit.GetMaxRadius().square();
+        HdrReduce(squared);
+        ASSERT_TRUE(at.Usable(squared));
+        ASSERT_EQ(at.StepLength, length);
+        report(name, a, b, at);
+        Transform<PairWord> pair;
+        pair.m_Enabled = true;
+        pair.m_Data = ATInfo<uint32_t, PairSample, PairWord>{at};
+        write(name, at, pair.m_Data);
+        variants.push_back({name, pair});
+    };
+    build("prefix", Publish(wide.m_A), Publish(wide.m_B), false);
+    build("fields", Publish(wide.m_A), Publish(wide.m_B), true);
+    trace.close();
+    ASSERT_TRUE(trace.good());
+    return variants;
+}
+
+enum class ReplayStudy { Attribution, Builders };
+
+void
+Check(unsigned view, ReplayStudy study)
+{
+    const auto *saved = std::getenv("FS_PUBLICATION_PLANES");
+    if (!TestFramework::CurrentOptions().ExportCpuProofTraces || !saved)
+        return;
+    const auto dir = StudyDirectory();
+    const auto planes = std::filesystem::absolute(saved);
+    const auto stem = "frame-" + std::to_string(view);
+    MPIRPrecision restore{HighPrecision::defaultPrecisionInBits()};
+    Fractal camera(WidthPixels, HeightPixels, nullptr, false, UINT64_MAX, true, GpuMode::Disabled);
+    SetCamera(camera, view);
+    const auto limit = camera.GetNumIterations<uint32_t>();
+    const auto &box = camera.GetPtz();
+    auto samples = SelectSamples(planes / (stem + "-2.bin"), planes / (stem + "-3.bin"), limit);
+    const bool builders = study == ReplayStudy::Builders;
+    if (builders) {
+        const auto extra = SelectHoldout(planes / (stem + "-2.bin"), planes / (stem + "-3.bin"), limit);
+        samples.insert(samples.end(), extra.begin(), extra.end());
+    }
+    RefOrbitCalc calculator(camera, UINT64_MAX);
+    auto *original = Reference<uint32_t, double, PerturbExtras::Disable>(calculator, box);
+    const auto generation = original->GetGenerationNumber();
+    const auto *orbit = calculator.GetAndCreateUsefulPerturbationResults<uint32_t,
+                                                                         HDRFloat<double>,
+                                                                         double,
+                                                                         PerturbExtras::Disable,
+                                                                         RefOrbitCalc::Extras::None,
+                                                                         PairSample>(box);
+    original = calculator.GetUsefulPerturbationResults<uint32_t,
+                                                       HDRFloat<double>,
+                                                       double,
+                                                       PerturbExtras::Disable,
+                                                       RefOrbitCalc::Extras::None>();
+    ASSERT_TRUE(original && original->GetGenerationNumber() == generation && orbit);
+    ASSERT_EQ(original->GetCountOrbitEntries(), orbit->GetCountOrbitEntries());
+    const Scalar dx{PairSample{box.GetDeltaX(WidthPixels, 1)}},
+        dy{PairSample{box.GetDeltaY(HeightPixels, 1)}};
+    const Scalar cx{PairSample{orbit->GetHiX() - box.GetMinX()}},
+        cy{PairSample{orbit->GetHiY() - box.GetMaxY()}};
+    std::ofstream out{dir / (stem + (builders ? "-builders.txt" : "-replay.txt"))};
+    out << "group index version mode expected at handoff cursor jumps resets fuel offset delta "
+           "rebases firstRebase final complete match\n";
+    const auto &parameters = camera.GetLAParameters();
+    const Panel second{parameters, false, *original};
+    const Panel third{FractalShark::LAv3::ConstructionParameters(parameters), true, *original};
+    const Transform<PairWord> at2{second.m_Pair, dir / (stem + "-2-pair.metadata")};
+    Transform<PairWord> at3{third.m_Pair, dir / (stem + "-3-pair.metadata")};
+    for (unsigned version : {2u, 3u}) {
+        const auto &panel = version == 2 ? second : third;
+        const auto &pair = panel.m_Pair;
+        const auto &wide = panel.m_Wide;
+        const auto &at = version == 2 ? at2 : at3;
+        const auto &other = version == 2 ? at3 : at2;
+        const auto key = stem + "-" + std::to_string(version);
+        Transform<double> wideAt{wide, dir / (key + "-wide.metadata")};
+        ASSERT_EQ(at.m_Enabled, wideAt.m_Enabled);
+        ASSERT_EQ(at.m_Data.StepLength, wideAt.m_Data.StepLength);
+        std::vector<Variant> variants;
+        if (builders && version == 3)
+            variants = BuildVariants(*original, second, third, wideAt, at3, dir, stem);
+        for (const auto &sample : samples) {
+            const auto x = dx * Scalar{int(sample.m_Index % WidthPixels)} - cx;
+            const auto y = -dy * Scalar{int(sample.m_Index / WidthPixels)} - cy;
+            const Vector dc{x, y};
+            const HDRFloatComplex<double> wideDc{Widen(x), Widen(y)};
+            const auto native = FromTransform(at, limit, dc);
+            const auto math = FromTransform(at, limit, wideDc);
+            const auto builder = FromTransform(wideAt, limit, wideDc);
+            const auto paired = [&](const char *mode, const Start<Vector> &start) {
+                Replay(out, sample, version, limit, mode, start, pair, *orbit, x, y);
+            };
+            paired("pair", native);
+            if (builders) {
+                for (const auto &variant : variants)
+                    paired(variant.m_Name, FromTransform(variant.m_Transform, limit, dc));
+                continue;
+            }
+            paired("noAT", {});
+            paired("otherAT", FromTransform(other, limit, dc));
+            paired("atMath64", Narrow(math));
+            paired("atTable64", Narrow(builder));
+            // The wider traversal uses the original pixel offsets in
+            // every arm, including the unconverted reference samples.
+            Replay(out, sample, version, limit, "math64", math, pair, *orbit, Widen(x), Widen(y));
+            Replay(out, sample, version, limit, "table64", builder, wide, *orbit, Widen(x), Widen(y));
+            Replay(out, sample, version, limit, "orbit64", builder, wide, *original, Widen(x), Widen(y));
+            out.flush();
+        }
+    }
+    out.close();
+    ASSERT_TRUE(out.good());
+}
+
+} // namespace PairedReplay
+} // namespace
+
+TEST(LAAccuracy_PairedTransformPrefix)
+{
+    // Exercise a nontrivial transform without a saved GPU plane. Compare
+    // with an integer enclosure built from the very same published samples.
+    RenderTests::ScopedDirectory scratch{"LAAccuracy_PairedTransformPrefix"};
+    MPIRPrecision restore{HighPrecision::defaultPrecisionInBits()};
+    Fractal camera(WidthPixels, HeightPixels, nullptr, false, UINT64_MAX, true, GpuMode::Disabled);
+    SetCamera(camera, 5);
+    RefOrbitCalc calculator(camera, UINT64_MAX);
+    const auto *source =
+        Reference<uint32_t, double, PerturbExtras::Disable>(calculator, camera.GetPtz());
+    const PairedReplay::Panel third{
+        FractalShark::LAv3::ConstructionParameters(camera.GetLAParameters()), true, *source};
+    const PairedReplay::Transform<double> actual{third.m_Wide, "actual.metadata"};
+    const PairedReplay::Transform<PairWord> pair{third.m_Pair, "pair.metadata"};
+    ASSERT_TRUE(actual.m_Enabled && pair.m_Enabled);
+    const auto &at = actual.m_Data;
+    ASSERT_EQ(at.StepLength, pair.m_Data.StepLength);
+    ASSERT_TRUE(at.StepLength > 1 && at.StepLength < source->GetCountOrbitEntries());
+    PairedReplay::EnclosedPrefix expected;
+    for (uint32_t i = 1; i < at.StepLength; ++i) {
+        const auto &p = source->GetOrbitData()[i];
+        expected.Step(PairedReplay::Stored(HDRFloatComplex<double>{p.x, p.y}));
+    }
+    ASSERT_TRUE(at.ZCoeff == PairedReplay::Publish(expected.m_A));
+    const auto product = Multiply(expected.m_A, expected.m_B, PairedReplay::CoefficientBits);
+    // Charge the final binary64 complex product and the conservative
+    // enclosure comparison several bits beyond a single rounding.
+    ASSERT_TRUE(PairedReplay::RelativeBits(PairedReplay::Stored(at.CCoeff), product) >= 49);
+    std::ostringstream trace;
+    const auto index = PairedReplay::SelectedRow(third, 3, at.StepLength, trace);
+    const auto &rows = third.m_Wide.GetLAs();
+    auto row = rows[index];
+    auto grouped = at;
+    row.CreateAT(grouped, rows[index + 1], true, row.LAThresholdC);
+    ASSERT_TRUE(at.ThresholdC.compareToBothPositiveReduced(grouped.ThresholdC) <= 0);
+    ASSERT_TRUE(at.SqrEscapeRadius.compareToBothPositiveReduced(grouped.SqrEscapeRadius) <= 0);
+}
+
+TEST(LAAccuracy_HostPairOperations)
+{
+    // This pair of inputs distinguishes the four FMA sequence from one
+    // exact multiplication followed by splitting the result into two words.
+    const PairedReplay::Word a{1.0f, 0x1p-25f}, b{1.0f, -0x1p-25f};
+    const auto delta = a - b;
+    ASSERT_EQ(delta.d.head, 0x1p-24f);
+    ASSERT_EQ(delta.d.tail, 0.0f);
+    const auto z = a * b;
+    ASSERT_EQ(z.d.head, 1.0f);
+    // The low-low term -2^-50 rounds away when added to -2^-25.
+    // The final +2^-25 cancels that cross term exactly.
+    ASSERT_EQ(z.d.tail, 0.0f);
+    const auto singleProduct =
+        PairedReplay::Word{1.0f + 0x1p-23f, 0} * PairedReplay::Word{1.0f - 0x1p-23f, 0};
+    ASSERT_EQ(singleProduct.d.head, 1.0f);
+    ASSERT_EQ(singleProduct.d.tail, -0x1p-46f);
+    auto t = PairedReplay::Scalar{-8192, a} * PairedReplay::Scalar{2};
+    t.Reduce();
+    ASSERT_EQ(t.getExp(), -8191);
+    ASSERT_TRUE(t.getMantissa() == a);
+}
+
+TEST(LAAccuracy_PairReplay5) { PairedReplay::Check(5, PairedReplay::ReplayStudy::Attribution); }
+TEST(LAAccuracy_Builders5) { PairedReplay::Check(5, PairedReplay::ReplayStudy::Builders); }
+TEST(LAAccuracy_PairReplay11) { PairedReplay::Check(11, PairedReplay::ReplayStudy::Attribution); }
+TEST(LAAccuracy_Builders11) { PairedReplay::Check(11, PairedReplay::ReplayStudy::Builders); }
+TEST(LAAccuracy_PairReplay14) { PairedReplay::Check(14, PairedReplay::ReplayStudy::Attribution); }
+TEST(LAAccuracy_Builders14) { PairedReplay::Check(14, PairedReplay::ReplayStudy::Builders); }
+TEST(LAAccuracy_PairReplay28) { PairedReplay::Check(28, PairedReplay::ReplayStudy::Attribution); }
+TEST(LAAccuracy_Builders28) { PairedReplay::Check(28, PairedReplay::ReplayStudy::Builders); }

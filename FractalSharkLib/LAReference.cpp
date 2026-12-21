@@ -9,8 +9,10 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <deque>
 #include <future>
+#include <limits>
 
 // Imagina uses 4 for this periodDivisor number instead.
 // Smaller = generally better perf, but more memory usage.
@@ -876,6 +878,131 @@ LAReference<IterType, Float, SubType, PExtras>::CreateNewLAStage(
     return true;
 }
 
+namespace {
+// AT is reused by every eligible pixel. Accumulate its selected prefix once
+// with one binary64 residual per component. Sum recovers both addends' low
+// parts, and fma recovers the rounding error of the leading product. The
+// ordinary LA hierarchy and the reference samples remain immutable.
+struct Compensated {
+    double m_Main{}, m_Tail{};
+    static Compensated
+    Sum(double a, double b)
+    {
+        const double s = a + b;
+        const double part = s - a;
+        return {s, (a - (s - part)) + (b - part)};
+    }
+
+    Compensated
+    Scale(int shift) const
+    {
+        if (shift == 0)
+            return *this;
+        return {std::scalbn(m_Main, shift), std::scalbn(m_Tail, shift)};
+    }
+    Compensated
+    operator*(double b) const
+    {
+        const double product = m_Main * b;
+        return Sum(product, std::fma(m_Main, b, -product) + m_Tail * b);
+    }
+    Compensated
+    operator+(Compensated b) const
+    {
+        const auto s = Sum(m_Main, b.m_Main);
+        return Sum(s.m_Main, s.m_Tail + (m_Tail + b.m_Tail));
+    }
+};
+
+struct CompensatedCoefficient {
+    Compensated m_X{1}, m_Y{};
+    int32_t m_Exponent{};
+
+    bool
+    Step(const HDRFloatComplex<double> &z, bool addOne)
+    {
+        const auto re = z.getRe().getMantissa(), im = z.getIm().getMantissa();
+        const auto x = m_X * re + m_Y * -im;
+        const auto y = m_X * im + m_Y * re;
+        // Use a wide temporary before aligning the +1 in B. Shifting
+        // even the largest binary64 mantissa down by this span rounds
+        // to zero. Bound the scalbn argument before narrowing it to int.
+        constexpr int span = std::numeric_limits<double>::max_exponent -
+                             std::numeric_limits<double>::min_exponent +
+                             std::numeric_limits<double>::digits + 1;
+        const int64_t exponent = int64_t{m_Exponent} + z.getExp() + 1;
+        const auto common = addOne ? std::max<int64_t>(0, exponent) : exponent;
+        const int shift = static_cast<int>(std::max<int64_t>(-span, exponent - common));
+        m_X = x.Scale(shift);
+        m_Y = y.Scale(shift);
+        if (addOne && common < span)
+            m_X = m_X + Compensated{std::scalbn(1., -static_cast<int>(common))};
+
+        if (!std::isfinite(m_X.m_Main) || !std::isfinite(m_Y.m_Main))
+            return false;
+        const double largest = std::max(std::abs(m_X.m_Main), std::abs(m_Y.m_Main));
+        if (largest == 0) {
+            // A zero product stays zero in A, whereas B can recover at the next step.
+            m_Exponent = 0;
+            return addOne;
+        }
+        const int reduce = std::ilogb(largest);
+        const auto normalized = common + reduce;
+        // Respect the HDR zero sentinel and leave room for products,
+        // their squared norms and the inverse in CreateAT.
+        constexpr int32_t floor = HDRFloat<double>::MIN_BIG_EXPONENT();
+        if (normalized <= floor || normalized >= -floor)
+            return false;
+        m_X = m_X.Scale(-reduce);
+        m_Y = m_Y.Scale(-reduce);
+        m_Exponent = static_cast<int32_t>(normalized);
+        return true;
+    }
+
+    HDRFloatComplex<double>
+    Value() const
+    {
+        return {m_X.m_Main, m_Y.m_Main, m_Exponent};
+    }
+};
+
+template <typename IterType>
+void
+RefinePairedTransform(
+    const PerturbationResults<IterType, HDRFloat<double>, PerturbExtras::Disable> &orbit,
+    LAInfoDeep<IterType, HDRFloat<double>, double, PerturbExtras::Disable> row,
+    const LAInfoDeep<IterType, HDRFloat<double>, double, PerturbExtras::Disable> &next,
+    HDRFloat<double> radius,
+    ATInfo<IterType, HDRFloat<double>, double> &at)
+{
+    // The first transition contributes A=B=1. Sample length is the
+    // endpoint used for RefC, so it must not be multiplied into A or B.
+    CompensatedCoefficient a, b;
+    const auto &data = orbit.GetOrbitData();
+    for (IterType i = 1; i < at.StepLength; ++i) {
+        const HDRFloatComplex<double> z{data[i].x, data[i].y};
+        if (!a.Step(z, false) || !b.Step(z, true))
+            return;
+    }
+    if (b.m_X.m_Main == 0 && b.m_Y.m_Main == 0)
+        return;
+
+    // Only the local copy is replaced. Keep the original transform if
+    // the refined coefficients fail the existing usability condition.
+    row.ZCoeff = a.Value();
+    row.CCoeff = b.Value();
+    auto candidate = at;
+    row.CreateAT(candidate, next, true, row.LAThresholdC);
+    candidate.ThresholdC = HDRFloat<double>::minBothPositive(candidate.ThresholdC, at.ThresholdC);
+    candidate.SqrEscapeRadius =
+        HDRFloat<double>::minBothPositive(candidate.SqrEscapeRadius, at.SqrEscapeRadius);
+    auto squared = radius.square();
+    HdrReduce(squared);
+    if (candidate.Usable(squared))
+        at = candidate;
+}
+} // namespace
+
 template <typename IterType, class Float, class SubType, PerturbExtras PExtras>
 template <typename PerturbType>
 void
@@ -946,6 +1073,23 @@ requires(PExtras != PerturbExtras::MaxCompression)
     if (m_Study)
         m_Study->Composition = lap();
     CreateATFromLA(radius, UseSmallExponents);
+    if constexpr (PExtras == PerturbExtras::Disable && std::is_same_v<Float, HDRFloat<double>> &&
+                  std::is_same_v<PerturbType, HDRFloat<double>>) {
+        // Only the HDR double source for the paired renderer uses small
+        // exponents here. Follow the same longest-first selection order
+        // as CreateATFromLA, including stages with equal step lengths.
+        if (m_UseLAv3 && UseSmallExponents && m_UseAT && m_AT.StepLength > 1 &&
+            m_AT.StepLength <= maxRefIteration) {
+            for (auto stage = m_LAStageCount; stage > 0;) {
+                const auto index = m_LAStages[--stage].LAIndex;
+                const auto &row = m_LAs[index];
+                if (row.GetLAi().StepLength == m_AT.StepLength && row.ZCoeff == m_AT.ZCoeff) {
+                    RefinePairedTransform(PerturbationResults, row, m_LAs[index + 1], radius, m_AT);
+                    break;
+                }
+            }
+        }
+    }
     if (m_Study)
         m_Study->Transform = lap();
     m_IsValid = true;

@@ -4,7 +4,8 @@ import Std.Data.HashSet
 
 /-! Run with `lean --run StudyPair.lean OUTPUT-DIRECTORY VIEW` on the
 3840×2160 captures from CudaLA_4kView*. Optional third argument sets a
-limit on distinct numerical replays for a quick partial check. -/
+limit on distinct numerical replays for a quick partial check. Use
+`OUTPUT-DIRECTORY frames` for the native four-scene capture alone. -/
 namespace PairStudy
 open FractalSharkProofs.ReferenceOrbit.LAv3
 open PairArithmetic PairCost
@@ -51,6 +52,35 @@ def timing (file : System.FilePath) (frames : Bool) : IO Unit := do
     let a := effects.qsort (· < ·)
     let med := (a[5]!+a[6]!)/2
     IO.println s!"{file.fileName.getD ""} group {group} v3-v2 (bp) {med} [{a[2]!},{a[9]!}]"
+
+/-- A cold preparation includes the reference, which later frames may
+reuse. Keep that single observation separate from the alternating pairs.
+The warm end-to-end median sums the two intervals of each actual frame. -/
+def nativeFrames (dir : System.FilePath) : IO Unit := do
+  for v in [5,11,14,28] do
+    let file := dir / s!"frame-{v}.txt"
+    let rows ← readRows file true
+    requireThat (rows.size == 50 && rows.all (·.size == 9)) "incomplete native series"
+    let first := rows[0]!
+    requireThat ((← nat first[3]!) > 0 && rows.all (fun r =>
+      r[3]! == first[3]! && r[5]! == first[5]! && r[6]! == first[6]!))
+      "changed cap or orbit"
+    timing file true
+    for version in [2,3] do
+      let warmup := rows[version-2]!
+      let arm := rows.filter (fun r => r[2]! == toString version && r[0]! != "-1")
+      requireThat (warmup[0]! == "-1" && warmup[1]! == toString (version-2) &&
+        warmup[2]! == toString version && arm.size == 24 &&
+        arm.all (fun r => r[4]! == warmup[4]!)) "changed table or missing warmup"
+      let counts ← IO.FS.readBinFile (dir / s!"frame-{v}-{version}.bin")
+      requireThat (counts.size == 3840*2160*8) "unexpected count plane"
+      let median := fun (a : Array Nat) =>
+        let sorted := a.qsort (· < ·)
+        (sorted[11]! + sorted[12]!)/2
+      let prepare ← arm.mapM (fun r => nat r[7]!)
+      let render ← arm.mapM (fun r => nat r[8]!)
+      let total := Array.zipWith (· + ·) prepare render
+      IO.println s!"  v{version} ns first prepare {warmup[7]!} warm prepare {median prepare} render {median render} total {median total}"
 
 def work (file : System.FilePath) : IO Unit := do
   let rows ← readRows file true
@@ -447,6 +477,7 @@ def critical (root : System.FilePath) : IO Unit := do
 end PairStudy
 
 def main (args : List String) : IO Unit := do
+  if let [dir,"frames"] := args then return ← PairStudy.nativeFrames dir
   let dir :: view :: rest := args | throw (IO.userError "expected directory and view")
   if view == "critical" then return ← PairStudy.critical (System.FilePath.mk dir)
   if view == "calibrate" then return ← PairStudy.calibrate (System.FilePath.mk dir)

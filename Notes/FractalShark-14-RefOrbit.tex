@@ -85,9 +85,10 @@ Orbit construction is initiated through \code{AddPerturbationReferencePoint()}, 
         \code{MTPeriodicity3PerturbMTHighMTMed3} from $4{,}096$ through
         $8{,}191$ bits, and MT9 from $8{,}192$ bits when at least nine logical
         processors are available. The CPU branch otherwise uses MT3.
-        At $12{,}288$ bits and above, CUDA takes priority if the
-        effective renderer supports GPU reference generation and
-        the requested width fits. The product choice then follows
+        When dynamic MT9 is available, CUDA takes priority from
+        $14{,}336$ estimated bits. With fewer than nine logical processors
+        the threshold is $12{,}288$ bits. Both cases require a compatible
+        renderer, a working device, and a supported width. The product choice follows
         \cref{subsec:gpu-product-routing}. The estimate includes the minimum
         precision margin and excludes reuse padding. Explicit selections bypass Auto.
         Auto uses dynamic MT9; fixed MT9 remains an explicit selection. A failed
@@ -147,8 +148,8 @@ value. Fixed and dynamic MT9 have separate enum values and selection names.
 \code{GPU} & CUDA NTT recurrence (\cref{sec:ntt-multiply}). \\
 \code{GPUDirect} & CUDA Direct Convolution through \(4{,}096\)
   active words (\cref{subsec:gpu-direct}). \\
-\code{Auto} & Bit thresholds above. Compatible GPU generation from
-  $12{,}288$ bits, with dynamic MT9 or MT3 as CPU alternatives. \\
+\code{Auto} & Compatible GPU generation from $14{,}336$ estimated bits
+  with MT9 available, or $12{,}288$ bits otherwise. \\
 \code{MTPeriodicity9\-Karatsuba} & Eight workers plus caller; exact split products
   with periodicity and fixed working precision. \\
 \code{MTPeriodicity9\-Karatsuba\-DynamicPrecision} & Variable working precision;

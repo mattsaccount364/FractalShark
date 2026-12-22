@@ -517,9 +517,10 @@ choice and triggers any necessary reconfiguration.
       algorithm using estimated precision bits. It selects ST below 640 bits,
       MT3 from 640 through 4,095 bits, and MT3 with compressed reference reuse
       from 4,096 through 8,191 bits. From 8,192 bits the CPU branch selects dynamic MT9
-      with at least nine logical processors, or MT3 otherwise. From 12,288
-      through 16,777,216 bits, supported GPU reference generation takes
-      priority when CUDA is available. The menu keeps \emph{Auto} checked
+      with at least nine logical processors, or MT3 otherwise. Supported GPU
+      reference generation takes priority from 14,336 estimated bits with MT9
+      available, or 12,288 bits otherwise. Both ranges end at 16,777,216 bits
+      and require CUDA. The menu keeps \emph{Auto} checked
       and names the actual generator when available. A separate fresh
       estimate appears if the configured route differs from the displayed
       orbit. For example, a cache hit can keep a CPU orbit after a change
@@ -570,8 +571,8 @@ choice and triggers any necessary reconfiguration.
       \item \emph{GPU Direct Convolution} and \emph{GPU NTT} (radio)
       force one reference-orbit product. Direct convolution supports
       up to $4{,}096$ active 32-bit words. For automatic CPU and GPU
-      selection, choose \emph{Auto}. Supported renderers become eligible
-      for GPU generation from $12{,}288$ bits. See
+      selection, choose \emph{Auto}. The threshold depends on whether
+      the CPU can run dynamic MT9. See
       \cref{subsec:ref-orbit-pipeline,subsec:gpu-product-routing,subsec:gpu-direct}
       for eligibility and the cost of preparing a transform.
 

@@ -525,11 +525,16 @@ recurrence for the leading factor of the derivative.
 
 Refinement starts with \emph{Auto (CPU or GPU)}. Let $p$ denote the
 requested period and $w=\lceil P_c/32\rceil$ the requested width in
-32-bit words. The solver selects GPU Auto when CUDA is available,
-$192\leq w$ fits the supported GPU range, and
-$p w^2\geq32{,}000{,}000$. The product estimates the number of word
-pairs in a schoolbook endpoint. It is a scheduling heuristic, not a
-bound on Newton iterations. On the CPU branch, a machine with at
+32-bit words. When at least three logical processors are available,
+the multithreaded CPU solver remains competitive at intermediate widths.
+Global Auto therefore requires $w\geq384$ before selecting the GPU.
+With fewer processors the threshold is $w\geq192$. Rounding up includes
+a partly occupied word, so these thresholds correspond to $12{,}257$
+and $6{,}113$ requested bits, respectively. In either case CUDA must be
+available, $w\leq524{,}288$, and $p w^2\geq32{,}000{,}000$. The product
+estimates the number of word pairs in a schoolbook endpoint. The estimate
+guides scheduling and gives no bound on Newton iterations.
+On the CPU branch, a machine with at
 least three logical processors uses CPU MT for $w\geq1{,}024$ or
 for $w\geq192$ and $p\geq2{,}048$. Other cases use CPU ST.
 All refinement routes use the numerical final correction in

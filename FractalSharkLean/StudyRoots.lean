@@ -276,17 +276,45 @@ def comparePasses (p b : ℕ) (mode : String) (a z : Array Pass) : IO Unit := do
         NewtonPublication.same x.d y.d && NewtonPublication.same x.h y.h do
       throw (IO.userError s!"{mode} changed numerical state at {p}/{b} pass {i}")
 
+/-- Audit fresh, full-width runs with room for four final guard words. Check
+the active width, arithmetic selection and every published endpoint without
+replaying millions of steps. The independent root certificate is separate. -/
+def traces (p b width : ℕ) (args : List String) : IO Unit := do
+  unless p > 0 && b > 0 && (width == 32 || width == 64) &&
+      !args.isEmpty && args.length % 2 == 0 do
+    throw (IO.userError "expected period, precision, MPIR word width and engine/directory pairs")
+  let mut prior : Array Pass := #[]
+  for i in [:args.length/2] do
+    let mode := args[2*i]!
+    let entries ← passes args[2*i+1]! mode p b width
+    if entries.size < 2 then throw (IO.userError "missing main or final pass")
+    let mut table := none
+    for h : j in [:entries.size] do
+      let e := entries[j]
+      let target := if j+1 == entries.size then b+128 else b
+      let expected := if mode == "auto" then
+          ColumnRouting.direct .newton e.active p (table != some e.active)
+        else mode == "direct"
+      unless e.bits == target && e.direct == expected do
+        throw (IO.userError s!"unexpected {mode} precision or routing at pass {j}")
+      if !e.direct then table := some e.active
+    if !prior.isEmpty then comparePasses p b mode prior entries
+    prior := entries
+    IO.println s!"{p}/{b} {mode} passes={entries.size} direct={(entries.filter (·.direct)).size}"
+
 -- Recompute the common disk on the fresh ST endpoint. A Global Auto
 -- selection that resolves to the CPU cannot be expected to emit GPU passes
 -- or follow the same trajectory. It must still isolate the same root.
-def compareEngines (direct ntt auto global : String) (p b : ℕ) : IO Unit := do
-  let gpu := ColumnRouting.gpu (ColumnRouting.words b) p true
+def compareEngines (direct global : String) (controls : List (String × String))
+    (p b workers : ℕ) : IO Unit := do
+  let gpu := ColumnRouting.gpu (ColumnRouting.words b) p workers true
   let stem := fun (dir : String) (device : Bool) =>
     s!"{dir}/{if device then "gpu" else "cpu"}-{p}-{b}.root"
   let (q,x,width) ← readRequest (stem direct true) p b
   let initial ← passes direct "direct" p b width
   let mut endpoints := [x]
-  for (dir,mode,device) in [(ntt,"ntt",true),(auto,"auto",true),(global,"auto",gpu)] do
+  let forced := controls.map (fun (dir,mode) => (dir,mode,true))
+  for (dir,mode,device) in forced ++ [(global,"auto",gpu)] do
     let (r,y,w) ← readRequest (stem dir device) p b
     unless width == w && q.radius == r.radius && NewtonPublication.same q.seed r.seed do
       throw (IO.userError s!"{dir} compared a different request")
@@ -308,7 +336,7 @@ def compareEngines (direct ntt auto global : String) (p b : ℕ) : IO Unit := do
     unless verify a || verify {a with norm := ⟨g.normUp,fun _ => le_rfl⟩} do
       throw (IO.userError s!"{p}/{b} failed common isolation or correction")
     checked := z :: checked
-  IO.println s!"{p}/{b} identical GPU passes={initial.size}, global GPU={gpu}, certified common root"
+  IO.println s!"{p}/{b} Direct passes={initial.size}, global GPU={gpu}, certified common root"
   (← IO.getStdout).flush
 
 -- Checkpoint coordinates are printed as signed digits with an implicit
@@ -456,6 +484,10 @@ def cpuWidths (answer sweep : String) : IO Unit := do
 end RootEvidence
 
 def main (args : List String) : IO Unit := do
+  if let "--traces" :: p :: b :: w :: rest := args then
+    let some [period,bits,width] := [p,b,w].mapM String.toNat?
+      | throw (IO.userError "invalid trace dimensions")
+    return ← RootEvidence.traces period bits width rest
   RootEvidence.controls
   if let "--resumes" :: p :: b :: fresh :: paths := args then
     let some n := p.toNat? | throw (IO.userError "period")
@@ -464,9 +496,19 @@ def main (args : List String) : IO Unit := do
   if let ["--cpu-widths",answer,sweep] := args then return ← RootEvidence.cpuWidths answer sweep
   if let ["--checkpoint-grid",path,period,bits] := args then
     return ← RootEvidence.checkpointGrid path period bits
-  if let ["--compare",direct,ntt,auto,global] := args then
+  if let "--compare" :: direct :: ntt :: auto :: global :: rest := args then
+    -- Existing four-arm captures were made with a CPU team. Any logical
+    -- processor count of three or more makes the same selection.
+    if rest.length > 1 then throw (IO.userError "expected at most one processor count")
+    let some workers := (rest.headD "3").toNat? | throw (IO.userError "invalid processor count")
     for (p,b) in [(43,512),(256,4096),(1024,8192),(16045,512),(16045,8192)] do
-      RootEvidence.compareEngines direct ntt auto global p b
+      RootEvidence.compareEngines direct global [(ntt,"ntt"),(auto,"auto")] p b workers
+    -- The extra global / Direct comparison includes real and complex
+    -- requests. Reject missing pairs rather than dropping a difficult root.
+    if !rest.isEmpty then
+      for (p,b) in [(1024,6144),(1024,7168),(1024,10240),(1024,12288),(1024,16384),
+                    (16045,6144),(16045,10240),(16045,12288)] do
+        RootEvidence.compareEngines direct global [] p b workers
     return
   if let "--passes" :: dir :: extra := args then
     let study := match extra.head? with

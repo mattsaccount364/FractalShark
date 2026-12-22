@@ -2608,8 +2608,11 @@ records the selected engine. Direct passes do not consume or replace
 the prepared transform. The reader also accepts archived \code{passes1}
 records, whose engine attribution depends on the original run
 configuration. It checks rotation, completion, recorded certificate status,
-precision, chunk counts and nonoverlapping intervals. The
-\code{--paired} mode compares direct products with transforms. It
+precision, chunk counts and nonoverlapping intervals. For a numerical
+solve the runner also times an independent interval check against a
+fixed CPU center. The reported time to a verified root includes that
+check. The interactive solver retains its numerical stopping rule.
+The \code{--paired} mode compares direct products with transforms. It
 also accepts archived measurements of guarded and complete products.
 It uses one median per
 workload after warm-up, normalizes within a workload and weights the
@@ -3231,6 +3234,14 @@ The \code{--native} and \code{--publication} modes of
 including all cap crossings. They require 32 matched controls and up
 to 32 stratified escaping differences, taking all such differences
 when fewer remain. Identical planes still require the matched controls.
+To compare two table builders, \code{--gpu-builders} holds both the
+original and the disjoint validation coordinates fixed and checks that
+the LA~v2 control plane is unchanged. The separate \code{--gpu-changes}
+mode checks every pixel where the two LA~v3 planes disagree on reaching
+the cap. Only those pixels can change the number of cap errors. Two
+completed independent precision tiers must agree on the classification.
+The resulting difference in cap errors covers the frame, while errors
+in finite escape counts remain sample statistics.
 The \code{--transform} mode uses the same LA~v3 hierarchy with
 AT enabled and disabled. It separates samples where LA~v2 agrees
 with LA~v3, samples where they differ and unchanged controls.
@@ -3650,17 +3661,32 @@ last qualifying and first excluded lengths. The inequalities require
 separate validation on other devices. A transform choice alone gives
 no converse performance guarantee.
 
-For Feature Finder, \code{rounding} bounds the conversion of requested
-bits to words. The theorem \code{dispatch} proves that the division
-in \code{SelectBackend} implements the \(p w^2\) test in
-\cref{subsec:ff-inner-gpu} with its CUDA and capacity requirements.
+The processor choice precedes that arithmetic decision. For reference
+generation, \code{render\_dispatch} checks Auto selection in
+\code{ResolveAutoPerturbationAlg} (\cref{subsec:ref-orbit-pipeline}).
+If \(b\) is the estimated precision without reuse padding and \(t\)
+is the logical processor count, a compatible renderer with CUDA
+requires \(12{,}288\leq b\leq16{,}777{,}216\) and, when \(t\geq9\),
+also \(b\geq14{,}336\). The extra lower bound applies exactly when
+dynamic MT9 is the CPU alternative.
+
+For Feature Finder, \code{rounding} and \code{first\_word} check the
+conversion of requested bits to words. For a positive minimum \(m\),
+\(\lceil b/32\rceil\geq m\) holds exactly when \(b>32(m-1)\).
+The theorem \code{dispatch} proves that the division in
+\code{SelectBackend} implements the \(p w^2\) test in
+\cref{subsec:ff-inner-gpu} with the CUDA and capacity requirements
+and the higher minimum of 384 words when \(t\geq3\).
 \code{square\_fits} bounds the denominator by the 64-bit range, and
 \code{final\_width} accounts for the four guard words on a forced
 direct solve. \code{edges} checks the boundary examples, including
 the effect of table reuse. These are integer selection results.
-They assume the caller reports device availability, remaining work,
-and table ownership accurately. The stronger accuracy guarantee
-requires the independent checks of \cref{subsec:proof-stored-correction}.
+They assume the caller reports the precision, processor count, device
+availability, renderer compatibility, remaining work, and table ownership
+accurately. The thresholds are empirical. The proofs do not establish
+that the selected processor is faster on every input. The stronger
+accuracy guarantee requires the independent checks of
+\cref{subsec:proof-stored-correction}.
 
 \subsection{Verifying a corrected point before the last solver pass}
 \label{subsec:proof-two-disks}
@@ -3942,10 +3968,14 @@ specific to a certified comparison.
 
 The \code{--compare} mode of \code{StudyRoots.lean} checks the
 requested and recorded arithmetic in the Direct, NTT, GPU Auto
-and global Auto traces. It checks pass data separately from the
-common CPU root evidence. A CPU routing decision requires no GPU
-pass. The checks assume that the traces faithfully record the
-actual arithmetic, input and stored coordinate.
+and global Auto traces. The four-directory invocation assumes at least
+three logical processors. Supplying the processor count also checks
+the extra Direct and global Auto cases across the CPU transition.
+The \code{--traces} mode checks the requested and guarded widths,
+the product choice, and equality of corresponding GPU pass data.
+A CPU routing decision requires no GPU pass. These checks assume that
+the traces faithfully record the arithmetic, input and stored coordinate.
+They are separate from the common CPU root certificate.
 
 \subsection{A bounded numerical refinement for interactive use}
 \label{subsec:proof-interactive-newton}
@@ -8553,8 +8583,12 @@ The \code{CudaLA\_4kView} cases in the CUDA runner compare
 \(3840\times2160\) pixels at one sample per pixel.
 \code{StudyPair.lean} takes the output directory and view number,
 checks the alternating launch order, row and warp counts, compares
-the recorded handoffs and replays sampled transitions. The optional
-\code{trials} argument selects the candidate timing files and, when
+the recorded handoffs and replays sampled transitions. In place of a
+view number, \code{frames} checks the native four-view timing rotation.
+It separates the first preparation from subsequent renders and computes
+the median combined time after summing each frame's two intervals.
+For a single view, the optional \code{trials} argument selects the
+candidate timing files and, when
 present, the additional escape and rebase records. The latter come
 from at most 512 scalar attempts per sampled handoff. The runner
 checks the complete count buffer against the unchanged walker on

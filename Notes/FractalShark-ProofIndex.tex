@@ -1449,9 +1449,11 @@ executable entry points.
   \Cref{subsec:proof-column-routing}. \code{GPU.Research.ColumnRouting}
   proves \code{eligible}, \code{price\_width}, \code{threshold},
   \code{fresh\_wins} and \code{reused} for the prelaunch product choice
-  and its conditional cost. \code{rounding}, \code{dispatch},
-  \code{square\_fits}, \code{final\_width} and \code{edges} check the
-  solver thresholds, word capacity and boundary cases. The executable
+  and its conditional cost. \code{render\_dispatch} checks the unpadded
+  reference threshold with and without dynamic MT9. \code{rounding},
+  \code{first\_word}, \code{dispatch}, \code{square\_fits},
+  \code{final\_width} and \code{edges} check the Newton worker and
+  precision thresholds, word capacity and boundary cases. The executable
   \code{StudyColumns.lean} checks the price hypotheses.
 
 \item[Host certificate arithmetic.]

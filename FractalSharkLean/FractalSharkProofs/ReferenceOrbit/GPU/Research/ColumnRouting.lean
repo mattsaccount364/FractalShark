@@ -76,8 +76,21 @@ theorem reused (s : Solver) (w n : ℕ) :
     direct s w n false = true ↔ 129 ≤ w ∧ w ≤ 4096 ∧ w ≤ sustained s := by
   simp [direct, and_assoc]
 
-/-- The solver first decides between host and device using the
-requested width, independently of the adaptive endpoint widths. -/
+/-- Processor choice for an unpadded rendering request. By this width
+the CPU branch can run dynamic MT9 whenever nine processors are available.
+The GPU product quote above uses the separate, rounded working width. -/
+def renderGpu (bits threads : ℕ) (available compatible : Bool) : Bool :=
+  available && compatible &&
+    decide ((if 9 ≤ threads then 448 else 384) * 32 ≤ bits ∧ bits ≤ 524288 * 32)
+
+theorem render_dispatch (b t : ℕ) (a c : Bool) :
+    renderGpu b t a c = true ↔ a = true ∧ c = true ∧
+      12288 ≤ b ∧ b ≤ 16777216 ∧ (9 ≤ t → 14336 ≤ b) := by
+  simp only [renderGpu, Bool.and_eq_true, decide_eq_true_eq]
+  split <;> simp only [and_assoc] <;> grind
+
+/-- Global Feature Finder Auto uses requested words, before the final
+correction adds guard words. The CPU worker team needs three processors. -/
 def words (bits : ℕ) := bits / 32 + if bits % 32 = 0 then 0 else 1
 
 theorem rounding (bits : ℕ) :
@@ -85,12 +98,12 @@ theorem rounding (bits : ℕ) :
   unfold words
   split <;> omega
 
-def gpu (w p : ℕ) (available : Bool) : Bool :=
-  available && decide (192 ≤ w ∧ w ≤ 524288) &&
+def gpu (w p threads : ℕ) (available : Bool) : Bool :=
+  available && decide ((if 3 ≤ threads then 384 else 192) ≤ w ∧ w ≤ 524288) &&
     decide ((32000000 - 1) / (w*w) < p)
 
-theorem dispatch (w p : ℕ) (ready : Bool) :
-    gpu w p ready = true ↔ ready = true ∧ 192 ≤ w ∧ w ≤ 524288 ∧
+theorem dispatch (w p t : ℕ) (ready : Bool) :
+    gpu w p t ready = true ↔ ready = true ∧ 192 ≤ w ∧ (3 ≤ t → 384 ≤ w) ∧ w ≤ 524288 ∧
       32000000 ≤ p * (w*w) := by
   simp only [gpu, Bool.and_eq_true, decide_eq_true_eq]
   by_cases low : 192 ≤ w
@@ -98,7 +111,15 @@ theorem dispatch (w p : ℕ) (ready : Bool) :
     rw [Nat.div_lt_iff_lt_mul (Nat.mul_pos pos pos)]
     have bound : 32000000 - 1 < p * (w*w) ↔ 32000000 ≤ p * (w*w) := by omega
     simp only [bound, and_assoc]
-  · simp [low]
+    split <;> grind
+  · split <;> grind
+
+/-- First qualifying bit of a partly occupied word. Newton rounds
+upward before the test, while rendering compares the estimated bits. -/
+theorem first_word (bits width : ℕ) (h : 0 < width) :
+    width ≤ words bits ↔ (width - 1)*32 < bits := by
+  have := rounding bits
+  omega
 
 theorem square_fits (w : ℕ) (capacity : w ≤ 524288) : w*w < 2^64 :=
   lt_of_le_of_lt (Nat.mul_le_mul capacity capacity) (by decide)
@@ -117,7 +138,12 @@ theorem edges :
     direct .render 4096 1346 true = true ∧ direct .render 4096 1347 true = false ∧
     direct .newton 4096 434 true = true ∧ direct .newton 4096 435 true = false ∧
     direct .render 4097 1 true = false ∧
-    gpu 191 (2^64-1) true = false ∧ gpu 200 799 true = false ∧
-    gpu 200 800 true = true ∧ gpu 524288 1 false = false := by decide +kernel
+    renderGpu 12288 8 true true = true ∧ renderGpu 14335 9 true true = false ∧
+    renderGpu 14336 9 true true = true ∧ renderGpu 14336 9 true false = false ∧
+    gpu 191 (2^64-1) 2 true = false ∧ gpu 200 799 2 true = false ∧
+    gpu 200 800 2 true = true ∧ gpu 200 800 3 true = false ∧
+    gpu (words 12256) 2048 3 true = false ∧ gpu (words 12257) 2048 3 true = true ∧
+    gpu 400 199 3 true = false ∧ gpu 400 200 3 true = true ∧
+    gpu 524288 1 3 false = false := by decide +kernel
 
 end FractalSharkProofs.ReferenceOrbit.GPU.Research.ColumnRouting

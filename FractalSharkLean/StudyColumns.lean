@@ -302,7 +302,22 @@ def kernel (rows : Rows) : IO Groups := do
 
   return groups
 
-def render (rows : Rows) (sustainedPanel : Bool) : IO Unit := do
+inductive OrbitPanel where
+  | crossover | sustained | steady | routing
+  deriving BEq
+
+/-- The steady panel uses a shorter rotation at large widths, where the
+dynamic CPU producer is the comparison. Require the independent second
+center and all the planned widths before reporting a crossover. -/
+def checkSteady (keys : Array (Nat × Nat × Nat)) : IO Unit := do
+  let low := [352,384,416].map fun w => (w*32,14,16384)
+  let main := [2240,2432,2560,2816,3072,4096].map fun w => (w*32,14,32768)
+  let second := [2432,2560,2816].map fun w => (w*32,11,32768)
+  let expected := low ++ main ++ second
+  requireThat (keys.size == expected.length+1 && expected.all keys.contains &&
+    keys.any (fun (b,v,n) => b > 0 && v == 5 && n == 20000)) "incomplete steady panel"
+
+def render (rows : Rows) (panel : OrbitPanel) : IO Unit := do
   requireThat (!rows.isEmpty) "missing orbit runs"
   let width := rows[0]!.size
   requireThat (width == 17 || width == 18) "unknown orbit table"
@@ -316,11 +331,17 @@ def render (rows : Rows) (sustainedPanel : Bool) : IO Unit := do
     let key := fun (x,y,z) => [x,y,z]
     compare (key a) (key b) == Ordering.lt)
   requireThat (!keys.isEmpty) "missing published orbits"
+  if panel == .steady then checkSteady keys
+  if panel == .routing then
+    requireThat (keys.size == 10 && [11,14].all fun v =>
+      [384,416,448,480,512].all fun w => keys.contains (32*w,v,16384)) "incomplete Auto comparison"
   IO.println "limbs view requested backends median-us direct-wins"
   for k in keys do
     let (bits,v,limit) := k
     let all := groups[k]!
-    let names := if sustainedPanel then #["mt9","ntt"]
+    let names := if panel == .sustained then #["mt9","ntt"]
+      else if panel == .routing then #["st","mt3","mt9","ntt","direct","auto"]
+      else if panel == .steady && limit == 32768 then #["mt9","ntt","direct"]
       else if bits > 4096*32 then #["st","mt3","mt9","ntt"]
       else if width == 18 then #["st","mt3","mt9","ntt","direct","guarded"]
       else #["st","mt3","mt9","ntt","direct"]
@@ -334,7 +355,12 @@ def render (rows : Rows) (sustainedPanel : Bool) : IO Unit := do
       requireThat (r[2]! == toString trial && r[3]! == toString rank &&
         r[4]! == names[(rank+trial)%names.size]!) "invalid orbit rotation"
       requireThat (r[7]! == first[7]! && r[8]! == first[8]!) "unequal length or period"
-      if sustainedPanel then
+      if panel == .routing then
+        requireThat (r[5]! == first[5]!) "Auto selected different arithmetic within a rotation"
+      if panel == .steady || panel == .routing then
+        -- Count the initial zero on the natural escape and every fixed prefix.
+        requireThat ((← nat r[7]!) == (if v == 5 then 16046 else limit+1)) "incomplete steady orbit"
+      if panel == .sustained || panel == .routing || (panel == .steady && v != 5) then
         let period ← nat r[8]!
         let entries ← nat r[7]!
         requireThat ((entries == limit + 1 && period == 0) ||
@@ -356,7 +382,9 @@ def render (rows : Rows) (sustainedPanel : Bool) : IO Unit := do
           nat row[15]!
         if elapsed[4]! < min elapsed[0]! (min elapsed[1]! elapsed[2]!) then wins := wins+1
     IO.println s!"{bits/32} {v} {limit} {names} {times} {if names.size ≥ 5 then toString wins else "-"}"
-    if sustainedPanel then
+    if panel == .routing then
+      IO.println s!"  Auto generator {first[5]!}"
+    if panel == .sustained then
       let cpu ← (g.filter (fun r => r[4]! == "mt9")).mapM (fun r => nat r[15]!)
       let gpu ← (g.filter (fun r => r[4]! == "ntt")).mapM (fun r => nat r[15]!)
       IO.println s!"MT9/NTT ×1000 {1000 * median cpu / median gpu}, entries {first[7]!}, period {first[8]!}"
@@ -454,6 +482,10 @@ def main (args : List String) : IO Unit := do
     else if input[0]!.startsWith "view storage active limit trial eligibleBits" then
       StudyColumns.packing rows
     else if input[0]!.startsWith "view requested trial rank" then
-      StudyColumns.render rows (path.endsWith "orbit-sustained.txt")
+      let panel : StudyColumns.OrbitPanel :=
+        if path.endsWith "orbit-sustained.txt" then .sustained
+        else if path.endsWith "orbit-routing.txt" then .routing
+        else if path.endsWith "orbit-steady.txt" then .steady else .crossover
+      StudyColumns.render rows panel
     else throw (IO.userError "unknown report layout")
   if files.size == 2 then StudyColumns.against files[0]! files[1]!

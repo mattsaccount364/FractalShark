@@ -223,8 +223,9 @@ the minimum precision margin and excluding reuse padding. It selects
 $4{,}095$ bits, and \code{MTPeriodicity3\-PerturbMTHigh\-MTMed3} from $4{,}096$
 through $8{,}191$ bits. From $8{,}192$ bits, the CPU branch selects
 dynamic MT9 when at least nine logical processors are
-available. Otherwise it selects MT3. From $12{,}288$ bits, eligible GPU reference
-generation takes priority independently of the logical processor count.
+available. Otherwise it selects MT3. Dynamic MT9 can reduce the multiplication
+width over a long prefix, so eligible GPU generation takes priority from
+$14{,}336$ estimated bits when MT9 is available and from $12{,}288$ bits otherwise.
 Eligibility and capacity limits appear in \cref{subsec:ref-orbit-pipeline}.
 
 \paragraph{A simple cost model.}

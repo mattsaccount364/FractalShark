@@ -5322,16 +5322,16 @@ inline constexpr std::array<GoldenChecksum, 2583> GoldenChecksums{{
      "edbdf54e3a370ec6"},
     {"RenderGolden_Basic_GpuHDRx2x32PerturbedLAv3_View11_Bits32_Store0_Ref2_AA1_Step1_Comp20_LA0_"
      "Threads1_Load0",
-     "709cfdbc2a245ce5"},
+     "ae6b15481100e32e"},
     {"RenderGolden_Basic_GpuHDRx2x32PerturbedLAv3_View11_Bits32_Store2_Ref2_AA1_Step1_Comp20_LA0_"
      "Threads1_Load0",
-     "709cfdbc2a245ce5"},
+     "ae6b15481100e32e"},
     {"RenderGolden_Basic_GpuHDRx2x32PerturbedLAv3_View11_Bits64_Store0_Ref2_AA1_Step1_Comp20_LA0_"
      "Threads1_Load0",
-     "709cfdbc2a245ce5"},
+     "ae6b15481100e32e"},
     {"RenderGolden_Basic_GpuHDRx2x32PerturbedLAv3_View11_Bits64_Store2_Ref2_AA1_Step1_Comp20_LA0_"
      "Threads1_Load0",
-     "709cfdbc2a245ce5"},
+     "ae6b15481100e32e"},
     {"RenderGolden_Basic_GpuHDRx2x32PerturbedRCLAv3_View0_Bits32_Store0_Ref2_AA1_Step1_Comp20_LA0_"
      "Threads1_Load0",
      "edbdf54e3a370ec6"},

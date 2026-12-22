@@ -60,8 +60,12 @@ constexpr uint64_t AutoReusePrecisionBits = 4'096;
 constexpr uint64_t AutoKaratsubaPrecisionBits = 8'192;
 // MT9 spins eight product workers while the calling thread computes the ninth product.
 constexpr size_t AutoKaratsubaMinimumLogicalProcessors = 9;
-constexpr uint64_t AutoGpuPrecisionBits = HpShark::Columns::Policy::AutoMinimumBits;
 constexpr uint64_t GpuReferenceLimbBits = 32;
+// Dynamic MT9 can skip enough low words to beat Direct for longer
+// prefixes in the first part of the GPU range. The two become close
+// on shorter prefixes around 448 words. MT3 crosses over earlier.
+constexpr uint64_t AutoGpuPrecisionBits = HpShark::Columns::Policy::AutoMinimumBits;
+constexpr uint64_t AutoGpuWithMt9Bits = 448 * GpuReferenceLimbBits;
 constexpr uint64_t AutoGpuMaximumPrecisionBits =
     static_cast<uint64_t>(MaxSupportedLimbCount) * GpuReferenceLimbBits;
 
@@ -3696,14 +3700,15 @@ RefOrbitCalc::ResolveAutoPerturbationAlg(uint64_t precisionBits,
     }
     // RoundToSupportedLimbCount saturates at the largest GPU bucket. Avoid silently
     // lowering requested precision when Auto exceeds that storage capacity.
-    if (precisionBits >= AutoGpuPrecisionBits && precisionBits <= AutoGpuMaximumPrecisionBits &&
-        gpuAvailable && AutoGpuReferenceCompatible[static_cast<size_t>(renderAlgorithm.Algorithm)]) {
+    const bool mt9Available = logicalProcessorCount >= AutoKaratsubaMinimumLogicalProcessors;
+    const uint64_t gpuMinimum = mt9Available ? AutoGpuWithMt9Bits : AutoGpuPrecisionBits;
+    if (precisionBits >= gpuMinimum && precisionBits <= AutoGpuMaximumPrecisionBits && gpuAvailable &&
+        AutoGpuReferenceCompatible[static_cast<size_t>(renderAlgorithm.Algorithm)]) {
         return PerturbationAlg::GPU;
     }
 
-    // Keep eligible GPU generation independent of CPU capacity. Unknown counts (zero)
-    // also use MT3, avoiding nine polling threads when Auto cannot establish capacity.
-    if (logicalProcessorCount < AutoKaratsubaMinimumLogicalProcessors) {
+    // Unknown capacity also uses MT3 to avoid nine polling threads.
+    if (!mt9Available) {
         return PerturbationAlg::MTPeriodicity3;
     }
     return PerturbationAlg::MTPeriodicity9KaratsubaDynamicPrecision;
@@ -3722,8 +3727,9 @@ RefOrbitCalc::GetAutoPerturbationPolicyDescription()
            << "                      >=" << AutoKaratsubaPrecisionBits
            << ": MTPeriodicity9KaratsubaDynamicPrecision with at least "
            << AutoKaratsubaMinimumLogicalProcessors << " logical processors; otherwise MTPeriodicity3\n"
-           << "                      " << AutoGpuPrecisionBits << '-' << AutoGpuMaximumPrecisionBits
-           << ": eligible GPU reference generation takes priority\n"
+           << "                    GPU priority starts at " << AutoGpuWithMt9Bits
+           << " bits with MT9 available or " << AutoGpuPrecisionBits << " bits otherwise,\n"
+           << "                    up to " << AutoGpuMaximumPrecisionBits << " bits inclusive.\n"
            << "                    GPU eligibility requires working CUDA and a compatible HDR format\n"
            << "                    GPU Direct through "
            << HpShark::Columns::Policy::Render.SustainedWords << " active 32-bit limbs. Up to "

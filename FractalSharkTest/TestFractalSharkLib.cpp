@@ -29,6 +29,7 @@
 #include "WPngImage/lodepng.h"
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <bit>
 #include <chrono>
@@ -1582,7 +1583,60 @@ CheckGpuOrbitEndpointMatchesMpirAfterResume()
     }
 }
 
+// Cancel at the first published chunk boundary. The exact period-two
+// trajectory at c=-1 lets us check all six endpoint coordinates after
+// the other engine consumes the partial state and a short final chunk.
+void
+CheckGpuCancelledEndpoint()
+{
+    constexpr mp_bitcnt_t bits = 256;
+    constexpr uint64_t checkpoint = HpShark::NewtonCheckpointIterations;
+    constexpr uint64_t target = checkpoint + 3;
+    MPIRPrecision precision{bits};
+    AbortMonitor abort{false};
+    ScopedMpfComplex c{bits}, z{bits}, slope{bits};
+    SetComplex(c.Value, -1, 0);
+    HDRFloat<double> qReal, qImag;
+    const auto stop =
+        +[](uint64_t, void *context) { static_cast<AbortMonitor *>(context)->SetStopCalculating(true); };
+    const auto check = [&](int expectedZ, int expectedSlope, int expectedQ) {
+        ASSERT_EQ(mpf_cmp_si(z.Value.re, expectedZ), 0);
+        ASSERT_EQ(mpf_cmp_ui(z.Value.im, 0), 0);
+        ASSERT_EQ(mpf_cmp_si(slope.Value.re, expectedSlope), 0);
+        ASSERT_EQ(mpf_cmp_ui(slope.Value.im, 0), 0);
+        ASSERT_EQ(qReal.toDouble(), static_cast<double>(expectedQ));
+        ASSERT_EQ(qImag.toDouble(), 0.0);
+    };
+    for (const auto &[first, second] :
+         {std::pair{NRInnerLoopBackend::GpuDirect, NRInnerLoopBackend::GpuNtt},
+          std::pair{NRInnerLoopBackend::GpuNtt, NRInnerLoopBackend::GpuDirect}}) {
+        const auto completed = EvaluateCriticalOrbitAndDerivs(
+            first, c.Value, target, z.Value, slope.Value, qReal, qImag, bits, bits, 0, stop, &abort);
+        const bool cancelled = AbortMonitor::GetStopCalculatingGlobal();
+        abort.ResetStopCalculating();
+        ASSERT_TRUE(cancelled);
+        ASSERT_EQ(completed, checkpoint);
+        check(0, -1, -2);
+        ASSERT_EQ(EvaluateCriticalOrbitAndDerivs(second,
+                                                 c.Value,
+                                                 target,
+                                                 z.Value,
+                                                 slope.Value,
+                                                 qReal,
+                                                 qImag,
+                                                 bits,
+                                                 bits,
+                                                 completed,
+                                                 nullptr,
+                                                 nullptr),
+                  target);
+        check(-1, 1, 2);
+    }
+}
+
 const bool registeredGpuEndpoint = [] {
+    TestFramework::RegisterCase(
+        "GpuReferenceEndpoint_CancelAndSwitch", CheckGpuCancelledEndpoint, true, "", false);
     TestFramework::RegisterCase("GpuReferenceEndpoint_MpirAgreementAfterResume",
                                 CheckGpuOrbitEndpointMatchesMpirAfterResume,
                                 true,
@@ -1653,6 +1707,81 @@ CheckGpuFeatureFinderRefinesPeriodTwo(NRInnerLoopBackend method)
         restored, method, true, NRCheckpointSavePolicy::PreserveExisting));
     ASSERT_TRUE(restored.GetFoundX() == feature.GetFoundX());
     ASSERT_TRUE(restored.GetFoundY() == feature.GetFoundY());
+
+    // Reopen the final pass on a different engine with z1=c and dz1/dc=1.
+    // Prove that the guarded checkpoint really supplied the first iteration,
+    // since silently replaying from zero produces the same exact root here.
+    constexpr auto guarded = Precision + 4 * 32;
+    std::ifstream complete{"nr_checkpoint.txt"};
+    std::string line, partial;
+    while (std::getline(complete, line)) {
+        if (line.starts_with("phase:"))
+            line = "phase: final";
+        else if (line.starts_with("innerIteration:"))
+            line = "innerIteration: 1";
+        else if (line.starts_with("activePrecisionBits:"))
+            line = "activePrecisionBits: " + std::to_string(guarded);
+        else if (line.starts_with("z_re:"))
+            line = "z_re: 1 -1";
+        else if (line.starts_with("dzdc_re:"))
+            line = "dzdc_re: 1 1";
+        else if (line.starts_with("d2r:"))
+            line = "d2r: 0 0";
+        partial += line + '\n';
+    }
+    ASSERT_TRUE(complete.eof());
+    complete.close();
+    std::ofstream output{"nr_checkpoint.txt"};
+    output << partial;
+    output.close();
+    ASSERT_TRUE(output.good());
+    class FinalPass final : public FractalShark::ScopedNewtonStudy {
+    public:
+        unsigned m_Passes{};
+        void
+        Record(const HpShark::NewtonPassMeasurements &sample,
+               uint64_t,
+               uint64_t bits,
+               uint32_t,
+               uint32_t,
+               uint64_t start,
+               uint64_t completed,
+               const mpf_complex &,
+               const mpf_complex &,
+               const mpf_complex &,
+               const HDRFloat<double> &,
+               const HDRFloat<double> &) override
+        {
+            ASSERT_EQ(start, 1u);
+            ASSERT_EQ(completed, 2u);
+            ASSERT_TRUE(bits == guarded);
+            ASSERT_EQ(sample.Chunks, 1u);
+            ++m_Passes;
+        }
+    } trace;
+    const auto consumer = method == NRInnerLoopBackend::GpuDirect ? NRInnerLoopBackend::GpuNtt
+                                                                  : NRInnerLoopBackend::GpuDirect;
+    // Match the menu path exactly. Squaring the original in-memory radius
+    // can differ in guard bits from reading its serialized square. That
+    // constitutes a different search key and correctly starts a new solve.
+    NRCheckpointData checkpoint{};
+    ASSERT_TRUE(ReadFullNRCheckpoint(checkpoint));
+    ASSERT_TRUE(checkpoint.phase == NRCheckpointPhase::Final && checkpoint.innerIteration == 1);
+    ASSERT_EQ(checkpoint.diag.activePrecisionBits, guarded);
+    FeatureSummary resumed{
+        checkpoint.cand_re, checkpoint.cand_im, checkpoint.intrinsicRadius, FeatureFinderMode::PT};
+    resumed.SetCandidate(checkpoint.cand_re,
+                         checkpoint.cand_im,
+                         checkpoint.period,
+                         HDRFloat<double>{},
+                         checkpoint.sqrRadius,
+                         checkpoint.scaleExp2,
+                         checkpoint.coord_prec);
+    ASSERT_TRUE(
+        finder.RefinePeriodicPoint_HighPrecision(resumed, consumer, true, NRCheckpointSavePolicy::Save));
+    ASSERT_EQ(trace.m_Passes, 1u);
+    ASSERT_TRUE(resumed.GetFoundX() == feature.GetFoundX());
+    ASSERT_TRUE(resumed.GetFoundY() == feature.GetFoundY());
 }
 
 void
@@ -2067,22 +2196,7 @@ CheckNewtonRefinementStudy(NRInnerLoopBackend backend)
             ASSERT_EQ(feature.GetPeriod(), period);
             mpf_set(point.re, feature.GetFoundX().backend());
             mpf_set(point.im, feature.GetFoundY().backend());
-            if (evidence || !expanded)
-                return;
-
-            // Time only the public solve, including its guarded correction.
-            // The independent test certificate runs outside this interval.
-            const auto elapsed = solved - start;
-            const std::chrono::steady_clock::duration check{};
-            FractalSharkLog::LogLine(__FILE__, __LINE__)
-                << "Refinement period=" << period << " bits=" << bits
-                << " backend=" << static_cast<int>(method) << " success=" << ok << " elapsed_ms="
-                << std::chrono::duration_cast<std::chrono::milliseconds>(elapsed).count()
-                << " solver_us="
-                << std::chrono::duration_cast<std::chrono::microseconds>(elapsed).count()
-                << " additional_check_us="
-                << std::chrono::duration_cast<std::chrono::microseconds>(check).count() << " total_us="
-                << std::chrono::duration_cast<std::chrono::microseconds>(elapsed + check).count();
+            return solved - start;
         };
         if (evidence) {
             // Global Auto is a per-candidate decision. A valid CPU solve
@@ -2119,29 +2233,38 @@ CheckNewtonRefinementStudy(NRInnerLoopBackend backend)
             return;
         }
         if (compareBackends) {
-            ScopedMpfComplex multi{bits};
+            // Use the same disk for the entire rotation. Preparing its fixed
+            // center is test setup. Every measured result, including CpuST,
+            // pays for its own independent interval check, outside the solver.
+            run(NRInnerLoopBackend::CpuST, cpu.Value);
+            ScopedMpfComplex origin{bits};
+            mpf_set(origin.Value.re, x.backend());
+            mpf_set(origin.Value.im, y.backend());
+            const HighPrecision square = radius * radius;
+            const auto timed = [&](NRInnerLoopBackend method) {
+                const auto elapsed = run(method, proposal.Value);
+                const auto start = std::chrono::steady_clock::now();
+                const auto verdict = FractalShark::Newton::VerifyRecoveryPair(
+                    proposal.Value, cpu.Value, origin.Value, period, bits, square.backend(), nullptr);
+                const auto check = std::chrono::steady_clock::now() - start;
+                ASSERT_TRUE(verdict == FractalShark::Newton::Certificate::Verified);
+                const auto micros = [](auto interval) {
+                    return std::chrono::duration_cast<std::chrono::microseconds>(interval).count();
+                };
+                FractalSharkLog::LogLine(__FILE__, __LINE__)
+                    << "Refinement period=" << period << " bits=" << bits
+                    << " backend=" << static_cast<int>(method)
+                    << " success=1 solver_us=" << micros(elapsed)
+                    << " additional_check_us=" << micros(check)
+                    << " total_us=" << micros(elapsed + check);
+            };
             // Trial zero warms all paths. Rotate the remaining three trials so every
             // backend sees the same number of first, middle and last positions.
-            constexpr unsigned methods = 3;
-            for (unsigned trial = 0; trial <= methods; ++trial) {
+            const std::array methods{backend, NRInnerLoopBackend::CpuST, NRInnerLoopBackend::CpuMT};
+            for (size_t trial = 0; trial <= methods.size(); ++trial) {
                 FractalSharkLog::LogLine(__FILE__, __LINE__) << "Refinement trial=" << trial;
-                for (unsigned index = 0; index < methods; ++index) {
-                    switch ((trial + index) % methods) {
-                        case 0:
-                            run(backend, proposal.Value);
-                            break;
-                        case 1:
-                            run(NRInnerLoopBackend::CpuST, cpu.Value);
-                            break;
-                        case 2:
-                            run(NRInnerLoopBackend::CpuMT, multi.Value);
-                            break;
-                    }
-                }
-                for (const auto *other : {&cpu.Value, &multi.Value})
-                    ASSERT_TRUE(
-                        FractalShark::Newton::Verify(proposal.Value, *other, period, bits, nullptr) ==
-                        FractalShark::Newton::Certificate::Verified);
+                for (size_t index = 0; index < methods.size(); ++index)
+                    timed(methods[(trial + index) % methods.size()]);
             }
             return;
         }
@@ -2189,14 +2312,23 @@ CheckNewtonRefinementStudy(NRInnerLoopBackend backend)
         for (const auto goal : {firstGoal, secondGoal})
             compare(43, goal, "-0.7431325047313953", "0.1317911288697174", "1e-12", -40);
         compare(1024, firstGoal, "-1.40115478254661784121861253772186469868", "0", "1e-28", -93);
-        if (backend == NRInnerLoopBackend::GPU) {
-            compare(1024, 90'112, "-1.4011547825466178412186125", "0", "1e-23", -76);
-            compare(1024, 98'304, "-1.40115478254661784121861254", "0", "1e-23", -76);
-        }
+        // Both forced engines must cover the same two widths as GPU Auto
+        // to measure the table setup / sustained arithmetic crossover.
+        compare(1024, 90'112, "-1.4011547825466178412186125", "0", "1e-23", -76);
+        compare(1024, 98'304, "-1.40115478254661784121861254", "0", "1e-23", -76);
         return;
     }
+    // Direct and global Auto bracket the host/device decision. Test
+    // both a real and a complex center, since the CPU cost can differ
+    // even at the same requested precision. The forced NTT and GPU Auto
+    // controls still run the common panel and the wide comparison.
+    const bool hostCrossover =
+        expanded && (backend == NRInnerLoopBackend::GpuDirect || backend == NRInnerLoopBackend::Auto);
     if (expanded || !compareBackends) {
-        compare(1024, 8192, "-1.40115478254661784121861253772186469868", "0", "1e-28", -93);
+        for (const mp_bitcnt_t bits : {6144u, 7168u, 8192u, 10'240u, 12'288u, 16'384u}) {
+            if (bits == 8192 || hostCrossover)
+                compare(1024, bits, "-1.40115478254661784121861253772186469868", "0", "1e-28", -93);
+        }
         if (!expanded)
             return;
         if (!compareBackends) {
@@ -2209,8 +2341,8 @@ CheckNewtonRefinementStudy(NRInnerLoopBackend backend)
         compare(43, 8192, "-0.7431325047313953", "0.1317911288697174", "1e-12", -40);
         return;
     }
-    for (const mp_bitcnt_t bits : {512u, 8192u}) {
-        if (!expanded && bits == 512)
+    for (const mp_bitcnt_t bits : {512u, 6144u, 8192u, 10'240u, 12'288u}) {
+        if (bits != 8192 && !(bits == 512 ? expanded : hostCrossover))
             continue;
         compare(16045,
                 bits,
@@ -2417,13 +2549,13 @@ ReadStudyCheckpoint(const std::filesystem::path &path, NRCheckpointData &data)
 // Preserve the raw dyadic coordinates. Decimal checkpoint serialization
 // can change guard bits and is tested separately by the menu resume path.
 void
-WriteCpuAnswer(const std::filesystem::path &directory,
-               const NRCheckpointData &source,
-               const FeatureSummary &feature)
+WriteNewtonAnswer(const std::filesystem::path &path,
+                  const NRCheckpointData &source,
+                  const FeatureSummary &feature)
 {
     ASSERT_TRUE(feature.IsRefined());
     ASSERT_EQ(feature.GetPeriod(), source.period);
-    std::ofstream answer{directory / "cpu-answer.txt"};
+    std::ofstream answer{path};
     answer << source.period << ' ' << source.coord_prec << '\n';
     WriteNewtonScalar(answer, source.cand_re.backend());
     WriteNewtonScalar(answer, source.cand_im.backend());
@@ -2433,9 +2565,12 @@ WriteCpuAnswer(const std::filesystem::path &directory,
     answer.close();
     ASSERT_TRUE(answer.good());
 }
-} // namespace
 
-TEST(NewtonCheckpoint_SolveSeed)
+// A saved main or complete checkpoint supplies only the original search geometry.
+// Never resume its iterate. Global Auto with GPU availability disabled is the CPU
+// control. GPU Auto must choose between the two device engines for every pass.
+void
+SolveNewtonSeed(NRInnerLoopBackend requested)
 {
     const auto directory = NewtonSeedDirectory();
     if (directory.empty())
@@ -2445,9 +2580,11 @@ TEST(NewtonCheckpoint_SolveSeed)
     ReadStudyCheckpoint(directory / "study-seed.txt", source);
     const auto bits = source.coord_prec;
     MPIRPrecision precision{bits};
-    const auto backend = FractalShark::Newton::SelectBackend(
-        source.period, bits, false, Environment::LogicalProcessorCount());
-    ASSERT_FALSE(FractalShark::Newton::IsGpu(backend));
+    const bool gpu = FractalShark::Newton::IsGpu(requested);
+    const auto backend = gpu ? requested
+                             : FractalShark::Newton::SelectBackend(
+                                   source.period, bits, false, Environment::LogicalProcessorCount());
+    ASSERT_EQ(FractalShark::Newton::IsGpu(backend), gpu);
     const FeatureFinder<uint64_t, HDRFloat<double>, PerturbExtras::Disable> finder;
     FeatureSummary feature{
         source.cand_re, source.cand_im, source.intrinsicRadius, FeatureFinderMode::Direct};
@@ -2460,11 +2597,21 @@ TEST(NewtonCheckpoint_SolveSeed)
                          bits);
     feature.SetNumIterationsAtFind(source.numIterationsAtFind);
     ASSERT_FALSE(std::filesystem::exists("nr_checkpoint.txt"));
-    const auto start = std::chrono::steady_clock::now();
-    const auto solved =
-        finder.RefinePeriodicPoint_HighPrecision(feature, backend, false, NRCheckpointSavePolicy::Save);
-    const auto elapsed = std::chrono::steady_clock::now() - start;
-    ASSERT_TRUE(solved && feature.IsRefined());
+    const auto solve = [&] {
+        ASSERT_TRUE(finder.RefinePeriodicPoint_HighPrecision(
+            feature, backend, gpu, NRCheckpointSavePolicy::Save));
+        ASSERT_TRUE(feature.IsRefined());
+    };
+    std::chrono::steady_clock::duration elapsed{};
+    if (gpu) {
+        NewtonPassEvidence passes{directory, source.period, bits, backend};
+        solve();
+        passes.Finish();
+    } else {
+        const auto start = std::chrono::steady_clock::now();
+        solve();
+        elapsed = std::chrono::steady_clock::now() - start;
+    }
     ASSERT_EQ(feature.GetPeriod(), source.period);
     NRCheckpointData completed{};
     ASSERT_TRUE(ReadFullNRCheckpoint(completed));
@@ -2473,12 +2620,40 @@ TEST(NewtonCheckpoint_SolveSeed)
     ASSERT_EQ(completed.period, source.period);
     ASSERT_TRUE(completed.cand_re == source.cand_re && completed.cand_im == source.cand_im);
     ASSERT_TRUE(completed.sqrRadius == source.sqrRadius);
-    WriteCpuAnswer(directory, source, feature);
-    FractalSharkLog::LogLine(__FILE__, __LINE__)
-        << "Fresh CPU solve period=" << source.period << " bits=" << bits
-        << " backend=" << static_cast<int>(backend) << " iteration=" << completed.iteration
-        << " solver_us=" << std::chrono::duration_cast<std::chrono::microseconds>(elapsed).count();
+    WriteNewtonAnswer(directory / (gpu ? "gpu-answer.txt" : "cpu-answer.txt"), source, feature);
+    auto message = FractalSharkLog::LogLine(__FILE__, __LINE__);
+    message << (gpu ? "Fresh GPU" : "Fresh CPU") << " solve period=" << source.period << " bits=" << bits
+            << " backend=" << static_cast<int>(backend) << " iteration=" << completed.iteration;
+    if (!gpu)
+        message << " solver_us="
+                << std::chrono::duration_cast<std::chrono::microseconds>(elapsed).count();
 }
+
+// Keep a separate output directory per run so that replay never replaces the
+// raw CPU answer. Certification can proceed on the CPU after releasing CUDA.
+const bool registeredGpuSeeds = [] {
+    for (const auto &[name, backend] : {std::pair{"GpuNewtonSeed_Direct", NRInnerLoopBackend::GpuDirect},
+                                        std::pair{"GpuNewtonSeed_NTT", NRInnerLoopBackend::GpuNtt},
+                                        std::pair{"GpuNewtonSeed_Auto", NRInnerLoopBackend::GPU}}) {
+        TestFramework::RegisterCase(
+            name,
+            [name, backend] {
+                // General GPU runs do not carry an external checkpoint. An
+                // explicitly selected replay must never report an empty pass.
+                const auto &options = TestFramework::CurrentOptions();
+                if (std::ranges::find(options.Filters, name) != options.Filters.end())
+                    ASSERT_FALSE(NewtonSeedDirectory().empty());
+                SolveNewtonSeed(backend);
+            },
+            true,
+            "",
+            false);
+    }
+    return true;
+}();
+} // namespace
+
+TEST(NewtonCheckpoint_SolveSeed) { SolveNewtonSeed(NRInnerLoopBackend::Auto); }
 
 // A partial orbit exercises the application's real resume path. Keep
 // its timing out of the fresh-solve comparison even for identical seeds.
@@ -2505,10 +2680,36 @@ TEST(NewtonCheckpoint_ResumeSeed)
     ASSERT_EQ(completed.coord_prec, source.coord_prec);
     ASSERT_TRUE(completed.cand_re == source.cand_re && completed.cand_im == source.cand_im);
     ASSERT_TRUE(completed.sqrRadius == source.sqrRadius);
-    WriteCpuAnswer(directory, source, *search.GetFeatureSummaries().front());
+    WriteNewtonAnswer(directory / "cpu-answer.txt", source, *search.GetFeatureSummaries().front());
 }
 
-TEST(NewtonCheckpoint_CheckSeed)
+namespace {
+// The search radius squared can be of order 2^(-2P) with a P-bit significand.
+// Its raw limb shift then approaches -3P. Decode on the double-width grid.
+void
+ReadNewtonAnswer(const std::filesystem::path &path, const NRCheckpointData &source, mpf_complex &point)
+{
+    std::ifstream input{path};
+    uint64_t period{};
+    mp_bitcnt_t requested{};
+    ASSERT_TRUE(input >> period >> requested);
+    ASSERT_EQ(period, source.period);
+    ASSERT_EQ(requested, source.coord_prec);
+    ScopedMpfComplex seed{requested};
+    HighPrecision squared{HighPrecision::SetPrecision::True, 2 * requested};
+    ReadNewtonScalar(input, seed.Value.re);
+    ReadNewtonScalar(input, seed.Value.im);
+    ReadNewtonScalar(input, squared.backend());
+    ASSERT_EQ(mpf_cmp(seed.Value.re, source.cand_re.backend()), 0);
+    ASSERT_EQ(mpf_cmp(seed.Value.im, source.cand_im.backend()), 0);
+    ASSERT_TRUE(squared == source.sqrRadius);
+    ReadNewtonScalar(input, point.re);
+    ReadNewtonScalar(input, point.im);
+    ASSERT_TRUE((input >> std::ws).eof());
+}
+
+void
+CheckNewtonSeed(bool gpu)
 {
     const auto directory = NewtonSeedDirectory();
     if (directory.empty())
@@ -2525,40 +2726,41 @@ TEST(NewtonCheckpoint_CheckSeed)
     ASSERT_TRUE(known.cand_re == source.cand_re && known.cand_im == source.cand_im);
     ASSERT_TRUE(known.sqrRadius == source.sqrRadius);
 
-    std::ifstream input{directory / "cpu-answer.txt"};
-    uint64_t period{};
-    mp_bitcnt_t requested{};
-    ASSERT_TRUE(input >> period >> requested);
-    ASSERT_EQ(period, source.period);
-    ASSERT_EQ(requested, bits);
     ScopedMpfComplex seed{bits}, proposal{bits}, reference{bits};
-    // A radius squared can be of order 2^(-2P) with a P-bit
-    // significand. Its raw limb shift then approaches -3P. Decode
-    // on the double-width grid before checking exact equality.
-    HighPrecision squared{HighPrecision::SetPrecision::True, 2 * bits};
-    ReadNewtonScalar(input, seed.Value.re);
-    ReadNewtonScalar(input, seed.Value.im);
-    ReadNewtonScalar(input, squared.backend());
-    ASSERT_EQ(mpf_cmp(seed.Value.re, source.cand_re.backend()), 0);
-    ASSERT_EQ(mpf_cmp(seed.Value.im, source.cand_im.backend()), 0);
-    ASSERT_TRUE(squared == source.sqrRadius);
-    ReadNewtonScalar(input, proposal.Value.re);
-    ReadNewtonScalar(input, proposal.Value.im);
-    mpf_set(reference.Value.re, known.c_re.backend());
-    mpf_set(reference.Value.im, known.c_im.backend());
-    ASSERT_EQ(mpf_cmp(reference.Value.re, known.c_re.backend()), 0);
-    ASSERT_EQ(mpf_cmp(reference.Value.im, known.c_im.backend()), 0);
+    mpf_set(seed.Value.re, source.cand_re.backend());
+    mpf_set(seed.Value.im, source.cand_im.backend());
+    // The second argument to VerifyRecoveryPair sets the disk center. Both
+    // device engines must use the same exact CPU answer, including guard bits.
+    ReadNewtonAnswer(directory / "cpu-answer.txt", source, reference.Value);
+    if (gpu) {
+        ReadNewtonAnswer(directory / "gpu-answer.txt", source, proposal.Value);
+    } else {
+        mpf_set(proposal.Value.re, known.c_re.backend());
+        mpf_set(proposal.Value.im, known.c_im.backend());
+        ASSERT_EQ(mpf_cmp(proposal.Value.re, known.c_re.backend()), 0);
+        ASSERT_EQ(mpf_cmp(proposal.Value.im, known.c_im.backend()), 0);
+    }
     // One independent interval orbit encloses both centers on a common
     // disk, excludes proper divisors and checks both final corrections.
     const auto verdict =
-        FractalShark::Newton::VerifyRecoveryPair(reference.Value,
-                                                 proposal.Value,
+        FractalShark::Newton::VerifyRecoveryPair(proposal.Value,
+                                                 reference.Value,
                                                  seed.Value,
-                                                 period,
+                                                 source.period,
                                                  bits,
-                                                 squared.backend(),
+                                                 source.sqrRadius.backend(),
                                                  AbortMonitor::GetStopCalculatingGlobal);
     ASSERT_TRUE(verdict == FractalShark::Newton::Certificate::Verified);
+}
+} // namespace
+
+TEST(NewtonCheckpoint_CheckSeed) { CheckNewtonSeed(false); }
+TEST(NewtonCheckpoint_CheckGpuSeed)
+{
+    const auto &options = TestFramework::CurrentOptions();
+    if (std::ranges::find(options.Filters, "NewtonCheckpoint_CheckGpuSeed") != options.Filters.end())
+        ASSERT_FALSE(NewtonSeedDirectory().empty());
+    CheckNewtonSeed(true);
 }
 
 namespace {
@@ -2814,15 +3016,24 @@ TEST(OrbitDispatch_AutoAndForcedPaths)
         };
     expect(16'045, 512, true, 9, NRInnerLoopBackend::CpuST);
     expect(256, 4096, true, 9, NRInnerLoopBackend::CpuST);
-    expect(1024, 8192, true, 9, NRInnerLoopBackend::GPU);
+    expect(1024, 8192, true, 9, NRInnerLoopBackend::CpuST);
+    expect(16'045, 8192, true, 9, NRInnerLoopBackend::CpuMT);
+    expect(16'045, 8192, true, 2, NRInnerLoopBackend::GPU);
+    expect(2047, 12'256, true, 3, NRInnerLoopBackend::CpuST);
+    expect(2048, 12'256, true, 3, NRInnerLoopBackend::CpuMT);
+    expect(2048, 12'257, true, 3, NRInnerLoopBackend::GPU);
+    expect(2048, 6112, true, 2, NRInnerLoopBackend::CpuST);
+    expect(2048, 6113, true, 2, NRInnerLoopBackend::GPU);
     expect(16'045, 8192, false, 9, NRInnerLoopBackend::CpuMT);
     expect(16'045, 8192, false, 1, NRInnerLoopBackend::CpuST);
     expect(43, 49'152, true, 9, NRInnerLoopBackend::GPU);
     expect(UINT64_MAX, UINT64_MAX, true, 9, NRInnerLoopBackend::CpuMT);
-    // A width of 200 words needs exactly 800 iterations to reach the
-    // work threshold. Check a sub-word precision and both boundary cases.
-    expect(799, 6400, true, 9, NRInnerLoopBackend::CpuST);
-    expect(800, 6399, true, 9, NRInnerLoopBackend::GPU);
+    // Both floors obey the same work bound. At 200 and 400 words it
+    // takes exactly 800 and 200 steps respectively, including partial words.
+    expect(799, 6400, true, 2, NRInnerLoopBackend::CpuST);
+    expect(800, 6399, true, 2, NRInnerLoopBackend::GPU);
+    expect(199, 12'800, true, 3, NRInnerLoopBackend::CpuST);
+    expect(200, 12'799, true, 3, NRInnerLoopBackend::GPU);
 }
 
 TEST(NewtonCertificate_AutoWithoutCuda)

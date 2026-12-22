@@ -213,12 +213,10 @@ def heldOut (left right : ByteArray) (initial : Samples) (cap : Nat) : IO Sample
 /-- Check coverage of the actual 4K planes independently of the export.
 An overlap or a timeout only consumes a precision tier. Require two
 distinct completed tiers on every pixel, in the declared order. -/
-def readPanel (path planes : System.FilePath) (kind : Comparison)
-    (holdout : Option Samples) : IO Samples := do
+def checkPlanes (path planes : System.FilePath) (kind : Comparison)
+    (holdout : Option Samples) (left right : ByteArray) : IO Samples := do
   let spec ← setup kind
   let cap := spec.cap
-  let left ← IO.FS.readBinFile (planes / spec.left)
-  let right ← IO.FS.readBinFile (planes / spec.right)
   ensure (left.size == width*height*8 && right.size == left.size) "unexpected 4K layout"
   let expected ← match kind, holdout with
     | .transform v, none => some <$> transformSelection planes v cap spec.grid left right
@@ -294,6 +292,12 @@ def readPanel (path planes : System.FilePath) (kind : Comparison)
     selection left right confirmed cap
   IO.println s!"two completed checks per pixel, {overlaps} inconclusive passes"
   return confirmed
+
+def readPanel (path planes : System.FilePath) (kind : Comparison)
+    (holdout : Option Samples) : IO Samples := do
+  let spec ← setup kind
+  checkPlanes path planes kind holdout (← IO.FS.readBinFile (planes / spec.left))
+    (← IO.FS.readBinFile (planes / spec.right))
 
 def load (path planes : System.FilePath) (kind : Comparison) : IO Samples :=
   readPanel path planes kind none
@@ -1102,6 +1106,62 @@ def checkedPanel (view : Nat) (planes oracle reserve : System.FilePath) :
   ensure (fresh.toList.all (fun (i,_) => !original.contains i)) "repeated validation pixel"
   return (original,fresh)
 
+/-- Reuse the original sample coordinates and independent answers. Selecting
+from the new v2/v3 disagreements instead would discard some repaired pixels.
+The unchanged v2 plane is a control for the camera and publication path. -/
+def gpuBuilders (planes oracle reserve current : System.FilePath) : IO Unit := do
+  let names := #["v2","previous v3","current v3"]
+  let empty : Array Score := Array.replicate names.size {}
+  let mut total := empty
+  let mut validation := empty
+  let mut count := 0
+  let mut held := 0
+  for view in [5,11,14,28] do
+    let spec ← setup (.hierarchy view)
+    let (initial,extra) ← checkedPanel view planes oracle reserve
+    let control ← IO.FS.readBinFile (current / spec.left)
+    ensure (control == (← IO.FS.readBinFile (planes / spec.left))) s!"changed v2 control in {view}"
+    let updated ← IO.FS.readBinFile (current / spec.right)
+    ensure (updated.size == width*height*8) "incomplete v3 frame"
+    for (part,samples) in [("original",initial),("holdout",extra)] do
+      let mut scene := empty
+      count := count + samples.size
+      if part == "holdout" then held := held + samples.size
+      for (i,s) in samples do
+        let next := word updated i
+        ensure (next ≤ spec.cap) s!"invalid published count at {i}"
+        for (k,result) in [(0,s.st),(1,s.direct),(2,next)] do
+          let add := fun (a : Score) => a.add spec.cap s.truth s.direct result
+          scene := scene.modify k add
+          total := total.modify k add
+          if part == "holdout" then validation := validation.modify k add
+      IO.println s!"view={view} {part} n={samples.size}"
+      for k in [:names.size] do IO.println s!"  {names[k]!} {scene[k]!.line}"
+  for k in [:names.size] do
+    IO.println s!"{names[k]!} n={count} {total[k]!.line}, holdout n={held} {validation[k]!.line}"
+  let verdict := if total[2]!.better total[1]! then "better"
+    else if total[1]!.better total[2]! then "worse" else "tie"
+  IO.println s!"current v3 vs previous on fixed panels = {verdict}"
+
+/-- The two input slots of the native count oracle now hold the old and
+new v3 planes. Validate its report against both original files. Every
+cap crossing is checked, so repairs and losses give the exact change in
+cap mistakes over the frame. The remaining error statistics are sampled. -/
+def gpuChanges (planes current oracle : System.FilePath) : IO Unit := do
+  let mut total : Score := {}
+  for view in [5,11,14,28] do
+    let spec ← setup (.hierarchy view)
+    let old ← IO.FS.readBinFile (planes / spec.right)
+    let updated ← IO.FS.readBinFile (current / spec.right)
+    let samples ← checkPlanes oracle planes (.hierarchy view) none old updated
+    let mut scene : Score := {}
+    for (_,s) in samples do
+      if s.tag == "crossing" then
+        scene := scene.add spec.cap s.truth s.st s.direct
+        total := total.add spec.cap s.truth s.st s.direct
+    IO.println s!"view={view} cap repairs={scene.repaired} losses={scene.lost}"
+  IO.println s!"all frames cap repairs={total.repaired} losses={total.lost}"
+
 def builders (planes oracle reserve dir : System.FilePath) : IO Unit := do
   let mut total : Array Score := Array.replicate builderModes.size {}
   let mut validation := total
@@ -1193,6 +1253,10 @@ def replay (view : Nat) (planes oracle dir : System.FilePath) : IO Unit := do
 end PublicationStudy
 
 def main (args : List String) : IO Unit := do
+  if let ["--gpu-builders",planes,oracle,reserve,current] := args then
+    return ← PublicationStudy.gpuBuilders planes oracle reserve current
+  if let ["--gpu-changes",planes,current,oracle] := args then
+    return ← PublicationStudy.gpuChanges planes current oracle
   if let ["--prefix",view,dir] := args then
     return ← PublicationStudy.Coefficients.audit (← PublicationStudy.nat view) dir
   if let ["--panels",planes,oracle,reserve] := args then

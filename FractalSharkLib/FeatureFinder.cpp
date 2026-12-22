@@ -44,11 +44,17 @@ FractalShark::Newton::SelectBackend(uint64_t period,
                                     bool gpuAvailable,
                                     size_t logicalProcessors)
 {
-    // A conservative work estimate for a whole refinement. Tiny mantissas
-    // favor the serial MPIR loop even for long periods. Above that floor,
-    // the leading direct-product cost grows quadratically in active words.
-    // Charge at least 32 million word pairs before choosing the GPU.
-    constexpr uint64_t minGpuWords = 192;
+    // Keep the CPU crossover separate from GPU arithmetic selection.
+    // With a worker team, the host can still win on long orbits at
+    // intermediate widths. Without that team the serial loop crosses
+    // over earlier. Charge the full requested width, before guard words.
+    constexpr size_t minWorkers = 3;
+    constexpr uint64_t parallelMinWords = 192;
+    constexpr uint64_t gpuWithTeamWords = 384;
+    const bool haveTeam = logicalProcessors >= minWorkers;
+    const uint64_t minGpuWords = haveTeam ? gpuWithTeamWords : parallelMinWords;
+    // Estimate a schoolbook pass in word pairs. Divide before comparing
+    // so even a 64-bit period cannot overflow the work estimate.
     constexpr uint64_t minimumPairs = 32'000'000;
     constexpr uint64_t wordBits = 32;
     const uint64_t words = bits / wordBits + (bits % wordBits != 0);
@@ -60,9 +66,7 @@ FractalShark::Newton::SelectBackend(uint64_t period,
     // Wide CPU-only requests keep the existing multithreaded algorithm.
     constexpr uint64_t parallelWords = 1024;
     constexpr uint64_t parallelPeriod = 2048;
-    constexpr size_t minWorkers = 3;
-    if (logicalProcessors >= minWorkers &&
-        (words >= parallelWords || (words >= minGpuWords && period >= parallelPeriod)))
+    if (haveTeam && (words >= parallelWords || (words >= parallelMinWords && period >= parallelPeriod)))
         return NRInnerLoopBackend::CpuMT;
     return NRInnerLoopBackend::CpuST;
 }

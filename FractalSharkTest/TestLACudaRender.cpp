@@ -1684,8 +1684,15 @@ CompareOrbitBackends(unsigned view,
             fractal.SetNumIterations<uint32_t>(OrbitPrefixLimit(limit, entry.Backend));
             RefOrbitCalc calculator(fractal, UINT64_MAX);
             const auto automatic = calculator.GetPerturbationAlg();
+            // Resolve Auto on the original request before adjusting for
+            // the CPU pipeline's priming pass. Keep the actual request
+            // on Auto so this arm measures the production dispatcher.
+            const bool useAuto = entry.Backend == RefOrbitCalc::PerturbationAlg::Auto;
+            const auto backend = useAuto ? automatic : entry.Backend;
+            if (useAuto)
+                fractal.SetNumIterations<uint32_t>(OrbitPrefixLimit(limit, backend));
             calculator.SetPerturbationAlg(entry.Backend);
-            ASSERT_TRUE(calculator.GetPerturbationAlg() == entry.Backend);
+            ASSERT_TRUE(calculator.GetPerturbationAlg() == backend);
             calculator.ResetGuess(x, y);
             const auto start = std::chrono::steady_clock::now();
             const auto *orbit =
@@ -1717,18 +1724,20 @@ CompareOrbitBackends(unsigned view,
             }
             if (oracle.empty())
                 oracle = words;
-            if (RefOrbitCalc::IsGpuReference(entry.Backend)) {
+            if (RefOrbitCalc::IsGpuReference(backend)) {
                 if (incumbent.empty()) {
-                    ASSERT_TRUE(entry.Backend == RefOrbitCalc::PerturbationAlg::GPU);
+                    ASSERT_TRUE(backend == RefOrbitCalc::PerturbationAlg::GPU);
                     incumbent = words;
                     incumbentPeriod = orbit->GetPeriodMaybeZero();
                 }
                 ASSERT_TRUE(words == incumbent);
                 ASSERT_EQ(incumbentPeriod, orbit->GetPeriodMaybeZero());
+            }
+            if (RefOrbitCalc::IsGpuReference(backend) || useAuto) {
                 RefOrbitDetails details;
                 calculator.GetSomeDetails(details);
                 ASSERT_EQ(details.Generation, orbit->GetGenerationNumber());
-                ASSERT_EQ(details.Generator, std::string(RefOrbitCalc::DisplayName(entry.Backend)));
+                ASSERT_EQ(details.Generator, std::string(RefOrbitCalc::DisplayName(backend)));
                 ASSERT_FALSE(details.Cached);
             }
             size_t different = 0;
@@ -1744,7 +1753,7 @@ CompareOrbitBackends(unsigned view,
                 decoded += reduced(oracle, i) != reduced(words, i) ||
                            reduced(oracle, i + 2) != reduced(words, i + 2);
             }
-            if (entry.Backend == RefOrbitCalc::PerturbationAlg::STPeriodicity)
+            if (backend == RefOrbitCalc::PerturbationAlg::STPeriodicity)
                 ASSERT_TRUE(oracle == words);
             if (limbs) {
                 ASSERT_EQ(orbit->GetCountOrbitEntries(), limit + 1);
@@ -1842,7 +1851,10 @@ QuoteOrbit(const HighPrecision &cx, const HighPrecision &cy, uint32_t count, uin
 // independent MPIR widths check whether a changed pixel buffer originated
 // in projection to double or an earlier divergence of the orbit itself.
 void
-CheckPairPublication(unsigned view, uint32_t fullCount, const std::filesystem::path &directory)
+CheckPairPublication(unsigned view,
+                     uint32_t fullCount,
+                     unsigned limbs,
+                     const std::filesystem::path &directory)
 {
     MPIRPrecision restore{HighPrecision::defaultPrecisionInBits()};
     const bool full = !directory.empty();
@@ -1863,6 +1875,25 @@ CheckPairPublication(unsigned view, uint32_t fullCount, const std::filesystem::p
         camera.SetPerturbationAlg(backend);
         ASSERT_TRUE(camera.SetRenderAlgorithm(
             GetRenderAlgorithmTupleEntry(RenderAlgorithmEnum::GpuHDRx2x32PerturbedLAv3)));
+        if (limbs) {
+            // Exercise the MT9/Direct boundary by changing the radius.
+            // A precision override disables the dynamic CPU path.
+            ASSERT_TRUE(camera.RecenterViewCalc(OrbitZoom(camera.GetPtz(), limbs)));
+            // Auto uses the unpadded estimate. MPIR rounds the working
+            // precision up to a host limb, even if the request was one
+            // 32-bit word below the dispatch boundary.
+            const uint64_t estimatedBits = 32ULL * limbs;
+            ASSERT_EQ(Fractal::GetPrecision(camera.GetPtz(), false), estimatedBits);
+            const auto workingBits = (estimatedBits + GMP_NUMB_BITS - 1) / GMP_NUMB_BITS * GMP_NUMB_BITS;
+            ASSERT_EQ(HighPrecision::defaultPrecisionInBits(), workingBits);
+            if (backend == RefOrbitCalc::PerturbationAlg::Auto) {
+                const auto expected =
+                    Environment::LogicalProcessorCount() >= 9 && limbs < 448
+                        ? RefOrbitCalc::PerturbationAlg::MTPeriodicity9KaratsubaDynamicPrecision
+                        : RefOrbitCalc::PerturbationAlg::GpuDirect;
+                ASSERT_TRUE(camera.GetPerturbationAlg() == expected);
+            }
+        }
         if (!full)
             camera.SetNumIterations<uint32_t>(OrbitPrefixLimit(prefix, camera.GetPerturbationAlg()));
         const auto &box = camera.GetPtz();
@@ -1964,8 +1995,13 @@ TEST(CudaReference_PairPublication)
     }
     // Counts include z_0 and the final published component pair. An early
     // stop common to all five producers must not silently shorten the oracle.
-    CheckPairPublication(5, 16'046, directory.empty() ? directory : directory / "view-5");
-    CheckPairPublication(14, 116'695, directory);
+    CheckPairPublication(5, 16'046, 0, directory.empty() ? directory : directory / "view-5");
+    CheckPairPublication(14, 116'695, 0, directory);
+    // Validate both sides at double publication precision, including
+    // both host and device generators and the actual Auto choice.
+    CheckPairPublication(11, 0, 384, {});
+    CheckPairPublication(14, 0, 447, {});
+    CheckPairPublication(14, 0, 448, {});
 }
 
 TEST(CudaReference_ArithmeticRouting)
@@ -2022,7 +2058,7 @@ TEST(CudaReference_ArithmeticRouting)
         ASSERT_TRUE(automatic == run(RefOrbitCalc::PerturbationAlg::GPU, false));
         ASSERT_TRUE(automatic == run(RefOrbitCalc::PerturbationAlg::GpuDirect, true));
     };
-    check(384, 257, true);
+    check(448, 257, true);
     check(2240, 2049, true);
     check(3072, 1024, true);
     check(3072, 2048, true);
@@ -2077,20 +2113,24 @@ TEST(CudaReference_Sustained)
 
 TEST(CudaReference_LiveProgress)
 {
-    if (!BenchmarkRequested("FS_COLUMN_STUDY"))
-        return;
-    const auto dir = std::filesystem::absolute(TestFramework::CurrentOptions().OutputDirectory);
-    std::filesystem::create_directories(dir);
+    // Exercise each engine once with and without the observer in correctness
+    // runs. Only the optional repeated study writes benchmark samples.
+    const bool benchmark = BenchmarkRequested("FS_COLUMN_STUDY");
+    std::ofstream out;
+    if (benchmark) {
+        const auto dir = std::filesystem::absolute(TestFramework::CurrentOptions().OutputDirectory);
+        std::filesystem::create_directories(dir);
+        out.open(dir / "orbit-progress.txt");
+        ASSERT_TRUE(out.good());
+        out << "limbs trial rank enabled steps entries updates last ns\n";
+    }
     RenderDirectory scratch;
-    std::ofstream out(dir / "orbit-progress.txt");
-    ASSERT_TRUE(out.good());
-    out << "limbs trial rank enabled steps entries updates last ns\n";
     // Keep the same nonterminal center and vary only the width and observer.
     // A partial last chunk also exercises terminal publication. Trial zero
     // warms both paths. Copy exactly one queued histogram per notification;
     // colorization belongs to presentation and is outside this measurement.
     constexpr uint32_t steps = 65'529;
-    constexpr unsigned repetitions = 6;
+    const unsigned repetitions = benchmark ? 6 : 0;
     for (unsigned limbs : {2240u, 3072u}) {
         MPIRPrecision restore(HighPrecision::defaultPrecisionInBits());
         Fractal fractal(3840, 2160, nullptr, false, UINT64_MAX, true, GpuMode::Auto);
@@ -2147,7 +2187,12 @@ TEST(CudaReference_LiveProgress)
                 ASSERT_TRUE(orbit && orbit->GetReferencePrecisionKey().Generator == expected);
                 ASSERT_EQ(orbit->GetCountOrbitEntries(), steps + 1);
                 ASSERT_EQ(orbit->GetPeriodMaybeZero(), 0u);
-                ASSERT_TRUE(enabled == latest.has_value());
+                // An orbit that finishes before the initial display delay
+                // legitimately produces no previews even with an observer.
+                ASSERT_TRUE(enabled || !latest);
+                if (enabled && elapsed >= FractalShark::OrbitProgress::Delay +
+                                              FractalShark::OrbitProgress::Interval)
+                    ASSERT_TRUE(latest.has_value());
                 if (latest) {
                     // A fast run can end between its first and second update.
                     ASSERT_TRUE(updates > 0 &&
@@ -2182,6 +2227,8 @@ TEST(CudaReference_LiveProgress)
                     baseline = std::move(words);
                 else
                     ASSERT_TRUE(baseline == words);
+                if (!benchmark)
+                    continue;
                 out << limbs << ' ' << trial << ' ' << rank << ' ' << enabled << ' ' << steps << ' '
                     << orbit->GetCountOrbitEntries() << ' ' << updates << ' ' << completed << ' '
                     << std::chrono::duration_cast<std::chrono::nanoseconds>(elapsed).count() << '\n';
@@ -2231,6 +2278,50 @@ TEST(CudaReference_ColumnZoomSweep)
     for (unsigned limbs : {128, 160, 192, 224, 256, 272, 288, 304, 320, 336, 352, 368, 384,
                            400, 416, 432, 448, 464, 480, 512, 528, 544, 576, 640, 704})
         CompareOrbitBackends(14, 4096, out, dir, limbs, CrossoverMethods);
+
+    // Check the host/device transition on longer orbits. Dynamic MT9
+    // can save different numbers of bits with each center and prefix.
+    // Keep the actual Auto arm in each of the six cyclic permutations.
+    std::ofstream routing(dir / "orbit-routing.txt");
+    ASSERT_TRUE(routing.good());
+    routing << OrbitTimingHeader;
+    const auto withAuto = [](uint64_t bits) {
+        auto methods = CrossoverMethods(bits);
+        methods.push_back({RefOrbitCalc::PerturbationAlg::Auto, "auto"});
+        return methods;
+    };
+    for (unsigned view : {11u, 14u})
+        for (unsigned limbs : {384u, 416u, 448u, 480u, 512u})
+            CompareOrbitBackends(view, 16'384, routing, dir, limbs, withAuto);
+}
+
+// Check the sustained rate separately from the setup-dominated transition
+// panel. Rotate the CPU reference and both GPU producers on identical inputs.
+// The second center is an independent check of the inferred crossover.
+TEST(CudaReference_ColumnSteady)
+{
+    if (!BenchmarkRequested("FS_COLUMN_STUDY"))
+        return;
+    const auto dir = std::filesystem::absolute(TestFramework::CurrentOptions().OutputDirectory);
+    std::filesystem::create_directories(dir);
+    RenderDirectory scratch;
+    std::ofstream out(dir / "orbit-steady.txt");
+    ASSERT_TRUE(out.good());
+    out << OrbitTimingHeader;
+    CompareOrbitBackends(5, 20'000, out, dir, 0, CrossoverMethods);
+    for (unsigned limbs : {352u, 384u, 416u})
+        CompareOrbitBackends(14, 16'384, out, dir, limbs, CrossoverMethods);
+
+    const auto wide = [](uint64_t bits) {
+        auto methods = SustainedMethods(bits);
+        methods.push_back({RefOrbitCalc::PerturbationAlg::GpuDirect, "direct"});
+        return methods;
+    };
+    constexpr uint32_t prefix = 32'768;
+    for (unsigned limbs : {2240u, 2432u, 2560u, 2816u, 3072u, 4096u})
+        CompareOrbitBackends(14, prefix, out, dir, limbs, wide);
+    for (unsigned limbs : {2432u, 2560u, 2816u})
+        CompareOrbitBackends(11, prefix, out, dir, limbs, wide);
 }
 
 namespace {

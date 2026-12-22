@@ -44,8 +44,11 @@ selection decisions.
 \paragraph{Choosing a processor.}
 For reference generation, Auto first applies the precision and
 renderer compatibility tests in \cref{subsec:ref-orbit-pipeline}.
-GPU eligibility begins at \(12{,}288\) estimated bits (384 words)
-for a compatible renderer and available device. Feature Finder
+With at least nine logical processors, dynamic MT9 competes with
+Direct Convolution and GPU eligibility begins at \(14{,}336\)
+estimated bits (448 words). Otherwise the CPU alternative is MT3
+and the threshold is \(12{,}288\) bits (384 words). Both cases
+require a compatible renderer and an available device. Feature Finder
 Auto makes its own whole-solve choice using requested precision
 and period (\cref{subsec:ff-inner-gpu}). A user can also request
 a particular engine. These choices precede the GPU arithmetic

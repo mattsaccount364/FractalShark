@@ -278,11 +278,12 @@ semantics (\cref{subsec:la-v3-row,subsec:la-v3-cache}).
 The row limit accompanies the coefficients on the CPU, on the GPU, and in
 the native cache. The metadata records the LA version, the
 small-exponent AT request and the construction threading mode alongside
-the effective parameters. Binary64 and paired samples use version
-\code{0.548} to distinguish nearest-even reference publication
-(\cref{subsec:proof-window-publication}). The unchanged binary32
-samples retain \code{0.547}. The loader discards confirmed obsolete
-generated bundles before mapping their binary tables.
+the effective parameters. All sample types use native cache format
+\code{0.55}. The format covers the orbit and both LA tables.
+The loader discards confirmed obsolete bundles before mapping their
+binary tables and regenerates missing data on demand. Binary64 samples
+are rounded to nearest, ties to even, before any split into paired
+components (\cref{subsec:proof-window-publication}).
 An additional terminal
 entry stores the reference at the final endpoint. The reference of
 entry~$j+1$, including that terminal entry, reconstructs the output of

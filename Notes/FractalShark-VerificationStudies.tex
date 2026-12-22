@@ -5885,8 +5885,10 @@ The comparison neither establishes the native partition nor validates
 the floating-point allowances for an actual render.
 
 \paragraph{Evidence and scope.}
-The optional \code{LAv3NativeCheck.lean} diagnostic reads current Win64
-View~5 uncompressed HDR tables with 32-bit indices. It checks stage
+The optional \code{LAv3NativeCheck.lean} diagnostic reads uncompressed
+Win64 View~5 HDR tables with 32-bit indices. The renderer uses the
+cache version to decide whether to reuse a bundle. The diagnostic
+ignores that line and checks the scalar type, binary layout, stage
 coverage, references, fallback boundaries and AT metadata. On a square
 $8\times8$ grid it compares up to eight full returns with a 384-bit
 fractional reference recurrence, separate rounded scalar products and
@@ -6947,9 +6949,9 @@ For each sensitivity case use shard zero of eight for
 the reference length, cap and \code{uniform} or \code{irregular}
 to each command. Use \code{panel} in the decision command and
 insert \code{--cap} and the cap before the audit file names.
-The optional native reader accepts current uncompressed, 32-bit
-index HDR captures with a matching center and either disabled AT
-or a full-period transform. A native override takes length zero,
+The optional native reader accepts uncompressed HDR captures with
+32-bit indices, a matching center and either disabled AT or a
+full-period transform. A native override takes length zero,
 the chosen cap and \code{uniform}, retaining the stored cuts.
 Only View~5 has native captures in this comparison. The Lean kernel
 checks the stated implications and frozen arithmetic. Decoding,

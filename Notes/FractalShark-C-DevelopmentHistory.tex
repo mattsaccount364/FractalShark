@@ -1,117 +1,72 @@
 \section{Development History}
 \label{sec:development-history}
 
-The entries below follow the release announcements in reverse
-chronological order. Each describes the implementation, measurements,
-and known limitations at its date. In particular, the default renderer,
-reference-orbit strategy, and save behavior changed over time. For the
-current controls and implementation, see
+The dated entries summarize the
+\href{https://github.com/mattsaccount364/FractalShark/releases}{GitHub release announcements}
+in reverse order of publication. Dates are in UTC. Measurements apply
+to the reported workloads and hardware. For current controls and
+implementation details, see
 \cref{sec:user-documentation,sec:engineering-reference}.
 
 \subsection{Release Notes}
 
-The development entries distinguish changes under test from published
-versions. A test count refers to the indicated configuration and selection
-of cases. A measured improvement applies to the workload and equipment
-reported with it.
-
-\subsubsection{2026-10-04 Development --- GPU Palette Rotation and Recoloring}
-
-To keep a rotated display consistent with CPU coloring and saved PNGs,
-the shared GPU kernel first classified escape, applied the rotation by
-saturating addition, and then performed the auxiliary-depth shift and
-palette lookup. The order matters because rotation must leave the
-escape decision intact. Reused renderer allocations refreshed their
-scalar coloring settings. Each PNG save used its captured settings.
-
-For palette changes alone, the GPU path uploaded the authoritative
-host iteration buffer to a leased renderer, applied the common coloring
-and antialiasing kernel, and synchronously downloaded the logical
-color pixels. The presentation queue retained cancellation, supersession,
-animation pacing, and the option to disable repainting. Basic grayscale
-kept the CPU formula. CPU algorithms and instances that bypassed CUDA
-continued to use CPU recoloring (\cref{subsec:coloring}). The change
-left PNG compression, workspace management, and the CPU save pool intact.
-
-Full Windows Debug and Release rebuilds and the repository formatter passed.
-Both configurations passed twenty-three focused CUDA PNG/save/recolor cases
-and eight CPU save/PNG/recolor cases. All ten selected Release render goldens
-passed. Debug passed eight. The two AA3 GPU color cases produced
-\code{61fdd74faa376fef} instead of the stored \code{6410c065e1ed8d70}.
-An isolated, unchanged Windows Debug build of commit \code{dc435cb}
-reproduced both discrepancies exactly. No golden checksums were regenerated,
-and neither the full render catalog nor WSL validation was run.
-Compute Sanitizer memcheck completed all twenty-three Debug CUDA cases with
-zero errors using named-pipe transport.
-
-The logs in \code{Debug/} and \code{Release/} used the prefix
-\code{validation-gpu-\allowbreak recolor-}. The isolated comparison used
-\code{Debug/validation-gpu-recolor-baseline/}.
-\Cref{subsec:png-validation} provides the focused commands and links the
-procedure for updating only selected goldens when pixels intentionally change.
-
-\subsubsection{2026-10-04 Development --- CUDA PNG Output}
-\label{subsec:png-development-record}
-
-The initial integration routed GPU render algorithms through the repository's
-CUDA PNG encoder, while CPU algorithms retained \code{WPngImage} and the
-save thread pool. At that stage, GPU encoding and file writing finished on the
-initiating thread. The current save queue handles both backends in background
-workers, with a dedicated leased GPU save context; callers wait explicitly
-when they need a completed file (\cref{subsec:png-output}).
-The encoder preserved all 16 bits per channel and chose among fixed,
-dynamic, and stored DEFLATE blocks by size. On the 4K Mandelbrot
-fixture, allowing dynamic codes reduced the fixed/stored baseline of
-1,180,922 bytes to 857,686 bytes. The reduction of 323,236 bytes
-was about $27.4\%$ of that baseline. The separate comparison with the
-CPU encoder appears in \cref{tab:png-compression-sizes}.
-
-Full Windows Debug and Release rebuilds and the repository formatter
-passed. Each configuration passed thirteen focused CUDA PNG/save cases,
-five CPU save-pool cases, two CPU PNG cases, and the two existing View0
-CPU64/GPU1x32 render goldens. CPU cases also passed without
-\code{-{}-use-gpu}. Compute Sanitizer memcheck completed all thirteen
-Debug CUDA cases with zero errors using named pipes. The quiet Release
-4K benchmark passed exact decoded-pixel comparisons and compression-size
-checks. No golden checksums were regenerated, the full render catalog
-was not run, and WSL validation was not performed.
-
-The recorded integration artifacts in \code{Debug/} and \code{Release/}
-use the \code{validation-png-\allowbreak save-} prefix for build, CUDA-test,
-CPU/golden-test, and CPU-only-test logs. Debug also contains memcheck
-and documentation-build logs; Release contains the benchmark log.
-\Cref{subsec:png-validation} provides reproducible focused commands.
-
-\subsubsection{2026-09 --- Version 0.543 (Upcoming)}
-
-The September preview of \code{0.543} described two costs of repeated
-headless rendering. Starting a process for each view discarded
-initialized renderer state, and synchronous output delayed the next
-frame.
+\subsubsection{Upcoming --- Version 0.55}
 
 \begin{itemize}
-\item \textbf{Persistent CLI server.} One \code{FractalSharkCli} process
-  retained the renderer and handled requests from other invocations in
-  arrival order. Local communication used named pipes on Windows and
-  Unix-domain sockets on Linux.
+\item \textbf{Linear approximation.} Auto now selects LA~v3 for deep
+  GPU renders. Revised boundaries group reference updates into jumps,
+  and a dedicated CUDA loop tries each jump and falls back to finer
+  steps when needed. LA~v2 remains available
+  (\cref{sec:la-v3,subsec:la-v3-selection}).
 
-\item \textbf{PNG output and timing.} Background saves allowed encoding
-  to overlap the next frame. Client timing ran through save submission,
-  and the PowerShell example also measured the entire batch. The shared
-  queue subsequently replaced the original CPU/GPU distinction in
-  completion behavior. Orderly shutdown drains both kinds of save
-  (\cref{sec:fractalshark-cli}).
+\item \textbf{GPU reference orbits.} Direct Convolution computes
+  product columns without the setup and synchronization costs of a
+  number-theoretic transform (NTT). Auto considers precision and
+  iteration count when choosing between Direct Convolution and the
+  NTT, which remains useful at high precision
+  (\cref{subsec:gpu-product-routing,subsec:gpu-direct}).
 
-\item \textbf{GPU references.} The fused Ref2/v2 implementation received
-  further changes to NTT multiplication, carry propagation, memory layout,
-  and its test harness.
-
-\item \textbf{Build targets.} Release builds targeted compute capabilities
-  7.5, 8.0, 8.6, 8.9, 9.0, 10.0, and 12.0. Local builds defaulted to
-  12.0 unless overridden. Windows and Linux retained feature parity.
+\item \textbf{Formal verification.} Lean proofs connect models of
+  reference generation, perturbation, and linear approximation to
+  finite escape counts. The results depend on explicit arithmetic,
+  indexing, and decision assumptions. They do not certify every
+  execution of the compiled renderer (\cref{part:verification}).
 \end{itemize}
 
-\subsubsection{2026-09-12 --- Version 0.542}
+All native reference and LA caches use format \code{0.55}.
+The renderer discards confirmed obsolete bundles on load and
+regenerates them as needed. The Imagina interchange format is unchanged.
+
+\subsubsection{2026-11-07 --- Version 0.546}
+
+Auto began selecting GPU reference generation for sufficiently deep
+views. At intermediate precisions, a nine-thread Karatsuba method
+inspired by Rith's work on Fractadyne offered an alternative to the
+three-thread CPU calculation (\cref{subsec:ref-orbit-mt9}).
+
+\subsubsection{2026-10-10 --- Version 0.545}
+\label{subsec:png-development-record}
+
+GPU renders gained CUDA PNG compression. Background workers could
+encode and write a frame while the renderer calculated the next one.
+CPU renders retained the CPU encoder. GPU palette changes could also
+recolor stored iteration counts without rerunning the fractal
+calculation (\cref{subsec:png-output,subsec:coloring}).
+
+\subsubsection{2026-10-03 --- Version 0.544}
+
+The command-line renderer added batch files with shared defaults and
+per-image settings, custom palette maps, and a palette bit-depth
+option. It also began rejecting fractional exponents in coordinates.
+
+\subsubsection{2026-09-19 --- Version 0.543}
+
+At Rith's request, \code{FractalSharkCli} gained a local client and
+server. A single server process kept the renderer initialized across
+successive requests, spreading startup costs over multiple frames
+(\cref{sec:fractalshark-cli}).
+
+\subsubsection{2026-09-13 --- Version 0.542}
 
 The command-line renderer began setting MPIR's default precision
 before parsing locations, as the graphical applications already did.
@@ -119,11 +74,11 @@ Setting precision after conversion cannot recover significant digits
 lost while reading coordinates. The change corrected flat images from
 direct coordinates and failures at valid deep-zoom locations.
 
-\subsubsection{2026-09-11 --- Version 0.541}
+\subsubsection{2026-09-12 --- Version 0.541}
 
-Adding a compute-capability 7.5 target to CUDA code generation restored
-the fallback used by RTX 3xxx cards and other supported GPUs when a
-matching native image was unavailable.
+A CUDA build correction restored support for RTX 2000 and 3000
+series cards. Rith reported both this regression and the CLI
+problem corrected in version~0.542.
 
 \subsubsection{2026-09-07 --- Version 0.54}
 
@@ -131,7 +86,9 @@ Version \code{0.54} replaced the original multi-kernel GPU arithmetic
 path with Ref2/v2. A persistent cooperative CUDA kernel performed the
 high-precision recurrence, NTT multiplication, signed carry propagation,
 normalization, and output. The release removed the standalone GPU
-addition and multiplication implementation.
+addition and multiplication implementation. The announcement reported
+a two- to threefold speedup in GPU reference generation over the earlier
+design. Per-pixel rendering performance was unchanged.
 
 Feature Finder used the same arithmetic for Newton--Raphson refinement,
 including derivative accumulation. Checkpoint comparisons against the
@@ -143,31 +100,32 @@ Built-in Views~33 and~34 exercised the implementation at extreme depth.
 The release corrected the coordinates of View~33 and documented a
 feature at approximately $10^{650452}$ magnification in View~34.
 
-\subsubsection{2026-07-04 --- Version 0.532}
+\subsubsection{2026-07-05 --- Version 0.532}
 
 Changes to the render pool, frame publication, and parallel PNG saving
 allowed subsequent rendering to proceed while encoding was in progress.
 A bitwise implementation of HDR scaling reduced per-pixel overhead.
+On an RTX~5090, the reported LA~v2 HDR test render fell from about
+165\,ms in version~0.531 to 100\,ms.
 
 Feature autozoom adopted the stateless zoom-to-feature workflow. Other
-fixes covered palette rotation, context rendering, checkpoint metadata,
-OpenGL presentation, and startup. The technical notes acquired the
+fixes covered the Linux interface, palette rotation, context rendering,
+checkpoint metadata, OpenGL presentation, and startup. The notes acquired the
 numbered sections and appendices used in this manual.
 
 \subsubsection{2026-06-27 --- Version 0.531}
 
+The release corrected a GPU reference-orbit normalization regression
+introduced between versions~0.51 and~0.52 and a Linux-specific crash.
 The Win32 and Linux front ends shared command handling, file operations,
-help, saved locations, and menu-state logic. Consolidating these
-operations simplified the Linux front end and brought it to feature
-parity with Win32.
+help, saved locations, and menu-state logic. The Linux context menu
+moved to Dear~ImGui.
 
-The release corrected a GPU normalization regression introduced between
-versions~0.51 and~0.52, a false heap-overrun report, repaint-state
-handling, and several graphical and numerical edge cases. It also
-expanded continuous-integration artifacts and release packages and
-standardized project names across platforms.
+Other fixes addressed a false heap-overrun report and repaint-state
+handling. The release also expanded continuous-integration artifacts
+and release packages and standardized project names across platforms.
 
-\subsubsection{2026-06 --- Version 0.53}
+\subsubsection{2026-06-20 --- Version 0.53}
 
 Version \code{0.53} introduced native Linux support. The CMake and
 Clang build covered the numeric core, CUDA renderer, high-precision
@@ -176,7 +134,7 @@ Release configurations accompanied the Visual~Studio builds, with
 Ubuntu as the target for Linux release binaries.
 
 \code{FractalSharkGuiLinux} used Xlib and GLX for its window and OpenGL
-presentation and Dear~ImGui for menus, help, and dialogs. Navigation,
+presentation and Dear~ImGui for help and dialogs. Navigation,
 drag and wheel zoom, automatic zoom, feature finding, fullscreen changes,
 clipboard output, and the principal save and load operations used the
 shared renderer and command catalog. Both supported front ends evaluated
@@ -192,9 +150,11 @@ Linux CI built both configurations, ran portable CPU tests, performed a
 headless smoke test, checked release executables for unresolved
 dependencies, and packaged \code{FractalSharkCli} with
 \code{FractalSharkGuiLinux}. Hosted runners compiled the CUDA tests.
-Execution still required a physical GPU.
+Execution still required a physical GPU. Initial Linux testing covered
+WSL and GitHub Actions. The release also expanded the manual and
+improved automatic zooming toward a point found by Feature Finder.
 
-\subsubsection{2026-05-03 --- Version 0.52}
+\subsubsection{2026-05-02 --- Version 0.52}
 
 Newton--Raphson refinement moved to the GPU. The device computed the
 reference orbit using NTT products, accumulated both derivatives, and
@@ -238,7 +198,7 @@ revised precision tracking during zoom, rewrote mouse-wheel handling
 presentation for reliability and for line and circle overlays. A
 \code{.clang-format} configuration standardized source formatting.
 
-\subsubsection{2026-01-18 --- Version 0.501}
+\subsubsection{2026-01-19 --- Version 0.501}
 
 Basic CPU rendering worked under Wine~9.0 on Linux with some remaining
 interface issues. The available hardware did not permit a Wine and
@@ -261,10 +221,9 @@ project on FractalForums at
   identified a remaining window issue at startup.
 \end{itemize}
 
-\subsubsection{2025-07-28 --- Version 0.46}
+\subsubsection{2024-07-28 --- Version 0.46}
 
-Published on GitHub on July~28, 2025 (UTC), the \code{0.46} prerelease
-introduced experimental Imagina-style max compression alongside simple
+The prerelease introduced experimental Imagina-style max compression alongside simple
 compression and preliminary support for Imagina-compatible save files.
 Work continued on the structure of the rendering and control code.
 The prerelease expanded test coverage and tooling, with further
@@ -344,7 +303,7 @@ The renderer could decompress samples on demand during a frame.
 The implementation remained experimental, and automatic rendering
 left compression disabled by default.
 
-\subsubsection{2023-12 --- Version 0.32}
+\subsubsection{2023-12-17 --- Version 0.32}
 
 Version \code{0.32} introduced progressive display of partial images
 during long GPU renders. A 2x32 linear approximation path without HDR
@@ -432,9 +391,13 @@ shallow zooms and showed large gains for LA~v2 at greater depth.
 Version \code{0.11} reported approximately 10\% higher performance
 for the HDRx32 CUDA path, corrected minor accuracy and stability
 defects, and replaced numeric CUDA error codes in diagnostics with
-descriptive strings.
+descriptive strings. It also added the first \code{README}.
 
 A long-duration demonstration accompanied the release. The default
 HDRx32/BLA CUDA kernel produced a zoom to approximately $10^{4000}$.
 Rendering took roughly a day and a half. Post-processing required
 about the same time again.
+
+\subsubsection{2023-07-15 --- Version 0.1}
+
+The first public prerelease of \FractalShark{} appeared on GitHub.

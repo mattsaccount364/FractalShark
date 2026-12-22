@@ -111,17 +111,37 @@ def headerNat (lines : List String) (label : String) : IO Nat := do
   let some n := (line.drop (label.length+2)).toString.toNat? | throw (IO.userError label)
   return n
 
+-- The renderer owns cache invalidation. Discard its first line before any
+-- field lookup and check the representation used by this offline decoder.
+-- Return the sample count, mantissa width in bytes and named fields.
+private def orbitHeader : List String → Option (Nat × Nat × List String)
+  | _ :: count :: "uint32_t" :: scalarType :: "PerturbExtras::Disable" :: fields => do
+    let size ← count.toNat?
+    guard (size > 1)
+    let w ← match scalarType with
+      | "HDRFloat<float>" => some 4
+      | "HDRFloat<double>" => some 8
+      | _ => none
+    return (size, w, fields)
+  | _ => none
+
+#guard orbitHeader ["ignored", "2", "uint32_t", "HDRFloat<float>", "PerturbExtras::Disable"] ==
+  some (2, 4, [])
+#guard orbitHeader ["other", "2", "uint32_t", "HDRFloat<double>", "PerturbExtras::Disable"] ==
+  some (2, 8, [])
+#guard (orbitHeader ["short", "2", "uint32_t"]).isNone
+#guard (orbitHeader ["ignored", "2", "uint64_t", "HDRFloat<float>", "PerturbExtras::Disable"]).isNone
+
 def readFor (file : System.FilePath) (v : View) : IO Data := do
-  let lines := (← IO.FS.readFile file).replace "\r" "" |>.splitOn "\n"
-  let w := if lines[3]! == "HDRFloat<float>" then 4 else 8
-  let some size := lines[1]!.toNat? | throw (IO.userError "orbit size")
+  let header := (← IO.FS.readFile file).replace "\r" "" |>.splitOn "\n"
+  let some (size, w, lines) := orbitHeader header |
+    throw (IO.userError "expected uncompressed HDR data with 32-bit indices")
   let levels ← headerNat lines "LAStageCount"
   let useAT := lines.contains "UseAT(bool): 1"
-  requireData (lines[0]! == "0.546" && size > 1 && levels > 0 && lines[2]! == "uint32_t" &&
-    (w == 4 || lines[3]! == "HDRFloat<double>") && lines[4]! == "PerturbExtras::Disable" &&
-    lines.contains "IsValid(bool): 1" && (useAT || lines.contains "UseAT(bool): 0") &&
+  requireData (levels > 0 && lines.contains "IsValid(bool): 1" &&
+    (useAT || lines.contains "UseAT(bool): 0") &&
     (!useAT || lines.contains s!"StepLength: {size-1}"))
-    "expected current uncompressed HDR data with AT disabled or a full-period transform"
+    "expected valid LA stages with AT disabled or a full-period transform"
   let center : Point := ⟨← coordinate lines "HighPrecisionReal",← coordinate lines "HighPrecisionImaginary"⟩
   let width := max (v.ux-v.lx) (v.uy-v.ly)*unit/v.den
   requireData ((sub center (anchor v)).cheb*108000 ≤ width) "wrong reference center"

@@ -82,13 +82,14 @@ IsObsoleteNativeOrbitCache(const std::filesystem::path &metadata)
     std::ifstream input(metadata, std::ios::binary);
     std::string version, iterationType, scalarType, extras, firstField;
     size_t orbitSize{};
-    if (!(input >> version) || (version != "0.545" && version != "0.546" && version != "0.547") ||
+    // Only known writers qualify for cleanup. Unknown versions may belong
+    // to a newer renderer and must be left intact.
+    constexpr std::array<std::string_view, 5> retiredVersions{
+        "0.46", "0.545", "0.546", "0.547", "0.548"};
+    if (!(input >> version) || std::ranges::find(retiredVersions, version) == retiredVersions.end() ||
         !(input >> orbitSize >> iterationType >> scalarType >> extras >> firstField)) {
         return false;
     }
-    // These two producers still have the original float publication format.
-    if (version == "0.547" && (scalarType == "float" || scalarType == "HDRFloat<float>"))
-        return false;
 
     constexpr std::array<std::string_view, 6> scalarTypes{"float",
                                                           "double",

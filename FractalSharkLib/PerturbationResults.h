@@ -27,6 +27,9 @@ template <typename IterType, class T, PerturbExtras PExtras> class MaxIntermedia
 
 class PerturbationResultsBase {
 public:
+    // One format covers the native orbit and both LA tables for all sample types.
+    static constexpr const char *Version = "0.55";
+
     const HighPrecision &GetHiX() const;
     const HighPrecision &GetHiY() const;
     const HighPrecision &GetHiZoomFactor() const;
@@ -83,10 +86,6 @@ public:
 
     static constexpr bool Is2X32 = (std::is_same<T, HDRFloat<CudaDblflt<MattDblflt>>>::value ||
                                     std::is_same<T, CudaDblflt<MattDblflt>>::value);
-
-    // The metadata versions the entire native orbit and LA bundle for every
-    // scalar type. Retire the previous version in IsObsoleteNativeOrbitCache.
-    static constexpr const char *Version = "0.55";
 
     // Generates a filename "base" for all the orbit files.
     std::wstring GenBaseFilename(size_t generation_number) const;

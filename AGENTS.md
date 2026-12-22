@@ -185,9 +185,14 @@ NCU or GPU/architecture change, confirm the metric families exist with
 
 ## Notes And Generated Files
 
-Generated cache formats support the current version only. Bump the cache version when the stored
-layout changes. Automatically discard confirmed obsolete cache entries on load and regenerate them
-on demand. Apply this policy to generated caches.
+Each generated cache format has exactly one current version. Define it once and use it in readers,
+writers, cleanup, and tests. When the stored layout changes, bump that constant alone. Never keep
+lists of old versions, compare version ranges, or add compatibility readers or migrations for caches.
+
+Every version mismatch is obsolete. Confirm that the files belong to a generated cache before
+discarding them on load, then regenerate on demand. Preserve unrelated files, user checkpoints,
+and interchange formats. Test mismatches with a synthetic version. Keep Lean verification independent
+of cache file versions.
 
 Do not create or update investigation notes, ad hoc analysis Markdown, validation reports, or
 similar documents unless the user explicitly requests them. Report findings and validation results

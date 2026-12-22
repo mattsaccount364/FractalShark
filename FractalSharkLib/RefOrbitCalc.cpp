@@ -77,16 +77,12 @@ IsObsoleteNativeOrbitCache(const std::filesystem::path &metadata)
         return false;
     }
 
-    // The directory can contain unrelated .met files. Match the retired
-    // version and the typed native header before treating a file as a cache.
+    // A version mismatch invalidates any native bundle. Check the typed
+    // header before deleting files because other applications also use .met.
     std::ifstream input(metadata, std::ios::binary);
     std::string version, iterationType, scalarType, extras, firstField;
     size_t orbitSize{};
-    // Only known writers qualify for cleanup. Unknown versions may belong
-    // to a newer renderer and must be left intact.
-    constexpr std::array<std::string_view, 5> retiredVersions{
-        "0.46", "0.545", "0.546", "0.547", "0.548"};
-    if (!(input >> version) || std::ranges::find(retiredVersions, version) == retiredVersions.end() ||
+    if (!(input >> version) || version == PerturbationResultsBase::Version ||
         !(input >> orbitSize >> iterationType >> scalarType >> extras >> firstField)) {
         return false;
     }

@@ -4,6 +4,7 @@
 #include "LAv3Construction.h"
 #include "PerturbationResults.h"
 #include "RenderTestSupport.h"
+#include "ScopedMpir.h"
 #include "TestFramework.h"
 
 #include <filesystem>
@@ -12,8 +13,6 @@
 #include <type_traits>
 
 namespace {
-
-constexpr std::string_view ExpectedNativeVersion = "0.55";
 
 class StorageFiles {
 public:
@@ -34,11 +33,6 @@ template <typename IterType, class Float, class SubType>
 void
 CheckLayout()
 {
-    // A converted or compressed orbit must use the same bundle version as its source.
-    ASSERT_EQ((PerturbationResults<IterType, Float, PerturbExtras::Disable>::Version),
-              ExpectedNativeVersion);
-    ASSERT_EQ((PerturbationResults<IterType, Float, PerturbExtras::SimpleCompression>::Version),
-              ExpectedNativeVersion);
     FractalShark::LA::CheckRowLayout<LAInfoDeep<IterType, Float, SubType, PerturbExtras::Disable>,
                                      GPU_LAInfoDeep<IterType, Float, SubType>>();
     FractalShark::LA::CheckRowLayout<
@@ -319,33 +313,67 @@ TEST(LAStorage_NativeCacheRoundTripAndRangeValidation)
     ASSERT_FALSE(loaded.ValidateTables());
 }
 
-TEST(LAStorage_OldNativeVersionRejectedBeforeMapping)
+TEST(LAStorage_MismatchedVersionRegeneratesOnDemand)
 {
-    StorageFiles files;
-    for (const char *version : {"0.46", "0.47", "0.545", "0.546", "0.547", "0.548", "unknown"}) {
-        {
-            std::ofstream metadata(files.m_Base.string() + ".met");
-            metadata << version << '\n';
-        }
-        PerturbationResults<uint32_t, HDRFloat<float>, PerturbExtras::Disable> old{
-            files.m_Base.wstring(), AddPointOptions::OpenExistingWithSave, 0};
-        ASSERT_FALSE(old.ReadMetadata());
-        ASSERT_TRUE(old.GetLaReference() == nullptr);
-        ASSERT_EQ(old.GetCompressedOrUncompressedOrbitSize(), size_t{0});
+    RenderTests::ScopedDirectory directory("LAStorage_MismatchedVersionRegeneratesOnDemand");
+    MPIRPrecision restore{HighPrecision::defaultPrecisionInBits()};
+    Fractal fractal(8, 8, nullptr, false, UINT64_MAX, true, GpuMode::Disabled);
+    fractal.GetRenderPool()->Drain();
+    fractal.SetResultsAutosave(AddPointOptions::DontSave);
+    fractal.View(5, false);
+    fractal.SetIterType(IterTypeEnum::Bits64);
+    fractal.SetNumIterations<uint64_t>(64);
+
+    RefOrbitCalc cache(fractal, UINT64_MAX);
+    cache.SetOptions(AddPointOptions::EnableWithSave);
+    cache.SetPerturbationAlg(RefOrbitCalc::PerturbationAlg::ST);
+    const auto fetch = [&] {
+        return cache.GetAndCreateUsefulPerturbationResults<uint64_t,
+                                                           HDRFloat<double>,
+                                                           double,
+                                                           PerturbExtras::Disable,
+                                                           RefOrbitCalc::Extras::None>(fractal.GetPtz());
+    };
+    const auto *original = fetch();
+    ASSERT_TRUE(original != nullptr);
+    const auto count = original->GetCountOrbitEntries();
+    ASSERT_TRUE(count > 0);
+    const std::filesystem::path metadata = original->GenFilename(GrowableVectorTypes::Metadata);
+    const std::filesystem::path samples = original->GenFilename(GrowableVectorTypes::GPUReferenceIter);
+    cache.ClearPerturbationResults(RefOrbitCalc::PerturbationResultType::All);
+
+    // Change only the version token of an otherwise readable bundle.
+    {
+        std::fstream file(metadata, std::ios::binary | std::ios::in | std::ios::out);
+        file.put('!');
+        ASSERT_TRUE(file.good());
     }
+    {
+        PerturbationResults<uint64_t, HDRFloat<double>, PerturbExtras::Disable> rejected{
+            metadata.stem().wstring(), AddPointOptions::OpenExistingWithSave, 0};
+        ASSERT_FALSE(rejected.ReadMetadata());
+        ASSERT_TRUE(rejected.GetLaReference() == nullptr);
+        ASSERT_EQ(rejected.GetCompressedOrUncompressedOrbitSize(), size_t{0});
+    }
+    ASSERT_TRUE(std::filesystem::exists(samples));
+    cache.LoadAllOrbits();
+    ASSERT_FALSE(std::filesystem::exists(metadata));
+    ASSERT_FALSE(std::filesystem::exists(samples));
+
+    const auto *rebuilt = fetch();
+    ASSERT_TRUE(rebuilt != nullptr);
+    ASSERT_EQ(rebuilt->GetCountOrbitEntries(), count);
+    std::ifstream input(std::filesystem::path{rebuilt->GenFilename(GrowableVectorTypes::Metadata)});
+    std::string version;
+    input >> version;
+    ASSERT_EQ(version, PerturbationResultsBase::Version);
 }
 
 TEST(LAStorage_LoadEvictsOnlyConfirmedObsoleteCacheBundles)
 {
     RenderTests::ScopedDirectory directory("LAStorage_LoadEvictsOnlyConfirmedObsoleteCacheBundles");
-    StorageFiles legacy{L"legacy"};
-    StorageFiles compact{L"compact"};
     StorageFiles obsolete{L"obsolete"};
-    StorageFiles oldFloat{L"oldFloat"};
-    StorageFiles oldHdrFloat{L"oldHdrFloat"};
-    StorageFiles oldDouble{L"oldDouble"};
-    StorageFiles oldPaired{L"oldPaired"};
-    StorageFiles unknown{L"unknown"};
+    StorageFiles compressed{L"compressed"};
     StorageFiles unrelated{L"unrelated"};
     StorageFiles blocked{L"blocked"};
     StorageFiles current{L"current"};
@@ -356,47 +384,31 @@ TEST(LAStorage_LoadEvictsOnlyConfirmedObsoleteCacheBundles)
         output << contents;
         ASSERT_TRUE(output.good());
     };
-    // Exercise both sides of the former split between float and double-derived bundles.
-    // The invalid binary tables must be removed before a typed load tries to map them.
-    constexpr std::string_view oldHeader =
-        "0.546\n1\nuint32_t\ndouble\nPerturbExtras::Disable\nPrecisionInBits: 64\n";
-    const auto writeHeader =
-        [&](const StorageFiles &files, std::string_view version, std::string_view scalar) {
-            write(files,
-                  L".met",
-                  std::string{version} + "\n1\nuint32_t\n" + std::string{scalar} +
-                      "\nPerturbExtras::Disable\nPrecisionInBits: 64\n");
-        };
-    writeHeader(legacy, "0.46", "double");
-    writeHeader(compact, "0.545", "float");
-    write(obsolete, L".met", oldHeader);
-    writeHeader(oldFloat, "0.547", "float");
-    writeHeader(oldHdrFloat, "0.547", "HDRFloat<float>");
+    // A recognizable header is enough to evict stale tables without mapping them.
+    constexpr std::string_view staleHeader =
+        "stale\n1\nuint32_t\nfloat\nPerturbExtras::Disable\nPrecisionInBits: 64\n";
+    write(obsolete, L".met", staleHeader);
     write(
-        oldDouble,
+        compressed,
         L".met",
-        "0.548\n1\nuint64_t\nHDRFloat<double>\nPerturbExtras::SimpleCompression\nPrecisionInBits: 64\n");
-    writeHeader(oldPaired, "0.548", "CudaDblflt<MattDblflt>");
-    const auto retired = {&legacy, &compact, &obsolete, &oldFloat, &oldHdrFloat, &oldDouble, &oldPaired};
-    for (const auto *file : retired) {
+        "stale\n1\nuint64_t\nHDRFloat<double>\nPerturbExtras::SimpleCompression\nPrecisionInBits: 64\n");
+    for (const auto *file : {&obsolete, &compressed}) {
         for (const auto *suffix : {L".FullOrbit", L".LAs", L".LAStages"}) {
             write(*file, suffix, "old");
         }
     }
-    writeHeader(unknown, "unknown", "double");
-    write(unknown, L".FullOrbit", "unknown format");
-    write(unrelated, L".met", "0.545\nunrelated metadata\n");
+    write(unrelated, L".met", "stale\nunrelated metadata\n");
     write(unrelated, L".LAs", "unrelated companion");
+    write(blocked, L".met", staleHeader);
+    write(blocked, L".FullOrbit", "old");
+    // A directory is outside the file-only cleanup contract. Retain the marker for retry.
+    std::filesystem::create_directory(blocked.m_Base.wstring() + L".LAs");
     {
         PerturbationResults<uint32_t, float, PerturbExtras::Disable> orbit{
             single.m_Base.wstring(), AddPointOptions::EnableWithSave, 0};
         orbit.AddUncompressedIteration({0, 0});
         orbit.WriteMetadata();
     }
-    write(blocked, L".met", oldHeader);
-    write(blocked, L".FullOrbit", "old");
-    // A directory is outside the file-only cleanup contract. Retain the marker for retry.
-    std::filesystem::create_directory(blocked.m_Base.wstring() + L".LAs");
     {
         PerturbationResults<uint32_t, double, PerturbExtras::Disable> orbit{
             current.m_Base.wstring(), AddPointOptions::EnableWithSave, 0};
@@ -407,13 +419,11 @@ TEST(LAStorage_LoadEvictsOnlyConfirmedObsoleteCacheBundles)
         Fractal fractal(8, 8, nullptr, false, UINT64_MAX, true, GpuMode::Disabled);
         fractal.LoadPerturbationOrbits();
     }
-    for (const auto *file : retired) {
+    for (const auto *file : {&obsolete, &compressed}) {
         for (const auto *suffix : {L".met", L".FullOrbit", L".LAs", L".LAStages"}) {
             ASSERT_FALSE(std::filesystem::exists(file->m_Base.wstring() + suffix));
         }
     }
-    ASSERT_TRUE(std::filesystem::exists(unknown.m_Base.wstring() + L".met"));
-    ASSERT_TRUE(std::filesystem::exists(unknown.m_Base.wstring() + L".FullOrbit"));
     PerturbationResults<uint32_t, float, PerturbExtras::Disable> unchanged{
         single.m_Base.wstring(), AddPointOptions::OpenExistingWithSave, 0};
     ASSERT_TRUE(unchanged.ReadMetadata());
@@ -459,7 +469,7 @@ TEST(LAStorage_NativeVersionAndMalformedTables)
         std::ifstream input(files.m_Base.string() + ".met");
         metadata.assign(std::istreambuf_iterator<char>{input}, std::istreambuf_iterator<char>{});
     }
-    ASSERT_EQ(metadata.substr(0, metadata.find('\n')), ExpectedNativeVersion);
+    ASSERT_EQ(metadata.substr(0, metadata.find('\n')), PerturbationResultsBase::Version);
     {
         PerturbationResults<uint32_t, HDRFloat<float>, PerturbExtras::Disable> loaded{
             files.m_Base.wstring(), AddPointOptions::OpenExistingWithSave, 0};

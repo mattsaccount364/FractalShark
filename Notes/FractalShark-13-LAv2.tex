@@ -9,11 +9,13 @@ that remain valid for its state. Near a mini-Mandelbrot copy, returns
 close to the critical point can provide useful block boundaries and
 enable long skips.
 
-The deep-zoom GPU tiers of automatic selection use the LA~v3 variant
-described in \cref{subsec:la-v3-renderer}. LA~v2 remains available
-explicitly on the GPU. CPU algorithm identifiers such as
+LA~v2 and LA~v3 share the row model, validity tests, composition
+rules, and optional Approximation Transform (AT) derived here. The
+next section, \cref{sec:la-v3}, develops the construction and GPU
+evaluation choices that distinguish LA~v3. The CPU renderer uses
+LA~v2 and the GPU offers both versions. CPU identifiers such as
 \code{Cpu64PerturbedBLAV2HDR} retain the historical \code{BLAV2}
-spelling for the LA~v2 pipeline described here.
+spelling.
 
 \subsection{Motivation: improving on BLA~v1}
 \label{sec:la-v2-motivation}
@@ -73,19 +75,19 @@ by long skips. The illustration in \cref{fig:approx-skipping} shows
 the different traversals rather than a measured speedup.
 
 \subsection{Shared rendering path and optional initialization}
-CPU and GPU rendering both use
-\code{FractalShark::LA::\allowbreak AdvancePixel} for pixel initialization
-and LA traversal. The CPU supplies an orbit reader backed by its
-runtime decompressor; the GPU supplies one backed by
-\code{GPUPerturbSingleResults}. The core full-rendering path descends
+In LA~v2, \code{FractalShark::LA::\allowbreak AdvancePixel}
+initializes a pixel and traverses the hierarchy on both processors.
+The CPU supplies an orbit reader backed by its runtime decompressor.
+The GPU supplies one backed by \code{GPUPerturbSingleResults}. The core full-rendering path descends
 through the LA hierarchy and then runs a perturbation tail, which
 performs the rendering bailout test. Initialization may first advance
 the pixel through AT if the reference and pixel gates pass
 (\cref{sec:attractor-transform}); otherwise LA traversal starts from
-the zero delta. AT remains implemented behind the shared initialization
-interface, rather than as an explicit loop in the rendering kernel.
-AT is optional and is not required for ordinary LA traversal.
-The perturbation-only case is described in \cref{sec:perturb-only}.
+the zero delta.
+LA~v3 shares the AT initialization interface and supplies its own
+GPU traversal (\cref{subsec:la-v3-renderer}). Both versions can
+traverse the hierarchy without AT. The perturbation-only case is
+described in \cref{sec:perturb-only}.
 
 \begin{figure}[!htbp]
 \centering
@@ -169,12 +171,12 @@ The perturbation-only case is described in \cref{sec:perturb-only}.
   \emph{BLA~v1} selects aligned eight- and four-iteration maps (green),
   with individual perturbation updates (orange) at the origin and
   when the remaining budget is too short for another retained map.
-  \emph{LA~v2} (red, solid) uses entries with adaptively chosen spans;
-  higher stages (red, dashed) compose consecutive entries. AT is
-  disabled in the LA example, and no traversal rebases.
-  The spans illustrate the hierarchy rather than a measured traversal
-  or a guarantee that entries cover a particular period. A pixel uses
-  a block only when its validity and remaining-budget checks pass.}
+  \emph{LA~v2} (red, solid) uses adaptively chosen spans.
+  Higher stages (red, dashed) compose consecutive entries. LA~v3
+  uses the same structure but can change the boundaries
+  (\cref{fig:la-v3-cuts}). The spans are illustrative. AT and
+  rebasing are absent here. Each block must pass its validity and
+  remaining-budget checks.}
 \label{fig:approx-skipping}
 \end{figure}
 
@@ -239,7 +241,9 @@ The mathematical Mandelbrot escape radius~2 corresponds
 to squared magnitude~4; the renderer uses a later bailout at radius~16.
 For HDR types, the norm is reduced before comparing with the reduced
 representation of 256. A norm with a zero mantissa is inside the disk
-regardless of its stored exponent.
+regardless of its stored exponent. LA~v3 follows the same scalar
+count convention and can omit the comparisons when component
+exponents establish the outcome (\cref{subsec:la-v3-screen}).
 
 LA traversal itself has no rendering bailout after a block. Its
 reconstructed endpoint is used for rebasing, and a rejected block
@@ -250,7 +254,7 @@ must be distinguished from the perturbation tail's escape test.
 \subsection{LA coefficient model}
 \label{sec:la-coeff-model}
 
-The LA~v2 algorithm approximates the perturbation delta after multiple
+Both LA versions approximate the perturbation delta after multiple
 iterations as a linear function of two quantities: a nonlinearly transformed
 input perturbation and the parameter offset.  Concretely, each LA entry stores
 a reference orbit value \(z_\mathrm{ref}\) together with two complex
@@ -269,6 +273,8 @@ state \code{MinMag}. A local \code{LAConstructionEntry}
 combines that metadata with a runtime row while building maps. Each stage stores its starting array offset
 \code{LAIndex}, its number of evaluable entries \code{MacroItCount}, and
 a cached \code{LAThresholdC} copied from its first row for early stage rejection.
+Both versions use these field definitions and the same lookup
+semantics (\cref{subsec:la-v3-row,subsec:la-v3-cache}).
 The row limit accompanies the coefficients on the CPU, on the GPU, and in
 the native cache. The metadata records the LA version, the
 small-exponent AT request and the construction threading mode alongside
@@ -475,16 +481,17 @@ Method & Endpoint delta & Absolute error\\
 \hline
 Exact perturbation & $0.000921980959229$ & 0\\
 BLA~v1, one block & $0.000922851562500$ & $8.71\cdot10^{-7}$\\
-LA~v2, one block & $0.000922581542969$ & $6.01\cdot10^{-7}$\\
+LA~v2 or LA~v3, one block & $0.000922581542969$ & $6.01\cdot10^{-7}$\\
 \hline
 \end{tabular}
 \end{center}
-The offset deliberately exceeds the production thresholds; the table compares
-omitted terms rather than an accepted rendering traversal. No universal
-accuracy ordering follows from this particular example.
-The example specifies a map for teaching; adaptive construction need not
-choose these particular boundaries. A complete LA reference must also satisfy
-the construction and usability requirements described below.
+The offset deliberately exceeds the production thresholds. The
+table isolates the omitted terms for a single prescribed block.
+Both LA versions give the same map on that block. Their builders
+can choose different boundaries (\cref{fig:la-v3-cuts}), so the
+example gives no universal accuracy ordering. A complete LA
+reference must also satisfy the construction and usability
+requirements below.
 
 Starting at the critical point instead gives a useful zero-coefficient example.
 A three-update map at $r=0$ has coefficients $(1,1)$, $(-1,0)$, and
@@ -913,7 +920,7 @@ relative to that origin. The accumulated iteration count is preserved.
 The perturbation tail uses the analogous magnitude and reference-end
 rebasing rules, with squared Euclidean norms.
 
-\begin{lstlisting}[float=htbp,caption={Shared per-pixel AT and LA traversal},label={lst:la-traversal}]
+\begin{lstlisting}[float=htbp,caption={Per-pixel AT and LA traversal in LA~v2},label={lst:la-traversal}]
 (n, deltaZ) = InitializePixel(deltaC, iterationLimit)
 referenceIndex = 0
 z = deltaC  // initial returned value if no step was taken
@@ -1028,6 +1035,7 @@ escape-time evaluation. PO initializes a zero delta and performs every
 update through the perturbation recurrence.
 
 \subsection{Construction, storage, and evaluation costs}
+\label{subsec:la-row-costs}
 As with BLA~v1, construction amortizes reference-dependent arithmetic over the
 image. LA entries store a reference value as well as two complex coefficients,
 both input thresholds, and span/index metadata. Stage descriptors add one
@@ -1154,35 +1162,9 @@ $\lVert\cdot\rVert_\infty$ is the Chebyshev norm. The cap is
 selected scalar family, including HDR arithmetic when that family
 requires it (\cref{sec:la-dp-conversion}).
 
-\paragraph{Refining the LA~v3 transform before paired conversion.}
-The first row may have accumulated rounding error through several
-levels of composition. For an uncompressed HDR \(2\times32\)
-target, LA~v3 therefore revisits only the chosen first block on
-the host. In the notation of \eqref{eq:at-return-map}, let
-\(z_j^\star\) denote the binary64 HDR samples that supplied the
-table. The first transition has \(A_1=B_1=1\). For
-\(1\leq j<\ell\), the coefficient of \(z^2\) and the coefficient
-of \(\Delta c\) obey
-\[
- A_{j+1}=2z_j^\star A_j,\qquad B_{j+1}=2z_j^\star B_j+1.
-\]
-The sample \(z_\ell^\star\) supplies the endpoint \(q\). Including
-it in the product would advance the transform one step too far.
-
-\code{RefinePairedTransform} retains the low part of each binary64
-component using a compensated sum and a fused product residual.
-It normalizes each complex coefficient with a shared exponent.
-A local copy of the selected row supplies \(A_\ell,B_\ell\) to
-the same field construction as above. Both thresholds are bounded
-above by their original values. If the coefficients cannot be
-represented or the transform fails the usability test in
-\cref{sec:at-usability}, the original transform remains in place.
-The extra pass reads \(\ell-1\) samples and uses constant scratch
-space. It changes neither the traversal rows nor the orbit. Existing
-saved tables retain their stored fields. The construction can reduce
-accumulation error relative to the stored orbit. It cannot recover
-bits lost before sample publication or guarantee an exact escape
-count (\cref{subsec:proof-at-inputs}).
+For uncompressed HDR \(2\times32\) evaluation, LA~v3 can refine
+the selected row's transform coefficients on the host before conversion
+(\cref{subsec:la-v3-paired-at}).
 
 The transformed radius has a validity interpretation. Since
 $|w|^2=|A|^2|z|^2$ and
@@ -1481,140 +1463,14 @@ maps, but differ in their input model and hierarchy:
         and an exact budget fit is permitted. Optional AT may advance
         the initial state before that traversal.
 \end{itemize}
-Nonlinear preparation and useful return boundaries can make LA~v2
-effective near a mini-Mandelbrot copy without AT. A usable AT can
+The same comparisons with BLA~v1 apply to full LA~v3 traversal.
+Nonlinear preparation and useful return boundaries can make either
+LA version effective near a mini-Mandelbrot copy without AT. A usable AT can
 provide additional acceleration. The benefit depends on accepted block lengths,
 table-construction cost, memory traffic, and the amount of perturbation
 work remaining for each pixel. Hierarchy design alone does not
 guarantee a particular speedup or accuracy ordering between the methods.
 
-\subsection{LA~v3 table construction and scalar handoff}
-\label{subsec:la-v3-renderer}
-
-A reference can admit longer useful prefixes when a different choice
-of stage boundaries changes the grouping of its small returns.
-LA~v3 uses the row representation and acceptance rules of
-\cref{sec:la-v2-perturb}. The construction policy changes the two
-period detection exponents that determine those boundaries.
-For the configured Stage~0 and higher-stage exponents $e_0,e_h$
-of \code{Stage0PeriodDetectionThreshold2} and
-\code{PeriodDetectionThreshold2}, respectively, the builder uses
-\[
-  e'_0=e_0+4,\qquad e'_h=e_h-2.
-\]
-The default pair $(-6,-3)$ therefore becomes $(-2,-5)$.
-Both LA acceptance scale exponents remain at their configured
-values, initially $-24$. The policy operates on a copy of the
-settings. Manual adjustments remain effective across algorithm
-switches. The ordinary builder computes the coefficients, fallback
-indices and approximation transform (AT) for the resulting hierarchy.
-The transform's eligibility and period can change with the hierarchy.
-
-Under method~1, the Stage~0 ratio increases from $1/64$ to $1/4$,
-whereas the higher-stage ratio decreases from $1/8$ to $1/32$.
-For the same previous minimum, a drop to one tenth of that minimum
-now triggers a Stage~0 boundary and no longer triggers the
-higher-stage test. The resulting changes to the rows also change
-the sequence of minima considered later. The ratios alone cannot
-predict the number of accepted updates.
-
-\paragraph{Transition to scalar evaluation.}
-The combined GPU kernel initializes AT once, then traverses the
-hierarchy from coarse to fine. A rejected row selects the child at
-the same starting boundary. A rebase within LA can restart the
-current stage at its origin. A Stage~0 rejection supplies the
-uncompressed cursor for scalar perturbation. A subsequent scalar
-reset rewinds the sequential reader to the reference origin and
-continues the scalar loop. The loop structure avoids a new LA
-search at each reset as discussed in \cref{subsec:la-v3-simt}.
-
-\paragraph{Repeats in finite arithmetic.}
-The transform loop of \cref{sec:attractor-transform} can omit
-complete cycles of its finite arithmetic for plain and HDR binary32
-and binary64. The uncompressed HDR 2x32 renderer with a 32-bit
-iteration counter also uses this rule. The first checkpoint follows 256 successful
-returns. Each later accepted return compares the transformed state
-with the checkpoint before replacing it at a power of two. A match
-requires finite identical component bits, including signs of zero
-and any stored exponent. At return \(i\), a repeat of return \(j<i\)
-allows the remaining \(N-i\) returns to be reduced to
-\((N-i)\bmod(i-j)\), where \(N\) is the transform fuel in returns.
-The count includes the skipped complete cycles. The displacement is
-decoded only after the residual calls. The HDR 2x32 key includes
-the shared exponent and both words of both components. The remaining
-double-float variants execute every return.
-\Cref{subsec:la-v3-online,subsec:proof-la-pair} give the equivalence
-arguments and their arithmetic assumptions.
-
-For example, suppose returns 256 and 261 have identical accepted
-states and $N=284$. The remaining 23 returns comprise four complete
-cycles of length five and three residual calls. Fixed arithmetic and
-a fixed transformed parameter reproduce the same sequence of states
-and domain decisions on each complete cycle. The final displacement
-therefore requires only the three residual calls, while the count
-credits all 23. A repeat in this finite representation gives no
-corresponding assertion about the exact complex orbit.
-
-\paragraph{When a scalar norm test is redundant.}
-Most continuing scalar updates need only the new displacement.
-For HDR with a binary32 or binary64 mantissa, \code{ScalarTail}
-first performs the original perturbation update and loads the
-successor. If the successor is nonterminal, \code{Classify} can
-establish from the four component exponents that neither escape
-nor reset can occur. A successful test advances the count once
-without reconstructing the candidate or forming either squared norm.
-It uses the loaded components in registers and leaves the sequential
-reader at its new position. No table entry or warp vote is added.
-The two mantissa formats share the same template and retain their
-selected precision throughout. Plain formats execute both original
-checks.
-
-Let $Z$ be the loaded successor and $u$ the new deviation. For
-nonzero supported components let $e$ and $f$ denote the largest
-decoded binary exponents of the reference and deviation components.
-With $a=2^e$, the tests $e\le2$ and $f+3\le e$ imply
-\[
- a\le\|Z\|_\infty<2a,\quad
- \|u\|_\infty<2^{f+1}\le a/4,\quad a\le4 .
-\]
-The triangle inequalities give $3a/4<\|Z+u\|_\infty<9a/4$.
-Thus the exact squared norm exceeds $9a^2/16$, whereas
-$|u|^2<a^2/8$. The reconstructed squared norm is also less
-than $2(9a/4)^2\le162<256$. Both decisions have slack. A failed
-screen merely requests the ordinary comparisons.
-
-The criterion and rounding assumptions appear in
-\cref{subsec:la-v3-fast-tail}. In particular, the test accounts for
-reference mantissas supplied by both power-of-two normalization
-conventions. Zero components and unsupported inputs take the ordinary
-path, which also handles the final reference sample. The optimization
-preserves the decisions of the scalar evaluator under the stated
-assumptions. Errors accumulated before handoff remain possible.
-
-For uncompressed HDR 2x32 and a 32-bit iteration counter, the same
-exponent separation can also avoid both squared norms. The separate
-\code{SkipPair} guard checks the stored leading words, nonzero
-normalization bins and low-word magnitudes before comparing
-exponents. Each low word must have magnitude at most \(2^{-20}\)
-in mantissa units. The proof in \cref{subsec:proof-la-pair} allows
-for the resulting uncertainty at the bin edges. A failed guard or
-a terminal sample retains the ordinary decision. The displacement
-update always uses both words.
-
-All six GPU arithmetic formats share this traversal with both
-iteration widths and optional reference compression. The renderer
-replaces an incompatible cached orbit and table together under a new
-generation. The LA~v3 submenu selects combined rendering explicitly.
-Automatic GPU selection uses the uncompressed binary32 variants
-with ordinary or extended exponent range (\cref{subsec:auto-algorithm}).
-
-Different row boundaries can change escape counts even when the
-threshold scales agree. The sampled comparisons in
-\cref{subsec:la-v3-tradeoff} distinguish count errors, missed escapes
-and displacement along scans. They give no uniform accuracy or
-timing guarantee for a new reference.
-
-Both perturbation and linear approximation presuppose the existence of
-an accurate reference orbit.  The next chapter addresses how
-\FractalShark{} computes this orbit at the extreme precisions that
-deep-zoom rendering demands.
+The placement of the boundaries determines which nonlinear terms a
+pixel retains. The next section examines that choice by partitioning
+one reference with both construction policies (\cref{fig:la-v3-cuts}).

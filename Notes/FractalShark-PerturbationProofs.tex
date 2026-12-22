@@ -10,8 +10,9 @@ enclosure of the current physical iterate.
 \label{subsec:proof-la-inputs}
 
 The same exact sample is needed for a meaningful comparison of
-CPU and CUDA counts. The LA~v2 table also has to approximate the
-right recurrence for that sample. These two requirements put
+CPU and CUDA counts. A table produced by either LA version must
+also approximate the right recurrence for that sample
+(\cref{subsec:la-v3-row}). These two requirements put
 separate charges on the error budget before traversal begins.
 
 For viewport bounds \(x_{\min},x_{\max},y_{\min},y_{\max}\)
@@ -181,11 +182,11 @@ renderer uses its existing gates and bailout comparison at runtime.
 \subsection{Avoiding reconstruction on scalar passes}
 \label{subsec:la-v3-fast-tail}
 
-In the scalar tail of \code{LAv3Kernel.cuh}, a successful update
+In \code{ScalarTail} in \code{LAv3Step.h}, a successful update
 usually carries the new displacement into the next step. The
 reconstructed candidate is needed for the bailout and reset
 decisions and, on reset, as the new displacement. The HDR shortcut
-in \cref{subsec:la-v3-renderer} leaves the represented update and
+in \cref{subsec:la-v3-screen} leaves the represented update and
 successor load intact. Its proof establishes when both comparisons
 and reconstruction can be omitted.
 

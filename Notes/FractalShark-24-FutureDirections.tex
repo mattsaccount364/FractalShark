@@ -1,5 +1,5 @@
 % ============================================================
-%  Chapter 11 – Further Techniques and Future Directions
+%  Further Techniques and Future Directions
 % ============================================================
 
 \section{Further Techniques and Future Directions}%
@@ -14,9 +14,10 @@ the way samples are combined into an image.
 
 \Cref{fig:design-decisions} summarizes three choices that shaped the
 renderer. Rebasing changes coordinates during a trajectory. Linear
-approximation replaces selected sequences of updates. The NTT
-distributes long products within the GPU reference engine. Each
-choice has a specific scope. For instance, the CPU MT9 implementation
+approximation replaces selected sequences of updates. GPU reference
+generation distributes products by column or transform stage
+(\cref{subsec:gpu-product-routing}). Each choice has a specific scope.
+For instance, the CPU MT9 implementation
 uses Karatsuba products (\cref{subsec:ref-orbit-mt9}). The descriptions
 of external algorithms below follow the cited accounts, which may
 differ from later versions of those programs.
@@ -48,7 +49,7 @@ differ from later versions of those programs.
 % --- Column 2: Iteration skipping ---
 \node[problem, right=4.1cm of p1] (p2) {High iteration\\count};
 \node[option,  below=0.8cm of p2, xshift=-1.92cm]  (a2) {Series Approx.\\(SA)};
-\node[chosen,  below=0.8cm of p2, xshift=1.92cm]  (b2) {Linear Approx.\\(LA~v2)};
+\node[chosen,  below=0.8cm of p2, xshift=1.92cm]  (b2) {Linear Approx.\\LA~v2 and LA~v3};
 \node[why, below=0.15cm of a2] {Taylor series,\\truncation error};
 \node[why, below=0.15cm of b2] {adaptive spans,\\validity thresholds};
 
@@ -56,11 +57,11 @@ differ from later versions of those programs.
 \draw[arr] (p2.south east) ++(-0.3,0) -- (b2.north);
 
 % --- Column 3: Multiplication ---
-\node[problem, right=4.1cm of p2] (p3) {$O(n^2)$\\multiplication};
-\node[option,  below=0.8cm of p3, xshift=-1.92cm]  (a3) {Karatsuba /\\Toom--Cook};
-\node[chosen,  below=0.8cm of p3, xshift=1.92cm]  (b3) {GPU NTT};
-\node[why, below=0.15cm of a3] {Karatsuba,\\$O(n^{1.585})$};
-\node[why, below=0.15cm of b3] {GPU-parallel,\\$O(n\log n)$};
+\node[problem, right=4.1cm of p2] (p3) {GPU reference\\multiplication};
+\node[chosen, below=0.8cm of p3, xshift=-1.92cm] (a3) {Direct\\Convolution};
+\node[chosen, below=0.8cm of p3, xshift=1.92cm] (b3) {NTT};
+\node[why, below=0.15cm of a3] {low setup cost,\\quadratic work};
+\node[why, below=0.15cm of b3] {transform setup,\\better scaling};
 
 \draw[arr] (p3.south west) ++(0.3,0) -- (a3.north);
 \draw[arr] (p3.south east) ++(-0.3,0) -- (b3.north);
@@ -69,7 +70,8 @@ differ from later versions of those programs.
 }% end resizebox
 \caption[Algorithm design decisions]{Three principal design decisions
   in \FractalShark{}. Orange boxes mark the methods used in the
-  illustrated GPU path. The italic annotations summarize the tradeoffs.}
+  illustrated GPU paths. The two product engines serve different
+  widths and iteration budgets.}
 \label{fig:design-decisions}
 \end{figure}
 
@@ -135,11 +137,10 @@ The cancellation criterion and rebasing are discussed in
 
 Series Approximation was the original technique for skipping iterations
 in perturbation-based Mandelbrot rendering, introduced alongside
-perturbation theory itself~\cite{Martin2013Perturbation}.  \FractalShark{} instead uses BLA~v1
-(\cref{sec:bilinear-approx}) and LA~v2
-(\cref{sec:la-v2-perturb}).  SA illustrates another way to trade
-precomputation for per-pixel work; performance depends on the view and the
-chosen approximation order.
+perturbation theory itself~\cite{Martin2013Perturbation}.  \FractalShark{} uses BLA~v1,
+LA~v2 and LA~v3 (\cref{sec:bilinear-approx,sec:la-v2-perturb,sec:la-v3}).
+SA illustrates another way to trade precomputation for per-pixel work.
+Its performance depends on the view and the chosen approximation order.
 
 SA constructs a polynomial $P(\Delta c)$ that approximates the
 perturbation $\Delta z_N$ after $N$~iterations, so that each pixel can
@@ -213,7 +214,7 @@ linear in $m$. An effective skip requires an economical way to
 control the remainder and to account for any relevant earlier escape.
 
 \paragraph{Why the implementation uses linear approximation.}
-SA and linear approximation (BLA~v1, LA~v2) address the same
+SA and linear approximation (BLA~v1, LA~v2 and LA~v3) address the same
 problem---skipping iterations that would otherwise be computed one at a
 time---but they differ fundamentally in approach.  SA uses a
 higher-order polynomial in $\Delta c$: a single evaluation can skip many
@@ -226,14 +227,16 @@ Linear approximation, by contrast, uses first-order (linear)
 coefficients with explicit, precomputed validity thresholds
 (\cref{sec:la-threshold}). BLA~v1 (\cref{sec:bilinear-approx}) builds a
 generic power-of-two hierarchy of composable linear maps, agnostic of
-the orbit's dynamics. LA~v2 (\cref{sec:la-v2-perturb}) retains a
-nonlinear input operation and chooses adaptive boundaries near useful
-returns, with synthetic spans when no suitable return is detected.
+the orbit's dynamics. LA~v2 and LA~v3 retain a nonlinear input
+operation and choose boundaries near useful returns, with synthetic
+spans when no suitable return is detected. Their grouping choices
+can differ even for the same samples (\cref{fig:la-v3-cuts}).
 Higher stages compose consecutive entries; neither stage-0 spans nor
 their compositions must be multiples of a fundamental period.
 BLA~v1 falls back to individual perturbation updates when no retained
-map is usable. LA~v2 descends through finer stages before handing
-remaining work to its perturbation tail (\cref{sec:la-v2-motivation}).
+map is usable. Both full LA pipelines descend through finer stages
+before handing the remaining work to scalar perturbation
+(\cref{sec:la-stage-hierarchy,subsec:la-v3-renderer}).
 
 The linear approach avoids higher-order coefficient management and
 checks block applicability before evaluation. Useful return spans can
@@ -550,7 +553,7 @@ The techniques surveyed in this chapter represent a broader landscape of
 fractal rendering optimizations beyond those currently implemented in
 \FractalShark{}.  Of the approaches discussed, rebasing (over glitch
 correction), linear approximation (over series approximation), and
-NTT-based GPU multiplication have directly shaped the
+the choice between direct and transform convolution have shaped the
 system's present architecture, as detailed in the preceding chapters.
 The remaining techniques---smooth coloring, distance estimation,
 interior rendering, boundary tracing, and histogram

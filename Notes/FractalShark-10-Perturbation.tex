@@ -302,9 +302,10 @@ for an orbit starting at zero uses the strict condition
 Equality alone is insufficient: at $c=-2$, the orbit is $0,-2,2,2,\ldots$ and
 remains bounded despite reaching radius~2. Implementations may choose a larger
 bailout to support their coloring and count conventions. In particular, the
-LA~v2 perturbation tail uses squared radius~256
-(\cref{sec:perturb-only-reconstruct}); the mathematical test, implemented
-threshold, and stored count convention should be kept distinct.
+LA~v2 and LA~v3 perturbation tails use squared radius~256
+(\cref{sec:perturb-only-reconstruct,subsec:la-v3-renderer}).
+The implemented threshold and the treatment of the escaping update
+both matter when comparing counts.
 
 \subsection{Numerical stability and rebasing}
 
@@ -327,7 +328,7 @@ The exact perturbation identity preserves the dynamics of the Mandelbrot map
 in exact arithmetic and forms the
 foundation of many advanced deep-zoom rendering techniques. It can be used by
 itself (\cref{sec:perturb-only}) or combined with additional approximations, such as bilinear approximation
-(\cref{sec:bilinear-approx}) or linear approximation (\cref{sec:la-v2-perturb}),
+(\cref{sec:bilinear-approx}) or linear approximation (\cref{sec:la-v2-perturb,sec:la-v3}),
 to skip multiple iterations at once. In all cases, perturbation provides
 the conceptual framework that makes efficient deep-zoom Mandelbrot rendering
 possible.

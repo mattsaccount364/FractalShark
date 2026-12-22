@@ -70,9 +70,9 @@ describes the update workflow in \cref{sec:render-regression-tests}.
 
 \code{HpSharkFloatTest} is a standalone CUDA executable (in
 \code{HpSharkFloatTest/}) that validates the GPU high-precision
-reference-orbit implementation described in \cref{subsec:ref-orbit-gpu}.
-Its sole operator is \code{ReferenceOrbit2}, which exercises the complete
-fused v2 recurrence.
+reference-orbit arithmetic described in \cref{subsec:ref-orbit-gpu}.
+Its \code{ReferenceOrbit2} operator exercises the fused NTT
+recurrence (\cref{subsec:fused-ntt-reference-step}).
 
 The correctness tests provide three complementary comparisons.
 Which comparisons run depends on the selected mode and build settings.
@@ -96,10 +96,25 @@ Which comparisons run depends on the selected mode and build settings.
 The checksum diagnostics (\cref{sec:checksums}) can narrow a discrepancy
 to a particular stage. Hardcoded and generated vectors cover signs,
 zero values, carry and borrow propagation, alignment shifts, and
-fused-stage bounds. Newton--Raphson cases use the same Ref2 engine
-to exercise first derivatives and checkpoint resumption.
+fused-stage bounds. The Newton cases exercise first derivatives
+and checkpoint resumption.
 
-For the full-reference performance runs, the iteration limit is a
+\paragraph{Checks across the two product engines.}
+\code{FractalSharkTest} checks the decision on either side of the
+integer cutoff in \eqref{eq:gpu-column-credit}. Its GPU cases
+exercise binary64 and paired sample publication at rounding
+midpoints and across chunk boundaries with both Direct and NTT.
+A separate Newton case uses \(c=-1\), where the first six
+critical-orbit steps and derivatives are exactly representable.
+It saves the state after three steps, resumes for three more with
+each combination of engines, and compares the endpoint with MPIR.
+The example checks the checkpoint convention of
+\cref{subsec:ff-inner-gpu} independently of rounding differences.
+The chosen evaluation length of six is a multiple of the actual
+period two.
+
+\paragraph{Full-reference runs.}
+For \code{HpSharkFloatTest}, the iteration limit is a
 budget. Each built-in view also specifies an expected
 \code{PeriodFound} result. The two numbers differ because the
 near-return test can stop the computation early.

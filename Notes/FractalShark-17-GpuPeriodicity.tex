@@ -1,9 +1,11 @@
 \section{Per-Iteration Periodicity Checking under High-Precision Arithmetic on the GPU}
 \label{sec:hp-periodicity}
 
-A GPU reference step can involve several global transforms and
-a carry scan (\cref{subsec:ref-orbit-gpu}). A decision made before
-the step can avoid all of that work. The fused v2 engine maintains
+A GPU reference step requires either direct product columns or a
+sequence of transforms, followed by a carry scan
+(\cref{subsec:gpu-direct,subsec:fused-ntt-reference-step}).
+A check before the step can avoid a complete forward transition.
+Both rendering engines maintain
 the high-precision state $z_n$ for $z_{n+1}=z_n^2+c$ while using a
 reduced copy for output, near-return detection, and escape testing.
 The comparison is inexpensive relative to a large multiplication,
@@ -11,8 +13,9 @@ but every participating block must observe the same decision.
 A cooperative-grid synchronization is therefore part of the cost
 even on iterations that continue.
 
-The CUDA engine can be selected explicitly or through the compatible-format
-\code{Auto} policy in \cref{subsec:ref-orbit-pipeline}. Its stored-output type \code{T} may be
+Either engine can be selected explicitly or through the compatible-format
+\code{Auto} policy in \cref{subsec:ref-orbit-pipeline}. The stored-output
+type \code{T} may be
 \code{HDRFloat<float>}, \code{HDRFloat<double>}, or
 \code{HDRFloat<CudaDblflt<dblflt>>}.  The CUDA path forces
 \code{PExtras::Disable} and \code{ReuseMode::DontSaveForReuse}; neither produces
@@ -22,12 +25,14 @@ CUDA application path.
 \paragraph{State extraction and logging.}
 
 At iteration \(n\), the high-precision state \((x_n, y_n)\) is available in the
-persistent kernel's reference state. The active fused checker,
+persistent kernel's reference state. The shared rendering checker,
 \code{ReferenceDetail::CheckPeriodicity}, converts
 these values into a reduced high-dynamic-range scalar format,
 \(\mathrm{HDR}(\cdot)\), via a lossy extraction
-(\code{ToNormalized\allowbreak HDRFloat}) and stores the resulting pair in a per-iteration output
-buffer:
+(\code{ToNormalized\allowbreak HDRFloat}) and stores the provisional pair in a per-iteration output
+buffer. For binary64 and paired output the device resolves ambiguous
+rounding using lower words before delivery
+(\cref{par:gpu-orbit-publication}).
 
 \begin{equation}
   \widehat{x}_n \leftarrow \mathrm{HDR}(x_n), \quad
@@ -130,7 +135,7 @@ $|z_n|>2$ test.
 \paragraph{Control-flow placement and synchronization.}
 Periodicity checking is invoked once per iteration at the top of the reference
 step, before the fused high-precision stages compute
-\(z_{n+1}\). In the production kernel, a single distinguished thread
+\(z_{n+1}\). In each rendering kernel a single distinguished thread
 (\code{block 0, thread 0}) executes the checker and updates the shared
 termination flag stored in the global \code{reference} structure. The publication boundary is a
 cooperative-grid barrier,
@@ -140,23 +145,31 @@ cooperative-grid barrier,
 \end{equation}
 ensuring that (i) all blocks observe a consistent \code{PeriodicityStatus} and
 (ii) any updates to \code{DzdcX}, \code{DzdcY}, and the output buffer are
-visible before subsequent work proceeds. If termination is requested, the
-iteration loop exits immediately; otherwise, the kernel proceeds into the
-fused NTT recurrence that produces the next high-precision state.
+visible before subsequent work proceeds. A stop prevents another
+forward transition. The two engines share this decision but attach
+it to different work.
 
-The checker and the plan use the same publication boundary.
-In the default loop a dedicated barrier precedes execution. The
-pipelined specialization can instead publish the next check and
-plan at the preceding matrix step's completion barrier
-(\cref{subsec:ref-orbit-architecture}). Both schedules require
-agreement across the grid before a thread enters the next collective
-operation. A completed recurrence or a terminating sampled check increments
-\code{OutputIterCount}; a stop at local index $k$ therefore reports $k+1$
+Direct Convolution captures the active inputs while the leader
+checks the current sample. The same barrier completes capture and
+publishes the result. On a stop the grid can reconstruct the
+full-width checkpoint from the preceding snapshot without retesting
+the sample (\cref{subsec:gpu-direct-schedule}). Otherwise the
+warps start computing columns.
+
+The NTT checker and the transform plan use the same publication
+boundary. A dedicated barrier can precede execution, or a pipelined
+specialization can publish the next check and plan at the preceding
+matrix step's completion barrier (\cref{subsec:ref-orbit-architecture}).
+Both engines require agreement across the grid before a thread
+enters the next collective operation.
+
+A completed recurrence or a terminating sampled check increments
+\code{OutputIterCount}. A stop at local index $k$ therefore reports $k+1$
 samples for that invocation. Chunk entry resets this count and the running
 status while preserving the orbit and derivative. The host accumulates chunk
 counts and translates \code{PeriodFound} into the stored maybe-periodic
-metadata. \Cref{subsec:fused-ntt-periodicity} describes the fused loop's
-publication and resume semantics.
+metadata. \Cref{subsec:gpu-direct-schedule,subsec:fused-ntt-periodicity}
+describe publication and resume for the two schedules.
 
 Suppose a launch starts at mathematical sample $n_0=101$.
 A stop at local index $k=3$ publishes the four samples numbered

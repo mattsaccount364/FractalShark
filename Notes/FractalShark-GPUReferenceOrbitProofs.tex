@@ -4,8 +4,9 @@
 \subsection{From arithmetic to a published orbit}
 \label{subsec:reference-orbit-proof-gpu}
 
-The persistent GPU loop must preserve the same recurrence as the CPU
-while distributing each high-precision operation across many lanes.
+Both cooperative GPU engines must preserve the same recurrence
+as the CPU while distributing each high-precision operation across
+many lanes.
 The proof chain begins with exact integer arithmetic, then shows where
 precision is lost and which samples the renderer may consume
 (\cref{subsec:ref-orbit-gpu,subsec:reference-orbit-proof-st-exact,subsec:reference-orbit-proof-mt3-exact}).
@@ -18,6 +19,20 @@ model decodes the fused expressions as \(z_n^2+\widetilde c_\star\) and
 The grid spacing is set by the leading
 bit of the combined component. The local allowance therefore applies at
 the scale of the result after cancellation.
+
+The two routes to the integer result have different obligations.
+For Direct, the lane partition, symmetric squares and aligned
+derivative products must give \eqref{eq:gpu-direct-streams}.
+The signed pair scan must preserve the value through normalization,
+including a borrow across a gap
+(\cref{subsec:gpu-direct,subsec:proof-column-scan}).
+For NTT, the field computation must recover every signed coefficient
+without wraparound. Under equal represented inputs, compatible
+alignment and recovery bounds, matching output grids and a common
+observer, the agreement argument in \cref{subsec:proof-column-parallel}
+connects both routes to the same sequence of published samples.
+The selection inequality in \eqref{eq:gpu-column-credit} concerns
+cost and has its own proof (\cref{subsec:proof-column-routing}).
 
 The proof boundary assumes source correspondence for the CUDA traversal,
 primitive conversion and HDR operation bounds, and the documented CUDA
@@ -33,7 +48,8 @@ self-map and contraction proof as inputs
 (\cref{subsec:proof-feature-center}).
 The resulting guarantees connect the arithmetic, termination, and
 publication models. The renderer's use of the published data is a
-separate argument in \cref{subsec:cuda-la-v2-buffer-proof}.
+separate argument for the LA~v2 trace and the generated LA~v3
+traversal (\cref{subsec:cuda-la-v2-buffer-proof,subsec:la-v3-pipeline}).
 
 \subsection{PTX Montgomery reduction}
 \label{subsec:reference-orbit-proof-montgomery}

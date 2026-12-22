@@ -2419,8 +2419,9 @@ hardware.
 \subsection{Carry transfer and exponent gaps in a cooperative direct product}
 \label{subsec:proof-column-scan}
 
-The column bound in \cref{subsec:proof-native-guard} controls the
-accumulators. The direct product in \code{OrbitColumns.cuh}
+The signed streams in \eqref{eq:gpu-direct-streams} use the
+accumulator bounds in \cref{subsec:proof-native-guard}.
+The direct product in \code{OrbitColumns.cuh}
 still needs an inexpensive representation of the carry passing between
 threads. A second issue arises when the exponent of the constant is far
 from either product exponent. Allocating all the intervening zero words
@@ -2508,7 +2509,8 @@ lower quote over independent price intervals. Measured extrema bound
 the observations only. A plan reused across calls requires its own
 setup price.
 
-The production direct kernel computes every column. A speculative
+The production Direct kernel in \cref{subsec:gpu-direct} computes
+every column. A speculative
 guarded variant can omit \(j>0\) tiles of eight words when
 \(256(j+1)+33\leq32(2a-w_0)\), for active width \(a\) and required
 width \(w_0\) in words. A full checkpoint uses the storage width.
@@ -2896,10 +2898,10 @@ sample supplies no such guarantee for a different workload.
 \subsection{Binary64 orbit samples for paired LA tables}
 \label{subsec:proof-window-publication}
 
-A change in reference backend can affect rendering before the LA
-walker of \cref{subsec:la-v3-renderer} starts. The HDR 2x32 path
-builds its table from binary64 components before it converts the
-coefficients to paired words. Control arithmetic retains the
+A change in reference backend can affect either LA version before
+the first pixel runs. Both HDR \(2\times32\) paths build the table
+from binary64 components before converting the coefficients to paired
+words (\cref{sec:la-dp-conversion,subsec:la-v3-paired-at}). Control arithmetic retains the
 original probes. The MPIR routine
 \code{mpf\_get\_2exp\_d} truncates the magnitude. The GPU helper
 \code{ToNormalizedHDRFloat} rounds the leading 64 bits to binary64.
@@ -3432,8 +3434,8 @@ Theorem \code{conservative} verifies that the smaller of two
 thresholds preserves both original comparisons at the same input.
 A different trajectory may reach a different input.
 
-In the uncompressed paired HDR path of
-\cref{sec:attractor-transform}, \code{RefinePairedTransform}
+In the uncompressed paired HDR LA~v3 path of
+\cref{subsec:la-v3-paired-at}, \code{RefinePairedTransform}
 represents a real coefficient by \(h+\ell\).
 It multiplies the leading part by \(y\) to obtain \(p\), then uses
 a fused multiply-add for \(hy-p\). The identity
@@ -3547,8 +3549,11 @@ Nearest to 64 & 64-bit tree & 51 & 53 & 52 & 53 \\
 
 In \cref{tab:proof-at-inputs}, the builder stores the selected
 fields as binary64 before conversion. The nearest-to-53 row with
-the 53-bit tree models the published path. In the truncation
-control the conversion alone retains
+the 53-bit tree models grouped construction from nearest-even
+samples. The additional compensated pass in
+\cref{subsec:la-v3-paired-at} uses a different order and
+intermediate precision. In the truncation control the conversion
+alone retains
 \(49,50,50\) relative bits in \(a,b,h\) against the builder.
 The errors already present exceed or equal the conversion changes
 by factors of \(1004,4827,1860\), respectively. Removing the two
@@ -4038,8 +4043,8 @@ the division error. Theorem \code{conditioned} expands
 \[
    |s-F/D|\leq \frac{e_r+e_z+|s|e_d}{|d|-e_d}.
 \]
-Theorem \code{full\_step} imports the orbit and derivative bounds
-from \code{FeatureEndpoint.prefixBound}. An evaluation at rounded
+The orbit and derivative bounds used by \code{full\_step}
+come from \code{FeatureEndpoint.\allowbreak prefixBound}. An evaluation at rounded
 parameter \(\widehat c\) charges \(|\widehat c-c|\) in every
 recurrence update and once more at subtraction. The errors in
 guarded subtraction and storage enter as in
@@ -5401,11 +5406,16 @@ test models. The comparison establishes no hardware speedup.
 \subsection{Reentry and invariant return disks}
 \label{subsec:la-adaptive-reentry}
 
-After the LA~v2 handoff, scalar perturbation can reset its reference
-cursor many times. A displacement that rejected an earlier row may
-have changed substantially by the next reset. The LA~v3 model in
-\cref{subsec:la-v3-return} tests whether the same hierarchy can then
-serve another jump. The renderer retains its existing traversal.
+After either full LA pipeline hands off to scalar perturbation,
+the reference cursor can reset many times. A displacement that
+rejected an earlier row may have changed substantially by the next
+reset. The experimental reentry model asks whether the hierarchy
+could then serve another jump. Both production pipelines stay in
+the scalar loop after handoff
+(\cref{sec:la-stage-hierarchy,subsec:la-v3-renderer}).
+The reentry schedules and their cost estimates below apply to that
+experiment. The arithmetic assumptions for the additional jumps
+appear in \cref{subsec:la-v3-return}.
 
 \paragraph{Composition at a fixed precision.}
 The \code{Engine} parameter of a \code{Route} fixes the scalar
@@ -5638,7 +5648,7 @@ counts at cap 24 are 24 and 23. This fixture isolates the final
 measurement using the same underlying endpoint. A native render
 also accumulates error while computing its preceding states.
 
-\subsection{Plain floating-point LA v2 and View 26}
+\subsection{Plain floating-point LA~v2 and View 26}
 \label{subsec:plain-la-v2-precision}
 
 View~26 illustrates a different precision discrepancy. At the
@@ -5807,7 +5817,10 @@ values, transitions, and count produced by the native run.
 \label{subsec:proof-return-evidence}
 
 \paragraph{Preset comparisons.}
-The LA-only regression uses the decimal bounds of Views~5, 26 and~28,
+The Lean regression compares the native gate with the experimental
+certificate in \cref{subsec:la-v3-certificate}. Both production
+versions use the native gate on their own partitions. The regression
+uses the decimal bounds of Views~5, 26 and~28,
 their midpoint and the 63 noncentral samples on an $8\times8$ grid.
 The shared model pairs two 16,045-update rows, motivated by the return
 in \cref{subsec:proof-view28}. It disables AT, starts from zero and
@@ -5816,7 +5829,7 @@ case supplies a control away from that critical return.
 \begin{center}
 \begin{tabular}{lrrrr}
 \hline
-View & LA~v2 & LA~v3 $2^{-24}$ & LA~v3 $2^{-48}$ & LA~v3 $2^{-80}$\\
+View & Native gate & Budget $2^{-24}$ & Budget $2^{-48}$ & Budget $2^{-80}$\\
 \hline
 5 & 0 & 63 & 63 & 0\\
 26 & 63 & 63 & 63 & 0\\
@@ -6919,8 +6932,9 @@ trusted inputs.
 
 Changing the table can change which scalar iterations remain even
 when the traversal in \cref{subsec:la-v3-scheduling} stays fixed.
-The offline LA~v3 construction study keeps the LA~v2 one-way descent,
-including every row-specific offset check. It varies the partition,
+The offline LA~v3 construction study keeps the one-way descent
+shared by both production renderers, including every row-specific
+offset check (\cref{subsec:la-v3-renderer}). It varies the partition,
 the coefficients that follow from it and, in a separate comparison,
 the approximation transform (AT). The study supplies no new renderer
 mode or automatic selection rule.
@@ -7496,8 +7510,8 @@ does not identify the more accurate builder or bound the effect of
 iterating either transform.
 
 \paragraph{Exchanging the transform at a fixed pixel.}
-The host replay \code{LAAccuracy\_PairReplay} constructs both LA
-hierarchies from a common reference. It evaluates the paired HDR
+Both LA hierarchies use a common reference in the
+\code{LAAccuracy\_PairReplay} tests. It evaluates the paired HDR
 transform and passes the resulting iteration and complex displacement
 to each traversal. The test uses \code{AdvancePixel} for LA~v2,
 \code{Traverse} for LA~v3 and the common scalar continuation.
@@ -7531,8 +7545,9 @@ The selected samples do not estimate a whole-image error rate.
 \label{subsec:proof-la-leases}
 
 Repeated settings edits can invalidate a table while leaving the
-underlying perturbation data usable. The key distinction in
-\cref{subsec:proof-la-auto} permits a bounded implementation.
+underlying perturbation data usable. The host policy for both
+LA versions in \cref{subsec:la-v3-cache} uses the distinct keys
+of \cref{subsec:proof-la-auto}.
 \code{RefOrbitCalc} keeps at most one attached hierarchy per retained
 orbit. Each renderer caches a complete upload of the selected
 orbit and its optional table.

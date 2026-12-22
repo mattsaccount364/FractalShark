@@ -167,8 +167,8 @@ choice and triggers any necessary reconfiguration.
           \item \emph{PTScan} (\code{M}) (command): Runs perturbation-theory
           feature finding on a $12\times12$ grid across the viewport.
           \item \emph{LA} (\code{,}) (command): Runs the feature finder at the
-          mouse cursor using linear approximation (\cref{sec:la-v2-perturb}).
-          Works at extreme zoom depths where PT alone would be too slow.
+          mouse cursor using an LA~v2 table (\cref{sec:la-v2-perturb}).
+          The finder can use this table even when the image uses LA~v3.
           \item \emph{LAScan} (\code{<}) (command): Runs linear-approximation
           feature finding on a $12\times12$ grid across the viewport.
           \item \emph{Zoom to Found Feature} (\code{.}) (command): Zooms into
@@ -192,7 +192,7 @@ choice and triggers any necessary reconfiguration.
         arithmetic. Direct refinement supports up to $130{,}944$ requested
         bits including room in storage for four additional guard words.
         The outer correction remains on the host
-        (\cref{subsec:ff-inner-gpu}).
+        (\cref{subsec:ff-inner-gpu,subsec:gpu-product-routing}).
     \end{itemize}
       With one feature, a line connects the search origin to the detected
       point. With several features, filled circles mark their positions.
@@ -279,12 +279,16 @@ choice and triggers any necessary reconfiguration.
     each pixel (\cref{sec:perturbation-concept}).
     \item[BLA] Bilinear Approximation v1 (\cref{sec:bilinear-approx}),
     the original approximation method retained for comparison and use.
-    \item[LA~v2] Linear Approximation v2 (\cref{sec:la-v2-perturb}),
-    the primary deep-zoom rendering path.
+    \item[LA~v2] Linear Approximation v2 is available on both processors.
+    CPU Auto uses HDRx64 LA~v2 at deep zooms (\cref{sec:la-v2-perturb}).
+    \item[LA~v3] Linear Approximation v3 is the deep-zoom GPU Auto
+    choice. It groups the same reference samples differently and
+    includes the perturbation tail (\cref{sec:la-v3}).
     \item[Scaled] An alternative perturbation formulation using a
     rescaled delta; partially broken.
-    \item[LA only / Perturb only] Testing modes that run only one
-    stage of the pipeline in isolation.
+    \item[LA only / Perturb only] GPU modes of the LA~v2 kernel that
+    isolate approximation or scalar perturbation. Auto also uses
+    perturbation alone at moderate zoom.
   \end{description}
   For example, \emph{HDRx2x32 GPU -- RC LA~v2} means: GPU kernel using
   a 2$\times$32-bit (double-float) type wrapped in HDR, with reference
@@ -295,13 +299,14 @@ choice and triggers any necessary reconfiguration.
   CPU API identifiers such as \code{Cpu64PerturbedBLAV2HDR} use the
   historical \code{BLAV2} spelling for the same LA~v2 method. The
   motivation for v2 and its differences from BLA~v1 are described in
-  \cref{sec:la-v2-motivation}. AT is an optional initialization
-  optimization within that method, rather than a requirement for
-  LA~v2 rendering (\cref{sec:attractor-transform}).
+  \cref{sec:la-v2-motivation}. Both LA versions can use an optional
+  Approximation Transform (AT) to start the pixel calculation
+  (\cref{sec:attractor-transform,subsec:la-v3-paired-at}).
 
     \begin{itemize}
       \item \emph{Help} (command): Displays help for algorithm selection and
-      related concepts (e.g., what LA~v2 (\cref{sec:la-v2-perturb}), BLA
+      related concepts (e.g., what linear approximation
+      (\cref{sec:la-v2-perturb,sec:la-v3}), BLA
       (\cref{sec:bilinear-approx}), perturbation (\cref{sec:perturbation-concept}),
       and reference compression (\cref{subsec:ref-orbit-compression-reuse}) mean,
       and when to use each).
@@ -322,7 +327,7 @@ choice and triggers any necessary reconfiguration.
               by linear approximation while the displacements remain
               within the ordinary floating-point range.
         \item \emph{HDRx32 GPU -- LA~v3} extends the exponent range for
-              deep views (\cref{subsec:la-v3-renderer,sec:hdr-float}). The
+              deep views (\cref{subsec:la-v3-selection,sec:hdr-float}). The
               significand still has single precision. \emph{Auto} cannot
               detect loss of detail from rounding. If the image shows
               artifacts, repeat the same view with HDRx2x32 or HDRx64.
@@ -331,8 +336,8 @@ choice and triggers any necessary reconfiguration.
 
               See \cref{fig:auto-renderer-artifact} for an example of
               artifacts that can arise when using HDRx32 at extreme depths.
-              The plain-float count discrepancy at the same preset
-              and an HDR comparison at View~28 are described in
+              Separate LA~v2 studies describe a plain-float discrepancy
+              at the same preset and an HDR comparison at View~28 in
               \cref{subsec:plain-la-v2-precision,subsec:proof-view28}.
       \end{itemize}
       If GPU rendering is bypassed or unavailable, \emph{Auto} follows the same
@@ -340,20 +345,20 @@ choice and triggers any necessary reconfiguration.
       $10^9$, \emph{1x64 CPU -- Perturbation BLA} below $10^{34}$, and
       \emph{HDRx64 CPU -- Perturbation LA~v2} at deeper zooms.
 
-      \item \emph{LA Parameters} (submenu): Controls linear-approximation (LA) configuration and tuning.
+      \item \emph{LA Parameters} controls table construction for both
+        LA versions. The presets set the base exponents. LA~v3 then
+        adjusts its two detection exponents without changing the
+        selected settings (\cref{tab:la-v3-settings}).
         \begin{itemize}
-          \item \emph{Multithreaded (Default)} (radio): Uses multithreaded LA processing.
-          \item \emph{Single Threaded} (radio): Uses single-threaded LA processing.
-          \item \emph{Max Accuracy (Default)} (command): Resets all LA threshold
-          and period-detection exponents to their conservative defaults.  Produces the
-          most accurate linear approximation at the cost of longer computation.
-          \item \emph{Max Performance (Accuracy Loss)} (command): Increases the LA
-          threshold scale exponents by~12 relative to defaults, allowing the
-          approximation to accept looser tolerances.  This speeds up LA computation
-          but may introduce visible artifacts at some locations.
-          \item \emph{Min Memory} (command): Increases the period-detection threshold
-          exponents by~3, causing the period detector to accept matches more eagerly.
-          This setting reduces the number of stored LA stages and lowers memory consumption.
+          \item \emph{Multithreaded (Default)} and \emph{Single Threaded}
+          choose how the CPU builds the table.
+          \item \emph{Max Accuracy (Default)} restores the conservative
+          acceptance and detection settings.
+          \item \emph{Max Performance (Accuracy Loss)} raises both
+          acceptance exponents by 12. Larger permitted displacements
+          can allow longer skips and can also introduce visible errors.
+          \item \emph{Min Memory} raises the two method~1 detection
+          exponents by 3. The effect on table size depends on the orbit.
         \end{itemize}
 
       \item \emph{CPU-Only} (submenu): CPU renderers and CPU-driven perturbation variants.
@@ -476,8 +481,8 @@ choice and triggers any necessary reconfiguration.
         and HDRx64. The nested \emph{Reference Compression} menu offers
         the corresponding six RC variants. To compare LA~v2 and LA~v3,
         hold the numeric type and compression setting fixed. See
-        \cref{subsec:la-v3-renderer} for the change in table construction
-        and the return to individual iterations.
+        \cref{subsec:la-v3-construction-policy,subsec:la-v3-renderer}
+        for the change in grouping and the return to individual updates.
     \end{itemize}
 
   \item \emph{Iterations} (submenu): Adjusts the iteration limit and iteration counter width.
@@ -567,7 +572,8 @@ choice and triggers any necessary reconfiguration.
       up to $4{,}096$ active 32-bit words. For automatic CPU and GPU
       selection, choose \emph{Auto}. Supported renderers become eligible
       for GPU generation from $12{,}288$ bits. See
-      \cref{subsec:ref-orbit-pipeline,subsec:gpu-product-routing}.
+      \cref{subsec:ref-orbit-pipeline,subsec:gpu-product-routing,subsec:gpu-direct}
+      for eligibility and the cost of preparing a transform.
 
       \item \emph{Clear and Reload Reference Orbits} (command): Clears reference-orbit state and reloads it from persistent storage.
       \item \emph{Save Reference Orbits} (command): Saves reference-orbit state to persistent storage.
@@ -703,8 +709,10 @@ choice and triggers any necessary reconfiguration.
       selected renderer's representation. Select a specific renderer
       first. With \emph{Auto}, loading follows \emph{Use Saved}.
       \item \emph{Load Imagina Orbit (Use Saved)...} also uses the
-      matching LA~v3 GPU renderer for the saved scalar format and
-      chooses the counter width from the iteration limit. See
+      matching uncompressed LA~v3 GPU renderer for the saved scalar
+      format and chooses the counter width from the iteration limit.
+      The GUI restores an existing \emph{Auto} selection for subsequent
+      frames. See
       \cref{subsec:imagina-format} for the effect of a precision override.
     \end{itemize}
 
@@ -932,6 +940,12 @@ preview. Omitting the perturbation pass can preserve the broad outline
 while losing fine detail. Return to the full pipeline at the same view
 to see where the shorter steps matter (\cref{sec:la-v2-perturb}).
 
+For a version comparison, choose the full LA~v2 and LA~v3 entries
+with the same precision, compression, iteration limit and sampling.
+Keep the same reference when possible. The host can reuse its samples
+while rebuilding the table. A second render can also reuse the table,
+so compare like cache states (\cref{subsec:la-v3-cache,subsec:la-v3-cost}).
+
 For a comparison of reference generation, clear the stored reference
 between runs and compare ST with MT3 at the same precision. The author
 observed shorter times with MT3 in all cases tried on the development
@@ -966,7 +980,9 @@ overlay, then place the cursor near the found feature and press \code{a}
 to refine and animate toward it, saving a refinement checkpoint. Use
 \code{Shift+a} to preserve the existing checkpoint instead. Autozoom selects
 among features already found; it reports failure when none are available.
-GPU reference preparation can take time before the first animated frame.
+Feature AutoZoom requests HDRx32 GPU LA~v3 for rendering. The LA
+finder itself uses LA~v2 for its search. Reference preparation can
+take time before the first animated frame.
 Hold \code{Ctrl+Alt} for approximately three seconds to abort.
 
 \begin{description}
@@ -1216,7 +1232,7 @@ API names differ from the descriptive labels in the graphical menu.
     Required.  The per-pixel algorithm name, matching
     \code{RenderAlgorithmEnum} (e.g.\
     \code{Cpu64PerturbedBLAV2HDR}, \code{Gpu1x32PerturbedLAv2},
-    \code{CpuHigh}).  Run \code{-{}-list-render-algorithms} to see all
+    \code{Gpu1x32PerturbedLAv3}, \code{CpuHigh}).  Run \code{-{}-list-render-algorithms} to see all
     valid names.
 
   \item[\code{-{}-iterations N}]

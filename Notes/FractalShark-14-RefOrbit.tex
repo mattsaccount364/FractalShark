@@ -47,8 +47,9 @@ an eligible CPU renderer can consume a reference computed on the GPU.
 Similarly, selecting a GPU renderer leaves open the possibility that
 the host constructs the reference.
 
-A reference orbit is stored in a \code{PerturbationResults<IterType,T,PExtras>}
-instance, where:
+The type \code{PerturbationResults<IterType,T,PExtras>} stores
+the orbit. Its three template arguments describe the consumer's
+requirements.
 
 \begin{itemize}
   \item \code{IterType} is the iteration index type (\code{uint32\_t} or \code{uint64\_t}).
@@ -122,7 +123,9 @@ value. Fixed and dynamic MT9 have separate enum values and selection names.
 \caption[Reference-orbit selections]{Complete reference-orbit selection catalog.
   The CPU periodicity test is a termination heuristic, not an accuracy certificate.}
 \label{tab:reference-backends}
-\begin{tabularx}{\textwidth}{>{\raggedright\arraybackslash}p{0.48\textwidth}X}
+\smallskip
+\begin{tabularx}{\textwidth}{>{\raggedright\arraybackslash}p{0.48\textwidth}
+  >{\raggedright\arraybackslash}X}
 \hline
 \textbf{Selection name} & \textbf{Actual behavior} \\
 \hline
@@ -141,8 +144,9 @@ value. Fixed and dynamic MT9 have separate enum values and selection names.
 \code{MTPeriodicity3\-PerturbMTHigh\-MTMed4} & Broken reuse-v4 selection;
   not a supported reference backend. \\
 \code{MTPeriodicity5} & Disabled MT5 entry point delegates to periodic MT3. \\
-\code{GPU} & CUDA NTT recurrence. \\
-\code{GpuDirect} & CUDA direct convolution through $4{,}096$ active words. \\
+\code{GPU} & CUDA NTT recurrence (\cref{sec:ntt-multiply}). \\
+\code{GPUDirect} & CUDA Direct Convolution through \(4{,}096\)
+  active words (\cref{subsec:gpu-direct}). \\
 \code{Auto} & Bit thresholds above. Compatible GPU generation from
   $12{,}288$ bits, with dynamic MT9 or MT3 as CPU alternatives. \\
 \code{MTPeriodicity9\-Karatsuba} & Eight workers plus caller; exact split products
@@ -557,20 +561,26 @@ The authoritative single-threaded CPU path uses the factored schedule through
 \code{mpf\_mul}; \code{MT3} uses independent $x_n^2$ and
 $y_n^2$ workers and a main-thread cross product. MT9 instead reconstructs
 each of those three products from exact half-width integer products
-(\cref{subsec:ref-orbit-mt9}). The CUDA engine
-implements the same component equations through the factored nonlinear products
-\begin{align}
-R_n &= (x_n+y_n)(x_n-y_n)=x_n^2-y_n^2, \\
-I_n &= 2x_ny_n,
-\end{align}
-which it constructs directly in the NTT domain.  It then incorporates $c_x$ and
-$c_y$ at their exact bit offsets during signed unpack, before positional carry
-propagation.  The CUDA engine therefore never materializes three normalized
-product values or invokes a standalone high-precision add/subtract pipeline.
+(\cref{subsec:ref-orbit-mt9}). Both cooperative GPU engines fuse the
+constant contributions with the nonlinear terms before normalization.
+They differ in the products they form.
 
-Fusion does not eliminate the final base-$2^{32}$ dependency.  The CUDA engine forms every
-nonlinear and linear contribution first, then resolves the completed real and
-imaginary components together in one packed decoupled-look-back carry phase.
-Each component remains an independent logical carry chain within that phase;
-\cref{subsec:fused-ntt-reference-step,subsec:fused-ntt-periodicity} describes
-the construction, operation schedule, carry mathematics, and periodicity test.
+Direct Convolution distributes \(x_n^2-y_n^2\) and \(2x_ny_n\)
+by positional weight. Each square exploits symmetry, and adjacent
+signed columns feed a three-valued carry scan
+(\eqref{eq:gpu-direct-streams} and \eqref{eq:gpu-direct-transfer}). The NTT
+engine forms the factored products
+\begin{align}
+ R_n &= (x_n+y_n)(x_n-y_n)=x_n^2-y_n^2, \\
+ I_n &= 2x_ny_n
+\end{align}
+in the transform domain. It incorporates \(c_x,c_y\) during
+signed unpack and resolves the two independent carry chains in a
+packed decoupled-look-back phase
+(\cref{subsec:fused-ntt-reference-step,subsec:fused-ntt-carry}).
+
+Both schedules must return to positional form before advancing
+the orbit. The cost of this dependency and of preparing the
+transform determines the choice in \cref{subsec:gpu-product-routing}.
+The common recurrence alone gives no bound on errors from finite
+input precision or sample conversion.

@@ -96,9 +96,12 @@ derivatives.  Three evaluator structs encapsulate this:
 \item \code{PTEvaluator} --- uses a precomputed reference orbit and
   perturbation delta $\Delta c$ to evaluate the orbit, decompressing
   reference data on the fly via \code{Runtime\-Decompressor}.
-\item \code{LAEvaluator} --- uses the linear-approximation (LA) coefficients
-  from \code{LAReference} to skip early iterations, falling back to
-  perturbation for the remaining tail.
+\item \code{LAEvaluator} uses LA~v2 rows from \code{LAReference}
+  to skip early iterations, then uses perturbation for the remaining
+  tail (\cref{sec:la-derivatives}). The search requests the LA~v2
+  hierarchy even when the displayed image uses LA~v3. Feature
+  AutoZoom selects HDR binary32 LA~v3 for rendering its frames
+  (\cref{subsec:autozoom}).
 \end{itemize}
 Each evaluator exposes a single templated method \code{Eval<FindPeriod>}.
 With \code{FindPeriod=true}, the first successful test at an
@@ -488,14 +491,13 @@ seven products and three doublings in all. The high-precision total
 excludes that row.
 
 The multithreaded CPU evaluator dispatches the seven expanded products to
-seven spin-based worker threads (\cref{subsec:ff-threading}).  The fused v2 GPU
-engine uses different algebra.  It forms the orbit with
-$(x+y)(x-y)$ and $2xy$, then evaluates the complex first-derivative product
-with the three-product Gauss form.  It therefore performs five pointwise
-Montgomery products after transforming the shared input streams, rather than
-launching seven standalone high-precision multiplications.  Factors of two,
-$c_x$, $c_y$, and the derivative's $+1$ enter as aligned linear terms in the
-fused output construction (\cref{subsec:ff-inner-gpu}).
+seven spin-based workers (\cref{subsec:ff-threading}). Direct Convolution
+retains the expanded form and distributes the columns among warps.
+The NTT uses \((x+y)(x-y)\) and \(2xy\) for the orbit and the
+three-product Gauss form for the complex derivative. At each
+transform point it needs five Montgomery products. Both GPU engines
+include \(c_x,c_y\) and the derivative's real unit in their signed
+outputs (\cref{subsec:ff-inner-gpu}).
 
 The $d2$ computation runs on the CPU main thread or one GPU thread using
 truncated copies of~$z$ and $\mathit{dzdc}$.  Its low-precision work completes
@@ -540,8 +542,19 @@ active width, counting only the remaining iterations after a resume.
 GPU Direct Convolution reserves four guard words and accepts up to
 $130{,}944$ requested bits. GPU NTT forces the transform. Each
 product engine updates the orbit and first derivative in a single
-cooperative kernel. The NTT engine uses TwoWay mode for orbit-only
-$x$ and~$y$ and FourWay mode for Newton's $x$, $y$, $dx$, and $dy$.  The mathematical product reduction, NTT ordering, CUDA memory hierarchy,
+cooperative kernel.
+
+Direct Convolution assigns the two orbit and two derivative
+streams of \eqref{eq:gpu-direct-streams} to the same resident grid.
+It forms all four real products of the complex derivative, adds
+the unit to its real component and normalizes each stream in a
+separate block (\cref{subsec:gpu-direct-schedule}). The additional
+products account for the different cost slope of a Newton pass
+in \cref{subsec:gpu-product-routing}.
+
+The NTT engine uses TwoWay mode for orbit-only
+$x$ and~$y$ and FourWay mode for Newton's $x$, $y$, $dx$, and $dy$.
+The mathematical product reduction, NTT ordering, CUDA memory hierarchy,
 shared barrier schedule, signed carry, and normalization are developed in
 \cref{subsec:fused-ntt-reference-step,fig:ntt-pipeline}.
 
@@ -553,7 +566,7 @@ addition kernel.  Enabling the derivative streams widens the work performed
 between the existing cooperative-grid boundaries but does not add an independent
 high-precision pipeline.
 
-A leader thread separately computes the second-derivative update
+In both engines a leader thread separately computes the second-derivative update
 \eqref{eq:ff-d2-ri} in approximately 24-bit \code{HDRFloat<float>} arithmetic from
 truncated copies of the current $z$ and $\mathit{dzdc}$.  This inexpensive
 update precedes the fused high-precision phases and does not introduce another
@@ -566,13 +579,15 @@ the host. The GPU executes the $p$ high-precision updates for each step
 in cooperative chunks of at most 1,024 updates. At the endpoint the
 host reads back $z_p$, $\mathit{dzdc}_p$, and $d2_p$,
 computes the Newton/Halley step, updates~$c$, and relaunches the inner
-loop.  For large $p$ and $N$, the transform arithmetic volume is approximately
-$O(p \cdot N \log N)$ per Newton step when aligned support scales with
-limb count, motivating GPU acceleration at suitable precisions.  \code{Orbit\-Endpoint\-Evaluator} maps the coordinate
+loop. With \(N\) active words, Direct performs \(O(pN^2)\)
+word products per endpoint. NTT uses \(O(pN\log N)\) arithmetic
+operations when aligned support scales with limb count. These orders
+omit setup and the different costs of a word product and a modular
+butterfly.  \code{Orbit\-Endpoint\-Evaluator} maps the coordinate
 precision to a supported limb count with \code{BitsToSupportedLimbCount},
 selects the corresponding Newton--Raphson precision specialization through
 \code{DispatchByLimbCount}, and calls
-\code{EvaluateCriticalOrbitAndDerivs\_GPU} to run the fused kernel.
+\code{EvaluateCriticalOrbitAndDerivs\_GPU} to run the selected cooperative loop.
 
 The GPU endpoint model bounds the orbit and its first two derivatives at the
 same completed iteration. Refinement requires a completed evaluation of the
@@ -1231,12 +1246,13 @@ at which the next endpoint must be evaluated. Phase~A uses
 \code{FindPeriodicPoint\_Common} for the initial search. Phase~B
 runs its own high-precision correction loop.
 
-GPU acceleration of the inner loop via the \code{HpSharkFloat} backend
-is described in \cref{subsec:ff-inner-gpu}; this path is fully
-implemented and dispatches through \code{Orbit\-Endpoint\-Evaluator} into the
-fused Ref2/v2 kernel.
+\paragraph{Cooperative GPU implementation.}
+For each endpoint, \code{Orbit\-Endpoint\-Evaluator} dispatches the
+inner loop to the Direct Convolution or NTT kernel described in
+\cref{subsec:ff-inner-gpu}. Each grid advances a sequence of
+updates. At a chunk boundary the host may save the completed
+state and resume at the same index.
 
-With the core iteration algorithms and precision infrastructure now
-described, the next chapter turns to the post-iteration processing
-pipeline---antialiasing, color mapping, and rendering orchestration---that
-transforms raw escape-time counts into the final displayed image.
+The next part examines how the reference arithmetic, published
+samples and endpoint errors affect the renderer and the solver,
+beginning with \cref{sec:reference-orbit-proofs}.

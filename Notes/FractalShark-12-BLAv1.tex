@@ -25,7 +25,7 @@ organization.
       chooses boundaries from the orbit (\cref{sec:la-v2-motivation}).
       More elaborate construction can enable longer useful skips.
       LA~v3 uses the same row model with a different construction
-      policy (\cref{subsec:la-v3-renderer}).
+      policy (\cref{subsec:la-v3-construction-policy}).
 \end{itemize}
 The number of updates actually replaced depends on the reference,
 the sample offset, and the applicability tests. The following
@@ -364,9 +364,9 @@ reference and reject a proposed map when $n+\ell\ge n_{\max}$.
 A map that exactly reaches the pixel limit therefore also falls back
 to individual updates. These endpoint and budget checks occur after
 lookup: rejection leaves the delta and counts unchanged, without
-requesting a smaller map for that lookup. LA~v2 instead descends to a
-finer stage when a block does not fit, and permits an exact budget fit
-(\cref{sec:la-stage-hierarchy}).
+requesting a smaller map for that lookup. LA~v2 and LA~v3 descend to a finer
+stage when a block does not fit and permit an exact budget fit
+(\cref{sec:la-stage-hierarchy,subsec:la-v3-renderer}).
 
 An accepted BLA map advances both $n$ and $r$ by $\ell$ and
 evaluates $A\Delta z+B\Delta c$. When rebasing occurs, the
@@ -413,7 +413,7 @@ $(17,17)$ & Four individual updates finish the budget & $(21,21)$\\
 \end{center}
 The last rejection illustrates the strict BLA budget rule rather than a radius
 failure. No coefficients are applied before the individual tail begins. For
-comparison, an LA~v2 block that reaches the budget exactly can be accepted.
+comparison, either LA version can accept a block that reaches the budget exactly.
 If rebasing instead occurs at $(n,r)=(17,17)$, reconstruction first forms
 $z=z_{17}^\star+\Delta z$; assigning $\Delta z=z$ and $r=0$ preserves $n=17$.
 The next individual update reaches $(n,r)=(18,1)$ if no bailout occurs.
@@ -465,10 +465,10 @@ bound. A fixed binary hierarchy cannot move its boundaries to place
 the return at a block's nonlinear input. BLA~v1 consequently performs
 individual updates wherever no retained aligned map is applicable.
 
-LA~v2 retains the quadratic term at each block input and chooses useful
-boundaries from the orbit's dynamics. The resulting staged maps can
-remain useful over longer spans at deep zooms, as explained in
-\cref{sec:la-v2-motivation}. BLA~v1 remains available for comparison
+LA~v2 and LA~v3 retain the quadratic term at each block input
+and choose boundaries from the orbit's dynamics. The resulting staged
+maps can remain useful over longer spans at deep zooms
+(\cref{sec:la-v2-motivation,subsec:la-v3-row}). BLA~v1 remains available for comparison
 and can perform well at shallow zooms, where elaborate approximation
-tables may provide little benefit. Neither method's hierarchy alone
-establishes a universal performance or accuracy ordering.
+tables may provide little benefit. The hierarchy alone does not
+establish a universal performance or accuracy ordering.

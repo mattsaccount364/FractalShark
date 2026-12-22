@@ -521,8 +521,10 @@ executable entry points.
 \subsection{Rendering and precision witnesses}
 
 \begin{description}
-\item[LA v2 inputs.] Sample coordinates, coefficient and derivative propagation, and local finite arithmetic allowances.
-  See \cref{subsec:proof-la-inputs}.
+\item[Inputs to LA rows.] CPU sample coordinates and arithmetic
+  allowances, with the coefficient and derivative identities shared
+  by LA~v2 and LA~v3 under the same row hypotheses.
+  See \cref{subsec:proof-la-inputs,subsec:proof-row-algebra}.
 
   Modules \code{CpuPixelOffset},
   \code{LAv2Coefficients},
@@ -583,7 +585,7 @@ executable entry points.
   \code{LAv2Acceptance.\allowbreak certified\_\allowbreak commit\_\allowbreak le},
   \code{later\_row\_\allowbreak offset\_falls\_back},
   \code{scalar\_fallback\_\allowbreak meets\_tolerance}.
-\item[Threshold selection for local LA~v2 omission.] Quadratic scaling
+\item[Threshold selection for local LA omission.] Quadratic scaling
   of the full nonlinear prefix error, a least dyadic shift for a positive
   budget, and application to composed rows in exact arithmetic.
   See \cref{subsec:reference-orbit-proof-la-omission}.
@@ -597,7 +599,7 @@ executable entry points.
   \code{LAv2Omission.\allowbreak dyadic\_accepted\_error},
   \code{LAv2Omission.\allowbreak dyadic\_composite\_error},
   \code{LAv2Omission.\allowbreak dyadic\_built\_error}.
-\item[LA~v2 error transfer.] Quadratic majorants, endpoint agreement,
+\item[Error transfer through LA rows.] Quadratic majorants, endpoint agreement,
   propagated prefix budgets, and conditional bailout safety.
   See \cref{subsec:la-error-transfer}.
 
@@ -610,7 +612,7 @@ executable entry points.
 
   Module \code{LAv2ErrorTransferChecks} includes \code{local\_gates},
   \code{witness\_states}, \code{global\_excess}, and \code{transfer\_detects}.
-\item[LA~v3 input-dependent certificates.] Modulus propagation, compact
+\item[Experimental LA certificates.] Modulus propagation, compact
   weights, critical returns and the three preset checks in
   \cref{subsec:la-v3-certificate}.
 
@@ -969,7 +971,7 @@ executable entry points.
   and \code{split\_escape} check normalization, the strict two-component
   decision and its effect across chunks in \cref{subsec:gpu-shadow-escape}.
 \item[LA~v3 traversal and scalar work.] See
-  \cref{subsec:la-v3-pipeline,subsec:la-v3-fast-tail}.
+  \cref{subsec:la-v3-renderer,subsec:la-v3-screen,subsec:la-v3-pipeline,subsec:la-v3-fast-tail}.
   \code{LAv3Pipeline} and \code{LAv3Execute} supply
   \code{Recipe.generated}, \code{fuel}, \code{traverse},
   \code{gpu\_count}, and \code{from\_reference}.
@@ -1308,7 +1310,8 @@ executable entry points.
   requested publication width.
 
 \item[Direct and NTT orbit agreement.]
-  \Cref{subsec:proof-column-parallel}. Under \code{GPU.Research},
+  \Cref{subsec:gpu-direct,subsec:proof-column-scan,subsec:proof-column-parallel}.
+  Under \code{GPU.Research},
   \code{OrbitAgreement} proves \code{outside}, \code{interleave},
   \code{lanes}, \code{dot\_eq}, \code{symmetry}, \code{ordinary},
   \code{symmetric}, \code{positional}, \code{product},
@@ -1710,7 +1713,7 @@ executable entry points.
   for the \code{--linear} capture checker.
 
 \item[Online LA~v3 initialization and generated counts.]
-  \Cref{subsec:la-v3-online}. Module \code{LAv3Online} checks
+  \Cref{subsec:la-v3-cycles,subsec:la-v3-online}. Module \code{LAv3Online} checks
   \code{complete}, \code{online\_eq}, \code{downstream}, \code{counter},
   \code{plain\_at} and \code{initialize\_eq}. Module
   \code{LAv3NativePipeline} checks \code{detector}, \code{strict\_change},

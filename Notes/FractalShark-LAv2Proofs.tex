@@ -7,7 +7,13 @@ state, and leave no unexamined escape inside the row.
 The first two requirements govern the representation. The third
 can follow from intermediate bounds or from the enclosed physical
 endpoint in \cref{subsec:proof-window}.
-The argument applies to the common row arithmetic of LA~v2 and LA~v3.
+The row algebra is shared by LA~v2 and LA~v3
+(\cref{sec:la-coeff-model,subsec:la-v3-row}). Results about one
+row apply to either construction when that row meets the stated
+hypotheses. Changing the partition requires checking the new spans,
+coefficients and error bounds. A trace captured from the CPU LA~v2
+renderer describes that execution. The LA~v3 traversal has a
+separate construction argument in \cref{subsec:la-v3-pipeline}.
 
 \subsection{Deriving the row from the scalar recurrence}
 \label{subsec:proof-row-algebra}
@@ -227,9 +233,12 @@ short Stage~0 rows in exact arithmetic. Let $m\le 8$ be the row length
 in updates and let $Z_k$ be its exact local reference sample before update
 $k+1$. The theorem assumes $|Z_k|\le 2$ for $1\le k<m$, the default scale
 $s=2^{-24}$ for both limits, and the same starting displacement for
-exact perturbation and LA~v2. An accepted jump supplies both offset
-comparisons, so the theorem applies at any Stage~0 row satisfying those
-hypotheses (\cref{sec:la-threshold}).
+exact perturbation and the approximate row. An accepted jump supplies
+both offset comparisons, so the theorem applies to rows of either
+version satisfying these hypotheses (\cref{sec:la-threshold}).
+For example, the length test alone admits all four fine LA~v3
+rows of \cref{fig:la-v3-cuts}. The other hypotheses still have to
+hold at the actual input to each row.
 
 Let $A_k,B_k$ be the exact prefix coefficients for the displacement
 $\ell_k$ after $k$ updates, and let $T_z,T_c$ be the row's two construction
@@ -394,7 +403,7 @@ does not cover rounded construction or composite rows.
 
 The uniform row bound in \cref{subsec:reference-orbit-proof-la-acceptance}
 can select gates directly when the budget covers only the squares omitted
-by LA~v2. Consider a row of $L$ updates with reference samples $Z_k$ before
+by the shared LA row model. Consider a row of $L$ updates with reference samples $Z_k$ before
 update $k+1$. Its effective offset gate $T_c$ is the smaller of the stage
 and row offset gates, and $T_z$ is the prepared gate. Both gates test the
 Chebyshev norm. For each prefix after Prepare, the exact coefficients
@@ -473,7 +482,7 @@ reported ratios compare the certificate with observed prefix maxima for
 that finite sample set. The production renderer uses the threshold
 rules in \cref{sec:la-threshold,sec:la-composite}.
 
-\subsection{Propagating incoming error through LA~v2 rows}
+\subsection{Propagating incoming error through LA rows}
 \label{subsec:la-error-transfer}
 
 The local budget in \cref{subsec:reference-orbit-proof-la-omission}
@@ -545,16 +554,17 @@ profile. The real-arithmetic equalities apply before outward rounding.
 The numerical diagnostics depend on the capture and the checker
 implementation. Native acceptance still follows \cref{sec:la-threshold}.
 
-\subsection{LA~v3 input-dependent certificates}
+\subsection{An experimental input-dependent certificate for LA rows}
 \label{subsec:la-v3-certificate}
 
-A near return to zero can sharply reduce the LA~v2 junction threshold
-in \cref{sec:la-threshold}. The absolute error incurred by dropping the
-square of a tiny displacement can still be small. The LA~v3 certificate
-model in Lean tests whether a shared absolute error budget permits a
-longer jump in that situation. The LA~v3 renderer in
-\cref{subsec:la-v3-renderer} changes the grouping of rows and retains
-the LA~v2 acceptance gates. It does not evaluate these certificates.
+A near return to zero can sharply reduce the common junction
+threshold in \cref{sec:la-composite}. The absolute error incurred
+by dropping the square of a tiny displacement can still be small.
+The Lean model \code{LAv3Certificate} asks whether a shared absolute
+error budget permits a longer jump in that situation. The production
+LA~v3 renderer changes the grouping of rows and uses the same
+acceptance tests as LA~v2
+(\cref{subsec:la-v3-construction-policy,subsec:la-v3-renderer}). It does not evaluate these certificates.
 
 \paragraph{A row certificate.}
 As in \cref{subsec:la-error-transfer}, the peak controls skipped states
@@ -613,8 +623,9 @@ carried bound. These counts exclude table construction and make no
 prediction about instruction scheduling or GPU throughput.
 
 \code{zero\_junction} proves a strict separation. When the junction
-is zero and the incoming offset coefficient is nonzero, the LA~v2
-composite offset gate closes. A positive LA~v3 offset weight and a
+is zero and the incoming offset coefficient is nonzero, the native
+composite offset gate closes in both versions. In the certificate
+model a positive offset weight and a
 fixed term strictly below budget permit a positive offset at zero
 incoming error and prepared displacement. The certificate still
 requires the arithmetic contract and the bailout margins.

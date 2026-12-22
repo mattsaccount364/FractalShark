@@ -16,8 +16,9 @@ coordinate precision alone cannot resolve the second problem.
 interactive exploration, including views beyond $10^{10000}$.
 Perturbation shares the expensive part of the arithmetic among samples.
 Linear approximation reduces the number of updates executed per sample.
-A number-theoretic transform (NTT) exposes parallelism within an individual
-high-precision product. The Feature Finder uses the same orbit machinery
+For a high-precision product the GPU can distribute the work by
+convolution column or by stages of a number-theoretic transform (NTT)
+(\cref{subsec:gpu-direct,sec:ntt-multiply}). The Feature Finder uses the same orbit machinery
 to locate high-period structures that would be difficult to reach by
 manual navigation. The cost of a particular view depends on all four
 tasks and on which results can be reused.
@@ -83,12 +84,12 @@ or manually choose among many rendering paths (see \cref{subsec:auto-algorithm} 
         to deeper zooms (\cref{sec:perturbation-concept}).
   \item The retained bilinear approximation (BLA~v1) perturbation paths
         (\cref{sec:bilinear-approx}).
-  \item The current linear approximation (LA~v2) pipelines, including full rendering,
-        linear-approximation-only, and perturbation-only variants
+  \item Linear approximation (LA~v2) on the CPU and GPU, including
+        separate GPU modes for approximation and perturbation
         (\cref{sec:la-v2-perturb}).
-  \item LA~v3 GPU modes that change the construction of stage
-        boundaries and the transition to individual updates
-        (\cref{subsec:la-v3-renderer}).
+  \item LA~v3 on the GPU, with revised stage boundaries, detection
+        of exact transform repeats and shortcuts for scalar decisions
+        (\cref{sec:la-v3}).
   \item Reference-compression–aware algorithms, including Imagina-compatible
         ``max'' compression formats (\cref{subsec:ref-orbit-compression-reuse}).
   \item CPU-only algorithms for very high precision, verification, and
@@ -105,10 +106,10 @@ limitations of BLA~v1 (\cref{sec:la-v2-motivation}). The CPU fallback
 retains BLA~v1 at intermediate depths.
 
 \paragraph{Linear approximation configuration.}
-Linear approximation behavior can be configured for multithreaded or
-single-threaded execution and tuned via presets that prioritize accuracy,
-performance, or memory usage.  These controls reflect ongoing development
-and experimentation with LA parameter tradeoffs.
+Both LA versions can build the hierarchy on one or several CPU
+threads. Presets change the construction and acceptance parameters.
+LA~v3 applies its boundary adjustments to a copy of those parameters
+(\cref{tab:la-v3-settings}).
 
 \paragraph{Image quality and coloring.}
 \FractalShark{} supports GPU antialiasing at multiple sample levels and a

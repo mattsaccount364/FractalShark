@@ -63,13 +63,17 @@ same theorem. The matching parameter may have a different escape
 history. Matching a single endpoint proves no uniform displacement
 bound for a whole contour.
 
-\subsection{Signed precision displacement in LA~v2}
+\subsection{Signed precision displacement in a stored LA transform}
 \label{subsec:la-v2-signed-displacement}
 
 A small difference in stored coefficients can move a feature
 across several samples when the parameter grid is very fine.
 The useful quantity is the change in sample location that would
-cancel the difference in AT's parameter.
+cancel the difference in AT's parameter. The derivation applies
+to a fixed return map from either version. Moving to a different
+row or changing the selected span requires a fresh comparison
+(\cref{subsec:la-v3-paired-at}). The captured LA~v2 examples below
+retain their original coefficients.
 
 Approximation Transform (AT) uses one chosen block of \(\ell\)
 original iterations as a quadratic return map near the zero

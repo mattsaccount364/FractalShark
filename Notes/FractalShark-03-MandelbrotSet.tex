@@ -59,8 +59,9 @@ in \cref{sec:real-form} shows.
 \label{sec:system-architecture}
 
 A view specifies a center, magnification, and iteration limit. To
-see how those inputs produce a colored image, consider an LA~v2 render
-on the GPU. The CPU coordinates the stages and forms the high-precision
+see how those inputs produce a colored image, consider a full
+GPU render with LA~v2 or LA~v3 (\cref{sec:la-v2-perturb,sec:la-v3}).
+The CPU coordinates the stages and forms the high-precision
 coordinates. Reference generation can use either processor, while the
 pixel loop and coloring below run on the GPU.
 
@@ -74,15 +75,15 @@ pixel loop and coloring below run on the GPU.
           v
   Reference orbit computation   [RefOrbitCalc]
    (CPU: MPIR single/multi-thread,
-    GPU: HpSharkFloat NTT pipeline)
+    GPU: HpSharkFloat Direct Convolution or NTT)
           |
           v
   Linear approximation setup    [LAReference]
-   (period detection, LA/BLA coefficient tables)
+   (version-specific grouping, coefficients, optional AT)
           |
           v
-  Per-pixel perturbation (GPU)  [mandel_1xHDR_float_perturb_lav2]
-   (LA stage traversal -> perturbation tail -> escape test)
+  Per-pixel evaluation (GPU)    [LA v2 or LA v3 kernel]
+   (optional AT -> stage traversal -> scalar tail with escape test)
           |
           v
   Coloring + antialiasing (GPU) [ColorIterations]
@@ -126,17 +127,16 @@ The stages above provide a reading order for the algorithmic material.
         numeric representations they operate on
         (\cref{sec:mandel-base-kernels,sec:hdr-float,sec:extended-precision-types}).
   \item \textbf{Perturbation theory and approximation-based acceleration.}
-        Scaled perturbation, bilinear approximation (BLA), and the LA~v2
-        pipeline that together enable deep-zoom rendering from a single
-        reference orbit
-        (\cref{sec:perturbation-concept,sec:bilinear-approx,sec:la-v2-perturb}).
+        Scaled perturbation, bilinear approximation (BLA), LA~v2 and LA~v3
+        use a reference orbit for deep-zoom rendering
+        (\cref{sec:perturbation-concept,sec:bilinear-approx,sec:la-v2-perturb,sec:la-v3}).
   \item \textbf{Reference orbit computation.}
         CPU and GPU backends for computing the high-precision reference orbits
         required by perturbation theory (\cref{sec:ref-orbit-calc}).
   \item \textbf{GPU high-precision arithmetic.}
-        NTT-based multiplication, parallel carry propagation, and the
-        memory layout underlying GPU-side arbitrary-precision computation
-        (\cref{subsec:ref-orbit-gpu,sec:hp-add,sec:ntt-multiply}).
+        Direct Convolution, NTT multiplication and the carry and normalization
+        algorithms that prepare the next orbit step
+        (\cref{subsec:ref-orbit-gpu,subsec:gpu-direct,sec:ntt-multiply}).
   \item \textbf{Feature Finder.}
         Periodic-point detection via Newton's method, period scanning, and
         automatic deep-zoom target selection (\cref{sec:feature-finder}).

@@ -91,8 +91,12 @@ the work already counted. It can improve subsequent conditioning,
 although it cannot restore a lost digit. The four-update example in
 \cref{sec:bla-v1-worked-map,sec:la-worked-shared-map} identifies
 a second tradeoff. BLA~v1 omits every square of the deviation in a
-block. LA~v2 retains the input square and chooses boundaries near
-useful returns. LA~v3 changes how those boundaries are selected.
+block. LA~v2 and LA~v3 retain the input square and choose boundaries
+near useful returns. \Cref{fig:la-v3-cuts} shows how a different
+partition changes the number of retained squares. LA~v3 can also
+eliminate complete cycles of a finite transform and omit scalar
+comparisons under explicit guards
+(\cref{subsec:la-v3-cycles,subsec:la-v3-screen}).
 The benefit of a longer block depends on where the remaining
 nonlinear terms occur, which gates accept the block, and how much
 scalar work follows it. The optional Approximation Transform can
@@ -104,8 +108,9 @@ precomputation and per-sample polynomial evaluation
 \paragraph{Parallelism and storage.}
 A reference iteration needs its predecessor. The CPU schedules in
 \cref{subsec:ref-orbit-mt} expose parallelism among products and
-within split products. The GPU engine distributes a convolution
-among threads using an NTT (\cref{subsec:ref-orbit-gpu}). Exact
+within split products. The GPU distributes a convolution by column
+at moderate widths or uses an NTT when the transform work can be
+amortized (\cref{subsec:gpu-direct,subsec:gpu-product-routing}). Exact
 recovery of integer coefficients still leaves the rounding of the
 normalized trajectory to be considered. Template specialization
 selects arithmetic, precision, and execution modes from a finite

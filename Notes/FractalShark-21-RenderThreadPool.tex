@@ -829,8 +829,11 @@ algorithm based on the current zoom factor.  Three zoom thresholds define four G
 \end{itemize}
 The middle two tiers share an uncompressed float reference. Movie preparation
 can therefore prepare the reference at the deepest frame of their combined
-range. Only the LA~v3 tier requires the hierarchy described in
-\cref{subsec:la-v3-renderer}. The boundaries are practical heuristics.
+range. Of these two tiers only LA~v3 needs the hierarchy.
+The HDR tier uses the same LA~v3 construction with extended range
+(\cref{sec:la-v3}). A compatible host orbit can survive a change in
+table settings (\cref{subsec:la-v3-cache}). The zoom boundaries
+are practical heuristics.
 For example, zoom $10^6$ selects perturbation-only execution, while zoom
 $10^{40}$ selects HDR LA~v3. When GPU rendering is bypassed, Auto selects
 \code{Cpu64} below $10^9$, \code{Cpu64PerturbedBLA} below $10^{34}$, and

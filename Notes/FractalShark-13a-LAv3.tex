@@ -1,0 +1,509 @@
+\section{Linear Approximation v3 (LA~v3)}
+\label{sec:la-v3}
+
+Why can two renderers using the same orbit, the same row formula,
+and the same acceptance scales reach different iteration counts?
+They need only divide the orbit at different places. Each new row
+retains one input square. Moving a boundary changes which square
+survives, which rows a pixel can accept, and sometimes which return
+map initializes that pixel.
+
+LA~v3 changes the grouping of the reference on the host and uses a
+dedicated GPU traversal. Its aim is to cover more of the orbit with
+useful jumps while keeping the remaining scalar work inexpensive.
+A long jump helps only if the pixel can take it. Repeated rejection
+costs table reads, and a warp can remain busy with the scalar tail
+of a few pixels after its other lanes have finished. The reference
+builder and the pixel loop therefore contribute distinct costs.
+
+\subsection{The common row and its error}
+\label{subsec:la-v3-row}
+
+Suppose a pixel has completed \(n\) updates at parameter
+\(c=c_\star+\Delta c\). Write its current value as
+\(z=z_r^\star+\Delta z\), where \(r\) is a reference index and
+may differ from \(n\) after rebasing. A row starting at \(r\)
+spans \(\ell\) updates. With \(A=\code{ZCoeff}\) and
+\(B=\code{CCoeff}\), both versions evaluate
+\begin{equation}
+ \tilde{\Delta z}=\Delta z(2z_r^\star+\Delta z),\qquad
+ \Delta z_{\rm out}\approx A\tilde{\Delta z}+B\Delta c .
+ \label{eq:la-v3-row}
+\end{equation}
+The successor reference \(z_{r+\ell}^\star\) supplies the origin
+for the new displacement. \Cref{sec:la-coeff-model,sec:la-step-forward,sec:la-composite}
+derive the coefficients and their composition.
+
+The distinction between composing and evaluating rows is important.
+Let \(u\) be the displacement after one row and \(Z\) its endpoint
+reference. Evaluating the next row separately prepares \(2Zu+u^2\).
+Composition retains \(2Zu\) at this junction. If the next row's
+leading coefficient is \(A_2\), the two evaluations differ by
+\(A_2u^2\) in exact arithmetic for the same incoming state, before
+any later propagation. The four-update example in
+\cref{sec:la-worked-shared-map} illustrates the same loss. The
+prepared-input and parameter gates of \cref{sec:la-threshold}
+restrict the inputs. They cannot by themselves guarantee an identical
+escape count for two different partitions.
+
+\subsection{Choosing boundaries on the same orbit}
+\label{subsec:la-v3-construction-policy}
+
+A close return toward the critical point makes the linear term
+\(2Zu\) small. Retaining the square at such a junction can be
+valuable. The host first forms fine rows, then composes adjacent
+rows to offer longer jumps. LA~v3 makes the default fine-stage
+test more sensitive and the higher-stage test more selective.
+The effect on a particular hierarchy depends on the return sequence.
+
+For method~1, let \(m\) be the previous minimum component norm
+in the current construction entry and \(m'\) the minimum after
+examining the candidate. The strict test in
+\eqref{eq:period-detect-minmag} is \(m'<m\,2^e\).
+\code{ConstructionParameters} applies the shifts in
+\cref{tab:la-v3-settings} to a copy of the configured exponents.
+Switching versions therefore preserves manual adjustments.
+
+\begin{table}[!htbp]
+\centering
+\caption[LA construction and acceptance exponents]{Base-two
+exponents for the default parameters. The last column gives the
+increment applied by LA~v3 to the user's setting.}
+\label{tab:la-v3-settings}
+\smallskip
+\renewcommand{\arraystretch}{1.1}
+\begin{tabular}{lrrr}
+\hline
+Quantity & LA~v2 & LA~v3 & Increment \\
+\hline
+Stage~0 minimum ratio & \( -6 \) & \( -2 \) & \(+4\) \\
+Higher-stage minimum ratio & \( -3 \) & \( -5 \) & \(-2\) \\
+Prepared-displacement scale & \( -24 \) & \( -24 \) & \(0\) \\
+Parameter-offset scale & \( -24 \) & \( -24 \) & \(0\) \\
+\hline
+\end{tabular}
+\end{table}
+
+At a fixed previous minimum, a drop to \(m/10\) now triggers the
+Stage~0 test (\(1/4\) in place of \(1/64\)) and ceases to trigger
+the higher-stage test (\(1/32\) in place of \(1/8\)).
+The Stage~0 extension test reads
+\code{Stage0Period\-Detection\-Threshold2}. The higher stages
+read \code{Period\-Detection\-Threshold2}. The latter also enters
+the Stage~0 look-ahead test. After a cut, \code{DetectPeriod}
+examines the next sample to decide whether to seed the new row
+with one or two updates (\cref{subsec:proof-la-auto}).
+
+Method~2 uses the separate threshold-tightening factors in
+\eqref{eq:period-detect-coeff}.
+Those factors remain unchanged. The same synthetic-span and
+composition rules apply in both versions
+(\cref{sec:la-stage-hierarchy}). The resulting \emph{row limits}
+can differ even when the two acceptance scales agree.
+
+\paragraph{A ten-update reference.}
+Take \(c_\star=-1.81\) on the real axis, start at zero and supply
+ten updates to the sequential builder. The first three nonzero
+samples are \(-1.81\), \(1.4661\), and \(0.33944921\).
+Just before the third sample the minimum is \(1.4661\), so
+\[
+  1.4661/64 < 0.33944921 < 1.4661/4 .
+\]
+LA~v3 ends its first row at \(r=3\). LA~v2 continues with minimum
+\(0.33944921\). The magnitudes at indices 4 through 7 exceed
+that minimum, and \(|z_8^\star|\approx0.000143\) finally falls
+below \(0.33944921/64\). The first detected span becomes the
+target length for subsequent rows. LA~v3 therefore also cuts at
+6 by length and at 8 by the minimum test. Both versions finish
+with a two-update row (\cref{fig:la-v3-cuts}).
+
+\begin{figure}[!htbp]
+\centering
+\begin{tikzpicture}[x=1.03cm,y=1cm,every node/.style={font=\small}]
+  \node[anchor=east] at (-0.2,0) {Index \(r\)};
+  \draw[gray] (0,0)--(10,0);
+  \foreach \r in {0,...,10} {
+    \draw (\r,-0.06)--(\r,0.06) node[above=2pt] {\r};
+  }
+  \foreach \r in {0,3,6,8,10} \draw[gray,densely dashed] (\r,-0.1)--(\r,-2.45);
+  \node[anchor=east] at (-0.2,-0.8) {LA~v2};
+  \node[anchor=east] at (-0.2,-1.9) {LA~v3};
+  \foreach \a/\b/\len in {0/8/8,8/10/2} {
+    \draw[draw=blue!60!black,fill=blue!7] (\a,-1.12) rectangle (\b,-0.48);
+    \node at ({(\a+\b)/2},-0.8) {\(\ell=\len\)};
+  }
+  \foreach \a/\b/\len in {0/3/3,3/6/3,6/8/2,8/10/2} {
+    \draw[draw=teal!65!black,fill=teal!9] (\a,-2.22) rectangle (\b,-1.58);
+    \node at ({(\a+\b)/2},-1.9) {\(\ell=\len\)};
+  }
+  \foreach \r/\reason in {3/return,6/length,8/return}
+    \node[below] at (\r,-2.45) {\reason};
+\end{tikzpicture}
+\caption[Two Stage~0 partitions of one reference]{The reference at
+\(c_\star=-1.81\) supplies the same eleven samples to both builders.
+Each box spans updates between two sample indices. The first eight
+updates use one fine row in LA~v2 and three in LA~v3. A higher
+stage can compose fine rows again.}
+\label{fig:la-v3-cuts}
+\end{figure}
+
+A pixel with seven updates left cannot take the first eight-update
+row. At Stage~0 the other partition can cover six of those updates
+if both three-update rows pass their gates. A pixel with eight
+updates left might instead benefit from the single long row.
+The example concerns table geometry. A detected boundary makes
+no claim about the least period of the reference.
+
+\subsection{Choosing and refining the Approximation Transform}
+\label{subsec:la-v3-paired-at}
+
+At the origin the prepared value in \eqref{eq:la-v3-row} reduces to
+\(z^2\). A first row with endpoint \(q=z_\ell^\star\) defines the
+return \(Az^2+B\Delta c+q\). With \(w=Az\), the transformed
+parameter is \(c_w=A(B\Delta c+q)\) and the GPU repeats
+\(w\leftarrow w^2+c_w\). The change of coordinates, usability
+test and inverse map are derived in \cref{sec:attractor-transform}.
+Both versions try the first row of each stage from coarsest to
+finest. Changing the boundaries can change the selected span
+\(\ell\), the coefficients, or the availability of AT altogether.
+
+\paragraph{Why revisit one row?}
+The first row may have accumulated rounding error through several
+levels of composition. For an uncompressed HDR \(2\times32\)
+target, LA~v3 revisits the selected first block on the host when
+\(1<\ell\) and its samples are available. In the notation of \eqref{eq:at-return-map}, let
+\(z_j^\star\) denote the binary64 HDR samples that supplied the
+table. The first transition has \(A_1=B_1=1\). For
+\(1\leq j<\ell\), the coefficient of \(z^2\) and the coefficient
+of \(\Delta c\) obey
+\[
+ A_{j+1}=2z_j^\star A_j,\qquad B_{j+1}=2z_j^\star B_j+1.
+\]
+The sample \(z_\ell^\star\) supplies the endpoint \(q\). Including
+it in the product would advance the transform one step too far.
+
+\code{RefinePairedTransform} retains the low part of each binary64
+component using a compensated sum and a fused product residual.
+It normalizes each complex coefficient with a shared exponent.
+A local copy of the selected row supplies \(A_\ell,B_\ell\) to
+the field construction of \cref{sec:attractor-transform}.
+The candidate's squared escape radius and parameter threshold are
+each capped by the corresponding original field. If the coefficients cannot be
+represented or the transform fails the usability test in
+\cref{sec:at-usability}, the original transform remains in place.
+The extra pass reads \(\ell-1\) samples and uses constant scratch
+space. The traversal rows and orbit remain unchanged. Existing
+saved tables retain their stored fields. The construction can reduce
+accumulation error relative to the stored orbit. It cannot recover
+bits lost before sample publication or guarantee an exact escape
+count (\cref{subsec:proof-at-inputs}).
+
+The caps ensure that the new tests are at least as restrictive
+at a fixed input. A change in \(c_w\) or the inverse scale can
+still move the trajectory to a different input
+(\cref{subsec:proof-window-publication,subsec:transform-drift}).
+
+\subsection{Skipping repeated transform states}
+\label{subsec:la-v3-cycles}
+
+An interior pixel can spend nearly its entire budget applying a
+single transform. For a fixed pixel, each successful return is a
+deterministic operation on a finite representation. If a complete
+state recurs, the intervening transitions have already passed the
+domain check. Repeating them in the same arithmetic gives the same
+states and decisions.
+
+The transform loop of \cref{sec:attractor-transform} can omit
+complete cycles of its finite arithmetic for plain and HDR binary32
+and binary64. The uncompressed HDR \(2\times32\) renderer with a 32-bit
+iteration counter also uses this rule. The first checkpoint
+follows 256 successful returns. Each subsequent accepted return
+compares the transformed state with that checkpoint. At powers of
+two the comparison precedes replacement. A match requires finite
+identical component bits, including signs of zero
+and any stored exponent. At return \(i\), a repeat of return \(j<i\)
+allows the remaining \(N-i\) returns to be reduced to
+\((N-i)\bmod(i-j)\), where \(N=\lfloor n_{\max}/\ell\rfloor\)
+is the budget in returns for an iteration limit \(n_{\max}\).
+The count includes the skipped complete cycles. The displacement is
+decoded only after the residual calls. The HDR \(2\times32\) key includes
+the shared exponent and both words of both components. The remaining
+double-float variants execute every return.
+\Cref{subsec:la-v3-online,subsec:proof-la-pair} give the equivalence
+arguments and their arithmetic assumptions.
+
+For example, suppose returns 256 and 261 have identical accepted
+states and $N=284$. The remaining 23 returns comprise four complete
+cycles of length five and three residual calls. Fixed arithmetic and
+a fixed transformed parameter reproduce the same sequence of states
+and domain decisions on each complete cycle. The final displacement
+therefore requires only the three residual calls, while the count
+credits all 23. A repeat in this finite representation gives no
+corresponding assertion about the exact complex orbit.
+
+\begin{figure}[!htbp]
+\centering
+\begin{tikzpicture}[x=0.42cm,y=1cm,every node/.style={font=\small},>=Stealth]
+  \foreach \a in {5,10,15,20} {
+    \draw[draw=teal!75!black,fill=teal!9] (\a,0) rectangle ({\a+5},0.64);
+    \node at ({\a+2.5},0.32) {5};
+  }
+  \draw[draw=blue!65!black,fill=blue!9] (0,0) rectangle (5,0.64);
+  \draw[draw=blue!65!black,fill=blue!9] (25,0) rectangle (28,0.64);
+  \node at (2.5,0.32) {5};
+  \node at (26.5,0.32) {3};
+  \foreach \x/\r in {0/256,5/261,25/281,28/284}
+    \draw (\x,0)--(\x,-0.09) node[below] {\r};
+  \draw[<->] (0,0.75) -- (0,1.0) -- node[above] {match} (5,1.0) -- (5,0.75);
+  \draw[decorate,decoration={brace,amplitude=4pt}] (5.15,0.8)--(24.85,0.8)
+    node[midway,above=5pt] {20 returns credited};
+  \node[above] at (26.5,0.8) {run};
+\end{tikzpicture}
+\caption[An exact repeat in AT arithmetic]{The first five-return
+interval establishes a cycle. The GPU advances the return counter
+from 261 to 281 without changing \(w\), then evaluates three returns.
+Each credited return contributes \(\ell\) physical updates.}
+\label{fig:la-v3-repeat}
+\end{figure}
+
+The skip in \cref{fig:la-v3-repeat} is confined to AT. A later
+scalar rebase establishes no such equality of transformed states.
+The reset-search experiments in \cref{subsec:reset-online} have a
+different entry condition and are separate from the production loop.
+
+\subsection{GPU descent and scalar handoff}
+\label{subsec:la-v3-renderer}
+
+A pixel needs a usable state even when every approximation fails.
+The combined GPU kernel first computes \(\Delta c\), initializes AT
+once if eligible, then passes \(n,\Delta z\) at the reference origin
+to \code{Traverse}. Without a usable transform, \(n=0\) and
+\(\Delta z=0\). An invalid hierarchy leaves those values ready
+for scalar execution.
+
+At a live stage the cursor is a row slot. A failed stage gate skips
+that stage. For an attempted row the kernel requires positive
+\(\ell\), checks \(\ell\leq n_{\max}-n\) before adding it, and tests
+the parameter and prepared displacement against the strict limits
+of \cref{sec:la-threshold}. Subtraction avoids counter overflow
+near the largest representable limit. Rejection changes only the
+interpretation and value of the cursor. The stored
+\code{NextStageLAIndex} identifies the child starting at the same
+boundary, or the uncompressed sample index \(r\) at Stage~0.
+
+Acceptance advances \(n\) by \(\ell\) and reconstructs the absolute
+value with the next reference. At the terminal entry, or when
+\(\|\Delta z_{\rm out}\|_\infty>\|z_{\rm out}\|_\infty\), the
+renderer stores \(z_{\rm out}\) as the displacement from zero
+and restarts that stage at slot zero. Every accepted row consumes
+budget even if the cursor rewinds. The termination argument in
+\cref{subsec:la-v3-pipeline} combines this progress with the finite
+number of possible descents.
+
+\begin{figure}[!htbp]
+\centering
+\begin{tikzpicture}[x=1cm,y=1cm,>=Stealth,every node/.style={font=\small},
+  accept/.style={draw=teal!70!black,fill=teal!8,minimum height=0.85cm,minimum width=2.65cm},
+  reject/.style={draw=orange!80!black,fill=orange!9,minimum height=0.85cm,minimum width=2.65cm}]
+  \node[anchor=east] at (-1.6,0) {Coarse};
+  \node[anchor=east] at (-1.6,-1.65) {Stage 0};
+  \node[anchor=east] at (-1.6,-3.30) {Scalar};
+  \node[reject] (coarse) at (0,0) {reject \(\ell=8\)};
+  \node[accept] (a) at (0,-1.65) {take \(\ell=3\)};
+  \node[accept] (b) at (3.45,-1.65) {take \(\ell=3\)};
+  \node[reject] (c) at (6.9,-1.65) {reject \(\ell=2\)};
+  \node[accept] (d) at (6.9,-3.30) {try update 7};
+  \draw[->] (coarse)--node[right] {\(r=0\)} (a);
+  \draw[->] (a)--(b);
+  \draw[->] (b)--(c);
+  \draw[->] (c)--node[right] {\(r=6\)} (d);
+  \node[anchor=west,align=left] at (1.75,0) {Seven updates available\\at the origin};
+  \node[anchor=west,align=left] at (-1.3,-3.30)
+    {Six updates completed\\one update available};
+\end{tikzpicture}
+\caption[Descent under a seven-update budget]{Suppose a coarse row
+groups the first three fine rows of \cref{fig:la-v3-cuts}, and the
+first two fine rows pass without rebasing. Budget failures at two
+levels leave \(n\) unchanged. Scalar evaluation starts from sample
+\(r=6\) and reads sample 7 as its successor.}
+\label{fig:la-v3-descent}
+\end{figure}
+
+The handoff in \cref{fig:la-v3-descent} initializes a sequential
+reader at the raw cursor, including for a compressed reference.
+\code{ScalarTail} performs the perturbation update, consumes the
+successor sample, and reconstructs the candidate. A squared magnitude
+above 256 terminates the pixel without crediting the attempt.
+Otherwise the count advances by one. If work remains, a rebase
+occurs when the reconstructed squared
+magnitude falls below that of the displacement or when the reader
+reaches the last reference sample. The reader rewinds to zero and
+continues in the scalar loop. Keeping that loop separate avoids a
+new hierarchy search when only some lanes reset
+(\cref{subsec:la-v3-simt}). The following test can avoid reconstructing
+a candidate whose two decisions are already known.
+
+\subsection{When the scalar norm comparisons can be omitted}
+\label{subsec:la-v3-screen}
+
+Most continuing scalar updates need only the new displacement.
+For HDR with a binary32 or binary64 mantissa, \code{ScalarTail}
+first performs the original perturbation update and loads the
+successor. If the successor is nonterminal, \code{Classify} can
+establish from the four component exponents that neither escape
+nor reset can occur. A successful test advances the count once
+without reconstructing the candidate or forming either squared norm.
+It uses the loaded components in registers and leaves the sequential
+reader at its new position. No table entry or warp vote is added.
+The two mantissa formats share the same template. Plain formats
+use the ordinary decision path.
+
+Let $Z$ be the loaded successor and $u$ the new deviation. For
+nonzero supported components let $e$ and $f$ denote the largest
+decoded binary exponents of the reference and deviation components.
+With $a=2^e$, the tests $e\le2$ and $f+3\le e$ imply
+\[
+ a\le\|Z\|_\infty<2a,\quad
+ \|u\|_\infty<2^{f+1}\le a/4,\quad a\le4 .
+\]
+The triangle inequalities give $3a/4<\|Z+u\|_\infty<9a/4$.
+Thus the exact squared norm exceeds $9a^2/16$, whereas
+$|u|^2<a^2/8$. The reconstructed squared norm is also less
+than $2(9a/4)^2\le162<256$. Both decisions have slack. A failed
+screen merely requests the ordinary comparisons.
+
+The criterion and rounding assumptions appear in
+\cref{subsec:la-v3-fast-tail}. In particular, the test accounts for
+reference mantissa magnitudes in \([1/2,1)\) or \([1,2)\).
+It adjusts the reference exponent by the bin of the mantissa.
+Displacement mantissa magnitudes must use the second bin
+and all four stored exponents must lie in \([-2^{26},3]\).
+Zero components and unsupported inputs take the ordinary
+path, which also handles the final reference sample. The optimization
+preserves the decisions of the scalar evaluator under the stated
+assumptions. Errors accumulated before handoff remain possible.
+
+For uncompressed HDR \(2\times32\) and a 32-bit iteration counter, the same
+exponent separation can also avoid both squared norms. The separate
+\code{SkipPair} guard checks the stored leading words, nonzero
+normalization bins and low-word magnitudes before comparing
+exponents. Each low word must have magnitude at most \(2^{-20}\)
+in mantissa units. The proof in \cref{subsec:proof-la-pair} allows
+for the resulting uncertainty at the bin edges. A failed guard or
+a terminal sample retains the ordinary decision. The displacement
+update always uses both words.
+
+\subsection{Reusing the orbit and rebuilding a table}
+\label{subsec:la-v3-cache}
+
+Switching from LA~v2 to LA~v3 can be much cheaper than generating
+a new high-precision orbit. A host cache lookup first checks whether
+a reference has suitable geometry, coverage, precision and storage.
+A separate test compares the attached hierarchy's version, effective
+parameters and small-exponent AT policy with the request. A suitable
+orbit can survive a table miss. The host constructs the replacement
+before detaching the previous table and keeps at most one hierarchy
+attached to a retained orbit. An earlier saved snapshot keeps its
+original fields.
+
+For a paired renderer the source matters. Rounding a sample to
+two binary32 words can move a comparison across a boundary.
+A complete converted reference with a matching table remains usable
+after eviction of its source. To rebuild a table the host takes the
+binary64 source, builds the rows in that arithmetic, and converts
+them. Reuse of a converted orbit for this operation requires matching
+source provenance (\cref{sec:la-dp-conversion,subsec:proof-la-leases}).
+
+Attaching or replacing a table changes the upload serial. On a
+device cache miss the renderer uploads the selected orbit and its
+requested table together. Retaining the host samples thus saves
+reference generation even when another device transfer is necessary.
+The separate device-transfer model in \cref{subsec:proof-la-leases}
+studies a further optimization.
+
+\subsection{Interpreting accuracy and cost}
+\label{subsec:la-v3-cost}
+
+The count in \cref{subsec:la-row-costs} measures credited
+Mandelbrot updates. To estimate work per pixel, let \(i\) be the number of
+credited AT returns, \(s\) the returns skipped in complete cycles,
+\(J\) and \(F\) the accepted and rejected row attempts, \(U\)
+the successful scalar updates, and \(E\in\{0,1\}\) the escaping
+scalar attempt. Let \(H\) of the scalar attempts pass the exponent
+test. A simple serial accounting in units of time is
+\begin{align*}
+ T_{\rm pixel}\approx{}& T_{\rm init}+(i-s)t_{\rm AT}
+       +Jt_{\rm accept}+Ft_{\rm reject}\\
+   &+(U+E)t_{\rm update}+(U+E-H)t_{\rm compare}.
+\end{align*}
+Here \(T_{\rm init}\) includes fixed initialization and decoding.
+The lower-case costs are averages per operation. The AT price
+includes checkpoint observation and the update price includes
+the applicable screening work. In \cref{fig:la-v3-repeat} the
+pixel earns 284 returns at a cost of 264 executed returns.
+A scalar shortcut saves comparisons but still performs its
+perturbation update. A separate shared cost covers building,
+converting and uploading the table.
+
+The expression omits divergence and latency hiding. For example,
+cutting scalar work in half for lanes that already finish early
+can leave the last active lane unchanged. The warp comparisons in
+\cref{subsec:la-v3-warp,subsec:la-v3-simt} and the paired-mantissa
+study in \cref{subsec:proof-la-pair} separate these effects from
+a change in the underlying table.
+
+Accuracy comparisons also require a common pixel grid, reference,
+precision, bailout convention and iteration limit. A finite count
+error and a missed escape at the cap have different consequences.
+A row can skip over an intermediate escape even if its endpoint
+is accurate. \Cref{subsec:la-v3-accuracy,subsec:la-v3-tradeoff}
+compare sampled results with direct iteration. The conditional
+end-to-end result in \cref{subsec:la-v3-pipeline} requires bounds on
+intermediate states, rounding and decision margins. The renderer
+uses the ordinary row gates. The input-dependent certificates of
+\cref{subsec:la-v3-certificate} are a separate analysis.
+
+\subsection{Choosing a renderer}
+\label{subsec:la-v3-selection}
+
+\Cref{tab:la-v3-versions} separates the mathematical choices from
+the available implementations. Both GPU versions support plain and
+HDR binary32, binary64 and \(2\times32\), with 32- or 64-bit
+iteration counts and optional reference compression. The arithmetic
+format and the counter width control different quantities.
+
+\begin{table}[!htbp]
+\centering
+\small
+\caption[LA~v2 and LA~v3 rendering paths]{Behavior of the production
+renderers. The cycle and scalar shortcuts refer to LA~v3 evaluation
+and have the format restrictions in
+\cref{subsec:la-v3-cycles,subsec:la-v3-screen}.}
+\label{tab:la-v3-versions}
+\smallskip
+\renewcommand{\arraystretch}{1.16}
+\begin{tabularx}{\textwidth}{@{}p{0.23\textwidth}>{\raggedright\arraybackslash}X>{\raggedright\arraybackslash}X@{}}
+\hline
+Property & LA~v2 & LA~v3 \\
+\hline
+Row model & Nonlinear preparation and two input tests
+ & Same formula and tests \\
+Grouping & Configured detection exponents
+ & Method~1 shifts of \(+4,-2\) \\
+Transform & Optional first-row AT
+ & Optional AT with guarded refinement and cycle skipping \\
+Evaluation & CPU and GPU full paths, plus separate GPU phases
+ & Combined GPU path with guarded scalar shortcuts \\
+Deep Auto & CPU HDR binary64
+ & GPU binary32 or HDR binary32 \\
+\hline
+\end{tabularx}
+\end{table}
+
+GPU Auto enters LA~v3 at \(10^9\) zoom and changes to HDR at
+\(10^{34}\) (\cref{subsec:auto-algorithm}). Between \(10^4\) and
+\(10^9\) it performs perturbation alone through a legacy LA~v2
+identifier. A comparison of the two full pipelines should hold
+precision and compression fixed. The next part examines how the
+CPU and GPU generate the reference samples that both algorithms
+consume (\cref{sec:ref-orbit-calc}).

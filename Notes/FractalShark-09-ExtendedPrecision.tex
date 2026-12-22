@@ -188,13 +188,15 @@ guarantee concerns the stored result of scaling. Later arithmetic
 compiled with flush-to-zero can still discard a subnormal component,
 and the shared exponent supplies no additional significant bits.
 
-For \code{Gpu2x32PerturbedLAv2} and \code{GpuHDRx2x32PerturbedLAv2},
-the host selects a source reference type at compile time through
+For paired LA~v2 and LA~v3 rendering the host selects a source
+reference type at compile time through
 \code{DoubleTo2x32Converter}. The ordinary variant uses \code{double}
 and the HDR variant uses \code{HDRFloat<double>}. Both use
 \code{double} as the source subtype. The renderer requests the
 corresponding double-float representation from the reference cache
-(\cref{sec:perturb-only-deltac}).
+(\cref{sec:perturb-only-deltac,subsec:la-v3-cache}). Before conversion,
+the uncompressed HDR LA~v3 path can refine the selected transform
+on the binary64 source (\cref{subsec:la-v3-paired-at}).
 
 \subsection{Higher-precision types for comparison}
 \label{subsec:ep-higher-prec}

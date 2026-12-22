@@ -13,9 +13,10 @@ along it.
 To use the reference result in \cref{subsec:gpu-packed-orbit},
 the renderer needs a readable cursor through every descent and
 reset. The logical LA~v3 traversal in \code{LAv3Step.h} descends
-from the coarsest active level. Stage zero of the implementation
+from the coarsest active level (\cref{subsec:la-v3-renderer}). Stage zero of the implementation
 corresponds to level 1 of the proof. Level 0 is the raw reference.
-The construction uses the contiguous partitions of
+The boundary policy in \cref{subsec:la-v3-construction-policy}
+selects the cuts. The proof uses the contiguous partitions of
 \cref{subsec:la-v3-construction}. A coarser cut is a finer cut at
 the first child. If \(b_j\) and \(b_{j+1}\) are consecutive raw
 indices, the emitted length is \(b_{j+1}-b_j>0\). The last cut

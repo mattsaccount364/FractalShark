@@ -3,10 +3,12 @@
 
 A reference orbit is sequential in its iteration index. The work
 within each update, however, grows with the number of significant
-digits. The fused GPU engine distributes those digits across a grid
-of cooperating threads. \Cref{sec:gpu-reference-orbit-proofs} develops
-the corresponding arithmetic identities, publication conditions, and
-error bounds.
+digits. Two GPU engines distribute this work across a grid of
+cooperating threads. Direct Convolution forms the product columns
+from the input words. The number-theoretic transform (NTT) engine
+recovers them from products in a finite field.
+\Cref{sec:gpu-reference-orbit-proofs} develops the corresponding
+arithmetic identities, publication conditions, and error bounds.
 
 Deep Mandelbrot views require a high-precision reference orbit before the
 perturbation renderer can evaluate nearby pixels.  The recurrence
@@ -32,42 +34,99 @@ device before each next step. The host receives completed checkpoints.
 \subsection{Choosing the product before a launch}
 \label{subsec:gpu-product-routing}
 
-A short orbit can finish before preparing a large transform pays off.
-For moderate precision, direct convolution assigns signed columns to
-lanes, combines pairs of 96-bit accumulators in radix $2^{64}$ and
-propagates a three-valued residual across the grid. The separate
-exponent case combines the aligned products in the same launch.
-\Cref{subsec:proof-column-scan} derives the carry transfer and the
-limits on retained words. The production kernel computes complete
-products. Neither near cancellation nor an exponent gap requires a
-mid-orbit switch to the NTT.
+A GPU orbit of moderate width can spend more time preparing roots,
+moving padded coefficients and synchronizing transform stages than
+it would spend multiplying the original words. Direct Convolution
+avoids those costs. Its number of word products grows quadratically,
+so the balance changes as precision increases. There are two distinct
+selection decisions.
 
-Let $w$ denote active 32-bit words and $n$ the remaining iteration
-budget for this evaluation. In a compatible GPU session the automatic
-choice considers direct convolution for $129\leq w\leq4{,}096$.
-For rendering set $(w_0,s)=(2{,}240,16)$, and for the Newton
-derivative recurrence set $(w_0,s)=(2{,}176,48)$. Here $s$ is a
-price in nanoseconds per extra word per iteration. Direct convolution
-is selected at $w\leq w_0$. Above $w_0$ it also qualifies when
-the transform tables would be fresh and
-\[
-  n (w-w_0)s < 40{,}000{,}000\ \mathrm{ns}.
-\]
-An existing compatible Newton table earns no preparation credit.
-The cooperative grid must fit on the device. Automatic selection
-can choose the transform before allocation when the grid is too
-large. A forced direct request reports a capacity error in that case.
-These prices summarize measurements on one device. They give a
-selection rule with a conditional cost guarantee
-(\cref{subsec:proof-column-routing}), not a universal crossover.
+\paragraph{Choosing a processor.}
+For reference generation, Auto first applies the precision and
+renderer compatibility tests in \cref{subsec:ref-orbit-pipeline}.
+GPU eligibility begins at \(12{,}288\) estimated bits (384 words)
+for a compatible renderer and available device. Feature Finder
+Auto makes its own whole-solve choice using requested precision
+and period (\cref{subsec:ff-inner-gpu}). A user can also request
+a particular engine. These choices precede the GPU arithmetic
+decision.
 
-At larger widths the fused NTT engine (Ref2 or fused v2) distributes
-packing, transforms, pointwise products and signed carry propagation
-across the grid. The following sections describe this engine. The
-algebra explains why products can share transform stages and why
-each step must return to positional form.
+\paragraph{Choosing arithmetic on the GPU.}
+For a working precision of \(P\) bits, let \(d=\lceil P/32\rceil\)
+and let \(S\) be the smallest supported power-of-two storage width
+covering \(d\), with a minimum of 256 words. Within the supported
+range the active width is \(w=\max(d,S/2+1)\) words. Thus even the
+smallest storage bucket has at least 129 active words. This lower
+bound describes the GPU representation. A request can reach that
+bucket through a forced selection or a lower-precision Newton pass.
+For a forced Direct solve, Newton reserves four 32-bit words for
+its final correction. The maximum requested precision is therefore
+\((4{,}096-4)\cdot32=130{,}944\) bits. The selector uses the actual
+working width of each pass.
+
+Let \(n\) be the requested rendering budget or the remaining
+steps of the current Newton endpoint. An endpoint of period \(p\)
+uses \(n=p\) for a fresh evaluation and subtracts the completed
+steps on resume.
+GPU Auto considers Direct for \(129\leq w\leq4{,}096\). The
+sustained width \(w_0\) and the price \(s\) of each extra active
+word per step depend on the recurrence.
+\begin{center}
+\begin{tabular}{lrr}
+\hline
+Consumer & \(w_0\) (32-bit words) & \(s\) (ns per word per step) \\
+\hline
+Rendering & \(2{,}240\) & 16 \\
+Newton with first derivative & \(2{,}176\) & 48 \\
+\hline
+\end{tabular}
+\end{center}
+Within this window Direct is selected for \(w\leq w_0\).
+Above \(w_0\) it also qualifies if transform tables would have
+to be prepared and
+\begin{equation}
+ n(w-w_0)s < C,\qquad C=40{,}000{,}000\ \mathrm{ns}.
+ \label{eq:gpu-column-credit}
+\end{equation}
+Rendering prices a fresh session. A Newton workspace can already
+hold compatible tables for the device, width and launch geometry.
+Such a hit removes the preparation credit. The implementation compares
+\(n\) to \(\lfloor(C-1)/((w-w_0)s)\rfloor\) above \(w_0\), which
+keeps a 64-bit iteration budget out of the multiplication.
+\Cref{subsec:proof-column-routing} proves the integer comparison.
+The prices summarize measurements of the cooperative recurrence
+on one device, including carries and synchronization. The proof
+does not predict elapsed time on a different device.
+
+\paragraph{A break-even calculation.}
+At \(w=2{,}490\) the storage bucket has \(S=4{,}096\) words.
+Rendering estimates an extra \(250\cdot16=4{,}000\) ns per step
+for Direct. With fresh tables, 9,999 steps cost an estimated
+\(39{,}996{,}000\) ns extra, just inside the credit. At 10,000
+steps equality selects NTT. Newton at the same active width
+charges \(314\cdot48=15{,}072\) ns per step. Its last eligible
+fresh-table length is 2,653 steps. A fresh 5,000-step endpoint
+therefore favors NTT, while a 1,000-step remainder favors Direct.
+Reusing compatible tables favors NTT in both Newton examples.
+
+For View~5 the reference test in \cref{subsec:hpsharkfloattest}
+requests 20,000 updates and expects a period of 16,045. With the
+same budget, a fresh Auto render can use Direct through
+\(2{,}240+\lfloor39{,}999{,}999/(20{,}000\cdot16)\rfloor
+=2{,}364\) words. A request for exactly 16,045 updates would
+raise the limit to 2,395 words. Only the requested limit is
+known when the host chooses the product.
+
+The cooperative launch must have room to capture the active inputs
+and finish every output stream. If the Direct grid cannot fit, Auto
+can choose the transform before allocation. A forced Direct request
+reports a capacity error. The selected engine advances successive
+chunks of that rendering session or Newton endpoint. A large
+exponent gap changes the alignment of the columns within Direct
+(\cref{subsec:gpu-direct}). No transform is needed for that step.
 
 \paragraph{Publishing a rendering sample.}
+\label{par:gpu-orbit-publication}
 The next high-precision step and the low-precision renderer have
 different input requirements. Periodicity, escape and derivative
 tests retain their leading 64-bit projection. For binary64 and
@@ -77,7 +136,7 @@ at an even midpoint if any lower stored word is nonzero
 the omitted digits of that component during normalization, even
 on a step which would otherwise write only an active prefix.
 
-The existing probe barrier makes the provisional sample and the
+The probe barrier makes the provisional sample and the
 normalized digits visible. A designated warp tests the suffix
 before the next convolution or transform can replace the state.
 In the transform loop the warp obtains the output index from the
@@ -89,10 +148,9 @@ The LA builder can instead receive a binary64 orbit and perform
 the same split on the host.
 An early exit retains the last correction, including when direct
 convolution replays a checkpoint. A continuing zero state needs
-no correction. The operation requires neither an additional grid
-barrier nor a launch or a larger host transfer. It changes only
-the rendering sample. Newton and the binary32 path retain their
-existing arithmetic.
+no correction. The correction uses the existing barrier, launch and host
+transfer. It changes only the rendering sample. Newton and the
+binary32 path retain their existing arithmetic.
 
 \subsection{The Parallelism Available in a Sequential Orbit}
 \label{subsec:gpu-reference-parallelism}
@@ -115,49 +173,52 @@ This decomposition creates five design requirements:
         than a small number of recursive, irregular tasks.
   \item Intermediate products should remain in a reusable workspace instead of
         becoming separately normalized high-precision values.
-  \item The unavoidable transform and carry synchronization should be shared
-        across the real, imaginary, and optional derivative streams.
+  \item Each engine should share its synchronization across the real,
+        imaginary, and optional derivative streams.
   \item The completed value must return to positional form after every
         iteration because the next plan depends on its exponent, sign, and
         normalized significand.
 \end{enumerate}
 
-\subsubsection{Why transform multiplication is used}
+\subsubsection{Comparing multiplication families}
 
-Several multiplication families can satisfy some of these requirements, but
-their GPU behavior differs.  \Cref{tab:gpu-multiply-choices} summarizes the
-design tradeoff.  The asymptotic costs describe multiplication of coefficient
-sequences of length~$L$; they do not imply that the NTT is fastest for every
-small precision.
+The choice of product depends on how much work is available at
+each stage and what must be recovered before carrying.
+\Cref{tab:gpu-multiply-choices} compares the work for sequences
+of \(L\) coefficients. For short sequences the fixed costs of
+preparing and synchronizing a transform can dominate its lower
+asymptotic operation count.
 
 \begin{table}[!htbp]
 \centering
 \small
 \caption[Multiplication choices for a GPU reference orbit]{Multiplication choices for a GPU
-  reference orbit.  The production path favors exactness and regular parallel work over the
-  smallest setup cost.}
+  reference orbit. Direct and NTT both recover integer coefficients
+  before normalization. They differ in setup and scaling with precision.}
 \label{tab:gpu-multiply-choices}
-\begin{tabularx}{\textwidth}{lXXX}
+\smallskip
+\renewcommand{\arraystretch}{1.12}
+\begin{tabularx}{\textwidth}{@{}>{\raggedright\arraybackslash}p{0.21\textwidth}
+  *{3}{>{\raggedright\arraybackslash}X}@{}}
 \hline
 \textbf{Method} & \textbf{Work structure} & \textbf{Advantage} & \textbf{Limitation here} \\
 \hline
-Schoolbook
-  & $O(L^2)$ independent digit products followed by carries
-  & Simple and effective for short operands
-  & Quadratic work becomes prohibitive as precision grows \\
-Karatsuba/Toom
-  & Recursive subproblems and recombination
-  & Fewer scalar products than schoolbook multiplication
-  & Uneven subproblem sizes, extra temporaries, and recursive synchronization complicate a
-    persistent SIMT schedule \\
+Direct Convolution
+  & \(O(L^2)\) word products, then carries
+  & No transform tables or modular operations
+  & Doubling the width quadruples the product count \\
+Karatsuba or Toom
+  & Recursive products and recombination
+  & Fewer word products than Direct
+  & Extra storage and uneven work complicate grid scheduling \\
 Floating-point FFT
-  & Regular $O(L\log L)$ butterflies and pointwise products
-  & Mature high-throughput transform techniques
-  & Rounded coefficients require a separate error bound and recovery strategy over long orbits \\
-Number-theoretic transform
-  & Regular $O(L\log L)$ modular butterflies and pointwise products
-  & Exact convolution with integer residues and deterministic recovery
-  & Modular multiplication, root tables, padding, and stage barriers have nontrivial cost \\
+  & \(O(L\log L)\) complex operations
+  & Regular stages and high throughput
+  & Rounding requires a recovery bound for every coefficient \\
+NTT
+  & \(O(L\log L)\) modular operations
+  & Exact recovery within the field bounds
+  & Root tables, padding and stage barriers add cost \\
 \hline
 \end{tabularx}
 \end{table}
@@ -208,17 +269,263 @@ The convolution coefficients $(12,23,13,2)$ are not decimal digits.  Carrying
 from low to high gives $12=2+1B$, then $23+1=4+2B$, then
 $13+2=5+1B$, and finally $2+1=3$.  The resulting digits are
 $(2,4,5,3)$, and hence
-$253\mathbin{\times}14=3542$.  The GPU engine follows the same two-part
-strategy at much larger scale: the NTT computes all pre-carry coefficients in
-parallel, and a prefix algorithm subsequently resolves the positional carry.
+$253\mathbin{\times}14=3542$. Both GPU engines form coefficients
+and then resolve the positional carry. Their coefficient radix,
+distribution of work and carry algorithms differ.
 
-Direct evaluation of~\eqref{eq:ntt-linear-convolution} performs $O(L^2)$
-coefficient products.  Transform multiplication instead evaluates the two
-polynomials at a carefully selected set of field points, multiplies the values
-pointwise, and interpolates.  The forward and inverse transforms require
+Forming each column of \eqref{eq:ntt-linear-convolution} directly
+takes \(L^2\) coefficient products in total for two distinct inputs.
+The NTT evaluates the two polynomials at selected field points,
+multiplies their values pointwise, and interpolates.  The forward and inverse transforms require
 $O(M\log M)$ butterflies for a padded transform length~$M$, while the pointwise
 stage requires $O(M)$ products.  Pollard's finite-field formulation gives the
 classical basis for this construction~\cite{Pollard1971FiniteFieldFFT}.
+
+\subsection{Direct Convolution on a cooperative grid}
+\label{subsec:gpu-direct}
+
+The middle columns of \eqref{eq:ntt-linear-convolution} contain
+many independent word products. At moderate precision those products
+alone can keep the GPU busy. Direct assigns one warp to each column
+in turn, uses ordinary integer products, and sends the resulting
+signed coefficients directly to a carry scan. It avoids transform
+tables, modular arithmetic and forward and inverse butterfly passes.
+The cost is the work on every diagonal, including the low columns
+that can carry into a retained word.
+
+\subsubsection{From the complex recurrence to signed columns}
+
+For this engine set \(B=2^{32}\). First consider operands aligned
+to a common binary origin. Write \(x,y\) for the current real and
+imaginary components and \(d_x,d_y\) for the components of the
+first derivative \(d_n\) in \cref{tab:notation-components}.
+In the following notation each word carries the sign of its
+operand, so \(|a_i|,|b_j|<B\). Let
+\[
+ H_k(a,b)=\sum_{i+j=k} a_i b_j
+\]
+denote the signed coefficient of weight \(B^k\) in a product of
+their aligned significands. The factors of two in
+\eqref{eq:gpu-reference-components} and \(d_{n+1}=2z_n d_n+1\)
+give the following streams before the constants are added.
+\begin{align}
+ X_k &= H_k(x,x)-H_k(y,y), &
+ Y_k &= 2H_k(x,y), \nonumber\\
+ D_{x,k} &= 2\bigl(H_k(x,d_x)-H_k(y,d_y)\bigr), &
+ D_{y,k} &= 2\bigl(H_k(x,d_y)+H_k(y,d_x)\bigr).
+ \label{eq:gpu-direct-streams}
+\end{align}
+Rendering needs the first line. Newton needs both lines. The
+constant words for \(c_x,c_y\) and the derivative's real unit are
+aligned to the corresponding product weights before carry resolution.
+The imaginary derivative has no additive constant. The derivative
+streams use four real products. The three-product construction in
+\cref{subsec:fused-ntt-derivatives} belongs to the NTT engine.
+
+Each aligned operand has \(m=w+8\) word positions including
+alignment space. For column \(k\) the contributing indices run
+from \(l=\max(0,k+1-m)\) to \(h=\min(k,m-1)\). Lane \(t\)
+starts at \(i=l+t\) and advances by 32, taking \(j=k-i\).
+Every admissible pair has exactly one lane. Squaring needs only
+the half with \(i<j\), since
+\[
+ H_k(x,x)=2\sum_{\substack{i+j=k\\i<j}}x_i x_j+
+ \begin{cases}
+   x_{k/2}^2 & \text{if \(k\) is even and \(0\leq k/2<m\)},\\
+   0 & \text{otherwise}.
+ \end{cases}
+\]
+Lane zero doubles the reduced off-diagonal sum and inserts the
+middle square once. For example, column 4 of a sufficiently long
+square is \(2x_0x_4+2x_1x_3+x_2^2\). The kernel interleaves
+components and enumerates column positions alternately from the
+low and high ends of a padded stream. All lanes participate in
+the reduction, including those with empty partial sums.
+
+There are at most \(m\) products in a column of each ordinary
+product. The absolute value of any combined stream coefficient in
+\eqref{eq:gpu-direct-streams} is at most \(4m(B-1)^2\).
+With \(m\leq4{,}104\), even adding one aligned constant word
+leaves the result below \(2^{79}\) in magnitude. A signed
+96-bit accumulator therefore has headroom. The bound uses
+prealigned words. Multiplying a finished column by an arbitrary
+power of two would require a different bound.
+\Cref{subsec:proof-column-scan,subsec:proof-column-parallel}
+give the reduction and product identities under their lane and
+word-arithmetic assumptions.
+
+\subsubsection{A signed carry with three possible inputs}
+
+A column can exceed one digit by many bits. Propagating its entire
+carry serially would leave much of the grid idle. Instead, one
+block per output stream combines adjacent columns and separates a
+known high part from a small incoming correction. Write \(R=B^2\)
+and let \(a_k\) include the aligned constant. Split pair \(j\) by
+Euclidean division, including for a negative value,
+\begin{equation}
+ a_{2j}+B a_{2j+1}=v_j+Rh_j,\qquad 0\leq v_j<R.
+ \label{eq:gpu-direct-pair}
+\end{equation}
+The high part \(h_j\) is already known to the next pair. With
+\(h_{-1}=0\), set \(u_j=v_j+h_{j-1}\). The remaining incoming
+correction \(b_j\) starts at \(b_0=0\). The digit and the next
+correction are
+\begin{equation}
+ q_j=(u_j+b_j)\bmod R,\qquad
+ b_{j+1}=T_j(b_j)=\left\lfloor\frac{u_j+b_j}{R}\right\rfloor .
+ \label{eq:gpu-direct-transfer}
+\end{equation}
+The column bound gives \(|h_j|\leq
+\lceil 2^{79}(1+B)/R\rceil<2^{48}\). Consequently
+\(-R<u_j+b_j<2R\) for \(b_j\in\{-1,0,1\}\). The three-element
+set is therefore closed under every \(T_j\). Each thread can
+tabulate these three images in advance. A prefix scan composes
+the functions in increasing significance, with \(T_{j+1}\)
+applied after \(T_j\). Composition is associative even though
+reversing the order would generally give a different result.
+Warp summaries, a block scan and the carry into the next group
+of pairs complete the stream (\cref{subsec:proof-column-scan}).
+
+\paragraph{A borrow across an empty pair.}
+Take aligned integers \(B^2\) and \(1\) for the two components
+and a zero real constant. The difference of squares has nonzero
+columns \(a_0=-1\) and \(a_4=1\). The common scale can be restored
+after carrying. Applying \eqref{eq:gpu-direct-pair} and
+\eqref{eq:gpu-direct-transfer} gives
+\begin{center}
+\begin{tabular}{crrrrrr}
+\hline
+\(j\) & \(v_j\) & \(h_j\) & \(u_j\) & \(b_j\) & \(q_j\) & \(b_{j+1}\)\\
+\hline
+0 & \(R-1\) & \(-1\) & \(R-1\) & 0 & \(R-1\) & 0\\
+1 & 0 & 0 & \(-1\) & 0 & \(R-1\) & \(-1\)\\
+2 & 1 & 0 & 1 & \(-1\) & 0 & 0\\
+\hline
+\end{tabular}
+\end{center}
+The two low digits reconstruct \((R-1)+R(R-1)=B^4-1\).
+Discarding the low column would have retained a spurious leading
+one. Direct evaluates all product columns even on steps that
+publish only a leading window of the normalized result.
+
+\subsubsection{Exponent gaps and normalization}
+
+The two products in a signed stream can be far apart in exponent.
+Expanding every zero word between their significands could exhaust
+the workspace even for short operands. During input capture the
+kernel tests whether both components fit a common origin within
+the eight alignment words, and whether the additive constants fit
+the resulting output span. Newton also checks the derivative
+pair and the unit contribution.
+
+If they fit, the kernel combines like-weight columns as it produces
+them. Otherwise each factor retains its own whole-word position.
+Only the residual shift of 0 through 31 bits enters the input words.
+The kernel stores the separate signed terms, then aligns them with
+each other and the constant while reading the columns for the carry
+pass. Overlapping terms retain their full overlap. Across a long
+empty gap the layout preserves at least a checkpoint width and two
+guard words of separation. It records the removed distance for
+exponent reconstruction. A surviving upper term can receive a
+borrow from below. If the upper terms cancel, the lower group
+determines the leading bit instead. \Cref{subsec:proof-column-scan}
+explains the retained-window argument and its hypotheses.
+
+The carry block finds the sign and extremal significant words,
+extracts the magnitude and restores the exponent of its leading
+bit. The common case buffers digit pairs in shared memory. A block
+of 256 threads has eight warps. Each warp needs a 64-bit high
+part and a 32-bit transfer summary. The \(2m+4\) padded columns
+occupy \(m+2\) pairs, so the dynamic allocation in bytes is
+\[
+ 8(m+2)+8(8+4)=8(w+10)+96.
+\]
+At \(w=4{,}096\) the block needs 32,944 bytes. At the next
+power-of-two capacity, \(8{,}192\), it would need 65,712 bytes.
+The implementation limits Direct to complete storage buckets
+within a 48~KiB budget per block. This capacity limit is separate
+from the cost crossover in \cref{subsec:gpu-product-routing}.
+
+The separate case uses a longer global buffer and keeps the same
+block-local exchange slots. Both layouts finish in the same
+cooperative kernel. Normalization retains the requested leading
+words of the finite-precision result. Exact formation of the
+integer columns does not recover input bits outside the active
+window or prevent later rounding error in a long orbit.
+
+\subsubsection{One cooperative step and its publication}
+\label{subsec:gpu-direct-schedule}
+
+The input to step \(n+1\) must be the normalized result of step
+\(n\). The grid therefore shares a fixed sequence of phases within
+a launch (\cref{fig:gpu-direct-grid}). Each loop iteration captures
+its inputs into one of two alternating snapshots. The previous
+snapshot remains available until the next rendering probe has
+decided whether a full checkpoint is required.
+
+\begin{figure}[!htbp]
+\centering
+\begin{tikzpicture}[>=Stealth,every node/.style={font=\small},
+  stage/.style={draw=blue!60!black,fill=blue!5,rounded corners=2pt,
+                align=center,minimum height=0.85cm,text width=8.1cm},
+  sync/.style={draw=teal!70!black,very thick},
+  note/.style={anchor=west,align=left,text width=3.6cm,font=\footnotesize}]
+  \node[stage] (capture) at (0,0) {Capture active words and origins\\
+    Render probe or Newton second derivative};
+  \node[stage] (products) at (0,-1.85) {One warp per signed column\\
+    Reduce partial products across 32 lanes};
+  \node[stage] (carry) at (0,-3.70) {One block per output component\\
+    Align, scan carry maps and normalize};
+  \node[stage] (publish) at (0,-5.55) {Next active window or full checkpoint};
+  \foreach \a/\b/\y in {capture/products/-0.925,products/carry/-2.775,carry/publish/-4.625} {
+    \draw[->] (\a.south)--(\b.north);
+    \draw[sync] (-4.1,\y)--(4.1,\y);
+    \node[note,text=teal!55!black] at (4.25,\y) {Grid synchronization};
+  }
+  \node[note] at (4.25,0) {Leader and grid\\read the old state};
+  \node[note] at (4.25,-1.85) {Two or four streams\\of 96-bit columns};
+  \node[note] at (4.25,-3.70) {Radix \(2^{64}\) pairs\\and signed residuals};
+  \node[note] at (4.25,-5.55) {Continue or end\\the chunk};
+  \draw[->] (publish.west)--++(-0.53,0) |- (capture.west);
+\end{tikzpicture}
+\caption[Cooperative Direct Convolution schedule]{A continuing step
+uses three grid synchronization points. The loop on the left stays
+inside the launch. Separate exponents change the storage and alignment
+work within the same phases. A terminating render probe can leave
+after capture or replay the preceding product for a full checkpoint.}
+\label{fig:gpu-direct-grid}
+\end{figure}
+
+\paragraph{Rendering.}
+The leader probes the current state before advancing it
+(\cref{sec:hp-periodicity}). The first grid barrier publishes the
+decision and completes capture. On a continuing step, the grid forms
+the columns, synchronizes, resolves the streams and synchronizes
+again. Intermediate steps usually write only \(w\) leading words.
+Binary64 publication can require the omitted suffix of an ambiguous
+component for the midpoint decision described in
+\cref{par:gpu-orbit-publication}. The final step of a chunk writes
+the full storage width.
+
+On an early stop the terminal sample has already been counted.
+If the current position came from a partial-width store within
+this chunk, the kernel replays the preceding product from its
+snapshot at the same input width, writing the complete checkpoint.
+The replay performs no second probe and credits no extra sample.
+At chunk entry the state is already complete.
+
+\paragraph{Newton.}
+The Newton loop advances to the requested endpoint. Its leader
+updates the auxiliary second derivative from the old state, while
+the grid captures the orbit and first derivative. Four blocks
+finish the four high-precision components after the product phase.
+The last step of each chunk supplies the full checkpoint. The
+host uses the endpoint for refinement (\cref{subsec:ff-inner-gpu}).
+
+Direct needs no roots or transforms at either alignment. Once the
+quadratic number of products dominates, the NTT can amortize its
+extra preparation and synchronization across the orbit. The following
+sections derive that second engine from the same convolution identity.
 
 \subsection{Number-Theoretic Transform Fundamentals}
 \label{sec:ntt-multiply}
@@ -900,7 +1207,7 @@ The fused center exploits the same pairing more aggressively.  It completes
 the small forward stages, evaluates the pointwise recurrence, and starts the
 small inverse stages while a tile is resident.  The data need not be written to
 a standalone \emph{forward result} buffer and then loaded by an unrelated
-multiply operator. The term \emph{fused} in v2 refers to this reuse
+multiply operator. The term \emph{fused} refers to this reuse
 of resident transform data.
 
 \subsection{Signed Carry, Normalization, and Exactness}
@@ -1151,8 +1458,8 @@ leader increments the output count after a completed step, or when the
 periodicity or escape check terminates on that sampled value.  The
 next pass, if any, tests the newly published $z_{n+1}$.  The
 Feature Finder instead returns the high-precision endpoint and derivative
-state after its requested period.  Both clients use the same fused arithmetic
-engine and differ in how they consume the results.
+state after its requested period. The two cooperative loops share
+the NTT identities but have different output and stopping rules.
 
 Ordinary reference construction starts the GPU state at $z=c$, with its HDR
 derivative tracker initialized to one; the host supplies the preceding zero
@@ -1184,15 +1491,15 @@ visible only after many recurrence steps.
 \subsection{Design Tradeoffs and Scope}
 \label{subsec:fused-ntt-tradeoffs}
 
-The fused v2 design is optimized for the regime in which high-precision
+The fused NTT is optimized for the regime in which high-precision
 multiplication dominates reference construction.  Its main strengths are exact
 field arithmetic, regular coefficient-level parallelism, transform reuse across
 multiple streams, elimination of explicit bit reversal, and the absence of
 normalized product temporaries.  Its costs are root and workspace preparation,
 global barriers for large stages, modular-multiply latency, and occupancy
 pressure from registers and shared memory.  A shorter operand may therefore be
-better served by simpler arithmetic in another backend even though the NTT has
-better asymptotic scaling.
+better served by Direct Convolution (\cref{subsec:gpu-direct}),
+particularly when the transform setup is charged to a short orbit.
 
 Fusion also has a boundary.  Algebraic additions and derivative products can be
 placed inside the shared transform and carry schedule, but independent orbit
@@ -1206,11 +1513,13 @@ The portable menus label the transform choice \emph{GPU NTT}.
 The CLI spelling for a forced transform is \code{GPU}, and
 \code{GPUDirect} selects direct convolution. Automatic dispatch
 uses the rule in \cref{subsec:gpu-product-routing}.
-Reference-orbit rendering uses \code{GpuOrbitSession}; the Feature Finder calls
+Direct rendering and Newton use specializations of
+\code{HpShark::Columns::Session}. NTT reference rendering uses
+\code{GpuOrbitSession}. The Feature Finder calls
 \code{EvaluateCriticalOrbitAnd\allowbreak Derivs\_\allowbreak GPU} through
 \code{OrbitEndpoint\allowbreak Evaluator}.  The CUDA test harness retains
 \code{Operator::\allowbreak ReferenceOrbit2} only as the established correctness-test
-identity.  Production setup, execution, and shutdown use the unnumbered
+identity. NTT reference setup, execution, and shutdown use the unnumbered
 \code{PrepareHpShark\allowbreak ReferenceTables},
 \code{InvokeHpShark\allowbreak ReferenceKernel}, and
 \code{ShutdownHpShark\allowbreak ReferenceKernel} interfaces.

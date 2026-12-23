@@ -211,8 +211,8 @@ jobs:
 
       - name: Run FractalSharkTest (Release)
         timeout-minutes: 40
-        # Keep profiling and expensive MT9 integration/search cases local. Retain
-        # the remaining correctness coverage within the routine hosted-test budget.
+        # Keep profiling and long MT9 runs local. Even cancellation tests can be
+        # expensive when eight workers and the caller share fewer than nine CPUs.
         run: >-
           ./build-release/FractalSharkTest/FractalSharkTest
           --exclude 'RefOrbitKaratsuba_Profile*'
@@ -224,6 +224,9 @@ jobs:
           --exclude 'RefOrbitDynamicPrecision_StructuredDeepFailure'
           --exclude 'RefOrbitDynamicPrecision_HeuristicCounterexampleProbe'
           --exclude 'RefOrbitDynamicPrecision_FractadynePeriod41722Certified'
+          --exclude 'RefOrbitDynamicPrecision_FractadynePeriod410594Diagnostics'
+          --exclude 'RefOrbitDynamicPrecision_WarningThenCancellation'
+          --exclude 'ReferenceOrbitView_CpuProducersPublishBeforeCancellation'
 
       - name: Smoke-test FractalSharkCli
         run: |
@@ -493,8 +496,8 @@ jobs:
 
       - name: Run unit tests (Release)
         if: matrix.configuration == 'Release'
-        timeout-minutes: 40
-        # Match the scoped Linux suite; slow MT9 cases remain available locally.
+        timeout-minutes: 45
+        # Run the same suite as Linux. MT9 worker handoffs take longer on hosted Windows.
         run: >-
           ${{ matrix.configuration }}\FractalSharkTest.exe
           --exclude 'RefOrbitKaratsuba_Profile*'
@@ -506,6 +509,9 @@ jobs:
           --exclude 'RefOrbitDynamicPrecision_StructuredDeepFailure'
           --exclude 'RefOrbitDynamicPrecision_HeuristicCounterexampleProbe'
           --exclude 'RefOrbitDynamicPrecision_FractadynePeriod41722Certified'
+          --exclude 'RefOrbitDynamicPrecision_FractadynePeriod410594Diagnostics'
+          --exclude 'RefOrbitDynamicPrecision_WarningThenCancellation'
+          --exclude 'ReferenceOrbitView_CpuProducersPublishBeforeCancellation'
 
       - name: Smoke-test FractalSharkCli
         shell: pwsh

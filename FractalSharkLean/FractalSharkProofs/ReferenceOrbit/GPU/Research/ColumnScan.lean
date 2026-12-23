@@ -4,7 +4,7 @@ public import FractalSharkProofs.ReferenceOrbit.GPU.Research.ColumnFinish
 import Mathlib.Tactic.Linarith
 import Mathlib.Tactic.Ring
 
-/-! OrbitColumns.cuh uses a different transfer representation from the
+/-! DirectConvolution.cuh uses a different transfer representation from the
 NTT byte and the two-column wide threshold. Take the signed high word of
 the preceding pair before scanning. Only the residual {-1,0,1} remains.
 The following proofs include negative loans and the two exceptional edges. -/

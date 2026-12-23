@@ -27,11 +27,13 @@ add_library(HpSharkFloatLib STATIC)
 
 target_sources(HpSharkFloatLib PRIVATE
     Logging.cpp
-    ColumnSession.h
-    ColumnSession_cu.h
-    OrbitColumns.cuh
-    ColumnReference.cu
-    ColumnNewton.cu
+    OrbitDevice.h
+    OrbitRecurrence_cu.h
+    DirectConvolutionSession.h
+    DirectConvolutionSession_cu.h
+    DirectConvolution.cuh
+    DirectConvolutionReference.cu
+    DirectConvolutionNewton.cu
     FractalViewPresets.cpp
     HighPrecision.cpp
     LAParameters.cpp

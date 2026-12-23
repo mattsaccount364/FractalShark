@@ -40,14 +40,14 @@ private def expectedStatements : List String :=
 private def expectedBindings : List String :=
   [
     ": \"=&l\"(tLo), \"=&l\"(tHi), \"=&l\"(m), \"=&l\"(mpLo), \"=&l\"(mpHi)
-     : \"l\"(a), \"l\"(b), \"l\"(SharkNTT::MagicPrimeInv), \"l\"(SharkNTT::MagicPrime));",
+     : \"l\"(a), \"l\"(b), \"l\"(HpShark::NTT::MagicPrimeInv), \"l\"(HpShark::NTT::MagicPrime));",
     ": \"+l\"(mpLo), \"=&l\"(uHi), \"=&l\"(carry1)
      : \"l\"(tLo), \"l\"(mpLo), \"l\"(tHi), \"l\"(mpHi));",
     ": \"+l\"(r) : \"l\"(carry1), \"l\"(p));"
   ]
 
 #eval show IO Unit from do
-  let file ← IO.FS.readFile "../HpSharkFloatLib/KernelHpSharkReferenceOrbit_cu.h"
+  let file ← IO.FS.readFile "../HpSharkFloatLib/OrbitArithmetic_cu.h"
   let some body := (file.splitOn "\nMontgomeryMul(")[1]?
     | throw (IO.userError "CUDA MontgomeryMul definition was not found")
   let body := (body.splitOn "\nToMontgomery(")[0]?.getD ""

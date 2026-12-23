@@ -4,7 +4,7 @@ public import FractalSharkProofs.ReferenceOrbit.GPU.Research.OrbitAgreement
 import Mathlib.Tactic.Linarith
 import Mathlib.Tactic.Ring
 
-/-! Input alignment and constant injection in OrbitColumns.cuh.
+/-! Input alignment and constant injection in DirectConvolution.cuh.
 'window' discards the inactive suffix *before* shifting. A physical funnel
 read combines the low part of the current word with the high part of its
 predecessor. The final accumulator adds two constant words in the even

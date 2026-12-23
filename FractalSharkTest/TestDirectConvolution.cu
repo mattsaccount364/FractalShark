@@ -1,6 +1,7 @@
 #include "stdafx.h"
 
-#include "ColumnSession.h"
+#include "ConsoleLog.h"
+#include "DirectConvolutionSession.h"
 #include "KernelInvoke.h"
 #include "KernelInvokeNewton.h"
 #include "KernelInvokeReferenceSetup.h"
@@ -15,7 +16,7 @@
 #include <random>
 #include <vector>
 
-namespace HpShark::Columns {
+namespace HpShark::DirectConvolution {
 namespace {
 struct Evidence {
     std::vector<uint64_t> Data;
@@ -33,8 +34,19 @@ struct Evidence {
         };
         const auto hdr = [&](const auto &v) {
             Data.push_back(v.getExp());
-            using Bits = std::conditional_t<sizeof(v.getMantissa()) == 4, uint32_t, uint64_t>;
-            Data.push_back(std::bit_cast<Bits>(v.getMantissa()));
+            // A paired mantissa has two independently rounded floats.
+            // Compare each representation, including the sign of zero.
+            if constexpr (requires {
+                              v.getMantissa().head();
+                              v.getMantissa().tail();
+                          }) {
+                Data.push_back(std::bit_cast<uint32_t>(v.getMantissa().head()));
+                Data.push_back(std::bit_cast<uint32_t>(v.getMantissa().tail()));
+            } else if constexpr (sizeof(v.getMantissa()) == sizeof(float)) {
+                Data.push_back(std::bit_cast<uint32_t>(v.getMantissa()));
+            } else {
+                Data.push_back(std::bit_cast<uint64_t>(v.getMantissa()));
+            }
         };
         operand(state.ZReal);
         operand(state.ZImag);
@@ -79,6 +91,7 @@ Measure(const ReferencePackingStudy::Request &r,
         uint64_t limit)
 {
     Evidence evidence;
+    DirectLayout layout = DirectLayout::Automatic;
     const auto begin = std::chrono::steady_clock::now();
     auto setup = begin;
     std::chrono::steady_clock::duration execution{};
@@ -90,12 +103,12 @@ Measure(const ReferencePackingStudy::Request &r,
     };
     if constexpr (M == Method::Ntt) {
         const HpShark::LaunchParams launch{0, 0};
-        auto tables = HpShark::PrepareHpSharkReferenceTables<P>(launch, x, y, r.Active);
+        auto tables = HpShark::NTT::PrepareHpSharkReferenceTables<P>(launch, x, y, r.Active);
         auto session = [&] {
             if constexpr (P::EnableNewtonRaphson)
-                return HpShark::GpuNewtonSession<P>{launch, x, y, *tables};
+                return HpShark::NTT::GpuNewtonSession<P>{launch, x, y, *tables};
             else
-                return HpShark::GpuOrbitSession<P>{launch, r.Radius, x, y, *tables, nullptr};
+                return HpShark::NTT::GpuOrbitSession<P>{launch, r.Radius, x, y, *tables, nullptr};
         }();
         setup = std::chrono::steady_clock::now();
         while (evidence.Completed < limit && !evidence.Stopped) {
@@ -106,7 +119,9 @@ Measure(const ReferencePackingStudy::Request &r,
         }
     } else {
         const HpShark::LaunchParams launch{0, 0};
-        const auto plan = Session<P>::Select(r.Active, limit, OrbitTables::Fresh, Product::Complete);
+        const auto plan = Session<P>::Select(
+            r.Active, limit, OrbitTables::Fresh, OrbitProduct::Complete, DirectLayout::Automatic);
+        layout = plan.Layout;
         Session<P> session(launch, typename P::Float{r.Radius}, x, y, plan);
         setup = std::chrono::steady_clock::now();
         while (evidence.Completed < limit && !evidence.Stopped) {
@@ -122,7 +137,7 @@ Measure(const ReferencePackingStudy::Request &r,
     };
     out << r.View << ' ' << P::EnableNewtonRaphson << ' ' << P::GlobalNumUint32 << ' ' << r.Active << ' '
         << limit << ' ' << trial << ' ' << int(M) << ' ' << ns(setup - begin) << ' ' << ns(execution)
-        << ' ' << evidence.Completed << ' ' << evidence.Stopped << '\n';
+        << ' ' << evidence.Completed << ' ' << evidence.Stopped << ' ' << int(layout) << '\n';
     out.flush();
     ASSERT_TRUE(out.good());
     return evidence;
@@ -229,7 +244,8 @@ CheckWide(int gap, unsigned variant)
     make(cx, variant == 1 ? -gap : -1, (variant & 1) != 0);
     make(cy, variant == 2 ? -gap : -2, variant != 1);
     const HpShark::LaunchParams launch{0, 0};
-    const auto plan = Session<Parameters>::Select(active, 1, OrbitTables::Fresh, Product::Complete);
+    const auto plan = Session<Parameters>::Select(
+        active, 1, OrbitTables::Fresh, OrbitProduct::Complete, DirectLayout::Automatic);
     Session<Parameters> columns{launch, HDRFloat<float>{0}, cx, cy, plan};
     auto &state = columns.GetResults();
     make(state.ZReal, variant == 3 ? -gap : -1, variant == 0);
@@ -306,27 +322,122 @@ CheckGap(int gap)
     y.template FromHDRFloat<float>(HDRFloat<float>{-2 - gap, 1.0f});
     const HpShark::LaunchParams launch{0, 0};
     const HDRFloat<float> radius{-1000, 1.0f};
-    auto tables = HpShark::PrepareHpSharkReferenceTables<P>(launch, x, y, active);
+    auto tables = HpShark::NTT::PrepareHpSharkReferenceTables<P>(launch, x, y, active);
     const auto open = [&] {
         if constexpr (P::EnableNewtonRaphson)
-            return HpShark::GpuNewtonSession<P>{launch, x, y, *tables};
+            return HpShark::NTT::GpuNewtonSession<P>{launch, x, y, *tables};
         else
-            return HpShark::GpuOrbitSession<P>{launch, radius, x, y, *tables, nullptr};
+            return HpShark::NTT::GpuOrbitSession<P>{launch, radius, x, y, *tables, nullptr};
     };
-    auto ntt = open();
     // Three differently sized chunks exercise the first step and both
     // snapshot slots across a chunk boundary.
     constexpr unsigned first = 1, second = 7, third = 33;
-    const auto plan =
-        Session<P>::Select(active, first + second + third, OrbitTables::Fresh, Product::Complete);
-    Session<P> columns{launch, radius, x, y, plan};
+    auto ntt = open();
+    Evidence reference;
     for (const unsigned steps : {first, second, third}) {
         ntt.InvokeChunk(steps);
-        ASSERT_TRUE(columns.Advance(steps));
-        Evidence a, b;
-        a.Append<P>(ntt.GetResults());
-        b.Append<P>(columns.GetResults());
-        ASSERT_TRUE(a == b);
+        reference.Append<P>(ntt.GetResults());
+    }
+    const auto check = [&](DirectLayout layout) {
+        const auto plan = Session<P>::Select(
+            active, first + second + third, OrbitTables::Fresh, OrbitProduct::Complete, layout);
+        ASSERT_TRUE(plan.Layout == layout);
+        Session<P> columns{launch, radius, x, y, plan};
+        Evidence actual;
+        for (const unsigned steps : {first, second, third}) {
+            ASSERT_TRUE(columns.Advance(steps));
+            actual.Append<P>(columns.GetResults());
+        }
+        ASSERT_TRUE(actual == reference);
+    };
+    if constexpr (P::EnableNewtonRaphson) {
+        check(DirectLayout::Automatic);
+    } else {
+        for (auto layout : {DirectLayout::Parallel, DirectLayout::Paired, DirectLayout::Legacy})
+            check(layout);
+    }
+}
+
+// Check the actual device plans at the two ends of each storage bucket.
+// The reported residency is capacity before the column-count cap, so a
+// short orbit with little independent work need not fill the device.
+template <class P>
+void
+CheckRenderPlans()
+{
+    constexpr int storage = P::GlobalNumUint32;
+    for (int active : {storage / 2 + 1, storage}) {
+        const auto force = [&](DirectLayout layout) {
+            const auto plan =
+                Session<P>::Select(active, 1, OrbitTables::Fresh, OrbitProduct::Complete, layout);
+            ASSERT_TRUE(plan.Layout == layout && plan.Blocks >= 2);
+            return plan;
+        };
+        const auto parallel = force(DirectLayout::Parallel);
+        const auto paired = force(DirectLayout::Paired);
+        const auto legacy = force(DirectLayout::Legacy);
+        ASSERT_TRUE(legacy.Kernel != parallel.Kernel && legacy.Kernel != paired.Kernel);
+        ASSERT_TRUE(parallel.Kernel != paired.Kernel);
+        ASSERT_TRUE(parallel.Shared == legacy.Shared && paired.Shared == legacy.Shared);
+        const auto automatic = Session<P>::Select(
+            active, 1, OrbitTables::Fresh, OrbitProduct::Automatic, DirectLayout::Automatic);
+        const auto layout = ChooseLayout(active, parallel.Blocks, paired.Blocks);
+        ASSERT_TRUE(automatic.Layout == layout);
+        ASSERT_TRUE(automatic.Kernel == (layout == DirectLayout::Paired ? paired : parallel).Kernel);
+        const auto capacity = [](const auto &plan) {
+            int blocks = 0;
+            ASSERT_TRUE(cudaOccupancyMaxActiveBlocksPerMultiprocessor(
+                            &blocks, plan.Kernel, Threads, plan.Shared) == cudaSuccess);
+            return blocks;
+        };
+        FractalSharkLog::LogLine(__FILE__, __LINE__)
+            << "Direct active=" << active << " blocks per SM: Legacy=" << capacity(legacy)
+            << " Parallel=" << capacity(parallel) << " Paired=" << capacity(paired)
+            << " Auto=" << (layout == DirectLayout::Paired ? "Paired" : "Parallel");
+    }
+}
+
+// The stop probe can select either saved bank. Large exponent gaps also
+// exercise the separate X^2 and -Y^2 streams during checkpoint completion.
+template <class P>
+void
+CheckRenderStop(uint32_t active, bool period, int gap)
+{
+    HpSharkFloat<P> x{}, y{};
+    if (period) {
+        // c = -1 returns to zero on the second probe.
+        x.template FromHDRFloat<float>(HDRFloat<float>{-1.0f});
+        y.template FromHDRFloat<float>(HDRFloat<float>{0.0f});
+    } else {
+        // A coordinate near 2 escapes on the third probe. Use dense low
+        // words so stale suffixes cannot agree just because both are zero.
+        x.template FromHDRFloat<float>(HDRFloat<float>{2.0f});
+        y.template FromHDRFloat<float>(HDRFloat<float>{-2 - gap, -1.0f});
+        std::mt19937 generator(19);
+        for (int i = 0; i < P::GlobalNumUint32 - 2; ++i) {
+            x.Digits[i] = generator();
+            y.Digits[i] = generator();
+        }
+    }
+    const HpShark::LaunchParams launch{0, 0};
+    const typename P::Float radius{0.001f};
+    constexpr int limit = 8;
+    HpShark::NTT::GpuOrbitSession<P> ntt{launch, radius, x, y, active, nullptr};
+    ntt.InvokeChunk(limit);
+    Evidence reference;
+    reference.Append<P>(ntt.GetResults());
+    ASSERT_EQ(reference.Completed, period ? 2u : 3u);
+    ASSERT_TRUE(ntt.GetResults().PeriodicityStatus ==
+                (period ? PeriodicityResult::PeriodFound : PeriodicityResult::Escaped));
+    for (auto layout : {DirectLayout::Parallel, DirectLayout::Paired, DirectLayout::Legacy}) {
+        const auto plan =
+            Session<P>::Select(active, limit, OrbitTables::Fresh, OrbitProduct::Complete, layout);
+        ASSERT_TRUE(plan.Layout == layout);
+        Session<P> columns{launch, radius, x, y, plan};
+        ASSERT_FALSE(columns.Advance(limit));
+        Evidence actual;
+        actual.Append<P>(columns.GetResults());
+        ASSERT_TRUE(actual == reference);
     }
 }
 } // namespace
@@ -346,4 +457,35 @@ TEST(CudaReference_ColumnAlignment)
     }
 }
 
-} // namespace HpShark::Columns
+TEST(CudaReference_ColumnRenderStop)
+{
+    for (int active : {129, 256}) {
+        CheckRenderStop<SharkParams1>(active, true, 0);
+        for (int gap : {0, 300}) {
+            CheckRenderStop<SharkParams1>(active, false, gap);
+            CheckRenderStop<SharkParamsDbl1>(active, false, gap);
+            CheckRenderStop<SharkParamsDbf1>(active, false, gap);
+        }
+    }
+}
+
+TEST(CudaReference_ColumnRenderPlans)
+{
+    CheckRenderPlans<SharkParams1>();
+    CheckRenderPlans<SharkParams2>();
+    CheckRenderPlans<SharkParams3>();
+    CheckRenderPlans<SharkParams4>();
+    CheckRenderPlans<SharkParams5>();
+    CheckRenderPlans<SharkParamsDbl1>();
+    CheckRenderPlans<SharkParamsDbl2>();
+    CheckRenderPlans<SharkParamsDbl3>();
+    CheckRenderPlans<SharkParamsDbl4>();
+    CheckRenderPlans<SharkParamsDbl5>();
+    CheckRenderPlans<SharkParamsDbf1>();
+    CheckRenderPlans<SharkParamsDbf2>();
+    CheckRenderPlans<SharkParamsDbf3>();
+    CheckRenderPlans<SharkParamsDbf4>();
+    CheckRenderPlans<SharkParamsDbf5>();
+}
+
+} // namespace HpShark::DirectConvolution

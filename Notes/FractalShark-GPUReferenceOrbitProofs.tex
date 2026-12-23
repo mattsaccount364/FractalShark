@@ -91,6 +91,34 @@ excess gap bits and adding their number to the output exponent.
 If the high terms cancel exactly, \(L\) sets the scale and the
 exponent adjustment must be omitted.
 
+\paragraph{Reusing the square inputs.}
+Direct Paired in \cref{subsec:gpu-direct} halves the number of
+independent product warps. Omitting a term of \(2H_k(x,y)\) would
+change the imaginary part even if both squares were exact. For
+column \(k\), let \(S\) contain its valid indices \(i\). Each
+\(i\in S\) satisfies \(i\le k\) and \(k-i\in S\). Under these
+assumptions, \code{ColumnTrial.paired\_column} reindexes the part
+with \(i>k-i\) by the involution \(i\mapsto k-i\). The two products
+per strict pair and the single diagonal product sum to the full
+integer convolution. The argument assumes correct digit loads and
+exact accumulation within the bounds of \eqref{eq:gpu-direct-streams}.
+
+\paragraph{Counting cooperative barriers.}
+The schedule in \cref{subsec:gpu-direct-schedule} trades a possible
+discarded product for a grid wait on every advance. With \(n>0\)
+published samples in a chunk, there are \(n-1\) transitions and
+one entry barrier. There are \(n\) product barriers unless the first
+probe stops immediately. For full 1,024-sample chunks followed by
+one nonempty chunk of at most 1,024 samples,
+\code{ColumnTrial.render\_schedule} proves a total of \(2N\) barriers
+for \(N\) samples, less one exactly when a stopping probe is the first
+sample of the last chunk. \code{render\_boundaries} checks the empty
+case, immediate stop and representative chunk boundaries.
+The model assumes that each block obeys the stated schedule and
+that the preceding pair of columns survives until the probe decision.
+It counts grid synchronizations. CUDA memory ordering and elapsed
+time remain outside the proof.
+
 \paragraph{When the product engines agree.}
 \code{OrbitAgreement.lanes} accounts for every term of each product
 column. In a square, \code{symmetric} counts off-diagonal terms twice
@@ -132,7 +160,7 @@ subtraction from \(H\) produces the same 64-bit result as the
 integer subtraction from \(U\).
 
 \code{Montgomery.run\_eq} models the unsigned PTX multiply, carry,
-and predicate blocks in \code{NTT::\allowbreak MontgomeryMul}.
+and predicate blocks in \code{HpShark::NTT::\allowbreak MontgomeryMul}.
 The low word cancels, and the high word and final
 carry retain the complete quotient. The final subtraction returns a
 canonical residue even when it wraps as a 64-bit subtraction. The

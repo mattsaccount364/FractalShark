@@ -380,35 +380,37 @@ centralize code generation and control compile times.
 
 For the perturbation pipeline, the header
 \code{RefOrbitCalcTemplates.h} defines a family of preprocessor macros
-(\code{InstantiateIsPerturbation\-Result\-UsefulHere},
-\code{InstantiateAddPerturbation\-Reference\-Point}, and others) that
+such as \code{InstantiateAddPerturbation\-Reference\-Point} that
 expand to explicit instantiation declarations for every supported
 \code{(IterType, T, SubType, PExtras)} combination.  Each macro accepts
 the type arguments, expands to the required \code{template} declaration,
 and is invoked once per combination immediately below its definition.
-This pattern confines the instantiation cost to a single translation
+The pattern confines the instantiation cost to a single translation
 unit while allowing other files to use only the declarations.
 
 For the GPU arithmetic subsystem, a separate code-generation tool
 (\code{HpShark\-Instantiate}) produces \code{.cu} files containing
 explicit instantiations of \code{HpSharkFloat}, the NTT multiply
 kernels, the reference-orbit GPU loop, and associated helper templates.
-The generator partitions the output into paired
-files---one for production parameter sets
-(\code{SharkParams1}\,--\,\code{12}),
-one for non-periodicity variants
-(\code{SharkParamsNP1}\,--\,\code{NP12})---and groups
-instantiations into named \emph{batches} (e.g.\
-\code{HpSharkFloat\_Conversions}, \code{HpSharkReference},
-\code{ReferenceGpuLoop}, and \code{SharkNTT\_Primitives}) so that each batch compiles as an
-independent translation unit.  This decomposition enables parallel
-compilation and limits the peak memory consumption of the CUDA
-compiler.
+A batch such as \code{ReferenceGpuLoop} compiles in a separate
+translation unit for each applicable parameter family. Rendering uses
+the periodic and nonperiodic float families and the double and
+double-float families. Newton refinement uses its own family.
+The split permits parallel compilation and bounds the amount of
+template expansion in a single CUDA compiler process.
 
-The Direct specializations reside in \code{ColumnReference.cu}
-and \code{ColumnNewton.cu}. They share the column arithmetic in
-\code{OrbitColumns.cuh}. The host selects the product and checks
-cooperative capacity before starting a session
+The NTT and Direct engines need different scratch storage, so each
+owns its workspace and launch wrappers in \code{HpShark::NTT} or
+\code{HpShark::\allowbreak DirectConvolution}. Both Direct kernels
+for rendering and the Direct kernel for Newton refinement use the
+column arithmetic in \code{Direct\allowbreak Convolution.cuh}.
+Their implementations reside in
+\code{DirectConvolution\allowbreak Reference.cu} and
+\code{DirectConvolution\allowbreak Newton.cu}, respectively.
+Both engines publish results through the descriptors in \code{HpShark}.
+Once the product is normalized, the shared functions in
+\code{HpShark::\allowbreak OrbitArithmetic} apply the same periodicity
+test, publication rounding, and Newton curvature update
 (\cref{subsec:gpu-product-routing,subsec:gpu-direct-schedule}).
 
 \subsubsection{The \code{SharkFloatParams} pattern}
@@ -438,10 +440,11 @@ and \code{SharkParamsNR*}.
         derivative recurrence at each iteration.  This derivative is required by
         the Feature Finder's Newton's method solver
         (\cref{sec:feature-finder}).
-  \item \code{SharkNTT::Plan}---the compile-time base plan constructed from
-        \code{GlobalNumUint32} by \code{SharkNTT::BuildPlan}.  Setup may allocate
-        and cache a larger active plan so exponent-shifted polynomial support
-        can select a transform length at run time.
+  \item \code{HpShark::NTT::Plan} describes the base transform for a
+        given storage width. The function \code{HpShark::NTT::\allowbreak BuildPlan}
+        derives the plan from \code{GlobalNumUint32} at compile time.
+        Setup may cache a larger plan when exponent alignment extends
+        the polynomial support beyond the base transform length.
 \end{itemize}
 
 \noindent
@@ -651,12 +654,13 @@ change more frequently than this appendix.
 \item \textbf{High-precision reference and Newton kernels}
   (\cref{subsec:gpu-direct-schedule,subsec:fused-ntt-reference-step,subsec:ff-inner-gpu})
   \begin{itemize}
-    \item Direct uses \code{HpShark::Columns::Render} and
-          \code{HpShark::Columns::Newton}.
-    \item For NTT rendering, \code{HpSharkReferenceSetupKernel}
-          prepares the tables used by \code{HpSharkReferenceGpuLoop}.
-    \item For NTT refinement, \code{HpSharkNewtonSetupKernel}
-          prepares the tables used by \code{HpSharkNewtonGpuLoop}.
+    \item In \code{HpShark::DirectConvolution}, Parallel and Paired
+          specialize the same \code{Render} kernel. The manual fallback
+          uses \code{RenderLegacy}. Refinement uses \code{Newton}.
+    \item For NTT rendering, \code{HpShark::NTT::HpSharkReferenceSetupKernel}
+          prepares the tables used by \code{HpShark::NTT::HpSharkReferenceGpuLoop}.
+    \item For NTT refinement, \code{HpShark::NTT::HpSharkNewtonSetupKernel}
+          prepares the tables used by \code{HpShark::NTT::HpSharkNewtonGpuLoop}.
           The solver can reuse compatible tables across endpoints.
   \end{itemize}
 
@@ -675,11 +679,6 @@ change more frequently than this appendix.
     \item Serialization and scanline filter selection
     \item Regional LZ77 encoding and dynamic Huffman construction
     \item Compaction, Adler-32, and PNG chunk assembly/CRC
-  \end{itemize}
-
-\item \textbf{Reference NTT primitives} (\cref{sec:ntt-multiply})
-  \begin{itemize}
-    \item \code{SharkNTT\_Primitives}
   \end{itemize}
 
 \item \textbf{Disabled kernels}

@@ -150,16 +150,16 @@ template void ShutdownHpSharkReferenceKernel<SharkFloatParams>(
     const HpShark::LaunchParams &launchParams,
     HpSharkReferenceResults<SharkFloatParams> &results,
     DebugGpuCombo *debugResults);)",
-         "HpShark"},
+         "HpShark::NTT"},
         {"HpSharkNewton",
          "../KernelInvokeNewton_cu.h",
-         R"(template class GpuNewtonSession<SharkFloatParams>;
+         R"(template class HpShark::NTT::GpuNewtonSession<SharkFloatParams>;
 template uint64_t EvaluateCriticalOrbitAndDerivs_GPU<SharkFloatParams>(
     const mpf_t, const mpf_t, uint64_t,
     mpf_t, mpf_t, mpf_t, mpf_t,
     HDRFloat<double> &, HDRFloat<double> &,
     const HpShark::LaunchParams &,
-    ReferencePreparedTables<SharkFloatParams> *,
+    HpShark::NTT::ReferencePreparedTables<SharkFloatParams> *,
     uint64_t, bool (*)(), void (*)(uint64_t, void *), void *);
 template uint64_t EvaluateCriticalOrbitAndDerivs_GPU<SharkFloatParams>(
     const mpf_t, const mpf_t, uint64_t,
@@ -175,29 +175,29 @@ template uint64_t EvaluateCriticalOrbitAndDerivs_GPU<SharkFloatParams>(
     const HpShark::LaunchParams &launchParams, cudaStream_t &stream, void *kernelArgs[]);
 template void ComputeHpSharkReferenceSetup<SharkFloatParams>(
     const HpShark::LaunchParams &launchParams, cudaStream_t &stream, void *kernelArgs[]);)",
-         ""},
+         "HpShark::NTT"},
         {"NewtonGpuLoop",
          "../KernelHpSharkNewton_cu.h",
          R"(template void ComputeHpSharkNewtonGpuLoop<SharkFloatParams>(
     const HpShark::LaunchParams &launchParams, cudaStream_t &stream, void *kernelArgs[]);
 template void ComputeHpSharkNewtonSetup<SharkFloatParams>(
     const HpShark::LaunchParams &launchParams, cudaStream_t &stream, void *kernelArgs[]);)",
-         ""},
+         "HpShark::NTT"},
         {"SharkNTT_Primitives",
          "../ReferenceNTT_cu.h",
-         R"(template uint64_t SharkNTT::MontgomeryMul<SharkFloatParams>(uint64_t a, uint64_t b);
-template uint64_t SharkNTT::MontgomeryMul<SharkFloatParams>(
+         R"(template uint64_t MontgomeryMul<SharkFloatParams>(uint64_t a, uint64_t b);
+template uint64_t MontgomeryMul<SharkFloatParams>(
     DebugHostCombo<SharkFloatParams> &debugCombo, uint64_t a, uint64_t b);
-template uint64_t SharkNTT::ToMontgomery<SharkFloatParams>(uint64_t value);
-template uint64_t SharkNTT::ToMontgomery<SharkFloatParams>(
+template uint64_t ToMontgomery<SharkFloatParams>(uint64_t value);
+template uint64_t ToMontgomery<SharkFloatParams>(
     DebugHostCombo<SharkFloatParams> &debugCombo, uint64_t value);
-template uint64_t SharkNTT::FromMontgomery<SharkFloatParams>(uint64_t value);
-template uint64_t SharkNTT::FromMontgomery<SharkFloatParams>(
+template uint64_t FromMontgomery<SharkFloatParams>(uint64_t value);
+template uint64_t FromMontgomery<SharkFloatParams>(
     DebugHostCombo<SharkFloatParams> &debugCombo, uint64_t value);
-template uint64_t SharkNTT::MontgomeryPow<SharkFloatParams>(uint64_t value, uint64_t exponent);
-template uint64_t SharkNTT::MontgomeryPow<SharkFloatParams>(
+template uint64_t MontgomeryPow<SharkFloatParams>(uint64_t value, uint64_t exponent);
+template uint64_t MontgomeryPow<SharkFloatParams>(
     DebugHostCombo<SharkFloatParams> &debugCombo, uint64_t value, uint64_t exponent);)",
-         ""},
+         "HpShark::NTT"},
     };
 }
 

@@ -5,6 +5,7 @@ struct OrbitProgressSink;
 } // namespace FractalShark
 
 #include "HDRFloat.h"
+#include "RefOrbitBackendPolicy.h"
 #include "RefOrbitPrecisionStats.h"
 #include "RenderOverlaySnapshot.h"
 #include "Vectors.h"
@@ -152,25 +153,8 @@ public:
 
     enum class BenchmarkMode { Disable, Enable };
 
-    enum class PerturbationAlg {
-        ST,
-        MT,
-        STPeriodicity,
-        MTPeriodicity3,
-        MTPeriodicity3PerturbMTHighSTMed,
-        MTPeriodicity3PerturbMTHighMTMed1,
-        MTPeriodicity3PerturbMTHighMTMed2,
-        MTPeriodicity3PerturbMTHighMTMed3,
-        MTPeriodicity3PerturbMTHighMTMed4,
-        MTPeriodicity5,
-        GPU,
-        Auto,
-        MTPeriodicity9Karatsuba,
-        MTPeriodicity9KaratsubaDynamicPrecision,
-        GpuDirect,
-        // Keep Count last: CLI catalog validation covers every preceding, contiguous value.
-        Count
-    };
+    // Preserve the public type used by render fixtures, UI commands and clients.
+    using PerturbationAlg = FractalShark::RefOrbitBackend;
 
     enum class PerturbationResultType { None, LAOnly, MediumRes, HighRes, All };
 
@@ -219,7 +203,6 @@ public:
     void SetPerturbationAlg(PerturbationAlg alg);
     void SetReferencePrecisionOverride(uint64_t bits);
     uint64_t GetReferencePrecisionOverride() const;
-    static PerturbationAlg ResolvePrecisionOverrideBackend(PerturbationAlg backend, uint64_t bits);
     // Preserve the user's Auto checkmark independently of a specific
     // view's effective backend. The historical GPU identifier forces NTT.
     PerturbationAlg
@@ -227,15 +210,9 @@ public:
     {
         return m_PerturbationAlg.load();
     }
-    static constexpr bool
-    IsGpuReference(PerturbationAlg alg)
-    {
-        return alg == PerturbationAlg::GPU || alg == PerturbationAlg::GpuDirect;
-    }
+    FractalShark::RefOrbitDecision GetBackendDecision() const;
     PerturbationAlg GetPerturbationAlg() const;
     std::string GetPerturbationAlgStr() const;
-    static const char *DisplayName(PerturbationAlg algorithm);
-    static PerturbationAlg ResolveGpuReferenceArithmetic(uint64_t workingBits, uint64_t iterations);
     std::optional<FractalShark::RefOrbitDynamicPrecisionStats> GetLastDynamicPrecisionStats() const;
     // Non-owning, opt-in observer. Set only while idle; callbacks run under this
     // calculator's lock and must not reenter it or retain borrowed arithmetic pointers.
@@ -243,17 +220,6 @@ public:
     // Independent atomic totals, shared across instances and template specializations.
     // Returns no snapshot when the compile-time MT9 instrumentation is disabled.
     static std::optional<FractalShark::RefOrbitDynamicPrecisionCounters> GetDynamicPrecisionCounters();
-
-    // Resolve Auto from the view's bit estimate without reuse padding. GPU eligibility
-    // uses an already resolved renderer and runtime state; no CUDA probe is performed here.
-    // The reported logical CPU count gates MT9 only; zero cannot establish MT9 capacity.
-    // Human-readable CLI policy, generated from the resolver's own thresholds.
-    static std::string GetAutoPerturbationPolicyDescription();
-
-    static PerturbationAlg ResolveAutoPerturbationAlg(uint64_t precisionBits,
-                                                      bool gpuAvailable,
-                                                      const RenderAlgorithm &renderAlgorithm,
-                                                      size_t logicalProcessorCount);
 
     template <typename IterType, class T, PerturbExtras PExtras>
     PerturbationResults<IterType, T, PExtras> *GetLast();
@@ -279,7 +245,7 @@ public:
     void AddPerturbationReferencePoint(const PointZoomBBConverter &ptz);
 
     template <typename IterType, class T, bool Authoritative, PerturbExtras PExtras>
-    bool IsPerturbationResultUsefulHere(size_t i) const;
+    bool IsPerturbationResultUsefulHere(size_t i, const FractalShark::RefOrbitDecision &decision) const;
 
     bool RequiresReferencePoints() const;
 
@@ -354,6 +320,13 @@ private:
     const FractalShark::OrbitProgressSink *m_ProgressSink{};
     // Both operations require the caller to hold m_PerturbationMutex.
     template <typename IterType, class T, PerturbExtras PExtras> void OptimizeMemory();
+    template <typename IterType,
+              class T,
+              class SubType,
+              PerturbExtras PExtras,
+              BenchmarkMode BenchmarkState>
+    void AddPerturbationReferencePoint(const FractalShark::RefOrbitDecision &decision,
+                                       const PointZoomBBConverter &ptz);
     void ClearPerturbationResultsLocked();
     static constexpr size_t MaxStoredOrbits = 64;
 
@@ -379,7 +352,8 @@ private:
               bool Periodicity,
               BenchmarkMode BenchmarkState,
               ReuseMode Reuse>
-    bool AddPerturbationReferencePointSTReuse(const PointZoomBBConverter &ptz,
+    bool AddPerturbationReferencePointSTReuse(const FractalShark::RefOrbitDecision &decision,
+                                              const PointZoomBBConverter &ptz,
                                               HighPrecision initX,
                                               HighPrecision initY);
 
@@ -389,7 +363,8 @@ private:
               bool Periodicity,
               BenchmarkMode BenchmarkState,
               ReuseMode Reuse>
-    bool AddPerturbationReferencePointMT3Reuse(const PointZoomBBConverter &ptz,
+    bool AddPerturbationReferencePointMT3Reuse(const FractalShark::RefOrbitDecision &decision,
+                                               const PointZoomBBConverter &ptz,
                                                HighPrecision initX,
                                                HighPrecision initY);
 
@@ -400,7 +375,8 @@ private:
               BenchmarkMode BenchmarkState,
               PerturbExtras PExtras,
               ReuseMode Reuse>
-    void AddPerturbationReferencePointST(const PointZoomBBConverter &ptz,
+    void AddPerturbationReferencePointST(const FractalShark::RefOrbitDecision &decision,
+                                         const PointZoomBBConverter &ptz,
                                          HighPrecision initX,
                                          HighPrecision initY);
 
@@ -411,7 +387,8 @@ private:
               BenchmarkMode BenchmarkState,
               PerturbExtras PExtras,
               ReuseMode Reuse>
-    void AddPerturbationReferencePointMT3(const PointZoomBBConverter &ptz,
+    void AddPerturbationReferencePointMT3(const FractalShark::RefOrbitDecision &decision,
+                                          const PointZoomBBConverter &ptz,
                                           HighPrecision initX,
                                           HighPrecision initY);
 
@@ -421,7 +398,8 @@ private:
               BenchmarkMode BenchmarkState,
               PerturbExtras PExtras,
               bool DynamicPrecision>
-    void AddPerturbationReferencePointMT9Karatsuba(const PointZoomBBConverter &ptz,
+    void AddPerturbationReferencePointMT9Karatsuba(const FractalShark::RefOrbitDecision &decision,
+                                                   const PointZoomBBConverter &ptz,
                                                    HighPrecision initX,
                                                    HighPrecision initY);
 
@@ -432,7 +410,8 @@ private:
               BenchmarkMode BenchmarkState,
               PerturbExtras PExtras,
               ReuseMode Reuse>
-    void AddPerturbationReferencePointMT5(const PointZoomBBConverter &ptz,
+    void AddPerturbationReferencePointMT5(const FractalShark::RefOrbitDecision &decision,
+                                          const PointZoomBBConverter &ptz,
                                           HighPrecision initX,
                                           HighPrecision initY);
 
@@ -442,12 +421,14 @@ private:
               RefOrbitCalc::BenchmarkMode BenchmarkState,
               PerturbExtras PExtras,
               RefOrbitCalc::ReuseMode Reuse>
-    void AddPerturbationReferencePointGPU(const PointZoomBBConverter &ptz,
+    void AddPerturbationReferencePointGPU(const FractalShark::RefOrbitDecision &decision,
+                                          const PointZoomBBConverter &ptz,
                                           HighPrecision cx,
                                           HighPrecision cy);
 
     template <typename IterType, class T, bool Authoritative, PerturbExtras PExtras>
-    PerturbationResults<IterType, T, PExtras> *GetUsefulPerturbationResultsMutable();
+    PerturbationResults<IterType, T, PExtras> *GetUsefulPerturbationResultsMutable(
+        const FractalShark::RefOrbitDecision &decision);
 
     template <typename IterType, class T, bool Authoritative, PerturbExtras PExtras>
     const PerturbationResults<IterType, T, PExtras> *GetUsefulPerturbationResultsConst() const;
@@ -457,7 +438,8 @@ private:
               class PerturbationResultsType,
               PerturbExtras PExtras,
               ReuseMode Reuse>
-    void InitResults(PerturbationResultsType &results,
+    void InitResults(const FractalShark::RefOrbitDecision &decision,
+                     PerturbationResultsType &results,
                      const PointZoomBBConverter &ptz,
                      const HighPrecision &initX,
                      const HighPrecision &initY);
@@ -522,66 +504,3 @@ private:
 
     const uint64_t m_CommitLimitInBytes;
 };
-
-namespace FractalShark {
-
-struct PerturbationAlgorithmOption {
-    std::string_view Name;
-    RefOrbitCalc::PerturbationAlg Value;
-};
-
-// Parsing and help share the exact CLI spellings so every advertised reference backend is accepted.
-inline constexpr auto PerturbationAlgorithms = std::array{
-    PerturbationAlgorithmOption{"Auto", RefOrbitCalc::PerturbationAlg::Auto},
-    PerturbationAlgorithmOption{"ST", RefOrbitCalc::PerturbationAlg::ST},
-    PerturbationAlgorithmOption{"MT", RefOrbitCalc::PerturbationAlg::MT},
-    PerturbationAlgorithmOption{"STPeriodicity", RefOrbitCalc::PerturbationAlg::STPeriodicity},
-    PerturbationAlgorithmOption{"MTPeriodicity3", RefOrbitCalc::PerturbationAlg::MTPeriodicity3},
-    PerturbationAlgorithmOption{"MTPeriodicity3PerturbMTHighSTMed",
-                                RefOrbitCalc::PerturbationAlg::MTPeriodicity3PerturbMTHighSTMed},
-    PerturbationAlgorithmOption{"MTPeriodicity3PerturbMTHighMTMed1",
-                                RefOrbitCalc::PerturbationAlg::MTPeriodicity3PerturbMTHighMTMed1},
-    PerturbationAlgorithmOption{"MTPeriodicity3PerturbMTHighMTMed2",
-                                RefOrbitCalc::PerturbationAlg::MTPeriodicity3PerturbMTHighMTMed2},
-    PerturbationAlgorithmOption{"MTPeriodicity3PerturbMTHighMTMed3",
-                                RefOrbitCalc::PerturbationAlg::MTPeriodicity3PerturbMTHighMTMed3},
-    PerturbationAlgorithmOption{"MTPeriodicity3PerturbMTHighMTMed4",
-                                RefOrbitCalc::PerturbationAlg::MTPeriodicity3PerturbMTHighMTMed4},
-    PerturbationAlgorithmOption{"MTPeriodicity5", RefOrbitCalc::PerturbationAlg::MTPeriodicity5},
-    PerturbationAlgorithmOption{"MTPeriodicity9Karatsuba",
-                                RefOrbitCalc::PerturbationAlg::MTPeriodicity9Karatsuba},
-    PerturbationAlgorithmOption{"MTPeriodicity9KaratsubaDynamicPrecision",
-                                RefOrbitCalc::PerturbationAlg::MTPeriodicity9KaratsubaDynamicPrecision},
-    PerturbationAlgorithmOption{"GPU", RefOrbitCalc::PerturbationAlg::GPU},
-    PerturbationAlgorithmOption{"GPUDirect", RefOrbitCalc::PerturbationAlg::GpuDirect}};
-
-template <std::size_t N>
-consteval bool
-ValidatePerturbationAlgorithms(const std::array<PerturbationAlgorithmOption, N> &algorithms)
-{
-    // Checking values as well as cardinality catches an omitted mode hidden by a duplicate.
-    // Parsing and help consume this same table, so a new enum cannot silently be GUI-only.
-    constexpr auto count = static_cast<std::size_t>(RefOrbitCalc::PerturbationAlg::Count);
-    if (N != count) {
-        return false;
-    }
-    std::array<bool, count> seen{};
-    for (std::size_t i = 0; i < N; ++i) {
-        const auto index = static_cast<std::size_t>(algorithms[i].Value);
-        if (index >= count || seen[index] || algorithms[i].Name.empty()) {
-            return false;
-        }
-        seen[index] = true;
-        for (std::size_t j = 0; j < i; ++j) {
-            if (algorithms[i].Name == algorithms[j].Name) {
-                return false;
-            }
-        }
-    }
-    return true;
-}
-
-static_assert(ValidatePerturbationAlgorithms(PerturbationAlgorithms),
-              "Every PerturbationAlg must have exactly one unique, nonempty CLI name");
-
-} // namespace FractalShark

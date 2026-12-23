@@ -303,11 +303,11 @@ RunNewtonRaphsonTest(TestTracker &Tests,
         std::cout << "  " << testName << " Newton iter " << it << std::endl;
 
         PerfTimingResult iterTiming;
-        std::unique_ptr<HpShark::ReferencePreparedTables<SharkFloatParams>> preparedTables;
+        std::unique_ptr<HpShark::NTT::ReferencePreparedTables<SharkFloatParams>> preparedTables;
         if (testParams.m_TestReferenceImpl || HpShark::TestGpu) {
             hpCR->MpfToHpGpu(cR, InjectNoiseInLowOrder::Disable);
             hpCI->MpfToHpGpu(cI, InjectNoiseInLowOrder::Disable);
-            preparedTables = HpShark::PrepareOrLoadHpSharkReferenceTables<SharkFloatParams>(
+            preparedTables = HpShark::NTT::PrepareOrLoadHpSharkReferenceTables<SharkFloatParams>(
                 launchParams, *hpCR, *hpCI, effectiveLimbs, testBase, it);
         }
 
@@ -479,7 +479,7 @@ RunNewtonRaphsonTest(TestTracker &Tests,
     if (!perfOnly && gpuCompletedPeriod && testParams.m_TestReferenceImpl) {
         hpCR->MpfToHpGpu(cR, InjectNoiseInLowOrder::Disable);
         hpCI->MpfToHpGpu(cI, InjectNoiseInLowOrder::Disable);
-        auto preparedTables = HpShark::PrepareOrLoadHpSharkReferenceTables<SharkFloatParams>(
+        auto preparedTables = HpShark::NTT::PrepareOrLoadHpSharkReferenceTables<SharkFloatParams>(
             launchParams, *hpCR, *hpCI, effectiveLimbs, testBase, maxNewtonIters);
 
         typename SharkFloatParams::Float finalD2r{}, finalD2i{};

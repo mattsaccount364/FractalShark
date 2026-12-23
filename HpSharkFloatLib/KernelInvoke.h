@@ -9,12 +9,14 @@
 #include <utility>
 
 template <class SharkFloatParams> struct HpSharkFloat;
-template <class SharkFloatParams> struct HpSharkReferenceResults;
 
 class BenchmarkTimer;
 class DebugGpuCombo;
 
 namespace HpShark {
+template <class SharkFloatParams> struct HpSharkReferenceResults;
+
+namespace NTT {
 
 template <class SharkFloatParams> class ReferencePreparedTables;
 
@@ -184,4 +186,5 @@ void InvokeHpSharkReferenceKernelCorrectness(const HpShark::LaunchParams &launch
                                              DebugGpuCombo *debugResults,
                                              ReferencePreparedTables<SharkFloatParams> &preparedTables);
 
+} // namespace NTT
 } // namespace HpShark

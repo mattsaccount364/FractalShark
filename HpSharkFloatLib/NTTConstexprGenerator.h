@@ -3,7 +3,7 @@
 #include <array>
 #include <cstdint>
 
-namespace SharkNTT {
+namespace HpShark::NTT {
 
 // Goldilocks prime p = 2^64 - 2^32 + 1
 static constexpr uint64_t MagicPrime = 0xFFFF'FFFF'0000'0001ull;
@@ -269,11 +269,13 @@ FindGeneratorConstexpr()
     return 0; // signals failure at compile time
 }
 
-static constexpr uint64_t GoldilocksGenerator = SharkNTT::FindGeneratorConstexpr();
+static constexpr uint64_t GoldilocksGenerator = HpShark::NTT::FindGeneratorConstexpr();
 
 // Optional compile-time sanity checks:
 static_assert(GoldilocksGenerator != 0, "Failed to find generator at compile time");
-static_assert(SharkNTT::PowModP(GoldilocksGenerator, SharkNTT::PHI / 2) != 1, "Not primitive: factor 2");
-static_assert(SharkNTT::PowModP(GoldilocksGenerator, SharkNTT::PHI / 3) != 1, "Not primitive: factor 3");
+static_assert(HpShark::NTT::PowModP(GoldilocksGenerator, HpShark::NTT::PHI / 2) != 1,
+              "Not primitive: factor 2");
+static_assert(HpShark::NTT::PowModP(GoldilocksGenerator, HpShark::NTT::PHI / 3) != 1,
+              "Not primitive: factor 3");
 
-} // namespace SharkNTT
+} // namespace HpShark::NTT

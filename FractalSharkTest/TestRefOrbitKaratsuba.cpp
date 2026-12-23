@@ -1503,14 +1503,14 @@ TEST(RefOrbitAuto_PrecisionBoundaries)
         SelectionCase{14'336, RefOrbitCalc::PerturbationAlg::GPU},
         SelectionCase{14'337, RefOrbitCalc::PerturbationAlg::GPU}};
     for (const auto &test : cases) {
-        ASSERT_TRUE(RefOrbitCalc::ResolveAutoPerturbationAlg(test.PrecisionBits, true, renderer, 9) ==
-                    test.Expected);
+        ASSERT_TRUE(FractalShark::RefOrbitBackendPolicy::ResolveAuto(
+                        test.PrecisionBits, true, renderer, 9) == test.Expected);
         const auto withoutGpu =
             test.Expected == RefOrbitCalc::PerturbationAlg::GPU
                 ? RefOrbitCalc::PerturbationAlg::MTPeriodicity9KaratsubaDynamicPrecision
                 : test.Expected;
-        ASSERT_TRUE(RefOrbitCalc::ResolveAutoPerturbationAlg(test.PrecisionBits, false, renderer, 9) ==
-                    withoutGpu);
+        ASSERT_TRUE(FractalShark::RefOrbitBackendPolicy::ResolveAuto(
+                        test.PrecisionBits, false, renderer, 9) == withoutGpu);
     }
 }
 
@@ -1519,7 +1519,7 @@ TEST(RefOrbitAuto_LogicalProcessorEligibility)
     const auto renderer = GetRenderAlgorithmTupleEntry(RenderAlgorithmEnum::GpuHDRx64PerturbedLAv2);
     const auto incompatibleRenderer =
         GetRenderAlgorithmTupleEntry(RenderAlgorithmEnum::GpuHDRx32PerturbedScaled);
-    constexpr uint64_t maximumGpuBits = static_cast<uint64_t>(MaxSupportedLimbCount) * 32;
+    constexpr uint64_t maximumGpuBits = static_cast<uint64_t>(HpShark::MaxSupportedLimbCount) * 32;
     struct SelectionCase {
         uint64_t PrecisionBits;
         RefOrbitCalc::PerturbationAlg Expected;
@@ -1547,19 +1547,19 @@ TEST(RefOrbitAuto_LogicalProcessorEligibility)
                                     maximumGpuBits,
                                     maximumGpuBits + 1,
                                     std::numeric_limits<uint64_t>::max()}) {
-            ASSERT_TRUE(RefOrbitCalc::ResolveAutoPerturbationAlg(
+            ASSERT_TRUE(FractalShark::RefOrbitBackendPolicy::ResolveAuto(
                             bits, false, renderer, logicalProcessorCount) == expectedCpu);
-            ASSERT_TRUE(RefOrbitCalc::ResolveAutoPerturbationAlg(
+            ASSERT_TRUE(FractalShark::RefOrbitBackendPolicy::ResolveAuto(
                             bits, true, incompatibleRenderer, logicalProcessorCount) == expectedCpu);
             const uint64_t gpuMinimum = logicalProcessorCount >= 9 ? 14'336 : 12'288;
             const auto expectedWithGpu = bits >= gpuMinimum && bits <= maximumGpuBits
                                              ? RefOrbitCalc::PerturbationAlg::GPU
                                              : expectedCpu;
-            ASSERT_TRUE(RefOrbitCalc::ResolveAutoPerturbationAlg(
+            ASSERT_TRUE(FractalShark::RefOrbitBackendPolicy::ResolveAuto(
                             bits, true, renderer, logicalProcessorCount) == expectedWithGpu);
         }
         for (const auto &test : lowerPrecisionCases) {
-            ASSERT_TRUE(RefOrbitCalc::ResolveAutoPerturbationAlg(
+            ASSERT_TRUE(FractalShark::RefOrbitBackendPolicy::ResolveAuto(
                             test.PrecisionBits, false, renderer, logicalProcessorCount) ==
                         test.Expected);
         }
@@ -1606,12 +1606,13 @@ TEST(RefOrbitAuto_GpuTypeAndFormatCompatibility)
         const auto expected =
             compatible ? RefOrbitCalc::PerturbationAlg::GPU
                        : RefOrbitCalc::PerturbationAlg::MTPeriodicity9KaratsubaDynamicPrecision;
-        ASSERT_TRUE(RefOrbitCalc::ResolveAutoPerturbationAlg(14'336, true, renderer, 9) == expected);
-        ASSERT_TRUE(RefOrbitCalc::ResolveAutoPerturbationAlg(14'335, true, renderer, 9) ==
+        ASSERT_TRUE(FractalShark::RefOrbitBackendPolicy::ResolveAuto(14'336, true, renderer, 9) ==
+                    expected);
+        ASSERT_TRUE(FractalShark::RefOrbitBackendPolicy::ResolveAuto(14'335, true, renderer, 9) ==
                     RefOrbitCalc::PerturbationAlg::MTPeriodicity9KaratsubaDynamicPrecision);
-        ASSERT_TRUE(RefOrbitCalc::ResolveAutoPerturbationAlg(14'336, false, renderer, 9) ==
+        ASSERT_TRUE(FractalShark::RefOrbitBackendPolicy::ResolveAuto(14'336, false, renderer, 9) ==
                     RefOrbitCalc::PerturbationAlg::MTPeriodicity9KaratsubaDynamicPrecision);
-        ASSERT_TRUE(RefOrbitCalc::ResolveAutoPerturbationAlg(12'288, true, renderer, 8) ==
+        ASSERT_TRUE(FractalShark::RefOrbitBackendPolicy::ResolveAuto(12'288, true, renderer, 8) ==
                     (compatible ? RefOrbitCalc::PerturbationAlg::GPU
                                 : RefOrbitCalc::PerturbationAlg::MTPeriodicity3));
     }
@@ -1621,13 +1622,13 @@ TEST(RefOrbitAuto_GpuPrecisionCapacity)
 {
     const auto renderer = GetRenderAlgorithmTupleEntry(RenderAlgorithmEnum::GpuHDRx64PerturbedLAv2);
     // GPU buckets store 32-bit limbs. Test the capacity without allocating a viewport at that depth.
-    constexpr uint64_t maximumGpuBits = static_cast<uint64_t>(MaxSupportedLimbCount) * 32;
+    constexpr uint64_t maximumGpuBits = static_cast<uint64_t>(HpShark::MaxSupportedLimbCount) * 32;
     for (const auto bits : {maximumGpuBits - 1, maximumGpuBits}) {
-        ASSERT_TRUE(RefOrbitCalc::ResolveAutoPerturbationAlg(bits, true, renderer, 9) ==
+        ASSERT_TRUE(FractalShark::RefOrbitBackendPolicy::ResolveAuto(bits, true, renderer, 9) ==
                     RefOrbitCalc::PerturbationAlg::GPU);
     }
     for (const auto bits : {maximumGpuBits + 1, std::numeric_limits<uint64_t>::max()}) {
-        ASSERT_TRUE(RefOrbitCalc::ResolveAutoPerturbationAlg(bits, true, renderer, 9) ==
+        ASSERT_TRUE(FractalShark::RefOrbitBackendPolicy::ResolveAuto(bits, true, renderer, 9) ==
                     RefOrbitCalc::PerturbationAlg::MTPeriodicity9KaratsubaDynamicPrecision);
     }
 }
@@ -1701,6 +1702,30 @@ TEST(ReferenceOrbitView_ViewerAndRenderMenu)
     ASSERT_TRUE(render != std::end(menu));
     ASSERT_FALSE(render->kids.empty());
     ASSERT_TRUE(render->kids.back().kind != FractalShark::Kind::Separator);
+}
+
+TEST(ReferenceOrbitView_ForceDirectCommands)
+{
+    Fractal fractal(8, 8, nullptr, false, UINT64_MAX, true, GpuMode::Disabled);
+    CommandFixture commands(fractal);
+    const FractalShark::MenuState state(fractal);
+    // Invoke the portable command handler directly so the test can verify
+    // deferred menu mutations without requiring a GPU or a window.
+    for (const auto &[command, expected] :
+         {std::pair{FractalShark::FractalCommand::PerturbationGpuDirectParallel,
+                    RefOrbitCalc::PerturbationAlg::GpuDirectParallel},
+          std::pair{FractalShark::FractalCommand::PerturbationGpuDirectPaired,
+                    RefOrbitCalc::PerturbationAlg::GpuDirectPaired},
+          std::pair{FractalShark::FractalCommand::PerturbationGpuDirectLegacy,
+                    RefOrbitCalc::PerturbationAlg::GpuDirectLegacy},
+          std::pair{FractalShark::FractalCommand::PerturbationAuto,
+                    RefOrbitCalc::PerturbationAlg::Auto}}) {
+        commands.ExecuteCommand(command);
+        fractal.GetRenderPool()->Drain();
+        ASSERT_TRUE(fractal.GetRequestedPerturbationAlg() == expected);
+        ASSERT_EQ(state.GetRadioSelection(FractalShark::RadioGroup::PerturbationMode),
+                  FractalShark::IdmFromCommand(command));
+    }
 }
 
 TEST(RefOrbitKaratsuba_MenuCommandAndCatalog)

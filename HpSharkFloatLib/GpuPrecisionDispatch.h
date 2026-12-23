@@ -11,6 +11,8 @@
 
 #include <cstdint>
 
+namespace HpShark {
+
 inline constexpr uint32_t MinSupportedLimbCount = 256;
 inline constexpr uint32_t MaxSupportedLimbCount = 524288;
 
@@ -170,3 +172,5 @@ DispatchByLimbCount(uint32_t limbCount, F &&f)
             throw FractalSharkSeriousException("Unsupported limb count for GPU dispatch");
     }
 }
+
+} // namespace HpShark

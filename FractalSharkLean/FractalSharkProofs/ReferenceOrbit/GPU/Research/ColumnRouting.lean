@@ -25,7 +25,7 @@ def credit := 40000000
 def extra (s : Solver) (w : ℕ) := (w - sustained s) * slope s
 
 /-- Width eligibility and the *prelaunch* division test used by
-Columns::Policy::Select. The caller also checks cooperative capacity.
+HpShark::DirectConvolution::Policy::Select. The caller also checks cooperative capacity.
 A compatible table makes fresh false, including after a resume. -/
 def direct (s : Solver) (w remaining : ℕ) (fresh : Bool) : Bool :=
   decide (129 ≤ w ∧ w ≤ 4096) &&

@@ -17,6 +17,7 @@
 #include "LocalIpcTransport.h"
 #include "MovieRunner.h"
 #include "PointZoomBBConverter.h"
+#include "RefOrbitBackendPolicy.h"
 #include "RefOrbitCalc.h"
 #include "RenderAlgorithm.h"
 #include "RenderThreadPool.h"
@@ -191,20 +192,12 @@ PrintUsage()
                  "Reference orbits:\n"
                  "  --perturbation-alg NAME\n"
                  "                    Select reference generation; valid case-sensitive names:\n";
-    for (const auto &algorithm : FractalShark::PerturbationAlgorithms) {
+    for (const auto &algorithm : FractalShark::RefOrbitBackendPolicy::Catalog()) {
         std::cout << "                      " << algorithm.Name << "\n";
     }
     std::cout
-        << "                    Auto uses estimated precision bits without reuse padding:\n"
-        << RefOrbitCalc::GetAutoPerturbationPolicyDescription()
-        << "                    Explicit reference choices bypass Auto\n"
-           "                    MTPeriodicity9Karatsuba uses eight workers plus the caller\n"
-           "                    MTPeriodicity9Karatsuba uses fixed precision\n"
-           "                    MTPeriodicity9KaratsubaDynamicPrecision adjusts working precision\n"
-           "                    Certification is diagnostic only: failed checks warn and continue\n"
-           "                    GPU forces NTT. GPUDirect forces direct convolution (up to 4096 limbs)\n"
-           "                    Both require CUDA and a compatible HDR perturbation renderer\n"
-           "  --clear-reference-orbits\n"
+        << FractalShark::RefOrbitBackendPolicy::Description()
+        << "  --clear-reference-orbits\n"
            "                    Clear all cached reference orbits before each render\n"
            "                    Combine with --perturbation-alg GPU to force GPU recalculation\n"
            "                    With --batch, force clearing before every image\n"
@@ -254,28 +247,6 @@ ParseRenderAlgorithm(const std::string &name)
     }
     return std::nullopt;
 }
-
-constexpr std::optional<RefOrbitCalc::PerturbationAlg>
-ParsePerturbationAlg(std::string_view name)
-{
-    for (const auto &algorithm : FractalShark::PerturbationAlgorithms) {
-        if (name == algorithm.Name) {
-            return algorithm.Value;
-        }
-    }
-    return std::nullopt;
-}
-
-// Exercise the actual parser at compile time, including the newly exposed dynamic mode.
-static_assert([] {
-    for (const auto &algorithm : FractalShark::PerturbationAlgorithms) {
-        if (ParsePerturbationAlg(algorithm.Name) != algorithm.Value) {
-            return false;
-        }
-    }
-    return !ParsePerturbationAlg("") && !ParsePerturbationAlg("UnknownReferenceAlgorithm") &&
-           !ParsePerturbationAlg("Count");
-}());
 
 bool
 ParseUint64(const char *s, uint64_t &out)
@@ -680,7 +651,8 @@ ValidateRenderArgs(const CliArgs &args, std::string &error, bool fromClient)
                 "\n(run --list-render-algorithms for valid names)";
         return false;
     }
-    if (!args.PerturbationAlg.empty() && !ParsePerturbationAlg(args.PerturbationAlg)) {
+    if (!args.PerturbationAlg.empty() &&
+        !FractalShark::RefOrbitBackendPolicy::Parse(args.PerturbationAlg)) {
         error = "unknown perturbation algorithm: " + args.PerturbationAlg;
         return false;
     }
@@ -867,7 +839,7 @@ BuildRenderRequest(const CliArgs &args,
     }
 
     if (!args.PerturbationAlg.empty()) {
-        auto perturbation = ParsePerturbationAlg(args.PerturbationAlg);
+        auto perturbation = FractalShark::RefOrbitBackendPolicy::Parse(args.PerturbationAlg);
         if (!perturbation) {
             error = "unknown perturbation algorithm: " + args.PerturbationAlg;
             return 2;

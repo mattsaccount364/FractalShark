@@ -219,15 +219,20 @@ def against (a b : Groups) : IO Unit := do
 def kernel (rows : Rows) : IO Groups := do
   requireThat (!rows.isEmpty) "missing column trials"
   let legacy := rows[0]!.size == 15
+  let tagged := rows[0]!.size == 12
   let methods := if legacy then 3 else 2
   let mut groups : Std.HashMap (Nat × Nat × Nat × Nat) (Array (Array Nat)) := {}
   for r in rows do
     let a ← r.mapM nat
-    requireThat (a.size == (if legacy then 15 else 11) && a[1]! ≤ 1 &&
+    requireThat (a.size == (if legacy then 15 else if tagged then 12 else 11) && a[1]! ≤ 1 &&
       a[3]! ≤ a[2]! && a[3]!*2 > a[2]!) "invalid storage width or column schema"
     requireThat (a[9]! > 0 && a[9]! ≤ a[4]! && a[6]! < methods && a[10]! ≤ 1 &&
       (a[10]! == 0 && a[9]! == a[4]! || a[10]! == 1 && a[1]! == 0) &&
       a[7]! > 0 && a[8]! > 0) "invalid timing or completion count"
+    if tagged then
+      -- Only Direct rendering records a specific kernel layout.
+      requireThat (if a[1]! == 0 && a[6]! == 1 then a[11]! == 1 || a[11]! == 2
+                   else a[11]! == 0) "invalid Direct layout"
     if legacy then
       requireThat (a[12]! ≤ a[11]! && a[11]!+a[14]!+a[10]! ≤ a[9]! && a[13]! ≤ a[10]! &&
         (a[13]! == 0 || a[9]!%1024 != 1)) "invalid repair or replay count"
@@ -289,15 +294,17 @@ def kernel (rows : Rows) : IO Groups := do
     let mut retired := 0
     for r in g do
       if r[6]! != 0 then
-        -- Direct republishes the padded checkpoint when a noninitial
-        -- period probe stops a partial active-width chunk. No device
-        -- counter is necessary to derive the synchronization count.
-        let repairs := if legacy then r[12]! else 0
-        let replay := if legacy then r[13]! else
-          (r[10]! == 1 && n%1024 != 1 && w < r[2]!).toNat
-        let joins := barriers n repairs replay (r[10]! == 1)
-        requireThat (joins == 3*(n-r[10]!)+r[10]!+2*(repairs+replay)) "bad join count"
-        retired := retired+joins
+        if tagged && solver == 0 then
+          -- Parallel and Paired retain the previous product for a stop.
+          retired := retired + renderBarriers n (r[10]! == 1)
+        else
+          -- Newton and older render trials use the global capture schedule.
+          let repairs := if legacy then r[12]! else 0
+          let replay := if legacy then r[13]! else
+            (r[10]! == 1 && n%1024 != 1 && w < r[2]!).toNat
+          let joins := barriers n repairs replay (r[10]! == 1)
+          requireThat (joins == 3*(n-r[10]!)+r[10]!+2*(repairs+replay)) "bad join count"
+          retired := retired+joins
     IO.println s!"{solver} {w} {v} {limit} {rates} {threshold} {String.join bands} {sign dc.step ntt.step} {model} {String.join predicted} modeled barriers {retired}"
 
   return groups

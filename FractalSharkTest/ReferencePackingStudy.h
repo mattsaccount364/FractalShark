@@ -22,6 +22,6 @@ struct Request {
 void Run(const Request &request, std::ofstream &out);
 } // namespace ReferencePackingStudy
 
-namespace HpShark::Columns {
+namespace HpShark::DirectConvolution {
 void Run(const ReferencePackingStudy::Request &request, std::ofstream &out);
 }

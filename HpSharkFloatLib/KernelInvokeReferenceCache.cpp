@@ -1,6 +1,6 @@
 #include "KernelInvokeReferenceCache.h"
 
-namespace HpShark {
+namespace HpShark::NTT {
 
 ReferenceMappedCacheFile::ReferenceMappedCacheFile(std::unique_ptr<Environment::MappedFile> mappedFile)
     : m_MappedFile{std::move(mappedFile)}
@@ -54,4 +54,4 @@ ReferenceMappedCacheFile::Flush()
         throw FractalSharkSeriousException("Unable to flush Reference prepared-table cache");
 }
 
-} // namespace HpShark
+} // namespace HpShark::NTT

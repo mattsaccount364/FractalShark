@@ -6,7 +6,7 @@
 
 template <class SharkFloatParams> struct DebugHostCombo;
 
-namespace SharkNTT {
+namespace HpShark::NTT {
 
 struct Plan {
     int n32 = 0;
@@ -96,4 +96,4 @@ template <class SharkFloatParams> uint64_t MontgomeryPow(uint64_t value, uint64_
 template <class SharkFloatParams>
 uint64_t MontgomeryPow(DebugHostCombo<SharkFloatParams> &debugCombo, uint64_t value, uint64_t exponent);
 
-} // namespace SharkNTT
+} // namespace HpShark::NTT

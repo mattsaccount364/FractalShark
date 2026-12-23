@@ -454,7 +454,7 @@ PromptSupportedLimbCount(const std::string &promptText,
         }
 
         if (prompt.parsed && prompt.value >= 0 &&
-            IsSupportedLimbCount(static_cast<uint32_t>(prompt.value))) {
+            HpShark::IsSupportedLimbCount(static_cast<uint32_t>(prompt.value))) {
             option.m_Kind = CommandLineValueKind::Explicit;
             option.m_Value = static_cast<uint32_t>(prompt.value);
             return true;
@@ -524,7 +524,7 @@ PromptSweepLimbCount(const std::string &promptText,
         }
 
         if (prompt.parsed && prompt.value > 0 &&
-            (!storageLimbs || IsSupportedLimbCount(static_cast<uint32_t>(prompt.value)))) {
+            (!storageLimbs || HpShark::IsSupportedLimbCount(static_cast<uint32_t>(prompt.value)))) {
             option.m_Kind = CommandLineValueKind::Explicit;
             option.m_Value = static_cast<uint32_t>(prompt.value);
             return true;
@@ -882,7 +882,8 @@ RunPerfModes(BasicCorrectnessMode mode,
                 selectedLimbSelection.m_EffectiveLimbs,
                 numIters);
         };
-        DispatchByLimbCount<SharkParamsNRFamily>(selectedLimbSelection.m_StorageLimbs, runNrView5);
+        HpShark::DispatchByLimbCount<HpShark::SharkParamsNRFamily>(selectedLimbSelection.m_StorageLimbs,
+                                                                   runNrView5);
         allPassed &= res;
         if (!ContinueAfterFailure(res))
             return false;

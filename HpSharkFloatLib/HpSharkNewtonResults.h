@@ -4,7 +4,11 @@
 // NTT consumes a single validated plan, shared by all resident blocks.
 // A failed plan commits no state. Keep causes distinct so the host can report
 // which resource prevented a complete orbit without copying a partial endpoint.
+namespace HpShark {
+
 enum class NewtonPlanStatus : uint32_t { Ready, Coefficients, MissingPlan, Limbs, CarryTokens };
+
+namespace NTT {
 struct alignas(16) HpSharkNewtonPackedCarryPrefixDescriptor {
     uint32_t AggregateTransform;
     uint32_t PrefixTransform;
@@ -69,8 +73,8 @@ template <class SharkFloatParams> struct HpSharkNewtonWorkspace {
     static constexpr uint32_t MaxFusedN = 32u * 1024u * 1024u;
     static constexpr uint32_t MaxFusedStages = 25;
     static constexpr uint32_t MinFusedN =
-        SharkNTT::NextPow2U32(static_cast<uint32_t>(SharkFloatParams::ReferenceNTTPlan.L));
-    static constexpr uint32_t MinFusedStages = SharkNTT::CeilLog2U32(MinFusedN);
+        HpShark::NTT::NextPow2U32(static_cast<uint32_t>(SharkFloatParams::ReferenceNTTPlan.L));
+    static constexpr uint32_t MinFusedStages = HpShark::NTT::CeilLog2U32(MinFusedN);
     static constexpr uint32_t PlanCacheEntryCount = MaxFusedStages - MinFusedStages + 1u;
     static constexpr uint32_t MaxFusedLimbs = (MaxFusedN * 16u) / 32u + 4u;
     static constexpr uint32_t MaxCarryPrefixParts = (MaxFusedLimbs + 31u) / 32u;
@@ -98,8 +102,8 @@ template <class SharkFloatParams> struct HpSharkNewtonWorkspace {
     uint64_t *ForwardTwiddles;
     uint64_t *InverseTwiddles;
     HpSharkNewtonPackedCarryPrefixDescriptor *CarryPrefixDescriptors;
-    SharkNTT::Plan Plans[PlanCacheEntryCount];
-    SharkNTT::RootTables PlanRoots[PlanCacheEntryCount];
+    HpShark::NTT::Plan Plans[PlanCacheEntryCount];
+    HpShark::NTT::RootTables PlanRoots[PlanCacheEntryCount];
     uint32_t ValidPlanMask;
     uint32_t GeneratedStages;
     uint32_t ActualPrecisionLimbs;
@@ -113,6 +117,8 @@ template <class SharkFloatParams> struct HpSharkNewtonWorkspace {
     uint32_t ActivePlanCacheEntryCount;
     HpSharkNewtonIterationPlan Iteration;
 };
+
+} // namespace NTT
 
 template <class SharkFloatParams> struct HpSharkNewtonResults {
     // Immutable inputs precede the contiguous checkpoint span. Publishing
@@ -132,7 +138,7 @@ template <class SharkFloatParams> struct HpSharkNewtonResults {
     // Bound cancellation latency independently of the renderer's sample capacity.
     static constexpr uint64_t ChunkIterations = 1024;
 
-    alignas(16) HpSharkNewtonWorkspace<SharkFloatParams> *Workspace;
+    alignas(16) HpShark::NTT::HpSharkNewtonWorkspace<SharkFloatParams> *Workspace;
 
     // Host-side lifecycle state. Device code never dereferences these members.
     alignas(16) HpSharkNewtonResults<SharkFloatParams> *DeviceResults;
@@ -140,3 +146,5 @@ template <class SharkFloatParams> struct HpSharkNewtonResults {
     alignas(16) uintptr_t Stream;
     alignas(16) void *KernelArgs[3];
 };
+
+} // namespace HpShark

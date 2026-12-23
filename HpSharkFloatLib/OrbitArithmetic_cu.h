@@ -6,6 +6,7 @@
 #include "HpSharkFloat.h"
 #include "LaunchParams.h"
 #include "LaunchParamsCalculator.h"
+#include "OrbitRecurrence_cu.h"
 #include "ReferenceNTT.h"
 
 #include <algorithm>
@@ -18,11 +19,7 @@
 #include <cuda_runtime.h>
 #include <sstream>
 
-namespace cg = cooperative_groups;
-
-namespace OrbitArithmetic {
-
-static __device__ SharkForceInlineReleaseOnly void MattsCudaAssert(bool cond);
+namespace HpShark::NTT {
 
 // Runtime-purpose debug-state storage used by Reference checkpoints.
 template <class SharkFloatParams, typename ArrayType>
@@ -60,21 +57,19 @@ StoreCurrentDebugValue(DebugState<SharkFloatParams> *SharkRestrict debugStates,
         useConvolution, grid, block, value, purpose, recursionDepth, callIndex);
 }
 
-namespace NTT {
-
 static __device__ SharkForceInlineReleaseOnly uint64_t
 AddP(uint64_t a, uint64_t b)
 {
     uint64_t s = a + b;
-    if (s < a || s >= SharkNTT::MagicPrime)
-        s -= SharkNTT::MagicPrime;
+    if (s < a || s >= HpShark::NTT::MagicPrime)
+        s -= HpShark::NTT::MagicPrime;
     return s;
 }
 
 static __device__ SharkForceInlineReleaseOnly uint64_t
 SubP(uint64_t a, uint64_t b)
 {
-    return (a >= b) ? (a - b) : (a + SharkNTT::MagicPrime - b);
+    return (a >= b) ? (a - b) : (a + HpShark::NTT::MagicPrime - b);
 }
 
 template <class SharkFloatParams>
@@ -92,7 +87,7 @@ MontgomeryMul(cooperative_groups::grid_group &grid,
     }
 
     // ---------------------------------------------------------------------
-    // The modulus for this Montgomery domain is SharkNTT::MagicPrime.
+    // The modulus for this Montgomery domain is HpShark::NTT::MagicPrime.
     // Montgomery reduction computes:
     //
     //     r = (a * b * R^{-1}) mod p     (where R = 2^64)
@@ -137,8 +132,8 @@ MontgomeryMul(cooperative_groups::grid_group &grid,
         : "=&l"(tLo), "=&l"(tHi), "=&l"(m), "=&l"(mpLo), "=&l"(mpHi)
         : "l"(a),
           "l"(b),
-          "l"(SharkNTT::MagicPrimeInv), // constant folded into immediate or const space
-          "l"(SharkNTT::MagicPrime));   // same
+          "l"(HpShark::NTT::MagicPrimeInv), // constant folded into immediate or const space
+          "l"(HpShark::NTT::MagicPrime));   // same
 
     uint64_t uHi, carry1;
 
@@ -179,7 +174,7 @@ MontgomeryMul(cooperative_groups::grid_group &grid,
     // followed by an undo add.
     // ---------------------------------------------------------------------
     {
-        uint64_t p = SharkNTT::MagicPrime;
+        uint64_t p = HpShark::NTT::MagicPrime;
 
         asm volatile("{\n\t"
                      "  .reg .pred p_carry, p_ge, p_do;\n\t"
@@ -202,7 +197,7 @@ ToMontgomery(cooperative_groups::grid_group &grid,
              DebugGlobalCount<SharkFloatParams> *SharkRestrict debugCombo,
              uint64_t x)
 {
-    return MontgomeryMul(grid, block, debugCombo, x, SharkNTT::R2);
+    return MontgomeryMul(grid, block, debugCombo, x, HpShark::NTT::R2);
 }
 
 template <class SharkFloatParams>
@@ -232,26 +227,25 @@ LoadOneTilePhase1SM(cooperative_groups::thread_block &block,
                     uint32_t TS,
                     uint32_t len)
 {
-    namespace cg = cooperative_groups;
 
     if constexpr (Mode == Multiway::OneWay || Mode == Multiway::TwoWay || Mode == Multiway::ThreeWay ||
                   Mode == Multiway::FourWay) {
-        cg::memcpy_async(
+        cooperative_groups::memcpy_async(
             block, sharedDataA, &A[tile * TS], cuda::aligned_size_t<16>(len * sizeof(uint64_t)));
     }
 
     if constexpr (Mode == Multiway::TwoWay || Mode == Multiway::ThreeWay || Mode == Multiway::FourWay) {
-        cg::memcpy_async(
+        cooperative_groups::memcpy_async(
             block, sharedDataB, &B[tile * TS], cuda::aligned_size_t<16>(len * sizeof(uint64_t)));
     }
 
     if constexpr (Mode == Multiway::ThreeWay || Mode == Multiway::FourWay) {
-        cg::memcpy_async(
+        cooperative_groups::memcpy_async(
             block, sharedDataC, &C[tile * TS], cuda::aligned_size_t<16>(len * sizeof(uint64_t)));
     }
 
     if constexpr (Mode == Multiway::FourWay) {
-        cg::memcpy_async(
+        cooperative_groups::memcpy_async(
             block, sharedDataD, &D[tile * TS], cuda::aligned_size_t<16>(len * sizeof(uint64_t)));
     }
 }
@@ -551,7 +545,6 @@ SmallRadixPhase1SM(uint64_t *SharkRestrict sharedData,
                    uint64_t *SharkRestrict F = nullptr,
                    uint64_t *SharkRestrict G = nullptr)
 {
-    namespace cg = cooperative_groups;
 
     constexpr uint32_t TS = 1u << TileSizeLog2;
 
@@ -611,7 +604,7 @@ SmallRadixPhase1SM(uint64_t *SharkRestrict sharedData,
 
         constexpr auto alignment = 16u;
         const auto alignedSize = alignWorkspace(cachedTwiddles * sizeof(uint64_t), alignment);
-        cg::memcpy_async(
+        cooperative_groups::memcpy_async(
             block, sharedTwiddles, stageTwiddles, cuda::aligned_size_t<alignment>(alignedSize));
     }
 
@@ -638,7 +631,7 @@ SmallRadixPhase1SM(uint64_t *SharkRestrict sharedData,
 
             // The two newest async-copy groups are D/E. Wait for the earlier twiddle and A/B/C
             // groups, then hide D/E's remaining latency behind the A/B/C shared-memory stages.
-            cg::wait_prior<2>(block);
+            cooperative_groups::wait_prior<2>(block);
             ProcessLoadedTilePhase1SM<SharkFloatParams, Multiway::ThreeWay>(block,
                                                                             grid,
                                                                             debugCombo,
@@ -660,7 +653,7 @@ SmallRadixPhase1SM(uint64_t *SharkRestrict sharedData,
 
             // A/B/C have been stored, so their shared buffers can hold F/G. D/E should normally
             // already be resident after the A/B/C work, but the wait is required before reuse.
-            cg::wait(block);
+            cooperative_groups::wait(block);
             LoadOneTilePhase1SM<SharkFloatParams, Multiway::TwoWay>(block,
                                                                     sharedDataA,
                                                                     sharedDataB,
@@ -673,7 +666,7 @@ SmallRadixPhase1SM(uint64_t *SharkRestrict sharedData,
                                                                     tile,
                                                                     TS,
                                                                     len);
-            cg::wait(block);
+            cooperative_groups::wait(block);
             ProcessLoadedTilePhase1SM<SharkFloatParams, Multiway::FourWay>(block,
                                                                            grid,
                                                                            debugCombo,
@@ -695,7 +688,7 @@ SmallRadixPhase1SM(uint64_t *SharkRestrict sharedData,
         } else {
             LoadOneTilePhase1SM<SharkFloatParams, OneTwoThree>(
                 block, sharedDataA, sharedDataB, sharedDataC, sharedDataD, A, B, C, D, tile, TS, len);
-            cg::wait(block);
+            cooperative_groups::wait(block);
             ProcessLoadedTilePhase1SM<SharkFloatParams, OneTwoThree>(block,
                                                                      grid,
                                                                      debugCombo,
@@ -723,7 +716,7 @@ SmallRadixPhase1SM(uint64_t *SharkRestrict sharedData,
 
     // Blocks with no assigned tile can still have the one-time twiddle copy outstanding. Drain it
     // before phase 2 reuses the same shared-memory allocation for per-warp pages.
-    cg::wait(block);
+    cooperative_groups::wait(block);
     grid.sync();
     return S1;
 }
@@ -743,8 +736,6 @@ SmallRadixPhase1DIFSM(uint64_t *SharkRestrict sharedData,
                       const uint64_t *SharkRestrict stageTwiddles)
 {
     static_assert(Mode != Multiway::SevenWay);
-
-    namespace cg = cooperative_groups;
 
     constexpr uint32_t TS = 1u << TileSizeLog2;
 
@@ -783,7 +774,7 @@ SmallRadixPhase1DIFSM(uint64_t *SharkRestrict sharedData,
         };
         constexpr auto alignment = 16u;
         const auto alignedSize = alignWorkspace(cachedTwiddles * sizeof(uint64_t), alignment);
-        cg::memcpy_async(
+        cooperative_groups::memcpy_async(
             block, sharedTwiddles, stageTwiddles, cuda::aligned_size_t<alignment>(alignedSize));
     }
 
@@ -794,7 +785,7 @@ SmallRadixPhase1DIFSM(uint64_t *SharkRestrict sharedData,
 
         LoadOneTilePhase1SM<SharkFloatParams, Mode>(
             block, sharedDataA, sharedDataB, sharedDataC, sharedDataD, A, B, C, D, tile, TS, len);
-        cg::wait(block);
+        cooperative_groups::wait(block);
         ProcessLoadedTilePhase1DIFSM<SharkFloatParams, Mode>(block,
                                                              grid,
                                                              debugCombo,
@@ -818,7 +809,7 @@ SmallRadixPhase1DIFSM(uint64_t *SharkRestrict sharedData,
             block.sync();
     }
 
-    cg::wait(block);
+    cooperative_groups::wait(block);
     grid.sync();
     return S1;
 }
@@ -1710,8 +1701,6 @@ ProcessRadix4DIFStagePairPipelined(uint64_t *SharkRestrict sharedData,
 {
     static_assert(Mode != Multiway::SevenWay);
 
-    namespace cg = cooperative_groups;
-
     constexpr uint32_t WarpSize = 32u;
     constexpr uint32_t PlanesPerPage = 4u;
     constexpr uint32_t PipelineSlots = 2u;
@@ -1720,7 +1709,7 @@ ProcessRadix4DIFStagePairPipelined(uint64_t *SharkRestrict sharedData,
         PipelineSlots * MaxWarpsPerBlock * PlanesPerPage * WarpSize * sizeof(uint64_t);
     static_assert(MaxPipelineBytes == 32u * 1024u);
 
-    const auto warp = cg::tiled_partition<WarpSize>(block);
+    const auto warp = cooperative_groups::tiled_partition<WarpSize>(block);
     const uint32_t laneIndex = warp.thread_rank();
     const uint32_t localWarpIndex = block.thread_index().x / WarpSize;
     const uint32_t warpsPerBlock = block.size() / WarpSize;
@@ -1751,17 +1740,17 @@ ProcessRadix4DIFStagePairPipelined(uint64_t *SharkRestrict sharedData,
             static_cast<uint32_t>(taskIndex - static_cast<size_t>(blockIndex) * numJChunks);
         const uint32_t pageBase = blockIndex * combinedSpan + jChunkIndex * WarpSize;
 
-        cg::memcpy_async(warp, page, A + pageBase, cuda::aligned_size_t<16>(PlaneBytes));
-        cg::memcpy_async(
+        cooperative_groups::memcpy_async(warp, page, A + pageBase, cuda::aligned_size_t<16>(PlaneBytes));
+        cooperative_groups::memcpy_async(
             warp, page + WarpSize, A + pageBase + secondHalfSpan, cuda::aligned_size_t<16>(PlaneBytes));
-        cg::memcpy_async(warp,
-                         page + 2u * WarpSize,
-                         A + pageBase + firstHalfSpan,
-                         cuda::aligned_size_t<16>(PlaneBytes));
-        cg::memcpy_async(warp,
-                         page + 3u * WarpSize,
-                         A + pageBase + firstHalfSpan + secondHalfSpan,
-                         cuda::aligned_size_t<16>(PlaneBytes));
+        cooperative_groups::memcpy_async(warp,
+                                         page + 2u * WarpSize,
+                                         A + pageBase + firstHalfSpan,
+                                         cuda::aligned_size_t<16>(PlaneBytes));
+        cooperative_groups::memcpy_async(warp,
+                                         page + 3u * WarpSize,
+                                         A + pageBase + firstHalfSpan + secondHalfSpan,
+                                         cuda::aligned_size_t<16>(PlaneBytes));
     };
 
     auto processDirectArray = [&](uint64_t *SharkRestrict data,
@@ -1815,7 +1804,7 @@ ProcessRadix4DIFStagePairPipelined(uint64_t *SharkRestrict sharedData,
             processDirectArray(
                 D, index0, index1, index2, index3, firstTwiddle0, firstTwiddle1, secondTwiddle);
 
-        cg::wait(warp);
+        cooperative_groups::wait(warp);
 
         const bool hasNextTask = taskIndex + 1u < warpTaskEnd;
         uint64_t *SharkRestrict const currentPage = currentSlot == 0u ? warpPage0 : warpPage1;
@@ -1864,7 +1853,6 @@ ProcessRadix4StagePairPipelined(uint64_t *SharkRestrict sharedData,
 {
     static_assert(Mode == Multiway::TwoWay || Mode == Multiway::ThreeWay);
 
-    namespace cg = cooperative_groups;
     constexpr uint32_t WarpSize = 32u;
     constexpr uint32_t PlanesPerPage = 4u;
     constexpr uint32_t PipelineSlots = 2u;
@@ -1873,7 +1861,7 @@ ProcessRadix4StagePairPipelined(uint64_t *SharkRestrict sharedData,
         PipelineSlots * MaxWarpsPerBlock * PlanesPerPage * WarpSize * sizeof(uint64_t);
     static_assert(MaxPipelineBytes == 32u * 1024u);
 
-    const auto warp = cg::tiled_partition<WarpSize>(block);
+    const auto warp = cooperative_groups::tiled_partition<WarpSize>(block);
     const uint32_t laneIndex = warp.thread_rank();
     const uint32_t localWarpIndex = block.thread_index().x / WarpSize;
     const uint32_t warpsPerBlock = block.size() / WarpSize;
@@ -1904,17 +1892,17 @@ ProcessRadix4StagePairPipelined(uint64_t *SharkRestrict sharedData,
             static_cast<uint32_t>(taskIndex - static_cast<size_t>(blockIndex) * numJChunks);
         const uint32_t pageBase = blockIndex * combinedSpan + jChunkIndex * WarpSize;
 
-        cg::memcpy_async(warp, page, A + pageBase, cuda::aligned_size_t<16>(PlaneBytes));
-        cg::memcpy_async(
+        cooperative_groups::memcpy_async(warp, page, A + pageBase, cuda::aligned_size_t<16>(PlaneBytes));
+        cooperative_groups::memcpy_async(
             warp, page + WarpSize, A + pageBase + firstHalfSpan, cuda::aligned_size_t<16>(PlaneBytes));
-        cg::memcpy_async(warp,
-                         page + 2u * WarpSize,
-                         A + pageBase + secondHalfSpan,
-                         cuda::aligned_size_t<16>(PlaneBytes));
-        cg::memcpy_async(warp,
-                         page + 3u * WarpSize,
-                         A + pageBase + secondHalfSpan + firstHalfSpan,
-                         cuda::aligned_size_t<16>(PlaneBytes));
+        cooperative_groups::memcpy_async(warp,
+                                         page + 2u * WarpSize,
+                                         A + pageBase + secondHalfSpan,
+                                         cuda::aligned_size_t<16>(PlaneBytes));
+        cooperative_groups::memcpy_async(warp,
+                                         page + 3u * WarpSize,
+                                         A + pageBase + secondHalfSpan + firstHalfSpan,
+                                         cuda::aligned_size_t<16>(PlaneBytes));
     };
 
     auto processDirectArray = [&](uint64_t *SharkRestrict data,
@@ -1969,7 +1957,7 @@ ProcessRadix4StagePairPipelined(uint64_t *SharkRestrict sharedData,
                 C, index0, index1, index2, index3, firstTwiddle, secondTwiddle0, secondTwiddle1);
         }
 
-        cg::wait(warp);
+        cooperative_groups::wait(warp);
 
         const bool hasNextTask = taskIndex + 1u < warpTaskEnd;
         uint64_t *SharkRestrict const currentPage = currentSlot == 0u ? warpPage0 : warpPage1;
@@ -2018,7 +2006,6 @@ ProcessRadix2StagePipelinedSevenWay(uint64_t *SharkRestrict sharedData,
                                     uint32_t warpIndex,
                                     uint32_t numWarpsGrid)
 {
-    namespace cg = cooperative_groups;
     constexpr uint32_t WarpSize = 32u;
     constexpr uint32_t PlanesPerPage = 6u;
     constexpr uint32_t PipelineSlots = 2u;
@@ -2027,7 +2014,7 @@ ProcessRadix2StagePipelinedSevenWay(uint64_t *SharkRestrict sharedData,
         PipelineSlots * MaxWarpsPerBlock * PlanesPerPage * WarpSize * sizeof(uint64_t);
     static_assert(MaxPipelineBytes == 48u * 1024u);
 
-    const auto warp = cg::tiled_partition<WarpSize>(block);
+    const auto warp = cooperative_groups::tiled_partition<WarpSize>(block);
     const uint32_t laneIndex = warp.thread_rank();
     const uint32_t localWarpIndex = block.thread_index().x / WarpSize;
     const uint32_t warpsPerBlock = block.size() / WarpSize;
@@ -2055,15 +2042,17 @@ ProcessRadix2StagePipelinedSevenWay(uint64_t *SharkRestrict sharedData,
         const uint32_t upperBase = blockIndex * butterflySpan + jChunkIndex * WarpSize;
         const uint32_t lowerBase = upperBase + halfSpan;
 
-        cg::memcpy_async(warp, page, E + upperBase, cuda::aligned_size_t<16>(PlaneBytes));
-        cg::memcpy_async(warp, page + WarpSize, E + lowerBase, cuda::aligned_size_t<16>(PlaneBytes));
-        cg::memcpy_async(
+        cooperative_groups::memcpy_async(
+            warp, page, E + upperBase, cuda::aligned_size_t<16>(PlaneBytes));
+        cooperative_groups::memcpy_async(
+            warp, page + WarpSize, E + lowerBase, cuda::aligned_size_t<16>(PlaneBytes));
+        cooperative_groups::memcpy_async(
             warp, page + 2u * WarpSize, F + upperBase, cuda::aligned_size_t<16>(PlaneBytes));
-        cg::memcpy_async(
+        cooperative_groups::memcpy_async(
             warp, page + 3u * WarpSize, F + lowerBase, cuda::aligned_size_t<16>(PlaneBytes));
-        cg::memcpy_async(
+        cooperative_groups::memcpy_async(
             warp, page + 4u * WarpSize, G + upperBase, cuda::aligned_size_t<16>(PlaneBytes));
-        cg::memcpy_async(
+        cooperative_groups::memcpy_async(
             warp, page + 5u * WarpSize, G + lowerBase, cuda::aligned_size_t<16>(PlaneBytes));
     };
 
@@ -2092,7 +2081,7 @@ ProcessRadix2StagePipelinedSevenWay(uint64_t *SharkRestrict sharedData,
         processDirectArray(C, upperIndex, lowerIndex, twiddle);
         processDirectArray(D, upperIndex, lowerIndex, twiddle);
 
-        cg::wait(warp);
+        cooperative_groups::wait(warp);
 
         const bool hasNextTask = taskIndex + 1u < warpTaskEnd;
         uint64_t *SharkRestrict const currentPage = currentSlot == 0u ? warpPage0 : warpPage1;
@@ -2152,7 +2141,7 @@ NTTRadix2GridStride(uint64_t *SharkRestrict sharedData,
                     uint64_t *SharkRestrict B,
                     uint64_t *SharkRestrict C,
                     uint64_t *SharkRestrict D,
-                    const SharkNTT::RootTables &rootTables,
+                    const HpShark::NTT::RootTables &rootTables,
                     uint64_t *SharkRestrict E = nullptr,
                     uint64_t *SharkRestrict F = nullptr,
                     uint64_t *SharkRestrict G = nullptr)
@@ -2444,7 +2433,7 @@ ForwardDIFLargeStages(uint64_t *SharkRestrict sharedData,
                       uint64_t *SharkRestrict B,
                       uint64_t *SharkRestrict C,
                       uint64_t *SharkRestrict D,
-                      const SharkNTT::RootTables &rootTables,
+                      const HpShark::NTT::RootTables &rootTables,
                       uint32_t highestStageIndex)
 {
     static_assert(Mode == Multiway::TwoWay || Mode == Multiway::FourWay);
@@ -2508,7 +2497,7 @@ InverseDITLargeStages(uint64_t *SharkRestrict sharedData,
                       uint64_t *SharkRestrict B,
                       uint64_t *SharkRestrict C,
                       uint64_t *SharkRestrict D,
-                      const SharkNTT::RootTables &rootTables)
+                      const HpShark::NTT::RootTables &rootTables)
 {
     static_assert(Mode == Multiway::TwoWay || Mode == Multiway::FourWay);
     constexpr uint32_t TileSizeLog2 = 10u;
@@ -2595,26 +2584,6 @@ InverseDITLargeStages(uint64_t *SharkRestrict sharedData,
 //==================================================================================================
 //                       Pack (base-2^b) and Unpack (to Final128)
 //==================================================================================================
-
-} // namespace NTT
-
-#if defined(_DEBUG) || defined(__CUDACC_DEBUG__)
-static __device__ SharkForceInlineReleaseOnly void
-MattsCudaAssert(bool cond)
-{
-    if (!cond) {
-        //  asm("brkpt;");
-        for (;;)
-            ;
-    }
-}
-#else
-static __device__ SharkForceInlineReleaseOnly void
-MattsCudaAssert(bool)
-{
-    // no-op in release builds
-}
-#endif
 
 struct FusedTerm {
     bool IsZero;
@@ -2760,7 +2729,7 @@ CeilPowerOfTwo(uint64_t value)
 static __device__ uint32_t
 CountTrailingZeros(uint32_t value)
 {
-    MattsCudaAssert(value != 0u);
+    HpShark::OrbitArithmetic::MattsCudaAssert(value != 0u);
     return static_cast<uint32_t>(__ffs(static_cast<int>(value)) - 1);
 }
 
@@ -2768,13 +2737,13 @@ static __device__ uint64_t
 AddPSerial(uint64_t a, uint64_t b)
 {
     const uint64_t sum = a + b;
-    return (sum < a || sum >= SharkNTT::MagicPrime) ? sum - SharkNTT::MagicPrime : sum;
+    return (sum < a || sum >= HpShark::NTT::MagicPrime) ? sum - HpShark::NTT::MagicPrime : sum;
 }
 
 static __device__ uint64_t
 SubPSerial(uint64_t a, uint64_t b)
 {
-    return (a >= b) ? a - b : a + SharkNTT::MagicPrime - b;
+    return (a >= b) ? a - b : a + HpShark::NTT::MagicPrime - b;
 }
 
 template <class SharkFloatParams>
@@ -2784,7 +2753,7 @@ IsZero(const HpSharkFloat<SharkFloatParams> &value)
     // reference kernel finalization keeps every nonzero value normalized to the high bit of the top
     // limb.
     const uint32_t top = value.Digits[SharkFloatParams::GlobalNumUint32 - 1];
-    MattsCudaAssert(top == 0u || (top & 0x8000'0000u) != 0u);
+    HpShark::OrbitArithmetic::MattsCudaAssert(top == 0u || (top & 0x8000'0000u) != 0u);
     return top == 0u;
 }
 
@@ -2845,42 +2814,6 @@ SetZeroBatch(cooperative_groups::grid_group &grid,
 }
 
 template <class SharkFloatParams>
-__device__ typename SharkFloatParams::Float
-ToNormalizedHDRFloat(const HpSharkFloat<SharkFloatParams> &value)
-{
-    using SubType = typename SharkFloatParams::SubType;
-    using Hdr = typename SharkFloatParams::Float;
-    constexpr int TopIndex = SharkFloatParams::GlobalNumUint32 - 1;
-    constexpr int MsbInWindow = 63;
-    constexpr int32_t MantissaExponent = TopIndex * 32 + 31;
-
-    const uint32_t high = value.Digits[TopIndex];
-    if (high == 0u)
-        return Hdr{};
-
-    MattsCudaAssert((high & 0x8000'0000u) != 0u);
-    const uint32_t low = TopIndex > 0 ? value.Digits[TopIndex - 1] : 0u;
-    const uint64_t window = (static_cast<uint64_t>(high) << 32u) | low;
-    const int32_t finalExponent = MantissaExponent + value.Exponent;
-
-    if constexpr (std::is_same_v<SubType, CudaDblflt<dblflt>>) {
-        double mantissa = static_cast<double>(window) / static_cast<double>(1ull << MsbInWindow);
-        if (value.GetNegative())
-            mantissa = -mantissa;
-        HDRFloat<double> temporary(finalExponent, mantissa);
-        HdrReduce(temporary);
-        return Hdr{temporary};
-    } else {
-        SubType mantissa = SubType(window) / std::ldexp(SubType(1), MsbInWindow);
-        if (value.GetNegative())
-            mantissa = -mantissa;
-        Hdr result(finalExponent, mantissa);
-        HdrReduce(result);
-        return result;
-    }
-}
-
-template <class SharkFloatParams>
 __device__ SharkForceInlineReleaseOnly FusedTerm
 MakeLinearTerm(const HpSharkFloat<SharkFloatParams> &a, uint32_t ignoredPrecisionBits)
 {
@@ -2888,7 +2821,7 @@ MakeLinearTerm(const HpSharkFloat<SharkFloatParams> &a, uint32_t ignoredPrecisio
         return {true, 0};
     const int64_t exponent =
         static_cast<int64_t>(a.Exponent) + static_cast<int64_t>(ignoredPrecisionBits);
-    MattsCudaAssert(exponent >= INT32_MIN && exponent <= INT32_MAX);
+    HpShark::OrbitArithmetic::MattsCudaAssert(exponent >= INT32_MIN && exponent <= INT32_MAX);
     return {false, static_cast<int32_t>(exponent)};
 }
 
@@ -3006,11 +2939,11 @@ NTTRadix2Batch(uint64_t *SharkRestrict sharedData,
                uint64_t *SharkRestrict value1,
                uint32_t n,
                uint32_t stages,
-               SharkNTT::RootTables &roots)
+               HpShark::NTT::RootTables &roots)
 {
-    MattsCudaAssert(static_cast<uint32_t>(roots.N) == n);
-    MattsCudaAssert(static_cast<uint32_t>(roots.stages) == stages);
-    NTT::NTTRadix2GridStride<SharkFloatParams, NTT::Multiway::TwoWay, Inverse, ForwardDIF>(
+    HpShark::OrbitArithmetic::MattsCudaAssert(static_cast<uint32_t>(roots.N) == n);
+    HpShark::OrbitArithmetic::MattsCudaAssert(static_cast<uint32_t>(roots.stages) == stages);
+    NTTRadix2GridStride<SharkFloatParams, Multiway::TwoWay, Inverse, ForwardDIF>(
         sharedData, grid, block, debugCombo, nullptr, value0, value1, nullptr, nullptr, roots);
 }
 
@@ -3026,11 +2959,11 @@ NTTRadix2Batch(uint64_t *SharkRestrict sharedData,
                uint64_t *SharkRestrict value3,
                uint32_t n,
                uint32_t stages,
-               SharkNTT::RootTables &roots)
+               HpShark::NTT::RootTables &roots)
 {
-    MattsCudaAssert(static_cast<uint32_t>(roots.N) == n);
-    MattsCudaAssert(static_cast<uint32_t>(roots.stages) == stages);
-    NTT::NTTRadix2GridStride<SharkFloatParams, NTT::Multiway::FourWay, Inverse, ForwardDIF>(
+    HpShark::OrbitArithmetic::MattsCudaAssert(static_cast<uint32_t>(roots.N) == n);
+    HpShark::OrbitArithmetic::MattsCudaAssert(static_cast<uint32_t>(roots.stages) == stages);
+    NTTRadix2GridStride<SharkFloatParams, Multiway::FourWay, Inverse, ForwardDIF>(
         sharedData, grid, block, debugCombo, nullptr, value0, value1, value2, value3, roots);
 }
 
@@ -3042,11 +2975,11 @@ MontgomeryPowSerial(cooperative_groups::grid_group &grid,
                     uint64_t value,
                     uint64_t exponent)
 {
-    uint64_t result = NTT::ToMontgomery<SharkFloatParams>(grid, block, debugCombo, 1);
+    uint64_t result = ToMontgomery<SharkFloatParams>(grid, block, debugCombo, 1);
     while (exponent != 0) {
         if ((exponent & 1ull) != 0)
-            result = NTT::MontgomeryMul<SharkFloatParams>(grid, block, debugCombo, result, value);
-        value = NTT::MontgomeryMul<SharkFloatParams>(grid, block, debugCombo, value, value);
+            result = MontgomeryMul<SharkFloatParams>(grid, block, debugCombo, result, value);
+        value = MontgomeryMul<SharkFloatParams>(grid, block, debugCombo, value, value);
         exponent >>= 1;
     }
     return result;
@@ -3060,31 +2993,31 @@ GenerateCachedPlan(cooperative_groups::grid_group &grid,
                    uint32_t activeN,
                    Workspace &workspace)
 {
-    MattsCudaAssert(activeN >= workspace.ActiveMinFusedN && activeN <= workspace.ActiveMaxFusedN);
-    MattsCudaAssert((activeN & (activeN - 1u)) == 0u);
+    HpShark::OrbitArithmetic::MattsCudaAssert(activeN >= workspace.ActiveMinFusedN &&
+                                              activeN <= workspace.ActiveMaxFusedN);
+    HpShark::OrbitArithmetic::MattsCudaAssert((activeN & (activeN - 1u)) == 0u);
     const uint32_t stages = CountTrailingZeros(activeN);
-    MattsCudaAssert(stages >= workspace.ActiveMinFusedStages &&
-                    stages <= workspace.ActiveMaxFusedStages);
+    HpShark::OrbitArithmetic::MattsCudaAssert(stages >= workspace.ActiveMinFusedStages &&
+                                              stages <= workspace.ActiveMaxFusedStages);
     const uint32_t slot = stages - Workspace::MinFusedStages;
-    MattsCudaAssert(slot < Workspace::PlanCacheEntryCount);
+    HpShark::OrbitArithmetic::MattsCudaAssert(slot < Workspace::PlanCacheEntryCount);
     const uint32_t planBit = 1u << slot;
     if ((workspace.ValidPlanMask & planBit) != 0u)
         return;
 
-    const SharkNTT::Plan &plan = workspace.Plans[slot];
-    SharkNTT::RootTables &roots = workspace.PlanRoots[slot];
-    MattsCudaAssert(static_cast<uint32_t>(plan.N) == activeN);
-    MattsCudaAssert(static_cast<uint32_t>(roots.N) == activeN);
+    const HpShark::NTT::Plan &plan = workspace.Plans[slot];
+    HpShark::NTT::RootTables &roots = workspace.PlanRoots[slot];
+    HpShark::OrbitArithmetic::MattsCudaAssert(static_cast<uint32_t>(plan.N) == activeN);
+    HpShark::OrbitArithmetic::MattsCudaAssert(static_cast<uint32_t>(roots.N) == activeN);
     const uint32_t rank = GridThreadRank(block);
     const uint32_t gridSize = static_cast<uint32_t>(grid.size());
 
-    constexpr uint64_t Generator = SharkNTT::FindGeneratorConstexpr();
-    const uint64_t generatorMont =
-        NTT::ToMontgomery<SharkFloatParams>(grid, block, debugCombo, Generator);
+    constexpr uint64_t Generator = HpShark::NTT::FindGeneratorConstexpr();
+    const uint64_t generatorMont = ToMontgomery<SharkFloatParams>(grid, block, debugCombo, Generator);
     const uint64_t omega = MontgomeryPowSerial<SharkFloatParams>(
-        grid, block, debugCombo, generatorMont, SharkNTT::PHI / activeN);
+        grid, block, debugCombo, generatorMont, HpShark::NTT::PHI / activeN);
     const uint64_t omegaInverse =
-        MontgomeryPowSerial<SharkFloatParams>(grid, block, debugCombo, omega, SharkNTT::PHI - 1ull);
+        MontgomeryPowSerial<SharkFloatParams>(grid, block, debugCombo, omega, HpShark::NTT::PHI - 1ull);
 
     const uint32_t firstMissingStage = workspace.GeneratedStages + 1u;
     for (uint32_t stage = firstMissingStage; stage <= stages; ++stage) {
@@ -3111,9 +3044,9 @@ GenerateCachedPlan(cooperative_groups::grid_group &grid,
                 roots.stage_twiddles_fwd[offset + index] = forwardTwiddle;
                 roots.stage_twiddles_inv[offset + index] = inverseTwiddle;
                 if (index + gridSize < half) {
-                    forwardTwiddle = NTT::MontgomeryMul<SharkFloatParams>(
+                    forwardTwiddle = MontgomeryMul<SharkFloatParams>(
                         grid, block, debugCombo, forwardTwiddle, forwardStride);
-                    inverseTwiddle = NTT::MontgomeryMul<SharkFloatParams>(
+                    inverseTwiddle = MontgomeryMul<SharkFloatParams>(
                         grid, block, debugCombo, inverseTwiddle, inverseStride);
                 }
             }
@@ -3123,11 +3056,11 @@ GenerateCachedPlan(cooperative_groups::grid_group &grid,
     if (IsLeader(block)) {
         if (workspace.GeneratedStages < stages)
             workspace.GeneratedStages = stages;
-        const uint64_t inverseTwo = NTT::ToMontgomery<SharkFloatParams>(
-            grid, block, debugCombo, (SharkNTT::MagicPrime + 1ull) >> 1u);
+        const uint64_t inverseTwo = ToMontgomery<SharkFloatParams>(
+            grid, block, debugCombo, (HpShark::NTT::MagicPrime + 1ull) >> 1u);
         roots.Ninvm_mont =
             MontgomeryPowSerial<SharkFloatParams>(grid, block, debugCombo, inverseTwo, stages);
-        roots.Ninv = NTT::FromMontgomery<SharkFloatParams>(grid, block, debugCombo, roots.Ninvm_mont);
+        roots.Ninv = FromMontgomery<SharkFloatParams>(grid, block, debugCombo, roots.Ninvm_mont);
         workspace.ValidPlanMask |= planBit;
     }
     grid.sync();
@@ -3136,7 +3069,7 @@ GenerateCachedPlan(cooperative_groups::grid_group &grid,
 static __device__ SharkForceInlineReleaseOnly uint64_t
 MultiplyDigitByMontgomeryConstant(uint64_t coefficient, uint64_t scaleR)
 {
-    MattsCudaAssert(coefficient <= (1ull << 24u));
+    HpShark::OrbitArithmetic::MattsCudaAssert(coefficient <= (1ull << 24u));
 
     const uint64_t coefficient32 = static_cast<uint32_t>(coefficient);
     const uint64_t lowProduct = coefficient32 * static_cast<uint32_t>(scaleR);
@@ -3150,12 +3083,12 @@ MultiplyDigitByMontgomeryConstant(uint64_t coefficient, uint64_t scaleR)
     uint64_t result = low + folded;
     if (result < low) {
         const uint64_t beforeCarryFold = result;
-        result += SharkNTT::MontgomeryR;
+        result += HpShark::NTT::MontgomeryR;
         if (result < beforeCarryFold)
-            result += SharkNTT::MontgomeryR;
+            result += HpShark::NTT::MontgomeryR;
     }
-    if (result >= SharkNTT::MagicPrime)
-        result -= SharkNTT::MagicPrime;
+    if (result >= HpShark::NTT::MagicPrime)
+        result -= HpShark::NTT::MagicPrime;
     return result;
 }
 
@@ -3165,7 +3098,7 @@ PackAlignedForwardCoefficient(cooperative_groups::grid_group &grid,
                               cooperative_groups::thread_block &block,
                               DebugGlobalCount<SharkFloatParams> *SharkRestrict debugCombo,
                               const HpSharkFloat<SharkFloatParams> *SharkRestrict value,
-                              const SharkNTT::Plan &plan,
+                              const HpShark::NTT::Plan &plan,
                               uint32_t outputIndex,
                               uint32_t inputBitOffset,
                               uint32_t coefficientShift,
@@ -3184,10 +3117,10 @@ PackAlignedForwardCoefficient(cooperative_groups::grid_group &grid,
         const uint64_t coefficient =
             ReadAlignedBits(*value, inputBitOffset, sourceBit, static_cast<int>(plan.b));
         if (plan.b == 16) {
-            packed = MultiplyDigitByMontgomeryConstant(coefficient, SharkNTT::MontgomeryR);
+            packed = MultiplyDigitByMontgomeryConstant(coefficient, HpShark::NTT::MontgomeryR);
         } else {
-            packed = NTT::ToMontgomery<SharkFloatParams>(
-                grid, block, debugCombo, coefficient % SharkNTT::MagicPrime);
+            packed = ToMontgomery<SharkFloatParams>(
+                grid, block, debugCombo, coefficient % HpShark::NTT::MagicPrime);
         }
         if (negative && coefficient != 0)
             packed = SubPSerial(0ull, packed);
@@ -3242,7 +3175,7 @@ PackAlignedForwardCoefficientScaled(cooperative_groups::grid_group &grid,
                                     cooperative_groups::thread_block &block,
                                     DebugGlobalCount<SharkFloatParams> *SharkRestrict debugCombo,
                                     const HpSharkFloat<SharkFloatParams> *SharkRestrict value,
-                                    const SharkNTT::Plan &plan,
+                                    const HpShark::NTT::Plan &plan,
                                     uint64_t inputScaleR,
                                     uint32_t outputIndex,
                                     uint32_t inputBitOffset,
@@ -3250,7 +3183,7 @@ PackAlignedForwardCoefficientScaled(cooperative_groups::grid_group &grid,
                                     uint32_t residualBitShift,
                                     bool negative)
 {
-    MattsCudaAssert(plan.b == 16);
+    HpShark::OrbitArithmetic::MattsCudaAssert(plan.b == 16);
     const bool hasCoefficient = outputIndex >= coefficientShift &&
                                 outputIndex - coefficientShift <
                                     static_cast<uint32_t>(plan.L) + (residualBitShift != 0u ? 1u : 0u);
@@ -3285,7 +3218,7 @@ PackAlignedForwardDIFPairOne(cooperative_groups::grid_group &grid,
                              DebugGlobalCount<SharkFloatParams> *SharkRestrict debugCombo,
                              const HpSharkFloat<SharkFloatParams> *SharkRestrict value,
                              uint64_t *SharkRestrict output,
-                             const SharkNTT::Plan &plan,
+                             const HpShark::NTT::Plan &plan,
                              uint64_t inputScaleR,
                              uint32_t j,
                              uint32_t firstHalfSpan,
@@ -3345,21 +3278,21 @@ PackAlignedForwardDIFPairOne(cooperative_groups::grid_group &grid,
                                                                 coefficientShift,
                                                                 residualBitShift,
                                                                 negative);
-    NTT::StoreRadix4DIFStagePair<SharkFloatParams>(grid,
-                                                   block,
-                                                   debugCombo,
-                                                   output,
-                                                   index0,
-                                                   index1,
-                                                   index2,
-                                                   index3,
-                                                   value0,
-                                                   value1,
-                                                   value2,
-                                                   value3,
-                                                   firstStageTwiddles[j],
-                                                   firstStageTwiddles[j + secondHalfSpan],
-                                                   secondStageTwiddles[j]);
+    StoreRadix4DIFStagePair<SharkFloatParams>(grid,
+                                              block,
+                                              debugCombo,
+                                              output,
+                                              index0,
+                                              index1,
+                                              index2,
+                                              index3,
+                                              value0,
+                                              value1,
+                                              value2,
+                                              value3,
+                                              firstStageTwiddles[j],
+                                              firstStageTwiddles[j + secondHalfSpan],
+                                              secondStageTwiddles[j]);
 }
 
 template <class SharkFloatParams>
@@ -3369,7 +3302,7 @@ PackAlignedForwardDIFRadix2One(cooperative_groups::grid_group &grid,
                                DebugGlobalCount<SharkFloatParams> *SharkRestrict debugCombo,
                                const HpSharkFloat<SharkFloatParams> *SharkRestrict value,
                                uint64_t *SharkRestrict output,
-                               const SharkNTT::Plan &plan,
+                               const HpShark::NTT::Plan &plan,
                                uint64_t inputScaleR,
                                uint32_t j,
                                uint32_t halfSpan,
@@ -3402,7 +3335,7 @@ PackAlignedForwardDIFRadix2One(cooperative_groups::grid_group &grid,
                                                                coefficientShift,
                                                                residualBitShift,
                                                                negative);
-    NTT::StoreRadix2DIFButterfly<SharkFloatParams>(
+    StoreRadix2DIFButterfly<SharkFloatParams>(
         grid, block, debugCombo, output, j, lowerIndex, upper, lower, stageTwiddles[j]);
 }
 
@@ -3411,8 +3344,8 @@ __device__ void
 PackAlignedForwardDIFLargeStages(cooperative_groups::grid_group &grid,
                                  cooperative_groups::thread_block &block,
                                  DebugGlobalCount<SharkFloatParams> *SharkRestrict debugCombo,
-                                 const SharkNTT::Plan &plan,
-                                 const SharkNTT::RootTables &roots,
+                                 const HpShark::NTT::Plan &plan,
+                                 const HpShark::NTT::RootTables &roots,
                                  uint64_t inputScaleR,
                                  const HpSharkFloat<SharkFloatParams> *SharkRestrict value0,
                                  uint64_t *SharkRestrict output0,
@@ -3439,8 +3372,8 @@ PackAlignedForwardDIFLargeStages(cooperative_groups::grid_group &grid,
                                  uint32_t residualBitShift3,
                                  bool negative3)
 {
-    MattsCudaAssert(plan.b == 16);
-    MattsCudaAssert(plan.stages > 10);
+    HpShark::OrbitArithmetic::MattsCudaAssert(plan.b == 16);
+    HpShark::OrbitArithmetic::MattsCudaAssert(plan.stages > 10);
     const uint32_t firstStageIndex = static_cast<uint32_t>(plan.stages);
     const uint32_t firstHalfSpan = 1u << (firstStageIndex - 1u);
     const uint32_t secondHalfSpan = firstHalfSpan >> 1u;
@@ -3523,8 +3456,8 @@ __device__ void
 PackAlignedForwardDIFRadix2(cooperative_groups::grid_group &grid,
                             cooperative_groups::thread_block &block,
                             DebugGlobalCount<SharkFloatParams> *SharkRestrict debugCombo,
-                            const SharkNTT::Plan &plan,
-                            const SharkNTT::RootTables &roots,
+                            const HpShark::NTT::Plan &plan,
+                            const HpShark::NTT::RootTables &roots,
                             uint64_t inputScaleR,
                             const HpSharkFloat<SharkFloatParams> *SharkRestrict value0,
                             uint64_t *SharkRestrict output0,
@@ -3551,9 +3484,9 @@ PackAlignedForwardDIFRadix2(cooperative_groups::grid_group &grid,
                             uint32_t residualBitShift3,
                             bool negative3)
 {
-    MattsCudaAssert(plan.b == 16);
+    HpShark::OrbitArithmetic::MattsCudaAssert(plan.b == 16);
     constexpr uint32_t expectedStages = 11u;
-    MattsCudaAssert(plan.stages == expectedStages);
+    HpShark::OrbitArithmetic::MattsCudaAssert(plan.stages == expectedStages);
     const uint32_t halfSpan = 1u << (static_cast<uint32_t>(plan.stages) - 1u);
     const uint64_t *SharkRestrict stageTwiddles = roots.stage_twiddles_fwd + halfSpan - 1u;
     const uint32_t gridSize = static_cast<uint32_t>(grid.size());
@@ -3625,7 +3558,7 @@ __device__ void
 PackAlignedInputsBatch(cooperative_groups::grid_group &grid,
                        cooperative_groups::thread_block &block,
                        DebugGlobalCount<SharkFloatParams> *SharkRestrict debugCombo,
-                       const SharkNTT::Plan &plan,
+                       const HpShark::NTT::Plan &plan,
                        uint64_t inputScaleR,
                        const HpSharkFloat<SharkFloatParams> *SharkRestrict value0,
                        uint64_t *SharkRestrict output0,
@@ -3675,7 +3608,7 @@ __device__ void
 PackAlignedInputsBatch(cooperative_groups::grid_group &grid,
                        cooperative_groups::thread_block &block,
                        DebugGlobalCount<SharkFloatParams> *SharkRestrict debugCombo,
-                       const SharkNTT::Plan &plan,
+                       const HpShark::NTT::Plan &plan,
                        uint64_t inputScaleR,
                        const HpSharkFloat<SharkFloatParams> *SharkRestrict value0,
                        uint64_t *SharkRestrict output0,
@@ -3761,8 +3694,8 @@ PackAlignedForwardBatch(cooperative_groups::grid_group &grid,
                         uint64_t *SharkRestrict sharedData,
                         DebugGlobalCount<SharkFloatParams> *SharkRestrict debugCombo,
                         DebugState<SharkFloatParams> *SharkRestrict debugStates,
-                        const SharkNTT::Plan &plan,
-                        SharkNTT::RootTables &roots,
+                        const HpShark::NTT::Plan &plan,
+                        HpShark::NTT::RootTables &roots,
                         const HpSharkFloat<SharkFloatParams> *SharkRestrict value0,
                         uint64_t *SharkRestrict output0,
                         uint32_t inputBitOffset0,
@@ -3822,8 +3755,8 @@ PackAlignedForwardBatch(cooperative_groups::grid_group &grid,
                         uint64_t *SharkRestrict sharedData,
                         DebugGlobalCount<SharkFloatParams> *SharkRestrict debugCombo,
                         DebugState<SharkFloatParams> *SharkRestrict debugStates,
-                        const SharkNTT::Plan &plan,
-                        SharkNTT::RootTables &roots,
+                        const HpShark::NTT::Plan &plan,
+                        HpShark::NTT::RootTables &roots,
                         const HpSharkFloat<SharkFloatParams> *SharkRestrict value0,
                         uint64_t *SharkRestrict output0,
                         uint32_t inputBitOffset0,
@@ -3993,9 +3926,9 @@ ApplyWarpDIFButterfly(cooperative_groups::grid_group &grid,
 {
     const uint64_t originalUpper = upper;
     const uint64_t originalLower = lower;
-    upper = NTT::AddP(originalUpper, originalLower);
-    lower = NTT::MontgomeryMul<SharkFloatParams>(
-        grid, block, debugCombo, NTT::SubP(originalUpper, originalLower), twiddle);
+    upper = AddP(originalUpper, originalLower);
+    lower = MontgomeryMul<SharkFloatParams>(
+        grid, block, debugCombo, SubP(originalUpper, originalLower), twiddle);
 }
 
 template <class SharkFloatParams>
@@ -4008,10 +3941,9 @@ ApplyWarpDITButterfly(cooperative_groups::grid_group &grid,
                       uint64_t &lower)
 {
     const uint64_t originalUpper = upper;
-    const uint64_t product =
-        NTT::MontgomeryMul<SharkFloatParams>(grid, block, debugCombo, lower, twiddle);
-    upper = NTT::AddP(originalUpper, product);
-    lower = NTT::SubP(originalUpper, product);
+    const uint64_t product = MontgomeryMul<SharkFloatParams>(grid, block, debugCombo, lower, twiddle);
+    upper = AddP(originalUpper, product);
+    lower = SubP(originalUpper, product);
 }
 
 template <class IntT>
@@ -4055,7 +3987,7 @@ SignedResidueContribution(uint64_t residue,
         return 0;
 
     const bool negative = residue > halfPrime;
-    const uint64_t magnitude = negative ? SharkNTT::MagicPrime - residue : residue;
+    const uint64_t magnitude = negative ? HpShark::NTT::MagicPrime - residue : residue;
     const uint64_t shiftedBits =
         outputBitOffset + coefficientIndex * static_cast<uint64_t>(bitsPerCoefficient);
     const uint32_t q = static_cast<uint32_t>(shiftedBits >> 5);
@@ -4123,8 +4055,8 @@ UnpackAlignedResidueLimbContribution(cooperative_groups::grid_group &grid,
                                      cooperative_groups::thread_block &block,
                                      DebugGlobalCount<SharkFloatParams> *SharkRestrict debugCombo,
                                      const uint64_t *SharkRestrict spectrum,
-                                     const SharkNTT::Plan &plan,
-                                     const SharkNTT::RootTables &roots,
+                                     const HpShark::NTT::Plan &plan,
+                                     const HpShark::NTT::RootTables &roots,
                                      uint32_t coefficientCount,
                                      uint64_t productBitOffset,
                                      const HpSharkFloat<SharkFloatParams> *SharkRestrict linearValue,
@@ -4132,7 +4064,7 @@ UnpackAlignedResidueLimbContribution(cooperative_groups::grid_group &grid,
                                      uint64_t linearBitOffset,
                                      uint32_t limbIndex)
 {
-    const uint64_t halfPrime = (SharkNTT::MagicPrime - 1ull) >> 1;
+    const uint64_t halfPrime = (HpShark::NTT::MagicPrime - 1ull) >> 1;
     const uint64_t firstBit = limbIndex >= 3 ? static_cast<uint64_t>(limbIndex - 3) * 32ull : 0ull;
     const uint64_t lastBit = (static_cast<uint64_t>(limbIndex) + 1ull) * 32ull - 1ull;
     const uint64_t firstCoefficient = firstBit > productBitOffset
@@ -4146,8 +4078,8 @@ UnpackAlignedResidueLimbContribution(cooperative_groups::grid_group &grid,
         for (uint64_t i = firstCoefficient; i <= lastCoefficient && i < coefficientCount; ++i) {
             uint64_t residue = spectrum[i];
             if constexpr (Normalize)
-                residue = NTT::MontgomeryMul<SharkFloatParams>(
-                    grid, block, debugCombo, spectrum[i], roots.Ninv);
+                residue =
+                    MontgomeryMul<SharkFloatParams>(grid, block, debugCombo, spectrum[i], roots.Ninv);
             total += SignedResidueContribution(
                 residue, i, limbIndex, static_cast<uint32_t>(plan.b), halfPrime, productBitOffset);
         }
@@ -4214,8 +4146,8 @@ __device__ void UnpackAlignedResiduesToSignedLimbsB16(
     cooperative_groups::thread_block &block,
     DebugGlobalCount<SharkFloatParams> *SharkRestrict debugCombo,
     const uint64_t *SharkRestrict spectrum,
-    const SharkNTT::Plan &plan,
-    const SharkNTT::RootTables &roots,
+    const HpShark::NTT::Plan &plan,
+    const HpShark::NTT::RootTables &roots,
     uint32_t coefficientCount,
     uint64_t productBitOffset,
     const HpSharkFloat<SharkFloatParams> *SharkRestrict linearValue,
@@ -4230,8 +4162,8 @@ UnpackAlignedResiduesToSignedLimbsOne(cooperative_groups::grid_group &grid,
                                       cooperative_groups::thread_block &block,
                                       DebugGlobalCount<SharkFloatParams> *SharkRestrict debugCombo,
                                       const uint64_t *SharkRestrict spectrum,
-                                      const SharkNTT::Plan &plan,
-                                      const SharkNTT::RootTables &roots,
+                                      const HpShark::NTT::Plan &plan,
+                                      const HpShark::NTT::RootTables &roots,
                                       uint32_t coefficientCount,
                                       uint64_t productBitOffset,
                                       const HpSharkFloat<SharkFloatParams> *SharkRestrict linearValue,
@@ -4257,7 +4189,7 @@ UnpackAlignedResiduesToSignedLimbsOne(cooperative_groups::grid_group &grid,
         return;
     }
 
-    const uint64_t halfPrime = (SharkNTT::MagicPrime - 1ull) >> 1;
+    const uint64_t halfPrime = (HpShark::NTT::MagicPrime - 1ull) >> 1;
     const uint32_t gridSize = static_cast<uint32_t>(grid.size());
     for (uint32_t limbIndex = GridThreadRank(block); limbIndex < limbCount; limbIndex += gridSize) {
         limbs[limbIndex] =
@@ -4283,8 +4215,8 @@ __device__ void
 UnpackAlignedResiduesToSignedLimbsBatch(cooperative_groups::grid_group &grid,
                                         cooperative_groups::thread_block &block,
                                         DebugGlobalCount<SharkFloatParams> *SharkRestrict debugCombo,
-                                        const SharkNTT::Plan &plan,
-                                        const SharkNTT::RootTables &roots,
+                                        const HpShark::NTT::Plan &plan,
+                                        const HpShark::NTT::RootTables &roots,
                                         const uint64_t *SharkRestrict spectrum0,
                                         uint32_t coefficientCount0,
                                         uint64_t productBitOffset0,
@@ -4334,8 +4266,8 @@ __device__ void
 UnpackAlignedResiduesToSignedLimbsBatch(cooperative_groups::grid_group &grid,
                                         cooperative_groups::thread_block &block,
                                         DebugGlobalCount<SharkFloatParams> *SharkRestrict debugCombo,
-                                        const SharkNTT::Plan &plan,
-                                        const SharkNTT::RootTables &roots,
+                                        const HpShark::NTT::Plan &plan,
+                                        const HpShark::NTT::RootTables &roots,
                                         const uint64_t *SharkRestrict spectrum0,
                                         uint32_t coefficientCount0,
                                         uint64_t productBitOffset0,
@@ -4442,7 +4374,7 @@ NormalizeB16ResidueForTile(cooperative_groups::grid_group &grid,
                            cooperative_groups::thread_block &block,
                            DebugGlobalCount<SharkFloatParams> *SharkRestrict debugCombo,
                            const uint64_t *SharkRestrict spectrum,
-                           const SharkNTT::RootTables &roots,
+                           const HpShark::NTT::RootTables &roots,
                            uint32_t coefficientCount,
                            uint64_t firstCoefficient,
                            uint64_t lastCoefficient,
@@ -4454,8 +4386,7 @@ NormalizeB16ResidueForTile(cooperative_groups::grid_group &grid,
     if (index < firstCoefficient || index > lastCoefficient || index >= coefficientCount)
         return 0;
     if constexpr (Mode == AlignedUnpackMode::NormalizedMontgomery)
-        return NTT::MontgomeryMul<SharkFloatParams>(
-            grid, block, debugCombo, spectrum[index], roots.Ninv);
+        return MontgomeryMul<SharkFloatParams>(grid, block, debugCombo, spectrum[index], roots.Ninv);
     return spectrum[index];
 }
 
@@ -4475,7 +4406,7 @@ SignedB16ShiftPieces(uint64_t residue,
     }
 
     const bool negative = residue > halfPrime;
-    const uint64_t magnitude = negative ? SharkNTT::MagicPrime - residue : residue;
+    const uint64_t magnitude = negative ? HpShark::NTT::MagicPrime - residue : residue;
     const uint32_t magnitudeHigh = static_cast<uint32_t>(magnitude >> 32u);
     const uint32_t value0 = static_cast<uint32_t>(magnitude << shift);
     const uint32_t value1 =
@@ -4492,8 +4423,8 @@ UnpackAlignedResiduesToSignedLimbsB16(cooperative_groups::grid_group &grid,
                                       cooperative_groups::thread_block &block,
                                       DebugGlobalCount<SharkFloatParams> *SharkRestrict debugCombo,
                                       const uint64_t *SharkRestrict spectrum,
-                                      const SharkNTT::Plan &plan,
-                                      const SharkNTT::RootTables &roots,
+                                      const HpShark::NTT::Plan &plan,
+                                      const HpShark::NTT::RootTables &roots,
                                       uint32_t coefficientCount,
                                       uint64_t productBitOffset,
                                       const HpSharkFloat<SharkFloatParams> *SharkRestrict linearValue,
@@ -4502,7 +4433,7 @@ UnpackAlignedResiduesToSignedLimbsB16(cooperative_groups::grid_group &grid,
                                       int64_t *SharkRestrict limbs,
                                       uint32_t limbCount)
 {
-    MattsCudaAssert(plan.b == 16);
+    HpShark::OrbitArithmetic::MattsCudaAssert(plan.b == 16);
     constexpr uint32_t WarpSize = 32u;
     constexpr unsigned FullWarpMask = 0xFFFF'FFFFu;
     const uint32_t threadIndex = block.thread_index().x;
@@ -4515,7 +4446,7 @@ UnpackAlignedResiduesToSignedLimbsB16(cooperative_groups::grid_group &grid,
     const uint32_t tileCount = (limbCount + WarpSize - 1u) / WarpSize;
     const int64_t productLimbOffset = static_cast<int64_t>(productBitOffset >> 5u);
     const uint32_t productResidualBitOffset = static_cast<uint32_t>(productBitOffset & 31ull);
-    const uint64_t halfPrime = (SharkNTT::MagicPrime - 1ull) >> 1;
+    const uint64_t halfPrime = (HpShark::NTT::MagicPrime - 1ull) >> 1;
 
     for (uint32_t tileIndex = globalWarpIndex; tileIndex < tileCount; tileIndex += gridWarpCount) {
         const uint32_t limbBegin = tileIndex * WarpSize;
@@ -4753,8 +4684,8 @@ InverseAlignedSpectraToSignedLimbsBatch(cooperative_groups::grid_group &grid,
                                         uint64_t *SharkRestrict sharedData,
                                         DebugGlobalCount<SharkFloatParams> *SharkRestrict debugCombo,
                                         DebugState<SharkFloatParams> *SharkRestrict debugStates,
-                                        const SharkNTT::Plan &plan,
-                                        SharkNTT::RootTables &roots,
+                                        const HpShark::NTT::Plan &plan,
+                                        HpShark::NTT::RootTables &roots,
                                         uint32_t limbCount,
                                         uint64_t *SharkRestrict spectrum0,
                                         uint32_t coefficientCount0,
@@ -4816,8 +4747,8 @@ InverseAlignedSpectraToSignedLimbsBatch(cooperative_groups::grid_group &grid,
                                         uint64_t *SharkRestrict sharedData,
                                         DebugGlobalCount<SharkFloatParams> *SharkRestrict debugCombo,
                                         DebugState<SharkFloatParams> *SharkRestrict debugStates,
-                                        const SharkNTT::Plan &plan,
-                                        SharkNTT::RootTables &roots,
+                                        const HpShark::NTT::Plan &plan,
+                                        HpShark::NTT::RootTables &roots,
                                         uint32_t limbCount,
                                         uint64_t *SharkRestrict spectrum0,
                                         uint32_t coefficientCount0,
@@ -4966,14 +4897,14 @@ static __device__ uint32_t
 MakeCarryPrefixLookbackToken(uint32_t part, uint32_t batch, uint32_t batchCount)
 {
     const uint64_t token = static_cast<uint64_t>(part) * batchCount + batch;
-    MattsCudaAssert(token < (1ull << CarryPrefixLookbackTokenBits));
+    HpShark::OrbitArithmetic::MattsCudaAssert(token < (1ull << CarryPrefixLookbackTokenBits));
     return static_cast<uint32_t>(token);
 }
 
 static __device__ uint32_t
 PackCarryPrefixLookbackStatus(uint32_t token, CarryPrefixLookbackStatus status)
 {
-    MattsCudaAssert(token < (1u << CarryPrefixLookbackTokenBits));
+    HpShark::OrbitArithmetic::MattsCudaAssert(token < (1u << CarryPrefixLookbackTokenBits));
     return (token << 2u) | static_cast<uint32_t>(status);
 }
 
@@ -4992,24 +4923,26 @@ MakeSignedCarryPrefixByte(int64_t limb)
     constexpr int64_t Base = 1ll << 32;
     const int32_t carryAtMin = CarryOutForSignedLimb(limb, CarryPrefixMin);
     const int32_t carryAtMax = CarryOutForSignedLimb(limb, CarryPrefixMax);
-    MattsCudaAssert(carryAtMin >= CarryPrefixMin && carryAtMin <= CarryPrefixMax);
-    MattsCudaAssert(carryAtMax >= CarryPrefixMin && carryAtMax <= CarryPrefixMax);
+    HpShark::OrbitArithmetic::MattsCudaAssert(carryAtMin >= CarryPrefixMin &&
+                                              carryAtMin <= CarryPrefixMax);
+    HpShark::OrbitArithmetic::MattsCudaAssert(carryAtMax >= CarryPrefixMin &&
+                                              carryAtMax <= CarryPrefixMax);
 
     const uint32_t output = static_cast<uint32_t>(carryAtMin - CarryPrefixMin);
     if (carryAtMin == carryAtMax)
         return output;
 
-    MattsCudaAssert(carryAtMax == carryAtMin + 1);
+    HpShark::OrbitArithmetic::MattsCudaAssert(carryAtMax == carryAtMin + 1);
     const int64_t transitionCarry = (static_cast<int64_t>(carryAtMin) + 1) * Base - limb;
     const uint32_t threshold = static_cast<uint32_t>(transitionCarry - CarryPrefixMin);
-    MattsCudaAssert(threshold >= 1u && threshold < CarryPrefixStateCount);
+    HpShark::OrbitArithmetic::MattsCudaAssert(threshold >= 1u && threshold < CarryPrefixStateCount);
     return output | (threshold << 4u);
 }
 
 static __device__ uint32_t
 ApplyCarryPrefixByte(uint32_t transform, int32_t carry)
 {
-    MattsCudaAssert(carry >= CarryPrefixMin && carry <= CarryPrefixMax);
+    HpShark::OrbitArithmetic::MattsCudaAssert(carry >= CarryPrefixMin && carry <= CarryPrefixMax);
     if (transform == 0xFFu)
         return static_cast<uint32_t>(carry - CarryPrefixMin);
 
@@ -5115,29 +5048,29 @@ constexpr uint32_t MatrixDiagonalCacheForwardOffsetWordsFourWay = 10240u;
 constexpr uint32_t MatrixDiagonalCacheInverseOffsetWordsFourWay =
     MatrixDiagonalCacheForwardOffsetWordsFourWay + MatrixDiagonalCacheEntriesFourWay;
 
-template <NTT::Multiway Mode>
+template <Multiway Mode>
 constexpr uint32_t
 MatrixDiagonalCacheEntries()
 {
-    if constexpr (Mode == NTT::Multiway::FourWay)
+    if constexpr (Mode == Multiway::FourWay)
         return MatrixDiagonalCacheEntriesFourWay;
     return MatrixDiagonalCacheEntriesTwoWay;
 }
 
-template <NTT::Multiway Mode>
+template <Multiway Mode>
 constexpr uint32_t
 MatrixDiagonalCacheForwardOffsetWords()
 {
-    if constexpr (Mode == NTT::Multiway::FourWay)
+    if constexpr (Mode == Multiway::FourWay)
         return MatrixDiagonalCacheForwardOffsetWordsFourWay;
     return MatrixDiagonalCacheForwardOffsetWordsTwoWay;
 }
 
-template <NTT::Multiway Mode>
+template <Multiway Mode>
 constexpr uint32_t
 MatrixDiagonalCacheInverseOffsetWords()
 {
-    if constexpr (Mode == NTT::Multiway::FourWay)
+    if constexpr (Mode == Multiway::FourWay)
         return MatrixDiagonalCacheInverseOffsetWordsFourWay;
     return MatrixDiagonalCacheInverseOffsetWordsTwoWay;
 }
@@ -5157,14 +5090,14 @@ static_assert((MatrixDiagonalCacheInverseOffsetWordsFourWay + MatrixDiagonalCach
                   sizeof(uint64_t) <=
               96u * 1024u);
 
-template <NTT::Multiway Mode>
+template <Multiway Mode>
 static __device__ SharkForceInlineReleaseOnly uint32_t
 MatrixRootCacheOffsetForSharedMemory(uint32_t sharedMemoryBytes)
 {
-    static_assert(Mode == NTT::Multiway::TwoWay || Mode == NTT::Multiway::FourWay);
+    static_assert(Mode == Multiway::TwoWay || Mode == Multiway::FourWay);
     // Two streams fit below the original cache offset even for a 2048-coefficient row.
     // Keep their cache address constant; only the four-stream layout needs relocation.
-    if constexpr (Mode == NTT::Multiway::TwoWay)
+    if constexpr (Mode == Multiway::TwoWay)
         return MatrixRootCacheOffsetWords;
     else
         return sharedMemoryBytes >= 96u * 1024u ? MatrixRootCacheOffsetWords96
@@ -5195,7 +5128,7 @@ LoadMatrixRootFactor(const uint64_t *SharkRestrict twiddles, int32_t stage, uint
     const uint32_t halfSpan = 1u << (static_cast<uint32_t>(stage) - 1u);
     uint64_t result = twiddles[halfSpan - 1u + (index & (halfSpan - 1u))];
     if ((index & halfSpan) != 0u)
-        result = NTT::SubP(0ull, result);
+        result = SubP(0ull, result);
     return result;
 }
 
@@ -5203,7 +5136,7 @@ static __device__ SharkForceInlineReleaseOnly uint64_t
 PrepareMatrixRootCache(cooperative_groups::thread_block &block,
                        uint64_t *SharkRestrict sharedData,
                        uint32_t rootCacheOffsetWords,
-                       const SharkNTT::RootTables &roots,
+                       const HpShark::NTT::RootTables &roots,
                        uint32_t planSlot)
 {
     uint64_t *SharkRestrict const cache = sharedData + rootCacheOffsetWords;
@@ -5267,12 +5200,10 @@ MatrixForwardSharedButterfly(cooperative_groups::grid_group &grid,
     const uint64_t lowerReal = real[offset1];
     const uint64_t upperImag = imag[offset0];
     const uint64_t lowerImag = imag[offset1];
-    real[offset0] = NTT::AddP(upperReal, lowerReal);
-    real[offset1] =
-        NTT::MontgomeryMul(grid, block, debugCombo, NTT::SubP(upperReal, lowerReal), twiddle);
-    imag[offset0] = NTT::AddP(upperImag, lowerImag);
-    imag[offset1] =
-        NTT::MontgomeryMul(grid, block, debugCombo, NTT::SubP(upperImag, lowerImag), twiddle);
+    real[offset0] = AddP(upperReal, lowerReal);
+    real[offset1] = MontgomeryMul(grid, block, debugCombo, SubP(upperReal, lowerReal), twiddle);
+    imag[offset0] = AddP(upperImag, lowerImag);
+    imag[offset1] = MontgomeryMul(grid, block, debugCombo, SubP(upperImag, lowerImag), twiddle);
 }
 
 template <class SharkFloatParams>
@@ -5287,16 +5218,16 @@ MatrixInverseSharedButterfly(cooperative_groups::grid_group &grid,
                              uint64_t twiddle)
 {
     const uint64_t upperReal = real[offset0];
-    const uint64_t realProduct = NTT::MontgomeryMul(grid, block, debugCombo, real[offset1], twiddle);
+    const uint64_t realProduct = MontgomeryMul(grid, block, debugCombo, real[offset1], twiddle);
     const uint64_t upperImag = imag[offset0];
-    const uint64_t imagProduct = NTT::MontgomeryMul(grid, block, debugCombo, imag[offset1], twiddle);
-    real[offset0] = NTT::AddP(upperReal, realProduct);
-    real[offset1] = NTT::SubP(upperReal, realProduct);
-    imag[offset0] = NTT::AddP(upperImag, imagProduct);
-    imag[offset1] = NTT::SubP(upperImag, imagProduct);
+    const uint64_t imagProduct = MontgomeryMul(grid, block, debugCombo, imag[offset1], twiddle);
+    real[offset0] = AddP(upperReal, realProduct);
+    real[offset1] = SubP(upperReal, realProduct);
+    imag[offset0] = AddP(upperImag, imagProduct);
+    imag[offset1] = SubP(upperImag, imagProduct);
 }
 
-template <class SharkFloatParams, NTT::Multiway Mode>
+template <class SharkFloatParams, Multiway Mode>
 static __device__ SharkForceInlineReleaseOnly void
 MatrixForwardSharedStages(cooperative_groups::grid_group &grid,
                           cooperative_groups::thread_block &block,
@@ -5311,7 +5242,7 @@ MatrixForwardSharedStages(cooperative_groups::grid_group &grid,
                           uint32_t stages,
                           uint32_t lowestStageExclusive,
                           const uint64_t *SharkRestrict cachedTwiddles,
-                          const SharkNTT::RootTables &roots)
+                          const HpShark::NTT::RootTables &roots)
 {
     const uint32_t rank = block.thread_index().x;
     const uint32_t blockSize = block.size();
@@ -5337,7 +5268,7 @@ MatrixForwardSharedStages(cooperative_groups::grid_group &grid,
             const uint32_t rowBase = row * rowPitch;
             MatrixForwardSharedButterfly<SharkFloatParams>(
                 grid, block, debugCombo, real, imag, rowBase + index0, rowBase + index1, twiddle);
-            if constexpr (Mode == NTT::Multiway::FourWay) {
+            if constexpr (Mode == Multiway::FourWay) {
                 MatrixForwardSharedButterfly<SharkFloatParams>(grid,
                                                                block,
                                                                debugCombo,
@@ -5352,7 +5283,7 @@ MatrixForwardSharedStages(cooperative_groups::grid_group &grid,
     }
 }
 
-template <class SharkFloatParams, NTT::Multiway Mode>
+template <class SharkFloatParams, Multiway Mode>
 static __device__ SharkForceInlineReleaseOnly void
 MatrixForwardWarpLocalPair(cooperative_groups::grid_group &grid,
                            cooperative_groups::thread_block &block,
@@ -5380,12 +5311,12 @@ MatrixForwardWarpLocalPair(cooperative_groups::grid_group &grid,
     const uint32_t rowBits = CountTrailingZeros(warpsPerRow);
     const uint32_t rowMask = warpsPerRow - 1u;
     const uint32_t chunkCount = rowCount * warpsPerRow;
-    constexpr uint32_t streamPairCount = Mode == NTT::Multiway::FourWay ? 2u : 1u;
+    constexpr uint32_t streamPairCount = Mode == Multiway::FourWay ? 2u : 1u;
     const uint32_t totalChunks = chunkCount * streamPairCount;
     for (uint32_t chunk = warp; chunk < totalChunks; chunk += warpsPerBlock) {
         uint32_t streamPair = 0u;
         uint32_t streamChunk = chunk;
-        if constexpr (Mode == NTT::Multiway::FourWay) {
+        if constexpr (Mode == Multiway::FourWay) {
             streamPair = chunk & 1u;
             streamChunk = chunk >> 1u;
         }
@@ -5397,7 +5328,7 @@ MatrixForwardWarpLocalPair(cooperative_groups::grid_group &grid,
         const uint32_t lowerIndex = upperIndex + SubgroupSize;
         uint64_t *SharkRestrict streamA = dataA;
         uint64_t *SharkRestrict streamB = dataB;
-        if constexpr (Mode == NTT::Multiway::FourWay) {
+        if constexpr (Mode == Multiway::FourWay) {
             if (streamPair != 0u) {
                 streamA = dataC;
                 streamB = dataD;
@@ -5437,7 +5368,7 @@ MatrixForwardWarpLocalPair(cooperative_groups::grid_group &grid,
     }
 }
 
-template <class SharkFloatParams, NTT::Multiway Mode>
+template <class SharkFloatParams, Multiway Mode>
 static __device__ SharkForceInlineReleaseOnly void
 MatrixInverseWarpLocalPair(cooperative_groups::grid_group &grid,
                            cooperative_groups::thread_block &block,
@@ -5465,12 +5396,12 @@ MatrixInverseWarpLocalPair(cooperative_groups::grid_group &grid,
     const uint32_t rowBits = CountTrailingZeros(warpsPerRow);
     const uint32_t rowMask = warpsPerRow - 1u;
     const uint32_t chunkCount = rowCount * warpsPerRow;
-    constexpr uint32_t streamPairCount = Mode == NTT::Multiway::FourWay ? 2u : 1u;
+    constexpr uint32_t streamPairCount = Mode == Multiway::FourWay ? 2u : 1u;
     const uint32_t totalChunks = chunkCount * streamPairCount;
     for (uint32_t chunk = warp; chunk < totalChunks; chunk += warpsPerBlock) {
         uint32_t streamPair = 0u;
         uint32_t streamChunk = chunk;
-        if constexpr (Mode == NTT::Multiway::FourWay) {
+        if constexpr (Mode == Multiway::FourWay) {
             streamPair = chunk & 1u;
             streamChunk = chunk >> 1u;
         }
@@ -5484,7 +5415,7 @@ MatrixInverseWarpLocalPair(cooperative_groups::grid_group &grid,
         const uint64_t *SharkRestrict streamB = dataB;
         uint64_t *SharkRestrict outputA = dataA;
         uint64_t *SharkRestrict outputB = dataB;
-        if constexpr (Mode == NTT::Multiway::FourWay) {
+        if constexpr (Mode == Multiway::FourWay) {
             if (streamPair != 0u) {
                 streamA = dataC;
                 streamB = dataD;
@@ -5531,7 +5462,7 @@ MatrixInverseWarpLocalPair(cooperative_groups::grid_group &grid,
     }
 }
 
-template <class SharkFloatParams, NTT::Multiway Mode>
+template <class SharkFloatParams, Multiway Mode>
 static __device__ SharkForceInlineReleaseOnly void
 MatrixForwardLocal(cooperative_groups::grid_group &grid,
                    cooperative_groups::thread_block &block,
@@ -5545,7 +5476,7 @@ MatrixForwardLocal(cooperative_groups::grid_group &grid,
                    uint32_t length,
                    uint32_t stages,
                    const uint64_t *SharkRestrict rootCache,
-                   const SharkNTT::RootTables &roots)
+                   const HpShark::NTT::RootTables &roots)
 {
     const bool useWarpLocal = length >= 64u && stages > 5u;
     const uint32_t lowestStageExclusive = useWarpLocal ? 5u : 0u;
@@ -5580,7 +5511,7 @@ MatrixForwardLocal(cooperative_groups::grid_group &grid,
     }
 }
 
-template <class SharkFloatParams, NTT::Multiway Mode>
+template <class SharkFloatParams, Multiway Mode>
 static __device__ SharkForceInlineReleaseOnly void
 MatrixInverseSharedStages(cooperative_groups::grid_group &grid,
                           cooperative_groups::thread_block &block,
@@ -5595,7 +5526,7 @@ MatrixInverseSharedStages(cooperative_groups::grid_group &grid,
                           uint32_t stages,
                           uint32_t firstStage,
                           const uint64_t *SharkRestrict cachedTwiddles,
-                          const SharkNTT::RootTables &roots)
+                          const HpShark::NTT::RootTables &roots)
 {
     const uint32_t rank = block.thread_index().x;
     const uint32_t blockSize = block.size();
@@ -5621,7 +5552,7 @@ MatrixInverseSharedStages(cooperative_groups::grid_group &grid,
             const uint64_t twiddle = stageTwiddles[twiddleOffset + j];
             MatrixInverseSharedButterfly<SharkFloatParams>(
                 grid, block, debugCombo, real, imag, rowBase + index0, rowBase + index1, twiddle);
-            if constexpr (Mode == NTT::Multiway::FourWay) {
+            if constexpr (Mode == Multiway::FourWay) {
                 MatrixInverseSharedButterfly<SharkFloatParams>(grid,
                                                                block,
                                                                debugCombo,
@@ -5636,7 +5567,7 @@ MatrixInverseSharedStages(cooperative_groups::grid_group &grid,
     }
 }
 
-template <class SharkFloatParams, NTT::Multiway Mode>
+template <class SharkFloatParams, Multiway Mode>
 static __device__ SharkForceInlineReleaseOnly void
 MatrixInverseLocal(cooperative_groups::grid_group &grid,
                    cooperative_groups::thread_block &block,
@@ -5650,7 +5581,7 @@ MatrixInverseLocal(cooperative_groups::grid_group &grid,
                    uint32_t length,
                    uint32_t stages,
                    const uint64_t *SharkRestrict rootCache,
-                   const SharkNTT::RootTables &roots)
+                   const HpShark::NTT::RootTables &roots)
 {
     const bool useWarpLocal = length >= 64u && stages > 5u;
     if (useWarpLocal) {
@@ -5718,21 +5649,20 @@ MatrixDiagonalTwiddle(cooperative_groups::grid_group &grid,
     const uint32_t factor0Index = scaledExponent & (MatrixRootFactorEntries - 1u);
     uint64_t twiddle = factors[MatrixRootCacheIndex(0u, factor0Index)];
     if (activeStage > 8u) {
-        twiddle = NTT::MontgomeryMul(grid,
-                                     block,
-                                     debugCombo,
-                                     twiddle,
-                                     factors[MatrixRootFactorEntries +
-                                             ((scaledExponent >> 8u) & (MatrixRootFactorEntries - 1u))]);
+        twiddle = MontgomeryMul(grid,
+                                block,
+                                debugCombo,
+                                twiddle,
+                                factors[MatrixRootFactorEntries +
+                                        ((scaledExponent >> 8u) & (MatrixRootFactorEntries - 1u))]);
     }
     if (activeStage > 16u) {
-        twiddle =
-            NTT::MontgomeryMul(grid,
-                               block,
-                               debugCombo,
-                               twiddle,
-                               factors[2u * MatrixRootFactorEntries +
-                                       ((scaledExponent >> 16u) & (MatrixRootFactorEntries - 1u))]);
+        twiddle = MontgomeryMul(grid,
+                                block,
+                                debugCombo,
+                                twiddle,
+                                factors[2u * MatrixRootFactorEntries +
+                                        ((scaledExponent >> 16u) & (MatrixRootFactorEntries - 1u))]);
     }
     // LoadMatrixRootFactor extends each half-circle stage table to the full root
     // circle, so the upper (sign) half of the exponent is already encoded above;
@@ -5740,7 +5670,7 @@ MatrixDiagonalTwiddle(cooperative_groups::grid_group &grid,
     return twiddle;
 }
 
-template <class SharkFloatParams, NTT::Multiway Mode>
+template <class SharkFloatParams, Multiway Mode>
 static __device__ SharkForceInlineReleaseOnly void
 MatrixApplyDiagonal(cooperative_groups::grid_group &grid,
                     cooperative_groups::thread_block &block,
@@ -5759,7 +5689,7 @@ MatrixApplyDiagonal(cooperative_groups::grid_group &grid,
                     uint32_t coordinateOffset,
                     bool reverseCoordinate,
                     bool inverse,
-                    const SharkNTT::RootTables &roots)
+                    const HpShark::NTT::RootTables &roots)
 {
     const uint32_t rank = block.thread_index().x;
     const uint32_t blockSize = block.size();
@@ -5779,13 +5709,13 @@ MatrixApplyDiagonal(cooperative_groups::grid_group &grid,
         const uint64_t exponent = static_cast<uint64_t>(fixedIndex) * coordinate;
         const uint64_t twiddle = MatrixDiagonalTwiddle(
             grid, block, debugCombo, rootCache, activeStage, spanStage, exponent, inverse);
-        real[index] = NTT::MontgomeryMul(grid, block, debugCombo, real[index], twiddle);
-        imag[index] = NTT::MontgomeryMul(grid, block, debugCombo, imag[index], twiddle);
-        if constexpr (Mode == NTT::Multiway::FourWay) {
+        real[index] = MontgomeryMul(grid, block, debugCombo, real[index], twiddle);
+        imag[index] = MontgomeryMul(grid, block, debugCombo, imag[index], twiddle);
+        if constexpr (Mode == Multiway::FourWay) {
             derivativeReal[index] =
-                NTT::MontgomeryMul(grid, block, debugCombo, derivativeReal[index], twiddle);
+                MontgomeryMul(grid, block, debugCombo, derivativeReal[index], twiddle);
             derivativeImag[index] =
-                NTT::MontgomeryMul(grid, block, debugCombo, derivativeImag[index], twiddle);
+                MontgomeryMul(grid, block, debugCombo, derivativeImag[index], twiddle);
         }
     }
     block.sync();
@@ -5797,16 +5727,16 @@ MatrixReverseBits(uint32_t value, uint32_t bits)
     return bits == 0u ? 0u : __brev(value) >> (32u - bits);
 }
 
-template <NTT::Multiway Mode>
+template <Multiway Mode>
 static __device__ SharkForceInlineReleaseOnly uint32_t
 MatrixRowsPerTile(uint32_t length)
 {
-    if constexpr (Mode == NTT::Multiway::FourWay)
+    if constexpr (Mode == Multiway::FourWay)
         return length <= 256u ? 2u : 1u;
     return length <= 1024u ? 2u : 1u;
 }
 
-template <NTT::Multiway Mode>
+template <Multiway Mode>
 static __device__ SharkForceInlineReleaseOnly uint32_t
 MatrixDimensionCount(uint32_t stages, uint32_t bitsPerDimension)
 {
@@ -5814,13 +5744,13 @@ MatrixDimensionCount(uint32_t stages, uint32_t bitsPerDimension)
     return stages == 0u ? 1u : (stages + bitsPerDimension - 1u) / bitsPerDimension;
 }
 
-template <NTT::Multiway Mode>
+template <Multiway Mode>
 static __device__ SharkForceInlineReleaseOnly uint32_t
 MatrixDimensionBitsPerDimension(uint32_t sharedMemoryBytes)
 {
-    if constexpr (Mode == NTT::Multiway::FourWay)
+    if constexpr (Mode == Multiway::FourWay)
         return sharedMemoryBytes >= 96u * 1024u ? 11u : 10u;
-    return HpShark::TwoWayMatrix::DimensionBits;
+    return HpShark::NTT::TwoWayMatrix::DimensionBits;
 }
 
 static __device__ SharkForceInlineReleaseOnly uint32_t
@@ -5841,7 +5771,7 @@ MatrixDimensionPrefixBits(uint32_t stages, uint32_t dimensionCount, uint32_t dim
     return dimension * baseBits + (dimension > smallDimensions ? dimension - smallDimensions : 0u);
 }
 
-template <NTT::Multiway Mode>
+template <Multiway Mode>
 static __device__ SharkForceInlineReleaseOnly bool
 PreferReversedMatrixSplit(uint32_t activeN, uint32_t stages, uint32_t dimensionCount)
 {
@@ -5860,7 +5790,7 @@ PreferReversedMatrixSplit(uint32_t activeN, uint32_t stages, uint32_t dimensionC
     return waves(stages / 2u + 1u) < waves(stages / 2u);
 }
 
-template <NTT::Multiway Mode>
+template <Multiway Mode>
 static __device__ SharkForceInlineReleaseOnly bool
 MatrixDiagonalCacheEligible(uint32_t sharedMemoryBytes,
                             uint32_t activeN,
@@ -5891,14 +5821,14 @@ MatrixDiagonalCacheEligible(uint32_t sharedMemoryBytes,
            static_cast<uint64_t>(centerRowsPerTile) * centerF <= capacity;
 }
 
-template <NTT::Multiway Mode>
+template <Multiway Mode>
 static __device__ SharkForceInlineReleaseOnly void
 PrepareMatrixDiagonalCache(cooperative_groups::thread_block &block,
                            uint64_t *SharkRestrict sharedData,
                            uint32_t activeN,
                            uint32_t stages,
                            uint32_t dimensionCount,
-                           const SharkNTT::RootTables &roots)
+                           const HpShark::NTT::RootTables &roots)
 {
     const uint32_t rank = block.thread_index().x;
     const uint32_t blockSize = block.size();
@@ -5952,4 +5882,4 @@ PrepareMatrixDiagonalCache(cooperative_groups::thread_block &block,
     }
 }
 
-} // namespace OrbitArithmetic
+} // namespace HpShark::NTT

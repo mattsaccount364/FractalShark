@@ -1,7 +1,7 @@
-#include "ColumnSession_cu.h"
-#include "KernelHpSharkNewton_cu.h"
+#include "DirectConvolutionSession_cu.h"
+#include "OrbitRecurrence_cu.h"
 
-namespace HpShark::Columns {
+namespace HpShark::DirectConvolution {
 template <class P>
 __global__ void
 Newton(Endpoint<P> *state, Workspace *work, int active, int count)
@@ -16,7 +16,7 @@ Newton(Endpoint<P> *state, Workspace *work, int active, int count)
     for (int step = 0; step < count; ++step) {
         auto &slot = step & 1 ? work->Odd : work->Even;
         if (leader)
-            OrbitArithmetic::NewtonDetail::UpdateD2<P>(state);
+            HpShark::OrbitArithmetic::UpdateD2<P>(state);
         Capture<P>(*state, slot, active);
         grid.sync();
         const int required = step + 1 == count ? int(P::GlobalNumUint32) : active;
@@ -26,10 +26,10 @@ Newton(Endpoint<P> *state, Workspace *work, int active, int count)
     }
 }
 
-} // namespace HpShark::Columns
+} // namespace HpShark::DirectConvolution
 
-template class HpShark::Columns::Session<SharkParamsNR1>;
-template class HpShark::Columns::Session<SharkParamsNR2>;
-template class HpShark::Columns::Session<SharkParamsNR3>;
-template class HpShark::Columns::Session<SharkParamsNR4>;
-template class HpShark::Columns::Session<SharkParamsNR5>;
+template class HpShark::DirectConvolution::Session<SharkParamsNR1>;
+template class HpShark::DirectConvolution::Session<SharkParamsNR2>;
+template class HpShark::DirectConvolution::Session<SharkParamsNR3>;
+template class HpShark::DirectConvolution::Session<SharkParamsNR4>;
+template class HpShark::DirectConvolution::Session<SharkParamsNR5>;

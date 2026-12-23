@@ -3,6 +3,7 @@
 
 #include "stdafx.h"
 #include "PortableCommandHandlers.h"
+#include "RefOrbitBackendPolicy.h"
 #include <utility>
 
 #include "AlgCmds.h"
@@ -91,6 +92,15 @@ PortableCommandHandlers::ExecuteCommand(FractalCommand cmd)
     // Algorithm-selection commands first; they all share OnSetAlgorithm.
     if (const auto *alg = TryFindAlgForCommand(cmd); alg != nullptr) {
         OnSetAlgorithm(*alg);
+        return;
+    }
+
+    // A backend change applies to the next render. Queue it with the
+    // other mutations to avoid racing an in-flight reference calculation.
+    if (const auto backend = RefOrbitBackendPolicy::FromCommand(cmd)) {
+        GetFractal().EnqueueMutation(
+            std::string("set reference orbit ") + RefOrbitBackendPolicy::DisplayName(*backend),
+            [selected = *backend](Fractal &f) { f.SetPerturbationAlg(selected); });
         return;
     }
 
@@ -328,53 +338,6 @@ PortableCommandHandlers::ExecuteCommand(FractalCommand cmd)
             return;
         case FractalCommand::PerturbClearHigh:
             OnPerturbClearHigh();
-            return;
-        case FractalCommand::PerturbationAuto:
-            OnPerturbationAuto();
-            return;
-        case FractalCommand::PerturbationSinglethread:
-            OnPerturbationSinglethread();
-            return;
-        case FractalCommand::PerturbationMultithread:
-            OnPerturbationMultithread();
-            return;
-        case FractalCommand::PerturbationSinglethreadPeriodicity:
-            OnPerturbationSinglethreadPeriodicity();
-            return;
-        case FractalCommand::PerturbationMultithread2Periodicity:
-            OnPerturbationMultithread2Periodicity();
-            return;
-        case FractalCommand::PerturbationMultithread9KaratsubaPeriodicity:
-            OnPerturbationMultithread9KaratsubaPeriodicity();
-            return;
-        case FractalCommand::PerturbationMultithread9KaratsubaDynamicPrecision:
-            OnPerturbationMultithread9KaratsubaDynamicPrecision();
-            return;
-        case FractalCommand::PerturbationMultithread2PeriodicityPerturbMthighStmed:
-            OnPerturbationMt2PerturbMthighStmed();
-            return;
-        case FractalCommand::PerturbationMultithread2PeriodicityPerturbMthighMtmed1:
-            OnPerturbationMt2PerturbMthighMtmed1();
-            return;
-        case FractalCommand::PerturbationMultithread2PeriodicityPerturbMthighMtmed2:
-            OnPerturbationMt2PerturbMthighMtmed2();
-            return;
-        case FractalCommand::PerturbationMultithread2PeriodicityPerturbMthighMtmed3:
-            OnPerturbationMt2PerturbMthighMtmed3();
-            return;
-        case FractalCommand::PerturbationMultithread2PeriodicityPerturbMthighMtmed4:
-            OnPerturbationMt2PerturbMthighMtmed4();
-            return;
-        case FractalCommand::PerturbationMultithread5Periodicity:
-            OnPerturbationMultithread5Periodicity();
-            return;
-        case FractalCommand::PerturbationGpuDirect:
-            GetFractal().EnqueueMutation("use direct GPU reference orbit", [](Fractal &f) {
-                f.SetPerturbationAlg(RefOrbitCalc::PerturbationAlg::GpuDirect);
-            });
-            return;
-        case FractalCommand::PerturbationGpu:
-            OnPerturbationGpu();
             return;
         case FractalCommand::PerturbationLoad:
             OnPerturbationLoad();
@@ -1045,118 +1008,6 @@ PortableCommandHandlers::OnPerturbClearHigh()
 {
     GetFractal().EnqueueMutation("clear high perturbation results", [](Fractal &f) {
         f.ClearPerturbationResults(RefOrbitCalc::PerturbationResultType::HighRes);
-    });
-}
-
-void
-PortableCommandHandlers::OnPerturbationAuto()
-{
-    GetFractal().EnqueueMutation("set perturbation algorithm auto", [](Fractal &f) {
-        f.SetPerturbationAlg(RefOrbitCalc::PerturbationAlg::Auto);
-    });
-}
-
-void
-PortableCommandHandlers::OnPerturbationSinglethread()
-{
-    GetFractal().EnqueueMutation("set perturbation algorithm single-threaded", [](Fractal &f) {
-        f.SetPerturbationAlg(RefOrbitCalc::PerturbationAlg::ST);
-    });
-}
-
-void
-PortableCommandHandlers::OnPerturbationMultithread()
-{
-    GetFractal().EnqueueMutation("set perturbation algorithm multithreaded", [](Fractal &f) {
-        f.SetPerturbationAlg(RefOrbitCalc::PerturbationAlg::MT);
-    });
-}
-
-void
-PortableCommandHandlers::OnPerturbationSinglethreadPeriodicity()
-{
-    GetFractal().EnqueueMutation("set perturbation algorithm ST periodicity", [](Fractal &f) {
-        f.SetPerturbationAlg(RefOrbitCalc::PerturbationAlg::STPeriodicity);
-    });
-}
-
-void
-PortableCommandHandlers::OnPerturbationMultithread9KaratsubaPeriodicity()
-{
-    GetFractal().EnqueueCommand("set perturbation algorithm MT9 Karatsuba periodicity", [](Fractal &f) {
-        f.SetPerturbationAlg(RefOrbitCalc::PerturbationAlg::MTPeriodicity9Karatsuba);
-    });
-}
-
-void
-PortableCommandHandlers::OnPerturbationMultithread9KaratsubaDynamicPrecision()
-{
-    GetFractal().EnqueueCommand("set perturbation algorithm MT9 dynamic precision", [](Fractal &f) {
-        f.SetPerturbationAlg(RefOrbitCalc::PerturbationAlg::MTPeriodicity9KaratsubaDynamicPrecision);
-    });
-}
-
-void
-PortableCommandHandlers::OnPerturbationMultithread2Periodicity()
-{
-    GetFractal().EnqueueMutation("set perturbation algorithm MT periodicity", [](Fractal &f) {
-        f.SetPerturbationAlg(RefOrbitCalc::PerturbationAlg::MTPeriodicity3);
-    });
-}
-
-void
-PortableCommandHandlers::OnPerturbationMt2PerturbMthighStmed()
-{
-    GetFractal().EnqueueMutation("set perturbation algorithm MT high ST medium", [](Fractal &f) {
-        f.SetPerturbationAlg(RefOrbitCalc::PerturbationAlg::MTPeriodicity3PerturbMTHighSTMed);
-    });
-}
-
-void
-PortableCommandHandlers::OnPerturbationMt2PerturbMthighMtmed1()
-{
-    GetFractal().EnqueueMutation("set perturbation algorithm MT high MT medium 1", [](Fractal &f) {
-        f.SetPerturbationAlg(RefOrbitCalc::PerturbationAlg::MTPeriodicity3PerturbMTHighMTMed1);
-    });
-}
-
-void
-PortableCommandHandlers::OnPerturbationMt2PerturbMthighMtmed2()
-{
-    GetFractal().EnqueueMutation("set perturbation algorithm MT high MT medium 2", [](Fractal &f) {
-        f.SetPerturbationAlg(RefOrbitCalc::PerturbationAlg::MTPeriodicity3PerturbMTHighMTMed2);
-    });
-}
-
-void
-PortableCommandHandlers::OnPerturbationMt2PerturbMthighMtmed3()
-{
-    GetFractal().EnqueueMutation("set perturbation algorithm MT high MT medium 3", [](Fractal &f) {
-        f.SetPerturbationAlg(RefOrbitCalc::PerturbationAlg::MTPeriodicity3PerturbMTHighMTMed3);
-    });
-}
-
-void
-PortableCommandHandlers::OnPerturbationMt2PerturbMthighMtmed4()
-{
-    GetFractal().EnqueueMutation("set perturbation algorithm MT high MT medium 4", [](Fractal &f) {
-        f.SetPerturbationAlg(RefOrbitCalc::PerturbationAlg::MTPeriodicity3PerturbMTHighMTMed4);
-    });
-}
-
-void
-PortableCommandHandlers::OnPerturbationMultithread5Periodicity()
-{
-    GetFractal().EnqueueMutation("set perturbation algorithm MT periodicity 5", [](Fractal &f) {
-        f.SetPerturbationAlg(RefOrbitCalc::PerturbationAlg::MTPeriodicity5);
-    });
-}
-
-void
-PortableCommandHandlers::OnPerturbationGpu()
-{
-    GetFractal().EnqueueMutation("use NTT GPU reference orbit", [](Fractal &f) {
-        f.SetPerturbationAlg(RefOrbitCalc::PerturbationAlg::GPU);
     });
 }
 

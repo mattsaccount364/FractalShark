@@ -571,86 +571,53 @@ static const ::FractalShark::Node menu[] = {
                               ::FractalShark::FractalCommand::Iterations64Bit,
                               ::FractalShark::RadioGroup::IterationsWidth)),
 
-    FS_POPUP(L"Perturbation",
-             ::FractalShark::Rule::Always,
-             /*adornment*/ ::FractalShark::RadioGroup::PerturbationMode,
+    FS_POPUP(
+        L"Reference Orbit",
+        ::FractalShark::Rule::Always,
+        /*adornment*/ ::FractalShark::RadioGroup::PerturbationMode,
 
-             ::FractalShark::Item(L"Override Reference Orbit Precision…",
-                                  ::FractalShark::FractalCommand::OverrideReferenceOrbitPrecision),
-             ::FractalShark::Sep(),
+        ::FractalShark::Item(L"Override Reference Orbit Precision…",
+                             ::FractalShark::FractalCommand::OverrideReferenceOrbitPrecision),
+        ::FractalShark::Sep(),
 
-             ::FractalShark::Item(L"Clear Perturbation References - All",
-                                  ::FractalShark::FractalCommand::PerturbClearAll),
-             ::FractalShark::Item(L"Clear Perturbation References - Med",
-                                  ::FractalShark::FractalCommand::PerturbClearMed),
-             ::FractalShark::Item(L"Clear Perturbation References - High",
-                                  ::FractalShark::FractalCommand::PerturbClearHigh),
+        ::FractalShark::Item(L"Clear Perturbation References - All",
+                             ::FractalShark::FractalCommand::PerturbClearAll),
+        ::FractalShark::Item(L"Clear Perturbation References - Med",
+                             ::FractalShark::FractalCommand::PerturbClearMed),
+        ::FractalShark::Item(L"Clear Perturbation References - High",
+                             ::FractalShark::FractalCommand::PerturbClearHigh),
 
-             ::FractalShark::Sep(),
+        ::FractalShark::Sep(),
 
-             ::FractalShark::Radio(L"Auto (default)",
-                                   ::FractalShark::FractalCommand::PerturbationAuto,
-                                   ::FractalShark::RadioGroup::PerturbationMode),
-             ::FractalShark::Radio(L"Single Thread (ST)",
-                                   ::FractalShark::FractalCommand::PerturbationSinglethread,
-                                   ::FractalShark::RadioGroup::PerturbationMode),
-             ::FractalShark::Radio(L"Multi Thread (MT)",
-                                   ::FractalShark::FractalCommand::PerturbationMultithread,
-                                   ::FractalShark::RadioGroup::PerturbationMode),
-             ::FractalShark::Radio(L"ST + Periodicity",
-                                   ::FractalShark::FractalCommand::PerturbationSinglethreadPeriodicity,
-                                   ::FractalShark::RadioGroup::PerturbationMode),
-             ::FractalShark::Radio(L"MT3 + Periodicity",
-                                   ::FractalShark::FractalCommand::PerturbationMultithread2Periodicity,
-                                   ::FractalShark::RadioGroup::PerturbationMode),
-             ::FractalShark::Radio(
-                 L"MT9 + Periodicity + Karatsuba",
-                 ::FractalShark::FractalCommand::PerturbationMultithread9KaratsubaPeriodicity,
-                 ::FractalShark::RadioGroup::PerturbationMode),
-             ::FractalShark::Radio(
-                 L"MT9 + Periodicity + Karatsuba + Dynamic Precision",
-                 ::FractalShark::FractalCommand::PerturbationMultithread9KaratsubaDynamicPrecision,
-                 ::FractalShark::RadioGroup::PerturbationMode),
-             ::FractalShark::Radio(
-                 L"MT3 + Periodicity + Perturb ST",
-                 ::FractalShark::FractalCommand::PerturbationMultithread2PeriodicityPerturbMthighStmed,
-                 ::FractalShark::RadioGroup::PerturbationMode),
-             ::FractalShark::Radio(
-                 L"MT3 + Periodicity + Perturb MT v1",
-                 ::FractalShark::FractalCommand::PerturbationMultithread2PeriodicityPerturbMthighMtmed1,
-                 ::FractalShark::RadioGroup::PerturbationMode),
-             ::FractalShark::Radio(
-                 L"MT3 + Periodicity + Perturb MT v2",
-                 ::FractalShark::FractalCommand::PerturbationMultithread2PeriodicityPerturbMthighMtmed2,
-                 ::FractalShark::RadioGroup::PerturbationMode),
-             ::FractalShark::Radio(
-                 L"MT3 + Periodicity + Perturb MT v3",
-                 ::FractalShark::FractalCommand::PerturbationMultithread2PeriodicityPerturbMthighMtmed3,
-                 ::FractalShark::RadioGroup::PerturbationMode),
-             ::FractalShark::Radio(
-                 L"MT3 + Periodicity + Perturb MT v4 (broken)",
-                 ::FractalShark::FractalCommand::PerturbationMultithread2PeriodicityPerturbMthighMtmed4,
-                 ::FractalShark::RadioGroup::PerturbationMode),
+        ::FractalShark::ReferenceOrbitChoice(::FractalShark::RefOrbitBackend::Auto),
+        ::FractalShark::ReferenceOrbitChoice(::FractalShark::RefOrbitBackend::ST),
+        ::FractalShark::ReferenceOrbitChoice(::FractalShark::RefOrbitBackend::MT),
+        ::FractalShark::ReferenceOrbitChoice(::FractalShark::RefOrbitBackend::STPeriodicity),
+        ::FractalShark::ReferenceOrbitChoice(::FractalShark::RefOrbitBackend::MTPeriodicity3),
+        ::FractalShark::ReferenceOrbitChoice(::FractalShark::RefOrbitBackend::MTPeriodicity9Karatsuba),
+        ::FractalShark::ReferenceOrbitChoice(
+            ::FractalShark::RefOrbitBackend::MTPeriodicity9KaratsubaDynamicPrecision),
+        ::FractalShark::ReferenceOrbitChoice(
+            ::FractalShark::RefOrbitBackend::MTPeriodicity3PerturbMTHighSTMed),
+        ::FractalShark::ReferenceOrbitChoice(
+            ::FractalShark::RefOrbitBackend::MTPeriodicity3PerturbMTHighMTMed1),
+        ::FractalShark::ReferenceOrbitChoice(
+            ::FractalShark::RefOrbitBackend::MTPeriodicity3PerturbMTHighMTMed2),
+        ::FractalShark::ReferenceOrbitChoice(
+            ::FractalShark::RefOrbitBackend::MTPeriodicity3PerturbMTHighMTMed3),
+        ::FractalShark::ReferenceOrbitChoice(
+            ::FractalShark::RefOrbitBackend::MTPeriodicity3PerturbMTHighMTMed4),
+        ::FractalShark::ReferenceOrbitChoice(::FractalShark::RefOrbitBackend::MTPeriodicity5),
+        ::FractalShark::ReferenceOrbitChoice(::FractalShark::RefOrbitBackend::GpuDirectParallel),
+        ::FractalShark::ReferenceOrbitChoice(::FractalShark::RefOrbitBackend::GpuDirectPaired),
+        ::FractalShark::ReferenceOrbitChoice(::FractalShark::RefOrbitBackend::GpuDirectLegacy),
+        ::FractalShark::ReferenceOrbitChoice(::FractalShark::RefOrbitBackend::GPU),
 
-             // Formerly Inactive(). Replace with a rule your IMenuState returns false for.
-             ::FractalShark::Item(L"MT5 + Periodicity",
-                                  ::FractalShark::FractalCommand::PerturbationMultithread5Periodicity,
-                                  ::FractalShark::Rule::EnableIfPerturbationAvailable),
-
-             ::FractalShark::Radio(L"GPU Direct Convolution",
-                                   ::FractalShark::FractalCommand::PerturbationGpuDirect,
-                                   ::FractalShark::RadioGroup::PerturbationMode,
-                                   ::FractalShark::Rule::EnableIfGpuActive),
-             ::FractalShark::Radio(L"GPU NTT",
-                                   ::FractalShark::FractalCommand::PerturbationGpu,
-                                   ::FractalShark::RadioGroup::PerturbationMode,
-                                   ::FractalShark::Rule::EnableIfGpuActive),
-
-             ::FractalShark::Sep(),
-             ::FractalShark::Item(L"Clear and Reload Reference Orbits",
-                                  ::FractalShark::FractalCommand::PerturbationLoad),
-             ::FractalShark::Item(L"Save Reference Orbits",
-                                  ::FractalShark::FractalCommand::PerturbationSave)),
+        ::FractalShark::Sep(),
+        ::FractalShark::Item(L"Clear and Reload Reference Orbits",
+                             ::FractalShark::FractalCommand::PerturbationLoad),
+        ::FractalShark::Item(L"Save Reference Orbits",
+                             ::FractalShark::FractalCommand::PerturbationSave)),
 
     ::FractalShark::Sep(),
 

@@ -67,18 +67,18 @@ EvaluateCriticalOrbitAndDerivs(HpShark::RefinementWorkspace &workspace,
         case NRInnerLoopBackend::GpuNtt:
         case NRInnerLoopBackend::GpuDirect:
         case NRInnerLoopBackend::GPU: {
-            if (static_cast<uint64_t>(coordPrec) > uint64_t{MaxSupportedLimbCount} * 32u)
+            if (static_cast<uint64_t>(coordPrec) > uint64_t{HpShark::MaxSupportedLimbCount} * 32u)
                 throw FractalSharkSeriousException("GPU Newton precision exceeds supported storage");
             auto runGpu = [&]<class NRParams>() {
                 const uint64_t requestedPrecisionLimbs = (static_cast<uint64_t>(coordPrec) + 31u) / 32u;
-                const uint32_t effectivePrecisionLimbs = GetReferenceEffectivePrecisionLimbs(
+                const uint32_t effectivePrecisionLimbs = HpShark::GetReferenceEffectivePrecisionLimbs(
                     requestedPrecisionLimbs, NRParams::GlobalNumUint32);
                 HpShark::LaunchParams launchParams{0, 0};
                 launchParams.Refinement = &workspace;
                 if (backend == NRInnerLoopBackend::GpuNtt)
-                    launchParams.Arithmetic = HpShark::Columns::Product::Transform;
+                    launchParams.Arithmetic = HpShark::OrbitProduct::Transform;
                 if (backend == NRInnerLoopBackend::GpuDirect)
-                    launchParams.Arithmetic = HpShark::Columns::Product::Complete;
+                    launchParams.Arithmetic = HpShark::OrbitProduct::Complete;
                 auto *study = FractalShark::ScopedNewtonStudy::Current();
                 HpShark::NewtonPassMeasurements measurements{};
                 if (study)
@@ -117,7 +117,8 @@ EvaluateCriticalOrbitAndDerivs(HpShark::RefinementWorkspace &workspace,
                                   d2i);
                 }
             };
-            DispatchByLimbCount<SharkParamsNRFamily>(BitsToSupportedLimbCount(coordPrec), runGpu);
+            HpShark::DispatchByLimbCount<HpShark::SharkParamsNRFamily>(
+                HpShark::BitsToSupportedLimbCount(coordPrec), runGpu);
         } break;
 
         case NRInnerLoopBackend::CpuMT:

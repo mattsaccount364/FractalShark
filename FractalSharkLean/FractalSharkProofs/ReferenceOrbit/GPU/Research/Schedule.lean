@@ -69,7 +69,7 @@ theorem remove_cut (nr : Bool) (s cuts : ℕ) :
     exchange nr s (cuts+1) = exchange nr s cuts + 2*transforms nr*2^s := by
   simp [exchange,Nat.succ_mul]
 
--- MatrixDimensionBits, MatrixRowsPerTile in KernelHpSharkReferenceOrbit_cu.h.
+-- MatrixDimensionBits, MatrixRowsPerTile in OrbitArithmetic_cu.h.
 def dims (nr large : Bool) (s : ℕ) :=
   max 1 (rounds s (if nr && !large then 10 else 11))
 def bits (s d i : ℕ) := s/d + if i ≥ d-s%d then 1 else 0

@@ -12,6 +12,7 @@
         const HpShark::LaunchParams &launchParams, cudaStream_t &stream, void *kernelArgs[]);           \
     /* end */
 
+namespace HpShark::NTT {
 ExplicitlyInstantiate(SharkParams1);
 ExplicitlyInstantiate(SharkParams2);
 ExplicitlyInstantiate(SharkParams3);
@@ -24,5 +25,6 @@ ExplicitlyInstantiate(SharkParams9);
 ExplicitlyInstantiate(SharkParams10);
 ExplicitlyInstantiate(SharkParams11);
 ExplicitlyInstantiate(SharkParams12);
+} // namespace HpShark::NTT
 
 #undef ExplicitlyInstantiate

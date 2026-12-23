@@ -6,6 +6,7 @@
 #include "HpSharkFloat.h"
 #include "KernelHpSharkNewton.h"
 #include "KernelHpSharkReferenceOrbit.h"
+#include "OrbitDevice.h"
 
 #include <atomic>
 #include <cstdint>
@@ -13,25 +14,13 @@
 #include <sstream>
 #include <utility>
 
-namespace HpShark {
+namespace HpShark::NTT {
 
 // Only the table factory dispatches on the parameter family. Each solver
 // owns its device descriptor and setup kernel, including the carry format.
 template <class P>
 using NttWorkspace =
     std::conditional_t<P::EnableNewtonRaphson, HpSharkNewtonWorkspace<P>, HpSharkReferenceWorkspace<P>>;
-
-struct CudaDeviceDeleter {
-    template <typename T>
-    void
-    operator()(T *pointer) const noexcept
-    {
-        if (pointer != nullptr)
-            cudaFree(pointer);
-    }
-};
-
-template <typename T> using CudaDevicePtr = std::unique_ptr<T, CudaDeviceDeleter>;
 
 template <class SharkFloatParams> class ReferencePreparedTables {
 public:
@@ -133,27 +122,6 @@ ValidateStageRange(uint32_t minFusedStages, uint32_t maxFusedStages)
     }
 }
 
-inline void
-CheckCuda(cudaError_t error, const char *operation)
-{
-    if (error == cudaSuccess)
-        return;
-
-    std::ostringstream message;
-    message << operation << " failed: " << cudaGetErrorString(error) << " (code "
-            << static_cast<int>(error) << ")";
-    throw FractalSharkSeriousException(message.str());
-}
-
-template <class T>
-CudaDevicePtr<T>
-AllocateDevice(size_t bytes, const char *operation)
-{
-    void *devicePointer = nullptr;
-    CheckCuda(cudaMalloc(&devicePointer, bytes), operation);
-    return CudaDevicePtr<T>{static_cast<T *>(devicePointer)};
-}
-
 template <class SharkFloatParams>
 std::unique_ptr<ReferencePreparedTables<SharkFloatParams>>
 AllocatePreparedTables(uint32_t actualPrecisionLimbs, uint32_t minFusedStages, uint32_t maxFusedStages)
@@ -176,7 +144,8 @@ AllocatePreparedTables(uint32_t actualPrecisionLimbs, uint32_t minFusedStages, u
             "Reference actual precision is outside the storage precision bucket");
     }
 
-    const SharkNTT::Plan precisionPlan = SharkNTT::BuildPlan(static_cast<int>(actualPrecisionLimbs));
+    const HpShark::NTT::Plan precisionPlan =
+        HpShark::NTT::BuildPlan(static_cast<int>(actualPrecisionLimbs));
     if (!precisionPlan.ok)
         throw FractalSharkSeriousException("Unable to build the reference precision plan");
 
@@ -238,12 +207,12 @@ AllocatePreparedTables(uint32_t actualPrecisionLimbs, uint32_t minFusedStages, u
         return workspaceOffset;
     };
     const size_t workspaceBytes = layoutWorkspace(nullptr);
-    auto workspaceStorage =
-        AllocateDevice<void>(workspaceBytes, "cudaMalloc(Reference workspace storage)");
-    auto workspaceGpu =
-        AllocateDevice<Workspace>(sizeof(Workspace), "cudaMalloc(Reference workspace descriptor)");
-    CheckCuda(cudaMemset(workspaceStorage.get(), 0, workspaceBytes),
-              "cudaMemset(Reference workspace storage)");
+    auto workspaceStorage = HpShark::OrbitArithmetic::AllocateDevice<void>(
+        workspaceBytes, "cudaMalloc(Reference workspace storage)");
+    auto workspaceGpu = HpShark::OrbitArithmetic::AllocateDevice<Workspace>(
+        sizeof(Workspace), "cudaMalloc(Reference workspace descriptor)");
+    HpShark::OrbitArithmetic::CheckCuda(cudaMemset(workspaceStorage.get(), 0, workspaceBytes),
+                                        "cudaMemset(Reference workspace storage)");
 
     const size_t workspaceOffset = layoutWorkspace(static_cast<uint8_t *>(workspaceStorage.get()));
     workspace.ActualPrecisionLimbs = actualPrecisionLimbs;
@@ -283,14 +252,15 @@ AllocatePreparedTables(uint32_t actualPrecisionLimbs, uint32_t minFusedStages, u
                                      workspace.ForwardTwiddles,
                                      workspace.InverseTwiddles,
                                      n - 1u,
-                                     SharkNTT::ReferenceInputScaleR(stages)};
+                                     HpShark::NTT::ReferenceInputScaleR(stages)};
     }
 
     if (workspaceOffset != workspaceBytes)
         throw FractalSharkSeriousException("Reference workspace size does not match its layout");
 
-    CheckCuda(cudaMemcpy(workspaceGpu.get(), &workspace, sizeof(Workspace), cudaMemcpyHostToDevice),
-              "cudaMemcpy(Reference workspace descriptor H2D)");
+    HpShark::OrbitArithmetic::CheckCuda(
+        cudaMemcpy(workspaceGpu.get(), &workspace, sizeof(Workspace), cudaMemcpyHostToDevice),
+        "cudaMemcpy(Reference workspace descriptor H2D)");
     return std::make_unique<PreparedTables>(
         std::move(workspaceGpu), std::move(workspaceStorage), workspaceBytes, workspace);
 }
@@ -316,11 +286,11 @@ PrepareHpSharkReferenceTables(const HpShark::LaunchParams &launchParams,
     auto prepared = ReferenceSetupDetail::AllocatePreparedTables<SharkFloatParams>(
         actualPrecisionLimbs, minFusedStages, maxFusedStages);
     constexpr size_t TempBytes = HpShark::AdditionalUInt64Global * sizeof(uint64_t);
-    auto tempDataOwner = ReferenceSetupDetail::AllocateDevice<uint64_t>(
+    auto tempDataOwner = HpShark::OrbitArithmetic::AllocateDevice<uint64_t>(
         TempBytes, "cudaMalloc(Reference setup debug scratch)");
     auto *tempData = tempDataOwner.get();
-    ReferenceSetupDetail::CheckCuda(cudaMemset(tempData, 0, TempBytes),
-                                    "cudaMemset(Reference setup debug scratch)");
+    HpShark::OrbitArithmetic::CheckCuda(cudaMemset(tempData, 0, TempBytes),
+                                        "cudaMemset(Reference setup debug scratch)");
 
     auto *workspace = prepared->GetDeviceDescriptor();
     void *kernelArgs[] = {&workspace, &tempData};
@@ -330,8 +300,8 @@ PrepareHpSharkReferenceTables(const HpShark::LaunchParams &launchParams,
     else
         ComputeHpSharkReferenceSetup<SharkFloatParams>(launchParams, stream, kernelArgs);
 
-    ReferenceSetupDetail::CheckCuda(cudaFree(tempDataOwner.get()),
-                                    "cudaFree(Reference setup debug scratch)");
+    HpShark::OrbitArithmetic::CheckCuda(cudaFree(tempDataOwner.get()),
+                                        "cudaFree(Reference setup debug scratch)");
     tempDataOwner.release();
     return prepared;
 }
@@ -398,4 +368,4 @@ PrepareHpSharkReferenceTables(const HpShark::LaunchParams &launchParams,
                                                            Workspace::MaxFusedStages);
 }
 
-} // namespace HpShark
+} // namespace HpShark::NTT

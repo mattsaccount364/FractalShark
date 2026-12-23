@@ -27,6 +27,7 @@
 #pragma once
 
 #include "CommandCatalog.h"
+#include "RefOrbitBackendPolicy.h"
 
 #include <cstddef>
 #include <cstdint>
@@ -217,6 +218,21 @@ Radio(std::wstring_view text,
       Rule enableRule = Rule::Always) noexcept
 {
     return Radio(text, IdmFromCommand(id), group, enableRule);
+}
+
+// Keep menu order in the tree and share names and commands with the CLI
+// and dispatcher. MT5 retains its separate availability rule.
+inline Node
+ReferenceOrbitChoice(RefOrbitBackend backend)
+{
+    const auto label = RefOrbitBackendPolicy::MenuLabel(backend);
+    const auto command = RefOrbitBackendPolicy::MenuCommand(backend);
+    if (backend == RefOrbitBackend::MTPeriodicity5)
+        return Item(label, command, Rule::EnableIfPerturbationAvailable);
+    return Radio(label,
+                 command,
+                 RadioGroup::PerturbationMode,
+                 RefOrbitBackendPolicy::IsGpu(backend) ? Rule::EnableIfGpuActive : Rule::Always);
 }
 
 constexpr Node

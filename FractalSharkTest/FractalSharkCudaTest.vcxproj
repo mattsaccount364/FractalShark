@@ -63,7 +63,7 @@
     <ClInclude Include="QuadraticStudy.h" />
     <CudaCompile Include="TestLAUpload.cu" />
     <CudaCompile Include="TestLAPair.cu" />
-    <CudaCompile Include="TestOrbitColumns.cu" />
+    <CudaCompile Include="TestDirectConvolution.cu" />
     <ClInclude Include="ReferencePackingStudy.h" />
     <CudaCompile Include="ReferencePackingStudy.cu" />
     <ClInclude Include="LAStudy.h" />

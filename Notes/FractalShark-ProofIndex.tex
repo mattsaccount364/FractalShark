@@ -1303,7 +1303,12 @@ executable entry points.
   \code{savings}, \code{no\_gain}, \code{checkpoint}, \code{selected},
   \code{schedule}, \code{stop\_delta}, \code{chunks}, \code{boundaries},
   \code{sync\_bill}, \code{earlier} and \code{normalized} under the stated
-  schedule and prices. \code{StudyColumns.lean} checks the runner's sweeps.
+  schedule and prices. Its \code{paired\_column} checks the cross-product
+  reindexing for a reflection-closed set of valid column indices.
+  \code{render\_schedule} and \code{render\_boundaries} count grid
+  barriers under the shared-input render schedule in
+  \cref{subsec:gpu-direct-schedule}. \code{StudyColumns.lean} checks
+  the runner's sweeps.
 
 \item[Cooperative request cost.]
   Under \code{GPU.Research},

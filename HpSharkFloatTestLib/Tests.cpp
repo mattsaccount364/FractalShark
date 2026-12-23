@@ -364,10 +364,10 @@ TestPerf(const HpShark::LaunchParams &launchParams,
          const typename SharkFloatParams::Float &hdrRadiusY,
          uint64_t numIters,
          int64_t expectedPeriod,
-         PeriodicityResult expectedResult,
+         HpShark::PeriodicityResult expectedResult,
          uint32_t actualPrecisionLimbs,
          PerfTimingResult *timingOut,
-         HpShark::ReferencePreparedTables<SharkFloatParams> *preparedTables)
+         HpShark::NTT::ReferencePreparedTables<SharkFloatParams> *preparedTables)
 {
 
     // Print the original input values
@@ -437,7 +437,7 @@ TestPerf(const HpShark::LaunchParams &launchParams,
     BenchmarkTimer hostTimer;
 
     uint64_t hostIterationsExecuted = 0;
-    PeriodicityResult hostPeriodicityResult = PeriodicityResult::Unknown;
+    HpShark::PeriodicityResult hostPeriodicityResult = HpShark::PeriodicityResult::Unknown;
 
     std::vector<typename SharkFloatParams::ReferenceIterT> hostReferenceOrbit;
 
@@ -507,7 +507,7 @@ TestPerf(const HpShark::LaunchParams &launchParams,
 
                 if (HdrCompareToBothPositiveReducedLT(n2, n3)) {
                     hostIterationsExecuted = keptIterationCounter;
-                    hostPeriodicityResult = PeriodicityResult::PeriodFound;
+                    hostPeriodicityResult = HpShark::PeriodicityResult::PeriodFound;
                     break;
                 } else {
                     auto dzdcXOrig = dzdcX;
@@ -523,7 +523,7 @@ TestPerf(const HpShark::LaunchParams &launchParams,
                 // Match the GPU's stopping checks before advancing the recurrence.
                 if (HdrCompareToBothPositiveReducedGT(znSize, TwoFiftySix)) {
                     hostIterationsExecuted = keptIterationCounter;
-                    hostPeriodicityResult = PeriodicityResult::Escaped;
+                    hostPeriodicityResult = HpShark::PeriodicityResult::Escaped;
                     break;
                 }
             }
@@ -538,15 +538,15 @@ TestPerf(const HpShark::LaunchParams &launchParams,
             mpf_add(recurrenceY, twoXY, mpfY); // 2xy + b
         }
 
-        if (hostPeriodicityResult == PeriodicityResult::Unknown) {
+        if (hostPeriodicityResult == HpShark::PeriodicityResult::Unknown) {
             hostIterationsExecuted = numIters;
-            hostPeriodicityResult = PeriodicityResult::Continue;
+            hostPeriodicityResult = HpShark::PeriodicityResult::Continue;
         }
 
         hostTimer.StopTimer();
 
         std::cout << "Host iter timeMs: " << hostTimer.GetDeltaInMs() << std::endl;
-        std::cout << "Host periodicity: " << PeriodicityStrResult(hostPeriodicityResult)
+        std::cout << "Host periodicity: " << HpShark::PeriodicityStrResult(hostPeriodicityResult)
                   << ", iters=" << hostIterationsExecuted << std::endl;
         if (timingOut) {
             timingOut->hostMs = static_cast<double>(hostTimer.GetDeltaInMs());
@@ -563,12 +563,12 @@ TestPerf(const HpShark::LaunchParams &launchParams,
             std::vector<typename SharkFloatParams::ReferenceIterT> hpSharkReferenceOrbit;
             uint64_t totalExecutedIters = 0;
 
-            HpShark::GpuOrbitSession<SharkFloatParams> session = [&]() {
+            HpShark::NTT::GpuOrbitSession<SharkFloatParams> session = [&]() {
                 if (preparedTables != nullptr) {
-                    return HpShark::GpuOrbitSession<SharkFloatParams>(
+                    return HpShark::NTT::GpuOrbitSession<SharkFloatParams>(
                         launchParams, hdrRadiusY, *xNum, *yNum, *preparedTables, debugGpuCombo.get());
                 }
-                return HpShark::GpuOrbitSession<SharkFloatParams>(
+                return HpShark::NTT::GpuOrbitSession<SharkFloatParams>(
                     launchParams, hdrRadiusY, *xNum, *yNum, actualPrecisionLimbs, debugGpuCombo.get());
             }();
             auto &combo = session.GetResults();
@@ -582,7 +582,7 @@ TestPerf(const HpShark::LaunchParams &launchParams,
                         // Bound the number of iterations per kernel launch.  Do not exceed the
                         // MaxOutputIters limit.
                         constexpr auto MaxOutputIters =
-                            HpSharkReferenceResults<SharkFloatParams>::MaxOutputIters;
+                            HpShark::HpSharkReferenceResults<SharkFloatParams>::MaxOutputIters;
                         const uint64_t itersToRun = (numIters - totalExecutedIters > MaxOutputIters)
                                                         ? MaxOutputIters
                                                         : (numIters - totalExecutedIters);
@@ -596,7 +596,7 @@ TestPerf(const HpShark::LaunchParams &launchParams,
                         // advancing. A capped chunk has computed its successor.
                         audit.Pair("device",
                                    totalExecutedIters +
-                                       (combo.PeriodicityStatus == PeriodicityResult::Continue),
+                                       (combo.PeriodicityStatus == HpShark::PeriodicityResult::Continue),
                                    combo.ZReal,
                                    combo.ZImag);
 
@@ -604,9 +604,9 @@ TestPerf(const HpShark::LaunchParams &launchParams,
                             hpSharkReferenceOrbit.push_back(combo.OutputIters[i]);
                         }
 
-                        if (combo.PeriodicityStatus == PeriodicityResult::Unknown ||
+                        if (combo.PeriodicityStatus == HpShark::PeriodicityResult::Unknown ||
                             (combo.OutputIterCount == 0 &&
-                             combo.PeriodicityStatus == PeriodicityResult::Continue)) {
+                             combo.PeriodicityStatus == HpShark::PeriodicityResult::Continue)) {
                             Tests.MarkFailed(&launchParams,
                                              testNum,
                                              "GPU reference orbit progress",
@@ -616,9 +616,10 @@ TestPerf(const HpShark::LaunchParams &launchParams,
                         }
 
                         if constexpr (SharkFloatParams::EnablePeriodicity) {
-                            if (combo.PeriodicityStatus == PeriodicityResult::PeriodFound ||
-                                combo.PeriodicityStatus == PeriodicityResult::Escaped ||
-                                combo.PeriodicityStatus == PeriodicityResult::Unknown || // error
+                            if (combo.PeriodicityStatus == HpShark::PeriodicityResult::PeriodFound ||
+                                combo.PeriodicityStatus == HpShark::PeriodicityResult::Escaped ||
+                                combo.PeriodicityStatus ==
+                                    HpShark::PeriodicityResult::Unknown || // error
                                 totalExecutedIters >= numIters) {
 
                             } else {
@@ -650,11 +651,11 @@ TestPerf(const HpShark::LaunchParams &launchParams,
             }
 
             if (Tests.GetTestParams().IsMpirEnabled())
-                audit.Pair(
-                    "hostEnd",
-                    hostIterationsExecuted + (hostPeriodicityResult == PeriodicityResult::Continue),
-                    recurrenceX,
-                    recurrenceY);
+                audit.Pair("hostEnd",
+                           hostIterationsExecuted +
+                               (hostPeriodicityResult == HpShark::PeriodicityResult::Continue),
+                           recurrenceX,
+                           recurrenceY);
             const auto &gpuResultX = combo.ZReal;
             const auto &gpuResultY = combo.ZImag;
 
@@ -683,7 +684,7 @@ TestPerf(const HpShark::LaunchParams &launchParams,
                     timingOut->cpuMs = static_cast<double>(cpuRefTimer.GetDeltaInMs());
                 }
                 std::cout << "CPU ref periodicity: "
-                          << PeriodicityStrResult(cpuRefOrbitResult->PeriodResult) << std::endl;
+                          << HpShark::PeriodicityStrResult(cpuRefOrbitResult->PeriodResult) << std::endl;
             }
 
             if constexpr (IsReferenceOrbitOperator<sharkOperator>) {
@@ -795,11 +796,11 @@ TestPerf(const HpShark::LaunchParams &launchParams,
 
                         // Compare periodicity results
                         if (cpuRefOrbitResult->PeriodResult != hostPeriodicityResult) {
-                            std::cout
-                                << "Error: CPU ref periodicity mismatch: mpir="
-                                << PeriodicityStrResult(hostPeriodicityResult)
-                                << " cpuRef=" << PeriodicityStrResult(cpuRefOrbitResult->PeriodResult)
-                                << std::endl;
+                            std::cout << "Error: CPU ref periodicity mismatch: mpir="
+                                      << HpShark::PeriodicityStrResult(hostPeriodicityResult)
+                                      << " cpuRef="
+                                      << HpShark::PeriodicityStrResult(cpuRefOrbitResult->PeriodResult)
+                                      << std::endl;
                             Tests.MarkFailed(&launchParams,
                                              testNum,
                                              "Orbit comparison",
@@ -824,8 +825,8 @@ TestPerf(const HpShark::LaunchParams &launchParams,
                     // error at a near-return is not a one-operation error.
                     // Check *all* endpoint bits against an independent integer
                     // calculation, in addition to MPIR output and stop checks.
-                    const auto updates =
-                        totalExecutedIters + (combo.PeriodicityStatus == PeriodicityResult::Continue);
+                    const auto updates = totalExecutedIters + (combo.PeriodicityStatus ==
+                                                               HpShark::PeriodicityResult::Continue);
                     const FusedReplay replay(*xNum, *yNum, actualPrecisionLimbs, updates);
                     if (!replay.Matches(gpuResultX, gpuResultY))
                         Tests.MarkFailed(&launchParams,
@@ -840,7 +841,7 @@ TestPerf(const HpShark::LaunchParams &launchParams,
                         (totalExecutedIters != hostIterationsExecuted)) {
 
                         std::cout << "Periodicity status: "
-                                  << PeriodicityStrResult(combo.PeriodicityStatus) << std::endl;
+                                  << HpShark::PeriodicityStrResult(combo.PeriodicityStatus) << std::endl;
                         std::cout << "Escape iteration mismatch: host=" << hostIterationsExecuted
                                   << " gpu=" << totalExecutedIters << std::endl;
                         Tests.MarkFailed(&launchParams,
@@ -850,12 +851,12 @@ TestPerf(const HpShark::LaunchParams &launchParams,
                                          "matching orbit, status and count");
                     } else {
                         std::cout << "Periodicity status: "
-                                  << PeriodicityStrResult(combo.PeriodicityStatus) << std::endl;
+                                  << HpShark::PeriodicityStrResult(combo.PeriodicityStatus) << std::endl;
                         std::cout << "Output iteration: " << totalExecutedIters << std::endl;
                     }
                 } else {
-                    std::cout << "Periodicity status: " << PeriodicityStrResult(combo.PeriodicityStatus)
-                              << std::endl;
+                    std::cout << "Periodicity status: "
+                              << HpShark::PeriodicityStrResult(combo.PeriodicityStatus) << std::endl;
                     std::cout << "Output iteration: " << totalExecutedIters << std::endl;
                 }
 
@@ -908,8 +909,8 @@ TestPerf(const HpShark::LaunchParams &launchParams,
                     // Direct CPU ref vs GPU periodicity/iteration comparison
                     if (cpuRefOrbitResult->PeriodResult != combo.PeriodicityStatus) {
                         std::cout << "Error: CPU ref vs GPU periodicity mismatch: cpuRef="
-                                  << PeriodicityStrResult(cpuRefOrbitResult->PeriodResult)
-                                  << " gpu=" << PeriodicityStrResult(combo.PeriodicityStatus)
+                                  << HpShark::PeriodicityStrResult(cpuRefOrbitResult->PeriodResult)
+                                  << " gpu=" << HpShark::PeriodicityStrResult(combo.PeriodicityStatus)
                                   << std::endl;
                         Tests.MarkFailed(&launchParams,
                                          testNum,
@@ -1000,8 +1001,8 @@ TestPerfRandom(const HpShark::LaunchParams &launchParams,
     auto num3 = zNum->ToString();
 
     const auto unknownPeriod = -1;
-    const auto expectedResult = PeriodicityResult::Continue;
-    auto preparedTables = HpShark::PrepareOrLoadHpSharkReferenceTables<SharkFloatParams>(
+    const auto expectedResult = HpShark::PeriodicityResult::Continue;
+    auto preparedTables = HpShark::NTT::PrepareOrLoadHpSharkReferenceTables<SharkFloatParams>(
         launchParams, *xNum, *yNum, SharkFloatParams::GlobalNumUint32, testNum, 0);
 
     TestPerf<SharkFloatParams, sharkOperator>(launchParams,
@@ -1333,7 +1334,7 @@ TestCoreReferenceOrbit(const HpShark::LaunchParams &launchParams,
     DebugHostCombo<SharkFloatParams> debugHostCombo{};
     DebugGpuCombo debugGpuCombo{};
     typename SharkFloatParams::Float emptyRadius{};
-    auto preparedTables = HpShark::PrepareOrLoadHpSharkReferenceTables<SharkFloatParams>(
+    auto preparedTables = HpShark::NTT::PrepareOrLoadHpSharkReferenceTables<SharkFloatParams>(
         launchParams,
         aNum,
         bNum,
@@ -1393,14 +1394,14 @@ TestCoreReferenceOrbit(const HpShark::LaunchParams &launchParams,
     if constexpr (HpShark::TestGpu) {
         BenchmarkTimer timer;
 
-        auto combo = std::make_unique<HpSharkReferenceResults<SharkFloatParams>>();
+        auto combo = std::make_unique<HpShark::HpSharkReferenceResults<SharkFloatParams>>();
         combo->CReal = aNum;
         combo->CImag = bNum;
         combo->ZReal = aNum;
         combo->ZImag = bNum;
         combo->RadiusY = {};
 
-        HpShark::InvokeHpSharkReferenceKernelCorrectness<SharkFloatParams>(
+        HpShark::NTT::InvokeHpSharkReferenceKernelCorrectness<SharkFloatParams>(
             launchParams, timer, *combo, &debugGpuCombo, *preparedTables);
 
         *gpuResultXX = combo->ZReal;
@@ -1592,7 +1593,8 @@ TestTernaryOperatorTwoNumbers(const HpShark::LaunchParams &launchParams,
 
     // Copy mpfX and mpfY
     auto mpfCopy = std::make_unique<mpf_t[]>(mpfInLen);
-    constexpr uint32_t requiredStage = HpSharkReferenceOneShotRequiredStage<SharkFloatParams>();
+    constexpr uint32_t requiredStage =
+        HpShark::NTT::HpSharkReferenceOneShotRequiredStage<SharkFloatParams>();
     for (size_t i = 0; i < mpfInLen; ++i) {
         mpf_init(mpfCopy[i]);
     }
@@ -1832,7 +1834,8 @@ TestTernarySpecialHelper(const HpShark::LaunchParams &launchParams,
     auto yNum2{std::make_unique<HpSharkFloat<SharkFloatParams>>(
         testData5Copy.Digits.data(), testData5Copy.Exponent, testData5Copy.Negative)};
 
-    constexpr uint32_t requiredStage = HpSharkReferenceOneShotRequiredStage<SharkFloatParams>();
+    constexpr uint32_t requiredStage =
+        HpShark::NTT::HpSharkReferenceOneShotRequiredStage<SharkFloatParams>();
     TestTernarySpecial<SharkFloatParams, sharkOperator>(
         launchParams, Tests, testNum, *xNum, *yNum, *zNum, *xNum2, *yNum2, requiredStage, requiredStage);
 }
@@ -2280,7 +2283,7 @@ template <class SharkFloatParams>
 static constexpr uint32_t
 HpSharkReferenceSpecial21RequiredStage()
 {
-    using Workspace = HpShark::NttWorkspace<SharkFloatParams>;
+    using Workspace = HpShark::NTT::NttWorkspace<SharkFloatParams>;
 
     // TestTernarySpecial21 constructs a one in the least-significant input limb and then
     // normalizes it.  The lowest exponent in its sweep therefore gives the largest gap between
@@ -2294,8 +2297,8 @@ HpSharkReferenceSpecial21RequiredStage()
     constexpr uint64_t productCoefficientCount =
         2ull * static_cast<uint64_t>(SharkFloatParams::ReferenceNTTPlan.L) - 1ull;
     constexpr uint32_t requiredN =
-        SharkNTT::NextPow2U32(static_cast<uint32_t>(coefficientShift + productCoefficientCount));
-    constexpr uint32_t requiredStage = SharkNTT::CeilLog2U32(requiredN);
+        HpShark::NTT::NextPow2U32(static_cast<uint32_t>(coefficientShift + productCoefficientCount));
+    constexpr uint32_t requiredStage = HpShark::NTT::CeilLog2U32(requiredN);
     static_assert(requiredStage <= Workspace::MaxFusedStages);
 
     return requiredStage > Workspace::MinFusedStages ? requiredStage : Workspace::MinFusedStages;
@@ -2373,7 +2376,7 @@ TestTernarySpecial21(const HpShark::LaunchParams &launchParams,
         *xNum,
         *yNum,
         *zNum,
-        HpShark::NttWorkspace<SharkFloatParams>::MinFusedStages,
+        HpShark::NTT::NttWorkspace<SharkFloatParams>::MinFusedStages,
         HpSharkReferenceSpecial21RequiredStage<SharkFloatParams>());
 }
 
@@ -2540,7 +2543,7 @@ struct FullReferencePerfViewOverride {
     bool m_ReduceHdrRadiusY;
     uint64_t m_DefaultMaxIters;
     int64_t m_ExpectedPeriod;
-    PeriodicityResult m_ExpectedResult;
+    HpShark::PeriodicityResult m_ExpectedResult;
     bool m_HasBenchmarkLimbSelection = false;
     FullReferencePerfLimbSelection m_BenchmarkLimbSelection;
 };
@@ -2570,7 +2573,7 @@ GetFullReferencePerfViewOverride(size_t view)
                 false,
                 20'000,
                 16'045,
-                PeriodicityResult::PeriodFound,
+                HpShark::PeriodicityResult::PeriodFound,
                 true,
                 FullReferencePerfLimbSelection{16'384, 15'000}};
         case 30: {
@@ -2588,7 +2591,7 @@ GetFullReferencePerfViewOverride(size_t view)
                                                  true,
                                                  700'000,
                                                  669'772,
-                                                 PeriodicityResult::PeriodFound,
+                                                 HpShark::PeriodicityResult::PeriodFound,
                                                  true,
                                                  FullReferencePerfLimbSelection{16'384, 15'000}};
         }
@@ -2607,7 +2610,7 @@ GetFullReferencePerfViewOverride(size_t view)
                                                  false,
                                                  30'000'000,
                                                  22'680'804,
-                                                 PeriodicityResult::PeriodFound,
+                                                 HpShark::PeriodicityResult::PeriodFound,
                                                  true,
                                                  FullReferencePerfLimbSelection{65'536, 60'000}};
         }
@@ -2622,7 +2625,7 @@ uint32_t
 GetMinimumFullReferencePerfEffectiveLimbs(Operator referenceOperator, uint32_t storageLimbs)
 {
     (void)referenceOperator;
-    return MinimumEffectiveLimbs(storageLimbs);
+    return HpShark::MinimumEffectiveLimbs(storageLimbs);
 }
 
 uint32_t
@@ -2631,14 +2634,14 @@ GetFullReferencePerfEffectiveLimbs(Operator referenceOperator,
                                    uint32_t storageLimbs)
 {
     (void)referenceOperator;
-    return GetReferenceEffectivePrecisionLimbs(requestedLimbs, storageLimbs);
+    return HpShark::GetReferenceEffectivePrecisionLimbs(requestedLimbs, storageLimbs);
 }
 
 bool
 IsValidFullReferencePerfLimbSelection(Operator referenceOperator,
                                       const FullReferencePerfLimbSelection &selection)
 {
-    if (!IsSupportedLimbCount(selection.m_StorageLimbs)) {
+    if (!HpShark::IsSupportedLimbCount(selection.m_StorageLimbs)) {
         return false;
     }
 
@@ -2659,7 +2662,7 @@ GetFullReferencePerfPrecision(Operator referenceOperator, size_t view)
     const uint64_t requiredPrecisionBits = PrecisionCalculator::GetPrecision(
         preset.minX, preset.minY, preset.maxX, preset.maxY, requiresReuse);
     const uint64_t requestedPrecisionLimbs = (requiredPrecisionBits + 31u) / 32u;
-    const uint32_t storagePrecisionLimbs = BitsToSupportedLimbCount(requiredPrecisionBits);
+    const uint32_t storagePrecisionLimbs = HpShark::BitsToSupportedLimbCount(requiredPrecisionBits);
     const uint32_t effectivePrecisionLimbs = GetFullReferencePerfEffectiveLimbs(
         referenceOperator, requestedPrecisionLimbs, storagePrecisionLimbs);
 
@@ -2825,9 +2828,9 @@ TestFullReferencePerfView(TestTracker &Tests,
                                       : (viewOverride ? viewOverride->m_DefaultMaxIters : 20'000);
         const int64_t expectedPeriod = viewOverride ? viewOverride->m_ExpectedPeriod : -1;
         const auto expectedResult =
-            viewOverride ? viewOverride->m_ExpectedResult : PeriodicityResult::Continue;
+            viewOverride ? viewOverride->m_ExpectedResult : HpShark::PeriodicityResult::Continue;
 
-        auto preparedTables = HpShark::PrepareOrLoadHpSharkReferenceTables<SharkFloatParams>(
+        auto preparedTables = HpShark::NTT::PrepareOrLoadHpSharkReferenceTables<SharkFloatParams>(
             launchParams, mpfX, mpfY, effectivePrecisionLimbs, testBase, 0);
 
         std::vector<PerfTimingResult> timings;
@@ -2872,7 +2875,7 @@ TestFullReferencePerfView(TestTracker &Tests,
         }
     };
 
-    DispatchByLimbCount<SharkParamsBaseFamily>(storagePrecisionLimbs, runForParams);
+    HpShark::DispatchByLimbCount<HpShark::SharkParamsBaseFamily>(storagePrecisionLimbs, runForParams);
 
     return Tests.CheckAllTestsPassed();
 }

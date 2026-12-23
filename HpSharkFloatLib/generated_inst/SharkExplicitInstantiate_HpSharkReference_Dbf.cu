@@ -35,7 +35,7 @@
         DebugGpuCombo *debugResults);                                                                   \
     /* end */
 
-namespace HpShark {
+namespace HpShark::NTT {
 ExplicitlyInstantiate(SharkParamsDbf1);
 ExplicitlyInstantiate(SharkParamsDbf2);
 ExplicitlyInstantiate(SharkParamsDbf3);
@@ -48,6 +48,6 @@ ExplicitlyInstantiate(SharkParamsDbf9);
 ExplicitlyInstantiate(SharkParamsDbf10);
 ExplicitlyInstantiate(SharkParamsDbf11);
 ExplicitlyInstantiate(SharkParamsDbf12);
-} // namespace HpShark
+} // namespace HpShark::NTT
 
 #undef ExplicitlyInstantiate

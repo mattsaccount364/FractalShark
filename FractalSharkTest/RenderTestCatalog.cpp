@@ -253,7 +253,7 @@ const bool Registered = [] {
         const bool gpu = test.AutoGpu ||
                          (test.Algorithm.Algorithm != RenderAlgorithmEnum::AUTO &&
                           test.Algorithm.Gpu == RequiresGpu::Yes) ||
-                         RefOrbitCalc::IsGpuReference(test.Reference);
+                         FractalShark::RefOrbitBackendPolicy::IsGpu(test.Reference);
         TestFramework::RegisterCase(
             test.Name, [test] { Execute(test); }, gpu, test.DisabledReason, true);
     }

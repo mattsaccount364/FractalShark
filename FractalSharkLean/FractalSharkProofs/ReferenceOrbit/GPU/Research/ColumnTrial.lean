@@ -2,6 +2,7 @@ module
 
 public import FractalSharkProofs.ReferenceOrbit.GPU.Research.ColumnGap
 public import FractalSharkProofs.ReferenceOrbit.GPU.Research.ColumnCost
+public import Mathlib.Algebra.BigOperators.Group.Finset.Basic
 import Mathlib.Tactic.Linarith
 import Mathlib.Tactic.FieldSimp
 import Mathlib.Tactic.Ring
@@ -90,7 +91,7 @@ theorem selected (a w k : ℕ) (positive : 0 < k) :
   unfold skip
   omega
 
-/-- OutputIterCount includes the stopping sample. Capture has one grid
+/-- Legacy and Newton. OutputIterCount includes the stopping sample. Capture has one grid
 join per sample, but the terminating probe bypasses Advance. Each repair
 or full republication calls Step once more, with two joins per Step. -/
 def barriers (published repairs replays : ℕ) (stopped : Bool) :=
@@ -127,6 +128,57 @@ theorem boundaries :
 
 theorem sync_bill (n r b : ℕ) (last : Bool) :
     barriers n r b last = barriers n 0 0 last + 2*r + 2*b := by unfold barriers; ring
+
+/-- The two render layouts probe once at chunk entry, converge after each
+product, and publish normalized Z between successive samples. An immediate
+stop skips the only product. Replaying saved columns adds no grid join. -/
+def renderChunk (published : ℕ) (stopped : Bool) :=
+  let immediate := stopped && published == 1
+  (published != 0).toNat + (published - immediate.toNat) + (published - 1)
+
+/-- A run of full 1024-sample chunks followed by one nonempty final chunk.
+Only the first probe of that final chunk can end before multiplication. -/
+def renderBarriers (published : ℕ) (stopped : Bool) :=
+  2*published - (stopped && published%1024 == 1).toNat
+
+theorem render_schedule (full n : ℕ) (stop : Bool) (positive : 0 < n) (fits : n ≤ 1024) :
+    full * renderChunk 1024 false + renderChunk n stop =
+      renderBarriers (full*1024+n) stop := by
+  have h : ((full*1024+n)%1024 == 1) = (n == 1) := by
+    rw [Bool.eq_iff_iff, beq_iff_eq, beq_iff_eq]
+    omega
+  unfold renderBarriers
+  rw [h]
+  have hn : (n != 0) = true := by simp [positive.ne']
+  simp only [renderChunk, hn, Bool.toNat_true]
+  change full * 2048 + _ = _
+  cases stop && n == 1 <;> simp only [Bool.toNat_true, Bool.toNat_false] <;> omega
+
+theorem render_boundaries :
+    renderBarriers 0 false = 0 ∧ renderBarriers 1 true = 1 ∧
+    renderBarriers 1024 false = 2048 ∧ renderBarriers 1025 true = 2049 ∧
+    renderBarriers 16045 true = 32090 := by decide
+
+/-- The valid indices of a column are closed under i ↦ k-i. Pairing loads
+both cross-products off the diagonal, but only one on the diagonal. -/
+theorem paired_column (k : ℕ) (s : Finset ℕ) (x y : ℕ → ℤ)
+    (valid : ∀ i ∈ s, i ≤ k ∧ k-i ∈ s) :
+    (∑ i ∈ s, ((if i ≤ k-i then x i * y (k-i) else 0) +
+               (if i < k-i then x (k-i) * y i else 0))) =
+      ∑ i ∈ s, x i * y (k-i) := by
+  have flip : (∑ i ∈ s, if i < k-i then x (k-i) * y i else 0) =
+      ∑ i ∈ s, if k-i < i then x i * y (k-i) else 0 := by
+    refine Finset.sum_bij' (fun i _ => k-i) (fun i _ => k-i)
+      (fun i h => (valid i h).2) (fun i h => (valid i h).2)
+      (fun i h => Nat.sub_sub_self (valid i h).1) (fun i h => Nat.sub_sub_self (valid i h).1) ?_
+    intro i h
+    rw [Nat.sub_sub_self (valid i h).1]
+  rw [Finset.sum_add_distrib, flip, ← Finset.sum_add_distrib]
+  refine Finset.sum_congr rfl ?_
+  intro i _
+  by_cases h : i ≤ k-i
+  · simp [h, Nat.not_lt.mpr h]
+  · simp [h, Nat.lt_of_not_ge h]
 
 /-- An independent verifier is charged exactly once. Recovery work
 belongs in the solver interval. A wider second solve is never free. -/

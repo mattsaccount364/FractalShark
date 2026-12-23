@@ -2,7 +2,7 @@
 #include "ReferenceTransform_cu.h"
 
 // Iteration planning and execution for the rendered orbit, including its periodicity probe.
-namespace OrbitArithmetic::ReferenceDetail {
+namespace HpShark::NTT::ReferenceDetail {
 
 // Carry.fused_high determines the length without rewriting the signed
 // stream. A negative stream with an all-zero payload has a virtual high 1.
@@ -120,8 +120,8 @@ ExecuteReferenceMatrixIteration(HpSharkIterationSlot<SharkFloatParams> &slot,
                                 DebugState<SharkFloatParams> *SharkRestrict debugStates,
                                 uint64_t *SharkRestrict carryPrefixShared,
                                 HpSharkReferenceResults<SharkFloatParams> *SharkRestrict combo,
-                                const SharkNTT::Plan &plan,
-                                SharkNTT::RootTables &roots)
+                                const HpShark::NTT::Plan &plan,
+                                HpShark::NTT::RootTables &roots)
 {
     auto &workspace = *combo->Workspace;
     HpSharkCarrySummaries *summaries = nullptr;
@@ -221,7 +221,7 @@ ExecuteReferenceMatrixIteration(HpSharkIterationSlot<SharkFloatParams> &slot,
 
 template <class SharkFloatParams>
 __device__ void
-BuildReferenceIterationPlan(const SharkNTT::Plan &basePlan,
+BuildReferenceIterationPlan(const HpShark::NTT::Plan &basePlan,
                             HpSharkIterationSlot<SharkFloatParams> &slot,
                             HpSharkReferenceResults<SharkFloatParams> *SharkRestrict combo,
                             uint32_t blockSize)
@@ -249,7 +249,8 @@ BuildReferenceIterationPlan(const SharkNTT::Plan &basePlan,
     const bool stateImagZero = IsZero(zImag);
     const int64_t stateProductExponent64 = static_cast<int64_t>(stateCommonExponent) * 2ll +
                                            2ll * static_cast<int64_t>(ignoredPrecisionBits);
-    MattsCudaAssert(stateProductExponent64 >= INT32_MIN && stateProductExponent64 <= INT32_MAX);
+    HpShark::OrbitArithmetic::MattsCudaAssert(stateProductExponent64 >= INT32_MIN &&
+                                              stateProductExponent64 <= INT32_MAX);
     const int32_t stateProductExponent = static_cast<int32_t>(stateProductExponent64);
     const FusedTerm realProductTerm = MakeAlignedProductTerm(stateBothZero, stateProductExponent);
     const FusedTerm imagProductTerm =
@@ -331,16 +332,16 @@ BuildReferenceIterationPlan(const SharkNTT::Plan &basePlan,
     using Workspace = HpSharkReferenceWorkspace<SharkFloatParams>;
     const uint32_t activeN = requiredN < workspace.ActiveMinFusedN ? workspace.ActiveMinFusedN
                                                                    : static_cast<uint32_t>(requiredN);
-    MattsCudaAssert(activeN >= workspace.ActiveMinFusedN);
-    MattsCudaAssert(requiredCoefficients <= activeN);
+    HpShark::OrbitArithmetic::MattsCudaAssert(activeN >= workspace.ActiveMinFusedN);
+    HpShark::OrbitArithmetic::MattsCudaAssert(requiredCoefficients <= activeN);
     const uint32_t planSlot = CountTrailingZeros(activeN) - Workspace::MinFusedStages;
     if (planSlot >= Workspace::PlanCacheEntryCount ||
         (workspace.ValidPlanMask & (1u << planSlot)) == 0u) {
         combo->PeriodicityStatus = PeriodicityResult::Unknown;
         return;
     }
-    const SharkNTT::Plan &plan = workspace.Plans[planSlot];
-    MattsCudaAssert(static_cast<uint32_t>(plan.N) == activeN);
+    const HpShark::NTT::Plan &plan = workspace.Plans[planSlot];
+    HpShark::OrbitArithmetic::MattsCudaAssert(static_cast<uint32_t>(plan.N) == activeN);
 
     const uint64_t linearBits =
         static_cast<uint64_t>(SharkFloatParams::GlobalNumUint32) * 32ull - ignoredPrecisionBits;
@@ -372,11 +373,11 @@ BuildReferenceIterationPlan(const SharkNTT::Plan &basePlan,
     if constexpr (SharkFloatParams::EnablePeriodicity) {
         // The last index is one below the occupied count. At length
         // 32768 a 16384th signed digit fits the transform but fails the lift.
-        if ((HpShark::ReferencePacking<SharkFloatParams>::AllFit ||
-             stateMaxLastCoefficient < HpShark::ReferencePacking<SharkFloatParams>::MaxDigits) &&
-            basePlan.b == HpShark::ReferencePacking<SharkFloatParams>::DigitBits &&
-            activeN > HpShark::ReferencePacking<SharkFloatParams>::WideThreshold &&
-            activeN <= HpShark::ReferencePacking<SharkFloatParams>::DigitLengthLimit &&
+        if ((HpShark::NTT::ReferencePacking<SharkFloatParams>::AllFit ||
+             stateMaxLastCoefficient < HpShark::NTT::ReferencePacking<SharkFloatParams>::MaxDigits) &&
+            basePlan.b == HpShark::NTT::ReferencePacking<SharkFloatParams>::DigitBits &&
+            activeN > HpShark::NTT::ReferencePacking<SharkFloatParams>::WideThreshold &&
+            activeN <= HpShark::NTT::ReferencePacking<SharkFloatParams>::DigitLengthLimit &&
             activeN < 4u * workspace.ActualPrecisionLimbs - 1u) {
             slot.Wide = plan;
             slot.Wide.b = basePlan.b;
@@ -391,8 +392,8 @@ BuildReferenceIterationPlan(const SharkNTT::Plan &basePlan,
     iterationPlan.ZRealResidualBitShift = static_cast<uint32_t>(stateRealResidualBitShift);
     iterationPlan.ZImagResidualBitShift = static_cast<uint32_t>(stateImagResidualBitShift);
 
-    MattsCudaAssert(realRequiredCoefficients <= activeN);
-    MattsCudaAssert(imagRequiredCoefficients <= activeN);
+    HpShark::OrbitArithmetic::MattsCudaAssert(realRequiredCoefficients <= activeN);
+    HpShark::OrbitArithmetic::MattsCudaAssert(imagRequiredCoefficients <= activeN);
     iterationPlan.RealCoefficientCount =
         realProductTerm.IsZero ? 0u : static_cast<uint32_t>(realRequiredCoefficients);
     iterationPlan.ImagCoefficientCount =
@@ -420,14 +421,15 @@ PrepareReferenceIteration(HpSharkIterationSlot<SharkFloatParams> &slot,
         // 2*digits-1 coefficients. Avoid building and rejecting a full plan
         // when these necessary conditions fail. The shifted trial below
         // remains authoritative, including status and carry capacity checks.
-        constexpr uint32_t wideBits = HpShark::ReferencePacking<SharkFloatParams>::DigitBits;
-        constexpr uint32_t wideBound = HpShark::ReferencePacking<SharkFloatParams>::DigitLengthLimit;
+        constexpr uint32_t wideBits = HpShark::NTT::ReferencePacking<SharkFloatParams>::DigitBits;
+        constexpr uint32_t wideBound =
+            HpShark::NTT::ReferencePacking<SharkFloatParams>::DigitLengthLimit;
         const uint32_t digits =
             (32u * workspace.ActualPrecisionLimbs + wideBits - 1u) / wideBits +
-            static_cast<uint32_t>(HpShark::ReferencePacking<SharkFloatParams>::Balanced);
+            static_cast<uint32_t>(HpShark::NTT::ReferencePacking<SharkFloatParams>::Balanced);
         const uint32_t minimum = workspace.ActiveMinFusedN;
         if (!HpShark::DebugChecksums && base.b == 16 &&
-            minimum > HpShark::ReferencePacking<SharkFloatParams>::WideThreshold &&
+            minimum > HpShark::NTT::ReferencePacking<SharkFloatParams>::WideThreshold &&
             minimum <= wideBound && minimum < 4u * workspace.ActualPrecisionLimbs - 1u &&
             2u * digits - 1u <= minimum) {
             auto trial = base;
@@ -514,25 +516,25 @@ ExecuteReferenceIteration(HpSharkIterationSlot<SharkFloatParams> &slot,
         return;
     }
 
-    MattsCudaAssert(kind == HpSharkReferenceIterationKind::Ntt);
+    HpShark::OrbitArithmetic::MattsCudaAssert(kind == HpSharkReferenceIterationKind::Ntt);
     const uint32_t activeN = iterationPlan.ActiveN;
-    MattsCudaAssert(iterationPlan.PlanSlot <
-                    HpSharkReferenceWorkspace<SharkFloatParams>::PlanCacheEntryCount);
-    const auto &plan = [&]() -> const SharkNTT::Plan & {
+    HpShark::OrbitArithmetic::MattsCudaAssert(
+        iterationPlan.PlanSlot < HpSharkReferenceWorkspace<SharkFloatParams>::PlanCacheEntryCount);
+    const auto &plan = [&]() -> const HpShark::NTT::Plan & {
         if constexpr (SharkFloatParams::EnablePeriodicity) {
             if (slot.Wide.ok)
                 return slot.Wide;
         }
         return workspace.Plans[iterationPlan.PlanSlot];
     }();
-    SharkNTT::RootTables &roots = workspace.PlanRoots[iterationPlan.PlanSlot];
-    MattsCudaAssert(static_cast<uint32_t>(plan.N) == activeN);
-    MattsCudaAssert(static_cast<uint32_t>(roots.N) == activeN);
+    HpShark::NTT::RootTables &roots = workspace.PlanRoots[iterationPlan.PlanSlot];
+    HpShark::OrbitArithmetic::MattsCudaAssert(static_cast<uint32_t>(plan.N) == activeN);
+    HpShark::OrbitArithmetic::MattsCudaAssert(static_cast<uint32_t>(roots.N) == activeN);
 
     if constexpr (!HpShark::DebugChecksums) {
         if (activeN > 1024u &&
             (plan.b == 16 || (SharkFloatParams::EnablePeriodicity &&
-                              plan.b == HpShark::ReferencePacking<SharkFloatParams>::DigitBits))) {
+                              plan.b == HpShark::NTT::ReferencePacking<SharkFloatParams>::DigitBits))) {
             ExecuteReferenceMatrixIteration<SharkFloatParams>(slot,
                                                               grid,
                                                               block,
@@ -647,19 +649,19 @@ ExecuteReferenceIteration(HpSharkIterationSlot<SharkFloatParams> &slot,
                                                           0u,
                                                           false);
         }
-        NTT::ForwardDIFLargeStages<SharkFloatParams, NTT::Multiway::TwoWay>(
-            sharedData,
-            grid,
-            block,
-            debugCombo,
-            workspace.ZReal,
-            workspace.ZImag,
-            nullptr,
-            nullptr,
-            roots,
-            largeStageCount >= 2u   ? stageCount - 2u
-            : largeStageCount == 1u ? tileStageCount
-                                    : stageCount);
+        ForwardDIFLargeStages<SharkFloatParams, Multiway::TwoWay>(sharedData,
+                                                                  grid,
+                                                                  block,
+                                                                  debugCombo,
+                                                                  workspace.ZReal,
+                                                                  workspace.ZImag,
+                                                                  nullptr,
+                                                                  nullptr,
+                                                                  roots,
+                                                                  largeStageCount >= 2u ? stageCount - 2u
+                                                                  : largeStageCount == 1u
+                                                                      ? tileStageCount
+                                                                      : stageCount);
         FusedAlignedPointwiseTransform<SharkFloatParams>(grid,
                                                          block,
                                                          sharedData,
@@ -679,15 +681,15 @@ ExecuteReferenceIteration(HpSharkIterationSlot<SharkFloatParams> &slot,
 
         InitializeCarryPrefixTransformsDLB<SharkFloatParams>(
             grid, block, limbCount, carryPrefixCapacity, carryPrefixDescriptors, carryPrefixShared);
-        NTT::InverseDITLargeStages<SharkFloatParams, NTT::Multiway::TwoWay>(sharedData,
-                                                                            grid,
-                                                                            block,
-                                                                            debugCombo,
-                                                                            workspace.RealOutput,
-                                                                            workspace.ImagOutput,
-                                                                            nullptr,
-                                                                            nullptr,
-                                                                            roots);
+        InverseDITLargeStages<SharkFloatParams, Multiway::TwoWay>(sharedData,
+                                                                  grid,
+                                                                  block,
+                                                                  debugCombo,
+                                                                  workspace.RealOutput,
+                                                                  workspace.ImagOutput,
+                                                                  nullptr,
+                                                                  nullptr,
+                                                                  roots);
         if (plan.b == 16) {
             PrefixAlignedB16CarryTransformsTwoWay<SharkFloatParams,
                                                   AlignedUnpackMode::StandardResidue,
@@ -884,94 +886,6 @@ ExecuteReferenceIteration(HpSharkIterationSlot<SharkFloatParams> &slot,
                                                     combo->ZImag);
 }
 
-// Use the normalized *storage* digits, never the wider unshifted carry stream.
-// An even midpoint is the only case where casting the top two words can
-// miss. A nonempty suffix makes it round up without a binade carry.
-template <class P>
-static __device__ SharkForceInlineReleaseOnly bool
-HasPublicationTail(const HpSharkFloat<P> &value, uint32_t second, unsigned lane)
-{
-    constexpr int top = P::GlobalNumUint32 - 1;
-    constexpr int warp = 32;
-    constexpr unsigned all = 0xffff'ffffu;
-    if (!HpSharkReferenceResults<P>::NeedsPublicationTail(second))
-        return false;
-
-    // The guard is warp uniform. Check stripes from the most significant
-    // omitted word down, stopping on the first nonempty ballot. Keep this
-    // cold loop rolled so its static trip count cannot inflate the register
-    // allocation for every thread in the resident cooperative grid.
-#pragma unroll 1
-    for (int start = top - 2; start >= 0; start -= warp) {
-        const int index = start - int(lane);
-        if (__any_sync(all, index >= 0 && value.Digits[index] != 0u))
-            return true;
-    }
-    return false;
-}
-
-template <class P, HDROrder Order>
-static __device__ SharkForceInlineReleaseOnly void
-RepairComponent(const HpSharkFloat<P> &value,
-                HDRFloat<typename P::SubType, Order> &sample,
-                unsigned lane)
-{
-    constexpr int top = P::GlobalNumUint32 - 1;
-    const uint32_t second = value.Digits[top - 1];
-    const bool repair = HasPublicationTail(value, second, lane);
-    if (lane != 0)
-        return;
-
-    if constexpr (std::is_same_v<typename P::SubType, double>) {
-        // Both signs use increasing magnitude bits. The probe already
-        // normalized its provisional mantissa to [1,2).
-        if (repair)
-            sample = typename P::Float{
-                sample.getExp(), __longlong_as_double(__double_as_longlong(sample.getMantissa()) + 1)};
-    } else {
-        // The paired double constructor is host-only. A device conversion
-        // through HDRFloat would silently select the single-float overload,
-        // even away from ties. Split the rounded binary64 sample explicitly
-        // here, leaving the leader's probe and derivative arithmetic alone.
-        const uint32_t first = value.Digits[top];
-        if (first == 0u)
-            return; // The provisional zero is already canonical.
-        const uint64_t window = (uint64_t{first} << 32) | second;
-        const double magnitude = __ull2double_rn(window | uint64_t{repair}) * 0x1p-63;
-        HDRFloat<double> normalized{value.Exponent + top * 32 + 31,
-                                    value.GetNegative() ? -magnitude : magnitude};
-        HdrReduce(normalized); // A non-midpoint can round up to the next binade.
-        const double mantissa = normalized.getMantissa();
-        const float head = __double2float_rn(mantissa);
-        const float tail = __double2float_rn(__dsub_rn(mantissa, static_cast<double>(head)));
-        sample = typename P::Float{normalized.getExp(), typename P::SubType{head, tail}};
-    }
-}
-
-// Every probe writes one provisional sample. Its existing grid barrier
-// publishes that store and the normalized digits. These grids are 1-D
-// with whole warps. Assign the second warp so the leader can continue,
-// or use the sole warp in the smallest explicit launch.
-static __device__ SharkForceInlineReleaseOnly bool
-OwnsPublication()
-{
-    constexpr unsigned warp = 32;
-    const unsigned rank = threadIdx.x + blockIdx.x * blockDim.x;
-    return rank / warp == unsigned(blockDim.x > warp || gridDim.x > 1);
-}
-
-template <class P>
-static __device__ SharkForceInlineReleaseOnly void
-RepairPublication(HpSharkReferenceResults<P> *combo, uint64_t iteration)
-{
-    if (iteration < HpSharkReferenceResults<P>::MaxOutputIters) {
-        constexpr unsigned warp = 32;
-        auto &sample = combo->OutputIters[iteration];
-        RepairComponent(combo->ZReal, sample.x, threadIdx.x % warp);
-        RepairComponent(combo->ZImag, sample.y, threadIdx.x % warp);
-    }
-}
-
 // Keep the publication logic out of the transform's register allocation.
 // Only the owning warp enters this function. A continuing NTT consumes Z
 // and crosses a barrier before replacing it. The zero/linear shortcuts
@@ -995,65 +909,12 @@ RepairTransformPublication(HpSharkReferenceResults<P> *combo, const HpSharkItera
     // The next NTT cannot increment this count until the owner reaches
     // its first grid barrier. Stopping probes have no subsequent writer.
     const uint64_t index = combo->OutputIterCount - uint64_t(status != PeriodicityResult::Continue);
-    RepairPublication(combo, index);
+    HpShark::OrbitArithmetic::RepairPublication(combo, index);
 }
 
-template <class SharkFloatParams>
-__device__ bool
-CheckPeriodicity(HpSharkReferenceResults<SharkFloatParams> *SharkRestrict combo, uint64_t iteration)
-{
-    if constexpr (!SharkFloatParams::EnablePeriodicity) {
-        (void)combo;
-        (void)iteration;
-        return false;
-    } else {
-        using Hdr = typename SharkFloatParams::Float;
-        Hdr zx = ToNormalizedHDRFloat(combo->ZReal);
-        Hdr zy = ToNormalizedHDRFloat(combo->ZImag);
-        if (iteration < HpSharkReferenceResults<SharkFloatParams>::MaxOutputIters) {
-            combo->OutputIters[iteration].x = zx;
-            combo->OutputIters[iteration].y = zy;
-        }
-        HdrReduce(combo->DzdcX);
-        const Hdr dxAbs = HdrAbs(combo->DzdcX);
-        HdrReduce(combo->DzdcY);
-        const Hdr dyAbs = HdrAbs(combo->DzdcY);
-        HdrReduce(zx);
-        const Hdr zxAbs = HdrAbs(zx);
-        HdrReduce(zy);
-        const Hdr zyAbs = HdrAbs(zy);
-        const Hdr n2 = HdrMaxPositiveReduced(zxAbs, zyAbs);
-        Hdr n3 = combo->RadiusY * HdrMaxPositiveReduced(dxAbs, dyAbs) * Hdr{2.0f};
-        // Multiplication can leave a mantissa >= 2. The reduced comparator orders
-        // exponents first, so normalize the completed threshold just as the CPU does.
-        HdrReduce(n3);
-        if (HdrCompareToBothPositiveReducedLT(n2, n3)) {
-            combo->PeriodicityStatus = PeriodicityResult::PeriodFound;
-            ++combo->OutputIterCount;
-            return true;
-        }
-        const Hdr dx = combo->DzdcX;
-        combo->DzdcX = Hdr{2.0f} * (zx * combo->DzdcX - zy * combo->DzdcY) + Hdr{1.0f};
-        combo->DzdcY = Hdr{2.0f} * (zx * combo->DzdcY + zy * dx);
-        const Hdr cx = ToNormalizedHDRFloat(combo->CReal);
-        const Hdr cy = ToNormalizedHDRFloat(combo->CImag);
-        const Hdr tx = zx + cx;
-        const Hdr ty = zy + cy;
-        Hdr size = tx * tx + ty * ty;
-        // The comparator orders exponents first. Even with reduced inputs,
-        // the sum of squares can cross several exponent boundaries.
-        HdrReduce(size);
-        if (HdrCompareToBothPositiveReducedGT(size, Hdr{256.0f})) {
-            combo->PeriodicityStatus = PeriodicityResult::Escaped;
-            ++combo->OutputIterCount;
-            return true;
-        }
-        (void)iteration;
-        return false;
-    }
-}
+} // namespace HpShark::NTT::ReferenceDetail
 
-} // namespace OrbitArithmetic::ReferenceDetail
+namespace HpShark::NTT {
 
 template <class SharkFloatParams>
 __global__ void
@@ -1061,15 +922,14 @@ __maxnreg__(HpShark::RegisterLimit)
     HpSharkReferenceSetupKernel(HpSharkReferenceWorkspace<SharkFloatParams> *SharkRestrict workspace,
                                 uint64_t *SharkRestrict tempData)
 {
-    namespace cg = cooperative_groups;
-    cg::grid_group grid = cg::this_grid();
-    cg::thread_block block = cg::this_thread_block();
+    cooperative_groups::grid_group grid = cooperative_groups::this_grid();
+    cooperative_groups::thread_block block = cooperative_groups::this_thread_block();
     DebugGlobalCount<SharkFloatParams> *SharkRestrict debugCombo = nullptr;
     DebugState<SharkFloatParams> *SharkRestrict debugStates = nullptr;
     if constexpr (HpShark::DebugGlobalState) {
         debugCombo = reinterpret_cast<DebugGlobalCount<SharkFloatParams> *>(
             &tempData[HpShark::AdditionalGlobalSyncSpace]);
-        if (OrbitArithmetic::IsLeader(block))
+        if (IsLeader(block))
             debugCombo->DebugMultiplyErase();
     }
     if constexpr (HpShark::DebugChecksums) {
@@ -1082,8 +942,7 @@ __maxnreg__(HpShark::RegisterLimit)
     for (uint32_t stage = workspace->ActiveMinFusedStages; stage <= workspace->ActiveMaxFusedStages;
          ++stage) {
         const uint32_t activeN = 1u << stage;
-        OrbitArithmetic::GenerateCachedPlan<SharkFloatParams>(
-            grid, block, debugCombo, activeN, *workspace);
+        GenerateCachedPlan<SharkFloatParams>(grid, block, debugCombo, activeN, *workspace);
     }
 
     const uint32_t firstSlot = workspace->ActiveMinFusedStages - Workspace::MinFusedStages;
@@ -1091,7 +950,7 @@ __maxnreg__(HpShark::RegisterLimit)
                                         ? ~0u
                                         : (1u << workspace->ActivePlanCacheEntryCount) - 1u;
     const uint32_t fullPlanMask = activePlanMask << firstSlot;
-    OrbitArithmetic::MattsCudaAssert(workspace->ValidPlanMask == fullPlanMask);
+    HpShark::OrbitArithmetic::MattsCudaAssert(workspace->ValidPlanMask == fullPlanMask);
 }
 
 template <class SharkFloatParams>
@@ -1101,16 +960,15 @@ __maxnreg__(HpShark::RegisterLimit)
                             uint64_t *SharkRestrict tempData,
                             uint32_t sharedMemoryBytes)
 {
-    namespace cg = cooperative_groups;
-    cg::grid_group grid = cg::this_grid();
-    cg::thread_block block = cg::this_thread_block();
+    cooperative_groups::grid_group grid = cooperative_groups::this_grid();
+    cooperative_groups::thread_block block = cooperative_groups::this_thread_block();
     extern __shared__ __align__(16) uint64_t sharedData[];
-    __shared__ uint64_t carryPrefixShared[2u * OrbitArithmetic::CarryPrefixMaxWarps];
-    constexpr auto MatrixMode = OrbitArithmetic::ReferenceDetail::TransformWidth;
+    __shared__ uint64_t carryPrefixShared[2u * CarryPrefixMaxWarps];
+    constexpr auto MatrixMode = ReferenceDetail::TransformWidth;
     const uint32_t rootCacheOffsetWords =
-        OrbitArithmetic::MatrixRootCacheOffsetForSharedMemory<MatrixMode>(sharedMemoryBytes);
-    OrbitArithmetic::InitializeMatrixRootCache(block, sharedData, rootCacheOffsetWords);
-    const bool leader = OrbitArithmetic::IsLeader(block);
+        MatrixRootCacheOffsetForSharedMemory<MatrixMode>(sharedMemoryBytes);
+    InitializeMatrixRootCache(block, sharedData, rootCacheOffsetWords);
+    const bool leader = IsLeader(block);
     DebugGlobalCount<SharkFloatParams> *SharkRestrict debugCombo = nullptr;
     DebugState<SharkFloatParams> *SharkRestrict debugStates = nullptr;
     if constexpr (HpShark::DebugGlobalState) {
@@ -1130,18 +988,17 @@ __maxnreg__(HpShark::RegisterLimit)
         combo->PeriodicityStatus = PeriodicityResult::Continue;
     }
 
-    OrbitArithmetic::StoreReferenceDebugValueBatch<SharkFloatParams>(
-        debugStates,
-        grid,
-        block,
-        DebugStatePurpose::ReferenceEntryZReal,
-        combo->ZReal,
-        DebugStatePurpose::ReferenceEntryZImag,
-        combo->ZImag,
-        DebugStatePurpose::ReferenceEntryCReal,
-        combo->CReal,
-        DebugStatePurpose::ReferenceEntryCImag,
-        combo->CImag);
+    StoreReferenceDebugValueBatch<SharkFloatParams>(debugStates,
+                                                    grid,
+                                                    block,
+                                                    DebugStatePurpose::ReferenceEntryZReal,
+                                                    combo->ZReal,
+                                                    DebugStatePurpose::ReferenceEntryZImag,
+                                                    combo->ZImag,
+                                                    DebugStatePurpose::ReferenceEntryCReal,
+                                                    combo->CReal,
+                                                    DebugStatePurpose::ReferenceEntryCImag,
+                                                    combo->CImag);
 
     auto &workspace = *combo->Workspace;
     if constexpr (!SharkFloatParams::EnablePeriodicity) {
@@ -1150,24 +1007,23 @@ __maxnreg__(HpShark::RegisterLimit)
         auto &slot = workspace.Iterations;
         for (uint64_t iteration = 0; iteration < combo->MaxRuntimeIters; ++iteration) {
             if (leader)
-                OrbitArithmetic::ReferenceDetail::CheckPeriodicity<SharkFloatParams>(combo, iteration);
+                HpShark::OrbitArithmetic::CheckPeriodicity<SharkFloatParams>(combo, iteration);
             if (leader && combo->PeriodicityStatus == PeriodicityResult::Continue)
-                OrbitArithmetic::ReferenceDetail::PrepareReferenceIteration<SharkFloatParams>(
+                ReferenceDetail::PrepareReferenceIteration<SharkFloatParams>(
                     slot, combo, block.dim_threads().x);
             grid.sync();
             if (combo->PeriodicityStatus != PeriodicityResult::Continue)
                 break;
 
-            OrbitArithmetic::ReferenceDetail::ExecuteReferenceIteration<SharkFloatParams>(
-                slot,
-                grid,
-                block,
-                sharedData,
-                sharedMemoryBytes,
-                debugCombo,
-                debugStates,
-                carryPrefixShared,
-                combo);
+            ReferenceDetail::ExecuteReferenceIteration<SharkFloatParams>(slot,
+                                                                         grid,
+                                                                         block,
+                                                                         sharedData,
+                                                                         sharedMemoryBytes,
+                                                                         debugCombo,
+                                                                         debugStates,
+                                                                         carryPrefixShared,
+                                                                         combo);
             grid.sync();
             if (leader)
                 ++combo->OutputIterCount;
@@ -1176,9 +1032,9 @@ __maxnreg__(HpShark::RegisterLimit)
         // A fused matrix step publishes the next plan alongside its normalized
         // output. First steps and nonmatrix transitions keep the probe barrier.
         const auto prepare = [&](HpSharkIterationSlot<SharkFloatParams> &slot, uint64_t iteration) {
-            OrbitArithmetic::ReferenceDetail::CheckPeriodicity<SharkFloatParams>(combo, iteration);
+            HpShark::OrbitArithmetic::CheckPeriodicity<SharkFloatParams>(combo, iteration);
             if (combo->PeriodicityStatus == PeriodicityResult::Continue)
-                OrbitArithmetic::ReferenceDetail::PrepareReferenceIteration<SharkFloatParams>(
+                ReferenceDetail::PrepareReferenceIteration<SharkFloatParams>(
                     slot, combo, block.dim_threads().x);
             slot.Status = combo->PeriodicityStatus;
         };
@@ -1191,8 +1047,8 @@ __maxnreg__(HpShark::RegisterLimit)
                 grid.sync();
             }
             if constexpr (HpSharkReferenceResults<SharkFloatParams>::PublishesBinary64) {
-                if (OrbitArithmetic::ReferenceDetail::OwnsPublication())
-                    OrbitArithmetic::ReferenceDetail::RepairTransformPublication(combo, current);
+                if (HpShark::OrbitArithmetic::OwnsPublication())
+                    ReferenceDetail::RepairTransformPublication(combo, current);
             }
             if (current.Status != PeriodicityResult::Continue)
                 break;
@@ -1202,16 +1058,15 @@ __maxnreg__(HpShark::RegisterLimit)
                        plan.Kind == static_cast<uint32_t>(HpSharkReferenceIterationKind::Ntt) &&
                        plan.ActiveN > 1024u && workspace.Plans[plan.PlanSlot].b == 16 &&
                        iteration + 1u < combo->MaxRuntimeIters;
-            OrbitArithmetic::ReferenceDetail::ExecuteReferenceIteration<SharkFloatParams>(
-                current,
-                grid,
-                block,
-                sharedData,
-                sharedMemoryBytes,
-                debugCombo,
-                debugStates,
-                carryPrefixShared,
-                combo);
+            ReferenceDetail::ExecuteReferenceIteration<SharkFloatParams>(current,
+                                                                         grid,
+                                                                         block,
+                                                                         sharedData,
+                                                                         sharedMemoryBytes,
+                                                                         debugCombo,
+                                                                         debugStates,
+                                                                         carryPrefixShared,
+                                                                         combo);
             if (leader) {
                 ++combo->OutputIterCount;
                 if (prepared)
@@ -1222,14 +1077,13 @@ __maxnreg__(HpShark::RegisterLimit)
         }
     }
 
-    OrbitArithmetic::StoreReferenceDebugValueBatch<SharkFloatParams>(
-        debugStates,
-        grid,
-        block,
-        DebugStatePurpose::ReferenceExitZReal,
-        combo->ZReal,
-        DebugStatePurpose::ReferenceExitZImag,
-        combo->ZImag);
+    StoreReferenceDebugValueBatch<SharkFloatParams>(debugStates,
+                                                    grid,
+                                                    block,
+                                                    DebugStatePurpose::ReferenceExitZReal,
+                                                    combo->ZReal,
+                                                    DebugStatePurpose::ReferenceExitZImag,
+                                                    combo->ZImag);
 }
 
 namespace ReferenceLaunchDetail {
@@ -1391,3 +1245,5 @@ ComputeHpSharkReferenceGpuLoop(const HpShark::LaunchParams &launchParams,
     ReferenceLaunchDetail::CheckCuda(synchronized,
                                      "cudaDeviceSynchronize() after HpSharkReferenceGpuLoop");
 }
+
+} // namespace HpShark::NTT

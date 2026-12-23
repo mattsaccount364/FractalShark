@@ -8,7 +8,7 @@
 #include <cuda_runtime.h>
 #include <sstream>
 
-namespace HpShark {
+namespace HpShark::NTT {
 
 template <class SharkFloatParams>
 void
@@ -70,7 +70,7 @@ InvokeHpSharkReferenceKernelCorrectness(const HpShark::LaunchParams &launchParam
             if constexpr (HpShark::DebugChecksums) {
                 constexpr size_t count = static_cast<size_t>(DebugStatePurpose::NumPurposes);
                 debugResults->States.resize(count);
-                ReferenceSetupDetail::CheckCuda(
+                HpShark::OrbitArithmetic::CheckCuda(
                     cudaMemcpy(debugResults->States.data(),
                                &sessionResults.DeviceDebugStorage[HpShark::AdditionalChecksumsOffset],
                                count * sizeof(DebugStateRaw),
@@ -79,7 +79,7 @@ InvokeHpSharkReferenceKernelCorrectness(const HpShark::LaunchParams &launchParam
             }
             if constexpr (HpShark::DebugGlobalState) {
                 debugResults->MultiplyCounts.resize(SharkFloatParams::NumDebugMultiplyCounts);
-                ReferenceSetupDetail::CheckCuda(
+                HpShark::OrbitArithmetic::CheckCuda(
                     cudaMemcpy(debugResults->MultiplyCounts.data(),
                                &sessionResults.DeviceDebugStorage[HpShark::AdditionalDebugCountsOffset],
                                SharkFloatParams::NumDebugMultiplyCounts * sizeof(DebugGlobalCountRaw),
@@ -111,4 +111,4 @@ ExplicitlyInstantiate(SharkParamsNR1);
 
 #undef ExplicitlyInstantiate
 
-} // namespace HpShark
+} // namespace HpShark::NTT

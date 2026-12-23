@@ -1002,18 +1002,21 @@ std::string
 RenderThreadPool::AutoReferenceLabel() const
 {
     std::lock_guard guard(m_LastPresentedViewMutex);
-    if (!m_CurrentSettings || !m_CurrentSettings->Facts.AutoReference)
+    if (!m_CurrentSettings ||
+        m_CurrentSettings->Facts.ReferencePlan.Requested != FractalShark::RefOrbitBackend::Auto)
         return "Auto (default)";
-    const auto &planned = m_CurrentSettings->Facts.PlannedReference;
     if (m_DisplayedProgress)
         return std::string("Auto (building: ") + m_DisplayedProgress->Generator() + ")";
+    const auto &planned = m_CurrentSettings->Facts.ReferencePlan;
     if (!m_LastPresentedView || !m_LastPresentedView->Facts.Reference)
-        return "Auto (fresh: " + planned + ")";
+        return "Auto (fresh: " + planned.PlannedName() + ")";
     const auto &reference = *m_LastPresentedView->Facts.Reference;
-    if (reference.Generator == planned)
-        return "Auto (" + planned + (reference.Cached ? ", cached)" : ")");
-    return "Auto (shown: " + reference.Generator + (reference.Cached ? ", cached" : "") +
-           ", fresh: " + planned + ")";
+    std::string shown = reference.GeneratorName();
+    if (reference.Cached)
+        shown += ", cached";
+    if (FractalShark::RefOrbitBackendPolicy::MatchesProducer(planned.Backend, reference.Generator))
+        return "Auto (" + shown + ")";
+    return "Auto (shown: " + shown + ", fresh: " + planned.PlannedName() + ")";
 }
 
 std::optional<PresentedViewState>

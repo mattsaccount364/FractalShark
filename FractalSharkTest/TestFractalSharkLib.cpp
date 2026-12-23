@@ -1,7 +1,7 @@
 #include "AbortMonitor.h"
 #include "AlgCmds.h"
-#include "ColumnSession.h"
 #include "ConsoleLog.h"
+#include "DirectConvolutionSession.h"
 #include "Exceptions.h"
 #include "FeatureFinder.h"
 #include "FeatureFinderOrchestrator.h"
@@ -19,6 +19,7 @@
 #include "OrbitParameterPack.h"
 #include "PointZoomBBConverter.h"
 #include "RecommendedSettings.h"
+#include "RefOrbitBackendPolicy.h"
 #include "RenderAlgorithm.h"
 #include "RenderTestSupport.h"
 #include "RenderThreadPool.h"
@@ -1851,9 +1852,10 @@ public:
         ASSERT_TRUE(sample.TablesNs + sample.SessionNs + sample.LaunchNs + sample.ProgressNs +
                         sample.PublicationNs <=
                     elapsedNs);
-        const bool direct = sample.Arithmetic == HpShark::Columns::Product::Complete;
-        ASSERT_TRUE(direct || sample.Arithmetic == HpShark::Columns::Product::Transform);
-        ASSERT_TRUE(!direct || (!sample.ReusedTables && active <= HpShark::Columns::MaxActive));
+        const bool direct = sample.Arithmetic == HpShark::OrbitProduct::Complete;
+        ASSERT_TRUE(direct || sample.Arithmetic == HpShark::OrbitProduct::Transform);
+        ASSERT_TRUE(!direct ||
+                    (!sample.ReusedTables && active <= HpShark::DirectConvolution::MaxActive));
         ASSERT_TRUE(m_Backend != NRInnerLoopBackend::GpuDirect || direct);
         ASSERT_TRUE(m_Backend != NRInnerLoopBackend::GpuNtt || !direct);
         m_Out << (direct ? "direct " : "ntt ") << m_Passes++ << ' ' << bits << ' ' << storage << ' '
@@ -2962,20 +2964,156 @@ TEST(NewtonCertificate_WideMixedDerivative)
                 FractalShark::Newton::Certificate::Verified);
 }
 
+TEST(OrbitDispatch_BackendCatalog)
+{
+    const auto options = FractalShark::RefOrbitBackendPolicy::Catalog();
+    ASSERT_EQ(options.size(), static_cast<size_t>(FractalShark::RefOrbitBackend::Count));
+    for (const auto &option : options) {
+        ASSERT_TRUE(FractalShark::RefOrbitBackendPolicy::Parse(option.Name) == option.Value);
+        const auto command = FractalShark::RefOrbitBackendPolicy::MenuCommand(option.Value);
+        if (option.Value == FractalShark::RefOrbitBackend::GpuDirect) {
+            ASSERT_TRUE(command == FractalShark::FractalCommand::PerturbationAuto);
+            ASSERT_TRUE(option.Command == FractalShark::FractalCommand::None);
+        } else {
+            ASSERT_TRUE(FractalShark::RefOrbitBackendPolicy::FromCommand(command) == option.Value);
+        }
+        ASSERT_FALSE(FractalShark::RefOrbitBackendPolicy::InvalidatesCache(option.Value, option.Value));
+    }
+    ASSERT_FALSE(FractalShark::RefOrbitBackendPolicy::Parse("gpu").has_value());
+    ASSERT_FALSE(FractalShark::RefOrbitBackendPolicy::FromCommand(FractalShark::FractalCommand::None)
+                     .has_value());
+    ASSERT_FALSE(
+        FractalShark::RefOrbitBackendPolicy::FromCommand(FractalShark::FractalCommand::PerturbationLoad)
+            .has_value());
+    ASSERT_TRUE(FractalShark::RefOrbitBackendPolicy::InvalidatesCache(
+        FractalShark::RefOrbitBackend::Auto, FractalShark::RefOrbitBackend::MTPeriodicity9Karatsuba));
+    ASSERT_FALSE(FractalShark::RefOrbitBackendPolicy::InvalidatesCache(
+        FractalShark::RefOrbitBackend::STPeriodicity, FractalShark::RefOrbitBackend::MTPeriodicity3));
+}
+
+TEST(OrbitDispatch_ReportedProducer)
+{
+    struct Expected {
+        FractalShark::RefOrbitBackend Backend;
+        HpShark::DirectConvolution::DirectLayout Layout;
+        FractalShark::OrbitProgressBackend Progress;
+        std::string_view Name;
+    };
+    constexpr auto automatic = FractalShark::RefOrbitBackend::Auto;
+    constexpr auto family = FractalShark::RefOrbitBackend::GpuDirect;
+    constexpr Expected variants[]{{FractalShark::RefOrbitBackend::GpuDirectParallel,
+                                   HpShark::DirectConvolution::DirectLayout::Parallel,
+                                   FractalShark::OrbitProgressBackend::DirectParallel,
+                                   "GPU Direct Parallel"},
+                                  {FractalShark::RefOrbitBackend::GpuDirectPaired,
+                                   HpShark::DirectConvolution::DirectLayout::Paired,
+                                   FractalShark::OrbitProgressBackend::DirectPaired,
+                                   "GPU Direct Paired"},
+                                  {FractalShark::RefOrbitBackend::GpuDirectLegacy,
+                                   HpShark::DirectConvolution::DirectLayout::Legacy,
+                                   FractalShark::OrbitProgressBackend::DirectLegacy,
+                                   "GPU Direct Legacy"}};
+    for (const auto &variant : variants) {
+        const auto plan = FractalShark::RefOrbitBackendPolicy::PlanGpu(variant.Backend, 0, 16'384, 1000);
+        ASSERT_TRUE(plan.Gpu && plan.Gpu->Arithmetic == HpShark::OrbitProduct::Complete);
+        ASSERT_TRUE(plan.Gpu->Layout == variant.Layout);
+        ASSERT_TRUE(FractalShark::RefOrbitBackendPolicy::DirectGenerator(variant.Layout) ==
+                    variant.Backend);
+        ASSERT_TRUE(FractalShark::RefOrbitBackendPolicy::ProgressBackend(variant.Backend) ==
+                    variant.Progress);
+        ASSERT_TRUE(FractalShark::RefOrbitBackendPolicy::ProgressGenerator(variant.Progress) ==
+                    variant.Name);
+        ASSERT_TRUE(FractalShark::RefOrbitBackendPolicy::InvalidatesCache(automatic, variant.Backend));
+        ASSERT_TRUE(FractalShark::RefOrbitBackendPolicy::InvalidatesCache(variant.Backend, automatic));
+        ASSERT_TRUE(
+            FractalShark::RefOrbitBackendPolicy::MatchesProducer(variant.Backend, variant.Backend));
+        ASSERT_EQ(FractalShark::RefOrbitBackendPolicy::MatchesProducer(family, variant.Backend),
+                  variant.Backend != FractalShark::RefOrbitBackend::GpuDirectLegacy);
+    }
+    // Only a concrete session can publish progress or identify its producer.
+    ASSERT_FALSE(FractalShark::RefOrbitBackendPolicy::MatchesProducer(
+        family, FractalShark::RefOrbitBackend::GPU));
+    ASSERT_THROWS(FractalShark::RefOrbitBackendPolicy::DirectGenerator(
+                      HpShark::DirectConvolution::DirectLayout::Automatic),
+                  FractalSharkSeriousException);
+    ASSERT_THROWS(FractalShark::RefOrbitBackendPolicy::ProgressBackend(family),
+                  FractalSharkSeriousException);
+}
+
+TEST(OrbitDispatch_WidthAndOverride)
+{
+    constexpr uint64_t limbBits = 32;
+    constexpr uint64_t directBits = HpShark::DirectConvolution::MaxActive * limbBits;
+    constexpr uint64_t maximumBits = HpShark::MaxSupportedLimbCount * limbBits;
+    constexpr auto automatic = FractalShark::RefOrbitBackend::Auto;
+    constexpr auto direct = FractalShark::RefOrbitBackend::GpuDirect;
+    constexpr auto transform = FractalShark::RefOrbitBackend::GPU;
+    // A precise override wins over the MPIR default. Quote the active
+    // window within its bucket, keeping the device free to reject Direct.
+    const auto quote =
+        FractalShark::RefOrbitBackendPolicy::PlanGpu(automatic, 512 * limbBits + 1, maximumBits, 1000);
+    ASSERT_TRUE(quote.Requested == automatic && quote.Backend == direct);
+    ASSERT_TRUE(quote.Gpu && quote.Gpu->Arithmetic == HpShark::OrbitProduct::Automatic);
+    ASSERT_EQ(quote.Gpu->ActiveLimbs, 513u);
+    ASSERT_EQ(quote.Gpu->StorageLimbs, 1024u);
+    ASSERT_EQ(quote.Gpu->WorkingBits(), 513 * limbBits);
+    const auto forced = FractalShark::RefOrbitBackendPolicy::PlanGpu(direct, 0, directBits, UINT64_MAX);
+    ASSERT_TRUE(forced.Gpu && forced.Gpu->Layout == HpShark::DirectConvolution::DirectLayout::Automatic);
+    ASSERT_TRUE(forced.Gpu->Arithmetic == HpShark::OrbitProduct::Complete);
+    forced.Gpu->CheckWidth();
+    const auto wide = FractalShark::RefOrbitBackendPolicy::PlanGpu(direct, directBits + 1, 0, 1);
+    ASSERT_TRUE(wide.Gpu && wide.Backend == direct);
+    ASSERT_TRUE(wide.PlannedName().contains("exceeds supported width"));
+    ASSERT_THROWS(wide.Gpu->CheckWidth(), FractalSharkSeriousException);
+    const auto ntt = FractalShark::RefOrbitBackendPolicy::PlanGpu(transform, 0, 214, 1);
+    ASSERT_TRUE(ntt.Gpu && ntt.Gpu->Arithmetic == HpShark::OrbitProduct::Transform);
+    ASSERT_EQ(ntt.Gpu->ActiveLimbs, HpShark::MinimumEffectiveLimbs(HpShark::MinSupportedLimbCount));
+    for (const auto requested : {automatic, transform}) {
+        const auto fallback =
+            FractalShark::RefOrbitBackendPolicy::PlanGpu(requested, maximumBits + 1, 0, 1);
+        ASSERT_TRUE(!fallback.Gpu && fallback.Backend == FractalShark::RefOrbitBackend::MTPeriodicity3);
+    }
+    ASSERT_TRUE(FractalShark::RefOrbitBackendPolicy::ApplyPrecisionOverride(
+                    FractalShark::RefOrbitBackend::MTPeriodicity9KaratsubaDynamicPrecision, 1024) ==
+                FractalShark::RefOrbitBackend::MTPeriodicity9Karatsuba);
+}
+
+TEST(OrbitDispatch_DirectLayoutUsesResidentWork)
+{
+    const auto choose = [](int active, int sms, int parallelPerSm, int pairedPerSm) {
+        return HpShark::DirectConvolution::ChooseLayout(
+            active,
+            HpShark::DirectConvolution::ResidentBlocks(active, 2, sms, parallelPerSm),
+            HpShark::DirectConvolution::ResidentBlocks(active, 1, sms, pairedPerSm));
+    };
+    // The same short orbit fills a small device with one warp per column.
+    // A larger one can put the two independent components on separate warps.
+    ASSERT_TRUE(choose(448, 24, 3, 3) == HpShark::DirectConvolution::DirectLayout::Paired);
+    ASSERT_TRUE(choose(448, 170, 3, 3) == HpShark::DirectConvolution::DirectLayout::Parallel);
+    ASSERT_TRUE(choose(2240, 170, 3, 3) == HpShark::DirectConvolution::DirectLayout::Paired);
+    ASSERT_TRUE(choose(2240, 170, 3, 2) == HpShark::DirectConvolution::DirectLayout::Parallel);
+    // Each component needs a carry block. A missing layout never selects Legacy.
+    ASSERT_TRUE(choose(129, 1, 1, 2) == HpShark::DirectConvolution::DirectLayout::Paired);
+    ASSERT_TRUE(choose(129, 1, 2, 1) == HpShark::DirectConvolution::DirectLayout::Parallel);
+    ASSERT_TRUE(choose(129, 1, 1, 1) == HpShark::DirectConvolution::DirectLayout::Automatic);
+    ASSERT_EQ(HpShark::DirectConvolution::ResidentBlocks(448, 2, 170, 3), 229);
+    ASSERT_EQ(HpShark::DirectConvolution::ResidentBlocks(448, 1, 170, 3), 115);
+}
+
 TEST(OrbitDispatch_AutoAndForcedPaths)
 {
     // Widths are active words, independent of the rounded storage bucket.
     // A reused transform has already paid setup and cannot claim it again.
     const auto choose =
         [](HpShark::ReferenceConsumer who, uint32_t words, uint64_t steps, HpShark::OrbitTables tables) {
-            return HpShark::Columns::Policy::Select(who, words, steps, tables);
+            return HpShark::DirectConvolution::Policy::Select(who, words, steps, tables);
         };
     constexpr auto render = HpShark::ReferenceConsumer::Render;
     constexpr auto solve = HpShark::ReferenceConsumer::Newton;
     constexpr auto fresh = HpShark::OrbitTables::Fresh;
     constexpr auto reused = HpShark::OrbitTables::Reuse;
-    constexpr auto direct = HpShark::Columns::Product::Complete;
-    constexpr auto ntt = HpShark::Columns::Product::Transform;
+    constexpr auto direct = HpShark::OrbitProduct::Complete;
+    constexpr auto ntt = HpShark::OrbitProduct::Transform;
     ASSERT_TRUE(choose(render, 128, 1, fresh) == ntt);
     ASSERT_TRUE(choose(render, 129, UINT64_MAX, fresh) == direct);
     ASSERT_TRUE(choose(render, 2240, UINT64_MAX, fresh) == direct);
@@ -2989,13 +3127,14 @@ TEST(OrbitDispatch_AutoAndForcedPaths)
         ASSERT_TRUE(choose(who, 4096, 1, fresh) == direct);
         ASSERT_TRUE(choose(who, 4096, UINT64_MAX, fresh) == ntt);
         ASSERT_TRUE(choose(who, 4097, 1, fresh) == ntt);
-        const auto rate =
-            who == render ? HpShark::Columns::Policy::Render : HpShark::Columns::Policy::Newton;
+        const auto rate = who == render ? HpShark::DirectConvolution::Policy::Render
+                                        : HpShark::DirectConvolution::Policy::Newton;
         // Exhaust each active width at the adjacent integer step counts.
         // Derive the answer independently from the price of one extra step.
-        for (uint32_t words = rate.SustainedWords + 1; words <= HpShark::Columns::MaxActive; ++words) {
+        for (uint32_t words = rate.SustainedWords + 1; words <= HpShark::DirectConvolution::MaxActive;
+             ++words) {
             const uint64_t price = (words - rate.SustainedWords) * rate.ExtraWordNs;
-            constexpr auto credit = HpShark::Columns::Policy::SetupCreditNs;
+            constexpr auto credit = HpShark::DirectConvolution::Policy::SetupCreditNs;
             const uint64_t crossing = (credit + price - 1) / price;
             ASSERT_TRUE(choose(who, words, crossing - 1, fresh) == direct);
             ASSERT_TRUE(choose(who, words, crossing, fresh) == ntt);
@@ -3005,10 +3144,12 @@ TEST(OrbitDispatch_AutoAndForcedPaths)
     }
     for (const uint64_t steps : {1, 1024, 2048, 4096, 16'045, 20'000, 1'000'000, 2'500'000}) {
         const uint64_t last = std::min<uint64_t>(4096, 2240 + 2'499'999 / steps);
-        ASSERT_TRUE(RefOrbitCalc::ResolveGpuReferenceArithmetic(last * 32, steps) ==
-                    RefOrbitCalc::PerturbationAlg::GpuDirect);
-        ASSERT_TRUE(RefOrbitCalc::ResolveGpuReferenceArithmetic(last * 32 + 1, steps) ==
-                    RefOrbitCalc::PerturbationAlg::GPU);
+        ASSERT_TRUE(FractalShark::RefOrbitBackendPolicy::PlanGpu(
+                        FractalShark::RefOrbitBackend::Auto, 0, last * 32, steps)
+                        .Backend == RefOrbitCalc::PerturbationAlg::GpuDirect);
+        ASSERT_TRUE(FractalShark::RefOrbitBackendPolicy::PlanGpu(
+                        FractalShark::RefOrbitBackend::Auto, 0, last * 32 + 1, steps)
+                        .Backend == RefOrbitCalc::PerturbationAlg::GPU);
     }
     const auto expect =
         [](uint64_t period, uint64_t bits, bool gpu, size_t workers, NRInnerLoopBackend backend) {
@@ -3703,8 +3844,8 @@ TEST(ReferenceOrbitView_PublishedPrefixes)
         // The capture reports the requested precision. A short orbit can
         // still need the minimum active window of the smallest GPU bucket.
         constexpr uint64_t limbBits = std::numeric_limits<uint32_t>::digits;
-        const auto active = GetReferenceEffectivePrecisionLimbs((bits + limbBits - 1) / limbBits,
-                                                                BitsToSupportedLimbCount(bits));
+        const auto active = HpShark::GetReferenceEffectivePrecisionLimbs(
+            (bits + limbBits - 1) / limbBits, HpShark::BitsToSupportedLimbCount(bits));
         for (const unsigned height : {1080u, 2160u}) {
             const unsigned width = height * 16 / 9;
             FractalShark::ReferenceOrbitView image{1, width, height};
@@ -3801,7 +3942,7 @@ TEST(ReferenceOrbitView_BatchDensity)
             ASSERT_EQ(info.Height, sink.Height);
             ASSERT_EQ(info.Limit, uint64_t{16'045});
             ASSERT_EQ(info.ActiveLimbs, uint32_t{2304});
-            ASSERT_TRUE(info.Description().find("GPU Direct Convolution") != std::string::npos);
+            ASSERT_TRUE(info.Description().find("GPU Direct Paired") != std::string::npos);
             ASSERT_EQ(info.Completed, calls == 1 ? uint64_t{2} : uint64_t{5});
             uint64_t total = 0;
             density.ForEachOccupied([&](size_t, size_t, uint64_t count) { total += count; });
@@ -3824,7 +3965,7 @@ TEST(ReferenceOrbitView_BatchDensity)
     FractalShark::OrbitProgress progress{sink, start};
     const auto batch = [&](uint64_t done, int ms, bool terminal) {
         progress.Batch(prefix.first(done + 1),
-                       FractalShark::OrbitProgressBackend::Direct,
+                       FractalShark::OrbitProgressBackend::DirectPaired,
                        2304,
                        done,
                        16'045,
@@ -3866,7 +4007,7 @@ TEST(ReferenceOrbitView_BatchDensity)
         sink.Height = height;
         FractalShark::OrbitProgress resized{sink, start};
         resized.Batch(prefix.first(3),
-                      FractalShark::OrbitProgressBackend::Direct,
+                      FractalShark::OrbitProgressBackend::DirectPaired,
                       2304,
                       2,
                       16'045,
@@ -4042,7 +4183,7 @@ TEST(ReferenceOrbitView_PreviewQueue)
         // Both engines publish the same ink for the same visits. Only
         // windows with space for the caption should expose the backend.
         auto direct = frame.Info;
-        direct.Backend = FractalShark::OrbitProgressBackend::Direct;
+        direct.Backend = FractalShark::OrbitProgressBackend::DirectPaired;
         FractalShark::OrbitProgressFrame other{
             direct, 0, 0, FractalShark::OrbitDensity{width, height, -4, 2, 8, 4}};
         std::vector<Color16> alternate(width * height);
@@ -4144,7 +4285,8 @@ TEST(RenderDetails_PresentedAndCurrent)
     ASSERT_TRUE(first && first->Facts.Reference);
     const auto &original = *first->Facts.Reference;
     ASSERT_TRUE(!original.Cached && !original.Imported && original.WorkingBits > 0);
-    ASSERT_EQ(original.Generator, std::string("ST + Periodicity"));
+    ASSERT_TRUE(original.Generator == FractalShark::RefOrbitBackend::STPeriodicity);
+    ASSERT_EQ(std::string(original.GeneratorName()), std::string("ST + Periodicity"));
     ASSERT_TRUE(!pool.GetLastPresentedView());
     RenderFrame source{};
     ASSERT_TRUE(RenderOverlayTestAccess::PopFrame(pool, 0, source));
@@ -4161,8 +4303,8 @@ TEST(RenderDetails_PresentedAndCurrent)
                       .get();
     ASSERT_TRUE(cached && cached->Facts.Reference && cached->Facts.Reference->Cached);
     ASSERT_EQ(cached->Facts.Reference->Generation, original.Generation);
-    ASSERT_EQ(cached->Facts.Reference->Generator, original.Generator);
-    ASSERT_EQ(cached->Facts.PlannedReference, std::string("MT3 + Periodicity"));
+    ASSERT_TRUE(cached->Facts.Reference->Generator == original.Generator);
+    ASSERT_EQ(cached->Facts.ReferencePlan.PlannedName(), std::string("MT3 + Periodicity"));
     RenderFrame second{};
     ASSERT_TRUE(RenderOverlayTestAccess::PopFrame(pool, 1, second));
     RenderOverlayTestAccess::Present(pool, second);
@@ -4190,7 +4332,8 @@ TEST(RenderDetails_PresentedAndCurrent)
     ASSERT_TRUE(
         menu.CommandEnabled(static_cast<uint32_t>(FractalShark::FractalCommand::CurrentSettings)));
     auto predicted = *settings;
-    predicted.Facts.PlannedReference = "GPU Direct Convolution";
+    predicted.Facts.ReferencePlan = FractalShark::RefOrbitBackendPolicy::PlanGpu(
+        FractalShark::RefOrbitBackend::Auto, 0, 16'384, 1024);
     RenderOverlayTestAccess::SetCurrent(pool, predicted);
     ASSERT_TRUE(pool.AutoReferenceLabel().contains("fresh: GPU Direct Convolution"));
     ASSERT_TRUE(pool.AutoReferenceLabel().contains("shown: ST + Periodicity, cached"));

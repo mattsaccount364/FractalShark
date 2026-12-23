@@ -12,11 +12,13 @@
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="ATInfo.h" />
-    <ClInclude Include="ColumnSession.h" />
-    <ClInclude Include="ColumnSession_cu.h" />
-    <ClInclude Include="OrbitColumns.cuh" />
-    <CudaCompile Include="ColumnReference.cu" />
-    <CudaCompile Include="ColumnNewton.cu" />
+    <ClInclude Include="OrbitDevice.h" />
+    <ClInclude Include="OrbitRecurrence_cu.h" />
+    <ClInclude Include="DirectConvolutionSession.h" />
+    <ClInclude Include="DirectConvolutionSession_cu.h" />
+    <ClInclude Include="DirectConvolution.cuh" />
+    <CudaCompile Include="DirectConvolutionReference.cu" />
+    <CudaCompile Include="DirectConvolutionNewton.cu" />
     <ClInclude Include="Exceptions.h" />
     <ClInclude Include="FloatComplex.h" />
     <ClInclude Include="heap_allocator\include\HeapPanic.h" />

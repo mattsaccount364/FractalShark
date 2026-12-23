@@ -96,14 +96,12 @@ struct RenderFacts {
     RenderAlgorithm Algorithm;
     IterTypeEnum IterType{};
     bool AutoPixels{};
-    bool AutoReference{};
-    std::string RequestedReference;
-    std::string PlannedReference;
+    FractalShark::RefOrbitDecision ReferencePlan;
     std::optional<RefOrbitDetails> Reference;
     std::optional<LAParameters> Table;
     size_t Width{}, Height{};
     uint32_t Antialiasing{}, PaletteDepth{};
-    uint64_t CoordinateBits{}, PolicyBits{}, ReferenceOverride{};
+    uint64_t CoordinateBits{}, PolicyBits{};
     uint64_t OverallMs{}, PixelMs{}, SaveMs{}, LoadMs{}, FeatureMs{}, RefinementMs{};
     bool Recolored{};
     bool Progressive{};

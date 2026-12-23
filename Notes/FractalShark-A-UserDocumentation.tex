@@ -504,7 +504,7 @@ choice and triggers any necessary reconfiguration.
       \item \emph{64-Bit Iterations} (radio): Uses 64-bit iteration counters (larger range).
     \end{itemize}
 
-  \item \emph{Perturbation} controls how the high-precision
+  \item \emph{Reference Orbit} controls how the high-precision
     reference is generated. \emph{Choose Render Algorithm} controls
     how pixels use it. The CPU can finish short products with little
     coordination. As precision increases, the GPU can distribute
@@ -577,13 +577,27 @@ choice and triggers any necessary reconfiguration.
       See \cref{subsec:ref-orbit-mt9,subsec:ref-orbit-dynamic-precision} for
       the numerical contracts and the scope of the sample certificate.
 
-      \item \emph{GPU Direct Convolution} and \emph{GPU NTT} (radio)
-      force a multiplication method for the reference orbit. Direct
-      avoids transform setup and supports up to \(4{,}096\) active
-      32-bit words. NTT scales better as the operands widen. Leave
-      \emph{Auto} selected to account for CPU availability, GPU
-      compatibility, operand width and the requested iteration budget
-      (\cref{subsec:ref-orbit-pipeline,subsec:gpu-product-routing}).
+      \item \emph{GPU Direct Parallel} assigns separate warps to the real
+      and imaginary parts. Try it when a short operand leaves many
+      processors idle.
+      \item \emph{GPU Direct Paired} computes both parts in one warp.
+      It reuses the same four input words when there are enough columns
+      to keep the GPU busy.
+      \item \emph{GPU Direct Legacy} selects the original three-barrier
+      kernel for comparison. Auto never selects Legacy.
+      \item \emph{GPU NTT} forces the transform method. Its lower product
+      cost at large widths can repay the cost of preparing the transforms.
+      The Direct choices support up to \(4{,}096\) active 32-bit words.
+      A forced Direct choice reports an error if the width or cooperative
+      launch exceeds the device limit.
+
+      To compare kernels, keep the view and pixel algorithm fixed, select
+      another reference method and render again. Switching methods
+      discards the cached GPU reference and takes effect on the next render.
+      The progress caption and rendering details identify the actual
+      producer. Return to \emph{Auto} to let FractalShark choose the
+      backend and, for Direct, the kernel for the current device and width
+      (\cref{subsec:gpu-product-routing,subsec:gpu-direct-schedule}).
 
       \item \emph{Clear and Reload Reference Orbits} (command): Clears reference-orbit state and reloads it from persistent storage.
       \item \emph{Save Reference Orbits} (command): Saves reference-orbit state to persistent storage.
@@ -1258,7 +1272,9 @@ API names differ from the descriptive labels in the graphical menu.
     GPU reference generation requires CUDA and an HDR perturbation render algorithm.
     Fixed and dynamic MT9 are separate explicit selections. Auto uses
     dynamic MT9 when the CPU selection reaches the nine-thread band.
-    \code{GPU} forces NTT and \code{GPUDirect} forces direct convolution.
+    \code{GPU} forces NTT. \code{GPUDirect} forces direct convolution
+    and lets the device and operand width determine Parallel or Paired.
+    The three longer names below force the corresponding kernel.
     For the GPU Auto cutoff see \cref{subsec:gpu-product-routing}.
 \par\noindent
 \begin{minipage}{\linewidth}
@@ -1278,6 +1294,9 @@ MTPeriodicity9Karatsuba
 MTPeriodicity9KaratsubaDynamicPrecision
 GPU
 GPUDirect
+GPUDirectParallel
+GPUDirectPaired
+GPUDirectLegacy
 \end{lstlisting}
 \end{minipage}
 \par

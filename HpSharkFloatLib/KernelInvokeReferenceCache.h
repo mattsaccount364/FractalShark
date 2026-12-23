@@ -18,7 +18,7 @@
 #include <string>
 #include <vector>
 
-namespace HpShark {
+namespace HpShark::NTT {
 
 class ReferenceMappedCacheFile {
 public:
@@ -225,15 +225,15 @@ ValidateHeader(const ReferenceCacheHeader &header,
 inline void
 CopyDeviceToCache(uint8_t *destination, const void *source, size_t bytes, const char *operation)
 {
-    ReferenceSetupDetail::CheckCuda(cudaMemcpy(destination, source, bytes, cudaMemcpyDeviceToHost),
-                                    operation);
+    HpShark::OrbitArithmetic::CheckCuda(cudaMemcpy(destination, source, bytes, cudaMemcpyDeviceToHost),
+                                        operation);
 }
 
 inline void
 CopyCacheToDevice(void *destination, const uint8_t *source, size_t bytes, const char *operation)
 {
-    ReferenceSetupDetail::CheckCuda(cudaMemcpy(destination, source, bytes, cudaMemcpyHostToDevice),
-                                    operation);
+    HpShark::OrbitArithmetic::CheckCuda(cudaMemcpy(destination, source, bytes, cudaMemcpyHostToDevice),
+                                        operation);
 }
 
 template <class SharkFloatParams>
@@ -276,7 +276,7 @@ CopyCachePayloadToPrepared(const uint8_t *payload,
 {
     using Workspace = NttWorkspace<SharkFloatParams>;
     Workspace workspace{};
-    ReferenceSetupDetail::CheckCuda(
+    HpShark::OrbitArithmetic::CheckCuda(
         cudaMemcpy(
             &workspace, prepared.GetDeviceDescriptor(), sizeof(workspace), cudaMemcpyDeviceToHost),
         "cudaMemcpy(Reference cache descriptor D2H)");
@@ -305,7 +305,7 @@ CopyCachePayloadToPrepared(const uint8_t *payload,
     workspace.GeneratedStages = layout.MaxFusedStages;
     workspace.ActualPrecisionLimbs = actualPrecisionLimbs;
     workspace.IgnoredPrecisionBits = (SharkFloatParams::GlobalNumUint32 - actualPrecisionLimbs) * 32u;
-    ReferenceSetupDetail::CheckCuda(
+    HpShark::OrbitArithmetic::CheckCuda(
         cudaMemcpy(
             prepared.GetDeviceDescriptor(), &workspace, sizeof(workspace), cudaMemcpyHostToDevice),
         "cudaMemcpy(Reference cache descriptor H2D)");
@@ -340,7 +340,7 @@ SaveHpSharkReferenceTables(const ReferencePreparedTables<SharkFloatParams> &prep
         throw FractalSharkSeriousException("Unable to create Reference prepared-table cache");
     uint8_t *payload = mapped->Data() + layout.PayloadOffset;
     Workspace workspace{};
-    ReferenceSetupDetail::CheckCuda(
+    HpShark::OrbitArithmetic::CheckCuda(
         cudaMemcpy(
             &workspace, prepared.GetDeviceDescriptor(), sizeof(workspace), cudaMemcpyDeviceToHost),
         "cudaMemcpy(Reference cache save descriptor D2H)");
@@ -536,4 +536,4 @@ PrepareOrLoadHpSharkReferenceTables(const HpShark::LaunchParams &launchParams,
                                                                  Workspace::MaxFusedStages);
 }
 
-} // namespace HpShark
+} // namespace HpShark::NTT

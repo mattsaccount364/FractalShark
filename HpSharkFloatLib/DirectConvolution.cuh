@@ -3,22 +3,18 @@
 // Cooperative integer convolution. The caller supplies ordinary
 // normalized HpSharkFloat operands. Widely separated terms keep their own exponents.
 // Every product column contributes to the carry before normalization.
-#include "ColumnSession.h"
+#include "DirectConvolutionSession.h"
 #include <cooperative_groups.h>
 #include <cuda_runtime.h>
 
-namespace HpShark::Columns {
+namespace HpShark::DirectConvolution {
 enum class Alignment { Common, Separate };
 enum class Component : int { Real, Imag, SlopeReal, SlopeImag };
 
 constexpr int WordBits = 32;
-constexpr int AlignmentWords = 8;
 constexpr int Stride = MaxActive + AlignmentWords;
-constexpr int Warp = 32;
-constexpr int Threads = 256;
 constexpr unsigned AllLanes = 0xffffffffu;
-constexpr int Warps = Threads / Warp;
-constexpr int MaxColumns = 2 * Stride + 4;
+constexpr int MaxColumns = ColumnCount(MaxActive);
 // Three terms per stream. A contracted gap keeps a full checkpoint
 // plus two guard words between the end of one term and the next.
 constexpr int MaxPairs = (3 * MaxColumns + 2 * (MaxActive + 2)) / 2;
@@ -113,11 +109,37 @@ struct Snapshot {
 struct Workspace {
     Snapshot Even;
     Snapshot Odd;
+    // Newton needs four simultaneous streams. The shared-input render kernels
+    // use the same allocation as two alternating pairs of real/imaginary streams.
     Column Columns[4 * MaxColumns];
     // Only a step with separate exponents uses these global slots.
     // Keep its worst-case temporary storage out of the occupancy budget.
     Column Second[4 * MaxColumns];
     uint64_t Extended[4 * MaxPairs];
+};
+
+// These fields are warp-uniform and invariant for an entire render launch.
+// Pass them by value so multiple sessions never share a mutable CUDA symbol.
+// The actual addend digits have lane-dependent addresses and stay in the endpoint.
+struct ConstantWindow {
+    int Base;
+    bool Zero;
+    bool Negative;
+
+    template <class P>
+    __host__ __device__ static ConstantWindow
+    From(const HpSharkFloat<P> &value, int active)
+    {
+        return {value.Exponent + (int(P::GlobalNumUint32) - active) * WordBits,
+                value.Digits[P::GlobalNumUint32 - 1] == 0,
+                value.GetNegative()};
+    }
+
+    __device__ int
+    Shift(int origin) const
+    {
+        return Zero ? 0 : Base - origin;
+    }
 };
 
 template <class P>
@@ -156,20 +178,22 @@ Displacement(const HpSharkFloat<P> &v, int origin, int active)
                : v.Exponent + (int(P::GlobalNumUint32) - active) * WordBits - origin;
 }
 
-template <class P>
 __device__ inline bool
-FitsConstant(const HpSharkFloat<P> &v, int origin, int active, int length)
+FitsShift(int shift, int active, int length)
 {
-    const int shift = Displacement(v, origin, active);
     // Of the four words above the product, allow one for a partially
     // aligned constant. The top three absorb carry and sign extension.
     const int available = 2 * length + 1 - active;
     return shift >= 0 && shift <= available * WordBits;
 }
 
-// Capture each active operand exactly once. In separate mode a shift
-// is only the residual 0..31 bits. The signed word index is saved for
-// the later addition, including a possible checkpoint replay.
+template <class P>
+__device__ inline bool
+FitsConstant(const HpSharkFloat<P> &v, int origin, int active, int length)
+{
+    return FitsShift(Displacement(v, origin, active), active, length);
+}
+
 template <class P>
 __device__ inline int
 ActiveBase(const HpSharkFloat<P> &value, int active)
@@ -177,6 +201,8 @@ ActiveBase(const HpSharkFloat<P> &value, int active)
     return value.Exponent + (int(P::GlobalNumUint32) - active) * WordBits;
 }
 
+// Legacy and Newton capture each active operand globally. In separate mode
+// only the residual shift is applied. LayoutOf uses the saved word index.
 template <class P, class State>
 __device__ inline void
 Capture(State &state, Snapshot &slot, int active)
@@ -224,23 +250,85 @@ Capture(State &state, Snapshot &slot, int active)
     }
 }
 
-// One warp owns a column, with no atomics on the product stream.
-template <Component C, Alignment Mode>
-__device__ inline void
-Convolve(const Snapshot &s, Column *dest, Column *second, int column, int length)
+struct RenderInputs {
+    const uint32_t *X;
+    const uint32_t *Y;
+    bool XNegative;
+    bool YNegative;
+    Alignment Mode;
+};
+
+// Each block derives its own alignment from the same immutable old Z. No
+// block reads another block's capture before the column barrier. The two
+// contiguous spans occupy 8 * (active + AlignmentWords) bytes, less than
+// the carry scratch reused after that barrier. Both increasing i and
+// decreasing j visit consecutive 32-bit banks within each warp.
+template <class P>
+__device__ inline RenderInputs
+StageInputs(const Endpoint<P> &state,
+            Snapshot &slot,
+            int active,
+            uint64_t *shared,
+            ConstantWindow real,
+            ConstantWindow imag)
 {
+    const int length = active + AlignmentWords;
+    const int z = Common(state.ZReal, state.ZImag, int(P::GlobalNumUint32) - active);
+    const int xShift = Displacement(state.ZReal, z, active);
+    const int yShift = Displacement(state.ZImag, z, active);
+    const bool fits = max(xShift, yShift) <= AlignmentWords * WordBits &&
+                      FitsShift(real.Shift(2 * z), active, length) &&
+                      FitsShift(imag.Shift(2 * z), active, length);
+    const int x = ActiveBase(state.ZReal, active);
+    const int y = ActiveBase(state.ZImag, active);
+    const auto mode = fits ? Alignment::Common : Alignment::Separate;
+    auto *xs = reinterpret_cast<uint32_t *>(shared);
+    auto *ys = xs + length;
+    for (int i = threadIdx.x; i < length; i += Threads) {
+        xs[i] = Aligned(state.ZReal, i, active, fits ? xShift : x & 31);
+        ys[i] = Aligned(state.ZImag, i, active, fits ? yShift : y & 31);
+    }
+    if (blockIdx.x == 0 && threadIdx.x == 0) {
+        // Only the origin and layout survive the convolution. The saved
+        // columns already include the signs of the component products.
+        slot.Mode = mode;
+        slot.StateExponent = z;
+        slot.XWord = x >> 5;
+        slot.YWord = y >> 5;
+    }
+    return {xs, ys, state.ZReal.GetNegative(), state.ZImag.GetNegative(), mode};
+}
+
+// One warp owns a column, with no atomics on the product stream. A paired
+// render warp also owns the corresponding imaginary column.
+template <Component C, Alignment Mode, bool paired, class Inputs>
+__device__ inline void
+Convolve(const Inputs &s, Column *dest, Column *second, int column, int length)
+{
+    static_assert(!paired || C == Component::Real);
     const int lane = threadIdx.x % Warp;
     const int first = max(column - length + 1, 0);
     const int last = min(column, length - 1);
     Column a{};
     Column b{};
+    Column cross{};
     constexpr bool square = C == Component::Real;
     const int end = square ? min(last, (column - 1) >> 1) : last;
     for (int i = first + lane; i <= end; i += Warp) {
         const int j = column - i;
         if constexpr (square) {
-            Accumulate(a, s.X[i], s.X[j]);
-            Accumulate(b, s.Y[i], s.Y[j]);
+            const auto xi = s.X[i];
+            const auto xj = s.X[j];
+            const auto yi = s.Y[i];
+            const auto yj = s.Y[j];
+            Accumulate(a, xi, xj);
+            Accumulate(b, yi, yj);
+            if constexpr (paired) {
+                // Enumerate both orders of xy while i < j. Each source
+                // limb feeds two multiplies without another shared load.
+                Accumulate(cross, xi, yj);
+                Accumulate(cross, xj, yi);
+            }
         } else if constexpr (C == Component::Imag) {
             Accumulate(a, s.X[i], s.Y[j]);
         } else if constexpr (C == Component::SlopeReal) {
@@ -254,14 +342,24 @@ Convolve(const Snapshot &s, Column *dest, Column *second, int column, int length
     a = SumWarp(a);
     if constexpr (C != Component::Imag)
         b = SumWarp(b);
+    if constexpr (paired)
+        cross = SumWarp(cross);
     if (lane == 0) {
         if constexpr (square) {
             a = Plus(a, a);
             b = Plus(b, b);
             const int i = column >> 1;
             if (!(column & 1) && i < length) {
-                Accumulate(a, s.X[i], s.X[i]);
-                Accumulate(b, s.Y[i], s.Y[i]);
+                const auto x = s.X[i];
+                const auto y = s.Y[i];
+                Accumulate(a, x, x);
+                Accumulate(b, y, y);
+                if constexpr (paired)
+                    Accumulate(cross, x, y);
+            }
+            if constexpr (paired) {
+                const auto xy = s.XNegative != s.YNegative ? Minus({}, cross) : cross;
+                dest[MaxColumns + column] = Plus(xy, xy);
             }
             if constexpr (Mode == Alignment::Separate) {
                 dest[column] = a;
@@ -269,21 +367,20 @@ Convolve(const Snapshot &s, Column *dest, Column *second, int column, int length
             } else {
                 dest[column] = Minus(a, b);
             }
+        } else if constexpr (C == Component::Imag) {
+            const auto xy = s.XNegative != s.YNegative ? Minus({}, a) : a;
+            dest[column] = Plus(xy, xy);
         } else {
-            const bool negA = C == Component::Imag        ? s.XNegative != s.YNegative
-                              : C == Component::SlopeReal ? s.XNegative != s.DxNegative
-                                                          : s.XNegative != s.DyNegative;
-            const bool negB = C == Component::Imag        ? false
-                              : C == Component::SlopeReal ? s.YNegative == s.DyNegative
-                                                          : s.YNegative != s.DxNegative;
+            const bool negA =
+                C == Component::SlopeReal ? s.XNegative != s.DxNegative : s.XNegative != s.DyNegative;
+            const bool negB =
+                C == Component::SlopeReal ? s.YNegative == s.DyNegative : s.YNegative != s.DxNegative;
             Column sum = negA ? Minus({}, a) : a;
-            if constexpr (C != Component::Imag) {
-                if constexpr (Mode == Alignment::Separate) {
-                    const Column twice = Plus(b, b);
-                    second[column] = negB ? Minus({}, twice) : twice;
-                } else {
-                    sum = negB ? Minus(sum, b) : Plus(sum, b);
-                }
+            if constexpr (Mode == Alignment::Separate) {
+                const Column twice = Plus(b, b);
+                second[column] = negB ? Minus({}, twice) : twice;
+            } else {
+                sum = negB ? Minus(sum, b) : Plus(sum, b);
             }
             dest[column] = Plus(sum, sum);
         }
@@ -451,15 +548,17 @@ template <class P, Alignment Mode>
 __device__ inline void
 Finish(Component component,
        const Snapshot &s,
-       const Column *columns,
+       int stream,
        Workspace &work,
        int active,
        int required,
        int origin,
        const HpSharkFloat<P> *constant,
+       ConstantWindow addend,
        HpSharkFloat<P> &output,
        uint64_t *shared)
 {
+    const auto *columns = work.Columns + stream * MaxColumns;
     const int t = threadIdx.x;
     const int warp = t / Warp;
     const int lane = t % Warp;
@@ -469,13 +568,13 @@ Finish(Component component,
     int shift = 0;
     uint64_t *digits = shared;
     if constexpr (Mode == Alignment::Separate) {
-        const int base = constant ? ActiveBase(*constant, active) : 0;
+        const int base = addend.Base;
         layout = LayoutOf(component, s, base >> 5, 2 * productPairs, int(P::GlobalNumUint32));
         pairs = layout.Count;
         digits = work.Extended + int(component) * MaxPairs;
         shift = (base & 31) + WordBits * layout.Constant;
     } else {
-        shift = constant ? Displacement(*constant, origin, active) : 0;
+        shift = addend.Shift(origin);
     }
     // Warp exchange always uses the same block-owned shared slots,
     // even when the exact digits need a longer global stream.
@@ -496,7 +595,7 @@ Finish(Component component,
         Column odd{};
         if constexpr (Mode == Alignment::Separate) {
             const Column *other =
-                component == Component::Imag ? nullptr : work.Second + int(component) * MaxColumns;
+                component == Component::Imag ? nullptr : work.Second + stream * MaxColumns;
             const auto term = [&](int word) {
                 return Plus(LoadWord(columns, word - layout.First, 2 * productPairs),
                             LoadWord(other, word - layout.Second, 2 * productPairs));
@@ -511,7 +610,7 @@ Finish(Component component,
             const Column c{Aligned(*constant, 2 * i, active, shift),
                            Aligned(*constant, 2 * i + 1, active, shift),
                            0};
-            even = constant->GetNegative() ? Minus(even, c) : Plus(even, c);
+            even = addend.Negative ? Minus(even, c) : Plus(even, c);
         }
         const uint64_t middle = uint64_t(even.Middle) + odd.Low;
         const uint64_t low = (middle << 32) | even.Low;
@@ -579,9 +678,36 @@ Finish(Component component,
     }
 }
 
-// The resident grid first produces all columns, then assigns one block
-// to each signed stream. Normalization publishes only the words required
-// by the next step, or the complete checkpoint at a chunk boundary.
+// One warp per column for paired rendering, two for independent real and
+// imaginary products, four for Newton. Every layout writes the padding too.
+template <int channels, Alignment Mode, class Inputs>
+__device__ inline void
+FormColumns(Workspace &work, const Inputs &s, int active, int firstStream)
+{
+    const int length = active + AlignmentWords;
+    const int span = 2 * length + 4;
+    const int rank = (blockIdx.x * blockDim.x + threadIdx.x) / Warp;
+    for (int i = rank; i < span * channels; i += Warps * int(gridDim.x)) {
+        const int channel = i % channels;
+        const int index = i / channels;
+        // Alternate between the low and high ends of the padded stream.
+        const int column = index & 1 ? (span - 1 - index / 2) : index / 2;
+        auto *target = work.Columns + (firstStream + channel) * MaxColumns;
+        auto *second = work.Second + (firstStream + channel) * MaxColumns;
+        if (channel == 0)
+            Convolve<Component::Real, Mode, channels == 1>(s, target, second, column, length);
+        else if (channel == 1)
+            Convolve<Component::Imag, Mode, false>(s, target, second, column, length);
+        else if constexpr (channels == 4) {
+            if (channel == 2)
+                Convolve<Component::SlopeReal, Mode, false>(s, target, second, column, length);
+            else
+                Convolve<Component::SlopeImag, Mode, false>(s, target, second, column, length);
+        }
+    }
+}
+
+// The legacy and Newton loops capture globally before entering this step.
 template <class P, Alignment Mode, class State>
 __device__ inline void
 Step(cooperative_groups::grid_group &grid,
@@ -593,27 +719,7 @@ Step(cooperative_groups::grid_group &grid,
      uint64_t *shared)
 {
     constexpr int channels = P::EnableNewtonRaphson ? 4 : 2;
-    const int length = active + AlignmentWords;
-    const int span = 2 * length + 4;
-    const int rank = (blockIdx.x * blockDim.x + threadIdx.x) / Warp;
-    for (int i = rank; i < span * channels; i += Warps * int(gridDim.x)) {
-        const int channel = i % channels;
-        const int index = i / channels;
-        // Interleave long and short columns across the resident blocks.
-        const int column = index & 1 ? (span - 1 - index / 2) : index / 2;
-        auto *target = work.Columns + channel * MaxColumns;
-        auto *second = work.Second + channel * MaxColumns;
-        if (channel == 0)
-            Convolve<Component::Real, Mode>(s, target, second, column, length);
-        else if (channel == 1)
-            Convolve<Component::Imag, Mode>(s, target, second, column, length);
-        else if constexpr (P::EnableNewtonRaphson) {
-            if (channel == 2)
-                Convolve<Component::SlopeReal, Mode>(s, target, second, column, length);
-            else
-                Convolve<Component::SlopeImag, Mode>(s, target, second, column, length);
-        }
-    }
+    FormColumns<channels, Mode>(work, s, active, 0);
     grid.sync();
     if (blockIdx.x < channels) {
         const auto component = Component(blockIdx.x);
@@ -629,12 +735,13 @@ Step(cooperative_groups::grid_group &grid,
         }
         Finish<P, Mode>(component,
                         s,
-                        work.Columns + blockIdx.x * MaxColumns,
+                        int(blockIdx.x),
                         work,
                         active,
                         required,
                         origin,
                         constant,
+                        constant ? ConstantWindow::From(*constant, active) : ConstantWindow{},
                         *output,
                         shared);
     }
@@ -680,4 +787,4 @@ SharedBytes(int active)
     return (active + AlignmentWords + 2 + Warps) * sizeof(uint64_t) + Warps * sizeof(uint32_t);
 }
 
-} // namespace HpShark::Columns
+} // namespace HpShark::DirectConvolution

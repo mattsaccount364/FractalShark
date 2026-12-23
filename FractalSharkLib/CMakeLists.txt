@@ -35,6 +35,8 @@ target_sources(FractalSharkLib PRIVATE
     PngParallelSave.cpp
     SaveFileTransaction.cpp
     RecommendedSettings.cpp
+    RefOrbitBackendPolicy.cpp
+    RefOrbitBackendPolicy.h
     RefOrbitCalc.cpp
     RefOrbitKaratsuba.cpp
     RefOrbitPrecision.cpp

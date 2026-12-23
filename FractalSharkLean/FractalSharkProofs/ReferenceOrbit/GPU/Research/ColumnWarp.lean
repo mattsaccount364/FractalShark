@@ -2,7 +2,7 @@ module
 
 public import FractalSharkProofs.ReferenceOrbit.GPU.Research.ColumnScan
 
-/-! Warp reductions used by OrbitColumns.cuh. Only lane zero consumes
+/-! Warp reductions used by DirectConvolution.cuh. Only lane zero consumes
 the column and the three width extrema. All 32 lanes participate.
 The model assumes synchronized shuffle semantics and the exact positive
 per-lane product sums established at the arithmetic interface. -/

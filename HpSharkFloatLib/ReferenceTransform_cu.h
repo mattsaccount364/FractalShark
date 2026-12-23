@@ -3,15 +3,15 @@
 #include "ReferenceCarry_cu.h"
 
 // This solver owns the transform stages, pointwise products and synchronization order.
-namespace OrbitArithmetic::ReferenceDetail {
-constexpr auto TransformWidth = NTT::Multiway::TwoWay;
+namespace HpShark::NTT::ReferenceDetail {
+constexpr auto TransformWidth = Multiway::TwoWay;
 template <class SharkFloatParams>
 __device__ SharkForceInlineReleaseOnly void
 AccumulateAlignedOutputSpectra(cooperative_groups::grid_group &grid,
                                cooperative_groups::thread_block &block,
                                DebugGlobalCount<SharkFloatParams> *SharkRestrict debugCombo,
                                DebugState<SharkFloatParams> *SharkRestrict debugStates,
-                               const SharkNTT::Plan &plan,
+                               const HpShark::NTT::Plan &plan,
                                HpSharkReferenceWorkspace<SharkFloatParams> &workspace,
                                bool realProductEnabled,
                                bool imagProductEnabled)
@@ -23,13 +23,13 @@ AccumulateAlignedOutputSpectra(cooperative_groups::grid_group &grid,
         if (realProductEnabled) {
             const uint64_t sum = AddPSerial(workspace.ZReal[i], workspace.ZImag[i]);
             const uint64_t difference = SubPSerial(workspace.ZReal[i], workspace.ZImag[i]);
-            real = NTT::MontgomeryMul<SharkFloatParams>(grid, block, debugCombo, sum, difference);
+            real = MontgomeryMul<SharkFloatParams>(grid, block, debugCombo, sum, difference);
         }
         workspace.RealOutput[i] = real;
 
         uint64_t imag = 0ull;
         if (imagProductEnabled) {
-            const uint64_t product = NTT::MontgomeryMul<SharkFloatParams>(
+            const uint64_t product = MontgomeryMul<SharkFloatParams>(
                 grid, block, debugCombo, workspace.ZReal[i], workspace.ZImag[i]);
             imag = AddPSerial(product, product);
         }
@@ -65,13 +65,13 @@ ApplyReferenceWarpPointwise(cooperative_groups::grid_group &grid,
     if (realProductEnabled) {
         const uint64_t sum = AddPSerial(zRealInput, zImagInput);
         const uint64_t difference = SubPSerial(zRealInput, zImagInput);
-        real = NTT::MontgomeryMul<SharkFloatParams>(grid, block, debugCombo, sum, difference);
+        real = MontgomeryMul<SharkFloatParams>(grid, block, debugCombo, sum, difference);
     }
 
     uint64_t imag = 0ull;
     if (imagProductEnabled) {
         const uint64_t product =
-            NTT::MontgomeryMul<SharkFloatParams>(grid, block, debugCombo, zRealInput, zImagInput);
+            MontgomeryMul<SharkFloatParams>(grid, block, debugCombo, zRealInput, zImagInput);
         imag = AddPSerial(product, product);
     }
 
@@ -192,8 +192,8 @@ FusedAlignedPointwiseTransform(cooperative_groups::grid_group &grid,
                                cooperative_groups::thread_block &block,
                                uint64_t *SharkRestrict sharedData,
                                DebugGlobalCount<SharkFloatParams> *SharkRestrict debugCombo,
-                               const SharkNTT::Plan &plan,
-                               const SharkNTT::RootTables &roots,
+                               const HpShark::NTT::Plan &plan,
+                               const HpShark::NTT::RootTables &roots,
                                uint64_t *SharkRestrict input0,
                                uint64_t *SharkRestrict input1,
                                uint64_t *SharkRestrict input2,
@@ -205,7 +205,6 @@ FusedAlignedPointwiseTransform(cooperative_groups::grid_group &grid,
                                bool realProductEnabled,
                                bool imagProductEnabled)
 {
-    namespace cg = cooperative_groups;
 
     constexpr uint32_t TileSizeLog2 = 10u;
     constexpr uint32_t TileSize = 1u << TileSizeLog2;
@@ -234,16 +233,16 @@ FusedAlignedPointwiseTransform(cooperative_groups::grid_group &grid,
     const size_t cachedBytes = static_cast<size_t>(cachedTwiddleCount) * sizeof(uint64_t);
     const size_t alignedCachedBytes = (cachedBytes + 15u) & ~static_cast<size_t>(15u);
     if (cachedBytes != 0u) {
-        cg::memcpy_async(block,
-                         forwardTwiddles,
-                         roots.stage_twiddles_fwd,
-                         cuda::aligned_size_t<16>(alignedCachedBytes));
-        cg::memcpy_async(block,
-                         inverseTwiddles,
-                         roots.stage_twiddles_inv,
-                         cuda::aligned_size_t<16>(alignedCachedBytes));
+        cooperative_groups::memcpy_async(block,
+                                         forwardTwiddles,
+                                         roots.stage_twiddles_fwd,
+                                         cuda::aligned_size_t<16>(alignedCachedBytes));
+        cooperative_groups::memcpy_async(block,
+                                         inverseTwiddles,
+                                         roots.stage_twiddles_inv,
+                                         cuda::aligned_size_t<16>(alignedCachedBytes));
     }
-    cg::wait(block);
+    cooperative_groups::wait(block);
 
     const uint32_t tileCount = (activeN + TileSize - 1u) / TileSize;
     for (uint32_t tile = blockIdx.x; tile < tileCount; tile += gridDim.x) {
@@ -255,20 +254,20 @@ FusedAlignedPointwiseTransform(cooperative_groups::grid_group &grid,
         const bool useWarpLocalCenter = S1 > WarpLocalStages &&
                                         (len & (CoefficientsPerWarp - 1u)) == 0u &&
                                         (block.size() & 31u) == 0u;
-        NTT::LoadOneTilePhase1SM<SharkFloatParams, TransformWidth>(block,
-                                                                   sharedDataA,
-                                                                   sharedDataB,
-                                                                   sharedDataC,
-                                                                   sharedDataD,
-                                                                   input0,
-                                                                   input1,
-                                                                   input2,
-                                                                   input3,
-                                                                   tile,
-                                                                   TileSize,
-                                                                   len);
-        cg::wait(block);
-        NTT::ProcessLoadedTileDIFInPlace<SharkFloatParams, TransformWidth>(
+        LoadOneTilePhase1SM<SharkFloatParams, TransformWidth>(block,
+                                                              sharedDataA,
+                                                              sharedDataB,
+                                                              sharedDataC,
+                                                              sharedDataD,
+                                                              input0,
+                                                              input1,
+                                                              input2,
+                                                              input3,
+                                                              tile,
+                                                              TileSize,
+                                                              len);
+        cooperative_groups::wait(block);
+        ProcessLoadedTileDIFInPlace<SharkFloatParams, TransformWidth>(
             block,
             grid,
             debugCombo,
@@ -300,23 +299,22 @@ FusedAlignedPointwiseTransform(cooperative_groups::grid_group &grid,
             block.sync();
 
             if (S1 > WarpLocalStages + 1u) {
-                NTT::ProcessLoadedTileDITInPlace<SharkFloatParams, TransformWidth>(
-                    block,
-                    grid,
-                    debugCombo,
-                    sharedDataA,
-                    sharedDataB,
-                    sharedDataC,
-                    sharedDataD,
-                    inverseTwiddles,
-                    roots.stage_twiddles_inv,
-                    len,
-                    WarpLocalStages + 1u,
-                    S1 - 1u,
-                    cachedStages);
+                ProcessLoadedTileDITInPlace<SharkFloatParams, TransformWidth>(block,
+                                                                              grid,
+                                                                              debugCombo,
+                                                                              sharedDataA,
+                                                                              sharedDataB,
+                                                                              sharedDataC,
+                                                                              sharedDataD,
+                                                                              inverseTwiddles,
+                                                                              roots.stage_twiddles_inv,
+                                                                              len,
+                                                                              WarpLocalStages + 1u,
+                                                                              S1 - 1u,
+                                                                              cachedStages);
             }
 
-            NTT::ProcessLoadedTileDITFinalStageToGlobal<SharkFloatParams, TransformWidth>(
+            ProcessLoadedTileDITFinalStageToGlobal<SharkFloatParams, TransformWidth>(
                 block,
                 grid,
                 debugCombo,
@@ -344,34 +342,33 @@ FusedAlignedPointwiseTransform(cooperative_groups::grid_group &grid,
                 if (realProductEnabled) {
                     const uint64_t sum = AddPSerial(zReal, zImag);
                     const uint64_t difference = SubPSerial(zReal, zImag);
-                    real =
-                        NTT::MontgomeryMul<SharkFloatParams>(grid, block, debugCombo, sum, difference);
+                    real = MontgomeryMul<SharkFloatParams>(grid, block, debugCombo, sum, difference);
                 }
                 sharedDataA[i] = real;
 
                 uint64_t imag = 0ull;
                 if (imagProductEnabled) {
                     const uint64_t product =
-                        NTT::MontgomeryMul<SharkFloatParams>(grid, block, debugCombo, zReal, zImag);
+                        MontgomeryMul<SharkFloatParams>(grid, block, debugCombo, zReal, zImag);
                     imag = AddPSerial(product, product);
                 }
                 sharedDataB[i] = imag;
             }
             block.sync();
 
-            NTT::ProcessLoadedTileDITInPlace<SharkFloatParams, TransformWidth>(block,
-                                                                               grid,
-                                                                               debugCombo,
-                                                                               sharedDataA,
-                                                                               sharedDataB,
-                                                                               sharedDataC,
-                                                                               sharedDataD,
-                                                                               inverseTwiddles,
-                                                                               roots.stage_twiddles_inv,
-                                                                               len,
-                                                                               1u,
-                                                                               S1,
-                                                                               cachedStages);
+            ProcessLoadedTileDITInPlace<SharkFloatParams, TransformWidth>(block,
+                                                                          grid,
+                                                                          debugCombo,
+                                                                          sharedDataA,
+                                                                          sharedDataB,
+                                                                          sharedDataC,
+                                                                          sharedDataD,
+                                                                          inverseTwiddles,
+                                                                          roots.stage_twiddles_inv,
+                                                                          len,
+                                                                          1u,
+                                                                          S1,
+                                                                          cachedStages);
             for (uint32_t i = rank; i < len; i += blockSize) {
                 output0[tile * TileSize + i] = sharedDataA[i];
                 output1[tile * TileSize + i] = sharedDataB[i];
@@ -389,7 +386,7 @@ PackMatrixCoefficient(cooperative_groups::grid_group &grid,
                       cooperative_groups::thread_block &block,
                       DebugGlobalCount<SharkFloatParams> *SharkRestrict debugCombo,
                       const HpSharkFloat<SharkFloatParams> *SharkRestrict value,
-                      const SharkNTT::Plan &plan,
+                      const HpShark::NTT::Plan &plan,
                       uint64_t inputScaleR,
                       uint32_t outputIndex,
                       uint32_t inputBitOffset,
@@ -398,14 +395,14 @@ PackMatrixCoefficient(cooperative_groups::grid_group &grid,
                       bool negative)
 {
     if constexpr (SharkFloatParams::EnablePeriodicity) {
-        constexpr int digitBits = HpShark::ReferencePacking<SharkFloatParams>::DigitBits;
+        constexpr int digitBits = HpShark::NTT::ReferencePacking<SharkFloatParams>::DigitBits;
         if (plan.b == digitBits) {
             // Aligned bit reads clip both ends to the active precision, including
             // a short high coefficient and a partial low word after a shift.
             const int64_t bit = static_cast<int64_t>(inputBitOffset) +
                                 (static_cast<int64_t>(outputIndex) - coefficientShift) * digitBits -
                                 residualBitShift;
-            if constexpr (HpShark::ReferencePacking<SharkFloatParams>::Balanced) {
+            if constexpr (HpShark::NTT::ReferencePacking<SharkFloatParams>::Balanced) {
                 // RadixWindow.change uses the preceding raw sign bit as carry-in.
                 // Read both in a single clipped window. The extra leading digit
                 // receives the last carry even when all its own bits are zero.
@@ -453,8 +450,8 @@ MatrixForwardPhase(cooperative_groups::grid_group &grid,
                    cooperative_groups::thread_block &block,
                    DebugGlobalCount<SharkFloatParams> *SharkRestrict debugCombo,
                    uint64_t *SharkRestrict sharedData,
-                   const SharkNTT::Plan &plan,
-                   const SharkNTT::RootTables &roots,
+                   const HpShark::NTT::Plan &plan,
+                   const HpShark::NTT::RootTables &roots,
                    const HpSharkFloat<SharkFloatParams> &zReal,
                    const HpSharkFloat<SharkFloatParams> &zImag,
                    const HpSharkReferenceIterationPlan &iterationPlan,
@@ -566,10 +563,10 @@ MatrixForwardPhase(cooperative_groups::grid_group &grid,
                               diagonalSpanStage,
                               static_cast<uint64_t>(j) * MatrixReverseBits(q, stageCount),
                               false);
-                outputReal[outputIndex] = NTT::MontgomeryMul(
-                    grid, block, debugCombo, sharedReal[localRow * rowPitch + q], twiddle);
-                outputImag[outputIndex] = NTT::MontgomeryMul(
-                    grid, block, debugCombo, sharedImag[localRow * rowPitch + q], twiddle);
+                outputReal[outputIndex] =
+                    MontgomeryMul(grid, block, debugCombo, sharedReal[localRow * rowPitch + q], twiddle);
+                outputImag[outputIndex] =
+                    MontgomeryMul(grid, block, debugCombo, sharedImag[localRow * rowPitch + q], twiddle);
             }
             block.sync();
         }
@@ -691,8 +688,8 @@ MatrixCenterPhase(cooperative_groups::grid_group &grid,
                   cooperative_groups::thread_block &block,
                   DebugGlobalCount<SharkFloatParams> *SharkRestrict debugCombo,
                   uint64_t *SharkRestrict sharedData,
-                  const SharkNTT::Plan &plan,
-                  const SharkNTT::RootTables &roots,
+                  const HpShark::NTT::Plan &plan,
+                  const HpShark::NTT::RootTables &roots,
                   const HpSharkFloat<SharkFloatParams> &zReal,
                   const HpSharkFloat<SharkFloatParams> &zImag,
                   const HpSharkReferenceIterationPlan &iterationPlan,
@@ -782,16 +779,16 @@ MatrixCenterPhase(cooperative_groups::grid_group &grid,
                     uint64_t *SharkRestrict rowImag = sharedImag + localRow * rowPitch;
 
                     const uint32_t inputBase = row * F;
-                    cg::memcpy_async(block,
-                                     rowReal,
-                                     inputReal + inputBase,
-                                     cuda::aligned_size_t<8>(F * sizeof(uint64_t)));
-                    cg::memcpy_async(block,
-                                     rowImag,
-                                     inputImag + inputBase,
-                                     cuda::aligned_size_t<8>(F * sizeof(uint64_t)));
+                    cooperative_groups::memcpy_async(block,
+                                                     rowReal,
+                                                     inputReal + inputBase,
+                                                     cuda::aligned_size_t<8>(F * sizeof(uint64_t)));
+                    cooperative_groups::memcpy_async(block,
+                                                     rowImag,
+                                                     inputImag + inputBase,
+                                                     cuda::aligned_size_t<8>(F * sizeof(uint64_t)));
                 }
-                cg::wait(block);
+                cooperative_groups::wait(block);
             }
             MatrixForwardSharedStages<SharkFloatParams, TransformWidth>(
                 grid,
@@ -866,8 +863,8 @@ MatrixCenterPhase(cooperative_groups::grid_group &grid,
                                                         static_cast<uint64_t>(previousK) * i,
                                                         true);
                     }
-                    realValue = NTT::MontgomeryMul(grid, block, debugCombo, realValue, twiddle);
-                    imagValue = NTT::MontgomeryMul(grid, block, debugCombo, imagValue, twiddle);
+                    realValue = MontgomeryMul(grid, block, debugCombo, realValue, twiddle);
+                    imagValue = MontgomeryMul(grid, block, debugCombo, imagValue, twiddle);
                 }
                 outputReal[outputIndex] = realValue;
                 outputImag[outputIndex] = imagValue;
@@ -1013,7 +1010,7 @@ MatrixInversePhase(cooperative_groups::grid_group &grid,
                    cooperative_groups::thread_block &block,
                    DebugGlobalCount<SharkFloatParams> *SharkRestrict debugCombo,
                    uint64_t *SharkRestrict sharedData,
-                   const SharkNTT::RootTables &roots,
+                   const HpShark::NTT::RootTables &roots,
                    uint64_t *SharkRestrict inputReal,
                    uint64_t *SharkRestrict inputImag,
                    uint64_t *SharkRestrict outputReal,
@@ -1060,16 +1057,16 @@ MatrixInversePhase(cooperative_groups::grid_group &grid,
                 uint64_t *SharkRestrict rowImag = sharedImag + localRow * rowPitch;
 
                 const uint32_t inputBase = row * F;
-                cg::memcpy_async(block,
-                                 rowReal,
-                                 inputReal + inputBase,
-                                 cuda::aligned_size_t<8>(F * sizeof(uint64_t)));
-                cg::memcpy_async(block,
-                                 rowImag,
-                                 inputImag + inputBase,
-                                 cuda::aligned_size_t<8>(F * sizeof(uint64_t)));
+                cooperative_groups::memcpy_async(block,
+                                                 rowReal,
+                                                 inputReal + inputBase,
+                                                 cuda::aligned_size_t<8>(F * sizeof(uint64_t)));
+                cooperative_groups::memcpy_async(block,
+                                                 rowImag,
+                                                 inputImag + inputBase,
+                                                 cuda::aligned_size_t<8>(F * sizeof(uint64_t)));
             }
-            cg::wait(block);
+            cooperative_groups::wait(block);
             MatrixInverseLocal<SharkFloatParams, TransformWidth>(grid,
                                                                  block,
                                                                  debugCombo,
@@ -1105,8 +1102,8 @@ MatrixInversePhase(cooperative_groups::grid_group &grid,
                                               diagonalSpanStage,
                                               static_cast<uint64_t>(previousK) * coordinate,
                                               true);
-                    realValue = NTT::MontgomeryMul(grid, block, debugCombo, realValue, twiddle);
-                    imagValue = NTT::MontgomeryMul(grid, block, debugCombo, imagValue, twiddle);
+                    realValue = MontgomeryMul(grid, block, debugCombo, realValue, twiddle);
+                    imagValue = MontgomeryMul(grid, block, debugCombo, imagValue, twiddle);
                 }
                 if (finalPhase) {
                     outputReal[i * S + J] = realValue;
@@ -1214,8 +1211,8 @@ MatrixReferenceNtt(cooperative_groups::grid_group &grid,
                    uint32_t sharedMemoryBytes,
                    DebugGlobalCount<SharkFloatParams> *SharkRestrict debugCombo,
                    uint64_t *SharkRestrict carryPrefixShared,
-                   const SharkNTT::Plan &plan,
-                   const SharkNTT::RootTables &roots,
+                   const HpShark::NTT::Plan &plan,
+                   const HpShark::NTT::RootTables &roots,
                    const HpSharkFloat<SharkFloatParams> &zReal,
                    const HpSharkFloat<SharkFloatParams> &zImag,
                    const HpSharkReferenceIterationPlan &iterationPlan,
@@ -1386,12 +1383,11 @@ MatrixPointwise(cooperative_groups::thread_block &block,
 
         const uint64_t x = real[index];
         const uint64_t y = imag[index];
-        real[index] = realProductEnabled
-                          ? NTT::MontgomeryMul(grid, block, debugCombo, NTT::AddP(x, y), NTT::SubP(x, y))
-                          : 0ull;
+        real[index] =
+            realProductEnabled ? MontgomeryMul(grid, block, debugCombo, AddP(x, y), SubP(x, y)) : 0ull;
         if (imagProductEnabled) {
-            const uint64_t product = NTT::MontgomeryMul(grid, block, debugCombo, x, y);
-            imag[index] = NTT::AddP(product, product);
+            const uint64_t product = MontgomeryMul(grid, block, debugCombo, x, y);
+            imag[index] = AddP(product, product);
         } else {
             imag[index] = 0ull;
         }
@@ -1399,4 +1395,4 @@ MatrixPointwise(cooperative_groups::thread_block &block,
     block.sync();
 }
 
-} // namespace OrbitArithmetic::ReferenceDetail
+} // namespace HpShark::NTT::ReferenceDetail

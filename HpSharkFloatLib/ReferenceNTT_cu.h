@@ -5,7 +5,7 @@
 #include "DebugChecksumHost.h"
 #include "HpSharkFloat.h"
 
-namespace SharkNTT {
+namespace HpShark::NTT {
 
 static void
 MultiplyWide(uint64_t a, uint64_t b, uint64_t &low, uint64_t &high)
@@ -116,4 +116,4 @@ MontgomeryPow(DebugHostCombo<SharkFloatParams> &debugCombo, uint64_t value, uint
     return result;
 }
 
-} // namespace SharkNTT
+} // namespace HpShark::NTT

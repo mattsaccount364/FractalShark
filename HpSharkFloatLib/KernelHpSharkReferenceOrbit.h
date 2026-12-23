@@ -5,6 +5,8 @@
 #include "LaunchParams.h"
 #include <stdint.h>
 
+namespace HpShark::NTT {
+
 template <class SharkFloatParams>
 void ComputeHpSharkReferenceGpuLoop(const HpShark::LaunchParams &launchParams,
                                     cudaStream_t &stream,
@@ -23,3 +25,5 @@ CUDA_GLOBAL void HpSharkReferenceGpuLoop(HpSharkReferenceResults<SharkFloatParam
 template <class SharkFloatParams>
 CUDA_GLOBAL void HpSharkReferenceSetupKernel(HpSharkReferenceWorkspace<SharkFloatParams> *workspace,
                                              uint64_t *tempData);
+
+} // namespace HpShark::NTT

@@ -329,6 +329,9 @@ example :
 #print axioms ColumnTrial.chunks
 #print axioms ColumnTrial.boundaries
 #print axioms ColumnTrial.sync_bill
+#print axioms ColumnTrial.render_schedule
+#print axioms ColumnTrial.render_boundaries
+#print axioms ColumnTrial.paired_column
 #print axioms ColumnTrial.earlier
 #print axioms ColumnTrial.normalized
 

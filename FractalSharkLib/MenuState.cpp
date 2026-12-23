@@ -6,7 +6,7 @@
 #include "Exceptions.h"
 #include "Fractal.h"
 #include "LAParameters.h"
-#include "RefOrbitCalc.h"
+#include "RefOrbitBackendPolicy.h"
 
 #include <array>
 #include <cstddef>
@@ -163,40 +163,8 @@ MenuState::GetRadioSelection(RadioGroup group) const
                        : IDM_LA_SINGLETHREADED;
 
         case RG::PerturbationMode:
-            switch (m_Fractal.GetRequestedPerturbationAlg()) {
-                case RefOrbitCalc::PerturbationAlg::Auto:
-                    return IDM_PERTURBATION_AUTO;
-                case RefOrbitCalc::PerturbationAlg::ST:
-                    return IDM_PERTURBATION_SINGLETHREAD;
-                case RefOrbitCalc::PerturbationAlg::MT:
-                    return IDM_PERTURBATION_MULTITHREAD;
-                case RefOrbitCalc::PerturbationAlg::STPeriodicity:
-                    return IDM_PERTURBATION_SINGLETHREAD_PERIODICITY;
-                case RefOrbitCalc::PerturbationAlg::MTPeriodicity3:
-                    return IDM_PERTURBATION_MULTITHREAD2_PERIODICITY;
-                case RefOrbitCalc::PerturbationAlg::MTPeriodicity9Karatsuba:
-                    return IDM_PERTURBATION_MULTITHREAD9_KARATSUBA_PERIODICITY;
-                case RefOrbitCalc::PerturbationAlg::MTPeriodicity9KaratsubaDynamicPrecision:
-                    return IDM_PERTURBATION_MULTITHREAD9_KARATSUBA_DYNAMIC_PRECISION;
-                case RefOrbitCalc::PerturbationAlg::MTPeriodicity3PerturbMTHighSTMed:
-                    return IDM_PERTURBATION_MULTITHREAD2_PERIODICITY_PERTURB_MTHIGH_STMED;
-                case RefOrbitCalc::PerturbationAlg::MTPeriodicity3PerturbMTHighMTMed1:
-                    return IDM_PERTURBATION_MULTITHREAD2_PERIODICITY_PERTURB_MTHIGH_MTMED1;
-                case RefOrbitCalc::PerturbationAlg::MTPeriodicity3PerturbMTHighMTMed2:
-                    return IDM_PERTURBATION_MULTITHREAD2_PERIODICITY_PERTURB_MTHIGH_MTMED2;
-                case RefOrbitCalc::PerturbationAlg::MTPeriodicity3PerturbMTHighMTMed3:
-                    return IDM_PERTURBATION_MULTITHREAD2_PERIODICITY_PERTURB_MTHIGH_MTMED3;
-                case RefOrbitCalc::PerturbationAlg::MTPeriodicity3PerturbMTHighMTMed4:
-                    return IDM_PERTURBATION_MULTITHREAD2_PERIODICITY_PERTURB_MTHIGH_MTMED4;
-                case RefOrbitCalc::PerturbationAlg::MTPeriodicity5:
-                    return IDM_PERTURBATION_MULTITHREAD5_PERIODICITY;
-                case RefOrbitCalc::PerturbationAlg::GpuDirect:
-                    return IDM_PERTURBATION_GPU_DIRECT;
-                case RefOrbitCalc::PerturbationAlg::GPU:
-                    return IDM_PERTURBATION_GPU;
-                default:
-                    return IDM_PERTURBATION_AUTO;
-            }
+            return IdmFromCommand(
+                RefOrbitBackendPolicy::MenuCommand(m_Fractal.GetRequestedPerturbationAlg()));
 
         case RG::PaletteType:
             switch (m_Fractal.GetPaletteType()) {

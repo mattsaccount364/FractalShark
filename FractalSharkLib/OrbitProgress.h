@@ -1,5 +1,6 @@
 #pragma once
 
+#include "RefOrbitBackendPolicy.h"
 #include "ReferenceOrbitView.h"
 #include <array>
 #include <chrono>
@@ -10,8 +11,6 @@
 #include <string>
 
 namespace FractalShark {
-
-enum class OrbitProgressBackend { Direct, Ntt, CpuST, CpuMT3, CpuMT9 };
 
 // One slot per published update. A missing address means the actual endpoint
 // was clipped. Keeping this small history on the producer preserves its time

@@ -7,10 +7,13 @@
 
 namespace HpShark {
 
-namespace Columns {
 // Auto dispatches once per session. Both forced engines are explicit user choices.
-enum class Product { Automatic, Transform, Complete };
-} // namespace Columns
+enum class OrbitProduct { Automatic, Transform, Complete };
+
+namespace DirectConvolution {
+// Only rendering has a choice of Direct layouts. Automatic never selects Legacy.
+enum class DirectLayout { Automatic, Parallel, Paired, Legacy };
+} // namespace DirectConvolution
 
 enum class ReferenceConsumer { Render, Newton };
 enum class OrbitTables { Fresh, Reuse };
@@ -36,7 +39,7 @@ struct NewtonPassMeasurements {
     bool ReusedTables{};
     // Observed after cooperative eligibility is resolved. A repeated
     // Direct width does not imply that an NTT plan was reused.
-    Columns::Product Arithmetic{Columns::Product::Automatic};
+    OrbitProduct Arithmetic{OrbitProduct::Automatic};
 };
 
 struct LaunchParams {
@@ -55,7 +58,7 @@ struct LaunchParams {
     int32_t NumBlocks;
     int32_t ThreadsPerBlock;
     int32_t TotalThreads;
-    Columns::Product Arithmetic = Columns::Product::Automatic;
+    OrbitProduct Arithmetic = OrbitProduct::Automatic;
     RefinementWorkspace *Refinement = nullptr;
     NewtonPassMeasurements *Measurements = nullptr;
 

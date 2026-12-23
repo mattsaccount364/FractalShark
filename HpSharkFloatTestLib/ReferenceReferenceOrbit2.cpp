@@ -149,8 +149,8 @@ constexpr uint32_t MaxFusedLimbs = (MaxFusedN * 16u) / 32u + 4u;
 
 template <class SharkFloatParams> struct FusedPlanCacheTraits {
     static constexpr uint32_t MinFusedN =
-        SharkNTT::NextPow2U32(static_cast<uint32_t>(SharkFloatParams::ReferenceNTTPlan.L));
-    static constexpr uint32_t MinFusedStages = SharkNTT::CeilLog2U32(MinFusedN);
+        HpShark::NTT::NextPow2U32(static_cast<uint32_t>(SharkFloatParams::ReferenceNTTPlan.L));
+    static constexpr uint32_t MinFusedStages = HpShark::NTT::CeilLog2U32(MinFusedN);
     static constexpr uint32_t EntryCount = MaxFusedStages - MinFusedStages + 1u;
 
     static_assert(MinFusedN >= 2u && (MinFusedN & (MinFusedN - 1u)) == 0u);
@@ -173,8 +173,8 @@ struct FusedWorkspace {
     int64_t *DzdcImagLimbs;
     uint32_t *MagnitudeDigits;
     uint32_t *Magnitude;
-    SharkNTT::Plan *Plans;
-    SharkNTT::RootTables *PlanRoots;
+    HpShark::NTT::Plan *Plans;
+    HpShark::NTT::RootTables *PlanRoots;
     uint32_t ActiveMinFusedN;
     uint32_t ActiveMaxFusedN;
     uint32_t ActiveMinFusedStages;
@@ -217,8 +217,8 @@ template <class SharkFloatParams> struct GlobalFusedWorkspaceStorage {
     std::unique_ptr<HpSharkFloat<SharkFloatParams>> OutputZImag;
     std::unique_ptr<HpSharkFloat<SharkFloatParams>> OutputDzdcReal;
     std::unique_ptr<HpSharkFloat<SharkFloatParams>> OutputDzdcImag;
-    SharkNTT::Plan Plans[Cache::EntryCount]{};
-    SharkNTT::RootTables PlanRoots[Cache::EntryCount]{};
+    HpShark::NTT::Plan Plans[Cache::EntryCount]{};
+    HpShark::NTT::RootTables PlanRoots[Cache::EntryCount]{};
     uint32_t ActiveMinFusedN = Cache::MinFusedN;
     uint32_t ActiveMaxFusedN = MaxFusedN;
     uint32_t ActiveMinFusedStages = Cache::MinFusedStages;
@@ -348,7 +348,7 @@ GetGlobalFusedWorkspace()
 
 template <class SharkFloatParams>
 static void
-LoadPreparedTables(const HpShark::ReferencePreparedTables<SharkFloatParams> &preparedTables)
+LoadPreparedTables(const HpShark::NTT::ReferencePreparedTables<SharkFloatParams> &preparedTables)
 {
     using Cache = FusedPlanCacheTraits<SharkFloatParams>;
     auto &global = GetGlobalFusedWorkspaceStorage<SharkFloatParams>();
@@ -357,12 +357,12 @@ LoadPreparedTables(const HpShark::ReferencePreparedTables<SharkFloatParams> &pre
 
     // The solvers have different descriptor layouts. Bind the copy to the
     // prepared table's pointee type, including the Newton spectra.
-    typename HpShark::ReferencePreparedTables<SharkFloatParams>::Workspace deviceWorkspace{};
-    HpShark::ReferenceSetupDetail::CheckCuda(cudaMemcpy(&deviceWorkspace,
-                                                        preparedTables.GetDeviceDescriptor(),
-                                                        sizeof(deviceWorkspace),
-                                                        cudaMemcpyDeviceToHost),
-                                             "cudaMemcpy(Reference prepared descriptor D2H)");
+    typename HpShark::NTT::ReferencePreparedTables<SharkFloatParams>::Workspace deviceWorkspace{};
+    HpShark::OrbitArithmetic::CheckCuda(cudaMemcpy(&deviceWorkspace,
+                                                   preparedTables.GetDeviceDescriptor(),
+                                                   sizeof(deviceWorkspace),
+                                                   cudaMemcpyDeviceToHost),
+                                        "cudaMemcpy(Reference prepared descriptor D2H)");
     if (deviceWorkspace.ActiveMaxFusedN == 0 || deviceWorkspace.ActiveMaxFusedLimbs == 0 ||
         deviceWorkspace.ActiveMinFusedStages < Cache::MinFusedStages ||
         deviceWorkspace.ActiveMaxFusedStages < deviceWorkspace.ActiveMinFusedStages ||
@@ -383,7 +383,7 @@ LoadPreparedTables(const HpShark::ReferencePreparedTables<SharkFloatParams> &pre
     // A failed copy must never leave a partially overwritten table marked valid.
     global.LoadedPreparedTablesId = 0;
     const auto copy = [](void *destination, const void *source, size_t bytes, const char *operation) {
-        HpShark::ReferenceSetupDetail::CheckCuda(
+        HpShark::OrbitArithmetic::CheckCuda(
             cudaMemcpy(destination, source, bytes, cudaMemcpyDeviceToHost), operation);
     };
     copy(global.StageOmegas.get(),
@@ -438,7 +438,7 @@ PrintTerm(const char *label,
 }
 
 static void
-PrintPlan(const SharkNTT::Plan &plan, HpShark::TestParams::VerboseMode verboseMode)
+PrintPlan(const HpShark::NTT::Plan &plan, HpShark::TestParams::VerboseMode verboseMode)
 {
     if (!IsDebugTraceEnabled(verboseMode))
         return;
@@ -496,15 +496,15 @@ static uint64_t
 AddP(uint64_t a, uint64_t b)
 {
     uint64_t s = a + b;
-    if (s < a || s >= SharkNTT::MagicPrime)
-        s -= SharkNTT::MagicPrime;
+    if (s < a || s >= HpShark::NTT::MagicPrime)
+        s -= HpShark::NTT::MagicPrime;
     return s;
 }
 
 static uint64_t
 SubP(uint64_t a, uint64_t b)
 {
-    return (a >= b) ? (a - b) : (a + SharkNTT::MagicPrime - b);
+    return (a >= b) ? (a - b) : (a + HpShark::NTT::MagicPrime - b);
 }
 
 template <ShiftDir D, class IntT>
@@ -749,7 +749,7 @@ NTTRadix2(DebugHostCombo<SharkFloatParams> &debugCombo,
           uint64_t *a,
           uint32_t N,
           uint32_t stages,
-          SharkNTT::RootTables &rootTables,
+          HpShark::NTT::RootTables &rootTables,
           HpShark::TestParams::VerboseMode verboseMode)
 {
     if (IsDebugTraceEnabled(verboseMode)) {
@@ -786,7 +786,7 @@ NTTRadix2(DebugHostCombo<SharkFloatParams> &debugCombo,
                     const uint64_t w = stageTwiddles[twBase + j];
                     const uint64_t sum = AddP(u, v);
                     const uint64_t difference = SubP(u, v);
-                    const uint64_t product = SharkNTT::MontgomeryMul(debugCombo, difference, w);
+                    const uint64_t product = HpShark::NTT::MontgomeryMul(debugCombo, difference, w);
                     a[i0] = sum;
                     a[i1] = product;
                     if (IsDebugTraceEnabled(verboseMode)) {
@@ -828,7 +828,7 @@ NTTRadix2(DebugHostCombo<SharkFloatParams> &debugCombo,
                 const uint64_t u = a[i0];
                 const uint64_t v = a[i1];
                 const uint64_t w = stageTwiddles[twBase + j];
-                const uint64_t t = SharkNTT::MontgomeryMul(debugCombo, v, w);
+                const uint64_t t = HpShark::NTT::MontgomeryMul(debugCombo, v, w);
                 a[i0] = AddP(u, t);
                 a[i1] = SubP(u, t);
                 if (IsDebugTraceEnabled(verboseMode)) {
@@ -857,8 +857,8 @@ template <class SharkFloatParams>
 static void
 PackForward(DebugHostCombo<SharkFloatParams> &debugCombo,
             const HpSharkFloat<SharkFloatParams> &x,
-            const SharkNTT::Plan &plan,
-            SharkNTT::RootTables &roots,
+            const HpShark::NTT::Plan &plan,
+            HpShark::NTT::RootTables &roots,
             uint64_t *out,
             uint32_t capacity,
             uint32_t inputBitOffset,
@@ -866,7 +866,7 @@ PackForward(DebugHostCombo<SharkFloatParams> &debugCombo,
             DebugStatePurpose forwardPurpose,
             HpShark::TestParams::VerboseMode verboseMode)
 {
-    const uint64_t zeroMont = SharkNTT::ToMontgomery(debugCombo, 0);
+    const uint64_t zeroMont = HpShark::NTT::ToMontgomery(debugCombo, 0);
     const uint32_t activeN = static_cast<uint32_t>(plan.N);
     assert(activeN <= capacity);
     assert(zeroMont == 0);
@@ -881,7 +881,8 @@ PackForward(DebugHostCombo<SharkFloatParams> &debugCombo,
                 ? ReadBitsSimple(
                       x, static_cast<int64_t>(inputBitOffset) + static_cast<int64_t>(i) * plan.b, plan.b)
                 : 0;
-        const uint64_t coeffMont = SharkNTT::ToMontgomery(debugCombo, coeff % SharkNTT::MagicPrime);
+        const uint64_t coeffMont =
+            HpShark::NTT::ToMontgomery(debugCombo, coeff % HpShark::NTT::MagicPrime);
         out[i] = coeffMont;
         if (i < static_cast<uint32_t>(plan.L) && IsDebugTraceEnabled(verboseMode)) {
             std::cout << "  pack coefficient index=" << i;
@@ -907,8 +908,8 @@ template <class SharkFloatParams>
 static void
 PackAlignedForward(DebugHostCombo<SharkFloatParams> &debugCombo,
                    const HpSharkFloat<SharkFloatParams> &value,
-                   const SharkNTT::Plan &plan,
-                   SharkNTT::RootTables &roots,
+                   const HpShark::NTT::Plan &plan,
+                   HpShark::NTT::RootTables &roots,
                    uint64_t *out,
                    uint32_t capacity,
                    uint32_t inputBitOffset,
@@ -919,7 +920,7 @@ PackAlignedForward(DebugHostCombo<SharkFloatParams> &debugCombo,
                    DebugStatePurpose forwardPurpose,
                    HpShark::TestParams::VerboseMode verboseMode)
 {
-    const uint64_t zeroMont = SharkNTT::ToMontgomery(debugCombo, 0);
+    const uint64_t zeroMont = HpShark::NTT::ToMontgomery(debugCombo, 0);
     const uint32_t activeN = static_cast<uint32_t>(plan.N);
     assert(activeN <= capacity);
     assert(zeroMont == 0);
@@ -938,7 +939,7 @@ PackAlignedForward(DebugHostCombo<SharkFloatParams> &debugCombo,
             const uint64_t coefficient =
                 ReadAlignedBits(value, inputBitOffset, sourceBit, static_cast<int>(plan.b));
             const uint64_t coefficientMont =
-                SharkNTT::ToMontgomery(debugCombo, coefficient % SharkNTT::MagicPrime);
+                HpShark::NTT::ToMontgomery(debugCombo, coefficient % HpShark::NTT::MagicPrime);
             packed = coefficientMont;
             if (negative && coefficient != 0)
                 packed = SubP(zeroMont, packed);
@@ -967,8 +968,8 @@ PackAlignedForward(DebugHostCombo<SharkFloatParams> &debugCombo,
 template <class SharkFloatParams>
 static void
 WriteShiftedSpectrum(DebugHostCombo<SharkFloatParams> &debugCombo,
-                     const SharkNTT::Plan &plan,
-                     const SharkNTT::RootTables &roots,
+                     const HpShark::NTT::Plan &plan,
+                     const HpShark::NTT::RootTables &roots,
                      const uint64_t *source,
                      uint64_t shiftBits,
                      bool negative,
@@ -980,14 +981,14 @@ WriteShiftedSpectrum(DebugHostCombo<SharkFloatParams> &debugCombo,
 
     const uint64_t chunkShift = shiftBits / static_cast<uint64_t>(plan.b);
     const uint32_t bitShift = static_cast<uint32_t>(shiftBits % static_cast<uint64_t>(plan.b));
-    const uint64_t bitScale = SharkNTT::ToMontgomery(debugCombo, 1ull << bitShift);
-    const uint64_t zeroMont = SharkNTT::ToMontgomery(debugCombo, 0);
+    const uint64_t bitScale = HpShark::NTT::ToMontgomery(debugCombo, 1ull << bitShift);
+    const uint64_t zeroMont = HpShark::NTT::ToMontgomery(debugCombo, 0);
     for (uint32_t i = 0; i < activeN; ++i) {
         const uint64_t phaseIndex = ((chunkShift % activeN) * static_cast<uint64_t>(i)) % activeN;
-        const uint64_t chunkScale = (chunkShift == 0) ? SharkNTT::ToMontgomery<SharkFloatParams>(1)
+        const uint64_t chunkScale = (chunkShift == 0) ? HpShark::NTT::ToMontgomery<SharkFloatParams>(1)
                                                       : roots.omega_pows[phaseIndex];
-        const uint64_t scale = SharkNTT::MontgomeryMul(debugCombo, chunkScale, bitScale);
-        const uint64_t shifted = SharkNTT::MontgomeryMul(debugCombo, source[i], scale);
+        const uint64_t scale = HpShark::NTT::MontgomeryMul(debugCombo, chunkScale, bitScale);
+        const uint64_t shifted = HpShark::NTT::MontgomeryMul(debugCombo, source[i], scale);
         const uint32_t reverseIndex = ReverseBits32(i, static_cast<int>(plan.stages));
         dest[reverseIndex] = negative ? SubP(zeroMont, shifted) : shifted;
     }
@@ -996,8 +997,8 @@ WriteShiftedSpectrum(DebugHostCombo<SharkFloatParams> &debugCombo,
 template <class SharkFloatParams>
 static void
 AddShiftedSpectrum(DebugHostCombo<SharkFloatParams> &debugCombo,
-                   const SharkNTT::Plan &plan,
-                   const SharkNTT::RootTables &roots,
+                   const HpShark::NTT::Plan &plan,
+                   const HpShark::NTT::RootTables &roots,
                    const uint64_t *source,
                    uint64_t shiftBits,
                    bool negative,
@@ -1010,7 +1011,7 @@ AddShiftedSpectrum(DebugHostCombo<SharkFloatParams> &debugCombo,
 
     const uint64_t chunkShift = shiftBits / static_cast<uint64_t>(plan.b);
     const uint32_t bitShift = static_cast<uint32_t>(shiftBits % static_cast<uint64_t>(plan.b));
-    const uint64_t bitScale = SharkNTT::ToMontgomery(debugCombo, 1ull << bitShift);
+    const uint64_t bitScale = HpShark::NTT::ToMontgomery(debugCombo, 1ull << bitShift);
     if (IsDebugTraceEnabled(verboseMode)) {
         std::cout << "  AddShiftedSpectrum shiftBits=" << shiftBits << " negative=" << negative;
         PrintHexValue("chunkShift", chunkShift, verboseMode);
@@ -1021,10 +1022,10 @@ AddShiftedSpectrum(DebugHostCombo<SharkFloatParams> &debugCombo,
 
     for (uint32_t i = 0; i < activeN; ++i) {
         const uint64_t phaseIndex = ((chunkShift % activeN) * static_cast<uint64_t>(i)) % activeN;
-        const uint64_t chunkScale = (chunkShift == 0) ? SharkNTT::ToMontgomery<SharkFloatParams>(1)
+        const uint64_t chunkScale = (chunkShift == 0) ? HpShark::NTT::ToMontgomery<SharkFloatParams>(1)
                                                       : roots.omega_pows[phaseIndex];
-        const uint64_t scale = SharkNTT::MontgomeryMul(debugCombo, chunkScale, bitScale);
-        const uint64_t shifted = SharkNTT::MontgomeryMul(debugCombo, source[i], scale);
+        const uint64_t scale = HpShark::NTT::MontgomeryMul(debugCombo, chunkScale, bitScale);
+        const uint64_t shifted = HpShark::NTT::MontgomeryMul(debugCombo, source[i], scale);
         const uint32_t reverseIndex = ReverseBits32(i, static_cast<int>(plan.stages));
 
         if (negative)
@@ -1070,8 +1071,8 @@ GetSpectrum(FusedWorkspace &workspace, SpectrumId id)
 template <class SharkFloatParams, class... Terms>
 static void
 AccumulateOutputSpectrum(DebugHostCombo<SharkFloatParams> &debugCombo,
-                         const SharkNTT::Plan &plan,
-                         const SharkNTT::RootTables &roots,
+                         const HpShark::NTT::Plan &plan,
+                         const HpShark::NTT::RootTables &roots,
                          FusedWorkspace &workspace,
                          int32_t commonExp,
                          uint64_t *dest,
@@ -1080,7 +1081,7 @@ AccumulateOutputSpectrum(DebugHostCombo<SharkFloatParams> &debugCombo,
                          const FusedTerm<SharkFloatParams> &first,
                          const Terms &...terms)
 {
-    const uint64_t zeroMont = SharkNTT::ToMontgomery(debugCombo, 0);
+    const uint64_t zeroMont = HpShark::NTT::ToMontgomery(debugCombo, 0);
     const uint32_t activeN = static_cast<uint32_t>(plan.N);
     assert(activeN <= MaxFusedN);
     assert(zeroMont == 0);
@@ -1112,7 +1113,7 @@ AccumulateOutputSpectrum(DebugHostCombo<SharkFloatParams> &debugCombo,
             const uint64_t *a = GetSpectrum(workspace, term.A);
             const uint64_t *b = GetSpectrum(workspace, term.B);
             for (uint32_t i = 0; i < activeN; ++i) {
-                workspace.Product[i] = SharkNTT::MontgomeryMul(debugCombo, a[i], b[i]);
+                workspace.Product[i] = HpShark::NTT::MontgomeryMul(debugCombo, a[i], b[i]);
                 if (IsDebugTraceEnabled(verboseMode)) {
                     std::cout << "  product spectrum index=" << i;
                     PrintHexValue("a", a[i], verboseMode);
@@ -1172,7 +1173,7 @@ AccumulateOutputSpectrum(DebugHostCombo<SharkFloatParams> &debugCombo,
 template <class SharkFloatParams>
 static void
 UnpackResiduesToSignedLimbs(const uint64_t *normalResidues,
-                            const SharkNTT::Plan &plan,
+                            const HpShark::NTT::Plan &plan,
                             uint32_t coefficientCount,
                             int64_t *limbs,
                             uint32_t limbCount,
@@ -1181,7 +1182,7 @@ UnpackResiduesToSignedLimbs(const uint64_t *normalResidues,
     assert(coefficientCount <= static_cast<uint32_t>(plan.N));
     PrintArray("normal residues", normalResidues, coefficientCount, verboseMode);
 
-    const uint64_t half = (SharkNTT::MagicPrime - 1ull) >> 1;
+    const uint64_t half = (HpShark::NTT::MagicPrime - 1ull) >> 1;
     for (uint32_t j = 0; j < limbCount; ++j) {
         const uint64_t firstBit = j >= 3 ? static_cast<uint64_t>(j - 3) * 32ull : 0ull;
         const uint64_t lastBit = (static_cast<uint64_t>(j) + 1ull) * 32ull - 1ull;
@@ -1195,7 +1196,7 @@ UnpackResiduesToSignedLimbs(const uint64_t *normalResidues,
                 continue;
 
             const bool negative = residue > half;
-            const uint64_t magnitude = negative ? SharkNTT::MagicPrime - residue : residue;
+            const uint64_t magnitude = negative ? HpShark::NTT::MagicPrime - residue : residue;
             const uint64_t shiftedBits = i * static_cast<uint64_t>(plan.b);
             const uint32_t q = static_cast<uint32_t>(shiftedBits >> 5);
             if (q > j || j - q > 3)
@@ -1264,8 +1265,8 @@ template <class SharkFloatParams>
 static void
 UnpackAlignedResiduesToSignedLimbs(DebugHostCombo<SharkFloatParams> &debugCombo,
                                    const uint64_t *normalResidues,
-                                   const SharkNTT::Plan &plan,
-                                   const SharkNTT::RootTables &roots,
+                                   const HpShark::NTT::Plan &plan,
+                                   const HpShark::NTT::RootTables &roots,
                                    uint32_t coefficientCount,
                                    uint64_t productBitOffset,
                                    const HpSharkFloat<SharkFloatParams> *linearValue,
@@ -1276,7 +1277,7 @@ UnpackAlignedResiduesToSignedLimbs(DebugHostCombo<SharkFloatParams> &debugCombo,
                                    HpShark::TestParams::VerboseMode verboseMode)
 {
     assert(coefficientCount <= static_cast<uint32_t>(plan.N));
-    const uint64_t halfPrime = (SharkNTT::MagicPrime - 1ull) >> 1;
+    const uint64_t halfPrime = (HpShark::NTT::MagicPrime - 1ull) >> 1;
     for (uint32_t j = 0; j < limbCount; ++j) {
         const uint64_t firstBit = j >= 3 ? static_cast<uint64_t>(j - 3) * 32ull : 0ull;
         const uint64_t lastBit = (static_cast<uint64_t>(j) + 1ull) * 32ull - 1ull;
@@ -1289,12 +1290,12 @@ UnpackAlignedResiduesToSignedLimbs(DebugHostCombo<SharkFloatParams> &debugCombo,
         if (firstBit >= productBitOffset || productBitOffset <= lastBit) {
             for (uint64_t i = firstCoefficient; i <= lastCoefficient && i < coefficientCount; ++i) {
                 const uint64_t residue =
-                    SharkNTT::MontgomeryMul(debugCombo, normalResidues[i], roots.Ninv);
+                    HpShark::NTT::MontgomeryMul(debugCombo, normalResidues[i], roots.Ninv);
                 if (residue == 0)
                     continue;
 
                 const bool negative = residue > halfPrime;
-                const uint64_t magnitude = negative ? SharkNTT::MagicPrime - residue : residue;
+                const uint64_t magnitude = negative ? HpShark::NTT::MagicPrime - residue : residue;
                 const uint64_t shiftedBits = productBitOffset + i * static_cast<uint64_t>(plan.b);
                 const uint32_t q = static_cast<uint32_t>(shiftedBits >> 5);
                 if (q > j || j - q > 3)
@@ -1342,8 +1343,8 @@ GatherLinearToSignedLimbs(const HpSharkFloat<SharkFloatParams> *linearValue,
 template <class SharkFloatParams>
 static void
 InverseSpectrumToSignedLimbs(DebugHostCombo<SharkFloatParams> &debugCombo,
-                             const SharkNTT::Plan &plan,
-                             SharkNTT::RootTables &roots,
+                             const HpShark::NTT::Plan &plan,
+                             HpShark::NTT::RootTables &roots,
                              uint64_t *spectrum,
                              uint32_t coefficientCount,
                              int64_t *limbs,
@@ -1363,7 +1364,7 @@ InverseSpectrumToSignedLimbs(DebugHostCombo<SharkFloatParams> &debugCombo,
                                       verboseMode);
 
     for (uint32_t i = 0; i < activeN; ++i) {
-        spectrum[i] = SharkNTT::MontgomeryMul(debugCombo, spectrum[i], roots.Ninv);
+        spectrum[i] = HpShark::NTT::MontgomeryMul(debugCombo, spectrum[i], roots.Ninv);
         if (IsDebugTraceEnabled(verboseMode)) {
             std::cout << "  inverse normalize index=" << i;
             PrintHexValue("normalResidue", spectrum[i], verboseMode);
@@ -1383,8 +1384,8 @@ InverseSpectrumToSignedLimbs(DebugHostCombo<SharkFloatParams> &debugCombo,
 template <class SharkFloatParams>
 static void
 InverseAlignedSpectrumToSignedLimbs(DebugHostCombo<SharkFloatParams> &debugCombo,
-                                    const SharkNTT::Plan &plan,
-                                    SharkNTT::RootTables &roots,
+                                    const HpShark::NTT::Plan &plan,
+                                    HpShark::NTT::RootTables &roots,
                                     uint64_t *spectrum,
                                     uint32_t coefficientCount,
                                     uint64_t productBitOffset,
@@ -1594,8 +1595,8 @@ FinalizeSignedStream(const FinalizationStream<SharkFloatParams> &stream,
 template <class SharkFloatParams>
 static void
 PrepareNormalSpectra(DebugHostCombo<SharkFloatParams> &debugHostCombo,
-                     const SharkNTT::Plan &plan,
-                     SharkNTT::RootTables &roots,
+                     const HpShark::NTT::Plan &plan,
+                     HpShark::NTT::RootTables &roots,
                      const HpSharkFloat<SharkFloatParams> &zReal,
                      const HpSharkFloat<SharkFloatParams> &zImag,
                      uint32_t inputBitOffset,
@@ -1627,8 +1628,8 @@ PrepareNormalSpectra(DebugHostCombo<SharkFloatParams> &debugHostCombo,
 template <class SharkFloatParams>
 static void
 PrepareDerivativeSpectra(DebugHostCombo<SharkFloatParams> &debugHostCombo,
-                         const SharkNTT::Plan &plan,
-                         SharkNTT::RootTables &roots,
+                         const HpShark::NTT::Plan &plan,
+                         HpShark::NTT::RootTables &roots,
                          const HpSharkFloat<SharkFloatParams> &dzdcReal,
                          const HpSharkFloat<SharkFloatParams> &dzdcImag,
                          uint32_t inputBitOffset,
@@ -1660,7 +1661,7 @@ PrepareDerivativeSpectra(DebugHostCombo<SharkFloatParams> &debugHostCombo,
 template <class SharkFloatParams, class... Terms>
 static uint64_t
 RequiredCoefficientsForStream(int32_t commonExp,
-                              const SharkNTT::Plan &plan,
+                              const HpShark::NTT::Plan &plan,
                               const FusedTerm<SharkFloatParams> &first,
                               const Terms &...terms)
 {
@@ -1709,7 +1710,7 @@ FusedReferenceOrbitStep(const HpSharkFloat<SharkFloatParams> &zReal,
     assert(actualPrecisionLimbs > storagePrecisionLimbs / 2u);
     assert(actualPrecisionLimbs <= storagePrecisionLimbs);
     const uint32_t ignoredPrecisionBits = (storagePrecisionLimbs - actualPrecisionLimbs) * 32u;
-    const SharkNTT::Plan basePlan = SharkNTT::BuildPlan(static_cast<int>(actualPrecisionLimbs));
+    const HpShark::NTT::Plan basePlan = HpShark::NTT::BuildPlan(static_cast<int>(actualPrecisionLimbs));
     assert(basePlan.ok);
     assert(basePlan.b > 0);
     const uint32_t bitsPerCoefficient = static_cast<uint32_t>(basePlan.b);
@@ -1939,7 +1940,7 @@ FusedReferenceOrbitStep(const HpSharkFloat<SharkFloatParams> &zReal,
     assert(requiredCoefficients <= activeN);
     assert(activeN <= workspace.ActiveMaxFusedN);
     assert(activeN >= 2u);
-    assert((SharkNTT::PHI % activeN) == 0ull);
+    assert((HpShark::NTT::PHI % activeN) == 0ull);
     const uint32_t planSlot = CountTrailingZeros(activeN) - Cache::MinFusedStages;
     assert(planSlot < Cache::EntryCount);
     if (activeN != previousActiveN) {
@@ -1950,10 +1951,10 @@ FusedReferenceOrbitStep(const HpSharkFloat<SharkFloatParams> &zReal,
         previousActiveN = activeN;
     }
 
-    SharkNTT::Plan plan = workspace.Plans[planSlot];
+    HpShark::NTT::Plan plan = workspace.Plans[planSlot];
     plan.n32 = basePlan.n32;
     plan.L = basePlan.L;
-    SharkNTT::RootTables &roots = workspace.PlanRoots[planSlot];
+    HpShark::NTT::RootTables &roots = workspace.PlanRoots[planSlot];
     const uint64_t realProductBitOffset =
         realProductTerm.IsZero ? 0ull : static_cast<uint64_t>(realProductTerm.Exponent - realExponent);
     const uint64_t imagProductBitOffset =
@@ -2052,18 +2053,18 @@ FusedReferenceOrbitStep(const HpSharkFloat<SharkFloatParams> &zReal,
                            verboseMode);
     }
 
-    const uint64_t zeroMont = SharkNTT::ToMontgomery(debugHostCombo, 0);
+    const uint64_t zeroMont = HpShark::NTT::ToMontgomery(debugHostCombo, 0);
     for (uint32_t i = 0; i < activeN; ++i) {
         uint64_t real = zeroMont;
         uint64_t imag = zeroMont;
         if (!realProductTerm.IsZero) {
             const uint64_t sum = AddP(workspace.ZReal[i], workspace.ZImag[i]);
             const uint64_t difference = SubP(workspace.ZReal[i], workspace.ZImag[i]);
-            real = SharkNTT::MontgomeryMul(debugHostCombo, sum, difference);
+            real = HpShark::NTT::MontgomeryMul(debugHostCombo, sum, difference);
         }
         if (!imagProductTerm.IsZero) {
             const uint64_t product =
-                SharkNTT::MontgomeryMul(debugHostCombo, workspace.ZReal[i], workspace.ZImag[i]);
+                HpShark::NTT::MontgomeryMul(debugHostCombo, workspace.ZReal[i], workspace.ZImag[i]);
             imag = AddP(product, product);
         }
         workspace.RealOutput[i] = real;
@@ -2073,13 +2074,13 @@ FusedReferenceOrbitStep(const HpSharkFloat<SharkFloatParams> &zReal,
             uint64_t derivativeReal = zeroMont;
             uint64_t derivativeImag = zeroMont;
             if (!dzdcP1Term.IsZero || !dzdcP2Term.IsZero || !dzdcP3Term.IsZero) {
-                const uint64_t p1 =
-                    SharkNTT::MontgomeryMul(debugHostCombo, workspace.ZReal[i], workspace.DzdcReal[i]);
-                const uint64_t p2 =
-                    SharkNTT::MontgomeryMul(debugHostCombo, workspace.ZImag[i], workspace.DzdcImag[i]);
+                const uint64_t p1 = HpShark::NTT::MontgomeryMul(
+                    debugHostCombo, workspace.ZReal[i], workspace.DzdcReal[i]);
+                const uint64_t p2 = HpShark::NTT::MontgomeryMul(
+                    debugHostCombo, workspace.ZImag[i], workspace.DzdcImag[i]);
                 const uint64_t stateSum = AddP(workspace.ZReal[i], workspace.ZImag[i]);
                 const uint64_t derivativeSum = AddP(workspace.DzdcReal[i], workspace.DzdcImag[i]);
-                const uint64_t p3 = SharkNTT::MontgomeryMul(debugHostCombo, stateSum, derivativeSum);
+                const uint64_t p3 = HpShark::NTT::MontgomeryMul(debugHostCombo, stateSum, derivativeSum);
                 const uint64_t realDifference = SubP(p1, p2);
                 const uint64_t imagDifference = SubP(SubP(p3, p1), p2);
                 derivativeReal = AddP(realDifference, realDifference);
@@ -2226,7 +2227,7 @@ ReferenceOrbit2Helper(const HpSharkFloat<SharkFloatParams> *cReal,
                       uint64_t maxIters,
                       uint32_t actualPrecisionLimbs,
                       DebugHostCombo<SharkFloatParams> &debugHostCombo,
-                      HpShark::ReferencePreparedTables<SharkFloatParams> *preparedTables,
+                      HpShark::NTT::ReferencePreparedTables<SharkFloatParams> *preparedTables,
                       HpShark::TestParams::VerboseMode verboseMode)
 {
     if (IsDebugTraceEnabled(verboseMode)) {
@@ -2239,7 +2240,7 @@ ReferenceOrbit2Helper(const HpSharkFloat<SharkFloatParams> *cReal,
     PrintHdrValue("radiusY", radiusY, verboseMode);
     auto result = std::make_unique<ReferenceOrbitResult<SharkFloatParams>>();
     result->IterationsExecuted = 0;
-    result->PeriodResult = PeriodicityResult::Unknown;
+    result->PeriodResult = HpShark::PeriodicityResult::Unknown;
 
     EraseAllDebugStates(debugHostCombo);
 
@@ -2248,9 +2249,9 @@ ReferenceOrbit2Helper(const HpSharkFloat<SharkFloatParams> *cReal,
     StoreReferenceDebugValue(debugHostCombo, DebugStatePurpose::ReferenceEntryCReal, *cReal);
     StoreReferenceDebugValue(debugHostCombo, DebugStatePurpose::ReferenceEntryCImag, *cImag);
 
-    std::unique_ptr<HpShark::ReferencePreparedTables<SharkFloatParams>> localPreparedTables;
+    std::unique_ptr<HpShark::NTT::ReferencePreparedTables<SharkFloatParams>> localPreparedTables;
     if (preparedTables == nullptr) {
-        localPreparedTables = HpShark::PrepareHpSharkReferenceTables<SharkFloatParams>(
+        localPreparedTables = HpShark::NTT::PrepareHpSharkReferenceTables<SharkFloatParams>(
             HpShark::LaunchParams{0, 0}, *cReal, *cImag, actualPrecisionLimbs);
         preparedTables = localPreparedTables.get();
     }
@@ -2283,7 +2284,7 @@ ReferenceOrbit2Helper(const HpSharkFloat<SharkFloatParams> *cReal,
         result->FinalZReal = *outZReal;
         result->FinalZImag = *outZImag;
         result->IterationsExecuted = maxIters;
-        result->PeriodResult = PeriodicityResult::Continue;
+        result->PeriodResult = HpShark::PeriodicityResult::Continue;
         PrintHpValue("ReferenceOrbit2 NR final zReal", result->FinalZReal, verboseMode);
         PrintHpValue("ReferenceOrbit2 NR final zImag", result->FinalZImag, verboseMode);
         PrintHpValue("ReferenceOrbit2 NR final dzdcReal", *outDzdcReal, verboseMode);
@@ -2360,7 +2361,7 @@ ReferenceOrbit2Helper(const HpSharkFloat<SharkFloatParams> *cReal,
                 if (IsDebugTraceEnabled(verboseMode))
                     std::cout << "ReferenceOrbit2 periodicity: period found\n";
                 result->IterationsExecuted = i + 1;
-                result->PeriodResult = PeriodicityResult::PeriodFound;
+                result->PeriodResult = HpShark::PeriodicityResult::PeriodFound;
                 result->FinalZReal = *zReal;
                 result->FinalZImag = *zImag;
                 StoreReferenceDebugValue(
@@ -2388,7 +2389,7 @@ ReferenceOrbit2Helper(const HpSharkFloat<SharkFloatParams> *cReal,
                 if (IsDebugTraceEnabled(verboseMode))
                     std::cout << "ReferenceOrbit2 periodicity: escaped\n";
                 result->IterationsExecuted = i + 1;
-                result->PeriodResult = PeriodicityResult::Escaped;
+                result->PeriodResult = HpShark::PeriodicityResult::Escaped;
                 result->FinalZReal = *zReal;
                 result->FinalZImag = *zImag;
                 StoreReferenceDebugValue(
@@ -2429,7 +2430,7 @@ ReferenceOrbit2Helper(const HpSharkFloat<SharkFloatParams> *cReal,
         PrintHpValue("iteration next zImag", *zImag, verboseMode);
 
         result->IterationsExecuted = i + 1;
-        result->PeriodResult = PeriodicityResult::Continue;
+        result->PeriodResult = HpShark::PeriodicityResult::Continue;
     }
 
     result->FinalZReal = *zReal;
@@ -2601,12 +2602,12 @@ EvaluateOrbitAndDerivative2(const HpSharkFloat<SharkFloatParams> *cReal,
                             typename SharkFloatParams::Float *outD2Imag,
                             uint32_t actualPrecisionLimbs,
                             DebugHostCombo<SharkFloatParams> &debugHostCombo,
-                            HpShark::ReferencePreparedTables<SharkFloatParams> *preparedTables,
+                            HpShark::NTT::ReferencePreparedTables<SharkFloatParams> *preparedTables,
                             HpShark::TestParams::VerboseMode verboseMode)
 {
-    std::unique_ptr<HpShark::ReferencePreparedTables<SharkFloatParams>> localPreparedTables;
+    std::unique_ptr<HpShark::NTT::ReferencePreparedTables<SharkFloatParams>> localPreparedTables;
     if (preparedTables == nullptr) {
-        localPreparedTables = HpShark::PrepareHpSharkReferenceTables<SharkFloatParams>(
+        localPreparedTables = HpShark::NTT::PrepareHpSharkReferenceTables<SharkFloatParams>(
             HpShark::LaunchParams{0, 0}, *cReal, *cImag, actualPrecisionLimbs);
         preparedTables = localPreparedTables.get();
     }
@@ -2635,7 +2636,7 @@ EvaluateOrbitAndDerivative2(const HpSharkFloat<SharkFloatParams> *cReal,
                                             uint64_t,                                                   \
                                             uint32_t,                                                   \
                                             DebugHostCombo<SharkFloatParams> &,                         \
-                                            HpShark::ReferencePreparedTables<SharkFloatParams> *,       \
+                                            HpShark::NTT::ReferencePreparedTables<SharkFloatParams> *,  \
                                             HpShark::TestParams::VerboseMode);
 
 ExplicitInstantiateAll();
@@ -2665,7 +2666,7 @@ ExplicitlyInstantiate(SharkParams12);
         typename SharkFloatParams::Float *,                                                             \
         uint32_t,                                                                                       \
         DebugHostCombo<SharkFloatParams> &,                                                             \
-        HpShark::ReferencePreparedTables<SharkFloatParams> *,                                           \
+        HpShark::NTT::ReferencePreparedTables<SharkFloatParams> *,                                      \
         HpShark::TestParams::VerboseMode);
 
 #undef ExplicitlyInstantiate

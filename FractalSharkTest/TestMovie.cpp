@@ -163,7 +163,7 @@ TEST(MovieExport_CapturesViewAndDefaultsIndependentlyOfPalette)
                                                algorithm.AlgorithmStr + '\n'));
         }
     }
-    for (const auto &algorithm : FractalShark::PerturbationAlgorithms) {
+    for (const auto &algorithm : FractalShark::RefOrbitBackendPolicy::Catalog()) {
         ASSERT_TRUE(configuration.contains("# perturbation-alg=" + std::string(algorithm.Name) + '\n'));
     }
     for (const auto order : FractalShark::MovieRenderOrders) {

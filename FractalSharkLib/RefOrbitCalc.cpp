@@ -24,7 +24,7 @@
 #include "RenderAlgorithm.h"
 #include "ScopedMpir.h"
 
-#include "ColumnSession.h"
+#include "DirectConvolutionSession.h"
 #include "GpuPrecisionDispatch.h"
 #include "HpSharkFloat.h"
 #include "KernelInvoke.h"
@@ -54,20 +54,6 @@
 #include <tuple>
 
 namespace {
-
-constexpr uint64_t AutoMultithreadPrecisionBits = 640;
-constexpr uint64_t AutoReusePrecisionBits = 4'096;
-constexpr uint64_t AutoKaratsubaPrecisionBits = 8'192;
-// MT9 spins eight product workers while the calling thread computes the ninth product.
-constexpr size_t AutoKaratsubaMinimumLogicalProcessors = 9;
-constexpr uint64_t GpuReferenceLimbBits = 32;
-// Dynamic MT9 can skip enough low words to beat Direct for longer
-// prefixes in the first part of the GPU range. The two become close
-// on shorter prefixes around 448 words. MT3 crosses over earlier.
-constexpr uint64_t AutoGpuPrecisionBits = HpShark::Columns::Policy::AutoMinimumBits;
-constexpr uint64_t AutoGpuWithMt9Bits = 448 * GpuReferenceLimbBits;
-constexpr uint64_t AutoGpuMaximumPrecisionBits =
-    static_cast<uint64_t>(MaxSupportedLimbCount) * GpuReferenceLimbBits;
 
 bool
 IsObsoleteNativeOrbitCache(const std::filesystem::path &metadata)
@@ -136,6 +122,32 @@ RemoveObsoleteNativeOrbitCache(const std::filesystem::path &metadata)
                 << Environment::FromFsPath(path);
             return;
         }
+    }
+}
+
+// Fresh anchors and replays must select matching template specializations.
+// The ST reader is the exception: it consumes the compressed v3 anchor with
+// its original v1 replay loop. Keep that pairing next to the four MT3 pairs.
+template <class SingleThreaded, class MultiThreaded>
+decltype(auto)
+DispatchReferenceReuse(FractalShark::RefOrbitBackend backend,
+                       SingleThreaded singleThreaded,
+                       MultiThreaded multiThreaded)
+{
+    switch (backend) {
+        case FractalShark::RefOrbitBackend::MTPeriodicity3PerturbMTHighSTMed:
+            return singleThreaded.template
+            operator()<RefOrbitCalc::ReuseMode::SaveForReuse3, RefOrbitCalc::ReuseMode::SaveForReuse1>();
+        case FractalShark::RefOrbitBackend::MTPeriodicity3PerturbMTHighMTMed1:
+            return multiThreaded.template operator()<RefOrbitCalc::ReuseMode::SaveForReuse1>();
+        case FractalShark::RefOrbitBackend::MTPeriodicity3PerturbMTHighMTMed2:
+            return multiThreaded.template operator()<RefOrbitCalc::ReuseMode::SaveForReuse2>();
+        case FractalShark::RefOrbitBackend::MTPeriodicity3PerturbMTHighMTMed3:
+            return multiThreaded.template operator()<RefOrbitCalc::ReuseMode::SaveForReuse3>();
+        case FractalShark::RefOrbitBackend::MTPeriodicity3PerturbMTHighMTMed4:
+            return multiThreaded.template operator()<RefOrbitCalc::ReuseMode::SaveForReuse4>();
+        default:
+            throw FractalSharkSeriousException("Invalid reference replay backend");
     }
 }
 
@@ -237,34 +249,6 @@ private:
     std::optional<FractalShark::OrbitProgress> m_Progress;
 };
 
-// Derive the supported orbit types from the render catalog once at compile time.
-// Double-float LA renderers generate their reference in OriginatingType, then convert it.
-constexpr auto AutoGpuReferenceCompatible = [] {
-    std::array<bool, std::tuple_size_v<RenderAlgorithmsTupleT>> compatible{};
-    std::apply(
-        [&](const auto &...renderAlgorithms) {
-            auto populate = [&]<typename RenderAlg>(const RenderAlg &) {
-                constexpr bool hdrReference =
-                    std::is_same_v<typename RenderAlg::OriginatingType, HDRFloat<float>> ||
-                    std::is_same_v<typename RenderAlg::OriginatingType, HDRFloat<double>> ||
-                    std::is_same_v<typename RenderAlg::OriginatingType,
-                                   HDRFloat<CudaDblflt<MattDblflt>>>;
-                constexpr bool hdrDoubleFloat =
-                    std::is_same_v<typename RenderAlg::MainType, HDRFloat<CudaDblflt<MattDblflt>>>;
-                // GPU generation publishes plain entries. Scaled rendering requires Bad
-                // bookkeeping; compressed double-float rendering lacks plain-to-compressed
-                // materialization before conversion. Both must use CPU generation in Auto.
-                compatible[static_cast<size_t>(RenderAlg::Algorithm)] =
-                    RenderAlg::RequiresReferencePoints && hdrReference &&
-                    RenderAlg::Algorithm != RenderAlgorithmEnum::GpuHDRx32PerturbedScaled &&
-                    !(hdrDoubleFloat && RenderAlg::RequiresCompression);
-            };
-            (populate(renderAlgorithms), ...);
-        },
-        RenderAlgorithmsTuple);
-    return compatible;
-}();
-
 template <class T>
 T
 ReferenceRadiusForView(const HighPrecision &height)
@@ -319,7 +303,10 @@ template <class IterType,
           class Calculator,
           class Eligible>
 auto *
-FindCachedReference(Calculator &cache, size_t count, Eligible eligible)
+FindCachedReference(Calculator &cache,
+                    size_t count,
+                    const FractalShark::RefOrbitDecision &decision,
+                    Eligible eligible)
 {
     const auto entry = [&](size_t index) {
         if constexpr (std::is_const_v<Calculator>)
@@ -338,7 +325,8 @@ FindCachedReference(Calculator &cache, size_t count, Eligible eligible)
             if (selected && candidate->GetHiZoomFactor() < selected->GetHiZoomFactor())
                 continue;
         }
-        if (cache.template IsPerturbationResultUsefulHere<IterType, T, Authoritative, extras>(i))
+        if (cache.template IsPerturbationResultUsefulHere<IterType, T, Authoritative, extras>(i,
+                                                                                              decision))
             selected = candidate;
     }
     return selected;
@@ -430,16 +418,7 @@ RefOrbitCalc::RefOrbitCalc(const Fractal &fractal, uint64_t commitLimitInBytes)
 bool
 RefOrbitCalc::RequiresReuse() const
 {
-    switch (GetPerturbationAlg()) {
-        case PerturbationAlg::MTPeriodicity3PerturbMTHighSTMed:
-        case PerturbationAlg::MTPeriodicity3PerturbMTHighMTMed1:
-        case PerturbationAlg::MTPeriodicity3PerturbMTHighMTMed2:
-        case PerturbationAlg::MTPeriodicity3PerturbMTHighMTMed3:
-        case PerturbationAlg::MTPeriodicity3PerturbMTHighMTMed4:
-            return true;
-        default:
-            return false;
-    }
+    return FractalShark::RefOrbitBackendPolicy::RequiresReuse(GetPerturbationAlg());
 }
 
 template <typename IterType, class T, PerturbExtras PExtras>
@@ -560,148 +539,97 @@ template <typename IterType,
 void
 RefOrbitCalc::AddPerturbationReferencePoint(const PointZoomBBConverter &ptz)
 {
+    AddPerturbationReferencePoint<IterType, T, SubType, PExtras, BenchmarkState>(GetBackendDecision(),
+                                                                                 ptz);
+}
+
+template <typename IterType,
+          class T,
+          class SubType,
+          PerturbExtras PExtras,
+          RefOrbitCalc::BenchmarkMode BenchmarkState>
+void
+RefOrbitCalc::AddPerturbationReferencePoint(const FractalShark::RefOrbitDecision &decision,
+                                            const PointZoomBBConverter &ptz)
+{
     if (!m_HasPerturbationGuess) {
         m_PerturbationGuessCalcX = (ptz.GetMaxX() + ptz.GetMinX()) / HighPrecision(2);
         m_PerturbationGuessCalcY = (ptz.GetMaxY() + ptz.GetMinY()) / HighPrecision(2);
         m_HasPerturbationGuess = true;
     }
 
-    if (GetPerturbationAlg() == PerturbationAlg::ST) {
-        AddPerturbationReferencePointST<IterType,
-                                        T,
-                                        SubType,
-                                        false,
-                                        BenchmarkState,
-                                        PExtras,
-                                        ReuseMode::DontSaveForReuse>(
-            ptz, m_PerturbationGuessCalcX, m_PerturbationGuessCalcY);
-    } else if (GetPerturbationAlg() == PerturbationAlg::MT) {
-        AddPerturbationReferencePointMT3<IterType,
-                                         T,
-                                         SubType,
-                                         false,
-                                         BenchmarkState,
-                                         PExtras,
-                                         ReuseMode::DontSaveForReuse>(
-            ptz, m_PerturbationGuessCalcX, m_PerturbationGuessCalcY);
-    } else if (GetPerturbationAlg() == PerturbationAlg::STPeriodicity) {
-        AddPerturbationReferencePointST<IterType,
-                                        T,
-                                        SubType,
-                                        true,
-                                        BenchmarkState,
-                                        PExtras,
-                                        ReuseMode::DontSaveForReuse>(
-            ptz, m_PerturbationGuessCalcX, m_PerturbationGuessCalcY);
-    } else if (GetPerturbationAlg() == PerturbationAlg::MTPeriodicity3) {
-        AddPerturbationReferencePointMT3<IterType,
-                                         T,
-                                         SubType,
-                                         true,
-                                         BenchmarkState,
-                                         PExtras,
-                                         ReuseMode::DontSaveForReuse>(
-            ptz, m_PerturbationGuessCalcX, m_PerturbationGuessCalcY);
-    } else if (GetPerturbationAlg() == PerturbationAlg::MTPeriodicity9Karatsuba) {
-        AddPerturbationReferencePointMT9Karatsuba<IterType, T, SubType, BenchmarkState, PExtras, false>(
-            ptz, m_PerturbationGuessCalcX, m_PerturbationGuessCalcY);
-    } else if (GetPerturbationAlg() == PerturbationAlg::MTPeriodicity9KaratsubaDynamicPrecision) {
-        AddPerturbationReferencePointMT9Karatsuba<IterType, T, SubType, BenchmarkState, PExtras, true>(
-            ptz, m_PerturbationGuessCalcX, m_PerturbationGuessCalcY);
-    } else if (GetPerturbationAlg() == PerturbationAlg::MTPeriodicity3PerturbMTHighSTMed) {
-        // TODO: we're hardcoding SaveForReuse3 here.  This is the single-threaded case.
-        // Single threaded only supports one option, so we're hardcoding it here.
-        AddPerturbationReferencePointST<IterType,
-                                        T,
-                                        SubType,
-                                        true,
-                                        BenchmarkState,
-                                        PExtras,
-                                        ReuseMode::SaveForReuse3>(
-            ptz, m_PerturbationGuessCalcX, m_PerturbationGuessCalcY);
-
-        // If you want to test, use single threaded for both high-precision and
-        // medium precision orbit calculations.
-        // AddPerturbationReferencePointST<IterType, T, SubType, true, BenchmarkState, PExtras,
-        // ReuseMode::SaveForReuse3>(
-        //    m_PerturbationGuessCalcX,
-        //    m_PerturbationGuessCalcY);
-    } else if (GetPerturbationAlg() == PerturbationAlg::MTPeriodicity3PerturbMTHighMTMed1) {
-
-        AddPerturbationReferencePointMT3<IterType,
-                                         T,
-                                         SubType,
-                                         true,
-                                         BenchmarkState,
-                                         PExtras,
-                                         ReuseMode::SaveForReuse1>(
-            ptz, m_PerturbationGuessCalcX, m_PerturbationGuessCalcY);
-    } else if (GetPerturbationAlg() == PerturbationAlg::MTPeriodicity3PerturbMTHighMTMed2) {
-        AddPerturbationReferencePointMT3<IterType,
-                                         T,
-                                         SubType,
-                                         true,
-                                         BenchmarkState,
-                                         PExtras,
-                                         ReuseMode::SaveForReuse2>(
-            ptz, m_PerturbationGuessCalcX, m_PerturbationGuessCalcY);
-    } else if (GetPerturbationAlg() == PerturbationAlg::MTPeriodicity3PerturbMTHighMTMed3) {
-        AddPerturbationReferencePointMT3<IterType,
-                                         T,
-                                         SubType,
-                                         true,
-                                         BenchmarkState,
-                                         PExtras,
-                                         ReuseMode::SaveForReuse3>(
-            ptz, m_PerturbationGuessCalcX, m_PerturbationGuessCalcY);
-    } else if (GetPerturbationAlg() == PerturbationAlg::MTPeriodicity3PerturbMTHighMTMed4) {
-        AddPerturbationReferencePointMT3<IterType,
-                                         T,
-                                         SubType,
-                                         true,
-                                         BenchmarkState,
-                                         PExtras,
-                                         ReuseMode::SaveForReuse4>(
-            ptz, m_PerturbationGuessCalcX, m_PerturbationGuessCalcY);
-    } else if (GetPerturbationAlg() == PerturbationAlg::MTPeriodicity5) {
-        AddPerturbationReferencePointMT5<IterType,
-                                         T,
-                                         SubType,
-                                         true,
-                                         BenchmarkState,
-                                         PExtras,
-                                         ReuseMode::DontSaveForReuse>(
-            ptz, m_PerturbationGuessCalcX, m_PerturbationGuessCalcY);
-    } else if (IsGpuReference(GetPerturbationAlg())) {
-        if constexpr (std::is_same_v<T, HDRFloat<float>>) {
+    const auto &x = m_PerturbationGuessCalcX;
+    const auto &y = m_PerturbationGuessCalcY;
+    if (decision.Gpu) {
+        // GPU generation always publishes plain entries. Compression
+        // and conversion, if requested, follow publication.
+        if constexpr (std::is_same_v<T, HDRFloat<float>> || std::is_same_v<T, HDRFloat<double>> ||
+                      std::is_same_v<T, HDRFloat<CudaDblflt<dblflt>>>) {
             AddPerturbationReferencePointGPU<IterType,
-                                             HDRFloat<float>,
+                                             T,
                                              true,
                                              BenchmarkState,
                                              PerturbExtras::Disable,
-                                             ReuseMode::DontSaveForReuse>(
-                ptz, m_PerturbationGuessCalcX, m_PerturbationGuessCalcY);
-        } else if constexpr (std::is_same_v<T, HDRFloat<double>>) {
-            AddPerturbationReferencePointGPU<IterType,
-                                             HDRFloat<double>,
-                                             true,
-                                             BenchmarkState,
-                                             PerturbExtras::Disable,
-                                             ReuseMode::DontSaveForReuse>(
-                ptz, m_PerturbationGuessCalcX, m_PerturbationGuessCalcY);
-        } else if constexpr (std::is_same_v<T, HDRFloat<CudaDblflt<dblflt>>>) {
-            AddPerturbationReferencePointGPU<IterType,
-                                             HDRFloat<CudaDblflt<dblflt>>,
-                                             true,
-                                             BenchmarkState,
-                                             PerturbExtras::Disable,
-                                             ReuseMode::DontSaveForReuse>(
-                ptz, m_PerturbationGuessCalcX, m_PerturbationGuessCalcY);
+                                             ReuseMode::DontSaveForReuse>(decision, ptz, x, y);
         } else {
             throw FractalSharkSeriousException(
                 "GPU perturbation algorithm supports HDRFloat<float>, HDRFloat<double>, and "
                 "HDRFloat<CudaDblflt<dblflt>>. Pick a different combination for other types.");
         }
+        return;
+    }
+
+    // The policy owns selection. These adapters only bind template
+    // arguments for the CPU kernels that can produce the requested type.
+    const auto singleThreaded = [&]<bool Periodic, ReuseMode Reuse>() {
+        AddPerturbationReferencePointST<IterType, T, SubType, Periodic, BenchmarkState, PExtras, Reuse>(
+            decision, ptz, x, y);
+    };
+    const auto multiThreaded = [&]<bool Periodic, ReuseMode Reuse>() {
+        AddPerturbationReferencePointMT3<IterType, T, SubType, Periodic, BenchmarkState, PExtras, Reuse>(
+            decision, ptz, x, y);
+    };
+    if (FractalShark::RefOrbitBackendPolicy::RequiresReuse(decision.Backend)) {
+        return DispatchReferenceReuse(
+            decision.Backend,
+            [&]<ReuseMode Anchor, ReuseMode>() { singleThreaded.template operator()<true, Anchor>(); },
+            [&]<ReuseMode Mode>() { multiThreaded.template operator()<true, Mode>(); });
+    }
+
+    switch (decision.Backend) {
+        case PerturbationAlg::ST:
+            return singleThreaded.template operator()<false, ReuseMode::DontSaveForReuse>();
+        case PerturbationAlg::MT:
+            return multiThreaded.template operator()<false, ReuseMode::DontSaveForReuse>();
+        case PerturbationAlg::STPeriodicity:
+            return singleThreaded.template operator()<true, ReuseMode::DontSaveForReuse>();
+        case PerturbationAlg::MTPeriodicity3:
+            return multiThreaded.template operator()<true, ReuseMode::DontSaveForReuse>();
+        case PerturbationAlg::MTPeriodicity9Karatsuba:
+            return AddPerturbationReferencePointMT9Karatsuba<IterType,
+                                                             T,
+                                                             SubType,
+                                                             BenchmarkState,
+                                                             PExtras,
+                                                             false>(decision, ptz, x, y);
+        case PerturbationAlg::MTPeriodicity9KaratsubaDynamicPrecision:
+            return AddPerturbationReferencePointMT9Karatsuba<IterType,
+                                                             T,
+                                                             SubType,
+                                                             BenchmarkState,
+                                                             PExtras,
+                                                             true>(decision, ptz, x, y);
+        case PerturbationAlg::MTPeriodicity5:
+            AddPerturbationReferencePointMT5<IterType,
+                                             T,
+                                             SubType,
+                                             true,
+                                             BenchmarkState,
+                                             PExtras,
+                                             ReuseMode::DontSaveForReuse>(decision, ptz, x, y);
+            return;
+        default:
+            throw FractalSharkSeriousException("Unresolved reference orbit backend");
     }
 }
 
@@ -720,7 +648,8 @@ template <typename IterType,
           PerturbExtras PExtras,
           RefOrbitCalc::ReuseMode Reuse>
 void
-RefOrbitCalc::InitResults(PerturbationResultsType &results,
+RefOrbitCalc::InitResults(const FractalShark::RefOrbitDecision &decision,
+                          PerturbationResultsType &results,
                           const PointZoomBBConverter &ptz,
                           const HighPrecision &initX,
                           const HighPrecision &initY)
@@ -737,11 +666,10 @@ RefOrbitCalc::InitResults(PerturbationResultsType &results,
                         m_GuessReserveSize);
     // Keep the original generator separate from the lookup key. Changing
     // a setting or converting a cached orbit must never rename the producer.
-    const auto requestedBits = GetReferencePrecisionOverride();
-    const auto backend = GetPerturbationAlg();
-    const auto generator =
-        backend == PerturbationAlg::MTPeriodicity5 ? PerturbationAlg::MTPeriodicity3 : backend;
-    results.SetReferencePrecisionKey({requestedBits, backend, generator, results.GetGenerationNumber()});
+    results.SetReferencePrecisionKey({decision.RequestedBits,
+                                      decision.Backend,
+                                      decision.InitialGenerator(),
+                                      results.GetGenerationNumber()});
 }
 
 template <typename IterType,
@@ -752,19 +680,20 @@ template <typename IterType,
           PerturbExtras PExtras,
           RefOrbitCalc::ReuseMode Reuse>
 void
-RefOrbitCalc::AddPerturbationReferencePointST(const PointZoomBBConverter &ptz,
+RefOrbitCalc::AddPerturbationReferencePointST(const FractalShark::RefOrbitDecision &decision,
+                                              const PointZoomBBConverter &ptz,
                                               HighPrecision cx,
                                               HighPrecision cy)
 {
     CpuOrbitProgress progress{BenchmarkState == BenchmarkMode::Disable ? m_ProgressSink : nullptr,
-                              FractalShark::OrbitProgressBackend::CpuST,
+                              FractalShark::RefOrbitBackendPolicy::ProgressBackend(decision.Backend),
                               m_Fractal.GetNumIterations<IterType>()};
     auto newArray = std::make_unique<PerturbationResults<IterType, T, PExtras>>(
         m_RefOrbitOptions, GetNextGenerationNumber());
     PushbackResults(std::move(newArray));
     auto *results = GetLast<IterType, T, PExtras>();
 
-    InitResults<IterType, T, decltype(*results), PExtras, Reuse>(*results, ptz, cx, cy);
+    InitResults<IterType, T, decltype(*results), PExtras, Reuse>(decision, *results, ptz, cx, cy);
 
     const auto referenceBits = CpuReferencePrecisionBits(*results, Reuse);
 
@@ -969,11 +898,14 @@ RefOrbitCalc::GetEstimatedPrecision(uint64_t authoritativePrecisionInBits,
                                     int64_t &extraPrecision) const
 {
 
+    // Only the replay readers call this function. Their anchor budget
+    // always includes reuse padding, even when Auto chose the reader.
+    constexpr bool requiresReuse = true;
     const auto newPrecision = PrecisionCalculator::GetPrecision(m_Fractal.GetMinX(),
                                                                 m_Fractal.GetMinY(),
                                                                 m_Fractal.GetMaxX(),
                                                                 m_Fractal.GetMaxY(),
-                                                                RequiresReuse());
+                                                                requiresReuse);
     deltaPrecision =
         static_cast<int64_t>(newPrecision) - static_cast<int64_t>(authoritativePrecisionInBits);
     extraPrecision = static_cast<int64_t>(ReferenceReusePaddingBits);
@@ -1033,18 +965,19 @@ template <typename IterType,
           RefOrbitCalc::BenchmarkMode BenchmarkState,
           RefOrbitCalc::ReuseMode Reuse>
 bool
-RefOrbitCalc::AddPerturbationReferencePointSTReuse(const PointZoomBBConverter &ptz,
+RefOrbitCalc::AddPerturbationReferencePointSTReuse(const FractalShark::RefOrbitDecision &decision,
+                                                   const PointZoomBBConverter &ptz,
                                                    HighPrecision cx,
                                                    HighPrecision cy)
 {
     CpuOrbitProgress progress{BenchmarkState == BenchmarkMode::Disable ? m_ProgressSink : nullptr,
-                              FractalShark::OrbitProgressBackend::CpuST,
+                              FractalShark::RefOrbitBackendPolicy::ProgressBackend(decision.Backend),
                               m_Fractal.GetNumIterations<IterType>()};
     auto newArray = std::make_unique<PerturbationResults<IterType, T, PerturbExtras::Disable>>(
         m_RefOrbitOptions, GetNextGenerationNumber());
     PushbackResults(std::move(newArray));
     auto *existingResults =
-        GetUsefulPerturbationResultsMutable<IterType, T, true, PerturbExtras::Disable>();
+        GetUsefulPerturbationResultsMutable<IterType, T, true, PerturbExtras::Disable>(decision);
 
     // TODO Lame hack with < 5.
     if (existingResults == nullptr || existingResults->GetPeriodMaybeZero() < 5) {
@@ -1062,7 +995,7 @@ RefOrbitCalc::AddPerturbationReferencePointSTReuse(const PointZoomBBConverter &p
 
     MPIRPrecision prec(AuthoritativeReuseExtraPrecisionInBits);
     InitResults<IterType, T, decltype(*results), PerturbExtras::Disable, ReuseMode::DontSaveForReuse>(
-        *results, ptz, cx, cy);
+        decision, *results, ptz, cx, cy);
 
     const auto authoritativeBits = existingResults->GetReferencePrecisionKey().WorkingBits;
 
@@ -1312,18 +1245,19 @@ template <typename IterType,
           RefOrbitCalc::BenchmarkMode BenchmarkState,
           RefOrbitCalc::ReuseMode Reuse>
 bool
-RefOrbitCalc::AddPerturbationReferencePointMT3Reuse(const PointZoomBBConverter &ptz,
+RefOrbitCalc::AddPerturbationReferencePointMT3Reuse(const FractalShark::RefOrbitDecision &decision,
+                                                    const PointZoomBBConverter &ptz,
                                                     HighPrecision cx,
                                                     HighPrecision cy)
 {
     CpuOrbitProgress progress{BenchmarkState == BenchmarkMode::Disable ? m_ProgressSink : nullptr,
-                              FractalShark::OrbitProgressBackend::CpuMT3,
+                              FractalShark::RefOrbitBackendPolicy::ProgressBackend(decision.Backend),
                               m_Fractal.GetNumIterations<IterType>()};
     auto newArray = std::make_unique<PerturbationResults<IterType, T, PerturbExtras::Disable>>(
         m_RefOrbitOptions, GetNextGenerationNumber());
     PushbackResults(std::move(newArray));
     auto *existingResults =
-        GetUsefulPerturbationResultsMutable<IterType, T, true, PerturbExtras::Disable>();
+        GetUsefulPerturbationResultsMutable<IterType, T, true, PerturbExtras::Disable>(decision);
 
     // TODO Lame hack with < 5.
     if (existingResults == nullptr || existingResults->GetPeriodMaybeZero() < 5) {
@@ -1341,7 +1275,7 @@ RefOrbitCalc::AddPerturbationReferencePointMT3Reuse(const PointZoomBBConverter &
 
     MPIRPrecision prec(AuthoritativeReuseExtraPrecisionInBits);
     InitResults<IterType, T, decltype(*results), PerturbExtras::Disable, ReuseMode::DontSaveForReuse>(
-        *results, ptz, cx, cy);
+        decision, *results, ptz, cx, cy);
 
     const auto authoritativeBits = existingResults->GetReferencePrecisionKey().WorkingBits;
 
@@ -1852,19 +1786,20 @@ template <typename IterType,
           PerturbExtras PExtras,
           RefOrbitCalc::ReuseMode Reuse>
 void
-RefOrbitCalc::AddPerturbationReferencePointMT3(const PointZoomBBConverter &ptz,
+RefOrbitCalc::AddPerturbationReferencePointMT3(const FractalShark::RefOrbitDecision &decision,
+                                               const PointZoomBBConverter &ptz,
                                                HighPrecision cx,
                                                HighPrecision cy)
 {
     CpuOrbitProgress progress{BenchmarkState == BenchmarkMode::Disable ? m_ProgressSink : nullptr,
-                              FractalShark::OrbitProgressBackend::CpuMT3,
+                              FractalShark::RefOrbitBackendPolicy::ProgressBackend(decision.Backend),
                               m_Fractal.GetNumIterations<IterType>()};
     auto newArray = std::make_unique<PerturbationResults<IterType, T, PExtras>>(
         m_RefOrbitOptions, GetNextGenerationNumber());
     PushbackResults(std::move(newArray));
     auto *results = GetLast<IterType, T, PExtras>();
 
-    InitResults<IterType, T, decltype(*results), PExtras, Reuse>(*results, ptz, cx, cy);
+    InitResults<IterType, T, decltype(*results), PExtras, Reuse>(decision, *results, ptz, cx, cy);
 
     const auto referenceBits = CpuReferencePrecisionBits(*results, Reuse);
 
@@ -2584,12 +2519,13 @@ template <typename IterType,
           PerturbExtras PExtras,
           bool DynamicPrecision>
 void
-RefOrbitCalc::AddPerturbationReferencePointMT9Karatsuba(const PointZoomBBConverter &ptz,
+RefOrbitCalc::AddPerturbationReferencePointMT9Karatsuba(const FractalShark::RefOrbitDecision &decision,
+                                                        const PointZoomBBConverter &ptz,
                                                         HighPrecision cx,
                                                         HighPrecision cy)
 {
     CpuOrbitProgress progress{BenchmarkState == BenchmarkMode::Disable ? m_ProgressSink : nullptr,
-                              FractalShark::OrbitProgressBackend::CpuMT9,
+                              FractalShark::RefOrbitBackendPolicy::ProgressBackend(decision.Backend),
                               m_Fractal.GetNumIterations<IterType>()};
     auto newArray = std::make_unique<PerturbationResults<IterType, T, PExtras>>(
         m_RefOrbitOptions, GetNextGenerationNumber());
@@ -2607,7 +2543,7 @@ RefOrbitCalc::AddPerturbationReferencePointMT9Karatsuba(const PointZoomBBConvert
         m_LastDynamicPrecisionStats->MinimumBits = HighPrecision::defaultPrecisionInBits();
     }
     InitResults<IterType, T, decltype(*results), PExtras, ReuseMode::DontSaveForReuse>(
-        *results, ptz, cx, cy);
+        decision, *results, ptz, cx, cy);
 
     const auto requestedBits = results->GetReferencePrecisionKey().RequestedBits;
     const IterTypeFull iterationLimit = m_Fractal.GetNumIterations<IterType>();
@@ -2886,14 +2822,15 @@ template <typename IterType,
           PerturbExtras PExtras,
           RefOrbitCalc::ReuseMode Reuse>
 void
-RefOrbitCalc::AddPerturbationReferencePointMT5(const PointZoomBBConverter &ptz,
+RefOrbitCalc::AddPerturbationReferencePointMT5(const FractalShark::RefOrbitDecision &decision,
+                                               const PointZoomBBConverter &ptz,
                                                HighPrecision cx,
                                                HighPrecision cy)
 {
     FractalSharkLog::LogLine(__FILE__, __LINE__)
         << L"AddPerturbationReferencePointMT5 disabled, using MT3";
     AddPerturbationReferencePointMT3<IterType, T, SubType, Periodicity, BenchmarkState, PExtras, Reuse>(
-        ptz, cx, cy);
+        decision, ptz, cx, cy);
 }
 
 template <typename IterType,
@@ -2903,7 +2840,8 @@ template <typename IterType,
           PerturbExtras PExtras,
           RefOrbitCalc::ReuseMode Reuse>
 void
-RefOrbitCalc::AddPerturbationReferencePointGPU(const PointZoomBBConverter &ptz,
+RefOrbitCalc::AddPerturbationReferencePointGPU(const FractalShark::RefOrbitDecision &decision,
+                                               const PointZoomBBConverter &ptz,
                                                HighPrecision cx,
                                                HighPrecision cy)
 {
@@ -2913,38 +2851,22 @@ RefOrbitCalc::AddPerturbationReferencePointGPU(const PointZoomBBConverter &ptz,
 
     auto results = std::make_unique<PerturbationResults<IterType, T, PExtras>>(
         m_RefOrbitOptions, GetNextGenerationNumber());
-    InitResults<IterType, T, decltype(*results), PExtras, Reuse>(*results, ptz, cx, cy);
+    InitResults<IterType, T, decltype(*results), PExtras, Reuse>(decision, *results, ptz, cx, cy);
 
     const uint64_t numIters = m_Fractal.GetNumIterations<IterType>();
-    const auto requestedBits = results->GetReferencePrecisionKey().RequestedBits;
-    const auto precisionInBits =
-        requestedBits == 0 ? HighPrecision::defaultPrecisionInBits() : requestedBits;
-    const auto requestedPrecisionLimbs =
-        (precisionInBits + GpuReferenceLimbBits - 1) / GpuReferenceLimbBits;
-
-    // Auto may choose either engine before the first chunk. Forced
-    // selections never change the arithmetic or truncate a wide request.
-    const auto requested = GetRequestedPerturbationAlg();
-    if (requested == PerturbationAlg::GpuDirect && requestedPrecisionLimbs > HpShark::Columns::MaxActive)
-        throw FractalSharkSeriousException(
-            "GPU Direct supports up to 4096 limbs. Select Auto or GPU NTT.");
-    if (requestedPrecisionLimbs > MaxSupportedLimbCount)
-        throw FractalSharkSeriousException("Reference precision exceeds the GPU storage limit.");
+    const auto &gpu = *decision.Gpu;
+    gpu.CheckWidth();
     HpShark::LaunchParams launchParams{0, 0};
-    if (requested == PerturbationAlg::GPU)
-        launchParams.Arithmetic = HpShark::Columns::Product::Transform;
-    if (requested == PerturbationAlg::GpuDirect)
-        launchParams.Arithmetic = HpShark::Columns::Product::Complete;
+    launchParams.Arithmetic = gpu.Arithmetic;
 
     auto runReference = [&]<class SharkFloatParams>() {
         uint64_t totalExecutedIters = 0;
-        const uint32_t effectivePrecisionLimbs = GetReferenceEffectivePrecisionLimbs(
-            requestedPrecisionLimbs, SharkFloatParams::GlobalNumUint32);
+        const auto effectivePrecisionLimbs = gpu.ActiveLimbs;
 
         HighPrecision cxCopy;
         HighPrecision cyCopy;
-        if (requestedBits != 0) {
-            const auto effectiveBits = effectivePrecisionLimbs * GpuReferenceLimbBits;
+        if (decision.RequestedBits != 0) {
+            const auto effectiveBits = gpu.WorkingBits();
             cxCopy.precisionInBits(effectiveBits);
             cyCopy.precisionInBits(effectiveBits);
         }
@@ -2955,8 +2877,9 @@ RefOrbitCalc::AddPerturbationReferencePointGPU(const PointZoomBBConverter &ptz,
             // A capacity check can choose NTT after the initial Direct quote.
             // Only the session that actually runs may identify the producer.
             auto origin = results->GetReferencePrecisionKey();
+            const auto progressBackend = FractalShark::RefOrbitBackendPolicy::ProgressBackend(generator);
             origin.Generator = generator;
-            origin.WorkingBits = uint64_t{effectivePrecisionLimbs} * GpuReferenceLimbBits;
+            origin.WorkingBits = gpu.WorkingBits();
             origin.ActiveLimbs = effectivePrecisionLimbs;
             origin.StorageLimbs = SharkFloatParams::GlobalNumUint32;
             results->SetReferencePrecisionKey(origin);
@@ -2964,7 +2887,7 @@ RefOrbitCalc::AddPerturbationReferencePointGPU(const PointZoomBBConverter &ptz,
 
             for (;;) {
                 constexpr uint64_t maxOutputIters =
-                    HpSharkReferenceResults<SharkFloatParams>::MaxOutputIters;
+                    HpShark::HpSharkReferenceResults<SharkFloatParams>::MaxOutputIters;
 
                 const uint64_t remaining =
                     numIters > totalExecutedIters ? numIters - totalExecutedIters : 0;
@@ -2980,18 +2903,17 @@ RefOrbitCalc::AddPerturbationReferencePointGPU(const PointZoomBBConverter &ptz,
                     results->AddUncompressedIteration(combo.OutputIters[i]);
                 }
 
-                const bool terminal = combo.PeriodicityStatus == PeriodicityResult::PeriodFound ||
-                                      combo.PeriodicityStatus == PeriodicityResult::Escaped ||
-                                      combo.PeriodicityStatus == PeriodicityResult::Unknown ||
-                                      totalExecutedIters >= numIters;
+                const bool terminal =
+                    combo.PeriodicityStatus == HpShark::PeriodicityResult::PeriodFound ||
+                    combo.PeriodicityStatus == HpShark::PeriodicityResult::Escaped ||
+                    combo.PeriodicityStatus == HpShark::PeriodicityResult::Unknown ||
+                    totalExecutedIters >= numIters;
                 if (progress) {
                     // The append above already owns the complete host prefix. No
                     // extra device reads or synchronization for either product.
                     progress->Batch(std::span{results->GetOrbitData(),
                                               results->GetCompressedOrUncompressedOrbitSize()},
-                                    generator == PerturbationAlg::GpuDirect
-                                        ? FractalShark::OrbitProgressBackend::Direct
-                                        : FractalShark::OrbitProgressBackend::Ntt,
+                                    progressBackend,
                                     effectivePrecisionLimbs,
                                     totalExecutedIters,
                                     numIters,
@@ -3003,7 +2925,7 @@ RefOrbitCalc::AddPerturbationReferencePointGPU(const PointZoomBBConverter &ptz,
                 }
             }
 
-            if (combo.PeriodicityStatus == PeriodicityResult::PeriodFound) {
+            if (combo.PeriodicityStatus == HpShark::PeriodicityResult::PeriodFound) {
                 results->SetPeriodMaybeZero(
                     static_cast<IterType>(results->GetCompressedOrUncompressedOrbitSize()));
             } else {
@@ -3012,36 +2934,40 @@ RefOrbitCalc::AddPerturbationReferencePointGPU(const PointZoomBBConverter &ptz,
 
             m_GuessReserveSize = results->GetCompressedOrUncompressedOrbitSize();
         };
-        if constexpr (SharkFloatParams::GlobalNumUint32 <= HpShark::Columns::MaxActive) {
-            const auto plan = HpShark::Columns::Session<SharkFloatParams>::Select(
-                effectivePrecisionLimbs, numIters, HpShark::OrbitTables::Fresh, launchParams.Arithmetic);
+        if constexpr (SharkFloatParams::GlobalNumUint32 <= HpShark::DirectConvolution::MaxActive) {
+            const auto plan = HpShark::DirectConvolution::Session<SharkFloatParams>::Select(
+                effectivePrecisionLimbs,
+                numIters,
+                HpShark::OrbitTables::Fresh,
+                launchParams.Arithmetic,
+                gpu.Layout);
             if (plan.Blocks) {
                 auto real = std::make_unique<HpSharkFloat<SharkFloatParams>>();
                 auto imag = std::make_unique<HpSharkFloat<SharkFloatParams>>();
                 real->MpfToHpGpu(cxCopy.backend(), InjectNoiseInLowOrder::Disable);
                 imag->MpfToHpGpu(cyCopy.backend(), InjectNoiseInLowOrder::Disable);
-                HpShark::Columns::Session<SharkFloatParams> columns(
+                HpShark::DirectConvolution::Session<SharkFloatParams> direct(
                     launchParams, results->GetMaxRadius(), *real, *imag, plan);
-                publish(columns, PerturbationAlg::GpuDirect);
+                publish(direct, FractalShark::RefOrbitBackendPolicy::DirectGenerator(plan.Layout));
                 return;
             }
         }
-        HpShark::GpuOrbitSession<SharkFloatParams> session(launchParams,
-                                                           results->GetMaxRadius(),
-                                                           cxCopy.backend(),
-                                                           cyCopy.backend(),
-                                                           effectivePrecisionLimbs,
-                                                           nullptr);
+        HpShark::NTT::GpuOrbitSession<SharkFloatParams> session(launchParams,
+                                                                results->GetMaxRadius(),
+                                                                cxCopy.backend(),
+                                                                cyCopy.backend(),
+                                                                effectivePrecisionLimbs,
+                                                                nullptr);
         publish(session, PerturbationAlg::GPU);
     };
 
-    const uint32_t limbCount = RoundToSupportedLimbCount(requestedPrecisionLimbs);
+    const auto limbCount = gpu.StorageLimbs;
     if constexpr (std::is_same_v<T, HDRFloat<double>>) {
-        DispatchByLimbCount<SharkParamsDblFamily>(limbCount, runReference);
+        HpShark::DispatchByLimbCount<HpShark::SharkParamsDblFamily>(limbCount, runReference);
     } else if constexpr (std::is_same_v<T, HDRFloat<CudaDblflt<dblflt>>>) {
-        DispatchByLimbCount<SharkParamsDbfFamily>(limbCount, runReference);
+        HpShark::DispatchByLimbCount<HpShark::SharkParamsDbfFamily>(limbCount, runReference);
     } else {
-        DispatchByLimbCount<SharkParamsBaseFamily>(limbCount, runReference);
+        HpShark::DispatchByLimbCount<HpShark::SharkParamsBaseFamily>(limbCount, runReference);
     }
 
     results->template CompleteResults<ReuseMode::DontSaveForReuse>(nullptr);
@@ -3052,19 +2978,18 @@ RefOrbitCalc::AddPerturbationReferencePointGPU(const PointZoomBBConverter &ptz,
 
 template <typename IterType, class T, bool Authoritative, PerturbExtras PExtras>
 bool
-RefOrbitCalc::IsPerturbationResultUsefulHere(size_t i) const
+RefOrbitCalc::IsPerturbationResultUsefulHere(size_t i,
+                                             const FractalShark::RefOrbitDecision &decision) const
 {
     const auto *results = GetEltConst<IterType, T, PExtras>(i);
     if (results == nullptr) {
         return false;
     }
 
-    const auto requestedBits = GetReferencePrecisionOverride();
-    if (requestedBits != 0) {
+    if (decision.RequestedBits != 0) {
         const auto &key = results->GetReferencePrecisionKey();
-        if (key.RequestedBits != requestedBits || key.Backend != GetPerturbationAlg()) {
+        if (key.RequestedBits != decision.RequestedBits || key.Backend != decision.Backend)
             return false;
-        }
     }
 
     const auto maxIterations = results->GetMaxIterations();
@@ -3116,8 +3041,9 @@ RefOrbitCalc::GetUsefulPerturbationResults() const
 
     m_GenerationBeforeLookup = m_GenerationNumber;
     const RequestedHierarchy request{Ex, !std::is_same_v<T, ConvertTType>, m_Fractal.GetLAParameters()};
+    const auto decision = GetBackendDecision();
     const auto *resultsExisting = FindCachedReference<IterType, ConvertTType, false, PExtras>(
-        *this, m_C.size(), [&](const auto &entry) { return request.Matches(entry); });
+        *this, m_C.size(), decision, [&](const auto &entry) { return request.Matches(entry); });
     m_LastUsedRefOrbit = resultsExisting;
     return resultsExisting;
 }
@@ -3151,7 +3077,8 @@ RefOrbitCalc::GetAndCreateUsefulPerturbationResults(const PointZoomBBConverter &
     constexpr bool useV3 = Ex == Extras::IncludeLAv3;
     const RequestedHierarchy request{Ex, UsingDblflt, m_Fractal.GetLAParameters()};
 
-    if (RequiresReuse()) {
+    const auto decision = GetBackendDecision();
+    if (FractalShark::RefOrbitBackendPolicy::RequiresReuse(decision.Backend)) {
         if (!m_HasPerturbationGuess) {
             m_PerturbationGuessCalcX = (ptz.GetMaxX() + ptz.GetMinX()) / HighPrecision{2};
             m_PerturbationGuessCalcY = (ptz.GetMaxY() + ptz.GetMinY()) / HighPrecision{2};
@@ -3159,83 +3086,53 @@ RefOrbitCalc::GetAndCreateUsefulPerturbationResults(const PointZoomBBConverter &
         }
 
         PerturbationResults<IterType, T, PExtrasHackYay> *results =
-            GetUsefulPerturbationResultsMutable<IterType, T, false, PExtrasHackYay>();
+            GetUsefulPerturbationResultsMutable<IterType, T, false, PExtrasHackYay>(decision);
         if (results == nullptr) {
-            switch (GetPerturbationAlg()) {
-                case PerturbationAlg::MTPeriodicity3PerturbMTHighSTMed:
-                    added = AddPerturbationReferencePointSTReuse<IterType,
+            const auto &x = m_PerturbationGuessCalcX;
+            const auto &y = m_PerturbationGuessCalcY;
+            added = DispatchReferenceReuse(
+                decision.Backend,
+                [&]<ReuseMode, ReuseMode Replay>() {
+                    return AddPerturbationReferencePointSTReuse<IterType,
+                                                                T,
+                                                                SubType,
+                                                                true,
+                                                                BenchmarkMode::Disable,
+                                                                Replay>(decision, ptz, x, y);
+                },
+                [&]<ReuseMode Mode>() {
+                    return AddPerturbationReferencePointMT3Reuse<IterType,
                                                                  T,
                                                                  SubType,
                                                                  true,
                                                                  BenchmarkMode::Disable,
-                                                                 ReuseMode::SaveForReuse1>(
-                        ptz, m_PerturbationGuessCalcX, m_PerturbationGuessCalcY);
-                    break;
-                case PerturbationAlg::MTPeriodicity3PerturbMTHighMTMed1:
-                    added = AddPerturbationReferencePointMT3Reuse<IterType,
-                                                                  T,
-                                                                  SubType,
-                                                                  true,
-                                                                  BenchmarkMode::Disable,
-                                                                  ReuseMode::SaveForReuse1>(
-                        ptz, m_PerturbationGuessCalcX, m_PerturbationGuessCalcY);
-                    break;
-                case PerturbationAlg::MTPeriodicity3PerturbMTHighMTMed2:
-                    added = AddPerturbationReferencePointMT3Reuse<IterType,
-                                                                  T,
-                                                                  SubType,
-                                                                  true,
-                                                                  BenchmarkMode::Disable,
-                                                                  ReuseMode::SaveForReuse2>(
-                        ptz, m_PerturbationGuessCalcX, m_PerturbationGuessCalcY);
-                    break;
-                case PerturbationAlg::MTPeriodicity3PerturbMTHighMTMed3:
-                    added = AddPerturbationReferencePointMT3Reuse<IterType,
-                                                                  T,
-                                                                  SubType,
-                                                                  true,
-                                                                  BenchmarkMode::Disable,
-                                                                  ReuseMode::SaveForReuse3>(
-                        ptz, m_PerturbationGuessCalcX, m_PerturbationGuessCalcY);
-                    break;
-                case PerturbationAlg::MTPeriodicity3PerturbMTHighMTMed4:
-                    added = AddPerturbationReferencePointMT3Reuse<IterType,
-                                                                  T,
-                                                                  SubType,
-                                                                  true,
-                                                                  BenchmarkMode::Disable,
-                                                                  ReuseMode::SaveForReuse4>(
-                        ptz, m_PerturbationGuessCalcX, m_PerturbationGuessCalcY);
-                    break;
-                default:
-                    FractalSharkLog::LogLine(__FILE__, __LINE__) << L"Some stupid bug #2343 :(";
-                    assert(false);
-                    break;
-            }
+                                                                 Mode>(decision, ptz, x, y);
+                });
         }
     }
 
     PerturbationResults<IterType, T, PExtras> *results =
-        GetUsefulPerturbationResultsMutable<IterType, T, false, PExtras>();
+        GetUsefulPerturbationResultsMutable<IterType, T, false, PExtras>(decision);
     if constexpr (UsingDblflt) {
         // A self-contained converted hit needs neither its original double
         // table nor the original double orbit. Only a rebuild needs both.
         auto *ready = FindCachedReference<IterType, ConvertTType, false, PExtras>(
-            *this, m_C.size(), [&](const auto &entry) { return request.Matches(entry); });
+            *this, m_C.size(), decision, [&](const auto &entry) { return request.Matches(entry); });
         if (ready && (!results || ready->GetHiZoomFactor() >= results->GetHiZoomFactor())) {
             m_LastUsedRefOrbit = ready;
             return ready;
         }
     }
     if (!results) {
-        AddPerturbationReferencePoint<IterType, T, SubType, PExtras, BenchmarkMode::Disable>(ptz);
+        AddPerturbationReferencePoint<IterType, T, SubType, PExtras, BenchmarkMode::Disable>(decision,
+                                                                                             ptz);
         added = true;
 
         results = GetLast<IterType, T, PExtras>();
         if constexpr (PExtras == PerturbExtras::SimpleCompression) {
             // The GPU reference backend produces an uncompressed orbit even for a
             // compressed request. Materialize the requested type before returning.
-            if (IsGpuReference(GetPerturbationAlg())) {
+            if (decision.Gpu) {
 
                 auto *plainResults = GetLast<IterType, T, PerturbExtras::Disable>();
                 if (plainResults == nullptr) {
@@ -3300,7 +3197,7 @@ RefOrbitCalc::GetAndCreateUsefulPerturbationResults(const PointZoomBBConverter &
 
     if constexpr (UsingDblflt) {
         auto *resultsExisting = FindCachedReference<IterType, ConvertTType, false, PExtras>(
-            *this, m_C.size(), [&](const auto &entry) {
+            *this, m_C.size(), decision, [&](const auto &entry) {
                 return entry.GetConversionSourceGeneration() == results->GetGenerationNumber();
             });
         if (!resultsExisting) {
@@ -3361,18 +3258,19 @@ RefOrbitCalc::GetAndCreateUsefulPerturbationResults(const PointZoomBBConverter &
 
 template <typename IterType, class T, bool Authoritative, PerturbExtras PExtras>
 PerturbationResults<IterType, T, PExtras> *
-RefOrbitCalc::GetUsefulPerturbationResultsMutable()
+RefOrbitCalc::GetUsefulPerturbationResultsMutable(const FractalShark::RefOrbitDecision &decision)
 {
     return FindCachedReference<IterType, T, Authoritative, PExtras>(
-        *this, m_C.size(), [](const auto &) { return true; });
+        *this, m_C.size(), decision, [](const auto &) { return true; });
 }
 
 template <typename IterType, class T, bool Authoritative, PerturbExtras PExtras>
 const PerturbationResults<IterType, T, PExtras> *
 RefOrbitCalc::GetUsefulPerturbationResultsConst() const
 {
+    const auto decision = GetBackendDecision();
     return FindCachedReference<IterType, T, Authoritative, PExtras>(
-        *this, m_C.size(), [](const auto &) { return true; });
+        *this, m_C.size(), decision, [](const auto &) { return true; });
 }
 
 template <typename IterType,
@@ -3574,13 +3472,7 @@ RefOrbitCalc::SetPerturbationAlg(PerturbationAlg alg)
 {
     const auto previous = GetRequestedPerturbationAlg();
     if (alg != previous) {
-        // Explicit fixed/dynamic choices must recalculate rather than reuse an orbit
-        // from the previous backend, including one generated while Auto was selected.
-        if (IsGpuReference(alg) || IsGpuReference(previous) ||
-            alg == PerturbationAlg::MTPeriodicity9Karatsuba ||
-            alg == PerturbationAlg::MTPeriodicity9KaratsubaDynamicPrecision ||
-            previous == PerturbationAlg::MTPeriodicity9Karatsuba ||
-            previous == PerturbationAlg::MTPeriodicity9KaratsubaDynamicPrecision) {
+        if (FractalShark::RefOrbitBackendPolicy::InvalidatesCache(previous, alg)) {
             ClearPerturbationResults(PerturbationResultType::All);
         }
         // Match the diagnostics reader lock when retiring the last attempt.
@@ -3614,18 +3506,6 @@ RefOrbitCalc::GetReferencePrecisionOverride() const
     return m_ReferencePrecisionOverride.load(std::memory_order_relaxed);
 }
 
-RefOrbitCalc::PerturbationAlg
-RefOrbitCalc::ResolvePrecisionOverrideBackend(PerturbationAlg backend, uint64_t bits)
-{
-    if (bits != 0 && backend == PerturbationAlg::MTPeriodicity9KaratsubaDynamicPrecision) {
-        return PerturbationAlg::MTPeriodicity9Karatsuba;
-    }
-    if (backend == PerturbationAlg::GPU && bits > AutoGpuMaximumPrecisionBits) {
-        return PerturbationAlg::MTPeriodicity3;
-    }
-    return backend;
-}
-
 std::optional<FractalShark::RefOrbitDynamicPrecisionStats>
 RefOrbitCalc::GetLastDynamicPrecisionStats() const
 {
@@ -3640,150 +3520,23 @@ RefOrbitCalc::SetMT9DiagnosticObserver(FractalShark::RefOrbitMT9DiagnosticObserv
     m_MT9DiagnosticObserver = observer;
 }
 
+FractalShark::RefOrbitDecision
+RefOrbitCalc::GetBackendDecision() const
+{
+    return FractalShark::RefOrbitBackendPolicy::Resolve(
+        GetRequestedPerturbationAlg(), GetReferencePrecisionOverride(), m_Fractal, m_NumCpuCores);
+}
+
 RefOrbitCalc::PerturbationAlg
 RefOrbitCalc::GetPerturbationAlg() const
 {
-    const auto requestedBits = GetReferencePrecisionOverride();
-    const auto selection = GetRequestedPerturbationAlg();
-    if (selection != PerturbationAlg::Auto) {
-        return ResolvePrecisionOverrideBackend(selection, requestedBits);
-    }
-
-    // GetPrecision() asks RequiresReuse(), which resolves Auto again. Estimate
-    // directly from the view without reuse padding to avoid recursion and an
-    // eligibility threshold that changes with the selected backend.
-    const auto precisionBits = Fractal::GetPrecision(m_Fractal.GetPtz(), false);
-    const auto backend = ResolveAutoPerturbationAlg(
-        precisionBits, !m_Fractal.GpuBypassed(), m_Fractal.GetRenderAlgorithm(), m_NumCpuCores);
-    // Eligibility uses the unpadded view. Quote the arithmetic at the
-    // same working width as the launch, including MPIR's limb rounding.
-    if (backend == PerturbationAlg::GPU) {
-        const auto bits = requestedBits ? requestedBits : HighPrecision::defaultPrecisionInBits();
-        return ResolveGpuReferenceArithmetic(bits, m_Fractal.GetNumIterationsRT());
-    }
-    return ResolvePrecisionOverrideBackend(backend, requestedBits);
-}
-
-RefOrbitCalc::PerturbationAlg
-RefOrbitCalc::ResolveGpuReferenceArithmetic(uint64_t workingBits, uint64_t iterations)
-{
-    if (workingBits > AutoGpuMaximumPrecisionBits)
-        return PerturbationAlg::MTPeriodicity3;
-    const auto limbs = (workingBits + GpuReferenceLimbBits - 1) / GpuReferenceLimbBits;
-    if (limbs <= HpShark::Columns::MaxActive &&
-        HpShark::Columns::Policy::Select(
-            HpShark::ReferenceConsumer::Render,
-            GetReferenceEffectivePrecisionLimbs(limbs, RoundToSupportedLimbCount(limbs)),
-            iterations,
-            HpShark::OrbitTables::Fresh) == HpShark::Columns::Product::Complete)
-        return PerturbationAlg::GpuDirect;
-    return PerturbationAlg::GPU;
-}
-
-RefOrbitCalc::PerturbationAlg
-RefOrbitCalc::ResolveAutoPerturbationAlg(uint64_t precisionBits,
-                                         bool gpuAvailable,
-                                         const RenderAlgorithm &renderAlgorithm,
-                                         size_t logicalProcessorCount)
-{
-    if (precisionBits < AutoMultithreadPrecisionBits) {
-        return PerturbationAlg::STPeriodicity;
-    }
-    if (precisionBits < AutoReusePrecisionBits) {
-        return PerturbationAlg::MTPeriodicity3;
-    }
-    if (precisionBits < AutoKaratsubaPrecisionBits) {
-        return PerturbationAlg::MTPeriodicity3PerturbMTHighMTMed3;
-    }
-    // RoundToSupportedLimbCount saturates at the largest GPU bucket. Avoid silently
-    // lowering requested precision when Auto exceeds that storage capacity.
-    const bool mt9Available = logicalProcessorCount >= AutoKaratsubaMinimumLogicalProcessors;
-    const uint64_t gpuMinimum = mt9Available ? AutoGpuWithMt9Bits : AutoGpuPrecisionBits;
-    if (precisionBits >= gpuMinimum && precisionBits <= AutoGpuMaximumPrecisionBits && gpuAvailable &&
-        AutoGpuReferenceCompatible[static_cast<size_t>(renderAlgorithm.Algorithm)]) {
-        return PerturbationAlg::GPU;
-    }
-
-    // Unknown capacity also uses MT3 to avoid nine polling threads.
-    if (!mt9Available) {
-        return PerturbationAlg::MTPeriodicity3;
-    }
-    return PerturbationAlg::MTPeriodicity9KaratsubaDynamicPrecision;
-}
-
-std::string
-RefOrbitCalc::GetAutoPerturbationPolicyDescription()
-{
-    // The same constants drive selection and its CLI description. Hardware and
-    // format eligibility are stated separately from these fixed precision ranges.
-    std::ostringstream policy;
-    policy << "                      <" << AutoMultithreadPrecisionBits << ": STPeriodicity; "
-           << AutoMultithreadPrecisionBits << '-' << AutoReusePrecisionBits - 1 << ": MTPeriodicity3\n"
-           << "                      " << AutoReusePrecisionBits << '-' << AutoKaratsubaPrecisionBits - 1
-           << ": MTPeriodicity3PerturbMTHighMTMed3\n"
-           << "                      >=" << AutoKaratsubaPrecisionBits
-           << ": MTPeriodicity9KaratsubaDynamicPrecision with at least "
-           << AutoKaratsubaMinimumLogicalProcessors << " logical processors; otherwise MTPeriodicity3\n"
-           << "                    GPU priority starts at " << AutoGpuWithMt9Bits
-           << " bits with MT9 available or " << AutoGpuPrecisionBits << " bits otherwise,\n"
-           << "                    up to " << AutoGpuMaximumPrecisionBits << " bits inclusive.\n"
-           << "                    GPU eligibility requires working CUDA and a compatible HDR format\n"
-           << "                    GPU Direct through "
-           << HpShark::Columns::Policy::Render.SustainedWords << " active 32-bit limbs. Up to "
-           << HpShark::Columns::MaxActive << " limbs, Direct if\n"
-           << "                    (limbs - " << HpShark::Columns::Policy::Render.SustainedWords
-           << ") * iterations * " << HpShark::Columns::Policy::Render.ExtraWordNs << " < "
-           << HpShark::Columns::Policy::SetupCreditNs << " ns. Otherwise GPU NTT.\n";
-    return policy.str();
+    return GetBackendDecision().Backend;
 }
 
 std::string
 RefOrbitCalc::GetPerturbationAlgStr() const
 {
-    const auto backend = GetPerturbationAlg();
-    for (const auto &item : FractalShark::PerturbationAlgorithms)
-        if (item.Value == backend)
-            return std::string(item.Name);
-    return "Unknown";
-}
-
-const char *
-RefOrbitCalc::DisplayName(PerturbationAlg algorithm)
-{
-    switch (algorithm) {
-        case PerturbationAlg::Auto:
-            return "Auto";
-        case PerturbationAlg::ST:
-            return "Single Thread (ST)";
-        case PerturbationAlg::MT:
-            return "Multi Thread (MT)";
-        case PerturbationAlg::STPeriodicity:
-            return "ST + Periodicity";
-        case PerturbationAlg::MTPeriodicity3:
-            return "MT3 + Periodicity";
-        case PerturbationAlg::MTPeriodicity3PerturbMTHighSTMed:
-            return "MT3 + Periodicity + Perturb ST";
-        case PerturbationAlg::MTPeriodicity3PerturbMTHighMTMed1:
-            return "MT3 + Periodicity + Perturb MT v1";
-        case PerturbationAlg::MTPeriodicity3PerturbMTHighMTMed2:
-            return "MT3 + Periodicity + Perturb MT v2";
-        case PerturbationAlg::MTPeriodicity3PerturbMTHighMTMed3:
-            return "MT3 + Periodicity + Perturb MT v3";
-        case PerturbationAlg::MTPeriodicity3PerturbMTHighMTMed4:
-            return "MT3 + Periodicity + Perturb MT v4";
-        case PerturbationAlg::MTPeriodicity5:
-            return "MT5 + Periodicity";
-        case PerturbationAlg::MTPeriodicity9Karatsuba:
-            return "MT9 + Periodicity + Karatsuba";
-        case PerturbationAlg::MTPeriodicity9KaratsubaDynamicPrecision:
-            return "MT9 + Periodicity + Karatsuba + Dynamic Precision";
-        case PerturbationAlg::GPU:
-            return "GPU NTT";
-        case PerturbationAlg::GpuDirect:
-            return "GPU Direct Convolution";
-        default:
-            return "Unknown";
-    }
+    return std::string(FractalShark::RefOrbitBackendPolicy::Describe(GetPerturbationAlg()).Name);
 }
 
 void
@@ -3812,9 +3565,8 @@ RefOrbitCalc::GetSomeDetails(RefOrbitDetails &details) const
 
         const auto &origin = arg->GetReferencePrecisionKey();
         const bool imported = origin.Generator == PerturbationAlg::Auto;
-        const auto *generator = imported ? "Unknown (loaded orbit)" : DisplayName(origin.Generator);
-        std::string algStr = generator;
-        if (IsGpuReference(origin.Generator)) {
+        std::string algStr = FractalShark::RefOrbitBackendPolicy::GeneratorName(origin.Generator);
+        if (FractalShark::RefOrbitBackendPolicy::IsGpu(origin.Generator)) {
             using ResultT = std::remove_pointer_t<std::decay_t<decltype(arg)>>;
             using OrbitT = typename ResultT::Type;
             if constexpr (std::is_same_v<OrbitT, HDRFloat<float>>) {
@@ -3853,7 +3605,7 @@ RefOrbitCalc::GetSomeDetails(RefOrbitDetails &details) const
                    LASize,
                    algStr,
                    arg->GetHiZoomFactor()};
-        details.Generator = generator;
+        details.Generator = origin.Generator;
         details.Generation = arg->GetGenerationNumber();
         details.Imported = imported;
         details.Cached = !imported && origin.Generation <= m_GenerationBeforeLookup;

@@ -3,10 +3,12 @@
 // Return true if we should continue iterating, false if we should stop (period found).
 //
 
+namespace HpShark::OrbitArithmetic {
+
 template <class SharkFloatParams>
 static __device__ void
-PeriodicityChecker(cg::grid_group &grid,
-                   cg::thread_block &block,
+PeriodicityChecker(cooperative_groups::grid_group &grid,
+                   cooperative_groups::thread_block &block,
                    uint64_t currentLocalIteration,
                    const typename SharkFloatParams::Float *SharkRestrict cx_cast,
                    const typename SharkFloatParams::Float *SharkRestrict cy_cast,
@@ -94,3 +96,5 @@ PeriodicityChecker(cg::grid_group &grid,
     reference->OutputIterCount = currentLocalIteration + 1;
     return;
 }
+
+} // namespace HpShark::OrbitArithmetic

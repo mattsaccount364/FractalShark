@@ -3,6 +3,8 @@
 // GPU kernel communication structures for reference-orbit and Newton-Raphson kernels.
 // Include HpSharkFloat.h rather than including this header directly.
 
+namespace HpShark {
+
 enum class PeriodicityResult { Unknown, Continue, PeriodFound, Escaped };
 
 #if !defined(__CUDA_ARCH__)
@@ -26,6 +28,8 @@ PeriodicityStrResult(PeriodicityResult periodicityStatus)
 #pragma warning(push)
 #pragma warning(disable : 4324)
 #endif
+
+namespace NTT {
 
 struct alignas(16) HpSharkReferencePackedCarryPrefixDescriptor {
     uint32_t AggregateTransform;
@@ -69,8 +73,6 @@ struct alignas(16) HpSharkReferenceIterationPlan {
     uint64_t ImagLinearBitOffset;
 };
 
-namespace HpShark {
-
 // The two-way matrix keeps up to this many binary stages in one
 // dimension. With only one dimension, the center pass has one row
 // and a single block performs the entire transform. Keep the planner
@@ -108,11 +110,9 @@ template <class P> struct ReferencePacking {
     static_assert(DigitBits >= 20 && DigitBits <= (Balanced ? 25 : 24));
     static constexpr uint64_t Magnitude =
         Balanced ? (1ull << (DigitBits - 1u)) : (1ull << DigitBits) - 1u;
-    static constexpr uint64_t MaxDigits = (SharkNTT::MagicPrime - 1u) / (4u * Magnitude * Magnitude);
+    static constexpr uint64_t MaxDigits = (HpShark::NTT::MagicPrime - 1u) / (4u * Magnitude * Magnitude);
     static constexpr bool AllFit = DigitLengthLimit / 2u <= MaxDigits;
 };
-
-} // namespace HpShark
 
 // Scratch lives outside the spectral arenas. Inverse tiles still read those
 // arenas when the leader initializes the next carry reductions.
@@ -135,7 +135,7 @@ struct HpSharkPlanSlot {
 
 struct HpSharkRenderSlot {
     HpSharkReferenceIterationPlan Plan;
-    SharkNTT::Plan Wide;
+    HpShark::NTT::Plan Wide;
     HpSharkCarrySummaries Carry;
     PeriodicityResult Status = PeriodicityResult::Continue;
 };
@@ -156,8 +156,8 @@ template <class SharkFloatParams> struct HpSharkReferenceWorkspace {
     static constexpr uint32_t MaxFusedN = 32u * 1024u * 1024u;
     static constexpr uint32_t MaxFusedStages = 25;
     static constexpr uint32_t MinFusedN =
-        SharkNTT::NextPow2U32(static_cast<uint32_t>(SharkFloatParams::ReferenceNTTPlan.L));
-    static constexpr uint32_t MinFusedStages = SharkNTT::CeilLog2U32(MinFusedN);
+        HpShark::NTT::NextPow2U32(static_cast<uint32_t>(SharkFloatParams::ReferenceNTTPlan.L));
+    static constexpr uint32_t MinFusedStages = HpShark::NTT::CeilLog2U32(MinFusedN);
     static constexpr uint32_t PlanCacheEntryCount = MaxFusedStages - MinFusedStages + 1u;
     static constexpr uint32_t MaxFusedLimbs = (MaxFusedN * 16u) / 32u + 4u;
     static constexpr uint32_t MaxCarryPrefixParts = (MaxFusedLimbs + 31u) / 32u;
@@ -179,8 +179,8 @@ template <class SharkFloatParams> struct HpSharkReferenceWorkspace {
     uint64_t *ForwardTwiddles;
     uint64_t *InverseTwiddles;
     HpSharkReferencePackedCarryPrefixDescriptor *CarryPrefixDescriptors;
-    SharkNTT::Plan Plans[PlanCacheEntryCount];
-    SharkNTT::RootTables PlanRoots[PlanCacheEntryCount];
+    HpShark::NTT::Plan Plans[PlanCacheEntryCount];
+    HpShark::NTT::RootTables PlanRoots[PlanCacheEntryCount];
     uint32_t ValidPlanMask;
     uint32_t GeneratedStages;
     uint32_t ActualPrecisionLimbs;
@@ -202,11 +202,13 @@ HpSharkReferenceOneShotRequiredStage()
     constexpr uint32_t ProductCoefficientCount =
         2u * static_cast<uint32_t>(SharkFloatParams::ReferenceNTTPlan.L) - 1u;
     constexpr uint32_t ProductRequiredStage =
-        SharkNTT::CeilLog2U32(SharkNTT::NextPow2U32(ProductCoefficientCount));
+        HpShark::NTT::CeilLog2U32(HpShark::NTT::NextPow2U32(ProductCoefficientCount));
     constexpr uint32_t AlignmentRequiredStage =
         HpSharkReferenceWorkspace<SharkFloatParams>::MinFusedStages + 2u;
     return ProductRequiredStage > AlignmentRequiredStage ? ProductRequiredStage : AlignmentRequiredStage;
 }
+
+} // namespace NTT
 
 template <class SharkFloatParams> struct HpSharkReferenceResults {
     // The double and paired render paths both start with a binary64 projection.
@@ -237,7 +239,7 @@ template <class SharkFloatParams> struct HpSharkReferenceResults {
     static constexpr size_t MaxOutputIters = 1024;
     alignas(16) typename SharkFloatParams::ReferenceIterT OutputIters[MaxOutputIters];
 
-    alignas(16) HpSharkReferenceWorkspace<SharkFloatParams> *Workspace;
+    alignas(16) HpShark::NTT::HpSharkReferenceWorkspace<SharkFloatParams> *Workspace;
 
     // Host-side lifecycle state. Device code never dereferences these members.
     alignas(16) HpSharkReferenceResults<SharkFloatParams> *DeviceResults;
@@ -247,6 +249,8 @@ template <class SharkFloatParams> struct HpSharkReferenceResults {
     alignas(16) void *OwnedWorkspaceStorage;
     alignas(16) size_t OwnedWorkspaceStorageBytes;
 };
+
+} // namespace HpShark
 
 #include "HpSharkNewtonResults.h"
 

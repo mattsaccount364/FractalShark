@@ -6,10 +6,10 @@
 
 #include "AbortMonitor.h"
 #include "CalcContext.h"
-#include "ColumnSession.h"
 #include "ConsoleLog.h"
 #include "Environment.h"
 #include "Fractal.h"
+#include "RefOrbitBackendPolicy.h"
 
 #include "BLAS.h"
 #include "CpuRenderTrace.h"
@@ -650,14 +650,7 @@ Fractal::InitialDefaultViewAndSettings(int width, int height)
 
     SetIterationPrecision(1);
 
-    // m_RefOrbit.SetPerturbationAlg(RefOrbitCalc::PerturbationAlg::MTPeriodicity3PerturbMTHighSTMed);
-    // m_RefOrbit.SetPerturbationAlg(RefOrbitCalc::PerturbationAlg::MTPeriodicity3PerturbMTHighMTMed1);
-    // m_RefOrbit.SetPerturbationAlg(RefOrbitCalc::PerturbationAlg::MTPeriodicity3PerturbMTHighMTMed3);
-    // m_RefOrbit.SetPerturbationAlg(RefOrbitCalc::PerturbationAlg::MTPeriodicity3PerturbMTHighMTMed4);
     m_RefOrbit.SetPerturbationAlg(RefOrbitCalc::PerturbationAlg::Auto);
-    // m_RefOrbit.SetPerturbationAlg(RefOrbitCalc::PerturbationAlg::STPeriodicity);
-    // m_RefOrbit.SetPerturbationAlg(RefOrbitCalc::PerturbationAlg::MTPeriodicity3);
-    // m_RefOrbit.SetPerturbationAlg(RefOrbitCalc::PerturbationAlg::GPU);
     m_RefOrbit.ResetGuess();
 
     DefaultCompressionErrorExp(CompressionError::Low);
@@ -3786,21 +3779,10 @@ Fractal::CaptureRenderFacts(const PointZoomBBConverter &ptz, RenderAlgorithm alg
     facts.Height = GetRenderHeight();
     facts.Antialiasing = GetGpuAntialiasing();
     facts.PaletteDepth = GetPaletteDepth();
-    facts.ReferenceOverride = GetReferencePrecisionOverride();
     facts.PolicyBits = GetPrecision(ptz, false);
     facts.CoordinateBits = ptz.GetMinX().precisionInBits();
-    const auto requested = GetRequestedPerturbationAlg();
-    facts.AutoReference = requested == RefOrbitCalc::PerturbationAlg::Auto;
-    facts.RequestedReference = RefOrbitCalc::DisplayName(requested);
-    facts.PlannedReference = "Not used";
     if (algorithm.RequiresReferencePoints) {
-        const auto planned = GetPerturbationAlg();
-        facts.PlannedReference = RefOrbitCalc::DisplayName(planned);
-        if (planned == RefOrbitCalc::PerturbationAlg::GpuDirect &&
-            (facts.ReferenceOverride ? facts.ReferenceOverride
-                                     : HighPrecision::defaultPrecisionInBits()) >
-                static_cast<uint64_t>(HpShark::Columns::MaxActive) * 32)
-            facts.PlannedReference += " (exceeds supported width)";
+        facts.ReferencePlan = m_RefOrbit.GetBackendDecision();
         IterateRenderAlgs([&](auto index) {
             constexpr auto candidate = std::get<index.value>(RenderAlgorithmsTuple);
             if (algorithm == candidate.Algorithm && RequiresLATable(candidate.Algorithm, candidate.LAv2))
@@ -3808,6 +3790,9 @@ Fractal::CaptureRenderFacts(const PointZoomBBConverter &ptz, RenderAlgorithm alg
                                   ? FractalShark::LAv3::ConstructionParameters(GetLAParameters())
                                   : GetLAParameters();
         });
+    } else {
+        facts.ReferencePlan.Requested = GetRequestedPerturbationAlg();
+        facts.ReferencePlan.RequestedBits = GetReferencePrecisionOverride();
     }
     facts.SaveMs = GetBenchmark().m_RefOrbitSave.GetDeltaInMs();
     facts.LoadMs = GetBenchmark().m_RefOrbitLoad.GetDeltaInMs();
@@ -3885,26 +3870,27 @@ Fractal::FormatRenderDetails(const PresentedViewState &view,
     s = setupSS(reducedPrecZF);
     const auto zoomFactorStr = std::string(s.begin(), s.end());
 
-    const std::string reference = settingsOnly                              ? facts.PlannedReference
-                                  : facts.Reference                         ? facts.Reference->Generator
+    const std::string reference = settingsOnly      ? facts.ReferencePlan.PlannedName()
+                                  : facts.Reference ? facts.Reference->GeneratorName()
                                   : facts.Algorithm.RequiresReferencePoints ? "Unavailable"
                                                                             : "Not used";
     shortStr = includeClipboardNotice ? "This text is copied to clipboard.\r\n" : "";
-    shortStr += std::format("Per-pixel algorithm = {}{}\r\n"
-                            "Reference orbit{} = {}\r\n"
-                            "Reference selection = {}\r\n",
-                            view.OrbitView ? "Reference orbit density" : facts.Algorithm.AlgorithmStr,
-                            !view.OrbitView && facts.AutoPixels ? " (Auto)" : "",
-                            settingsOnly ? " (fresh estimate)" : "",
-                            reference,
-                            facts.RequestedReference);
+    shortStr +=
+        std::format("Per-pixel algorithm = {}{}\r\n"
+                    "Reference orbit{} = {}\r\n"
+                    "Reference selection = {}\r\n",
+                    view.OrbitView ? "Reference orbit density" : facts.Algorithm.AlgorithmStr,
+                    !view.OrbitView && facts.AutoPixels ? " (Auto)" : "",
+                    settingsOnly ? " (fresh estimate)" : "",
+                    reference,
+                    FractalShark::RefOrbitBackendPolicy::DisplayName(facts.ReferencePlan.Requested));
     if (facts.Recolored)
         shortStr += "Recolored from retained iterations\r\n";
     if (facts.Progressive)
         shortStr += "Rendering in progress\r\n";
-    if (facts.ReferenceOverride)
-        shortStr +=
-            std::format("Reference orbit precision requested = {} bits\r\n", facts.ReferenceOverride);
+    if (facts.ReferencePlan.RequestedBits)
+        shortStr += std::format("Reference orbit precision requested = {} bits\r\n",
+                                facts.ReferencePlan.RequestedBits);
     if (facts.Reference) {
         const auto &orbit = *facts.Reference;
         shortStr += std::format("Reference source = {} (generation {})\r\n",
@@ -3937,7 +3923,8 @@ Fractal::FormatRenderDetails(const PresentedViewState &view,
                             facts.Height * facts.Antialiasing,
                             facts.PaletteDepth,
                             facts.CoordinateBits);
-    if (facts.AutoReference && facts.Algorithm.RequiresReferencePoints)
+    if (facts.ReferencePlan.Requested == FractalShark::RefOrbitBackend::Auto &&
+        facts.Algorithm.RequiresReferencePoints)
         shortStr +=
             std::format("Auto view estimate = {} bits (before reuse padding)\r\n", facts.PolicyBits);
     if (settingsOnly)

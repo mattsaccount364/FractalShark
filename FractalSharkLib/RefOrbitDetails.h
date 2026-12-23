@@ -1,6 +1,7 @@
 #pragma once
 
 #include "HighPrecision.h"
+#include "RefOrbitBackendPolicy.h"
 
 struct RefOrbitDetails {
     uint64_t InternalPeriodMaybeZero;
@@ -17,7 +18,13 @@ struct RefOrbitDetails {
     std::string PerturbationAlg;
     HighPrecision ZoomFactor;
     // Independent of the current selection and the lifetime of the cache.
-    std::string Generator;
+    FractalShark::RefOrbitBackend Generator{FractalShark::RefOrbitBackend::Auto};
+
+    const char *
+    GeneratorName() const
+    {
+        return FractalShark::RefOrbitBackendPolicy::GeneratorName(Generator);
+    }
     size_t Generation{};
     bool Imported{};
     bool Cached{};

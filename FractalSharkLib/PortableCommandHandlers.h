@@ -139,20 +139,6 @@ private:
     void OnPerturbClearAll();
     void OnPerturbClearMed();
     void OnPerturbClearHigh();
-    void OnPerturbationAuto();
-    void OnPerturbationSinglethread();
-    void OnPerturbationMultithread();
-    void OnPerturbationSinglethreadPeriodicity();
-    void OnPerturbationMultithread2Periodicity();
-    void OnPerturbationMultithread9KaratsubaPeriodicity();
-    void OnPerturbationMultithread9KaratsubaDynamicPrecision();
-    void OnPerturbationMt2PerturbMthighStmed();
-    void OnPerturbationMt2PerturbMthighMtmed1();
-    void OnPerturbationMt2PerturbMthighMtmed2();
-    void OnPerturbationMt2PerturbMthighMtmed3();
-    void OnPerturbationMt2PerturbMthighMtmed4();
-    void OnPerturbationMultithread5Periodicity();
-    void OnPerturbationGpu();
     void OnPerturbationLoad();
     void OnPerturbationSave();
 

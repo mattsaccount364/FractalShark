@@ -1,7 +1,7 @@
-#include "ColumnSession.h"
 #include "ConsoleLog.h"
 #include "CpuRenderTrace.h"
 #include "Crc64.h"
+#include "DirectConvolutionSession.h"
 #include "Environment.h"
 #include "Fractal.h"
 #include "LAStudy.h"
@@ -322,7 +322,7 @@ CheckCachedHierarchy(unsigned view,
         RefOrbitDetails details;
         camera.GetSomeDetails(details);
         ASSERT_TRUE(details.Generation != 0 && details.LASize > 0);
-        ASSERT_TRUE(details.Generator == RefOrbitCalc::DisplayName(producer));
+        ASSERT_TRUE(FractalShark::RefOrbitBackendPolicy::MatchesProducer(producer, details.Generator));
         return std::pair{std::move(pixels), details.Generation};
     };
 
@@ -1545,8 +1545,9 @@ MeasurePublishedOrbit(unsigned view, unsigned limit)
             ASSERT_TRUE(raw.good());
         }
         ASSERT_TRUE(first == words);
-        timings << view << ' ' << limit << ' ' << bits << ' ' << RefOrbitCalc::IsGpuReference(automatic)
-                << ' ' << trial << ' ' << words[0] << ' ' << words[1] << ' '
+        timings << view << ' ' << limit << ' ' << bits << ' '
+                << FractalShark::RefOrbitBackendPolicy::IsGpu(automatic) << ' ' << trial << ' '
+                << words[0] << ' ' << words[1] << ' '
                 << std::chrono::duration_cast<std::chrono::microseconds>(elapsed).count() << '\n';
     }
     timings.close();
@@ -1616,7 +1617,7 @@ CrossoverMethods(uint64_t bits)
         {RefOrbitCalc::PerturbationAlg::MTPeriodicity3, "mt3"},
         {RefOrbitCalc::PerturbationAlg::MTPeriodicity9KaratsubaDynamicPrecision, "mt9"},
         {RefOrbitCalc::PerturbationAlg::GPU, "ntt"}};
-    if (bits <= HpShark::Columns::MaxActive * 32)
+    if (bits <= HpShark::DirectConvolution::MaxActive * 32)
         methods.push_back({RefOrbitCalc::PerturbationAlg::GpuDirect, "direct"});
     return methods;
 }
@@ -1724,7 +1725,7 @@ CompareOrbitBackends(unsigned view,
             }
             if (oracle.empty())
                 oracle = words;
-            if (RefOrbitCalc::IsGpuReference(backend)) {
+            if (FractalShark::RefOrbitBackendPolicy::IsGpu(backend)) {
                 if (incumbent.empty()) {
                     ASSERT_TRUE(backend == RefOrbitCalc::PerturbationAlg::GPU);
                     incumbent = words;
@@ -1733,11 +1734,12 @@ CompareOrbitBackends(unsigned view,
                 ASSERT_TRUE(words == incumbent);
                 ASSERT_EQ(incumbentPeriod, orbit->GetPeriodMaybeZero());
             }
-            if (RefOrbitCalc::IsGpuReference(backend) || useAuto) {
+            if (FractalShark::RefOrbitBackendPolicy::IsGpu(backend) || useAuto) {
                 RefOrbitDetails details;
                 calculator.GetSomeDetails(details);
                 ASSERT_EQ(details.Generation, orbit->GetGenerationNumber());
-                ASSERT_EQ(details.Generator, std::string(RefOrbitCalc::DisplayName(backend)));
+                ASSERT_TRUE(
+                    FractalShark::RefOrbitBackendPolicy::MatchesProducer(backend, details.Generator));
                 ASSERT_FALSE(details.Cached);
             }
             size_t different = 0;
@@ -1922,7 +1924,7 @@ CheckPairPublication(unsigned view,
             }
         }
         ASSERT_EQ(size_t(count) * 2, anchor.size());
-        const bool gpu = RefOrbitCalc::IsGpuReference(calculator.GetPerturbationAlg());
+        const bool gpu = FractalShark::RefOrbitBackendPolicy::IsGpu(calculator.GetPerturbationAlg());
         size_t nearest = 0, truncated = 0, window = 0, mismatches = 0;
         // Compare stored exponents too. A second reduction here would hide
         // equal values whose different encodings can change LA alignment.
@@ -2024,10 +2026,12 @@ TEST(CudaReference_ArithmeticRouting)
         RefOrbitCalc calculator(fractal, UINT64_MAX);
         calculator.ResetGuess((box.GetMinX() + box.GetMaxX()) / HighPrecision{2},
                               (box.GetMinY() + box.GetMaxY()) / HighPrecision{2});
-        const auto run = [&](RefOrbitCalc::PerturbationAlg backend, bool direct) {
+        const auto run = [&](RefOrbitCalc::PerturbationAlg backend) {
             calculator.SetPerturbationAlg(backend);
-            const auto expected =
-                direct ? RefOrbitCalc::PerturbationAlg::GpuDirect : RefOrbitCalc::PerturbationAlg::GPU;
+            ASSERT_TRUE(calculator.GetRequestedPerturbationAlg() == backend);
+            const auto automatic = expectDirect ? RefOrbitCalc::PerturbationAlg::GpuDirect
+                                                : RefOrbitCalc::PerturbationAlg::GPU;
+            const auto expected = backend == RefOrbitCalc::PerturbationAlg::Auto ? automatic : backend;
             ASSERT_TRUE(calculator.GetPerturbationAlg() == expected);
             const auto *orbit =
                 calculator.GetAndCreateUsefulPerturbationResults<uint32_t,
@@ -2040,7 +2044,9 @@ TEST(CudaReference_ArithmeticRouting)
             RefOrbitDetails details;
             calculator.GetSomeDetails(details);
             ASSERT_EQ(details.Generation, orbit->GetGenerationNumber());
-            ASSERT_EQ(details.Generator, std::string(RefOrbitCalc::DisplayName(expected)));
+            ASSERT_TRUE(
+                FractalShark::RefOrbitBackendPolicy::MatchesProducer(expected, details.Generator));
+            ASSERT_TRUE(details.Generator == orbit->GetReferencePrecisionKey().Generator);
             ASSERT_EQ(details.ActiveLimbs, limbs);
             ASSERT_TRUE(details.StorageLimbs >= limbs && !details.Cached && !details.Imported);
             ASSERT_EQ(details.WorkingBits, uint64_t{32} * limbs);
@@ -2054,9 +2060,16 @@ TEST(CudaReference_ArithmeticRouting)
             }
             return words;
         };
-        const auto automatic = run(RefOrbitCalc::PerturbationAlg::Auto, expectDirect);
-        ASSERT_TRUE(automatic == run(RefOrbitCalc::PerturbationAlg::GPU, false));
-        ASSERT_TRUE(automatic == run(RefOrbitCalc::PerturbationAlg::GpuDirect, true));
+        const auto automatic = run(RefOrbitCalc::PerturbationAlg::Auto);
+        ASSERT_TRUE(automatic == run(RefOrbitCalc::PerturbationAlg::GPU));
+        ASSERT_TRUE(automatic == run(RefOrbitCalc::PerturbationAlg::GpuDirect));
+        if (limbs == 448) {
+            for (auto mode : {RefOrbitCalc::PerturbationAlg::GpuDirectParallel,
+                              RefOrbitCalc::PerturbationAlg::GpuDirectPaired,
+                              RefOrbitCalc::PerturbationAlg::GpuDirectLegacy,
+                              RefOrbitCalc::PerturbationAlg::Auto})
+                ASSERT_TRUE(automatic == run(mode));
+        }
     };
     check(448, 257, true);
     check(2240, 2049, true);
@@ -2157,6 +2170,7 @@ TEST(CudaReference_LiveProgress)
                 calculator.ResetGuess(x, y);
                 std::optional<FractalShark::OrbitDensity> latest;
                 uint64_t completed = 0, updates = 0;
+                std::optional<FractalShark::OrbitProgressBackend> reported;
                 FractalShark::OrbitProgressSink sink{
                     3840,
                     2160,
@@ -2169,8 +2183,8 @@ TEST(CudaReference_LiveProgress)
                         ASSERT_EQ(info.Width, size_t{3840});
                         ASSERT_EQ(info.Height, size_t{2160});
                         ASSERT_EQ(info.Activity.Latest, updates % FractalShark::OrbitActivity::Slots);
-                        ASSERT_EQ(std::string(info.Generator()),
-                                  std::string(RefOrbitCalc::DisplayName(expected)));
+                        ASSERT_TRUE(!reported || *reported == info.Backend);
+                        reported = info.Backend;
                         completed = info.Completed;
                         ++updates;
                         latest.emplace(density);
@@ -2184,7 +2198,11 @@ TEST(CudaReference_LiveProgress)
                                                                      PerturbExtras::Disable,
                                                                      RefOrbitCalc::Extras::None>(box);
                 const auto elapsed = std::chrono::steady_clock::now() - start;
-                ASSERT_TRUE(orbit && orbit->GetReferencePrecisionKey().Generator == expected);
+                ASSERT_TRUE(orbit);
+                const auto producer = orbit->GetReferencePrecisionKey().Generator;
+                ASSERT_TRUE(FractalShark::RefOrbitBackendPolicy::MatchesProducer(expected, producer));
+                ASSERT_TRUE(!reported ||
+                            *reported == FractalShark::RefOrbitBackendPolicy::ProgressBackend(producer));
                 ASSERT_EQ(orbit->GetCountOrbitEntries(), steps + 1);
                 ASSERT_EQ(orbit->GetPeriodMaybeZero(), 0u);
                 // An orbit that finishes before the initial display delay
@@ -2398,22 +2416,22 @@ TEST(CudaReference_ColumnCrossover)
     RenderDirectory scratch;
     std::ofstream out(dir / "orbit-columns.txt");
     ASSERT_TRUE(out.good());
-    out << "view newton storage active limit trial method setupNs runNs completed stopped\n";
+    out << "view newton storage active limit trial method setupNs runNs completed stopped layout\n";
     // Alternate the two production engines equally in each position.
     constexpr unsigned repeats = 4;
     // Natural inputs on either side of the CPU/GPU Auto boundary first.
     // The fixed-width sweep separates limb cost from orbit conditioning.
     for (unsigned view : {14u, 21u, 12u, 13u})
-        OrbitStudyCase<HpShark::Columns::Run>(out, view, 0, 1024, 6, 0);
+        OrbitStudyCase<HpShark::DirectConvolution::Run>(out, view, 0, 1024, 6, 0);
     for (unsigned active : {129u,  178u,  256u,  257u,  260u,  384u,  512u,  513u,  600u,  682u,  798u,
                             799u,  800u,  900u,  1024u, 1025u, 1130u, 1280u, 1408u, 1472u, 1536u, 1537u,
                             1568u, 1600u, 1632u, 1664u, 1696u, 1728u, 1792u, 1856u, 1920u, 1984u, 2048u})
-        OrbitStudyCase<HpShark::Columns::Run>(out, 5, active, 1061, repeats, 0);
+        OrbitStudyCase<HpShark::DirectConvolution::Run>(out, 5, active, 1061, repeats, 0);
     // Measure the first full bucket above the direct product's
     // earlier crossover, including both sides of the NTT plan change.
     for (unsigned active : {2049u, 2112u, 2176u, 2240u, 2304u, 2368u, 2432u, 2496u, 2560u,
                             2624u, 2688u, 2752u, 2816u, 2880u, 2944u, 3008u, 3072u, 3136u,
                             3200u, 3264u, 3328u, 3456u, 3584u, 3712u, 3840u, 3968u, 4096u})
-        OrbitStudyCase<HpShark::Columns::Run>(out, 5, active, 1061, repeats, 0);
-    OrbitStudyCase<HpShark::Columns::Run>(out, 5, 129, 20000, repeats, 16045);
+        OrbitStudyCase<HpShark::DirectConvolution::Run>(out, 5, active, 1061, repeats, 0);
+    OrbitStudyCase<HpShark::DirectConvolution::Run>(out, 5, 129, 20000, repeats, 16045);
 }

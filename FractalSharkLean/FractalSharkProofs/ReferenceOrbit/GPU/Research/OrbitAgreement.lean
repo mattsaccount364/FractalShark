@@ -17,7 +17,7 @@ namespace FractalSharkProofs.ReferenceOrbit.GPU.Research.OrbitAgreement
 open FusedCarry ParallelCarry Products Finset
 
 -- An empty lane contributes zero. A zero-extended dot product is the
--- interval [max(0,k+1-|b|), min(k,|a|-1)] in OrbitColumns::Convolve.
+-- interval [max(0,k+1-|b|), min(k,|a|-1)] in HpShark::DirectConvolution::Convolve.
 def dot (a b : List ℤ) (k : ℕ) :=
   ∑ i ∈ range (k+1), word a i * word b (k-i)
 

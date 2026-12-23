@@ -525,7 +525,7 @@ template <class P>
 void
 CompareOrbit(uint32_t active, uint64_t limit)
 {
-    using Workspace = HpShark::NttWorkspace<P>;
+    using Workspace = HpShark::NTT::NttWorkspace<P>;
     OrbitOracle oracle(std::string(P::EnableNewtonRaphson ? "nr-" : "render-") + std::to_string(active) +
                        "-" + std::to_string(limit) + ".bin");
     oracle.Field(P::GlobalNumUint32);
@@ -556,13 +556,13 @@ CompareOrbit(uint32_t active, uint64_t limit)
     auto imag = std::make_unique<HpSharkFloat<P>>();
     real->MpfToHpGpu(x.Value, InjectNoiseInLowOrder::Disable);
     imag->MpfToHpGpu(y.Value, InjectNoiseInLowOrder::Disable);
-    auto tables = HpShark::PrepareHpSharkReferenceTables<P>(
+    auto tables = HpShark::NTT::PrepareHpSharkReferenceTables<P>(
         launch, *real, *imag, active, Workspace::MinFusedStages, Workspace::MinFusedStages + 3u);
     // View 5 radius 4.014441478963416e-45 in normalized HDR32.
     const typename P::Float radius{-148, 1.4324005845884091f};
     // Dropping the smallest plan forces the ordinary 16-bit transform
     // without changing the active width, arithmetic or launch geometry.
-    auto control = HpShark::PrepareHpSharkReferenceTables<P>(
+    auto control = HpShark::NTT::PrepareHpSharkReferenceTables<P>(
         launch,
         *real,
         *imag,
@@ -571,9 +571,9 @@ CompareOrbit(uint32_t active, uint64_t limit)
         Workspace::MinFusedStages + 3u);
     const auto open = [&](auto &prepared) {
         if constexpr (P::EnableNewtonRaphson)
-            return HpShark::GpuNewtonSession<P>{launch, *real, *imag, prepared};
+            return HpShark::NTT::GpuNewtonSession<P>{launch, *real, *imag, prepared};
         else
-            return HpShark::GpuOrbitSession<P>{launch, radius, *real, *imag, prepared, nullptr};
+            return HpShark::NTT::GpuOrbitSession<P>{launch, radius, *real, *imag, prepared, nullptr};
     };
     auto base = open(*control);
     auto fast = open(*tables);
@@ -606,13 +606,14 @@ CompareOrbit(uint32_t active, uint64_t limit)
         else
             fast.InvokeRenderChunk(n);
         if constexpr (P::EnableNewtonRaphson) {
-            ASSERT_TRUE(a.Status == NewtonPlanStatus::Ready && b.Status == NewtonPlanStatus::Ready);
+            ASSERT_TRUE(a.Status == HpShark::NewtonPlanStatus::Ready &&
+                        b.Status == HpShark::NewtonPlanStatus::Ready);
             // The archived trace used the renderer's status encoding.
-            oracle.Field(PeriodicityResult::Continue);
+            oracle.Field(HpShark::PeriodicityResult::Continue);
         } else {
             oracle.Field(a.PeriodicityStatus);
             ASSERT_TRUE(a.PeriodicityStatus == b.PeriodicityStatus);
-            ASSERT_TRUE(a.PeriodicityStatus != PeriodicityResult::Unknown);
+            ASSERT_TRUE(a.PeriodicityStatus != HpShark::PeriodicityResult::Unknown);
         }
         oracle.Field(a.OutputIterCount);
         ASSERT_EQ(a.OutputIterCount, b.OutputIterCount);
@@ -650,7 +651,7 @@ CompareOrbit(uint32_t active, uint64_t limit)
         }
         done += a.OutputIterCount;
         if constexpr (!P::EnableNewtonRaphson) {
-            if (a.PeriodicityStatus != PeriodicityResult::Continue)
+            if (a.PeriodicityStatus != HpShark::PeriodicityResult::Continue)
                 break;
         }
     }
@@ -689,13 +690,13 @@ TEST(CudaReference_NewtonIncompleteChunk)
     const HpShark::LaunchParams launch{65, 256};
     auto value = std::make_unique<HpSharkFloat<SharkParamsNR1>>();
     value->FromHDRFloat(HDRFloat<float>{-0.75f});
-    constexpr auto stages = HpShark::NttWorkspace<SharkParamsNR1>::MinFusedStages;
-    auto tables = HpShark::PrepareHpSharkReferenceTables<SharkParamsNR1>(
+    constexpr auto stages = HpShark::NTT::NttWorkspace<SharkParamsNR1>::MinFusedStages;
+    auto tables = HpShark::NTT::PrepareHpSharkReferenceTables<SharkParamsNR1>(
         launch, *value, *value, SharkParamsNR1::GlobalNumUint32, stages, stages);
-    HpShark::GpuNewtonSession<SharkParamsNR1> session{launch, *value, *value, *tables};
+    HpShark::NTT::GpuNewtonSession<SharkParamsNR1> session{launch, *value, *value, *tables};
     ASSERT_FALSE(session.Advance(2));
     ASSERT_EQ(session.GetResults().OutputIterCount, 1ull);
-    ASSERT_TRUE(session.GetResults().Status == NewtonPlanStatus::Coefficients);
+    ASSERT_TRUE(session.GetResults().Status == HpShark::NewtonPlanStatus::Coefficients);
 }
 
 namespace LAStudy {
@@ -1175,11 +1176,11 @@ ProbeReduction(uint64_t a, uint64_t b)
 {
     const uint64_t low = a * b;
     const uint64_t high = __umul64hi(a, b);
-    const uint64_t m = low * SharkNTT::MagicPrimeInv;
+    const uint64_t m = low * HpShark::NTT::MagicPrimeInv;
     const uint64_t top = Op == Probe::Reduced ? m - (m >> 32) - ((m >> 32) < static_cast<uint32_t>(m))
-                                              : __umul64hi(m, SharkNTT::MagicPrime);
+                                              : __umul64hi(m, HpShark::NTT::MagicPrime);
     const uint64_t sum = high + (top + (low != 0));
-    return sum < high || sum >= SharkNTT::MagicPrime ? sum - SharkNTT::MagicPrime : sum;
+    return sum < high || sum >= HpShark::NTT::MagicPrime ? sum - HpShark::NTT::MagicPrime : sum;
 }
 
 // Two equal-sized, independent streams mimic orbit and derivative work
@@ -1220,7 +1221,7 @@ ProbeKernel(ProbeInput input)
         return;
     }
     if constexpr (Op == Probe::Montgomery || Op == Probe::Reduced) {
-        uint64_t value = SharkNTT::MagicPrime - input.Seed - lane;
+        uint64_t value = HpShark::NTT::MagicPrime - input.Seed - lane;
 #pragma unroll 1
         for (unsigned i = 0; i < ProbeSteps; ++i)
             value = ProbeReduction<Op>(value, value);

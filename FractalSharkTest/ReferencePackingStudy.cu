@@ -20,7 +20,7 @@ struct Evidence {
     std::vector<int64_t> Samples;
     std::vector<uint32_t> Words;
     uint64_t Completed{};
-    PeriodicityResult Status{PeriodicityResult::Unknown};
+    HpShark::PeriodicityResult Status{HpShark::PeriodicityResult::Unknown};
     bool operator==(const Evidence &) const = default;
 };
 
@@ -30,14 +30,15 @@ Measure(const Request &request, unsigned trial, std::ofstream &out, uint64_t lim
 {
     // This column names the eligible digit width. The actual matrix can
     // still require a B16 plan after alignment, so sample the plan below.
-    constexpr bool singleBlock =
-        HpShark::ReferencePacking<P>::MinimumLength <= HpShark::ReferencePacking<P>::WideThreshold;
-    constexpr auto reportedBits = singleBlock ? 16u : HpShark::ReferencePacking<P>::DigitBits;
+    constexpr bool singleBlock = HpShark::NTT::ReferencePacking<P>::MinimumLength <=
+                                 HpShark::NTT::ReferencePacking<P>::WideThreshold;
+    constexpr auto reportedBits = singleBlock ? 16u : HpShark::NTT::ReferencePacking<P>::DigitBits;
     const HpShark::LaunchParams launch{0, 0};
     Evidence result;
-    result.Samples.reserve(4 * limit + 6 * (1 + limit / HpSharkReferenceResults<P>::MaxOutputIters));
+    result.Samples.reserve(4 * limit +
+                           6 * (1 + limit / HpShark::HpSharkReferenceResults<P>::MaxOutputIters));
     const auto start = std::chrono::steady_clock::now();
-    HpShark::GpuOrbitSession<P> session(
+    HpShark::NTT::GpuOrbitSession<P> session(
         launch, request.Radius, request.X, request.Y, request.Active, nullptr);
     auto &state = session.GetResults();
     const auto setup = std::chrono::steady_clock::now() - start;
@@ -61,7 +62,7 @@ Measure(const Request &request, unsigned trial, std::ofstream &out, uint64_t lim
         const auto begin = std::chrono::steady_clock::now();
         session.InvokeRenderChunk(count);
         execution += std::chrono::steady_clock::now() - begin;
-        ASSERT_TRUE(state.PeriodicityStatus != PeriodicityResult::Unknown);
+        ASSERT_TRUE(state.PeriodicityStatus != HpShark::PeriodicityResult::Unknown);
         ASSERT_TRUE(state.OutputIterCount > 0 && state.OutputIterCount <= count);
         result.Completed += state.OutputIterCount;
         result.Status = state.PeriodicityStatus;
@@ -75,7 +76,7 @@ Measure(const Request &request, unsigned trial, std::ofstream &out, uint64_t lim
         saveHdr(state.DzdcY);
         saveOperand(&state.DeviceResults->ZReal);
         saveOperand(&state.DeviceResults->ZImag);
-        if (result.Status != PeriodicityResult::Continue)
+        if (result.Status != HpShark::PeriodicityResult::Continue)
             break;
         ASSERT_EQ(state.OutputIterCount, count);
 
@@ -83,17 +84,18 @@ Measure(const Request &request, unsigned trial, std::ofstream &out, uint64_t lim
         // The terminal period check can stop before planning, so skip it.
         auto &slots = state.Workspace->Iterations;
         const auto *last = (count & 1u) ? &slots.Even : &slots.Odd;
-        HpSharkIterationSlot<P> slot{};
+        HpShark::NTT::HpSharkIterationSlot<P> slot{};
         ASSERT_EQ(cudaMemcpy(&slot, last, sizeof(slot), cudaMemcpyDeviceToHost), cudaSuccess);
         ++probes;
         if constexpr (singleBlock) {
             ASSERT_FALSE(slot.Wide.ok);
-            if (slot.Plan.Kind == static_cast<uint32_t>(HpSharkReferenceIterationKind::Ntt)) {
-                ASSERT_TRUE(slot.Plan.ActiveN > HpShark::TwoWayMatrix::SingleBlockLimit);
+            if (slot.Plan.Kind ==
+                static_cast<uint32_t>(HpShark::NTT::HpSharkReferenceIterationKind::Ntt)) {
+                ASSERT_TRUE(slot.Plan.ActiveN > HpShark::NTT::TwoWayMatrix::SingleBlockLimit);
             }
         }
         if (slot.Wide.ok) {
-            ASSERT_EQ(static_cast<uint32_t>(slot.Wide.b), HpShark::ReferencePacking<P>::DigitBits);
+            ASSERT_EQ(static_cast<uint32_t>(slot.Wide.b), HpShark::NTT::ReferencePacking<P>::DigitBits);
             ++wide;
         }
     }
@@ -113,7 +115,7 @@ void
 Compare(const Request &request, std::ofstream &out)
 {
     ASSERT_TRUE(request.Active > P::GlobalNumUint32 / 2 && request.Active <= P::GlobalNumUint32);
-    static_assert(HpShark::ReferencePacking<P>::Balanced);
+    static_assert(HpShark::NTT::ReferencePacking<P>::Balanced);
     ASSERT_TRUE(request.Repeats >= 2);
     // Warm an odd chunk, then check all complete results against the first.
     Measure<P>(request, 0, out, std::min<uint64_t>(request.Limit, 257));
@@ -121,7 +123,7 @@ Compare(const Request &request, std::ofstream &out)
     for (unsigned trial = 2; trial <= request.Repeats; ++trial)
         ASSERT_TRUE(Measure<P>(request, trial, out, request.Limit) == reference);
     if (request.ExpectedPeriod) {
-        ASSERT_TRUE(reference.Status == PeriodicityResult::PeriodFound);
+        ASSERT_TRUE(reference.Status == HpShark::PeriodicityResult::PeriodFound);
         ASSERT_EQ(reference.Completed, request.ExpectedPeriod);
     } else {
         ASSERT_EQ(reference.Completed, request.Limit);

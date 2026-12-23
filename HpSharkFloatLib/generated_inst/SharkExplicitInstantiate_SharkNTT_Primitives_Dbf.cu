@@ -6,20 +6,21 @@
 #include "../ReferenceNTT_cu.h"
 
 #define ExplicitlyInstantiate(SharkFloatParams)                                                         \
-    template uint64_t SharkNTT::MontgomeryMul<SharkFloatParams>(uint64_t a, uint64_t b);                \
-    template uint64_t SharkNTT::MontgomeryMul<SharkFloatParams>(                                        \
+    template uint64_t MontgomeryMul<SharkFloatParams>(uint64_t a, uint64_t b);                          \
+    template uint64_t MontgomeryMul<SharkFloatParams>(                                                  \
         DebugHostCombo<SharkFloatParams> & debugCombo, uint64_t a, uint64_t b);                         \
-    template uint64_t SharkNTT::ToMontgomery<SharkFloatParams>(uint64_t value);                         \
-    template uint64_t SharkNTT::ToMontgomery<SharkFloatParams>(                                         \
-        DebugHostCombo<SharkFloatParams> & debugCombo, uint64_t value);                                 \
-    template uint64_t SharkNTT::FromMontgomery<SharkFloatParams>(uint64_t value);                       \
-    template uint64_t SharkNTT::FromMontgomery<SharkFloatParams>(                                       \
-        DebugHostCombo<SharkFloatParams> & debugCombo, uint64_t value);                                 \
-    template uint64_t SharkNTT::MontgomeryPow<SharkFloatParams>(uint64_t value, uint64_t exponent);     \
-    template uint64_t SharkNTT::MontgomeryPow<SharkFloatParams>(                                        \
+    template uint64_t ToMontgomery<SharkFloatParams>(uint64_t value);                                   \
+    template uint64_t ToMontgomery<SharkFloatParams>(DebugHostCombo<SharkFloatParams> & debugCombo,     \
+                                                     uint64_t value);                                   \
+    template uint64_t FromMontgomery<SharkFloatParams>(uint64_t value);                                 \
+    template uint64_t FromMontgomery<SharkFloatParams>(DebugHostCombo<SharkFloatParams> & debugCombo,   \
+                                                       uint64_t value);                                 \
+    template uint64_t MontgomeryPow<SharkFloatParams>(uint64_t value, uint64_t exponent);               \
+    template uint64_t MontgomeryPow<SharkFloatParams>(                                                  \
         DebugHostCombo<SharkFloatParams> & debugCombo, uint64_t value, uint64_t exponent);              \
     /* end */
 
+namespace HpShark::NTT {
 ExplicitlyInstantiate(SharkParamsDbf1);
 ExplicitlyInstantiate(SharkParamsDbf2);
 ExplicitlyInstantiate(SharkParamsDbf3);
@@ -32,5 +33,6 @@ ExplicitlyInstantiate(SharkParamsDbf9);
 ExplicitlyInstantiate(SharkParamsDbf10);
 ExplicitlyInstantiate(SharkParamsDbf11);
 ExplicitlyInstantiate(SharkParamsDbf12);
+} // namespace HpShark::NTT
 
 #undef ExplicitlyInstantiate

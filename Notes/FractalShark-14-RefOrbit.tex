@@ -57,7 +57,8 @@ retaining fewer samples or reusing a previous calculation pays off.
 
 Two independent decisions precede dispatch. The renderer chosen in
 \cref{subsec:auto-algorithm} determines what a pixel consumes.
-\code{RefOrbitCalc} determines which backend can supply it. For example,
+\code{FractalShark::\allowbreak RefOrbitBackendPolicy} determines which
+backend can supply it. For example,
 an eligible CPU renderer can consume a reference computed on the GPU.
 Similarly, selecting a GPU renderer leaves open the possibility that
 the host constructs the reference.
@@ -89,12 +90,14 @@ structure when reused at a deeper zoom. An interactive cache miss generates a
 reference at the requested viewport radius. The double-float renderers apply
 the radius check to the orbit derived from the corresponding double source.
 
-Orbit construction is initiated through \code{AddPerturbationReferencePoint()}, which:
+The requested setting, the estimate for a fresh calculation, and the
+producer of the displayed orbit can differ. For example, a cached orbit
+can survive a change of view, and a cooperative Direct kernel must fit
+on the active GPU before it can run. \code{RefOrbitCalc} carries one
+policy decision through cache lookup and construction.
 
 \begin{enumerate}
-  \item Picks an initial guess \((c_x,c_y)\) (center of the current view
-        if unset).
-  \item Chooses an algorithm from \code{m\_Perturbation\-Alg}.  In
+  \item The policy resolves the requested setting. In
         \code{Auto}, the estimated precision selects \code{STPeriodicity}
         below $640$ bits, \code{MTPeriodicity3} from $640$ through $4{,}095$ bits,
         \code{MTPeriodicity3PerturbMTHighMTMed3} from $4{,}096$ through
@@ -106,11 +109,18 @@ Orbit construction is initiated through \code{AddPerturbationReferencePoint()}, 
         renderer, a working device, and a supported width. The product choice follows
         \cref{subsec:gpu-product-routing}. The estimate includes the minimum
         precision margin and excludes reuse padding. Explicit selections bypass Auto.
-        Auto uses dynamic MT9; fixed MT9 remains an explicit selection. A failed
-        dynamic certificate prints a warning and calculation continues.
-  \item Allocates a new \code{PerturbationResults} slot, initializes
-        metadata and bounds, and runs the chosen orbit kernel until escape,
-        periodicity detection, or the maximum iteration count is reached.
+        An explicit precision override converts dynamic MT9 to fixed MT9.
+        A failed dynamic certificate produces a warning and calculation continues.
+  \item On a cache miss, \code{AddPerturbationReferencePoint()} uses
+        the selected center \((c_x,c_y)\), defaulting to the viewport center.
+        It initializes a \code{PerturbationResults} slot and runs the
+        selected backend until escape, periodicity detection, or the
+        iteration limit.
+  \item The result records its producer. An automatic Direct estimate
+        can become Parallel or Paired, or yield to NTT when cooperative
+        capacity is insufficient (\cref{subsec:gpu-direct-schedule}).
+        The menu retains the requested setting. A cached result retains
+        its producer through compression and precision conversion.
 \end{enumerate}
 
 The cache routine \code{OptimizeMemory()} compares the process commit
@@ -162,7 +172,10 @@ value. Fixed and dynamic MT9 have separate enum values and selection names.
 \code{MTPeriodicity5} & Disabled MT5 entry point delegates to periodic MT3. \\
 \code{GPU} & CUDA NTT recurrence (\cref{sec:ntt-multiply}). \\
 \code{GPUDirect} & CUDA Direct Convolution through \(4{,}096\)
-  active words (\cref{subsec:gpu-direct}). \\
+  active words, choosing Parallel or Paired (\cref{subsec:gpu-direct}). \\
+\code{GPUDirectParallel} & Separate warps for the two components. \\
+\code{GPUDirectPaired} & One warp shares inputs across both components. \\
+\code{GPUDirectLegacy} & Original global capture and three grid barriers. \\
 \code{Auto} & Compatible GPU generation from $14{,}336$ estimated bits
   with MT9 available, or $12{,}288$ bits otherwise. \\
 \code{MTPeriodicity9\-Karatsuba} & Eight workers plus caller; exact split products
@@ -193,7 +206,7 @@ alternatives on each machine.
 \label{subsec:reference-precision-override}
 
 The \emph{Override Reference Orbit Precision} item in the
-\emph{Perturbation} menu controls the precision of newly computed
+\emph{Reference Orbit} menu controls the precision of newly computed
 reference orbits. Enter a width in bits or enter zero to restore the
 viewport-based calculation described in \cref{par:precision-heuristics}.
 The setting applies throughout the current GUI session, including after

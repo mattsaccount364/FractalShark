@@ -1,35 +1,5 @@
 #pragma once
 
-#define InstantiateIsPerturbationResultUsefulHere(T, PExtras)                                           \
-    template bool RefOrbitCalc::IsPerturbationResultUsefulHere<uint32_t, T, false, PExtras>(size_t i)   \
-        const;                                                                                          \
-    template bool RefOrbitCalc::IsPerturbationResultUsefulHere<uint64_t, T, false, PExtras>(size_t i)   \
-        const;
-
-InstantiateIsPerturbationResultUsefulHere(double, PerturbExtras::Disable);
-InstantiateIsPerturbationResultUsefulHere(float, PerturbExtras::Disable);
-InstantiateIsPerturbationResultUsefulHere(CudaDblflt<MattDblflt>, PerturbExtras::Disable);
-InstantiateIsPerturbationResultUsefulHere(HDRFloat<double>, PerturbExtras::Disable);
-InstantiateIsPerturbationResultUsefulHere(HDRFloat<float>, PerturbExtras::Disable);
-InstantiateIsPerturbationResultUsefulHere(HDRFloat<CudaDblflt<MattDblflt>>, PerturbExtras::Disable);
-
-InstantiateIsPerturbationResultUsefulHere(double, PerturbExtras::Bad);
-InstantiateIsPerturbationResultUsefulHere(float, PerturbExtras::Bad);
-InstantiateIsPerturbationResultUsefulHere(CudaDblflt<MattDblflt>, PerturbExtras::Bad);
-InstantiateIsPerturbationResultUsefulHere(HDRFloat<double>, PerturbExtras::Bad);
-InstantiateIsPerturbationResultUsefulHere(HDRFloat<float>, PerturbExtras::Bad);
-InstantiateIsPerturbationResultUsefulHere(HDRFloat<CudaDblflt<MattDblflt>>, PerturbExtras::Bad);
-
-InstantiateIsPerturbationResultUsefulHere(double, PerturbExtras::SimpleCompression);
-InstantiateIsPerturbationResultUsefulHere(float, PerturbExtras::SimpleCompression);
-InstantiateIsPerturbationResultUsefulHere(CudaDblflt<MattDblflt>, PerturbExtras::SimpleCompression);
-InstantiateIsPerturbationResultUsefulHere(HDRFloat<double>, PerturbExtras::SimpleCompression);
-InstantiateIsPerturbationResultUsefulHere(HDRFloat<float>, PerturbExtras::SimpleCompression);
-InstantiateIsPerturbationResultUsefulHere(HDRFloat<CudaDblflt<MattDblflt>>,
-                                          PerturbExtras::SimpleCompression);
-
-//////////////////////////////////////////////
-
 #define InstantiateAddPerturbationReferencePoint(IterTypeT, T, SubTypeT, PExtras, RefOrbitExtras)       \
     template void                                                                                       \
     RefOrbitCalc::AddPerturbationReferencePoint<IterTypeT, T, SubTypeT, PExtras, RefOrbitExtras>(       \
@@ -61,6 +31,26 @@ InstantiateAddPerturbationReferencePoint(
     uint64_t, HDRFloat<double>, double, PerturbExtras::Disable, RefOrbitCalc::BenchmarkMode::Disable);
 InstantiateAddPerturbationReferencePoint(
     uint64_t, HDRFloat<float>, float, PerturbExtras::Disable, RefOrbitCalc::BenchmarkMode::Disable);
+
+// Direct callers of the one-argument entry point also generate compressed
+// and scaled references. The cache path passes an already resolved decision,
+// so it no longer implicitly instantiates these overloads.
+InstantiateAddPerturbationReferencePoint(
+    uint64_t, float, float, PerturbExtras::SimpleCompression, RefOrbitCalc::BenchmarkMode::Disable);
+InstantiateAddPerturbationReferencePoint(
+    uint64_t, double, double, PerturbExtras::SimpleCompression, RefOrbitCalc::BenchmarkMode::Disable);
+InstantiateAddPerturbationReferencePoint(uint64_t,
+                                         HDRFloat<float>,
+                                         float,
+                                         PerturbExtras::SimpleCompression,
+                                         RefOrbitCalc::BenchmarkMode::Disable);
+InstantiateAddPerturbationReferencePoint(uint64_t,
+                                         HDRFloat<double>,
+                                         double,
+                                         PerturbExtras::SimpleCompression,
+                                         RefOrbitCalc::BenchmarkMode::Disable);
+InstantiateAddPerturbationReferencePoint(
+    uint64_t, HDRFloat<double>, double, PerturbExtras::Bad, RefOrbitCalc::BenchmarkMode::Disable);
 
 InstantiateAddPerturbationReferencePoint(
     uint64_t, float, float, PerturbExtras::Disable, RefOrbitCalc::BenchmarkMode::Enable);

@@ -1,7 +1,7 @@
 #include "stdafx.h"
 
 #include "OrbitProgress.h"
-#include "RefOrbitCalc.h"
+#include "RefOrbitBackendPolicy.h"
 
 #include <algorithm>
 #include <cmath>
@@ -16,32 +16,13 @@ namespace FractalShark {
 const char *
 OrbitProgressInfo::Generator() const
 {
-    switch (Backend) {
-        case OrbitProgressBackend::Direct:
-            return RefOrbitCalc::DisplayName(RefOrbitCalc::PerturbationAlg::GpuDirect);
-        case OrbitProgressBackend::Ntt:
-            return RefOrbitCalc::DisplayName(RefOrbitCalc::PerturbationAlg::GPU);
-        default:
-            return CaptionLabel();
-    }
+    return RefOrbitBackendPolicy::ProgressGenerator(Backend);
 }
 
 const char *
 OrbitProgressInfo::CaptionLabel() const
 {
-    switch (Backend) {
-        case OrbitProgressBackend::CpuST:
-            return "CPU ST";
-        case OrbitProgressBackend::CpuMT3:
-            return "CPU MT3";
-        case OrbitProgressBackend::CpuMT9:
-            return "CPU MT9";
-        case OrbitProgressBackend::Direct:
-            return "GPU DIRECT";
-        case OrbitProgressBackend::Ntt:
-            return "GPU NTT";
-    }
-    return "";
+    return RefOrbitBackendPolicy::ProgressCaption(Backend);
 }
 
 uint64_t
@@ -296,6 +277,10 @@ Letter(char c, const Draw &draw)
                   {7, 6},
                   {8, 4}});
             break;
+        case 'A':
+            draw({{0, 12}, {4, 0}, {8, 12}});
+            draw({{1.5, 7.5}, {6.5, 7.5}});
+            break;
         case 'B':
             draw({{0, 12}, {0, 0}, {5, 0}, {7, 1}, {7.5, 3}, {7, 5}, {5, 6}, {0, 6}});
             draw({{5, 6}, {7, 7}, {8, 9}, {7, 11}, {5, 12}, {0, 12}});
@@ -371,6 +356,10 @@ Letter(char c, const Draw &draw)
             break;
         case 'U':
             draw({{0, 0}, {0, 8.5}, {1, 11}, {3, 12}, {5, 12}, {7, 11}, {8, 8.5}, {8, 0}});
+            break;
+        case 'Y':
+            draw({{0, 0}, {4, 6}, {8, 0}});
+            draw({{4, 6}, {4, 12}});
             break;
         case '/':
             draw({{1, 13}, {7, -1}});

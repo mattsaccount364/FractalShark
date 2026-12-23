@@ -6,7 +6,7 @@
 #include "Environment.h"
 #include "Exceptions.h"
 #include "Fractal.h"
-#include "RefOrbitCalc.h"
+#include "RefOrbitBackendPolicy.h"
 #include "RenderAlgorithm.h"
 #include "SaveFileTransaction.h"
 
@@ -190,7 +190,7 @@ MovieIniComments(std::string_view key)
     } else if (key == "perturbation-alg") {
         comments << "# Algorithm for generating reference orbits when the renderer uses perturbation.\n"
                     "# Auto chooses based on required precision and available hardware.\n";
-        for (const auto &algorithm : PerturbationAlgorithms) {
+        for (const auto &algorithm : RefOrbitBackendPolicy::Catalog()) {
             choice(algorithm.Name);
             comments << '\n';
         }

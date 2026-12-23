@@ -127,6 +127,7 @@ TEST(MenuState_RepaintingReflectsFractalState)
 
 TEST(MenuState_OrbitAndNewtonChoices)
 {
+#include "MenuTreeDef.h"
     Fractal fractal(
         32, 32, nullptr, false, std::numeric_limits<uint64_t>::max(), true, GpuMode::Disabled);
     FractalShark::MenuState state(fractal);
@@ -149,10 +150,37 @@ TEST(MenuState_OrbitAndNewtonChoices)
         fractal.SetNRInnerLoopBackend(mode);
         ASSERT_EQ(nr(), static_cast<uint32_t>(command));
     }
-    fractal.SetPerturbationAlg(RefOrbitCalc::PerturbationAlg::GpuDirect);
-    ASSERT_EQ(reference(), static_cast<uint32_t>(IDM_PERTURBATION_GPU_DIRECT));
-    fractal.SetPerturbationAlg(RefOrbitCalc::PerturbationAlg::GPU);
-    ASSERT_EQ(reference(), static_cast<uint32_t>(IDM_PERTURBATION_GPU));
+    const FractalShark::Node *orbitMenu = nullptr;
+    for (const auto &node : menu) {
+        if (node.adornGroup == FractalShark::RadioGroup::PerturbationMode) {
+            ASSERT_TRUE(orbitMenu == nullptr);
+            orbitMenu = &node;
+        }
+    }
+    ASSERT_TRUE(orbitMenu && orbitMenu->text == L"Reference Orbit");
+    for (const auto &option : FractalShark::RefOrbitBackendPolicy::Catalog()) {
+        if (option.Command == FractalShark::FractalCommand::None)
+            continue;
+        const auto *entry = FindMenuNode(orbitMenu->kids, FractalShark::IdmFromCommand(option.Command));
+        ASSERT_TRUE(entry &&
+                    entry->text == FractalShark::RefOrbitBackendPolicy::MenuLabel(option.Value));
+    }
+    const auto pixelAlgorithm = state.GetRadioSelection(FractalShark::RadioGroup::RenderAlgorithm);
+    for (const auto &[mode, command] :
+         {std::pair{RefOrbitCalc::PerturbationAlg::GpuDirectParallel,
+                    IDM_PERTURBATION_GPU_DIRECT_PARALLEL},
+          std::pair{RefOrbitCalc::PerturbationAlg::GpuDirectPaired, IDM_PERTURBATION_GPU_DIRECT_PAIRED},
+          std::pair{RefOrbitCalc::PerturbationAlg::GpuDirectLegacy, IDM_PERTURBATION_GPU_DIRECT_LEGACY},
+          std::pair{RefOrbitCalc::PerturbationAlg::GPU, IDM_PERTURBATION_GPU}}) {
+        const auto *node = FindMenuNode(orbitMenu->kids, command);
+        ASSERT_TRUE(node && node->checkKind == FractalShark::CheckKind::Radio);
+        ASSERT_TRUE(node->radioGroup == FractalShark::RadioGroup::PerturbationMode);
+        ASSERT_TRUE(node->enableRule == FractalShark::Rule::EnableIfGpuActive);
+        fractal.SetPerturbationAlg(mode);
+        ASSERT_EQ(reference(), static_cast<uint32_t>(command));
+        ASSERT_EQ(nr(), static_cast<uint32_t>(IDM_NR_INNERLOOP_AUTO));
+        ASSERT_EQ(state.GetRadioSelection(FractalShark::RadioGroup::RenderAlgorithm), pixelAlgorithm);
+    }
     fractal.SetPerturbationAlg(RefOrbitCalc::PerturbationAlg::Auto);
     ASSERT_EQ(reference(), static_cast<uint32_t>(IDM_PERTURBATION_AUTO));
     ASSERT_EQ(nr(), static_cast<uint32_t>(IDM_NR_INNERLOOP_AUTO));

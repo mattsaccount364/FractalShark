@@ -155,9 +155,11 @@ at an even midpoint if any lower stored word is nonzero
 the omitted digits of that component during normalization, even
 on a step which would otherwise write only an active prefix.
 
-The probe barrier makes the provisional sample and the
-normalized digits visible. A designated warp tests the suffix
-before the next convolution or transform can replace the state.
+The leader and the warp that inspects the suffix are in the
+same block. In the shared-input Direct kernels a block barrier
+suffices to publish the provisional sample to that warp. The
+product barrier then orders its reads before normalization can
+replace the state. Legacy and NTT publish the sample grid-wide.
 In the transform loop the warp obtains the output index from the
 published count. A stopping probe has already counted its own sample.
 For direct paired output the warp explicitly splits the rounded
@@ -355,10 +357,32 @@ the half with \(i<j\), since
 \]
 Lane zero doubles the reduced off-diagonal sum and inserts the
 middle square once. For example, column 4 of a sufficiently long
-square is \(2x_0x_4+2x_1x_3+x_2^2\). The kernel interleaves
-components and enumerates column positions alternately from the
-low and high ends of a padded stream. All lanes participate in
-the reduction, including those with empty partial sums.
+square is \(2x_0x_4+2x_1x_3+x_2^2\). The kernel alternates column
+positions from the low and high ends of the padded stream. All lanes
+participate in the reduction, including those with empty partial sums.
+
+\paragraph{Sharing the factors of two products.}
+Direct Parallel interleaves a warp for \(X_k\) with a warp for
+\(Y_k\). The two warps can execute independently, which exposes
+more work on a short operand. They also read the same words.
+Direct Paired assigns both outputs to one warp. For \(i<j\), a
+lane already holds \(x_i,x_j,y_i,y_j\) in registers for the two
+squares. The same registers supply both terms of
+\[
+  H_k(x,y)=\sum_{\substack{i+j=k\\i<j}}(x_i y_j+x_j y_i)
+          +\sum_{\substack{i+j=k\\i=j}}x_i y_i .
+\]
+Lane zero includes the diagonal once, then doubles the whole
+cross-product for \(Y_k\). The square and cross-product orders
+therefore differ even though they use the same input words.
+
+Summed over all columns, the two squares read four words per
+off-diagonal pair and two per diagonal, or
+\(4\binom{m}{2}+2m=2m^2\) words. An independent cross-product
+reads another \(2m^2\). Pairing halves these logical input reads
+at the cost of a third live accumulator and half as many independent
+warps. Both layouts perform the same integer multiplications.
+The read count excludes staging, carry work and cache effects.
 
 There are at most \(m\) products in a column of each ordinary
 product. The absolute value of any combined stream coefficient in
@@ -473,12 +497,21 @@ window or prevent later rounding error in a long orbit.
 \subsubsection{One cooperative step and its publication}
 \label{subsec:gpu-direct-schedule}
 
-The input to step \(n+1\) must be the normalized result of step
-\(n\). The grid therefore shares a fixed sequence of phases within
-a launch (\cref{fig:gpu-direct-grid}). Each loop iteration captures
-its inputs into one of two alternating snapshots. The previous
-snapshot remains available until the next rendering probe has
-decided whether a full checkpoint is required.
+Every product warp needs the old \(z_n\). Waiting for a global
+copy before each multiplication would serialize otherwise independent
+blocks. Direct Parallel and Paired instead align the active \(x,y\)
+words in each block's shared memory. The two contiguous spans need
+\(8m\) bytes and fit in the carry buffer derived above. In a warp,
+increasing \(i\) and decreasing \(j\) each visit adjacent 32-bit
+words. The product barrier ends all reads of these spans before
+the carry blocks reuse the same bytes (\cref{fig:gpu-direct-grid}).
+
+The position, sign and zero flag of each component of \(c\) stay
+fixed throughout a launch. The host passes those uniform values as
+kernel arguments. The carry lanes read different digits of \(c\),
+so the digits remain in the session's device allocation. Each
+session can advance its own orbit without updating a shared
+constant symbol.
 
 \begin{figure}[!htbp]
 \centering
@@ -487,52 +520,81 @@ decided whether a full checkpoint is required.
                 align=center,minimum height=0.85cm,text width=8.1cm},
   sync/.style={draw=teal!70!black,very thick},
   note/.style={anchor=west,align=left,text width=3.6cm,font=\footnotesize}]
-  \node[stage] (capture) at (0,0) {Capture active words and origins\\
-    Render probe or Newton second derivative};
-  \node[stage] (products) at (0,-1.85) {One warp per signed column\\
+  \node[stage] (capture) at (0,0) {Stage active words in each block\\
+    Leader probes the current sample};
+  \node[stage] (products) at (0,-1.85) {Form real and imaginary columns\\
     Reduce partial products across 32 lanes};
   \node[stage] (carry) at (0,-3.70) {One block per output component\\
     Align, scan carry maps and normalize};
   \node[stage] (publish) at (0,-5.55) {Next active window or full checkpoint};
-  \foreach \a/\b/\y in {capture/products/-0.925,products/carry/-2.775,carry/publish/-4.625} {
+  \draw[->] (capture.south)--(products.north);
+  \node[note] at (4.25,-0.925) {Block synchronization};
+  \foreach \a/\b/\y in {products/carry/-2.775,carry/publish/-4.625} {
     \draw[->] (\a.south)--(\b.north);
     \draw[sync] (-4.1,\y)--(4.1,\y);
     \node[note,text=teal!55!black] at (4.25,\y) {Grid synchronization};
   }
   \node[note] at (4.25,0) {Leader and grid\\read the old state};
-  \node[note] at (4.25,-1.85) {Two or four streams\\of 96-bit columns};
+  \node[note] at (4.25,-1.85) {One or two warps\\per column position};
   \node[note] at (4.25,-3.70) {Radix \(2^{64}\) pairs\\and signed residuals};
   \node[note] at (4.25,-5.55) {Continue or end\\the chunk};
   \draw[->] (publish.west)--++(-0.53,0) |- (capture.west);
 \end{tikzpicture}
-\caption[Cooperative Direct Convolution schedule]{A continuing step
-uses three grid synchronization points. The loop on the left stays
-inside the launch. Separate exponents change the storage and alignment
-work within the same phases. A terminating render probe can leave
-after capture or replay the preceding product for a full checkpoint.}
+\caption[Cooperative Direct Convolution schedule]{An interior step of
+Direct Parallel or Paired. The first step replaces the block barrier
+with a grid barrier. The final step omits the last grid barrier because
+kernel completion orders the checkpoint read. A stopping probe after
+entry selects the preceding columns if a full checkpoint is needed.}
 \label{fig:gpu-direct-grid}
 \end{figure}
 
-\paragraph{Rendering.}
-The leader probes the current state before advancing it
-(\cref{sec:hp-periodicity}). The first grid barrier publishes the
-decision and completes capture. On a continuing step, the grid forms
-the columns, synchronizes, resolves the streams and synchronizes
-again. Intermediate steps usually write only \(w\) leading words.
+\paragraph{Publishing a step.}
+At chunk entry the grid waits for the first probe
+(\cref{sec:hp-periodicity}). An immediate stop needs no product.
+For later probes each block can start its columns after local
+staging. The grid meets after the products, publishing both the
+columns and the probe decision. Two blocks then normalize one
+component each. A second grid barrier makes both components visible
+to the next step. Intermediate steps usually write only \(w\) leading words.
 Binary64 publication can require the omitted suffix of an ambiguous
 component for the midpoint decision described in
 \cref{par:gpu-orbit-publication}. The final step of a chunk writes
 the full storage width.
 
-On an early stop the terminal sample has already been counted.
-If the current position came from a partial-width store within
-this chunk, the kernel replays the preceding product from its
-snapshot at the same input width, writing the complete checkpoint.
-The replay performs no second probe and credits no extra sample.
-At chunk entry the state is already complete.
+The four streams reserved for Newton hold two alternating pairs
+of render columns, each with its alignment metadata. A later stop
+discards one speculative product. If the current sample came from
+a partial store, the carry blocks normalize the preceding pair
+again at full storage width. No second convolution, probe or
+iteration credit is needed. At chunk entry the state is already complete.
+
+For \(N\) published samples the grid pays one entry barrier,
+\(N\) product barriers and \(N-1\) transitions, totaling \(2N\).
+An immediate stop pays just the entry barrier. Direct Legacy
+captures the digits globally before every product and also waits
+after the final normalization, for three barriers per completed
+advance. Legacy can repeat the preceding multiplication on a stop.
+
+\paragraph{Choosing a layout.}
+For each compiled kernel the host queries the number of 256-thread
+blocks that can reside together on one streaming multiprocessor
+at the requested shared-memory size. Multiplying by the device's
+processor count gives the cooperative grid capacity. The launch
+is capped at the blocks needed for \(2m+4\) padded positions.
+At least two blocks must fit to finish the two components.
+
+Let \(b\) denote the resulting block count for a layout and \(q\)
+its warps per position, two for Parallel and one for Paired.
+Only \(2m-1\) positions contain products. The estimate of useful
+resident warps is therefore \(\min(8b,q(2m-1))\). Auto selects
+Paired when it can occupy at least as many useful warps as Parallel.
+Otherwise it selects Parallel. The same width can favor Parallel
+on a larger GPU and Paired on a smaller one. The estimate describes
+available work, without predicting elapsed time or measuring contention.
 
 \paragraph{Newton.}
-The Newton loop advances to the requested endpoint. Its leader
+The Newton loop retains a global capture barrier before every
+product and advances to the requested endpoint. Its leader
 updates the auxiliary second derivative from the old state, while
 the grid captures the orbit and first derivative. Four blocks
 finish the four high-precision components after the product phase.
@@ -976,7 +1038,7 @@ Because
 the field contains power-of-two roots through order~$2^{32}$, comfortably
 beyond the engine's $2^{25}$ workspace ceiling.  The setup kernel derives the
 forward and inverse stage roots, fills the twiddle tables, computes the inverse
-length, and marks each generated plan valid.  \code{ReferencePreparedTables}
+length, and marks each generated plan valid.  \code{HpShark::NTT::\allowbreak ReferencePreparedTables}
 owns these tables and the spectra, limb, magnitude, and carry workspaces.  The
 tables are reused across all iterations and chunk invocations of a session.
 
@@ -1403,13 +1465,13 @@ The expensive tables and buffers are useful for many iterations, while the
 orbit state belongs to one calculation.  Setup and execution therefore have
 separate lifetimes.  The host selects a generated
 storage family, chooses the active limb count, and constructs
-\code{ReferencePreparedTables}.  Setup allocates one contiguous workspace,
+\code{HpShark::NTT::\allowbreak ReferencePreparedTables}.  Setup allocates one contiguous workspace,
 assigns its spectrum and scratch regions, prepares plan descriptors from the
 selected minimum through the selected maximum stage (stage~25 by default),
 and launches the setup kernel to
 generate their roots and twiddles.
 
-\code{GpuOrbitSession} then owns the result descriptor and the CUDA stream for
+\code{HpShark::NTT::\allowbreak GpuOrbitSession} then owns the result descriptor and the CUDA stream for
 one reference calculation.  Repeated \code{InvokeChunk} calls launch the
 persistent recurrence for a requested number of iterations.  The production
 callers limit each request to \code{MaxOutputIters}=1024 iterations, matching
@@ -1417,7 +1479,7 @@ the orbit-output capacity. \code{InvokeChunk} forwards the requested count.
 The chunk limit bounds host transfer size and creates regular opportunities for cancellation and progress
 handling without introducing a kernel launch for every recurrence.
 
-Inside a launch, \code{HpSharkReferenceGpuLoop} obtains a cooperative
+Inside a launch, \code{HpShark::NTT::HpSharkReferenceGpuLoop} obtains a cooperative
 \code{grid\_group}.  Grid synchronization is required because a large NTT stage
 can exchange data produced by different blocks.  A cooperative launch also
 constrains the grid to blocks that can be resident together; launch selection
@@ -1428,7 +1490,9 @@ remove the cost of the necessary barriers.
 
 Rendering and refinement have independent cooperative loops, transform
 schedules, carry pipelines, plan slots, and device descriptors. Both use
-the field, twiddle and tile operations in \code{OrbitArithmetic\_cu.h}.
+the field, twiddle, and tile operations in \code{HpShark::NTT}
+from \code{OrbitArithmetic\_cu.h}. Shared endpoint operations reside
+in \code{OrbitRecurrence\_cu.h} under \code{HpShark::OrbitArithmetic}.
 The renderer advances two state streams. Its HDR derivative supplies
 the periodicity probe. The Newton loop advances four streams and reads
 the old state and slope for the curvature recurrence before publishing
@@ -1528,15 +1592,19 @@ ones.
 
 The portable menus label the transform choice \emph{GPU NTT}.
 The CLI spelling for a forced transform is \code{GPU}, and
-\code{GPUDirect} selects direct convolution. Automatic dispatch
-uses the rule in \cref{subsec:gpu-product-routing}.
+\code{GPUDirect} selects direct convolution with automatic layout
+selection. \Cref{tab:reference-backends} lists the three forced
+layouts. Automatic dispatch uses the product rule in
+\cref{subsec:gpu-product-routing} and the device capacity test in
+\cref{subsec:gpu-direct-schedule}.
 Direct rendering and Newton use specializations of
-\code{HpShark::Columns::Session}. NTT reference rendering uses
-\code{GpuOrbitSession}. The Feature Finder calls
-\code{EvaluateCriticalOrbitAnd\allowbreak Derivs\_\allowbreak GPU} through
+\code{HpShark::DirectConvolution::Session}. NTT reference rendering uses
+\code{HpShark::NTT::\allowbreak GpuOrbitSession}. The Feature Finder calls
+\code{HpShark::\allowbreak EvaluateCriticalOrbitAnd\allowbreak Derivs\_\allowbreak GPU} through
 \code{OrbitEndpoint\allowbreak Evaluator}.  The CUDA test harness retains
 \code{Operator::\allowbreak ReferenceOrbit2} only as the established correctness-test
-identity. NTT reference setup, execution, and shutdown use the unnumbered
+identity. Within \code{HpShark::NTT}, reference setup, execution,
+and shutdown use the
 \code{PrepareHpShark\allowbreak ReferenceTables},
 \code{InvokeHpShark\allowbreak ReferenceKernel}, and
 \code{ShutdownHpShark\allowbreak ReferenceKernel} interfaces.

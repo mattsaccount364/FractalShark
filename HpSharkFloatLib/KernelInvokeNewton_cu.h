@@ -1,7 +1,7 @@
 #pragma once
 
-#include "ColumnSession.h"
 #include "ConsoleLog.h"
+#include "DirectConvolutionSession.h"
 #include "Exceptions.h"
 #include "HpSharkFloat.h"
 #include "KernelInvokeInternal.h"
@@ -42,6 +42,7 @@ public:
     }
 };
 
+namespace NTT {
 template <class SharkFloatParams>
 GpuNewtonSession<SharkFloatParams>::GpuNewtonSession(
     const LaunchParams &launchParams,
@@ -59,12 +60,12 @@ GpuNewtonSession<SharkFloatParams>::GpuNewtonSession(
 
     // Allocate the globally shared debug/checksum scratch used by the Newton kernel.
     constexpr size_t BytesToAllocate = HpShark::AdditionalUInt64Global * sizeof(uint64_t);
-    auto debugStorage = ReferenceSetupDetail::AllocateDevice<uint64_t>(
+    auto debugStorage = HpShark::OrbitArithmetic::AllocateDevice<uint64_t>(
         BytesToAllocate, "cudaMalloc(Newton debug storage)");
     combo->DeviceDebugStorage = debugStorage.get();
     constexpr int InitialByte = HpShark::TestInitCudaMemory ? 0xCD : 0;
-    ReferenceSetupDetail::CheckCuda(cudaMemset(debugStorage.get(), InitialByte, BytesToAllocate),
-                                    "cudaMemset(Newton debug storage)");
+    HpShark::OrbitArithmetic::CheckCuda(cudaMemset(debugStorage.get(), InitialByte, BytesToAllocate),
+                                        "cudaMemset(Newton debug storage)");
 
     // Host only
     combo->KernelArgs[0] = (void *)&combo->DeviceResults;
@@ -77,24 +78,25 @@ GpuNewtonSession<SharkFloatParams>::GpuNewtonSession(
         nullptr, destroyStream);
     if constexpr (HpShark::CustomStream) {
         cudaStream_t stream = nullptr;
-        ReferenceSetupDetail::CheckCuda(cudaStreamCreate(&stream), "cudaStreamCreate(Newton)");
+        HpShark::OrbitArithmetic::CheckCuda(cudaStreamCreate(&stream), "cudaStreamCreate(Newton)");
         ownedStream.reset(stream);
     }
     combo->Stream = reinterpret_cast<uintptr_t>(ownedStream.get());
 
-    auto deviceResults = ReferenceSetupDetail::AllocateDevice<HpSharkNewtonResults<SharkFloatParams>>(
-        sizeof(*combo), "cudaMalloc(Newton results)");
+    auto deviceResults =
+        HpShark::OrbitArithmetic::AllocateDevice<HpSharkNewtonResults<SharkFloatParams>>(
+            sizeof(*combo), "cudaMalloc(Newton results)");
     combo->DeviceResults = deviceResults.get();
-    ReferenceSetupDetail::CheckCuda(
+    HpShark::OrbitArithmetic::CheckCuda(
         cudaMemcpy(deviceResults.get(), combo.get(), sizeof(*combo), cudaMemcpyHostToDevice),
         "cudaMemcpy(initial Newton results H2D)");
 
     if constexpr (HpShark::CustomStream) {
         cudaDeviceProp prop{};
         int deviceId = 0;
-        ReferenceSetupDetail::CheckCuda(cudaGetDevice(&deviceId), "cudaGetDevice(Newton)");
-        ReferenceSetupDetail::CheckCuda(cudaGetDeviceProperties(&prop, deviceId),
-                                        "cudaGetDeviceProperties(Newton)");
+        HpShark::OrbitArithmetic::CheckCuda(cudaGetDevice(&deviceId), "cudaGetDevice(Newton)");
+        HpShark::OrbitArithmetic::CheckCuda(cudaGetDeviceProperties(&prop, deviceId),
+                                            "cudaGetDeviceProperties(Newton)");
         // Set L2 persisting cache to cover our actual working set, not the full L2.
         const size_t workingSetBytes = sizeof(HpSharkNewtonResults<SharkFloatParams>) + BytesToAllocate;
         const size_t persistingSize =
@@ -155,7 +157,7 @@ GpuNewtonSession<P>::Advance(uint64_t count)
     auto *device = state.DeviceResults;
     auto *measurements = m_Launch.Measurements;
     NewtonObservationTimer timer{measurements};
-    ReferenceSetupDetail::CheckCuda(
+    HpShark::OrbitArithmetic::CheckCuda(
         cudaMemcpy(&device->MaxRuntimeIters, &count, sizeof(count), cudaMemcpyHostToDevice),
         "cudaMemcpy(Newton iteration limit)");
     if (measurements)
@@ -168,17 +170,17 @@ GpuNewtonSession<P>::Advance(uint64_t count)
     }
     // Unobserved chunks keep all large operands resident. Never advance past
     // an unsupported plan, including a failure partway through a chunk.
-    ReferenceSetupDetail::CheckCuda(cudaMemcpy(&state.OutputIterCount,
-                                               &device->OutputIterCount,
-                                               sizeof(state.OutputIterCount),
-                                               cudaMemcpyDeviceToHost),
-                                    "cudaMemcpy(Newton progress)");
+    HpShark::OrbitArithmetic::CheckCuda(cudaMemcpy(&state.OutputIterCount,
+                                                   &device->OutputIterCount,
+                                                   sizeof(state.OutputIterCount),
+                                                   cudaMemcpyDeviceToHost),
+                                        "cudaMemcpy(Newton progress)");
     if (measurements)
         measurements->ProgressNs += timer.LapNs();
     if (state.OutputIterCount == count)
         return true;
 
-    ReferenceSetupDetail::CheckCuda(
+    HpShark::OrbitArithmetic::CheckCuda(
         cudaMemcpy(&state.Status, &device->Status, sizeof(state.Status), cudaMemcpyDeviceToHost),
         "cudaMemcpy(Newton plan failure)");
     const char *reason = "unexpected progress";
@@ -212,7 +214,7 @@ GpuNewtonSession<P>::Publish()
     // The endpoint, its two derivatives and progress form one coherent snapshot.
     const size_t bytes =
         reinterpret_cast<uintptr_t>(&state.Workspace) - reinterpret_cast<uintptr_t>(&state.ZReal);
-    ReferenceSetupDetail::CheckCuda(
+    HpShark::OrbitArithmetic::CheckCuda(
         cudaMemcpy(&state.ZReal, &state.DeviceResults->ZReal, bytes, cudaMemcpyDeviceToHost),
         "cudaMemcpy(Newton endpoint)");
 }
@@ -225,6 +227,8 @@ GpuNewtonSession<P>::InvokeChunk(uint64_t count)
         throw FractalSharkSeriousException("Incomplete Newton diagnostic chunk");
     Publish();
 }
+
+} // namespace NTT
 
 // Both arithmetic engines use the same positive-resume, progress,
 // cancellation and publication protocol. At iteration zero the session's
@@ -318,21 +322,22 @@ RunNewtonSession(Session &session,
 
 template <class SharkFloatParams>
 uint64_t
-EvaluateCriticalOrbitAndDerivs_GPU(const mpf_t cReal,
-                                   const mpf_t cImag,
-                                   uint64_t period,
-                                   mpf_t outZReal,
-                                   mpf_t outZImag,
-                                   mpf_t outDzdcReal,
-                                   mpf_t outDzdcImag,
-                                   HDRFloat<double> &outD2Real,
-                                   HDRFloat<double> &outD2Imag,
-                                   const HpShark::LaunchParams &externalLaunchParams,
-                                   ReferencePreparedTables<SharkFloatParams> *preparedTables,
-                                   uint64_t startIter,
-                                   bool (*shouldAbort)(),
-                                   void (*onProgress)(uint64_t, void *),
-                                   void *progressContext)
+EvaluateCriticalOrbitAndDerivs_GPU(
+    const mpf_t cReal,
+    const mpf_t cImag,
+    uint64_t period,
+    mpf_t outZReal,
+    mpf_t outZImag,
+    mpf_t outDzdcReal,
+    mpf_t outDzdcImag,
+    HDRFloat<double> &outD2Real,
+    HDRFloat<double> &outD2Imag,
+    const HpShark::LaunchParams &externalLaunchParams,
+    HpShark::NTT::ReferencePreparedTables<SharkFloatParams> *preparedTables,
+    uint64_t startIter,
+    bool (*shouldAbort)(),
+    void (*onProgress)(uint64_t, void *),
+    void *progressContext)
 {
     if (startIter > period)
         return startIter;
@@ -344,13 +349,14 @@ EvaluateCriticalOrbitAndDerivs_GPU(const mpf_t cReal,
     hpCR->MpfToHpGpu(*reinterpret_cast<const mpf_t *>(&cReal[0]), InjectNoiseInLowOrder::Disable);
     hpCI->MpfToHpGpu(*reinterpret_cast<const mpf_t *>(&cImag[0]), InjectNoiseInLowOrder::Disable);
 
-    std::unique_ptr<ReferencePreparedTables<SharkFloatParams>> ownedPreparedTables;
+    std::unique_ptr<HpShark::NTT::ReferencePreparedTables<SharkFloatParams>> ownedPreparedTables;
     if (preparedTables == nullptr) {
-        ownedPreparedTables = PrepareHpSharkReferenceTables<SharkFloatParams>(
+        ownedPreparedTables = HpShark::NTT::PrepareHpSharkReferenceTables<SharkFloatParams>(
             externalLaunchParams, *hpCR, *hpCI, SharkFloatParams::GlobalNumUint32);
         preparedTables = ownedPreparedTables.get();
     }
-    GpuNewtonSession<SharkFloatParams> session(externalLaunchParams, *hpCR, *hpCI, *preparedTables);
+    HpShark::NTT::GpuNewtonSession<SharkFloatParams> session(
+        externalLaunchParams, *hpCR, *hpCI, *preparedTables);
     return RunNewtonSession<SharkFloatParams>(session,
                                               sessionTimer,
                                               measurements,
@@ -397,25 +403,26 @@ EvaluateCriticalOrbitAndDerivs_GPU(const mpf_t cReal,
         uint32_t Limbs{};
         int32_t Blocks{};
         int32_t Threads{};
-        std::unique_ptr<ReferencePreparedTables<SharkFloatParams>> Prepared;
+        std::unique_ptr<HpShark::NTT::ReferencePreparedTables<SharkFloatParams>> Prepared;
     };
     auto *owner = externalLaunchParams.Refinement;
     auto *entry = owner ? dynamic_cast<Owned *>(owner->Prepared.get()) : nullptr;
     int device = 0;
     if (owner)
-        ReferenceSetupDetail::CheckCuda(cudaGetDevice(&device), "cudaGetDevice(Newton)");
+        HpShark::OrbitArithmetic::CheckCuda(cudaGetDevice(&device), "cudaGetDevice(Newton)");
     const bool reusable = entry && entry->Device == device && entry->Limbs == actualPrecisionLimbs &&
                           entry->Blocks == externalLaunchParams.NumBlocks &&
                           entry->Threads == externalLaunchParams.ThreadsPerBlock;
-    if constexpr (SharkFloatParams::GlobalNumUint32 <= Columns::MaxActive) {
-        const auto plan = Columns::Session<SharkFloatParams>::Select(
+    if constexpr (SharkFloatParams::GlobalNumUint32 <= DirectConvolution::MaxActive) {
+        const auto plan = DirectConvolution::Session<SharkFloatParams>::Select(
             actualPrecisionLimbs,
             period - startIter,
             reusable ? OrbitTables::Reuse : OrbitTables::Fresh,
-            externalLaunchParams.Arithmetic);
+            externalLaunchParams.Arithmetic,
+            DirectConvolution::DirectLayout::Automatic);
         if (plan.Blocks) {
             if (measurements) {
-                measurements->Arithmetic = Columns::Product::Complete;
+                measurements->Arithmetic = OrbitProduct::Complete;
                 measurements->TablesNs += tableTimer.LapNs();
             }
             NewtonObservationTimer sessionTimer{measurements};
@@ -423,7 +430,7 @@ EvaluateCriticalOrbitAndDerivs_GPU(const mpf_t cReal,
             auto imag = std::make_unique<HpSharkFloat<SharkFloatParams>>();
             real->MpfToHpGpu(*reinterpret_cast<const mpf_t *>(cReal), InjectNoiseInLowOrder::Disable);
             imag->MpfToHpGpu(*reinterpret_cast<const mpf_t *>(cImag), InjectNoiseInLowOrder::Disable);
-            Columns::Session<SharkFloatParams> session(
+            DirectConvolution::Session<SharkFloatParams> session(
                 externalLaunchParams, typename SharkFloatParams::Float{}, *real, *imag, plan);
             return RunNewtonSession<SharkFloatParams>(session,
                                                       sessionTimer,
@@ -440,13 +447,13 @@ EvaluateCriticalOrbitAndDerivs_GPU(const mpf_t cReal,
                                                       onProgress,
                                                       progressContext);
         }
-    } else if (externalLaunchParams.Arithmetic == Columns::Product::Complete) {
+    } else if (externalLaunchParams.Arithmetic == OrbitProduct::Complete) {
         throw FractalSharkSeriousException("GPU Direct Newton pass exceeds 4096 limbs.");
     }
-    std::unique_ptr<ReferencePreparedTables<SharkFloatParams>> fresh;
-    ReferencePreparedTables<SharkFloatParams> *prepared = nullptr;
+    std::unique_ptr<HpShark::NTT::ReferencePreparedTables<SharkFloatParams>> fresh;
+    HpShark::NTT::ReferencePreparedTables<SharkFloatParams> *prepared = nullptr;
     if (!externalLaunchParams.Refinement) {
-        fresh = PrepareHpSharkReferenceTables<SharkFloatParams>(
+        fresh = HpShark::NTT::PrepareHpSharkReferenceTables<SharkFloatParams>(
             externalLaunchParams, cReal, cImag, actualPrecisionLimbs);
         prepared = fresh.get();
     } else {
@@ -459,7 +466,7 @@ EvaluateCriticalOrbitAndDerivs_GPU(const mpf_t cReal,
             next->Limbs = actualPrecisionLimbs;
             next->Blocks = externalLaunchParams.NumBlocks;
             next->Threads = externalLaunchParams.ThreadsPerBlock;
-            next->Prepared = PrepareHpSharkReferenceTables<SharkFloatParams>(
+            next->Prepared = HpShark::NTT::PrepareHpSharkReferenceTables<SharkFloatParams>(
                 externalLaunchParams, cReal, cImag, actualPrecisionLimbs);
             entry = next.get();
             owner->Prepared = std::move(next);
@@ -469,7 +476,7 @@ EvaluateCriticalOrbitAndDerivs_GPU(const mpf_t cReal,
         prepared = entry->Prepared.get();
     }
     if (measurements) {
-        measurements->Arithmetic = Columns::Product::Transform;
+        measurements->Arithmetic = OrbitProduct::Transform;
         measurements->TablesNs += tableTimer.LapNs();
     }
     return EvaluateCriticalOrbitAndDerivs_GPU<SharkFloatParams>(cReal,

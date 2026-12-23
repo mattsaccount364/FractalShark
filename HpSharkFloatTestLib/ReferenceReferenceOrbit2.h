@@ -3,7 +3,7 @@
 #include "ReferenceOrbitResult.h"
 #include "TestParams.h"
 
-namespace HpShark {
+namespace HpShark::NTT {
 template <class SharkFloatParams> class ReferencePreparedTables;
 }
 
@@ -16,7 +16,7 @@ std::unique_ptr<ReferenceOrbitResult<SharkFloatParams>> ReferenceOrbit2Helper(
     uint64_t maxIters,
     uint32_t actualPrecisionLimbs,
     DebugHostCombo<SharkFloatParams> &debugHostCombo,
-    HpShark::ReferencePreparedTables<SharkFloatParams> *preparedTables,
+    HpShark::NTT::ReferencePreparedTables<SharkFloatParams> *preparedTables,
     HpShark::TestParams::VerboseMode verboseMode);
 
 template <class SharkFloatParams>
@@ -31,5 +31,5 @@ void EvaluateOrbitAndDerivative2(const HpSharkFloat<SharkFloatParams> *cReal,
                                  typename SharkFloatParams::Float *outD2Imag,
                                  uint32_t actualPrecisionLimbs,
                                  DebugHostCombo<SharkFloatParams> &debugHostCombo,
-                                 HpShark::ReferencePreparedTables<SharkFloatParams> *preparedTables,
+                                 HpShark::NTT::ReferencePreparedTables<SharkFloatParams> *preparedTables,
                                  HpShark::TestParams::VerboseMode verboseMode);

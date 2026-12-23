@@ -88,7 +88,7 @@ add_executable(FractalSharkCudaTest
     TestLAUpload.cu
     TestLAPair.cu
     LAWideStudy.cpp
-    TestOrbitColumns.cu
+    TestDirectConvolution.cu
     ReferencePackingStudy.h
     ReferencePackingStudy.cu
     LAStudy.h

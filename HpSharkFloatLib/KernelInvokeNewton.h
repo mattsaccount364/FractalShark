@@ -5,6 +5,7 @@
 #include <memory>
 
 namespace HpShark {
+namespace NTT {
 template <class P> class ReferencePreparedTables;
 
 // One session owns one numerical trajectory. Its prepared tables belong to
@@ -33,22 +34,25 @@ public:
     void Publish();
 };
 
+} // namespace NTT
+
 template <class SharkFloatParams>
-uint64_t EvaluateCriticalOrbitAndDerivs_GPU(const mpf_t cReal,
-                                            const mpf_t cImag,
-                                            uint64_t period,
-                                            mpf_t outZReal,
-                                            mpf_t outZImag,
-                                            mpf_t outDzdcReal,
-                                            mpf_t outDzdcImag,
-                                            HDRFloat<double> &outD2Real,
-                                            HDRFloat<double> &outD2Imag,
-                                            const HpShark::LaunchParams &externalLaunchParams,
-                                            ReferencePreparedTables<SharkFloatParams> *preparedTables,
-                                            uint64_t startIter,
-                                            bool (*shouldAbort)(),
-                                            void (*onProgress)(uint64_t, void *),
-                                            void *progressContext);
+uint64_t EvaluateCriticalOrbitAndDerivs_GPU(
+    const mpf_t cReal,
+    const mpf_t cImag,
+    uint64_t period,
+    mpf_t outZReal,
+    mpf_t outZImag,
+    mpf_t outDzdcReal,
+    mpf_t outDzdcImag,
+    HDRFloat<double> &outD2Real,
+    HDRFloat<double> &outD2Imag,
+    const HpShark::LaunchParams &externalLaunchParams,
+    HpShark::NTT::ReferencePreparedTables<SharkFloatParams> *preparedTables,
+    uint64_t startIter,
+    bool (*shouldAbort)(),
+    void (*onProgress)(uint64_t, void *),
+    void *progressContext);
 
 template <class SharkFloatParams>
 uint64_t EvaluateCriticalOrbitAndDerivs_GPU(const mpf_t cReal,

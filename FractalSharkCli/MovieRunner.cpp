@@ -3,6 +3,7 @@
 #include "ConsoleLog.h"
 #include "MovieRunner.h"
 #include "MovieVideo.h"
+#include "RefOrbitBackendPolicy.h"
 
 #include <algorithm>
 #include <atomic>
@@ -171,8 +172,7 @@ RunMovieJob(MovieJob &job,
                                  config.WideToDeep);
     fractal.SetResultsAutosave(AddPointOptions::EnableWithSave);
     // Explicit MT9 selection clears the loader's initial reference cache.
-    if (target.Perturbation == RefOrbitCalc::PerturbationAlg::MTPeriodicity9Karatsuba ||
-        target.Perturbation == RefOrbitCalc::PerturbationAlg::MTPeriodicity9KaratsubaDynamicPrecision) {
+    if (target.Perturbation && FractalShark::RefOrbitBackendPolicy::IsMt9(*target.Perturbation)) {
         fractal.LoadPerturbationOrbits();
     }
 

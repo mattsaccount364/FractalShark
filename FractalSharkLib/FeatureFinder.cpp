@@ -6,8 +6,8 @@
 #include "stdafx.h"
 
 #include "AbortMonitor.h"
-#include "ColumnSession.h"
 #include "ConsoleLog.h"
+#include "DirectConvolutionSession.h"
 #include "Environment.h"
 #include "Exceptions.h"
 #include "FeatureFinder.h"
@@ -58,7 +58,7 @@ FractalShark::Newton::SelectBackend(uint64_t period,
     constexpr uint64_t minimumPairs = 32'000'000;
     constexpr uint64_t wordBits = 32;
     const uint64_t words = bits / wordBits + (bits % wordBits != 0);
-    if (gpuAvailable && words >= minGpuWords && words <= MaxSupportedLimbCount &&
+    if (gpuAvailable && words >= minGpuWords && words <= HpShark::MaxSupportedLimbCount &&
         period > (minimumPairs - 1) / (words * words))
         return NRInnerLoopBackend::GPU;
 
@@ -777,7 +777,7 @@ static mp_bitcnt_t
 GuardedPolishBits(mp_bitcnt_t bits, bool gpu)
 {
     const mp_bitcnt_t ceiling =
-        gpu ? MaxSupportedLimbCount * 32 : (std::numeric_limits<mp_bitcnt_t>::max)();
+        gpu ? HpShark::MaxSupportedLimbCount * 32 : (std::numeric_limits<mp_bitcnt_t>::max)();
     return bits <= ceiling - FinalGuardBits ? bits + FinalGuardBits : bits;
 }
 
@@ -2554,7 +2554,7 @@ FeatureFinder<IterType, T, PExtras>::RefinePeriodicPoint_HighPrecision(
     // Reserve the guard words of the final orbit before opening a
     // checkpoint. A forced direct solve must never change arithmetic.
     constexpr uint64_t guardWords = 4;
-    constexpr uint64_t maxDirectBits = (HpShark::Columns::MaxActive - guardWords) * 32;
+    constexpr uint64_t maxDirectBits = (HpShark::DirectConvolution::MaxActive - guardWords) * 32;
     if (backend == NRInnerLoopBackend::GpuDirect && cand->mpfPrecBits > maxDirectBits) {
         FractalSharkLog::LogLine(__FILE__, __LINE__)
             << "GPU Direct refinement supports up to " << maxDirectBits

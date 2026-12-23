@@ -7,7 +7,9 @@
 template <class SharkFloatParams> struct DebugHostCombo;
 template <class SharkFloatParams> struct HpSharkFloat;
 
+namespace HpShark {
 enum class PeriodicityResult;
+}
 
 template <class SharkFloatParams> struct NewtonRaphsonResult {
     HpSharkFloat<SharkFloatParams> RefinedCReal;
@@ -19,7 +21,7 @@ template <class SharkFloatParams> struct NewtonRaphsonResult {
 template <class SharkFloatParams> struct ReferenceOrbitResult {
     std::vector<typename SharkFloatParams::ReferenceIterT> Orbit;
     uint64_t IterationsExecuted;
-    PeriodicityResult PeriodResult;
+    HpShark::PeriodicityResult PeriodResult;
     HpSharkFloat<SharkFloatParams> FinalZReal;
     HpSharkFloat<SharkFloatParams> FinalZImag;
 };

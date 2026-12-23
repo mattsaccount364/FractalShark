@@ -3,19 +3,19 @@
 \label{sec:bilinear-approx}
 \label{sec:approx-accel}
 
-Perturbation theory (\cref{sec:perturbation-concept}) reduces the
-precision required for per-pixel iteration, but it does not reduce the
-\emph{number} of iterations: a pixel that does not escape still executes
-the recurrence up to the requested limit~$n_{\max}$. At deep zooms that
-limit can reach billions, and the work is repeated for every pixel.
-The stored reference orbit has its own length~$n_{\mathrm{ref}}$;
-rebasing permits evaluation to continue beyond that length. Neither
-quantity is necessarily the orbit's period~$p$.
+An inexpensive update can still dominate a render if every sample
+must execute it many times. Even with a cached reference,
+perturbation alone (\cref{sec:perturb-only}) visits every intermediate
+state up to escape or the limit \(n_{\max}\). Rebasing can extend
+that work well beyond the stored reference length \(n_{\mathrm{ref}}\).
+Both lengths can differ from the period \(p\).
 
-A block map precomputes the reference-dependent part of a sequence of
-updates. At evaluation time the pixel supplies its incoming deviation
-and parameter offset. Two families of maps retain this mixed-precision
-organization.
+A block map replaces a sequence of updates and reference reads with
+one lookup, a validity check and an evaluation. The coefficients
+depend on the reference, so all samples can share the cost of
+building them. Each sample supplies its incoming deviation and
+parameter offset. Two families of maps make different choices about
+where a block can start and how much arithmetic to retain.
 \begin{itemize}
 \item BLA~v1 \cite{Imagina,Thompson2023BLA} composes linear maps on
       a binary hierarchy (\cref{fig:bla-v1-hierarchy}). The CPU and

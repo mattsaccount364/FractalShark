@@ -1,13 +1,16 @@
 \section{Notation}
 \label{sec:notation}
 
-Three indices describe the progress of a sample. The recurrence has
-advanced $n$ times, the current reference sample has index $r$, and
-a proposed approximation spans $\ell$ updates. Initially $r=n$.
-After a rebase, the same state can have $r=0$ and $n>0$. An accepted
-block advances the underlying orbit by $\ell$ even when evaluating
-that block requires only a few arithmetic operations. The count written
-by a kernel also depends on when the bailout test occurs.
+Two renderers can report the same iteration count after doing very
+different amounts of work. To compare them, let \(n\) count the
+updates completed for a sample, \(r\) index the reference value
+used to represent it, and \(\ell\) denote the length of a proposed
+jump. A scalar step advances \(n\) by one. Evaluating one accepted
+block advances it by \(\ell\). A rejected block costs work while
+leaving \(n\) unchanged. Initially \(r=n\), but after a rebase the
+same state can have \(r=0\) and \(n>0\). The count finally written by
+a kernel also depends on when it tests for escape
+(\cref{sec:mandelbrot-intro}).
 
 The tables give the common notation first and identify local conventions.
 Each algorithm introduces its symbols where they enter the calculation.

@@ -1,15 +1,19 @@
 \section{Formal Verification of Feature Finder}
 \label{sec:feature-finder-proofs}
 
-The computation now branches from the same reference jet as
-\cref{subsec:reference-consumer-chain}. An escape count alone
-contains no information about the derivative of the endpoint.
-Feature Finder searches for parameters at which the critical orbit
-returns to zero, as in \cref{sec:feature-finder}. A small near-return
-measurement gives a candidate period. Certification requires computing
-the indicated endpoint and showing that an exact return exists with no
-shorter period. The endpoint arithmetic and the existence argument have
-different hypotheses.
+For a candidate period \(p\), another Newton correction can cost
+a full pass through \(p\) orbit updates. Feature Finder can save
+work by resuming from a checkpoint, adjusting derivative precision
+or stopping when the estimated correction is small
+(\cref{sec:feature-finder}). Each choice affects the evidence for
+the reported center.
+
+The first task is to bound the endpoint and derivatives used in
+the correction, starting from the reference data of
+\cref{subsec:reference-consumer-chain}. A small correction alone
+does not prove that an exact return exists nearby. Even an exact
+return at \(p\) can have a smaller least period. The final
+arguments give conditions for each stronger conclusion.
 
 \subsection{Endpoint values, derivatives, and checkpoints}
 \label{subsec:proof-feature-endpoint}
@@ -117,8 +121,46 @@ and a per-step error at most \(\eta\), the recurrence
 \(E_{j+1}\le\lambda E_j+\eta\) bounds the error after correction
 \(j+1\). Summing the geometric contributions bounds the limiting
 allowance by \(\eta/(1-\lambda)\). Here \(E_j\) is the parameter
-error bound after correction \(j\). This explains why increasing
-the correction count alone can leave an arithmetic error floor.
+error bound after correction \(j\). Increasing the correction
+count alone can therefore leave an arithmetic error floor.
+
+\subsection{What the interactive stopping rule guarantees}
+\label{subsec:proof-interactive-newton}
+
+A full endpoint evaluation costs \(p\) orbit updates. The interactive
+solver limits the number of evaluations even when the corrections
+fail to contract. For a target coordinate precision of \(P_c\) bits,
+\code{NewtonResume.floor} checks the slope request in
+\eqref{eq:ff-deriv-prec}. Before the coordinate caps, the request is
+at least \(\lfloor\max(0,P_c-224)/4\rfloor\) bits.
+The requested width alone gives no bound on a particular slope error.
+
+A fresh solve permits 32 main steps and one terminal Newton correction.
+The CPU forecast can request \(P_c+128\) bits for the upcoming endpoint.
+If its measured error passes the guard, the correction uses that
+endpoint directly. Otherwise the main step can use the same evaluation
+(\cref{subsec:ff-mixed-prec}). Under the endpoint and disk checks,
+\code{InteractiveNewton.Probe.one\_correction} guarantees at most one
+terminal correction even for an inaccurate forecast. An accepted
+correction starts and ends inside the search disk.
+
+On resume, \code{InteractiveNewton.restored\_jet} requires the saved
+value and both derivatives to match the same parameter and positive
+index from \cref{subsec:proof-feature-endpoint}. A zero index starts
+fresh. Decimal conversion can change the low words, so the prefix
+identity alone cannot guarantee bitwise replay. For a completed
+checkpoint with computed residual \(f\) and slope \(d\ne0\),
+\code{InteractiveNewton.completed} gives
+\[
+  |f/d|^2\,2^{2P_c}\le1
+  \quad\Longleftrightarrow\quad |f|\le |d|\,2^{-P_c}.
+\]
+The test bounds a computed step. To bound the deviation of the stored
+coordinate from an ideal Newton update, the quotient error from
+\eqref{eq:proof-feature-quotient}, subtraction error and final copy
+error must all be included. Their sum suffices by the triangle
+inequality. Convergence and the least period still require separate
+evidence.
 
 \subsection{Certifying a center and its least period}
 \label{subsec:proof-feature-center}
@@ -152,3 +194,36 @@ The rational period-three bracket in
 \cref{subsec:reference-orbit-proof-gpu-trace} illustrates a separate
 certificate on the real axis. The GPU near-return test supplies
 candidate indices for this process.
+
+\subsection{Checking the coordinate returned to the caller}
+\label{subsec:proof-stored-correction}
+
+A proposed correction may lose low bits when copied into an MPIR
+destination. The independent test verifier therefore reads back the
+stored parameter \(y\). Let \(s\) be the original seed, \(D_0\) the
+requested squared search radius, and \(\varepsilon=2^{-b}\) the
+requested absolute accuracy in parameter units for \(b\) bits.
+The verifier can round the outer radius \(R\) upward to exclude
+competing roots. To place a root within the original search region
+it also requires
+\[
+  \bigl(U(y-s)+\varepsilon\bigr)^2\le D_0\le R^2 ,
+\]
+where \(U\) bounds the complex magnitude from above. A root within
+\(\varepsilon\) of \(y\) then lies within \(\sqrt{D_0}\) of \(s\)
+by the triangle inequality. Using only the enlarged disk could
+admit a root outside the requested region.
+
+With valid outward enclosures, the contraction and divisor exclusions
+of \cref{subsec:proof-feature-center}, and a positive lower bound on
+\(|F'(y)|\), the successful checks in \code{StoredCorrection.sound}
+establish a unique root \(c_*\) of \(F=z_p\) in the requested disk,
+of least period \(p\), with
+\[
+    |y-c_*|\le\varepsilon,\qquad |F(y)/F'(y)|\le\varepsilon .
+\]
+Consequently two certified runs with the same seed, squared radius
+and period identify the same root. Their returned coordinates differ
+by at most the sum of their tolerances (\code{StoredCorrection.agreement}).
+The interactive path uses the numerical stopping rule in
+\cref{subsec:proof-interactive-newton} without this independent scan.

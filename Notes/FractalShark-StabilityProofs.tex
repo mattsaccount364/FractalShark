@@ -1,11 +1,17 @@
 \section{Numerical stability and spatial interpretation}
 \label{sec:proof-stability}
 
-A stored count, an orbit-space error, and a displacement in parameter
-space answer different questions. The first is discrete, the second
-has units of the orbit, and the third needs a local inverse.
-The following argument establishes the inverse condition before
-considering the ways it can fail in finite precision.
+When a faster traversal changes a pixel, comparing colors alone
+cannot identify the cause. Different counts can map to the same
+color, and the same endpoint error can have very different effects
+near and far from the bailout boundary.
+
+One question is how far the parameter would have to move, in
+sample spacings, to explain an endpoint discrepancy. Another is
+whether the first escape changed. The first requires a local
+inverse. The second requires checking the orbit up to escape
+(\cref{subsec:precision-summary}). The examples below separate
+the two questions by varying which acceleration is active.
 
 \subsection{Matching a finite endpoint in pixel coordinates}
 \label{subsec:qa-endpoint}
@@ -41,12 +47,12 @@ Thus \code{EndpointDisk.difference} gives the recursive bound
 If \(K_n<|d_n|\) and \(|e|+K_nr\le r|d_n|\), the map
 \(x\mapsto(e-R_n(x))/d_n\) takes the closed disk into itself
 and contracts distances by at most \(K_n/|d_n|\). Its fixed point
-satisfies \(z_n(c+x)=z_n(c)+e\). This proves
+satisfies \(z_n(c+x)=z_n(c)+e\), proving
 \code{EndpointDisk.inverse}. With positive pitches \(h_x,h_y\)
 the component displacements are at most \(r/h_x,r/h_y\) samples.
-\code{QA.matching\_pixel} uses the same argument with the dyadic
-quadratic allowance of \cref{subsec:qa-row} and an independent
-stored evaluation allowance.
+\code{QA.matching\_pixel} uses the same argument with separate
+allowances for the terms omitted by a quadratic row and for
+rounding when evaluating the stored row.
 
 \paragraph{Choosing the endpoint to match.}
 Let \(f\ge0\) be a fraction of a calculation sample and set
@@ -186,15 +192,95 @@ mechanism using the AT equation and exact evaluation of stored
 coefficients. Eligibility, native measurements, and later LA
 decisions require separate certificates for a rendered view.
 
-\subsection{What the precision witnesses establish}
+\subsection{AT displacement in View 28}
+\label{subsec:proof-view28}
+
+The offset outlines in \cref{fig:proof-view28-overlay} suggest a way
+to distinguish a translation from an isolated count error. If the AT
+intercept dominates the slope change, the same shift should bring the
+two transformed parameters closer at several positions.
+
+\begin{figure}[!htbp]
+  \centering
+  \includegraphics[width=0.55\linewidth]{view28_delta.png}
+  \caption[View 28 HDR float and double overlay]{View~28 rendered with
+    \code{HDRFloat<float>} and \code{HDRFloat<double>} and superimposed.
+    The outlines near the center separate. The numerical comparison uses
+    a separate \(768\times320\) capture.}
+  \label{fig:proof-view28-overlay}
+\end{figure}
+
+The uncompressed CUDA LA~v2 capture used AA1 and a single-threaded
+reference with periodicity detection. Both precisions stored 898,521
+samples with an AT return length of 16,045. The intercept difference
+dominates in \eqref{eq:proof-at-screen-displacement}, predicting a
+shift of 30.00 pixels right and 1.81 up. Double column 384, row 160
+thus pairs with float column 414, row 158.
+
+At three center-row locations,
+\code{GPU.ViewPrecisionWitness.view28\_at\_shift} checks
+\(\Delta k\in[29,31]\) and \(\Delta r\in[-3,-1]\) and verifies that
+the shifted float parameter is closer to the double parameter.
+Lean interprets the captured words as exact dyadics. The capture
+supplies the link to the screen positions. Certifying the final
+counts also requires the later guard margins in
+\cref{subsec:cuda-la-v2-buffer-proof}.
+
+\subsection{Escape in View 26 with AT inactive}
+\label{subsec:plain-la-v2-precision}
+
+A separate capture at the View~26 preset of \cref{fig:auto-renderer-artifact}
+used plain CUDA LA~v2 \code{1x32} and \code{1x64} at \(200\times200\),
+AA1, with a single-threaded reference and periodicity detection.
+At zero-based column 97, row 78, both paths entered the scalar tail
+after \(4{,}505{,}476\) updates without using AT.
+
+Float accepted its last update at a measured squared norm of about
+\(8.12\cdot10^{-4}\) and reached the \(500{,}000{,}000\)-update cap.
+Double measured about \(2.99\cdot10^3\) and escaped after
+\(27{,}043{,}345\) completed updates.
+\code{GPU.ViewPrecisionWitness.view26\_cap\_escape} checks the
+strict test \(|z|^2>256\) on the recorded terminal values and the
+corresponding counts. The preceding trajectory is supplied by the
+capture, so the first arithmetic operation responsible for the
+divergence remains unknown.
+
+\subsection{Checking a disputed escape count}
 \label{subsec:precision-summary}
-The View~28 comparison in \cref{subsec:proof-view28} isolates displacement
-of the transformed parameter. The View~26 witness in
-\cref{subsec:plain-la-v2-precision} follows a different mechanism in the
-plain floating-point path. Neither example supplies a uniform accuracy
-bound for the rest of a frame. The controlled comparisons in
-\cref{tab:proof-linear-controls} separate unresolved samples from
-disagreements. They also illustrate why a change that saves scalar
-work can leave an error introduced at the transform unchanged.
-For a given viewport, \cref{sec:proof-precision-design} derives
-sufficient precision and describes the finite enclosure checks.
+
+A shared approximation can make two renderers agree on an incorrect
+count. The \code{LAv3BalanceDirect} test independently iterates
+\(z_{n+1}=z_n^2+c\) from zero at the same pixel, testing \(|z|^2>256\) before crediting each
+update (\cref{subsec:proof-window}). If the stored left edge has
+\(b_x\) bits of precision, the two MPIR runs use \(b=\max(256,b_x+64)\)
+and \(b+192\) bits.
+
+On View~28, four disjoint groups of 32 held-out samples came from
+a \(768\times320\) raster at AA1. Both runs agreed on 96 escapes
+within 12,000,000 updates. The other 32 samples supplied only lower
+bounds. For a rendered count \(n\) and an agreed count \(t\), a
+large error means \(|n-t|/\max(1,t)>0.10\).
+
+\begin{table}[!htbp]
+  \centering
+  \caption[View 28 escape errors by initializer]{Large errors among
+    the 96 resolved View~28 samples with the same uncompressed HDR32
+    LA~v3 rows.}
+  \label{tab:proof-linear-controls}
+  \smallskip
+  \renewcommand{\arraystretch}{1.1}
+  \begin{tabular}{lr}
+    \hline
+    Initializer & Large errors \\
+    \hline
+    LA~v3 AT & 96 \\
+    LA~v2 AT & 33 \\
+    AT disabled & 8 \\
+    \hline
+  \end{tabular}
+\end{table}
+
+Changing the initializer alone removed 63 large errors without
+adjusting any row threshold (\cref{tab:proof-linear-controls}).
+Even the default HDR64 run had one large error. Agreement between
+finite MPIR runs provides evidence for these samples alone.

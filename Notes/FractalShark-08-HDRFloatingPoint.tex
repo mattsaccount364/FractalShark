@@ -9,11 +9,14 @@ precision would retain that offset but repeat expensive work across the image.
 The desired representation instead combines a wide exponent range with the
 modest significand precision needed for per-pixel perturbation.
 
-To address this gap, the implementation employs a custom \emph{high dynamic range (HDR)}
-floating-point representation that explicitly separates scale and precision
-(\cref{fig:type-hierarchy}).
-The representation extends range while retaining the precision of its selected
-mantissa type; it does not manufacture additional significant bits.
+The \emph{high dynamic range} (HDR) representation stores a
+separate exponent and performs arithmetic on a fixed-size
+mantissa (\cref{fig:type-hierarchy}). Each operation may now
+require exponent alignment or normalization. The benefit is
+that a smaller offset need not force a wider multiplication in
+every pixel. If rounding has already discarded a significant
+digit, changing the exponent cannot recover it
+(\cref{sec:extended-precision-types}).
 
 \subsection{Decoupling scale and precision}
 

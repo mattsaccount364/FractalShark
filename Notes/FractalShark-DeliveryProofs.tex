@@ -1,11 +1,17 @@
 \section{What a reference reader can rely on}
 \label{sec:proof-delivery}
 
-The high-precision state is generally unavailable to a pixel.
-Let \(X_j\) denote the internal state and \(Z_j\) the value actually
-read after conversion or replay. Even exact arithmetic on the pixel
-cannot undo a change in the reference. The following calculation
-determines the information that must accompany a delivered prefix.
+A reference is computed once and read by many threads. Storing
+shorter samples saves memory traffic. Keeping only waypoints also
+saves storage, at the cost of replay between them
+(\cref{subsec:ref-orbit-compression-reuse}).
+Both choices change the data on which a pixel relies.
+
+Let \(X_j\) be the internal reference state at index \(j\) and
+\(Z_j\) the value a reader obtains after conversion or replay.
+Even a tight error bound on \(X_j\) leaves the difference
+\(Z_j-X_j\) to account for. The following results identify what
+can be carried from the producer's bound into the pixel calculation.
 
 \subsection{MPIR conversion to the CPU sample formats}
 \label{subsec:reference-orbit-proof-sample-conversion}
@@ -68,6 +74,52 @@ to both coordinates under the checks of
 \cref{subsec:reference-orbit-proof-mt9-certificate}. The local
 subnormal rounding estimate remains valid even where MT9 declines
 to certify a conversion.
+
+\subsection{When a binary64 sample needs the lower words}
+\label{subsec:proof-window-publication}
+
+The control probe used for periodicity and the sample published to
+the renderer serve different purposes (\cref{par:gpu-orbit-publication}).
+For the same stored component, a binary64 publisher must account for
+every bit that could change a rounding decision. Only one pattern
+in the leading 64 bits requires reading the remaining words.
+
+Factor out the sign and a power of two from a normalized nonzero
+component. Write its integer magnitude as
+\[
+ X=2048Bq+Bk+r,\qquad 0\le k<2048,\qquad 0\le r<B .
+\]
+Here \(q\) is the leading 53-bit integer, \(k\) contains the next
+eleven bits, and \(B\) is the positive integer weight of the lowest
+bit in the 64-bit window. One binary64 grid step spans \(2048B\).
+Nearest-even rounding increments \(q\) exactly when
+\[
+ k>1024\quad\text{or}\quad
+ \bigl(k=1024\ \text{and}\ (q\text{ is odd or }r>0)\bigr).
+\]
+For example, at \(k=1024\) an odd \(q\) rounds up even if the suffix
+vanishes. An even \(q\) rounds down at \(r=0\) and up for any positive
+suffix. The latter case is the only possible correction to a cast of
+the window alone (\code{LAv3.Publication.guarded\_exact}).
+
+The CPU checks the occupied MPIR limbs. On the GPU a designated warp
+tests the suffix at an apparent even midpoint, after the component
+words are visible and before the next step can overwrite them.
+\code{OrbitPublication.publication\_grid} gives agreement at the
+binary64 grid for identical input digits, with at most half a grid
+step of error. The device argument assumes complete warp participation,
+correct indexing and barrier order, faithful casts, and sufficient
+exponent range. The two high-precision recurrences can already differ
+before publication.
+
+For a paired mantissa the device rounds the binary64 value to a
+binary32 head, subtracts that head in binary64, then rounds the
+residual to binary32. For instance, the split retains \(2^{-52}\)
+in \(1+2^{-52}\) even though the head is exactly one.
+\code{OrbitPublication.device\_pair} gives the host split under the
+same nearest-even and normalization operations. For a mantissa in
+\([1,2)\) in magnitude and stored HDR exponent \(E\), the additional
+absolute error is at most \(2^{E-49}\).
 
 \subsection{Simple waypoints and reconstructed samples}
 \label{subsec:reference-orbit-proof-simple-replay}

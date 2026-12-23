@@ -2,14 +2,18 @@
 \label{sec:misc-details}
 %% ===================================================================
 
-A render produces integer counts at the calculation-grid positions
-of \cref{sec:mapping}. Two operations turn those counts into a display
-pixel. First a coloring rule assigns a channel value to each sample.
-Then a spatial average combines the samples belonging to the pixel.
-The order matters whenever the palette is nonlinear, including when
-it wraps or assigns black to an exhausted budget. A separate reduction
-extracts statistics from the original counts. The orchestration of these
-operations is described in \cref{sec:render-thread-pool}.
+Changing a palette should not require following a deep orbit
+again. Retaining an integer count at each calculation-grid
+position (\cref{sec:mapping}) lets a new color pass reuse the
+expensive part of the render. The price is a buffer large enough
+for every sample, including the extra samples used for antialiasing.
+
+Why keep each count when the display needs just one color per pixel?
+A wrapping palette or a special color for an exhausted budget can
+give very different results if the counts are averaged first.
+The renderer colors each sample, then averages the channels within
+each pixel. A separate reduction extracts statistics from the
+original counts (\cref{subsec:reduction}).
 
 \subsection{Antialiasing via supersampling}
 \label{subsec:antialiasing}
@@ -223,10 +227,15 @@ iterations, and output storage would have to be added to the rendering path;
 \subsection{Iteration statistics via parallel reduction}
 \label{subsec:reduction}
 
+Computing the minimum, maximum and mean on the host would require
+reading every count. A GPU reduction can supply all three from a
+single small result. Combining samples within a block first also
+reduces contention for the global counters.
+
 The GPU render path schedules \code{max\_kernel} after coloring
-on the same stream. The kernel examines the $k^2WH$ logical samples
+on the same stream. The kernel examines the \(k^2WH\) logical samples
 of \code{OutputIterMatrix}, excluding row padding. For a nonempty
-set $A$ of sample indices define
+set \(A\) of sample indices define
 \[
  T(A)=\left(\min_{i\in A}n_i,\ \max_{i\in A}n_i,\ \sum_{i\in A}n_i\right).
 \]

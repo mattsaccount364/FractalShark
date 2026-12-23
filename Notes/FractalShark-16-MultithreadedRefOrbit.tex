@@ -1,16 +1,21 @@
 \section{Multithreaded Reference Orbit Acceleration}
 \label{subsec:ref-orbit-mt}
 
-The CPU threaded backends distribute independent, high-latency MPIR operations
-within one reference recurrence. MT3 overlaps two squares with a caller-owned
-cross product; MT9 splits each of those products among three arithmetic roles.
-Medium-reference reuse instead assigns the real and imaginary perturbation
-updates to separate workers (\cref{subsec:ref-orbit-reuse-execution}). Iterations
-retain their mathematical dependencies. Performance depends on keeping the
-handoff cost small relative to the large-integer work.
+The serial CPU generator factors \(x_n^2-y_n^2\) and forms two
+large products per update (\cref{subsec:ref-orbit-st}). MT3
+deliberately forms three. Both squares and the cross product
+depend only on the old state, so they can run concurrently.
+The time spent waiting for the slowest product and assembling the
+result can be less than the time spent forming two products in
+sequence. MT9 applies the same reasoning inside each product
+(\cref{subsec:ref-orbit-mt9}).
 
-The \code{MT5} entry point is currently disabled and falls back to \code{MT3};
-it is not a distinct active backend.
+The next update still needs the assembled state. Every handoff
+therefore matters, especially for short operands. Medium-reference
+reuse divides a different calculation between workers, the real
+and imaginary perturbation updates
+(\cref{subsec:ref-orbit-reuse-execution}). The disabled \code{MT5}
+entry falls back to \code{MT3}.
 
 \subsection{Shared CPU implementation principles}
 \label{subsec:ref-orbit-cpu-principles}
@@ -194,39 +199,21 @@ ordering applies to an additional authoritative reuse worker.
 \subsection{Precision-dependent single-thread versus multi-thread trade-offs}
 \label{subsec:ref-orbit-mt-tradeoff}
 
-The relative effectiveness of single-threaded and multithreaded reference-orbit
-evaluation depends strongly on the active precision, which in practice is
-closely correlated with zoom level and MPIR limb count.  Consequently, the
-implementation supports both execution modes and selects between them
-automatically when \code{PerturbationAlg::Auto} is enabled.
+For short operands, the caller can often form both products from
+data in its own cache before workers could observe a request,
+read the operands and signal completion. As limb counts grow,
+the cost of the products grows faster than the cost of signaling.
+MT3 can then overlap the squares with the cross product. A delayed
+worker still delays the whole step, which limits the benefit on a
+busy machine.
 
-At lower precision (small limb counts), overall performance is often dominated
-by fixed overheads such as synchronization, atomic mailbox operations, thread
-spinning, and cache traffic.  In this regime, a single-threaded MPIR execution
-path benefits from tight instruction locality, reduced fencing, and predictable
-cache reuse, and may outperform a parallelized approach despite executing all
-arithmetic serially.
-
-As precision increases, the cost structure shifts toward throughput-dominated
-big-integer arithmetic.  Large limb counts cause MPIR squaring and multiplication
-to dominate total runtime, amortizing synchronization overhead and making
-concurrent execution increasingly effective.  Overlapping independent
-operations, such as the simultaneous computation of \(x_n^2\) and \(y_n^2\),
-yields substantial gains, while explicit limb prefetching further mitigates
-memory latency.  Beyond a hardware- and workload-dependent threshold,
-multithreaded reference-orbit computation can outperform the
-single-threaded path in practice, with speedups increasing as precision grows.
-
-The current \code{Auto} implementation estimates precision in bits, including
-the minimum precision margin and excluding reuse padding. It selects
-\code{STPeriodicity} below $640$ bits, \code{MTPeriodicity3} from $640$ through
-$4{,}095$ bits, and \code{MTPeriodicity3\-PerturbMTHigh\-MTMed3} from $4{,}096$
-through $8{,}191$ bits. From $8{,}192$ bits, the CPU branch selects
-dynamic MT9 when at least nine logical processors are
-available. Otherwise it selects MT3. Dynamic MT9 can reduce the multiplication
-width over a long prefix, so eligible GPU generation takes priority from
-$14{,}336$ estimated bits when MT9 is available and from $12{,}288$ bits otherwise.
-Eligibility and capacity limits appear in \cref{subsec:ref-orbit-pipeline}.
+The policy in \cref{subsec:ref-orbit-pipeline} uses estimated
+precision and processor availability as proxies for that balance.
+It also accounts for a faster CPU alternative at larger widths.
+Where enough logical processors are available, dynamic MT9 can
+shorten the operands over part of the orbit, so Auto keeps CPU
+generation eligible to a greater depth before giving a compatible
+GPU priority.
 
 \paragraph{A simple cost model.}
 Let $C_{\mathrm{mul}}$ be one full-precision multiplication's cost,
@@ -280,12 +267,18 @@ selection mechanism.
 \subsection{MT9 exact split-product backend}
 \label{subsec:ref-orbit-mt9}
 
-The nine-thread Karatsuba reference design is inspired by
-Fractadyne~\cite{Fractadyne}, specifically its \code{ParSplit} and
-\code{split\_mandel\_walk} implementation in \code{backend\_rug.rs}.
-Each of the recurrence's three products is decomposed into three integer
-products of approximately half the original operand width. Eight persistent
-workers and the caller provide the nine arithmetic roles.
+Once the caller and two workers each own a product, adding more
+threads to MT3 leaves them idle. MT9 exposes additional tasks by
+splitting each product into three integer products of about half
+the operand width. Eight persistent workers and the caller can
+compute the nine pieces concurrently. Forming the pieces, joining
+the workers and recombining the results add work at every step.
+The split becomes attractive when the reduction in time spent on
+the longest product covers those costs.
+
+The design follows Fractadyne~\cite{Fractadyne}, specifically
+\code{ParSplit} and \code{split\_mandel\_walk} in
+\code{backend\_rug.rs}.
 
 \paragraph{Precision distinction from Fractadyne.}
 Both implementations reconstruct the split integer products exactly.
@@ -428,18 +421,20 @@ sample publication, or termination.
 \subsection{Dynamic working precision and diagnostic certification}
 \label{subsec:ref-orbit-dynamic-precision}
 
-\code{MTPeriodicity9\-Karatsuba} selects fixed working precision.
-\code{MTPeriodicity9\-Karatsuba\-DynamicPrecision} selects the same exact
-split-product algebra with a variable active limb count. Both choices remain
-available in the GUI and CLI. Auto selects the dynamic specialization when
-the CPU precision and processor-count requirements are met; eligible GPU
-reference generation retains priority.
+Fixed MT9 pays for full-width products even on steps where fewer
+limbs would give the same published sample. Dynamic MT9 uses
+the same split-product algebra with a variable active width.
+A long stretch of shorter multiplications can repay the cost of
+estimating precision and checking conversions. If most steps need
+full width, fixed MT9 avoids those checks.
 
-The GUI entries are \emph{MT9 + Periodicity + Karatsuba} and
-\emph{MT9 + Periodicity + Karatsuba + Dynamic Precision}. Parser and help use
-a shared catalog with compile-time coverage checks over every reference algorithm.
-A failed dynamic certificate prints a warning and calculation continues.
-The check is diagnostic: no restart or full-precision recovery occurs.
+The GUI and CLI expose both choices. The parser names are
+\code{MTPeriodicity9\-Karatsuba} and
+\code{MTPeriodicity9\-Karatsuba\-DynamicPrecision}.
+Auto uses the latter on the eligible MT9 branch
+(\cref{subsec:ref-orbit-pipeline}). A failed certificate warns
+and computation continues without a restart or a full-precision
+retry.
 
 Two mathematical arguments have different roles. Parameter sensitivity predicts
 a working precision likely to be economical. An independent enclosure of the

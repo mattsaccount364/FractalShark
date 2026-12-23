@@ -1,11 +1,18 @@
 \section{Pixel-to-parameter mapping}
 \label{sec:mapping}
 
-The viewport determines a rectangular lattice of parameters.
-A calculation thread evaluates one lattice sample. With supersampling,
-several such samples contribute to one output pixel. The distinction
-affects the spacing, the size of the iteration buffer, and the precision
-needed to represent adjacent parameters.
+Additional samples improve an image only if the renderer can
+distinguish their positions. If rounding maps neighboring threads
+to the same parameter, they can repeat the same long calculation
+without resolving any finer detail. The viewport and the sampling
+rate together set the precision needed to avoid that loss
+(\cref{subsec:viewport-resolution}).
+
+Each thread evaluates one point on a rectangular lattice.
+Supersampling by a factor \(k\) along each axis gives \(k^2\)
+orbits and iteration counts per output pixel. It also divides
+each sample pitch by \(k\) at a fixed viewport size
+(\cref{subsec:antialiasing}).
 
 \subsection{Thread-to-pixel mapping}
 For an output of $W\times H$ pixels and $k$ samples per dimension,

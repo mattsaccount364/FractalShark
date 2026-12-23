@@ -1,12 +1,17 @@
 \section{User Documentation}
 \label{sec:user-documentation}
 
-For a first image, start with \cref{sec:ui-popup-menu}. The same view can
-then serve as a controlled example for comparing renderers, exploring a
-feature with the keyboard, or preparing an animation. For unattended work,
-\cref{subsec:fractaltray,sec:fractalshark-cli} describe frame sequences and
-headless renders. \Cref{subsec:render-regression-goldens} explains how to
-compare the results with saved regression images.
+For a first image, leave both algorithm selectors on \emph{Auto}
+(\cref{sec:ui-popup-menu}). If a view is slow, check the rendering
+details before changing a setting. Time spent constructing a new
+reference and time spent evaluating pixels respond to different
+choices. Repeating the view may reuse the reference, so check
+whether both runs actually generated one.
+
+For unattended work, \cref{subsec:fractaltray,sec:fractalshark-cli}
+describe frame sequences and headless renders.
+\Cref{subsec:render-regression-goldens} explains how to compare
+the results with saved regression images.
 
 \subsection{User Interface and Popup Menu Guide}
 \label{sec:ui-popup-menu}
@@ -273,28 +278,31 @@ choice and triggers any necessary reconfiguration.
     \item[HDR] High Dynamic Range: the type is wrapped in
     \code{HDRFloat} (\cref{sec:hdr-float}) for extended exponent range,
     required at deep zooms.
-    \item[RC] Reference Compression: the reference orbit is stored in
-    compressed form (\cref{sec:ref-compression-zhuoran}).
-    \item[Perturbation / Perturb] Uses a reference orbit to evaluate
-    each pixel (\cref{sec:perturbation-concept}).
-    \item[BLA] Bilinear Approximation v1 (\cref{sec:bilinear-approx}),
-    the original approximation method retained for comparison and use.
-    \item[LA~v2] Linear Approximation v2 is available on both processors.
-    CPU Auto uses HDRx64 LA~v2 at deep zooms (\cref{sec:la-v2-perturb}).
-    \item[LA~v3] Linear Approximation v3 is the deep-zoom GPU Auto
-    choice. It groups the same reference samples differently and
-    includes the perturbation tail (\cref{sec:la-v3}).
+    \item[RC] Reference Compression. A smaller orbit can fit in
+    less memory, but the reader has to reconstruct omitted samples
+    (\cref{sec:ref-compression-zhuoran}).
+    \item[Perturbation / Perturb] Shares a high-precision orbit so
+    each pixel can work with a small offset (\cref{sec:perturbation-concept}).
+    \item[BLA] Bilinear Approximation v1 uses a binary hierarchy
+    to skip groups of updates (\cref{sec:bilinear-approx}).
+    \item[LA~v2] Linear Approximation v2 places jumps near returns
+    to the critical point. It runs on both processors and is the
+    deep CPU Auto choice (\cref{sec:la-v2-perturb}).
+    \item[LA~v3] The deep GPU Auto choice. Different jump boundaries
+    can leave fewer individual updates for the GPU to finish.
+    Where LA~v2 already takes long jumps, it can remain competitive
+    (\cref{subsec:la-v3-selection}).
     \item[Scaled] An alternative perturbation formulation using a
     rescaled delta; partially broken.
     \item[LA only / Perturb only] GPU modes of the LA~v2 kernel that
     isolate approximation or scalar perturbation. Auto also uses
     perturbation alone at moderate zoom.
   \end{description}
-  For example, \emph{HDRx2x32 GPU -- RC LA~v2} means: GPU kernel using
-  a 2$\times$32-bit (double-float) type wrapped in HDR, with reference
-  compression and the LA~v2 full pipeline.  Individual algorithm entries
-  below are not further annotated because their names are
-  self-documenting given this convention.
+  For example, \emph{HDRx2x32 GPU -- RC LA~v2} uses the full GPU
+  LA~v2 path with a two-float mantissa, extended exponent range
+  and reference compression. To compare LA versions, keep the
+  view, sample grid, iteration limit, number format and compression
+  setting the same.
 
   CPU API identifiers such as \code{Cpu64PerturbedBLAV2HDR} use the
   historical \code{BLAV2} spelling for the same LA~v2 method. The
@@ -496,11 +504,12 @@ choice and triggers any necessary reconfiguration.
       \item \emph{64-Bit Iterations} (radio): Uses 64-bit iteration counters (larger range).
     \end{itemize}
 
-  \item \emph{Perturbation} controls the high-precision orbit shared
-    by nearby pixels. Its \emph{Auto} setting chooses how to generate
-    that orbit. The separate \emph{Choose Render Algorithm} menu selects
-    how to evaluate the pixels. GPU reference generation targets very
-    deep views and can take longer than CPU generation at modest precision.
+  \item \emph{Perturbation} controls how the high-precision
+    reference is generated. \emph{Choose Render Algorithm} controls
+    how pixels use it. The CPU can finish short products with little
+    coordination. As precision increases, the GPU can distribute
+    parts of each multiplication across many more threads. A high
+    iteration limit alone does not make the products wider.
     \begin{itemize}
       \item \emph{Override Reference Orbit Precision} sets the requested
       width in bits for newly generated references. The choice persists
@@ -569,12 +578,12 @@ choice and triggers any necessary reconfiguration.
       the numerical contracts and the scope of the sample certificate.
 
       \item \emph{GPU Direct Convolution} and \emph{GPU NTT} (radio)
-      force one reference-orbit product. Direct convolution supports
-      up to $4{,}096$ active 32-bit words. For automatic CPU and GPU
-      selection, choose \emph{Auto}. The threshold depends on whether
-      the CPU can run dynamic MT9. See
-      \cref{subsec:ref-orbit-pipeline,subsec:gpu-product-routing,subsec:gpu-direct}
-      for eligibility and the cost of preparing a transform.
+      force a multiplication method for the reference orbit. Direct
+      avoids transform setup and supports up to \(4{,}096\) active
+      32-bit words. NTT scales better as the operands widen. Leave
+      \emph{Auto} selected to account for CPU availability, GPU
+      compatibility, operand width and the requested iteration budget
+      (\cref{subsec:ref-orbit-pipeline,subsec:gpu-product-routing}).
 
       \item \emph{Clear and Reload Reference Orbits} (command): Clears reference-orbit state and reloads it from persistent storage.
       \item \emph{Save Reference Orbits} (command): Saves reference-orbit state to persistent storage.

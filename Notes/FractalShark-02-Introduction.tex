@@ -12,37 +12,33 @@ image. A renderer must also follow each orbit long enough to
 distinguish points with very different escape times. Increasing the
 coordinate precision alone cannot resolve the second problem.
 
-\FractalShark{} is a GPU-accelerated Mandelbrot renderer developed for
-interactive exploration, including views beyond $10^{10000}$.
-Perturbation shares the expensive part of the arithmetic among samples.
-Linear approximation reduces the number of updates executed per sample.
-For a high-precision product the GPU can distribute the work by
-convolution column or by stages of a number-theoretic transform (NTT)
-(\cref{subsec:gpu-direct,sec:ntt-multiply}). The Feature Finder uses the same orbit machinery
-to locate high-period structures that would be difficult to reach by
-manual navigation. The cost of a particular view depends on all four
-tasks and on which results can be reused.
+\FractalShark{} is a GPU-accelerated Mandelbrot renderer for
+interactive exploration, including views beyond \(10^{10000}\).
+Consider what happens as a user zooms toward a small copy of the
+set. At first each GPU thread can follow one sample independently
+in native arithmetic. Eventually adjacent parameters round to the
+same value. Computing every orbit with wider arithmetic would
+multiply the cost of each update across the entire image.
 
-The notes document the current algorithms and architecture and retain
-the rationale for choices made during development. Where competing
-approaches are available, the discussion identifies the numerical,
-memory, and execution constraints that motivated the choice. Dated
-observations in \cref{sec:development-history} record how those choices
-evolved.
+Perturbation moves the wide arithmetic into a shared reference
+orbit. The pixels can now take inexpensive steps, but they may
+need a great many of them. Linear approximation lets each pixel
+replace a sequence of steps with a jump. When jumps cover most of
+the image's work, constructing the shared orbit can become the
+slowest part of the render. Here the GPU faces a different problem.
+Each update needs its predecessor, so parallelism must come from
+the arithmetic \emph{within} an update.
 
-\paragraph{Reader background and route through the notes.}
-The mathematical explanations assume elementary calculus, complex arithmetic, and
-basic programming. Numerical methods, transform multiplication, and GPU execution
-concepts are introduced before their implementation details. The rendering chapters
-first establish a direct calculation, then show which work perturbation and
-approximation can share or skip. The reference-orbit chapters explain how that shared
-input is computed. Readers interested in using the application can begin with
-\cref{sec:user-documentation}; the engineering appendix and dated development history
-provide implementation and historical context. The discussion of GPU PNG
-encoding in \cref{sec:gpu-png-encoding} can be read independently.
-Readers interested in the assumptions behind the numerical guarantees
-can follow the links to \cref{part:verification} and the supporting
-calculations and theorem index in the appendices.
+\paragraph{Reading the notes.}
+The discussion assumes elementary calculus, complex arithmetic and
+basic programming. \Cref{sec:mandelbrot-intro} defines the escape
+count and relates these costs to the rendering pipeline. For a first
+image, the controls and worked commands appear in
+\cref{sec:user-documentation}. The code guide in
+\cref{sec:code-organization} identifies the implementation of each
+stage. The theorem index in \cref{subsec:reference-orbit-proof-index}
+links the shortcuts to the conditions under which they preserve
+the count (\cref{part:verification}).
 
 \begin{figure}[!htbp]
   \centering
@@ -51,59 +47,29 @@ calculations and theorem index in the appendices.
   \label{fig:mandelbrot}
 \end{figure}
 
-In \cref{fig:mandelbrot}, a screen pixel represents an area of the
-parameter plane. Navigation changes which parameters are sampled.
-The following controls determine how those samples are evaluated,
-displayed, inspected, and retained.
+In \cref{fig:mandelbrot}, each screen pixel represents an area of
+the parameter plane. Centering on a point, zooming at the cursor or
+returning to a previous view changes which samples are needed.
+Feature Finder can locate a nearby periodic center using orbit
+values and derivatives, saving repeated searches by eye
+(\cref{sec:feature-finder}).
 
-\paragraph{Interactive navigation and view control.}
-\FractalShark{} provides direct mouse-driven navigation, including centering
-the view at an arbitrary point, zooming in and out at the cursor location,
-stepping backward through navigation history, and invoking automatic zoom
-modes.  Window management options allow toggling between windowed and
-full-screen modes, including square-aspect rendering for precise analysis.
+\paragraph{Two choices behind a render.}
+The pixel algorithm determines what each thread does with a
+sample. The reference algorithm determines how the shared orbit
+is generated, if one is needed. A GPU pixel kernel can use a
+CPU-generated reference. Changing the reference generator can
+therefore shorten the wait for a new view without changing the
+pixel algorithm (\cref{subsec:auto-algorithm,subsec:ref-orbit-pipeline}).
 
-\paragraph{Built-in views for demonstration and validation.}
-The application includes a set of built-in views covering a wide
-range of numerical regimes: GPU precision limits, high-period locations,
-known hard points, historical bug cases, regression tests, and ultra-deep
-zoom demonstrations.  These views serve both as showcases of capability and
-as repeatable test cases for performance and correctness.
-
-\paragraph{Explicit algorithm selection and transparency.}
-A central design goal of \FractalShark{} is to make rendering algorithms
-explicit and selectable.  Users may rely on an automatic algorithm selector
-or manually choose among many rendering paths (see \cref{subsec:auto-algorithm} for rendering and
-\cref{subsec:ref-orbit-pipeline} for reference generation), including:
-\begin{itemize}
-  \item GPU-based low-zoom renderers with selectable iteration precision and
-        multiple numeric formats (single-, dual-, and quad-limb 32- and 64-bit
-        variants, as well as deeper representations discussed subsequently);
-        see \cref{sec:mandel-base-kernels}.
-  \item Scaled perturbation algorithms for extending low-precision arithmetic
-        to deeper zooms (\cref{sec:perturbation-concept}).
-  \item The retained bilinear approximation (BLA~v1) perturbation paths
-        (\cref{sec:bilinear-approx}).
-  \item Linear approximation (LA~v2) on the CPU and GPU, including
-        separate GPU modes for approximation and perturbation
-        (\cref{sec:la-v2-perturb}).
-  \item LA~v3 on the GPU, with revised stage boundaries, detection
-        of exact transform repeats and shortcuts for scalar decisions
-        (\cref{sec:la-v3}).
-  \item Reference-compression–aware algorithms, including Imagina-compatible
-        ``max'' compression formats (\cref{subsec:ref-orbit-compression-reuse}).
-  \item CPU-only algorithms for very high precision, verification, and
-        fallback scenarios.
-\end{itemize}
-
-Many of these modes are exposed explicitly for testing and comparison, and
-not all are intended as default or production-quality paths.
-
-Automatic selection uses LA~v3 for deep GPU rendering and LA~v2
-for deep CPU rendering (\cref{subsec:auto-algorithm}). Both use
-nonlinear input preparation and adaptive stage boundaries to address
-limitations of BLA~v1 (\cref{sec:la-v2-motivation}). The CPU fallback
-retains BLA~v1 at intermediate depths.
+GPU Auto moves from native iteration to perturbation alone and
+then to LA~v3 as magnification increases. CPU Auto retains bilinear
+approximation (BLA~v1) at intermediate depths and uses LA~v2 for
+deep views. Manual selection also exposes scaled perturbation,
+other arithmetic formats and separate GPU phases of LA~v2. For
+example, comparing perturbation alone with the full LA~v2 path at
+the same precision shows whether jumps repay the cost of building
+and reading the table (\cref{subsec:la-row-costs}).
 
 \paragraph{Linear approximation configuration.}
 Both LA versions can build the hierarchy on one or several CPU
@@ -111,46 +77,29 @@ threads. Presets change the construction and acceptance parameters.
 LA~v3 applies its boundary adjustments to a copy of those parameters
 (\cref{tab:la-v3-settings}).
 
-\paragraph{Image quality and coloring.}
-\FractalShark{} supports GPU antialiasing at multiple sample levels and a
-flexible palette system (\cref{subsec:antialiasing,subsec:coloring}).  Palettes may be selected from predefined themes,
-generated randomly, and rendered at configurable color depths.  Some palette
-features are intentionally limited or disabled where they are known to be
-incomplete.
+\paragraph{Which changes require new work?}
+Increasing the antialiasing factor adds samples along both axes
+and therefore more orbits to evaluate. A new palette can reuse
+the existing iteration counts (\cref{subsec:antialiasing,subsec:coloring}).
+A higher iteration limit may require extending a reference or
+calculating another one. A wider counter makes a larger limit
+representable. The precision of the arithmetic and the interval
+between escape tests are separate choices
+(\cref{sec:mandel-base-kernels,sec:chunking}).
 
-\paragraph{Iteration limits and precision control.}
-Users can dynamically adjust iteration limits, switch between 32-bit and
-64-bit iteration counters, and modify shallow-zoom iteration precision.
-These controls are primarily relevant for low-zoom or testing scenarios and
-are not universally applicable to all rendering algorithms.
+\paragraph{Keeping a calculation for later.}
+Saving a reference can avoid repeating its construction. Compression
+reduces the storage needed, at the cost of recovering omitted
+samples. File-backed vectors allow large orbits to grow without
+moving existing entries
+(\cref{subsec:ref-orbit-compression-reuse,sec:disk_backed_growable_vectors}).
 
-\paragraph{Perturbation and reference-orbit management.}
-\FractalShark{} places strong emphasis on reference-orbit reuse and
-perturbation-based rendering (\cref{sec:ref-orbit-calc}).  It supports multiple perturbation strategies
-(single-threaded, multithreaded, periodicity-assisted (\cref{sec:hp-periodicity}), and GPU
-variants), along with tools to clear, inspect, save, reload, and reuse
-reference orbits.  Automatic and manual reference-orbit persistence is
-supported via file-backed storage (\cref{sec:disk_backed_growable_vectors}).
-
-\paragraph{Memory management and scalability.}
-To enable extreme zoom depths without exhausting system memory, \FractalShark{}
-employs file-backed storage, optional reference compression, configurable
-memory limits, and automatic cleanup policies.  These mechanisms are closely
-tied to recent allocator and reference-orbit refactors discussed in the
-project development history.
-
-\paragraph{Diagnostics, benchmarking, and testing.}
-The application includes facilities for displaying detailed rendering
-parameters, running repeatable benchmarks, executing regression tests, and
-comparing reference orbits (including Imagina-compatible formats).  These
-features reflect \FractalShark{}'s dual role as both a visualization tool and a
-development platform.
-
-\paragraph{Data export and interoperability.}
-\FractalShark{} can save rendered images, high-resolution bitmaps, iteration
-counts, and reference orbits in multiple text and compressed formats.  It
-supports loading external reference orbits and matching Imagina-compatible
-data for cross-tool validation.
+\paragraph{Comparing results.}
+Built-in views provide repeatable inputs ranging from shallow
+images to high-period and extreme-precision cases. Render details,
+saved counts, Imagina-compatible orbits and image regressions help
+separate changes in orbit computation from changes in coloring or
+file output (\cref{sec:testing,sec:gpu-png-encoding}).
 
 The same view can therefore serve two purposes. For exploration, a user
 can allow the application to choose a renderer. For a controlled

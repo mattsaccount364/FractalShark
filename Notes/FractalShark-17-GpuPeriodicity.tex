@@ -1,17 +1,18 @@
 \section{Per-Iteration Periodicity Checking under High-Precision Arithmetic on the GPU}
 \label{sec:hp-periodicity}
 
-A GPU reference step requires either direct product columns or a
-sequence of transforms, followed by a carry scan
-(\cref{subsec:gpu-direct,subsec:fused-ntt-reference-step}).
-A check before the step can avoid a complete forward transition.
-Both rendering engines maintain
-the high-precision state $z_n$ for $z_{n+1}=z_n^2+c$ while using a
-reduced copy for output, near-return detection, and escape testing.
-The comparison is inexpensive relative to a large multiplication,
-but every participating block must observe the same decision.
-A cooperative-grid synchronization is therefore part of the cost
-even on iterations that continue.
+A reference intended for a long iteration budget may return close
+enough to zero much earlier. Checking for that return before each
+GPU update can save the entire remaining sequence of large products,
+carry scans and sample writes
+(\cref{subsec:ref-orbit-periodicity,subsec:gpu-direct,subsec:fused-ntt-reference-step}).
+
+For \(z_{n+1}=z_n^2+c\), both GPU engines keep the full-precision
+state \(z_n\) for arithmetic and use a reduced copy for output,
+near-return detection and escape testing. Comparing the reduced
+values is inexpensive. Communicating the decision costs a grid
+synchronization even when the orbit continues. A late or absent
+return leaves little opportunity to recover that cost.
 
 Either engine can be selected explicitly or through the compatible-format
 \code{Auto} policy in \cref{subsec:ref-orbit-pipeline}. The stored-output

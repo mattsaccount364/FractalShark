@@ -1,45 +1,57 @@
 \section{GPU Reference-Orbit Arithmetic}
 \label{subsec:ref-orbit-gpu}
 
-A reference orbit is sequential in its iteration index. The work
-within each update, however, grows with the number of significant
-digits. Two GPU engines distribute this work across a grid of
-cooperating threads. Direct Convolution forms the product columns
-from the input words. The number-theoretic transform (NTT) engine
-recovers them from products in a finite field.
-\Cref{sec:gpu-reference-orbit-proofs} develops the corresponding
-arithmetic identities, publication conditions, and error bounds.
+How can a GPU accelerate a single orbit when each update must
+wait for its predecessor? The CPU schedules in
+\cref{subsec:ref-orbit-mt} divide an update among a fixed set of
+arithmetic roles. Once each role has a worker, increasing precision
+gives each worker a larger product. The GPU divides the products
+themselves into columns or transform stages. As operands widen,
+more columns or more operations within each stage become available
+to run concurrently. That growing parallelism can outweigh the
+cost of coordinating the grid.
 
-Deep Mandelbrot views require a high-precision reference orbit before the
-perturbation renderer can evaluate nearby pixels.  The recurrence
+Consider the real and imaginary updates from \cref{sec:real-form},
 \begin{align}
   x_{n+1} &= x_n^2-y_n^2+c_x, \\
   y_{n+1} &= 2x_ny_n+c_y
   \label{eq:gpu-reference-components}
 \end{align}
-uses $x_n$ and $y_n$ for the components of the reference orbit at
-$c_\star=c_x+i c_y$.
-When each component contains thousands or millions of bits, the
-three scalar products in the expanded equations account for most of
-the arithmetic.  Ordinary machine arithmetic is then replaced
-by multiplication of long coefficient sequences, followed by carry
-propagation and normalization.  At the deepest supported precisions, this work
-dominates reference construction.
+where \(x_n,y_n\) are the components of the reference orbit at
+\(c_\star=c_x+i c_y\). Two engines exploit the work in the products.
 
-The renderer and Newton solver each own a cooperative CUDA loop. One
-launch advances a chunk of iterations with the same product engine.
-Carry propagation, alignment and normalization take place on the
-device before each next step. The host receives completed checkpoints.
+\emph{Direct Convolution} adds word products of equal positional
+weight. Multiplying two \(w\)-word operands gives \(w^2\) word
+pairs, many of which the GPU can process in parallel. Direct needs
+no transform tables and avoids synchronizing the grid through
+successive transform stages. Here \emph{Direct} refers to multiplying
+two numbers in the shared orbit. The direct pixel kernels of
+\cref{sec:mandel-base-kernels} compute independent orbits.
+
+The \emph{number-theoretic transform} (NTT) replaces those pairs
+with forward transforms, pointwise products and inverse transforms
+in a finite field. After splitting the operands into digits, the
+engine pads them to a length \(M\) large enough to hold the product
+(\cref{sec:ntt-multiply}). Each transform performs \(O(M)\) work
+in each of \(\log_2 M\) stages. For a fixed digit size, doubling
+the operand width can double \(M\) and add just one stage, while
+Direct has four times as many word pairs. At large widths the
+slower growth can outweigh the extra data movement, modular
+arithmetic and barriers.
+Both engines must recover the coefficients, propagate carries and
+normalize before the next update. \Cref{sec:gpu-reference-orbit-proofs}
+examines the conditions for correct recovery and publication.
 
 \subsection{Choosing the product before a launch}
 \label{subsec:gpu-product-routing}
 
-A GPU orbit of moderate width can spend more time preparing roots,
-moving padded coefficients and synchronizing transform stages than
-it would spend multiplying the original words. Direct Convolution
-avoids those costs. Its number of word products grows quadratically,
-so the balance changes as precision increases. There are two distinct
-selection decisions.
+The cost of preparing roots and workspace can be shared across
+a run of updates. Transform passes and their synchronization recur
+on every update. A long orbit can therefore repay setup costs even
+at a width where a short orbit favors Direct, provided the NTT
+saves work per step. Reusing prepared tables can change the choice
+again. The host first chooses a processor and then, for a GPU
+calculation, a product engine.
 
 \paragraph{Choosing a processor.}
 For reference generation, Auto first applies the precision and
@@ -93,13 +105,17 @@ to be prepared and
 \end{equation}
 Rendering prices a fresh session. A Newton workspace can already
 hold compatible tables for the device, width and launch geometry.
-Such a hit removes the preparation credit. The implementation compares
-\(n\) to \(\lfloor(C-1)/((w-w_0)s)\rfloor\) above \(w_0\), which
-keeps a 64-bit iteration budget out of the multiplication.
-\Cref{subsec:proof-column-routing} proves the integer comparison.
-The prices summarize measurements of the cooperative recurrence
-on one device, including carries and synchronization. The proof
-does not predict elapsed time on a different device.
+Such a hit removes the preparation credit. Above \(w_0\), the extra
+cost \(e=(w-w_0)s\) is a positive integer in nanoseconds per step.
+For fresh tables, \code{ColumnRouting.threshold} gives the exact test
+\[
+ n e < C \quad\Longleftrightarrow\quad n e \le C-1
+ \quad\Longleftrightarrow\quad n\le\lfloor(C-1)/e\rfloor .
+\]
+The last form avoids multiplying a 64-bit budget and assigns a tie
+to the transform. The proof checks the decision for the stated prices.
+Those prices include carries and synchronization on one device, so the
+threshold need not minimize elapsed time on another device.
 
 \paragraph{A break-even calculation.}
 At \(w=2{,}490\) the storage bucket has \(S=4{,}096\) words.
@@ -158,16 +174,15 @@ binary32 path retain their existing arithmetic.
 \subsection{The Parallelism Available in a Sequential Orbit}
 \label{subsec:gpu-reference-parallelism}
 
-The orbit itself cannot be divided among iterations: iteration~$n+1$ needs the
-normalized value produced by iteration~$n$.  Assigning one CUDA thread to each
-iteration would therefore violate the data dependency rather than expose useful
-parallelism.  The opportunity lies \emph{within} one iteration.  A long
-significand contains many limbs, a multiplication contains many coefficient
-products, and an NTT contains many independent butterflies at every stage.
-The kernel advances one orbit in time while the cooperative grid evaluates each
-high-precision step in space.
+The renderer and Newton solver each keep a cooperative grid running
+for a chunk of successive updates. Blocks work on different parts
+of the same products and reuse the workspace across iterations.
+Between steps, the grid must agree on the new sign, exponent and
+normalized significand. Otherwise different blocks could start the
+next product with different operands. The host receives completed
+checkpoints.
 
-This decomposition creates five design requirements:
+That dependency constrains the design of both engines.
 
 \begin{enumerate}
   \item Products must be exact at the selected finite precision.  An unnoticed
@@ -353,9 +368,8 @@ leaves the result below \(2^{79}\) in magnitude. A signed
 96-bit accumulator therefore has headroom. The bound uses
 prealigned words. Multiplying a finished column by an arbitrary
 power of two would require a different bound.
-\Cref{subsec:proof-column-scan,subsec:proof-column-parallel}
-give the reduction and product identities under their lane and
-word-arithmetic assumptions.
+\Cref{subsec:proof-column-scan} gives the reduction and product
+identities under their lane and word-arithmetic assumptions.
 
 \subsubsection{A signed carry with three possible inputs}
 
@@ -916,8 +930,8 @@ At \(2^{12}\) the two factors each have length 64. Each pass has
 therefore bypasses optional packing when \(M\le2^{11}\).
 The limit follows the actual per-dimension capacity in
 \code{TwoWayMatrix}. The ordinary 16-bit path remains available
-at every size. The scheduling argument and its limits appear in
-\cref{subsec:proof-frontier}.
+at every size. The tile count bounds the available parallelism.
+It gives no bound on the elapsed time of a pass.
 
 With checksums disabled the planner first considers the minimum
 prepared length. A successful trial requires the actual length \(M_w\)
@@ -934,7 +948,7 @@ absolute value at most \(2^{24}\), so each coefficient of either
 Centered lifting modulo the prime in \eqref{eq:reference-goldilocks-prime}
 requires \(L_w\le 16383\) under that bound. Even one more digit would
 violate the bound at \(M=32768\). Unsigned widths retain the length
-ceiling \(2^{19-2(w-20)}\) of \cref{subsec:common-orbit-policy}.
+ceiling \(2^{19-2(w-20)}\).
 The leader checks cached roots, the output span and carry capacity
 before publishing a plan. A rejection consumes no iteration and
 selects the ordinary 16-bit plan in the same cooperative kernel.

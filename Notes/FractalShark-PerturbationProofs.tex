@@ -1,10 +1,18 @@
 \section{From the sample grid to scalar perturbation}
 \label{sec:proof-scalar-chain}
 
-The scalar loop supplies both a complete renderer and the continuation
-of an accelerated prefix. Its correctness requires the parameter of
-the desired sample, a readable pair of reference entries, and an
-enclosure of the current physical iterate.
+After the last successful jump, the renderer can continue with
+inexpensive scalar perturbation instead of recomputing the prefix
+(\cref{sec:perturb-only,subsec:la-v3-renderer}). The count says how
+many updates the sample has completed. After a rebase it may say
+nothing about which reference entry to read next.
+
+The continuation needs the intended parameter, a readable pair
+of reference entries and a bound on the current physical iterate.
+The same conditions apply from the first step in perturbation-only
+mode. They also determine when the GPU can omit reconstruction and
+still make the same escape and reset decisions
+(\cref{subsec:la-v3-fast-tail}).
 
 \subsection{Locating the represented sample}
 \label{subsec:proof-la-inputs}
@@ -311,3 +319,45 @@ and \code{Scalar.change\_scale} permits any new nonzero scale
 and either reset decision. These identities retain the nonlinear
 term. They give no floating-point equivalence for an arbitrary
 change of scale.
+
+\subsection{Accounting for both words of a paired mantissa}
+\label{subsec:proof-la-pair}
+
+The exponent test in \cref{subsec:la-v3-screen} uses the leading
+word of each component. With a paired mantissa the represented
+value is \((h+l)2^s\), where \(h,l\) are the binary32 head and tail
+and \(s\) is the stored exponent. For example, \(h=1\) and
+\(l=-2^{-25}\) place the value just below the lower edge of the
+head's bin. A bound based on the head alone would miss that case.
+
+Let \(Z,d\) be the successor and updated displacement of
+\cref{subsec:la-v3-fast-tail}. For each component write \(b\) for
+the unbiased exponent of its normal head. The guard requires
+\(b\in\{-1,0\}\) for each reference component and \(b=0\) for
+each displacement component. It checks \(|l|\le2^{-20}\) and
+\(-2^{26}\le s\le3\) for all four components. Set
+\(e=\max_i(s_{Z,i}+b_{Z,i})\) and \(u=2^e\). With \(e\le2\)
+and \(\max_i s_{d,i}+3\le e\), allowing for the tails gives
+\[
+  0<u\le4,\qquad 0.999u\le\|Z\|_\infty\le2.001u,\qquad
+  \|d\|_\infty\le0.251u .
+\]
+The three-bit separation divides the upper bound for a displacement
+component by eight. \code{PairScreen.window} checks these bounds.
+
+Suppose the ordinary reconstruction \(x\) of \(Z+d\) has component
+errors at most \(u/8\) and the computed squared norms \(M,N\) of
+\(x,d\), respectively, have absolute errors at most \(u^2/16\).
+Then \(0.623u\le\|x\|_\infty\le2.377u\) by the triangle inequality.
+Bounding the squared norm between one and two times the squared
+maximum component gives \(0<M\le192\) and \(3N<2M\).
+\code{PairScreen.margins} and \code{decisions} show that the encoded
+comparisons reject both escape and rebase when the norm heads lie
+in \([1,2]\) and their tails satisfy the same bound.
+
+On a nonterminal step the ordinary loop therefore retains the same
+displacement and cursor as the shortcut. \code{PairScreen.identical}
+extends equality to the remaining scalar iterations, provided the
+local bounds hold at every hit. Applying the proof to a kernel
+requires matching normalization, rounding and operation order.
+Any error present at handoff remains possible.

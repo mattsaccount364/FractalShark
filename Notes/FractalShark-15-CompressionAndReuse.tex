@@ -1,13 +1,19 @@
 \section{Compression and Reference Orbit Reuse Modes}
 \label{subsec:ref-orbit-compression-reuse}
 
-Moving the viewport can leave most of a previously computed orbit
-useful. Two costs determine whether to retain it. The first is the
-space occupied by the samples. The second is the arithmetic required
-to construct a reference at a new center. Compression exchanges
-storage for replay work. Reuse exchanges a new high-precision
-calculation for a perturbation from retained data. A generator can
-retain different representations for the two consumers.
+Consider two renders during a zoom. In the first, a large reference
+may exceed the available memory. Storing selected samples as
+waypoints reduces the space required, but a reader must reconstruct
+the missing values. If the complete orbit fits in memory and many
+readers revisit the same interval, storing it once can save repeated
+reconstruction.
+
+In the next render the center may move. A sufficiently accurate
+trajectory retained from the first render can supply a new reference
+by perturbation, saving a second sequence of wide products
+(\cref{sec:ref-orbit-calc}). Keeping that extra trajectory itself
+consumes memory. The two decisions therefore have different
+consumers.
 
 \begin{enumerate}
   \item \textbf{Orbit storage} for perturbation use (\code{PExtras}):

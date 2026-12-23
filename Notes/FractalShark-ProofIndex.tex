@@ -1,13 +1,22 @@
 \section{Lean theorem index}
 \label{subsec:reference-orbit-proof-index}
 
-Use the index to find the reasoning behind a definition, theorem,
-or checked example in the Lean sources. Each entry lists the
-modules that support the argument and links to the corresponding
-explanation. The named results include every declaration listed
-in a \code{\#print axioms} check and additional main results.
-Supporting lemmas and anonymous examples belong to the argument
-for their module. Names are relative to
+To check what an optimization guarantees, start with the operation
+it replaces. For example, \code{LAv3FastTail} addresses when a
+scalar shortcut preserves the original decision
+(\cref{subsec:la-v3-fast-tail}). \code{GPU.Research.ColumnRouting}
+checks the product choice under specified costs
+(\cref{subsec:gpu-product-routing}). Only the latter depends on
+prices, and those prices cannot establish a speedup on a particular
+device.
+
+The entries group modules by topic and link to the arguments and
+assumptions in the main text. They also identify experimental
+schedules and alternative arithmetic separately from production
+behavior.
+
+The index includes the results queried by \code{\#print axioms}.
+Names are relative to
 \code{FractalSharkProofs.ReferenceOrbit}, except for \code{MPIR}
 results, modules marked \code{FractalSharkProofs}, and the
 executable entry points.
@@ -270,7 +279,19 @@ executable entry points.
   \code{GPU.\allowbreak FusedCarry.\allowbreak truncate\_\allowbreak twice},
   \code{GPU.\allowbreak fusedDerivative\_\allowbreak eq},
   \code{GPU.\allowbreak fusedOrbit\_\allowbreak eq}.
-\item[Cooperative experiments.] See \cref{subsec:cooperative-execution,subsec:reset-controls}.
+\item[Cooperative execution models.]
+  In \code{GPU.Research}, module \code{Model} checks two supplied
+  profiler records in \code{captures}. It relates waiting time and
+  schedule costs in \code{wait\_identity} and
+  \code{schedule\_break\_even}. Module \code{Schedule} checks
+  \code{retile} and \code{short\_break\_even}.
+  \code{Carry.local\_or\_repair}, \code{Carry.fused\_high},
+  \code{Carry.three\_passes} and \code{Carry.cell\_sound} cover
+  carry recovery and rounding. Module \code{Products} proves
+  \code{wide\_product}, \code{product\_value\_radix},
+  \code{crt\_lift} and \code{split\_center} for product reconstruction.
+  \code{Dynamics.split\_error}, \code{Dynamics.audit\_sound} and
+  \code{Disk.common\_root} cover derivative errors and root checks.
   In \code{GPU.Research.Execution}, \code{publish},
   \code{packed\_publish}, \code{invert\_word}, \code{load},
   \code{normalized}, \code{window\_origin}, and \code{preview}
@@ -286,13 +307,13 @@ executable entry points.
   \code{Products.singleton\_tail} specializes \code{Products.repair}.
   \code{Disk.pair\_sound} and \code{Dynamics.solver\_gate}
   cover shared certification and verification cost.
-\item[Independent orbit comparison.] See \cref{subsec:orbit-accuracy-cost}.
+\item[Independent orbit comparison.]
   In \code{GPU.Research.Attribution}, \code{signed}, \code{derivative},
   \code{curvature}, \code{account}, \code{relative\_cliff},
   \code{allowance}, \code{advance\_valid}, \code{independent},
   \code{upper\_bound} and \code{closer\_sound} cover decoded traces
   and an independent enclosure.
-\item[Arithmetic alternatives.] See \cref{subsec:orbit-accuracy-cost}.
+\item[Arithmetic alternatives.]
   Module \code{GPU.Research.Alternatives} proves
   \code{residue\_orbit}, \code{residue\_derivative}, \code{scale\_residue},
   \code{ambiguous}, \code{extension}, \code{lift}, \code{growth},
@@ -300,21 +321,21 @@ executable entry points.
   \code{fft\_budget}, \code{byte\_limit}, \code{split\_byte},
   \code{karatsuba}, \code{high\_tail}, \code{repair\_free}, \code{jet},
   \code{halley} and \code{secant}.
-\item[Cooperative cost bounds.] See \cref{subsec:orbit-accuracy-cost}.
+\item[Cooperative cost bounds.]
   In \code{GPU.Research.Portfolio}, \code{roof}, \code{monotone},
   \code{calibrated}, \code{break\_even}, \code{robust}, \code{threshold},
   \code{impossible}, \code{linear}, \code{extension\_count},
   \code{full\_reject}, \code{full\_trial}, \code{rejected\_band},
   \code{cliff}, \code{duplicate}, \code{solve\_threshold}, \code{balanced},
   \code{shoot\_break} and \code{matched} check work and timing conditions.
-\item[Schedule and solver sensitivity.] See \cref{subsec:orbit-accuracy-cost}.
+\item[Schedule and solver sensitivity.]
   Module \code{GPU.Research.Frontier} checks \code{interval},
   \code{control}, \code{collective}, \code{residues\_cap},
   \code{residues\_reject}, \code{repair\_budget}, \code{refresh},
   \code{lift\_grid}, \code{frozen}, \code{pass\_dominance} and
   \code{sign\_tails}. Module \code{GPU.Research.Proposals} checks
   \code{predictor}, \code{early\_budget} and \code{bound\_cost}.
-\item[Adaptive correction.] See \cref{subsec:adaptive-gpu-solvers}.
+\item[Adaptive correction.]
   In \code{GPU.Research.Halley}, \code{guarded}, \code{cubic\_identity},
   \code{sensitivity}, \code{perturb}, \code{enclose}, \code{mixed},
   \code{expansion}, \code{coefficients}, \code{third},
@@ -322,28 +343,28 @@ executable entry points.
   to the correction. In \code{StepBound}, \code{equations}, \code{cubic},
   \code{local\_step}, \code{curvature}, \code{guard\_bits} and
   \code{ideal\_ceiling} bound input errors and ideal higher orders.
-\item[Adaptive prices.] See \cref{subsec:adaptive-gpu-solvers}.
+\item[Adaptive prices.]
   Module \code{GPU.Research.Solver} checks \code{weighted}, \code{minimal},
   \code{allocation}, \code{third\_precision}, \code{finite}, \code{flat},
   \code{tail}, \code{threshold}, \code{discrete}, \code{bound},
   \code{optimal}, \code{path\_of\_audit}, \code{certificate},
   \code{margin\_spec} and \code{budgets}. The executable
   \code{Search.run} checks the hypotheses of the path certificate.
-\item[Residue widths.] See \cref{subsec:gpu-reduction-width}.
+\item[Residue widths.]
   In \code{GPU.Research.MontgomeryVariants}, \code{multiplier},
   \code{high}, \code{lower}, \code{equivalent}, \code{domain},
   \code{step\_spec}, \code{two\_rounds} and \code{price} describe two
   reductions. In \code{Geometry}, \code{power}, \code{roots},
   \code{half\_order}, \code{storage}, \code{recover}, \code{intermediate},
   \code{cliff}, \code{two\_prime} and \code{stage\_budget} screen the fields.
-\item[Cooperative partitioning.] See \cref{subsec:gpu-partition-cost}.
+\item[Cooperative partitioning.]
   Module \code{GPU.Research.Cooperative} checks \code{hierarchy},
   \code{stream}, \code{one}, \code{unpack}, \code{serial},
   \code{split\_budget}, \code{poll\_bound}, \code{observed},
   \code{sequential\_reject}, \code{unique}, \code{disjoint}, \code{joint},
   \code{split\_break}, \code{sharing}, \code{clipped\_support} and
   \code{resources}.
-\item[Recovery budgets.] See \cref{subsec:gpu-partition-cost}.
+\item[Recovery budgets.]
   In \code{GPU.Research.Opportunities}, \code{high\_repair}, \code{combine},
   \code{tail\_bound}, \code{trace\_safe}, \code{omitted},
   \code{exact\_triangle}, \code{at\_edge}, \code{accept\_fft},
@@ -351,13 +372,13 @@ executable entry points.
   \code{robust\_cap}, \code{early} and \code{equal\_weight} describe
   the conditional comparisons.
 
-\item[Rendering policy.] See \cref{subsec:common-orbit-policy}.
+\item[Rendering policy.]
   Module \code{GPU.Research.Dispatch} checks \code{only\_minimum},
   \code{admissible\_iff}, \code{band}, \code{lift}, \code{waves},
   \code{reverse\_iff}, \code{optimum}, \code{cache\_tie}, \code{shape},
   \code{tile\_budget}, \code{normalized}, \code{trajectory} and
   \code{repair\_limit}.
-\item[Whole-result comparisons.] See \cref{subsec:common-orbit-policy}.
+\item[Whole-result comparisons.]
   Module \code{GPU.Research.Evidence} checks \code{spread},
   \code{within\_budget}, \code{batch}, \code{five},
   \code{early}, \code{split}, \code{fanIn}, \code{span\_bound},
@@ -365,99 +386,98 @@ executable entry points.
   \code{unfold\_tail}. The LA checks are \code{raster}, \code{live\_warps},
   \code{live\_sum}, \code{transform}, \code{screen\_exact},
   \code{composed}, \code{regroup} and \code{amortize}.
-\item[Independent GPU solvers and LA construction.] See
-  \cref{subsec:independent-newton-la}.
+\item[Independent GPU solvers and LA construction.]
   Module \code{GPU.Research.Independent} checks \code{curvature},
   \code{resume}, \code{anchored}, \code{center}, \code{rows},
   \code{disjoint}, \code{terminal}, \code{profitable}, \code{assembly}
   and \code{viewFive}.
-\item[Certified GPU refinement.] See \cref{subsec:independent-newton-la}.
+\item[Certified GPU refinement.]
   \code{GPU.Research.Certified} checks \code{clipBounds}, \code{guardAddition},
   \code{lostCarry}, \code{ceil\_bound}, \code{scaled},
   \code{numerator}, \code{secantNumerator}, \code{nonneg}, \code{upMono},
   \code{step}, \code{simulation}, \code{verified}, \code{samePrefix},
   \code{reject} and \code{resume}.
-\item[Cooperative plans.] See \cref{subsec:cooperative-candidate-checks}.
+\item[Cooperative plans.]
   \code{GPU.Research.Production} checks \code{covers}, \code{alignment}, \code{support},
   \code{fallback}, \code{planned}, \code{extremal}, \code{middle}, \code{boundary},
   \code{recoverStream}, \code{assemble}, \code{repaired} and \code{difference}.
-\item[Balanced residues.] See \cref{subsec:cooperative-candidate-checks}.
+\item[Balanced residues.]
   \code{GPU.Research.ResidueTree} checks \code{treeCost}, \code{merge}, \code{correct},
   \code{sign}, \code{convert}, \code{montgomery}, \code{quotient}, \code{signedScale},
   \code{delayed} and \code{aliasing}.
-\item[Exact coefficient repair.] See \cref{subsec:cooperative-candidate-checks}.
+\item[Exact coefficient repair.]
   \code{GPU.Research.Recovery} checks \code{repairMany}, \code{complementary},
   \code{wrapped}, \code{tensor}, \code{tile}, \code{signedDot}, \code{toom}, \code{head},
   \code{complexRadius}, \code{progressive\_exact}, \code{butterfly}, \code{pointwise}
   and \code{modular}.
-\item[Architecture costs.] See \cref{subsec:cooperative-candidate-checks}.
+\item[Architecture costs.]
   \code{GPU.Research.Architectures} checks \code{bracket}, \code{resource}, \code{balanced},
   \code{tree\_count}, \code{unfoldDot}, \code{dotPacking}, \code{ceiling\_exact}
   and \code{byteTileLimit}.
-\item[Adaptive controller.] See \cref{subsec:cooperative-candidate-checks}.
+\item[Adaptive controller.]
   \code{GPU.Research.Control} checks \code{increasing}, \code{stall}, \code{recovery},
   \code{width}, \code{checkpoint}, \code{nested}, \code{intersection}, \code{tangent},
   \code{shooting} and \code{retry}.
-\item[Orbit witnesses.] See \cref{subsec:cooperative-candidate-checks}.
+\item[Orbit witnesses.]
   \code{GPU.Research.Witness} checks \code{triangle}, \code{guard}, \code{closer}
   and \code{grow}.
-\item[Joint orbit and derivative.] See \cref{subsec:cooperative-candidate-checks}.
+\item[Joint orbit and derivative.]
   \code{GPU.Research.Pipeline} checks \code{decode}, \code{both}, \code{derivativeRange},
   \code{slopeBound}, \code{envelope}, \code{bands}, \code{rescue}, \code{iterate}
   and \code{robust}.
-\item[Carry and result costs.] See \cref{subsec:cooperative-candidate-checks}.
+\item[Carry and result costs.]
   \code{GPU.Research.CostBounds} checks \code{uniform}, \code{terminate}, \code{adversary},
   \code{halley}, \code{singleTrack}, \code{lowerReject}, \code{certification}
   and \code{holdout}.
-\item[Traversal and construction.] See \cref{subsec:cooperative-candidate-checks}.
+\item[Traversal and construction.]
   \code{GPU.Research.Traversal} checks \code{paired}, \code{domain}, \code{same},
   \code{admitted}, \code{pipeline}, \code{reset}, \code{compose}, \code{dcExample},
   \code{accounting}, \code{crossover} and \code{ceiling}.
-\item[Signed digits and residue intervals.] See \cref{subsec:orbit-window-studies}.
+\item[Signed digits and residue intervals.]
   \code{GPU.Research.RadixWindow} checks \code{value}, \code{adjacent}, \code{range},
   \code{encode}, \code{group}, \code{asymmetric}, \code{diagonal}, \code{peak},
   \code{localBound}, \code{top} and \code{cliff}.
-\item[State and derivative support.] See \cref{subsec:orbit-window-studies}.
+\item[State and derivative support.]
   \code{GPU.Research.OperandPlan} checks \code{aligned}, \code{support}, \code{gauss},
   \code{crossOnly}, \code{coverage}, \code{admitted} and \code{conservative}.
-\item[Root proposals and continuation.] See \cref{subsec:orbit-window-studies}.
+\item[Root proposals and continuation.]
   \code{GPU.Research.SolverPaths} checks \code{resume}, \code{shared}, \code{inexact},
   \code{secant}, \code{series3}, \code{fourth}, \code{cancellation}, \code{allocation}
   and \code{earlyBudget}.
-\item[Partial transforms and block products.] See \cref{subsec:orbit-window-studies}.
+\item[Partial transforms and block products.]
   \code{GPU.Research.PartialTransforms} checks \code{suffix}, \code{invert}, \code{truncated},
   \code{prune}, \code{nested}, \code{overlapAdd}, \code{rectangular}, \code{middle},
   \code{highBlock}, \code{hybrid}, \code{full}, \code{bounded} and \code{kept}.
-\item[Local carry and publication.] See \cref{subsec:orbit-window-studies}.
+\item[Local carry and publication.]
   \code{GPU.Research.PrefixFusion} checks \code{four}, \code{collapse}, \code{resolve},
   \code{speculative}, \code{negative}, \code{deferred}, \code{publish}, \code{affordable}
   and \code{overlap}.
-\item[Ordered LA construction.] See \cref{subsec:orbit-window-studies}.
+\item[Ordered LA construction.]
   \code{GPU.Research.RowPlan} checks \code{concatenate}, \code{chunks}, \code{reuse},
   \code{cover}, \code{crossing}, \code{roundtrip}, \code{skipStage}, \code{reject},
   \code{accept}, \code{boundary}, \code{repay} and \code{span}.
-\item[Cooperative cost envelopes.] See \cref{subsec:orbit-window-studies}.
+\item[Cooperative cost envelopes.]
   \code{GPU.Research.DecisionCosts} checks \code{mix}, \code{extraRoom}, \code{commonLimit},
   \code{repair}, \code{shorten}, \code{fourthVsThird}, \code{score} and \code{priced}.
-\item[Independent pixel checks.] See \cref{subsec:orbit-window-studies}.
+\item[Independent pixel checks.]
   \code{GPU.Research.PixelWitness} checks \code{squareRaster}, \code{normBounds},
   \code{gridStep}, \code{inflate}, \code{earliest}, \code{legacy}, \code{commonError}
   and \code{rebase}.
-\item[Guarded coefficient packing.] See \cref{subsec:common-orbit-policy}.
+\item[Guarded coefficient packing.]
   \code{GPU.Packing} checks \code{second\_fold\_fits} and \code{scaled\_wide\_eq}.
   \code{GPU.Research.Packing} checks \code{selected}, \code{admissible\_limit},
   \code{caps}, \code{band}, \code{bounds}, \code{exact}, \code{window},
   \code{rangeBound}, \code{safe}, \code{streams}, \code{finish}, \code{margin},
   \code{unchangedNewton} and \code{measured}.
-\item[LA reference reuse.] See \cref{subsec:la-v3-locality}.
+\item[LA reference reuse.]
   \code{LAv3.Locality.traverse\_eq} and \code{handoff} check the implicit
   consecutive-row invariant through traversal and scalar iteration.
-\item[Two-word arithmetic.] See \cref{subsec:renderer-finite-schedules}.
+\item[Two-word arithmetic.]
   The module \code{GPU.Research.DoubleFloat} contains
   \code{convert\_bound}, \code{le\_iff}, \code{separated}, \code{bailout},
   \code{product\_error}, \code{correction}, \code{exponent\_rescale}
   and \code{edge\_loss}.
-\item[Renderer schedules.] See \cref{subsec:renderer-finite-schedules}.
+\item[Renderer schedules.]
   In \code{GPU.Research.Renderer}, \code{direct\_cpu}, \code{direct\_gpu},
   \code{directed}, \code{head\_guard}, \code{head\_counterexample},
   \code{perturb}, \code{scaled}, \code{compose}, \code{prepare},
@@ -576,7 +596,11 @@ executable entry points.
   and a uniform endpoint certificate under supplied arithmetic allowances.
   See \cref{subsec:reference-orbit-proof-la-acceptance}.
 
-  Module \code{LAv2Acceptance}.
+  Module \code{LAv2Acceptance}. The two check files include
+  \code{default\_\allowbreak gate\_\allowbreak exceeds\_\allowbreak tighter\_\allowbreak tolerance}
+  and \code{old\_\allowbreak two\_\allowbreak jumps\_\allowbreak exceed\_\allowbreak tolerance}.
+  Both give examples where an accepted approximation exceeds a
+  specified error tolerance.
 
   Results \code{LAv2Acceptance.\allowbreak stage0\_\allowbreak prefix\_\allowbreak restrictions},
   \code{LAv2Acceptance.\allowbreak stage0\_\allowbreak delta\_\allowbreak error\_\allowbreak le},
@@ -634,7 +658,7 @@ executable entry points.
   \code{profitable}, \code{aligned\_savings}, \code{view26\_conflict},
   \code{exact\_scalar},
   \code{scalar\_mismatch}, \code{spatial} and \code{view28\_mixed}.
-\item[Adaptive LA traversal.] See \cref{subsec:la-adaptive-reentry}.
+\item[Adaptive LA traversal.] See \cref{subsec:proof-return-invariant}.
   Modules \code{LAv3Adaptive} and \code{LAv3PrecisionChecks}.
   Results \code{Covered.advance}, \code{Covered.scalar}, \code{Covered.finish},
   \code{promotion}, \code{screen}, \code{measured\_screen},
@@ -642,7 +666,7 @@ executable entry points.
   \code{tile\_disk}, \code{Covered.trap}, \code{Covered.return\_disk},
   \code{period\_two}, \code{period\_two\_fresh}, \code{view26\_resets}
   and \code{savings\_ceiling}.
-\item[Scheduled promotion.] See \cref{subsec:la-v3-scheduled}.
+\item[Scheduled promotion.]
   Modules \code{LAv3Promotion} and \code{LAv3PromotionChecks}.
   Results \code{decoded}, \code{disabled}, \code{footprint},
   \code{schedule}, \code{due}, \code{sibling\_event},
@@ -652,24 +676,24 @@ executable entry points.
   \code{rounded\_gate}, \code{exponent}, \code{bin\_product},
   \code{break\_even}, \code{profitable}, \code{encoding\_edges}
   and \code{native\_bytes}.
-\item[Global reads and fusion.] See \cref{subsec:la-v3-memory}.
+\item[Global reads and fusion.]
   Modules \code{LAv3Memory} and \code{LAv3MemoryChecks}.
   Results \code{junction}, \code{fusion}, \code{extra\_lookup},
   \code{Memory.break\_even}, \code{optimal}, \code{attained},
   \code{dominance}, \code{view5\_prices}, \code{sectors} and \code{cuts}.
-\item[HDR traversal and locality.] See \cref{subsec:la-v3-locality}.
+\item[HDR traversal and locality.]
   Modules \code{LAv3Locality} and \code{LAv3LocalityChecks}.
   Results \code{Locality.sensitivity}, \code{Locality.promotion},
   \code{threshold}, \code{carry}, \code{packed}, \code{sector},
   \code{layout}, \code{mapping}, \code{Locality.view5}, \code{one\_step}
   and \code{view5\_wait\_prices}.
-\item[Scalar reentry across a warp.] See \cref{subsec:la-v3-warp}.
+\item[Scalar reentry across a warp.]
   Modules \code{LAv3Warp} and \code{LAv3WarpChecks}.
   Results \code{Warp.individual}, \code{Warp.progress}, \code{Warp.reentry},
   \code{Warp.route}, \code{tail\_le}, \code{critical}, \code{uniform},
   \code{profitable}, \code{straggler}, \code{minority}, \code{packed\_floor}
   and \code{packed\_floor64}.
-\item[Scalar loop reconvergence.] See \cref{subsec:la-v3-simt}.
+\item[Scalar loop reconvergence.]
   Modules \code{LAv3SIMT} and \code{LAv3SIMTChecks}.
   Results \code{SIMT.lane\_le\_peak}, \code{rejoin}, \code{gap},
   \code{common\_winner}, \code{capacity}, \code{same\_totals},
@@ -679,7 +703,6 @@ executable entry points.
   \code{sample\_cost}, \code{sample\_memory}, \code{forecast},
   \code{reversal}, \code{ideal\_ceiling} and \code{sector\_reversal}.
 \item[Reset search groups and persistent traversal.]
-  See \cref{subsec:la-v3-grouping}.
   Modules \code{LAv3Grouping} and \code{LAv3GroupingChecks}.
   Results \code{SIMT.partition}, \code{masks}, \code{regroup}, \code{coarsen},
   \code{grouping\_bounds}, \code{max\_screen}, \code{phase\_margin},
@@ -688,7 +711,6 @@ executable entry points.
   \code{paired\_groups}, \code{matched\_wait}, \code{scheduled\_floor},
   \code{vote\_floor} and \code{prefix\_order}.
 \item[Adaptive sibling scheduling and pilot selection.]
-  See \cref{subsec:la-v3-scheduling}.
   Modules \code{LAv3Scheduling} and \code{LAv3SchedulingChecks}.
   Results \code{Scheduling.saturation}, \code{participants}, \code{disabled},
   \code{fallback}, \code{append\_route}, \code{decreases}, \code{bounded},
@@ -698,7 +720,6 @@ executable entry points.
   \code{dense\_margin}, \code{reversal}, \code{pilot\_holdout}, \code{panel\_counts},
   \code{irregular\_reversal}, \code{capped\_panel} and \code{match\_tradeoff}.
 \item[Table construction under a byte budget.]
-  See \cref{subsec:la-v3-construction}.
   Modules \code{LAv3Construction} and \code{LAv3ConstructionChecks}.
   Results \code{Construction.legal\_merge}, \code{solve\_iff}, \code{optimum},
   \code{exchange}, \code{amortize}, \code{period\_break\_even},
@@ -710,27 +731,28 @@ executable entry points.
   \code{five\_update\_reversal}, \code{endpoint\_obstruction},
   \code{lane\_obstruction}, \code{fixed\_at\_storage} and \code{at\_guard}.
 \item[Completed LA construction comparisons.] Subdivision, fallback
-  preservation, guarded AT repetition and count sensitivity in
-  \cref{subsec:la-v3-coverage}. Modules \code{LAv3Construction} and
+  preservation, guarded AT repetition and count sensitivity.
+  Modules \code{LAv3Construction} and
   \code{LAv3ConstructionChecks}. Results \code{refine\_span},
   \code{fine\_origin}, \code{fine\_admission}, \code{remap\_commit},
   \code{unchanged\_prefix}, \code{accepted\_append}, \code{skip\_cycle},
   \code{accepted\_at}, \code{skip\_at}, \code{completed\_work},
   \code{endpoint\_sensitivity}, \code{fixed\_ceiling},
   \code{incompatible\_counts}, \code{view25\_conflict}, \code{grid\_completed},
-  \code{robust\_ranking}, \code{grid\_reversal}, \code{delayed\_cycle}
+  \code{robust\_ranking}, \code{grid\_reversal}, \code{delayed\_cycle},
   \code{view14\_cycle\_margin} and \code{view28\_cycle\_margin}.
 \item[Sampled LA accuracy.] Paired direct counts, empirical error
-  quantiles, scan distances and guarded scalar work in
-  \cref{subsec:la-v3-accuracy}. Modules \code{LAv3Construction} and
+  quantiles, scan distances and guarded scalar work. For a direct
+  count comparison see \cref{subsec:precision-summary}.
+  Modules \code{LAv3Construction} and
   \code{LAv3ConstructionChecks}. Results \code{pairedCount\_iff},
   \code{boundedPair\_iff}, \code{rank\_iff},
   \code{exceedsPercent\_iff}, \code{margin\_mono},
   \code{margin\_coverage}, \code{rank\_transfer}, \code{pixel\_iff}, \code{credit\_iff}
   and \code{accuracy\_boundaries}.
 \item[View~25 table comparisons.] Guarded work, separate count and
-  scan indicators, and propagation of jump errors in
-  \cref{subsec:la-v3-tradeoff}. Modules \code{LAv3Construction} and
+  scan indicators, and propagation of jump errors.
+  Modules \code{LAv3Construction} and
   \code{LAv3ConstructionChecks}. Results \code{jump\_components},
   \code{cascade\_bound}, \code{decision\_stable}, \code{guard\_charge},
   \code{rebase\_norm\_error}, \code{rebase\_stable},
@@ -752,7 +774,7 @@ executable entry points.
   \code{GPU.\allowbreak Raster.\allowbreak stored\_\allowbreak count\_\allowbreak agrees},
   \code{GPU.\allowbreak Raster.\allowbreak viewport\_\allowbreak counts}.
 \item[Captured CPU counts.] BLA omission residuals and rational verification of native captures through the reported count and bailout state.
-  See \cref{subsec:captured-cpu-escape}.
+  See \cref{subsec:reference-orbit-proof-escape-count}.
 
   Modules \code{BLAv1},
   \code{RenderTrace}.
@@ -763,7 +785,7 @@ executable entry points.
   \code{RenderTrace.\allowbreak check\_\allowbreak correct},
   \code{RenderTrace.\allowbreak checkFrom\_\allowbreak state\_\allowbreak le}.
 \item[Spatial displacement and boundary rounding.] Affine matching, conversion into sample units, the View~28 capture, and a checked final-guard rounding example.
-  See \cref{subsec:la-v2-signed-displacement,subsec:proof-view28,subsec:proof-la-guard-rounding}.
+  See \cref{subsec:la-v2-signed-displacement,subsec:proof-view28}.
 
   Modules \code{LAv2Displacement},
   \code{LAv2DisplacementFixture},
@@ -834,13 +856,11 @@ executable entry points.
 \item[Finite execution and scalar groups.] Module \code{BalanceSkips}
   covers weighted reset periods, reset exclusion, the wider scalar
   test and exact return disks
-  (\cref{subsec:balance-skip,subsec:proof-window}).
+  (\cref{subsec:reset-online,subsec:proof-window}).
   Results in \code{LAv3.Balance} are \code{replay}, \code{cycle},
   \code{machineFit}, \code{selective}, \code{exampleCycle},
   \code{disk}, \code{noReset}, \code{wider}, \code{chunk},
-  \code{chunkCeiling} and \code{tooEarly}. The
-  \code{LAConstructionCheck} comparison in \cref{subsec:balance-study}
-  is a separate executable check.
+  \code{chunkCeiling} and \code{tooEarly}.
 \item[Generated reset traversal.] In \cref{subsec:reset-online},
   \code{ResetCycle} proves \code{represented}, \code{down},
   \code{extend}, \code{progress}, \code{detected}, \code{online\_eq},
@@ -858,8 +878,6 @@ executable entry points.
   \code{attracting}, \code{trapped}, \code{false\_interior} and
   \code{expanding} in the same namespace. \code{ResetChecks}
   exercises boundary cases and reports the axioms.
-  The numerical scores and native events in
-  \cref{subsec:reset-controls} supply experimental evidence only.
 \end{description}
 
 \subsection{Check drivers}
@@ -891,7 +909,7 @@ executable entry points.
   (\cref{subsec:proof-la-inputs,subsec:proof-at-initialization,subsec:proof-feature-endpoint}).
   \code{CpuRenderChecks} covers reuse, import, and outcomes of
   verifying captured counts
-  (\cref{subsec:proof-reference-reuse,subsec:captured-cpu-escape}).
+  (\cref{subsec:proof-reference-reuse,subsec:reference-orbit-proof-escape-count}).
 \end{description}
 \subsection{Viewport precision and transfer bounds}
 \begin{description}
@@ -927,23 +945,29 @@ executable entry points.
   rounding boundaries, and weighted statistics.
 \item[Viewport resolution.] \code{DirectPrecision.Resolution} proves the
   finite, distinct, and within-tolerance pixel counts in \code{measure\_sound}.
-  \code{entries\_pixel} and \code{pixelKey\_parameter} connect the axis data
+  \code{axisResolved\_indices} characterizes a resolved axis by finite,
+  distinct rounded coordinates. \code{entries\_pixel} and
+  \code{pixelKey\_parameter} connect the axis data
   to the direct-render parameter. \code{collision\_outcome} and
   \code{minimum\_some} characterize shared outcomes and the first fully
   distinct format. \code{minimum\_none} covers exhaustion of the search.
   See \cref{subsec:viewport-resolution}.
 \item[Direct orbit amplification.] \code{DirectPrecision.OrbitAmplification}
   connects a uniform local rounding residual to a sufficient mantissa
-  width in \code{format\_residual}. \code{escape\_within\_one} and
+  width in \code{format\_residual}. The width in \code{quarter\_round}
+  bounds coordinate rounding by a quarter of the sample pitch.
+  \code{escape\_within\_one} and
   \code{assumed\_count} bound the difference between capped escape counts
   under an amplification budget. \code{calibrate\_minimum} checks the
   minimum successful replay budget, and \code{calibrated\_count} gives
   the result for the selected coordinate.
   See \cref{subsec:viewport-orbit-amplification}.
-\item[Scalar perturbation precision.] \code{PerturbPrecision} proves rounding
-  enclosure and branch-preserving trace refinement. \code{PerturbSweep}
-  instantiates the direct and perturbation programs, bounds reference delivery
-  error, and derives the rectangle count certificate in \code{tile\_counts}.
+\item[Scalar perturbation precision.] \code{FractalSharkProofs.PerturbPrecision}
+  proves rounding enclosure and branch-preserving trace refinement.
+  In module \code{PerturbSweep}, \code{direct\_attempt} checks the
+  direct update and escape decision, \code{delivery\_error} bounds
+  the effect of reference generation and storage errors, and
+  \code{tile\_counts} gives the rectangle count certificate.
   \code{PerturbSweepChecks} exercises exact bailout, repeated rebasing, and
   finite-prefix and work exhaustion. See \cref{subsec:viewport-perturb-precision}.
 \end{description}
@@ -1014,7 +1038,7 @@ executable entry points.
   \code{readable} and \code{rounded\_pixel}.
 
 \item[Packed publication and final acceptance.]
-  \Cref{subsec:proof-published-replay}. Under \code{GPU.Research},
+  Under \code{GPU.Research},
   \code{Published} proves \code{trialWidth}, \code{selected},
   \code{decodeAdd}, \code{decodeNeg}, \code{safe16}, constructs
   \code{dispatched} with support and headroom proofs, and proves \code{component},
@@ -1025,7 +1049,7 @@ executable entry points.
   \code{incomplete} and \code{checkpoint}.
 
 \item[Decision replay and row residuals.]
-  \Cref{subsec:proof-published-replay}. \code{ReplayMargin}
+  \code{ReplayMargin}
   proves \code{propagate}, \code{decision}, \code{sound}, \code{scalar},
   \code{pixel}, \code{stored} and \code{boundaries}.
   \code{RowResidual} proves \code{initial}, \code{firstError},
@@ -1033,14 +1057,14 @@ executable entry points.
   and \code{recovery}.
 
 \item[Qualification of arithmetic and construction proposals.]
-  \Cref{subsec:proof-published-replay}. \code{Qualification}
+  \code{Qualification}
   proves \code{packed}, \code{sourceValue}, \code{derivative},
   \code{localExact}, \code{highRepair}, \code{memory}, \code{budget},
   \code{ceiling}, \code{parents}, \code{reuse} and \code{newton}.
   The axiom checks appear in \code{GPU.Research.Checks}.
 
 \item[Guarded operands and integer certificates.]
-  \Cref{subsec:proof-frontier}. Under \code{GPU.Research},
+  Under \code{GPU.Research},
   \code{PackedState} proves \code{fits}, \code{resources},
   \code{result}, \code{chop\_error}, \code{disagreement},
   \code{stale}, \code{cancelled}, \code{identify} and \code{cliff}.
@@ -1050,7 +1074,7 @@ executable entry points.
   \code{FrontierBridge} proves \code{fromTrial} and \code{fromScan}.
 
 \item[Transform lengths and exact repair.]
-  \Cref{subsec:proof-frontier}. \code{GPU.Spectral} proves
+  \code{GPU.Spectral} proves
   \code{period}, \code{orthogonalOrder} and \code{extractOrder},
   specializing to \code{orthogonal} and \code{extract\_aux}.
   \code{MixedTransform} proves \code{three}, \code{five},
@@ -1061,7 +1085,7 @@ executable entry points.
   and \code{reuse}.
 
 \item[Row construction and escape witnesses.]
-  \Cref{subsec:proof-frontier}. \code{RowAudit} proves
+  \code{RowAudit} proves
   \code{partition}, \code{fallback}, \code{generate},
   \code{safeCuts}, \code{counterExamples}, \code{depth},
   \code{scaledStep}, \code{remainder}, \code{restart}
@@ -1071,7 +1095,6 @@ executable entry points.
   \code{propagate} to the exact case.
 
 \item[Balanced rendering dispatch.]
-  \Cref{subsec:proof-published-replay,subsec:proof-frontier}.
   \code{RenderPacking} proves \code{centered}, \code{window},
   \code{capacity}, \code{preservesSupport}, \code{fallback},
   \code{unmodified}, \code{issued} and \code{admitted}.
@@ -1081,7 +1104,7 @@ executable entry points.
   \code{wideMinimum} and \code{previousIssued}.
 
 \item[Cooperative matrix shape guard.]
-  \Cref{subsec:proof-frontier}. \code{MatrixGuard} proves
+  \code{MatrixGuard} proves
   \code{cutoff}, \code{transition}, \code{allWide} and
   \code{restored}. The constructors \code{RenderPacking.admittedFrame}
   and \code{MatrixGuard.ordinaryFrame} supply the two executions
@@ -1089,7 +1112,7 @@ executable entry points.
   \code{budget} check the tile work and the break-even condition.
 
 \item[LA~v2 construction, correction and reuse.]
-  \Cref{subsec:proof-frontier}. \code{BuilderAccuracy} constructs
+  \code{BuilderAccuracy} constructs
   \code{fromBuild} and proves \code{native}, \code{paired},
   \code{count}, \code{capped}, \code{corrected}, \code{fullCap}
   and \code{firstEscape}. \code{RepairCosts} proves
@@ -1098,7 +1121,7 @@ executable entry points.
   and \code{floor}.
 
 \item[Completion costs across workloads.]
-  \Cref{subsec:proof-frontier}. \code{FrontierCosts} proves
+  \code{FrontierCosts} proves
   \code{counts}, \code{admissible}, \code{allRuns},
   \code{cache}, \code{oneTrack}, \code{jointBudget} and
   \code{overlap}. The joint bound gives the minimum Newton saving
@@ -1106,7 +1129,7 @@ executable entry points.
   \code{GPU.Research.Checks} audits the proof dependencies.
 
 \item[Signed short products and repair.]
-  \Cref{subsec:proof-coop-products}. Under \code{GPU.Research},
+  Under \code{GPU.Research},
   \code{ShortProduct} proves \code{square}, \code{positive},
   \code{recurrence}, \code{enclosure}, \code{aligned}, \code{fits},
   \code{add\_ok}, \code{sub\_ok}, \code{twice\_ok}, \code{high\_ok},
@@ -1121,7 +1144,7 @@ executable entry points.
   have separate width assumptions.
 
 \item[Shift transforms and bounded lifting.]
-  \Cref{subsec:proof-coop-products}. Under \code{GPU.Research},
+  Under \code{GPU.Research},
   \code{BoundedLift} proves \code{first\_spec}, \code{extremes},
   \code{exact\_iff}, \code{unique}, \code{signed} and \code{boundary}.
   \code{FermatShift} proves \code{halves}, \code{thin}, \code{dyadic},
@@ -1138,7 +1161,7 @@ executable entry points.
   for a composite modulus.
 
 \item[Verified correction and isolation.]
-  \Cref{subsec:proof-two-disks}. Under \code{GPU.Research},
+  \Cref{subsec:proof-stored-correction}. Under \code{GPU.Research},
   \code{CorrectingScan} proves \code{cancel}, \code{proposed},
   \code{upper\_eq}, \code{next\_eq}, \code{scan\_eq} and \code{sound}.
   \code{DualRadius} proves \code{small\_step}, \code{large\_step},
@@ -1162,39 +1185,37 @@ executable entry points.
   \code{stopped} bound the work and check the disk predicates.
   Theorems \code{completed}, \code{subtraction} and
   \code{smaller\_period} explain the numerical test and its limits.
-  \Cref{par:proof-newton-probe} covers \code{Probe.predict},
+  The forecast results are \code{Probe.predict},
   \code{local\_gate}, \code{measured}, \code{one\_correction},
   \code{compatible}, \code{break\_even} and \code{five\_percent}
   for width selection, publication, resume and pass costs.
-  \Cref{par:proof-newton-correction} gives \code{Correction.conditioned},
-  \code{full\_step}, \code{rem\_succ}, \code{encloses} and
-  \code{accuracy} for the conditional coordinate bound.
-  \Cref{par:proof-newton-grid} covers \code{SeedGrid.fits},
-  \code{SeedGrid.monotone} and \code{SeedGrid.minimum} for the
-  smallest binary format that can represent a point in the disk.
-  \code{StudyRoots.lean} compares the decimal and binary input
-  boundaries in \code{--checkpoint-grid} and \code{--cpu-widths}.
-  \Cref{par:proof-newton-origin} gives the period-independent bounds
-  \code{origin\_jet}, \code{origin\_center} and \code{origin\_halley}.
+  Theorems \code{Correction.conditioned}, \code{full\_step},
+  \code{rem\_succ}, \code{encloses} and \code{accuracy} establish
+  the conditional coordinate bound.
+  \code{SeedGrid.fits}, \code{SeedGrid.monotone} and
+  \code{SeedGrid.minimum} characterize the smallest binary format
+  that can represent a point in the disk.
+  The period-independent bounds at the origin are \code{origin\_jet},
+  \code{origin\_center} and \code{origin\_halley}.
   Theorem \code{origin\_limit} proves convergence to the period-one
   center under a per-step error assumption.
 
 \item[In-place NTT and carry state.]
-  \Cref{par:proof-ntt-warp-order}. In \code{GPU.Research.Cooperative},
+  In \code{GPU.Research.Cooperative},
   \code{owners}, \code{distinct\_groups} and \code{warp\_order} check
   the two layouts under a warp ordering assumption.
   \code{unpack\_status} checks 32-bit generation and status packing.
-  \Cref{par:proof-carry-slots} covers \code{GPU.Research.CarryProtocol}.
-  \code{next\_batch}, \code{token\_match} and \code{layout} check the
-  generation and slot bounds. \code{invariant}, \code{reachable},
+  In \code{GPU.Research.CarryProtocol}, \code{next\_batch},
+  \code{token\_match} and \code{layout} check the generation and
+  slot bounds. \code{invariant}, \code{reachable},
   \code{reuse}, \code{authorized}, \code{terminal} and
   \code{advance\_requires\_read} check the worker protocol.
   \code{payload\_order} assumes matching acquire and release operations.
   \code{schedules} and \code{weakened} check finite schedules and
-  counterexamples. \Cref{par:proof-carry-round} adds \code{stale},
-  \code{group}, \code{cross\_round} and \code{disjoint} for multiwarp
-  reuse. Theorems \code{uniform}, \code{independent} and
-  \code{need\_input} check the two-stream shortcut.
+  counterexamples. Theorems \code{stale}, \code{group},
+  \code{cross\_round} and \code{disjoint} address multiwarp reuse.
+  Theorems \code{uniform}, \code{independent} and \code{need\_input}
+  check the two-stream shortcut.
 
 \item[Stored Newton correction and retries.]
   \Cref{subsec:proof-stored-correction}. Under \code{GPU.Research},
@@ -1224,7 +1245,7 @@ executable entry points.
   enclosures used at publication.
 
 \item[Native precision and joint publication.]
-  \Cref{subsec:proof-native-guard}. Under \code{GPU.Research},
+  Under \code{GPU.Research},
   \code{NativeWord} proves \code{shift\_eq}, \code{range}, \code{canon},
   \code{project}, \code{hdr}, \code{mono}, \code{between} and \code{unique}.
   \code{EndpointCopy} proves \code{cap}, \code{unaligned}, \code{aligned},
@@ -1237,7 +1258,7 @@ executable entry points.
   All components share the pre-update inputs and the repair decision.
 
 \item[Direct word products and signed columns.]
-  \Cref{subsec:proof-native-guard}. Under \code{GPU.Research},
+  Under \code{GPU.Research},
   \code{HeadTiles} proves \code{carry}, \code{fits}, \code{triangle},
   \code{count} and \code{incoming}.
   \code{TileStream} proves \code{high\_add}, \code{strip}, \code{expand},
@@ -1254,7 +1275,7 @@ executable entry points.
   The sign, the bias and the terminal carry remain part of the representation.
 
 \item[Single-pass normalization.]
-  \Cref{subsec:proof-native-guard}. Under \code{GPU.Research},
+  Under \code{GPU.Research},
   \code{GuardWindow} proves \code{cell}, \code{extraction}, \code{room} and
   \code{accepts}.
   \code{EndpointSpan} proves \code{product}, \code{add}, \code{sub},
@@ -1285,7 +1306,7 @@ executable entry points.
   schedule and prices. \code{StudyColumns.lean} checks the runner's sweeps.
 
 \item[Cooperative request cost.]
-  \Cref{subsec:proof-column-service}. Under \code{GPU.Research},
+  Under \code{GPU.Research},
   \code{ServiceCost} proves \code{lastChunk}, \code{publication},
   \code{reconciles}, \code{hidden}, \code{deferred}, \code{observedOnly},
   \code{coherent}, \code{history}, \code{exactlyOnce}, \code{separated},
@@ -1295,11 +1316,11 @@ executable entry points.
   \code{host\_rounding}, \code{effective\_window}, \code{quote\_rounding},
   \code{production\_boundary}, \code{production\_change} and
   \code{transition\_cases} check the integer cutoff for fresh tables
-  and its translation to active limbs in \cref{subsec:proof-column-routing}.
+  and its translation to active limbs in \cref{subsec:gpu-product-routing}.
   \code{StudyService.lean} checks the interval and weighting assumptions.
 
 \item[Signed products and selective repair.]
-  \Cref{subsec:proof-column-options}. Under \code{GPU.Research},
+  Under \code{GPU.Research},
   \code{ColumnOptions} proves \code{delta}, \code{recombine}, \code{operand},
   \code{product}, \code{masked}, \code{stream}, \code{accumulator},
   \code{assemble}, \code{signedHigh}, \code{zeroRepair}, \code{axis} and
@@ -1310,7 +1331,7 @@ executable entry points.
   requested publication width.
 
 \item[Direct and NTT orbit agreement.]
-  \Cref{subsec:gpu-direct,subsec:proof-column-scan,subsec:proof-column-parallel}.
+  \Cref{subsec:gpu-direct,subsec:proof-column-scan}.
   Under \code{GPU.Research},
   \code{OrbitAgreement} proves \code{outside}, \code{interleave},
   \code{lanes}, \code{dot\_eq}, \code{symmetry}, \code{ordinary},
@@ -1328,7 +1349,7 @@ executable entry points.
   separate origins and the two-word constant in a signed column.
 
 \item[Segmented carry and normalization.]
-  \Cref{subsec:proof-column-parallel}. Under \code{GPU.Research},
+  \Cref{subsec:proof-column-scan}. Under \code{GPU.Research},
   \code{ColumnSegments} proves \code{independent}, \code{rooms},
   \code{summary}, \code{cut}, \code{partition}, \code{parallel}, \code{serial}
   and \code{publish} for ordered partitions of bounded digit pairs.
@@ -1370,7 +1391,7 @@ executable entry points.
   exercises both publishers.
 
 \item[Witness for a disputed escape count.]
-  \Cref{subsec:proof-pixel-blocks}. Under \code{GPU.Research},
+  Under \code{GPU.Research},
   \code{PixelReturn} proves \code{square}, \code{propagate},
   \code{scalar}, \code{sound}, \code{chain}, \code{agree},
   \code{capped} and \code{escaped} for polynomial blocks with
@@ -1400,7 +1421,7 @@ executable entry points.
   projected tables and count planes.
 
 \item[AT coefficient precision and publication.]
-  \Cref{subsec:proof-at-inputs}. Under \code{ReferenceOrbit},
+  \Cref{subsec:transform-drift}. Under \code{ReferenceOrbit},
   \code{ATGrid} establishes the binary lattices with
   \code{grid\_zero}, \code{grid\_power}, \code{Grid.finer},
   \code{Grid.neg}, \code{Grid.sub}, \code{Grid.of\_abs},
@@ -1438,15 +1459,15 @@ executable entry points.
   \code{extra\_pass} and \code{sticky\_price} compare operation
   costs. The \code{StudyAT.lean} executable checks the integer reconstruction,
   stored coefficients, exponent sweep and optional raw captures.
-  \Cref{par:proof-at-prefix} covers \code{ATLedger.Prefix.product},
-  \code{bridge}, \code{composite}, \code{all\_steps}, \code{inverse},
+  \code{ATLedger.Prefix} proves \code{product}, \code{bridge},
+  \code{composite}, \code{all\_steps}, \code{inverse},
   \code{conservative} and \code{compensated} for the selected row.
   Theorems \code{counted} and \code{amortized} price a second pass.
   \code{StudyPublication.lean} checks the row traces, paired casts
   and independent pixel panels.
 
 \item[Cooperative arithmetic selection.]
-  \Cref{subsec:proof-column-routing}. \code{GPU.Research.ColumnRouting}
+  \Cref{subsec:gpu-product-routing}. \code{GPU.Research.ColumnRouting}
   proves \code{eligible}, \code{price\_width}, \code{threshold},
   \code{fresh\_wins} and \code{reused} for the prelaunch product choice
   and its conditional cost. \code{render\_dispatch} checks the unpadded
@@ -1457,7 +1478,7 @@ executable entry points.
   \code{StudyColumns.lean} checks the price hypotheses.
 
 \item[Host certificate arithmetic.]
-  \Cref{subsec:proof-host-five}. Under \code{GPU.Research},
+  Under \code{GPU.Research},
   \code{HostFive} proves \code{signed}, \code{half}, \code{formula},
   \code{conventional}, \code{correcting}, \code{sameScan}, \code{away},
   \code{positiveLow}, \code{squareFits}, \code{slopeFits}, \code{commonShift}
@@ -1466,13 +1487,13 @@ executable entry points.
   \code{StudyHost.lean} checks native answer files and timing pairs.
 
 \item[Bounded derivative precision.]
-  \Cref{subsec:proof-stored-correction}. \code{GPU.Research.SlopeLimit}
+  \Cref{subsec:proof-interactive-newton}. \code{GPU.Research.SlopeLimit}
   proves \code{small\_error}, \code{linear}, \code{run}, \code{correction},
   \code{width} and \code{exhausted}. The polynomial example rules out
   certification from the exhausted pass count and one final correction.
 
 \item[Collective work and repair budgets.]
-  \Cref{subsec:proof-native-price}. Under \code{GPU.Research},
+  Under \code{GPU.Research},
   \code{CutBudget} proves \code{slack}, \code{capacity}, \code{no\_triangle},
   \code{capacity\_paid}, \code{margin} and \code{lost}.
   \code{ColumnCost} proves \code{traffic}, \code{provision}, \code{plateau},
@@ -1484,7 +1505,7 @@ executable entry points.
   \code{GPU.Research.NativeChecks} checks edge cases and proof dependencies.
 
 \item[Time partitions and completion budgets.]
-  \Cref{subsec:proof-coop-prices}. Under \code{GPU.Research},
+  Under \code{GPU.Research},
   \code{SegmentPilot} proves \code{acceptance}, \code{progress},
   \code{finish}, \code{endpoint}, \code{emitted}, \code{cover},
   \code{entire}, \code{no\_gain}, \code{budget} and \code{max\_length}.
@@ -1499,7 +1520,7 @@ executable entry points.
   proof dependencies.
 
 \item[Automatic selection and saved geometry.]
-  \Cref{subsec:proof-la-auto}. Under \code{LAv3},
+  Under \code{LAv3},
   \code{Auto} proves \code{literal}, \code{cpu}, \code{gpu}, \code{noGpuV2},
   \code{explicit}, \code{same}, \code{embedded\_format}, \code{location},
   \code{unsigned\_capacity}, \code{usable\_count}, \code{roundtrip},
@@ -1510,7 +1531,7 @@ executable entry points.
   loader quantization separately.
 
 \item[Base orbit and construction reuse.]
-  \Cref{subsec:proof-la-auto}. Under \code{LAv3},
+  Under \code{LAv3},
   \code{Reuse} proves \code{routes}, \code{different\_width},
   \code{prepare\_eq}, \code{sequence\_eq}, \code{savings}, \code{peak},
   \code{minimum} and \code{too\_large}.
@@ -1521,7 +1542,7 @@ executable entry points.
   assumes fixed operands and complete comparison instrumentation.
 
 \item[Selective quadratic rows and warp tails.]
-  \Cref{subsec:proof-la-sparse}. Under \code{LAv3},
+  Under \code{LAv3},
   \code{Jet} proves \code{local\_rule}, \code{forward}, \code{row},
   \code{value}, \code{expansion}, \code{omission}, \code{trim\_bound},
   \code{payback}, \code{partial\_row}, \code{sparse\_payback},
@@ -1556,7 +1577,7 @@ executable entry points.
   \code{StudyPair.lean} checks the native and candidate captures.
 
 \item[Paired dispatch and compressed reads.]
-  \Cref{subsec:proof-pair-dispatch}. Under \code{LAv3},
+  Under \code{LAv3},
   \code{PairDispatch} proves \code{routes}, \code{covered}, \code{plainSound},
   \code{plainReplay}, \code{transition}, \code{noWrap}, \code{headRange},
   \code{valid}, \code{admitted} and \code{exponents} for the type matrix,
@@ -1571,7 +1592,7 @@ executable entry points.
   scalar decision and common handoff.
 
 \item[Construction and full frame cost.]
-  \Cref{subsec:proof-pair-construction}. Under \code{LAv3},
+  Under \code{LAv3},
   \code{BuilderVariants} proves \code{same}, \code{replay}, \code{sample},
   \code{stateful}, \code{once}, \code{transform}, \code{gate}, \code{reads} and
   \code{amortize} under the common minimum detector and reader side conditions.
@@ -1583,7 +1604,7 @@ executable entry points.
   table captures and the transfer of prices to full kernels.
 
 \item[Geometry and the first irreversible count.]
-  \Cref{subsec:proof-la-attribution}. Under \code{LAv3},
+  Under \code{LAv3},
   \code{SavedGrid} proves \code{additive}, \code{distinct}, \code{interaction}
   and \code{corpus}.
   \code{Attribution} proves \code{cap\_cursor}, \code{past\_transform},
@@ -1596,7 +1617,7 @@ executable entry points.
   physical counts.
 
 \item[Generation and upload accounting.]
-  \Cref{subsec:proof-la-leases}. Under \code{LAv3},
+  \Cref{subsec:la-v3-cache}. Under \code{LAv3},
   \code{HostCache} proves \code{coverage}, \code{prepared},
   \code{orphan}, \code{issue}, \code{unique}, \code{replace},
   \code{drawable}, \code{failed} and \code{detach\_rebuild}
@@ -1615,7 +1636,7 @@ executable entry points.
   protected readers.
 
 \item[Rebuilding and selecting additional coefficients.]
-  \Cref{subsec:proof-la-rebuild}. Under \code{LAv3},
+  Under \code{LAv3},
   \code{JetGuard} proves \code{physical}, \code{one}, \code{chain},
   \code{coefficients}, \code{remainder}, \code{selected}, \code{build\_error},
   \code{drop\_cost} and \code{skip}.
@@ -1726,7 +1747,7 @@ executable entry points.
 \subsection{Alternative approximations, display and executable tools}
 \begin{description}
 \item[Quadratic row algebra and budgets.]
-  \Cref{subsec:qa-row,subsec:qa-dynamics}. Module \code{QuadraticRow}
+  Module \code{QuadraticRow}
   proves \code{identities}, \code{associative}, \code{join\_associative},
   \code{recurrence}, \code{direct\_merge}, \code{linear\_agreement},
   \code{two\_exact}, \code{derivatives}, \code{omission},
@@ -1740,15 +1761,13 @@ executable entry points.
   \code{critical\_gain}, \code{three\_error}, \code{reversal},
   \code{trapping}, \code{unavoidable\_floor}, \code{quadratic\_charge},
   \code{break\_even}, \code{safe\_selection}, \code{cache\_reversal}
-  and \code{illustrative\_shifts}. The \code{--qa} mode of
-  \code{LAConstructionCheck} prices the test traces and
-  \code{--qa-pair} checks agreement across precisions.
+  and \code{illustrative\_shifts}.
   Module \code{QuadraticCost} verifies \code{cycles\_iff},
   \code{long\_grids}, \code{short\_grids}, \code{paired\_iff},
   \code{view5\_limit} and \code{view14\_limit}.
 
 \item[Endpoint and display coordinates.]
-  \Cref{subsec:qa-endpoint,subsec:reference-orbit-proof}. Module
+  \Cref{subsec:qa-endpoint,subsec:reference-orbit-display}. Module
   \code{EndpointDisk} checks \code{zero}, \code{difference},
   \code{inverse} and \code{pixels}. Module \code{QuadraticEndpoint}
   proves \code{orbit\_delta}, \code{endpoint} and \code{matching\_pixel}.
@@ -1769,9 +1788,10 @@ executable entry points.
   iterations and frame provenance between presentations.
   The axiom checks appear in \code{LAv3PipelineChecks}.
 
-\item[Executable front ends.] The tools parse inputs and invoke the precision calculator,
-  native trace checker, direct precision sweep, and viewport resolution calculator.
-  See \cref{subsec:reference-orbit-proof-precision-estimator,subsec:captured-cpu-escape,subsec:direct-precision-bounds,subsec:viewport-resolution}.
+\item[Executable front ends.] The native trace checker uses the count
+  conditions in \cref{subsec:reference-orbit-proof-escape-count}.
+  The precision and resolution calculations appear in
+  \cref{subsec:reference-orbit-proof-precision-estimator,subsec:direct-precision-bounds,subsec:viewport-resolution}.
 
   Modules \code{OrbitPrecision},
   \code{CpuRenderCheck}, \code{DirectPrecisionBound}, \code{ViewportResolution},

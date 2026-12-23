@@ -1,10 +1,17 @@
 \section{Approximation Transform and guarded cycle skipping}
 \label{sec:proof-transform}
 
-A row that begins at the origin can also serve as a return map.
-The transform changes coordinates to reduce the cost of repeated returns.
-Its algebra, the numerical error of a return, and the elimination of
-repeated machine states are three separate proof obligations.
+Revisiting a long block normally means reading its reference
+samples or evaluating its row again. For a row starting at the
+origin, the Approximation Transform (AT) turns each return into
+a short recurrence. If its complete machine state repeats, the
+renderer can also omit whole cycles of that recurrence.
+
+The two savings require different arguments. Repetition can establish
+that skipping a cycle gives the same finite computation, even when
+the return map has drifted from the physical orbit. Bounding that
+drift and justifying the conversion back to a displacement are
+separate obligations.
 The coordinate change and handoff in \cref{sec:attractor-transform}
 are shared by both LA versions. For a refined paired transform the
 arithmetic bounds must use the coefficients actually installed

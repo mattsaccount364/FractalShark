@@ -1,15 +1,20 @@
 \section{Perturbation Rendering of the Mandelbrot Set}
 \label{sec:perturbation-concept}
 
-The lattice in \cref{sec:mapping} suggests an alternative to increasing
-the precision of every scalar operation. A group of samples has a common
-location to many significant digits. Perturbation
+In a direct render each thread carries the full parameter \(c\)
+through every update (\cref{sec:mandel-base-kernels}). As the view
+narrows, the coordinates of adjacent samples agree in more leading
+digits. Widening the arithmetic in every thread would repeatedly
+multiply nearly the same long numbers.
+
+Perturbation
 \cite{Martin2013Perturbation,HeilandAllen2013Perturbation,Wikibooks_Perturbation}
-computes one trajectory at high precision and expresses each remaining
-trajectory as a deviation from it. The algebra is exact. The numerical
-question is how accurately the renderer can evolve and reconstruct a
-deviation using the less expensive formats of
-\cref{sec:hdr-float,sec:extended-precision-types}.
+computes one high-precision reference orbit for many samples.
+Each thread reads that orbit and evolves only its own deviation.
+The deviation can be tiny yet require relatively few significant
+digits (\cref{sec:hdr-float,sec:extended-precision-types}). The
+saving depends on how much arithmetic the shared trajectory replaces
+and how accurately the thread can reconstruct its orbit.
 
 \subsection{Baseline iteration and its limitations}
 
@@ -22,15 +27,23 @@ where \(c \in \mathbb{C}\) is the parameter associated with a pixel and the orbi
 \(\{z_n\}\) is iterated until either escape is detected or a maximum iteration
 count is reached.
 
-For $S$ samples followed for $N$ updates each, direct evaluation at
-a cost $C_{\rm high}$ per update requires $SN C_{\rm high}$ work.
-With a shared reference of the same length, the leading terms become
-$N C_{\rm high}+SN C_{\rm delta}$, where $C_{\rm delta}$ includes
-reading the reference. Dividing by $SN$ shows that the high-precision
-cost per sample update falls to $C_{\rm high}/S$. Actual orbit lengths
-differ, and a short computation can be dominated by constructing or
-transferring the reference. At modest zoom the direct native kernel
-may already have adequate precision and a lower cost.
+Consider \(S\) samples that each require \(N\) updates. Let
+\(C_{\rm high}\) be the work of a full-precision update and
+\(C_{\rm delta}\) the work of a deviation update including the
+reference read. With a reference of length \(N\), the leading work
+per sample becomes
+\[
+ \underbrace{N C_{\rm high}}_{\text{direct}}
+ \qquad\longrightarrow\qquad
+ \underbrace{\frac{N C_{\rm high}}{S}}_{\text{share of reference}}
+ +\underbrace{N C_{\rm delta}}_{\text{sample's own orbit}} .
+\]
+Increasing \(S\) reduces each sample's share of the reference cost.
+Even with a cached reference, each sample still needs its own
+deviation updates. Actual escape times vary, and the pixel loop
+must wait for any new reference it needs. For a shallow view where native arithmetic
+already resolves the grid, direct iteration avoids that delay and
+the reference traffic.
 
 \subsection{Coherence of nearby orbits}
 

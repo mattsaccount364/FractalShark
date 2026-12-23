@@ -1,12 +1,18 @@
 \section{Mandelbrot base kernels}
 \label{sec:mandel-base-kernels}
 
-A direct kernel evaluates \eqref{eq:direct-x} and \eqref{eq:direct-y}
-for each sample without a reference orbit or an approximation table.
-It provides a useful baseline for separating the effects of coordinate
-rounding, orbit arithmetic, and the stopping rule. The selected entry
-points appear in \cref{sec:kernel-list}. Coloring and antialiasing
-consume the resulting counts (\cref{subsec:coloring,subsec:antialiasing}).
+At low magnification, native arithmetic can often resolve the
+sample grid and follow the orbit to escape. A direct kernel
+then needs only the coordinates and a small amount of private
+state. Each thread can start immediately and evaluate
+\eqref{eq:direct-x} and \eqref{eq:direct-y} without reading a
+reference orbit or searching an approximation table.
+
+As the pitch shrinks (\cref{sec:mapping}), widening the arithmetic
+keeps neighboring parameters distinct but increases the work of
+every continuing thread. The kernel variants below show where
+that cost enters. \Cref{sec:perturbation-concept} examines how to
+share it. The entry points appear in \cref{sec:kernel-list}.
 
 \subsection{Common structure}
 

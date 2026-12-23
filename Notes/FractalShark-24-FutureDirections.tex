@@ -5,22 +5,26 @@
 \section{Further Techniques and Future Directions}%
 \label{sec:future-directions}
 
-The preceding sections follow a particular allocation of work.
-A reference supplies shared orbit data, individual samples evolve
-deviations, and the color pass consumes integer counts. Alternative
-methods change one of these choices. Some change which trajectories
-are computed. Others change the information retained at each step or
-the way samples are combined into an image.
+Some views defeat the shortcuts developed so far. A single
+reference can describe most of an image well yet leave a small
+region with large errors or few usable jumps. Would generating
+another reference save enough work in that region to pay for it?
+Could a polynomial shared across samples replace more updates than
+the current row hierarchy? The answer depends on which samples
+benefit and how often the extra preparation can be reused
+(\cref{subsec:multi-reference,subsec:series-approx}).
 
-\Cref{fig:design-decisions} summarizes three choices that shaped the
-renderer. Rebasing changes coordinates during a trajectory. Linear
-approximation replaces selected sequences of updates. GPU reference
-generation distributes products by column or transform stage
-(\cref{subsec:gpu-product-routing}). Each choice has a specific scope.
-For instance, the CPU MT9 implementation
-uses Karatsuba products (\cref{subsec:ref-orbit-mt9}). The descriptions
-of external algorithms below follow the cited accounts, which may
-differ from later versions of those programs.
+A different constraint arises when the desired image needs
+information that the renderer discarded. Distance coloring, for
+example, requires a derivative for each sample. Carrying it through
+every jump changes the cost of the jump itself
+(\cref{subsec:distance-estimation}).
+
+\Cref{fig:design-decisions} places the implemented choices alongside
+alternatives. The two GPU multiplication methods serve different
+workloads (\cref{subsec:gpu-product-routing}). Descriptions of
+other renderers follow the cited accounts and may differ from
+later versions.
 
 \begin{figure}[!htbp]
 \centering
@@ -549,17 +553,11 @@ with smooth coloring (\cref{subsec:smooth-coloring}) by binning
 fractional counts.  A general discussion of histogram-based coloring appears in
 \cite{WikipediaPlottingAlgorithms}.
 
-The techniques surveyed in this chapter represent a broader landscape of
-fractal rendering optimizations beyond those currently implemented in
-\FractalShark{}.  Of the approaches discussed, rebasing (over glitch
-correction), linear approximation (over series approximation), and
-the choice between direct and transform convolution have shaped the
-system's present architecture, as detailed in the preceding chapters.
-The remaining techniques---smooth coloring, distance estimation,
-interior rendering, boundary tracing, and histogram
-equalization---represent possible extensions with different state,
-verification, and synchronization costs.  Smooth and distance coloring need
-additional per-pixel quantities, whereas boundary tracing must justify filling
-unsampled regions.
-\Cref{sec:conclusion} summarizes the overall design and reflects on the
-decisions that connect these subsystems into a coherent whole.
+For a prospective extension, the useful comparison is the work
+required to produce the desired image. Boundary tracing may avoid
+whole orbits if the interior of a region can be filled reliably.
+Smooth coloring requires an escape magnitude, and histogram
+equalization requires information from the whole frame. Each
+proposal changes either what must be evaluated or what must
+survive the evaluation. The current integer count alone cannot
+supply all of those results (\cref{sec:misc-details}).

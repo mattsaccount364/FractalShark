@@ -1,33 +1,32 @@
 \section{Extended-Precision Floating-Point Types for Perturbation}
 \label{sec:extended-precision-types}
 
-In perturbation-based rendering (\cref{sec:perturbation-concept}), each pixel
-computes a low-precision \emph{delta} from a high-precision reference orbit.
-The precision of this delta arithmetic (the \code{SubType} template parameter)
-determines both the accuracy of the rendered image and the GPU throughput.
-\FractalShark{} provides multi-component floating-point types that trade
-additional arithmetic for higher effective precision. Float-based expansions
-avoid native fp64 arithmetic; double-based expansions use it. Unlike HDR, which
-extends the exponent range, an expansion retains information in additional
-significand components.
+Even when HDR keeps a small offset in range
+(\cref{sec:hdr-float}), successive perturbation updates can lose
+significant digits. Extra precision has a recurring cost. Every
+sample must carry the extra bits through every update that uses
+them. The choice of mantissa type (\code{SubType}) therefore
+affects both the reliability and the cost of the pixel loop
+(\cref{sec:perturbation-concept}).
 
 \subsection{Motivation: the perturbation precision gap}
 \label{subsec:ep-motivation}
 
-IEEE~754 single precision (\code{float}, 24 significant bits) offers
-high arithmetic throughput on consumer GPUs. Its accuracy depends on
-how a particular orbit amplifies local rounding errors.  In some cases,
-rendering artifacts appear because the per-pixel deltas lose significant bits
-during the perturbation recurrence.  Native \code{double} (53-bit mantissa)
-can resolve these artifacts but can incur a substantial throughput penalty on consumer
-GPUs, where fp64 performance is significantly slower than fp32, with throughput ratios on the order of 32:1 on some architectures.
+Single precision (\code{float}, 24 significant bits) can suffice
+when the orbit amplifies rounding errors only modestly.
+A native \code{double} retains 53 significant bits, but many
+consumer GPUs execute fewer double-precision operations per cycle.
+An alternative is to retain the rounding residual of a single
+operation in another single-precision word.
 
-The \textbf{2$\times$32 double-float} type bridges this gap: it provides
-${\sim}48$~bits of effective mantissa using only fp32 arithmetic. The additional
-precision resolves some cases that exceed a single float's accuracy while
-remaining on the fp32 ALUs; it is not sufficient for every orbit or view.
-The two-component type consequently provides a practical intermediate
-choice for the perturbation paths.
+The \(2\times32\) double-float type uses a leading value and a
+correction to provide roughly 48 significant bits. Its arithmetic
+requires extra instructions and registers to compute and combine
+the corrections. It can be attractive when a single word loses
+too much information and the GPU has enough single-precision
+throughput to absorb those extra instructions. The effective
+precision depends on the operation and the conditioning of the
+orbit.
 
 \FractalShark{} also includes higher-precision types (2$\times$64,
 4$\times$32, 4$\times$64) as reference implementations based on existing work,

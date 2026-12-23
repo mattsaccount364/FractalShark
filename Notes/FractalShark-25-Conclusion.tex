@@ -5,15 +5,17 @@
 \section{Conclusion}%
 \label{sec:conclusion}
 
-A deep-zoom image depends on three distinct numerical resolutions.
-The viewport must distinguish neighboring parameters, the reference
-must retain enough information for their trajectories, and the
-pixel calculation must resolve the differences that affect escape.
-\FractalShark{} combines these calculations in the pipeline shown in
-\cref{fig:system-architecture}. Views beyond $10^{10000}$ illustrate
-the range of the representation. The response time at such a view
-also depends on the orbit length and the amount of work shared by
-the samples.
+The same view can present three different performance problems.
+On the first visit, a long high-precision reference may hold up
+every pixel. With a reusable reference, the time spent following
+individual orbits can dominate. Once the counts are available, a
+palette change can bypass both calculations. The stages in
+\cref{fig:system-architecture} explain why an improvement to one
+operation may have little effect on another.
+
+At every stage the renderer must still distinguish neighboring
+parameters, preserve enough of the reference trajectory and
+resolve the differences that determine escape.
 
 \begin{figure}[!htbp]
 \centering
@@ -132,13 +134,12 @@ The reversible filters and compression described in
 They cannot establish whether the original orbit escaped at the
 reported count.
 
-\paragraph{Further work.}
-The alternatives in \cref{sec:future-directions} identify information
-that the current integer count discards. Smooth coloring requires an
-escaped magnitude, distance estimation also requires sensitivity, and
-histogram coloring requires a distribution over many samples. A
-future rendering policy must account for the cost of acquiring that
-information through skipped updates, retaining it, and testing its
-accuracy. The existing separation of reference construction, pixel
-evaluation, and presentation permits those questions to be studied
-individually as algorithms and GPU hardware evolve.
+\paragraph{Choosing where to spend work.}
+If a fresh reference dominates, the useful questions concern
+operand width, available parallelism and early termination.
+If the orbit is already available, the useful comparison is
+between the scalar updates a jump replaces and the table reads,
+failed attempts and remaining scalar work it introduces.
+If only the display changes, the useful result to keep is the
+iteration buffer. In each case the quantity that must survive
+the optimization determines which work can be omitted.

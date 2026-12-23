@@ -1,15 +1,19 @@
 \section[Perturbation-only Mandelbrot rendering]{Perturbation-only Mandelbrot rendering (without linear approximation)}
 \label{sec:perturb-only}
 
-Perturbation-only rendering provides the simplest complete use of a shared
-reference orbit. Every original iteration is evaluated, making the path a useful
-baseline for understanding the coefficient-based skipping introduced next.
-The same CUDA entry point
-\code{mandel\_1xHDR\_float\_perturb\_lav2<IterType,T,SubType,Mode,PExtras>} is
-used; the behavior is selected at compile time via \code{LAv2Mode}. In
-particular, when \code{Mode} includes only the perturbation path (e.g.\
-\code{LAv2Mode::PO}), the kernel skips the LA stage traversal and runs only the
-perturbation loop against a stored reference orbit (\cref{sec:ref-orbit-calc}).
+A view can require a high-precision center even when most samples
+escape quickly. Perturbation alone shares the expense of resolving
+the center (\cref{sec:perturbation-concept}) and avoids constructing,
+uploading and searching an approximation table. A short orbit offers
+little opportunity to recover those costs. The same tradeoff arises
+when nearby orbits separate too quickly for many long jumps to apply.
+
+In the CUDA kernel \code{mandel\_1xHDR\_float\_perturb\_lav2},
+the template argument \code{LAv2Mode::PO} selects this path at
+compile time.
+Each pass reads the reference and advances one update. The full
+LA~v2 kernel also uses this loop to finish a sample after its last
+usable approximation (\cref{sec:la-v2-perturb}).
 
 \subsection{Rendering objective}
 \label{sec:perturb-only-goal}

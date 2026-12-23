@@ -1,10 +1,13 @@
 \section{Disk-Backed Growable Vectors with Stable Virtual Addresses}
 \label{sec:disk_backed_growable_vectors}
 
-A long reference orbit imposes two constraints on storage. Existing
-records may already be addressed by pointers when the next record
-arrives, and the final length may exceed physical memory. For example,
-a complex-double record occupies 16 bytes. A sample sequence of
+The final length of a reference orbit may be unknown until escape
+or a near return ends the calculation. Allocating the entire
+iteration budget up front can waste most of the space. Growing
+a conventional vector instead can force an expensive copy and
+invalidate pointers already held by readers. The scale of a single
+copy explains the choice of storage. A complex-double record
+occupies 16 bytes, so a sequence of
 $2.7\times10^{10}$ such records occupies
 \[
  (2.7\times10^{10})16=4.32\times10^{11}\ \text{bytes}

@@ -1,12 +1,17 @@
 \section{Linear approximation and certified row selection}
 \label{sec:la-v2-proofs}
 
-A row replaces several scalar attempts by one evaluation.
-It must preserve the physical iteration number, deliver an enclosed
-state, and leave no unexamined escape inside the row.
-The first two requirements govern the representation. The third
-can follow from intermediate bounds or from the enclosed physical
-endpoint in \cref{subsec:proof-window}.
+A long row saves more scalar evaluations than a short one, but
+also leaves more intermediate states untested. Accepting it because
+the input is small enough for the row formula raises a separate
+question. Could the sample have escaped before the row ended?
+
+The proof must account for the number of updates, enclose the
+state delivered to the next row and exclude an earlier escape.
+The last requirement can follow from intermediate bounds or,
+under the hypotheses of \cref{subsec:proof-window}, from a bound
+on the physical endpoint. The ordinary row tests of
+\cref{sec:la-threshold} alone do not establish all three results.
 The row algebra is shared by LA~v2 and LA~v3
 (\cref{sec:la-coeff-model,subsec:la-v3-row}). Results about one
 row apply to either construction when that row meets the stated

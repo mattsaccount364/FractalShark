@@ -1,13 +1,20 @@
 \section{Reference Orbit Calculation}
 \label{sec:ref-orbit-calc}
 
-For a chosen $c_\star$, a reference generator solves two related
-problems. It advances a state at sufficient precision to resolve the
-view, and it publishes samples in a format that a large number of
-pixel threads can afford to read. The two formats usually differ.
-A single erroneous sample can affect an entire group of pixels because
-both perturbation and approximation tables depend on the same sequence
-(\cref{sec:perturbation-concept,sec:la-coeff-model}).
+Perturbation removes most high-precision arithmetic from the pixel
+loop by putting it into a single reference orbit
+(\cref{sec:perturbation-concept}). On a cache miss every sample
+using that orbit must wait for its construction. A larger image
+spreads the cost over more samples, but it cannot make the first
+sample ready any sooner.
+
+There are two ways for a reference to be expensive. The generator
+must advance the orbit at \(c_\star\) with enough precision to
+resolve the view. Every pixel thread must then be able to read the
+result efficiently. Publishing a shorter representation saves
+storage and traffic, at the risk that an error in one shared sample
+affects many pixels and the approximation tables built from it
+(\cref{sec:la-coeff-model,sec:proof-delivery}).
 
 \paragraph{Location and trajectory accuracy.}
 Let $h$ denote a sample pitch from \eqref{eq:sample-pitches}. For an
@@ -28,14 +35,22 @@ provides guard bits. The Lean results in \cref{sec:reference-orbit-proofs}
 connect the CPU recurrence, published samples, and MPIR precision to
 the sample spacing under explicit assumptions.
 
-The fixed backends work at the selected width. Dynamic MT9 varies
-the active width and checks sample conversions against fixed MT9
-(\cref{subsec:ref-orbit-dynamic-precision}). The CUDA backends use direct convolution or
-a fused NTT recurrence (\cref{subsec:gpu-product-routing}). All must supply samples in the order the
-consumer expects. Storage alone can dominate a calculation. At
-16 bytes per entry, $10^9$ entries require 16 decimal GB and
-$10^{10}$ require 160 GB before approximation tables. Compression
-and reuse address these costs in \cref{subsec:ref-orbit-compression-reuse}.
+\paragraph{Where parallelism enters.}
+Doubling the length of an orbit adds dependent updates. Doubling
+the width of a significand exposes more independent work inside
+each update. For short operands the CPU can finish a product while
+a parallel implementation is still distributing the work. MT3
+overlaps whole products and MT9 subdivides them further
+(\cref{subsec:ref-orbit-mt}). At greater widths a GPU can distribute
+the growing set of coefficient products or transform operations
+across a grid (\cref{subsec:gpu-reference-parallelism}). A long
+orbit of narrow operands offers no comparable increase in
+parallelism per step.
+
+Storage grows with the number of published samples. At 16 bytes per
+entry, \(10^9\) entries require 16 decimal GB before approximation
+tables. \Cref{subsec:ref-orbit-compression-reuse} examines when
+retaining fewer samples or reusing a previous calculation pays off.
 
 \subsection{High-level pipeline and dispatch}
 \label{subsec:ref-orbit-pipeline}
@@ -158,17 +173,21 @@ value. Fixed and dynamic MT9 have separate enum values and selection names.
 \end{tabularx}
 \end{table}
 
-GPU eligibility in Auto is derived from the typed render catalog and the existing
-CUDA runtime state. Supported HDR reference consumers include CPU renderers when
-CUDA is available; reference generation and per-pixel rendering remain separate
-choices. Scaled HDR rendering requires diagnostic reference bookkeeping, and
-compressed double-float rendering lacks the required plain-to-compressed
-materialization before conversion. Those formats use dynamic MT9 in Auto. Requested
-precision above $16{,}777{,}216$ bits also uses dynamic MT9 because the largest GPU
-bucket contains $524{,}288$ 32-bit limbs. Auto therefore avoids selecting a GPU
-bucket that would cap the requested precision. CPU alternatives remain subject
-to the nine-logical-processor requirement. The thresholds are fixed policy
-choices, rather than a hardware benchmark.
+A wider product helps only if the GPU can supply the reference
+format that the pixel kernel needs. The render catalog admits
+compatible HDR consumers on either processor. Scaled HDR rendering
+requires additional diagnostic data, and compressed double-float
+rendering lacks a conversion from plain to compressed storage before
+the change of precision. Both cases keep reference generation on the
+CPU in Auto.
+
+The GPU must also have room for every significant word. The largest
+bucket holds \(524{,}288\) 32-bit words. If the viewport estimate
+exceeds \(16{,}777{,}216\) bits, Auto retains the CPU path to avoid
+silently losing precision. At these widths the CPU choice is dynamic
+MT9 with at least nine logical processors and MT3 otherwise. The
+thresholds encode a policy. The implementation does not time the
+alternatives on each machine.
 
 \subsection{Manual reference orbit precision}
 \label{subsec:reference-precision-override}
@@ -190,11 +209,13 @@ its fixed-width implementation computes the reference. Backends with
 authoritative orbit reuse request \(b+680\) bits for the authoritative
 orbit, preserving the difference between the automatic reuse and
 ordinary guards. Intermediate replay continues to request 800 bits.
-GPU generation rounds the request up to its supported limb window. An
-explicit NTT reference request above the largest supported width uses
-CPU MT3 for reference generation. A forced direct request exceeding
-$4{,}096$ words reports a capacity error. Per-pixel rendering continues with
-the selected renderer.
+Auto still uses the viewport estimate to decide GPU eligibility.
+If the GPU qualifies, the arithmetic choice uses the requested
+working width, rounded up to the supported limb window. An override
+above the largest GPU width sends that calculation to CPU MT3.
+An explicit NTT request has the same fallback. A forced Direct
+request exceeding \(4{,}096\) words reports a capacity error.
+The reference override leaves the pixel algorithm unchanged.
 
 Changing the override invalidates the in-memory reference cache and
 its approximation tables. Manual mode accepts reference orbits generated

@@ -1,20 +1,28 @@
 \section{Linear Approximation v3 (LA~v3)}
 \label{sec:la-v3}
 
-Why can two renderers using the same orbit, the same row formula,
-and the same acceptance scales reach different iteration counts?
-They need only divide the orbit at different places. Each new row
-retains one input square. Moving a boundary changes which square
-survives, which rows a pixel can accept, and sometimes which return
-map initializes that pixel.
+LA~v3 targets a cost that can remain high even when LA~v2 skips
+most updates. Consider two neighboring pixels in the same GPU warp.
+One crosses its orbit in a few jumps. The other rejects the same
+rows, searches finer stages and finishes one update at a time.
+The warp continues to issue instructions for the second pixel
+after the first has finished. Shortening that scalar tail can
+save more time than extending an already successful jump.
 
-LA~v3 changes the grouping of the reference on the host and uses a
-dedicated GPU traversal. Its aim is to cover more of the orbit with
-useful jumps while keeping the remaining scalar work inexpensive.
-A long jump helps only if the pixel can take it. Repeated rejection
-costs table reads, and a warp can remain busy with the scalar tail
-of a few pixels after its other lanes have finished. The reference
-builder and the pixel loop therefore contribute distinct costs.
+The default LA~v3 builder makes it easier to end a fine row near
+a return. A pixel that rejects a long jump may then find a shorter
+one it can take. Higher stages can combine those rows into long
+jumps again (\cref{fig:la-v3-cuts}). The GPU also has two ways to
+reduce the work left over. On supported formats it can skip exact
+repeats in the Approximation Transform (AT) and omit reconstruction
+on scalar updates whose escape and reset decisions are already
+known (\cref{subsec:la-v3-cycles,subsec:la-v3-screen}).
+
+The two versions share a row formula and acceptance tests
+(\cref{sec:la-v2-perturb}). Moving a boundary changes which
+nonlinear terms survive, which rows a pixel can accept and sometimes
+which return map initializes it. Even the stored escape count can
+therefore change.
 
 \subsection{The common row and its error}
 \label{subsec:la-v3-row}
@@ -92,7 +100,7 @@ The Stage~0 extension test reads
 read \code{Period\-Detection\-Threshold2}. The latter also enters
 the Stage~0 look-ahead test. After a cut, \code{DetectPeriod}
 examines the next sample to decide whether to seed the new row
-with one or two updates (\cref{subsec:proof-la-auto}).
+with one or two updates (\cref{sec:la-stage-hierarchy}).
 
 Method~2 uses the separate threshold-tightening factors in
 \eqref{eq:period-detect-coeff}.
@@ -147,11 +155,14 @@ stage can compose fine rows again.}
 \label{fig:la-v3-cuts}
 \end{figure}
 
-A pixel with seven updates left cannot take the first eight-update
-row. At Stage~0 the other partition can cover six of those updates
-if both three-update rows pass their gates. A pixel with eight
-updates left might instead benefit from the single long row.
-The example concerns table geometry. A detected boundary makes
+Suppose the reference cursor is \(r=0\) with seven updates left.
+At Stage~0 the LA~v2 row of length eight cannot fit. The pixel
+falls back to scalar perturbation. LA~v3 can cover six updates with
+two rows of length three if both pass and the first causes no
+rebase (\cref{fig:la-v3-descent}). Only one scalar update remains.
+With eight updates available, LA~v2 can instead cover the interval
+in one accepted fine row. The finer partition then costs extra
+lookups unless a coarser row succeeds. A detected boundary makes
 no claim about the least period of the reference.
 
 \subsection{Choosing and refining the Approximation Transform}
@@ -196,7 +207,7 @@ space. The traversal rows and orbit remain unchanged. Existing
 saved tables retain their stored fields. The construction can reduce
 accumulation error relative to the stored orbit. It cannot recover
 bits lost before sample publication or guarantee an exact escape
-count (\cref{subsec:proof-at-inputs}).
+count (\cref{subsec:precision-summary}).
 
 The caps ensure that the new tests are at least as restrictive
 at a fixed input. A change in \(c_w\) or the inverse scale can
@@ -229,8 +240,8 @@ The count includes the skipped complete cycles. The displacement is
 decoded only after the residual calls. The HDR \(2\times32\) key includes
 the shared exponent and both words of both components. The remaining
 double-float variants execute every return.
-\Cref{subsec:la-v3-online,subsec:proof-la-pair} give the equivalence
-arguments and their arithmetic assumptions.
+\Cref{subsec:la-v3-online} establishes when equality of the stored
+state suffices to skip a cycle.
 
 For example, suppose returns 256 and 261 have identical accepted
 states and $N=284$. The remaining 23 returns comprise four complete
@@ -268,8 +279,9 @@ Each credited return contributes \(\ell\) physical updates.}
 
 The skip in \cref{fig:la-v3-repeat} is confined to AT. A later
 scalar rebase establishes no such equality of transformed states.
-The reset-search experiments in \cref{subsec:reset-online} have a
-different entry condition and are separate from the production loop.
+A separate experiment looks for a return to the start of an LA
+stage. Its period counts physical updates, since successive rows
+can have different lengths (\cref{subsec:reset-online}).
 
 \subsection{GPU descent and scalar handoff}
 \label{subsec:la-v3-renderer}
@@ -339,8 +351,8 @@ occurs when the reconstructed squared
 magnitude falls below that of the displacement or when the reader
 reaches the last reference sample. The reader rewinds to zero and
 continues in the scalar loop. Keeping that loop separate avoids a
-new hierarchy search when only some lanes reset
-(\cref{subsec:la-v3-simt}). The following test can avoid reconstructing
+new hierarchy search when only some lanes reset.
+The following test can avoid reconstructing
 a candidate whose two decisions are already known.
 
 \subsection{When the scalar norm comparisons can be omitted}
@@ -412,57 +424,89 @@ A complete converted reference with a matching table remains usable
 after eviction of its source. To rebuild a table the host takes the
 binary64 source, builds the rows in that arithmetic, and converts
 them. Reuse of a converted orbit for this operation requires matching
-source provenance (\cref{sec:la-dp-conversion,subsec:proof-la-leases}).
+source provenance (\cref{sec:la-dp-conversion}). In particular, two
+binary64 samples can round to the same pair. Comparing the stored
+pairs cannot identify the original input to the builder.
+\code{HostCache.prepared} and \code{orphan} require the matching
+source generation on a table miss. The argument assumes complete
+settings keys and deterministic construction.
 
-Attaching or replacing a table changes the upload serial. On a
-device cache miss the renderer uploads the selected orbit and its
-requested table together. Retaining the host samples thus saves
-reference generation even when another device transfer is necessary.
-The separate device-transfer model in \cref{subsec:proof-la-leases}
-studies a further optimization.
+For example, consider switching from LA~v2 to LA~v3 and back.
+The orbit can keep its identity through both changes, while each
+replacement of the table receives a fresh upload serial. Returning
+to the old settings cannot make an earlier upload current again.
+On a device miss the renderer copies the orbit and table together.
+It drains pending copies before publishing the new image or
+releasing its storage after a failure. Under serialized host access,
+nonwrapping serials and reliable completion status,
+\code{HostCache.detach\_rebuild}, \code{drawable} and \code{failed}
+justify reuse of a matching upload and exclusion of a partial one.
 
+\filbreak
 \subsection{Interpreting accuracy and cost}
 \label{subsec:la-v3-cost}
 
 The count in \cref{subsec:la-row-costs} measures credited
-Mandelbrot updates. To estimate work per pixel, let \(i\) be the number of
-credited AT returns, \(s\) the returns skipped in complete cycles,
-\(J\) and \(F\) the accepted and rejected row attempts, \(U\)
-the successful scalar updates, and \(E\in\{0,1\}\) the escaping
-scalar attempt. Let \(H\) of the scalar attempts pass the exponent
-test. A simple serial accounting in units of time is
+Mandelbrot updates. How much work did the GPU do to earn that
+count? Of \(i\) credited AT returns, let \(s\) be the number
+skipped in complete cycles. Let \(J\) and \(F\) count accepted
+and rejected row attempts. The scalar loop completes \(U\)
+updates. Set \(E=1\) if a further attempt escapes and \(E=0\)
+otherwise. Of the \(U+E\) attempts, let \(H\) pass the exponent
+test in \cref{subsec:la-v3-screen}. A serial estimate in time
+units is
 \begin{align*}
  T_{\rm pixel}\approx{}& T_{\rm init}+(i-s)t_{\rm AT}
        +Jt_{\rm accept}+Ft_{\rm reject}\\
    &+(U+E)t_{\rm update}+(U+E-H)t_{\rm compare}.
 \end{align*}
 Here \(T_{\rm init}\) includes fixed initialization and decoding.
-The lower-case costs are averages per operation. The AT price
-includes checkpoint observation and the update price includes
-the applicable screening work. In \cref{fig:la-v3-repeat} the
-pixel earns 284 returns at a cost of 264 executed returns.
+The lower-case costs are averages per operation. The AT cost
+includes checking for repeats. In \cref{fig:la-v3-repeat} the
+pixel receives credit for 284 returns after executing only 264.
+The scalar update cost includes the exponent test where applicable.
 A scalar shortcut saves comparisons but still performs its
 perturbation update. A separate shared cost covers building,
 converting and uploading the table.
 
-The expression omits divergence and latency hiding. For example,
+Consider the two partitions in \cref{fig:la-v3-cuts} from
+Stage~0 onward, with seven updates left and no escape. LA~v2
+rejects one row and performs seven scalar updates. In the descent
+shown in \cref{fig:la-v3-descent}, LA~v3 accepts two fine rows,
+rejects one and performs one scalar update. Let \(T_{\rm v2}\)
+and \(T_{\rm v3}\) denote the respective costs from Stage~0 to
+completion. To isolate grouping, assume equal costs for like
+operations and no scalar shortcuts. Each path pays for one
+rejection, so the difference reduces to
+\[
+  T_{\rm v2}-T_{\rm v3}\approx
+     6(t_{\rm update}+t_{\rm compare})-2t_{\rm accept}.
+\]
+The finer rows save work if each costs less than three scalar
+steps including their reference reads. With eight updates left,
+one accepted LA~v2 row can cover the whole interval. In that
+case the finer partition can require extra table reads.
+
+The estimate omits divergence and latency hiding. For example,
 cutting scalar work in half for lanes that already finish early
-can leave the last active lane unchanged. The warp comparisons in
-\cref{subsec:la-v3-warp,subsec:la-v3-simt} and the paired-mantissa
-study in \cref{subsec:proof-la-pair} separate these effects from
-a change in the underlying table.
+can leave the last active lane unchanged. Comparing two evaluators
+on the same uploaded table isolates the traversal change. Keeping
+the evaluator fixed and varying the table isolates construction.
+In both cases the physical count, reference cursor and displacement
+at handoff determine the work left for the scalar loop.
 
 Accuracy comparisons also require a common pixel grid, reference,
 precision, bailout convention and iteration limit. A finite count
 error and a missed escape at the cap have different consequences.
 A row can skip over an intermediate escape even if its endpoint
-is accurate. \Cref{subsec:la-v3-accuracy,subsec:la-v3-tradeoff}
-compare sampled results with direct iteration. The conditional
-end-to-end result in \cref{subsec:la-v3-pipeline} requires bounds on
+is accurate. The View~28 comparison in \cref{subsec:precision-summary}
+illustrates how to test the effect of the transform with fixed rows.
+The conditional end-to-end result in \cref{subsec:la-v3-pipeline} requires bounds on
 intermediate states, rounding and decision margins. The renderer
 uses the ordinary row gates. The input-dependent certificates of
 \cref{subsec:la-v3-certificate} are a separate analysis.
 
+\filbreak
 \subsection{Choosing a renderer}
 \label{subsec:la-v3-selection}
 
@@ -500,10 +544,15 @@ Deep Auto & CPU HDR binary64
 \end{tabularx}
 \end{table}
 
-GPU Auto enters LA~v3 at \(10^9\) zoom and changes to HDR at
-\(10^{34}\) (\cref{subsec:auto-algorithm}). Between \(10^4\) and
-\(10^9\) it performs perturbation alone through a legacy LA~v2
-identifier. A comparison of the two full pipelines should hold
-precision and compression fixed. The next part examines how the
-CPU and GPU generate the reference samples that both algorithms
-consume (\cref{sec:ref-orbit-calc}).
+For a deep GPU render, Auto selects LA~v3. Its revised boundaries
+can pay off when LA~v2 repeatedly drops to scalar work, and long
+repeating AT trajectories offer a separate saving. Where LA~v2
+already crosses the orbit in a few accepted rows, little work
+remains to recover the cost of additional rows or cycle checks.
+LA~v2 also permits separate GPU phases and supplies the deep CPU
+path. \Cref{subsec:auto-algorithm} gives the selection rules.
+
+A comparison at fixed arithmetic format and compression should
+distinguish a table rebuild from a render that reuses an upload.
+Both renderers depend on the same expensive input. The next part
+examines how the CPU and GPU generate it (\cref{sec:ref-orbit-calc}).

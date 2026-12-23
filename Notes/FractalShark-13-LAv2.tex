@@ -1,13 +1,14 @@
 \section{Linear Approximation v2 (LA~v2)}
 \label{sec:la-v2-perturb}
 
-The LA~v2 pipeline~\cite{Imagina} combines staged approximation maps with
-an exact perturbation recurrence for the remaining updates. Its purpose
-is to amortize reference-dependent work across the image: the tables are
-built once for a reference, while each pixel evaluates only the blocks
-that remain valid for its state. Near a mini-Mandelbrot copy, returns
-close to the critical point can provide useful block boundaries and
-enable long skips.
+Near a mini-Mandelbrot copy, an orbit can return close to zero,
+follow a long excursion and then return again. A jump from one
+return to the next would save many updates and reference reads.
+Yet the linear approximation in BLA~v1 is especially restrictive
+near zero (\cref{sec:bla-v1-validity}). LA~v2~\cite{Imagina}
+uses those returns to choose block boundaries and retains the
+quadratic term at each block's entrance. The extra arithmetic at
+the entrance can make the rest of the excursion cheap to cross.
 
 LA~v2 and LA~v3 share the row model, validity tests, composition
 rules, and optional Approximation Transform (AT) derived here. The
@@ -20,9 +21,7 @@ spelling.
 \subsection{Motivation: improving on BLA~v1}
 \label{sec:la-v2-motivation}
 
-The main motivation for LA~v2 is to make longer skips useful across
-critical-point returns, where BLA~v1's input linearization becomes
-restrictive. BLA~v1 discards $(\Delta z)^2$ at every summarized update,
+BLA~v1 discards $(\Delta z)^2$ at every summarized update,
 and its one-step validity radius scales with $|2z_r^\star|$
 (\cref{sec:bla-v1-validity}). Near $z_r^\star=0$, that linear term is
 small even when the quadratic input term is significant. Composing
@@ -1464,14 +1463,10 @@ maps, but differ in their input model and hierarchy:
         and an exact budget fit is permitted. Optional AT may advance
         the initial state before that traversal.
 \end{itemize}
-The same comparisons with BLA~v1 apply to full LA~v3 traversal.
-Nonlinear preparation and useful return boundaries can make either
-LA version effective near a mini-Mandelbrot copy without AT. A usable AT can
-provide additional acceleration. The benefit depends on accepted block lengths,
-table-construction cost, memory traffic, and the amount of perturbation
-work remaining for each pixel. Hierarchy design alone does not
-guarantee a particular speedup or accuracy ordering between the methods.
-
-The placement of the boundaries determines which nonlinear terms a
-pixel retains. The next section examines that choice by partitioning
-one reference with both construction policies (\cref{fig:la-v3-cuts}).
+The same comparison with BLA~v1 applies to LA~v3. A remaining
+problem for LA~v2 is the cost of a failed jump. An attempt reads
+the table and tests the row but advances the pixel only on success.
+Once the finest row fails, the scalar loop must finish the orbit.
+The next section follows a single reference through two choices
+of boundary to show how much of that work can change
+(\cref{fig:la-v3-cuts}).

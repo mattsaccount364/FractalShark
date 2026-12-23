@@ -2,13 +2,18 @@
 \label{sec:testing}
 %% ===================================================================
 
-A rendering failure can originate in arithmetic, coordinate conversion,
-approximation, coloring, or file output. Validation therefore checks intermediate
-contracts as well as final images. Two standalone runners cover complementary
-layers: \code{FractalSharkTest} owns CPU utility tests and render regressions,
-including explicitly selected CUDA cases, while \code{HpSharkFloatTest} exercises
-the high-precision GPU arithmetic engine. Passing one layer does not establish
-correctness of every other layer.
+A faster render can look unchanged even when a jump crosses an
+escape or a conversion drops a significant word. Conversely, a
+different file encoding can preserve every displayed color.
+Testing an optimization therefore starts with the quantity it
+promises to preserve. A check at that point can isolate an error
+before an entire image has to be rendered and compared.
+
+\code{FractalSharkTest} exercises CPU utilities and render
+regressions, including explicitly selected CUDA cases.
+\code{HpSharkFloatTest} checks the high-precision GPU arithmetic
+that supplies reference samples (\cref{subsec:ref-orbit-gpu}).
+The final image checks how those pieces work together.
 
 \paragraph{Locating a discrepancy.}
 A comparison is meaningful only after the inputs and observation

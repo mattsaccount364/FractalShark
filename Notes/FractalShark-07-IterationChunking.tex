@@ -1,13 +1,16 @@
 \section{Iteration chunking via \code{iteration\_precision}}
 \label{sec:chunking}
 
-In the direct kernels of \cref{sec:mandel-base-kernels}, a bailout
-check introduces a branch and a dependency on the squared
-norm. Some direct kernels amortize that work over $k$ updates by
-unrolling the recurrence inside the loop. Their source contains cases
-for $k=1,2,4,8,16$. The low-zoom menu entries labeled 1x, 2x, 3x, and
-4x dispatch $k=1,4,8,16$, respectively. The control changes the
-frequency of observation while retaining the selected arithmetic type.
+In the direct kernels of \cref{sec:mandel-base-kernels}, the next
+loop decision depends on the squared norm. Unrolling \(k\) updates
+between decisions lets a long orbit pay for one branch per group.
+A sample that escapes near the start of a group still incurs the
+remaining updates, and its reported count can change.
+
+The source contains cases for \(k=1,2,4,8,16\). The low-zoom
+menu entries labeled 1x, 2x, 3x and 4x dispatch \(k=1,4,8,16\),
+respectively. The control changes the frequency of observation
+while retaining the selected arithmetic type.
 Only the native float and double, two-float, and HDR direct launches
 use this menu setting. The two-double and both four-component kernels
 advance one recurrence per loop.
@@ -49,9 +52,8 @@ counts are 8 and 12. Both give 12 for $N=12$. The subtraction argument
 requires a representable adjusted limit, since unsigned subtraction
 can wrap for smaller budgets.
 
-Chunking was explored primarily as a way to study loop overhead.
-Each accepted chunk still evaluates all $k$ recurrences. Perturbation
-and the approximation methods in \cref{sec:perturbation-concept,sec:approx-accel}
-address more substantial costs. Their numerical requirements motivate
-the distinction between exponent range and significand precision
-developed next.
+Chunking saves loop control while executing all \(k\) recurrences.
+Perturbation lowers the arithmetic cost of a recurrence, and block
+maps can replace many recurrences with one evaluation
+(\cref{sec:perturbation-concept,sec:approx-accel}). Both rely on
+representing small offsets efficiently.

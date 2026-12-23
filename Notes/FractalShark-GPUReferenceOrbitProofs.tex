@@ -1,14 +1,19 @@
 \section{Formal Verification of GPU Reference Orbits}
 \label{sec:gpu-reference-orbit-proofs}
 
+Direct Convolution and the NTT save time in different ways
+(\cref{subsec:gpu-product-routing}). A choice based on cost is useful
+only if either engine can supply the samples required by the pixel
+loop. An incorrect carry in Direct or an ambiguous reconstruction
+from a field residue in the NTT can change a high word even when
+the renderer requests only a short mantissa. The proofs therefore
+start with the complete integer result.
+
 \subsection{From arithmetic to a published orbit}
 \label{subsec:reference-orbit-proof-gpu}
 
-Both cooperative GPU engines must preserve the same recurrence
-as the CPU while distributing each high-precision operation across
-many lanes.
-The proof chain begins with exact integer arithmetic, then shows where
-precision is lost and which samples the renderer may consume
+Once the integer result is known, the next questions are where
+rounding enters and when other threads may read the result
 (\cref{subsec:ref-orbit-gpu,subsec:reference-orbit-proof-st-exact,subsec:reference-orbit-proof-mt3-exact}).
 The modules under \code{ReferenceOrbit.GPU} use the same exact critical
 orbit as the MPIR proofs. Here \(z_n\) is the current working reference
@@ -29,10 +34,9 @@ including a borrow across a gap
 For NTT, the field computation must recover every signed coefficient
 without wraparound. Under equal represented inputs, compatible
 alignment and recovery bounds, matching output grids and a common
-observer, the agreement argument in \cref{subsec:proof-column-parallel}
-connects both routes to the same sequence of published samples.
-The selection inequality in \eqref{eq:gpu-column-credit} concerns
-cost and has its own proof (\cref{subsec:proof-column-routing}).
+observer, both routes give the same sequence of published samples.
+The separate dispatch test in \cref{subsec:gpu-product-routing}
+compares the estimated costs before the first step.
 
 The proof boundary assumes source correspondence for the CUDA traversal,
 primitive conversion and HDR operation bounds, and the documented CUDA
@@ -50,6 +54,53 @@ The resulting guarantees connect the arithmetic, termination, and
 publication models. The renderer's use of the published data is a
 separate argument for the LA~v2 trace and the generated LA~v3
 traversal (\cref{subsec:cuda-la-v2-buffer-proof,subsec:la-v3-pipeline}).
+
+\subsection{Preserving a signed product through the Direct carry scan}
+\label{subsec:proof-column-scan}
+
+The scan in \cref{subsec:gpu-direct} changes the grouping of the
+integer additions. To see why the digits survive that change,
+let \(B=2^{32}\) and \(R=B^2\). Each pair of signed columns in
+\eqref{eq:gpu-direct-pair} contributes a low digit \(v_j\) and
+a high quotient \(h_j\). After adding the preceding quotient,
+only the correction \(b_j\in\{-1,0,1\}\) is unknown. By
+\eqref{eq:gpu-direct-transfer},
+\[
+ v_j+h_{j-1}+b_j=q_j+R b_{j+1}.
+\]
+Multiplying by \(R^j\) and summing cancels the internal corrections.
+With zero initial carry, the emitted digits \(q_j\), the last high
+quotient and the final correction recover the entire signed integer.
+\code{ColumnScan.advance} checks each transfer on the three inputs.
+\code{grouping} and \code{published} justify the ordered prefix scan
+provided every pair participates once and its words are visible to
+the next group. Reversing two groups can change the carry.
+
+\paragraph{A borrow across an exponent gap.}
+Suppose the aligned integer is \(H2^{k+d}+L\), with \(|L|<2^d\)
+and \(k\) greater than the required output precision in bits.
+For \(H\ne0\) its sign is the sign of \(H\), and
+\[
+ \left\lfloor\frac{|H2^{k+d}+L|}{2^d}\right\rfloor
+ = |H|2^k-\mathbf{1}_{HL<0}.
+\]
+An opposite sign therefore changes even an otherwise empty run of
+bits. After allowing for that borrow, enough high bits remain to
+truncate the magnitude. \code{ColumnGap.contracted} permits removing
+excess gap bits and adding their number to the output exponent.
+If the high terms cancel exactly, \(L\) sets the scale and the
+exponent adjustment must be omitted.
+
+\paragraph{When the product engines agree.}
+\code{OrbitAgreement.lanes} accounts for every term of each product
+column. In a square, \code{symmetric} counts off-diagonal terms twice
+and the diagonal once. With exact lane arithmetic, correctly aligned
+inputs, sufficient signed accumulator and exponent range, and exact
+coefficient recovery by NTT, both routes thus supply the same integer
+to the normalizer. \code{OrbitAgreement.trajectory} applies that
+equality step by step when the normalized state determines the same
+schedule, stop decisions and observations. An independently rounded
+MPIR orbit need not follow the same trajectory.
 
 \subsection{PTX Montgomery reduction}
 \label{subsec:reference-orbit-proof-montgomery}

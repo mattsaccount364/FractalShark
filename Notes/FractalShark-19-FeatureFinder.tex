@@ -1,24 +1,19 @@
 \section{Periodic Point Detection (Feature Finder)}
 \label{sec:feature-finder}
 
-Reference generation in \cref{subsec:ref-orbit-periodicity} asks
-whether a particular orbit returns close enough to zero to shorten
-the reference. Feature location reverses the question. Given a
-candidate return index, which nearby parameter would make the return
-exact? The derivative used to estimate sensitivity now determines
-a correction to the parameter. The endpoint bounds and conditions
-for certifying a specified least period appear in
-\cref{sec:feature-finder-proofs}.
+A render answers a question about one parameter at a time.
+Locating the center of a tiny Mandelbrot copy by repeated renders
+would evaluate many neighboring parameters just to choose the
+next view. Feature Finder uses a candidate return from the orbit
+instead (\cref{subsec:ref-orbit-periodicity}). Given a return index
+\(p\), which nearby parameter \(c\) makes \(z_p(c)=0\)?
 
-Given a viewer location and a search radius, \FractalShark{} can automatically
-locate a candidate center of a nearby mini-Mandelbrot copy by searching for a
-parameter $c$ whose critical orbit returns to zero.  The search radius limits
-the region of interest; Newton iteration is a local solver and does not
-guarantee selection of the nearest center.  This capability is
-implemented by the \code{FeatureFinder} class (files
-\code{FeatureFinder.h}/\code{FeatureFinder.cpp}), whose design is heavily
-influenced by the periodic-point finder in the Imagina fractal viewer \cite{Imagina}.  The
-algorithm proceeds in two phases:
+A Newton correction uses the derivative of this endpoint to move
+the parameter. Each new parameter can require another pass through
+all \(p\) updates, including derivative arithmetic. At high periods
+even a single unnecessary full-precision pass is expensive.
+\code{FeatureFinder} therefore searches near the selected location
+in two phases, following the approach of Imagina~\cite{Imagina}.
 \begin{enumerate}
 \item \textbf{Phase~A (T-space).}
   Detect the candidate period $p$ and perform a coarse Newton iteration using
@@ -29,9 +24,11 @@ algorithm proceeds in two phases:
   arithmetic, employing a mixed Newton--Halley iteration with precision
   management modeled after Imagina.
 \end{enumerate}
-Three evaluation back-ends are available for Phase~A---direct iteration,
-perturbation theory (PT), and linear approximation (LA)---so that the finder
-can operate at any zoom depth supported by the renderer.
+Phase~A can use direct iteration, perturbation or LA~v2 to find a
+candidate before committing to the wider arithmetic of Phase~B.
+The search radius limits the region of interest. Local convergence
+does not guarantee the nearest center or the claimed least period
+(\cref{sec:feature-finder-proofs}).
 
 \subsection{Motivation: mini-Mandelbrot copies}
 \label{subsec:ff-motivation}
@@ -539,7 +536,7 @@ least three logical processors uses CPU MT for $w\geq1{,}024$ or
 for $w\geq192$ and $p\geq2{,}048$. Other cases use CPU ST.
 All refinement routes use the numerical final correction in
 \cref{subsec:ff-mixed-prec}. The test suite can independently enclose
-a root using \cref{subsec:independent-newton-la,subsec:proof-stored-correction}.
+a root using \cref{subsec:proof-stored-correction}.
 
 A forced backend bypasses this whole-solve choice. GPU Auto applies
 \cref{subsec:gpu-product-routing} separately to each endpoint at its
@@ -1039,7 +1036,7 @@ $2^{-2(P_c+128)}$. The same subtraction and radius tests still
 apply. If the numerical test fails, the endpoint supplies the
 ordinary main step with the usual Halley decision. The forecast
 therefore affects scheduling even when its error estimate is poor.
-\Cref{par:proof-newton-probe,par:proof-newton-correction} separate
+\Cref{subsec:proof-interactive-newton} separates
 the work bound from the conditions for numerical accuracy.
 
 Otherwise, an error estimate of zero or satisfaction of \eqref{eq:ff-stop}
@@ -1057,8 +1054,7 @@ divides $p$. For example, $c=-1$ satisfies both $z_2=0$ and $z_4=0$.
 The numerical checks alone cannot distinguish these cases or prove
 the requested error bound. The independent test procedure in
 \cref{subsec:proof-stored-correction} can check least period,
-accuracy and membership in a common isolating disk. Its host
-arithmetic is described in \cref{subsec:proof-host-five}.
+accuracy and membership in a common isolating disk.
 
 \subsection{Intrinsic radius and scale}
 \label{subsec:ff-intrinsic-radius}
@@ -1145,7 +1141,7 @@ describes the recurrence in exact arithmetic. Decimal checkpoint
 conversion can alter MPIR guard bits beyond the requested precision.
 A resumed answer can therefore differ in its low words from an
 uninterrupted answer. The independent comparison in
-\cref{subsec:proof-interactive-newton} checks the root, least period
+\cref{subsec:proof-stored-correction} checks the root, least period
 and final corrections on one isolating disk.
 
 \paragraph{Writer and save points.}

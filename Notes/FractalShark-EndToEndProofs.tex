@@ -1,11 +1,17 @@
 \section{From a reference computation to the stored iteration buffer}
 \label{sec:proof-complete-render}
 
-The reference producer, transform and row evaluator can all use different
-representations. Their common currency is the physical iterate at the
-requested parameter. The proof first constructs the actual traversal,
-then carries an enclosure and the history of successful bailout tests
-along it.
+A pixel may start with a transformed return, cross several
+approximation rows and finish with scalar perturbation. Each phase
+saves work by handing its result to the next. Even an accurate
+displacement paired with the wrong reference index would make
+the next phase continue a different orbit.
+
+To relate the final buffer word to \eqref{eq:verification-target},
+the proof tracks the physical iterate at the requested parameter
+across every handoff. It must establish that traversal terminates,
+that the current state remains enclosed and that none of the
+updates already credited was the first escape.
 
 \subsection{Why the generated LA~v3 traversal terminates}
 \label{subsec:la-v3-pipeline}
@@ -16,8 +22,8 @@ reset. The logical LA~v3 traversal in \code{LAv3Step.h} descends
 from the coarsest active level (\cref{subsec:la-v3-renderer}). Stage zero of the implementation
 corresponds to level 1 of the proof. Level 0 is the raw reference.
 The boundary policy in \cref{subsec:la-v3-construction-policy}
-selects the cuts. The proof uses the contiguous partitions of
-\cref{subsec:la-v3-construction}. A coarser cut is a finer cut at
+selects the cuts. Each stage partitions the same interval of raw
+updates (\cref{subsec:proof-assembly}). A coarser cut is a finer cut at
 the first child. If \(b_j\) and \(b_{j+1}\) are consecutive raw
 indices, the emitted length is \(b_{j+1}-b_j>0\). The last cut
 terminates the stage and supplies the endpoint reference.
@@ -59,6 +65,38 @@ margins, and correspondence of the write. The construction can use
 arbitrary represented evaluation and reconstruction functions,
 charging their realized errors. Zero reference residual alone cannot
 establish those numerical margins.
+
+\subsection{What would justify skipping a repeated reset?}
+\label{subsec:reset-online}
+
+During LA traversal a reset can return the reader to the first slot
+of the current stage. Unlike the fixed-length AT returns of
+\cref{subsec:la-v3-cycles}, a path back to that slot may include
+rows of different lengths. The experimental \code{ResetCycle} detector
+therefore measures the path by the sum of the accepted row lengths.
+The ordinary renderer leaves this detector disabled.
+
+Suppose two visits to the same stage origin occur at physical counts
+\(a<b\) with identical finite displacement bits, including stored
+exponents and signs of zero. Fix the pixel offset, the table and the
+arithmetic. Any reader state affecting future loads must also agree.
+If the row operations are independent of the absolute count, the same
+decisions recur whenever the entire path fits. Indeed, each prefix
+uses at most \(P=b-a\) updates. With limit \(N\ge b\), the number
+of updates that can be credited without changing the state is
+\[
+ J=(N-b)-((N-b)\bmod P).
+\]
+For example, two rows of lengths three and five give \(P=8\).
+With 19 updates left, two cycles consume 16. The remaining three
+require the ordinary length tests and possible descent.
+
+The comparison precedes checkpoint replacement. Descent discards
+the checkpoint because slot zero at the next level names different
+rows. \code{ResetCycle.online\_eq} and \code{ResetCycle.traverse\_generated}
+prove equality with the unshortened traversal under these assumptions.
+The equality concerns the represented computation. Inferring a cycle
+of the exact orbit would require an independent enclosure.
 
 \subsection{The checkpoint invariant and the first escape}
 \label{subsec:full-iteration-result}
@@ -474,9 +512,14 @@ differ by \(x^2-y^2\), so the same tolerance also covers the
 ideal nonlinear first step. \code{PeriodTwo.all\_updates} proves
 acceptance whenever two iterations remain, absolute error at most
 \(2^{-48}\) at both positions for every repetition, and absence
-of exact escape for every finite pixel limit. The proof uses the
-period-two trapping result of \cref{subsec:la-adaptive-reentry}.
-It assumes that this row is selected, the gates use exact inputs,
+of exact escape for every finite pixel limit. To see the trapping
+argument, write \(u=y^2+q\) for an even iterate \(|y|\le1/8\).
+Since \(|q|\le1/64\), one has \(|u|\le1/32\). The odd iterate
+\(u-1\) stays inside the bailout disk and the next even iterate
+\(u^2-2u+q\) has magnitude at most \(1/1024+1/16+1/64<1/8\).
+The theorem \code{LAv3.period\_two\_fresh} applies this
+invariant starting from zero. The LA error estimate additionally
+assumes that this row is selected, the gates use exact inputs,
 and the total delivered error obeys the stated allowance. It gives
 no uniform contraction claim for other references or independent
 rounding guarantee for either mantissa format.

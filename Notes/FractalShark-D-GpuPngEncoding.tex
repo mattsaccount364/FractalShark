@@ -1,12 +1,18 @@
 \section{GPU-Accelerated PNG Encoding}
 \label{sec:gpu-png-encoding}
 
-The iteration buffer determines the escape counts. The palette and
-sample averaging then determine the image to be preserved. A save
-still has to serialize those colors, compress them, and write the file.
-The GPU path keeps coloring and encoding on the device and returns a
-complete PNG stream to the host. Its correctness criterion is exact
-recovery of the specified channel values after decoding.
+A sequence of large renders can leave the save queue waiting on
+compression even after orbit evaluation finishes. The GPU path
+colors the samples, averages them and encodes independent regions
+in parallel. Returning the compressed PNG stream to the host
+avoids transferring an entire uncompressed color image for CPU
+encoding. The path still has to supply the encoder with its inputs
+and write the resulting bytes.
+
+Independent regions limit how far the encoder can search for
+repeated data, so a faster encode can produce a larger file.
+Either representation must decode to the same specified channel
+values (\cref{subsec:coloring,subsec:antialiasing}).
 
 \subsection{From a Rendered Frame to a PNG}
 \label{subsec:png-output}

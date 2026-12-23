@@ -2,12 +2,18 @@
 \label{sec:render-thread-pool}
 % ===========================================================================
 
-An interaction has several observable effects. A zoom changes the
-viewport, a renderer computes new counts, a frame becomes available
-for presentation, and a later save may need the completed counts.
-These events need not occur simultaneously. In particular, seeing
-a progressive image gives no assurance that a CPU buffer is ready
-for analysis.
+During a rapid zoom, rendering every intermediate view to
+completion can leave the display several requests behind the
+cursor. A queue lets the interface accept the next command while
+a worker renders. The pool can discard obsolete pending views,
+retain intervening settings changes and preserve requested
+animation frames in order. Those distinctions determine which
+work can be saved safely.
+
+A progressive frame can provide feedback before the final counts
+are available. A save or a calculation that reads the CPU buffer
+has a stronger requirement. It must wait for the completed result
+(\cref{subsec:two-render-paths}).
 
 The user interface submits commands to \code{RenderThreadPool}
 instead of mutating \code{Fractal} directly. A worker applies the
@@ -333,8 +339,10 @@ with \(k\) visits, the fraction of the distance from cyan to white is
 The fixed offset keeps the color of a cell independent of the maximum
 elsewhere. The renderer adds visits to integral counters before color
 conversion, avoiding the saturation of repeated color additions.
-The mathematical invariants of the projection and ordering appear
-in \cref{subsec:reference-orbit-proof}.
+Each accepted projection increments exactly one cell. The sum of
+the counters therefore equals the number of accepted samples in
+any visit order, provided the counts fit in 64 bits
+(\code{ReferenceOrbitView.conservation} and \code{reorder}).
 
 For example, a projected horizontal coordinate of $-0.2$ lies
 outside the viewport. Truncating first would misclassify it as column
@@ -373,8 +381,10 @@ The first eligible nonterminal observation projects the prefix
 including \(z_0\). Subsequent observations project just the new
 physical entries. With compressed storage the logical iteration
 counter may advance without a new waypoint. The caption then advances
-while no hit or new endpoint is drawn. See
-\cref{subsec:reference-orbit-proof} for the prefix invariants.
+while no hit or new endpoint is drawn. The cursor counts physical
+entries. For an append-only sequence, adding the suffix after that
+cursor gives the same histogram as projecting the entire prefix,
+even across skipped callbacks (\code{ReferenceOrbitView.append\_hits}).
 
 Many successive batches can end on the same display pixel. Each
 publication records the last projected address in an eight-slot
@@ -396,8 +406,7 @@ The previous Mandelbrot frame remains available for cancellation.
 While waiting for a long batch, the presenter checks for cancellation
 at \(125\)~ms intervals without regenerating the preview.
 The preview carries no iteration buffer and never advances the final
-sequence number. A final frame or cancellation supersedes it. The
-corresponding mathematical model appears in \cref{subsec:reference-orbit-proof}.
+sequence number. A final frame or cancellation supersedes it.
 
 \paragraph{Which settings describe an image.}
 The worker copies the applied settings while it owns the calculation
@@ -812,9 +821,16 @@ resource release regardless of which tier was used.
 \subsection{Automatic algorithm selection}
 \label{subsec:auto-algorithm}
 
-When the user selects ``Auto'' mode
-(\code{RenderAlgorithmEnum::AUTO}), the system chooses a rendering
-algorithm based on the current zoom factor.  Three zoom thresholds define four GPU ranges.
+At a shallow zoom a direct kernel avoids reference setup. As
+sample spacing shrinks, perturbation preserves the offsets. With
+longer orbits, accepted jumps can repay the cost of building an
+LA table. Still smaller offsets eventually require greater exponent
+range. \code{RenderAlgorithmEnum::AUTO} uses zoom as an inexpensive
+proxy for these changes. It cannot predict how many jumps a
+particular sample will accept. The reference generator makes a
+separate decision (\cref{subsec:ref-orbit-pipeline}).
+
+With GPU rendering enabled, Auto uses the following ranges.
 \begin{itemize}
   \item \textbf{zoom $< 10^{4}$}: \code{Gpu1x32}---plain
         single-precision iteration with no perturbation.

@@ -1,8 +1,13 @@
 \section{Mandelbrot recurrence in real arithmetic}
 \label{sec:real-form}
 
-The direct kernels evaluate \eqref{eq:critical-orbit} using real
-components. Write $z_n=x_n+iy_n$ and $c=c_x+ic_y$. The names
+Every continuing step needs a new orbit value and an escape
+decision. Writing \eqref{eq:critical-orbit} in real components
+exposes two squares that can serve both purposes. It also reveals
+which products can run concurrently when the operands become
+large (\cref{subsec:ref-orbit-mt}).
+
+Write \(z_n=x_n+iy_n\) and \(c=c_x+ic_y\). The names
 \code{x0} and \code{y0} in the kernel denote $c_x,c_y$, while the
 initial orbit components satisfy $x_0=y_0=0$. Expanding before
 collecting terms gives

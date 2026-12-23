@@ -1,11 +1,15 @@
 \section{Formal Verification of Reference Orbits}
 \label{sec:reference-orbit-proofs}
 
-A renderer is allowed to skip a million updates. What has to be true
-for its answer to agree with evaluating every update? The question
-has a precise answer for one sample and a finite iteration limit.
-Once that answer is established, the same proof can be applied to the
-samples of an entire viewport.
+A renderer can replace a million updates with a single jump.
+Which facts about the skipped updates would establish that the
+pixel receives the same escape count? Repeating every update to
+find out would forfeit the saving. The proofs instead identify
+conditions on the shared reference, the approximation and the
+escape decision that suffice for one sample at a finite limit.
+A viewport claim requires those conditions at every sample.
+Some conditions are assumptions of the analysis and remain
+unchecked during rendering.
 
 \subsection{The question answered by the verification}
 \label{subsec:proof-roadmap}
@@ -105,9 +109,9 @@ the specified mathematical model of those operations. Lean checks the
 deduction from the premises. Compiler lowering, runtime scheduling and
 the truth of a supplied local allowance on hardware require independent
 evidence. The index in \cref{subsec:reference-orbit-proof-index} links
-the statements to code. The measurements and cost models in
-\cref{sec:proof-evidence} serve a different purpose and are never premises
-for a universal correctness result.
+the statements to code. A check on captured inputs establishes a
+result for those inputs. Applying it to another render requires checking
+the same hypotheses there.
 
 \subsection{Common arithmetic model and notation}
 \label{subsec:proof-common-model}
@@ -168,125 +172,6 @@ build products in the package's \code{.lake} directory. The default build
 checks the examples and reports the axiom dependencies of the main theorems.
 The umbrella import is \code{FractalSharkProofs}. The limb model is also
 available through \code{FractalSharkProofs.MPIR}.
-
-After the build, the following optional studies exercise the models in
-\cref{subsec:adaptive-gpu-solvers,subsec:gpu-reduction-width,subsec:gpu-partition-cost}.
-Run them from \code{FractalSharkLean} so that the deep preset can be
-read from the adjacent source directory.
-\begin{lstlisting}
-lake env lean --run StudyStrategies.lean
-lake env lean --run StudyHalley.lean
-lake env lean --run StudyHalley.lean 8094
-lake env lean --run StudyHalley.lean 14
-\end{lstlisting}
-The first command accepts \code{--solver-only}, \code{--hardware-only},
-or \code{--all} for individual rows. The Halley driver checks small
-periods and the 267-bit View~5 problem by default. The last two
-commands perform longer independent enclosure scans. The optional
-\code{14-pilot} argument measures the first proposal without certification.
-
-The CPU-only studies in
-\cref{subsec:proof-coop-products,subsec:proof-two-disks,subsec:proof-coop-prices}
-use the same directory and toolchain. The first three commands require
-only the source tree. The wide options include a longer fixed-grid
-View~5 sweep. Replace the capitalized paths in the remaining commands
-with existing test captures. No replay launches CUDA.
-\begin{lstlisting}
-lake env lean --run StudyShort.lean --wide
-lake env lean --run StudySegments.lean --wide
-lake env lean --run StudyRedesign.lean
-lake env lean --run StudyRedesign.lean COST ORBITS PASSES LOG PACK
-lake env lean --run StudyRoots.lean PASSES gpu
-lake env lean --run StudyRoots.lean --passes PASSES --sweep --timings LOG
-lake env lean --run StudyRoots.lean --passes PASSES --scaled --timings LOG
-\end{lstlisting}
-\code{COST} contains the resident-grid probe file,
-\code{ORBITS} the publication times and raw samples,
-\code{PACK} the full packing comparison, and \code{PASSES} the
-paired \code{.root} and \code{.passes} records.
-\code{LOG} is a separate native refinement log with one warmup and
-three timed verified solves per case and backend. The pass reader checks
-precision, limb width, chunk counts, reuse, timing containment and
-completion before reconstructing proposals. The guard sweep varies
-the trigger and the scaled sweep varies the bound precision. A width
-of zero disables additional shortening. The predictor cannot use
-the CPU result. A separate comparison verifies that result after
-the proposal has passed.
-
-To check the stored destination and the floating-point step, the
-following commands use the same captures as
-\cref{subsec:proof-stored-correction,subsec:proof-native-guard,subsec:proof-native-price}.
-The example uses shell redirection to save the text streams. Each
-capitalized name denotes an input path or an output file chosen by
-the caller. The pricing step reads the same completed publication,
-guard sweep and width audit, including the pass identifiers.
-\begin{lstlisting}
-lake env lean --run StudyRoots.lean --passes PASSES --publication --timings LOG > CHECKS
-lake env lean --run StudyHigh.lean --columns
-lake env lean --run StudyHigh.lean --audit PASSES ORBITS > WIDTHS
-lake env lean --run StudyHigh.lean --sweep PASSES 8 > CUTS
-lake env lean --run StudyHigh.lean --window PASSES 8 32 > WINDOW
-lake env lean --run StudyRedesign.lean --guarded COST ORBITS PASSES LOG CHECKS CUTS WIDTHS
-lake env lean --run StudyRedesign.lean --guarded COST ORBITS PASSES LOG CHECKS WINDOW WIDTHS
-\end{lstlisting}
-The sweep argument is a tile size in 32-bit words. A value of one
-exercises the finest diagonal cuts. The last argument to
-\code{--window} limits the number of discarded bits examined in a
-single carried endpoint to between one and 32. The separate
-\code{--columns} mode checks the wide carry, signed digit products and
-affine restoration without external records. The audit compares the
-published HDR32 sequence and the recorded high-precision endpoint
-copies. The replay does not check unrecorded device words.
-
-The following optional commands exercise
-\cref{subsec:proof-la-auto,subsec:proof-la-sparse}. Without arguments
-\code{StudyAutoLA.lean} checks selection boundaries and synthetic
-construction continuations. \code{NATIVE} holds the three 256-square
-native panels, \code{RASTERS} their builder timings and traversal
-replays, \code{MORE} the 128-square panels for Views~25, 26 and~28,
-and \code{SMOKE} the capped View~30 panel. \code{GOLDEN} contains
-the reference-save case directories for Views~5 and~14.
-\code{ROWFILE} is one View~11 event capture for a particular builder
-and guard setting.
-\begin{lstlisting}
-lake env lean --run StudyAutoLA.lean
-lake env lean --run StudyAutoLA.lean NATIVE RASTERS MORE SMOKE
-lake env lean --run StudySavedLA.lean GOLDEN
-lake env lean --run StudyPixels.lean --formats 5 896 RASTERS NATIVE
-lake env lean --run StudyPixels.lean --formats 11 3008 RASTERS NATIVE
-lake env lean --run StudyPixels.lean --formats 14 23104 RASTERS NATIVE
-lake env lean --run StudyPixels.lean --jets ROWFILE 3008
-lake env lean --run StudyPixels.lean --mix ROWFILE 3008
-\end{lstlisting}
-The native reader recomputes frame checksums, matches trial metadata
-and checks both traversals against each fixed table. The pixel reader
-compares selected coordinates with an independent recurrence or a
-certified return-map prefix and continuation. The two row sweeps vary
-monomial selection and operand widths separately. A reported match
-describes the specified samples and operations. File parsing, faithful
-capture, correspondence to the compiled programs and elapsed times
-remain outside the Lean kernel.
-
-For the location, reuse and coefficient experiments in
-\cref{subsec:proof-la-attribution,subsec:proof-la-leases,subsec:proof-la-rebuild},
-\code{SAVED} is the maximum-compression View~14 location file and
-\code{ROWS} contains the View~11 row captures for both builders at
-guard settings 0, 8 and 16. The four-directory \code{StudyAutoLA}
-invocation above includes the generation and upload budgets.
-\begin{lstlisting}
-lake env lean --run StudyPixels.lean --locations SAVED NATIVE 23104
-lake env lean --run StudyPixels.lean --locations SAVED NATIVE 24000
-lake env lean --run StudyPixels.lean --dynamic ROWS 3008
-lake env lean --run StudyPixels.lean --holdout ROWS/rows-v2-0.txt NATIVE 3776 > HELD2
-lake env lean --run StudyPixels.lean --holdout ROWS/rows-v3-0.txt NATIVE 3520 > HELD3
-lake env lean --run StudyPixels.lean --construction ROWS 3008 HELD2 HELD3
-\end{lstlisting}
-The last command requires agreeing control coordinates and counts at
-different precisions. It reports the original witnesses, additional
-disagreements and regular lattice separately. Only the zero-guard
-captures use the additional controls. For other guard settings the
-last two populations are empty. The build widths and the scalar suffix
-limit are independent of the expected pixel count.
 
 The CPU pixel, coefficient, derivative, and transform models use
 componentwise absolute bounds on represented arithmetic. The MPIR
@@ -433,11 +318,19 @@ contract for the calculation-grid stride.
 \section{From MPIR operations to a CPU reference orbit}
 \label{sec:proof-cpu-reference}
 
-Every CPU backend must implement the same real and imaginary updates.
-The serial case fixes the index convention. The worker proofs then
-justify the products available at a synchronization point. Each
-rounding analysis starts from that exact identity and ends with an
-enclosure of the reference value before delivery.
+The serial CPU path saves a product by factoring a difference of
+squares. MT3 runs the squares concurrently, MT9 splits the products
+and dynamic MT9 can shorten their operands
+(\cref{subsec:ref-orbit-st,subsec:ref-orbit-mt}).
+Each change introduces a distinct way to depart from the intended
+orbit. A worker could supply a correct square from the wrong
+iteration. Even with the right operands, changing the evaluation
+order can change the rounded result.
+
+The serial proof fixes the sample indices. The worker proofs
+identify the products available at each synchronization point.
+The rounding analyses then bound the discrepancy from the exact
+orbit before conversion to the representation read by a pixel.
 
 \subsection{Single-threaded exact orbit}
 \label{subsec:reference-orbit-proof-st-exact}

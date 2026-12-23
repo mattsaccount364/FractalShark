@@ -1,12 +1,17 @@
 \section{Engineering Reference}
 \label{sec:engineering-reference}
 
-A render passes through three kinds of interface. Build targets determine
-which components can call one another, template arguments determine the
-representation of each orbit sample, and the presentation and save paths
-decide when a result becomes visible. The following sections trace these
-choices from the libraries to the kernel entry points, then describe how
-to test the result and exchange it between platforms.
+To trace the cost of a render, first identify which stage owns the
+work. A change in arithmetic type selects a different kernel and
+can change the size of every reference read. A delay after the
+counts are complete may instead come from transfer, presentation
+or encoding. The relevant boundaries are the build targets, the
+template arguments that select an implementation and the points
+at which a buffer changes hands.
+
+The following sections connect those choices to the source tree,
+kernel entry points and validation tools. For the ordering of
+queued work and frame publication, see \cref{sec:render-thread-pool}.
 
 \subsection{Codebase Organization}
 \label{sec:code-organization}
@@ -699,7 +704,7 @@ AT initializer, then \code{Traverse} and \code{ScalarTail} from
 HDR \(2\times32\) path with a 32-bit counter for the paired
 optimizations (\cref{subsec:la-v3-cycles,subsec:la-v3-screen}).
 The table version and the evaluation kernel are separate inputs to
-the comparisons in \cref{subsec:proof-la-pair}.
+the comparisons in \cref{subsec:la-v3-cost}.
 
 The direct \code{mandel\_1x\_float} kernel (\cref{sec:mandel-1x-float})
 uses fused multiply-add, but rounding can still map adjacent pixels to
@@ -831,7 +836,7 @@ the loader chooses a representation.
 \begin{description}
   \item[Use Saved] The loader recommends an uncompressed GPU LA~v3
     renderer matching the saved significand and exponent range
-    (\cref{subsec:la-v3-selection,subsec:proof-la-auto}).
+    (\cref{subsec:la-v3-selection}).
     For a location without a reference, the file signature determines
     the significand and the zoom threshold $10^{34}$ selects the
     extended exponent range.

@@ -1,12 +1,12 @@
 #include "stdafx.h"
 
+#include "OrbitDrawing.h"
 #include "OrbitProgress.h"
 #include "RefOrbitBackendPolicy.h"
 
 #include <algorithm>
 #include <cmath>
 #include <format>
-#include <initializer_list>
 #include <limits>
 #include <numbers>
 #include <string_view>
@@ -153,299 +153,6 @@ DrawActivity(std::span<Color16> pixels, const OrbitProgressInfo &info, size_t st
     }
 }
 
-struct Point {
-    double X, Y;
-};
-
-// Small monoline alphabet on an 8 by 12 design grid. Rasterizing short
-// strokes avoids scaling a bitmap font and requires no platform fonts or
-// text rendering context on the presenter thread.
-template <class Draw>
-void
-Letter(char c, const Draw &draw)
-{
-    switch (c) {
-        case '0':
-            draw({{4, 0},
-                  {2, 0.5},
-                  {0.5, 2},
-                  {0, 4},
-                  {0, 8},
-                  {0.5, 10},
-                  {2, 11.5},
-                  {4, 12},
-                  {6, 11.5},
-                  {7.5, 10},
-                  {8, 8},
-                  {8, 4},
-                  {7.5, 2},
-                  {6, 0.5},
-                  {4, 0}});
-            break;
-        case '1':
-            draw({{1, 2}, {4.5, 0}, {4.5, 12}});
-            draw({{1, 12}, {8, 12}});
-            break;
-        case '2':
-            draw({{0, 2.5}, {1, 1}, {3, 0}, {5.5, 0}, {7.5, 1.5}, {8, 3.5}, {7, 5.5}, {0, 12}, {8, 12}});
-            break;
-        case '3':
-            draw({{0, 0},
-                  {7.5, 0},
-                  {3, 5},
-                  {5, 5},
-                  {7, 6},
-                  {8, 8},
-                  {7.5, 10.5},
-                  {5, 12},
-                  {2, 12},
-                  {0, 10.5}});
-            break;
-        case '4':
-            draw({{6, 12}, {6, 0}, {0, 8.5}, {8.5, 8.5}});
-            break;
-        case '5':
-            draw({{7.5, 0},
-                  {0.5, 0},
-                  {0, 6},
-                  {2.5, 5},
-                  {5, 5},
-                  {7, 6},
-                  {8, 8},
-                  {7.5, 10.5},
-                  {5, 12},
-                  {2, 12},
-                  {0, 10.5}});
-            break;
-        case '6':
-            draw({{7, 0.5},
-                  {5, 0},
-                  {3, 0.5},
-                  {1, 2.5},
-                  {0, 5.5},
-                  {0, 8.5},
-                  {1, 11},
-                  {3, 12},
-                  {5, 12},
-                  {7, 11},
-                  {8, 8.5},
-                  {7, 6},
-                  {5, 5},
-                  {3, 5},
-                  {1, 6},
-                  {0, 8}});
-            break;
-        case '7':
-            draw({{0, 0}, {8, 0}, {2.5, 12}});
-            break;
-        case '8':
-            draw({{4, 5.5},
-                  {1.5, 5},
-                  {0.5, 3},
-                  {1.5, 1},
-                  {3.5, 0},
-                  {5, 0},
-                  {7, 1},
-                  {7.5, 3},
-                  {6.5, 5},
-                  {4, 5.5},
-                  {1.5, 6.5},
-                  {0, 8.5},
-                  {0.5, 10.5},
-                  {3, 12},
-                  {5, 12},
-                  {7.5, 10.5},
-                  {8, 8.5},
-                  {6.5, 6.5},
-                  {4, 5.5}});
-            break;
-        case '9':
-            draw({{1, 11.5},
-                  {3, 12},
-                  {5, 11.5},
-                  {7, 9.5},
-                  {8, 6.5},
-                  {8, 3.5},
-                  {7, 1},
-                  {5, 0},
-                  {3, 0},
-                  {1, 1},
-                  {0, 3.5},
-                  {1, 6},
-                  {3, 7},
-                  {5, 7},
-                  {7, 6},
-                  {8, 4}});
-            break;
-        case 'A':
-            draw({{0, 12}, {4, 0}, {8, 12}});
-            draw({{1.5, 7.5}, {6.5, 7.5}});
-            break;
-        case 'B':
-            draw({{0, 12}, {0, 0}, {5, 0}, {7, 1}, {7.5, 3}, {7, 5}, {5, 6}, {0, 6}});
-            draw({{5, 6}, {7, 7}, {8, 9}, {7, 11}, {5, 12}, {0, 12}});
-            break;
-        case 'G':
-        case 'C':
-            draw({{8, 1.5},
-                  {6, 0},
-                  {3, 0},
-                  {1, 1.5},
-                  {0, 4},
-                  {0, 8},
-                  {1, 10.5},
-                  {3, 12},
-                  {6, 12},
-                  {8, 10.5}});
-            if (c == 'G')
-                draw({{8, 10.5}, {8, 6.5}, {5, 6.5}});
-            break;
-        case 'D':
-            draw({{0, 12},
-                  {0, 0},
-                  {4, 0},
-                  {6, 0.5},
-                  {7.5, 2},
-                  {8, 4},
-                  {8, 8},
-                  {7.5, 10},
-                  {6, 11.5},
-                  {4, 12},
-                  {0, 12}});
-            break;
-        case 'E':
-        case 'L':
-            draw({{0, 0}, {0, 12}, {8, 12}});
-            if (c == 'E') {
-                draw({{0, 0}, {8, 0}});
-                draw({{0, 6}, {6.5, 6}});
-            }
-            break;
-        case 'I':
-            draw({{4, 0}, {4, 12}});
-            break;
-        case 'M':
-            draw({{0, 12}, {0, 0}, {4, 8}, {8, 0}, {8, 12}});
-            break;
-        case 'N':
-            draw({{0, 12}, {0, 0}, {8, 12}, {8, 0}});
-            break;
-        case 'R':
-        case 'P':
-            draw({{0, 12}, {0, 0}, {5, 0}, {7, 1}, {8, 3}, {7, 5.5}, {5, 6.5}, {0, 6.5}});
-            if (c == 'R')
-                draw({{4.5, 6.5}, {8, 12}});
-            break;
-        case 'S':
-            draw({{7.5, 1.5},
-                  {5.5, 0},
-                  {2.5, 0},
-                  {0.5, 1.5},
-                  {0.5, 3.5},
-                  {2, 5},
-                  {6, 6.5},
-                  {8, 8.5},
-                  {7.5, 10.5},
-                  {5.5, 12},
-                  {2.5, 12},
-                  {0, 10.5}});
-            break;
-        case 'T':
-            draw({{0, 0}, {8, 0}});
-            draw({{4, 0}, {4, 12}});
-            break;
-        case 'U':
-            draw({{0, 0}, {0, 8.5}, {1, 11}, {3, 12}, {5, 12}, {7, 11}, {8, 8.5}, {8, 0}});
-            break;
-        case 'Y':
-            draw({{0, 0}, {4, 6}, {8, 0}});
-            draw({{4, 6}, {4, 12}});
-            break;
-        case '/':
-            draw({{1, 13}, {7, -1}});
-            break;
-        case ',':
-            draw({{3, 11}, {2, 14}});
-            break;
-    }
-}
-
-std::string
-Grouped(uint64_t value)
-{
-    std::string digits = std::to_string(value);
-    for (size_t end = digits.size(); end > 3; end -= 3)
-        digits.insert(end - 3, 1, ',');
-    return digits;
-}
-
-double
-Advance(char c)
-{
-    if (c == ',')
-        return 6;
-    return c == ' ' || c == 'I' ? 7 : 12;
-}
-
-double
-Length(std::string_view text)
-{
-    double length = 0;
-    for (char c : text)
-        length += Advance(c);
-    return length;
-}
-
-void
-Caption(std::span<Color16> pixels,
-        size_t width,
-        double scale,
-        double left,
-        std::string_view text,
-        Color16 ink)
-{
-    // Compute the distance from a pixel center to the nearest point on
-    // each segment, restricting the work to the segment's bounding box.
-    const double radius = 0.88 * scale;
-    const double reach = radius + 0.5;
-    const auto project = [&](Point p) { return Point{(left + p.X) * scale, (15 + p.Y) * scale}; };
-    const auto stroke = [&](std::initializer_list<Point> path) {
-        auto from = project(*path.begin());
-        for (auto it = path.begin() + 1; it != path.end(); ++it) {
-            const auto to = project(*it);
-            const double dx = to.X - from.X, dy = to.Y - from.Y;
-            const double inverse = 1.0 / (dx * dx + dy * dy);
-            const int x0 = int(std::floor(std::min(from.X, to.X) - reach));
-            const int y0 = int(std::floor(std::min(from.Y, to.Y) - reach));
-            for (int y = y0; y <= std::max(from.Y, to.Y) + reach; ++y) {
-                for (int x = x0; x <= std::max(from.X, to.X) + reach; ++x) {
-                    if (size_t(x) >= width || size_t(y) >= pixels.size() / width)
-                        continue;
-                    const double u = x + 0.5 - from.X, v = y + 0.5 - from.Y;
-                    const double t = std::clamp((dx * u + dy * v) * inverse, 0.0, 1.0);
-                    const double ex = u - dx * t, ey = v - dy * t;
-                    const double alpha = std::clamp(reach - std::sqrt(ex * ex + ey * ey), 0.0, 1.0);
-                    auto &pixel = pixels[size_t(y) * width + size_t(x)];
-                    const auto blend = [alpha](uint16_t background, uint16_t color, uint16_t previous) {
-                        return std::max(previous,
-                                        uint16_t(std::lerp(double(background), double(color), alpha)));
-                    };
-                    pixel.r = blend(Strip.r, ink.r, pixel.r);
-                    pixel.g = blend(Strip.g, ink.g, pixel.g);
-                    pixel.b = blend(Strip.b, ink.b, pixel.b);
-                }
-            }
-            from = to;
-        }
-    };
-    for (char c : text) {
-        if (c == 'I')
-            left -= 2.5;
-        Letter(c, stroke);
-        left += Advance(c) + (c == 'I' ? 2.5 : 0.0);
-    }
-}
-
 } // namespace
 
 void
@@ -455,32 +162,34 @@ OrbitProgressFrame::Colorize(std::span<Color16> pixels)
     if (!Density || !width || !Info.Height || width > SIZE_MAX / Info.Height ||
         pixels.size() != width * Info.Height)
         return;
-    Density->Colorize(pixels);
-    Density.reset();
-
     // The 42-unit strip scales from a 1080p reference. Omit the caption
     // when it would collide or consume more than a quarter of the image.
     const std::string_view backend = Info.CaptionLabel();
-    const auto precision = Grouped(Info.ActiveLimbs) + " LIMBS";
-    const auto completed = Grouped(Info.Completed);
-    const auto limit = " / " + Grouped(Info.Limit);
+    const auto precision = OrbitDrawing::Grouped(Info.ActiveLimbs) + " LIMBS";
+    const auto completed = OrbitDrawing::Grouped(Info.Completed);
+    const auto limit = " / " + OrbitDrawing::Grouped(Info.Limit);
     constexpr double padding = 20, gap = 28, height = 42;
-    const double needed =
-        2 * padding + Length(backend) + Length(precision) + Length(completed) + Length(limit) + 2 * gap;
+    const double needed = 2 * padding + OrbitDrawing::Length(backend) + OrbitDrawing::Length(precision) +
+                          OrbitDrawing::Length(completed) + OrbitDrawing::Length(limit) + 2 * gap;
     const double scale = std::min({std::clamp(double(std::min(width, Info.Height)) / 1080, 1.0, 3.0),
                                    double(width) / needed,
                                    double(Info.Height) / (4 * height)});
     const size_t strip = scale >= 0.8 ? size_t(std::lround(height * scale)) : 0;
     const size_t bar = std::max<size_t>(1, std::lround(2 * scale));
+    Density->Colorize(pixels, strip + bar);
+    Density.reset();
     DrawActivity(pixels, Info, strip + bar);
     std::fill_n(pixels.begin(), width * (strip + bar), Strip);
     if (strip) {
-        const double right = double(width) / scale - padding - Length(limit);
-        const auto band = pixels.first(strip * width);
-        Caption(band, width, scale, padding, backend, Accent);
-        Caption(band, width, scale, padding + Length(backend) + gap, precision, Muted);
-        Caption(band, width, scale, right - Length(completed), completed, Label);
-        Caption(band, width, scale, right, limit, Muted);
+        const double right = double(width) / scale - padding - OrbitDrawing::Length(limit);
+        const OrbitDrawing::Canvas band{pixels.first(strip * width), width};
+        const auto caption = [&](double left, std::string_view text, Color16 ink) {
+            band.Caption({left * scale, 15 * scale}, scale, text, ink, Strip);
+        };
+        caption(padding, backend, Accent);
+        caption(padding + OrbitDrawing::Length(backend) + gap, precision, Muted);
+        caption(right - OrbitDrawing::Length(completed), completed, Label);
+        caption(right, limit, Muted);
     }
     constexpr Color16 track{4140, 6580, 9340, UINT16_MAX};
     const double ratio = Info.Limit ? std::min(1.0, double(Info.Completed) / Info.Limit) : 0.0;

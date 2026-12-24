@@ -111,15 +111,10 @@ WithRenderSession(const HpSharkFloat<P> &x,
                   Run run)
 {
     if (engine == HpShark::OrbitProduct::Complete) {
-        for (const auto layout : {HpShark::DirectConvolution::DirectLayout::Parallel,
-                                  HpShark::DirectConvolution::DirectLayout::Paired,
-                                  HpShark::DirectConvolution::DirectLayout::Legacy}) {
-            const auto plan = HpShark::DirectConvolution::Session<P>::Select(
-                active, 2, HpShark::OrbitTables::Fresh, engine, layout);
-            ASSERT_TRUE(plan.Layout == layout);
-            HpShark::DirectConvolution::Session<P> direct(launch, radius, x, y, plan);
-            run(direct);
-        }
+        const auto plan = HpShark::DirectConvolution::Session<P>::Select(
+            active, 2, HpShark::OrbitTables::Fresh, engine);
+        HpShark::DirectConvolution::Session<P> direct(launch, radius, x, y, plan);
+        run(direct);
     } else {
         HpShark::NTT::GpuOrbitSession<P> ntt(launch, radius, x, y, active, nullptr);
         run(ntt);

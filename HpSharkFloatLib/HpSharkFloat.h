@@ -142,16 +142,6 @@ struct GenericSharkFloatParams {
 
     static constexpr HpShark::NTT::Plan ReferenceNTTPlan = HpShark::NTT::BuildPlan(GlobalNumUint32);
 
-    // Specialize the mapping of product columns without changing the arithmetic type,
-    // the endpoint layout or the set of NTT instantiations.
-    template <DirectConvolution::DirectLayout layout> struct Direct {
-        static_assert(!EnableNewtonRaphson);
-        static_assert(layout == DirectConvolution::DirectLayout::Parallel ||
-                      layout == DirectConvolution::DirectLayout::Paired);
-        static constexpr bool PairProducts = layout == DirectConvolution::DirectLayout::Paired;
-        static constexpr int WarpsPerColumn = PairProducts ? 1 : 2;
-    };
-
     using ReferenceIterT = GPUReferenceIter<Float, PerturbExtras::Disable>;
 };
 

@@ -58,6 +58,34 @@ traversal (\cref{subsec:cuda-la-v2-buffer-proof,subsec:la-v3-pipeline}).
 \subsection{Preserving a signed product through the Direct carry scan}
 \label{subsec:proof-column-scan}
 
+\paragraph{Reducing a column without losing its high bits.}
+The warp must combine products wider than a single 32-bit reduction.
+Before doubling or attaching signs, at most \(4{,}104\) products of
+two unsigned 32-bit words enter one sum (\cref{subsec:gpu-direct}).
+On devices with native warp reductions, \code{SumWarp} adds fields
+independently and then propagates their carries.
+
+For rendering, the four low fields each contain 16 bits, so each
+field sum is at most \(32(2^{16}-1)\). The sum of the high words
+is at most \(4{,}104\), since each product is smaller than \(2^{64}\).
+\code{ColumnWarp.fits} bounds the four carried fields below \(2^{21}\)
+and the final high word below \(2^{31}\). \code{ColumnWarp.limbs}
+proves that carrying in radix \(2^{16}\) and packing the resulting
+digits into three words preserves the entire sum.
+
+For Newton, \code{ColumnWarp.Newton.split\_lane} shows that splitting
+a lane's sum at bits 24 and 48 preserves its value, even if one lane
+holds the entire sum. Let \(a,b,c\) be the respective field sums over
+the 32 lanes and let \(Q=2^{24}\). Carrying gives
+\(u=b+\lfloor a/Q\rfloor\) and \(v=c+\lfloor u/Q\rfloor\).
+The first two field sums are bounded by \(32(Q-1)\), and
+\(a+Q(b+Qc)\leq 4{,}104(2^{32}-1)^2\).
+\code{ColumnWarp.Newton.fits} derives \(a,u,v<2^{29}\) from those
+bounds. \code{ColumnWarp.Newton.limbs} verifies the byte assembly
+into three 32-bit words. Both arguments assume full participation,
+exact unsigned input sums and the specified instruction semantics.
+
+\paragraph{Propagating the signed correction.}
 The scan in \cref{subsec:gpu-direct} changes the grouping of the
 integer additions. To see why the digits survive that change,
 let \(B=2^{32}\) and \(R=B^2\). Each pair of signed columns in
@@ -76,6 +104,18 @@ quotient and the final correction recover the entire signed integer.
 provided every pair participates once and its words are visible to
 the next group. Reversing two groups can change the carry.
 
+The Newton specialization of \code{Prefix} tests whether the three two-bit
+entries of a transfer agree. For a packed code \(p\), equality
+of the two overlapping pairs of entries is
+\(p\bmod 16=\lfloor p/4\rfloor\).
+\code{ColumnScan.constant\_prefix} proves that any valid prefix
+ending in such a map has the same action as that map alone.
+The warp vote requires the equality at every participating lane,
+so the result applies to every inclusive prefix it returns.
+The shortcut assumes that the vote covers those lanes. Rendering
+always composes the maps. The arithmetic proof for each schedule
+assumes that its block barriers make the required words visible.
+
 \paragraph{A borrow across an exponent gap.}
 Suppose the aligned integer is \(H2^{k+d}+L\), with \(|L|<2^d\)
 and \(k\) greater than the required output precision in bits.
@@ -92,8 +132,9 @@ If the high terms cancel exactly, \(L\) sets the scale and the
 exponent adjustment must be omitted.
 
 \paragraph{Reusing the square inputs.}
-Direct Paired in \cref{subsec:gpu-direct} halves the number of
-independent product warps. Omitting a term of \(2H_k(x,y)\) would
+The Direct Convolution render kernel in \cref{subsec:gpu-direct}
+forms both outputs from the words loaded for the two squares.
+Omitting a term of \(2H_k(x,y)\) would
 change the imaginary part even if both squares were exact. For
 column \(k\), let \(S\) contain its valid indices \(i\). Each
 \(i\in S\) satisfies \(i\le k\) and \(k-i\in S\). Under these

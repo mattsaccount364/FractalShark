@@ -177,9 +177,7 @@ enum class FractalCommand : uint32_t {
     PerturbationGpu = 40521,
     PerturbationMultithread9KaratsubaPeriodicity = 40522,
     PerturbationMultithread9KaratsubaDynamicPrecision = 40523,
-    PerturbationGpuDirectLegacy = 40524,
-    PerturbationGpuDirectParallel = 40525,
-    PerturbationGpuDirectPaired = 40526,
+    PerturbationGpuDirect = 40524,
 
     PerturbationLoad = 40530,
     PerturbationSave = 40531,

@@ -1287,14 +1287,17 @@ executable entry points.
   The bit test is sufficient for an exact accepted value. A miss still
   requires repair.
 
-\item[Cooperative direct-product trials.]
+\item[Cooperative Direct Convolution.]
   \Cref{subsec:proof-column-scan}. Under \code{GPU.Research},
   \code{ColumnWarp} proves \code{order}, \code{fold},
-  \code{lane\_zero}, \code{limbs} and \code{fits} for the warp
-  reductions given full participation and bounded inputs.
+  \code{lane\_zero}, \code{limbs} and \code{fits} for the shuffle tree
+  and the render kernel's five field sums.
+  \code{ColumnWarp.Newton} proves \code{split\_lane}, \code{limbs}
+  and \code{fits} for the three-field Newton reduction. Both require
+  full participation and bounded unsigned products.
   \code{ColumnScan} proves \code{slots}, \code{identity}, \code{merged},
   \code{adjustment}, \code{encoded}, \code{overlap}, \code{advance},
-  \code{prefix\_correct}, \code{grouping}, \code{exact\_stream} and
+  \code{prefix\_correct}, \code{grouping}, \code{constant\_prefix}, \code{exact\_stream} and
   \code{published} for bounded signed columns and ordered transfers.
   \code{ColumnGap} proves \code{leading}, \code{divide},
   \code{sign\_and\_prefix}, \code{enough}, \code{layout}, \code{contracted},

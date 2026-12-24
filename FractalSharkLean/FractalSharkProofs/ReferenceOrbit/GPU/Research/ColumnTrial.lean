@@ -91,7 +91,7 @@ theorem selected (a w k : ℕ) (positive : 0 < k) :
   unfold skip
   omega
 
-/-- Legacy and Newton. OutputIterCount includes the stopping sample. Capture has one grid
+/-- Newton and guarded-product trials. OutputIterCount includes the stopping sample. Capture has one grid
 join per sample, but the terminating probe bypasses Advance. Each repair
 or full republication calls Step once more, with two joins per Step. -/
 def barriers (published repairs replays : ℕ) (stopped : Bool) :=
@@ -129,8 +129,8 @@ theorem boundaries :
 theorem sync_bill (n r b : ℕ) (last : Bool) :
     barriers n r b last = barriers n 0 0 last + 2*r + 2*b := by unfold barriers; ring
 
-/-- The two render layouts probe once at chunk entry, converge after each
-product, and publish normalized Z between successive samples. An immediate
+/-- The Direct render grid probes once at chunk entry, converges after each
+product, and publishes normalized Z between successive samples. An immediate
 stop skips the only product. Replaying saved columns adds no grid join. -/
 def renderChunk (published : ℕ) (stopped : Bool) :=
   let immediate := stopped && published == 1

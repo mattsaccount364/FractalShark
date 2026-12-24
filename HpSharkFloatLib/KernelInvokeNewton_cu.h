@@ -418,8 +418,7 @@ EvaluateCriticalOrbitAndDerivs_GPU(const mpf_t cReal,
             actualPrecisionLimbs,
             period - startIter,
             reusable ? OrbitTables::Reuse : OrbitTables::Fresh,
-            externalLaunchParams.Arithmetic,
-            DirectConvolution::DirectLayout::Automatic);
+            externalLaunchParams.Arithmetic);
         if (plan.Blocks) {
             if (measurements) {
                 measurements->Arithmetic = OrbitProduct::Complete;

@@ -299,6 +299,7 @@ example :
 #print axioms ColumnScan.advance
 #print axioms ColumnScan.prefix_correct
 #print axioms ColumnScan.grouping
+#print axioms ColumnScan.constant_prefix
 #print axioms ColumnScan.exact_stream
 #print axioms ColumnScan.published
 
@@ -307,6 +308,9 @@ example :
 #print axioms ColumnWarp.lane_zero
 #print axioms ColumnWarp.limbs
 #print axioms ColumnWarp.fits
+#print axioms ColumnWarp.Newton.split_lane
+#print axioms ColumnWarp.Newton.limbs
+#print axioms ColumnWarp.Newton.fits
 
 #print axioms ColumnGap.leading
 #print axioms ColumnGap.divide

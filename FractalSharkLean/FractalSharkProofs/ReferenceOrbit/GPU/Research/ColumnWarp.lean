@@ -37,7 +37,7 @@ theorem lane_zero {α : Type} (op : α → α → α)
   have h := fold op assoc x seed 5 0
   rwa [order, identity] at h
 
-/-- The hardware path reduces four 16-bit fields independently and
+/-- The render path reduces four 16-bit fields independently and
 adds their high halves to the next sums. The leading field is signed
 only after the reduction. Recombination has no coefficient loss. -/
 theorem limbs (a b c d e : ℕ) :
@@ -61,5 +61,40 @@ theorem fits (a b c d e : ℕ) (ha : a ≤ 32*65535) (hb : b ≤ 32*65535)
     let h := e+w/65536
     a < 2^21 ∧ u < 2^21 ∧ v < 2^21 ∧ w < 2^21 ∧ h < 2^31 := by
   omega
+
+namespace Newton
+
+/-- Split a nonnegative partial sum at bits 24 and 48. The funnel
+shift discards everything above bit 79, which is zero even if a
+single lane holds the entire unsigned stream. -/
+theorem split_lane (x : ℕ) (hx : x ≤ 4104*(2^32-1)^2) :
+    let lo := x % 2^24
+    let mid := (x / 2^24) % 2^24
+    let hi := (x / 2^48) % 2^32
+    lo < 2^24 ∧ mid < 2^24 ∧ hi < 2^29 ∧
+      lo + 2^24*(mid + 2^24*hi) = x := by
+  omega
+
+/-- Carry the three independent sums, then join the bytes selected
+by the two CUDA permutations into low and middle 32-bit words. -/
+theorem limbs (a b c : ℕ) :
+    let mid := b + a/2^24
+    let top := c + mid/2^24
+    let lowWord := a%2^24 + 2^24*(mid%256)
+    let midWord := (mid/256)%65536 + 65536*(top%65536)
+    lowWord + 2^32*(midWord + 2^32*(top/65536)) = a + 2^24*(b + 2^24*c) := by
+  omega
+
+/-- Each of the first two fields has 32 contributors. The bound on
+the entire unsigned dot product before doubling limits the third.
+All three reductions, including incoming carries, fit in 29 bits. -/
+theorem fits (a b c : ℕ) (ha : a ≤ 32*(2^24-1)) (hb : b ≤ 32*(2^24-1))
+    (total : a + 2^24*(b + 2^24*c) ≤ 4104*(2^32-1)^2) :
+    let mid := b + a/2^24
+    let top := c + mid/2^24
+    a < 2^29 ∧ mid < 2^29 ∧ top < 2^29 := by
+  omega
+
+end Newton
 
 end FractalSharkProofs.ReferenceOrbit.GPU.Research.ColumnWarp

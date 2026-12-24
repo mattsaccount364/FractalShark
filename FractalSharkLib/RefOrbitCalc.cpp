@@ -2936,11 +2936,7 @@ RefOrbitCalc::AddPerturbationReferencePointGPU(const FractalShark::RefOrbitDecis
         };
         if constexpr (SharkFloatParams::GlobalNumUint32 <= HpShark::DirectConvolution::MaxActive) {
             const auto plan = HpShark::DirectConvolution::Session<SharkFloatParams>::Select(
-                effectivePrecisionLimbs,
-                numIters,
-                HpShark::OrbitTables::Fresh,
-                launchParams.Arithmetic,
-                gpu.Layout);
+                effectivePrecisionLimbs, numIters, HpShark::OrbitTables::Fresh, launchParams.Arithmetic);
             if (plan.Blocks) {
                 auto real = std::make_unique<HpSharkFloat<SharkFloatParams>>();
                 auto imag = std::make_unique<HpSharkFloat<SharkFloatParams>>();
@@ -2948,7 +2944,7 @@ RefOrbitCalc::AddPerturbationReferencePointGPU(const FractalShark::RefOrbitDecis
                 imag->MpfToHpGpu(cyCopy.backend(), InjectNoiseInLowOrder::Disable);
                 HpShark::DirectConvolution::Session<SharkFloatParams> direct(
                     launchParams, results->GetMaxRadius(), *real, *imag, plan);
-                publish(direct, FractalShark::RefOrbitBackendPolicy::DirectGenerator(plan.Layout));
+                publish(direct, PerturbationAlg::GpuDirect);
                 return;
             }
         }
@@ -4328,20 +4324,19 @@ RefOrbitCalc::ProjectOrbit(FractalShark::ReferenceOrbitView &image) const
                     const auto *data = result->GetOrbitData();
                     if (!data)
                         return false;
-                    size_t size;
-                    if constexpr (extras == PerturbExtras::SimpleCompression ||
-                                  extras == PerturbExtras::MaxCompression)
-                        size = result->GetCompressedOrbitSize();
-                    else
-                        size = result->GetCompressedOrUncompressedOrbitSize();
-                    // After the first max-compression rebase, ordinary waypoints
-                    // contain differences. Only subsequent rebases are absolute.
-                    bool relative = false;
-                    bool any = false;
-                    for (size_t i = 0; i < size; ++i) {
-                        const auto &sample = data[i];
-                        if constexpr (extras == PerturbExtras::SimpleCompression ||
-                                      extras == PerturbExtras::MaxCompression) {
+                    if constexpr (extras != PerturbExtras::SimpleCompression &&
+                                  extras != PerturbExtras::MaxCompression) {
+                        const auto size = result->GetCompressedOrUncompressedOrbitSize();
+                        density.AddSamples(std::span{data, static_cast<size_t>(size)});
+                        return size != 0;
+                    } else {
+                        // Keep the history in absolute waypoint order. After a
+                        // max-compression rebase ordinary entries are differences.
+                        bool relative = false;
+                        bool any = false;
+                        const auto size = result->GetCompressedOrbitSize();
+                        for (size_t i = 0; i < size; ++i) {
+                            const auto &sample = data[i];
                             if (sample.u.f.CompressionIndex >= result->GetCountOrbitEntries())
                                 continue;
                             if constexpr (extras == PerturbExtras::MaxCompression) {
@@ -4350,11 +4345,11 @@ RefOrbitCalc::ProjectOrbit(FractalShark::ReferenceOrbitView &image) const
                                 else if (relative)
                                     continue;
                             }
+                            density.AddSample(sample);
+                            any = true;
                         }
-                        density.AddSample(sample);
-                        any = true;
+                        return any;
                     }
-                    return any;
                 },
                 stored);
             if (found)

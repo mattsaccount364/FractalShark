@@ -157,6 +157,23 @@ theorem grouping (xs ys : List ℤ) (hx : ∀ q ∈ xs, validCode q)
   | nil => rfl
   | cons x xs ih => exact ih _
 
+/-- CUDA compares the low two slots with the upper two slots.
+If equal, the final transfer ignores every earlier carry. This applies
+to each inclusive prefix when every participating lane passes the vote. -/
+theorem constant_prefix (xs : List ℤ) (hx : ∀ q ∈ xs, validCode q)
+    (q : ℤ) (hq : validCode q) (same : q % 16 = q / 4) (b : ℤ) (hb : Trit b) :
+    read (prefixCode (xs ++ [q])) b = read q b := by
+  have hy : ∀ t ∈ [q], validCode t := by simpa using hq
+  have ok := (prefix_correct xs hx).1
+  rw [← grouping xs [q] hx hy b hb, (merged ok (prefix_correct [q] hy).1).2.2.2 b hb,
+    (prefix_correct [q] hy).2 _ (ok _ hb), execute, execute]
+  generalize read (prefixCode xs) b = a
+  have codes : q = 0 ∨ q = 21 ∨ q = 42 ∨ q = 63 := by
+    have top : q / 16 = 0 ∨ q / 16 = 1 ∨ q / 16 = 2 ∨ q / 16 = 3 := by omega
+    rcases top with t|t|t|t <;> omega
+  unfold read
+  rcases codes with rfl|rfl|rfl|rfl <;> split_ifs <;> decide
+
 /-- Reconstruct the signed value of the complete stream with the
 final high word and residual carry. A signed terminal extension is essential. -/
 def fused : List (ℤ × ℤ) → ℤ → ℤ → ℤ

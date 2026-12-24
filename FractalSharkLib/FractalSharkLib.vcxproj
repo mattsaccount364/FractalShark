@@ -28,6 +28,7 @@
     <ClInclude Include="FractalSaveThreadPool.h" />
 
     <ClInclude Include="ReferenceOrbitView.h" />
+    <ClInclude Include="OrbitDrawing.h" />
     <ClInclude Include="OrbitProgress.h" />
     <ClInclude Include="RenderThreadPool.h" />
     <ClInclude Include="RenderBenchmark.h" />
@@ -107,6 +108,7 @@
     <ClCompile Include="FractalSaveThreadPool.cpp" />
     <ClCompile Include="RenderThreadPool.cpp" />
     <ClCompile Include="OrbitProgress.cpp" />
+    <ClCompile Include="OrbitDrawing.cpp" />
     <ClCompile Include="ReferenceOrbitView.cpp" />
     <ClCompile Include="RenderBenchmark.cpp" />
     <ClCompile Include="ImaginaOrbit.cpp" />

@@ -31,26 +31,14 @@ enum class RefOrbitBackend {
     Auto,
     MTPeriodicity9Karatsuba,
     MTPeriodicity9KaratsubaDynamicPrecision,
-    GpuDirect, // Direct family estimate and CLI request. The session selects a layout.
-    GpuDirectParallel,
-    GpuDirectPaired,
-    GpuDirectLegacy,
+    GpuDirect,
     // Catalog validation checks every contiguous value before Count.
     Count
 };
 
-enum class OrbitProgressBackend {
-    DirectParallel,
-    DirectPaired,
-    DirectLegacy,
-    Ntt,
-    CpuST,
-    CpuMT3,
-    CpuMT9
-};
+enum class OrbitProgressBackend { Direct, Ntt, CpuST, CpuMT3, CpuMT9 };
 
-// DirectLayout distinguishes the CLI family request (Automatic) from a
-// non-Direct backend (no layout). Only concrete producers can report progress.
+// Only concrete producers can report progress. Auto resolves before publication.
 struct RefOrbitBackendOption {
     RefOrbitBackend Value;
     std::string_view Name;
@@ -58,14 +46,12 @@ struct RefOrbitBackendOption {
     FractalCommand Command;
     std::optional<OrbitProgressBackend> Progress;
     bool Reuse{};
-    std::optional<HpShark::DirectConvolution::DirectLayout> Layout{};
 };
 
-// The host can quote a Direct family without probing CUDA. A zero storage
+// The host can estimate the backend without probing CUDA. A zero storage
 // width means the forced request exceeds capacity and must fail before launch.
 struct RefOrbitGpuPlan {
     HpShark::OrbitProduct Arithmetic;
-    HpShark::DirectConvolution::DirectLayout Layout;
     uint32_t ActiveLimbs{};
     uint32_t StorageLimbs{};
 
@@ -98,12 +84,10 @@ public:
     static const char *DisplayName(RefOrbitBackend backend);
     static const char *GeneratorName(RefOrbitBackend generator);
     static bool IsMt9(RefOrbitBackend backend);
-    static bool IsDirect(RefOrbitBackend backend);
     static bool IsGpu(RefOrbitBackend backend);
     static bool RequiresReuse(RefOrbitBackend backend);
     static bool InvalidatesCache(RefOrbitBackend previous, RefOrbitBackend next);
     static bool MatchesProducer(RefOrbitBackend planned, RefOrbitBackend producer);
-    static RefOrbitBackend DirectGenerator(HpShark::DirectConvolution::DirectLayout layout);
     static OrbitProgressBackend ProgressBackend(RefOrbitBackend generator);
     static const char *ProgressGenerator(OrbitProgressBackend progress);
     static const char *ProgressCaption(OrbitProgressBackend progress);

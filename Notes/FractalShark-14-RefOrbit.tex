@@ -116,9 +116,9 @@ policy decision through cache lookup and construction.
         It initializes a \code{PerturbationResults} slot and runs the
         selected backend until escape, periodicity detection, or the
         iteration limit.
-  \item The result records its producer. An automatic Direct estimate
-        can become Parallel or Paired, or yield to NTT when cooperative
-        capacity is insufficient (\cref{subsec:gpu-direct-schedule}).
+  \item The result records its producer. Auto can estimate Direct Convolution
+        and then use NTT if the grid exceeds the device's cooperative
+        capacity (\cref{subsec:gpu-direct-schedule}).
         The menu retains the requested setting. A cached result retains
         its producer through compression and precision conversion.
 \end{enumerate}
@@ -172,10 +172,8 @@ value. Fixed and dynamic MT9 have separate enum values and selection names.
 \code{MTPeriodicity5} & Disabled MT5 entry point delegates to periodic MT3. \\
 \code{GPU} & CUDA NTT recurrence (\cref{sec:ntt-multiply}). \\
 \code{GPUDirect} & CUDA Direct Convolution through \(4{,}096\)
-  active words, choosing Parallel or Paired (\cref{subsec:gpu-direct}). \\
-\code{GPUDirectParallel} & Separate warps for the two components. \\
-\code{GPUDirectPaired} & One warp shares inputs across both components. \\
-\code{GPUDirectLegacy} & Original global capture and three grid barriers. \\
+  active words. One warp shares inputs across both components
+  (\cref{subsec:gpu-direct}). \\
 \code{Auto} & Compatible GPU generation from $14{,}336$ estimated bits
   with MT9 available, or $12{,}288$ bits otherwise. \\
 \code{MTPeriodicity9\-Karatsuba} & Eight workers plus caller; exact split products

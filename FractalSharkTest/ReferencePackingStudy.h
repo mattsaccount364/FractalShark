@@ -24,4 +24,5 @@ void Run(const Request &request, std::ofstream &out);
 
 namespace HpShark::DirectConvolution {
 void Run(const ReferencePackingStudy::Request &request, std::ofstream &out);
-}
+void RunNewtonComparison(const ReferencePackingStudy::Request &request, std::ofstream &out);
+} // namespace HpShark::DirectConvolution

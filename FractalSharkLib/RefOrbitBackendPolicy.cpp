@@ -57,8 +57,7 @@ constexpr auto AutoGpuReferenceCompatible = [] {
     return compatible;
 }();
 
-// CLI and movie help enumerate this order. Only the historical GPUDirect
-// family request has no menu command. The menu exposes its individual kernels.
+// CLI and movie help enumerate this order. Every entry has a unique menu command.
 constexpr std::array<RefOrbitBackendOption, static_cast<size_t>(RefOrbitBackend::Count)> Backends{{
     {RefOrbitBackend::Auto, "Auto", "Auto", FractalCommand::PerturbationAuto, std::nullopt},
     {RefOrbitBackend::ST,
@@ -130,31 +129,8 @@ constexpr std::array<RefOrbitBackendOption, static_cast<size_t>(RefOrbitBackend:
     {RefOrbitBackend::GpuDirect,
      "GPUDirect",
      "GPU Direct Convolution",
-     FractalCommand::None,
-     std::nullopt,
-     false,
-     HpShark::DirectConvolution::DirectLayout::Automatic},
-    {RefOrbitBackend::GpuDirectParallel,
-     "GPUDirectParallel",
-     "GPU Direct Parallel",
-     FractalCommand::PerturbationGpuDirectParallel,
-     OrbitProgressBackend::DirectParallel,
-     false,
-     HpShark::DirectConvolution::DirectLayout::Parallel},
-    {RefOrbitBackend::GpuDirectPaired,
-     "GPUDirectPaired",
-     "GPU Direct Paired",
-     FractalCommand::PerturbationGpuDirectPaired,
-     OrbitProgressBackend::DirectPaired,
-     false,
-     HpShark::DirectConvolution::DirectLayout::Paired},
-    {RefOrbitBackend::GpuDirectLegacy,
-     "GPUDirectLegacy",
-     "GPU Direct Legacy",
-     FractalCommand::PerturbationGpuDirectLegacy,
-     OrbitProgressBackend::DirectLegacy,
-     false,
-     HpShark::DirectConvolution::DirectLayout::Legacy},
+     FractalCommand::PerturbationGpuDirect,
+     OrbitProgressBackend::Direct},
 }};
 
 constexpr std::optional<RefOrbitBackend>
@@ -188,20 +164,9 @@ ValidCatalog()
             FindByName(option.Name) != option.Value || !option.DisplayName || !*option.DisplayName)
             return false;
         seen[index] = true;
-        const bool family = option.Value == RefOrbitBackend::GpuDirect;
-        if (family != (option.Command == FractalCommand::None) ||
-            (!family && FindByCommand(option.Command) != option.Value) ||
-            option.Progress.has_value() == (family || option.Value == RefOrbitBackend::Auto))
+        if (FindByCommand(option.Command) != option.Value ||
+            option.Progress.has_value() != (option.Value != RefOrbitBackend::Auto))
             return false;
-        if (option.Layout) {
-            if (family != (*option.Layout == HpShark::DirectConvolution::DirectLayout::Automatic))
-                return false;
-            for (const auto &other : Backends)
-                if (other.Value != option.Value &&
-                    (other.Layout == option.Layout ||
-                     (option.Progress && other.Progress == option.Progress)))
-                    return false;
-        }
     }
     return !FindByName("") && !FindByName("Count") && !FindByName("UnknownReferenceAlgorithm");
 }
@@ -239,8 +204,7 @@ RefOrbitBackendPolicy::FromCommand(FractalCommand command)
 FractalCommand
 RefOrbitBackendPolicy::MenuCommand(RefOrbitBackend backend)
 {
-    const auto command = Describe(backend).Command;
-    return command == FractalCommand::None ? Describe(RefOrbitBackend::Auto).Command : command;
+    return Describe(backend).Command;
 }
 
 std::wstring_view
@@ -282,15 +246,9 @@ RefOrbitBackendPolicy::IsMt9(RefOrbitBackend backend)
 }
 
 bool
-RefOrbitBackendPolicy::IsDirect(RefOrbitBackend backend)
-{
-    return Describe(backend).Layout.has_value();
-}
-
-bool
 RefOrbitBackendPolicy::IsGpu(RefOrbitBackend backend)
 {
-    return backend == RefOrbitBackend::GPU || IsDirect(backend);
+    return backend == RefOrbitBackend::GPU || backend == RefOrbitBackend::GpuDirect;
 }
 
 bool
@@ -311,21 +269,7 @@ RefOrbitBackendPolicy::InvalidatesCache(RefOrbitBackend previous, RefOrbitBacken
 bool
 RefOrbitBackendPolicy::MatchesProducer(RefOrbitBackend planned, RefOrbitBackend producer)
 {
-    // A family quote is satisfied by either optimized kernel. Auto can
-    // fall back to NTT on the device but never elects Legacy.
-    if (planned == RefOrbitBackend::GpuDirect)
-        return producer == RefOrbitBackend::GpuDirectParallel ||
-               producer == RefOrbitBackend::GpuDirectPaired;
     return planned != RefOrbitBackend::Auto && planned == producer;
-}
-
-RefOrbitBackend
-RefOrbitBackendPolicy::DirectGenerator(HpShark::DirectConvolution::DirectLayout layout)
-{
-    for (const auto &option : Backends)
-        if (option.Layout == layout && option.Progress)
-            return option.Value;
-    throw FractalSharkSeriousException("GPU Direct session has no resolved kernel");
 }
 
 OrbitProgressBackend
@@ -356,12 +300,8 @@ RefOrbitBackendPolicy::ProgressCaption(OrbitProgressBackend progress)
             return "CPU MT3";
         case OrbitProgressBackend::CpuMT9:
             return "CPU MT9";
-        case OrbitProgressBackend::DirectParallel:
-            return "GPU DIRECT PARALLEL";
-        case OrbitProgressBackend::DirectPaired:
-            return "GPU DIRECT PAIRED";
-        case OrbitProgressBackend::DirectLegacy:
-            return "GPU DIRECT LEGACY";
+        case OrbitProgressBackend::Direct:
+            return "GPU DIRECT CONVOLUTION";
         case OrbitProgressBackend::Ntt:
             return "GPU NTT";
     }
@@ -390,7 +330,7 @@ RefOrbitBackend
 RefOrbitDecision::InitialGenerator() const
 {
     // MT5 delegates to MT3. The GPU session publishes its own identity
-    // after checking device capacity and resolving the requested layout.
+    // after checking device capacity, since Auto can fall back to NTT.
     if (Gpu)
         return RefOrbitBackend::Auto;
     return Backend == RefOrbitBackend::MTPeriodicity5 ? RefOrbitBackend::MTPeriodicity3 : Backend;
@@ -471,13 +411,12 @@ RefOrbitBackendPolicy::PlanGpu(RefOrbitBackend requested,
     if (!IsGpu(eligible))
         return {requested, requestedBits, eligible, std::nullopt};
 
-    const auto layout = Describe(requested).Layout;
+    const bool direct = requested == RefOrbitBackend::GpuDirect;
     RefOrbitGpuPlan plan{automatic ? HpShark::OrbitProduct::Automatic
-                         : layout  ? HpShark::OrbitProduct::Complete
-                                   : HpShark::OrbitProduct::Transform,
-                         layout.value_or(HpShark::DirectConvolution::DirectLayout::Automatic)};
+                         : direct  ? HpShark::OrbitProduct::Complete
+                                   : HpShark::OrbitProduct::Transform};
     if (bits > AutoGpuMaximumPrecisionBits ||
-        (layout && bits > uint64_t{HpShark::DirectConvolution::MaxActive} * GpuReferenceLimbBits))
+        (direct && bits > uint64_t{HpShark::DirectConvolution::MaxActive} * GpuReferenceLimbBits))
         return {requested, requestedBits, requested, plan};
 
     const auto limbs = (bits + GpuReferenceLimbBits - 1) / GpuReferenceLimbBits;
@@ -555,10 +494,7 @@ RefOrbitBackendPolicy::Description()
         << "                    " << dynamic << " adjusts working precision.\n"
         << "                    Failed certification checks warn and continue.\n"
         << "                    " << Describe(RefOrbitBackend::GPU).Name << " forces NTT. "
-        << Describe(RefOrbitBackend::GpuDirect).Name << " selects Parallel or Paired.\n"
-        << "                    " << Describe(RefOrbitBackend::GpuDirectParallel).Name << ", "
-        << Describe(RefOrbitBackend::GpuDirectPaired).Name << " and "
-        << Describe(RefOrbitBackend::GpuDirectLegacy).Name << " force a kernel.\n";
+        << Describe(RefOrbitBackend::GpuDirect).Name << " forces Direct Convolution.\n";
     return policy.str();
 }
 

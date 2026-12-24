@@ -16,35 +16,77 @@ constexpr int Warp = 32;
 constexpr int Threads = 256;
 constexpr int Warps = Threads / Warp;
 
-constexpr int
+// Newton updates the two components of Z and its complex derivative.
+constexpr int NewtonComponents = 4;
+// The staged Newton kernel dedicates whole blocks to X^2 - Y^2, 2XY and
+// the four signed products in 2 Z D. Each role only needs two inputs.
+enum class NewtonRole : int { Real, Imag, XU, YV, XV, YU, Count };
+constexpr int NewtonRoles = int(NewtonRole::Count);
+
+CUDA_CRAP_BOTH constexpr int
 ColumnCount(int active)
 {
     // Include the headroom for a shifted addend, carry and sign extension.
     return 2 * (active + AlignmentWords) + 4;
 }
 
-// Occupancy is measured for the actual compiled kernel and dynamic shared allocation.
-// Never launch more blocks than there are columns for the warps to produce.
-constexpr int
-ResidentBlocks(int active, int warpsPerColumn, int sms, int blocksPerSm)
+// Render warps alternate the low and high ends of the padded stream.
+// The even and odd ranks cover disjoint halves of the columns.
+CUDA_CRAP_BOTH constexpr int
+RenderColumn(int index, int span)
 {
-    const int needed = (warpsPerColumn * ColumnCount(active) + Warps - 1) / Warps;
-    const int blocks = std::min(sms * blocksPerSm, needed);
-    return blocks >= 2 ? blocks : 0; // one carry block per component
+    return index & 1 ? (span - 1 - index / 2) : index / 2;
 }
 
-constexpr DirectLayout
-ChooseLayout(int active, int parallelBlocks, int pairedBlocks)
+struct ColumnStripe {
+    int First;
+    int Step;
+};
+
+// In Newton one group of warps produces all channels for a column. Distribute short
+// outer columns and long central ones across a block's groups. Odd grid
+// widths already alternate parity. For even widths, swap neighboring
+// blocks on alternate stripes to spread the extra diagonal products.
+// The swap permutes each stripe, including a partially occupied last one.
+template <int channels>
+CUDA_CRAP_BOTH constexpr ColumnStripe
+Stripe(int block, int blocks, int warp)
 {
-    // Once a single warp per column can keep as many useful warps busy as
-    // the split kernel, retain the four input limbs for both products.
-    // Exclude the empty high columns that only write padding zeros.
-    const int products = 2 * (active + AlignmentWords) - 1;
-    const int parallel = std::min(2 * products, parallelBlocks * Warps);
-    const int paired = std::min(products, pairedBlocks * Warps);
-    if (paired && paired >= parallel)
-        return DirectLayout::Paired;
-    return parallel ? DirectLayout::Parallel : DirectLayout::Automatic;
+    static_assert(Warps % channels == 0);
+    const int group = warp / channels;
+    const int owner = block ^ (group & ~blocks & 1);
+    return {owner + group * blocks, (Warps / channels) * blocks};
+}
+
+// A device can have an uneven number of blocks per role. Interleaving
+// roles assigns the remainder to the first roles without dropping columns.
+CUDA_CRAP_BOTH constexpr ColumnStripe
+NewtonStripe(int block, int blocks, int warp)
+{
+    const int role = block % NewtonRoles;
+    const int roleBlocks = (blocks + NewtonRoles - 1 - role) / NewtonRoles;
+    return Stripe<1>(block / NewtonRoles, roleBlocks, warp);
+}
+
+constexpr int
+StagedNewtonBlocks(int active, int capacity)
+{
+    const int perRole = (ColumnCount(active) + Warps - 1) / Warps;
+    const int blocks = std::min(capacity, NewtonRoles * perRole);
+    return blocks >= NewtonRoles ? blocks : 0;
+}
+
+// A render warp produces both components. Newton needs four warps per
+// column and enough threads to capture all aligned words before its first barrier.
+constexpr int
+ResidentBlocks(int active, ReferenceConsumer consumer, int capacity)
+{
+    const bool newton = consumer == ReferenceConsumer::Newton;
+    const int work = ColumnCount(active) * (newton ? NewtonComponents : 1);
+    const int blocks = std::min(capacity, (work + Warps - 1) / Warps);
+    if (newton)
+        return blocks >= NewtonComponents && blocks * Threads >= active + AlignmentWords ? blocks : 0;
+    return blocks >= 2 ? blocks : 0; // one carry block per component
 }
 
 // Prices are for the whole cooperative recurrence, including carry and
@@ -98,18 +140,16 @@ public:
         int Blocks{};
         size_t Shared{};
         const void *Kernel{};
-        DirectLayout Layout{DirectLayout::Automatic};
     };
 
 private:
-    static Plan Prepare(int active, DirectLayout layout);
+    static Plan DeviceCapacity(uint32_t active, const void *kernel);
 
 public:
-    static Plan Select(uint32_t active,
-                       uint64_t remaining,
-                       OrbitTables tables,
-                       OrbitProduct requested,
-                       DirectLayout layout);
+    static Plan Select(uint32_t active, uint64_t remaining, OrbitTables tables, OrbitProduct requested);
+    // Only explicit Newton comparisons use the staged kernel.
+    static Plan SelectStagedNewton(uint32_t active)
+    requires(P::EnableNewtonRaphson);
     Session(const HpShark::LaunchParams &launch,
             typename P::Float radius,
             const HpSharkFloat<P> &x,
@@ -120,7 +160,8 @@ public:
     Session &operator=(const Session &) = delete;
     Endpoint<P> &GetResults();
     bool Advance(uint64_t count);
-    void InvokeRenderChunk(uint64_t count);
+    void InvokeRenderChunk(uint64_t count)
+    requires(!P::EnableNewtonRaphson);
     // The compact endpoint has already been read back by Advance.
     void
     Publish()

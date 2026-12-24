@@ -608,9 +608,7 @@ static const ::FractalShark::Node menu[] = {
         ::FractalShark::ReferenceOrbitChoice(
             ::FractalShark::RefOrbitBackend::MTPeriodicity3PerturbMTHighMTMed4),
         ::FractalShark::ReferenceOrbitChoice(::FractalShark::RefOrbitBackend::MTPeriodicity5),
-        ::FractalShark::ReferenceOrbitChoice(::FractalShark::RefOrbitBackend::GpuDirectParallel),
-        ::FractalShark::ReferenceOrbitChoice(::FractalShark::RefOrbitBackend::GpuDirectPaired),
-        ::FractalShark::ReferenceOrbitChoice(::FractalShark::RefOrbitBackend::GpuDirectLegacy),
+        ::FractalShark::ReferenceOrbitChoice(::FractalShark::RefOrbitBackend::GpuDirect),
         ::FractalShark::ReferenceOrbitChoice(::FractalShark::RefOrbitBackend::GPU),
 
         ::FractalShark::Sep(),

@@ -149,15 +149,14 @@ ensuring that (i) all blocks observe a consistent \code{PeriodicityStatus} and
 visible before the grid commits another step. The two engines publish
 the decision at different points in the calculation.
 
-In Direct Parallel and Paired, each block stages the active words
+In Direct Convolution, each render block stages the active words
 while the leader checks the current sample. At chunk entry all
 blocks wait for that decision before multiplying. On later steps
 they can form columns independently and read the decision at the
 product barrier. A stop discards those columns. If the preceding
 step wrote only part of the checkpoint, the carry blocks finish
-it from the saved columns without retesting the sample. Direct
-Legacy waits after every capture and can repeat the preceding
-multiplication (\cref{subsec:gpu-direct-schedule}).
+it from the saved columns without repeating the multiplication or
+retesting the sample (\cref{subsec:gpu-direct-schedule}).
 
 The NTT checker and the transform plan use the same publication
 boundary. A dedicated barrier can precede execution, or a pipelined

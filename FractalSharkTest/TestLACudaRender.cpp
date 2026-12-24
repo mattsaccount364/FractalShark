@@ -2063,13 +2063,8 @@ TEST(CudaReference_ArithmeticRouting)
         const auto automatic = run(RefOrbitCalc::PerturbationAlg::Auto);
         ASSERT_TRUE(automatic == run(RefOrbitCalc::PerturbationAlg::GPU));
         ASSERT_TRUE(automatic == run(RefOrbitCalc::PerturbationAlg::GpuDirect));
-        if (limbs == 448) {
-            for (auto mode : {RefOrbitCalc::PerturbationAlg::GpuDirectParallel,
-                              RefOrbitCalc::PerturbationAlg::GpuDirectPaired,
-                              RefOrbitCalc::PerturbationAlg::GpuDirectLegacy,
-                              RefOrbitCalc::PerturbationAlg::Auto})
-                ASSERT_TRUE(automatic == run(mode));
-        }
+        if (limbs == 448)
+            ASSERT_TRUE(automatic == run(RefOrbitCalc::PerturbationAlg::Auto));
     };
     check(448, 257, true);
     check(2240, 2049, true);
@@ -2407,6 +2402,45 @@ PackingPanel(bool complete)
 TEST(CudaReference_PackingPanel) { PackingPanel(false); }
 TEST(CudaReference_PackingComplete) { PackingPanel(true); }
 
+TEST(CudaReference_ColumnNewtonComparison)
+{
+    if (!BenchmarkRequested("FS_COLUMN_STUDY"))
+        return;
+    const auto &options = TestFramework::CurrentOptions();
+    ASSERT_FALSE(options.OutputDirectory.empty());
+    const auto dir = std::filesystem::absolute(options.OutputDirectory);
+    std::filesystem::create_directories(dir);
+    RenderDirectory scratch;
+    std::ofstream out(dir / "orbit-newton.txt");
+    ASSERT_TRUE(out.good());
+    out << "view newton storage active limit trial method setupNs runNs completed stopped\n";
+    // Rotate the two Newton kernels so each runs first three times.
+    // Trial zero checks short checkpoints.
+    constexpr unsigned repeats = 6;
+    for (unsigned view : {14u, 21u, 12u, 13u})
+        OrbitStudyCase<HpShark::DirectConvolution::RunNewtonComparison>(out, view, 0, 1024, repeats, 0);
+    // Keep the trajectory fixed across the five storage buckets. Two
+    // full chunks exercise state reuse without changing the stopping rule.
+    for (unsigned active : {129u,
+                            256u,
+                            384u,
+                            512u,
+                            768u,
+                            1024u,
+                            1536u,
+                            2048u,
+                            2176u,
+                            2240u,
+                            2560u,
+                            2816u,
+                            3072u,
+                            3328u,
+                            3584u,
+                            4096u})
+        OrbitStudyCase<HpShark::DirectConvolution::RunNewtonComparison>(
+            out, 5, active, 2048, repeats, 0);
+}
+
 TEST(CudaReference_ColumnCrossover)
 {
     if (!BenchmarkRequested("FS_COLUMN_STUDY"))
@@ -2416,7 +2450,7 @@ TEST(CudaReference_ColumnCrossover)
     RenderDirectory scratch;
     std::ofstream out(dir / "orbit-columns.txt");
     ASSERT_TRUE(out.good());
-    out << "view newton storage active limit trial method setupNs runNs completed stopped layout\n";
+    out << "view newton storage active limit trial method setupNs runNs completed stopped\n";
     // Alternate the two production engines equally in each position.
     constexpr unsigned repeats = 4;
     // Natural inputs on either side of the CPU/GPU Auto boundary first.

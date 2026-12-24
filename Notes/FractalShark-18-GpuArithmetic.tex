@@ -156,13 +156,13 @@ the omitted digits of that component during normalization, even
 on a step which would otherwise write only an active prefix.
 
 The leader and the warp that inspects the suffix are in the
-same block. In the shared-input Direct kernels a block barrier
+same block. In the Direct render kernel a block barrier
 suffices to publish the provisional sample to that warp. The
 product barrier then orders its reads before normalization can
-replace the state. Legacy and NTT publish the sample grid-wide.
+replace the state. NTT publishes the sample grid-wide.
 In the transform loop the warp obtains the output index from the
 published count. A stopping probe has already counted its own sample.
-For direct paired output the warp explicitly splits the rounded
+For double-float output in Direct, the warp explicitly splits the rounded
 binary64 value into a float head and a rounded residual. The
 single-argument double constructor of the paired type is host-only.
 The LA builder can instead receive a binary64 orbit and perform
@@ -357,17 +357,37 @@ the half with \(i<j\), since
 \]
 Lane zero doubles the reduced off-diagonal sum and inserts the
 middle square once. For example, column 4 of a sufficiently long
-square is \(2x_0x_4+2x_1x_3+x_2^2\). The kernel alternates column
-positions from the low and high ends of the padded stream. All lanes
-participate in the reduction, including those with empty partial sums.
+square is \(2x_0x_4+2x_1x_3+x_2^2\). All lanes participate in the
+reduction, including those with empty partial sums.
+
+\paragraph{Distributing long columns.}
+An ordinary product has one term at each end and \(m\) in its
+central column. A block assigned the longest columns can delay the
+entire grid at the product barrier. The render kernel assigns one
+warp to each of the \(2m+4\) padded positions in the order
+\(0,2m+3,1,2m+2,\ldots\). Successive pairs advance inward from
+the two ends. If the grid has fewer warps than positions, each
+warp advances through this order by the number of warps in the grid.
+
+Newton has four streams in \eqref{eq:gpu-direct-streams}. To spread
+the long columns across blocks, its default kernel assigns the
+eight warps of each block to two groups of four. Each group owns
+one column position across all four streams. Let \(b\) be the number
+of blocks. For block \(r\) and group \(g\), numbered from zero, the first
+column is \(gb+r\), with one adjustment. If \(b\) is even and
+\(g\) is odd, adjacent blocks exchange their positions within the
+stripe. Otherwise only the even-numbered blocks would handle
+the extra diagonal terms in the squares. Each group advances by
+\(2b\) positions until the end of the padded stream. The exchange
+permutes positions within each stripe, so each output still has
+one writer. The schedule changes the distribution of work while
+preserving the total number of products.
 
 \paragraph{Sharing the factors of two products.}
-Direct Parallel interleaves a warp for \(X_k\) with a warp for
-\(Y_k\). The two warps can execute independently, which exposes
-more work on a short operand. They also read the same words.
-Direct Paired assigns both outputs to one warp. For \(i<j\), a
+The render kernel computes \(X_k\) and \(Y_k\) together to avoid
+loading the same words twice from shared memory. For \(i<j\), a
 lane already holds \(x_i,x_j,y_i,y_j\) in registers for the two
-squares. The same registers supply both terms of
+squares. The same registers supply both off-diagonal products in
 \[
   H_k(x,y)=\sum_{\substack{i+j=k\\i<j}}(x_i y_j+x_j y_i)
           +\sum_{\substack{i+j=k\\i=j}}x_i y_i .
@@ -379,9 +399,9 @@ therefore differ even though they use the same input words.
 Summed over all columns, the two squares read four words per
 off-diagonal pair and two per diagonal, or
 \(4\binom{m}{2}+2m=2m^2\) words. An independent cross-product
-reads another \(2m^2\). Pairing halves these logical input reads
-at the cost of a third live accumulator and half as many independent
-warps. Both layouts perform the same integer multiplications.
+would read another \(2m^2\). Sharing the operands halves these
+logical input reads at the cost of a third live accumulator.
+The number of integer multiplications stays the same.
 The read count excludes staging, carry work and cache effects.
 
 There are at most \(m\) products in a column of each ordinary
@@ -392,6 +412,15 @@ leaves the result below \(2^{79}\) in magnitude. A signed
 96-bit accumulator therefore has headroom. The bound uses
 prealigned words. Multiplying a finished column by an arbitrary
 power of two would require a different bound.
+
+On Ampere and newer GPUs, rendering sums the four 16-bit fields
+of the low two words and the remaining high word separately.
+Newton splits the unsigned partial sum at bits 24 and 48, reducing
+the number of native warp sums from five to three at the cost of
+additional shifts and byte permutations. Both decompositions keep
+each field sum within one 32-bit register. Lane zero applies signs
+and doubling after the reduction. Older GPUs combine the three words
+by a tree of shuffles and additions.
 \Cref{subsec:proof-column-scan} gives the reduction and product
 identities under their lane and word-arithmetic assumptions.
 
@@ -426,6 +455,29 @@ applied after \(T_j\). Composition is associative even though
 reversing the order would generally give a different result.
 Warp summaries, a block scan and the carry into the next group
 of pairs complete the stream (\cref{subsec:proof-column-scan}).
+
+The block processes tiles of 256 pairs. A first block barrier
+publishes each warp's final high word and a second publishes the
+eight warp transfers. In rendering, warp zero scans these transfers
+once. The other warps read the resulting prefixes after a third
+barrier. A fourth publishes the carry into the next tile and the
+indices needed for normalization. Including initialization, a
+stream of \(T\) tiles requires \(4T+1\) block barriers.
+
+Newton trades repeated work for fewer barriers. Only the residues
+\(0\) and \(R-1\) can make the quotient depend on the incoming
+correction. If all participating lanes have constant transfers,
+each inclusive prefix equals its final map and the warp skips the
+composition rounds. A single exceptional lane retains the full scan.
+The first thread saves the last high word for the next tile.
+Each warp independently scans the same eight transfers
+and retains the next tile's correction in a register. The two
+shared regions are disjoint, so each barrier also protects the
+other region against premature reuse. Each thread tracks its first
+and last nonzero pairs and its last pair unequal to \(R-1\) across
+all tiles. The block combines those extrema once and waits for the
+digits before normalization. Newton therefore needs \(2T+1\)
+block barriers in the carry phase.
 
 \paragraph{A borrow across an empty pair.}
 Take aligned integers \(B^2\) and \(1\) for the two components
@@ -488,7 +540,7 @@ within a 48~KiB budget per block. This capacity limit is separate
 from the cost crossover in \cref{subsec:gpu-product-routing}.
 
 The separate case uses a longer global buffer and keeps the same
-block-local exchange slots. Both layouts finish in the same
+block-local exchange slots. Both alignment cases finish in the same
 cooperative kernel. Normalization retains the requested leading
 words of the finite-precision result. Exact formation of the
 integer columns does not recover input bits outside the active
@@ -499,7 +551,7 @@ window or prevent later rounding error in a long orbit.
 
 Every product warp needs the old \(z_n\). Waiting for a global
 copy before each multiplication would serialize otherwise independent
-blocks. Direct Parallel and Paired instead align the active \(x,y\)
+blocks. The Direct render kernel aligns the active \(x,y\)
 words in each block's shared memory. The two contiguous spans need
 \(8m\) bytes and fit in the carry buffer derived above. In a warp,
 increasing \(i\) and decreasing \(j\) each visit adjacent 32-bit
@@ -535,13 +587,13 @@ constant symbol.
     \node[note,text=teal!55!black] at (4.25,\y) {Grid synchronization};
   }
   \node[note] at (4.25,0) {Leader and grid\\read the old state};
-  \node[note] at (4.25,-1.85) {One or two warps\\per column position};
+  \node[note] at (4.25,-1.85) {One warp per\\column position};
   \node[note] at (4.25,-3.70) {Radix \(2^{64}\) pairs\\and signed residuals};
   \node[note] at (4.25,-5.55) {Continue or end\\the chunk};
   \draw[->] (publish.west)--++(-0.53,0) |- (capture.west);
 \end{tikzpicture}
 \caption[Cooperative Direct Convolution schedule]{An interior step of
-Direct Parallel or Paired. The first step replaces the block barrier
+Direct Convolution rendering. The first step replaces the block barrier
 with a grid barrier. The final step omits the last grid barrier because
 kernel completion orders the checkpoint read. A stopping probe after
 entry selects the preceding columns if a full checkpoint is needed.}
@@ -570,36 +622,42 @@ iteration credit is needed. At chunk entry the state is already complete.
 
 For \(N\) published samples the grid pays one entry barrier,
 \(N\) product barriers and \(N-1\) transitions, totaling \(2N\).
-An immediate stop pays just the entry barrier. Direct Legacy
-captures the digits globally before every product and also waits
-after the final normalization, for three barriers per completed
-advance. Legacy can repeat the preceding multiplication on a stop.
+An immediate stop pays just the entry barrier.
 
-\paragraph{Choosing a layout.}
-For each compiled kernel the host queries the number of 256-thread
-blocks that can reside together on one streaming multiprocessor
-at the requested shared-memory size. Multiplying by the device's
-processor count gives the cooperative grid capacity. The launch
-is capped at the blocks needed for \(2m+4\) padded positions.
-At least two blocks must fit to finish the two components.
-
-Let \(b\) denote the resulting block count for a layout and \(q\)
-its warps per position, two for Parallel and one for Paired.
-Only \(2m-1\) positions contain products. The estimate of useful
-resident warps is therefore \(\min(8b,q(2m-1))\). Auto selects
-Paired when it can occupy at least as many useful warps as Parallel.
-Otherwise it selects Parallel. The same width can favor Parallel
-on a larger GPU and Paired on a smaller one. The estimate describes
-available work, without predicting elapsed time or measuring contention.
+\paragraph{Sizing the render grid.}
+Every block must be resident for a cooperative grid barrier.
+For the selected storage width and output format, the host queries
+how many 256-thread blocks fit on one streaming multiprocessor at
+the requested shared-memory size. Multiplying by the number of
+streaming multiprocessors gives the device capacity \(C\) in blocks.
+Each block supplies eight warps, so the render grid needs at most
+\[
+ b=\min\!\left(C,\left\lceil\frac{2m+4}{8}\right\rceil\right)
+\]
+blocks to cover the padded columns. Extra blocks would repeat input
+staging without contributing any products. At least two blocks must
+fit for the two carry passes. If \(b<2\), Auto falls back to NTT
+and a forced Direct request reports insufficient capacity.
 
 \paragraph{Newton.}
-The Newton loop retains a global capture barrier before every
+The default Newton loop retains a global capture barrier before every
 product and advances to the requested endpoint. Its leader
 updates the auxiliary second derivative from the old state, while
 the grid captures the orbit and first derivative. Four blocks
 finish the four high-precision components after the product phase.
 The last step of each chunk supplies the full checkpoint. The
 host uses the endpoint for refinement (\cref{subsec:ff-inner-gpu}).
+
+The CUDA tests also exercise \code{NewtonStaged}. Each block stages
+just two inputs. Two block roles form the orbit components and four
+form the signed derivative products of \eqref{eq:gpu-direct-streams}.
+The carry blocks combine the derivative terms. The six roles require
+at least six resident blocks and separate storage for both terms
+of each derivative. In return, staging removes the capture barrier.
+For \(N\geq1\) steps the kernel needs \(N\) product barriers and
+\(N-1\) transitions, with kernel completion ordering the final
+checkpoint. The solver continues to use the global capture kernel
+when it selects Direct.
 
 Direct needs no roots or transforms at either alignment. Once the
 quadratic number of products dominates, the NTT can amortize its
@@ -1592,9 +1650,8 @@ ones.
 
 The portable menus label the transform choice \emph{GPU NTT}.
 The CLI spelling for a forced transform is \code{GPU}, and
-\code{GPUDirect} selects direct convolution with automatic layout
-selection. \Cref{tab:reference-backends} lists the three forced
-layouts. Automatic dispatch uses the product rule in
+\code{GPUDirect} selects Direct Convolution
+(\cref{tab:reference-backends}). Automatic dispatch uses the product rule in
 \cref{subsec:gpu-product-routing} and the device capacity test in
 \cref{subsec:gpu-direct-schedule}.
 Direct rendering and Newton use specializations of

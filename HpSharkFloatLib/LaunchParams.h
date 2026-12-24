@@ -10,11 +10,6 @@ namespace HpShark {
 // Auto dispatches once per session. Both forced engines are explicit user choices.
 enum class OrbitProduct { Automatic, Transform, Complete };
 
-namespace DirectConvolution {
-// Only rendering has a choice of Direct layouts. Automatic never selects Legacy.
-enum class DirectLayout { Automatic, Parallel, Paired, Legacy };
-} // namespace DirectConvolution
-
 enum class ReferenceConsumer { Render, Newton };
 enum class OrbitTables { Fresh, Reuse };
 

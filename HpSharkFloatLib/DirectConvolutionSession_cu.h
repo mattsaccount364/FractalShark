@@ -8,8 +8,6 @@
 
 namespace HpShark::DirectConvolution {
 template <class P>
-__global__ void RenderLegacy(Endpoint<P> *state, Workspace *work, int active, int count);
-template <class P, DirectLayout layout>
 __global__ void Render(Endpoint<P> *state,
                        Workspace *work,
                        int active,
@@ -42,11 +40,14 @@ template <class P> struct Session<P>::Storage {
 
 template <class P>
 typename Session<P>::Plan
-Session<P>::Prepare(int active, DirectLayout layout)
+Session<P>::DeviceCapacity(uint32_t active, const void *kernel)
 {
     static_assert(P::GlobalNumUint32 <= MaxActive);
     if (active <= P::GlobalNumUint32 / 2 || active > P::GlobalNumUint32)
         throw FractalSharkSeriousException("Invalid active column width");
+
+    // A cooperative grid must fit simultaneously. Query only the kernel
+    // that will run, including the shared memory for this active window.
     int deviceId{};
     int sms{};
     int cooperative{};
@@ -59,62 +60,37 @@ Session<P>::Prepare(int active, DirectLayout layout)
     HpShark::OrbitArithmetic::CheckCuda(
         cudaDeviceGetAttribute(&sms, cudaDevAttrMultiProcessorCount, deviceId),
         "cudaDeviceGetAttribute(columns)");
-    const auto candidate = [&](const void *kernel, DirectLayout choice, int channels) {
-        Plan plan{active, 0, SharedBytes(active), kernel, choice};
-        int occupancy{};
-        // Account for the register allocation of this exact instantiation.
-        HpShark::OrbitArithmetic::CheckCuda(
-            cudaOccupancyMaxActiveBlocksPerMultiprocessor(&occupancy, kernel, Threads, plan.Shared),
-            "cudaOccupancyMaxActiveBlocksPerMultiprocessor(columns)");
-        plan.Blocks = ResidentBlocks(active, channels, sms, occupancy);
-        // Only the global capture kernels need one thread per aligned word.
-        if ((P::EnableNewtonRaphson || choice == DirectLayout::Legacy) &&
-            (plan.Blocks < channels || plan.Blocks * Threads < active + AlignmentWords))
-            plan.Blocks = 0;
-        return plan;
-    };
-    if constexpr (P::EnableNewtonRaphson) {
-        return candidate(reinterpret_cast<const void *>(Newton<P>), DirectLayout::Automatic, 4);
-    } else {
-        if (layout == DirectLayout::Legacy)
-            return candidate(reinterpret_cast<const void *>(RenderLegacy<P>), layout, 2);
-        const auto optimized = [&]<DirectLayout choice>() {
-            return candidate(reinterpret_cast<const void *>(Render<P, choice>),
-                             choice,
-                             P::template Direct<choice>::WarpsPerColumn);
-        };
-        if (layout == DirectLayout::Paired)
-            return optimized.template operator()<DirectLayout::Paired>();
-        const auto parallel = optimized.template operator()<DirectLayout::Parallel>();
-        if (layout == DirectLayout::Parallel)
-            return parallel;
-        const auto paired = optimized.template operator()<DirectLayout::Paired>();
-        return ChooseLayout(active, parallel.Blocks, paired.Blocks) == DirectLayout::Paired ? paired
-                                                                                            : parallel;
-    }
+    const auto shared = SharedBytes(int(active));
+    int occupancy{};
+    HpShark::OrbitArithmetic::CheckCuda(
+        cudaOccupancyMaxActiveBlocksPerMultiprocessor(&occupancy, kernel, Threads, shared),
+        "cudaOccupancyMaxActiveBlocksPerMultiprocessor(columns)");
+    return {int(active), sms * occupancy, shared, kernel};
 }
 
 template <class P>
 typename Session<P>::Plan
-Session<P>::Select(
-    uint32_t active, uint64_t remaining, OrbitTables tables, OrbitProduct requested, DirectLayout layout)
+Session<P>::Select(uint32_t active, uint64_t remaining, OrbitTables tables, OrbitProduct requested)
 {
-    if (layout != DirectLayout::Automatic &&
-        (P::EnableNewtonRaphson || requested != OrbitProduct::Complete))
-        throw FractalSharkSeriousException("A forced Direct layout requires a Direct render session");
     constexpr auto consumer =
         P::EnableNewtonRaphson ? ReferenceConsumer::Newton : ReferenceConsumer::Render;
     const auto product = requested == OrbitProduct::Automatic
                              ? Policy::Select(consumer, active, remaining, tables)
                              : requested;
-    if (product != OrbitProduct::Transform) {
-        auto plan = Prepare(int(active), layout);
-        if (plan.Blocks)
-            return plan;
-        if (requested != OrbitProduct::Automatic)
-            throw FractalSharkSeriousException(
-                "Insufficient cooperative capacity for the selected GPU Direct kernel");
-    }
+    if (product == OrbitProduct::Transform)
+        return {};
+
+    Plan plan;
+    if constexpr (P::EnableNewtonRaphson)
+        plan = DeviceCapacity(active, reinterpret_cast<const void *>(Newton<P>));
+    else
+        plan = DeviceCapacity(active, reinterpret_cast<const void *>(Render<P>));
+    plan.Blocks = ResidentBlocks(plan.Active, consumer, plan.Blocks);
+    if (plan.Blocks)
+        return plan;
+    if (requested != OrbitProduct::Automatic)
+        throw FractalSharkSeriousException(
+            "Insufficient cooperative capacity for GPU Direct Convolution");
     return {};
 }
 
@@ -173,7 +149,7 @@ Session<P>::Advance(uint64_t count)
     auto *device = s.Device.get();
     auto *work = s.Work.get();
     // The CUDA runtime consumes the parameter count of the selected entry
-    // point. Newton and Legacy use only the common four-argument prefix.
+    // point. Both Newton kernels use only the common four-argument prefix.
     void *args[]{&device, &work, &s.Active, &steps, &s.Real, &s.Imag};
     auto *observer = s.Launch.Measurements;
     std::chrono::steady_clock::time_point begin;
@@ -206,11 +182,10 @@ Session<P>::Advance(uint64_t count)
 template <class P>
 void
 Session<P>::InvokeRenderChunk(uint64_t count)
+requires(!P::EnableNewtonRaphson)
 {
-    if constexpr (!P::EnableNewtonRaphson) {
-        const bool complete = Advance(count);
-        if (!complete && m_Storage->State.PeriodicityStatus == PeriodicityResult::Continue)
-            throw FractalSharkSeriousException("Column render failed to advance");
-    }
+    const bool complete = Advance(count);
+    if (!complete && m_Storage->State.PeriodicityStatus == PeriodicityResult::Continue)
+        throw FractalSharkSeriousException("Column render failed to advance");
 }
 } // namespace HpShark::DirectConvolution

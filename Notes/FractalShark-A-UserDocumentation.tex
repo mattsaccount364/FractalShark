@@ -81,7 +81,23 @@ on zero. Pan, recenter, or zoom to inspect it at the original reference
 parameter \(c\). Each visited location lights one display pixel. A
 single visit appears cyan. Further visits to that pixel brighten it
 toward white on a logarithmic scale. Visits elsewhere leave its color
-unchanged. Saving the current image preserves the displayed colors.
+unchanged. Saving the current image preserves the overview and any
+close-ups.
+
+When the orbit keeps returning to a few small areas, look for circles
+linked to the busiest groups by thin lines. Each circle magnifies
+recent visits in the same orientation as the overview. Read the scale
+and number of returns under each circle. The two scales can differ.
+Faint cyan dots are older, bright ones are newer, and the amber dot
+marks the latest return to that group. For example, two apparently
+stationary points can reveal two inward spirals.
+
+The display considers the last 512 stored absolute points. Even when
+the orbit cycles among five or six locations, it shows at most two
+close-ups. If every recent return to a location has identical stored
+coordinates, a larger marker shows the total visits to that pixel
+over the whole orbit. A crowded plot or small window can leave too
+little room for the extra detail.
 
 Interpret the colors as counts of \emph{stored} visits. A periodic
 reference may contain only a few distinct points. Compression can leave
@@ -99,21 +115,22 @@ During an interactive render, CPU ST, MT3, MT9, GPU Direct Convolution
 and GPU NTT can show the same density automatically. After half a
 second, the next eligible update fills the window at native resolution
 with the orbit so far. The CPU adapts its sampling interval to the
-cost per iteration. The GPU updates between completed batches. The live caption shows the backend, active limb count,
+cost per iteration. The GPU updates between completed batches. The
+live caption shows the backend, active limb count,
 and completed iterations against the requested limit. Small windows
 show only the progress bar. A period or escape can end the orbit early.
 
-The preview updates at most twice per second. A thin ring surrounds the
+The preview updates at most twice per second. A segmented ring surrounds the
 latest endpoint when it is visible and there is room. The amber segment
 advances one position with each update. A teal segment means that an
 earlier update among the last eight ended at that same pixel. Older
 returns appear fainter. The ring stays still between updates. Saved
-reference orbit images omit both the ring and the status strip.
+reference orbit images omit the moving cursor and the status strip.
 
 The preview disappears when the renderer displays the
 Mandelbrot image. Canceling restores the preceding display.
-The preview leaves the zoom and navigation mode alone. CPU reference
-builds, cached references, refinement and offline saves skip the preview.
+The preview leaves the zoom and navigation mode alone. Cached
+references, refinement and offline saves skip the preview.
 
 \subsubsection{Menu Structure and Behavior}
 
@@ -577,26 +594,20 @@ choice and triggers any necessary reconfiguration.
       See \cref{subsec:ref-orbit-mt9,subsec:ref-orbit-dynamic-precision} for
       the numerical contracts and the scope of the sample certificate.
 
-      \item \emph{GPU Direct Parallel} assigns separate warps to the real
-      and imaginary parts. Try it when a short operand leaves many
-      processors idle.
-      \item \emph{GPU Direct Paired} computes both parts in one warp.
-      It reuses the same four input words when there are enough columns
-      to keep the GPU busy.
-      \item \emph{GPU Direct Legacy} selects the original three-barrier
-      kernel for comparison. Auto never selects Legacy.
+      \item \emph{GPU Direct Convolution} computes both parts of each
+      product column in one warp, reusing the input words. It avoids
+      transform setup and supports up to \(4{,}096\) active 32-bit words.
+      Forcing Direct reports an error if the width or cooperative launch
+      exceeds the device limit.
       \item \emph{GPU NTT} forces the transform method. Its lower product
       cost at large widths can repay the cost of preparing the transforms.
-      The Direct choices support up to \(4{,}096\) active 32-bit words.
-      A forced Direct choice reports an error if the width or cooperative
-      launch exceeds the device limit.
 
       To compare kernels, keep the view and pixel algorithm fixed, select
       another reference method and render again. Switching methods
       discards the cached GPU reference and takes effect on the next render.
       The progress caption and rendering details identify the actual
       producer. Return to \emph{Auto} to let FractalShark choose the
-      backend and, for Direct, the kernel for the current device and width
+      backend for the current device, precision and iteration budget
       (\cref{subsec:gpu-product-routing,subsec:gpu-direct-schedule}).
 
       \item \emph{Clear and Reload Reference Orbits} (command): Clears reference-orbit state and reloads it from persistent storage.
@@ -1272,9 +1283,7 @@ API names differ from the descriptive labels in the graphical menu.
     GPU reference generation requires CUDA and an HDR perturbation render algorithm.
     Fixed and dynamic MT9 are separate explicit selections. Auto uses
     dynamic MT9 when the CPU selection reaches the nine-thread band.
-    \code{GPU} forces NTT. \code{GPUDirect} forces direct convolution
-    and lets the device and operand width determine Parallel or Paired.
-    The three longer names below force the corresponding kernel.
+    \code{GPU} forces NTT. \code{GPUDirect} forces Direct Convolution.
     For the GPU Auto cutoff see \cref{subsec:gpu-product-routing}.
 \par\noindent
 \begin{minipage}{\linewidth}
@@ -1294,9 +1303,6 @@ MTPeriodicity9Karatsuba
 MTPeriodicity9KaratsubaDynamicPrecision
 GPU
 GPUDirect
-GPUDirectParallel
-GPUDirectPaired
-GPUDirectLegacy
 \end{lstlisting}
 \end{minipage}
 \par

@@ -86,9 +86,7 @@ public:
         // Simple compression may advance many logical iterations without
         // storing a new absolute waypoint. Update the count without adding
         // another hit or inventing an endpoint for that interval.
-        std::optional<size_t> endpoint;
-        for (const auto &sample : incoming)
-            endpoint = m_Density->AddSample(sample);
+        const auto endpoint = m_Density->AddSamples(incoming);
         m_Consumed = prefix.size();
         m_Completed = completed;
         m_NextUpdate = now + Interval;

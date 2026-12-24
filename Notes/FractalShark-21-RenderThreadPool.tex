@@ -347,8 +347,9 @@ any visit order, provided the counts fit in 64 bits
 For example, a projected horizontal coordinate of $-0.2$ lies
 outside the viewport. Truncating first would misclassify it as column
 zero. Counts \(1,8,64\) map to \(0,1/3,1/2\) because their base-two
-logarithms are \(0,3,6\). An unvisited cell retains the background
-color. The renderer evaluates no logarithm for that cell.
+logarithms are \(0,3,6\). The density layer leaves unvisited cells
+transparent to the background and annotations and evaluates no
+logarithm for those cells.
 
 \paragraph{Drawing sparse visits.}
 Even a long orbit can revisit the same few display pixels. Both reference orbit
@@ -358,9 +359,53 @@ occupied tiles keeps the cost of queuing a sparse histogram independent
 of the empty area of the window. A dense \(3840\times2160\) array of
 counters alone would occupy about 63~MiB per update.
 
-The drawing pass writes one physical pixel per occupied cell. Adjacent
-cells remain distinguishable even at high counts. Each pixel depends
-only on its own count, so tile traversal order cannot alter the result.
+The drawing pass writes one physical pixel per occupied cell over the
+annotations. Adjacent cells remain distinguishable even at high counts.
+The color of each occupied cell depends only on its count, so tile
+traversal order cannot alter the density layer.
+
+\paragraph{Magnifying repeated returns.}
+Successive visits to a small neighborhood can trace a spiral even when
+all its points project to a single pixel. A histogram loses both the
+subpixel positions and the order of those visits. Both views therefore
+retain a circular history of the latest \(512\) absolute samples alongside
+the histogram. Clipped samples age the history but cannot enter a
+close-up. Each component keeps its stored mantissa and exponent.
+Copying the history with the tiles lets the presenter inspect recent
+motion without reading the growing orbit or requesting another GPU transfer.
+
+The presenter counts visible recent samples in a square around each
+occupied recent pixel. Its half-width is the larger of three pixels
+and \(1/180\) of the shorter window dimension. It takes the busiest
+neighborhood, removes its samples, and repeats while each group accounts
+for at least one eighth of the original visible sample count. The groups
+must together account for at least half that count. Grouping before
+selecting the two close-ups matters for higher periods. For example,
+six equally visited groups together account for the whole history, even
+though any two contain only a third of it. Grouping is a display
+heuristic and establishes no mathematical period.
+
+The two busiest groups with distinct stored positions receive priority
+for circular close-ups. A difference of one visit counts as a tie since
+the history can end partway through a cycle. A spatial tie break keeps
+the same groups in view. For each group the presenter subtracts the
+midrange of each coordinate in its own scaled units, then brings both
+offsets to a common scale. For example, a constant real part near \(1\)
+can accompany imaginary displacements of order \(2^{-3000}\). Scaling
+before subtraction preserves those displacements even when ordinary
+binary64 projection rounds every imaginary coordinate to zero.
+
+The close-up preserves orientation and uses the largest power-of-two
+magnification that fits all offsets within \(90\%\) of its radius.
+Older points are dimmer and the latest return in each group is amber.
+The magnification and return count refer to that group alone. A group
+with identical coordinates instead receives a larger marker and the
+accumulated visit count of its overview pixel. The presenter tries
+fixed locations and successively smaller radii to avoid occupied cells,
+other annotations and the live status strip. It omits close-ups that
+cannot fit. Windows shorter than \(240\) pixels on either axis and
+histograms occupying more than \(0.25\%\) of the display retain the
+plain density layer.
 
 \paragraph{A temporary density during a reference build.}
 The interactive worker attaches one scoped observer to the reference

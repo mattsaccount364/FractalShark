@@ -34,17 +34,20 @@
 #include <atomic>
 #include <bit>
 #include <chrono>
+#include <cmath>
 #include <condition_variable>
 #include <cstdint>
 #include <filesystem>
 #include <format>
 #include <fstream>
 #include <iostream>
+#include <iterator>
 #include <limits>
 #include <mutex>
 #include <numeric>
 #include <optional>
 #include <set>
+#include <span>
 #include <sstream>
 #include <stdexcept>
 #include <string>
@@ -2971,12 +2974,7 @@ TEST(OrbitDispatch_BackendCatalog)
     for (const auto &option : options) {
         ASSERT_TRUE(FractalShark::RefOrbitBackendPolicy::Parse(option.Name) == option.Value);
         const auto command = FractalShark::RefOrbitBackendPolicy::MenuCommand(option.Value);
-        if (option.Value == FractalShark::RefOrbitBackend::GpuDirect) {
-            ASSERT_TRUE(command == FractalShark::FractalCommand::PerturbationAuto);
-            ASSERT_TRUE(option.Command == FractalShark::FractalCommand::None);
-        } else {
-            ASSERT_TRUE(FractalShark::RefOrbitBackendPolicy::FromCommand(command) == option.Value);
-        }
+        ASSERT_TRUE(FractalShark::RefOrbitBackendPolicy::FromCommand(command) == option.Value);
         ASSERT_FALSE(FractalShark::RefOrbitBackendPolicy::InvalidatesCache(option.Value, option.Value));
     }
     ASSERT_FALSE(FractalShark::RefOrbitBackendPolicy::Parse("gpu").has_value());
@@ -2993,50 +2991,27 @@ TEST(OrbitDispatch_BackendCatalog)
 
 TEST(OrbitDispatch_ReportedProducer)
 {
-    struct Expected {
-        FractalShark::RefOrbitBackend Backend;
-        HpShark::DirectConvolution::DirectLayout Layout;
-        FractalShark::OrbitProgressBackend Progress;
-        std::string_view Name;
-    };
     constexpr auto automatic = FractalShark::RefOrbitBackend::Auto;
-    constexpr auto family = FractalShark::RefOrbitBackend::GpuDirect;
-    constexpr Expected variants[]{{FractalShark::RefOrbitBackend::GpuDirectParallel,
-                                   HpShark::DirectConvolution::DirectLayout::Parallel,
-                                   FractalShark::OrbitProgressBackend::DirectParallel,
-                                   "GPU Direct Parallel"},
-                                  {FractalShark::RefOrbitBackend::GpuDirectPaired,
-                                   HpShark::DirectConvolution::DirectLayout::Paired,
-                                   FractalShark::OrbitProgressBackend::DirectPaired,
-                                   "GPU Direct Paired"},
-                                  {FractalShark::RefOrbitBackend::GpuDirectLegacy,
-                                   HpShark::DirectConvolution::DirectLayout::Legacy,
-                                   FractalShark::OrbitProgressBackend::DirectLegacy,
-                                   "GPU Direct Legacy"}};
-    for (const auto &variant : variants) {
-        const auto plan = FractalShark::RefOrbitBackendPolicy::PlanGpu(variant.Backend, 0, 16'384, 1000);
-        ASSERT_TRUE(plan.Gpu && plan.Gpu->Arithmetic == HpShark::OrbitProduct::Complete);
-        ASSERT_TRUE(plan.Gpu->Layout == variant.Layout);
-        ASSERT_TRUE(FractalShark::RefOrbitBackendPolicy::DirectGenerator(variant.Layout) ==
-                    variant.Backend);
-        ASSERT_TRUE(FractalShark::RefOrbitBackendPolicy::ProgressBackend(variant.Backend) ==
-                    variant.Progress);
-        ASSERT_TRUE(FractalShark::RefOrbitBackendPolicy::ProgressGenerator(variant.Progress) ==
-                    variant.Name);
-        ASSERT_TRUE(FractalShark::RefOrbitBackendPolicy::InvalidatesCache(automatic, variant.Backend));
-        ASSERT_TRUE(FractalShark::RefOrbitBackendPolicy::InvalidatesCache(variant.Backend, automatic));
-        ASSERT_TRUE(
-            FractalShark::RefOrbitBackendPolicy::MatchesProducer(variant.Backend, variant.Backend));
-        ASSERT_EQ(FractalShark::RefOrbitBackendPolicy::MatchesProducer(family, variant.Backend),
-                  variant.Backend != FractalShark::RefOrbitBackend::GpuDirectLegacy);
-    }
-    // Only a concrete session can publish progress or identify its producer.
-    ASSERT_FALSE(FractalShark::RefOrbitBackendPolicy::MatchesProducer(
-        family, FractalShark::RefOrbitBackend::GPU));
-    ASSERT_THROWS(FractalShark::RefOrbitBackendPolicy::DirectGenerator(
-                      HpShark::DirectConvolution::DirectLayout::Automatic),
-                  FractalSharkSeriousException);
-    ASSERT_THROWS(FractalShark::RefOrbitBackendPolicy::ProgressBackend(family),
+    constexpr auto direct = FractalShark::RefOrbitBackend::GpuDirect;
+    constexpr auto ntt = FractalShark::RefOrbitBackend::GPU;
+    constexpr auto progress = FractalShark::OrbitProgressBackend::Direct;
+    const auto plan = FractalShark::RefOrbitBackendPolicy::PlanGpu(direct, 0, 16'384, 1000);
+    ASSERT_TRUE(plan.Gpu && plan.Gpu->Arithmetic == HpShark::OrbitProduct::Complete);
+    ASSERT_TRUE(plan.Backend == direct);
+    ASSERT_TRUE(FractalShark::RefOrbitBackendPolicy::Parse("GPUDirect") == direct);
+    ASSERT_TRUE(FractalShark::RefOrbitBackendPolicy::MenuCommand(direct) ==
+                FractalShark::FractalCommand::PerturbationGpuDirect);
+    ASSERT_TRUE(FractalShark::RefOrbitBackendPolicy::ProgressBackend(direct) == progress);
+    ASSERT_TRUE(std::string_view{FractalShark::RefOrbitBackendPolicy::ProgressGenerator(progress)} ==
+                "GPU Direct Convolution");
+    ASSERT_TRUE(FractalShark::RefOrbitBackendPolicy::InvalidatesCache(automatic, direct));
+    ASSERT_TRUE(FractalShark::RefOrbitBackendPolicy::InvalidatesCache(direct, automatic));
+    ASSERT_TRUE(FractalShark::RefOrbitBackendPolicy::InvalidatesCache(direct, ntt));
+    // Auto can fall back to NTT after the host estimates Direct.
+    ASSERT_TRUE(FractalShark::RefOrbitBackendPolicy::MatchesProducer(direct, direct));
+    ASSERT_FALSE(FractalShark::RefOrbitBackendPolicy::MatchesProducer(direct, ntt));
+    ASSERT_FALSE(FractalShark::RefOrbitBackendPolicy::MatchesProducer(automatic, automatic));
+    ASSERT_THROWS(FractalShark::RefOrbitBackendPolicy::ProgressBackend(automatic),
                   FractalSharkSeriousException);
 }
 
@@ -3058,8 +3033,7 @@ TEST(OrbitDispatch_WidthAndOverride)
     ASSERT_EQ(quote.Gpu->StorageLimbs, 1024u);
     ASSERT_EQ(quote.Gpu->WorkingBits(), 513 * limbBits);
     const auto forced = FractalShark::RefOrbitBackendPolicy::PlanGpu(direct, 0, directBits, UINT64_MAX);
-    ASSERT_TRUE(forced.Gpu && forced.Gpu->Layout == HpShark::DirectConvolution::DirectLayout::Automatic);
-    ASSERT_TRUE(forced.Gpu->Arithmetic == HpShark::OrbitProduct::Complete);
+    ASSERT_TRUE(forced.Gpu && forced.Gpu->Arithmetic == HpShark::OrbitProduct::Complete);
     forced.Gpu->CheckWidth();
     const auto wide = FractalShark::RefOrbitBackendPolicy::PlanGpu(direct, directBits + 1, 0, 1);
     ASSERT_TRUE(wide.Gpu && wide.Backend == direct);
@@ -3078,26 +3052,85 @@ TEST(OrbitDispatch_WidthAndOverride)
                 FractalShark::RefOrbitBackend::MTPeriodicity9Karatsuba);
 }
 
-TEST(OrbitDispatch_DirectLayoutUsesResidentWork)
+TEST(OrbitDispatch_DirectColumnCoverage)
 {
-    const auto choose = [](int active, int sms, int parallelPerSm, int pairedPerSm) {
-        return HpShark::DirectConvolution::ChooseLayout(
-            active,
-            HpShark::DirectConvolution::ResidentBlocks(active, 2, sms, parallelPerSm),
-            HpShark::DirectConvolution::ResidentBlocks(active, 1, sms, pairedPerSm));
+    // Each render warp writes both outputs of a padded column. Every
+    // column must be visited once, even on a partially occupied last pass.
+    const auto checkRender = [](int active, int capacity) {
+        const int span = HpShark::DirectConvolution::ColumnCount(active);
+        const int blocks = HpShark::DirectConvolution::ResidentBlocks(
+            active, HpShark::ReferenceConsumer::Render, capacity);
+        ASSERT_TRUE(blocks >= 2 && blocks <= capacity);
+        ASSERT_EQ(HpShark::DirectConvolution::RenderColumn(0, span), 0);
+        ASSERT_EQ(HpShark::DirectConvolution::RenderColumn(1, span), span - 1);
+        ASSERT_EQ(HpShark::DirectConvolution::RenderColumn(span - 1, span), span / 2);
+        std::vector<int> writes(span);
+        const int stride = blocks * HpShark::DirectConvolution::Warps;
+        for (int warp = 0; warp < stride; ++warp) {
+            for (int index = warp; index < span; index += stride) {
+                const int column = HpShark::DirectConvolution::RenderColumn(index, span);
+                ASSERT_TRUE(column >= 0 && column < span);
+                ++writes[column];
+            }
+        }
+        ASSERT_TRUE(std::all_of(writes.begin(), writes.end(), [](int count) { return count == 1; }));
     };
-    // The same short orbit fills a small device with one warp per column.
-    // A larger one can put the two independent components on separate warps.
-    ASSERT_TRUE(choose(448, 24, 3, 3) == HpShark::DirectConvolution::DirectLayout::Paired);
-    ASSERT_TRUE(choose(448, 170, 3, 3) == HpShark::DirectConvolution::DirectLayout::Parallel);
-    ASSERT_TRUE(choose(2240, 170, 3, 3) == HpShark::DirectConvolution::DirectLayout::Paired);
-    ASSERT_TRUE(choose(2240, 170, 3, 2) == HpShark::DirectConvolution::DirectLayout::Parallel);
-    // Each component needs a carry block. A missing layout never selects Legacy.
-    ASSERT_TRUE(choose(129, 1, 1, 2) == HpShark::DirectConvolution::DirectLayout::Paired);
-    ASSERT_TRUE(choose(129, 1, 2, 1) == HpShark::DirectConvolution::DirectLayout::Parallel);
-    ASSERT_TRUE(choose(129, 1, 1, 1) == HpShark::DirectConvolution::DirectLayout::Automatic);
-    ASSERT_EQ(HpShark::DirectConvolution::ResidentBlocks(448, 2, 170, 3), 229);
-    ASSERT_EQ(HpShark::DirectConvolution::ResidentBlocks(448, 1, 170, 3), 115);
+    const auto checkNewton = []<int channels>(int active, int capacity) {
+        constexpr bool staged = channels == HpShark::DirectConvolution::NewtonRoles;
+        const int span = HpShark::DirectConvolution::ColumnCount(active);
+        const int blocks = staged ? HpShark::DirectConvolution::StagedNewtonBlocks(active, capacity)
+                                  : HpShark::DirectConvolution::ResidentBlocks(
+                                        active, HpShark::ReferenceConsumer::Newton, capacity);
+        // The default kernel captures one aligned limb per thread.
+        // Staged Newton needs at least one block per role instead.
+        if (capacity < channels ||
+            (!staged && capacity * HpShark::DirectConvolution::Threads <
+                            active + HpShark::DirectConvolution::AlignmentWords)) {
+            ASSERT_EQ(blocks, 0);
+            return;
+        }
+        ASSERT_TRUE(blocks > 0 && blocks <= capacity);
+        std::vector<int> writes(span * channels);
+        for (int block = 0; block < blocks; ++block) {
+            for (int warp = 0; warp < HpShark::DirectConvolution::Warps; ++warp) {
+                const auto stripe = [&] {
+                    if constexpr (staged)
+                        return HpShark::DirectConvolution::NewtonStripe(block, blocks, warp);
+                    else
+                        return HpShark::DirectConvolution::Stripe<channels>(block, blocks, warp);
+                }();
+                ASSERT_TRUE(stripe.First >= 0 && stripe.Step > 0);
+                const int channel = staged ? block % channels : warp % channels;
+                // Groups alternate even and odd columns even when the grid
+                // or an individual role has an even number of blocks.
+                const int group = staged ? warp : warp / channels;
+                const int owner = staged ? block / channels : block;
+                ASSERT_EQ(stripe.First % 2, (owner + group) % 2);
+                for (int column = stripe.First; column < span; column += stripe.Step)
+                    ++writes[channel * span + column];
+            }
+        }
+        ASSERT_TRUE(std::all_of(writes.begin(), writes.end(), [](int count) { return count == 1; }));
+    };
+    for (const int active : {129, 246, 247, 256, 513, 2048, 4095, 4096}) {
+        for (const int capacity : {2, 4, 5, 6, 7, 31, 32, 33, 160, 510, 680, 4096}) {
+            checkRender(active, capacity);
+            checkNewton.operator()<HpShark::DirectConvolution::NewtonComponents>(active, capacity);
+            checkNewton.operator()<HpShark::DirectConvolution::NewtonRoles>(active, capacity);
+        }
+    }
+}
+
+TEST(OrbitDispatch_DirectResidentBlocks)
+{
+    constexpr auto render = HpShark::ReferenceConsumer::Render;
+    // Two blocks are needed for the independent carry passes. Once every
+    // column has a warp, extra capacity cannot shorten the product pass.
+    ASSERT_EQ(HpShark::DirectConvolution::ResidentBlocks(129, render, 0), 0);
+    ASSERT_EQ(HpShark::DirectConvolution::ResidentBlocks(129, render, 1), 0);
+    ASSERT_EQ(HpShark::DirectConvolution::ResidentBlocks(129, render, 2), 2);
+    ASSERT_EQ(HpShark::DirectConvolution::ResidentBlocks(448, render, 72), 72);
+    ASSERT_EQ(HpShark::DirectConvolution::ResidentBlocks(448, render, 510), 115);
 }
 
 TEST(OrbitDispatch_AutoAndForcedPaths)
@@ -3779,6 +3812,78 @@ TEST(ReferenceOrbitView_SinglePixelExposure)
 
 namespace {
 
+bool
+SameOrbitPixel(Color16 a, Color16 b)
+{
+    return a.r == b.r && a.g == b.g && a.b == b.b && a.a == b.a;
+}
+
+bool
+IsReturnTip(Color16 pixel)
+{
+    // Only the newest magnified return has this warm hue. The live
+    // activity cursor uses a paler amber and the overview is always blue.
+    return pixel.r > 60'000 && pixel.g > 35'000 && pixel.b < 15'000;
+}
+
+// The wide fixtures have room for a close-up in each side margin.
+// Each contains a single highlighted return occupying several pixels.
+void
+CheckTwoReturnTips(std::span<const Color16> pixels, size_t width)
+{
+    size_t left = 0, right = 0;
+    for (size_t i = 0; i < pixels.size(); ++i) {
+        if (!IsReturnTip(pixels[i]))
+            continue;
+        if (i % width < width / 2)
+            ++left;
+        else
+            ++right;
+    }
+    ASSERT_TRUE(left > 1 && right > 1);
+}
+
+// Opt-in preview images use the actual presenter pixels. The queued save
+// test below separately verifies all sixteen bits of the production PNG.
+void
+SaveOrbitPreview(std::string_view name, std::span<const Color16> pixels, size_t pitch)
+{
+    const auto &destination = TestFramework::CurrentOptions().OutputDirectory;
+    if (destination.empty())
+        return;
+    const auto folder = std::filesystem::absolute(destination);
+    std::filesystem::create_directories(folder);
+    std::vector<unsigned char> rgb;
+    rgb.reserve(3 * pixels.size());
+    for (const auto &pixel : pixels) {
+        rgb.push_back(static_cast<unsigned char>(pixel.r >> 8));
+        rgb.push_back(static_cast<unsigned char>(pixel.g >> 8));
+        rgb.push_back(static_cast<unsigned char>(pixel.b >> 8));
+    }
+    const auto path = folder / std::format("{}.png", name);
+    ASSERT_EQ(lodepng::encode(
+                  path.string(), rgb, unsigned(pitch), unsigned(pixels.size() / pitch), LCT_RGB, 8),
+              0u);
+}
+
+struct OrbitPoint {
+    double x, y;
+};
+
+// An attracting cycle contracts slowly enough to leave visible returns
+// in each magnification after the last points share an overview pixel.
+std::vector<OrbitPoint>
+AttractingOrbit(OrbitPoint c)
+{
+    std::vector<OrbitPoint> samples;
+    OrbitPoint z{};
+    for (size_t i = 0; i < 4096; ++i) {
+        samples.push_back(z);
+        z = {z.x * z.x - z.y * z.y + c.x, 2 * z.x * z.y + c.y};
+    }
+    return samples;
+}
+
 // Synthetic host prefix. These cases use neither CUDA initialization nor a GL context.
 RenderFrame
 PreviewFixture(uint64_t sequence, uint64_t completed, uint64_t epoch)
@@ -3796,6 +3901,306 @@ PreviewFixture(uint64_t sequence, uint64_t completed, uint64_t epoch)
 }
 
 } // namespace
+
+TEST(ReferenceOrbitView_MagnifiedReturns)
+{
+    // A slowly attracting period-two orbit. At this point the last 512
+    // samples still trace two spirals, each smaller than an overview pixel.
+    const auto samples = AttractingOrbit({-1.244, 0.05});
+    const std::span<const OrbitPoint> prefix{samples};
+    for (const size_t height : {1080u, 2160u}) {
+        if (height > 1080 && TestFramework::CurrentOptions().OutputDirectory.empty())
+            continue;
+        const size_t width = height * 16 / 9;
+        FractalShark::ReferenceOrbitView image{1, width, height};
+        image.Resize(width, height);
+        const auto &v = image.View;
+        FractalShark::OrbitDensity full(width,
+                                        height,
+                                        double(v.GetMinX()),
+                                        double(v.GetMaxY()),
+                                        double(v.GetMaxX() - v.GetMinX()),
+                                        double(v.GetMaxY() - v.GetMinY()));
+        full.AddSamples(prefix);
+        std::vector<Color16> stored;
+        full.Colorize(stored);
+        SaveOrbitPreview(std::format("spirals-{}-stored", height), stored, width);
+
+        CheckTwoReturnTips(stored, width);
+        std::vector<Color16> other(width * height);
+        // Reserve the whole field to obtain the unannotated base layer.
+        // Every occupied overview pixel must survive the decoration.
+        full.Colorize(other, height);
+        uint64_t visits = 0;
+        full.ForEachOccupied([&](size_t x, size_t y, uint64_t count) {
+            visits += count;
+            ASSERT_TRUE(SameOrbitPixel(stored[y * width + x], other[y * width + x]));
+        });
+        ASSERT_EQ(visits, samples.size());
+
+        size_t publications = 0;
+        FractalShark::OrbitProgressSink sink{
+            width,
+            height,
+            [] { return true; },
+            [&](const FractalShark::OrbitProgressInfo &info, const FractalShark::OrbitDensity &density) {
+                ++publications;
+                if (info.Completed + 1 != samples.size())
+                    return;
+                ASSERT_TRUE(full.SameCounts(density));
+                density.Colorize(other);
+                ASSERT_TRUE(std::ranges::equal(stored, other, SameOrbitPixel));
+                FractalShark::OrbitProgressFrame frame{info, 0, 0, density};
+                frame.Colorize(other);
+                CheckTwoReturnTips(other, width);
+                SaveOrbitPreview(std::format("spirals-{}-live", height), other, width);
+            }};
+        // Put the ring seam in the middle of the close-ups, on an odd
+        // return. Traversing the underlying storage out of order changes
+        // both the brightness gradient and which dots are highlighted.
+        const std::chrono::steady_clock::time_point start{};
+        FractalShark::OrbitProgress progress{sink, start};
+        for (const size_t length : {3701u, 4096u})
+            progress.Batch(prefix.first(length),
+                           FractalShark::OrbitProgressBackend::Direct,
+                           64,
+                           length - 1,
+                           16'045,
+                           false,
+                           start + FractalShark::OrbitProgress::Interval * int(publications + 1));
+        ASSERT_EQ(publications, size_t{2});
+    }
+}
+
+TEST(ReferenceOrbitView_HigherPeriods)
+{
+    // Centers near the boundaries of four different attracting components.
+    // For periods five and six the two busiest groups together account
+    // for less than half the visits. All the groups should still be marked.
+    struct Cycle {
+        size_t Period;
+        OrbitPoint Parameter;
+    };
+    constexpr Cycle cycles[]{{3, {-0.03127421819586005, 0.7499956711946558}},
+                             {4, {-0.1528049747444981, 1.0350509071592693}},
+                             {5, {0.3617643729687252, 0.6430883486798675}},
+                             {6, {-0.16362684426829058, 1.0976489129517448}}};
+    constexpr size_t width = 1920, height = 1080;
+    for (const auto &[period, parameter] : cycles) {
+        const auto samples = AttractingOrbit(parameter);
+        FractalShark::OrbitDensity density{width, height, -3.75, 2.109375, 7.5, 4.21875};
+        const std::span<const OrbitPoint> prefix{samples};
+        density.AddSamples(prefix.first(prefix.size() - period));
+        std::set<size_t> cells;
+        for (const auto &sample : prefix.last(period)) {
+            const auto address = density.AddSample(sample);
+            ASSERT_TRUE(address.has_value());
+            cells.insert(*address);
+        }
+        ASSERT_EQ(cells.size(), period);
+        std::vector<Color16> pixels;
+        density.Colorize(pixels);
+        SaveOrbitPreview(std::format("period-{}-1080", period), pixels, width);
+        // Each source has a ring at radius 14. Test a short arc away
+        // from the center, where the raw histogram cannot supply a ring.
+        for (const auto address : cells) {
+            size_t arc = 0;
+            for (size_t y = 0; y < 5; ++y) {
+                const auto start = address + y * width + 12;
+                for (size_t i = start; i < start + 5; ++i)
+                    if (!SameOrbitPixel(pixels[i], FractalShark::OrbitDensity::Background))
+                        ++arc;
+            }
+            ASSERT_TRUE(arc >= 5);
+        }
+        CheckTwoReturnTips(pixels, width);
+    }
+}
+
+TEST(ReferenceOrbitView_BusiestClusters)
+{
+    // Reverse a group's arrival order without changing its histogram.
+    // Only the two close-ups should be sensitive to the order. The central
+    // group is spread over more pixels than either outlying group.
+    const auto render = [](std::array<size_t, 3> hits, size_t reverse) {
+        FractalShark::OrbitDensity density{1280, 720, 0, 720, 1280, 720};
+        const auto group = [&](size_t index, size_t visits, double x, double span) {
+            for (size_t i = 0; i < visits; ++i) {
+                const double t = double(reverse == index ? visits - 1 - i : i) / visits;
+                density.Add(x + t * span, 360 + t * 0.1);
+            }
+        };
+        group(1, hits[0], 480, 0.1);
+        group(2, hits[1], 640, 4.0);
+        group(3, hits[2], 800, 0.1);
+        std::vector<Color16> pixels;
+        density.Colorize(pixels);
+        return pixels;
+    };
+    constexpr std::array<size_t, 3> hits{80, 252, 180};
+    const auto all = render(hits, 0);
+    ASSERT_TRUE(std::ranges::equal(all, render(hits, 1), SameOrbitPixel));
+    ASSERT_FALSE(std::ranges::equal(all, render(hits, 2), SameOrbitPixel));
+    ASSERT_FALSE(std::ranges::equal(all, render(hits, 3), SameOrbitPixel));
+
+    // The last 512 visits to a period-three orbit leave one group a
+    // single visit short. The middle group must stay unselected as this
+    // rotates, even when it ties for first place.
+    std::array<size_t, 3> balanced{170, 171, 171};
+    for (size_t phase = 0; phase < balanced.size(); ++phase) {
+        const auto current = render(balanced, 0);
+        CheckTwoReturnTips(current, 1280);
+        ASSERT_TRUE(std::ranges::equal(current, render(balanced, 2), SameOrbitPixel));
+        std::ranges::rotate(balanced, balanced.begin() + 1);
+    }
+}
+
+TEST(ReferenceOrbitView_PortraitLayout)
+{
+    // Align the sources with the two vertical leaders. A caption below
+    // the upper close-up would cross its leader and obscure the simple
+    // connection to the source. Expect it in the empty upper margin.
+    constexpr size_t width = 720, height = 1280;
+    FractalShark::OrbitDensity density{width, height, 0, height, width, height};
+    for (size_t i = 0; i < FractalShark::OrbitDensity::RecentLimit / 2; ++i) {
+        const double offset = double(i) / 512;
+        density.Add(165 + offset, 660 + offset);
+        density.Add(555 + offset, 620 - offset);
+    }
+    std::vector<Color16> pixels;
+    density.Colorize(pixels);
+    SaveOrbitPreview("portrait-1280", pixels, width);
+    CheckTwoReturnTips(pixels, width);
+    const auto top = std::span<const Color16>{pixels}.first(width * (height / 5));
+    ASSERT_TRUE(std::ranges::any_of(top, [](Color16 pixel) { return pixel.r > 30'000; }));
+}
+
+TEST(ReferenceOrbitView_CoincidentReturns)
+{
+    // z^2 - 1 alternates exactly between zero and minus one. Preserve a
+    // count of all visits at each source even after the recent ring wraps.
+    constexpr size_t width = 1920, height = 1080;
+    FractalShark::OrbitDensity density{width, height, -3.75, 2.109375, 7.5, 4.21875};
+    std::optional<size_t> endpoint;
+    const auto addPairs = [&](size_t pairs) {
+        for (size_t i = 0; i < pairs; ++i) {
+            density.Add(0, 0);
+            endpoint = density.Add(-1, 0);
+        }
+    };
+    std::vector<Color16> before, stored;
+    addPairs(256);
+    density.Colorize(before);
+    addPairs(2048 - 256);
+    density.Colorize(stored);
+    SaveOrbitPreview("repeats-1080-stored", stored, width);
+    size_t cells = 0;
+    density.ForEachOccupied([&](size_t x, size_t y, uint64_t count) {
+        ++cells;
+        ASSERT_EQ(count, uint64_t{2048});
+        const auto center = y * width + x;
+        ASSERT_FALSE(SameOrbitPixel(stored[center + 2], FractalShark::OrbitDensity::Background));
+        // Only the center intensity and the label should change. The row
+        // above the ring must distinguish 2,048 from 256 visits.
+        const auto start = center - 36 * width - 80;
+        bool changed = false;
+        for (size_t row = start; row < start + 18 * width; row += width)
+            changed |= !std::equal(
+                before.begin() + row, before.begin() + row + 160, stored.begin() + row, SameOrbitPixel);
+        ASSERT_TRUE(changed);
+    });
+    ASSERT_EQ(cells, size_t{2});
+    ASSERT_TRUE(std::ranges::none_of(stored, IsReturnTip));
+    FractalShark::OrbitProgressInfo info{
+        FractalShark::OrbitProgressBackend::CpuMT9, 64, 4095, 16'045, width, height};
+    info.Activity.Advance(endpoint);
+    FractalShark::OrbitProgressFrame first{info, 0, 0, density};
+    first.Colorize(before);
+    info.Activity.Advance(endpoint);
+    FractalShark::OrbitProgressFrame next{info, 0, 0, density};
+    next.Colorize(stored);
+    ASSERT_FALSE(std::ranges::equal(before, stored, SameOrbitPixel));
+    SaveOrbitPreview("repeats-1080-live", stored, width);
+}
+
+TEST(ReferenceOrbitView_HdrReturnsAndClipping)
+{
+    // All y components underflow when projected. The constant, much
+    // larger x component must not set the scale of the varying axis.
+    constexpr size_t width = 960, height = 540;
+    FractalShark::OrbitDensity density{width, height, -4, 2.25, 8, 4.5};
+    struct Sample {
+        HDRFloat<double> x, y;
+    };
+    for (double y : {-1.5, -1.0, 1.0, 1.5})
+        density.AddSample(Sample{{0, 1.0}, {-3000, y}});
+    const auto frozen = density;
+    std::vector<Color16> pixels;
+    density.Colorize(pixels);
+    SaveOrbitPreview("hdr-540-stored", pixels, width);
+    const auto tip = std::ranges::find_if(pixels, IsReturnTip);
+    ASSERT_TRUE(tip != pixels.end());
+    // A positive imaginary displacement goes up in the magnification.
+    ASSERT_TRUE(size_t(tip - pixels.begin()) / width < height / 3);
+    size_t cells = 0;
+    density.ForEachOccupied([&](size_t, size_t, uint64_t count) {
+        ASSERT_EQ(count, uint64_t{4});
+        ++cells;
+    });
+    ASSERT_EQ(cells, size_t{1});
+    // A whole recent window outside the viewport retires the old lens.
+    // The queued copy still owns its original history and every counter.
+    for (size_t i = 0; i < FractalShark::OrbitDensity::RecentLimit; ++i)
+        ASSERT_FALSE(density.Add(100, 0).has_value());
+    ASSERT_TRUE(frozen.SameCounts(density));
+    std::vector<Color16> after;
+    density.Colorize(after);
+    ASSERT_EQ(
+        std::ranges::count_if(
+            after, [](Color16 p) { return !SameOrbitPixel(p, FractalShark::OrbitDensity::Background); }),
+        1);
+    frozen.Colorize(after);
+    ASSERT_TRUE(std::ranges::equal(pixels, after, SameOrbitPixel));
+}
+
+TEST(ReferenceOrbitView_UnclutteredOverview)
+{
+    constexpr size_t width = 640, height = 400;
+    FractalShark::OrbitDensity density{width, height, 0, height, width, height};
+    const auto expectPlain = [&] {
+        std::vector<Color16> pixels;
+        density.Colorize(pixels);
+        size_t occupied = 0;
+        density.ForEachOccupied([&](size_t, size_t, uint64_t) { ++occupied; });
+        const auto drawn = std::ranges::count_if(pixels, [](Color16 p) {
+            return !SameOrbitPixel(p, FractalShark::OrbitDensity::Background);
+        });
+        ASSERT_EQ(size_t(drawn), occupied);
+    };
+    // Diffuse samples give no dominant groups, even on an empty field.
+    for (size_t i = 0; i < 16; ++i)
+        density.Add(100 + 20 * double(i), 100);
+    expectPlain();
+
+    // A sparse history can still obstruct every available close-up. Keep
+    // the data visible even when there is no space for a readable inset.
+    FractalShark::OrbitDensity blocked{1280, 720, 0, 720, 1280, 720};
+    for (double x : {230.0, 640.0, 1050.0})
+        for (double y : {240.0, 360.0, 480.0})
+            blocked.Add(x, y);
+    for (size_t i = 0; i < FractalShark::OrbitDensity::RecentLimit; ++i)
+        blocked.Add(640 + double(i) * 0.0001, 360);
+    std::vector<Color16> pixels;
+    blocked.Colorize(pixels);
+    ASSERT_TRUE(std::ranges::none_of(pixels, IsReturnTip));
+    // A focused tail after a dense traversal should not cover the earlier plot.
+    for (size_t x = 0; x < width; x += 10)
+        for (size_t y = 1; y < height; y += 10)
+            density.Add(double(x), double(y));
+    for (size_t i = 0; i < FractalShark::OrbitDensity::RecentLimit; ++i)
+        density.Add(320.0 + i * 0.0001, 200);
+    expectPlain();
+}
 
 // Replay the native output of CudaReference_PublishedPrefixes without
 // launching a renderer or calculating another orbit. The first two words
@@ -3860,21 +4265,7 @@ TEST(ReferenceOrbitView_PublishedPrefixes)
             for (const auto &sample : samples)
                 full.AddSample(sample);
             const auto save = [&](std::string_view name, std::span<const Color16> pixels, size_t pitch) {
-                std::vector<unsigned char> rgb;
-                rgb.reserve(3 * pixels.size());
-                for (const auto &pixel : pixels) {
-                    rgb.push_back(static_cast<unsigned char>(pixel.r >> 8));
-                    rgb.push_back(static_cast<unsigned char>(pixel.g >> 8));
-                    rgb.push_back(static_cast<unsigned char>(pixel.b >> 8));
-                }
-                const auto path = folder / std::format("{}-{}-{}.png", stem, height, name);
-                ASSERT_EQ(lodepng::encode(path.string(),
-                                          rgb,
-                                          unsigned(pitch),
-                                          unsigned(pixels.size() / pitch),
-                                          LCT_RGB,
-                                          8),
-                          0u);
+                SaveOrbitPreview(std::format("{}-{}-{}", stem, height, name), pixels, pitch);
             };
             // Replay the real 1024-step output boundaries. At each tick the
             // producer sees the growing prefix. As on a busy display, consume
@@ -3942,7 +4333,7 @@ TEST(ReferenceOrbitView_BatchDensity)
             ASSERT_EQ(info.Height, sink.Height);
             ASSERT_EQ(info.Limit, uint64_t{16'045});
             ASSERT_EQ(info.ActiveLimbs, uint32_t{2304});
-            ASSERT_TRUE(info.Description().find("GPU Direct Paired") != std::string::npos);
+            ASSERT_TRUE(info.Description().find("GPU Direct Convolution") != std::string::npos);
             ASSERT_EQ(info.Completed, calls == 1 ? uint64_t{2} : uint64_t{5});
             uint64_t total = 0;
             density.ForEachOccupied([&](size_t, size_t, uint64_t count) { total += count; });
@@ -3965,7 +4356,7 @@ TEST(ReferenceOrbitView_BatchDensity)
     FractalShark::OrbitProgress progress{sink, start};
     const auto batch = [&](uint64_t done, int ms, bool terminal) {
         progress.Batch(prefix.first(done + 1),
-                       FractalShark::OrbitProgressBackend::DirectPaired,
+                       FractalShark::OrbitProgressBackend::Direct,
                        2304,
                        done,
                        16'045,
@@ -4007,7 +4398,7 @@ TEST(ReferenceOrbitView_BatchDensity)
         sink.Height = height;
         FractalShark::OrbitProgress resized{sink, start};
         resized.Batch(prefix.first(3),
-                      FractalShark::OrbitProgressBackend::DirectPaired,
+                      FractalShark::OrbitProgressBackend::Direct,
                       2304,
                       2,
                       16'045,
@@ -4183,7 +4574,7 @@ TEST(ReferenceOrbitView_PreviewQueue)
         // Both engines publish the same ink for the same visits. Only
         // windows with space for the caption should expose the backend.
         auto direct = frame.Info;
-        direct.Backend = FractalShark::OrbitProgressBackend::DirectPaired;
+        direct.Backend = FractalShark::OrbitProgressBackend::Direct;
         FractalShark::OrbitProgressFrame other{
             direct, 0, 0, FractalShark::OrbitDensity{width, height, -4, 2, 8, 4}};
         std::vector<Color16> alternate(width * height);
@@ -4455,7 +4846,8 @@ TEST(ReferenceOrbitView_QueuedRoundTrip)
     auto enter = pool.EnqueueDisplay(true);
     fractal.EnqueueNavigation("pan", [](Fractal &f) { f.PanByFraction(0.1, 0); }, true);
     fractal.EnqueueNavigation("zoom", [](Fractal &f) { f.ZoomAtCenter(-0.3); }, true);
-    fractal.EnqueueNavigation("resize", [](Fractal &f) { f.ResetDimensions(48, 24, UINT32_MAX); }, true);
+    fractal.EnqueueNavigation(
+        "resize", [](Fractal &f) { f.ResetDimensions(640, 360, UINT32_MAX); }, true);
     auto restore = pool.EnqueueDisplay(false);
     pool.Drain();
     ASSERT_TRUE(source.IsReady() && enter.IsReady() && restore.IsReady());
@@ -4469,7 +4861,7 @@ TEST(ReferenceOrbitView_QueuedRoundTrip)
     ASSERT_TRUE(orbitView.ViewState->Ptz.GetPtX() == HighPrecision{0});
     ASSERT_TRUE(RenderOverlayTestAccess::PopFrame(pool, 4, resized));
     ASSERT_TRUE(resized.ViewState && resized.ViewState->OrbitView);
-    ASSERT_EQ(resized.OutputWidth, size_t{48});
+    ASSERT_EQ(resized.OutputWidth, size_t{640});
     ASSERT_TRUE(RenderOverlayTestAccess::PopFrame(pool, 5, last));
     ASSERT_TRUE(last.ViewState && !last.ViewState->OrbitView && first.ColorData && last.ColorData);
     for (size_t i = 0; i < 32 * 32; ++i) {
@@ -4478,9 +4870,11 @@ TEST(ReferenceOrbitView_QueuedRoundTrip)
         ASSERT_EQ(first.ColorData[i].b, last.ColorData[i].b);
     }
     pool.EnqueueDisplay(true);
+    fractal.EnqueueNavigation(
+        "resize for PNG", [](Fractal &f) { f.ResetDimensions(640, 360, UINT32_MAX); }, true);
     pool.Drain();
     RenderFrame stored{};
-    ASSERT_TRUE(RenderOverlayTestAccess::PopFrame(pool, 6, stored));
+    ASSERT_TRUE(RenderOverlayTestAccess::PopFrame(pool, 7, stored));
     ASSERT_TRUE(stored.ViewState && stored.ViewState->OrbitView && stored.ColorData);
     // Saving the stored orbit must preserve all 16 bits of the displayed
     // image and must not decorate it with live status text or a progress bar.

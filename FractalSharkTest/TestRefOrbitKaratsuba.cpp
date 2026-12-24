@@ -1059,6 +1059,26 @@ TEST(RefOrbitKaratsuba_StartupStorageModes)
         ASSERT_NEAR(static_cast<double>(entry.y), plainSamples[index][1], 1e-15);
         previousIndex = index;
     }
+
+    // The diagnostic view uses just the stored absolute waypoints. Replaying
+    // implicit entries would change both the counts and the magnified trail.
+    FractalShark::ReferenceOrbitView image{compressed->GetGenerationNumber(), 1280, 720};
+    image.Resize(image.Width, image.Height);
+    ASSERT_TRUE(calculator.ProjectOrbit(image));
+    const auto &view = image.View;
+    FractalShark::OrbitDensity expected(image.Width,
+                                        image.Height,
+                                        double(view.GetMinX()),
+                                        double(view.GetMaxY()),
+                                        double(view.GetMaxX() - view.GetMinX()),
+                                        double(view.GetMaxY() - view.GetMinY()));
+    for (size_t i = 0; i < compressed->GetCompressedOrbitSize(); ++i)
+        expected.AddSample(compressed->GetOrbitData()[i]);
+    std::vector<Color16> colors;
+    expected.Colorize(colors);
+    ASSERT_TRUE(std::ranges::equal(image.Colors, colors, [](Color16 a, Color16 b) {
+        return a.r == b.r && a.g == b.g && a.b == b.b && a.a == b.a;
+    }));
 }
 
 TEST(RefOrbitCpuRoundToNearest)
@@ -1712,12 +1732,9 @@ TEST(ReferenceOrbitView_ForceDirectCommands)
     // Invoke the portable command handler directly so the test can verify
     // deferred menu mutations without requiring a GPU or a window.
     for (const auto &[command, expected] :
-         {std::pair{FractalShark::FractalCommand::PerturbationGpuDirectParallel,
-                    RefOrbitCalc::PerturbationAlg::GpuDirectParallel},
-          std::pair{FractalShark::FractalCommand::PerturbationGpuDirectPaired,
-                    RefOrbitCalc::PerturbationAlg::GpuDirectPaired},
-          std::pair{FractalShark::FractalCommand::PerturbationGpuDirectLegacy,
-                    RefOrbitCalc::PerturbationAlg::GpuDirectLegacy},
+         {std::pair{FractalShark::FractalCommand::PerturbationGpuDirect,
+                    RefOrbitCalc::PerturbationAlg::GpuDirect},
+          std::pair{FractalShark::FractalCommand::PerturbationGpu, RefOrbitCalc::PerturbationAlg::GPU},
           std::pair{FractalShark::FractalCommand::PerturbationAuto,
                     RefOrbitCalc::PerturbationAlg::Auto}}) {
         commands.ExecuteCommand(command);

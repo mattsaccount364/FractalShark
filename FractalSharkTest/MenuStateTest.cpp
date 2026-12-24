@@ -159,18 +159,13 @@ TEST(MenuState_OrbitAndNewtonChoices)
     }
     ASSERT_TRUE(orbitMenu && orbitMenu->text == L"Reference Orbit");
     for (const auto &option : FractalShark::RefOrbitBackendPolicy::Catalog()) {
-        if (option.Command == FractalShark::FractalCommand::None)
-            continue;
         const auto *entry = FindMenuNode(orbitMenu->kids, FractalShark::IdmFromCommand(option.Command));
         ASSERT_TRUE(entry &&
                     entry->text == FractalShark::RefOrbitBackendPolicy::MenuLabel(option.Value));
     }
     const auto pixelAlgorithm = state.GetRadioSelection(FractalShark::RadioGroup::RenderAlgorithm);
     for (const auto &[mode, command] :
-         {std::pair{RefOrbitCalc::PerturbationAlg::GpuDirectParallel,
-                    IDM_PERTURBATION_GPU_DIRECT_PARALLEL},
-          std::pair{RefOrbitCalc::PerturbationAlg::GpuDirectPaired, IDM_PERTURBATION_GPU_DIRECT_PAIRED},
-          std::pair{RefOrbitCalc::PerturbationAlg::GpuDirectLegacy, IDM_PERTURBATION_GPU_DIRECT_LEGACY},
+         {std::pair{RefOrbitCalc::PerturbationAlg::GpuDirect, IDM_PERTURBATION_GPU_DIRECT},
           std::pair{RefOrbitCalc::PerturbationAlg::GPU, IDM_PERTURBATION_GPU}}) {
         const auto *node = FindMenuNode(orbitMenu->kids, command);
         ASSERT_TRUE(node && node->checkKind == FractalShark::CheckKind::Radio);

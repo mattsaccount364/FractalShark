@@ -1,17 +1,20 @@
-﻿#pragma once
+#pragma once
 
 // Template method bodies for HpSharkFloat: ToHDRFloat and FromHDRFloat.
 // Included from HpSharkFloat.h after the HpSharkFloat class definition.
 // Do not include this header directly — include HpSharkFloat.h instead.
 
+namespace HpShark {
+
 template <class SharkFloatParams>
 template <class SubType>
-CUDA_CRAP_BOTH HDRFloat<SubType>
+CUDA_CRAP_BOTH FractalShark::HDRFloat<SubType>
 HpSharkFloat<SharkFloatParams>::ToHDRFloat(int32_t extraExp) const
 {
-    static_assert(std::is_same_v<SubType, float> || std::is_same_v<SubType, double> ||
-                      std::is_same_v<SubType, CudaDblflt<dblflt>>,
-                  "ToHDRFloat: SubType must be float, double, or CudaDblflt<dblflt>");
+    static_assert(
+        std::is_same_v<SubType, float> || std::is_same_v<SubType, double> ||
+            std::is_same_v<SubType, FractalShark::CudaDblflt<FractalShark::dblflt>>,
+        "ToHDRFloat: SubType must be float, double, or FractalShark::CudaDblflt<FractalShark::dblflt>");
 
     // CLZ helpers (host/device friendly)
     auto clz32 = [](uint32_t v) -> int {
@@ -36,7 +39,7 @@ HpSharkFloat<SharkFloatParams>::ToHDRFloat(int32_t extraExp) const
 
     // Zero fast-path
     if (hiIdx < 0) {
-        return HDRFloat<SubType>{};
+        return FractalShark::HDRFloat<SubType>{};
     }
 
     // Form a 64-bit "window" from the top two 32-bit limbs.
@@ -52,28 +55,29 @@ HpSharkFloat<SharkFloatParams>::ToHDRFloat(int32_t extraExp) const
     // Combine with any external binary scaling tracked by the caller/type.
     const int32_t finalExp = p + extraExp + Exponent;
 
-    if constexpr (std::is_same_v<SubType, CudaDblflt<dblflt>>) {
-        // Convert via double, then construct HDRFloat<CudaDblflt> from HDRFloat<double>.
-        // The HDRFloat constructor handles double → CudaDblflt conversion.
+    if constexpr (std::is_same_v<SubType, FractalShark::CudaDblflt<FractalShark::dblflt>>) {
+        // Convert via double, then construct FractalShark::HDRFloat<FractalShark::CudaDblflt> from
+        // FractalShark::HDRFloat<double>. The FractalShark::HDRFloat constructor handles double →
+        // FractalShark::CudaDblflt conversion.
         double mant_d = static_cast<double>(window64) / static_cast<double>(1ull << msbInWindow);
         if (IsNegative)
             mant_d = -mant_d;
-        HDRFloat<double> temp(finalExp, mant_d);
+        FractalShark::HDRFloat<double> temp(finalExp, mant_d);
         HdrReduce(temp);
-        return HDRFloat<CudaDblflt<dblflt>>(temp);
+        return FractalShark::HDRFloat<FractalShark::CudaDblflt<FractalShark::dblflt>>(temp);
     } else {
         // Normalize mantissa into [1,2): m = window64 / 2^(msbInWindow)
         SubType mant = SubType(window64) / std::ldexp(SubType(1), msbInWindow);
         if (IsNegative)
             mant = -mant;
 
-        HDRFloat<SubType> out(finalExp, mant);
+        FractalShark::HDRFloat<SubType> out(finalExp, mant);
         HdrReduce(out);
         return out;
     }
 }
 
-// Build an HpSharkFloat<Params> from HDRFloat<SubType> (SubType = double or float).
+// Build an HpSharkFloat<Params> from FractalShark::HDRFloat<SubType> (SubType = double or float).
 // Strategy:
 //   1) Reduce HDR so mantissa ∈ [1,2); get its (unbiased) exp.
 //   2) Put the MSB at the very top of the highest limb: hiIdx = N-1, msb32 = 31.
@@ -87,7 +91,7 @@ HpSharkFloat<SharkFloatParams>::ToHDRFloat(int32_t extraExp) const
 template <class SharkFloatParams>
 template <class SubType>
 void
-HpSharkFloat<SharkFloatParams>::FromHDRFloat(const HDRFloat<SubType> &h)
+HpSharkFloat<SharkFloatParams>::FromHDRFloat(const FractalShark::HDRFloat<SubType> &h)
 {
     static_assert(std::is_same<SubType, double>::value || std::is_same<SubType, float>::value,
                   "FromHDRFloat: SubType must be double or float");
@@ -147,3 +151,5 @@ HpSharkFloat<SharkFloatParams>::FromHDRFloat(const HDRFloat<SubType> &h)
 
     SetNegative(neg);
 }
+
+} // namespace HpShark

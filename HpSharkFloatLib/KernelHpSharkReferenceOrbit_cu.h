@@ -1095,7 +1095,7 @@ CheckCuda(cudaError_t result, const char *SharkRestrict operation)
         return;
     std::ostringstream message;
     message << operation << " failed: " << cudaGetErrorString(result);
-    throw FractalSharkSeriousException(message.str());
+    throw FractalShark::FractalSharkSeriousException(message.str());
 }
 
 inline void
@@ -1108,7 +1108,7 @@ CheckLaunch(cudaError_t result,
     std::ostringstream message;
     message << "cudaLaunchCooperativeKernel(" << kernelName << ") failed: " << cudaGetErrorString(result)
             << " | blocks=" << resolved.NumBlocks << " threads=" << resolved.ThreadsPerBlock;
-    throw FractalSharkSeriousException(message.str());
+    throw FractalShark::FractalSharkSeriousException(message.str());
 }
 
 } // namespace ReferenceLaunchDetail
@@ -1195,7 +1195,7 @@ ComputeHpSharkReferenceGpuLoop(const HpShark::LaunchParams &launchParams,
                 << (staticSharedMemory + SharedMemory48KiB) << " bytes of shared memory including "
                 << staticSharedMemory << " bytes of static storage, but device " << device
                 << " supports at most " << maxSharedMemoryPerBlock << " bytes";
-        throw FractalSharkSeriousException(message.str());
+        throw FractalShark::FractalSharkSeriousException(message.str());
     }
 
     const cudaError_t attribute = cudaFuncSetAttribute(HpSharkReferenceGpuLoop<SharkFloatParams>,
@@ -1225,7 +1225,7 @@ ComputeHpSharkReferenceGpuLoop(const HpShark::LaunchParams &launchParams,
                     << resolved.NumBlocks << " threads=" << resolved.ThreadsPerBlock
                     << " (threads must be a warp multiple from 32 through the device maximum of "
                     << maxThreadsPerBlock << ")";
-            throw FractalSharkSeriousException(message.str());
+            throw FractalShark::FractalSharkSeriousException(message.str());
         }
     }
 

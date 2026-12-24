@@ -13,7 +13,7 @@ namespace HpShark::NTT {
 template <class SharkFloatParams>
 void
 InvokeHpSharkReferenceKernelCorrectness(const HpShark::LaunchParams &launchParams,
-                                        BenchmarkTimer &timer,
+                                        FractalShark::BenchmarkTimer &timer,
                                         HpSharkReferenceResults<SharkFloatParams> &results,
                                         DebugGpuCombo *debugResults)
 {
@@ -25,7 +25,7 @@ InvokeHpSharkReferenceKernelCorrectness(const HpShark::LaunchParams &launchParam
 template <class SharkFloatParams>
 void
 InvokeHpSharkReferenceKernelCorrectness(const HpShark::LaunchParams &launchParams,
-                                        BenchmarkTimer &timer,
+                                        FractalShark::BenchmarkTimer &timer,
                                         HpSharkReferenceResults<SharkFloatParams> &results,
                                         DebugGpuCombo *debugResults,
                                         ReferencePreparedTables<SharkFloatParams> &preparedTables)
@@ -54,11 +54,11 @@ InvokeHpSharkReferenceKernelCorrectness(const HpShark::LaunchParams &launchParam
         std::ostringstream message;
         message << "cudaMemcpy(reference correctness input H2D) failed: "
                 << cudaGetErrorString(copyResult) << " (code " << static_cast<int>(copyResult) << ')';
-        throw FractalSharkSeriousException(message.str());
+        throw FractalShark::FractalSharkSeriousException(message.str());
     }
 
     {
-        ScopedBenchmarkStopper stopper{timer};
+        FractalShark::ScopedBenchmarkStopper stopper{timer};
         session.InvokeChunk(1);
     }
 
@@ -96,12 +96,12 @@ InvokeHpSharkReferenceKernelCorrectness(const HpShark::LaunchParams &launchParam
 #define ExplicitlyInstantiate(SharkFloatParams)                                                         \
     template void InvokeHpSharkReferenceKernelCorrectness<SharkFloatParams>(                            \
         const HpShark::LaunchParams &,                                                                  \
-        BenchmarkTimer &,                                                                               \
+        FractalShark::BenchmarkTimer &,                                                                 \
         HpSharkReferenceResults<SharkFloatParams> &,                                                    \
         DebugGpuCombo *);                                                                               \
     template void InvokeHpSharkReferenceKernelCorrectness<SharkFloatParams>(                            \
         const HpShark::LaunchParams &,                                                                  \
-        BenchmarkTimer &,                                                                               \
+        FractalShark::BenchmarkTimer &,                                                                 \
         HpSharkReferenceResults<SharkFloatParams> &,                                                    \
         DebugGpuCombo *,                                                                                \
         ReferencePreparedTables<SharkFloatParams> &);

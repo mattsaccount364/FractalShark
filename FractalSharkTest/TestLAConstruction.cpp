@@ -25,6 +25,8 @@
 #include <thread>
 #include <vector>
 
+namespace FractalShark::Tests {
+
 TEST(RenderDetailsDimensions)
 {
     Fractal fractal(320, 200, nullptr, false, UINT64_MAX, true, GpuMode::Disabled);
@@ -3724,3 +3726,5 @@ TEST(LAv3_QuadraticDynamics)
     ASSERT_TRUE(gain.Choose() && !tie.Choose() && !slow.Choose() && !unsafe.Choose() &&
                 !overflow.Choose());
 }
+
+} // namespace FractalShark::Tests

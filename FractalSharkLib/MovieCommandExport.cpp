@@ -26,7 +26,7 @@ constexpr uint64_t MovieWideIterations = 8192;
 std::string
 PathUtf8(const std::filesystem::path &path)
 {
-    return Environment::WideToUtf8(Environment::FromFsPath(path));
+    return FractalShark::Platform::WideToUtf8(FractalShark::Platform::FromFsPath(path));
 }
 
 std::string
@@ -348,7 +348,7 @@ SaveMovieConfiguration(const MovieCommandExport &output, std::string_view config
         }
     } cleanup{output};
     const auto write = [](const std::filesystem::path &path, std::string_view text) {
-        const auto result = SaveFileTransaction::Write(Environment::FromFsPath(path),
+        const auto result = SaveFileTransaction::Write(FractalShark::Platform::FromFsPath(path),
                                                        SaveOverwritePolicy::SkipExisting,
                                                        [text](std::ostream &stream) { stream << text; });
         if (!result.Succeeded() || result.Outcome != SaveOutcome::Written) {
@@ -392,16 +392,26 @@ CopyMovieCommandToClipboard(const MovieCommandExport &output)
     // The INI is already published. Clipboard ownership can fail (or the Linux
     // provider can throw); preserve the manual-copy recovery path in either case.
     try {
-        if (Environment::SetClipboardText(output.Command)) {
+        if (FractalShark::Platform::SetClipboardText(output.Command)) {
             return true;
         }
     } catch (const std::exception &exception) {
-        FractalSharkLog::WriteException(
+        FractalShark::Log::WriteException(
             "Could not copy zoom movie command", exception, __FILE__, __LINE__);
         return false;
     }
-    FractalSharkLog::Write("Could not copy zoom movie command to clipboard", __FILE__, __LINE__);
+    FractalShark::Log::Write("Could not copy zoom movie command to clipboard", __FILE__, __LINE__);
     return false;
 }
 
+std::string
+ExportMovieCommand(const std::filesystem::path &configurationPath,
+                   const std::filesystem::path &cli,
+                   MovieCommandShell shell,
+                   std::string_view configuration)
+{
+    const auto output = BuildMovieCommandExport(configurationPath, cli, shell);
+    SaveMovieConfiguration(output, configuration);
+    return DescribeMovieCommandExport(output, CopyMovieCommandToClipboard(output));
+}
 } // namespace FractalShark

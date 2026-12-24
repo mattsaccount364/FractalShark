@@ -8,6 +8,8 @@
 #include "DebugChecksum.h"
 #include "HpSharkFloat.h"
 
+namespace HpShark {
+
 template <class SharkFloatParams> struct DebugMultiplyCountHost {
     DebugMultiplyCountHost() : multiplyCount{} {}
 
@@ -346,3 +348,5 @@ EraseAllDebugStates(DebugHostCombo<SharkFloatParams> &debugCombo)
                                  DebugStateHost<SharkFloatParams>{});
     }
 }
+
+} // namespace HpShark

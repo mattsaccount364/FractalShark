@@ -282,7 +282,7 @@ Scan(const mpf_complex &candidate,
         // Both sides use the same scale. Their bit lengths separate a near
         // miss from a failed trajectory without converting to machine floats.
         if (!retained)
-            FractalSharkLog::LogLine(__FILE__, __LINE__)
+            FractalShark::Log::LogLine(__FILE__, __LINE__)
                 << "Newton correction outside certificate period=" << period << " goal=" << goal
                 << " residualBits=" << mpz_sizeinbase(residual, 2)
                 << " allowedBits=" << mpz_sizeinbase(lower, 2)

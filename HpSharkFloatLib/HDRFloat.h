@@ -28,6 +28,8 @@
 #error "Please provide a definition for MY_ALIGN macro for your host compiler!"
 #endif
 
+namespace FractalShark {
+
 template <class T> class HDRFloatComplex;
 
 template <class T> class FloatComplex;
@@ -291,7 +293,7 @@ public:
     // constexpr explicit HDRFloat(const mpf_t &other) {
     //     double mantissa;
 
-    //    Base::exp = static_cast<TExp>(mpf_get_2exp_d(&mantissa, other));
+    //    Base::exp = static_cast<TExp>(FractalShark::Platform::MantissaExponent(&mantissa, other));
     //    Base::mantissa = static_cast<T>(mantissa);
     //}
 #endif
@@ -379,14 +381,16 @@ public:
             long temp_exp;
             double tempMantissa;
 
-            temp_exp = static_cast<int32_t>(mpf_get_2exp_d(&tempMantissa, number));
+            temp_exp =
+                static_cast<int32_t>(FractalShark::Platform::MantissaExponent(&tempMantissa, number));
             Base::mantissa.d.head = (float)tempMantissa;
             Base::mantissa.d.tail = (float)((double)tempMantissa - (double)Base::mantissa.d.head);
             Base::exp = (TExp)temp_exp;
         } else {
             long temp_exp;
             double tempMantissa;
-            temp_exp = static_cast<int32_t>(mpf_get_2exp_d(&tempMantissa, number));
+            temp_exp =
+                static_cast<int32_t>(FractalShark::Platform::MantissaExponent(&tempMantissa, number));
             Base::mantissa = (T)tempMantissa;
             Base::exp = (TExp)temp_exp;
         }
@@ -1804,3 +1808,5 @@ requires(std::is_same_v<std::remove_cv_t<T>, float> || std::is_same_v<std::remov
     return std::ldexp(x, e);
 #endif
 }
+
+} // namespace FractalShark

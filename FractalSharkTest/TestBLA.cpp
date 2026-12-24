@@ -8,6 +8,8 @@
 // getNewA: A_new = y.A * x.A (complex multiply)
 // getNewB: B_new = y.A * x.B + y.B (complex multiply + add)
 
+namespace FractalShark::Tests {
+
 using BLAd = BLA<double>;
 
 // ---------------------------------------------------------------------------
@@ -297,3 +299,5 @@ TEST(BLA_OrbitLoopDirectComparison)
     ASSERT_NEAR(dz_bla_re, dz_direct_re, 1e-10);
     ASSERT_NEAR(dz_bla_im, dz_direct_im, 1e-10);
 }
+
+} // namespace FractalShark::Tests

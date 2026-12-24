@@ -10,8 +10,12 @@
 #include <string>
 #include <string_view>
 
+namespace FractalShark {
+
 class Fractal;
 class RenderAlgorithm;
+
+} // namespace FractalShark
 
 namespace FractalShark {
 

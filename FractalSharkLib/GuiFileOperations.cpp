@@ -45,12 +45,7 @@ std::string
 MakeTimestampedOutputStem()
 {
     std::time_t now = std::time(nullptr);
-    std::tm localTime{};
-#ifdef _MSC_VER
-    localtime_s(&localTime, &now);
-#else
-    localtime_r(&now, &localTime);
-#endif
+    const auto localTime = Platform::LocalTime(now);
 
     char buffer[64];
     std::snprintf(buffer,

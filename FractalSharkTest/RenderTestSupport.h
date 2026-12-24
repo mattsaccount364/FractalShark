@@ -6,7 +6,11 @@
 #include <string>
 #include <string_view>
 
+namespace FractalShark {
 class Fractal;
+}
+
+namespace FractalShark::Tests {
 
 namespace RenderTests {
 std::string Profile();
@@ -28,3 +32,5 @@ private:
     std::filesystem::path m_Previous;
 };
 } // namespace RenderTests
+
+} // namespace FractalShark::Tests

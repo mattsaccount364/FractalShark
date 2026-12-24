@@ -24,7 +24,7 @@
 #include <thread>
 #include <utility>
 
-namespace FractalSharkCli {
+namespace FractalShark::Cli {
 namespace {
 constexpr std::string_view MovieFormat = "FractalSharkNativeMovie3";
 constexpr auto MovieStateName = "movie-state.ini";
@@ -80,7 +80,7 @@ ParseMovieDecimal(const std::string &text, const char *key, double minimum, doub
 std::string
 MoviePathUtf8(const std::filesystem::path &path)
 {
-    return Environment::WideToUtf8(Environment::FromFsPath(path));
+    return FractalShark::Platform::WideToUtf8(FractalShark::Platform::FromFsPath(path));
 }
 
 std::filesystem::path
@@ -89,7 +89,8 @@ ResolveVideoOutput(const std::string &value)
     if (value.find('\0') != std::string::npos || value.find_first_of("\r\n") != std::string::npos) {
         throw FractalSharkSeriousException("Invalid movie video-output path");
     }
-    const std::filesystem::path path = Environment::ToFsPath(Environment::Utf8ToWide(value));
+    const std::filesystem::path path =
+        FractalShark::Platform::ToFsPath(FractalShark::Platform::Utf8ToWide(value));
     const auto extension = MoviePathUtf8(path.extension());
     if (!path.is_absolute() ||
         (extension != ".ts" && extension != ".TS" && extension != ".Ts" && extension != ".tS")) {
@@ -370,11 +371,11 @@ public:
             CheckLocked();
         } catch (const std::exception &exception) {
             m_Succeeded = false;
-            FractalSharkLog::WriteException(
+            FractalShark::Log::WriteException(
                 "Could not persist movie state", exception, __FILE__, __LINE__);
         }
         const auto total = Elapsed();
-        FractalSharkLog::LogLine(__FILE__, __LINE__)
+        FractalShark::Log::LogLine(__FILE__, __LINE__)
             << "Movie active wall time: total_seconds=" << static_cast<double>(total) / 1000
             << " session_seconds=" << static_cast<double>(total - m_PreviousMilliseconds) / 1000;
         return m_Succeeded;
@@ -479,7 +480,7 @@ WriteMovieText(const std::filesystem::path &path, const std::string &text)
     if (!output) {
         throw FractalSharkSeriousException("Cannot write movie job file: " + path.string());
     }
-    Environment::PublishMovieFile(temporary, path, true);
+    FractalShark::Platform::PublishMovieFile(temporary, path, true);
 }
 
 MovieConfig
@@ -513,12 +514,38 @@ MovieConfig::Load(const std::filesystem::path &path)
                                       "video-vbv-buffer-ms",
                                       "video-vbv-initial-ms",
                                       "video-output"};
+    std::set<std::string> names;
+    std::string name;
+    std::map<std::string, std::string> fields;
+    const auto finishKeyframe = [&] {
+        if (!name.empty()) {
+            config.Keyframes.push_back(ResolveKeyframe(name, fields, path.parent_path()));
+            fields.clear();
+        }
+    };
+    bool movieSection = false;
     while (std::getline(input, line)) {
         if (line.starts_with("\xef\xbb\xbf")) {
             line.erase(0, 3);
         }
         line = Trim(line);
-        if (line.empty() || line.front() == '#' || line.front() == ';' || line == "[movie]") {
+        if (line.empty() || line.front() == '#' || line.front() == ';') {
+            continue;
+        }
+        if (line == "[movie]") {
+            if (movieSection || !name.empty())
+                throw FractalSharkSeriousException("Repeated or misplaced [movie]");
+            movieSection = true;
+            continue;
+        }
+        constexpr std::string_view prefix = "[keyframe ";
+        if (line.starts_with(prefix) && line.ends_with(']')) {
+            finishKeyframe();
+            name = Trim(std::string_view(line).substr(prefix.size(), line.size() - prefix.size() - 1));
+            if (name.empty() || name.find_first_of("[]") != std::string::npos ||
+                !names.insert(name).second) {
+                throw FractalSharkSeriousException("Invalid or duplicate movie keyframe name");
+            }
             continue;
         }
         const auto separator = line.find('=');
@@ -527,8 +554,27 @@ MovieConfig::Load(const std::filesystem::path &path)
         }
         auto key = Trim(std::string_view(line).substr(0, separator));
         auto value = Trim(std::string_view(line).substr(separator + 1));
+        if (!name.empty()) {
+            if (value.empty() || !fields.emplace(key, value).second)
+                throw FractalSharkSeriousException("Empty or duplicate keyframe option: " + key);
+            continue;
+        }
         if (!known.contains(key) || value.empty() || !config.Values.emplace(key, value).second) {
             throw FractalSharkSeriousException("Unknown, empty, or duplicate movie option: " + key);
+        }
+    }
+    finishKeyframe();
+    if (!config.Keyframes.empty()) {
+        for (const auto *key : {"center-x",
+                                "center-y",
+                                "zoom",
+                                "iterations",
+                                "render-order",
+                                "wide-iterations",
+                                "la-slope-ratio"}) {
+            if (config.Values.contains(key))
+                throw FractalSharkSeriousException(std::string("Single-target option with keyframes: ") +
+                                                   key);
         }
     }
     if (config.Values.contains("render-order")) {
@@ -602,41 +648,49 @@ MovieConfig::Load(const std::filesystem::path &path)
     } else if (config.Values.contains("video-cq")) {
         throw FractalSharkSeriousException("Movie quality override does not match its video profile");
     }
-    config.Values.try_emplace("render-order", FractalShark::MovieRenderOrders.front());
-    const std::array required{"center-x", "center-y", "zoom", "iterations"};
-    for (const auto *key : required) {
-        if (!config.Values.contains(key)) {
-            throw FractalSharkSeriousException(std::string("Missing movie option: ") + key);
+    if (config.Keyframes.empty()) {
+        config.Values.try_emplace("render-order", FractalShark::MovieRenderOrders.front());
+        const std::array required{"center-x", "center-y", "zoom", "iterations"};
+        for (const auto *key : required) {
+            if (!config.Values.contains(key)) {
+                throw FractalSharkSeriousException(std::string("Missing movie option: ") + key);
+            }
         }
-    }
-    const auto targetIterations = ParseUnsigned(config.Values.at("iterations"), "iterations");
-    if (targetIterations > static_cast<uint64_t>(INT64_MAX - 1)) {
-        throw FractalSharkSeriousException("Movie iterations exceed the renderer limit");
-    }
-    if (config.Values.contains("wide-iterations")) {
-        config.WideIterations = ParseUnsigned(config.Values.at("wide-iterations"), "wide-iterations");
-    }
-    config.WideIterations = std::min(config.WideIterations, targetIterations);
-    if (config.Values.contains("la-slope-ratio")) {
-        const auto &value = config.Values.at("la-slope-ratio");
-        const auto parsed =
-            std::from_chars(value.data(), value.data() + value.size(), config.SlopeRatio);
-        if (parsed.ec != std::errc{} || parsed.ptr != value.data() + value.size()) {
-            throw FractalSharkSeriousException("Invalid movie la-slope-ratio");
+        const auto targetIterations = ParseUnsigned(config.Values.at("iterations"), "iterations");
+        if (targetIterations > static_cast<uint64_t>(INT64_MAX - 1)) {
+            throw FractalSharkSeriousException("Movie iterations exceed the renderer limit");
         }
-    }
-    if (!std::isfinite(config.SlopeRatio) || config.SlopeRatio < 1) {
-        throw FractalSharkSeriousException("Movie la-slope-ratio must be finite and at least one");
+        if (config.Values.contains("wide-iterations")) {
+            config.WideIterations =
+                ParseUnsigned(config.Values.at("wide-iterations"), "wide-iterations");
+        }
+        config.WideIterations = std::min(config.WideIterations, targetIterations);
+        if (config.Values.contains("la-slope-ratio")) {
+            const auto &value = config.Values.at("la-slope-ratio");
+            const auto parsed =
+                std::from_chars(value.data(), value.data() + value.size(), config.SlopeRatio);
+            if (parsed.ec != std::errc{} || parsed.ptr != value.data() + value.size()) {
+                throw FractalSharkSeriousException("Invalid movie la-slope-ratio");
+            }
+        }
+        if (!std::isfinite(config.SlopeRatio) || config.SlopeRatio < 1) {
+            throw FractalSharkSeriousException("Movie la-slope-ratio must be finite and at least one");
+        }
     }
     // Materialize movie defaults in the immutable snapshot. A resumed job must
     // not inherit different defaults from a later executable.
     config.Values.try_emplace("zoom-per-frame", FractalShark::MovieDefaultZoomPerFrame);
     config.Values["video-gop-frames"] = std::to_string(video.GopFrames);
     config.Values["video-fps"] = std::to_string(video.Fps);
-    config.Values["wide-iterations"] = std::to_string(config.WideIterations);
-    std::ostringstream ratio;
-    ratio << std::setprecision(std::numeric_limits<double>::max_digits10) << config.SlopeRatio;
-    config.Values["la-slope-ratio"] = ratio.str();
+    if (config.Keyframes.empty()) {
+        config.Values["wide-iterations"] = std::to_string(config.WideIterations);
+        std::ostringstream ratio;
+        ratio << std::setprecision(std::numeric_limits<double>::max_digits10) << config.SlopeRatio;
+        config.Values["la-slope-ratio"] = ratio.str();
+    } else {
+        // Reject invalid schedules before creating an immutable job snapshot.
+        static_cast<void>(MoviePath(config));
+    }
     config.Values.try_emplace("width", "1024");
     config.Values.try_emplace("height", "768");
     constexpr auto peakOption = "video-max-bitrate-mbps";
@@ -695,20 +749,6 @@ MovieConfig::Load(const std::filesystem::path &path)
     }
     return config;
 }
-std::vector<std::string>
-MovieConfig::RenderArguments() const
-{
-    std::vector<std::string> arguments;
-    for (const auto &[key, value] : Values) {
-        if (key == "zoom-per-frame" || key == "wide-iterations" || key == "la-slope-ratio" ||
-            key.starts_with("video-") || key == "render-order") {
-            continue;
-        }
-        arguments.push_back("--" + key);
-        arguments.push_back(value);
-    }
-    return arguments;
-}
 std::string
 MovieConfig::Serialize(bool includeComments) const
 {
@@ -718,6 +758,12 @@ MovieConfig::Serialize(bool includeComments) const
             result += FractalShark::MovieIniComments(key);
         }
         result += key + "=" + value + "\n";
+    }
+    for (const auto &view : Keyframes) {
+        result += "\n[keyframe " + view.Name + "]\ncenter-x=" + view.X + "\ncenter-y=" + view.Y +
+                  "\nzoom=" + view.Zoom + "\niterations=" + std::to_string(view.Iterations) + "\n";
+        if (view.Frames)
+            result += "frames=" + std::to_string(*view.Frames) + "\n";
     }
     return result;
 }
@@ -734,7 +780,7 @@ MovieSchedule::Log2(const HighPrecision &value)
         return std::log1p(static_cast<long double>(mpf_get_d(delta.backend()))) / std::log(2.0L);
     }
     double mantissa;
-    const auto exponent = mpf_get_2exp_d(&mantissa, value.backend());
+    const auto exponent = FractalShark::Platform::MantissaExponent(&mantissa, value.backend());
     return static_cast<long double>(exponent) + std::log2(static_cast<long double>(mantissa));
 }
 MovieSchedule::MovieSchedule(const HighPrecision &targetZoom,
@@ -878,6 +924,10 @@ MovieJob::MovieJob(const std::filesystem::path &directory, const std::filesystem
     const auto snapshot = m_Directory / "movie.ini";
     if (std::filesystem::exists(snapshot)) {
         m_Config = MovieConfig::Load(snapshot);
+        if (!existing && !m_Config.Keyframes.empty()) {
+            // The initial INI can also be supplied directly inside the new job.
+            WriteMovieText(snapshot, m_Config.Serialize(true));
+        }
         if (!configuration.empty()) {
             auto candidate = MovieConfig::Load(configuration);
             MaterializeMovieOutputDefaults(candidate, m_Directory, &m_Config);
@@ -1007,7 +1057,7 @@ MovieJob::StagingVideoPath() const
             std::filesystem::exists(std::filesystem::symlink_status(m_VideoOutput))) {
             throw FractalSharkSeriousException("Cannot reserve movie staging path for this output");
         }
-        partial = Environment::ReserveMoviePartialFile(m_VideoOutput.parent_path());
+        partial = FractalShark::Platform::ReserveMoviePartialFile(m_VideoOutput.parent_path());
         checkpoint.Staging = MovieStaging{partial.filename().string(), owner};
         return true;
     });
@@ -1142,4 +1192,4 @@ ReadMovieRgb8(const std::filesystem::path &path, unsigned width, unsigned height
     }
     return result;
 }
-} // namespace FractalSharkCli
+} // namespace FractalShark::Cli

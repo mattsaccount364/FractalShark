@@ -15,6 +15,8 @@
 #include <cctype>
 #include <string_view>
 
+namespace FractalShark {
+
 bool
 OpenGlContext::IsKnownSoftwareRendererName(std::string_view rendererName)
 {
@@ -36,13 +38,13 @@ OpenGlContext::IsKnownSoftwareRendererName(std::string_view rendererName)
 
 OpenGlContext::OpenGlContext(void *nativeWindow)
     : m_NativeWindow(nativeWindow),
-      m_NativeContext(std::make_unique<Environment::NativeOpenGLContext>(nativeWindow))
+      m_NativeContext(std::make_unique<FractalShark::Platform::NativeOpenGLContext>(nativeWindow))
 {
     if (!m_NativeContext || !m_NativeContext->IsValid())
         return;
 
     if (!MakeCurrent()) {
-        FractalSharkLog::LogLine(__FILE__, __LINE__)
+        FractalShark::Log::LogLine(__FILE__, __LINE__)
             << "OpenGlContext: MakeCurrent failed after native context creation";
         return;
     }
@@ -164,3 +166,5 @@ OpenGlContext::DrawGlBox(bool swapBuffers)
         SwapBuffers();
     }
 }
+
+} // namespace FractalShark

@@ -10,7 +10,11 @@
 #include <utility>
 #include <vector>
 
+namespace FractalShark {
+
 class Fractal;
+
+} // namespace FractalShark
 
 namespace FractalShark {
 

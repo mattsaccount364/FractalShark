@@ -4,6 +4,8 @@
 #include <cstdint>
 #include <limits>
 
+namespace FractalShark {
+
 namespace Png {
 // Checked byte arithmetic is also used by tests of large images without allocating
 // them. PNG dimensions are limited to 2^31-1; RGB16 uses six bytes per pixel.
@@ -21,3 +23,5 @@ Rgb16ByteCount(size_t width, size_t height, size_t &bytes)
     return true;
 }
 } // namespace Png
+
+} // namespace FractalShark

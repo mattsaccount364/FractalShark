@@ -9,6 +9,8 @@
 
 // Test-only CUDA adapters compiled directly into FractalSharkCudaTest. They expose shared
 // production routines to controlled inputs and download intermediate results for assertions.
+namespace FractalShark::Tests {
+
 namespace PngTestSupport {
 cudaError_t
 LaunchFilterScanlines(const unsigned char *deviceRaw,
@@ -210,3 +212,5 @@ EncodeCodeLengthRuns(const unsigned *deviceLengths,
 }
 
 } // namespace PngTestSupport
+
+} // namespace FractalShark::Tests

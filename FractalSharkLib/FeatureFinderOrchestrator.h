@@ -6,6 +6,8 @@
 #include <memory>
 #include <vector>
 
+namespace FractalShark {
+
 class Fractal;
 class FeatureSummary;
 
@@ -80,3 +82,5 @@ private:
     std::vector<std::unique_ptr<FeatureSummary>> m_FeatureSummaries;
     NRInnerLoopBackend m_NRInnerLoopBackend = NRInnerLoopBackend::Auto;
 };
+
+} // namespace FractalShark

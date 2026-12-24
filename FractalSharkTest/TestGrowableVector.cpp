@@ -1,3 +1,4 @@
+#include "NativeTestSupport.h"
 #include "TestFramework.h"
 
 #include "Environment.h"
@@ -12,57 +13,24 @@
 #include <new>
 #include <string>
 
-#ifndef _WIN32
-#include <sys/mman.h>
-#include <sys/stat.h>
-#include <unistd.h>
-#endif
+namespace FractalShark::Tests {
 
-namespace {
-
-// Deterministic temp path helper. Uses Environment::TempDirectoryPath (which
+// Deterministic temp path helper. Uses FractalShark::Platform::TempDirectoryPath (which
 // wraps %TEMP% on Windows and $TMPDIR/"/tmp/" on Linux) plus the current
 // process id to keep concurrent test runs isolated.
 std::wstring
-MakeTempPath(const char *stem)
+MakeVectorTestPath(const char *stem)
 {
-    std::wstring path = Environment::TempDirectoryPath();
+    std::wstring path = FractalShark::Platform::TempDirectoryPath();
     path += L"fractalshark_test_";
     while (*stem) {
         path.push_back(static_cast<wchar_t>(*stem++));
     }
     path += L"_";
-    path += std::to_wstring(Environment::CurrentProcessId());
+    path += std::to_wstring(FractalShark::Platform::CurrentProcessId());
     path += L".bin";
     return path;
 }
-
-#ifndef _WIN32
-std::string
-WideAsciiToNarrow(const std::wstring &path)
-{
-    std::string result;
-    result.reserve(path.size());
-    for (wchar_t ch : path) {
-        result.push_back(static_cast<char>(ch));
-    }
-    return result;
-}
-
-uint64_t
-AllocatedBytesForPath(const std::wstring &path)
-{
-    struct stat st{};
-    const std::string narrowPath = WideAsciiToNarrow(path);
-    if (stat(narrowPath.c_str(), &st) != 0) {
-        return UINT64_MAX;
-    }
-
-    return static_cast<uint64_t>(st.st_blocks) * 512u;
-}
-#endif
-
-} // namespace
 
 // ---------------------------------------------------------------------------
 // Anonymous pointer stability: committing additional pages via
@@ -119,8 +87,8 @@ TEST(GrowableVector_LargeAnonymousReserve)
 // ---------------------------------------------------------------------------
 TEST(GrowableVector_FileBackedRoundtrip)
 {
-    const std::wstring path = MakeTempPath("roundtrip");
-    Environment::FileDelete(path.c_str());
+    const std::wstring path = MakeVectorTestPath("roundtrip");
+    FractalShark::Platform::FileDelete(path.c_str());
 
     constexpr size_t Count = 64;
 
@@ -136,7 +104,7 @@ TEST(GrowableVector_FileBackedRoundtrip)
     } // destructor flushes + closes
 
     // File should exist and be exactly Count * sizeof(uint32_t) bytes.
-    auto onDiskSize = Environment::FileSizeBytes(path.c_str());
+    auto onDiskSize = FractalShark::Platform::FileSizeBytes(path.c_str());
     ASSERT_TRUE(onDiskSize.has_value());
     ASSERT_EQ(static_cast<size_t>(*onDiskSize), Count * sizeof(uint32_t));
 
@@ -149,7 +117,7 @@ TEST(GrowableVector_FileBackedRoundtrip)
         }
     }
 
-    Environment::FileDelete(path.c_str());
+    FractalShark::Platform::FileDelete(path.c_str());
 }
 
 // ---------------------------------------------------------------------------
@@ -158,8 +126,8 @@ TEST(GrowableVector_FileBackedRoundtrip)
 // ---------------------------------------------------------------------------
 TEST(GrowableVector_TemporaryMappedPointerStability)
 {
-    const std::wstring path = MakeTempPath("temporary_sparse");
-    Environment::FileDelete(path.c_str());
+    const std::wstring path = MakeVectorTestPath("temporary_sparse");
+    FractalShark::Platform::FileDelete(path.c_str());
 
     constexpr size_t ReserveBytes = 128ull * 1024ull * 1024ull;
     GrowableVector<uint8_t> vec(AddPointOptions::EnableWithoutSave, path.c_str(), ReserveBytes);
@@ -176,83 +144,9 @@ TEST(GrowableVector_TemporaryMappedPointerStability)
     ASSERT_EQ(vec[0], static_cast<uint8_t>(0x5A));
     ASSERT_EQ(vec[(ReserveBytes / 2) - 1], static_cast<uint8_t>(0xA5));
 
-#ifdef _WIN32
-    ASSERT_TRUE(Environment::FileSizeBytes(path.c_str()).has_value());
-#else
-    ASSERT_FALSE(Environment::FileSizeBytes(path.c_str()).has_value());
-#endif
+    CheckTemporaryBacking(path);
 }
 
-#ifndef _WIN32
-// Use the process working directory, which may be a Windows-mounted
-// filesystem under WSL. The heap uses exactly this unnamed temporary
-// path before main. The descriptor must still refer to the live mapping
-// when a different filesystem was needed to reserve the sparse view.
-TEST(GrowableVector_UnnamedTemporaryBacking)
-{
-    constexpr size_t viewBytes = 8 * 1024 * 1024;
-    GrowableVector<uint8_t> vec(AddPointOptions::EnableWithoutSave, L"", viewBytes);
-    vec.MutableResize(4096);
-    const auto fd = static_cast<int>(vec.GetFileHandleForDiagnostics());
-    struct stat info{};
-    ASSERT_EQ(fstat(fd, &info), 0);
-    ASSERT_TRUE(S_ISREG(info.st_mode));
-    ASSERT_EQ(static_cast<size_t>(info.st_size), viewBytes);
-    ASSERT_FALSE(Environment::FileSizeBytes(vec.GetFilenameForDiagnostics()).has_value());
-
-    auto *data = vec.GetData();
-    ASSERT_TRUE(data != nullptr);
-    vec.MutableResize(viewBytes);
-    ASSERT_TRUE(vec.GetData() == data);
-    vec[viewBytes - 1] = 0xA5;
-    uint8_t value{};
-    ASSERT_EQ(pread(fd, &value, sizeof(value), static_cast<off_t>(viewBytes - 1)), ssize_t{1});
-    ASSERT_EQ(value, uint8_t{0xA5});
-}
-#endif
-
-// ---------------------------------------------------------------------------
-// Linux sparse files should report a large logical size without allocating
-// matching disk blocks until mapped pages are actually written.
-// ---------------------------------------------------------------------------
-TEST(GrowableVector_LinuxSparseFileConsumesBlocksOnlyWhenWritten)
-{
-#ifndef _WIN32
-    const std::wstring path = MakeTempPath("sparse_blocks");
-    Environment::FileDelete(path.c_str());
-
-    constexpr size_t ReserveBytes = 128ull * 1024ull * 1024ull;
-
-    {
-        GrowableVector<uint8_t> vec(AddPointOptions::EnableWithSave, path.c_str(), ReserveBytes);
-        vec.MutableResize(ReserveBytes);
-
-        auto logicalSize = Environment::FileSizeBytes(path.c_str());
-        ASSERT_TRUE(logicalSize.has_value());
-        ASSERT_EQ(static_cast<size_t>(*logicalSize), ReserveBytes);
-
-        const uint64_t allocatedBefore = AllocatedBytesForPath(path);
-        ASSERT_NE(allocatedBefore, UINT64_MAX);
-        ASSERT_TRUE(allocatedBefore < 1024ull * 1024ull);
-
-        const size_t pageSize = Environment::SystemPageSize();
-        vec[0] = 0x11;
-        vec[ReserveBytes - pageSize] = 0x22;
-
-        ASSERT_EQ(msync(vec.GetData(), pageSize, MS_SYNC), 0);
-        ASSERT_EQ(msync(vec.GetData() + ReserveBytes - pageSize, pageSize, MS_SYNC), 0);
-
-        const uint64_t allocatedAfter = AllocatedBytesForPath(path);
-        ASSERT_NE(allocatedAfter, UINT64_MAX);
-        ASSERT_TRUE(allocatedAfter >= allocatedBefore);
-        ASSERT_TRUE(allocatedAfter < 16ull * 1024ull * 1024ull);
-    }
-
-    Environment::FileDelete(path.c_str());
-#endif
-}
-
-// ---------------------------------------------------------------------------
 // Normal test runs route process allocations through HeapCpp.
 // ---------------------------------------------------------------------------
 TEST(CustomHeap_MallocAndNewUseGlobalHeap)
@@ -296,16 +190,9 @@ TEST(CustomHeap_UsesTemporaryFileBackedGrowableVector)
     ASSERT_TRUE(diag.Data != nullptr);
     ASSERT_TRUE(diag.CapacityBytes >= HEAP_INIT_SIZE);
     ASSERT_TRUE(diag.HeapBytes >= HEAP_INIT_SIZE);
-#ifdef _WIN32
-    ASSERT_TRUE(Environment::FileSizeBytes(diag.Filename).has_value());
-#else
-    ASSERT_FALSE(Environment::FileSizeBytes(diag.Filename).has_value());
-
-    struct stat st{};
-    ASSERT_EQ(fstat(static_cast<int>(diag.FileHandle), &st), 0);
-    ASSERT_TRUE(S_ISREG(st.st_mode));
-    ASSERT_TRUE(static_cast<uint64_t>(st.st_size) >= diag.CapacityBytes);
-#endif
+    CheckHeapBacking(diag);
 
     std::free(mallocPtr);
 }
+
+} // namespace FractalShark::Tests

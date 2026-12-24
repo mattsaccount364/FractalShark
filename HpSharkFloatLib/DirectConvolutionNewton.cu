@@ -135,14 +135,19 @@ requires(P::EnableNewtonRaphson)
     auto plan = DeviceCapacity(active, reinterpret_cast<const void *>(NewtonStaged<P>));
     plan.Blocks = StagedNewtonBlocks(plan.Active, plan.Blocks);
     if (!plan.Blocks)
-        throw FractalSharkSeriousException("Insufficient cooperative capacity for staged Newton");
+        throw FractalShark::FractalSharkSeriousException(
+            "Insufficient cooperative capacity for staged Newton");
     return plan;
 }
 
 } // namespace HpShark::DirectConvolution
+
+namespace HpShark {
 
 template class HpShark::DirectConvolution::Session<SharkParamsNR1>;
 template class HpShark::DirectConvolution::Session<SharkParamsNR2>;
 template class HpShark::DirectConvolution::Session<SharkParamsNR3>;
 template class HpShark::DirectConvolution::Session<SharkParamsNR4>;
 template class HpShark::DirectConvolution::Session<SharkParamsNR5>;
+
+} // namespace HpShark

@@ -5,6 +5,8 @@
 #include <fstream>
 #include <vector>
 
+namespace FractalShark {
+
 void
 FractalShark::BenchmarkFractal(Fractal &fractal, RefOrbitCalc::PerturbationResultType type)
 {
@@ -57,3 +59,5 @@ FractalShark::BenchmarkFractal(Fractal &fractal, RefOrbitCalc::PerturbationResul
 
     file.close();
 }
+
+} // namespace FractalShark

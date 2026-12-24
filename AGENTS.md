@@ -7,9 +7,9 @@ FractalShark is a C++23/CUDA Mandelbrot renderer. Keep changes in the owning sub
 - `FractalSharkLib/`: fractal math, perturbation, reference orbits, palettes, PNG output, render orchestration.
 - `FractalSharkGpuLib/`: CUDA kernels and GPU rendering helpers.
 - `HpSharkFloatLib/`: high-precision GPU arithmetic.
-- `FractalSharkPlatform/`: platform abstractions.
-- `FractalShark/`, `FractalSharkGuiWin32/`: Windows GUI.
-- `FractalSharkGuiLinux/`: Linux GUI.
+- `FractalSharkPlatform/`: portable interfaces and shared platform services.
+- `FractalShark/`, `FractalSharkWin32/`: Windows executable, native services and GUI.
+- `FractalSharkLinux/`: Linux native services and GUI.
 - `FractalSharkCli/`: CLI entry points.
 - `FractalSharkTest/`, `HpSharkFloatTest/`, `HpSharkFloatTestLib/`: tests.
 - `FractalSharkLean/`: standalone Lean proofs and proof checks.
@@ -82,8 +82,12 @@ and `stdafx.h` first where used. Classes, methods, enums, and CMake targets use 
 variables use `m_PascalCase`; locals and parameters use `camelCase`. Avoid adding C++ default
 function parameters to new or modified interfaces; pass required values explicitly through callers.
 
-Portable command and menu contracts belong directly in `FractalShark`. Platform-specific GUI
-implementation belongs in `FractalShark::Win32` or `FractalShark::Linux`. Keep OS entry points and
+Use `FractalShark` for shared numerics, renderer and portable command and menu contracts. Use
+`FractalShark::Cli`, `FractalShark::Log` and `FractalShark::Tests` for the corresponding subsystems.
+`HpShark` owns high-precision GPU reference-orbit arithmetic and its infrastructure, including
+`HpShark::NTT`, `HpShark::DirectConvolution` and `HpShark::Tests`. CUDA follows the owning subsystem.
+Expose portable OS services through `FractalShark::Platform`. Keep native implementation details in
+`FractalShark::Win32` or `FractalShark::Linux` and out of portable consumers. Keep OS entry points and
 third-party-mandated APIs global. Do not use `using namespace` directives or using-declarations to
 import names. Spell out the namespace path at each use site for names from other namespaces. Avoid
 aliases whose only purpose is shortening a qualified name; keep type aliases that define intentional
@@ -114,8 +118,8 @@ raw pointers for non-owning references; do not introduce `std::shared_ptr`. Defi
 `WIN32_LEAN_AND_MEAN` before including `<Windows.h>`. Wrap warning suppressions in
 `#pragma warning(push)`/`pop`; never suppress warnings project-wide.
 
-Route application diagnostics and errors through `FractalSharkLog::Write` for prebuilt messages or
-`FractalSharkLog::LogLine` for streamed messages. Use `FractalSharkLog::WriteException` to report an
+Route application diagnostics and errors through `FractalShark::Log::Write` for prebuilt messages or
+`FractalShark::Log::LogLine` for streamed messages. Use `FractalShark::Log::WriteException` to report an
 exception at an existing handling boundary. Do not write application diagnostics directly through
 `std::cout`, `std::cerr`, or `printf`. Reserve `OutputDebugStringA` for existing heap or panic paths.
 

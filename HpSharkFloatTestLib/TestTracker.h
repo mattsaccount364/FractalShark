@@ -10,6 +10,8 @@ namespace HpShark {
 struct LaunchParams;
 } // namespace HpShark
 
+namespace HpShark::Tests {
+
 class TestTracker {
 public:
     enum class VariantStatus : uint8_t { NotRun, Passed, Failed };
@@ -58,3 +60,5 @@ private:
     std::map<size_t, PerTest> m_Tests;
     HpShark::TestParams m_TestParams;
 };
+
+} // namespace HpShark::Tests

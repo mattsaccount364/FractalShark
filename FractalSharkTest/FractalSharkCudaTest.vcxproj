@@ -44,7 +44,10 @@
       <CudaRuntime>Static</CudaRuntime>
     </CudaCompile>
     <ClCompile>
-      <PreprocessorDefinitions>_CONSOLE;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <PreprocessorDefinitions Condition="'$(Configuration)'=='Debug'">_CONSOLE;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <!-- TestFramework enables its CRC baselines only for Release.
+           The static release CRT does not implicitly define NDEBUG. -->
+      <PreprocessorDefinitions Condition="'$(Configuration)'=='Release'">_CONSOLE;NDEBUG;%(PreprocessorDefinitions)</PreprocessorDefinitions>
     </ClCompile>
     <Link>
       <SubSystem>Console</SubSystem>

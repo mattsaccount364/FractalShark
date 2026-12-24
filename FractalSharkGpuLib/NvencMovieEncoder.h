@@ -7,7 +7,11 @@
 #include <span>
 #include <vector>
 
+namespace FractalShark {
+
 struct Color16;
+
+} // namespace FractalShark
 
 namespace FractalShark {
 

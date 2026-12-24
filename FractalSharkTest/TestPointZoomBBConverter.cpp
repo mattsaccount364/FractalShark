@@ -7,6 +7,8 @@
 // Construction
 // ---------------------------------------------------------------------------
 
+namespace FractalShark::Tests {
+
 TEST(DefaultConstruction)
 {
     PointZoomBBConverter pz(PointZoomBBConverter::TestMode::Enabled);
@@ -530,3 +532,5 @@ TEST(SetPrecision)
     ASSERT_NEAR(static_cast<double>(pz.GetMinX()), -2.0, 1e-10);
     ASSERT_NEAR(static_cast<double>(pz.GetMaxX()), 2.0, 1e-10);
 }
+
+} // namespace FractalShark::Tests

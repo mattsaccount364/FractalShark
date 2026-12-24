@@ -2,7 +2,7 @@
 
 #include <cstdint>
 
-namespace Environment {
+namespace FractalShark::Platform {
 
 // RAII Class that sets/resets mouse cursor to wait cursor
 class WaitCursor {
@@ -17,14 +17,9 @@ public:
 
     void ResetCursor() noexcept;
 
-    static void RegisterLinuxCursorTarget(void *display,
-                                          std::uintptr_t window,
-                                          std::uintptr_t normalCursor);
-    static void UnregisterLinuxCursorTarget();
-
 private:
     void *m_PreviousCursor = nullptr;
     bool m_CursorSet = false;
 };
 
-} // namespace Environment
+} // namespace FractalShark::Platform

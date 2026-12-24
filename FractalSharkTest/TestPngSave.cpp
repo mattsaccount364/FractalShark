@@ -19,6 +19,8 @@
 
 // Only the integration fixture needs to hold the encoder lease before submitting a save.
 // This keeps scheduling controls out of Fractal's public interface.
+namespace FractalShark::Tests {
+
 class FractalSaveTestAccess {
 public:
     static std::unique_ptr<PngParallelSave>
@@ -62,7 +64,7 @@ class PngSaveDirectory {
 public:
     PngSaveDirectory()
         : m_Path(std::filesystem::temp_directory_path() /
-                 ("fractalshark-png-save-" + std::to_string(Environment::CurrentProcessId())))
+                 ("fractalshark-png-save-" + std::to_string(FractalShark::Platform::CurrentProcessId())))
     {
         std::filesystem::create_directory(m_Path);
     }
@@ -77,7 +79,7 @@ public:
     std::filesystem::path
     File(const std::wstring &name)
     {
-        const auto path = m_Path / Environment::ToFsPath(name);
+        const auto path = m_Path / FractalShark::Platform::ToFsPath(name);
         std::error_code error;
         std::filesystem::remove(path, error);
         m_Files.push_back(path);
@@ -173,7 +175,7 @@ CheckRenderPoolSnapshot()
     ASSERT_TRUE(expected != original);
     const auto output = directory.File(L"pool.png");
     ASSERT_EQ(fractal.SaveCurrentFractal(
-                  Environment::FromFsPath(output), true, SaveOverwritePolicy::SkipExisting),
+                  FractalShark::Platform::FromFsPath(output), true, SaveOverwritePolicy::SkipExisting),
               0);
     ASSERT_TRUE(fractal.CleanupThreads(true));
     ASSERT_TRUE(DecodeSavedPng(output, 23, 15) == expected);
@@ -243,7 +245,7 @@ CheckBackgroundAndWriteErrors()
     request.Algorithm = GetRenderAlgorithmTupleEntry(RenderAlgorithmEnum::AUTO);
     request.PngCompletion = PngCompletionMode::Background;
     const auto output = directory.File(L"frame.with-dots-\u03bb.png");
-    request.OutPngBasename = Environment::FromFsPath(output);
+    request.OutPngBasename = FractalShark::Platform::FromFsPath(output);
     std::string error;
     ASSERT_EQ(RenderToPng(request, fractal, &error), 0);
     ASSERT_FALSE(fractal.RequiresUseLocalColor());
@@ -619,3 +621,5 @@ const bool registered = [] {
 }();
 
 } // namespace
+
+} // namespace FractalShark::Tests

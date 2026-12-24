@@ -6,6 +6,8 @@
 #include <string>
 #include <vector>
 
+namespace FractalShark::Tests {
+
 namespace RenderTests {
 enum class Scenario { Basic, ReferenceSave, Compression, Reuse, Imagina, ReferenceBackend, HardView };
 
@@ -32,3 +34,5 @@ struct RenderCase {
 const std::vector<RenderCase> &Cases();
 void Execute(const RenderCase &test);
 } // namespace RenderTests
+
+} // namespace FractalShark::Tests

@@ -4,6 +4,8 @@
 #include <algorithm>
 #include <math.h>
 
+namespace FractalShark {
+
 template <class SubType> class HDRFloatComplex {
 
 private:
@@ -707,5 +709,7 @@ public:
         return HDRFloat::maxBothPositiveReduced(HdrAbs(getRe()), HdrAbs(getIm()));
     }
 };
+
+} // namespace FractalShark
 
 #include "FloatComplex.h"

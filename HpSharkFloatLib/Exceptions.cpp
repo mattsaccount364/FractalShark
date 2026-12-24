@@ -1,24 +1,22 @@
 #include "Exceptions.h"
+#include <algorithm>
+
+namespace FractalShark {
 
 FractalSharkSeriousException::FractalSharkSeriousException(const char *msg)
 {
-#ifdef _MSC_VER
     if (msg == nullptr) {
         m_msg[0] = '\0';
     } else {
-        strncpy_s(m_msg, msg, _TRUNCATE);
+        const auto length = std::min(std::strlen(msg), static_cast<size_t>(MsgBufSize - 1));
+        std::memcpy(m_msg, msg, length);
+        m_msg[length] = '\0';
     }
-#else
-    if (msg == nullptr) {
-        m_msg[0] = '\0';
-    } else {
-        std::strncpy(m_msg, msg, MsgBufSize - 1);
-        m_msg[MsgBufSize - 1] = '\0';
-    }
-#endif
 }
 
 FractalSharkSeriousException::FractalSharkSeriousException(const std::string &msg)
     : FractalSharkSeriousException(msg.c_str())
 {
 }
+
+} // namespace FractalShark

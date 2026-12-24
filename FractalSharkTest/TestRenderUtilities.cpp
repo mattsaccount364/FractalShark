@@ -8,6 +8,8 @@
 #include "Vectors.h"
 #include <sstream>
 
+namespace FractalShark::Tests {
+
 TEST(RenderRegression_StringConversion)
 {
     double double1 = 5.5555;
@@ -401,3 +403,5 @@ const bool registrations = [] {
 } // namespace
 
 TEST(RenderRegression_VectorMoveAndTrim) { CheckVector(1024 * 1024); }
+
+} // namespace FractalShark::Tests

@@ -9,6 +9,8 @@
 
 // Test-only adapters declared for FractalSharkCudaTest. Their implementation is compiled
 // directly into that executable; production PNG saves call the shared GPU routines directly.
+namespace FractalShark::Tests {
+
 namespace PngTestSupport {
 
 // Test-only entry point for exercising Png::Detail::FilterScanlinesAsync with
@@ -59,3 +61,5 @@ cudaError_t EncodeCodeLengthRuns(const unsigned *deviceLengths,
                                  std::vector<Png::CodeLengthRun> &runs);
 
 } // namespace PngTestSupport
+
+} // namespace FractalShark::Tests

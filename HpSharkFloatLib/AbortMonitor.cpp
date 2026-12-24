@@ -2,6 +2,8 @@
 #include "ConsoleLog.h"
 #include "Environment.h"
 
+namespace FractalShark {
+
 AbortMonitor *AbortMonitor::s_Instance = nullptr;
 
 AbortMonitor::AbortMonitor(bool useSensoCursor)
@@ -60,14 +62,14 @@ AbortMonitor::ResetStopCalculatingGlobal()
 bool
 AbortMonitor::IsDownControlAlt()
 {
-    return Environment::IsKeyDown(Environment::Key::Control) &&
-           Environment::IsKeyDown(Environment::Key::Alt);
+    return FractalShark::Platform::IsKeyDown(FractalShark::Platform::Key::Control) &&
+           FractalShark::Platform::IsKeyDown(FractalShark::Platform::Key::Alt);
 }
 
 void
 AbortMonitor::Run()
 {
-    auto [OrgX, OrgY] = Environment::GetCursorPosition();
+    auto [OrgX, OrgY] = FractalShark::Platform::GetCursorPosition();
 
     static constexpr int CtrlHoldThreshold = 12; // 12 × 250ms = 3 seconds
 
@@ -81,9 +83,9 @@ AbortMonitor::Run()
         std::this_thread::sleep_for(std::chrono::milliseconds(250));
 
         // Escape: cancels/resets the abort flag
-        if (Environment::IsKeyDown(Environment::Key::Escape)) {
+        if (FractalShark::Platform::IsKeyDown(FractalShark::Platform::Key::Escape)) {
             if (m_StopCalculating.load(std::memory_order_relaxed)) {
-                FractalSharkLog::LogLine(__FILE__, __LINE__)
+                FractalShark::Log::LogLine(__FILE__, __LINE__)
                     << "AbortMonitor: abort cancelled (Escape pressed)";
                 m_StopCalculating.store(false, std::memory_order_relaxed);
             }
@@ -93,7 +95,7 @@ AbortMonitor::Run()
         if (IsDownControlAlt()) {
             ctrlHeldCount++;
             if (ctrlHeldCount >= CtrlHoldThreshold) {
-                FractalSharkLog::LogLine(__FILE__, __LINE__)
+                FractalShark::Log::LogLine(__FILE__, __LINE__)
                     << "AbortMonitor: stop signal set (Ctrl+Alt held 3s)";
                 m_StopCalculating.store(true, std::memory_order_relaxed);
             }
@@ -102,7 +104,7 @@ AbortMonitor::Run()
         }
 
         if (m_UseSensoCursor) {
-            auto [curX, curY] = Environment::GetCursorPosition();
+            auto [curX, curY] = FractalShark::Platform::GetCursorPosition();
 
             if (abs(curX - OrgX) >= 5 || abs(curY - OrgY) >= 5) {
                 OrgX = curX;
@@ -112,3 +114,5 @@ AbortMonitor::Run()
         }
     }
 }
+
+} // namespace FractalShark

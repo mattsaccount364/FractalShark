@@ -9,6 +9,8 @@
 #include <cstdint>
 #include <string>
 
+namespace FractalShark::Tests {
+
 class Crc64 {
 public:
     static uint64_t
@@ -58,3 +60,5 @@ private:
         return table.data();
     }
 };
+
+} // namespace FractalShark::Tests

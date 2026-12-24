@@ -7,13 +7,14 @@ target_sources(FractalSharkPlatform PRIVATE
 
 if(WIN32)
     target_sources(FractalSharkPlatform PRIVATE
-        Win32/WaitCursorWin32.cpp
-        Win32/EnvironmentWin32.cpp
-        Win32/WindowDpi.h
-        Win32/CrashHandlerWin32.cpp
-        Win32/JobObjectWin32.cpp
-        Win32/LocalIpcTransportWin32.cpp
-        Win32/NativeOpenGLContextWin32.cpp
+        ../FractalSharkWin32/MoviePlatformWin32.cpp
+        ../FractalSharkWin32/WaitCursorWin32.cpp
+        ../FractalSharkWin32/EnvironmentWin32.cpp
+        ../FractalSharkWin32/WindowDpi.h
+        ../FractalSharkWin32/CrashHandlerWin32.cpp
+        ../FractalSharkWin32/JobObjectWin32.cpp
+        ../FractalSharkWin32/LocalIpcTransportWin32.cpp
+        ../FractalSharkWin32/NativeOpenGLContextWin32.cpp
     )
     find_package(OpenGL REQUIRED COMPONENTS OpenGL)
     target_link_libraries(FractalSharkPlatform PUBLIC OpenGL::GL)
@@ -51,7 +52,7 @@ elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux")
 
     set(FRACTALSHARK_EMBEDDED_IMAGINA_SOURCE
         "${CMAKE_CURRENT_BINARY_DIR}/EmbeddedImaginaFixturesLinux.cpp")
-    set(generated_source "#include \"Environment.h\"\n\n#include <array>\n\nnamespace {\n\n")
+    set(generated_source "#include \"Environment.h\"\n\n#include <array>\n\nnamespace FractalShark::Linux {\n\n")
 
     list(LENGTH FRACTALSHARK_IMAGINA_FIXTURES fixture_count)
     math(EXPR last_fixture "${fixture_count} - 1")
@@ -73,7 +74,7 @@ elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux")
         "    std::wstring_view name;\n"
         "    std::span<const std::byte> bytes;\n"
         "};\n\n"
-        "const std::array<Environment::ImaginaFixtureInfo, ${fixture_count}> kImaginaFixtureInfos{{\n")
+        "const std::array<FractalShark::Platform::ImaginaFixtureInfo, ${fixture_count}> kImaginaFixtureInfos{{\n")
 
     foreach(fixture_index RANGE 0 ${last_fixture})
         list(GET FRACTALSHARK_IMAGINA_FIXTURES ${fixture_index} fixture_record)
@@ -103,16 +104,16 @@ elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux")
 
     string(APPEND generated_source
         "}};\n\n"
-        "} // namespace\n\n"
-        "std::span<const Environment::ImaginaFixtureInfo>\n"
-        "Environment::GetEmbeddedImaginaFixtureInfos()\n"
+        "} // namespace FractalShark::Linux\n\n"
+        "std::span<const FractalShark::Platform::ImaginaFixtureInfo>\n"
+        "FractalShark::Platform::GetEmbeddedImaginaFixtureInfos()\n"
         "{\n"
-        "    return kImaginaFixtureInfos;\n"
+        "    return FractalShark::Linux::kImaginaFixtureInfos;\n"
         "}\n\n"
-        "std::optional<Environment::EmbeddedResourceView>\n"
-        "Environment::FindEmbeddedImaginaFixture(std::wstring_view name)\n"
+        "std::optional<FractalShark::Platform::EmbeddedResourceView>\n"
+        "FractalShark::Platform::FindEmbeddedImaginaFixture(std::wstring_view name)\n"
         "{\n"
-        "    for (const auto &resource : kImaginaFixtureResources) {\n"
+        "    for (const auto &resource : FractalShark::Linux::kImaginaFixtureResources) {\n"
         "        if (resource.name == name) {\n"
         "            return EmbeddedResourceView{resource.name, resource.bytes};\n"
         "        }\n"
@@ -123,12 +124,13 @@ elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     file(WRITE "${FRACTALSHARK_EMBEDDED_IMAGINA_SOURCE}" "${generated_source}")
 
     target_sources(FractalSharkPlatform PRIVATE
-        Linux/WaitCursorLinux.cpp
-        Linux/EnvironmentLinux.cpp
-        Linux/CrashHandlerLinux.cpp
-        Linux/JobObjectLinux.cpp
-        Linux/LocalIpcTransportLinux.cpp
-        Linux/NativeOpenGLContextLinux.cpp
+        ../FractalSharkLinux/MoviePlatformLinux.cpp
+        ../FractalSharkLinux/WaitCursorLinux.cpp
+        ../FractalSharkLinux/EnvironmentLinux.cpp
+        ../FractalSharkLinux/CrashHandlerLinux.cpp
+        ../FractalSharkLinux/JobObjectLinux.cpp
+        ../FractalSharkLinux/LocalIpcTransportLinux.cpp
+        ../FractalSharkLinux/NativeOpenGLContextLinux.cpp
         "${FRACTALSHARK_EMBEDDED_IMAGINA_SOURCE}"
     )
     find_package(X11 REQUIRED)

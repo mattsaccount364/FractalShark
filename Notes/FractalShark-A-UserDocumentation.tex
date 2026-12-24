@@ -8,8 +8,8 @@ reference and time spent evaluating pixels respond to different
 choices. Repeating the view may reuse the reference, so check
 whether both runs actually generated one.
 
-For unattended work, \cref{subsec:fractaltray,sec:fractalshark-cli}
-describe frame sequences and headless renders.
+For unattended work, \cref{sec:fractalshark-cli}
+describes frame sequences and headless renders.
 \Cref{subsec:render-regression-goldens} explains how to compare
 the results with saved regression images.
 
@@ -65,7 +65,7 @@ a recalculation of the fractal to match the new window size.
 
 \paragraph{Linux graphical front end.}
 Version~0.53 introduced native Linux support. The native Linux application is
-\code{FractalSharkGuiLinux}. It uses an X11 window with GLX/OpenGL presentation
+\code{FractalShark}. It uses an X11 window with GLX/OpenGL presentation
 and Dear~ImGui for the popup menu, help, file-selection, saved-location, and
 manual location-entry dialogs. The Linux and Win32 applications are fully
 supported and maintained at feature parity. Both dispatch through the shared
@@ -1095,132 +1095,6 @@ The checkpoint-saving variant writes the refinement
 \end{description}
 
 % -----------------------------------------------------------------
-\subsection{FractalTray Batch Renderer}
-\label{subsec:fractaltray}
-
-\code{FractalTray} is a companion utility that renders zoom-sequence
-animations in batch, writing each frame to a network share or local
-directory as a PNG file. The application runs as a system-tray icon
-and is designed for unattended overnight rendering.
-
-\subsubsection*{Coordinate format}
-
-Source and destination coordinates share a single line format:
-
-\begin{lstlisting}
-width height minX minY maxX maxY iters gpuAntialiasing
-\end{lstlisting}
-
-\noindent
-The coordinate values (\code{minX}, \code{minY}, \code{maxX},
-\code{maxY}) are arbitrary-precision decimal strings; the remaining
-fields are integers.  Width and height specify the output image
-dimensions in pixels.
-
-\subsubsection*{Generating a location file}
-
-The dialog provides two text fields---source coordinates and
-destination coordinates---together with a scale factor and output
-resolution.  Clicking \emph{Generate} computes the complete frame
-sequence and writes it to \code{locations.txt}.
-
-Write the four bounds in the order
-$(x_{\min},y_{\min},x_{\max},y_{\max})$. Let $S$ and $D$ be the
-source and destination vectors, $C_j$ the bounds after $j$ steps, and
-$f$ the scale factor (default~75). Starting with $C_0=S$, each step
-moves a fraction $1/f$ of the remaining distance. Subtracting the
-update from $D$ gives
-\[
-\begin{aligned}
- C_{j+1} &= C_j + (D-C_j)/f,\\
- D-C_{j+1} &= (1-1/f)(D-C_j),\\
- D-C_j &= (1-1/f)^j(D-S).
-\end{aligned}
-\]
-For $f>1$ the error in every bound decreases geometrically. A larger
-$f$ gives smaller changes and more frames. The iteration limit follows
-a separate linear interpolation over the resulting frame count.
-
-For example, let one horizontal bound start at $0$ and finish at $1$, with
-$f=4$. The first generated bound is $0+(1-0)/4=0.25$; the next is
-$0.25+(1-0.25)/4=0.4375$. Its remaining distance is multiplied by $3/4$
-each time. All four bounds follow this recurrence, so changing the center and
-changing the width happen together. The default $f=75$ instead retains
-$74/75$ of the remaining distance per step.
-
-For a zoom into a smaller box, let $j\ge1$ be the first step at which
-$\operatorname{area}(D)/\operatorname{area}(C_j)>0.9$.
-The test follows the update, and \code{CalculateFrameCount} returns the
-zero-based loop index $m=j-1$. Generation therefore writes $C_1$ through
-$C_m$, excluding the starting view and the first view to pass the test.
-If the first update passes, the file contains no frames. The area test
-alone places no bound on the distance between the two centers.
-
-For $m>0$, each update adds $(I_{\rm dest}-I_{\rm src})/m$ to a
-double-precision iteration limit before writing it. The reader uses
-\code{std::stoi}, so a decimal count such as $105.75$ is read as $105$.
-Each row uses the selected output resolution, the destination
-antialiasing factor, and an appended output filename.
-
-The utility reverses the rows before writing \code{locations.txt}.
-For a zoom inward, the deepest generated frame is rendered first,
-allowing subsequent wider views to reuse its reference orbit when
-the renderer's reuse criteria permit.
-
-\subsubsection*{Rendering}
-
-On startup, \code{FractalTray} checks for an existing
-\code{locations.txt}.  If found, rendering begins immediately and
-the dialog minimizes to the system tray, where the tray icon changes
-to indicate active rendering.
-
-For each line in the location file, the renderer:
-
-\begin{enumerate}
-  \item Parses the coordinate string and output filename.
-  \item Checks whether the output file already exists (BMP or PNG) in
-        the target directory; if so, the frame is skipped.  This
-        skip-if-exists behavior allows the process to be interrupted
-        and restarted without re-rendering completed frames.
-  \item Computes the required MPIR precision from the bounding box
-        using \code{Precision\-Calculator}.
-  \item Configures the \code{Fractal} object with the frame's
-        dimensions, iteration count, precision, coordinates, and
-        palette.
-  \item Calls \code{CalcFractal(true)} (the direct synchronous path),
-        which writes iteration data to \code{m\_CurIters}.
-  \item Saves the result via \code{SaveCurrentFractal()}.
-\end{enumerate}
-
-The rendering loop runs on a background \code{std::jthread}.
-Cancellation is cooperative: the tray icon's \emph{Exit} command
-requests a stop via the thread's stop token, and the loop checks
-the token at the start of each frame.
-
-\subsubsection*{Configuration}
-
-\begin{description}
-  \item[Scale factor] Controls zoom speed.  The default value of
-    $75$ produces a gradual, cinematic zoom; lower values (e.g.~10)
-    zoom faster with fewer frames.
-  \item[Resolution] Output width and height in pixels.  The default
-    is $3840 \times 1600$.
-  \item[Output directory] Controlled by the \code{FilePrefix}
-    constant, currently a UNC network path.  Each frame is saved as
-    \code{<prefix>output-NNNNNN.png}. Existing BMP files are also recognized
-    when deciding whether to skip a frame.
-\end{description}
-
-\paragraph{Batch walkthrough.}
-Copy source and destination bounding boxes into the dialog, choose a modest
-resolution for a trial run, and click \emph{Generate}. Inspect
-\code{locations.txt}: each generated record includes its output basename
-after the coordinate fields. Configure \code{FilePrefix} for a writable
-directory before running the batch. Rendering starts with the deepest frame
-and proceeds outward; inspect the first completed PNG before leaving a long
-sequence unattended. Restarting skips frames whose output already exists.
-
-% -----------------------------------------------------------------
 \subsection{FractalSharkCli: Headless Renderer}
 \label{sec:fractalshark-cli}
 
@@ -1268,12 +1142,10 @@ API names differ from the descriptive labels in the graphical menu.
     (the same views accessible from the GUI's View menu).
 
   \item[\code{-{}-locations FILE [-{}-location-index N]}]
-    Load a saved-locations text file.  The file format is the same as
-    \code{FractalTray}'s (\cref{subsec:fractaltray}): each record is a
-    line of the form
-    \code{width height minX minY maxX maxY iters antialiasing}
-    followed by a description line.  If \code{-{}-location-index} is
-    omitted, the last record in the file is used.
+    Select a saved view by zero-based index. Each record occupies one line,
+    with \code{width height minX minY maxX maxY iters antialiasing}
+    and an optional description after the numbers. Omitting the index
+    selects the last record.
 
   \item[\code{-{}-center-x X -{}-center-y Y -{}-zoom Z}]
     Specify the view directly via high-precision decimal center
@@ -1385,10 +1257,86 @@ report identifies the algorithm, settings, reference orbit, and timings.
 client's frame time also covers the request, save submission, and response.
 Neither figure includes encoding that continues after the response.
 
+\subsubsection*{Movies with multiple views}
+
+A movie can visit a sequence of views, zoom out again, pan at fixed
+magnification, or pause to show a detail. The CLI accepts the fixed-center
+configuration exported from the GUI (\cref{sec:ui-popup-menu}) and also
+accepts a path of named keyframes. To create a path, put shared rendering
+settings in \code{[movie]} and list the views in playback order.
+For example, save the following as \code{tour.ini}.
+
+\begin{lstlisting}
+[movie]
+width = 1280
+height = 720
+render-algorithm = Cpu64
+video-profile = png-only
+zoom-per-frame = 1.02
+
+[keyframe overview]
+center-x = -0.5
+center-y = 0
+zoom = 1
+iterations = 128
+
+[keyframe detail]
+center-x = -0.75
+center-y = 0.1
+zoom = 100
+iterations = 500
+
+[keyframe destination]
+locations = locations.txt
+location-index = 0
+frames = 120
+\end{lstlisting}
+
+The words \code{detail} and \code{destination} are unique labels chosen
+by the author. Either section can give decimal coordinates, zoom and an
+iteration limit, or select a saved view. A relative locations path starts
+in the directory of the INI file. A saved view supplies its iteration
+limit unless the section sets \code{iterations} explicitly. The output
+dimensions remain common to the movie.
+
+The first view supplies one frame. Each later section specifies the
+transition into that view. For consecutive zooms $z_0,z_1\geq 1$ and a
+zoom factor $q>1$ per frame, the default number of additional frames is
+\[
+  n=\max\left(1,\left\lceil |\log(z_1/z_0)|/\log q\right\rceil\right).
+\]
+A positive \code{frames} overrides $n$. The last transition above adds
+exactly 120 frames, including the destination. Repeat the preceding
+view for a hold, or change only its center for a pan. The initial
+section has no incoming transition and cannot specify \code{frames}.
+
+At step $j=1,\ldots,n$, zoom is $z_0(z_1/z_0)^{j/n}$. The center
+moves in proportion to the change in visible radius, which is inversely
+proportional to zoom. With equal zooms it moves linearly in time.
+Iteration limits vary linearly with rounding to the nearest integer.
+Each transition ends exactly at its specified view, so adjacent segments
+share one boundary frame. Each frame can be computed directly on resume.
+
+\begin{lstlisting}
+FractalSharkCli --movie tour.movie --movie-config tour.ini
+FractalSharkCli --movie tour.movie
+\end{lstlisting}
+
+The first command creates a job with a snapshot of the resolved views.
+The second resumes it even if the original locations file has changed.
+The \code{png-only} profile writes numbered frames. Video profiles use
+the encoder and checkpoint mechanism described in \cref{sec:ui-popup-menu}.
+
 \subsubsection*{Batch rendering}
 
 A batch file submits multiple images through one connection, or renders them
-locally when \code{-{}-connect} is omitted. It contains an optional
+locally when \code{-{}-connect} is omitted. Add \code{-{}-skip-existing}
+to resume independent PNG renders. The CLI checks for existing output
+files before local rendering or server submission and reports skipped
+images in input order. Check the files before using this option, since
+an existing file may contain an incomplete or older render.
+
+The batch file contains an optional
 \code{[defaults]} section followed by one or more uniquely named
 \code{[image NAME]} sections. Each setting uses \code{key = value}; keys are
 the render option names without their leading dashes. Image settings override

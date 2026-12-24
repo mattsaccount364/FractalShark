@@ -1,6 +1,8 @@
 #include "stdafx.h"
 #include "PngStages.cuh"
 
+namespace FractalShark {
+
 namespace Png::Detail {
 namespace {
 __device__ uint32_t
@@ -236,3 +238,5 @@ AssemblePng(DeviceBuffer &storage,
 }
 
 } // namespace Png::Detail
+
+} // namespace FractalShark

@@ -2,6 +2,8 @@
 #include <cstddef>
 #include <optional>
 
+namespace FractalShark {
+
 struct ItersMemoryContainer;
 class PointZoomBBConverter;
 
@@ -17,3 +19,5 @@ struct CalcContext {
     bool ResetStopCalculatingBeforeRender = true;
     std::optional<size_t> OrbitGeneration{};
 };
+
+} // namespace FractalShark

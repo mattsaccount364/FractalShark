@@ -9,6 +9,8 @@
 #include <limits>
 #include <string>
 
+namespace FractalShark {
+
 std::wstring
 ItersMemoryContainer::GetTempFilename(uint64_t numBits)
 {
@@ -70,7 +72,7 @@ ItersMemoryContainer::ItersMemoryContainer(IterTypeEnum type,
 
     // Find the system page size
     {
-        const size_t page_size = Environment::SystemPageSize();
+        const size_t page_size = FractalShark::Platform::SystemPageSize();
 
         // Complement page_size - 1 to get the mask
         const size_t mask = ~(page_size - 1);
@@ -303,3 +305,5 @@ ItersMemoryContainer::GetReductionResults(ReductionResults &results) const
         accumulate(m_ItersArray64);
     }
 }
+
+} // namespace FractalShark

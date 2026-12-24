@@ -11,7 +11,7 @@
 #include <set>
 #include <string_view>
 
-namespace FractalSharkCli {
+namespace FractalShark::Cli {
 namespace {
 
 using Options = std::map<std::string, std::string>;
@@ -292,4 +292,4 @@ LoadBatchFile(const std::filesystem::path &path, BatchFile &batch, std::string &
     return true;
 }
 
-} // namespace FractalSharkCli
+} // namespace FractalShark::Cli

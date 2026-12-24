@@ -11,6 +11,8 @@
 #include <cmath>
 #include <utility>
 
+namespace FractalShark {
+
 namespace {
 
 // Worker completion can precede display by several frames. Bracket the
@@ -46,7 +48,7 @@ AutoZoomer::Run()
         h != Fractal::AutoZoomHeuristic::Feature && h != Fractal::AutoZoomHeuristic::FeatureNoSave,
         "Use RunFeatureAtPoint() for feature autozoom.");
 
-    Environment::WaitCursor waitCursor;
+    FractalShark::Platform::WaitCursor waitCursor;
     auto &pool = *m_Fractal.GetRenderPool();
     AutoZoomOverlayScope overlays(pool);
     // Both image-based heuristics inspect the retained iteration buffer.
@@ -76,7 +78,7 @@ AutoZoomer::Run()
 
         bool aborted = false;
         for (;;) {
-            Environment::PumpUIEvents();
+            FractalShark::Platform::PumpUIEvents();
 
             if (m_Fractal.GetStopCalculating()) {
                 aborted = true;
@@ -135,7 +137,7 @@ AutoZoomer::Run()
                     if (numAtLimit == m_Fractal.GetScrnWidth() * m_Fractal.GetScrnHeight() *
                                           m_Fractal.GetGpuAntialiasing() *
                                           m_Fractal.GetGpuAntialiasing()) {
-                        FractalSharkLog::LogLine(__FILE__, __LINE__) << L"Flat screen! :(";
+                        FractalShark::Log::LogLine(__FILE__, __LINE__) << L"Flat screen! :(";
                         shouldBreak = true;
                         return;
                     }
@@ -295,7 +297,7 @@ AutoZoomer::Run()
                     }
 
                     if (bestScore < 0) {
-                        auto log = FractalSharkLog::LogLine(__FILE__, __LINE__);
+                        auto log = FractalShark::Log::LogLine(__FILE__, __LINE__);
                         log << L"FilamentTip: no tip found. " << L"candidates=" << dbgCandidates
                             << L" highHist=[";
                         for (int i = 0; i <= 8; i++)
@@ -306,7 +308,7 @@ AutoZoomer::Run()
                         return;
                     }
 
-                    FractalSharkLog::LogLine(__FILE__, __LINE__)
+                    FractalShark::Log::LogLine(__FILE__, __LINE__)
                         << L"FilamentTip: target (" << bestX << L"," << bestY << L") score=" << bestScore
                         << L" numAtMax=" << numAtMax;
 
@@ -372,14 +374,14 @@ template void AutoZoomer::Run<Fractal::AutoZoomHeuristic::FilamentTip>();
 void
 AutoZoomer::RunFeatureAtPoint(int clientX, int clientY, NRCheckpointSavePolicy checkpointSavePolicy)
 {
-    Environment::WaitCursor waitCursor;
+    FractalShark::Platform::WaitCursor waitCursor;
     auto &pool = *m_Fractal.GetRenderPool();
     AutoZoomOverlayScope overlays(pool);
     // Older commands can already be on different workers. Finish a pending
     // zoom-out or speed change before sampling the starting view and speed.
     pool.Drain();
 
-    FractalSharkLog::LogLine(__FILE__, __LINE__)
+    FractalShark::Log::LogLine(__FILE__, __LINE__)
         << "Forcing GPU HDRx32 Perturbed LAv3 for AutoZoom(Feature) since it relies on "
            "perturbation results to perform the zoom.";
 
@@ -429,7 +431,7 @@ AutoZoomer::SetupFeatureZoom(Fractal &f,
     [[maybe_unused]] const bool success =
         f.SetRenderAlgorithm(GetRenderAlgorithmTupleEntry(RenderAlgorithmEnum::GpuHDRx32PerturbedLAv3));
     if (!success) {
-        FractalSharkLog::LogLine(__FILE__, __LINE__)
+        FractalShark::Log::LogLine(__FILE__, __LINE__)
             << "Error: could not set render algorithm for AutoZoom(Feature).";
         out.Failed = true;
         return;
@@ -437,7 +439,7 @@ AutoZoomer::SetupFeatureZoom(Fractal &f,
 
     FeatureSummary *feature = f.ChooseClosestFeatureToScreenPoint(clientX, clientY);
     if (!feature) {
-        FractalSharkLog::LogLine(__FILE__, __LINE__)
+        FractalShark::Log::LogLine(__FILE__, __LINE__)
             << "AutoZoom(Feature): no feature found. Use the feature finder first.";
         out.Failed = true;
         return;
@@ -446,7 +448,7 @@ AutoZoomer::SetupFeatureZoom(Fractal &f,
     if (f.GetStopCalculating() || !f.ZoomToFoundFeature(*feature, nullptr, checkpointSavePolicy) ||
         f.GetStopCalculating()) {
         if (!f.GetStopCalculating())
-            FractalSharkLog::LogLine(__FILE__, __LINE__)
+            FractalShark::Log::LogLine(__FILE__, __LINE__)
                 << "AutoZoom(Feature): feature refinement failed.";
         out.Failed = true;
         return;
@@ -458,7 +460,7 @@ AutoZoomer::SetupFeatureZoom(Fractal &f,
     HighPrecision targetZoomFactor = feature->ComputeZoomFactor(f.GetPtz());
 
     {
-        auto log = FractalSharkLog::LogLine(__FILE__, __LINE__);
+        auto log = FractalShark::Log::LogLine(__FILE__, __LINE__);
         log << "AutoZoom(Feature): targetZoomFactor=";
         {
             double m;
@@ -482,7 +484,8 @@ AutoZoomer::SetupFeatureZoom(Fractal &f,
         }
     }
     if (targetZoomFactor <= HighPrecision{0}) {
-        FractalSharkLog::LogLine(__FILE__, __LINE__) << "AutoZoom(Feature): invalid target zoom factor.";
+        FractalShark::Log::LogLine(__FILE__, __LINE__)
+            << "AutoZoom(Feature): invalid target zoom factor.";
         out.Failed = true;
         return;
     }
@@ -506,7 +509,7 @@ AutoZoomer::SetupFeatureZoom(Fractal &f,
         }
         f.ForceRecalc();
 
-        FractalSharkLog::LogLine(__FILE__, __LINE__)
+        FractalShark::Log::LogLine(__FILE__, __LINE__)
             << "AutoZoom(Feature): pre-computing ref orbit at target zoom...";
         // Prepare the destination orbit and LA table without launching a
         // discarded destination image ahead of the first visible frame.
@@ -516,7 +519,7 @@ AutoZoomer::SetupFeatureZoom(Fractal &f,
             out.Failed = true;
             return;
         }
-        FractalSharkLog::LogLine(__FILE__, __LINE__) << "AutoZoom(Feature): ref orbit ready.";
+        FractalShark::Log::LogLine(__FILE__, __LINE__) << "AutoZoom(Feature): ref orbit ready.";
 
         // Restore starting iteration count
         f.SetNumIterations<IterTypeFull>(startIters);
@@ -543,7 +546,7 @@ AutoZoomer::SetupFeatureZoom(Fractal &f,
 
     const bool shouldInterpolateIters = targetIters > 0 && startIters < targetIters;
 
-    FractalSharkLog::LogLine(__FILE__, __LINE__)
+    FractalShark::Log::LogLine(__FILE__, __LINE__)
         << "AutoZoom(Feature): startIters=" << startIters << " targetIters=" << targetIters
         << " period=" << feature->GetPeriod() << " totalSteps=" << totalSteps
         << " interpolate=" << shouldInterpolateIters;
@@ -578,7 +581,7 @@ AutoZoomer::RunFeatureZoomPipeline(const FeatureZoomSetup &setup)
 
     bool aborted = false;
     for (size_t i = 0; i < steps.size(); ++i) {
-        Environment::PumpUIEvents();
+        FractalShark::Platform::PumpUIEvents();
 
         if (m_Fractal.GetStopCalculating()) {
             aborted = true;
@@ -647,3 +650,5 @@ AutoZoomer::RestoreLastPresentedView()
                          })
         .Wait();
 }
+
+} // namespace FractalShark

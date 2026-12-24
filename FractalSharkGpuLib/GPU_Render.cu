@@ -32,6 +32,8 @@
 #include <stdint.h>
 #include <type_traits>
 
+namespace FractalShark {
+
 namespace {
 // Fence queued uploads and kernels before host buffers or a renderer lease can be released.
 class PendingRendererWork {
@@ -108,6 +110,8 @@ ConvertLocToIndex(size_t X, size_t Y, size_t OriginalWidth)
     return Y * RoundedWidth + X;
 }
 
+} // namespace FractalShark
+
 #include "AntialiasingKernel.cuh"
 #include "BLA.cuh"
 #include "BLAKernels.cuh"
@@ -119,6 +123,8 @@ ConvertLocToIndex(size_t X, size_t Y, size_t OriginalWidth)
 #include "PerturbResultsCollection.cuh"
 #include "ReductionKernels.cuh"
 #include "ScaledKernels.cuh"
+
+namespace FractalShark {
 
 GPURenderer::GPURenderer() { ClearLocals(); }
 
@@ -747,7 +753,7 @@ ComputeDoneCallback(void *userData)
 uint32_t
 GPURenderer::EnqueueComputeDoneCallback()
 {
-    return cudaLaunchHostFunc(m_ComputeStream, ::ComputeDoneCallback, this);
+    return cudaLaunchHostFunc(m_ComputeStream, FractalShark::ComputeDoneCallback, this);
 }
 
 template <typename IterType, class T>
@@ -2138,3 +2144,5 @@ GPURenderer::ConvertErrorToString(uint32_t err)
     auto typeNotExposedOutSideHere = static_cast<cudaError_t>(err);
     return cudaGetErrorString(typeNotExposedOutSideHere);
 }
+
+} // namespace FractalShark

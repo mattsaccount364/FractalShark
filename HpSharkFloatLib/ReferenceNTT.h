@@ -4,7 +4,11 @@
 
 #include <cstdint>
 
+namespace HpShark {
+
 template <class SharkFloatParams> struct DebugHostCombo;
+
+} // namespace HpShark
 
 namespace HpShark::NTT {
 

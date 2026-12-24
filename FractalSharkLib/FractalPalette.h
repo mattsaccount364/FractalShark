@@ -8,6 +8,8 @@
 #include <filesystem>
 #include <vector>
 
+namespace FractalShark {
+
 enum FractalPaletteType : size_t { Basic = 0, Default, Patriotic, Summer, Random, Custom, Num };
 
 class FractalPalette {
@@ -66,3 +68,5 @@ private:
     uint64_t m_PaletteGeneration = 0;
     bool m_HasCustomPalette = false;
 };
+
+} // namespace FractalShark

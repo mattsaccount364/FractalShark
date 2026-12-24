@@ -3,6 +3,8 @@
 
 // Compiled in the renderer translation unit alongside the typed orbit
 // collection accessors and the padded output index calculation.
+namespace FractalShark {
+
 template <class I, class T, class S, PerturbExtras Extras>
 uint32_t
 GPURenderer::RenderPerturbLAv3(T dx, T dy, T centerX, T centerY, I limit)
@@ -136,3 +138,5 @@ template uint32_t GPURenderer::RenderPerturbLAv3<uint64_t,
     HDRFloat<CudaDblflt<dblflt>>,
     HDRFloat<CudaDblflt<dblflt>>,
     uint64_t);
+
+} // namespace FractalShark

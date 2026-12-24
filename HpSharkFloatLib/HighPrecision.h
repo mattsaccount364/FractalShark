@@ -1,5 +1,7 @@
 #pragma once
 
+namespace FractalShark {
+
 enum class HPDestructor : bool {
     False = false,
     True = true,
@@ -11,8 +13,9 @@ enum class HDROrder;
 
 template <class T, HDROrder Order, class TExp> class HDRFloat;
 
-#ifndef __CUDACC__
+} // namespace FractalShark
 
+#ifndef __CUDACC__
 #include "Exceptions.h"
 #include "MpirSerialization.h"
 
@@ -21,6 +24,11 @@ template <class T, HDROrder Order, class TExp> class HDRFloat;
 #include <memory>
 #include <string>
 #include <vector>
+#endif
+
+namespace FractalShark {
+
+#ifndef __CUDACC__
 
 std::string MpfToHex32String(const mpf_t mpf_val);
 
@@ -215,15 +223,13 @@ public:
         mpf_set_si(m_Data, data);
     }
 
-    // On Windows, long is 32-bit (distinct from int64_t).
-    // On Linux x64, long is 64-bit (same as int64_t), so skip this overload.
-#ifdef _MSC_VER
+    // Avoid colliding with the int64_t constructor on LP64 systems.
     explicit HighPrecisionT(long data)
+    requires(!std::is_same_v<long, int64_t>)
     {
         InitMpf();
         mpf_set_si(m_Data, data);
     }
-#endif
 
     explicit HighPrecisionT(std::string data)
     {
@@ -423,7 +429,7 @@ public:
     void
     frexp(double &mantissa, long &exponent) const
     {
-        exponent = static_cast<int32_t>(mpf_get_2exp_d(&mantissa, m_Data));
+        exponent = static_cast<int32_t>(FractalShark::Platform::MantissaExponent(&mantissa, m_Data));
     }
 
     friend HighPrecisionT
@@ -603,6 +609,8 @@ template <typename T> class SubTypeChooser<true, T> {
 public:
     using type = T;
 };
+
+} // namespace FractalShark
 
 #ifdef __CUDA_ARCH__
 #define CUDA_CRAP __device__

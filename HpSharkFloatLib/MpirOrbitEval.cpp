@@ -15,6 +15,8 @@
 // Spin-based multiply worker
 // ============================================================
 
+namespace FractalShark {
+
 struct alignas(64) MulJob {
     mpf_ptr out{};
     mpf_srcptr a{};
@@ -31,7 +33,7 @@ struct MulWorkerParams {
 static void
 MulWorkerMain(MulWorkerParams p)
 {
-    Environment::SetCurrentThreadName(std::format(L"MpirOrbit MulWorker {}", p.idx).c_str());
+    FractalShark::Platform::SetCurrentThreadName(std::format(L"MpirOrbit MulWorker {}", p.idx).c_str());
     uint64_t seen = 0;
 
     for (;;) {
@@ -164,7 +166,7 @@ EvaluateCriticalOrbitAndDerivsMT(const mpf_complex &cCoord,
             double etaHours = (itersPerSec > 0) ? (period - i) / itersPerSec / 3600.0 : 0;
 
             {
-                auto log = FractalSharkLog::LogLine(__FILE__, __LINE__);
+                auto log = FractalShark::Log::LogLine(__FILE__, __LINE__);
                 log << "    CPU-MT inner: " << i << " / " << period;
                 T magnitude = T(zCoord.re).square() + T(zCoord.im).square();
                 HdrReduce(magnitude);
@@ -351,7 +353,7 @@ EvaluateCriticalOrbitAndDerivsST(const mpf_complex &cCoord,
             double etaHours = (itersPerSec > 0) ? (period - i) / itersPerSec / 3600.0 : 0;
 
             {
-                auto log = FractalSharkLog::LogLine(__FILE__, __LINE__);
+                auto log = FractalShark::Log::LogLine(__FILE__, __LINE__);
                 log << "    CPU-ST inner: " << i << " / " << period;
                 T magnitude = T(zCoord.re).square() + T(zCoord.im).square();
                 HdrReduce(magnitude);
@@ -448,3 +450,5 @@ EvaluateCriticalOrbitAndDerivsST(const mpf_complex &cCoord,
 
     return itersCompleted;
 }
+
+} // namespace FractalShark

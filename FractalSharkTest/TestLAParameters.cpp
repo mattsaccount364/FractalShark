@@ -7,6 +7,8 @@
 // Default construction
 // ---------------------------------------------------------------------------
 
+namespace FractalShark::Tests {
+
 TEST(LAParam_DefaultConstruction)
 {
     LAParameters p;
@@ -110,3 +112,5 @@ TEST(LAParam_Threading)
     p.SetThreading(LAParameters::LAThreadingAlgorithm::SingleThreaded);
     ASSERT_TRUE(p.GetThreading() == LAParameters::LAThreadingAlgorithm::SingleThreaded);
 }
+
+} // namespace FractalShark::Tests

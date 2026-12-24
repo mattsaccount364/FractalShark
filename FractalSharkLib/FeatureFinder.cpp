@@ -38,6 +38,8 @@
 #include <string>
 #include <thread>
 
+namespace FractalShark {
+
 NRInnerLoopBackend
 FractalShark::Newton::SelectBackend(uint64_t period,
                                     uint64_t bits,
@@ -612,7 +614,7 @@ private:
     void
     PrintCheckpointMessage(const NRCheckpointParams &params) const
     {
-        FractalSharkLog::LogLine(__FILE__, __LINE__)
+        FractalShark::Log::LogLine(__FILE__, __LINE__)
             << "Newton checkpoint saved, step " << params.iteration << " ("
             << NRCheckpointPhaseName(params.phase) << "), orbit " << params.innerIteration << " / "
             << params.period;
@@ -1175,7 +1177,7 @@ RefinePeriodicPoint(mpf_complex &cCoord,        // coordPrec in/out
     }
 
     const auto mainDerivative = derivPrec;
-    FractalSharkLog::LogLine(__FILE__, __LINE__)
+    FractalShark::Log::LogLine(__FILE__, __LINE__)
         << "RefinePeriodicPoint: coord_prec(bits)=" << coordPrec << ", deriv_prec(bits)=" << derivPrec
         << " (scaleExp2=" << scaleExp2ForDerivChoice << ", coordExp2_max_abs=" << coordExp2MaxAbs << ")";
 
@@ -1242,7 +1244,7 @@ RefinePeriodicPoint(mpf_complex &cCoord,        // coordPrec in/out
                    saved.derivPrec == slope) {
             start = saved.innerIteration;
         }
-        FractalSharkLog::LogLine(__FILE__, __LINE__)
+        FractalShark::Log::LogLine(__FILE__, __LINE__)
             << "Newton resume, step " << it << " (" << NRCheckpointPhaseName(saved.phase) << "), orbit "
             << start << " / " << period;
     }
@@ -1260,7 +1262,7 @@ RefinePeriodicPoint(mpf_complex &cCoord,        // coordPrec in/out
         return mpf_cmp(abs2C, sqrRadiusCoord) <= 0;
     };
     if (!inRadius(cCoord)) {
-        FractalSharkLog::LogLine(__FILE__, __LINE__) << "Newton checkpoint outside search radius.";
+        FractalShark::Log::LogLine(__FILE__, __LINE__) << "Newton checkpoint outside search radius.";
         return {NRPolishStatus::Rejected, it};
     }
 
@@ -1338,7 +1340,7 @@ RefinePeriodicPoint(mpf_complex &cCoord,        // coordPrec in/out
             return NRPolishStatus::Cancelled;
         }
         if (completed != period) {
-            FractalSharkLog::LogLine(__FILE__, __LINE__)
+            FractalShark::Log::LogLine(__FILE__, __LINE__)
                 << "Newton orbit incomplete at " << completed << " / " << period;
             return NRPolishStatus::NumericalFailure;
         }
@@ -1358,7 +1360,7 @@ RefinePeriodicPoint(mpf_complex &cCoord,        // coordPrec in/out
         // c can cross a boundary even if the guarded difference lies inside.
         mpf_complex_set(htmp1, corrected);
         if (!inRadius(corrected) || !inRadius(htmp1)) {
-            FractalSharkLog::LogLine(__FILE__, __LINE__)
+            FractalShark::Log::LogLine(__FILE__, __LINE__)
                 << "Newton step " << it << " left the search radius, |proposal-seed|^2="
                 << diagState.c_cand_dist2.ToString<false>()
                 << ", limit=" << HDRFloat<double>{sqrRadiusCoord}.ToString<false>();
@@ -1421,7 +1423,7 @@ RefinePeriodicPoint(mpf_complex &cCoord,        // coordPrec in/out
         const bool probe = !gpu && (start ? saved.derivPrec == finalBits : predictGuard());
         const auto width = probe ? finalBits : coordPrec;
         derivPrec = probe ? finalBits : mainDerivative;
-        FractalSharkLog::LogLine(__FILE__, __LINE__)
+        FractalShark::Log::LogLine(__FILE__, __LINE__)
             << "Newton step " << it << " of " << maxNrIters << ", working precision " << width
             << " bits, slope " << derivPrec << " bits";
         const auto status = evaluate(width);
@@ -1455,7 +1457,7 @@ RefinePeriodicPoint(mpf_complex &cCoord,        // coordPrec in/out
         }
 
         if (dzdcNormHdr.getMantissa() == 0.0) {
-            FractalSharkLog::LogLine(__FILE__, __LINE__)
+            FractalShark::Log::LogLine(__FILE__, __LINE__)
                 << "RefinePeriodicPoint: break after dzdcNorm==0";
             return {NRPolishStatus::SingularDerivative, it};
         }
@@ -1504,7 +1506,7 @@ RefinePeriodicPoint(mpf_complex &cCoord,        // coordPrec in/out
             return {NRPolishStatus::Rejected, it};
 
         measure(wantHalley);
-        FractalSharkLog::LogLine(__FILE__, __LINE__)
+        FractalShark::Log::LogLine(__FILE__, __LINE__)
             << "Newton step " << it << (wantHalley ? " (Halley)" : " (Newton)")
             << ", estimated convergence " << diagState.normalized_bits
             << " bits, squared error exponent " << errHdr.getExp() << " (target " << -targetExp
@@ -1522,7 +1524,7 @@ RefinePeriodicPoint(mpf_complex &cCoord,        // coordPrec in/out
     }
 
     if (!final) {
-        FractalSharkLog::LogLine(__FILE__, __LINE__)
+        FractalShark::Log::LogLine(__FILE__, __LINE__)
             << "Newton did not converge in " << maxNrIters << " steps.";
         return {NRPolishStatus::IterationLimit, it};
     }
@@ -1532,19 +1534,19 @@ RefinePeriodicPoint(mpf_complex &cCoord,        // coordPrec in/out
     derivPrec = finalBits;
     diagState.activePrecisionBits = gpu ? finalBits : 0;
     if (haveCorrection) {
-        FractalSharkLog::LogLine(__FILE__, __LINE__)
+        FractalShark::Log::LogLine(__FILE__, __LINE__)
             << "Final Newton correction from step " << it << " at " << finalBits << " bits.";
     } else {
         if (save && saved.phase != NRCheckpointPhase::Final)
             checkpointWriter.WriteAndWait(snapshot(NRCheckpointPhase::Final, 0));
-        FractalSharkLog::LogLine(__FILE__, __LINE__)
+        FractalShark::Log::LogLine(__FILE__, __LINE__)
             << (complete ? "Checking completed Newton checkpoint" : "Final Newton correction") << " at "
             << finalBits << " bits, orbit " << start << " / " << period;
         const auto status = evaluate(finalBits);
         if (status != NRPolishStatus::Accepted)
             return {status, it};
         if (!newtonStep()) {
-            FractalSharkLog::LogLine(__FILE__, __LINE__) << "Singular final Newton derivative.";
+            FractalShark::Log::LogLine(__FILE__, __LINE__) << "Singular final Newton derivative.";
             return {NRPolishStatus::SingularDerivative, it};
         }
     }
@@ -1552,7 +1554,7 @@ RefinePeriodicPoint(mpf_complex &cCoord,        // coordPrec in/out
         mpf_complex_norm(normStep, stepCoord, t1C, t2C);
         mpf_mul_2exp(normStep, normStep, static_cast<mp_bitcnt_t>(targetExp));
         if (mpf_cmp_ui(normStep, 1) > 0) {
-            FractalSharkLog::LogLine(__FILE__, __LINE__)
+            FractalShark::Log::LogLine(__FILE__, __LINE__)
                 << "Completed checkpoint requires a correction larger than the requested accuracy.";
             return {NRPolishStatus::Rejected, it};
         }
@@ -1782,7 +1784,7 @@ FeatureFinder<IterType, T, PExtras>::Evaluate_FindPeriod_Direct(const C &c,
     HdrReduce(R);
     const T zero = T{};
     if (HdrCompareToBothPositiveReducedLE(R, zero)) {
-        FractalSharkLog::LogLine(__FILE__, __LINE__)
+        FractalShark::Log::LogLine(__FILE__, __LINE__)
             << "FeatureFinder::Evaluate_FindPeriod_Direct: R must be positive.";
         return false;
     }
@@ -1848,7 +1850,7 @@ FeatureFinder<IterType, T, PExtras>::Evaluate_FindPeriod_Direct(const C &c,
                 return true;
             }
 
-            FractalSharkLog::LogLine(__FILE__, __LINE__)
+            FractalShark::Log::LogLine(__FILE__, __LINE__)
                 << "FeatureFinder::Evaluate_FindPeriod_Direct: candidate period exceeds IterType.";
             return false;
         }
@@ -1896,7 +1898,7 @@ FeatureFinder<IterType, T, PExtras>::Evaluate_PeriodResidualAndDzdc_Direct(
         HdrReduce(normSq);
 
         if (HdrCompareToBothPositiveReducedGT(normSq, escape2)) {
-            FractalSharkLog::LogLine(__FILE__, __LINE__)
+            FractalShark::Log::LogLine(__FILE__, __LINE__)
                 << "FeatureFinder::Evaluate_PeriodResidualAndDzdc_Direct: orbit escaped.";
             return false;
         }
@@ -2546,9 +2548,9 @@ FeatureFinder<IterType, T, PExtras>::RefinePeriodicPoint_HighPrecision(
     const bool automatic = backend == NRInnerLoopBackend::Auto;
     if (automatic)
         backend = FractalShark::Newton::SelectBackend(
-            period, cand->mpfPrecBits, gpuAvailable, Environment::LogicalProcessorCount());
+            period, cand->mpfPrecBits, gpuAvailable, FractalShark::Platform::LogicalProcessorCount());
     if (!gpuAvailable && FractalShark::Newton::IsGpu(backend)) {
-        FractalSharkLog::LogLine(__FILE__, __LINE__) << "GPU refinement requires CUDA.";
+        FractalShark::Log::LogLine(__FILE__, __LINE__) << "GPU refinement requires CUDA.";
         return false;
     }
     // Reserve the guard words of the final orbit before opening a
@@ -2556,7 +2558,7 @@ FeatureFinder<IterType, T, PExtras>::RefinePeriodicPoint_HighPrecision(
     constexpr uint64_t guardWords = 4;
     constexpr uint64_t maxDirectBits = (HpShark::DirectConvolution::MaxActive - guardWords) * 32;
     if (backend == NRInnerLoopBackend::GpuDirect && cand->mpfPrecBits > maxDirectBits) {
-        FractalSharkLog::LogLine(__FILE__, __LINE__)
+        FractalShark::Log::LogLine(__FILE__, __LINE__)
             << "GPU Direct refinement supports up to " << maxDirectBits
             << " bits. Select Auto or GPU NTT.";
         return false;
@@ -2676,7 +2678,7 @@ FeatureFinder<IterType, T, PExtras>::FindPeriodicPoint_Common(IterType refIters,
         T dzdc2Initial = dzdc.norm_squared();
         HdrReduce(dzdc2Initial);
         if (HdrCompareToBothPositiveReducedLE(dzdc2Initial, T{})) {
-            FractalSharkLog::LogLine(__FILE__, __LINE__) << "Rejected: initial dzdc too small";
+            FractalShark::Log::LogLine(__FILE__, __LINE__) << "Rejected: initial dzdc too small";
             return false;
         }
 
@@ -2705,7 +2707,8 @@ FeatureFinder<IterType, T, PExtras>::FindPeriodicPoint_Common(IterType refIters,
         if (!evaluator.template Eval<false>(
                 c, cXHp, cYHp, sqrRadius, period, period, diff, dzdc, zcoeff, residual2)) {
             if (!AbortMonitor::GetStopCalculatingGlobal())
-                FractalSharkLog::LogLine(__FILE__, __LINE__) << "Rejected: evalAtPeriod failed in loop";
+                FractalShark::Log::LogLine(__FILE__, __LINE__)
+                    << "Rejected: evalAtPeriod failed in loop";
             return false;
         }
 
@@ -2721,7 +2724,7 @@ FeatureFinder<IterType, T, PExtras>::FindPeriodicPoint_Common(IterType refIters,
 
             if (HdrCompareToBothPositiveReducedLE(diff2, rhs)) {
                 // Residual is small enough relative to current c => converged
-                FractalSharkLog::LogLine(__FILE__, __LINE__)
+                FractalShark::Log::LogLine(__FILE__, __LINE__)
                     << "Iter1 " << it << ": diff^2=" << HdrToString<false>(diff2)
                     << ", |dc|^2*tol^2=" << HdrToString<false>(rhs);
                 break;
@@ -2732,7 +2735,7 @@ FeatureFinder<IterType, T, PExtras>::FindPeriodicPoint_Common(IterType refIters,
         T dzdc2 = dzdc.norm_squared();
         HdrReduce(dzdc2);
         if (HdrCompareToBothPositiveReducedLE(dzdc2, T{})) {
-            FractalSharkLog::LogLine(__FILE__, __LINE__) << "Rejected: dzdc too small";
+            FractalShark::Log::LogLine(__FILE__, __LINE__) << "Rejected: dzdc too small";
             return false;
         }
 
@@ -2758,7 +2761,7 @@ FeatureFinder<IterType, T, PExtras>::FindPeriodicPoint_Common(IterType refIters,
             HdrReduce(rhs);
 
             if (HdrCompareToBothPositiveReducedLE(step2, rhs)) {
-                FractalSharkLog::LogLine(__FILE__, __LINE__)
+                FractalShark::Log::LogLine(__FILE__, __LINE__)
                     << "Iter2 " << it << ": step^2=" << HdrToString<false>(step2)
                     << ", |dc|^2*relTol^2=" << HdrToString<false>(rhs);
                 break;
@@ -2768,7 +2771,7 @@ FeatureFinder<IterType, T, PExtras>::FindPeriodicPoint_Common(IterType refIters,
         const C currentOffset = makeOffset();
         if (currentOffset.getRe() == previousOffset.getRe() &&
             currentOffset.getIm() == previousOffset.getIm()) {
-            FractalSharkLog::LogLine(__FILE__, __LINE__)
+            FractalShark::Log::LogLine(__FILE__, __LINE__)
                 << "Search offset reached its mantissa limit; deferring to MPF refinement.";
             break;
         }
@@ -2782,7 +2785,7 @@ FeatureFinder<IterType, T, PExtras>::FindPeriodicPoint_Common(IterType refIters,
     if (!evaluator.template Eval<false>(
             c, cXHp, cYHp, sqrRadius, period, period, diff, dzdc, zcoeff, residual2)) {
         if (!AbortMonitor::GetStopCalculatingGlobal())
-            FractalSharkLog::LogLine(__FILE__, __LINE__) << "Rejected: final eval failed";
+            FractalShark::Log::LogLine(__FILE__, __LINE__) << "Rejected: final eval failed";
         return false;
     }
 
@@ -2790,7 +2793,7 @@ FeatureFinder<IterType, T, PExtras>::FindPeriodicPoint_Common(IterType refIters,
         T dzdc2Final = dzdc.norm_squared();
         HdrReduce(dzdc2Final);
         if (HdrCompareToBothPositiveReducedLE(dzdc2Final, T{})) {
-            FractalSharkLog::LogLine(__FILE__, __LINE__) << "Rejected: final dzdc too small";
+            FractalShark::Log::LogLine(__FILE__, __LINE__) << "Rejected: final dzdc too small";
             return false;
         }
 
@@ -2806,14 +2809,14 @@ FeatureFinder<IterType, T, PExtras>::FindPeriodicPoint_Common(IterType refIters,
     if (!evaluator.template Eval<false>(
             c, cXHp, cYHp, sqrRadius, period, period, diff, dzdc, zcoeff, residual2)) {
         if (!AbortMonitor::GetStopCalculatingGlobal())
-            FractalSharkLog::LogLine(__FILE__, __LINE__) << "Rejected: final eval failed";
+            FractalShark::Log::LogLine(__FILE__, __LINE__) << "Rejected: final eval failed";
         return false;
     }
 
     const HighPrecision acceptedDx = cXHp - origCXHp;
     const HighPrecision acceptedDy = cYHp - origCYHp;
     if (acceptedDx * acceptedDx + acceptedDy * acceptedDy > sqrRadiusHp) {
-        FractalSharkLog::LogLine(__FILE__, __LINE__)
+        FractalShark::Log::LogLine(__FILE__, __LINE__)
             << "Rejected: Newton candidate exceeds search radius";
         return false;
     }
@@ -2839,7 +2842,7 @@ FeatureFinder<IterType, T, PExtras>::FindPeriodicPoint_Common(IterType refIters,
             HdrReduce(w2);
 
             if (!HdrCompareToBothPositiveReducedGT(w2, H{})) {
-                FractalSharkLog::LogLine(__FILE__, __LINE__) << "Rejected: zero w in candidate store";
+                FractalShark::Log::LogLine(__FILE__, __LINE__) << "Rejected: zero w in candidate store";
                 feature.ClearCandidate();
                 return false;
             }
@@ -2884,7 +2887,7 @@ FeatureFinder<IterType, T, PExtras>::FindPeriodicPoint_Common(IterType refIters,
     feature.SetFound(cXHp, cYHp, period, HDRFloat<double>{residual2}, intrinsicRadius);
 
     if (m_params.PrintResult) {
-        FractalSharkLog::LogLine(__FILE__, __LINE__)
+        FractalShark::Log::LogLine(__FILE__, __LINE__)
             << "Periodic point:  orig cx=" << HdrToString<false, T>(origC.getRe())
             << " orig cy=" << HdrToString<false, T>(origC.getIm())
             << " new cx=" << HdrToString<false, T>(c.getRe())
@@ -2960,6 +2963,8 @@ InstantiatePeriodicPointFinder(uint64_t, HDRFloat<double>, PerturbExtras::Simple
 
 InstantiatePeriodicPointFinder(uint32_t, HDRFloat<float>, PerturbExtras::SimpleCompression);
 InstantiatePeriodicPointFinder(uint64_t, HDRFloat<float>, PerturbExtras::SimpleCompression);
+
+} // namespace FractalShark
 
 // HDRFloat<CudaDblflt> needs more HDRFloat utility functions — disabled for now.
 // InstantiatePeriodicPointFinder(uint32_t,

@@ -31,7 +31,7 @@ CheckCuda(cudaError_t error, const char *operation)
     std::ostringstream message;
     message << operation << " failed: " << cudaGetErrorString(error) << " (code "
             << static_cast<int>(error) << ")";
-    throw FractalSharkSeriousException(message.str());
+    throw FractalShark::FractalSharkSeriousException(message.str());
 }
 
 template <class T>

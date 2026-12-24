@@ -27,7 +27,7 @@ CheckRowLayout()
     static_assert(offsetof(CpuRow, LAThreshold) == offsetof(GpuRow, LAThreshold));
     static_assert(offsetof(CpuRow, LAThresholdC) == offsetof(GpuRow, LAThresholdC));
     static_assert(offsetof(CpuRow, LAi) == offsetof(GpuRow, LAi));
-    if constexpr (std::is_same_v<typename CpuRow::HDRFloat, ::HDRFloat<float>> &&
+    if constexpr (std::is_same_v<typename CpuRow::HDRFloat, FractalShark::HDRFloat<float>> &&
                   std::is_same_v<decltype(CpuRow{}.LAi.StepLength), uint32_t>) {
         static_assert(sizeof(CpuRow) == 60 && sizeof(GpuRow) == 60);
         static_assert(std::is_trivially_copyable_v<CpuRow> && std::is_trivially_copyable_v<GpuRow>);
@@ -36,15 +36,19 @@ CheckRowLayout()
 
 } // namespace FractalShark::LA
 
+namespace FractalShark {
+
 template <typename IterType, class Float, class SubType> class GPU_LAInfoDeep {
 public:
-    static constexpr bool IsHDR = std::is_same<Float, ::HDRFloat<float>>::value ||
-                                  std::is_same<Float, ::HDRFloat<double>>::value ||
-                                  std::is_same<Float, ::HDRFloat<CudaDblflt<MattDblflt>>>::value ||
-                                  std::is_same<Float, ::HDRFloat<CudaDblflt<dblflt>>>::value;
+    static constexpr bool IsHDR =
+        std::is_same<Float, FractalShark::HDRFloat<float>>::value ||
+        std::is_same<Float, FractalShark::HDRFloat<double>>::value ||
+        std::is_same<Float, FractalShark::HDRFloat<CudaDblflt<MattDblflt>>>::value ||
+        std::is_same<Float, FractalShark::HDRFloat<CudaDblflt<dblflt>>>::value;
     using HDRFloat = Float;
-    using HDRFloatComplex =
-        std::conditional_t<IsHDR, ::HDRFloatComplex<SubType>, ::FloatComplex<SubType>>;
+    using HDRFloatComplex = std::conditional_t<IsHDR,
+                                               FractalShark::HDRFloatComplex<SubType>,
+                                               FractalShark::FloatComplex<SubType>>;
 
     HDRFloatComplex Ref;
     HDRFloatComplex ZCoeff;
@@ -135,3 +139,5 @@ GPU_LAInfoDeep<IterType, Float, SubType>::GetLAi() const
 {
     return this->LAi;
 }
+
+} // namespace FractalShark

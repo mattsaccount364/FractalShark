@@ -13,12 +13,12 @@
 #include "ReferenceReferenceOrbit2.h"
 #include "Tests.h"
 
+#include "Arithmetic.h"
 #include <algorithm>
 #include <assert.h>
 #include <atomic>
 #include <cmath>
 #include <cstring>
-#include <gmp.h>
 #include <iomanip>
 #include <iostream>
 #include <map>
@@ -34,6 +34,8 @@
 #include "KernelInvokeReferenceSetup.h"
 
 #include "Environment.h"
+
+namespace HpShark::Tests {
 
 template <class SharkFloatParams>
 bool ChecksumsCheck(const HpShark::LaunchParams &launchParams,
@@ -434,7 +436,7 @@ TestPerf(const HpShark::LaunchParams &launchParams,
     mpf_init(ySquared);
     mpf_init(twoXY);
 
-    BenchmarkTimer hostTimer;
+    FractalShark::BenchmarkTimer hostTimer;
 
     uint64_t hostIterationsExecuted = 0;
     HpShark::PeriodicityResult hostPeriodicityResult = HpShark::PeriodicityResult::Unknown;
@@ -442,7 +444,7 @@ TestPerf(const HpShark::LaunchParams &launchParams,
     std::vector<typename SharkFloatParams::ReferenceIterT> hostReferenceOrbit;
 
     if (Tests.GetTestParams().IsMpirEnabled()) {
-        ScopedBenchmarkStopper hostStopper{hostTimer};
+        FractalShark::ScopedBenchmarkStopper hostStopper{hostTimer};
 
         typename SharkFloatParams::Float dzdcX{1};
         typename SharkFloatParams::Float dzdcY{0};
@@ -477,14 +479,16 @@ TestPerf(const HpShark::LaunchParams &launchParams,
 
                 // x^2+2*I*x*y-y^2
                 // dzdc = 2.0 * z * dzdc + real(1.0);
-                // dzdc = 2.0 * (zx + zy * i) * (dzdcX + dzdcY * i) + HighPrecision(1.0);
+                // dzdc = 2.0 * (zx + zy * i) * (dzdcX + dzdcY * i) + FractalShark::HighPrecision(1.0);
                 // dzdc = 2.0 * (zx * dzdcX + zx * dzdcY * i + zy * i * dzdcX + zy * i * dzdcY * i) +
-                // HighPrecision(1.0); dzdc = 2.0 * zx * dzdcX + 2.0 * zx * dzdcY * i + 2.0 * zy * i
-                // * dzdcX + 2.0 * zy * i * dzdcY * i + HighPrecision(1.0); dzdc = 2.0 * zx * dzdcX
+                // FractalShark::HighPrecision(1.0); dzdc = 2.0 * zx * dzdcX + 2.0 * zx * dzdcY * i + 2.0
+                // * zy * i
+                // * dzdcX + 2.0 * zy * i * dzdcY * i + FractalShark::HighPrecision(1.0); dzdc = 2.0 * zx
+                // * dzdcX
                 // + 2.0 * zx * dzdcY * i + 2.0 * zy * i * dzdcX - 2.0 * zy * dzdcY +
-                // HighPrecision(1.0);
+                // FractalShark::HighPrecision(1.0);
                 //
-                // dzdcX = 2.0 * zx * dzdcX - 2.0 * zy * dzdcY + HighPrecision(1.0)
+                // dzdcX = 2.0 * zx * dzdcX - 2.0 * zy * dzdcY + FractalShark::HighPrecision(1.0)
                 // dzdcY = 2.0 * zx * dzdcY + 2.0 * zy * dzdcX
 
                 HdrReduce(dzdcX);
@@ -574,10 +578,10 @@ TestPerf(const HpShark::LaunchParams &launchParams,
             auto &combo = session.GetResults();
 
             {
-                BenchmarkTimer timer;
+                FractalShark::BenchmarkTimer timer;
 
                 {
-                    ScopedBenchmarkStopper stopper{timer};
+                    FractalShark::ScopedBenchmarkStopper stopper{timer};
                     for (;;) {
                         // Bound the number of iterations per kernel launch.  Do not exceed the
                         // MaxOutputIters limit.
@@ -664,9 +668,9 @@ TestPerf(const HpShark::LaunchParams &launchParams,
             if (Tests.GetTestParams().m_TestReferenceImpl) {
                 DebugHostCombo<SharkFloatParams> debugHostCombo;
 
-                BenchmarkTimer cpuRefTimer;
+                FractalShark::BenchmarkTimer cpuRefTimer;
                 {
-                    ScopedBenchmarkStopper cpuRefStopper{cpuRefTimer};
+                    FractalShark::ScopedBenchmarkStopper cpuRefStopper{cpuRefTimer};
                     cpuRefOrbitResult =
                         ReferenceOrbit2Helper<SharkFloatParams>(xNum.get(),
                                                                 yNum.get(),
@@ -1326,9 +1330,9 @@ TestCoreReferenceOrbit(const HpShark::LaunchParams &launchParams,
                   << std::endl;
 
         std::cout << "Correct MPIR hex X: " << std::endl;
-        std::cout << "" << MpfToHex32String(mpfHostResultX) << std::endl;
+        std::cout << "" << FractalShark::MpfToHex32String(mpfHostResultX) << std::endl;
         std::cout << "Correct MPIR hex Y: " << std::endl;
-        std::cout << "" << MpfToHex32String(mpfHostResultY) << std::endl;
+        std::cout << "" << FractalShark::MpfToHex32String(mpfHostResultY) << std::endl;
     }
 
     DebugHostCombo<SharkFloatParams> debugHostCombo{};
@@ -1392,7 +1396,7 @@ TestCoreReferenceOrbit(const HpShark::LaunchParams &launchParams,
     }
 
     if constexpr (HpShark::TestGpu) {
-        BenchmarkTimer timer;
+        FractalShark::BenchmarkTimer timer;
 
         auto combo = std::make_unique<HpShark::HpSharkReferenceResults<SharkFloatParams>>();
         combo->CReal = aNum;
@@ -1578,7 +1582,7 @@ TestTernaryOperatorTwoNumbersRaw(const HpShark::LaunchParams &launchParams,
 void
 ClearConsole()
 {
-    Environment::ClearConsole();
+    FractalShark::Platform::ClearConsole();
 }
 
 template <class SharkFloatParams, Operator sharkOperator>
@@ -1719,9 +1723,9 @@ TestTernaryOperatorTwoNumbers(const HpShark::LaunchParams &launchParams,
         std::cout << "Error setting mpfZ" << std::endl;
     }
 
-    MpfNormalize(mpfs[0]);
-    MpfNormalize(mpfs[1]);
-    MpfNormalize(mpfs[2]);
+    FractalShark::MpfNormalize(mpfs[0]);
+    FractalShark::MpfNormalize(mpfs[1]);
+    FractalShark::MpfNormalize(mpfs[2]);
 
     {
         std::vector<const char *> strs(3);
@@ -2654,12 +2658,12 @@ IsValidFullReferencePerfLimbSelection(Operator referenceOperator,
 FullReferencePerfPrecision
 GetFullReferencePerfPrecision(Operator referenceOperator, size_t view)
 {
-    const auto preset = GetViewPreset(view,
-                                      /*defaultIterations=*/0,
-                                      /*defaultCompressionExpLow=*/0,
-                                      /*defaultCompressionExpIntermediate=*/0);
+    const auto preset = FractalShark::GetViewPreset(view,
+                                                    /*defaultIterations=*/0,
+                                                    /*defaultCompressionExpLow=*/0,
+                                                    /*defaultCompressionExpIntermediate=*/0);
     constexpr bool requiresReuse = false;
-    const uint64_t requiredPrecisionBits = PrecisionCalculator::GetPrecision(
+    const uint64_t requiredPrecisionBits = FractalShark::PrecisionCalculator::GetPrecision(
         preset.minX, preset.minY, preset.maxX, preset.maxY, requiresReuse);
     const uint64_t requestedPrecisionLimbs = (requiredPrecisionBits + 31u) / 32u;
     const uint32_t storagePrecisionLimbs = HpShark::BitsToSupportedLimbCount(requiredPrecisionBits);
@@ -2696,10 +2700,10 @@ TestFullReferencePerfView(TestTracker &Tests,
     static_assert(IsReferenceOrbitOperator<sharkOperator>, "Reference-orbit operators only");
 
     const auto productionPrecision = GetFullReferencePerfPrecision(sharkOperator, view);
-    const auto preset = GetViewPreset(view,
-                                      /*defaultIterations=*/0,
-                                      /*defaultCompressionExpLow=*/0,
-                                      /*defaultCompressionExpIntermediate=*/0);
+    const auto preset = FractalShark::GetViewPreset(view,
+                                                    /*defaultIterations=*/0,
+                                                    /*defaultCompressionExpLow=*/0,
+                                                    /*defaultCompressionExpIntermediate=*/0);
     if (!IsValidFullReferencePerfLimbSelection(sharkOperator, limbSelection)) {
         std::cout << "Invalid full-reference limb selection: storageLimbs="
                   << limbSelection.m_StorageLimbs
@@ -2719,14 +2723,14 @@ TestFullReferencePerfView(TestTracker &Tests,
     std::string genericRadiusY;
 
     if (!viewOverride) {
-        const HighPrecision two{2};
-        const HighPrecision centerX = (preset.minX + preset.maxX) / two;
-        const HighPrecision centerY = (preset.minY + preset.maxY) / two;
-        const HighPrecision radiusY = (preset.maxY - preset.minY) / two;
+        const FractalShark::HighPrecision two{2};
+        const FractalShark::HighPrecision centerX = (preset.minX + preset.maxX) / two;
+        const FractalShark::HighPrecision centerY = (preset.minY + preset.maxY) / two;
+        const FractalShark::HighPrecision radiusY = (preset.maxY - preset.minY) / two;
 
-        genericNum1 = MpfToHex64StringInvertable(*centerX.backendRaw());
-        genericNum2 = MpfToHex64StringInvertable(*centerY.backendRaw());
-        genericRadiusY = MpfToHex64StringInvertable(*radiusY.backendRaw());
+        genericNum1 = FractalShark::MpfToHex64StringInvertable(*centerX.backendRaw());
+        genericNum2 = FractalShark::MpfToHex64StringInvertable(*centerY.backendRaw());
+        genericRadiusY = FractalShark::MpfToHex64StringInvertable(*radiusY.backendRaw());
     }
 
     std::cout << "View " << view << " precision: requiredBits=" << requiredPrecisionBits
@@ -2758,16 +2762,16 @@ TestFullReferencePerfView(TestTracker &Tests,
             mpf_init(mpfRadiusY);
 
         if (viewOverride && viewOverride->m_InputEncoding == FullReferencePerfInputEncoding::ExactHex) {
-            Hex64StringToMpf_Exact(viewOverride->m_Num1Hex, mpfX);
-            Hex64StringToMpf_Exact(viewOverride->m_Num2Hex, mpfY);
+            FractalShark::Hex64StringToMpf_Exact(viewOverride->m_Num1Hex, mpfX);
+            FractalShark::Hex64StringToMpf_Exact(viewOverride->m_Num2Hex, mpfY);
         } else if (viewOverride) {
             mpf_init(mpfX);
             mpf_init(mpfY);
             setDecimal(mpfX, viewOverride->m_Num1, "mpfX");
             setDecimal(mpfY, viewOverride->m_Num2, "mpfY");
         } else {
-            Hex64StringToMpf_Exact(genericNum1, mpfX);
-            Hex64StringToMpf_Exact(genericNum2, mpfY);
+            FractalShark::Hex64StringToMpf_Exact(genericNum1, mpfX);
+            FractalShark::Hex64StringToMpf_Exact(genericNum2, mpfY);
         }
 
         if (viewOverride) {
@@ -2775,7 +2779,7 @@ TestFullReferencePerfView(TestTracker &Tests,
             setDecimal(mpfRadiusY, viewOverride->m_RadiusY, "mpfRadiusY");
         } else {
             setDecimal(mpfZ, "0", "mpfZ");
-            Hex64StringToMpf_Exact(genericRadiusY, mpfRadiusY);
+            FractalShark::Hex64StringToMpf_Exact(genericRadiusY, mpfRadiusY);
         }
 
         mpf_t mpfTwo;
@@ -2789,18 +2793,18 @@ TestFullReferencePerfView(TestTracker &Tests,
 
         if (viewOverride && viewOverride->m_InputEncoding == FullReferencePerfInputEncoding::ExactHex &&
             Tests.GetTestParams().IsVerbose()) {
-            const auto mpfXConvertStr = MpfToHex64StringInvertable(mpfX);
-            const auto mpfYConvertStr = MpfToHex64StringInvertable(mpfY);
+            const auto mpfXConvertStr = FractalShark::MpfToHex64StringInvertable(mpfX);
+            const auto mpfYConvertStr = FractalShark::MpfToHex64StringInvertable(mpfY);
             std::cout << "Correct MPIR hex X: " << std::endl << mpfXConvertStr;
             std::cout << "Correct MPIR hex Y: " << std::endl << mpfYConvertStr;
             assert(mpfXConvertStr == viewOverride->m_Num1Hex);
             assert(mpfYConvertStr == viewOverride->m_Num2Hex);
         }
 
-        MpfNormalize(mpfX);
-        MpfNormalize(mpfY);
-        MpfNormalize(mpfZ);
-        MpfNormalize(mpfRadiusY);
+        FractalShark::MpfNormalize(mpfX);
+        FractalShark::MpfNormalize(mpfY);
+        FractalShark::MpfNormalize(mpfZ);
+        FractalShark::MpfNormalize(mpfRadiusY);
 
         std::string num1;
         std::string num2;
@@ -3208,3 +3212,5 @@ template bool TestFullReferencePerfView<Operator::ReferenceOrbit2>(
     int internalTestLoopCount,
     size_t view,
     const FullReferencePerfLimbSelection &limbSelection);
+
+} // namespace HpShark::Tests

@@ -14,6 +14,8 @@ struct RenderPolicyFor<uint32_t,
 };
 } // namespace FractalShark::LAv3
 
+namespace FractalShark {
+
 template <class IterType, class T, class SubType, PerturbExtras Extras, class Policy>
 __global__ void
 mandel_1xHDR_float_perturb_lav3(IterType *output,
@@ -60,3 +62,5 @@ mandel_1xHDR_float_perturb_lav3(IterType *output,
         orbit, limit, offsetX, offsetY, count, cursor, deltaX, deltaY);
     output[ConvertLocToIndex(x, y, width)] = count;
 }
+
+} // namespace FractalShark

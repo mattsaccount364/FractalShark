@@ -2,6 +2,8 @@
 
 //////////////////////////////////////////////////////////////////////////////
 
+namespace FractalShark {
+
 template <typename IterType>
 __global__ void
 mandel_4x_float(IterType *OutputIterMatrix,
@@ -788,3 +790,5 @@ mandel_1x_float(IterType *OutputIterMatrix,
 
     OutputIterMatrix[idx] = iter;
 }
+
+} // namespace FractalShark

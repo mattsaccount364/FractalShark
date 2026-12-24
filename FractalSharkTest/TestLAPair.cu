@@ -21,14 +21,20 @@
 
 // The native renderer pads each row to a multiple of the block width.
 // Use its indexing convention even for the sparse diagnostic launches.
+namespace FractalShark {
+
 static __device__ size_t
 ConvertLocToIndex(size_t x, size_t y, size_t width)
 {
     constexpr auto blockWidth = GPURenderer::NB_THREADS_W;
     return y * ((width + blockWidth - 1) / blockWidth * blockWidth) + x;
 }
+
+} // namespace FractalShark
 #include "../FractalSharkGpuLib/LAKernel.cuh"
 #include "../FractalSharkGpuLib/LAv3Kernel.cuh"
+
+namespace FractalShark::Tests {
 
 namespace LAStudy {
 namespace {
@@ -1612,3 +1618,5 @@ TEST(CudaLA_NormalizePair)
     }
 }
 } // namespace LAStudy
+
+} // namespace FractalShark::Tests

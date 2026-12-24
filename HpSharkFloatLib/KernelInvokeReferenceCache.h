@@ -40,9 +40,9 @@ public:
     void Flush();
 
 private:
-    explicit ReferenceMappedCacheFile(std::unique_ptr<Environment::MappedFile> mappedFile);
+    explicit ReferenceMappedCacheFile(std::unique_ptr<FractalShark::Platform::MappedFile> mappedFile);
 
-    std::unique_ptr<Environment::MappedFile> m_MappedFile;
+    std::unique_ptr<FractalShark::Platform::MappedFile> m_MappedFile;
 };
 
 #pragma pack(push, 1)
@@ -80,7 +80,7 @@ public:
     ~TemporaryCacheFileCleanup()
     {
         if (m_Active) {
-            Environment::FileDelete(m_Path.c_str());
+            FractalShark::Platform::FileDelete(m_Path.c_str());
         }
     }
 
@@ -218,7 +218,8 @@ ValidateHeader(const ReferenceCacheHeader &header,
         header.PlanCacheEntryCount != layout.PlanCacheEntryCount ||
         header.PayloadBytes != layout.PayloadBytes || header.TestNumber != testNumber ||
         header.Sequence != sequence || mappedBytes != layout.FileBytes) {
-        throw FractalSharkSeriousException("Reference prepared-table cache header is incompatible");
+        throw FractalShark::FractalSharkSeriousException(
+            "Reference prepared-table cache header is incompatible");
     }
 }
 
@@ -326,18 +327,20 @@ SaveHpSharkReferenceTables(const ReferencePreparedTables<SharkFloatParams> &prep
     using Workspace = NttWorkspace<SharkFloatParams>;
     ReferenceSetupDetail::ValidateStageRange<SharkFloatParams>(minFusedStages, maxFusedStages);
     const ReferenceCacheDetail::CacheLayout<SharkFloatParams> layout(minFusedStages, maxFusedStages);
-    if (!Environment::DirectoryCreate(ReferenceCacheDetail::CacheDirectoryName) ||
-        !Environment::DirectoryExists(ReferenceCacheDetail::CacheDirectoryName))
-        throw FractalSharkSeriousException("Unable to create Reference prepared-table cache directory");
+    if (!FractalShark::Platform::DirectoryCreate(ReferenceCacheDetail::CacheDirectoryName) ||
+        !FractalShark::Platform::DirectoryExists(ReferenceCacheDetail::CacheDirectoryName))
+        throw FractalShark::FractalSharkSeriousException(
+            "Unable to create Reference prepared-table cache directory");
     const auto target = ReferenceCacheDetail::CachePath<SharkFloatParams>(
         testNumber, sequence, actualPrecisionLimbs, minFusedStages, maxFusedStages);
     const auto temporary = target + L".tmp";
-    Environment::FileDelete(temporary.c_str());
+    FractalShark::Platform::FileDelete(temporary.c_str());
     ReferenceCacheDetail::TemporaryCacheFileCleanup temporaryCleanup(temporary);
 
     auto mapped = ReferenceMappedCacheFile::CreateWrite(temporary.c_str(), layout.FileBytes);
     if (mapped == nullptr)
-        throw FractalSharkSeriousException("Unable to create Reference prepared-table cache");
+        throw FractalShark::FractalSharkSeriousException(
+            "Unable to create Reference prepared-table cache");
     uint8_t *payload = mapped->Data() + layout.PayloadOffset;
     Workspace workspace{};
     HpShark::OrbitArithmetic::CheckCuda(
@@ -347,18 +350,21 @@ SaveHpSharkReferenceTables(const ReferencePreparedTables<SharkFloatParams> &prep
     const uint32_t fullMask =
         ReferenceCacheDetail::PlanMask<SharkFloatParams>(minFusedStages, maxFusedStages);
     if (workspace.ValidPlanMask != fullMask)
-        throw FractalSharkSeriousException("Cannot cache incomplete Reference prepared tables");
+        throw FractalShark::FractalSharkSeriousException(
+            "Cannot cache incomplete Reference prepared tables");
     if (workspace.ActiveMinFusedStages != minFusedStages ||
         workspace.ActiveMaxFusedStages != maxFusedStages)
-        throw FractalSharkSeriousException("Reference prepared-table cache stage range is incompatible");
+        throw FractalShark::FractalSharkSeriousException(
+            "Reference prepared-table cache stage range is incompatible");
     ReferenceCacheDetail::CopyPreparedPayloadToCache<SharkFloatParams>(workspace, layout, payload);
     auto header = ReferenceCacheDetail::MakeHeader<SharkFloatParams>(
         testNumber, sequence, actualPrecisionLimbs, layout);
     std::memcpy(mapped->Data(), &header, sizeof(header));
     mapped->Flush();
     mapped.reset();
-    if (!Environment::FileRename(temporary.c_str(), target.c_str(), true))
-        throw FractalSharkSeriousException("Unable to publish Reference prepared-table cache");
+    if (!FractalShark::Platform::FileRename(temporary.c_str(), target.c_str(), true))
+        throw FractalShark::FractalSharkSeriousException(
+            "Unable to publish Reference prepared-table cache");
     temporaryCleanup.Disarm();
 }
 
@@ -394,9 +400,10 @@ LoadHpSharkReferenceTables(const HpShark::LaunchParams &launchParams,
         testNumber, sequence, actualPrecisionLimbs, minFusedStages, maxFusedStages);
     auto mapped = ReferenceMappedCacheFile::OpenRead(path.c_str());
     if (mapped == nullptr)
-        throw FractalSharkSeriousException("Reference prepared-table cache is unavailable");
+        throw FractalShark::FractalSharkSeriousException(
+            "Reference prepared-table cache is unavailable");
     if (mapped->Size() < sizeof(ReferenceCacheHeader))
-        throw FractalSharkSeriousException("Reference prepared-table cache is truncated");
+        throw FractalShark::FractalSharkSeriousException("Reference prepared-table cache is truncated");
     ReferenceCacheHeader header{};
     std::memcpy(&header, mapped->Data(), sizeof(header));
     ReferenceCacheDetail::ValidateHeader<SharkFloatParams>(
@@ -442,8 +449,9 @@ PrepareOrLoadHpSharkReferenceTablesImpl(const HpShark::LaunchParams &launchParam
         return LoadHpSharkReferenceTables<SharkFloatParams>(
             launchParams, testNumber, sequence, actualPrecisionLimbs, minFusedStages, maxFusedStages);
     } catch (const std::exception &error) {
-        FractalSharkLog::LogLine(__FILE__, __LINE__) << "Reference cache miss for test " << testNumber
-                                                     << " sequence " << sequence << ": " << error.what();
+        FractalShark::Log::LogLine(__FILE__, __LINE__)
+            << "Reference cache miss for test " << testNumber << " sequence " << sequence << ": "
+            << error.what();
     }
 
     auto prepared = prepare();
@@ -451,7 +459,7 @@ PrepareOrLoadHpSharkReferenceTablesImpl(const HpShark::LaunchParams &launchParam
         SaveHpSharkReferenceTables<SharkFloatParams>(
             *prepared, testNumber, sequence, actualPrecisionLimbs, minFusedStages, maxFusedStages);
     } catch (const std::exception &error) {
-        FractalSharkLog::LogLine(__FILE__, __LINE__)
+        FractalShark::Log::LogLine(__FILE__, __LINE__)
             << "Reference cache save failed for test " << testNumber << " sequence " << sequence << ": "
             << error.what();
     }

@@ -14,6 +14,8 @@
 #include <thread>
 #include <vector>
 
+namespace FractalShark {
+
 namespace {
 
 constexpr size_t MaxCustomPaletteEntries = size_t{1} << FractalPalette::PaletteDepths.back();
@@ -136,7 +138,7 @@ FractalPalette::InitializeAllPalettes()
             [&](FractalPaletteType type, std::span<const Endpoint> endpoints, const wchar_t *name) {
                 for (size_t index = 0; index < NumBitDepths; ++index) {
                     threads.emplace_back([this, type, index, endpoints, name] {
-                        Environment::SetCurrentThreadName(name);
+                        FractalShark::Platform::SetCurrentThreadName(name);
                         const int length = 1 << PaletteDepths[index];
                         auto &colors = m_PalInterleaved[type][index];
                         const bool startsWhite = type == FractalPaletteType::Patriotic;
@@ -396,7 +398,7 @@ FractalPalette::CreateNewRandomPalette()
     };
 
     auto RandomPaletteGen = [&](size_t PaletteIndex, size_t Depth) {
-        Environment::SetCurrentThreadName(L"Random Palette Gen");
+        FractalShark::Platform::SetCurrentThreadName(L"Random Palette Gen");
         int depth_total = (int)(1 << Depth);
 
         srand((unsigned int)rtime);
@@ -529,3 +531,5 @@ FractalPalette::GetPalIters(size_t whichPalette) const
 {
     return m_PalIters[whichPalette];
 }
+
+} // namespace FractalShark

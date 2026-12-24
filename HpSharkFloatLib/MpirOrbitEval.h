@@ -15,6 +15,8 @@
 // onProgress receives the current count at fixed Newton checkpoint boundaries.
 // Returns the number of iterations completed (== period if finished,
 // < period if aborted via AbortMonitor).
+namespace FractalShark {
+
 uint64_t EvaluateCriticalOrbitAndDerivsMT(const mpf_complex &cCoord,
                                           uint64_t period,
                                           mpf_complex &zCoord,
@@ -39,3 +41,5 @@ uint64_t EvaluateCriticalOrbitAndDerivsST(const mpf_complex &cCoord,
                                           uint64_t startIter,
                                           void (*onProgress)(uint64_t, void *),
                                           void *progressContext);
+
+} // namespace FractalShark

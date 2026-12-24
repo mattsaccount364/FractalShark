@@ -101,6 +101,8 @@ Render(
 
 } // namespace HpShark::DirectConvolution
 
+namespace HpShark {
+
 template class HpShark::DirectConvolution::Session<SharkParams1>;
 template class HpShark::DirectConvolution::Session<SharkParams2>;
 template class HpShark::DirectConvolution::Session<SharkParams3>;
@@ -116,3 +118,5 @@ template class HpShark::DirectConvolution::Session<SharkParamsDbf2>;
 template class HpShark::DirectConvolution::Session<SharkParamsDbf3>;
 template class HpShark::DirectConvolution::Session<SharkParamsDbf4>;
 template class HpShark::DirectConvolution::Session<SharkParamsDbf5>;
+
+} // namespace HpShark

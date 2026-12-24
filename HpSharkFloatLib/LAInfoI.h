@@ -2,6 +2,8 @@
 
 #include "HDRFloat.h"
 
+namespace FractalShark {
+
 template <typename IterType, class Float> class LAStageInfo {
 public:
     IterType LAIndex{};
@@ -24,3 +26,5 @@ public:
     IterType StepLength{};
     IterType NextStageLAIndex{};
 };
+
+} // namespace FractalShark

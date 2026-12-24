@@ -2,6 +2,8 @@
 
 #include <string>
 
+namespace FractalShark {
+
 enum class SaveOutcome { Written, SkippedExisting, Failed };
 enum class SaveOverwritePolicy { SkipExisting, ReplaceExisting };
 
@@ -19,3 +21,5 @@ struct SaveResult {
         return Outcome != SaveOutcome::Failed;
     }
 };
+
+} // namespace FractalShark

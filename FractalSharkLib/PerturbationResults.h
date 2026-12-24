@@ -13,6 +13,8 @@
 #include <type_traits>
 #include <vector>
 
+namespace FractalShark {
+
 template <typename Type, PerturbExtras PExtras> class GPUReferenceIter;
 
 template <typename IterType, class T, class SubType, PerturbExtras PExtras> class LAReference;
@@ -519,3 +521,5 @@ public:
 
     void CompleteResults();
 };
+
+} // namespace FractalShark

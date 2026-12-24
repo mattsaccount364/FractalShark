@@ -20,8 +20,8 @@
 //     into hidden static const Node arrays to keep storage stable for the
 //     lifetime of the program.
 //
-// The Win32 builder (FractalSharkGuiWin32/DynamicPopupMenu.{h,cpp}) and the
-// Linux builder (FractalSharkGuiLinux, future) both consume this same tree.
+// The Win32 builder (FractalSharkWin32/DynamicPopupMenu.{h,cpp}) and the
+// Linux builder (FractalSharkLinux, future) both consume this same tree.
 //
 
 #pragma once

@@ -4,6 +4,8 @@
 #include "PointZoomBBConverter.h"
 #include "RecommendedSettings.h"
 
+namespace FractalShark {
+
 RecommendedSettings::~RecommendedSettings() = default;
 
 RecommendedSettings::RecommendedSettings()
@@ -117,3 +119,5 @@ RecommendedSettings::OverrideIterType(IterTypeEnum iterType)
 {
     IterType = iterType;
 }
+
+} // namespace FractalShark

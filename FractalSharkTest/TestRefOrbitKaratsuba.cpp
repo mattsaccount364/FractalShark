@@ -43,6 +43,8 @@
 #include <thread>
 #include <vector>
 
+namespace FractalShark::Tests {
+
 namespace {
 
 // Each caller drains its fixture before taking a baseline. Compare deltas rather
@@ -535,11 +537,12 @@ constexpr uint64_t ProfileWarmupIterations = 32;
 uint64_t
 ProfileIterations()
 {
-    const char *value = std::getenv("FRACTALSHARK_REF_ORBIT_PROFILE_ITERATIONS");
-    if (value == nullptr) {
+    const auto variable = Platform::EnvironmentVariable("FRACTALSHARK_REF_ORBIT_PROFILE_ITERATIONS");
+    if (!variable) {
         return ProfileDefaultIterations;
     }
-    const auto *end = value + std::char_traits<char>::length(value);
+    const auto *value = variable->data();
+    const auto *end = value + variable->size();
     uint64_t iterations = 0;
     const auto parsed = std::from_chars(value, end, iterations);
     ASSERT_TRUE(parsed.ec == std::errc{} && parsed.ptr == end && iterations >= ProfileDefaultIterations);
@@ -1659,7 +1662,7 @@ TEST(RefOrbitKaratsuba_AutoSelectionAndExplicitOverride)
     Fractal fractal(8, 8, nullptr, false, UINT64_MAX, true, GpuMode::Disabled);
     fractal.GetRenderPool()->Drain();
     const auto expectedHighPrecision =
-        Environment::LogicalProcessorCount() >= 9
+        FractalShark::Platform::LogicalProcessorCount() >= 9
             ? RefOrbitCalc::PerturbationAlg::MTPeriodicity9KaratsubaDynamicPrecision
             : RefOrbitCalc::PerturbationAlg::MTPeriodicity3;
     for (const auto bits : {uint64_t{400},
@@ -2976,7 +2979,8 @@ TEST(RefOrbitDynamicPrecision_FastCertificateMpirOracle)
                 value.Get()->_mp_d[occupied - 1] =
                     (value.Get()->_mp_d[occupied - 1] >> leadingZeros) | leadingBit;
                 double mantissa;
-                const int64_t exponent = mpf_get_2exp_d(&mantissa, value.Get());
+                const int64_t exponent =
+                    FractalShark::Platform::MantissaExponent(&mantissa, value.Get());
                 FractalShark::RefOrbitPrecisionSchedule schedule(Bits, value.Get(), zero.Get());
                 schedule.AddStateTruncation(
                     FractalShark::RefOrbitErrorBound::PowerOfTwo(exponent - ErrorOffsetBits), {});
@@ -3404,7 +3408,7 @@ TEST(RefOrbitDynamicPrecision_ReducedOrbitMatchesOracle)
     CheckDynamicPrecisionCounterDelta(countersBefore, 1, 0);
     const auto statistics = calculator.GetLastDynamicPrecisionStats();
     ASSERT_TRUE(statistics.has_value());
-    FractalSharkLog::LogLine(__FILE__, __LINE__)
+    FractalShark::Log::LogLine(__FILE__, __LINE__)
         << "Dynamic attempt: steps=" << statistics->Steps << " min_bits=" << statistics->MinimumBits
         << " failure=" << static_cast<int>(statistics->Failure);
     ASSERT_TRUE(statistics->Failure == FractalShark::RefOrbitPrecisionFailure::None);
@@ -3459,7 +3463,7 @@ TEST(RefOrbitDynamicPrecision_ReducedOrbitMatchesOracle)
         ASSERT_EQ(fixed->GetOrbitData()[index].x.getExp(), samples[index][0].getExp());
         ASSERT_EQ(fixed->GetOrbitData()[index].y.getExp(), samples[index][1].getExp());
     }
-    FractalSharkLog::LogLine(__FILE__, __LINE__)
+    FractalShark::Log::LogLine(__FILE__, __LINE__)
         << "Dynamic MT9: min_bits=" << statistics->MinimumBits << " mean_bits=" << statistics->MeanBits
         << " reduced_steps=" << statistics->ReducedSteps
         << " elapsed_ms=" << statistics->ElapsedMilliseconds;
@@ -3724,7 +3728,7 @@ TEST(RefOrbitDynamicPrecision_ManualMenuAndAutoSelection)
     commands.ExecuteCommand(FractalShark::FractalCommand::PerturbationAuto);
     fractal.GetRenderPool()->Drain();
     const auto expectedAuto =
-        Environment::LogicalProcessorCount() >= 9
+        FractalShark::Platform::LogicalProcessorCount() >= 9
             ? RefOrbitCalc::PerturbationAlg::MTPeriodicity9KaratsubaDynamicPrecision
             : RefOrbitCalc::PerturbationAlg::MTPeriodicity3;
     ASSERT_TRUE(fractal.GetPerturbationAlg() == expectedAuto);
@@ -3906,7 +3910,7 @@ ProfileConversionCertificates(mp_bitcnt_t bits)
         } else {
             ASSERT_EQ(stats.FastCertifiedComponents, uint64_t{0});
         }
-        FractalSharkLog::LogLine(__FILE__, __LINE__)
+        FractalShark::Log::LogLine(__FILE__, __LINE__)
             << "CERTIFICATION_PROFILE bits=" << bits << " deep_boundary=" << deepBoundary
             << " certification_fast_components=" << stats.FastCertifiedComponents
             << " certification_regular_components=" << stats.RegularCertificationComponents
@@ -3969,7 +3973,7 @@ ProfileDynamicPrecision(mp_bitcnt_t bits)
         if (dynamic) {
             const auto stats = calculator.GetLastDynamicPrecisionStats();
             ASSERT_TRUE(stats.has_value());
-            FractalSharkLog::LogLine(__FILE__, __LINE__)
+            FractalShark::Log::LogLine(__FILE__, __LINE__)
                 << "DYNAMIC_PRECISION_PROFILE steps=" << stats->Steps
                 << " min_bits=" << stats->MinimumBits << " mean_bits=" << stats->MeanBits
                 << " reduced_steps=" << stats->ReducedSteps
@@ -4160,7 +4164,7 @@ TEST(RefOrbitDynamicPrecision_HeuristicCounterexampleProbe)
         }
         std::vector<char> text(mpz_sizeinbase(integer.Get(), 16) + 3);
         mpz_get_str(text.data(), 16, integer.Get());
-        FractalSharkLog::LogLine(__FILE__, __LINE__)
+        FractalShark::Log::LogLine(__FILE__, __LINE__)
             << name << "_hex_mantissa=" << text.data()
             << " binary_exponent=" << (x->_mp_exp - size) * GMP_NUMB_BITS;
     };
@@ -4258,7 +4262,7 @@ TEST(RefOrbitDynamicPrecision_HeuristicCounterexampleProbe)
                     // unrelated fixed mismatch must not hide a counterexample.
                     if (fixedCorrect && !certified && reducedStepsBeforeRejection != 0) {
                         foundCounterexample = true;
-                        FractalSharkLog::LogLine(__FILE__, __LINE__)
+                        FractalShark::Log::LogLine(__FILE__, __LINE__)
                             << "MT9 reduction counterexample: Z=" << n
                             << " first_rejected_Z=" << firstRejectedIteration
                             << " active_bits=" << mpf_get_prec(dynamic.m_X.Get())
@@ -4303,14 +4307,14 @@ TEST(RefOrbitDynamicPrecision_HeuristicCounterexampleProbe)
             counterexamples += foundCounterexample;
         }
     }
-    FractalSharkLog::LogLine(__FILE__, __LINE__)
+    FractalShark::Log::LogLine(__FILE__, __LINE__)
         << "MT9 heuristic probe: cases=" << cases
         << " reduced_sample_mismatch_cases=" << reducedMismatches
         << " fixed_also_mismatch_cases=" << fixedAlsoMismatches
         << " rejections_without_sample_mismatch=" << rejectionsWithoutMismatch
         << " verified_reduction_counterexamples=" << counterexamples;
     if (counterexamples == 0) {
-        FractalSharkLog::LogLine(__FILE__, __LINE__)
+        FractalShark::Log::LogLine(__FILE__, __LINE__)
             << "No qualifying point found; certificate rejections alone do not "
                "demonstrate that dynamic precision caused a wrong sample.";
     }
@@ -4494,7 +4498,7 @@ public:
     OnState(const FractalShark::RefOrbitMT9StateView &state) override
     {
         if ((state.StateIteration % ProgressInterval) == 0) {
-            FractalSharkLog::LogLine(__FILE__, __LINE__)
+            FractalShark::Log::LogLine(__FILE__, __LINE__)
                 << "MT9 nucleus progress: phase=equivalence+oracle Z=" << state.StateIteration
                 << " bits=" << state.WorkingBits;
         }
@@ -4602,7 +4606,7 @@ public:
             }
         }
         if (focus) {
-            FractalSharkLog::LogLine(__FILE__, __LINE__)
+            FractalShark::Log::LogLine(__FILE__, __LINE__)
                 << std::setprecision(17)
                 << "MT9 fixed-equivalence production: Z=" << state.StateIteration << " active=" << active
                 << " valid=" << validBound << " accepted=" << equivalent
@@ -4618,7 +4622,7 @@ public:
                 << " imaginary_headroom_bits=" << equivalenceHeadroom[1];
             const auto &certificate = *state.Certification;
             const auto &step = *state.Step;
-            FractalSharkLog::LogLine(__FILE__, __LINE__)
+            FractalShark::Log::LogLine(__FILE__, __LINE__)
                 << std::setprecision(17) << "MT9 nucleus state: Z=" << state.StateIteration
                 << " bits=" << state.WorkingBits << '/' << m_FullBits
                 << " fixed_equivalent_certified=" << state.Certified
@@ -4639,7 +4643,7 @@ public:
                 << " fixed_rounding_allowance_log2=" << step.FixedRoundingAllowance.Log2()
                 << " local_x_log2=" << step.LocalX.Log2() << " local_y_log2=" << step.LocalY.Log2();
             for (size_t component = 0; component < expected.size(); ++component) {
-                FractalSharkLog::LogLine(__FILE__, __LINE__)
+                FractalShark::Log::LogLine(__FILE__, __LINE__)
                     << std::setprecision(17) << "MT9 nucleus sample: Z=" << state.StateIteration
                     << " component=" << component
                     << " dynamic=" << dynamicSample[component].getMantissa() << "*2^"
@@ -4652,13 +4656,13 @@ public:
             if (state.StateIteration == ReturnIteration) {
                 mpf_sub(m_DifferenceX.Get(), m_FixedOrbit.GetX(), m_X.Get());
                 mpf_sub(m_DifferenceY.Get(), m_FixedOrbit.GetY(), m_Y.Get());
-                FractalSharkLog::LogLine(__FILE__, __LINE__)
+                FractalShark::Log::LogLine(__FILE__, __LINE__)
                     << std::setprecision(17)
                     << "MT9 nucleus fixed errors: real_log2=" << Magnitude(m_DifferenceX.Get()).Log2()
                     << " imaginary_log2=" << Magnitude(m_DifferenceY.Get()).Log2();
                 mpf_sub(m_DifferenceX.Get(), state.X, m_FixedOrbit.GetX());
                 mpf_sub(m_DifferenceY.Get(), state.Y, m_FixedOrbit.GetY());
-                FractalSharkLog::LogLine(__FILE__, __LINE__)
+                FractalShark::Log::LogLine(__FILE__, __LINE__)
                     << std::setprecision(17) << "MT9 nucleus dynamic-minus-fixed: real_log2="
                     << Magnitude(m_DifferenceX.Get()).Log2()
                     << " imaginary_log2=" << Magnitude(m_DifferenceY.Get()).Log2();
@@ -4687,7 +4691,7 @@ public:
     {
         if (m_FirstReduction == 0 && mpf_get_prec(x) < m_FullBits) {
             m_FirstReduction = stateIteration;
-            FractalSharkLog::LogLine(__FILE__, __LINE__)
+            FractalShark::Log::LogLine(__FILE__, __LINE__)
                 << std::setprecision(17) << "MT9 nucleus first reduction: input_Z=" << stateIteration
                 << " bits=" << mpf_get_prec(x)
                 << " incoming_actual_error_log2=" << m_PreviousActualError;
@@ -4708,12 +4712,12 @@ public:
         for (const auto &snapshot : m_Increases) {
             Replay(snapshot, products);
         }
-        FractalSharkLog::LogLine(__FILE__, __LINE__)
+        FractalShark::Log::LogLine(__FILE__, __LINE__)
             << "MT9 nucleus summary: states=" << m_DynamicStates
             << " first_rejected_Z=" << m_FirstRejection << " first_wrong_dynamic_Z=" << m_FirstMismatch
             << " dynamic_mismatches=" << m_DynamicMismatches << " fixed_mismatches=" << m_FixedMismatches
             << " certification_target=fixed_mt9";
-        FractalSharkLog::LogLine(__FILE__, __LINE__)
+        FractalShark::Log::LogLine(__FILE__, __LINE__)
             << "MT9 fixed-equivalence summary: states=" << m_DynamicStates
             << " accepted=" << m_EquivalenceAccepted << " first_inconclusive_Z=" << m_FirstRejection
             << " sample_mismatches=" << m_FixedDynamicMismatches
@@ -4742,7 +4746,7 @@ private:
             __mpf_struct magnitude = *value;
             magnitude._mp_size = static_cast<decltype(magnitude._mp_size)>(MagnitudeSize(value));
             double mantissa;
-            const auto exponent = mpf_get_2exp_d(&mantissa, value);
+            const auto exponent = FractalShark::Platform::MantissaExponent(&mantissa, value);
             const auto setBoundary = [&](double endpoint) {
                 mpf_set_d(m_Boundary.Get(), endpoint);
                 if (exponent < 0) {
@@ -4771,7 +4775,7 @@ private:
             const double midpoint = Magnitude(m_Gap.Get()).Log2();
             const auto &budget =
                 component == 0 ? state.Certification->Real : state.Certification->Imaginary;
-            FractalSharkLog::LogLine(__FILE__, __LINE__)
+            FractalShark::Log::LogLine(__FILE__, __LINE__)
                 << std::setprecision(17) << "MT9 nucleus gaps: Z=" << state.StateIteration
                 << " component=" << (component == 0 ? "real" : "imaginary") << " lower_log2=" << lower
                 << " upper_log2=" << upper << " midpoint_log2=" << midpoint
@@ -4821,7 +4825,7 @@ private:
             const double excess = difference.Get()->_mp_size == 0
                                       ? (bound.IsZero() ? 0.0 : std::numeric_limits<double>::infinity())
                                       : bound.Log2() - residual;
-            FractalSharkLog::LogLine(__FILE__, __LINE__)
+            FractalShark::Log::LogLine(__FILE__, __LINE__)
                 << std::setprecision(17) << "MT9 nucleus replay: Z=" << snapshot.StateIteration
                 << " operation=" << operation << " bits=" << snapshot.WorkingBits
                 << " charged_log2=" << bound.Log2() << " actual_residual_log2=" << residual
@@ -4971,7 +4975,7 @@ TEST(RefOrbitDynamicPrecision_FixedViewportBudget)
     const auto stats = calculator.GetLastDynamicPrecisionStats();
     ASSERT_TRUE(stats.has_value());
     ASSERT_EQ(stats->FullBits, fullBits);
-    FractalSharkLog::LogLine(__FILE__, __LINE__)
+    FractalShark::Log::LogLine(__FILE__, __LINE__)
         << "Viewport fixture: full_bits=" << stats->FullBits << " min_bits=" << stats->MinimumBits
         << " reduced_steps=" << stats->ReducedSteps << " drift_below=2^" << driftCapExponent;
 }
@@ -5029,7 +5033,7 @@ TEST(RefOrbitDynamicPrecision_RadiusCounterexample)
                 mpf_div_2exp(baseline.Get(), baseline.Get(), witnessBits);
                 ASSERT_FALSE(FractalShark::RefOrbitErrorBound::Less(
                     disk, FractalShark::RefOrbitErrorBound::FromMpfLower(baseline.Get())));
-                FractalSharkLog::LogLine(__FILE__, __LINE__)
+                FractalShark::Log::LogLine(__FILE__, __LINE__)
                     << "MT9 radius witness at Z" << state.StateIteration
                     << ": runtime difference disk in units of 2^-448 = "
                     << std::exp2(disk.Log2() + witnessBits);
@@ -6391,3 +6395,5 @@ TEST(RefOrbitDynamicPrecision_ManualSelectionsInvalidateCachedReference)
                       RefOrbitCalc::PerturbationAlg::MTPeriodicity9KaratsubaDynamicPrecision);
     }
 }
+
+} // namespace FractalShark::Tests

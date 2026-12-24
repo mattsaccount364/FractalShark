@@ -4,6 +4,8 @@
 #include <stdint.h>
 #include <vector>
 
+namespace HpShark {
+
 enum class UseConvolution { No, Yes };
 
 enum class DebugStatePurpose {
@@ -252,3 +254,5 @@ public:
     std::vector<DebugStateRaw> States;
     std::vector<DebugGlobalCountRaw> MultiplyCounts;
 };
+
+} // namespace HpShark

@@ -8,6 +8,8 @@
 #include <vector>
 
 // Collected timing from a single perf test iteration (shared by NR and non-NR paths).
+namespace HpShark::Tests {
+
 struct PerfTimingResult {
     double hostMs = 0.0;
     double gpuMs = 0.0;
@@ -63,3 +65,5 @@ PrintPerfSummaryTable(const char *viewName,
         }
     }
 }
+
+} // namespace HpShark::Tests

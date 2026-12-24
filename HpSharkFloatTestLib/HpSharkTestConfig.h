@@ -2,6 +2,8 @@
 
 #include "HpSharkFloat.h"
 
+namespace HpShark::Tests {
+
 enum class BasicCorrectnessMode : int {
     Error = 0,
     Correctness_P1 = 1,
@@ -20,6 +22,8 @@ enum class BasicCorrectnessMode : int {
     PerfSingleViewAny = 12 // run reference-orbit perf test for any view 1..34
 };
 
+} // namespace HpShark::Tests
+
 namespace HpShark {
 
 static constexpr bool TestGpu = true;
@@ -27,8 +31,12 @@ static constexpr bool TestGpu = true;
 } // namespace HpShark
 
 // Correctness test sizes
+namespace HpShark::Tests {
+
 using TestCorrectnessSharkParams1 = SharkParamsNP1;
 using TestCorrectnessSharkParams2 = SharkParamsNP2;
 using TestCorrectnessSharkParams3 = SharkParamsNP4;
 using TestCorrectnessSharkParams4 = SharkParamsNP3;
 using TestCorrectnessSharkParams5 = SharkParamsNP5;
+
+} // namespace HpShark::Tests

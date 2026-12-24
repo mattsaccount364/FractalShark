@@ -10,6 +10,8 @@
 #include <thread>
 #include <vector>
 
+namespace FractalShark {
+
 namespace Png {
 class GpuSaveEncoder;
 }
@@ -66,3 +68,5 @@ private:
     bool m_GpuEncodingBusy = false;
     std::unique_ptr<Png::GpuSaveEncoder> m_GpuEncoder;
 };
+
+} // namespace FractalShark

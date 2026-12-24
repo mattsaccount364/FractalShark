@@ -13,9 +13,26 @@
 #include <string_view>
 #include <vector>
 
-namespace FractalSharkCli {
+namespace FractalShark::Cli {
+
+// Preserve decimal input exactly in the immutable job snapshot.
+struct MovieKeyframe {
+    std::string Name, X, Y, Zoom;
+    uint64_t Iterations;
+    std::optional<uint64_t> Frames;
+};
+
+struct MovieView {
+    HighPrecision X, Y, Zoom;
+    uint64_t Iterations;
+};
+
+MovieKeyframe ResolveKeyframe(const std::string &name,
+                              const std::map<std::string, std::string> &fields,
+                              const std::filesystem::path &directory);
 
 struct MovieConfig {
+    std::vector<MovieKeyframe> Keyframes;
     std::map<std::string, std::string> Values;
     FractalShark::MovieVideoSettings Video;
     std::filesystem::path VideoOutput;
@@ -24,7 +41,6 @@ struct MovieConfig {
     bool WideToDeep = true;
 
     static MovieConfig Load(const std::filesystem::path &path);
-    std::vector<std::string> RenderArguments() const;
     std::string Serialize(bool includeComments) const;
 };
 
@@ -59,6 +75,29 @@ private:
     uint64_t m_FrameCount;
 };
 
+// The cumulative index includes each shared endpoint exactly once. No
+// intermediate views are cached, so resume can jump straight to any frame.
+class MoviePath {
+public:
+    explicit MoviePath(const MovieConfig &config);
+    uint64_t FrameCount() const;
+    MovieView ViewAt(uint64_t index) const;
+    uint64_t IterationsAt(uint64_t index) const;
+    struct Endpoint {
+        MovieView View;
+        uint64_t Index;
+    };
+    const std::vector<Endpoint> &
+    Endpoints() const
+    {
+        return m_Endpoints;
+    }
+
+private:
+    const Endpoint &Destination(uint64_t index) const;
+    std::vector<Endpoint> m_Endpoints;
+};
+
 // The job owns its checkpoint and staging path. The OS lock remains owned until
 // all render/save/encoding workers have stopped, including exceptional exits.
 class MovieJob {
@@ -86,7 +125,7 @@ public:
 
 private:
     std::filesystem::path m_Directory;
-    Environment::MovieJobLock m_Lock;
+    FractalShark::Platform::MovieJobLock m_Lock;
     MovieConfig m_Config;
     std::filesystem::path m_VideoOutput;
     class State;
@@ -102,4 +141,4 @@ void WriteMovieText(const std::filesystem::path &path, const std::string &text);
 std::string ReadMovieText(const std::filesystem::path &path);
 // CRC32 is only for small metadata records, never image or movie payloads.
 std::string MovieMetadataChecksum(std::string_view text);
-} // namespace FractalSharkCli
+} // namespace FractalShark::Cli

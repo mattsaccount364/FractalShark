@@ -2,6 +2,8 @@
 
 #include <cuda_runtime_api.h>
 
+namespace FractalShark::Tests {
+
 bool
 TestFramework::CheckGpuRuntime(std::string &description, std::string &error)
 {
@@ -29,3 +31,5 @@ TestFramework::CheckGpuRuntime(std::string &description, std::string &error)
                   std::to_string(properties.minor) + " runtime=" + std::to_string(CUDART_VERSION);
     return true;
 }
+
+} // namespace FractalShark::Tests

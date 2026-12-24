@@ -8,6 +8,8 @@
 #include "HighPrecision.h"
 #include "ImaginaOrbit.h"
 
+namespace FractalShark {
+
 struct OrbitParameterPack {
     enum class IncludedOrbit { NoOrbit, OrbitIncluded };
 
@@ -46,3 +48,5 @@ struct OrbitParameterPack {
     OrbitParameterPack(OrbitParameterPack &&other) noexcept;
     ~OrbitParameterPack();
 };
+
+} // namespace FractalShark

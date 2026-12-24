@@ -2,6 +2,8 @@
 
 #include "HighPrecision.h"
 
+namespace FractalShark {
+
 namespace Introspection {
 //    requires (PExtras == PerturbExtras::SimpleCompression ||
 // PExtras == PerturbExtras::Bad ||
@@ -51,3 +53,5 @@ IsDblFlt()
     return IsTDblFlt<Extract_Float<PerturbType>>();
 }
 } // namespace Introspection
+
+} // namespace FractalShark

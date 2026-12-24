@@ -12,6 +12,8 @@
 #include <stdexcept>
 #include <utility>
 
+namespace FractalShark {
+
 namespace {
 
 class OutstandingReservation {
@@ -159,7 +161,7 @@ FractalSaveThreadPool::Shutdown()
 void
 FractalSaveThreadPool::WorkerLoop()
 {
-    Environment::SetCurrentThreadName(L"Fractal save worker");
+    FractalShark::Platform::SetCurrentThreadName(L"Fractal save worker");
     for (;;) {
         {
             Task task;
@@ -175,9 +177,9 @@ FractalSaveThreadPool::WorkerLoop()
             try {
                 task();
             } catch (const std::exception &ex) {
-                FractalSharkLog::WriteException("Fractal save worker failed", ex, __FILE__, __LINE__);
+                FractalShark::Log::WriteException("Fractal save worker failed", ex, __FILE__, __LINE__);
             } catch (...) {
-                FractalSharkLog::LogLine(__FILE__, __LINE__)
+                FractalShark::Log::LogLine(__FILE__, __LINE__)
                     << "Fractal save worker failed with an unknown exception";
             }
             // Destroy the copied data and moved-buffer recycler before decrementing
@@ -191,3 +193,5 @@ FractalSaveThreadPool::WorkerLoop()
         m_SlotAvailable.notify_all();
     }
 }
+
+} // namespace FractalShark

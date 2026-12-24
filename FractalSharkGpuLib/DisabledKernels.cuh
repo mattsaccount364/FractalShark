@@ -2,6 +2,8 @@
 
 #if 0
 // TODO Do we need this kind of conversion for the 2x32 LAv2 case:
+namespace FractalShark {
+
 template<typename IterType>
 __global__
 void mandel_2x_float_perturb_setup(GPUPerturbSingleResults<IterType, dblflt> PerturbDblFlt) {
@@ -175,4 +177,6 @@ void mandel_2x_float_perturb(
 
     OutputIterMatrix[idx] = iter;
 }
+
+} // namespace FractalShark
 #endif

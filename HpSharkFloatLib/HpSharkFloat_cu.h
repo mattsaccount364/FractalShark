@@ -1,6 +1,6 @@
 #include "HpSharkFloat.h"
 
-#include <gmp.h>
+#include "Arithmetic.h"
 #include <iostream>
 
 #include <assert.h>
@@ -10,6 +10,8 @@
 
 // static_assert(sizeof(HpSharkFloat<SharkFloatParams>) == 4096, "HpSharkFloat<SharkFloatParams> size is
 // not 4096 bytes");
+
+namespace HpShark {
 
 template <class SharkFloatParams>
 HpSharkFloat<SharkFloatParams>::HpSharkFloat()
@@ -676,6 +678,8 @@ Uint32ToMpf(const uint32_t *array, int32_t pow64Exponent, mpf_t &mpf_val)
     // Return string representation
     return MpfToString<SharkFloatParams>(mpf_val, HpSharkFloat<SharkFloatParams>::DefaultMpirBits);
 }
+
+} // namespace HpShark
 
 // Explicit instantiation
 // #define ExplicitlyInstantiate(SharkFloatParams) \

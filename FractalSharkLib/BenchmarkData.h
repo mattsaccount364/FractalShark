@@ -2,6 +2,8 @@
 
 #include <cstdint>
 
+namespace FractalShark {
+
 class BenchmarkData {
 public:
     BenchmarkData();
@@ -43,3 +45,5 @@ struct ScopedBenchmarkStopper {
 private:
     BenchmarkData *m_Data;
 };
+
+} // namespace FractalShark

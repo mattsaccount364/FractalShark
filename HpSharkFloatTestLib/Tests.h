@@ -6,6 +6,8 @@
 #include <cstddef>
 #include <cstdint>
 
+namespace HpShark::Tests {
+
 class TestTracker;
 
 enum class Operator { ReferenceOrbit2 };
@@ -70,5 +72,7 @@ bool TestFullReferencePerfView(TestTracker &Tests,
                                int internalTestLoopCount,
                                size_t view,
                                const FullReferencePerfLimbSelection &limbSelection);
+
+} // namespace HpShark::Tests
 
 #include "TestNewtonRaphson.h"

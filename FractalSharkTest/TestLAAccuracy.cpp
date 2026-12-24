@@ -33,6 +33,8 @@
 // Independent CPU oracle for already captured native count planes. No LA
 // coefficients, AT, device arithmetic or count from either plane is used
 // to accept a step. All radii are absolute Euclidean distances.
+namespace FractalShark::Tests {
+
 namespace {
 struct Integer {
     mpz_t m_Value;
@@ -1296,11 +1298,11 @@ void
 CheckCountPlanes(unsigned view, Planes kind, uint32_t anchorLength)
 {
     // Only the opt-in CPU proof export consumes externally captured frames.
-    const auto *saved = std::getenv("FS_PUBLICATION_PLANES");
+    const auto saved = Platform::EnvironmentVariable("FS_PUBLICATION_PLANES");
     if (!TestFramework::CurrentOptions().ExportCpuProofTraces || !saved)
         return;
     const auto directory = StudyDirectory();
-    const auto planes = std::filesystem::absolute(saved);
+    const auto planes = std::filesystem::absolute(*saved);
     const auto stop = std::chrono::steady_clock::now() + std::chrono::minutes(90);
     const bool native = kind != Planes::Publication;
     const bool transform = kind == Planes::Transform;
@@ -1481,7 +1483,7 @@ TEST(LAAccuracy_Transform28) { CheckCountPlanes(28, Planes::Transform, 16'045); 
 
 TEST(LAAccuracy_TransformOrder28)
 {
-    const auto *saved = std::getenv("FS_PUBLICATION_PLANES");
+    const auto saved = Platform::EnvironmentVariable("FS_PUBLICATION_PLANES");
     if (!TestFramework::CurrentOptions().ExportCpuProofTraces || !saved)
         return;
     MPIRPrecision restore{HighPrecision::defaultPrecisionInBits()};
@@ -1494,7 +1496,7 @@ TEST(LAAccuracy_TransformOrder28)
     const Axis y{box.GetMaxY(), box.GetMinY(), HeightPixels, bits};
     const Point center{x.m_Center, y.m_Center};
     const auto pitch = Norm(Point{x.m_Span, y.m_Span}, -bits);
-    const auto planes = std::filesystem::absolute(saved);
+    const auto planes = std::filesystem::absolute(*saved);
     const auto samples = SelectTransform(planes, 28, limit, bits);
     const auto reconstructed = RebuildTransforms(camera, bits, planes, StudyDirectory());
     constexpr uint32_t length = 16'045;
@@ -2456,11 +2458,11 @@ TEST(LAAccuracy_RoundingTies)
 
 TEST(LAAccuracy_ProjectedRows)
 {
-    const auto *saved = std::getenv("FS_PUBLICATION_PLANES");
+    const auto saved = Platform::EnvironmentVariable("FS_PUBLICATION_PLANES");
     if (!TestFramework::CurrentOptions().ExportCpuProofTraces || !saved)
         return;
     const auto directory = StudyDirectory();
-    const auto planes = std::filesystem::absolute(saved);
+    const auto planes = std::filesystem::absolute(*saved);
     const auto samples = SelectSamples(planes / "st-v3.bin", planes / "direct-v3.bin", Limit);
     MPIRPrecision restore{HighPrecision::defaultPrecisionInBits()};
     Fractal camera(WidthPixels, HeightPixels, nullptr, false, UINT64_MAX, true, GpuMode::Disabled);
@@ -3536,11 +3538,11 @@ enum class ReplayStudy { Attribution, Builders };
 void
 Check(unsigned view, ReplayStudy study)
 {
-    const auto *saved = std::getenv("FS_PUBLICATION_PLANES");
+    const auto saved = Platform::EnvironmentVariable("FS_PUBLICATION_PLANES");
     if (!TestFramework::CurrentOptions().ExportCpuProofTraces || !saved)
         return;
     const auto dir = StudyDirectory();
-    const auto planes = std::filesystem::absolute(saved);
+    const auto planes = std::filesystem::absolute(*saved);
     const auto stem = "frame-" + std::to_string(view);
     MPIRPrecision restore{HighPrecision::defaultPrecisionInBits()};
     Fractal camera(WidthPixels, HeightPixels, nullptr, false, UINT64_MAX, true, GpuMode::Disabled);
@@ -3700,3 +3702,5 @@ TEST(LAAccuracy_PairReplay14) { PairedReplay::Check(14, PairedReplay::ReplayStud
 TEST(LAAccuracy_Builders14) { PairedReplay::Check(14, PairedReplay::ReplayStudy::Builders); }
 TEST(LAAccuracy_PairReplay28) { PairedReplay::Check(28, PairedReplay::ReplayStudy::Attribution); }
 TEST(LAAccuracy_Builders28) { PairedReplay::Check(28, PairedReplay::ReplayStudy::Builders); }
+
+} // namespace FractalShark::Tests

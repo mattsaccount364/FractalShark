@@ -8,7 +8,7 @@
 #include <optional>
 #include <span>
 
-namespace FractalSharkCli {
+namespace FractalShark::Cli {
 class MovieJob;
 
 // Writes one video program in 188-byte MPEG-TS packets. Each append ends
@@ -44,4 +44,4 @@ private:
     std::chrono::steady_clock::time_point m_LastCommit = std::chrono::steady_clock::now();
     bool m_Published = false;
 };
-} // namespace FractalSharkCli
+} // namespace FractalShark::Cli

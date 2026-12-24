@@ -34,6 +34,8 @@
 // -----------------------------------------------------------------------------
 // The numeric enum is the CLI contract. Keep descriptions, view selection and
 // option applicability together so the menu cannot drift from dispatch.
+namespace HpShark::Tests {
+
 enum class ModeKind { Exit, Correctness, Sweep, View, Newton, Random };
 struct ModeDescription {
     BasicCorrectnessMode mode;
@@ -94,7 +96,7 @@ PressKey()
     if (!waitForKey)
         return 'q';
     std::cout << "Press any key to continue...";
-    return static_cast<char>(Environment::ConsoleReadCharBlocking());
+    return static_cast<char>(FractalShark::Platform::ConsoleReadCharBlocking());
 }
 
 static bool
@@ -200,8 +202,8 @@ PromptIntWithTimeout(const std::string &promptText,
     std::string buf;
     bool pressedEnter = false;
     while (waitForever || std::chrono::steady_clock::now() < deadline) {
-        if (Environment::ConsoleKeyAvailable()) {
-            int ch = Environment::ConsoleReadCharBlocking();
+        if (FractalShark::Platform::ConsoleKeyAvailable()) {
+            int ch = FractalShark::Platform::ConsoleReadCharBlocking();
 
             if (ch == '\r' || ch == '\n') {
                 pressedEnter = true;
@@ -232,7 +234,7 @@ PromptIntWithTimeout(const std::string &promptText,
             buf.push_back((char)ch);
             std::cout << (char)ch << std::flush;
         } else {
-            Environment::SleepMs(sleepIntervalMs);
+            FractalShark::Platform::SleepMs(sleepIntervalMs);
         }
     }
 
@@ -973,7 +975,7 @@ RunPerfBasicOp(int testBase,
 // main
 // -----------------------------------------------------------------------------
 int
-main(int argc, char **argv)
+RunApplication(int argc, char **argv)
 {
     const CommandLineParseResult commandLine = ParseCommandLine(argc, argv);
     if (commandLine.m_ShowHelp) {
@@ -987,7 +989,7 @@ main(int argc, char **argv)
 
     const CommandLineOptions &options = commandLine.m_Options;
     waitForKey = !IsCommandLineSupplied(options.m_Mode);
-    Environment::RegisterHeapCleanup();
+    FractalShark::Platform::RegisterHeapCleanup();
 
     constexpr int kTimeoutInSec = 3;
     bool interactiveMode = false; // becomes true after any user input, making later prompts wait forever
@@ -1094,4 +1096,13 @@ main(int argc, char **argv)
     }
 
     return runSucceeded ? 0 : 1;
+}
+
+} // namespace HpShark::Tests
+
+// OS process entry point.
+int
+main(int argc, char **argv)
+{
+    return HpShark::Tests::RunApplication(argc, argv);
 }

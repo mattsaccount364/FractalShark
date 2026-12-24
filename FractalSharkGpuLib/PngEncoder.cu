@@ -3,6 +3,8 @@
 #include "PngEncoder.cuh"
 #include "PngStages.cuh"
 
+namespace FractalShark {
+
 namespace Png {
 
 class GpuPngEncoder::Storage {
@@ -103,3 +105,5 @@ GpuPngEncoder::Encode(const Color16 *devicePixels,
 }
 
 } // namespace Png
+
+} // namespace FractalShark

@@ -8,6 +8,8 @@ template <class SharkFloatParams> class ReferencePreparedTables;
 }
 
 // Test-only CPU oracle for the fused GPU reference-orbit implementation.
+namespace HpShark::Tests {
+
 template <class SharkFloatParams>
 std::unique_ptr<ReferenceOrbitResult<SharkFloatParams>> ReferenceOrbit2Helper(
     const HpSharkFloat<SharkFloatParams> *cReal,
@@ -33,3 +35,5 @@ void EvaluateOrbitAndDerivative2(const HpSharkFloat<SharkFloatParams> *cReal,
                                  DebugHostCombo<SharkFloatParams> &debugHostCombo,
                                  HpShark::NTT::ReferencePreparedTables<SharkFloatParams> *preparedTables,
                                  HpShark::TestParams::VerboseMode verboseMode);
+
+} // namespace HpShark::Tests

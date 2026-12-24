@@ -7,13 +7,17 @@
 #include "HDRFloatComplex.h"
 
 // Cached coefficients for Approximation Transform (AT) pixel initialization.
+namespace FractalShark {
+
 template <typename IterType, class HDRFloat, class SubType> class ATInfo {
-    static constexpr bool IsHDR = std::is_same<HDRFloat, ::HDRFloat<float>>::value ||
-                                  std::is_same<HDRFloat, ::HDRFloat<double>>::value ||
-                                  std::is_same<HDRFloat, ::HDRFloat<CudaDblflt<MattDblflt>>>::value ||
-                                  std::is_same<HDRFloat, ::HDRFloat<CudaDblflt<dblflt>>>::value;
-    using HDRFloatComplex =
-        std::conditional<IsHDR, ::HDRFloatComplex<SubType>, ::FloatComplex<SubType>>::type;
+    static constexpr bool IsHDR =
+        std::is_same<HDRFloat, FractalShark::HDRFloat<float>>::value ||
+        std::is_same<HDRFloat, FractalShark::HDRFloat<double>>::value ||
+        std::is_same<HDRFloat, FractalShark::HDRFloat<CudaDblflt<MattDblflt>>>::value ||
+        std::is_same<HDRFloat, FractalShark::HDRFloat<CudaDblflt<dblflt>>>::value;
+    using HDRFloatComplex = std::conditional<IsHDR,
+                                             FractalShark::HDRFloatComplex<SubType>,
+                                             FractalShark::FloatComplex<SubType>>::type;
 
 public:
     CUDA_CRAP ATInfo();
@@ -245,3 +249,5 @@ ATInfo<IterType, HDRFloat, SubType>::PerformAT(IterType maxIterations,
     deltaZ = getDZ(z);
     iterations = i * StepLength;
 }
+
+} // namespace FractalShark

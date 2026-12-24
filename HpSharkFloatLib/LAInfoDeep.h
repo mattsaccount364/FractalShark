@@ -7,18 +7,22 @@
 #include "LAParameters.h"
 #include "LAstep.h"
 
+namespace FractalShark {
+
 template <typename IterType, class Float, class SubType> class GPU_LAInfoDeep;
 
 template <typename IterType, class Float, class SubType, PerturbExtras PExtras> class LAInfoDeep {
 public:
     using HDRFloat = Float;
-    static constexpr bool IsHDR = std::is_same<HDRFloat, ::HDRFloat<float>>::value ||
-                                  std::is_same<HDRFloat, ::HDRFloat<double>>::value ||
-                                  std::is_same<HDRFloat, ::HDRFloat<CudaDblflt<MattDblflt>>>::value ||
-                                  std::is_same<HDRFloat, ::HDRFloat<CudaDblflt<dblflt>>>::value;
+    static constexpr bool IsHDR =
+        std::is_same<HDRFloat, FractalShark::HDRFloat<float>>::value ||
+        std::is_same<HDRFloat, FractalShark::HDRFloat<double>>::value ||
+        std::is_same<HDRFloat, FractalShark::HDRFloat<CudaDblflt<MattDblflt>>>::value ||
+        std::is_same<HDRFloat, FractalShark::HDRFloat<CudaDblflt<dblflt>>>::value;
 
-    using HDRFloatComplex =
-        std::conditional_t<IsHDR, ::HDRFloatComplex<SubType>, ::FloatComplex<SubType>>;
+    using HDRFloatComplex = std::conditional_t<IsHDR,
+                                               FractalShark::HDRFloatComplex<SubType>,
+                                               FractalShark::FloatComplex<SubType>>;
     using T = SubType;
 
 public:
@@ -224,7 +228,7 @@ LAInfoDeep<IterType, Float, SubType, PExtras>::CreateAT(ATInfo<IterType, Float, 
     HDRFloat lim;
     if constexpr (IsHDR) {
         lim = HDRFloat(32, 1);
-        if constexpr (std::is_same<HDRFloat, ::HDRFloat<double>>::value) {
+        if constexpr (std::is_same<HDRFloat, FractalShark::HDRFloat<double>>::value) {
             if (!useSmallExponents) {
                 lim.setExp(256);
             }
@@ -524,3 +528,5 @@ LAConstructionEntry<IterType, Float, SubType, PExtras>::Composite(
     Composite(parameters, Result, la);
     return Result;
 }
+
+} // namespace FractalShark

@@ -3,6 +3,8 @@
 #include "HighPrecision.h"
 
 #pragma pack(push, 4)
+namespace FractalShark {
+
 struct MattDblflt {
     using TemplateSubType = MattDblflt;
     MattDblflt() = default;
@@ -83,3 +85,5 @@ struct MattQDbldbl {
     double z;
     double w; // LSB
 };
+
+} // namespace FractalShark

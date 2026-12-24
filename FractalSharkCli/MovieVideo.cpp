@@ -8,7 +8,7 @@
 #include <array>
 #include <vector>
 
-namespace FractalSharkCli {
+namespace FractalShark::Cli {
 namespace {
 constexpr size_t PacketBytes = 188;
 constexpr uint16_t PatPid = 0;
@@ -94,7 +94,7 @@ MovieVideo::MovieVideo(MovieJob &job)
     }
     if (diskBytes > m_Bytes) {
         std::filesystem::resize_file(m_Partial, m_Bytes);
-        Environment::FlushMovieFile(m_Partial);
+        FractalShark::Platform::FlushMovieFile(m_Partial);
     }
 }
 
@@ -295,7 +295,7 @@ MovieVideo::Checkpoint()
     if (!m_Output) {
         throw FractalSharkSeriousException("Cannot close native movie output");
     }
-    Environment::FlushMovieFile(m_Partial);
+    FractalShark::Platform::FlushMovieFile(m_Partial);
     m_Job.CommitVideo(m_Next, m_Bytes);
     m_LastCommit = std::chrono::steady_clock::now();
 }
@@ -305,8 +305,8 @@ MovieVideo::Finish()
 {
     Checkpoint();
     if (!m_Published && m_Job.Remaining() == 0) {
-        Environment::PublishMovieFile(m_Partial, m_Target, false);
+        FractalShark::Platform::PublishMovieFile(m_Partial, m_Target, false);
         m_Published = true;
     }
 }
-} // namespace FractalSharkCli
+} // namespace FractalShark::Cli

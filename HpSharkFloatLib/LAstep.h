@@ -2,8 +2,12 @@
 
 #include "HDRFloatComplex.h"
 
+namespace FractalShark {
+
 template <typename IterType, class Float, class SubType, PerturbExtras PExtras> class LAInfoDeep;
 template <typename IterType, class Float, class SubType> class GPU_LAInfoDeep;
+
+} // namespace FractalShark
 
 namespace FractalShark::LA {
 
@@ -149,13 +153,16 @@ AdvancePixel(Reference &reference,
 
 } // namespace FractalShark::LA
 
+namespace FractalShark {
+
 template <typename IterType, class Float, class SubType, PerturbExtras PExtras> class LAstep {
 public:
-    static constexpr bool IsHDR = std::is_same_v<Float, ::HDRFloat<float>> ||
-                                  std::is_same_v<Float, ::HDRFloat<double>> ||
-                                  std::is_same_v<Float, ::HDRFloat<CudaDblflt<MattDblflt>>>;
-    using HDRFloatComplex =
-        std::conditional_t<IsHDR, ::HDRFloatComplex<SubType>, ::FloatComplex<SubType>>;
+    static constexpr bool IsHDR = std::is_same_v<Float, FractalShark::HDRFloat<float>> ||
+                                  std::is_same_v<Float, FractalShark::HDRFloat<double>> ||
+                                  std::is_same_v<Float, FractalShark::HDRFloat<CudaDblflt<MattDblflt>>>;
+    using HDRFloatComplex = std::conditional_t<IsHDR,
+                                               FractalShark::HDRFloatComplex<SubType>,
+                                               FractalShark::FloatComplex<SubType>>;
 
     CUDA_CRAP
     LAstep() : step{}, nextStageLAindex{}, LAjdeep{}, Refp1Deep{}, newDzDeep{}, unusable{true} {}
@@ -188,11 +195,12 @@ public:
 
 template <typename IterType, class Float, class SubType> class GPU_LAstep {
 public:
-    static constexpr bool IsHDR = std::is_same_v<Float, ::HDRFloat<float>> ||
-                                  std::is_same_v<Float, ::HDRFloat<double>> ||
-                                  std::is_same_v<Float, ::HDRFloat<CudaDblflt<MattDblflt>>>;
-    using HDRFloatComplex =
-        std::conditional_t<IsHDR, ::HDRFloatComplex<SubType>, ::FloatComplex<SubType>>;
+    static constexpr bool IsHDR = std::is_same_v<Float, FractalShark::HDRFloat<float>> ||
+                                  std::is_same_v<Float, FractalShark::HDRFloat<double>> ||
+                                  std::is_same_v<Float, FractalShark::HDRFloat<CudaDblflt<MattDblflt>>>;
+    using HDRFloatComplex = std::conditional_t<IsHDR,
+                                               FractalShark::HDRFloatComplex<SubType>,
+                                               FractalShark::FloatComplex<SubType>>;
 
     CUDA_CRAP
     GPU_LAstep() : step{}, nextStageLAindex{}, LAjdeep{}, Refp1Deep{}, newDzDeep{}, unusable{true} {}
@@ -216,3 +224,5 @@ public:
         return Refp1Deep + deltaZ;
     }
 };
+
+} // namespace FractalShark

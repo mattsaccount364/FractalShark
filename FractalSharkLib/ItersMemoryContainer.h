@@ -7,6 +7,8 @@
 // Holds the number of iterations it took to decide if
 // we were in or not in the fractal.  Has a number
 // for every point on the screen.
+namespace FractalShark {
+
 struct ItersMemoryContainer {
     ItersMemoryContainer();
     ItersMemoryContainer(IterTypeEnum type, size_t width, size_t height, size_t total_antialiasing);
@@ -108,3 +110,5 @@ private:
     GrowableVector<uint64_t> m_ItersMemory64;
     std::vector<uint64_t *> m_ItersArray64;
 };
+
+} // namespace FractalShark

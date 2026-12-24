@@ -9,6 +9,8 @@
 #include <sstream>
 
 // Alias for convenience
+namespace FractalShark::Tests {
+
 using HDRd = HDRFloat<double>;
 using HDRf = HDRFloat<float>;
 using HRReal = Imagina::HRReal; // HDRFloat<double, HDROrder::Left, int64_t>
@@ -854,3 +856,5 @@ TEST(HDR_CustomPerturb)
     CheckPerturbComponents<float>(-200, 0x1p-20f);
     CheckPerturbComponents<double>(-1200, 0x1p-40);
 }
+
+} // namespace FractalShark::Tests

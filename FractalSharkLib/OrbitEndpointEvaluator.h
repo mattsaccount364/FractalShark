@@ -66,6 +66,8 @@ private:
 //
 // Returns the number of iterations completed (== period if finished,
 // < period if aborted).
+namespace FractalShark {
+
 uint64_t EvaluateCriticalOrbitAndDerivs(HpShark::RefinementWorkspace &workspace,
                                         NRInnerLoopBackend backend,
                                         const mpf_complex &c,
@@ -92,3 +94,5 @@ uint64_t EvaluateCriticalOrbitAndDerivs(NRInnerLoopBackend backend,
                                         uint64_t startIter = 0,
                                         void (*onProgress)(uint64_t, void *) = nullptr,
                                         void *progressCtx = nullptr);
+
+} // namespace FractalShark

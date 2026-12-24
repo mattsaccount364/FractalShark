@@ -6,6 +6,8 @@
 #include <limits>
 #include <sstream>
 
+namespace FractalShark::Tests {
+
 using HDRd = HDRFloat<double>;
 using HDRCd = HDRFloatComplex<double>;
 
@@ -265,3 +267,5 @@ TEST(HDRFC_SharedExponentPrecision)
     double imVal = static_cast<double>(z.getIm());
     ASSERT_TRUE(std::abs(imVal) < 1e-10);
 }
+
+} // namespace FractalShark::Tests

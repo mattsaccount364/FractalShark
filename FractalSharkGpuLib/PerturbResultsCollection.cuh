@@ -3,6 +3,8 @@
 
 // Each type has a distinct slot. Keep orbit and LA generations independent and release
 // orbit storage first, while the renderer still owns the stream used by cudaFreeAsync.
+namespace FractalShark {
+
 struct PerturbResultsCollection::InternalResults {
     template <class I, class T>
     using OrbitSlots =
@@ -144,3 +146,5 @@ PerturbResultsCollection::GetLaReference2()
 {
     return m_Results2->Reference<I, T, E>().get();
 }
+
+} // namespace FractalShark

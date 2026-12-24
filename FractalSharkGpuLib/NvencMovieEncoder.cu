@@ -175,16 +175,14 @@ struct NvencMovieEncoder::Impl {
         size_t Pitch = 0;
         NV_ENC_REGISTERED_PTR Registered = nullptr;
         NV_ENC_OUTPUT_PTR Bitstream = nullptr;
-#ifdef _WIN32
-        HANDLE Event = nullptr;
+        Platform::MovieCompletionEvent Event;
         bool EventRegistered = false;
-#endif
         Color16 *CpuUpload = nullptr;
         cudaStream_t UploadStream = nullptr;
     };
 
-    Environment::MovieDriverLibrary Cuda{Environment::MovieDriver::Cuda};
-    Environment::MovieDriverLibrary Nvenc{Environment::MovieDriver::Nvenc};
+    FractalShark::Platform::MovieDriverLibrary Cuda{FractalShark::Platform::MovieDriver::Cuda};
+    FractalShark::Platform::MovieDriverLibrary Nvenc{FractalShark::Platform::MovieDriver::Nvenc};
     decltype(&cuMemAllocPitch) AllocPitch =
         reinterpret_cast<decltype(AllocPitch)>(Cuda.Symbol("cuMemAllocPitch_v2"));
     decltype(&cuMemFree) Free = reinterpret_cast<decltype(Free)>(Cuda.Symbol("cuMemFree_v2"));
@@ -205,16 +203,11 @@ struct NvencMovieEncoder::Impl {
         }
         cudaSetDevice(0);
         for (auto &surface : Surfaces) {
-#ifdef _WIN32
             if (surface.EventRegistered) {
                 NV_ENC_EVENT_PARAMS eventParams{NV_ENC_EVENT_PARAMS_VER};
-                eventParams.completionEvent = surface.Event;
+                eventParams.completionEvent = surface.Event.Handle();
                 Api.nvEncUnregisterAsyncEvent(Session, &eventParams);
             }
-            if (surface.Event) {
-                CloseHandle(surface.Event);
-            }
-#endif
             if (surface.Registered) {
                 Api.nvEncUnregisterResource(Session, surface.Registered);
             }
@@ -388,9 +381,8 @@ struct NvencMovieEncoder::Impl {
         vui->transferCharacteristics = NV_ENC_VUI_TRANSFER_CHARACTERISTIC_BT709;
         vui->colourMatrix = Rgb ? NV_ENC_VUI_MATRIX_COEFFS_RGB : NV_ENC_VUI_MATRIX_COEFFS_BT709;
 
-#ifdef _WIN32
-        Async = Cap(codec, NV_ENC_CAPS_ASYNC_ENCODE_SUPPORT) != 0;
-#endif
+        Async = Platform::MovieCompletionEvent::Supported() &&
+                Cap(codec, NV_ENC_CAPS_ASYNC_ENCODE_SUPPORT) != 0;
         NV_ENC_INITIALIZE_PARAMS init{NV_ENC_INITIALIZE_PARAMS_VER};
         init.encodeGUID = codec;
         init.presetGUID = preset;
@@ -423,18 +415,13 @@ struct NvencMovieEncoder::Impl {
             NV_ENC_CREATE_BITSTREAM_BUFFER output{NV_ENC_CREATE_BITSTREAM_BUFFER_VER};
             Check(Api.nvEncCreateBitstreamBuffer(Session, &output), "bitstream allocation");
             surface.Bitstream = output.bitstreamBuffer;
-#ifdef _WIN32
             if (Async) {
-                surface.Event = CreateEventW(nullptr, FALSE, FALSE, nullptr);
-                if (!surface.Event) {
-                    throw FractalSharkSeriousException("Cannot create NVENC completion event");
-                }
+                surface.Event.Create();
                 NV_ENC_EVENT_PARAMS eventParams{NV_ENC_EVENT_PARAMS_VER};
-                eventParams.completionEvent = surface.Event;
+                eventParams.completionEvent = surface.Event.Handle();
                 Check(Api.nvEncRegisterAsyncEvent(Session, &eventParams), "event registration");
                 surface.EventRegistered = true;
             }
-#endif
         }
     }
 };
@@ -514,15 +501,10 @@ NvencMovieEncoder::Encode(size_t slot, uint64_t frame, bool keyframe)
     if (keyframe || frame % m_Impl->GopFrames == 0) {
         picture.encodePicFlags = NV_ENC_PIC_FLAG_FORCEIDR | NV_ENC_PIC_FLAG_OUTPUT_SPSPPS;
     }
-#ifdef _WIN32
-    picture.completionEvent = surface.Event;
-#endif
+    picture.completionEvent = surface.Event.Handle();
     m_Impl->Check(api.nvEncEncodePicture(session, &picture), "encode");
-#ifdef _WIN32
-    if (surface.Event && WaitForSingleObject(surface.Event, INFINITE) != WAIT_OBJECT_0) {
-        throw FractalSharkSeriousException("Cannot wait for NVENC completion");
-    }
-#endif
+    if (m_Impl->Async)
+        surface.Event.Wait();
     NV_ENC_LOCK_BITSTREAM output{NV_ENC_LOCK_BITSTREAM_VER};
     output.outputBitstream = surface.Bitstream;
     output.doNotWait = m_Impl->Async;

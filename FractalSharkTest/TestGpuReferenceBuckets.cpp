@@ -14,6 +14,8 @@
 #include <type_traits>
 #include <vector>
 
+namespace FractalShark::Tests {
+
 TEST(GpuPrecision_StorageAndEffectiveLimits)
 {
     ASSERT_EQ(HpShark::BitsToSupportedLimbCount(UINT64_MAX), HpShark::MaxSupportedLimbCount);
@@ -89,7 +91,7 @@ namespace {
 // provisional conversion, including to a hypothetical eight-word prefix.
 template <class P>
 void
-SetMidpoint(HpSharkFloat<P> &value, int exponent, bool negative, uint32_t low, bool sticky)
+SetMidpoint(HpShark::HpSharkFloat<P> &value, int exponent, bool negative, uint32_t low, bool sticky)
 {
     constexpr int words = P::GlobalNumUint32;
     std::fill_n(value.Digits, words, 0u);
@@ -102,8 +104,8 @@ SetMidpoint(HpSharkFloat<P> &value, int exponent, bool negative, uint32_t low, b
 
 template <class P, class Run>
 void
-WithRenderSession(const HpSharkFloat<P> &x,
-                  const HpSharkFloat<P> &y,
+WithRenderSession(const HpShark::HpSharkFloat<P> &x,
+                  const HpShark::HpSharkFloat<P> &y,
                   uint32_t active,
                   typename P::Float radius,
                   HpShark::OrbitProduct engine,
@@ -129,7 +131,7 @@ CheckPublishedMidpoints(HpShark::OrbitProduct engine, const HpShark::LaunchParam
 {
     constexpr auto words = P::GlobalNumUint32;
     constexpr uint32_t evenTie = 0x400u;
-    HpSharkFloat<P> x, y;
+    HpShark::HpSharkFloat<P> x, y;
     SetMidpoint(x, 0, false, evenTie, true);
     SetMidpoint(y, 0, true, evenTie, true);
     // The uncorrected probe sees 1 < FirstDoubleAfterOne. Feeding the published sample
@@ -203,7 +205,7 @@ CheckPublicationBoundary(HpShark::OrbitProduct engine)
     // to c, but its first nonzero suffix bit lies *below* the active
     // prefix. A partial write leaving old zeros there misses the repair.
     constexpr int k = int(active) * 32 + 8;
-    HpSharkFloat<P> x, y;
+    HpShark::HpSharkFloat<P> x, y;
     SetMidpoint(x, -k, false, 0x400u, false);
     std::fill_n(y.Digits, words, 0u);
     y.Exponent = -k;
@@ -248,22 +250,22 @@ RegisterReferencePublicationTests()
                                      : "GpuReference_Publication_NTT_";
         TestFramework::RegisterCase(
             name + "Double",
-            [engine] { CheckPublishedMidpoints<SharkParamsDbl1>(engine, {0, 0}); },
+            [engine] { CheckPublishedMidpoints<HpShark::SharkParamsDbl1>(engine, {0, 0}); },
             true,
             "",
             false);
         TestFramework::RegisterCase(
             name + "Pair",
-            [engine] { CheckPublishedMidpoints<SharkParamsDbf1>(engine, {0, 0}); },
+            [engine] { CheckPublishedMidpoints<HpShark::SharkParamsDbf1>(engine, {0, 0}); },
             true,
             "",
             false);
         TestFramework::RegisterCase(
             name + "Chunks",
             [engine] {
-                CheckPublicationBoundary<SharkParamsDbl1>(engine);
-                CheckPublicationBoundary<SharkParamsDbl3>(engine);
-                CheckPublicationBoundary<SharkParamsDbl5>(engine);
+                CheckPublicationBoundary<HpShark::SharkParamsDbl1>(engine);
+                CheckPublicationBoundary<HpShark::SharkParamsDbl3>(engine);
+                CheckPublicationBoundary<HpShark::SharkParamsDbl5>(engine);
             },
             true,
             "",
@@ -272,7 +274,9 @@ RegisterReferencePublicationTests()
     // The smallest explicit NTT launch has no nonleader warp.
     TestFramework::RegisterCase(
         "GpuReference_Publication_NTT_SingleWarp",
-        [] { CheckPublishedMidpoints<SharkParamsDbl1>(HpShark::OrbitProduct::Transform, {1, 32}); },
+        [] {
+            CheckPublishedMidpoints<HpShark::SharkParamsDbl1>(HpShark::OrbitProduct::Transform, {1, 32});
+        },
         true,
         "",
         false);
@@ -288,10 +292,10 @@ CheckReferenceOutsidePreparedRange()
     // The nonzero imaginary term forces a larger convolution than the only prepared plan.
     constexpr mp_bitcnt_t AlignmentGap = 65'536;
     mpf_div_2exp(cy.backend(), cy.backend(), AlignmentGap);
-    HpSharkFloat<Params> x;
-    HpSharkFloat<Params> y;
-    x.MpfToHpGpu(cx.backend(), InjectNoiseInLowOrder::Disable);
-    y.MpfToHpGpu(cy.backend(), InjectNoiseInLowOrder::Disable);
+    HpShark::HpSharkFloat<Params> x;
+    HpShark::HpSharkFloat<Params> y;
+    x.MpfToHpGpu(cx.backend(), HpShark::InjectNoiseInLowOrder::Disable);
+    y.MpfToHpGpu(cy.backend(), HpShark::InjectNoiseInLowOrder::Disable);
 
     const HpShark::LaunchParams launch{0, 0};
     const auto prepared = HpShark::NTT::PrepareHpSharkReferenceTables<Params>(
@@ -587,3 +591,5 @@ const bool registered = [] {
     return true;
 }();
 } // namespace
+
+} // namespace FractalShark::Tests

@@ -20,6 +20,8 @@
 // } __mpf_struct;
 //
 // typedef __mpf_struct mpf_t[1];
+namespace FractalShark {
+
 std::string
 MpfToHex32String(const mpf_t mpf_val)
 {
@@ -268,3 +270,5 @@ MpfNormalize(mpf_t x)
     // const mp_size_t alloc = p->_mp_prec + 1; // total limbs incl. guard
     // for (mp_size_t i = n; i < alloc; ++i) d[i] = 0;
 }
+
+} // namespace FractalShark

@@ -2,9 +2,11 @@
 
 #include "HDRFloat.h"
 
+#include "Arithmetic.h"
 #include <cstdint>
-#include <gmp.h>
 #include <iosfwd>
+
+namespace FractalShark::Tests {
 
 namespace ReferencePackingStudy {
 // The host fixture owns the MPIR coordinates through the synchronous run.
@@ -22,7 +24,10 @@ struct Request {
 void Run(const Request &request, std::ofstream &out);
 } // namespace ReferencePackingStudy
 
+} // namespace FractalShark::Tests
+
 namespace HpShark::DirectConvolution {
-void Run(const ReferencePackingStudy::Request &request, std::ofstream &out);
-void RunNewtonComparison(const ReferencePackingStudy::Request &request, std::ofstream &out);
+void Run(const FractalShark::Tests::ReferencePackingStudy::Request &request, std::ofstream &out);
+void RunNewtonComparison(const FractalShark::Tests::ReferencePackingStudy::Request &request,
+                         std::ofstream &out);
 } // namespace HpShark::DirectConvolution

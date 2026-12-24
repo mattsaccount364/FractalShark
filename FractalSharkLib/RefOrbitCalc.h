@@ -18,6 +18,8 @@ struct OrbitProgressSink;
 #include <variant>
 #include <vector>
 
+namespace FractalShark {
+
 class Fractal;
 struct RefOrbitDetails;
 
@@ -33,9 +35,13 @@ class MPIRBoundedAllocator;
 class MPIRBumpAllocator;
 class PointZoomBBConverter;
 
+} // namespace FractalShark
+
 namespace FractalShark {
 class RefOrbitMT9DiagnosticObserver;
 }
+
+namespace FractalShark {
 
 class RefOrbitCalc {
 public:
@@ -504,3 +510,5 @@ private:
 
     const uint64_t m_CommitLimitInBytes;
 };
+
+} // namespace FractalShark

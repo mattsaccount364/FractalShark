@@ -1,5 +1,7 @@
 #pragma once
 
+namespace FractalShark {
+
 template <typename IterType, class T, class SubType, LAv2Mode Mode, PerturbExtras PExtras>
 __global__ void
 //__launch_bounds__(NB_THREADS_W * NB_THREADS_H, 2)
@@ -18,10 +20,10 @@ mandel_1xHDR_float_perturb_lav2(IterType *OutputIterMatrix,
                                 const T centerY,
                                 IterType maxIterations)
 {
-    static constexpr bool IsHDR = std::is_same_v<T, ::HDRFloat<float>> ||
-                                  std::is_same_v<T, ::HDRFloat<double>> ||
-                                  std::is_same_v<T, ::HDRFloat<CudaDblflt<MattDblflt>>> ||
-                                  std::is_same_v<T, ::HDRFloat<CudaDblflt<dblflt>>>;
+    static constexpr bool IsHDR = std::is_same_v<T, FractalShark::HDRFloat<float>> ||
+                                  std::is_same_v<T, FractalShark::HDRFloat<double>> ||
+                                  std::is_same_v<T, FractalShark::HDRFloat<CudaDblflt<MattDblflt>>> ||
+                                  std::is_same_v<T, FractalShark::HDRFloat<CudaDblflt<dblflt>>>;
 
     const int X = blockIdx.x * blockDim.x + threadIdx.x;
     const int Y = blockIdx.y * blockDim.y + threadIdx.y;
@@ -229,3 +231,5 @@ mandel_1xHDR_float_perturb_lav2(IterType *OutputIterMatrix,
 
     OutputIterMatrix[idx] = iter;
 }
+
+} // namespace FractalShark

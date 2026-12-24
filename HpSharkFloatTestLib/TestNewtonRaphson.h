@@ -3,6 +3,8 @@
 #include "HpSharkFloat.h"
 #include "PerfTimingResult.h"
 
+namespace HpShark::Tests {
+
 class TestTracker;
 enum class Operator;
 
@@ -27,3 +29,5 @@ bool TestNewtonRaphsonView32(TestTracker &Tests,
                              const HpShark::LaunchParams &launchParams,
                              uint64_t iterCountOverride,
                              int numRepeats);
+
+} // namespace HpShark::Tests

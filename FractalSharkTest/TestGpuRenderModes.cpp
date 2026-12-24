@@ -10,6 +10,8 @@
 #include <numeric>
 #include <vector>
 
+namespace FractalShark::Tests {
+
 namespace {
 template <typename IterType>
 void
@@ -89,3 +91,5 @@ const bool registered = [] {
     return true;
 }();
 } // namespace
+
+} // namespace FractalShark::Tests

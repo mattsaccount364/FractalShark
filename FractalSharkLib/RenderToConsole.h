@@ -9,6 +9,8 @@
 #include <cstddef>
 #include <iosfwd>
 
+namespace FractalShark {
+
 class Fractal;
 
 struct ConsoleRenderOptions {
@@ -20,3 +22,5 @@ struct ConsoleRenderOptions {
 // Renders the current iteration grid as ASCII art.  The Fractal must have
 // been rendered via CalcFractal(true) so that m_CurIters is populated.
 void RenderToConsole(const Fractal &fractal, const ConsoleRenderOptions &opts, std::ostream &out);
+
+} // namespace FractalShark

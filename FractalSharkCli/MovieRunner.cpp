@@ -13,7 +13,7 @@
 #include <future>
 #include <thread>
 
-namespace FractalSharkCli {
+namespace FractalShark::Cli {
 namespace {
 long double
 ResolveLaDepth(const RenderAlgorithm &algorithm, bool gpuBypassed, long double targetDepth)
@@ -30,27 +30,73 @@ ResolveLaDepth(const RenderAlgorithm &algorithm, bool gpuBypassed, long double t
     });
     return fullLa ? 0 : targetDepth;
 }
-void
-SetMovieFrame(Fractal &fractal,
-              const RenderRequest &target,
-              const MovieSchedule &schedule,
-              uint64_t index)
-{
-    // Guard bits cover authoritative reuse (800 bits) plus scale rounding and
-    // raster dimensions. Explicit mpf_set avoids copying full center precision
-    // back into every low-precision working value through operator=.
-    const auto precision = static_cast<uint64_t>(std::ceil(schedule.DepthAt(index))) +
-                           AuthoritativeReuseExtraPrecisionInBits + 128;
-    HighPrecision::defaultPrecisionInBits(precision);
-    HighPrecision x{HighPrecision::SetPrecision::True, precision};
-    HighPrecision y{HighPrecision::SetPrecision::True, precision};
-    mpf_set(x.backend(), target.CenterX.backend());
-    mpf_set(y.backend(), target.CenterY.backend());
-    PointZoomBBConverter view(
-        std::move(x), std::move(y), schedule.ZoomAt(index), PointZoomBBConverter::TestMode::Disabled);
-    fractal.SetOfflineView(view);
-    fractal.SetNumIterations<uint64_t>(schedule.IterationsAt(index));
-}
+// Retain the original fixed-center iteration curve for GUI exports. An
+// explicit path instead carries its own centers, direction and iteration limits.
+class Timeline {
+public:
+    Timeline(const MovieConfig &config, const RenderRequest &target, long double laDepth)
+        : m_Target(target)
+    {
+        if (config.Keyframes.empty()) {
+            m_Zoom.emplace(target.Zoom,
+                           config.Values.at("zoom-per-frame"),
+                           config.WideIterations,
+                           target.Iterations,
+                           laDepth,
+                           config.SlopeRatio,
+                           config.WideToDeep);
+        } else {
+            m_Path.emplace(config);
+        }
+    }
+    uint64_t
+    FrameCount() const
+    {
+        return m_Path ? m_Path->FrameCount() : m_Zoom->FrameCount();
+    }
+    uint64_t
+    IterationsAt(uint64_t index) const
+    {
+        return m_Path ? m_Path->IterationsAt(index) : m_Zoom->IterationsAt(index);
+    }
+
+    const std::optional<MoviePath> &
+    Path() const
+    {
+        return m_Path;
+    }
+
+    void
+    SetFrame(Fractal &fractal, uint64_t index) const
+    {
+        const auto set = [&](const HighPrecision &cx, const HighPrecision &cy, HighPrecision zoom) {
+            // Keep enough guard bits for authoritative reuse and raster dimensions.
+            constexpr uint64_t RasterGuardBits = 128;
+            const auto precision = static_cast<uint64_t>(std::ceil(MovieSchedule::Log2(zoom))) +
+                                   AuthoritativeReuseExtraPrecisionInBits + RasterGuardBits;
+            HighPrecision::defaultPrecisionInBits(precision);
+            HighPrecision x{HighPrecision::SetPrecision::True, precision};
+            HighPrecision y{HighPrecision::SetPrecision::True, precision};
+            mpf_set(x.backend(), cx.backend());
+            mpf_set(y.backend(), cy.backend());
+            PointZoomBBConverter view(
+                std::move(x), std::move(y), std::move(zoom), PointZoomBBConverter::TestMode::Disabled);
+            fractal.SetOfflineView(view);
+            fractal.SetNumIterations<uint64_t>(IterationsAt(index));
+        };
+        if (m_Path) {
+            auto view = m_Path->ViewAt(index);
+            set(view.X, view.Y, std::move(view.Zoom));
+        } else {
+            set(m_Target.CenterX, m_Target.CenterY, m_Zoom->ZoomAt(index));
+        }
+    }
+
+private:
+    const RenderRequest &m_Target;
+    std::optional<MovieSchedule> m_Zoom;
+    std::optional<MoviePath> m_Path;
+};
 
 RenderAlgorithmEnum
 MovieReferenceType(const RenderAlgorithm &algorithm)
@@ -64,25 +110,25 @@ MovieReferenceType(const RenderAlgorithm &algorithm)
 }
 
 void
-PrepareMovieReferences(Fractal &fractal,
-                       const RenderRequest &target,
-                       const MovieSchedule &schedule,
-                       const MovieJob &job,
-                       const auto &stopped)
+PrepareReferenceRange(Fractal &fractal,
+                      const RenderRequest &target,
+                      const Timeline &schedule,
+                      uint64_t firstFrame,
+                      uint64_t endFrame,
+                      bool wideToDeep,
+                      const auto &stopped)
 {
     // Search in increasing zoom order even for a deep-to-wide job. The
     // effective view and selector must match rendering, including aspect ratio
     // adjustments and CPU fallback at the transition frames.
-    const auto frameCount = schedule.FrameCount();
-    const bool wideToDeep = job.Config().WideToDeep;
     const auto frameAtDepth = [&](uint64_t depthIndex) {
-        return wideToDeep ? depthIndex : frameCount - 1 - depthIndex;
+        return wideToDeep ? firstFrame + depthIndex : endFrame - 1 - depthIndex;
     };
-    const auto firstDepth = wideToDeep ? job.NextFrame() : 0;
-    auto endDepth = wideToDeep ? frameCount : frameCount - job.NextFrame();
+    constexpr uint64_t firstDepth = 0;
+    auto endDepth = endFrame - firstFrame;
     while (firstDepth < endDepth && !stopped()) {
         const auto anchorFrame = frameAtDepth(endDepth - 1);
-        SetMovieFrame(fractal, target, schedule, anchorFrame);
+        schedule.SetFrame(fractal, anchorFrame);
         const auto algorithm = fractal.GetRenderAlgorithm();
         if (!algorithm.RequiresReferencePoints) {
             // Auto's direct renderers occupy the remaining wider views.
@@ -95,7 +141,7 @@ PrepareMovieReferences(Fractal &fractal,
             auto right = endDepth - 1;
             while (startDepth < right && !stopped()) {
                 const auto middle = startDepth + (right - startDepth) / 2;
-                SetMovieFrame(fractal, target, schedule, frameAtDepth(middle));
+                schedule.SetFrame(fractal, frameAtDepth(middle));
                 if (MovieReferenceType(fractal.GetRenderAlgorithm()) == referenceType) {
                     right = middle;
                 } else {
@@ -105,8 +151,8 @@ PrepareMovieReferences(Fractal &fractal,
         }
 
         if (!stopped()) {
-            SetMovieFrame(fractal, target, schedule, anchorFrame);
-            FractalSharkLog::LogLine(__FILE__, __LINE__)
+            schedule.SetFrame(fractal, anchorFrame);
+            FractalShark::Log::LogLine(__FILE__, __LINE__)
                 << "Movie preparing reference frame=" << anchorFrame
                 << " algorithm=" << algorithm.AlgorithmStr;
             fractal.PrepareReferenceForCurrentView();
@@ -118,7 +164,7 @@ PrepareMovieReferences(Fractal &fractal,
 
 static int
 RunMovieJob(MovieJob &job,
-            Environment::MovieInterruptScope &signals,
+            FractalShark::Platform::MovieInterruptScope &signals,
             GpuMode gpuMode,
             uint64_t commitCapBytes,
             const std::function<MovieRenderSettings(const MovieConfig &)> &buildSettings)
@@ -126,7 +172,7 @@ RunMovieJob(MovieJob &job,
     const bool pngOnly = job.Config().Video.Codec == FractalShark::MovieCodec::PngOnly;
     if (!pngOnly && job.FrameCount() != 0 && job.Remaining() == 0) {
         MovieVideo(job).Finish();
-        FractalSharkLog::Write("Movie complete", __FILE__, __LINE__);
+        FractalShark::Log::Write("Movie complete", __FILE__, __LINE__);
         return 0;
     }
 
@@ -134,6 +180,14 @@ RunMovieJob(MovieJob &job,
     const auto &target = settings.Request;
     // Native reference files use the process working directory. Resolve CLI
     // paths before entering the job and leave it fixed for every render worker.
+    struct RestoreDirectory {
+        std::filesystem::path Previous = std::filesystem::current_path();
+        ~RestoreDirectory()
+        {
+            std::error_code ignored;
+            std::filesystem::current_path(Previous, ignored);
+        }
+    } restoreDirectory;
     std::filesystem::current_path(job.Directory());
     Fractal fractal(target.Width, target.Height, nullptr, false, commitCapBytes, true, gpuMode);
     fractal.SetIterType(IterTypeEnum::Bits64);
@@ -155,21 +209,11 @@ RunMovieJob(MovieJob &job,
     const auto resolvedLaDepth =
         ResolveLaDepth(target.Algorithm, fractal.GpuBypassed(), MovieSchedule::Log2(target.Zoom));
     const auto &config = job.Config();
-    const MovieSchedule provisional(target.Zoom,
-                                    config.Values.at("zoom-per-frame"),
-                                    config.WideIterations,
-                                    target.Iterations,
-                                    resolvedLaDepth,
-                                    config.SlopeRatio,
-                                    config.WideToDeep);
-    job.InitializeProgress(provisional.FrameCount(), fractal.GpuBypassed(), resolvedLaDepth);
-    const MovieSchedule schedule(target.Zoom,
-                                 config.Values.at("zoom-per-frame"),
-                                 config.WideIterations,
-                                 target.Iterations,
-                                 job.LaDepth(),
-                                 config.SlopeRatio,
-                                 config.WideToDeep);
+    {
+        const Timeline provisional(config, target, resolvedLaDepth);
+        job.InitializeProgress(provisional.FrameCount(), fractal.GpuBypassed(), resolvedLaDepth);
+    }
+    const Timeline schedule(config, target, job.LaDepth());
     fractal.SetResultsAutosave(AddPointOptions::EnableWithSave);
     // Explicit MT9 selection clears the loader's initial reference cache.
     if (target.Perturbation && FractalShark::RefOrbitBackendPolicy::IsMt9(*target.Perturbation)) {
@@ -192,7 +236,7 @@ RunMovieJob(MovieJob &job,
                 static_cast<unsigned>(target.Width), static_cast<unsigned>(target.Height), config.Video);
             if (config.Video.Codec == FractalShark::MovieCodec::Hevc) {
                 const auto &rate = config.Video.Hevc;
-                FractalSharkLog::LogLine(__FILE__, __LINE__)
+                FractalShark::Log::LogLine(__FILE__, __LINE__)
                     << "Movie HEVC profile=" << config.Values.at("video-profile")
                     << " fps=" << config.Video.Fps << " cq=" << config.Values.at("video-cq")
                     << " tier=" << (rate.Tier == FractalShark::MovieHevcTier::High ? "high" : "main")
@@ -220,7 +264,34 @@ RunMovieJob(MovieJob &job,
     if (job.Remaining() != 0 && !stopped()) {
         std::packaged_task<void(Fractal &)> prepare([&](Fractal &current) {
             current.ResetStopCalculating();
-            PrepareMovieReferences(current, target, schedule, job, stopped);
+            if (const auto &path = schedule.Path()) {
+                const auto &points = path->Endpoints();
+                for (size_t i = 1; i < points.size() && !stopped(); ++i) {
+                    const auto &a = points[i - 1];
+                    const auto &b = points[i];
+                    // A moving center can require a different orbit at every frame.
+                    // Let normal renderer selection and reuse handle those segments.
+                    if (b.Index < job.NextFrame() || mpf_cmp(a.View.X.backend(), b.View.X.backend()) ||
+                        mpf_cmp(a.View.Y.backend(), b.View.Y.backend()))
+                        continue;
+                    const bool increasing = mpf_cmp(a.View.Zoom.backend(), b.View.Zoom.backend()) <= 0;
+                    PrepareReferenceRange(current,
+                                          target,
+                                          schedule,
+                                          std::max(a.Index, job.NextFrame()),
+                                          b.Index + 1,
+                                          increasing,
+                                          stopped);
+                }
+            } else {
+                PrepareReferenceRange(current,
+                                      target,
+                                      schedule,
+                                      job.NextFrame(),
+                                      schedule.FrameCount(),
+                                      config.WideToDeep,
+                                      stopped);
+            }
         });
         auto prepared = prepare.get_future();
         fractal
@@ -230,7 +301,7 @@ RunMovieJob(MovieJob &job,
         prepared.get();
     }
 
-    FractalSharkLog::LogLine(__FILE__, __LINE__)
+    FractalShark::Log::LogLine(__FILE__, __LINE__)
         << "Movie frames=" << job.FrameCount() << " durable_frames=" << job.NextFrame()
         << " remaining=" << job.Remaining() << " output=" << (pngOnly ? "PNG" : "NVENC");
 
@@ -250,8 +321,8 @@ RunMovieJob(MovieJob &job,
         while (!pending.empty() || (next < job.FrameCount() && !stopped())) {
             while (!stopped() && next < job.FrameCount() && pending.size() < slots) {
                 const auto index = next++;
-                const auto prepare = [&target, &schedule, index](Fractal &current) {
-                    SetMovieFrame(current, target, schedule, index);
+                const auto prepare = [&schedule, index](Fractal &current) {
+                    schedule.SetFrame(current, index);
                 };
                 std::future<SaveResult> rendered;
                 if (encoder) {
@@ -271,12 +342,12 @@ RunMovieJob(MovieJob &job,
                     if (!std::filesystem::exists(path)) {
                         rendered = fractal.EnqueueRenderToPng("render movie PNG",
                                                               prepare,
-                                                              Environment::FromFsPath(path),
+                                                              FractalShark::Platform::FromFsPath(path),
                                                               SaveOverwritePolicy::SkipExisting,
                                                               stopped);
                     }
                 }
-                FractalSharkLog::LogLine(__FILE__, __LINE__)
+                FractalShark::Log::LogLine(__FILE__, __LINE__)
                     << "Movie submitted " << index + 1 << '/' << job.FrameCount() << " frame=" << index
                     << " iterations=" << schedule.IterationsAt(index);
                 pending.push_back({index, std::move(rendered)});
@@ -310,10 +381,10 @@ RunMovieJob(MovieJob &job,
                 output->Append(frame.Index, unit, idr);
                 writeTime += std::chrono::steady_clock::now() - encoded;
             } else {
-                Environment::FlushMovieFile(job.FramePath(frame.Index));
+                FractalShark::Platform::FlushMovieFile(job.FramePath(frame.Index));
                 job.CompleteFrame(frame.Index);
             }
-            FractalSharkLog::LogLine(__FILE__, __LINE__)
+            FractalShark::Log::LogLine(__FILE__, __LINE__)
                 << "Movie completed frame=" << frame.Index << " durable_frames=" << job.NextFrame();
             pending.pop_front();
             ++completed;
@@ -321,7 +392,7 @@ RunMovieJob(MovieJob &job,
         }
         if (output) {
             output->Finish();
-            FractalSharkLog::LogLine(__FILE__, __LINE__)
+            FractalShark::Log::LogLine(__FILE__, __LINE__)
                 << "Movie NVENC session frames=" << completed
                 << " encode_seconds=" << std::chrono::duration<double>(encodeTime).count()
                 << " mux_seconds=" << std::chrono::duration<double>(writeTime).count();
@@ -329,7 +400,7 @@ RunMovieJob(MovieJob &job,
     });
     worker.get();
 
-    FractalSharkLog::Write(
+    FractalShark::Log::Write(
         job.Remaining() == 0 ? "Movie complete" : "Movie paused; rerun --movie to resume",
         __FILE__,
         __LINE__);
@@ -345,16 +416,16 @@ RunMovie(const std::filesystem::path &directory,
 {
     std::unique_ptr<MovieJob> job;
     try {
-        Environment::MovieInterruptScope signals;
+        FractalShark::Platform::MovieInterruptScope signals;
         job = std::make_unique<MovieJob>(directory, configuration);
         const auto result = RunMovieJob(*job, signals, gpuMode, commitCapBytes, buildSettings);
         return job->FinishTiming() ? result : 1;
     } catch (const std::exception &exception) {
-        FractalSharkLog::WriteException("Movie failed", exception, __FILE__, __LINE__);
+        FractalShark::Log::WriteException("Movie failed", exception, __FILE__, __LINE__);
         if (job) {
             job->FinishTiming();
         }
         return 1;
     }
 }
-} // namespace FractalSharkCli
+} // namespace FractalShark::Cli

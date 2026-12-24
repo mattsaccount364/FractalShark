@@ -491,7 +491,7 @@ PortableCommandHandlers::ExecuteCommand(FractalCommand cmd)
 
 // ---- Algorithm selection --------------------------------------------------
 void
-PortableCommandHandlers::OnSetAlgorithm(::RenderAlgorithmEnum alg)
+PortableCommandHandlers::OnSetAlgorithm(FractalShark::RenderAlgorithmEnum alg)
 {
     auto entry = GetRenderAlgorithmTupleEntry(alg);
     GetFractal().EnqueueMutation("change render algorithm", [entry](Fractal &f) {
@@ -618,7 +618,7 @@ PortableCommandHandlers::OnDetails(FractalCommand command)
     }
     if (view)
         Fractal::FormatRenderDetails(*view, settings, false, body, clipboard);
-    if (Environment::SetClipboardText(clipboard))
+    if (FractalShark::Platform::SetClipboardText(clipboard))
         body += "\r\nDetails and coordinates copied to the clipboard.";
     else
         body += "\r\nCould not copy details to the clipboard.";
@@ -1185,7 +1185,7 @@ PortableCommandHandlers::OnPaletteRotate()
             RenderPresentationMode::PacedAnimation,
             presentationGroup);
         handle.Wait();
-        Environment::PumpUIEvents();
+        FractalShark::Platform::PumpUIEvents();
     }
 
     fractal.CancelPacedAnimation(presentationGroup);
@@ -1199,14 +1199,14 @@ PortableCommandHandlers::OnPaletteRotate()
 void
 PortableCommandHandlers::OnBenchmarkFull()
 {
-    Environment::WaitCursor waitCursor;
+    FractalShark::Platform::WaitCursor waitCursor;
     FractalShark::BenchmarkFractal(GetFractal(), RefOrbitCalc::PerturbationResultType::All);
 }
 
 void
 PortableCommandHandlers::OnBenchmarkInt()
 {
-    Environment::WaitCursor waitCursor;
+    FractalShark::Platform::WaitCursor waitCursor;
     FractalShark::BenchmarkFractal(GetFractal(), RefOrbitCalc::PerturbationResultType::MediumRes);
 }
 

@@ -11,6 +11,8 @@
 #include <ostream>
 #include <sstream>
 
+namespace FractalShark {
+
 int
 RenderToPng(const RenderRequest &req, Fractal &fractal, std::string *err)
 {
@@ -37,7 +39,7 @@ RenderToPng(const RenderRequest &req,
         if (err) {
             *err = message;
         } else {
-            FractalSharkLog::LogLine(__FILE__, __LINE__) << message;
+            FractalShark::Log::LogLine(__FILE__, __LINE__) << message;
         }
         return code;
     };
@@ -52,6 +54,11 @@ RenderToPng(const RenderRequest &req,
         fractal.SetPerturbationAlg(*req.Perturbation);
     }
 
+    // Recenter fits the incoming bounds to the current viewport. Set the
+    // destination dimensions first so preceding (or skipped) batch images
+    // cannot expand the view a second time at a different aspect ratio.
+    fractal.GetRenderPool()->Drain();
+    fractal.ResetDimensions(static_cast<size_t>(req.Width), static_cast<size_t>(req.Height), UINT32_MAX);
     fractal.SetIterType(IterTypeEnum::Bits64);
 
     try {
@@ -62,13 +69,13 @@ RenderToPng(const RenderRequest &req,
             case RenderRequest::ViewSourceKind::BoundingBox: {
                 PointZoomBBConverter view(
                     req.MinX, req.MinY, req.MaxX, req.MaxY, PointZoomBBConverter::TestMode::Enabled);
-                fractal.RecenterViewCalc(view);
+                fractal.SetOfflineView(view);
                 break;
             }
             case RenderRequest::ViewSourceKind::Direct: {
                 PointZoomBBConverter view(
                     req.CenterX, req.CenterY, req.Zoom, PointZoomBBConverter::TestMode::Enabled);
-                fractal.RecenterViewCalc(view);
+                fractal.SetOfflineView(view);
                 break;
             }
             case RenderRequest::ViewSourceKind::None:
@@ -82,9 +89,10 @@ RenderToPng(const RenderRequest &req,
         fractal.SetNumIterations<uint64_t>(req.Iterations);
     }
 
-    const uint32_t antialiasing = req.Antialiasing == 0 ? UINT32_MAX : req.Antialiasing;
-    fractal.ResetDimensions(
-        static_cast<size_t>(req.Width), static_cast<size_t>(req.Height), antialiasing);
+    // Built-in presets can set their own sampling rate during view setup.
+    if (req.Antialiasing != 0) {
+        fractal.ResetDimensions(SIZE_MAX, SIZE_MAX, req.Antialiasing);
+    }
 
     if (!fractal.SetRenderAlgorithm(req.Algorithm)) {
         std::ostringstream message;
@@ -124,7 +132,8 @@ RenderToPng(const RenderRequest &req,
             const auto result = completion.get();
             if (!result.Succeeded()) {
                 return fail("RenderToPng: could not write PNG file \"" +
-                                Environment::WideToUtf8(result.OutputPath) + "\": " + result.Diagnostic,
+                                FractalShark::Platform::WideToUtf8(result.OutputPath) +
+                                "\": " + result.Diagnostic,
                             1);
             }
         }
@@ -132,3 +141,5 @@ RenderToPng(const RenderRequest &req,
 
     return 0;
 }
+
+} // namespace FractalShark

@@ -7,6 +7,8 @@
 // Perturbation results
 ////////////////////////////////////////////////////////////////////////////////////////
 
+namespace FractalShark {
+
 template <typename IterType, typename Type, PerturbExtras PExtras>
 class GPUPerturbSingleResults : public TemplateHelpers<IterType, Type, PExtras> {
 public:
@@ -228,3 +230,5 @@ private:
     bool AllocHost;
     cudaStream_t m_Stream;
 };
+
+} // namespace FractalShark

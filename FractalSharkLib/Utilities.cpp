@@ -3,6 +3,8 @@
 
 #include <filesystem>
 
+namespace FractalShark {
+
 namespace Utilities {
 bool
 FileExists(const wchar_t *filename)
@@ -12,3 +14,5 @@ FileExists(const wchar_t *filename)
     return !ec && std::filesystem::is_regular_file(st);
 }
 } // namespace Utilities
+
+} // namespace FractalShark

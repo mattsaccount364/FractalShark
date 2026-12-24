@@ -7,6 +7,8 @@
 
 #include "HDRFloat.h"
 
+namespace FractalShark {
+
 namespace Imagina {
 constexpr uint64_t IMMagicNumber = 0x000A0D56504D49FF;
 
@@ -66,3 +68,5 @@ struct LAReferenceTrivialContent {
                               size_t laStageCount);
 };
 } // namespace Imagina
+
+} // namespace FractalShark

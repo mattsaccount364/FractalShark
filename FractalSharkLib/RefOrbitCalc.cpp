@@ -53,6 +53,8 @@
 #include <string_view>
 #include <tuple>
 
+namespace FractalShark {
+
 namespace {
 
 bool
@@ -104,9 +106,9 @@ RemoveObsoleteNativeOrbitCache(const std::filesystem::path &metadata)
         const auto status = std::filesystem::symlink_status(path, error);
         if (status.type() != std::filesystem::file_type::not_found &&
             (error || !std::filesystem::is_regular_file(status))) {
-            FractalSharkLog::LogLine(__FILE__, __LINE__)
+            FractalShark::Log::LogLine(__FILE__, __LINE__)
                 << L"Cannot remove obsolete native reference cache entry: "
-                << Environment::FromFsPath(path);
+                << FractalShark::Platform::FromFsPath(path);
             return;
         }
     }
@@ -117,9 +119,9 @@ RemoveObsoleteNativeOrbitCache(const std::filesystem::path &metadata)
         std::error_code error;
         std::filesystem::remove(path, error);
         if (error) {
-            FractalSharkLog::LogLine(__FILE__, __LINE__)
+            FractalShark::Log::LogLine(__FILE__, __LINE__)
                 << L"Cannot remove obsolete native reference cache entry: "
-                << Environment::FromFsPath(path);
+                << FractalShark::Platform::FromFsPath(path);
             return;
         }
     }
@@ -411,8 +413,8 @@ RefOrbitCalc::RefOrbitCalc(const Fractal &fractal, uint64_t commitLimitInBytes)
       m_CommitLimitInBytes{commitLimitInBytes}
 {
 
-    m_NumCpuCores = Environment::LogicalProcessorCount();
-    m_HyperthreadingEnabled = Environment::IsHyperthreadingEnabled();
+    m_NumCpuCores = FractalShark::Platform::LogicalProcessorCount();
+    m_HyperthreadingEnabled = FractalShark::Platform::IsHyperthreadingEnabled();
 }
 
 bool
@@ -431,7 +433,7 @@ RefOrbitCalc::OptimizeMemory()
         return;
     }
 
-    auto commitCharge = Environment::ProcessCommitChargeBytes();
+    auto commitCharge = FractalShark::Platform::ProcessCommitChargeBytes();
 
     // Clear out the memory if the type of the orbit is different from the currently selected algorithm.
     if (commitCharge > evictionThreshold) {
@@ -450,16 +452,16 @@ RefOrbitCalc::OptimizeMemory()
             ResetLastUsedOrbit();
     }
 
-    commitCharge = Environment::ProcessCommitChargeBytes();
+    commitCharge = FractalShark::Platform::ProcessCommitChargeBytes();
     if (commitCharge > evictionThreshold) {
         // PushbackResults already owns the non-recursive cache lock.
         // The cache currently clears every resolution in a single pass.
         ClearPerturbationResultsLocked();
     }
 
-    commitCharge = Environment::ProcessCommitChargeBytes();
+    commitCharge = FractalShark::Platform::ProcessCommitChargeBytes();
     if (commitCharge > evictionThreshold) {
-        FractalSharkLog::LogLine(__FILE__, __LINE__)
+        FractalShark::Log::LogLine(__FILE__, __LINE__)
             << L"Watch the memory use... this is just a warning";
         assert(false);
     }
@@ -736,8 +738,10 @@ RefOrbitCalc::AddPerturbationReferencePointST(const FractalShark::RefOrbitDecisi
             int32_t cxExponent, cyExponent;
             double cxMantissa, cyMantissa;
 
-            cxExponent = static_cast<int32_t>(mpf_get_2exp_d(&cxMantissa, cxMpf));
-            cyExponent = static_cast<int32_t>(mpf_get_2exp_d(&cyMantissa, cyMpf));
+            cxExponent =
+                static_cast<int32_t>(FractalShark::Platform::MantissaExponent(&cxMantissa, cxMpf));
+            cyExponent =
+                static_cast<int32_t>(FractalShark::Platform::MantissaExponent(&cyMantissa, cyMpf));
 
             cxCast = T{cxExponent, static_cast<SubType>(cxMantissa)};
             cyCast = T{cyExponent, static_cast<SubType>(cyMantissa)};
@@ -931,7 +935,7 @@ RefOrbitCalc::GetReuseResults(
         return false;
     GetEstimatedPrecision(std::min(working, advertised), deltaPrecision, extraPrecision);
     if (deltaPrecision >= extraPrecision) {
-        FractalSharkLog::LogLine(__FILE__, __LINE__)
+        FractalShark::Log::LogLine(__FILE__, __LINE__)
             << "Reference replay exceeds the available source precision. Regenerating the orbit.";
         return false;
     }
@@ -1385,8 +1389,8 @@ RefOrbitCalc::AddPerturbationReferencePointMT3Reuse(const FractalShark::RefOrbit
         T OutDeltaSubNYLow;
     };
 
-    auto *ThreadZxMemory =
-        (ThreadPtrs<ThreadZxData> *)Environment::AlignedAlloc(sizeof(ThreadPtrs<ThreadZxData>), 64);
+    auto *ThreadZxMemory = (ThreadPtrs<ThreadZxData> *)FractalShark::Platform::AlignedAlloc(
+        sizeof(ThreadPtrs<ThreadZxData>), 64);
     if (ThreadZxMemory == nullptr) {
         throw FractalSharkSeriousException(
             "Memory allocation failure site: ThreadZxMemory (RefOrbitCalc ST)");
@@ -1394,8 +1398,8 @@ RefOrbitCalc::AddPerturbationReferencePointMT3Reuse(const FractalShark::RefOrbit
 
     memset(ThreadZxMemory, 0, sizeof(*ThreadZxMemory));
 
-    auto *ThreadZyMemory =
-        (ThreadPtrs<ThreadZyData> *)Environment::AlignedAlloc(sizeof(ThreadPtrs<ThreadZyData>), 64);
+    auto *ThreadZyMemory = (ThreadPtrs<ThreadZyData> *)FractalShark::Platform::AlignedAlloc(
+        sizeof(ThreadPtrs<ThreadZyData>), 64);
     if (ThreadZyMemory == nullptr) {
         throw FractalSharkSeriousException(
             "Memory allocation failure site: ThreadZyMemory (RefOrbitCalc ST)");
@@ -1406,7 +1410,8 @@ RefOrbitCalc::AddPerturbationReferencePointMT3Reuse(const FractalShark::RefOrbit
     constexpr bool floatOrDouble = std::is_same<T, double>::value || std::is_same<T, float>::value;
 
     auto ThreadSqZx = [&](ThreadPtrs<ThreadZxData> *ThreadMemory) {
-        Environment::SetCurrentThreadName(L"AddPerturbationReferencePointMT3Reuse SqZxThread");
+        FractalShark::Platform::SetCurrentThreadName(
+            L"AddPerturbationReferencePointMT3Reuse SqZxThread");
 
         mpf_t tempMpf;
         mpf_init(tempMpf);
@@ -1494,7 +1499,8 @@ RefOrbitCalc::AddPerturbationReferencePointMT3Reuse(const FractalShark::RefOrbit
     };
 
     auto ThreadSqZy = [&](ThreadPtrs<ThreadZyData> *ThreadMemory) {
-        Environment::SetCurrentThreadName(L"AddPerturbationReferencePointMT3Reuse SqZyThread");
+        FractalShark::Platform::SetCurrentThreadName(
+            L"AddPerturbationReferencePointMT3Reuse SqZyThread");
 
         mpf_t tempMpf;
         mpf_init(tempMpf);
@@ -1581,8 +1587,8 @@ RefOrbitCalc::AddPerturbationReferencePointMT3Reuse(const FractalShark::RefOrbit
         mpf_clear(temp2Mpf);
     };
 
-    auto *threadZxdata = (ThreadZxData *)Environment::AlignedAlloc(sizeof(ThreadZxData), 64);
-    auto *threadZydata = (ThreadZyData *)Environment::AlignedAlloc(sizeof(ThreadZyData), 64);
+    auto *threadZxdata = (ThreadZxData *)FractalShark::Platform::AlignedAlloc(sizeof(ThreadZxData), 64);
+    auto *threadZydata = (ThreadZyData *)FractalShark::Platform::AlignedAlloc(sizeof(ThreadZyData), 64);
 
     new (threadZxdata)(ThreadZxData){};
     new (threadZydata)(ThreadZyData){};
@@ -1752,14 +1758,14 @@ RefOrbitCalc::AddPerturbationReferencePointMT3Reuse(const FractalShark::RefOrbit
     tZx->join();
     tZy->join();
 
-    Environment::AlignedFree(ThreadZxMemory);
-    Environment::AlignedFree(ThreadZyMemory);
+    FractalShark::Platform::AlignedFree(ThreadZxMemory);
+    FractalShark::Platform::AlignedFree(ThreadZyMemory);
 
     threadZxdata->~ThreadZxData();
     threadZydata->~ThreadZyData();
 
-    Environment::AlignedFree(threadZxdata);
-    Environment::AlignedFree(threadZydata);
+    FractalShark::Platform::AlignedFree(threadZxdata);
+    FractalShark::Platform::AlignedFree(threadZydata);
 
     mpf_clear(zx);
     mpf_clear(zy);
@@ -1835,8 +1841,10 @@ RefOrbitCalc::AddPerturbationReferencePointMT3(const FractalShark::RefOrbitDecis
             int32_t cxExponent, cyExponent;
             double cxMantissa, cyMantissa;
 
-            cxExponent = static_cast<int32_t>(mpf_get_2exp_d(&cxMantissa, cxMpf));
-            cyExponent = static_cast<int32_t>(mpf_get_2exp_d(&cyMantissa, cyMpf));
+            cxExponent =
+                static_cast<int32_t>(FractalShark::Platform::MantissaExponent(&cxMantissa, cxMpf));
+            cyExponent =
+                static_cast<int32_t>(FractalShark::Platform::MantissaExponent(&cyMantissa, cyMpf));
 
             cxCast = T{cxExponent, static_cast<SubType>(cxMantissa)};
             cyCast = T{cyExponent, static_cast<SubType>(cyMantissa)};
@@ -1890,8 +1898,8 @@ RefOrbitCalc::AddPerturbationReferencePointMT3(const FractalShark::RefOrbitDecis
             mpf_t zy;
         };
 
-        auto *ThreadZxMemory =
-            (ThreadPtrs<ThreadZxData> *)Environment::AlignedAlloc(sizeof(ThreadPtrs<ThreadZxData>), 64);
+        auto *ThreadZxMemory = (ThreadPtrs<ThreadZxData> *)FractalShark::Platform::AlignedAlloc(
+            sizeof(ThreadPtrs<ThreadZxData>), 64);
         if (ThreadZxMemory == nullptr) {
             throw FractalSharkSeriousException(
                 "Memory allocation failure site: ThreadZxMemory (RefOrbitCalc MT)");
@@ -1899,8 +1907,8 @@ RefOrbitCalc::AddPerturbationReferencePointMT3(const FractalShark::RefOrbitDecis
 
         memset(ThreadZxMemory, 0, sizeof(*ThreadZxMemory));
 
-        auto *ThreadZyMemory =
-            (ThreadPtrs<ThreadZyData> *)Environment::AlignedAlloc(sizeof(ThreadPtrs<ThreadZyData>), 64);
+        auto *ThreadZyMemory = (ThreadPtrs<ThreadZyData> *)FractalShark::Platform::AlignedAlloc(
+            sizeof(ThreadPtrs<ThreadZyData>), 64);
         if (ThreadZyMemory == nullptr) {
             throw FractalSharkSeriousException(
                 "Memory allocation failure site: ThreadZyMemory (RefOrbitCalc MT)");
@@ -1908,7 +1916,7 @@ RefOrbitCalc::AddPerturbationReferencePointMT3(const FractalShark::RefOrbitDecis
 
         memset(ThreadZyMemory, 0, sizeof(*ThreadZyMemory));
 
-        auto *ThreadReusedMemory = (ThreadPtrs<ThreadReusedData> *)Environment::AlignedAlloc(
+        auto *ThreadReusedMemory = (ThreadPtrs<ThreadReusedData> *)FractalShark::Platform::AlignedAlloc(
             sizeof(ThreadPtrs<ThreadReusedData>), 64);
         if (ThreadReusedMemory == nullptr) {
             throw FractalSharkSeriousException(
@@ -1940,7 +1948,7 @@ RefOrbitCalc::AddPerturbationReferencePointMT3(const FractalShark::RefOrbitDecis
         };
 
         auto ThreadSqZx = [&InitTls, &ShutdownTls](ThreadPtrs<ThreadZxData> *ThreadMemory) {
-            Environment::SetCurrentThreadName(L"AddPerturbationReferencePointMT3 ThreadSqZx");
+            FractalShark::Platform::SetCurrentThreadName(L"AddPerturbationReferencePointMT3 ThreadSqZx");
 
             InitTls();
 
@@ -1963,7 +1971,7 @@ RefOrbitCalc::AddPerturbationReferencePointMT3(const FractalShark::RefOrbitDecis
         };
 
         auto ThreadSqZy = [&InitTls, &ShutdownTls](ThreadPtrs<ThreadZyData> *ThreadMemory) {
-            Environment::SetCurrentThreadName(L"AddPerturbationReferencePointMT3 ThreadSqZy");
+            FractalShark::Platform::SetCurrentThreadName(L"AddPerturbationReferencePointMT3 ThreadSqZy");
 
             InitTls();
 
@@ -1995,7 +2003,8 @@ RefOrbitCalc::AddPerturbationReferencePointMT3(const FractalShark::RefOrbitDecis
              &InitTls,
              &ShutdownTls,
              IntermediateCompressionErrorExp](ThreadPtrs<ThreadReusedData> *ThreadMemory) {
-                Environment::SetCurrentThreadName(L"AddPerturbationReferencePointMT3 ThreadReused");
+                FractalShark::Platform::SetCurrentThreadName(
+                    L"AddPerturbationReferencePointMT3 ThreadReused");
                 InitTls();
 
                 {
@@ -2044,10 +2053,12 @@ RefOrbitCalc::AddPerturbationReferencePointMT3(const FractalShark::RefOrbitDecis
                 ShutdownTls();
             };
 
-        auto *threadZxdata = (ThreadZxData *)Environment::AlignedAlloc(sizeof(ThreadZxData), 64);
-        auto *threadZydata = (ThreadZyData *)Environment::AlignedAlloc(sizeof(ThreadZyData), 64);
+        auto *threadZxdata =
+            (ThreadZxData *)FractalShark::Platform::AlignedAlloc(sizeof(ThreadZxData), 64);
+        auto *threadZydata =
+            (ThreadZyData *)FractalShark::Platform::AlignedAlloc(sizeof(ThreadZyData), 64);
         auto *threadReuseddata =
-            (ThreadReusedData *)Environment::AlignedAlloc(sizeof(ThreadReusedData), 64);
+            (ThreadReusedData *)FractalShark::Platform::AlignedAlloc(sizeof(ThreadReusedData), 64);
 
         new (threadZxdata) ThreadZxData{referenceBits};
         new (threadZydata) ThreadZyData{referenceBits};
@@ -2310,17 +2321,17 @@ RefOrbitCalc::AddPerturbationReferencePointMT3(const FractalShark::RefOrbitDecis
             tReuse->join();
         }
 
-        Environment::AlignedFree(ThreadZxMemory);
-        Environment::AlignedFree(ThreadZyMemory);
-        Environment::AlignedFree(ThreadReusedMemory);
+        FractalShark::Platform::AlignedFree(ThreadZxMemory);
+        FractalShark::Platform::AlignedFree(ThreadZyMemory);
+        FractalShark::Platform::AlignedFree(ThreadReusedMemory);
 
         threadZxdata->~ThreadZxData();
         threadZydata->~ThreadZyData();
         threadReuseddata->~ThreadReusedData();
 
-        Environment::AlignedFree(threadZxdata);
-        Environment::AlignedFree(threadZydata);
-        Environment::AlignedFree(threadReuseddata);
+        FractalShark::Platform::AlignedFree(threadZxdata);
+        FractalShark::Platform::AlignedFree(threadZydata);
+        FractalShark::Platform::AlignedFree(threadReuseddata);
 
         if constexpr (Reuse == RefOrbitCalc::ReuseMode::SaveForReuse1) {
             // These authoritative entries were copied on this thread. Keep their backing
@@ -2372,7 +2383,8 @@ ConvertMT9Coordinate(mpf_srcptr value)
         return static_cast<T>(mpf_get_d(value));
     } else {
         double mantissa;
-        const auto exponent = static_cast<int32_t>(mpf_get_2exp_d(&mantissa, value));
+        const auto exponent =
+            static_cast<int32_t>(FractalShark::Platform::MantissaExponent(&mantissa, value));
         return T{exponent, static_cast<SubType>(mantissa)};
     }
 }
@@ -2490,7 +2502,7 @@ RecordMT9CertificationFailure(FractalShark::RefOrbitPrecisionSchedule &schedule,
         const auto counters = RefOrbitCalc::GetDynamicPrecisionCounters();
         message << ", totals: successes=" << counters->Successes << " failures=" << counters->Failures;
     }
-    FractalSharkLog::Write(message.str(), __FILE__, __LINE__);
+    FractalShark::Log::Write(message.str(), __FILE__, __LINE__);
 }
 
 } // namespace
@@ -2784,7 +2796,7 @@ RefOrbitCalc::AddPerturbationReferencePointMT9Karatsuba(const FractalShark::RefO
         // and state index. Current/max use the same full precision unit; their
         // difference is the conservative headroom at that check, before display rounding.
         // Keep console work outside timing and independent of the optional atomics.
-        FractalSharkLog::LogLine(__FILE__, __LINE__)
+        FractalShark::Log::LogLine(__FILE__, __LINE__)
             << std::setprecision(std::numeric_limits<double>::max_digits10)
             << "MT9 dynamic precision orbit: generation="
             << m_LastDynamicPrecisionStats->GenerationNumber
@@ -2807,7 +2819,7 @@ RefOrbitCalc::AddPerturbationReferencePointMT9Karatsuba(const FractalShark::RefO
             // One snapshot per completed attempt; neither atomics nor logging enter
             // the per-iteration path, and both compile out when instrumentation is off.
             const auto counters = GetDynamicPrecisionCounters();
-            FractalSharkLog::LogLine(__FILE__, __LINE__)
+            FractalShark::Log::LogLine(__FILE__, __LINE__)
                 << "MT9 dynamic precision totals: successes=" << counters->Successes
                 << " failures=" << counters->Failures;
         }
@@ -2827,7 +2839,7 @@ RefOrbitCalc::AddPerturbationReferencePointMT5(const FractalShark::RefOrbitDecis
                                                HighPrecision cx,
                                                HighPrecision cy)
 {
-    FractalSharkLog::LogLine(__FILE__, __LINE__)
+    FractalShark::Log::LogLine(__FILE__, __LINE__)
         << L"AddPerturbationReferencePointMT5 disabled, using MT3";
     AddPerturbationReferencePointMT3<IterType, T, SubType, Periodicity, BenchmarkState, PExtras, Reuse>(
         decision, ptz, cx, cy);
@@ -2938,10 +2950,10 @@ RefOrbitCalc::AddPerturbationReferencePointGPU(const FractalShark::RefOrbitDecis
             const auto plan = HpShark::DirectConvolution::Session<SharkFloatParams>::Select(
                 effectivePrecisionLimbs, numIters, HpShark::OrbitTables::Fresh, launchParams.Arithmetic);
             if (plan.Blocks) {
-                auto real = std::make_unique<HpSharkFloat<SharkFloatParams>>();
-                auto imag = std::make_unique<HpSharkFloat<SharkFloatParams>>();
-                real->MpfToHpGpu(cxCopy.backend(), InjectNoiseInLowOrder::Disable);
-                imag->MpfToHpGpu(cyCopy.backend(), InjectNoiseInLowOrder::Disable);
+                auto real = std::make_unique<HpShark::HpSharkFloat<SharkFloatParams>>();
+                auto imag = std::make_unique<HpShark::HpSharkFloat<SharkFloatParams>>();
+                real->MpfToHpGpu(cxCopy.backend(), HpShark::InjectNoiseInLowOrder::Disable);
+                imag->MpfToHpGpu(cyCopy.backend(), HpShark::InjectNoiseInLowOrder::Disable);
                 HpShark::DirectConvolution::Session<SharkFloatParams> direct(
                     launchParams, results->GetMaxRadius(), *real, *imag, plan);
                 publish(direct, PerturbationAlg::GpuDirect);
@@ -3412,13 +3424,13 @@ RefOrbitCalc::LoadAllOrbits()
         try {
             return results->ReadMetadata();
         } catch (const std::invalid_argument &exception) {
-            FractalSharkLog::WriteException(
+            FractalShark::Log::WriteException(
                 "Skipping incomplete native reference metadata", exception, __FILE__, __LINE__);
         } catch (const std::out_of_range &exception) {
-            FractalSharkLog::WriteException(
+            FractalShark::Log::WriteException(
                 "Skipping invalid native reference metadata", exception, __FILE__, __LINE__);
         } catch (const FractalSharkSeriousException &exception) {
-            FractalSharkLog::WriteException(
+            FractalShark::Log::WriteException(
                 "Skipping unavailable native reference cache", exception, __FILE__, __LINE__);
         }
         return false;
@@ -3736,12 +3748,13 @@ RefOrbitCalc::DiffOrbit(CompressToDisk compression,
         if constexpr (std::is_same_v<decl1, decl2> && !Introspection::IsDblFlt<decl1>() &&
                       !Introspection::IsDblFlt<decl2>()) {
             if (!results1 || !results2) {
-                FractalSharkLog::Write("Cannot compare a location without an orbit", __FILE__, __LINE__);
+                FractalShark::Log::Write(
+                    "Cannot compare a location without an orbit", __FILE__, __LINE__);
                 return;
             }
             results1->DiffOrbit(*results2, outFile);
         } else {
-            FractalSharkLog::Write("Error diffing orbits: Different types", __FILE__, __LINE__);
+            FractalShark::Log::Write("Error diffing orbits: Different types", __FILE__, __LINE__);
         }
     };
 
@@ -3749,7 +3762,7 @@ RefOrbitCalc::DiffOrbit(CompressToDisk compression,
         std::visit(lambda, results1, results2);
     } catch (const std::exception &e) {
         const auto outstr = std::string("Error diffing orbits: ") + e.what();
-        FractalSharkLog::LogLine(__FILE__, __LINE__) << outstr;
+        FractalShark::Log::LogLine(__FILE__, __LINE__) << outstr;
     }
 }
 
@@ -3759,7 +3772,7 @@ RefOrbitCalc::SaveOrbitResults(const PerturbationResults<IterType, T, PExtras> &
                                std::wstring imagFilename) const
 {
 
-    std::ofstream file(Environment::ToFsPath(imagFilename), std::ios::binary);
+    std::ofstream file(FractalShark::Platform::ToFsPath(imagFilename), std::ios::binary);
     if (!file.is_open()) {
         throw FractalSharkSeriousException("Failed to open file for writing");
     }
@@ -3832,7 +3845,7 @@ RefOrbitCalc::SaveOrbitResults(std::wstring imagFilename) const
 {
     // A location can be saved before the first reference is available, even at HDR zooms.
 
-    std::ofstream file(Environment::ToFsPath(imagFilename), std::ios::binary);
+    std::ofstream file(FractalShark::Platform::ToFsPath(imagFilename), std::ios::binary);
     if (!file.is_open()) {
         throw FractalSharkSeriousException("Failed to open file for writing");
     }
@@ -4043,7 +4056,7 @@ RefOrbitCalc::LoadOrbit(ImaginaSettings imaginaSettings,
                 return helperT.template operator()<float>();
 
             default:
-                FractalSharkLog::LogLine(__FILE__, __LINE__) << L"Unknown render algorithm";
+                FractalShark::Log::LogLine(__FILE__, __LINE__) << L"Unknown render algorithm";
                 return helperT.template operator()<HDRFloat<double>>();
         }
     }
@@ -4114,7 +4127,8 @@ RefOrbitCalc::LoadOrbitConstInternal(OrbitParameterPack &params,
     constexpr bool singleStepHelper = false;
 
     // Read the ReferenceHeader to determine the type
-    auto file = std::make_unique<std::ifstream>(Environment::ToFsPath(imagFilename), std::ios::binary);
+    auto file = std::make_unique<std::ifstream>(FractalShark::Platform::ToFsPath(imagFilename),
+                                                std::ios::binary);
     if (!file->is_open()) {
         throw FractalSharkSeriousException("Failed to open file for reading");
     }
@@ -4290,7 +4304,11 @@ RefOrbitCalc::ShutdownAllocatorsIfNeeded(std::unique_ptr<MPIRBoundedAllocator> &
     }
 }
 
+} // namespace FractalShark
+
 #include "RefOrbitCalcTemplates.h"
+
+namespace FractalShark {
 
 bool
 RefOrbitCalc::ProjectOrbit(FractalShark::ReferenceOrbitView &image) const
@@ -4360,3 +4378,5 @@ RefOrbitCalc::ProjectOrbit(FractalShark::ReferenceOrbitView &image) const
         density.Colorize(image.Colors);
     return found;
 }
+
+} // namespace FractalShark

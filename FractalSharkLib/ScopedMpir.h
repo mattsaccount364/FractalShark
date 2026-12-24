@@ -7,6 +7,8 @@
 #include <vector>
 
 // Forward declare GrowableVector
+namespace FractalShark {
+
 template <typename T> class GrowableVector;
 
 // Bump allocator that bumps downwards
@@ -115,3 +117,5 @@ public:
     void reset(size_t bits);
     void reset();
 };
+
+} // namespace FractalShark

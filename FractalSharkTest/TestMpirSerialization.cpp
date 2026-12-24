@@ -13,6 +13,8 @@
 // mpz round-trips
 // ---------------------------------------------------------------------------
 
+namespace FractalShark::Tests {
+
 TEST(MpirSer_MpfWindowsWireFormat)
 {
     // These records use the Windows/Imagina four-byte little-endian exponent.
@@ -453,3 +455,5 @@ TEST(MpirSer_GoldenBinary_CrossFormat)
         ASSERT_EQ(static_cast<int>(got), static_cast<int>(kGoldenMpirBytes[i]));
     }
 }
+
+} // namespace FractalShark::Tests

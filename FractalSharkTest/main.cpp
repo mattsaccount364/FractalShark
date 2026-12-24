@@ -5,8 +5,10 @@
 #include "TestFramework.h"
 #include "heap_allocator/include/HeapCpp.h"
 
+namespace FractalShark::Tests {
+
 int
-main(int argc, char **argv)
+RunApplication(int argc, char **argv)
 {
     TestFramework::RunOptions options;
     std::string error;
@@ -31,10 +33,19 @@ main(int argc, char **argv)
         std::cout << "CUDA: " << description << '\n';
     }
 
-    Environment::RegisterHeapCleanup();
+    FractalShark::Platform::RegisterHeapCleanup();
 
     // Set a reasonable default precision for MPIR operations used by tests.
     HighPrecision::defaultPrecisionInBits(256);
 
     return TestFramework::RunTests(TestFramework::Registry(), options, std::cout, std::cerr);
+}
+
+} // namespace FractalShark::Tests
+
+// OS process entry point.
+int
+main(int argc, char **argv)
+{
+    return FractalShark::Tests::RunApplication(argc, argv);
 }

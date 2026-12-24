@@ -8,7 +8,7 @@
 #include <string>
 #include <string_view>
 
-namespace FractalSharkLog {
+namespace FractalShark::Log {
 
 std::string WideToUtf8(std::wstring_view value);
 
@@ -61,4 +61,4 @@ private:
 
 ConsoleLogLine LogLine(const char *file, int line);
 
-} // namespace FractalSharkLog
+} // namespace FractalShark::Log

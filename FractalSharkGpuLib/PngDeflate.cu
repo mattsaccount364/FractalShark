@@ -3,6 +3,8 @@
 #include "PngStages.cuh"
 #include <cub/device/device_scan.cuh>
 
+namespace FractalShark {
+
 namespace Png::Detail {
 namespace {
 constexpr unsigned HashBits = 12;
@@ -600,3 +602,5 @@ CompressionStorage::Compress(const unsigned char *input,
 }
 
 } // namespace Png::Detail
+
+} // namespace FractalShark

@@ -10,12 +10,14 @@
 #include <utility>
 #include <vector>
 
+namespace FractalShark::Tests {
+
 namespace {
 
-FractalSharkCli::PendingBatchResult
+FractalShark::Cli::PendingBatchResult
 MakePending(std::promise<SaveResult> &completion)
 {
-    FractalSharkCli::PendingBatchResult pending;
+    FractalShark::Cli::PendingBatchResult pending;
     pending.Result.Response.Status = 0;
     pending.Result.CliImageMs = 37;
     pending.PngCompletion = completion.get_future();
@@ -28,21 +30,21 @@ MakePending(std::promise<SaveResult> &completion)
 
 TEST(BatchCompletion_PollingPreservesOverlapAndOrder)
 {
-    FractalSharkCli::BatchCompletionQueue queue;
+    FractalShark::Cli::BatchCompletionQueue queue;
     std::promise<SaveResult> first;
     std::promise<SaveResult> second;
     queue.Push(0, MakePending(first));
     queue.Push(1, MakePending(second));
     second.set_value({SaveOutcome::Written, L"second.png", 0, {}});
 
-    FractalSharkCli::PendingBatchResult invalid;
+    FractalShark::Cli::PendingBatchResult invalid;
     invalid.Result.Response.Status = 2;
     invalid.Result.Response.Stderr = "invalid view";
     queue.Push(2, std::move(invalid));
 
     std::vector<size_t> indexes;
-    std::vector<FractalSharkCli::IpcBatchResult> results;
-    const auto report = [&](size_t index, const FractalSharkCli::IpcBatchResult &result) {
+    std::vector<FractalShark::Cli::IpcBatchResult> results;
+    const auto report = [&](size_t index, const FractalShark::Cli::IpcBatchResult &result) {
         indexes.push_back(index);
         results.push_back(result);
         return true;
@@ -74,7 +76,7 @@ TEST(BatchCompletion_PollingPreservesOverlapAndOrder)
 
 TEST(BatchCompletion_SaveFailuresAndExceptionsRemainPerImage)
 {
-    FractalSharkCli::BatchCompletionQueue queue;
+    FractalShark::Cli::BatchCompletionQueue queue;
     std::promise<SaveResult> failed;
     std::promise<SaveResult> succeeded;
     std::promise<SaveResult> exception;
@@ -88,8 +90,8 @@ TEST(BatchCompletion_SaveFailuresAndExceptionsRemainPerImage)
     exception.set_exception(std::make_exception_ptr(std::runtime_error("encoder threw")));
     unknownException.set_exception(std::make_exception_ptr(7));
 
-    std::vector<FractalSharkCli::IpcBatchResult> results;
-    ASSERT_TRUE(queue.ReportAll([&](size_t, const FractalSharkCli::IpcBatchResult &result) {
+    std::vector<FractalShark::Cli::IpcBatchResult> results;
+    ASSERT_TRUE(queue.ReportAll([&](size_t, const FractalShark::Cli::IpcBatchResult &result) {
         results.push_back(result);
         return true;
     }));
@@ -111,7 +113,7 @@ TEST(BatchCompletion_SaveFailuresAndExceptionsRemainPerImage)
 
 TEST(BatchCompletion_SkippedAndQuietOutputsDoNotAnnounceWrites)
 {
-    FractalSharkCli::BatchCompletionQueue queue;
+    FractalShark::Cli::BatchCompletionQueue queue;
     std::promise<SaveResult> skipped;
     std::promise<SaveResult> quiet;
     queue.Push(0, MakePending(skipped));
@@ -121,7 +123,7 @@ TEST(BatchCompletion_SkippedAndQuietOutputsDoNotAnnounceWrites)
     skipped.set_value({SaveOutcome::SkippedExisting, L"existing.png", 0, {}});
     quiet.set_value({SaveOutcome::Written, L"quiet.png", 0, {}});
     size_t reported = 0;
-    ASSERT_TRUE(queue.ReportAll([&](size_t, const FractalSharkCli::IpcBatchResult &result) {
+    ASSERT_TRUE(queue.ReportAll([&](size_t, const FractalShark::Cli::IpcBatchResult &result) {
         ++reported;
         ASSERT_EQ(result.Response.Status, 0);
         ASSERT_TRUE(result.Response.Stdout.empty());
@@ -133,14 +135,14 @@ TEST(BatchCompletion_SkippedAndQuietOutputsDoNotAnnounceWrites)
 
 TEST(BatchCompletion_FinalDrainWaitsForOutstandingSaves)
 {
-    FractalSharkCli::BatchCompletionQueue queue;
+    FractalShark::Cli::BatchCompletionQueue queue;
     std::promise<SaveResult> completion;
     queue.Push(0, MakePending(completion));
     std::promise<bool> drained;
     auto returned = drained.get_future();
     std::atomic<size_t> reported{0};
     std::thread reporter([&] {
-        drained.set_value(queue.ReportAll([&](size_t, const FractalSharkCli::IpcBatchResult &) {
+        drained.set_value(queue.ReportAll([&](size_t, const FractalShark::Cli::IpcBatchResult &) {
             reported.fetch_add(1);
             return true;
         }));
@@ -156,7 +158,7 @@ TEST(BatchCompletion_FinalDrainWaitsForOutstandingSaves)
 
 TEST(BatchCompletion_DisconnectionStopsReporting)
 {
-    FractalSharkCli::BatchCompletionQueue queue;
+    FractalShark::Cli::BatchCompletionQueue queue;
     std::promise<SaveResult> first;
     std::promise<SaveResult> second;
     queue.Push(0, MakePending(first));
@@ -164,9 +166,11 @@ TEST(BatchCompletion_DisconnectionStopsReporting)
     first.set_value({SaveOutcome::Written, L"first.png", 0, {}});
     second.set_value({SaveOutcome::Written, L"second.png", 0, {}});
     size_t attempts = 0;
-    ASSERT_FALSE(queue.ReportAll([&](size_t, const FractalSharkCli::IpcBatchResult &) {
+    ASSERT_FALSE(queue.ReportAll([&](size_t, const FractalShark::Cli::IpcBatchResult &) {
         ++attempts;
         return false;
     }));
     ASSERT_EQ(attempts, size_t{1});
 }
+
+} // namespace FractalShark::Tests

@@ -13,6 +13,8 @@
 #include <string>
 #include <vector>
 
+namespace FractalShark::Tests {
+
 namespace {
 
 template <typename IterType, class Float, class SubType>
@@ -597,3 +599,5 @@ TEST(LAv3_ResetCycle)
         ASSERT_TRUE(FractalShark::LAv3::SameFinite(x.getIm(), y.getIm()));
     }
 }
+
+} // namespace FractalShark::Tests

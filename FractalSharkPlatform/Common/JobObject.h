@@ -3,7 +3,7 @@
 #include <cstdint>
 #include <memory>
 
-namespace Environment {
+namespace FractalShark::Platform {
 
 class JobObject {
 public:
@@ -22,4 +22,4 @@ private:
     std::unique_ptr<JobObjectImpl> m_Impl;
 };
 
-} // namespace Environment
+} // namespace FractalShark::Platform

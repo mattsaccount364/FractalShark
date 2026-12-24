@@ -7,6 +7,8 @@
 #include <memory>
 #include <vector>
 
+namespace FractalShark {
+
 struct Color16;
 
 namespace Png {
@@ -48,3 +50,5 @@ private:
 };
 
 } // namespace Png
+
+} // namespace FractalShark

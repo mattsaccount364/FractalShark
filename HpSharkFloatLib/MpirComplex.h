@@ -7,6 +7,8 @@
 #include "Environment.h"
 #include <cstdint>
 
+namespace FractalShark {
+
 struct mpf_complex {
     mpf_t re, im;
 };
@@ -33,3 +35,5 @@ mp_bitcnt_t ChooseDerivPrec_ImaginaStyle(mp_bitcnt_t coord_prec,
                                          int scaleExp2,
                                          int coordExp2_max_abs,
                                          mp_bitcnt_t minPrec);
+
+} // namespace FractalShark

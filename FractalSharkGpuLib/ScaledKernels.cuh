@@ -1,5 +1,7 @@
 #pragma once
 
+namespace FractalShark {
+
 template <typename IterType, class T>
 __global__ void
 mandel_1x_float_perturb_scaled(IterType *OutputIterMatrix,
@@ -446,3 +448,5 @@ mandel_2x_float_perturb_scaled(
 
     OutputIterMatrix[idx] = iter;
 }
+
+} // namespace FractalShark

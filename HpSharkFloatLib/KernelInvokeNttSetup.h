@@ -117,7 +117,7 @@ ValidateStageRange(uint32_t minFusedStages, uint32_t maxFusedStages)
     using Workspace = NttWorkspace<SharkFloatParams>;
     if (minFusedStages < Workspace::MinFusedStages || maxFusedStages > Workspace::MaxFusedStages ||
         minFusedStages > maxFusedStages) {
-        throw FractalSharkSeriousException(
+        throw FractalShark::FractalSharkSeriousException(
             "Reference fused stage range is outside the workspace limits");
     }
 }
@@ -140,14 +140,14 @@ AllocatePreparedTables(uint32_t actualPrecisionLimbs, uint32_t minFusedStages, u
 
     if (actualPrecisionLimbs <= StoragePrecisionLimbs / 2u ||
         actualPrecisionLimbs > StoragePrecisionLimbs) {
-        throw FractalSharkSeriousException(
+        throw FractalShark::FractalSharkSeriousException(
             "Reference actual precision is outside the storage precision bucket");
     }
 
     const HpShark::NTT::Plan precisionPlan =
         HpShark::NTT::BuildPlan(static_cast<int>(actualPrecisionLimbs));
     if (!precisionPlan.ok)
-        throw FractalSharkSeriousException("Unable to build the reference precision plan");
+        throw FractalShark::FractalSharkSeriousException("Unable to build the reference precision plan");
 
     const auto alignWorkspace = [](size_t value, size_t alignment) {
         return (value + alignment - 1u) & ~(alignment - 1u);
@@ -256,7 +256,8 @@ AllocatePreparedTables(uint32_t actualPrecisionLimbs, uint32_t minFusedStages, u
     }
 
     if (workspaceOffset != workspaceBytes)
-        throw FractalSharkSeriousException("Reference workspace size does not match its layout");
+        throw FractalShark::FractalSharkSeriousException(
+            "Reference workspace size does not match its layout");
 
     HpShark::OrbitArithmetic::CheckCuda(
         cudaMemcpy(workspaceGpu.get(), &workspace, sizeof(Workspace), cudaMemcpyHostToDevice),

@@ -6,6 +6,8 @@
 #include <limits>
 #include <memory>
 
+namespace FractalShark {
+
 namespace Png::Detail {
 
 // Shared launch policy and lifetime helpers for the PNG stages, not a public CUDA framework.
@@ -151,3 +153,5 @@ WriteBigEndian(unsigned char *output, uint32_t value)
 }
 
 } // namespace Png::Detail
+
+} // namespace FractalShark

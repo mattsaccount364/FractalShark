@@ -12,13 +12,15 @@
 #include <string_view>
 #include <type_traits>
 
+namespace FractalShark::Tests {
+
 namespace {
 
 class StorageFiles {
 public:
     std::filesystem::path m_Base =
         std::filesystem::temp_directory_path() /
-        ("fractalshark-la-storage-" + std::to_string(Environment::CurrentProcessId()));
+        ("fractalshark-la-storage-" + std::to_string(FractalShark::Platform::CurrentProcessId()));
     ~StorageFiles()
     {
         for (const char *suffix :
@@ -514,3 +516,5 @@ TEST(LAStorage_EmptyOrbitIsInvalid)
     ASSERT_EQ(reference.GetLAStageCount(), uint32_t{0});
     ASSERT_EQ(reference.GetLAs().GetSize(), size_t{0});
 }
+
+} // namespace FractalShark::Tests

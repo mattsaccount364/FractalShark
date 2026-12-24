@@ -3,6 +3,8 @@
 #include <array>
 #include <string_view>
 
+namespace FractalShark::Tests {
+
 namespace RenderTests {
 struct GoldenChecksum {
     const char *CaseId;
@@ -5455,3 +5457,5 @@ inline constexpr std::array<GoldenChecksum, 2583> GoldenChecksums{{
 }};
 inline constexpr std::string_view IncompleteCrc = "INCOMPLETE";
 } // namespace RenderTests
+
+} // namespace FractalShark::Tests

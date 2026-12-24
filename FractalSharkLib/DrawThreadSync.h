@@ -8,6 +8,8 @@
 #include <mutex>
 #include <thread>
 
+namespace FractalShark {
+
 struct DrawThreadSync {
     DrawThreadSync(size_t index,
                    std::unique_ptr<std::thread> thread,
@@ -26,3 +28,5 @@ struct DrawThreadSync {
     bool m_DrawThreadProcessed;
     bool m_TimeToExit;
 };
+
+} // namespace FractalShark

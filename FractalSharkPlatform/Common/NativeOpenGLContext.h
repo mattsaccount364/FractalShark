@@ -4,7 +4,7 @@
 
 #include <optional>
 
-namespace Environment {
+namespace FractalShark::Platform {
 
 class NativeOpenGLContext {
 public:
@@ -33,4 +33,4 @@ private:
     int m_MaxTextureSize{};
 };
 
-} // namespace Environment
+} // namespace FractalShark::Platform

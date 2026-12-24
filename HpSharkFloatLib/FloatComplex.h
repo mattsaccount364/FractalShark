@@ -6,6 +6,8 @@
 
 #include <cmath>
 
+namespace FractalShark {
+
 template <class SubType> class FloatComplex {
 
 private:
@@ -400,3 +402,5 @@ public:
         return absReal > absImag ? absReal : absImag;
     }
 };
+
+} // namespace FractalShark

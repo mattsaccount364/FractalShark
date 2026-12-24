@@ -2,6 +2,8 @@
 #include "GPU_Types.h"
 #include "PngStages.cuh"
 
+namespace FractalShark {
+
 namespace Png::Detail {
 namespace {
 __global__ void
@@ -300,3 +302,5 @@ FilterScanlinesAsync(const unsigned char *deviceRaw,
 }
 
 } // namespace Png::Detail
+
+} // namespace FractalShark

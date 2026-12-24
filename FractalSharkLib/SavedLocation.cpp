@@ -6,6 +6,7 @@
 #include "Fractal.h"
 #include "PointZoomBBConverter.h"
 
+#include <algorithm>
 #include <fstream>
 #include <iomanip>
 #include <limits>
@@ -36,7 +37,6 @@ SavedLocation::Capture(const Fractal &fractal, bool scaleToMaximum)
     result.MaxY = fractal.GetMaxY();
     result.NumIterations = fractal.GetNumIterations<IterTypeFull>();
     result.Antialiasing = fractal.GetGpuAntialiasing();
-    result.Description = "FractalTrayDestination";
     return result;
 }
 
@@ -54,15 +54,43 @@ SavedLocation::Serialize() const
 bool
 SavedLocation::Parse(std::istream &input)
 {
-    SavedLocation parsed;
-    if (!(input >> parsed.Width >> parsed.Height >> parsed.MinX >> parsed.MinY >> parsed.MaxX >>
-          parsed.MaxY >> parsed.NumIterations >> parsed.Antialiasing)) {
+    // A truncated record must not borrow numbers from the next view.
+    std::string line;
+    if (!std::getline(input >> std::ws, line)) {
         return false;
     }
-    while (input.peek() == ' ' || input.peek() == '\t') {
-        input.get();
+    std::istringstream record(std::move(line));
+    SavedLocation parsed;
+    std::string minX, minY, maxX, maxY;
+    if (!(record >> parsed.Width >> parsed.Height >> minX >> minY >> maxX >> maxY >>
+          parsed.NumIterations >> parsed.Antialiasing)) {
+        return false;
     }
-    std::getline(input, parsed.Description);
+
+    // All four bounds need enough precision for the longest coordinate.
+    // Otherwise a previous shallow render can round distinct bounds together
+    // before the center and zoom have been recovered. Four bits per decimal
+    // character covers all significant digits plus room for view arithmetic.
+    constexpr uint64_t guardBits = 256;
+    constexpr uint64_t bitsPerCharacter = 4;
+    const auto length = std::max({minX.size(), minY.size(), maxX.size(), maxY.size()});
+    if (length > (FractalLimits::MaxPrecisionBits - guardBits) / bitsPerCharacter) {
+        return false;
+    }
+    const auto precision = bitsPerCharacter * length + guardBits;
+    const auto parseBound = [precision](const std::string &text, HighPrecision &bound) {
+        bound.precisionInBits(precision);
+        if (mpf_set_str(bound.backend(), text.c_str(), 10) != 0) {
+            return false;
+        }
+        MpfNormalize(bound.backend());
+        return true;
+    };
+    if (!parseBound(minX, parsed.MinX) || !parseBound(minY, parsed.MinY) ||
+        !parseBound(maxX, parsed.MaxX) || !parseBound(maxY, parsed.MaxY)) {
+        return false;
+    }
+    std::getline(record >> std::ws, parsed.Description);
     if (!parsed.Description.empty() && parsed.Description.back() == '\r') {
         parsed.Description.pop_back();
     }

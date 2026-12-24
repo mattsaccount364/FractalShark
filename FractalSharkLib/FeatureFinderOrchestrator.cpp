@@ -15,12 +15,14 @@
 #include "RenderAlgorithm.h"
 #include "WaitCursor.h"
 
+namespace FractalShark {
+
 FeatureFinderOrchestrator::FeatureFinderOrchestrator(Fractal &fractal) : m_Fractal{fractal} {}
 
 void
 FeatureFinderOrchestrator::TryFindPeriodicPoint(size_t scrnX, size_t scrnY, FeatureFinderMode mode)
 {
-    Environment::WaitCursor waitCursor;
+    FractalShark::Platform::WaitCursor waitCursor;
 
     if (m_Fractal.GetIterType() == IterTypeEnum::Bits32) {
         TryFindPeriodicPointIterType<uint32_t>(scrnX, scrnY, mode);
@@ -257,9 +259,9 @@ FeatureFinderOrchestrator::TryFindPeriodicPointSearch(size_t scrnX, size_t scrnY
         return;
     m_FeatureSummaries = std::move(candidates);
     if (m_FeatureSummaries.empty())
-        FractalSharkLog::LogLine(__FILE__, __LINE__) << "No periodic points found.";
+        FractalShark::Log::LogLine(__FILE__, __LINE__) << "No periodic points found.";
     else
-        FractalSharkLog::LogLine(__FILE__, __LINE__)
+        FractalShark::Log::LogLine(__FILE__, __LINE__)
             << "Found " << m_FeatureSummaries.size() << " periodic points.";
 }
 
@@ -377,11 +379,11 @@ FeatureFinderOrchestrator::ZoomToFoundFeature(int clientX,
                                               int clientY,
                                               NRCheckpointSavePolicy checkpointSavePolicy)
 {
-    Environment::WaitCursor waitCursor;
+    FractalShark::Platform::WaitCursor waitCursor;
 
     FeatureSummary *best = ChooseClosestFeatureToScreenPoint(clientX, clientY);
     if (!best) {
-        FractalSharkLog::LogLine(__FILE__, __LINE__) << "No feature found to zoom to.";
+        FractalShark::Log::LogLine(__FILE__, __LINE__) << "No feature found to zoom to.";
         return false;
     }
 
@@ -392,15 +394,15 @@ FeatureFinderOrchestrator::ZoomToFoundFeature(int clientX,
 bool
 FeatureFinderOrchestrator::ResumeFromCheckpoint()
 {
-    Environment::WaitCursor waitCursor;
+    FractalShark::Platform::WaitCursor waitCursor;
 
     NRCheckpointData ckpt;
     if (!ReadFullNRCheckpoint(ckpt)) {
-        FractalSharkLog::LogLine(__FILE__, __LINE__) << "No valid NR checkpoint found.";
+        FractalShark::Log::LogLine(__FILE__, __LINE__) << "No valid NR checkpoint found.";
         return false;
     }
 
-    FractalSharkLog::LogLine(__FILE__, __LINE__)
+    FractalShark::Log::LogLine(__FILE__, __LINE__)
         << "Resuming NR refinement: period=" << ckpt.period << " prec(bits)=" << ckpt.coord_prec
         << " iter=" << ckpt.iteration << " phase=" << NRCheckpointPhaseName(ckpt.phase)
         << " innerIter=" << ckpt.innerIteration;
@@ -449,3 +451,5 @@ FeatureFinderOrchestrator::ResumeFromCheckpoint()
 
     return ok;
 }
+
+} // namespace FractalShark

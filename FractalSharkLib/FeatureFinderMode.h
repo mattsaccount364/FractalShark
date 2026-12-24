@@ -3,6 +3,8 @@
 #include <cstddef>
 #include <cstdint>
 
+namespace FractalShark {
+
 enum class FeatureFinderMode {
     Direct,
     PT,
@@ -16,6 +18,8 @@ enum class FeatureFinderMode {
 // GPU chooses the arithmetic per precision pass. Global Auto resolves
 // once per candidate, before opening a checkpoint or choosing a slope.
 enum class NRInnerLoopBackend { GPU, CpuMT, CpuST, Auto, GpuDirect, GpuNtt };
+
+} // namespace FractalShark
 
 namespace FractalShark::Newton {
 constexpr bool
@@ -32,4 +36,8 @@ NRInnerLoopBackend SelectBackend(uint64_t period,
 
 } // namespace FractalShark::Newton
 
+namespace FractalShark {
+
 enum class NRCheckpointSavePolicy { Save, PreserveExisting };
+
+} // namespace FractalShark

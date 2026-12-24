@@ -15,12 +15,16 @@
 
 #define DEBUG_NEW new
 
+namespace FractalShark {
 constexpr bool FractalSharkDebug = true;
+}
 
 #else
 
 #define DEBUG_NEW new
+namespace FractalShark {
 constexpr bool FractalSharkDebug = false;
+}
 
 #endif
 

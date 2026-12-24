@@ -56,7 +56,8 @@ GpuNewtonSession<SharkFloatParams>::GpuNewtonSession(
     combo->CImag = yNum;
     combo->Workspace = preparedTables.GetDeviceDescriptor();
     combo->One.template FromHDRFloat<typename SharkFloatParams::SubType>(
-        HDRFloat<typename SharkFloatParams::SubType>{typename SharkFloatParams::SubType(1.0)});
+        FractalShark::HDRFloat<typename SharkFloatParams::SubType>{
+            typename SharkFloatParams::SubType(1.0)});
 
     // Allocate the globally shared debug/checksum scratch used by the Newton kernel.
     constexpr size_t BytesToAllocate = HpShark::AdditionalUInt64Global * sizeof(uint64_t);
@@ -126,7 +127,7 @@ GpuNewtonSession<SharkFloatParams>::GpuNewtonSession(
                 std::ostringstream oss;
                 oss << "cudaStreamSetAttribute(stream, cudaStreamAttributeAccessPolicyWindow) failed: "
                     << cudaGetErrorString(err) << " (code " << static_cast<int>(err) << ")";
-                throw FractalSharkSeriousException(oss.str());
+                throw FractalShark::FractalSharkSeriousException(oss.str());
             }
         };
 
@@ -200,7 +201,7 @@ GpuNewtonSession<P>::Advance(uint64_t count)
         case NewtonPlanStatus::Ready:
             break;
     }
-    FractalSharkLog::LogLine(__FILE__, __LINE__)
+    FractalShark::Log::LogLine(__FILE__, __LINE__)
         << "Newton chunk rejected (" << reason << "), completed " << state.OutputIterCount << " of "
         << count;
     return false;
@@ -224,7 +225,7 @@ void
 GpuNewtonSession<P>::InvokeChunk(uint64_t count)
 {
     if (!Advance(count))
-        throw FractalSharkSeriousException("Incomplete Newton diagnostic chunk");
+        throw FractalShark::FractalSharkSeriousException("Incomplete Newton diagnostic chunk");
     Publish();
 }
 
@@ -243,8 +244,8 @@ RunNewtonSession(Session &session,
                  mpf_t outZImag,
                  mpf_t outDzdcReal,
                  mpf_t outDzdcImag,
-                 HDRFloat<double> &outD2Real,
-                 HDRFloat<double> &outD2Imag,
+                 FractalShark::HDRFloat<double> &outD2Real,
+                 FractalShark::HDRFloat<double> &outD2Imag,
                  uint64_t startIter,
                  bool (*shouldAbort)(),
                  void (*onProgress)(uint64_t, void *),
@@ -270,7 +271,7 @@ RunNewtonSession(Session &session,
             std::ostringstream oss;
             oss << "cudaMemcpy(Newton initial state H2D) failed: " << cudaGetErrorString(cudaErr)
                 << " (code " << static_cast<int>(cudaErr) << ")";
-            throw FractalSharkSeriousException(oss.str());
+            throw FractalShark::FractalSharkSeriousException(oss.str());
         }
     }
     if (measurements)
@@ -286,8 +287,8 @@ RunNewtonSession(Session &session,
         combo.ZImag.HpGpuToMpf(*reinterpret_cast<mpf_t *>(&outZImag[0]));
         combo.DzdcReal.HpGpuToMpf(*reinterpret_cast<mpf_t *>(&outDzdcReal[0]));
         combo.DzdcImag.HpGpuToMpf(*reinterpret_cast<mpf_t *>(&outDzdcImag[0]));
-        outD2Real = HDRFloat<double>(combo.D2Real);
-        outD2Imag = HDRFloat<double>(combo.D2Imag);
+        outD2Real = FractalShark::HDRFloat<double>(combo.D2Real);
+        outD2Imag = FractalShark::HDRFloat<double>(combo.D2Imag);
         if (measurements)
             measurements->PublicationNs += timer.LapNs();
     };
@@ -295,7 +296,7 @@ RunNewtonSession(Session &session,
         const uint64_t chunk = std::min(ChunkSize, period - done);
         // Return the last coherent checkpoint, never a count paired with stale coordinates.
         if (!session.Advance(chunk)) {
-            FractalSharkLog::LogLine(__FILE__, __LINE__)
+            FractalShark::Log::LogLine(__FILE__, __LINE__)
                 << "Newton plan failed at iteration " << done + combo.OutputIterCount << " of "
                 << period;
             return lastPublished;
@@ -330,8 +331,8 @@ EvaluateCriticalOrbitAndDerivs_GPU(
     mpf_t outZImag,
     mpf_t outDzdcReal,
     mpf_t outDzdcImag,
-    HDRFloat<double> &outD2Real,
-    HDRFloat<double> &outD2Imag,
+    FractalShark::HDRFloat<double> &outD2Real,
+    FractalShark::HDRFloat<double> &outD2Imag,
     const HpShark::LaunchParams &externalLaunchParams,
     HpShark::NTT::ReferencePreparedTables<SharkFloatParams> *preparedTables,
     uint64_t startIter,
@@ -382,8 +383,8 @@ EvaluateCriticalOrbitAndDerivs_GPU(const mpf_t cReal,
                                    mpf_t outZImag,
                                    mpf_t outDzdcReal,
                                    mpf_t outDzdcImag,
-                                   HDRFloat<double> &outD2Real,
-                                   HDRFloat<double> &outD2Imag,
+                                   FractalShark::HDRFloat<double> &outD2Real,
+                                   FractalShark::HDRFloat<double> &outD2Imag,
                                    const HpShark::LaunchParams &externalLaunchParams,
                                    uint32_t actualPrecisionLimbs,
                                    uint64_t startIter,
@@ -447,7 +448,7 @@ EvaluateCriticalOrbitAndDerivs_GPU(const mpf_t cReal,
                                                       progressContext);
         }
     } else if (externalLaunchParams.Arithmetic == OrbitProduct::Complete) {
-        throw FractalSharkSeriousException("GPU Direct Newton pass exceeds 4096 limbs.");
+        throw FractalShark::FractalSharkSeriousException("GPU Direct Newton pass exceeds 4096 limbs.");
     }
     std::unique_ptr<HpShark::NTT::ReferencePreparedTables<SharkFloatParams>> fresh;
     HpShark::NTT::ReferencePreparedTables<SharkFloatParams> *prepared = nullptr;

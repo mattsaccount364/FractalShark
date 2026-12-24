@@ -29,12 +29,22 @@
 #include <unordered_set>
 #include <vector>
 
+namespace FractalShark::Tests {
+class RenderOverlayTestAccess;
+}
+
+namespace FractalShark {
+
 class Fractal;
 class GPURenderer;
 class PngParallelSave;
+
+} // namespace FractalShark
 namespace FractalShark {
 class NvencMovieEncoder;
 }
+
+namespace FractalShark {
 
 enum class RenderPresentationMode {
     Immediate,
@@ -504,7 +514,7 @@ public:
 
 private:
     // Headless regression tests consume the same completed frames as GL presentation.
-    friend class RenderOverlayTestAccess;
+    friend class Tests::RenderOverlayTestAccess;
     friend class Fractal;
 
     // Fractal replaces or directly fills the retained buffer during a
@@ -740,3 +750,5 @@ private:
     int m_DragRectX1 = 0;
     int m_DragRectY1 = 0;
 };
+
+} // namespace FractalShark

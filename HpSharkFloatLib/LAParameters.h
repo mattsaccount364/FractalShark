@@ -2,6 +2,8 @@
 
 #include "HDRFloat.h"
 
+namespace FractalShark {
+
 class LAParameters {
 public:
     LAParameters();
@@ -109,3 +111,5 @@ private:
         return HdrLdexp(Float{1}, exponent);
     }
 };
+
+} // namespace FractalShark

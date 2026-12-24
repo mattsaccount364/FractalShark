@@ -49,6 +49,8 @@
 #include "dblflt.h"
 #include <math.h> /* import sqrt() */
 
+namespace FractalShark {
+
 /* The head of a double-float number is stored in the most significant part
    of a double2 (the y-component). The tail is stored in the least significant
    part of the double2 (the x-component). All double-float operands must be
@@ -350,5 +352,7 @@ double_to_dblflt(double a)
     res.tail = (float)(a - (double)res.head);
     return res;
 }
+
+} // namespace FractalShark
 
 #endif /* dblflt_H_ */

@@ -59,7 +59,7 @@
       </DataExecutionPrevention>
       <AdditionalDependencies>mpir.lib;opengl32.lib;glu32.lib;%(AdditionalDependencies)</AdditionalDependencies>
       <AdditionalLibraryDirectories>$(MpirConfigDir);%(AdditionalLibraryDirectories)</AdditionalLibraryDirectories>
-      <AdditionalOptions>/WHOLEARCHIVE:FractalSharkGuiWin32.lib /PDBALTPATH:%_PDB% %(AdditionalOptions)</AdditionalOptions>
+      <AdditionalOptions>/WHOLEARCHIVE:FractalSharkWin32.lib /PDBALTPATH:%_PDB% %(AdditionalOptions)</AdditionalOptions>
       <ForceSymbolReferences>
       </ForceSymbolReferences>
     </Link>
@@ -90,7 +90,7 @@
     <Image Include="small.ico" />
   </ItemGroup>
   <ItemGroup>
-    <ProjectReference Include="..\FractalSharkGuiWin32\FractalSharkGuiWin32.vcxproj">
+    <ProjectReference Include="..\FractalSharkWin32\FractalSharkWin32.vcxproj">
       <Project>{6672C084-EA20-4DA3-B55A-F160EDD33BC3}</Project>
       <ReferenceOutputAssembly>false</ReferenceOutputAssembly>
       <LinkLibraryDependencies>true</LinkLibraryDependencies>

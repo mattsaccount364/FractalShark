@@ -25,6 +25,8 @@
 // Convert iteration counts to Color16 values for CPU render algorithms.
 // Mirrors the logic from Fractal::DrawFractalThread but writes to the
 // ItersMemoryContainer's m_RoundedOutputColorMemory buffer.
+namespace FractalShark {
+
 static void
 ColorizeCpuIterations(ItersMemoryContainer &iters,
                       const FractalPalette &palette,
@@ -536,7 +538,7 @@ void
 RenderThreadPool::LogOperationEvent(
     const RenderWorkItem &item, std::string_view event, size_t pendingCount, const char *file, int line)
 {
-    auto log = FractalSharkLog::LogLine(file, line);
+    auto log = FractalShark::Log::LogLine(file, line);
     log << "[RenderQueue] " << event << " #" << item.OperationId << " "
         << (item.OperationName.empty() ? "unnamed operation" : item.OperationName);
     if (pendingCount != std::numeric_limits<size_t>::max()) {
@@ -590,10 +592,10 @@ public:
     ~WorkerJobScope() noexcept
     {
         if (!m_CompletionSignaled && !m_Pool.m_ShutdownFlag.load()) {
-            FractalSharkLog::LogLine(__FILE__, __LINE__)
+            FractalShark::Log::LogLine(__FILE__, __LINE__)
                 << "WorkerJobScope: job exited without explicit completion";
-            if (Environment::IsDebuggerAttached()) {
-                Environment::DebugBreakpoint();
+            if (FractalShark::Platform::IsDebuggerAttached()) {
+                FractalShark::Platform::DebugBreakpoint();
             }
         }
 
@@ -633,10 +635,10 @@ public:
     Complete()
     {
         if (m_CompletionSignaled) {
-            FractalSharkLog::LogLine(__FILE__, __LINE__)
+            FractalShark::Log::LogLine(__FILE__, __LINE__)
                 << "WorkerJobScope: Complete called more than once";
-            if (Environment::IsDebuggerAttached()) {
-                Environment::DebugBreakpoint();
+            if (FractalShark::Platform::IsDebuggerAttached()) {
+                FractalShark::Platform::DebugBreakpoint();
             }
         }
 
@@ -1656,7 +1658,7 @@ RenderThreadPool::RenderFrameToGL(OpenGlContext &glContext,
         // GL_MAX_TEXTURE_SIZE (1024 on GDI Generic), RGBA8, power-of-two.
         const GLint maxTex = glContext.GetMaxTextureSize();
         if (maxTex <= 0) {
-            FractalSharkLog::LogLine(__FILE__, __LINE__) << "RenderFrameToGL: maxTex <= 0, skipping";
+            FractalShark::Log::LogLine(__FILE__, __LINE__) << "RenderFrameToGL: maxTex <= 0, skipping";
             return;
         }
 
@@ -1671,7 +1673,7 @@ RenderThreadPool::RenderFrameToGL(OpenGlContext &glContext,
                      frame.OutputWidth,
                      frame.OutputHeight,
                      maxTex);
-            FractalSharkLog::LogLine(__FILE__, __LINE__) << buf;
+            FractalShark::Log::LogLine(__FILE__, __LINE__) << buf;
         }
 
         constexpr size_t SoftwareTileCap = 1024;
@@ -1692,7 +1694,7 @@ RenderThreadPool::RenderFrameToGL(OpenGlContext &glContext,
                          tileW,
                          tileH,
                          tileW * tileH * 4);
-                FractalSharkLog::LogLine(__FILE__, __LINE__) << buf;
+                FractalShark::Log::LogLine(__FILE__, __LINE__) << buf;
             }
         }
 
@@ -1741,7 +1743,7 @@ RenderThreadPool::RenderFrameToGL(OpenGlContext &glContext,
                 std::chrono::steady_clock::time_point uploadStart;
                 if (diagnoseFirstTile) {
                     checkedError = true;
-                    FractalSharkLog::LogLine(__FILE__, __LINE__)
+                    FractalShark::Log::LogLine(__FILE__, __LINE__)
                         << "RenderFrameToGL: first software tile glTexImage2D begin";
                     uploadStart = std::chrono::steady_clock::now();
                 }
@@ -1768,7 +1770,7 @@ RenderThreadPool::RenderFrameToGL(OpenGlContext &glContext,
                              err,
                              potW,
                              potH);
-                    FractalSharkLog::LogLine(__FILE__, __LINE__) << buf;
+                    FractalShark::Log::LogLine(__FILE__, __LINE__) << buf;
                 }
 
                 // Tex coords: only the content region of the POT texture.
@@ -1788,7 +1790,7 @@ RenderThreadPool::RenderFrameToGL(OpenGlContext &glContext,
 
                 std::chrono::steady_clock::time_point drawStart;
                 if (diagnoseFirstTile) {
-                    FractalSharkLog::LogLine(__FILE__, __LINE__)
+                    FractalShark::Log::LogLine(__FILE__, __LINE__)
                         << "RenderFrameToGL: first software tile quad draw begin";
                     drawStart = std::chrono::steady_clock::now();
                 }
@@ -1810,7 +1812,7 @@ RenderThreadPool::RenderFrameToGL(OpenGlContext &glContext,
                              sizeof(buf),
                              "RenderFrameToGL: first software tile quad draw end, elapsedMs=%lld",
                              ElapsedMilliseconds(drawStart));
-                    FractalSharkLog::LogLine(__FILE__, __LINE__) << buf;
+                    FractalShark::Log::LogLine(__FILE__, __LINE__) << buf;
                 }
             }
         }
@@ -1840,7 +1842,7 @@ RenderThreadPool::RenderFrameToGL(OpenGlContext &glContext,
         std::chrono::steady_clock::time_point uploadStart;
         if (diagnoseHardwareFrame) {
             diagnosedFirstHardwareFrame = true;
-            FractalSharkLog::LogLine(__FILE__, __LINE__)
+            FractalShark::Log::LogLine(__FILE__, __LINE__)
                 << "RenderFrameToGL: first hardware glTexImage2D begin";
             uploadStart = std::chrono::steady_clock::now();
         }
@@ -1864,14 +1866,14 @@ RenderThreadPool::RenderFrameToGL(OpenGlContext &glContext,
                      "error(base16)=0x%x",
                      ElapsedMilliseconds(uploadStart),
                      err);
-            FractalSharkLog::LogLine(__FILE__, __LINE__) << buf;
+            FractalShark::Log::LogLine(__FILE__, __LINE__) << buf;
         }
 
         glColor4f(1.f, 1.f, 1.f, 1.f);
 
         std::chrono::steady_clock::time_point drawStart;
         if (diagnoseHardwareFrame) {
-            FractalSharkLog::LogLine(__FILE__, __LINE__)
+            FractalShark::Log::LogLine(__FILE__, __LINE__)
                 << "RenderFrameToGL: first hardware quad draw begin";
             drawStart = std::chrono::steady_clock::now();
         }
@@ -1893,7 +1895,7 @@ RenderThreadPool::RenderFrameToGL(OpenGlContext &glContext,
                      sizeof(buf),
                      "RenderFrameToGL: first hardware quad draw end, elapsedMs=%lld",
                      ElapsedMilliseconds(drawStart));
-            FractalSharkLog::LogLine(__FILE__, __LINE__) << buf;
+            FractalShark::Log::LogLine(__FILE__, __LINE__) << buf;
         }
 
         if (persistTexOut) {
@@ -2185,7 +2187,7 @@ RenderThreadPool::RenderWorkerItem(RenderWorkItem &item,
                          item.ScrnWidth,
                          item.ScrnHeight,
                          item.GpuAntialiasing);
-                FractalSharkLog::LogLine(__FILE__, __LINE__) << buf;
+                FractalShark::Log::LogLine(__FILE__, __LINE__) << buf;
             }
             PushTombstone(item.SequenceNumber);
             result.FinalFramePushed = true;
@@ -2232,7 +2234,7 @@ RenderThreadPool::RenderWorkerItem(RenderWorkItem &item,
                          item.SequenceNumber,
                          workerIters.m_OutputWidth,
                          workerIters.m_OutputHeight);
-                FractalSharkLog::LogLine(__FILE__, __LINE__) << buf;
+                FractalShark::Log::LogLine(__FILE__, __LINE__) << buf;
             }
         } else {
             static bool loggedPushFail = false;
@@ -2244,7 +2246,7 @@ RenderThreadPool::RenderWorkerItem(RenderWorkItem &item,
                          "WorkerLoop: ProduceFrame returned false or skipped, "
                          "seq=%zu",
                          item.SequenceNumber);
-                FractalSharkLog::LogLine(__FILE__, __LINE__) << buf;
+                FractalShark::Log::LogLine(__FILE__, __LINE__) << buf;
             }
             PushTombstone(item.SequenceNumber);
         }
@@ -2398,9 +2400,9 @@ RenderThreadPool::PublishCompletedIters(Fractal &fractal,
 static void
 LogWorkerException(const std::exception &e, const char *file, int line)
 {
-    FractalSharkLog::WriteException("RenderThreadPool worker fatal exception", e, file, line);
-    if (Environment::IsDebuggerAttached()) {
-        Environment::DebugBreakpoint();
+    FractalShark::Log::WriteException("RenderThreadPool worker fatal exception", e, file, line);
+    if (FractalShark::Platform::IsDebuggerAttached()) {
+        FractalShark::Platform::DebugBreakpoint();
     }
 }
 
@@ -2434,7 +2436,8 @@ RenderThreadPool::AbortAfterWorkerException(const std::exception &e, const char 
 void
 RenderThreadPool::WorkerLoop(size_t workerIndex)
 {
-    Environment::SetCurrentThreadName(std::format(L"RenderPool Worker {}", workerIndex).c_str());
+    FractalShark::Platform::SetCurrentThreadName(
+        std::format(L"RenderPool Worker {}", workerIndex).c_str());
 
     std::mutex workerMutex;
     std::condition_variable workerCV;
@@ -2576,12 +2579,12 @@ RenderThreadPool::ForgetPreview()
 void
 RenderThreadPool::GlConsumerLoop()
 {
-    Environment::SetCurrentThreadName(L"RenderPool GL Consumer");
+    FractalShark::Platform::SetCurrentThreadName(L"RenderPool GL Consumer");
 
     // Create OpenGL context for this thread
     auto glContext = std::make_unique<OpenGlContext>(m_NativeWindow);
     if (!glContext->IsValid()) {
-        FractalSharkLog::LogLine(__FILE__, __LINE__)
+        FractalShark::Log::LogLine(__FILE__, __LINE__)
             << "GlConsumerLoop: OpenGL context creation FAILED, no rendering will occur";
         return;
     }
@@ -2593,7 +2596,7 @@ RenderThreadPool::GlConsumerLoop()
                  "GlConsumerLoop: context valid, software(bool)=%d, maxTex=%d",
                  glContext->IsSoftwareRenderer() ? 1 : 0,
                  glContext->GetMaxTextureSize());
-        FractalSharkLog::LogLine(__FILE__, __LINE__) << buf;
+        FractalShark::Log::LogLine(__FILE__, __LINE__) << buf;
     }
 
     uint64_t nextExpectedSeqNum = 0;
@@ -2863,7 +2866,8 @@ RenderThreadPool::TryPresentTick(OpenGlContext &glContext)
             const auto presentationStart = std::chrono::steady_clock::now();
             if (diagnoseHostFrame) {
                 diagnosedFirstHostFrame = true;
-                FractalSharkLog::LogLine(__FILE__, __LINE__) << "TryPresentTick: first host frame begin";
+                FractalShark::Log::LogLine(__FILE__, __LINE__)
+                    << "TryPresentTick: first host frame begin";
             }
 
             m_VisiblePreview = {};
@@ -2885,7 +2889,7 @@ RenderThreadPool::TryPresentTick(OpenGlContext &glContext)
                 std::chrono::steady_clock::time_point perturbationStart;
                 if (diagnosePerturbationOverlay) {
                     diagnosedFirstPerturbationOverlay = true;
-                    FractalSharkLog::LogLine(__FILE__, __LINE__)
+                    FractalShark::Log::LogLine(__FILE__, __LINE__)
                         << "TryPresentTick: first perturbation overlay begin";
                     perturbationStart = std::chrono::steady_clock::now();
                 }
@@ -2898,7 +2902,7 @@ RenderThreadPool::TryPresentTick(OpenGlContext &glContext)
                              sizeof(buf),
                              "TryPresentTick: first perturbation overlay end, elapsedMs=%lld",
                              ElapsedMilliseconds(perturbationStart));
-                    FractalSharkLog::LogLine(__FILE__, __LINE__) << buf;
+                    FractalShark::Log::LogLine(__FILE__, __LINE__) << buf;
                 }
 
                 ++m_HostExpectedSeqNum;
@@ -2911,7 +2915,7 @@ RenderThreadPool::TryPresentTick(OpenGlContext &glContext)
                              sizeof(buf),
                              "TryPresentTick: first host frame end, elapsedMs=%lld",
                              ElapsedMilliseconds(presentationStart));
-                    FractalSharkLog::LogLine(__FILE__, __LINE__) << buf;
+                    FractalShark::Log::LogLine(__FILE__, __LINE__) << buf;
                 }
                 return true;
             }
@@ -2922,7 +2926,7 @@ RenderThreadPool::TryPresentTick(OpenGlContext &glContext)
                          sizeof(buf),
                          "TryPresentTick: first host frame end, elapsedMs=%lld",
                          ElapsedMilliseconds(presentationStart));
-                FractalSharkLog::LogLine(__FILE__, __LINE__) << buf;
+                FractalShark::Log::LogLine(__FILE__, __LINE__) << buf;
             }
             RecordPresentedFrame(m_HostLastFrame, std::chrono::steady_clock::now());
             return true;
@@ -2982,7 +2986,7 @@ RenderThreadPool::ProduceFrame(const RenderWorkItem &item,
     const size_t totalPixels = outputWidth * outputHeight;
 
     if (totalPixels == 0) {
-        FractalSharkLog::LogLine(__FILE__, __LINE__) << "ProduceFrame: totalPixels == 0";
+        FractalShark::Log::LogLine(__FILE__, __LINE__) << "ProduceFrame: totalPixels == 0";
         return false;
     }
 
@@ -3019,7 +3023,7 @@ RenderThreadPool::ProduceFrame(const RenderWorkItem &item,
                          renderer.GetHeight(),
                          workerIters.m_Width,
                          workerIters.m_Height);
-                FractalSharkLog::LogLine(__FILE__, __LINE__) << buf;
+                FractalShark::Log::LogLine(__FILE__, __LINE__) << buf;
             }
             return false;
         }
@@ -3078,3 +3082,5 @@ RenderThreadPool::ProduceFrame(const RenderWorkItem &item,
     m_FrameQueue.Push(std::move(frame));
     return true;
 }
+
+} // namespace FractalShark

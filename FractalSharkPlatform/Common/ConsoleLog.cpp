@@ -6,6 +6,7 @@
 #include <mutex>
 #include <string>
 
+namespace FractalShark::Log {
 namespace {
 
 void
@@ -40,8 +41,6 @@ LogMutex()
 }
 
 } // namespace
-
-namespace FractalSharkLog {
 
 std::string
 WideToUtf8(std::wstring_view value)
@@ -150,4 +149,4 @@ LogLine(const char *file, int line)
     return ConsoleLogLine{file, line};
 }
 
-} // namespace FractalSharkLog
+} // namespace FractalShark::Log

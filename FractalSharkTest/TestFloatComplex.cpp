@@ -4,6 +4,8 @@
 #include <cmath>
 #include <sstream>
 
+namespace FractalShark::Tests {
+
 using FCd = FloatComplex<double>;
 
 // ---------------------------------------------------------------------------
@@ -236,3 +238,5 @@ TEST(FC_IO_HexRoundtrip)
 
     ASSERT_TRUE(original == restored);
 }
+
+} // namespace FractalShark::Tests

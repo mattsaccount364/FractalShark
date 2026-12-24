@@ -8,6 +8,8 @@
 #include <string>
 #include <vector>
 
+namespace FractalShark::Tests {
+
 namespace RenderTests {
 namespace {
 void
@@ -189,7 +191,7 @@ ReferenceRoundtrip(Fractal &fractal, const RenderCase &test)
 void
 Imagina(Fractal &fractal, const RenderCase &test)
 {
-    const auto fixture = Environment::FindEmbeddedImaginaFixture(test.Fixture);
+    const auto fixture = FractalShark::Platform::FindEmbeddedImaginaFixture(test.Fixture);
     ASSERT_TRUE(fixture.has_value());
     const auto path = std::filesystem::current_path() / "fixture.im";
     {
@@ -198,7 +200,7 @@ Imagina(Fractal &fractal, const RenderCase &test)
         ASSERT_TRUE(output.good());
     }
     bool hasPreset = false;
-    for (const auto &info : Environment::GetEmbeddedImaginaFixtureInfos()) {
+    for (const auto &info : FractalShark::Platform::GetEmbeddedImaginaFixtureInfos()) {
         if (info.name == test.Fixture) {
             hasPreset = info.presetView.has_value();
         }
@@ -298,3 +300,5 @@ Execute(const RenderCase &test)
     }
 }
 } // namespace RenderTests
+
+} // namespace FractalShark::Tests

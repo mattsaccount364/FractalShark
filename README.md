@@ -79,11 +79,11 @@ GPU render algorithms perform **supersampled antialiasing on the GPU**: each pix
 - **Try updating your NVIDIA driver** if you get a "cuda error 35" when you run it.
 - **Windows or Linux**. The Win32 and native Linux applications are fully supported and maintained at feature parity.
 
-**Version 0.53 introduced native Linux support.** The Linux build includes the CPU-side numeric core, CUDA GPU rendering components, the command-line renderer, tests, and the `FractalSharkGuiLinux` Xlib/Dear ImGui graphical application. The Win32 and Linux front ends share the renderer, command catalog, and menu-state implementation.
+**Version 0.53 introduced native Linux support.** The Linux build includes the CPU-side numeric core, CUDA GPU rendering components, the command-line renderer, tests, and the `FractalShark` Xlib/Dear ImGui graphical application. The Win32 and Linux front ends share the renderer, command catalog, and menu-state implementation.
 
 ## Where do I download it?
 
-- Download official Windows and Linux binaries from the [GitHub Releases page](https://github.com/mattsaccount364/FractalShark/releases). The Windows ZIP contains the main application, CLI, tests, debug symbols, and documentation. Beginning with version 0.53, tagged releases also include a `FractalShark-Linux-<tag>.tar.gz` archive containing `FractalSharkCli`, `FractalSharkGuiLinux`, `HpSharkFloatTest`, and `FractalSharkTest`.
+- Download official Windows and Linux binaries from the [GitHub Releases page](https://github.com/mattsaccount364/FractalShark/releases). The Windows ZIP contains the main application, CLI, tests, debug symbols, and documentation. Beginning with version 0.53, tagged releases also include a `FractalShark-Linux-<tag>.tar.gz` archive containing `FractalSharkCli`, `FractalShark`, `HpSharkFloatTest`, and `FractalSharkTest`.
 
 ## More docs?
 
@@ -112,6 +112,47 @@ The document is a work in progress — some sections are still being revised and
 - Left-click/drag to zoom in on a box. Alternatively, use hot keys: `z` to zoom in at mouse cursor, `shift+Z` to zoom out a bit, `b` to go back, `-` to decrease iterations, or `=` to increase iterations by 24×.
 - To set the reference orbit precision in bits, choose `Perturbation → Override Reference Orbit Precision…`. Enter `0` to restore automatic precision.
 - Look at the FractalShark.pdf distributed with newer releases. The user guide is Appendix A; look in the table of contents. The rest of it you can ignore unless you're motivated.
+
+## Rendering a path of views from the CLI
+
+Save the following as `tour.ini` beside a GUI-saved `locations.txt`. The first command creates a job. The second resumes it from the saved configuration.
+
+```sh
+FractalSharkCli --movie tour.movie --movie-config tour.ini
+FractalSharkCli --movie tour.movie
+```
+
+```ini
+[movie]
+width = 1280
+height = 720
+render-algorithm = Cpu64
+video-profile = png-only
+zoom-per-frame = 1.02
+
+[keyframe overview]
+center-x = -0.5
+center-y = 0
+zoom = 1
+iterations = 128
+
+[keyframe detail]
+center-x = -0.75
+center-y = 0.1
+zoom = 100
+iterations = 500
+
+[keyframe destination]
+locations = locations.txt
+location-index = 0
+frames = 120
+```
+
+Keyframe names are labels. File order defines playback. Any view can use direct coordinates and iterations or a saved location (zero-based index, last by default). Relative location paths start at the INI directory. The job stores the resolved views so later edits to the locations file do not change a resumed movie.
+
+The first view adds one frame. Each subsequent view adds the number of frames needed to reach it at the specified zoom rate, including one frame for an unchanged zoom. Set `frames` on the arriving view to override that duration. For a pan, keep the zoom fixed and change the center. For a hold, repeat the same view. The GUI's single-view exports continue to support both render orders.
+
+For independent stills use `FractalSharkCli --batch images.ini --skip-existing`. Add `--connect` to use a running CLI server. Existing PNG files are skipped before rendering or submission, without checking their contents.
 
 ## Can I use CPU-only rendering and try it without an NVIDIA card?
 
@@ -204,7 +245,7 @@ Source builds require Git LFS.  Some checked-in assets are LFS-backed, including
 10. From the repository root, build the Visual Studio solution, for example:
     `msbuild FractalShark\FractalShark.sln /m /v:m /p:Configuration=Release /p:Platform=x64`
     Use `Configuration=Debug` for a Debug build.
-11. The `FractalShark` project is the main application. `FractalTray` is a tray utility, `HpSharkFloatTest` is a GPU arithmetic test harness, and `FractalSaver` is a legacy Windows project retained in the solution but not included in the release package or Linux CMake build.
+11. The FractalShark desktop application and FractalSharkCli share the renderer. HpSharkFloatTest exercises the GPU arithmetic library.
 
 Local source builds default to `sm_120`. To target another GPU, pass `-DCMAKE_CUDA_ARCHITECTURES=86` while configuring CMake, or use `tools\build_windows.ps1 -CudaCodeGeneration 'compute_86,sm_86'` for a Windows build. GitHub release builds override the local default and include all officially supported architectures.
 
@@ -221,7 +262,7 @@ Linux is a fully supported platform and uses the same renderer and portable comm
 4. Run `./build_linux.sh`. The script prefers `/usr/local/cuda-13.5/bin/nvcc` when installed. To select a different toolkit, run `CUDACXX=/usr/local/cuda-13.3/bin/nvcc ./build_linux.sh`, for example. When switching toolkits, remove `CMakeCache.txt` and `CMakeFiles/` from each existing build directory before rerunning the script so CMake detects the new compiler.
 5. Build outputs go to `build-debug/` and `build-release/`.
 6. Run the portable tests with `./build-debug/FractalSharkTest/FractalSharkTest`.
-7. The Linux GUI binary is `build-release/FractalSharkGuiLinux/FractalSharkGuiLinux` after a Release build.
+7. The Linux GUI binary is `build-release/FractalSharkLinux/FractalShark` after a Release build.
 
 The test runner supports exact names and case-sensitive wildcards (`*` and `?`). Repeat
 `--filter` to include multiple groups; `--exclude` takes precedence. With no arguments,

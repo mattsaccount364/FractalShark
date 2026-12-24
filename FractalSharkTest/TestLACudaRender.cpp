@@ -29,28 +29,22 @@
 #include <string_view>
 #include <vector>
 
+namespace FractalShark::Tests {
+
 namespace {
 
 // These selectors only control test duration and workload.
 inline bool
 BenchmarkRequested(const char *name)
 {
-#ifdef _WIN32
-    size_t length = 0;
-    char value[2]{};
-    return getenv_s(&length, nullptr, 0, name) == 0 && length == sizeof(value) &&
-           getenv_s(&length, value, sizeof(value), name) == 0 && value[0] == '1';
-#else
-    const char *value = std::getenv(name);
-    return value && value[0] == '1' && value[1] == '\0';
-#endif
+    return Platform::EnvironmentVariable(name) == "1";
 }
 
 class RenderDirectory {
     std::filesystem::path m_Previous = std::filesystem::current_path();
     std::filesystem::path m_Directory =
         std::filesystem::temp_directory_path() /
-        ("fractalshark-cuda-render-" + std::to_string(Environment::CurrentProcessId()));
+        ("fractalshark-cuda-render-" + std::to_string(FractalShark::Platform::CurrentProcessId()));
 
 public:
     RenderDirectory()
@@ -233,7 +227,7 @@ MeasureLAv3()
                 ASSERT_TRUE(expected == counts);
                 RefOrbitDetails details;
                 fractal.GetSomeDetails(details);
-                FractalSharkLog::LogLine(__FILE__, __LINE__)
+                FractalShark::Log::LogLine(__FILE__, __LINE__)
                     << "LAv3 sample " << view << " "
                     << (algorithm == RenderAlgorithmEnum::GpuHDRx32PerturbedLAv3 ? 32 : 64) << " "
                     << trial << " "
@@ -1387,7 +1381,7 @@ TEST(CudaLA_PublishedPlanes)
             raw.write(reinterpret_cast<const char *>(pixels.data()), pixels.size() * sizeof(uint64_t));
             raw.close();
             ASSERT_TRUE(raw.good());
-            FractalSharkLog::LogLine(__FILE__, __LINE__)
+            FractalShark::Log::LogLine(__FILE__, __LINE__)
                 << stem << " cap=" << camera->GetNumIterations<uint32_t>()
                 << " entries=" << details.UncompressedIters << " rows=" << details.LASize;
         }
@@ -1890,7 +1884,7 @@ CheckPairPublication(unsigned view,
             ASSERT_EQ(HighPrecision::defaultPrecisionInBits(), workingBits);
             if (backend == RefOrbitCalc::PerturbationAlg::Auto) {
                 const auto expected =
-                    Environment::LogicalProcessorCount() >= 9 && limbs < 448
+                    FractalShark::Platform::LogicalProcessorCount() >= 9 && limbs < 448
                         ? RefOrbitCalc::PerturbationAlg::MTPeriodicity9KaratsubaDynamicPrecision
                         : RefOrbitCalc::PerturbationAlg::GpuDirect;
                 ASSERT_TRUE(camera.GetPerturbationAlg() == expected);
@@ -1935,7 +1929,7 @@ CheckPairPublication(unsigned view,
             window += SameSample(value, expected.Window);
             if (!SameSample(value, expected.Nearest)) {
                 if (mismatches == 0)
-                    FractalSharkLog::LogLine(__FILE__, __LINE__)
+                    FractalShark::Log::LogLine(__FILE__, __LINE__)
                         << "First publication difference " << name << " view=" << view
                         << " component=" << index << " exponent=" << value.getExp()
                         << " expected=" << expected.Nearest.getExp()
@@ -1949,7 +1943,7 @@ CheckPairPublication(unsigned view,
             observe(sample.x, 2 * size_t(i));
             observe(sample.y, 2 * size_t(i) + 1);
         }
-        FractalSharkLog::LogLine(__FILE__, __LINE__)
+        FractalShark::Log::LogLine(__FILE__, __LINE__)
             << "Pair publication " << name << " view=" << view << " bits=" << bits
             << " components=" << anchor.size() << " nearest=" << nearest << " truncated=" << truncated
             << " window=" << window << " mismatches=" << mismatches;
@@ -2469,3 +2463,5 @@ TEST(CudaReference_ColumnCrossover)
         OrbitStudyCase<HpShark::DirectConvolution::Run>(out, 5, active, 1061, repeats, 0);
     OrbitStudyCase<HpShark::DirectConvolution::Run>(out, 5, 129, 20000, repeats, 16045);
 }
+
+} // namespace FractalShark::Tests

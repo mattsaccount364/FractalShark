@@ -2,6 +2,8 @@
 
 #include <stdexcept>
 
+namespace FractalShark::Tests {
+
 TEST(TestFramework_WildcardsMatchFullNames)
 {
     ASSERT_TRUE(TestFramework::Matches("LA*", "LAEvaluation_ZeroBudget"));
@@ -111,7 +113,7 @@ TEST(TestFramework_GpuAndDisabledCasesDoNotExecuteByDefault)
             options.UseGpu = useGpu;
             options.GenerateGoldens = generateGoldens;
             ASSERT_EQ(TestFramework::RunTests(tests, options, output, errors), 0);
-#if defined(_DEBUG) || (!defined(_WIN32) && !defined(NDEBUG))
+#if defined(_DEBUG) || !defined(NDEBUG)
             ASSERT_EQ(calls, 1);
             ASSERT_TRUE(output.str().find("2 skipped, 1 disabled") != std::string::npos);
             ASSERT_TRUE(output.str().find("SKIP: CpuGolden - CRC baseline tests run only in Release") !=
@@ -150,3 +152,5 @@ TEST(TestFramework_RenderOptionsParse)
     const char *invalid[] = {"tests", "--output-dir="};
     ASSERT_FALSE(TestFramework::ParseArguments(2, invalid, options, error));
 }
+
+} // namespace FractalShark::Tests

@@ -17,7 +17,7 @@ namespace FractalShark {
 namespace {
 
 int
-FindCommandForAlgorithm(::RenderAlgorithmEnum algorithm) noexcept
+FindCommandForAlgorithm(FractalShark::RenderAlgorithmEnum algorithm) noexcept
 {
     for (const auto &entry : kAlgCmds) {
         if (entry.alg == algorithm) {

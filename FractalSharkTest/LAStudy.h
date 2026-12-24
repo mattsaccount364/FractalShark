@@ -6,6 +6,8 @@
 
 // The host constructs one table per scene. The CUDA test retains the uploads
 // across all timings. Coordinates are full-resolution pre-AA sample pitches.
+namespace FractalShark::Tests {
+
 namespace LAStudy {
 template <class T, class M> struct Panel {
     const LAReference<uint32_t, T, M, PerturbExtras::Disable> &Table;
@@ -77,3 +79,5 @@ void MeasureVersions(const Panel<T, M> &input,
                      uint64_t converted,
                      const std::filesystem::path &path);
 } // namespace LAStudy
+
+} // namespace FractalShark::Tests

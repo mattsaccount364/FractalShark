@@ -5,6 +5,8 @@
 #include <memory>
 #include <vector>
 
+namespace FractalShark {
+
 template <typename IterType, class T, PerturbExtras PExtras> class PerturbationResults;
 
 template <typename IterType, class T, PerturbExtras PExtras = PerturbExtras::Disable> class BLAS {
@@ -42,3 +44,5 @@ private:
     PerturbationResults<IterType, T, PExtras> &m_PerturbationResults;
     std::unique_ptr<RuntimeDecompressor<IterType, T, PExtras>> m_CompressionHelper;
 };
+
+} // namespace FractalShark

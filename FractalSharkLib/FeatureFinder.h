@@ -10,6 +10,8 @@
 #include "HighPrecision.h"
 #include "PerturbationResultsHelpers.h"
 
+namespace FractalShark {
+
 struct DiagnosticState {
     // Zero in legacy checkpoints. During a pass the precision is immutable.
     uint64_t activePrecisionBits{};
@@ -264,3 +266,5 @@ private:
 private:
     Params m_params{};
 };
+
+} // namespace FractalShark

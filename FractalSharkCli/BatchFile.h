@@ -4,13 +4,14 @@
 #include <string>
 #include <vector>
 
-namespace FractalSharkCli {
+namespace FractalShark::Cli {
 
 struct BatchImage {
     std::string Name;
     std::vector<std::string> Arguments;
     std::string Output;
     std::string Error;
+    bool Skipped = false;
 };
 
 struct BatchFile {
@@ -19,4 +20,4 @@ struct BatchFile {
 
 bool LoadBatchFile(const std::filesystem::path &path, BatchFile &batch, std::string &error);
 
-} // namespace FractalSharkCli
+} // namespace FractalShark::Cli

@@ -4,6 +4,8 @@
 #include <sstream>
 #include <string>
 
+namespace FractalShark::Tests {
+
 TEST(HPStr_DecimalOutputBeyondLegacyBuffer)
 {
     // 14 million bits need over 4 MiB of decimal text. Native orbit metadata
@@ -243,3 +245,5 @@ TEST(HPStr_ScientificNotationAccepted)
     ASSERT_TRUE(mpf_sgn(value.backend()) > 0);
     ASSERT_EQ(mpf_cmp(value.backend(), direct.backend()), 0);
 }
+
+} // namespace FractalShark::Tests

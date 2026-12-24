@@ -12,6 +12,8 @@
 #include <fstream>
 #include <string_view>
 
+namespace FractalShark::Tests {
+
 namespace {
 
 template <class Range, class Writer>
@@ -426,3 +428,5 @@ TEST(CpuProof_ImaginaImport)
     fractal.ForceRecalc();
     Render(fractal, "cpu-proof-imagina-import", std::move(importTrace.m_Import));
 }
+
+} // namespace FractalShark::Tests

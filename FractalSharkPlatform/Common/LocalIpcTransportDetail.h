@@ -4,7 +4,7 @@
 #include <string>
 #include <string_view>
 
-namespace Environment::LocalIpcDetail {
+namespace FractalShark::Platform::LocalIpcDetail {
 
 inline constexpr std::intptr_t InvalidNativeHandle = -1;
 
@@ -27,4 +27,4 @@ SanitizeName(std::string_view name)
     return result;
 }
 
-} // namespace Environment::LocalIpcDetail
+} // namespace FractalShark::Platform::LocalIpcDetail

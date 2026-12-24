@@ -3,6 +3,8 @@
 #include "FeatureSummary.h"
 #include "PointZoomBBConverter.h"
 
+namespace FractalShark {
+
 FeatureSummary::FeatureSummary(const HighPrecision &origX,
                                const HighPrecision &origY,
                                const HighPrecision &radius,
@@ -349,3 +351,5 @@ FeatureSummary::IsRefined() const
 {
     return Refined;
 }
+
+} // namespace FractalShark

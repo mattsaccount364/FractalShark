@@ -17,6 +17,8 @@
 #include <memory>
 #include <random>
 
+namespace FractalShark::Tests {
+
 namespace {
 
 class PngTestStream {
@@ -1174,3 +1176,5 @@ const bool registered = [] {
 }();
 
 } // namespace
+
+} // namespace FractalShark::Tests

@@ -5,6 +5,8 @@
 
 #include <sstream>
 
+namespace FractalShark::Tests {
+
 TEST(GuiHelp_HotkeysContainsEveryCatalogEntry)
 {
     const std::string help = FractalShark::BuildHotkeysHelpUtf8();
@@ -66,6 +68,16 @@ TEST(SavedLocation_RejectsTruncatedRecordAndHonorsLimit)
     ASSERT_EQ(locations.size(), 2u);
 }
 
+TEST(SavedLocation_ValidatesNumbersWithinOneRecord)
+{
+    std::istringstream rows("10 20 -2 -1\n10 20 invalid -1 1 2 100 1 label\n10 20 -2 -1 1 2 100 1 ok\n");
+    SavedLocation location;
+    ASSERT_FALSE(location.Parse(rows));
+    ASSERT_FALSE(location.Parse(rows));
+    ASSERT_TRUE(location.Parse(rows));
+    ASSERT_EQ(location.Description, "ok");
+}
+
 TEST(SavedLocation_PreservesEmptyDescriptions)
 {
     const std::string first = "10 20 -2 -1 1 2 100 1 \r\n";
@@ -76,3 +88,5 @@ TEST(SavedLocation_PreservesEmptyDescriptions)
     ASSERT_TRUE(locations[0].Description.empty());
     ASSERT_EQ(locations[1].Description, "named");
 }
+
+} // namespace FractalShark::Tests

@@ -45,11 +45,11 @@ ToNormalizedHDRFloat(const HpSharkFloat<SharkFloatParams> &value)
     const uint64_t window = (static_cast<uint64_t>(high) << 32u) | low;
     const int32_t finalExponent = MantissaExponent + value.Exponent;
 
-    if constexpr (std::is_same_v<SubType, CudaDblflt<dblflt>>) {
+    if constexpr (std::is_same_v<SubType, FractalShark::CudaDblflt<FractalShark::dblflt>>) {
         double mantissa = static_cast<double>(window) / static_cast<double>(1ull << MsbInWindow);
         if (value.GetNegative())
             mantissa = -mantissa;
-        HDRFloat<double> temporary(finalExponent, mantissa);
+        FractalShark::HDRFloat<double> temporary(finalExponent, mantissa);
         HdrReduce(temporary);
         return Hdr{temporary};
     } else {
@@ -88,10 +88,10 @@ HasPublicationTail(const HpSharkFloat<P> &value, uint32_t second, unsigned lane)
     return false;
 }
 
-template <class P, HDROrder Order>
+template <class P, FractalShark::HDROrder Order>
 static __device__ SharkForceInlineReleaseOnly void
 RepairComponent(const HpSharkFloat<P> &value,
-                HDRFloat<typename P::SubType, Order> &sample,
+                FractalShark::HDRFloat<typename P::SubType, Order> &sample,
                 unsigned lane)
 {
     constexpr int top = P::GlobalNumUint32 - 1;
@@ -108,7 +108,7 @@ RepairComponent(const HpSharkFloat<P> &value,
                 sample.getExp(), __longlong_as_double(__double_as_longlong(sample.getMantissa()) + 1)};
     } else {
         // The paired double constructor is host-only. A device conversion
-        // through HDRFloat would silently select the single-float overload,
+        // through FractalShark::HDRFloat would silently select the single-float overload,
         // even away from ties. Split the rounded binary64 sample explicitly
         // here, leaving the leader's probe and derivative arithmetic alone.
         const uint32_t first = value.Digits[top];
@@ -116,8 +116,8 @@ RepairComponent(const HpSharkFloat<P> &value,
             return; // The provisional zero is already canonical.
         const uint64_t window = (uint64_t{first} << 32) | second;
         const double magnitude = __ull2double_rn(window | uint64_t{repair}) * 0x1p-63;
-        HDRFloat<double> normalized{value.Exponent + top * 32 + 31,
-                                    value.GetNegative() ? -magnitude : magnitude};
+        FractalShark::HDRFloat<double> normalized{value.Exponent + top * 32 + 31,
+                                                  value.GetNegative() ? -magnitude : magnitude};
         HdrReduce(normalized); // A non-midpoint can round up to the next binade.
         const double mantissa = normalized.getMantissa();
         const float head = __double2float_rn(mantissa);

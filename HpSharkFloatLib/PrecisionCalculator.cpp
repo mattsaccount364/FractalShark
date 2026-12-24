@@ -10,6 +10,8 @@
 #include <type_traits>
 #include <utility>
 
+namespace FractalShark {
+
 namespace PrecisionCalculator {
 
 uint64_t
@@ -105,3 +107,5 @@ template uint64_t GetPrecision(const CudaDblflt<MattDblflt> &radiusX,
                                const CudaDblflt<MattDblflt> &radiusY,
                                bool requiresReuse);
 } // namespace PrecisionCalculator
+
+} // namespace FractalShark

@@ -3,6 +3,8 @@
 #include "HDRFloat.h"
 #include "HDRFloatComplex.h"
 
+namespace FractalShark {
+
 template <typename IterType, class T, PerturbExtras PExtras> class PerturbationResults;
 
 template <typename IterType, class T, PerturbExtras PExtras> class TemplateHelpers {
@@ -11,14 +13,16 @@ public:
     // Example of how to pull the SubType out for HdrFloat, or keep the primitive float/double
     using SubType = typename SubTypeChooser<std::is_fundamental<T>::value, T>::type;
 
-    static constexpr bool IsHDR = std::is_same<T, ::HDRFloat<float>>::value ||
-                                  std::is_same<T, ::HDRFloat<double>>::value ||
-                                  std::is_same<T, ::HDRFloat<CudaDblflt<MattDblflt>>>::value ||
-                                  std::is_same<T, ::HDRFloat<CudaDblflt<dblflt>>>::value;
+    static constexpr bool IsHDR =
+        std::is_same<T, FractalShark::HDRFloat<float>>::value ||
+        std::is_same<T, FractalShark::HDRFloat<double>>::value ||
+        std::is_same<T, FractalShark::HDRFloat<CudaDblflt<MattDblflt>>>::value ||
+        std::is_same<T, FractalShark::HDRFloat<CudaDblflt<dblflt>>>::value;
 
     template <class LocalSubType>
-    using HDRFloatComplex =
-        std::conditional<IsHDR, ::HDRFloatComplex<LocalSubType>, ::FloatComplex<LocalSubType>>::type;
+    using HDRFloatComplex = std::conditional<IsHDR,
+                                             FractalShark::HDRFloatComplex<LocalSubType>,
+                                             FractalShark::FloatComplex<LocalSubType>>::type;
 };
 
 template <typename IterType, class T, PerturbExtras PExtras> class GPUPerturbResults;
@@ -473,3 +477,5 @@ private:
 };
 
 #endif
+
+} // namespace FractalShark

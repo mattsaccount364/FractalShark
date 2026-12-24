@@ -1,7 +1,14 @@
 add_executable(FractalSharkTest)
+if(WIN32)
+    target_sources(FractalSharkTest PRIVATE ../FractalSharkWin32/NativeTests.cpp)
+else()
+    target_sources(FractalSharkTest PRIVATE ../FractalSharkLinux/NativeTests.cpp)
+endif()
 
 target_sources(FractalSharkTest PRIVATE
     main.cpp
+    ../FractalSharkCli/MoviePath.cpp
+    ../FractalSharkCli/ViewInput.cpp
     GpuTestRuntime.cpp
     RenderTestSupport.cpp
     RenderTestCatalog.cpp
@@ -52,11 +59,6 @@ target_sources(FractalSharkTest PRIVATE TestMpirSerialization.cpp)
 # LAParameters, MpirSerialization, Vectors/VectorsLinux, Exceptions) are
 # pulled in transitively — no direct target_sources entries are needed here.
 
-# BLA<T> template definitions live in FractalSharkGpuLib/BLA.cuh (a CUDA
-# header whose body compiles fine as host C++ since CUDA_CRAP expands to
-# nothing). On Linux we compile those instantiations via a small host-side
-# wrapper so TestBLA.cpp links.
-target_sources(FractalSharkTest PRIVATE BlaHostInstantiate.cpp)
 target_include_directories(FractalSharkTest PRIVATE
     ${CMAKE_SOURCE_DIR}/FractalSharkGpuLib
 )

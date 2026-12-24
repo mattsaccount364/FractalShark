@@ -9,6 +9,8 @@
 // AuthoritativeMinExtraPrecisionInBits = 120
 // AuthoritativeReuseExtraPrecisionInBits = 800
 
+namespace FractalShark::Tests {
+
 static constexpr uint64_t MinExtra = 120;
 static constexpr uint64_t ReuseExtra = 800;
 
@@ -159,3 +161,5 @@ TEST(PC_ReuseDifference)
 
     ASSERT_EQ(precReuse - precNormal, ReuseExtra - MinExtra);
 }
+
+} // namespace FractalShark::Tests

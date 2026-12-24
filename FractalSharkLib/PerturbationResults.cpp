@@ -16,6 +16,8 @@
 #include <filesystem>
 #include <map>
 
+namespace FractalShark {
+
 const HighPrecision &
 PerturbationResultsBase::GetHiX() const
 {
@@ -148,8 +150,8 @@ PerturbationResults<IterType, T, PExtras>::PerturbationResults(std::wstring base
       PerturbationResultsBase{}, m_OrbitXStr{}, m_OrbitYStr{}, m_ZoomFactorStr{}, m_OrbitXLow{},
       m_OrbitYLow{}, m_ZoomFactorLow{}, m_MaxRadius{}, m_PeriodMaybeZero{}, m_CompressionErrorExp{},
       m_IntermediateCompressionErrorExp{}, m_RefOrbitOptions{addPointOptions},
-      m_BaseFilename{base_filename}, m_MetaFileHandle{Environment::InvalidHandle}, m_FullOrbit{},
-      m_UncompressedItersInOrbit{}, m_GenerationNumber{Generation}, m_LaReference{},
+      m_BaseFilename{base_filename}, m_MetaFileHandle{FractalShark::Platform::InvalidHandle},
+      m_FullOrbit{}, m_UncompressedItersInOrbit{}, m_GenerationNumber{Generation}, m_LaReference{},
       m_AuthoritativePrecisionInBits{}, m_ReuseX{}, m_ReuseY{}, m_ReuseIndices{}, m_ReuseAllocations{},
       m_BenchmarkOrbit{}, m_DeltaPrecisionCached{}, m_ExtraPrecisionCached{}
 {
@@ -187,7 +189,7 @@ PerturbationResults<IterType, T, PExtras>::~PerturbationResults()
 //     : m_GenerationNumber{ other.m_GenerationNumber } {
 //     *this = std::move(other);
 //
-//     other.m_MetaFileHandle = Environment::InvalidHandle;
+//     other.m_MetaFileHandle = FractalShark::Platform::InvalidHandle;
 // }
 
 template <typename IterType, class T, PerturbExtras PExtras>
@@ -252,7 +254,7 @@ PerturbationResults<IterType, T, PExtras>::CopyFullOrbitVector(
     auto numElementsPerThread = other.m_FullOrbit.GetSize() / numThreads;
 
     auto oneThread = [&](size_t start, size_t end) {
-        Environment::SetCurrentThreadName(L"PerturbationResults::CopyFullOrbitVector");
+        FractalShark::Platform::SetCurrentThreadName(L"PerturbationResults::CopyFullOrbitVector");
         for (size_t i = start; i < end; i++) {
             if constexpr (PExtras == PerturbExtras::Bad) {
                 m_FullOrbit[i] = GPUReferenceIter<T, PExtras>{
@@ -310,7 +312,7 @@ requires Introspection::TestPExtras<PExtras>::value
 
     // m_RefOrbitOptions // Unchanged
     m_BaseFilename = GenBaseFilename(m_GenerationNumber);
-    m_MetaFileHandle = Environment::InvalidHandle;
+    m_MetaFileHandle = FractalShark::Platform::InvalidHandle;
 
     m_FullOrbit = {GetRefOrbitOptions(), GenFilename(GrowableVectorTypes::GPUReferenceIter).c_str()};
     m_FullOrbit.MutableResize(other.m_FullOrbit.GetSize(), 0);
@@ -433,7 +435,7 @@ PerturbationResults<IterType, T, PExtras>::CopySettingsWithoutOrbit(
     m_IntermediateCompressionErrorExp = other.GetIntermediateCompressionErrorExp();
     m_RefOrbitOptions = other.GetRefOrbitOptions();
     m_BaseFilename = GenBaseFilename(m_GenerationNumber);
-    m_MetaFileHandle = Environment::InvalidHandle;
+    m_MetaFileHandle = FractalShark::Platform::InvalidHandle;
 
     m_FullOrbit = {};                // Note: not copied
     m_UncompressedItersInOrbit = {}; // Note: not copied
@@ -477,10 +479,10 @@ requires(PExtras != PerturbExtras::MaxCompression)
     // The code after this function will open the new file for delete.
     CloseMetaFileIfOpen();
 
-    std::ofstream metafile(Environment::ToFsPath(GenFilename(GrowableVectorTypes::Metadata)),
+    std::ofstream metafile(FractalShark::Platform::ToFsPath(GenFilename(GrowableVectorTypes::Metadata)),
                            std::ios::binary);
     if (!metafile.is_open()) {
-        FractalSharkLog::LogLine(__FILE__, __LINE__) << L"Failed to open file for writing 2";
+        FractalShark::Log::LogLine(__FILE__, __LINE__) << L"Failed to open file for writing 2";
         return;
     }
 
@@ -494,7 +496,7 @@ requires(PExtras != PerturbExtras::MaxCompression)
     } else if constexpr (std::is_same<IterType, uint64_t>::value) {
         metafile << "uint64_t" << std::endl;
     } else {
-        FractalSharkLog::LogLine(__FILE__, __LINE__) << L"Invalid size.";
+        FractalShark::Log::LogLine(__FILE__, __LINE__) << L"Invalid size.";
         return;
     }
 
@@ -511,7 +513,7 @@ requires(PExtras != PerturbExtras::MaxCompression)
     } else if constexpr (std::is_same<T, HDRFloat<double>>::value) {
         metafile << "HDRFloat<double>" << std::endl;
     } else {
-        FractalSharkLog::LogLine(__FILE__, __LINE__) << L"Invalid type.";
+        FractalShark::Log::LogLine(__FILE__, __LINE__) << L"Invalid type.";
         return;
     }
 
@@ -522,7 +524,7 @@ requires(PExtras != PerturbExtras::MaxCompression)
     } else if constexpr (PExtras == PerturbExtras::Disable) {
         metafile << "PerturbExtras::Disable" << std::endl;
     } else {
-        FractalSharkLog::LogLine(__FILE__, __LINE__) << L"Invalid bad.";
+        FractalShark::Log::LogLine(__FILE__, __LINE__) << L"Invalid bad.";
         return;
     }
 
@@ -548,7 +550,7 @@ requires(PExtras != PerturbExtras::MaxCompression)
         if (m_LaReference != nullptr && m_LaReference->IsValid()) {
             bool ret = m_LaReference->WriteMetadata(metafile);
             if (!ret) {
-                FractalSharkLog::LogLine(__FILE__, __LINE__) << L"Failed to write LA metadata.";
+                FractalShark::Log::LogLine(__FILE__, __LINE__) << L"Failed to write LA metadata.";
                 return;
             }
         }
@@ -565,10 +567,10 @@ PerturbationResults<IterType, T, PExtras>::MaybeOpenMetaFileForDelete() const
 {
     // This call can fail but that should be OK
     if (GetRefOrbitOptions() == AddPointOptions::EnableWithoutSave &&
-        m_MetaFileHandle == Environment::InvalidHandle) {
+        m_MetaFileHandle == FractalShark::Platform::InvalidHandle) {
 
-        m_MetaFileHandle =
-            Environment::FileOpenDeleteOnClose(GenFilename(GrowableVectorTypes::Metadata).c_str());
+        m_MetaFileHandle = FractalShark::Platform::FileOpenDeleteOnClose(
+            GenFilename(GrowableVectorTypes::Metadata).c_str());
     }
 }
 
@@ -578,10 +580,10 @@ PerturbationResults<IterType, T, PExtras>::ReadMetadata()
 requires Introspection::TestPExtras<PExtras>::value
 {
 
-    std::ifstream metafile(Environment::ToFsPath(GenFilename(GrowableVectorTypes::Metadata)),
+    std::ifstream metafile(FractalShark::Platform::ToFsPath(GenFilename(GrowableVectorTypes::Metadata)),
                            std::ios::binary);
     if (!metafile.is_open()) {
-        FractalSharkLog::LogLine(__FILE__, __LINE__) << L"Failed to open file for reading 1";
+        FractalShark::Log::LogLine(__FILE__, __LINE__) << L"Failed to open file for reading 1";
         metafile.close();
         return false;
     }
@@ -613,7 +615,7 @@ requires Introspection::TestPExtras<PExtras>::value
                 typematch1 = true;
             }
         } else {
-            FractalSharkLog::LogLine(__FILE__, __LINE__) << L"Invalid size.";
+            FractalShark::Log::LogLine(__FILE__, __LINE__) << L"Invalid size.";
             metafile.close();
             return false;
         }
@@ -648,7 +650,7 @@ requires Introspection::TestPExtras<PExtras>::value
                 typematch2 = true;
             }
         } else {
-            FractalSharkLog::LogLine(__FILE__, __LINE__) << L"Invalid type.";
+            FractalShark::Log::LogLine(__FILE__, __LINE__) << L"Invalid type.";
             metafile.close();
             return false;
         }
@@ -671,7 +673,7 @@ requires Introspection::TestPExtras<PExtras>::value
                 typematch3 = true;
             }
         } else {
-            FractalSharkLog::LogLine(__FILE__, __LINE__) << L"Invalid bad 2.";
+            FractalShark::Log::LogLine(__FILE__, __LINE__) << L"Invalid bad 2.";
             metafile.close();
             return false;
         }
@@ -1143,7 +1145,7 @@ template <typename IterType, class T, PerturbExtras PExtras>
 void
 PerturbationResults<IterType, T, PExtras>::SetPeriodMaybeZero(IterType period)
 {
-    FractalSharkLog::LogLine(__FILE__, __LINE__) << "Setting period maybe zero to period " << period;
+    FractalShark::Log::LogLine(__FILE__, __LINE__) << "Setting period maybe zero to period " << period;
     m_PeriodMaybeZero = period;
 }
 
@@ -1662,7 +1664,7 @@ requires(!Introspection::IsTDblFlt<T>())
         // Append the generation number to the filename
         std::wstring filename = L"paths_taken_" + std::to_wstring(new_generation_number) + L".txt";
 
-        myfile.open(Environment::ToFsPath(filename));
+        myfile.open(FractalShark::Platform::ToFsPath(filename));
         for (const auto &[key, value] : PathCounts) {
             myfile << key << " " << value << std::endl;
         }
@@ -1998,9 +2000,9 @@ InstantiateDecompressMax(float, PerturbExtras::MaxCompression, PerturbExtras::Di
 {
     auto outFile = filename.empty() ? GenFilename(GrowableVectorTypes::DebugOutput) : filename;
 
-    std::ofstream out{Environment::ToFsPath(outFile)};
+    std::ofstream out{FractalShark::Platform::ToFsPath(outFile)};
     if (!out.is_open()) {
-        FractalSharkLog::LogLine(__FILE__, __LINE__) << L"Failed to open file for writing 3";
+        FractalShark::Log::LogLine(__FILE__, __LINE__) << L"Failed to open file for writing 3";
         return;
     }
 
@@ -2043,7 +2045,7 @@ InstantiateDecompressMax(float, PerturbExtras::MaxCompression, PerturbExtras::Di
     out << "m_ReuseYSize: " << m_ReuseY.size() << std::endl;
     out << "m_ReuseIndicesSize: " << m_ReuseIndices.size() << std::endl;
     if (m_ReuseX.size() != m_ReuseY.size() || m_ReuseX.size() != m_ReuseIndices.size()) {
-        FractalSharkLog::LogLine(__FILE__, __LINE__) << L"m_ReuseX and m_ReuseY are different sizes.";
+        FractalShark::Log::LogLine(__FILE__, __LINE__) << L"m_ReuseX and m_ReuseY are different sizes.";
         out.close();
         return;
     }
@@ -2284,13 +2286,13 @@ PerturbationResults<IterType, T, PExtras>::DiffOrbit(
 requires(!Introspection::IsTDblFlt<T>())
 {
 
-    std::ofstream out{Environment::ToFsPath(outFile)};
+    std::ofstream out{FractalShark::Platform::ToFsPath(outFile)};
     if (!out.is_open()) {
         throw FractalSharkSeriousException("Error diffing orbits: failed to open output file");
     }
 
     if (m_FullOrbit.GetSize() != other.m_FullOrbit.GetSize()) {
-        FractalSharkLog::LogLine(__FILE__, __LINE__) << L"Orbit sizes are different.";
+        FractalShark::Log::LogLine(__FILE__, __LINE__) << L"Orbit sizes are different.";
         return;
     }
 
@@ -2355,9 +2357,9 @@ template <typename IterType, class T, PerturbExtras PExtras>
 void
 PerturbationResults<IterType, T, PExtras>::CloseMetaFileIfOpen() const
 {
-    if (m_MetaFileHandle != Environment::InvalidHandle) {
-        Environment::FileClose(m_MetaFileHandle);
-        m_MetaFileHandle = Environment::InvalidHandle;
+    if (m_MetaFileHandle != FractalShark::Platform::InvalidHandle) {
+        FractalShark::Platform::FileClose(m_MetaFileHandle);
+        m_MetaFileHandle = FractalShark::Platform::InvalidHandle;
     }
 }
 
@@ -2382,10 +2384,10 @@ requires Introspection::TestPExtras<PExtras>::value
     }
 
     if (hasLaInfo) {
-        if (std::filesystem::file_size(Environment::ToFsPath(laInfoFilename)) %
+        if (std::filesystem::file_size(FractalShark::Platform::ToFsPath(laInfoFilename)) %
                     sizeof(LAInfoDeep<IterType, T, SubType, PExtras>) !=
                 0 ||
-            std::filesystem::file_size(Environment::ToFsPath(laStageFilename)) %
+            std::filesystem::file_size(FractalShark::Platform::ToFsPath(laStageFilename)) %
                     sizeof(LAStageInfo<IterType, T>) !=
                 0) {
             throw FractalSharkSeriousException("Invalid LA reference file length");
@@ -3026,3 +3028,5 @@ InstantiateMaxIntermediateOrbitCompressor(HDRFloat<CudaDblflt<MattDblflt>>, Pert
 InstantiateMaxIntermediateOrbitCompressor(HDRFloat<CudaDblflt<MattDblflt>>, PerturbExtras::Bad);
 InstantiateMaxIntermediateOrbitCompressor(HDRFloat<CudaDblflt<MattDblflt>>,
                                           PerturbExtras::SimpleCompression);
+
+} // namespace FractalShark

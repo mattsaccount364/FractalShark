@@ -61,7 +61,7 @@ CudaLaunchConfig::compute(const void *kernelFunc, size_t dynSmemBytes)
 {
     auto fail = [&](cudaError_t e) {
         status = e;
-        Environment::DebugBreakpoint();
+        FractalShark::Platform::DebugBreakpoint();
         return e;
     };
     if (!kernelFunc)
@@ -146,7 +146,7 @@ CudaLaunchConfig::compute(const void *kernelFunc, size_t dynSmemBytes)
     blocks = chosenBlocks;
     status = cudaSuccess;
 
-    FractalSharkLog::LogLine(__FILE__, __LINE__)
+    FractalShark::Log::LogLine(__FILE__, __LINE__)
         << "CudaLaunchConfig: blocks=" << blocks << " threadsPerBlock=" << threadsPerBlock
         << " blocksPerSM=" << blocksPerSM << " SMs=" << smCount
         << " sharedMemBytes=" << dynamicSmemBytes;

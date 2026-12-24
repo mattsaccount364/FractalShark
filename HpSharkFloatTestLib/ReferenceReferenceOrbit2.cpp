@@ -15,6 +15,8 @@
 #include <iostream>
 #include <memory>
 
+namespace HpShark::Tests {
+
 namespace {
 
 enum class ShiftDir { Left, Right };
@@ -369,14 +371,15 @@ LoadPreparedTables(const HpShark::NTT::ReferencePreparedTables<SharkFloatParams>
         deviceWorkspace.ActiveMaxFusedStages >= Cache::MinFusedStages + Cache::EntryCount ||
         deviceWorkspace.ActivePlanCacheEntryCount !=
             deviceWorkspace.ActiveMaxFusedStages - deviceWorkspace.ActiveMinFusedStages + 1u)
-        throw FractalSharkSeriousException("Invalid prepared table workspace for CPU reference");
+        throw FractalShark::FractalSharkSeriousException(
+            "Invalid prepared table workspace for CPU reference");
     const uint32_t firstSlot = deviceWorkspace.ActiveMinFusedStages - Cache::MinFusedStages;
     const uint32_t activePlanMask = deviceWorkspace.ActivePlanCacheEntryCount == 32u
                                         ? ~0u
                                         : (1u << deviceWorkspace.ActivePlanCacheEntryCount) - 1u;
     const uint32_t fullPlanMask = activePlanMask << firstSlot;
     if (deviceWorkspace.ValidPlanMask != fullPlanMask)
-        throw FractalSharkSeriousException("Reference prepared tables are incomplete");
+        throw FractalShark::FractalSharkSeriousException("Reference prepared tables are incomplete");
 
     EnsureGlobalFusedWorkspace<SharkFloatParams>(deviceWorkspace.ActiveMaxFusedN,
                                                  deviceWorkspace.ActiveMaxFusedLimbs);
@@ -1931,7 +1934,8 @@ FusedReferenceOrbitStep(const HpSharkFloat<SharkFloatParams> &zReal,
     if (requiredN > workspace.ActiveMaxFusedN) {
         std::cerr << "Reference fused workspace exceeded: requestedCoefficients=" << requiredCoefficients
                   << " requiredN=" << requiredN << " capacity=" << workspace.ActiveMaxFusedN << '\n';
-        throw FractalSharkSeriousException("Reference transform exceeds prepared workspace");
+        throw FractalShark::FractalSharkSeriousException(
+            "Reference transform exceeds prepared workspace");
     }
     using Cache = FusedPlanCacheTraits<SharkFloatParams>;
     const uint32_t activeN = requiredN < workspace.ActiveMinFusedN ? workspace.ActiveMinFusedN
@@ -1991,7 +1995,7 @@ FusedReferenceOrbitStep(const HpSharkFloat<SharkFloatParams> &zReal,
     }
     const uint64_t limbCount64 = (outputBits + 31ull) / 32ull + 2ull;
     if (limbCount64 > workspace.ActiveMaxFusedLimbs)
-        throw FractalSharkSeriousException("Reference limb capacity exceeded");
+        throw FractalShark::FractalSharkSeriousException("Reference limb capacity exceeded");
     const uint32_t limbCount = static_cast<uint32_t>(limbCount64);
 
     const uint32_t zRealResidualBitShift = static_cast<uint32_t>(stateRealResidualBitShift);
@@ -2485,7 +2489,8 @@ EvaluateOrbitAndDerivative2Impl(const HpSharkFloat<SharkFloatParams> *cReal,
         SetZero(dzdcReal);
         SetZero(dzdcImag);
         one->template FromHDRFloat<typename SharkFloatParams::SubType>(
-            HDRFloat<typename SharkFloatParams::SubType>{typename SharkFloatParams::SubType(1.0)});
+            FractalShark::HDRFloat<typename SharkFloatParams::SubType>{
+                typename SharkFloatParams::SubType(1.0)});
         PrintHpValue("derivative one", *one, verboseMode);
     }
 
@@ -2684,3 +2689,5 @@ ExplicitlyInstantiateDerivative(SharkParamsNR8);
 ExplicitlyInstantiateDerivative(SharkParamsNR10);
 ExplicitlyInstantiateDerivative(SharkParamsNR11);
 ExplicitlyInstantiateDerivative(SharkParamsNR12);
+
+} // namespace HpShark::Tests

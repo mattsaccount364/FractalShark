@@ -4,6 +4,8 @@
 
 #include <string>
 
+namespace FractalShark {
+
 struct ViewPresetResult {
     HighPrecision minX;
     HighPrecision minY;
@@ -23,3 +25,5 @@ ViewPresetResult GetViewPreset(size_t view,
                                IterTypeFull defaultIterations,
                                int32_t defaultCompressionExpLow,
                                int32_t defaultCompressionExpIntermediate);
+
+} // namespace FractalShark

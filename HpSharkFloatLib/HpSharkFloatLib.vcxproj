@@ -21,7 +21,7 @@
     <CudaCompile Include="DirectConvolutionNewton.cu" />
     <ClInclude Include="Exceptions.h" />
     <ClInclude Include="FloatComplex.h" />
-    <ClInclude Include="heap_allocator\include\HeapPanic.h" />
+    <ClInclude Include="..\FractalSharkPlatform\Common\heap_allocator\include\HeapPanic.h" />
     <ClInclude Include="LAInfoDeep.h" />
     <ClInclude Include="LAInfoI.h" />
     <ClInclude Include="LAParameters.h" />
@@ -29,7 +29,15 @@
     <ClInclude Include="LaunchParams.h" />
     <ClInclude Include="Logging.h" />
     <ClInclude Include="LaunchParamsCalculator.h" />
-    <ClInclude Include="Vectors.h" />
+    <ClInclude Include="Instantiation\HpSharkFloat_Conversions.inc" />
+    <ClInclude Include="Instantiation\HpSharkNewton.inc" />
+    <ClInclude Include="Instantiation\HpSharkReference.inc" />
+    <ClInclude Include="Instantiation\NewtonGpuLoop.inc" />
+    <ClInclude Include="Instantiation\ReferenceGpuLoop.inc" />
+    <ClInclude Include="Instantiation\SharkNTT_Primitives.inc" />
+    <ClInclude Include="Instantiation\Slots.inc" />
+    <ClInclude Include="..\FractalSharkPlatform\Common\VectorInstantiations.inc" />
+    <ClInclude Include="..\FractalSharkPlatform\Common\Vectors.h" />
     <ClInclude Include="FractalViewPresets.h" />
     <ClInclude Include="GpuPrecisionDispatch.h" />
     <ClInclude Include="LargeCoords30.h" />
@@ -62,9 +70,9 @@
     <ClInclude Include="BenchmarkTimer.h" />
     <ClInclude Include="DbgHeap.h" />
     <ClInclude Include="GPU_ReferenceIter.h" />
-    <ClInclude Include="heap_allocator\include\heap.h" />
-    <ClInclude Include="heap_allocator\include\HeapCpp.h" />
-    <ClInclude Include="heap_allocator\include\llist.h" />
+    <ClInclude Include="..\FractalSharkPlatform\Common\heap_allocator\include\heap.h" />
+    <ClInclude Include="..\FractalSharkPlatform\Common\heap_allocator\include\HeapCpp.h" />
+    <ClInclude Include="..\FractalSharkPlatform\Common\heap_allocator\include\llist.h" />
     <ClInclude Include="KernelInvoke.h" />
     <ClInclude Include="KernelInvokeInternal.h" />
     <ClInclude Include="KernelInvokeReferencePerf_cu.h" />
@@ -93,7 +101,7 @@
     <ClInclude Include="MpirComplex.h" />
     <ClInclude Include="MpirOrbitEval.h" />
     <ClInclude Include="NewtonProgress.h" />
-    <ClInclude Include="MpirSerialization.h" />
+    <ClInclude Include="..\FractalSharkPlatform\Common\MpirSerialization.h" />
     <ClInclude Include="NTTConstexprGenerator.h" />
     <ClInclude Include="ReferenceNTT.h" />
     <ClInclude Include="ReferenceScratch.h" />
@@ -103,44 +111,40 @@
   <ItemGroup>
     <ClCompile Include="Logging.cpp" />
     <ClCompile Include="Exceptions.cpp" />
-    <ClCompile Include="heap_allocator\HeapCpp.cpp" />
-    <ClCompile Include="heap_allocator\HeapPanic.cpp" />
-    <ClCompile Include="heap_allocator\llist.cpp" />
+    <ClCompile Include="..\FractalSharkPlatform\Common\heap_allocator\HeapCpp.cpp" />
+    <ClCompile Include="..\FractalSharkPlatform\Common\heap_allocator\HeapPanic.cpp" />
+    <ClCompile Include="..\FractalSharkPlatform\Common\heap_allocator\llist.cpp" />
     <ClCompile Include="HighPrecision.cpp" />
     <ClCompile Include="KernelInvokeReferenceCache.cpp" />
     <ClCompile Include="LAParameters.cpp" />
     <ClCompile Include="LaunchParamsCalculator.cpp" />
     <ClCompile Include="MpirComplex.cpp" />
     <ClCompile Include="MpirOrbitEval.cpp" />
-    <ClCompile Include="MpirSerialization.cpp" />
-    <ClCompile Include="Vectors.cpp" />
-    <ClCompile Include="VectorsLinux.cpp">
-      <ExcludedFromBuild Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">true</ExcludedFromBuild>
-      <ExcludedFromBuild Condition="'$(Configuration)|$(Platform)'=='Release|x64'">true</ExcludedFromBuild>
-    </ClCompile>
+    <ClCompile Include="..\FractalSharkWin32\MpirSerialization.cpp" />
+    <ClCompile Include="..\FractalSharkWin32\VectorsWin32.cpp" />
     <ClCompile Include="WorkaroundVcxAnnoyingCudaBug.cpp" />
   </ItemGroup>
   <ItemGroup>
-    <CudaCompile Include="generated_inst\SharkExplicitInstantiate_HpSharkFloat_Conversions_P.cu" />
-    <CudaCompile Include="generated_inst\SharkExplicitInstantiate_HpSharkFloat_Conversions_NP.cu" />
-    <CudaCompile Include="generated_inst\SharkExplicitInstantiate_HpSharkFloat_Conversions_NR.cu" />
-    <CudaCompile Include="generated_inst\SharkExplicitInstantiate_HpSharkFloat_Conversions_Dbl.cu" />
-    <CudaCompile Include="generated_inst\SharkExplicitInstantiate_HpSharkFloat_Conversions_Dbf.cu" />
-    <CudaCompile Include="generated_inst\SharkExplicitInstantiate_HpSharkReference_P.cu" />
-    <CudaCompile Include="generated_inst\SharkExplicitInstantiate_HpSharkReference_NP.cu" />
-    <CudaCompile Include="generated_inst\SharkExplicitInstantiate_HpSharkNewton_NR.cu" />
-    <CudaCompile Include="generated_inst\SharkExplicitInstantiate_HpSharkReference_Dbl.cu" />
-    <CudaCompile Include="generated_inst\SharkExplicitInstantiate_HpSharkReference_Dbf.cu" />
-    <CudaCompile Include="generated_inst\SharkExplicitInstantiate_ReferenceGpuLoop_P.cu" />
-    <CudaCompile Include="generated_inst\SharkExplicitInstantiate_ReferenceGpuLoop_NP.cu" />
-    <CudaCompile Include="generated_inst\SharkExplicitInstantiate_NewtonGpuLoop_NR.cu" />
-    <CudaCompile Include="generated_inst\SharkExplicitInstantiate_ReferenceGpuLoop_Dbl.cu" />
-    <CudaCompile Include="generated_inst\SharkExplicitInstantiate_ReferenceGpuLoop_Dbf.cu" />
-    <CudaCompile Include="generated_inst\SharkExplicitInstantiate_SharkNTT_Primitives_P.cu" />
-    <CudaCompile Include="generated_inst\SharkExplicitInstantiate_SharkNTT_Primitives_NP.cu" />
-    <CudaCompile Include="generated_inst\SharkExplicitInstantiate_SharkNTT_Primitives_NR.cu" />
-    <CudaCompile Include="generated_inst\SharkExplicitInstantiate_SharkNTT_Primitives_Dbl.cu" />
-    <CudaCompile Include="generated_inst\SharkExplicitInstantiate_SharkNTT_Primitives_Dbf.cu" />
+    <CudaCompile Include="Instantiation\SharkExplicitInstantiate_HpSharkFloat_Conversions_P.cu" />
+    <CudaCompile Include="Instantiation\SharkExplicitInstantiate_HpSharkFloat_Conversions_NP.cu" />
+    <CudaCompile Include="Instantiation\SharkExplicitInstantiate_HpSharkFloat_Conversions_NR.cu" />
+    <CudaCompile Include="Instantiation\SharkExplicitInstantiate_HpSharkFloat_Conversions_Dbl.cu" />
+    <CudaCompile Include="Instantiation\SharkExplicitInstantiate_HpSharkFloat_Conversions_Dbf.cu" />
+    <CudaCompile Include="Instantiation\SharkExplicitInstantiate_HpSharkReference_P.cu" />
+    <CudaCompile Include="Instantiation\SharkExplicitInstantiate_HpSharkReference_NP.cu" />
+    <CudaCompile Include="Instantiation\SharkExplicitInstantiate_HpSharkNewton_NR.cu" />
+    <CudaCompile Include="Instantiation\SharkExplicitInstantiate_HpSharkReference_Dbl.cu" />
+    <CudaCompile Include="Instantiation\SharkExplicitInstantiate_HpSharkReference_Dbf.cu" />
+    <CudaCompile Include="Instantiation\SharkExplicitInstantiate_ReferenceGpuLoop_P.cu" />
+    <CudaCompile Include="Instantiation\SharkExplicitInstantiate_ReferenceGpuLoop_NP.cu" />
+    <CudaCompile Include="Instantiation\SharkExplicitInstantiate_NewtonGpuLoop_NR.cu" />
+    <CudaCompile Include="Instantiation\SharkExplicitInstantiate_ReferenceGpuLoop_Dbl.cu" />
+    <CudaCompile Include="Instantiation\SharkExplicitInstantiate_ReferenceGpuLoop_Dbf.cu" />
+    <CudaCompile Include="Instantiation\SharkExplicitInstantiate_SharkNTT_Primitives_P.cu" />
+    <CudaCompile Include="Instantiation\SharkExplicitInstantiate_SharkNTT_Primitives_NP.cu" />
+    <CudaCompile Include="Instantiation\SharkExplicitInstantiate_SharkNTT_Primitives_NR.cu" />
+    <CudaCompile Include="Instantiation\SharkExplicitInstantiate_SharkNTT_Primitives_Dbl.cu" />
+    <CudaCompile Include="Instantiation\SharkExplicitInstantiate_SharkNTT_Primitives_Dbf.cu" />
   </ItemGroup>
   <PropertyGroup Label="Globals">
     <ProjectGuid>{E46D1897-0F30-3518-ED23-26ED5FF35747}</ProjectGuid>

@@ -21,6 +21,8 @@
 #include <string_view>
 #include <utility>
 
+namespace FractalShark {
+
 namespace {
 
 bool
@@ -41,7 +43,7 @@ WidenForLog(std::string_view str)
 void
 ReportSaveError(const std::wstring &filename, const std::wstring &message, const char *file, int line)
 {
-    auto log = FractalSharkLog::LogLine(file, line);
+    auto log = FractalShark::Log::LogLine(file, line);
     log << L"Failed to save " << filename << L": " << message;
 }
 
@@ -131,10 +133,18 @@ PngParallelSave::~PngParallelSave()
 }
 
 std::wstring
+PngParallelSave::PngFilename(const std::wstring &base)
+{
+    return PathHasFilenameExtension(base) ? base : base + L".png";
+}
+
+std::wstring
 PngParallelSave::ResolveFilename(uint64_t index) const
 {
     const std::wstring extension = m_Type == Type::PngImg ? L".png" : L".txt";
     if (!m_FilenameBase.empty()) {
+        if (m_Type == Type::PngImg)
+            return PngFilename(m_FilenameBase);
         return PathHasFilenameExtension(m_FilenameBase) ? m_FilenameBase : m_FilenameBase + extension;
     }
     return DefaultFilename(index, extension);
@@ -306,7 +316,7 @@ PngParallelSave::Run()
     }
     if (code != 0) {
         ReportSaveError(filename, error, __FILE__, __LINE__);
-        return {SaveOutcome::Failed, filename, code, Environment::WideToUtf8(error)};
+        return {SaveOutcome::Failed, filename, code, FractalShark::Platform::WideToUtf8(error)};
     }
     for (;;) {
         // Avoid rewriting the encoded image for every previously occupied numbered
@@ -339,3 +349,5 @@ PngParallelSave::Run()
         return result;
     }
 }
+
+} // namespace FractalShark

@@ -2,6 +2,8 @@
 
 #include "Fractal.h"
 
+namespace FractalShark {
+
 class FeatureSummary;
 
 class AutoZoomer {
@@ -36,3 +38,5 @@ private:
 
     Fractal &m_Fractal;
 };
+
+} // namespace FractalShark

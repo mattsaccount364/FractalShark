@@ -1,4 +1,4 @@
-﻿#pragma once
+#pragma once
 
 #include "DebugStateRaw.h"
 #include "HpSharkFloat.h"
@@ -9,6 +9,8 @@
 
 #include <cooperative_groups.h>
 #include <cstdint>
+
+namespace HpShark {
 
 template <class SharkFloatParams> struct DebugGlobalCount {
     __device__ void
@@ -722,5 +724,7 @@ EraseAllDebugStates(DebugState<SharkFloatParams> *debugStates,
         grid.sync();
     }
 }
+
+} // namespace HpShark
 
 #endif // __CUDACC__

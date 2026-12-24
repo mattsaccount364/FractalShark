@@ -36,13 +36,14 @@ PeriodicityChecker(cooperative_groups::grid_group &grid,
 
     // x^2+2*I*x*y-y^2
     // dzdc = 2.0 * z * dzdc + real(1.0);
-    // dzdc = 2.0 * (zx + zy * i) * (dzdcX + dzdcY * i) + HighPrecision(1.0);
+    // dzdc = 2.0 * (zx + zy * i) * (dzdcX + dzdcY * i) + FractalShark::HighPrecision(1.0);
     // dzdc = 2.0 * (zx * dzdcX + zx * dzdcY * i + zy * i * dzdcX + zy * i * dzdcY * i) +
-    // HighPrecision(1.0); dzdc = 2.0 * zx * dzdcX + 2.0 * zx * dzdcY * i + 2.0 * zy * i * dzdcX
-    // + 2.0 * zy * i * dzdcY * i + HighPrecision(1.0); dzdc = 2.0 * zx * dzdcX + 2.0 * zx * dzdcY *
-    // i + 2.0 * zy * i * dzdcX - 2.0 * zy * dzdcY + HighPrecision(1.0);
+    // FractalShark::HighPrecision(1.0); dzdc = 2.0 * zx * dzdcX + 2.0 * zx * dzdcY * i + 2.0 * zy * i *
+    // dzdcX
+    // + 2.0 * zy * i * dzdcY * i + FractalShark::HighPrecision(1.0); dzdc = 2.0 * zx * dzdcX + 2.0 * zx
+    // * dzdcY * i + 2.0 * zy * i * dzdcX - 2.0 * zy * dzdcY + FractalShark::HighPrecision(1.0);
     //
-    // dzdcX = 2.0 * zx * dzdcX - 2.0 * zy * dzdcY + HighPrecision(1.0)
+    // dzdcX = 2.0 * zx * dzdcX - 2.0 * zy * dzdcY + FractalShark::HighPrecision(1.0)
     // dzdcY = 2.0 * zx * dzdcY + 2.0 * zy * dzdcX
 
     HdrReduce(*dzdcX);

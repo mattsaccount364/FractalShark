@@ -8,13 +8,9 @@
 
 #include <cstddef>
 #include <cstdint>
-#include <filesystem>
-#ifdef _MSC_VER
-#include <malloc.h>
-#else
 #include <cstdlib>
+#include <ctime>
 #include <filesystem>
-#endif
 #include <memory>
 #include <optional>
 #include <span>
@@ -24,62 +20,12 @@
 
 #include "PlatformTypes.h"
 
-// =========================================================================
-// MPIR/GMP compatibility (formerly MpirGmp.h)
-// =========================================================================
-// Use MPIR on Windows (MSVC), GMP on Linux/GCC.  MPIR and GMP share the same
-// public API (mpz_*, mpf_*, mp_set_memory_functions, etc.).
+#include "Arithmetic.h"
 
-#ifdef _MSC_VER
-#include <mpir.h>
-#else
-#include <gmp.h>
+namespace FractalShark::Platform {
 
-// MPIR provides mpf_get_2exp_d(double *d, mpf_t f) -> long exp.
-// GMP provides mpf_get_d_2exp(long *exp, mpf_t f) -> double d.
-// Provide the MPIR signature in terms of GMP:
-inline long
-mpf_get_2exp_d(double *d, mpf_srcptr f)
-{
-    long exp;
-    *d = mpf_get_d_2exp(&exp, f);
-    return exp;
-}
-#endif
-
-// =========================================================================
-// Aligned allocation (formerly AlignedAlloc.h)
-// =========================================================================
-
-namespace Environment {
-
-#ifdef _MSC_VER
-inline void *
-AlignedAlloc(size_t size, size_t alignment)
-{
-    return _aligned_malloc(size, alignment);
-}
-
-inline void
-AlignedFree(void *ptr)
-{
-    _aligned_free(ptr);
-}
-#else
-inline void *
-AlignedAlloc(size_t size, size_t alignment)
-{
-    // C11 aligned_alloc requires size to be a multiple of alignment.
-    size_t rounded = (size + alignment - 1) & ~(alignment - 1);
-    return aligned_alloc(alignment, rounded);
-}
-
-inline void
-AlignedFree(void *ptr)
-{
-    free(ptr);
-}
-#endif
+void *AlignedAlloc(size_t size, size_t alignment);
+void AlignedFree(void *ptr);
 
 // =========================================================================
 // File handle operations (for PerturbationResults delete-on-close)
@@ -94,6 +40,12 @@ void FileClose(void *handle);
 // =========================================================================
 // System information
 // =========================================================================
+
+// Native filesystem comparison key for detecting duplicate outputs within a batch.
+std::string OutputPathKey(const std::filesystem::path &path);
+std::optional<std::string> EnvironmentVariable(const char *name);
+std::tm LocalTime(std::time_t timestamp);
+const char *PlatformName() noexcept;
 
 // Absolute native path of the running executable, independent of the working directory.
 std::filesystem::path ExecutablePath();
@@ -380,13 +332,6 @@ inline void *const InvalidHandle = reinterpret_cast<void *>(static_cast<intptr_t
 // Display a modal warning dialog (MessageBox on Windows, stderr on Linux).
 void ShowWarning(const wchar_t *message);
 
-using ClipboardTextSetter = bool (*)(void *context, std::string_view text);
-
-// Register a GUI-owned clipboard implementation for platforms where clipboard ownership is tied
-// to a live UI window/event loop. Passing nullptr clears no state; use UnregisterClipboardTextSetter.
-void RegisterClipboardTextSetter(ClipboardTextSetter setter, void *context);
-void UnregisterClipboardTextSetter(ClipboardTextSetter setter, void *context);
-
 // Copy text to the system clipboard when the platform supports it.  Linux
 // requires a registered GUI clipboard target.
 bool SetClipboardText(std::string_view text);
@@ -402,30 +347,6 @@ std::string WideToUtf8(std::wstring_view text);
 // Filesystem helpers
 // =========================================================================
 
-// Portable path wrapper for passing wstrings to std::ofstream and friends.
-// MSVC accepts wstring natively; other compilers need std::filesystem::path.
-#ifdef _MSC_VER
-inline const std::wstring &
-ToFsPath(const std::wstring &s)
-{
-    return s;
-}
-#else
-inline std::filesystem::path
-ToFsPath(const std::wstring &s)
-{
-    return std::filesystem::path(WideToUtf8(s));
-}
-#endif
-
-inline std::wstring
-FromFsPath(const std::filesystem::path &path)
-{
-#ifdef _MSC_VER
-    return path.wstring();
-#else
-    return Utf8ToWide(path.string());
-#endif
-}
-
-} // namespace Environment
+std::filesystem::path ToFsPath(const std::wstring &s);
+std::wstring FromFsPath(const std::filesystem::path &path);
+} // namespace FractalShark::Platform

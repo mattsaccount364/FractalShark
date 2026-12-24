@@ -7,6 +7,8 @@
 #include <cmath>
 
 // RAII helper for mpf_complex lifecycle
+namespace FractalShark::Tests {
+
 struct ScopedMpfComplex {
     mpf_complex z;
     ScopedMpfComplex(mp_bitcnt_t prec) { mpf_complex_init(z, prec); }
@@ -274,3 +276,5 @@ TEST(MpirEval_CheckpointAndCancelFromNonalignedPrefix)
     ASSERT_EQ(mpf_cmp_ui(d.z.re, 1), 0);
     ASSERT_EQ(static_cast<double>(hRe), 2.0);
 }
+
+} // namespace FractalShark::Tests

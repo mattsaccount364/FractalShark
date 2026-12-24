@@ -19,6 +19,8 @@
 // Larger = generally worse perf, but less memory usage.  The idea is that if compression
 // is enabled, then the priority is to reduce memory usage, so we want to use a larger
 // number here.
+namespace FractalShark {
+
 template <typename IterType, class Float, class SubType, PerturbExtras PExtras>
 const int LAReference<IterType, Float, SubType, PExtras>::periodDivisor =
     PExtras == PerturbExtras::SimpleCompression ? 8 : 2;
@@ -255,7 +257,7 @@ requires(PExtras != PerturbExtras::MaxCompression)
     // This is not supported.
     if (m_AddPointOptions == AddPointOptions::OpenExistingWithSave) {
         assert(false);
-        FractalSharkLog::LogLine(__FILE__, __LINE__)
+        FractalShark::Log::LogLine(__FILE__, __LINE__)
             << L"AddPointOptions::OpenExistingWithSave is not supported";
         return false;
     }
@@ -333,7 +335,7 @@ requires(PExtras != PerturbExtras::MaxCompression)
                        ThreadCount,
                        maxRefIteration,
                        this]() {
-        Environment::SetCurrentThreadName(L"LAReference Starter Thread");
+        FractalShark::Platform::SetCurrentThreadName(L"LAReference Starter Thread");
 
         auto compressionHelper{
             std::make_unique<RuntimeDecompressor<IterType, Float, PExtras>>(PerturbationResults)};
@@ -420,7 +422,7 @@ requires(PExtras != PerturbExtras::MaxCompression)
                    ThreadCount,
                    maxRefIteration,
                    this](size_t ThreadID) {
-        Environment::SetCurrentThreadName(
+        FractalShark::Platform::SetCurrentThreadName(
             (L"LAReference Worker Thread " + std::to_wstring(ThreadID)).c_str());
         auto compressionHelper{
             std::make_unique<RuntimeDecompressor<IterType, Float, PExtras>>(PerturbationResults)};
@@ -579,8 +581,8 @@ requires(PExtras != PerturbExtras::MaxCompression)
 
             if (j > End) {
                 if (ThreadID == LastThread) {
-                    FractalSharkLog::LogLine(__FILE__, __LINE__) << L"Thread finished unexpected";
-                    Environment::DebugBreakpoint();
+                    FractalShark::Log::LogLine(__FILE__, __LINE__) << L"Thread finished unexpected";
+                    FractalShark::Platform::DebugBreakpoint();
                 }
 
                 if (j >= maxRefIteration) {
@@ -718,11 +720,11 @@ LAReference<IterType, Float, SubType, PExtras>::CreateNewLAStage(
         std::make_unique<RuntimeDecompressor<IterType, Float, PExtras>>(PerturbationResults)};
 
     if (PrevStage > MaxLAStages) {
-        FractalSharkLog::LogLine(__FILE__, __LINE__) << L"Too many stages :(";
+        FractalShark::Log::LogLine(__FILE__, __LINE__) << L"Too many stages :(";
     }
 
     if (CurrentStage >= MaxLAStages) {
-        FractalSharkLog::LogLine(__FILE__, __LINE__) << L"Too many stages 2 :(";
+        FractalShark::Log::LogLine(__FILE__, __LINE__) << L"Too many stages 2 :(";
     }
 
     m_LAStages[CurrentStage].LAIndex = LAsize();
@@ -776,7 +778,7 @@ LAReference<IterType, Float, SubType, PExtras>::CreateNewLAStage(
     }
     m_LAStageCount++;
     if (m_LAStageCount > MaxLAStages) {
-        FractalSharkLog::LogLine(__FILE__, __LINE__) << L"Too many stages (3) :(";
+        FractalShark::Log::LogLine(__FILE__, __LINE__) << L"Too many stages (3) :(";
     }
 
     PeriodBegin = Period;
@@ -1100,7 +1102,7 @@ requires(PExtras != PerturbExtras::MaxCompression)
 void
 SetCopyThreadDescription()
 {
-    Environment::SetCurrentThreadName(L"LAReference::CopyLAReference");
+    FractalShark::Platform::SetCurrentThreadName(L"LAReference::CopyLAReference");
 }
 
 // TODO - this is a mess
@@ -1114,19 +1116,31 @@ InitializeApproximationData(uint32_t, float, float, PerturbExtras::Disable);
 InitializeApproximationData(uint64_t, float, float, PerturbExtras::Disable);
 InitializeApproximationData(uint32_t, double, double, PerturbExtras::Disable);
 InitializeApproximationData(uint64_t, double, double, PerturbExtras::Disable);
-InitializeApproximationData(uint32_t, ::HDRFloat<float>, float, PerturbExtras::Disable);
-InitializeApproximationData(uint64_t, ::HDRFloat<float>, float, PerturbExtras::Disable);
-InitializeApproximationData(uint32_t, ::HDRFloat<double>, double, PerturbExtras::Disable);
-InitializeApproximationData(uint64_t, ::HDRFloat<double>, double, PerturbExtras::Disable);
+InitializeApproximationData(uint32_t, FractalShark::HDRFloat<float>, float, PerturbExtras::Disable);
+InitializeApproximationData(uint64_t, FractalShark::HDRFloat<float>, float, PerturbExtras::Disable);
+InitializeApproximationData(uint32_t, FractalShark::HDRFloat<double>, double, PerturbExtras::Disable);
+InitializeApproximationData(uint64_t, FractalShark::HDRFloat<double>, double, PerturbExtras::Disable);
 
 InitializeApproximationData(uint32_t, float, float, PerturbExtras::SimpleCompression);
 InitializeApproximationData(uint64_t, float, float, PerturbExtras::SimpleCompression);
 InitializeApproximationData(uint32_t, double, double, PerturbExtras::SimpleCompression);
 InitializeApproximationData(uint64_t, double, double, PerturbExtras::SimpleCompression);
-InitializeApproximationData(uint32_t, ::HDRFloat<float>, float, PerturbExtras::SimpleCompression);
-InitializeApproximationData(uint64_t, ::HDRFloat<float>, float, PerturbExtras::SimpleCompression);
-InitializeApproximationData(uint32_t, ::HDRFloat<double>, double, PerturbExtras::SimpleCompression);
-InitializeApproximationData(uint64_t, ::HDRFloat<double>, double, PerturbExtras::SimpleCompression);
+InitializeApproximationData(uint32_t,
+                            FractalShark::HDRFloat<float>,
+                            float,
+                            PerturbExtras::SimpleCompression);
+InitializeApproximationData(uint64_t,
+                            FractalShark::HDRFloat<float>,
+                            float,
+                            PerturbExtras::SimpleCompression);
+InitializeApproximationData(uint32_t,
+                            FractalShark::HDRFloat<double>,
+                            double,
+                            PerturbExtras::SimpleCompression);
+InitializeApproximationData(uint64_t,
+                            FractalShark::HDRFloat<double>,
+                            double,
+                            PerturbExtras::SimpleCompression);
 
 template <typename IterType, class Float, class SubType, PerturbExtras PExtras>
 void
@@ -1199,3 +1213,5 @@ InitializeLAReference(uint32_t, HDRFloat<float>, float, PerturbExtras::SimpleCom
 InitializeLAReference(uint64_t, HDRFloat<float>, float, PerturbExtras::SimpleCompression);
 InitializeLAReference(uint32_t, HDRFloat<double>, double, PerturbExtras::SimpleCompression);
 InitializeLAReference(uint64_t, HDRFloat<double>, double, PerturbExtras::SimpleCompression);
+
+} // namespace FractalShark

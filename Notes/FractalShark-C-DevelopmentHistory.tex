@@ -139,7 +139,7 @@ GPU arithmetic, tests, CLI, and graphical application. Debug and
 Release configurations accompanied the Visual~Studio builds, with
 Ubuntu as the target for Linux release binaries.
 
-\code{FractalSharkGuiLinux} used Xlib and GLX for its window and OpenGL
+\code{FractalShark} used Xlib and GLX for its window and OpenGL
 presentation and Dear~ImGui for help and dialogs. Navigation,
 drag and wheel zoom, automatic zoom, feature finding, fullscreen changes,
 clipboard output, and the principal save and load operations used the
@@ -155,7 +155,7 @@ types replaced exposed Win32 types in shared library interfaces.
 Linux CI built both configurations, ran portable CPU tests, performed a
 headless smoke test, checked release executables for unresolved
 dependencies, and packaged \code{FractalSharkCli} with
-\code{FractalSharkGuiLinux}. Hosted runners compiled the CUDA tests.
+\code{FractalShark}. Hosted runners compiled the CUDA tests.
 Execution still required a physical GPU. Initial Linux testing covered
 WSL and GitHub Actions. The release also expanded the manual and
 improved automatic zooming toward a point found by Feature Finder.

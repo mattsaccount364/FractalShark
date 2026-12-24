@@ -29,6 +29,8 @@
 #include <string>
 #include <vector>
 
+namespace FractalShark::Tests {
+
 namespace {
 
 struct UploadResult {
@@ -447,18 +449,7 @@ namespace {
 std::filesystem::path
 OracleDirectory(const char *name)
 {
-#ifdef _WIN32
-    size_t length = 0;
-    ASSERT_EQ(getenv_s(&length, nullptr, 0, name), 0);
-    if (!length)
-        return {};
-    std::vector<char> value(length);
-    ASSERT_EQ(getenv_s(&length, value.data(), value.size(), name), 0);
-    return value.data();
-#else
-    const char *value = std::getenv(name);
-    return value ? value : "";
-#endif
+    return Platform::EnvironmentVariable(name).value_or("");
 }
 
 class OrbitOracle {
@@ -552,10 +543,10 @@ CompareOrbit(uint32_t active, uint64_t limit)
                           "542361901805676878083",
                           10),
               0);
-    auto real = std::make_unique<HpSharkFloat<P>>();
-    auto imag = std::make_unique<HpSharkFloat<P>>();
-    real->MpfToHpGpu(x.Value, InjectNoiseInLowOrder::Disable);
-    imag->MpfToHpGpu(y.Value, InjectNoiseInLowOrder::Disable);
+    auto real = std::make_unique<HpShark::HpSharkFloat<P>>();
+    auto imag = std::make_unique<HpShark::HpSharkFloat<P>>();
+    real->MpfToHpGpu(x.Value, HpShark::InjectNoiseInLowOrder::Disable);
+    imag->MpfToHpGpu(y.Value, HpShark::InjectNoiseInLowOrder::Disable);
     auto tables = HpShark::NTT::PrepareHpSharkReferenceTables<P>(
         launch, *real, *imag, active, Workspace::MinFusedStages, Workspace::MinFusedStages + 3u);
     // View 5 radius 4.014441478963416e-45 in normalized HDR32.
@@ -582,8 +573,8 @@ CompareOrbit(uint32_t active, uint64_t limit)
     if constexpr (P::EnableNewtonRaphson) {
         // A fresh NR solve starts at zero, not the first rendered sample.
         for (auto *state : {&a, &b}) {
-            state->ZReal = HpSharkFloat<P>{};
-            state->ZImag = HpSharkFloat<P>{};
+            state->ZReal = HpShark::HpSharkFloat<P>{};
+            state->ZImag = HpShark::HpSharkFloat<P>{};
             ASSERT_EQ(cudaMemcpy(state->DeviceResults, state, sizeof(*state), cudaMemcpyHostToDevice),
                       cudaSuccess);
         }
@@ -662,25 +653,25 @@ CompareOrbit(uint32_t active, uint64_t limit)
 
 TEST(CudaReference_ExactSchedules)
 {
-    CompareOrbit<SharkParams1>(129, 16045);
-    CompareOrbit<SharkParamsNR1>(129, 16045);
-    CompareOrbit<SharkParams2>(512, 1061);
-    CompareOrbit<SharkParamsNR2>(512, 1061);
-    CompareOrbit<SharkParams7>(10000, 1000);
-    CompareOrbit<SharkParamsNR7>(10000, 1000);
-    CompareOrbit<SharkParams7>(10000, 16045);
-    CompareOrbit<SharkParamsNR7>(10000, 16045);
+    CompareOrbit<HpShark::SharkParams1>(129, 16045);
+    CompareOrbit<HpShark::SharkParamsNR1>(129, 16045);
+    CompareOrbit<HpShark::SharkParams2>(512, 1061);
+    CompareOrbit<HpShark::SharkParamsNR2>(512, 1061);
+    CompareOrbit<HpShark::SharkParams7>(10000, 1000);
+    CompareOrbit<HpShark::SharkParamsNR7>(10000, 1000);
+    CompareOrbit<HpShark::SharkParams7>(10000, 16045);
+    CompareOrbit<HpShark::SharkParamsNR7>(10000, 16045);
 }
 
 TEST(CudaReference_PackingEdges)
 {
     // Exercise the previously rejected interval as well as both sides
     // of the new support cliff. Arbitrary shifts can still force fallback.
-    CompareOrbit<SharkParams7>(10241, 16045);
-    CompareOrbit<SharkParams7>(11263, 1061);
-    CompareOrbit<SharkParams7>(11264, 1061);
-    CompareOrbit<SharkParams7>(11265, 1061);
-    CompareOrbit<SharkParams8>(20500, 1061);
+    CompareOrbit<HpShark::SharkParams7>(10241, 16045);
+    CompareOrbit<HpShark::SharkParams7>(11263, 1061);
+    CompareOrbit<HpShark::SharkParams7>(11264, 1061);
+    CompareOrbit<HpShark::SharkParams7>(11265, 1061);
+    CompareOrbit<HpShark::SharkParams8>(20500, 1061);
 }
 
 TEST(CudaReference_NewtonIncompleteChunk)
@@ -688,12 +679,12 @@ TEST(CudaReference_NewtonIncompleteChunk)
     // z0=0 needs only a linear update. z1 squared needs a larger
     // transform than this deliberately underprepared workspace provides.
     const HpShark::LaunchParams launch{65, 256};
-    auto value = std::make_unique<HpSharkFloat<SharkParamsNR1>>();
+    auto value = std::make_unique<HpShark::HpSharkFloat<HpShark::SharkParamsNR1>>();
     value->FromHDRFloat(HDRFloat<float>{-0.75f});
-    constexpr auto stages = HpShark::NTT::NttWorkspace<SharkParamsNR1>::MinFusedStages;
-    auto tables = HpShark::NTT::PrepareHpSharkReferenceTables<SharkParamsNR1>(
-        launch, *value, *value, SharkParamsNR1::GlobalNumUint32, stages, stages);
-    HpShark::NTT::GpuNewtonSession<SharkParamsNR1> session{launch, *value, *value, *tables};
+    constexpr auto stages = HpShark::NTT::NttWorkspace<HpShark::SharkParamsNR1>::MinFusedStages;
+    auto tables = HpShark::NTT::PrepareHpSharkReferenceTables<HpShark::SharkParamsNR1>(
+        launch, *value, *value, HpShark::SharkParamsNR1::GlobalNumUint32, stages, stages);
+    HpShark::NTT::GpuNewtonSession<HpShark::SharkParamsNR1> session{launch, *value, *value, *tables};
     ASSERT_FALSE(session.Advance(2));
     ASSERT_EQ(session.GetResults().OutputIterCount, 1ull);
     ASSERT_TRUE(session.GetResults().Status == HpShark::NewtonPlanStatus::Coefficients);
@@ -1358,3 +1349,5 @@ TEST(CudaReference_CostProbes)
             referenceThreads,
             ("probes-" + std::to_string(sms) + "-" + std::to_string(referenceThreads) + ".txt").c_str());
 }
+
+} // namespace FractalShark::Tests

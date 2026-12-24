@@ -58,6 +58,8 @@
 #include <thread>
 #include <vector>
 
+namespace FractalShark::Tests {
+
 class RenderOverlayTestAccess {
 public:
     static bool
@@ -2496,7 +2498,7 @@ CheckView31Refinement()
     };
     const auto wide = checkDisk(FractalShark::Newton::Isolation::SearchRegion);
     const auto local = checkDisk(FractalShark::Newton::Isolation::RecoveredRoot);
-    FractalSharkLog::LogLine(__FILE__, __LINE__)
+    FractalShark::Log::LogLine(__FILE__, __LINE__)
         << "View 31 verified on search disk=" << (wide == FractalShark::Newton::Certificate::Verified)
         << ", local disk=" << (local == FractalShark::Newton::Certificate::Verified);
     ASSERT_TRUE(local == FractalShark::Newton::Certificate::Verified);
@@ -2507,23 +2509,11 @@ CheckView31Refinement()
 void
 CheckNewtonRefinementStudy(NRInnerLoopBackend backend)
 {
-#ifdef _WIN32
-    size_t length{};
-    ASSERT_EQ(getenv_s(&length, nullptr, 0, "FS_NEWTON_STUDY"), 0);
-    const bool expanded = length != 0;
-#else
-    const bool expanded = std::getenv("FS_NEWTON_STUDY") != nullptr;
-#endif
+    const bool expanded = Platform::EnvironmentVariable("FS_NEWTON_STUDY").has_value();
     const bool compareBackends = backend != NRInnerLoopBackend::CpuST;
     const auto &options = TestFramework::CurrentOptions();
     const bool evidence = options.ExportCpuProofTraces;
-#ifdef _WIN32
-    size_t wideLength{};
-    ASSERT_EQ(getenv_s(&wideLength, nullptr, 0, "FS_NEWTON_WIDE"), 0);
-    const bool wide = wideLength != 0;
-#else
-    const bool wide = std::getenv("FS_NEWTON_WIDE") != nullptr;
-#endif
+    const bool wide = Platform::EnvironmentVariable("FS_NEWTON_WIDE").has_value();
     ASSERT_TRUE(!evidence || !options.OutputDirectory.empty());
     const auto directory =
         evidence ? std::filesystem::absolute(options.OutputDirectory) : std::filesystem::path{};
@@ -2558,10 +2548,11 @@ CheckNewtonRefinementStudy(NRInnerLoopBackend backend)
         if (evidence) {
             // Global Auto is a per-candidate decision. A valid CPU solve
             // has no GPU passes, while both forced GPU engines do.
-            const auto selected = backend == NRInnerLoopBackend::Auto
-                                      ? FractalShark::Newton::SelectBackend(
-                                            period, bits, true, Environment::LogicalProcessorCount())
-                                      : backend;
+            const auto selected =
+                backend == NRInnerLoopBackend::Auto
+                    ? FractalShark::Newton::SelectBackend(
+                          period, bits, true, FractalShark::Platform::LogicalProcessorCount())
+                    : backend;
             if (FractalShark::Newton::IsGpu(selected)) {
                 std::filesystem::create_directories(directory);
                 NewtonPassEvidence passes{directory, period, bits, selected};
@@ -2608,7 +2599,7 @@ CheckNewtonRefinementStudy(NRInnerLoopBackend backend)
                 const auto micros = [](auto interval) {
                     return std::chrono::duration_cast<std::chrono::microseconds>(interval).count();
                 };
-                FractalSharkLog::LogLine(__FILE__, __LINE__)
+                FractalShark::Log::LogLine(__FILE__, __LINE__)
                     << "Refinement period=" << period << " bits=" << bits
                     << " backend=" << static_cast<int>(method)
                     << " success=1 solver_us=" << micros(elapsed)
@@ -2619,7 +2610,7 @@ CheckNewtonRefinementStudy(NRInnerLoopBackend backend)
             // backend sees the same number of first, middle and last positions.
             const std::array methods{backend, NRInnerLoopBackend::CpuST, NRInnerLoopBackend::CpuMT};
             for (size_t trial = 0; trial <= methods.size(); ++trial) {
-                FractalSharkLog::LogLine(__FILE__, __LINE__) << "Refinement trial=" << trial;
+                FractalShark::Log::LogLine(__FILE__, __LINE__) << "Refinement trial=" << trial;
                 for (size_t index = 0; index < methods.size(); ++index)
                     timed(methods[(trial + index) % methods.size()]);
             }
@@ -2655,7 +2646,7 @@ CheckNewtonRefinementStudy(NRInnerLoopBackend backend)
                                                    FractalShark::Newton::Isolation::RecoveredRoot,
                                                    nullptr);
         const auto end = std::chrono::steady_clock::now();
-        FractalSharkLog::LogLine(__FILE__, __LINE__)
+        FractalShark::Log::LogLine(__FILE__, __LINE__)
             << "MPIR certificate period=" << period << " bits=" << bits << " exact_us="
             << std::chrono::duration_cast<std::chrono::microseconds>(middle - start).count()
             << " bounded_us="
@@ -2808,11 +2799,11 @@ TEST(NewtonCheckpoint_FreshCpuReplay)
     ASSERT_FALSE(feature.IsRefined());
     ASSERT_FALSE(abort.GetStopCalculating());
     std::filesystem::rename(checkpoint, "rejected-copy.txt");
-    FractalSharkLog::LogLine(__FILE__, __LINE__)
+    FractalShark::Log::LogLine(__FILE__, __LINE__)
         << "Fresh CPU MT from original seed, period=" << source.period << " bits=" << bits;
     const bool solved = finder.RefinePeriodicPoint_HighPrecision(
         feature, NRInnerLoopBackend::CpuMT, false, NRCheckpointSavePolicy::Save);
-    FractalSharkLog::LogLine(__FILE__, __LINE__)
+    FractalShark::Log::LogLine(__FILE__, __LINE__)
         << "CPU MT solved=" << solved << " elapsed_s=" << seconds()
         << " cancelled=" << abort.GetStopCalculating();
     ASSERT_TRUE(solved && feature.IsRefined());
@@ -2855,7 +2846,7 @@ TEST(NewtonCheckpoint_FreshCpuReplay)
     }
     const bool identical = mpf_cmp(answer.Value.re, resumed.Value.re) == 0 &&
                            mpf_cmp(answer.Value.im, resumed.Value.im) == 0;
-    FractalSharkLog::LogLine(__FILE__, __LINE__)
+    FractalShark::Log::LogLine(__FILE__, __LINE__)
         << "Completed checkpoint resumed, identical coordinates=" << identical
         << " elapsed_s=" << seconds();
 
@@ -2871,7 +2862,7 @@ TEST(NewtonCheckpoint_FreshCpuReplay)
                                                  bits,
                                                  source.sqrRadius.backend(),
                                                  AbortMonitor::GetStopCalculatingGlobal);
-    FractalSharkLog::LogLine(__FILE__, __LINE__)
+    FractalShark::Log::LogLine(__FILE__, __LINE__)
         << "Independent common certificate verified="
         << (verdict == FractalShark::Newton::Certificate::Verified)
         << " cancelled=" << (verdict == FractalShark::Newton::Certificate::Cancelled)
@@ -2938,9 +2929,10 @@ SolveNewtonSeed(NRInnerLoopBackend requested)
     const auto bits = source.coord_prec;
     MPIRPrecision precision{bits};
     const bool gpu = FractalShark::Newton::IsGpu(requested);
-    const auto backend = gpu ? requested
-                             : FractalShark::Newton::SelectBackend(
-                                   source.period, bits, false, Environment::LogicalProcessorCount());
+    const auto backend =
+        gpu ? requested
+            : FractalShark::Newton::SelectBackend(
+                  source.period, bits, false, FractalShark::Platform::LogicalProcessorCount());
     ASSERT_EQ(FractalShark::Newton::IsGpu(backend), gpu);
     const FeatureFinder<uint64_t, HDRFloat<double>, PerturbExtras::Disable> finder;
     FeatureSummary feature{
@@ -2978,7 +2970,7 @@ SolveNewtonSeed(NRInnerLoopBackend requested)
     ASSERT_TRUE(completed.cand_re == source.cand_re && completed.cand_im == source.cand_im);
     ASSERT_TRUE(completed.sqrRadius == source.sqrRadius);
     WriteNewtonAnswer(directory / (gpu ? "gpu-answer.txt" : "cpu-answer.txt"), source, feature);
-    auto message = FractalSharkLog::LogLine(__FILE__, __LINE__);
+    auto message = FractalShark::Log::LogLine(__FILE__, __LINE__);
     message << (gpu ? "Fresh GPU" : "Fresh CPU") << " solve period=" << source.period << " bits=" << bits
             << " backend=" << static_cast<int>(backend) << " iteration=" << completed.iteration;
     if (!gpu)
@@ -3244,7 +3236,7 @@ TEST(NewtonCheckpoint_SeedWidth)
     proposal(ideal.Value, seed.Value, exact);
     const auto idealDistance = difference(ideal.Value, seed.Value);
     ASSERT_TRUE(norm <= source.sqrRadius);
-    FractalSharkLog::LogLine(__FILE__, __LINE__)
+    FractalShark::Log::LogLine(__FILE__, __LINE__)
         << "Wide CPU seed |F|^2 exponent=" << squared(exact.m_Z.Value)
         << " |D|^2 exponent=" << squared(exact.m_D.Value) << " |step|^2 exponent=" << idealDistance;
     for (const mp_bitcnt_t bits : {4000u, 4128u, 8192u, 16384u, 22293u, 22294u, 32768u, 43587u}) {
@@ -3588,19 +3580,9 @@ TEST(NewtonCertificate_MpirCenters) { CheckNewtonRefinementStudy(NRInnerLoopBack
 TEST(NewtonCertificate_EndpointReplay)
 {
     const auto &options = TestFramework::CurrentOptions();
-#ifdef _WIN32
-    size_t length{};
-    ASSERT_EQ(getenv_s(&length, nullptr, 0, "FS_NEWTON_ENDPOINTS"), 0);
-    if (!options.ExportCpuProofTraces || !length)
+    const auto folder = Platform::EnvironmentVariable("FS_NEWTON_ENDPOINTS").value_or("");
+    if (!options.ExportCpuProofTraces || folder.empty())
         return;
-    std::string folder(length, '\0');
-    ASSERT_EQ(getenv_s(&length, folder.data(), folder.size(), "FS_NEWTON_ENDPOINTS"), 0);
-    folder.resize(length - 1);
-#else
-    const char *folder = std::getenv("FS_NEWTON_ENDPOINTS");
-    if (!options.ExportCpuProofTraces || !folder)
-        return;
-#endif
     ASSERT_FALSE(options.OutputDirectory.empty());
     const auto output = std::filesystem::absolute(options.OutputDirectory);
     std::filesystem::create_directories(output);
@@ -3658,7 +3640,7 @@ TEST(FractalSharkLib_RecenterViewScreenHandlesDragPastLastRow)
     const HighPrecision expectedCenterX = oldView.XFromScreenToCalc(HighPrecision{192}, 800, 1);
     const HighPrecision expectedCenterY = oldView.YFromScreenToCalc(HighPrecision{800}, 800, 1);
 
-    ASSERT_TRUE(fractal.RecenterViewScreen(Environment::ScreenRect{184, 790, 200, 810}));
+    ASSERT_TRUE(fractal.RecenterViewScreen(FractalShark::Platform::ScreenRect{184, 790, 200, 810}));
     const HighPrecision centerX = (fractal.GetMinX() + fractal.GetMaxX()) / HighPrecision{2};
     const HighPrecision centerY = (fractal.GetMinY() + fractal.GetMaxY()) / HighPrecision{2};
     ASSERT_NEAR(static_cast<double>(centerX), static_cast<double>(expectedCenterX), 1e-12);
@@ -3676,7 +3658,7 @@ TEST(FractalSharkLib_RecenterViewScreenHandlesOffscreenAndReversedDrag)
     const PointZoomBBConverter oldView = fractal.GetPtz();
     const HighPrecision reversedCenterX = oldView.XFromScreenToCalc(HighPrecision{14}, 16, 1);
     const HighPrecision reversedCenterY = oldView.YFromScreenToCalc(HighPrecision{14}, 16, 1);
-    ASSERT_TRUE(fractal.RecenterViewScreen(Environment::ScreenRect{20, 20, 8, 8}));
+    ASSERT_TRUE(fractal.RecenterViewScreen(FractalShark::Platform::ScreenRect{20, 20, 8, 8}));
     ASSERT_NEAR(static_cast<double>((fractal.GetMinX() + fractal.GetMaxX()) / HighPrecision{2}),
                 static_cast<double>(reversedCenterX),
                 1e-12);
@@ -3687,7 +3669,7 @@ TEST(FractalSharkLib_RecenterViewScreenHandlesOffscreenAndReversedDrag)
     const PointZoomBBConverter currentView = fractal.GetPtz();
     const HighPrecision expectedCenterX = currentView.XFromScreenToCalc(HighPrecision{20}, 16, 1);
     const HighPrecision expectedCenterY = currentView.YFromScreenToCalc(HighPrecision{20}, 16, 1);
-    ASSERT_TRUE(fractal.RecenterViewScreen(Environment::ScreenRect{24, 24, 16, 16}));
+    ASSERT_TRUE(fractal.RecenterViewScreen(FractalShark::Platform::ScreenRect{24, 24, 16, 16}));
     const HighPrecision centerX = (fractal.GetMinX() + fractal.GetMaxX()) / HighPrecision{2};
     const HighPrecision centerY = (fractal.GetMinY() + fractal.GetMaxY()) / HighPrecision{2};
     ASSERT_NEAR(static_cast<double>(centerX), static_cast<double>(expectedCenterX), 1e-12);
@@ -5227,7 +5209,7 @@ TEST(RenderDetails_RetainedBufferLifetime)
 TEST(RenderDetails_WorkerFailureRetiresRequest)
 {
     // The fatal-exception handler intentionally traps an attached debugger.
-    if (Environment::IsDebuggerAttached())
+    if (FractalShark::Platform::IsDebuggerAttached())
         return;
     Fractal fractal(32, 32, nullptr, false, UINT64_MAX, true, GpuMode::Disabled);
     auto &pool = *fractal.GetRenderPool();
@@ -5318,3 +5300,5 @@ TEST(ReferenceOrbitView_NoReference)
     ASSERT_FALSE(fractal.OrbitViewRequested());
     ASSERT_FALSE(fractal.CanShowReferenceOrbit());
 }
+
+} // namespace FractalShark::Tests

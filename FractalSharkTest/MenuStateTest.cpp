@@ -15,6 +15,8 @@
 #include <span>
 #include <utility>
 
+namespace FractalShark::Tests {
+
 namespace {
 
 const FractalShark::Node *
@@ -280,3 +282,5 @@ TEST(ViewPresets_LoadViews33And34)
     ASSERT_TRUE(view34.minX < view34.maxX);
     ASSERT_TRUE(view34.minY < view34.maxY);
 }
+
+} // namespace FractalShark::Tests

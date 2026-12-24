@@ -11,7 +11,15 @@
 #include <array>
 #include <atomic>
 
+namespace FractalShark::Tests {
+class FractalSaveTestAccess;
+}
+
+namespace FractalShark {
+
 struct CalcContext;
+
+} // namespace FractalShark
 #include "CudaDblflt.h"
 #include "FeatureFinderMode.h"
 #include "HDRFloat.h"
@@ -28,7 +36,11 @@ struct CalcContext;
 #include "PngParallelSave.h"
 #include "Utilities.h"
 
+namespace FractalShark {
+
 class AbortMonitor;
+
+} // namespace FractalShark
 #include "LAParameters.h"
 
 #include "RefOrbitDetails.h"
@@ -37,6 +49,8 @@ class AbortMonitor;
 #include <filesystem>
 #include <future>
 #include <string>
+
+namespace FractalShark {
 
 template <typename IterType, class T, class SubType, PerturbExtras PExtras> class LAReference;
 
@@ -50,7 +64,7 @@ enum class GpuMode { Auto, Disabled };
 class Fractal {
 public:
     // TODO get rid of this junk:
-    friend class FractalSaveTestAccess;
+    friend class Tests::FractalSaveTestAccess;
     friend class BenchmarkData;
     friend class AutoZoomer;
     friend class RenderThreadPool;
@@ -80,7 +94,7 @@ public:
     // Offline sequences own their schedule and must not retain a copy of every
     // multi-million-digit view in the interactive Back history. Drain first.
     void SetOfflineView(const PointZoomBBConverter &ptz);
-    bool RecenterViewScreen(Environment::ScreenRect rect);
+    bool RecenterViewScreen(FractalShark::Platform::ScreenRect rect);
     bool CenterAtPoint(size_t x, size_t y);
     void ZoomAtCenter(double factor);
     void ZoomRecentered(size_t scrnX, size_t scrnY, double factor);
@@ -105,10 +119,7 @@ public:
 
     void View(size_t i, bool includeMsgBox = true);
     void SquareCurrentView();
-    void ApproachTarget();
     bool Back();
-
-    void FindInterestingLocation(Environment::ScreenRect *rect);
 
     template <typename IterType> void SetNumIterations(IterTypeFull num);
 
@@ -612,3 +623,5 @@ private:
     // Async render thread pool
     std::unique_ptr<RenderThreadPool> m_RenderPool;
 };
+
+} // namespace FractalShark

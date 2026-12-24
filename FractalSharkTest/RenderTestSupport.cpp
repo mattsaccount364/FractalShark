@@ -16,6 +16,8 @@
 #include <iterator>
 #include <vector>
 
+namespace FractalShark::Tests {
+
 namespace {
 std::string
 PathUtf8(const std::filesystem::path &path)
@@ -28,12 +30,8 @@ PathUtf8(const std::filesystem::path &path)
 std::string
 RenderTests::Profile()
 {
-#ifdef _WIN32
-    const std::string platform = "windows";
-#else
-    const std::string platform = "linux";
-#endif
-#if defined(_DEBUG) || (!defined(_WIN32) && !defined(NDEBUG))
+    const std::string platform = Platform::PlatformName();
+#if defined(_DEBUG) || !defined(NDEBUG)
     return platform + "-Debug";
 #else
     return platform + "-Release";
@@ -51,7 +49,7 @@ RenderTests::OutputDirectory()
         const auto stamp = std::chrono::system_clock::now().time_since_epoch().count();
         const auto result =
             root / Profile() /
-            (std::to_string(stamp) + "-" + std::to_string(Environment::CurrentProcessId()));
+            (std::to_string(stamp) + "-" + std::to_string(FractalShark::Platform::CurrentProcessId()));
         std::filesystem::create_directories(result);
         std::ofstream metadata(result / "provenance.txt");
         metadata << "profile=" << Profile() << "\nbuilt=" << __DATE__ << ' ' << __TIME__
@@ -171,3 +169,5 @@ RenderTests::SaveAndCheck(Fractal &fractal, std::string_view caseId)
     path += ".png";
     return CheckPng(caseId, path, width, height);
 }
+
+} // namespace FractalShark::Tests

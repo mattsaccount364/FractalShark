@@ -20,6 +20,8 @@
 #include <sstream>
 #include <thread>
 
+namespace FractalShark::Tests {
+
 namespace {
 class SaveDirectory {
 public:
@@ -27,9 +29,10 @@ public:
     SaveDirectory()
     {
         static std::atomic<unsigned> sequence{0};
-        Path = std::filesystem::temp_directory_path() /
-               ("fractalshark-transactions-" + std::to_string(Environment::CurrentProcessId()) + "-" +
-                std::to_string(sequence.fetch_add(1)));
+        Path =
+            std::filesystem::temp_directory_path() /
+            ("fractalshark-transactions-" + std::to_string(FractalShark::Platform::CurrentProcessId()) +
+             "-" + std::to_string(sequence.fetch_add(1)));
         std::filesystem::create_directory(Path);
     }
     ~SaveDirectory()
@@ -50,7 +53,7 @@ SaveResult
 WriteText(const std::filesystem::path &path, SaveOverwritePolicy overwrite, const std::string &text)
 {
     return SaveFileTransaction::Write(
-        Environment::FromFsPath(path), overwrite, [&](std::ostream &out) { out << text; });
+        FractalShark::Platform::FromFsPath(path), overwrite, [&](std::ostream &out) { out << text; });
 }
 } // namespace
 
@@ -108,6 +111,33 @@ TEST(PngSave_CompletionResultOutlivesFractal)
     }
     ASSERT_TRUE(std::filesystem::is_regular_file(output));
     ASSERT_TRUE(completion.get().Outcome == SaveOutcome::Written);
+}
+
+TEST(PngSave_BatchViewIndependentOfPreviousAspectRatio)
+{
+    // The first image used to be fitted to both the server's initial 4:3
+    // dimensions and the square output, while a resumed render only fit once.
+    SaveDirectory directory;
+    Fractal fractal{32, 24, nullptr, false, UINT64_MAX, true, GpuMode::Disabled};
+    RenderRequest request;
+    request.Width = 16;
+    request.Height = 16;
+    request.ViewSource = RenderRequest::ViewSourceKind::Direct;
+    request.CenterX = HighPrecision("-0.5");
+    request.CenterY = HighPrecision("0");
+    request.Zoom = HighPrecision("1");
+    request.Iterations = 64;
+    request.Algorithm = GetRenderAlgorithmTupleEntry(RenderAlgorithmEnum::Cpu64);
+    std::string error;
+    const auto first = directory.Path / "first.png";
+    const auto second = directory.Path / "second.png";
+    request.OutPngBasename = first.wstring();
+    ASSERT_EQ(RenderToPng(request, fractal, &error), 0);
+    const auto left = fractal.GetMinX();
+    request.OutPngBasename = second.wstring();
+    ASSERT_EQ(RenderToPng(request, fractal, &error), 0);
+    ASSERT_TRUE(left == fractal.GetMinX());
+    ASSERT_TRUE(ReadBytes(first) == ReadBytes(second));
 }
 
 TEST(PngSave_RenderToPngChecksWaitAndExposesBackgroundResults)
@@ -171,7 +201,7 @@ TEST(PngSave_AtomicPublicationAcrossPools)
     const auto submit = [&](FractalSaveThreadPool &pool, std::string payload, SaveResult &result) {
         pool.Submit([&, payload = std::move(payload)] {
             return FractalSaveThreadPool::Task([&, payload] {
-                result = SaveFileTransaction::Write(Environment::FromFsPath(path),
+                result = SaveFileTransaction::Write(FractalShark::Platform::FromFsPath(path),
                                                     SaveOverwritePolicy::SkipExisting,
                                                     [&](std::ostream &out) {
                                                         out << payload;
@@ -199,18 +229,20 @@ TEST(PngSave_AtomicPublicationAcrossPools)
 TEST(PngSave_ReplacementVisibilityAndUnicode)
 {
     SaveDirectory directory;
-    const auto path = directory.Path / Environment::ToFsPath(L"image-\u03bb-\u65e5.png");
+    const auto path = directory.Path / FractalShark::Platform::ToFsPath(L"image-\u03bb-\u65e5.png");
     ASSERT_TRUE(WriteText(path, SaveOverwritePolicy::SkipExisting, "old").Succeeded());
     ASSERT_TRUE(WriteText(path, SaveOverwritePolicy::SkipExisting, "skipped").Outcome ==
                 SaveOutcome::SkippedExisting);
     const auto result = SaveFileTransaction::Write(
-        Environment::FromFsPath(path), SaveOverwritePolicy::ReplaceExisting, [&](std::ostream &out) {
+        FractalShark::Platform::FromFsPath(path),
+        SaveOverwritePolicy::ReplaceExisting,
+        [&](std::ostream &out) {
             out << "new";
             ASSERT_TRUE(ReadBytes(path) == std::vector<unsigned char>({'o', 'l', 'd'}));
         });
     ASSERT_TRUE(result.Outcome == SaveOutcome::Written);
     ASSERT_TRUE(ReadBytes(path) == std::vector<unsigned char>({'n', 'e', 'w'}));
-    ASSERT_TRUE(result.OutputPath == Environment::FromFsPath(path));
+    ASSERT_TRUE(result.OutputPath == FractalShark::Platform::FromFsPath(path));
 }
 
 TEST(PngSave_PartialWriteAndCloseFailuresPreserveDestination)
@@ -219,16 +251,19 @@ TEST(PngSave_PartialWriteAndCloseFailuresPreserveDestination)
     const auto path = directory.Path / "retained.png";
     ASSERT_TRUE(WriteText(path, SaveOverwritePolicy::SkipExisting, "original").Succeeded());
     for (bool closeEarly : {false, true}) {
-        const auto result = SaveFileTransaction::Write(
-            Environment::FromFsPath(path), SaveOverwritePolicy::ReplaceExisting, [&](std::ostream &out) {
-                out << "partial";
-                if (closeEarly) {
-                    // Force the transaction's close to fail with an already-closed filebuf.
-                    dynamic_cast<std::ofstream &>(out).close();
-                } else {
-                    out.setstate(std::ios::badbit);
-                }
-            });
+        const auto result =
+            SaveFileTransaction::Write(FractalShark::Platform::FromFsPath(path),
+                                       SaveOverwritePolicy::ReplaceExisting,
+                                       [&](std::ostream &out) {
+                                           out << "partial";
+                                           if (closeEarly) {
+                                               // Force the transaction's close to fail with an
+                                               // already-closed filebuf.
+                                               dynamic_cast<std::ofstream &>(out).close();
+                                           } else {
+                                               out.setstate(std::ios::badbit);
+                                           }
+                                       });
         ASSERT_TRUE(result.Outcome == SaveOutcome::Failed);
         ASSERT_TRUE(result.ErrorCode != 0);
         ASSERT_TRUE(result.Diagnostic.find(closeEarly ? "close" : "write") != std::string::npos);
@@ -353,7 +388,7 @@ TEST(PngSave_CpuTypedSamplesAndBitstreamsMatchIndependentOracle)
                 const auto path = directory.Path / "typed.png";
                 PngParallelSave save(PngParallelSave::Type::PngImg,
                                      PngParallelSave::EncoderBackend::Cpu,
-                                     Environment::FromFsPath(path),
+                                     FractalShark::Platform::FromFsPath(path),
                                      SaveOverwritePolicy::ReplaceExisting,
                                      iterations,
                                      true,
@@ -428,3 +463,5 @@ TEST(PngSave_UnnamedJobsAdvanceOnAtomicCollision)
     ASSERT_TRUE(std::filesystem::is_regular_file("output00003.txt"));
     ASSERT_TRUE(ReadBytes("output00002.txt") == ReadBytes("output00003.txt"));
 }
+
+} // namespace FractalShark::Tests

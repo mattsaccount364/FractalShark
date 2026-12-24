@@ -1,5 +1,7 @@
 #pragma once
 
+namespace FractalShark {
+
 template <class HDRFloatType> struct SharedMemStruct {
     using GPUBLA_TYPE = BLA<HDRFloatType>;
     const GPUBLA_TYPE *__restrict__ altB[32];
@@ -426,3 +428,5 @@ mandel_1xHDR_float_perturb_bla(
 
     OutputIterMatrix[idx] = iter;
 }
+
+} // namespace FractalShark

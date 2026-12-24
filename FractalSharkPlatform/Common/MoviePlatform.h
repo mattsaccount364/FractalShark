@@ -5,7 +5,28 @@
 #include <string>
 #include <string_view>
 
-namespace Environment {
+namespace FractalShark::Platform {
+
+// NVENC owns the registration, the surface owns the OS event. Unregister before
+// destroying the surface. On synchronous backends a default event has a null handle.
+class MovieCompletionEvent {
+public:
+    MovieCompletionEvent() = default;
+    ~MovieCompletionEvent();
+    MovieCompletionEvent(const MovieCompletionEvent &) = delete;
+    MovieCompletionEvent &operator=(const MovieCompletionEvent &) = delete;
+    static bool Supported() noexcept;
+    void Create();
+    void Wait() const;
+    void *
+    Handle() const noexcept
+    {
+        return m_Handle;
+    }
+
+private:
+    void *m_Handle = nullptr;
+};
 
 enum class MovieDriver { Cuda, Nvenc };
 
@@ -58,4 +79,4 @@ private:
     std::unique_ptr<Impl> m_Impl;
 };
 
-} // namespace Environment
+} // namespace FractalShark::Platform

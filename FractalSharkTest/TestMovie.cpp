@@ -5,6 +5,7 @@
 #include "FractalSharkCli/MovieRunner.h"
 #include "FractalSharkCli/MovieVideo.h"
 #include "MovieCommandExport.h"
+#include "MovieTestDirectory.h"
 #include "ScopedMpir.h"
 #include "TestFramework.h"
 #include "WPngImage/lodepng.h"
@@ -21,39 +22,9 @@
 #include <sstream>
 #include <thread>
 
-namespace {
-class MovieTestDirectory {
-public:
-    MovieTestDirectory() : m_Previous(std::filesystem::current_path())
-    {
-        static std::atomic<unsigned> sequence{0};
-        Path = std::filesystem::temp_directory_path() /
-               ("fractalshark movie-" + std::to_string(Environment::CurrentProcessId()) + "-" +
-                std::to_string(sequence.fetch_add(1)));
-        std::filesystem::create_directories(Path);
-    }
-    ~MovieTestDirectory()
-    {
-        std::filesystem::current_path(m_Previous);
-        std::error_code ignored;
-        std::filesystem::remove_all(Path, ignored);
-    }
-    std::filesystem::path
-    Config(const std::string &extra)
-    {
-        const auto path = Path / "input.ini";
-        FractalSharkCli::WriteMovieText(
-            path,
-            "[movie]\ncenter-x=-0.75\ncenter-y=0.1\nzoom=16\nzoom-per-frame=2\n"
-            "iterations=64\nwidth=16\nheight=16\n" +
-                extra);
-        return path;
-    }
-    std::filesystem::path Path;
+namespace FractalShark::Tests {
 
-private:
-    std::filesystem::path m_Previous;
-};
+namespace {
 void
 WriteFrame(const std::filesystem::path &path, unsigned width, unsigned height, uint64_t index)
 {
@@ -73,11 +44,11 @@ WriteFrame(const std::filesystem::path &path, unsigned width, unsigned height, u
     output.close();
     ASSERT_TRUE(static_cast<bool>(output));
 }
-FractalSharkCli::MovieRenderSettings
-Settings(const FractalSharkCli::MovieConfig &config)
+FractalShark::Cli::MovieRenderSettings
+Settings(const FractalShark::Cli::MovieConfig &config)
 {
     HighPrecision::defaultPrecisionInBits(1024);
-    FractalSharkCli::MovieRenderSettings settings;
+    FractalShark::Cli::MovieRenderSettings settings;
     settings.Request.CenterX = HighPrecision(config.Values.at("center-x"));
     settings.Request.CenterY = HighPrecision(config.Values.at("center-y"));
     settings.Request.Zoom = HighPrecision(config.Values.at("zoom"));
@@ -134,8 +105,8 @@ TEST(MovieExport_CapturesViewAndDefaultsIndependentlyOfPalette)
     const auto output = FractalShark::BuildMovieCommandExport(
         directory.Path / "target.ini", "cli", FractalShark::MovieCommandShell::Posix);
     FractalShark::SaveMovieConfiguration(output, configuration);
-    const auto config = FractalSharkCli::MovieConfig::Load(output.ConfigurationPath);
-    CheckGeneratedMovieComments(FractalSharkCli::ReadMovieText(output.ConfigurationPath));
+    const auto config = FractalShark::Cli::MovieConfig::Load(output.ConfigurationPath);
+    CheckGeneratedMovieComments(FractalShark::Cli::ReadMovieText(output.ConfigurationPath));
     ASSERT_EQ(config.Values.at("center-x"), fractal.GetPtz().GetPtX().str());
     ASSERT_EQ(config.Values.at("center-y"), fractal.GetPtz().GetPtY().str());
     ASSERT_TRUE(HighPrecision(config.Values.at("zoom")) == fractal.GetPtz().GetZoomFactor());
@@ -180,7 +151,7 @@ TEST(MovieExport_CapturesViewAndDefaultsIndependentlyOfPalette)
     ASSERT_TRUE(output.Command.find("--ffmpeg") == std::string::npos);
     ASSERT_THROWS(FractalShark::SaveMovieConfiguration(output, "replacement"),
                   FractalSharkSeriousException);
-    ASSERT_TRUE(FractalSharkCli::ReadMovieText(output.ConfigurationPath).starts_with(configuration));
+    ASSERT_TRUE(FractalShark::Cli::ReadMovieText(output.ConfigurationPath).starts_with(configuration));
     ASSERT_EQ(std::distance(std::filesystem::directory_iterator(directory.Path),
                             std::filesystem::directory_iterator()),
               1);
@@ -211,7 +182,7 @@ TEST(MovieExport_PreservesCoordinatesBeyondCommandLineLimits)
         directory.Path / "deep.ini", "cli", FractalShark::MovieCommandShell::PowerShell);
     const auto configuration = FractalShark::CaptureMovieConfiguration(fractal);
     FractalShark::SaveMovieConfiguration(output, configuration);
-    const auto config = FractalSharkCli::MovieConfig::Load(output.ConfigurationPath);
+    const auto config = FractalShark::Cli::MovieConfig::Load(output.ConfigurationPath);
     ASSERT_TRUE(config.Values.at("center-x").size() > 32768);
     ASSERT_EQ(config.Values.at("center-x"), fractal.GetPtz().GetPtX().str());
     const auto &zoom = config.Values.at("zoom");
@@ -257,24 +228,24 @@ TEST(MovieExport_QuotesBothShellsAndRejectsMultilinePaths)
 TEST(MovieExport_DiscoversInstalledAndCMakeCliPaths)
 {
     MovieTestDirectory directory;
-    const auto gui = directory.Path / "FractalSharkGuiLinux" / "FractalSharkGuiLinux";
+    const auto gui = directory.Path / "FractalSharkLinux" / "FractalShark";
     std::filesystem::create_directory(gui.parent_path());
     ASSERT_FALSE(FractalShark::FindMovieCliExecutable(gui, FractalShark::MovieCommandShell::Posix));
     const auto target = directory.Path / "FractalSharkCli" / "FractalSharkCli";
     std::filesystem::create_directory(target.parent_path());
-    FractalSharkCli::WriteMovieText(target, "executable fixture");
+    FractalShark::Cli::WriteMovieText(target, "executable fixture");
     const auto cmakeCli =
         FractalShark::FindMovieCliExecutable(gui, FractalShark::MovieCommandShell::Posix);
     ASSERT_TRUE(cmakeCli.has_value());
     ASSERT_EQ(*cmakeCli, target);
     const auto sibling = gui.parent_path() / "FractalSharkCli.exe";
-    FractalSharkCli::WriteMovieText(sibling, "executable fixture");
+    FractalShark::Cli::WriteMovieText(sibling, "executable fixture");
     const auto installedCli =
         FractalShark::FindMovieCliExecutable(gui, FractalShark::MovieCommandShell::PowerShell);
     ASSERT_TRUE(installedCli.has_value());
     ASSERT_EQ(*installedCli, sibling);
-    ASSERT_TRUE(Environment::ExecutablePath().is_absolute());
-    ASSERT_TRUE(std::filesystem::is_regular_file(Environment::ExecutablePath()));
+    ASSERT_TRUE(FractalShark::Platform::ExecutablePath().is_absolute());
+    ASSERT_TRUE(std::filesystem::is_regular_file(FractalShark::Platform::ExecutablePath()));
 }
 
 TEST(MovieExport_ValidatesTargetsAndReportsPublicationFailure)
@@ -323,7 +294,7 @@ TEST(MovieExport_RendersAndResumesFromExportedConfiguration)
     const auto output = FractalShark::BuildMovieCommandExport(
         directory.Path / "target.ini", "cli", FractalShark::MovieCommandShell::Posix);
     FractalShark::SaveMovieConfiguration(output, configuration);
-    configuration = FractalSharkCli::ReadMovieText(output.ConfigurationPath);
+    configuration = FractalShark::Cli::ReadMovieText(output.ConfigurationPath);
     const auto profile = configuration.find("\nvideo-profile=hevc-high\n");
     ASSERT_TRUE(profile != std::string::npos);
     configuration.replace(
@@ -338,65 +309,28 @@ TEST(MovieExport_RendersAndResumesFromExportedConfiguration)
         ASSERT_TRUE(setting != std::string::npos);
         configuration.insert(setting + 1, "# ");
     }
-    FractalSharkCli::WriteMovieText(output.ConfigurationPath, configuration);
+    FractalShark::Cli::WriteMovieText(output.ConfigurationPath, configuration);
     ASSERT_EQ(
-        FractalSharkCli::RunMovie(output.JobDirectory, {}, GpuMode::Disabled, UINT64_MAX, Settings), 0);
+        FractalShark::Cli::RunMovie(output.JobDirectory, {}, GpuMode::Disabled, UINT64_MAX, Settings),
+        0);
     ASSERT_EQ(
-        FractalSharkCli::RunMovie(output.JobDirectory, {}, GpuMode::Disabled, UINT64_MAX, Settings), 0);
-    FractalSharkCli::MovieJob job(output.JobDirectory, {});
+        FractalShark::Cli::RunMovie(output.JobDirectory, {}, GpuMode::Disabled, UINT64_MAX, Settings),
+        0);
+    FractalShark::Cli::MovieJob job(output.JobDirectory, {});
     ASSERT_EQ(job.Config().Values.at("wide-iterations"), "64");
     ASSERT_EQ(job.Remaining(), 0u);
     ASSERT_TRUE(std::filesystem::exists(job.FramePath(0)));
     ASSERT_FALSE(job.Config().Values.contains("palette-map"));
 }
 
-#ifndef _WIN32
-TEST(MovieExport_ClipboardFailuresPreserveManualCopyRecovery)
-{
-    struct ClipboardRegistration {
-        bool Throw = false;
-        bool Accept = false;
-        std::string Text;
-
-        static bool
-        Set(void *context, std::string_view text)
-        {
-            auto &registration = *static_cast<ClipboardRegistration *>(context);
-            if (registration.Throw) {
-                throw FractalSharkSeriousException("Simulated clipboard ownership failure");
-            }
-            registration.Text = text;
-            return registration.Accept;
-        }
-        ClipboardRegistration() { Environment::RegisterClipboardTextSetter(Set, this); }
-        ~ClipboardRegistration() { Environment::UnregisterClipboardTextSetter(Set, this); }
-    } clipboard;
-    MovieTestDirectory directory;
-    const auto output = FractalShark::BuildMovieCommandExport(
-        directory.Path / "clipboard.ini", "cli", FractalShark::MovieCommandShell::Posix);
-    const std::string configuration =
-        "[movie]\ncenter-x=0\ncenter-y=0\nzoom=1\nzoom-per-frame=1.01\niterations=64\n";
-    FractalShark::SaveMovieConfiguration(output, configuration);
-    const auto saved = FractalSharkCli::ReadMovieText(output.ConfigurationPath);
-    ASSERT_FALSE(FractalShark::CopyMovieCommandToClipboard(output));
-    clipboard.Throw = true;
-    ASSERT_FALSE(FractalShark::CopyMovieCommandToClipboard(output));
-    ASSERT_EQ(FractalSharkCli::ReadMovieText(output.ConfigurationPath), saved);
-    clipboard.Throw = false;
-    clipboard.Accept = true;
-    ASSERT_TRUE(FractalShark::CopyMovieCommandToClipboard(output));
-    ASSERT_EQ(clipboard.Text, output.Command);
-}
-#endif
-
 TEST(MovieConfig_ResolvesHevcPlaybackBudget)
 {
     MovieTestDirectory directory;
     const auto ini = directory.Path / "playback.ini";
     const auto load = [&](const std::string &options) {
-        FractalSharkCli::WriteMovieText(
+        FractalShark::Cli::WriteMovieText(
             ini, "[movie]\ncenter-x=0\ncenter-y=0\nzoom=1\niterations=64\n" + options);
-        return FractalSharkCli::MovieConfig::Load(ini);
+        return FractalShark::Cli::MovieConfig::Load(ini);
     };
     const auto high = load("width=5120\nheight=2160\n");
     ASSERT_EQ(high.Values.at("zoom-per-frame"), "1.02");
@@ -438,10 +372,118 @@ TEST(MovieConfig_ResolvesHevcPlaybackBudget)
     ASSERT_THROWS(load("video-qp=16\n"), FractalSharkSeriousException);
 }
 
+TEST(MoviePath_OrderedZoomPanHoldAndReverse)
+{
+    MovieTestDirectory directory;
+    const auto ini = directory.Path / "path.ini";
+    Cli::WriteMovieText(ini, R"([movie]
+zoom-per-frame=2
+video-profile=png-only
+[keyframe wide]
+center-x=0
+center-y=-1
+zoom=1
+iterations=20
+[keyframe deep]
+center-x=3
+center-y=2
+zoom=4
+iterations=60
+[keyframe pan]
+center-x=-1
+center-y=0
+zoom=4
+iterations=30
+frames=2
+[keyframe hold]
+center-x=-1
+center-y=0
+zoom=4
+iterations=30
+frames=3
+[keyframe back]
+center-x=2
+center-y=0
+zoom=1
+iterations=10
+)");
+    const Cli::MoviePath path(Cli::MovieConfig::Load(ini));
+    ASSERT_EQ(path.FrameCount(), 10u);
+    ASSERT_NEAR(static_cast<double>(path.ViewAt(1).Zoom), 2, 1e-12);
+    ASSERT_NEAR(static_cast<double>(path.ViewAt(1).X), 2, 1e-12);
+    ASSERT_NEAR(static_cast<double>(path.ViewAt(1).Y), 1, 1e-12);
+    ASSERT_EQ(path.IterationsAt(1), 40u);
+    ASSERT_EQ(path.IterationsAt(3), 45u);
+    ASSERT_NEAR(static_cast<double>(path.ViewAt(2).X), 3, 0);
+    ASSERT_NEAR(static_cast<double>(path.ViewAt(3).X), 1, 0);
+    for (uint64_t index = 4; index <= 7; ++index)
+        ASSERT_NEAR(static_cast<double>(path.ViewAt(index).X), -1, 0);
+    ASSERT_NEAR(static_cast<double>(path.ViewAt(8).X), 0, 1e-12);
+    ASSERT_NEAR(static_cast<double>(path.ViewAt(9).X), 2, 0);
+    ASSERT_THROWS(path.ViewAt(10), FractalSharkSeriousException);
+}
+
+TEST(MoviePath_SavedLocationsFrozenOnResume)
+{
+    MovieTestDirectory directory;
+    const auto ini = directory.Path / "input.ini";
+    const auto rows = directory.Path / "locations.txt";
+    const auto job = directory.Path / "job";
+    Cli::WriteMovieText(rows, "16 16 -2 -2 2 2 32 1 \n16 16 -1 -1 1 1 64 1 deep\n");
+    Cli::WriteMovieText(
+        ini,
+        "[movie]\nvideo-profile=png-only\nwidth=16\nheight=16\n"
+        "[keyframe start]\nlocations=locations.txt\nlocation-index=0\n"
+        "[keyframe end]\nlocations=locations.txt\nlocation-index=1\nframes=2\niterations=80\n");
+    const auto settings = [](const Cli::MovieConfig &config) {
+        auto target = config;
+        target.Values["center-x"] = target.Keyframes.front().X;
+        target.Values["center-y"] = target.Keyframes.front().Y;
+        target.Values["zoom"] = target.Keyframes.front().Zoom;
+        return Settings(target);
+    };
+    ASSERT_EQ(Cli::RunMovie(job, ini, GpuMode::Disabled, UINT64_MAX, settings), 0);
+    Cli::WriteMovieText(rows, "16 16 -2 -2 2 2 99 1 changed\n");
+    {
+        Cli::MovieJob state(job, {});
+        ASSERT_EQ(state.FrameCount(), 3u);
+        ASSERT_FALSE(Cli::ReadMovieText(job / "movie.ini").contains("locations="));
+        const Cli::MoviePath path(state.Config());
+        ASSERT_EQ(path.IterationsAt(0), 32u);
+        ASSERT_EQ(path.IterationsAt(2), 80u);
+        ASSERT_NEAR(static_cast<double>(path.ViewAt(2).Zoom), 2, 0);
+        std::filesystem::remove(state.FramePath(1));
+    }
+    ASSERT_EQ(Cli::RunMovie(job, {}, GpuMode::Disabled, UINT64_MAX, settings), 0);
+    Cli::MovieJob resumed(job, {});
+    ASSERT_TRUE(std::filesystem::is_regular_file(resumed.FramePath(1)));
+}
+
+TEST(MoviePath_RejectsAmbiguityAndPreservesDeepEndpoints)
+{
+    MovieTestDirectory directory;
+    const auto ini = directory.Path / "path.ini";
+    const std::string first = "[keyframe a]\ncenter-x=0\ncenter-y=0\nzoom=1\niterations=4\n";
+    const auto load = [&](const std::string &suffix) {
+        Cli::WriteMovieText(ini, "[movie]\n" + first + suffix);
+        return Cli::MovieConfig::Load(ini);
+    };
+    ASSERT_THROWS(load("frames=1\n"), FractalSharkSeriousException);
+    ASSERT_THROWS(load(first), FractalSharkSeriousException);
+    ASSERT_THROWS(load("locations=other.txt\n"), FractalSharkSeriousException);
+    ASSERT_THROWS(load("[keyframe b]\nzoom=16\n"), FractalSharkSeriousException);
+    const std::string last = "[keyframe b]\ncenter-x=1\ncenter-y=0\nzoom=1e10000\niterations=8\n";
+    ASSERT_THROWS(load(last + "frames=0\n"), FractalSharkSeriousException);
+    ASSERT_THROWS(load(last + "frames=2147483647\n"), FractalSharkSeriousException);
+    const Cli::MoviePath path(load(last + "frames=2\n"));
+    ASSERT_NEAR(Cli::MovieSchedule::Log2(path.ViewAt(1).Zoom), 5000 * std::log2(10.0), 1e-8);
+    ASSERT_NEAR(static_cast<double>(path.ViewAt(2).X), 1, 0);
+}
+
 TEST(MovieSchedule_EndpointsCurveAndHugeExponents)
 {
     HighPrecision::defaultPrecisionInBits(1024);
-    FractalSharkCli::MovieSchedule schedule(HighPrecision("16"), "2", 10, 110, 2, 4, true);
+    FractalShark::Cli::MovieSchedule schedule(HighPrecision("16"), "2", 10, 110, 2, 4, true);
     ASSERT_EQ(schedule.FrameCount(), 5u);
     ASSERT_NEAR(static_cast<double>(schedule.ZoomAt(4)), 16, 0);
     ASSERT_NEAR(static_cast<double>(schedule.ZoomAt(0)), 1, 0);
@@ -449,7 +491,7 @@ TEST(MovieSchedule_EndpointsCurveAndHugeExponents)
     ASSERT_EQ(schedule.IterationsAt(2), 30u);
     ASSERT_EQ(schedule.IterationsAt(1), 20u);
     ASSERT_EQ(schedule.IterationsAt(0), 10u);
-    FractalSharkCli::MovieSchedule partial(HighPrecision("15"), "2", 10, 100, 2, 8, true);
+    FractalShark::Cli::MovieSchedule partial(HighPrecision("15"), "2", 10, 100, 2, 8, true);
     ASSERT_EQ(partial.FrameCount(), 5u);
     ASSERT_NEAR(static_cast<double>(partial.ZoomAt(4)), 15, 0);
     ASSERT_NEAR(static_cast<double>(partial.ZoomAt(3)), 8, 0);
@@ -457,22 +499,22 @@ TEST(MovieSchedule_EndpointsCurveAndHugeExponents)
     HighPrecision huge{HighPrecision::SetPrecision::True, 256};
     mpf_set_ui(huge.backend(), 1);
     mpf_mul_2exp(huge.backend(), huge.backend(), 10'000'000);
-    FractalSharkCli::MovieSchedule deep(huge, "2", 10, 1000, 30, 8, false);
+    FractalShark::Cli::MovieSchedule deep(huge, "2", 10, 1000, 30, 8, false);
     ASSERT_EQ(deep.FrameCount(), 10'000'001u);
-    ASSERT_NEAR(FractalSharkCli::MovieSchedule::Log2(deep.ZoomAt(1)), 9'999'999, 1e-8L);
+    ASSERT_NEAR(FractalShark::Cli::MovieSchedule::Log2(deep.ZoomAt(1)), 9'999'999, 1e-8L);
     ASSERT_EQ(deep.IterationsAt(10'000'000), 10u);
     ASSERT_EQ(deep.IterationsAt(0), 1000u);
-    ASSERT_THROWS(FractalSharkCli::MovieSchedule(
+    ASSERT_THROWS(FractalShark::Cli::MovieSchedule(
                       HighPrecision("16"), "1.00000000000000000001", 10, 100, 2, 8, false),
                   FractalSharkSeriousException);
-    FractalSharkCli::MovieSchedule single(HighPrecision("1"), "2", 10, 100, 30, 8, false);
+    FractalShark::Cli::MovieSchedule single(HighPrecision("1"), "2", 10, 100, 30, 8, false);
     ASSERT_EQ(single.FrameCount(), 1u);
     ASSERT_EQ(single.IterationsAt(0), 100u);
-    FractalSharkCli::MovieSchedule nearOne(
+    FractalShark::Cli::MovieSchedule nearOne(
         HighPrecision("1.00000000000000000001"), "1.000000000000000000001", 10, 100, 0, 8, false);
     ASSERT_EQ(nearOne.FrameCount(), 11u);
     ASSERT_TRUE(nearOne.DepthAt(0) > 0);
-    FractalSharkCli::MovieSchedule steep(
+    FractalShark::Cli::MovieSchedule steep(
         HighPrecision("16"), "2", 10, 100, 2, std::numeric_limits<double>::max(), false);
     ASSERT_TRUE(steep.IterationsAt(1) >= steep.IterationsAt(3));
 }
@@ -481,11 +523,11 @@ TEST(MovieJob_RejectsUnsupportedFrameCounts)
 {
     MovieTestDirectory directory;
     const auto config = directory.Config("video-gop-frames=3000\n");
-    FractalSharkCli::MovieJob job(directory.Path / "job", config);
+    FractalShark::Cli::MovieJob job(directory.Path / "job", config);
     ASSERT_THROWS(
         job.InitializeProgress(static_cast<uint64_t>(std::numeric_limits<int>::max()) + 1, true, 0),
         FractalSharkSeriousException);
-    const auto state = FractalSharkCli::ReadMovieText(job.Directory() / "movie-state.ini");
+    const auto state = FractalShark::Cli::ReadMovieText(job.Directory() / "movie-state.ini");
     ASSERT_TRUE(state.find("\ntotal-frames=0\n") != std::string::npos);
     ASSERT_TRUE(state.find("\npercent-complete=unknown\n") != std::string::npos);
     job.InitializeProgress(10001, true, 0);
@@ -493,7 +535,7 @@ TEST(MovieJob_RejectsUnsupportedFrameCounts)
     ASSERT_EQ(job.FramePath(8999).parent_path().filename().string(), "chunk_0000000002");
     ASSERT_EQ(job.FramePath(9000).parent_path().filename().string(), "chunk_0000000003");
     ASSERT_THROWS(
-        FractalSharkCli::MovieSchedule(HighPrecision("16"), "1.000000001", 10, 100, 2, 8, false),
+        FractalShark::Cli::MovieSchedule(HighPrecision("16"), "1.000000001", 10, 100, 2, 8, false),
         FractalSharkSeriousException);
 }
 
@@ -502,14 +544,14 @@ TEST(MoviePng_Rgb16RoundingAndDimensionValidation)
     MovieTestDirectory directory;
     const auto path = directory.Path / "frame.png";
     WriteFrame(path, 16, 16, 7);
-    const auto pixels = FractalSharkCli::ReadMovieRgb8(path, 16, 16);
+    const auto pixels = FractalShark::Cli::ReadMovieRgb8(path, 16, 16);
     for (size_t i = 0; i < pixels.size(); ++i) {
         const auto value = (i * 419 + 7 * 977) & 65535;
         ASSERT_EQ(pixels[i], (value + 128) / 257);
     }
-    ASSERT_THROWS(FractalSharkCli::ReadMovieRgb8(path, 8, 32), FractalSharkSeriousException);
-    FractalSharkCli::WriteMovieText(path, "broken png");
-    ASSERT_THROWS(FractalSharkCli::ReadMovieRgb8(path, 16, 16), FractalSharkSeriousException);
+    ASSERT_THROWS(FractalShark::Cli::ReadMovieRgb8(path, 8, 32), FractalSharkSeriousException);
+    FractalShark::Cli::WriteMovieText(path, "broken png");
+    ASSERT_THROWS(FractalShark::Cli::ReadMovieRgb8(path, 16, 16), FractalSharkSeriousException);
 }
 
 TEST(MovieRunner_CreateResumeAndRecoverMissingFrame)
@@ -517,45 +559,45 @@ TEST(MovieRunner_CreateResumeAndRecoverMissingFrame)
     MovieTestDirectory directory;
     const auto config = directory.Config("video-gop-frames=2\nvideo-profile=png-only\n");
     const auto job = directory.Path / "job";
-    ASSERT_EQ(FractalSharkCli::RunMovie(job, config, GpuMode::Disabled, UINT64_MAX, Settings), 0);
+    ASSERT_EQ(FractalShark::Cli::RunMovie(job, config, GpuMode::Disabled, UINT64_MAX, Settings), 0);
     std::filesystem::path frame;
     {
-        FractalSharkCli::MovieJob state(job, {});
+        FractalShark::Cli::MovieJob state(job, {});
         state.InitializeProgress(5, true, 0);
         ASSERT_EQ(state.Remaining(), 0u);
         ASSERT_EQ(state.Config().Values.at("video-profile"), "png-only");
         frame = state.FramePath(3);
         std::filesystem::remove(frame);
     }
-    ASSERT_EQ(FractalSharkCli::RunMovie(job, {}, GpuMode::Disabled, UINT64_MAX, Settings), 0);
+    ASSERT_EQ(FractalShark::Cli::RunMovie(job, {}, GpuMode::Disabled, UINT64_MAX, Settings), 0);
     ASSERT_TRUE(std::filesystem::exists(frame));
     // Recover a malformed orphan after rewinding the newest progress record.
     {
-        FractalSharkCli::MovieJob state(job, {});
+        FractalShark::Cli::MovieJob state(job, {});
         state.InitializeProgress(5, true, 0);
         state.Rewind(3);
-        FractalSharkCli::WriteMovieText(state.FramePath(3), "incomplete PNG");
+        FractalShark::Cli::WriteMovieText(state.FramePath(3), "incomplete PNG");
     }
-    ASSERT_EQ(FractalSharkCli::RunMovie(job, config, GpuMode::Disabled, UINT64_MAX, Settings), 0);
+    ASSERT_EQ(FractalShark::Cli::RunMovie(job, config, GpuMode::Disabled, UINT64_MAX, Settings), 0);
 }
 
 TEST(MovieRunner_NativeReferenceReuseAfterRestart)
 {
     MovieTestDirectory directory;
     const auto config = directory.Config("video-gop-frames=2\nvideo-profile=png-only\n");
-    auto contents = FractalSharkCli::ReadMovieText(config);
+    auto contents = FractalShark::Cli::ReadMovieText(config);
     contents.replace(contents.find("zoom=16"), 7, "zoom=1e40");
     contents.replace(contents.find("zoom-per-frame=2"), 16, "zoom-per-frame=1e20");
-    FractalSharkCli::WriteMovieText(config, contents);
+    FractalShark::Cli::WriteMovieText(config, contents);
     const auto job = directory.Path / "job";
-    const auto referenceSettings = [](const FractalSharkCli::MovieConfig &settings) {
+    const auto referenceSettings = [](const FractalShark::Cli::MovieConfig &settings) {
         auto result = Settings(settings);
         result.Request.Algorithm =
             GetRenderAlgorithmTupleEntry(RenderAlgorithmEnum::Cpu64PerturbedBLAV2HDR);
         result.Request.Perturbation = RefOrbitCalc::PerturbationAlg::ST;
         return result;
     };
-    ASSERT_EQ(FractalSharkCli::RunMovie(job, config, GpuMode::Disabled, UINT64_MAX, referenceSettings),
+    ASSERT_EQ(FractalShark::Cli::RunMovie(job, config, GpuMode::Disabled, UINT64_MAX, referenceSettings),
               0);
     const auto countMetadata = [&] {
         size_t count = 0;
@@ -569,7 +611,7 @@ TEST(MovieRunner_NativeReferenceReuseAfterRestart)
     std::string damagedMetadata;
     for (const auto &entry : std::filesystem::directory_iterator(job)) {
         if (entry.path().extension() == ".met") {
-            damagedMetadata = FractalSharkCli::ReadMovieText(entry.path());
+            damagedMetadata = FractalShark::Cli::ReadMovieText(entry.path());
             break;
         }
     }
@@ -578,13 +620,13 @@ TEST(MovieRunner_NativeReferenceReuseAfterRestart)
     damagedMetadata.replace(damagedBegin,
                             damagedMetadata.find('\n', damagedBegin) - damagedBegin,
                             "MaxIterationsPerPixel: incomplete");
-    FractalSharkCli::WriteMovieText(job / "incomplete.met", damagedMetadata);
+    FractalShark::Cli::WriteMovieText(job / "incomplete.met", damagedMetadata);
     {
-        FractalSharkCli::MovieJob state(job, {});
+        FractalShark::Cli::MovieJob state(job, {});
         state.InitializeProgress(3, true, 0);
         std::filesystem::remove(state.FramePath(2));
     }
-    ASSERT_EQ(FractalSharkCli::RunMovie(job, {}, GpuMode::Disabled, UINT64_MAX, referenceSettings), 0);
+    ASSERT_EQ(FractalShark::Cli::RunMovie(job, {}, GpuMode::Disabled, UINT64_MAX, referenceSettings), 0);
     ASSERT_EQ(countMetadata(), count + 1);
 }
 
@@ -593,20 +635,20 @@ TEST(MovieRunner_OrderlyStopAndResume)
     MovieTestDirectory directory;
     const auto config = directory.Config("video-gop-frames=2\nvideo-profile=png-only\n");
     const auto job = directory.Path / "job";
-    const auto stopDuringSetup = [](const FractalSharkCli::MovieConfig &settings) {
+    const auto stopDuringSetup = [](const FractalShark::Cli::MovieConfig &settings) {
         // RunMovie installs its signal handler before invoking the factory.
         // Request a stop synchronously, avoiding timing-dependent thread races.
         std::raise(SIGINT);
         return Settings(settings);
     };
-    ASSERT_EQ(FractalSharkCli::RunMovie(job, config, GpuMode::Disabled, UINT64_MAX, stopDuringSetup),
+    ASSERT_EQ(FractalShark::Cli::RunMovie(job, config, GpuMode::Disabled, UINT64_MAX, stopDuringSetup),
               130);
     {
-        FractalSharkCli::MovieJob state(job, {});
+        FractalShark::Cli::MovieJob state(job, {});
         state.InitializeProgress(5, true, 4);
         ASSERT_EQ(state.Remaining(), 5u);
     }
-    ASSERT_EQ(FractalSharkCli::RunMovie(job, {}, GpuMode::Disabled, UINT64_MAX, Settings), 0);
+    ASSERT_EQ(FractalShark::Cli::RunMovie(job, {}, GpuMode::Disabled, UINT64_MAX, Settings), 0);
 }
 
 TEST(MovieJob_RejectsLegacyMetadataBeforeWriting)
@@ -616,9 +658,9 @@ TEST(MovieJob_RejectsLegacyMetadataBeforeWriting)
     const auto jobPath = directory.Path / "job";
     std::filesystem::create_directory(jobPath);
     const auto legacy = jobPath / "progress.txt";
-    FractalSharkCli::WriteMovieText(legacy, "legacy checkpoint");
-    ASSERT_THROWS(FractalSharkCli::MovieJob(jobPath, configuration), FractalSharkSeriousException);
-    ASSERT_EQ(FractalSharkCli::ReadMovieText(legacy), "legacy checkpoint");
+    FractalShark::Cli::WriteMovieText(legacy, "legacy checkpoint");
+    ASSERT_THROWS(FractalShark::Cli::MovieJob(jobPath, configuration), FractalSharkSeriousException);
+    ASSERT_EQ(FractalShark::Cli::ReadMovieText(legacy), "legacy checkpoint");
     ASSERT_FALSE(std::filesystem::exists(jobPath / "movie-state.ini"));
     ASSERT_FALSE(std::filesystem::exists(jobPath / "movie.lock"));
     ASSERT_FALSE(std::filesystem::exists(jobPath / "movie.ini"));
@@ -633,10 +675,10 @@ TEST(MovieJob_HeartbeatKeepsCheckpointAndElapsedTime)
     uint64_t persistedTime;
     uint64_t durableBytes;
     {
-        FractalSharkCli::MovieJob job(jobPath, configuration);
+        FractalShark::Cli::MovieJob job(jobPath, configuration);
         job.InitializeProgress(2, true, 2.5L);
         const std::array<unsigned char, 300> unit{0, 0, 1, 0x26};
-        FractalSharkCli::MovieVideo video(job);
+        FractalShark::Cli::MovieVideo video(job);
         video.Append(0, unit, true);
         video.Finish();
         durableBytes = job.VideoBytes();
@@ -647,7 +689,7 @@ TEST(MovieJob_HeartbeatKeepsCheckpointAndElapsedTime)
             ASSERT_TRUE(offset != std::string::npos);
             return std::stoull(state.substr(offset + Key.size()));
         };
-        const auto committedTime = elapsedTime(FractalSharkCli::ReadMovieText(statePath));
+        const auto committedTime = elapsedTime(FractalShark::Cli::ReadMovieText(statePath));
 
         // Wait for an idle heartbeat without doing any more render or video work.
         const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
@@ -655,14 +697,14 @@ TEST(MovieJob_HeartbeatKeepsCheckpointAndElapsedTime)
                std::chrono::steady_clock::now() < deadline) {
             std::this_thread::sleep_for(std::chrono::milliseconds(25));
         }
-        const auto state = FractalSharkCli::ReadMovieText(statePath);
+        const auto state = FractalShark::Cli::ReadMovieText(statePath);
         persistedTime = elapsedTime(state);
         ASSERT_TRUE(persistedTime > committedTime);
         ASSERT_TRUE(state.find("\ncheckpointed-frames=1\n") != std::string::npos);
         ASSERT_TRUE(state.find("\nvideo-bytes=" + std::to_string(durableBytes) + '\n') !=
                     std::string::npos);
     }
-    FractalSharkCli::MovieJob job(jobPath, {});
+    FractalShark::Cli::MovieJob job(jobPath, {});
     ASSERT_EQ(job.NextFrame(), 1u);
     ASSERT_EQ(job.VideoBytes(), durableBytes);
     ASSERT_EQ(job.LaDepth(), 2.5L);
@@ -681,20 +723,20 @@ TEST(MovieVideo_TruncatesUncommittedTailAndPublishes)
     const std::array<unsigned char, 300> unit{0, 0, 1, 0x26};
     uint64_t durableBytes;
     {
-        FractalSharkCli::MovieJob job(jobPath, configuration);
-        CheckGeneratedMovieComments(FractalSharkCli::ReadMovieText(jobPath / "movie.ini"));
+        FractalShark::Cli::MovieJob job(jobPath, configuration);
+        CheckGeneratedMovieComments(FractalShark::Cli::ReadMovieText(jobPath / "movie.ini"));
         ASSERT_EQ(job.Config().Video.Hevc.PeakBitsPerSecond, 30'000'000u);
         ASSERT_EQ(job.Config().Video.Hevc.AverageBitsPerSecond, 20'000'000u);
         job.InitializeProgress(3, true, 0);
-        ASSERT_THROWS(FractalSharkCli::MovieJob(jobPath, configuration), std::system_error);
-        FractalSharkCli::MovieVideo video(job);
+        ASSERT_THROWS(FractalShark::Cli::MovieJob(jobPath, configuration), std::system_error);
+        FractalShark::Cli::MovieVideo video(job);
         ASSERT_THROWS(video.Append(0, unit, false), FractalSharkSeriousException);
         video.Append(0, unit, true);
         video.Finish();
         ASSERT_EQ(job.NextFrame(), 1u);
         durableBytes = job.VideoBytes();
         ASSERT_EQ(durableBytes % 188, 0u);
-        const auto state = FractalSharkCli::ReadMovieText(jobPath / "movie-state.ini");
+        const auto state = FractalShark::Cli::ReadMovieText(jobPath / "movie-state.ini");
         ASSERT_TRUE(state.find("\ntotal-frames=3\ncheckpointed-frames=1\npercent-complete=33.33\n") !=
                     std::string::npos);
         ASSERT_FALSE(std::filesystem::exists(target));
@@ -702,9 +744,9 @@ TEST(MovieVideo_TruncatesUncommittedTailAndPublishes)
     }
     ASSERT_TRUE(std::filesystem::file_size(partial) > durableBytes);
     {
-        FractalSharkCli::MovieJob job(jobPath, {});
+        FractalShark::Cli::MovieJob job(jobPath, {});
         ASSERT_EQ(job.NextFrame(), 1u);
-        FractalSharkCli::MovieVideo video(job);
+        FractalShark::Cli::MovieVideo video(job);
         ASSERT_EQ(std::filesystem::file_size(partial), durableBytes);
         ASSERT_THROWS(video.Append(1, unit, false), FractalSharkSeriousException);
         video.Append(1, unit, true);
@@ -714,12 +756,12 @@ TEST(MovieVideo_TruncatesUncommittedTailAndPublishes)
         ASSERT_EQ(std::filesystem::file_size(target), job.VideoBytes());
         ASSERT_FALSE(std::filesystem::exists(partial));
     }
-    FractalSharkCli::MovieJob job(jobPath, {});
-    FractalSharkCli::MovieVideo(job).Finish();
+    FractalShark::Cli::MovieJob job(jobPath, {});
+    FractalShark::Cli::MovieVideo(job).Finish();
     ASSERT_EQ(job.NextFrame(), 3u);
-    const auto state = FractalSharkCli::ReadMovieText(jobPath / "movie-state.ini");
+    const auto state = FractalShark::Cli::ReadMovieText(jobPath / "movie-state.ini");
     ASSERT_TRUE(state.find("\ncheckpointed-frames=3\npercent-complete=100.00\n") != std::string::npos);
-    const auto transport = FractalSharkCli::ReadMovieText(target);
+    const auto transport = FractalShark::Cli::ReadMovieText(target);
     unsigned accessUnits = 0;
     for (size_t offset = 0; offset < transport.size(); offset += 188) {
         const auto *packet = reinterpret_cast<const unsigned char *>(transport.data() + offset);
@@ -736,20 +778,22 @@ TEST(MovieVideo_ResumesCustomDestinationAndPreservesCollision)
     MovieTestDirectory directory;
     const auto destination = directory.Path / "other drive";
     std::filesystem::create_directory(destination);
-    const auto target = destination / Environment::ToFsPath(Environment::Utf8ToWide("zoom \xC3\xA9.ts"));
+    const auto target = destination / FractalShark::Platform::ToFsPath(
+                                          FractalShark::Platform::Utf8ToWide("zoom \xC3\xA9.ts"));
     const auto configuration = directory.Config(
-        "video-output=" + Environment::WideToUtf8(Environment::FromFsPath(target)) + '\n');
+        "video-output=" +
+        FractalShark::Platform::WideToUtf8(FractalShark::Platform::FromFsPath(target)) + '\n');
     const auto jobPath = directory.Path / "job";
     const std::array<unsigned char, 300> unit{0, 0, 1, 0x26};
     std::filesystem::path partial;
     uint64_t durableBytes;
     {
-        FractalSharkCli::MovieJob job(jobPath, configuration);
+        FractalShark::Cli::MovieJob job(jobPath, configuration);
         job.InitializeProgress(2, true, 0);
-        FractalSharkCli::MovieVideo video(job);
+        FractalShark::Cli::MovieVideo video(job);
         partial = job.StagingVideoPath();
         ASSERT_EQ(partial.parent_path(), std::filesystem::canonical(destination));
-        const auto state = FractalSharkCli::ReadMovieText(jobPath / "movie-state.ini");
+        const auto state = FractalShark::Cli::ReadMovieText(jobPath / "movie-state.ini");
         ASSERT_TRUE(state.find("\nstaging-filename=" + partial.filename().string() + '\n') !=
                     std::string::npos);
         video.Append(0, unit, true);
@@ -759,22 +803,24 @@ TEST(MovieVideo_ResumesCustomDestinationAndPreservesCollision)
         torn << "interrupted write";
     }
     {
-        FractalSharkCli::MovieJob job(jobPath, {});
+        FractalShark::Cli::MovieJob job(jobPath, {});
         ASSERT_EQ(job.NextFrame(), 1u);
         ASSERT_EQ(job.StagingVideoPath(), partial);
-        FractalSharkCli::MovieVideo video(job);
+        FractalShark::Cli::MovieVideo video(job);
         ASSERT_EQ(std::filesystem::file_size(partial), durableBytes);
         video.Append(1, unit, true);
-        FractalSharkCli::WriteMovieText(target, "unrelated file");
+        FractalShark::Cli::WriteMovieText(target, "unrelated file");
         ASSERT_THROWS(video.Finish(), std::system_error);
-        ASSERT_EQ(FractalSharkCli::ReadMovieText(target), "unrelated file");
+        ASSERT_EQ(FractalShark::Cli::ReadMovieText(target), "unrelated file");
         ASSERT_EQ(std::filesystem::file_size(partial), job.VideoBytes());
     }
-    ASSERT_THROWS(FractalSharkCli::MovieJob(directory.Path / "new job", configuration),
+    ASSERT_THROWS(FractalShark::Cli::MovieJob(directory.Path / "new job", configuration),
                   FractalSharkSeriousException);
     std::filesystem::remove(target);
-    FractalSharkCli::MovieJob job(jobPath, {});
-    FractalSharkCli::MovieVideo(job).Finish();
+    FractalShark::Cli::MovieJob job(jobPath, {});
+    FractalShark::Cli::MovieVideo(job).Finish();
     ASSERT_EQ(std::filesystem::file_size(target), job.VideoBytes());
     ASSERT_FALSE(std::filesystem::exists(partial));
 }
+
+} // namespace FractalShark::Tests

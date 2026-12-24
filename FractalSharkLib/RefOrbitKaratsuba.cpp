@@ -239,7 +239,7 @@ RefOrbitKaratsubaProductsT<DynamicPrecision>::WorkerLoop() noexcept
                                                              L"MT9 Y sum",
                                                              L"MT9 XY low",
                                                              L"MT9 XY sum"};
-    Environment::SetCurrentThreadName(names[index]);
+    FractalShark::Platform::SetCurrentThreadName(names[index]);
     ArithmeticJob job = BindJob<kind, part>();
     auto &state = m_Slots[index].State;
     for (;;) {

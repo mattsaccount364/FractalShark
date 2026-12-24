@@ -2,6 +2,8 @@
 
 #include "BenchmarkData.h"
 
+namespace FractalShark {
+
 class BenchmarkDataCollection {
 public:
     BenchmarkData m_Overall;
@@ -11,3 +13,5 @@ public:
     BenchmarkData m_FeatureFinder;
     BenchmarkData m_FeatureFinderHP;
 };
+
+} // namespace FractalShark

@@ -51,11 +51,10 @@ libraries required by the features they expose.
     };
     \node[component, above=8mm of rendering] (consumers) {
       \textbf{Applications and developer tools}\\[1mm]
-      \code{FractalShark} + \code{FractalSharkGuiWin32}\quad
-      \code{FractalSharkGuiLinux}\quad \code{FractalSharkCli}\\
-      \code{FractalTray}\quad \code{FractalSaver}\quad
+      \code{FractalShark} + \code{FractalSharkWin32}\quad
+      \code{FractalSharkLinux}\quad \code{FractalSharkCli}\\
       \code{FractalSharkTest}\quad \code{HpSharkFloatTest}\\
-      \code{HpSharkFloatTestLib}\quad \code{HpSharkInstantiate}
+      \code{HpSharkFloatTestLib}
     };
 
     \draw[flow] (foundation) -- (rendering);
@@ -154,16 +153,16 @@ required libraries together.  Kernel behavior is covered in
 
 \subsubsection{Applications and front ends}
 
-\paragraph{\code{FractalShark} and \code{FractalSharkGuiWin32}.}
+\paragraph{\code{FractalShark} and \code{FractalSharkWin32}.}
 The primary Windows application is split across two Visual~Studio projects.
 \code{FractalShark} supplies the executable target, resources, icons, and final
-link, while \code{FractalSharkGuiWin32} implements the Win32 entry point, main
+link, while \code{FractalSharkWin32} implements the Win32 entry point, main
 window, command dispatcher, popup menus, console, saved-location UI, and splash
 window.  Shared command identifiers remain in the core library.  User-visible
 behavior and frame presentation are described in
 \cref{sec:ui-popup-menu,sec:keyboard-shortcuts,subsec:opengl-display}.
 
-\paragraph{\code{FractalSharkGuiLinux}.}
+\paragraph{\code{FractalSharkLinux}.}
 The native Linux application combines an Xlib event loop, GLX context
 management, Dear~ImGui menus and dialogs, clipboard integration, and the shared renderer.
 Its platform boundary and presentation ownership are documented in
@@ -177,17 +176,7 @@ of the executable. The server reuses a \code{Fractal} instance and calls the
 same core and CUDA rendering libraries without a window system. Its command
 contract and request flow are documented in \cref{sec:fractalshark-cli}.
 
-\paragraph{\code{FractalTray}.}
-The Windows tray application batch-renders a sequence of coordinates through
-the shared renderer.  Its input format, configuration, and operating procedure
-are described in \cref{subsec:fractaltray}.
-
-\paragraph{\code{FractalSaver}.}
-The Windows screen-saver project is legacy, unsupported code retained in the
-Visual~Studio solution.  It is not part of the CMake build or release packages
-and should not be treated as an active front end.
-
-\subsubsection{Validation and generation tools}
+\subsubsection{Validation tools}
 
 \paragraph{\code{FractalSharkTest}.}
 The portable unit-test executable covers core numeric types, coordinate
@@ -202,19 +191,11 @@ The executable supplies the CUDA-aware harness that invokes those tests.
 Runtime validation requires physical CUDA hardware, as discussed in
 \cref{subsec:hpsharkfloattest}.
 
-\paragraph{\code{HpSharkInstantiate}.}
-The standalone developer tool generates explicit-instantiation CUDA sources
-for the fixed \code{SharkFloatParams} families.  Generated translation units
-control template compile time and final binary coverage; the underlying
-strategy is documented in \cref{subsec:template-explicit-inst}.
-
 \subsubsection{Build-system coverage}
 
-The Visual~Studio solution contains the Windows application, Windows GUI
-library, tray application, legacy screen saver, shared libraries, tests, and
-generation tool.  CMake builds the portable shared libraries and tools,
-\code{FractalSharkCli}, and \code{FractalSharkGuiLinux}; it intentionally omits
-the Win32-only front ends.  Parallel project-file maintenance, Linux target
+Visual~Studio builds the Windows desktop application. CMake builds the
+Linux desktop application. Both build the shared libraries, CLI and tests.
+Parallel project-file maintenance, Linux target
 composition, and continuous-integration coverage are described in
 \cref{subsec:dual-build}.
 %% ===================================================================
@@ -388,10 +369,14 @@ and is invoked once per combination immediately below its definition.
 The pattern confines the instantiation cost to a single translation
 unit while allowing other files to use only the declarations.
 
-For the GPU arithmetic subsystem, a separate code-generation tool
-(\code{HpShark\-Instantiate}) produces \code{.cu} files containing
-explicit instantiations of \code{HpSharkFloat}, the NTT multiply
-kernels, the reference-orbit GPU loop, and associated helper templates.
+The GPU arithmetic library keeps explicit definitions in twenty small
+\code{.cu} translation units. Each selects one parameter family and
+one of six private operation lists under \code{Instantiation}. Each
+operation lists its signatures once. The common \code{Slots.inc} expands
+the list for the twelve slots of the selected family, using the same
+parameter types as dispatch. Together the units define 1,056 explicit
+instantiations. A signature change requires editing just its operation
+list. Callers continue to use declarations.
 A batch such as \code{ReferenceGpuLoop} compiles in a separate
 translation unit for each applicable parameter family. Rendering uses
 the periodic and nonperiodic float families and the double and
@@ -410,7 +395,7 @@ Their implementations reside in
 The Direct render unit explicitly instantiates one session for each
 of five storage widths and three output formats. Each session uses one
 render kernel, for 15 specializations in total. These instantiations
-are independent of the units generated by \code{HpSharkInstantiate}.
+are independent of the NTT and reference-loop units.
 Both engines publish results through the descriptors in \code{HpShark}.
 Once the product is normalized, the shared functions in
 \code{HpShark::\allowbreak OrbitArithmetic} apply the same periodicity
@@ -469,9 +454,8 @@ Additional alias families---\code{SharkParamsNP*} (no periodicity),
 \code{SharkParamsDbf*} (\code{CudaDblflt} sub-type)---provide the
 remaining feature-flag and sub-type permutations.  Non-production and test
 families also include smaller 64- and 128-limb cases, so their alias sets should
-not be inferred from the twelve production buckets.  The code generator in
-\cref{subsec:template-explicit-inst} emits only the combinations requested by
-each kernel batch.
+not be inferred from the twelve production buckets.  The operation lists in
+\cref{subsec:template-explicit-inst} select the applicable combinations.
 
 The remaining sections collect operational engineering references for tests,
 kernels, display output, orbit interchange, and portability.
@@ -866,7 +850,7 @@ Visual~Studio~2026 and MSBuild; Linux builds use CMake and Clang, with release
 binaries targeted at Ubuntu. Version~0.53 introduced the native Linux target.
 The Linux build includes the CPU numeric core, CUDA rendering kernels, GPU
 high-precision arithmetic, the command-line renderer, the portable unit tests,
-and the \code{FractalSharkGuiLinux} graphical application. The native Linux and
+and the \code{FractalShark} graphical application. The native Linux and
 Win32 graphical applications are maintained at feature parity over the same
 renderer and portable command contracts.
 
@@ -882,9 +866,9 @@ file from a shared project therefore requires updating both build descriptions.
 
 The Linux target set comprises \code{FractalSharkPlatform},
 \code{FractalSharkLib}, \code{FractalSharkGpuLib},
-\code{HpSharkFloatLib}, the explicit-instantiation generator, the GPU test
+\code{HpSharkFloatLib}, the GPU test
 harness and its support library, \code{FractalSharkTest},
-\code{FractalSharkCli}, and \code{FractalSharkGuiLinux}. The GUI additionally
+\code{FractalSharkCli}, and \code{FractalShark}. The GUI additionally
 requires Xlib, GLX, and OpenGL. Dear~ImGui is fetched at a pinned version during
 CMake configuration. Splash images and Imagina test fixtures are embedded into
 ELF objects during the build, so the packaged executables do not depend on
@@ -921,8 +905,25 @@ prose.
 \subsubsection{Platform abstraction layer}
 \label{subsec:platform-abstraction}
 
-The \code{FractalSharkPlatform} library concentrates operating-system behavior
-behind portable interfaces. The \code{Environment} namespace covers aligned
+The renderer, CLI and tests need the same operating-system services as
+the desktop application (\cref{sec:fractalshark-cli}). Portable consumers
+use the common interfaces in \code{FractalSharkPlatform}. The build
+selects native implementations from \code{FractalSharkWin32} or
+\code{FractalSharkLinux}. Desktop startup and event loops are linked
+only into the corresponding desktop application.
+
+The \code{FractalShark} namespace owns shared numeric types such as
+\code{HighPrecision}, \code{HDRFloat} and \code{CudaDblflt}, rendering,
+and portable command and menu contracts. The \code{Win32} and
+\code{Linux} child namespaces own native helpers. The \code{Cli},
+\code{Log} and \code{Tests} child namespaces separate command processing,
+diagnostics and verification. The independent \code{HpShark} namespace
+owns the high-precision GPU reference-orbit arithmetic and its supporting
+infrastructure (\cref{subsec:template-explicit-inst}). CUDA functions
+follow their subsystem. Shared numeric code can therefore reside in the
+arithmetic library without taking on its namespace.
+
+The \code{FractalShark::Platform} namespace covers aligned
 and system-heap allocation, file and directory operations, process and memory
 information, timing, thread naming and affinity, console access, input polling,
 temporary paths, embedded resources, diagnostics, and small user-interface
@@ -948,7 +949,7 @@ when required by their APIs.
 \subsubsection{Native Linux graphical application}
 \label{subsec:linux-gui}
 
-\code{FractalSharkGuiLinux} uses Xlib for its top-level window and event loop,
+\code{FractalShark} uses Xlib for its top-level window and event loop,
 GLX for the native OpenGL context, and the shared OpenGL display pipeline for
 presenting completed frames. The GUI thread owns the window, GLX context, and
 all Dear~ImGui state. It forwards input to an in-project ImGui Xlib backend,

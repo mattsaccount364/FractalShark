@@ -1,6 +1,8 @@
 #include "FractalViewPresets.h"
 #include "PointZoomBBConverter.h"
 
+namespace FractalShark {
+
 namespace {
 
 void
@@ -2127,3 +2129,5 @@ GetViewPreset(size_t view,
 
     return result;
 }
+
+} // namespace FractalShark

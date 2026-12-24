@@ -39,7 +39,7 @@
   <ItemDefinitionGroup>
     <ClCompile>
       <PreprocessorDefinitions>_CONSOLE;%(PreprocessorDefinitions)</PreprocessorDefinitions>
-      <AdditionalIncludeDirectories>..\FractalSharkGuiWin32;..\FractalSharkPlatform\Common;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <AdditionalIncludeDirectories>..\FractalSharkPlatform\Common;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
     </ClCompile>
     <Link>
       <SubSystem>Console</SubSystem>
@@ -49,6 +49,11 @@
     </Link>
   </ItemDefinitionGroup>
   <ItemGroup>
+    <ClCompile Include="ViewInput.cpp" />
+    <ClCompile Include="MoviePath.cpp" />
+    <ClCompile Include="CliArguments.cpp" />
+    <ClCompile Include="BatchRunner.cpp" />
+    <ClCompile Include="RenderSettings.cpp" />
     <ClCompile Include="main.cpp" />
     <ClCompile Include="LocalIpc.cpp" />
     <ClCompile Include="BatchFile.cpp" />
@@ -61,6 +66,8 @@
     <ClInclude Include="LocalIpc.h" />
     <ClInclude Include="BatchFile.h" />
     <ClInclude Include="BatchCompletion.h" />
+    <ClInclude Include="CliArguments.h" />
+    <ClInclude Include="ViewInput.h" />
     <ClInclude Include="MovieJob.h" />
     <ClInclude Include="MovieRunner.h" />
     <ClInclude Include="MovieVideo.h" />

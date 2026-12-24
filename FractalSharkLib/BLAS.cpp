@@ -10,6 +10,8 @@
 #include <bit>
 #include <utility>
 
+namespace FractalShark {
+
 template <typename IterType, class T, PerturbExtras PExtras>
 BLAS<IterType, T, PExtras>::BLAS(PerturbationResults<IterType, T, PExtras> &results)
     : m_M{}, m_L{}, m_B{}, m_LM2{}, m_OldChunk{}, m_ElementsPerLevel{}, m_PerturbationResults{results},
@@ -113,7 +115,7 @@ BLAS<IterType, T, PExtras>::InitInternal(T blaSize, T epsilon)
 {
 
     auto RunInit = [&](size_t firstLevel, size_t mStart, size_t mEnd, T blaSize, T epsilon) {
-        Environment::SetCurrentThreadName(L"BLAS::InitInternal");
+        FractalShark::Platform::SetCurrentThreadName(L"BLAS::InitInternal");
         for (size_t m = mStart; m < mEnd; m++) {
             InitLStep(firstLevel, m, blaSize, epsilon);
         }
@@ -182,7 +184,7 @@ BLAS<IterType, T, PExtras>::Merge(T blaSize)
         const size_t destFinal = dst;
 
         auto SubMerge = [&](size_t mStart, size_t mEnd) {
-            Environment::SetCurrentThreadName(L"BLAS::Merge");
+            FractalShark::Platform::SetCurrentThreadName(L"BLAS::Merge");
             for (size_t m = mStart; m < mEnd; m++) {
                 MergeOneStep(m, elementsSrcFinal, srcFinal, destFinal, blaSize);
             }
@@ -327,3 +329,5 @@ template class BLAS<uint64_t, float, PerturbExtras::Bad>;
 template class BLAS<uint64_t, double, PerturbExtras::Bad>;
 template class BLAS<uint64_t, HDRFloat<double>, PerturbExtras::Bad>;
 template class BLAS<uint64_t, HDRFloat<float>, PerturbExtras::Bad>;
+
+} // namespace FractalShark

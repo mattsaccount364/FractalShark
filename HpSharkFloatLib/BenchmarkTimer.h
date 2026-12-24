@@ -2,6 +2,8 @@
 
 #include <stdint.h>
 
+namespace FractalShark {
+
 class BenchmarkTimer {
 public:
     BenchmarkTimer();
@@ -43,3 +45,5 @@ struct ScopedBenchmarkStopper {
 private:
     BenchmarkTimer *m_Data;
 };
+
+} // namespace FractalShark

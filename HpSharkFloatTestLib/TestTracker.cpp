@@ -9,6 +9,8 @@
 #include <utility>
 #include <vector>
 
+namespace HpShark::Tests {
+
 static const char *
 StatusToString(TestTracker::VariantStatus s)
 {
@@ -192,3 +194,5 @@ TestTracker::MarkFailed(const HpShark::LaunchParams *launchParams,
         t.ThreadsPerBlock = launchParams->ThreadsPerBlock;
     }
 }
+
+} // namespace HpShark::Tests

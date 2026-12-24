@@ -10,6 +10,8 @@
 #include "HDRFloat.h"
 #include "HighPrecision.h"
 
+namespace FractalShark {
+
 enum class RequiresGpu { No, Yes };
 
 enum class LAv2Mode {
@@ -1526,6 +1528,8 @@ GetRenderAlgorithmTupleEntry(RenderAlgorithmEnum algorithm)
 {
     return RenderAlgorithms[static_cast<size_t>(algorithm)];
 }
+
+} // namespace FractalShark
 
 namespace FractalShark {
 

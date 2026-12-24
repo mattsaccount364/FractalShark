@@ -9,6 +9,8 @@
 #include "HighPrecision.h"
 #include "RenderOverlaySnapshot.h"
 
+namespace FractalShark {
+
 class Fractal;
 class PointZoomBBConverter;
 
@@ -109,3 +111,5 @@ private:
 
     bool Refined{false};
 };
+
+} // namespace FractalShark

@@ -8,7 +8,7 @@
 #include <future>
 #include <string>
 
-namespace FractalSharkCli {
+namespace FractalShark::Cli {
 
 // Render statistics are captured before the Fractal starts another image. Only the
 // save outcome is filled in later; no completion code reads mutable render state.
@@ -39,4 +39,4 @@ private:
     std::deque<Entry> m_Pending;
 };
 
-} // namespace FractalSharkCli
+} // namespace FractalShark::Cli

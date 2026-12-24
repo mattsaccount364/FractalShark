@@ -6,6 +6,8 @@
 #include <cassert>
 #include <string>
 
+namespace HpShark {
+
 enum class ThreeWayLargestOrdering : int {
     A_GT_AllOthers = 0,
     B_GT_AllOthers = 1,
@@ -150,3 +152,5 @@ private:
         return Table[idx];
     }
 };
+
+} // namespace HpShark

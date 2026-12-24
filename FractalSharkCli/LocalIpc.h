@@ -1,6 +1,6 @@
 #pragma once
 
-namespace Environment {
+namespace FractalShark::Platform {
 class LocalIpcConnection;
 }
 
@@ -11,7 +11,7 @@ class LocalIpcConnection;
 #include <string_view>
 #include <vector>
 
-namespace FractalSharkCli {
+namespace FractalShark::Cli {
 
 inline constexpr std::string_view ServiceName = "FractalSharkCli";
 
@@ -51,12 +51,14 @@ bool SendBatch(std::string_view endpoint,
                const BatchResultHandler &onResult,
                size_t &completedCount,
                std::string &error);
-bool ReadRequest(Environment::LocalIpcConnection &connection, IpcRequest &request, std::string &error);
-bool WriteResponse(Environment::LocalIpcConnection &connection,
+bool ReadRequest(FractalShark::Platform::LocalIpcConnection &connection,
+                 IpcRequest &request,
+                 std::string &error);
+bool WriteResponse(FractalShark::Platform::LocalIpcConnection &connection,
                    const IpcResponse &response,
                    std::string &error);
-bool WriteBatchResult(Environment::LocalIpcConnection &connection,
+bool WriteBatchResult(FractalShark::Platform::LocalIpcConnection &connection,
                       const IpcBatchResult &result,
                       std::string &error);
 
-} // namespace FractalSharkCli
+} // namespace FractalShark::Cli

@@ -1,4 +1,4 @@
-﻿#pragma once
+#pragma once
 
 #include "CudaCrap.h"
 #include "DebugStateRaw.h"
@@ -7,8 +7,8 @@
 #include "LaunchParams.h"
 #include "ReferenceNTT.h"
 
+#include "Arithmetic.h"
 #include <bit>
-#include <gmp.h>
 #include <string>
 #include <type_traits>
 #include <vector>
@@ -95,7 +95,7 @@ is_pow2_u32(uint32_t v)
 
 template <int32_t pNumDigits, bool Periodicity, bool NewtonRaphson = false, typename SubTypeT = float>
 struct GenericSharkFloatParams {
-    using Float = HDRFloat<SubTypeT>;
+    using Float = FractalShark::HDRFloat<SubTypeT>;
     using SubType = SubTypeT;
 
     // TODO: this is fucked up, fix it so we don't round to next power of two
@@ -142,7 +142,7 @@ struct GenericSharkFloatParams {
 
     static constexpr HpShark::NTT::Plan ReferenceNTTPlan = HpShark::NTT::BuildPlan(GlobalNumUint32);
 
-    using ReferenceIterT = GPUReferenceIter<Float, PerturbExtras::Disable>;
+    using ReferenceIterT = FractalShark::GPUReferenceIter<Float, FractalShark::PerturbExtras::Disable>;
 };
 
 } // namespace HpShark
@@ -151,7 +151,9 @@ struct GenericSharkFloatParams {
 
 // If you add a new one, search for one of the other types and copy/paste.
 // NOTE: If you add sizes larger than 524288 limbs, also update
-// FractalLimits::MaxPrecisionBits in HighPrecision.h.
+// FractalShark::FractalLimits::MaxPrecisionBits in HighPrecision.h.
+namespace HpShark {
+
 using SharkParamsNP1 = HpShark::GenericSharkFloatParams<64, false>;
 using SharkParamsNP2 = HpShark::GenericSharkFloatParams<128, false>;
 using SharkParamsNP3 = HpShark::GenericSharkFloatParams<256, false>;
@@ -182,13 +184,13 @@ using SharkParams12 = HpShark::GenericSharkFloatParams<524288, true>;
 
 // Newton-Raphson enabled params (NR derivative tracking, NO periodicity detection).
 // NOTE: These all use default SubType=float. The NR kernel's d2 accumulation
-// (Halley second derivative) uses SharkFloatParams::Float = HDRFloat<float>,
-// giving ~24-bit d2 precision. If the user renders with HDRFloat<double> or
-// HDRFloat<CudaDblflt>, the NR inner loop still computes d2 at float precision.
-// This causes Halley's method to degenerate to quadratic convergence after ~24
-// correct bits instead of ~53 — potentially costing one extra NR iteration.
-// Adding SharkParamsNRDbl/NRDbf variants would fix this at the cost of more
-// template instantiations and compile time. Left as a pending open question.
+// (Halley second derivative) uses SharkFloatParams::Float = FractalShark::HDRFloat<float>,
+// giving ~24-bit d2 precision. If the user renders with FractalShark::HDRFloat<double> or
+// FractalShark::HDRFloat<FractalShark::CudaDblflt>, the NR inner loop still computes d2 at float
+// precision. This causes Halley's method to degenerate to quadratic convergence after ~24 correct bits
+// instead of ~53 — potentially costing one extra NR iteration. Adding SharkParamsNRDbl/NRDbf variants
+// would fix this at the cost of more template instantiations and compile time. Left as a pending open
+// question.
 using SharkParamsNR1 = HpShark::GenericSharkFloatParams<256, false, true>;
 using SharkParamsNR2 = HpShark::GenericSharkFloatParams<512, false, true>;
 using SharkParamsNR3 = HpShark::GenericSharkFloatParams<1024, false, true>;
@@ -216,19 +218,31 @@ using SharkParamsDbl10 = HpShark::GenericSharkFloatParams<131072, true, false, d
 using SharkParamsDbl11 = HpShark::GenericSharkFloatParams<262144, true, false, double>;
 using SharkParamsDbl12 = HpShark::GenericSharkFloatParams<524288, true, false, double>;
 
-// Production sizes with CudaDblflt<dblflt> SubType
-using SharkParamsDbf1 = HpShark::GenericSharkFloatParams<256, true, false, CudaDblflt<dblflt>>;
-using SharkParamsDbf2 = HpShark::GenericSharkFloatParams<512, true, false, CudaDblflt<dblflt>>;
-using SharkParamsDbf3 = HpShark::GenericSharkFloatParams<1024, true, false, CudaDblflt<dblflt>>;
-using SharkParamsDbf4 = HpShark::GenericSharkFloatParams<2048, true, false, CudaDblflt<dblflt>>;
-using SharkParamsDbf5 = HpShark::GenericSharkFloatParams<4096, true, false, CudaDblflt<dblflt>>;
-using SharkParamsDbf6 = HpShark::GenericSharkFloatParams<8192, true, false, CudaDblflt<dblflt>>;
-using SharkParamsDbf7 = HpShark::GenericSharkFloatParams<16384, true, false, CudaDblflt<dblflt>>;
-using SharkParamsDbf8 = HpShark::GenericSharkFloatParams<32768, true, false, CudaDblflt<dblflt>>;
-using SharkParamsDbf9 = HpShark::GenericSharkFloatParams<65536, true, false, CudaDblflt<dblflt>>;
-using SharkParamsDbf10 = HpShark::GenericSharkFloatParams<131072, true, false, CudaDblflt<dblflt>>;
-using SharkParamsDbf11 = HpShark::GenericSharkFloatParams<262144, true, false, CudaDblflt<dblflt>>;
-using SharkParamsDbf12 = HpShark::GenericSharkFloatParams<524288, true, false, CudaDblflt<dblflt>>;
+// Production sizes with FractalShark::CudaDblflt<FractalShark::dblflt> SubType
+using SharkParamsDbf1 =
+    HpShark::GenericSharkFloatParams<256, true, false, FractalShark::CudaDblflt<FractalShark::dblflt>>;
+using SharkParamsDbf2 =
+    HpShark::GenericSharkFloatParams<512, true, false, FractalShark::CudaDblflt<FractalShark::dblflt>>;
+using SharkParamsDbf3 =
+    HpShark::GenericSharkFloatParams<1024, true, false, FractalShark::CudaDblflt<FractalShark::dblflt>>;
+using SharkParamsDbf4 =
+    HpShark::GenericSharkFloatParams<2048, true, false, FractalShark::CudaDblflt<FractalShark::dblflt>>;
+using SharkParamsDbf5 =
+    HpShark::GenericSharkFloatParams<4096, true, false, FractalShark::CudaDblflt<FractalShark::dblflt>>;
+using SharkParamsDbf6 =
+    HpShark::GenericSharkFloatParams<8192, true, false, FractalShark::CudaDblflt<FractalShark::dblflt>>;
+using SharkParamsDbf7 =
+    HpShark::GenericSharkFloatParams<16384, true, false, FractalShark::CudaDblflt<FractalShark::dblflt>>;
+using SharkParamsDbf8 =
+    HpShark::GenericSharkFloatParams<32768, true, false, FractalShark::CudaDblflt<FractalShark::dblflt>>;
+using SharkParamsDbf9 =
+    HpShark::GenericSharkFloatParams<65536, true, false, FractalShark::CudaDblflt<FractalShark::dblflt>>;
+using SharkParamsDbf10 = HpShark::
+    GenericSharkFloatParams<131072, true, false, FractalShark::CudaDblflt<FractalShark::dblflt>>;
+using SharkParamsDbf11 = HpShark::
+    GenericSharkFloatParams<262144, true, false, FractalShark::CudaDblflt<FractalShark::dblflt>>;
+using SharkParamsDbf12 = HpShark::
+    GenericSharkFloatParams<524288, true, false, FractalShark::CudaDblflt<FractalShark::dblflt>>;
 
 enum class InjectNoiseInLowOrder { Disable, Enable };
 
@@ -290,14 +304,15 @@ template <class SharkFloatParams> struct HpSharkFloat {
     void HpGpuToMpf(mpf_t &mpf_val) const;
     void MpfToHpGpu(const mpf_t mpfValue, InjectNoiseInLowOrder injectNoise);
 
-    // Convert an HpSharkFloat<Params> to HDRFloat<SubType> (SubType = double or float).
+    // Convert an HpSharkFloat<Params> to FractalShark::HDRFloat<SubType> (SubType = double or float).
     // - Single pass: scans from high→low once to detect zero and find MS non-zero limb.
     // - Uses top two 32-bit limbs to build a 64-bit window for accurate mantissa.
     // - Exponent is unbiased binary exponent: value = mantissa * 2^exp, mantissa ∈ [1,2) or [-2,-1].
     // - 'extraExp' lets callers add any external binary scaling they track separately.
-    template <class SubType> CUDA_CRAP_BOTH HDRFloat<SubType> ToHDRFloat(int32_t extraExp = 0) const;
+    template <class SubType>
+    CUDA_CRAP_BOTH FractalShark::HDRFloat<SubType> ToHDRFloat(int32_t extraExp = 0) const;
 
-    template <class SubType> CUDA_CRAP_BOTH void FromHDRFloat(const HDRFloat<SubType> &h);
+    template <class SubType> CUDA_CRAP_BOTH void FromHDRFloat(const FractalShark::HDRFloat<SubType> &h);
 
     // Digits in base 2^32
     DigitType Digits[NumUint32];
@@ -327,9 +342,13 @@ HpSharkFloat<SharkFloatParams>::GetNegative() const
     return IsNegative;
 }
 
+} // namespace HpShark
+
 #include "HpSharkFloatConversions.h"
 #include "HpSharkKernelResults.h"
 #include "ReferenceScratch.h"
+
+namespace HpShark {
 
 template <class SharkFloatParams> std::string MpfToString(const mpf_t mpf_val, size_t precInBits);
 
@@ -343,3 +362,5 @@ template <class IntT> std::string UintToHexString(IntT val);
 template <class IntT> std::string VectorUintToHexString(const std::vector<IntT> &arr);
 
 template <class IntT> std::string VectorUintToHexString(const IntT *arr, size_t numElements);
+
+} // namespace HpShark

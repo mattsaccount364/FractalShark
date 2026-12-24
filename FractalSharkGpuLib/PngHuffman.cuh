@@ -6,6 +6,8 @@
 
 #include <limits>
 
+namespace FractalShark {
+
 namespace Png::Huffman {
 
 // Production device routines used to build dynamic DEFLATE headers. The CUDA tests call
@@ -449,3 +451,5 @@ WriteHeader(Writer &writer, const Region *region)
 }
 
 } // namespace Png::Huffman
+
+} // namespace FractalShark

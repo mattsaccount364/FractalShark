@@ -218,7 +218,7 @@ RefOrbitErrorBound::FromMpfLower(mpf_srcptr value)
         return Invalid();
     }
     double mantissa;
-    const int64_t exponent = mpf_get_2exp_d(&mantissa, value);
+    const int64_t exponent = FractalShark::Platform::MantissaExponent(&mantissa, value);
     return Normalize(std::abs(mantissa), exponent);
 }
 
@@ -229,7 +229,7 @@ RefOrbitErrorBound::FromMpfUpper(mpf_srcptr value)
         return Invalid();
     }
     double mantissa;
-    const int64_t exponent = mpf_get_2exp_d(&mantissa, value);
+    const int64_t exponent = FractalShark::Platform::MantissaExponent(&mantissa, value);
     // MPIR truncates its conversion; the adjacent double encloses every omitted bit.
     return Normalize(std::nextafter(std::abs(mantissa), std::numeric_limits<double>::infinity()),
                      exponent);
@@ -388,8 +388,8 @@ RefOrbitPrecisionSchedule::BeginStep(mpf_srcptr x, mpf_srcptr y, bool allowReduc
     // only proposes work; dropping a very small aligned term never certifies a sample.
     double zx;
     double zy;
-    const int64_t xExponent = mpf_get_2exp_d(&zx, x);
-    const int64_t yExponent = mpf_get_2exp_d(&zy, y);
+    const int64_t xExponent = FractalShark::Platform::MantissaExponent(&zx, x);
+    const int64_t yExponent = FractalShark::Platform::MantissaExponent(&zy, y);
     const int64_t zExponent = x->_mp_size == 0   ? yExponent
                               : y->_mp_size == 0 ? xExponent
                                                  : std::max(xExponent, yExponent);
@@ -815,7 +815,7 @@ RefOrbitPrecisionSchedule::EvaluateComponent(mpf_srcptr value,
     double mantissa = 0.0;
     const bool boundable = HasBoundableExponent(value);
     if (boundable) {
-        result.Exponent = mpf_get_2exp_d(&mantissa, value);
+        result.Exponent = FractalShark::Platform::MantissaExponent(&mantissa, value);
     }
     if (!boundable || !SupportsConversion(value, result.Exponent, format)) {
         result.Status = RefOrbitErrorBudgetStatus::UnsupportedConversion;

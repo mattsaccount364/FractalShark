@@ -3,6 +3,8 @@
 #include "BLA.h"
 #include <vector>
 
+namespace FractalShark {
+
 template <typename IterType, class T, PerturbExtras PExtras> class BLAS;
 
 template <typename IterType, class T, class GPUBLA_TYPE, int32_t LM2> class GPU_BLAS {
@@ -47,3 +49,5 @@ protected:
 
     const bool m_Owned;
 };
+
+} // namespace FractalShark

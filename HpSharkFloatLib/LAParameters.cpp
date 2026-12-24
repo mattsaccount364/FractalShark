@@ -4,6 +4,8 @@
 #include <fstream>
 #include <string>
 
+namespace FractalShark {
+
 namespace {
 
 std::string
@@ -288,3 +290,5 @@ LAParameters::SetDefaults(LADefaults defaults)
 
     PopulateFloatsFromExponents();
 }
+
+} // namespace FractalShark

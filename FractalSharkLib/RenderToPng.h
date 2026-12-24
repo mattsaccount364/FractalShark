@@ -16,6 +16,8 @@
 #include <optional>
 #include <string>
 
+namespace FractalShark {
+
 enum class PngCompletionMode { Wait, Background };
 
 struct RenderRequest {
@@ -72,3 +74,5 @@ int RenderToPng(const RenderRequest &req,
                 std::string *err,
                 std::ostream &out,
                 std::future<SaveResult> *pngCompletion);
+
+} // namespace FractalShark

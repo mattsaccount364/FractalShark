@@ -4,6 +4,8 @@
 #include <exception>
 #include <string>
 
+namespace FractalShark {
+
 struct FractalSharkSeriousException : std::exception {
     static constexpr size_t MsgBufSize = 256;
 
@@ -20,3 +22,5 @@ struct FractalSharkSeriousException : std::exception {
 
     ~FractalSharkSeriousException() throw() {}
 };
+
+} // namespace FractalShark

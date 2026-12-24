@@ -1,3 +1,4 @@
+#include "NativeTestSupport.h"
 #include "TestFramework.h"
 
 #include "heap_allocator/include/HeapCpp.h"
@@ -7,45 +8,45 @@
 #include <cstring>
 #include <new>
 
-#ifdef _MSC_VER
-#include <malloc.h>
-#endif
+namespace FractalShark {
 
 extern "C" void *aligned_alloc(size_t alignment, size_t size);
 
 void *CppAlignedMalloc(size_t size, size_t alignment);
 void *CppAlignedRealloc(void *ptr, size_t newUserSize, size_t alignment, bool zeroNew);
 
-namespace {
+} // namespace FractalShark
+
+namespace FractalShark::Tests {
 
 constexpr size_t TailCanaryBytes = 2 * sizeof(uint64_t);
 
 size_t
-ExpectedActualSize(size_t requestedSize)
+HeapTestExpectedActualSize(size_t requestedSize)
 {
     return (requestedSize + TailCanaryBytes + HeapAlignment - 1) & ~(HeapAlignment - 1);
 }
 
 bool
-IsAligned(const void *ptr, size_t alignment)
+HeapTestIsAligned(const void *ptr, size_t alignment)
 {
     return (reinterpret_cast<uintptr_t>(ptr) % alignment) == 0;
 }
 
 void
-AssertHeapOwned(const void *ptr)
+HeapTestAssertHeapOwned(const void *ptr)
 {
     ASSERT_TRUE(GlobalHeap().OwnsPointer(ptr));
 }
 
 void
-FillBytes(void *ptr, size_t size, unsigned char value)
+HeapTestFillBytes(void *ptr, size_t size, unsigned char value)
 {
     std::memset(ptr, value, size);
 }
 
 void
-AssertBytes(const void *ptr, size_t size, unsigned char value)
+HeapTestAssertBytes(const void *ptr, size_t size, unsigned char value)
 {
     const auto *bytes = static_cast<const unsigned char *>(ptr);
     for (size_t i = 0; i < size; ++i) {
@@ -53,28 +54,26 @@ AssertBytes(const void *ptr, size_t size, unsigned char value)
     }
 }
 
-} // namespace
-
 TEST(HeapCAllocationApisUseGlobalHeap)
 {
     void *ptr = std::malloc(123);
     ASSERT_TRUE(ptr != nullptr);
-    ASSERT_TRUE(IsAligned(ptr, 64));
-    AssertHeapOwned(ptr);
-    FillBytes(ptr, 123, 0x33);
+    ASSERT_TRUE(HeapTestIsAligned(ptr, 64));
+    HeapTestAssertHeapOwned(ptr);
+    HeapTestFillBytes(ptr, 123, 0x33);
 
     void *reallocPtr = std::realloc(ptr, 512);
     ASSERT_TRUE(reallocPtr != nullptr);
-    ASSERT_TRUE(IsAligned(reallocPtr, 64));
-    AssertHeapOwned(reallocPtr);
-    AssertBytes(reallocPtr, 123, 0x33);
+    ASSERT_TRUE(HeapTestIsAligned(reallocPtr, 64));
+    HeapTestAssertHeapOwned(reallocPtr);
+    HeapTestAssertBytes(reallocPtr, 123, 0x33);
     std::free(reallocPtr);
 
     auto *callocPtr = static_cast<unsigned char *>(std::calloc(17, 11));
     ASSERT_TRUE(callocPtr != nullptr);
-    ASSERT_TRUE(IsAligned(callocPtr, 64));
-    AssertHeapOwned(callocPtr);
-    AssertBytes(callocPtr, 17 * 11, 0);
+    ASSERT_TRUE(HeapTestIsAligned(callocPtr, 64));
+    HeapTestAssertHeapOwned(callocPtr);
+    HeapTestAssertBytes(callocPtr, 17 * 11, 0);
     std::free(callocPtr);
 }
 
@@ -87,7 +86,7 @@ TEST(HeapAllocationDiagnosticsDescribeTailCanary)
     const HeapAllocationDiagnostics diagnostics = GlobalHeap().GetAllocationDiagnostics(ptr);
     ASSERT_TRUE(diagnostics.ReturnedUser == ptr);
     ASSERT_EQ(diagnostics.RequestedSize, Size);
-    ASSERT_TRUE(diagnostics.ReturnedActualSize >= ExpectedActualSize(Size));
+    ASSERT_TRUE(diagnostics.ReturnedActualSize >= HeapTestExpectedActualSize(Size));
     ASSERT_EQ(diagnostics.ReturnedActualSize % HeapAlignment, size_t{0});
     ASSERT_TRUE(diagnostics.ReturnedCanary ==
                 static_cast<char *>(ptr) + diagnostics.ReturnedActualSize - TailCanaryBytes);
@@ -112,7 +111,7 @@ TEST(HeapAlignedAllocationDiagnosticsDescribeBothTailCanaries)
     const HeapAllocationDiagnostics diagnostics = GlobalHeap().GetAllocationDiagnostics(ptr);
     ASSERT_TRUE(diagnostics.ReturnedUser == ptr);
     ASSERT_EQ(diagnostics.RequestedSize, Size);
-    ASSERT_TRUE(diagnostics.ReturnedActualSize >= ExpectedActualSize(Size));
+    ASSERT_TRUE(diagnostics.ReturnedActualSize >= HeapTestExpectedActualSize(Size));
     ASSERT_EQ(diagnostics.ReturnedActualSize % HeapAlignment, size_t{0});
     ASSERT_TRUE(diagnostics.ReturnedCanary ==
                 static_cast<char *>(ptr) + diagnostics.ReturnedActualSize - TailCanaryBytes);
@@ -139,10 +138,10 @@ TEST(HeapAlignedAllocSupportsLargeNonMultipleSize)
     void *ptr = aligned_alloc(Alignment, Size);
 
     ASSERT_TRUE(ptr != nullptr);
-    ASSERT_TRUE(IsAligned(ptr, Alignment));
-    AssertHeapOwned(ptr);
-    FillBytes(ptr, Size, 0x5A);
-    AssertBytes(ptr, Size, 0x5A);
+    ASSERT_TRUE(HeapTestIsAligned(ptr, Alignment));
+    HeapTestAssertHeapOwned(ptr);
+    HeapTestFillBytes(ptr, Size, 0x5A);
+    HeapTestAssertBytes(ptr, Size, 0x5A);
 
     std::free(ptr);
 }
@@ -154,10 +153,10 @@ TEST(HeapAlignedNewSupportsLargeAlignment)
 
     void *ptr = ::operator new(Size, std::align_val_t{Alignment});
     ASSERT_TRUE(ptr != nullptr);
-    ASSERT_TRUE(IsAligned(ptr, Alignment));
-    AssertHeapOwned(ptr);
-    FillBytes(ptr, Size, 0xA5);
-    AssertBytes(ptr, Size, 0xA5);
+    ASSERT_TRUE(HeapTestIsAligned(ptr, Alignment));
+    HeapTestAssertHeapOwned(ptr);
+    HeapTestFillBytes(ptr, Size, 0xA5);
+    HeapTestAssertBytes(ptr, Size, 0xA5);
     ::operator delete(ptr, std::align_val_t{Alignment});
 }
 
@@ -174,16 +173,16 @@ TEST(HeapMultipleOverAlignedAllocationsFreeInMixedOrder)
     ASSERT_TRUE(p4096 != nullptr);
     ASSERT_TRUE(p65536 != nullptr);
     ASSERT_TRUE(normal != nullptr);
-    ASSERT_TRUE(IsAligned(p128, 128));
-    ASSERT_TRUE(IsAligned(p256, 256));
-    ASSERT_TRUE(IsAligned(p4096, 4096));
-    ASSERT_TRUE(IsAligned(p65536, 65536));
-    ASSERT_TRUE(IsAligned(normal, 64));
-    AssertHeapOwned(p128);
-    AssertHeapOwned(p256);
-    AssertHeapOwned(p4096);
-    AssertHeapOwned(p65536);
-    AssertHeapOwned(normal);
+    ASSERT_TRUE(HeapTestIsAligned(p128, 128));
+    ASSERT_TRUE(HeapTestIsAligned(p256, 256));
+    ASSERT_TRUE(HeapTestIsAligned(p4096, 4096));
+    ASSERT_TRUE(HeapTestIsAligned(p65536, 65536));
+    ASSERT_TRUE(HeapTestIsAligned(normal, 64));
+    HeapTestAssertHeapOwned(p128);
+    HeapTestAssertHeapOwned(p256);
+    HeapTestAssertHeapOwned(p4096);
+    HeapTestAssertHeapOwned(p65536);
+    HeapTestAssertHeapOwned(normal);
 
     std::free(p4096);
     std::free(normal);
@@ -200,44 +199,17 @@ TEST(HeapReallocCopiesOverAlignedAllocation)
 
     void *ptr = CppAlignedMalloc(OldSize, Alignment);
     ASSERT_TRUE(ptr != nullptr);
-    ASSERT_TRUE(IsAligned(ptr, Alignment));
-    AssertHeapOwned(ptr);
-    FillBytes(ptr, OldSize, 0xC3);
+    ASSERT_TRUE(HeapTestIsAligned(ptr, Alignment));
+    HeapTestAssertHeapOwned(ptr);
+    HeapTestFillBytes(ptr, OldSize, 0xC3);
 
     void *newPtr = CppAlignedRealloc(ptr, NewSize, Alignment, false);
     ASSERT_TRUE(newPtr != nullptr);
-    ASSERT_TRUE(IsAligned(newPtr, Alignment));
-    AssertHeapOwned(newPtr);
-    AssertBytes(newPtr, OldSize, 0xC3);
+    ASSERT_TRUE(HeapTestIsAligned(newPtr, Alignment));
+    HeapTestAssertHeapOwned(newPtr);
+    HeapTestAssertBytes(newPtr, OldSize, 0xC3);
 
     std::free(newPtr);
 }
 
-#ifdef _MSC_VER
-TEST(HeapWindowsAlignedAllocCompatibility)
-{
-    constexpr size_t Alignment = 4096;
-    constexpr size_t Size = 524336;
-
-    void *ptr = _aligned_malloc(Size, Alignment);
-    ASSERT_TRUE(ptr != nullptr);
-    ASSERT_TRUE(IsAligned(ptr, Alignment));
-    AssertHeapOwned(ptr);
-    ASSERT_TRUE(_aligned_msize(ptr, Alignment, 0) >= Size);
-    FillBytes(ptr, Size, 0x81);
-    AssertBytes(ptr, Size, 0x81);
-    _aligned_free(ptr);
-}
-#else
-TEST(HeapPosixMemalignCompatibility)
-{
-    void *ptr = nullptr;
-    ASSERT_EQ(posix_memalign(&ptr, 4096, 4093), 0);
-    ASSERT_TRUE(ptr != nullptr);
-    ASSERT_TRUE(IsAligned(ptr, 4096));
-    AssertHeapOwned(ptr);
-    FillBytes(ptr, 4093, 0x81);
-    AssertBytes(ptr, 4093, 0x81);
-    std::free(ptr);
-}
-#endif
+} // namespace FractalShark::Tests

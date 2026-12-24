@@ -149,7 +149,7 @@ InitHpSharkReferenceKernel(const HpShark::LaunchParams &launchParams,
                 std::ostringstream oss;
                 oss << "cudaStreamSetAttribute(stream, cudaStreamAttributeAccessPolicyWindow) failed: "
                     << cudaGetErrorString(err) << " (code " << static_cast<int>(err) << ")";
-                throw FractalSharkSeriousException(oss.str());
+                throw FractalShark::FractalSharkSeriousException(oss.str());
             }
         };
 
@@ -183,7 +183,7 @@ InvokeHpSharkReferenceKernel(const HpShark::LaunchParams &launchParams,
             std::ostringstream oss;
             oss << "cudaMemcpy(MaxRuntimeIters H2D) failed: " << cudaGetErrorString(res) << " (code "
                 << static_cast<int>(res) << ")";
-            throw FractalSharkSeriousException(oss.str());
+            throw FractalShark::FractalSharkSeriousException(oss.str());
         }
     }
     ComputeHpSharkReferenceGpuLoop<SharkFloatParams>(
@@ -198,7 +198,7 @@ InvokeHpSharkReferenceKernel(const HpShark::LaunchParams &launchParams,
             std::ostringstream oss;
             oss << "cudaMemcpy(deviceResults D2H) failed: " << cudaGetErrorString(res) << " (code "
                 << static_cast<int>(res) << ")";
-            throw FractalSharkSeriousException(oss.str());
+            throw FractalShark::FractalSharkSeriousException(oss.str());
         }
     }
     // The device copy borrows the workspace. Keep ownership exclusively in the host session.
@@ -227,7 +227,7 @@ ShutdownHpSharkReferenceKernel(const HpShark::LaunchParams &launchParams,
                 message << "cudaMemcpy(reference checksum states D2H) failed: "
                         << cudaGetErrorString(copyResult) << " (code " << static_cast<int>(copyResult)
                         << ')';
-                throw FractalSharkSeriousException(message.str());
+                throw FractalShark::FractalSharkSeriousException(message.str());
             }
         }
 
@@ -246,7 +246,7 @@ ShutdownHpSharkReferenceKernel(const HpShark::LaunchParams &launchParams,
             std::ostringstream oss;
             oss << "cudaFree(Reference workspace descriptor) failed: " << cudaGetErrorString(cudaErr)
                 << " (code " << static_cast<int>(cudaErr) << ")";
-            throw FractalSharkSeriousException(oss.str());
+            throw FractalShark::FractalSharkSeriousException(oss.str());
         }
         combo.Workspace = nullptr;
         cudaErr = cudaFree(combo.OwnedWorkspaceStorage);
@@ -254,7 +254,7 @@ ShutdownHpSharkReferenceKernel(const HpShark::LaunchParams &launchParams,
             std::ostringstream oss;
             oss << "cudaFree(Reference workspace storage) failed: " << cudaGetErrorString(cudaErr)
                 << " (code " << static_cast<int>(cudaErr) << ")";
-            throw FractalSharkSeriousException(oss.str());
+            throw FractalShark::FractalSharkSeriousException(oss.str());
         }
         combo.OwnedWorkspaceStorage = nullptr;
         combo.OwnedWorkspaceStorageBytes = 0;
@@ -268,7 +268,7 @@ ShutdownHpSharkReferenceKernel(const HpShark::LaunchParams &launchParams,
             std::ostringstream oss;
             oss << "cudaFree failed: " << cudaGetErrorString(cudaErr) << " (code "
                 << static_cast<int>(cudaErr) << ")";
-            throw FractalSharkSeriousException(oss.str());
+            throw FractalShark::FractalSharkSeriousException(oss.str());
         }
     }
     {
@@ -277,7 +277,7 @@ ShutdownHpSharkReferenceKernel(const HpShark::LaunchParams &launchParams,
             std::ostringstream oss;
             oss << "cudaFree failed: " << cudaGetErrorString(cudaErr) << " (code "
                 << static_cast<int>(cudaErr) << ")";
-            throw FractalSharkSeriousException(oss.str());
+            throw FractalShark::FractalSharkSeriousException(oss.str());
         }
     }
 

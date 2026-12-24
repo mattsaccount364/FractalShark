@@ -44,6 +44,8 @@
 
 #include <chrono>
 
+namespace FractalShark {
+
 namespace {
 // Compile the shared LA traversal separately so it does not increase register pressure
 // in the CPU perturbation loop. This call occurs once per pixel, before that loop.
@@ -226,7 +228,7 @@ Fractal::Initialize(int width, int height, void *nativeWindow, bool UseSensoCurs
             auto res = GPURenderer::TestCudaIsWorking();
 
             if (!res) {
-                FractalSharkLog::LogLine(__FILE__, __LINE__)
+                FractalShark::Log::LogLine(__FILE__, __LINE__)
                     << "CUDA initialization failed.  GPU rendering will be disabled.";
                 MessageBoxCudaError(res, __FILE__, __LINE__);
                 m_BypassGpu = true;
@@ -260,8 +262,8 @@ Fractal::Initialize(int width, int height, void *nativeWindow, bool UseSensoCurs
     // Allocate the iterations array.
     InitializeMemory();
 
-    m_SavePool = std::make_unique<FractalSaveThreadPool>(std::thread::hardware_concurrency(),
-                                                         [] { return Environment::GetMemoryLoad(); });
+    m_SavePool = std::make_unique<FractalSaveThreadPool>(
+        std::thread::hardware_concurrency(), [] { return FractalShark::Platform::GetMemoryLoad(); });
 
     // Initialize the render thread pool
     m_RenderPool = std::make_unique<RenderThreadPool>(this, m_NativeWindow, m_HostOwnedGlPresentation);
@@ -416,7 +418,7 @@ Fractal::ResetDimensions(size_t width, size_t height, uint32_t gpuAntialiasing)
     }
 
     if (gpuAntialiasing > 4) {
-        FractalSharkLog::LogLine(__FILE__, __LINE__)
+        FractalShark::Log::LogLine(__FILE__, __LINE__)
             << L"You're doing it wrong.  4x is max == 16 samples per pixel";
         gpuAntialiasing = 4;
     }
@@ -517,7 +519,7 @@ Fractal::SetOfflineView(const PointZoomBBConverter &ptz)
 // were given to the last call to the Reset function.
 //////////////////////////////////////////////////////////////////////////////
 bool
-Fractal::RecenterViewScreen(Environment::ScreenRect rect)
+Fractal::RecenterViewScreen(FractalShark::Platform::ScreenRect rect)
 {
     if (!m_OrbitView)
         SaveCurPos();
@@ -645,7 +647,8 @@ Fractal::InitialDefaultViewAndSettings(int width, int height)
     // commandDispatcher.Dispatch(IDM_ALG_AUTO); call
     const bool success = SetRenderAlgorithm(GetRenderAlgorithmTupleEntry(RenderAlgorithmEnum::AUTO));
     if (!success && !m_BypassGpu) {
-        FractalSharkLog::LogLine(__FILE__, __LINE__) << "Error: could not set default render algorithm.";
+        FractalShark::Log::LogLine(__FILE__, __LINE__)
+            << "Error: could not set default render algorithm.";
     }
 
     SetIterationPrecision(1);
@@ -726,7 +729,7 @@ Fractal::View(size_t view, bool includeMsgBox)
                       DefaultCompressionExp[static_cast<size_t>(CompressionError::Intermediate)]);
 
     if (includeMsgBox && !preset.warningMessage.empty()) {
-        Environment::ShowWarning(preset.warningMessage.c_str());
+        FractalShark::Platform::ShowWarning(preset.warningMessage.c_str());
     }
 
     ResetDimensions(SIZE_MAX, SIZE_MAX, preset.gpuAntialiasing);
@@ -761,103 +764,6 @@ Fractal::SquareCurrentView()
     CleanupThreads(false);
 }
 
-// Used to gradually approach a given target.
-// Used for creating sequences of still images.
-// The images can then be made into a movie!
-void
-Fractal::ApproachTarget()
-{
-    // Drain any in-flight render pool work before running the animation.
-    // ApproachTarget calls CalcFractal(true) and SaveCurrentFractal directly,
-    // bypassing the pool, so we must ensure no workers are active to avoid
-    // data races on m_CurIters. Mirrors the pattern in the headless render tests.
-    if (m_RenderPool) {
-        m_RenderPool->Drain();
-    }
-
-    HighPrecision targetIters{100000};
-    int numFrames = 1000;
-
-    HighPrecision deltaXMin;
-    HighPrecision deltaYMin;
-    HighPrecision deltaXMax;
-    HighPrecision deltaYMax;
-
-    SaveCurPos();
-
-    auto MinX = GetMinX();
-    auto MinY = GetMinY();
-    auto MaxX = GetMaxX();
-    auto MaxY = GetMaxY();
-
-    IterTypeFull baseIters = GetNumIterations<IterTypeFull>();
-    HighPrecision incIters = (HighPrecision)((HighPrecision)targetIters - (HighPrecision)baseIters) /
-                             (HighPrecision)numFrames;
-    for (int i = 0; i < numFrames; i++) {
-        auto curMinX = m_Ptz.GetMinX();
-        auto curMinY = m_Ptz.GetMinY();
-        auto curMaxX = m_Ptz.GetMaxX();
-        auto curMaxY = m_Ptz.GetMaxY();
-
-        deltaXMin = (MinX - curMinX) / HighPrecision{75.0};
-        deltaYMin = (MinY - curMinY) / HighPrecision{75.0};
-        deltaXMax = (MaxX - curMaxX) / HighPrecision{75.0};
-        deltaYMax = (MaxY - curMaxY) / HighPrecision{75.0};
-
-        m_Ptz = PointZoomBBConverter{curMinX + deltaXMin,
-                                     curMinY + deltaYMin,
-                                     curMaxX + deltaXMax,
-                                     curMaxY + deltaYMax,
-                                     PointZoomBBConverter::TestMode::Enabled};
-
-        {
-            HighPrecision result = ((HighPrecision)incIters * (HighPrecision)i);
-            SetNumIterations<IterTypeFull>(baseIters + Convert<HighPrecision, unsigned long>(result));
-        }
-
-        m_ChangedWindow = true;
-        m_ChangedIterations = true;
-
-        wchar_t temp[256], temp2[256];
-        swprintf(temp, 256, L"output%04d", i);
-        wcscpy(temp2, temp);
-
-        if (Utilities::FileExists(temp2) == false) { // Create a placeholder file
-            char narrow[256];
-            wcstombs(narrow, temp2, sizeof(narrow));
-            FILE *file = fopen(narrow, "w+");
-            if (file == nullptr) // Fail silently.
-            {
-                break;
-            }
-
-            fwrite(narrow, sizeof(char), strlen(narrow), file);
-            fclose(file);
-
-            // Render the fractal.
-            // Draw the progress on the screen as necessary
-            CalcFractal(true);
-
-            // Stop _before_ saving the image, otherwise we will get a
-            // corrupt render mixed in with good ones.
-            // It's corrupt because it's incomplete!
-            if (GetStopCalculating()) {
-                Environment::FileDelete(temp2); // Delete placeholder
-                break;
-            }
-
-            // Save images as necessary.  This will usually be the case,
-            // as simply watching it render one frame after another is not
-            // particularly exciting.
-            int ret = 0;
-            ret = SaveCurrentFractal(temp2, false, SaveOverwritePolicy::SkipExisting);
-            if (ret == 0) {
-                break;
-            }
-        }
-    }
-}
-
 //////////////////////////////////////////////////////////////////////////////
 // Returns to the previous view.
 //////////////////////////////////////////////////////////////////////////////
@@ -876,69 +782,6 @@ Fractal::Back()
     }
 
     return false;
-}
-
-// Used for screen saver program.
-// It is supposed to find an interesting spot to zoom in on.
-// It works rather well as is...
-void
-Fractal::FindInterestingLocation(Environment::ScreenRect *rect)
-{
-    int x, y;
-    int xMin = 0, yMin = 0, xMax = 0, yMax = 0;
-    int xMinFinal = 0, yMinFinal = 0, xMaxFinal = 0, yMaxFinal = 0;
-
-    HighPrecision ratio = (HighPrecision)m_ScrnWidth / (HighPrecision)m_ScrnHeight;
-    int sizeY = rand() % (m_ScrnHeight / 3) + 1;
-
-    HighPrecision sizeXHigh = ((HighPrecision)sizeY * ratio);
-    int sizeX = Convert<HighPrecision, int>(sizeXHigh);
-
-    uint64_t numberAtMax;
-    HighPrecision percentAtMax, percentAtMaxFinal{10000000.0};
-    HighPrecision desiredPercent{(rand() % 75) / 100.0 + .10};
-
-    int i;
-    for (i = 0; i < 1000; i++) {
-        x = rand() % (m_ScrnWidth - sizeX * 2) + sizeX;
-        y = rand() % (m_ScrnHeight - sizeY * 2) + sizeY;
-
-        xMin = x - sizeX;
-        yMin = y - sizeY;
-        xMax = x + sizeX;
-        yMax = y + sizeY;
-
-        numberAtMax = 0;
-        for (y = yMin; y <= yMax; y++) {
-            for (x = xMin; x <= xMax; x++) {
-                if (numberAtMax > 4200000000) {
-                    break;
-                }
-
-                numberAtMax += m_CurIters.GetItersArrayValSlow(x, y);
-            }
-        }
-
-        percentAtMax = (HighPrecision)numberAtMax / ((HighPrecision)sizeX * (HighPrecision)sizeY *
-                                                     (HighPrecision)GetNumIterations<IterTypeFull>());
-
-        if (abs(percentAtMax - desiredPercent) < abs(percentAtMaxFinal - desiredPercent)) {
-            percentAtMaxFinal = percentAtMax;
-            xMinFinal = xMin;
-            yMinFinal = yMin;
-            xMaxFinal = xMax;
-            yMaxFinal = yMax;
-        }
-
-        if (GetStopCalculating()) {
-            break;
-        }
-    }
-
-    rect->left = xMinFinal;
-    rect->top = yMinFinal;
-    rect->right = xMaxFinal;
-    rect->bottom = yMaxFinal;
 }
 
 //////////////////////////////////////////////////////////////////////////////
@@ -979,7 +822,7 @@ Fractal::GetNumIterations() const
 {
     if constexpr (std::is_same<IterType, uint32_t>::value) {
         if (m_NumIterations > GetMaxIterations<IterType>()) {
-            FractalSharkLog::LogLine(__FILE__, __LINE__) << L"Iteration limit exceeded somehow.";
+            FractalShark::Log::LogLine(__FILE__, __LINE__) << L"Iteration limit exceeded somehow.";
             m_NumIterations = GetMaxIterations<IterType>();
             return GetMaxIterations<IterType>();
         }
@@ -1132,10 +975,10 @@ Fractal::SetRenderAlgorithm(RenderAlgorithm alg)
 {
     bool ret = true;
     if (m_BypassGpu) {
-        FractalSharkLog::LogLine(__FILE__, __LINE__)
+        FractalShark::Log::LogLine(__FILE__, __LINE__)
             << "Bypassing GPU in effect: CPU-only render algorithms enforced.";
         if (alg.Gpu == RequiresGpu::Yes && alg.Algorithm != RenderAlgorithmEnum::AUTO) {
-            FractalSharkLog::LogLine(__FILE__, __LINE__)
+            FractalShark::Log::LogLine(__FILE__, __LINE__)
                 << "Bypassing GPU: Forcing CPU64 render algorithm.";
             alg = GetRenderAlgorithmTupleEntry(RenderAlgorithmEnum::Cpu64);
             ret = false;
@@ -2362,7 +2205,7 @@ Fractal::CalcCpuPerturbationFractal(CalcContext &ctx)
     //}
 
     auto one_thread = [&]() {
-        Environment::SetCurrentThreadName(L"CalcCpuPerturbationFractal thread");
+        FractalShark::Platform::SetCurrentThreadName(L"CalcCpuPerturbationFractal thread");
         auto compressionHelper{
             std::make_unique<RuntimeDecompressor<IterType, double, PerturbExtras::Disable>>(*results)};
 
@@ -2521,7 +2364,7 @@ Fractal::CalcCpuHDR(CalcContext &ctx)
         const T Two{2};
 
         auto one_thread = [&]() {
-            Environment::SetCurrentThreadName(L"CalcCpuHDR thread");
+            FractalShark::Platform::SetCurrentThreadName(L"CalcCpuHDR thread");
 
             if constexpr (usesHighPrecision) {
                 MPIRBoundedAllocator::InitTls();
@@ -2647,7 +2490,7 @@ Fractal::CalcCpuPerturbationFractalBLA(CalcContext &ctx)
     threads.reserve(numThreads);
 
     auto oneThread = [&]<bool Capture>() {
-        Environment::SetCurrentThreadName(L"CalcCpuPerturbationFractalBLA thread");
+        FractalShark::Platform::SetCurrentThreadName(L"CalcCpuPerturbationFractalBLA thread");
         // T dzdcX = T(1);
         // T dzdcY = T(0);
         // bool periodicity_should_break = false;
@@ -2706,7 +2549,7 @@ Fractal::CalcCpuPerturbationFractalBLA(CalcContext &ctx)
                         // FIX: add a rebase check between the BLA loop exit and the single-step
                         // perturbation, so RefIteration is rebased to 0 before overshooting.
                         if (RefIteration + l >= (IterType)results->GetCountOrbitEntries()) {
-                            FractalSharkLog::LogLine(__FILE__, __LINE__) << L"Out of bounds! :(";
+                            FractalShark::Log::LogLine(__FILE__, __LINE__) << L"Out of bounds! :(";
                             break;
                         }
 
@@ -2790,7 +2633,7 @@ Fractal::CalcCpuPerturbationFractalBLA(CalcContext &ctx)
                     // miscolored pixels. Same root cause as the BLA overshoot above.
                     // FIX: add a rebase check between the BLA loop exit and here.
                     if (RefIteration >= (IterType)results->GetCountOrbitEntries()) {
-                        FractalSharkLog::LogLine(__FILE__, __LINE__) << L"Out of bounds 2! :(";
+                        FractalShark::Log::LogLine(__FILE__, __LINE__) << L"Out of bounds 2! :(";
                         break;
                     }
 
@@ -2941,7 +2784,7 @@ Fractal::CalcCpuPerturbationFractalLAV2(CalcContext &ctx)
         return;
 
     if (results->GetLaReference() == nullptr || results->GetOrbitData() == nullptr) {
-        FractalSharkLog::LogLine(__FILE__, __LINE__) << L"Oops - a null pointer deref";
+        FractalShark::Log::LogLine(__FILE__, __LINE__) << L"Oops - a null pointer deref";
         return;
     }
 
@@ -2979,7 +2822,7 @@ Fractal::CalcCpuPerturbationFractalLAV2(CalcContext &ctx)
     threads.reserve(numThreads);
 
     auto oneThread = [&]<bool Capture>() {
-        Environment::SetCurrentThreadName(L"CalcCpuPerturbationFractalLAV2 thread");
+        FractalShark::Platform::SetCurrentThreadName(L"CalcCpuPerturbationFractalLAV2 thread");
 
         auto compressionHelper{std::make_unique<RuntimeDecompressor<IterType, T, PExtras>>(*results)};
 
@@ -3237,7 +3080,7 @@ Fractal::CalcGpuPerturbationFractalLAv2(RendererIndex idx,
     // Perturbation-only rendering can operate without a hierarchy.
     if ((RefOrbitMode != RefOrbitCalc::Extras::None && results->GetLaReference() == nullptr) ||
         results->GetOrbitData() == nullptr) {
-        FractalSharkLog::LogLine(__FILE__, __LINE__) << L"Oops - a null pointer deref";
+        FractalShark::Log::LogLine(__FILE__, __LINE__) << L"Oops - a null pointer deref";
         return;
     }
 
@@ -3349,7 +3192,7 @@ Fractal::CalcGpuPerturbationFractalScaledBLA(RendererIndex idx,
         results2->GetPeriodMaybeZero()};
 
     if (gpu_results.GetCompressedSize() != gpu_results2.GetCompressedSize()) {
-        FractalSharkLog::LogLine(__FILE__, __LINE__) << L"Mismatch on size";
+        FractalShark::Log::LogLine(__FILE__, __LINE__) << L"Mismatch on size";
         return;
     }
 
@@ -3652,7 +3495,7 @@ Fractal::LoadRefOrbit(RecommendedSettings *oldSettings,
     if (imaginaSettings == ImaginaSettings::UseSaved) {
         const bool success = SetRenderAlgorithm(recommendedSettings.GetRenderAlgorithm());
         if (!success) {
-            FractalSharkLog::LogLine(__FILE__, __LINE__)
+            FractalShark::Log::LogLine(__FILE__, __LINE__)
                 << L"Warning: saved render algorithm is not supported on this system.";
         }
 
@@ -4056,3 +3899,5 @@ Fractal::ResetStopCalculating()
 {
     AbortMonitor::ResetStopCalculatingGlobal();
 }
+
+} // namespace FractalShark

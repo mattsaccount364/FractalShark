@@ -97,7 +97,7 @@ DirectPlan(uint32_t active, uint64_t limit, Method method)
 // The comparison interval also includes synchronous checkpoint readback.
 template <class P>
 Evidence
-Measure(const ReferencePackingStudy::Request &r,
+Measure(const FractalShark::Tests::ReferencePackingStudy::Request &r,
         const HpSharkFloat<P> &x,
         const HpSharkFloat<P> &y,
         int trial,
@@ -157,7 +157,9 @@ Measure(const ReferencePackingStudy::Request &r,
 
 template <class P>
 void
-Compare(const ReferencePackingStudy::Request &r, std::ofstream &out, Method alternative)
+Compare(const FractalShark::Tests::ReferencePackingStudy::Request &r,
+        std::ofstream &out,
+        Method alternative)
 {
     auto x = std::make_unique<HpSharkFloat<P>>();
     auto y = std::make_unique<HpSharkFloat<P>>();
@@ -199,7 +201,7 @@ Compare(const ReferencePackingStudy::Request &r, std::ofstream &out, Method alte
 
 template <class R, class N>
 void
-Pair(const ReferencePackingStudy::Request &r, std::ofstream &out)
+Pair(const FractalShark::Tests::ReferencePackingStudy::Request &r, std::ofstream &out)
 {
     ASSERT_TRUE(r.Active > R::GlobalNumUint32 / 2 && r.Active <= R::GlobalNumUint32);
     Compare<R>(r, out, Method::Ntt);
@@ -208,7 +210,7 @@ Pair(const ReferencePackingStudy::Request &r, std::ofstream &out)
 } // namespace
 
 void
-Run(const ReferencePackingStudy::Request &r, std::ofstream &out)
+Run(const FractalShark::Tests::ReferencePackingStudy::Request &r, std::ofstream &out)
 {
     if (r.Active <= SharkParams1::GlobalNumUint32)
         Pair<SharkParams1, SharkParamsNR1>(r, out);
@@ -223,7 +225,7 @@ Run(const ReferencePackingStudy::Request &r, std::ofstream &out)
 }
 
 void
-RunNewtonComparison(const ReferencePackingStudy::Request &r, std::ofstream &out)
+RunNewtonComparison(const FractalShark::Tests::ReferencePackingStudy::Request &r, std::ofstream &out)
 {
     const auto storage = HpShark::RoundToSupportedLimbCount(r.Active);
     ASSERT_TRUE(r.Active >= HpShark::MinimumEffectiveLimbs(storage) && r.Active <= MaxActive);
@@ -269,7 +271,7 @@ CheckWide(int active, int gap, unsigned variant, Method method)
     make(cy, variant == 2 ? -gap : -2, variant != 1);
     const HpShark::LaunchParams launch{0, 0};
     const auto plan = DirectPlan<Parameters>(active, 1, method);
-    Session<Parameters> columns{launch, HDRFloat<float>{0}, cx, cy, plan};
+    Session<Parameters> columns{launch, FractalShark::HDRFloat<float>{0}, cx, cy, plan};
     auto &state = columns.GetResults();
     make(state.ZReal, variant == 3 ? -gap : -1, variant == 0);
     make(state.ZImag, variant == 3 ? -2 : -gap, variant == 2);
@@ -340,10 +342,10 @@ void
 CheckGap(int active, int gap)
 {
     HpSharkFloat<P> x{}, y{};
-    x.template FromHDRFloat<float>(HDRFloat<float>{-2, -1.0f});
-    y.template FromHDRFloat<float>(HDRFloat<float>{-2 - gap, 1.0f});
+    x.template FromHDRFloat<float>(FractalShark::HDRFloat<float>{-2, -1.0f});
+    y.template FromHDRFloat<float>(FractalShark::HDRFloat<float>{-2 - gap, 1.0f});
     const HpShark::LaunchParams launch{0, 0};
-    const HDRFloat<float> radius{-1000, 1.0f};
+    const FractalShark::HDRFloat<float> radius{-1000, 1.0f};
     auto tables = HpShark::NTT::PrepareHpSharkReferenceTables<P>(launch, x, y, active);
     const auto open = [&] {
         if constexpr (P::EnableNewtonRaphson)
@@ -395,13 +397,13 @@ CheckNewtonResume(int active)
 {
     const HpShark::LaunchParams launch{0, 0};
     HpSharkFloat<P> x{}, y{};
-    x.template FromHDRFloat<float>(HDRFloat<float>{-2, -1.375f});
-    y.template FromHDRFloat<float>(HDRFloat<float>{-4, 1.25f});
+    x.template FromHDRFloat<float>(FractalShark::HDRFloat<float>{-2, -1.375f});
+    y.template FromHDRFloat<float>(FractalShark::HDRFloat<float>{-4, 1.25f});
     const auto original = Session<P>::Select(active, 5, OrbitTables::Fresh, OrbitProduct::Complete);
     const auto staged = Session<P>::SelectStagedNewton(active);
     ASSERT_TRUE(staged.Kernel != original.Kernel);
     ASSERT_TRUE(staged.Blocks >= NewtonRoles && staged.Shared == original.Shared);
-    FractalSharkLog::LogLine(__FILE__, __LINE__)
+    FractalShark::Log::LogLine(__FILE__, __LINE__)
         << "Direct Newton active=" << active << " blocks per SM: Default=" << BlocksPerSm(original)
         << " Staged=" << BlocksPerSm(staged);
     const auto automatic = Session<P>::Select(active, 5, OrbitTables::Fresh, OrbitProduct::Automatic);
@@ -448,7 +450,7 @@ CheckRenderPlans()
         ASSERT_TRUE(automatic.Kernel == direct.Kernel);
         ASSERT_EQ(automatic.Blocks, direct.Blocks);
         ASSERT_EQ(automatic.Shared, direct.Shared);
-        FractalSharkLog::LogLine(__FILE__, __LINE__)
+        FractalShark::Log::LogLine(__FILE__, __LINE__)
             << "Direct active=" << active << " blocks per SM=" << BlocksPerSm(direct);
     }
 }
@@ -462,13 +464,13 @@ CheckRenderStop(uint32_t active, bool period, int gap)
     HpSharkFloat<P> x{}, y{};
     if (period) {
         // c = -1 returns to zero on the second probe.
-        x.template FromHDRFloat<float>(HDRFloat<float>{-1.0f});
-        y.template FromHDRFloat<float>(HDRFloat<float>{0.0f});
+        x.template FromHDRFloat<float>(FractalShark::HDRFloat<float>{-1.0f});
+        y.template FromHDRFloat<float>(FractalShark::HDRFloat<float>{0.0f});
     } else {
         // A coordinate near 2 escapes on the third probe. Use dense low
         // words so stale suffixes cannot agree just because both are zero.
-        x.template FromHDRFloat<float>(HDRFloat<float>{2.0f});
-        y.template FromHDRFloat<float>(HDRFloat<float>{-2 - gap, -1.0f});
+        x.template FromHDRFloat<float>(FractalShark::HDRFloat<float>{2.0f});
+        y.template FromHDRFloat<float>(FractalShark::HDRFloat<float>{-2 - gap, -1.0f});
         std::mt19937 generator(19);
         for (int i = 0; i < P::GlobalNumUint32 - 2; ++i) {
             x.Digits[i] = generator();
@@ -535,7 +537,8 @@ TEST(CudaReference_ColumnNewtonResume)
     CheckNewtonResume<SharkParamsNR3>(513);
     CheckNewtonResume<SharkParamsNR4>(2048);
     CheckNewtonResume<SharkParamsNR5>(4096);
-    ASSERT_THROWS(Session<SharkParamsNR1>::SelectStagedNewton(257), FractalSharkSeriousException);
+    ASSERT_THROWS(Session<SharkParamsNR1>::SelectStagedNewton(257),
+                  FractalShark::FractalSharkSeriousException);
 }
 
 TEST(CudaReference_ColumnRenderStop)

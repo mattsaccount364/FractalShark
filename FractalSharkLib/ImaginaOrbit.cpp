@@ -1,6 +1,8 @@
 #include "stdafx.h"
 #include "ImaginaOrbit.h"
 
+namespace FractalShark {
+
 namespace Imagina {
 
 ImaginaATInfo::ImaginaATInfo()
@@ -30,3 +32,5 @@ LAReferenceTrivialContent::LAReferenceTrivialContent(const std::complex<SRReal> 
 }
 
 } // namespace Imagina
+
+} // namespace FractalShark

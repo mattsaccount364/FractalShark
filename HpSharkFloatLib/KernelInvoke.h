@@ -8,10 +8,20 @@
 #include <memory>
 #include <utility>
 
+namespace HpShark {
+
 template <class SharkFloatParams> struct HpSharkFloat;
 
+} // namespace HpShark
+
+namespace FractalShark {
 class BenchmarkTimer;
+}
+namespace HpShark {
+
 class DebugGpuCombo;
+
+} // namespace HpShark
 
 namespace HpShark {
 template <class SharkFloatParams> struct HpSharkReferenceResults;
@@ -175,13 +185,13 @@ public:
 
 template <class SharkFloatParams>
 void InvokeHpSharkReferenceKernelCorrectness(const HpShark::LaunchParams &launchParams,
-                                             BenchmarkTimer &timer,
+                                             FractalShark::BenchmarkTimer &timer,
                                              HpSharkReferenceResults<SharkFloatParams> &results,
                                              DebugGpuCombo *debugResults);
 
 template <class SharkFloatParams>
 void InvokeHpSharkReferenceKernelCorrectness(const HpShark::LaunchParams &launchParams,
-                                             BenchmarkTimer &timer,
+                                             FractalShark::BenchmarkTimer &timer,
                                              HpSharkReferenceResults<SharkFloatParams> &results,
                                              DebugGpuCombo *debugResults,
                                              ReferencePreparedTables<SharkFloatParams> &preparedTables);

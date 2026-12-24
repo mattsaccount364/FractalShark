@@ -8,7 +8,7 @@
 #include <exception>
 #include <utility>
 
-namespace FractalSharkCli {
+namespace FractalShark::Cli {
 namespace {
 
 void
@@ -38,7 +38,7 @@ CompleteSave(PendingBatchResult &pending)
         return;
     }
     const auto path =
-        save.OutputPath.empty() ? pending.Output : Environment::WideToUtf8(save.OutputPath);
+        save.OutputPath.empty() ? pending.Output : FractalShark::Platform::WideToUtf8(save.OutputPath);
     if (!save.Succeeded()) {
         FailSave(pending, path, save.Diagnostic.empty() ? "PNG save failed" : save.Diagnostic);
     } else if (save.Outcome == SaveOutcome::Written && pending.Result.Response.Status == 0 &&
@@ -86,4 +86,4 @@ BatchCompletionQueue::Report(bool wait, const Reporter &reporter)
     return true;
 }
 
-} // namespace FractalSharkCli
+} // namespace FractalShark::Cli

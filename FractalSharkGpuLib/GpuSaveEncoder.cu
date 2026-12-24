@@ -6,6 +6,8 @@
 #include "PngEncoder.cuh"
 #include "PngFormat.cuh"
 
+namespace FractalShark {
+
 namespace Png {
 
 class GpuSaveEncoder::Storage {
@@ -154,20 +156,20 @@ GpuSaveEncoder::Encode(const IterType *iterations,
     if (error != cudaSuccess) {
         return error;
     }
-    error = ::LaunchColoring(m_Storage->m_Iterations.Data<IterType>(),
-                             inputWidth,
-                             m_Storage->m_Colors.Data<Color16>(),
-                             m_Storage->m_Palette.Data<Color16>(),
-                             paletteSize,
-                             auxDepth,
-                             rotation,
-                             maxIterations,
-                             width,
-                             height,
-                             antialiasing,
-                             numIterations,
-                             FractalShark::ColoringMode::PaletteLookup,
-                             m_Storage->m_Stream);
+    error = FractalShark::LaunchColoring(m_Storage->m_Iterations.Data<IterType>(),
+                                         inputWidth,
+                                         m_Storage->m_Colors.Data<Color16>(),
+                                         m_Storage->m_Palette.Data<Color16>(),
+                                         paletteSize,
+                                         auxDepth,
+                                         rotation,
+                                         maxIterations,
+                                         width,
+                                         height,
+                                         antialiasing,
+                                         numIterations,
+                                         FractalShark::ColoringMode::PaletteLookup,
+                                         m_Storage->m_Stream);
     if (error != cudaSuccess) {
         return error;
     }
@@ -212,3 +214,5 @@ template uint32_t GpuSaveEncoder::Encode<uint64_t>(const uint64_t *,
                                                    std::vector<unsigned char> &);
 
 } // namespace Png
+
+} // namespace FractalShark

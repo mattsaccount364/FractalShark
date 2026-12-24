@@ -76,6 +76,23 @@ struct SharkParamsBaseFamily {
     using P12 = SharkParams12;
 };
 
+// Nonperiodic kernels have a separate historical size table. These slots are for
+// explicit instantiation only. They do not follow the production dispatch powers of two.
+struct SharkParamsNPFamily {
+    using P1 = SharkParamsNP1;
+    using P2 = SharkParamsNP2;
+    using P3 = SharkParamsNP3;
+    using P4 = SharkParamsNP4;
+    using P5 = SharkParamsNP5;
+    using P6 = SharkParamsNP6;
+    using P7 = SharkParamsNP7;
+    using P8 = SharkParamsNP8;
+    using P9 = SharkParamsNP9;
+    using P10 = SharkParamsNP10;
+    using P11 = SharkParamsNP11;
+    using P12 = SharkParamsNP12;
+};
+
 // Production reference orbit family: periodicity enabled, SubType=double.
 struct SharkParamsDblFamily {
     using P1 = SharkParamsDbl1;
@@ -92,7 +109,8 @@ struct SharkParamsDblFamily {
     using P12 = SharkParamsDbl12;
 };
 
-// Production reference orbit family: periodicity enabled, SubType=CudaDblflt<dblflt>.
+// Production reference orbit family: periodicity enabled,
+// SubType=FractalShark::CudaDblflt<FractalShark::dblflt>.
 struct SharkParamsDbfFamily {
     using P1 = SharkParamsDbf1;
     using P2 = SharkParamsDbf2;
@@ -169,7 +187,7 @@ DispatchByLimbCount(uint32_t limbCount, F &&f)
             f.template operator()<typename Family::P12>();
             break;
         default:
-            throw FractalSharkSeriousException("Unsupported limb count for GPU dispatch");
+            throw FractalShark::FractalSharkSeriousException("Unsupported limb count for GPU dispatch");
     }
 }
 

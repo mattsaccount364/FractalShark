@@ -7,12 +7,15 @@
 #include <string>
 #include <vector>
 
+namespace FractalShark {
+
 class FractalSaveThreadPool;
 
 // A queued save owns its iterations and captured palette. Only the optional buffer
 // recycler refers back to Fractal; encoding never reads live render or palette state.
 class PngParallelSave {
 public:
+    static std::wstring PngFilename(const std::wstring &base);
     enum class Type { ItersText, PngImg };
     enum class EncoderBackend { Cpu, Gpu };
     using ReturnIterationsFunction = std::function<void(ItersMemoryContainer &&)>;
@@ -65,3 +68,5 @@ private:
     FractalSaveThreadPool &m_Pool;
     ReturnIterationsFunction m_ReturnIterations;
 };
+
+} // namespace FractalShark

@@ -26,7 +26,7 @@ LogCudaError(std::string_view context, uint32_t errorCode, const char *file, int
     message << "Error from CUDA: code " << errorCode << ". Message: \""
             << (errorMessage == nullptr ? "<unknown>" : errorMessage) << '"';
 
-    FractalSharkLog::Write(message.str(), file, line);
+    FractalShark::Log::Write(message.str(), file, line);
 }
 
 } // namespace HpShark

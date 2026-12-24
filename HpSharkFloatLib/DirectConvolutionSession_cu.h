@@ -44,7 +44,7 @@ Session<P>::DeviceCapacity(uint32_t active, const void *kernel)
 {
     static_assert(P::GlobalNumUint32 <= MaxActive);
     if (active <= P::GlobalNumUint32 / 2 || active > P::GlobalNumUint32)
-        throw FractalSharkSeriousException("Invalid active column width");
+        throw FractalShark::FractalSharkSeriousException("Invalid active column width");
 
     // A cooperative grid must fit simultaneously. Query only the kernel
     // that will run, including the shared memory for this active window.
@@ -89,7 +89,7 @@ Session<P>::Select(uint32_t active, uint64_t remaining, OrbitTables tables, Orbi
     if (plan.Blocks)
         return plan;
     if (requested != OrbitProduct::Automatic)
-        throw FractalSharkSeriousException(
+        throw FractalShark::FractalSharkSeriousException(
             "Insufficient cooperative capacity for GPU Direct Convolution");
     return {};
 }
@@ -102,7 +102,7 @@ Session<P>::Session(const LaunchParams &launch,
                     const Plan &plan)
 {
     if (!plan.Blocks || !plan.Kernel)
-        throw FractalSharkSeriousException("Invalid cooperative column plan");
+        throw FractalShark::FractalSharkSeriousException("Invalid cooperative column plan");
     m_Storage = std::make_unique<Storage>(launch, plan);
     auto &s = *m_Storage;
     s.Blocks = plan.Blocks;
@@ -143,7 +143,7 @@ Session<P>::Advance(uint64_t count)
     constexpr uint64_t chunkSize = HpSharkNewtonResults<P>::ChunkIterations;
     static_assert(chunkSize == HpSharkReferenceResults<P>::MaxOutputIters);
     if (!count || count > chunkSize)
-        throw FractalSharkSeriousException("Invalid column chunk length");
+        throw FractalShark::FractalSharkSeriousException("Invalid column chunk length");
     auto &s = *m_Storage;
     int steps = int(count);
     auto *device = s.Device.get();
@@ -186,6 +186,6 @@ requires(!P::EnableNewtonRaphson)
 {
     const bool complete = Advance(count);
     if (!complete && m_Storage->State.PeriodicityStatus == PeriodicityResult::Continue)
-        throw FractalSharkSeriousException("Column render failed to advance");
+        throw FractalShark::FractalSharkSeriousException("Column render failed to advance");
 }
 } // namespace HpShark::DirectConvolution

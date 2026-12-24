@@ -12,6 +12,8 @@
 
 #include <chrono>
 
+namespace FractalShark {
+
 uint64_t
 EvaluateCriticalOrbitAndDerivs(NRInnerLoopBackend backend,
                                const mpf_complex &c,
@@ -134,3 +136,5 @@ EvaluateCriticalOrbitAndDerivs(HpShark::RefinementWorkspace &workspace,
 
     return completed;
 }
+
+} // namespace FractalShark

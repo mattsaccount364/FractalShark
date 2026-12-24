@@ -7,7 +7,7 @@
 
 #include "LocalIpcTransportDetail.h"
 
-namespace Environment {
+namespace FractalShark::Platform {
 
 class LocalIpcConnection {
 public:
@@ -57,4 +57,4 @@ LocalIpcConnection ConnectLocalIpc(std::string_view serviceName,
                                    uint32_t timeoutMilliseconds,
                                    std::string &error);
 
-} // namespace Environment
+} // namespace FractalShark::Platform

@@ -11,6 +11,8 @@
 #include <string>
 #include <vector>
 
+namespace FractalShark {
+
 namespace {
 
 // Characters sorted roughly by ascending visual density (ink coverage).
@@ -202,3 +204,5 @@ RenderToConsole(const Fractal &fractal, const ConsoleRenderOptions &opts, std::o
 
     out.flush();
 }
+
+} // namespace FractalShark

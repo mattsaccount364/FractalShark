@@ -4,11 +4,11 @@
 
 #include "HpSharkFloat.h"
 
+#include "Arithmetic.h"
 #include <algorithm>
 #include <assert.h>
 #include <cmath>
 #include <cstring>
-#include <gmp.h>
 #include <iomanip>
 #include <iostream>
 #include <sstream>

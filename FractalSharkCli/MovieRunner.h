@@ -5,18 +5,17 @@
 
 #include <functional>
 
-namespace FractalSharkCli {
+namespace FractalShark::Cli {
 struct MovieRenderSettings {
     RenderRequest Request;
     std::filesystem::path Palette;
     std::optional<uint32_t> PaletteDepth;
 };
 
-// The CLI supplies its existing argument parser/request builder. Keeping that
-// boundary explicit avoids a second list of render/reference algorithm names.
+// The caller resolves render options before workers start or change directories.
 int RunMovie(const std::filesystem::path &directory,
              const std::filesystem::path &configuration,
              GpuMode gpuMode,
              uint64_t commitCapBytes,
              const std::function<MovieRenderSettings(const MovieConfig &)> &buildSettings);
-} // namespace FractalSharkCli
+} // namespace FractalShark::Cli

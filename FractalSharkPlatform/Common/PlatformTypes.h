@@ -2,7 +2,7 @@
 
 #include <cstdint>
 
-namespace Environment {
+namespace FractalShark::Platform {
 
 // Portable rectangle -- replaces Win32 RECT in library interfaces.
 struct ScreenRect {
@@ -18,4 +18,4 @@ struct ScreenPoint {
     int32_t y;
 };
 
-} // namespace Environment
+} // namespace FractalShark::Platform

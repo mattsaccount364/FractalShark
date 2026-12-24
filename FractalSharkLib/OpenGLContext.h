@@ -1,9 +1,13 @@
 // OpenGLContext.h
 #pragma once
 
-namespace Environment {
+namespace FractalShark {
+
+namespace Platform {
 class NativeOpenGLContext;
 }
+
+} // namespace FractalShark
 #include "PlatformTypes.h"
 
 #include <cstddef>
@@ -11,15 +15,17 @@ class NativeOpenGLContext;
 #include <string_view>
 
 // GL types needed in the header (avoids including GL/gl.h which needs windows.h on Win32)
+namespace FractalShark {
+
 using GLint = int;
 
 struct OpenGlContext {
     void *m_NativeWindow{};
-    std::unique_ptr<Environment::NativeOpenGLContext> m_NativeContext;
+    std::unique_ptr<FractalShark::Platform::NativeOpenGLContext> m_NativeContext;
     bool m_Valid{};
     bool m_IsSoftwareRenderer{};
     GLint m_MaxTextureSize{};
-    Environment::ScreenRect m_CachedRect{};
+    FractalShark::Platform::ScreenRect m_CachedRect{};
 
 public:
     OpenGlContext(void *nativeWindow);
@@ -36,3 +42,5 @@ public:
     GLint GetMaxTextureSize() const;
     void DrawGlBox(bool swapBuffers = true);
 };
+
+} // namespace FractalShark

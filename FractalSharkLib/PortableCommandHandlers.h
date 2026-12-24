@@ -13,10 +13,14 @@
 
 #include "CommandCatalog.h"
 
+namespace FractalShark {
+
 class Fractal;
 enum class FeatureFinderMode;
 enum class NRInnerLoopBackend;
 enum class RenderAlgorithmEnum : uint32_t;
+
+} // namespace FractalShark
 
 namespace FractalShark {
 
@@ -74,7 +78,7 @@ protected:
     virtual void OnLoadCustomPalette() = 0;
 
 private:
-    void OnSetAlgorithm(::RenderAlgorithmEnum alg);
+    void OnSetAlgorithm(FractalShark::RenderAlgorithmEnum alg);
 
     void OnCenterViewClearPerturbation();
     void OnResetCompressionDefaults();

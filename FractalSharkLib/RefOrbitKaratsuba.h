@@ -9,11 +9,7 @@
 
 // Only the raw arithmetic types are needed here; HighPrecision and platform services
 // would introduce unrelated dependencies into every user of this class.
-#ifdef _MSC_VER
-#include <mpir.h>
-#else
-#include <gmp.h>
-#endif
+#include "Arithmetic.h"
 
 namespace FractalShark {
 

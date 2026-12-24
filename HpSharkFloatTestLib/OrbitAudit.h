@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Environment.h"
 #include "HpSharkFloat.h"
 #include <algorithm>
 #include <cstdlib>
@@ -12,6 +13,8 @@
 // Optional lossless input for the Lean checker. Value records consist of a
 // decimal binary exponent and signed hexadecimal integer, with no conversion
 // through decimal floating point. An audit run must not be timed.
+namespace HpShark::Tests {
+
 class OrbitAudit {
     std::ofstream m_Output;
     bool m_Steps{};
@@ -22,21 +25,11 @@ class OrbitAudit {
 public:
     OrbitAudit(const char *kind, unsigned storage, unsigned active, uint64_t limit)
     {
-#ifdef _WIN32
-        size_t size{};
-        if (getenv_s(&size, nullptr, 0, "FS_PROOF_TRACE") != 0 || size < 2)
+        const auto file = FractalShark::Platform::EnvironmentVariable("FS_PROOF_TRACE");
+        if (!file || file->empty())
             return;
-        std::string file(size, '\0');
-        if (getenv_s(&size, file.data(), size, "FS_PROOF_TRACE") != 0)
-            return;
-        file.resize(size - 1);
-#else
-        const char *file = std::getenv("FS_PROOF_TRACE");
-        if (!file || !*file)
-            return;
-#endif
         m_Output.exceptions(std::ios::failbit | std::ios::badbit);
-        m_Output.open(std::filesystem::path(file), std::ios::app);
+        m_Output.open(std::filesystem::path(*file), std::ios::app);
         // Full trajectories are bounded to small buckets. Larger diagnostic
         // runs retain chunk endpoints without perturbing the launch schedule.
         m_Steps = storage <= MaxTrajectoryLimbs;
@@ -249,3 +242,5 @@ public:
         return m_X.Same(x) && m_Y.Same(y) && m_U.Same(u) && m_V.Same(v);
     }
 };
+
+} // namespace HpShark::Tests

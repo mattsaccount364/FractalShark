@@ -1,5 +1,7 @@
 #pragma once
 
+namespace FractalShark {
+
 __device__ uint64_t
 AtomicMax(uint64_t *address, uint64_t val)
 {
@@ -108,3 +110,5 @@ max_kernel(const IterType *__restrict__ OutputIterMatrix,
         AtomicSum(&Output->Sum, SumShared[0]);
     }
 }
+
+} // namespace FractalShark

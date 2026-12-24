@@ -7,6 +7,8 @@
 #include <array>
 #include <set>
 
+namespace FractalShark::Tests {
+
 namespace RenderTests {
 namespace {
 struct AlgorithmViews {
@@ -212,7 +214,7 @@ BuildCases()
             Append(cases, test, "LASettings");
         }
     }
-    for (const auto &fixture : Environment::GetEmbeddedImaginaFixtureInfos()) {
+    for (const auto &fixture : FractalShark::Platform::GetEmbeddedImaginaFixtureInfos()) {
         for (const bool useGpu : {false, true}) {
             RenderCase test;
             test.Kind = Scenario::Imagina;
@@ -351,7 +353,7 @@ TEST(RenderCoverage_Inventory)
             });
         }
     }
-    for (const auto &fixture : Environment::GetEmbeddedImaginaFixtureInfos()) {
+    for (const auto &fixture : FractalShark::Platform::GetEmbeddedImaginaFixtureInfos()) {
         for (const bool useGpu : {false, true}) {
             requireCase([&](const auto &test) {
                 return test.Kind == RenderTests::Scenario::Imagina && test.Fixture == fixture.name &&
@@ -402,3 +404,5 @@ TEST(RenderCoverage_Inventory)
               << RenderTests::Cases().size() << " render scenarios, 36 reference buckets, "
               << "8 GPU coloring/reduction modes; disabled entries are reported separately.\n";
 }
+
+} // namespace FractalShark::Tests

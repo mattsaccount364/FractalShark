@@ -5,9 +5,13 @@
 #include <string_view>
 #include <vector>
 
+namespace FractalShark {
+
 class Fractal;
 enum class CompressToDisk;
 enum class ImaginaSettings;
+
+} // namespace FractalShark
 
 namespace FractalShark {
 

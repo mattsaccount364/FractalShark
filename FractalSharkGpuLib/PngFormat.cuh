@@ -5,6 +5,8 @@
 #include <cstddef>
 #include <cstdint>
 
+namespace FractalShark {
+
 namespace Png {
 
 // Encoder policy: regions reset the LZ77 dictionary to permit independent warp compression.
@@ -150,3 +152,5 @@ struct CodeLengthRun {
 };
 
 } // namespace Png
+
+} // namespace FractalShark

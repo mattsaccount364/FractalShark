@@ -5,6 +5,8 @@
 #include <string_view>
 #include <type_traits>
 
+namespace HpShark::Tests {
+
 namespace {
 
 bool
@@ -242,3 +244,5 @@ views 5, 30, and 32; production selects the coordinate-derived production
 pair.
 )";
 }
+
+} // namespace HpShark::Tests

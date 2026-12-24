@@ -12,6 +12,8 @@
 
 #include "HighPrecision.h"
 
+namespace FractalShark {
+
 struct MattDblflt;
 
 #ifndef __CUDACC__
@@ -296,5 +298,7 @@ public:
     }
 #endif
 };
+
+} // namespace FractalShark
 
 #pragma pack(pop)

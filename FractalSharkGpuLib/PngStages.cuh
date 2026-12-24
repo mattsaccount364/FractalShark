@@ -5,6 +5,8 @@
 #include "PngFormat.cuh"
 #include <vector>
 
+namespace FractalShark {
+
 struct Color16;
 
 namespace Png::Detail {
@@ -117,3 +119,5 @@ cudaError_t AssemblePng(DeviceBuffer &storage,
                         std::vector<unsigned char> &pngBytes);
 
 } // namespace Png::Detail
+
+} // namespace FractalShark

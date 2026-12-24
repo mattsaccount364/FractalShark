@@ -5,6 +5,8 @@
 
 // Rendering uses padded iteration rows; saving uses packed device rows. The explicit
 // stride lets both paths share identical coloring without renderer-owned state.
+namespace FractalShark {
+
 template <typename IterType, uint32_t Antialiasing>
 __global__ void
 ColorIterations(const IterType *__restrict__ outputIterMatrix,
@@ -180,3 +182,5 @@ LaunchColoring(const IterType *iterations,
                                                     stream);
     }
 }
+
+} // namespace FractalShark

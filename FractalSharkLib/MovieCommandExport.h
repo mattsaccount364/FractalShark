@@ -8,9 +8,9 @@
 #include <string>
 #include <string_view>
 
-class Fractal;
-
 namespace FractalShark {
+
+class Fractal;
 
 inline constexpr std::string_view MovieDefaultZoomPerFrame = "1.02";
 inline constexpr std::array<std::string_view, 2> MovieRenderOrders{"wide-to-deep", "deep-to-wide"};
@@ -73,4 +73,9 @@ void SaveMovieConfiguration(const MovieCommandExport &output, std::string_view c
 bool CopyMovieCommandToClipboard(const MovieCommandExport &output);
 std::string DescribeMovieCommandExport(const MovieCommandExport &output, bool copied);
 
+// Publish before touching the clipboard so manual recovery always has a usable job.
+std::string ExportMovieCommand(const std::filesystem::path &configurationPath,
+                               const std::filesystem::path &cli,
+                               MovieCommandShell shell,
+                               std::string_view configuration);
 } // namespace FractalShark

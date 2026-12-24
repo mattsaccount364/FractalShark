@@ -6,6 +6,8 @@
 #include <cmath>
 #include <sstream>
 
+namespace FractalShark::Tests {
+
 using CDf = CudaDblflt<MattDblflt>;
 
 // Note: CudaDblflt arithmetic operators (+, -, *, /, <, >, ==, !=) are
@@ -172,3 +174,5 @@ TEST(Dblflt_IO_HexRoundtrip)
     ASSERT_NEAR(restored.head(), original.head(), 1e-30f);
     ASSERT_NEAR(restored.tail(), original.tail(), 1e-30f);
 }
+
+} // namespace FractalShark::Tests

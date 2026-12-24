@@ -2,13 +2,9 @@ Microsoft Visual Studio Solution File, Format Version 12.00
 # Visual Studio Version 17
 VisualStudioVersion = 17.0.31919.166
 MinimumVisualStudioVersion = 10.0.40219.1
-Project("{8BC9CEB8-8B4A-11D0-8D11-00A0C91BC942}") = "FractalSaver", "..\FractalSaver\FractalSaver.vcxproj", "{BED28EC7-7C85-4AA7-A4BE-EBC09C166F58}"
-EndProject
 Project("{8BC9CEB8-8B4A-11D0-8D11-00A0C91BC942}") = "FractalShark", "Fractals.vcxproj", "{EACBDA33-1E2A-465B-B436-8D96DD70EFC4}"
 EndProject
-Project("{8BC9CEB8-8B4A-11D0-8D11-00A0C91BC942}") = "FractalSharkGuiWin32", "..\FractalSharkGuiWin32\FractalSharkGuiWin32.vcxproj", "{6672C084-EA20-4DA3-B55A-F160EDD33BC3}"
-EndProject
-Project("{8BC9CEB8-8B4A-11D0-8D11-00A0C91BC942}") = "FractalTray", "..\FractalTray\FractalTray.vcxproj", "{B7468E51-1CF3-4959-B1C8-394EA78CE79C}"
+Project("{8BC9CEB8-8B4A-11D0-8D11-00A0C91BC942}") = "FractalSharkWin32", "..\FractalSharkWin32\FractalSharkWin32.vcxproj", "{6672C084-EA20-4DA3-B55A-F160EDD33BC3}"
 EndProject
 Project("{8BC9CEB8-8B4A-11D0-8D11-00A0C91BC942}") = "FractalSharkLib", "..\FractalSharkLib\FractalSharkLib.vcxproj", "{26552D9E-6051-465A-9405-056BE0A65A56}"
 EndProject
@@ -19,8 +15,6 @@ EndProject
 Project("{8BC9CEB8-8B4A-11D0-8D11-00A0C91BC942}") = "HpSharkFloatTest", "..\HpSharkFloatTest\HpSharkFloatTest.vcxproj", "{7DB056B4-D4D1-4273-872C-37EBEDD8AB0B}"
 EndProject
 Project("{8BC9CEB8-8B4A-11D0-8D11-00A0C91BC942}") = "HpSharkFloatTestLib", "..\HpSharkFloatTestLib\HpSharkFloatTestLib.vcxproj", "{106E4540-2CC3-4079-9188-89D67B2FE9E7}"
-EndProject
-Project("{8BC9CEB8-8B4A-11D0-8D11-00A0C91BC942}") = "HpSharkInstantiate", "..\HpSharkInstantiate\HpSharkInstantiate.vcxproj", "{045E8805-874D-48D4-BE8E-1D3EFCF176B0}"
 EndProject
 Project("{8BC9CEB8-8B4A-11D0-8D11-00A0C91BC942}") = "FractalSharkPlatform", "..\FractalSharkPlatform\FractalSharkPlatform.vcxproj", "{2098BA02-D346-4F18-9D90-6A8701F81919}"
 EndProject
@@ -40,10 +34,6 @@ Global
 		{11183716-3341-4C35-9A13-BA83A105AB82}.Debug|x64.Build.0 = Debug|x64
 		{11183716-3341-4C35-9A13-BA83A105AB82}.Release|x64.ActiveCfg = Release|x64
 		{11183716-3341-4C35-9A13-BA83A105AB82}.Release|x64.Build.0 = Release|x64
-		{BED28EC7-7C85-4AA7-A4BE-EBC09C166F58}.Debug|x64.ActiveCfg = Debug|x64
-		{BED28EC7-7C85-4AA7-A4BE-EBC09C166F58}.Debug|x64.Build.0 = Debug|x64
-		{BED28EC7-7C85-4AA7-A4BE-EBC09C166F58}.Release|x64.ActiveCfg = Release|x64
-		{BED28EC7-7C85-4AA7-A4BE-EBC09C166F58}.Release|x64.Build.0 = Release|x64
 		{EACBDA33-1E2A-465B-B436-8D96DD70EFC4}.Debug|x64.ActiveCfg = Debug|x64
 		{EACBDA33-1E2A-465B-B436-8D96DD70EFC4}.Debug|x64.Build.0 = Debug|x64
 		{EACBDA33-1E2A-465B-B436-8D96DD70EFC4}.Release|x64.ActiveCfg = Release|x64
@@ -52,10 +42,6 @@ Global
 		{6672C084-EA20-4DA3-B55A-F160EDD33BC3}.Debug|x64.Build.0 = Debug|x64
 		{6672C084-EA20-4DA3-B55A-F160EDD33BC3}.Release|x64.ActiveCfg = Release|x64
 		{6672C084-EA20-4DA3-B55A-F160EDD33BC3}.Release|x64.Build.0 = Release|x64
-		{B7468E51-1CF3-4959-B1C8-394EA78CE79C}.Debug|x64.ActiveCfg = Debug|x64
-		{B7468E51-1CF3-4959-B1C8-394EA78CE79C}.Debug|x64.Build.0 = Debug|x64
-		{B7468E51-1CF3-4959-B1C8-394EA78CE79C}.Release|x64.ActiveCfg = Release|x64
-		{B7468E51-1CF3-4959-B1C8-394EA78CE79C}.Release|x64.Build.0 = Release|x64
 		{26552D9E-6051-465A-9405-056BE0A65A56}.Debug|x64.ActiveCfg = Debug|x64
 		{26552D9E-6051-465A-9405-056BE0A65A56}.Debug|x64.Build.0 = Debug|x64
 		{26552D9E-6051-465A-9405-056BE0A65A56}.Release|x64.ActiveCfg = Release|x64
@@ -76,10 +62,6 @@ Global
 		{106E4540-2CC3-4079-9188-89D67B2FE9E7}.Debug|x64.Build.0 = Debug|x64
 		{106E4540-2CC3-4079-9188-89D67B2FE9E7}.Release|x64.ActiveCfg = Release|x64
 		{106E4540-2CC3-4079-9188-89D67B2FE9E7}.Release|x64.Build.0 = Release|x64
-		{045E8805-874D-48D4-BE8E-1D3EFCF176B0}.Debug|x64.ActiveCfg = Debug|x64
-		{045E8805-874D-48D4-BE8E-1D3EFCF176B0}.Debug|x64.Build.0 = Debug|x64
-		{045E8805-874D-48D4-BE8E-1D3EFCF176B0}.Release|x64.ActiveCfg = Release|x64
-		{045E8805-874D-48D4-BE8E-1D3EFCF176B0}.Release|x64.Build.0 = Release|x64
 		{2098BA02-D346-4F18-9D90-6A8701F81919}.Debug|x64.ActiveCfg = Debug|x64
 		{2098BA02-D346-4F18-9D90-6A8701F81919}.Debug|x64.Build.0 = Debug|x64
 		{2098BA02-D346-4F18-9D90-6A8701F81919}.Release|x64.ActiveCfg = Release|x64

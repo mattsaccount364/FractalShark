@@ -15,13 +15,16 @@ namespace FractalShark::LA {
 enum class StorageLocation { DevicePreferred, Host };
 }
 
+namespace FractalShark {
+
 template <typename IterType, class Float, class SubType> class GPU_LAReference {
 private:
     static constexpr bool IsHDR = std::is_same<Float, HDRFloat<float>>::value ||
                                   std::is_same<Float, HDRFloat<double>>::value ||
                                   std::is_same<Float, HDRFloat<CudaDblflt<MattDblflt>>>::value;
-    using HDRFloatComplex =
-        std::conditional_t<IsHDR, ::HDRFloatComplex<SubType>, ::FloatComplex<SubType>>;
+    using HDRFloatComplex = std::conditional_t<IsHDR,
+                                               FractalShark::HDRFloatComplex<SubType>,
+                                               FractalShark::FloatComplex<SubType>>;
 
 public:
     template <class T2, class SubType2, PerturbExtras OtherPExtras>
@@ -422,3 +425,5 @@ GPU_LAReference<IterType, Float, SubType>::getLA(IterType laIndex,
 
     return las;
 }
+
+} // namespace FractalShark

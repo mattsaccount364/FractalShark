@@ -201,7 +201,7 @@ def main():
 #include <array>
 #include <string_view>
 
-namespace RenderTests {
+namespace FractalShark::Tests::RenderTests {
 struct GoldenChecksum {
     const char *CaseId;
     const char *Crc;

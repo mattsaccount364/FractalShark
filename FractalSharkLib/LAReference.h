@@ -13,6 +13,8 @@
 #include <thread>
 #include <vector>
 
+namespace FractalShark {
+
 template <typename IterType, class HDRFloat, class SubType> class ATInfo;
 
 template <typename IterType, class Float> class LAStageInfo;
@@ -44,12 +46,14 @@ void SetCopyThreadDescription();
 // currently cannot do.
 template <typename IterType, class Float, class SubType, PerturbExtras PExtras> class LAReference {
 private:
-    static constexpr bool IsHDR = std::is_same<Float, ::HDRFloat<float>>::value ||
-                                  std::is_same<Float, ::HDRFloat<double>>::value ||
-                                  std::is_same<Float, ::HDRFloat<CudaDblflt<MattDblflt>>>::value ||
-                                  std::is_same<Float, ::HDRFloat<CudaDblflt<dblflt>>>::value;
-    using FloatComplexT =
-        std::conditional<IsHDR, ::HDRFloatComplex<SubType>, ::FloatComplex<SubType>>::type;
+    static constexpr bool IsHDR =
+        std::is_same<Float, FractalShark::HDRFloat<float>>::value ||
+        std::is_same<Float, FractalShark::HDRFloat<double>>::value ||
+        std::is_same<Float, FractalShark::HDRFloat<CudaDblflt<MattDblflt>>>::value ||
+        std::is_same<Float, FractalShark::HDRFloat<CudaDblflt<dblflt>>>::value;
+    using FloatComplexT = std::conditional<IsHDR,
+                                           FractalShark::HDRFloatComplex<SubType>,
+                                           FractalShark::FloatComplex<SubType>>::type;
 
     template <typename OtherIterType, class OtherFloat, class OtherSubType> friend class GPU_LAReference;
 
@@ -57,13 +61,16 @@ private:
     friend class LAReference<IterType, float, float, PExtras>;
     friend class LAReference<IterType, double, double, PExtras>;
     friend class LAReference<IterType, CudaDblflt<dblflt>, CudaDblflt<dblflt>, PExtras>;
-    friend class LAReference<IterType, ::HDRFloat<float>, float, PExtras>;
-    friend class LAReference<IterType, ::HDRFloat<double>, double, PExtras>;
+    friend class LAReference<IterType, FractalShark::HDRFloat<float>, float, PExtras>;
+    friend class LAReference<IterType, FractalShark::HDRFloat<double>, double, PExtras>;
     friend class LAReference<IterType,
-                             ::HDRFloat<CudaDblflt<MattDblflt>>,
+                             FractalShark::HDRFloat<CudaDblflt<MattDblflt>>,
                              CudaDblflt<MattDblflt>,
                              PExtras>;
-    friend class LAReference<IterType, ::HDRFloat<CudaDblflt<dblflt>>, CudaDblflt<dblflt>, PExtras>;
+    friend class LAReference<IterType,
+                             FractalShark::HDRFloat<CudaDblflt<dblflt>>,
+                             CudaDblflt<dblflt>,
+                             PExtras>;
 
     static const int lowBound = 64;
     static const int periodDivisor;
@@ -575,3 +582,5 @@ public:
         return step;
     }
 };
+
+} // namespace FractalShark

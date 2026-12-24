@@ -5,6 +5,8 @@
 #include "RenderAlgorithm.h"
 #include "dblflt.h"
 
+namespace FractalShark {
+
 template <typename IterType, class T, class SubType, PerturbExtras PExtras> class LAReference;
 
 struct Color32 {
@@ -15,9 +17,13 @@ struct Color16 {
     uint16_t r, g, b, a;
 };
 
+} // namespace FractalShark
+
 namespace FractalShark {
 enum class ColoringMode { PaletteLookup, BasicGrayscale };
 }
+
+namespace FractalShark {
 
 struct AntialiasedColors {
 #ifdef __CUDACC__
@@ -69,7 +75,11 @@ struct Palette {
     uint64_t m_MaxPossibleIterations{};
 };
 
+} // namespace FractalShark
+
 #include "GPU_ReferenceIter.h"
+
+namespace FractalShark {
 
 template <typename IterType, class T, PerturbExtras PExtras> class GPUPerturbResults {
 public:
@@ -209,3 +219,5 @@ public:
 
     void DeleteAll();
 };
+
+} // namespace FractalShark

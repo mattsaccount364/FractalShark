@@ -9,6 +9,8 @@
 #include <fstream>
 #include <system_error>
 
+namespace FractalShark {
+
 namespace {
 class TemporaryFile {
 public:
@@ -47,13 +49,14 @@ SaveFileTransaction::Write(const std::wstring &destination,
                            SaveOverwritePolicy overwrite,
                            const std::function<void(std::ostream &)> &writer)
 {
-    const std::filesystem::path target(Environment::ToFsPath(destination));
+    const std::filesystem::path target(FractalShark::Platform::ToFsPath(destination));
     TemporaryFile temporary;
     static std::atomic<uint64_t> sequence{0};
     for (;;) {
-        temporary.m_Path = target.parent_path() /
-                           (L".fractalshark-save-" + std::to_wstring(Environment::CurrentProcessId()) +
-                            L"-" + std::to_wstring(sequence.fetch_add(1)) + L".tmp");
+        temporary.m_Path =
+            target.parent_path() /
+            (L".fractalshark-save-" + std::to_wstring(FractalShark::Platform::CurrentProcessId()) +
+             L"-" + std::to_wstring(sequence.fetch_add(1)) + L".tmp");
         errno = 0;
         temporary.m_Stream.open(temporary.m_Path,
                                 std::ios::binary | std::ios::out | std::ios::noreplace);
@@ -79,16 +82,20 @@ SaveFileTransaction::Write(const std::wstring &destination,
         return Failure(destination, std::make_error_code(std::errc::io_error), "close temporary file");
     }
     std::error_code error;
-    const auto publication = Environment::PublishFile(Environment::FromFsPath(temporary.m_Path).c_str(),
-                                                      destination.c_str(),
-                                                      overwrite == SaveOverwritePolicy::ReplaceExisting,
-                                                      error);
-    if (publication == Environment::FilePublication::Failed) {
+    const auto publication =
+        FractalShark::Platform::PublishFile(FractalShark::Platform::FromFsPath(temporary.m_Path).c_str(),
+                                            destination.c_str(),
+                                            overwrite == SaveOverwritePolicy::ReplaceExisting,
+                                            error);
+    if (publication == FractalShark::Platform::FilePublication::Failed) {
         return Failure(destination, error, "publish output");
     }
-    return {publication == Environment::FilePublication::AlreadyExists ? SaveOutcome::SkippedExisting
-                                                                       : SaveOutcome::Written,
+    return {publication == FractalShark::Platform::FilePublication::AlreadyExists
+                ? SaveOutcome::SkippedExisting
+                : SaveOutcome::Written,
             destination,
             0,
             {}};
 }
+
+} // namespace FractalShark

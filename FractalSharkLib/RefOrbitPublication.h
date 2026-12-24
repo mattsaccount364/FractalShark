@@ -2,9 +2,9 @@
 
 #include "HDRFloat.h"
 
+#include "Arithmetic.h"
 #include <bit>
 #include <cstdint>
-#include <gmp.h>
 #include <limits>
 #include <type_traits>
 

@@ -16,6 +16,8 @@
 #include <memory>
 #include <vector>
 
+namespace FractalShark::Tests {
+
 namespace LAStudy {
 namespace {
 // Reconstruct a fixed span tree on the CPU. Products and sums are exact
@@ -372,3 +374,5 @@ PrepareRebuilt(unsigned view, const std::filesystem::path &directory)
                directory / ("rebuilt-" + std::to_string(view) + ".txt"));
 }
 } // namespace LAStudy
+
+} // namespace FractalShark::Tests

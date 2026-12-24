@@ -1,10 +1,16 @@
 #pragma once
 #include <memory>
 
+namespace FractalShark {
+
 enum class IterTypeEnum;
+
+} // namespace FractalShark
 
 #include "HighPrecision.h"
 #include "RenderAlgorithm.h"
+
+namespace FractalShark {
 
 class PointZoomBBConverter;
 
@@ -67,3 +73,5 @@ private:
     IterTypeEnum IterType;
     IterTypeFull NumIterations;
 };
+
+} // namespace FractalShark

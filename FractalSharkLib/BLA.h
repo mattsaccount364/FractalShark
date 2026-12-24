@@ -2,6 +2,8 @@
 
 #include "HDRFloat.h"
 
+namespace FractalShark {
+
 template <class T> class ScaledBLA;
 
 template <class T> class BLA {
@@ -40,3 +42,5 @@ public:
     CUDA_CRAP T getR2() const;
     CUDA_CRAP const T *getR2Addr() const;
 };
+
+} // namespace FractalShark

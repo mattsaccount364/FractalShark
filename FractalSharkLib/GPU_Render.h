@@ -7,7 +7,11 @@
 #define GPGPU_RENDER_GPU_HPP
 
 #include "GPU_Types.h"
+namespace FractalShark {
+
 template <typename I, class T, PerturbExtras Extras> class BLAS;
+
+} // namespace FractalShark
 
 #include <atomic>
 #include <condition_variable>
@@ -20,6 +24,8 @@ class NvencMovieEncoder;
 }
 
 // This is the main class that does the rendering on the GPU
+namespace FractalShark {
+
 class GPURenderer {
 public:
     GPURenderer();
@@ -241,5 +247,7 @@ private:
 
     PerturbResultsCollection m_PerturbResults;
 };
+
+} // namespace FractalShark
 
 #endif // GPGPU_RENDER_GPU_HPP

@@ -1,6 +1,8 @@
 #include "stdafx.h"
 #include "OrbitParameterPack.h"
 
+namespace FractalShark {
+
 OrbitParameterPack::OrbitParameterPack()
     : fileHeader{}, orbitX{}, orbitY{}, iterationLimit{}, halfH{}, extendedRange{},
       m_OrbitType{IncludedOrbit::NoOrbit}, file{}
@@ -26,3 +28,5 @@ OrbitParameterPack &OrbitParameterPack::operator=(OrbitParameterPack &&) noexcep
 OrbitParameterPack::OrbitParameterPack(OrbitParameterPack &&) noexcept = default;
 
 OrbitParameterPack::~OrbitParameterPack() = default;
+
+} // namespace FractalShark

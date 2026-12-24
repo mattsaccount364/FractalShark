@@ -4,6 +4,8 @@
 #include <chrono>
 #include <thread>
 
+namespace FractalShark {
+
 class AbortMonitor {
 public:
     AbortMonitor(bool useSensoCursor);
@@ -33,3 +35,5 @@ private:
     // Start only after all state used by Run has been initialized.
     std::thread m_Thread;
 };
+
+} // namespace FractalShark

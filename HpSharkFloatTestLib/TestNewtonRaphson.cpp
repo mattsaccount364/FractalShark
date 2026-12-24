@@ -19,13 +19,15 @@
 #include "ReferenceReferenceOrbit2.h"
 #include "TestTracker.h"
 
+#include "Arithmetic.h"
 #include <cstdint>
-#include <gmp.h>
 #include <iostream>
 #include <memory>
 #include <string>
 
 // Wrapper around shared ST/MT orbit eval for the test benchmark.
+namespace HpShark::Tests {
+
 static void
 RunMpirOrbitWithD2(mpf_t cR,
                    mpf_t cI,
@@ -34,20 +36,20 @@ RunMpirOrbitWithD2(mpf_t cR,
                    mpf_t outZI,
                    mpf_t outDzdcR,
                    mpf_t outDzdcI,
-                   HDRFloat<double> &d2rOut,
-                   HDRFloat<double> &d2iOut,
+                   FractalShark::HDRFloat<double> &d2rOut,
+                   FractalShark::HDRFloat<double> &d2iOut,
                    bool useMpirMultithreading)
 {
     const mp_bitcnt_t prec = mpf_get_prec(cR);
 
-    mpf_complex c_coord;
-    mpf_complex_init(c_coord, prec);
+    FractalShark::mpf_complex c_coord;
+    FractalShark::mpf_complex_init(c_coord, prec);
     mpf_set(c_coord.re, cR);
     mpf_set(c_coord.im, cI);
 
-    mpf_complex z_coord, dzdc_deriv;
-    mpf_complex_init(z_coord, prec);
-    mpf_complex_init(dzdc_deriv, prec);
+    FractalShark::mpf_complex z_coord, dzdc_deriv;
+    FractalShark::mpf_complex_init(z_coord, prec);
+    FractalShark::mpf_complex_init(dzdc_deriv, prec);
 
     if (useMpirMultithreading) {
         EvaluateCriticalOrbitAndDerivsMT(
@@ -62,9 +64,9 @@ RunMpirOrbitWithD2(mpf_t cR,
     mpf_set(outDzdcR, dzdc_deriv.re);
     mpf_set(outDzdcI, dzdc_deriv.im);
 
-    mpf_complex_clear(z_coord);
-    mpf_complex_clear(dzdc_deriv);
-    mpf_complex_clear(c_coord);
+    FractalShark::mpf_complex_clear(z_coord);
+    FractalShark::mpf_complex_clear(dzdc_deriv);
+    FractalShark::mpf_complex_clear(c_coord);
 }
 
 // Compute Newton step: step = z / dzdc (complex division via separate reals).
@@ -107,25 +109,25 @@ ComputeNewtonStep(mpf_t zR,
 static int
 ComputeImaginaError(mpf_t stepR,
                     mpf_t stepI,
-                    HDRFloat<double> d2r,
-                    HDRFloat<double> d2i,
-                    HDRFloat<double> dzdcNorm,
+                    FractalShark::HDRFloat<double> d2r,
+                    FractalShark::HDRFloat<double> d2i,
+                    FractalShark::HDRFloat<double> dzdcNorm,
                     mpf_t normStep,
                     mpf_t t1,
                     mpf_t t2,
-                    HDRFloat<double> &err_out)
+                    FractalShark::HDRFloat<double> &err_out)
 {
 
     mpf_mul(t1, stepR, stepR);
     mpf_mul(t2, stepI, stepI);
     mpf_add(normStep, t1, t2); // |step|^2
 
-    HDRFloat<double> normStep_hdr(normStep);
+    FractalShark::HDRFloat<double> normStep_hdr(normStep);
     HdrReduce(normStep_hdr);
-    HDRFloat<double> normStep2 = normStep_hdr.square(); // |step|^4
+    FractalShark::HDRFloat<double> normStep2 = normStep_hdr.square(); // |step|^4
     HdrReduce(normStep2);
 
-    HDRFloat<double> d2Norm = d2r.square() + d2i.square(); // |d2|^2
+    FractalShark::HDRFloat<double> d2Norm = d2r.square() + d2i.square(); // |d2|^2
     HdrReduce(d2Norm);
 
     err_out = (normStep2 * d2Norm) / dzdcNorm;
@@ -277,7 +279,7 @@ RunNewtonRaphsonTest(TestTracker &Tests,
                 difference,
                 relative ? "relative" : "absolute",
                 toleranceBits);
-            FractalSharkLog::Write(message, __FILE__, __LINE__);
+            FractalShark::Log::Write(message, __FILE__, __LINE__);
         }
         return agrees;
     };
@@ -312,9 +314,9 @@ RunNewtonRaphsonTest(TestTracker &Tests,
         }
 
         // The independent MPIR baseline also drives the correction when enabled.
-        HDRFloat<double> mpirD2r{}, mpirD2i{};
+        FractalShark::HDRFloat<double> mpirD2r{}, mpirD2i{};
         if (testParams.IsMpirEnabled()) {
-            BenchmarkTimer mpirTimer;
+            FractalShark::BenchmarkTimer mpirTimer;
             mpirTimer.StartTimer();
             RunMpirOrbitWithD2(cR,
                                cI,
@@ -335,7 +337,7 @@ RunNewtonRaphsonTest(TestTracker &Tests,
         // ---- Selected CPU reference inner loop (if TestReferenceImpl) ----
         typename SharkFloatParams::Float hpD2r{}, hpD2i{};
         if (testParams.m_TestReferenceImpl) {
-            BenchmarkTimer cpuTimer;
+            FractalShark::BenchmarkTimer cpuTimer;
             cpuTimer.StartTimer();
             EvaluateOrbitAndDerivative2<SharkFloatParams>(hpCR.get(),
                                                           hpCI.get(),
@@ -363,10 +365,10 @@ RunNewtonRaphsonTest(TestTracker &Tests,
         }
 
         // ---- Selected GPU reference inner loop (if TestGpu) — same c as MPIR ----
-        HDRFloat<double> gpuD2r{}, gpuD2i{};
+        FractalShark::HDRFloat<double> gpuD2r{}, gpuD2i{};
         if constexpr (HpShark::TestGpu) {
             {
-                BenchmarkTimer gpuTimer;
+                FractalShark::BenchmarkTimer gpuTimer;
                 gpuTimer.StartTimer();
                 uint64_t gpuIterationsCompleted = 0;
                 gpuIterationsCompleted =
@@ -439,13 +441,13 @@ RunNewtonRaphsonTest(TestTracker &Tests,
             mpf_t &useZI = testParams.IsMpirEnabled() ? mpirZI : gpuZI;
             mpf_t &useDzdcR = testParams.IsMpirEnabled() ? mpirDzdcR : gpuDzdcR;
             mpf_t &useDzdcI = testParams.IsMpirEnabled() ? mpirDzdcI : gpuDzdcI;
-            const HDRFloat<double> &useD2r = testParams.IsMpirEnabled() ? mpirD2r : gpuD2r;
-            const HDRFloat<double> &useD2i = testParams.IsMpirEnabled() ? mpirD2i : gpuD2i;
+            const FractalShark::HDRFloat<double> &useD2r = testParams.IsMpirEnabled() ? mpirD2r : gpuD2r;
+            const FractalShark::HDRFloat<double> &useD2i = testParams.IsMpirEnabled() ? mpirD2i : gpuD2i;
 
-            HDRFloat<double> slopeReal(useDzdcR), slopeImag(useDzdcI);
+            FractalShark::HDRFloat<double> slopeReal(useDzdcR), slopeImag(useDzdcI);
             HdrReduce(slopeReal);
             HdrReduce(slopeImag);
-            HDRFloat<double> dzdcNorm = slopeReal.square() + slopeImag.square();
+            FractalShark::HDRFloat<double> dzdcNorm = slopeReal.square() + slopeImag.square();
             HdrReduce(dzdcNorm);
             if (dzdcNorm.getMantissa() == 0.0) {
                 std::cout << "    break: dzdcNorm==0" << std::endl;
@@ -460,7 +462,7 @@ RunNewtonRaphsonTest(TestTracker &Tests,
             mpf_sub(cR, cR, stepR);
             mpf_sub(cI, cI, stepI);
 
-            HDRFloat<double> err{};
+            FractalShark::HDRFloat<double> err{};
             const int e =
                 ComputeImaginaError(stepR, stepI, useD2r, useD2i, dzdcNorm, normStep, t1, t2, err);
 
@@ -514,11 +516,11 @@ RunNewtonRaphsonTest(TestTracker &Tests,
         std::cout << testName << ": converged after " << hpConvergedIter + 1 << " iterations\n";
     constexpr const char *cpuReferenceLabel = "CPU reference";
     if (testParams.IsMpirEnabled() && testParams.m_TestReferenceImpl)
-        FractalSharkLog::LogLine(__FILE__, __LINE__)
+        FractalShark::Log::LogLine(__FILE__, __LINE__)
             << testName << ": CPU reference per-iteration z/dzdc (integer replays=" << replayed << ") "
             << (cpuVerified ? "PASS" : "FAIL");
     if (HpShark::TestGpu && testParams.IsMpirEnabled())
-        FractalSharkLog::LogLine(__FILE__, __LINE__)
+        FractalShark::Log::LogLine(__FILE__, __LINE__)
             << testName << ": GPU per-iteration z/dzdc (integer replays=" << replayed << ") "
             << (gpuVerified && gpuCompletedPeriod ? "PASS" : "FAIL");
 
@@ -657,8 +659,8 @@ TestNewtonRaphsonView30(TestTracker &Tests,
     mpf_set_default_prec(HpSharkFloat<SharkFloatParams>::DefaultMpirBits);
 
     mpf_t mpfCReal, mpfCImag;
-    Hex64StringToMpf_Exact(strXHex, mpfCReal);
-    Hex64StringToMpf_Exact(strYHex, mpfCImag);
+    FractalShark::Hex64StringToMpf_Exact(strXHex, mpfCReal);
+    FractalShark::Hex64StringToMpf_Exact(strYHex, mpfCImag);
 
     bool result =
         RunNewtonRaphsonTest<SharkFloatParams, referenceOperator>(Tests,
@@ -742,3 +744,5 @@ template bool TestNewtonRaphsonView30<SharkParamsNR7, Operator::ReferenceOrbit2>
     TestTracker &, int, const HpShark::LaunchParams &, uint64_t, int);
 template bool TestNewtonRaphsonView32<SharkParamsNR9, Operator::ReferenceOrbit2>(
     TestTracker &, int, const HpShark::LaunchParams &, uint64_t, int);
+
+} // namespace HpShark::Tests

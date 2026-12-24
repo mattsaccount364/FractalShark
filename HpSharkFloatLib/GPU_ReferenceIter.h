@@ -5,6 +5,8 @@
 #include "dblflt.h"
 #include <stdint.h>
 
+namespace FractalShark {
+
 struct Empty {};
 
 struct BadField {
@@ -113,4 +115,6 @@ public:
     Type x;
     std::conditional<TypeCond, HDRFloat<SubType, HDROrder::Right, int32_t>, Type>::type y;
 };
+
+} // namespace FractalShark
 #pragma pack(pop)

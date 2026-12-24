@@ -10,6 +10,8 @@
 #include <string_view>
 #include <vector>
 
+namespace FractalShark::Tests {
+
 namespace TestFramework {
 
 struct TestFailure {
@@ -253,7 +255,7 @@ RunTests(std::span<const TestCase> tests,
         // is not guaranteed. These tests also take fucking forever in Debug.
         // Preserve sanity: validate CRCs in Release instead of maintaining
         // a separate set of Debug goldens.
-#if defined(_DEBUG) || (!defined(_WIN32) && !defined(NDEBUG))
+#if defined(_DEBUG) || !defined(NDEBUG)
         if (test.Golden) {
             output << "  SKIP: " << test.name << " - CRC baseline tests run only in Release\n";
             ++skipped;
@@ -319,26 +321,30 @@ RunAllTests()
 
 } // namespace TestFramework
 
+} // namespace FractalShark::Tests
+
 // ---------------------------------------------------------------------------
 // Macros
 // ---------------------------------------------------------------------------
 
 #define TEST(name)                                                                                      \
     static void test_##name();                                                                          \
-    static bool reg_##name = TestFramework::Register(#name, test_##name);                               \
+    static bool reg_##name = FractalShark::Tests::TestFramework::Register(#name, test_##name);          \
     static void test_##name()
 
 #define ASSERT_TRUE(expr)                                                                               \
     do {                                                                                                \
         if (!(expr)) {                                                                                  \
-            TestFramework::Fail(__FILE__, __LINE__, "ASSERT_TRUE(" #expr ") failed");                   \
+            FractalShark::Tests::TestFramework::Fail(                                                   \
+                __FILE__, __LINE__, "ASSERT_TRUE(" #expr ") failed");                                   \
         }                                                                                               \
     } while (0)
 
 #define ASSERT_FALSE(expr)                                                                              \
     do {                                                                                                \
         if (expr) {                                                                                     \
-            TestFramework::Fail(__FILE__, __LINE__, "ASSERT_FALSE(" #expr ") failed");                  \
+            FractalShark::Tests::TestFramework::Fail(                                                   \
+                __FILE__, __LINE__, "ASSERT_FALSE(" #expr ") failed");                                  \
         }                                                                                               \
     } while (0)
 
@@ -349,7 +355,7 @@ RunAllTests()
         if (!(tf_a_ == tf_b_)) {                                                                        \
             std::ostringstream tf_oss_;                                                                 \
             tf_oss_ << "ASSERT_EQ(" #a ", " #b ") failed: " << tf_a_ << " != " << tf_b_;                \
-            TestFramework::Fail(__FILE__, __LINE__, tf_oss_.str());                                     \
+            FractalShark::Tests::TestFramework::Fail(__FILE__, __LINE__, tf_oss_.str());                \
         }                                                                                               \
     } while (0)
 
@@ -360,7 +366,7 @@ RunAllTests()
         if (tf_a_ == tf_b_) {                                                                           \
             std::ostringstream tf_oss_;                                                                 \
             tf_oss_ << "ASSERT_NE(" #a ", " #b ") failed: both equal " << tf_a_;                        \
-            TestFramework::Fail(__FILE__, __LINE__, tf_oss_.str());                                     \
+            FractalShark::Tests::TestFramework::Fail(__FILE__, __LINE__, tf_oss_.str());                \
         }                                                                                               \
     } while (0)
 
@@ -373,7 +379,7 @@ RunAllTests()
             std::ostringstream tf_oss_;                                                                 \
             tf_oss_ << "ASSERT_NEAR(" #a ", " #b ", " #tol ") failed: |" << tf_a_ << " - " << tf_b_     \
                     << "| = " << std::abs(tf_a_ - tf_b_) << " > " << tf_t_;                             \
-            TestFramework::Fail(__FILE__, __LINE__, tf_oss_.str());                                     \
+            FractalShark::Tests::TestFramework::Fail(__FILE__, __LINE__, tf_oss_.str());                \
         }                                                                                               \
     } while (0)
 
@@ -388,7 +394,7 @@ RunAllTests()
             /* A different exception type is a failed ASSERT_THROWS expectation. */                     \
         }                                                                                               \
         if (!tf_caught_) {                                                                              \
-            TestFramework::Fail(                                                                        \
+            FractalShark::Tests::TestFramework::Fail(                                                   \
                 __FILE__, __LINE__, "ASSERT_THROWS(" #expr ", " #extype ") - no " #extype " thrown");   \
         }                                                                                               \
     } while (0)

@@ -8,6 +8,8 @@
 #include <limits>
 #include <vector>
 
+namespace FractalShark::Tests {
+
 namespace {
 
 void
@@ -459,3 +461,5 @@ TEST(FractalSharkLib_RecolorCpuWithoutCuda)
 {
     CheckQueuedRecolor(GpuMode::Disabled, RenderAlgorithmEnum::Cpu64);
 }
+
+} // namespace FractalShark::Tests

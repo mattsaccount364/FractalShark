@@ -1,31 +1,39 @@
-set(HPSHARK_GENERATED_INST_DIR ${CMAKE_CURRENT_SOURCE_DIR}/generated_inst)
+set(HPSHARK_INST_DIR ${CMAKE_CURRENT_SOURCE_DIR}/Instantiation)
 
-set(HPSHARK_GENERATED_CU_FILES
-    ${HPSHARK_GENERATED_INST_DIR}/SharkExplicitInstantiate_HpSharkFloat_Conversions_P.cu
-    ${HPSHARK_GENERATED_INST_DIR}/SharkExplicitInstantiate_HpSharkFloat_Conversions_NP.cu
-    ${HPSHARK_GENERATED_INST_DIR}/SharkExplicitInstantiate_HpSharkFloat_Conversions_NR.cu
-    ${HPSHARK_GENERATED_INST_DIR}/SharkExplicitInstantiate_HpSharkFloat_Conversions_Dbl.cu
-    ${HPSHARK_GENERATED_INST_DIR}/SharkExplicitInstantiate_HpSharkFloat_Conversions_Dbf.cu
-    ${HPSHARK_GENERATED_INST_DIR}/SharkExplicitInstantiate_HpSharkReference_P.cu
-    ${HPSHARK_GENERATED_INST_DIR}/SharkExplicitInstantiate_HpSharkReference_NP.cu
-    ${HPSHARK_GENERATED_INST_DIR}/SharkExplicitInstantiate_HpSharkNewton_NR.cu
-    ${HPSHARK_GENERATED_INST_DIR}/SharkExplicitInstantiate_HpSharkReference_Dbl.cu
-    ${HPSHARK_GENERATED_INST_DIR}/SharkExplicitInstantiate_HpSharkReference_Dbf.cu
-    ${HPSHARK_GENERATED_INST_DIR}/SharkExplicitInstantiate_ReferenceGpuLoop_P.cu
-    ${HPSHARK_GENERATED_INST_DIR}/SharkExplicitInstantiate_ReferenceGpuLoop_NP.cu
-    ${HPSHARK_GENERATED_INST_DIR}/SharkExplicitInstantiate_NewtonGpuLoop_NR.cu
-    ${HPSHARK_GENERATED_INST_DIR}/SharkExplicitInstantiate_ReferenceGpuLoop_Dbl.cu
-    ${HPSHARK_GENERATED_INST_DIR}/SharkExplicitInstantiate_ReferenceGpuLoop_Dbf.cu
-    ${HPSHARK_GENERATED_INST_DIR}/SharkExplicitInstantiate_SharkNTT_Primitives_P.cu
-    ${HPSHARK_GENERATED_INST_DIR}/SharkExplicitInstantiate_SharkNTT_Primitives_NP.cu
-    ${HPSHARK_GENERATED_INST_DIR}/SharkExplicitInstantiate_SharkNTT_Primitives_NR.cu
-    ${HPSHARK_GENERATED_INST_DIR}/SharkExplicitInstantiate_SharkNTT_Primitives_Dbl.cu
-    ${HPSHARK_GENERATED_INST_DIR}/SharkExplicitInstantiate_SharkNTT_Primitives_Dbf.cu
+set(HPSHARK_EXPLICIT_CU_FILES
+    ${HPSHARK_INST_DIR}/SharkExplicitInstantiate_HpSharkFloat_Conversions_P.cu
+    ${HPSHARK_INST_DIR}/SharkExplicitInstantiate_HpSharkFloat_Conversions_NP.cu
+    ${HPSHARK_INST_DIR}/SharkExplicitInstantiate_HpSharkFloat_Conversions_NR.cu
+    ${HPSHARK_INST_DIR}/SharkExplicitInstantiate_HpSharkFloat_Conversions_Dbl.cu
+    ${HPSHARK_INST_DIR}/SharkExplicitInstantiate_HpSharkFloat_Conversions_Dbf.cu
+    ${HPSHARK_INST_DIR}/SharkExplicitInstantiate_HpSharkReference_P.cu
+    ${HPSHARK_INST_DIR}/SharkExplicitInstantiate_HpSharkReference_NP.cu
+    ${HPSHARK_INST_DIR}/SharkExplicitInstantiate_HpSharkNewton_NR.cu
+    ${HPSHARK_INST_DIR}/SharkExplicitInstantiate_HpSharkReference_Dbl.cu
+    ${HPSHARK_INST_DIR}/SharkExplicitInstantiate_HpSharkReference_Dbf.cu
+    ${HPSHARK_INST_DIR}/SharkExplicitInstantiate_ReferenceGpuLoop_P.cu
+    ${HPSHARK_INST_DIR}/SharkExplicitInstantiate_ReferenceGpuLoop_NP.cu
+    ${HPSHARK_INST_DIR}/SharkExplicitInstantiate_NewtonGpuLoop_NR.cu
+    ${HPSHARK_INST_DIR}/SharkExplicitInstantiate_ReferenceGpuLoop_Dbl.cu
+    ${HPSHARK_INST_DIR}/SharkExplicitInstantiate_ReferenceGpuLoop_Dbf.cu
+    ${HPSHARK_INST_DIR}/SharkExplicitInstantiate_SharkNTT_Primitives_P.cu
+    ${HPSHARK_INST_DIR}/SharkExplicitInstantiate_SharkNTT_Primitives_NP.cu
+    ${HPSHARK_INST_DIR}/SharkExplicitInstantiate_SharkNTT_Primitives_NR.cu
+    ${HPSHARK_INST_DIR}/SharkExplicitInstantiate_SharkNTT_Primitives_Dbl.cu
+    ${HPSHARK_INST_DIR}/SharkExplicitInstantiate_SharkNTT_Primitives_Dbf.cu
 )
 
 add_library(HpSharkFloatLib STATIC)
 
 target_sources(HpSharkFloatLib PRIVATE
+    Instantiation/HpSharkFloat_Conversions.inc
+    Instantiation/HpSharkNewton.inc
+    Instantiation/HpSharkReference.inc
+    Instantiation/NewtonGpuLoop.inc
+    Instantiation/ReferenceGpuLoop.inc
+    Instantiation/SharkNTT_Primitives.inc
+    Instantiation/Slots.inc
+    ../FractalSharkPlatform/Common/VectorInstantiations.inc
     Logging.cpp
     OrbitDevice.h
     OrbitRecurrence_cu.h
@@ -40,28 +48,29 @@ target_sources(HpSharkFloatLib PRIVATE
     MpirComplex.cpp
     MpirOrbitEval.cpp
     NewtonProgress.h
-    MpirSerialization.cpp
     PointZoomBBConverter.cpp
     PrecisionCalculator.cpp
     AbortMonitor.cpp
     BenchmarkTimer.cpp
     KernelInvokeReferenceCache.cpp
     LaunchParamsCalculator.cpp
-    ${HPSHARK_GENERATED_CU_FILES}
+    ${HPSHARK_EXPLICIT_CU_FILES}
 )
 
 if(WIN32)
     target_sources(HpSharkFloatLib PRIVATE
-        Vectors.cpp
+        ../FractalSharkWin32/VectorsWin32.cpp
+        ../FractalSharkWin32/MpirSerialization.cpp
         WorkaroundVcxAnnoyingCudaBug.cpp
     )
 else()
     target_sources(HpSharkFloatLib PRIVATE
-        VectorsLinux.cpp
+        ../FractalSharkLinux/VectorsLinux.cpp
+        ../FractalSharkLinux/MpirSerialization.cpp
         Exceptions.cpp
-        heap_allocator/HeapCpp.cpp
-        heap_allocator/HeapPanic.cpp
-        heap_allocator/llist.cpp
+        ../FractalSharkPlatform/Common/heap_allocator/HeapCpp.cpp
+        ../FractalSharkPlatform/Common/heap_allocator/HeapPanic.cpp
+        ../FractalSharkPlatform/Common/heap_allocator/llist.cpp
     )
 endif()
 target_include_directories(HpSharkFloatLib PUBLIC

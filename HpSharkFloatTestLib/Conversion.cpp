@@ -7,10 +7,10 @@
 #include "HpSharkFloat.h"
 #include "TestTracker.h"
 
+#include "Arithmetic.h"
 #include <algorithm>
 #include <cmath>
 #include <cstring>
-#include <gmp.h>
 #include <iomanip>
 #include <iostream>
 #include <sstream>
@@ -20,6 +20,8 @@
 
 // Function to convert uint64_t array to mpf_t
 // pow2Exponent is the exponent in base 2
+namespace HpShark::Tests {
+
 void
 Uint64ToMpf(
     const uint64_t *array, size_t numElts, int32_t pow64Exponent, mpf_t &mpf_val, bool isNegative)
@@ -130,8 +132,10 @@ TestConvertNumber(TestTracker &Tests, int testNum, mpf_t mpf_x)
 
     if (Tests.GetTestParams().IsVerbose()) {
         std::cout << "\nHDRFloat representations:\n";
-        std::cout << "  HDRFloat<float>  : " << hdrFloat.template ToString<false>() << "\n";
-        std::cout << "  HDRFloat<double> : " << hdrDouble.template ToString<false>() << "\n";
+        std::cout << "  FractalShark::HDRFloat<float>  : " << hdrFloat.template ToString<false>()
+                  << "\n";
+        std::cout << "  FractalShark::HDRFloat<double> : " << hdrDouble.template ToString<false>()
+                  << "\n";
 
         std::cout << "\nRound-trip via HDR -> HpSharkFloat -> mpf:\n";
         std::cout << "  from HDR<float>  : "
@@ -223,7 +227,7 @@ TestConvertNumber(TestTracker &Tests, int testNum, mpf_t mpf_x)
 
     // Now we'll convert the number to a hex string and back
     {
-        std::string hexStr = MpfToHex64StringInvertable(mpf_x);
+        std::string hexStr = FractalShark::MpfToHex64StringInvertable(mpf_x);
 
         if (Tests.GetTestParams().IsVerbose()) {
             std::cout << "\nHex string conversion:\n";
@@ -231,11 +235,11 @@ TestConvertNumber(TestTracker &Tests, int testNum, mpf_t mpf_x)
         }
 
         mpf_t outX;
-        Hex64StringToMpf_Exact(hexStr, outX);
+        FractalShark::Hex64StringToMpf_Exact(hexStr, outX);
 
         if (Tests.GetTestParams().IsVerbose()) {
             std::cout << "  RoundTripX hex(base16 limbs, counts/exponent): "
-                      << MpfToHex64StringInvertable(outX) << "\n";
+                      << FractalShark::MpfToHex64StringInvertable(outX) << "\n";
         }
 
         const bool ok_hex = compare_within_eps(mpf_x, outX, eps_full, "conversion/full");
@@ -258,16 +262,16 @@ TestConvertNumber(TestTracker &Tests, int testNum, mpf_t mpf_x)
         mpf_t mpf_x_normalized;
         mpf_init_prec(mpf_x_normalized);
         mpf_set(mpf_x_normalized, mpf_x);
-        MpfNormalize(mpf_x_normalized);
+        FractalShark::MpfNormalize(mpf_x_normalized);
 
         const bool ok_normalize =
             compare_within_eps(mpf_x, mpf_x_normalized, eps_full, "conversion/normalize");
 
         if (Tests.GetTestParams().IsVerbose()) {
             std::cout << "Original X hex(base16 limbs, counts/exponent): "
-                      << MpfToHex64StringInvertable(mpf_x) << "\n";
+                      << FractalShark::MpfToHex64StringInvertable(mpf_x) << "\n";
             std::cout << "Normalized X hex(base16 limbs, counts/exponent): "
-                      << MpfToHex64StringInvertable(mpf_x_normalized) << "\n";
+                      << FractalShark::MpfToHex64StringInvertable(mpf_x_normalized) << "\n";
             std::cout << "Normalized str: "
                       << MpfToString<SharkFloatParams>(mpf_x_normalized,
                                                        HpSharkFloat<SharkFloatParams>::DefaultPrecBits)
@@ -323,7 +327,8 @@ TestConvertNumber(TestTracker &Tests, int testNum, const char *numberStr)
                   << MpfToString<SharkFloatParams>(mpf_x,
                                                    HpSharkFloat<SharkFloatParams>::DefaultPrecBits)
                   << "\n";
-        std::cout << "  X hex(base16 limbs, exponent): " << MpfToHex32String(mpf_x) << "\n";
+        std::cout << "  X hex(base16 limbs, exponent): " << FractalShark::MpfToHex32String(mpf_x)
+                  << "\n";
     }
 
     // ---------------- Test conversion ----------------
@@ -358,7 +363,8 @@ TestConvertNumber(
                   << MpfToString<SharkFloatParams>(mpf_x,
                                                    HpSharkFloat<SharkFloatParams>::DefaultPrecBits)
                   << "\n";
-        std::cout << "  X hex(base16 limbs, exponent): " << MpfToHex32String(mpf_x) << "\n";
+        std::cout << "  X hex(base16 limbs, exponent): " << FractalShark::MpfToHex32String(mpf_x)
+                  << "\n";
     }
 
     // ---------------- Test conversion ----------------
@@ -471,3 +477,5 @@ ExplicitInstantiateAll();
 ExplicitlyInstantiate(SharkParamsNR1);
 ExplicitlyInstantiate(SharkParamsNR7);
 ExplicitlyInstantiate(SharkParamsNR9);
+
+} // namespace HpShark::Tests

@@ -3,6 +3,8 @@
 #include <cstdint>
 #include <string>
 
+namespace HpShark::Tests {
+
 enum class CommandLineValueKind {
     Omitted,
     Auto,
@@ -38,3 +40,5 @@ struct CommandLineParseResult {
 
 CommandLineParseResult ParseCommandLine(int argc, char **argv);
 const char *CommandLineUsage();
+
+} // namespace HpShark::Tests

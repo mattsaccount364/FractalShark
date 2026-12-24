@@ -4,6 +4,8 @@
 // Bilinear approximation
 ////////////////////////////////////////////////////////////////////////////////////////
 
+namespace FractalShark {
+
 template <class T> BLA<T>::BLA() : r2(0), Ax(0), Ay(0), Bx(0), By(0), l(0) {}
 
 template <class T>
@@ -386,3 +388,5 @@ GPU_BLAS<IterType, T, GPUBLA_TYPE, LM2>::LookupBackwards(const GPUBLA_TYPE *__re
     }
 
 #endif // BLA_CUH_HOST_ONLY
+
+} // namespace FractalShark

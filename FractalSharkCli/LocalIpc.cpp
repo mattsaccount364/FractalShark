@@ -6,7 +6,7 @@
 #include <array>
 #include <utility>
 
-namespace FractalSharkCli {
+namespace FractalShark::Cli {
 namespace {
 
 constexpr uint32_t ProtocolMagic = 0x50495346U; // Four little-endian bytes: FSIP.
@@ -104,7 +104,7 @@ BuildRequestBytes(const IpcRequest &request, std::string &error)
 }
 
 bool
-ReadArguments(Environment::LocalIpcConnection &connection,
+ReadArguments(FractalShark::Platform::LocalIpcConnection &connection,
               uint32_t argumentCount,
               std::vector<std::string> &arguments,
               size_t &totalBytes,
@@ -145,7 +145,10 @@ ReadArguments(Environment::LocalIpcConnection &connection,
 }
 
 bool
-ReadHeader(Environment::LocalIpcConnection &connection, uint8_t *header, size_t size, std::string &error)
+ReadHeader(FractalShark::Platform::LocalIpcConnection &connection,
+           uint8_t *header,
+           size_t size,
+           std::string &error)
 {
     if (!connection.ReadExact(header, size, error)) {
         return false;
@@ -165,8 +168,8 @@ SendRequest(std::string_view endpoint,
             IpcResponse &response,
             std::string &error)
 {
-    Environment::LocalIpcConnection connection =
-        Environment::ConnectLocalIpc(ServiceName, endpoint, ConnectionTimeoutMilliseconds, error);
+    FractalShark::Platform::LocalIpcConnection connection = FractalShark::Platform::ConnectLocalIpc(
+        ServiceName, endpoint, ConnectionTimeoutMilliseconds, error);
     if (!connection.IsOpen()) {
         return false;
     }
@@ -215,8 +218,8 @@ SendBatch(std::string_view endpoint,
     if (requestBytes.empty()) {
         return false;
     }
-    Environment::LocalIpcConnection connection =
-        Environment::ConnectLocalIpc(ServiceName, endpoint, ConnectionTimeoutMilliseconds, error);
+    FractalShark::Platform::LocalIpcConnection connection = FractalShark::Platform::ConnectLocalIpc(
+        ServiceName, endpoint, ConnectionTimeoutMilliseconds, error);
     if (!connection.IsOpen() ||
         !connection.WriteExact(requestBytes.data(), requestBytes.size(), error)) {
         return false;
@@ -259,7 +262,9 @@ SendBatch(std::string_view endpoint,
 }
 
 bool
-ReadRequest(Environment::LocalIpcConnection &connection, IpcRequest &request, std::string &error)
+ReadRequest(FractalShark::Platform::LocalIpcConnection &connection,
+            IpcRequest &request,
+            std::string &error)
 {
     std::array<uint8_t, 12> header{};
     if (!ReadHeader(connection, header.data(), header.size(), error)) {
@@ -312,7 +317,7 @@ ReadRequest(Environment::LocalIpcConnection &connection, IpcRequest &request, st
 }
 
 bool
-WriteResponse(Environment::LocalIpcConnection &connection,
+WriteResponse(FractalShark::Platform::LocalIpcConnection &connection,
               const IpcResponse &response,
               std::string &error)
 {
@@ -336,7 +341,7 @@ WriteResponse(Environment::LocalIpcConnection &connection,
 }
 
 bool
-WriteBatchResult(Environment::LocalIpcConnection &connection,
+WriteBatchResult(FractalShark::Platform::LocalIpcConnection &connection,
                  const IpcBatchResult &result,
                  std::string &error)
 {
@@ -364,4 +369,4 @@ WriteBatchResult(Environment::LocalIpcConnection &connection,
            connection.WriteExact(response.Stderr.data(), response.Stderr.size(), error);
 }
 
-} // namespace FractalSharkCli
+} // namespace FractalShark::Cli

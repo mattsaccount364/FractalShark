@@ -186,10 +186,10 @@ jobs:
             fi
           }
 
-          verify_png "build-release/FractalSharkGuiLinux/embedded_splash/FractalShark_png.bin"
-          verify_png "build-release/FractalSharkGuiLinux/embedded_splash/Chatgpt_Fractal_Shark_png.bin"
-          verify_png "build-release/FractalSharkGuiLinux/embedded_splash/PrecisionShark_png.bin"
-          verify_png "build-release/FractalSharkGuiLinux/embedded_splash/FractalShark2_png.bin"
+          verify_png "build-release/FractalSharkLinux/embedded_splash/FractalShark_png.bin"
+          verify_png "build-release/FractalSharkLinux/embedded_splash/Chatgpt_Fractal_Shark_png.bin"
+          verify_png "build-release/FractalSharkLinux/embedded_splash/PrecisionShark_png.bin"
+          verify_png "build-release/FractalSharkLinux/embedded_splash/FractalShark2_png.bin"
 
       - name: Verify Linux debug symbols
         run: |
@@ -198,9 +198,9 @@ jobs:
           for binary in \
             build-debug/FractalSharkTest/FractalSharkTest \
             build-debug/FractalSharkCli/FractalSharkCli \
-            build-debug/FractalSharkGuiLinux/FractalSharkGuiLinux \
+            build-debug/FractalSharkLinux/FractalShark \
             build-release/FractalSharkCli/FractalSharkCli \
-            build-release/FractalSharkGuiLinux/FractalSharkGuiLinux
+            build-release/FractalSharkLinux/FractalShark
           do
             echo "== $binary =="
             file "$binary"
@@ -245,7 +245,7 @@ jobs:
 
           for binary in \
             build-release/FractalSharkCli/FractalSharkCli \
-            build-release/FractalSharkGuiLinux/FractalSharkGuiLinux
+            build-release/FractalSharkLinux/FractalShark
           do
             echo "== $binary =="
             ldd "$binary"
@@ -265,16 +265,16 @@ jobs:
         run: |
           mkdir -p dist-linux
           test -x build-release/FractalSharkCli/FractalSharkCli
-          test -x build-release/FractalSharkGuiLinux/FractalSharkGuiLinux
+          test -x build-release/FractalSharkLinux/FractalShark
           test -x build-release/HpSharkFloatTest/HpSharkFloatTest
           test -x build-release/FractalSharkTest/FractalSharkTest
           cp build-release/FractalSharkCli/FractalSharkCli dist-linux/
-          cp build-release/FractalSharkGuiLinux/FractalSharkGuiLinux dist-linux/
+          cp build-release/FractalSharkLinux/FractalShark dist-linux/
           cp build-release/HpSharkFloatTest/HpSharkFloatTest dist-linux/
           cp build-release/FractalSharkTest/FractalSharkTest dist-linux/
           tar -czf FractalShark-Linux.tar.gz -C dist-linux \
             FractalSharkCli \
-            FractalSharkGuiLinux \
+            FractalShark \
             HpSharkFloatTest \
             FractalSharkTest
           tar -tzf FractalShark-Linux.tar.gz

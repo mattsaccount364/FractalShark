@@ -12,6 +12,8 @@
 #include <memory>
 #include <vector>
 
+namespace FractalShark::Tests {
+
 namespace ReferencePackingStudy {
 namespace {
 // Verify every published sample and every complete chunk endpoint on
@@ -43,8 +45,8 @@ Measure(const Request &request, unsigned trial, std::ofstream &out, uint64_t lim
     auto &state = session.GetResults();
     const auto setup = std::chrono::steady_clock::now() - start;
     std::chrono::steady_clock::duration execution{};
-    auto operand = std::make_unique<HpSharkFloat<P>>();
-    const auto saveOperand = [&](const HpSharkFloat<P> *source) {
+    auto operand = std::make_unique<HpShark::HpSharkFloat<P>>();
+    const auto saveOperand = [&](const HpShark::HpSharkFloat<P> *source) {
         ASSERT_EQ(cudaMemcpy(operand.get(), source, sizeof(*operand), cudaMemcpyDeviceToHost),
                   cudaSuccess);
         result.Words.push_back(operand->GetNegative());
@@ -134,15 +136,17 @@ Compare(const Request &request, std::ofstream &out)
 void
 Run(const Request &request, std::ofstream &out)
 {
-    if (request.Active <= SharkParams3::GlobalNumUint32)
-        Compare<SharkParams3>(request, out);
-    else if (request.Active <= SharkParams4::GlobalNumUint32)
-        Compare<SharkParams4>(request, out);
-    else if (request.Active <= SharkParams5::GlobalNumUint32)
-        Compare<SharkParams5>(request, out);
-    else if (request.Active <= SharkParams6::GlobalNumUint32)
-        Compare<SharkParams6>(request, out);
+    if (request.Active <= HpShark::SharkParams3::GlobalNumUint32)
+        Compare<HpShark::SharkParams3>(request, out);
+    else if (request.Active <= HpShark::SharkParams4::GlobalNumUint32)
+        Compare<HpShark::SharkParams4>(request, out);
+    else if (request.Active <= HpShark::SharkParams5::GlobalNumUint32)
+        Compare<HpShark::SharkParams5>(request, out);
+    else if (request.Active <= HpShark::SharkParams6::GlobalNumUint32)
+        Compare<HpShark::SharkParams6>(request, out);
     else
-        Compare<SharkParams7>(request, out);
+        Compare<HpShark::SharkParams7>(request, out);
 }
 } // namespace ReferencePackingStudy
+
+} // namespace FractalShark::Tests

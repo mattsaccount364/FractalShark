@@ -3,6 +3,8 @@
 
 #include <climits>
 
+namespace FractalShark {
+
 namespace {
 
 void
@@ -114,3 +116,5 @@ ChooseDerivPrec_ImaginaStyle(mp_bitcnt_t coordPrec,
     const auto width = requested > minPrec ? requested : minPrec;
     return width == 0 ? coordPrec : (width < cap ? width : cap);
 }
+
+} // namespace FractalShark

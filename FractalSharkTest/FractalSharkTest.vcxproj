@@ -38,7 +38,10 @@
   </PropertyGroup>
   <ItemDefinitionGroup>
     <ClCompile>
-      <PreprocessorDefinitions>_CONSOLE;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <PreprocessorDefinitions Condition="'$(Configuration)'=='Debug'">_CONSOLE;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <!-- TestFramework enables its CRC baselines only for Release.
+           The static release CRT does not implicitly define NDEBUG. -->
+      <PreprocessorDefinitions Condition="'$(Configuration)'=='Release'">_CONSOLE;NDEBUG;%(PreprocessorDefinitions)</PreprocessorDefinitions>
     </ClCompile>
     <Link>
       <SubSystem>Console</SubSystem>
@@ -48,6 +51,8 @@
     </Link>
   </ItemDefinitionGroup>
   <ItemGroup>
+    <ClCompile Include="..\FractalSharkCli\ViewInput.cpp" />
+    <ClCompile Include="..\FractalSharkCli\MoviePath.cpp" />
     <ClCompile Include="main.cpp" />
     <ClCompile Include="GpuTestRuntime.cpp" />
     <ClCompile Include="RenderTestSupport.cpp" />
@@ -68,6 +73,9 @@
     <ClCompile Include="TestBLA.cpp" />
     <ClCompile Include="TestCudaDblflt.cpp" />
     <ClCompile Include="TestFloatComplex.cpp" />
+    <ClCompile Include="..\FractalSharkWin32\NativeTests.cpp" />
+    <ClInclude Include="NativeTestSupport.h" />
+    <ClInclude Include="MovieTestDirectory.h" />
     <ClCompile Include="TestHeapAllocator.cpp" />
     <ClCompile Include="TestHDRFloat.cpp" />
     <ClCompile Include="TestHDRFloatComplex.cpp" />

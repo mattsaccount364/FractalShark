@@ -5,6 +5,8 @@
     RefOrbitCalc::AddPerturbationReferencePoint<IterTypeT, T, SubTypeT, PExtras, RefOrbitExtras>(       \
         const PointZoomBBConverter &);
 
+namespace FractalShark {
+
 InstantiateAddPerturbationReferencePoint(
     uint32_t, float, float, PerturbExtras::Disable, RefOrbitCalc::BenchmarkMode::Disable);
 InstantiateAddPerturbationReferencePoint(
@@ -63,14 +65,15 @@ InstantiateAddPerturbationReferencePoint(
 
 /////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
-//#define InstantiateGetAndCreateUsefulPerturbationResults(IterTypeT, T, SubTypeT, PExtras, RefOrbitExtras) \
-//    template PerturbationResults<IterTypeT, T, PExtras>* \
-//    RefOrbitCalc::GetAndCreateUsefulPerturbationResults< \
-//        IterTypeT, \
-//        T, \
-//        SubTypeT, \
-//        PExtras, \
-//        RefOrbitExtras>();
+// #define InstantiateGetAndCreateUsefulPerturbationResults(IterTypeT, T, SubTypeT, PExtras,
+// RefOrbitExtras) \
+//     template PerturbationResults<IterTypeT, T, PExtras>* \
+//     RefOrbitCalc::GetAndCreateUsefulPerturbationResults< \
+//         IterTypeT, \
+//         T, \
+//         SubTypeT, \
+//         PExtras, \
+//         RefOrbitExtras>();
 
 #define InstantiateGetAndCreateUsefulPerturbationResults2(                                              \
     IterTypeT, T, SubType, PExtras, Ex, ConvertTType)                                                   \
@@ -464,4 +467,6 @@ template PerturbationResults<uint64_t, float, PerturbExtras::Disable> *RefOrbitC
                                   float,
                                   PerturbExtras::Disable>(
         PerturbationResults<uint64_t, HDRFloat<float>, PerturbExtras::Disable> &);
+
+} // namespace FractalShark
 ///////////////////////////////////////////////////////////////////

@@ -3,6 +3,8 @@
 #include "HighPrecision.h"
 #include "RefOrbitBackendPolicy.h"
 
+namespace FractalShark {
+
 struct RefOrbitDetails {
     uint64_t InternalPeriodMaybeZero;
     uint64_t CompressedIters;
@@ -65,3 +67,5 @@ struct RefOrbitDetails {
     {
     }
 };
+
+} // namespace FractalShark

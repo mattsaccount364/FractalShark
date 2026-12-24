@@ -1,3 +1,4 @@
+#include "Environment.h"
 #include "RenderTestSupport.h"
 #include "RenderToPng.h"
 #include "TestFramework.h"
@@ -5,6 +6,8 @@
 #include <cstring>
 #include <fstream>
 #include <iterator>
+
+namespace FractalShark::Tests {
 
 namespace {
 const RenderAlgorithm *
@@ -100,7 +103,7 @@ RenderSmallOutputPathCase(const std::filesystem::path &basename,
     req.BuiltinView = 0;
     req.Algorithm = *alg;
     req.Antialiasing = 1;
-    req.OutPngBasename = basename.wstring();
+    req.OutPngBasename = Platform::FromFsPath(basename);
     req.Quiet = true;
 
     std::string err;
@@ -146,12 +149,10 @@ RunOutputPathHandlingCases()
     RenderSmallOutputPathCase(
         existingExtension, existingExtension, "RenderGolden_OutputPaths_Extension");
 
-#ifdef _WIN32
-    auto unicodeBasename = outDir / std::filesystem::path(L"unicode-\u00e9-\u6d4b");
+    auto unicodeBasename = outDir / Platform::ToFsPath(L"unicode-\u00e9-\u6d4b");
     auto unicodeExpected = unicodeBasename;
     unicodeExpected += ".png";
     RenderSmallOutputPathCase(unicodeBasename, unicodeExpected, "RenderGolden_OutputPaths_Unicode");
-#endif
 }
 
 } // namespace
@@ -160,3 +161,5 @@ namespace {
 const bool pathCasesRegistered =
     TestFramework::RegisterCase("RenderGolden_OutputPaths", RunOutputPathHandlingCases, false, "", true);
 }
+
+} // namespace FractalShark::Tests

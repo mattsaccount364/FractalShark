@@ -2,6 +2,8 @@
 
 #include "HighPrecision.h"
 
+namespace FractalShark {
+
 class PointZoomBBConverter {
 public:
     static constexpr auto Factor = 2;
@@ -76,3 +78,5 @@ private:
 
     TestMode m_Test;
 };
+
+} // namespace FractalShark

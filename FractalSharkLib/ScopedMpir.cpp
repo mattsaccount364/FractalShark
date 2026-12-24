@@ -8,6 +8,8 @@
 #include <algorithm>
 #include <cstring>
 
+namespace FractalShark {
+
 thread_local uint8_t MPIRBoundedAllocator::Allocated[NumBlocks][BytesPerBlock];
 thread_local uint8_t *MPIRBoundedAllocator::AllocatedEnd[NumBlocks];
 thread_local size_t MPIRBoundedAllocator::AllocatedIndex = 0;
@@ -71,7 +73,7 @@ MPIRBoundedAllocator::ShutdownTls()
     if constexpr (DebugInstrument) {
         for (size_t i = 0; i < NumBlocks; i++) {
             if (AllocationsAndFrees[i] != 0) {
-                Environment::DebugBreakpoint();
+                FractalShark::Platform::DebugBreakpoint();
             }
         }
     }
@@ -188,11 +190,11 @@ MPIRBoundedAllocator::NewFree(void *ptr, size_t size)
 
     if constexpr (DebugInstrument) {
         if (index >= NumBlocks) {
-            Environment::DebugBreakpoint();
+            FractalShark::Platform::DebugBreakpoint();
         }
 
         if (AllocationsAndFrees[index] == 0) {
-            Environment::DebugBreakpoint();
+            FractalShark::Platform::DebugBreakpoint();
         }
     }
 
@@ -389,3 +391,5 @@ MPIRPrecision::reset()
 {
     HighPrecision::defaultPrecisionInBits(m_SavedBits);
 }
+
+} // namespace FractalShark

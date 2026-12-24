@@ -32,17 +32,20 @@
   </ItemDefinitionGroup>
   <ItemGroup>
     <ClCompile Include="Common\ConsoleLog.cpp" />
+    <ClCompile Include="..\FractalSharkWin32\MoviePlatformWin32.cpp" />
+    <ClInclude Include="Common\MoviePlatformDetail.h" />
     <ClCompile Include="Common\MoviePlatform.cpp" />
-    <ClCompile Include="Win32\WaitCursorWin32.cpp" />
-    <ClCompile Include="Win32\NativeOpenGLContextWin32.cpp" />
-    <ClCompile Include="Win32\EnvironmentWin32.cpp" />
-    <ClCompile Include="Win32\LocalIpcTransportWin32.cpp" />
-    <ClCompile Include="Win32\CrashHandlerWin32.cpp" />
-    <ClCompile Include="Win32\JobObjectWin32.cpp" />
+    <ClCompile Include="..\FractalSharkWin32\WaitCursorWin32.cpp" />
+    <ClCompile Include="..\FractalSharkWin32\NativeOpenGLContextWin32.cpp" />
+    <ClCompile Include="..\FractalSharkWin32\EnvironmentWin32.cpp" />
+    <ClCompile Include="..\FractalSharkWin32\LocalIpcTransportWin32.cpp" />
+    <ClCompile Include="..\FractalSharkWin32\CrashHandlerWin32.cpp" />
+    <ClCompile Include="..\FractalSharkWin32\JobObjectWin32.cpp" />
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="Common\ConsoleLog.h" />
     <ClInclude Include="Common\MoviePlatform.h" />
+    <ClInclude Include="Common\Arithmetic.h" />
     <ClInclude Include="Common\Environment.h" />
     <ClInclude Include="Common\GlIncludes.h" />
     <ClInclude Include="Common\NativeOpenGLContext.h" />
@@ -52,7 +55,7 @@
     <ClInclude Include="Common\LocalIpcTransport.h" />
     <ClInclude Include="Common\LocalIpcTransportDetail.h" />
     <ClInclude Include="Common\PlatformTypes.h" />
-    <ClInclude Include="Win32\WindowDpi.h" />
+    <ClInclude Include="..\FractalSharkWin32\WindowDpi.h" />
   </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
 </Project>

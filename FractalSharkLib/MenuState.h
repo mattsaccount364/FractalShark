@@ -2,7 +2,11 @@
 
 #include "MenuTree.h"
 
+namespace FractalShark {
+
 class Fractal;
+
+} // namespace FractalShark
 
 namespace FractalShark {
 

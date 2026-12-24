@@ -1,4 +1,6 @@
-﻿#include "PointZoomBBConverter.h"
+#include "PointZoomBBConverter.h"
+
+namespace FractalShark {
 
 namespace {
 
@@ -465,3 +467,5 @@ PointZoomBBConverter::ZoomDivisor(double divisor)
         SetDebugStrings(&deltaY);
     }
 }
+
+} // namespace FractalShark

@@ -14,6 +14,7 @@
     <ClInclude Include="..\stdafx.h" />
     <ClInclude Include="AlgCmds.h" />
     <ClInclude Include="AutoZoomer.h" />
+    <ClInclude Include="FeatureAutoZoomPlayback.h" />
     <ClInclude Include="BenchmarkData.h" />
     <ClInclude Include="BenchmarkDataCollection.h" />
     <ClInclude Include="BLA.h" />
@@ -93,6 +94,7 @@
   </ItemGroup>
   <ItemGroup>
     <ClCompile Include="AutoZoomer.cpp" />
+    <ClCompile Include="FeatureAutoZoomPlayback.cpp" />
     <ClCompile Include="BenchmarkData.cpp" />
     <ClCompile Include="BLAS.cpp" />
     <ClCompile Include="CommandCatalog.cpp" />

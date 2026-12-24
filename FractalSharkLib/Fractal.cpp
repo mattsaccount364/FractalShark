@@ -1285,8 +1285,8 @@ Fractal::EnqueueRenderToPng(std::string_view operationName,
 void
 Fractal::PrepareReferenceForCurrentView()
 {
-    // Run through EnqueueMutation before any movie frames. Only reference/LA
-    // lookup and preparation occur: no GPU allocation, pixel launch or save.
+    // Feature AutoZoom and movie export prepare the reference and LA table
+    // in a mutation before submitting frames. No pixel launch is needed.
     const auto algorithm = GetRenderAlgorithm().Algorithm;
     auto prepare = [&]<typename IterType>() {
         IterateRenderAlgs([&](auto index) {
@@ -2088,12 +2088,11 @@ Fractal::CaptureRenderOverlay(const PointZoomBBConverter &view,
 }
 
 void
-Fractal::DrawRenderOverlay(const FractalShark::RenderOverlaySnapshot &overlay, bool leaveScreen)
+Fractal::DrawRenderOverlay(const FractalShark::RenderOverlaySnapshot &overlay,
+                           FractalShark::FeatureOverlayVisibility features)
 {
-    if (!leaveScreen) {
-        glClear(GL_COLOR_BUFFER_BIT);
-    }
-
+    // The presenter has already drawn the image. Only the Feature Finder
+    // annotations are temporarily hidden, including on a cached repaint.
     glColor3f(1.0f, 1.0f, 1.0f);
     glBegin(GL_POINTS);
     for (const auto &point : overlay.ReferencePoints) {
@@ -2101,7 +2100,7 @@ Fractal::DrawRenderOverlay(const FractalShark::RenderOverlaySnapshot &overlay, b
     }
     glEnd();
 
-    if (!overlay.FeatureLines.empty() || !overlay.FeatureCenters.empty()) {
+    if (features == FractalShark::FeatureOverlayVisibility::Visible && overlay.HasFeatures()) {
         glEnable(GL_COLOR_LOGIC_OP);
         glLogicOp(GL_INVERT);
 

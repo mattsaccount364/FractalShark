@@ -3,6 +3,7 @@
 #include "ConsoleLog.h"
 #include "DirectConvolutionSession.h"
 #include "Exceptions.h"
+#include "FeatureAutoZoomPlayback.h"
 #include "FeatureFinder.h"
 #include "FeatureFinderOrchestrator.h"
 #include "FeatureSummary.h"
@@ -41,6 +42,7 @@
 #include <filesystem>
 #include <format>
 #include <fstream>
+#include <future>
 #include <iostream>
 #include <iterator>
 #include <limits>
@@ -58,6 +60,41 @@
 
 class RenderOverlayTestAccess {
 public:
+    static bool
+    CanStart(RenderThreadPool &pool, const RenderWorkItem &item)
+    {
+        std::lock_guard lock(pool.m_WorkQueueMutex);
+        return pool.CanStartWork(item);
+    }
+
+    static void
+    PushFrame(RenderThreadPool &pool, RenderFrame frame)
+    {
+        pool.m_FrameQueue.Push(std::move(frame));
+    }
+
+    static bool
+    ReadyAt(RenderThreadPool &pool, uint64_t sequence, std::chrono::steady_clock::time_point now)
+    {
+        RenderFrameInfo info{};
+        return pool.m_FrameQueue.TryPeekNextInOrder(sequence, info) &&
+               pool.IsPresentationReady(sequence, info, now);
+    }
+
+    static void
+    PresentAt(RenderThreadPool &pool,
+              const RenderFrame &frame,
+              std::chrono::steady_clock::time_point now)
+    {
+        pool.RecordPresentedFrame(frame, now);
+    }
+
+    static bool
+    FeaturesVisible(const RenderThreadPool &pool)
+    {
+        return pool.m_FeatureOverlay == FractalShark::FeatureOverlayVisibility::Visible;
+    }
+
     static void
     Present(RenderThreadPool &pool, const RenderFrame &frame)
     {
@@ -778,6 +815,320 @@ TEST(FractalSharkLib_OverlayFramesSurviveSearchClearScanAndResize)
     ASSERT_EQ(recolored.OutputWidth, size_t{48});
     fractal.GetRenderPool()->Drain();
 }
+
+TEST(FeatureAutoZoom_CeilingsAndSmoothTiming)
+{
+    for (const auto &choice : FractalShark::FeatureAutoZoomChoices) {
+        if (choice.Speed == FractalShark::FeatureAutoZoomSpeed::Max)
+            continue;
+        const int fps = static_cast<int>(choice.Speed);
+        const auto minimum = std::chrono::ceil<std::chrono::steady_clock::duration>(
+            std::chrono::duration<double>{1.0 / fps});
+        FractalShark::FeatureAutoZoomPlayback playback(choice.Speed, std::chrono::milliseconds{1});
+        ASSERT_TRUE(playback.NextInterval(3, 20) == minimum);
+        ASSERT_TRUE(playback.NextInterval(3, 19) == minimum);
+        // Alternating fast/slow arrivals do not modulate playback.
+        ASSERT_TRUE(playback.NextInterval(0, 18) == minimum);
+        ASSERT_TRUE(playback.NextInterval(3, 17) == minimum);
+        ASSERT_TRUE(playback.NextInterval(1, 16) == minimum);
+        const auto slower = playback.NextInterval(0, 15);
+        ASSERT_TRUE(slower == minimum + minimum / 20);
+        ASSERT_TRUE(playback.NextInterval(3, 14) == slower);
+        ASSERT_TRUE(playback.NextInterval(3, 13) == minimum);
+    }
+
+    FractalShark::FeatureAutoZoomPlayback fast(FractalShark::FeatureAutoZoomSpeed::Max,
+                                               std::chrono::milliseconds{4});
+    ASSERT_TRUE(fast.NextInterval(3, 10) == std::chrono::milliseconds{4});
+    const auto accelerated = fast.NextInterval(3, 9);
+    ASSERT_TRUE(accelerated < std::chrono::milliseconds{4});
+    // A ready tail drains naturally, even though the reserve falls to zero.
+    for (size_t count : {3, 2, 1, 0})
+        ASSERT_TRUE(fast.NextInterval(count, count) == accelerated);
+}
+
+TEST(FeatureAutoZoom_ProtectsFullReserveAtEverySpeed)
+{
+    // Start below every ceiling so all six choices can move in either direction.
+    constexpr std::chrono::steady_clock::duration initial = std::chrono::milliseconds{250};
+    constexpr auto slowest = std::chrono::milliseconds{500};
+    for (const auto &choice : FractalShark::FeatureAutoZoomChoices) {
+        FractalShark::FeatureAutoZoomPlayback playback(choice.Speed, initial);
+        // Even two ready images mean pressure. A single observation in
+        // either direction must not undo the previous speed adjustment.
+        ASSERT_TRUE(playback.NextInterval(2, 100) == initial);
+        const auto slower = initial + initial / 20;
+        ASSERT_TRUE(playback.NextInterval(2, 99) == slower);
+        ASSERT_TRUE(playback.NextInterval(3, 98) == slower);
+        auto interval = playback.NextInterval(3, 97);
+        ASSERT_TRUE(interval == slower - slower / 20);
+
+        // Sustained starvation reaches the common 2 FPS target and holds
+        // there. Once rendering catches up, accelerate smoothly again.
+        for (size_t remaining = 96; remaining > 64; --remaining) {
+            const auto next = playback.NextInterval(0, remaining);
+            ASSERT_TRUE(next >= interval && next <= interval + interval / 20 && next <= slowest);
+            interval = next;
+        }
+        ASSERT_TRUE(interval == slowest);
+        ASSERT_TRUE(playback.NextInterval(3, 64) == slowest);
+        ASSERT_TRUE(playback.NextInterval(3, 63) == slowest - slowest / 20);
+        for (size_t remaining = 62; remaining > 3; --remaining)
+            interval = playback.NextInterval(3, remaining);
+        ASSERT_TRUE(interval < initial);
+    }
+}
+
+TEST(FeatureAutoZoom_TracksTenFpsRenderer)
+{
+    // Model a steady 10 FPS producer after four frames of pre-roll.
+    // Render completions continue on their own clock between presentations.
+    constexpr auto renderTime = std::chrono::milliseconds{100};
+    constexpr size_t presentations = 100;
+    FractalShark::FeatureAutoZoomPlayback playback(FractalShark::FeatureAutoZoomSpeed::Fps30,
+                                                   renderTime);
+    size_t ready = FractalShark::PacedAnimationBufferFrames;
+    std::chrono::steady_clock::duration elapsed{};
+    auto nextCompletion = renderTime;
+    for (size_t i = 0; i < presentations; ++i) {
+        ASSERT_TRUE(ready > 0);
+        --ready;
+        elapsed +=
+            playback.NextInterval(ready, presentations - i + FractalShark::PacedAnimationBufferFrames);
+        while (nextCompletion <= elapsed) {
+            ready = std::min(ready + 1, FractalShark::PacedAnimationBufferFrames);
+            nextCompletion += renderTime;
+        }
+    }
+    // The controller probes for faster rendering, but the average period
+    // should stay within 5% of the producer's, without exhausting the queue.
+    const auto expected = renderTime * static_cast<int>(presentations);
+    ASSERT_TRUE(std::chrono::abs(elapsed - expected) <= expected / 20);
+
+    // With no measured spacing (pre-roll timeout), Max starts at the
+    // default cadence and can immediately probe above it once buffered.
+    FractalShark::FeatureAutoZoomPlayback unmeasured(FractalShark::FeatureAutoZoomSpeed::Max,
+                                                     std::chrono::steady_clock::duration::zero());
+    const auto defaultInterval =
+        std::chrono::ceil<std::chrono::steady_clock::duration>(std::chrono::duration<double>{1.0 / 30});
+    ASSERT_TRUE(unmeasured.NextInterval(3, 10) == defaultInterval);
+    ASSERT_TRUE(unmeasured.NextInterval(3, 9) < defaultInterval);
+}
+
+TEST(FeatureAutoZoom_DeadlinesAndShortSequences)
+{
+    Fractal fractal(8, 8, nullptr, false, UINT64_MAX, true, GpuMode::Disabled);
+    auto &pool = *fractal.GetRenderPool();
+    const auto group = pool.BeginPacedAnimation();
+    const auto start = std::chrono::steady_clock::time_point{};
+    const auto interval = std::chrono::milliseconds{7};
+    constexpr size_t length = 3;
+    for (size_t i = 0; i < length; ++i) {
+        RenderFrame frame{};
+        frame.SequenceNumber = i;
+        frame.IsFinal = true;
+        frame.PresentationMode = RenderPresentationMode::PacedAnimation;
+        frame.PresentationGroup = group;
+        frame.FeatureZoom =
+            FractalShark::FeatureAutoZoomFrame{FractalShark::FeatureAutoZoomSpeed::Max, length - i - 1};
+        frame.ReadyAt = start + interval * static_cast<int>(i);
+        const auto now = frame.ReadyAt;
+        RenderOverlayTestAccess::PushFrame(pool, std::move(frame));
+        ASSERT_TRUE(RenderOverlayTestAccess::ReadyAt(pool, 0, now) == (i + 1 == length));
+    }
+
+    RenderFrame displayed{};
+    ASSERT_TRUE(RenderOverlayTestAccess::PopFrame(pool, 0, displayed));
+    const auto first = start + interval * 2;
+    RenderOverlayTestAccess::PresentAt(pool, displayed, first);
+    ASSERT_FALSE(RenderOverlayTestAccess::ReadyAt(pool, 1, first + interval / 2));
+    // A late swap cannot cause a burst of overdue frames.
+    const auto late = first + interval * 5;
+    ASSERT_TRUE(RenderOverlayTestAccess::ReadyAt(pool, 1, late));
+    ASSERT_TRUE(RenderOverlayTestAccess::PopFrame(pool, 1, displayed));
+    RenderOverlayTestAccess::PresentAt(pool, displayed, late);
+    ASSERT_FALSE(RenderOverlayTestAccess::ReadyAt(pool, 2, late + interval / 2));
+    ASSERT_TRUE(RenderOverlayTestAccess::ReadyAt(pool, 2, late + interval));
+    ASSERT_TRUE(RenderOverlayTestAccess::PopFrame(pool, 2, displayed));
+    RenderOverlayTestAccess::PresentAt(pool, displayed, late + interval);
+    ASSERT_FALSE(pool.GetTimeUntilNextPresentation().has_value());
+}
+
+TEST(FeatureAutoZoom_SerializesOnlyLiveZoomWork)
+{
+    Fractal fractal(32, 32, nullptr, false, UINT64_MAX, true, GpuMode::Disabled);
+    ASSERT_TRUE(fractal.SetRenderAlgorithm(GetRenderAlgorithmTupleEntry(RenderAlgorithmEnum::Cpu64)));
+    fractal.SetNumIterations<uint32_t>(128);
+    auto &pool = *fractal.GetRenderPool();
+    const auto group = pool.BeginPacedAnimation();
+    const auto speed = FractalShark::FeatureAutoZoomSpeed::Fps24;
+    pool.QueueFeatureOverlay(FractalShark::FeatureOverlayVisibility::Hidden);
+
+    // Hold a real worker inside its command while checking admission. No
+    // assertions before release, so a test failure cannot strand the worker.
+    std::promise<void> entered, resume;
+    auto release = resume.get_future();
+    auto first = pool.EnqueueFeatureZoomStep(
+        [&](Fractal &) {
+            entered.set_value();
+            release.wait();
+        },
+        group,
+        {speed, 1});
+    entered.get_future().wait();
+    RenderWorkItem next{};
+    next.Supersedable = false;
+    next.PresentationMode = RenderPresentationMode::PacedAnimation;
+    next.FeatureZoom = FractalShark::FeatureAutoZoomFrame{speed, 0};
+    const bool secondZoom = RenderOverlayTestAccess::CanStart(pool, next);
+    next.FeatureZoom.reset();
+    next.WorkMode = RenderWorkMode::RecolorCurrentFrame;
+    const bool palette = RenderOverlayTestAccess::CanStart(pool, next);
+    next.PresentationMode = RenderPresentationMode::Immediate;
+    // Both movie surfaces and batch PNGs use RenderToPng admission.
+    next.WorkMode = RenderWorkMode::RenderToPng;
+    const bool bulk = RenderOverlayTestAccess::CanStart(pool, next);
+    auto last = pool.EnqueueFeatureZoomStep([](Fractal &) {}, group, {speed, 0});
+    resume.set_value();
+    first.Wait();
+    last.Wait();
+    pool.Drain();
+    ASSERT_FALSE(secondZoom);
+    ASSERT_TRUE(bulk && palette);
+    pool.QueueFeatureOverlay(FractalShark::FeatureOverlayVisibility::Visible);
+
+    // The producer is done. The presenter must keep features hidden for
+    // both buffered images, then reveal them without replacing the view.
+    RenderFrame frame{};
+    for (uint64_t sequence = 0; sequence < 4; ++sequence) {
+        ASSERT_TRUE(RenderOverlayTestAccess::PopFrame(pool, sequence, frame));
+        if (sequence == 1 || sequence == 2) {
+            ASSERT_TRUE(frame.IsFinal && frame.ColorData && frame.FeatureZoom);
+            ASSERT_TRUE(frame.FeatureZoom->Speed == speed);
+            ASSERT_EQ(frame.FeatureZoom->Remaining, 2 - sequence);
+        } else {
+            ASSERT_TRUE(frame.FeatureOverlayChange && !frame.ColorData);
+        }
+        RenderOverlayTestAccess::Present(pool, frame);
+        ASSERT_TRUE(RenderOverlayTestAccess::FeaturesVisible(pool) == (sequence == 3));
+    }
+    ASSERT_TRUE(pool.GetLastPresentedView().has_value());
+}
+
+TEST(FeatureAutoZoom_CancellationRestoresFeatures)
+{
+    Fractal fractal(8, 8, nullptr, false, UINT64_MAX, true, GpuMode::Disabled);
+    auto &pool = *fractal.GetRenderPool();
+    const auto group = pool.BeginPacedAnimation();
+    pool.QueueFeatureOverlay(FractalShark::FeatureOverlayVisibility::Hidden);
+    pool.EnqueueFeatureZoomStep([](Fractal &) {}, group, {FractalShark::FeatureAutoZoomSpeed::Fps5, 1})
+        .Wait();
+    pool.CancelPacedAnimation(group);
+    pool.QueueFeatureOverlay(FractalShark::FeatureOverlayVisibility::Visible);
+    RenderFrame frame{};
+    for (uint64_t sequence = 0; sequence < 3; ++sequence) {
+        ASSERT_TRUE(RenderOverlayTestAccess::PopFrame(pool, sequence, frame));
+        ASSERT_TRUE(frame.IsFinal && !frame.ColorData);
+        ASSERT_TRUE(frame.FeatureOverlayChange.has_value() == (sequence != 1));
+        RenderOverlayTestAccess::Present(pool, frame);
+        ASSERT_TRUE(RenderOverlayTestAccess::FeaturesVisible(pool) == (sequence == 2));
+    }
+}
+
+TEST(FeatureAutoZoom_UnavailableRendererRestoresFeatures)
+{
+    Fractal fractal(8, 8, nullptr, false, UINT64_MAX, true, GpuMode::Disabled);
+    auto &pool = *fractal.GetRenderPool();
+    // Setup cannot select GPU LA v3 here. The failed command must still
+    // restore the overlay even though there are no animation frames.
+    fractal.AutoZoom<Fractal::AutoZoomHeuristic::FeatureNoSave>(4, 4);
+    pool.Drain();
+    RenderFrame frame{};
+    ASSERT_TRUE(RenderOverlayTestAccess::PopFrame(pool, 0, frame));
+    ASSERT_TRUE(frame.FeatureOverlayChange == FractalShark::FeatureOverlayVisibility::Hidden);
+    ASSERT_TRUE(RenderOverlayTestAccess::PopFrame(pool, 1, frame));
+    ASSERT_TRUE(frame.FeatureOverlayChange == FractalShark::FeatureOverlayVisibility::Visible);
+    ASSERT_FALSE(RenderOverlayTestAccess::PopFrame(pool, 2, frame));
+}
+
+namespace {
+
+// Exercise the actual Feature Finder -> zoom out -> AutoZoom path with no
+// window. Choose a short flight that fits entirely in the presentation
+// buffer so the producer can finish before the first headless presentation.
+void
+CheckFeatureAutoZoomGpu()
+{
+    RenderTests::ScopedDirectory scratch{"FeatureAutoZoom_GpuPlayback"};
+    Fractal fractal(32, 32, nullptr, false, UINT64_MAX, true, GpuMode::Auto);
+    auto &pool = *fractal.GetRenderPool();
+    pool.Drain();
+    ASSERT_FALSE(fractal.GpuBypassed());
+    fractal.SetResultsAutosave(AddPointOptions::DontSave);
+    ASSERT_TRUE(fractal.SetRenderAlgorithm(GetRenderAlgorithmTupleEntry(RenderAlgorithmEnum::Cpu64)));
+    fractal.SetNumIterations<uint32_t>(128);
+    const PointZoomBBConverter view(
+        HighPrecision{-1}, HighPrecision{0}, HighPrecision{8}, PointZoomBBConverter::TestMode::Enabled);
+    ASSERT_TRUE(fractal.RecenterViewCalc(view));
+    fractal.CalcFractal(true);
+    ASSERT_EQ(fractal.SaveCurrentFractal(L"start.png", true, SaveOverwritePolicy::SkipExisting), 0);
+    fractal.CleanupThreads(true);
+    fractal.TryFindPeriodicPoint(16, 16, FeatureFinderMode::LA);
+    auto *feature = fractal.ChooseClosestFeatureToScreenPoint(16, 16);
+    ASSERT_TRUE(feature != nullptr);
+    ASSERT_TRUE(fractal.ZoomToFoundFeature(*feature, nullptr, NRCheckpointSavePolicy::PreserveExisting));
+    ASSERT_TRUE(feature->GetIntrinsicRadius() > HighPrecision{0});
+
+    // A factor of 1.25 lies strictly between two and three 1.1x steps.
+    const auto target = FeatureSummary::ComputeZoomFactorForRadius(feature->GetIntrinsicRadius());
+    const auto start = target / HighPrecision{1.25};
+    const PointZoomBBConverter zoomedOut(
+        feature->GetFoundX(), feature->GetFoundY(), start, PointZoomBBConverter::TestMode::Enabled);
+    // Start the animation immediately after changing the view and speed,
+    // without waiting on either queued mutation from the calling thread.
+    fractal.EnqueueMutation("zoom out", [zoomedOut](Fractal &f) { f.RecenterViewCalc(zoomedOut); });
+    fractal.EnqueueMutation("select maximum speed", [](Fractal &f) {
+        f.SetFeatureAutoZoomSpeed(FractalShark::FeatureAutoZoomSpeed::Max);
+    });
+    fractal.AutoZoom<Fractal::AutoZoomHeuristic::FeatureNoSave>(16, 16);
+    pool.Drain();
+    ASSERT_TRUE(fractal.GetRenderAlgorithm() == RenderAlgorithmEnum::GpuHDRx32PerturbedLAv3);
+    ASSERT_FALSE(std::filesystem::exists("nr_checkpoint.txt"));
+
+    RenderFrame displayed{};
+    ASSERT_TRUE(RenderOverlayTestAccess::PopFrame(pool, 0, displayed));
+    RenderOverlayTestAccess::Present(pool, displayed);
+    ASSERT_FALSE(RenderOverlayTestAccess::FeaturesVisible(pool));
+    auto previous = start;
+    constexpr uint64_t steps = 3;
+    for (uint64_t i = 1; i <= steps; ++i) {
+        do {
+            ASSERT_TRUE(RenderOverlayTestAccess::PopFrame(pool, i, displayed));
+        } while (displayed.IsProgressive);
+        ASSERT_TRUE(displayed.IsFinal && displayed.ColorData && displayed.ViewState);
+        ASSERT_TRUE(displayed.FeatureZoom &&
+                    displayed.FeatureZoom->Speed == FractalShark::FeatureAutoZoomSpeed::Max);
+        ASSERT_EQ(displayed.FeatureZoom->Remaining, steps - i);
+        ASSERT_TRUE(displayed.Overlay.HasFeatures());
+        ASSERT_EQ(displayed.Overlay.FeatureLines.size(), size_t{1});
+        const auto zoom = displayed.ViewState->Ptz.GetZoomFactor();
+        ASSERT_NEAR(static_cast<double>(zoom / previous), 1.1, 1e-10);
+        previous = zoom;
+        RenderOverlayTestAccess::Present(pool, displayed);
+        ASSERT_FALSE(RenderOverlayTestAccess::FeaturesVisible(pool));
+    }
+    ASSERT_TRUE(RenderOverlayTestAccess::PopFrame(pool, steps + 1, displayed));
+    RenderOverlayTestAccess::Present(pool, displayed);
+    ASSERT_TRUE(RenderOverlayTestAccess::FeaturesVisible(pool));
+    const auto restored = pool.GetLastPresentedView();
+    ASSERT_TRUE(restored && restored->Ptz.GetZoomFactor() == previous);
+    ASSERT_TRUE(fractal.ChooseClosestFeatureToScreenPoint(16, 16) != nullptr);
+}
+
+const bool registeredFeatureAutoZoomGpu =
+    TestFramework::RegisterCase("FeatureAutoZoom_GpuPlayback", CheckFeatureAutoZoomGpu, true, "", false);
+
+} // namespace
 
 TEST(FractalSharkLib_OverlayQueuePreservesFrameAssociation)
 {

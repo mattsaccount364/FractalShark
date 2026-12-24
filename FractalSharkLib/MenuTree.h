@@ -27,8 +27,10 @@
 #pragma once
 
 #include "CommandCatalog.h"
+#include "FeatureAutoZoomPlayback.h"
 #include "RefOrbitBackendPolicy.h"
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <span>
@@ -63,6 +65,7 @@ enum class RadioGroup : uint16_t {
     MemoryAutosave,
     IterationsWidth,
     NRInnerLoopBackend,
+    FeatureAutoZoomSpeed,
 };
 
 enum class Rule : uint16_t {
@@ -219,6 +222,31 @@ Radio(std::wstring_view text,
 {
     return Radio(text, IdmFromCommand(id), group, enableRule);
 }
+
+struct FeatureAutoZoomChoice {
+    FeatureAutoZoomSpeed Speed;
+    FractalCommand Command;
+    std::wstring_view Label;
+};
+
+// The two menu backends, radio state and command dispatcher share this mapping.
+inline constexpr FeatureAutoZoomChoice FeatureAutoZoomChoices[] = {
+    {FeatureAutoZoomSpeed::Fps5, FractalCommand::FeatureAutoZoom5, L"5 FPS"},
+    {FeatureAutoZoomSpeed::Fps10, FractalCommand::FeatureAutoZoom10, L"10 FPS"},
+    {FeatureAutoZoomSpeed::Fps24, FractalCommand::FeatureAutoZoom24, L"24 FPS"},
+    {FeatureAutoZoomSpeed::Fps30, FractalCommand::FeatureAutoZoom30, L"30 FPS"},
+    {FeatureAutoZoomSpeed::Fps60, FractalCommand::FeatureAutoZoom60, L"60 FPS"},
+    {FeatureAutoZoomSpeed::Max, FractalCommand::FeatureAutoZoomMax, L"Max"},
+};
+
+inline constexpr auto FeatureAutoZoomItems = [] {
+    std::array<Node, std::size(FeatureAutoZoomChoices)> items{};
+    for (size_t i = 0; i < items.size(); ++i) {
+        const auto &choice = FeatureAutoZoomChoices[i];
+        items[i] = Radio(choice.Label, choice.Command, RadioGroup::FeatureAutoZoomSpeed);
+    }
+    return items;
+}();
 
 // Keep menu order in the tree and share names and commands with the CLI
 // and dispatcher. MT5 retains its separate availability rule.

@@ -173,6 +173,9 @@ choice and triggers any necessary reconfiguration.
       \item \emph{Autozoom Feature Without Checkpoint Save}
       (\code{A}, i.e.\ \code{Shift+a}) (command): See \cref{par:autozoom} for
       details.
+      \item \emph{Feature AutoZoom Speed} sets the frame-rate ceiling for
+      both Feature commands. Every setting adapts to rendering speed.
+      The default is 30~FPS. See \cref{subsec:autozoom}.
       \item \emph{Autozoom Max} (command): Autozoom using the ``Max'' heuristic,
       which zooms by a factor of~16 each step. See \cref{par:autozoom} for details.
       \item \emph{Autozoom Filament Tip} (\code{S}, i.e.\ \code{Shift+s}) (command): Autozoom using the
@@ -1005,10 +1008,26 @@ performance tuning than their GPU counterparts.
 
 Choose \emph{Max} or \emph{FilamentTip} to let each completed image
 determine the next center. Choose \emph{Feature} to approach a point
-already identified by Feature Finder. In the latter case
-\code{AutoZoomer} can plan several frames in advance and keep up to
-$4\times\text{NumRenderers}$ frames in flight. The two Feature commands
-differ in how they treat the refinement checkpoint.
+already identified by Feature Finder. The two Feature commands differ
+in how they treat the refinement checkpoint. All three strategies hide
+the Feature Finder line and circles while zooming. The marks return on
+the last displayed image when the zoom finishes or is canceled. Press
+\code{>} to clear the found features.
+
+\paragraph{Feature playback speed.}
+Under \emph{Navigate}, choose \emph{Feature AutoZoom Speed} before starting
+with \code{a} or \code{Shift+a}. Each frame magnifies the view by about
+$1.1\times$, so a higher frame rate covers more zoom depth in the same
+time. Choose a ceiling of 5, 10, 24, 30 (the default), or 60 frames
+per second (FPS), or choose \emph{Max} to remove the ceiling.
+The separate \emph{Autozoom Max} command chooses a target from the
+image and is independent of the speed menu.
+
+Every setting adapts to rendering speed. Playback starts with up to four
+completed frames and tries to keep three in reserve. If the reserve
+keeps falling short, playback slows gradually. When the reserve stays
+full, playback speeds up again. The slowest target is 2~FPS, but a
+frame that takes longer to render can still cause a pause.
 
 For the two image-based strategies, a zoom divisor $d$ sets the new
 horizontal half-width to $W/d$ for an old width $W$. Thus the full width

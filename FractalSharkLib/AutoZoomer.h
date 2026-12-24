@@ -21,6 +21,7 @@ private:
 
     struct FeatureZoomSetup {
         std::vector<FeatureZoomStep> Steps;
+        FractalShark::FeatureAutoZoomSpeed Speed = FractalShark::DefaultFeatureAutoZoomSpeed;
         bool Failed = false;
     };
 
@@ -30,7 +31,7 @@ private:
                           int clientX,
                           int clientY,
                           NRCheckpointSavePolicy checkpointSavePolicy);
-    bool RunFeatureZoomPipeline(const std::vector<FeatureZoomStep> &steps);
+    bool RunFeatureZoomPipeline(const FeatureZoomSetup &setup);
     void RestoreLastPresentedView();
 
     Fractal &m_Fractal;

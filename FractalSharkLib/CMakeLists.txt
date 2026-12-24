@@ -8,6 +8,8 @@ target_sources(FractalSharkLib PRIVATE
     OrbitProgress.h
     OrbitProgress.cpp
     AutoZoomer.cpp
+    FeatureAutoZoomPlayback.cpp
+    FeatureAutoZoomPlayback.h
     BenchmarkData.cpp
     BLAS.cpp
     CommandCatalog.cpp

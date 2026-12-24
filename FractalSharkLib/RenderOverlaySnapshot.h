@@ -4,6 +4,8 @@
 
 namespace FractalShark {
 
+enum class FeatureOverlayVisibility { Visible, Hidden };
+
 // Coordinates are output pixels in OpenGL's bottom-left coordinate system.
 struct RenderOverlayPoint {
     int X{};
@@ -25,6 +27,12 @@ struct RenderOverlaySnapshot {
     std::vector<RenderOverlayPoint> ReferencePoints;
     std::vector<RenderOverlayLine> FeatureLines;
     std::vector<RenderOverlayPoint> FeatureCenters;
+
+    bool
+    HasFeatures() const noexcept
+    {
+        return !FeatureLines.empty() || !FeatureCenters.empty();
+    }
 
     bool operator==(const RenderOverlaySnapshot &) const = default;
 };

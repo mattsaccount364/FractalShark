@@ -20,10 +20,7 @@
 #include <chrono>
 #include <limits>
 #include <string>
-
-namespace {
-constexpr auto MaxBufferedPacedAnimationFrames = 4;
-}
+#include <utility>
 
 // Convert iteration counts to Color16 values for CPU render algorithms.
 // Mirrors the logic from Fractal::DrawFractalThread but writes to the
@@ -234,7 +231,7 @@ FrameCompletionQueue::Push(RenderFrame frame)
                 return queued.PresentationMode == RenderPresentationMode::PacedAnimation &&
                        queued.IsFinal;
             });
-            if (bufferedFrames < MaxBufferedPacedAnimationFrames) {
+            if (std::cmp_less(bufferedFrames, FractalShark::PacedAnimationBufferFrames)) {
                 return true;
             }
 
@@ -303,6 +300,7 @@ FrameCompletionQueue::TryPeekNextInOrder(uint64_t expectedSeqNum, RenderFrameInf
         if (frame.SequenceNumber == expectedSeqNum) {
             frameInfo.PresentationMode = frame.PresentationMode;
             frameInfo.PresentationGroup = frame.PresentationGroup;
+            frameInfo.FeatureZoom = frame.FeatureZoom;
             frameInfo.IsProgressive = frame.IsProgressive;
             frameInfo.IsFinal = frame.IsFinal;
             return true;
@@ -312,13 +310,13 @@ FrameCompletionQueue::TryPeekNextInOrder(uint64_t expectedSeqNum, RenderFrameInf
     return false;
 }
 
-size_t
-FrameCompletionQueue::CountConsecutivePacedFinalFrames(uint64_t expectedSeqNum,
-                                                       uint64_t presentationGroup)
+PacedFrameBuffer
+FrameCompletionQueue::InspectPacedBuffer(uint64_t expectedSeqNum, uint64_t presentationGroup)
 {
     std::lock_guard lk(m_Mutex);
 
-    size_t count = 0;
+    PacedFrameBuffer buffer;
+    std::chrono::steady_clock::time_point first{}, last{};
     for (uint64_t sequenceNumber = expectedSeqNum;; ++sequenceNumber) {
         const auto it = std::ranges::find_if(m_Frames, [&](const RenderFrame &frame) {
             return frame.SequenceNumber == sequenceNumber &&
@@ -328,10 +326,17 @@ FrameCompletionQueue::CountConsecutivePacedFinalFrames(uint64_t expectedSeqNum,
         if (it == m_Frames.end()) {
             break;
         }
-        ++count;
+        if (buffer.Count == 0)
+            first = it->ReadyAt;
+        last = it->ReadyAt;
+        ++buffer.Count;
     }
 
-    return count;
+    // Only serialized feature frames carry completion timestamps. Their
+    // first-to-last spacing excludes the cost of preparing the reference.
+    if (buffer.Count > 1 && last > first)
+        buffer.MeanInterval = (last - first) / static_cast<int64_t>(buffer.Count - 1);
+    return buffer;
 }
 
 void
@@ -604,6 +609,8 @@ public:
             m_Pool.m_InFlightCount.fetch_sub(1);
             if (m_Item.DisplayBarrier())
                 m_Pool.m_DisplayBusy = false;
+            if (m_Item.FeatureZoom)
+                m_Pool.m_FeatureZoomBusy = false;
         }
         // The last retiring worker may have made the next barrier eligible.
         m_Pool.m_WorkQueueCV.notify_all();
@@ -894,6 +901,41 @@ uint64_t
 RenderThreadPool::BeginPacedAnimation()
 {
     return ++m_NextPresentationGroup;
+}
+
+RenderJobHandle
+RenderThreadPool::EnqueueFeatureZoomStep(std::function<void(Fractal &)> command,
+                                         uint64_t presentationGroup,
+                                         FractalShark::FeatureAutoZoomFrame step)
+{
+    RenderWorkItem item{};
+    item.OperationName = "feature autozoom step";
+    item.FractalPtr = m_Fractal;
+    item.Command = std::move(command);
+    item.Supersedable = false;
+    item.ResetStopCalculatingBeforeRender = false;
+    item.PresentationMode = RenderPresentationMode::PacedAnimation;
+    item.PresentationGroup = presentationGroup;
+    item.FeatureZoom = step;
+    return Enqueue(std::move(item));
+}
+
+void
+RenderThreadPool::QueueFeatureOverlay(FractalShark::FeatureOverlayVisibility visibility)
+{
+    // Take the same sequence as a render without booking a worker or
+    // superseding any work. A restore must follow even the last buffered
+    // image, or its tombstone if the animation was cancelled.
+    RenderFrame frame{};
+    {
+        std::lock_guard lock(m_WorkQueueMutex);
+        if (m_ShutdownFlag.load())
+            return;
+        frame.SequenceNumber = m_NextSequenceNumber++;
+    }
+    frame.FeatureOverlayChange = visibility;
+    frame.IsFinal = true;
+    m_FrameQueue.Push(std::move(frame));
 }
 
 void
@@ -1189,13 +1231,21 @@ RenderThreadPool::DrawDragRectOverlay(size_t frameHeight)
 }
 
 bool
+RenderThreadPool::CanStartWork(const RenderWorkItem &next) const
+{
+    // Admit the next zoom step in FIFO order, before workers compete for
+    // renderer leases or the calculation mutex. A later zoom must not
+    // launch pixels while its predecessor is still coloring or reading back.
+    return !m_DisplayBusy && !(next.FeatureZoom && m_FeatureZoomBusy) &&
+           (!next.DisplayBarrier() || m_InFlightCount.load() == 0);
+}
+
+bool
 RenderThreadPool::DequeueWorkItem(RenderWorkItem &item)
 {
     std::unique_lock lk(m_WorkQueueMutex);
     m_WorkQueueCV.wait(lk, [this] {
-        return m_ShutdownFlag.load() ||
-               (!m_DisplayBusy && !m_WorkQueue.empty() &&
-                (!m_WorkQueue.front().DisplayBarrier() || m_InFlightCount.load() == 0));
+        return m_ShutdownFlag.load() || (!m_WorkQueue.empty() && CanStartWork(m_WorkQueue.front()));
     });
 
     // Exit immediately on shutdown — don't process remaining items.
@@ -1204,6 +1254,8 @@ RenderThreadPool::DequeueWorkItem(RenderWorkItem &item)
     }
 
     m_DisplayBusy = m_WorkQueue.front().DisplayBarrier();
+    if (m_WorkQueue.front().FeatureZoom)
+        m_FeatureZoomBusy = true;
     item = std::move(m_WorkQueue.front());
     m_WorkQueue.pop_front();
     // Increment in-flight count while queue lock is held to prevent
@@ -1434,6 +1486,7 @@ RenderThreadPool::ResetPacedAnimationState()
     m_PacedAnimationStarted = false;
     m_PacedAnimationPreRollStart.reset();
     m_NextPacedPresentation.reset();
+    m_FeaturePlayback.reset();
 }
 
 bool
@@ -1469,13 +1522,19 @@ RenderThreadPool::IsPresentationReady(uint64_t expectedSeqNum,
         }
 
         const auto preRollDeadline = *m_PacedAnimationPreRollStart + PacedAnimationPreRollTimeout;
-        const auto bufferedFrames =
-            m_FrameQueue.CountConsecutivePacedFinalFrames(expectedSeqNum, frameInfo.PresentationGroup);
-        if (bufferedFrames < PacedAnimationPreRollFrames && now < preRollDeadline) {
+        const auto buffer = m_FrameQueue.InspectPacedBuffer(expectedSeqNum, frameInfo.PresentationGroup);
+        // A short zoom cannot fill four slots. Start as soon as its entire
+        // remaining sequence is ready instead of waiting out the timeout.
+        constexpr auto preRoll = FractalShark::PacedAnimationBufferFrames;
+        const size_t required =
+            frameInfo.FeatureZoom ? std::min(preRoll, frameInfo.FeatureZoom->Remaining + 1) : preRoll;
+        if (buffer.Count < required && now < preRollDeadline) {
             m_NextPacedPresentation = preRollDeadline;
             return false;
         }
 
+        if (frameInfo.FeatureZoom)
+            m_FeaturePlayback.emplace(frameInfo.FeatureZoom->Speed, buffer.MeanInterval);
         m_PacedAnimationStarted = true;
         m_PacedAnimationPreRollStart.reset();
         m_NextPacedPresentation.reset();
@@ -1494,6 +1553,10 @@ void
 RenderThreadPool::RecordPresentedFrame(const RenderFrame &frame,
                                        std::chrono::steady_clock::time_point now)
 {
+    if (frame.FeatureOverlayChange) {
+        m_FeatureOverlay = *frame.FeatureOverlayChange;
+        return;
+    }
     {
         std::lock_guard lk(m_LastPresentedViewMutex);
         if (frame.Progress) {
@@ -1506,9 +1569,24 @@ RenderThreadPool::RecordPresentedFrame(const RenderFrame &frame,
     }
 
     if (frame.PresentationMode == RenderPresentationMode::PacedAnimation && frame.IsFinal) {
-        const auto bufferedFrames = m_FrameQueue.CountConsecutivePacedFinalFrames(
-            frame.SequenceNumber + 1, frame.PresentationGroup);
-        m_NextPacedPresentation = now + GetPacedAnimationFrameInterval(bufferedFrames);
+        const auto buffer =
+            m_FrameQueue.InspectPacedBuffer(frame.SequenceNumber + 1, frame.PresentationGroup);
+        if (frame.FeatureZoom) {
+            if (!frame.FeatureZoom->Remaining) {
+                m_NextPacedPresentation.reset();
+                return;
+            }
+            // A progressive update can bypass pre-roll on a very slow view.
+            if (!m_FeaturePlayback)
+                m_FeaturePlayback.emplace(frame.FeatureZoom->Speed, buffer.MeanInterval);
+            // For a live zoom, now is the actual start of presentation.
+            // Upload and swap consume part of the period. A missed deadline
+            // starts a new period here instead of causing a catch-up burst.
+            m_NextPacedPresentation =
+                now + m_FeaturePlayback->NextInterval(buffer.Count, frame.FeatureZoom->Remaining);
+        } else {
+            m_NextPacedPresentation = now + GetPacedAnimationFrameInterval(buffer.Count);
+        }
     }
 }
 
@@ -1544,6 +1622,26 @@ RenderThreadPool::GetTimeUntilNextPresentation() const
         roundedDown += std::chrono::milliseconds(1);
     }
     return roundedDown;
+}
+
+void
+RenderThreadPool::WaitForHostPresentation(std::chrono::milliseconds idleTimeout)
+{
+    // A producer can finish while the host is composing or swapping. Check
+    // readiness after sampling the generation to avoid missing that wakeup.
+    if (!m_HostOwnedGlPresentation)
+        return;
+    const auto generation = m_FrameQueue.GetChangeGeneration();
+    const auto now = std::chrono::steady_clock::now();
+    RenderFrameInfo frame{};
+    if (m_FrameQueue.TryPeekNextInOrder(m_HostExpectedSeqNum, frame) &&
+        IsPresentationReady(m_HostExpectedSeqNum, frame, now))
+        return;
+
+    auto deadline = now + idleTimeout;
+    if (m_NextPacedPresentation && *m_NextPacedPresentation > now)
+        deadline = std::min(deadline, *m_NextPacedPresentation);
+    m_FrameQueue.WaitForChangeUntil(generation, deadline);
 }
 
 void
@@ -2528,7 +2626,7 @@ RenderThreadPool::GlConsumerLoop()
                 RedrawLastTexture(*glContext, lastTex, lastFrameWidth, lastFrameHeight);
             else
                 RenderFrameToGL(*glContext, lastSoftware);
-            Fractal::DrawRenderOverlay(lastOverlay, true);
+            Fractal::DrawRenderOverlay(lastOverlay, m_FeatureOverlay);
             DrawDragRectOverlay(lastFrameHeight);
         } else if (lastFrameWasRepaintPlaceholder) {
             glContext->DrawGlBox(false);
@@ -2591,6 +2689,14 @@ RenderThreadPool::GlConsumerLoop()
             continue;
         }
 
+        if (frame.FeatureOverlayChange) {
+            RecordPresentedFrame(frame, std::chrono::steady_clock::now());
+            ++nextExpectedSeqNum;
+            if (lastOverlay.HasFeatures())
+                redraw();
+            continue;
+        }
+
         if (frame.Progress) {
             if (PreparePreview(frame)) {
                 RenderFrameToGL(*glContext, m_VisiblePreview);
@@ -2632,6 +2738,7 @@ RenderThreadPool::GlConsumerLoop()
             continue;
         }
 
+        const auto presentationStart = std::chrono::steady_clock::now();
         // Upload frame to GL. On hardware path, persist the texture.
         GLuint *persistPtr = isSoftwareRenderer ? nullptr : &lastTex;
         RenderFrameToGL(*glContext, frame, persistPtr);
@@ -2642,7 +2749,7 @@ RenderThreadPool::GlConsumerLoop()
         lastOverlay = std::move(frame.Overlay);
 
         if (frame.IsFinal) {
-            Fractal::DrawRenderOverlay(lastOverlay, true);
+            Fractal::DrawRenderOverlay(lastOverlay, m_FeatureOverlay);
         }
         DrawDragRectOverlay(lastFrameHeight);
 
@@ -2650,7 +2757,8 @@ RenderThreadPool::GlConsumerLoop()
         if (!isSoftwareRenderer)
             ReleaseFrameBuffer(std::move(frame.ColorData), frame.BufferPixelCount);
         glContext->SwapBuffers();
-        RecordPresentedFrame(frame, std::chrono::steady_clock::now());
+        RecordPresentedFrame(frame,
+                             frame.FeatureZoom ? presentationStart : std::chrono::steady_clock::now());
 
         if (frame.IsFinal) {
             nextExpectedSeqNum++;
@@ -2680,6 +2788,7 @@ RenderThreadPool::TryPresentTick(OpenGlContext &glContext)
 
     std::lock_guard presentationLock(m_PresentationMutex);
 
+    const bool overlayDirty = m_FrameQueue.ConsumeOverlayDirty();
     bool rendered = false;
     const auto restore = [&] {
         ForgetPreview();
@@ -2715,6 +2824,14 @@ RenderThreadPool::TryPresentTick(OpenGlContext &glContext)
             break;
         }
 
+        if (frame.FeatureOverlayChange) {
+            RecordPresentedFrame(frame, std::chrono::steady_clock::now());
+            ++m_HostExpectedSeqNum;
+            if (m_HostLastFrame.Overlay.HasFeatures())
+                return RepresentLastFrame(glContext);
+            continue;
+        }
+
         if (frame.Progress) {
             if (!PreparePreview(frame))
                 continue;
@@ -2743,11 +2860,10 @@ RenderThreadPool::TryPresentTick(OpenGlContext &glContext)
         if (!tombstone) {
             static bool diagnosedFirstHostFrame = false;
             const bool diagnoseHostFrame = !diagnosedFirstHostFrame;
-            std::chrono::steady_clock::time_point presentationStart;
+            const auto presentationStart = std::chrono::steady_clock::now();
             if (diagnoseHostFrame) {
                 diagnosedFirstHostFrame = true;
                 FractalSharkLog::LogLine(__FILE__, __LINE__) << "TryPresentTick: first host frame begin";
-                presentationStart = std::chrono::steady_clock::now();
             }
 
             m_VisiblePreview = {};
@@ -2774,7 +2890,7 @@ RenderThreadPool::TryPresentTick(OpenGlContext &glContext)
                     perturbationStart = std::chrono::steady_clock::now();
                 }
 
-                Fractal::DrawRenderOverlay(m_HostLastFrame.Overlay, true);
+                Fractal::DrawRenderOverlay(m_HostLastFrame.Overlay, m_FeatureOverlay);
 
                 if (diagnosePerturbationOverlay) {
                     char buf[128];
@@ -2786,7 +2902,9 @@ RenderThreadPool::TryPresentTick(OpenGlContext &glContext)
                 }
 
                 ++m_HostExpectedSeqNum;
-                RecordPresentedFrame(m_HostLastFrame, std::chrono::steady_clock::now());
+                RecordPresentedFrame(
+                    m_HostLastFrame,
+                    m_HostLastFrame.FeatureZoom ? presentationStart : std::chrono::steady_clock::now());
                 if (diagnoseHostFrame) {
                     char buf[128];
                     snprintf(buf,
@@ -2815,7 +2933,7 @@ RenderThreadPool::TryPresentTick(OpenGlContext &glContext)
         }
     }
 
-    return rendered;
+    return rendered || (overlayDirty && RepresentLastFrame(glContext));
 }
 
 bool
@@ -2836,8 +2954,12 @@ RenderThreadPool::RepresentLastFrame(OpenGlContext &glContext)
         return false;
     }
     RenderFrameToGL(glContext, m_HostLastFrame);
-    if (m_HostLastFrame.IsFinal) {
-        Fractal::DrawRenderOverlay(m_HostLastFrame.Overlay, true);
+    // Cancellation may leave a progressive image on screen. Its snapshot
+    // still has the correct feature positions for that particular view.
+    if (m_HostLastFrame.IsFinal ||
+        (m_HostLastFrame.Overlay.HasFeatures() &&
+         m_FeatureOverlay == FractalShark::FeatureOverlayVisibility::Visible)) {
+        Fractal::DrawRenderOverlay(m_HostLastFrame.Overlay, m_FeatureOverlay);
     }
     return true;
 }
@@ -2944,6 +3066,9 @@ RenderThreadPool::ProduceFrame(const RenderWorkItem &item,
     frame.IsRepaintPlaceholder = false;
     frame.PresentationMode = item.PresentationMode;
     frame.PresentationGroup = item.PresentationGroup;
+    frame.FeatureZoom = item.FeatureZoom;
+    if (frame.FeatureZoom && isFinal)
+        frame.ReadyAt = std::chrono::steady_clock::now();
     frame.ViewState =
         PresentedViewState{item.Ptz, item.NumIterations, item.DisplayEpoch, false, item.Facts};
     frame.ViewState->Facts.Progressive = !isFinal;

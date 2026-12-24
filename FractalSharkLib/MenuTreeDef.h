@@ -59,6 +59,8 @@ static const ::FractalShark::Node menu[] = {
                              ::FractalShark::FractalCommand::AutoZoomFeatureWithCheckpointSave),
         ::FractalShark::Item(L"Autozoom Feature Without Checkpoint Save (A)",
                              ::FractalShark::FractalCommand::AutoZoomFeatureWithoutCheckpointSave),
+        ::FractalShark::Popup(L"Feature AutoZoom Speed", ::FractalShark::FeatureAutoZoomItems),
+        ::FractalShark::Sep(),
         ::FractalShark::Item(L"Autozoom Max", ::FractalShark::FractalCommand::AutoZoomMax),
         ::FractalShark::Item(L"Autozoom Filament Tip - heuristic, not that great (S)",
                              ::FractalShark::FractalCommand::AutoZoomFilament),

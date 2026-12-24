@@ -349,6 +349,14 @@ enum class FractalCommand : uint32_t {
     PaletteDepthNext = 42018,
     RecalcClearAllSquareView = 42019,
     CurrentSettings = 42020,
+
+    // Live Feature AutoZoom playback, shared by both checkpoint commands.
+    FeatureAutoZoom5 = 42022,
+    FeatureAutoZoom10 = 42023,
+    FeatureAutoZoom24 = 42024,
+    FeatureAutoZoom30 = 42025,
+    FeatureAutoZoom60 = 42026,
+    FeatureAutoZoomMax = 42027,
 };
 
 // Convert FractalCommand to the native command-id value used by menu dispatch.

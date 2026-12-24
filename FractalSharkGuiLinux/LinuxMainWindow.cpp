@@ -862,19 +862,21 @@ LinuxMainWindow::RunFeatureAutoZoomSynchronously(int mouseX, int mouseY)
     std::future<void> autoZoomFuture =
         std::async(std::launch::async, [&, mouseX, mouseY] { fractal->AutoZoom<h>(mouseX, mouseY); });
 
+    auto &pool = *fractal->GetRenderPool();
     for (;;) {
-        const auto presentation = PresentRenderTick();
-        const auto *pool = fractal->GetRenderPool();
-        const auto pacingDelay =
-            pool ? pool->GetTimeUntilNextPresentation() : std::optional<std::chrono::milliseconds>{};
+        // Sample completion before ticking so the last tick also consumes
+        // the ordered overlay restore posted when the producer exits.
         const bool finished =
             autoZoomFuture.wait_for(std::chrono::milliseconds{0}) == std::future_status::ready;
-        if (finished && !presentation.FreshFrame && !pacingDelay) {
+        const auto presentation = PresentRenderTick();
+        if (finished && !presentation.FreshFrame && !pool.GetTimeUntilNextPresentation()) {
             break;
         }
 
-        std::this_thread::sleep_for(
-            std::chrono::milliseconds(GetPresentationPollTimeoutMs(presentation.NeedsTick)));
+        // Keep UI refresh bounded during long renders. New frames and
+        // precise playback deadlines wake this wait immediately.
+        pool.WaitForHostPresentation(
+            std::chrono::milliseconds{GetPresentationPollTimeoutMs(presentation.NeedsTick)});
     }
 
     autoZoomFuture.get();

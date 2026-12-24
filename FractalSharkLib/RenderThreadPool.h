@@ -1,6 +1,7 @@
 #pragma once
 
 #include "BenchmarkData.h"
+#include "FeatureAutoZoomPlayback.h"
 #include "GPU_Types.h"
 #include "ItersMemoryContainer.h"
 #include "LAParameters.h"
@@ -199,6 +200,7 @@ struct RenderWorkItem {
     // consecutive animations so each one receives its own pre-roll.
     RenderPresentationMode PresentationMode = RenderPresentationMode::Immediate;
     uint64_t PresentationGroup = 0;
+    std::optional<FractalShark::FeatureAutoZoomFrame> FeatureZoom;
 
     // Ordinary user renders clear a stale abort before starting.  Autozoom
     // clears once at startup, then preserves a live abort across its frames.
@@ -233,6 +235,12 @@ struct RenderFrame {
 
     RenderPresentationMode PresentationMode;
     uint64_t PresentationGroup;
+    std::optional<FractalShark::FeatureAutoZoomFrame> FeatureZoom;
+    std::chrono::steady_clock::time_point ReadyAt{};
+
+    // An ordered, unpaced control event has no pixels and leaves the last
+    // displayed view intact. It survives cancellation of the zoom group.
+    std::optional<FractalShark::FeatureOverlayVisibility> FeatureOverlayChange;
     std::optional<PresentedViewState> ViewState;
 
     // A preview shares the sequence of its eventual frame, never its pixels.
@@ -248,8 +256,14 @@ struct RenderFrame {
 struct RenderFrameInfo {
     RenderPresentationMode PresentationMode;
     uint64_t PresentationGroup;
+    std::optional<FractalShark::FeatureAutoZoomFrame> FeatureZoom;
     bool IsProgressive;
     bool IsFinal;
+};
+
+struct PacedFrameBuffer {
+    size_t Count{};
+    std::chrono::steady_clock::duration MeanInterval{};
 };
 
 // Manages checkout/return of GPURenderer instances from the Fractal's
@@ -315,7 +329,7 @@ public:
 
     // Count consecutive completed paced-animation steps beginning at
     // expectedSeqNum.  Progressive frames do not affect the count.
-    size_t CountConsecutivePacedFinalFrames(uint64_t expectedSeqNum, uint64_t presentationGroup);
+    PacedFrameBuffer InspectPacedBuffer(uint64_t expectedSeqNum, uint64_t presentationGroup);
 
     // Discard unpresented frames from an aborted paced animation and
     // replace each affected sequence with one tombstone.
@@ -431,6 +445,11 @@ public:
     // pre-roll state whenever it sees a new group.
     uint64_t BeginPacedAnimation();
 
+    RenderJobHandle EnqueueFeatureZoomStep(std::function<void(Fractal &)> command,
+                                           uint64_t presentationGroup,
+                                           FractalShark::FeatureAutoZoomFrame step);
+    void QueueFeatureOverlay(FractalShark::FeatureOverlayVisibility visibility);
+
     // Abort queued, buffered, and in-flight work for one paced animation.
     void CancelPacedAnimation(uint64_t presentationGroup);
 
@@ -470,6 +489,7 @@ public:
     // Host-owned GL presentation mode only.  Returns the remaining wait
     // until a deferred paced frame becomes eligible for presentation.
     std::optional<std::chrono::milliseconds> GetTimeUntilNextPresentation() const;
+    void WaitForHostPresentation(std::chrono::milliseconds idleTimeout);
 
     // Host-owned GL presentation mode only.  Re-uploads the most
     // recently rendered frame to GL.  Used for overlay-only repaints
@@ -493,7 +513,6 @@ private:
     void RememberDirectIters(std::optional<size_t> orbitGeneration);
 
     static constexpr size_t NumWorkers = NumRenderers;
-    static constexpr size_t PacedAnimationPreRollFrames = 4;
     static constexpr auto PacedAnimationPreRollTimeout = std::chrono::milliseconds(500);
     static constexpr auto PacedAnimationFrameInterval = std::chrono::milliseconds(100);
 
@@ -510,6 +529,7 @@ private:
     // Dequeue the next work item. Blocks until available or shutdown.
     // Returns false on shutdown.
     bool DequeueWorkItem(RenderWorkItem &item);
+    bool CanStartWork(const RenderWorkItem &next) const;
 
     // Produce a RenderFrame from the current renderer state and push to completion queue.
     // Uses the worker's local ItersMemoryContainer, not the shared m_CurIters.
@@ -621,6 +641,9 @@ private:
     std::deque<RenderWorkItem> m_WorkQueue;
     // Barriers are admitted by the queue only when all earlier work has retired.
     bool m_DisplayBusy{};
+    // Held from dequeue through readback and renderer release. Only live
+    // feature steps contend for this slot. Movie submissions stay parallel.
+    bool m_FeatureZoomBusy{};
     std::atomic<bool> m_OrbitViewRequested{false}, m_HasOrbit{false};
     std::atomic<uint64_t> m_DisplayEpoch{0};
     // Published with m_CurIters under the calculation lock.
@@ -688,6 +711,8 @@ private:
     RenderFrame m_HostLastFrame{};
     // Only accessed by the active presenter (native worker or host GL thread).
     RenderFrame m_VisiblePreview{};
+    FractalShark::FeatureOverlayVisibility m_FeatureOverlay{
+        FractalShark::FeatureOverlayVisibility::Visible};
 
     // Presenter-thread-only paced-animation state.  In Windows mode this
     // is owned by the GL consumer; in host-owned mode it is owned by the
@@ -696,6 +721,7 @@ private:
     bool m_PacedAnimationStarted = false;
     std::optional<std::chrono::steady_clock::time_point> m_PacedAnimationPreRollStart;
     std::optional<std::chrono::steady_clock::time_point> m_NextPacedPresentation;
+    std::optional<FractalShark::FeatureAutoZoomPlayback> m_FeaturePlayback;
     std::mutex m_PresentationMutex;
 
     mutable std::mutex m_LastPresentedViewMutex;

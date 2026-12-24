@@ -104,6 +104,15 @@ PortableCommandHandlers::ExecuteCommand(FractalCommand cmd)
         return;
     }
 
+    for (const auto &choice : FeatureAutoZoomChoices) {
+        if (cmd == choice.Command) {
+            GetFractal().EnqueueMutation(
+                "set feature autozoom speed",
+                [speed = choice.Speed](Fractal &f) { f.SetFeatureAutoZoomSpeed(speed); });
+            return;
+        }
+    }
+
     // Built-in view range (View1..View40) → portable index hook.
     {
         const auto raw = std::to_underlying(cmd);

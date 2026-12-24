@@ -7,8 +7,34 @@
 #include "PerturbationResults.h"
 #include "WaitCursor.h"
 
+#include <array>
 #include <cmath>
 #include <utility>
+
+namespace {
+
+// Worker completion can precede display by several frames. Bracket the
+// animation in presentation order, including setup failures and aborts.
+class AutoZoomOverlayScope {
+public:
+    explicit AutoZoomOverlayScope(RenderThreadPool &pool) : m_Pool(pool)
+    {
+        m_Pool.QueueFeatureOverlay(FractalShark::FeatureOverlayVisibility::Hidden);
+    }
+
+    ~AutoZoomOverlayScope()
+    {
+        m_Pool.QueueFeatureOverlay(FractalShark::FeatureOverlayVisibility::Visible);
+    }
+
+    AutoZoomOverlayScope(const AutoZoomOverlayScope &) = delete;
+    AutoZoomOverlayScope &operator=(const AutoZoomOverlayScope &) = delete;
+
+private:
+    RenderThreadPool &m_Pool;
+};
+
+} // namespace
 
 AutoZoomer::AutoZoomer(Fractal &fractal) : m_Fractal(fractal) {}
 
@@ -21,6 +47,11 @@ AutoZoomer::Run()
         "Use RunFeatureAtPoint() for feature autozoom.");
 
     Environment::WaitCursor waitCursor;
+    auto &pool = *m_Fractal.GetRenderPool();
+    AutoZoomOverlayScope overlays(pool);
+    // Both image-based heuristics inspect the retained iteration buffer.
+    // Let the preceding view finish publishing it before the first search.
+    pool.Drain();
     m_Fractal.ResetStopCalculating();
 
     HighPrecision width = m_Fractal.GetMaxX() - m_Fractal.GetMinX();
@@ -342,6 +373,11 @@ void
 AutoZoomer::RunFeatureAtPoint(int clientX, int clientY, NRCheckpointSavePolicy checkpointSavePolicy)
 {
     Environment::WaitCursor waitCursor;
+    auto &pool = *m_Fractal.GetRenderPool();
+    AutoZoomOverlayScope overlays(pool);
+    // Older commands can already be on different workers. Finish a pending
+    // zoom-out or speed change before sampling the starting view and speed.
+    pool.Drain();
 
     FractalSharkLog::LogLine(__FILE__, __LINE__)
         << "Forcing GPU HDRx32 Perturbed LAv3 for AutoZoom(Feature) since it relies on "
@@ -364,7 +400,7 @@ AutoZoomer::RunFeatureAtPoint(int clientX, int clientY, NRCheckpointSavePolicy c
         return;
     }
 
-    if (!RunFeatureZoomPipeline(setup.Steps)) {
+    if (!RunFeatureZoomPipeline(setup)) {
         RestoreLastPresentedView();
     }
 }
@@ -385,6 +421,7 @@ AutoZoomer::SetupFeatureZoom(Fractal &f,
                              int clientY,
                              NRCheckpointSavePolicy checkpointSavePolicy)
 {
+    out.Speed = f.GetFeatureAutoZoomSpeed();
     const auto startingPtz = f.GetPtz();
     const auto startingIters = f.GetNumIterations<IterTypeFull>();
     const FeatureZoomStep startingStep{startingPtz, startingIters};
@@ -454,9 +491,8 @@ AutoZoomer::SetupFeatureZoom(Fractal &f,
     const IterTypeFull startIters = f.GetNumIterations<IterTypeFull>();
     const IterTypeFull targetIters = feature->GetNumIterationsAtFind();
 
-    // Pre-compute reference orbit at the TARGET zoom depth.
-    // Clear existing results and render at the destination so the ref orbit
-    // has a tight enough radius for the entire zoom animation.
+    // Use the destination's tighter radius so that the same reference
+    // stays useful throughout the zoom.
     {
         f.ClearPerturbationResults(RefOrbitCalc::PerturbationResultType::All);
 
@@ -472,7 +508,9 @@ AutoZoomer::SetupFeatureZoom(Fractal &f,
 
         FractalSharkLog::LogLine(__FILE__, __LINE__)
             << "AutoZoom(Feature): pre-computing ref orbit at target zoom...";
-        f.CalcFractal(false, false);
+        // Prepare the destination orbit and LA table without launching a
+        // discarded destination image ahead of the first visible frame.
+        f.PrepareReferenceForCurrentView();
         if (f.GetStopCalculating()) {
             ApplyFeatureZoomStep(f, startingStep);
             out.Failed = true;
@@ -521,33 +559,22 @@ AutoZoomer::SetupFeatureZoom(Fractal &f,
             out.Steps.push_back(FeatureZoomStep{stepPtz, stepIters});
         }
     }
-
-    for (size_t r = 0; r < NumRenderers; ++r) {
-        auto err = f.InitializeGPUMemory(static_cast<RendererIndex>(r), false, f.m_CurIters);
-        if (err) {
-            f.MessageBoxCudaError(err, __FILE__, __LINE__);
-            out.Failed = true;
-            return;
-        }
-    }
 }
 
 bool
-AutoZoomer::RunFeatureZoomPipeline(const std::vector<FeatureZoomStep> &steps)
+AutoZoomer::RunFeatureZoomPipeline(const FeatureZoomSetup &setup)
 {
+    const auto &steps = setup.Steps;
     if (steps.empty()) {
         return true;
     }
 
-    static constexpr size_t PipelineDepth = 4 * NumRenderers;
-    const auto presentationGroup = m_Fractal.BeginPacedAnimation();
-    std::vector<RenderJobHandle> handles(PipelineDepth);
-
-    auto cancelAnimation = [&]() {
-        if (auto *renderPool = m_Fractal.GetRenderPool()) {
-            renderPool->CancelPacedAnimation(presentationGroup);
-        }
-    };
+    // One active render and one command ready to take its place. The
+    // independent display buffer can still hold four completed images.
+    constexpr size_t submissionDepth = 2;
+    auto &pool = *m_Fractal.GetRenderPool();
+    const auto presentationGroup = pool.BeginPacedAnimation();
+    std::array<RenderJobHandle, submissionDepth> handles;
 
     bool aborted = false;
     for (size_t i = 0; i < steps.size(); ++i) {
@@ -559,7 +586,7 @@ AutoZoomer::RunFeatureZoomPipeline(const std::vector<FeatureZoomStep> &steps)
         }
 
         // Wait for the oldest in-flight item before enqueueing.
-        auto &handle = handles[i % PipelineDepth];
+        auto &handle = handles[i % submissionDepth];
         handle.Wait();
 
         if (m_Fractal.GetStopCalculating()) {
@@ -567,18 +594,14 @@ AutoZoomer::RunFeatureZoomPipeline(const std::vector<FeatureZoomStep> &steps)
             break;
         }
 
-        auto step = steps[i];
-        handle = m_Fractal.EnqueueCommand(
-            "feature autozoom step",
-            [step = std::move(step)](Fractal &f) { ApplyFeatureZoomStep(f, step); },
-            false,
-            RenderPresentationMode::PacedAnimation,
-            presentationGroup,
-            false);
+        handle =
+            pool.EnqueueFeatureZoomStep([step = steps[i]](Fractal &f) { ApplyFeatureZoomStep(f, step); },
+                                        presentationGroup,
+                                        {setup.Speed, steps.size() - i - 1});
     }
 
     if (aborted) {
-        cancelAnimation();
+        pool.CancelPacedAnimation(presentationGroup);
     }
 
     // Drain all remaining in-flight renders.
@@ -586,8 +609,10 @@ AutoZoomer::RunFeatureZoomPipeline(const std::vector<FeatureZoomStep> &steps)
         handle.Wait();
     }
 
+    if (aborted)
+        return false;
     if (m_Fractal.GetStopCalculating()) {
-        cancelAnimation();
+        pool.CancelPacedAnimation(presentationGroup);
         return false;
     }
 

@@ -122,6 +122,18 @@ MenuState::GetRadioSelection(RadioGroup group) const
     using RG = RadioGroup;
 
     switch (group) {
+        case RG::FeatureAutoZoomSpeed: {
+            const auto speed = m_Fractal.GetFeatureAutoZoomSpeed();
+            uint32_t defaultId = 0;
+            for (const auto &choice : FeatureAutoZoomChoices) {
+                if (choice.Speed == speed)
+                    return IdmFromCommand(choice.Command);
+                if (choice.Speed == DefaultFeatureAutoZoomSpeed)
+                    defaultId = IdmFromCommand(choice.Command);
+            }
+            return defaultId;
+        }
+
         case RG::RenderAlgorithm: {
             const auto renderAlgorithm = m_Fractal.GetRenderAlgorithm();
             const int command = FindCommandForAlgorithm(renderAlgorithm.Algorithm);

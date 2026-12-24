@@ -9,6 +9,7 @@
 #include "PlatformTypes.h"
 
 #include <array>
+#include <atomic>
 
 struct CalcContext;
 #include "CudaDblflt.h"
@@ -87,6 +88,17 @@ public:
     void PanByFraction(double fracX, double fracY);
 
     enum class AutoZoomHeuristic { Max, Feature, FeatureNoSave, FilamentTip };
+
+    FractalShark::FeatureAutoZoomSpeed
+    GetFeatureAutoZoomSpeed() const noexcept
+    {
+        return m_FeatureAutoZoomSpeed.load();
+    }
+    void
+    SetFeatureAutoZoomSpeed(FractalShark::FeatureAutoZoomSpeed speed) noexcept
+    {
+        m_FeatureAutoZoomSpeed.store(speed);
+    }
 
     template <AutoZoomHeuristic h> void AutoZoom();
     template <AutoZoomHeuristic h> void AutoZoom(int clientX, int clientY);
@@ -256,7 +268,8 @@ public:
                                                              size_t width,
                                                              size_t height,
                                                              IterTypeFull numIterations) const;
-    static void DrawRenderOverlay(const FractalShark::RenderOverlaySnapshot &overlay, bool leaveScreen);
+    static void DrawRenderOverlay(const FractalShark::RenderOverlaySnapshot &overlay,
+                                  FractalShark::FeatureOverlayVisibility features);
     void DrawFeatureFinderResults();
 
     // Queue saves and return 0 after submission. Workers log encoding and file errors;
@@ -591,6 +604,10 @@ private:
     const uint64_t m_CommitLimitInBytes;
     const bool m_HostOwnedGlPresentation = false;
     const GpuMode m_GpuMode;
+
+    // The menu can read this session setting while a worker prepares a zoom.
+    std::atomic<FractalShark::FeatureAutoZoomSpeed> m_FeatureAutoZoomSpeed{
+        FractalShark::DefaultFeatureAutoZoomSpeed};
 
     // Async render thread pool
     std::unique_ptr<RenderThreadPool> m_RenderPool;

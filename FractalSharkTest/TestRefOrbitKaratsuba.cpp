@@ -1724,6 +1724,40 @@ TEST(ReferenceOrbitView_ViewerAndRenderMenu)
     ASSERT_TRUE(render->kids.back().kind != FractalShark::Kind::Separator);
 }
 
+TEST(MenuState_FeatureAutoZoomSpeed)
+{
+#include "MenuTreeDef.h"
+    Fractal fractal(8, 8, nullptr, false, UINT64_MAX, true, GpuMode::Disabled);
+    CommandFixture commands(fractal);
+    const FractalShark::MenuState state(fractal);
+    const auto speedGroup = FractalShark::RadioGroup::FeatureAutoZoomSpeed;
+    const auto navigate = std::ranges::find(menu, L"Navigate", &FractalShark::Node::text);
+    ASSERT_TRUE(navigate != std::end(menu));
+    const auto speeds =
+        std::ranges::find(navigate->kids, L"Feature AutoZoom Speed", &FractalShark::Node::text);
+    ASSERT_TRUE(speeds != navigate->kids.end());
+    constexpr std::wstring_view labels[] = {
+        L"5 FPS", L"10 FPS", L"24 FPS", L"30 FPS", L"60 FPS", L"Max"};
+    ASSERT_EQ(speeds->kids.size(), std::size(labels));
+    ASSERT_EQ(std::size(FractalShark::FeatureAutoZoomChoices), std::size(labels));
+    ASSERT_TRUE(fractal.GetFeatureAutoZoomSpeed() == FractalShark::FeatureAutoZoomSpeed::Fps30);
+    ASSERT_EQ(state.GetRadioSelection(speedGroup),
+              FractalShark::IdmFromCommand(FractalShark::FractalCommand::FeatureAutoZoom30));
+    for (size_t i = 0; i < std::size(labels); ++i) {
+        const auto &choice = FractalShark::FeatureAutoZoomChoices[i];
+        const auto id = FractalShark::IdmFromCommand(choice.Command);
+        const auto &node = speeds->kids[i];
+        ASSERT_EQ(node.id, id);
+        ASSERT_TRUE(node.text == labels[i] && node.radioGroup == speedGroup);
+        ASSERT_TRUE(node.checkKind == FractalShark::CheckKind::Radio);
+        ASSERT_TRUE(choice.Command != FractalShark::FractalCommand::AutoZoomMax);
+        commands.ExecuteCommand(choice.Command);
+        fractal.GetRenderPool()->Drain();
+        ASSERT_TRUE(fractal.GetFeatureAutoZoomSpeed() == choice.Speed);
+        ASSERT_EQ(state.GetRadioSelection(speedGroup), id);
+    }
+}
+
 TEST(ReferenceOrbitView_ForceDirectCommands)
 {
     Fractal fractal(8, 8, nullptr, false, UINT64_MAX, true, GpuMode::Disabled);

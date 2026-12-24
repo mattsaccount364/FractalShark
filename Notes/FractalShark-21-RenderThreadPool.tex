@@ -278,7 +278,53 @@ a newer view or the live reference cache. A single feature contributes
 a line from the search origin to the detected point. With multiple
 features the overlay instead uses filled circles of radius six display
 pixels at the endpoints. Color inversion applies to the feature marks.
+AutoZoom brackets its frames with two ordered display commands. The
+first hides the feature marks, leaving reference points intact. The
+second restores the marks from the last displayed image after all
+earlier frames or cancellation tombstones have passed the presenter.
+Neither command changes the stored features or the displayed view.
 See \cref{subsec:practical-usage} for the user controls.
+
+\subsection{Feature AutoZoom playback}
+\label{subsec:feature-autozoom-playback}
+
+An animation depends on the arrival time of the \emph{next} image.
+Independent renderers (\cref{subsec:stream-interaction}) can launch
+later frames while the oldest frame still needs GPU time for color
+extraction and readback. Even if several images finish together, the
+presenter must wait for the missing sequence number. A pause followed
+by a burst is especially conspicuous when every step changes the scale.
+
+Feature AutoZoom prepares the reference orbit and LA table at the
+destination without computing a discarded destination image. It keeps
+one live step active and can queue its successor. The worker reserves
+the live step when it dequeues the command and releases it after final
+readback and renderer release, including on cancellation. Presentation
+overlaps rendering through a buffer of four completed images. The
+restriction applies only to live Feature steps. Movie export and PNG
+batches can still submit multiple frames to independent renderers.
+
+Playback begins when the buffer fills, the complete short sequence is
+ready, or 500~ms have elapsed since the first completed frame became
+eligible. When multiple images are ready, the presenter estimates the
+initial interval from their mean completion spacing. With no spacing
+sample, playback starts at the default 30~FPS subject to the selected
+ceiling. For a numeric ceiling of $f$ frames per second, the minimum
+interval is $1/f$ seconds, rounded up to a clock tick. The \emph{Max}
+setting removes that lower bound. Every setting limits the target
+interval to 500~ms (2~FPS). See \cref{subsec:autozoom} for the controls.
+
+After each presentation, the presenter counts consecutive completed
+frames starting with the next sequence number. All speeds use the same
+adaptive rule. Two consecutive counts below three lengthen the interval
+to rebuild the reserve. Two consecutive counts of at least three
+shorten it to probe for faster rendering. Each further count on the same
+side of the threshold continues the adjustment, limited to 5\% of the
+previous interval per frame. Once all remaining frames are ready, the
+interval stays fixed as the buffer drains. Measuring the next deadline
+from the actual start of presentation prevents a late frame from
+triggering a series of catch-up swaps. A render that outlasts the
+buffer can still cause a pause.
 
 \subsection{Enqueue APIs}
 
@@ -294,7 +340,8 @@ update can defer recomputation to a later render.
 \hline
 \code{EnqueueCommand} & yes & yes & UI zoom, pan, palette changes, recalc \\
 \code{EnqueueMutation} & yes & no  & Settings (algorithm, precision, perturbation type) \\
-\code{EnqueueRender}   & no  & yes & Re-render current state; AutoZoomer pipeline \\
+\code{EnqueueRender}   & no  & yes & Re-render current state \\
+\code{EnqueueFeatureZoomStep} & yes & yes & Apply and render a live Feature AutoZoom step \\
 \hline
 \end{tabularx}
 \end{center}

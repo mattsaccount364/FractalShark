@@ -174,6 +174,10 @@ Letter(char c, const Draw &draw)
                 draw({{0, 6}, {6.5, 6}});
             }
             break;
+        case 'F':
+            draw({{0, 12}, {0, 0}, {8, 0}});
+            draw({{0, 6}, {6.5, 6}});
+            break;
         case 'I':
             draw({{4, 0}, {4, 12}});
             break;

@@ -86,18 +86,24 @@ close-ups.
 
 When the orbit keeps returning to a few small areas, look for circles
 linked to the busiest groups by thin lines. Each circle magnifies
-recent visits in the same orientation as the overview. Read the scale
-and number of returns under each circle. The two scales can differ.
+recent visits in the same orientation as the overview. Match the
+letter beside a group to the letter on its close-up. Each close-up
+has its own magnification relative to the overview.
 Faint cyan dots are older, bright ones are newer, and the amber dot
 marks the latest return to that group. For example, two apparently
 stationary points can reveal two inward spirals.
 
-The display considers the last 512 stored absolute points. Even when
-the orbit cycles among five or six locations, it shows at most two
-close-ups. If every recent return to a location has identical stored
-coordinates, a larger marker shows the total visits to that pixel
-over the whole orbit. A crowded plot or small window can leave too
-little room for the extra detail.
+In both the live preview and the stored view, \code{256 OF 512 SAMPLES}
+means that 256 of the last 512 stored points fell in that group.
+The second number includes points outside the view and can be smaller
+than 512 early in a build or for a short orbit. In tighter spaces,
+\code{256/512 SAMPLES} and \code{256/512} mean the same thing.
+
+Even when the orbit cycles among five or six locations, the display
+shows at most two close-ups. If every recent visit to a location has
+identical stored coordinates, a larger marker shows the total
+\code{VISITS} to that pixel over the whole orbit. A crowded plot or
+small window can leave too little room for the extra detail.
 
 Interpret the colors as counts of \emph{stored} visits. A periodic
 reference may contain only a few distinct points. Compression can leave

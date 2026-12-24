@@ -15,6 +15,7 @@
 #include "MenuState.h"
 #include "NewtonCertificate.h"
 #include "NewtonProgress.h"
+#include "OrbitDrawing.h"
 #include "OrbitEndpointEvaluator.h"
 #include "OrbitParameterPack.h"
 #include "PointZoomBBConverter.h"
@@ -3970,6 +3971,65 @@ TEST(ReferenceOrbitView_MagnifiedReturns)
                            start + FractalShark::OrbitProgress::Interval * int(publications + 1));
         ASSERT_EQ(publications, size_t{2});
     }
+}
+
+TEST(ReferenceOrbitView_SampleCaptions)
+{
+    // Each group spans half an overview pixel. The same 256x close-up
+    // fits at both 540p and 360p, with different room for its caption.
+    const auto check = [](size_t height, size_t pairs, size_t clipped, std::string_view caption) {
+        const size_t width = height * 16 / 9;
+        FractalShark::OrbitDensity density{
+            width, height, 0, double(height), double(width), double(height)};
+        for (size_t i = 0; i < pairs; ++i) {
+            const double offset = i % 2 ? 0.75 : 0.25;
+            density.Add(double(width * 2 / 5) + offset, double(height / 2));
+            density.Add(double(width * 3 / 5) + offset, double(height / 2));
+        }
+        for (size_t i = 0; i < clipped; ++i)
+            density.Add(-1, 0);
+
+        std::vector<Color16> pixels;
+        density.Colorize(pixels);
+        if (caption.empty()) {
+            // Even the fraction alone would be illegible at this size.
+            ASSERT_TRUE(std::ranges::none_of(pixels, IsReturnTip));
+            return;
+        }
+        CheckTwoReturnTips(pixels, width);
+        SaveOrbitPreview(std::format("captions-{}-{}", height, pairs * 2 + clipped), pixels, width);
+
+        // Both outer thirds are empty below their respective rims. Compare
+        // the entire area to one centered line, including the blank margins
+        // down to the bottom edge, to catch stray, wrapped or clipped text.
+        constexpr double scale = 0.82;
+        constexpr Color16 ink{40500, 51200, 58000, UINT16_MAX};
+        constexpr auto background = FractalShark::OrbitDensity::Background;
+        std::vector<Color16> expected(pixels.size(), background);
+        const FractalShark::OrbitDrawing::Canvas canvas{expected, width};
+        for (const char id : {'A', 'B'}) {
+            const auto text = std::format("{}  {}", id, caption);
+            const double lineWidth = FractalShark::OrbitDrawing::Length(text) * scale;
+            const double radius = std::floor(0.22 * double(height));
+            const double left = 0.18 * double(width);
+            const double center = id == 'A' ? left : double(width) - left;
+            const double bottom = double(height) * (id == 'A' ? 1 : 2) / 3 + radius;
+            ASSERT_TRUE(lineWidth + 4 <= 2 * radius);
+            canvas.Caption({center - lineWidth / 2, bottom + 10 * scale}, scale, text, ink, background);
+            for (size_t y = size_t(bottom) + 3; y < height; ++y) {
+                const size_t start = y * width + (id == 'A' ? 0 : width - width / 3);
+                ASSERT_TRUE(std::equal(expected.begin() + start,
+                                       expected.begin() + start + width / 3,
+                                       pixels.begin() + start,
+                                       SameOrbitPixel));
+            }
+        }
+    };
+    check(540, 32, 0, "256x / 32 OF 64 SAMPLES");
+    check(540, 32, 8, "256x / 32 OF 72 SAMPLES");
+    check(540, 300, 0, "256x  256/512 SAMPLES");
+    check(360, 300, 0, "256x  256/512");
+    check(288, 300, 0, "");
 }
 
 TEST(ReferenceOrbitView_HigherPeriods)

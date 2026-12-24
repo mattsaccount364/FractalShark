@@ -398,12 +398,17 @@ binary64 projection rounds every imaginary coordinate to zero.
 The close-up preserves orientation and uses the largest power-of-two
 magnification that fits all offsets within \(90\%\) of its radius.
 Older points are dimmer and the latest return in each group is amber.
-The magnification and return count refer to that group alone. A group
-with identical coordinates instead receives a larger marker and the
-accumulated visit count of its overview pixel. The presenter tries
-fixed locations and successively smaller radii to avoid occupied cells,
-other annotations and the live status strip. It omits close-ups that
-cannot fit. Windows shorter than \(240\) pixels on either axis and
+Each caption gives the group's sample count out of the entire recent
+history, including clipped samples in the denominator. The two counts
+can therefore sum to less than the history length even when only two
+groups are visible. A group with identical coordinates receives a larger
+marker and the accumulated visit count of its overview pixel.
+
+The presenter tries fixed locations and successively smaller radii to
+avoid occupied cells, other annotations and the live status strip. It
+measures the caption at each radius and abbreviates the counts to a
+fraction when needed. It omits a close-up if its caption cannot fit on
+one legible line. Windows shorter than \(240\) pixels on either axis and
 histograms occupying more than \(0.25\%\) of the display retain the
 plain density layer.
 

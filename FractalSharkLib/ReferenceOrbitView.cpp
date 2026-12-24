@@ -83,6 +83,22 @@ struct LensPosition {
     double CaptionY;
 };
 
+// Prefer the full wording at the normal font size. Shorten the wording
+// before shrinking the type, always keeping both counts on the same line.
+std::string
+LensCaption(char id, std::string_view factor, size_t count, size_t historySize, double availableUnits)
+{
+    auto text = std::format("{}  {}x / {} OF {} SAMPLES", id, factor, count, historySize);
+    if (OrbitDrawing::Length(text) <= availableUnits)
+        return text;
+
+    text = std::format("{}  {}x  {}/{}", id, factor, count, historySize);
+    constexpr std::string_view suffix = " SAMPLES";
+    if (OrbitDrawing::Length(text) + OrbitDrawing::Length(suffix) <= availableUnits)
+        text += suffix;
+    return text;
+}
+
 // Keep fixed candidate positions across live updates. Choose a smaller
 // lens or omit it if the available margin is occupied. Text, the progress
 // strip and both source markers are included in the collision test.
@@ -234,7 +250,11 @@ struct OrbitDensity::Cluster {
     }
 
     bool
-    DrawLens(const OrbitDrawing::Canvas &canvas, Layout &layout, bool second, double pixelsPerUnit) const
+    DrawLens(const OrbitDrawing::Canvas &canvas,
+             Layout &layout,
+             bool second,
+             double pixelsPerUnit,
+             size_t historySize) const
     {
         if (Extent == 0 || !std::isfinite(pixelsPerUnit) || pixelsPerUnit <= 0)
             return false;
@@ -256,10 +276,13 @@ struct OrbitDensity::Cluster {
                 return false;
             const auto factor = zoom < decimalLimit ? OrbitDrawing::Grouped(uint64_t{1} << zoom)
                                                     : std::format("2^{}", zoom);
-            const auto caption =
-                std::format("{}  {}x / {} RETURNS", second ? 'B' : 'A', factor, Samples.size());
+            // Reserve one design unit for the half-stroke plus half a pixel
+            // for antialiasing on each side, inside the padded lens bounds.
+            const double available = 2 * (radius - std::ceil(layout.Scale + 0.5));
+            const auto caption = LensCaption(
+                second ? 'B' : 'A', factor, Samples.size(), historySize, available / layout.Scale);
             const auto units = OrbitDrawing::Length(caption);
-            const double font = std::min(layout.Scale, (2 * radius - 4) / units);
+            const double font = std::min(layout.Scale, available / units);
             if (font < minimumFont)
                 continue;
             const double textWidth = units * font;
@@ -430,8 +453,10 @@ OrbitDensity::DrawReturns(std::span<Color16> pixels, size_t reservedRows) const
 
     const OrbitDrawing::Canvas canvas{pixels, m_Width};
     const double pixelsPerUnit = std::min(m_ScaleX, m_ScaleY);
+    // Clipped samples still occupy the recent history. Panning can change
+    // which points are visible without changing the denominator.
     for (const auto *focus : {first, second})
-        if (focus && focus->DrawLens(canvas, layout, focus == second, pixelsPerUnit))
+        if (focus && focus->DrawLens(canvas, layout, focus == second, pixelsPerUnit, m_Recent.size()))
             layout.Label(canvas, focus->Source, focus == second ? "B" : "A");
 
     for (const auto &cluster : clusters) {

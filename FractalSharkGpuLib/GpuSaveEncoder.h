@@ -8,6 +8,7 @@
 namespace FractalShark {
 
 struct Color16;
+struct PaletteMapping;
 
 namespace Png {
 
@@ -30,7 +31,7 @@ public:
                     const Color16 *palette,
                     uint32_t paletteSize,
                     uint32_t auxDepth,
-                    uint64_t rotation,
+                    PaletteMapping mapping,
                     uint64_t maxIterations,
                     std::vector<unsigned char> &pngBytes);
     static const char *ErrorString(uint32_t result);

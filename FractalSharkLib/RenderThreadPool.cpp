@@ -22,9 +22,6 @@
 #include <string>
 #include <utility>
 
-// Convert iteration counts to Color16 values for CPU render algorithms.
-// Mirrors the logic from Fractal::DrawFractalThread but writes to the
-// ItersMemoryContainer's m_RoundedOutputColorMemory buffer.
 namespace FractalShark {
 
 static void
@@ -42,86 +39,44 @@ ColorizeCpuIterations(ItersMemoryContainer &iters,
     const IterTypeFull maxPossibleIters = (iterType == IterTypeEnum::Bits32)
                                               ? static_cast<IterTypeFull>(INT32_MAX - 1)
                                               : static_cast<IterTypeFull>(INT64_MAX - 1);
-    const uint32_t palIters = palette.GetCurrentNumColors();
-    const Color16 *pal = palette.GetCurrentPalInterleaved();
-    const size_t totalAA = static_cast<size_t>(gpuAntialiasing) * gpuAntialiasing;
-    const auto paletteType = palette.GetPaletteType();
-    const auto auxDepth = palette.GetAuxDepth();
-    const auto paletteRotation = palette.GetPaletteRotation();
-
-    size_t basicFactor = 65536 / numIterations;
-    if (basicFactor == 0) {
-        basicFactor = 1;
-    }
-
-    const size_t outW = iters.m_OutputWidth;
-    const size_t outH = iters.m_OutputHeight;
-
-    auto GetBasicColor = [&](size_t numIters, size_t &acc_r, size_t &acc_g, size_t &acc_b) {
-        auto shiftedIters = (numIters >> auxDepth);
-        if (paletteType != FractalPaletteType::Basic) {
-            auto palIndex = shiftedIters % palIters;
-            acc_r += pal[palIndex].r;
-            acc_g += pal[palIndex].g;
-            acc_b += pal[palIndex].b;
-        } else {
-            acc_r += (shiftedIters * basicFactor) & ((1llu << 16) - 1);
-            acc_g += (shiftedIters * basicFactor) & ((1llu << 16) - 1);
-            acc_b += (shiftedIters * basicFactor) & ((1llu << 16) - 1);
-        }
-    };
-
-    auto colorize = [&](auto **ItersArray, auto NumIterations) {
-        const auto maxIters = NumIterations;
-
-        auto writePixel =
-            [&](size_t output_x, size_t output_y, size_t acc_r, size_t acc_g, size_t acc_b) {
-                size_t idx = output_y * outW + output_x;
-                iters.m_RoundedOutputColorMemory[idx].r = static_cast<uint16_t>(acc_r);
-                iters.m_RoundedOutputColorMemory[idx].g = static_cast<uint16_t>(acc_g);
-                iters.m_RoundedOutputColorMemory[idx].b = static_cast<uint16_t>(acc_b);
-                iters.m_RoundedOutputColorMemory[idx].a = 65535;
-            };
-
-        if (gpuAntialiasing == 1) {
-            for (size_t output_y = 0; output_y < outH; output_y++) {
-                for (size_t output_x = 0; output_x < outW; output_x++) {
-                    size_t acc_r = 0, acc_g = 0, acc_b = 0;
-                    size_t numIters = ItersArray[output_y][output_x];
-                    if (numIters < maxIters) {
-                        numIters += paletteRotation;
-                        if (numIters >= maxPossibleIters) {
-                            numIters = maxPossibleIters - 1;
-                        }
-                        GetBasicColor(numIters, acc_r, acc_g, acc_b);
-                    }
-                    writePixel(output_x, output_y, acc_r, acc_g, acc_b);
-                }
-            }
-        } else {
-            for (size_t output_y = 0; output_y < outH; output_y++) {
-                for (size_t output_x = 0; output_x < outW; output_x++) {
-                    size_t acc_r = 0, acc_g = 0, acc_b = 0;
-                    for (size_t iy = output_y * gpuAntialiasing; iy < (output_y + 1) * gpuAntialiasing;
-                         iy++) {
-                        for (size_t ix = output_x * gpuAntialiasing;
-                             ix < (output_x + 1) * gpuAntialiasing;
-                             ix++) {
-                            size_t numIters = ItersArray[iy][ix];
-                            if (numIters < maxIters) {
-                                numIters += paletteRotation;
-                                if (numIters >= maxPossibleIters) {
-                                    numIters = maxPossibleIters - 1;
-                                }
-                                GetBasicColor(numIters, acc_r, acc_g, acc_b);
-                            }
+    const auto &colors = palette.GetHostColors();
+    const auto mapping = palette.GetMapping();
+    const auto aux = static_cast<uint32_t>(palette.GetAuxDepth());
+    constexpr uint32_t grayLevels = 1u << 16;
+    const auto factor =
+        !mapping.Fitted() && numIterations <= grayLevels ? grayLevels / numIterations : 1;
+    const uint32_t size = colors.empty() ? grayLevels : static_cast<uint32_t>(colors.size());
+    const size_t aa = gpuAntialiasing;
+    const auto samples = aa * aa;
+    // Match the GPU and PNG paths. Classify and map individual AA samples
+    // before averaging, with interior samples contributing black.
+    auto colorize = [&](auto **rows, auto limit) {
+        for (size_t y = 0; y < iters.m_OutputHeight; ++y) {
+            for (size_t x = 0; x < iters.m_OutputWidth; ++x) {
+                size_t red = 0, green = 0, blue = 0;
+                for (size_t dy = 0; dy < aa; ++dy) {
+                    for (size_t dx = 0; dx < aa; ++dx) {
+                        const auto count = rows[y * aa + dy][x * aa + dx];
+                        if (count >= limit)
+                            continue;
+                        const auto index = mapping.Index(count, size, aux, maxPossibleIters - 1);
+                        if (colors.empty()) {
+                            const auto gray = static_cast<uint16_t>(index * factor);
+                            red += gray;
+                            green += gray;
+                            blue += gray;
+                        } else {
+                            red += colors[index].r;
+                            green += colors[index].g;
+                            blue += colors[index].b;
                         }
                     }
-                    acc_r /= totalAA;
-                    acc_g /= totalAA;
-                    acc_b /= totalAA;
-                    writePixel(output_x, output_y, acc_r, acc_g, acc_b);
                 }
+                iters.m_RoundedOutputColorMemory[y * iters.m_OutputWidth + x] = {
+                    static_cast<uint16_t>(red / samples),
+                    static_cast<uint16_t>(green / samples),
+                    static_cast<uint16_t>(blue / samples),
+                    65535};
             }
         }
     };
@@ -899,6 +854,51 @@ RenderThreadPool::EnqueueRecolorCurrentFrame(std::string_view operationName,
     return Enqueue(std::move(item));
 }
 
+void
+RenderThreadPool::QueueRotationStep(uint64_t group)
+{
+    constexpr int step = 10;
+    EnqueueRecolorCurrentFrame(
+        "rotate palette",
+        [](Fractal &f) { f.RotateFractalPalette(step); },
+        RenderPresentationMode::PacedAnimation,
+        group);
+}
+
+void
+RenderThreadPool::StartPaletteRotation()
+{
+    if (m_RotationGroup.load())
+        return;
+    m_Fractal->ResetStopCalculating();
+    const auto group = BeginPacedAnimation();
+    m_RotationGroup.store(group);
+    QueueRotationStep(group);
+}
+
+void
+RenderThreadPool::FreezePaletteRotation()
+{
+    const auto group = m_RotationGroup.exchange(0);
+    if (!group)
+        return;
+    // Cancellation fences presentation. A worker may already have applied
+    // the next step, so restore the visible phase in the same ordered queue.
+    CancelPacedAnimation(group);
+    const auto visible = GetLastPresentedView();
+    if (visible) {
+        EnqueueRecolorCurrentFrame(
+            "freeze palette",
+            [phase = visible->Facts.PaletteRotation](Fractal &f) {
+                auto mapping = f.GetPalette().GetMapping();
+                mapping.Rotation = phase;
+                f.GetPalette().SetMapping(mapping);
+            },
+            RenderPresentationMode::Immediate,
+            0);
+    }
+}
+
 uint64_t
 RenderThreadPool::BeginPacedAnimation()
 {
@@ -1358,11 +1358,11 @@ RenderThreadPool::RunCalcFractal(Fractal *fractal,
         // Later workers are free to change the live view/iteration limit.
         item.Png->NumIterations = static_cast<uint64_t>(item.NumIterations);
         item.Png->MaxIterations = fractal->GetMaxIterationsRT();
-        item.Png->PaletteRotation = fractal->m_Palette.GetPaletteRotation();
+        item.Png->Mapping = fractal->m_Palette.GetMapping();
         item.Png->PaletteDepth = static_cast<uint32_t>(fractal->m_Palette.GetAuxDepth());
-        item.Png->Palette = fractal->m_Palette.GetPalInterleaved(
-            fractal->m_Palette.GetPaletteType())[fractal->m_Palette.GetPaletteDepthIndex()];
         item.Png->CpuEncoder = item.Algorithm.UseLocalColor || fractal->GpuBypassed();
+        if (!item.Png->Video || item.Png->CpuEncoder)
+            item.Png->Palette = fractal->m_Palette.GetSnapshotColors(item.NumIterations);
     }
     // Bind only while the serialized interactive calculation is using this
     // reference calculator. Offline renders, benchmarks and Newton never
@@ -1508,6 +1508,9 @@ RenderThreadPool::IsPresentationReady(uint64_t expectedSeqNum,
         m_PacedAnimationGroup = frameInfo.PresentationGroup;
     }
 
+    // A presentation-driven animation cannot fill a pre-roll buffer.
+    if (frameInfo.PresentationGroup == m_RotationGroup.load())
+        m_PacedAnimationStarted = true;
     if (frameInfo.IsProgressive) {
         // Slow CUDA work should remain visibly active.  Once an animation
         // emits progress, do not add an initial pre-roll delay.
@@ -1590,6 +1593,14 @@ RenderThreadPool::RecordPresentedFrame(const RenderFrame &frame,
                 now + m_FeaturePlayback->NextInterval(buffer.Count, frame.FeatureZoom->Remaining);
         } else {
             m_NextPacedPresentation = now + GetPacedAnimationFrameInterval(buffer.Count);
+            if (frame.PresentationGroup && frame.PresentationGroup == m_RotationGroup.load()) {
+                if (m_Fractal->GetStopCalculating()) {
+                    m_RotationGroup.store(0);
+                    m_Fractal->ResetStopCalculating();
+                } else {
+                    QueueRotationStep(frame.PresentationGroup);
+                }
+            }
         }
     }
 }
@@ -1986,6 +1997,7 @@ RenderThreadPool::ExecuteRecolorCurrentFrame(RenderWorkItem &item, RendererIndex
             item.ScrnWidth = item.Facts.Width;
             item.ScrnHeight = item.Facts.Height;
             item.Facts.Recolored = true;
+            item.Facts.PaletteRotation = fractal->m_Palette.GetPaletteRotation();
             item.Facts.PaletteDepth = fractal->GetPaletteDepth();
             item.Algorithm = item.Facts.Algorithm;
             item.Ptz = m_PublishedView->Ptz;
@@ -2119,18 +2131,18 @@ RenderThreadPool::RenderWorkerItem(RenderWorkItem &item,
         }
         if (auto *video = item.Png->Video) {
             const auto &frame = *item.Png;
-            const auto error =
-                frame.CpuEncoder ? video->WriteCpu(frame.Surface,
-                                                   PngParallelSave::ColorCpuFrame(workerIters,
-                                                                                  frame.NumIterations,
-                                                                                  frame.PaletteRotation,
-                                                                                  frame.PaletteDepth,
-                                                                                  frame.MaxIterations,
-                                                                                  frame.Palette))
-                                 : renderer.WriteMovieSurface(*video,
-                                                              frame.Surface,
-                                                              frame.NumIterations,
-                                                              item.IterType == IterTypeEnum::Bits64);
+            const auto error = frame.CpuEncoder
+                                   ? video->WriteCpu(frame.Surface,
+                                                     PngParallelSave::ColorCpuFrame(workerIters,
+                                                                                    frame.NumIterations,
+                                                                                    frame.Mapping,
+                                                                                    frame.PaletteDepth,
+                                                                                    frame.MaxIterations,
+                                                                                    frame.Palette))
+                                   : renderer.WriteMovieSurface(*video,
+                                                                frame.Surface,
+                                                                frame.NumIterations,
+                                                                item.IterType == IterTypeEnum::Bits64);
             if (error) {
                 throw FractalSharkSeriousException("Movie surface conversion failed: " +
                                                    std::to_string(error));

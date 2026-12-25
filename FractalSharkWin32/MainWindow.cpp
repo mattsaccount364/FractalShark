@@ -167,7 +167,7 @@ MainWindow::OnSaveLocation()
 void
 MainWindow::OnExportZoomMovie()
 {
-    const std::string configuration = CaptureMovieConfiguration(*gFractal);
+    const auto configuration = CaptureMovieConfiguration(*gFractal);
     const auto filename =
         OpenFileDialog(OpenBoxType::Save,
                        kMovieIniFileFilter,

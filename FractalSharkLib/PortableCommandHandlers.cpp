@@ -84,6 +84,10 @@ PortableCommandHandlers::ExecuteCommand(FractalCommand cmd)
 {
     if (!MenuState(GetFractal()).CommandEnabled(static_cast<uint32_t>(cmd)))
         return;
+    if (cmd != FractalCommand::PaletteRotate) {
+        if (auto *pool = GetFractal().GetRenderPool())
+            pool->FreezePaletteRotation();
+    }
     if (cmd == FractalCommand::ShowReferenceOrbit || cmd == FractalCommand::ShowMandelbrotIterations) {
         if (auto *pool = GetFractal().GetRenderPool())
             pool->EnqueueDisplay(cmd == FractalCommand::ShowReferenceOrbit);
@@ -367,6 +371,40 @@ PortableCommandHandlers::ExecuteCommand(FractalCommand cmd)
             return;
 
         // ---- Palette ----
+        case FractalCommand::PaletteAbyss:
+            GetFractal().EnqueuePaletteRecolor(
+                "use Abyss palette", [](Fractal &f) { f.UsePaletteType(FractalPaletteType::Abyss); });
+            return;
+        case FractalCommand::PaletteEmber:
+            GetFractal().EnqueuePaletteRecolor(
+                "use Ember palette", [](Fractal &f) { f.UsePaletteType(FractalPaletteType::Ember); });
+            return;
+        case FractalCommand::PalettePorcelain:
+            GetFractal().EnqueuePaletteRecolor("use Porcelain palette", [](Fractal &f) {
+                f.UsePaletteType(FractalPaletteType::Porcelain);
+            });
+            return;
+        case FractalCommand::PaletteOpal:
+            GetFractal().EnqueuePaletteRecolor(
+                "use Opal palette", [](Fractal &f) { f.UsePaletteType(FractalPaletteType::Opal); });
+            return;
+        case FractalCommand::FreezePalette:
+            return;
+        case FractalCommand::ResetPaletteRotation:
+            GetFractal().EnqueuePaletteRecolor("reset palette rotation",
+                                               [](Fractal &f) { f.ResetFractalPalette(); });
+            return;
+        case FractalCommand::FitColorsToView:
+            GetFractal().EnqueuePaletteRecolor("fit colors to view", [](Fractal &f) {
+                // Serialized behind any pending view, under the publication lock.
+                if (const auto *view = f.GetCompletedView())
+                    f.GetPalette().Fit(f.GetCurIters(), view->NumIterations);
+            });
+            return;
+        case FractalCommand::ClearColorFit:
+            GetFractal().EnqueuePaletteRecolor("clear color fit",
+                                               [](Fractal &f) { f.GetPalette().ClearFit(); });
+            return;
         case FractalCommand::PaletteType0:
             OnPaletteType0();
             return;
@@ -1171,26 +1209,8 @@ PortableCommandHandlers::OnPalette20()
 void
 PortableCommandHandlers::OnPaletteRotate()
 {
-    auto &fractal = GetFractal();
-    fractal.ResetStopCalculating();
-    if (auto *pool = fractal.GetRenderPool()) {
-        pool->Drain();
-    }
-
-    const uint64_t presentationGroup = fractal.BeginPacedAnimation();
-    while (!fractal.GetStopCalculating()) {
-        auto handle = fractal.EnqueuePaletteRecolor(
-            "rotate palette",
-            [](Fractal &f) { f.RotateFractalPalette(10); },
-            RenderPresentationMode::PacedAnimation,
-            presentationGroup);
-        handle.Wait();
-        FractalShark::Platform::PumpUIEvents();
-    }
-
-    fractal.CancelPacedAnimation(presentationGroup);
-    fractal.EnqueuePaletteRecolor("reset palette", [](Fractal &f) { f.ResetFractalPalette(); }).Wait();
-    fractal.ResetStopCalculating();
+    if (auto *pool = GetFractal().GetRenderPool())
+        pool->StartPaletteRotation();
 }
 
 // ---- Tests / Benchmarks ---------------------------------------------------

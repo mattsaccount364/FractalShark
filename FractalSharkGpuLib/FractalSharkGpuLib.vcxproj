@@ -64,6 +64,7 @@
   </ItemDefinitionGroup>
   <ItemGroup>
     <CudaCompile Include="GPU_Render.cu" />
+    <CudaCompile Include="PaletteGenerationGpu.cu" />
     <CudaCompile Include="PngEncoder.cu" />
     <CudaCompile Include="PngScanlines.cu" />
     <!-- The unoptimized CUB lookahead scan overflows the device stack on

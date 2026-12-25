@@ -154,7 +154,7 @@ TEST(MovieExport_ClipboardFailuresPreserveManualCopyRecovery)
         directory.Path / "clipboard.ini", "cli", FractalShark::MovieCommandShell::Posix);
     const std::string configuration =
         "[movie]\ncenter-x=0\ncenter-y=0\nzoom=1\nzoom-per-frame=1.01\niterations=64\n";
-    FractalShark::SaveMovieConfiguration(output, configuration);
+    FractalShark::SaveMovieConfiguration(output, {configuration, {}});
     const auto saved = FractalShark::Cli::ReadMovieText(output.ConfigurationPath);
     ASSERT_FALSE(FractalShark::CopyMovieCommandToClipboard(output));
     clipboard.Throw = true;

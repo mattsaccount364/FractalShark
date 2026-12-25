@@ -84,7 +84,7 @@ CheckGeneratedMovieComments(const std::string &ini)
 }
 } // namespace
 
-TEST(MovieExport_CapturesViewAndDefaultsIndependentlyOfPalette)
+TEST(MovieExport_CapturesViewAndPalette)
 {
     MPIRPrecision restorePrecision{HighPrecision::defaultPrecisionInBits()};
     MovieTestDirectory directory;
@@ -99,7 +99,7 @@ TEST(MovieExport_CapturesViewAndDefaultsIndependentlyOfPalette)
         current.UsePaletteType(FractalPaletteType::Random);
         current.UsePalette(12);
         current.SetPaletteAuxDepth(3);
-        current.RotateFractalPalette(19);
+        current.GetPalette().SetMapping({19, 4, 12000});
     });
     const auto configuration = FractalShark::CaptureMovieConfiguration(fractal);
     const auto output = FractalShark::BuildMovieCommandExport(
@@ -130,28 +130,43 @@ TEST(MovieExport_CapturesViewAndDefaultsIndependentlyOfPalette)
     ASSERT_EQ(config.VideoOutput, std::filesystem::canonical(output.JobDirectory) / "movie.ts");
     for (const auto &algorithm : RenderAlgorithms) {
         if (FractalShark::IsCliRenderAlgorithm(algorithm)) {
-            ASSERT_TRUE(configuration.contains(std::string("# render-algorithm=") +
-                                               algorithm.AlgorithmStr + '\n'));
+            ASSERT_TRUE(configuration.Ini.contains(std::string("# render-algorithm=") +
+                                                   algorithm.AlgorithmStr + '\n'));
         }
     }
     for (const auto &algorithm : FractalShark::RefOrbitBackendPolicy::Catalog()) {
-        ASSERT_TRUE(configuration.contains("# perturbation-alg=" + std::string(algorithm.Name) + '\n'));
+        ASSERT_TRUE(
+            configuration.Ini.contains("# perturbation-alg=" + std::string(algorithm.Name) + '\n'));
     }
     for (const auto order : FractalShark::MovieRenderOrders) {
-        ASSERT_TRUE(configuration.contains("# render-order=" + std::string(order) + '\n'));
+        ASSERT_TRUE(configuration.Ini.contains("# render-order=" + std::string(order) + '\n'));
     }
     for (const auto &profile : FractalShark::MovieVideoProfiles) {
-        ASSERT_TRUE(configuration.contains("# video-profile=" + std::string(profile.Name) + "  # "));
+        ASSERT_TRUE(configuration.Ini.contains("# video-profile=" + std::string(profile.Name) + "  # "));
     }
-    ASSERT_TRUE(configuration.find("hevc-low") != std::string::npos);
-    ASSERT_TRUE(configuration.find("palette") == std::string::npos);
+    ASSERT_TRUE(configuration.Ini.find("hevc-low") != std::string::npos);
+    FractalPalette restored;
+    Cli::ApplyMoviePalette(restored, config);
+    ASSERT_TRUE(restored.GetPaletteType() == FractalPaletteType::Random);
+    ASSERT_EQ(restored.GetPaletteDepth(), 12u);
+    ASSERT_EQ(restored.GetAuxDepth(), 3);
+    ASSERT_EQ(restored.GetMapping().Rotation, 19u);
+    ASSERT_EQ(restored.GetMapping().Low, 4u);
+    ASSERT_EQ(restored.GetMapping().High, 12000u);
+    const auto &expected = fractal.GetPalette().GetHostColors();
+    const auto &actual = restored.GetHostColors();
+    ASSERT_EQ(actual.size(), expected.size());
+    ASSERT_TRUE(std::equal(actual.begin(), actual.end(), expected.begin(), [](Color16 a, Color16 b) {
+        return a.r == b.r && a.g == b.g && a.b == b.b;
+    }));
     ASSERT_FALSE(std::filesystem::exists(directory.Path / "target.ini"));
     ASSERT_EQ(output.ConfigurationPath, directory.Path / "target.movie" / "movie.ini");
     ASSERT_TRUE(output.Command.find("--movie-config") == std::string::npos);
     ASSERT_TRUE(output.Command.find("--ffmpeg") == std::string::npos);
-    ASSERT_THROWS(FractalShark::SaveMovieConfiguration(output, "replacement"),
+    ASSERT_THROWS(FractalShark::SaveMovieConfiguration(output, {"replacement", {}}),
                   FractalSharkSeriousException);
-    ASSERT_TRUE(FractalShark::Cli::ReadMovieText(output.ConfigurationPath).starts_with(configuration));
+    ASSERT_TRUE(
+        FractalShark::Cli::ReadMovieText(output.ConfigurationPath).starts_with(configuration.Ini));
     ASSERT_EQ(std::distance(std::filesystem::directory_iterator(directory.Path),
                             std::filesystem::directory_iterator()),
               1);
@@ -160,7 +175,43 @@ TEST(MovieExport_CapturesViewAndDefaultsIndependentlyOfPalette)
         current.UsePalette(5);
         current.SetPaletteAuxDepth(0);
     });
-    ASSERT_EQ(FractalShark::CaptureMovieConfiguration(fractal), configuration);
+    ASSERT_NE(FractalShark::CaptureMovieConfiguration(fractal).Ini, configuration.Ini);
+}
+
+TEST(MovieExport_OwnsCustomMapAndValidatesFit)
+{
+    MPIRPrecision restorePrecision{HighPrecision::defaultPrecisionInBits()};
+    MovieTestDirectory directory;
+    const auto path = directory.Path / "custom.map";
+    std::ofstream(path) << "255 0 41\n0 255 128\n";
+    Fractal fractal(16, 16, nullptr, false, UINT64_MAX, true, GpuMode::Disabled);
+    fractal.EnqueueMutation("set movie palette", [path](Fractal &current) {
+        current.SetOfflineView(PointZoomBBConverter(HighPrecision(0),
+                                                    HighPrecision(0),
+                                                    HighPrecision(2),
+                                                    PointZoomBBConverter::TestMode::Enabled));
+        current.LoadCustomPalette(path);
+        current.UsePalette(6);
+    });
+    const auto capture = CaptureMovieConfiguration(fractal);
+    std::filesystem::remove(path);
+    const auto output =
+        BuildMovieCommandExport(directory.Path / "custom.ini", "cli", MovieCommandShell::Posix);
+    SaveMovieConfiguration(output, capture);
+    auto config = Cli::MovieConfig::Load(output.ConfigurationPath);
+    FractalPalette palette;
+    Cli::ApplyMoviePalette(palette, config);
+    ASSERT_TRUE(palette.GetPaletteType() == FractalPaletteType::Custom);
+    ASSERT_EQ(palette.GetHostColors().size(), size_t{64});
+    ASSERT_EQ(palette.GetHostColors()[0].b, 41u * 257u);
+    ASSERT_EQ(palette.GetHostColors()[32].b, 128u * 257u);
+    config.Values["palette-fit-low"] = "11";
+    ASSERT_THROWS(Cli::ApplyMoviePalette(palette, config), FractalSharkSeriousException);
+    config.Values["palette-fit-high"] = "10";
+    ASSERT_THROWS(Cli::ApplyMoviePalette(palette, config), FractalSharkSeriousException);
+    config.Values["palette-fit-high"] = "42";
+    config.Values["palette-aux-depth"] = "17";
+    ASSERT_THROWS(Cli::ApplyMoviePalette(palette, config), FractalSharkSeriousException);
 }
 
 TEST(MovieExport_PreservesCoordinatesBeyondCommandLineLimits)
@@ -279,7 +330,7 @@ TEST(MovieExport_RendersAndResumesFromExportedConfiguration)
 {
     MPIRPrecision restorePrecision{HighPrecision::defaultPrecisionInBits()};
     MovieTestDirectory directory;
-    std::string configuration;
+    FractalShark::MovieConfiguration capture;
     {
         Fractal fractal(16, 16, nullptr, false, UINT64_MAX, true, GpuMode::Disabled);
         fractal.EnqueueMutation("prepare single-frame movie export", [](Fractal &current) {
@@ -289,12 +340,12 @@ TEST(MovieExport_RendersAndResumesFromExportedConfiguration)
                                                         PointZoomBBConverter::TestMode::Enabled));
             current.SetNumIterations<uint64_t>(64);
         });
-        configuration = FractalShark::CaptureMovieConfiguration(fractal);
+        capture = FractalShark::CaptureMovieConfiguration(fractal);
     }
     const auto output = FractalShark::BuildMovieCommandExport(
         directory.Path / "target.ini", "cli", FractalShark::MovieCommandShell::Posix);
-    FractalShark::SaveMovieConfiguration(output, configuration);
-    configuration = FractalShark::Cli::ReadMovieText(output.ConfigurationPath);
+    FractalShark::SaveMovieConfiguration(output, capture);
+    auto configuration = FractalShark::Cli::ReadMovieText(output.ConfigurationPath);
     const auto profile = configuration.find("\nvideo-profile=hevc-high\n");
     ASSERT_TRUE(profile != std::string::npos);
     configuration.replace(

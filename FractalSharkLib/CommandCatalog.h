@@ -189,6 +189,10 @@ enum class FractalCommand : uint32_t {
     PaletteType3 = 40603,
     PaletteType4 = 40604,
     PaletteType5 = 40605,
+    PaletteAbyss = 40606,
+    PaletteEmber = 40607,
+    PalettePorcelain = 40608,
+    PaletteOpal = 40609,
 
     CreateNewPalette = 40610,
     LoadCustomPalette = 40611,
@@ -201,6 +205,10 @@ enum class FractalCommand : uint32_t {
     Palette20 = 40625,
 
     PaletteRotate = 40630,
+    FreezePalette = 40631,
+    ResetPaletteRotation = 40632,
+    FitColorsToView = 40633,
+    ClearColorFit = 40634,
 
     // ---- Memory Management ----
     PerturbAutosaveOnDelete = 40700,

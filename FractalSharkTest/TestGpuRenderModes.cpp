@@ -23,16 +23,14 @@ CheckGpuColors(uint32_t antialiasing, const std::string &caseId)
     const auto sampleWidth = width * antialiasing;
     const auto sampleHeight = height * antialiasing;
     FractalPalette palette;
-    palette.InitializeAllPalettes();
     palette.SetDefaults();
     GPURenderer renderer;
     ASSERT_EQ(renderer.InitializeMemory<IterType>(sampleWidth,
                                                   sampleHeight,
                                                   antialiasing,
-                                                  palette.GetCurrentPalInterleaved(),
-                                                  palette.GetCurrentNumColors(),
+                                                  palette.GetSource(),
                                                   palette.GetAuxDepth(),
-                                                  palette.GetPaletteRotation(),
+                                                  palette.GetMapping(),
                                                   Fractal::GetMaxIterations<IterType>(),
                                                   palette.GetPaletteGeneration(),
                                                   false),

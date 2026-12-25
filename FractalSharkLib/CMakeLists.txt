@@ -25,6 +25,8 @@ target_sources(FractalSharkLib PRIVATE
     Fractal.cpp
     FractalSaveThreadPool.cpp
     FractalPalette.cpp
+    PaletteGeneration.h
+    PaletteGenerationCpu.cpp
     ImaginaOrbit.cpp
     ItersMemoryContainer.cpp
     LAReference.cpp

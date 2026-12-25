@@ -637,11 +637,13 @@ choice and triggers any necessary reconfiguration.
       red, yellow, green, cyan, blue, magenta, and black.
       \item \emph{Patriotic} (radio): Red-and-blue palette.
       \item \emph{Summer} (radio): Red/green/cyan/white warm-tone palette.
-      \item \emph{Random} (radio): Procedurally generated random palette;
-      each selection produces the same random sequence (seed is fixed).
-      Use \emph{Create Random Palette} to generate a fresh one.
-
-      \item \emph{Create Random Palette} (command): Generates a new random palette.
+      \item \emph{Abyss} blends navy and turquoise. \emph{Ember} moves
+      through copper and gold. \emph{Porcelain} contrasts ivory and blue.
+      \emph{Opal} combines violet, coral, and mint.
+      \item \emph{Random} keeps the same gradient as you change depth.
+      Choose \emph{Create Random Palette} for a new sequence.
+      \item \emph{Load Custom Palette} reads an RGB map with three decimal
+      channel values per row. Choose \emph{Custom} to reuse the loaded map.
 
       \item \emph{5-bit} (radio)
       \item \emph{6-bit} (radio)
@@ -650,13 +652,14 @@ choice and triggers any necessary reconfiguration.
       \item \emph{16-bit} (radio)
       \item \emph{20-bit} (radio)
 
-      \item \emph{Palette Rotation} (command): Enters an interactive rotation
-      mode through the shared presentation path on Windows and Linux. The
-      palette shifts by 10~units per frame while the current iteration buffer
-      is recolored continuously. Holding \code{Ctrl+Alt} for approximately
-      three seconds exits the mode and resets the palette to its original
-      state. This command is useful for quickly previewing how different color
-      offsets look without recomputing the fractal geometry.
+      \item \emph{Palette Rotation} advances the colors by ten counts
+      per frame. \emph{Freeze Palette} keeps the phase you see.
+      \emph{Reset Palette Rotation} returns to the original phase.
+      \item \emph{Fit Colors to View} spreads the gradient over the
+      middle 98\% of escaped samples. Interior samples stay black.
+      The fit stays fixed across zooms, palette changes, and exports.
+      Fit again to use a new view or choose \emph{Clear Color Fit} to
+      restore cyclic coloring. A view with no spread leaves the fit alone.
     \end{itemize}
 
   \item \emph{Memory Management} (submenu): Controls whether reference orbit
@@ -696,6 +699,15 @@ choice and triggers any necessary reconfiguration.
       H.264, RGB8 lossless HEVC, and PNG-only profiles. Lossless
       encoding preserves the RGB8 values obtained by rounding the original
       RGB16 samples.
+
+      The movie uses the selected colors throughout playback and on
+      resume. The keys \code{palette-type}, \code{palette-depth},
+      \code{palette-aux-depth}, and \code{palette-rotation} record the
+      palette and its frozen phase. A fit adds \code{palette-fit-low} and
+      \code{palette-fit-high} in iteration counts. Random stores ten RGB16
+      triplets in \code{palette-stops}. Custom stores a copy of the RGB8
+      entries in \code{palette.map} beside the INI. The job remains usable
+      even if the original map changes.
 
       The exported INI preserves the full center and expresses zoom with at
       most 39 significant decimal digits. Commented entries list the accepted

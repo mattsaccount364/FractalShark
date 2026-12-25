@@ -26,6 +26,10 @@ class NvencMovieEncoder;
 // This is the main class that does the rendering on the GPU
 namespace FractalShark {
 
+// Launch on the owning renderer's stream. Endpoints are passed by value
+// to each transition, so no host storage is borrowed by device work.
+uint32_t GeneratePaletteGpu(PaletteSource source, Color16 *destination, cudaStream_t stream);
+
 class GPURenderer {
 public:
     GPURenderer();
@@ -92,13 +96,18 @@ public:
 
     // Side effect is this initializes CUDA the first time it's run
     template <typename IterType>
+    uint32_t InitializeWorkspace(uint32_t width,
+                                 uint32_t height,
+                                 uint32_t antialiasing,
+                                 bool expectedReuse);
+
+    template <typename IterType>
     uint32_t InitializeMemory(uint32_t w,            // original width * antialiasing
                               uint32_t h,            // original height * antialiasing
                               uint32_t antialiasing, // w and h are ech scaled up by this amt
-                              const Color16 *palInterleaved,
-                              uint32_t palIters,
+                              PaletteSource source,
                               uint32_t paletteAuxDepth,
-                              uint64_t paletteRotation,
+                              PaletteMapping mapping,
                               uint64_t maxPossibleIterations,
                               uint64_t paletteGeneration,
                               bool expectedReuse);

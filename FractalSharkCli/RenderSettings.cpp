@@ -171,14 +171,6 @@ BuildMovieSettings(const MovieConfig &config, uint64_t commitCapBytes)
     std::string error;
     if (BuildRenderRequest(args, settings.Request, error, args.Width, args.Height, commitCapBytes))
         throw FractalSharkSeriousException(error);
-    if (values.contains("palette-map"))
-        settings.Palette = values.at("palette-map");
-    if (values.contains("palette-depth")) {
-        uint32_t depth{};
-        if (!ParsePaletteDepth(values.at("palette-depth").c_str(), depth))
-            throw FractalSharkSeriousException("Invalid movie palette depth");
-        settings.PaletteDepth = depth;
-    }
     return settings;
 }
 

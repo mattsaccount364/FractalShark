@@ -75,7 +75,7 @@ WriteMovieSetting(std::ostream &output, std::string_view key, const auto &value)
     output << MovieIniComments(key) << key << '=' << value << '\n';
 }
 
-std::string
+MovieConfiguration
 SerializeMovieConfiguration(Fractal &fractal)
 {
     const auto &view = fractal.GetPtz();
@@ -103,6 +103,36 @@ SerializeMovieConfiguration(Fractal &fractal)
     WriteMovieSetting(output, "width", width);
     WriteMovieSetting(output, "height", height);
     WriteMovieSetting(output, "antialiasing", fractal.GetGpuAntialiasing());
+    const auto &palette = fractal.GetPalette();
+    const auto mapping = palette.GetMapping();
+    WriteMovieSetting(output, "palette-type", PaletteName(palette.GetPaletteType()));
+    WriteMovieSetting(output, "palette-depth", palette.GetPaletteDepth());
+    WriteMovieSetting(output, "palette-aux-depth", palette.GetAuxDepth());
+    WriteMovieSetting(output, "palette-rotation", mapping.Rotation);
+    if (mapping.Fitted()) {
+        WriteMovieSetting(output, "palette-fit-low", mapping.Low);
+        WriteMovieSetting(output, "palette-fit-high", mapping.High);
+    }
+    std::ostringstream custom;
+    custom.imbue(std::locale::classic());
+    if (palette.GetPaletteType() == FractalPaletteType::Custom) {
+        WriteMovieSetting(output, "palette-map", "palette.map");
+        for (const auto color : palette.GetCustomSource()) {
+            custom << color.r / 257 << ' ' << color.g / 257 << ' ' << color.b / 257 << '\n';
+        }
+    } else if (palette.GetPaletteType() == FractalPaletteType::Random) {
+        // Store the actual RGB16 stops. RGB8 quantization or reseeding would
+        // change colors on another system or when a job resumes.
+        std::ostringstream stops;
+        stops.imbue(std::locale::classic());
+        const auto &colors = palette.GetRandomStops();
+        for (size_t i = 1; i + 1 < colors.size(); ++i) {
+            if (i > 1)
+                stops << ' ';
+            stops << colors[i].r << ' ' << colors[i].g << ' ' << colors[i].b;
+        }
+        WriteMovieSetting(output, "palette-stops", stops.str());
+    }
     WriteMovieSetting(output, "wide-iterations", std::min<uint64_t>(MovieWideIterations, iterations));
     WriteMovieSetting(output, "la-slope-ratio", 8);
     WriteMovieSetting(output, "video-gop-frames", MovieVideoSettings{}.GopFrames);
@@ -123,7 +153,7 @@ SerializeMovieConfiguration(Fractal &fractal)
     WriteMovieSetting(output, "video-average-bitrate-mbps", MovieMegabits(rate.AverageBitsPerSecond));
     WriteMovieSetting(output, "video-vbv-buffer-ms", options.BufferMilliseconds);
     WriteMovieSetting(output, "video-vbv-initial-ms", options.InitialMilliseconds);
-    return std::move(output).str();
+    return {std::move(output).str(), std::move(custom).str()};
 }
 
 } // namespace
@@ -173,6 +203,19 @@ MovieIniComments(std::string_view key)
     } else if (key == "video-fps") {
         comments << "# Playback frames per second. Duration in seconds is frame count divided by\n"
                     "# FPS. Frame size and FPS also determine the HEVC level.\n";
+    } else if (key == "palette-type") {
+        comments << "# Palette name. Choices are";
+        for (size_t i = 0; i < static_cast<size_t>(FractalPaletteType::Num); ++i)
+            comments << ' ' << PaletteName(static_cast<FractalPaletteType>(i));
+        comments << ".\n";
+    } else if (key == "palette-aux-depth") {
+        comments << "# Right shift in bits before palette lookup, from 0 through 16.\n";
+    } else if (key == "palette-rotation") {
+        comments << "# Frozen palette rotation in iteration counts.\n";
+    } else if (key == "palette-fit-low" || key == "palette-fit-high") {
+        comments << "# Fixed escaped count range. Remove both fit keys to return to cyclic lookup.\n";
+    } else if (key == "palette-stops") {
+        comments << "# Random gradient as ten RGB16 triplets between implicit black endpoints.\n";
     } else if (key == "palette-map") {
         comments << "# Optional path to an RGB8 palette map, one red, green, blue triplet per row.\n"
                     "# Relative paths are interpreted from this INI's directory.\n";
@@ -261,7 +304,7 @@ MovieMegabits(uint32_t bitsPerSecond)
     return whole + '.' + fraction;
 }
 
-std::string
+MovieConfiguration
 CaptureMovieConfiguration(Fractal &fractal)
 {
     if (fractal.GetRenderPool() == nullptr) {
@@ -270,11 +313,12 @@ CaptureMovieConfiguration(Fractal &fractal)
     // Workers dequeue in order but contend for the calculation lock separately.
     // Finish earlier work before enqueueing capture, so a fast capture cannot
     // overtake a pending navigation/settings command on another worker.
+    fractal.GetRenderPool()->FreezePaletteRotation();
     fractal.GetRenderPool()->Drain();
     // packaged_task transports capture errors to the UI thread without letting
     // validation failures escape into the render worker's fatal-error boundary.
     // Waiting keeps this stack-owned task alive until the callback has returned.
-    std::packaged_task<std::string(Fractal &)> capture(SerializeMovieConfiguration);
+    std::packaged_task<MovieConfiguration(Fractal &)> capture(SerializeMovieConfiguration);
     auto result = capture.get_future();
     fractal
         .EnqueueMutation("capture zoom movie settings",
@@ -323,7 +367,7 @@ BuildMovieCommandExport(const std::filesystem::path &configuration,
 }
 
 void
-SaveMovieConfiguration(const MovieCommandExport &output, std::string_view configuration)
+SaveMovieConfiguration(const MovieCommandExport &output, const MovieConfiguration &configuration)
 {
     std::error_code error;
     if (!std::filesystem::create_directory(output.JobDirectory, error)) {
@@ -333,15 +377,15 @@ SaveMovieConfiguration(const MovieCommandExport &output, std::string_view config
     struct UnfinishedExport {
         const MovieCommandExport &Output;
         bool Complete = false;
-        bool ConfigurationWritten = false;
+        bool MapWritten = false;
         ~UnfinishedExport()
         {
             if (!Complete) {
                 // Own only these newly created files. Never recursively delete
                 // a directory that another process might have started using.
                 std::error_code ignored;
-                if (ConfigurationWritten) {
-                    std::filesystem::remove(Output.ConfigurationPath, ignored);
+                if (MapWritten) {
+                    std::filesystem::remove(Output.JobDirectory / "palette.map", ignored);
                 }
                 std::filesystem::remove(Output.JobDirectory, ignored);
             }
@@ -356,8 +400,8 @@ SaveMovieConfiguration(const MovieCommandExport &output, std::string_view config
         }
     };
     std::ostringstream contents;
-    contents << configuration;
-    if (!configuration.ends_with('\n')) {
+    contents << configuration.Ini;
+    if (!configuration.Ini.ends_with('\n')) {
         contents << '\n';
     }
     const auto video = PathUtf8(output.ConfigurationPath.parent_path() / "movie.ts");
@@ -365,8 +409,11 @@ SaveMovieConfiguration(const MovieCommandExport &output, std::string_view config
         throw FractalSharkSeriousException("Movie output path must fit on one INI line");
     }
     WriteMovieSetting(contents, "video-output", video);
+    if (!configuration.CustomMap.empty()) {
+        write(output.JobDirectory / "palette.map", configuration.CustomMap);
+        cleanup.MapWritten = true;
+    }
     write(output.ConfigurationPath, contents.str());
-    cleanup.ConfigurationWritten = true;
     cleanup.Complete = true;
 }
 
@@ -381,7 +428,7 @@ DescribeMovieCommandExport(const MovieCommandExport &output, bool copied)
            std::string(MovieDefaultZoomPerFrame) + "x zoom per frame; " +
            std::to_string(MovieVideoSettings::DefaultFps) +
            " fps; 1000-frame IDR interval.\n"
-           "Current size, antialiasing, and final iteration limit; Auto algorithms; default palette.\n"
+           "Uses current size, antialiasing, final iteration limit and colors with Auto algorithms.\n"
            "Run the command to render, or rerun it to resume.\n"
            "Video encoding requires a compatible NVIDIA driver and GPU.";
 }
@@ -408,7 +455,7 @@ std::string
 ExportMovieCommand(const std::filesystem::path &configurationPath,
                    const std::filesystem::path &cli,
                    MovieCommandShell shell,
-                   std::string_view configuration)
+                   const MovieConfiguration &configuration)
 {
     const auto output = BuildMovieCommandExport(configurationPath, cli, shell);
     SaveMovieConfiguration(output, configuration);

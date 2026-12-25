@@ -83,7 +83,7 @@ ColorIterations(const IterType *__restrict__ outputIterMatrix,
                 const Color16 *__restrict__ palette,
                 uint32_t paletteSize,
                 uint32_t paletteAuxDepth,
-                uint64_t paletteRotation,
+                PaletteMapping mapping,
                 uint64_t maxPossibleIterations,
                 uint32_t colorWidth, uint32_t colorHeight,
                 IterType numIterations,
@@ -112,24 +112,31 @@ classification with a choice of palette and an index rule. Keeping
 that choice separate from orbit generation permits recoloring an
 existing iteration buffer.
 
-\paragraph{Palette types.}
-Five palettes are available, enumerated by
-\code{FractalPaletteType}:
-\code{Basic} (grayscale recoloring),
-\code{Default} (rainbow transitions R$\to$Y$\to$G$\to$C$\to$B$\to$M),
-\code{Patriotic} (red/blue),
-\code{Summer} (red/green/cyan/white), and
-\code{Random} (procedurally generated).
-Palette data is pre-generated on the CPU (using smooth color
-transitions via \code{PalTransition}) and uploaded to the GPU as an
-array of \code{Color16} values.
+\paragraph{On-demand tables.}
+Basic computes grayscale directly. Default, Patriotic, Summer, Abyss,
+Ember, Porcelain, and Opal define fixed sequences of RGB16 endpoints.
+Random shares a single sequence across depths. A custom map stores its
+RGB8 entries expanded by $257$ and interpolates cyclically with integer
+weights. Only the selected table is needed. Each renderer retains its own
+device table. CPU rendering and file snapshots can request a host copy
+generated independently, including on machines without CUDA.
 
-\paragraph{Bit-depth levels.}
-Each palette is generated at six bit-depth levels, corresponding to
-$2^5$, $2^6$, $2^8$, $2^{12}$, $2^{16}$, and $2^{20}$ colors
-(32 to roughly one million).  The active depth is selected by
-\code{m\_PaletteDepthIndex} (default: index~2, i.e.\ 256 colors)
-and can be cycled at runtime.
+For depth $d\in\{5,6,8,12,16,20\}$, a gradient contributes $2^d$
+samples \emph{per transition}. Patriotic also includes its initial white
+sample. The default rainbow at $d=8$ therefore contains $7\cdot256$
+samples. For channel endpoints $u,v\in[0,65535]$ and integer steps
+$1\le k\le 2^d$, each sample is
+\[
+ c_k=\left\lfloor u+(v-u)k\,2^{-d}\right\rfloor .
+\]
+The CPU evaluates the expression in binary64. The CUDA kernel assigns
+one thread per step and uses binary32 fused multiply-add rounded toward
+negative infinity. The difference and the scaled step are exactly
+representable. The exact result lies between the endpoints, where every
+integer is representable. Rounding down therefore cannot move the result
+below its integer part, even on descending ramps. Truncation yields the
+same channel as the CPU calculation. Ordinary rounding to nearest could
+instead move a value just below an integer up to that integer.
 
 \paragraph{Iteration-to-color mapping.}
 Let $N$ be the requested iteration limit, $M$ the value of
@@ -156,6 +163,28 @@ channel receives
 The mask retains the low 16 bits. For example, $N=256$ gives
 a factor of 256, whereas $N=100{,}000$ gives a factor of one.
 
+\paragraph{Fitting colors to the view.}
+A narrow band of escaped counts can occupy only a small portion of a
+gradient. To spread the colors, the fit operation selects two ranks from
+the completed frame. With $S$ escaped samples, including all antialiasing
+samples and excluding padding, the zero-based ranks are
+$q=\lfloor S/100\rfloor$ and $S-1-q$. The counts at those ranks become
+fixed bounds. Empty samples or equal bounds leave the previous mapping
+unchanged.
+
+Apply the auxiliary shift to the count and both bounds, omitting the
+shift if it would collapse the bounds. Write $x,l,h$ for the resulting
+count and bounds. For $n<N$ the fitted index is
+\[
+ i=\left(\left\lfloor
+ \frac{(\min(h,\max(l,x))-l)(L-1)}{h-l}
+ \right\rfloor+\lfloor r/2^a\rfloor\right)\bmod L .
+\]
+Basic uses $L=65536$ and the index directly as the gray level.
+The bounds stay fixed during navigation and export. Fitting changes
+only the mapping in \eqref{eq:color-average}. Equal counts still share
+a color.
+
 \paragraph{Worked palette lookup.}
 For an escaped count of $19$, rotation $5$, auxiliary depth $2$, and a four-entry
 palette, the shifted count is $(19+5)\gg2=6$, so the palette index is $6\bmod4=2$.
@@ -164,7 +193,7 @@ is determined before rotation: a count equal to the iteration limit stays black,
 even if palette wrapping would otherwise select a colored entry.
 
 \paragraph{Palette rotation.}
-CPU and GPU coloring add the palette rotation before the auxiliary-depth
+Without a fit, CPU and GPU coloring add the rotation before the auxiliary-depth
 shift and palette lookup, allowing a phase shift without recomputing the
 iterations. Escape status is determined from the original count. Escaped
 counts saturate at one less than the maximum permitted iteration count;
@@ -185,8 +214,10 @@ unchanged. Stream work is fenced on success, CUDA failure, and exception exits
 before host storage or the renderer lease can be released. CPU algorithms and
 instances that bypass the GPU retain the CPU recolorer.
 
-Depth adjustments, palette selection, rotation, random generation and
-custom map loading all follow this path. A pending zoom finishes first.
+Depth adjustments, palette selection, rotation, fitting, random generation
+and custom map loading all follow this path. The presenter schedules the
+next rotation step only after showing the previous frame. Freezing cancels
+the queued step and restores the rotation recorded with the visible image. A pending zoom finishes first.
 The retained frame supplies the iteration limit, counter width and sample
 layout, even after a change to the settings for the next render.
 

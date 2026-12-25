@@ -1,5 +1,6 @@
 #pragma once
 
+#include "FractalPalette.h"
 #include "MovieJob.h"
 #include "RenderToPng.h"
 
@@ -8,9 +9,9 @@
 namespace FractalShark::Cli {
 struct MovieRenderSettings {
     RenderRequest Request;
-    std::filesystem::path Palette;
-    std::optional<uint32_t> PaletteDepth;
 };
+
+void ApplyMoviePalette(FractalPalette &palette, const MovieConfig &config);
 
 // The caller resolves render options before workers start or change directories.
 int RunMovie(const std::filesystem::path &directory,

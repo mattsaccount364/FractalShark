@@ -99,7 +99,6 @@ CheckHostRecolor(uint32_t aa)
     const Color16 sentinel{123, 456, 789, 321};
     std::vector<Color16> colors(width * height + 1, sentinel);
     FractalPalette defaultPalette;
-    defaultPalette.InitializeAllPalettes();
     defaultPalette.SetDefaults();
     std::vector<Color16> customPalette{{111, 222, 333, 0},
                                        {65535, 13, 1098, 0},
@@ -126,10 +125,9 @@ CheckHostRecolor(uint32_t aa)
                     ASSERT_EQ(renderer.InitializeMemory<IterType>(width * aa,
                                                                   height * aa,
                                                                   aa,
-                                                                  palette,
-                                                                  paletteSize,
+                                                                  PaletteSource{palette, paletteSize},
                                                                   auxDepth,
-                                                                  rotation,
+                                                                  PaletteMapping{rotation},
                                                                   maxPossible,
                                                                   1,
                                                                   true),
@@ -225,16 +223,16 @@ CheckHostRecolor(uint32_t aa)
         if (generation == 2) {
             customPalette[0] = {3999, 5999, 7999, 0};
         }
-        ASSERT_EQ(renderer.InitializeMemory<IterType>(width * aa,
-                                                      height * aa,
-                                                      aa,
-                                                      customPalette.data(),
-                                                      static_cast<uint32_t>(customPalette.size()),
-                                                      0,
-                                                      19,
-                                                      23,
-                                                      generation,
-                                                      true),
+        ASSERT_EQ(renderer.InitializeMemory<IterType>(
+                      width * aa,
+                      height * aa,
+                      aa,
+                      PaletteSource{customPalette.data(), static_cast<uint32_t>(customPalette.size())},
+                      0,
+                      PaletteMapping{19},
+                      23,
+                      generation,
+                      true),
                   0u);
         ASSERT_EQ(renderer.RecolorFromHostIterations(
                       counts.data(), stride, IterType{97}, mode, colors.data(), colors.size()),

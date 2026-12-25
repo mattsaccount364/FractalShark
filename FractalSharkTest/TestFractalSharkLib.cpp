@@ -223,16 +223,49 @@ TEST(FractalSharkLib_ItersMemoryContainerStores64BitValues)
     ASSERT_EQ(results.Sum, (uint64_t{1} << 40) + (uint64_t{1} << 41));
 }
 
+TEST(FractalSharkLib_PaletteFitRanksAndMapping)
+{
+    for (const auto type : {IterTypeEnum::Bits32, IterTypeEnum::Bits64}) {
+        // 120 active samples at 2x AA. 100 escape and 20 reach the limit.
+        // Padding, if included, would move both ranks.
+        ItersMemoryContainer iters(type, 5, 6, 2);
+        const uint64_t base = type == IterTypeEnum::Bits32 ? 0 : uint64_t{1} << 40;
+        const auto limit = base + 200;
+        for (size_t i = 0; i < 120; ++i)
+            iters.SetItersArrayValSlow(i % 10, i / 10, i < 100 ? base + i : limit);
+        FractalPalette palette;
+        palette.Fit(iters, limit);
+        const auto mapping = palette.GetMapping();
+        ASSERT_EQ(mapping.Low, base + 1);
+        ASSERT_EQ(mapping.High, base + 98);
+        ASSERT_EQ(mapping.Index(base, 98, 0, INT64_MAX), 0u);
+        ASSERT_EQ(mapping.Index(base + 40, 98, 0, INT64_MAX), 39u);
+        ASSERT_EQ(mapping.Index(base + 99, 98, 0, INT64_MAX), 97u);
+        palette.UsePaletteType(FractalPaletteType::Opal);
+        palette.RotatePalette(5, 1000);
+        ASSERT_EQ(palette.GetMapping().Index(base + 98, 98, 0, INT64_MAX), 4u);
+        palette.ResetPaletteRotation();
+        // Neither an empty nor a constant selection destroys a usable fit.
+        palette.Fit(iters, base);
+        palette.Fit(iters, base + 1);
+        ASSERT_EQ(palette.GetMapping().Low, base + 1);
+        palette.ClearFit();
+        ASSERT_FALSE(palette.GetMapping().Fitted());
+    }
+    // The intermediate product exceeds 64 bits. The exact quotient is
+    // 65535/2 rounded down, since the span is an even number.
+    const PaletteMapping wide{0, 1, INT64_MAX};
+    ASSERT_EQ(wide.Index(uint64_t{1} << 62, 65536, 0, INT64_MAX), 32767u);
+}
+
 TEST(FractalSharkLib_PaletteInitializationAndStateTransitions)
 {
     FractalPalette palette;
-    palette.InitializeAllPalettes();
 
     ASSERT_EQ(palette.GetPaletteDepth(), FractalPalette::DefaultPaletteDepth);
     ASSERT_TRUE(palette.GetCurrentPalInterleaved() != nullptr);
     ASSERT_TRUE(palette.GetCurrentNumColors() > 0);
-    ASSERT_EQ(palette.GetCurrentNumColors(),
-              palette.GetPalIters(FractalPaletteType::Default)[palette.GetPaletteDepthIndex()]);
+    ASSERT_EQ(palette.GetCurrentNumColors(), 7u << FractalPalette::DefaultPaletteDepth);
     ASSERT_TRUE(palette.GetPaletteGeneration() > 0);
 
     palette.UsePaletteType(FractalPaletteType::Patriotic);
@@ -268,22 +301,20 @@ TEST(FractalSharkLib_CustomPaletteLoadsRgb8MapsTransactionally)
     ASSERT_FALSE(static_cast<bool>(error));
 
     FractalPalette palette;
-    palette.InitializeAllPalettes();
     const uint64_t generationBeforeLoad = palette.GetPaletteGeneration();
     palette.LoadCustomPalette(suppliedPalettePath);
 
     ASSERT_TRUE(palette.HasCustomPalette());
     ASSERT_TRUE(palette.GetPaletteGeneration() > generationBeforeLoad);
 
-    const auto *customPalettes = palette.GetPalInterleaved(FractalPaletteType::Custom);
-    const auto &customCounts = palette.GetPalIters(FractalPaletteType::Custom);
-    for (size_t paletteIndex = 0; paletteIndex < FractalPalette::PaletteDepths.size(); ++paletteIndex) {
-        const size_t expectedCount = size_t{1} << FractalPalette::PaletteDepths[paletteIndex];
-        ASSERT_EQ(customPalettes[paletteIndex].size(), expectedCount);
-        ASSERT_EQ(customCounts[paletteIndex], static_cast<uint32_t>(expectedCount));
+    palette.UsePaletteType(FractalPaletteType::Custom);
+    for (auto depth : FractalPalette::PaletteDepths) {
+        palette.UsePalette(static_cast<int>(depth));
+        ASSERT_EQ(palette.GetHostColors().size(), size_t{1} << depth);
+        ASSERT_EQ(palette.GetCurrentNumColors(), 1u << depth);
     }
-
-    const auto &eightBitPalette = customPalettes[FractalPalette::DefaultPaletteDepthIndex];
+    palette.UsePalette(FractalPalette::DefaultPaletteDepth);
+    const auto &eightBitPalette = palette.GetHostColors();
     ASSERT_EQ(eightBitPalette.size(), size_t{256});
     ASSERT_EQ(eightBitPalette[0].r, uint16_t{65535});
     ASSERT_EQ(eightBitPalette[0].g, uint16_t{16962});

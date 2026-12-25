@@ -271,21 +271,11 @@ template void GPURenderer::ClearMemory<uint64_t>();
 
 template <typename IterType>
 uint32_t
-GPURenderer::InitializeMemory(uint32_t antialiasWidth,  // screen width
-                              uint32_t antialiasHeight, // screen height
-                              uint32_t antialiasing,
-                              const Color16 *palInterleaved,
-                              uint32_t palIters,
-                              uint32_t paletteAuxDepth,
-                              uint64_t paletteRotation,
-                              uint64_t maxPossibleIterations,
-                              uint64_t paletteGeneration,
-                              bool expectedReuse)
+GPURenderer::InitializeWorkspace(uint32_t antialiasWidth,
+                                 uint32_t antialiasHeight,
+                                 uint32_t antialiasing,
+                                 bool expectedReuse)
 {
-    if (maxPossibleIterations < 2 || paletteAuxDepth >= 64) {
-        return cudaErrorInvalidValue;
-    }
-
     // Ensure compute stream exists before any cudaMallocAsync/cudaFreeAsync calls
     if (m_ComputeStream == nullptr) {
         int streamPriorityLow;
@@ -309,53 +299,10 @@ GPURenderer::InitializeMemory(uint32_t antialiasWidth,  // screen width
         }
     }
 
-    // Re-do palettes if pointer or generation changed.
-    if (Pals.cached_hostPalInterleaved != palInterleaved ||
-        Pals.cached_paletteGeneration != paletteGeneration) {
-
-        ResetPalettesOnly();
-
-        Pals = Palette(nullptr, palIters, paletteAuxDepth, palInterleaved);
-
-        // Palettes:
-        cudaError_t err =
-            cudaMallocAsync(&Pals.local_pal, Pals.local_palIters * sizeof(Color16), m_ComputeStream);
-        if (err != cudaSuccess) {
-            ResetMemory(ResetLocals::Yes, ResetPalettes::Yes, ResetPerturb::Yes, ResetStreams::Destroy);
-            return err;
-        }
-
-        // Host data is already in interleaved Color16 format — direct memcpy
-        err = cudaMemcpyAsync(Pals.local_pal,
-                              palInterleaved,
-                              Pals.local_palIters * sizeof(Color16),
-                              cudaMemcpyHostToDevice,
-                              m_ComputeStream);
-        if (err != cudaSuccess) {
-            ResetMemory(ResetLocals::Yes, ResetPalettes::Yes, ResetPerturb::Yes, ResetStreams::Destroy);
-            return err;
-        }
-
-        Pals.cached_paletteGeneration = paletteGeneration;
-    }
-
-    // Refresh scalar coloring settings even when the palette and allocation are reused.
-    Pals.palette_aux_depth = paletteAuxDepth;
-    Pals.m_PaletteRotation = paletteRotation;
-    Pals.m_MaxPossibleIterations = maxPossibleIterations;
-
     if ((m_Width == antialiasWidth) && (m_Height == antialiasHeight) &&
         (m_Antialiasing == antialiasing) && (m_IterTypeSize == sizeof(IterType)) && expectedReuse) {
         return 0;
     }
-
-    // if (w % NB_THREADS_W != 0) {
-    //     return FractalSharkError::Error1;
-    // }
-
-    // if (h % NB_THREADS_H != 0) {
-    //     return FractalSharkError::Error2;
-    // }
 
     if (antialiasing > 4 || antialiasing < 1) {
         return FractalSharkError::Error3;
@@ -432,27 +379,64 @@ GPURenderer::InitializeMemory(uint32_t antialiasWidth,  // screen width
     return 0;
 }
 
-template uint32_t GPURenderer::InitializeMemory<uint32_t>(uint32_t antialiasWidth,
-                                                          uint32_t antialiasHeight,
-                                                          uint32_t antialiasing,
-                                                          const Color16 *palInterleaved,
-                                                          uint32_t palIters,
-                                                          uint32_t paletteAuxDepth,
-                                                          uint64_t paletteRotation,
-                                                          uint64_t maxPossibleIterations,
-                                                          uint64_t paletteGeneration,
-                                                          bool expectedReuse);
+template uint32_t GPURenderer::InitializeWorkspace<uint32_t>(uint32_t, uint32_t, uint32_t, bool);
+template uint32_t GPURenderer::InitializeWorkspace<uint64_t>(uint32_t, uint32_t, uint32_t, bool);
 
-template uint32_t GPURenderer::InitializeMemory<uint64_t>(uint32_t antialiasWidth,
-                                                          uint32_t antialiasHeight,
-                                                          uint32_t antialiasing,
-                                                          const Color16 *palInterleaved,
-                                                          uint32_t palIters,
-                                                          uint32_t paletteAuxDepth,
-                                                          uint64_t paletteRotation,
-                                                          uint64_t maxPossibleIterations,
-                                                          uint64_t paletteGeneration,
-                                                          bool expectedReuse);
+template <typename IterType>
+uint32_t
+GPURenderer::InitializeMemory(uint32_t width,
+                              uint32_t height,
+                              uint32_t aa,
+                              PaletteSource source,
+                              uint32_t aux,
+                              PaletteMapping mapping,
+                              uint64_t maximum,
+                              uint64_t generation,
+                              bool expectedReuse)
+{
+    if (maximum < 2 || aux >= 64)
+        return cudaErrorInvalidValue;
+    auto result = InitializeWorkspace<IterType>(width, height, aa, expectedReuse);
+    if (result)
+        return result;
+
+    // A built-in's stop address identifies the recipe. Count distinguishes
+    // depths, and generation distinguishes replacement random/custom data.
+    if (Pals.cached_hostPalInterleaved != source.Colors || Pals.local_palIters != source.Count ||
+        Pals.cached_paletteGeneration != generation) {
+        ResetPalettesOnly();
+        Pals = {};
+        if (source.Count) {
+            Color16 *colors = nullptr;
+            const size_t bytes = source.Count * sizeof(Color16);
+            result = cudaMallocAsync(&colors, bytes, m_ComputeStream);
+            if (result)
+                return result;
+            if (source.IsGradient())
+                result = GeneratePaletteGpu(source, colors, m_ComputeStream);
+            else
+                result = cudaMemcpyAsync(
+                    colors, source.Colors, bytes, cudaMemcpyHostToDevice, m_ComputeStream);
+            // Progressive reads can use the display stream before the render
+            // finishes. Only a cache miss needs this fence.
+            const auto completed = SyncComputeStream();
+            if (result || completed) {
+                cudaFreeAsync(colors, m_ComputeStream);
+                return result ? result : completed;
+            }
+            Pals = Palette(colors, source.Count, aux, source.Colors);
+        }
+        Pals.cached_paletteGeneration = generation;
+    }
+    Pals.palette_aux_depth = aux;
+    Pals.Mapping = mapping;
+    Pals.m_MaxPossibleIterations = maximum;
+    return 0;
+}
+template uint32_t GPURenderer::InitializeMemory<uint32_t>(
+    uint32_t, uint32_t, uint32_t, PaletteSource, uint32_t, PaletteMapping, uint64_t, uint64_t, bool);
+template uint32_t GPURenderer::InitializeMemory<uint64_t>(
+    uint32_t, uint32_t, uint32_t, PaletteSource, uint32_t, PaletteMapping, uint64_t, uint64_t, bool);
 
 template <typename IterType, class T1, class SubType, PerturbExtras PExtras, class T2>
 uint32_t
@@ -722,12 +706,15 @@ GPURenderer::WriteMovieSurface(FractalShark::NvencMovieEncoder &encoder,
 {
     // Prepare the device iteration buffer on its producing stream. WriteGpu
     // fences this stream before the queue hands the surface to the encoder.
-    const auto result =
-        wideIterations
-            ? RunAntialiasing(iterations, m_ComputeStream, FractalShark::ColoringMode::PaletteLookup)
-            : RunAntialiasing(static_cast<uint32_t>(iterations),
-                              m_ComputeStream,
-                              FractalShark::ColoringMode::PaletteLookup);
+    const auto result = wideIterations
+                            ? RunAntialiasing(iterations,
+                                              m_ComputeStream,
+                                              Pals.local_palIters ? ColoringMode::PaletteLookup
+                                                                  : ColoringMode::BasicGrayscale)
+                            : RunAntialiasing(static_cast<uint32_t>(iterations),
+                                              m_ComputeStream,
+                                              Pals.local_palIters ? ColoringMode::PaletteLookup
+                                                                  : ColoringMode::BasicGrayscale);
     if (result != 0) {
         cudaStreamSynchronize(m_ComputeStream);
         return result;
@@ -2060,7 +2047,7 @@ GPURenderer::RunAntialiasing(IterType numIterations,
                                              Pals.local_pal,
                                              Pals.local_palIters,
                                              Pals.palette_aux_depth,
-                                             Pals.m_PaletteRotation,
+                                             Pals.Mapping,
                                              Pals.m_MaxPossibleIterations,
                                              m_ColorWidth,
                                              m_ColorHeight,

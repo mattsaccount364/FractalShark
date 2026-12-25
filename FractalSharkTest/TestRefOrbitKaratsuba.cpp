@@ -1795,6 +1795,13 @@ TEST(PaletteCommands_ReuseDisplayedCounts)
                                FractalCommand::PaletteType1,
                                FractalCommand::PaletteType2,
                                FractalCommand::PaletteType3,
+                               FractalCommand::PaletteAbyss,
+                               FractalCommand::PaletteEmber,
+                               FractalCommand::PalettePorcelain,
+                               FractalCommand::PaletteOpal,
+                               FractalCommand::FitColorsToView,
+                               FractalCommand::ClearColorFit,
+                               FractalCommand::ResetPaletteRotation,
                                FractalCommand::PaletteType4,
                                FractalCommand::CreateNewPalette}) {
         commands.ExecuteCommand(command);
@@ -1804,6 +1811,12 @@ TEST(PaletteCommands_ReuseDisplayedCounts)
         ASSERT_TRUE(fractal.GetChangedIterations());
         ASSERT_EQ(fractal.GetCompletedView()->NumIterations, IterTypeFull{64});
     }
+    commands.ExecuteCommand(FractalCommand::PaletteRotate);
+    pool.Drain();
+    commands.ExecuteCommand(FractalCommand::FreezePalette);
+    pool.Drain();
+    ASSERT_TRUE(buffer.GetIters<uint32_t>() == original);
+    ASSERT_TRUE(fractal.GetChangedIterations());
     ASSERT_TRUE(fractal.GetPaletteType() == FractalPaletteType::Random);
     fractal
         .EnqueueCustomPalette(std::filesystem::path(__FILE__).parent_path().parent_path() / "test.map")

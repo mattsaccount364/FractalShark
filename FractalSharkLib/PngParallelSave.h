@@ -27,7 +27,7 @@ public:
                     ItersMemoryContainer &iterations,
                     bool copyTheIters,
                     uint64_t numIterations,
-                    uint64_t paletteRotation,
+                    PaletteMapping mapping,
                     uint32_t paletteAuxDepth,
                     uint64_t maxPossibleIterations,
                     std::vector<Color16> paletteColors,
@@ -40,7 +40,7 @@ public:
     SaveResult Run();
     static std::vector<Color16> ColorCpuFrame(const ItersMemoryContainer &iterations,
                                               uint64_t numIterations,
-                                              uint64_t rotation,
+                                              PaletteMapping mapping,
                                               uint32_t depth,
                                               uint64_t maxIterations,
                                               const std::vector<Color16> &palette);
@@ -61,7 +61,7 @@ private:
     SaveOverwritePolicy m_Overwrite;
     ItersMemoryContainer m_CurIters;
     uint64_t m_NumIterations;
-    uint64_t m_PaletteRotate;
+    PaletteMapping m_Mapping;
     uint32_t m_PaletteAuxDepth;
     uint64_t m_MaxPossibleIters;
     std::vector<Color16> m_PaletteColors;

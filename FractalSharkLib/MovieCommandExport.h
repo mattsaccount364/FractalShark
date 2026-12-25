@@ -55,10 +55,13 @@ struct MovieCommandExport {
 std::string MovieIniComments(std::string_view key);
 std::string MovieMegabits(uint32_t bitsPerSecond);
 
-// Capture runs in the render pool's serialized mutation queue without rendering
-// or changing the view. The returned INI owns all coordinate digits; it contains
-// no palette settings and therefore uses the CLI's default coloring.
-std::string CaptureMovieConfiguration(Fractal &fractal);
+// Own the validated RGB8 source as well as the INI. The GUI file chooser
+// can remain open while the user loads a different palette or deletes a map.
+struct MovieConfiguration {
+    std::string Ini;
+    std::string CustomMap;
+};
+MovieConfiguration CaptureMovieConfiguration(Fractal &fractal);
 
 // Recognize both installed sibling executables and CMake's per-target folders.
 std::optional<std::filesystem::path> FindMovieCliExecutable(const std::filesystem::path &guiExecutable,
@@ -69,7 +72,7 @@ MovieCommandExport BuildMovieCommandExport(const std::filesystem::path &configur
                                            MovieCommandShell shell);
 
 // Use the chosen INI name as the stem of a new .movie directory with movie.ini inside.
-void SaveMovieConfiguration(const MovieCommandExport &output, std::string_view configuration);
+void SaveMovieConfiguration(const MovieCommandExport &output, const MovieConfiguration &configuration);
 bool CopyMovieCommandToClipboard(const MovieCommandExport &output);
 std::string DescribeMovieCommandExport(const MovieCommandExport &output, bool copied);
 
@@ -77,5 +80,5 @@ std::string DescribeMovieCommandExport(const MovieCommandExport &output, bool co
 std::string ExportMovieCommand(const std::filesystem::path &configurationPath,
                                const std::filesystem::path &cli,
                                MovieCommandShell shell,
-                               std::string_view configuration);
+                               const MovieConfiguration &configuration);
 } // namespace FractalShark

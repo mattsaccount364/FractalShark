@@ -71,7 +71,7 @@ struct RenderPngWork {
     uint64_t PreparationOrder = 0;
     uint64_t NumIterations = 0;
     uint64_t MaxIterations = 0;
-    uint64_t PaletteRotation = 0;
+    PaletteMapping Mapping{};
     uint32_t PaletteDepth = 0;
     bool CpuEncoder = false;
     std::vector<Color16> Palette;
@@ -104,6 +104,7 @@ struct RenderPngWork {
 // Value-only diagnostics travel with the pixels. No pointers into the
 // reference cache, mutable timers or configuration survive a calculation.
 struct RenderFacts {
+    uint64_t PaletteRotation{};
     RenderAlgorithm Algorithm;
     IterTypeEnum IterType{};
     bool AutoPixels{};
@@ -460,6 +461,8 @@ public:
     // Allocate an identity for a paced animation.  The presenter resets
     // pre-roll state whenever it sees a new group.
     uint64_t BeginPacedAnimation();
+    void StartPaletteRotation();
+    void FreezePaletteRotation();
 
     RenderJobHandle EnqueueFeatureZoomStep(std::function<void(Fractal &)> command,
                                            uint64_t presentationGroup,
@@ -733,6 +736,10 @@ private:
     // Presenter-thread-only paced-animation state.  In Windows mode this
     // is owned by the GL consumer; in host-owned mode it is owned by the
     // Linux event-loop thread.
+    // At most one rotation step is outstanding. A presenter schedules its
+    // successor after displaying it, leaving both GUI event loops responsive.
+    std::atomic<uint64_t> m_RotationGroup{0};
+    void QueueRotationStep(uint64_t group);
     uint64_t m_PacedAnimationGroup = 0;
     bool m_PacedAnimationStarted = false;
     std::optional<std::chrono::steady_clock::time_point> m_PacedAnimationPreRollStart;

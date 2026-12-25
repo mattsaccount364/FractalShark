@@ -13,6 +13,10 @@
 #include <future>
 #include <thread>
 
+#include <algorithm>
+#include <charconv>
+#include <sstream>
+
 namespace FractalShark::Cli {
 namespace {
 long double
@@ -162,6 +166,72 @@ PrepareReferenceRange(Fractal &fractal,
 }
 } // namespace
 
+void
+ApplyMoviePalette(FractalPalette &palette, const MovieConfig &config)
+{
+    const auto &values = config.Values;
+    auto number = [&](const std::string &key, uint64_t fallback, uint64_t maximum) {
+        if (!values.contains(key))
+            return fallback;
+        const auto &value = values.at(key);
+        uint64_t result{};
+        const auto end = value.data() + value.size();
+        const auto parsed = std::from_chars(value.data(), end, result);
+        if (parsed.ec != std::errc{} || parsed.ptr != end || result > maximum)
+            throw FractalSharkSeriousException("Invalid movie " + key);
+        return result;
+    };
+    const auto depth = number("palette-depth", FractalPalette::DefaultPaletteDepth, 32);
+    if (std::find(FractalPalette::PaletteDepths.begin(), FractalPalette::PaletteDepths.end(), depth) ==
+        FractalPalette::PaletteDepths.end())
+        throw FractalSharkSeriousException("Invalid movie palette depth");
+    const auto aux = number("palette-aux-depth", 0, 16);
+    const PaletteMapping mapping{number("palette-rotation", 0, UINT64_MAX),
+                                 number("palette-fit-low", 0, INT64_MAX),
+                                 number("palette-fit-high", 0, INT64_MAX)};
+    if (values.contains("palette-fit-low") != values.contains("palette-fit-high") ||
+        (values.contains("palette-fit-low") && !mapping.Fitted()))
+        throw FractalSharkSeriousException("Movie fit requires an increasing pair of escaped counts");
+
+    // Existing hand-written jobs may specify a map without naming its type.
+    auto type =
+        values.contains("palette-map") ? FractalPaletteType::Custom : FractalPaletteType::Default;
+    if (values.contains("palette-type")) {
+        size_t index = 0;
+        while (index < static_cast<size_t>(FractalPaletteType::Num) &&
+               values.at("palette-type") != PaletteName(static_cast<FractalPaletteType>(index)))
+            ++index;
+        if (index == static_cast<size_t>(FractalPaletteType::Num))
+            throw FractalSharkSeriousException("Unknown movie palette");
+        type = static_cast<FractalPaletteType>(index);
+    }
+    if ((type == FractalPaletteType::Custom) != values.contains("palette-map") ||
+        (type == FractalPaletteType::Random) != values.contains("palette-stops"))
+        throw FractalSharkSeriousException("Movie palette type and palette data disagree");
+    if (type == FractalPaletteType::Custom)
+        palette.LoadCustomPalette(values.at("palette-map"));
+    if (type == FractalPaletteType::Random) {
+        std::istringstream input(values.at("palette-stops"));
+        input.imbue(std::locale::classic());
+        FractalPalette::RandomStops colors{};
+        auto channel = [&] {
+            int value{};
+            if (!(input >> value) || value < 0 || value > 65535)
+                throw FractalSharkSeriousException("Expected ten RGB16 movie palette stops");
+            return static_cast<uint16_t>(value);
+        };
+        for (size_t i = 1; i + 1 < colors.size(); ++i)
+            colors[i] = {channel(), channel(), channel(), 0};
+        if (!(input >> std::ws).eof())
+            throw FractalSharkSeriousException("Unexpected movie palette data");
+        palette.SetRandomStops(colors);
+    }
+    palette.UsePaletteType(type);
+    palette.UsePalette(static_cast<int>(depth));
+    palette.SetPaletteAuxDepth(static_cast<int32_t>(aux));
+    palette.SetMapping(mapping);
+}
+
 static int
 RunMovieJob(MovieJob &job,
             FractalShark::Platform::MovieInterruptScope &signals,
@@ -197,12 +267,7 @@ RunMovieJob(MovieJob &job,
     if (!fractal.SetRenderAlgorithm(target.Algorithm)) {
         throw FractalSharkSeriousException("Movie render algorithm is unavailable");
     }
-    if (!settings.Palette.empty()) {
-        fractal.LoadCustomPalette(settings.Palette);
-    }
-    if (settings.PaletteDepth) {
-        fractal.UsePalette(static_cast<int>(*settings.PaletteDepth));
-    }
+    ApplyMoviePalette(fractal.GetPalette(), job.Config());
     fractal.ResetDimensions(static_cast<size_t>(target.Width),
                             static_cast<size_t>(target.Height),
                             target.Antialiasing == 0 ? UINT32_MAX : target.Antialiasing);

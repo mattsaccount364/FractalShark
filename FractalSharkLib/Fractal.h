@@ -542,17 +542,17 @@ private:
     // Describes the exact spot within the fractal
     // we are currently looking at.
     PointZoomBBConverter m_Ptz{PointZoomBBConverter::TestMode::Enabled};
-    bool m_ChangedWindow;
+    bool m_ChangedWindow{};
 
     // Holds the dimensions of the window onto which we are drawing.
-    size_t m_ScrnWidth, m_ScrnHeight;
-    bool m_ChangedScrn;
+    size_t m_ScrnWidth{}, m_ScrnHeight{};
+    bool m_ChangedScrn{};
 
     // The maximum number of iterations to go through on a pixel
     // in an effort to determine whether the point is within the set
     // or not.
-    mutable IterTypeFull m_NumIterations;
-    bool m_ChangedIterations;
+    mutable IterTypeFull m_NumIterations{};
+    bool m_ChangedIterations{};
 
     // Antialiasing;
     // 1 = none
@@ -561,7 +561,7 @@ private:
     // 4 = 4x4 grid average
 
     // m_GpuAntialiasing = average final colors picked
-    uint32_t m_GpuAntialiasing;
+    uint32_t m_GpuAntialiasing{};
 
     // Iteration precision
     // 1 = precise
@@ -590,7 +590,7 @@ private:
     // Acquire an ItersMemoryContainer from the pool. Blocks if none available.
     ItersMemoryContainer AcquireItersMemory();
 
-    IterTypeEnum m_IterType;
+    IterTypeEnum m_IterType{IterTypeEnum::Bits32};
 
     // Published with RenderThreadPool::m_PublishedView. Its layout can differ
     // from the requested layout until the next successful calculation.

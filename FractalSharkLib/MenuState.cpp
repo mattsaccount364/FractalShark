@@ -192,6 +192,14 @@ MenuState::GetRadioSelection(RadioGroup group) const
                     return IDM_PALETTE_TYPE_4;
                 case FractalPaletteType::Custom:
                     return IDM_PALETTE_TYPE_5;
+                case FractalPaletteType::Abyss:
+                    return IdmFromCommand(FractalCommand::PaletteAbyss);
+                case FractalPaletteType::Ember:
+                    return IdmFromCommand(FractalCommand::PaletteEmber);
+                case FractalPaletteType::Porcelain:
+                    return IdmFromCommand(FractalCommand::PalettePorcelain);
+                case FractalPaletteType::Opal:
+                    return IdmFromCommand(FractalCommand::PaletteOpal);
                 case FractalPaletteType::Num:
                     throw FractalSharkSeriousException(
                         "FractalPaletteType::Num is not a valid palette selection");

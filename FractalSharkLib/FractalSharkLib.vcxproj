@@ -59,6 +59,7 @@
     <ClInclude Include="OrbitParameterPack.h" />
     <ClInclude Include="PerturbationResults.h" />
     <ClInclude Include="PerturbationResultsHelpers.h" />
+    <ClInclude Include="PaletteGeneration.h" />
     <ClInclude Include="FractalPalette.h" />
     <ClInclude Include="PngParallelSave.h" />
     <ClInclude Include="SaveFileTransaction.h" />
@@ -122,6 +123,7 @@
     <ClCompile Include="OrbitEndpointEvaluator.cpp" />
     <ClCompile Include="OrbitParameterPack.cpp" />
     <ClCompile Include="PerturbationResults.cpp" />
+    <ClCompile Include="PaletteGenerationCpu.cpp" />
     <ClCompile Include="FractalPalette.cpp" />
     <ClCompile Include="PngParallelSave.cpp" />
     <ClCompile Include="SaveFileTransaction.cpp" />

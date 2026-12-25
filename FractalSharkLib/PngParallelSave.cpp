@@ -60,7 +60,7 @@ template <typename IterType>
 void
 ForEachCpuColor(const ItersMemoryContainer &frame,
                 uint64_t numIterations,
-                uint64_t rotation,
+                PaletteMapping mapping,
                 uint32_t depth,
                 uint64_t maxIterations,
                 const std::vector<Color16> &palette,
@@ -78,9 +78,8 @@ ForEachCpuColor(const ItersMemoryContainer &frame,
                 for (size_t sx = 0; sx < aa; ++sx) {
                     const uint64_t count = iterations[row + x * aa + sx];
                     if (count < numIterations) {
-                        const uint64_t rotated =
-                            count >= limit || rotation >= limit - count ? limit : count + rotation;
-                        const auto &color = palette[(rotated >> depth) % palette.size()];
+                        const auto &color = palette[mapping.Index(
+                            count, static_cast<uint32_t>(palette.size()), depth, limit)];
                         red += color.r;
                         green += color.g;
                         blue += color.b;
@@ -104,16 +103,15 @@ PngParallelSave::PngParallelSave(Type type,
                                  ItersMemoryContainer &iterations,
                                  bool copyTheIters,
                                  uint64_t numIterations,
-                                 uint64_t paletteRotation,
+                                 PaletteMapping mapping,
                                  uint32_t paletteAuxDepth,
                                  uint64_t maxPossibleIterations,
                                  std::vector<Color16> paletteColors,
                                  FractalSaveThreadPool &pool,
                                  ReturnIterationsFunction returnIterations)
     : m_Type(type), m_Backend(backend), m_FilenameBase(std::move(filenameBase)), m_Overwrite(overwrite),
-      m_NumIterations(numIterations), m_PaletteRotate(paletteRotation),
-      m_PaletteAuxDepth(paletteAuxDepth), m_MaxPossibleIters(maxPossibleIterations),
-      m_PaletteColors(std::move(paletteColors)), m_Pool(pool),
+      m_NumIterations(numIterations), m_Mapping(mapping), m_PaletteAuxDepth(paletteAuxDepth),
+      m_MaxPossibleIters(maxPossibleIterations), m_PaletteColors(std::move(paletteColors)), m_Pool(pool),
       m_ReturnIterations(std::move(returnIterations))
 {
     // Capture under the submitting thread's existing render-state ownership. A factory
@@ -201,7 +199,7 @@ PngParallelSave::EncodeGpuPng(std::vector<unsigned char> &pngBytes, std::wstring
                                                   m_PaletteColors.data(),
                                                   static_cast<uint32_t>(m_PaletteColors.size()),
                                                   m_PaletteAuxDepth,
-                                                  m_PaletteRotate,
+                                                  m_Mapping,
                                                   m_MaxPossibleIters,
                                                   pngBytes);
     if (result != 0) {
@@ -231,7 +229,7 @@ PngParallelSave::EncodeCpuPngTyped(std::vector<unsigned char> &pngBytes, std::ws
     size_t offset = 0;
     ForEachCpuColor<IterType>(m_CurIters,
                               m_NumIterations,
-                              m_PaletteRotate,
+                              m_Mapping,
                               m_PaletteAuxDepth,
                               m_MaxPossibleIters,
                               m_PaletteColors,
@@ -265,7 +263,7 @@ PngParallelSave::EncodeCpuPngTyped(std::vector<unsigned char> &pngBytes, std::ws
 std::vector<Color16>
 PngParallelSave::ColorCpuFrame(const ItersMemoryContainer &frame,
                                uint64_t numIterations,
-                               uint64_t rotation,
+                               PaletteMapping mapping,
                                uint32_t depth,
                                uint64_t maxIterations,
                                const std::vector<Color16> &palette)
@@ -274,9 +272,9 @@ PngParallelSave::ColorCpuFrame(const ItersMemoryContainer &frame,
     colors.reserve(frame.m_OutputWidth * frame.m_OutputHeight);
     const auto append = [&](Color16 color) { colors.push_back(color); };
     if (frame.GetIterType() == IterTypeEnum::Bits32) {
-        ForEachCpuColor<uint32_t>(frame, numIterations, rotation, depth, maxIterations, palette, append);
+        ForEachCpuColor<uint32_t>(frame, numIterations, mapping, depth, maxIterations, palette, append);
     } else {
-        ForEachCpuColor<uint64_t>(frame, numIterations, rotation, depth, maxIterations, palette, append);
+        ForEachCpuColor<uint64_t>(frame, numIterations, mapping, depth, maxIterations, palette, append);
     }
     return colors;
 }

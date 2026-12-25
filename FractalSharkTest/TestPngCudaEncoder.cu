@@ -1009,16 +1009,14 @@ std::vector<Color16>
 RenderBenchmarkFractal(uint32_t width, uint32_t height)
 {
     FractalPalette palette;
-    palette.InitializeAllPalettes();
     palette.SetDefaults();
     GPURenderer renderer;
     ASSERT_EQ(renderer.InitializeMemory<uint32_t>(width,
                                                   height,
                                                   1,
-                                                  palette.GetCurrentPalInterleaved(),
-                                                  palette.GetCurrentNumColors(),
+                                                  palette.GetSource(),
                                                   palette.GetAuxDepth(),
-                                                  palette.GetPaletteRotation(),
+                                                  palette.GetMapping(),
                                                   static_cast<uint64_t>(INT32_MAX - 1),
                                                   palette.GetPaletteGeneration(),
                                                   false),
@@ -1157,7 +1155,48 @@ CheckOpaqueMode()
     CheckStructure(b, 2);
 }
 
+void
+CheckPaletteGeneration()
+{
+    // Compare every sample, including descending ramps, segment boundaries
+    // and the Patriotic prefix. Even one rounded channel can alter PNG CRCs.
+    PngTestStream stream;
+    FractalPalette palette;
+    for (const auto type : {FractalPaletteType::Default,
+                            FractalPaletteType::Patriotic,
+                            FractalPaletteType::Summer,
+                            FractalPaletteType::Random,
+                            FractalPaletteType::Abyss,
+                            FractalPaletteType::Ember,
+                            FractalPaletteType::Porcelain,
+                            FractalPaletteType::Opal}) {
+        palette.UsePaletteType(type);
+        for (const auto depth : FractalPalette::PaletteDepths) {
+            palette.UsePalette(static_cast<int>(depth));
+            const auto source = palette.GetSource();
+            PngDeviceBuffer<Color16> device(source.Count);
+            ASSERT_EQ(GeneratePaletteGpu(source, device.Get(), stream.Get()), 0u);
+            const auto &expected = palette.GetHostColors();
+            std::vector<Color16> actual(source.Count);
+            ASSERT_EQ(cudaMemcpyAsync(actual.data(),
+                                      device.Get(),
+                                      actual.size() * sizeof(Color16),
+                                      cudaMemcpyDeviceToHost,
+                                      stream.Get()),
+                      cudaSuccess);
+            ASSERT_EQ(cudaStreamSynchronize(stream.Get()), cudaSuccess);
+            ASSERT_EQ(actual.size(), expected.size());
+            ASSERT_TRUE(
+                std::equal(expected.begin(), expected.end(), actual.begin(), [](Color16 a, Color16 b) {
+                    return a.r == b.r && a.g == b.g && a.b == b.b && a.a == b.a;
+                }));
+        }
+    }
+}
+
 const bool registered = [] {
+    TestFramework::RegisterCase(
+        "CudaPalette_AllGradientsMatchCpu", CheckPaletteGeneration, true, "", false);
     TestFramework::RegisterCase("CudaPng_OpaqueModeMatchesDetection", CheckOpaqueMode, true, "", false);
     TestFramework::RegisterCase("CudaPng_ShapesAnd16BitPixels", CheckShapes, true, "", false);
     TestFramework::RegisterCase(

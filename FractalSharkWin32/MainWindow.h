@@ -20,7 +20,6 @@ namespace Platform {
 class JobObject;
 } // namespace Platform
 
-enum FractalPaletteType : size_t;
 enum class CompressToDisk;
 enum class ImaginaSettings;
 

@@ -1,4 +1,5 @@
 #pragma once
+#include "PaletteGeneration.h"
 #include <memory>
 
 #include "PerturbationResultsHelpers.h"
@@ -11,10 +12,6 @@ template <typename IterType, class T, class SubType, PerturbExtras PExtras> clas
 
 struct Color32 {
     uint32_t r, g, b;
-};
-
-struct Color16 {
-    uint16_t r, g, b, a;
 };
 
 } // namespace FractalShark
@@ -71,7 +68,7 @@ struct Palette {
 
     const Color16 *cached_hostPalInterleaved;
     uint64_t cached_paletteGeneration;
-    uint64_t m_PaletteRotation{};
+    PaletteMapping Mapping{};
     uint64_t m_MaxPossibleIterations{};
 };
 

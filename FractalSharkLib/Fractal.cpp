@@ -247,11 +247,6 @@ Fractal::Initialize(int width, int height, void *nativeWindow, bool UseSensoCurs
         m_NativeWindow = nullptr;
     }
 
-    srand((unsigned int)time(nullptr));
-
-    // Initialize the palette
-    m_Palette.InitializeAllPalettes();
-
     // This one needs to be done before setting up the view.
     if (setupThread.joinable()) {
         setupThread.join();
@@ -259,8 +254,35 @@ Fractal::Initialize(int width, int height, void *nativeWindow, bool UseSensoCurs
 
     InitialDefaultViewAndSettings(width, height);
 
-    // Allocate the iterations array.
-    InitializeMemory();
+    // ResetDimensions has already allocated storage for a sized window.
+    // Headless callers can defer sizing until after construction.
+    if (m_ItersMemoryStorage.empty())
+        InitializeMemory();
+
+    // Prepare GUI workers before the splash closes. Palette data belongs to
+    // the first actual draw and is independent of these per-worker buffers.
+    if (m_NativeWindow && !m_BypassGpu && !RequiresUseLocalColor() && m_CurIters.m_Width &&
+        m_CurIters.m_Height) {
+        const auto prepare = [&]<typename T>(GPURenderer &renderer) {
+            return renderer.InitializeWorkspace<T>(static_cast<uint32_t>(m_CurIters.m_Width),
+                                                   static_cast<uint32_t>(m_CurIters.m_Height),
+                                                   static_cast<uint32_t>(m_CurIters.m_Antialiasing),
+                                                   true);
+        };
+        for (auto &renderer : m_Renderers) {
+            const auto error = m_CurIters.GetIterType() == IterTypeEnum::Bits32
+                                   ? prepare.operator()<uint32_t>(renderer)
+                                   : prepare.operator()<uint64_t>(renderer);
+            const auto result = error ? error : renderer.SyncComputeStream();
+            if (result) {
+                FractalShark::Log::LogLine(__FILE__, __LINE__)
+                    << "CUDA workspace initialization failed, using CPU rendering. "
+                    << GPURenderer::ConvertErrorToString(result);
+                m_BypassGpu = true;
+                break;
+            }
+        }
+    }
 
     m_SavePool = std::make_unique<FractalSaveThreadPool>(
         std::thread::hardware_concurrency(), [] { return FractalShark::Platform::GetMemoryLoad(); });
@@ -318,10 +340,9 @@ Fractal::InitializeGPUMemory(RendererIndex idx, bool expectedReuse, ItersMemoryC
         res = renderer.InitializeMemory<uint32_t>((uint32_t)itersMemory.m_Width,
                                                   (uint32_t)itersMemory.m_Height,
                                                   (uint32_t)itersMemory.m_Antialiasing,
-                                                  m_Palette.GetCurrentPalInterleaved(),
-                                                  m_Palette.GetCurrentNumColors(),
+                                                  m_Palette.GetSource(),
                                                   m_Palette.GetAuxDepth(),
-                                                  m_Palette.GetPaletteRotation(),
+                                                  m_Palette.GetMapping(),
                                                   GetMaxIterations<uint32_t>(),
                                                   m_Palette.GetPaletteGeneration(),
                                                   expectedReuse);
@@ -329,10 +350,9 @@ Fractal::InitializeGPUMemory(RendererIndex idx, bool expectedReuse, ItersMemoryC
         res = renderer.InitializeMemory<uint64_t>((uint32_t)itersMemory.m_Width,
                                                   (uint32_t)itersMemory.m_Height,
                                                   (uint32_t)itersMemory.m_Antialiasing,
-                                                  m_Palette.GetCurrentPalInterleaved(),
-                                                  m_Palette.GetCurrentNumColors(),
+                                                  m_Palette.GetSource(),
                                                   m_Palette.GetAuxDepth(),
-                                                  m_Palette.GetPaletteRotation(),
+                                                  m_Palette.GetMapping(),
                                                   GetMaxIterations<uint64_t>(),
                                                   m_Palette.GetPaletteGeneration(),
                                                   expectedReuse);
@@ -1221,7 +1241,7 @@ Fractal::QueueRenderedPng(std::unique_ptr<RenderPngWork> request, ItersMemoryCon
             iterations,
             false,
             request->NumIterations,
-            request->PaletteRotation,
+            request->Mapping,
             request->PaletteDepth,
             request->MaxIterations,
             std::move(request->Palette),
@@ -3361,22 +3381,8 @@ Fractal::MakeSaveSnapshot(PngParallelSave::Type type,
                           PngParallelSave::ReturnIterationsFunction recycle)
 {
     std::vector<Color16> palette;
-    if (type == PngParallelSave::Type::PngImg &&
-        m_Palette.GetPaletteType() == FractalPaletteType::Basic) {
-        // The PNG encoders both index a table after rotation and shifting.
-        // Basic wraps its grayscale product at 16 bits, so one full period
-        // reproduces that calculation for either counter width.
-        constexpr uint32_t grayLevels = 1u << 16;
-        const auto factor = limit && limit <= grayLevels ? grayLevels / limit : 1;
-        palette.reserve(grayLevels);
-        for (uint32_t i = 0; i < grayLevels; ++i) {
-            const auto gray = static_cast<uint16_t>(i * factor);
-            palette.push_back({gray, gray, gray, 0});
-        }
-    } else if (type == PngParallelSave::Type::PngImg) {
-        palette =
-            m_Palette.GetPalInterleaved(m_Palette.GetPaletteType())[m_Palette.GetPaletteDepthIndex()];
-    }
+    if (type == PngParallelSave::Type::PngImg)
+        palette = m_Palette.GetSnapshotColors(limit);
     const auto maximum = iterations.GetIterType() == IterTypeEnum::Bits32 ? GetMaxIterations<uint32_t>()
                                                                           : GetMaxIterations<uint64_t>();
     return std::make_unique<PngParallelSave>(type,
@@ -3386,7 +3392,7 @@ Fractal::MakeSaveSnapshot(PngParallelSave::Type type,
                                              iterations,
                                              copy,
                                              limit,
-                                             m_Palette.GetPaletteRotation(),
+                                             m_Palette.GetMapping(),
                                              static_cast<uint32_t>(m_Palette.GetAuxDepth()),
                                              maximum,
                                              std::move(palette),
@@ -3671,6 +3677,7 @@ RenderFacts
 Fractal::CaptureRenderFacts(const PointZoomBBConverter &ptz, RenderAlgorithm algorithm) const
 {
     RenderFacts facts;
+    facts.PaletteRotation = m_Palette.GetPaletteRotation();
     facts.Algorithm = algorithm;
     facts.IterType = GetIterType();
     facts.AutoPixels = m_RenderAlgorithm.Algorithm == RenderAlgorithmEnum::AUTO;

@@ -518,7 +518,7 @@ CheckWorkspaceReuseAndFailureRecovery()
                                            fractal.GetPalette().GetCurrentPalInterleaved(),
                                            fractal.GetPalette().GetCurrentNumColors(),
                                            0,
-                                           0,
+                                           PaletteMapping{},
                                            static_cast<uint64_t>(INT64_MAX - 1),
                                            bytes),
                   0u);
@@ -596,37 +596,39 @@ CheckTypedSaturationAndValidation()
                     iterations.SetItersArrayValSlow(x, y, (x + y) % 5);
                 }
             }
-            const auto cpuPath = directory.File(L"saturation-cpu.png");
-            const auto gpuPath = directory.File(L"saturation-gpu.png");
-            PngParallelSave cpu(PngParallelSave::Type::PngImg,
-                                PngParallelSave::EncoderBackend::Cpu,
-                                cpuPath.wstring(),
-                                SaveOverwritePolicy::ReplaceExisting,
-                                iterations,
-                                true,
-                                4,
-                                UINT64_MAX,
-                                1,
-                                100,
-                                palette,
-                                pool,
-                                {});
-            PngParallelSave gpu(PngParallelSave::Type::PngImg,
-                                PngParallelSave::EncoderBackend::Gpu,
-                                gpuPath.wstring(),
-                                SaveOverwritePolicy::ReplaceExisting,
-                                iterations,
-                                true,
-                                4,
-                                UINT64_MAX,
-                                1,
-                                100,
-                                palette,
-                                pool,
-                                {});
-            ASSERT_TRUE(cpu.Run().Succeeded());
-            ASSERT_TRUE(gpu.Run().Succeeded());
-            ASSERT_TRUE(DecodeSavedPng(cpuPath, 3, 5) == DecodeSavedPng(gpuPath, 3, 5));
+            for (const auto mapping : {PaletteMapping{UINT64_MAX}, PaletteMapping{2, 1, 3}}) {
+                const auto cpuPath = directory.File(L"saturation-cpu.png");
+                const auto gpuPath = directory.File(L"saturation-gpu.png");
+                PngParallelSave cpu(PngParallelSave::Type::PngImg,
+                                    PngParallelSave::EncoderBackend::Cpu,
+                                    cpuPath.wstring(),
+                                    SaveOverwritePolicy::ReplaceExisting,
+                                    iterations,
+                                    true,
+                                    4,
+                                    mapping,
+                                    1,
+                                    100,
+                                    palette,
+                                    pool,
+                                    {});
+                PngParallelSave gpu(PngParallelSave::Type::PngImg,
+                                    PngParallelSave::EncoderBackend::Gpu,
+                                    gpuPath.wstring(),
+                                    SaveOverwritePolicy::ReplaceExisting,
+                                    iterations,
+                                    true,
+                                    4,
+                                    mapping,
+                                    1,
+                                    100,
+                                    palette,
+                                    pool,
+                                    {});
+                ASSERT_TRUE(cpu.Run().Succeeded());
+                ASSERT_TRUE(gpu.Run().Succeeded());
+                ASSERT_TRUE(DecodeSavedPng(cpuPath, 3, 5) == DecodeSavedPng(gpuPath, 3, 5));
+            }
         }
     }
     for (auto backend : {PngParallelSave::EncoderBackend::Cpu, PngParallelSave::EncoderBackend::Gpu}) {
@@ -647,7 +649,7 @@ CheckTypedSaturationAndValidation()
                                  iterations,
                                  false,
                                  4,
-                                 0,
+                                 PaletteMapping{0},
                                  1,
                                  100,
                                  palette,

@@ -364,8 +364,9 @@ private:
         std::string extension,
         std::vector<FractalShark::Linux::ImGuiOverlay::FileDialogFilter> filters);
     void SaveLocation(bool scaleToMaximum);
-    void RequestMovieCli(std::string configuration, std::filesystem::path configurationPath);
-    void FinishMovieExport(std::string configuration,
+    void RequestMovieCli(FractalShark::MovieConfiguration configuration,
+                         std::filesystem::path configurationPath);
+    void FinishMovieExport(FractalShark::MovieConfiguration configuration,
                            std::filesystem::path configurationPath,
                            std::filesystem::path cli);
     void DoSaveRefOrbit(FractalShark::CompressToDisk compression);
@@ -1220,7 +1221,7 @@ void
 LinuxMainWindow::OnExportZoomMovie()
 {
     RequireUiState(fractal && overlay, "Exporting a zoom movie command");
-    std::string configuration = FractalShark::CaptureMovieConfiguration(*fractal);
+    FractalShark::MovieConfiguration configuration = FractalShark::CaptureMovieConfiguration(*fractal);
     RequestSaveFile("Exporting a zoom movie command",
                     "Name new movie job (name.ini creates name.movie/movie.ini)",
                     FractalShark::MakeTimestampedOutputStem() + ".ini",
@@ -1233,7 +1234,8 @@ LinuxMainWindow::OnExportZoomMovie()
 }
 
 void
-LinuxMainWindow::RequestMovieCli(std::string configuration, std::filesystem::path configurationPath)
+LinuxMainWindow::RequestMovieCli(FractalShark::MovieConfiguration configuration,
+                                 std::filesystem::path configurationPath)
 {
     const auto cli = FractalShark::FindMovieCliExecutable(FractalShark::Platform::ExecutablePath(),
                                                           FractalShark::MovieCommandShell::Posix);
@@ -1253,7 +1255,7 @@ LinuxMainWindow::RequestMovieCli(std::string configuration, std::filesystem::pat
 }
 
 void
-LinuxMainWindow::FinishMovieExport(std::string configuration,
+LinuxMainWindow::FinishMovieExport(FractalShark::MovieConfiguration configuration,
                                    std::filesystem::path configurationPath,
                                    std::filesystem::path cli)
 {

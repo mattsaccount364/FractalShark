@@ -1,17 +1,16 @@
 #include "stdafx.h"
-#include "Environment.h"
 #include "Exceptions.h"
 #include "FractalPalette.h"
-#include <span>
+#include "ItersMemoryContainer.h"
 
 #include <algorithm>
 #include <array>
 #include <charconv>
 #include <filesystem>
 #include <fstream>
+#include <random>
 #include <sstream>
 #include <string>
-#include <thread>
 #include <vector>
 
 namespace FractalShark {
@@ -85,126 +84,24 @@ InterpolateCustomPaletteColor(const Color16 &first,
 } // namespace
 
 FractalPalette::FractalPalette()
-    : m_WhichPalette{FractalPaletteType::Default}, m_PaletteRotate{0},
-      m_PaletteDepthIndex{static_cast<int>(DefaultPaletteDepthIndex)}, m_PaletteAuxDepth{0}
 {
+    SetDefaults();
+    CreateNewRandomPalette();
 }
 
 void
 FractalPalette::SetDefaults()
 {
-    m_PaletteRotate = 0;
+    m_Mapping = {};
     m_PaletteDepthIndex = static_cast<int>(DefaultPaletteDepthIndex);
     m_PaletteAuxDepth = 0;
     m_WhichPalette = FractalPaletteType::Default;
 }
 
 void
-FractalPalette::InitializeAllPalettes()
-{
-    // Each endpoint contributes exactly one transition. Patriotic starts with an
-    // extra white sample. Keep the original integer truncation and channel order.
-    constexpr int full = 65535;
-    struct Endpoint {
-        int Red, Green, Blue;
-    };
-    constexpr Endpoint standard[] = {{full, 0, 0},
-                                     {full, full, 0},
-                                     {0, full, 0},
-                                     {0, full, full},
-                                     {0, 0, full},
-                                     {full, 0, full},
-                                     {0, 0, 0}};
-    constexpr Endpoint summer[] = {{full, 0, 0},
-                                   {0, full / 2, 0},
-                                   {full, full, 0},
-                                   {full, full, full},
-                                   {full / 2, full / 2, full},
-                                   {full, full * 2 / 3, 0},
-                                   {0, 0, 0}};
-    constexpr auto expand = [](int component) {
-        return static_cast<int>((static_cast<double>(component) / 255) * full);
-    };
-    constexpr Endpoint patriotic[] = {{expand(0xB3), expand(0x19), expand(0x42)},
-                                      {expand(0x0A), expand(0x31), expand(0x61)},
-                                      {full, full, full}};
-
-    for (auto &counts : m_PalIters)
-        counts.resize(NumBitDepths);
-    {
-        std::vector<std::jthread> threads;
-        threads.reserve(3 * NumBitDepths);
-        auto launch =
-            [&](FractalPaletteType type, std::span<const Endpoint> endpoints, const wchar_t *name) {
-                for (size_t index = 0; index < NumBitDepths; ++index) {
-                    threads.emplace_back([this, type, index, endpoints, name] {
-                        FractalShark::Platform::SetCurrentThreadName(name);
-                        const int length = 1 << PaletteDepths[index];
-                        auto &colors = m_PalInterleaved[type][index];
-                        const bool startsWhite = type == FractalPaletteType::Patriotic;
-                        colors.reserve(colors.size() + endpoints.size() * length + startsWhite);
-                        if (startsWhite)
-                            colors.push_back({full, full, full, 0});
-                        for (const auto &color : endpoints)
-                            PalTransition(type, index, length, color.Red, color.Green, color.Blue);
-                        m_PalIters[type][index] = static_cast<uint32_t>(colors.size());
-                    });
-                }
-            };
-        launch(FractalPaletteType::Default, standard, L"Fractal::DefaultPaletteGen");
-        launch(FractalPaletteType::Patriotic, patriotic, L"Fractal::PatrioticPaletteGen");
-        launch(FractalPaletteType::Summer, summer, L"Fractal::SummerPaletteGen");
-    } // Join before random generation and before the endpoint storage goes out of scope.
-
-    // Set up random palette.
-    CreateNewRandomPalette();
-}
-
-//////////////////////////////////////////////////////////////////////////////
-
-// Given an empty array, a range of indexes to iterate over, and a start number
-// and end number, this function will smoothly transition from val1 to val2
-// over the indexes specified.
-// length must be > 0
-// total_length = number of elements in pal.
-// e.g. unsigned char pal[256];
-//   total_length == 256
-// Transitions to the color specified.
-// Allows for nice smooth palettes.
-// length must be > 0
-void
-FractalPalette::PalTransition(size_t WhichPalette, size_t PaletteIndex, int length, int r, int g, int b)
-{
-    int curR, curG, curB;
-    auto &pal = m_PalInterleaved[WhichPalette][PaletteIndex];
-    if (!pal.empty()) {
-        curR = pal.back().r;
-        curG = pal.back().g;
-        curB = pal.back().b;
-    } else {
-        curR = 0;
-        curG = 0;
-        curB = 0;
-    }
-
-    double deltaR = (double)(r - curR) / length;
-    double deltaG = (double)(g - curG) / length;
-    double deltaB = (double)(b - curB) / length;
-
-    for (int i = 0; i < length; i++) {
-        Color16 c;
-        c.r = static_cast<uint16_t>(curR + deltaR * (i + 1));
-        c.g = static_cast<uint16_t>(curG + deltaG * (i + 1));
-        c.b = static_cast<uint16_t>(curB + deltaB * (i + 1));
-        c.a = 0;
-        pal.push_back(c);
-    }
-}
-
-void
 FractalPalette::UsePaletteType(FractalPaletteType type)
 {
-    if (type == FractalPaletteType::Custom && !m_HasCustomPalette) {
+    if (type == FractalPaletteType::Custom && !HasCustomPalette()) {
         throw FractalSharkSeriousException("No custom palette has been loaded");
     }
 
@@ -220,7 +117,7 @@ FractalPalette::GetPaletteType() const
 bool
 FractalPalette::HasCustomPalette() const
 {
-    return m_HasCustomPalette;
+    return !m_CustomSource.empty();
 }
 
 void
@@ -273,35 +170,7 @@ FractalPalette::LoadCustomPalette(const std::filesystem::path &path)
         ThrowCustomPaletteError(path, 0, "contains no RGB entries");
     }
 
-    std::array<std::vector<Color16>, NumBitDepths> generatedPalettes;
-    std::array<uint32_t, NumBitDepths> generatedCounts;
-    for (size_t paletteIndex = 0; paletteIndex < NumBitDepths; ++paletteIndex) {
-        const size_t targetCount = size_t{1} << PaletteDepths[paletteIndex];
-        auto &target = generatedPalettes[paletteIndex];
-        target.reserve(targetCount);
-
-        if (sourceColors.size() == targetCount) {
-            target = sourceColors;
-        } else {
-            for (size_t targetIndex = 0; targetIndex < targetCount; ++targetIndex) {
-                const uint64_t sourcePosition = static_cast<uint64_t>(targetIndex) * sourceColors.size();
-                const size_t sourceIndex = static_cast<size_t>(sourcePosition / targetCount);
-                const uint64_t fraction = sourcePosition % targetCount;
-                const Color16 &first = sourceColors[sourceIndex];
-                const Color16 &second = sourceColors[(sourceIndex + 1) % sourceColors.size()];
-                target.push_back(InterpolateCustomPaletteColor(first, second, fraction, targetCount));
-            }
-        }
-
-        generatedCounts[paletteIndex] = static_cast<uint32_t>(target.size());
-    }
-
-    for (size_t paletteIndex = 0; paletteIndex < NumBitDepths; ++paletteIndex) {
-        m_PalInterleaved[FractalPaletteType::Custom][paletteIndex] =
-            std::move(generatedPalettes[paletteIndex]);
-    }
-    m_PalIters[FractalPaletteType::Custom].assign(generatedCounts.begin(), generatedCounts.end());
-    m_HasCustomPalette = true;
+    m_CustomSource = std::move(sourceColors);
     ++m_PaletteGeneration;
 }
 
@@ -374,120 +243,43 @@ FractalPalette::GetPaletteDepth() const
 void
 FractalPalette::ResetPaletteRotation()
 {
-    m_PaletteRotate = 0;
+    m_Mapping.Rotation = 0;
 }
 
 void
 FractalPalette::RotatePalette(int delta, IterTypeFull maxIters)
 {
-    m_PaletteRotate += delta;
-    if (m_PaletteRotate >= maxIters) {
-        m_PaletteRotate = 0;
+    m_Mapping.Rotation += delta;
+    if (m_Mapping.Rotation >= maxIters) {
+        m_Mapping.Rotation = 0;
     }
 }
 
 void
 FractalPalette::CreateNewRandomPalette()
 {
-    size_t rtime = __rdtsc();
+    std::mt19937 generator(std::random_device{}());
+    constexpr unsigned levels = 5;
+    std::uniform_int_distribution<unsigned> level(0, levels - 1);
+    auto channel = [&] { return static_cast<uint16_t>(level(generator) * (65535 / (levels - 1))); };
+    // Select endpoints once so all depths sample the same cyclic gradient.
+    RandomStops stops{};
+    for (size_t i = 1; i + 1 < stops.size(); ++i)
+        stops[i] = {channel(), channel(), channel(), 0};
+    SetRandomStops(stops);
+}
 
-    auto genNextColor = [](int m) -> int {
-        const int max_val = 65535 / (m - 1);
-        auto val = (rand() % m) * max_val;
-        return val;
-    };
-
-    auto RandomPaletteGen = [&](size_t PaletteIndex, size_t Depth) {
-        FractalShark::Platform::SetCurrentThreadName(L"Random Palette Gen");
-        int depth_total = (int)(1 << Depth);
-
-        srand((unsigned int)rtime);
-
-        // Force a reallocation to trigger re-initialization in the GPU
-        std::vector<Color16>{}.swap(m_PalInterleaved[FractalPaletteType::Random][PaletteIndex]);
-
-        const int m = 5;
-        auto firstR = genNextColor(m);
-        auto firstG = genNextColor(m);
-        auto firstB = genNextColor(m);
-        PalTransition(FractalPaletteType::Random, PaletteIndex, depth_total, firstR, firstG, firstB);
-        PalTransition(FractalPaletteType::Random,
-                      PaletteIndex,
-                      depth_total,
-                      genNextColor(m),
-                      genNextColor(m),
-                      genNextColor(m));
-        PalTransition(FractalPaletteType::Random,
-                      PaletteIndex,
-                      depth_total,
-                      genNextColor(m),
-                      genNextColor(m),
-                      genNextColor(m));
-        PalTransition(FractalPaletteType::Random,
-                      PaletteIndex,
-                      depth_total,
-                      genNextColor(m),
-                      genNextColor(m),
-                      genNextColor(m));
-        PalTransition(FractalPaletteType::Random,
-                      PaletteIndex,
-                      depth_total,
-                      genNextColor(m),
-                      genNextColor(m),
-                      genNextColor(m));
-        PalTransition(FractalPaletteType::Random,
-                      PaletteIndex,
-                      depth_total,
-                      genNextColor(m),
-                      genNextColor(m),
-                      genNextColor(m));
-        PalTransition(FractalPaletteType::Random,
-                      PaletteIndex,
-                      depth_total,
-                      genNextColor(m),
-                      genNextColor(m),
-                      genNextColor(m));
-        PalTransition(FractalPaletteType::Random,
-                      PaletteIndex,
-                      depth_total,
-                      genNextColor(m),
-                      genNextColor(m),
-                      genNextColor(m));
-        PalTransition(FractalPaletteType::Random,
-                      PaletteIndex,
-                      depth_total,
-                      genNextColor(m),
-                      genNextColor(m),
-                      genNextColor(m));
-        PalTransition(FractalPaletteType::Random,
-                      PaletteIndex,
-                      depth_total,
-                      genNextColor(m),
-                      genNextColor(m),
-                      genNextColor(m));
-        PalTransition(FractalPaletteType::Random, PaletteIndex, depth_total, 0, 0, 0);
-
-        m_PalIters[FractalPaletteType::Random][PaletteIndex] =
-            (uint32_t)m_PalInterleaved[FractalPaletteType::Random][PaletteIndex].size();
-    };
-
-    std::vector<std::thread> threads;
-    threads.reserve(NumBitDepths);
-    for (size_t paletteIndex = 0; paletteIndex < NumBitDepths; ++paletteIndex) {
-        threads.emplace_back(RandomPaletteGen, paletteIndex, PaletteDepths[paletteIndex]);
-    }
-
-    for (auto &it : threads) {
-        it.join();
-    }
-
+void
+FractalPalette::SetRandomStops(const RandomStops &stops)
+{
+    m_RandomStops = stops;
     ++m_PaletteGeneration;
 }
 
 IterTypeFull
 FractalPalette::GetPaletteRotation() const
 {
-    return m_PaletteRotate;
+    return m_Mapping.Rotation;
 }
 
 int
@@ -502,34 +294,98 @@ FractalPalette::GetAuxDepth() const
     return m_PaletteAuxDepth;
 }
 
-const Color16 *
-FractalPalette::GetCurrentPalInterleaved() const
+PaletteSource
+FractalPalette::GetSource() const
 {
-    return m_PalInterleaved[m_WhichPalette][m_PaletteDepthIndex].data();
+    const auto depth = GetPaletteDepth();
+    if (m_WhichPalette == FractalPaletteType::Random)
+        return {m_RandomStops.data(),
+                static_cast<uint32_t>(m_RandomStops.size() - 1) << depth,
+                depth,
+                false};
+    if (m_WhichPalette == FractalPaletteType::Custom)
+        return {GetHostColors().data(), 1u << depth};
+    return BuiltinPalette(m_WhichPalette, depth);
 }
 
-uint32_t
-FractalPalette::GetCurrentNumColors() const
+const std::vector<Color16> &
+FractalPalette::GetHostColors() const
 {
-    return m_PalIters[m_WhichPalette][m_PaletteDepthIndex];
+    std::lock_guard lock(m_CacheMutex);
+    const auto depth = GetPaletteDepth();
+    if (m_CachedType == m_WhichPalette && m_CachedDepth == depth &&
+        m_CachedGeneration == m_PaletteGeneration)
+        return m_HostColors;
+    if (m_WhichPalette == FractalPaletteType::Custom) {
+        // The last source entry blends back to the first. Multiply before
+        // dividing so a map of arbitrary length keeps its exact RGB8 samples.
+        const size_t count = size_t{1} << depth;
+        std::vector<Color16> colors(count);
+        for (size_t i = 0; i < count; ++i) {
+            const uint64_t position = i * m_CustomSource.size();
+            const auto index = position / count;
+            colors[i] =
+                InterpolateCustomPaletteColor(m_CustomSource[index],
+                                              m_CustomSource[(index + 1) % m_CustomSource.size()],
+                                              position % count,
+                                              count);
+        }
+        m_HostColors = std::move(colors);
+    } else {
+        m_HostColors = GeneratePaletteCpu(GetSource());
+    }
+    m_CachedType = m_WhichPalette;
+    m_CachedDepth = depth;
+    m_CachedGeneration = m_PaletteGeneration;
+    return m_HostColors;
 }
 
-uint64_t
-FractalPalette::GetPaletteGeneration() const
+std::vector<Color16>
+FractalPalette::GetSnapshotColors(IterTypeFull limit) const
 {
-    return m_PaletteGeneration;
+    if (m_WhichPalette != FractalPaletteType::Basic)
+        return GetHostColors();
+    // The file encoders consume tables. One complete period reproduces the
+    // live grayscale product including its wrap at 16 bits.
+    constexpr uint32_t levels = 1u << 16;
+    const auto factor = !m_Mapping.Fitted() && limit && limit <= levels ? levels / limit : 1;
+    std::vector<Color16> result(levels);
+    for (uint32_t i = 0; i < levels; ++i) {
+        const auto gray = static_cast<uint16_t>(i * factor);
+        result[i] = {gray, gray, gray, 0};
+    }
+    return result;
 }
 
-const std::vector<Color16> *
-FractalPalette::GetPalInterleaved(size_t whichPalette) const
+void
+FractalPalette::Fit(const ItersMemoryContainer &iters, IterTypeFull limit)
 {
-    return m_PalInterleaved[whichPalette];
-}
-
-const std::vector<uint32_t> &
-FractalPalette::GetPalIters(size_t whichPalette) const
-{
-    return m_PalIters[whichPalette];
+    auto fit = [&]<typename T>() {
+        // Select actual sample ranks, including AA but excluding row padding
+        // and interior points. Never permute the retained iteration buffer.
+        std::vector<T> escaped;
+        const auto counts = iters.GetIters<T>();
+        for (size_t y = 0; y < iters.m_Height; ++y)
+            for (size_t x = 0; x < iters.m_Width; ++x)
+                if (counts[y * iters.m_RoundedWidth + x] < limit)
+                    escaped.push_back(counts[y * iters.m_RoundedWidth + x]);
+        if (escaped.empty())
+            return;
+        const auto trim = escaped.size() / 100;
+        const auto lower = escaped.begin() + trim;
+        const auto upper = escaped.end() - 1 - trim;
+        std::nth_element(escaped.begin(), lower, escaped.end());
+        const auto low = *lower;
+        std::nth_element(lower, upper, escaped.end());
+        if (low < *upper) {
+            m_Mapping.Low = low;
+            m_Mapping.High = *upper;
+        }
+    };
+    if (iters.GetIterType() == IterTypeEnum::Bits32)
+        fit.operator()<uint32_t>();
+    else
+        fit.operator()<uint64_t>();
 }
 
 } // namespace FractalShark

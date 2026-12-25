@@ -87,6 +87,7 @@ public:
     void OnLoadRefOrbitImagMax() override;
     void OnLoadRefOrbitImagMaxSaved() override;
     void OnLoadCustomPalette() override;
+    void OnCustomFormula() override;
 
     // Tests / Benchmarks
 

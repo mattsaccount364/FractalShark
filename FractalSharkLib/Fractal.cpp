@@ -7,6 +7,7 @@
 #include "AbortMonitor.h"
 #include "CalcContext.h"
 #include "ConsoleLog.h"
+#include "CustomFormula.h"
 #include "Environment.h"
 #include "Fractal.h"
 #include "RefOrbitBackendPolicy.h"
@@ -1002,9 +1003,40 @@ Fractal::AlgorithmForView(const PointZoomBBConverter &view) const
     return GetRenderAlgorithmTupleEntry(ResolveAutoRenderAlgorithm(view.GetZoomFactor(), !m_BypassGpu));
 }
 
+void
+Fractal::InstallFormula(std::unique_ptr<Formula::Kernel> kernel)
+{
+    if (!kernel || m_BypassGpu)
+        throw FractalSharkSeriousException("Custom formulas require an active GPU");
+    const auto algorithm =
+        kernel->UsesDouble() ? RenderAlgorithmEnum::Gpu1x64Custom : RenderAlgorithmEnum::Gpu1x32Custom;
+    m_Formula = std::move(kernel);
+    if (!SetRenderAlgorithm(GetRenderAlgorithmTupleEntry(algorithm)))
+        throw FractalSharkSeriousException("Cannot activate custom formula");
+    ForceRecalc();
+}
+
+RenderJobHandle
+Fractal::EnqueueFormula(std::unique_ptr<Formula::Kernel> kernel)
+{
+    // Exclusive jobs wait for the preceding streams to finish before
+    // destroying the old library. Navigation cannot supersede an edit.
+    return m_RenderPool->EnqueueIfChanged(
+        "apply custom formula",
+        [kernel = std::move(kernel)](Fractal &target) mutable {
+            target.InstallFormula(std::move(kernel));
+            return true;
+        },
+        true);
+}
+
 bool
 Fractal::SetRenderAlgorithm(RenderAlgorithm alg)
 {
+    if (IsCustomFormula(alg.Algorithm) &&
+        (m_BypassGpu || !m_Formula ||
+         m_Formula->UsesDouble() != (alg.Algorithm == RenderAlgorithmEnum::Gpu1x64Custom)))
+        return false;
     bool ret = true;
     if (m_BypassGpu) {
         FractalShark::Log::LogLine(__FILE__, __LINE__)
@@ -1404,6 +1436,7 @@ Fractal::CalcFractalTypedIter(RendererIndex idx, bool drawFractal, CalcContext &
         case RenderAlgorithmEnum::Cpu64PerturbedBLAHDR:
             CalcCpuPerturbationFractalBLA<IterType, HDRFloat<double>, double>(ctx);
             break;
+        case RenderAlgorithmEnum::Gpu1x64Custom:
         case RenderAlgorithmEnum::Gpu1x64:
             CalcGpuFractal<IterType, double>(idx, drawFractal, ctx);
             break;
@@ -1413,6 +1446,7 @@ Fractal::CalcFractalTypedIter(RendererIndex idx, bool drawFractal, CalcContext &
         case RenderAlgorithmEnum::Gpu4x64:
             CalcGpuFractal<IterType, MattQDbldbl>(idx, drawFractal, ctx);
             break;
+        case RenderAlgorithmEnum::Gpu1x32Custom:
         case RenderAlgorithmEnum::Gpu1x32:
             CalcGpuFractal<IterType, float>(idx, drawFractal, ctx);
             break;
@@ -2163,13 +2197,17 @@ Fractal::CalcGpuFractal(RendererIndex idx, [[maybe_unused]] bool drawFractal, Ca
     auto &renderer = GetRenderer(idx);
     if (!ctx.Export)
         m_BenchmarkData.m_PerPixel.StartTimer();
-    err = renderer.Render(AlgorithmForView(ctx.Ptz),
-                          cx2,
-                          cy2,
-                          dx2,
-                          dy2,
-                          GetNumIterations<IterType>(),
-                          m_IterationPrecision);
+    const auto algorithm = AlgorithmForView(ctx.Ptz);
+    const auto limit = GetNumIterations<IterType>();
+    if constexpr (std::is_same_v<T, float> || std::is_same_v<T, double>) {
+        if (IsCustomFormula(algorithm.Algorithm)) {
+            err = renderer.RenderFormula(*m_Formula, cx2, cy2, dx2, dy2, limit);
+        } else {
+            err = renderer.Render(algorithm, cx2, cy2, dx2, dy2, limit, m_IterationPrecision);
+        }
+    } else {
+        err = renderer.Render(algorithm, cx2, cy2, dx2, dy2, limit, m_IterationPrecision);
+    }
 
     if (err) {
         ctx.Failed = true;

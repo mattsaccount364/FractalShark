@@ -579,6 +579,7 @@ ImGuiOverlay::RenderFrame()
 
     RenderInfoModal();
     RenderFileDialog();
+    RenderFormula();
     RenderPickDialog();
     RenderEnterLocationDialog();
     RenderReferencePrecisionDialog();
@@ -882,6 +883,83 @@ pickDone:
 }
 
 void
+ImGuiOverlay::RequestFormula(Formula::Editor draft, std::function<void(Formula::Editor)> apply)
+{
+    m_FormulaDraft = std::move(draft);
+    m_ApplyFormula = std::move(apply);
+    m_FormulaError.clear();
+    m_OpenFormula = true;
+}
+
+void
+ImGuiOverlay::RenderFormula()
+{
+    if (!m_OpenFormula)
+        return;
+    auto &draft = m_FormulaDraft;
+    const auto load = [this](const std::filesystem::path &path) {
+        try {
+            m_FormulaDraft.Source = Formula::ReadFileText(path);
+            m_FormulaDraft.Path = path;
+            m_FormulaError.clear();
+        } catch (const std::exception &error) {
+            m_FormulaError = error.what();
+        }
+    };
+    ImGui::SetNextWindowSize(ImVec2(680, 510), ImGuiCond_FirstUseEver);
+    if (ImGui::Begin("Custom Formula", &m_OpenFormula)) {
+        ImGui::SetNextItemWidth(155);
+        if (ImGui::BeginCombo("##examples", "Examples...")) {
+            size_t index = 0;
+            for (const auto &example : Formula::Examples()) {
+                if (ImGui::Selectable(example.Name.data())) {
+                    draft.Source = Formula::ExampleText(index);
+                    draft.Path.clear();
+                    m_FormulaError.clear();
+                }
+                ++index;
+            }
+            ImGui::EndCombo();
+        }
+        ImGui::SameLine();
+        if (ImGui::Button("Load..."))
+            RequestFileDialog("Load Formula",
+                              FileDialogMode::Open,
+                              "",
+                              {{"Formula (*.txt)", ".txt"}, {"All files", ""}},
+                              load);
+        ImGui::SameLine();
+        ImGui::BeginDisabled(draft.Path.empty());
+        if (ImGui::Button("Reload"))
+            load(draft.Path);
+        ImGui::EndDisabled();
+        ImGui::SameLine();
+        ImGui::Checkbox("Double precision (FP64)", &draft.UseDouble);
+        // ImGui owns the editing buffer while focused. Strip spare capacity
+        // before parsing so the formula always has the same length as on disk.
+        draft.Source.resize(Formula::MaxSourceBytes + 1, '\0');
+        ImGui::InputTextMultiline("##formula",
+                                  draft.Source.data(),
+                                  draft.Source.size(),
+                                  ImVec2(-1, -3 * ImGui::GetFrameHeightWithSpacing()));
+        draft.Source.resize(std::char_traits<char>::length(draft.Source.c_str()));
+        if (ImGui::Button("Apply")) {
+            try {
+                m_ApplyFormula(draft);
+                m_OpenFormula = false;
+            } catch (const std::exception &error) {
+                m_FormulaError = error.what();
+            }
+        }
+        ImGui::SameLine();
+        if (ImGui::Button("Cancel"))
+            m_OpenFormula = false;
+        ImGui::TextWrapped("%s", m_FormulaError.c_str());
+    }
+    ImGui::End();
+}
+
+void
 ImGuiOverlay::RenderEnterLocationDialog()
 {
     if (locDlgRequested_) {
@@ -1062,9 +1140,10 @@ ImGuiOverlay::WantsTick() const
     }
     // The X event loop otherwise sleeps until render-pool work arrives.  Keep presentation ticking
     // while an overlay can animate, consume input, or transition a queued request into an open popup.
-    return inputPending_ || dragRectActive_ || contextMenuRequested_ || infoModalRequested_ ||
-           infoModalOpen_ || fileDlgRequested_ || fileDlgOpen_ || pickDlgRequested_ || pickDlgOpen_ ||
-           locDlgRequested_ || locDlgOpen_ || m_ReferencePrecisionRequested || m_ReferencePrecisionOpen;
+    return m_OpenFormula || inputPending_ || dragRectActive_ || contextMenuRequested_ ||
+           infoModalRequested_ || infoModalOpen_ || fileDlgRequested_ || fileDlgOpen_ ||
+           pickDlgRequested_ || pickDlgOpen_ || locDlgRequested_ || locDlgOpen_ ||
+           m_ReferencePrecisionRequested || m_ReferencePrecisionOpen;
 }
 
 } // namespace FractalShark::Linux

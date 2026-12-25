@@ -37,6 +37,10 @@ FeatureFinderOrchestrator::TryFindPeriodicPointIterType(size_t scrnX,
                                                         size_t scrnY,
                                                         FeatureFinderMode mode)
 {
+    // A queued search can execute after the user has installed a formula.
+    // Its derivative and period are not described by the Mandelbrot backends.
+    if (IsCustomFormula(m_Fractal.GetRenderAlgorithm().Algorithm))
+        return;
     // Each group preserves the existing Direct scalar. PT and LA promote it to
     // the matching HDR type in TryFindPeriodicPointTemplate.
     switch (m_Fractal.GetRenderAlgorithm().Algorithm) {

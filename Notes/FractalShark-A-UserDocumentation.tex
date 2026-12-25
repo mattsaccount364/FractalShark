@@ -448,6 +448,7 @@ A red star identifies a separate calculation such as a high-resolution export.
             \end{itemize}
 
           \item \emph{1x32 GPU} (radio)
+          \item \emph{Custom Formula\ldots} opens the editor described in \cref{sec:custom-formulas}.
           \item \emph{2x32 GPU} (radio)
           \item \emph{4x32 GPU} (radio)
           \item \emph{1x64 GPU} (radio)
@@ -817,6 +818,73 @@ A red star identifies a separate calculation such as a high-resolution export.
   artifacts.}
   \label{fig:auto-renderer-artifact}
 \end{figure}
+
+\subsubsection{Custom GPU formulas}
+\label{sec:custom-formulas}
+
+To explore a recurrence at low zoom, open \emph{Choose Render Algorithm},
+\emph{Low-Zoom Depth}, \emph{Custom Formula\ldots}. The editor starts with
+the Mandelbrot recurrence from \cref{sec:real-form}. Select an example to
+replace the draft with a commented formula, or use \emph{Load} and
+\emph{Reload} to read a text file of up to 16~KiB. Choose \emph{Apply} to
+compile and render. An invalid draft leaves the previous formula active.
+Choose a built-in algorithm to return to ordinary rendering.
+
+The shortest Mandelbrot formula is a single expression.
+\begin{lstlisting}
+z^2 + c
+\end{lstlisting}
+The longer form below expands the same operation into the two real
+updates in \eqref{eq:direct-x} and \eqref{eq:direct-y}.
+\begin{lstlisting}
+; Initialize once per pixel
+z = 0:
+x = real(z), y = imag(z)
+z = (x*x - y*y, 2*x*y) + c
+|z| < 4
+\end{lstlisting}
+The colon ends the optional initialization. The initial value of \(z\)
+defaults to zero. Both \code{pixel} and \code{c} denote the complex pixel
+coordinate. The read-only variable \code{n} counts completed steps, starting
+at zero. Each line or comma separates statements. Assignments take effect
+in order, so a temporary variable can retain the previous value of \(z\).
+Initialize a complex temporary with \code{(0,0)}. A semicolon or two
+slashes start a comment extending to the end of the line.
+
+The last comparison means \emph{continue} and runs after each step.
+The default comparison keeps iterating while the squared magnitude
+\(\lvert z\rvert^2\) is below four. The vertical bars in the source
+denote that squared magnitude. Use \code{cabs(z)} for the magnitude and
+\code{abs(z)} to take the absolute value of each component separately.
+A nonfinite component of \(z\) or the iteration limit also ends the loop.
+The count includes the last step. The renderer always tests each step,
+independently of the low-zoom iteration precision setting.
+
+For example, the following formula chooses one of two updates according
+to the sign of the real component.
+\begin{lstlisting}
+z = pixel:
+if (real(z) >= 0)
+    z = (z - 1)*c
+else
+    z = (z + 1)*c
+endif
+|z| <= 4
+\end{lstlisting}
+Use \code{elseif} for additional cases. Declare a variable before the
+conditional if later statements need its value. The editor's comments
+list the operators and functions. Complex powers require integer literals
+from \(-64\) to \(64\). Complex square roots use the principal branch.
+Trigonometric functions take real arguments in radians.
+
+The NVIDIA driver compiles the generated PTX on demand. The default
+uses single precision. Select \emph{Double precision (FP64)} for a wider
+range and finer coordinate spacing. Both modes use round-to-nearest
+arithmetic. Transcendental functions are approximations. Double-precision
+trigonometric reduction is limited to arguments of magnitude at most
+\(2^{48}\) radians. Boundary pixels can differ from built-in algorithms.
+Custom formulas use direct iteration, so deep zooms eventually map
+adjacent pixels to the same coordinate.
 
 \subsubsection{Recalculation Commands}
 \label{subsec:recalculation-commands}
@@ -1207,6 +1275,13 @@ API names differ from the descriptive labels in the graphical menu.
     \code{Gpu1x32PerturbedLAv3}, \code{CpuHigh}).  Run \code{-{}-list-render-algorithms} to see all
     valid names.
 
+  \item[\code{-{}-formula FILE}]
+    Supply a plain text formula for one standalone GPU render as described in
+    \cref{sec:custom-formulas}. Choose \code{Gpu1x32Custom} for single precision
+    or \code{Gpu1x64Custom} for double precision.
+\begin{lstlisting}
+FractalSharkCli --builtin-view 0 --render-algorithm Gpu1x64Custom --formula julia.txt --out julia.png
+\end{lstlisting}
   \item[\code{-{}-iterations N}]
     Override the iteration count.  If omitted, the view source's
     default is used.

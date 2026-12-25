@@ -3,6 +3,7 @@
 #include "LinuxMainWindow.h"
 #include "CommandCatalog.h"
 #include "ConsoleLog.h"
+#include "CustomFormula.h"
 #include "DesktopIntegration.h"
 #include "Environment.h"
 #include "Exceptions.h"
@@ -333,6 +334,7 @@ struct LinuxMainWindow : FractalShark::PortableCommandHandlers {
     void OnLoadRefOrbitImagMax() override;
     void OnLoadRefOrbitImagMaxSaved() override;
     void OnLoadCustomPalette() override;
+    void OnCustomFormula() override;
 
 private:
     void Destroy() noexcept;
@@ -1395,6 +1397,14 @@ LinuxMainWindow::OnLoadLocation()
             }
             locations[index].Enqueue(*fractal);
         });
+}
+
+void
+LinuxMainWindow::OnCustomFormula()
+{
+    RequireUiState(fractal && overlay, "Editing a custom formula");
+    overlay->RequestFormula(m_FormulaEditor,
+                            [this](Formula::Editor draft) { ApplyFormula(std::move(draft)); });
 }
 
 void

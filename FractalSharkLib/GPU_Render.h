@@ -21,7 +21,10 @@ template <typename I, class T, PerturbExtras Extras> class BLAS;
 
 namespace FractalShark {
 class NvencMovieEncoder;
+namespace Formula {
+class Kernel;
 }
+} // namespace FractalShark
 
 // This is the main class that does the rendering on the GPU
 namespace FractalShark {
@@ -36,6 +39,9 @@ public:
     ~GPURenderer();
 
     static uint32_t TestCudaIsWorking();
+
+    template <typename IterType, class T>
+    uint32_t RenderFormula(const Formula::Kernel &kernel, T cx, T cy, T dx, T dy, IterType limit);
 
     template <typename IterType, class T>
     uint32_t Render(RenderAlgorithm algorithm,

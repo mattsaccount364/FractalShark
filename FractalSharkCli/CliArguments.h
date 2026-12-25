@@ -39,6 +39,7 @@ struct CliArgs {
     GpuMode GpuRuntimeMode = GpuMode::Auto;
 
     std::string RenderAlgorithm;
+    std::string FormulaFile;
     std::string PerturbationAlg; // empty => unspecified
     bool ClearReferenceOrbits = false;
     std::string PaletteMapFile;

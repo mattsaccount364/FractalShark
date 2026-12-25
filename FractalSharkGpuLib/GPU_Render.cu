@@ -7,6 +7,8 @@
 #include <stdio.h>
 
 #include "BLAS.h"
+#include "CustomFormula.h"
+#include "Exceptions.h"
 #include "GPU_Render.h"
 #include "LAstep.h"
 #include "NvencMovieEncoder.h"
@@ -31,6 +33,7 @@
 #include <limits>
 #include <stdint.h>
 #include <type_traits>
+#include <vector>
 
 namespace FractalShark {
 
@@ -120,6 +123,85 @@ ConvertLocToIndex(size_t X, size_t Y, size_t OriginalWidth)
 #include "ReductionKernels.cuh"
 
 namespace FractalShark {
+
+namespace Formula {
+struct Kernel::Library {
+#if CUDART_VERSION >= 12080
+    cudaLibrary_t Handle{};
+    cudaKernel_t Narrow{};
+    cudaKernel_t Wide{};
+    ~Library()
+    {
+        if (Handle)
+            cudaLibraryUnload(Handle);
+    }
+#endif
+};
+
+Kernel::Kernel(const std::string &ptx, bool useDouble)
+    : m_UsesDouble(useDouble), m_Library(std::make_unique<Library>())
+{
+#if CUDART_VERSION >= 12080
+    const auto check = [](cudaError_t result) {
+        if (result != cudaSuccess)
+            throw FractalSharkSeriousException(std::string("Formula JIT failed: ") +
+                                               cudaGetErrorString(result));
+    };
+    check(cudaSetDevice(0));
+    check(
+        cudaLibraryLoadData(&m_Library->Handle, ptx.c_str(), nullptr, nullptr, 0, nullptr, nullptr, 0));
+    check(cudaLibraryGetKernel(&m_Library->Narrow, m_Library->Handle, "formula32"));
+    check(cudaLibraryGetKernel(&m_Library->Wide, m_Library->Handle, "formula64"));
+    // Force lazy JIT before committing an edit. A rejected program cannot
+    // displace the renderer's current working formula.
+    cudaFuncAttributes attributes{};
+    check(cudaFuncGetAttributes(&attributes, Entry(false)));
+    check(cudaFuncGetAttributes(&attributes, Entry(true)));
+#else
+    throw FractalSharkSeriousException("Custom formulas require a build with CUDA 12.8 or newer");
+#endif
+}
+
+Kernel::~Kernel() = default;
+
+const void *
+Kernel::Entry(bool wide) const
+{
+#if CUDART_VERSION >= 12080
+    return wide ? m_Library->Wide : m_Library->Narrow;
+#else
+    return nullptr;
+#endif
+}
+} // namespace Formula
+
+template <typename IterType, class T>
+uint32_t
+GPURenderer::RenderFormula(const Formula::Kernel &kernel, T cx, T cy, T dx, T dy, IterType limit)
+{
+    if (!MemoryInitialized() || kernel.UsesDouble() != std::is_same_v<T, double> ||
+        sizeof(IterType) != m_IterTypeSize)
+        return cudaErrorInvalidValue;
+    // Arguments are copied during launch. Keep the pitch in samples, as in
+    // ConvertLocToIndex, and include any supersampling in the logical extents.
+    uint32_t pitch = w_block * NB_THREADS_W;
+    std::vector<void *> args{&OutputIterMatrix, &m_Width, &m_Height, &pitch, &cx, &cy, &dx, &dy, &limit};
+    return cudaLaunchKernel(kernel.Entry(sizeof(IterType) == sizeof(uint64_t)),
+                            dim3(w_block, h_block),
+                            dim3(NB_THREADS_W, NB_THREADS_H),
+                            args.data(),
+                            0,
+                            m_ComputeStream);
+}
+
+template uint32_t GPURenderer::RenderFormula(
+    const Formula::Kernel &, float, float, float, float, uint32_t);
+template uint32_t GPURenderer::RenderFormula(
+    const Formula::Kernel &, double, double, double, double, uint32_t);
+template uint32_t GPURenderer::RenderFormula(
+    const Formula::Kernel &, float, float, float, float, uint64_t);
+template uint32_t GPURenderer::RenderFormula(
+    const Formula::Kernel &, double, double, double, double, uint64_t);
 
 GPURenderer::GPURenderer() { ClearLocals(); }
 

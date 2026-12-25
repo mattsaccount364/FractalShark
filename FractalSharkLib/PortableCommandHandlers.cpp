@@ -120,6 +120,8 @@ EffectOf(FractalCommand command) noexcept
         case FractalCommand::PerturbClearHigh:
         case FractalCommand::PerturbationLoad:
             return CommandEffect::Redraw;
+        case FractalCommand::CustomFormula:
+            return CommandEffect::Render;
         case FractalCommand::ShowMandelbrotIterations:
         case FractalCommand::PaletteType0:
         case FractalCommand::PaletteType1:
@@ -751,6 +753,9 @@ PortableCommandHandlers::ExecuteCommand(FractalCommand cmd)
         case FractalCommand::LoadCustomPalette:
             OnLoadCustomPalette();
             return;
+        case FractalCommand::CustomFormula:
+            OnCustomFormula();
+            return;
         case FractalCommand::Palette5:
             OnPalette5();
             return;
@@ -860,6 +865,16 @@ PortableCommandHandlers::ExecuteCommand(FractalCommand cmd)
 }
 
 // ---- Algorithm selection --------------------------------------------------
+void
+PortableCommandHandlers::ApplyFormula(Formula::Editor draft)
+{
+    // Validate both generated entry points before moving library ownership
+    // to the render queue. A failed edit leaves the previous draft active.
+    auto kernel = Formula::Compile(draft.Source, draft.UseDouble);
+    GetFractal().EnqueueFormula(std::move(kernel));
+    m_FormulaEditor = std::move(draft);
+}
+
 void
 PortableCommandHandlers::OnSetAlgorithm(FractalShark::RenderAlgorithmEnum alg)
 {

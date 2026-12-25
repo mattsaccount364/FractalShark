@@ -23,6 +23,8 @@ target_sources(FractalSharkLib PRIVATE
     FeatureFinderOrchestrator.cpp
     FeatureSummary.cpp
     Fractal.cpp
+    CustomFormula.cpp
+    CustomFormula.h
     FractalSaveThreadPool.cpp
     FractalPalette.cpp
     PaletteGeneration.h

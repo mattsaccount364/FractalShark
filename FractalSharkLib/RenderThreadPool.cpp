@@ -1136,7 +1136,7 @@ RenderThreadPool::EnqueueRepaintToggle()
 
 RenderJobHandle
 RenderThreadPool::EnqueueIfChanged(std::string_view name,
-                                   std::function<bool(Fractal &)> command,
+                                   std::move_only_function<bool(Fractal &)> command,
                                    bool resetStopBeforeRender)
 {
     RenderWorkItem item{};

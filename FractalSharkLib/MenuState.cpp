@@ -45,8 +45,23 @@ MenuState::CommandEnabled(uint32_t command) const noexcept
 {
     const bool orbitView = m_Fractal.OrbitViewRequested();
     switch (static_cast<FractalCommand>(command)) {
+        // Periodic-point search is derived specifically for z^2+c. Movie
+        // configurations and saved reference orbits also have no formula payload.
+        case FractalCommand::FeatureFinderDirect:
+        case FractalCommand::FeatureFinderPt:
+        case FractalCommand::FeatureFinderLa:
+        case FractalCommand::FeatureFinderDirectScan:
+        case FractalCommand::FeatureFinderPtScan:
+        case FractalCommand::FeatureFinderLaScan:
+        case FractalCommand::FeatureFinderZoom:
+        case FractalCommand::FeatureFinderResume:
+        case FractalCommand::AutoZoomFeatureWithCheckpointSave:
+        case FractalCommand::AutoZoomFeatureWithoutCheckpointSave:
+        case FractalCommand::ExportZoomMovie:
+            return !orbitView && !IsCustomFormula(m_Fractal.GetRenderAlgorithm().Algorithm);
         case FractalCommand::ShowReferenceOrbit:
-            return !orbitView && m_Fractal.CanShowReferenceOrbit();
+            return !orbitView && m_Fractal.CanShowReferenceOrbit() &&
+                   !IsCustomFormula(m_Fractal.GetRenderAlgorithm().Algorithm);
         case FractalCommand::ShowMandelbrotIterations:
             return orbitView;
         case FractalCommand::CurPos:
@@ -170,6 +185,8 @@ MenuState::GetRadioSelection(RadioGroup group) const
 
         case RG::RenderAlgorithm: {
             const auto renderAlgorithm = m_Fractal.GetRenderAlgorithm();
+            if (IsCustomFormula(renderAlgorithm.Algorithm))
+                return IdmFromCommand(FractalCommand::CustomFormula);
             const int command = FindCommandForAlgorithm(renderAlgorithm.Algorithm);
             return command >= 0 ? static_cast<uint32_t>(command) : 0;
         }

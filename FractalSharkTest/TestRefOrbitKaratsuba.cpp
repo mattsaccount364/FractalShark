@@ -492,6 +492,10 @@ protected:
     {
     }
     void
+    OnCustomFormula() override
+    {
+    }
+    void
     OnLoadCustomPalette() override
     {
     }

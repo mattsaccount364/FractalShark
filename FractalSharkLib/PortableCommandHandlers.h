@@ -12,6 +12,7 @@
 #include <string_view>
 
 #include "CommandCatalog.h"
+#include "CustomFormula.h"
 
 namespace FractalShark {
 
@@ -76,6 +77,10 @@ protected:
     virtual void OnLoadRefOrbitImagMax() = 0;
     virtual void OnLoadRefOrbitImagMaxSaved() = 0;
     virtual void OnLoadCustomPalette() = 0;
+    virtual void OnCustomFormula() = 0;
+
+    Formula::Editor m_FormulaEditor;
+    void ApplyFormula(Formula::Editor draft);
 
 private:
     void OnSetAlgorithm(FractalShark::RenderAlgorithmEnum alg);

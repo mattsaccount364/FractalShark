@@ -11,6 +11,8 @@
     {RenderAlgorithmEnum::Cpu32PerturbedRCBLAV2HDR, {0}, {}, false},
     {RenderAlgorithmEnum::Cpu64PerturbedRCBLAV2HDR, {0}, {}, false},
     {RenderAlgorithmEnum::Gpu1x32, {0}, {0}, false},
+    {RenderAlgorithmEnum::Gpu1x32Custom, {0}, {}, false},
+    {RenderAlgorithmEnum::Gpu1x64Custom, {0}, {}, false},
     {RenderAlgorithmEnum::Gpu2x32, {0}, {0}, false},
     {RenderAlgorithmEnum::Gpu4x32, {0}, {}, false},
     {RenderAlgorithmEnum::Gpu1x64, {0}, {0}, false},

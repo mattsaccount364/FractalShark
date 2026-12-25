@@ -266,6 +266,7 @@ enum class FractalCommand : uint32_t {
     IterationPrecision2x = 41202,
     IterationPrecision1x = 41203,
 
+    CustomFormula = 41217,
     AlgGpu1x32 = 41210,    // IDM_ALG_GPU_1_32
     AlgGpu2x32 = 41211,    // IDM_ALG_GPU_2_32
     AlgGpu4x32 = 41212,    // IDM_ALG_GPU_4_32

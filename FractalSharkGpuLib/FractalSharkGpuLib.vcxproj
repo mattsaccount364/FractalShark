@@ -81,6 +81,7 @@
     <CudaCompile Include="NvencMovieEncoder.cu" />
   </ItemGroup>
   <ItemGroup>
+    <ClCompile Include="CustomFormulaPtx.cpp" />
     <ClCompile Include="Main.cpp" />
   </ItemGroup>
   <ItemGroup>

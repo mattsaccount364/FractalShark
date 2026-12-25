@@ -25,6 +25,7 @@
     <ClInclude Include="FeatureFinderMode.h" />
     <ClInclude Include="FeatureSummary.h" />
     <ClInclude Include="Fractal.h" />
+    <ClInclude Include="CustomFormula.h" />
     <ClInclude Include="CpuRenderTrace.h" />
     <ClInclude Include="FractalSaveThreadPool.h" />
 
@@ -108,6 +109,7 @@
     <ClCompile Include="FeatureFinderOrchestrator.cpp" />
     <ClCompile Include="FeatureSummary.cpp" />
     <ClCompile Include="Fractal.cpp" />
+    <ClCompile Include="CustomFormula.cpp" />
     <ClCompile Include="FractalSaveThreadPool.cpp" />
     <ClCompile Include="RenderThreadPool.cpp" />
     <ClCompile Include="OrbitProgress.cpp" />

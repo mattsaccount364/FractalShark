@@ -44,6 +44,7 @@ struct RenderRequest {
     uint64_t CommitCapBytes = UINT64_MAX;
 
     RenderAlgorithm Algorithm; // mandatory
+    std::filesystem::path FormulaFile;
     std::optional<RefOrbitCalc::PerturbationAlg> Perturbation;
 
     // Discard cached references for this render; later requests may reuse the new orbits.

@@ -34,6 +34,11 @@ BuildRenderRequest(const CliArgs &args,
     req.Width = width;
     req.Height = height;
     req.CommitCapBytes = commitCapBytes;
+    if (IsCustomFormula(parsedAlg->Algorithm) != !args.FormulaFile.empty()) {
+        error = "Custom algorithms require --formula for a single render";
+        return 2;
+    }
+    req.FormulaFile = args.FormulaFile;
     req.Algorithm = *parsedAlg;
     req.Iterations = args.Iterations;
     req.Antialiasing = args.Antialiasing;

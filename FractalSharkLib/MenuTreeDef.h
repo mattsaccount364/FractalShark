@@ -285,6 +285,10 @@ static const ::FractalShark::Node menu[] = {
                       ::FractalShark::FractalCommand::AlgGpu1x32,
                       ::FractalShark::RadioGroup::RenderAlgorithm,
                       ::FractalShark::Rule::EnableIfGpuActive),
+                  ::FractalShark::Radio(L"Custom Formula...",
+                                        ::FractalShark::FractalCommand::CustomFormula,
+                                        ::FractalShark::RadioGroup::RenderAlgorithm,
+                                        ::FractalShark::Rule::EnableIfGpuActive),
                   ::FractalShark::Radio(
                       L"2x32 GPU",
                       ::FractalShark::FractalCommand::AlgGpu2x32,

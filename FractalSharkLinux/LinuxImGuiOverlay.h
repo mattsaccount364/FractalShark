@@ -22,6 +22,7 @@
 
 #pragma once
 
+#include "CustomFormula.h"
 #include <X11/Xlib.h>
 
 struct ImGuiContext;
@@ -76,6 +77,7 @@ public:
     // Open the context menu at the given client coordinate on the next
     // RenderFrame() call.  Commands are dispatched through PortableCommandHandlers.
     void RequestContextMenu(int x, int y);
+    void RequestFormula(Formula::Editor draft, std::function<void(Formula::Editor)> apply);
 
     enum class FileDialogMode {
         Open,
@@ -146,6 +148,11 @@ private:
     void RenderFileDialog();
     void RenderPickDialog();
     void RenderEnterLocationDialog();
+    void RenderFormula();
+    Formula::Editor m_FormulaDraft;
+    std::function<void(Formula::Editor)> m_ApplyFormula;
+    std::string m_FormulaError;
+    bool m_OpenFormula{};
     void RenderReferencePrecisionDialog();
     void RenderContextMenu();
     void RenderDragRect();

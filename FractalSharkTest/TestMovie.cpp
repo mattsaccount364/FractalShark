@@ -129,7 +129,9 @@ TEST(MovieExport_CapturesViewAndPalette)
     ASSERT_EQ(config.Values.at("video-vbv-initial-ms"), "100");
     ASSERT_EQ(config.VideoOutput, std::filesystem::canonical(output.JobDirectory) / "movie.ts");
     for (const auto &algorithm : RenderAlgorithms) {
-        if (FractalShark::IsCliRenderAlgorithm(algorithm)) {
+        if (IsCustomFormula(algorithm.Algorithm)) {
+            ASSERT_FALSE(configuration.Ini.contains(algorithm.AlgorithmStr));
+        } else if (FractalShark::IsCliRenderAlgorithm(algorithm)) {
             ASSERT_TRUE(configuration.Ini.contains(std::string("# render-algorithm=") +
                                                    algorithm.AlgorithmStr + '\n'));
         }

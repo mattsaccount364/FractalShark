@@ -1,4 +1,5 @@
 #include "stdafx.h"
+#include "CustomFormula.h"
 
 #include "RenderToPng.h"
 
@@ -94,7 +95,12 @@ RenderToPng(const RenderRequest &req,
         fractal.ResetDimensions(SIZE_MAX, SIZE_MAX, req.Antialiasing);
     }
 
-    if (!fractal.SetRenderAlgorithm(req.Algorithm)) {
+    if (IsCustomFormula(req.Algorithm.Algorithm)) {
+        if (req.FormulaFile.empty() || fractal.GpuBypassed())
+            return fail("Custom rendering requires a formula file and an active NVIDIA GPU", 2);
+        fractal.InstallFormula(Formula::Compile(Formula::ReadFileText(req.FormulaFile),
+                                                req.Algorithm == RenderAlgorithmEnum::Gpu1x64Custom));
+    } else if (!fractal.SetRenderAlgorithm(req.Algorithm)) {
         std::ostringstream message;
         message << "RenderToPng: SetRenderAlgorithm failed for "
                 << (req.Algorithm.AlgorithmStr ? req.Algorithm.AlgorithmStr : "<null>");

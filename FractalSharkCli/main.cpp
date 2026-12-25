@@ -188,7 +188,10 @@ RunServer(const CliArgs &serverArgs)
                     response.Status = 2;
                 } else {
                     std::string validationError;
-                    if (!ValidateRenderArgs(requestArgs, validationError, false)) {
+                    if (!requestArgs.FormulaFile.empty()) {
+                        requestError << "error: --formula is only supported in standalone renders\n";
+                        response.Status = 2;
+                    } else if (!ValidateRenderArgs(requestArgs, validationError, false)) {
                         requestError << "error: " << validationError << "\n";
                         response.Status = 2;
                     } else if (requestArgs.GpuRuntimeMode == GpuMode::Disabled) {
@@ -258,9 +261,10 @@ RunCli(int argc, char *argv[])
         if (args.Mode != CliMode::SingleShot || args.BatchSet || args.Shutdown ||
             !args.Endpoint.empty() || args.Source != ViewSource::None || args.WidthSet ||
             args.HeightSet || args.Iterations != 0 || args.Antialiasing != 0 ||
-            !args.RenderAlgorithm.empty() || !args.PerturbationAlg.empty() || !args.OutFile.empty() ||
-            args.Console || args.Color || args.ClearReferenceOrbits || !args.PaletteMapFile.empty() ||
-            args.PaletteDepth || args.LocationIndex != SIZE_MAX || args.Quiet) {
+            !args.FormulaFile.empty() || !args.RenderAlgorithm.empty() ||
+            !args.PerturbationAlg.empty() || !args.OutFile.empty() || args.Console || args.Color ||
+            args.ClearReferenceOrbits || !args.PaletteMapFile.empty() || args.PaletteDepth ||
+            args.LocationIndex != SIZE_MAX || args.Quiet) {
             FractalShark::Log::Write(
                 "Movie mode is standalone; put render settings in --movie-config", __FILE__, __LINE__);
             return 2;

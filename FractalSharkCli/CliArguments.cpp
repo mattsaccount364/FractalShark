@@ -93,23 +93,25 @@ PrintUsage()
            "  --render-algorithm NAME\n"
            "                    Required per-pixel algorithm; valid case-sensitive names:\n";
     PrintRenderAlgorithms("                      ");
-    std::cout << "                    AutoSelect chooses the per-pixel algorithm automatically\n"
-                 "  --iterations N    Maximum iterations: integer 1-18446744073709551615\n"
-                 "                    Omit to use the view's iteration count\n"
-                 "  --antialiasing N  Supersampling factor per dimension: 1, 2, 3, or 4\n"
-                 "                    These give 1, 4, 9, or 16 samples per pixel\n"
-                 "                    Integers up to 4294967295 are accepted; values above 4\n"
-                 "                    are capped at 4, except 4294967295 retains the current factor\n"
-                 "                    Omit to use the view's antialiasing factor\n"
-                 "  --commit-cap-bytes N\n"
-                 "                    Reference memory commit cap: integer 0-18446744073709551615\n"
-                 "                    Default: 18446744073709551615 (unlimited)\n"
-                 "                    For --connect requests, set this on --server instead\n"
-                 "  --no-gpu          Disable CUDA (single-shot or server startup option)\n"
-                 "\n"
-                 "Reference orbits:\n"
-                 "  --perturbation-alg NAME\n"
-                 "                    Select reference generation; valid case-sensitive names:\n";
+    std::cout
+        << "                    AutoSelect chooses the per-pixel algorithm automatically\n"
+           "  --formula FILE    Required with Gpu1x32Custom or Gpu1x64Custom (single render only)\n"
+           "  --iterations N    Maximum iterations: integer 1-18446744073709551615\n"
+           "                    Omit to use the view's iteration count\n"
+           "  --antialiasing N  Supersampling factor per dimension: 1, 2, 3, or 4\n"
+           "                    These give 1, 4, 9, or 16 samples per pixel\n"
+           "                    Integers up to 4294967295 are accepted; values above 4\n"
+           "                    are capped at 4, except 4294967295 retains the current factor\n"
+           "                    Omit to use the view's antialiasing factor\n"
+           "  --commit-cap-bytes N\n"
+           "                    Reference memory commit cap: integer 0-18446744073709551615\n"
+           "                    Default: 18446744073709551615 (unlimited)\n"
+           "                    For --connect requests, set this on --server instead\n"
+           "  --no-gpu          Disable CUDA (single-shot or server startup option)\n"
+           "\n"
+           "Reference orbits:\n"
+           "  --perturbation-alg NAME\n"
+           "                    Select reference generation; valid case-sensitive names:\n";
     for (const auto &algorithm : FractalShark::RefOrbitBackendPolicy::Catalog()) {
         std::cout << "                      " << algorithm.Name << "\n";
     }
@@ -309,6 +311,11 @@ ParseArgs(int argc, char *argv[], CliArgs &a, std::ostream &errorOut)
             if (!v)
                 return false;
             a.RenderAlgorithm = v;
+        } else if (arg == "--formula") {
+            const auto *value = expectValue(i, "--formula");
+            if (!value || !*value)
+                return false;
+            a.FormulaFile = value;
         } else if (arg == "--out") {
             auto v = expectValue(i, "--out");
             if (!v)
@@ -482,7 +489,14 @@ ValidateRenderArgs(const CliArgs &args, std::string &error, bool fromClient)
         error = "--no-gpu is a server startup option; put it on --server";
         return false;
     }
-    if (!ParseRenderAlgorithm(args.RenderAlgorithm)) {
+    const auto selected = ParseRenderAlgorithm(args.RenderAlgorithm);
+    if (selected &&
+        (IsCustomFormula(selected->Algorithm) != !args.FormulaFile.empty() ||
+         (!args.FormulaFile.empty() && (fromClient || args.GpuRuntimeMode == GpuMode::Disabled)))) {
+        error = "Use --formula FILE with Gpu1x32Custom or Gpu1x64Custom for a single GPU render";
+        return false;
+    }
+    if (!selected) {
         error = "unknown render algorithm: " + args.RenderAlgorithm +
                 "\n(run --list-render-algorithms for valid names)";
         return false;
@@ -510,10 +524,11 @@ ValidateServerArgs(const CliArgs &args, std::string &error)
         error = "server --width and --height must be positive";
         return false;
     }
-    if (!args.RenderAlgorithm.empty() || args.Source != ViewSource::None || !args.OutFile.empty() ||
-        args.Console || args.Color || args.Iterations != 0 || args.Antialiasing != 0 ||
-        !args.PerturbationAlg.empty() || args.ClearReferenceOrbits || !args.PaletteMapFile.empty() ||
-        args.PaletteDepth.has_value() || args.LocationIndex != SIZE_MAX) {
+    if (!args.FormulaFile.empty() || !args.RenderAlgorithm.empty() || args.Source != ViewSource::None ||
+        !args.OutFile.empty() || args.Console || args.Color || args.Iterations != 0 ||
+        args.Antialiasing != 0 || !args.PerturbationAlg.empty() || args.ClearReferenceOrbits ||
+        !args.PaletteMapFile.empty() || args.PaletteDepth.has_value() ||
+        args.LocationIndex != SIZE_MAX) {
         error = "server accepts only --endpoint, --width, --height, --commit-cap-bytes, --no-gpu, and "
                 "--quiet";
         return false;
@@ -532,11 +547,11 @@ ValidateShutdownArgs(const CliArgs &args, std::string &error)
         error = "--no-gpu is a server startup option; put it on --server";
         return false;
     }
-    if (!args.RenderAlgorithm.empty() || args.Source != ViewSource::None || !args.OutFile.empty() ||
-        args.Console || args.Color || args.WidthSet || args.HeightSet || args.Iterations != 0 ||
-        args.Antialiasing != 0 || args.CommitCapBytes != UINT64_MAX || !args.PerturbationAlg.empty() ||
-        args.ClearReferenceOrbits || !args.PaletteMapFile.empty() || args.PaletteDepth.has_value() ||
-        args.LocationIndex != SIZE_MAX) {
+    if (!args.FormulaFile.empty() || !args.RenderAlgorithm.empty() || args.Source != ViewSource::None ||
+        !args.OutFile.empty() || args.Console || args.Color || args.WidthSet || args.HeightSet ||
+        args.Iterations != 0 || args.Antialiasing != 0 || args.CommitCapBytes != UINT64_MAX ||
+        !args.PerturbationAlg.empty() || args.ClearReferenceOrbits || !args.PaletteMapFile.empty() ||
+        args.PaletteDepth.has_value() || args.LocationIndex != SIZE_MAX) {
         error = "--shutdown cannot be combined with render arguments";
         return false;
     }
@@ -558,9 +573,9 @@ ValidateBatchArgs(const CliArgs &args, std::string &error)
         error = "--endpoint requires --connect";
         return false;
     }
-    if (!args.RenderAlgorithm.empty() || args.Source != ViewSource::None || !args.OutFile.empty() ||
-        args.Console || args.Color || args.WidthSet || args.HeightSet || args.Iterations != 0 ||
-        args.Antialiasing != 0 || args.CommitCapBytes != UINT64_MAX ||
+    if (!args.FormulaFile.empty() || !args.RenderAlgorithm.empty() || args.Source != ViewSource::None ||
+        !args.OutFile.empty() || args.Console || args.Color || args.WidthSet || args.HeightSet ||
+        args.Iterations != 0 || args.Antialiasing != 0 || args.CommitCapBytes != UINT64_MAX ||
         args.GpuRuntimeMode == GpuMode::Disabled || !args.PerturbationAlg.empty() ||
         !args.PaletteMapFile.empty() || args.PaletteDepth.has_value() ||
         args.LocationIndex != SIZE_MAX || args.Quiet) {

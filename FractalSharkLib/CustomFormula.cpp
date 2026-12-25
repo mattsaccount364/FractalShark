@@ -1,0 +1,491 @@
+#include "stdafx.h"
+#include "CustomFormula.h"
+#include "Exceptions.h"
+
+#include <algorithm>
+#include <charconv>
+#include <cmath>
+#include <fstream>
+#include <map>
+#include <numbers>
+#include <optional>
+#include <utility>
+
+namespace FractalShark::Formula {
+
+namespace {
+constexpr std::string_view Guide =
+    R"(; c or pixel = coordinate, z = current value, n = steps already taken
+; Before ':' runs once per pixel. Otherwise z starts at 0.
+; Write a step (even just z^2 + c). Last comparison means continue
+; after this step. Default is |z| < 4. Use commas or new lines.
+; |z| = squared magnitude, cabs(z) = magnitude, abs(z) folds both parts.
+; + - * / ^   pi e   (x,y)   real imag flip conj sqr sqrt pow
+; Complex powers take integer constants. Real functions (angles in radians)
+; sin cos tan exp exp2 log log2 log10 floor ceil round min max clamp
+; if (test) ... elseif (test) ... else ... endif   < <= > >= == != && || !
+; Use ; or // for comments. Try the Examples menu.
+
+)";
+constexpr Example Samples[] = {
+    {"Mandelbrot", "z = 0:\nz = z^2 + c\n|z| < 4"},
+    {"Julia", "z = pixel:\nz = z^2 + (-0.8, 0.156)"},
+    {"Burning Ship", "abs(z)^2 + c"},
+    {"Tricorn", "conj(z)^2 + c"},
+    {"Cubic", "pow(z, 3) + c"},
+    {"Buffalo", "abs(z^2) + c"},
+    {"Celtic", "w = z^2\nz = abs(real(w)) + flip(imag(w)) + c"},
+    {"Square root", "sqrt(z^4 + c)"},
+    {"Sine", "z = (sin(real(z)), sin(imag(z))) + c"},
+    {"Barnsley", "z = c:\nif (real(z) >= 0)\n  z = (z - 1)*c\nelse\n  z = (z + 1)*c\nendif\n|z| <= 4"},
+    {"Manowar", "z = pixel, z1 = pixel:\nt = z\nz = z*z + z1 + c\nz1 = t\n|z| <= 4"},
+    {"Newton", "z = pixel:\nw = z\nz = z - (z^3 - 1)/(3*z^2)\n|z - w| > 0.0000001"},
+    {"Blaschke Beast Julia", R"(; Blaschke Beast Julia (pauldelbrot, Fractal Forums Two)
+; Try changing r. The other parameters come from post #7.
+z = pixel, r = (0.2,0.25), s = -3
+b = (0.1,0.2), d = (-0.2,0.3)
+theta = pi*(sqrt(5)-1), a = (cos(theta),sin(theta)):
+w = z
+; f = num/den. Combine both reciprocals to avoid poles of f.
+num = a*z^2*(z-r)*(z-s)
+den = (1-r*z)*(1-s*z)
+t = num + b*den
+z = t/(den + d*t)
+; Continue until the orbit settles at a fixed point.
+|z-w| > 1e-8)"},
+};
+
+struct Token {
+    std::string Text;
+    size_t Offset;
+    std::optional<double> Number{};
+};
+
+[[noreturn]] void
+Fail(std::string_view source, size_t offset, std::string_view message)
+{
+    const auto before = source.substr(0, offset);
+    const auto line = 1 + std::count(before.begin(), before.end(), '\n');
+    const auto column = offset - before.rfind('\n');
+    throw FractalSharkSeriousException("Line " + std::to_string(line) + ", column " +
+                                       std::to_string(column) + " - " + std::string(message));
+}
+
+bool
+Letter(char c)
+{
+    return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_';
+}
+
+bool
+Digit(char c)
+{
+    return c >= '0' && c <= '9';
+}
+
+std::vector<Token>
+Lex(std::string_view src)
+{
+    std::vector<Token> tokens;
+    for (size_t at = 0; at < src.size();) {
+        const size_t start = at;
+        const char ch = src[at++];
+        if (ch == ' ' || ch == '\t' || ch == '\r')
+            continue;
+        if (ch == ';' || src.substr(start, 2) == "//") {
+            while (at < src.size() && src[at] != '\n')
+                ++at;
+            continue;
+        }
+        if (Letter(ch)) {
+            while (at < src.size() && (Letter(src[at]) || Digit(src[at])))
+                ++at;
+            std::string name{src.substr(start, at - start)};
+            for (char &c : name)
+                if (c >= 'A' && c <= 'Z')
+                    c = static_cast<char>(c + ('a' - 'A'));
+            tokens.push_back({std::move(name), start});
+        } else if (Digit(ch) || ch == '.') {
+            double number{};
+            const auto result = std::from_chars(src.data() + start, src.data() + src.size(), number);
+            if (result.ec != std::errc{} || !std::isfinite(number))
+                Fail(src, start, "Expected a finite number");
+            at = result.ptr - src.data();
+            tokens.push_back({"number", start, number});
+        } else {
+            const auto pair = src.substr(start, 2);
+            if (pair == "&&" || pair == "||" || pair == "<=" || pair == ">=" || pair == "==" ||
+                pair == "!=")
+                ++at;
+            else if (std::string_view{"\n,:()+-*/^=!<>|"}.find(ch) == std::string_view::npos)
+                Fail(src, start, "Unexpected character");
+            tokens.push_back({std::string(src.substr(start, at - start)), start});
+        }
+    }
+    tokens.push_back({"", src.size()});
+    return tokens;
+}
+
+Expression
+Literal(double value)
+{
+    return {"literal", Type::Real, {}, value};
+}
+
+// Bounded recursive descent. The expression tree is also the typed input to
+// code generation. A separate tree-depth bound covers long left-associative chains.
+constexpr size_t MaxDepth = 48;
+constexpr size_t MaxOperations = 512;
+constexpr size_t MaxSlots = 64;
+constexpr size_t MaxBranches = 16;
+
+class Parser {
+public:
+    explicit Parser(std::string_view source) : m_Source(source), m_Tokens(Lex(source)) {}
+
+    Program
+    Run()
+    {
+        if (std::any_of(
+                m_Tokens.begin(), m_Tokens.end(), [](const Token &t) { return t.Text == ":"; })) {
+            Statements(m_Program.Init, 0, false);
+            Require(":");
+        }
+        Statements(m_Program.Step, 0, true);
+        if (!Peek().Text.empty())
+            Error("Unexpected '" + Peek().Text + "'");
+        if (!m_HasStep)
+            Error("Assign z or write an iteration expression");
+        if (m_Program.Continue.Op.empty()) {
+            Expression norm{"norm", Type::Real, {{"slot", Type::ComplexNumber}}};
+            m_Program.Continue = {"<", Type::Predicate, {std::move(norm), Literal(4)}};
+        }
+        return std::move(m_Program);
+    }
+
+private:
+    std::string_view m_Source;
+    std::vector<Token> m_Tokens;
+    size_t m_Pos{};
+    size_t m_Operations{};
+    Program m_Program;
+    bool m_HasStep{};
+    std::map<std::string, size_t> m_Names{{"z", 0}};
+
+    const Token &
+    Peek() const
+    {
+        return m_Tokens[m_Pos];
+    }
+    [[noreturn]] void
+    Error(const std::string &why) const
+    {
+        Fail(m_Source, Peek().Offset, why);
+    }
+    bool
+    Eat(std::string_view token)
+    {
+        if (Peek().Text != token)
+            return false;
+        ++m_Pos;
+        return true;
+    }
+    void
+    Require(const std::string &token)
+    {
+        if (!Eat(token))
+            Error("Expected '" + token + "'");
+    }
+    void
+    Separate()
+    {
+        while (Eat("\n") || Eat(",")) {
+        }
+    }
+    bool
+    AtEnd() const
+    {
+        const auto &t = Peek().Text;
+        return t.empty() || t == ":" || t == "else" || t == "elseif" || t == "endif";
+    }
+
+    // Only names established on every path can be read afterwards. Reusing
+    // outer slots in either arm implements persistence without implicit zeroes.
+    Statement
+    Branch(size_t depth, bool step)
+    {
+        if (depth >= MaxBranches)
+            Error("Too many nested conditionals");
+        Require("(");
+        Statement branch{ParseValue(0, 0)};
+        if (branch.Value.Result != Type::Predicate)
+            Error("Expected an if comparison");
+        Require(")");
+        const auto before = m_Names;
+        Statements(branch.Then, depth + 1, step);
+        m_Names = before;
+        if (Eat("elseif")) {
+            branch.Else.push_back(Branch(depth + 1, step));
+        } else {
+            if (Eat("else"))
+                Statements(branch.Else, depth + 1, step);
+            Require("endif");
+        }
+        m_Names = before;
+        return branch;
+    }
+
+    void
+    Statements(std::vector<Statement> &out, size_t depth, bool step)
+    {
+        Separate();
+        while (!AtEnd()) {
+            if (++m_Operations > MaxOperations)
+                Error("Too many operations");
+            if (Eat("if")) {
+                out.push_back(Branch(depth, step));
+            } else {
+                std::string name = "z";
+                const bool assignment =
+                    Letter(Peek().Text.front()) && !Peek().Number && m_Tokens[m_Pos + 1].Text == "=";
+                if (assignment) {
+                    name = Peek().Text;
+                    if (name == "pixel" || name == "c" || name == "n" || name == "pi" || name == "e")
+                        Error("Cannot assign a built-in constant");
+                    m_Pos += 2;
+                }
+                auto value = ParseValue(0, 0);
+                if (value.Result == Type::Predicate) {
+                    if (assignment || !step || depth != 0)
+                        Error("Unexpected comparison");
+                    m_Program.Continue = std::move(value);
+                    Separate();
+                    if (!Peek().Text.empty())
+                        Error("Continue test must be last");
+                    return;
+                }
+                if (name == "z" && step)
+                    m_HasStep = true;
+                auto [it, added] = m_Names.emplace(name, m_Program.Slots.size());
+                if (added) {
+                    if (m_Program.Slots.size() >= MaxSlots)
+                        Error("Too many variables");
+                    m_Program.Slots.push_back(value.Result);
+                }
+                if (m_Program.Slots[it->second] == Type::Real && value.Result == Type::ComplexNumber)
+                    Error("Initialize a complex variable with (0,0)");
+                out.push_back({std::move(value), it->second});
+            }
+            if (!AtEnd() && Peek().Text != "\n" && Peek().Text != ",")
+                Error("Expected a new line or comma");
+            Separate();
+        }
+    }
+
+    static int
+    Priority(std::string_view op)
+    {
+        if (op == "||")
+            return 1;
+        if (op == "&&")
+            return 2;
+        if (op == "==" || op == "!=" || op == "<" || op == ">" || op == "<=" || op == ">=")
+            return 3;
+        if (op == "+" || op == "-")
+            return 4;
+        if (op == "*" || op == "/")
+            return 5;
+        if (op == "^")
+            return 7;
+        return -1;
+    }
+
+    Expression
+    ParseValue(int minimum, size_t depth)
+    {
+        if (++m_Operations > MaxOperations || depth >= MaxDepth)
+            Error("Expression too complex");
+        auto lhs = Atom(depth + 1);
+        while (Priority(Peek().Text) >= minimum) {
+            const auto op = m_Tokens[m_Pos++];
+            const int priority = Priority(op.Text);
+            auto rhs = ParseValue(priority + (op.Text == "^" ? 0 : 1), depth + 1);
+            std::vector<Expression> args;
+            args.push_back(std::move(lhs));
+            args.push_back(std::move(rhs));
+            lhs = Make(op, std::move(args));
+        }
+        return lhs;
+    }
+
+    Expression
+    Atom(size_t depth)
+    {
+        const auto token = Peek();
+        if (token.Text.empty())
+            Error("Expected expression");
+        ++m_Pos;
+        if (token.Number)
+            return Literal(*token.Number);
+        const auto &name = token.Text;
+        if (name == "+" || name == "-" || name == "!") {
+            auto arg = ParseValue(6, depth);
+            if ((arg.Result == Type::Predicate) != (name == "!"))
+                Fail(m_Source, token.Offset, "Invalid unary operand");
+            if (name == "+")
+                return arg;
+            if (arg.Op == "literal")
+                return Literal(-arg.Literal);
+            const auto level = arg.Depth + 1;
+            return {name == "-" ? "neg" : "!", arg.Result, {std::move(arg)}, 0, 0, level};
+        }
+        if (name == "|") {
+            auto arg = ParseValue(0, depth);
+            Require("|");
+            if (arg.Result == Type::Predicate)
+                Error("Expected numeric value");
+            return {"norm", Type::Real, {std::move(arg)}};
+        }
+        if (name == "(" || (Letter(name.front()) && Eat("("))) {
+            std::vector<Expression> args;
+            do {
+                if (args.size() == 3)
+                    Error("Too many function arguments");
+                args.push_back(ParseValue(0, depth));
+            } while (Eat(","));
+            Require(")");
+            if (name == "(" && args.size() == 1)
+                return std::move(args.front());
+            return Make(token, std::move(args));
+        }
+        if (name == "c" || name == "pixel")
+            return {"pixel", Type::ComplexNumber};
+        if (name == "n")
+            return {"index", Type::Real};
+        if (name == "pi")
+            return Literal(std::numbers::pi_v<double>);
+        if (name == "e")
+            return Literal(std::numbers::e_v<double>);
+        if (const auto it = m_Names.find(name); it != m_Names.end())
+            return {"slot", m_Program.Slots[it->second], {}, 0, it->second};
+        Fail(m_Source, token.Offset, "Unknown variable or missing expression: " + name);
+    }
+
+    Expression
+    Make(const Token &token, std::vector<Expression> args)
+    {
+        auto op = token.Text;
+        const auto invalid = [&](std::string_view message) {
+            Fail(m_Source, token.Offset, std::string(message) + " for '" + op + "'");
+        };
+        const int priority = Priority(op);
+        const bool logical = priority == 1 || priority == 2;
+        size_t level = 1;
+        bool complex = false;
+        for (const auto &arg : args) {
+            if ((arg.Result == Type::Predicate) != logical)
+                invalid("Unexpected argument type");
+            complex |= arg.Result == Type::ComplexNumber;
+            level = std::max(level, arg.Depth + 1);
+        }
+        if (level > MaxDepth)
+            invalid("Expression too deep");
+        const bool pair = op == "(" || op == "complex";
+        const bool power = op == "^" || op == "pow";
+        const size_t arity =
+            op == "clamp" ? 3 : (priority > 0 || pair || power || op == "min" || op == "max" ? 2 : 1);
+        if (args.size() != arity)
+            invalid("Wrong number of arguments");
+        Type type = complex ? Type::ComplexNumber : Type::Real;
+        if (logical || priority == 3) {
+            if (complex)
+                invalid("Compare real components or magnitudes");
+            type = Type::Predicate;
+        } else if (power) {
+            op = "pow";
+            if (complex && (args[1].Op != "literal" || std::trunc(args[1].Literal) != args[1].Literal ||
+                            std::abs(args[1].Literal) > 64))
+                invalid("Complex powers require an integer literal from -64 to 64");
+        } else if (pair) {
+            if (complex)
+                invalid("Expected two real components");
+            op = "pair";
+            type = Type::ComplexNumber;
+        } else if (op == "real" || op == "imag" || op == "cabs") {
+            type = Type::Real;
+        } else if (op == "flip") {
+            type = Type::ComplexNumber;
+        } else if (priority < 0 && op != "sqr" && op != "abs" && op != "conj" && op != "sqrt") {
+            static constexpr std::string_view functions[] = {"sin",
+                                                             "cos",
+                                                             "tan",
+                                                             "exp",
+                                                             "exp2",
+                                                             "log",
+                                                             "log2",
+                                                             "log10",
+                                                             "floor",
+                                                             "ceil",
+                                                             "round",
+                                                             "min",
+                                                             "max",
+                                                             "clamp"};
+            if (std::find(std::begin(functions), std::end(functions), op) == std::end(functions))
+                invalid("Unknown function");
+            if (complex)
+                invalid("Expected real arguments");
+        }
+        return {std::move(op), type, std::move(args), 0, 0, level};
+    }
+};
+} // namespace
+
+std::span<const Example>
+Examples()
+{
+    return Samples;
+}
+
+std::string
+ExampleText(size_t index)
+{
+    if (index >= Examples().size())
+        throw FractalSharkSeriousException("Invalid formula example");
+    return std::string(Guide) + std::string(Samples[index].Body) + "\n";
+}
+
+std::string
+ReadFileText(const std::filesystem::path &path)
+{
+    std::ifstream input(path, std::ios::binary);
+    if (!input)
+        throw FractalSharkSeriousException("Cannot open formula file");
+    std::string text(MaxSourceBytes + 1, '\0');
+    input.read(text.data(), text.size());
+    if (input.bad())
+        throw FractalSharkSeriousException("Cannot read formula file");
+    text.resize(static_cast<size_t>(input.gcount()));
+    if (text.size() > MaxSourceBytes || text.contains('\0'))
+        throw FractalSharkSeriousException("Expected a text formula up to 16 KiB");
+    if (text.starts_with("\xef\xbb\xbf"))
+        text.erase(0, 3);
+    return text;
+}
+
+Program
+Parse(std::string_view source)
+{
+    if (source.size() > MaxSourceBytes || source.contains('\0'))
+        throw FractalSharkSeriousException("Expected a text formula up to 16 KiB");
+    return Parser(source).Run();
+}
+
+std::unique_ptr<Kernel>
+Compile(std::string_view source, bool useDouble)
+{
+    const auto program = Parse(source);
+    return std::make_unique<Kernel>(
+        useDouble ? GeneratePtx<double>(program) : GeneratePtx<float>(program), useDouble);
+}
+
+} // namespace FractalShark::Formula

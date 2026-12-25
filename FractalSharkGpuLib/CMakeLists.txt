@@ -22,6 +22,7 @@ target_sources(FractalSharkGpuLib PRIVATE
     PngFormat.cuh
     GpuSaveEncoder.h
     PngHuffman.cuh
+    CustomFormulaPtx.cpp
     Main.cpp
 )
 

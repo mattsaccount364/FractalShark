@@ -142,6 +142,9 @@ public:
                                                           bool gpuAvailable);
     RenderAlgorithm GetRenderAlgorithm() const;
     [[nodiscard]] bool SetRenderAlgorithm(RenderAlgorithm alg);
+    // Call directly only after draining, or from an exclusive render command.
+    void InstallFormula(std::unique_ptr<Formula::Kernel> kernel);
+    RenderJobHandle EnqueueFormula(std::unique_ptr<Formula::Kernel> kernel);
     const char *GetRenderAlgorithmName() const;
     static const char *GetRenderAlgorithmName(RenderAlgorithm alg);
 
@@ -605,6 +608,7 @@ private:
     HighPrecision m_CompressionError[static_cast<size_t>(CompressionError::Num)];
 
     // GPU rendering
+    std::unique_ptr<Formula::Kernel> m_Formula;
     std::array<GPURenderer, NumRenderers> m_Renderers;
 
     GPURenderer &

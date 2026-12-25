@@ -225,7 +225,7 @@ MovieIniComments(std::string_view key)
         comments << "# Algorithm for computing pixels. AutoSelect chooses by zoom depth and GPU "
                     "availability.\n";
         for (const auto &algorithm : RenderAlgorithms) {
-            if (FractalShark::IsCliRenderAlgorithm(algorithm)) {
+            if (FractalShark::IsCliRenderAlgorithm(algorithm) && !IsCustomFormula(algorithm.Algorithm)) {
                 choice(algorithm.AlgorithmStr);
                 comments << '\n';
             }

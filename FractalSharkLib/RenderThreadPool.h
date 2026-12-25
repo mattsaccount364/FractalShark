@@ -221,7 +221,7 @@ struct RenderWorkItem {
     // thread instead of the UI thread, avoiding data races.
     // When set, the worker re-snapshots state after executing the command.
     std::function<void(Fractal &)> Command;
-    std::function<bool(Fractal &)> TryCommand;
+    std::move_only_function<bool(Fractal &)> TryCommand;
     OverlayChange OverlayAction{};
 
     // When true (default), this render item can be superseded by a newer
@@ -443,7 +443,7 @@ public:
                                             std::function<void(Fractal &)> command);
     RenderJobHandle EnqueueRepaintToggle();
     RenderJobHandle EnqueueIfChanged(std::string_view name,
-                                     std::function<bool(Fractal &)> command,
+                                     std::move_only_function<bool(Fractal &)> command,
                                      bool resetStopBeforeRender);
     bool
     OrbitViewRequested() const noexcept

@@ -1,8 +1,16 @@
+#include "ConsoleLog.h"
+#include "CustomFormula.h"
+#include "Environment.h"
+#include "Exceptions.h"
+#include "MenuState.h"
+#include "MenuTree.h"
 #include "RenderTestCatalog.h"
 #include "RenderTestSupport.h"
 #include "RenderThreadPool.h"
 #include "ScopedMpir.h"
 
+#include <algorithm>
+#include <chrono>
 #include <filesystem>
 #include <fstream>
 #include <stdexcept>
@@ -11,8 +19,248 @@
 
 namespace FractalShark::Tests {
 
+TEST(CustomFormula_FileReload)
+{
+    RenderTests::ScopedDirectory directory("CustomFormula_FileReload");
+    const std::filesystem::path path = "formula.txt";
+    ASSERT_THROWS(Formula::ReadFileText(path), FractalSharkSeriousException);
+    const auto write = [&](std::string_view text) {
+        std::ofstream output(path, std::ios::binary | std::ios::trunc);
+        output << text;
+        output.close();
+        ASSERT_TRUE(output.good());
+    };
+    // A Windows text editor may include a byte-order mark and CRLF.
+    write("\xef\xbb\xbf; Julia\r\nz=pixel:\r\nz^2+(-0.8,0.156)\r\n");
+    ASSERT_EQ(Formula::Parse(Formula::ReadFileText(path)).Init.size(), 1u);
+    write("z*z+c");
+    ASSERT_TRUE(Formula::ReadFileText(path) == "z*z+c");
+    write(std::string("z\0+c", 4));
+    ASSERT_THROWS(Formula::ReadFileText(path), FractalSharkSeriousException);
+    write(std::string(Formula::MaxSourceBytes + 1, 'x'));
+    ASSERT_THROWS(Formula::ReadFileText(path), FractalSharkSeriousException);
+}
+
+TEST(CustomFormula_Language)
+{
+    for (size_t index = 0; index < Formula::Examples().size(); ++index) {
+        const auto program = Formula::Parse(Formula::ExampleText(index));
+        ASSERT_FALSE(program.Step.empty());
+        const auto single = Formula::GeneratePtx<float>(program);
+        const auto wide = Formula::GeneratePtx<double>(program);
+        ASSERT_TRUE(single.contains(".entry formula32") && single.contains(".entry formula64"));
+        ASSERT_FALSE(single.contains(".f64"));
+        ASSERT_FALSE(wide.contains(".f32"));
+        ASSERT_TRUE(wide.contains("cvt.rn.f64.u32"));
+    }
+    const auto parsed = Formula::Parse("Z = 0: // comment\n -z^2 + PIXEL ; comment\n |z| <= 4");
+    ASSERT_EQ(parsed.Init.size(), 1u);
+    ASSERT_EQ(parsed.Step.size(), 1u);
+    ASSERT_TRUE(parsed.Step[0].Value.Args[0].Op == "neg");
+    ASSERT_TRUE(parsed.Step[0].Value.Args[0].Args[0].Op == "pow");
+    ASSERT_TRUE(parsed.Continue.Op == "<=");
+    const auto large = Formula::Parse("z = (1e100,0)");
+    ASSERT_THROWS(Formula::GeneratePtx<float>(large), FractalSharkSeriousException);
+    ASSERT_FALSE(Formula::GeneratePtx<double>(large).empty());
+    const auto grouped = Formula::Parse("2^3^2");
+    ASSERT_TRUE(grouped.Step[0].Value.Args[1].Op == "pow");
+    for (const auto *bad : {"",
+                            "z=",
+                            "z=bad",
+                            "c=1",
+                            "z=c:",
+                            "z^2\n|z|<4\nz=c",
+                            "sin(z)",
+                            "z^2.5",
+                            "1.0e9999",
+                            "sqrt(1,2)",
+                            "if (n<1)\nz=c",
+                            "z = z + ; missing operand",
+                            "z=1\n@%p bra step",
+                            "z=z\nz<4",
+                            "z=cos(z)",
+                            "z=c:\nz=0:",
+                            "if (n<1)\nt=c\nendif\nz=t"}) {
+        ASSERT_THROWS(Formula::Parse(bad), FractalSharkSeriousException);
+    }
+    ASSERT_THROWS(Formula::Parse(std::string(Formula::MaxSourceBytes + 1, 'x')),
+                  FractalSharkSeriousException);
+    ASSERT_THROWS(Formula::Parse(std::string(100, '-') + "c"), FractalSharkSeriousException);
+}
+
 namespace RenderTests {
 namespace {
+// An exactly representable square view makes the reference independent of
+// coordinate rounding. Keep the intermediate products rounded separately,
+// matching the explicit .rn instructions rather than the built-in directed FMAs.
+template <typename T>
+uint64_t
+ReferenceCount(size_t x, size_t y, size_t side, uint64_t limit)
+{
+    const auto a = T(4) * T(x) / T(side) - T(2);
+    const auto b = T(4) * T(side - 1 - y) / T(side) - T(2);
+    T u = 0, v = 0;
+    for (uint64_t n = 1; n <= limit; ++n) {
+        const volatile T xx = u * u, yy = v * v, xy = u * v;
+        u = (xx - yy) + a;
+        v = (xy + xy) + b;
+        const volatile T u2 = u * u, v2 = v * v;
+        if (!(u2 + v2 < T(4)))
+            return n;
+    }
+    return limit;
+}
+
+void
+CheckFormula(bool wide, IterTypeEnum bits, const std::string &name)
+{
+    ScopedDirectory directory(name);
+    MPIRPrecision precision(1024);
+    constexpr size_t side = 32;
+    constexpr uint64_t cap = 48;
+    Fractal f(side, side, nullptr, false, UINT64_MAX, true, GpuMode::Auto);
+    f.GetRenderPool()->Drain();
+    f.View(0, false);
+    f.ResetDimensions(side, side, 1);
+    f.SetIterType(bits);
+    f.SetNumIterations<uint64_t>(cap);
+    f.SetResultsAutosave(AddPointOptions::DontSave);
+    int frame = 0;
+    const auto render = [&](std::string_view source, auto check) {
+        f.GetRenderPool()->Drain();
+        f.InstallFormula(Formula::Compile(source, wide));
+        f.CalcFractal(true);
+        check(f.GetCurIters());
+        const auto file = std::to_wstring(++frame) + L".png";
+        ASSERT_EQ(f.SaveCurrentFractal(file, true, SaveOverwritePolicy::SkipExisting), 0);
+        f.CleanupThreads(true);
+        ASSERT_TRUE(std::filesystem::file_size(file) > 0);
+    };
+    render("z^2+c", [&](const auto &pixels) {
+        for (size_t y = 0; y < side; ++y)
+            for (size_t x = 0; x < side; ++x)
+                ASSERT_EQ(pixels.GetItersArrayValSlow(x, y),
+                          wide ? ReferenceCount<double>(x, y, side, cap)
+                               : ReferenceCount<float>(x, y, side, cap));
+    });
+    const auto active = f.GetRenderAlgorithm();
+    const MenuState menu(f);
+    ASSERT_EQ(menu.GetRadioSelection(RadioGroup::RenderAlgorithm),
+              static_cast<uint32_t>(FractalCommand::CustomFormula));
+    ASSERT_FALSE(menu.CommandEnabled(static_cast<uint32_t>(FractalCommand::FeatureFinderDirect)));
+    const auto incompatible =
+        wide ? RenderAlgorithmEnum::Gpu1x32Custom : RenderAlgorithmEnum::Gpu1x64Custom;
+    ASSERT_FALSE(f.SetRenderAlgorithm(GetRenderAlgorithmTupleEntry(incompatible)));
+    ASSERT_THROWS(f.InstallFormula(Formula::Compile("bad!", wide)), FractalSharkSeriousException);
+    ASSERT_TRUE(f.GetRenderAlgorithm() == active);
+    // Exercise branch joins, short circuits, carried state, and both
+    // precision paths using a count determined by an independent identity.
+    const auto count = [&](const auto &pixels) {
+        ASSERT_EQ(pixels.GetItersArrayValSlow(0, 0), uint64_t{4});
+    };
+    render("w=0:\nif (n == 0)\nz=(2,3)\nelseif (n == "
+           "1)\nz=flip(z)\nelse\nz=z+1\nendif\nw=w+1\n(real(z)<5 && w<6) || n<1",
+           count);
+    render("z = sqrt((-3,4))\nreal(z)==1 && imag(z)==2 && n<3", count);
+    render(wide ? "z=sqrt((1e308,0))\nreal(z)>1e153 && n<3" : "z=sqrt((2e38,0))\nreal(z)>1e19 && n<3",
+           count);
+    render("z = sqrt(-1)\nn < 3",
+           [](const auto &pixels) { ASSERT_EQ(pixels.GetItersArrayValSlow(0, 0), 1u); });
+    const std::string tol = wide ? "1e-12" : "1e-5";
+    render("x = real(c)+2.5\nz = exp(log(x)) + pow(x,0.5) - sqrt(x)\nabs(real(z)-x)<" + tol +
+               " && abs(sin(x)^2+cos(x)^2-1)<" + tol + " && abs(tan(x)-0.5463024898437905)<" + tol +
+               " && n<3",
+           count);
+    render("z = (floor(1.2)+ceil(0.1)+round(2.6),clamp(4,1,2))\nreal(z)==5 && imag(z)==2 && n<3", count);
+    render("z = (1+1e-12)-1\nreal(z)>0 && n<3",
+           [&](const auto &pixels) { ASSERT_EQ(pixels.GetItersArrayValSlow(0, 0), wide ? 4u : 1u); });
+    f.ResetDimensions(19, 13, 2);
+    for (size_t i = 1; i < Formula::Examples().size(); ++i)
+        render(Formula::ExampleText(i), [&](const auto &pixels) {
+            const auto value = pixels.GetItersArrayValSlow(37, 25);
+            ASSERT_TRUE(value > 0 && value <= cap);
+            if (Formula::Examples()[i].Name == "Blaschke Beast Julia") {
+                // The inner basin settles quickly. The other takes longer
+                // than this short render's cap, even at single precision.
+                bool settled = false, stillMoving = false;
+                for (size_t y = 0; y < 26; ++y) {
+                    for (size_t x = 0; x < 38; ++x) {
+                        const auto count = pixels.GetItersArrayValSlow(x, y);
+                        settled |= count > 1 && count < cap;
+                        stillMoving |= count == cap;
+                    }
+                }
+                ASSERT_TRUE(settled && stillMoving);
+            }
+        });
+    f.EnqueueFormula(Formula::Compile("z=c\nn < 2", wide)).Wait();
+    f.GetRenderPool()->Drain();
+    ASSERT_EQ(f.GetCurIters().GetItersArrayValSlow(0, 0), 3u);
+}
+
+// Optional steady-state comparison. Exclude compilation, first-use allocation
+// and PNG encoding from both medians. Time full renders including readback.
+void
+BenchmarkFormula()
+{
+    ScopedDirectory directory("CustomFormula_Benchmark");
+    MPIRPrecision precision(1024);
+    constexpr size_t side = 1024;
+    constexpr uint32_t cap = 16384;
+    constexpr size_t samples = 15;
+    Fractal fractal(side, side, nullptr, false, UINT64_MAX, true, GpuMode::Auto);
+    fractal.GetRenderPool()->Drain();
+    fractal.View(0, false);
+    fractal.ResetDimensions(side, side, 1);
+    fractal.SetIterType(IterTypeEnum::Bits32);
+    fractal.SetIterationPrecision(1);
+    fractal.SetNumIterations<uint32_t>(cap);
+    fractal.SetResultsAutosave(AddPointOptions::DontSave);
+    const auto compileStart = std::chrono::steady_clock::now();
+    fractal.InstallFormula(Formula::Compile("z^2+c", false));
+    const auto compileMs =
+        std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - compileStart)
+            .count();
+    const auto render = [&](RenderAlgorithmEnum algorithm) {
+        fractal.GetRenderPool()->Drain();
+        ASSERT_TRUE(fractal.SetRenderAlgorithm(GetRenderAlgorithmTupleEntry(algorithm)));
+        fractal.ForceRecalc();
+        const auto start = std::chrono::steady_clock::now();
+        fractal.CalcFractal(true);
+        const auto elapsed = std::chrono::steady_clock::now() - start;
+        ASSERT_EQ(fractal.GetCurIters().GetItersArrayValSlow(side / 2, side / 2 - 1), cap);
+        return std::chrono::duration<double, std::milli>(elapsed).count();
+    };
+    std::vector<double> builtin, custom;
+    for (size_t i = 0; i < samples + 2; ++i) {
+        const auto a = render(RenderAlgorithmEnum::Gpu1x32);
+        const auto b = render(RenderAlgorithmEnum::Gpu1x32Custom);
+        if (i >= 2) {
+            builtin.push_back(a);
+            custom.push_back(b);
+        }
+    }
+    std::sort(builtin.begin(), builtin.end());
+    std::sort(custom.begin(), custom.end());
+    FractalShark::Log::LogLine(__FILE__, __LINE__)
+        << "Formula compile " << compileMs << " ms, median Gpu1x32 " << builtin[samples / 2]
+        << " ms, custom " << custom[samples / 2] << " ms";
+    ASSERT_EQ(fractal.SaveCurrentFractal(L"benchmark.png", true, SaveOverwritePolicy::SkipExisting), 0);
+    fractal.CleanupThreads(true);
+    ASSERT_TRUE(std::filesystem::file_size("benchmark.png") > 0);
+}
+
+const bool formulaRegistered = [] {
+    if (Platform::EnvironmentVariable("FRACTALSHARK_FORMULA_BENCHMARK") == "1")
+        TestFramework::RegisterCase("CustomFormula_Benchmark", BenchmarkFormula, true, "", false);
+    for (bool wide : {false, true})
+        for (auto bits : {IterTypeEnum::Bits32, IterTypeEnum::Bits64}) {
+            auto name = std::string("CustomFormula_Render_") + (wide ? "Double" : "Float") +
+                        (bits == IterTypeEnum::Bits32 ? "_Bits32" : "_Bits64");
+            TestFramework::RegisterCase(name, [=] { CheckFormula(wide, bits, name); }, true, "", false);
+        }
+    return true;
+}();
 // Independent direct iteration on the real axis. Use the high-precision
 // viewport so the input retains even offsets below binary64 precision at -2.
 uint64_t
@@ -145,6 +393,9 @@ Configure(Fractal &fractal, const RenderCase &test, size_t view)
     fractal.GetLAParameters().SetDefaults(test.LA);
     fractal.GetLAParameters().SetThreading(test.Threading);
     fractal.SetPerturbationAlg(test.Reference);
+    if (IsCustomFormula(test.Algorithm.Algorithm))
+        fractal.InstallFormula(Formula::Compile(Formula::ExampleText(0),
+                                                test.Algorithm == RenderAlgorithmEnum::Gpu1x64Custom));
     ASSERT_TRUE(fractal.SetRenderAlgorithm(test.Algorithm));
     ASSERT_TRUE(fractal.GetIterType() == test.Bits);
     ASSERT_EQ(fractal.GetGpuAntialiasing(), test.Antialiasing);

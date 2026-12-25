@@ -1,3 +1,4 @@
+#include "AbortMonitor.h"
 #include "Environment.h"
 #include "FractalSaveThreadPool.h"
 #include "FractalSharkGpuLib/GpuSaveEncoder.h"
@@ -34,6 +35,12 @@ public:
                                       path.wstring(),
                                       copyTheIters,
                                       SaveOverwritePolicy::SkipExisting);
+    }
+
+    static int
+    Export(Fractal &fractal, const std::filesystem::path &path, size_t side)
+    {
+        return fractal.SaveSquareFractal(path.wstring(), SaveOverwritePolicy::ReplaceExisting, side);
     }
 
     static FractalSaveThreadPool &
@@ -116,6 +123,95 @@ SaveCpuOracle(Fractal &fractal, const std::filesystem::path &path)
     return DecodeSavedPng(path,
                           static_cast<unsigned>(fractal.GetRenderWidth()),
                           static_cast<unsigned>(fractal.GetRenderHeight()));
+}
+
+void
+CheckIsolatedExport(GpuMode mode, RenderAlgorithmEnum algorithm)
+{
+    PngSaveDirectory directory;
+    Fractal fractal{27, 15, nullptr, false, UINT64_MAX, true, mode};
+    fractal.GetRenderPool()->Drain();
+    fractal.View(0, false);
+    ASSERT_TRUE(fractal.SetRenderAlgorithm(GetRenderAlgorithmTupleEntry(algorithm)));
+    fractal.ResetDimensions(27, 15, 1);
+    fractal.SetIterType(IterTypeEnum::Bits32);
+    fractal.SetNumIterations<uint32_t>(64);
+    fractal.CalcFractal(true);
+    const auto original = SaveCpuOracle(fractal, directory.File(L"original.png"));
+    const auto *counts = fractal.GetCurIters().GetIters<uint32_t>();
+
+    // Keep the window's completed image while changing the next calculation.
+    fractal.SetIterType(IterTypeEnum::Bits64);
+    fractal.SetNumIterations<uint64_t>(121);
+    fractal.ResetDimensions(31, 17, 2);
+    const auto view = fractal.GetPtz();
+    const auto square = directory.File(L"square.png");
+    constexpr unsigned side = 37;
+    AbortMonitor abort{false};
+    abort.SetStopCalculating(true);
+    const auto cancelled = FractalSaveTestAccess::Export(fractal, square, side);
+    abort.ResetStopCalculating();
+    ASSERT_TRUE(cancelled != 0 && !std::filesystem::exists(square));
+    ASSERT_TRUE(fractal.GetCurIters().GetIters<uint32_t>() == counts);
+    ASSERT_EQ(FractalSaveTestAccess::Export(fractal, square, side), 0);
+    ASSERT_TRUE(fractal.CleanupThreads(true));
+    const auto pixels = DecodeSavedPng(square, side, side);
+    ASSERT_TRUE(fractal.GetCurIters().GetIters<uint32_t>() == counts);
+    ASSERT_EQ(fractal.GetCompletedView()->NumIterations, IterTypeFull{64});
+    ASSERT_TRUE(fractal.GetChangedIterations() && fractal.GetChangedScrn());
+    ASSERT_TRUE(fractal.GetMinX() == view.GetMinX() && fractal.GetMaxX() == view.GetMaxX());
+    ASSERT_TRUE(fractal.GetMinY() == view.GetMinY() && fractal.GetMaxY() == view.GetMaxY());
+    ASSERT_TRUE(FractalSaveTestAccess::BuffersMatch(fractal));
+    const auto current = directory.File(L"current.png");
+    ASSERT_EQ(fractal.SaveCurrentFractal(current.wstring(), true, SaveOverwritePolicy::SkipExisting), 0);
+    ASSERT_TRUE(fractal.CleanupThreads(true));
+    ASSERT_TRUE(DecodeSavedPng(current, 27, 15) == original);
+
+    fractal.EnqueuePaletteRecolor("export recolor", [](Fractal &f) { f.RotateFractalPalette(17); })
+        .Wait();
+    fractal.GetRenderPool()->Drain();
+    ASSERT_TRUE(fractal.GetCurIters().GetIters<uint32_t>() == counts);
+    const auto recolored = directory.File(L"recolored.png");
+    ASSERT_EQ(fractal.SaveCurrentFractal(recolored.wstring(), true, SaveOverwritePolicy::SkipExisting),
+              0);
+    ASSERT_TRUE(fractal.CleanupThreads(true));
+    ASSERT_TRUE(DecodeSavedPng(recolored, 27, 15) != original);
+
+    // Basic has no palette table. Compare the PNG samples directly to the
+    // displayed grayscale, including the retained 32-bit limit.
+    fractal
+        .EnqueuePaletteRecolor("grayscale",
+                               [](Fractal &f) { f.UsePaletteType(FractalPaletteType::Basic); })
+        .Wait();
+    fractal.GetRenderPool()->Drain();
+    const auto basic = directory.File(L"basic.png");
+    ASSERT_EQ(fractal.SaveCurrentFractal(basic.wstring(), true, SaveOverwritePolicy::SkipExisting), 0);
+    ASSERT_TRUE(fractal.CleanupThreads(true));
+    const auto gray = DecodeSavedPng(basic, 27, 15);
+    const auto *colors = fractal.GetCurIters().m_RoundedOutputColorMemory.get();
+    constexpr size_t rgba16Bytes = 8;
+    for (size_t i = 0; i < gray.size() / rgba16Bytes; ++i) {
+        const size_t offset = i * rgba16Bytes;
+        const auto red = static_cast<uint16_t>((gray[offset] << 8) | gray[offset + 1]);
+        ASSERT_EQ(red, colors[i].r);
+    }
+    const auto failed = square / "unwritable.png";
+    ASSERT_EQ(FractalSaveTestAccess::Export(fractal, failed, side), 0);
+    ASSERT_TRUE(fractal.CleanupThreads(true));
+    ASSERT_FALSE(std::filesystem::is_regular_file(failed));
+    ASSERT_TRUE(fractal.GetCurIters().GetIters<uint32_t>() == counts);
+
+    // Compare against an independent direct calculation of the requested view.
+    fractal.ResetFractalPalette();
+    fractal.UsePaletteType(FractalPaletteType::Default);
+    fractal.ResetDimensions(side, side, 2);
+    fractal.CalcFractal(true);
+    ASSERT_TRUE(SaveCpuOracle(fractal, directory.File(L"expected.png")) == pixels);
+}
+
+TEST(PngSave_IsolatedSquareExport)
+{
+    CheckIsolatedExport(GpuMode::Disabled, RenderAlgorithmEnum::Cpu64);
 }
 
 void
@@ -591,7 +687,47 @@ CheckReplacementBehavior()
     ASSERT_TRUE(DecodeSavedPng(path, 19, 13) == expected);
 }
 
+// The production size requires several GiB of both device and host memory.
+// Exercise it explicitly without making it a requirement for smaller GPUs.
+void
+CheckProductionExport()
+{
+    PngSaveDirectory directory;
+    Fractal fractal{31, 19, nullptr, false, UINT64_MAX, true, GpuMode::Auto};
+    fractal.GetRenderPool()->Drain();
+    ASSERT_TRUE(fractal.SetRenderAlgorithm(GetRenderAlgorithmTupleEntry(RenderAlgorithmEnum::Gpu1x32)));
+    fractal.SetIterType(IterTypeEnum::Bits32);
+    fractal.ResetDimensions(31, 19, 1);
+    fractal.SetNumIterations<uint32_t>(32);
+    fractal.CalcFractal(true);
+    const auto *counts = fractal.GetCurIters().GetIters<uint32_t>();
+    const auto path = directory.File(L"large.png");
+    ASSERT_EQ(fractal.SaveHiResFractal(path.wstring(), SaveOverwritePolicy::ReplaceExisting), 0);
+    ASSERT_TRUE(fractal.CleanupThreads(true));
+    // Read only the IHDR dimensions to avoid decoding a second 16K image.
+    std::ifstream input(path, std::ios::binary);
+    input.seekg(16);
+    unsigned char dimensions[8]{};
+    ASSERT_TRUE(static_cast<bool>(input.read(reinterpret_cast<char *>(dimensions), sizeof(dimensions))));
+    // Both 32-bit big-endian values must be 0x00004000 (16,384).
+    for (size_t i = 0; i < sizeof(dimensions); ++i)
+        ASSERT_EQ(static_cast<unsigned>(dimensions[i]), i % 4 == 2 ? 0x40u : 0u);
+    fractal.EnqueuePaletteRecolor("16K export recolor", [](Fractal &f) { f.UsePalette(6); }).Wait();
+    fractal.GetRenderPool()->Drain();
+    ASSERT_TRUE(fractal.GetCurIters().GetIters<uint32_t>() == counts);
+    ASSERT_TRUE(FractalSaveTestAccess::BuffersMatch(fractal));
+}
+
 const bool registered = [] {
+    if (Platform::EnvironmentVariable("FRACTALSHARK_TEST_16K"))
+        TestFramework::RegisterCase(
+            "CudaPngSave_ProductionExport", CheckProductionExport, true, "", false);
+    TestFramework::RegisterCase(
+        "CudaPngSave_IsolatedSquareExport",
+        [] { CheckIsolatedExport(GpuMode::Auto, RenderAlgorithmEnum::Gpu1x32); },
+        true,
+        "",
+        false);
     TestFramework::RegisterCase(
         "CudaPngSave_ReplacementBehavior", CheckReplacementBehavior, true, "", false);
     TestFramework::RegisterCase(

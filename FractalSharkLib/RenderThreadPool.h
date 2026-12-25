@@ -151,6 +151,14 @@ struct RenderWorkItem {
                WorkMode == RenderWorkMode::ShowMandelbrot || WorkMode == RenderWorkMode::OrbitNavigation;
     }
 
+    // A palette mutation must wait for readback/publication, and cannot race
+    // with workers that still read the previous palette while coloring.
+    bool
+    Exclusive() const
+    {
+        return DisplayBarrier() || WorkMode == RenderWorkMode::RecolorCurrentFrame;
+    }
+
     // Human-readable description shown in the console queue log.
     std::string OperationName;
 
@@ -444,12 +452,10 @@ public:
 
     // Enqueue a palette mutation and rebuild the current frame from
     // m_CurIters without recalculating fractal geometry.
-    RenderJobHandle EnqueueRecolorCurrentFrame(
-        std::string_view operationName,
-        std::function<void(Fractal &)> cmd,
-        bool supersedable = true,
-        RenderPresentationMode presentationMode = RenderPresentationMode::Immediate,
-        uint64_t presentationGroup = 0);
+    RenderJobHandle EnqueueRecolorCurrentFrame(std::string_view operationName,
+                                               std::function<void(Fractal &)> cmd,
+                                               RenderPresentationMode presentationMode,
+                                               uint64_t presentationGroup);
 
     // Allocate an identity for a paced animation.  The presenter resets
     // pre-roll state whenever it sees a new group.
@@ -650,7 +656,7 @@ private:
     std::condition_variable m_WorkQueueCV;
     std::deque<RenderWorkItem> m_WorkQueue;
     // Barriers are admitted by the queue only when all earlier work has retired.
-    bool m_DisplayBusy{};
+    bool m_ExclusiveBusy{};
     // Held from dequeue through readback and renderer release. Only live
     // feature steps contend for this slot. Movie submissions stay parallel.
     bool m_FeatureZoomBusy{};
@@ -740,6 +746,9 @@ private:
     std::optional<PresentedViewState> m_CurrentSettings;
     // Owned with m_CurIters under the calculation lock for palette changes.
     std::optional<PresentedViewState> m_PublishedView;
+    // The reference cache may change during export, and live features may
+    // belong to a later view. Keep the screen-space annotations for these counts.
+    RenderOverlaySnapshot m_PublishedOverlay;
 
     // --- Drag-zoom selection rectangle overlay ---
     // Written by the UI thread via SetDragRect(), read by the GL consumer.

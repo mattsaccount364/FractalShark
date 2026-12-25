@@ -1404,11 +1404,7 @@ LinuxMainWindow::OnLoadCustomPalette()
                     PaletteMapFileFilters(),
                     [this](std::string filename) {
                         RequireUiState(fractal != nullptr, "Loading a custom palette");
-                        fractal->EnqueueCommand(
-                            "load custom palette",
-                            [path = std::filesystem::path{std::move(filename)}](Fractal &target) {
-                                target.LoadCustomPalette(path);
-                            });
+                        fractal->EnqueueCustomPalette(std::filesystem::path{std::move(filename)});
                     });
 }
 

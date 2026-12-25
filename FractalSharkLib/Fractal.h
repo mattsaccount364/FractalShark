@@ -230,12 +230,13 @@ public:
         bool resetStopCalculatingBeforeRender = true);
 
     // Enqueue a palette-only recolor of the current CPU iteration buffer.
-    RenderJobHandle EnqueuePaletteRecolor(
-        std::string_view operationName,
-        std::function<void(Fractal &)> cmd,
-        bool supersedable = true,
-        RenderPresentationMode presentationMode = RenderPresentationMode::Immediate,
-        uint64_t presentationGroup = 0);
+    RenderJobHandle EnqueuePaletteRecolor(std::string_view operationName,
+                                          std::function<void(Fractal &)> cmd);
+    RenderJobHandle EnqueueCustomPalette(std::filesystem::path path);
+    RenderJobHandle EnqueuePaletteRecolor(std::string_view operationName,
+                                          std::function<void(Fractal &)> cmd,
+                                          RenderPresentationMode presentationMode,
+                                          uint64_t presentationGroup);
 
     uint64_t BeginPacedAnimation();
     void CancelPacedAnimation(uint64_t presentationGroup);
@@ -333,6 +334,9 @@ public:
     {
         return m_ScrnHeight;
     }
+    // Like GetCurIters, this snapshot is borrowed after Drain() and remains
+    // valid only until another calculation publishes or consumes the counts.
+    const PresentedViewState *GetCompletedView() const;
     const ItersMemoryContainer &
     GetCurIters() const
     {
@@ -457,8 +461,7 @@ private:
     void FillCoord(const HighPrecision &src, CudaDblflt<MattDblflt> &dest);
     void FillCoord(const HighPrecision &src, HDRFloat<CudaDblflt<MattDblflt>> &dest);
 
-    template <class T>
-    void FillGpuCoords(T &cx2, T &cy2, T &dx2, T &dy2, const PointZoomBBConverter &ptz);
+    template <class T> void FillGpuCoords(T &cx2, T &cy2, T &dx2, T &dy2, const CalcContext &ctx);
 
     template <typename IterType> void CalcAutoFractal();
 
@@ -498,6 +501,14 @@ private:
                                                     bool copyTheIters,
                                                     SaveOverwritePolicy overwrite);
 
+    std::unique_ptr<PngParallelSave> MakeSaveSnapshot(PngParallelSave::Type type,
+                                                      PngParallelSave::EncoderBackend backend,
+                                                      std::wstring filename,
+                                                      SaveOverwritePolicy overwrite,
+                                                      ItersMemoryContainer &iterations,
+                                                      bool copy,
+                                                      IterTypeFull limit,
+                                                      PngParallelSave::ReturnIterationsFunction recycle);
     uint64_t FindTotalItersUsed();
 
     // True if GPU is not working / should be bypassed
@@ -561,6 +572,7 @@ private:
 
     // Render algorithm
     RenderAlgorithm m_RenderAlgorithm;
+    RenderAlgorithm AlgorithmForView(const PointZoomBBConverter &view) const;
 
     FractalPalette m_Palette;
 
@@ -570,6 +582,8 @@ private:
 
     void InitializeMemory();
     void SetCurItersMemory();
+    int SaveSquareFractal(std::wstring filename, SaveOverwritePolicy overwrite, size_t side);
+    PngParallelSave::EncoderBackend CurrentSaveBackend() const;
 
     void ReturnIterMemory(ItersMemoryContainer &&to_return);
 
@@ -578,6 +592,8 @@ private:
 
     IterTypeEnum m_IterType;
 
+    // Published with RenderThreadPool::m_PublishedView. Its layout can differ
+    // from the requested layout until the next successful calculation.
     ItersMemoryContainer m_CurIters;
     std::mutex m_ItersMemoryStorageLock;
     std::condition_variable m_ItersMemoryStorageCV;

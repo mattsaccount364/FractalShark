@@ -280,39 +280,41 @@ Fractal::InitializeMemory()
         m_SavePool->Cleanup(true);
     }
 
-    // Set up new memory.
-    // 1 for m_CurIters + NumRenderers for render workers + 2 spare for saves
+    // Workers always use the requested layout. Keep a slot for the first
+    // publication at this layout, even when it retires an incompatible frame.
     static constexpr size_t NumContainers = 1 + NumRenderers + 2;
-    std::unique_lock<std::mutex> lock(m_ItersMemoryStorageLock);
-    m_ItersMemoryStorage.clear();
-    // Returned save buffers must fit without allocating from a destructor.
-    m_ItersMemoryStorage.reserve(NumContainers);
-    for (size_t i = 0; i < NumContainers; i++) {
-        const size_t totalAntialiasing = GetGpuAntialiasing();
-        ItersMemoryContainer container(GetIterType(), m_ScrnWidth, m_ScrnHeight, totalAntialiasing);
-        m_ItersMemoryStorage.push_back(std::move(container));
-    }
+    std::vector<ItersMemoryContainer> storage;
+    storage.reserve(NumContainers);
+    for (size_t i = 0; i < NumContainers; ++i)
+        storage.emplace_back(GetIterType(), m_ScrnWidth, m_ScrnHeight, GetGpuAntialiasing());
 
-    m_CurIters = std::move(m_ItersMemoryStorage.back());
-    m_ItersMemoryStorage.pop_back();
-    if (m_RenderPool)
-        m_RenderPool->InvalidatePublishedIters();
+    {
+        std::lock_guard lock(m_ItersMemoryStorageLock);
+        m_ItersMemoryStorage.swap(storage);
+        if (!GetCompletedView()) {
+            m_CurIters = std::move(m_ItersMemoryStorage.back());
+            m_ItersMemoryStorage.pop_back();
+        }
+    }
+    m_ItersMemoryStorageCV.notify_all();
+}
+
+const PresentedViewState *
+Fractal::GetCompletedView() const
+{
+    return m_RenderPool && m_RenderPool->m_PublishedView ? &*m_RenderPool->m_PublishedView : nullptr;
 }
 
 uint32_t
 Fractal::InitializeGPUMemory(RendererIndex idx, bool expectedReuse, ItersMemoryContainer &itersMemory)
 {
-    if (RequiresUseLocalColor()) {
-        return 0;
-    }
-
     if (m_BypassGpu) {
         return 1;
     }
 
     auto &renderer = GetRenderer(idx);
     uint32_t res;
-    if (GetIterType() == IterTypeEnum::Bits32) {
+    if (itersMemory.GetIterType() == IterTypeEnum::Bits32) {
         res = renderer.InitializeMemory<uint32_t>((uint32_t)itersMemory.m_Width,
                                                   (uint32_t)itersMemory.m_Height,
                                                   (uint32_t)itersMemory.m_Antialiasing,
@@ -320,7 +322,7 @@ Fractal::InitializeGPUMemory(RendererIndex idx, bool expectedReuse, ItersMemoryC
                                                   m_Palette.GetCurrentNumColors(),
                                                   m_Palette.GetAuxDepth(),
                                                   m_Palette.GetPaletteRotation(),
-                                                  GetMaxIterationsRT(),
+                                                  GetMaxIterations<uint32_t>(),
                                                   m_Palette.GetPaletteGeneration(),
                                                   expectedReuse);
     } else {
@@ -331,15 +333,13 @@ Fractal::InitializeGPUMemory(RendererIndex idx, bool expectedReuse, ItersMemoryC
                                                   m_Palette.GetCurrentNumColors(),
                                                   m_Palette.GetAuxDepth(),
                                                   m_Palette.GetPaletteRotation(),
-                                                  GetMaxIterationsRT(),
+                                                  GetMaxIterations<uint64_t>(),
                                                   m_Palette.GetPaletteGeneration(),
                                                   expectedReuse);
     }
 
-    if (res) {
-        m_BypassGpu = true;
-    }
-
+    // A failed workspace allocation (especially a large export) does not
+    // disable CUDA for unrelated views or later recolors.
     return res;
 }
 
@@ -354,6 +354,10 @@ Fractal::ReturnIterMemory(ItersMemoryContainer &&toReturn)
         return;
     }
 
+    // A resize back to an earlier layout can make a retired buffer match
+    // again. Returning it from a save destructor must never grow the pool.
+    if (m_ItersMemoryStorage.size() == m_ItersMemoryStorage.capacity())
+        return;
     m_ItersMemoryStorage.push_back(std::move(toReturn));
     lock.unlock();
     m_ItersMemoryStorageCV.notify_one();
@@ -373,6 +377,7 @@ void
 Fractal::SetCurItersMemory()
 {
     m_CurIters = AcquireItersMemory();
+    ChangedMakeDirty();
     if (m_RenderPool)
         m_RenderPool->InvalidatePublishedIters();
 }
@@ -856,6 +861,7 @@ Fractal::SetIterType(IterTypeEnum type)
             std::lock_guard lock(m_ItersMemoryStorageLock);
             m_IterType = type;
         }
+        m_ChangedIterations = true;
         InitializeMemory();
     }
 }
@@ -965,9 +971,15 @@ Fractal::ResolveAutoRenderAlgorithm(const HighPrecision &zoomFactor, bool gpuAva
 RenderAlgorithm
 Fractal::GetRenderAlgorithm() const
 {
+    return AlgorithmForView(m_Ptz);
+}
+
+RenderAlgorithm
+Fractal::AlgorithmForView(const PointZoomBBConverter &view) const
+{
     if (m_RenderAlgorithm.Algorithm != RenderAlgorithmEnum::AUTO)
         return m_RenderAlgorithm;
-    return GetRenderAlgorithmTupleEntry(ResolveAutoRenderAlgorithm(GetZoomFactor(), !m_BypassGpu));
+    return GetRenderAlgorithmTupleEntry(ResolveAutoRenderAlgorithm(view.GetZoomFactor(), !m_BypassGpu));
 }
 
 bool
@@ -1085,29 +1097,38 @@ Fractal::CalcFractal(bool drawFractal)
 void
 Fractal::CalcFractal(bool drawFractal, bool resetStopCalculatingBeforeRender)
 {
-    // Direct builds bypass publication by the worker pool. Invalidate the
-    // old provenance before writing so an abort cannot label partial data.
-    const bool updating = m_RenderPool && ChangedIsDirty() && m_ScrnWidth && m_ScrnHeight;
-    if (updating)
-        m_RenderPool->InvalidatePublishedIters();
-    CalcContext ctx{m_Ptz, m_CurIters, resetStopCalculatingBeforeRender};
+    if (!ChangedIsDirty() || !m_ScrnWidth || !m_ScrnHeight)
+        return;
+
+    // Direct callers have drained the queue. Use the same commit-on-success
+    // rule as a worker, including when a render is aborted or throws.
+    struct Scratch {
+        Fractal &Owner;
+        ItersMemoryContainer Buffer;
+        ~Scratch() { Owner.ReturnIterMemory(std::move(Buffer)); }
+    } scratch{*this, AcquireItersMemory()};
+    CalcContext ctx{m_Ptz, scratch.Buffer, resetStopCalculatingBeforeRender};
     {
         ScopedBenchmarkStopper stopper(m_BenchmarkData.m_Overall);
         CalcFractal(RendererIndex::Renderer0, drawFractal, ctx);
     }
-    if (updating && !GetStopCalculating() && (drawFractal || RequiresUseLocalColor()))
+    if (ctx.Failed)
+        throw FractalSharkSeriousException("Direct fractal calculation failed");
+    if (!GetStopCalculating() && (drawFractal || RequiresUseLocalColor())) {
+        std::swap(m_CurIters, scratch.Buffer);
         m_RenderPool->RememberDirectIters(ctx.OrbitGeneration);
+    }
 }
 
 void
 Fractal::CalcFractal(RendererIndex idx, bool drawFractal, CalcContext &ctx)
 {
     // Bypass this function if the screen is too small.
-    if (m_ScrnHeight == 0 || m_ScrnWidth == 0) {
+    if (!ctx.ItersMemory.m_Width || !ctx.ItersMemory.m_Height) {
         return;
     }
 
-    if (GetIterType() == IterTypeEnum::Bits32) {
+    if (ctx.ItersMemory.GetIterType() == IterTypeEnum::Bits32) {
         CalcFractalTypedIter<uint32_t>(idx, drawFractal, ctx);
     } else {
         CalcFractalTypedIter<uint64_t>(idx, drawFractal, ctx);
@@ -1256,15 +1277,34 @@ Fractal::EnqueueCommand(std::string_view operationName,
 }
 
 RenderJobHandle
+Fractal::EnqueueCustomPalette(std::filesystem::path path)
+{
+    return EnqueuePaletteRecolor("load custom palette", [path = std::move(path)](Fractal &target) {
+        // Parsing validates the entire map before replacing the current palette.
+        // A bad user file must not shut down the render workers.
+        try {
+            target.LoadCustomPalette(path);
+        } catch (const FractalSharkSeriousException &error) {
+            FractalShark::Log::WriteException("Loading custom palette", error, __FILE__, __LINE__);
+        }
+    });
+}
+
+RenderJobHandle
+Fractal::EnqueuePaletteRecolor(std::string_view operationName, std::function<void(Fractal &)> cmd)
+{
+    return EnqueuePaletteRecolor(operationName, std::move(cmd), RenderPresentationMode::Immediate, 0);
+}
+
+RenderJobHandle
 Fractal::EnqueuePaletteRecolor(std::string_view operationName,
                                std::function<void(Fractal &)> cmd,
-                               bool supersedable,
                                RenderPresentationMode presentationMode,
                                uint64_t presentationGroup)
 {
     if (m_RenderPool) {
         return m_RenderPool->EnqueueRecolorCurrentFrame(
-            operationName, std::move(cmd), supersedable, presentationMode, presentationGroup);
+            operationName, std::move(cmd), presentationMode, presentationGroup);
     }
     return RenderJobHandle{};
 }
@@ -1299,24 +1339,18 @@ template <typename IterType>
 void
 Fractal::CalcFractalTypedIter(RendererIndex idx, bool drawFractal, CalcContext &ctx)
 {
-    // Test crash dump
-    //{volatile int x = 5;
-    // volatile int z = 0;
-    // volatile int y = x / z;
-    //}
-
     if (ctx.ResetStopCalculatingBeforeRender) {
         ResetStopCalculating();
     }
 
     // Do nothing if nothing has changed
-    if (ChangedIsDirty() == false) {
+    if (!ctx.Export && !ChangedIsDirty()) {
         return;
     }
 
-    // Draw the local fractal.
-    // Note: This accounts for "Auto" being selected via the GetRenderAlgorithm call.
-    switch (GetRenderAlgorithm().Algorithm) {
+    // Auto selection follows the target bounds, including a square export.
+    const auto algorithm = AlgorithmForView(ctx.Ptz);
+    switch (algorithm.Algorithm) {
         case RenderAlgorithmEnum::CpuHigh:
             CalcCpuHDR<IterType, HighPrecision, double>(ctx);
             break;
@@ -1689,65 +1723,44 @@ Fractal::CalcFractalTypedIter(RendererIndex idx, bool drawFractal, CalcContext &
                 PerturbExtras::SimpleCompression>(idx, drawFractal, ctx);
             break;
         default:
-            break;
+            ctx.Failed = true;
+            return;
     }
 
-    // If the user aborted during ref orbit computation (Ctrl held 3s),
-    // skip the GPU→CPU copy and return early.  The partial render is
-    // discarded by the worker (tombstone) because it also checks the
-    // abort flag before ProduceFrame.
-    if (GetStopCalculating()) {
-        ChangedMakeClean();
+    if (ctx.Failed || GetStopCalculating())
         return;
-    }
 
-    // For direct CalcFractal(drawFractal=true) callers (headless render tests):
-    // Sync GPU and copy iteration results back to CPU memory so that
-    // SaveCurrentFractal / PngParallelSave can read the correct data.
-    // The render pool path does this via ProduceFrame → RenderCurrent instead.
-    if (drawFractal && !RequiresUseLocalColor() && !m_BypassGpu) {
+    // Direct renders need complete host counts. The pool instead reads them
+    // back with the final colors, after releasing the calculation lock.
+    if (drawFractal && !algorithm.UseLocalColor) {
         auto &renderer = GetRenderer(idx);
-        renderer.SyncComputeStream();
-        ReductionResults gpuReductionResults;
-        if (GetIterType() == IterTypeEnum::Bits32) {
-            renderer.RenderCurrent<uint32_t>(GetNumIterations<uint32_t>(),
-                                             ctx.ItersMemory.GetIters<uint32_t>(),
-                                             nullptr,
-                                             &gpuReductionResults,
-                                             false);
-        } else {
-            renderer.RenderCurrent<uint64_t>(GetNumIterations<uint64_t>(),
-                                             ctx.ItersMemory.GetIters<uint64_t>(),
-                                             nullptr,
-                                             &gpuReductionResults,
-                                             false);
+        ReductionResults reduction;
+        auto result = renderer.SyncComputeStream();
+        if (!result)
+            result = renderer.RenderCurrent<IterType>(GetNumIterations<IterType>(),
+                                                      ctx.ItersMemory.GetIters<IterType>(),
+                                                      nullptr,
+                                                      &reduction,
+                                                      false);
+        if (!result)
+            result = renderer.SyncComputeStream();
+        if (result) {
+            MessageBoxCudaError(result, __FILE__, __LINE__);
+            ctx.Failed = true;
+            return;
         }
-        renderer.SyncComputeStream();
     }
 
-    // Stop the per-pixel timer for all algorithms in the direct path.
-    // For GPU: the sync above has completed, so this captures kernel + readback time.
-    // For CPU: threads have already joined, so this captures the full per-pixel work.
-    // For the render pool path (drawFractal=false): skipped; WorkerLoop handles StopTimer.
-    if (drawFractal) {
+    if (drawFractal && !ctx.Export)
         m_BenchmarkData.m_PerPixel.StopTimer();
-    }
-
-    // We are all updated now.
-    ChangedMakeClean();
+    if (!ctx.Export)
+        ChangedMakeClean();
 }
 
 void
 Fractal::UsePaletteType(FractalPaletteType type)
 {
     m_Palette.UsePaletteType(type);
-    for (size_t i = 0; i < NumRenderers; i++) {
-        auto err = InitializeGPUMemory(static_cast<RendererIndex>(i), true, m_CurIters);
-        if (err) {
-            MessageBoxCudaError(err, __FILE__, __LINE__);
-            return;
-        }
-    }
 }
 
 FractalPaletteType
@@ -1779,52 +1792,24 @@ void
 Fractal::UsePalette(int depth)
 {
     m_Palette.UsePalette(depth);
-    for (size_t i = 0; i < NumRenderers; i++) {
-        auto err = InitializeGPUMemory(static_cast<RendererIndex>(i), true, m_CurIters);
-        if (err) {
-            MessageBoxCudaError(err, __FILE__, __LINE__);
-            return;
-        }
-    }
 }
 
 void
 Fractal::UseNextPaletteDepth()
 {
     m_Palette.UseNextPaletteDepth();
-    for (size_t i = 0; i < NumRenderers; i++) {
-        auto err = InitializeGPUMemory(static_cast<RendererIndex>(i), true, m_CurIters);
-        if (err) {
-            MessageBoxCudaError(err, __FILE__, __LINE__);
-            return;
-        }
-    }
 }
 
 void
 Fractal::SetPaletteAuxDepth(int32_t depth)
 {
     m_Palette.SetPaletteAuxDepth(depth);
-    for (size_t i = 0; i < NumRenderers; i++) {
-        auto err = InitializeGPUMemory(static_cast<RendererIndex>(i), true, m_CurIters);
-        if (err) {
-            MessageBoxCudaError(err, __FILE__, __LINE__);
-            return;
-        }
-    }
 }
 
 void
 Fractal::UseNextPaletteAuxDepth(int32_t inc)
 {
     m_Palette.UseNextPaletteAuxDepth(inc);
-    for (size_t i = 0; i < NumRenderers; i++) {
-        auto err = InitializeGPUMemory(static_cast<RendererIndex>(i), true, m_CurIters);
-        if (err) {
-            MessageBoxCudaError(err, __FILE__, __LINE__);
-            return;
-        }
-    }
 }
 
 uint32_t
@@ -1848,7 +1833,11 @@ Fractal::ResetFractalPalette()
 void
 Fractal::RotateFractalPalette(int delta)
 {
-    m_Palette.RotatePalette(delta, GetMaxIterationsRT());
+    const auto *frame = GetCompletedView();
+    const auto type = frame ? frame->Facts.IterType : GetIterType();
+    m_Palette.RotatePalette(
+        delta,
+        type == IterTypeEnum::Bits32 ? GetMaxIterations<uint32_t>() : GetMaxIterations<uint64_t>());
 }
 
 void
@@ -2054,10 +2043,12 @@ Fractal::FillCoord(const HighPrecision &src, HDRFloat<CudaDblflt<MattDblflt>> &d
 
 template <class T>
 void
-Fractal::FillGpuCoords(T &cx2, T &cy2, T &dx2, T &dy2, const PointZoomBBConverter &ptz)
+Fractal::FillGpuCoords(T &cx2, T &cy2, T &dx2, T &dy2, const CalcContext &ctx)
 {
-    HighPrecision srcDy = ptz.GetDeltaY(m_ScrnHeight, GetGpuAntialiasing());
-    HighPrecision srcDx = ptz.GetDeltaX(m_ScrnWidth, GetGpuAntialiasing());
+    const auto &ptz = ctx.Ptz;
+    const auto &target = ctx.ItersMemory;
+    HighPrecision srcDy = ptz.GetDeltaY(target.m_OutputHeight, target.m_Antialiasing);
+    HighPrecision srcDx = ptz.GetDeltaX(target.m_OutputWidth, target.m_Antialiasing);
 
     FillCoord(ptz.GetMinX(), cx2);
     FillCoord(ptz.GetMinY(), cy2);
@@ -2129,20 +2120,28 @@ void
 Fractal::CalcGpuFractal(RendererIndex idx, [[maybe_unused]] bool drawFractal, CalcContext &ctx)
 {
     T cx2{}, cy2{}, dx2{}, dy2{};
-    FillGpuCoords<T>(cx2, cy2, dx2, dy2, ctx.Ptz);
+    FillGpuCoords<T>(cx2, cy2, dx2, dy2, ctx);
 
     uint32_t err = InitializeGPUMemory(idx, true, ctx.ItersMemory);
     if (err) {
+        ctx.Failed = true;
         MessageBoxCudaError(err, __FILE__, __LINE__);
         return;
     }
 
     auto &renderer = GetRenderer(idx);
-    m_BenchmarkData.m_PerPixel.StartTimer();
-    err = renderer.Render(
-        GetRenderAlgorithm(), cx2, cy2, dx2, dy2, GetNumIterations<IterType>(), m_IterationPrecision);
+    if (!ctx.Export)
+        m_BenchmarkData.m_PerPixel.StartTimer();
+    err = renderer.Render(AlgorithmForView(ctx.Ptz),
+                          cx2,
+                          cy2,
+                          dx2,
+                          dy2,
+                          GetNumIterations<IterType>(),
+                          m_IterationPrecision);
 
     if (err) {
+        ctx.Failed = true;
         MessageBoxCudaError(err, __FILE__, __LINE__);
     }
 }
@@ -2168,19 +2167,19 @@ Fractal::CalcCpuPerturbationFractal(CalcContext &ctx)
     const auto &maxY = ctx.Ptz.GetMaxY();
     const auto &minY = ctx.Ptz.GetMinY();
 
-    HighPrecision hiDx{(maxX - minX) / HighPrecision{m_ScrnWidth * GetGpuAntialiasing()}};
-    HighPrecision hiDy{(maxY - minY) / HighPrecision{m_ScrnHeight * GetGpuAntialiasing()}};
+    HighPrecision hiDx{(maxX - minX) / HighPrecision{ctx.ItersMemory.m_Width}};
+    HighPrecision hiDy{(maxY - minY) / HighPrecision{ctx.ItersMemory.m_Height}};
     double dx = Convert<HighPrecision, double>(hiDx);
     double dy = Convert<HighPrecision, double>(hiDy);
 
     double centerX = (double)(results->GetHiX() - minX);
     double centerY = (double)(results->GetHiY() - maxY);
 
-    static const size_t num_threads = std::thread::hardware_concurrency();
+    static const size_t numThreads = std::thread::hardware_concurrency();
     std::deque<std::atomic_uint64_t> atomics;
     std::vector<std::thread> threads;
-    atomics.resize(m_ScrnHeight * GetGpuAntialiasing());
-    threads.reserve(num_threads);
+    atomics.resize(ctx.ItersMemory.m_Height);
+    threads.reserve(numThreads);
 
     //
     // From
@@ -2204,12 +2203,12 @@ Fractal::CalcCpuPerturbationFractal(CalcContext &ctx)
     //    Iteration++;
     //}
 
-    auto one_thread = [&]() {
+    auto oneThread = [&]() {
         FractalShark::Platform::SetCurrentThreadName(L"CalcCpuPerturbationFractal thread");
         auto compressionHelper{
             std::make_unique<RuntimeDecompressor<IterType, double, PerturbExtras::Disable>>(*results)};
 
-        for (size_t y = 0; y < m_ScrnHeight * GetGpuAntialiasing(); y++) {
+        for (size_t y = 0; y < ctx.ItersMemory.m_Height; y++) {
             if (atomics[y] != 0) {
                 continue;
             }
@@ -2219,7 +2218,7 @@ Fractal::CalcCpuPerturbationFractal(CalcContext &ctx)
                 continue;
             }
 
-            for (size_t x = 0; x < m_ScrnWidth * GetGpuAntialiasing(); x++) {
+            for (size_t x = 0; x < ctx.ItersMemory.m_Width; x++) {
                 IterType iter = 0;
                 IterType RefIteration = 0;
                 double deltaReal = dx * x - centerX;
@@ -2287,14 +2286,14 @@ Fractal::CalcCpuPerturbationFractal(CalcContext &ctx)
                     const auto tempZComplex2 = results->GetComplex(*compressionHelper, RefIteration);
                     const double tempZX = tempZComplex2.getRe() + DeltaSubNX;
                     const double tempZY = tempZComplex2.getIm() + DeltaSubNY;
-                    const double zn_size = tempZX * tempZX + tempZY * tempZY;
+                    const double znSize = tempZX * tempZX + tempZY * tempZY;
                     const double normDeltaSubN = DeltaSubNX * DeltaSubNX + DeltaSubNY * DeltaSubNY;
 
-                    if (zn_size > 256) {
+                    if (znSize > 256) {
                         break;
                     }
 
-                    if (zn_size < normDeltaSubN ||
+                    if (znSize < normDeltaSubN ||
                         RefIteration == (IterType)results->GetCountOrbitEntries() - 1) {
                         DeltaSubNX = tempZX;
                         DeltaSubNY = tempZY;
@@ -2309,14 +2308,15 @@ Fractal::CalcCpuPerturbationFractal(CalcContext &ctx)
         }
     };
 
-    m_BenchmarkData.m_PerPixel.StartTimer();
+    if (!ctx.Export)
+        m_BenchmarkData.m_PerPixel.StartTimer();
 
-    for (size_t cur_thread = 0; cur_thread < num_threads; cur_thread++) {
-        threads.emplace_back(one_thread);
+    for (size_t curThread = 0; curThread < numThreads; curThread++) {
+        threads.emplace_back(oneThread);
     }
 
-    for (size_t cur_thread = 0; cur_thread < threads.size(); cur_thread++) {
-        threads[cur_thread].join();
+    for (size_t curThread = 0; curThread < threads.size(); curThread++) {
+        threads[curThread].join();
     }
 }
 
@@ -2351,26 +2351,26 @@ Fractal::CalcCpuHDR(CalcContext &ctx)
         // Scoped block: all T locals must be destroyed before
         // ShutdownTls() so mpf_clear dispatches to the bounded
         // allocator, not the restored default allocator.
-        const T dx = T((maxX - minX) / HighPrecision{m_ScrnWidth * GetGpuAntialiasing()});
-        const T dy = T((maxY - minY) / HighPrecision{m_ScrnHeight * GetGpuAntialiasing()});
+        const T dx = T((maxX - minX) / HighPrecision{ctx.ItersMemory.m_Width});
+        const T dy = T((maxY - minY) / HighPrecision{ctx.ItersMemory.m_Height});
 
-        const size_t num_threads = std::thread::hardware_concurrency();
+        const size_t numThreads = std::thread::hardware_concurrency();
         std::deque<std::atomic_uint64_t> atomics;
         std::vector<std::thread> threads;
-        atomics.resize(m_ScrnHeight * GetGpuAntialiasing());
-        threads.reserve(num_threads);
+        atomics.resize(ctx.ItersMemory.m_Height);
+        threads.reserve(numThreads);
 
         const T Four{4};
         const T Two{2};
 
-        auto one_thread = [&]() {
+        auto oneThread = [&]() {
             FractalShark::Platform::SetCurrentThreadName(L"CalcCpuHDR thread");
 
             if constexpr (usesHighPrecision) {
                 MPIRBoundedAllocator::InitTls();
             }
 
-            for (size_t y = 0; y < m_ScrnHeight * GetGpuAntialiasing(); y++) {
+            for (size_t y = 0; y < ctx.ItersMemory.m_Height; y++) {
                 if (atomics[y] != 0) {
                     continue;
                 }
@@ -2389,7 +2389,7 @@ Fractal::CalcCpuHDR(CalcContext &ctx)
                 T sum;
                 unsigned int i;
 
-                for (size_t x = 0; x < m_ScrnWidth * GetGpuAntialiasing(); x++) {
+                for (size_t x = 0; x < ctx.ItersMemory.m_Width; x++) {
                     // (zx + zy)^2 = zx^2 + 2*zx*zy + zy^2
                     // (zx + zy)^3 = zx^3 + 3*zx^2*zy + 3*zx*zy^2 + zy
                     zx = cx;
@@ -2423,14 +2423,15 @@ Fractal::CalcCpuHDR(CalcContext &ctx)
             }
         };
 
-        m_BenchmarkData.m_PerPixel.StartTimer();
+        if (!ctx.Export)
+            m_BenchmarkData.m_PerPixel.StartTimer();
 
-        for (size_t cur_thread = 0; cur_thread < num_threads; cur_thread++) {
-            threads.emplace_back(one_thread);
+        for (size_t curThread = 0; curThread < numThreads; curThread++) {
+            threads.emplace_back(oneThread);
         }
 
-        for (size_t cur_thread = 0; cur_thread < threads.size(); cur_thread++) {
-            threads[cur_thread].join();
+        for (size_t curThread = 0; curThread < threads.size(); curThread++) {
+            threads[curThread].join();
         }
     }
 
@@ -2468,14 +2469,14 @@ Fractal::CalcCpuPerturbationFractalBLA(CalcContext &ctx)
         CaptureCpuReference(*proofTrace,
                             ctx.Ptz,
                             *results,
-                            m_ScrnWidth * GetGpuAntialiasing(),
-                            m_ScrnHeight * GetGpuAntialiasing(),
+                            ctx.ItersMemory.m_Width,
+                            ctx.ItersMemory.m_Height,
                             GetNumIterations<IterType>());
     }
 
-    T dx = T((maxX - minX) / HighPrecision{m_ScrnWidth * GetGpuAntialiasing()});
+    T dx = T((maxX - minX) / HighPrecision{ctx.ItersMemory.m_Width});
     HdrReduce(dx);
-    T dy = T((maxY - minY) / HighPrecision{m_ScrnHeight * GetGpuAntialiasing()});
+    T dy = T((maxY - minY) / HighPrecision{ctx.ItersMemory.m_Height});
     HdrReduce(dy);
 
     T centerX = (T)(results->GetHiX() - minX);
@@ -2486,7 +2487,7 @@ Fractal::CalcCpuPerturbationFractalBLA(CalcContext &ctx)
     const size_t numThreads = std::thread::hardware_concurrency();
     std::deque<std::atomic_uint64_t> atomics;
     std::vector<std::thread> threads;
-    atomics.resize(m_ScrnHeight * GetGpuAntialiasing());
+    atomics.resize(ctx.ItersMemory.m_Height);
     threads.reserve(numThreads);
 
     auto oneThread = [&]<bool Capture>() {
@@ -2498,7 +2499,7 @@ Fractal::CalcCpuPerturbationFractalBLA(CalcContext &ctx)
         auto compressionHelper{
             std::make_unique<RuntimeDecompressor<IterType, T, PerturbExtras::Disable>>(*results)};
 
-        for (size_t y = 0; y < m_ScrnHeight * GetGpuAntialiasing(); y++) {
+        for (size_t y = 0; y < ctx.ItersMemory.m_Height; y++) {
             if (atomics[y] != 0) {
                 continue;
             }
@@ -2508,7 +2509,7 @@ Fractal::CalcCpuPerturbationFractalBLA(CalcContext &ctx)
                 continue;
             }
 
-            for (size_t x = 0; x < m_ScrnWidth * GetGpuAntialiasing(); x++) {
+            for (size_t x = 0; x < ctx.ItersMemory.m_Width; x++) {
                 IterType iter = 0;
                 IterType RefIteration = 0;
                 T deltaReal = dx * (SubType)x;
@@ -2750,7 +2751,8 @@ Fractal::CalcCpuPerturbationFractalBLA(CalcContext &ctx)
         }
     };
 
-    m_BenchmarkData.m_PerPixel.StartTimer();
+    if (!ctx.Export)
+        m_BenchmarkData.m_PerPixel.StartTimer();
 
     for (size_t curThread = 0; curThread < numThreads; curThread++) {
         if (proofTrace != nullptr) {
@@ -2785,6 +2787,7 @@ Fractal::CalcCpuPerturbationFractalLAV2(CalcContext &ctx)
 
     if (results->GetLaReference() == nullptr || results->GetOrbitData() == nullptr) {
         FractalShark::Log::LogLine(__FILE__, __LINE__) << L"Oops - a null pointer deref";
+        ctx.Failed = true;
         return;
     }
 
@@ -2794,8 +2797,8 @@ Fractal::CalcCpuPerturbationFractalLAV2(CalcContext &ctx)
         CaptureCpuReference(*proofTrace,
                             ctx.Ptz,
                             *results,
-                            m_ScrnWidth * GetGpuAntialiasing(),
-                            m_ScrnHeight * GetGpuAntialiasing(),
+                            ctx.ItersMemory.m_Width,
+                            ctx.ItersMemory.m_Height,
                             GetNumIterations<IterType>());
         CaptureCpuLaTable(*proofTrace, LaReference);
     }
@@ -2805,9 +2808,9 @@ Fractal::CalcCpuPerturbationFractalLAV2(CalcContext &ctx)
     const auto &maxY = ctx.Ptz.GetMaxY();
     const auto &minY = ctx.Ptz.GetMinY();
 
-    T dx = T((maxX - minX) / HighPrecision(m_ScrnWidth * GetGpuAntialiasing()));
+    T dx = T((maxX - minX) / HighPrecision(ctx.ItersMemory.m_Width));
     HdrReduce(dx);
-    T dy = T((maxY - minY) / HighPrecision(m_ScrnHeight * GetGpuAntialiasing()));
+    T dy = T((maxY - minY) / HighPrecision(ctx.ItersMemory.m_Height));
     HdrReduce(dy);
 
     T centerX = (T)(results->GetHiX() - minX);
@@ -2818,7 +2821,7 @@ Fractal::CalcCpuPerturbationFractalLAV2(CalcContext &ctx)
     const size_t numThreads = std::thread::hardware_concurrency();
     std::deque<std::atomic_uint64_t> atomics;
     std::vector<std::thread> threads;
-    atomics.resize(m_ScrnHeight * GetGpuAntialiasing());
+    atomics.resize(ctx.ItersMemory.m_Height);
     threads.reserve(numThreads);
 
     auto oneThread = [&]<bool Capture>() {
@@ -2826,7 +2829,7 @@ Fractal::CalcCpuPerturbationFractalLAV2(CalcContext &ctx)
 
         auto compressionHelper{std::make_unique<RuntimeDecompressor<IterType, T, PExtras>>(*results)};
 
-        for (size_t y = 0; y < m_ScrnHeight * GetGpuAntialiasing(); y++) {
+        for (size_t y = 0; y < ctx.ItersMemory.m_Height; y++) {
             if (atomics[y] != 0) {
                 continue;
             }
@@ -2836,7 +2839,7 @@ Fractal::CalcCpuPerturbationFractalLAV2(CalcContext &ctx)
                 continue;
             }
 
-            for (size_t x = 0; x < m_ScrnWidth * GetGpuAntialiasing(); x++) {
+            for (size_t x = 0; x < ctx.ItersMemory.m_Width; x++) {
                 TComplex DeltaSub0;
                 TComplex DeltaSubN;
 
@@ -2944,7 +2947,8 @@ Fractal::CalcCpuPerturbationFractalLAV2(CalcContext &ctx)
         }
     };
 
-    m_BenchmarkData.m_PerPixel.StartTimer();
+    if (!ctx.Export)
+        m_BenchmarkData.m_PerPixel.StartTimer();
 
     for (size_t curThread = 0; curThread < numThreads; curThread++) {
         if (proofTrace != nullptr) {
@@ -2967,7 +2971,7 @@ Fractal::CalcGpuPerturbationFractalBLA(RendererIndex idx,
 {
     T cx2{}, cy2{}, dx2{}, dy2{};
     T centerX2{}, centerY2{};
-    FillGpuCoords<T>(cx2, cy2, dx2, dy2, ctx.Ptz);
+    FillGpuCoords<T>(cx2, cy2, dx2, dy2, ctx);
 
     auto *results =
         m_RefOrbit.GetAndCreateUsefulPerturbationResults<IterType,
@@ -2983,6 +2987,7 @@ Fractal::CalcGpuPerturbationFractalBLA(RendererIndex idx,
 
     uint32_t err = InitializeGPUMemory(idx, true, ctx.ItersMemory);
     if (err) {
+        ctx.Failed = true;
         MessageBoxCudaError(err, __FILE__, __LINE__);
         return;
     }
@@ -3007,8 +3012,9 @@ Fractal::CalcGpuPerturbationFractalBLA(RendererIndex idx,
     BLAS<IterType, T> blas(*results);
     blas.Init(results->GetCountOrbitEntries(), results->GetMaxRadius());
 
-    m_BenchmarkData.m_PerPixel.StartTimer();
-    const uint32_t result = renderer.RenderPerturbBLA<IterType, T>(GetRenderAlgorithm(),
+    if (!ctx.Export)
+        m_BenchmarkData.m_PerPixel.StartTimer();
+    const uint32_t result = renderer.RenderPerturbBLA<IterType, T>(AlgorithmForView(ctx.Ptz),
                                                                    &gpuResults,
                                                                    &blas,
                                                                    cx2,
@@ -3021,6 +3027,7 @@ Fractal::CalcGpuPerturbationFractalBLA(RendererIndex idx,
                                                                    m_IterationPrecision);
 
     if (result) {
+        ctx.Failed = true;
         MessageBoxCudaError(result, __FILE__, __LINE__);
     }
 }
@@ -3038,7 +3045,7 @@ Fractal::CalcGpuPerturbationFractalLAv2(RendererIndex idx,
 
     T cx2{}, cy2{}, dx2{}, dy2{};
     T centerX2{}, centerY2{};
-    FillGpuCoords<T>(cx2, cy2, dx2, dy2, ctx.Ptz);
+    FillGpuCoords<T>(cx2, cy2, dx2, dy2, ctx);
 
     using ConditionalT = typename DoubleTo2x32Converter<T, SubType>::ConditionalT;
     using ConditionalSubType = typename DoubleTo2x32Converter<T, SubType>::ConditionalSubType;
@@ -3061,6 +3068,7 @@ Fractal::CalcGpuPerturbationFractalLAv2(RendererIndex idx,
     // before generating the new orbit.
     auto err = InitializeGPUMemory(idx, results != nullptr, ctx.ItersMemory);
     if (err) {
+        ctx.Failed = true;
         MessageBoxCudaError(err, __FILE__, __LINE__);
         return;
     }
@@ -3081,6 +3089,7 @@ Fractal::CalcGpuPerturbationFractalLAv2(RendererIndex idx,
     if ((RefOrbitMode != RefOrbitCalc::Extras::None && results->GetLaReference() == nullptr) ||
         results->GetOrbitData() == nullptr) {
         FractalShark::Log::LogLine(__FILE__, __LINE__) << L"Oops - a null pointer deref";
+        ctx.Failed = true;
         return;
     }
 
@@ -3096,6 +3105,7 @@ Fractal::CalcGpuPerturbationFractalLAv2(RendererIndex idx,
     err = renderer.InitializePerturb<IterType, T, SubType, PExtras, T>(
         results->GetUploadGeneration(), &gpuResults, 0, nullptr, results->GetLaReference());
     if (err) {
+        ctx.Failed = true;
         MessageBoxCudaError(err, __FILE__, __LINE__);
         return;
     }
@@ -3108,7 +3118,8 @@ Fractal::CalcGpuPerturbationFractalLAv2(RendererIndex idx,
     FillCoord(centerX, centerX2);
     FillCoord(centerY, centerY2);
 
-    m_BenchmarkData.m_PerPixel.StartTimer();
+    if (!ctx.Export)
+        m_BenchmarkData.m_PerPixel.StartTimer();
     // A generation owns both the orbit and its version-specific table.
     const auto result = [&] {
         if constexpr (IsLAv3(RenderAlg::Algorithm)) {
@@ -3116,7 +3127,7 @@ Fractal::CalcGpuPerturbationFractalLAv2(RendererIndex idx,
                 dx2, dy2, centerX2, centerY2, GetNumIterations<IterType>());
         } else {
             return renderer.RenderPerturbLAv2<IterType, T, SubType, Mode, PExtras>(
-                GetRenderAlgorithm(),
+                AlgorithmForView(ctx.Ptz),
                 cx2,
                 cy2,
                 dx2,
@@ -3128,6 +3139,7 @@ Fractal::CalcGpuPerturbationFractalLAv2(RendererIndex idx,
     }();
 
     if (result) {
+        ctx.Failed = true;
         MessageBoxCudaError(result, __FILE__, __LINE__);
         return;
     }
@@ -3141,7 +3153,7 @@ Fractal::CalcGpuPerturbationFractalScaledBLA(RendererIndex idx,
 {
     T cx2{}, cy2{}, dx2{}, dy2{};
     T centerX2{}, centerY2{};
-    FillGpuCoords<T>(cx2, cy2, dx2, dy2, ctx.Ptz);
+    FillGpuCoords<T>(cx2, cy2, dx2, dy2, ctx);
 
     auto *results =
         m_RefOrbit.GetAndCreateUsefulPerturbationResults<IterType,
@@ -3162,6 +3174,7 @@ Fractal::CalcGpuPerturbationFractalScaledBLA(RendererIndex idx,
 
     uint32_t err = InitializeGPUMemory(idx, true, ctx.ItersMemory);
     if (err) {
+        ctx.Failed = true;
         MessageBoxCudaError(err, __FILE__, __LINE__);
         return;
     }
@@ -3175,7 +3188,7 @@ Fractal::CalcGpuPerturbationFractalScaledBLA(RendererIndex idx,
     FillCoord(centerX, centerX2);
     FillCoord(centerY, centerY2);
 
-    GPUPerturbResults<IterType, T, PerturbExtras::Bad> gpu_results{
+    GPUPerturbResults<IterType, T, PerturbExtras::Bad> gpuResults{
         (IterType)results->GetCountOrbitEntries(),
         results->GetCountOrbitEntries(),
         results->GetOrbitXLow(),
@@ -3183,7 +3196,7 @@ Fractal::CalcGpuPerturbationFractalScaledBLA(RendererIndex idx,
         results->GetOrbitData(),
         results->GetPeriodMaybeZero()};
 
-    GPUPerturbResults<IterType, T2, PerturbExtras::Bad> gpu_results2{
+    GPUPerturbResults<IterType, T2, PerturbExtras::Bad> gpuResults2{
         (IterType)results2->GetCountOrbitEntries(),
         results2->GetCountOrbitEntries(),
         results2->GetOrbitXLow(),
@@ -3191,15 +3204,17 @@ Fractal::CalcGpuPerturbationFractalScaledBLA(RendererIndex idx,
         results2->GetOrbitData(),
         results2->GetPeriodMaybeZero()};
 
-    if (gpu_results.GetCompressedSize() != gpu_results2.GetCompressedSize()) {
+    if (gpuResults.GetCompressedSize() != gpuResults2.GetCompressedSize()) {
         FractalShark::Log::LogLine(__FILE__, __LINE__) << L"Mismatch on size";
+        ctx.Failed = true;
         return;
     }
 
-    m_BenchmarkData.m_PerPixel.StartTimer();
-    auto result = renderer.RenderPerturbBLAScaled<IterType, T>(GetRenderAlgorithm(),
-                                                               &gpu_results,
-                                                               &gpu_results2,
+    if (!ctx.Export)
+        m_BenchmarkData.m_PerPixel.StartTimer();
+    auto result = renderer.RenderPerturbBLAScaled<IterType, T>(AlgorithmForView(ctx.Ptz),
+                                                               &gpuResults,
+                                                               &gpuResults2,
                                                                cx2,
                                                                cy2,
                                                                dx2,
@@ -3210,6 +3225,7 @@ Fractal::CalcGpuPerturbationFractalScaledBLA(RendererIndex idx,
                                                                m_IterationPrecision);
 
     if (result) {
+        ctx.Failed = true;
         MessageBoxCudaError(result, __FILE__, __LINE__);
     }
 }
@@ -3254,6 +3270,15 @@ Fractal::SaveReferenceOrbitImage(const std::wstring &filename) const
     return true;
 }
 
+PngParallelSave::EncoderBackend
+Fractal::CurrentSaveBackend() const
+{
+    const auto *view = GetCompletedView();
+    return view && !view->Facts.Algorithm.UseLocalColor && !GpuBypassed()
+               ? PngParallelSave::EncoderBackend::Gpu
+               : PngParallelSave::EncoderBackend::Cpu;
+}
+
 int
 Fractal::SaveCurrentFractal(std::wstring filenameBase, bool copyTheIters, SaveOverwritePolicy overwrite)
 {
@@ -3266,8 +3291,7 @@ Fractal::SaveCurrentFractalWithResult(std::wstring filenameBase,
                                       bool copyTheIters,
                                       SaveOverwritePolicy overwrite)
 {
-    const auto backend = RequiresUseLocalColor() ? PngParallelSave::EncoderBackend::Cpu
-                                                 : PngParallelSave::EncoderBackend::Gpu;
+    const auto backend = CurrentSaveBackend();
     std::future<SaveResult> completion;
     m_SavePool->Submit(
         [this, backend, filenameBase = std::move(filenameBase), copyTheIters, overwrite, &completion] {
@@ -3289,9 +3313,8 @@ template <PngParallelSave::Type Typ>
 int
 Fractal::SaveFractalData(std::wstring filenameBase, bool copyTheIters, SaveOverwritePolicy overwrite)
 {
-    const auto backend = Typ == PngParallelSave::Type::PngImg && !RequiresUseLocalColor()
-                             ? PngParallelSave::EncoderBackend::Gpu
-                             : PngParallelSave::EncoderBackend::Cpu;
+    const auto backend = Typ == PngParallelSave::Type::PngImg ? CurrentSaveBackend()
+                                                              : PngParallelSave::EncoderBackend::Cpu;
     m_SavePool->Submit([this, backend, filenameBase = std::move(filenameBase), copyTheIters, overwrite] {
         auto save = CreateSaveTask(Typ, backend, filenameBase, copyTheIters, overwrite);
         return FractalSaveThreadPool::Task([save = std::move(save)] { save->Run(); });
@@ -3306,11 +3329,6 @@ Fractal::CreateSaveTask(PngParallelSave::Type type,
                         bool copyTheIters,
                         SaveOverwritePolicy overwrite)
 {
-    std::vector<Color16> palette;
-    if (type == PngParallelSave::Type::PngImg) {
-        palette =
-            m_Palette.GetPalInterleaved(m_Palette.GetPaletteType())[m_Palette.GetPaletteDepthIndex()];
-    }
     PngParallelSave::ReturnIterationsFunction returnIterations;
     if (!copyTheIters) {
         // Uninitialize and dimension changes drain saves before this owner can disappear.
@@ -3318,23 +3336,62 @@ Fractal::CreateSaveTask(PngParallelSave::Type type,
             ReturnIterMemory(std::move(iterations));
         };
     }
-    auto save = std::make_unique<PngParallelSave>(type,
-                                                  backend,
-                                                  std::move(filenameBase),
-                                                  overwrite,
-                                                  m_CurIters,
-                                                  copyTheIters,
-                                                  m_NumIterations,
-                                                  m_Palette.GetPaletteRotation(),
-                                                  static_cast<uint32_t>(m_Palette.GetAuxDepth()),
-                                                  GetMaxIterationsRT(),
-                                                  std::move(palette),
-                                                  *m_SavePool,
-                                                  std::move(returnIterations));
-    if (!copyTheIters) {
+    const auto *view = GetCompletedView();
+    auto save = MakeSaveSnapshot(type,
+                                 backend,
+                                 std::move(filenameBase),
+                                 overwrite,
+                                 m_CurIters,
+                                 copyTheIters,
+                                 view ? view->NumIterations : m_NumIterations,
+                                 std::move(returnIterations));
+    if (!copyTheIters)
         SetCurItersMemory();
-    }
     return save;
+}
+
+std::unique_ptr<PngParallelSave>
+Fractal::MakeSaveSnapshot(PngParallelSave::Type type,
+                          PngParallelSave::EncoderBackend backend,
+                          std::wstring filename,
+                          SaveOverwritePolicy overwrite,
+                          ItersMemoryContainer &iterations,
+                          bool copy,
+                          IterTypeFull limit,
+                          PngParallelSave::ReturnIterationsFunction recycle)
+{
+    std::vector<Color16> palette;
+    if (type == PngParallelSave::Type::PngImg &&
+        m_Palette.GetPaletteType() == FractalPaletteType::Basic) {
+        // The PNG encoders both index a table after rotation and shifting.
+        // Basic wraps its grayscale product at 16 bits, so one full period
+        // reproduces that calculation for either counter width.
+        constexpr uint32_t grayLevels = 1u << 16;
+        const auto factor = limit && limit <= grayLevels ? grayLevels / limit : 1;
+        palette.reserve(grayLevels);
+        for (uint32_t i = 0; i < grayLevels; ++i) {
+            const auto gray = static_cast<uint16_t>(i * factor);
+            palette.push_back({gray, gray, gray, 0});
+        }
+    } else if (type == PngParallelSave::Type::PngImg) {
+        palette =
+            m_Palette.GetPalInterleaved(m_Palette.GetPaletteType())[m_Palette.GetPaletteDepthIndex()];
+    }
+    const auto maximum = iterations.GetIterType() == IterTypeEnum::Bits32 ? GetMaxIterations<uint32_t>()
+                                                                          : GetMaxIterations<uint64_t>();
+    return std::make_unique<PngParallelSave>(type,
+                                             backend,
+                                             std::move(filename),
+                                             overwrite,
+                                             iterations,
+                                             copy,
+                                             limit,
+                                             m_Palette.GetPaletteRotation(),
+                                             static_cast<uint32_t>(m_Palette.GetAuxDepth()),
+                                             maximum,
+                                             std::move(palette),
+                                             *m_SavePool,
+                                             std::move(recycle));
 }
 
 bool
@@ -3385,47 +3442,47 @@ Fractal::GetRenderHeight() const
     return m_ScrnHeight;
 }
 
-//////////////////////////////////////////////////////////////////////////////
-// The resolution is 16384x16384.
-// Re-renders the current fractal at very high resolution,
-// and queues a save to the given file.
-// Note that making the view "square" may screw with the aspect ratio
-// in ways the person didn't anticipate.  For best results,
-// make sure the window itself is square beforehand, then run the "square view"
-// option.  This way, there is no distortion, since scaling from a smaller square
-// view to a larger one doesn't screw anything up.
-//////////////////////////////////////////////////////////////////////////////
 int
 Fractal::SaveHiResFractal(std::wstring filename, SaveOverwritePolicy overwrite)
 {
-    // Direct rendering bypasses the render pool, so its workers must finish before
-    // changing dimensions or accessing m_CurIters.
-    if (m_RenderPool) {
-        m_RenderPool->Drain();
-    }
+    m_RenderPool->Drain();
+    ResetStopCalculating();
+    constexpr size_t highResolutionDimension = 16'384;
+    return SaveSquareFractal(std::move(filename), overwrite, highResolutionDimension);
+}
 
-    const size_t oldScrnWidth = m_ScrnWidth;
-    const size_t oldScrnHeight = m_ScrnHeight;
+int
+Fractal::SaveSquareFractal(std::wstring filename, SaveOverwritePolicy overwrite, size_t side)
+{
+    // The direct calculation borrows renderer 0 and the reference cache.
+    // Only the copied bounds and the private output ever have export dimensions.
+    auto view = m_Ptz;
+    view.SquareAspectRatio(side, side);
+    const auto backend = AlgorithmForView(view).UseLocalColor ? PngParallelSave::EncoderBackend::Cpu
+                                                              : PngParallelSave::EncoderBackend::Gpu;
+    ItersMemoryContainer target(
+        GetIterType(), side, side, GetGpuAntialiasing(), ItersMemoryContainer::Storage::CountsOnly);
+    // Respect cancellation during allocation as well as during computation.
+    if (GetStopCalculating())
+        return 1;
+    CalcContext ctx{view, target, false, true};
+    CalcFractal(RendererIndex::Renderer0, true, ctx);
+    if (ctx.Failed || GetStopCalculating())
+        return 1;
 
-    // Set us up with high res
-    constexpr size_t highResolutionDimension = 16384;
-    ResetDimensions(highResolutionDimension, highResolutionDimension, UINT32_MAX);
-    SquareCurrentView();
-
-    // Calculate the high res image.
-    // Do it in memory! :)
-    CalcFractal(true);
-
-    // Capture the high-resolution iterations and palette before restoring dimensions.
-    // The copied job owns its data, so resizing cannot invalidate it. Restore before
-    // submitting so the resize's existing save drain does not wait for this new job.
-    const auto backend = RequiresUseLocalColor() ? PngParallelSave::EncoderBackend::Cpu
-                                                 : PngParallelSave::EncoderBackend::Gpu;
-    auto save =
-        CreateSaveTask(PngParallelSave::Type::PngImg, backend, std::move(filename), true, overwrite);
-    ResetDimensions(oldScrnWidth, oldScrnHeight, UINT32_MAX);
-    m_SavePool->Submit(
-        [&save] { return FractalSaveThreadPool::Task([save = std::move(save)] { save->Run(); }); });
+    // Submit invokes the factory synchronously. Only the owned count buffer
+    // and palette travel to the encoder. Do not recycle this into the UI pool.
+    m_SavePool->Submit([&] {
+        auto save = MakeSaveSnapshot(PngParallelSave::Type::PngImg,
+                                     backend,
+                                     std::move(filename),
+                                     overwrite,
+                                     target,
+                                     false,
+                                     m_NumIterations,
+                                     {});
+        return FractalSaveThreadPool::Task([save = std::move(save)] { save->Run(); });
+    });
     return 0;
 }
 
@@ -3536,8 +3593,8 @@ Fractal::FindTotalItersUsed()
 {
     uint64_t numIters = 0;
     size_t x, y;
-    for (y = 0; y < m_ScrnHeight; y++) {
-        for (x = 0; x < m_ScrnWidth; x++) {
+    for (y = 0; y < m_CurIters.m_OutputHeight; y++) {
+        for (x = 0; x < m_CurIters.m_OutputWidth; x++) {
             numIters += m_CurIters.GetItersArrayValSlow(x, y);
         }
     }

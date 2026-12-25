@@ -535,6 +535,15 @@ repainting, later rendering, and unchanged iteration counts.
 lifecycle with CUDA disabled. The existing CPU save-pool and PNG tests
 also remain runnable without CUDA hardware.
 
+The square export fixture compares a small export against a direct
+render and checks that the previous image remains available for
+recoloring. Setting \code{FRACTALSHARK\_TEST\_16K} registers the
+optional \code{CudaPngSave\_ProductionExport} case, which exercises
+the production dimensions on hardware with sufficient memory.
+Debug builds enable device optimization for \code{PngDeflate.cu}
+to bound stack use in the CUB prefix scan on SM~120. Device debugging
+in that file retains source line information.
+
 Run the following PowerShell commands from the repository root after
 building both Windows configurations:
 

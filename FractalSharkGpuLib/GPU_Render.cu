@@ -629,7 +629,11 @@ GPURenderer::RenderCurrent(IterType numIterations,
 
     cudaStream_t stream = progressive ? m_DisplayStream : m_ComputeStream;
 
-    uint32_t result = RunAntialiasing(numIterations, stream, FractalShark::ColoringMode::PaletteLookup);
+    // Basic grayscale has no lookup table. A full render after a palette
+    // change must use the same mode as recoloring the retained counts.
+    const auto mode = Pals.local_palIters == 0 ? FractalShark::ColoringMode::BasicGrayscale
+                                               : FractalShark::ColoringMode::PaletteLookup;
+    uint32_t result = RunAntialiasing(numIterations, stream, mode);
 
     if (!result) {
         result = ExtractItersAndColors<IterType>(iterBuffer, colorBuffer, reductionResults, stream);

@@ -609,8 +609,8 @@ public:
             std::lock_guard drainLock(m_Pool.m_DrainMutex);
             std::lock_guard queueLock(m_Pool.m_WorkQueueMutex);
             m_Pool.m_InFlightCount.fetch_sub(1);
-            if (m_Item.DisplayBarrier())
-                m_Pool.m_DisplayBusy = false;
+            if (m_Item.Exclusive())
+                m_Pool.m_ExclusiveBusy = false;
             if (m_Item.FeatureZoom)
                 m_Pool.m_FeatureZoomBusy = false;
         }
@@ -724,7 +724,8 @@ RenderThreadPool::Enqueue(RenderWorkItem item)
         // renders that it replaces (e.g., rapid zoom — only last matters).
         // Keep mutations and non-supersedable items (AutoZoomer pipeline).
         if (workItem.WorkMode != RenderWorkMode::MutationOnly &&
-            workItem.WorkMode != RenderWorkMode::RenderToPng) {
+            workItem.WorkMode != RenderWorkMode::RenderToPng &&
+            workItem.WorkMode != RenderWorkMode::RecolorCurrentFrame) {
             for (auto it = m_WorkQueue.begin(); it != m_WorkQueue.end();) {
                 if (it->DisplayEpoch == workItem.DisplayEpoch && it->Supersedable &&
                     it->WorkMode != RenderWorkMode::MutationOnly) {
@@ -884,7 +885,6 @@ RenderThreadPool::EnqueueCommand(std::string_view operationName,
 RenderJobHandle
 RenderThreadPool::EnqueueRecolorCurrentFrame(std::string_view operationName,
                                              std::function<void(Fractal &)> cmd,
-                                             bool supersedable,
                                              RenderPresentationMode presentationMode,
                                              uint64_t presentationGroup)
 {
@@ -892,7 +892,7 @@ RenderThreadPool::EnqueueRecolorCurrentFrame(std::string_view operationName,
     item.OperationName = operationName;
     item.WorkMode = RenderWorkMode::RecolorCurrentFrame;
     item.Command = std::move(cmd);
-    item.Supersedable = supersedable;
+    item.Supersedable = false;
     item.PresentationMode = presentationMode;
     item.PresentationGroup = presentationGroup;
     item.FractalPtr = m_Fractal;
@@ -1238,8 +1238,8 @@ RenderThreadPool::CanStartWork(const RenderWorkItem &next) const
     // Admit the next zoom step in FIFO order, before workers compete for
     // renderer leases or the calculation mutex. A later zoom must not
     // launch pixels while its predecessor is still coloring or reading back.
-    return !m_DisplayBusy && !(next.FeatureZoom && m_FeatureZoomBusy) &&
-           (!next.DisplayBarrier() || m_InFlightCount.load() == 0);
+    return !m_ExclusiveBusy && !(next.FeatureZoom && m_FeatureZoomBusy) &&
+           (!next.Exclusive() || m_InFlightCount.load() == 0);
 }
 
 bool
@@ -1255,7 +1255,7 @@ RenderThreadPool::DequeueWorkItem(RenderWorkItem &item)
         return false;
     }
 
-    m_DisplayBusy = m_WorkQueue.front().DisplayBarrier();
+    m_ExclusiveBusy = m_WorkQueue.front().Exclusive();
     if (m_WorkQueue.front().FeatureZoom)
         m_FeatureZoomBusy = true;
     item = std::move(m_WorkQueue.front());
@@ -1392,6 +1392,8 @@ RenderThreadPool::RunCalcFractal(Fractal *fractal,
         RefOrbitCalc::ProgressScope progress(fractal->m_RefOrbit, sink ? &*sink : nullptr);
         fractal->CalcFractal(rendererIdx, false, ctx);
     }
+    if (ctx.Failed)
+        return CalcRenderResult::Failed;
     item.OrbitGeneration = ctx.OrbitGeneration;
     item.PixelTimer = fractal->m_BenchmarkData.m_PerPixel;
     if (!item.Png && ctx.OrbitGeneration) {
@@ -1979,6 +1981,10 @@ RenderThreadPool::ExecuteRecolorCurrentFrame(RenderWorkItem &item, RendererIndex
         // renderer, perturbation choice or view is now configured.
         if (m_PublishedView) {
             item.Facts = m_PublishedView->Facts;
+            item.IterType = item.Facts.IterType;
+            item.GpuAntialiasing = item.Facts.Antialiasing;
+            item.ScrnWidth = item.Facts.Width;
+            item.ScrnHeight = item.Facts.Height;
             item.Facts.Recolored = true;
             item.Facts.PaletteDepth = fractal->GetPaletteDepth();
             item.Algorithm = item.Facts.Algorithm;
@@ -1990,9 +1996,13 @@ RenderThreadPool::ExecuteRecolorCurrentFrame(RenderWorkItem &item, RendererIndex
             repaintDisabled = true;
         } else {
             auto &curIters = fractal->m_CurIters;
-            if (!m_PublishedView || !curIters.m_RoundedOutputColorMemory ||
-                curIters.GetIterType() != item.IterType || curIters.m_OutputWidth != item.ScrnWidth ||
-                curIters.m_OutputHeight != item.ScrnHeight ||
+            if (!m_PublishedView) {
+                // Before the first frame, only the palette mutation is needed.
+                PushTombstone(item.SequenceNumber);
+                return true;
+            }
+            if (!curIters.m_RoundedOutputColorMemory || curIters.GetIterType() != item.IterType ||
+                curIters.m_OutputWidth != item.ScrnWidth || curIters.m_OutputHeight != item.ScrnHeight ||
                 curIters.m_Antialiasing != item.GpuAntialiasing) {
                 return false;
             }
@@ -2051,8 +2061,7 @@ RenderThreadPool::ExecuteRecolorCurrentFrame(RenderWorkItem &item, RendererIndex
             memcpy(colorData.get(),
                    curIters.m_RoundedOutputColorMemory.get(),
                    totalPixels * sizeof(Color16));
-            item.Overlay =
-                fractal->CaptureRenderOverlay(item.Ptz, outputWidth, outputHeight, item.NumIterations);
+            item.Overlay = m_PublishedOverlay;
         }
     }
 
@@ -2343,6 +2352,7 @@ RenderThreadPool::InvalidatePublishedIters()
     // A replacement buffer has no usable counts. The prior texture remains
     // visible until presentation, and older in-flight jobs stay retired.
     m_PublishedView.reset();
+    m_PublishedOverlay = {};
     m_OrbitGeneration.reset();
     m_HasOrbit = false;
 }
@@ -2367,6 +2377,8 @@ RenderThreadPool::RememberDirectIters(std::optional<size_t> orbitGeneration)
     }
     view.Facts.OverallMs = m_Fractal->GetBenchmark().m_Overall.GetDeltaInMs();
     view.Facts.PixelMs = m_Fractal->GetBenchmark().m_PerPixel.GetDeltaInMs();
+    m_PublishedOverlay = m_Fractal->CaptureRenderOverlay(
+        view.Ptz, view.Facts.Width, view.Facts.Height, view.NumIterations);
     m_PublishedView = std::move(view);
     m_OrbitGeneration = orbitGeneration;
     m_HasOrbit = orbitGeneration.has_value();
@@ -2382,12 +2394,14 @@ RenderThreadPool::PublishCompletedIters(Fractal &fractal,
     if ((m_PublishedSequence && item.SequenceNumber <= *m_PublishedSequence) ||
         IsPacedAnimationCancelled(item) || item.Png)
         return;
-    if (fractal.m_CurIters.m_OutputWidth == workerIters.m_OutputWidth &&
-        fractal.m_CurIters.m_OutputHeight == workerIters.m_OutputHeight &&
-        fractal.m_CurIters.m_Antialiasing == workerIters.m_Antialiasing &&
-        fractal.m_CurIters.GetIterType() == workerIters.GetIterType()) {
+    // The preceding frame can have a different layout. Validate against
+    // the actual completed request, never the old frame or pending settings.
+    if (item.ScrnWidth == workerIters.m_OutputWidth && item.ScrnHeight == workerIters.m_OutputHeight &&
+        item.GpuAntialiasing == workerIters.m_Antialiasing &&
+        item.IterType == workerIters.GetIterType()) {
         std::swap(fractal.m_CurIters, workerIters);
         m_PublishedSequence = item.SequenceNumber;
+        m_PublishedOverlay = item.Overlay;
         m_PublishedView =
             PresentedViewState{item.Ptz, item.NumIterations, item.DisplayEpoch, false, item.Facts};
         fractal.m_BenchmarkData.m_Overall = item.OverallTimer;
@@ -2569,7 +2583,7 @@ RenderThreadPool::PreparePreview(RenderFrame &frame)
 void
 RenderThreadPool::ForgetPreview()
 {
-    if (m_VisiblePreview.Progress) {
+    if (m_VisiblePreview.IsProgressive) {
         m_VisiblePreview = {};
         std::lock_guard lock(m_LastPresentedViewMutex);
         m_DisplayedProgress.reset();
@@ -2623,6 +2637,11 @@ RenderThreadPool::GlConsumerLoop()
                 return;
             }
             ForgetPreview();
+        }
+        if (m_VisiblePreview.IsProgressive) {
+            RenderFrameToGL(*glContext, m_VisiblePreview);
+            glContext->SwapBuffers();
+            return;
         }
         if (lastTex || lastSoftware.ColorData) {
             if (lastTex)
@@ -2731,13 +2750,23 @@ RenderThreadPool::GlConsumerLoop()
 
         // Tombstone frame (skipped work item) — advance without rendering.
         if (!frame.ColorData || frame.OutputWidth == 0 || frame.OutputHeight == 0) {
-            if (frame.IsFinal && m_VisiblePreview.Progress) {
+            if (frame.IsFinal && m_VisiblePreview.IsProgressive) {
                 ForgetPreview();
                 redraw();
             }
             if (frame.IsFinal) {
                 nextExpectedSeqNum++;
             }
+            continue;
+        }
+
+        // A progressive readback has no complete counts. Draw it temporarily
+        // and preserve the final texture for cancellation or failure.
+        if (frame.IsProgressive) {
+            ForgetPreview();
+            m_VisiblePreview = std::move(frame);
+            RenderFrameToGL(*glContext, m_VisiblePreview);
+            glContext->SwapBuffers();
             continue;
         }
 
@@ -2774,8 +2803,10 @@ RenderThreadPool::GlConsumerLoop()
     }
 
     // A worker failure can shut the queue before it publishes a tombstone.
-    if (m_VisiblePreview.Progress)
+    if (m_VisiblePreview.IsProgressive) {
+        ForgetPreview();
         redraw();
+    }
     // Clean up persistent texture on shutdown.
     if (lastTex != 0) {
         glDeleteTextures(1, &lastTex);
@@ -2860,6 +2891,12 @@ RenderThreadPool::TryPresentTick(OpenGlContext &glContext)
 
         const bool tombstone = !frame.ColorData || frame.OutputWidth == 0 || frame.OutputHeight == 0;
 
+        if (!tombstone && frame.IsProgressive) {
+            ForgetPreview();
+            m_VisiblePreview = std::move(frame);
+            RenderFrameToGL(glContext, m_VisiblePreview);
+            return true;
+        }
         if (!tombstone) {
             static bool diagnosedFirstHostFrame = false;
             const bool diagnoseHostFrame = !diagnosedFirstHostFrame;
@@ -2931,7 +2968,7 @@ RenderThreadPool::TryPresentTick(OpenGlContext &glContext)
             RecordPresentedFrame(m_HostLastFrame, std::chrono::steady_clock::now());
             return true;
         } else if (frame.IsFinal) {
-            if (m_VisiblePreview.Progress)
+            if (m_VisiblePreview.IsProgressive)
                 restore();
             ++m_HostExpectedSeqNum;
         }
@@ -2946,7 +2983,7 @@ RenderThreadPool::RepresentLastFrame(OpenGlContext &glContext)
     if (!m_HostOwnedGlPresentation) {
         return false;
     }
-    if (m_VisiblePreview.Progress) {
+    if (m_VisiblePreview.IsProgressive) {
         RenderFrameToGL(glContext, m_VisiblePreview);
         return true;
     }
@@ -2958,13 +2995,7 @@ RenderThreadPool::RepresentLastFrame(OpenGlContext &glContext)
         return false;
     }
     RenderFrameToGL(glContext, m_HostLastFrame);
-    // Cancellation may leave a progressive image on screen. Its snapshot
-    // still has the correct feature positions for that particular view.
-    if (m_HostLastFrame.IsFinal ||
-        (m_HostLastFrame.Overlay.HasFeatures() &&
-         m_FeatureOverlay == FractalShark::FeatureOverlayVisibility::Visible)) {
-        Fractal::DrawRenderOverlay(m_HostLastFrame.Overlay, m_FeatureOverlay);
-    }
+    Fractal::DrawRenderOverlay(m_HostLastFrame.Overlay, m_FeatureOverlay);
     return true;
 }
 

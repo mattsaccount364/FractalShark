@@ -23,6 +23,10 @@ target_sources(FractalSharkGpuLib PRIVATE
     Main.cpp
 )
 
+# The unoptimized CUB lookahead scan overflows the device stack on SM 120.
+# With -G, device optimization retains line information for this file.
+set_source_files_properties(PngDeflate.cu PROPERTIES COMPILE_OPTIONS "$<$<CONFIG:Debug>:--dopt=on>")
+
 target_include_directories(FractalSharkGpuLib PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}
     ${CMAKE_SOURCE_DIR}/FractalSharkLib

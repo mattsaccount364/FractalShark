@@ -149,6 +149,7 @@ container has yet been returned.
 \paragraph{Return and validation.}
 \code{ReturnIterMemory} checks that the container's dimensions and
 antialiasing factor still match the current screen configuration.
+The counter width must also match.
 Stale containers (from before a resize or antialiasing change) are
 silently discarded rather than returned, which prevents a subsequent
 worker from inheriting a mis-sized buffer.  Valid containers are
@@ -158,7 +159,7 @@ pushed back onto the vector and the condition variable is notified.
 \code{PublishCompletedIters} holds \code{m\_CalcFractalMutex} while
 checking the result and exchanging the worker container with
 \code{m\_CurIters}. A successful final frame is eligible only when
-width, height, and antialiasing factor match the live configuration.
+width, height, antialiasing factor, and counter width match its request.
 The published sequence must advance. A canceled paced animation
 or a dedicated PNG request cannot replace the interactive buffer.
 On acceptance the same operation records the reference generation
@@ -166,13 +167,12 @@ for the retained orbit display (\cref{subsec:reference-orbit-display}).
 
 For example, suppose jobs 41 and 42 have identical dimensions and
 42 finishes first. A dimension check alone would allow 41 to overwrite
-42. The sequence check prevents this reversal. Conversely, even a
-newer job may have stale dimensions after a resize. In either case
-rejection leaves the published container intact. The former shared
-container becomes available to the worker after a successful exchange.
-Consumers such as \code{Save\-Current\-Fractal} and
-\code{Find\-Interesting\-Location} can use the published counts after
-synchronization without recomputing the frame.
+42. The sequence check prevents this reversal. Changing configuration
+rebuilds the pool for future jobs while retaining the published counts and
+their original view. A successful exchange retires the previous container,
+which returns to the pool only if its layout still matches. After
+synchronization, ordinary saves and image-based autozoom read the layout
+and iteration limit of the completed frame.
 
 \subsection{Mutex Ordering and Deadlock Prevention}
 \label{subsec:mutex-ordering}
@@ -338,7 +338,8 @@ update can defer recomputation to a later render.
 \hline
 \textbf{API} & \textbf{Mutates} & \textbf{Renders} & \textbf{Use case} \\
 \hline
-\code{EnqueueCommand} & yes & yes & UI zoom, pan, palette changes, recalc \\
+\code{EnqueueCommand} & yes & yes & UI zoom, pan, recalc \\
+\code{EnqueuePaletteRecolor} & yes & no & Apply colors to completed counts \\
 \code{EnqueueMutation} & yes & no  & Settings (algorithm, precision, perturbation type) \\
 \code{EnqueueRender}   & no  & yes & Re-render current state \\
 \code{EnqueueFeatureZoomStep} & yes & yes & Apply and render a live Feature AutoZoom step \\
@@ -531,7 +532,10 @@ presentation queue must acknowledge.
         all earlier \emph{supersedable} render items still in the queue are
         removed.  Tombstone frames are pushed for their sequence numbers so the
         GL consumer can advance.  Mutations and non-supersedable items
-        (AutoZoomer animation frames) are preserved.
+        (including AutoZoomer animation frames and palette edits) are preserved.
+        Palette edits wait for earlier jobs to publish their counts and
+        run exclusively. They neither discard earlier renders nor advance
+        the generation counter.
 
   \item \textbf{Generation counter.}  Each supersedable enqueue increments a
         monotonic counter and stamps the item.  Workers check the counter
@@ -562,12 +566,18 @@ A worker acquires a private \code{ItersMemoryContainer} from a pool.  GPU
 results are extracted via \code{RenderCurrent} into a \code{RenderFrame} and
 forwarded to the GL consumer thread for texture upload.  After a successful
 final frame, the worker publishes its private iteration container into
-\code{m\_CurIters} when the dimensions and antialiasing factor still match.
+\code{m\_CurIters} with the metadata for the same calculation.
 
 \paragraph{Direct path (\code{CalcFractal(true)}).}
-Render regressions and synchronous high-resolution saves can bypass
-the pool. The direct path uses a \code{CalcContext} backed by
-\code{m\_CurIters}. For GPU iteration with device coloring,
+Render regressions and high-resolution saves first drain the pool.
+A direct calculation writes into a separate \code{CalcContext} target.
+A successful interactive calculation exchanges the target with
+\code{m\_CurIters}. A square export instead expands a copy of the view,
+renders into a single counts-only container, and transfers ownership to
+the asynchronous PNG encoder. The window retains its original bounds
+and counts even if the calculation stops or the file write fails.
+
+For GPU iteration with device coloring,
 \code{CalcFractalTypedIter} synchronizes the compute stream, calls
 \code{RenderCurrent} with a host iteration destination and no color
 destination, and synchronizes again. A stopped render can return

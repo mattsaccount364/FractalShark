@@ -1761,6 +1761,68 @@ TEST(MenuState_FeatureAutoZoomSpeed)
     }
 }
 
+TEST(PaletteCommands_ReuseDisplayedCounts)
+{
+    Fractal fractal(23, 17, nullptr, false, UINT64_MAX, true, GpuMode::Disabled);
+    auto &pool = *fractal.GetRenderPool();
+    CommandFixture commands(fractal);
+    pool.Drain();
+    // A palette selection made before the first calculation must stick.
+    commands.ExecuteCommand(FractalCommand::Palette12);
+    pool.Drain();
+    ASSERT_EQ(fractal.GetPaletteDepth(), 12u);
+    ASSERT_TRUE(fractal.GetCompletedView() == nullptr);
+    ASSERT_TRUE(fractal.SetRenderAlgorithm(GetRenderAlgorithmTupleEntry(RenderAlgorithmEnum::Cpu64)));
+    fractal.SetIterType(IterTypeEnum::Bits32);
+    fractal.SetNumIterations<uint32_t>(64);
+    fractal.CalcFractal(true);
+    const auto &buffer = fractal.GetCurIters();
+    const auto *original = buffer.GetIters<uint32_t>();
+    const std::vector<uint32_t> samples(original, original + buffer.m_RoundedWidth * buffer.m_Height);
+    // A render would consume the pending iteration change, even if it happened
+    // to produce identical pixels. Check both the settings and the storage.
+    fractal.SetNumIterations<uint32_t>(99);
+    for (const auto command : {FractalCommand::Palette5,
+                               FractalCommand::Palette6,
+                               FractalCommand::Palette8,
+                               FractalCommand::Palette12,
+                               FractalCommand::Palette16,
+                               FractalCommand::Palette20,
+                               FractalCommand::PaletteDepthNext,
+                               FractalCommand::PaletteAuxDepthNext,
+                               FractalCommand::PaletteAuxDepthPrevious,
+                               FractalCommand::PaletteType0,
+                               FractalCommand::PaletteType1,
+                               FractalCommand::PaletteType2,
+                               FractalCommand::PaletteType3,
+                               FractalCommand::PaletteType4,
+                               FractalCommand::CreateNewPalette}) {
+        commands.ExecuteCommand(command);
+        pool.Drain();
+        ASSERT_TRUE(buffer.GetIters<uint32_t>() == original);
+        ASSERT_TRUE(std::equal(samples.begin(), samples.end(), original));
+        ASSERT_TRUE(fractal.GetChangedIterations());
+        ASSERT_EQ(fractal.GetCompletedView()->NumIterations, IterTypeFull{64});
+    }
+    ASSERT_TRUE(fractal.GetPaletteType() == FractalPaletteType::Random);
+    fractal
+        .EnqueueCustomPalette(std::filesystem::path(__FILE__).parent_path().parent_path() / "test.map")
+        .Wait();
+    ASSERT_TRUE(fractal.HasCustomPalette());
+    commands.ExecuteCommand(FractalCommand::PaletteType1);
+    pool.Drain();
+    commands.ExecuteCommand(FractalCommand::PaletteType5);
+    pool.Drain();
+    ASSERT_TRUE(fractal.GetPaletteType() == FractalPaletteType::Custom);
+    ASSERT_TRUE(buffer.GetIters<uint32_t>() == original);
+    commands.ExecuteCommand(FractalCommand::PaletteType1);
+    for (int i = 0; i < 24; ++i)
+        commands.ExecuteCommand(FractalCommand::PaletteAuxDepthNext);
+    pool.Drain();
+    ASSERT_EQ(fractal.GetPaletteDepth(), FractalPalette::DefaultPaletteDepth);
+    ASSERT_EQ(fractal.GetPalette().GetAuxDepth(), 7);
+}
+
 TEST(ReferenceOrbitView_ForceDirectCommands)
 {
     Fractal fractal(8, 8, nullptr, false, UINT64_MAX, true, GpuMode::Disabled);

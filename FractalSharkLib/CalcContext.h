@@ -16,7 +16,11 @@ struct CalcContext {
     // Frames that outlive the calculation still own independent copies.
     const PointZoomBBConverter &Ptz;
     ItersMemoryContainer &ItersMemory;
-    bool ResetStopCalculatingBeforeRender = true;
+    bool ResetStopCalculatingBeforeRender;
+    // An export computes even when the window is clean and never consumes
+    // pending UI changes. Failed launches must never publish stale counts.
+    bool Export = false;
+    bool Failed = false;
     std::optional<size_t> OrbitGeneration{};
 };
 

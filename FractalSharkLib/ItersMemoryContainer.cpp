@@ -44,41 +44,47 @@ ItersMemoryContainer::ItersMemoryContainer()
 ItersMemoryContainer::ItersMemoryContainer(IterTypeEnum type,
                                            size_t width,
                                            size_t height,
-                                           size_t total_antialiasing)
+                                           size_t totalAntialiasing)
+    : ItersMemoryContainer(type, width, height, totalAntialiasing, Storage::Display)
+{
+}
+
+ItersMemoryContainer::ItersMemoryContainer(
+    IterTypeEnum type, size_t width, size_t height, size_t totalAntialiasing, Storage storage)
     : m_Width(), m_Height(), m_Total(), m_OutputWidth(), m_OutputHeight(), m_OutputTotal(),
       m_RoundedWidth(), m_RoundedHeight(), m_RoundedTotal(), m_RoundedOutputColorWidth(),
-      m_RoundedOutputColorHeight(), m_RoundedOutputColorTotal(), m_Antialiasing(total_antialiasing),
+      m_RoundedOutputColorHeight(), m_RoundedOutputColorTotal(), m_Antialiasing(totalAntialiasing),
       m_IterType(type), m_Iters32Filename{}, m_ItersMemory32{}, m_ItersArray32{}, m_Iters64Filename{},
       m_ItersMemory64{}, m_ItersArray64{}
 {
 
     // This array must be identical in size to OutputIterMatrix in CUDA
-    m_Width = width * total_antialiasing;
-    m_Height = height * total_antialiasing;
+    m_Width = width * totalAntialiasing;
+    m_Height = height * totalAntialiasing;
     m_Total = m_Width * m_Height;
 
     m_OutputWidth = width;
     m_OutputHeight = height;
     m_OutputTotal = m_OutputWidth * m_OutputHeight;
 
-    const size_t w_block =
+    const size_t wBlock =
         m_Width / GPURenderer::NB_THREADS_W + (m_Width % GPURenderer::NB_THREADS_W != 0);
-    const size_t h_block =
+    const size_t hBlock =
         m_Height / GPURenderer::NB_THREADS_H + (m_Height % GPURenderer::NB_THREADS_H != 0);
 
-    m_RoundedWidth = w_block * GPURenderer::NB_THREADS_W;
-    m_RoundedHeight = h_block * GPURenderer::NB_THREADS_H;
+    m_RoundedWidth = wBlock * GPURenderer::NB_THREADS_W;
+    m_RoundedHeight = hBlock * GPURenderer::NB_THREADS_H;
     m_RoundedTotal = m_RoundedWidth * m_RoundedHeight;
 
     // Find the system page size
     {
-        const size_t page_size = FractalShark::Platform::SystemPageSize();
+        const size_t pageSize = FractalShark::Platform::SystemPageSize();
 
-        // Complement page_size - 1 to get the mask
-        const size_t mask = ~(page_size - 1);
+        // Complement pageSize - 1 to get the mask
+        const size_t mask = ~(pageSize - 1);
 
         // Round to the next page boundary
-        m_RoundedTotal = (m_RoundedTotal + page_size - 1) & mask;
+        m_RoundedTotal = (m_RoundedTotal + pageSize - 1) & mask;
     }
 
     if (m_IterType == IterTypeEnum::Bits32) {
@@ -105,14 +111,17 @@ ItersMemoryContainer::ItersMemoryContainer(IterTypeEnum type,
         }
     }
 
-    const size_t w_color_block = m_OutputWidth / GPURenderer::NB_THREADS_W_AA +
-                                 (m_OutputWidth % GPURenderer::NB_THREADS_W_AA != 0);
-    const size_t h_color_block = m_OutputHeight / GPURenderer::NB_THREADS_H_AA +
-                                 (m_OutputHeight % GPURenderer::NB_THREADS_H_AA != 0);
-    m_RoundedOutputColorWidth = w_color_block * GPURenderer::NB_THREADS_W_AA;
-    m_RoundedOutputColorHeight = h_color_block * GPURenderer::NB_THREADS_H_AA;
+    const size_t wColorBlock = m_OutputWidth / GPURenderer::NB_THREADS_W_AA +
+                               (m_OutputWidth % GPURenderer::NB_THREADS_W_AA != 0);
+    const size_t hColorBlock = m_OutputHeight / GPURenderer::NB_THREADS_H_AA +
+                               (m_OutputHeight % GPURenderer::NB_THREADS_H_AA != 0);
+    m_RoundedOutputColorWidth = wColorBlock * GPURenderer::NB_THREADS_W_AA;
+    m_RoundedOutputColorHeight = hColorBlock * GPURenderer::NB_THREADS_H_AA;
     m_RoundedOutputColorTotal = m_RoundedOutputColorWidth * m_RoundedOutputColorHeight;
-    m_RoundedOutputColorMemory = std::make_unique<Color16[]>(m_RoundedOutputColorTotal);
+    // PNG encoding consumes counts directly. A 16K export would otherwise
+    // allocate another 2 GiB of unused host display pixels.
+    if (storage == Storage::Display)
+        m_RoundedOutputColorMemory = std::make_unique<Color16[]>(m_RoundedOutputColorTotal);
 };
 
 ItersMemoryContainer::ItersMemoryContainer(ItersMemoryContainer &&other) noexcept

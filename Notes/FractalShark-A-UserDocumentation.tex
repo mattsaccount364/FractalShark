@@ -624,8 +624,12 @@ choice and triggers any necessary reconfiguration.
     \end{itemize}
 
   \item \emph{Palette Color Depth} (submenu): Controls palette selection,
-    palette bit depth, and optional palette rotation.  Some entries may be
-    enabled only when palette rotation support is available.
+    palette bit depth, and optional palette rotation. Changes reuse the
+    iteration counts of the last completed image. If a zoom or pan is
+    rendering, the new colors apply when it finishes. Changing the window
+    size, antialiasing, or counter width keeps those counts available until
+    a replacement image succeeds. Before the first image is ready, the
+    palette selection applies to the next render.
     \begin{itemize}
       \item \emph{Basic} (radio): Grayscale coloring derived directly from
       iteration counts, without a generated palette lookup table.
@@ -716,9 +720,11 @@ choice and triggers any necessary reconfiguration.
       The final \code{movie.ts} is published when the last frame is durable.
       Jobs from earlier state formats require a new job folder.
       \item \emph{Save High Res Bitmap} (command): Saves a high-resolution
-      bitmap render.  The output resolution matches the current window
-      dimensions (or a scaled multiple thereof).  A file-save dialog is
-      presented to choose the output path.
+      PNG using the current render settings. The export expands the shorter
+      axis around the center to fit a $16{,}384 \times 16{,}384$ square.
+      The window keeps its original bounds, image, and iteration counts.
+      Use \emph{Save Bitmap Image} to save the completed view at its
+      original dimensions with the selected palette.
       \item \emph{Save Iterations as Text} (command): Saves iteration counts in a text format.
       \item \emph{Save Bitmap Image} (command): Saves the current bitmap image.
 

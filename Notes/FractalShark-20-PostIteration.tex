@@ -185,11 +185,16 @@ unchanged. Stream work is fenced on success, CUDA failure, and exception exits
 before host storage or the renderer lease can be released. CPU algorithms and
 instances that bypass the GPU retain the CPU recolorer.
 
-Basic recoloring retains the CPU recolorer's grayscale formula, including
-its iteration-dependent factor and 16-bit wrapping. The explicit mode leaves
-normal GPU display and PNG palette lookup unchanged. Cancellation, superseding,
-paced animation, and disabled-repaint placeholders retain the existing queue
-behavior. Focused validation is described in \cref{subsec:png-validation}.
+Depth adjustments, palette selection, rotation, random generation and
+custom map loading all follow this path. A pending zoom finishes first.
+The retained frame supplies the iteration limit, counter width and sample
+layout, even after a change to the settings for the next render.
+
+Basic grayscale uses the same formula for display and recoloring. To use
+the PNG encoders' table lookup, a save captures the formula for all
+$65{,}536$ possible low 16-bit values of the shifted count. The product
+wraps modulo $65{,}536$, so the table also covers larger counts.
+Focused validation is described in \cref{subsec:png-validation}.
 
 \paragraph{Alternative coloring approaches.}
 The palette-indexed scheme above is simple and fast but has known

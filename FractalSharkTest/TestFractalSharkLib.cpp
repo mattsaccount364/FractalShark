@@ -805,15 +805,32 @@ TEST(FractalSharkLib_OverlayFramesSurviveSearchClearScanAndResize)
     ASSERT_TRUE(fractal.CaptureRenderOverlay(view, 0, 24, 128) == FractalShark::RenderOverlaySnapshot{});
 
     fractal
-        .EnqueuePaletteRecolor(
-            "recolor overlay fixture",
+        .EnqueueCommand(
+            "create overlay",
             [](Fractal &value) { value.TryFindPeriodicPoint(24, 12, FeatureFinderMode::LA); },
             false)
         .Wait();
+    RenderFrame annotated{};
+    ASSERT_TRUE(
+        RenderOverlayTestAccess::PopFrame(*fractal.GetRenderPool(), repeatedSearches + 3, annotated));
+    ASSERT_EQ(annotated.Overlay.FeatureLines.size(), size_t{1});
+    // A later settings edit can remove the live summaries. Recolor the
+    // existing image with its original annotations, including reference points.
+    fractal
+        .EnqueueMutation("retire summaries",
+                         [](Fractal &value) {
+                             value.ClearAllFoundFeatures();
+                             value.ClearPerturbationResults(RefOrbitCalc::PerturbationResultType::All);
+                         })
+        .Wait();
+    fractal
+        .EnqueuePaletteRecolor("recolor overlay fixture",
+                               [](Fractal &value) { value.UseNextPaletteDepth(); })
+        .Wait();
     RenderFrame recolored{};
     ASSERT_TRUE(
-        RenderOverlayTestAccess::PopFrame(*fractal.GetRenderPool(), repeatedSearches + 3, recolored));
-    ASSERT_EQ(recolored.Overlay.FeatureLines.size(), size_t{1});
+        RenderOverlayTestAccess::PopFrame(*fractal.GetRenderPool(), repeatedSearches + 4, recolored));
+    ASSERT_TRUE(recolored.Overlay == annotated.Overlay);
     ASSERT_EQ(recolored.OutputWidth, size_t{48});
     fractal.GetRenderPool()->Drain();
 }
@@ -996,7 +1013,8 @@ TEST(FeatureAutoZoom_SerializesOnlyLiveZoomWork)
     last.Wait();
     pool.Drain();
     ASSERT_FALSE(secondZoom);
-    ASSERT_TRUE(bulk && palette);
+    ASSERT_TRUE(bulk);
+    ASSERT_FALSE(palette);
     pool.QueueFeatureOverlay(FractalShark::FeatureOverlayVisibility::Visible);
 
     // The producer is done. The presenter must keep features hidden for
@@ -5136,7 +5154,7 @@ TEST(RenderDetails_PresentedAndCurrent)
     pool.DescribeDisplayed(body, clipboard);
     ASSERT_TRUE(body.contains("Reference source = Cached"));
 
-    fractal.EnqueuePaletteRecolor("keep original counts", [](Fractal &) {}, false).Wait();
+    fractal.EnqueuePaletteRecolor("keep original counts", [](Fractal &) {}).Wait();
     RenderFrame recolor{};
     ASSERT_TRUE(RenderOverlayTestAccess::PopFrame(pool, 2, recolor));
     ASSERT_TRUE(recolor.ViewState && recolor.ViewState->Facts.Recolored);
@@ -5148,6 +5166,65 @@ TEST(RenderDetails_PresentedAndCurrent)
     RenderOverlayTestAccess::Present(pool, blank);
     pool.DescribeDisplayed(body, clipboard);
     ASSERT_TRUE(body.empty() && clipboard.empty());
+}
+
+TEST(PaletteChanges_CustomMapReplacement)
+{
+    Fractal fractal(24, 16, nullptr, false, UINT64_MAX, true, GpuMode::Disabled);
+    auto &pool = *fractal.GetRenderPool();
+    pool.Drain();
+    ASSERT_TRUE(fractal.SetRenderAlgorithm(GetRenderAlgorithmTupleEntry(RenderAlgorithmEnum::Cpu64)));
+    fractal.SetIterType(IterTypeEnum::Bits32);
+    fractal.SetNumIterations<uint32_t>(64);
+    fractal.CalcFractal(true);
+    const auto *counts = fractal.GetCurIters().GetIters<uint32_t>();
+    const auto path = FindTestMap();
+    ASSERT_FALSE(path.empty());
+    const auto generation = fractal.GetPalette().GetPaletteGeneration();
+    fractal.EnqueueCustomPalette(path).Wait();
+    fractal.EnqueueCustomPalette(path.parent_path() / "missing-custom.map").Wait();
+    fractal.EnqueueCustomPalette(path).Wait();
+    pool.Drain();
+    ASSERT_EQ(fractal.GetPalette().GetPaletteGeneration(), generation + 2);
+    ASSERT_TRUE(fractal.GetPaletteType() == FractalPaletteType::Custom);
+    ASSERT_TRUE(fractal.GetCurIters().GetIters<uint32_t>() == counts);
+    RenderFrame frame{};
+    for (uint64_t seq = 0; seq != 3; ++seq) {
+        ASSERT_TRUE(RenderOverlayTestAccess::PopFrame(pool, seq, frame));
+        ASSERT_TRUE(frame.ViewState && frame.ViewState->Facts.Recolored);
+    }
+}
+
+TEST(PaletteChanges_WaitForPendingRender)
+{
+    Fractal fractal(24, 16, nullptr, false, UINT64_MAX, true, GpuMode::Disabled);
+    auto &pool = *fractal.GetRenderPool();
+    pool.Drain();
+    ASSERT_TRUE(fractal.SetRenderAlgorithm(GetRenderAlgorithmTupleEntry(RenderAlgorithmEnum::Cpu64)));
+    std::promise<void> entered, resume;
+    auto gate = resume.get_future();
+    auto pending = fractal.EnqueueCommand("pending zoom", [&](Fractal &target) {
+        target.SetNumIterations<uint32_t>(137);
+        entered.set_value();
+        gate.wait();
+    });
+    entered.get_future().wait();
+    const auto generation = RenderOverlayTestAccess::Generation(pool);
+    auto color = fractal.EnqueuePaletteRecolor("depth during zoom",
+                                               [](Fractal &target) { target.UsePalette(12); });
+    resume.set_value();
+    pending.Wait();
+    color.Wait();
+    pool.Drain();
+    ASSERT_EQ(RenderOverlayTestAccess::Generation(pool), generation);
+    RenderFrame rendered{}, recolored{};
+    ASSERT_TRUE(RenderOverlayTestAccess::PopFrame(pool, 0, rendered));
+    ASSERT_TRUE(RenderOverlayTestAccess::PopFrame(pool, 1, recolored));
+    ASSERT_TRUE(rendered.ViewState && recolored.ViewState);
+    ASSERT_FALSE(rendered.ViewState->Facts.Recolored);
+    ASSERT_TRUE(recolored.ViewState->Facts.Recolored);
+    ASSERT_EQ(recolored.ViewState->NumIterations, IterTypeFull{137});
+    ASSERT_EQ(recolored.ViewState->Facts.PaletteDepth, 12u);
 }
 
 TEST(RenderDetails_RetainedBufferLifetime)
@@ -5180,29 +5257,45 @@ TEST(RenderDetails_RetainedBufferLifetime)
     fractal.GetRenderDetails(body, clipboard, false);
     ASSERT_TRUE(body.contains("Reference orbit = ST + Periodicity"));
     ASSERT_TRUE(body.contains("Iteration limit = 128") && body.contains("Iteration counter = 32 bits"));
-    fractal.EnqueuePaletteRecolor("direct recolor", [](Fractal &) {}, false).Wait();
+    fractal.EnqueuePaletteRecolor("direct recolor", [](Fractal &) {}).Wait();
     RenderFrame recolor{};
     ASSERT_TRUE(RenderOverlayTestAccess::PopFrame(pool, 0, recolor));
     ASSERT_TRUE(recolor.ViewState && recolor.ViewState->Facts.Recolored);
     ASSERT_TRUE(recolor.ViewState->Facts.Algorithm.Algorithm == RenderAlgorithmEnum::Cpu64PerturbedBLA);
     RenderOverlayTestAccess::Present(pool, recolor);
 
-    // Same geometry, different counter width. The blank replacement cannot
-    // be recolored using the retired generator or the new configuration.
-    fractal.EnqueueMutation("replace counters", [](Fractal &f) { f.SetIterType(IterTypeEnum::Bits64); })
+    // Changing the requested counter width or size leaves the last completed
+    // layout available for color changes until a replacement actually succeeds.
+    const auto *counts = fractal.GetCurIters().GetIters<uint32_t>();
+    fractal
+        .EnqueueMutation("replace counters",
+                         [](Fractal &f) {
+                             f.SetIterType(IterTypeEnum::Bits64);
+                             f.ResetDimensions(39, 21, 2);
+                         })
         .Wait();
-    fractal.EnqueuePaletteRecolor("no counts yet", [](Fractal &) {}, false).Wait();
-    RenderFrame empty{};
-    ASSERT_TRUE(RenderOverlayTestAccess::PopFrame(pool, 1, empty));
-    ASSERT_TRUE(empty.IsFinal && !empty.ColorData && !empty.ViewState);
+    fractal.EnqueuePaletteRecolor("retained counts", [](Fractal &f) { f.UseNextPaletteDepth(); }).Wait();
+    RenderFrame retained{};
+    ASSERT_TRUE(RenderOverlayTestAccess::PopFrame(pool, 1, retained));
+    ASSERT_TRUE(retained.IsFinal && retained.ColorData && retained.ViewState);
+    ASSERT_TRUE(retained.ViewState->Facts.Recolored);
+    ASSERT_EQ(retained.OutputWidth, size_t{32});
+    ASSERT_EQ(retained.OutputHeight, size_t{32});
+    ASSERT_EQ(retained.ViewState->Facts.Antialiasing, 1u);
+    ASSERT_TRUE(retained.ViewState->Facts.IterType == IterTypeEnum::Bits32);
+    ASSERT_TRUE(pool.GetCurrentSettings()->Facts.IterType == IterTypeEnum::Bits64);
+    ASSERT_TRUE(fractal.GetCurIters().GetIters<uint32_t>() == counts);
     fractal.GetRenderDetails(body, clipboard, false);
-    ASSERT_TRUE(body.contains("Iteration counter = 64 bits") && !body.contains("Reference source"));
+    ASSERT_TRUE(body.contains("Iteration counter = 32 bits") && body.contains("ST + Periodicity"));
     pool.DescribeDisplayed(body, clipboard);
     ASSERT_TRUE(body.contains("Iteration counter = 32 bits") && body.contains("ST + Periodicity"));
     const auto replacement =
         pool.RecalculateForDetails("new counters", [](Fractal &f) { f.ForceRecalc(); }).get();
     ASSERT_TRUE(replacement && !replacement->Facts.Reference);
     ASSERT_TRUE(replacement->Facts.IterType == IterTypeEnum::Bits64);
+    ASSERT_EQ(fractal.GetCurIters().m_OutputWidth, size_t{39});
+    ASSERT_EQ(fractal.GetCurIters().m_OutputHeight, size_t{21});
+    ASSERT_EQ(fractal.GetCurIters().m_Antialiasing, size_t{2});
     ASSERT_TRUE(replacement->Facts.Algorithm.Algorithm == RenderAlgorithmEnum::Cpu64);
 }
 

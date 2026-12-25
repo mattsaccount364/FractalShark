@@ -11,7 +11,10 @@ namespace FractalShark {
 
 struct ItersMemoryContainer {
     ItersMemoryContainer();
-    ItersMemoryContainer(IterTypeEnum type, size_t width, size_t height, size_t total_antialiasing);
+    enum class Storage { Display, CountsOnly };
+    ItersMemoryContainer(IterTypeEnum type, size_t width, size_t height, size_t totalAntialiasing);
+    ItersMemoryContainer(
+        IterTypeEnum type, size_t width, size_t height, size_t totalAntialiasing, Storage storage);
     ItersMemoryContainer(ItersMemoryContainer &&) noexcept;
     ItersMemoryContainer &operator=(ItersMemoryContainer &&) noexcept;
     ~ItersMemoryContainer();

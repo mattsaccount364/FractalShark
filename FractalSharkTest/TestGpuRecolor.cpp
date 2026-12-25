@@ -317,7 +317,6 @@ CheckQueuedRecolor(GpuMode gpuMode, RenderAlgorithmEnum algorithm)
                             target.SetPaletteAuxDepth(0);
                             target.ResetFractalPalette();
                         },
-                        false,
                         RenderPresentationMode::Immediate,
                         0)
                     .Wait();
@@ -333,7 +332,6 @@ CheckQueuedRecolor(GpuMode gpuMode, RenderAlgorithmEnum algorithm)
                                     target.SetPaletteAuxDepth(2);
                                 }
                             },
-                            false,
                             RenderPresentationMode::Immediate,
                             0)
                         .Wait();
@@ -345,7 +343,6 @@ CheckQueuedRecolor(GpuMode gpuMode, RenderAlgorithmEnum algorithm)
                     .EnqueuePaletteRecolor(
                         "Recolor fixture reset",
                         [](Fractal &target) { target.ResetFractalPalette(); },
-                        false,
                         RenderPresentationMode::Immediate,
                         0)
                     .Wait();
@@ -359,7 +356,6 @@ CheckQueuedRecolor(GpuMode gpuMode, RenderAlgorithmEnum algorithm)
         .EnqueuePaletteRecolor(
             "Recolor fixture paced",
             [](Fractal &target) { target.RotateFractalPalette(10); },
-            false,
             RenderPresentationMode::PacedAnimation,
             group)
         .Wait();
@@ -368,7 +364,6 @@ CheckQueuedRecolor(GpuMode gpuMode, RenderAlgorithmEnum algorithm)
         jobs.push_back(fractal.EnqueuePaletteRecolor(
             "Recolor fixture cancel",
             [](Fractal &target) { target.RotateFractalPalette(10); },
-            false,
             RenderPresentationMode::PacedAnimation,
             group));
     }
@@ -388,7 +383,6 @@ CheckQueuedRecolor(GpuMode gpuMode, RenderAlgorithmEnum algorithm)
                 target.SetRepaint(false);
                 target.RotateFractalPalette(19);
             },
-            false,
             RenderPresentationMode::Immediate,
             0)
         .Wait();
@@ -414,11 +408,7 @@ CheckQueuedRecolor(GpuMode gpuMode, RenderAlgorithmEnum algorithm)
     pool->Drain();
     fractal
         .EnqueuePaletteRecolor(
-            "Recolor fixture after resize",
-            [](Fractal &) {},
-            false,
-            RenderPresentationMode::Immediate,
-            0)
+            "Recolor fixture after resize", [](Fractal &) {}, RenderPresentationMode::Immediate, 0)
         .Wait();
     pool->Drain();
     CheckCurrentColors(fractal);

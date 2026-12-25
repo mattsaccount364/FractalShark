@@ -56,9 +56,6 @@ AutoZoomer::Run()
     pool.Drain();
     m_Fractal.ResetStopCalculating();
 
-    HighPrecision width = m_Fractal.GetMaxX() - m_Fractal.GetMinX();
-    HighPrecision height = m_Fractal.GetMaxY() - m_Fractal.GetMinY();
-
     HighPrecision guessX;
     HighPrecision guessY;
 
@@ -85,14 +82,22 @@ AutoZoomer::Run()
                 break;
             }
 
-            width = m_Fractal.GetMaxX() - m_Fractal.GetMinX();
-            height = m_Fractal.GetMaxY() - m_Fractal.GetMinY();
+            // A settings change may precede its render. Use the dimensions,
+            // coordinates and counter type of the frame we actually sample.
+            pool.Drain();
+            const auto *view = m_Fractal.GetCompletedView();
+            if (!view)
+                break;
+            auto &counts = m_Fractal.m_CurIters;
+            const auto &ptz = view->Ptz;
+            const HighPrecision width = ptz.GetMaxX() - ptz.GetMinX();
+            const HighPrecision height = ptz.GetMaxY() - ptz.GetMinY();
 
             size_t numAtMax = 0;
             size_t numAtLimit = 0;
             bool shouldBreak = false;
 
-            auto lambda = [&]([[maybe_unused]] auto **ItersArray, [[maybe_unused]] auto NumIterations) {
+            auto lambda = [&]([[maybe_unused]] auto **itersArray, [[maybe_unused]] auto numIterations) {
                 // ---------------- MAX ----------------
                 if constexpr (h == Fractal::AutoZoomHeuristic::Max) {
 
@@ -101,21 +106,17 @@ AutoZoomer::Run()
                     size_t targetY = 0;
                     size_t maxiter = 0;
 
-                    for (size_t y = 0; y < m_Fractal.GetScrnHeight() * m_Fractal.GetGpuAntialiasing();
-                         y++) {
-                        for (size_t x = 0; x < m_Fractal.GetScrnWidth() * m_Fractal.GetGpuAntialiasing();
-                             x++) {
-                            auto curiter = ItersArray[y][x];
+                    for (size_t y = 0; y < counts.m_Height; y++) {
+                        for (size_t x = 0; x < counts.m_Width; x++) {
+                            auto curiter = itersArray[y][x];
                             if (curiter > maxiter)
                                 maxiter = curiter;
                         }
                     }
 
-                    for (size_t y = 0; y < m_Fractal.GetScrnHeight() * m_Fractal.GetGpuAntialiasing();
-                         y++) {
-                        for (size_t x = 0; x < m_Fractal.GetScrnWidth() * m_Fractal.GetGpuAntialiasing();
-                             x++) {
-                            auto curiter = ItersArray[y][x];
+                    for (size_t y = 0; y < counts.m_Height; y++) {
+                        for (size_t x = 0; x < counts.m_Width; x++) {
+                            auto curiter = itersArray[y][x];
 
                             if (curiter == maxiter) {
                                 numAtLimit++;
@@ -126,17 +127,17 @@ AutoZoomer::Run()
                                 }
                             }
 
-                            if (curiter >= NumIterations)
+                            if (curiter >= numIterations)
                                 numAtMax++;
                         }
                     }
 
-                    guessX = m_Fractal.XFromScreenToCalc<true>(HighPrecision{targetX});
-                    guessY = m_Fractal.YFromScreenToCalc<true>(HighPrecision{targetY});
+                    guessX = ptz.XFromScreenToCalc(
+                        HighPrecision{targetX}, counts.m_OutputWidth, counts.m_Antialiasing);
+                    guessY = ptz.YFromScreenToCalc(
+                        HighPrecision{targetY}, counts.m_OutputHeight, counts.m_Antialiasing);
 
-                    if (numAtLimit == m_Fractal.GetScrnWidth() * m_Fractal.GetScrnHeight() *
-                                          m_Fractal.GetGpuAntialiasing() *
-                                          m_Fractal.GetGpuAntialiasing()) {
+                    if (numAtLimit == counts.m_Total) {
                         FractalShark::Log::LogLine(__FILE__, __LINE__) << L"Flat screen! :(";
                         shouldBreak = true;
                         return;
@@ -146,17 +147,15 @@ AutoZoomer::Run()
                 // ---------------- FILAMENT TIP ----------------
                 if constexpr (h == Fractal::AutoZoomHeuristic::FilamentTip) {
 
-                    const auto scrnW =
-                        static_cast<int>(m_Fractal.GetScrnWidth() * m_Fractal.GetGpuAntialiasing());
-                    const auto scrnH =
-                        static_cast<int>(m_Fractal.GetScrnHeight() * m_Fractal.GetGpuAntialiasing());
+                    const auto scrnW = static_cast<int>(counts.m_Width);
+                    const auto scrnH = static_cast<int>(counts.m_Height);
 
                     // Pass 1: compute average iteration count
                     double totalIters = 0;
                     size_t pixelCount = 0;
                     for (int y = 0; y < scrnH; y++) {
                         for (int x = 0; x < scrnW; x++) {
-                            totalIters += ItersArray[y][x];
+                            totalIters += itersArray[y][x];
                             pixelCount++;
                         }
                     }
@@ -187,14 +186,14 @@ AutoZoomer::Run()
 
                     for (int y = margin; y < scrnH - margin; y++) {
                         for (int x = margin; x < scrnW - margin; x++) {
-                            auto curiter = ItersArray[y][x];
+                            auto curiter = itersArray[y][x];
 
                             if (curiter < candidateThreshold)
                                 continue;
 
                             dbgCandidates++;
 
-                            if (curiter >= NumIterations)
+                            if (curiter >= numIterations)
                                 numAtMax++;
 
                             // Sample 8 directions at the largest radius.
@@ -218,7 +217,7 @@ AutoZoomer::Run()
                                 // "High" if neighbor is within 1 iteration
                                 // of center.  This is very strict — only
                                 // truly flat/equal neighbors count.
-                                isHigh[d] = (ItersArray[sy][sx] >= highThreshold);
+                                isHigh[d] = (itersArray[sy][sx] >= highThreshold);
                                 if (isHigh[d])
                                     highCount++;
                             }
@@ -274,7 +273,7 @@ AutoZoomer::Run()
                             // above background.  Invert the elevation so
                             // lower-iteration tips score higher.
                             double numerator = static_cast<double>(curiter) - avgIters;
-                            double denominator = static_cast<double>(NumIterations) - avgIters;
+                            double denominator = static_cast<double>(numIterations) - avgIters;
                             double rawElevation =
                                 (denominator > 0) ? log(1.0 + numerator) / log(1.0 + denominator) : 0.5;
                             double elevation = 1.0 - rawElevation;
@@ -312,8 +311,10 @@ AutoZoomer::Run()
                         << L"FilamentTip: target (" << bestX << L"," << bestY << L") score=" << bestScore
                         << L" numAtMax=" << numAtMax;
 
-                    guessX = m_Fractal.XFromScreenToCalc<true>(HighPrecision{bestX});
-                    guessY = m_Fractal.YFromScreenToCalc<true>(HighPrecision{bestY});
+                    guessX = ptz.XFromScreenToCalc(
+                        HighPrecision{bestX}, counts.m_OutputWidth, counts.m_Antialiasing);
+                    guessY = ptz.YFromScreenToCalc(
+                        HighPrecision{bestY}, counts.m_OutputHeight, counts.m_Antialiasing);
 
                     if (numAtMax > static_cast<size_t>(scrnW) * scrnH / 2) {
                         shouldBreak = true;
@@ -322,12 +323,10 @@ AutoZoomer::Run()
                 }
             };
 
-            if (m_Fractal.GetIterType() == IterTypeEnum::Bits32) {
-                lambda(m_Fractal.m_CurIters.GetItersArray<uint32_t>(),
-                       m_Fractal.GetNumIterations<uint32_t>());
+            if (counts.GetIterType() == IterTypeEnum::Bits32) {
+                lambda(counts.GetItersArray<uint32_t>(), static_cast<uint32_t>(view->NumIterations));
             } else {
-                lambda(m_Fractal.m_CurIters.GetItersArray<uint64_t>(),
-                       m_Fractal.GetNumIterations<uint64_t>());
+                lambda(counts.GetItersArray<uint64_t>(), static_cast<uint64_t>(view->NumIterations));
             }
 
             if (shouldBreak)

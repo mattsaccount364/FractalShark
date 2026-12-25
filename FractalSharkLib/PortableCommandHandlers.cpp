@@ -664,21 +664,22 @@ PortableCommandHandlers::OnLowCompressionDecrease()
 void
 PortableCommandHandlers::OnPaletteAuxDepthNext()
 {
-    GetFractal().EnqueueCommand("next auxiliary palette depth",
-                                [](Fractal &f) { f.UseNextPaletteAuxDepth(1); });
+    GetFractal().EnqueuePaletteRecolor("next auxiliary palette depth",
+                                       [](Fractal &f) { f.UseNextPaletteAuxDepth(1); });
 }
 
 void
 PortableCommandHandlers::OnPaletteAuxDepthPrevious()
 {
-    GetFractal().EnqueueCommand("previous auxiliary palette depth",
-                                [](Fractal &f) { f.UseNextPaletteAuxDepth(-1); });
+    GetFractal().EnqueuePaletteRecolor("previous auxiliary palette depth",
+                                       [](Fractal &f) { f.UseNextPaletteAuxDepth(-1); });
 }
 
 void
 PortableCommandHandlers::OnPaletteDepthNext()
 {
-    GetFractal().EnqueueCommand("next palette depth", [](Fractal &f) { f.UseNextPaletteDepth(); });
+    GetFractal().EnqueuePaletteRecolor("next palette depth",
+                                       [](Fractal &f) { f.UseNextPaletteDepth(); });
 }
 
 void
@@ -1074,49 +1075,49 @@ applyPaletteType(Fractal &f, FractalPaletteType type)
 void
 PortableCommandHandlers::OnPaletteType0()
 {
-    GetFractal().EnqueueCommand("use basic palette",
-                                [](Fractal &f) { applyPaletteType(f, FractalPaletteType::Basic); });
+    GetFractal().EnqueuePaletteRecolor(
+        "use basic palette", [](Fractal &f) { applyPaletteType(f, FractalPaletteType::Basic); });
 }
 
 void
 PortableCommandHandlers::OnPaletteType1()
 {
-    GetFractal().EnqueueCommand("use default palette",
-                                [](Fractal &f) { applyPaletteType(f, FractalPaletteType::Default); });
+    GetFractal().EnqueuePaletteRecolor(
+        "use default palette", [](Fractal &f) { applyPaletteType(f, FractalPaletteType::Default); });
 }
 
 void
 PortableCommandHandlers::OnPaletteType2()
 {
-    GetFractal().EnqueueCommand("use patriotic palette",
-                                [](Fractal &f) { applyPaletteType(f, FractalPaletteType::Patriotic); });
+    GetFractal().EnqueuePaletteRecolor(
+        "use patriotic palette", [](Fractal &f) { applyPaletteType(f, FractalPaletteType::Patriotic); });
 }
 
 void
 PortableCommandHandlers::OnPaletteType3()
 {
-    GetFractal().EnqueueCommand("use summer palette",
-                                [](Fractal &f) { applyPaletteType(f, FractalPaletteType::Summer); });
+    GetFractal().EnqueuePaletteRecolor(
+        "use summer palette", [](Fractal &f) { applyPaletteType(f, FractalPaletteType::Summer); });
 }
 
 void
 PortableCommandHandlers::OnPaletteType4()
 {
-    GetFractal().EnqueueCommand("use random palette",
-                                [](Fractal &f) { applyPaletteType(f, FractalPaletteType::Random); });
+    GetFractal().EnqueuePaletteRecolor(
+        "use random palette", [](Fractal &f) { applyPaletteType(f, FractalPaletteType::Random); });
 }
 
 void
 PortableCommandHandlers::OnPaletteType5()
 {
-    GetFractal().EnqueueCommand("use custom palette",
-                                [](Fractal &f) { applyPaletteType(f, FractalPaletteType::Custom); });
+    GetFractal().EnqueuePaletteRecolor(
+        "use custom palette", [](Fractal &f) { applyPaletteType(f, FractalPaletteType::Custom); });
 }
 
 void
 PortableCommandHandlers::OnCreateNewPalette()
 {
-    GetFractal().EnqueueCommand("create random palette", [](Fractal &f) {
+    GetFractal().EnqueuePaletteRecolor("create random palette", [](Fractal &f) {
         f.CreateNewFractalPalette();
         f.UsePaletteType(FractalPaletteType::Random);
     });
@@ -1127,8 +1128,8 @@ PortableCommandHandlers::SetPaletteDepth(size_t paletteDepthIndex)
 {
     const int paletteDepth = static_cast<int>(FractalPalette::PaletteDepths[paletteDepthIndex]);
     const std::string operationName = "use palette depth " + std::to_string(paletteDepth);
-    GetFractal().EnqueueCommand(operationName,
-                                [paletteDepth](Fractal &f) { f.UsePalette(paletteDepth); });
+    GetFractal().EnqueuePaletteRecolor(operationName,
+                                       [paletteDepth](Fractal &f) { f.UsePalette(paletteDepth); });
 }
 
 void
@@ -1181,7 +1182,6 @@ PortableCommandHandlers::OnPaletteRotate()
         auto handle = fractal.EnqueuePaletteRecolor(
             "rotate palette",
             [](Fractal &f) { f.RotateFractalPalette(10); },
-            false,
             RenderPresentationMode::PacedAnimation,
             presentationGroup);
         handle.Wait();
@@ -1189,9 +1189,7 @@ PortableCommandHandlers::OnPaletteRotate()
     }
 
     fractal.CancelPacedAnimation(presentationGroup);
-    fractal.EnqueuePaletteRecolor(
-               "reset palette", [](Fractal &f) { f.ResetFractalPalette(); }, false)
-        .Wait();
+    fractal.EnqueuePaletteRecolor("reset palette", [](Fractal &f) { f.ResetFractalPalette(); }).Wait();
     fractal.ResetStopCalculating();
 }
 

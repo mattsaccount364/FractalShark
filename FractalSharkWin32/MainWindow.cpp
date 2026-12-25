@@ -323,8 +323,7 @@ MainWindow::OnLoadCustomPalette()
         return;
     }
 
-    gFractal->EnqueueCommand("load custom palette",
-                             [filename](Fractal &fractal) { fractal.LoadCustomPalette(filename); });
+    gFractal->EnqueueCustomPalette(filename);
 }
 
 //

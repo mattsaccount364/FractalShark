@@ -97,7 +97,8 @@ RenderToConsole(const Fractal &fractal, const ConsoleRenderOptions &opts, std::o
     const double cellW = static_cast<double>(srcW) / static_cast<double>(consW);
     const double cellH = static_cast<double>(srcH) / static_cast<double>(consH);
 
-    const IterTypeFull maxIter = fractal.GetNumIterationsRT();
+    const auto *view = fractal.GetCompletedView();
+    const IterTypeFull maxIter = view ? view->NumIterations : fractal.GetNumIterationsRT();
 
     // --- Pass 1: compute block averages and global min/max ---
     std::vector<double> blockAvg(consW * consH, SetInteriorSentinel);

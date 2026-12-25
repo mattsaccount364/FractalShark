@@ -138,16 +138,16 @@ SaveFractalOutput(Fractal &fractal, FractalOutputFile type, std::wstring filenam
 void
 SaveReferenceOrbit(Fractal &fractal, CompressToDisk compression, std::wstring filename)
 {
-    fractal.EnqueueCommand("save reference orbit",
-                           [compression, filename = std::move(filename)](Fractal &f) {
-                               f.SaveRefOrbit(compression, filename);
-                           });
+    fractal.EnqueueMutation("save reference orbit",
+                            [compression, filename = std::move(filename)](Fractal &f) {
+                                f.SaveRefOrbit(compression, filename);
+                            });
 }
 
 void
 DiffReferenceOrbits(Fractal &fractal, std::wstring output, std::wstring first, std::wstring second)
 {
-    fractal.EnqueueCommand(
+    fractal.EnqueueMutation(
         "diff reference orbits",
         [output = std::move(output), first = std::move(first), second = std::move(second)](Fractal &f) {
             f.DiffRefOrbits(CompressToDisk::MaxCompressionImagina, output, first, second);

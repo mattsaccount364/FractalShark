@@ -64,6 +64,10 @@
   </ItemDefinitionGroup>
   <ItemGroup>
     <CudaCompile Include="GPU_Render.cu" />
+    <!-- Match CUDA's default division, square root and gradual underflow on Linux. -->
+    <CudaCompile Include="ScaledKernels.cu">
+      <FastMath>false</FastMath>
+    </CudaCompile>
     <CudaCompile Include="PaletteGenerationGpu.cu" />
     <CudaCompile Include="PngEncoder.cu" />
     <CudaCompile Include="PngScanlines.cu" />

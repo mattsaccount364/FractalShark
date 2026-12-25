@@ -5,6 +5,9 @@
 
 #include <cstddef> // size_t
 #include <cwchar>  // wmemcpy, wcslen, wmemset
+#include <map>
+#include <memory>
+#include <type_traits>
 #include <utility> // std::exchange
 
 #include "resource.h"
@@ -32,6 +35,45 @@ UniqueHMenu::reset(HMENU h) noexcept
         ::DestroyMenu(h_);
     }
     h_ = h;
+}
+
+// Native menus borrow the bitmap and draw their own checks, radio buttons and
+// selection backgrounds. Keep a small cache for each DPI used by the UI thread.
+HBITMAP
+DynamicPopupMenu::SymbolBitmap(const MenuSymbol &symbol)
+{
+    struct DestroyBitmap {
+        void
+        operator()(HBITMAP bitmap) const noexcept
+        {
+            ::DeleteObject(bitmap);
+        }
+    };
+    using OwnedBitmap = std::unique_ptr<std::remove_pointer_t<HBITMAP>, DestroyBitmap>;
+    static thread_local std::map<std::pair<CommandEffect, int>, OwnedBitmap> bitmaps;
+    const auto dpi = ::GetDpiForWindow(::GetActiveWindow());
+    const int size = ::MulDiv(14, dpi ? dpi : USER_DEFAULT_SCREEN_DPI, USER_DEFAULT_SCREEN_DPI);
+    auto &bitmap = bitmaps[{symbol.Effect, size}];
+    if (!bitmap) {
+        BITMAPINFO info{};
+        info.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+        info.bmiHeader.biWidth = size;
+        info.bmiHeader.biHeight = -size; // top-down, transparent BGRA
+        info.bmiHeader.biPlanes = 1;
+        info.bmiHeader.biBitCount = 32;
+        void *pixels = nullptr;
+        bitmap.reset(::CreateDIBSection(nullptr, &info, DIB_RGB_COLORS, &pixels, nullptr, 0));
+        if (!bitmap)
+            return nullptr;
+        const auto step = 2.f / static_cast<float>(size);
+        for (int y = 0; y < size; ++y)
+            for (int x = 0; x < size; ++x)
+                static_cast<uint32_t *>(pixels)[y * size + x] =
+                    symbol.Contains((x + .5f) * step - 1, (y + .5f) * step - 1)
+                        ? 0xff000000u | symbol.Rgb
+                        : 0u;
+    }
+    return bitmap.get();
 }
 
 // -------------------- DynamicPopupMenu --------------------
@@ -174,6 +216,9 @@ DynamicPopupMenu::InsertItemAtEnd(HMENU menu, const Node &n, const IMenuState &s
     if (n.hbmpItem != nullptr) {
         mii.fMask |= MIIM_BITMAP;
         mii.hbmpItem = static_cast<HBITMAP>(n.hbmpItem);
+    } else if (const auto *symbol = SymbolFor(n, state)) {
+        mii.fMask |= MIIM_BITMAP;
+        mii.hbmpItem = SymbolBitmap(*symbol);
     }
     if (n.itemData != 0) {
         mii.fMask |= MIIM_DATA;

@@ -38,7 +38,7 @@ Start with \emph{Built-In Views $\to$ Standard View} and leave
 appears, drag a rectangle around an interesting part of the boundary to zoom
 in. Press \code{b} to return to the preceding view, and try the mouse wheel
 for smaller changes. If the boundary lacks detail, increase the iteration
-limit through the \emph{Iterations} menu and recalculate. Finally select
+limit through the \emph{Iterations} menu and wait for the image to update. Finally select
 \emph{Save $\to$ Save Bitmap Image} to queue a lossless PNG of the current
 view. The menu retains the historical word ``Bitmap'' for image saves.
 
@@ -156,6 +156,20 @@ Radio groups reflect the configuration in use, with the currently active option
 checked. Selecting a different option automatically deselects the previous
 choice and triggers any necessary reconfiguration.
 
+The \emph{Menu Symbols} legend explains when an action changes the image.
+An orange triangle indicates an immediate render, such as zooming or
+pressing \code{r}. A yellow clock marks iteration limits and antialiasing.
+These update automatically after a 200~ms pause. Repeated adjustments
+accumulate, and navigating or recalculating during the pause applies them
+in the same render. A blue arrow marks settings such as the rendering
+algorithm and counter width that take effect at the next calculation.
+
+A green ring means the image refreshes without recalculating fractal
+iterations. Changing the palette reuses the existing iteration counts.
+Clearing feature markers reuses the displayed image. A feature search
+still performs its own numerical work.
+A red star identifies a separate calculation such as a high-resolution export.
+
 \subsubsection{Top-Level Menu}
 
 \begin{itemize}
@@ -257,14 +271,19 @@ choice and triggers any necessary reconfiguration.
   re-render using the current settings, reusing the existing reference orbit if
   possible.  See \cref{subsec:recalculation-commands} for details.
 
-  \item \emph{Toggle Repainting}: Enables or disables progressive
-  repainting while a render is in progress. When disabled, no recalculation
-  takes place on window resize or related, which can be helpful when a new
-  window size is desired without triggering a re-render.
-  \item \emph{Toggle Window Size}: Toggles between windowed and
-  full-screen behavior.  The window stays at the same aspect ratio by default.
-  \item \emph{Toggle Window Size (Square)}: Toggles an alternate sizing
-  mode constrained to a square aspect ratio.
+  \item \emph{Toggle Repainting} pauses interactive calculations while keeping
+  the last completed image visible. Resuming performs one render if navigation,
+  resizing, an automatic update, or an explicit render was requested. Otherwise
+  it applies pending color changes or redraws the retained image.
+  Pausing has no symbol. While paused, a blue arrow marks actions that
+  must wait, and the symbol beside \emph{Toggle Repainting} shows what
+  resuming will do. An orange triangle means a new render. A green ring
+  means the image will refresh, including any pending color changes.
+  \item \emph{Toggle Window Size} switches between windowed and
+  full-screen behavior. The window stays at the same aspect ratio by default.
+  \item \emph{Toggle Window Size (Square)} switches to an alternate sizing
+  mode constrained to a square aspect ratio. Both sizing commands show
+  the render symbol because changing the drawable size triggers a render.
   \item \emph{Minimize Window} (command): Minimizes the application window.
 
   \item \emph{Antialiasing} (radio group submenu): Selects the antialiasing
@@ -319,7 +338,8 @@ choice and triggers any necessary reconfiguration.
     Where LA~v2 already takes long jumps, it can remain competitive
     (\cref{subsec:la-v3-selection}).
     \item[Scaled] An alternative perturbation formulation using a
-    rescaled delta; partially broken.
+    rescaled delta. The usable depth depends on sample spacing and the
+    arithmetic selected (\cref{sec:perturb-only-scaled}).
     \item[LA only / Perturb only] GPU modes of the LA~v2 kernel that
     isolate approximation or scalar perturbation. Auto also uses
     perturbation alone at moderate zoom.
@@ -439,7 +459,7 @@ choice and triggers any necessary reconfiguration.
       \item \emph{Scaled} (submenu): Perturbation renderers using a scaled formulation.
         \begin{itemize}
           \item \emph{1x32 GPU -- Perturbation Scaled} (radio)
-          \item \emph{2x32 GPU -- Perturbation Scaled (broken)} (radio)
+          \item \emph{2x32 GPU -- Perturbation Scaled} (radio)
           \item \emph{HDRx32 GPU -- Perturbation Scaled} (radio)
         \end{itemize}
 
@@ -655,8 +675,11 @@ choice and triggers any necessary reconfiguration.
       \item \emph{Palette Rotation} advances the colors by ten counts
       per frame. \emph{Freeze Palette} keeps the phase you see.
       \emph{Reset Palette Rotation} returns to the original phase.
-      \item \emph{Fit Colors to View} spreads the gradient over the
-      middle 98\% of escaped samples. Interior samples stay black.
+      \item \emph{Fit Colors to View} uses the middle 98\% of escape counts
+      to set the color scale. Counts above that range continue through a
+      compressed gradient. Dark colors near the high end are gently lifted,
+      including those in custom maps, so fine edges remain visible against
+      the black interior.
       The fit stays fixed across zooms, palette changes, and exports.
       Fit again to use a new view or choose \emph{Clear Color Fit} to
       restore cyclic coloring. A view with no spread leaves the fit alone.
@@ -907,11 +930,10 @@ keys primarily differ by which cached perturbation result class is cleared
 before forcing recomputation.)
 
 \paragraph{Reference compression tuning.}
-These keys adjust compression error exponents and then repaint, typically after
-clearing cached perturbation results.
+These keys clear cached perturbation results and adjust compression error
+exponents for the next calculation.
 \begin{itemize}
-  \item \code{e}: Clear all perturbation results, reset compression error exponents to defaults,
-        and repaint.
+  \item \code{e}: Clear all perturbation results, reset compression error exponents to defaults.
   \item \code{q}: Clear all perturbation results; \emph{increase} intermediate compression error
         exponent by 10 (tighter tolerance).
   \item \code{Q} (\code{Shift+q}): Clear all perturbation results; \emph{decrease} intermediate compression
@@ -930,7 +952,7 @@ orbit error, so it cannot guarantee a pixel's escape count.
 \paragraph{Linear approximation parameter tuning (powers-of-two adjustments).}
 These keys adjust linear-approximation thresholds and period-detection thresholds.
 After changing parameters, \FractalShark{} clears LA-only perturbation results and
-forces a recalc.
+uses the new thresholds on the next calculation.
 \begin{itemize}
   \item \code{h}: Increase LA threshold scale exponents (less accurate / faster per-pixel).
   \item \code{H} (\code{Shift+h}): Decrease LA threshold scale exponents (more accurate / slower per-pixel).

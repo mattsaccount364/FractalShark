@@ -172,18 +172,31 @@ $q=\lfloor S/100\rfloor$ and $S-1-q$. The counts at those ranks become
 fixed bounds. Empty samples or equal bounds leave the previous mapping
 unchanged.
 
-Apply the auxiliary shift to the count and both bounds, omitting the
-shift if it would collapse the bounds. Write $x,l,h$ for the resulting
-count and bounds. For $n<N$ the fitted index is
+Clamping at the upper rank can hide the boundary of a small copy of
+the set when the last palette entry is black. To preserve variation
+there, apply the auxiliary shift to the count and both bounds, omitting
+the shift if it would collapse the bounds. Write $x,l,h$ for the shifted
+count and bounds and put $t=\max(0,x-l)/(h-l)$. For $n<N$ the index is
 \[
- i=\left(\left\lfloor
- \frac{(\min(h,\max(l,x))-l)(L-1)}{h-l}
- \right\rfloor+\lfloor r/2^a\rfloor\right)\bmod L .
+ g(t)=\begin{cases}
+ t,&t\leq 1/2,\\
+ (7t-2)/(8t-1),&t>1/2,
+ \end{cases}
+ \qquad
+ i=\bigl(\lfloor g(t)(L-1)\rfloor+\lfloor r/2^a\rfloor\bigr)\bmod L .
 \]
-Basic uses $L=65536$ and the index directly as the gray level.
-The bounds stay fixed during navigation and export. Fitting changes
-only the mapping in \eqref{eq:color-average}. Equal counts still share
-a color.
+Both branches have value $1/2$ and slope one at the join. The upper
+branch tends to $7/8$ and uses the reciprocal of $t$ with 30 fractional
+bits to bound the integer products. Basic uses $L=65536$ gray levels.
+
+Rotation or a custom map may place a dark color anywhere in the gradient.
+Before averaging in \eqref{eq:color-average}, the minimum permitted peak
+RGB channel rises linearly from zero at the midpoint of the original
+unshifted bounds to $48/255$ at the upper bound, and stays there.
+Adding just the shortfall to each channel preserves channel differences.
+Interior samples bypass the mapping and remain black. The bounds stay
+fixed during navigation and export. Quantization can still assign the
+same color to several distinct counts.
 
 \paragraph{Worked palette lookup.}
 For an escaped count of $19$, rotation $5$, auxiliary depth $2$, and a four-entry

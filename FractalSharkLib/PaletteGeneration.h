@@ -103,10 +103,55 @@ struct PaletteMapping {
         }
         const auto shift = (High >> aux) == (Low >> aux) ? 0u : aux;
         const uint64_t low = Low >> shift, high = High >> shift, sample = count >> shift;
-        const uint64_t index = sample <= low    ? 0
-                               : sample >= high ? size - 1
-                                                : Scale(sample - low, high - low, size - 1);
+        uint64_t index = 0;
+        if (sample > low) {
+            const uint64_t distance = sample - low;
+            const uint64_t span = high - low;
+            if (distance <= span / 2) {
+                index = Scale(distance, span, size - 1);
+            } else {
+                // For x = distance/span use (7x-2)/(8x-1). It meets the linear
+                // part with unit slope and approaches 7/8, leaving detail above
+                // the 99th percentile instead of flattening it to the final stop.
+                // Compute 1/x in Q30 after subtracting the 64-bit origin. Its
+                // range is [0,2), and the final product fits even for uint32 sizes.
+                constexpr uint32_t unit = 1u << 30;
+                const uint64_t reciprocal = span >= distance
+                                                ? unit + Scale(span - distance, distance, unit)
+                                                : Scale(span, distance, unit);
+                index = (7ull * unit - 2 * reciprocal) * (size - 1) / (8ull * unit - reciprocal);
+            }
+        }
         return (index + ((Rotation >> aux) % size)) % size;
+    }
+
+    // Apply only to escaped samples, after rotation and before AA averaging.
+    // A dark custom stop can still obscure the boundary. Lift all channels
+    // equally just enough to reach the floor, preserving channel differences.
+#ifdef __CUDACC__
+    __host__ __device__
+#endif
+        Color16
+        EscapedColor(uint64_t count, Color16 color) const
+    {
+        constexpr uint32_t peakFloor = 48 * 257; // 48/255 in RGB16
+        if (!Fitted() || count <= Low || color.r >= peakFloor || color.g >= peakFloor ||
+            color.b >= peakFloor)
+            return color;
+        const auto span = High - Low;
+        const auto distance = count - Low;
+        if (distance <= span / 2)
+            return color;
+        const auto target = distance >= span ? peakFloor : Scale(2 * distance - span, span, peakFloor);
+        const auto rg = color.r > color.g ? color.r : color.g;
+        const auto peak = rg > color.b ? rg : color.b;
+        if (peak < target) {
+            const auto lift = static_cast<uint16_t>(target - peak);
+            color.r += lift;
+            color.g += lift;
+            color.b += lift;
+        }
+        return color;
     }
 };
 

@@ -591,6 +591,18 @@ executable entry points.
   \code{ScalarRebase.\allowbreak Prefix.\allowbreak residual\_\allowbreak le\_\allowbreak of\_\allowbreak conversion},
   \code{ScalarRebase.\allowbreak Result.\allowbreak sampleError\_\allowbreak le},
   \code{ScalarRebase.\allowbreak run\_\allowbreak exact}.
+\item[Scaled GPU perturbation.] Positive scale changes, exact counts,
+  conditional count agreement under rounding, and concrete one-word
+  and two-word bailout examples. See \cref{subsec:proof-scaled-perturbation}.
+
+  Modules \code{ScaledPerturbation}, \code{ScaledPerturbationExamples},
+  \code{ScaledPerturbationChecks}.
+
+  Results in \code{ScaledPerturbation} include \code{decode\_normalize},
+  \code{update\_eq}, \code{attempt\_eq}, \code{carry\_value},
+  \code{count\_exact}, \code{attempt\_error}, \code{candidate\_error},
+  \code{count\_rounded}, \code{single\_examples}, \code{pair\_examples},
+  and \code{wide\_restart}.
 \item[Acceptance thresholds and absolute error.] Stage~0 prefix restrictions,
   an eight-update error and bailout margin, a reachable row-local fallback,
   and a uniform endpoint certificate under supplied arithmetic allowances.

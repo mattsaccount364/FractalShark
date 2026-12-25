@@ -405,6 +405,10 @@ InstantiateCopyPerturbationResultsNoLA(float,
                                        PerturbExtras::Disable);
 
 InstantiateCopyPerturbationResultsNoLA(float, double, PerturbExtras::Bad, PerturbExtras::Bad);
+InstantiateCopyPerturbationResultsNoLA(CudaDblflt<MattDblflt>,
+                                       double,
+                                       PerturbExtras::Bad,
+                                       PerturbExtras::Bad);
 InstantiateCopyPerturbationResultsNoLA(float, HDRFloat<float>, PerturbExtras::Bad, PerturbExtras::Bad);
 InstantiateCopyPerturbationResultsNoLA(HDRFloat<float>,
                                        HDRFloat<double>,

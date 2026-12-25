@@ -43,6 +43,7 @@ public:
     // Call this each time the context menu is shown so dynamic state is fresh.
     static UniqueHMenu Create(const IMenuState &state);
 
+    static HBITMAP SymbolBitmap(const MenuSymbol &symbol);
     static HMENU GetPopup(HMENU rootMenu) noexcept;
 
     static bool BuildPopupContents(HMENU popup, const IMenuState &state);

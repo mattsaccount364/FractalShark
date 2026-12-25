@@ -187,6 +187,68 @@ arithmetic allowances, and the margins above. The model covers the CPU
 HDRx32 and HDRx64 paths with Approximation Transform inactive. The
 renderer uses its existing gates and bailout comparison at runtime.
 
+\subsection{Scale changes and GPU escape counts}
+\label{subsec:proof-scaled-perturbation}
+
+The scaled kernels can change the scale without resetting the reference
+cursor. A proof must therefore distinguish the two operations. In the
+notation of \cref{subsec:proof-scalar-identity}, let \(d=S u\), where
+\(S>0\) and \(u\) is the normalized displacement. Multiplying the update
+in \eqref{eq:perturb-scaled} by \(S\) gives
+\[
+ S u'=2Z_j S u+(S u)^2+q=d(2Z_j+d)+q .
+\]
+In \code{ScaledPerturbation}, \code{update\_eq} verifies the identity
+and \code{attempt\_eq} identifies the reconstructed candidate with
+the scalar candidate. For any positive replacement scale \(T\),
+\code{decode\_normalize} proves \(T(d/T)=d\), including \(d=0\).
+On a reset, the numerator becomes the reconstructed candidate and
+the cursor returns to \(Z_0=0\). By the commit rule in
+\cref{subsec:reference-orbit-proof-scalar-rebase}, \code{carry\_value}
+therefore preserves the candidate for either choice of cursor.
+Given an exact reference prefix, exact offset, and correct incoming
+orbit value, \code{count\_exact} proves agreement with direct iteration
+on both the count and the escape flag for every budget and every
+positive scale policy. Bailout precedes the commit, including at the
+last reference entry.
+
+For a rounded attempt, suppose \(\|\widehat u'-u'\|_1\le U_i\).
+The theorem \code{attempt\_error} allows \(D_i=S U_i\) in
+\eqref{eq:verification-scalar-attempt}. The reconstruction bound \(A_i\)
+must include the error of using the projected reference and scale.
+The theorem \code{candidate\_error} adds the incoming error, reference
+residual, and parameter error. Each subsequent incoming bound must also
+cover rounding when the kernel stores the new direction. With those
+state bounds and a squared-magnitude measurement allowance,
+\code{count\_rounded} proves agreement if the interval in
+\cref{subsec:reference-orbit-proof-escape-count} lies wholly at or below
+\(256\) on each continuation and strictly above \(256\) on escape.
+The proof requires these bounds for the actual sequence of attempts.
+It supplies neither a universal zoom cutoff nor a bound on every CUDA
+instruction.
+
+\code{ScaledPerturbationExamples} checks finite rounded operations for
+the real-axis narrow update with reference \([0,0]\), \(q=S>0\),
+and a two-attempt cap. The first step gives \(u'=1\). After an accepted
+reset the wide displacement is \(q\), so the next step starts with
+\(u=1\). At \(q=16\) the first squared magnitude equals \(256\) and
+the second attempt escapes. For \(q=16+2^{-24}\), \code{single\_examples}
+shows that binary32 rounds the scale to \(16\), again giving count one.
+For \(q=16\pm2^{-24}\), \code{pair\_examples} gives squared magnitudes
+with head \(256\) and respective tails \(\pm2^{-19}\). The positive
+tail gives count zero and the negative tail gives count one.
+Lean evaluates the finite rational rounding model with the specified
+multiply, add, and square routines, assuming the stated wide inputs
+and exact renormalization for this reset. The examples do not certify
+compiler instruction selection or the HDR fallback.
+
+The separate \code{wide\_restart} example takes \(Z_0=0\), \(u=1\),
+\(S=2^{-300}\), and \(q=S^2\) after a reset. Both surviving terms in
+\eqref{eq:perturb-scaled} equal \(S\), which rounds to zero in either
+narrow format. Binary64 retains their sum \(2^{-299}\) and the decoded
+displacement \(2^{-599}\). The example checks the arithmetic at the
+specified state without assuming that every orbit reaches such a state.
+
 \subsection{Avoiding reconstruction on scalar passes}
 \label{subsec:la-v3-fast-tail}
 

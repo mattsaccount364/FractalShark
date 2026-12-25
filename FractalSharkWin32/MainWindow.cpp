@@ -516,7 +516,7 @@ MainWindow::SetModeWindowed(bool enableWindowed)
 void
 MainWindow::QueueClientResize()
 {
-    if (!gFractal || IsIconic(hWnd)) {
+    if (!gFractal || IsIconic(hWnd) || m_ChangingWindowMode) {
         return;
     }
 
@@ -823,6 +823,8 @@ MainWindow::WndProc(UINT message, WPARAM wParam, LPARAM lParam)
 
         case WM_COMMAND: {
             const int wmId = LOWORD(wParam);
+            if (wmId == 0) // Informational menu legend.
+                return 0;
             const int wmEvent = HIWORD(wParam);
             (void)wmEvent;
 
@@ -1113,18 +1115,10 @@ MainWindow::MenuStandardView(size_t i)
 void
 MainWindow::MenuWindowed(bool square)
 {
+    m_ChangingWindowMode = true;
     if (gWindowed == false) {
-        bool temporaryChange = false;
-        if (gFractal->GetRepaint() == true) {
-            gFractal->SetRepaint(false);
-            temporaryChange = true;
-        }
 
         SendMessage(hWnd, WM_SYSCOMMAND, SC_RESTORE, 0);
-
-        if (temporaryChange == true) {
-            gFractal->SetRepaint(true);
-        }
 
         RECT rect;
         GetWindowRect(hWnd, &rect);
@@ -1150,29 +1144,17 @@ MainWindow::MenuWindowed(bool square)
         }
 
         SetModeWindowed(true);
-
-        QueueClientResize();
     } else {
         int width = GetSystemMetrics(SM_CXSCREEN);
         int height = GetSystemMetrics(SM_CYSCREEN);
 
-        bool temporaryChange = false;
-        if (gFractal->GetRepaint() == true) {
-            gFractal->SetRepaint(false);
-            temporaryChange = true;
-        }
-
         SetWindowPos(hWnd, HWND_NOTOPMOST, 0, 0, width, height, SWP_SHOWWINDOW);
         SendMessage(hWnd, WM_SYSCOMMAND, SC_MAXIMIZE, 0);
 
-        if (temporaryChange == true) {
-            gFractal->SetRepaint(true);
-        }
-
         SetModeWindowed(false);
-
-        QueueClientResize();
     }
+    m_ChangingWindowMode = false;
+    QueueClientResize();
 }
 
 void
@@ -1191,15 +1173,31 @@ MainWindow::MenuSaveCurrentLocation()
     ::MessageBox(nullptr, message.c_str(), L"Location", MB_OK | MB_APPLMODAL);
 }
 
+namespace {
+void
+AppendLocation(HMENU menu, UINT id, const std::wstring &label, const MenuState &state)
+{
+    MENUITEMINFOW item{};
+    item.cbSize = sizeof(item);
+    item.fMask = MIIM_ID | MIIM_STRING | MIIM_BITMAP;
+    item.wID = id;
+    item.dwTypeData = const_cast<wchar_t *>(label.c_str());
+    if (const auto *symbol = SymbolFor(state.GetCommandEffect(FractalCommand::LoadLocation)))
+        item.hbmpItem = DynamicPopupMenu::SymbolBitmap(*symbol);
+    ::InsertMenuItemW(menu, static_cast<UINT>(-1), TRUE, &item);
+}
+} // namespace
+
 void
 MainWindow::MenuLoadCurrentLocation()
 {
     gSavedLocations = SavedLocationFile{kSavedLocationsFilename}.Read(SavedLocationMenuLimit);
     UniqueHMenu submenu{::CreatePopupMenu()};
+    const MenuState state(*gFractal);
     for (size_t index = 0; index < gSavedLocations.size(); ++index) {
         const auto description = gSavedLocations[index].DisplayLabel();
         const std::wstring label(description.begin(), description.end());
-        ::AppendMenu(submenu.get(), MF_STRING, IDM_VIEW_DYNAMIC_ORBIT + index, label.c_str());
+        AppendLocation(submenu.get(), IDM_VIEW_DYNAMIC_ORBIT + static_cast<UINT>(index), label, state);
     }
 
     POINT point;
@@ -1471,18 +1469,19 @@ MainWindow::MenuLoadImagDyn(ImaginaSettings loadSettings)
     ClearMenu(ImaginaMenu);
 
     ImaginaMenu = CreatePopupMenu();
+    const MenuState state(*gFractal);
     const auto imagFiles = FindReferenceOrbitFiles(std::filesystem::current_path(), 30);
     for (size_t index = 0; index < imagFiles.size(); ++index) {
         const std::wstring filename = imagFiles[index].wstring();
         const std::wstring label = imagFiles[index].filename().wstring();
         gImaginaLocations.push_back({filename, loadSettings});
-        AppendMenu(ImaginaMenu, MF_STRING, IDM_VIEW_DYNAMIC_IMAG + index, label.c_str());
+        AppendLocation(ImaginaMenu, IDM_VIEW_DYNAMIC_IMAG + static_cast<UINT>(index), label, state);
     }
 
     if (loadSettings == ImaginaSettings::ConvertToCurrent) {
-        AppendMenu(ImaginaMenu, MF_STRING, IDM_LOAD_IMAGINA_DLG, L"Load from file (Match)...");
+        AppendLocation(ImaginaMenu, IDM_LOAD_IMAGINA_DLG, L"Load from file (Match)...", state);
     } else if (loadSettings == ImaginaSettings::UseSaved) {
-        AppendMenu(ImaginaMenu, MF_STRING, IDM_LOAD_IMAGINA_DLG_SAVED, L"Load from file (Use Saved)...");
+        AppendLocation(ImaginaMenu, IDM_LOAD_IMAGINA_DLG_SAVED, L"Load from file (Use Saved)...", state);
     } else {
     }
 

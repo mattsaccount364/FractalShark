@@ -81,22 +81,8 @@ private:
     void OnSetAlgorithm(FractalShark::RenderAlgorithmEnum alg);
 
     void OnCenterViewClearPerturbation();
-    void OnResetCompressionDefaults();
-    void OnLaThresholdScaleIncrease();
-    void OnLaThresholdScaleDecrease();
-    void OnLaPeriodDetectionIncrease();
-    void OnLaPeriodDetectionDecrease();
     void OnDetails(FractalCommand command);
-    void OnIntermediateCompressionIncrease();
-    void OnIntermediateCompressionDecrease();
-    void OnLowCompressionIncrease();
-    void OnLowCompressionDecrease();
-    void OnPaletteAuxDepthNext();
-    void OnPaletteAuxDepthPrevious();
-    void OnPaletteDepthNext();
-    void OnRecalcClearAllSquareView();
 
-    void OnSquareView();
     void OnRepainting();
 
     void OnBack();
@@ -117,22 +103,7 @@ private:
     void OnFeatureFinderResume();
     void OnNrInnerLoop(NRInnerLoopBackend backend);
 
-    void OnStandardView();
     void OnSelectBuiltInView(size_t oneBasedIndex);
-
-    void OnGpuAntialiasing1x();
-    void OnGpuAntialiasing4x();
-    void OnGpuAntialiasing9x();
-    void OnGpuAntialiasing16x();
-    void SetGpuAntialiasing(std::string_view operationName, uint32_t factor);
-
-    void OnResetIterations();
-    void OnIncreaseIterations1p5x();
-    void OnIncreaseIterations6x();
-    void OnIncreaseIterations24x();
-    void OnDecreaseIterations();
-    void OnIterations32Bit();
-    void OnIterations64Bit();
 
     void OnIterationPrecision1x();
     void OnIterationPrecision2x();
@@ -140,23 +111,6 @@ private:
     void OnIterationPrecision4x();
     void SetIterationPrecision(std::string_view operationName, uint32_t precision);
 
-    void OnPerturbClearAll();
-    void OnPerturbClearMed();
-    void OnPerturbClearHigh();
-    void OnPerturbationLoad();
-    void OnPerturbationSave();
-
-    void OnPerturbAutosaveOnDelete();
-    void OnPerturbAutosaveOn();
-    void OnPerturbAutosaveOff();
-
-    void OnPaletteType0();
-    void OnPaletteType1();
-    void OnPaletteType2();
-    void OnPaletteType3();
-    void OnPaletteType4();
-    void OnPaletteType5();
-    void OnCreateNewPalette();
     void SetPaletteDepth(size_t paletteDepthIndex);
     void OnPalette5();
     void OnPalette6();
@@ -168,12 +122,6 @@ private:
 
     void OnBenchmarkFull();
     void OnBenchmarkInt();
-
-    void OnLaMultithreaded();
-    void OnLaSinglethreaded();
-    void OnLaSettings1();
-    void OnLaSettings2();
-    void OnLaSettings3();
 };
 
 } // namespace FractalShark

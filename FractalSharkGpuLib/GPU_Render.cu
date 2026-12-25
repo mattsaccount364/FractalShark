@@ -84,10 +84,6 @@ constexpr static bool EnableGpu2x64 = Default;
 constexpr static bool EnableGpu4x64 = Default;
 constexpr static bool EnableGpuHDRx32 = Default;
 
-constexpr static bool EnableGpu1x32PerturbedScaled = Default;
-constexpr static bool EnableGpu2x32PerturbedScaled = Default;
-constexpr static bool EnableGpuHDRx32PerturbedScaled = Default;
-
 constexpr static bool EnableGpu1x64PerturbedBLA = Default;
 constexpr static bool EnableGpuHDRx32PerturbedBLA = Default;
 constexpr static bool EnableGpuHDRx64PerturbedBLA = Default;
@@ -122,7 +118,6 @@ ConvertLocToIndex(size_t X, size_t Y, size_t OriginalWidth)
 #include "Perturb.cuh"
 #include "PerturbResultsCollection.cuh"
 #include "ReductionKernels.cuh"
-#include "ScaledKernels.cuh"
 
 namespace FractalShark {
 
@@ -1613,160 +1608,6 @@ InitializeRenderPerturbLAv2(uint64_t,
 
 template <typename IterType, class T>
 uint32_t
-GPURenderer::RenderPerturbBLAScaled(
-    RenderAlgorithm algorithm,
-    const GPUPerturbResults<IterType, T, PerturbExtras::Bad> *double_perturb,
-    const GPUPerturbResults<IterType, float, PerturbExtras::Bad> *float_perturb,
-    T cx,
-    T cy,
-    T dx,
-    T dy,
-    T centerX,
-    T centerY,
-    IterType n_iterations,
-    int /*iteration_precision*/)
-{
-    uint32_t result = cudaSuccess;
-
-    if (!MemoryInitialized()) {
-        return cudaSuccess;
-    }
-
-    dim3 nb_blocks(w_block, h_block, 1);
-    dim3 threads_per_block(NB_THREADS_W, NB_THREADS_H, 1);
-
-    GPUPerturbSingleResults<IterType, float, PerturbExtras::Bad> cudaResults(
-        float_perturb->GetCompressedSize(),
-        float_perturb->GetUncompressedSize(),
-        float_perturb->GetPeriodMaybeZero(),
-        float_perturb->GetOrbitXLow(),
-        float_perturb->GetOrbitYLow(),
-        float_perturb->GetFullOrbit(),
-        m_ComputeStream);
-
-    result = cudaResults.CheckValid();
-    if (result != 0) {
-        return result;
-    }
-
-    GPUPerturbSingleResults<IterType, T, PerturbExtras::Bad> cudaResultsDouble(
-        double_perturb->GetCompressedSize(),
-        double_perturb->GetUncompressedSize(),
-        float_perturb->GetPeriodMaybeZero(),
-        double_perturb->GetOrbitXLow(),
-        double_perturb->GetOrbitYLow(),
-        double_perturb->GetFullOrbit(),
-        m_ComputeStream);
-
-    result = cudaResultsDouble.CheckValid();
-    if (result != 0) {
-        return result;
-    }
-
-    if (algorithm == RenderAlgorithmEnum::Gpu1x32PerturbedScaled) {
-        if constexpr (EnableGpu1x32PerturbedScaled && std::is_same_v<T, double>) {
-            // doubleOnly
-            mandel_1x_float_perturb_scaled<IterType, T>
-                <<<DEFAULT_KERNEL_LAUNCH_PARAMS>>>(static_cast<IterType *>(OutputIterMatrix),
-                                                   OutputColorMatrix,
-                                                   cudaResults,
-                                                   cudaResultsDouble,
-                                                   m_Width,
-                                                   m_Height,
-                                                   cx,
-                                                   cy,
-                                                   dx,
-                                                   dy,
-                                                   centerX,
-                                                   centerY,
-                                                   n_iterations);
-        }
-    } else if (algorithm == RenderAlgorithmEnum::GpuHDRx32PerturbedScaled) {
-        if constexpr (EnableGpuHDRx32PerturbedScaled && std::is_same_v<T, HDRFloat<float>>) {
-            mandel_1x_float_perturb_scaled<IterType, T>
-                <<<DEFAULT_KERNEL_LAUNCH_PARAMS>>>(static_cast<IterType *>(OutputIterMatrix),
-                                                   OutputColorMatrix,
-                                                   cudaResults,
-                                                   cudaResultsDouble,
-                                                   m_Width,
-                                                   m_Height,
-                                                   cx,
-                                                   cy,
-                                                   dx,
-                                                   dy,
-                                                   centerX,
-                                                   centerY,
-                                                   n_iterations);
-        }
-    }
-
-    return result;
-}
-
-//////////////////////////////////////////////////////////////////
-
-template uint32_t GPURenderer::RenderPerturbBLAScaled<uint32_t, double>(
-    RenderAlgorithm algorithm,
-    const GPUPerturbResults<uint32_t, double, PerturbExtras::Bad> *double_perturb,
-    const GPUPerturbResults<uint32_t, float, PerturbExtras::Bad> *float_perturb,
-    double cx,
-    double cy,
-    double dx,
-    double dy,
-    double centerX,
-    double centerY,
-    uint32_t n_iterations,
-    int /*iteration_precision*/
-);
-
-template uint32_t GPURenderer::RenderPerturbBLAScaled<uint32_t, HDRFloat<float>>(
-    RenderAlgorithm algorithm,
-    const GPUPerturbResults<uint32_t, HDRFloat<float>, PerturbExtras::Bad> *double_perturb,
-    const GPUPerturbResults<uint32_t, float, PerturbExtras::Bad> *float_perturb,
-    HDRFloat<float> cx,
-    HDRFloat<float> cy,
-    HDRFloat<float> dx,
-    HDRFloat<float> dy,
-    HDRFloat<float> centerX,
-    HDRFloat<float> centerY,
-    uint32_t n_iterations,
-    int /*iteration_precision*/
-);
-
-//////////////////////////////////////////////////////////////////
-
-template uint32_t GPURenderer::RenderPerturbBLAScaled<uint64_t, double>(
-    RenderAlgorithm algorithm,
-    const GPUPerturbResults<uint64_t, double, PerturbExtras::Bad> *double_perturb,
-    const GPUPerturbResults<uint64_t, float, PerturbExtras::Bad> *float_perturb,
-    double cx,
-    double cy,
-    double dx,
-    double dy,
-    double centerX,
-    double centerY,
-    uint64_t n_iterations,
-    int /*iteration_precision*/
-);
-
-template uint32_t GPURenderer::RenderPerturbBLAScaled<uint64_t, HDRFloat<float>>(
-    RenderAlgorithm algorithm,
-    const GPUPerturbResults<uint64_t, HDRFloat<float>, PerturbExtras::Bad> *double_perturb,
-    const GPUPerturbResults<uint64_t, float, PerturbExtras::Bad> *float_perturb,
-    HDRFloat<float> cx,
-    HDRFloat<float> cy,
-    HDRFloat<float> dx,
-    HDRFloat<float> dy,
-    HDRFloat<float> centerX,
-    HDRFloat<float> centerY,
-    uint64_t n_iterations,
-    int /*iteration_precision*/
-);
-
-//////////////////////////////////////////////////////////////////
-
-template <typename IterType, class T>
-uint32_t
 GPURenderer::RenderPerturbBLA(RenderAlgorithm algorithm,
                               const GPUPerturbResults<IterType, T, PerturbExtras::Disable> *perturb,
                               BLAS<IterType, T> *blas,
@@ -1916,39 +1757,6 @@ GPURenderer::RenderPerturbBLA(RenderAlgorithm algorithm,
             };
 
             LargeSwitch
-        }
-    } else if (algorithm == RenderAlgorithmEnum::Gpu2x32PerturbedScaled) {
-        if constexpr (EnableGpu2x32PerturbedScaled && std::is_same_v<T, dblflt>) {
-            // GPUPerturbSingleResults<IterType, dblflt> cudaResults(
-            //     Perturb->GetCountOrbitEntries(),
-            //     Perturb->GetPeriodMaybeZero(),
-            //     Perturb->GetFullOrbit());
-
-            // result = cudaResults.CheckValid();
-            // if (result != 0) {
-            //     return result;
-            // }
-
-            // GPUPerturbSingleResults<IterType, double> cudaResultsDouble(
-            //     Perturb->GetCountOrbitEntries(),
-            //     Perturb->GetPeriodMaybeZero(),
-            //     Perturb->GetFullOrbit());
-
-            // result = cudaResultsDouble.CheckValid();
-            // if (result != 0) {
-            //     return result;
-            // }
-
-            //// doubleOnly
-            // mandel_2x_float_perturb_setup << <DEFAULT_KERNEL_LAUNCH_PARAMS >> > (cudaResults);
-
-            // mandel_2x_float_perturb_scaled<IterType> << <DEFAULT_KERNEL_LAUNCH_PARAMS >> > (
-            //     static_cast<IterType*>(OutputIterMatrix),
-            //     OutputColorMatrix,
-            //     cudaResults, cudaResultsDouble,
-            //     m_Width, m_Height, cx, cy, dx, dy,
-            //     centerX, centerY,
-            //     n_iterations);
         }
     }
 

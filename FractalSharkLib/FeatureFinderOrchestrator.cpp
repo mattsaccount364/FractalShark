@@ -269,7 +269,6 @@ void
 FeatureFinderOrchestrator::ClearAllFoundFeatures()
 {
     m_FeatureSummaries.clear();
-    m_Fractal.m_ChangedWindow = true;
 }
 
 bool

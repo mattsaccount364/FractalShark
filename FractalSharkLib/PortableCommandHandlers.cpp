@@ -44,6 +44,219 @@ TryFindAlgForCommand(FractalCommand command) noexcept
 
 } // namespace
 
+CommandEffect
+EffectOf(FractalCommand command) noexcept
+{
+    if (command >= FractalCommand::StandardView && command <= FractalCommand::View40)
+        return CommandEffect::Render;
+    if (TryFindAlgForCommand(command) || RefOrbitBackendPolicy::FromCommand(command))
+        return CommandEffect::Deferred;
+    for (const auto &choice : FeatureAutoZoomChoices)
+        if (choice.Command == command)
+            return CommandEffect::Plain;
+    switch (command) {
+        case FractalCommand::ShowHotkeys:
+        case FractalCommand::ViewsHelp:
+        case FractalCommand::HelpAlg:
+        case FractalCommand::Windowed:
+        case FractalCommand::WindowedSq:
+        case FractalCommand::Minimize:
+        case FractalCommand::CurPos:
+        case FractalCommand::Exit:
+        case FractalCommand::NrInnerLoopGpu:
+        case FractalCommand::NrInnerLoopCpu:
+        case FractalCommand::NrInnerLoopCpuSt:
+        case FractalCommand::NrInnerLoopAuto:
+        case FractalCommand::NrInnerLoopGpuDirect:
+        case FractalCommand::NrInnerLoopGpuNtt:
+        case FractalCommand::PerturbationSave:
+        case FractalCommand::PerturbAutosaveOnDelete:
+        case FractalCommand::PerturbAutosaveOn:
+        case FractalCommand::PerturbAutosaveOff:
+        case FractalCommand::SaveLocation:
+        case FractalCommand::SaveItersText:
+        case FractalCommand::SaveBmp:
+        case FractalCommand::ExportZoomMovie:
+        case FractalCommand::SaveRefOrbitText:
+        case FractalCommand::SaveRefOrbitTextSimple:
+        case FractalCommand::SaveRefOrbitTextMax:
+        case FractalCommand::SaveRefOrbitImagMax:
+        case FractalCommand::DiffRefOrbitImagMax:
+        case FractalCommand::CurrentSettings:
+            return CommandEffect::Plain;
+        case FractalCommand::SquareView:
+        case FractalCommand::Back:
+        case FractalCommand::CenterView:
+        case FractalCommand::ZoomIn:
+        case FractalCommand::ZoomOut:
+        case FractalCommand::AutoZoomFeatureWithoutCheckpointSave:
+        case FractalCommand::AutoZoomMax:
+        case FractalCommand::FeatureFinderZoom:
+        case FractalCommand::AutoZoomFilament:
+        case FractalCommand::FeatureFinderResume:
+        case FractalCommand::LoadLocation:
+        case FractalCommand::LoadEnterLocation:
+        case FractalCommand::LoadRefOrbitImagMax:
+        case FractalCommand::LoadRefOrbitImagMaxSaved:
+        case FractalCommand::AutoZoomFeatureWithCheckpointSave:
+        case FractalCommand::CenterViewClearPerturbation:
+        case FractalCommand::RecalcCurrentCopyDetails:
+        case FractalCommand::RecalcClearMediumCopyDetails:
+        case FractalCommand::RecalcClearAllCopyDetails:
+        case FractalCommand::RecalcClearLaCopyDetails:
+        case FractalCommand::RecalcClearAllSquareView:
+            return CommandEffect::Render;
+        case FractalCommand::Repainting:
+        case FractalCommand::ShowReferenceOrbit:
+        case FractalCommand::FeatureFinderDirect:
+        case FractalCommand::FeatureFinderPt:
+        case FractalCommand::FeatureFinderLa:
+        case FractalCommand::FeatureFinderDirectScan:
+        case FractalCommand::FeatureFinderPtScan:
+        case FractalCommand::FeatureFinderLaScan:
+        case FractalCommand::FeatureFinderClear:
+        case FractalCommand::PerturbClearAll:
+        case FractalCommand::PerturbClearMed:
+        case FractalCommand::PerturbClearHigh:
+        case FractalCommand::PerturbationLoad:
+            return CommandEffect::Redraw;
+        case FractalCommand::ShowMandelbrotIterations:
+        case FractalCommand::PaletteType0:
+        case FractalCommand::PaletteType1:
+        case FractalCommand::PaletteType2:
+        case FractalCommand::PaletteType3:
+        case FractalCommand::PaletteType4:
+        case FractalCommand::PaletteType5:
+        case FractalCommand::PaletteAbyss:
+        case FractalCommand::PaletteEmber:
+        case FractalCommand::PalettePorcelain:
+        case FractalCommand::PaletteOpal:
+        case FractalCommand::CreateNewPalette:
+        case FractalCommand::LoadCustomPalette:
+        case FractalCommand::Palette5:
+        case FractalCommand::Palette6:
+        case FractalCommand::Palette8:
+        case FractalCommand::Palette12:
+        case FractalCommand::Palette16:
+        case FractalCommand::Palette20:
+        case FractalCommand::PaletteRotate:
+        case FractalCommand::FreezePalette:
+        case FractalCommand::ResetPaletteRotation:
+        case FractalCommand::FitColorsToView:
+        case FractalCommand::ClearColorFit:
+        case FractalCommand::PaletteAuxDepthNext:
+        case FractalCommand::PaletteAuxDepthPrevious:
+        case FractalCommand::PaletteDepthNext:
+            return CommandEffect::Recolor;
+        case FractalCommand::GpuAntialiasing1x:
+        case FractalCommand::GpuAntialiasing4x:
+        case FractalCommand::GpuAntialiasing9x:
+        case FractalCommand::GpuAntialiasing16x:
+        case FractalCommand::ResetIterations:
+        case FractalCommand::IncreaseIterations1p5x:
+        case FractalCommand::IncreaseIterations6x:
+        case FractalCommand::IncreaseIterations24x:
+        case FractalCommand::DecreaseIterations:
+            return CommandEffect::Automatic;
+        case FractalCommand::Iterations32Bit:
+        case FractalCommand::Iterations64Bit:
+        case FractalCommand::OverrideReferenceOrbitPrecision:
+        case FractalCommand::LaMultithreaded:
+        case FractalCommand::LaSinglethreaded:
+        case FractalCommand::LaSettings1:
+        case FractalCommand::LaSettings2:
+        case FractalCommand::LaSettings3:
+        case FractalCommand::IterationPrecision4x:
+        case FractalCommand::IterationPrecision3x:
+        case FractalCommand::IterationPrecision2x:
+        case FractalCommand::IterationPrecision1x:
+        case FractalCommand::ResetCompressionDefaults:
+        case FractalCommand::LaThresholdScaleIncrease:
+        case FractalCommand::LaThresholdScaleDecrease:
+        case FractalCommand::LaPeriodDetectionIncrease:
+        case FractalCommand::LaPeriodDetectionDecrease:
+        case FractalCommand::IntermediateCompressionIncrease:
+        case FractalCommand::IntermediateCompressionDecrease:
+        case FractalCommand::LowCompressionIncrease:
+        case FractalCommand::LowCompressionDecrease:
+            return CommandEffect::Deferred;
+        case FractalCommand::SaveHiResBmp:
+        case FractalCommand::BenchmarkFull:
+        case FractalCommand::BenchmarkInt:
+            return CommandEffect::Separate;
+        default:
+            return CommandEffect::Missing;
+    }
+}
+
+namespace {
+// One policy controls both the symbol and the queue for ordinary edits.
+// Navigation, dialogs and paced animations retain their specialized handlers.
+void
+QueueEdit(Fractal &fractal,
+          FractalCommand command,
+          std::string_view name,
+          std::function<void(Fractal &)> edit)
+{
+    auto *pool = fractal.GetRenderPool();
+    if (!pool)
+        return;
+    switch (EffectOf(command)) {
+        case CommandEffect::Automatic:
+            pool->EnqueueAutomaticSetting(name, std::move(edit));
+            return;
+        case CommandEffect::Deferred:
+        case CommandEffect::Plain:
+            fractal.EnqueueMutation(name, std::move(edit));
+            return;
+        case CommandEffect::Redraw:
+            pool->EnqueueOverlay(name,
+                                 command == FractalCommand::FeatureFinderClear
+                                     ? OverlayChange::ClearFeatures
+                                     : OverlayChange::References,
+                                 std::move(edit));
+            return;
+        case CommandEffect::Recolor:
+            fractal.EnqueuePaletteRecolor(name, std::move(edit));
+            return;
+        case CommandEffect::Render:
+            fractal.EnqueueCommand(name, std::move(edit));
+            return;
+        default:
+            throw FractalSharkSeriousException("Unsupported command edit");
+    }
+}
+} // namespace
+
+namespace {
+void
+applyPaletteType(Fractal &f, FractalPaletteType type)
+{
+    f.UsePaletteType(type);
+    if (type == FractalPaletteType::Default) {
+        f.UsePalette(static_cast<int>(FractalPalette::DefaultPaletteDepth));
+        f.SetPaletteAuxDepth(0);
+    }
+}
+} // namespace
+
+namespace {
+void
+multiplyIterations(Fractal &f, double factor)
+{
+    // Repeated shortcuts can reach the counter limit before the delayed render.
+    const auto maximum = f.GetMaxIterationsRT();
+    const double scaled = static_cast<double>(f.GetNumIterationsRT()) * factor;
+    const auto iterations = scaled >= static_cast<double>(maximum) ? maximum
+                            : scaled < 1                           ? uint64_t{1}
+                                                                   : static_cast<uint64_t>(scaled);
+    if (f.GetIterType() == IterTypeEnum::Bits32)
+        f.SetNumIterations<uint32_t>(iterations);
+    else
+        f.SetNumIterations<uint64_t>(iterations);
+}
+} // namespace
+
 std::optional<uint64_t>
 PortableCommandHandlers::ParseReferencePrecisionOverride(std::string_view text)
 {
@@ -72,11 +285,10 @@ PortableCommandHandlers::ReferencePrecisionOverrideError()
 void
 PortableCommandHandlers::ApplyReferencePrecisionOverride(uint64_t bits)
 {
-    // A view change can supersede a render. It must still observe this setting edit.
-    GetFractal().EnqueueCommand(
-        "override reference orbit precision",
-        [bits](Fractal &f) { f.SetReferencePrecisionOverride(bits); },
-        false);
+    QueueEdit(GetFractal(),
+              FractalCommand::OverrideReferenceOrbitPrecision,
+              "override reference orbit precision",
+              [bits](Fractal &f) { f.SetReferencePrecisionOverride(bits); });
 }
 
 void
@@ -84,7 +296,12 @@ PortableCommandHandlers::ExecuteCommand(FractalCommand cmd)
 {
     if (!MenuState(GetFractal()).CommandEnabled(static_cast<uint32_t>(cmd)))
         return;
-    if (cmd != FractalCommand::PaletteRotate) {
+    const auto effect = EffectOf(cmd);
+    if (cmd != FractalCommand::PaletteRotate &&
+        (effect == CommandEffect::Render || effect == CommandEffect::Recolor ||
+         effect == CommandEffect::Automatic || cmd == FractalCommand::Repainting ||
+         cmd == FractalCommand::ShowReferenceOrbit || cmd == FractalCommand::SaveBmp ||
+         cmd == FractalCommand::SaveHiResBmp)) {
         if (auto *pool = GetFractal().GetRenderPool())
             pool->FreezePaletteRotation();
     }
@@ -102,17 +319,19 @@ PortableCommandHandlers::ExecuteCommand(FractalCommand cmd)
     // A backend change applies to the next render. Queue it with the
     // other mutations to avoid racing an in-flight reference calculation.
     if (const auto backend = RefOrbitBackendPolicy::FromCommand(cmd)) {
-        GetFractal().EnqueueMutation(
-            std::string("set reference orbit ") + RefOrbitBackendPolicy::DisplayName(*backend),
-            [selected = *backend](Fractal &f) { f.SetPerturbationAlg(selected); });
+        QueueEdit(GetFractal(),
+                  cmd,
+                  std::string("set reference orbit ") + RefOrbitBackendPolicy::DisplayName(*backend),
+                  [selected = *backend](Fractal &f) { f.SetPerturbationAlg(selected); });
         return;
     }
 
     for (const auto &choice : FeatureAutoZoomChoices) {
         if (cmd == choice.Command) {
-            GetFractal().EnqueueMutation(
-                "set feature autozoom speed",
-                [speed = choice.Speed](Fractal &f) { f.SetFeatureAutoZoomSpeed(speed); });
+            QueueEdit(
+                GetFractal(), cmd, "set feature autozoom speed", [speed = choice.Speed](Fractal &f) {
+                    f.SetFeatureAutoZoomSpeed(speed);
+                });
             return;
         }
     }
@@ -148,19 +367,47 @@ PortableCommandHandlers::ExecuteCommand(FractalCommand cmd)
             OnCenterViewClearPerturbation();
             return;
         case FractalCommand::ResetCompressionDefaults:
-            OnResetCompressionDefaults();
+            QueueEdit(GetFractal(), cmd, "reset compression defaults", [](Fractal &f) {
+                f.ClearPerturbationResults(RefOrbitCalc::PerturbationResultType::All);
+                f.DefaultCompressionErrorExp(Fractal::CompressionError::Low);
+                f.DefaultCompressionErrorExp(Fractal::CompressionError::Intermediate);
+            });
             return;
         case FractalCommand::LaThresholdScaleIncrease:
-            OnLaThresholdScaleIncrease();
+            QueueEdit(GetFractal(), cmd, "increase LA threshold scale", [](Fractal &f) {
+                auto &laParameters = f.GetLAParameters();
+                laParameters.AdjustLAThresholdScaleExponent(1);
+                laParameters.AdjustLAThresholdCScaleExponent(1);
+                f.ClearPerturbationResults(RefOrbitCalc::PerturbationResultType::LAOnly);
+                f.ForceRecalc();
+            });
             return;
         case FractalCommand::LaThresholdScaleDecrease:
-            OnLaThresholdScaleDecrease();
+            QueueEdit(GetFractal(), cmd, "decrease LA threshold scale", [](Fractal &f) {
+                auto &laParameters = f.GetLAParameters();
+                laParameters.AdjustLAThresholdScaleExponent(-1);
+                laParameters.AdjustLAThresholdCScaleExponent(-1);
+                f.ClearPerturbationResults(RefOrbitCalc::PerturbationResultType::LAOnly);
+                f.ForceRecalc();
+            });
             return;
         case FractalCommand::LaPeriodDetectionIncrease:
-            OnLaPeriodDetectionIncrease();
+            QueueEdit(GetFractal(), cmd, "increase LA period detection", [](Fractal &f) {
+                auto &laParameters = f.GetLAParameters();
+                laParameters.AdjustPeriodDetectionThreshold2Exponent(1);
+                laParameters.AdjustStage0PeriodDetectionThreshold2Exponent(1);
+                f.ClearPerturbationResults(RefOrbitCalc::PerturbationResultType::LAOnly);
+                f.ForceRecalc();
+            });
             return;
         case FractalCommand::LaPeriodDetectionDecrease:
-            OnLaPeriodDetectionDecrease();
+            QueueEdit(GetFractal(), cmd, "decrease LA period detection", [](Fractal &f) {
+                auto &laParameters = f.GetLAParameters();
+                laParameters.AdjustPeriodDetectionThreshold2Exponent(-1);
+                laParameters.AdjustStage0PeriodDetectionThreshold2Exponent(-1);
+                f.ClearPerturbationResults(RefOrbitCalc::PerturbationResultType::LAOnly);
+                f.ForceRecalc();
+            });
             return;
         case FractalCommand::RecalcCurrentCopyDetails:
         case FractalCommand::RecalcClearMediumCopyDetails:
@@ -171,28 +418,48 @@ PortableCommandHandlers::ExecuteCommand(FractalCommand cmd)
             OnDetails(cmd);
             return;
         case FractalCommand::IntermediateCompressionIncrease:
-            OnIntermediateCompressionIncrease();
+            QueueEdit(GetFractal(), cmd, "increase intermediate compression", [](Fractal &f) {
+                f.ClearPerturbationResults(RefOrbitCalc::PerturbationResultType::All);
+                f.IncCompressionError(Fractal::CompressionError::Intermediate, 10);
+            });
             return;
         case FractalCommand::IntermediateCompressionDecrease:
-            OnIntermediateCompressionDecrease();
+            QueueEdit(GetFractal(), cmd, "decrease intermediate compression", [](Fractal &f) {
+                f.ClearPerturbationResults(RefOrbitCalc::PerturbationResultType::All);
+                f.DecCompressionError(Fractal::CompressionError::Intermediate, 10);
+            });
             return;
         case FractalCommand::LowCompressionIncrease:
-            OnLowCompressionIncrease();
+            QueueEdit(GetFractal(), cmd, "increase low compression", [](Fractal &f) {
+                f.ClearPerturbationResults(RefOrbitCalc::PerturbationResultType::All);
+                f.IncCompressionError(Fractal::CompressionError::Low, 1);
+            });
             return;
         case FractalCommand::LowCompressionDecrease:
-            OnLowCompressionDecrease();
+            QueueEdit(GetFractal(), cmd, "decrease low compression", [](Fractal &f) {
+                f.ClearPerturbationResults(RefOrbitCalc::PerturbationResultType::All);
+                f.DecCompressionError(Fractal::CompressionError::Low, 1);
+            });
             return;
         case FractalCommand::PaletteAuxDepthNext:
-            OnPaletteAuxDepthNext();
+            QueueEdit(GetFractal(), cmd, "next auxiliary palette depth", [](Fractal &f) {
+                f.UseNextPaletteAuxDepth(1);
+            });
             return;
         case FractalCommand::PaletteAuxDepthPrevious:
-            OnPaletteAuxDepthPrevious();
+            QueueEdit(GetFractal(), cmd, "previous auxiliary palette depth", [](Fractal &f) {
+                f.UseNextPaletteAuxDepth(-1);
+            });
             return;
         case FractalCommand::PaletteDepthNext:
-            OnPaletteDepthNext();
+            QueueEdit(
+                GetFractal(), cmd, "next palette depth", [](Fractal &f) { f.UseNextPaletteDepth(); });
             return;
         case FractalCommand::RecalcClearAllSquareView:
-            OnRecalcClearAllSquareView();
+            QueueEdit(GetFractal(), cmd, "clear perturbation and square view", [](Fractal &f) {
+                f.ClearPerturbationResults(RefOrbitCalc::PerturbationResultType::All);
+                f.SquareCurrentView();
+            });
             return;
 
         // ---- Help / Window ----
@@ -206,7 +473,7 @@ PortableCommandHandlers::ExecuteCommand(FractalCommand cmd)
             OnHelpAlg();
             return;
         case FractalCommand::SquareView:
-            OnSquareView();
+            QueueEdit(GetFractal(), cmd, "square view", [](Fractal &f) { f.SquareCurrentView(); });
             return;
         case FractalCommand::Repainting:
             OnRepainting();
@@ -285,44 +552,64 @@ PortableCommandHandlers::ExecuteCommand(FractalCommand cmd)
 
         // ---- Built-In Views ----
         case FractalCommand::StandardView:
-            OnStandardView();
+            QueueEdit(GetFractal(), cmd, "standard view", [](Fractal &f) { f.View(0); });
             return;
 
         // ---- Antialiasing ----
         case FractalCommand::GpuAntialiasing1x:
-            OnGpuAntialiasing1x();
+            QueueEdit(GetFractal(), cmd, "set 1x antialiasing", [](Fractal &f) {
+                f.ResetDimensions(SIZE_MAX, SIZE_MAX, 1);
+            });
             return;
         case FractalCommand::GpuAntialiasing4x:
-            OnGpuAntialiasing4x();
+            QueueEdit(GetFractal(), cmd, "set 4x antialiasing", [](Fractal &f) {
+                f.ResetDimensions(SIZE_MAX, SIZE_MAX, 2);
+            });
             return;
         case FractalCommand::GpuAntialiasing9x:
-            OnGpuAntialiasing9x();
+            QueueEdit(GetFractal(), cmd, "set 9x antialiasing", [](Fractal &f) {
+                f.ResetDimensions(SIZE_MAX, SIZE_MAX, 3);
+            });
             return;
         case FractalCommand::GpuAntialiasing16x:
-            OnGpuAntialiasing16x();
+            QueueEdit(GetFractal(), cmd, "set 16x antialiasing", [](Fractal &f) {
+                f.ResetDimensions(SIZE_MAX, SIZE_MAX, 4);
+            });
             return;
 
         // ---- Iterations ----
         case FractalCommand::ResetIterations:
-            OnResetIterations();
+            QueueEdit(GetFractal(), cmd, "reset iterations", [](Fractal &f) { f.ResetNumIterations(); });
             return;
         case FractalCommand::IncreaseIterations1p5x:
-            OnIncreaseIterations1p5x();
+            QueueEdit(GetFractal(), cmd, "increase iterations 1.5x", [](Fractal &f) {
+                multiplyIterations(f, 1.5);
+            });
             return;
         case FractalCommand::IncreaseIterations6x:
-            OnIncreaseIterations6x();
+            QueueEdit(GetFractal(), cmd, "increase iterations 6x", [](Fractal &f) {
+                multiplyIterations(f, 6.0);
+            });
             return;
         case FractalCommand::IncreaseIterations24x:
-            OnIncreaseIterations24x();
+            QueueEdit(GetFractal(), cmd, "increase iterations 24x", [](Fractal &f) {
+                multiplyIterations(f, 24.0);
+            });
             return;
         case FractalCommand::DecreaseIterations:
-            OnDecreaseIterations();
+            QueueEdit(GetFractal(), cmd, "decrease iterations", [](Fractal &f) {
+                multiplyIterations(f, 2.0 / 3.0);
+            });
             return;
         case FractalCommand::Iterations32Bit:
-            OnIterations32Bit();
+            QueueEdit(GetFractal(), cmd, "use 32-bit iterations", [](Fractal &f) {
+                f.SetIterType(IterTypeEnum::Bits32);
+            });
             return;
         case FractalCommand::Iterations64Bit:
-            OnIterations64Bit();
+            QueueEdit(GetFractal(), cmd, "use 64-bit iterations", [](Fractal &f) {
+                f.SetIterType(IterTypeEnum::Bits64);
+            });
             return;
 
         // ---- Iteration Precision ----
@@ -344,87 +631,122 @@ PortableCommandHandlers::ExecuteCommand(FractalCommand cmd)
             OnOverrideReferenceOrbitPrecision();
             return;
         case FractalCommand::PerturbClearAll:
-            OnPerturbClearAll();
+            QueueEdit(GetFractal(), cmd, "clear all perturbation results", [](Fractal &f) {
+                f.ClearPerturbationResults(RefOrbitCalc::PerturbationResultType::All);
+            });
             return;
         case FractalCommand::PerturbClearMed:
-            OnPerturbClearMed();
+            QueueEdit(GetFractal(), cmd, "clear medium perturbation results", [](Fractal &f) {
+                f.ClearPerturbationResults(RefOrbitCalc::PerturbationResultType::MediumRes);
+            });
             return;
         case FractalCommand::PerturbClearHigh:
-            OnPerturbClearHigh();
+            QueueEdit(GetFractal(), cmd, "clear high perturbation results", [](Fractal &f) {
+                f.ClearPerturbationResults(RefOrbitCalc::PerturbationResultType::HighRes);
+            });
             return;
         case FractalCommand::PerturbationLoad:
-            OnPerturbationLoad();
+            QueueEdit(GetFractal(), cmd, "load perturbation orbits", [](Fractal &f) {
+                f.LoadPerturbationOrbits();
+            });
             return;
         case FractalCommand::PerturbationSave:
-            OnPerturbationSave();
+            QueueEdit(GetFractal(), cmd, "save perturbation orbits", [](Fractal &f) {
+                f.SavePerturbationOrbits();
+            });
             return;
 
         // ---- Memory / Autosave ----
         case FractalCommand::PerturbAutosaveOnDelete:
-            OnPerturbAutosaveOnDelete();
+            QueueEdit(GetFractal(), cmd, "enable autosave without saving", [](Fractal &f) {
+                f.SetResultsAutosave(AddPointOptions::EnableWithoutSave);
+            });
             return;
         case FractalCommand::PerturbAutosaveOn:
-            OnPerturbAutosaveOn();
+            QueueEdit(GetFractal(), cmd, "enable autosave with saving", [](Fractal &f) {
+                f.SetResultsAutosave(AddPointOptions::EnableWithSave);
+            });
             return;
         case FractalCommand::PerturbAutosaveOff:
-            OnPerturbAutosaveOff();
+            QueueEdit(GetFractal(), cmd, "disable autosave", [](Fractal &f) {
+                f.SetResultsAutosave(AddPointOptions::DontSave);
+            });
             return;
 
         // ---- Palette ----
         case FractalCommand::PaletteAbyss:
-            GetFractal().EnqueuePaletteRecolor(
-                "use Abyss palette", [](Fractal &f) { f.UsePaletteType(FractalPaletteType::Abyss); });
+            QueueEdit(GetFractal(), cmd, "use Abyss palette", [](Fractal &f) {
+                f.UsePaletteType(FractalPaletteType::Abyss);
+            });
             return;
         case FractalCommand::PaletteEmber:
-            GetFractal().EnqueuePaletteRecolor(
-                "use Ember palette", [](Fractal &f) { f.UsePaletteType(FractalPaletteType::Ember); });
+            QueueEdit(GetFractal(), cmd, "use Ember palette", [](Fractal &f) {
+                f.UsePaletteType(FractalPaletteType::Ember);
+            });
             return;
         case FractalCommand::PalettePorcelain:
-            GetFractal().EnqueuePaletteRecolor("use Porcelain palette", [](Fractal &f) {
+            QueueEdit(GetFractal(), cmd, "use Porcelain palette", [](Fractal &f) {
                 f.UsePaletteType(FractalPaletteType::Porcelain);
             });
             return;
         case FractalCommand::PaletteOpal:
-            GetFractal().EnqueuePaletteRecolor(
-                "use Opal palette", [](Fractal &f) { f.UsePaletteType(FractalPaletteType::Opal); });
+            QueueEdit(GetFractal(), cmd, "use Opal palette", [](Fractal &f) {
+                f.UsePaletteType(FractalPaletteType::Opal);
+            });
             return;
         case FractalCommand::FreezePalette:
             return;
         case FractalCommand::ResetPaletteRotation:
-            GetFractal().EnqueuePaletteRecolor("reset palette rotation",
-                                               [](Fractal &f) { f.ResetFractalPalette(); });
+            QueueEdit(GetFractal(), cmd, "reset palette rotation", [](Fractal &f) {
+                f.ResetFractalPalette();
+            });
             return;
         case FractalCommand::FitColorsToView:
-            GetFractal().EnqueuePaletteRecolor("fit colors to view", [](Fractal &f) {
+            QueueEdit(GetFractal(), cmd, "fit colors to view", [](Fractal &f) {
                 // Serialized behind any pending view, under the publication lock.
                 if (const auto *view = f.GetCompletedView())
                     f.GetPalette().Fit(f.GetCurIters(), view->NumIterations);
             });
             return;
         case FractalCommand::ClearColorFit:
-            GetFractal().EnqueuePaletteRecolor("clear color fit",
-                                               [](Fractal &f) { f.GetPalette().ClearFit(); });
+            QueueEdit(
+                GetFractal(), cmd, "clear color fit", [](Fractal &f) { f.GetPalette().ClearFit(); });
             return;
         case FractalCommand::PaletteType0:
-            OnPaletteType0();
+            QueueEdit(GetFractal(), cmd, "use basic palette", [](Fractal &f) {
+                applyPaletteType(f, FractalPaletteType::Basic);
+            });
             return;
         case FractalCommand::PaletteType1:
-            OnPaletteType1();
+            QueueEdit(GetFractal(), cmd, "use default palette", [](Fractal &f) {
+                applyPaletteType(f, FractalPaletteType::Default);
+            });
             return;
         case FractalCommand::PaletteType2:
-            OnPaletteType2();
+            QueueEdit(GetFractal(), cmd, "use patriotic palette", [](Fractal &f) {
+                applyPaletteType(f, FractalPaletteType::Patriotic);
+            });
             return;
         case FractalCommand::PaletteType3:
-            OnPaletteType3();
+            QueueEdit(GetFractal(), cmd, "use summer palette", [](Fractal &f) {
+                applyPaletteType(f, FractalPaletteType::Summer);
+            });
             return;
         case FractalCommand::PaletteType4:
-            OnPaletteType4();
+            QueueEdit(GetFractal(), cmd, "use random palette", [](Fractal &f) {
+                applyPaletteType(f, FractalPaletteType::Random);
+            });
             return;
         case FractalCommand::PaletteType5:
-            OnPaletteType5();
+            QueueEdit(GetFractal(), cmd, "use custom palette", [](Fractal &f) {
+                applyPaletteType(f, FractalPaletteType::Custom);
+            });
             return;
         case FractalCommand::CreateNewPalette:
-            OnCreateNewPalette();
+            QueueEdit(GetFractal(), cmd, "create random palette", [](Fractal &f) {
+                f.CreateNewFractalPalette();
+                f.UsePaletteType(FractalPaletteType::Random);
+            });
             return;
         case FractalCommand::LoadCustomPalette:
             OnLoadCustomPalette();
@@ -505,19 +827,29 @@ PortableCommandHandlers::ExecuteCommand(FractalCommand cmd)
 
         // ---- LA ----
         case FractalCommand::LaMultithreaded:
-            OnLaMultithreaded();
+            QueueEdit(GetFractal(), cmd, "set LA multithreading", [](Fractal &f) {
+                f.GetLAParameters().SetThreading(LAParameters::LAThreadingAlgorithm::MultiThreaded);
+            });
             return;
         case FractalCommand::LaSinglethreaded:
-            OnLaSinglethreaded();
+            QueueEdit(GetFractal(), cmd, "set LA single-threading", [](Fractal &f) {
+                f.GetLAParameters().SetThreading(LAParameters::LAThreadingAlgorithm::SingleThreaded);
+            });
             return;
         case FractalCommand::LaSettings1:
-            OnLaSettings1();
+            QueueEdit(GetFractal(), cmd, "set LA maximum accuracy defaults", [](Fractal &f) {
+                f.GetLAParameters().SetDefaults(LAParameters::LADefaults::MaxAccuracy);
+            });
             return;
         case FractalCommand::LaSettings2:
-            OnLaSettings2();
+            QueueEdit(GetFractal(), cmd, "set LA maximum performance defaults", [](Fractal &f) {
+                f.GetLAParameters().SetDefaults(LAParameters::LADefaults::MaxPerf);
+            });
             return;
         case FractalCommand::LaSettings3:
-            OnLaSettings3();
+            QueueEdit(GetFractal(), cmd, "set LA minimum memory defaults", [](Fractal &f) {
+                f.GetLAParameters().SetDefaults(LAParameters::LADefaults::MinMemory);
+            });
             return;
 
         default:
@@ -552,64 +884,6 @@ PortableCommandHandlers::OnCenterViewClearPerturbation()
     GetFractal().EnqueueCommand("center and clear perturbation", [x = pt.X, y = pt.Y](Fractal &f) {
         f.ClearPerturbationResults(RefOrbitCalc::PerturbationResultType::All);
         f.CenterAtPoint(x, y);
-    });
-}
-
-void
-PortableCommandHandlers::OnResetCompressionDefaults()
-{
-    GetFractal().EnqueueCommand("reset compression defaults", [](Fractal &f) {
-        f.ClearPerturbationResults(RefOrbitCalc::PerturbationResultType::All);
-        f.DefaultCompressionErrorExp(Fractal::CompressionError::Low);
-        f.DefaultCompressionErrorExp(Fractal::CompressionError::Intermediate);
-    });
-}
-
-void
-PortableCommandHandlers::OnLaThresholdScaleIncrease()
-{
-    GetFractal().EnqueueCommand("increase LA threshold scale", [](Fractal &f) {
-        auto &laParameters = f.GetLAParameters();
-        laParameters.AdjustLAThresholdScaleExponent(1);
-        laParameters.AdjustLAThresholdCScaleExponent(1);
-        f.ClearPerturbationResults(RefOrbitCalc::PerturbationResultType::LAOnly);
-        f.ForceRecalc();
-    });
-}
-
-void
-PortableCommandHandlers::OnLaThresholdScaleDecrease()
-{
-    GetFractal().EnqueueCommand("decrease LA threshold scale", [](Fractal &f) {
-        auto &laParameters = f.GetLAParameters();
-        laParameters.AdjustLAThresholdScaleExponent(-1);
-        laParameters.AdjustLAThresholdCScaleExponent(-1);
-        f.ClearPerturbationResults(RefOrbitCalc::PerturbationResultType::LAOnly);
-        f.ForceRecalc();
-    });
-}
-
-void
-PortableCommandHandlers::OnLaPeriodDetectionIncrease()
-{
-    GetFractal().EnqueueCommand("increase LA period detection", [](Fractal &f) {
-        auto &laParameters = f.GetLAParameters();
-        laParameters.AdjustPeriodDetectionThreshold2Exponent(1);
-        laParameters.AdjustStage0PeriodDetectionThreshold2Exponent(1);
-        f.ClearPerturbationResults(RefOrbitCalc::PerturbationResultType::LAOnly);
-        f.ForceRecalc();
-    });
-}
-
-void
-PortableCommandHandlers::OnLaPeriodDetectionDecrease()
-{
-    GetFractal().EnqueueCommand("decrease LA period detection", [](Fractal &f) {
-        auto &laParameters = f.GetLAParameters();
-        laParameters.AdjustPeriodDetectionThreshold2Exponent(-1);
-        laParameters.AdjustStage0PeriodDetectionThreshold2Exponent(-1);
-        f.ClearPerturbationResults(RefOrbitCalc::PerturbationResultType::LAOnly);
-        f.ForceRecalc();
     });
 }
 
@@ -663,90 +937,21 @@ PortableCommandHandlers::OnDetails(FractalCommand command)
     ShowRenderDetails(title, body);
 }
 
-void
-PortableCommandHandlers::OnIntermediateCompressionIncrease()
-{
-    GetFractal().EnqueueCommand("increase intermediate compression", [](Fractal &f) {
-        f.ClearPerturbationResults(RefOrbitCalc::PerturbationResultType::All);
-        f.IncCompressionError(Fractal::CompressionError::Intermediate, 10);
-    });
-}
-
-void
-PortableCommandHandlers::OnIntermediateCompressionDecrease()
-{
-    GetFractal().EnqueueCommand("decrease intermediate compression", [](Fractal &f) {
-        f.ClearPerturbationResults(RefOrbitCalc::PerturbationResultType::All);
-        f.DecCompressionError(Fractal::CompressionError::Intermediate, 10);
-    });
-}
-
-void
-PortableCommandHandlers::OnLowCompressionIncrease()
-{
-    GetFractal().EnqueueCommand("increase low compression", [](Fractal &f) {
-        f.ClearPerturbationResults(RefOrbitCalc::PerturbationResultType::All);
-        f.IncCompressionError(Fractal::CompressionError::Low, 1);
-    });
-}
-
-void
-PortableCommandHandlers::OnLowCompressionDecrease()
-{
-    GetFractal().EnqueueCommand("decrease low compression", [](Fractal &f) {
-        f.ClearPerturbationResults(RefOrbitCalc::PerturbationResultType::All);
-        f.DecCompressionError(Fractal::CompressionError::Low, 1);
-    });
-}
-
-void
-PortableCommandHandlers::OnPaletteAuxDepthNext()
-{
-    GetFractal().EnqueuePaletteRecolor("next auxiliary palette depth",
-                                       [](Fractal &f) { f.UseNextPaletteAuxDepth(1); });
-}
-
-void
-PortableCommandHandlers::OnPaletteAuxDepthPrevious()
-{
-    GetFractal().EnqueuePaletteRecolor("previous auxiliary palette depth",
-                                       [](Fractal &f) { f.UseNextPaletteAuxDepth(-1); });
-}
-
-void
-PortableCommandHandlers::OnPaletteDepthNext()
-{
-    GetFractal().EnqueuePaletteRecolor("next palette depth",
-                                       [](Fractal &f) { f.UseNextPaletteDepth(); });
-}
-
-void
-PortableCommandHandlers::OnRecalcClearAllSquareView()
-{
-    GetFractal().EnqueueCommand("clear perturbation and square view", [](Fractal &f) {
-        f.ClearPerturbationResults(RefOrbitCalc::PerturbationResultType::All);
-        f.SquareCurrentView();
-    });
-}
-
 // ---- Help / Window --------------------------------------------------------
-void
-PortableCommandHandlers::OnSquareView()
-{
-    GetFractal().EnqueueCommand("square view", [](Fractal &f) { f.SquareCurrentView(); });
-}
 
 void
 PortableCommandHandlers::OnRepainting()
 {
-    GetFractal().EnqueueCommand("toggle repainting", [](Fractal &f) { f.ToggleRepainting(); }, false);
+    if (auto *pool = GetFractal().GetRenderPool())
+        pool->EnqueueRepaintToggle();
 }
 
 // ---- Navigate -------------------------------------------------------------
 void
 PortableCommandHandlers::OnBack()
 {
-    GetFractal().EnqueueCommand("go back", [](Fractal &f) { f.Back(); });
+    if (auto *pool = GetFractal().GetRenderPool())
+        pool->EnqueueIfChanged("go back", [](Fractal &f) { return f.Back(); }, true);
 }
 
 void
@@ -789,18 +994,12 @@ void
 PortableCommandHandlers::OnFeatureFinder(FeatureFinderMode mode)
 {
     const MenuPoint pt = GetMenuMousePos();
-    // Reset before the command. An abort inside the search must also stop
-    // the render that would otherwise follow it.
-    GetFractal().EnqueueCommand(
-        "find periodic point",
-        [x = pt.X, y = pt.Y, mode](Fractal &f) {
-            f.ResetStopCalculating();
-            f.TryFindPeriodicPoint(x, y, mode);
-        },
-        true,
-        RenderPresentationMode::Immediate,
-        0,
-        false);
+    if (auto *pool = GetFractal().GetRenderPool())
+        pool->EnqueueOverlay(
+            "find periodic point", OverlayChange::Search, [x = pt.X, y = pt.Y, mode](Fractal &f) {
+                f.ResetStopCalculating();
+                f.TryFindPeriodicPoint(x, y, mode);
+            });
 }
 
 void
@@ -843,45 +1042,35 @@ void
 PortableCommandHandlers::OnFeatureFinderZoom()
 {
     const MenuPoint pt = GetMenuMousePos();
-    GetFractal().EnqueueCommand(
-        "zoom to found feature",
-        [x = pt.X, y = pt.Y](Fractal &f) {
-            f.ResetStopCalculating();
-            f.ZoomToFoundFeature(x, y);
-        },
-        true,
-        RenderPresentationMode::Immediate,
-        0,
-        false);
+    if (auto *pool = GetFractal().GetRenderPool())
+        pool->EnqueueIfChanged(
+            "zoom to found feature",
+            [x = pt.X, y = pt.Y](Fractal &f) {
+                f.ResetStopCalculating();
+                return f.ZoomToFoundFeature(x, y);
+            },
+            false);
 }
 
 void
 PortableCommandHandlers::OnFeatureFinderClear()
 {
-    // Clearing is an ordered state change. Publish a new overlay snapshot
-    // even if another render arrives immediately after this command.
-    GetFractal().EnqueueCommand(
-        "clear found features",
-        [](Fractal &f) { f.ClearAllFoundFeatures(); },
-        false,
-        RenderPresentationMode::Immediate,
-        0,
-        true);
+    QueueEdit(GetFractal(), FractalCommand::FeatureFinderClear, "clear found features", [](Fractal &f) {
+        f.ClearAllFoundFeatures();
+    });
 }
 
 void
 PortableCommandHandlers::OnFeatureFinderResume()
 {
-    GetFractal().EnqueueCommand(
-        "resume Newton refinement",
-        [](Fractal &f) {
-            f.ResetStopCalculating();
-            f.ResumeNRFromCheckpoint();
-        },
-        true,
-        RenderPresentationMode::Immediate,
-        0,
-        false);
+    if (auto *pool = GetFractal().GetRenderPool())
+        pool->EnqueueIfChanged(
+            "resume Newton refinement",
+            [](Fractal &f) {
+                f.ResetStopCalculating();
+                return f.ResumeNRFromCheckpoint();
+            },
+            false);
 }
 
 void
@@ -892,11 +1081,6 @@ PortableCommandHandlers::OnNrInnerLoop(NRInnerLoopBackend backend)
 }
 
 // ---- Built-In Views -------------------------------------------------------
-void
-PortableCommandHandlers::OnStandardView()
-{
-    GetFractal().EnqueueCommand("standard view", [](Fractal &f) { f.View(0); });
-}
 
 void
 PortableCommandHandlers::OnSelectBuiltInView(size_t oneBasedIndex)
@@ -906,103 +1090,7 @@ PortableCommandHandlers::OnSelectBuiltInView(size_t oneBasedIndex)
 }
 
 // ---- Antialiasing ---------------------------------------------------------
-void
-PortableCommandHandlers::OnGpuAntialiasing1x()
-{
-    SetGpuAntialiasing("set 1x antialiasing", 1);
-}
 
-void
-PortableCommandHandlers::OnGpuAntialiasing4x()
-{
-    SetGpuAntialiasing("set 4x antialiasing", 2);
-}
-
-void
-PortableCommandHandlers::OnGpuAntialiasing9x()
-{
-    SetGpuAntialiasing("set 9x antialiasing", 3);
-}
-
-void
-PortableCommandHandlers::OnGpuAntialiasing16x()
-{
-    SetGpuAntialiasing("set 16x antialiasing", 4);
-}
-
-void
-PortableCommandHandlers::SetGpuAntialiasing(std::string_view operationName, uint32_t factor)
-{
-    GetFractal().EnqueueMutation(
-        operationName, [factor](Fractal &f) { f.ResetDimensions(SIZE_MAX, SIZE_MAX, factor); });
-}
-
-// ---- Iterations -----------------------------------------------------------
-namespace {
-void
-multiplyIterations(Fractal &f, double factor)
-{
-    if (f.GetIterType() == IterTypeEnum::Bits32) {
-        uint64_t curIters = f.GetNumIterations<uint32_t>();
-        curIters = static_cast<uint64_t>(static_cast<double>(curIters) * factor);
-        f.SetNumIterations<uint32_t>(curIters);
-    } else {
-        uint64_t curIters = f.GetNumIterations<uint64_t>();
-        curIters = static_cast<uint64_t>(static_cast<double>(curIters) * factor);
-        f.SetNumIterations<uint64_t>(curIters);
-    }
-}
-} // namespace
-
-void
-PortableCommandHandlers::OnResetIterations()
-{
-    GetFractal().EnqueueCommand("reset iterations", [](Fractal &f) { f.ResetNumIterations(); });
-}
-
-void
-PortableCommandHandlers::OnIncreaseIterations1p5x()
-{
-    GetFractal().EnqueueCommand("increase iterations 1.5x",
-                                [](Fractal &f) { multiplyIterations(f, 1.5); });
-}
-
-void
-PortableCommandHandlers::OnIncreaseIterations6x()
-{
-    GetFractal().EnqueueCommand("increase iterations 6x",
-                                [](Fractal &f) { multiplyIterations(f, 6.0); });
-}
-
-void
-PortableCommandHandlers::OnIncreaseIterations24x()
-{
-    GetFractal().EnqueueCommand("increase iterations 24x",
-                                [](Fractal &f) { multiplyIterations(f, 24.0); });
-}
-
-void
-PortableCommandHandlers::OnDecreaseIterations()
-{
-    GetFractal().EnqueueCommand("decrease iterations",
-                                [](Fractal &f) { multiplyIterations(f, 2.0 / 3.0); });
-}
-
-void
-PortableCommandHandlers::OnIterations32Bit()
-{
-    GetFractal().EnqueueMutation("use 32-bit iterations",
-                                 [](Fractal &f) { f.SetIterType(IterTypeEnum::Bits32); });
-}
-
-void
-PortableCommandHandlers::OnIterations64Bit()
-{
-    GetFractal().EnqueueMutation("use 64-bit iterations",
-                                 [](Fractal &f) { f.SetIterType(IterTypeEnum::Bits64); });
-}
-
-// ---- Iteration precision --------------------------------------------------
 void
 PortableCommandHandlers::OnIterationPrecision1x()
 {
@@ -1034,132 +1122,7 @@ PortableCommandHandlers::SetIterationPrecision(std::string_view operationName, u
                                  [precision](Fractal &f) { f.SetIterationPrecision(precision); });
 }
 
-// ---- Perturbation ---------------------------------------------------------
-void
-PortableCommandHandlers::OnPerturbClearAll()
-{
-    GetFractal().EnqueueMutation("clear all perturbation results", [](Fractal &f) {
-        f.ClearPerturbationResults(RefOrbitCalc::PerturbationResultType::All);
-    });
-}
-
-void
-PortableCommandHandlers::OnPerturbClearMed()
-{
-    GetFractal().EnqueueMutation("clear medium perturbation results", [](Fractal &f) {
-        f.ClearPerturbationResults(RefOrbitCalc::PerturbationResultType::MediumRes);
-    });
-}
-
-void
-PortableCommandHandlers::OnPerturbClearHigh()
-{
-    GetFractal().EnqueueMutation("clear high perturbation results", [](Fractal &f) {
-        f.ClearPerturbationResults(RefOrbitCalc::PerturbationResultType::HighRes);
-    });
-}
-
-void
-PortableCommandHandlers::OnPerturbationLoad()
-{
-    GetFractal().EnqueueMutation("load perturbation orbits",
-                                 [](Fractal &f) { f.LoadPerturbationOrbits(); });
-}
-
-void
-PortableCommandHandlers::OnPerturbationSave()
-{
-    GetFractal().EnqueueMutation("save perturbation orbits",
-                                 [](Fractal &f) { f.SavePerturbationOrbits(); });
-}
-
-// ---- Autosave -------------------------------------------------------------
-void
-PortableCommandHandlers::OnPerturbAutosaveOnDelete()
-{
-    GetFractal().EnqueueMutation("enable autosave without saving", [](Fractal &f) {
-        f.SetResultsAutosave(AddPointOptions::EnableWithoutSave);
-    });
-}
-
-void
-PortableCommandHandlers::OnPerturbAutosaveOn()
-{
-    GetFractal().EnqueueMutation("enable autosave with saving", [](Fractal &f) {
-        f.SetResultsAutosave(AddPointOptions::EnableWithSave);
-    });
-}
-
-void
-PortableCommandHandlers::OnPerturbAutosaveOff()
-{
-    GetFractal().EnqueueMutation("disable autosave",
-                                 [](Fractal &f) { f.SetResultsAutosave(AddPointOptions::DontSave); });
-}
-
 // ---- Palette --------------------------------------------------------------
-namespace {
-void
-applyPaletteType(Fractal &f, FractalPaletteType type)
-{
-    f.UsePaletteType(type);
-    if (type == FractalPaletteType::Default) {
-        f.UsePalette(static_cast<int>(FractalPalette::DefaultPaletteDepth));
-        f.SetPaletteAuxDepth(0);
-    }
-}
-} // namespace
-
-void
-PortableCommandHandlers::OnPaletteType0()
-{
-    GetFractal().EnqueuePaletteRecolor(
-        "use basic palette", [](Fractal &f) { applyPaletteType(f, FractalPaletteType::Basic); });
-}
-
-void
-PortableCommandHandlers::OnPaletteType1()
-{
-    GetFractal().EnqueuePaletteRecolor(
-        "use default palette", [](Fractal &f) { applyPaletteType(f, FractalPaletteType::Default); });
-}
-
-void
-PortableCommandHandlers::OnPaletteType2()
-{
-    GetFractal().EnqueuePaletteRecolor(
-        "use patriotic palette", [](Fractal &f) { applyPaletteType(f, FractalPaletteType::Patriotic); });
-}
-
-void
-PortableCommandHandlers::OnPaletteType3()
-{
-    GetFractal().EnqueuePaletteRecolor(
-        "use summer palette", [](Fractal &f) { applyPaletteType(f, FractalPaletteType::Summer); });
-}
-
-void
-PortableCommandHandlers::OnPaletteType4()
-{
-    GetFractal().EnqueuePaletteRecolor(
-        "use random palette", [](Fractal &f) { applyPaletteType(f, FractalPaletteType::Random); });
-}
-
-void
-PortableCommandHandlers::OnPaletteType5()
-{
-    GetFractal().EnqueuePaletteRecolor(
-        "use custom palette", [](Fractal &f) { applyPaletteType(f, FractalPaletteType::Custom); });
-}
-
-void
-PortableCommandHandlers::OnCreateNewPalette()
-{
-    GetFractal().EnqueuePaletteRecolor("create random palette", [](Fractal &f) {
-        f.CreateNewFractalPalette();
-        f.UsePaletteType(FractalPaletteType::Random);
-    });
-}
 
 void
 PortableCommandHandlers::SetPaletteDepth(size_t paletteDepthIndex)
@@ -1226,47 +1189,6 @@ PortableCommandHandlers::OnBenchmarkInt()
 {
     FractalShark::Platform::WaitCursor waitCursor;
     FractalShark::BenchmarkFractal(GetFractal(), RefOrbitCalc::PerturbationResultType::MediumRes);
-}
-
-// ---- LA -------------------------------------------------------------------
-void
-PortableCommandHandlers::OnLaMultithreaded()
-{
-    GetFractal().EnqueueMutation("set LA multithreading", [](Fractal &f) {
-        f.GetLAParameters().SetThreading(LAParameters::LAThreadingAlgorithm::MultiThreaded);
-    });
-}
-
-void
-PortableCommandHandlers::OnLaSinglethreaded()
-{
-    GetFractal().EnqueueMutation("set LA single-threading", [](Fractal &f) {
-        f.GetLAParameters().SetThreading(LAParameters::LAThreadingAlgorithm::SingleThreaded);
-    });
-}
-
-void
-PortableCommandHandlers::OnLaSettings1()
-{
-    GetFractal().EnqueueMutation("set LA maximum accuracy defaults", [](Fractal &f) {
-        f.GetLAParameters().SetDefaults(LAParameters::LADefaults::MaxAccuracy);
-    });
-}
-
-void
-PortableCommandHandlers::OnLaSettings2()
-{
-    GetFractal().EnqueueMutation("set LA maximum performance defaults", [](Fractal &f) {
-        f.GetLAParameters().SetDefaults(LAParameters::LADefaults::MaxPerf);
-    });
-}
-
-void
-PortableCommandHandlers::OnLaSettings3()
-{
-    GetFractal().EnqueueMutation("set LA minimum memory defaults", [](Fractal &f) {
-        f.GetLAParameters().SetDefaults(LAParameters::LADefaults::MinMemory);
-    });
 }
 
 } // namespace FractalShark

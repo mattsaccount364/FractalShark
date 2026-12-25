@@ -1,6 +1,7 @@
 #include "RenderTestCatalog.h"
 #include "RenderTestSupport.h"
 #include "RenderThreadPool.h"
+#include "ScopedMpir.h"
 
 #include <filesystem>
 #include <fstream>
@@ -12,6 +13,122 @@ namespace FractalShark::Tests {
 
 namespace RenderTests {
 namespace {
+// Independent direct iteration on the real axis. Use the high-precision
+// viewport so the input retains even offsets below binary64 precision at -2.
+uint64_t
+RealAxisCount(const HighPrecision &c, uint64_t limit)
+{
+    HighPrecision z{0};
+    for (uint64_t count = 0; count < limit; ++count) {
+        z = z * z + c;
+        if (z * z > HighPrecision{256})
+            return count;
+    }
+    return limit;
+}
+
+void
+CheckScaledCounts(RenderAlgorithmEnum algorithm, IterTypeEnum bits, const std::string &name)
+{
+    ScopedDirectory directory{name};
+    MPIRPrecision precision(1024);
+    Fractal fractal(8, 8, nullptr, false, UINT64_MAX, true, GpuMode::Auto);
+    fractal.GetRenderPool()->Drain();
+    fractal.SetResultsAutosave(AddPointOptions::DontSave);
+    ASSERT_TRUE(fractal.SetRenderAlgorithm(GetRenderAlgorithmTupleEntry(algorithm)));
+    fractal.SetPerturbationAlg(RefOrbitCalc::PerturbationAlg::ST);
+    unsigned frame = 0;
+    const auto check = [&](size_t side, uint64_t limit, bool wholeFrame) {
+        fractal.GetRenderPool()->Drain();
+        fractal.ClearPerturbationResults(RefOrbitCalc::PerturbationResultType::All);
+        fractal.SetIterType(bits);
+        fractal.SetNumIterations<uint64_t>(limit);
+        fractal.ForceRecalc();
+        fractal.CalcFractal(true);
+        ASSERT_FALSE(fractal.GetStopCalculating());
+        ASSERT_TRUE(fractal.GetRenderAlgorithm().Algorithm == algorithm);
+        const auto &counts = fractal.GetCurIters();
+        if (wholeFrame) {
+            // Each sample in these fixtures remains inside through the cap.
+            for (size_t y = 0; y < side; ++y)
+                for (size_t x = 0; x < side; ++x)
+                    ASSERT_EQ(counts.GetItersArrayValSlow(x, y), limit);
+        } else {
+            const auto &view = fractal.GetPtz();
+            const auto pitch = view.GetDeltaX(side, 1);
+            for (size_t x = 0; x < side; ++x) {
+                const auto c = view.GetMinX() + pitch * HighPrecision{x};
+                ASSERT_EQ(counts.GetItersArrayValSlow(x, side / 2), RealAxisCount(c, limit));
+            }
+        }
+        const auto filename = L"scaled-" + std::to_wstring(frame++) + L".png";
+        ASSERT_EQ(fractal.SaveCurrentFractal(filename, false, SaveOverwritePolicy::SkipExisting), 0);
+        fractal.CleanupThreads(true);
+        ASSERT_TRUE(std::filesystem::is_regular_file(filename));
+    };
+    const auto setView = [&](size_t side, int center, const HighPrecision &radius) {
+        fractal.GetRenderPool()->Drain();
+        fractal.ResetDimensions(side, side, 1);
+        fractal.SetOfflineView(PointZoomBBConverter{HighPrecision{center} - radius,
+                                                    -radius,
+                                                    HighPrecision{center} + radius,
+                                                    radius,
+                                                    PointZoomBBConverter::TestMode::Enabled});
+    };
+
+    // Includes a stationary reference pixel with identically zero displacement.
+    setView(8, 0, HighPrecision{1} / HighPrecision{32});
+    check(8, 12, true);
+    // With anchor +1 the sample -17 escapes despite |-17| < |-18|.
+    // Both signs of 16 pass at equality. The sample 0 rebases to zero.
+    setView(40, 1, HighPrecision{20});
+    check(40, 2, false);
+    // Z[1] = 1 has a zero imaginary part and selects the wide fallback.
+    setView(8, 1, HighPrecision{1} / HighPrecision{2});
+    check(8, 2, true);
+    // View 7 used to lose a square of offsets whose squares round to zero.
+    fractal.GetRenderPool()->Drain();
+    fractal.View(7, false);
+    fractal.ResetDimensions(40, 40, 1);
+    check(40, 1, true);
+
+    // At a pitch of 2^-600 the left neighbor of -2 escapes after 302
+    // accepted updates. A blanket replacement of tiny offsets by zero fails.
+    {
+        MPIRPrecision deepPrecision(1024);
+        HighPrecision radius{1};
+        mpf_div_2exp(radius.backend(), radius.backend(), 599);
+        setView(4, -2, radius);
+        check(4, 320, false);
+    }
+
+    if (algorithm == RenderAlgorithmEnum::Gpu2x32PerturbedScaled) {
+        // Adjacent fixtures have the same binary32 head. The residual in
+        // the squared norm determines which side of the bailout they occupy.
+        const auto gap = HighPrecision{1} / HighPrecision{1 << 24};
+        for (int sign : {-1, 1}) {
+            setView(4, 0, HighPrecision{2} * (HighPrecision{16} + HighPrecision{sign} * gap));
+            check(4, 2, false);
+        }
+    }
+}
+
+// Run the numerical checks in Debug too, independently of PNG checksum generation.
+const bool scaledRegistered = [] {
+    for (const auto algorithm : {RenderAlgorithmEnum::Gpu1x32PerturbedScaled,
+                                 RenderAlgorithmEnum::Gpu2x32PerturbedScaled,
+                                 RenderAlgorithmEnum::GpuHDRx32PerturbedScaled}) {
+        for (const auto bits : {IterTypeEnum::Bits32, IterTypeEnum::Bits64}) {
+            const auto name = std::string{"RenderCounts_"} +
+                              GetRenderAlgorithmTupleEntry(algorithm).AlgorithmStr +
+                              (bits == IterTypeEnum::Bits32 ? "_Bits32" : "_Bits64");
+            TestFramework::RegisterCase(
+                name, [=] { CheckScaledCounts(algorithm, bits, name); }, true, "", false);
+        }
+    }
+    return true;
+}();
+
 void
 Configure(Fractal &fractal, const RenderCase &test, size_t view)
 {

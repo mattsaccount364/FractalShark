@@ -16,6 +16,7 @@ public:
 
     bool IsEnabled(Rule rule) const noexcept override;
     bool CommandEnabled(uint32_t command) const noexcept override;
+    CommandEffect GetCommandEffect(FractalCommand command) const noexcept override;
     bool IsChecked(uint32_t commandId) const noexcept override;
     uint32_t GetRadioSelection(RadioGroup group) const override;
     std::wstring GetCommandLabel(uint32_t commandId) const override;

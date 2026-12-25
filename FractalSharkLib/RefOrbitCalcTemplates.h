@@ -389,6 +389,13 @@ InstantiateGetAndCreateUsefulPerturbationResults1(uint64_t,
 template PerturbationResults<uint32_t, float, PerturbExtras::Bad> *RefOrbitCalc::
     CopyUsefulPerturbationResults<uint32_t, double, PerturbExtras::Bad, float, PerturbExtras::Bad>(
         PerturbationResults<uint32_t, double, PerturbExtras::Bad> &);
+template PerturbationResults<uint32_t, CudaDblflt<MattDblflt>, PerturbExtras::Bad> *RefOrbitCalc::
+    CopyUsefulPerturbationResults<uint32_t,
+                                  double,
+                                  PerturbExtras::Bad,
+                                  CudaDblflt<MattDblflt>,
+                                  PerturbExtras::Bad>(
+        PerturbationResults<uint32_t, double, PerturbExtras::Bad> &);
 template PerturbationResults<uint32_t, HDRFloat<float>, PerturbExtras::Bad> *RefOrbitCalc::
     CopyUsefulPerturbationResults<uint32_t,
                                   HDRFloat<double>,
@@ -430,6 +437,13 @@ template PerturbationResults<uint32_t, float, PerturbExtras::Disable> *RefOrbitC
 ///////////////////////////////////////////////////////////////////
 template PerturbationResults<uint64_t, float, PerturbExtras::Bad> *RefOrbitCalc::
     CopyUsefulPerturbationResults<uint64_t, double, PerturbExtras::Bad, float, PerturbExtras::Bad>(
+        PerturbationResults<uint64_t, double, PerturbExtras::Bad> &);
+template PerturbationResults<uint64_t, CudaDblflt<MattDblflt>, PerturbExtras::Bad> *RefOrbitCalc::
+    CopyUsefulPerturbationResults<uint64_t,
+                                  double,
+                                  PerturbExtras::Bad,
+                                  CudaDblflt<MattDblflt>,
+                                  PerturbExtras::Bad>(
         PerturbationResults<uint64_t, double, PerturbExtras::Bad> &);
 template PerturbationResults<uint64_t, HDRFloat<float>, PerturbExtras::Bad> *RefOrbitCalc::
     CopyUsefulPerturbationResults<uint64_t,

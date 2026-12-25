@@ -46,9 +46,6 @@ Append(std::vector<RenderCase> &cases, RenderCase test, std::string_view family)
     if (test.View == 10 || test.View == 27) {
         test.DisabledReason = "INCOMPLETE: slow view remains disabled; placeholder CRC";
     }
-    if (test.Algorithm.Algorithm == RenderAlgorithmEnum::Gpu2x32PerturbedScaled) {
-        test.DisabledReason = "INCOMPLETE: Gpu2x32PerturbedScaled dispatch is not implemented";
-    }
     if (test.Reference == RefOrbitCalc::PerturbationAlg::MTPeriodicity3PerturbMTHighMTMed4) {
         test.DisabledReason = "INCOMPLETE: MTMed4 reuse backend is documented as broken";
     }

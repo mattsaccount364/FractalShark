@@ -118,6 +118,8 @@ private:
     void ApplyBorderlessWindowedStyle();
     void ApplyBorderlessFullscreenStyle();
     void SetModeWindowed(bool windowed);
+    // During a mode change, WM_SIZE reports intermediate client sizes.
+    bool m_ChangingWindowMode{};
     void QueueClientResize();
     static LRESULT CALLBACK StaticWndProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam);
     LRESULT CALLBACK WndProc(UINT message, WPARAM wParam, LPARAM lParam);

@@ -40,6 +40,7 @@
 
 static const ::FractalShark::Node menu[] = {
     ::FractalShark::Item(L"Show Help", ::FractalShark::FractalCommand::ShowHotkeys),
+    ::FractalShark::Popup(L"Menu Symbols", ::FractalShark::MenuLegend),
     ::FractalShark::Sep(),
 
     FS_POPUP0(
@@ -320,7 +321,7 @@ static const ::FractalShark::Node menu[] = {
                                         ::FractalShark::FractalCommand::AlgGpu1x32PerturbScaled,
                                         ::FractalShark::RadioGroup::RenderAlgorithm,
                                         ::FractalShark::Rule::EnableIfGpuActive),
-                  ::FractalShark::Radio(L"2x32 GPU - Perturbation Scaled (broken)",
+                  ::FractalShark::Radio(L"2x32 GPU - Perturbation Scaled",
                                         ::FractalShark::FractalCommand::AlgGpu2x32PerturbScaled,
                                         ::FractalShark::RadioGroup::RenderAlgorithm,
                                         ::FractalShark::Rule::EnableIfGpuActive),

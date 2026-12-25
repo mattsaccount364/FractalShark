@@ -280,7 +280,7 @@ public:
               class DestT,
               PerturbExtras DestEnableBad>
     PerturbationResults<IterType, DestT, DestEnableBad> *CopyUsefulPerturbationResults(
-        PerturbationResults<IterType, SrcT, SrcEnableBad> &src_array)
+        PerturbationResults<IterType, SrcT, SrcEnableBad> &source)
     requires((SrcEnableBad == PerturbExtras::Bad && DestEnableBad == PerturbExtras::Bad) ||
              (SrcEnableBad == PerturbExtras::Disable && DestEnableBad == PerturbExtras::Disable));
 

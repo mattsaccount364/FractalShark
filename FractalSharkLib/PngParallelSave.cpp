@@ -78,8 +78,10 @@ ForEachCpuColor(const ItersMemoryContainer &frame,
                 for (size_t sx = 0; sx < aa; ++sx) {
                     const uint64_t count = iterations[row + x * aa + sx];
                     if (count < numIterations) {
-                        const auto &color = palette[mapping.Index(
-                            count, static_cast<uint32_t>(palette.size()), depth, limit)];
+                        const auto color = mapping.EscapedColor(
+                            count,
+                            palette[mapping.Index(
+                                count, static_cast<uint32_t>(palette.size()), depth, limit)]);
                         red += color.r;
                         green += color.g;
                         blue += color.b;

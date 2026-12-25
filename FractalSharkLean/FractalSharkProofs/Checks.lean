@@ -8,6 +8,7 @@ import FractalSharkProofs.ReferenceOrbit.ResetChecks
 import FractalSharkProofs.ReferenceOrbit.MT9.Checks
 import FractalSharkProofs.ReferenceOrbit.PrecisionEstimate.Checks
 import FractalSharkProofs.ReferenceOrbit.RebaseChecks
+import FractalSharkProofs.ReferenceOrbit.ScaledPerturbationChecks
 import FractalSharkProofs.ReferenceOrbit.SampleDeliveryChecks
 import FractalSharkProofs.ReferenceOrbit.LAv2NumericalChecks
 import FractalSharkProofs.ReferenceOrbit.LAv2AcceptanceChecks

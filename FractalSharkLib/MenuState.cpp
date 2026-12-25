@@ -62,6 +62,40 @@ MenuState::CommandEnabled(uint32_t command) const noexcept
     }
 }
 
+CommandEffect
+MenuState::GetCommandEffect(FractalCommand command) const noexcept
+{
+    if (command == FractalCommand::Repainting) {
+        switch (m_Fractal.NextRepaintAction()) {
+            case RepaintAction::Pause:
+                return CommandEffect::Plain;
+            case RepaintAction::Redraw:
+                return CommandEffect::Redraw;
+            case RepaintAction::Recolor:
+                return CommandEffect::Recolor;
+            case RepaintAction::Render:
+                return CommandEffect::Render;
+        }
+    }
+
+    // Orbit gestures reproject cached points even while Mandelbrot rendering is paused.
+    if (m_Fractal.OrbitViewRequested() &&
+        (command == FractalCommand::ZoomIn || command == FractalCommand::ZoomOut ||
+         command == FractalCommand::CenterView))
+        return CommandEffect::Redraw;
+
+    // Describe the resize event's render without scheduling one in the window command itself.
+    auto effect = EffectOf(command);
+    if (command == FractalCommand::Windowed || command == FractalCommand::WindowedSq)
+        effect = CommandEffect::Render;
+
+    if (!m_Fractal.GetRepaint() &&
+        (effect == CommandEffect::Render || effect == CommandEffect::Automatic ||
+         (effect == CommandEffect::Recolor && command != FractalCommand::ShowMandelbrotIterations)))
+        return CommandEffect::Deferred;
+    return effect;
+}
+
 bool
 MenuState::IsEnabled(Rule rule) const noexcept
 {

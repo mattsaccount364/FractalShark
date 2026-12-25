@@ -970,7 +970,11 @@ The right-click menu is drawn with Dear~ImGui. It is generated from the shared
 \code{MenuTree} catalog and dispatches
 through the same portable command identifiers as the Win32 GUI. A shared
 \code{MenuState} implementation supplies enablement, check marks, and radio
-selections to both platform menu builders. Linux-specific command handlers
+selections to both platform menu builders. The portable command policy
+also supplies the symbols used by both menus. The corresponding queue
+operations are described in \cref{sec:render-thread-pool}.
+
+Linux-specific command handlers
 translate commands that require X11 operations. This arrangement keeps algorithm selection,
 navigation, built-in views, iteration controls, perturbation modes, palettes,
 benchmarks, and linear-approximation settings synchronized with the

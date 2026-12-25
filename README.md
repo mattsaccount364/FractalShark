@@ -291,8 +291,10 @@ Additional deep float LA probes use a 50,000-iteration limit; intermediate refer
 The render matrix uses 256×256 pixels in every build. Resize cases exercise their full original
 dimension sequences. Deep View 14 to View 12 transitions calculate and reuse references directly.
 Imagina comparisons render the built-in location before loading each fixture's saved settings.
+The three scaled GPU modes also check raw escape counts with both iteration widths, including
+zero displacement, the bailout boundary, and offsets whose squares underflow binary64.
 `RenderCoverage_Inventory` checks that required registrations are present. View 10, View 27, the
-billion-element vector stress test, unfinished `Gpu2x32PerturbedScaled`, and the documented broken
+billion-element vector stress test and the documented broken
 MTMed4 backend remain disabled with `INCOMPLETE` checksum placeholders. Disabled cases never execute
 and are counted separately from passed tests.
 

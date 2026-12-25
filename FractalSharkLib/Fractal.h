@@ -254,6 +254,7 @@ public:
     void SetRepaint(bool repaint);
     bool GetRepaint() const;
     void ToggleRepainting();
+    RepaintAction NextRepaintAction() const noexcept;
 
     // Palette functions
     uint32_t GetPaletteDepthFromIndex(size_t index) const;
@@ -415,7 +416,7 @@ public:
     bool ZoomToFoundFeature(int clientX,
                             int clientY,
                             NRCheckpointSavePolicy checkpointSavePolicy = NRCheckpointSavePolicy::Save);
-    void ResumeNRFromCheckpoint();
+    bool ResumeNRFromCheckpoint();
     NRInnerLoopBackend GetNRInnerLoopBackend() const;
     void SetNRInnerLoopBackend(NRInnerLoopBackend v);
 
@@ -619,7 +620,7 @@ private:
     }
 
     // Repaint flag (controls whether rendering produces visible output)
-    bool m_Repaint = true;
+    std::atomic<bool> m_Repaint{true};
 
     // Benchmarking
     mutable BenchmarkDataCollection m_BenchmarkData;

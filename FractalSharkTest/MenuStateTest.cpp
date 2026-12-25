@@ -12,6 +12,7 @@
 #include <filesystem>
 #include <fstream>
 #include <limits>
+#include <set>
 #include <span>
 #include <utility>
 
@@ -46,6 +47,132 @@ CommandForAlgorithm(RenderAlgorithmEnum algorithm)
 }
 
 } // namespace
+
+TEST(MenuPolicy_CatalogCoverage)
+{
+#include "MenuTreeDef.h"
+    std::set<FractalCommand> fixed;
+    std::set<FractalCommand> shortcuts;
+    const auto check = [](FractalCommand command) {
+        const auto effect = EffectOf(command);
+        ASSERT_TRUE(effect != CommandEffect::Missing);
+        ASSERT_TRUE((SymbolFor(effect) != nullptr) == (effect != CommandEffect::Plain));
+    };
+    const auto visit = [&](const auto &self, std::span<const Node> nodes) -> void {
+        for (const auto &node : nodes) {
+            if (node.kind == Kind::Popup)
+                self(self, node.kids);
+            else if (node.kind == Kind::Item && node.id) {
+                const auto command = CommandFromIdm(node.id);
+                check(command);
+                fixed.insert(command);
+            }
+        }
+    };
+    visit(visit, menu);
+    for (const auto &entry : kCommands) {
+        check(entry.id);
+        if (!fixed.contains(entry.id))
+            shortcuts.insert(entry.id);
+    }
+    ASSERT_EQ(fixed.size(), size_t{233});
+    ASSERT_EQ(shortcuts.size(), size_t{18});
+    ASSERT_TRUE(EffectOf(FractalCommand::SquareView) == CommandEffect::Render);
+    ASSERT_TRUE(EffectOf(FractalCommand::IncreaseIterations24x) == CommandEffect::Automatic);
+    ASSERT_TRUE(EffectOf(FractalCommand::GpuAntialiasing16x) == CommandEffect::Automatic);
+    ASSERT_TRUE(EffectOf(FractalCommand::OverrideReferenceOrbitPrecision) == CommandEffect::Deferred);
+    ASSERT_TRUE(EffectOf(FractalCommand::FeatureFinderClear) == CommandEffect::Redraw);
+    ASSERT_TRUE(EffectOf(FractalCommand::PerturbationLoad) == CommandEffect::Redraw);
+    ASSERT_TRUE(EffectOf(FractalCommand::SaveRefOrbitText) == CommandEffect::Plain);
+    ASSERT_TRUE(EffectOf(FractalCommand::SaveHiResBmp) == CommandEffect::Separate);
+}
+
+TEST(MenuPolicy_RefreshSymbolAndLegend)
+{
+    // Both operations share one legend entry while retaining different queue behavior.
+    const auto *refresh = SymbolFor(CommandEffect::Redraw);
+    ASSERT_TRUE(refresh != nullptr);
+    ASSERT_TRUE(refresh == SymbolFor(CommandEffect::Recolor));
+    ASSERT_TRUE(refresh->Description == L"Refresh existing image");
+    ASSERT_EQ(refresh->Rgb, 0x1ca36au);
+
+    std::set<const MenuSymbol *> distinct;
+    for (const auto &entry : MenuLegend) {
+        const auto *symbol = SymbolFor(entry.legendEffect);
+        ASSERT_TRUE(symbol != nullptr);
+        ASSERT_TRUE(distinct.insert(symbol).second);
+    }
+    ASSERT_EQ(distinct.size(), size_t{5});
+    ASSERT_TRUE(distinct.contains(refresh));
+}
+
+TEST(MenuPolicy_WindowAndRepaintSymbols)
+{
+#include "MenuTreeDef.h"
+    Fractal fractal(16, 16, nullptr, false, UINT64_MAX, true, GpuMode::Disabled);
+    auto &pool = *fractal.GetRenderPool();
+    pool.Drain();
+    ASSERT_TRUE(fractal.SetRenderAlgorithm(GetRenderAlgorithmTupleEntry(RenderAlgorithmEnum::Cpu64)));
+    fractal.SetIterType(IterTypeEnum::Bits32);
+    fractal.SetNumIterations<uint32_t>(64);
+    fractal.CalcFractal(true);
+
+    const MenuState state(fractal);
+    const auto check = [&](FractalCommand command, CommandEffect expected) {
+        const auto *node = FindMenuNode(menu, IdmFromCommand(command));
+        ASSERT_TRUE(node != nullptr);
+        ASSERT_TRUE(state.GetCommandEffect(command) == expected);
+        ASSERT_TRUE(SymbolFor(*node, state) == SymbolFor(expected));
+    };
+    const auto toggle = [&] { pool.EnqueueRepaintToggle().Wait(); };
+    const auto recolor = [&] {
+        fractal.EnqueuePaletteRecolor("request recolor", [](Fractal &) {}).Wait();
+    };
+
+    check(FractalCommand::Windowed, CommandEffect::Render);
+    check(FractalCommand::WindowedSq, CommandEffect::Render);
+    check(FractalCommand::Minimize, CommandEffect::Plain);
+    check(FractalCommand::Palette5, CommandEffect::Recolor);
+    check(FractalCommand::FeatureFinderClear, CommandEffect::Redraw);
+    check(FractalCommand::Repainting, CommandEffect::Plain);
+    toggle();
+    check(FractalCommand::Windowed, CommandEffect::Deferred);
+    check(FractalCommand::WindowedSq, CommandEffect::Deferred);
+    check(FractalCommand::Minimize, CommandEffect::Plain);
+    check(FractalCommand::ZoomIn, CommandEffect::Deferred);
+    check(FractalCommand::LoadLocation, CommandEffect::Deferred);
+    check(FractalCommand::GpuAntialiasing4x, CommandEffect::Deferred);
+    check(FractalCommand::Palette5, CommandEffect::Deferred);
+    check(FractalCommand::FeatureFinderClear, CommandEffect::Redraw);
+    check(FractalCommand::SaveHiResBmp, CommandEffect::Separate);
+    check(FractalCommand::Repainting, CommandEffect::Redraw);
+    recolor();
+    check(FractalCommand::Repainting, CommandEffect::Recolor);
+    toggle();
+    check(FractalCommand::Repainting, CommandEffect::Plain);
+    check(FractalCommand::GpuAntialiasing4x, CommandEffect::Automatic);
+
+    // The platform resize callback supplies the render request. Recoloring
+    // on either side of that request must leave one full render pending.
+    toggle();
+    check(FractalCommand::Repainting, CommandEffect::Redraw);
+    recolor();
+    fractal.EnqueueNavigation(
+               "resize", [](Fractal &f) { f.ResetDimensions(24, 16, UINT32_MAX); }, true)
+        .Wait();
+    check(FractalCommand::Repainting, CommandEffect::Render);
+    recolor();
+    check(FractalCommand::Repainting, CommandEffect::Render);
+    pool.Drain();
+    ASSERT_EQ(fractal.GetCurIters().m_OutputWidth, size_t{16});
+    toggle();
+    pool.Drain();
+    ASSERT_EQ(fractal.GetCurIters().m_OutputWidth, size_t{24});
+    toggle();
+    check(FractalCommand::Repainting, CommandEffect::Redraw);
+    toggle();
+    check(FractalCommand::Repainting, CommandEffect::Plain);
+}
 
 TEST(MenuState_EnablementRulesUseSharedRuntimeState)
 {

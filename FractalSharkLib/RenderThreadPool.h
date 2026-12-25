@@ -51,15 +51,24 @@ enum class RenderPresentationMode {
     PacedAnimation,
 };
 
+// The next repaint toggle either pauses the display or resumes with exactly one action.
+enum class RepaintAction { Pause, Redraw, Recolor, Render };
+
 enum class RenderWorkMode {
     Render,
     MutationOnly,
+    AutomaticSetting,
+    RefreshOverlay,
+    ToggleRepainting,
     RecolorCurrentFrame,
     ShowReferenceOrbit,
     ShowMandelbrot,
     OrbitNavigation,
     RenderToPng,
 };
+
+// Overlay commands update only their own layers on the last completed view.
+enum class OverlayChange { ClearFeatures, Search, References };
 
 // A headless request has one owner: queue -> renderer worker -> PNG worker.
 // The promise survives until PNG publication, while a discarded request resolves
@@ -152,12 +161,20 @@ struct RenderWorkItem {
                WorkMode == RenderWorkMode::ShowMandelbrot || WorkMode == RenderWorkMode::OrbitNavigation;
     }
 
-    // A palette mutation must wait for readback/publication, and cannot race
-    // with workers that still read the previous palette while coloring.
+    bool
+    HasPresentationSequence() const
+    {
+        return WorkMode != RenderWorkMode::MutationOnly &&
+               WorkMode != RenderWorkMode::AutomaticSetting && WorkMode != RenderWorkMode::RenderToPng;
+    }
+
+    // Settings must be observed by the next navigation. An overlay or
+    // recolor needs the preceding frame's completed readback and publication.
     bool
     Exclusive() const
     {
-        return DisplayBarrier() || WorkMode == RenderWorkMode::RecolorCurrentFrame;
+        return (WorkMode != RenderWorkMode::Render && WorkMode != RenderWorkMode::RenderToPng) ||
+               static_cast<bool>(TryCommand);
     }
 
     // Human-readable description shown in the console queue log.
@@ -204,6 +221,8 @@ struct RenderWorkItem {
     // thread instead of the UI thread, avoiding data races.
     // When set, the worker re-snapshots state after executing the command.
     std::function<void(Fractal &)> Command;
+    std::function<bool(Fractal &)> TryCommand;
+    OverlayChange OverlayAction{};
 
     // When true (default), this render item can be superseded by a newer
     // enqueue — the older queued item is discarded.  Set to false for
@@ -248,9 +267,9 @@ struct RenderFrame {
     // True if this is the final (complete) frame for this sequence
     bool IsFinal;
 
-    // True when repainting is disabled and this frame should present the
-    // legacy X placeholder instead of fractal pixels.
-    bool IsRepaintPlaceholder;
+    // Distinguish an intentional (possibly empty) overlay replacement
+    // from the tombstone that merely retires a cancelled sequence.
+    bool ReplaceOverlay{};
 
     RenderPresentationMode PresentationMode;
     uint64_t PresentationGroup;
@@ -417,6 +436,15 @@ public:
     // Captures a snapshot of render state at call time.
     RenderJobHandle Enqueue(RenderWorkItem item);
     RenderJobHandle EnqueueDisplay(bool orbitView);
+    RenderJobHandle EnqueueOverlay(std::string_view name,
+                                   OverlayChange action,
+                                   std::function<void(Fractal &)> command);
+    RenderJobHandle EnqueueAutomaticSetting(std::string_view name,
+                                            std::function<void(Fractal &)> command);
+    RenderJobHandle EnqueueRepaintToggle();
+    RenderJobHandle EnqueueIfChanged(std::string_view name,
+                                     std::function<bool(Fractal &)> command,
+                                     bool resetStopBeforeRender);
     bool
     OrbitViewRequested() const noexcept
     {
@@ -583,13 +611,14 @@ private:
     // past the given sequence number.
     void PushTombstone(uint64_t sequenceNumber);
 
-    // Push a final placeholder frame for a repaint-disabled render.
-    void PushRepaintPlaceholder(const RenderWorkItem &item);
+    void RefreshOverlay(const RenderWorkItem &item);
+    void PushOverlay(const RenderWorkItem &item);
+    void ApplyAutomaticSetting(const RenderWorkItem &item);
+    RepaintAction ToggleRepainting(RenderWorkItem &item);
 
     enum class CalcRenderResult {
         Rendered,
         Cancelled,
-        RepaintDisabled,
         Failed,
     };
 
@@ -597,8 +626,6 @@ private:
     // If item.Command is set, executes it first, then re-snapshots state.
     // Sets dirty flags from the work item and calls CalcFractal with a
     // CalcContext backed by workerIters.
-    // Returns RepaintDisabled when the render should present the legacy
-    // placeholder without clearing dirty state.
     CalcRenderResult RunCalcFractal(Fractal *fractal,
                                     RenderWorkItem &item,
                                     RendererIndex rendererIdx,
@@ -658,6 +685,13 @@ private:
     std::mutex m_WorkQueueMutex;
     std::condition_variable m_WorkQueueCV;
     std::deque<RenderWorkItem> m_WorkQueue;
+    // A due render receives a sequence only when admitted. Until then,
+    // ordinary commands can run and a real render can consume the changes.
+    static constexpr auto SettingDelay = std::chrono::milliseconds{200};
+    std::optional<std::chrono::steady_clock::time_point> m_SettingDeadline;
+    // Writers hold the calculation mutex. The menu can sample the pending work
+    // without waiting for a render. Only suppressed requests affect resume.
+    std::atomic<RepaintAction> m_PendingRepaint{RepaintAction::Redraw};
     // Barriers are admitted by the queue only when all earlier work has retired.
     bool m_ExclusiveBusy{};
     // Held from dequeue through readback and renderer release. Only live

@@ -1437,8 +1437,11 @@ Fractal::CalcFractalTypedIter(RendererIndex idx, bool drawFractal, CalcContext &
             CalcGpuPerturbationFractalBLA<IterType, double, double>(idx, drawFractal, ctx);
             break;
         case RenderAlgorithmEnum::Gpu2x32PerturbedScaled:
-            // TODO
-            // CalcGpuPerturbationFractalBLA<IterType, double, double>(idx, drawFractal);
+            CalcGpuPerturbationFractalScaledBLA<IterType,
+                                                double,
+                                                double,
+                                                CudaDblflt<MattDblflt>,
+                                                CudaDblflt<MattDblflt>>(idx, drawFractal, ctx);
             break;
         case RenderAlgorithmEnum::GpuHDRx32PerturbedBLA:
             CalcGpuPerturbationFractalBLA<IterType, HDRFloat<float>, float>(idx, drawFractal, ctx);
@@ -1884,6 +1887,14 @@ Fractal::GetRepaint() const
     return m_Repaint;
 }
 
+RepaintAction
+Fractal::NextRepaintAction() const noexcept
+{
+    if (m_Repaint)
+        return RepaintAction::Pause;
+    return m_RenderPool ? m_RenderPool->m_PendingRepaint.load() : RepaintAction::Redraw;
+}
+
 void
 Fractal::ToggleRepainting()
 {
@@ -2117,10 +2128,10 @@ Fractal::ZoomToFoundFeature(int clientX, int clientY, NRCheckpointSavePolicy che
     return m_FeatureOrchestrator->ZoomToFoundFeature(clientX, clientY, checkpointSavePolicy);
 }
 
-void
+bool
 Fractal::ResumeNRFromCheckpoint()
 {
-    m_FeatureOrchestrator->ResumeFromCheckpoint();
+    return m_FeatureOrchestrator->ResumeFromCheckpoint();
 }
 
 NRInnerLoopBackend
@@ -3181,11 +3192,16 @@ Fractal::CalcGpuPerturbationFractalScaledBLA(RendererIndex idx,
                                                          SubType,
                                                          PerturbExtras::Bad,
                                                          RefOrbitCalc::Extras::None>(ctx.Ptz);
-    if (results)
-        ctx.OrbitGeneration = results->GetGenerationNumber();
-
     if (GetStopCalculating())
         return;
+
+    // Each nonempty pixel loop needs the origin and a readable successor.
+    if (!results || (GetNumIterations<IterType>() && results->GetCountOrbitEntries() < 2)) {
+        ctx.Failed = true;
+        FractalShark::Log::LogLine(__FILE__, __LINE__) << "Missing scaled reference samples";
+        return;
+    }
+    ctx.OrbitGeneration = results->GetGenerationNumber();
 
     auto *results2 =
         m_RefOrbit

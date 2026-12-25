@@ -367,6 +367,15 @@ enum class FractalCommand : uint32_t {
     FeatureAutoZoomMax = 42027,
 };
 
+// Shared command semantics. Plain is intentional (help, file IO, window
+// controls). Missing is a catalog error, never a reason to start a render.
+// Redraw reuses the displayed image or cached geometry. Recolor rebuilds
+// pixels from retained iteration counts, which can involve GPU transfers.
+// Keep these effects distinct so marker edits can bypass the color pass
+// even while a palette change is waiting for repainting to resume.
+enum class CommandEffect { Missing, Plain, Render, Automatic, Deferred, Recolor, Redraw, Separate };
+CommandEffect EffectOf(FractalCommand command) noexcept;
+
 // Convert FractalCommand to the native command-id value used by menu dispatch.
 constexpr uint32_t
 IdmFromCommand(FractalCommand c) noexcept

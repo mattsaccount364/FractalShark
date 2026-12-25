@@ -240,10 +240,10 @@ TEST(FractalSharkLib_PaletteFitRanksAndMapping)
         ASSERT_EQ(mapping.High, base + 98);
         ASSERT_EQ(mapping.Index(base, 98, 0, INT64_MAX), 0u);
         ASSERT_EQ(mapping.Index(base + 40, 98, 0, INT64_MAX), 39u);
-        ASSERT_EQ(mapping.Index(base + 99, 98, 0, INT64_MAX), 97u);
+        ASSERT_EQ(mapping.Index(base + 99, 98, 0, INT64_MAX), 69u);
         palette.UsePaletteType(FractalPaletteType::Opal);
         palette.RotatePalette(5, 1000);
-        ASSERT_EQ(palette.GetMapping().Index(base + 98, 98, 0, INT64_MAX), 4u);
+        ASSERT_EQ(palette.GetMapping().Index(base + 98, 98, 0, INT64_MAX), 74u);
         palette.ResetPaletteRotation();
         // Neither an empty nor a constant selection destroys a usable fit.
         palette.Fit(iters, base);
@@ -577,6 +577,51 @@ TEST(FractalSharkLib_OverlayProjectionClipsUsingExplicitViewport)
     ASSERT_EQ(line.End.Y, 7);
 }
 
+TEST(MenuPolicy_AutomaticAndOrderedWork)
+{
+    Fractal fractal(16, 16, nullptr, false, UINT64_MAX, true, GpuMode::Disabled);
+    auto &pool = *fractal.GetRenderPool();
+    pool.Drain();
+    ASSERT_TRUE(fractal.SetRenderAlgorithm(GetRenderAlgorithmTupleEntry(RenderAlgorithmEnum::Cpu64)));
+    fractal.SetIterType(IterTypeEnum::Bits32);
+    fractal.SetNumIterations<uint32_t>(32);
+
+    // Hold the queue until all relative edits have arrived. No sleeps or
+    // assumptions about worker speed are needed to check the frame count.
+    std::promise<void> release;
+    auto ready = release.get_future().share();
+    pool.EnqueueMutation("hold", [ready](Fractal &) { ready.wait(); });
+    for (int step = 0; step < 3; ++step)
+        pool.EnqueueAutomaticSetting(
+            "raise limit", [](Fractal &f) { f.SetNumIterations<uint32_t>(f.GetNumIterationsRT() + 1); });
+    release.set_value();
+    pool.Drain();
+    RenderFrame first{};
+    ASSERT_TRUE(RenderOverlayTestAccess::PopFrame(pool, 0, first));
+    ASSERT_TRUE(first.ColorData && first.ViewState && first.ViewState->NumIterations == 35);
+    RenderFrame extra{};
+    ASSERT_FALSE(RenderOverlayTestAccess::PopFrame(pool, 1, extra));
+
+    // An explicit calculation consumes the pending edit. An overlay must
+    // follow it without superseding it or producing a second image.
+    std::promise<void> proceed;
+    auto gate = proceed.get_future().share();
+    pool.EnqueueMutation("hold", [gate](Fractal &) { gate.wait(); });
+    pool.EnqueueAutomaticSetting("lower limit", [](Fractal &f) { f.SetNumIterations<uint32_t>(30); });
+    fractal.EnqueueRender("calculate");
+    pool.EnqueueOverlay(
+        "clear markers", OverlayChange::ClearFeatures, [](Fractal &f) { f.ClearAllFoundFeatures(); });
+    proceed.set_value();
+    pool.Drain();
+    RenderFrame calculated{}, overlay{};
+    ASSERT_TRUE(RenderOverlayTestAccess::PopFrame(pool, 1, calculated));
+    ASSERT_TRUE(calculated.ColorData && calculated.ViewState &&
+                calculated.ViewState->NumIterations == 30);
+    ASSERT_TRUE(RenderOverlayTestAccess::PopFrame(pool, 2, overlay));
+    ASSERT_TRUE(overlay.ReplaceOverlay && !overlay.ColorData && !overlay.Overlay.HasFeatures());
+    ASSERT_FALSE(RenderOverlayTestAccess::PopFrame(pool, 3, extra));
+}
+
 TEST(FractalSharkLib_CancelledSearchPreservesDisplayedFeatureUntilClear)
 {
     AbortMonitor abort{false};
@@ -588,48 +633,50 @@ TEST(FractalSharkLib_CancelledSearchPreservesDisplayedFeatureUntilClear)
     ASSERT_TRUE(fractal.RecenterViewCalc(view));
     fractal.GetRenderPool()->Drain();
     fractal.CalcFractal(true);
-    fractal
-        .EnqueueCommand(
-            "initial feature",
-            [](Fractal &f) { f.TryFindPeriodicPoint(16, 16, FeatureFinderMode::LA); },
-            false)
+    auto &pool = *fractal.GetRenderPool();
+    const auto *counts = fractal.GetCurIters().GetIters<uint32_t>();
+    pool.EnqueueOverlay("initial feature",
+                        OverlayChange::Search,
+                        [](Fractal &f) { f.TryFindPeriodicPoint(16, 16, FeatureFinderMode::LA); })
         .Wait();
     RenderFrame original{};
-    ASSERT_TRUE(RenderOverlayTestAccess::PopFrame(*fractal.GetRenderPool(), 0, original));
+    ASSERT_TRUE(RenderOverlayTestAccess::PopFrame(pool, 0, original));
+    ASSERT_TRUE(original.ReplaceOverlay && !original.ColorData);
     ASSERT_EQ(original.Overlay.FeatureLines.size(), size_t{1});
 
     // A cancelled scan still consumes its queue slot. It must neither erase
     // the old overlay nor reset the abort latch to redraw a stale result.
-    fractal
-        .EnqueueCommand(
-            "cancel scan",
-            [&](Fractal &f) {
-                abort.SetStopCalculating(true);
-                f.TryFindPeriodicPoint(16, 16, FeatureFinderMode::LAScan);
-            },
-            false,
-            RenderPresentationMode::Immediate,
-            0,
-            false)
+    pool.EnqueueOverlay("cancel scan",
+                        OverlayChange::Search,
+                        [&](Fractal &f) {
+                            abort.SetStopCalculating(true);
+                            f.TryFindPeriodicPoint(16, 16, FeatureFinderMode::LAScan);
+                        })
         .Wait();
     ASSERT_TRUE(fractal.GetStopCalculating());
     ASSERT_EQ(fractal.CaptureRenderOverlay(view, 32, 32, 128).FeatureLines.size(), size_t{1});
     RenderFrame cancelled{};
     ASSERT_TRUE(RenderOverlayTestAccess::PopFrame(*fractal.GetRenderPool(), 1, cancelled));
-    ASSERT_FALSE(cancelled.ColorData);
+    ASSERT_FALSE(cancelled.ColorData || cancelled.ReplaceOverlay);
+    pool.EnqueueOverlay(
+            "clear references",
+            OverlayChange::References,
+            [](Fractal &f) { f.ClearPerturbationResults(RefOrbitCalc::PerturbationResultType::All); })
+        .Wait();
+    RenderFrame references{};
+    ASSERT_TRUE(RenderOverlayTestAccess::PopFrame(pool, 2, references));
+    ASSERT_TRUE(references.ReplaceOverlay && references.Overlay.ReferencePoints.empty());
+    ASSERT_TRUE(references.Overlay.FeatureLines == original.Overlay.FeatureLines);
 
-    fractal
-        .EnqueueCommand(
-            "clear features",
-            [](Fractal &f) { f.ClearAllFoundFeatures(); },
-            false,
-            RenderPresentationMode::Immediate,
-            0,
-            true)
+    pool.EnqueueOverlay("clear features",
+                        OverlayChange::ClearFeatures,
+                        [](Fractal &f) { f.ClearAllFoundFeatures(); })
         .Wait();
     RenderFrame cleared{};
-    ASSERT_TRUE(RenderOverlayTestAccess::PopFrame(*fractal.GetRenderPool(), 2, cleared));
-    ASSERT_TRUE(cleared.ColorData && cleared.IsFinal);
+    ASSERT_TRUE(RenderOverlayTestAccess::PopFrame(pool, 3, cleared));
+    ASSERT_TRUE(cleared.ReplaceOverlay && cleared.IsFinal && !cleared.ColorData);
+    ASSERT_TRUE(cleared.Overlay.ReferencePoints == references.Overlay.ReferencePoints);
+    ASSERT_TRUE(fractal.GetCurIters().GetIters<uint32_t>() == counts);
     ASSERT_TRUE(cleared.Overlay.FeatureLines.empty());
     ASSERT_TRUE(cleared.Overlay.FeatureCenters.empty());
     ASSERT_EQ(original.Overlay.FeatureLines.size(), size_t{1});
@@ -5192,11 +5239,12 @@ TEST(RenderDetails_PresentedAndCurrent)
     ASSERT_EQ(recolor.ViewState->NumIterations, IterTypeFull{128});
     ASSERT_TRUE(recolor.ViewState->Facts.Reference->Generator == original.Generator);
     ASSERT_TRUE(pool.GetCurrentSettings()->NumIterations == 257);
-    RenderFrame blank{};
-    blank.IsRepaintPlaceholder = true;
-    RenderOverlayTestAccess::Present(pool, blank);
+    RenderFrame overlay{};
+    overlay.ReplaceOverlay = true;
+    RenderOverlayTestAccess::Present(pool, overlay);
     pool.DescribeDisplayed(body, clipboard);
-    ASSERT_TRUE(body.empty() && clipboard.empty());
+    ASSERT_FALSE(body.empty());
+    ASSERT_EQ(pool.GetLastPresentedView()->NumIterations, IterTypeFull{128});
 }
 
 TEST(PaletteChanges_CustomMapReplacement)

@@ -1761,6 +1761,51 @@ TEST(MenuState_FeatureAutoZoomSpeed)
     }
 }
 
+TEST(MenuPolicy_SettingsAndRepainting)
+{
+    Fractal fractal(16, 16, nullptr, false, UINT64_MAX, true, GpuMode::Disabled);
+    auto &pool = *fractal.GetRenderPool();
+    CommandFixture commands(fractal);
+    pool.Drain();
+    ASSERT_TRUE(fractal.SetRenderAlgorithm(GetRenderAlgorithmTupleEntry(RenderAlgorithmEnum::Cpu64)));
+    fractal.SetIterType(IterTypeEnum::Bits32);
+    fractal.SetNumIterations<uint32_t>(64);
+    fractal.CalcFractal(true);
+    const auto *counts = fractal.GetCurIters().GetIters<uint32_t>();
+    commands.ExecuteCommand(FractalCommand::Iterations64Bit);
+    commands.ExecuteCommand(FractalCommand::LaThresholdScaleIncrease);
+    commands.ExecuteCommand(FractalCommand::LowCompressionDecrease);
+    commands.ExecuteCommand(FractalCommand::FeatureFinderClear);
+    commands.ExecuteCommand(FractalCommand::PerturbClearAll);
+    commands.ExecuteCommand(FractalCommand::Repainting);
+    commands.ExecuteCommand(FractalCommand::Repainting);
+    pool.Drain();
+    ASSERT_TRUE(fractal.GetRepaint());
+    ASSERT_TRUE(fractal.GetIterType() == IterTypeEnum::Bits64);
+    ASSERT_TRUE(fractal.GetCompletedView()->Facts.IterType == IterTypeEnum::Bits32);
+    ASSERT_TRUE(fractal.GetCurIters().GetIters<uint32_t>() == counts);
+
+    commands.ExecuteCommand(FractalCommand::Repainting);
+    commands.ExecuteCommand(FractalCommand::IncreaseIterations1p5x);
+    commands.ExecuteCommand(FractalCommand::GpuAntialiasing4x);
+    pool.Drain();
+    ASSERT_FALSE(fractal.GetRepaint());
+    ASSERT_EQ(fractal.GetCompletedView()->NumIterations, 64u);
+    ASSERT_TRUE(fractal.GetCurIters().GetIters<uint32_t>() == counts);
+    commands.ExecuteCommand(FractalCommand::Repainting);
+    pool.Drain();
+    ASSERT_TRUE(fractal.GetRepaint());
+    ASSERT_EQ(fractal.GetCompletedView()->NumIterations, 96u);
+    ASSERT_EQ(fractal.GetCompletedView()->Facts.Antialiasing, 2u);
+    ASSERT_TRUE(fractal.GetCompletedView()->Facts.IterType == IterTypeEnum::Bits64);
+
+    commands.ExecuteCommand(FractalCommand::DecreaseIterations);
+    commands.ExecuteCommand(FractalCommand::GpuAntialiasing1x);
+    pool.Drain();
+    ASSERT_EQ(fractal.GetCompletedView()->NumIterations, 64u);
+    ASSERT_EQ(fractal.GetCompletedView()->Facts.Antialiasing, 1u);
+}
+
 TEST(PaletteCommands_ReuseDisplayedCounts)
 {
     Fractal fractal(23, 17, nullptr, false, UINT64_MAX, true, GpuMode::Disabled);

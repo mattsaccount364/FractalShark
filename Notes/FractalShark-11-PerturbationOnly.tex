@@ -188,6 +188,55 @@ The mechanism keeps perturbation usable across a wide range of
 pixels and iteration depths while preserving the core rendering objective:
 compute escape-time using a stable bailout on the reconstructed orbit.
 
+\subsection{Scaled GPU perturbation}
+\label{sec:perturb-only-scaled}
+
+At a deep zoom, a pixel displacement can round to zero in binary32
+even when its direction is well resolved. The scaled kernels in
+\code{ScaledKernels.cuh} store \(\Delta z=S u\), where \(S>0\) is a real
+scale in orbit units and \(u\) is a dimensionless complex number.
+Dividing \eqref{eq:perturb-factor} by \(S\) gives
+\begin{equation}
+  u'=2z^\star u+S u^2+\Delta c/S,\qquad
+  z'=z^\star_{\mathrm{next}}+S u'.
+  \label{eq:perturb-scaled}
+\end{equation}
+Initially \(u=0\) and \(S=|\Delta c|\), with \(S=1\) for the reference
+pixel. When the squared magnitude would underflow the normal binary64
+range, the binary64 paths use \code{hypot} to recover the magnitude
+from the original components.
+
+The scaled kernels have a separate CUDA translation unit,
+\code{ScaledKernels.cu}. Both builds use CUDA's standard math settings
+there. Flushing subnormal terms to zero or approximating the division
+and square root during normalization can change later escape counts.
+
+The \(1\times32\) and \(2\times32\) modes retain binary64 coordinates,
+scale, and reference samples. The ordinary update uses a projection of
+the same reference into one or two binary32 words, respectively.
+The HDR mode pairs an HDR binary32 scale and reference with a one-word
+update. A reference entry flagged \code{bad} selects the wider-range
+calculation for that attempt. The first update after a reset also uses
+that path when the narrow scale is zero. At \(z^\star=0\) the linear
+term vanishes, so losing both \(S u^2\) and \(\Delta c/S\) could otherwise
+leave the displacement stuck at zero.
+
+The loop stops before counting an attempt with \(|z'|^2>256\), even
+at the last reference entry. The two-word comparison uses the low
+word to break ties. An accepted rebase as in \cref{sec:perturb-only-rebase}
+stores \(z'\) relative to zero. Otherwise the displacement is \(S u'\).
+At a rebase, after a wide update, or when \(|u'|^2\) reaches approximately
+\(10^{15}\), the kernel takes the magnitude of the carried displacement
+as the next scale and recomputes both normalized quantities. A zero
+displacement reuses the initial positive scale.
+
+Scaling cannot recover a sample spacing lost during coordinate conversion.
+Two binary32 words improve significand precision but share the binary32
+exponent range. In particular, a narrow copy of \(S\) can vanish in
+\eqref{eq:perturb-scaled}. The effect on counts depends on the orbit
+and on the sample spacing, which varies with resolution and antialiasing.
+The conditions for count agreement appear in \cref{subsec:proof-scaled-perturbation}.
+
 \subsection{Using \code{LAv2Mode} to select perturbation-only execution}
 \label{sec:perturb-only-mode}
 

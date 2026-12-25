@@ -46,19 +46,19 @@ public:
                     IterType n_iterations,
                     int iteration_precision);
 
-    template <typename IterType, class T>
+    template <typename IterType, class T, class Working>
     uint32_t RenderPerturbBLAScaled(
         RenderAlgorithm algorithm,
-        const GPUPerturbResults<IterType, T, PerturbExtras::Bad> *double_perturb,
-        const GPUPerturbResults<IterType, float, PerturbExtras::Bad> *float_perturb,
+        const GPUPerturbResults<IterType, T, PerturbExtras::Bad> *wideOrbit,
+        const GPUPerturbResults<IterType, Working, PerturbExtras::Bad> *workingOrbit,
         T cx,
         T cy,
         T dx,
         T dy,
         T centerX,
         T centerY,
-        IterType n_iterations,
-        int iteration_precision);
+        IterType maxIterations,
+        int iterationPrecision);
 
     template <typename IterType>
     uint32_t RenderPerturbBLA(

@@ -41,19 +41,20 @@ ColorIterations(const IterType *__restrict__ outputIterMatrix,
             const uint64_t count = outputIterMatrix[inputY * iterationStride + inputX];
             // Escape status depends on the original count, before rotation and saturation.
             if (count < numIterations) {
+                Color16 sample;
                 if (coloringMode == FractalShark::ColoringMode::BasicGrayscale) {
                     const auto gray = (mapping.Index(count, 65536, paletteAuxDepth, maximum) *
                                        (mapping.Fitted() ? 1 : basicFactor)) &
                                       65535;
-                    accR += gray;
-                    accG += gray;
-                    accB += gray;
+                    const auto level = static_cast<uint16_t>(gray);
+                    sample = {level, level, level, 0};
                 } else {
-                    const auto palIndex = mapping.Index(count, paletteSize, paletteAuxDepth, maximum);
-                    accR += palette[palIndex].r;
-                    accG += palette[palIndex].g;
-                    accB += palette[palIndex].b;
+                    sample = palette[mapping.Index(count, paletteSize, paletteAuxDepth, maximum)];
                 }
+                const auto color = mapping.EscapedColor(count, sample);
+                accR += color.r;
+                accG += color.g;
+                accB += color.b;
             }
         }
     }

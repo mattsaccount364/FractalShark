@@ -88,6 +88,7 @@ struct IMenuState {
     {
         return true;
     }
+    virtual CommandEffect GetCommandEffect(FractalCommand command) const noexcept = 0;
     virtual bool IsChecked(uint32_t commandId) const noexcept = 0;
     virtual uint32_t GetRadioSelection(RadioGroup group) const = 0;
 
@@ -128,7 +129,66 @@ struct Node final {
     void *hbmpItem;     // Win32 HBITMAP cast to void *; nullptr on Linux
     uintptr_t itemData; // Win32 ULONG_PTR; 0 on Linux
     RadioGroup adornGroup;
+    CommandEffect legendEffect{CommandEffect::Missing};
 };
+
+// Both presenters use the same silhouettes and RGB colors. Coordinates
+// run from -1 to +1 in the icon square with positive Y pointing down.
+struct MenuSymbol {
+    CommandEffect Effect;
+    uint32_t Rgb;
+    std::wstring_view Description;
+
+    bool
+    Contains(float x, float y) const noexcept
+    {
+        const float ax = x < 0 ? -x : x;
+        const float ay = y < 0 ? -y : y;
+        const float radiusSquared = x * x + y * y;
+        switch (Effect) {
+            case CommandEffect::Render:
+                return x >= -0.65f && x + 1.8f * ay <= 0.92f;
+            case CommandEffect::Automatic:
+                return radiusSquared <= 0.85f &&
+                       (radiusSquared >= 0.42f || (ax < 0.13f && y <= 0) || (ay < 0.13f && x >= 0));
+            case CommandEffect::Deferred:
+                return (ay < 0.17f && x >= -0.9f && x <= 0.6f) ||
+                       (x + ay >= 0.4f && x + ay <= 0.98f && ay <= 0.78f);
+            case CommandEffect::Redraw:
+                return radiusSquared >= 0.33f && radiusSquared <= 0.85f;
+            case CommandEffect::Separate:
+                return (2.3f * ax + ay < 1 || ax + 2.3f * ay < 1);
+            default:
+                return false;
+        }
+    }
+};
+
+inline constexpr MenuSymbol MenuSymbols[] = {
+    {CommandEffect::Render, 0xea7025, L"Render immediately"},
+    {CommandEffect::Automatic, 0xdba600, L"Render after a short pause"},
+    {CommandEffect::Deferred, 0x3783dc, L"Apply on resume or next render"},
+    {CommandEffect::Redraw, 0x1ca36a, L"Refresh existing image"},
+    {CommandEffect::Separate, 0xdf3943, L"Separate calculation"}};
+
+inline const MenuSymbol *
+SymbolFor(CommandEffect effect) noexcept
+{
+    // The green ring means the fractal iterations stay valid. Only the menu
+    // groups recoloring pixels and redrawing overlays under one symbol.
+    if (effect == CommandEffect::Recolor)
+        effect = CommandEffect::Redraw;
+    for (const auto &symbol : MenuSymbols)
+        if (symbol.Effect == effect)
+            return &symbol;
+    return nullptr;
+}
+
+inline const MenuSymbol *
+SymbolFor(const Node &node, const IMenuState &state)
+{
+    return SymbolFor(node.id ? state.GetCommandEffect(CommandFromIdm(node.id)) : node.legendEffect);
+}
 
 constexpr Node
 Sep() noexcept
@@ -238,6 +298,16 @@ inline constexpr FeatureAutoZoomChoice FeatureAutoZoomChoices[] = {
     {FeatureAutoZoomSpeed::Fps60, FractalCommand::FeatureAutoZoom60, L"60 FPS"},
     {FeatureAutoZoomSpeed::Max, FractalCommand::FeatureAutoZoomMax, L"Max"},
 };
+
+// Zero IDs are informational rows. They never dispatch a command.
+inline constexpr auto MenuLegend = [] {
+    std::array<Node, std::size(MenuSymbols)> items{};
+    for (size_t i = 0; i < items.size(); ++i) {
+        items[i] = Item(MenuSymbols[i].Description, 0u);
+        items[i].legendEffect = MenuSymbols[i].Effect;
+    }
+    return items;
+}();
 
 inline constexpr auto FeatureAutoZoomItems = [] {
     std::array<Node, std::size(FeatureAutoZoomChoices)> items{};

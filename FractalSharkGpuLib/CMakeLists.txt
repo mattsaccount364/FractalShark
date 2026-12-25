@@ -3,6 +3,7 @@ add_library(FractalSharkGpuLib STATIC)
 target_sources(FractalSharkGpuLib PRIVATE
     BlaHostInstantiate.cpp
     GPU_Render.cu
+    ScaledKernels.cu
     PaletteGenerationGpu.cu
     CompressedOrbit.h
     GPU_LAv3Reference.h

@@ -97,8 +97,9 @@ comprises several categories of fields:
 
 \begin{itemize}
   \item \textbf{Identity.}  A monotonic \code{SequenceNumber}
-        (assigned at enqueue time) uniquely identifies the job and
-        determines the display order in the GL consumer.  The
+        identifies each presentation request and determines the display
+        order in the GL consumer. A delayed calculation receives its number
+        when the worker admits it.  The
         \code{EnqueueGeneration} counter enables stale-render
         detection (\cref{subsec:two-render-paths}).
   \item \textbf{Coordinates.}  A \code{PointZoomBBConverter Ptz}
@@ -110,7 +111,7 @@ comprises several categories of fields:
         \code{Iter\-Type}, \code{Num\-Iterations},
         \code{Iteration\-Precision}, \code{Scrn\-Width},
         \code{Scrn\-Height}, and \code{Gpu\-Anti\-aliasing} are
-        snapshotted from the \code{Fractal} at enqueue time.
+        captured under the calculation lock after earlier edits have run.
         Three dirty flags (\code{Changed\-Window},
         \code{Changed\-Scrn}, \code{Changed\-Iterations}) are
         always set to \code{true} in the snapshot so that
@@ -340,17 +341,35 @@ update can defer recomputation to a later render.
 \hline
 \code{EnqueueCommand} & yes & yes & UI zoom, pan, recalc \\
 \code{EnqueuePaletteRecolor} & yes & no & Apply colors to completed counts \\
-\code{EnqueueMutation} & yes & no  & Settings (algorithm, precision, perturbation type) \\
+\code{EnqueueMutation} & yes & no  & Settings for the next calculation \\
+\code{EnqueueAutomaticSetting} & yes & later & Iteration limit or antialiasing \\
+\code{EnqueueOverlay} & yes & no & Replace markers on the completed view \\
+\code{EnqueueIfChanged} & yes & on success & Back or feature navigation \\
 \code{EnqueueRender}   & no  & yes & Re-render current state \\
 \code{EnqueueFeatureZoomStep} & yes & yes & Apply and render a live Feature AutoZoom step \\
 \hline
 \end{tabularx}
 \end{center}
 
-\code{Enqueue\-Mutation} skips sequence-number assignment, renderer
-acquisition, \code{Calc\-Fractal}, and frame production.  Its fast
-path only acquires the calc-fractal mutex, executes the lambda, and
-signals the promise.
+A mutation waits for earlier work to retire, then runs under the calculation
+mutex without acquiring a renderer or a frame sequence number. For automatic
+settings, each actual change restarts a 200~ms deadline. The pool admits one
+calculation when the deadline has passed and earlier work has retired.
+For example, two successive increases by a factor of six can raise a limit
+of 100 to 3600 in one render. Navigation or an explicit calculation consumes
+the pending update. \code{Drain()} accounts for the deadline as well as
+queued and active work.
+
+An overlay request waits for the preceding publication and then sends an
+ordered replacement to the presenter. An empty replacement removes the last
+marker, whereas a canceled operation simply retires its sequence number.
+The retained overlay is updated together with the replacement so that
+a later recolor cannot restore cleared features.
+
+Pausing interactive repainting retains the image and counts. The pool
+remembers suppressed calculation and recoloring requests. On resumption,
+a calculation takes precedence over recoloring, and a redraw suffices
+when neither operation was requested.
 
 \subsection{Displaying a retained reference orbit}
 \label{subsec:reference-orbit-display}

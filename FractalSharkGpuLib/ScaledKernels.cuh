@@ -2,6 +2,62 @@
 
 namespace FractalShark {
 
+// Scaled perturbation for both kernels below.
+//
+// Let Z be the reference iterate at parameter C and z = Z + delta the pixel
+// iterate at C + deltaC. Subtract the two Mandelbrot updates to get
+//
+//     delta' = (Z + delta)^2 + C + deltaC - (Z^2 + C)
+//            = 2*Z*delta + delta^2 + deltaC.
+//
+// A tiny delta may round to zero in a float. Keep a positive real scale S
+// in the wider format and store w = delta/S and u = deltaC/S. Substituting
+// delta = S*w and dividing by the SAME S for this step gives
+//
+//     w' = 2*Z*w + S*w^2 + u.
+//
+// Only the quadratic term retains a factor of S. Even when the narrow copy
+// s of S rounds to zero, the linear term can still amplify a small offset.
+// Starting at Z = w = 0 with S = |deltaC| gives |u| = |w'| = 1 for a
+// nonzero offset, regardless of how small that offset is in the wide format.
+//
+// After the update, test z' = Z[next] + S*w' for escape. On a pure rescale
+// carry d = S*w'. On a rebase carry d = z' because the new reference is Z[0] = 0.
+// In either case choose Snew = |d| and recompute BOTH w = d/Snew and
+// u = deltaC/Snew. The pixel parameter stays fixed as its scale changes.
+// If d = 0, any positive scale represents it with w = 0. Reuse the initial
+// scale, which is one for the reference pixel.
+template <class T>
+__device__ T
+PerturbationScale(T x, T y, T zeroScale)
+{
+    T squared = x * x + y * y;
+    if constexpr (std::is_same_v<T, double>) {
+        // A representable offset can have a subnormal or vanishing square
+        // (e.g. near the center of View 7). Keep the usual fast square root
+        // for ordinary inputs and use a scaled norm only at the range edges.
+        if (squared < std::numeric_limits<double>::min() || !isfinite(squared)) {
+            return x == 0 && y == 0 ? zeroScale : hypot(x, y);
+        }
+    } else {
+        if (squared.getMantissa() == 0)
+            return zeroScale;
+        HdrReduce(squared);
+    }
+    T scale = HdrSqrt(squared);
+    HdrReduce(scale);
+    return scale;
+}
+
+// A normalized pair can straddle a comparison threshold with equal heads.
+__device__ bool
+ScaledLess(dblflt a, dblflt b)
+{
+    return a.head < b.head || (a.head == b.head && a.tail < b.tail);
+}
+
+inline constexpr float ScaledBailoutSquared = 256.0f;
+
 template <typename IterType, class T>
 __global__ void
 mandel_1x_float_perturb_scaled(IterType *OutputIterMatrix,
@@ -16,21 +72,18 @@ mandel_1x_float_perturb_scaled(IterType *OutputIterMatrix,
                                T dy,
                                T centerX,
                                T centerY,
-                               IterType n_iterations)
+                               IterType maxIterations)
 {
     int X = blockIdx.x * blockDim.x + threadIdx.x;
     int Y = blockIdx.y * blockDim.y + threadIdx.y;
-    const float LARGE_MANTISSA = 1e30;
+    // Rescale when |w|^2 reaches the square root of the mantissa budget.
+    constexpr float largeMantissa = 1e30f;
 
     if (X >= width || Y >= height)
         return;
 
-    // size_t idx = width * Y + X;
-    size_t idx = ConvertLocToIndex(X, Y, width);
-
-    // if (OutputIterMatrix[idx] != 0) {
-    //     return;
-    // }
+    // Iteration rows include the padding in the last block.
+    const size_t idx = static_cast<size_t>(Y) * gridDim.x * blockDim.x + X;
 
     IterType iter = 0;
     IterType RefIteration = 0;
@@ -40,25 +93,10 @@ mandel_1x_float_perturb_scaled(IterType *OutputIterMatrix,
     T DeltaImaginary = -dy * Y - centerY;
     HdrReduce(DeltaImaginary);
 
-    // DeltaSubNWX = 2 * DeltaSubNWX * PerturbFloat.x[RefIteration] - 2 * DeltaSubNWY *
-    // PerturbFloat.y[RefIteration] +
-    //               S * DeltaSubNWX * DeltaSubNWX - S * DeltaSubNWY * DeltaSubNWY +
-    //               dX
-    // DeltaSubNWY = 2 * DeltaSubNWX * PerturbFloat.y[RefIteration] + 2 * DeltaSubNWY *
-    // PerturbFloat.x[RefIteration] +
-    //               2 * S * DeltaSubNWX * DeltaSubNWY +
-    //               dY
-    //
-    // wrn = (2 * Xr + wr * s) * wr - (2 * Xi + wi * s) * wi + ur;
-    //     = 2 * Xr * wr + wr * wr * s - 2 * Xi * wi - wi * wi * s + ur;
-    // win = 2 * ((Xr + wr * s) * wi + Xi * wr) + ui;
-    //     = 2 * (Xr * wi + wr * s * wi + Xi * wr) + ui;
-    //     = 2 * Xr * wi + 2 * wr * s * wi + 2 * Xi * wr + ui;
-
-    T S = HdrSqrt(DeltaReal * DeltaReal + DeltaImaginary * DeltaImaginary);
-    HdrReduce(S);
-
-    // double S = 1;
+    // DeltaReal and DeltaImaginary hold the fixed pixel offset deltaC.
+    // DeltaSub0DX/Y hold u, and DeltaSubNWX/Y hold the evolving w.
+    const T initialScale = PerturbationScale(DeltaReal, DeltaImaginary, T{1.0f});
+    T S = initialScale;
     float DeltaSub0DX = (float)(DeltaReal / S);
     float DeltaSub0DY = (float)(DeltaImaginary / S);
     float DeltaSubNWX = 0;
@@ -66,18 +104,31 @@ mandel_1x_float_perturb_scaled(IterType *OutputIterMatrix,
 
     float s = (float)S;
     float twos = 2 * s;
-    const float w2threshold = exp(log(LARGE_MANTISSA) / 2);
+    const float w2threshold = exp(log(largeMantissa) / 2);
     IterType MaxRefIteration = PerturbFloat.GetCountOrbitEntries() - 1;
 
-    T TwoFiftySix = T(256.0);
+    const T bailoutSquared{ScaledBailoutSquared};
 
-    while (iter < n_iterations) {
+    while (iter < maxIterations) {
         const GPUReferenceIter<float, PerturbExtras::Bad> *curFloatIter =
             PerturbFloat.ScaledOnlyGetIter(RefIteration);
         const GPUReferenceIter<T, PerturbExtras::Bad> *curDoubleIter =
             PerturbDouble.ScaledOnlyGetIter(RefIteration);
 
-        if (curFloatIter->bad == false) {
+        // At a reset Z[0] is zero. If S also vanished on conversion, the
+        // narrow update drops S*w*w and can lose deltaC/S as well. Use the
+        // existing wide step once to restart the direction at this scale.
+        const bool wideRestart = RefIteration == 0 && iter != 0 && s == 0;
+        if (!curFloatIter->bad && !wideRestart) {
+            // Write Z = Xr + i*Xi, w = wr + i*wi and u = ur + i*ui.
+            // Both right-hand sides need the old wr and wi, hence the Orig copies.
+            //
+            //     wr' = 2*(Xr*wr - Xi*wi) + s*(wr^2 - wi^2) + ur
+            //     wi' = 2*(Xr*wi + Xi*wr) + 2*s*wr*wi + ui
+            //         = wr*(2*Xi + twos*wi) + wi*(2*Xr) + ui
+            //
+            // The real update evaluates the squares as (s*wr)*wr and (s*wi)*wi.
+            // The imaginary update factors out wr and uses twos = 2*s.
             const float DeltaSubNWXOrig = DeltaSubNWX;
             const float DeltaSubNWYOrig = DeltaSubNWY;
 
@@ -96,88 +147,51 @@ mandel_1x_float_perturb_scaled(IterType *OutputIterMatrix,
 
             const float tempZY = curFloatIter->y + DeltaSubNWY * s; // Xxid
 
-            const float zn_size = tempZX * tempZX + tempZY * tempZY;
+            const float normSquared = tempZX * tempZX + tempZY * tempZY;
 
             const float DeltaSubNWXSquared = DeltaSubNWX * DeltaSubNWX;
             const float DeltaSubNWYSquared = DeltaSubNWY * DeltaSubNWY;
             const float w2 = DeltaSubNWXSquared + DeltaSubNWYSquared;
             const float normDeltaSubN = w2 * s * s;
 
-            T DoubleTempZX;
-            T DoubleTempZY;
-
-            const bool zn_size_OK = (zn_size < 256.0f);
-            const bool test1a = (zn_size < normDeltaSubN);
-            const bool test1b = (RefIteration == MaxRefIteration);
-            const bool test1ab = test1a || (test1b && zn_size_OK);
-            const bool testw2 = (w2 >= w2threshold) && zn_size_OK;
-            const bool none = !test1ab && !testw2 && zn_size_OK;
-
-            if (none) {
-                ++iter;
-                continue;
-            } else if (test1ab) {
-                DoubleTempZX = (curDoubleIter->x + (T)DeltaSubNWX * S); // Xxrd, xr
-                // HdrReduce(DoubleTempZX);
-                DoubleTempZY = (curDoubleIter->y + (T)DeltaSubNWY * S); // Xxid, xi
-                // HdrReduce(DoubleTempZY);
-
-                RefIteration = 0;
-                S = HdrSqrt(DoubleTempZX * DoubleTempZX + DoubleTempZY * DoubleTempZY);
-                HdrReduce(S);
-                s = (float)S;
-                twos = 2 * s;
-
-                DeltaSub0DX = (float)(DeltaReal / S);
-                DeltaSub0DY = (float)(DeltaImaginary / S);
-                DeltaSubNWX = (float)(DoubleTempZX / S);
-                DeltaSubNWY = (float)(DoubleTempZY / S);
-
-                ++iter;
-                continue;
-            } else if (testw2) {
-                DoubleTempZX = (T)DeltaSubNWX * S;
-                // HdrReduce(DoubleTempZX);
-                DoubleTempZY = (T)DeltaSubNWY * S;
-                // HdrReduce(DoubleTempZY);
-
-                S = HdrSqrt(DoubleTempZX * DoubleTempZX + DoubleTempZY * DoubleTempZY);
-                HdrReduce(S);
-                s = (float)S;
-                twos = 2 * s;
-
-                DeltaSub0DX = (float)(DeltaReal / S);
-                DeltaSub0DY = (float)(DeltaImaginary / S);
-                DeltaSubNWX = (float)(DoubleTempZX / S);
-                DeltaSubNWY = (float)(DoubleTempZY / S);
-
-                ++iter;
-                continue;
-            } else {
-                // zn_size fail
+            // Reject an escaping candidate before either reset, even if
+            // cancellation makes |Z + delta| smaller than |delta|.
+            if (!(normSquared <= ScaledBailoutSquared))
                 break;
+            const bool rebase = RefIteration == MaxRefIteration || normSquared < normDeltaSubN;
+            if (rebase || w2 >= w2threshold) {
+                // Rebasing carries the absolute iterate against Z[0] = 0.
+                // Pure rescaling carries the same physical delta and cursor.
+                T nextX = static_cast<T>(DeltaSubNWX) * S;
+                T nextY = static_cast<T>(DeltaSubNWY) * S;
+                if (rebase) {
+                    nextX = curDoubleIter->x + nextX;
+                    nextY = curDoubleIter->y + nextY;
+                    RefIteration = 0;
+                }
+                S = PerturbationScale(nextX, nextY, initialScale);
+                s = static_cast<float>(S);
+                twos = 2 * s;
+                DeltaSub0DX = static_cast<float>(DeltaReal / S);
+                DeltaSub0DY = static_cast<float>(DeltaImaginary / S);
+                DeltaSubNWX = static_cast<float>(nextX / S);
+                DeltaSubNWY = static_cast<float>(nextY / S);
             }
         } else {
-            // Do full iteration at double precision
+            // A flagged reference needs the wide update before renormalizing.
             T DeltaSubNWXOrig = (T)DeltaSubNWX;
             T DeltaSubNWYOrig = (T)DeltaSubNWY;
 
             T DoubleTempDeltaSubNWX = DeltaSubNWXOrig * curDoubleIter->x * 2;
-            // HdrReduce(DoubleTempDeltaSubNWX);
             DoubleTempDeltaSubNWX -= DeltaSubNWYOrig * curDoubleIter->y * 2;
-            // HdrReduce(DoubleTempDeltaSubNWX);
             DoubleTempDeltaSubNWX += S * DeltaSubNWXOrig * DeltaSubNWXOrig;
-            // HdrReduce(DoubleTempDeltaSubNWX);
             DoubleTempDeltaSubNWX -= S * DeltaSubNWYOrig * DeltaSubNWYOrig;
-            // HdrReduce(DoubleTempDeltaSubNWX);
             DoubleTempDeltaSubNWX += DeltaReal / S;
             HdrReduce(DoubleTempDeltaSubNWX);
 
             T DoubleTempDeltaSubNWY =
                 DeltaSubNWXOrig * (curDoubleIter->y * 2 + T(2) * S * DeltaSubNWYOrig);
-            // HdrReduce(DoubleTempDeltaSubNWY);
             DoubleTempDeltaSubNWY += DeltaSubNWYOrig * curDoubleIter->x * 2;
-            // HdrReduce(DoubleTempDeltaSubNWY);
             DoubleTempDeltaSubNWY += DeltaImaginary / S;
             HdrReduce(DoubleTempDeltaSubNWY);
 
@@ -189,10 +203,16 @@ mandel_1x_float_perturb_scaled(IterType *OutputIterMatrix,
 
             const T tempZY = curDoubleIter->y + DoubleTempDeltaSubNWY * S; // Xxid
 
-            T zn_size = tempZX * tempZX + tempZY * tempZY;
-            HdrReduce(zn_size);
+            T normSquared = tempZX * tempZX + tempZY * tempZY;
+            HdrReduce(normSquared);
+            if constexpr (std::is_same_v<T, HDRFloat<float>>) {
+                if (normSquared.getMantissa() == 0)
+                    normSquared = T{};
+            }
 
-            if (!HdrCompareToBothPositiveReducedLT<T, 256>(zn_size)) {
+            // Compare with a reduced 256, including equality. HDR zero can
+            // retain a noncanonical exponent after cancellation.
+            if (!HdrCompareToBothPositiveReducedLE(normSquared, bailoutSquared)) {
                 break;
             }
 
@@ -204,7 +224,7 @@ mandel_1x_float_perturb_scaled(IterType *OutputIterMatrix,
             T DeltaSubNWXNew;
             T DeltaSubNWYNew;
 
-            if (HdrCompareToBothPositiveReducedLT(zn_size, normDeltaSubN) ||
+            if (HdrCompareToBothPositiveReducedLT(normSquared, normDeltaSubN) ||
                 RefIteration == MaxRefIteration) {
                 DeltaSubNWXNew = (curDoubleIter->x + DoubleTempDeltaSubNWX * S); // Xxrd, xr
                 DeltaSubNWYNew = (curDoubleIter->y + DoubleTempDeltaSubNWY * S); // Xxid, xi
@@ -215,8 +235,7 @@ mandel_1x_float_perturb_scaled(IterType *OutputIterMatrix,
                 DeltaSubNWYNew = DoubleTempDeltaSubNWY * S;
             }
 
-            S = HdrSqrt(DeltaSubNWXNew * DeltaSubNWXNew + DeltaSubNWYNew * DeltaSubNWYNew);
-            HdrReduce(S);
+            S = PerturbationScale(DeltaSubNWXNew, DeltaSubNWYNew, initialScale);
             s = (float)S;
             twos = 2 * s;
 
@@ -237,7 +256,7 @@ __global__ void
 mandel_2x_float_perturb_scaled(
     IterType *OutputIterMatrix,
     AntialiasedColors OutputColorMatrix,
-    GPUPerturbSingleResults<IterType, dblflt, PerturbExtras::Bad> PerturbDoubleFlt,
+    GPUPerturbSingleResults<IterType, CudaDblflt<dblflt>, PerturbExtras::Bad> PerturbDoubleFlt,
     GPUPerturbSingleResults<IterType, double, PerturbExtras::Bad> PerturbDouble,
     int width,
     int height,
@@ -247,46 +266,28 @@ mandel_2x_float_perturb_scaled(
     double dy,
     double centerX,
     double centerY,
-    IterType n_iterations)
+    IterType maxIterations)
 {
     int X = blockIdx.x * blockDim.x + threadIdx.x;
     int Y = blockIdx.y * blockDim.y + threadIdx.y;
-    const float LARGE_MANTISSA = 1e30;
+    // Rescale when |w|^2 reaches the square root of the mantissa budget.
+    constexpr float largeMantissa = 1e30f;
 
     if (X >= width || Y >= height)
         return;
 
-    // size_t idx = width * (height - Y - 1) + X;
-    // size_t idx = width * Y + X;
-    size_t idx = ConvertLocToIndex(X, Y, width);
-
-    // if (OutputIterMatrix[idx] != 0) {
-    //     return;
-    // }
+    // Iteration rows include the padding in the last block.
+    const size_t idx = static_cast<size_t>(Y) * gridDim.x * blockDim.x + X;
 
     IterType iter = 0;
     IterType RefIteration = 0;
     const double DeltaReal = dx * X - centerX;
     const double DeltaImaginary = -dy * Y - centerY;
 
-    // DeltaSubNWX = 2 * DeltaSubNWX * PerturbDoubleFlt.x[RefIteration] - 2 * DeltaSubNWY *
-    // PerturbDoubleFlt.y[RefIteration] +
-    //               S * DeltaSubNWX * DeltaSubNWX - S * DeltaSubNWY * DeltaSubNWY +
-    //               dX
-    // DeltaSubNWY = 2 * DeltaSubNWX * PerturbDoubleFlt.y[RefIteration] + 2 * DeltaSubNWY *
-    // PerturbDoubleFlt.x[RefIteration] +
-    //               2 * S * DeltaSubNWX * DeltaSubNWY +
-    //               dY
-    //
-    // wrn = (2 * Xr + wr * s) * wr - (2 * Xi + wi * s) * wi + ur;
-    //     = 2 * Xr * wr + wr * wr * s - 2 * Xi * wi - wi * wi * s + ur;
-    // win = 2 * ((Xr + wr * s) * wi + Xi * wr) + ui;
-    //     = 2 * (Xr * wi + wr * s * wi + Xi * wr) + ui;
-    //     = 2 * Xr * wi + 2 * wr * s * wi + 2 * Xi * wr + ui;
-
-    double S = sqrt(DeltaReal * DeltaReal + DeltaImaginary * DeltaImaginary);
-
-    // double S = 1;
+    // Use the same w = delta/S and u = deltaC/S as the one-word kernel.
+    // S and deltaC stay in double so we can form fresh pairs after a scale change.
+    const double initialScale = PerturbationScale(DeltaReal, DeltaImaginary, 1.0);
+    double S = initialScale;
     dblflt DeltaSub0DX = double_to_dblflt(DeltaReal / S);
     dblflt DeltaSub0DY = double_to_dblflt(DeltaImaginary / S);
     dblflt DeltaSubNWX = add_float_to_dblflt(0, 0);
@@ -294,22 +295,34 @@ mandel_2x_float_perturb_scaled(
 
     dblflt s = double_to_dblflt(S);
     dblflt twos = add_dblflt(s, s);
-    const dblflt w2threshold = double_to_dblflt(exp(log(LARGE_MANTISSA) / 2));
+    const dblflt w2threshold = double_to_dblflt(exp(log(largeMantissa) / 2));
     IterType MaxRefIteration = PerturbDoubleFlt.GetCountOrbitEntries() - 1;
 
-    while (iter < n_iterations) {
-        const GPUReferenceIter<dblflt, PerturbExtras::Bad> *curDblFloatIter =
+    while (iter < maxIterations) {
+        const GPUReferenceIter<CudaDblflt<dblflt>, PerturbExtras::Bad> *curDblFloatIter =
             PerturbDoubleFlt.ScaledOnlyGetIter(RefIteration);
         const GPUReferenceIter<double, PerturbExtras::Bad> *curDoubleIter =
             PerturbDouble.ScaledOnlyGetIter(RefIteration);
 
-        if (curDblFloatIter->bad == false) {
+        // Both words have binary32 exponent range. As in the one-word
+        // kernel, preserve the quadratic term on a return to Z[0].
+        const bool wideRestart = RefIteration == 0 && iter != 0 && s.head == 0;
+        if (!curDblFloatIter->bad && !wideRestart) {
+            // Each component is a head/tail pair. Let wr, wi be the original
+            // DeltaSubNWX/Y and ur, ui be DeltaSub0DX/Y. With tempX = 2*Re(Z)
+            // and tempY = 2*Im(Z), the paired operations below evaluate
+            //
+            //     wr' = wr*tempX - wi*tempY + (s*wr)*wr - (s*wi)*wi + ur
+            //     wi' = wr*(tempY + twos*wi) + wi*tempX + ui.
+            //
+            // In particular the cross term in s*w^2 uses the old wr even
+            // though DeltaSubNWX already holds wr' when we compute wi'.
             const dblflt DeltaSubNWXOrig = DeltaSubNWX;
             const dblflt DeltaSubNWYOrig = DeltaSubNWY;
 
             const dblflt Two = add_float_to_dblflt(0, 2);
-            const dblflt tempX = mul_dblflt(curDblFloatIter->x, Two);
-            const dblflt tempY = mul_dblflt(curDblFloatIter->y, Two);
+            const dblflt tempX = mul_dblflt(curDblFloatIter->x.d, Two);
+            const dblflt tempY = mul_dblflt(curDblFloatIter->y.d, Two);
 
             DeltaSubNWX = mul_dblflt(DeltaSubNWXOrig, tempX);
             DeltaSubNWX = sub_dblflt(DeltaSubNWX, mul_dblflt(DeltaSubNWYOrig, tempY));
@@ -328,68 +341,44 @@ mandel_2x_float_perturb_scaled(
             curDblFloatIter = PerturbDoubleFlt.ScaledOnlyGetIter(RefIteration);
             curDoubleIter = PerturbDouble.ScaledOnlyGetIter(RefIteration);
 
-            const dblflt tempZX = add_dblflt(curDblFloatIter->x, mul_dblflt(DeltaSubNWX, s)); // Xxrd
+            const dblflt tempZX = add_dblflt(curDblFloatIter->x.d, mul_dblflt(DeltaSubNWX, s)); // Xxrd
 
-            const dblflt tempZY = add_dblflt(curDblFloatIter->y, mul_dblflt(DeltaSubNWY, s)); // Xxid
+            const dblflt tempZY = add_dblflt(curDblFloatIter->y.d, mul_dblflt(DeltaSubNWY, s)); // Xxid
 
-            const dblflt zn_size = add_dblflt(sqr_dblflt(tempZX), sqr_dblflt(tempZY));
+            const dblflt normSquared = add_dblflt(sqr_dblflt(tempZX), sqr_dblflt(tempZY));
 
             const dblflt DeltaSubNWXSquared = sqr_dblflt(DeltaSubNWX);
             const dblflt DeltaSubNWYSquared = sqr_dblflt(DeltaSubNWY);
             const dblflt w2 = add_dblflt(DeltaSubNWXSquared, DeltaSubNWYSquared);
-            const dblflt normDeltaSubN = mul_dblflt(w2, sqr_dblflt(s));
+            const dblflt normDeltaSubN = mul_dblflt(mul_dblflt(w2, s), s);
 
-            double DoubleTempZX;
-            double DoubleTempZY;
-
-            const bool zn_size_OK = (zn_size.head < 256.0f);
-            const bool test1a = (zn_size.head < normDeltaSubN.head);
-            const bool test1b = (RefIteration == MaxRefIteration);
-            const bool test1ab = test1a || (test1b && zn_size_OK);
-            const bool testw2 = (w2.head >= w2threshold.head) && zn_size_OK;
-            const bool none = !test1ab && !testw2 && zn_size_OK;
-
-            if (none) {
-                ++iter;
-                continue;
-            } else if (test1ab) {
-                DoubleTempZX = (curDoubleIter->x + dblflt_to_double(DeltaSubNWX) * S); // Xxrd, xr
-                DoubleTempZY = (curDoubleIter->y + dblflt_to_double(DeltaSubNWY) * S); // Xxid, xi
-
-                RefIteration = 0;
-
-                S = sqrt(DoubleTempZX * DoubleTempZX + DoubleTempZY * DoubleTempZY);
-                s = double_to_dblflt(S);
-                twos = add_dblflt(s, s);
-
-                DeltaSub0DX = double_to_dblflt(DeltaReal / S);
-                DeltaSub0DY = double_to_dblflt(DeltaImaginary / S);
-                DeltaSubNWX = double_to_dblflt(DoubleTempZX / S);
-                DeltaSubNWY = double_to_dblflt(DoubleTempZY / S);
-
-                ++iter;
-                continue;
-            } else if (testw2) {
-                DoubleTempZX = dblflt_to_double(DeltaSubNWX) * S;
-                DoubleTempZY = dblflt_to_double(DeltaSubNWY) * S;
-
-                S = sqrt(DoubleTempZX * DoubleTempZX + DoubleTempZY * DoubleTempZY);
-                s = double_to_dblflt(S);
-                twos = add_dblflt(s, s);
-
-                DeltaSub0DX = double_to_dblflt(DeltaReal / S);
-                DeltaSub0DY = double_to_dblflt(DeltaImaginary / S);
-                DeltaSubNWX = double_to_dblflt(DoubleTempZX / S);
-                DeltaSubNWY = double_to_dblflt(DoubleTempZY / S);
-
-                ++iter;
-                continue;
-            } else {
-                // zn_size fail
+            // Reject an escaping candidate before either reset, even if
+            // cancellation makes |Z + delta| smaller than |delta|.
+            if (!(normSquared.head < ScaledBailoutSquared ||
+                  (normSquared.head == ScaledBailoutSquared && normSquared.tail <= 0)))
                 break;
+            const bool rebase =
+                RefIteration == MaxRefIteration || ScaledLess(normSquared, normDeltaSubN);
+            if (rebase || !ScaledLess(w2, w2threshold)) {
+                // Rebasing carries the absolute iterate against Z[0] = 0.
+                // Pure rescaling carries the same physical delta and cursor.
+                double nextX = dblflt_to_double(DeltaSubNWX) * S;
+                double nextY = dblflt_to_double(DeltaSubNWY) * S;
+                if (rebase) {
+                    nextX = curDoubleIter->x + nextX;
+                    nextY = curDoubleIter->y + nextY;
+                    RefIteration = 0;
+                }
+                S = PerturbationScale(nextX, nextY, initialScale);
+                s = double_to_dblflt(S);
+                twos = add_dblflt(s, s);
+                DeltaSub0DX = double_to_dblflt(DeltaReal / S);
+                DeltaSub0DY = double_to_dblflt(DeltaImaginary / S);
+                DeltaSubNWX = double_to_dblflt(nextX / S);
+                DeltaSubNWY = double_to_dblflt(nextY / S);
             }
         } else {
-            // Do full iteration at double precision
+            // A flagged reference needs the wide update before renormalizing.
             double DeltaSubNWXOrig = dblflt_to_double(DeltaSubNWX);
             double DeltaSubNWYOrig = dblflt_to_double(DeltaSubNWY);
 
@@ -410,9 +399,9 @@ mandel_2x_float_perturb_scaled(
 
             const double tempZY = curDoubleIter->y + DoubleTempDeltaSubNWY * S; // Xxid
 
-            const double zn_size = tempZX * tempZX + tempZY * tempZY;
+            const double normSquared = tempZX * tempZX + tempZY * tempZY;
 
-            if (zn_size > 256.0) {
+            if (!(normSquared <= ScaledBailoutSquared)) {
                 break;
             }
 
@@ -423,7 +412,7 @@ mandel_2x_float_perturb_scaled(
             double DeltaSubNWXNew;
             double DeltaSubNWYNew;
 
-            if (zn_size < normDeltaSubN || RefIteration == MaxRefIteration) {
+            if (normSquared < normDeltaSubN || RefIteration == MaxRefIteration) {
                 DeltaSubNWXNew = (curDoubleIter->x + DoubleTempDeltaSubNWX * S); // Xxrd, xr
                 DeltaSubNWYNew = (curDoubleIter->y + DoubleTempDeltaSubNWY * S); // Xxid, xi
 
@@ -433,7 +422,7 @@ mandel_2x_float_perturb_scaled(
                 DeltaSubNWYNew = DoubleTempDeltaSubNWY * S;
             }
 
-            S = sqrt(DeltaSubNWXNew * DeltaSubNWXNew + DeltaSubNWYNew * DeltaSubNWYNew);
+            S = PerturbationScale(DeltaSubNWXNew, DeltaSubNWYNew, initialScale);
             s = double_to_dblflt(S);
             twos = add_dblflt(s, s);
 

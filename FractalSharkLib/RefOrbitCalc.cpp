@@ -3287,38 +3287,20 @@ template <typename IterType,
           class DestT,
           PerturbExtras DestEnableBad>
 PerturbationResults<IterType, DestT, DestEnableBad> *
-RefOrbitCalc::CopyUsefulPerturbationResults(PerturbationResults<IterType, SrcT, SrcEnableBad> &src_array)
+RefOrbitCalc::CopyUsefulPerturbationResults(PerturbationResults<IterType, SrcT, SrcEnableBad> &source)
 requires((SrcEnableBad == PerturbExtras::Bad && DestEnableBad == PerturbExtras::Bad) ||
          (SrcEnableBad == PerturbExtras::Disable && DestEnableBad == PerturbExtras::Disable))
 {
     std::lock_guard lk(m_PerturbationMutex);
 
-    if constexpr (std::is_same<SrcT, double>::value) {
-        auto newarray = std::make_unique<PerturbationResults<IterType, float, DestEnableBad>>(
-            m_RefOrbitOptions, GetNextGenerationNumber());
-        m_C.push_back(std::move(newarray));
-        auto *dest = GetLast<IterType, DestT, DestEnableBad>();
-        dest->template CopyPerturbationResults<false>(src_array);
-        return dest;
-    } else if constexpr (std::is_same<SrcT, float>::value) {
-        return nullptr;
-    } else if constexpr (std::is_same<SrcT, HDRFloat<double>>::value) {
-        auto newarray = std::make_unique<PerturbationResults<IterType, HDRFloat<float>, DestEnableBad>>(
-            m_RefOrbitOptions, GetNextGenerationNumber());
-        m_C.push_back(std::move(newarray));
-        auto *dest = GetLast<IterType, DestT, DestEnableBad>();
-        dest->template CopyPerturbationResults<false>(src_array);
-        return dest;
-    } else if constexpr (std::is_same<SrcT, HDRFloat<float>>::value) {
-        auto newarray = std::make_unique<PerturbationResults<IterType, float, DestEnableBad>>(
-            m_RefOrbitOptions, GetNextGenerationNumber());
-        m_C.push_back(std::move(newarray));
-        auto *dest = GetLast<IterType, DestT, DestEnableBad>();
-        dest->template CopyPerturbationResults<false>(src_array);
-        return dest;
-    } else {
-        return nullptr;
-    }
+    // Both scaled renderers can start from double. Allocate the requested
+    // projection and keep the fallback samples and their Bad flags in sync.
+    auto copy = std::make_unique<PerturbationResults<IterType, DestT, DestEnableBad>>(
+        m_RefOrbitOptions, GetNextGenerationNumber());
+    copy->template CopyPerturbationResults<false>(source);
+    auto *dest = copy.get();
+    m_C.push_back(std::move(copy));
+    return dest;
 }
 
 void

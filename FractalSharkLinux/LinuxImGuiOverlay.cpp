@@ -166,6 +166,24 @@ IsNodeChecked(const Node &node, const IMenuState &state)
     return false;
 }
 
+// Reserve a small gutter in the existing ImGui item. Drawing into the item
+// after its background keeps the glyph visible on hover without changing input.
+void
+DrawMenuSymbol(const MenuSymbol &symbol, ImVec2 origin, int size, bool enabled)
+{
+    const auto rgb = symbol.Rgb;
+    const auto color = IM_COL32(rgb >> 16, (rgb >> 8) & 255, rgb & 255, enabled ? 255 : 100);
+    const float step = 2.f / static_cast<float>(size);
+    auto *draw = ImGui::GetWindowDrawList();
+    for (int y = 0; y < size; ++y) {
+        for (int x = 0; x < size; ++x) {
+            if (symbol.Contains((x + .5f) * step - 1, (y + .5f) * step - 1))
+                draw->AddRectFilled(
+                    {origin.x + x, origin.y + y}, {origin.x + x + 1, origin.y + y + 1}, color);
+        }
+    }
+}
+
 bool
 RenderContextMenuNodes(std::span<const Node> nodes, const IMenuState &state, FractalCommand &command)
 {
@@ -188,10 +206,20 @@ RenderContextMenuNodes(std::span<const Node> nodes, const IMenuState &state, Fra
             }
 
             case Kind::Item: {
-                const std::string label = MenuLabel(node, state);
+                auto label = MenuLabel(node, state);
+                const auto *symbol = SymbolFor(node, state);
+                const auto origin = ImGui::GetCursorScreenPos();
+                const int size = static_cast<int>(ImGui::GetFontSize() * .85f);
+                if (symbol)
+                    label.insert(0, static_cast<size_t>(size / ImGui::CalcTextSize(" ").x) + 2, ' ');
                 const bool enabled = state.IsEnabled(node.enableRule) && state.CommandEnabled(node.id);
                 const bool checked = IsNodeChecked(node, state);
-                if (ImGui::MenuItem(label.c_str(), nullptr, checked, enabled)) {
+                const bool clicked = ImGui::MenuItem(label.c_str(), nullptr, checked, enabled);
+                if (symbol && ImGui::IsItemVisible()) {
+                    const auto center = (ImGui::GetItemRectMin().y + ImGui::GetItemRectMax().y) * .5f;
+                    DrawMenuSymbol(*symbol, {origin.x, center - size * .5f}, size, enabled);
+                }
+                if (clicked && node.id) {
                     command = CommandFromIdm(node.id);
                     ImGui::CloseCurrentPopup();
                     selected = true;

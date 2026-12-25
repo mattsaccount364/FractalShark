@@ -17,6 +17,8 @@ public import FractalSharkProofs.ReferenceOrbit.PrecisionEstimate.Select
 public import FractalSharkProofs.ReferenceOrbit.PrecisionEstimate.PeriodicityWitness
 public import FractalSharkProofs.ReferenceOrbit.SimpleReplay
 public import FractalSharkProofs.ReferenceOrbit.Escape
+public import FractalSharkProofs.ReferenceOrbit.ScaledPerturbation
+public import FractalSharkProofs.ReferenceOrbit.ScaledPerturbationExamples
 public import FractalSharkProofs.ReferenceOrbit.LAv2Acceptance
 public import FractalSharkProofs.ReferenceOrbit.LAv2Omission
 public import FractalSharkProofs.ReferenceOrbit.LAv2ErrorTransfer

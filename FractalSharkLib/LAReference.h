@@ -21,9 +21,22 @@ template <typename IterType, class Float> class LAStageInfo;
 
 class RefOrbitCalc;
 
-// Explicitly attached only to a study table in the CUDA test runner. Durations
-// are in nanoseconds. Assembly is contained in the stage-zero measurement.
+// Only attached by native tests. Times are nanoseconds. Worker times share
+// one origin just before launch. Stage zero includes merge and verification.
 struct LAConstructionStudy {
+    struct Worker {
+        uint64_t Begin{};
+        uint64_t End{};
+        uint64_t BoundaryWait{};
+        size_t Rows{};
+    };
+    std::vector<Worker> Workers;
+    uint64_t Launched{};
+    uint64_t Joined{};
+    uint64_t Verification{};
+    uint64_t Planning{};
+    size_t ParallelStages{};
+    size_t PeakStageWorkers{};
     uint64_t StageZero{};
     uint64_t Merge{};
     uint64_t Composition{};
@@ -450,14 +463,19 @@ private:
                                 other.m_Info.GetData(),
                                 other.GetSize() * sizeof(LAConstructionInfo<Float>)) == 0);
         }
-        void
-        Append(const ConstructionTable &other)
+        const LAConstructionInfo<Float> *
+        Info() const
         {
-            if (other.GetSize() == 0)
-                return;
-            const size_t begin = GetSize();
-            ResizeBoth(begin + other.GetSize());
-            CopyAt(other, begin);
+            return m_Info.GetData();
+        }
+
+        // ResizeBoth must complete before workers read the child block or
+        // write distinct slots in the new block. Neither mapping can move.
+        void
+        StoreAt(size_t index, const ConstructionEntry &entry)
+        {
+            m_Rows[index] = entry;
+            m_Info[index] = entry.m_Construction;
         }
     };
 
@@ -469,6 +487,13 @@ private:
         IterType m_PeriodBegin{};
         IterType m_PeriodEnd{};
     };
+
+    void ComposePlannedStage(const LAParametersRuntime<Float> &parameters,
+                             ConstructionTable &table,
+                             const LAStageInfo<IterType, Float> &children,
+                             const OrbitStageState &seed,
+                             IterType nextChild,
+                             size_t workers);
 
     IterType LAsize();
     static IterType CalculatePeriod(IterType maxRefIteration, double ratio, IterType stepLength);

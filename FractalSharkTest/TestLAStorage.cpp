@@ -10,6 +10,7 @@
 #include <filesystem>
 #include <fstream>
 #include <string_view>
+#include <thread>
 #include <type_traits>
 
 namespace FractalShark::Tests {
@@ -42,29 +43,39 @@ CheckLayout()
         GPU_LAInfoDeep<IterType, Float, SubType>>();
 }
 
-template <typename IterType>
+template <typename IterType, class Float, class SubType>
 void
 CheckGeneration()
 {
-    PerturbationResults<IterType, HDRFloat<float>, PerturbExtras::Disable> orbit{
-        AddPointOptions::DontSave, 0};
-    HDRFloatComplex<float> z{0.0f, 0.0f};
-    const HDRFloatComplex<float> c{-0.12256f, 0.74486f};
-    // Enough entries to exercise multiple construction workers and boundary merging.
-    for (size_t i = 0; i <= 100003; ++i) {
+    PerturbationResults<IterType, Float, PerturbExtras::Disable> orbit{AddPointOptions::DontSave, 0};
+    using OrbitPoint =
+        typename LAInfoDeep<IterType, Float, SubType, PerturbExtras::Disable>::HDRFloatComplex;
+    OrbitPoint z{0.0f, 0.0f};
+    const OrbitPoint c{-0.12256f, 0.74486f};
+    // The near-period-three orbit creates enough short rows to exercise
+    // parallel merging and parent composition, with a partial final period.
+    constexpr size_t last = 450007;
+    for (size_t i = 0; i <= last; ++i) {
         orbit.AddUncompressedIteration({z.getRe(), z.getIm()});
         z = z * z + c;
         z.Reduce();
     }
     LAParameters parameters;
     parameters.SetThreading(LAParameters::LAThreadingAlgorithm::SingleThreaded);
-    LAReference<IterType, HDRFloat<float>, float, PerturbExtras::Disable> single{
+    LAReference<IterType, Float, SubType, PerturbExtras::Disable> single{
         parameters, AddPointOptions::DontSave, L"", L""};
-    single.GenerateApproximationData(orbit, HDRFloat<float>{0.00001f}, false);
+    single.GenerateApproximationData(orbit, Float{0.00001f}, false);
     parameters.SetThreading(LAParameters::LAThreadingAlgorithm::MultiThreaded);
-    LAReference<IterType, HDRFloat<float>, float, PerturbExtras::Disable> parallel{
+    LAReference<IterType, Float, SubType, PerturbExtras::Disable> parallel{
         parameters, AddPointOptions::DontSave, L"", L""};
-    parallel.GenerateApproximationData(orbit, HDRFloat<float>{0.00001f}, false);
+    LAConstructionStudy study{};
+    parallel.ObserveConstruction(&study);
+    parallel.GenerateApproximationData(orbit, Float{0.00001f}, false);
+    ASSERT_TRUE(study.Identical);
+    if (std::thread::hardware_concurrency() > 1) {
+        ASSERT_TRUE(study.Ranges > 0 && study.CopiedRows > 0);
+        ASSERT_TRUE(study.ParallelStages > 0 && study.PeakStageWorkers > 1);
+    }
     ASSERT_TRUE(single.ValidateTables());
     ASSERT_TRUE(parallel.ValidateTables());
     ASSERT_EQ(single.GetLAStageCount(), parallel.GetLAStageCount());
@@ -86,9 +97,8 @@ CheckGeneration()
         ASSERT_EQ(left.LAIndex, right.LAIndex);
         ASSERT_EQ(left.MacroItCount, right.MacroItCount);
         ASSERT_TRUE(left.LAThresholdC == right.LAThresholdC);
-        ASSERT_TRUE(
-            single.GetLAs()[left.LAIndex + left.MacroItCount].Ref ==
-            (HDRFloatComplex<float>{orbit.GetOrbitData()[100003].x, orbit.GetOrbitData()[100003].y}));
+        ASSERT_TRUE(single.GetLAs()[left.LAIndex + left.MacroItCount].Ref ==
+                    (OrbitPoint{orbit.GetOrbitData()[last].x, orbit.GetOrbitData()[last].y}));
     }
 }
 
@@ -140,8 +150,11 @@ TEST(LAStorage_ConstructionMethodsKeepSeparateMetadata)
 
 TEST(LAStorage_ParallelGenerationMatchesSingleThreaded)
 {
-    CheckGeneration<uint32_t>();
-    CheckGeneration<uint64_t>();
+    CheckGeneration<uint32_t, HDRFloat<float>, float>();
+    CheckGeneration<uint64_t, HDRFloat<float>, float>();
+    CheckGeneration<uint64_t, HDRFloat<double>, double>();
+    CheckGeneration<uint32_t, float, float>();
+    CheckGeneration<uint64_t, double, double>();
 }
 
 TEST(LAStorage_StageThresholdIsIndependentOfCurrentRow)

@@ -134,6 +134,42 @@ counters fit. Native tests check these fields in both CPU construction
 modes. The numerical error of the coefficients belongs to the handoff
 bound in \cref{subsec:reference-orbit-proof-la-handoff}.
 
+\paragraph{Parallel assembly and higher stages.}
+The construction in \cref{sec:la-stage-hierarchy} must preserve the
+rounded coefficients as well as the raw boundaries. In
+\code{LAParallel}, a span is the immutable slice of child rows between
+successive cuts. The theorem \code{scan\_indexed} proves that concatenating
+the indexed slices reproduces the original children and their indices
+exactly once in order. The theorem \code{replay\_append} shows that replaying a
+span extended by one child applies exactly one further rounded composition
+to the prior result. The payload operation is an arbitrary deterministic
+function, so the result requires no associativity assumption.
+
+For method~1, \code{planned\_eq\_online} proves equality of all rows
+from the common seed after period selection, including the last partial
+row. Induction on the remaining children keeps the scan minimum, raw
+length and finer starting index equal to those of the replayed span.
+A cut publishes the old span. Both loops use the rejected composite's
+minimum to decide whether the following child must join the new seed.
+The strict junction comparison precedes incorporation of the child's
+interior minimum. Concrete checks exercise equality, a forced second
+child across a deadline and a final singleton.
+
+For either selected stage-zero ranges or replayed row blocks,
+\code{writes\_eq} identifies prefix-sum destinations with the indices
+of serial concatenation. The theorem \code{scatter} proves that any
+permutation of these writes assigns exactly the serial value at every
+destination, leaving the earlier rows and terminal slot untouched.
+Under these conditions \code{same\_result} carries row equality through
+any deterministic continuation, including subsequent stages, AT selection
+and a pixel-count buffer. The native correspondence assumes nonwrapping
+indices and deadlines, identical rounded operations, correct selection of
+child spans and worker ranges, stable storage and completion of all writes
+before publication. The proof establishes equivalence to the online
+builder, independently of the numerical error of either traversal.
+The \code{view10} mode of \code{StudyHost.lean} separately compares
+native stage and row fields, metadata and full iteration buffers.
+
 \subsection{CPU LA~v2 handoff error}
 \label{subsec:reference-orbit-proof-la-handoff}
 

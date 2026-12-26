@@ -13,13 +13,37 @@
 #include <deque>
 #include <future>
 #include <limits>
+#include <thread>
+
+namespace FractalShark {
+namespace {
+// The caller handles one partition. Joining here keeps all table resizes
+// and sentinel publication outside the lifetime of the workers.
+template <class Work>
+void
+RunPartitions(size_t count, const Work &work)
+{
+    std::vector<std::jthread> workers;
+    workers.reserve(count - 1);
+    for (size_t index = 1; index < count; ++index) {
+        workers.emplace_back(work, index);
+    }
+    work(0);
+}
+
+uint64_t
+ElapsedNs(std::chrono::steady_clock::time_point start)
+{
+    return std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - start)
+        .count();
+}
+} // namespace
 
 // Imagina uses 4 for this periodDivisor number instead.
 // Smaller = generally better perf, but more memory usage.
 // Larger = generally worse perf, but less memory usage.  The idea is that if compression
 // is enabled, then the priority is to reduce memory usage, so we want to use a larger
 // number here.
-namespace FractalShark {
 
 template <typename IterType, class Float, class SubType, PerturbExtras PExtras>
 const int LAReference<IterType, Float, SubType, PExtras>::periodDivisor =
@@ -318,7 +342,16 @@ requires(PExtras != PerturbExtras::MaxCompression)
         StartIndexFuture[threadIndex] = StartIndexPromise[threadIndex].get_future();
     }
 
-    // l:477
+    // Time only the handoff calls, never the individual orbit samples.
+    const auto waitForBoundary = [&](size_t worker, size_t next) -> int64_t {
+        if (!m_Study)
+            return StartIndexFuture[next].get();
+        const auto start = std::chrono::steady_clock::now();
+        const auto boundary = StartIndexFuture[next].get();
+        m_Study->Workers[worker].BoundaryWait += ElapsedNs(start);
+        return boundary;
+    };
+
     auto Starter = [ // MOAR VARIABLES
                        &parameters,
                        &constructionTable,
@@ -330,6 +363,7 @@ requires(PExtras != PerturbExtras::MaxCompression)
                        &PerturbationResults,
                        Period,
                        &StartIndexFuture,
+                       &waitForBoundary,
                        &FinishIndex,
                        &LastLAPerThread,
                        ThreadCount,
@@ -387,7 +421,7 @@ requires(PExtras != PerturbExtras::MaxCompression)
                 }
 
                 if (NextThread < StartIndexFuture.size()) {
-                    auto nextStart = StartIndexFuture[NextThread].get();
+                    auto nextStart = waitForBoundary(ThreadID, NextThread);
 
                     if (nextStart < 0) {
                         return;
@@ -415,6 +449,7 @@ requires(PExtras != PerturbExtras::MaxCompression)
                    &PerturbationResults,
                    Period,
                    &StartIndexFuture,
+                   &waitForBoundary,
                    &StartIndexPromise,
                    &FinishIndex,
                    &LAsPerThread,
@@ -534,7 +569,7 @@ requires(PExtras != PerturbExtras::MaxCompression)
         if (ThreadID == LastThread || (j >= Begin && j < End)) {
             StartIndexPromise[ThreadID].set_value(j);
         } else {
-            auto nextStart = StartIndexFuture[NextThread].get();
+            auto nextStart = waitForBoundary(ThreadID, NextThread);
 
             if (nextStart < 0) {
                 return;
@@ -590,7 +625,7 @@ requires(PExtras != PerturbExtras::MaxCompression)
                 }
 
                 if (NextThread < StartIndexFuture.size()) {
-                    auto nextStart = StartIndexFuture[NextThread].get();
+                    auto nextStart = waitForBoundary(ThreadID, NextThread);
 
                     if (nextStart < 0) { // The next tread had an exception
                         return;
@@ -615,14 +650,32 @@ requires(PExtras != PerturbExtras::MaxCompression)
 
     std::vector<std::thread> threads;
     threads.reserve(ThreadCount);
-    threads.emplace_back(Starter);
-    for (size_t t = 1; t < ThreadCount; t++) {
-        threads.emplace_back(Worker, t);
+    if (m_Study)
+        m_Study->Workers.resize(ThreadCount);
+    const auto launch =
+        m_Study ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
+    for (size_t t = 0; t < ThreadCount; ++t) {
+        threads.emplace_back([&, t] {
+            if (m_Study)
+                m_Study->Workers[t].Begin = ElapsedNs(launch);
+            if (t == 0)
+                Starter();
+            else
+                Worker(t);
+            if (m_Study) {
+                auto &worker = m_Study->Workers[t];
+                worker.End = ElapsedNs(launch);
+                worker.Rows = t == 0 ? constructionTable.GetSize() : LAsPerThread[t].GetSize();
+            }
+        });
     }
-
+    if (m_Study)
+        m_Study->Launched = ElapsedNs(launch);
     for (auto &thread : threads) {
         thread.join();
     }
+    if (m_Study)
+        m_Study->Joined = ElapsedNs(launch);
 
     {
         size_t lastThreadToAdd = 0;
@@ -645,11 +698,10 @@ requires(PExtras != PerturbExtras::MaxCompression)
         for (; index < threads.size(); index++) {
             const auto &threadData = LAsPerThread[index];
 
-            if (m_Study && threadData.GetSize()) {
+            if (threadData.GetSize()) {
                 ranges.push_back({index, end});
                 end += threadData.GetSize();
             }
-            constructionTable.Append(threadData);
 
             // If this thread managed to search
             if (FinishIndex[index] > StartIndexFuture[index].get()) {
@@ -663,16 +715,29 @@ requires(PExtras != PerturbExtras::MaxCompression)
             }
         }
 
+        // Resolve overlaps in the original order before committing both
+        // arrays once. Offsets are prefix sums, so copy order is immaterial.
+        if (!ranges.empty()) {
+            constexpr size_t rowsPerCopyWorker = 65536;
+            const size_t copies = std::clamp(
+                (end - constructionTable.GetSize()) / rowsPerCopyWorker, size_t{1}, ranges.size());
+            constructionTable.ResizeBoth(end);
+            RunPartitions(copies, [&](size_t worker) {
+                for (size_t k = worker; k < ranges.size(); k += copies) {
+                    const auto &range = ranges[k];
+                    constructionTable.CopyAt(LAsPerThread[range.Worker], range.Begin);
+                }
+            });
+        }
         if (m_Study) {
-            m_Study->Merge = std::chrono::duration_cast<std::chrono::nanoseconds>(
-                                 std::chrono::steady_clock::now() - start)
-                                 .count();
+            m_Study->Merge = ElapsedNs(start);
             m_Study->Ranges = ranges.size();
             for (const auto &range : ranges) {
                 m_Study->CopiedRows += LAsPerThread[range.Worker].GetSize();
                 m_Study->Identical &=
                     constructionTable.MatchesAt(LAsPerThread[range.Worker], range.Begin);
             }
+            m_Study->Verification = ElapsedNs(start) - m_Study->Merge;
         }
         constructionTable.PushBack(LastLAPerThread[lastThreadToAdd]);
     }
@@ -687,7 +752,101 @@ requires(PExtras != PerturbExtras::MaxCompression)
     return true;
 }
 
-// #pragma optimize( "", off )
+// After period discovery, method 1 depends only on the running minimum,
+// child lengths and references. Plan boundaries serially with exactly the
+// scalar detector, then replay each accepted span independently. Child
+// indices are stage-relative. Times and deadlines count orbit iterations.
+template <typename IterType, class Float, class SubType, PerturbExtras PExtras>
+void
+LAReference<IterType, Float, SubType, PExtras>::ComposePlannedStage(
+    const LAParametersRuntime<Float> &parameters,
+    ConstructionTable &table,
+    const LAStageInfo<IterType, Float> &children,
+    const OrbitStageState &seed,
+    IterType nextChild,
+    size_t workers)
+{
+    const auto start =
+        m_Study ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
+    const size_t childBase = children.LAIndex;
+    const IterType count = children.MacroItCount;
+    std::vector<LAInfoI<IterType>> plan;
+    plan.reserve((count - seed.m_LAI.NextStageLAIndex) / 2 + 1);
+    {
+        const auto *rows = m_LAs.GetData() + childBase;
+        const auto *info = table.Info() + childBase;
+        auto first = seed.m_LAI.NextStageLAIndex;
+        auto time = seed.m_Index;
+        auto begin = seed.m_PeriodBegin;
+        auto deadline = seed.m_PeriodEnd;
+        auto minimum = seed.m_LA.m_Construction.MinMag;
+        while (nextChild < count) {
+            const auto index = nextChild++;
+            Float combined;
+            const bool detected = ConstructionEntry::CompositeMinimum(
+                parameters, minimum, rows[index].Ref.chebychevNorm(), info[index].MinMag, combined);
+            if (!detected && time < deadline) {
+                minimum = combined;
+                time += rows[index].LAi.StepLength;
+                continue;
+            }
+
+            plan.push_back({time - begin, first});
+            first = index;
+            begin = time;
+            deadline = begin + seed.m_Period;
+            minimum = info[index].MinMag;
+            time += rows[index].LAi.StepLength;
+
+            // Look ahead using the rejected composite's minimum. A failed
+            // lookahead forces a two-child seed, even across the deadline.
+            if (nextChild < count) {
+                const auto magnitude = rows[nextChild].Ref.chebychevNorm();
+                if (!ConstructionEntry::DetectMinimum(parameters, combined, magnitude)) {
+                    ConstructionEntry::CompositeMinimum(
+                        parameters, minimum, magnitude, info[nextChild].MinMag, minimum);
+                    time += rows[nextChild++].LAi.StepLength;
+                }
+            }
+        }
+        plan.push_back({time - begin, first});
+    }
+
+    const size_t output = table.GetSize();
+    table.ResizeBoth(output + plan.size());
+    // Split by child work, rounding up to a whole parent. Long spans can
+    // leave an empty partition. Never split or reassociate a rounded fold.
+    workers = std::min(workers, plan.size());
+    const auto boundary = [&](size_t worker) -> size_t {
+        const size_t first = plan.front().NextStageLAIndex;
+        const size_t target = first + (count - first) * worker / workers;
+        return std::lower_bound(
+                   plan.begin(),
+                   plan.end(),
+                   target,
+                   [](const auto &span, size_t child) { return span.NextStageLAIndex < child; }) -
+               plan.begin();
+    };
+    if (m_Study) {
+        m_Study->Planning += ElapsedNs(start);
+        ++m_Study->ParallelStages;
+        m_Study->PeakStageWorkers = std::max(m_Study->PeakStageWorkers, workers);
+    }
+    RunPartitions(workers, [&](size_t worker) {
+        const auto end = boundary(worker + 1);
+        for (size_t k = boundary(worker); k < end; ++k) {
+            auto child = plan[k].NextStageLAIndex;
+            const auto limit = k + 1 == plan.size() ? count : plan[k + 1].NextStageLAIndex;
+            auto parent = table[childBase + child];
+            while (++child < limit) {
+                parent = parent.Composite(parameters, table[childBase + child]);
+            }
+            parent.SetLAi(plan[k]);
+            table.StoreAt(output + k, parent);
+        }
+    });
+}
+
 template <typename IterType, class Float, class SubType, PerturbExtras PExtras>
 template <typename PerturbType>
 bool
@@ -828,48 +987,67 @@ LAReference<IterType, Float, SubType, PExtras>::CreateNewLAStage(
         PeriodEnd = Period;
     }
 
-    for (; j < PrevStageMacroItCount; j++) {
-        ConstructionEntry NewLA;
+    // Amortize the extra pass and thread launches over large child blocks.
+    // Coefficient-based detection and single-threaded builds use the online fold.
+    constexpr size_t childrenPerWorker = 32768;
+    const size_t remaining = j < PrevStageMacroItCount ? PrevStageMacroItCount - j : 0;
+    const size_t workers =
+        remaining < 2 * childrenPerWorker
+            ? 1
+            : std::min<size_t>(std::thread::hardware_concurrency(), remaining / childrenPerWorker);
+    if (parameters.m_DetectionMethod == 1 && workers > 1 &&
+        m_LAParameters.GetThreading() == LAParameters::LAThreadingAlgorithm::MultiThreaded) {
+        ComposePlannedStage(parameters,
+                            constructionTable,
+                            m_LAStages[PrevStage],
+                            {LA, LAI, i, Period, PeriodBegin, PeriodEnd},
+                            j,
+                            workers);
+    } else {
+        for (; j < PrevStageMacroItCount; j++) {
+            ConstructionEntry NewLA;
 
-        NewLA = ConstructionEntry();
-        IterType PrevStageLAIndexj = PrevStageLAIndex + j;
+            NewLA = ConstructionEntry();
+            IterType PrevStageLAIndexj = PrevStageLAIndex + j;
 
-        ConstructionEntry PrevStageLAj = constructionTable[PrevStageLAIndexj];
-        bool PeriodDetected = LA.Composite(parameters, NewLA, PrevStageLAj);
+            ConstructionEntry PrevStageLAj = constructionTable[PrevStageLAIndexj];
+            bool PeriodDetected = LA.Composite(parameters, NewLA, PrevStageLAj);
 
-        if (PeriodDetected || i >= PeriodEnd) {
-            LAI.StepLength = i - PeriodBegin;
+            if (PeriodDetected || i >= PeriodEnd) {
+                LAI.StepLength = i - PeriodBegin;
 
-            LA.SetLAi(LAI);
-            constructionTable.PushBack(LA);
+                LA.SetLAi(LAI);
+                constructionTable.PushBack(LA);
 
-            LAI.NextStageLAIndex = j;
-            PeriodBegin = i;
-            PeriodEnd = PeriodBegin + Period;
+                LAI.NextStageLAIndex = j;
+                PeriodBegin = i;
+                PeriodEnd = PeriodBegin + Period;
 
-            ConstructionEntry PrevStageLAjp1 = constructionTable[PrevStageLAIndexj + 1];
+                ConstructionEntry PrevStageLAjp1 = constructionTable[PrevStageLAIndexj + 1];
 
-            if (NewLA.DetectPeriod(parameters, PrevStageLAjp1.getRef()) ||
-                j + 1 >= PrevStageMacroItCount) {
-                LA = PrevStageLAj;
+                if (NewLA.DetectPeriod(parameters, PrevStageLAjp1.getRef()) ||
+                    j + 1 >= PrevStageMacroItCount) {
+                    LA = PrevStageLAj;
+                } else {
+                    LA = PrevStageLAj.Composite(parameters, PrevStageLAjp1);
+
+                    const LAInfoI<IterType> PrevStageLAIj =
+                        constructionTable[PrevStageLAIndexj].GetLAi();
+                    i += PrevStageLAIj.StepLength;
+                    j++;
+                }
             } else {
-                LA = PrevStageLAj.Composite(parameters, PrevStageLAjp1);
-
-                const LAInfoI<IterType> PrevStageLAIj = constructionTable[PrevStageLAIndexj].GetLAi();
-                i += PrevStageLAIj.StepLength;
-                j++;
+                LA = NewLA;
             }
-        } else {
-            LA = NewLA;
+            const LAInfoI<IterType> PrevStageLAIj = constructionTable[PrevStageLAIndex + j].GetLAi();
+            i += PrevStageLAIj.StepLength;
         }
-        const LAInfoI<IterType> PrevStageLAIj = constructionTable[PrevStageLAIndex + j].GetLAi();
-        i += PrevStageLAIj.StepLength;
+
+        LAI.StepLength = i - PeriodBegin;
+
+        LA.SetLAi(LAI);
+        constructionTable.PushBack(LA);
     }
-
-    LAI.StepLength = i - PeriodBegin;
-
-    LA.SetLAi(LAI);
-    constructionTable.PushBack(LA);
 
     m_LAStages[CurrentStage].MacroItCount = LAsize() - m_LAStages[CurrentStage].LAIndex;
 

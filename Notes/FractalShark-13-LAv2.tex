@@ -890,8 +890,37 @@ Stage~0 generation can use one thread or multiple threads. The
 multithreaded path shares the initial span selection, finds compatible
 starting boundaries for worker ranges, and assembles contiguous,
 non-overlapping entry sequences before adding the terminal reference.
-Small workloads use the single-threaded path. Higher stages are built
-from the resulting stage~0 array by the same composition operation.
+Small workloads use the single-threaded path. For the selected worker
+ranges, a prefix sum of their row counts fixes each destination in both
+the row array and the construction minima. The builder resizes the two
+arrays once, copies disjoint ranges concurrently for large outputs, and
+joins the workers before appending the last row and terminal reference.
+
+\paragraph{Parallel composition of higher stages.}
+A high-period reference can leave millions of finer rows to compose.
+For method~1, the boundary decisions in \eqref{eq:period-detect-minmag}
+depend on reference magnitudes and lengths alone. After period selection,
+the multithreaded LA~v2 and LA~v3 builders can therefore determine the
+child spans first. Let $m$ be the running minimum and let $a$ and $u$
+denote the next child's starting reference norm and internal minimum.
+For $\tau=\code{PeriodDetectionThreshold2}$ the two relevant minima are
+\[
+  q=\min(a,m), \qquad m'=\min(q,u).
+\]
+The comparison $q<m\tau$ or reaching the target length in orbit updates
+closes the current row \emph{before} this child. The lookahead then uses
+$m'$ from the rejected combination. If a following child exists and its
+starting norm is at least $m'\tau$, the two children seed the new row
+together. Otherwise the first child alone seeds it.
+
+Each planned row stores its first child index and total update count.
+The next index, or the finer stage's row count at the end, supplies the
+exclusive upper bound. Workers split the child workload at whole-row
+boundaries and fold each span from left to right with \code{Composite}.
+The order of the rounded operations within each row is preserved.
+The online loop handles small stages, single-threaded construction and
+coefficient-dependent detection. The equivalence argument and its
+assumptions appear in \cref{subsec:reference-orbit-proof-la-table}.
 
 \paragraph{Descent, fallback, and rebasing.}
 Evaluation starts at the coarsest stage. A first-entry parameter gate

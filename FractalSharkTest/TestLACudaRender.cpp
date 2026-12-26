@@ -493,8 +493,72 @@ CompareNativeRenderers(unsigned view)
     ASSERT_TRUE(timings.good());
 }
 
+// An explicit opt-in keeps the high-period measurement out of normal render
+// regressions. The timed path includes table preparation and synchronized
+// readback. PNG output and count comparisons run after the timer stops.
+void
+ProfileView10()
+{
+    if (!BenchmarkRequested("FS_LA_VIEW10"))
+        return;
+    const auto &options = TestFramework::CurrentOptions();
+    ASSERT_FALSE(options.OutputDirectory.empty());
+    const auto directory = std::filesystem::absolute(options.OutputDirectory);
+    std::filesystem::create_directories(directory);
+    RenderDirectory scratch;
+    MPIRPrecision restore{HighPrecision::defaultPrecisionInBits()};
+    Fractal camera{LAStudy::Width, LAStudy::Height, nullptr, false, UINT64_MAX, true, GpuMode::Auto};
+    camera.GetRenderPool()->Drain();
+    ASSERT_FALSE(camera.GpuBypassed());
+    camera.SetResultsAutosave(AddPointOptions::DontSave);
+    camera.SetPerturbationAlg(RefOrbitCalc::PerturbationAlg::Auto);
+    camera.View(10, false);
+    camera.ResetDimensions(LAStudy::Width, LAStudy::Height, 1);
+    ASSERT_TRUE(camera.SetRenderAlgorithm(GetRenderAlgorithmTupleEntry(RenderAlgorithmEnum::AUTO)));
+    ASSERT_TRUE(camera.GetRenderAlgorithm() == RenderAlgorithmEnum::GpuHDRx32PerturbedLAv3);
+    ASSERT_TRUE(camera.GetIterType() == IterTypeEnum::Bits32);
+    ASSERT_EQ(camera.GetNumIterations<uint32_t>(), 2'147'483'646u);
+    std::ofstream log{directory / "view10-frame.txt"};
+    log << "mode prepareNs renderNs totalNs pixelMs generation entries period rows crc\n";
+    std::vector<uint64_t> expected;
+    size_t generation = 0;
+    const auto capture = [&](const char *mode) {
+        auto frame = CaptureNativeFrame(camera);
+        RefOrbitDetails details;
+        camera.GetSomeDetails(details);
+        ASSERT_TRUE(details.Generation && details.LASize && details.InternalPeriodMaybeZero);
+        ASSERT_EQ(frame.Counts.size(), size_t{LAStudy::Width} * LAStudy::Height);
+        const auto bytes = frame.Counts.size() * sizeof(uint64_t);
+        if (expected.empty()) {
+            generation = details.Generation;
+            expected = std::move(frame.Counts);
+            std::ofstream raw{directory / "view10-counts.bin", std::ios::binary};
+            raw.write(reinterpret_cast<const char *>(expected.data()), bytes);
+            raw.close();
+            ASSERT_TRUE(raw.good());
+        } else {
+            ASSERT_EQ(details.Generation, generation);
+            ASSERT_TRUE(expected == frame.Counts);
+        }
+        log << mode << ' ' << frame.PrepareNs << ' ' << frame.RenderNs << ' '
+            << frame.PrepareNs + frame.RenderNs << ' ' << camera.GetBenchmark().m_PerPixel.GetDeltaInMs()
+            << ' ' << generation << ' ' << details.UncompressedIters << ' '
+            << details.InternalPeriodMaybeZero << ' ' << details.LASize << ' '
+            << Crc64::ToHex(Crc64::Compute(expected.data(), bytes)) << std::endl;
+        ASSERT_TRUE(log.good());
+    };
+    camera.ClearPerturbationResults(RefOrbitCalc::PerturbationResultType::All);
+    capture("cold");
+    for (int i = 0; i < 3; ++i) {
+        camera.ClearPerturbationResults(RefOrbitCalc::PerturbationResultType::LAOnly);
+        capture("rebuild");
+    }
+    capture("resident");
+}
+
 // CUDA render fixtures use Release because the Debug GPU PNG encoder can fail in CUB scan.
 const bool registered = [] {
+    TestFramework::RegisterCase("CudaLA_ProfileView10", ProfileView10, true, "", true);
     TestFramework::RegisterCase("CudaLARender_Auto", CheckAutoRendering, true, "", true);
     TestFramework::RegisterCase(
         "CudaLARender_CachedHierarchy",
@@ -756,7 +820,7 @@ CaptureHostRows(const LAStudy::Panel<HDRFloat<double>, double> &panel,
     ASSERT_TRUE(output.good());
 }
 
-enum class PanelTask { Device, HostEvidence };
+enum class PanelTask { Device, HostEvidence, FullFrame };
 
 template <class M>
 void
@@ -764,10 +828,18 @@ CapturePanel(
     uint32_t view, uint32_t aa, const std::filesystem::path &directory, uint32_t budget, PanelTask task)
 {
     using T = HDRFloat<M>;
-    const bool replay = task == PanelTask::HostEvidence || BenchmarkRequested("FS_LA_REPLAY");
-    const bool raster = replay || BenchmarkRequested("FS_LA_RASTER");
-    const uint32_t width = replay ? 256 : view == 28 ? (raster ? 192 : 768) : (raster ? 128 : 1080);
-    const uint32_t height = replay ? 256 : view == 28 ? (raster ? 80 : 320) : (raster ? 128 : 1080);
+    const bool fullFrame = task == PanelTask::FullFrame;
+    const bool replay =
+        !fullFrame && (task == PanelTask::HostEvidence || BenchmarkRequested("FS_LA_REPLAY"));
+    const bool raster = fullFrame || replay || BenchmarkRequested("FS_LA_RASTER");
+    const uint32_t width = fullFrame    ? LAStudy::Width
+                           : replay     ? 256
+                           : view == 28 ? (raster ? 192 : 768)
+                                        : (raster ? 128 : 1080);
+    const uint32_t height = fullFrame    ? LAStudy::Height
+                            : replay     ? 256
+                            : view == 28 ? (raster ? 80 : 320)
+                                         : (raster ? 128 : 1080);
     MPIRPrecision restore(HighPrecision::defaultPrecisionInBits());
     Fractal fractal(width, height, nullptr, false, UINT64_MAX, true, GpuMode::Disabled);
     fractal.GetRenderPool()->Drain();
@@ -1488,6 +1560,19 @@ TEST(LAAccuracy_NativePairReplay)
         sample("escape", 32, [&](size_t i) { return a[i] != b[i] && std::max(a[i], b[i]) < limit; });
         sample("crossing", 4, [&](size_t i) { return a[i] != b[i] && std::max(a[i], b[i]) == limit; });
     }
+}
+
+// Compare the existing traversal policies on the full Auto workload.
+// Device-event timings here exclude upload and readback. The separate
+// ProfileView10 fixture measures the complete native frame.
+TEST(CudaLA_Panel10)
+{
+    if (!BenchmarkRequested("FS_LA_VIEW10"))
+        return;
+    const auto directory = std::filesystem::path{TestFramework::CurrentOptions().OutputDirectory};
+    ASSERT_TRUE(!directory.empty());
+    std::filesystem::create_directories(directory);
+    CapturePanel<float>(10, 1, directory, 0, PanelTask::FullFrame);
 }
 
 TEST(CudaLA_Panel5) { CapturePanels(5, 1); }

@@ -23,6 +23,7 @@ import FractalSharkProofs.ReferenceOrbit.LAv3SIMTChecks
 import FractalSharkProofs.ReferenceOrbit.LAv3GroupingChecks
 import FractalSharkProofs.ReferenceOrbit.LAv3SchedulingChecks
 import FractalSharkProofs.ReferenceOrbit.LAv3ConstructionChecks
+import FractalSharkProofs.ReferenceOrbit.LAParallelChecks
 import FractalSharkProofs.ReferenceOrbit.LAv3PipelineChecks
 import FractalSharkProofs.ReferenceOrbit.LAv3AutoChecks
 import FractalSharkProofs.ReferenceOrbit.LAv3DecisionChecks

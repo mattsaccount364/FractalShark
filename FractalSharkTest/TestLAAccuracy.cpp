@@ -26,6 +26,7 @@
 #include <sstream>
 #include <string>
 #include <string_view>
+#include <thread>
 #include <type_traits>
 #include <utility>
 #include <vector>
@@ -2205,6 +2206,76 @@ TEST(LAAccuracy_CompressedTail)
     ASSERT_EQ(tail32, tail64);
     report.close();
     ASSERT_TRUE(report.good());
+}
+
+// Time the same uncompressed HDR source as Auto, without paired conversion.
+// Keep the high-period case separate from StudyHost's fixed control matrix.
+TEST(LAAccuracy_ProfileView10)
+{
+    if (Platform::EnvironmentVariable("FS_LA_VIEW10") != "1")
+        return;
+    const auto directory = StudyDirectory();
+    MPIRPrecision restore{HighPrecision::defaultPrecisionInBits()};
+    Fractal camera{WidthPixels, HeightPixels, nullptr, false, UINT64_MAX, true, GpuMode::Disabled};
+    SetCamera(camera, 10);
+    RefOrbitCalc calculator{camera, UINT64_MAX};
+    const auto *orbit = Reference<uint32_t, float, PerturbExtras::Disable>(calculator, camera.GetPtz());
+    ASSERT_TRUE(orbit->GetPeriodMaybeZero() > 0);
+    std::ofstream workers{directory / "view10-workers.txt"};
+    workers << "version worker startNs finishNs boundaryWaitNs rows launchedNs joinedNs\n";
+    std::ofstream timing{directory / "view10-host.txt"};
+    timing << "version parallel trial entries period stages rows stageZeroNs mergeNs ranges copied "
+              "higherNs atNs totalNs verificationNs planningNs plannedStages peakStageWorkers\n";
+    const auto run = [&](bool newest, bool parallel, int trials) {
+        auto settings = camera.GetLAParameters();
+        if (newest)
+            settings = FractalShark::LAv3::ConstructionParameters(settings);
+        if (!parallel)
+            settings.SetThreading(LAParameters::LAThreadingAlgorithm::SingleThreaded);
+        std::vector<uint64_t> expected;
+        for (int trial = -1; trial < trials; ++trial) {
+            LAConstructionStudy study{};
+            LAReference<uint32_t, HDRFloat<float>, float, PerturbExtras::Disable> table{
+                settings, newest, AddPointOptions::DontSave, L"", L""};
+            // The diagnostic merge checks copied ranges. Exclude this run
+            // when comparing wall times with and without the optimization.
+            if (trial < 0)
+                table.ObserveConstruction(&study);
+            const auto start = std::chrono::steady_clock::now();
+            table.GenerateApproximationData(*orbit, orbit->GetMaxRadius(), false);
+            const auto elapsed = std::chrono::steady_clock::now() - start;
+            ASSERT_TRUE(study.Identical && table.ValidateTables() && table.IsValid());
+            timing << (newest ? 3 : 2) << ' ' << parallel << ' ' << trial << ' '
+                   << orbit->GetCountOrbitEntries() << ' ' << orbit->GetPeriodMaybeZero() << ' '
+                   << table.GetLAStageCount() << ' ' << table.GetLAs().GetSize() << ' '
+                   << study.StageZero << ' ' << study.Merge << ' ' << study.Ranges << ' '
+                   << study.CopiedRows << ' ' << study.Composition << ' ' << study.Transform << ' '
+                   << std::chrono::duration_cast<std::chrono::nanoseconds>(elapsed).count() << ' '
+                   << study.Verification << ' ' << study.Planning << ' ' << study.ParallelStages << ' '
+                   << study.PeakStageWorkers << std::endl;
+            ASSERT_TRUE(timing.good());
+            if (trial < 0) {
+                for (size_t k = 0; k < study.Workers.size(); ++k) {
+                    const auto &worker = study.Workers[k];
+                    workers << (newest ? 3 : 2) << ' ' << k << ' ' << worker.Begin << ' ' << worker.End
+                            << ' ' << worker.BoundaryWait << ' ' << worker.Rows << ' ' << study.Launched
+                            << ' ' << study.Joined << '\n';
+                }
+                ASSERT_TRUE(workers.good());
+                if (parallel && std::thread::hardware_concurrency() > 1) {
+                    ASSERT_TRUE(study.Ranges > 0 && study.PeakStageWorkers > 1);
+                }
+                expected = TableWords(table);
+                const auto name = std::string{newest ? "v3" : "v2"} + (parallel ? "-mt" : "-st");
+                RecordTable(directory, name, table, expected);
+            } else {
+                ASSERT_TRUE(expected == TableWords(table));
+            }
+        }
+    };
+    run(true, true, 7);
+    run(true, false, 2);
+    run(false, true, 3);
 }
 
 TEST(LAAccuracy_HostBuild)

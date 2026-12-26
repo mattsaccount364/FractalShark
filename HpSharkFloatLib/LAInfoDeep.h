@@ -311,6 +311,38 @@ public:
         : LAInfoDeep<IterType, Float, SubType, PExtras>{row}, m_Construction{construction}
     {
     }
+    // Method 1 needs no coefficients to decide a boundary. The test uses the
+    // right child's reference, while the minimum used by the next test also
+    // includes its interior. Preserve operand order even on equal magnitudes.
+    CUDA_CRAP static bool
+    DetectMinimum(const LAParametersRuntime<Float> &parameters, Float minimum, Float magnitude)
+    {
+        const Float limit = minimum * parameters.m_PeriodDetectionThreshold2;
+        if constexpr (IsHDR) {
+            return magnitude.compareToBothPositive(limit) < 0;
+        } else {
+            return magnitude < limit;
+        }
+    }
+
+    CUDA_CRAP static bool
+    CompositeMinimum(const LAParametersRuntime<Float> &parameters,
+                     Float minimum,
+                     Float magnitude,
+                     Float childMinimum,
+                     Float &combined)
+    {
+        Float candidate;
+        if constexpr (IsHDR) {
+            candidate = Float::minBothPositiveReduced(magnitude, minimum);
+            combined = Float::minBothPositiveReduced(candidate, childMinimum);
+        } else {
+            candidate = std::min(magnitude, minimum);
+            combined = std::min(candidate, childMinimum);
+        }
+        return DetectMinimum(parameters, minimum, candidate);
+    }
+
     CUDA_CRAP bool DetectPeriod(const LAParametersRuntime<Float> &parameters, HDRFloatComplex z);
     CUDA_CRAP bool Step(const LAParametersRuntime<Float> &parameters,
                         LAConstructionEntry &out,
@@ -345,13 +377,7 @@ LAConstructionEntry<IterType, Float, SubType, PExtras>::DetectPeriod(
     const LAParametersRuntime<Float> &parameters, HDRFloatComplex z)
 {
     if (parameters.m_DetectionMethod == 1) {
-        if constexpr (IsHDR) {
-
-            return z.chebychevNorm().compareToBothPositive(m_Construction.MinMag *
-                                                           parameters.m_PeriodDetectionThreshold2) < 0;
-        } else {
-            return z.chebychevNorm() < (m_Construction.MinMag * parameters.m_PeriodDetectionThreshold2);
-        }
+        return DetectMinimum(parameters, m_Construction.MinMag, z.chebychevNorm());
     } else {
 
         if constexpr (IsHDR) {
@@ -497,16 +523,11 @@ LAConstructionEntry<IterType, Float, SubType, PExtras>::Composite(
     out.Ref = this->Ref;
 
     if (parameters.m_DetectionMethod == 1) {
-        if constexpr (IsHDR) {
-            temp = HDRFloat::minBothPositiveReduced(ChebyMagz, m_Construction.MinMag);
-            out.m_Construction.MinMag = HDRFloat::minBothPositiveReduced(temp, la.m_Construction.MinMag);
-            return temp.compareToBothPositive(m_Construction.MinMag *
-                                              parameters.m_PeriodDetectionThreshold2) < 0;
-        } else {
-            temp = std::min(ChebyMagz, m_Construction.MinMag);
-            out.m_Construction.MinMag = std::min(temp, la.m_Construction.MinMag);
-            return temp < (m_Construction.MinMag * parameters.m_PeriodDetectionThreshold2);
-        }
+        return CompositeMinimum(parameters,
+                                m_Construction.MinMag,
+                                ChebyMagz,
+                                la.m_Construction.MinMag,
+                                out.m_Construction.MinMag);
     } else {
         if constexpr (IsHDR) {
             return temp.compareToBothPositive(this->LAThreshold *

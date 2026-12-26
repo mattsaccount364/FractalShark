@@ -142,9 +142,68 @@ def check (root : FilePath) (la : Bool) : IO Unit := do
       if change < -200 && max early late < -200 then losses := losses+1
   IO.println s!"repeated five percent wins {repeated}, repeated losses above two percent {losses}"
 
+-- The high-period LA v2 capture alone can exceed 3 GiB. Compare chunks
+-- and check lengths independently so matching truncated files cannot pass.
+private def identical (a b : FilePath) (size : Nat) : IO Unit := do
+  let left ← IO.FS.Handle.mk a .read
+  let right ← IO.FS.Handle.mk b .read
+  let mut offset := 0
+  repeat
+    let x ← left.read (1024 * 1024)
+    let y ← right.read (1024 * 1024)
+    ensure (x == y) s!"{a} differs from {b} in chunk starting at {offset}"
+    if x.size == 0 then break
+    offset := offset + x.size
+  ensure (offset == size) s!"{a} expected {size} bytes, got {offset}"
+
+private def frameRows (dir : FilePath) : IO Nat := do
+  let frames ← read (dir / "view10-frame.txt")
+    "mode prepareNs renderNs totalNs pixelMs generation entries period rows crc"
+  let modes := #["cold", "rebuild", "rebuild", "rebuild", "resident"]
+  ensure (frames.size == modes.size) "incomplete View 10 capture"
+  let mut times := #[]
+  for i in [:frames.size] do
+    let row := frames[i]!
+    ensure (row.size == 10 && row[0]! == modes[i]! &&
+      row.extract 5 10 == frames[0]!.extract 5 10) "changed reference, table size or CRC"
+    let total ← nat row[3]!
+    ensure (total == (← nat row[1]!) + (← nat row[2]!)) "invalid frame timing"
+    if row[0]! == "rebuild" then times := times.push (total : ℚ)
+  IO.println s!"{dir} median rebuild through readback {⌊median times/1000⌋} us"
+  nat (frames[0]!)[8]!
+
+def view10 (oldHost newHost oldFrame newFrame : FilePath) : IO Unit := do
+  let rows ← frameRows oldFrame
+  ensure (rows > 0 && rows == (← frameRows newFrame)) "changed frame table size"
+  for name in ["v3-mt", "v3-st", "v2-mt"] do
+    let metadata ← IO.FS.readBinFile (oldHost / (name ++ ".metadata"))
+    ensure (metadata.size > 0 && metadata ==
+      (← IO.FS.readBinFile (newHost / (name ++ ".metadata")))) s!"changed {name} metadata"
+    let file := name ++ ".fields"
+    let header ← (← IO.FS.Handle.mk (oldHost / file) .read).read 16
+    ensure (header.size == 16) "missing table header"
+    -- TableWords emits little-endian 64-bit stage and row counts, then
+    -- four words per stage and eighteen words per row including sentinels.
+    let word := fun (offset : Nat) => (List.range 8).foldr
+      (fun i n => 256*n + header[offset+i]!.toNat) 0
+    let stages := word 0
+    let count := word 8
+    ensure (stages > 0 && count > stages && (name != "v3-mt" || count == rows)) "invalid shape"
+    let bytes := 8 * (2 + 4*stages + 18*count)
+    identical (oldHost / file) (newHost / file) bytes
+    -- The threading flag differs in metadata. All numerical fields must
+    -- also match the single-threaded online control for this reference.
+    if name == "v3-mt" then
+      identical (newHost / file) (newHost / "v3-st.fields") bytes
+    IO.println s!"{name} identical {stages} stages and {count} rows"
+  identical (oldFrame / "view10-counts.bin") (newFrame / "view10-counts.bin") (8 * 3840 * 2160)
+  IO.println "All 3840 x 2160 pixel counts match"
+
 end StudyHost
 
 def main (args : List String) : IO Unit := do
+  if let ["view10", a, b, c, d] := args then
+    return ← StudyHost.view10 a b c d
   let mode :: dirs := args | throw (IO.userError "expected roots or tables and capture directories")
   StudyHost.ensure (!dirs.isEmpty && (mode == "roots" || mode == "tables")) "invalid arguments"
   for dir in dirs do StudyHost.check dir (mode == "tables")

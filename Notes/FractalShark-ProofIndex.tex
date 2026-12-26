@@ -1614,6 +1614,12 @@ executable entry points.
   scalar decision and common handoff.
 
 \item[Construction and full frame cost.]
+  \code{LAParallel} proves \code{replay\_append}, \code{planned\_eq\_online},
+  \code{scan\_indexed}, \code{writes\_eq}, \code{scatter} and
+  \code{same\_result} for the shared
+  LA~v2 and LA~v3 builder. The minimum detector, immutable child ranges,
+  ordered arithmetic and publication assumptions are described in
+  \cref{subsec:reference-orbit-proof-la-table}.
   Under \code{LAv3},
   \code{BuilderVariants} proves \code{same}, \code{replay}, \code{sample},
   \code{stateful}, \code{once}, \code{transform}, \code{gate}, \code{reads} and

@@ -29,7 +29,9 @@ EvaluateCriticalOrbitAndDerivs(NRInnerLoopBackend backend,
                                void *progressCtx)
 {
     HpShark::RefinementWorkspace workspace;
-    return EvaluateCriticalOrbitAndDerivs(workspace,
+    Platform::TaskWorkers workers;
+    return EvaluateCriticalOrbitAndDerivs(workers,
+                                          workspace,
                                           backend,
                                           c,
                                           period,
@@ -45,7 +47,8 @@ EvaluateCriticalOrbitAndDerivs(NRInnerLoopBackend backend,
 }
 
 uint64_t
-EvaluateCriticalOrbitAndDerivs(HpShark::RefinementWorkspace &workspace,
+EvaluateCriticalOrbitAndDerivs(Platform::TaskWorkers &workers,
+                               HpShark::RefinementWorkspace &workspace,
                                NRInnerLoopBackend backend,
                                const mpf_complex &c,
                                uint64_t period,
@@ -124,8 +127,18 @@ EvaluateCriticalOrbitAndDerivs(HpShark::RefinementWorkspace &workspace,
         } break;
 
         case NRInnerLoopBackend::CpuMT:
-            completed = EvaluateCriticalOrbitAndDerivsMT(
-                c, period, z, dzdc, d2r, d2i, derivPrec, coordPrec, startIter, onProgress, progressCtx);
+            completed = EvaluateCriticalOrbitAndDerivsMT(workers,
+                                                         c,
+                                                         period,
+                                                         z,
+                                                         dzdc,
+                                                         d2r,
+                                                         d2i,
+                                                         derivPrec,
+                                                         coordPrec,
+                                                         startIter,
+                                                         onProgress,
+                                                         progressCtx);
             break;
 
         case NRInnerLoopBackend::CpuST:

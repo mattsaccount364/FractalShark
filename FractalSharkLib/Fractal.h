@@ -1,5 +1,7 @@
 #pragma once
 
+#include "TaskWorkers.h"
+
 //
 // Search for TODO
 //
@@ -523,6 +525,9 @@ private:
     GpuDiagnostics m_GpuDiagnostics;
 
     // Member Variables
+    // Keep the thread identities across frames, even when LA/BLA data is replaced.
+    Platform::TaskWorkers m_CpuPixelWorkers;
+    Platform::TaskWorkers m_BlaWorkers;
     RefOrbitCalc m_RefOrbit;
     Formula::MpirRefOrbitCalc m_FormulaRefOrbit;
     std::string m_FormulaDetails; // copied into the frame under the calculation lock

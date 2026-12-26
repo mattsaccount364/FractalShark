@@ -222,22 +222,23 @@ requires Introspection::TestPExtras<PExtras>::value
 
 template <typename IterType, class T, PerturbExtras PExtras>
 std::unique_ptr<PerturbationResults<IterType, T, PExtras>>
-PerturbationResults<IterType, T, PExtras>::CopyPerturbationResults(AddPointOptions addPointOptions,
-                                                                   size_t new_generation_number)
+PerturbationResults<IterType, T, PExtras>::CopyPerturbationResults(Platform::TaskWorkers &team,
+                                                                   AddPointOptions addPointOptions,
+                                                                   size_t newGenerationNumber)
 requires Introspection::TestPExtras<PExtras>::value
 {
 
-    auto new_ptr = std::make_unique<PerturbationResults<IterType, T, PExtras>>(addPointOptions,
-                                                                               new_generation_number);
-    new_ptr->template CopyPerturbationResults<true, T, PExtras>(*this);
-    return new_ptr;
+    auto newPtr = std::make_unique<PerturbationResults<IterType, T, PExtras>>(addPointOptions,
+                                                                              newGenerationNumber);
+    newPtr->template CopyPerturbationResults<true, T, PExtras>(team, *this);
+    return newPtr;
 }
 
 template <typename IterType, class T, PerturbExtras PExtras>
 template <bool IncludeLA, class Other, PerturbExtras PExtrasOther>
 void
 PerturbationResults<IterType, T, PExtras>::CopyFullOrbitVector(
-    const PerturbationResults<IterType, Other, PExtrasOther> &other)
+    Platform::TaskWorkers &team, const PerturbationResults<IterType, Other, PExtrasOther> &other)
 {
 
     m_FullOrbit.MutableResize(other.m_FullOrbit.GetSize());
@@ -254,7 +255,8 @@ PerturbationResults<IterType, T, PExtras>::CopyFullOrbitVector(
     auto numElementsPerThread = other.m_FullOrbit.GetSize() / numThreads;
 
     auto oneThread = [&](size_t start, size_t end) {
-        FractalShark::Platform::SetCurrentThreadName(L"PerturbationResults::CopyFullOrbitVector");
+        if (numThreads > 1)
+            FractalShark::Platform::SetCurrentThreadName(L"PerturbationResults::CopyFullOrbitVector");
         for (size_t i = start; i < end; i++) {
             if constexpr (PExtras == PerturbExtras::Bad) {
                 m_FullOrbit[i] = GPUReferenceIter<T, PExtras>{
@@ -270,28 +272,23 @@ PerturbationResults<IterType, T, PExtras>::CopyFullOrbitVector(
         }
     };
 
-    std::vector<std::thread> threads;
-    for (size_t i = 0; i < numThreads; i++) {
-        size_t start = i * numElementsPerThread;
-        size_t end = (i + 1) * numElementsPerThread;
-
-        if (i == numThreads - 1) {
-            end = other.m_FullOrbit.GetSize();
-        }
-
-        threads.push_back(std::thread(oneThread, start, end));
+    if (numThreads == 1) {
+        oneThread(0, other.m_FullOrbit.GetSize());
+        return;
     }
-
-    for (auto &thread : threads) {
-        thread.join();
-    }
+    team.Run(numThreads, [&](size_t i) {
+        const size_t start = i * numElementsPerThread;
+        const size_t end =
+            i + 1 == numThreads ? other.m_FullOrbit.GetSize() : start + numElementsPerThread;
+        oneThread(start, end);
+    });
 }
 
 template <typename IterType, class T, PerturbExtras PExtras>
 template <bool IncludeLA, class Other, PerturbExtras PExtrasOther>
 void
 PerturbationResults<IterType, T, PExtras>::CopyPerturbationResults(
-    const PerturbationResults<IterType, Other, PExtrasOther> &other)
+    Platform::TaskWorkers &team, const PerturbationResults<IterType, Other, PExtrasOther> &other)
 requires Introspection::TestPExtras<PExtras>::value
 {
 
@@ -331,7 +328,7 @@ requires Introspection::TestPExtras<PExtras>::value
     m_ReuseIndices = {};
     m_ReuseAllocations = nullptr;
 
-    CopyFullOrbitVector<IncludeLA, Other, PExtrasOther>(other);
+    CopyFullOrbitVector<IncludeLA, Other, PExtrasOther>(team, other);
 
     m_BenchmarkOrbit = other.m_BenchmarkOrbit;
 
@@ -344,7 +341,7 @@ requires Introspection::TestPExtras<PExtras>::value
                 GetRefOrbitOptions(),
                 GenFilename(GrowableVectorTypes::LAInfoDeep),
                 GenFilename(GrowableVectorTypes::LAStageInfo));
-            m_LaReference->CopyLAReference(*other.GetLaReference());
+            m_LaReference->CopyLAReference(team, *other.GetLaReference());
         }
     }
 }
@@ -353,18 +350,21 @@ requires Introspection::TestPExtras<PExtras>::value
 #define InstantiateCopyPerturbationResultsLA(T, OtherT, PExtras, PExtrasOther)                          \
     template void                                                                                       \
     PerturbationResults<uint32_t, T, PExtras>::CopyPerturbationResults<true, OtherT, PExtrasOther>(     \
+        Platform::TaskWorkers & team,                                                                   \
         const PerturbationResults<uint32_t, OtherT, PExtrasOther> &other);                              \
     template void                                                                                       \
     PerturbationResults<uint64_t, T, PExtras>::CopyPerturbationResults<true, OtherT, PExtrasOther>(     \
+        Platform::TaskWorkers & team,                                                                   \
         const PerturbationResults<uint64_t, OtherT, PExtrasOther> &other);
 
 #define InstantiateCopyPerturbationResultsNoLA(T, OtherT, PExtras, PExtrasOther)                        \
     template void                                                                                       \
     PerturbationResults<uint32_t, T, PExtras>::CopyPerturbationResults<false, OtherT, PExtrasOther>(    \
+        Platform::TaskWorkers & team,                                                                   \
         const PerturbationResults<uint32_t, OtherT, PExtrasOther> &other);                              \
     template void                                                                                       \
     PerturbationResults<uint64_t, T, PExtras>::CopyPerturbationResults<false, OtherT, PExtrasOther>(    \
-        const PerturbationResults<uint64_t, OtherT, PExtrasOther> &other)
+        Platform::TaskWorkers & team, const PerturbationResults<uint64_t, OtherT, PExtrasOther> &other)
 
 #define InstantiateCopyPerturbationResults(T, OtherT, PExtras, PExtrasOther)                            \
     InstantiateCopyPerturbationResultsLA(T, OtherT, PExtras, PExtrasOther);                             \

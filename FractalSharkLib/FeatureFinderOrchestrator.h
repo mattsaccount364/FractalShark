@@ -1,5 +1,7 @@
 #pragma once
 
+#include "TaskWorkers.h"
+
 #include "FeatureFinderMode.h"
 #include "HighPrecision.h"
 
@@ -79,6 +81,8 @@ private:
     void TryFindPeriodicPointSearch(size_t scrnX, size_t scrnY, FeatureFinderMode mode);
 
     Fractal &m_Fractal;
+    // Scans and checkpoint resumes can replace the typed finder between refinements.
+    Platform::TaskWorkers m_NewtonWorkers;
     std::vector<std::unique_ptr<FeatureSummary>> m_FeatureSummaries;
     NRInnerLoopBackend m_NRInnerLoopBackend = NRInnerLoopBackend::Auto;
 };

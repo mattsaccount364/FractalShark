@@ -670,6 +670,36 @@ compute-stream synchronization points order iteration and extraction.
 The caller cannot use this interval to process further input, which
 limits the value of the direct path for interactive navigation.
 
+\subsection{Lifetime of CPU Compute Workers}
+\label{subsec:compute-worker-lifetime}
+
+A movie can replace the reference orbit or rebuild the approximation
+table on successive frames. Recreating the same arithmetic threads on
+each frame adds work even when the partitions have identical sizes.
+The CPU subsystems use separate \code{TaskWorkers} groups to retain the
+threads that carry out these partitions. The render pool continues to
+own frame scheduling.
+
+\code{Fractal} owns one group for CPU pixel rows and another for BLA
+construction. Each BLA level finishes before its parent level reads it.
+\code{RefOrbitCalc} owns separate groups for LA construction, orbit and
+table copies, MT3, and MT9 (\cref{subsec:ref-orbit-mt}). The feature
+finder orchestrator owns the Newton multiplication workers
+(\cref{subsec:ff-threading}). Each group grows to the largest number
+of roles requested by its owner. Separate groups can retain more idle
+threads, but a change of task in one subsystem leaves the other
+subsystems asleep.
+
+One caller at a time assigns an operation directly to a group.
+For a request of $n$ workers, the caller first ensures that all $n$
+threads exist. It then signals the wake semaphore of each of the first
+$n$ workers. Each worker runs its indexed operation and signals its
+completion semaphore. The caller waits for all $n$ completions before
+releasing borrowed data or propagating a worker exception. For an
+arithmetic loop the caller first requests a stop, including during
+exception unwinding. Idle workers block, and the owner wakes and joins
+them at destruction. No group stores a queue of future operations.
+
 \subsection{MPIR Allocator Lifecycle}
 \label{subsec:mpir-allocator-lifecycle}
 
@@ -678,11 +708,14 @@ triple installed via \code{mp\_set\_memory\_functions}.  Two custom allocators
 are used to reduce allocation overhead during reference-orbit computation:
 
 \begin{itemize}
-  \item \textbf{\code{MPIRBoundedAllocator}} --- four $1\,\mathrm{MB}$
-        stack-like blocks per thread (thread-local storage).  Allocation advances
-        downward, and each release decrements a per-block counter.  Used for short-lived
-        temporaries in \code{CalcCpuHDR} and single-threaded reference-orbit
-        paths.
+  \item \textbf{\code{MPIRBoundedAllocator}} --- four $1\,\mathrm{MiB}$
+        stack-like blocks. A thread obtains the arena on its first
+        bounded operation and retains it until thread exit. Each new binding
+        resets the blocks and counters. Allocation advances downward, and
+        each release decrements a per-block counter. Threads used only for
+        LA construction or ordinary pixel arithmetic have no such arena.
+        The original heap allocator handles an unavailable arena or a
+        request larger than a block.
   \item \textbf{\code{MPIRBumpAllocator}} --- backed by
         \code{GrowableVector<uint8\_t>}, grows dynamically.  Freed memory is
         recycled via a small LIFO cache.  Used for \code{SaveForReuse} orbit

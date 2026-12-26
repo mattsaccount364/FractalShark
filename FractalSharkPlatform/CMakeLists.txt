@@ -2,6 +2,8 @@ add_library(FractalSharkPlatform STATIC)
 
 target_sources(FractalSharkPlatform PRIVATE
     Common/ConsoleLog.cpp
+    Common/TaskWorkers.cpp
+    Common/TaskWorkers.h
     Common/MoviePlatform.cpp
 )
 

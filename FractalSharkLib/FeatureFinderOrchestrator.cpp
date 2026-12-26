@@ -168,7 +168,7 @@ FeatureFinderOrchestrator::TryFindPeriodicPointSearch(size_t scrnX, size_t scrnY
     ScopedBenchmarkStopper stopper(m_Fractal.m_BenchmarkData.m_FeatureFinder);
     using SubType = typename TemplateHelpers<IterType, T, PExtras>::SubType;
 
-    auto featureFinder = std::make_unique<FeatureFinder<IterType, T, PExtras>>();
+    auto featureFinder = std::make_unique<FeatureFinder<IterType, T, PExtras>>(m_NewtonWorkers);
     if (m_Fractal.GetStopCalculating())
         return;
     // Publish all positions together. A cancelled search must not replace
@@ -290,7 +290,7 @@ FeatureFinderOrchestrator::ZoomToFoundFeature(FeatureSummary &feature,
         using IterType = uint64_t;
         constexpr PerturbExtras PExtras = PerturbExtras::Disable;
 
-        auto featureFinder = std::make_unique<FeatureFinder<IterType, T, PExtras>>();
+        auto featureFinder = std::make_unique<FeatureFinder<IterType, T, PExtras>>(m_NewtonWorkers);
 
         if (!featureFinder->RefinePeriodicPoint_HighPrecision(
                 feature, m_NRInnerLoopBackend, !m_Fractal.GpuBypassed(), checkpointSavePolicy)) {

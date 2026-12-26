@@ -2319,11 +2319,9 @@ Fractal::CalcCpuPerturbationFractal(CalcContext &ctx)
     double centerX = (double)(results->GetHiX() - minX);
     double centerY = (double)(results->GetHiY() - maxY);
 
-    static const size_t numThreads = std::thread::hardware_concurrency();
+    static const size_t numThreads = std::max<size_t>(1, std::thread::hardware_concurrency());
     std::deque<std::atomic_uint64_t> atomics;
-    std::vector<std::thread> threads;
     atomics.resize(ctx.ItersMemory.m_Height);
-    threads.reserve(numThreads);
 
     //
     // From
@@ -2455,13 +2453,7 @@ Fractal::CalcCpuPerturbationFractal(CalcContext &ctx)
     if (!ctx.Export)
         m_BenchmarkData.m_PerPixel.StartTimer();
 
-    for (size_t curThread = 0; curThread < numThreads; curThread++) {
-        threads.emplace_back(oneThread);
-    }
-
-    for (size_t curThread = 0; curThread < threads.size(); curThread++) {
-        threads[curThread].join();
-    }
+    m_CpuPixelWorkers.Run(numThreads, [&](size_t) { oneThread(); });
 }
 
 //////////////////////////////////////////////////////////////////////////////
@@ -2488,8 +2480,10 @@ Fractal::CalcCpuHDR(CalcContext &ctx)
     if constexpr (usesHighPrecision) {
         boundedAllocator = std::make_unique<MPIRBoundedAllocator>();
         boundedAllocator->InitScopedAllocators();
-        boundedAllocator->InitTls();
     }
+    constexpr auto tlsMode =
+        usesHighPrecision ? MpirTlsScope::Mode::Bounded : MpirTlsScope::Mode::Disabled;
+    MpirTlsScope callerTls(tlsMode);
 
     {
         // Scoped block: all T locals must be destroyed before
@@ -2498,11 +2492,9 @@ Fractal::CalcCpuHDR(CalcContext &ctx)
         const T dx = T((maxX - minX) / HighPrecision{ctx.ItersMemory.m_Width});
         const T dy = T((maxY - minY) / HighPrecision{ctx.ItersMemory.m_Height});
 
-        const size_t numThreads = std::thread::hardware_concurrency();
+        const size_t numThreads = std::max<size_t>(1, std::thread::hardware_concurrency());
         std::deque<std::atomic_uint64_t> atomics;
-        std::vector<std::thread> threads;
         atomics.resize(ctx.ItersMemory.m_Height);
-        threads.reserve(numThreads);
 
         const T bailoutSquared{PixelBailoutSquared};
         const T Two{2};
@@ -2510,9 +2502,7 @@ Fractal::CalcCpuHDR(CalcContext &ctx)
         auto oneThread = [&]() {
             FractalShark::Platform::SetCurrentThreadName(L"CalcCpuHDR thread");
 
-            if constexpr (usesHighPrecision) {
-                MPIRBoundedAllocator::InitTls();
-            }
+            MpirTlsScope workerTls(tlsMode);
 
             for (size_t y = 0; y < ctx.ItersMemory.m_Height; y++) {
                 if (atomics[y] != 0) {
@@ -2565,27 +2555,12 @@ Fractal::CalcCpuHDR(CalcContext &ctx)
                     ctx.ItersMemory.GetItersArray<IterType>()[y][x] = static_cast<IterType>(i);
                 }
             }
-
-            if constexpr (usesHighPrecision) {
-                MPIRBoundedAllocator::ShutdownTls();
-            }
         };
 
         if (!ctx.Export)
             m_BenchmarkData.m_PerPixel.StartTimer();
 
-        for (size_t curThread = 0; curThread < numThreads; curThread++) {
-            threads.emplace_back(oneThread);
-        }
-
-        for (size_t curThread = 0; curThread < threads.size(); curThread++) {
-            threads[curThread].join();
-        }
-    }
-
-    if constexpr (usesHighPrecision) {
-        MPIRBoundedAllocator::ShutdownTls();
-        // ~MPIRBoundedAllocator restores mp_set_memory_functions
+        m_CpuPixelWorkers.Run(numThreads, [&](size_t) { oneThread(); });
     }
 }
 
@@ -2614,7 +2589,7 @@ Fractal::CalcCpuPerturbationFractalBLA(CalcContext &ctx)
         throw FractalSharkSeriousException("BLA requires a reference successor");
 
     BLAS<IterType, T> blas(*results);
-    blas.Init((IterType)results->GetCountOrbitEntries(), results->GetMaxRadius());
+    blas.Init(m_BlaWorkers, (IterType)results->GetCountOrbitEntries(), results->GetMaxRadius());
     auto *proofTrace = FractalShark::ScopedCpuRenderTrace::Get();
     if (proofTrace != nullptr) {
         CaptureCpuReference(*proofTrace,
@@ -2635,11 +2610,9 @@ Fractal::CalcCpuPerturbationFractalBLA(CalcContext &ctx)
     T centerY = (T)(results->GetHiY() - maxY);
     HdrReduce(centerY);
 
-    const size_t numThreads = std::thread::hardware_concurrency();
+    const size_t numThreads = std::max<size_t>(1, std::thread::hardware_concurrency());
     std::deque<std::atomic_uint64_t> atomics;
-    std::vector<std::thread> threads;
     atomics.resize(ctx.ItersMemory.m_Height);
-    threads.reserve(numThreads);
 
     auto oneThread = [&]<bool Capture>() {
         FractalShark::Platform::SetCurrentThreadName(L"CalcCpuPerturbationFractalBLA thread");
@@ -2811,17 +2784,12 @@ Fractal::CalcCpuPerturbationFractalBLA(CalcContext &ctx)
     if (!ctx.Export)
         m_BenchmarkData.m_PerPixel.StartTimer();
 
-    for (size_t curThread = 0; curThread < numThreads; curThread++) {
-        if (proofTrace != nullptr) {
-            threads.emplace_back([&] { oneThread.template operator()<true>(); });
-        } else {
-            threads.emplace_back([&] { oneThread.template operator()<false>(); });
-        }
-    }
-
-    for (auto &thread : threads) {
-        thread.join();
-    }
+    m_CpuPixelWorkers.Run(numThreads, [&](size_t) {
+        if (proofTrace != nullptr)
+            oneThread.template operator()<true>();
+        else
+            oneThread.template operator()<false>();
+    });
 }
 
 template <typename IterType, class SubType, PerturbExtras PExtras>
@@ -2875,11 +2843,9 @@ Fractal::CalcCpuPerturbationFractalLAV2(CalcContext &ctx)
     T centerY = (T)(results->GetHiY() - maxY);
     HdrReduce(centerY);
 
-    const size_t numThreads = std::thread::hardware_concurrency();
+    const size_t numThreads = std::max<size_t>(1, std::thread::hardware_concurrency());
     std::deque<std::atomic_uint64_t> atomics;
-    std::vector<std::thread> threads;
     atomics.resize(ctx.ItersMemory.m_Height);
-    threads.reserve(numThreads);
 
     auto oneThread = [&]<bool Capture>() {
         FractalShark::Platform::SetCurrentThreadName(L"CalcCpuPerturbationFractalLAV2 thread");
@@ -3007,17 +2973,12 @@ Fractal::CalcCpuPerturbationFractalLAV2(CalcContext &ctx)
     if (!ctx.Export)
         m_BenchmarkData.m_PerPixel.StartTimer();
 
-    for (size_t curThread = 0; curThread < numThreads; curThread++) {
-        if (proofTrace != nullptr) {
-            threads.emplace_back([&] { oneThread.template operator()<true>(); });
-        } else {
-            threads.emplace_back([&] { oneThread.template operator()<false>(); });
-        }
-    }
-
-    for (size_t curThread = 0; curThread < threads.size(); curThread++) {
-        threads[curThread].join();
-    }
+    m_CpuPixelWorkers.Run(numThreads, [&](size_t) {
+        if (proofTrace != nullptr)
+            oneThread.template operator()<true>();
+        else
+            oneThread.template operator()<false>();
+    });
 }
 
 template <typename IterType, class T, class SubType>
@@ -3067,7 +3028,7 @@ Fractal::CalcGpuPerturbationFractalBLA(RendererIndex idx,
         results->GetPeriodMaybeZero()};
 
     BLAS<IterType, T> blas(*results);
-    blas.Init(results->GetCountOrbitEntries(), results->GetMaxRadius());
+    blas.Init(m_BlaWorkers, results->GetCountOrbitEntries(), results->GetMaxRadius());
 
     if (!ctx.Export)
         m_BenchmarkData.m_PerPixel.StartTimer();

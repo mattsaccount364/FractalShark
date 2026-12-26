@@ -28,6 +28,7 @@
 #include "RenderToConsole.h"
 #include "RenderToPng.h"
 #include "ScopedMpir.h"
+#include "TaskWorkers.h"
 #include "TestFramework.h"
 #include "WPngImage/lodepng.h"
 
@@ -182,6 +183,36 @@ FindTestMap()
 }
 
 } // namespace
+
+TEST(FractalSharkLib_TaskWorkersReuseAfterFailure)
+{
+    Platform::TaskWorkers team;
+    std::array<std::thread::id, 3> ids{};
+    std::array<size_t, 3> runs{};
+    auto record = [&](size_t i) {
+        ids[i] = std::this_thread::get_id();
+        ++runs[i];
+    };
+
+    team.Run(2, record);
+    const auto first = ids;
+    auto fail = [&](size_t i) {
+        record(i);
+        if (i == 0)
+            throw FractalSharkSeriousException("worker failure");
+    };
+    ASSERT_THROWS(team.Run(3, fail), FractalSharkSeriousException);
+    ASSERT_TRUE(ids[0] == first[0] && ids[1] == first[1]);
+    const auto grown = ids;
+
+    // Only the requested prefix runs, even after a failed larger batch.
+    team.Run(1, record);
+    team.Run(3, record);
+    ASSERT_TRUE(ids == grown);
+    ASSERT_EQ(runs[0], 4u);
+    ASSERT_EQ(runs[1], 3u);
+    ASSERT_EQ(runs[2], 2u);
+}
 
 TEST(FractalSharkLib_ItersMemoryContainerStores32BitValues)
 {

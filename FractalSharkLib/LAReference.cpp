@@ -17,18 +17,19 @@
 
 namespace FractalShark {
 namespace {
-// The caller handles one partition. Joining here keeps all table resizes
-// and sentinel publication outside the lifetime of the workers.
+// One partition runs on the caller. All borrowed spans remain valid
+// until the other workers signal completion, even if the caller unwinds.
 template <class Work>
 void
-RunPartitions(size_t count, const Work &work)
+RunPartitions(Platform::TaskWorkers &team, size_t count, const Work &work)
 {
-    std::vector<std::jthread> workers;
-    workers.reserve(count - 1);
-    for (size_t index = 1; index < count; ++index) {
-        workers.emplace_back(work, index);
+    if (count == 1) {
+        work(0);
+        return;
     }
+    Platform::TaskWorkers::Batch batch(team, count - 1, [&](size_t i) { work(i + 1); }, {});
     work(0);
+    batch.Wait();
 }
 
 uint64_t
@@ -271,6 +272,7 @@ template <typename IterType, class Float, class SubType, PerturbExtras PExtras>
 template <typename PerturbType>
 bool
 LAReference<IterType, Float, SubType, PExtras>::CreateLAFromOrbitMT(
+    Platform::TaskWorkers &team,
     const LAParametersRuntime<Float> &parameters,
     const PerturbationResults<IterType, PerturbType, PExtras> &PerturbationResults,
     IterType maxRefIteration,
@@ -457,6 +459,9 @@ requires(PExtras != PerturbExtras::MaxCompression)
                    ThreadCount,
                    maxRefIteration,
                    this](size_t ThreadID) {
+        // On an exception before publication, destruction breaks this one
+        // promise and releases all preceding workers waiting on the boundary.
+        auto boundary = std::move(StartIndexPromise[ThreadID]);
         FractalShark::Platform::SetCurrentThreadName(
             (L"LAReference Worker Thread " + std::to_wstring(ThreadID)).c_str());
         auto compressionHelper{
@@ -567,7 +572,7 @@ requires(PExtras != PerturbExtras::MaxCompression)
         // l:663
         // Just for protection
         if (ThreadID == LastThread || (j >= Begin && j < End)) {
-            StartIndexPromise[ThreadID].set_value(j);
+            boundary.set_value(j);
         } else {
             auto nextStart = waitForBoundary(ThreadID, NextThread);
 
@@ -576,7 +581,7 @@ requires(PExtras != PerturbExtras::MaxCompression)
             }
 
             // Abort the current thread and leave its task to the previous
-            StartIndexPromise[ThreadID].set_value(nextStart);
+            boundary.set_value(nextStart);
             FinishIndex[ThreadID].store(-1, std::memory_order_release);
             return;
         }
@@ -648,32 +653,30 @@ requires(PExtras != PerturbExtras::MaxCompression)
         LastLAPerThread[ThreadID] = workerLA;
     };
 
-    std::vector<std::thread> threads;
-    threads.reserve(ThreadCount);
     if (m_Study)
         m_Study->Workers.resize(ThreadCount);
     const auto launch =
         m_Study ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
-    for (size_t t = 0; t < ThreadCount; ++t) {
-        threads.emplace_back([&, t] {
-            if (m_Study)
-                m_Study->Workers[t].Begin = ElapsedNs(launch);
-            if (t == 0)
-                Starter();
-            else
-                Worker(t);
-            if (m_Study) {
-                auto &worker = m_Study->Workers[t];
-                worker.End = ElapsedNs(launch);
-                worker.Rows = t == 0 ? constructionTable.GetSize() : LAsPerThread[t].GetSize();
-            }
-        });
-    }
+    Platform::TaskWorkers::Batch stageZero(team,
+                                           ThreadCount,
+                                           [&](size_t t) {
+                                               if (m_Study)
+                                                   m_Study->Workers[t].Begin = ElapsedNs(launch);
+                                               if (t == 0)
+                                                   Starter();
+                                               else
+                                                   Worker(t);
+                                               if (m_Study) {
+                                                   auto &worker = m_Study->Workers[t];
+                                                   worker.End = ElapsedNs(launch);
+                                                   worker.Rows = t == 0 ? constructionTable.GetSize()
+                                                                        : LAsPerThread[t].GetSize();
+                                               }
+                                           },
+                                           {});
     if (m_Study)
         m_Study->Launched = ElapsedNs(launch);
-    for (auto &thread : threads) {
-        thread.join();
-    }
+    stageZero.Wait();
     if (m_Study)
         m_Study->Joined = ElapsedNs(launch);
 
@@ -690,12 +693,12 @@ requires(PExtras != PerturbExtras::MaxCompression)
 
         size_t index = 0;
         auto j = index;
-        while ((index < threads.size() - 1) && (FinishIndex[j] > StartIndexFuture[index + 1].get())) {
+        while ((index < ThreadCount - 1) && (FinishIndex[j] > StartIndexFuture[index + 1].get())) {
             index++; // Skip, if there is a missalignment
         }
         index++;
 
-        for (; index < threads.size(); index++) {
+        for (; index < ThreadCount; index++) {
             const auto &threadData = LAsPerThread[index];
 
             if (threadData.GetSize()) {
@@ -709,8 +712,7 @@ requires(PExtras != PerturbExtras::MaxCompression)
             }
 
             j = index;
-            while ((index < threads.size() - 1) &&
-                   (FinishIndex[j] > StartIndexFuture[index + 1].get())) {
+            while ((index < ThreadCount - 1) && (FinishIndex[j] > StartIndexFuture[index + 1].get())) {
                 index++; // Skip, if there is a missalignment
             }
         }
@@ -722,7 +724,7 @@ requires(PExtras != PerturbExtras::MaxCompression)
             const size_t copies = std::clamp(
                 (end - constructionTable.GetSize()) / rowsPerCopyWorker, size_t{1}, ranges.size());
             constructionTable.ResizeBoth(end);
-            RunPartitions(copies, [&](size_t worker) {
+            RunPartitions(team, copies, [&](size_t worker) {
                 for (size_t k = worker; k < ranges.size(); k += copies) {
                     const auto &range = ranges[k];
                     constructionTable.CopyAt(LAsPerThread[range.Worker], range.Begin);
@@ -759,6 +761,7 @@ requires(PExtras != PerturbExtras::MaxCompression)
 template <typename IterType, class Float, class SubType, PerturbExtras PExtras>
 void
 LAReference<IterType, Float, SubType, PExtras>::ComposePlannedStage(
+    Platform::TaskWorkers &team,
     const LAParametersRuntime<Float> &parameters,
     ConstructionTable &table,
     const LAStageInfo<IterType, Float> &children,
@@ -832,7 +835,7 @@ LAReference<IterType, Float, SubType, PExtras>::ComposePlannedStage(
         ++m_Study->ParallelStages;
         m_Study->PeakStageWorkers = std::max(m_Study->PeakStageWorkers, workers);
     }
-    RunPartitions(workers, [&](size_t worker) {
+    RunPartitions(team, workers, [&](size_t worker) {
         const auto end = boundary(worker + 1);
         for (size_t k = boundary(worker); k < end; ++k) {
             auto child = plan[k].NextStageLAIndex;
@@ -851,6 +854,7 @@ template <typename IterType, class Float, class SubType, PerturbExtras PExtras>
 template <typename PerturbType>
 bool
 LAReference<IterType, Float, SubType, PExtras>::CreateNewLAStage(
+    Platform::TaskWorkers &team,
     const LAParametersRuntime<Float> &parameters,
     const PerturbationResults<IterType, PerturbType, PExtras> &PerturbationResults,
     IterType maxRefIteration,
@@ -997,7 +1001,8 @@ LAReference<IterType, Float, SubType, PExtras>::CreateNewLAStage(
             : std::min<size_t>(std::thread::hardware_concurrency(), remaining / childrenPerWorker);
     if (parameters.m_DetectionMethod == 1 && workers > 1 &&
         m_LAParameters.GetThreading() == LAParameters::LAThreadingAlgorithm::MultiThreaded) {
-        ComposePlannedStage(parameters,
+        ComposePlannedStage(team,
+                            parameters,
                             constructionTable,
                             m_LAStages[PrevStage],
                             {LA, LAI, i, Period, PeriodBegin, PeriodEnd},
@@ -1187,6 +1192,7 @@ template <typename IterType, class Float, class SubType, PerturbExtras PExtras>
 template <typename PerturbType>
 void
 LAReference<IterType, Float, SubType, PExtras>::GenerateApproximationData(
+    Platform::TaskWorkers &team,
     const PerturbationResults<IterType, PerturbType, PExtras> &PerturbationResults,
     Float radius,
     bool UseSmallExponents)
@@ -1217,8 +1223,8 @@ requires(PExtras != PerturbExtras::MaxCompression)
     const LAParametersRuntime<Float> parameters{m_LAParameters};
     bool PeriodDetected;
     if (m_LAParameters.GetThreading() == LAParameters::LAThreadingAlgorithm::MultiThreaded) {
-        PeriodDetected =
-            CreateLAFromOrbitMT(parameters, PerturbationResults, maxRefIteration, constructionTable);
+        PeriodDetected = CreateLAFromOrbitMT(
+            team, parameters, PerturbationResults, maxRefIteration, constructionTable);
     } else {
         PeriodDetected =
             CreateLAFromOrbit(parameters, PerturbationResults, maxRefIteration, constructionTable);
@@ -1242,7 +1248,7 @@ requires(PExtras != PerturbExtras::MaxCompression)
 
     while (true) {
         PeriodDetected =
-            CreateNewLAStage(parameters, PerturbationResults, maxRefIteration, constructionTable);
+            CreateNewLAStage(team, parameters, PerturbationResults, maxRefIteration, constructionTable);
         if (!PeriodDetected)
             break;
     }
@@ -1286,6 +1292,7 @@ SetCopyThreadDescription()
 // TODO - this is a mess
 #define InitializeApproximationData(IterType, T, SubType, PExtras)                                      \
     template void LAReference<IterType, T, SubType, PExtras>::GenerateApproximationData<T>(             \
+        Platform::TaskWorkers & team,                                                                   \
         const PerturbationResults<IterType, T, PExtras> &PerturbationResults,                           \
         T radius,                                                                                       \
         bool UseSmallExponents);

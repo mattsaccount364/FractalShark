@@ -186,6 +186,24 @@ InitCpuReferenceOperands(mp_bitcnt_t bits, Operands &...operands)
     }
 }
 
+// Raw MPIR operands need an explicit clear even when a worker, a progress
+// callback, or table growth fails. Construct this guard after initialization
+// and before the batch so the workers finish before any operand is released.
+template <class... Values> class MpfCleanup {
+public:
+    explicit MpfCleanup(Values &...values) : m_Values{values...} {}
+    ~MpfCleanup()
+    {
+        for (auto *value : m_Values)
+            mpf_clear(value);
+    }
+    MpfCleanup(const MpfCleanup &) = delete;
+    MpfCleanup &operator=(const MpfCleanup &) = delete;
+
+private:
+    std::array<mpf_ptr, sizeof...(Values)> m_Values;
+};
+
 // Record MPIR's actual allocation after rounding, including the separate
 // source and working widths when replaying a higher precision anchor.
 template <class Results>
@@ -348,7 +366,7 @@ static_assert(alignof(ThreadPtrs<int>) == 64);
 // claim makes the square and its low-precision shadow visible.
 template <class Job>
 static void
-PublishWorkerResult(ThreadPtrs<Job> *mailbox, Job *job)
+PublishWorkerResult(ThreadPtrs<Job> *mailbox, Job *job, const std::atomic<bool> &stopping)
 {
     for (;;) {
         // A failed CAS updates expected. Each retry must still require an empty slot.
@@ -357,6 +375,9 @@ PublishWorkerResult(ThreadPtrs<Job> *mailbox, Job *job)
                 expected, job, std::memory_order_release, std::memory_order_relaxed)) {
             return;
         }
+        // A failed caller may no longer consume output.
+        if (stopping.load(std::memory_order_acquire))
+            return;
         _mm_pause();
     }
 }
@@ -364,23 +385,29 @@ PublishWorkerResult(ThreadPtrs<Job> *mailbox, Job *job)
 #define ENABLE_PREFETCH(ARG0, ARG1) _mm_prefetch(ARG0, ARG1)
 // #define ENABLE_PREFETCH(ARG0, ARG1)
 
-#define CheckStartCriteria                                                                              \
-    while (true) {                                                                                      \
-        _mm_pause();                                                                                    \
-        expected = ThreadMemory->In.load(std::memory_order_relaxed);                                    \
-        if (expected == nullptr) {                                                                      \
-            continue;                                                                                   \
-        }                                                                                               \
-        if (ThreadMemory->In.compare_exchange_weak(                                                     \
-                expected, nullptr, std::memory_order_acquire, std::memory_order_relaxed)) {             \
-            break;                                                                                      \
-        }                                                                                               \
-    }                                                                                                   \
-    if (expected == (void *)0x1) {                                                                      \
-        break;                                                                                          \
-    }                                                                                                   \
-    ENABLE_PREFETCH((const char *)expected, _MM_HINT_T0);                                               \
-    ok = expected;
+// Only the caller publishes inputs. After it requests a stop, drain the last
+// publication (especially the final reuse entry) before parking. Reading In
+// after the acquire prevents missing a store just before the stop request.
+template <class Job>
+static Job *
+ClaimWork(ThreadPtrs<Job> *mailbox, const std::atomic<bool> &stopping)
+{
+    for (;;) {
+        _mm_pause();
+        const bool closing = stopping.load(std::memory_order_acquire);
+        auto *job = mailbox->In.load(std::memory_order_relaxed);
+        if (!job) {
+            if (closing)
+                return nullptr;
+            continue;
+        }
+        if (mailbox->In.compare_exchange_weak(
+                job, nullptr, std::memory_order_acquire, std::memory_order_relaxed)) {
+            ENABLE_PREFETCH(reinterpret_cast<const char *>(job), _MM_HINT_T0);
+            return job;
+        }
+    }
+}
 
 static inline void
 prefetch_range(void *addr, std::size_t len)
@@ -703,6 +730,8 @@ RefOrbitCalc::AddPerturbationReferencePointST(const FractalShark::RefOrbitDecisi
     std::unique_ptr<MPIRBumpAllocator> bumpAllocator;
 
     InitAllocatorsIfNeeded<Reuse>(boundedAllocator, bumpAllocator);
+    const auto tlsMode = bumpAllocator ? MpirTlsScope::Mode::Bump : MpirTlsScope::Mode::Bounded;
+    MpirTlsScope callerTls(tlsMode);
 
     if constexpr (Reuse == RefOrbitCalc::ReuseMode::SaveForReuse1 ||
                   Reuse == RefOrbitCalc::ReuseMode::SaveForReuse2 ||
@@ -715,6 +744,7 @@ RefOrbitCalc::AddPerturbationReferencePointST(const FractalShark::RefOrbitDecisi
     {
         mpf_t cxMpf, cyMpf, zx, zy, zx2, tempMpf, temp2Mpf;
         InitCpuReferenceOperands(referenceBits, cxMpf, cyMpf, zx, zy, zx2, tempMpf, temp2Mpf);
+        MpfCleanup cleanup(cxMpf, cyMpf, zx, zy, zx2, tempMpf, temp2Mpf);
         RecordCpuPrecision(*results, mpf_get_prec(zx), 0);
         mpf_set(cxMpf, cx.backend());
         mpf_set(cyMpf, cy.backend());
@@ -884,20 +914,11 @@ RefOrbitCalc::AddPerturbationReferencePointST(const FractalShark::RefOrbitDecisi
             maxIntermediateCompressor.CompleteResults();
         }
 
-        results->template CompleteResults<Reuse>(bumpAllocator->GetAllocated(1));
+        results->template CompleteResults<Reuse>(
+            bumpAllocator ? bumpAllocator->GetAllocated(bumpAllocator->GetAllocatorIndex()) : nullptr);
         m_GuessReserveSize = results->GetCompressedOrUncompressedOrbitSize();
 
-        mpf_clear(cxMpf);
-        mpf_clear(cyMpf);
-        mpf_clear(zx);
-        mpf_clear(zy);
-
-        mpf_clear(zx2);
-        mpf_clear(tempMpf);
-        mpf_clear(temp2Mpf);
     } // End of scope for allocators.
-
-    ShutdownAllocatorsIfNeeded<Reuse>(boundedAllocator, bumpAllocator);
 }
 
 void
@@ -1327,6 +1348,16 @@ RefOrbitCalc::AddPerturbationReferencePointMT3Reuse(const FractalShark::RefOrbit
 
     mpf_t DeltaSubNY;
     mpf_init(DeltaSubNY);
+    MpfCleanup cleanup(zx,
+                       zy,
+                       HighOne,
+                       HighTwo,
+                       DeltaReal,
+                       DeltaImaginary,
+                       DeltaSub0X,
+                       DeltaSub0Y,
+                       DeltaSubNX,
+                       DeltaSubNY);
 
     IterTypeFull RefIteration = 0;
     IterTypeFull MaxRefIteration = existingResults->GetCountOrbitEntries() - 1;
@@ -1395,23 +1426,12 @@ RefOrbitCalc::AddPerturbationReferencePointMT3Reuse(const FractalShark::RefOrbit
         T OutDeltaSubNYLow;
     };
 
-    auto *ThreadZxMemory = (ThreadPtrs<ThreadZxData> *)FractalShark::Platform::AlignedAlloc(
-        sizeof(ThreadPtrs<ThreadZxData>), 64);
-    if (ThreadZxMemory == nullptr) {
-        throw FractalSharkSeriousException(
-            "Memory allocation failure site: ThreadZxMemory (RefOrbitCalc ST)");
-    }
-
-    memset(ThreadZxMemory, 0, sizeof(*ThreadZxMemory));
-
-    auto *ThreadZyMemory = (ThreadPtrs<ThreadZyData> *)FractalShark::Platform::AlignedAlloc(
-        sizeof(ThreadPtrs<ThreadZyData>), 64);
-    if (ThreadZyMemory == nullptr) {
-        throw FractalSharkSeriousException(
-            "Memory allocation failure site: ThreadZyMemory (RefOrbitCalc ST)");
-    }
-
-    memset(ThreadZyMemory, 0, sizeof(*ThreadZyMemory));
+    // The mailboxes and operands belong to this orbit, never to the idle team.
+    std::atomic<bool> stopping{};
+    ThreadPtrs<ThreadZxData> xMailbox{};
+    ThreadPtrs<ThreadZyData> yMailbox{};
+    auto *ThreadZxMemory = &xMailbox;
+    auto *ThreadZyMemory = &yMailbox;
 
     constexpr bool floatOrDouble = std::is_same<T, double>::value || std::is_same<T, float>::value;
 
@@ -1424,6 +1444,7 @@ RefOrbitCalc::AddPerturbationReferencePointMT3Reuse(const FractalShark::RefOrbit
 
         mpf_t temp2Mpf;
         mpf_init(temp2Mpf);
+        MpfCleanup workerCleanup(tempMpf, temp2Mpf);
 
         IntermediateRuntimeDecompressor<IterType, T, PerturbExtras::Disable> intermediateDecompressor{
             *existingResults};
@@ -1434,11 +1455,7 @@ RefOrbitCalc::AddPerturbationReferencePointMT3Reuse(const FractalShark::RefOrbit
         const mpf_t *ReuseX{};
         const mpf_t *ReuseY{};
 
-        for (;;) {
-            ThreadZxData *expected = ThreadMemory->In.load();
-            ThreadZxData *ok = nullptr;
-
-            CheckStartCriteria;
+        while (auto *ok = ClaimWork(ThreadMemory, stopping)) {
             PrefetchHighPrec(*ok->DeltaSubNXOrig);
             PrefetchHighPrec(*ok->DeltaSubNYOrig);
             PrefetchHighPrec(*ok->DeltaSub0X);
@@ -1497,11 +1514,8 @@ RefOrbitCalc::AddPerturbationReferencePointMT3Reuse(const FractalShark::RefOrbit
                 ok->OutDeltaSubNXLow = T(ok->DeltaSubNX);
             }
 
-            PublishWorkerResult(ThreadMemory, ok);
+            PublishWorkerResult(ThreadMemory, ok, stopping);
         }
-
-        mpf_clear(tempMpf);
-        mpf_clear(temp2Mpf);
     };
 
     auto ThreadSqZy = [&](ThreadPtrs<ThreadZyData> *ThreadMemory) {
@@ -1513,6 +1527,7 @@ RefOrbitCalc::AddPerturbationReferencePointMT3Reuse(const FractalShark::RefOrbit
 
         mpf_t temp2Mpf;
         mpf_init(temp2Mpf);
+        MpfCleanup workerCleanup(tempMpf, temp2Mpf);
 
         IntermediateRuntimeDecompressor<IterType, T, PerturbExtras::Disable> intermediateDecompressor{
             *existingResults};
@@ -1523,11 +1538,7 @@ RefOrbitCalc::AddPerturbationReferencePointMT3Reuse(const FractalShark::RefOrbit
         const mpf_t *ReuseX{};
         const mpf_t *ReuseY{};
 
-        for (;;) {
-            ThreadZyData *expected = ThreadMemory->In.load();
-            ThreadZyData *ok = nullptr;
-
-            CheckStartCriteria;
+        while (auto *ok = ClaimWork(ThreadMemory, stopping)) {
             PrefetchHighPrec(*ok->DeltaSubNXOrig);
             PrefetchHighPrec(*ok->DeltaSubNYOrig);
             PrefetchHighPrec(*ok->DeltaSub0Y);
@@ -1586,21 +1597,24 @@ RefOrbitCalc::AddPerturbationReferencePointMT3Reuse(const FractalShark::RefOrbit
                 ok->OutDeltaSubNYLow = T(ok->DeltaSubNY);
             }
 
-            PublishWorkerResult(ThreadMemory, ok);
+            PublishWorkerResult(ThreadMemory, ok, stopping);
         }
-
-        mpf_clear(tempMpf);
-        mpf_clear(temp2Mpf);
     };
 
-    auto *threadZxdata = (ThreadZxData *)FractalShark::Platform::AlignedAlloc(sizeof(ThreadZxData), 64);
-    auto *threadZydata = (ThreadZyData *)FractalShark::Platform::AlignedAlloc(sizeof(ThreadZyData), 64);
-
-    new (threadZxdata)(ThreadZxData){};
-    new (threadZydata)(ThreadZyData){};
-
-    std::unique_ptr<std::thread> tZx(DEBUG_NEW std::thread(ThreadSqZx, ThreadZxMemory));
-    std::unique_ptr<std::thread> tZy(DEBUG_NEW std::thread(ThreadSqZy, ThreadZyMemory));
+    alignas(64) ThreadZxData xData{};
+    alignas(64) ThreadZyData yData{};
+    auto *threadZxdata = &xData;
+    auto *threadZydata = &yData;
+    Platform::TaskWorkers::Batch workers(
+        m_Mt3Workers,
+        2,
+        [&](size_t role) {
+            if (role == 0)
+                ThreadSqZx(ThreadZxMemory);
+            else
+                ThreadSqZy(ThreadZyMemory);
+        },
+        [&] { stopping.store(true, std::memory_order_release); });
 
     ThreadZxData *expectedZx = nullptr;
     ThreadZyData *expectedZy = nullptr;
@@ -1692,6 +1706,8 @@ RefOrbitCalc::AddPerturbationReferencePointMT3Reuse(const FractalShark::RefOrbit
         bool done2 = false;
 
         for (;;) {
+            if (workers.Failed())
+                workers.Wait();
             expectedZy = threadZydata;
 
             _mm_pause();
@@ -1747,44 +1763,7 @@ RefOrbitCalc::AddPerturbationReferencePointMT3Reuse(const FractalShark::RefOrbit
         RanOnce = true;
     }
 
-    bool res1 = false, res2 = false;
-    while (!res1) {
-        expectedZx = nullptr;
-        res1 = ThreadZxMemory->In.compare_exchange_strong(
-            expectedZx, (ThreadZxData *)0x1, std::memory_order_release);
-    }
-
-    while (!res2) {
-        expectedZy = nullptr;
-        res2 = ThreadZyMemory->In.compare_exchange_strong(
-            expectedZy, (ThreadZyData *)0x1, std::memory_order_release);
-    }
-
-    // results->x.erase(results->x.begin());
-    // results->y.erase(results->y.begin());
-
-    tZx->join();
-    tZy->join();
-
-    FractalShark::Platform::AlignedFree(ThreadZxMemory);
-    FractalShark::Platform::AlignedFree(ThreadZyMemory);
-
-    threadZxdata->~ThreadZxData();
-    threadZydata->~ThreadZyData();
-
-    FractalShark::Platform::AlignedFree(threadZxdata);
-    FractalShark::Platform::AlignedFree(threadZydata);
-
-    mpf_clear(zx);
-    mpf_clear(zy);
-    mpf_clear(HighOne);
-    mpf_clear(HighTwo);
-    mpf_clear(DeltaReal);
-    mpf_clear(DeltaImaginary);
-    mpf_clear(DeltaSub0X);
-    mpf_clear(DeltaSub0Y);
-    mpf_clear(DeltaSubNX);
-    mpf_clear(DeltaSubNY);
+    workers.Wait();
 
     results->template CompleteResults<ReuseMode::DontSaveForReuse>(nullptr);
     m_GuessReserveSize = results->GetCompressedOrUncompressedOrbitSize();
@@ -1821,6 +1800,8 @@ RefOrbitCalc::AddPerturbationReferencePointMT3(const FractalShark::RefOrbitDecis
     std::unique_ptr<MPIRBumpAllocator> bumpAllocator;
 
     InitAllocatorsIfNeeded<Reuse>(boundedAllocator, bumpAllocator);
+    const auto tlsMode = bumpAllocator ? MpirTlsScope::Mode::Bump : MpirTlsScope::Mode::Bounded;
+    MpirTlsScope callerTls(tlsMode);
 
     if constexpr (Reuse == RefOrbitCalc::ReuseMode::SaveForReuse1 ||
                   Reuse == RefOrbitCalc::ReuseMode::SaveForReuse2 ||
@@ -1835,6 +1816,7 @@ RefOrbitCalc::AddPerturbationReferencePointMT3(const FractalShark::RefOrbitDecis
     {
         mpf_t cxMpf, cyMpf, zx, zy, zx2, tempMpf, temp2Mpf, zySqOrig;
         InitCpuReferenceOperands(referenceBits, cxMpf, cyMpf, zx, zy, zx2, tempMpf, temp2Mpf, zySqOrig);
+        MpfCleanup cleanup(cxMpf, cyMpf, zx, zy, zx2, tempMpf, temp2Mpf, zySqOrig);
         RecordCpuPrecision(*results, mpf_get_prec(zx), 0);
         mpf_set(cxMpf, cx.backend());
         mpf_set(cyMpf, cy.backend());
@@ -1906,65 +1888,19 @@ RefOrbitCalc::AddPerturbationReferencePointMT3(const FractalShark::RefOrbitDecis
             mpf_t zy;
         };
 
-        auto *ThreadZxMemory = (ThreadPtrs<ThreadZxData> *)FractalShark::Platform::AlignedAlloc(
-            sizeof(ThreadPtrs<ThreadZxData>), 64);
-        if (ThreadZxMemory == nullptr) {
-            throw FractalSharkSeriousException(
-                "Memory allocation failure site: ThreadZxMemory (RefOrbitCalc MT)");
-        }
+        // The mailboxes and operands belong to this orbit, never to the idle team.
+        std::atomic<bool> stopping{};
+        ThreadPtrs<ThreadZxData> xMailbox{};
+        ThreadPtrs<ThreadZyData> yMailbox{};
+        auto *ThreadZxMemory = &xMailbox;
+        auto *ThreadZyMemory = &yMailbox;
+        ThreadPtrs<ThreadReusedData> captureMailbox{};
+        auto *ThreadReusedMemory = &captureMailbox;
 
-        memset(ThreadZxMemory, 0, sizeof(*ThreadZxMemory));
-
-        auto *ThreadZyMemory = (ThreadPtrs<ThreadZyData> *)FractalShark::Platform::AlignedAlloc(
-            sizeof(ThreadPtrs<ThreadZyData>), 64);
-        if (ThreadZyMemory == nullptr) {
-            throw FractalSharkSeriousException(
-                "Memory allocation failure site: ThreadZyMemory (RefOrbitCalc MT)");
-        }
-
-        memset(ThreadZyMemory, 0, sizeof(*ThreadZyMemory));
-
-        auto *ThreadReusedMemory = (ThreadPtrs<ThreadReusedData> *)FractalShark::Platform::AlignedAlloc(
-            sizeof(ThreadPtrs<ThreadReusedData>), 64);
-        if (ThreadReusedMemory == nullptr) {
-            throw FractalSharkSeriousException(
-                "Memory allocation failure site: ThreadReusedMemory (RefOrbitCalc MT)");
-        }
-
-        memset(ThreadReusedMemory, 0, sizeof(*ThreadReusedMemory));
-
-        auto InitTls = [&]() {
-            if constexpr (Reuse != RefOrbitCalc::ReuseMode::SaveForReuse1 &&
-                          Reuse != RefOrbitCalc::ReuseMode::SaveForReuse2 &&
-                          Reuse != RefOrbitCalc::ReuseMode::SaveForReuse3 &&
-                          Reuse != RefOrbitCalc::ReuseMode::SaveForReuse4) {
-                boundedAllocator->InitTls();
-            } else {
-                bumpAllocator->InitTls();
-            }
-        };
-
-        auto ShutdownTls = [&]() {
-            if constexpr (Reuse != RefOrbitCalc::ReuseMode::SaveForReuse1 &&
-                          Reuse != RefOrbitCalc::ReuseMode::SaveForReuse2 &&
-                          Reuse != RefOrbitCalc::ReuseMode::SaveForReuse3 &&
-                          Reuse != RefOrbitCalc::ReuseMode::SaveForReuse4) {
-                boundedAllocator->ShutdownTls();
-            } else {
-                bumpAllocator->ShutdownTls();
-            }
-        };
-
-        auto ThreadSqZx = [&InitTls, &ShutdownTls](ThreadPtrs<ThreadZxData> *ThreadMemory) {
+        auto ThreadSqZx = [&](ThreadPtrs<ThreadZxData> *ThreadMemory) {
             FractalShark::Platform::SetCurrentThreadName(L"AddPerturbationReferencePointMT3 ThreadSqZx");
 
-            InitTls();
-
-            for (;;) {
-                ThreadZxData *expected = ThreadMemory->In.load();
-                ThreadZxData *ok = nullptr;
-
-                CheckStartCriteria;
+            while (auto *ok = ClaimWork(ThreadMemory, stopping)) {
                 // PrefetchHighPrec(ok->zx);
 
                 // Copy both projections before squaring or handing the scratch back.
@@ -1972,22 +1908,14 @@ RefOrbitCalc::AddPerturbationReferencePointMT3(const FractalShark::RefOrbitDecis
 
                 mpf_mul(ok->zxSq, ok->zx, ok->zx);
 
-                PublishWorkerResult(ThreadMemory, ok);
+                PublishWorkerResult(ThreadMemory, ok, stopping);
             }
-
-            ShutdownTls();
         };
 
-        auto ThreadSqZy = [&InitTls, &ShutdownTls](ThreadPtrs<ThreadZyData> *ThreadMemory) {
+        auto ThreadSqZy = [&](ThreadPtrs<ThreadZyData> *ThreadMemory) {
             FractalShark::Platform::SetCurrentThreadName(L"AddPerturbationReferencePointMT3 ThreadSqZy");
 
-            InitTls();
-
-            for (;;) {
-                ThreadZyData *expected = ThreadMemory->In.load();
-                ThreadZyData *ok = nullptr;
-
-                CheckStartCriteria;
+            while (auto *ok = ClaimWork(ThreadMemory, stopping)) {
                 // PrefetchHighPrec(ok->zy);
 
                 // Copy both projections before squaring or handing the scratch back.
@@ -1995,96 +1923,79 @@ RefOrbitCalc::AddPerturbationReferencePointMT3(const FractalShark::RefOrbitDecis
 
                 mpf_mul(ok->zySq, ok->zy, ok->zy);
 
-                PublishWorkerResult(ThreadMemory, ok);
+                PublishWorkerResult(ThreadMemory, ok, stopping);
             }
-
-            ShutdownTls();
         };
 
         const int32_t IntermediateCompressionErrorExp =
             m_Fractal.GetCompressionErrorExp(Fractal::CompressionError::Intermediate);
 
-        auto ThreadReused =
-            [results,
-             &bumpAllocator,
-             &reusedAllocator,
-             &InitTls,
-             &ShutdownTls,
-             IntermediateCompressionErrorExp](ThreadPtrs<ThreadReusedData> *ThreadMemory) {
-                FractalShark::Platform::SetCurrentThreadName(
-                    L"AddPerturbationReferencePointMT3 ThreadReused");
-                InitTls();
+        auto ThreadReused = [&](ThreadPtrs<ThreadReusedData> *ThreadMemory) {
+            FractalShark::Platform::SetCurrentThreadName(
+                L"AddPerturbationReferencePointMT3 ThreadReused");
 
-                {
-                    // Scoped block: compressors must be destroyed before ShutdownTls()
-                    // so mpf_clear() dispatches to the bump allocator (still active),
-                    // not the HeapCpp fallback (which would crash on bump-allocated ptrs).
-                    SimpleIntermediateOrbitCompressor<IterType, T, PExtras> intermediateCompressor{
-                        *results, IntermediateCompressionErrorExp};
+            {
+                // Scoped block: compressors must be destroyed before ShutdownTls()
+                // so mpf_clear() dispatches to the bump allocator (still active),
+                // not the HeapCpp fallback (which would crash on bump-allocated ptrs).
+                SimpleIntermediateOrbitCompressor<IterType, T, PExtras> intermediateCompressor{
+                    *results, IntermediateCompressionErrorExp};
 
-                    MaxIntermediateOrbitCompressor<IterType, T, PExtras> maxIntermediateCompressor{
-                        *results, IntermediateCompressionErrorExp};
+                MaxIntermediateOrbitCompressor<IterType, T, PExtras> maxIntermediateCompressor{
+                    *results, IntermediateCompressionErrorExp};
 
-                    // Initialize to 1 because the array starts with a zero at the front
-                    size_t index = 1;
+                // Initialize to 1 because the array starts with a zero at the front
+                size_t index = 1;
 
-                    for (;;) {
-                        ThreadReusedData *expected = ThreadMemory->In.load();
-                        ThreadReusedData *ok = nullptr;
+                while (auto *ok = ClaimWork(ThreadMemory, stopping)) {
 
-                        CheckStartCriteria;
-
-                        // SaveForReuse1 shouldn't be done on this thread.
-                        if constexpr (Reuse == RefOrbitCalc::ReuseMode::SaveForReuse2) {
-                            results->AddUncompressedReusedEntry(ok->zx, ok->zy, index);
-                        } else if constexpr (Reuse == RefOrbitCalc::ReuseMode::SaveForReuse3) {
-                            intermediateCompressor.MaybeAddCompressedIteration(ok->zx, ok->zy, index);
-                        } else if constexpr (Reuse == RefOrbitCalc::ReuseMode::SaveForReuse4) {
-                            maxIntermediateCompressor.MaybeAddCompressedIteration(ok->zx, ok->zy, index);
-                        } else {
-                            assert(false);
-                        }
-
-                        index++;
-
-                        PublishWorkerResult(ThreadMemory, ok);
+                    // SaveForReuse1 shouldn't be done on this thread.
+                    if constexpr (Reuse == RefOrbitCalc::ReuseMode::SaveForReuse2) {
+                        results->AddUncompressedReusedEntry(ok->zx, ok->zy, index);
+                    } else if constexpr (Reuse == RefOrbitCalc::ReuseMode::SaveForReuse3) {
+                        intermediateCompressor.MaybeAddCompressedIteration(ok->zx, ok->zy, index);
+                    } else if constexpr (Reuse == RefOrbitCalc::ReuseMode::SaveForReuse4) {
+                        maxIntermediateCompressor.MaybeAddCompressedIteration(ok->zx, ok->zy, index);
+                    } else {
+                        assert(false);
                     }
 
-                    if constexpr (Reuse == RefOrbitCalc::ReuseMode::SaveForReuse4) {
-                        maxIntermediateCompressor.CompleteResults();
-                    }
+                    index++;
+
+                    PublishWorkerResult(ThreadMemory, ok, stopping);
                 }
 
-                auto allocatorIndex = bumpAllocator->GetAllocatorIndex();
-                reusedAllocator = bumpAllocator->GetAllocated(allocatorIndex);
+                if constexpr (Reuse == RefOrbitCalc::ReuseMode::SaveForReuse4) {
+                    maxIntermediateCompressor.CompleteResults();
+                }
+            }
 
-                ShutdownTls();
-            };
+            auto allocatorIndex = bumpAllocator->GetAllocatorIndex();
+            reusedAllocator = bumpAllocator->GetAllocated(allocatorIndex);
+        };
 
-        auto *threadZxdata =
-            (ThreadZxData *)FractalShark::Platform::AlignedAlloc(sizeof(ThreadZxData), 64);
-        auto *threadZydata =
-            (ThreadZyData *)FractalShark::Platform::AlignedAlloc(sizeof(ThreadZyData), 64);
-        auto *threadReuseddata =
-            (ThreadReusedData *)FractalShark::Platform::AlignedAlloc(sizeof(ThreadReusedData), 64);
-
-        new (threadZxdata) ThreadZxData{referenceBits};
-        new (threadZydata) ThreadZyData{referenceBits};
-        new (threadReuseddata) ThreadReusedData{referenceBits};
-
-        std::unique_ptr<std::thread> tZx(DEBUG_NEW std::thread(ThreadSqZx, ThreadZxMemory));
-        std::unique_ptr<std::thread> tZy(DEBUG_NEW std::thread(ThreadSqZy, ThreadZyMemory));
-
-        std::unique_ptr<std::thread> tReuse;
-
-        // Mode 2/3 we use another thread
-        if constexpr (Reuse == RefOrbitCalc::ReuseMode::SaveForReuse2 ||
-                      Reuse == RefOrbitCalc::ReuseMode::SaveForReuse3 ||
-                      Reuse == RefOrbitCalc::ReuseMode::SaveForReuse4) {
-
-            tReuse =
-                std::unique_ptr<std::thread>(DEBUG_NEW std::thread(ThreadReused, ThreadReusedMemory));
-        }
+        alignas(64) ThreadZxData xData{referenceBits};
+        alignas(64) ThreadZyData yData{referenceBits};
+        alignas(64) ThreadReusedData captureData{referenceBits};
+        auto *threadReuseddata = &captureData;
+        constexpr bool capture = Reuse == RefOrbitCalc::ReuseMode::SaveForReuse2 ||
+                                 Reuse == RefOrbitCalc::ReuseMode::SaveForReuse3 ||
+                                 Reuse == RefOrbitCalc::ReuseMode::SaveForReuse4;
+        auto *threadZxdata = &xData;
+        auto *threadZydata = &yData;
+        Platform::TaskWorkers::Batch workers(
+            m_Mt3Workers,
+            capture ? 3 : 2,
+            [&](size_t role) {
+                MpirTlsScope workerTls(tlsMode);
+                if (role == 0)
+                    ThreadSqZx(ThreadZxMemory);
+                else if (role == 1)
+                    ThreadSqZy(ThreadZyMemory);
+                else if constexpr (capture)
+                    ThreadReused(ThreadReusedMemory);
+            },
+            [&] { stopping.store(true, std::memory_order_release); });
 
         ThreadZxData *expectedZx = nullptr;
         ThreadZyData *expectedZy = nullptr;
@@ -2199,6 +2110,8 @@ RefOrbitCalc::AddPerturbationReferencePointMT3(const FractalShark::RefOrbitDecis
                               Reuse == RefOrbitCalc::ReuseMode::SaveForReuse4) {
 
                     for (;;) {
+                        if (workers.Failed())
+                            workers.Wait();
                         expectedReused = threadReuseddata;
 
                         _mm_pause();
@@ -2238,6 +2151,8 @@ RefOrbitCalc::AddPerturbationReferencePointMT3(const FractalShark::RefOrbitDecis
             bool quitting = false;
 
             for (;;) {
+                if (workers.Failed())
+                    workers.Wait();
                 expectedZy = threadZydata;
 
                 _mm_pause();
@@ -2302,46 +2217,7 @@ RefOrbitCalc::AddPerturbationReferencePointMT3(const FractalShark::RefOrbitDecis
             results->SetBad(false);
         }
 
-        bool res1 = false, res2 = false, res3 = false;
-        while (!res1) {
-            expectedZx = nullptr;
-            res1 = ThreadZxMemory->In.compare_exchange_strong(
-                expectedZx, (ThreadZxData *)0x1, std::memory_order_release);
-        }
-
-        while (!res2) {
-            expectedZy = nullptr;
-            res2 = ThreadZyMemory->In.compare_exchange_strong(
-                expectedZy, (ThreadZyData *)0x1, std::memory_order_release);
-        }
-
-        while (!res3) {
-            expectedReused = nullptr;
-            res3 = ThreadReusedMemory->In.compare_exchange_strong(
-                expectedReused, (ThreadReusedData *)0x1, std::memory_order_release);
-        }
-
-        tZx->join();
-        tZy->join();
-
-        if constexpr (Reuse == RefOrbitCalc::ReuseMode::SaveForReuse2 ||
-                      Reuse == RefOrbitCalc::ReuseMode::SaveForReuse3 ||
-                      Reuse == RefOrbitCalc::ReuseMode::SaveForReuse4) {
-
-            tReuse->join();
-        }
-
-        FractalShark::Platform::AlignedFree(ThreadZxMemory);
-        FractalShark::Platform::AlignedFree(ThreadZyMemory);
-        FractalShark::Platform::AlignedFree(ThreadReusedMemory);
-
-        threadZxdata->~ThreadZxData();
-        threadZydata->~ThreadZyData();
-        threadReuseddata->~ThreadReusedData();
-
-        FractalShark::Platform::AlignedFree(threadZxdata);
-        FractalShark::Platform::AlignedFree(threadZydata);
-        FractalShark::Platform::AlignedFree(threadReuseddata);
+        workers.Wait();
 
         if constexpr (Reuse == RefOrbitCalc::ReuseMode::SaveForReuse1) {
             // These authoritative entries were copied on this thread. Keep their backing
@@ -2352,18 +2228,7 @@ RefOrbitCalc::AddPerturbationReferencePointMT3(const FractalShark::RefOrbitDecis
         results->template CompleteResults<Reuse>(std::move(reusedAllocator));
         m_GuessReserveSize = results->GetCompressedOrUncompressedOrbitSize();
 
-        mpf_clear(cxMpf);
-        mpf_clear(cyMpf);
-        mpf_clear(zx);
-        mpf_clear(zy);
-        mpf_clear(zx2);
-        mpf_clear(tempMpf);
-        mpf_clear(temp2Mpf);
-        mpf_clear(zySqOrig);
-
     } // End of scope for boundedAllocator and bumpAllocator
-
-    ShutdownAllocatorsIfNeeded<Reuse>(boundedAllocator, bumpAllocator);
 }
 
 namespace {
@@ -2375,15 +2240,6 @@ constexpr bool EnableMT9DynamicPrecisionCounters = true;
 // statics that would split the totals by sample type, iteration width, or storage.
 constinit std::atomic<uint64_t> MT9DynamicPrecisionSuccesses{0};
 constinit std::atomic<uint64_t> MT9DynamicPrecisionFailures{0};
-
-// This guard is declared before MPIR values so their destructors run before TLS shutdown.
-class MT9CallerTls {
-public:
-    MT9CallerTls() { MPIRBoundedAllocator::InitTls(); }
-    ~MT9CallerTls() { MPIRBoundedAllocator::ShutdownTls(); }
-    MT9CallerTls(const MT9CallerTls &) = delete;
-    MT9CallerTls &operator=(const MT9CallerTls &) = delete;
-};
 
 template <class T, class SubType>
 T
@@ -2574,7 +2430,7 @@ RefOrbitCalc::AddPerturbationReferencePointMT9Karatsuba(const FractalShark::RefO
     if (iterationLimit != 0) {
         MPIRBoundedAllocator boundedAllocator;
         boundedAllocator.InitScopedAllocators();
-        MT9CallerTls callerTls;
+        MpirTlsScope callerTls(MpirTlsScope::Mode::Bounded);
         // Reverse destruction order guarantees that products and all MPIR
         // values disappear before callerTls, including on cancellation or exceptions.
         const auto makeOperand = [requestedBits] {
@@ -2660,7 +2516,8 @@ RefOrbitCalc::AddPerturbationReferencePointMT9Karatsuba(const FractalShark::RefO
                                               certificate,
                                               step});
         };
-        FractalShark::RefOrbitKaratsubaProductsT<DynamicPrecision> products(mpf_get_prec(zx.backend()));
+        FractalShark::RefOrbitKaratsubaProductsT<DynamicPrecision> products(mpf_get_prec(zx.backend()),
+                                                                            m_Mt9Workers);
         const T cxCast = ConvertMT9Coordinate<T, SubType>(cxMpf.backend());
         const T cyCast = ConvertMT9Coordinate<T, SubType>(cyMpf.backend());
         const T highOne{1.0};
@@ -3202,7 +3059,8 @@ RefOrbitCalc::GetAndCreateUsefulPerturbationResults(const PointZoomBBConverter &
                 tableStorage(optionsToUse, added),
                 results->GenFilename(GrowableVectorTypes::LAInfoDeep, L"", true),
                 results->GenFilename(GrowableVectorTypes::LAStageInfo, L"", true));
-            table->GenerateApproximationData(*results, results->GetMaxRadius(), UsingDblflt);
+            table->GenerateApproximationData(
+                m_LaWorkers, *results, results->GetMaxRadius(), UsingDblflt);
             results->SetLaReference(std::move(table), GetNextGenerationNumber());
         }
     }
@@ -3226,7 +3084,7 @@ RefOrbitCalc::GetAndCreateUsefulPerturbationResults(const PointZoomBBConverter &
             // Now generate the 2x32 results:
             auto results2(std::make_unique<PerturbationResults<IterType, ConvertTType, PExtras>>(
                 optionsToUse, GetNextGenerationNumber()));
-            results2->template CopyPerturbationResults<true>(*results);
+            results2->template CopyPerturbationResults<true>(m_CopyWorkers, *results);
 
             auto *results2Raw = results2.get();
 
@@ -3262,7 +3120,7 @@ RefOrbitCalc::GetAndCreateUsefulPerturbationResults(const PointZoomBBConverter &
                         tableStorage(resultsExisting->GetRefOrbitOptions(), false),
                         resultsExisting->GenFilename(GrowableVectorTypes::LAInfoDeep, L"", true),
                         resultsExisting->GenFilename(GrowableVectorTypes::LAStageInfo, L"", true));
-                    converted->CopyLAReference(*results->GetLaReference());
+                    converted->CopyLAReference(m_CopyWorkers, *results->GetLaReference());
                     resultsExisting->SetLaReference(std::move(converted), GetNextGenerationNumber());
                 }
             }
@@ -3309,7 +3167,7 @@ requires((SrcEnableBad == PerturbExtras::Bad && DestEnableBad == PerturbExtras::
     // projection and keep the fallback samples and their Bad flags in sync.
     auto copy = std::make_unique<PerturbationResults<IterType, DestT, DestEnableBad>>(
         m_RefOrbitOptions, GetNextGenerationNumber());
-    copy->template CopyPerturbationResults<false>(source);
+    copy->template CopyPerturbationResults<false>(m_CopyWorkers, source);
     auto *dest = copy.get();
     m_C.push_back(std::move(copy));
     return dest;
@@ -3381,8 +3239,8 @@ RefOrbitCalc::SaveAllOrbits()
         constexpr auto CurPExtras = StrippedType2::LocalPExtras;
 
         if constexpr (CurPExtras != PerturbExtras::MaxCompression) {
-            auto resultsCopy =
-                elt->CopyPerturbationResults(AddPointOptions::EnableWithSave, GetNextGenerationNumber());
+            auto resultsCopy = elt->CopyPerturbationResults(
+                m_CopyWorkers, AddPointOptions::EnableWithSave, GetNextGenerationNumber());
             resultsCopy->WriteMetadata();
         }
     };
@@ -4259,11 +4117,9 @@ RefOrbitCalc::InitAllocatorsIfNeeded(std::unique_ptr<MPIRBoundedAllocator> &boun
 
         boundedAllocator = std::make_unique<MPIRBoundedAllocator>();
         boundedAllocator->InitScopedAllocators();
-        boundedAllocator->InitTls();
     } else {
         bumpAllocator = std::make_unique<MPIRBumpAllocator>();
         bumpAllocator->InitScopedAllocators();
-        bumpAllocator->InitTls();
     }
 }
 
@@ -4280,23 +4136,6 @@ RefOrbitCalc::PushbackResults(auto results)
 
     OptimizeMemory<IterType, T, PExtras>();
     m_C.push_back(std::move(results));
-}
-
-template <RefOrbitCalc::ReuseMode Reuse>
-void
-RefOrbitCalc::ShutdownAllocatorsIfNeeded(std::unique_ptr<MPIRBoundedAllocator> &boundedAllocator,
-                                         std::unique_ptr<MPIRBumpAllocator> &bumpAllocator)
-{
-
-    if constexpr (Reuse != RefOrbitCalc::ReuseMode::SaveForReuse1 &&
-                  Reuse != RefOrbitCalc::ReuseMode::SaveForReuse2 &&
-                  Reuse != RefOrbitCalc::ReuseMode::SaveForReuse3 &&
-                  Reuse != RefOrbitCalc::ReuseMode::SaveForReuse4) {
-
-        boundedAllocator->ShutdownTls();
-    } else {
-        bumpAllocator->ShutdownTls();
-    }
 }
 
 } // namespace FractalShark

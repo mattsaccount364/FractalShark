@@ -12,14 +12,6 @@ namespace FractalShark {
 
 namespace {
 
-// The caller owns installation of MPIR's allocator hooks. Workers only initialize their
-// private arena; every task's MPIR temporaries disappear before this guard shuts TLS down.
-class WorkerMpirTls {
-public:
-    WorkerMpirTls() { MPIRBoundedAllocator::InitTls(); }
-    ~WorkerMpirTls() { MPIRBoundedAllocator::ShutdownTls(); }
-};
-
 class MpfScratch {
 public:
     explicit MpfScratch(mp_bitcnt_t precisionBits) { mpf_init2(m_Value, precisionBits); }
@@ -43,21 +35,23 @@ MagnitudeSize(mpf_srcptr value)
 
 } // namespace
 
-// During constructor unwinding, publish Stop before the worker array's destructors
-// join any threads that started successfully. No batch has been dispatched yet.
-template <bool DynamicPrecision> struct RefOrbitKaratsubaProductsT<DynamicPrecision>::StartupGuard {
-    RefOrbitKaratsubaProductsT<DynamicPrecision> &Owner;
-    bool Active{true};
-    ~StartupGuard()
-    {
-        if (Active) {
-            Owner.StopWorkers();
-        }
-    }
-};
-
 template <bool DynamicPrecision>
 RefOrbitKaratsubaProductsT<DynamicPrecision>::RefOrbitKaratsubaProductsT(mp_bitcnt_t precisionBits)
+{
+    Initialize(precisionBits, m_StandaloneWorkers);
+}
+
+template <bool DynamicPrecision>
+RefOrbitKaratsubaProductsT<DynamicPrecision>::RefOrbitKaratsubaProductsT(mp_bitcnt_t precisionBits,
+                                                                         Platform::TaskWorkers &team)
+{
+    Initialize(precisionBits, team);
+}
+
+template <bool DynamicPrecision>
+void
+RefOrbitKaratsubaProductsT<DynamicPrecision>::Initialize(mp_bitcnt_t precisionBits,
+                                                         Platform::TaskWorkers &team)
 {
     static_assert(GMP_NAIL_BITS == 0, "Reference Karatsuba requires nail-free limbs");
     // Ask MPIR for the actual mantissa capacity, including its guard limb. Both
@@ -83,28 +77,23 @@ RefOrbitKaratsubaProductsT<DynamicPrecision>::RefOrbitKaratsubaProductsT(mp_bitc
     }
     m_CallerJob = BindJob<ProductKind::Cross, PartKind::High>();
 
-    // If thread creation fails, stop already-created workers before member teardown
-    // joins them. The states and arithmetic buffers outlive the thread array.
-    StartupGuard startup{*this};
-    StartWorker<0, ProductKind::XSquare, PartKind::High>();
-    StartWorker<1, ProductKind::XSquare, PartKind::Low>();
-    StartWorker<2, ProductKind::XSquare, PartKind::Sum>();
-    StartWorker<3, ProductKind::YSquare, PartKind::High>();
-    StartWorker<4, ProductKind::YSquare, PartKind::Low>();
-    StartWorker<5, ProductKind::YSquare, PartKind::Sum>();
-    StartWorker<6, ProductKind::Cross, PartKind::Low>();
-    StartWorker<7, ProductKind::Cross, PartKind::Sum>();
-    startup.Active = false;
+    // Dispatch once per orbit. The inner multiplication loop keeps its compile-time role.
+    static constexpr std::array roles{
+        &RefOrbitKaratsubaProductsT::template WorkerLoop<0, ProductKind::XSquare, PartKind::High>,
+        &RefOrbitKaratsubaProductsT::template WorkerLoop<1, ProductKind::XSquare, PartKind::Low>,
+        &RefOrbitKaratsubaProductsT::template WorkerLoop<2, ProductKind::XSquare, PartKind::Sum>,
+        &RefOrbitKaratsubaProductsT::template WorkerLoop<3, ProductKind::YSquare, PartKind::High>,
+        &RefOrbitKaratsubaProductsT::template WorkerLoop<4, ProductKind::YSquare, PartKind::Low>,
+        &RefOrbitKaratsubaProductsT::template WorkerLoop<5, ProductKind::YSquare, PartKind::Sum>,
+        &RefOrbitKaratsubaProductsT::template WorkerLoop<6, ProductKind::Cross, PartKind::Low>,
+        &RefOrbitKaratsubaProductsT::template WorkerLoop<7, ProductKind::Cross, PartKind::Sum>,
+    };
+    m_Batch.emplace(
+        team, WorkerCount, [this](size_t i) { (this->*roles[i])(); }, [this] { StopWorkers(); });
 }
 
 template <bool DynamicPrecision>
-RefOrbitKaratsubaProductsT<DynamicPrecision>::~RefOrbitKaratsubaProductsT()
-{
-    StopWorkers();
-    for (auto &worker : m_Workers) {
-        worker.join();
-    }
-}
+RefOrbitKaratsubaProductsT<DynamicPrecision>::~RefOrbitKaratsubaProductsT() = default;
 
 template <bool DynamicPrecision>
 void
@@ -227,7 +216,7 @@ template <std::size_t index,
 void
 RefOrbitKaratsubaProductsT<DynamicPrecision>::WorkerLoop() noexcept
 {
-    WorkerMpirTls tls;
+    MpirTlsScope tls(MpirTlsScope::Mode::Bounded);
     // Roles and pointers are bound once because backing vectors never resize.
     // Fixed workers also bind lengths once; dynamic workers acquire active lengths
     // from the caller's release of Run for each completed batch.
@@ -270,19 +259,6 @@ RefOrbitKaratsubaProductsT<DynamicPrecision>::WorkerLoop() noexcept
         }
         state.store(WorkState::Idle, std::memory_order_release);
     }
-}
-
-template <bool DynamicPrecision>
-template <std::size_t index,
-          RefOrbitKaratsubaProductsT<DynamicPrecision>::ProductKind kind,
-          RefOrbitKaratsubaProductsT<DynamicPrecision>::PartKind part>
-void
-RefOrbitKaratsubaProductsT<DynamicPrecision>::StartWorker()
-{
-    // A worker failure is unrecoverable, matching MT3. Arithmetic has no per-job
-    // exception bookkeeping; allocations of owned buffers happen before startup.
-    // MPIR may still use its own per-thread allocator for internal arithmetic scratch.
-    m_Workers[index] = std::jthread([this]() noexcept { WorkerLoop<index, kind, part>(); });
 }
 
 template <bool DynamicPrecision>

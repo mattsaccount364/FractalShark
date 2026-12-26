@@ -1136,7 +1136,8 @@ template <class Value, size_t Count> struct NewtonTemporaries {
 
 template <typename IterType, typename T>
 static inline NRPolishResult
-RefinePeriodicPoint(mpf_complex &cCoord,        // coordPrec in/out
+RefinePeriodicPoint(Platform::TaskWorkers &workers,
+                    mpf_complex &cCoord,        // coordPrec in/out
                     const mpf_complex &c0Coord, // coordPrec (initial seed)
                     mpf_t sqrRadiusCoord,       // coordPrec (R^2) for final accept/reject
                     uint64_t period,
@@ -1316,7 +1317,8 @@ RefinePeriodicPoint(mpf_complex &cCoord,        // coordPrec in/out
         if (AbortMonitor::GetStopCalculatingGlobal())
             return NRPolishStatus::Cancelled;
 
-        const auto completed = EvaluateCriticalOrbitAndDerivs(gpuWorkspace,
+        const auto completed = EvaluateCriticalOrbitAndDerivs(workers,
+                                                              gpuWorkspace,
                                                               backend,
                                                               cCoord,
                                                               period,
@@ -1617,17 +1619,19 @@ FeatureFinder<IterType, T, PExtras>::RefinePeriodicPoint_WithMPF(
     mpf_set(sqrRadiusMpf, sqrRadiusHp.backend());
     mpf_set(intrinsicRadiusMpf, (mpf_srcptr)intrinsicRadius.backend());
 
-    const auto result = RefinePeriodicPoint<IterType, T>(c,
-                                                         c0,
-                                                         sqrRadiusMpf,
-                                                         static_cast<uint64_t>(period),
-                                                         coordPrec,
-                                                         scaleExp2ForDeriv,
-                                                         MaxPolishIterations,
-                                                         backend,
-                                                         intrinsicRadiusMpf,
-                                                         numIterationsAtFind,
-                                                         checkpointSavePolicy);
+    const auto result =
+        RefinePeriodicPoint<IterType, T>(m_NewtonWorkers ? *m_NewtonWorkers : m_StandaloneWorkers,
+                                         c,
+                                         c0,
+                                         sqrRadiusMpf,
+                                         static_cast<uint64_t>(period),
+                                         coordPrec,
+                                         scaleExp2ForDeriv,
+                                         MaxPolishIterations,
+                                         backend,
+                                         intrinsicRadiusMpf,
+                                         numIterationsAtFind,
+                                         checkpointSavePolicy);
     if (result.status == NRPolishStatus::Accepted) {
         cXHp = HighPrecision{c.re};
         cYHp = HighPrecision{c.im};

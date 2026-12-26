@@ -1,5 +1,7 @@
 #pragma once
 
+#include "TaskWorkers.h"
+
 // Shared multi-threaded MPIR orbit evaluation with derivatives.
 // Used by both FeatureFinder (production) and TestNewtonRaphson (test benchmark).
 
@@ -17,6 +19,20 @@
 // < period if aborted via AbortMonitor).
 namespace FractalShark {
 
+uint64_t EvaluateCriticalOrbitAndDerivsMT(Platform::TaskWorkers &team,
+                                          const mpf_complex &cCoord,
+                                          uint64_t period,
+                                          mpf_complex &zCoord,
+                                          mpf_complex &dzdcDeriv,
+                                          HDRFloat<double> &d2rHdr,
+                                          HDRFloat<double> &d2iHdr,
+                                          mp_bitcnt_t derivPrec,
+                                          mp_bitcnt_t coordPrec,
+                                          uint64_t startIter,
+                                          void (*onProgress)(uint64_t, void *),
+                                          void *progressContext);
+
+// Standalone evaluation without a longer-lived refinement owner.
 uint64_t EvaluateCriticalOrbitAndDerivsMT(const mpf_complex &cCoord,
                                           uint64_t period,
                                           mpf_complex &zCoord,

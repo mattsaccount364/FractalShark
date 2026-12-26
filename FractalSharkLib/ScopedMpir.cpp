@@ -7,10 +7,11 @@
 
 #include <algorithm>
 #include <cstring>
+#include <new>
 
 namespace FractalShark {
 
-thread_local uint8_t MPIRBoundedAllocator::Allocated[NumBlocks][BytesPerBlock];
+thread_local std::unique_ptr<MPIRBoundedAllocator::Arena> MPIRBoundedAllocator::m_Arena;
 thread_local uint8_t *MPIRBoundedAllocator::AllocatedEnd[NumBlocks];
 thread_local size_t MPIRBoundedAllocator::AllocatedIndex = 0;
 thread_local size_t MPIRBoundedAllocator::AllocationsAndFrees[NumBlocks];
@@ -55,12 +56,19 @@ MPIRBoundedAllocator::InitScopedAllocators()
 void
 MPIRBoundedAllocator::InitTls()
 {
-    memset(Allocated, 0, sizeof(Allocated));
+    // Allocate outside MPIR callbacks. If storage is unavailable the
+    // existing unbound-thread path uses the original heap hooks instead.
+    if (!m_Arena) {
+        m_Arena.reset(new (std::nothrow) Arena);
+        if (!m_Arena)
+            return;
+    }
+    std::memset(m_Arena->Blocks, 0, sizeof(m_Arena->Blocks));
     memset(AllocationsAndFrees, 0, sizeof(AllocationsAndFrees));
     AllocatedIndex = 0;
 
     for (size_t i = 0; i < NumBlocks; i++) {
-        AllocatedEnd[i] = &Allocated[i][BytesPerBlock];
+        AllocatedEnd[i] = &m_Arena->Blocks[i][BytesPerBlock];
     }
 
     TlsInitialized = true;
@@ -94,7 +102,7 @@ MPIRBoundedAllocator::NewMalloc(size_t size)
 
     const auto allocateInCurrentBlock = [&]() -> void * {
         constexpr uintptr_t AlignmentBytes = 64;
-        const auto begin = reinterpret_cast<uintptr_t>(&Allocated[AllocatedIndex][0]);
+        const auto begin = reinterpret_cast<uintptr_t>(&m_Arena->Blocks[AllocatedIndex][0]);
         const auto end = reinterpret_cast<uintptr_t>(AllocatedEnd[AllocatedIndex]);
         // Check integer byte counts before subtracting: pointer arithmetic
         // outside the arena would itself be undefined, even if checked later.
@@ -138,7 +146,7 @@ MPIRBoundedAllocator::NewMalloc(size_t size)
     for (size_t inspected = 0; inspected < NumBlocks; ++inspected) {
         AllocatedIndex = (AllocatedIndex + 1) % NumBlocks;
         if (AllocationsAndFrees[AllocatedIndex] == 0) {
-            AllocatedEnd[AllocatedIndex] = &Allocated[AllocatedIndex][BytesPerBlock];
+            AllocatedEnd[AllocatedIndex] = &m_Arena->Blocks[AllocatedIndex][BytesPerBlock];
             if (void *result = allocateInCurrentBlock()) {
                 return result;
             }
@@ -150,10 +158,12 @@ MPIRBoundedAllocator::NewMalloc(size_t size)
 void *
 MPIRBoundedAllocator::NewRealloc(void *ptr, size_t oldSize, size_t newSize)
 {
+    if (!TlsInitialized)
+        return s_ExistingRealloc(ptr, oldSize, newSize);
     const auto address = reinterpret_cast<uintptr_t>(ptr);
-    const auto begin = reinterpret_cast<uintptr_t>(&Allocated[0][0]);
-    const auto end = begin + sizeof(Allocated);
-    if (!TlsInitialized || address < begin || address >= end) {
+    const auto begin = reinterpret_cast<uintptr_t>(&m_Arena->Blocks[0][0]);
+    const auto end = begin + sizeof(m_Arena->Blocks);
+    if (address < begin || address >= end) {
         return s_ExistingRealloc(ptr, oldSize, newSize);
     }
 
@@ -171,13 +181,15 @@ MPIRBoundedAllocator::NewRealloc(void *ptr, size_t oldSize, size_t newSize)
 void
 MPIRBoundedAllocator::NewFree(void *ptr, size_t size)
 {
-    // Check if ptr falls within this thread's Allocated blocks.
-    // Handles both uninitialized threads and memory allocated by the
-    // default allocator before the custom allocator was installed.
+    if (!TlsInitialized) {
+        s_ExistingFree(ptr, size);
+        return;
+    }
+    // Check whether ptr belongs to this thread's arena.
     const auto address = reinterpret_cast<uintptr_t>(ptr);
-    const auto base = reinterpret_cast<uintptr_t>(&Allocated[0][0]);
+    const auto base = reinterpret_cast<uintptr_t>(&m_Arena->Blocks[0][0]);
 
-    if (address < base || address - base >= sizeof(Allocated)) {
+    if (address < base || address - base >= sizeof(m_Arena->Blocks)) {
         s_ExistingFree(ptr, size);
         return;
     }

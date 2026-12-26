@@ -111,7 +111,7 @@ ChooseThreadCount(size_t elements)
 
 template <typename IterType, class T, PerturbExtras PExtras>
 void
-BLAS<IterType, T, PExtras>::InitInternal(T blaSize, T epsilon)
+BLAS<IterType, T, PExtras>::InitInternal(Platform::TaskWorkers &team, T blaSize, T epsilon)
 {
 
     auto RunInit = [&](size_t firstLevel, size_t mStart, size_t mEnd, T blaSize, T epsilon) {
@@ -123,23 +123,15 @@ BLAS<IterType, T, PExtras>::InitInternal(T blaSize, T epsilon)
 
     size_t elements = m_ElementsPerLevel[m_FirstLevel] + 1;
     const size_t optThreads = ChooseThreadCount(elements);
-    std::vector<std::thread> threads;
-    threads.reserve(optThreads);
 
     size_t mDelta = elements / optThreads;
-    size_t mConsumed = 1;
-
+    // Each level is complete before its output becomes the next input.
     if (mDelta > WorkThreshholdForThreads && optThreads > 1) {
-        for (size_t i = 0; i < optThreads - 1; i++) {
-            threads.emplace_back(RunInit, m_FirstLevel, mConsumed, mConsumed + mDelta, blaSize, epsilon);
-            mConsumed += mDelta;
-        }
-
-        threads.emplace_back(RunInit, m_FirstLevel, mConsumed, elements, blaSize, epsilon);
-
-        for (auto &thread : threads) {
-            thread.join();
-        }
+        team.Run(optThreads, [&](size_t i) {
+            const size_t start = 1 + i * mDelta;
+            const size_t end = i + 1 == optThreads ? elements : start + mDelta;
+            RunInit(m_FirstLevel, start, end, blaSize, epsilon);
+        });
     } else {
         RunInit(m_FirstLevel, 1, elements, blaSize, epsilon);
     }
@@ -164,7 +156,7 @@ BLAS<IterType, T, PExtras>::MergeOneStep(
 
 template <typename IterType, class T, PerturbExtras PExtras>
 void
-BLAS<IterType, T, PExtras>::Merge(T blaSize)
+BLAS<IterType, T, PExtras>::Merge(Platform::TaskWorkers &team, T blaSize)
 {
 
     size_t elementsDst = 0;
@@ -176,8 +168,6 @@ BLAS<IterType, T, PExtras>::Merge(T blaSize)
         size_t dst = srcp1;
 
         const size_t optThreads = ChooseThreadCount(elementsDst);
-        std::vector<std::thread> threads;
-        threads.reserve(optThreads);
 
         const size_t elementsSrcFinal = elementsSrc;
         const size_t srcFinal = src;
@@ -191,19 +181,13 @@ BLAS<IterType, T, PExtras>::Merge(T blaSize)
         };
 
         size_t mDelta = elementsDst / optThreads;
-        size_t mConsumed = 0;
-
+        // Each level is complete before its output becomes the next input.
         if (mDelta > WorkThreshholdForThreads && optThreads > 1) {
-            for (size_t i = 0; i < optThreads - 1; i++) {
-                threads.emplace_back(SubMerge, mConsumed, mConsumed + mDelta);
-                mConsumed += mDelta;
-            }
-
-            threads.emplace_back(SubMerge, mConsumed, elementsDst);
-
-            for (auto &thread : threads) {
-                thread.join();
-            }
+            team.Run(optThreads, [&](size_t i) {
+                const size_t start = i * mDelta;
+                const size_t end = i + 1 == optThreads ? elementsDst : start + mDelta;
+                SubMerge(start, end);
+            });
         } else {
             SubMerge(0, elementsDst);
         }
@@ -214,7 +198,7 @@ BLAS<IterType, T, PExtras>::Merge(T blaSize)
 
 template <typename IterType, class T, PerturbExtras PExtras>
 void
-BLAS<IterType, T, PExtras>::Init(size_t InM, T blaSize)
+BLAS<IterType, T, PExtras>::Init(Platform::TaskWorkers &team, size_t InM, T blaSize)
 {
     T precision = T(1) / T{1L << BLA_BITS};
 
@@ -251,9 +235,9 @@ BLAS<IterType, T, PExtras>::Init(size_t InM, T blaSize)
         m_B[l].resize(m_ElementsPerLevel[l]);
     }
 
-    InitInternal(blaSize, precision);
+    InitInternal(team, blaSize, precision);
 
-    Merge(blaSize);
+    Merge(team, blaSize);
 }
 
 template <typename IterType, class T, PerturbExtras PExtras>

@@ -1,5 +1,7 @@
 #pragma once
 
+#include "TaskWorkers.h"
+
 #include <cstdint>
 #include <iosfwd>
 #include <string>
@@ -97,7 +99,9 @@ public:
         bool PrintResult;
     };
 
-    explicit FeatureFinder(const Params &p = Params{}) : m_params(p) {}
+    FeatureFinder() = default;
+    explicit FeatureFinder(const Params &p) : m_params(p) {}
+    explicit FeatureFinder(Platform::TaskWorkers &team) : m_NewtonWorkers(&team) {}
 
     bool FindPeriodicPoint(IterType maxIters, FeatureSummary &feature) const;
 
@@ -265,6 +269,8 @@ private:
 
 private:
     Params m_params{};
+    mutable Platform::TaskWorkers m_StandaloneWorkers;
+    Platform::TaskWorkers *m_NewtonWorkers{};
 };
 
 } // namespace FractalShark

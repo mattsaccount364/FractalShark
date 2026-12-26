@@ -1,4 +1,6 @@
 #pragma once
+
+#include "TaskWorkers.h"
 namespace FractalShark {
 struct ReferenceOrbitView;
 struct OrbitProgressSink;
@@ -454,10 +456,6 @@ private:
     void InitAllocatorsIfNeeded(std::unique_ptr<MPIRBoundedAllocator> &boundedAllocator,
                                 std::unique_ptr<MPIRBumpAllocator> &bumpAllocator);
 
-    template <RefOrbitCalc::ReuseMode Reuse>
-    void ShutdownAllocatorsIfNeeded(std::unique_ptr<MPIRBoundedAllocator> &boundedAllocator,
-                                    std::unique_ptr<MPIRBumpAllocator> &bumpAllocator);
-
     template <typename IterType, class T>
     bool GetReuseResults(
         const HighPrecision &cx,
@@ -473,6 +471,12 @@ private:
     std::atomic<PerturbationAlg> m_PerturbationAlg;
     std::optional<FractalShark::RefOrbitDynamicPrecisionStats> m_LastDynamicPrecisionStats;
     FractalShark::RefOrbitMT9DiagnosticObserver *m_MT9DiagnosticObserver{};
+    // These teams survive cache invalidation, precision changes and LA-only
+    // rebuilds. They retain no orbit, table or allocator between operations.
+    Platform::TaskWorkers m_LaWorkers;
+    Platform::TaskWorkers m_CopyWorkers;
+    Platform::TaskWorkers m_Mt3Workers;
+    Platform::TaskWorkers m_Mt9Workers;
     const Fractal &m_Fractal;
     HighPrecision m_PerturbationGuessCalcX;
     HighPrecision m_PerturbationGuessCalcY;

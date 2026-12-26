@@ -1237,8 +1237,12 @@ The job and completion counters are two arrays, each aligned to
 64~bytes. The caller publishes a job by a release store to its
 generation counter. It waits for the corresponding completion with
 an acquire load before consuming a product. The caller can combine
-a pair as soon as both products arrive. The seven workers persist
-across the orbit steps of one evaluation and are joined on return.
+a pair as soon as both products arrive. The seven workers poll during an
+evaluation and block between evaluations. The feature finder orchestrator
+retains them across Newton corrections and subsequent searches
+(\cref{subsec:compute-worker-lifetime}). Each evaluation binds fresh
+operands and counters, including when it resumes a checkpoint. The
+workers finish before the evaluation releases those operands.
 
 The single-threaded evaluator \code{EvaluateCriticalOrbitAndDerivsST}
 performs the same recurrences in sequence. In either case the outer

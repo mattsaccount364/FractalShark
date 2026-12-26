@@ -29,14 +29,20 @@ The mathematical independence of two products alone establishes none
 of these ordering properties.
 
 \paragraph{Persistent workers and atomic polling.}
-Workers are created once for an orbit calculation and reused for its arithmetic
-batches. A job does not create a new thread, block on a condition variable, or
-require a scheduler wakeup. Atomic mailboxes or per-worker state flags publish
-work and completion; waiting loops use \code{\_mm\_pause}. The processor pause
-is a spin-wait hint, not a scheduler yield. Keeping a worker active avoids
-repeated blocking/wakeup context switches and makes short handoffs practical
-when products are large enough to amortize polling. The operating system can
-still preempt a thread, and spinning consumes execution resources.
+The reference calculator owns separate MT3 and MT9 worker groups.
+Each group grows on first use of a role and remains available across
+orbits, even when the precision changes. At the start of an orbit, a
+binary semaphore wakes each selected worker. A second semaphore signals
+completion of that role. Between orbits the workers block until the next
+request or destruction of the calculator. The per-operation synchronization
+is shared with the other CPU groups in \cref{subsec:compute-worker-lifetime}.
+
+Within one orbit, atomic mailboxes or per-worker state flags publish
+work and completion. Waiting loops use \code{\_mm\_pause}, a processor
+spin-wait hint. Keeping a worker active avoids scheduler wakeups for each
+product and makes short handoffs practical when the products are large
+enough to amortize polling. The operating system can still preempt
+a thread, and spinning consumes execution resources.
 
 The implementation separates frequently polled fields with cache-line alignment
 and padding. Stable job operands and private result buffers prevent a producer
@@ -62,8 +68,8 @@ that an entire reference calculation performs no allocations.
 \paragraph{Small helpers and fixed roles.}
 Small hot-path helpers are inline where practical, and template specialization
 keeps backend and arithmetic-role choices out of repeated dispatch. MT9 binds
-each worker's square/multiply and high/low/sum role when starting the thread;
-its fixed-width variant also binds operand widths once. Dynamic MT9 reads the
+each worker's square/multiply and high/low/sum role at the start of the orbit.
+Its fixed-width variant also binds operand widths once. Dynamic MT9 reads the
 new active widths after acquiring each job. These choices reduce call and
 dispatch overhead without assuming that every MPIR call is inlined. Inlining,
 preallocation, stable ownership, and atomic polling are common performance
@@ -191,10 +197,12 @@ iteration, while workers operate on stable current inputs. It retains the
 completed current Y-square separately before dispatching lookahead, and waits
 for an earlier capture before overwriting a reuse job. Escape, periodicity,
 iteration limits, or cancellation can leave a lookahead job outstanding.
-Stop sentinels request shutdown after any current job; joins ensure completion
-before shared job buffers are destroyed. Worker-local MPIR objects are
-destroyed before their thread-local allocator shutdown. The same lifetime
-ordering applies to an additional authoritative reuse worker.
+The caller publishes a stop flag after the last input. A worker that
+observes the flag checks its mailbox again and processes any pending
+input, including the last reuse entry, before signaling completion.
+The caller retains the job buffers until all selected workers finish.
+A capture worker destroys its compressors and transfers the retained
+storage to the orbit before releasing its thread-local allocator binding.
 
 \subsection{Precision-dependent single-thread versus multi-thread trade-offs}
 \label{subsec:ref-orbit-mt-tradeoff}
@@ -412,9 +420,10 @@ preventing a lead from treating the previous Idle state as new completion.
 There is at most one outstanding job per worker, so generation counters and
 a shared completion counter are unnecessary. Pending arithmetic must finish
 before snapshots are overwritten or workers are stopped.
-Each worker's MPIR scratch lifetime is scoped inside its thread. On normal
-exit or cancellation, outstanding batches complete before Stop is published;
-all eight workers are joined before their owned buffers are destroyed.
+Each worker binds MPIR scratch for one orbit. On normal exit or
+cancellation, outstanding batches complete before the caller publishes
+\code{Stop}. All eight roles release their bindings and signal completion
+before the caller destroys the orbit's split and assembly buffers.
 Certification warnings do not change worker lifetime, precision scheduling,
 sample publication, or termination.
 

@@ -9,7 +9,6 @@
 #include <format>
 #include <iomanip>
 #include <limits>
-#include <thread>
 
 // ============================================================
 // Spin-based multiply worker
@@ -69,21 +68,85 @@ EvaluateCriticalOrbitAndDerivsMT(const mpf_complex &cCoord,
                                  void (*onProgress)(uint64_t, void *),
                                  void *progressContext)
 {
-    // Scratch temporaries
-    mpf_complex zDeriv, tmpBDeriv, tmpZCoord;
-    mpf_complex_init(zDeriv, derivPrec);
-    mpf_complex_init(tmpBDeriv, derivPrec);
-    mpf_complex_init(tmpZCoord, coordPrec);
+    Platform::TaskWorkers team;
+    return EvaluateCriticalOrbitAndDerivsMT(team,
+                                            cCoord,
+                                            period,
+                                            zCoord,
+                                            dzdcDeriv,
+                                            d2rHdr,
+                                            d2iHdr,
+                                            derivPrec,
+                                            coordPrec,
+                                            startIter,
+                                            onProgress,
+                                            progressContext);
+}
 
-    mpf_t trD, tiD, t1D, t2D, trC, tiC, t1C, t2C;
-    mpf_init2(trD, derivPrec);
-    mpf_init2(tiD, derivPrec);
-    mpf_init2(t1D, derivPrec);
-    mpf_init2(t2D, derivPrec);
-    mpf_init2(trC, coordPrec);
-    mpf_init2(tiC, coordPrec);
-    mpf_init2(t1C, coordPrec);
-    mpf_init2(t2C, coordPrec);
+uint64_t
+EvaluateCriticalOrbitAndDerivsMT(Platform::TaskWorkers &team,
+                                 const mpf_complex &cCoord,
+                                 uint64_t period,
+                                 mpf_complex &zCoord,
+                                 mpf_complex &dzdcDeriv,
+                                 HDRFloat<double> &d2rHdr,
+                                 HDRFloat<double> &d2iHdr,
+                                 mp_bitcnt_t derivPrec,
+                                 mp_bitcnt_t coordPrec,
+                                 uint64_t startIter,
+                                 void (*onProgress)(uint64_t, void *),
+                                 void *progressContext)
+{
+    // The batch releases every borrowed pointer before scratch destruction,
+    // including when a progress callback unwinds this evaluation.
+    struct Scratch {
+        mpf_complex zDeriv, tmpBDeriv, tmpZCoord;
+        mpf_t trD, tiD, t1D, t2D, trC, tiC, t1C, t2C;
+        mpf_t wOutDeriv[4];
+        mpf_t wOutCoord[3];
+
+        Scratch(mp_bitcnt_t derivPrec, mp_bitcnt_t coordPrec)
+        {
+            mpf_complex_init(zDeriv, derivPrec);
+            mpf_complex_init(tmpBDeriv, derivPrec);
+            mpf_complex_init(tmpZCoord, coordPrec);
+
+            mpf_init2(trD, derivPrec);
+            mpf_init2(tiD, derivPrec);
+            mpf_init2(t1D, derivPrec);
+            mpf_init2(t2D, derivPrec);
+            mpf_init2(trC, coordPrec);
+            mpf_init2(tiC, coordPrec);
+            mpf_init2(t1C, coordPrec);
+            mpf_init2(t2C, coordPrec);
+
+            for (int k = 0; k < 4; ++k)
+                mpf_init2(wOutDeriv[k], derivPrec);
+            for (int k = 0; k < 3; ++k)
+                mpf_init2(wOutCoord[k], coordPrec);
+        }
+        ~Scratch()
+        {
+            for (int k = 0; k < 4; ++k)
+                mpf_clear(wOutDeriv[k]);
+            for (int k = 0; k < 3; ++k)
+                mpf_clear(wOutCoord[k]);
+
+            mpf_clear(trD);
+            mpf_clear(tiD);
+            mpf_clear(t1D);
+            mpf_clear(t2D);
+            mpf_clear(trC);
+            mpf_clear(tiC);
+            mpf_clear(t1C);
+            mpf_clear(t2C);
+            mpf_complex_clear(zDeriv);
+            mpf_complex_clear(tmpBDeriv);
+            mpf_complex_clear(tmpZCoord);
+        }
+    };
+    auto [zDeriv, tmpBDeriv, tmpZCoord, trD, tiD, t1D, t2D, trC, tiC, t1C, t2C, wOutDeriv, wOutCoord] =
+        Scratch(derivPrec, coordPrec);
 
     // Initialize state (only when starting fresh; on resume, caller provides state)
     if (startIter == 0) {
@@ -110,13 +173,6 @@ EvaluateCriticalOrbitAndDerivsMT(const mpf_complex &cCoord,
         doneGen[k].store(0, std::memory_order_relaxed);
     }
 
-    mpf_t wOutDeriv[4];
-    mpf_t wOutCoord[3];
-    for (int k = 0; k < 4; ++k)
-        mpf_init2(wOutDeriv[k], derivPrec);
-    for (int k = 0; k < 3; ++k)
-        mpf_init2(wOutCoord[k], coordPrec);
-
     MulWorkerParams wParams[NWORK];
     for (int k = 0; k < NWORK; ++k) {
         wParams[k].idx = k;
@@ -125,9 +181,16 @@ EvaluateCriticalOrbitAndDerivsMT(const mpf_complex &cCoord,
         wParams[k].doneGen = doneGen;
     }
 
-    std::thread wThreads[NWORK];
-    for (int k = 0; k < NWORK; ++k)
-        wThreads[k] = std::thread(MulWorkerMain, wParams[k]);
+    // One wake per evaluation. The generation protocol below remains local to
+    // this call, so a resumed evaluation starts with fresh mailboxes too.
+    Platform::TaskWorkers::Batch workers(
+        team,
+        NWORK,
+        [&](size_t k) { MulWorkerMain(wParams[k]); },
+        [&] {
+            for (auto &generation : jobGen)
+                generation.store((std::numeric_limits<uint64_t>::max)(), std::memory_order_release);
+        });
 
     uint64_t mainGen[NWORK]{};
 
@@ -142,7 +205,8 @@ EvaluateCriticalOrbitAndDerivsMT(const mpf_complex &cCoord,
     auto waitDone = [&](int idx) {
         const uint64_t g = mainGen[idx];
         while (doneGen[idx].load(std::memory_order_acquire) != g) {
-            // spin
+            if (workers.Failed())
+                workers.Wait();
         }
     };
 
@@ -258,29 +322,7 @@ EvaluateCriticalOrbitAndDerivsMT(const mpf_complex &cCoord,
     d2rHdr = HDRFloat<double>(localD2r);
     d2iHdr = HDRFloat<double>(localD2i);
 
-    // Tear down workers
-    for (int k = 0; k < NWORK; ++k)
-        jobGen[k].store((std::numeric_limits<uint64_t>::max)(), std::memory_order_release);
-    for (int k = 0; k < NWORK; ++k)
-        if (wThreads[k].joinable())
-            wThreads[k].join();
-
-    for (int k = 0; k < 4; ++k)
-        mpf_clear(wOutDeriv[k]);
-    for (int k = 0; k < 3; ++k)
-        mpf_clear(wOutCoord[k]);
-
-    mpf_clear(trD);
-    mpf_clear(tiD);
-    mpf_clear(t1D);
-    mpf_clear(t2D);
-    mpf_clear(trC);
-    mpf_clear(tiC);
-    mpf_clear(t1C);
-    mpf_clear(t2C);
-    mpf_complex_clear(zDeriv);
-    mpf_complex_clear(tmpBDeriv);
-    mpf_complex_clear(tmpZCoord);
+    workers.Wait();
 
     return itersCompleted;
 }

@@ -32,7 +32,12 @@ private:
     static constexpr size_t NumBlocks = 4;
     static constexpr size_t BytesPerBlock = 1024 * 1024;
 
-    thread_local static uint8_t Allocated[NumBlocks][BytesPerBlock];
+    // Only threads using bounded MPIR need this storage. The arena is
+    // retained across operations, while ownership counters are per operation.
+    struct alignas(64) Arena {
+        uint8_t Blocks[NumBlocks][BytesPerBlock];
+    };
+    static thread_local std::unique_ptr<Arena> m_Arena;
     thread_local static uint8_t *AllocatedEnd[NumBlocks];
     thread_local static size_t AllocatedIndex;
     thread_local static size_t AllocationsAndFrees[NumBlocks];
@@ -106,6 +111,33 @@ private:
     static std::unique_ptr<ThreadMemory> m_Allocated[NumAllocators];
     static thread_local uint64_t m_ThreadIndex;
     static std::atomic<uint64_t> m_MaxIndex;
+};
+
+// Allocator hooks belong to the caller. Each participating thread binds
+// its own storage for just one operation, including on exceptional exits.
+// Declare this guard before any MPIR temporaries it protects.
+class MpirTlsScope {
+public:
+    enum class Mode { Disabled, Bounded, Bump };
+    explicit MpirTlsScope(Mode mode) : m_Mode(mode)
+    {
+        if (mode == Mode::Bounded)
+            MPIRBoundedAllocator::InitTls();
+        else if (mode == Mode::Bump)
+            MPIRBumpAllocator::InitTls();
+    }
+    ~MpirTlsScope()
+    {
+        if (m_Mode == Mode::Bounded)
+            MPIRBoundedAllocator::ShutdownTls();
+        else if (m_Mode == Mode::Bump)
+            MPIRBumpAllocator::ShutdownTls();
+    }
+    MpirTlsScope(const MpirTlsScope &) = delete;
+    MpirTlsScope &operator=(const MpirTlsScope &) = delete;
+
+private:
+    Mode m_Mode;
 };
 
 class MPIRPrecision {

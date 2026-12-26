@@ -1,5 +1,7 @@
 #pragma once
 
+#include "TaskWorkers.h"
+
 #include "BenchmarkData.h"
 #include "GPU_Types.h"
 #include "HighPrecision.h"
@@ -142,14 +144,16 @@ public:
     requires Introspection::TestPExtras<PExtras>::value;
 
     std::unique_ptr<PerturbationResults<IterType, T, PExtras>> CopyPerturbationResults(
-        AddPointOptions addPointOptions, size_t new_generation_number)
+        Platform::TaskWorkers &team, AddPointOptions addPointOptions, size_t newGenerationNumber)
     requires Introspection::TestPExtras<PExtras>::value;
 
     template <bool IncludeLA, class Other, PerturbExtras PExtrasOther = PerturbExtras::Disable>
-    void CopyFullOrbitVector(const PerturbationResults<IterType, Other, PExtrasOther> &other);
+    void CopyFullOrbitVector(Platform::TaskWorkers &team,
+                             const PerturbationResults<IterType, Other, PExtrasOther> &other);
 
     template <bool IncludeLA, class Other, PerturbExtras PExtrasOther = PerturbExtras::Disable>
-    void CopyPerturbationResults(const PerturbationResults<IterType, Other, PExtrasOther> &other)
+    void CopyPerturbationResults(Platform::TaskWorkers &team,
+                                 const PerturbationResults<IterType, Other, PExtrasOther> &other)
     requires Introspection::TestPExtras<PExtras>::value;
 
     template <PerturbExtras OtherBad>

@@ -1,5 +1,7 @@
 #pragma once
 
+#include "TaskWorkers.h"
+
 #include "BLA.h"
 #include "PerturbationResultsHelpers.h"
 #include <memory>
@@ -28,15 +30,21 @@ private:
     BLA<T> MergeTwoBlas(BLA<T> x, BLA<T> y, T blaSize);
     BLA<T> CreateLStep(size_t level, size_t m, T blaSize, T epsilon);
     BLA<T> CreateOneStep(size_t m, T epsilon);
-    void InitInternal(T blaSize, T epsilon);
+    void InitInternal(Platform::TaskWorkers &team, T blaSize, T epsilon);
     void MergeOneStep(size_t m, size_t elementsSrc, size_t src, size_t dest, T blaSize);
-    void Merge(T blaSize);
+    void Merge(Platform::TaskWorkers &team, T blaSize);
 
 public:
-    void Init(size_t InM, T blaSize);
+    void
+    Init(size_t size, T blaSize)
+    {
+        Init(m_StandaloneWorkers, size, blaSize);
+    }
+    void Init(Platform::TaskWorkers &team, size_t InM, T blaSize);
     BLA<T> *LookupBackwards(size_t m, T z2);
 
 private:
+    Platform::TaskWorkers m_StandaloneWorkers;
     long m_OldChunk;
 
     std::vector<size_t> m_ElementsPerLevel;

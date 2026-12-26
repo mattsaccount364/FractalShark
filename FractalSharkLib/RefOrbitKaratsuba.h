@@ -1,10 +1,12 @@
 #pragma once
 
+#include "TaskWorkers.h"
+
 #include <array>
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
-#include <thread>
+#include <optional>
 #include <vector>
 
 // Only the raw arithmetic types are needed here; HighPrecision and platform services
@@ -21,10 +23,11 @@ namespace FractalShark {
 template <bool DynamicPrecision> class RefOrbitKaratsubaProductsT {
 public:
     explicit RefOrbitKaratsubaProductsT(mp_bitcnt_t precisionBits);
+    RefOrbitKaratsubaProductsT(mp_bitcnt_t precisionBits, Platform::TaskWorkers &team);
     ~RefOrbitKaratsubaProductsT();
 
     // Workers capture this object and bind pointers into its fixed scratch buffers.
-    // Its address and ownership must remain stable until every worker has joined.
+    // Its address and ownership must remain stable until every worker has parked.
     RefOrbitKaratsubaProductsT(const RefOrbitKaratsubaProductsT &) = delete;
     RefOrbitKaratsubaProductsT &operator=(const RefOrbitKaratsubaProductsT &) = delete;
     RefOrbitKaratsubaProductsT(RefOrbitKaratsubaProductsT &&) = delete;
@@ -52,7 +55,7 @@ private:
         mp_srcptr Right{};
         mp_size_t Width{};
     };
-    struct StartupGuard;
+    void Initialize(mp_bitcnt_t precisionBits, Platform::TaskWorkers &team);
 
     struct Operand {
         std::vector<mp_limb_t> High;
@@ -78,7 +81,6 @@ private:
     template <std::size_t index> void Dispatch() noexcept;
     template <std::size_t index> void WaitIdle() noexcept;
     template <std::size_t index, ProductKind kind, PartKind part> void WorkerLoop() noexcept;
-    template <std::size_t index, ProductKind kind, PartKind part> void StartWorker();
 
     void StopWorkers() noexcept;
     void Prepare(Operand &output, mpf_srcptr input);
@@ -95,9 +97,10 @@ private:
     std::array<Product, 3> m_Products;
     ArithmeticJob m_CallerJob;
     std::array<Slot, WorkerCount> m_Slots;
-    // Declared last: joins during constructor unwinding finish before buffers and states
-    // are destroyed. StartupGuard publishes Stop before that member teardown begins.
-    std::array<std::jthread, WorkerCount> m_Workers;
+    // A standalone product owns its team. Production borrows the orbit calculator's
+    // team. In either case release all roles before destroying their scratch.
+    Platform::TaskWorkers m_StandaloneWorkers;
+    std::optional<Platform::TaskWorkers::Batch> m_Batch;
 };
 
 // Preserve the fixed-precision arithmetic API for existing callers and its explicit contract.

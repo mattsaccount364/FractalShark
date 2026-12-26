@@ -894,7 +894,11 @@ Small workloads use the single-threaded path. For the selected worker
 ranges, a prefix sum of their row counts fixes each destination in both
 the row array and the construction minima. The builder resizes the two
 arrays once, copies disjoint ranges concurrently for large outputs, and
-joins the workers before appending the last row and terminal reference.
+waits for completion before appending the last row and terminal reference.
+The reference calculator retains the LA workers for later stages and
+subsequent table builds (\cref{subsec:compute-worker-lifetime}).
+Replacing the table releases its row storage independently of the
+worker threads.
 
 \paragraph{Parallel composition of higher stages.}
 A high-period reference can leave millions of finer rows to compose.

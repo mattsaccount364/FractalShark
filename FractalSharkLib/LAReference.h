@@ -1,5 +1,7 @@
 #pragma once
 
+#include "TaskWorkers.h"
+
 #include "BenchmarkData.h"
 #include "HDRFloat.h"
 #include "Introspection.h"
@@ -249,6 +251,14 @@ public:
     void
     CopyLAReference(const LAReference<IterType, OtherT, Other, PExtras> &other)
     {
+        CopyLAReference(m_StandaloneWorkers, other);
+    }
+
+    template <class OtherT, class Other>
+    void
+    CopyLAReference(Platform::TaskWorkers &team,
+                    const LAReference<IterType, OtherT, Other, PExtras> &other)
+    {
         // m_AddPointOptions is defined at construction time and not changed here.
         m_UseLAv3 = other.m_UseLAv3;
         m_UseSmallExponents = other.m_UseSmallExponents;
@@ -278,29 +288,18 @@ public:
             }
         };
 
-        std::vector<std::thread> threads;
         if (numThreads == 1) {
-            for (size_t i = 0; i < other.m_LAs.GetSize(); i++) {
+            for (size_t i = 0; i < other.m_LAs.GetSize(); ++i)
                 m_LAs[i] = other.m_LAs[i];
-            }
         } else {
-            threads.reserve(numThreads);
-            for (size_t i = 0; i < numThreads; i++) {
-                size_t start = i * numElementsPerThread;
-                size_t end = (i + 1) * numElementsPerThread;
-                if (i == numThreads - 1) {
-                    end = other.m_LAs.GetSize();
-                }
-                threads.emplace_back(oneThread, start, end);
-            }
+            team.Run(numThreads, [&](size_t i) {
+                const size_t start = i * numElementsPerThread;
+                oneThread(start,
+                          i + 1 == numThreads ? other.m_LAs.GetSize() : start + numElementsPerThread);
+            });
         }
 
         m_LAStages.MutableResize(other.m_LAStages.GetSize());
-
-        for (auto &thread : threads) {
-            thread.join();
-        }
-
         for (size_t i = 0; i < other.m_LAStages.GetSize(); i++) {
             m_LAStages[i] = other.m_LAStages[i];
         }
@@ -382,6 +381,9 @@ private:
 
     BenchmarkData m_BenchmarkDataLA;
     LAConstructionStudy *m_Study{};
+    // Standalone builders have no enclosing calculator. Cached tables use
+    // the calculator's teams instead, leaving this group empty.
+    Platform::TaskWorkers m_StandaloneWorkers;
 
     using ConstructionEntry = LAConstructionEntry<IterType, Float, SubType, PExtras>;
     class ConstructionTable {
@@ -488,7 +490,8 @@ private:
         IterType m_PeriodEnd{};
     };
 
-    void ComposePlannedStage(const LAParametersRuntime<Float> &parameters,
+    void ComposePlannedStage(Platform::TaskWorkers &team,
+                             const LAParametersRuntime<Float> &parameters,
                              ConstructionTable &table,
                              const LAStageInfo<IterType, Float> &children,
                              const OrbitStageState &seed,
@@ -530,13 +533,15 @@ private:
     requires(PExtras != PerturbExtras::MaxCompression);
     template <typename PerturbType>
     bool CreateLAFromOrbitMT(
+        Platform::TaskWorkers &team,
         const LAParametersRuntime<Float> &parameters,
         const PerturbationResults<IterType, PerturbType, PExtras> &PerturbationResults,
         IterType maxRefIteration,
         ConstructionTable &constructionTable)
     requires(PExtras != PerturbExtras::MaxCompression);
     template <typename PerturbType>
-    bool CreateNewLAStage(const LAParametersRuntime<Float> &parameters,
+    bool CreateNewLAStage(Platform::TaskWorkers &team,
+                          const LAParametersRuntime<Float> &parameters,
                           const PerturbationResults<IterType, PerturbType, PExtras> &PerturbationResults,
                           IterType maxRefIteration,
                           ConstructionTable &constructionTable);
@@ -550,7 +555,18 @@ public:
     }
 
     template <typename PerturbType>
+    void
+    GenerateApproximationData(const PerturbationResults<IterType, PerturbType, PExtras> &results,
+                              Float radius,
+                              bool useSmallExponents)
+    requires(PExtras != PerturbExtras::MaxCompression)
+    {
+        GenerateApproximationData(m_StandaloneWorkers, results, radius, useSmallExponents);
+    }
+
+    template <typename PerturbType>
     void GenerateApproximationData(
+        Platform::TaskWorkers &team,
         const PerturbationResults<IterType, PerturbType, PExtras> &PerturbationResults,
         Float radius,
         bool UseSmallExponents)

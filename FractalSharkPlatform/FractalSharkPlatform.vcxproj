@@ -32,6 +32,8 @@
   </ItemDefinitionGroup>
   <ItemGroup>
     <ClCompile Include="Common\ConsoleLog.cpp" />
+    <ClCompile Include="Common\TaskWorkers.cpp" />
+    <ClInclude Include="Common\TaskWorkers.h" />
     <ClCompile Include="..\FractalSharkWin32\MoviePlatformWin32.cpp" />
     <ClInclude Include="Common\MoviePlatformDetail.h" />
     <ClCompile Include="Common\MoviePlatform.cpp" />

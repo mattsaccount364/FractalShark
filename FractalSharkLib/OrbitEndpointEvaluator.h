@@ -1,5 +1,7 @@
 #pragma once
 
+#include "TaskWorkers.h"
+
 // Thin dispatcher that evaluates the critical orbit z=z²+c for `period`
 // iterations, computing z + dzdc (MPIR) + d2 (HDRFloat).  Dispatches to
 // GPU, CPU multi-threaded, or CPU single-threaded backend.
@@ -68,7 +70,8 @@ private:
 // < period if aborted).
 namespace FractalShark {
 
-uint64_t EvaluateCriticalOrbitAndDerivs(HpShark::RefinementWorkspace &workspace,
+uint64_t EvaluateCriticalOrbitAndDerivs(Platform::TaskWorkers &workers,
+                                        HpShark::RefinementWorkspace &workspace,
                                         NRInnerLoopBackend backend,
                                         const mpf_complex &c,
                                         uint64_t period,

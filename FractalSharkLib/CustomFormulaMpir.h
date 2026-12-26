@@ -1,4 +1,5 @@
 #pragma once
+#include "CudaDblflt.h"
 #include "CustomFormula.h"
 #include "GPU_ReferenceIter.h"
 #include "Vectors.h"
@@ -8,6 +9,7 @@ class PointZoomBBConverter;
 struct OrbitProgressSink;
 
 namespace Formula {
+CudaDblflt<MattDblflt> ProjectPair(const HighPrecision &value, HighPrecision &scratch);
 struct OrbitRequest {
     const ReferenceProgram &Reference;
     const PointZoomBBConverter &View;

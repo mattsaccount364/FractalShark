@@ -102,6 +102,7 @@ private:
     // Global Variables:
     std::unique_ptr<FractalShark::Platform::JobObject> gJobObj;
 
+    INT_PTR EditFormulaPtx(HWND parent, Formula::Editor &source);
     HINSTANCE hInst; // current instance
     LPCWSTR szWindowClass = L"FractalWindow";
     UniqueHMenu gPopupMenu;

@@ -885,10 +885,186 @@ pickDone:
 void
 ImGuiOverlay::RequestFormula(Formula::Editor draft, std::function<void(Formula::Editor)> apply)
 {
+    m_OpenPtx = false;
     m_FormulaDraft = std::move(draft);
     m_ApplyFormula = std::move(apply);
     m_FormulaError.clear();
     m_OpenFormula = true;
+}
+
+namespace {
+// Run each action synchronously, including actions invoked by the file picker.
+// Report a recoverable error in the originating editor and let ImGui finish
+// its frame with the draft still available for correction.
+void
+RunEditorAction(std::string &diagnostic, auto &&action)
+{
+    try {
+        action();
+    } catch (const std::exception &error) {
+        diagnostic = error.what();
+    }
+}
+} // namespace
+
+void
+ImGuiOverlay::RenderPtx()
+{
+    auto &draft = m_PtxDraft;
+    auto refresh = [&]() {
+        m_PtxPage = 0;
+        m_PtxPreview.clear();
+        if (!draft.Ptx)
+            return;
+        auto &ptx = *draft.Ptx;
+        m_PtxPrecision = ptx.Mode;
+        m_PtxPreview = ptx.Prefix + ptx.Narrow + ptx.Middle + ptx.Wide + "}\n";
+        m_PtxMessage = std::string(Formula::Name(ptx.Mode)) +
+                       (draft.Perturbation ? " perturbation" : " direct") +
+                       ". Select a body to edit. Apply PTX pins this precision.";
+    };
+    // The subwindow is a transaction. A failed load or compile retains the
+    // draft, and closing without applying leaves the installed library alone.
+    ImGui::SetNextWindowSize(ImVec2(880, 650), ImGuiCond_FirstUseEver);
+    if (!ImGui::Begin("Advanced - Edit PTX", &m_OpenPtx)) {
+        ImGui::End();
+        return;
+    }
+    ImGui::TextWrapped("%s", Formula::PtxWarning);
+    if (draft.Stale())
+        ImGui::TextUnformatted("Stale PTX. Save the old draft or regenerate from the formula.");
+    ImGui::SetNextItemWidth(92);
+    if (ImGui::BeginCombo("##ptxPrecision", Formula::Name(m_PtxPrecision))) {
+        for (auto choice : Formula::Choices)
+            if (choice != Formula::Precision::Auto &&
+                ImGui::Selectable(Formula::Name(choice), choice == m_PtxPrecision))
+                m_PtxPrecision = choice;
+        ImGui::EndCombo();
+    }
+    ImGui::SameLine();
+    bool generate = ImGui::Button("Regenerate");
+    ImGui::SameLine();
+    if (ImGui::Button("Open PTX..."))
+        RequestFileDialog("Open PTX",
+                          FileDialogMode::Open,
+                          "",
+                          {{"FractalShark PTX", ".ptx"}},
+                          [this](std::string path) {
+                              RunEditorAction(m_PtxMessage, [&] {
+                                  m_PtxDraft.OpenPtx(path);
+                                  m_PtxPage = 0;
+                                  m_PtxPreview.clear();
+                                  m_PtxOverwrite.clear();
+                              });
+                          });
+    ImGui::SameLine();
+    ImGui::BeginDisabled(!draft.Ptx);
+    if (ImGui::Button("Save PTX..."))
+        RequestFileDialog("Save PTX",
+                          FileDialogMode::Save,
+                          "formula.ptx",
+                          {{"FractalShark PTX", ".ptx"}},
+                          [this](std::string path) {
+                              RunEditorAction(m_PtxMessage, [&] {
+                                  if (!std::filesystem::path(path).has_extension())
+                                      path += ".ptx";
+                                  if (std::filesystem::exists(path))
+                                      m_PtxOverwrite = path;
+                                  else {
+                                      m_PtxDraft.Ptx->Save(path);
+                                      m_PtxMessage = "PTX saved.";
+                                  }
+                              });
+                          });
+    ImGui::EndDisabled();
+    ImGui::SameLine();
+    ImGui::BeginDisabled(!draft.Ptx || draft.Stale() || draft.Ptx->Mode != m_PtxPrecision);
+    const bool compile = ImGui::Button("Compile");
+    ImGui::EndDisabled();
+    if (!m_PtxOverwrite.empty()) {
+        ImGui::TextWrapped("Replace %s?", m_PtxOverwrite.c_str());
+        if (ImGui::Button("Replace file")) {
+            RunEditorAction(m_PtxMessage, [&] {
+                draft.Ptx->Save(m_PtxOverwrite);
+                m_PtxMessage = "PTX saved.";
+            });
+            m_PtxOverwrite.clear();
+        }
+        ImGui::SameLine();
+        if (ImGui::Button("Keep file"))
+            m_PtxOverwrite.clear();
+    }
+    RunEditorAction(m_PtxMessage, [&] {
+        if (generate) {
+            draft.Generate(m_PtxPrecision);
+            refresh();
+        } else if (draft.Ptx && m_PtxPreview.empty() && !m_PtxPage)
+            refresh();
+        if (compile)
+            m_PtxMessage = Formula::CheckPtx(draft);
+    });
+    if (draft.Ptx) {
+        ImGui::SetNextItemWidth(250);
+        if (ImGui::Combo(
+                "##counter",
+                &m_PtxPage,
+                "Full module (read only)\0formula32 - 32-bit counter\0formula64 - 64-bit counter\0") &&
+            m_PtxPage == 0)
+            refresh();
+        ImGui::SameLine();
+        ImGui::Text("Module precision: %s", Formula::Name(draft.Ptx->Mode));
+        if (draft.Ptx->Mode != m_PtxPrecision)
+            ImGui::TextUnformatted("Regenerate to change the module precision.");
+        auto &body = m_PtxPage == 0   ? m_PtxPreview
+                     : m_PtxPage == 1 ? draft.Ptx->Narrow
+                                      : draft.Ptx->Wide;
+        // Use ImGui's resize callback so large modules only grow on edits.
+        auto resize = [](ImGuiInputTextCallbackData *data) -> int {
+            auto &buffer = *static_cast<std::string *>(data->UserData);
+            buffer.resize(static_cast<size_t>(data->BufTextLen));
+            data->Buf = buffer.data();
+            return 0;
+        };
+        ImGui::PushID(m_PtxPage);
+        if (ImGui::InputTextMultiline(
+                "##ptx",
+                body.data(),
+                body.capacity() + 1,
+                ImVec2(
+                    -1,
+                    std::max(100.f,
+                             ImGui::GetContentRegionAvail().y - 7 * ImGui::GetFrameHeightWithSpacing())),
+                m_PtxPage ? ImGuiInputTextFlags_CallbackResize | ImGuiInputTextFlags_AllowTabInput
+                          : ImGuiInputTextFlags_ReadOnly,
+                resize,
+                &body)) {
+            draft.Override = false;
+            m_PtxMessage.clear();
+        }
+        ImGui::PopID();
+    }
+    ImGui::BeginChild("##diagnostics", ImVec2(-1, 4 * ImGui::GetFrameHeightWithSpacing()));
+    ImGui::TextWrapped("%s", m_PtxMessage.c_str());
+    ImGui::EndChild();
+    ImGui::BeginDisabled(!draft.Ptx || draft.Stale() || draft.Ptx->Mode != m_PtxPrecision);
+    if (ImGui::Button("Apply PTX")) {
+        RunEditorAction(m_PtxMessage, [&] {
+            draft.UsePtx();
+            m_ApplyFormula(draft);
+            m_OpenPtx = false;
+            m_OpenFormula = false;
+        });
+    }
+    ImGui::EndDisabled();
+    ImGui::SameLine();
+    if (ImGui::Button("Back to Formula")) {
+        m_FormulaDraft = draft;
+        m_OpenPtx = false;
+    }
+    ImGui::SameLine();
+    if (ImGui::Button("Cancel"))
+        m_OpenPtx = false;
+    ImGui::End();
 }
 
 void
@@ -896,15 +1072,17 @@ ImGuiOverlay::RenderFormula()
 {
     if (!m_OpenFormula)
         return;
+    if (m_OpenPtx) {
+        RenderPtx();
+        return;
+    }
     auto &draft = m_FormulaDraft;
     const auto load = [this](const std::filesystem::path &path) {
-        try {
+        RunEditorAction(m_FormulaError, [&] {
             m_FormulaDraft.Load(Formula::ReadFileText(path));
             m_FormulaDraft.Path = path;
             m_FormulaError.clear();
-        } catch (const std::exception &error) {
-            m_FormulaError = error.what();
-        }
+        });
     };
     ImGui::SetNextWindowSize(ImVec2(680, 510), ImGuiCond_FirstUseEver);
     if (ImGui::Begin("Custom Formula", &m_OpenFormula)) {
@@ -933,10 +1111,36 @@ ImGuiOverlay::RenderFormula()
             load(draft.Path);
         ImGui::EndDisabled();
         ImGui::SameLine();
-        ImGui::Checkbox("Double precision (FP64)", &draft.UseDouble);
+        ImGui::SetNextItemWidth(92);
+        if (ImGui::BeginCombo("Precision", Formula::Name(draft.Requested))) {
+            for (auto choice : Formula::Choices)
+                if (ImGui::Selectable(Formula::Name(choice), choice == draft.Requested))
+                    draft.Requested = choice;
+            ImGui::EndCombo();
+        }
         // ImGui owns the editing buffer while focused. Strip spare capacity
         // before parsing so the formula always has the same length as on disk.
         ImGui::Checkbox("Perturbation", &draft.Perturbation);
+        ImGui::SameLine();
+        if (ImGui::Button("Advanced: Edit PTX...")) {
+            m_PtxDraft = draft;
+            m_PtxPreview.clear();
+            m_PtxPage = 0;
+            m_PtxMessage.clear();
+            m_PtxOverwrite.clear();
+            m_PtxPrecision = draft.Requested == Formula::Precision::Auto ? Formula::Precision::Float
+                                                                         : draft.Requested;
+            m_OpenPtx = true;
+            if (!draft.Ptx) {
+                RunEditorAction(m_PtxMessage, [&] { m_PtxDraft.Generate(m_PtxPrecision); });
+            }
+        }
+        if (draft.Ptx) {
+            ImGui::SameLine();
+            ImGui::TextUnformatted(draft.Stale()    ? "Stale PTX draft"
+                                   : draft.Override ? "Edited PTX active"
+                                                    : "PTX draft available");
+        }
         auto edit = [](const char *label, std::string &text, float height) {
             text.resize(Formula::MaxSourceBytes + 1, '\0');
             ImGui::InputTextMultiline(label, text.data(), text.size(), ImVec2(-1, height));
@@ -954,13 +1158,12 @@ ImGuiOverlay::RenderFormula()
             edit("##delta", draft.Delta, height);
         } else
             edit("##formula", draft.Source, -footer);
-        if (ImGui::Button("Apply")) {
-            try {
+        if (ImGui::Button("Apply Formula")) {
+            RunEditorAction(m_FormulaError, [&] {
+                draft.Override = false;
                 m_ApplyFormula(draft);
                 m_OpenFormula = false;
-            } catch (const std::exception &error) {
-                m_FormulaError = error.what();
-            }
+            });
         }
         ImGui::SameLine();
         if (ImGui::Button("Cancel"))

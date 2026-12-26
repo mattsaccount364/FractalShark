@@ -111,6 +111,7 @@
     <ClCompile Include="FeatureSummary.cpp" />
     <ClCompile Include="Fractal.cpp" />
     <ClCompile Include="CustomFormula.cpp" />
+    <ClCompile Include="CustomFormulaEditor.cpp" />
     <ClCompile Include="CustomFormulaMpir.cpp" />
     <ClCompile Include="FractalSaveThreadPool.cpp" />
     <ClCompile Include="RenderThreadPool.cpp" />

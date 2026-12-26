@@ -93,26 +93,26 @@ PrintUsage()
            "  --render-algorithm NAME\n"
            "                    Required per-pixel algorithm; valid case-sensitive names:\n";
     PrintRenderAlgorithms("                      ");
-    std::cout
-        << "                    AutoSelect chooses the per-pixel algorithm automatically\n"
-           "  --formula-mode direct|perturbation    Default direct, requires --formula\n"
-           "  --formula FILE    Required with Gpu1x32Custom or Gpu1x64Custom (single render only)\n"
-           "  --iterations N    Maximum iterations: integer 1-18446744073709551615\n"
-           "                    Omit to use the view's iteration count\n"
-           "  --antialiasing N  Supersampling factor per dimension: 1, 2, 3, or 4\n"
-           "                    These give 1, 4, 9, or 16 samples per pixel\n"
-           "                    Integers up to 4294967295 are accepted; values above 4\n"
-           "                    are capped at 4, except 4294967295 retains the current factor\n"
-           "                    Omit to use the view's antialiasing factor\n"
-           "  --commit-cap-bytes N\n"
-           "                    Reference memory commit cap: integer 0-18446744073709551615\n"
-           "                    Default: 18446744073709551615 (unlimited)\n"
-           "                    For --connect requests, set this on --server instead\n"
-           "  --no-gpu          Disable CUDA (single-shot or server startup option)\n"
-           "\n"
-           "Reference orbits:\n"
-           "  --perturbation-alg NAME\n"
-           "                    Select reference generation; valid case-sensitive names:\n";
+    std::cout << "                    AutoSelect chooses the per-pixel algorithm automatically\n"
+                 "  --formula-mode direct|perturbation    Default direct, requires --formula\n"
+                 "  --formula FILE    Required with GpuAutoCustom, Gpu1x32Custom, Gpu2x32Custom or "
+                 "Gpu1x64Custom (single render only)\n"
+                 "  --iterations N    Maximum iterations: integer 1-18446744073709551615\n"
+                 "                    Omit to use the view's iteration count\n"
+                 "  --antialiasing N  Supersampling factor per dimension: 1, 2, 3, or 4\n"
+                 "                    These give 1, 4, 9, or 16 samples per pixel\n"
+                 "                    Integers up to 4294967295 are accepted; values above 4\n"
+                 "                    are capped at 4, except 4294967295 retains the current factor\n"
+                 "                    Omit to use the view's antialiasing factor\n"
+                 "  --commit-cap-bytes N\n"
+                 "                    Reference memory commit cap: integer 0-18446744073709551615\n"
+                 "                    Default: 18446744073709551615 (unlimited)\n"
+                 "                    For --connect requests, set this on --server instead\n"
+                 "  --no-gpu          Disable CUDA (single-shot or server startup option)\n"
+                 "\n"
+                 "Reference orbits:\n"
+                 "  --perturbation-alg NAME\n"
+                 "                    Select reference generation; valid case-sensitive names:\n";
     for (const auto &algorithm : FractalShark::RefOrbitBackendPolicy::Catalog()) {
         std::cout << "                      " << algorithm.Name << "\n";
     }
@@ -506,7 +506,8 @@ ValidateRenderArgs(const CliArgs &args, std::string &error, bool fromClient)
     if (selected &&
         (IsCustomFormula(selected->Algorithm) != !args.FormulaFile.empty() ||
          (!args.FormulaFile.empty() && (fromClient || args.GpuRuntimeMode == GpuMode::Disabled)))) {
-        error = "Use --formula FILE with Gpu1x32Custom or Gpu1x64Custom for a single GPU render";
+        error = "Use --formula FILE with GpuAutoCustom, Gpu1x32Custom, Gpu2x32Custom or Gpu1x64Custom "
+                "for a single GPU render";
         return false;
     }
     if (!selected) {

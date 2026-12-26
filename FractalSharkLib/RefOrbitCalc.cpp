@@ -3607,8 +3607,9 @@ RefOrbitCalc::GetSomeDetails(RefOrbitDetails &details) const
 
     std::visit(lambda, m_LastUsedRefOrbit);
 
-    static_assert(static_cast<int>(RenderAlgorithmEnum::MAX) == 75, "Fix me");
-    static_assert(std::tuple_size<RenderAlgorithmsTupleT>() == 76, "Fix me");
+    // Each selectable algorithm and the MAX sentinel have a tuple entry.
+    static_assert(std::tuple_size_v<RenderAlgorithmsTupleT> ==
+                  static_cast<size_t>(RenderAlgorithmEnum::MAX) + 1);
 }
 
 void

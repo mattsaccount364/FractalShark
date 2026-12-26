@@ -149,6 +149,13 @@ private:
     void RenderPickDialog();
     void RenderEnterLocationDialog();
     void RenderFormula();
+    void RenderPtx();
+    bool m_OpenPtx{};
+    Formula::Editor m_PtxDraft;
+    Formula::Precision m_PtxPrecision{Formula::Precision::Float};
+    int m_PtxPage{};
+    std::string m_PtxMessage, m_PtxPreview;
+    std::string m_PtxOverwrite;
     Formula::Editor m_FormulaDraft;
     std::function<void(Formula::Editor)> m_ApplyFormula;
     std::string m_FormulaError;

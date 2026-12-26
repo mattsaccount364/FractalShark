@@ -1547,8 +1547,7 @@ RenderThreadPool::RunCalcFractal(Fractal *fractal,
         if (IsCustomFormula(item.Algorithm.Algorithm)) {
             try {
                 fractal->CalcFractal(rendererIdx, false, ctx);
-                if (item.Facts.FormulaPerturbation)
-                    item.Facts.FormulaDetails = fractal->m_FormulaRefOrbit.GetSomeDetails();
+                item.Facts.FormulaDetails = fractal->m_FormulaDetails;
             } catch (const std::exception &error) {
                 FractalShark::Log::WriteException("Custom formula render", error, __FILE__, __LINE__);
                 ctx.Failed = true;
@@ -2555,8 +2554,8 @@ RenderThreadPool::RememberDirectIters(std::optional<size_t> orbitGeneration)
                             false,
                             std::move(facts)};
     RememberSettings(view);
-    if (view.Facts.FormulaPerturbation)
-        view.Facts.FormulaDetails = m_Fractal->m_FormulaRefOrbit.GetSomeDetails();
+    if (IsCustomFormula(view.Facts.Algorithm.Algorithm))
+        view.Facts.FormulaDetails = m_Fractal->m_FormulaDetails;
     if (orbitGeneration) {
         RefOrbitDetails orbit;
         m_Fractal->GetSomeDetails(orbit);

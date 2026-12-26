@@ -12,7 +12,7 @@ struct GoldenChecksum {
 };
 
 // Shared Windows Release baseline: CRC-64 of decoded RGBA16 PNG bytes or canonical reference text.
-inline constexpr std::array<GoldenChecksum, 2591> GoldenChecksums{{
+inline constexpr std::array<GoldenChecksum, 2599> GoldenChecksums{{
     {"RenderGolden_Antialiasing_Gpu1x32_View0_Bits32_Store0_Ref2_AA1_Step1_Comp20_LA0_Threads1_Load0",
      "ad1e24a1ba6ae5e8"},
     {"RenderGolden_Antialiasing_Gpu1x32_View0_Bits32_Store0_Ref2_AA2_Step1_Comp20_LA0_Threads1_Load0",
@@ -641,6 +641,14 @@ inline constexpr std::array<GoldenChecksum, 2591> GoldenChecksums{{
      "9b6046d9985b1311"},
     {"RenderGolden_Basic_Gpu1x64_View0_Bits64_Store2_Ref2_AA1_Step1_Comp20_LA0_Threads1_Load0",
      "9b6046d9985b1311"},
+    {"RenderGolden_Basic_Gpu2x32Custom_View0_Bits32_Store0_Ref2_AA1_Step1_Comp20_LA0_Threads1_Load0",
+     "706c2a5e83d47818"},
+    {"RenderGolden_Basic_Gpu2x32Custom_View0_Bits32_Store2_Ref2_AA1_Step1_Comp20_LA0_Threads1_Load0",
+     "706c2a5e83d47818"},
+    {"RenderGolden_Basic_Gpu2x32Custom_View0_Bits64_Store0_Ref2_AA1_Step1_Comp20_LA0_Threads1_Load0",
+     "706c2a5e83d47818"},
+    {"RenderGolden_Basic_Gpu2x32Custom_View0_Bits64_Store2_Ref2_AA1_Step1_Comp20_LA0_Threads1_Load0",
+     "706c2a5e83d47818"},
     {"RenderGolden_Basic_Gpu2x32PerturbedLAv2LAO_View0_Bits32_Store0_Ref2_AA1_Step1_Comp20_LA0_Threads1_"
      "Load0",
      "554343e3db1ae089"},
@@ -841,6 +849,14 @@ inline constexpr std::array<GoldenChecksum, 2591> GoldenChecksums{{
      "73e1653adf0c373e"},
     {"RenderGolden_Basic_Gpu4x64_View0_Bits64_Store2_Ref2_AA1_Step1_Comp20_LA0_Threads1_Load0",
      "73e1653adf0c373e"},
+    {"RenderGolden_Basic_GpuAutoCustom_View0_Bits32_Store0_Ref2_AA1_Step1_Comp20_LA0_Threads1_Load0",
+     "ae39124024c0cf0f"},
+    {"RenderGolden_Basic_GpuAutoCustom_View0_Bits32_Store2_Ref2_AA1_Step1_Comp20_LA0_Threads1_Load0",
+     "ae39124024c0cf0f"},
+    {"RenderGolden_Basic_GpuAutoCustom_View0_Bits64_Store0_Ref2_AA1_Step1_Comp20_LA0_Threads1_Load0",
+     "ae39124024c0cf0f"},
+    {"RenderGolden_Basic_GpuAutoCustom_View0_Bits64_Store2_Ref2_AA1_Step1_Comp20_LA0_Threads1_Load0",
+     "ae39124024c0cf0f"},
     {"RenderGolden_Basic_GpuHDRx2x32PerturbedLAv2LAO_View0_Bits32_Store0_Ref2_AA1_Step1_Comp20_LA0_"
      "Threads1_Load0",
      "554343e3db1ae089"},

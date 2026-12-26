@@ -30,7 +30,10 @@
 #include "GPU_LAInfoDeep.h"
 #include "LAReference.h"
 
+#include <chrono>
 #include <limits>
+#include <memory>
+#include <sstream>
 #include <stdint.h>
 #include <type_traits>
 #include <vector>
@@ -38,6 +41,18 @@
 namespace FractalShark {
 
 namespace {
+// Temporary device buffers must be freed on their allocating stream, even
+// if a later host operation throws before the launch or ownership transfer.
+struct FreeOnStream {
+    cudaStream_t Stream;
+
+    void
+    operator()(void *allocation) const noexcept
+    {
+        cudaFreeAsync(allocation, Stream);
+    }
+};
+
 // Fence queued uploads and kernels before host buffers or a renderer lease can be released.
 class PendingRendererWork {
 public:
@@ -125,53 +140,210 @@ ConvertLocToIndex(size_t X, size_t Y, size_t OriginalWidth)
 namespace FractalShark {
 
 namespace Formula {
+namespace {
+#if CUDART_VERSION >= 12080
+// The regular exception buffer holds 255 characters. PTX diagnostics can
+// span many lines, so keep the complete driver message for the editor.
+class JitFailure final : public FractalSharkSeriousException {
+    std::string m_Diagnostics;
+
+public:
+    explicit JitFailure(std::string diagnostics)
+        : FractalSharkSeriousException(diagnostics), m_Diagnostics(std::move(diagnostics))
+    {
+    }
+    const char *
+    what() const noexcept override
+    {
+        return m_Diagnostics.c_str();
+    }
+};
+
+void
+CheckJit(cudaError_t status, const char *log)
+{
+    if (status != cudaSuccess) {
+        // The editor can recover from a rejected draft. Consume its per-thread
+        // runtime error here so the next valid launch does not report it again.
+        cudaGetLastError();
+        throw JitFailure(std::string("Formula JIT failed: ") + cudaGetErrorString(status) + "\n" + log);
+    }
+}
+#endif
+} // namespace
+bool
+SupportsSharedSpills()
+{
+#if CUDART_VERSION >= 12080
+    int version{};
+    // Source previews and file validation also work on hosts without a GPU.
+    if (cudaDriverGetVersion(&version) != cudaSuccess) {
+        cudaGetLastError();
+        return false;
+    }
+    return version >= 13000;
+#else
+    return false;
+#endif
+}
+
 struct Kernel::Library {
+    Library() = default;
+    Library(const Library &) = delete;
+    Library &operator=(const Library &) = delete;
+
+    Precision Mode{};
+    std::string NarrowDetails, WideDetails;
 #if CUDART_VERSION >= 12080
     cudaLibrary_t Handle{};
-    cudaKernel_t Narrow{};
-    cudaKernel_t Wide{};
+    cudaKernel_t Narrow{}, Wide{};
+    // Library loading can defer assembly until function lookup. Keep the
+    // output buffer and JIT option storage alive until after unload.
+    std::vector<char> LogBuffer = std::vector<char>(16384);
+    std::vector<cudaJitOption> Keys;
+    std::vector<void *> Values;
     ~Library()
     {
         if (Handle)
             cudaLibraryUnload(Handle);
     }
+
+    void
+    Load(const std::string &text, Precision requested, JitOptions options, bool manual)
+    {
+        auto check = [&](cudaError_t result) { CheckJit(result, LogBuffer.data()); };
+        auto option = [&](cudaJitOption key, uintptr_t value) {
+            Keys.push_back(key);
+            Values.push_back(reinterpret_cast<void *>(value));
+        };
+        option(cudaJitErrorLogBuffer, reinterpret_cast<uintptr_t>(LogBuffer.data()));
+        option(cudaJitErrorLogBufferSizeBytes, LogBuffer.size() - 1);
+        if (options.RegisterLimit) {
+            option(cudaJitMaxRegisters, options.RegisterLimit);
+#if CUDART_VERSION >= 13000
+            // .maxntid otherwise takes precedence over the experimental cap.
+            option(cudaJitOverrideDirectiveValues, 1);
+#else
+            throw FractalSharkSeriousException("Register cap benchmark requires CUDA 13");
+#endif
+        }
+        int maxThreads{};
+        check(cudaDeviceGetAttribute(&maxThreads, cudaDevAttrMaxThreadsPerMultiProcessor, 0));
+        const auto start = std::chrono::steady_clock::now();
+        check(cudaLibraryLoadData(&Handle,
+                                  text.c_str(),
+                                  Keys.data(),
+                                  Values.data(),
+                                  static_cast<unsigned>(Keys.size()),
+                                  nullptr,
+                                  nullptr,
+                                  0));
+        check(cudaLibraryGetKernel(&Narrow, Handle, "formula32"));
+        check(cudaLibraryGetKernel(&Wide, Handle, "formula64"));
+        // Force lazy JIT for both counter widths before accepting a new edit.
+        auto details = [&](cudaKernel_t entry, const char *name) {
+            cudaFuncAttributes attrs{};
+            check(cudaFuncGetAttributes(&attrs, entry));
+            int blocks{};
+            constexpr int threads = BlockWidth * BlockHeight;
+            check(cudaOccupancyMaxActiveBlocksPerMultiprocessor(&blocks, entry, threads, 0));
+            if (blocks <= 0 || attrs.maxThreadsPerBlock < threads)
+                throw FractalSharkSeriousException("PTX cannot launch a 16x8 block");
+            std::ostringstream s;
+            s << "Formula precision = " << Name(requested) << " -> " << Name(Mode)
+              << (manual ? " (edited PTX)" : "") << ", " << name << ", " << attrs.numRegs
+              << " registers/thread, " << attrs.localSizeBytes << " local bytes/thread, "
+              << attrs.sharedSizeBytes << " shared bytes/block, " << blocks << " blocks/SM, "
+              << blocks * threads * 100 / maxThreads << "% theoretical occupancy\r\n";
+            return s.str();
+        };
+        NarrowDetails = details(Narrow, "formula32");
+        WideDetails = details(Wide, "formula64");
+        const auto ms =
+            std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+        auto elapsed = "PTX load and JIT = " + std::to_string(ms) + " ms (both entries)\r\n";
+        NarrowDetails += elapsed;
+        WideDetails += elapsed;
+    }
 #endif
 };
 
-Kernel::Kernel(const std::string &ptx, bool useDouble)
-    : m_UsesDouble(useDouble), m_Library(std::make_unique<Library>())
+Kernel::Kernel(const Program &program, Precision requested, JitOptions options, const PtxDraft *manual)
+    : Requested(requested), Rebasable(program.Rebasable)
 {
 #if CUDART_VERSION >= 12080
-    const auto check = [](cudaError_t result) {
-        if (result != cudaSuccess)
-            throw FractalSharkSeriousException(std::string("Formula JIT failed: ") +
-                                               cudaGetErrorString(result));
-    };
-    check(cudaSetDevice(0));
-    check(
-        cudaLibraryLoadData(&m_Library->Handle, ptx.c_str(), nullptr, nullptr, 0, nullptr, nullptr, 0));
-    check(cudaLibraryGetKernel(&m_Library->Narrow, m_Library->Handle, "formula32"));
-    check(cudaLibraryGetKernel(&m_Library->Wide, m_Library->Handle, "formula64"));
-    // Force lazy JIT before committing an edit. A rejected program cannot
-    // displace the renderer's current working formula.
-    cudaFuncAttributes attributes{};
-    check(cudaFuncGetAttributes(&attributes, Entry(false)));
-    check(cudaFuncGetAttributes(&attributes, Entry(true)));
+    CheckJit(cudaSetDevice(0), "");
+    CheckJit(cudaDeviceGetAttribute(
+                 &m_Choices.SingleToDoubleRatio, cudaDevAttrSingleToDoublePrecisionPerfRatio, 0),
+             "");
+    m_Choices.Perturbation = program.Context == Section::Delta;
+    m_Choices.FloatAvailable = !program.NeedsWideRange;
+    m_Choices.PairAvailable = m_Choices.FloatAvailable && program.PairError.empty();
+    const bool spills = options.AllowSharedSpills && SupportsSharedSpills();
+    for (auto mode : Choices) {
+        if (mode == Precision::Auto)
+            continue;
+        if (requested != Precision::Auto && requested != mode)
+            continue;
+        if (requested == Precision::Auto) {
+            if (mode == Precision::Float && !m_Choices.FloatAvailable)
+                continue;
+            if (mode == Precision::DoubleFloat &&
+                (!m_Choices.PairAvailable || m_Choices.Perturbation ||
+                 m_Choices.SingleToDoubleRatio < Selection::PreferPairRatio))
+                continue;
+        }
+        std::string ptx;
+        if (manual)
+            ptx = manual->Module();
+        else if (mode == Precision::Float)
+            ptx = GeneratePtx<float>(program, spills);
+        else if (mode == Precision::Double)
+            ptx = GeneratePtx<double>(program, spills);
+        else if (requested == Precision::Auto) {
+            // Pair expansion can exceed the generator's register budget for a
+            // formula that still fits in both native formats. Keep Auto usable.
+            try {
+                ptx = GeneratePtx<MattDblflt>(program, spills);
+            } catch (const PtxExpansionLimit &) {
+                m_Choices.PairAvailable = false;
+                continue;
+            }
+        } else
+            ptx = GeneratePtx<MattDblflt>(program, spills);
+        auto library = std::make_unique<Library>();
+        library->Mode = mode;
+        library->Load(ptx, requested, options, manual != nullptr);
+        m_Libraries.push_back(std::move(library));
+    }
 #else
     throw FractalSharkSeriousException("Custom formulas require a build with CUDA 12.8 or newer");
 #endif
 }
-
 Kernel::~Kernel() = default;
-
+const Kernel::Library &
+Kernel::Find(Precision precision) const
+{
+    for (const auto &library : m_Libraries)
+        if (library->Mode == precision)
+            return *library;
+    throw FractalSharkSeriousException("Missing compiled formula precision");
+}
 const void *
-Kernel::Entry(bool wide) const
+Kernel::Entry(Precision precision, bool wideCounter) const
 {
 #if CUDART_VERSION >= 12080
-    return wide ? m_Library->Wide : m_Library->Narrow;
+    const auto &library = Find(precision);
+    return wideCounter ? library.Wide : library.Narrow;
 #else
     return nullptr;
 #endif
+}
+std::string
+Kernel::Details(Precision precision, bool wideCounter) const
+{
+    const auto &library = Find(precision);
+    return wideCounter ? library.WideDetails : library.NarrowDetails;
 }
 } // namespace Formula
 
@@ -185,16 +357,36 @@ GPURenderer::RenderFormula(const Formula::Kernel &kernel,
                            IterType limit,
                            const GPUPerturbResults<IterType, T, PerturbExtras::Disable> *reference)
 {
-    if (!MemoryInitialized() || kernel.UsesDouble() != std::is_same_v<T, double> ||
-        sizeof(IterType) != m_IterTypeSize)
+    static_assert(NB_THREADS_W == Formula::BlockWidth && NB_THREADS_H == Formula::BlockHeight);
+    constexpr bool pair = std::is_same_v<T, CudaDblflt<MattDblflt>>;
+    constexpr auto precision = pair                        ? Formula::Precision::DoubleFloat
+                               : std::is_same_v<T, double> ? Formula::Precision::Double
+                                                           : Formula::Precision::Float;
+    if (!MemoryInitialized() || sizeof(IterType) != m_IterTypeSize)
         return cudaErrorInvalidValue;
     // Arguments are copied during launch. Keep the pitch in samples, as in
     // ConvertLocToIndex, and include any supersampling in the logical extents.
     uint32_t pitch = w_block * NB_THREADS_W;
-    std::vector<void *> args{&OutputIterMatrix, &m_Width, &m_Height, &pitch, &cx, &cy, &dx, &dy, &limit};
+    std::vector<void *> args{&OutputIterMatrix, &m_Width, &m_Height, &pitch};
+    auto scalar = [&](T &value) {
+        if constexpr (pair) {
+            static_assert(sizeof(GPUReferenceIter<T, PerturbExtras::Disable>) == 4 * sizeof(float));
+            args.push_back(&value.d.head);
+            args.push_back(&value.d.tail);
+        } else
+            args.push_back(&value);
+    };
+    scalar(cx);
+    scalar(cy);
+    scalar(dx);
+    scalar(dy);
+    args.push_back(&limit);
     const GPUReferenceIter<T, PerturbExtras::Disable> *base{}, *last{};
     T refX{}, refY{};
+    // CUDA copies the pointer value from this argument slot during launch.
+    // Keep the slot separate from the owner, which also handles early exits.
     uint32_t *failure = nullptr;
+    std::unique_ptr<uint32_t, FreeOnStream> failureOwner{nullptr, FreeOnStream{m_ComputeStream}};
     if (reference) {
         auto *device = m_PerturbResults.GetPtr1<IterType, T, PerturbExtras::Disable>();
         if (!device || !reference->GetUncompressedSize())
@@ -203,20 +395,23 @@ GPURenderer::RenderFormula(const Formula::Kernel &kernel,
         last = base + (reference->GetUncompressedSize() - 1);
         refX = reference->GetOrbitXLow();
         refY = reference->GetOrbitYLow();
-        args.insert(args.end(), {&base, &last, &refX, &refY, &failure});
+        args.push_back(&base);
+        args.push_back(&last);
+        scalar(refX);
+        scalar(refY);
+        args.push_back(&failure);
         // Only a short, stateful orbit needs a device-to-host error flag.
         if (!kernel.Rebasable && limit >= reference->GetUncompressedSize()) {
             auto result = cudaMallocAsync(&failure, sizeof(*failure), m_ComputeStream);
             if (result != cudaSuccess)
                 return result;
+            failureOwner.reset(failure);
             result = cudaMemsetAsync(failure, 0, sizeof(*failure), m_ComputeStream);
-            if (result != cudaSuccess) {
-                cudaFreeAsync(failure, m_ComputeStream);
+            if (result != cudaSuccess)
                 return result;
-            }
         }
     }
-    auto status = cudaLaunchKernel(kernel.Entry(sizeof(IterType) == sizeof(uint64_t)),
+    auto status = cudaLaunchKernel(kernel.Entry(precision, sizeof(IterType) == sizeof(uint64_t)),
                                    dim3(w_block, h_block),
                                    dim3(NB_THREADS_W, NB_THREADS_H),
                                    args.data(),
@@ -227,7 +422,8 @@ GPURenderer::RenderFormula(const Formula::Kernel &kernel,
         if (status == cudaSuccess)
             status = cudaMemcpyAsync(
                 &exhausted, failure, sizeof(exhausted), cudaMemcpyDeviceToHost, m_ComputeStream);
-        const auto released = cudaFreeAsync(failure, m_ComputeStream);
+        // On the normal path report a failed free and fence the stack readback.
+        const auto released = cudaFreeAsync(failureOwner.release(), m_ComputeStream);
         const auto completed = cudaStreamSynchronize(m_ComputeStream);
         if (status == cudaSuccess)
             status = released;
@@ -258,6 +454,14 @@ template uint32_t GPURenderer::RenderFormula(
     const GPUPerturbResults<uint32_t, double, PerturbExtras::Disable> *);
 template uint32_t GPURenderer::RenderFormula(
     const Formula::Kernel &,
+    CudaDblflt<MattDblflt>,
+    CudaDblflt<MattDblflt>,
+    CudaDblflt<MattDblflt>,
+    CudaDblflt<MattDblflt>,
+    uint32_t,
+    const GPUPerturbResults<uint32_t, CudaDblflt<MattDblflt>, PerturbExtras::Disable> *);
+template uint32_t GPURenderer::RenderFormula(
+    const Formula::Kernel &,
     float,
     float,
     float,
@@ -272,6 +476,14 @@ template uint32_t GPURenderer::RenderFormula(
     double,
     uint64_t,
     const GPUPerturbResults<uint64_t, double, PerturbExtras::Disable> *);
+template uint32_t GPURenderer::RenderFormula(
+    const Formula::Kernel &,
+    CudaDblflt<MattDblflt>,
+    CudaDblflt<MattDblflt>,
+    CudaDblflt<MattDblflt>,
+    CudaDblflt<MattDblflt>,
+    uint64_t,
+    const GPUPerturbResults<uint64_t, CudaDblflt<MattDblflt>, PerturbExtras::Disable> *);
 
 GPURenderer::GPURenderer() { ClearLocals(); }
 
@@ -559,6 +771,7 @@ GPURenderer::InitializeMemory(uint32_t width,
             result = cudaMallocAsync(&colors, bytes, m_ComputeStream);
             if (result)
                 return result;
+            std::unique_ptr<Color16, FreeOnStream> pendingColors{colors, FreeOnStream{m_ComputeStream}};
             if (source.IsGradient())
                 result = GeneratePaletteGpu(source, colors, m_ComputeStream);
             else
@@ -567,11 +780,10 @@ GPURenderer::InitializeMemory(uint32_t width,
             // Progressive reads can use the display stream before the render
             // finishes. Only a cache miss needs this fence.
             const auto completed = SyncComputeStream();
-            if (result || completed) {
-                cudaFreeAsync(colors, m_ComputeStream);
+            if (result || completed)
                 return result ? result : completed;
-            }
             Pals = Palette(colors, source.Count, aux, source.Colors);
+            pendingColors.release(); // ResetPalettesOnly now owns the allocation.
         }
         Pals.cached_paletteGeneration = generation;
     }

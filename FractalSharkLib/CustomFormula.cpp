@@ -1,6 +1,8 @@
 #include "stdafx.h"
 #include "CustomFormula.h"
 #include "Exceptions.h"
+#include "PointZoomBBConverter.h"
+#include "RenderAlgorithm.h"
 
 #include <algorithm>
 #include <charconv>
@@ -25,6 +27,7 @@ constexpr std::string_view Guide =
 ; Complex powers take integer constants. Real functions (angles in radians)
 ; sin cos tan exp exp2 log log2 log10 floor ceil round min max clamp
 ; if (test) ... elseif (test) ... else ... endif   < <= > >= == != && || !
+; 2x32 uses integer literal powers (-64..64) and has no trig, exp or logs.
 ; Use ; or // for comments. Try the Examples menu.
 
 )";
@@ -75,8 +78,8 @@ struct Token {
     std::optional<double> Number{};
 };
 
-[[noreturn]] void
-Fail(Section context, std::string_view source, size_t offset, std::string_view message)
+std::string
+Diagnostic(Section context, std::string_view source, size_t offset, std::string_view message)
 {
     const auto before = source.substr(0, offset);
     const auto line = 1 + std::count(before.begin(), before.end(), '\n');
@@ -84,8 +87,14 @@ Fail(Section context, std::string_view source, size_t offset, std::string_view m
     const std::string section = context == Section::Reference ? "[reference] "
                                 : context == Section::Delta   ? "[delta] "
                                                               : "";
-    throw FractalSharkSeriousException(section + "Line " + std::to_string(line) + ", column " +
-                                       std::to_string(column) + " - " + std::string(message));
+    return (section + "Line " + std::to_string(line) + ", column " + std::to_string(column) + " - " +
+            std::string(message));
+}
+
+[[noreturn]] void
+Fail(Section context, std::string_view source, size_t offset, std::string_view message)
+{
+    throw FractalSharkSeriousException(Diagnostic(context, source, offset, message));
 }
 
 bool
@@ -385,6 +394,9 @@ private:
         if (token.Number) {
             auto result = Literal(*token.Number);
             result.Decimal = token.Text;
+            const auto single = static_cast<float>(*token.Number);
+            if (*token.Number != 0 && !std::isnormal(single))
+                m_Program.NeedsWideRange = true;
             return result;
         }
         const auto &name = token.Text;
@@ -492,6 +504,18 @@ private:
             op != "imag" && op != "flip" && op != "abs" && op != "conj" && op != "sqr" && op != "cabs" &&
             op != "sqrt" && !power)
             invalid("Unsupported MPIR reference operation");
+        const bool generalPower =
+            power && (args[1].Op != "literal" || std::trunc(args[1].Literal) != args[1].Literal ||
+                      std::abs(args[1].Literal) > 64);
+        if (m_Program.PairError.empty() &&
+            (generalPower || op == "sin" || op == "cos" || op == "tan" || op == "exp" || op == "exp2" ||
+             op == "log" || op == "log2" || op == "log10"))
+            m_Program.PairError = Diagnostic(m_Program.Context,
+                                             m_Source,
+                                             token.Offset,
+                                             "2x32 requires integer literal powers (-64 to 64) and does "
+                                             "not support transcendental functions. Select Auto for '" +
+                                                 op + "'.");
         if (op == "diffabs" && Delta())
             return {op, type, std::move(args), 0, 0, level};
         if (logical || priority == 3) {
@@ -605,12 +629,99 @@ Parse(std::string_view source, Section context)
     return program;
 }
 
-std::unique_ptr<Kernel>
-Compile(std::string_view source, bool useDouble)
+const char *
+Name(Precision precision)
 {
-    const auto program = Parse(source);
-    return std::make_unique<Kernel>(
-        useDouble ? GeneratePtx<double>(program) : GeneratePtx<float>(program), useDouble);
+    switch (precision) {
+        case Precision::Auto:
+            return "Auto";
+        case Precision::Float:
+            return "FP32";
+        case Precision::DoubleFloat:
+            return "2x32";
+        case Precision::Double:
+            return "FP64";
+    }
+    throw FractalSharkSeriousException("Unknown formula precision");
+}
+RenderAlgorithmEnum
+Algorithm(Precision precision)
+{
+    switch (precision) {
+        case Precision::Auto:
+            return RenderAlgorithmEnum::GpuAutoCustom;
+        case Precision::Float:
+            return RenderAlgorithmEnum::Gpu1x32Custom;
+        case Precision::DoubleFloat:
+            return RenderAlgorithmEnum::Gpu2x32Custom;
+        case Precision::Double:
+            return RenderAlgorithmEnum::Gpu1x64Custom;
+    }
+    throw FractalSharkSeriousException("Unknown formula precision");
+}
+Precision
+FromAlgorithm(RenderAlgorithmEnum algorithm)
+{
+    for (auto choice : Choices)
+        if (Algorithm(choice) == algorithm)
+            return choice;
+    throw FractalSharkSeriousException("Expected a custom formula algorithm");
+}
+
+Precision
+SelectPrecision(const Selection &choices,
+                const PointZoomBBConverter &view,
+                size_t width,
+                size_t height,
+                size_t antialiasing)
+{
+    // Test each axis independently. A reference removes the large absolute
+    // center before conversion, so deltas are limited mainly by exponent range.
+    const auto dx = view.GetDeltaX(width, antialiasing);
+    const auto dy = view.GetDeltaY(height, antialiasing);
+    auto axis =
+        [&](const HighPrecision &lo, const HighPrecision &hi, const HighPrecision &step, int bits) {
+            double pitch = std::abs(mpf_get_d(step.backend()));
+            double bound =
+                std::max(std::abs(mpf_get_d(lo.backend())), std::abs(mpf_get_d(hi.backend())));
+            if (!pitch || !std::isfinite(pitch) || !std::isfinite(bound))
+                return false;
+            if (bits < 53 && (pitch < std::numeric_limits<float>::min() ||
+                              pitch > std::numeric_limits<float>::max() ||
+                              bound > std::numeric_limits<float>::max() ||
+                              (choices.Perturbation && bound > std::numeric_limits<float>::max() / 2)))
+                return false;
+            constexpr int guardBits = 2;
+            return choices.Perturbation || std::ldexp(pitch, bits - guardBits) >= bound;
+        };
+    auto fits = [&](int bits) {
+        return axis(view.GetMinX(), view.GetMaxX(), dx, bits) &&
+               axis(view.GetMinY(), view.GetMaxY(), dy, bits);
+    };
+    if (choices.FloatAvailable && fits(24))
+        return Precision::Float;
+    // Two normalized 24-bit parts provide about 47 usable bits.
+    if (!choices.Perturbation && choices.PairAvailable &&
+        choices.SingleToDoubleRatio >= Selection::PreferPairRatio && fits(47))
+        return Precision::DoubleFloat;
+    if (fits(53))
+        return Precision::Double;
+    throw FractalSharkSeriousException(
+        choices.Perturbation
+            ? "Pixel spacing exceeds FP64 delta range. Zoom out."
+            : "Direct FP64 cannot resolve this view. Zoom out or use a perturbation formula.");
+}
+
+Precision
+Kernel::Resolve(const PointZoomBBConverter &view, size_t width, size_t height, size_t aa) const
+{
+    return Requested == Precision::Auto ? SelectPrecision(m_Choices, view, width, height, aa)
+                                        : Requested;
+}
+std::unique_ptr<Kernel>
+Compile(std::string_view source, Precision precision)
+{
+    return std::make_unique<Kernel>(Parse(source), precision, JitOptions{}, nullptr);
 }
 
 Editor::Editor() { SelectExample(0); }
@@ -695,20 +806,30 @@ Editor::Load(std::string_view text)
 std::unique_ptr<Kernel>
 Compile(const Editor &editor)
 {
-    if (!editor.Perturbation)
-        return Compile(editor.Source, editor.UseDouble);
-    if (editor.Reference.empty() || editor.Delta.empty())
-        throw FractalSharkSeriousException("Perturbation requires both reference and delta formulas");
-    auto reference = std::make_unique<ReferenceProgram>();
-    reference->Source = editor.Reference;
-    reference->Code = Parse(editor.Reference, Section::Reference);
-    auto program = Parse(editor.Delta, Section::Delta);
-    program.Rebasable = program.Rebasable && reference->Code.Rebasable;
+    return Compile(editor, JitOptions{});
+}
+std::unique_ptr<Kernel>
+Compile(const Editor &editor, JitOptions options)
+{
+    if (editor.Override && (!editor.Ptx || editor.Stale() || editor.Ptx->Mode != editor.Requested))
+        throw FractalSharkSeriousException("PTX is stale. Regenerate it or use the formula.");
+    std::unique_ptr<ReferenceProgram> reference;
+    if (editor.Perturbation) {
+        if (editor.Reference.empty() || editor.Delta.empty())
+            throw FractalSharkSeriousException(
+                "Perturbation requires both reference and delta formulas");
+        reference = std::make_unique<ReferenceProgram>();
+        reference->Source = editor.Reference;
+        reference->Code = Parse(editor.Reference, Section::Reference);
+    }
+    auto program = editor.Perturbation ? Parse(editor.Delta, Section::Delta) : Parse(editor.Source);
+    if (reference) {
+        program.Rebasable = program.Rebasable && reference->Code.Rebasable;
+        program.NeedsWideRange |= reference->Code.NeedsWideRange;
+    }
     auto kernel = std::make_unique<Kernel>(
-        editor.UseDouble ? GeneratePtx<double>(program) : GeneratePtx<float>(program), editor.UseDouble);
-    kernel->Rebasable = program.Rebasable;
+        program, editor.Requested, options, editor.Override ? &*editor.Ptx : nullptr);
     kernel->Reference = std::move(reference);
     return kernel;
 }
-
 } // namespace FractalShark::Formula

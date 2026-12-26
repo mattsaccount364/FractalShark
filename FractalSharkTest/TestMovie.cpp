@@ -683,6 +683,22 @@ TEST(MovieRunner_NativeReferenceReuseAfterRestart)
     ASSERT_EQ(countMetadata(), count + 1);
 }
 
+TEST(MovieRunner_SetupFailureReleasesJob)
+{
+    MovieTestDirectory directory;
+    const auto config = directory.Config("video-profile=png-only\n");
+    const auto job = directory.Path / "job";
+    const auto failSetup =
+        [](const FractalShark::Cli::MovieConfig &) -> FractalShark::Cli::MovieRenderSettings {
+        throw FractalSharkSeriousException("Test setup failure");
+    };
+    ASSERT_EQ(FractalShark::Cli::RunMovie(job, config, GpuMode::Disabled, UINT64_MAX, failSetup), 1);
+    // The timing worker must have published the checkpoint and released the
+    // job lock before the caller attempts to resume in the same process.
+    ASSERT_TRUE(std::filesystem::is_regular_file(job / "movie-state.ini"));
+    ASSERT_EQ(FractalShark::Cli::RunMovie(job, {}, GpuMode::Disabled, UINT64_MAX, Settings), 0);
+}
+
 TEST(MovieRunner_OrderlyStopAndResume)
 {
     MovieTestDirectory directory;

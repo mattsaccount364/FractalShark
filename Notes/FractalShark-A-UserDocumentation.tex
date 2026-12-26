@@ -826,7 +826,7 @@ To explore a recurrence at low zoom, open \emph{Choose Render Algorithm},
 \emph{Low-Zoom Depth}, \emph{Custom Formula\ldots}. The editor starts with
 the Mandelbrot recurrence from \cref{sec:real-form}. Select an example to
 replace the draft with a commented formula, or use \emph{Load} and
-\emph{Reload} to read a text file of up to 16~KiB. Choose \emph{Apply} to
+\emph{Reload} to read a text file of up to 16~KiB. Choose \emph{Apply Formula} to
 compile and render. An invalid draft leaves the previous formula active.
 Choose a built-in algorithm to return to ordinary rendering.
 
@@ -877,14 +877,31 @@ list the operators and functions. Complex powers require integer literals
 from \(-64\) to \(64\). Complex square roots use the principal branch.
 Trigonometric functions take real arguments in radians.
 
-The NVIDIA driver compiles the generated PTX on demand. The default
-uses single precision. Select \emph{Double precision (FP64)} for a wider
-range and finer coordinate spacing. Both modes use round-to-nearest
-arithmetic. Transcendental functions are approximations. Double-precision
+\paragraph{Choosing precision.}
+The NVIDIA driver compiles the generated PTX. The default \emph{Auto}
+checks both axes whenever the view, image dimensions or antialiasing
+change. In direct mode, let \(h\) be the spacing between adjacent samples
+on one axis and \(M\) the largest absolute coordinate on that axis.
+For a format with \(p\) significant bits, Auto requires
+\(h\,2^{p-2}\ge M\), leaving two bits of margin. It tries FP32 first
+(\(p=24\)). On GPUs reporting at least 32 single-precision operations
+per double-precision operation, it next tries \code{2x32} (\(p\approx47\))
+when the formula permits it. FP64 (\(p=53\)) provides the widest range.
+If even FP64 fails the spacing check, Auto reports the limit.
+
+Each \code{2x32} real value stores a leading float and a residual float.
+The residual improves precision within the FP32 exponent range.
+Arithmetic, integer literal powers from \(-64\) to \(64\), square roots,
+folds and comparisons work in this mode. Trigonometric functions,
+logarithms, exponentials and other powers require FP32 or FP64.
+Auto skips \code{2x32} for those formulas. Selecting it explicitly
+reports the unsupported operation. Basic arithmetic uses round-to-nearest
+instructions. Transcendental functions are approximations. FP64
 trigonometric reduction is limited to arguments of magnitude at most
-\(2^{48}\) radians. Boundary pixels can differ from built-in algorithms.
-In direct mode, deep zooms eventually map adjacent pixels to the same
-coordinate. For a recurrence with a known perturbation equation, select
+\(2^{48}\) radians. Spacing checks cannot predict how iteration amplifies
+rounding errors. Boundary pixels may differ across precisions.
+
+For a recurrence with a known perturbation equation, select
 \emph{Perturbation} to edit a reference and a delta. Switching modes
 preserves the three drafts. Selecting an example or loading a file replaces
 them. An unsectioned file or an example without a pair selects direct mode.
@@ -939,8 +956,33 @@ A pixel may restart at the first reference sample with an adjusted
 delta when that reduces its magnitude or when the sequence runs out.
 Updates that depend on the iteration number or carry additional mutable
 state disable this restart. If a pixel still needs another sample, the
-render then fails. FP32 and FP64 also limit the smallest usable pixel
-spacing. Select FP64 or reduce the zoom when the spacing underflows.
+render then fails. In perturbation mode, Auto prefers FP32 while the
+sample spacing remains in its normal range and the constants and view
+fit. It then uses FP64. Select \code{2x32} explicitly for more accurate
+deltas within the FP32 range. The zoom limit depends on image dimensions
+and antialiasing because the GPU must represent each sample offset.
+
+\paragraph{Advanced PTX editing.}
+Open \emph{Advanced: Edit PTX} to inspect the module. Choose a concrete
+precision and use \emph{Regenerate} to replace the PTX draft. The full
+module is read-only. Edit the bodies of \code{formula32} and
+\code{formula64} separately. Their suffixes refer to iteration counter
+width, independently of arithmetic precision. The host fixes both entry
+signatures and launches \(16\times8\) threads per block.
+\emph{Compile} checks both entries without rendering. The diagnostics
+include register use, local and shared storage, and theoretical occupancy.
+On supporting drivers the generated PTX allows the compiler to use
+shared memory for spills. Normal rendering leaves register allocation
+to the driver.
+
+\emph{Apply PTX} pins the selected module's precision. Changing a source
+draft or switching modes makes the module stale. Regenerate it or use
+\emph{Apply Formula} to resume ordinary rendering. \emph{Save PTX}
+stores both bodies and the original three formula drafts, mode and
+precision in one file. \emph{Open PTX} restores them, including the CPU
+reference needed for perturbation. Opening a file does not run it.
+Only apply trusted PTX. The compiler can check syntax and launch
+signatures, but edited device code can corrupt memory or hang the GPU.
 
 \subsubsection{Recalculation Commands}
 \label{subsec:recalculation-commands}
@@ -1333,8 +1375,9 @@ API names differ from the descriptive labels in the graphical menu.
 
   \item[\code{-{}-formula FILE}]
     Supply a plain text formula for one standalone GPU render as described in
-    \cref{sec:custom-formulas}. Choose \code{Gpu1x32Custom} for single precision
-    or \code{Gpu1x64Custom} for double precision.
+    \cref{sec:custom-formulas}. Choose \code{GpuAutoCustom} for automatic
+    selection, or specify \code{Gpu1x32Custom}, \code{Gpu2x32Custom}
+    or \code{Gpu1x64Custom} for fixed precision.
 \begin{lstlisting}
 FractalSharkCli --builtin-view 0 --render-algorithm Gpu1x64Custom --formula julia.txt --out julia.png
 \end{lstlisting}

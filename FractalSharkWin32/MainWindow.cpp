@@ -314,6 +314,224 @@ MainWindow::OnLoadRefOrbitImagMaxSaved()
     MenuLoadImagDyn(ImaginaSettings::UseSaved);
 }
 
+namespace {
+std::string
+ReadFormulaControl(HWND control)
+{
+    std::wstring source(GetWindowTextLengthW(control) + 1, L'\0');
+    source.resize(GetWindowTextW(control, source.data(), static_cast<int>(source.size())));
+    std::erase(source, L'\r');
+    return Platform::WideToUtf8(source);
+}
+void
+DisplayFormulaControl(HWND control, const std::string &text)
+{
+    std::wstring display;
+    for (wchar_t ch : Platform::Utf8ToWide(text)) {
+        if (ch == L'\r')
+            continue;
+        if (ch == L'\n')
+            display += L'\r';
+        display += ch;
+    }
+    SetWindowTextW(control, display.c_str());
+}
+} // namespace
+
+// The nested dialog owns a working copy. Only Back and Apply transfer edits
+// to the parent, and only Apply installs a compiled module on the worker.
+INT_PTR
+MainWindow::EditFormulaPtx(HWND parent, Formula::Editor &source)
+{
+    struct State {
+        MainWindow &Owner;
+        Formula::Editor Draft;
+        int Page{};
+        POINT Minimum{};
+    } data{*this, source};
+    const auto proc = [](HWND dialog, UINT message, WPARAM wParam, LPARAM lParam) -> INT_PTR {
+        if (message == WM_INITDIALOG)
+            SetWindowLongPtrW(dialog, DWLP_USER, lParam);
+        auto *state = reinterpret_cast<State *>(GetWindowLongPtrW(dialog, DWLP_USER));
+        if (!state)
+            return FALSE;
+        auto &draft = state->Draft;
+        auto edit = GetDlgItem(dialog, IDC_PTX_SOURCE);
+        auto pages = GetDlgItem(dialog, IDC_PTX_PAGE);
+        auto precision = GetDlgItem(dialog, IDC_FORMULA_PRECISION);
+        auto report = [&](const std::string &messageText) {
+            DisplayFormulaControl(GetDlgItem(dialog, IDC_FORMULA_ERROR), messageText);
+        };
+        auto read = [&]() {
+            if (draft.Ptx && state->Page != 0) {
+                auto &body = state->Page == 1 ? draft.Ptx->Narrow : draft.Ptx->Wide;
+                auto current = ReadFormulaControl(edit);
+                if (current != body) {
+                    body = std::move(current);
+                    draft.Override = false;
+                }
+            }
+        };
+        auto display = [&](int page) {
+            state->Page = page;
+            ComboBox_SetCurSel(pages, page);
+            SendMessageW(edit, EM_SETREADONLY, page == 0, 0);
+            bool usable = draft.Ptx && !draft.Stale();
+            for (auto id : {IDC_PTX_COMPILE, IDOK})
+                EnableWindow(GetDlgItem(dialog, id), usable);
+            EnableWindow(GetDlgItem(dialog, IDC_PTX_SAVE), draft.Ptx.has_value());
+            EnableWindow(pages, draft.Ptx.has_value());
+            if (!draft.Ptx) {
+                SetWindowTextW(edit, L"");
+                return;
+            }
+            auto &ptx = *draft.Ptx;
+            ComboBox_SetCurSel(precision, static_cast<int>(ptx.Mode) - 1);
+            DisplayFormulaControl(edit,
+                                  page == 0   ? ptx.Prefix + ptx.Narrow + ptx.Middle + ptx.Wide + "}\n"
+                                  : page == 1 ? ptx.Narrow
+                                              : ptx.Wide);
+            report(draft.Stale() ? "Stale PTX. Save the old draft or regenerate from the formula."
+                                 : std::string(Formula::Name(ptx.Mode)) +
+                                       (ptx.Original.Perturbation ? " perturbation" : " direct") +
+                                       ". Select a body to edit. Apply PTX pins this precision.");
+        };
+        try {
+            if (message == WM_INITDIALOG) {
+                RECT rect{};
+                GetWindowRect(dialog, &rect);
+                state->Minimum = {rect.right - rect.left, rect.bottom - rect.top};
+                SetDlgItemTextW(
+                    dialog, IDC_PTX_WARNING, Platform::Utf8ToWide(Formula::PtxWarning).c_str());
+                for (auto choice : Formula::Choices)
+                    if (choice != Formula::Precision::Auto)
+                        ComboBox_AddString(precision,
+                                           Platform::Utf8ToWide(Formula::Name(choice)).c_str());
+                for (auto title : {L"Full module (read only)",
+                                   L"formula32 - 32-bit counter",
+                                   L"formula64 - 64-bit counter"})
+                    ComboBox_AddString(pages, title);
+                SendMessageW(edit, EM_SETLIMITTEXT, Formula::MaxPtxBytes * 2, 0);
+                SendMessageW(
+                    edit, WM_SETFONT, reinterpret_cast<WPARAM>(GetStockObject(ANSI_FIXED_FONT)), TRUE);
+                auto initial = draft.Requested == Formula::Precision::Auto ? Formula::Precision::Float
+                                                                           : draft.Requested;
+                ComboBox_SetCurSel(precision, static_cast<int>(initial) - 1);
+                display(0);
+                if (!draft.Ptx) {
+                    draft.Generate(initial);
+                    display(0);
+                }
+                return TRUE;
+            }
+            if (message == WM_GETMINMAXINFO) {
+                reinterpret_cast<MINMAXINFO *>(lParam)->ptMinTrackSize = state->Minimum;
+                return TRUE;
+            }
+            if (message == WM_SIZE && wParam != SIZE_MINIMIZED) {
+                // Anchor the diagnostics and actions to the bottom in dialog units.
+                RECT units{7, 41, 540, 380};
+                MapDialogRect(dialog, &units);
+                int width = LOWORD(lParam), height = HIWORD(lParam);
+                auto place = [&](int id, int x, int y, int w, int h) {
+                    RECT r{x, y, x + w, y + h};
+                    MapDialogRect(dialog, &r);
+                    MoveWindow(GetDlgItem(dialog, id),
+                               r.left,
+                               height - units.bottom + r.top,
+                               id == IDC_FORMULA_ERROR ? width - 2 * units.left : r.right - r.left,
+                               r.bottom - r.top,
+                               TRUE);
+                };
+                RECT body{7, 41, 533, 290};
+                MapDialogRect(dialog, &body);
+                MoveWindow(edit,
+                           body.left,
+                           body.top,
+                           width - 2 * body.left,
+                           height - units.bottom + body.bottom - body.top,
+                           TRUE);
+                place(IDC_FORMULA_ERROR, 7, 295, 526, 57);
+                place(IDC_PTX_BACK, 7, 358, 90, 15);
+                place(IDOK, 409, 358, 68, 15);
+                place(IDCANCEL, 482, 358, 51, 15);
+                return TRUE;
+            }
+            if (message == WM_CLOSE) {
+                EndDialog(dialog, IDCANCEL);
+                return TRUE;
+            }
+            if (message != WM_COMMAND)
+                return FALSE;
+            const int id = LOWORD(wParam);
+            if (id == IDC_PTX_PAGE && HIWORD(wParam) == CBN_SELCHANGE) {
+                read();
+                display(ComboBox_GetCurSel(pages));
+                return TRUE;
+            }
+            if (id == IDCANCEL) {
+                EndDialog(dialog, id);
+                return TRUE;
+            }
+            if (id == IDC_FORMULA_PRECISION && HIWORD(wParam) == CBN_SELCHANGE) {
+                const bool matches =
+                    draft.Ptx && !draft.Stale() &&
+                    static_cast<int>(draft.Ptx->Mode) == ComboBox_GetCurSel(precision) + 1;
+                for (auto action : {IDC_PTX_COMPILE, IDOK})
+                    EnableWindow(GetDlgItem(dialog, action), matches);
+                report(matches ? "Current module precision selected."
+                               : "Press Regenerate to replace both bodies with the selected precision.");
+                return TRUE;
+            }
+            if (HIWORD(wParam) != BN_CLICKED || id == IDC_PTX_SOURCE)
+                return FALSE;
+            read();
+            if (id == IDC_PTX_GENERATE) {
+                draft.Generate(static_cast<Formula::Precision>(1 + ComboBox_GetCurSel(precision)));
+                display(0);
+            } else if (id == IDC_PTX_OPEN || id == IDC_PTX_SAVE) {
+                bool save = id == IDC_PTX_SAVE;
+                auto path = OpenFileDialog(save ? OpenBoxType::Save : OpenBoxType::Open,
+                                           L"FractalShark PTX\0*.ptx\0",
+                                           L"ptx",
+                                           OFN_OVERWRITEPROMPT | OFN_PATHMUSTEXIST,
+                                           save ? L"Save PTX" : L"Open PTX",
+                                           L"");
+                if (!path.empty()) {
+                    if (save) {
+                        draft.Ptx->Save(path);
+                        report("Saved PTX and matching formulas.");
+                    } else {
+                        draft.OpenPtx(path);
+                        display(0);
+                    }
+                }
+            } else if (id == IDC_PTX_COMPILE)
+                report(Formula::CheckPtx(draft));
+            else if (id == IDOK) {
+                draft.UsePtx();
+                state->Owner.ApplyFormula(draft);
+                EndDialog(dialog, IDOK);
+            } else if (id == IDC_PTX_BACK)
+                EndDialog(dialog, id);
+            else
+                return FALSE;
+            return TRUE;
+        } catch (const std::exception &e) {
+            // Keep a failed edit available for correction inside this callback.
+            report(e.what());
+            return TRUE;
+        }
+    };
+    auto result = DialogBoxParamW(
+        hInst, MAKEINTRESOURCEW(IDD_DIALOG_PTX), parent, proc, reinterpret_cast<LPARAM>(&data));
+    if (result == IDC_PTX_BACK)
+        source = std::move(data.Draft);
+    if (result == -1)
+        throw FractalSharkSeriousException("Cannot open PTX editor");
+    return result;
+}
+
 void
 MainWindow::OnCustomFormula()
 {
@@ -341,27 +559,25 @@ MainWindow::OnCustomFormula()
                                  GetDlgItem(dialog, IDC_FORMULA_DELTA_LABEL)})
                 ShowWindow(control, draft.Perturbation ? SW_SHOW : SW_HIDE);
         };
-        const auto displayDraft = [](HWND control, const std::string &text) {
-            // A native multiline EDIT expects CRLF, including for pasted
-            // examples originating from the shared LF-only collection.
-            std::wstring display;
-            for (wchar_t ch : Platform::Utf8ToWide(text)) {
-                if (ch == L'\r')
-                    continue;
-                if (ch == L'\n')
-                    display += L'\r';
-                display += ch;
-            }
-            SetWindowTextW(control, display.c_str());
+        const auto precision = GetDlgItem(dialog, IDC_FORMULA_PRECISION);
+        auto updateStatus = [&]() {
+            SetDlgItemTextW(dialog,
+                            IDC_FORMULA_STATUS,
+                            draft.Stale()    ? L"Stale PTX draft"
+                            : draft.Override ? L"Edited PTX active"
+                            : draft.Ptx      ? L"PTX draft available"
+                                             : L"");
         };
         // Hiding controls leaves all three native edit buffers intact.
         const auto show = [&] {
-            displayDraft(edit, draft.Source);
-            displayDraft(reference, draft.Reference);
-            displayDraft(delta, draft.Delta);
+            DisplayFormulaControl(edit, draft.Source);
+            DisplayFormulaControl(reference, draft.Reference);
+            DisplayFormulaControl(delta, draft.Delta);
             CheckDlgButton(
                 dialog, IDC_FORMULA_PERTURB, draft.Perturbation ? BST_CHECKED : BST_UNCHECKED);
             toggle();
+            ComboBox_SetCurSel(precision, static_cast<int>(draft.Requested));
+            updateStatus();
             EnableWindow(GetDlgItem(dialog, IDC_FORMULA_RELOAD), !draft.Path.empty());
             SetDlgItemTextW(dialog, IDC_FORMULA_ERROR, L"");
         };
@@ -378,8 +594,8 @@ MainWindow::OnCustomFormula()
                 for (const auto &sample : Formula::Examples())
                     ComboBox_AddString(examples, Platform::Utf8ToWide(sample.Name).c_str());
                 ComboBox_SetCurSel(examples, 0);
-                CheckDlgButton(
-                    dialog, IDC_FORMULA_DOUBLE, draft.UseDouble ? BST_CHECKED : BST_UNCHECKED);
+                for (auto choice : Formula::Choices)
+                    ComboBox_AddString(precision, Platform::Utf8ToWide(Formula::Name(choice)).c_str());
                 show();
                 SetFocus(draft.Perturbation ? reference : edit);
                 return FALSE;
@@ -391,11 +607,30 @@ MainWindow::OnCustomFormula()
             if (message != WM_COMMAND)
                 return FALSE;
             switch (LOWORD(wParam)) {
+                case IDC_FORMULA_PRECISION:
+                    if (HIWORD(wParam) == CBN_SELCHANGE)
+                        draft.Requested = static_cast<Formula::Precision>(ComboBox_GetCurSel(precision));
+                    return TRUE;
+                case IDC_FORMULA_SOURCE:
+                case IDC_FORMULA_REFERENCE:
+                case IDC_FORMULA_DELTA:
+                    // Compare live edits with the PTX snapshot, including undo back
+                    // to the original text. An edit never discards a tuned body.
+                    if (draft.Ptx && HIWORD(wParam) == EN_CHANGE) {
+                        auto control = reinterpret_cast<HWND>(lParam);
+                        auto &text = control == edit        ? draft.Source
+                                     : control == reference ? draft.Reference
+                                                            : draft.Delta;
+                        text = ReadFormulaControl(control);
+                        updateStatus();
+                    }
+                    return TRUE;
                 case IDC_FORMULA_PERTURB:
                     if (HIWORD(wParam) == BN_CLICKED) {
                         draft.Perturbation =
                             IsDlgButtonChecked(dialog, IDC_FORMULA_PERTURB) == BST_CHECKED;
                         toggle();
+                        updateStatus();
                     }
                     return TRUE;
                 case IDC_FORMULA_EXAMPLES:
@@ -422,18 +657,23 @@ MainWindow::OnCustomFormula()
                     }
                     return TRUE;
                 }
+                case IDC_FORMULA_ADVANCED:
                 case IDOK: {
-                    auto read = [](HWND control) {
-                        std::wstring source(GetWindowTextLengthW(control) + 1, L'\0');
-                        source.resize(
-                            GetWindowTextW(control, source.data(), static_cast<int>(source.size())));
-                        std::erase(source, L'\r');
-                        return Platform::WideToUtf8(source);
-                    };
-                    draft.Source = read(edit);
-                    draft.Reference = read(reference);
-                    draft.Delta = read(delta);
-                    draft.UseDouble = IsDlgButtonChecked(dialog, IDC_FORMULA_DOUBLE) == BST_CHECKED;
+                    draft.Source = ReadFormulaControl(edit);
+                    draft.Reference = ReadFormulaControl(reference);
+                    draft.Delta = ReadFormulaControl(delta);
+                    draft.Requested = static_cast<Formula::Precision>(ComboBox_GetCurSel(precision));
+                    if (LOWORD(wParam) == IDC_FORMULA_ADVANCED) {
+                        auto result = state->Owner.EditFormulaPtx(dialog, draft);
+                        if (result == IDOK)
+                            EndDialog(dialog, IDOK);
+                        else if (result == IDC_PTX_BACK)
+                            show();
+                        else
+                            updateStatus();
+                        return TRUE;
+                    }
+                    draft.Override = false;
                     state->Owner.ApplyFormula(draft);
                     EndDialog(dialog, IDOK);
                     return TRUE;

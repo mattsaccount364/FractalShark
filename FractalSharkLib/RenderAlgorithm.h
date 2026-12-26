@@ -112,6 +112,8 @@ enum class RenderAlgorithmEnum : uint32_t {
     GpuHDRx64PerturbedRCLAv3,
     Gpu1x32Custom,
     Gpu1x64Custom,
+    Gpu2x32Custom,
+    GpuAutoCustom,
     AUTO,
     MAX
 };
@@ -1224,7 +1226,9 @@ constexpr bool
 IsCustomFormula(RenderAlgorithmEnum algorithm)
 {
     return algorithm == RenderAlgorithmEnum::Gpu1x32Custom ||
-           algorithm == RenderAlgorithmEnum::Gpu1x64Custom;
+           algorithm == RenderAlgorithmEnum::Gpu1x64Custom ||
+           algorithm == RenderAlgorithmEnum::Gpu2x32Custom ||
+           algorithm == RenderAlgorithmEnum::GpuAutoCustom;
 }
 
 template <>
@@ -1243,6 +1247,24 @@ public:
     static constexpr RenderAlgorithmEnum Algorithm = RenderAlgorithmEnum::Gpu1x64Custom;
     static constexpr char AlgorithmStr[] = "Gpu1x64Custom";
     static constexpr wchar_t AlgorithmStrW[] = L"Gpu1x64Custom";
+};
+
+template <>
+class RenderAlgorithmCompileTime<RenderAlgorithmEnum::Gpu2x32Custom>
+    : public RenderAlgorithmCompileTime<RenderAlgorithmEnum::Gpu2x32> {
+public:
+    static constexpr RenderAlgorithmEnum Algorithm = RenderAlgorithmEnum::Gpu2x32Custom;
+    static constexpr char AlgorithmStr[] = "Gpu2x32Custom";
+    static constexpr wchar_t AlgorithmStrW[] = L"Gpu2x32Custom";
+};
+
+template <>
+class RenderAlgorithmCompileTime<RenderAlgorithmEnum::GpuAutoCustom>
+    : public RenderAlgorithmCompileTime<RenderAlgorithmEnum::Gpu1x32> {
+public:
+    static constexpr RenderAlgorithmEnum Algorithm = RenderAlgorithmEnum::GpuAutoCustom;
+    static constexpr char AlgorithmStr[] = "GpuAutoCustom";
+    static constexpr wchar_t AlgorithmStrW[] = L"GpuAutoCustom";
 };
 
 template <> class RenderAlgorithmCompileTime<RenderAlgorithmEnum::AUTO> {
@@ -1430,6 +1452,8 @@ static constexpr std::array<RenderAlgorithm, static_cast<size_t>(RenderAlgorithm
         RenderAlgorithm{RenderAlgorithmCompileTime<RenderAlgorithmEnum::GpuHDRx64PerturbedRCLAv3>{}},
         RenderAlgorithm{RenderAlgorithmCompileTime<RenderAlgorithmEnum::Gpu1x32Custom>{}},
         RenderAlgorithm{RenderAlgorithmCompileTime<RenderAlgorithmEnum::Gpu1x64Custom>{}},
+        RenderAlgorithm{RenderAlgorithmCompileTime<RenderAlgorithmEnum::Gpu2x32Custom>{}},
+        RenderAlgorithm{RenderAlgorithmCompileTime<RenderAlgorithmEnum::GpuAutoCustom>{}},
         RenderAlgorithm{RenderAlgorithmCompileTime<RenderAlgorithmEnum::AUTO>{}},
         RenderAlgorithm{RenderAlgorithmCompileTime<RenderAlgorithmEnum::MAX>{}}};
 
@@ -1522,6 +1546,8 @@ using RenderAlgorithmsTupleT =
                RenderAlgorithmCompileTime<RenderAlgorithmEnum::GpuHDRx64PerturbedRCLAv3>,
                RenderAlgorithmCompileTime<RenderAlgorithmEnum::Gpu1x32Custom>,
                RenderAlgorithmCompileTime<RenderAlgorithmEnum::Gpu1x64Custom>,
+               RenderAlgorithmCompileTime<RenderAlgorithmEnum::Gpu2x32Custom>,
+               RenderAlgorithmCompileTime<RenderAlgorithmEnum::GpuAutoCustom>,
                RenderAlgorithmCompileTime<RenderAlgorithmEnum::AUTO>,
                RenderAlgorithmCompileTime<RenderAlgorithmEnum::MAX>>;
 

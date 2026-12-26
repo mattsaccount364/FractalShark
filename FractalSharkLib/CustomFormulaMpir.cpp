@@ -15,6 +15,18 @@
 #include <tuple>
 
 namespace FractalShark::Formula {
+// Subtract the rounded head in MPIR. Converting the whole coordinate to
+// binary64 first can discard a small, independently representable residual.
+CudaDblflt<MattDblflt>
+ProjectPair(const HighPrecision &value, HighPrecision &scratch)
+{
+    const auto head = static_cast<float>(mpf_get_d(value.backend()));
+    if (!std::isfinite(head))
+        throw FractalSharkSeriousException("Coordinate exceeds 2x32 range. Select FP64.");
+    mpf_set_d(scratch.backend(), head);
+    mpf_sub(scratch.backend(), value.backend(), scratch.backend());
+    return CudaDblflt<MattDblflt>{head, static_cast<float>(mpf_get_d(scratch.backend()))};
+}
 namespace {
 // Lower once to scalar MPIR operations. The tape holds indices, never limb
 // pointers. All operands have the same explicit working precision and a
@@ -48,7 +60,7 @@ class Machine {
     std::vector<HighPrecision> m_Values;
     std::vector<Pair> m_Slots;
     std::vector<Instruction> m_Tape;
-    size_t m_Zero, m_One, m_Index, m_Step, m_Test;
+    size_t m_Scratch, m_Zero, m_One, m_Index, m_Step, m_Test;
     Pair m_Point;
     size_t
     New()
@@ -358,6 +370,7 @@ public:
     Machine(const Program &program, uint64_t bits, const HighPrecision &x, const HighPrecision &y)
         : m_Bits(bits)
     {
+        m_Scratch = New();
         m_Zero = New();
         m_One = New();
         mpf_set_ui(m_Values[m_One].backend(), 1);
@@ -383,11 +396,24 @@ public:
     }
     template <class T>
     GPUReferenceIter<T, PerturbExtras::Disable>
-    Sample() const
+    Sample()
     {
         auto z = m_Slots.front();
-        return {ProjectOrbitSample<T>(m_Values[z.X].backend()).Published,
-                ProjectOrbitSample<T>(m_Values[z.Y].backend()).Published};
+        auto project = [&](size_t index) -> T {
+            const auto &value = m_Values[index];
+            if constexpr (std::is_same_v<T, CudaDblflt<MattDblflt>>) {
+                // Supply a nonfinite sentinel so the common orbit loop stops
+                // before publishing the first out-of-range sample.
+                if (!std::isfinite(static_cast<float>(mpf_get_d(value.backend())))) {
+                    T sentinel;
+                    sentinel.d.head = std::numeric_limits<float>::infinity();
+                    return sentinel;
+                }
+                return ProjectPair(value, m_Values[m_Scratch]);
+            } else
+                return ProjectOrbitSample<T>(value.backend()).Published;
+        };
+        return {project(z.X), project(z.Y)};
     }
 };
 
@@ -415,7 +441,7 @@ struct MpirRefOrbitCalc::Cache {
     uint64_t Bits, Override;
     AddPointOptions Mode;
     bool Stopped{};
-    std::tuple<Samples<float>, Samples<double>> Buffers;
+    std::tuple<Samples<float>, Samples<double>, Samples<CudaDblflt<MattDblflt>>> Buffers;
     std::unique_ptr<Machine> State;
 
     explicit Cache(const OrbitRequest &request)
@@ -492,7 +518,8 @@ MpirRefOrbitCalc::GetAndCreateUsefulPerturbationResults(const OrbitRequest &requ
         if (count)
             stopped = !machine->Advance();
         auto value = machine->template Sample<T>();
-        if (!std::isfinite(value.x) || !std::isfinite(value.y)) {
+        if (!std::isfinite(static_cast<double>(value.x)) ||
+            !std::isfinite(static_cast<double>(value.y))) {
             stopped = true;
             break;
         }
@@ -540,10 +567,13 @@ MpirRefOrbitCalc::GetSomeDetails() const
     const auto &cache = *m_Cache;
     const auto &single = std::get<Samples<float>>(cache.Buffers).Published;
     const auto &wide = std::get<Samples<double>>(cache.Buffers).Published;
+    const auto &pair = std::get<Samples<CudaDblflt<MattDblflt>>>(cache.Buffers).Published;
     std::ostringstream text;
     text << "Custom reference = " << m_Action << ", " << cache.Bits << " bits, "
-         << (single ? single->Samples.size() : wide->Samples.size()) << " samples, "
-         << (cache.Mode == AddPointOptions::DontSave ? "RAM" : "temporary mapped file")
+         << (single ? single->Samples.size()
+             : wide ? wide->Samples.size()
+                    : pair->Samples.size())
+         << " samples, " << (cache.Mode == AddPointOptions::DontSave ? "RAM" : "temporary mapped file")
          << "\r\nReference coordinate = (" << cache.X << ", " << cache.Y << ")\r\n";
     return text.str();
 }
@@ -552,8 +582,12 @@ template const OrbitView<float> *MpirRefOrbitCalc::GetUsefulPerturbationResults<
     const OrbitRequest &) const;
 template const OrbitView<double> *MpirRefOrbitCalc::GetUsefulPerturbationResults<double>(
     const OrbitRequest &) const;
+template const OrbitView<CudaDblflt<MattDblflt>> *MpirRefOrbitCalc::GetUsefulPerturbationResults<
+    CudaDblflt<MattDblflt>>(const OrbitRequest &) const;
 template const OrbitView<float> *MpirRefOrbitCalc::GetAndCreateUsefulPerturbationResults<float>(
     const OrbitRequest &);
 template const OrbitView<double> *MpirRefOrbitCalc::GetAndCreateUsefulPerturbationResults<double>(
     const OrbitRequest &);
+template const OrbitView<CudaDblflt<MattDblflt>> *MpirRefOrbitCalc::
+    GetAndCreateUsefulPerturbationResults<CudaDblflt<MattDblflt>>(const OrbitRequest &);
 } // namespace FractalShark::Formula

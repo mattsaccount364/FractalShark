@@ -13,6 +13,8 @@
     {RenderAlgorithmEnum::Gpu1x32, {0}, {0}, false},
     {RenderAlgorithmEnum::Gpu1x32Custom, {0}, {}, false},
     {RenderAlgorithmEnum::Gpu1x64Custom, {0}, {}, false},
+    {RenderAlgorithmEnum::Gpu2x32Custom, {0}, {}, false},
+    {RenderAlgorithmEnum::GpuAutoCustom, {0}, {}, false},
     {RenderAlgorithmEnum::Gpu2x32, {0}, {0}, false},
     {RenderAlgorithmEnum::Gpu4x32, {0}, {}, false},
     {RenderAlgorithmEnum::Gpu1x64, {0}, {0}, false},

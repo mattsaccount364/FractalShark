@@ -479,17 +479,14 @@ RunMovie(const std::filesystem::path &directory,
          uint64_t commitCapBytes,
          const std::function<MovieRenderSettings(const MovieConfig &)> &buildSettings)
 {
-    std::unique_ptr<MovieJob> job;
     try {
         FractalShark::Platform::MovieInterruptScope signals;
-        job = std::make_unique<MovieJob>(directory, configuration);
-        const auto result = RunMovieJob(*job, signals, gpuMode, commitCapBytes, buildSettings);
-        return job->FinishTiming() ? result : 1;
+        MovieJob job(directory, configuration);
+        const auto result = RunMovieJob(job, signals, gpuMode, commitCapBytes, buildSettings);
+        // The job finalizes timing on unwind. On success also report a failed final save.
+        return job.FinishTiming() ? result : 1;
     } catch (const std::exception &exception) {
         FractalShark::Log::WriteException("Movie failed", exception, __FILE__, __LINE__);
-        if (job) {
-            job->FinishTiming();
-        }
         return 1;
     }
 }

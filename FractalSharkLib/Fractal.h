@@ -522,6 +522,7 @@ private:
     // Member Variables
     RefOrbitCalc m_RefOrbit;
     Formula::MpirRefOrbitCalc m_FormulaRefOrbit;
+    std::string m_FormulaDetails; // copied into the frame under the calculation lock
     // Worker-owned display state. The Mandelbrot view and iteration storage
     // remain untouched during orbit navigation, including client resizes.
     std::optional<FractalShark::ReferenceOrbitView> m_OrbitView;

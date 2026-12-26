@@ -24,6 +24,7 @@ target_sources(FractalSharkLib PRIVATE
     FeatureSummary.cpp
     Fractal.cpp
     CustomFormula.cpp
+    CustomFormulaEditor.cpp
     CustomFormulaMpir.cpp
     CustomFormula.h
     FractalSaveThreadPool.cpp

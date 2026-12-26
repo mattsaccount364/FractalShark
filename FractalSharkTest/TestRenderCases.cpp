@@ -48,8 +48,8 @@ TEST(CustomFormula_Language)
     for (size_t index = 0; index < Formula::Examples().size(); ++index) {
         const auto program = Formula::Parse(Formula::ExampleText(index));
         ASSERT_FALSE(program.Step.empty());
-        const auto single = Formula::GeneratePtx<float>(program);
-        const auto wide = Formula::GeneratePtx<double>(program);
+        const auto single = Formula::GeneratePtx<float>(program, false);
+        const auto wide = Formula::GeneratePtx<double>(program, false);
         ASSERT_TRUE(single.contains(".entry formula32") && single.contains(".entry formula64"));
         ASSERT_FALSE(single.contains(".f64"));
         ASSERT_FALSE(wide.contains(".f32"));
@@ -62,8 +62,8 @@ TEST(CustomFormula_Language)
     ASSERT_TRUE(parsed.Step[0].Value.Args[0].Args[0].Op == "pow");
     ASSERT_TRUE(parsed.Continue.Op == "<=");
     const auto large = Formula::Parse("z = (1e100,0)");
-    ASSERT_THROWS(Formula::GeneratePtx<float>(large), FractalSharkSeriousException);
-    ASSERT_FALSE(Formula::GeneratePtx<double>(large).empty());
+    ASSERT_THROWS(Formula::GeneratePtx<float>(large, false), FractalSharkSeriousException);
+    ASSERT_FALSE(Formula::GeneratePtx<double>(large, false).empty());
     const auto grouped = Formula::Parse("2^3^2");
     ASSERT_TRUE(grouped.Step[0].Value.Args[1].Op == "pow");
     for (const auto *bad : {"",
@@ -133,10 +133,94 @@ TEST(CustomFormula_Sections)
         ASSERT_TRUE(Formula::Parse(draft.Reference, Formula::Section::Reference).Rebasable);
         auto program = Formula::Parse(draft.Delta, Formula::Section::Delta);
         ASSERT_TRUE(program.Rebasable);
-        ASSERT_TRUE(Formula::GeneratePtx<float>(program).contains("ld.global.v2.f32"));
-        ASSERT_TRUE(Formula::GeneratePtx<double>(program).contains("ld.global.v2.f64"));
+        ASSERT_TRUE(Formula::GeneratePtx<float>(program, false).contains("ld.global.v2.f32"));
+        ASSERT_TRUE(Formula::GeneratePtx<double>(program, false).contains("ld.global.v2.f64"));
     }
     ASSERT_EQ(paired, 8u);
+}
+
+TEST(CustomFormula_Precision)
+{
+    MPIRPrecision precision(512);
+    auto select = [](Formula::Selection options, int power) {
+        HighPrecision zoom{1};
+        mpf_mul_2exp(zoom.backend(), zoom.backend(), power);
+        PointZoomBBConverter view{
+            HighPrecision{-1}, HighPrecision{0}, zoom, PointZoomBBConverter::TestMode::Enabled};
+        return Formula::SelectPrecision(options, view, 1920, 1080, 1);
+    };
+    ASSERT_TRUE(Formula::Editor{}.Requested == Formula::Precision::Auto);
+    for (auto choice : Formula::Choices)
+        ASSERT_TRUE(Formula::FromAlgorithm(Formula::Algorithm(choice)) == choice);
+    Formula::Selection options{true, true, false, 64};
+    ASSERT_TRUE(select(options, 0) == Formula::Precision::Float);
+    ASSERT_TRUE(select(options, 24) == Formula::Precision::DoubleFloat);
+    ASSERT_TRUE(select(options, 41) == Formula::Precision::Double);
+    ASSERT_THROWS(select(options, 80), FractalSharkSeriousException);
+    options.SingleToDoubleRatio = 2;
+    ASSERT_TRUE(select(options, 24) == Formula::Precision::Double);
+    options.SingleToDoubleRatio = 64;
+    options.PairAvailable = false;
+    ASSERT_TRUE(select(options, 24) == Formula::Precision::Double);
+    options.Perturbation = true;
+    options.PairAvailable = true;
+    ASSERT_TRUE(select(options, 100) == Formula::Precision::Float);
+    ASSERT_TRUE(select(options, 126) == Formula::Precision::Double);
+    options.FloatAvailable = false;
+    ASSERT_TRUE(select(options, 0) == Formula::Precision::Double);
+
+    for (auto bad : {"sin(real(z))", "tan(1)", "log2(3)", "exp(2)", "pow(2,0.5)", "real(z)^n"}) {
+        auto program = Formula::Parse(bad);
+        ASSERT_TRUE(program.PairError.contains("Line 1"));
+        ASSERT_THROWS(Formula::GeneratePtx<MattDblflt>(program, false), FractalSharkSeriousException);
+    }
+    auto pair = Formula::GeneratePtx<MattDblflt>(Formula::Parse("z=sqrt(z^3+c)"), true);
+    ASSERT_TRUE(pair.contains("enable_smem_spilling") && pair.contains(".maxntid 16,8,1"));
+    ASSERT_TRUE(pair.contains("fma.rn.f32") && !pair.contains(".f64"));
+    // A binary64 intermediary would lose this exact residual.
+    HighPrecision tail{1}, scratch{0};
+    mpf_div_2exp(tail.backend(), tail.backend(), 64);
+    auto parts = Formula::ProjectPair(HighPrecision{1} + tail, scratch);
+    ASSERT_EQ(parts.head(), 1.0f);
+    ASSERT_EQ(parts.tail(), 0x1p-64f);
+}
+
+TEST(CustomFormula_PtxFile)
+{
+    RenderTests::ScopedDirectory directory("CustomFormula_PtxFile");
+    for (bool perturb : {false, true}) {
+        Formula::Editor draft;
+        draft.SelectExample(4);
+        draft.Perturbation = perturb;
+        draft.Source += "\n// test\n//-\n";
+        draft.Generate(Formula::Precision::DoubleFloat);
+        draft.Ptx->Narrow += "// }\n";
+        draft.Ptx->Wide += "/* { */\n";
+        auto module = draft.Ptx->Module();
+        ASSERT_FALSE(module.contains(".f64"));
+        if (perturb)
+            ASSERT_TRUE(module.contains("ld.global.v4.f32"));
+        draft.Ptx->Save("edited.ptx");
+        Formula::Editor restored;
+        restored.OpenPtx("edited.ptx");
+        ASSERT_FALSE(restored.Override);
+        ASSERT_TRUE(restored.Ptx->Module() == module);
+        ASSERT_TRUE(static_cast<const Formula::Sources &>(restored) == draft.Ptx->Original);
+        restored.UsePtx();
+        ASSERT_TRUE(restored.Override && restored.Requested == Formula::Precision::DoubleFloat);
+        restored.Source += "\n";
+        ASSERT_TRUE(restored.Stale());
+        ASSERT_THROWS(restored.UsePtx(), FractalSharkSeriousException);
+        ASSERT_TRUE(restored.Ptx->Module() == module);
+        restored.Generate(Formula::Precision::Float);
+        ASSERT_FALSE(restored.Stale() || restored.Override);
+        restored.Ptx->Narrow += "}\n";
+        ASSERT_THROWS(restored.Ptx->Module(), FractalSharkSeriousException);
+        // Reject a changed launch parameter even if the text would assemble.
+        draft.Ptx->Prefix.replace(draft.Ptx->Prefix.find("u32 width"), 3, "u64");
+        draft.Ptx->Save("incompatible.ptx");
+        ASSERT_THROWS(restored.OpenPtx("incompatible.ptx"), FractalSharkSeriousException);
+    }
 }
 
 TEST(CustomFormula_Mpir)
@@ -261,8 +345,10 @@ ReferenceCount(size_t x, size_t y, size_t side, uint64_t limit)
 }
 
 void
-CheckFormula(bool wide, IterTypeEnum bits, const std::string &name)
+CheckFormula(Formula::Precision precisionMode, IterTypeEnum bits, const std::string &name)
 {
+    const bool wide = precisionMode == Formula::Precision::Double;
+    const bool pair = precisionMode == Formula::Precision::DoubleFloat;
     ScopedDirectory directory(name);
     MPIRPrecision precision(1024);
     constexpr size_t side = 32;
@@ -283,7 +369,7 @@ CheckFormula(bool wide, IterTypeEnum bits, const std::string &name)
         } else if constexpr (std::is_same_v<std::decay_t<decltype(source)>, Formula::Editor>)
             f.InstallFormula(Formula::Compile(source));
         else
-            f.InstallFormula(Formula::Compile(source, wide));
+            f.InstallFormula(Formula::Compile(source, precisionMode));
         f.CalcFractal(true);
         check(f.GetCurIters());
         const auto file = std::to_wstring(++frame) + L".png";
@@ -295,8 +381,8 @@ CheckFormula(bool wide, IterTypeEnum bits, const std::string &name)
         for (size_t y = 0; y < side; ++y)
             for (size_t x = 0; x < side; ++x)
                 ASSERT_EQ(pixels.GetItersArrayValSlow(x, y),
-                          wide ? ReferenceCount<double>(x, y, side, cap)
-                               : ReferenceCount<float>(x, y, side, cap));
+                          (wide || pair) ? ReferenceCount<double>(x, y, side, cap)
+                                         : ReferenceCount<float>(x, y, side, cap));
     });
     const auto active = f.GetRenderAlgorithm();
     const MenuState menu(f);
@@ -306,13 +392,44 @@ CheckFormula(bool wide, IterTypeEnum bits, const std::string &name)
     const auto incompatible =
         wide ? RenderAlgorithmEnum::Gpu1x32Custom : RenderAlgorithmEnum::Gpu1x64Custom;
     ASSERT_FALSE(f.SetRenderAlgorithm(GetRenderAlgorithmTupleEntry(incompatible)));
-    ASSERT_THROWS(f.InstallFormula(Formula::Compile("bad!", wide)), FractalSharkSeriousException);
+    ASSERT_THROWS(f.InstallFormula(Formula::Compile("bad!", precisionMode)),
+                  FractalSharkSeriousException);
     ASSERT_TRUE(f.GetRenderAlgorithm() == active);
     // Exercise branch joins, short circuits, carried state, and both
     // precision paths using a count determined by an independent identity.
     const auto count = [&](const auto &pixels) {
         ASSERT_EQ(pixels.GetItersArrayValSlow(0, 0), uint64_t{4});
     };
+    // Applying manual PTX must run the edited instructions for the selected
+    // counter width. Rejected edits must leave the previous library installed.
+    Formula::Editor tuned;
+    tuned.Requested = precisionMode;
+    tuned.Source = "z=c\nn<3";
+    tuned.Generate(precisionMode);
+    for (auto *body : {&tuned.Ptx->Narrow, &tuned.Ptx->Wide}) {
+        auto pos = body->find("done:\n");
+        ASSERT_NE(pos, std::string::npos);
+        body->insert(pos + 6,
+                     body == &tuned.Ptx->Narrow ? "mov.u32 %count,7;\n" : "mov.u64 %count,8;\n");
+    }
+    tuned.UsePtx();
+    auto diagnostics = Formula::CheckPtx(tuned);
+    ASSERT_TRUE(diagnostics.contains("registers/thread") && diagnostics.contains("formula64"));
+    render(tuned, [&](const auto &pixels) {
+        ASSERT_EQ(pixels.GetItersArrayValSlow(0, 0), bits == IterTypeEnum::Bits32 ? 7u : 8u);
+    });
+    tuned.Ptx->Wide += "not_an_instruction;\n";
+    ASSERT_THROWS(Formula::Compile(tuned), FractalSharkSeriousException);
+    ASSERT_TRUE(f.GetRenderAlgorithm() == active);
+    if (pair) {
+        // Both coordinates have head 1. The residual alone decides the branch.
+        render("z=(1+1e-10,1-1e-10)\nif (real(z)>1 && imag(z)<1)\nz=flip(z)\nendif\nreal(z)<1 && "
+               "imag(z)>1 && n<3",
+               count);
+        render("z=(1/3,sqrt(2))\nabs(3*real(z)-1)<1e-12 && abs(imag(z)^2-2)<1e-12 && n<3", count);
+        render("z=(floor(1-1e-10),round(2.5+1e-10))\nreal(z)==0 && imag(z)==3 && n<3", count);
+        ASSERT_THROWS(Formula::Compile("sin(real(z))", precisionMode), FractalSharkSeriousException);
+    }
     render("w=0:\nif (n == 0)\nz=(2,3)\nelseif (n == "
            "1)\nz=flip(z)\nelse\nz=z+1\nendif\nw=w+1\n(real(z)<5 && w<6) || n<1",
            count);
@@ -322,18 +439,20 @@ CheckFormula(bool wide, IterTypeEnum bits, const std::string &name)
     render("z = sqrt(-1)\nn < 3",
            [](const auto &pixels) { ASSERT_EQ(pixels.GetItersArrayValSlow(0, 0), 1u); });
     const std::string tol = wide ? "1e-12" : "1e-5";
-    render("x = real(c)+2.5\nz = exp(log(x)) + pow(x,0.5) - sqrt(x)\nabs(real(z)-x)<" + tol +
-               " && abs(sin(x)^2+cos(x)^2-1)<" + tol + " && abs(tan(x)-0.5463024898437905)<" + tol +
-               " && n<3",
-           count);
+    if (!pair)
+        render("x = real(c)+2.5\nz = exp(log(x)) + pow(x,0.5) - sqrt(x)\nabs(real(z)-x)<" + tol +
+                   " && abs(sin(x)^2+cos(x)^2-1)<" + tol + " && abs(tan(x)-0.5463024898437905)<" + tol +
+                   " && n<3",
+               count);
     render("z = (floor(1.2)+ceil(0.1)+round(2.6),clamp(4,1,2))\nreal(z)==5 && imag(z)==2 && n<3", count);
-    render("z = (1+1e-12)-1\nreal(z)>0 && n<3",
-           [&](const auto &pixels) { ASSERT_EQ(pixels.GetItersArrayValSlow(0, 0), wide ? 4u : 1u); });
+    render("z = (1+1e-12)-1\nreal(z)>0 && n<3", [&](const auto &pixels) {
+        ASSERT_EQ(pixels.GetItersArrayValSlow(0, 0), wide || pair ? 4u : 1u);
+    });
     // Compare paired presets on a short dyadic grid before roundoff can
-    // dominate trajectories. All four precision/counter combinations use it.
+    // dominate trajectories. All six precision/counter combinations use it.
     f.SetNumIterations<uint64_t>(5);
     Formula::Editor draft;
-    draft.UseDouble = wide;
+    draft.Requested = precisionMode;
     // Both calculators can issue generation one. Exercise the same renderer
     // with a zero Mandelbrot reference and a constant nonzero custom orbit.
     f.SetPerturbationAlg(RefOrbitCalc::PerturbationAlg::ST);
@@ -374,6 +493,15 @@ CheckFormula(bool wide, IterTypeEnum bits, const std::string &name)
     draft.Reference = "z=1:\nz=z+1\nreal(z)<2";
     draft.Delta = "dz=0:\ndz=dz\nreal(z)<5";
     render(draft, count);
+    // Reopening a tuned perturbation module must restore the reference and
+    // its rebase rules along with the device program.
+    auto edited = draft;
+    edited.Generate(precisionMode);
+    edited.Ptx->Save("perturbation.ptx");
+    Formula::Editor reopened;
+    reopened.OpenPtx("perturbation.ptx");
+    reopened.UsePtx();
+    render(reopened, count);
     draft.Delta = "t=0:\nt=t+1\ndz=dz+t\nn<4";
     f.InstallFormula(Formula::Compile(draft));
     ASSERT_THROWS(f.CalcFractal(true), FractalSharkSeriousException);
@@ -424,27 +552,71 @@ CheckFormula(bool wide, IterTypeEnum bits, const std::string &name)
         PointZoomBBConverter{-tiny, -tiny, tiny, tiny, PointZoomBBConverter::TestMode::Enabled});
     ASSERT_THROWS(f.CalcFractal(true), FractalSharkSeriousException);
     ASSERT_EQ(f.GetCurIters().GetItersArrayValSlow(0, 0), retained);
+    if (pair) {
+        // Keep one Auto library installed across navigation. This pitch cannot
+        // survive in FP32, even as a delta. Returning to view zero restores it.
+        Formula::Editor automatic;
+        automatic.Perturbation = true;
+        auto checkPrecision = [&](const char *expected) {
+            f.GetRenderDetails(summary, details, false);
+            ASSERT_TRUE(summary.contains(std::string("Auto -> ") + expected));
+        };
+        render(automatic, [&](const auto &pixels) {
+            ASSERT_EQ(pixels.GetItersArrayValSlow(0, 0), 60u);
+            checkPrecision("FP64");
+        });
+        f.View(0, false);
+        f.SetNumIterations<uint64_t>(60); // The built-in view also restores its iteration limit.
+        render(RenderAlgorithmEnum::GpuAutoCustom, [&](const auto &pixels) {
+            ASSERT_EQ(pixels.GetItersArrayValSlow(side / 2, side / 2 - 1), 60u);
+            checkPrecision("FP32");
+        });
+        // At an intermediate zoom the unsupported transcendental excludes
+        // double-float regardless of the device throughput ratio.
+        HighPrecision zoom{1};
+        mpf_mul_2exp(zoom.backend(), zoom.backend(), 26);
+        f.SetOfflineView(PointZoomBBConverter{
+            HighPrecision{-1}, HighPrecision{0}, zoom, PointZoomBBConverter::TestMode::Enabled});
+        automatic.Perturbation = false;
+        automatic.Source = "z=sin(real(pixel))\nn<3";
+        render(automatic, [&](const auto &pixels) {
+            count(pixels);
+            checkPrecision("FP64");
+        });
+        // Expanding many complex powers exceeds the 2x32 emitter budget.
+        // Auto still has a native backend for the same formula.
+        if (bits == IterTypeEnum::Bits32) {
+            automatic.Source.clear();
+            for (int i = 0; i < 32; ++i)
+                automatic.Source += "z=z^64+c\n";
+            ASSERT_THROWS(Formula::GeneratePtx<MattDblflt>(Formula::Parse(automatic.Source), false),
+                          Formula::PtxExpansionLimit);
+            auto fallback = Formula::Compile(automatic);
+            ASSERT_TRUE(fallback->Resolve(f.GetPtz(), side, side, 1) == Formula::Precision::Double);
+        }
+    }
     f.View(0, false);
     f.SetNumIterations<uint64_t>(cap);
     f.ResetDimensions(19, 13, 2);
     for (size_t i = 1; i < Formula::Examples().size(); ++i)
-        render(Formula::ExampleText(i), [&](const auto &pixels) {
-            const auto value = pixels.GetItersArrayValSlow(37, 25);
-            ASSERT_TRUE(value > 0 && value <= cap);
-            if (Formula::Examples()[i].Name == "Blaschke Beast Julia") {
-                // The inner basin settles quickly. The other takes longer
-                // than this short render's cap, even at single precision.
-                bool settled = false, stillMoving = false;
-                for (size_t y = 0; y < 26; ++y) {
-                    for (size_t x = 0; x < 38; ++x) {
-                        const auto count = pixels.GetItersArrayValSlow(x, y);
-                        settled |= count > 1 && count < cap;
-                        stillMoving |= count == cap;
+        if (!pair || Formula::Parse(Formula::ExampleText(i)).PairError.empty())
+            render(Formula::ExampleText(i), [&](const auto &pixels) {
+                const auto value = pixels.GetItersArrayValSlow(37, 25);
+                ASSERT_TRUE(value > 0 && value <= cap);
+                if (Formula::Examples()[i].Name == "Blaschke Beast Julia") {
+                    // The inner basin settles quickly. The other takes longer
+                    // than this short render's cap, even at single precision.
+                    bool settled = false, stillMoving = false;
+                    for (size_t y = 0; y < 26; ++y) {
+                        for (size_t x = 0; x < 38; ++x) {
+                            const auto count = pixels.GetItersArrayValSlow(x, y);
+                            settled |= count > 1 && count < cap;
+                            stillMoving |= count == cap;
+                        }
                     }
+                    ASSERT_TRUE(settled && stillMoving);
                 }
-                ASSERT_TRUE(settled && stillMoving);
-            }
-        });
+            });
     // A reference arithmetic error is recoverable at the worker boundary.
     // It must neither replace the last frame nor stop the next queued edit.
     const auto previous = f.GetCurIters().GetItersArrayValSlow(0, 0);
@@ -453,7 +625,7 @@ CheckFormula(bool wide, IterTypeEnum bits, const std::string &name)
     f.EnqueueFormula(Formula::Compile(draft)).Wait();
     f.GetRenderPool()->Drain();
     ASSERT_EQ(f.GetCurIters().GetItersArrayValSlow(0, 0), previous);
-    f.EnqueueFormula(Formula::Compile("z=c\nn < 2", wide)).Wait();
+    f.EnqueueFormula(Formula::Compile("z=c\nn < 2", precisionMode)).Wait();
     f.GetRenderPool()->Drain();
     ASSERT_EQ(f.GetCurIters().GetItersArrayValSlow(0, 0), 3u);
 }
@@ -465,9 +637,9 @@ BenchmarkFormula()
 {
     ScopedDirectory directory("CustomFormula_Benchmark");
     MPIRPrecision precision(1024);
-    constexpr size_t side = 1024;
-    constexpr uint32_t cap = 16384;
-    constexpr size_t samples = 15;
+    constexpr size_t side = 512;
+    constexpr uint32_t cap = 4096;
+    constexpr size_t samples = 9;
     Fractal fractal(side, side, nullptr, false, UINT64_MAX, true, GpuMode::Auto);
     fractal.GetRenderPool()->Drain();
     fractal.View(0, false);
@@ -477,7 +649,7 @@ BenchmarkFormula()
     fractal.SetNumIterations<uint32_t>(cap);
     fractal.SetResultsAutosave(AddPointOptions::DontSave);
     const auto compileStart = std::chrono::steady_clock::now();
-    fractal.InstallFormula(Formula::Compile("z^2+c", false));
+    fractal.InstallFormula(Formula::Compile("z^2+c", Formula::Precision::Float));
     const auto compileMs =
         std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - compileStart)
             .count();
@@ -505,6 +677,47 @@ BenchmarkFormula()
     FractalShark::Log::LogLine(__FILE__, __LINE__)
         << "Formula compile " << compileMs << " ms, median Gpu1x32 " << builtin[samples / 2]
         << " ms, custom " << custom[samples / 2] << " ms";
+    // Measure each arithmetic backend against its own unconstrained results.
+    // JIT changes may affect scheduling and spills, never the iteration counts.
+    for (bool perturb : {false, true}) {
+        for (auto choice :
+             {Formula::Precision::Float, Formula::Precision::DoubleFloat, Formula::Precision::Double}) {
+            Formula::Editor draft;
+            draft.Perturbation = perturb;
+            draft.Requested = choice;
+            std::vector<uint64_t> baseline;
+            for (auto config : {Formula::JitOptions{false, 0},
+                                Formula::JitOptions{true, 0},
+                                Formula::JitOptions{true, 40},
+                                Formula::JitOptions{true, 48},
+                                Formula::JitOptions{true, 64}}) {
+                auto kernel = Formula::Compile(draft, config);
+                auto stats = kernel->Details(choice, false);
+                fractal.GetRenderPool()->Drain();
+                fractal.InstallFormula(std::move(kernel));
+                std::vector<double> times;
+                for (size_t i = 0; i < samples + 2; ++i) {
+                    double elapsed = render(Formula::Algorithm(choice));
+                    if (i >= 2)
+                        times.push_back(elapsed);
+                }
+                std::sort(times.begin(), times.end());
+                FractalShark::Log::LogLine(__FILE__, __LINE__)
+                    << "Formula bench " << Formula::Name(choice) << (perturb ? " delta" : " direct")
+                    << " spill=" << config.AllowSharedSpills << " cap=" << config.RegisterLimit
+                    << " median=" << times[samples / 2] << " ms, " << stats;
+                const auto &pixels = fractal.GetCurIters();
+                for (size_t y = 0; y < side; ++y)
+                    for (size_t x = 0; x < side; ++x) {
+                        auto actual = pixels.GetItersArrayValSlow(x, y);
+                        if (!config.AllowSharedSpills)
+                            baseline.push_back(actual);
+                        else
+                            ASSERT_EQ(actual, baseline[y * side + x]);
+                    }
+            }
+        }
+    }
     ASSERT_EQ(fractal.SaveCurrentFractal(L"benchmark.png", true, SaveOverwritePolicy::SkipExisting), 0);
     fractal.CleanupThreads(true);
     ASSERT_TRUE(std::filesystem::file_size("benchmark.png") > 0);
@@ -513,11 +726,16 @@ BenchmarkFormula()
 const bool formulaRegistered = [] {
     if (Platform::EnvironmentVariable("FRACTALSHARK_FORMULA_BENCHMARK") == "1")
         TestFramework::RegisterCase("CustomFormula_Benchmark", BenchmarkFormula, true, "", false);
-    for (bool wide : {false, true})
+    for (auto precisionMode :
+         {Formula::Precision::Float, Formula::Precision::Double, Formula::Precision::DoubleFloat})
         for (auto bits : {IterTypeEnum::Bits32, IterTypeEnum::Bits64}) {
-            auto name = std::string("CustomFormula_Render_") + (wide ? "Double" : "Float") +
+            auto name = std::string("CustomFormula_Render_") +
+                        (precisionMode == Formula::Precision::Double  ? "Double"
+                         : precisionMode == Formula::Precision::Float ? "Float"
+                                                                      : "DoubleFloat") +
                         (bits == IterTypeEnum::Bits32 ? "_Bits32" : "_Bits64");
-            TestFramework::RegisterCase(name, [=] { CheckFormula(wide, bits, name); }, true, "", false);
+            TestFramework::RegisterCase(
+                name, [=] { CheckFormula(precisionMode, bits, name); }, true, "", false);
         }
     return true;
 }();
@@ -654,8 +872,8 @@ Configure(Fractal &fractal, const RenderCase &test, size_t view)
     fractal.GetLAParameters().SetThreading(test.Threading);
     fractal.SetPerturbationAlg(test.Reference);
     if (IsCustomFormula(test.Algorithm.Algorithm))
-        fractal.InstallFormula(Formula::Compile(Formula::ExampleText(0),
-                                                test.Algorithm == RenderAlgorithmEnum::Gpu1x64Custom));
+        fractal.InstallFormula(
+            Formula::Compile(Formula::ExampleText(0), Formula::FromAlgorithm(test.Algorithm.Algorithm)));
     ASSERT_TRUE(fractal.SetRenderAlgorithm(test.Algorithm));
     ASSERT_TRUE(fractal.GetIterType() == test.Bits);
     ASSERT_EQ(fractal.GetGpuAntialiasing(), test.Antialiasing);

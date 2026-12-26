@@ -100,7 +100,7 @@ RenderToPng(const RenderRequest &req,
             return fail("Custom rendering requires a formula file and an active NVIDIA GPU", 2);
         Formula::Editor draft;
         draft.Load(Formula::ReadFileText(req.FormulaFile));
-        draft.UseDouble = req.Algorithm == RenderAlgorithmEnum::Gpu1x64Custom;
+        draft.Requested = Formula::FromAlgorithm(req.Algorithm.Algorithm);
         draft.Perturbation = req.FormulaPerturbation;
         fractal.InstallFormula(Formula::Compile(draft));
     } else if (!fractal.SetRenderAlgorithm(req.Algorithm)) {

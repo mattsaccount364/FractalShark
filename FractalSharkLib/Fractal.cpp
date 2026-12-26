@@ -1013,8 +1013,7 @@ Fractal::InstallFormula(std::unique_ptr<Formula::Kernel> kernel)
 {
     if (!kernel || m_BypassGpu)
         throw FractalSharkSeriousException("Custom formulas require an active GPU");
-    const auto algorithm =
-        kernel->UsesDouble() ? RenderAlgorithmEnum::Gpu1x64Custom : RenderAlgorithmEnum::Gpu1x32Custom;
+    const auto algorithm = Formula::Algorithm(kernel->Requested);
     m_Formula = std::move(kernel);
     if (!SetRenderAlgorithm(GetRenderAlgorithmTupleEntry(algorithm)))
         throw FractalSharkSeriousException("Cannot activate custom formula");
@@ -1039,8 +1038,7 @@ bool
 Fractal::SetRenderAlgorithm(RenderAlgorithm alg)
 {
     if (IsCustomFormula(alg.Algorithm) &&
-        (m_BypassGpu || !m_Formula ||
-         m_Formula->UsesDouble() != (alg.Algorithm == RenderAlgorithmEnum::Gpu1x64Custom)))
+        (m_BypassGpu || !m_Formula || Formula::Algorithm(m_Formula->Requested) != alg.Algorithm))
         return false;
     bool ret = true;
     if (m_BypassGpu) {
@@ -1441,7 +1439,25 @@ Fractal::CalcFractalTypedIter(RendererIndex idx, bool drawFractal, CalcContext &
         case RenderAlgorithmEnum::Cpu64PerturbedBLAHDR:
             CalcCpuPerturbationFractalBLA<IterType, HDRFloat<double>, double>(ctx);
             break;
-        case RenderAlgorithmEnum::Gpu1x64Custom:
+        case RenderAlgorithmEnum::GpuAutoCustom:
+        case RenderAlgorithmEnum::Gpu1x32Custom:
+        case RenderAlgorithmEnum::Gpu2x32Custom:
+        case RenderAlgorithmEnum::Gpu1x64Custom: {
+            auto &target = ctx.ItersMemory;
+            const auto precision = m_Formula->Resolve(
+                ctx.Ptz, target.m_OutputWidth, target.m_OutputHeight, target.m_Antialiasing);
+            if (!ctx.Export)
+                m_FormulaDetails = m_Formula->Details(precision, sizeof(IterType) == sizeof(uint64_t));
+            if (precision == Formula::Precision::Float)
+                CalcGpuFractal<IterType, float>(idx, drawFractal, ctx);
+            else if (precision == Formula::Precision::DoubleFloat)
+                CalcGpuFractal<IterType, CudaDblflt<MattDblflt>>(idx, drawFractal, ctx);
+            else
+                CalcGpuFractal<IterType, double>(idx, drawFractal, ctx);
+            if (!ctx.Export && m_Formula->Reference)
+                m_FormulaDetails += m_FormulaRefOrbit.GetSomeDetails();
+            break;
+        }
         case RenderAlgorithmEnum::Gpu1x64:
             CalcGpuFractal<IterType, double>(idx, drawFractal, ctx);
             break;
@@ -1451,7 +1467,6 @@ Fractal::CalcFractalTypedIter(RendererIndex idx, bool drawFractal, CalcContext &
         case RenderAlgorithmEnum::Gpu4x64:
             CalcGpuFractal<IterType, MattQDbldbl>(idx, drawFractal, ctx);
             break;
-        case RenderAlgorithmEnum::Gpu1x32Custom:
         case RenderAlgorithmEnum::Gpu1x32:
             CalcGpuFractal<IterType, float>(idx, drawFractal, ctx);
             break;
@@ -2193,8 +2208,11 @@ Fractal::CalcGpuFractal(RendererIndex idx, [[maybe_unused]] bool drawFractal, Ca
     const auto algorithm = AlgorithmForView(ctx.Ptz);
     const auto limit = GetNumIterations<IterType>();
     const bool perturb = IsCustomFormula(algorithm.Algorithm) && m_Formula->Reference;
-    if (!perturb)
-        FillGpuCoords<T>(cx2, cy2, dx2, dy2, ctx);
+    constexpr bool pair = std::is_same_v<T, CudaDblflt<MattDblflt>>;
+    if constexpr (!pair) {
+        if (!perturb)
+            FillGpuCoords<T>(cx2, cy2, dx2, dy2, ctx);
+    }
 
     uint32_t err = InitializeGPUMemory(idx, true, ctx.ItersMemory);
     if (err) {
@@ -2206,20 +2224,27 @@ Fractal::CalcGpuFractal(RendererIndex idx, [[maybe_unused]] bool drawFractal, Ca
     auto &renderer = GetRenderer(idx);
     if (!ctx.Export)
         m_BenchmarkData.m_PerPixel.StartTimer();
-    if constexpr (std::is_same_v<T, float> || std::is_same_v<T, double>) {
-        if (perturb) {
-            const auto &view = ctx.Ptz;
-            const auto &target = ctx.ItersMemory;
-            auto project = [](const HighPrecision &value) {
+    if constexpr (pair || std::is_same_v<T, float> || std::is_same_v<T, double>) {
+        const auto &view = ctx.Ptz;
+        const auto &target = ctx.ItersMemory;
+        auto project = [](const HighPrecision &value) {
+            if constexpr (pair) {
+                HighPrecision scratch{HighPrecision::SetPrecision::True, value.precisionInBits()};
+                return Formula::ProjectPair(value, scratch);
+            } else
                 return ProjectOrbitSample<T>(value.backend()).Published;
-            };
+        };
+        if (perturb || pair) {
             dx2 = project(view.GetDeltaX(target.m_OutputWidth, target.m_Antialiasing));
             dy2 = project(view.GetDeltaY(target.m_OutputHeight, target.m_Antialiasing));
-            if (!dx2 || !dy2 || !std::isfinite(dx2) || !std::isfinite(dy2))
+            if (!static_cast<double>(dx2) || !static_cast<double>(dy2) ||
+                !std::isfinite(static_cast<double>(dx2)) || !std::isfinite(static_cast<double>(dy2)))
                 throw FractalSharkSeriousException(
-                    sizeof(T) == sizeof(float)
-                        ? "Pixel spacing exceeds FP32 delta range. Select FP64 or zoom out."
-                        : "Pixel spacing exceeds FP64 delta range. Zoom out.");
+                    std::is_same_v<T, double>
+                        ? "Pixel spacing exceeds FP64 delta range. Zoom out."
+                        : "Pixel spacing exceeds FP32 exponent range. Select FP64 or zoom out.");
+        }
+        if (perturb) {
             Formula::OrbitRequest request{*m_Formula->Reference,
                                           view,
                                           limit,
@@ -2234,8 +2259,8 @@ Fractal::CalcGpuFractal(RendererIndex idx, [[maybe_unused]] bool drawFractal, Ca
             cx2 = project(view.GetMinX() - orbit->X);
             cy2 = project(view.GetMinY() - orbit->Y);
             auto refX = project(orbit->X), refY = project(orbit->Y);
-            if (!std::isfinite(cx2) || !std::isfinite(cy2) || !std::isfinite(refX) ||
-                !std::isfinite(refY))
+            if (!std::isfinite(static_cast<double>(cx2)) || !std::isfinite(static_cast<double>(cy2)) ||
+                !std::isfinite(static_cast<double>(refX)) || !std::isfinite(static_cast<double>(refY)))
                 throw FractalSharkSeriousException("Reference coordinates outside selected range");
             const auto size = static_cast<IterType>(
                 std::min<size_t>(orbit->Samples.size(), std::numeric_limits<IterType>::max()));
@@ -2246,8 +2271,12 @@ Fractal::CalcGpuFractal(RendererIndex idx, [[maybe_unused]] bool drawFractal, Ca
             if (!err)
                 err = renderer.RenderFormula(*m_Formula, cx2, cy2, dx2, dy2, limit, &samples);
         } else if (IsCustomFormula(algorithm.Algorithm)) {
+            if constexpr (pair) {
+                cx2 = project(view.GetMinX());
+                cy2 = project(view.GetMinY());
+            }
             err = renderer.RenderFormula<IterType, T>(*m_Formula, cx2, cy2, dx2, dy2, limit, nullptr);
-        } else {
+        } else if constexpr (!pair) {
             err = renderer.Render(algorithm, cx2, cy2, dx2, dy2, limit, m_IterationPrecision);
         }
     } else {

@@ -22,6 +22,7 @@
 
 #pragma once
 
+#include "About.h"
 #include "CustomFormula.h"
 #include <X11/Xlib.h>
 
@@ -77,6 +78,7 @@ public:
     // Open the context menu at the given client coordinate on the next
     // RenderFrame() call.  Commands are dispatched through PortableCommandHandlers.
     void RequestContextMenu(int x, int y);
+    void RequestAbout(AboutInfo info);
     void RequestFormula(Formula::Editor draft, std::function<void(Formula::Editor)> apply);
 
     enum class FileDialogMode {
@@ -145,6 +147,11 @@ private:
     void RefreshFileDialogEntries();
     std::optional<std::string> ResolveFileDialogSelection();
     void RenderInfoModal();
+    void RenderAbout();
+    std::optional<AboutInfo> m_About;
+    bool m_RequestAbout{};
+    unsigned int m_AboutTexture{};
+    std::string m_CopyStatus;
     void RenderFileDialog();
     void RenderPickDialog();
     void RenderEnterLocationDialog();

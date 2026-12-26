@@ -1,3 +1,4 @@
+#include "About.h"
 #include "CommandCatalog.h"
 #include "GuiHelp.h"
 #include "SavedLocation.h"
@@ -6,6 +7,28 @@
 #include <sstream>
 
 namespace FractalShark::Tests {
+
+TEST(GuiHelp_AboutDiagnostics)
+{
+    const GpuDiagnostics gpu{"Example GPU", 8ull << 30, 8, 6, 13050, 13060};
+    const auto info = BuildAboutInfo(gpu, false, false);
+    ASSERT_EQ(info.Title, "FractalShark " + std::string(ApplicationVersion()));
+    ASSERT_TRUE(!ApplicationVersion().empty());
+    ASSERT_TRUE(info.Diagnostics.contains(BuildRevision()));
+    ASSERT_TRUE(info.Diagnostics.contains("Example GPU"));
+    ASSERT_TRUE(info.Diagnostics.contains("8.6"));
+    ASSERT_TRUE(info.Diagnostics.contains("8192 MiB"));
+    ASSERT_TRUE(info.Diagnostics.contains("runtime: 13.5"));
+    ASSERT_TRUE(info.Diagnostics.contains("Driver API: 13.6"));
+    ASSERT_EQ(info.ClipboardText(), info.Title + "\n" + info.Diagnostics);
+    ASSERT_TRUE(BuildAboutInfo(gpu, false, true).Diagnostics.contains("CPU fallback"));
+    const auto fallback = BuildAboutInfo({}, false, true);
+    ASSERT_TRUE(fallback.Diagnostics.contains("unavailable"));
+    ASSERT_FALSE(fallback.Diagnostics.contains("VRAM"));
+    const auto disabled = BuildAboutInfo({}, true, true);
+    ASSERT_TRUE(disabled.Diagnostics.contains("CUDA: disabled"));
+    ASSERT_FALSE(disabled.Diagnostics.contains("Driver API"));
+}
 
 TEST(GuiHelp_HotkeysContainsEveryCatalogEntry)
 {

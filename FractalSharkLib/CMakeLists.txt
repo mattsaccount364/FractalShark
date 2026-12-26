@@ -13,6 +13,8 @@ target_sources(FractalSharkLib PRIVATE
     BenchmarkData.cpp
     BLAS.cpp
     CommandCatalog.cpp
+    About.cpp
+    About.h
     GuiHelp.cpp
     GuiFileOperations.cpp
     MovieCommandExport.cpp

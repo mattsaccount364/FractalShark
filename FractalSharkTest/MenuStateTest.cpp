@@ -75,7 +75,10 @@ TEST(MenuPolicy_CatalogCoverage)
         if (!fixed.contains(entry.id))
             shortcuts.insert(entry.id);
     }
-    ASSERT_EQ(fixed.size(), size_t{234});
+    ASSERT_EQ(fixed.size(), size_t{235});
+    ASSERT_TRUE(fixed.contains(FractalCommand::About));
+    ASSERT_TRUE(EffectOf(FractalCommand::About) == CommandEffect::Plain);
+    ASSERT_EQ(IdmFromCommand(FractalCommand::About), uint32_t{IDM_ABOUT});
     ASSERT_TRUE(fixed.contains(FractalCommand::CustomFormula));
     ASSERT_TRUE(EffectOf(FractalCommand::CustomFormula) == CommandEffect::Render);
     ASSERT_EQ(shortcuts.size(), size_t{18});

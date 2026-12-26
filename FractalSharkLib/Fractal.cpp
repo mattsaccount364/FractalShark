@@ -228,7 +228,7 @@ Fractal::Initialize(int width, int height, void *nativeWindow, bool UseSensoCurs
     std::jthread setupThread;
     if (gpuMode == GpuMode::Auto) {
         setupThread = std::jthread{[this] {
-            auto res = GPURenderer::TestCudaIsWorking();
+            auto res = GPURenderer::TestCudaIsWorking(m_GpuDiagnostics);
 
             if (!res) {
                 FractalShark::Log::LogLine(__FILE__, __LINE__)
@@ -4081,6 +4081,12 @@ Fractal::FormatRenderDetails(const PresentedViewState &view,
                                smaxY);
 
     longStr += tempStr;
+}
+
+AboutInfo
+Fractal::GetAboutInfo() const
+{
+    return BuildAboutInfo(m_GpuDiagnostics, m_GpuMode == GpuMode::Disabled, m_BypassGpu);
 }
 
 GpuMode

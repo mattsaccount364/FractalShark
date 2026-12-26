@@ -20,6 +20,7 @@ template <typename I, class T, PerturbExtras Extras> class BLAS;
 #include <vector>
 
 namespace FractalShark {
+struct GpuDiagnostics;
 class NvencMovieEncoder;
 namespace Formula {
 class Kernel;
@@ -38,7 +39,7 @@ public:
     GPURenderer();
     ~GPURenderer();
 
-    static uint32_t TestCudaIsWorking();
+    static uint32_t TestCudaIsWorking(GpuDiagnostics &diagnostics);
 
     template <typename IterType, class T>
     uint32_t RenderFormula(const Formula::Kernel &kernel,

@@ -63,6 +63,7 @@ enum class FractalCommand : uint32_t {
     ShowHotkeys = 40000, // IDM_SHOWHOTKEYS
     ViewsHelp = 40001,   // IDM_VIEWS_HELP
     HelpAlg = 40002,     // IDM_HELP_ALG
+    About = 40003,       // IDM_ABOUT
 
     SquareView = 40010, // IDM_SQUAREVIEW
     Repainting = 40011, // IDM_REPAINTING

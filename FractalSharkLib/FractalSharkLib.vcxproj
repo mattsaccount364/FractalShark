@@ -47,6 +47,7 @@
     <ClInclude Include="LAReference.h" />
     <ClInclude Include="LAv3Construction.h" />
     <ClInclude Include="CommandCatalog.h" />
+    <ClInclude Include="About.h" />
     <ClInclude Include="GuiHelp.h" />
     <ClInclude Include="GuiFileOperations.h" />
     <ClInclude Include="MovieCommandExport.h" />
@@ -101,6 +102,7 @@
     <ClCompile Include="BenchmarkData.cpp" />
     <ClCompile Include="BLAS.cpp" />
     <ClCompile Include="CommandCatalog.cpp" />
+    <ClCompile Include="About.cpp" />
     <ClCompile Include="GuiHelp.cpp" />
     <ClCompile Include="GuiFileOperations.cpp" />
     <ClCompile Include="MovieCommandExport.cpp" />

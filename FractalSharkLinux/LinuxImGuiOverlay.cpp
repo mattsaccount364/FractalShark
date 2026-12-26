@@ -1,12 +1,17 @@
 // LinuxImGuiOverlay.cpp
 
+// Read the portable FileFlags enum before Xlib defines the None macro.
+#include "Environment.h"
+
 #include "LinuxImGuiOverlay.h"
 
 #include "Exceptions.h"
 #include "LinuxClipboard.h"
+#include "LinuxEmbeddedSplashImages.h"
 #include "LinuxXlibBackend.h"
 #include "MenuTree.h"
 #include "PortableCommandHandlers.h"
+#include "WPngImage/WPngImage.hh"
 
 #include "backends/imgui_impl_opengl2.h"
 #include "imgui.h"
@@ -267,6 +272,8 @@ ImGuiOverlay::~ImGuiOverlay()
     if (ctx_) {
         ImGui::SetCurrentContext(ctx_);
         if (oglBackendInited_) {
+            if (m_AboutTexture)
+                glDeleteTextures(1, &m_AboutTexture);
             ImGui_ImplOpenGL2_Shutdown();
             oglBackendInited_ = false;
         }
@@ -577,6 +584,7 @@ ImGuiOverlay::RenderFrame()
     ImGui_ImplXlib_NewFrame();
     ImGui::NewFrame();
 
+    RenderAbout();
     RenderInfoModal();
     RenderFileDialog();
     RenderFormula();
@@ -589,6 +597,124 @@ ImGuiOverlay::RenderFrame()
     ImGui::Render();
     ImGui_ImplOpenGL2_RenderDrawData(ImGui::GetDrawData());
     inputPending_ = false;
+}
+
+void
+ImGuiOverlay::RequestAbout(AboutInfo info)
+{
+    m_About = std::move(info);
+    m_CopyStatus.clear();
+    m_RequestAbout = true;
+}
+
+namespace {
+// Load once on the GUI thread with GL current. Restore the renderer's binding after the upload.
+unsigned int
+UploadAboutArt()
+{
+    for (const auto &image : GetEmbeddedSplashImages()) {
+        if (image.Name != "FractalShark.png")
+            continue;
+        WPngImage art;
+        if (art.loadImageFromRAM(image.Bytes.data(),
+                                 image.Bytes.size(),
+                                 WPngImage::kPixelFormat_RGBA8) != WPngImage::kIOStatus_Ok ||
+            !art.getRawPixelData8())
+            return 0;
+
+        static_assert(sizeof(WPngImage::Pixel8) == 4);
+        GLuint texture{};
+        glGenTextures(1, &texture);
+        if (!texture)
+            return 0;
+        GLint previous{};
+        glGetIntegerv(GL_TEXTURE_BINDING_2D, &previous);
+        glBindTexture(GL_TEXTURE_2D, texture);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+        glPushClientAttrib(GL_CLIENT_PIXEL_STORE_BIT);
+        glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+        glPixelStorei(GL_UNPACK_ROW_LENGTH, 0);
+        glTexImage2D(GL_TEXTURE_2D,
+                     0,
+                     GL_RGBA,
+                     art.width(),
+                     art.height(),
+                     0,
+                     GL_RGBA,
+                     GL_UNSIGNED_BYTE,
+                     art.getRawPixelData8());
+        glPopClientAttrib();
+        glBindTexture(GL_TEXTURE_2D, static_cast<GLuint>(previous));
+        return texture;
+    }
+    return 0;
+}
+} // namespace
+
+void
+ImGuiOverlay::RenderAbout()
+{
+    if (!m_About)
+        return;
+    constexpr auto title = "About FractalShark";
+    if (m_RequestAbout) {
+        m_RequestAbout = false;
+        if (!m_AboutTexture)
+            m_AboutTexture = UploadAboutArt();
+        ImGui::OpenPopup(title);
+    }
+    const auto *viewport = ImGui::GetMainViewport();
+    ImGui::SetNextWindowPos(viewport->GetCenter(), ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
+    // Bound the modal on small viewports. Omit the image when two columns no longer fit.
+    const auto em = ImGui::GetFontSize();
+    ImGui::SetNextWindowSizeConstraints(
+        ImVec2(0, 0), ImVec2(viewport->WorkSize.x * 0.95f, viewport->WorkSize.y * 0.95f));
+    ImGui::SetNextWindowSize(ImVec2(42 * em, 0), ImGuiCond_Always);
+    if (!ImGui::BeginPopupModal(title, nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
+        m_About.reset();
+        return;
+    }
+
+    if (m_AboutTexture && ImGui::GetContentRegionAvail().x > 31 * em) {
+        ImGui::Image(static_cast<ImTextureID>(m_AboutTexture), ImVec2(10 * em, 10 * em));
+        ImGui::SameLine(0, em);
+    }
+    ImGui::BeginGroup();
+    ImGui::SetWindowFontScale(1.4f);
+    ImGui::TextColored(ImVec4(0.38f, 0.84f, 1, 1), "%s", m_About->Title.c_str());
+    ImGui::SetWindowFontScale(1);
+    ImGui::TextWrapped("%s", AboutInfo::Description);
+    ImGui::TextWrapped("%s", AboutInfo::Credit);
+    ImGui::Spacing();
+    ImGui::TextWrapped("%s", AboutInfo::Acknowledgments);
+    ImGui::Spacing();
+    ImGui::TextLinkOpenURL("Project", AboutInfo::Project);
+    ImGui::SameLine(0, em);
+    ImGui::TextLinkOpenURL("Issues", AboutInfo::Issues);
+    ImGui::EndGroup();
+
+    ImGui::SeparatorText("System and build");
+    ImGui::TextWrapped("%s", m_About->Diagnostics.c_str());
+    ImGui::Separator();
+    if (ImGui::Button("Copy Diagnostics")) {
+        // X11 selection ownership may be lost to another application. Keep the dialog usable.
+        try {
+            m_CopyStatus = Platform::SetClipboardText(m_About->ClipboardText())
+                               ? "Diagnostics copied"
+                               : "Clipboard unavailable";
+        } catch (const FractalSharkSeriousException &) {
+            m_CopyStatus = "Clipboard unavailable";
+        }
+    }
+    ImGui::SameLine();
+    if (ImGui::Button("Close") || ImGui::IsKeyPressed(ImGuiKey_Escape)) {
+        ImGui::CloseCurrentPopup();
+        m_About.reset();
+    }
+    if (!m_CopyStatus.empty())
+        ImGui::TextUnformatted(m_CopyStatus.c_str());
+    ImGui::EndPopup();
 }
 
 void
@@ -1354,9 +1480,9 @@ ImGuiOverlay::WantsTick() const
     }
     // The X event loop otherwise sleeps until render-pool work arrives.  Keep presentation ticking
     // while an overlay can animate, consume input, or transition a queued request into an open popup.
-    return m_OpenFormula || inputPending_ || dragRectActive_ || contextMenuRequested_ ||
-           infoModalRequested_ || infoModalOpen_ || fileDlgRequested_ || fileDlgOpen_ ||
-           pickDlgRequested_ || pickDlgOpen_ || locDlgRequested_ || locDlgOpen_ ||
+    return m_About.has_value() || m_OpenFormula || inputPending_ || dragRectActive_ ||
+           contextMenuRequested_ || infoModalRequested_ || infoModalOpen_ || fileDlgRequested_ ||
+           fileDlgOpen_ || pickDlgRequested_ || pickDlgOpen_ || locDlgRequested_ || locDlgOpen_ ||
            m_ReferencePrecisionRequested || m_ReferencePrecisionOpen;
 }
 

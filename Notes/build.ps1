@@ -1,10 +1,22 @@
-# Close Adobe Acrobat (Reader or Acrobat DC)
-Get-Process -Name "AcroRd32","Acrobat" -ErrorAction SilentlyContinue | Stop-Process -Force
+param([switch]$NoOpen)
 
-pdflatex FractalShark.tex
+$ErrorActionPreference = 'Stop'
+if (-not $NoOpen) {
+    # Acrobat can hold the output PDF open. Automated checks leave desktop applications alone.
+    Get-Process -Name "AcroRd32","Acrobat" -ErrorAction SilentlyContinue | Stop-Process -Force
+}
+
+function Invoke-NotesPass {
+    pdflatex -interaction=nonstopmode -halt-on-error FractalShark.tex
+    if ($LASTEXITCODE -ne 0) { throw "Notes compilation failed. See FractalShark.log." }
+}
+
+Invoke-NotesPass
 bibtex FractalShark
-pdflatex FractalShark.tex
-pdflatex FractalShark.tex
+if ($LASTEXITCODE -ne 0) { throw "Bibliography generation failed. See FractalShark.blg." }
+Invoke-NotesPass
+Invoke-NotesPass
 
-# Open the PDF
-Start-Process .\FractalShark.pdf
+if (-not $NoOpen) {
+    Start-Process .\FractalShark.pdf
+}

@@ -40,6 +40,7 @@
 
 static const ::FractalShark::Node menu[] = {
     ::FractalShark::Item(L"Show Help", ::FractalShark::FractalCommand::ShowHotkeys),
+    ::FractalShark::Item(L"About FractalShark...", ::FractalShark::FractalCommand::About),
     ::FractalShark::Popup(L"Menu Symbols", ::FractalShark::MenuLegend),
     ::FractalShark::Sep(),
 

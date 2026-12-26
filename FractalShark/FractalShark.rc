@@ -65,45 +65,6 @@ END
 
 /////////////////////////////////////////////////////////////////////////////
 //
-// Version
-//
-
-VS_VERSION_INFO VERSIONINFO
- FILEVERSION 1,0,0,1
- PRODUCTVERSION 1,0,0,1
- FILEFLAGSMASK 0x3fL
-#ifdef _DEBUG
- FILEFLAGS 0x1L
-#else
- FILEFLAGS 0x0L
-#endif
- FILEOS 0x40004L
- FILETYPE 0x1L
- FILESUBTYPE 0x0L
-BEGIN
-    BLOCK "StringFileInfo"
-    BEGIN
-        BLOCK "040904b0"
-        BEGIN
-            VALUE "CompanyName", "Matthew J. Renzelmann"
-            VALUE "FileDescription", "FractalShark"
-            VALUE "FileVersion", "1.0.0.1"
-            VALUE "InternalName", "FractalShark.exe"
-            VALUE "LegalCopyright", "Copyright (C) 2023 by Matthew Renzelmann"
-            VALUE "OriginalFilename", "FractalShark.exe"
-            VALUE "ProductName", "FractalShark"
-            VALUE "ProductVersion", "1.0.0.1"
-        END
-    END
-    BLOCK "VarFileInfo"
-    BEGIN
-        VALUE "Translation", 0x409, 1200
-    END
-END
-
-
-/////////////////////////////////////////////////////////////////////////////
-//
 // JPG
 //
 
@@ -148,6 +109,25 @@ IDR_IMAGINA_VIEWEASY1   SHARK_DATA              "..\\FromImagina\\ViewEasy1.im"
 //
 // Dialog
 //
+
+IDD_DIALOG_ABOUT DIALOGEX 0, 0, 361, 222
+STYLE DS_SETFONT | DS_MODALFRAME | DS_CENTER | WS_POPUP | WS_CAPTION | WS_SYSMENU
+CAPTION "About FractalShark"
+FONT 9, "Segoe UI", 400, 0, 0x1
+BEGIN
+    CONTROL "",IDC_ABOUT_ART,"Static",SS_OWNERDRAW,10,10,101,84
+    CONTROL "",IDC_ABOUT_TITLE,"Static",SS_OWNERDRAW,121,9,230,22
+    LTEXT "",IDC_ABOUT_DESCRIPTION,121,34,230,12
+    LTEXT "",IDC_ABOUT_CREDIT,121,49,230,12
+    LTEXT "",IDC_ABOUT_THANKS,121,65,230,28
+    GROUPBOX "System and build",IDC_STATIC,10,98,341,90
+    EDITTEXT IDC_ABOUT_DETAILS,17,109,327,73,ES_READONLY | ES_MULTILINE | ES_AUTOVSCROLL | WS_VSCROLL | WS_TABSTOP
+    PUSHBUTTON "Project",IDC_ABOUT_PROJECT,10,197,47,16
+    PUSHBUTTON "Issues",IDC_ABOUT_ISSUES,61,197,47,16
+    LTEXT "",IDC_ABOUT_STATUS,113,200,100,12
+    PUSHBUTTON "Copy Diagnostics",IDC_ABOUT_COPY,215,197,77,16
+    DEFPUSHBUTTON "Close",IDOK,296,197,55,16
+END
 
 IDD_DIALOG_FORMULA DIALOGEX 0, 0, 388, 270
 STYLE DS_SETFONT | DS_MODALFRAME | WS_POPUP | WS_CAPTION | WS_SYSMENU

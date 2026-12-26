@@ -1,0 +1,49 @@
+% VERSION.txt is an input, never a substitute for an author's literal entry number.
+% Check the entries in document order on every pass, including builds without an .aux file.
+\ExplSyntaxOn
+\tl_new:N \g_shark_version_tl
+\ior_new:N \g_shark_version_ior
+\ior_open:Nn \g_shark_version_ior { ../VERSION.txt }
+\ior_str_get:NN \g_shark_version_ior \g_shark_version_tl
+\ior_close:N \g_shark_version_ior
+\tl_trim_spaces:N \g_shark_version_tl
+\cs_new:Npn \SharkVersion { \tl_use:N \g_shark_version_tl }
+
+\msg_new:nnn { shark } { release }
+  { Version~#1:~#2.~Check~FractalShark-C-DevelopmentHistory.tex. }
+\cs_new_protected:Npn \shark_error:n #1
+  { \msg_fatal:nnxx { shark } { release } { \SharkVersion } { #1 } }
+\seq_new:N \g_shark_entries_seq
+\iow_new:N \g_shark_summary_iow
+
+% The second argument is a plain paragraph shared with GitHub. Only the body may
+% contain LaTeX markup. No version is inferred from the heading or the cache format.
+\NewDocumentEnvironment { ReleaseEntry } { m m +b }
+  {
+    \regex_match:nnF { \A [0-9]+ \. [0-9]+ \Z } {#1}
+      { \shark_error:n { Use~a~literal~release~number } }
+    \seq_if_in:NnT \g_shark_entries_seq {#1}
+      { \shark_error:n { Duplicate~ReleaseEntry~#1 } }
+    \tl_if_blank:nT {#2} { \shark_error:n { Missing~summary~for~#1 } }
+    \regex_match:nnF { \A [a-zA-Z0-9\s.,:;!?()'/+\-]+ \Z } {#2}
+      { \shark_error:n { Use~plain~text~in~the~summary~for~#1 } }
+    \tl_if_blank:nT {#3} { \shark_error:n { Missing~details~for~#1 } }
+    \seq_if_empty:NTF \g_shark_entries_seq
+      {
+        \str_if_eq:eeF {#1} { \SharkVersion }
+          { \shark_error:n { Newest~ReleaseEntry~is~#1 } }
+        \iow_open:Nn \g_shark_summary_iow { FractalShark-\SharkVersion.summary.txt }
+        \iow_now:Nn \g_shark_summary_iow {#2}
+        \iow_close:N \g_shark_summary_iow
+        \subsubsection{Version~#1~(current)}
+      }
+      { \subsubsection{Version~#1} }
+    \seq_gput_right:Nn \g_shark_entries_seq {#1}
+    #2 \par
+    #3
+  }
+  {}
+\AtEndDocument{
+  \seq_if_empty:NT \g_shark_entries_seq { \shark_error:n { Missing~ReleaseEntry } }
+}
+\ExplSyntaxOff

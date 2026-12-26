@@ -64,6 +64,7 @@ MenuState::CommandEnabled(uint32_t command) const noexcept
                    !IsCustomFormula(m_Fractal.GetRenderAlgorithm().Algorithm);
         case FractalCommand::ShowMandelbrotIterations:
             return orbitView;
+        case FractalCommand::About:
         case FractalCommand::CurPos:
         case FractalCommand::CurrentSettings:
         case FractalCommand::CenterView:

@@ -29,13 +29,10 @@ jobs:
 
       - name: Build FractalShark.pdf
         working-directory: Notes
-        run: |
-          pdflatex -interaction=nonstopmode -halt-on-error FractalShark.tex
-          bibtex FractalShark
-          pdflatex -interaction=nonstopmode -halt-on-error FractalShark.tex
-          pdflatex -interaction=nonstopmode -halt-on-error FractalShark.tex
+        shell: pwsh
+        run: ./build.ps1 -NoOpen
 
-      - name: Verify FractalShark.pdf exists
+      - name: Verify manual and versioned release summary
         run: |
           pdf="Notes/FractalShark.pdf"
           if [ ! -f "$pdf" ]; then
@@ -44,8 +41,16 @@ jobs:
           fi
           ls -l "$pdf"
 
-      - name: Upload FractalShark PDF
+          version="$(tr -d '\r\n' < VERSION.txt)"
+          test -s "Notes/FractalShark-$version.summary.txt"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+        id: notes
+
+      - name: Upload FractalShark PDF and release summary
         uses: actions/upload-artifact@v7
         with:
           name: FractalSharkNotes
-          path: Notes/FractalShark.pdf
+          if-no-files-found: error
+          path: |
+            Notes/FractalShark.pdf
+            Notes/FractalShark-${{ steps.notes.outputs.version }}.summary.txt

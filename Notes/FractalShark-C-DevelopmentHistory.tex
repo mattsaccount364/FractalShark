@@ -16,7 +16,12 @@ and implementation details appear in
 
 \subsection{Release Notes}
 
-\subsubsection{Upcoming --- Version 0.55}
+% Prepend each release here. The summary also appears on GitHub.
+\begin{ReleaseEntry}{0.55}{FractalShark now uses LA v3 for deep GPU
+rendering and Direct Convolution for GPU reference orbits. The release
+adds live orbit previews, custom GPU formulas and movies that follow a
+path of views. New Lean proofs verify selected numerical properties
+under explicit assumptions.}
 
 \begin{itemize}
 \item \textbf{Linear approximation.} Auto now selects LA~v3 for deep
@@ -32,6 +37,29 @@ and implementation details appear in
   NTT, which remains useful at high precision
   (\cref{subsec:gpu-product-routing,subsec:gpu-direct}).
 
+\item \textbf{Reference inspection.} A live preview shows the evolving
+  orbit during long calculations. The stored orbit remains available
+  for inspection after rendering. A precision override sets the
+  requested reference width in bits while retaining viewport precision
+  for the coordinates
+  (\cref{subsec:reference-orbit-display,subsec:reference-precision-override}).
+
+\item \textbf{Custom formulas.} The GPU formula editor accepts a
+  recurrence and an escape test. A handwritten perturbation option
+  lets the author supply a reference and a delta recurrence for deep
+  zooms. The author remains responsible for their mathematical
+  consistency (\cref{sec:custom-formulas}).
+
+\item \textbf{Movies and color.} The CLI renders resumable paths of
+  named keyframes. The GUI can export a movie configuration and fit
+  palette colors to the escape counts of a view. Palette changes can
+  reuse stored iteration counts (\cref{sec:fractalshark-cli,subsec:coloring}).
+
+\item \textbf{Build identification.} Both graphical applications
+  provide an \emph{About FractalShark} dialog with copyable diagnostics.
+  The CLI reports the same application version with \code{-{}-version}
+  (\cref{sec:ui-popup-menu,sec:fractalshark-cli}).
+
 \item \textbf{Formal verification.} Lean proofs connect models of
   reference generation, perturbation, and linear approximation to
   finite escape counts. The results depend on explicit arithmetic,
@@ -42,6 +70,7 @@ and implementation details appear in
 All native reference and LA caches use format \code{0.55}.
 The renderer discards confirmed obsolete bundles on load and
 regenerates them as needed. The Imagina interchange format is unchanged.
+\end{ReleaseEntry}
 
 \subsubsection{2026-11-07 --- Version 0.546}
 

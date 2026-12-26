@@ -6,6 +6,7 @@
 
 #include "stdafx.h"
 
+#include "About.h"
 #include "CliArguments.h"
 #include "ConsoleLog.h"
 #include "CrashHandler.h"
@@ -238,6 +239,11 @@ RunServer(const CliArgs &serverArgs)
 int
 RunCli(int argc, char *argv[])
 {
+    // A local executable query, never a server request or batch render option.
+    if (argc == 2 && std::string_view(argv[1]) == "--version") {
+        std::cout << "FractalSharkCli " << ApplicationVersion() << '\n';
+        return 0;
+    }
     InitializeCliProcess();
 
     CliArgs args;

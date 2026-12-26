@@ -399,6 +399,10 @@ protected:
     {
     }
     void
+    OnAbout() override
+    {
+    }
+    void
     OnShowHotkeys() override
     {
     }

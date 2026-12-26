@@ -125,4 +125,6 @@
       <SetChecksum>true</SetChecksum>
     </Link>
   </ItemDefinitionGroup>
+  <Import Project="$(MSBuildThisFileDirectory)BuildVersion.targets"
+          Condition="'$(ConfigurationType)'=='Application' or '$(MSBuildProjectName)'=='FractalSharkLib'" />
 </Project>

@@ -1,0 +1,40 @@
+<Project xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <!-- Separate intermediate directories keep parallel executable builds independent. -->
+  <ItemDefinitionGroup>
+    <ClCompile>
+      <AdditionalIncludeDirectories>$(IntDir);%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+    </ClCompile>
+    <ResourceCompile>
+      <AdditionalIncludeDirectories>$(IntDir);%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <PreprocessorDefinitions Condition="'$(Configuration)'=='Debug'">_DEBUG;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+    </ResourceCompile>
+  </ItemDefinitionGroup>
+  <ItemGroup>
+    <UpToDateCheckInput Include="$(MSBuildThisFileDirectory)..\VERSION.txt;$(MSBuildThisFileDirectory)BuildVersion.h.in" />
+    <ResourceCompile Include="$(MSBuildThisFileDirectory)Version.rc" Condition="'$(ConfigurationType)'=='Application'" />
+  </ItemGroup>
+  <!-- Re-read HEAD on incremental builds. Only the version consumer needs to recompile. -->
+  <Target Name="GenerateSharkVersion" BeforeTargets="ClCompile;ResourceCompile">
+    <PropertyGroup>
+      <_VersionRoot>$(MSBuildThisFileDirectory)..\</_VersionRoot>
+      <_Version>$([System.IO.File]::ReadAllText('$(_VersionRoot)VERSION.txt').Trim())</_Version>
+      <_Git>$(ProgramW6432)\Git\cmd\git.exe</_Git>
+      <_Git Condition="!Exists('$(_Git)')">git.exe</_Git>
+    </PropertyGroup>
+    <Error Condition="!$([System.Text.RegularExpressions.Regex]::IsMatch('$(_Version)', '^(0|[1-9][0-9]{0,4})\.(0|[1-9][0-9]{0,4})$'))"
+           Text="VERSION.txt must contain a major.minor version." />
+    <Error Condition="$(_Version.Split('.')[0]) &gt; 65535 or $(_Version.Split('.')[1]) &gt; 65535"
+           Text="Version components must fit in Windows version fields." />
+    <Exec Condition="Exists('$(_VersionRoot).git')" Command="&quot;$(_Git)&quot; rev-parse --verify HEAD"
+          WorkingDirectory="$(_VersionRoot)" ConsoleToMSBuild="true" StandardOutputImportance="Low">
+      <Output TaskParameter="ConsoleOutput" PropertyName="_Revision" />
+    </Exec>
+    <PropertyGroup>
+      <_Revision Condition="'$(_Revision)'==''">unknown</_Revision>
+      <_Fields>$(_Version.Replace('.', ','))</_Fields>
+      <_Template>$([System.IO.File]::ReadAllText('$(MSBuildThisFileDirectory)BuildVersion.h.in'))</_Template>
+      <_Header>$(_Template.Replace('@Version@','$(_Version)').Replace('@Fields@','$(_Fields)').Replace('@Revision@','$(_Revision)').Replace('@Program@','$(TargetName)'))</_Header>
+    </PropertyGroup>
+    <WriteLinesToFile File="$(IntDir)BuildVersion.h" Lines="$(_Header)" Overwrite="true" WriteOnlyWhenDifferent="true" />
+  </Target>
+</Project>

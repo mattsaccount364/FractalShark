@@ -55,6 +55,7 @@ EffectOf(FractalCommand command) noexcept
         if (choice.Command == command)
             return CommandEffect::Plain;
     switch (command) {
+        case FractalCommand::About:
         case FractalCommand::ShowHotkeys:
         case FractalCommand::ViewsHelp:
         case FractalCommand::HelpAlg:
@@ -465,6 +466,9 @@ PortableCommandHandlers::ExecuteCommand(FractalCommand cmd)
             return;
 
         // ---- Help / Window ----
+        case FractalCommand::About:
+            OnAbout();
+            return;
         case FractalCommand::ShowHotkeys:
             OnShowHotkeys();
             return;

@@ -45,6 +45,7 @@ protected:
     virtual void OnAutoZoomFeatureWithCheckpointSave() = 0;
     virtual void OnAutoZoomFeatureWithoutCheckpointSave();
 
+    virtual void OnAbout() = 0;
     virtual void OnShowHotkeys() = 0;
     virtual void OnViewsHelp() = 0;
     virtual void OnHelpAlg() = 0;

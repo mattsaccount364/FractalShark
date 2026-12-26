@@ -1,5 +1,6 @@
 #include "stdafx.h"
 
+#include "About.h"
 #include "CliArguments.h"
 #include "FractalPalette.h"
 #include "RefOrbitBackendPolicy.h"
@@ -26,7 +27,9 @@ void
 PrintUsage()
 {
     std::cout
-        << "FractalSharkCli — headless Mandelbrot renderer\n"
+        << "FractalSharkCli " << ApplicationVersion() << " — headless Mandelbrot renderer\n"
+        << "Commit: " << BuildRevision()
+        << "\n"
            "\n"
            "Usage:\n"
            "  FractalSharkCli --render-algorithm NAME [--out FILE.png] [--console] [--color]\n"
@@ -51,6 +54,7 @@ PrintUsage()
            "                  [--no-gpu] [--commit-cap-bytes N]\n"
            "\n"
            "  FractalSharkCli --list-render-algorithms\n"
+           "  FractalSharkCli --version\n"
            "  FractalSharkCli --help\n"
            "\n"
            "The default endpoint is per-user: a Windows named pipe or a Unix-domain\n"
@@ -146,6 +150,7 @@ PrintUsage()
                  "Information:\n"
                  "  --list-render-algorithms\n"
                  "                    Print all valid --render-algorithm names, one per line\n"
+                 "  --version         Print the application version and exit\n"
                  "  --help, -h        Print this help\n"
                  "\n"
                  "Movie paths:\n"

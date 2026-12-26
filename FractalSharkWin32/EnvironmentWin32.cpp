@@ -781,7 +781,8 @@ FractalShark::Platform::SetClipboardText(std::string_view text)
     // containing non-ASCII executable and output paths survive clipboard paste.
     const auto wideText = FractalShark::Platform::Utf8ToWide(text);
     const size_t bytes = (wideText.size() + 1) * sizeof(wchar_t);
-    if (!::OpenClipboard(nullptr)) {
+    // EmptyClipboard assigns ownership to this window. Use the active dialog when copying from it.
+    if (!::OpenClipboard(::GetActiveWindow())) {
         return false;
     }
 

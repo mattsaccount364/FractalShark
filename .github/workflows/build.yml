@@ -10,16 +10,28 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write
-  id-token: write        # allows OIDC token minting for signing
-  attestations: write    # allows uploading the attestation to GitHub
+  contents: read
 
 env:
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
 
 jobs:
+  check-version:
+    runs-on: windows-2025-vs2026
+    steps:
+      - uses: actions/checkout@v7
+      - name: Check README and release tag
+        shell: pwsh
+        run: |
+          if ($env:GITHUB_REF_TYPE -eq 'tag') {
+            ./tools/set_version.ps1 -Check -Tag $env:GITHUB_REF_NAME
+          } else {
+            ./tools/set_version.ps1 -Check
+          }
+
   # ---- PDF notes (reusable workflow, runs in parallel with code builds) ----
   build-pdf:
+    needs: check-version
     name: Build PDF Notes
     uses: ./.github/workflows/build-pdf.yml
     permissions:
@@ -27,6 +39,7 @@ jobs:
 
   # ---- Linux CMake builds (Debug and Release builds; Release tests and artifacts) ----
   build-linux:
+    needs: check-version
     name: Build FractalShark (Linux CMake)
     runs-on: ubuntu-24.04
     container:
@@ -279,7 +292,17 @@ jobs:
             FractalShark \
             HpSharkFloatTest \
             FractalSharkTest
-          tar -tzf FractalShark-Linux.tar.gz
+          # Verify the distributed bytes and executable bits on Linux before upload.
+          mkdir verify-linux
+          tar -xzf FractalShark-Linux.tar.gz -C verify-linux
+          for program in FractalSharkCli FractalShark HpSharkFloatTest FractalSharkTest; do
+            test -x "verify-linux/$program"
+            cmp "dist-linux/$program" "verify-linux/$program"
+          done
+          version="$(tr -d '\r\n' < VERSION.txt)"
+          test "$(verify-linux/FractalSharkCli --version)" = "FractalSharkCli $version"
+          verify-linux/FractalSharkCli --help > cli-help.txt
+          grep -Fx "Commit: $(git rev-parse HEAD)" cli-help.txt
 
       - name: Upload Linux build artifacts
         uses: actions/upload-artifact@v7
@@ -290,6 +313,7 @@ jobs:
 
   # ---- Code build (Debug and Release run as parallel matrix legs) ----
   build:
+    needs: check-version
     name: Build FractalShark (${{ matrix.configuration }})
     runs-on: windows-2025-vs2026
 
@@ -496,6 +520,26 @@ jobs:
             **/${{ matrix.configuration }}/**
             **/x64/${{ matrix.configuration }}/**
 
+      - name: Check Windows version resources and CLI
+        shell: pwsh
+        run: |
+          $configuration = '${{ matrix.configuration }}'
+          $version = (Get-Content VERSION.txt -Raw).Trim()
+          foreach ($program in 'FractalShark', 'FractalSharkCli', 'FractalSharkTest', 'HpSharkFloatTest', 'FractalSharkCudaTest') {
+            $info = (Get-Item "$configuration/$program.exe").VersionInfo
+            if ($info.ProductName -cne 'FractalShark' -or $info.OriginalFilename -cne "$program.exe" -or
+                $info.ProductVersion -cne $version -or $info.FileVersion -cne $version -or
+                $info.IsDebug -ne ($configuration -eq 'Debug') -or $info.Comments -cne $env:GITHUB_SHA) {
+              throw "Incorrect version information for $program.exe"
+            }
+          }
+          $cli = ".\$configuration\FractalSharkCli.exe"
+          $reported = & $cli --version
+          if ($LASTEXITCODE -or "$reported" -cne "FractalSharkCli $version") { throw 'Wrong CLI version' }
+          $usage = & $cli --help
+          if ($LASTEXITCODE -or $usage[0] -cnotlike "FractalSharkCli $version *" -or
+              $usage[1] -cne "Commit: $env:GITHUB_SHA") { throw 'Wrong CLI help header' }
+
       - name: Run unit tests (Release)
         if: matrix.configuration == 'Release'
         timeout-minutes: 45
@@ -528,47 +572,33 @@ jobs:
     runs-on: windows-2025-vs2026
     needs: [build, build-linux, build-pdf]
     if: startsWith(github.ref, 'refs/tags/')
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    concurrency:
+      group: release-${{ github.ref }}
+      cancel-in-progress: false
 
     steps:
-      - name: "Diagnostic: environment + context"
-        shell: pwsh
-        run: |
-          Write-Host "=== GitHub Context ==="
-          Write-Host "GITHUB_REF       = $env:GITHUB_REF"
-          Write-Host "GITHUB_REF_NAME  = $env:GITHUB_REF_NAME"
-          Write-Host "GITHUB_SHA       = $env:GITHUB_SHA"
-          Write-Host "GITHUB_WORKSPACE = $env:GITHUB_WORKSPACE"
-          Write-Host "Runner OS        = $env:RUNNER_OS"
-          Write-Host "Runner Arch      = $env:RUNNER_ARCH"
-
-          Write-Host "`n=== Directory listing (workspace root) ==="
-          Get-ChildItem -Force | Format-Table -AutoSize
-
-          Write-Host "`n=== PowerShell version ==="
-          $PSVersionTable
-
-      - name: Checkout repo (needed for gh/git context)
-        uses: actions/checkout@v7
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0
+          persist-credentials: false
 
-      - name: "Diagnostic: git state"
+      - name: Protect existing releases and verify the tag points to the built commit
         shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          Write-Host "=== Git version ==="
-          git --version
-
-          Write-Host "`n=== Is this a git repo? ==="
-          git rev-parse --is-inside-work-tree
-
-          Write-Host "`n=== HEAD ==="
-          git log -1 --oneline
-
-          Write-Host "`n=== Tags ==="
-          git tag --list
-
-          Write-Host "`n=== Status ==="
-          git status --porcelain=v1
+          $tag = $env:GITHUB_REF_NAME
+          ./tools/set_version.ps1 -Check -Tag $tag
+          $commit = git rev-parse --verify "refs/tags/$tag^{commit}"
+          if ($LASTEXITCODE -or $commit -cne $env:GITHUB_SHA) { throw "Tag $tag moved after the build started." }
+          $url = "$env:GITHUB_API_URL/repos/$env:GITHUB_REPOSITORY/releases/tags/$tag"
+          $response = Invoke-WebRequest -Uri $url -Headers @{Authorization = "Bearer $env:GH_TOKEN"} -SkipHttpErrorCheck
+          if ($response.StatusCode -eq 200) { throw "Release $tag already exists. It has been preserved." }
+          if ($response.StatusCode -ne 404) { throw "Cannot check release $tag (HTTP $($response.StatusCode))." }
 
       - name: Download Release build artifacts
         uses: actions/download-artifact@v8
@@ -588,190 +618,33 @@ jobs:
           name: FractalShark-Linux
           path: _linux_art
 
-      - name: Normalize FractalShark.pdf path
+      - name: Package and verify downloads
         shell: pwsh
-        run: |
-          $found = Get-ChildItem -Path _notes_art -Recurse -Filter FractalShark.pdf -File | Select-Object -First 1
-          if (-not $found) { throw "FractalShark.pdf not found under _notes_art" }
-      
-          New-Item -ItemType Directory -Force -Path Notes | Out-Null
-          Copy-Item $found.FullName "Notes\FractalShark.pdf" -Force
+        run: >-
+          ./tools/package_release.ps1
+          -WindowsDirectory dist/Release
+          -LinuxArchive _linux_art/FractalShark-Linux.tar.gz
+          -NotesDirectory _notes_art
+          -OutputDirectory out
+          -Tag $env:GITHUB_REF_NAME
 
-      - name: "Diagnostic: artifact layout"
-        shell: pwsh
-        run: |
-          Write-Host "=== dist tree ==="
-          if (Test-Path dist) {
-            Get-ChildItem dist -Recurse | Format-Table FullName, Length
-          } else {
-            Write-Error "dist directory does not exist"
-          }
-
-          Write-Host "`n=== _notes_art tree (notes kept separate) ==="
-          if (Test-Path _notes_art) {
-            Get-ChildItem _notes_art -Recurse | Format-Table FullName, Length
-          }
-
-      - name: Package artifacts (zip)
-        shell: pwsh
-        run: |
-          # --- locate built binaries robustly (artifact layout may vary) ---
-          $exe = Get-ChildItem dist -Recurse -Filter FractalShark.exe -File | Select-Object -First 1
-          if (-not $exe) { throw "FractalShark.exe not found anywhere under dist" }
-
-          $pdb = Get-ChildItem dist -Recurse -Filter FractalShark.pdb -File | Select-Object -First 1
-          if (-not $pdb) { throw "FractalShark.pdb not found anywhere under dist" }
-
-          $cliExe = Get-ChildItem dist -Recurse -Filter FractalSharkCli.exe -File | Select-Object -First 1
-          if (-not $cliExe) { throw "FractalSharkCli.exe not found anywhere under dist" }
-
-          $cliPdb = Get-ChildItem dist -Recurse -Filter FractalSharkCli.pdb -File | Select-Object -First 1
-          if (-not $cliPdb) { throw "FractalSharkCli.pdb not found anywhere under dist" }
-
-          $hpTestExe = Get-ChildItem dist -Recurse -Filter HpSharkFloatTest.exe -File | Select-Object -First 1
-          if (-not $hpTestExe) { throw "HpSharkFloatTest.exe not found anywhere under dist" }
-
-          $hpTestPdb = Get-ChildItem dist -Recurse -Filter HpSharkFloatTest.pdb -File | Select-Object -First 1
-          if (-not $hpTestPdb) { throw "HpSharkFloatTest.pdb not found anywhere under dist" }
-
-          $fractalTestExe = Get-ChildItem dist -Recurse -Filter FractalSharkTest.exe -File | Select-Object -First 1
-          if (-not $fractalTestExe) { throw "FractalSharkTest.exe not found anywhere under dist" }
-
-          $fractalTestPdb = Get-ChildItem dist -Recurse -Filter FractalSharkTest.pdb -File | Select-Object -First 1
-          if (-not $fractalTestPdb) { throw "FractalSharkTest.pdb not found anywhere under dist" }
-
-          $pdfSrc = Join-Path $PWD "Notes\FractalShark.pdf"
-          if (-not (Test-Path $pdfSrc)) {
-            throw "FractalShark.pdf missing at $pdfSrc (Normalize step failed?)"
-          }
-
-          Write-Host "Using EXE: $($exe.FullName)"
-          Write-Host "Using PDB: $($pdb.FullName)"
-          Write-Host "Using CLI EXE: $($cliExe.FullName)"
-          Write-Host "Using CLI PDB: $($cliPdb.FullName)"
-          Write-Host "Using HpSharkFloatTest EXE: $($hpTestExe.FullName)"
-          Write-Host "Using HpSharkFloatTest PDB: $($hpTestPdb.FullName)"
-          Write-Host "Using FractalSharkTest EXE: $($fractalTestExe.FullName)"
-          Write-Host "Using FractalSharkTest PDB: $($fractalTestPdb.FullName)"
-          Write-Host "Using PDF: $pdfSrc"
-
-          # --- stage outputs ---
-          New-Item -ItemType Directory -Force -Path out | Out-Null
-
-          Copy-Item $exe.FullName "out\FractalShark.exe" -Force
-          Copy-Item $pdb.FullName "out\FractalShark.pdb" -Force
-          Copy-Item $cliExe.FullName "out\FractalSharkCli.exe" -Force
-          Copy-Item $cliPdb.FullName "out\FractalSharkCli.pdb" -Force
-          Copy-Item $hpTestExe.FullName "out\HpSharkFloatTest.exe" -Force
-          Copy-Item $hpTestPdb.FullName "out\HpSharkFloatTest.pdb" -Force
-          Copy-Item $fractalTestExe.FullName "out\FractalSharkTest.exe" -Force
-          Copy-Item $fractalTestPdb.FullName "out\FractalSharkTest.pdb" -Force
-          Copy-Item $pdfSrc       "out\FractalShark.pdf"        -Force
-
-          $zip = "out\FractalShark-$env:GITHUB_REF_NAME.zip"
-          $archiveFiles = @(
-            "out\FractalShark.exe",
-            "out\FractalShark.pdb",
-            "out\FractalSharkCli.exe",
-            "out\FractalSharkCli.pdb",
-            "out\HpSharkFloatTest.exe",
-            "out\HpSharkFloatTest.pdb",
-            "out\FractalSharkTest.exe",
-            "out\FractalSharkTest.pdb",
-            "out\FractalShark.pdf"
-          )
-
-          # --- create final release zip (binaries + symbols + notes) ---
-          Compress-Archive `
-            -Path $archiveFiles `
-            -DestinationPath $zip `
-            -Force
-
-          Write-Host "`n=== out directory ==="
-          Get-ChildItem out | Format-Table -AutoSize
-
-          Write-Host "`n=== ZIP verification ==="
-          if (-not (Test-Path $zip)) { throw "ZIP not created: $zip" }
-
-          Expand-Archive -Path $zip -DestinationPath out\_verify -Force
-          Get-ChildItem out\_verify | Format-Table -AutoSize
-
-      - name: Normalize Linux artifact path
-        shell: pwsh
-        run: |
-          $source = "_linux_art\FractalShark-Linux.tar.gz"
-          if (-not (Test-Path $source)) { throw "Linux archive not found: $source" }
-
-          $destination = "out\FractalShark-Linux-$env:GITHUB_REF_NAME.tar.gz"
-          Copy-Item $source $destination -Force
-
-      - name: Verify release archives exist (pre-attestation)
-        shell: pwsh
-        run: |
-          $windowsZip = "out\FractalShark-$env:GITHUB_REF_NAME.zip"
-          if (-not (Test-Path $windowsZip)) { throw "ZIP not found: $windowsZip" }
-
-          $linuxArchive = "out\FractalShark-Linux-$env:GITHUB_REF_NAME.tar.gz"
-          if (-not (Test-Path $linuxArchive)) { throw "Linux archive not found: $linuxArchive" }
-
-      - name: Generate build provenance attestation (ZIP)
+      - name: Attest the final release assets
         uses: actions/attest-build-provenance@v4
         with:
-          subject-path: out/FractalShark-${{ github.ref_name }}.zip
+          create-storage-record: false
+          subject-path: |
+            out/FractalShark-${{ github.ref_name }}.zip
+            out/FractalShark-Linux-${{ github.ref_name }}.tar.gz
+            out/FractalShark.pdf
+            out/SHA256SUMS
 
-      - name: Generate build provenance attestation (Linux archive)
-        uses: actions/attest-build-provenance@v4
-        with:
-          subject-path: out/FractalShark-Linux-${{ github.ref_name }}.tar.gz
-
-      - name: "Diagnostic: gh auth + version"
-        shell: pwsh
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          Write-Host "=== gh version ==="
-          gh --version
-
-          Write-Host "`n=== gh auth status ==="
-          gh auth status
-
-          Write-Host "`n=== gh release view (pre-flight) ==="
-          gh release view "$env:GITHUB_REF_NAME"
-          if ($LASTEXITCODE -ne 0) {
-            Write-Host "Release does not exist yet (expected)"
-            $global:LASTEXITCODE = 0
-          }
-
-      - name: Delete and recreate Release (always overwrite)
+      - name: Publish a new release
         shell: pwsh
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           $tag = $env:GITHUB_REF_NAME
-          $zip = "out\FractalShark-$tag.zip"
-          $linuxArchive = "out\FractalShark-Linux-$tag.tar.gz"
-
-          if (-not (Test-Path $zip)) { throw "Missing asset: $zip" }
-          if (-not (Test-Path $linuxArchive)) { throw "Missing asset: $linuxArchive" }
-
-          $pdf = "out\FractalShark.pdf"
-          if (-not (Test-Path $pdf)) { throw "Missing asset: $pdf" }
-
-          $title = "FractalShark $tag"
-          $notes = "Automated release for $tag"
-
-          Write-Host "Tag:   $tag"
-          Write-Host "Asset: $zip"
-          Write-Host "Asset: $linuxArchive"
-          Write-Host "Asset: $pdf"
-
-          Write-Host "Deleting existing release if present..."
-          gh release delete "$tag" --yes 2>$null
-          $LASTEXITCODE = 0
-
-          Write-Host "Creating release..."
-          gh release create "$tag" `
-            --verify-tag `
-            --title "$title" `
-            --notes "$notes" `
-            "$zip" "$linuxArchive" "$pdf"
+          $assets = @("out/FractalShark-$tag.zip", "out/FractalShark-Linux-$tag.tar.gz",
+                      "out/FractalShark.pdf", "out/SHA256SUMS")
+          gh release create "$tag" --verify-tag --title "FractalShark $tag" --notes-file out/release.md @assets
+          if ($LASTEXITCODE) { throw "Unable to publish release $tag." }

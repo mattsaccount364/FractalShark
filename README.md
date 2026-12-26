@@ -4,7 +4,9 @@
 
 FractalShark is a high-performance Mandelbrot set renderer focused on extreme zoom depths and GPU-accelerated numerical methods on NVIDIA hardware.
 
-**Coming in 0.55** — LA v3 for deep GPU rendering, Direct Convolution for GPU reference orbits, and [Lean proofs](FractalSharkLean/) of selected numerical properties under explicit assumptions.
+**Current version 0.55** <!-- application-version -->
+
+FractalShark uses LA v3 for deep GPU rendering and Direct Convolution for GPU reference orbits. [Lean proofs](FractalSharkLean/) verify selected numerical properties under explicit assumptions.
 
 ## Why FractalShark?
 
@@ -87,7 +89,7 @@ GPU render algorithms perform **supersampled antialiasing on the GPU**: each pix
 
 ## More docs?
 
-The [latest release PDF](https://github.com/mattsaccount364/FractalShark/releases/latest/download/FractalShark.pdf) covers the published version. The [manual in this branch](Notes/FractalShark.tex) covers development toward 0.55.
+Read the [manual for the latest release](https://github.com/mattsaccount364/FractalShark/releases/latest/download/FractalShark.pdf) or browse its [LaTeX source](Notes/FractalShark.tex). Appendix C contains the release notes.
 
 - **Part I — Rendering Algorithms** covers pixel mapping, numeric types, perturbation, BLA, LA v2 and LA v3.
 - **Part II — Reference Orbit Computation** covers CPU and GPU backends, compression, reuse and Feature Finder.
@@ -101,13 +103,14 @@ The document is a work in progress — some sections are still being revised and
 ## What else do I need to know?
 
 - FractalShark is an experimental research project, not a polished end-user application. Other implementations, like FractalZoomer, have much more polish, and Imagina will probably beat it on performance in the long term because Zhuoran is definitely better at coming up with optimized algorithms than I am.
-- FractalShark only supports the Mandelbrot set, not other variants/derivatives.
+- The built-in algorithms focus on the Mandelbrot set. To try a different recurrence on the GPU, choose **Choose Render Algorithm → Low-Zoom Depth → Custom Formula…**.
 - FractalShark's own source code is available under the GPLv3 license. Bundled third-party components may use their own licenses; for example, WPngImage is MIT-licensed.
 
 ## How do I use it?
 
 - Download the release ZIP from the [GitHub Releases page](https://github.com/mattsaccount364/FractalShark/releases). It contains the main application, CLI and test executables, their PDB debug-symbol files, and `FractalShark.pdf`.
 - Run it. If you get a blank screen or error message and believe you meet the system requirements then let me know and I'll speculate about the problem.
+- Right-click and choose **About FractalShark…** for the version and build information. **Copy Diagnostics** copies the version, commit, platform, compiler and hardware details for a bug report. On the command line, use `FractalSharkCli --version` or `FractalSharkCli --help`.
 - Right-click to get a pop-up menu. Some of the options are buggy and will just crash/misbehave but most of the basic things should be fine.
 - Left-click/drag to zoom in on a box. Alternatively, use hot keys: `z` to zoom in at mouse cursor, `shift+Z` to zoom out a bit, `b` to go back, `-` to decrease iterations, or `=` to increase iterations by 24×.
 - To set the reference orbit precision in bits, choose `Perturbation → Override Reference Orbit Precision…`. Enter `0` to restore automatic precision.
@@ -160,7 +163,6 @@ The prebuilt application can fall back to CPU rendering when CUDA initialization
 
 ## What features will FractalShark never have?
 
-- Support for non-Mandelbrot fractals. Not worth the engineering complexity relative to the payoff.
 - Support for AMD cards unless I buy one
 - High-quality CPU support. Zhuoran's Imagina easily has that covered - he did a great job.
 
@@ -222,6 +224,14 @@ If you're bored and want to try yet another Mandelbrot set renderer, give it a g
 - **2023-Q2 2024-Q2**: I bought this new video card, and wanted to play with it, so ended up learning about CUDA and all these clever algorithmic approaches you all have found out to speed this up. So here we are.
 - **June 2026** — Version 0.53 introduced native Linux support.
 - **September–November 2026** — Versions 0.54 through 0.546 introduced fused GPU reference arithmetic, a persistent CLI server, batch rendering, CUDA PNG compression and nine-thread CPU reference generation. See the [release history](https://github.com/mattsaccount364/FractalShark/releases).
+- **Version 0.55** introduced LA v3, GPU Direct Convolution, live reference-orbit previews, custom GPU formulas, multi-view movies and [formal verification](FractalSharkLean/).
+
+## Preparing a release
+
+1. From the repository root in PowerShell 7, run `.\tools\set_version.ps1 -Version 0.56` (substitute the new version). It updates [VERSION.txt](VERSION.txt) and the current version above. Both build systems and the manual read this file. Cache versions change separately.
+2. Prepend a `ReleaseEntry` to [Development History](Notes/FractalShark-C-DevelopmentHistory.tex). Give it the literal version number, a plain-text summary and detailed LaTeX notes. The PDF build checks the entry and exports its summary for GitHub.
+3. Run `.\tools\set_version.ps1 -Check` and build the manual with `.\build.ps1 -NoOpen` from `Notes`. The same command runs in CI.
+4. Tag the reviewed commit with the exact version number, without a prefix. Pushing the tag triggers the release workflow. Existing releases are preserved. The release includes `SHA256SUMS` for the two archives and the standalone manual.
 
 ## Build instructions
 

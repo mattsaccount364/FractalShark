@@ -308,6 +308,7 @@ struct LinuxMainWindow : FractalShark::PortableCommandHandlers {
     // Everything else is provided by PortableCommandHandlers. These hooks
     // touch the X server, ImGui modals, the file dialog, the clipboard, or
     // other Linux-specific UI state.
+    void OnAbout() override;
     void OnShowHotkeys() override;
     void OnViewsHelp() override;
     void OnHelpAlg() override;
@@ -899,6 +900,13 @@ LinuxMainWindow::OnAutoZoomFeatureWithoutCheckpointSave()
 {
     const FractalShark::MenuPoint pt = GetMenuMousePos();
     RunFeatureAutoZoomSynchronously<Fractal::AutoZoomHeuristic::FeatureNoSave>(pt.X, pt.Y);
+}
+
+void
+LinuxMainWindow::OnAbout()
+{
+    RequireUiState(overlay.has_value(), "About FractalShark");
+    overlay->RequestAbout(GetFractal().GetAboutInfo());
 }
 
 void

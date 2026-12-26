@@ -6,6 +6,10 @@ endif()
 
 project(FractalShark LANGUAGES CXX CUDA)
 
+if(WIN32)
+    enable_language(RC)
+endif()
+
 set(CMAKE_CXX_STANDARD 23)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
@@ -31,4 +35,26 @@ add_subdirectory(FractalSharkCli)
 
 if(UNIX AND NOT APPLE)
     add_subdirectory(FractalSharkLinux)
+endif()
+
+# Only the shared library needs the header on Linux. Each Windows resource also embeds its
+# executable's name. configure_file keeps the header timestamp when the contents are unchanged.
+function(fractalshark_version target)
+    set(directory "${CMAKE_CURRENT_BINARY_DIR}/version/${target}")
+    add_custom_target(${target}Version
+        COMMAND "${CMAKE_COMMAND}" "-DProgram=${target}" "-DOutput=${directory}/BuildVersion.h"
+                -P "${CMAKE_CURRENT_SOURCE_DIR}/FractalShark/BuildVersion.cmake"
+        BYPRODUCTS "${directory}/BuildVersion.h" VERBATIM)
+    add_dependencies(${target} ${target}Version)
+    target_include_directories(${target} PRIVATE "${directory}")
+    if(WIN32 AND NOT target STREQUAL "FractalSharkLib")
+        target_sources(${target} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/FractalShark/Version.rc")
+    endif()
+endfunction()
+
+fractalshark_version(FractalSharkLib)
+if(WIN32)
+    foreach(target FractalSharkCli FractalSharkTest FractalSharkCudaTest HpSharkFloatTest)
+        fractalshark_version(${target})
+    endforeach()
 endif()

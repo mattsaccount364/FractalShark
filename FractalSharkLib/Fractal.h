@@ -4,6 +4,7 @@
 // Search for TODO
 //
 
+#include "About.h"
 #include "FractalPalette.h"
 #include "GPU_Render.h"
 #include "PlatformTypes.h"
@@ -407,6 +408,7 @@ public:
 
     GpuMode GetGpuMode() const;
     bool GpuBypassed() const;
+    AboutInfo GetAboutInfo() const;
 
     void TryFindPeriodicPoint(size_t scrnX, size_t scrnY, FeatureFinderMode mode);
 
@@ -518,6 +520,7 @@ private:
 
     // True if GPU is not working / should be bypassed
     bool m_BypassGpu;
+    GpuDiagnostics m_GpuDiagnostics;
 
     // Member Variables
     RefOrbitCalc m_RefOrbit;

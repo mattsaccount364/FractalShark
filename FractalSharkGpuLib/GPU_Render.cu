@@ -6,6 +6,7 @@
 #include <iostream>
 #include <stdio.h>
 
+#include "About.h"
 #include "BLAS.h"
 #include "CustomFormula.h"
 #include "Exceptions.h"
@@ -493,8 +494,10 @@ GPURenderer::~GPURenderer()
 }
 
 uint32_t
-GPURenderer::TestCudaIsWorking()
+GPURenderer::TestCudaIsWorking(GpuDiagnostics &diagnostics)
 {
+    // The toolkit runtime is statically linked, even when no driver is present.
+    diagnostics.RuntimeVersion = CUDART_VERSION;
     int deviceCount = 0;
 
     cudaError_t err = cudaGetDeviceCount(&deviceCount);
@@ -514,6 +517,18 @@ GPURenderer::TestCudaIsWorking()
     if (err != cudaSuccess)
         return false;
 
+    // Optional identification must never decide whether the renderer can use CUDA.
+    // The thread exits after probing. No device calls are needed to open the About dialog.
+    int driverVersion{};
+    if (cudaDriverGetVersion(&driverVersion) == cudaSuccess)
+        diagnostics.DriverVersion = driverVersion;
+    cudaDeviceProp properties{};
+    if (cudaGetDeviceProperties(&properties, 0) == cudaSuccess) {
+        diagnostics.Device = properties.name;
+        diagnostics.Major = properties.major;
+        diagnostics.Minor = properties.minor;
+        diagnostics.MemoryBytes = properties.totalGlobalMem;
+    }
     return true;
 }
 

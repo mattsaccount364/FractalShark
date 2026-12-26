@@ -175,6 +175,12 @@ A red star identifies a separate calculation such as a high-resolution export.
 \begin{itemize}
   \item \emph{Show Help} (command): Displays an on-screen help dialog summarizing keyboard shortcuts.
 
+  \item \emph{About FractalShark} shows the version, source revision,
+  build and hardware details. Choose \emph{Copy Diagnostics} to include
+  those details in an issue report. The driver API version describes
+  CUDA support rather than the driver package number. The dialog remains
+  available during CPU rendering and in the reference orbit view.
+
   \item \emph{Navigate} (submenu):
     \begin{itemize}
       \item \emph{Back} (command): Navigate back to the previous view in history.
@@ -1323,10 +1329,15 @@ FractalSharkCli --connect [--endpoint NAME] --render-algorithm NAME
 FractalSharkCli --connect [--endpoint NAME] --shutdown
 FractalSharkCli [--connect [--endpoint NAME]] --batch FILE
 FractalSharkCli --list-render-algorithms
+FractalSharkCli --version
 FractalSharkCli --help
 \end{lstlisting}
 
-At least one output mode is required. \code{-{}-out} may be omitted when
+Use \code{-{}-version} alone to print the local executable's version
+without starting a renderer. The \code{-{}-help} header also identifies
+the source revision when available.
+
+A render requires at least one output mode. \code{-{}-out} may be omitted when
 \code{-{}-console} or \code{-{}-color} is selected.
 
 \paragraph{A single-render walkthrough.}

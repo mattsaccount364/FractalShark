@@ -1,0 +1,6 @@
+// Generated for C++ and the Windows resource compiler.
+#define FRACTALSHARK_VERSION "@Version@"
+#define FRACTALSHARK_VERSION_FIELDS @Fields@,0,0
+#define FRACTALSHARK_REVISION "@Revision@"
+#define FRACTALSHARK_PROGRAM "@Program@"
+#define FRACTALSHARK_FILENAME "@Program@.exe"

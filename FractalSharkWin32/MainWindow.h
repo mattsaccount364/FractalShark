@@ -45,6 +45,7 @@ public:
     void OnAutoZoomFeatureWithCheckpointSave() override;
 
     // Help / Window
+    void OnAbout() override;
     void OnShowHotkeys() override;
     void OnViewsHelp() override;
     void OnHelpAlg() override;

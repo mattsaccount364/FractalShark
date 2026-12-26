@@ -77,7 +77,7 @@ def count (measure : Scaled p → ℝ) (next : Scaled p → Scaled p) :
     ℕ → Scaled p → ℕ × Bool
   | 0, s => (s.iteration, false)
   | fuel + 1, s =>
-    if measure s > 256 then (s.iteration, true) else count measure next fuel (next s)
+    if measure s ≥ 4 then (s.iteration, true) else count measure next fuel (next s)
 
 def observations (r : ℕ × Option ℂ) : ℕ × Bool := (r.1, r.2.isSome)
 
@@ -143,8 +143,8 @@ def Margins (c : ℂ) (measure : Scaled p → ℝ) (next : Scaled p → Scaled p
     ∃ z stateError measurementError,
       norm1 (z - orbit c (s.iteration + 1)) ≤ stateError ∧
       |measure s - Complex.normSq z| ≤ measurementError ∧
-      (256 < measure s - Escape.uncertainty z stateError measurementError ∨
-        (measure s + Escape.uncertainty z stateError measurementError ≤ 256 ∧
+      (4 ≤ measure s - Escape.uncertainty z stateError measurementError ∨
+        (measure s + Escape.uncertainty z stateError measurementError < 4 ∧
          (next s).iteration = s.iteration + 1 ∧ Margins c measure next fuel (next s)))
 
 theorem count_rounded {c : ℂ} {measure : Scaled p → ℝ} {next : Scaled p → Scaled p}
@@ -161,8 +161,8 @@ theorem count_rounded {c : ℂ} {measure : Scaled p → ℝ} {next : Scaled p �
       simp only [count, direct, ite_eq_left he.1, ite_eq_left he.2, observations,
         Option.isSome_some]
     · have hc := Escape.continue_of_upper h upper
-      simp only [count, direct, ite_eq_right (not_lt_of_ge hc.1),
-        ite_eq_right (not_lt_of_ge hc.2), ih rest, hi]
+      simp only [count, direct, ite_eq_right (not_le_of_gt hc.1),
+        ite_eq_right (not_le_of_gt hc.2), ih rest, hi]
 
 end
 end FractalSharkProofs.ReferenceOrbit.ScaledPerturbation

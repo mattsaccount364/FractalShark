@@ -488,8 +488,7 @@ distinction without generating an orbit for every pixel and bit pair.
 It analyzes the same critical recurrence used for the exact reference
 in \cref{sec:reference-orbit-proofs}, applied to each pixel parameter
 \(c\) independently. A count is the number of updates completed before
-the first attempt with \(\lvert z\rvert>16\), capped at \(N\). Equality
-continues. The loss is the absolute difference between the exact and
+the first attempt with \(\lvert z\rvert\ge2\), capped at \(N\). The loss is the absolute difference between the exact and
 rounded counts in iterations per pixel. An arithmetic overflow has
 loss \(N\).
 
@@ -524,15 +523,13 @@ errors. The quadratic term adds at most \(D\) to the next error while
 the bound holds. \code{cusp\_certificate} concludes that the entire
 rectangle continues through the cap.
 
-For an exterior rectangle with a lower parameter magnitude \(R>2\),
-the radial surplus grows by a factor of at least four per update after
-the first positive increase. The increase is bounded below by
-\(R(R-2)-\eta\), with \(\eta\) a bound on the rounded update residual
-and \(\eta=0\) in the exact case. \code{exterior\_event} yields a
-deadline from an integer logarithm when that increase is positive.
-Near the left tip, a whole rectangle can also round to \(-2+0i\).
-The represented states \(0,-2,2\) form a closed set under that update.
-The rectangle checks use these inequalities and constant-state facts.
+For a rectangle with lower parameter magnitude \(R\ge2\), the
+first exact candidate already fails. The rounded case must bound the
+represented parameter after conversion. In particular, a rectangle
+rounding entirely to \(-2+0i\) has rounded count zero.
+\code{exactBounds\_sound} and \code{roundedBounds\_sound} certify
+these intervals, including a zero budget.
+
 The cap enters the cusp inequality through its square. The cost of each
 check depends on the sizes of the exact rational operands, including
 the viewport coordinates and powers of two for the selected format.
@@ -562,11 +559,9 @@ the shared phase data, extending the certified count prefix. A trapping
 check retains cancellation in \(q_j+B_j\delta\) at the tile midpoint.
 If the terminal enclosure fits inside the starting disk,
 \code{Trail.traps\_sound} proves that every orbit in that tile reaches
-the cap. An exterior certificate can use a lower bound of three on the
-original state magnitude. When the parameter magnitude plus the local
-error is at most two, \code{radial\_deadline} proves escape within three
-further updates. The return hypothesis alone provides no lower bound
-of that kind.
+the cap. A certified terminal magnitude of at least two already
+implies a failed candidate by \code{radial\_deadline}. A near
+return alone supplies no such lower bound.
 
 Bisection gives additional tiles to the neighborhood of the predicted
 trapping disk while preserving exact coverage. The
@@ -595,7 +590,7 @@ the local update residual including representation of the input parameter.
 by \(\kappa_j K_j\eta\) whenever \(K_j\eta\le\kappa_j\), and advances
 the gain \(K_j\) with upward rounding. A phase with nominal magnitude
 enclosed by \([L_j,U_j]\) after the spatial allowance continues when
-\(U_j+K_j\eta\le 16\) and escapes when \(L_j-K_j\eta>16\).
+\(U_j+K_j\eta<2\) and escapes when \(L_j-K_j\eta\ge2\).
 The strongest retained restriction on \(\eta\) is sufficient for every
 phase through the checked exit. The direct state enclosure must reach
 that exit for the rectangle to provide an escape count.
@@ -708,17 +703,19 @@ accounts for rounding during the recurrence by allocating a separate
 budget for the accumulated state error. Let \(p\) denote mantissa
 width, \(G\) the assumed amplification in bits, and \(\eta\) the
 absolute error in one rounded update against \(w^2+c\). The error
-includes the rounded parameter used at each update. For a viewport
-inside \(\lvert c\rvert<2\) and an exponent width of at least five,
-\code{format\_residual} gives \(\eta\leq 2^{14-p}\) and proves that
-live updates fit the scalar format at the recommended width. If the
-accumulated state error is at most \(2^G\eta\), then \(p\geq G+15\)
-keeps the difference within \(1/2\) in complex-plane units through
-the first attempted bailout of either orbit or cap exhaustion.
-Theorems \code{escape\_within\_one} and \code{assumed\_count} give
-capped escape counts within one iteration. If either orbit crosses
-radius 16, a continuing orbit within the error budget already has
-magnitude above 15 and crosses on the next update if the cap allows it.
+includes the rounded parameter used at each update. Let \(\delta=2^{-10}\). The one-update count guarantee reserves
+space for both state and local error. For a viewport inside
+\(\lvert c\rvert<2-5\delta\) and an exponent width of at least five,
+\code{format\_residual} bounds \(\eta\) by \(2^{14-p}\) and proves
+that live updates fit. If accumulated state error is at most
+\(2^G\eta\), then \(p\ge G+24\) keeps it within \(\delta\) through
+the first failed attempt or budget exhaustion. If one orbit reaches
+radius two, the other has magnitude at least \(2-\delta\). Its next
+candidate has magnitude at least
+\((2-\delta)^2-(2-5\delta)-\delta=2+\delta^2\).
+Thus \code{escape\_within\_one} and \code{assumed\_count} bound the
+difference by one even when the budget ends before the next attempt.
+Outside the stated disk this argument supplies no such guarantee.
 
 Calibration evaluates one orbit on the fixed dyadic grid of
 \cref{subsec:direct-precision-bounds}. At state \(n\) it saves an
@@ -726,11 +723,11 @@ outward-rounded upper bound \(M_n\) on the exact state magnitude. It
 stops after proving an escape or after the last allowed update. For a
 trial \(G\), the replay uses \(D_0=0\) and rounds each bound
 \[
-  D_{n+1}=(2M_n+D_n)D_n+2^{-(G+1)}
+  D_{n+1}=(2M_n+D_n)D_n+2^{-(G+10)}
 \]
 upward. The quadratic term follows from factoring the difference of two
 squares. The smallest successful trial keeps every \(D_n\) at most
-\(1/2\). At smaller residuals the bound scales down, as checked in
+\(2^{-10}\). At smaller residuals the bound scales down, as checked in
 \code{calibrate\_amplification}. The proof in \code{calibrated\_count}
 applies to the chosen coordinate. A whole-viewport estimate using the
 same \(G\) assumes the budget also holds at all other pixel centers.
@@ -780,7 +777,7 @@ $\epsilon_j$ contributes exactly $2\delta\epsilon_j$ to the update.
 Theorem \code{delivery\_error} bounds that term by the sum of the
 generation and conversion errors times $2|\delta|$. Reconstruction
 also introduces the successor sample error directly. The rounded
-squared norm of $z'$ is compared strictly with 256 before the pixel count
+squared norm of $z'$ must be strictly below four before the pixel count
 advances. On an accepted step, rebasing sets $\delta=z'$ and $j=0$ if
 the squared norm is smaller than the delta's squared norm or the retained
 reference is exhausted.

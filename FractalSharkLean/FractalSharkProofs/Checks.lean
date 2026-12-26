@@ -199,3 +199,33 @@ example :
 #print axioms sub_error
 
 end FractalSharkProofs.MPIR
+
+namespace FractalSharkProofs.ReferenceOrbit
+#print axioms DirectEscape.unit_correct
+#print axioms DirectEscape.analytic_test
+#print axioms DirectEscape.explicit_credit
+#print axioms DirectEscape.group_bounds
+#print axioms DirectEscape.stored
+#print axioms DirectEscape.rounded_limit
+#print axioms DirectEscape.examples
+#print axioms BLAv1.window_valid
+#print axioms BLAv1.Run.correct
+#print axioms ScaledPerturbation.local_margins
+#print axioms PixelRoutes.cpu
+#print axioms PixelRoutes.delivered
+#print axioms PixelRoutes.reused
+#print axioms PixelRoutes.inventory_checked
+#print axioms PixelRoutes.covered
+#print axioms PixelRoutes.pixel
+#print axioms PixelRoutes.agree
+#print axioms PixelRoutes.frame
+#print axioms PixelRoutes.Publication.switch_gpu
+#print axioms PixelRoutes.Publication.dynamic
+#print axioms PixelRoutes.Publication.buffers
+#print axioms PixelRoutes.RoundedExample.narrow
+#print axioms PixelRoutes.RoundedExample.both
+#print axioms PixelRoutes.RoundedExample.gpuDelivery
+#print axioms PixelRoutes.RoundedExample.cpuDelivery
+#print axioms PixelRoutes.RoundedExample.stored
+#print axioms PixelRoutes.RoundedExample.seven
+end FractalSharkProofs.ReferenceOrbit

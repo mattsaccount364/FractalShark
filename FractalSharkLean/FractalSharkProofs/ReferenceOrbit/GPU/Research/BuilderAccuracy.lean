@@ -78,7 +78,7 @@ theorem count {p : Prefix} {table : Table p} {m : LAv2AT.Model}
       (init.initialBound enabled cap fallback threshold radius) budget tr)
     (raw : t.level = 0) (within : t.state.iteration ≤ cap)
     (slack : ‖t.state.value‖ + LAv2ErrorTransfer.carry m.target b.reference r
-      (init.initialBound enabled cap fallback threshold radius) tr ≤ 16)
+      (init.initialBound enabled cap fallback threshold radius) tr < 2)
     (tail : LAv3.Guards b m.target (cap-t.state.iteration) t.state
       (LAv2ErrorTransfer.carry m.target b.reference r
         (init.initialBound enabled cap fallback threshold radius) tr)) :
@@ -105,7 +105,7 @@ theorem count {p : Prefix} {table : Table p} {m : LAv2AT.Model}
 -- A row can be declined even after evaluating it. Its checkpoint stays
 -- authoritative until an entire accepted row has cleared the margin.
 theorem capped {c x : ℂ} {cap : ℕ} {e : ℝ} (near : ‖x-orbit c cap‖ ≤ e)
-    (inside : ‖x‖+e ≤ 16) : LAv3.outcome c cap = (cap,false) := by
+    (inside : ‖x‖+e < 2) : LAv3.outcome c cap = (cap,false) := by
   have safe := LAv3.Window.safePrefix (LAv3.Window.inside near inside)
   have h := Escape.direct_after_safe_prefix c cap 0 0
     (by intro i _ hi; rw [Nat.zero_add]; exact safe i hi)

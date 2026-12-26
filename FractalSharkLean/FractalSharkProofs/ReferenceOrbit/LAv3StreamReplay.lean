@@ -143,7 +143,7 @@ noncomputable def paired (a : ScalarRebase.Arithmetic) (offset : ℂ)
     Rules ℂ ℂ where
   advance z d := a.update z d offset
   combine := a.reconstruct
-  inside x := decide (a.normSq x ≤ 256)
+  inside x := decide (a.normSq x < 4)
   rebase x d := decide (a.normSq x < a.normSq d)
   skip := test
   sound := by

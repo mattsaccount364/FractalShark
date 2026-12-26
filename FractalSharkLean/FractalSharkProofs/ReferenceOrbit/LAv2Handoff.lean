@@ -443,7 +443,9 @@ inductive Transition {p : Prefix} (table : Table p) (anchor offset : ℂ) (limit
       (stageValid : chebyshev offset < table.stageThreshold s.level)
       (unusable : limit < s.state.iteration + row.length ∨
         row.offsetThreshold ≤ chebyshev offset ∨
-        row.preparedThreshold ≤ chebyshev (table.prepared s.state))
+        row.preparedThreshold ≤ chebyshev (table.prepared s.state) ∨
+        ∃ trial : Block s.state row anchor offset,
+          trial.prepared = table.prepared s.state ∧ 4 ≤ Complex.normSq trial.reconstructed)
       (remaining : s.state.iteration < limit)
       (sameState : t.state = s.state) : Transition table anchor offset limit s t
   | accepted {s t : Location table} (row : Row)

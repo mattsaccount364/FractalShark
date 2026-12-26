@@ -130,8 +130,8 @@ criterion, the test uses HDR arithmetic to avoid high-precision control-flow
 costs on the device. The expression
 $\widehat z_n+\widehat c$ is not $\widehat{z_{n+1}}$; for $z_n=2$ and
 $c=1$, the former is $3$ and the latter is $5$.  The threshold and proxy
-match the application reference contract, rather than the usual direct-pixel
-$|z_n|>2$ test.
+control reference publication as in \eqref{eq:bailout-test}.
+Rendering applies \eqref{eq:pixel-bailout} separately.
 
 \paragraph{Control-flow placement and synchronization.}
 Periodicity checking is invoked once per iteration at the top of the reference

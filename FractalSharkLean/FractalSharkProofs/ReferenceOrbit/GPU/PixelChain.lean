@@ -86,7 +86,7 @@ theorem exact_guards (target : ℂ) (fuel : ℕ) (s : ScalarRebase.State (delive
     simp only [ErrorBudget.carried,ErrorBudget.beforeReconstruct,scalarBudget,Residual.exact,
       nextDelta,evaluated,unrounded,exact,sub_self,norm1_zero,add_sub_cancel,
       ite_self,Escape.uncertainty,mul_zero,add_zero,sub_zero] at ih ⊢
-    exact (lt_or_ge 256 _).imp_right (fun h => ⟨h,ih _⟩)
+    exact (le_or_gt 4 _).imp_right (fun h => ⟨h,ih _⟩)
 
 def pixel (live : 0 < (delivered d n).last) (target : ℂ) (cap : ℕ) :=
   FullIteration.observe (ScalarRebase.run exact (target-c) cap
@@ -113,7 +113,7 @@ def tiny : Viewport := ⟨0,2,-1,0,2,1,1,by norm_num,by norm_num,by norm_num,by 
 
 theorem two_pixels (live : 0 < (delivered d n).last) :
     pixel d n live (CpuPixelOffset.screenSample tiny 0 0) 4 = (4,false) ∧
-    pixel d n live (CpuPixelOffset.screenSample tiny 1 0) 4 = (3,true) := by
+    pixel d n live (CpuPixelOffset.screenSample tiny 1 0) 4 = (1,true) := by
   rw [(pixel_certified _ _ _ _ _).correct,(pixel_certified _ _ _ _ _).correct]
   have a : CpuPixelOffset.screenSample tiny 0 0 = 0 := by
     apply Complex.ext <;> norm_num [CpuPixelOffset.screenSample,tiny]

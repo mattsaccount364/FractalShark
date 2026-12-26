@@ -21,12 +21,12 @@ noncomputable def intermediate {m : Model} (w : ℂ) (incoming : ℝ) (k : ℕ) 
 def ReturnMargins {m : Model} (w : ℂ) (incoming : ℝ) : Prop :=
   ∀ k, 0 < k → k ≤ m.length →
     ‖LAv2Handoff.idealValue m.sample (m.unscale w) m.offset k‖ +
-      intermediate (m := m) w incoming k ≤ 16
+      intermediate (m := m) w incoming k < 2
 
 theorem return_safe {m : Model} (w : ℂ) (start : ℕ) {incoming : ℝ}
     (hin : norm1 (m.unscale w - orbit m.target start) ≤ incoming)
     (margins : ReturnMargins (m := m) w incoming) :
-    ∀ k, 0 < k → k ≤ m.length → Complex.normSq (orbit m.target (start + k)) ≤ 256 := by
+    ∀ k, 0 < k → k ≤ m.length → Complex.normSq (orbit m.target (start + k)) < 4 := by
   intro k hpos hk
   let model := LAv2Handoff.idealValue m.sample (m.unscale w) m.offset k
   have h := LAv2Handoff.blockBound_le m.sample m.anchor (m.unscale w) m.offset m.target
@@ -36,11 +36,11 @@ theorem return_safe {m : Model} (w : ℂ) (start : ℕ) {incoming : ℝ}
     (Complex.norm_le_abs_re_add_abs_im _).trans h
   have ht := norm_sub_norm_le (orbit m.target (start + k)) model
   rw [norm_sub_rev] at ht
-  have hb : ‖orbit m.target (start + k)‖ ≤ 16 := by
-    have hm : ‖model‖ + intermediate (m := m) w incoming k ≤ 16 := margins k hpos hk
+  have hb : ‖orbit m.target (start + k)‖ < 2 := by
+    have hm : ‖model‖ + intermediate (m := m) w incoming k < 2 := margins k hpos hk
     linarith only [hdist, ht, hm]
-  rw [Complex.normSq_eq_norm_sq, show (256 : ℝ) = 16 ^ 2 by norm_num]
-  exact pow_le_pow_left₀ (Complex.norm_nonneg _) hb 2
+  rw [Complex.normSq_eq_norm_sq, show (4 : ℝ) = 2 ^ 2 by norm_num]
+  exact pow_lt_pow_left₀ hb (Complex.norm_nonneg _) (by decide)
 
 /-- Check only transformed updates that the native loop actually completes.
     Its domain rejection ends the prefix and leaves the current state for LA. -/
@@ -54,7 +54,7 @@ theorem run_safe {m : Model} (a : LAv2AT.Arithmetic m) (radius : ℝ) (fuel star
     (w : ℂ) (incoming : ℝ) (hin : norm1 (m.unscale w - orbit m.target start) ≤ incoming)
     (margins : RunMargins a radius fuel w incoming) :
     ∀ k, 0 < k → k ≤ (LAv2AT.run a.step a.measure radius fuel w).1 * m.length →
-      Complex.normSq (orbit m.target (start + k)) ≤ 256 := by
+      Complex.normSq (orbit m.target (start + k)) < 4 := by
   induction fuel generalizing start w incoming with
   | zero =>
     intro k hpos hk
@@ -85,7 +85,7 @@ def InitialMargins {m : Model} (a : LAv2AT.Arithmetic m) (enabled : Bool) (limit
 theorem initial_safe {m : Model} (a : LAv2AT.Arithmetic m) (enabled : Bool) (limit : ℕ)
     (fallback : ℂ) (threshold radius : ℝ) (margins : InitialMargins a enabled limit threshold radius) :
     let out := initializePixel a.step a.measure a.decode enabled m.length limit m.offset fallback threshold radius
-    ∀ k, 0 < k → k ≤ out.iterations → Complex.normSq (orbit m.target k) ≤ 256 := by
+    ∀ k, 0 < k → k ≤ out.iterations → Complex.normSq (orbit m.target k) < 4 := by
   dsimp only
   by_cases h : eligible enabled m.length m.offset threshold
   · simp only [InitialMargins, ite_eq_left h] at margins
@@ -99,7 +99,7 @@ theorem initial_safe {m : Model} (a : LAv2AT.Arithmetic m) (enabled : Bool) (lim
 theorem count_agrees {p : Prefix} {table : LAv2Handoff.Table p} {arith : ScalarRebase.Arithmetic}
     {anchor offset c : ℂ} {limit : ℕ} {s t : LAv2Handoff.Location table}
     {trace : LAv2Handoff.Trace table anchor offset limit s t}
-    (hat : ∀ k, 0 < k → k ≤ s.state.iteration → Complex.normSq (orbit c k) ≤ 256)
+    (hat : ∀ k, 0 < k → k ≤ s.state.iteration → Complex.normSq (orbit c k) < 4)
     (hremaining : t.state.iteration ≤ limit) (hla : Escape.TraceSafe c trace)
     (htail : Escape.Tail arith offset c (limit - t.state.iteration) t.state) :
     let result := ScalarRebase.run arith offset (limit - t.state.iteration) t.state

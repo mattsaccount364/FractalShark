@@ -28,14 +28,14 @@ private def replay : ℕ → Point → List Observation
     ⟨t,if fuel = 0 then some t.normSq else none,fuel == 0⟩ :: replay fuel t
 
 private def checked : ℕ × Bool :=
-  match check scalarC 50 (replay 49 Point.zero) with
+  match check scalarC 50 (replay 47 Point.zero) with
   | .ok o => (o.count,o.escaped)
   | .error _ => (0,false)
 
 set_option maxRecDepth 50000 in
 set_option maxHeartbeats 0 in
-theorem exact_scalar : outcome scalarC.value 50 = (48,true) := by
-  have h : checked = (48,true) := by decide +kernel
+theorem exact_scalar : outcome scalarC.value 50 = (46,true) := by
+  have h : checked = (46,true) := by decide +kernel
   unfold checked at h
   split at h
   · rename_i o ho

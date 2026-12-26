@@ -230,7 +230,7 @@ def summarize (r : Int) : Summary := Id.run do
     let a := f.a.upper
     let b := f.b.upper
     let m := z.upper + up (a*pMax+b*qMax)
-    safe := safe && decide (m+r ≤ 16*unit)
+    safe := safe && decide (m+r < 2*unit)
     gain := max gain a
     if k == half then break
     last := last.next (2*m+r) a b
@@ -278,6 +278,7 @@ def returns (data : Data) (s : Summary) (r : Int) (q : Point) (mode : Nat) : Nat
     if !active && mode == 2 && (t.cheb ≥ row.p || off.cheb ≥ row.q) then return k
     let next := if active then mul w data.inverse else
       add data.ref[half]! (add (mul row.a t) (mul row.b off))
+    if next.sq ≥ 4*unit*unit then return k
     let some y := (if mode == 0 then some 0 else check s r x d q next) | return k
     d := next
     x := y
@@ -452,7 +453,7 @@ def localBudget (data : Data) (row : Row) (d input center output : Point) : Bool
     -- Floor division in Point.mul costs less than two grid units.
     let defect := (sub next (((y.mul y).add center).add input)).upper+2
     e := up ((2*y.upper+limit)*e)+defect
-    if e > limit || next.upper+limit > 16*unit then return false
+    if e > limit || next.upper+limit ≥ 2*unit then return false
     y := next
   return e+(sub output y).upper ≤ limit
 
@@ -483,7 +484,9 @@ def traverse (data : Data) (center input : Point) (cap : Nat) (policy : Policy)
     let mut w := zero
     for _ in [:cap/last] do
       if measure p w > data.radius*unit then break
-      w := add (mul w w) c
+      let trial := add (mul w w) c
+      if measure p (mul trial data.inverse) ≥ 4*unit*unit then break
+      w := trial
       count := count+last
       stats := {stats with atSteps := stats.atSteps+1}
     d := mul w data.inverse
@@ -527,7 +530,7 @@ def traverse (data : Data) (center input : Point) (cap : Nat) (policy : Policy)
       let value := add data.ref[cursor]! next
       sq := measure p value
       stats := {stats with scalar := stats.scalar+1}
-      if sq > 256*unit*unit then return some (count,{stats with events, trace})
+      if sq ≥ 4*unit*unit then return some (count,{stats with events, trace})
       count := count+1
       deltaSq := measure p next
       mag := sq < deltaSq
@@ -552,7 +555,7 @@ def traverse (data : Data) (center input : Point) (cap : Nat) (policy : Policy)
       -- is exploratory: a rounded endpoint charge is still required.
       let candidate := (policy == .relaxed || policy == .budget) && !gate && row.len ≤ 4 &&
         2*(t.cheb+q.cheb) ≤ unit / 2^(if p == 24 then 18 else 30) &&
-        (List.range (row.len-1)).all (fun k => data.ref[cursor+k+1]!.sq ≤ 4*unit*unit)
+        (List.range (row.len-1)).all (fun k => data.ref[cursor+k+1]!.sq < 4*unit*unit)
       let relaxed := candidate && (policy == .relaxed || Id.run do
         let next := add (mul row.a t) (mul row.b q)
         let value := add data.ref[cursor+row.len]! next
@@ -562,13 +565,16 @@ def traverse (data : Data) (center input : Point) (cap : Nat) (policy : Policy)
       let eligibleRow := row.len ≤ cap-count && (gate || relaxed)
       let combined := level == 1 && merged[slot]?.getD false
       -- Optimistic pricing excludes the offline certification oracle.
-      let accepted := eligibleRow && (!combined || Id.run do
-        let next := add (mul row.a t) (mul row.b q)
-        let endRef := data.ref[cursor+row.len]!
-        let value := add endRef next
-        let out := if value.cheb < next.cheb || cursor+row.len == last then value
-                   else endRef.add next
-        return localBudget data row d input center out)
+      let accepted := eligibleRow && (Id.run do
+        let trial := add (mul row.a t) (mul row.b q)
+        return decide (measure p (add data.ref[cursor+row.len]! trial) < 4*unit*unit)) &&
+        (!combined || Id.run do
+          let next := add (mul row.a t) (mul row.b q)
+          let endRef := data.ref[cursor+row.len]!
+          let value := add endRef next
+          let out := if value.cheb < next.cheb || cursor+row.len == last then value
+                     else endRef.add next
+          return localBudget data row d input center out)
       if train && combined then stats := {stats with trials := stats.trials.push (slot,accepted)}
       if combined && eligibleRow then
         stats := {stats with audits := stats.audits+1, fused := stats.fused+accepted.toNat}
@@ -637,8 +643,9 @@ def traverse (data : Data) (center input : Point) (cap : Nat) (policy : Policy)
       if policy == .transformed && eligible && last ≤ cap-count then
         let w := mul (data.rows[top-1]!)[0]!.a d
         stats := {stats with screens := stats.screens+1}
-        if measure p w ≤ data.radius*unit then
-          d := mul (add (mul w w) c) data.inverse
+        let trial := mul (add (mul w w) c) data.inverse
+        if measure p w ≤ data.radius*unit && measure p trial < 4*unit*unit then
+          d := trial
           count := count+last
           level := top
           stats := {stats with
@@ -720,7 +727,7 @@ def direct384 (c : Point) (cap : Nat) : Nat := Id.run do
   let mut z := zero
   for k in [:cap] do
     z := (z.mul z).add c
-    if z.sq > 256*unit*unit then return k
+    if z.sq ≥ 4*unit*unit then return k
   return cap
 
 
@@ -1259,7 +1266,9 @@ def initialLane (data : Data) (input : Point) (cap : Nat) : WarpLane := Id.run d
     let mut w := zero
     for _ in [:cap/last] do
       if measure p w > data.radius*unit then break
-      w := castPoint p ((prod p w w).add c)
+      let trial := castPoint p ((prod p w w).add c)
+      if measure p (prod p trial data.inverse) ≥ 4*unit*unit then break
+      w := trial
       lane := {lane with count := lane.count+last}
     lane := {lane with d := prod p w data.inverse}
   return {lane with done := lane.count ≥ cap}
@@ -1324,7 +1333,7 @@ def trial (data : Data) (bases : Array Nat) (rule : Rule) (cap : Nat) (s : WarpL
       let a := 2^32+s.cursor*4*w
       if s.enter then reads := reads.push ⟨0,a,4*w⟩
       reads := reads.push ⟨1,a+4*w,4*w⟩
-      if sq > 256*unit*unit then
+      if sq ≥ 4*unit*unit then
         let endLane := {s with done := true}
         return {accept := endLane, decline := endLane, reads, scalar := true}
       let mag := decide (sq < measure p d)
@@ -1358,6 +1367,8 @@ def trial (data : Data) (bases : Array Nat) (rule : Rule) (cap : Nat) (s : WarpL
   let d := add (prod p r.a t) (prod p r.b s.q)
   let i := s.cursor+r.len
   let value := add data.ref[i]! d
+  if measure p value ≥ 4*unit*unit then
+    return {accept := no,decline := no,offered := optional,reads}
   let mag := decide (value.cheb < d.cheb)
   let reset := mag || i == last
   let yes := {s with

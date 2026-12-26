@@ -225,29 +225,20 @@ where both right-hand sides use the pre-update values of \(\Delta x\) and
 \code{DeltaSubNYOrig}).
 
 \subsection{Escape test}
-The perturbation tail reconstructs $z$ after each delta update and tests
-its Euclidean squared magnitude. The rendering bailout in these LA~v2
-paths is
-\[
-|z|^2=x^2+y^2,\qquad R_{\mathrm{bail}}^2=256.
-\]
-Both the CPU and CUDA tails stop when the measured $|z|^2>256$.
-Equality consumes the update and continues while budget remains.
-Both tails test the newly reconstructed value before increasing the
-stored iteration count for that update. The CUDA tail checks the
-remaining budget before attempting the next update.
-The mathematical Mandelbrot escape radius~2 corresponds
-to squared magnitude~4; the renderer uses a later bailout at radius~16.
-For HDR types, the norm is reduced before comparing with the reduced
-representation of 256. A norm with a zero mantissa is inside the disk
-regardless of its stored exponent. LA~v3 follows the same scalar
-count convention and can omit the comparisons when component
-exponents establish the outcome (\cref{subsec:la-v3-screen}).
+The scalar tails on CPU and CUDA reconstruct the absolute candidate
+$z=x+iy$ and apply \eqref{eq:pixel-bailout} before incrementing the
+count. The squared magnitude $x^2+y^2$ must be finite and strictly
+less than four. HDR comparisons reduce the norm first and recognize
+a zero mantissa regardless of the stored exponent. LA~v3 can prove
+both continuation and the absence of a reset by inspecting component
+exponents (\cref{subsec:la-v3-screen}).
 
-LA traversal itself has no rendering bailout after a block. Its
-reconstructed endpoint is used for rebasing, and a rejected block
-causes descent to a finer stage. AT has a separate transformed-domain
-limit (\cref{sec:attractor-transform}). These approximation checks
+LA~v2 and LA~v3 test each proposed block's reconstructed endpoint
+before crediting its length. A failed proposal leaves the pixel
+state and count unchanged and selects the finer entry for the same
+start. The scalar tail can then locate a failure within that span.
+AT also tests the physical endpoint after undoing the coordinate
+change (\cref{sec:attractor-transform}). Its input validity limits
 must be distinguished from the perturbation tail's escape test.
 
 \subsection{LA coefficient model}
@@ -1226,8 +1217,13 @@ $w'_y=2w_xw_y+c_{w,y}$, with both right-hand sides using the old
 components. The inverse transform
 $\Delta z = w \cdot \code{AT.InvZCoeff}$ is another complex product.
 
-After the domain test stops the loop or the transformed budget is
-exhausted, initialization returns
+For each trial $w'=w_i^2+c_w$, the kernel decodes
+$z'=w'\cdot\code{AT.InvZCoeff}$ relative to reference zero.
+Only a finite $|z'|^2<4$ commits $w'$ and credits $\ell$ updates.
+Failure leaves the last accepted state for refinement. A threshold
+on $|w_i|^2$ alone cannot decide physical escape because the
+transform scales the squared magnitude by $|A|^2$.
+At handoff the last accepted return gives
 \[
 \Delta z=w_i\cdot\code{AT.InvZCoeff},\qquad n=i\ell,
 \]
@@ -1247,9 +1243,12 @@ w = 0
 i = 0
 while i < limit:
     if normSquared(w) > SqrEscapeRadius: break
-    w = w * w + cw
+    trial = w * w + cw
+    physical = trial * InvZCoeff
+    if not WithinPixelBailout(normSquared(physical)): break
+    w = trial
+    deltaZ = physical
     ++i
-deltaZ = w * InvZCoeff
 n = i * StepLength
 return (n, deltaZ)
 \end{lstlisting}
@@ -1268,7 +1267,8 @@ $1/A=1/16$. Let $\ell=5$, the original iteration budget be~100, and the transfor
 squared-radius limit~256. The transformed
 values are $0,1,2,5,26$. The next pre-update test observes
 $26^2>256$, so initialization returns $i=4$, $n=20$, and
-$\Delta z=26/16=13/8$. The values illustrate evaluation of supplied AT
+$\Delta z=26/16=13/8$. All four physical endpoints pass since
+even $(13/8)^2<4$. The values illustrate evaluation of supplied AT
 parameters; candidate construction and reference usability remain
 separate requirements.
 

@@ -90,7 +90,6 @@ private def reasonName : Reason → String
   | .trap => "bounded"
   | .tip => "rounded_tip"
   | .immediate => "immediate_escape"
-  | .exterior => "escape_deadline"
   | .mixed => "no_decisive_certificate"
   | .range => "overflow_not_excluded"
   | .periodicTrap => "return_disk_trap"

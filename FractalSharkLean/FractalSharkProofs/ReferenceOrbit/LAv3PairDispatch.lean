@@ -172,7 +172,7 @@ theorem valid (w : Words) (h : tested w) : (express w).valid := by
 
 theorem admitted (x y a b : Words) (vx : tested x) (vy : tested y)
     (va : tested a) (vb : tested b) (da : bin a.head = 0) (db : bin b.head = 0)
-    (hi : max (x.exp+bin x.head) (y.exp+bin y.head) ≤ 2)
+    (hi : max (x.exp+bin x.head) (y.exp+bin y.head) ≤ -1)
     (far : max a.exp b.exp + 3 ≤ max (x.exp+bin x.head) (y.exp+bin y.head)) :
     Pass (combine (express x) (express y)) (combine (express a) (express b))
       (max (x.exp+bin x.head) (y.exp+bin y.head)) :=

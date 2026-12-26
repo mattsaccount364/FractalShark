@@ -147,41 +147,8 @@ theorem rounded_at_cusp {f : Format} {c cf : Parameter} {cap : ℚ} (limit : ℕ
     refine ⟨v, hv, center_error hvE ?_⟩
     simpa only [add_sub_add_left_eq_sub] using hparam
 
-private theorem deadline_sound {a : ℚ} (ha : 0 < a) :
-    (16 : ℝ) < (a : ℝ) * 4 ^ (Int.log 4 (16 / a) + 1).toNat := by
-  have h := Int.lt_zpow_succ_log_self (by decide : 1 < (4 : ℕ)) (16 / a)
-  norm_num at h
-  have h' := h.trans_le (zpow_le_zpow_right₀ (by norm_num : (1 : ℚ) ≤ 4)
-    (Int.self_le_toNat _))
-  rw [zpow_natCast] at h'
-  have hq := (div_lt_iff₀ ha).mp h'
-  rw [mul_comm] at hq
-  exact_mod_cast hq
-
-def exteriorDeadline (a : ℚ) : ℕ := (Int.log 4 (16 / a) + 1).toNat + 1
-
-private theorem exterior_count {z : ℕ → Option ℂ} {c : ℂ} {r eta a : ℚ} {cap count : ℕ}
-    (hr : 2 ≤ r) (hcr : (r : ℝ) ≤ ‖c‖) (ha : 0 < a) (hs : a + eta ≤ r * (r - 2))
-    (first : z 1 = some c)
-    (step : ∀ j w v, 1 ≤ j → z j = some w → ‖w‖ ≤ radius → z (j + 1) = some v →
-      ‖v - (w ^ 2 + c)‖ ≤ (eta : ℝ)) (ho : outcome z cap = some count) :
-    count ≤ min cap (exteriorDeadline a) := by
-  have hs' : (a : ℝ) + eta ≤ ‖c‖ * (‖c‖ - 2) := by
-    have h₁ : (a : ℝ) + eta ≤ (r : ℝ) * ((r : ℝ) - 2) := by exact_mod_cast hs
-    have hr' : (2 : ℝ) ≤ r := by exact_mod_cast hr
-    exact h₁.trans (mul_le_mul hcr (by linarith) (by linarith) (norm_nonneg _))
-  have hrad : (2 : ℝ) ≤ ‖c‖ := le_trans (by exact_mod_cast hr) hcr
-  obtain ⟨j, hj, hb⟩ := exterior_event z c (Int.log 4 (16 / a) + 1).toNat
-    (by exact_mod_cast ha) hrad hs' first step (deadline_sound ha)
-  have hc := count_le_cap ho
-  refine le_min hc ?_
-  by_cases h : j < cap
-  · exact (count_le_of_bad h hb ho).trans (by unfold exteriorDeadline; omega)
-  · unfold exteriorDeadline
-    omega
-
 inductive Reason where
-  | cusp | trap | tip | immediate | exterior | mixed | range
+  | cusp | trap | tip | immediate | mixed | range
   | periodicTrap | safePrefix | checkedEscape | searchBudget | referenceMargin
   deriving DecidableEq, Repr
 
@@ -197,8 +164,7 @@ def CountRange.Covers (bounds : CountRange) (cap : ℕ) (observed : Option ℕ) 
 
 def exactBounds (b : Region) (cap : ℕ) : CountRange :=
   let r := b.exteriorRadius
-  if 16 < r then ⟨0, 0, .immediate⟩
-  else if 2 < r then ⟨0, min cap (exteriorDeadline (r * (r - 2))), .exterior⟩
+  if 2 ≤ r then ⟨0, 0, .immediate⟩
   else if b.magnitude ≤ 1 / 4 then ⟨cap, cap, .trap⟩
   else if 4 * (cap : ℚ) ^ 2 * b.cuspDistance ≤ 1 then ⟨cap, cap, .cusp⟩
   else ⟨0, cap, .mixed⟩
@@ -216,45 +182,36 @@ theorem exactBounds_sound (b : Region) {c : Parameter} (hc : b.Contains c) (cap 
   split
   · rename_i h
     have hb : ¬ Good (some (orbit c.value 1)) := by
-      have h' : (16 : ℝ) < b.exteriorRadius := by exact_mod_cast h
-      simpa [Good, orbit, radius] using (h'.trans_le hr).not_ge
+      have h' : (2 : ℝ) ≤ b.exteriorRadius := by exact_mod_cast h
+      simpa [Good, orbit, radius] using h'.trans hr
     exact ⟨Nat.zero_le _, if hp : 0 < cap then count_le_of_bad hp hb hcount else by omega⟩
   · split
     · rename_i h
-      have hs : 0 < b.exteriorRadius * (b.exteriorRadius - 2) := by positivity
-      refine ⟨Nat.zero_le _, exterior_count (eta := 0) h.le hr hs (by simp)
-        (show some (orbit c.value 1) = some c.value by simp [orbit]) ?_ hcount⟩
-      intro j w v _ hw _ hv
-      cases hw
-      cases hv
-      simp [orbit]
+      have hc' : norm1 c.value ≤ 1 / 4 := by
+        rw [← Parameter.magnitude_eq]
+        have H : (c.magnitude : ℝ) ≤ ((1 / 4 : ℚ) : ℝ) := by exact_mod_cast (b.magnitude_le hc).trans h
+        simpa using H
+      have safe : ∀ j, norm1 (orbit c.value j) ≤ 1 / 2 := by
+        intro j
+        induction j with
+        | zero => simp [orbit]
+        | succ j ih =>
+          rw [orbit, pow_two]
+          exact (norm1_add_le _ _).trans (by
+            have H := (norm1_mul_le (orbit c.value j) (orbit c.value j)).trans
+              (mul_le_mul ih ih (norm1_nonneg _) (by norm_num))
+            linarith)
+      have he := outcome_of_good (fun j => some (orbit c.value j)) cap
+        (fun j _ => ⟨_, rfl, (Complex.norm_le_abs_re_add_abs_im _).trans_lt
+          ((safe _).trans_lt (by norm_num [radius]))⟩)
+      rw [hcount] at he
+      simp [Option.some.inj he]
     · split
       · rename_i h
-        have hc' : norm1 c.value ≤ 1 / 4 := by
-          rw [← Parameter.magnitude_eq]
-          have H : (c.magnitude : ℝ) ≤ ((1 / 4 : ℚ) : ℝ) := by exact_mod_cast (b.magnitude_le hc).trans h
-          simpa using H
-        have safe : ∀ j, norm1 (orbit c.value j) ≤ 1 / 2 := by
-          intro j
-          induction j with
-          | zero => simp [orbit]
-          | succ j ih =>
-            rw [orbit, pow_two]
-            exact (norm1_add_le _ _).trans (by
-              have H := (norm1_mul_le (orbit c.value j) (orbit c.value j)).trans
-                (mul_le_mul ih ih (norm1_nonneg _) (by norm_num))
-              linarith)
-        have he := outcome_of_good (fun j => some (orbit c.value j)) cap
-          (fun j _ => ⟨_, rfl, (Complex.norm_le_abs_re_add_abs_im _).trans
-            ((safe _).trans (by norm_num [radius]))⟩)
+        have he := exact_at_cusp c cap (b.cuspDistance_le hc) (by exact_mod_cast h)
         rw [hcount] at he
         simp [Option.some.inj he]
-      · split
-        · rename_i h
-          have he := exact_at_cusp c cap (b.cuspDistance_le hc) (by exact_mod_cast h)
-          rw [hcount] at he
-          simp [Option.some.inj he]
-        · exact ⟨Nat.zero_le _, hcap⟩
+      · exact ⟨Nat.zero_le _, hcap⟩
 
 def roundedBounds (f : Format) (b : Region) (cap : ℕ) : CountRange :=
   let m := b.magnitude
@@ -264,14 +221,12 @@ def roundedBounds (f : Format) (b : Region) (cap : ℕ) : CountRange :=
   let localError := f.stepError actualCap
   if f.emin ≤ 0 ∧ 3 ≤ f.mantissaBits ∧ 4 ≤ f.largest ∧
       b.tipDistance < f.unit ∧ b.y.magnitude < pow2 f.emin * f.unit then
-    ⟨cap, cap, .tip⟩
+    ⟨0, 0, .tip⟩
   else if m + f.error m ≤ f.largest then
-    if 16 < a then ⟨0, 0, .immediate⟩
+    if 2 ≤ a then ⟨0, 0, .immediate⟩
     else if f.stepFits actualCap then
       if 4 * (cap : ℚ) ^ 2 * (localError + b.cuspDistance + parameterError) ≤ 1 then
         ⟨cap, cap, .cusp⟩
-      else if 2 < a ∧ 0 < a * (a - 2) - localError then
-        ⟨0, min cap (exteriorDeadline (a * (a - 2) - localError)), .exterior⟩
       else ⟨0, cap, .mixed⟩
     else ⟨0, cap + 1, .range⟩
   else ⟨0, cap + 1, .range⟩
@@ -282,15 +237,12 @@ private theorem fallback_sound (z : ℕ → Option ℂ) (cap : ℕ) :
   | none => simp [CountRange.Covers]
   | some count => exact ⟨Nat.zero_le _, (count_le_cap h).trans (Nat.le_succ _)⟩
 
-/-- Once both components land in the bin for `-2 + 0i`, the represented
-    states are in `{0, -2, 2}`. These constants and their products fit the
-    format, so the recurrence preserves the set indefinitely. -/
+/-- A parameter rounded to -2 reaches the excluded boundary on the first attempt. -/
 private theorem rounded_tip {f : Format} {b : Region} {c : Parameter} (hc : b.Contains c) (cap : ℕ)
     (he : f.emin ≤ 0) (hp : 3 ≤ f.mantissaBits) (hmax : 4 ≤ f.largest)
     (hx : b.tipDistance < f.unit) (hy : b.y.magnitude < pow2 f.emin * f.unit) :
-    outcome (rounded f c) cap = some cap := by
+    outcome (rounded f c) cap = some 0 := by
   let left : Parameter := ⟨-2, 0⟩
-  let right : Parameter := ⟨2, 0⟩
   have hd := Interval.abs_le_magnitude (Interval.sub_contains hc.1 (Interval.point_contains (-2)))
   have hcast : f.parameter c = some left := by
     have hr := f.round_near_neg_two he hp (show |c.x + 2| < f.unit by
@@ -304,32 +256,16 @@ private theorem rounded_tip {f : Format} {b : Region} {c : Parameter} (hc : b.Co
       exact_mod_cast H).trans_lt hy)
     simp [Format.parameter, Format.checked, hr, hi, left, show (2 : ℚ) ≤ f.largest by linarith,
       show (0 : ℚ) ≤ f.largest by linarith]
-  have hpow1 := f.round_power (e := 1) (by omega) (by omega)
-  have hpow2 := f.round_power (e := 2) (by omega) (by omega)
-  have r0 : f.checked 0 = some 0 := by simp [Format.checked, Format.round, show (0 : ℚ) ≤ f.largest by linarith]
-  have r2 : f.checked 2 = some 2 := by
-    have h : f.round 2 = 2 := by simpa [pow2] using hpow1.1
-    simp [Format.checked, h, show (2 : ℚ) ≤ f.largest by linarith]
-  have r4 : f.checked 4 = some 4 := by
-    have h : f.round 4 = 4 := by norm_num [pow2] at hpow2; exact hpow2.1
-    simp [Format.checked, h, hmax]
-  have hsLeft : f.step left left = some right := by norm_num [Format.step, left, right, r4, r0, r2]
-  have hsRight : f.step left right = some right := by norm_num [Format.step, left, right, r4, r0, r2]
-  have hstate : ∀ j, roundedStates f c (j + 1) = some left ∨ roundedStates f c (j + 1) = some right := by
-    intro j
-    induction j with
-    | zero => exact Or.inl hcast
-    | succ j ih =>
-      rcases ih with ih | ih
-      · exact Or.inr (by simp [roundedStates, hcast, ih, hsLeft])
-      · exact Or.inr (by simp [roundedStates, hcast, ih, hsRight])
-  apply outcome_of_good
-  intro j _
-  rcases hstate j with hl | hr
-  · exact ⟨left.value, by simp [rounded, hl], (Complex.norm_le_abs_re_add_abs_im _).trans
-      (by norm_num [left, Parameter.value, radius])⟩
-  · exact ⟨right.value, by simp [rounded, hr], (Complex.norm_le_abs_re_add_abs_im _).trans
-      (by norm_num [right, Parameter.value, radius])⟩
+  by_cases hp : cap = 0
+  · subst cap; simp [outcome]
+  have hb : ¬ Good (rounded f c 1) := by
+    rw [rounded_first hcast]
+    norm_num [Good, left, Parameter.value, radius, Complex.norm_def, Complex.normSq_apply, Real.le_sqrt]
+  have hex : ∃ j < cap, ¬ Good (rounded f c (j + 1)) := ⟨0, Nat.pos_of_ne_zero hp, hb⟩
+  classical
+  have hmin : Nat.find hex = 0 := Nat.eq_zero_of_le_zero
+    (Nat.find_min' hex ⟨Nat.pos_of_ne_zero hp, hb⟩)
+  simp [outcome, dite_eq_left hex, hmin, rounded_first hcast]
 
 theorem roundedBounds_sound (f : Format) (b : Region) {c : Parameter} (hc : b.Contains c) (cap : ℕ) :
     (roundedBounds f b cap).Covers cap (outcome (rounded f c) cap) := by
@@ -362,8 +298,8 @@ theorem roundedBounds_sound (f : Format) (b : Region) {c : Parameter} (hc : b.Co
         · subst cap; simp [outcome, CountRange.Covers]
         · have hb : ¬ Good (rounded f c 1) := by
             rw [rounded_first hf]
-            have h' : (16 : ℝ) < (b.exteriorRadius - pe : ℚ) := by exact_mod_cast h
-            simpa [Good, radius] using (h'.trans_le hR).not_ge
+            have h' : (2 : ℝ) ≤ (b.exteriorRadius - pe : ℚ) := by exact_mod_cast h
+            simpa [Good, radius] using h'.trans hR
           have hex : ∃ j < cap, ¬ Good (rounded f c (j + 1)) := ⟨0, Nat.pos_of_ne_zero hp, hb⟩
           classical
           have hmin : Nat.find hex = 0 := Nat.eq_zero_of_le_zero
@@ -376,7 +312,7 @@ theorem roundedBounds_sound (f : Format) (b : Region) {c : Parameter} (hc : b.Co
             | zero => simp [rounded_first hf]
             | succ j =>
               obtain ⟨w, hw, hwr⟩ := h
-              obtain ⟨v, hv, _⟩ := rounded_next hf (by omega) hw hcf hwr stepFit
+              obtain ⟨v, hv, _⟩ := rounded_next hf (by omega) hw hcf hwr.le stepFit
               simp [hv]
           have hsome := no_overflow (rounded f c) cap ⟨0, rounded_zero f c, by norm_num [radius]⟩ next
           obtain ⟨count, hcount⟩ := Option.isSome_iff_exists.mp hsome
@@ -393,15 +329,7 @@ theorem roundedBounds_sound (f : Format) (b : Region) {c : Parameter} (hc : b.Co
               linarith only [H])
             rw [hcount] at hcert
             simp [CountRange.Covers, Option.some.inj hcert]
-          · split
-            · rename_i h
-              refine ⟨Nat.zero_le _, exterior_count (eta := f.stepError m) h.1.le hR h.2 (by dsimp [m, pe]; linarith)
-                (rounded_first hf) ?_ hcount⟩
-              intro j w v hj hw hwR hv
-              obtain ⟨z, hz, hzerr⟩ := rounded_next hf hj hw hcf hwR stepFit
-              have heq := Option.some.inj (hz.symm.trans hv)
-              exact (Complex.norm_le_abs_re_add_abs_im _).trans (heq ▸ hzerr)
-            · exact ⟨Nat.zero_le _, count_le_cap hcount⟩
+          · exact ⟨Nat.zero_le _, count_le_cap hcount⟩
         · exact fallback_sound _ _
     · exact fallback_sound _ _
 
@@ -416,7 +344,7 @@ def roundedResidual (f : Format) (b : Region) : Option ℚ :=
 
 theorem roundedResidual_sound (f : Format) (b : Region) {c : Parameter} (hc : b.Contains c)
     {eta : ℚ} (h : roundedResidual f b = some eta) :
-    rounded f c 0 = some 0 ∧ ∀ j w, rounded f c j = some w → ‖w‖ ≤ radius →
+    rounded f c 0 = some 0 ∧ ∀ j w, rounded f c j = some w → ‖w‖ < radius →
       ∃ v, rounded f c (j + 1) = some v ∧ ‖v - (w ^ 2 + c.value)‖ ≤ (eta : ℝ) := by
   unfold roundedResidual at h
   dsimp only at h
@@ -446,7 +374,7 @@ theorem roundedResidual_sound (f : Format) (b : Region) {c : Parameter} (hc : b.
       simp only [zero_pow (by decide : (2 : ℕ) ≠ 0), zero_add]
       linarith only [(Complex.norm_le_abs_re_add_abs_im _).trans herr, he']
     | succ j =>
-      obtain ⟨v, hv, he⟩ := rounded_next hf (by omega) hw hcf hwr fits.2
+      obtain ⟨v, hv, he⟩ := rounded_next hf (by omega) hw hcf hwr.le fits.2
       refine ⟨v, hv, ?_⟩
       apply (Complex.norm_le_abs_re_add_abs_im _).trans
       have hparam : norm1 (w ^ 2 + cf.value - (w ^ 2 + c.value)) ≤ ((2 * f.error b.magnitude : ℚ) : ℝ) := by

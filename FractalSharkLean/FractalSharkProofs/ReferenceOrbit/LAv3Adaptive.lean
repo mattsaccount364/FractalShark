@@ -32,7 +32,7 @@ def Precision.unitRoundoff (f : Precision) : ℝ := 1 / 2^f.bits
 /-- The stamp is preserved by each transition. The metric at handoff is
 Euclidean, with conversion to the scalar one-norm only on scalar entry. -/
 structure Covered (f : Precision) (c : ℂ) (s : ScalarRebase.State p) (e : ℝ) : Prop where
-  safe : ∀ k, 1 ≤ k → k ≤ s.iteration → Complex.normSq (orbit c k) ≤ 256
+  safe : ∀ k, 1 ≤ k → k ≤ s.iteration → Complex.normSq (orbit c k) < 4
   bound : ‖s.value-orbit c s.iteration‖ ≤ e
 
 variable {f : Precision}
@@ -45,14 +45,14 @@ theorem Covered.advance (h : Covered f target s x) {budget : ℝ}
   intro k hk hlast
   by_cases hi : k ≤ s.iteration
   · exact h.safe k hk hi
-  rw [Complex.normSq_eq_norm_sq,show (256:ℝ) = 16^2 by norm_num]
-  exact pow_le_pow_left₀ (norm_nonneg _) (hs k (by omega) hlast) 2
+  rw [Complex.normSq_eq_norm_sq,show (4:ℝ) = 2^2 by norm_num]
+  exact pow_lt_pow_left₀ (hs k (by omega) hlast) (norm_nonneg _) (by decide)
 
 theorem Covered.scalar (h : Covered f target s x)
     (b : ErrorBudget (p := p) a anchor offset) {mu : ℝ}
     (hm : |a.normSq (evaluated a offset s)-Complex.normSq (evaluated a offset s)| ≤ mu)
     (go : a.normSq (evaluated a offset s) + Escape.uncertainty (evaluated a offset s)
-      (b.beforeReconstruct target s (2*x) + b.reconstruct s) mu ≤ 256) :
+      (b.beforeReconstruct target s (2*x) + b.reconstruct s) mu < 4) :
     Covered f target (commit a offset s) (b.carried target s (2*x)) := by
   have hit : norm1 (s.value-orbit target s.iteration) ≤ 2*x := by
     unfold norm1
@@ -118,7 +118,7 @@ period. The phase hypothesis is required for every reachable entry. -/
 theorem Covered.trap (h : Covered f target s x) {L cap : ℕ} {r : ℝ}
     (pos : 0 < L) (inside : ‖s.value‖+x ≤ r)
     (block : ∀ i, s.iteration ≤ i → ‖orbit target i‖ ≤ r →
-      (∀ j, 1 ≤ j → j ≤ L → Complex.normSq (orbit target (i+j)) ≤ 256) ∧
+      (∀ j, 1 ≤ j → j ≤ L → Complex.normSq (orbit target (i+j)) < 4) ∧
         ‖orbit target (i+L)‖ ≤ r) :
     outcome target cap = (cap,false) := by
   have start : ‖orbit target s.iteration‖ ≤ r := by
@@ -126,7 +126,7 @@ theorem Covered.trap (h : Covered f target s x) {L cap : ℕ} {r : ℝ}
     rw [norm_sub_rev] at he
     linarith only [inside,he,norm_sub_norm_le (orbit target s.iteration) s.value]
   have tail : ∀ n i, s.iteration ≤ i → ‖orbit target i‖ ≤ r → 1 ≤ n →
-      Complex.normSq (orbit target (i+n)) ≤ 256 := by
+      Complex.normSq (orbit target (i+n)) < 4 := by
     intro n
     induction n using Nat.strong_induction_on with
     | ind n ih =>
@@ -160,9 +160,9 @@ theorem period_two (h : Covered f target s x) (cap : ℕ)
     nlinarith [norm_nonneg (orbit target i)]
   have h1 : orbit target (i+1) = u-1 := by rw [orbit]; unfold u; ring
   have h2 : orbit target (i+2) = u^2-2*u+(target+1) := by rw [orbit,h1]; ring
-  have first : ‖orbit target (i+1)‖ ≤ 16 := by
+  have first : ‖orbit target (i+1)‖ < 2 := by
     rw [h1]
-    apply (norm_sub_le _ _).trans
+    apply (norm_sub_le _ _).trans_lt
     rw [show ‖(1:ℂ)‖ = 1 by norm_num [Complex.norm_def]]
     linarith
   have last : ‖orbit target (i+2)‖ ≤ 1/8 := by
@@ -173,7 +173,7 @@ theorem period_two (h : Covered f target s x) (cap : ℕ)
     nlinarith [norm_nonneg u]
   refine ⟨?_,last⟩
   intro j hj hj'
-  have small : ‖orbit target (i+j)‖ ≤ 16 := by
+  have small : ‖orbit target (i+j)‖ < 2 := by
     rcases (show j = 1 ∨ j = 2 by omega) with rfl | rfl
     · exact first
     · linarith
@@ -247,7 +247,7 @@ inductive Route (engine : Engine p f anchor offset) (c : ℂ) :
       (safe : let z := evaluated engine.scalar offset t
               engine.scalar.normSq z + Escape.uncertainty z
                 (engine.errors.beforeReconstruct c t (2*x)+engine.errors.reconstruct t)
-                (f.unitRoundoff*Complex.normSq z+engine.measurement z) ≤ 256) :
+                (f.unitRoundoff*Complex.normSq z+engine.measurement z) < 4) :
       Route engine c s e (commit engine.scalar offset t) (engine.errors.carried c t (2*x))
 
 theorem Route.sound {engine : Engine p f anchor offset}
@@ -278,7 +278,7 @@ specializes to one pixel. -/
 theorem Covered.return_disk (h : Covered f target s x) {L cap : ℕ} {r width E : ℝ}
     (A B center q : ℂ) (pos : 0 < L) (inside : ‖s.value‖+x ≤ r) (hq : ‖q‖ ≤ width)
     (safe : ∀ i, s.iteration ≤ i → ‖orbit target i‖ ≤ r →
-      ∀ j, 1 ≤ j → j ≤ L → Complex.normSq (orbit target (i+j)) ≤ 256)
+      ∀ j, 1 ≤ j → j ≤ L → Complex.normSq (orbit target (i+j)) < 4)
     (residual : ∀ i, s.iteration ≤ i → ‖orbit target i‖ ≤ r →
       ‖orbit target (i+L)-(A*orbit target i^2+center+B*q)‖ ≤ E)
     (ok : ‖A‖*r^2+‖center‖+‖B‖*width+E ≤ r) :
@@ -302,9 +302,9 @@ theorem audit (path exact : ℕ → ℂ) (c output : ℂ) (e : ℕ → ℝ) (L :
     (step : ∀ i < L, exact (i+1) = exact i^2+c)
     (peak : ∀ i ≤ L, e i ≤ R)
     (bound : ∀ i < L, (2*‖path i‖+R)*e i + ‖path (i+1)-(path i^2+c)‖ ≤ e (i+1))
-    (margin : ∀ i ≤ L, 0 < i → ‖path i‖+R ≤ 16)
+    (margin : ∀ i ≤ L, 0 < i → ‖path i‖+R < 2)
     (charge : e L+‖output-path L‖ ≤ R) :
-    ‖output-exact L‖ ≤ R ∧ ∀ i ≤ L, 0 < i → ‖exact i‖ ≤ 16 := by
+    ‖output-exact L‖ ≤ R ∧ ∀ i ≤ L, 0 < i → ‖exact i‖ < 2 := by
   have each : ∀ i ≤ L, ‖path i-exact i‖ ≤ e i := by
     intro i
     induction i with

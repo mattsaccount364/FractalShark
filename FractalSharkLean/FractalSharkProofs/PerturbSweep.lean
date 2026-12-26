@@ -19,7 +19,7 @@ is discarded. The direct comparison uses exact squared magnitude. -/
 def directProgram (_cursor : ℕ) : Program :=
   .write 4 (.add (.sub (.sq (.reg 0)) (.sq (.reg 1))) (.reg 2)) <|
   .write 5 (.add (.mul (.lit 2) (.mul (.reg 0) (.reg 1))) (.reg 3)) <|
-  .branch (.lit 256) (squaredNorm (.reg 4) (.reg 5)) .escape (.keep 0 4 5)
+  .branch (squaredNorm (.reg 4) (.reg 5)) (.lit 4) (.keep 0 4 5) .escape
 
 /-- The comparison program attempts the exact Cartesian Mandelbrot update and
 tests its squared Euclidean norm before advancing the count. -/
@@ -27,8 +27,8 @@ theorem direct_attempt (bits : ℕ) (cx cy : ℚ) (s : State ℚ) :
     (directProgram s.cursor).run (points (.exact bits)) (registers s cx cy) =
       let x := s.x ^ 2 - s.y ^ 2 + cx
       let y := 2 * (s.x * s.y) + cy
-      some (if 256 < x ^ 2 + y ^ 2 then .escape else .keep ⟨0,x,y⟩) := by
-  by_cases h : 256 < (s.x ^ 2 - s.y ^ 2 + cx) ^ 2 + (2 * (s.x * s.y) + cy) ^ 2 <;>
+      some (if x ^ 2 + y ^ 2 < 4 then .keep ⟨0,x,y⟩ else .escape) := by
+  by_cases h : (s.x ^ 2 - s.y ^ 2 + cx) ^ 2 + (2 * (s.x * s.y) + cy) ^ 2 < 4 <;>
     simp [directProgram, Program.run, Expr.eval, squaredNorm, registers, points, Arithmetic.scalar, h]
 
 /-- The two rectangles passed to the checker come from the same pixel indices.
@@ -96,7 +96,7 @@ def Delivered.program (ref : Delivered) (rebase : Bool) (cursor : ℕ) : Program
     .write 8 (.add (.lit s.x) (.reg 6)) <|
     .write 9 (.add (.lit s.y) (.reg 7)) <|
     .write 10 (squaredNorm (.reg 8) (.reg 9)) <|
-    .branch (.lit 256) (.reg 10) .escape commit
+    .branch (.reg 10) (.lit 4) commit .escape
 
 /-- Before scalar roundoff, perturbing the delivered reference has an error
 proportional to the working delta. This includes both the generation error

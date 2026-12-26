@@ -161,7 +161,7 @@ theorem Phase.centerBand_sound (p : Phase) (g : Grid) {mid : Parameter} {rad err
     nearby comparison needs the tighter norm at the tile midpoint. -/
 def Phase.guardBand (p : Phase) (g : Grid) (mid : Parameter) (rad d error : ℚ) : ℚ × ℚ :=
   let upper := p.qNorm + p.deviation 0 d error
-  if upper ≤ 8 then (0, upper) else p.centerBand g mid rad error
+  if upper < 2 then (0, upper) else p.centerBand g mid rad error
 
 theorem Phase.guardBand_sound (p : Phase) (g : Grid) {mid : Parameter} {rad d error extra : ℚ}
     {offset w : ℂ} (hd : ‖offset‖ ≤ (d : ℝ)) (hm : ‖offset - mid.value‖ ≤ (rad : ℝ))
@@ -267,10 +267,10 @@ def checkMargins (g : Grid) (mid : Parameter) (rad d : ℚ) (cap : ℕ)
   | _, 0 => ⟨none, index - 1, .work⟩
   | rest, fuel + 1 =>
     let band := p.guardBand g mid rad d state.error
-    if 16 < band.1 then
-      ⟨some ⟨index - 1, min state.allowance ((band.1 - 16) / (2 * state.gain))⟩, index, .escape⟩
-    else if band.2 ≤ 16 then
-      let guard := 16 - band.2
+    if 2 ≤ band.1 then
+      ⟨some ⟨index - 1, min state.allowance ((band.1 - 2) / (2 * state.gain))⟩, index, .escape⟩
+    else if band.2 < 2 then
+      let guard := (2 - band.2) / 2
       if cap ≤ index then
         ⟨some ⟨cap, min state.allowance (guard / state.gain)⟩, index, .cap⟩
       else match rest with
@@ -299,11 +299,11 @@ theorem checkMargins_allowance (g : Grid) (mid : Parameter) (rad d : ℚ) (cap :
 
 theorem outcome_of_first_bad {z : ℕ → Option ℂ} {cap index : ℕ} {w : ℂ}
     (hi : 0 < index) (hc : index ≤ cap) (prior : ∀ j < index, Good (z j))
-    (hw : z index = some w) (hbad : radius < ‖w‖) : outcome z cap = some (index - 1) := by
+    (hw : z index = some w) (hbad : radius ≤ ‖w‖) : outcome z cap = some (index - 1) := by
   classical
   have hb : ¬ Good (z (index - 1 + 1)) := by
     rw [show index - 1 + 1 = index by omega, hw]
-    simpa [Good] using hbad.not_ge
+    simpa [Good] using hbad
   have hex : ∃ j, j < cap ∧ ¬Good (z (j + 1)) := ⟨index - 1, by omega, hb⟩
   have hle := Nat.find_min' hex ⟨by omega, hb⟩
   have he : Nat.find hex = index - 1 := by
@@ -332,26 +332,28 @@ theorem checkMargins_sound {g : Grid} {anchor : Parameter} {p : Phase} {ps : Lis
     split at checked
     · rename_i h
       cases checked
-      have ht : 2 * state.gain * eta ≤ (p.guardBand g mid rad d state.error).1 - 16 := by
+      have ht : 2 * state.gain * eta ≤ (p.guardBand g mid rad d state.error).1 - 2 := by
         simpa only [mul_comm, mul_left_comm] using
           (le_div_iff₀ (show 0 < 2 * state.gain by positivity)).mp (heta.trans (min_le_right _ _))
-      have ht' : 2 * (state.gain : ℝ) * eta ≤ ((p.guardBand g mid rad d state.error).1 : ℝ) - 16 := by
+      have ht' : 2 * (state.gain : ℝ) * eta ≤ ((p.guardBand g mid rad d state.error).1 : ℝ) - 2 := by
         exact_mod_cast ht
-      have hpos' : 16 < ((p.guardBand g mid rad d state.error).1 : ℝ) := by exact_mod_cast h
+      have hpos' : 2 ≤ ((p.guardBand g mid rad d state.error).1 : ℝ) := by exact_mod_cast h
       apply outcome_of_first_bad hi hcap prior hw
       push_cast at bands
       unfold radius
       linarith only [ht', bands.1, hpos']
     · split at checked
-      · let guard := 16 - (p.guardBand g mid rad d state.error).2
-        have safe (h : eta ≤ guard / state.gain) : ‖w‖ ≤ radius := by
+      · rename_i hinside
+        have hi' : ((p.guardBand g mid rad d state.error).2 : ℝ) < 2 := by exact_mod_cast hinside
+        let guard := (2 - (p.guardBand g mid rad d state.error).2) / 2
+        have safe (h : eta ≤ guard / state.gain) : ‖w‖ < radius := by
           have ht' : (state.gain : ℝ) * eta ≤ (guard : ℝ) := by
             exact_mod_cast (show state.gain * eta ≤ guard by
               simpa only [mul_comm] using (le_div_iff₀ hgain).mp h)
           dsimp [guard] at ht'
           push_cast at bands ht'
           unfold radius
-          linarith only [ht', bands.2]
+          linarith only [ht', bands.2, hi']
         split at checked
         · rename_i hend
           cases checked
@@ -475,7 +477,7 @@ def cuspAgreement (shell b : Region) (cap : ℕ) : Option (Agreement shell b cap
       exact le_rfl
     apply cusp_certificate z cap hd hcap hz
     intro j w hw hsize
-    have hsafe : ‖w‖ ≤ radius := (Complex.norm_le_abs_re_add_abs_im _).trans (hsize.trans (by norm_num [radius]))
+    have hsafe : ‖w‖ < radius := (Complex.norm_le_abs_re_add_abs_im _).trans_lt (hsize.trans_lt (by norm_num [radius]))
     obtain ⟨v, hv, he⟩ := step j w hw hsafe
     refine ⟨v, hv, ?_⟩
     have ht := norm1_sub_triangle v (w ^ 2 + c.value) (w ^ 2 + cusp)

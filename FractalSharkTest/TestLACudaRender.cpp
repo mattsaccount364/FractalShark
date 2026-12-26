@@ -8,6 +8,7 @@
 #include "LAv3Construction.h"
 #include "OrbitProgress.h"
 #include "PerturbationResults.h"
+#include "PixelEscape.h"
 #include "PointZoomBBConverter.h"
 #include "ReferencePackingStudy.h"
 #include "RenderThreadPool.h"
@@ -22,9 +23,11 @@
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <initializer_list>
 #include <limits>
 #include <optional>
 #include <random>
+#include <sstream>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -101,7 +104,7 @@ CheckRender(std::string_view algorithmName, const char *broadViewCrc)
                     iterations.push_back(fractal.GetCurIters().GetItersArrayValSlow(x, y));
                 }
             }
-            // Raw iteration baselines captured before compacting the LA rows.
+            // Both counter widths and storage modes must agree on the raw pixel counts.
             const std::string expected = view == 0 ? broadViewCrc : "54719d198d67aced";
             ASSERT_EQ(
                 Crc64::ToHex(Crc64::Compute(iterations.data(), iterations.size() * sizeof(uint64_t))),
@@ -150,8 +153,8 @@ void
 CheckLaBailoutEquality()
 {
     RenderDirectory directory;
-    // The second row samples real parameters 14, 15, 16, and 17 exactly.
-    // Its third sample is at equality on the first attempt and escapes on the second.
+    // The second row samples real parameters 0, 1, 2, and 3 exactly.
+    // Its third sample is rejected at equality on the first attempt.
     Fractal fractal{4, 2, nullptr, false, UINT64_MAX, true, GpuMode::Auto};
     fractal.GetRenderPool()->Drain();
     fractal.SetResultsAutosave(AddPointOptions::DontSave);
@@ -159,9 +162,9 @@ CheckLaBailoutEquality()
     request.Width = 4;
     request.Height = 2;
     request.ViewSource = RenderRequest::ViewSourceKind::BoundingBox;
-    request.MinX = HighPrecision{14};
+    request.MinX = HighPrecision{0};
     request.MinY = HighPrecision{-1};
-    request.MaxX = HighPrecision{18};
+    request.MaxX = HighPrecision{4};
     request.MaxY = HighPrecision{1};
     request.Iterations = 2;
     request.Antialiasing = 1;
@@ -175,7 +178,7 @@ CheckLaBailoutEquality()
     ASSERT_TRUE(fractal.GetRenderAlgorithm().Algorithm == request.Algorithm.Algorithm);
     const auto &counts = fractal.GetCurIters();
     ASSERT_EQ(counts.GetItersArrayValSlow(1, 1), uint64_t{1});
-    ASSERT_EQ(counts.GetItersArrayValSlow(2, 1), uint64_t{1});
+    ASSERT_EQ(counts.GetItersArrayValSlow(2, 1), uint64_t{0});
     ASSERT_EQ(counts.GetItersArrayValSlow(3, 1), uint64_t{0});
 }
 
@@ -524,19 +527,19 @@ const bool registered = [] {
     // both sequential readers and counter widths through normal dispatch.
     TestFramework::RegisterCase(
         "CudaLARender_V3",
-        [] { CheckRender("GpuHDRx32PerturbedLAv3", "38a7d3f19bcfef5b"); },
+        [] { CheckRender("GpuHDRx32PerturbedLAv3", "fce327cad6f3d50d"); },
         true,
         "",
         true);
     TestFramework::RegisterCase(
         "CudaLARender_V3Compressed",
-        [] { CheckRender("GpuHDRx32PerturbedRCLAv3", "38a7d3f19bcfef5b"); },
+        [] { CheckRender("GpuHDRx32PerturbedRCLAv3", "fce327cad6f3d50d"); },
         true,
         "",
         true);
     TestFramework::RegisterCase(
         "CudaLARender_Full",
-        [] { CheckRender("GpuHDRx32PerturbedLAv2", "38a7d3f19bcfef5b"); },
+        [] { CheckRender("GpuHDRx32PerturbedLAv2", "fce327cad6f3d50d"); },
         true,
         "",
         true);
@@ -548,7 +551,7 @@ const bool registered = [] {
         true);
     TestFramework::RegisterCase(
         "CudaLARender_CompressedFull",
-        [] { CheckRender("GpuHDRx32PerturbedRCLAv2", "38a7d3f19bcfef5b"); },
+        [] { CheckRender("GpuHDRx32PerturbedRCLAv2", "fce327cad6f3d50d"); },
         true,
         "",
         true);
@@ -569,7 +572,7 @@ namespace {
 // The direct control uses the mathematical screen coordinate and starts at
 // critical z=0. Counts exclude the first rejected iterate, as in ScalarTail.
 // Repeat with more guard bits before interpreting a chaotic sample.
-std::pair<uint32_t, uint32_t>
+uint32_t
 DirectEscapes(const PointZoomBBConverter &box,
               unsigned x,
               unsigned y,
@@ -582,7 +585,6 @@ DirectEscapes(const PointZoomBBConverter &box,
     const auto cx = box.GetMinX() + box.GetDeltaX(width, 1) * HighPrecision{x};
     const auto cy = box.GetMaxY() - box.GetDeltaY(height, 1) * HighPrecision{y};
     HighPrecision zr{0}, zi{0}, xx{0}, yy{0}, norm{0};
-    unsigned old = limit;
     for (unsigned i = 0; i < limit; ++i) {
         mpf_mul(zi.backend(), zr.backend(), zi.backend());
         mpf_mul_2exp(zi.backend(), zi.backend(), 1);
@@ -592,12 +594,10 @@ DirectEscapes(const PointZoomBBConverter &box,
         mpf_mul(xx.backend(), zr.backend(), zr.backend());
         mpf_mul(yy.backend(), zi.backend(), zi.backend());
         mpf_add(norm.backend(), xx.backend(), yy.backend());
-        if (old == limit && mpf_cmp_ui(norm.backend(), 4) >= 0)
-            old = i;
-        if (mpf_cmp_ui(norm.backend(), 256) > 0)
-            return {old, i};
+        if (mpf_cmp_ui(norm.backend(), PixelBailoutSquared) >= 0)
+            return i;
     }
-    return {old, limit};
+    return limit;
 }
 
 // An independent host execution over the same staged rows used for upload.
@@ -727,7 +727,7 @@ CaptureHostRows(const LAStudy::Panel<HDRFloat<double>, double> &panel,
             const auto norm = HdrReduce(zx.square() + zy.square());
             const auto offset = HdrReduce(a.square() + b.square());
             const bool escape =
-                norm.getMantissa() != 0 && norm.compareToBothPositiveReduced(HDRFloat<double>{256}) > 0;
+                norm.getMantissa() != 0 && norm.compareToBothPositiveReduced(HDRFloat<double>{4}) >= 0;
             const bool reset =
                 !escape && count + 1 < panel.Limit &&
                 (HdrCompareToBothPositiveReducedLT(norm, offset) || cursor >= panel.Size - 1);
@@ -844,8 +844,7 @@ CapturePanel(
                                           std::pair{0u, 0u}}) {
                     const auto a = DirectEscapes(box, x, y, width, height, panel.Limit, bits);
                     const auto b = DirectEscapes(box, x, y, width, height, panel.Limit, bits + 256);
-                    direct << x << ' ' << y << ' ' << bits << ' ' << a.first << ' ' << a.second << ' '
-                           << b.first << ' ' << b.second << '\n';
+                    direct << x << ' ' << y << ' ' << bits << ' ' << a << ' ' << b << '\n';
                     ASSERT_TRUE(a == b);
                 }
                 ASSERT_TRUE(direct.good());
@@ -931,36 +930,59 @@ TEST(LA_HostRowEvidence)
 
 TEST(LA_HostDirectControls)
 {
-    // Independent MPIR controls for the 128-square View 5 raster used by
-    // StudyPixels --paired. Both grids must agree on the first rejected
-    // radius-16 sample. No LA table or GPU configuration participates.
-    constexpr unsigned side = 128;
-    constexpr unsigned budget = 4'718'592;
+    // The paired comparison and the row witness study use different
+    // square rasters. Require agreement at two precisions before checking
+    // the first rejected iterate for each named pixel.
     MPIRPrecision restore(HighPrecision::defaultPrecisionInBits());
-    Fractal fractal(side, side, nullptr, false, UINT64_MAX, true, GpuMode::Disabled);
-    fractal.GetRenderPool()->Drain();
-    fractal.SetResultsAutosave(AddPointOptions::DontSave);
-    fractal.View(5, false);
-    fractal.ResetDimensions(side, side, 1);
     struct Witness {
         unsigned X;
         unsigned Y;
         unsigned Safe;
     };
-    for (const auto &sample : {Witness{30, 1, 79996},
-                               Witness{75, 18, 82479},
-                               Witness{55, 38, 84939},
-                               Witness{36, 63, 90668},
-                               Witness{108, 73, 81293},
-                               Witness{8, 107, 81603},
-                               Witness{36, 117, 82637},
-                               Witness{99, 127, 79531}}) {
-        for (const unsigned bits : {576u, 832u}) {
-            const auto count =
-                DirectEscapes(fractal.GetPtz(), sample.X, sample.Y, side, side, budget, bits);
-            ASSERT_EQ(count.second, sample.Safe);
+    const auto check = [](unsigned view,
+                          unsigned side,
+                          unsigned budget,
+                          unsigned bits,
+                          std::initializer_list<Witness> samples) {
+        Fractal fractal(side, side, nullptr, false, UINT64_MAX, true, GpuMode::Disabled);
+        fractal.GetRenderPool()->Drain();
+        fractal.SetResultsAutosave(AddPointOptions::DontSave);
+        fractal.View(view, false);
+        fractal.ResetDimensions(side, side, 1);
+        std::ostringstream differences;
+        for (const auto &sample : samples) {
+            const auto &box = fractal.GetPtz();
+            const auto count = DirectEscapes(box, sample.X, sample.Y, side, side, budget, bits);
+            ASSERT_EQ(count, DirectEscapes(box, sample.X, sample.Y, side, side, budget, bits + 256));
+            if (count != sample.Safe)
+                differences << view << " (" << sample.X << ", " << sample.Y << ") " << count << " ";
         }
-    }
+        return differences.str();
+    };
+    const auto paired = check(5,
+                              128,
+                              4'718'592,
+                              576,
+                              {{30, 1, 79994},
+                               {75, 18, 82477},
+                               {55, 38, 84937},
+                               {36, 63, 90666},
+                               {108, 73, 81291},
+                               {8, 107, 81601},
+                               {36, 117, 82635},
+                               {99, 127, 79529}});
+    ASSERT_EQ(paired, std::string{});
+    // The five View 11 controls take millions of 2752-bit MPIR updates.
+    // Run them with the opt-in trace audit, alongside the row evidence.
+    if (!TestFramework::CurrentOptions().ExportCpuProofTraces)
+        return;
+    const auto rows = check(
+        11,
+        256,
+        2'880'000,
+        2752,
+        {{185, 10, 490096}, {96, 61, 515590}, {185, 245, 492387}, {96, 194, 528594}, {0, 0, 484123}});
+    ASSERT_EQ(rows, std::string{});
 }
 
 namespace {
@@ -1133,7 +1155,7 @@ AuditPair(const PointZoomBBConverter &box,
         const auto low = DirectEscapes(box, x, y, w, h, limit, bits);
         const auto high = DirectEscapes(box, x, y, w, h, limit, bits + 256);
         out << group << ' ' << x << ' ' << y << ' ' << a[index] << ' ' << b[index] << ' ' << bits << ' '
-            << low.second << ' ' << high.second << '\n';
+            << low << ' ' << high << '\n';
         out.flush();
         ASSERT_TRUE(out.good());
     };
@@ -1455,8 +1477,8 @@ TEST(LAAccuracy_NativePairReplay)
                 const auto guarded =
                     DirectEscapes(camera.GetPtz(), x, y, width, height, budget, bits + guard);
                 out << name << ' ' << x << ' ' << y << ' ' << a[i] << ' ' << b[i] << ' ' << bits << ' '
-                    << direct.second << ' ' << guarded.second << ' ' << budget << ' ' << limit << ' '
-                    << population << std::endl;
+                    << direct << ' ' << guarded << ' ' << budget << ' ' << limit << ' ' << population
+                    << std::endl;
                 ASSERT_TRUE(out.good());
                 ++taken;
             }

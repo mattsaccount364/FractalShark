@@ -36,6 +36,10 @@
 namespace FractalShark::Tests {
 
 namespace {
+// Disk enclosures use the unsquared radius, while the renderer compares its square.
+constexpr int BailoutExponent = 1;
+static_assert((1 << (2 * BailoutExponent)) == PixelBailoutSquared);
+
 struct Integer {
     mpz_t m_Value;
     Integer() { mpz_init(m_Value); }
@@ -109,6 +113,11 @@ public:
             return a.Empty();
         return a.m_Exponent == b.m_Exponent ? a.m_Head <= b.m_Head : a.m_Exponent < b.m_Exponent;
     }
+    friend bool
+    operator<(Upper a, Upper b)
+    {
+        return !(b <= a);
+    }
     friend Upper
     operator+(Upper a, Upper b)
     {
@@ -124,9 +133,9 @@ public:
         return Upper{a.m_Head * b.m_Head, a.m_Exponent + b.m_Exponent};
     }
 
-    // Compare an exact dyadic squared norm against (16 + radius)^2.
-    // Used only on the possible first escaping step. An overlap with
-    // the boundary is inconclusive, including a rounded tie.
+    // A disk centered at z is outside when |z| >= 2 + radius. The exact
+    // dyadic comparison includes tangency. A disk straddling the circle
+    // leaves the first rejected step unresolved.
     bool
     Outside(const Point &z, int exponent) const
     {
@@ -137,11 +146,11 @@ public:
         mpz_mul_2exp(norm, norm, 2 * (exponent - unit));
         mpz_set_ui(threshold, static_cast<unsigned long>(m_Head));
         mpz_mul_2exp(threshold, threshold, m_Exponent - unit);
-        Integer sixteen;
-        mpz_setbit(sixteen, 4 - unit);
-        mpz_add(threshold, threshold, sixteen);
+        Integer bailout;
+        mpz_setbit(bailout, BailoutExponent - unit);
+        mpz_add(threshold, threshold, bailout);
         mpz_mul(threshold, threshold, threshold);
-        return mpz_cmp(norm, threshold) > 0;
+        return mpz_cmp(norm, threshold) >= 0;
     }
 };
 
@@ -269,7 +278,6 @@ Advance(Point &z, const Point &c, int bits)
 }
 
 constexpr int NoDomain = -1'000'000;
-constexpr int BailoutExponent = 4;
 
 // An admissible block maps a displacement d to A*d+B*dc+error, and
 // certifies that every *intermediate* sample is inside the bailout.
@@ -354,7 +362,7 @@ struct ScalarOracle {
             ++result.m_Scalar;
             size = Norm(z, -m_Precision);
             result.m_ErrorExponent = radius.CeilingExponent();
-            if (!(size + radius <= Upper::Power(BailoutExponent))) {
+            if (!(size + radius < Upper::Power(BailoutExponent))) {
                 result.m_Verdict = radius.Outside(z, -m_Precision) ? Verdict::Escaped : Verdict::Overlap;
                 return result;
             }
@@ -460,7 +468,7 @@ public:
         m_Reference.reserve(length + 1);
         for (uint32_t i = 0; i <= length; ++i) {
             m_Reference.push_back(Store(Disk::FromGrid(z, bits, m_Precision, {})));
-            ASSERT_TRUE(m_Reference.back().Full() <= Upper::Power(BailoutExponent));
+            ASSERT_TRUE(m_Reference.back().Full() < Upper::Power(BailoutExponent));
             if (i != length)
                 Advance(z, c, bits);
         }
@@ -481,7 +489,7 @@ public:
                 leaf.m_A.m_Radius = leaf.m_A.m_Radius + domain;
                 leaf.m_B = one;
                 leaf.m_Error = m_Residual;
-                if (!(m_Reference[i + 1].Full() + leaf.Image(domain, pitch) <=
+                if (!(m_Reference[i + 1].Full() + leaf.Image(domain, pitch) <
                       Upper::Power(BailoutExponent)))
                     leaf.m_Domain = NoDomain;
             }
@@ -548,13 +556,13 @@ public:
             result.m_ErrorExponent = delta.m_Radius.CeilingExponent();
 
             // Rebasing merely changes coordinates. A full z disk that
-            // overlaps 16 cannot license either an escape or another step.
+            // straddles radius two cannot license either an escape or another step.
             const auto &reference = m_Reference[cursor];
             const bool last = cursor + 1 == m_Reference.size();
-            const bool near = !(reference.Full() + delta.Full() <= Upper::Power(BailoutExponent));
+            const bool near = !(reference.Full() + delta.Full() < Upper::Power(BailoutExponent));
             if (last || near || reference.Full() <= delta.Full()) {
                 auto actual = Add(Load(reference), delta, m_Precision);
-                if (!skipped && near && !(actual.Full() <= Upper::Power(BailoutExponent))) {
+                if (!skipped && near && !(actual.Full() < Upper::Power(BailoutExponent))) {
                     result.m_ErrorExponent = actual.m_Radius.CeilingExponent();
                     result.m_Verdict = actual.m_Radius.Outside(actual.m_Center, actual.m_Exponent)
                                            ? Verdict::Escaped
@@ -645,7 +653,7 @@ class ReturnMap {
                 norms[d] = norm;
                 total = total + norm;
             }
-            ASSERT_TRUE(total + m_Tail <= Upper::Power(BailoutExponent));
+            ASSERT_TRUE(total + m_Tail < Upper::Power(BailoutExponent));
             if (step == m_Length)
                 return;
 
@@ -741,7 +749,7 @@ public:
             if (order != Order::Linear)
                 slope = sum(slope, product(coefficient(2, 0), u));
             z = sum(constant, product(slope, u));
-            if (!(z.Full() <= Upper::Power(BailoutExponent))) {
+            if (!(z.Full() < Upper::Power(BailoutExponent))) {
                 // A modeled return outside the bailout cannot identify an
                 // escape within the skipped block. Keep that outcome distinct.
                 Evidence result;
@@ -833,7 +841,7 @@ public:
         for (uint32_t n = 0; n < handoff; n += m_Length) {
             w = Add(Multiply(w, w, m_Precision), constant, m_Precision);
             z = Multiply(w, inverse, m_Precision);
-            if (!(z.Full() <= Upper::Power(BailoutExponent))) {
+            if (!(z.Full() < Upper::Power(BailoutExponent))) {
                 Evidence result;
                 result.m_Verdict = z.m_Radius.Outside(z.m_Center, z.m_Exponent) ? Verdict::ModelOutside
                                                                                 : Verdict::Overlap;
@@ -885,7 +893,7 @@ private:
                 // scalar recurrence. A first escape never counts as safe.
                 z = Add(u, parameter, m_Precision);
                 ++result.m_Scalar;
-                if (!(z.Full() <= Upper::Power(BailoutExponent))) {
+                if (!(z.Full() < Upper::Power(BailoutExponent))) {
                     result.m_ErrorExponent = z.m_Radius.CeilingExponent();
                     result.m_Verdict = z.m_Radius.Outside(z.m_Center, z.m_Exponent) ? Verdict::Escaped
                                                                                     : Verdict::Overlap;
@@ -1238,17 +1246,20 @@ TEST(LAAccuracy_DiskBlocks)
     ASSERT_TRUE(bounded.Evaluate(dc, steps, {}, true).m_Verdict == Verdict::Budget);
 
     const Oracle simple{Point{}, bits, 8, Upper::Power(5), accuracy};
+    // c = 3/2 escapes on the second attempt, with a nonzero margin.
     Disk parameter;
-    mpz_set_ui(parameter.m_Center.m_X, 1);
+    mpz_set_ui(parameter.m_Center.m_X, 3);
+    parameter.m_Exponent = -1;
     parameter.Trim(accuracy);
     const auto escape = simple.Evaluate(parameter, steps, noDeadline, true);
     ASSERT_TRUE(escape.m_Verdict == Verdict::Escaped);
-    ASSERT_EQ(escape.m_Prefix, 3u);
-    ASSERT_TRUE(simple.Evaluate(parameter, 3, noDeadline, true).m_Verdict == Verdict::Capped);
-    mpz_set_ui(parameter.m_Center.m_X, 16);
+    ASSERT_EQ(escape.m_Prefix, 1u);
+    ASSERT_TRUE(simple.Evaluate(parameter, 1, noDeadline, true).m_Verdict == Verdict::Capped);
+    mpz_set_ui(parameter.m_Center.m_X, 4);
     parameter.Trim(accuracy);
-    ASSERT_TRUE(simple.Evaluate(parameter, steps, noDeadline, true).m_Verdict == Verdict::Overlap);
-    mpz_set_ui(parameter.m_Center.m_X, 17);
+    ASSERT_TRUE(Upper{}.Outside(parameter.m_Center, parameter.m_Exponent));
+    ASSERT_FALSE(Upper::Power(-12).Outside(parameter.m_Center, parameter.m_Exponent));
+    mpz_set_ui(parameter.m_Center.m_X, 5);
     parameter.Trim(accuracy);
     ASSERT_EQ(simple.Evaluate(parameter, steps, noDeadline, true).m_Prefix, 0u);
     ASSERT_FALSE(Upper::Power(0) + Upper::Power(-21824) <= Upper::Power(0));
@@ -1276,18 +1287,19 @@ TEST(LAAccuracy_ReturnMap)
     ASSERT_TRUE(bounded.Evaluate(dc, limit, {}, true).m_Verdict == Verdict::Budget);
 
     // An escaping parameter fits the two-step enclosure only at the
-    // origin. The walk must return to scalar steps and stop before z4.
-    Point one;
-    mpz_setbit(one.m_X, bits);
-    const ScalarOracle scalar{one, bits, precision};
-    ASSERT_EQ(scalar.Evaluate(offset, limit, noDeadline).m_Prefix, 3u);
-    ASSERT_TRUE(scalar.Evaluate(offset, 3, noDeadline).m_Verdict == Verdict::Capped);
+    // origin. Near 3/4 the walk returns to scalar steps and rejects z3.
+    Point center;
+    mpz_setbit(center.m_X, bits - 1);
+    mpz_setbit(center.m_X, bits - 2);
+    const ScalarOracle scalar{center, bits, precision};
+    ASSERT_EQ(scalar.Evaluate(offset, limit, noDeadline).m_Prefix, 2u);
+    ASSERT_TRUE(scalar.Evaluate(offset, 2, noDeadline).m_Verdict == Verdict::Capped);
     ASSERT_TRUE(scalar.Evaluate(offset, limit, {}).m_Verdict == Verdict::Budget);
-    const ReturnMap escaping{one, bits, precision, 2, 2, Upper::Power(-4), Upper::Power(-10)};
+    const ReturnMap escaping{center, bits, precision, 2, 2, Upper::Power(-4), Upper::Power(-10)};
     const auto escape = escaping.Evaluate(dc, limit, noDeadline, true);
     ASSERT_TRUE(escape.m_Verdict == Verdict::Escaped);
     ASSERT_EQ(escape.m_Blocks, 1u);
-    ASSERT_EQ(escape.m_Prefix, 3u);
+    ASSERT_EQ(escape.m_Prefix, 2u);
     ASSERT_EQ(escape.m_Prefix, escaping.Evaluate(dc, limit, noDeadline, false).m_Prefix);
 }
 
@@ -2752,7 +2764,7 @@ struct Vector {
                same(m_Y.d.tail, v.m_Y.d.tail);
     }
     Scalar
-    NormSquared() const
+    norm_squared() const
     {
         return {2 * m_Exponent, m_X * m_X + m_Y * m_Y};
     }
@@ -2834,7 +2846,7 @@ template <class Mantissa> struct Transform {
 };
 
 // In the paired case only the short AT loop has device-only arithmetic.
-// Preserve its pre-step bailout and division of the iteration budget.
+// Check the transformed input and decoded physical endpoint separately.
 void
 Initialize(const Transform<PairWord> &at, uint32_t limit, Vector dc, uint32_t &count, Vector &delta)
 {
@@ -2849,16 +2861,22 @@ Initialize(const Transform<PairWord> &at, uint32_t limit, Vector dc, uint32_t &c
     FractalShark::LAv3::AtCycle<uint32_t, Vector> cycle;
     uint32_t i = 0;
     while (i < steps) {
-        auto norm = z.NormSquared();
+        auto norm = z.norm_squared();
         norm.Reduce();
         if (norm.compareToBothPositiveReduced(Scalar{data.SqrEscapeRadius}) > 0)
             break;
-        z = z * z + c;
+        const auto candidate = z * z + c;
+        auto physical = candidate * Vector{data.InvZCoeff};
+        physical.Reduce();
+        auto squared = physical.norm_squared();
+        squared.Reduce();
+        if (!WithinPixelBailout(squared))
+            break;
+        z = candidate;
+        delta = physical;
         ++i;
         i += cycle.SkipReturns(i, steps, z);
     }
-    delta = z * Vector{data.InvZCoeff};
-    delta.Reduce();
     count = i * data.StepLength;
 }
 

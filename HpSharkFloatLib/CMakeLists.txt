@@ -36,6 +36,7 @@ target_sources(HpSharkFloatLib PRIVATE
     ../FractalSharkPlatform/Common/VectorInstantiations.inc
     Logging.cpp
     OrbitDevice.h
+    PixelEscape.h
     OrbitRecurrence_cu.h
     DirectConvolutionSession.h
     DirectConvolutionSession_cu.h

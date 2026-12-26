@@ -44,7 +44,7 @@ open ReturnMap
 #guard (search ⟨32⟩ ⟨-1, 0⟩ 8 0 ⟨0, 0⟩).candidate == some (2, .nearReturn)
 #guard (search ⟨32⟩ ⟨-1, 0⟩ 1 0 ⟨0, 0⟩).candidate.isNone
 #guard (Trail.prepare ⟨32⟩ ⟨-1, 0⟩ 1).check 0 0 0 |>.isSome
-#guard (Trail.prepare ⟨32⟩ ⟨1, 0⟩ 2).check 0 0 0 true |>.isSome
+#guard (Trail.prepare ⟨32⟩ ⟨5/4, 0⟩ 1).check 0 0 0 true |>.isSome
 #guard (Trail.prepare ⟨32⟩ ⟨6, 0⟩ 2).check 0 0 0 true |>.isNone
 #guard (roundedResidual ⟨3, 3⟩ ⟨⟨1, 1⟩, ⟨0, 0⟩⟩).isNone
 
@@ -56,17 +56,17 @@ open ReturnMap
 #print axioms periodic_screen_summary_sound
 
 -- All three parameters use the same four reference phases. The left pixel
--- survives the cap while the center and right pixels escape on the last update.
+-- survives. At equality the enclosure straddles the boundary. The right pixel escapes.
 private def mixedReference : Trail := Trail.reference ⟨64⟩ ⟨1, 0⟩ 15
 private def checkedCount (x : ℚ) : Option ℕ :=
-  (mixedReference.margins ⟨⟨x, x⟩, ⟨0, 0⟩⟩ 4 4).checked.map (·.count)
+  (mixedReference.margins ⟨⟨x, x⟩, ⟨0, 0⟩⟩ 2 2).checked.map (·.count)
 
 #guard mixedReference.length == 4
-#guard checkedCount (4 / 5) == some 4
-#guard checkedCount 1 == some 3
-#guard checkedCount (6 / 5) == some 3
-#guard ((Trail.reference ⟨64⟩ ⟨16, 0⟩ 0).margins ⟨⟨16, 16⟩, ⟨0, 0⟩⟩ 1 1).checked.isNone
-#guard (mixedReference.margins ⟨⟨1, 1⟩, ⟨0, 0⟩⟩ 4 3).checked.isNone
+#guard checkedCount (4 / 5) == some 2
+#guard (checkedCount 1).isNone
+#guard checkedCount (6 / 5) == some 1
+#guard ((Trail.reference ⟨64⟩ ⟨2, 0⟩ 0).margins ⟨⟨19/10, 21/10⟩, ⟨0, 0⟩⟩ 1 1).checked.isNone
+#guard (mixedReference.margins ⟨⟨1, 1⟩, ⟨0, 0⟩⟩ 2 1).checked.isNone
 
 #print axioms Trail.margins_sound
 #print axioms Agreement.rounded_eq_exact
@@ -133,23 +133,23 @@ namespace OrbitAmplification
 
 private def testGrid : Grid := ⟨64⟩
 
--- A one-update cap accepts exactly the half-unit state budget at growth
+-- A one-update cap accepts exactly the 2^(-10) state budget at growth
 -- zero. A second update requires a smaller local residual.
 #guard calibrate testGrid (trace testGrid ⟨0,0⟩ 1) == some 0
 #guard calibrate testGrid (trace testGrid ⟨0,0⟩ 2) == some 1
 
--- The exact states 1, 2, 5, 26 hit bailout on the fourth attempted
--- update. Stopping at three records cap exhaustion instead.
-#guard (trace testGrid ⟨1,0⟩ 3).finish == .cap
+-- The exact states 1, 2 hit bailout on the second attempted
+-- update. A nonzero interval around 2 requires one more step for certification.
+#guard (trace testGrid ⟨1,0⟩ 1).finish == .cap
 #guard (trace testGrid ⟨1,0⟩ 4).finish == .escaped
-#guard (trace testGrid ⟨1,0⟩ 32).profile.magnitudes.size == 4
+#guard (trace testGrid ⟨1,0⟩ 32).profile.magnitudes.size == 3
 #guard (calibrate testGrid (trace testGrid ⟨1,0⟩ 4)).isSome
 
 -- An uncertain reference cannot supply a recommendation.
 #guard (trace ⟨3⟩ ⟨1,0⟩ 4).finish == .referenceUncertain
 #guard (calibrate ⟨3⟩ (trace ⟨3⟩ ⟨1,0⟩ 4)).isNone
 
-example : Good (some (16 : ℂ)) := ⟨16, rfl, by norm_num [radius]⟩
+example : ¬ Good (some (2 : ℂ)) := by norm_num [Good, radius]
 
 #print axioms quarter_round
 #print axioms format_residual

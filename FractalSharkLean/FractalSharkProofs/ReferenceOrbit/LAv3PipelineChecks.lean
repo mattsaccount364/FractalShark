@@ -17,16 +17,16 @@ open FastTail ScalarRebase
 
 -- Nonzero displacement in the last admissible delta bin. A two-bit
 -- gap is deliberately left on the original path.
-example : Screen (-1) (1/8) 0 := by
-  refine ⟨?_,by decide,.inr ⟨-3,?_,by decide⟩⟩ <;>
+example : Screen (-1/2) (1/16) (-1) := by
+  refine ⟨?_,by decide,.inr ⟨-4,?_,by decide⟩⟩ <;>
     norm_num [Bin,LAv2Handoff.chebyshev]
 
-example : ¬ Screen (-1) (1/4) 0 := by
+example : ¬ Screen (-1/2) (1/8) (-1) := by
   intro h
   rcases h.2.2 with zero | ⟨e,he,gap⟩
   · norm_num at zero
   · have hi := zpow_le_zpow_right₀ (by norm_num : (1:ℝ) ≤ 2)
-      (show e+1 ≤ -2 by omega)
+      (show e+1 ≤ -3 by omega)
     have ht := he.2.trans_le hi
     norm_num [LAv2Handoff.chebyshev] at ht
 
@@ -39,18 +39,18 @@ example : saves 2697750 1273910 8 64 ∧ saves 62699979 59149006 8 64 ∧
 
 example : 2697750*8/64+1 = 337219 ∧ 4000000*8/12+1 = 2666667 := by decide +kernel
 
--- The first component has a frexp mantissa, so its stored exponent 3
--- denotes bin 2. The same field with a reduced mantissa is too large.
+-- The first component has a frexp mantissa, so its stored exponent 0
+-- denotes bin -1. The same field with a reduced mantissa is too large.
 open ScalarScreen in
 example :
-    let z : Pair := ⟨⟨3,126⟩,⟨-120,127⟩⟩
-    let d : Pair := ⟨⟨-1,127⟩,⟨-120,127⟩⟩
+    let z : Pair := ⟨⟨0,126⟩,⟨-120,127⟩⟩
+    let d : Pair := ⟨⟨-4,127⟩,⟨-120,127⟩⟩
     accept .binary32 z d 0 2 = true ∧
     accept .binary32 z d 0 1 = false ∧
-    accept .binary32 {z with x := ⟨3,127⟩} d 0 2 = false ∧
+    accept .binary32 {z with x := ⟨0,127⟩} d 0 2 = false ∧
     accept .binary32 z {d with y := ⟨-120,0⟩} 0 2 = false ∧
     accept .binary32 z {d with x := ⟨0,127⟩} 0 2 = false ∧
-    accept .binary64 ⟨⟨3,1022⟩,⟨-120,1023⟩⟩ ⟨⟨-1,1023⟩,⟨-120,1023⟩⟩ 0 2 = true := by
+    accept .binary64 ⟨⟨0,1022⟩,⟨-120,1023⟩⟩ ⟨⟨-4,1023⟩,⟨-120,1023⟩⟩ 0 2 = true := by
   decide +kernel
 
 -- Freeze the HDR32 break-even prices on the four observed prefixes.

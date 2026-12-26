@@ -147,8 +147,8 @@ bound at every return. Expanding orbits need separate checks.
 The theorem \code{at\_count\_agrees} takes the existing AT initialization
 margins and error bound, a certified row walk and a scalar tail.
 The tail compares the measured squared magnitude, including measurement
-and reconstruction uncertainty, to $256$. A lower bound above $256$
-certifies escape. An upper bound at most $256$ permits the next commit
+and reconstruction uncertainty, to $4$. A lower bound of at least $4$
+certifies escape. An upper bound strictly below $4$ permits the next commit
 with the scalar rebase error carried forward. The intermediate row
 margins rule out skipped escapes. The resulting count and escape flag
 agree with direct iteration at the same target and cap.

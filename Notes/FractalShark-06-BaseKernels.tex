@@ -18,9 +18,10 @@ share it. The entry points appear in \cref{sec:kernel-list}.
 
 Each CUDA thread constructs $c$ from its grid indices
 (\cref{sec:mapping}), initializes $x=y=0$ and an integer counter to zero,
-and tests whether another update is permitted. A successful loop body
-advances the old pair by one or more updates and increases the counter
-by the corresponding amount. On exit the thread stores the counter in
+and starts an update whenever the budget permits. For unit steps the
+thread tests the new pair before increasing the counter. The batched
+variants instead credit the entire group (\cref{sec:chunking}).
+On exit the thread stores the counter in
 the iteration buffer. The type \code{IterType} selects its width,
 typically \code{uint32\_t} or \code{uint64\_t}. Its width is independent
 of the precision used to compute the orbit.
@@ -31,16 +32,12 @@ would give $2(-1/2)(1)+1/4=-3/4$ for the imaginary component.
 Even exact scalar arithmetic would then follow the wrong orbit.
 
 \paragraph{Equality at the bailout.}
-Let $s$ denote the squared norm as evaluated by the particular kernel.
-The native single- and double-precision loops, the two-component loops,
-and the HDR loop continue while $s<4$ and the counter allows more work.
-The four-component kernels continue while $s\le4$ under the same budget
-constraint. For unit steps, exactly represented $c=1$, and a budget of
-at least three, the states are $0,1,2,5$. The first group stops at count
-two, the second at count three. At $c=-2$, one group stops after the
-first update while the other can exhaust the budget on the bounded
-orbit $0,-2,2,2,\ldots$. Only the strict mathematical escape implication
-in \eqref{eq:strict-escape} justifies exclusion from the set.
+The CPU direct loops and the CUDA helper \code{DirectCount} with
+unit steps implement \eqref{eq:pixel-bailout}. In particular,
+$c=-2$ returns zero because its first candidate lies on the
+boundary. An exterior candidate such as $c=17$ also returns zero.
+The same decisions follow in a scalar perturbation
+tail if its reconstructed norms fall on the same side of each test.
 
 \subsection{Kernel variants}
 
@@ -78,12 +75,12 @@ Bailey~\cite{Hida2001QD}. The implementations are modified in
   & ${\sim}48$
   & \code{dblflt} (\cref{subsec:ep-dblflt}), a float-float expansion
     ($a_\mathrm{hi}+a_\mathrm{lo}$).
-    Leading-component escape test for speed. \\[4pt]
+    Both components enter the comparison. \\[4pt]
 \label{sec:mandel-2x-double}%
 \code{mandel\_2x\_double}
   & ${\sim}104$
   & \code{dbldbl} (\cref{subsec:ep-higher-prec}), a double-double expansion.
-    Leading-component escape test for speed. \\[4pt]
+    Both components enter the comparison. \\[4pt]
 \label{sec:mandel-4x-float}%
 \code{mandel\_4x\_float}
   & ${\sim}96$
@@ -129,27 +126,22 @@ has a different finite-precision contract even though the underlying real-arithm
 formula is the same. Fused multiply-add rounds a product-plus-sum once, rather than
 rounding the product and sum separately.
 
-\paragraph{Leading-component escape test.}
-The two-limb expansion kernels (\code{mandel\_2x\_float},
-\code{mandel\_2x\_double}) compare only the leading component
-of each square. Denoting that field by $\mathrm{head}$ gives the test
-\[
-  zrsqr.\mathrm{head} + zisqr.\mathrm{head} < 4.
-\]
-The field is named \code{head} for \code{dblflt} and \code{y} for
-\code{dbldbl}. For a leading sum $s_h$ and combined tails $s_l$, the exact sum of
-the stored expansions is $s_h+s_l$. When $|s_h-4|>|s_l|$, adding the
-tails cannot change the side of the threshold, assuming an exact
-leading sum. At $s_h=4$ a negative tail can change the decision.
-Rounding of the leading addition introduces a further uncertainty.
+\paragraph{Expansion and HDR comparisons.}
+A rounded leading term of 4 can hide a negative trailing term.
+A normalized two-component norm with head 4 therefore passes
+only for a strictly negative tail. The four-component kernels compare the
+whole expansion with $(4,0,0,0)$. The HDR kernel reduces the norm
+and compares the positive exponents and mantissas in order
+(\cref{sec:hdr-float}). A zero mantissa represents zero even if
+an earlier operation left a stale exponent. Nonfinite components
+invalidate the measurement.
 
-\paragraph{HDR normalization and reduced comparator.}
-The \code{mandel\_hdr\_float} kernel calls \code{HdrReduce()} on intermediate
-values so that norms and comparisons operate on normalized representations.
-Escape is tested via:
-\begin{lstlisting}
-while (zsq_sum.compareToBothPositiveReduced(Four) < 0)
-\end{lstlisting}
-The comparison first orders positive values by exponent. Reduction
-ensures that the exponent encodes the leading binary position
-(\cref{sec:hdr-float}).
+\paragraph{Checked unit steps.}
+In Lean, \code{DirectEscape.analytic\_test} relates the analytic
+radius 2 to \eqref{eq:pixel-bailout}. At each attempt let $e$
+bound the absolute error of $s$ against the exact squared magnitude.
+Either $s+e<4$ certifies continuation or $s-e\ge4$ certifies
+termination. Induction in \code{DirectEscape.unit\_correct} then
+gives the direct count and escape flag for the whole remaining
+budget. The proof requires finite measurements and bounds for the
+actual operation order. A bound that straddles 4 is inconclusive.

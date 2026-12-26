@@ -56,12 +56,12 @@ theorem row (ref dc d evaluated stored : ℂ) (rs : List ℂ) :
 
 -- A completely exact evaluation of stored coefficients can still
 -- change an escape decision. An arbitrarily small positive input
--- square can cross the inclusive radius-16 boundary.
-theorem crossing (d : ℝ) (nonzero : d ≠ 0) :
-    (16:ℝ)^2 ≤ 256 ∧ 256 < (16+d^2)^2 := by
-  constructor
-  · norm_num
-  · nlinarith [sq_pos_of_ne_zero nonzero,sq_nonneg (d^2)]
+-- square can turn an inside estimate into a boundary hit.
+theorem crossing (d : ℝ) (nonzero : d ≠ 0) (small : |d| ≤ 1) :
+    (2-d^2)^2 < 4 ∧ 4 ≤ (2-d^2+d^2)^2 := by
+  have h := pow_le_pow_left₀ (abs_nonneg _) small 2
+  rw [sq_abs] at h
+  exact ⟨by nlinarith [sq_pos_of_ne_zero nonzero], by ring_nf; norm_num⟩
 
 -- Two displaced states follow the same c. Error amplification across
 -- the remaining scalar suffix is a product of secants, not 2^length.

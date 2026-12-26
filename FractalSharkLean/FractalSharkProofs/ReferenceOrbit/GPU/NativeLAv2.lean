@@ -47,8 +47,8 @@ theorem native_shift :
 theorem native_zero_offset_counts :
     ((ScalarRebase.direct (nativeMap endpointNarrow).intercept 27 0).1,
       (ScalarRebase.direct (nativeMap endpointNarrow).intercept 27 0).2.isSome) = (27, false) ∧
-    ((ScalarRebase.direct (nativeMap endpointWide).intercept 27 0).1,
-      (ScalarRebase.direct (nativeMap endpointWide).intercept 27 0).2.isSome) = (26, true) :=
+    ((ScalarRebase.direct (nativeMap endpointWide).intercept 25 0).1,
+      (ScalarRebase.direct (nativeMap endpointWide).intercept 25 0).2.isSome) = (24, true) :=
   zero_offset_counts
 
 noncomputable def minNormal32 : ℝ := pow2 (-126)
@@ -136,10 +136,10 @@ theorem scalar_rebase_squares_on_grid :
 /-- The same exact scalar fixture parameter lies on the binary64 grid.
     At one, the binary32 grid rounds its imaginary component down to one. -/
 theorem scalar_parameter_rounding :
-    roundGrid boundaryParameter.y (grid 23) = narrowParameter.y ∧
-    roundGrid boundaryParameter.y (grid 52) = boundaryParameter.y := by decide +kernel
+    roundGrid imaginaryParameter.y (grid 23) = narrowParameter.y ∧
+    roundGrid imaginaryParameter.y (grid 52) = imaginaryParameter.y := by decide +kernel
 
-private theorem imaginary_orbit_safe (n : ℕ) : Complex.normSq (orbit Complex.I n) ≤ 256 := by
+private theorem imaginary_orbit_safe (n : ℕ) : Complex.normSq (orbit Complex.I n) < 4 := by
   have states (k : ℕ) :
       orbit Complex.I k = 0 ∨ orbit Complex.I k = Complex.I ∨
       orbit Complex.I k = -1 + Complex.I ∨ orbit Complex.I k = -Complex.I := by
@@ -176,14 +176,14 @@ theorem scalar_narrow_caps (fuel start : ℕ) :
   induction fuel generalizing start with
   | zero => simp [ScalarRebase.direct]
   | succ fuel ih =>
-    rw [ScalarRebase.direct, ite_eq_right (not_lt_of_ge (imaginary_orbit_safe (start + 1))), ih]
+    rw [ScalarRebase.direct, ite_eq_right (not_le_of_gt (imaginary_orbit_safe (start + 1))), ih]
     congr 1
     omega
 
 theorem scalar_only_counts :
-    (ScalarRebase.direct narrowParameter.value 24 0).1 = 24 ∧
-    (ScalarRebase.direct boundaryParameter.value 24 0).1 = 23 :=
-  ⟨congrArg Prod.fst (scalar_narrow_caps 24 0), congrArg Prod.fst boundary_exact_count⟩
+    (ScalarRebase.direct narrowParameter.value 23 0).1 = 23 ∧
+    (ScalarRebase.direct imaginaryParameter.value 23 0).1 = 22 :=
+  ⟨congrArg Prod.fst (scalar_narrow_caps 23 0), congrArg Prod.fst imaginary_exact_count⟩
 
 /-- A shared strict guard is stable if both measurements have enough margin.
     Use the corresponding reversed comparison for inclusive continuation. -/
@@ -210,9 +210,9 @@ theorem escaped_channel_eq (cap count : ℕ) (palette : ℕ → ℕ) (h : count 
 
 /-- In the modeled fixture, a palette with a nonblack channel at the wide
     escape count exposes the difference from the capped narrow orbit. -/
-theorem native_channel_mismatch (palette : ℕ → ℕ) (h : palette 26 ≠ 0) :
+theorem native_channel_mismatch (palette : ℕ → ℕ) (h : palette 24 ≠ 0) :
     channel 27 (ScalarRebase.direct (nativeMap endpointNarrow).intercept 27 0).1 palette = 0 ∧
-    channel 27 (ScalarRebase.direct (nativeMap endpointWide).intercept 27 0).1 palette ≠ 0 := by
+    channel 27 (ScalarRebase.direct (nativeMap endpointWide).intercept 25 0).1 palette ≠ 0 := by
   rw [congrArg Prod.fst native_zero_offset_counts.1, congrArg Prod.fst native_zero_offset_counts.2]
   exact ⟨capped_channel_black _ _ _ le_rfl, by simpa [channel] using h⟩
 

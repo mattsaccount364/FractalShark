@@ -42,10 +42,10 @@ x_n^2 + y_n^2 > 4 \quad\Rightarrow\quad \text{escaped.}
 \end{equation}
 
 The strict inequality is the mathematical escape guarantee. Equality alone is
-insufficient: $c=-2$ generates $0,-2,2,2,\ldots$, a bounded orbit. Rendering kernels
-can use a different comparison or a larger bailout for numerical and counting
-conventions; those choices must be distinguished from the theorem. Reaching an
-iteration limit without escape does not in general prove membership in the set.
+insufficient because $c=-2$ generates $0,-2,2,2,\ldots$, a bounded orbit.
+The scalar renderer credits candidates according to \eqref{eq:pixel-bailout}.
+Reaching an iteration limit without escape does not in general prove
+membership in the set.
 
 \paragraph{Reusing intermediate results.}
 Let $s_x=x_n^2$ and $s_y=y_n^2$, stored as \code{zrsqr} and

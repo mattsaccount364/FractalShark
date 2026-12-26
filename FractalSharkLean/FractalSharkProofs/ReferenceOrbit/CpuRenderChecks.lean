@@ -13,11 +13,11 @@ namespace FractalSharkProofs.ReferenceOrbit
 
 open RenderTrace
 
-example : (match check ⟨16, 0⟩ 1 [⟨⟨16, 0⟩, some 256, false⟩] with
+example : (match check ⟨1, 0⟩ 1 [⟨⟨1, 0⟩, some 1, false⟩] with
   | .ok out => out.count == 1 && !out.escaped && out.stateError == 0
   | .error _ => false) = true := by decide +kernel
 
-example : (match check ⟨17, 0⟩ 1 [⟨⟨17, 0⟩, some 289, true⟩] with
+example : (match check ⟨2, 0⟩ 1 [⟨⟨2, 0⟩, some 4, true⟩] with
   | .ok out => out.count == 0 && out.escaped
   | .error _ => false) = true := by decide +kernel
 
@@ -26,7 +26,7 @@ example : (match check ⟨17, 0⟩ 2 [⟨⟨17, 0⟩, none, false⟩, ⟨Point.z
   | .error (.inconclusive 0) => true
   | _ => false) = true := by decide +kernel
 
-example : (match check ⟨16, 0⟩ 1 [⟨⟨16, 0⟩, some 256, true⟩] with
+example : (match check ⟨2, 0⟩ 1 [⟨⟨2, 0⟩, some 4, false⟩] with
   | .error (.invalid 0) => true
   | _ => false) = true := by decide
 

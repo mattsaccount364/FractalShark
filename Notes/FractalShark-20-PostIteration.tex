@@ -142,7 +142,8 @@ instead move a value just below an integer up to that integer.
 Let $N$ be the requested iteration limit, $M$ the value of
 \code{maxPossibleIterations}, $r$ the nonnegative rotation,
 $a$ the auxiliary depth (0 through 16), and $L$ the palette length.
-A sample with $n\ge N$ remains black. For $n<N$ the shared kernel
+A sample with $n\ge N$ remains black, including any overshoot
+from a complete direct batch (\cref{sec:chunking}). For $n<N$ the shared kernel
 computes
 \begin{align*}
  n_r&=\min(n+r,M-1),&

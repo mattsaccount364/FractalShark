@@ -65,7 +65,7 @@ def Trail.trapRadius (t : Trail) : ℚ := 1 / (2 * t.last.aNorm)
 
 def Trail.traps (t : Trail) (error : ℚ) (b : Region) : Bool :=
   let r := t.trapRadius
-  decide (0 ≤ r ∧ r ≤ 16 ∧ t.tileTerm b + t.last.aNorm * r ^ 2 + error ≤ r)
+  decide (0 ≤ r ∧ r < 2 ∧ t.tileTerm b + t.last.aNorm * r ^ 2 + error ≤ r)
 
 theorem Trail.traps_sound (t : Trail) {shell b : Region} {c : Parameter} (hc : b.Contains c)
     (hcShell : shell.Contains c) {eta error : ℚ} {z : ℕ → Option ℂ}
@@ -75,7 +75,7 @@ theorem Trail.traps_sound (t : Trail) {shell b : Region} {c : Parameter} (hc : b
   have ht := of_decide_eq_true htrap
   let r := t.trapRadius
   have hr : (0 : ℝ) ≤ r := by exact_mod_cast ht.1
-  have hR : (r : ℝ) ≤ radius := by unfold radius; exact_mod_cast ht.2.1
+  have hR : (r : ℝ) < radius := by unfold radius; exact_mod_cast ht.2.1
   let offset := c.value - t.anchor.value
   have hd : ‖offset‖ ≤ (shell.distance t.grid t.anchor : ℝ) := shell.distance_bound hcShell _ _
   have hs : Step z (t.anchor.value + offset) eta := by
@@ -83,7 +83,7 @@ theorem Trail.traps_sound (t : Trail) {shell b : Region} {c : Parameter} (hc : b
   have closed (n : ℕ) (initial : ℂ) (hi : z n = some initial) (hinit : ‖initial‖ ≤ (r : ℝ)) :
       (∀ i, 0 < i → i < t.length → Good (z (n + i))) ∧
       ∃ v, z (n + t.length) = some v ∧ ‖v‖ ≤ (r : ℝ) := by
-    obtain ⟨hprefix, v, hv, he, _⟩ := t.check_sound checked hi (hinit.trans hR) hinit hd hs
+    obtain ⟨hprefix, v, hv, he, _⟩ := t.check_sound checked hi (hinit.trans_lt hR) hinit hd hs
     refine ⟨hprefix, v, hv, ?_⟩
     have ha := mul_le_mul t.last.a_bound (pow_le_pow_left₀ (norm_nonneg _) hinit 2)
       (by positivity) ((norm_nonneg _).trans t.last.a_bound)
@@ -114,7 +114,7 @@ theorem Trail.traps_sound (t : Trail) {shell b : Region} {c : Parameter} (hc : b
   by_cases h0 : (n + 1) % t.length = 0
   · rw [h0, Nat.add_zero] at heq
     rw [← heq]
-    exact ⟨v, hv, hvr.trans hR⟩
+    exact ⟨v, hv, hvr.trans_lt hR⟩
   · rw [← heq]
     exact (closed _ v hv hvr).1 _ (Nat.pos_of_ne_zero h0) hmod
 
@@ -130,7 +130,7 @@ def Trail.safeAdvances (t : Trail) (d eta : ℚ) : ℕ → ℚ → ℕ
 theorem Trail.safeAdvances_sound (t : Trail) {d eta : ℚ} {z : ℕ → Option ℂ} {offset : ℂ}
     (step : Step z (t.anchor.value + offset) eta) (hd : ‖offset‖ ≤ (d : ℝ))
     (fuel : ℕ) {r : ℚ} {n : ℕ} {initial : ℂ} (hstart : z n = some initial)
-    (hsafe : ‖initial‖ ≤ radius) (hr : ‖initial‖ ≤ (r : ℝ)) :
+    (hsafe : ‖initial‖ < radius) (hr : ‖initial‖ ≤ (r : ℝ)) :
     ∀ i ≤ t.safeAdvances d eta fuel r, Good (z (n + i)) := by
   induction fuel generalizing r n initial with
   | zero =>
@@ -174,38 +174,13 @@ theorem count_some {z : ℕ → Option ℂ} {c : ℂ} {eta : ℚ}
   Option.isSome_iff_exists.mp (no_overflow z cap ⟨0, hzero, by norm_num [radius]⟩
     (fun j ⟨w, hw, hs⟩ => by obtain ⟨v, hv, _⟩ := step j w hw hs; simp [hv]))
 
-/-- Once the original orbit reaches radius three, a parameter plus step error
-    of at most two forces growth by a factor of two until bailout. -/
-theorem radial_deadline {z : ℕ → Option ℂ} {c w : ℂ} {eta : ℚ} {n : ℕ}
-    (step : Step z c eta) (hsize : ‖c‖ + eta ≤ 2) (hn : 0 < n)
-    (hw : z n = some w) (hr : 3 ≤ ‖w‖) :
-    ∃ j < n + 3, ¬ Good (z (j + 1)) := by
-  by_contra! h
-  have grow (j : ℕ) (u : ℂ) (hu : z (n+j) = some u) (ha : 3 ≤ ‖u‖) (hj : j < 3) :
-      ∃ v, z (n+j+1) = some v ∧ 2 * ‖u‖ ≤ ‖v‖ := by
-    have hs : ‖u‖ ≤ radius := by
-      cases hidx : n+j with
-      | zero => omega
-      | succ k =>
-        obtain ⟨v, hv, hvr⟩ := h k (by omega)
-        rw [hidx] at hu
-        simpa [Option.some.inj (hu.symm.trans hv)] using hvr
-    obtain ⟨v, hv, he⟩ := step (n+j) u hu hs
-    refine ⟨v, hv, ?_⟩
-    have ha' : 2 * ‖u‖ + 2 ≤ ‖u‖ ^ 2 := by nlinarith only [ha, mul_nonneg (sub_nonneg.mpr ha) (norm_nonneg u)]
-    have hs' := norm_sub_le (u ^ 2 + c) c
-    rw [add_sub_cancel_right, Complex.norm_pow] at hs'
-    have hs'' := norm_add_le v ((u ^ 2 + c) - v)
-    rw [show v + (u ^ 2 + c - v) = u ^ 2 + c by ring, norm_sub_rev] at hs''
-    linarith only [ha', hs', hs'', hsize, he]
-  obtain ⟨v, hv, hvr⟩ := grow 0 w (by simpa using hw) hr (by decide)
-  obtain ⟨x, hx, hxr⟩ := grow 1 v (by simpa using hv) (by linarith) (by decide)
-  obtain ⟨y, hy, hyr⟩ := grow 2 x (by simpa using hx) (by linarith) (by decide)
-  obtain ⟨q, hq, hqr⟩ := h (n+2) (by omega)
-  have he : y = q := Option.some.inj (hy.symm.trans hq)
-  rw [← he] at hqr
-  norm_num [radius] at hqr
-  linarith
+/-- A certified exterior endpoint already gives a bad candidate. -/
+theorem radial_deadline {z : ℕ → Option ℂ} {w : ℂ} {n : ℕ}
+    (hn : 0 < n) (hw : z n = some w) (hr : 2 ≤ ‖w‖) :
+    ∃ j < n, ¬ Good (z (j + 1)) := by
+  refine ⟨n-1, by omega, ?_⟩
+  rw [Nat.sub_add_cancel hn, hw]
+  simpa [Good, radius] using hr
 
 theorem Step.weaken {z : ℕ → Option ℂ} {c : ℂ} {eta larger : ℚ}
     (h : Step z c eta) (hη : eta ≤ larger) : Step z c larger := by
@@ -240,8 +215,8 @@ def assess (trail : Trail) (shell : Region) (eta : ℚ) (passes : ℕ)
   let d := shell.distance trail.grid trail.anchor
   let known := trail.safeAdvances d eta passes 0
   let trapError := if checkTrap then trail.check trail.trapRadius d eta else none
-  let deadline := if checkEscape && shell.magnitude + eta ≤ 2 then
-    (trail.check 0 d eta true).map (fun _ => trail.length + 2) else none
+  let deadline := if checkEscape then
+    (trail.check 0 d eta true).map (fun _ => trail.length - 1) else none
   refine ⟨trail, shell, eta, known, trapError, deadline, ?_⟩
   intro c hc z hz step
   let offset := c.value - trail.anchor.value
@@ -262,22 +237,12 @@ def assess (trail : Trail) (shell : Region) (eta : ℚ) (passes : ℕ)
   · intro hi hhi
     dsimp [deadline] at hhi
     split at hhi
-    · rename_i he
-      cases hcheck : trail.check 0 d eta true with
+    · cases hcheck : trail.check 0 d eta true with
       | none => simp [hcheck] at hhi
       | some error =>
-        have he' : shell.magnitude + eta ≤ 2 := by simp at he; exact he.2
-        have hm : ‖c.value‖ ≤ (shell.magnitude : ℝ) := by
-          apply (Complex.norm_le_abs_re_add_abs_im _).trans
-          change norm1 c.value ≤ _
-          rw [← Parameter.magnitude_eq]
-          exact_mod_cast shell.magnitude_le hc
-        have hsum : ‖c.value‖ + (eta : ℝ) ≤ 2 := by
-          have H : (shell.magnitude : ℝ) + eta ≤ 2 := by exact_mod_cast he'
-          linarith only [H, hm]
         have ⟨_, w, hw, _, hwr⟩ := trail.check_sound hcheck hz (by norm_num [radius])
           (by norm_num : ‖(0 : ℂ)‖ ≤ ((0 : ℚ) : ℝ)) hd hs
-        obtain ⟨j, hj, hbad⟩ := radial_deadline (n := trail.length) (w := w) step hsum
+        obtain ⟨j, hj, hbad⟩ := radial_deadline (z := z) (n := trail.length) (w := w)
           (Nat.zero_lt_succ _) (by simpa using hw) (by simpa using hwr)
         simp [hcheck] at hhi
         exact ⟨j, by omega, hbad⟩
@@ -341,7 +306,7 @@ def search (g : Grid) (anchor : Parameter) : ℕ → ℕ → Parameter → Searc
     let n := index + 1
     let size := normSq next
     if size ≤ 1 / (2 : ℚ)^64 then ⟨n, some (n, .nearReturn)⟩
-    else if 16 ≤ size then ⟨n, some (n, .exterior)⟩
+    else if 4 ≤ size then ⟨n, some (n, .exterior)⟩
     else search g anchor fuel n next
 
 def approximateZero (t : Trail) : Parameter :=

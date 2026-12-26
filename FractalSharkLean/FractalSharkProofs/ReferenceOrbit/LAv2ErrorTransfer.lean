@@ -341,7 +341,7 @@ def StepMargin (step : Transition table anchor offset limit s t) (budget : ℝ) 
   | .skipStage .. | .fallback .. => True
   | .accepted row _ .. =>
     ∀ k, 1 ≤ k → k ≤ row.length →
-      ‖idealValue (spanSample p s.state.cursor) s.state.delta offset k‖ + budget ≤ 16
+      ‖idealValue (spanSample p s.state.cursor) s.state.delta offset k‖ + budget < 2
 
 def Margins (budget : ℝ) :
     {u v : Location table} → Trace table anchor offset limit u v → Prop

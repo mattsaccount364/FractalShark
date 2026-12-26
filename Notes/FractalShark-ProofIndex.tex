@@ -461,8 +461,9 @@ executable entry points.
   \code{repair}, \code{shorten}, \code{fourthVsThird}, \code{score} and \code{priced}.
 \item[Independent pixel checks.]
   \code{GPU.Research.PixelWitness} checks \code{squareRaster}, \code{normBounds},
-  \code{gridStep}, \code{inflate}, \code{earliest}, \code{legacy}, \code{commonError}
-  and \code{rebase}.
+  \code{gridStep}, \code{inflate}, \code{earliest}, \code{boundary}, \code{commonError}
+  and \code{rebase}. Given valid error disks, strict upper bounds before the
+  reported index and a closed lower bound there certify the first rejection.
 \item[Guarded coefficient packing.]
   \code{GPU.Packing} checks \code{second\_fold\_fits} and \code{scaled\_wide\_eq}.
   \code{GPU.Research.Packing} checks \code{selected}, \code{admissible\_limit},
@@ -813,6 +814,7 @@ executable entry points.
   \code{LAv2Displacement.\allowbreak screenShift\_\allowbreak error},
   \code{LAv2Displacement.\allowbreak signed\_\allowbreak step},
   \code{LAv2DisplacementFixture.\allowbreak boundary\_\allowbreak candidate\_\allowbreak rounding},
+  \code{LAv2DisplacementFixture.\allowbreak imaginary\_\allowbreak exact\_\allowbreak count},
   \code{LAv2DisplacementFixture.\allowbreak boundary\_\allowbreak counts},
   \code{LAv2DisplacementFixture.\allowbreak boundary\_\allowbreak exact\_\allowbreak count},
   \code{LAv2DisplacementFixture.\allowbreak boundary\_\allowbreak measurements},
@@ -1707,6 +1709,26 @@ executable entry points.
   and \code{BasinFrame.raster}.
   Module \code{IterationChecks} audits these connections.
 
+\item[Escape decisions and complete batches.]
+  \Cref{sec:mandel-base-kernels,sec:chunking,subsec:pixel-route-coverage}.
+  Module \code{DirectEscape} proves \code{unit\_correct},
+  \code{analytic\_test}, \code{explicit\_credit}, \code{group\_bounds},
+  \code{stored}, \code{rounded\_limit} and \code{examples}.
+  The same scalar threshold enters the decision replay and
+  leading-component results indexed under \code{GPU.Research}.
+
+\item[Producer and pixel route coverage.]
+  \Cref{sec:bilinear-approx,subsec:proof-scaled-perturbation,subsec:pixel-route-coverage}.
+  Module \code{PixelLoops} proves \code{BLAv1.window\_valid},
+  \code{BLAv1.Run.correct} and \code{ScaledPerturbation.local\_margins}.
+  Module \code{PixelRoutes} checks \code{cpu}, \code{delivered},
+  \code{reused}, \code{inventory\_checked}, \code{covered},
+  \code{pixel}, \code{agree} and \code{frame}.
+  In \code{PixelProducers}, namespace \code{Publication} proves
+  \code{switch\_gpu}, \code{dynamic} and \code{buffers}.
+  Namespace \code{RoundedExample} checks \code{narrow}, \code{both},
+  \code{cpuDelivery}, \code{gpuDelivery}, \code{stored} and \code{seven}.
+
 \item[Complete pixel and buffer proofs.]
   \Cref{subsec:full-iteration-result,subsec:iteration-examples}.
   Modules \code{FullIteration} and \code{IterationBuffer}
@@ -1725,7 +1747,7 @@ executable entry points.
   \code{stable}, \code{handoff\_state} and \code{packed\_escape}.
   Module \code{IterationExamples} gives \code{bounded},
   \code{parabolic}, \code{misiurewicz}, \code{minibrot},
-  \code{equality\_continues} and \code{corrected\_escape}.
+  \code{LAv2AT.trial\_step}, \code{equality\_stops} and \code{corrected\_escape}.
   The axiom audit for these and the following results appears
   in \code{IterationChecks}.
 
@@ -1752,7 +1774,10 @@ executable entry points.
   and \code{no\_opportunity}. Module \code{HandoffStudy} proves
   \code{enabled}, \code{cause}, \code{local\_opportunity},
   \code{matched\_endpoints}, \code{price} and
-  \code{matching\_sample}. See \code{LAConstructionCheck}
+  \code{matching\_sample}. For a live row, \code{cause} accounts for
+  descent after a failed gate or a reconstructed squared magnitude of
+  at least four. Either leaves the physical state unchanged.
+  See \code{LAConstructionCheck}
   for the \code{--linear} capture checker.
 
 \item[Online LA~v3 initialization and generated counts.]

@@ -242,12 +242,12 @@ theorem scalar_fallback_meets_tolerance :
   have heval₂ := scalar_evaluated_real next hnext
   have hlast : last.value = (advance (advance afterFirstValue) : ℂ) :=
     (ScalarRebase.exact_commit (offset : ℂ) next).trans heval₂
-  have hbail₁ : ¬ 256 < ScalarRebase.exact.normSq
+  have hbail₁ : ¬ 4 ≤ ScalarRebase.exact.normSq
       (ScalarRebase.evaluated ScalarRebase.exact (offset : ℂ) scalarStart.state) := by
     rw [heval₁]
     norm_num [ScalarRebase.exact, Complex.normSq_apply, advance, afterFirstValue, firstDelta,
       pixelParameter, offset]
-  have hbail₂ : ¬ 256 < ScalarRebase.exact.normSq
+  have hbail₂ : ¬ 4 ≤ ScalarRebase.exact.normSq
       (ScalarRebase.evaluated ScalarRebase.exact (offset : ℂ) next) := by
     rw [heval₂]
     norm_num [ScalarRebase.exact, Complex.normSq_apply, advance, afterFirstValue, firstDelta,

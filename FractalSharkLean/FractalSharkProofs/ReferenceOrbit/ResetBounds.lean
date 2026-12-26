@@ -57,8 +57,8 @@ reference, nonlinear omission, and arithmetic columns separately. -/
 theorem repeated {p : Prefix} (r : Transfer.Replay) (s : ScalarRebase.State p)
     (g : ℕ → ℝ) (n k rest : ℕ) (index : s.iteration = n*k+rest)
     (ok : r.Valid g s.iteration) (out : s.value = r.sample s.iteration+r.delta s.iteration)
-    (safe : ‖s.value‖ + r.endpoint g s.iteration ≤ 16) :
-    ∀ i ≤ n*k+rest, Complex.normSq (orbit r.target i) ≤ 256 := by
+    (safe : ‖s.value‖ + r.endpoint g s.iteration < 2) :
+    ∀ i ≤ n*k+rest, Complex.normSq (orbit r.target i) < 4 := by
   rw [← index]
   exact Window.safePrefix (Window.inside (r.delivered s g ok out) safe)
 
@@ -142,7 +142,7 @@ theorem trapped (n : ℕ) : outcome exampleC n = (n,false) := by
 -- An identity machine can repeat at an escaping physical parameter.
 theorem false_interior :
     Balance.machine (fun b : Bool => some (1,b)) (fun _ b => b) 2 true = true ∧
-    16 < ‖orbit (17:ℂ) 1‖ := by
+    2 ≤ ‖orbit (17:ℂ) 1‖ := by
   constructor
   · rw [Balance.machine]; simp; rw [Balance.machine]; simp; rw [Balance.machine]; simp
   · norm_num [orbit]

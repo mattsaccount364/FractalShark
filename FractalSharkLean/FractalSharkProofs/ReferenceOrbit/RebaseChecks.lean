@@ -83,19 +83,18 @@ example : (commit exact (1 / 4) startLong).cursor.val = 1 := by
 
 example : (run exact (1 / 4) 0 startShort).observed = (0, none) := rfl
 
-private def escapePrefix : Prefix := exactPrefix 16 2
+private def escapePrefix : Prefix := exactPrefix 1 2
 private def escapeStart : State escapePrefix := ⟨0, ⟨0, by decide⟩, 0⟩
 
--- At the first attempt the squared magnitude is exactly 256. The second
--- attempt exceeds it at the reference endpoint, before the commit.
-example : (run exact 0 2 escapeStart).observed = (1, some 272) := by
-  have hstart : escapeStart.value = orbit 16 escapeStart.iteration := by
+-- The second attempt reaches equality at the reference endpoint.
+example : (run exact 0 2 escapeStart).observed = (1, some 2) := by
+  have hstart : escapeStart.value = orbit 1 escapeStart.iteration := by
     change 0 + 0 = 0
     simp
-  have h := run_exact 16 16 (exactResidual 16 2) 2 escapeStart hstart
+  have h := run_exact 1 1 (exactResidual 1 2) 2 escapeStart hstart
   rw [sub_self] at h
   rw [h]
-  change direct 16 2 0 = _
+  change direct 1 2 0 = _
   norm_num [direct, orbit, Complex.normSq_apply]
 
 private noncomputable def rounded : Arithmetic :=
@@ -212,7 +211,7 @@ private noncomputable def twoBlocks (remaining : ℕ) :
     Trace table (-1) 0 (remaining + 2) (initial table (by decide) rfl) fineLast := by
   refine .snoc (m := fineNext) (.snoc (m := fineStart) (.snoc (.nil _) ?_) ?_) ?_
   · exact Transition.fallback rejected rfl rfl rfl (stageValid 2)
-      (.inr (.inr (by norm_num [rejected, table, chebyshev]))) (by change 0 < remaining + 2; omega) rfl
+      (.inr (.inr (.inl (by norm_num [rejected, table, chebyshev])))) (by change 0 < remaining + 2; omega) rfl
   · refine Transition.accepted active firstBlock (by decide) rfl rfl
       (by change 1 ≤ remaining + 2; omega)
       (stageValid 1) (stageValid 1) rfl false ?_ rfl (fun _ => by decide) rfl
@@ -227,7 +226,7 @@ private noncomputable def twoBlocks (remaining : ℕ) :
 private noncomputable def multiTrace :
     Trace table (-1) 0 3 (initial table (by decide) rfl) scalarStart :=
   .snoc (twoBlocks 1) (Transition.fallback lastRejected rfl rfl rfl (stageValid 1)
-    (.inr (.inr (by norm_num [lastRejected, table, chebyshev]))) (by decide) rfl)
+    (.inr (.inr (.inl (by norm_num [lastRejected, table, chebyshev])))) (by decide) rfl)
 
 -- When LA uses the whole budget, no scalar comparison is needed.
 example (a : Arithmetic) :

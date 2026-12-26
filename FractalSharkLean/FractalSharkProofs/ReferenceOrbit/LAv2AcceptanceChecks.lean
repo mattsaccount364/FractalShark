@@ -109,7 +109,7 @@ example : ‖exactDelta reference 0 (t : ℂ) 4 - linearDelta reference 0 (t : �
     (by decide) fine_accepts (fun k _ => reference_step k) (fun k _ _ => reference_abs_le k)
     (le_refl 3)
 
-example : Complex.normSq (exactValue reference 0 (t : ℂ) 4) ≤ 256 := by
+example : Complex.normSq (exactValue reference 0 (t : ℂ) 4) < 4 := by
   apply stage0_no_escape reference (-2) 0 (t : ℂ) (tail := 3) (stageOffset := fine.offset)
     (by decide) fine_accepts (fun k _ => reference_step k) (fun k _ _ => reference_abs_le k)
     (le_refl 4)

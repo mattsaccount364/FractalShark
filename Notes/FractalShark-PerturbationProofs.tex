@@ -87,8 +87,8 @@ survives after the comparison.
 The CPU HDR LA~v2 scalar-tail model represents the current
 pixel value by $w_n=\hat z_r+\Delta z$. It reads entries $r$ and $r+1$,
 updates $\Delta z$, and reconstructs the value at the new index.
-The squared-magnitude test stops the loop at values strictly above
-$256$ before rebasing or incrementing $n$. A continuing step rebases
+The squared-magnitude test stops the loop at values at or above
+$4$ before rebasing or incrementing $n$. A continuing step rebases
 when the reconstructed magnitude is smaller than the displacement's
 magnitude or when $r+1$ is the last available entry. In both cases it
 stores the reconstructed value as the new displacement and sets $r=0$.
@@ -154,8 +154,8 @@ added after this conversion.
 squares and the sum. \code{Escape.comparison\_error} factors the difference
 of squared norms, then uses the reverse triangle inequality and
 $\lVert v\rVert\le\lVert v\rVert_1$. Both paths continue when
-$\widehat M_n+H_n\le256$ and both escape when
-$\widehat M_n-H_n>256$. Equality at the threshold continues. An interval
+$\widehat M_n+H_n<4$ and both escape when
+$\widehat M_n-H_n\ge4$. Equality at the threshold stops. An interval
 that straddles the threshold leaves the decision uncertified.
 \code{Escape.Tail.count\_agrees} applies the agreed branch at each
 attempt, including the case of zero remaining updates.
@@ -165,7 +165,7 @@ let $I_k$ be its idealized reconstructed value $k$ updates into the block.
 \code{LAv2Handoff.Block.intermediate\_le} gives its error bound $B_k^{\mathrm{LA}}$
 at every $1\le k\le L$, using the incoming state allowance, reference
 residuals, and omitted squares. The condition
-$\lVert I_k\rVert+B_k^{\mathrm{LA}}\le16$ puts the exact iterate
+$\lVert I_k\rVert+B_k^{\mathrm{LA}}<2$ puts the exact iterate
 $z_{n+k}(c)$ inside the bailout disk. The check includes the endpoint.
 For a synthetic illustration, take $c_\star=-1/2$, $c=17$,
 $\Delta z=0$, and $L=2$ at the origin. The two-update approximation
@@ -221,9 +221,15 @@ residual, and parameter error. Each subsequent incoming bound must also
 cover rounding when the kernel stores the new direction. With those
 state bounds and a squared-magnitude measurement allowance,
 \code{count\_rounded} proves agreement if the interval in
-\cref{subsec:reference-orbit-proof-escape-count} lies wholly at or below
-\(256\) on each continuation and strictly above \(256\) on escape.
-The proof requires these bounds for the actual sequence of attempts.
+\cref{subsec:reference-orbit-proof-escape-count} lies strictly below
+\(4\) on each continuation and at or above \(4\) on escape.
+The bridge \code{ScaledPerturbation.local\_margins} constructs these
+margins by induction from a \code{Local} witness for each visited
+state. It combines the direction and reconstruction errors with the
+delivered reference residual. On each continuation it adds the
+distance from the candidate to the decoded next state. That distance
+accounts for both normalization and rebasing. The proof requires
+bounds for the actual sequence of attempts, including wide restarts.
 It supplies neither a universal zoom cutoff nor a bound on every CUDA
 instruction.
 
@@ -231,12 +237,11 @@ instruction.
 the real-axis narrow update with reference \([0,0]\), \(q=S>0\),
 and a two-attempt cap. The first step gives \(u'=1\). After an accepted
 reset the wide displacement is \(q\), so the next step starts with
-\(u=1\). At \(q=16\) the first squared magnitude equals \(256\) and
-the second attempt escapes. For \(q=16+2^{-24}\), \code{single\_examples}
-shows that binary32 rounds the scale to \(16\), again giving count one.
-For \(q=16\pm2^{-24}\), \code{pair\_examples} gives squared magnitudes
-with head \(256\) and respective tails \(\pm2^{-19}\). The positive
-tail gives count zero and the negative tail gives count one.
+\(u=1\). At \(q=2\) equality gives count zero. With \(q=2-2^{-24}\),
+\code{single\_examples} shows that binary32 rounds the scale to two
+and still returns zero. For this smaller input \code{pair\_examples}
+obtains \(4-2^{-22}\), so one step commits. With \(q=2+2^{-24}\),
+the head is four and the positive tail \(2^{-22}\) preserves rejection.
 Lean evaluates the finite rational rounding model with the specified
 multiply, add, and square routines, assuming the stated wide inputs
 and exact renormalization for this reset. The examples do not certify
@@ -265,14 +270,14 @@ Let \(Z\) denote the loaded successor, \(d\) the updated displacement,
 \(m(v)\) the original computed squared magnitude. Write
 \(D(v)=\max(|\Re v|,|\Im v|)\) and \(u=2^e\) with
 \(u\le D(Z)<2u\). The sufficient test requires a nonterminal
-successor, \(e\le2\), and either zero displacement or a leading
+successor, \(e\le-1\), and either zero displacement or a leading
 exponent \(f\) of \(D(d)\) with \(f+3\le e\).
 A zero reference uses the original path. An HDR exponent must
 describe the value's actual binade. An unreduced mantissa or a
 zero with a stale exponent cannot be classified by its stored
 exponent alone, as illustrated in \cref{subsec:gpu-shadow-escape}.
 
-The test implies \(u\le4\) and \(D(d)\le u/4\). Suppose
+The test implies \(u\le1/2\) and \(D(d)\le u/4\). Suppose
 \[
  D(x-(Z+d))\le u/8,\qquad
  \bigl|m(v)-|v|^2\bigr|\le u^2/16\quad(v=x,d).
@@ -281,7 +286,7 @@ The triangle inequality gives \(5u/8\le D(x)\le19u/8\).
 Since \(D(v)^2\le |v|^2\le2D(v)^2\), the computed comparisons obey
 \[
  m(d)\le 3u^2/16 < 21u^2/64\le m(x)
-       \le \bigl(2(19/8)^2+1/16\bigr)u^2 < 256 .
+       \le \bigl(2(19/8)^2+1/16\bigr)u^2 < 4 .
 \]
 Thus the original scalar path continues and carries \(d\).
 \code{FastTail.safe} proves both comparisons. Induction on remaining
@@ -398,10 +403,10 @@ the unbiased exponent of its normal head. The guard requires
 \(b\in\{-1,0\}\) for each reference component and \(b=0\) for
 each displacement component. It checks \(|l|\le2^{-20}\) and
 \(-2^{26}\le s\le3\) for all four components. Set
-\(e=\max_i(s_{Z,i}+b_{Z,i})\) and \(u=2^e\). With \(e\le2\)
+\(e=\max_i(s_{Z,i}+b_{Z,i})\) and \(u=2^e\). With \(e\le-1\)
 and \(\max_i s_{d,i}+3\le e\), allowing for the tails gives
 \[
-  0<u\le4,\qquad 0.999u\le\|Z\|_\infty\le2.001u,\qquad
+  0<u\le1/2,\qquad 0.999u\le\|Z\|_\infty\le2.001u,\qquad
   \|d\|_\infty\le0.251u .
 \]
 The three-bit separation divides the upper bound for a displacement
@@ -412,7 +417,7 @@ errors at most \(u/8\) and the computed squared norms \(M,N\) of
 \(x,d\), respectively, have absolute errors at most \(u^2/16\).
 Then \(0.623u\le\|x\|_\infty\le2.377u\) by the triangle inequality.
 Bounding the squared norm between one and two times the squared
-maximum component gives \(0<M\le192\) and \(3N<2M\).
+maximum component gives \(0<M<4\) and \(3N<2M\).
 \code{PairScreen.margins} and \code{decisions} show that the encoded
 comparisons reject both escape and rebase when the norm heads lie
 in \([1,2]\) and their tails satisfy the same bound.

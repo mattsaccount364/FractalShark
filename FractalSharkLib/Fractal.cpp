@@ -10,6 +10,7 @@
 #include "CustomFormula.h"
 #include "Environment.h"
 #include "Fractal.h"
+#include "PixelEscape.h"
 #include "RefOrbitBackendPolicy.h"
 #include "RefOrbitPublication.h"
 
@@ -2432,7 +2433,7 @@ Fractal::CalcCpuPerturbationFractal(CalcContext &ctx)
                     const double znSize = tempZX * tempZX + tempZY * tempZY;
                     const double normDeltaSubN = DeltaSubNX * DeltaSubNX + DeltaSubNY * DeltaSubNY;
 
-                    if (znSize > 256) {
+                    if (!WithinPixelBailout(znSize)) {
                         break;
                     }
 
@@ -2503,7 +2504,7 @@ Fractal::CalcCpuHDR(CalcContext &ctx)
         atomics.resize(ctx.ItersMemory.m_Height);
         threads.reserve(numThreads);
 
-        const T Four{4};
+        const T bailoutSquared{PixelBailoutSquared};
         const T Two{2};
 
         auto oneThread = [&]() {
@@ -2530,7 +2531,7 @@ Fractal::CalcCpuHDR(CalcContext &ctx)
                 T zx, zy;
                 T zx2, zy2;
                 T sum;
-                unsigned int i;
+                IterType i;
 
                 for (size_t x = 0; x < ctx.ItersMemory.m_Width; x++) {
                     // (zx + zy)^2 = zx^2 + 2*zx*zy + zy^2
@@ -2542,7 +2543,11 @@ Fractal::CalcCpuHDR(CalcContext &ctx)
                         zy2 = zy * zy;
                         sum = zx2 + zy2;
                         HdrReduce(sum);
-                        if (HdrCompareToBothPositiveReducedGT(sum, Four))
+                        // z starts at c. This is the candidate for count i+1.
+                        if constexpr (usesHighPrecision) {
+                            if (!(sum < bailoutSquared))
+                                break;
+                        } else if (!WithinPixelBailout(sum))
                             break;
 
                         zy = Two * zx * zy;
@@ -2604,6 +2609,9 @@ Fractal::CalcCpuPerturbationFractalBLA(CalcContext &ctx)
 
     if (GetStopCalculating())
         return;
+
+    if (!results || results->GetCountOrbitEntries() < 2)
+        throw FractalSharkSeriousException("BLA requires a reference successor");
 
     BLAS<IterType, T> blas(*results);
     blas.Init((IterType)results->GetCountOrbitEntries(), results->GetMaxRadius());
@@ -2681,61 +2689,42 @@ Fractal::CalcCpuPerturbationFractalBLA(CalcContext &ctx)
                 while (iter < GetNumIterations<IterType>()) {
                     BLA<T> *b = nullptr;
                     while ((b = blas.LookupBackwards(RefIteration, DeltaNormSquared)) != nullptr) {
-                        int l = b->getL();
-
-                        // TODO this first RefIteration + l check bugs me
-                        // ROOT CAUSE: BLA LookupBackwards proposes a step l based on delta-norm
-                        // validity (r2) but does not clamp to the orbit boundary. After a pixel
-                        // rebases (RefIteration = 0), it re-walks the reference orbit and the BLA
-                        // offers the same large jumps, which can overshoot GetCountOrbitEntries().
-                        // The rebase guard at the bottom of the outer loop (line ~2396) runs too
-                        // late — after the break here — so it never fires for this case.
-                        // FIX: add a rebase check between the BLA loop exit and the single-step
-                        // perturbation, so RefIteration is rebased to 0 before overshooting.
-                        if (RefIteration + l >= (IterType)results->GetCountOrbitEntries()) {
-                            FractalShark::Log::LogLine(__FILE__, __LINE__) << L"Out of bounds! :(";
+                        // A jump is speculative until its endpoint passes. On failure the
+                        // scalar step below must start from the unchanged, readable cursor.
+                        const int length = b->getL();
+                        if (length <= 0 ||
+                            static_cast<IterType>(length) >=
+                                results->GetCountOrbitEntries() - RefIteration ||
+                            static_cast<IterType>(length) >= GetNumIterations<IterType>() - iter)
                             break;
-                        }
-
-                        if (iter + l >= GetNumIterations<IterType>()) {
-                            break;
-                        }
-
-                        iter += l;
-
-                        // double t1 = (double)DeltaSubNX;
-                        // double t2 = (double)DeltaSubNY;
-                        // b->getValue(t1, t2, (double)DeltaSub0X, (double)DeltaSub0Y);
-                        // DeltaSubNX = t1;
-                        // DeltaSubNY = t2;
-
-                        b->getValue(DeltaSubNX, DeltaSubNY, DeltaSub0X, DeltaSub0Y);
-
-                        RefIteration += l;
-
-                        const auto tempZComplex = results->GetComplex(*compressionHelper, RefIteration);
-                        auto tempZX = tempZComplex.getRe() + DeltaSubNX;
-                        auto tempZY = tempZComplex.getIm() + DeltaSubNY;
+                        const auto endpoint = RefIteration + static_cast<IterType>(length);
+                        T nextX = DeltaSubNX, nextY = DeltaSubNY;
+                        b->getValue(nextX, nextY, DeltaSub0X, DeltaSub0Y);
+                        const auto reference = results->GetComplex(*compressionHelper, endpoint);
+                        auto tempZX = reference.getRe() + nextX;
+                        auto tempZY = reference.getIm() + nextY;
                         auto normSquared = tempZX * tempZX + tempZY * tempZY;
-                        DeltaNormSquared = DeltaSubNX * DeltaSubNX + DeltaSubNY * DeltaSubNY;
                         HdrReduce(normSquared);
-                        HdrReduce(DeltaNormSquared);
+                        if (!WithinPixelBailout(normSquared))
+                            break;
 
-                        const bool escaped = HdrCompareToBothPositiveReducedGT(normSquared, T(256));
-                        if constexpr (Capture) {
+                        // Rejected proposals never enter the trace of consumed updates.
+                        if constexpr (Capture)
                             RecordCpuBailout(*observed,
                                              FractalShark::CpuTraceEvent::Kind::BLA,
-                                             iter - l,
-                                             l,
-                                             RefIteration - l,
+                                             iter,
+                                             length,
+                                             RefIteration,
                                              tempZX,
                                              tempZY,
                                              normSquared,
-                                             escaped);
-                        }
-                        if (escaped) {
-                            break;
-                        }
+                                             false);
+                        iter += length;
+                        RefIteration = endpoint;
+                        DeltaSubNX = nextX;
+                        DeltaSubNY = nextY;
+                        DeltaNormSquared = nextX * nextX + nextY * nextY;
+                        HdrReduce(DeltaNormSquared);
 
                         if (HdrCompareToBothPositiveReducedLT(normSquared, DeltaNormSquared) ||
                             RefIteration >= (IterType)results->GetCountOrbitEntries() - 1) {
@@ -2768,84 +2757,9 @@ Fractal::CalcCpuPerturbationFractalBLA(CalcContext &ctx)
                     HdrReduce(DeltaSubNY);
 
                     ++RefIteration;
-                    // TODO: This OOB fires when the BLA loop exits with RefIteration near the
-                    // orbit end, LookupBackwards returns nullptr (k is odd), the single-step
-                    // runs, and ++RefIteration pushes past GetCountOrbitEntries(). The rebase
-                    // guard at line ~2396 (RefIteration >= GetCountOrbitEntries() - 1) would
-                    // have caught this, but it runs AFTER this break, so it never fires.
-                    // The pixel gets a prematurely truncated iteration count, causing
-                    // miscolored pixels. Same root cause as the BLA overshoot above.
-                    // FIX: add a rebase check between the BLA loop exit and here.
-                    if (RefIteration >= (IterType)results->GetCountOrbitEntries()) {
-                        FractalShark::Log::LogLine(__FILE__, __LINE__) << L"Out of bounds 2! :(";
-                        break;
-                    }
-
-                    if constexpr (true) {
-                        // template<typename real>
-                        // Temp<real> Prepare(const std::complex<real> &dz, const std::complex<real> &dc)
-                        // const {
-                        //     Temp<real> temp;
-                        //     temp.newdz = dz * ((real(2.0) * std::complex<real>(Ref)) + dz);
-                        //     vreal ChebyMagNewdz = ChebyshevNorm(temp.newdz);
-                        //     temp.unusable = (ChebyMagNewdz >= real(LAThreshold));
-                        //     return temp;
-                        // }
-                        // DzdzStep = 2.0 * (dz + Ref) * ZCoeff;
-                        // DzdzStepXY = 2.0 * (dzX + dzY * i + RefX + RefY * i) * (ZCoeffX + ZCoeffY *
-                        // i); DzdzStepXY = 2.0 * ((dzX + RefX) + (dzY + RefY) * i) * (ZCoeffX + ZCoeffY
-                        // * i); DzdzStepXY = 2.0 * ((dzX + RefX) * ZCoeffX + (dzX + RefX) * ZCoeffY * i
-                        // + (dzY + RefY) * i * ZCoeffX + (dzY + RefY) * i * ZCoeffY * i); DzdzStepX
-                        // = 2.0 * ((dzX + RefX) * ZCoeffX - (dzY + RefY) * ZCoeffY); DzdzStepY = 2.0 *
-                        // ((dzX + RefX) * ZCoeffY + (dzY + RefY) * ZCoeffX); DzdzStepX = 2.0 * (dzX +
-                        // RefX) * ZCoeffX - 2.0 * (dzY + RefY) * ZCoeffY; DzdzStepY = 2.0 * (dzX + RefX)
-                        // * ZCoeffY + 2.0 * (dzY + RefY) * ZCoeffX);
-
-                        // dzdz = dzdz * DzdzStep;
-                        // dzdzXY = (dzdzX + dzdzY * i) * (DzdzStepX + DzdzStepY * i);
-                        // dzdzXY = dzdzX * DzdzStepX + dzdzX * DzdzStepY * i + dzdzY * i * DzdzStepX +
-                        // dzdzY * i * DzdzStepY * i; dzdzX = dzdzX * DzdzStepX - dzdzY * DzdzStepY;
-                        // dzdzY = dzdzX * DzdzStepY + dzdzY * DzdzStepX;
-                        //
-                        // dzdc = dzdc * DzdzStep + complex(CCoeff) * ScalingFactor;
-                        // dzdcXY = (dzdcX + dzdcY * i) * (DzdzStepX + DzdzStepY * i) + (CCoeffX +
-                        // CCoeffY * i) * (ScalingFactorX + ScalingFactorY * i); dzdcXY = (dzdcX *
-                        // DzdzStepX + dzdcX * DzdzStepY * i + dzdcY * i * DzdzStepX + dzdcY * i *
-                        // DzdzStepY * i) + (CCoeffX * ScalingFactorX + CCoeffX * ScalingFactorY * i +
-                        // CCoeffY * i * ScalingFactorX + CCoeffY * i * ScalingFactorY * i); dzdcX =
-                        // (dzdcX * DzdzStepX - dzdcY * DzdzStepY) + (CCoeffX * ScalingFactorX - CCoeffY
-                        // * ScalingFactorY); dzdcY = (dzdcX * DzdzStepY + dzdcY * DzdzStepX) + (CCoeffX
-                        // * ScalingFactorY + CCoeffY * ScalingFactorX);
-                        /////////////////////
-
-                        // HdrReduce(dzdcX);
-                        // auto dzdcX1 = HdrAbs(dzdcX);
-
-                        // HdrReduce(dzdcY);
-                        // auto dzdcY1 = HdrAbs(dzdcY);
-
-                        // HdrReduce(zxCopy);
-                        // auto zxCopy1 = HdrAbs(zxCopy);
-
-                        // HdrReduce(zyCopy);
-                        // auto zyCopy1 = HdrAbs(zyCopy);
-
-                        // T n2 = std::max(zxCopy1, zyCopy1);
-
-                        // T r0 = std::max(dzdcX1, dzdcY1);
-                        // T maxRadiusHdr{ 3840 };
-                        // auto n3 = maxRadiusHdr * r0 * HighTwo;
-                        // HdrReduce(n3);
-
-                        // if (n2 < n3) {
-                        //     periodicity_should_break = true;
-                        // }
-                        // else {
-                        //     auto dzdcXOrig = dzdcX;
-                        //     dzdcX = HighTwo * (zxCopy * dzdcX - zyCopy * dzdcY) + HighOne;
-                        //     dzdcY = HighTwo * (zxCopy * dzdcY + zyCopy * dzdcXOrig);
-                        // }
-                    }
+                    // Every committed endpoint at the final entry rebases to zero.
+                    // A rejected jump leaves the previous successor readable.
+                    assert(RefIteration < results->GetCountOrbitEntries());
 
                     const auto tempZComplex2 = results->GetComplex(*compressionHelper, RefIteration);
                     T tempZX = tempZComplex2.getRe() + DeltaSubNX;
@@ -2858,7 +2772,7 @@ Fractal::CalcCpuPerturbationFractalBLA(CalcContext &ctx)
                     DeltaNormSquared = DeltaSubNX * DeltaSubNX + DeltaSubNY * DeltaSubNY;
                     HdrReduce(DeltaNormSquared);
 
-                    const bool escaped = HdrCompareToBothPositiveReducedGT(normSquared, T(256));
+                    const bool escaped = !WithinPixelBailout(normSquared);
                     if constexpr (Capture) {
                         RecordCpuBailout(*observed,
                                          FractalShark::CpuTraceEvent::Kind::Scalar,
@@ -3057,7 +2971,7 @@ Fractal::CalcCpuPerturbationFractalLAV2(CalcContext &ctx)
                     auto DeltaNormSquared = DeltaSubN.norm_squared();
                     HdrReduce(DeltaNormSquared);
 
-                    const bool escaped = HdrCompareToBothPositiveReducedGT(normSquared, T(256));
+                    const bool escaped = !WithinPixelBailout(normSquared);
                     if constexpr (Capture) {
                         RecordCpuBailout(*observed,
                                          FractalShark::CpuTraceEvent::Kind::Scalar,

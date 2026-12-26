@@ -185,12 +185,36 @@ components to \(1/2\), while binary64 retains both. The equal slopes
 are \(2^{141}\), and the intercepts differ by \(\epsilon\).
 \code{predicted\_shift} obtains 30 samples to the right.
 \code{zero\_offset\_counts} uses the exact stored-map recurrence
-with an illustrative squared bailout of 256. The narrow map reaches
+with the rule in \eqref{eq:pixel-bailout}. The narrow map reaches
 the 27-step cap, while the wide map first exceeds the radius on
-attempt 27 and records 26. The fixture isolates a displacement
+attempt 25 and records 24 with a 25-step cap. A separate imaginary
+perturbation \(c=(1+32214119\cdot2^{-50})i\) gives 22 accepted
+updates at limit 23 by \code{imaginary\_exact\_count}. The exact
+counts follow from enclosures that separate every attempted
+candidate from the boundary. The fixture isolates a displacement
 mechanism using the AT equation and exact evaluation of stored
 coefficients. Eligibility, native measurements, and later LA
 decisions require separate certificates for a rendered view.
+
+\paragraph{Rounding at the physical boundary.}
+At \(c=1-2^{-26}\), the second exact candidate is
+\(2-3\cdot2^{-26}+2^{-52}\). Theorems \code{boundary\_exact\_count}
+and \code{boundary\_candidate\_rounding} check this endpoint through
+a rational enclosure. Rounding the endpoint independently to binary32
+gives two, while binary64 retains the exact value. For separate
+products and both contracted sums, \code{boundary\_counts} gives
+counts one and two respectively at limit two. The example isolates
+the measurement and assumes the same exact trajectory up to rounding.
+
+For a distinct scalar experiment at
+\(c=-391/2^{14}+(1+2^{-13})i\), \code{exact\_scalar} certifies
+46 accepted updates at limit 50. Under the modeled normal-range
+rounding operations, \code{double\_escapes} gives the same count
+for every tested contraction. The binary32 trajectory reaches 50
+without a repeat and escapes after 52 or 53 accepted updates at
+limit 60. The arithmetic model assumes the specified operation
+groupings and a zero reference. A full rendered view need not
+exhibit the same discrepancy.
 
 \subsection{AT displacement in View 28}
 \label{subsec:proof-view28}
@@ -240,7 +264,7 @@ Float accepted its last update at a measured squared norm of about
 Double measured about \(2.99\cdot10^3\) and escaped after
 \(27{,}043{,}345\) completed updates.
 \code{GPU.ViewPrecisionWitness.view26\_cap\_escape} checks the
-strict test \(|z|^2>256\) on the recorded terminal values and the
+test \(|z|^2\ge4\) on the recorded terminal values and the
 corresponding counts. The preceding trajectory is supplied by the
 capture, so the first arithmetic operation responsible for the
 divergence remains unknown.
@@ -250,7 +274,7 @@ divergence remains unknown.
 
 A shared approximation can make two renderers agree on an incorrect
 count. The \code{LAv3BalanceDirect} test independently iterates
-\(z_{n+1}=z_n^2+c\) from zero at the same pixel, testing \(|z|^2>256\) before crediting each
+\(z_{n+1}=z_n^2+c\) from zero at the same pixel, testing \(|z|^2\ge4\) before crediting each
 update (\cref{subsec:proof-window}). If the stored left edge has
 \(b_x\) bits of precision, the two MPIR runs use \(b=\max(256,b_x+64)\)
 and \(b+192\) bits.

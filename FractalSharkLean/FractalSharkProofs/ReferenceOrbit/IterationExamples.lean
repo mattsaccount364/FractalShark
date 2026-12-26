@@ -14,12 +14,12 @@ variable {anchor : ℂ} (d : Dispatch.Device anchor) (n : ℕ) (live : 0 < (Disp
 
 /-- One prefix may render any pixel. An exact rebase changes coordinates
 without changing the physical orbit, including in neutral dynamics. -/
-theorem bounded (target : ℂ) (cap : ℕ) (small : ∀ k, ‖orbit target k‖ ≤ 16) :
+theorem bounded (target : ℂ) (cap : ℕ) (small : ∀ k, ‖orbit target k‖ < 2) :
     Frame.pixel d n live target cap = (cap,false) := by
   have safe := Escape.direct_after_safe_prefix target cap 0 0 (by
     intro k _ _
-    rw [Complex.normSq_eq_norm_sq]
-    exact (pow_le_pow_left₀ (norm_nonneg _) (small _) 2).trans (by norm_num))
+    rw [Nat.zero_add,Complex.normSq_eq_norm_sq,show (4 : ℝ) = 2^2 by norm_num]
+    exact (pow_lt_pow_left₀ (small k) (norm_nonneg _) (by decide : (2:ℕ) ≠ 0)))
   rw [Nat.add_zero,Nat.zero_add] at safe
   rw [(Frame.pixel_certified _ _ _ _ _).correct,outcome,safe]; rfl
 
@@ -50,22 +50,22 @@ theorem misiurewicz (cap : ℕ) : Frame.pixel d n live Complex.I cap = (cap,fals
     · norm_num [orbit]
     · norm_num [orbit]
     · rw [QA.misiurewicz.1]
-      exact (norm_add_le _ _).trans (by norm_num)
+      norm_num [Complex.norm_def,Complex.normSq_apply,Real.sqrt_lt]
     · rw [QA.misiurewicz.2.1]; norm_num
     · rw [repeat2]; exact ih _ (by omega)
 
 theorem minibrot (c : ℂ) (center : c^3+2*c^2+c+1=0) (cap : ℕ) :
     Frame.pixel d n live c cap = (cap,false) := by
-  have hc : ‖c‖ ≤ 2 := by
+  have hc : ‖c‖ < 2 := by
     by_contra! large
     have h : c*(c+1)^2 = -1 := by linear_combination center
-    have h1 : 1 < ‖c+1‖ := by
+    have h1 : 1 ≤ ‖c+1‖ := by
       have near := norm_sub_norm_le c (-1)
       rw [norm_neg,norm_one,sub_neg_eq_add] at near
       linarith
     have size := congrArg norm h
     rw [norm_mul,norm_pow,norm_neg,norm_one] at size
-    nlinarith [mul_le_mul_of_nonneg_left (one_le_pow₀ h1.le (n := 2)) (norm_nonneg c)]
+    nlinarith [mul_le_mul_of_nonneg_left (one_le_pow₀ h1 (n := 2)) (norm_nonneg c)]
   apply bounded
   intro k
   have repeat3 (m : ℕ) : orbit c (m+3) = orbit c m := by
@@ -76,15 +76,18 @@ theorem minibrot (c : ℂ) (center : c^3+2*c^2+c+1=0) (cap : ℕ) :
   | ind k ih =>
     rcases k with _|_|_|k
     · norm_num [orbit]
-    · simpa [orbit] using hc.trans (by norm_num : (2:ℝ) ≤ 16)
-    · rw [orbit]
-      apply (norm_add_le _ _).trans
-      rw [norm_pow,orbit,orbit,zero_pow (by decide : 2 ≠ 0),zero_add]
-      exact (add_le_add (pow_le_pow_left₀ (norm_nonneg _) hc 2) hc).trans (by norm_num)
+    · simpa [orbit] using hc
+    · have h : orbit c 2 ^ 2 = -c := by
+        have h3 := (QA.minibrot c center).1
+        rw [orbit] at h3
+        exact eq_neg_of_add_eq_zero_left h3
+      have hs := congrArg norm h
+      rw [norm_pow,norm_neg] at hs
+      nlinarith
     · rw [repeat3]; exact ih _ (by omega)
 
-theorem equality_continues :
-    Frame.pixel d n live 16 1 = (1,false) ∧ Frame.pixel d n live 16 2 = (1,true) := by
+theorem equality_stops :
+    Frame.pixel d n live (-2) 1 = (0,true) ∧ Frame.pixel d n live 1 2 = (1,true) := by
   rw [(Frame.pixel_certified _ _ _ _ _).correct,(Frame.pixel_certified _ _ _ _ _).correct]
   norm_num [outcome,direct,orbit,Complex.normSq_apply]
 
@@ -117,7 +120,7 @@ theorem corrected_escape (extra : ℕ) :
     change changed.sample initial.cursor.succ +
       deltaStep (changed.sample initial.cursor.castSucc) 0 18 = _
     rw [here,there]; simp [deltaStep]
-  have stop : 256 < exact.normSq (evaluated exact 18 initial) := by
+  have stop : 4 ≤ exact.normSq (evaluated exact 18 initial) := by
     rw [eq]; norm_num [exact,Complex.normSq_apply]
   constructor
   · rw [Prefix.residual,here,there]; ring
@@ -130,7 +133,7 @@ theorem corrected_escape (extra : ℕ) :
       rw [ErrorBudget.beforeReconstruct,budget]
       simp only [scalarBudget,nextDelta,evaluated,unrounded,exact,sub_self,norm1_zero,mul_zero,
         add_zero,zero_add]
-      change 256 < Complex.normSq (evaluated exact 18 initial) -
+      change 4 ≤ Complex.normSq (evaluated exact 18 initial) -
         Escape.uncertainty (evaluated exact 18 initial) _ _
       rw [eq]
       norm_num [Escape.uncertainty,Complex.normSq_apply,norm1]

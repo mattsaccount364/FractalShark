@@ -137,14 +137,14 @@ def Result.observed {p : Prefix} : Result p → ℕ × Option ℂ
 noncomputable def run {p : Prefix} (a : Arithmetic) (offset : ℂ) : ℕ → State p → Result p
   | 0, s => .limit s
   | fuel + 1, s =>
-    if a.normSq (evaluated a offset s) > 256 then .escape s (evaluated a offset s)
+    if a.normSq (evaluated a offset s) ≥ 4 then .escape s (evaluated a offset s)
     else run a offset fuel (commit a offset s)
 
 noncomputable def direct (c : ℂ) : ℕ → ℕ → ℕ × Option ℂ
   | 0, iteration => (iteration, none)
   | fuel + 1, iteration =>
     let z := orbit c (iteration + 1)
-    if Complex.normSq z > 256 then (iteration, some z)
+    if Complex.normSq z ≥ 4 then (iteration, some z)
     else direct c fuel (iteration + 1)
 
 /-- Exact agreement through any number of resets, with no periodicity hypothesis.
@@ -158,10 +158,10 @@ theorem run_exact {p : Prefix} (anchor c : ℂ)
   | succ fuel ih =>
     have hnext := exact_candidate anchor c s (href _) hstart
     simp only [run, direct, hnext]
-    change (if Complex.normSq (orbit c (s.iteration + 1)) > 256 then
+    change (if Complex.normSq (orbit c (s.iteration + 1)) ≥ 4 then
       Result.escape s (orbit c (s.iteration + 1))
       else run exact (c - anchor) fuel (commit exact (c - anchor) s)).observed = _
-    by_cases hescape : Complex.normSq (orbit c (s.iteration + 1)) > 256
+    by_cases hescape : Complex.normSq (orbit c (s.iteration + 1)) ≥ 4
     · simp only [ite_eq_left hescape, Result.observed]
     · have hcommit : (commit exact (c - anchor) s).value =
           orbit c (commit exact (c - anchor) s).iteration := by
@@ -236,7 +236,7 @@ noncomputable def ErrorBudget.runBound {p : Prefix} {a : Arithmetic} {anchor off
     (b : ErrorBudget (p := p) a anchor offset) (c : ℂ) : ℕ → State p → ℝ → ℝ
   | 0, _, incoming => incoming
   | fuel + 1, s, incoming =>
-    if a.normSq (evaluated a offset s) > 256 then
+    if a.normSq (evaluated a offset s) ≥ 4 then
       b.beforeReconstruct c s incoming + b.reconstruct s
     else b.runBound c fuel (commit a offset s) (b.carried c s incoming)
 

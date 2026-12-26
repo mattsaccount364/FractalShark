@@ -44,8 +44,8 @@ CheckInitialization()
     const auto fallbackDelta = decltype(delta){};
     IterType iterations = 99;
     info.InitializePixel(true, IterType{100}, {}, fallbackDelta, iterations, delta);
-    ASSERT_EQ(iterations, IterType{20});
-    ASSERT_EQ(static_cast<SubType>(delta.getRe()), 26.0);
+    ASSERT_EQ(iterations, IterType{5});
+    ASSERT_EQ(static_cast<SubType>(delta.getRe()), 1.0);
     ASSERT_EQ(static_cast<SubType>(delta.getIm()), 0.0);
 
     info.RefC = {};
@@ -66,14 +66,14 @@ CheckInitialization()
     info.RefC = {Float{1}, Float{0}};
     info.SqrEscapeRadius = Float{1};
     info.InitializePixel(true, IterType{10}, {}, fallbackDelta, iterations, delta);
-    ASSERT_EQ(iterations, IterType{2});
-    ASSERT_EQ(static_cast<SubType>(delta.getRe()), 2.0);
+    ASSERT_EQ(iterations, IterType{1});
+    ASSERT_EQ(static_cast<SubType>(delta.getRe()), 1.0);
 
     info.ThresholdC = Float{1};
     info.SqrEscapeRadius = Float{256};
     info.InitializePixel(true, IterType{1}, {Float{1}, Float{0}}, fallbackDelta, iterations, delta);
-    ASSERT_EQ(iterations, IterType{1});
-    ASSERT_EQ(static_cast<SubType>(delta.getRe()), 2.0);
+    ASSERT_EQ(iterations, IterType{0});
+    ASSERT_EQ(static_cast<SubType>(delta.getRe()), 0.0);
     info.InitializePixel(true, IterType{10}, {Float{1.25}, Float{0}}, fallbackDelta, iterations, delta);
     ASSERT_EQ(iterations, IterType{0});
     ASSERT_EQ(static_cast<SubType>(delta.getRe()), 0.0);
@@ -104,8 +104,8 @@ CheckInitialization()
     if constexpr (sizeof(IterType) == 8) {
         info.StepLength = IterType{1} << 33;
         info.InitializePixel(true, info.StepLength * 4, {}, fallbackDelta, iterations, delta);
-        ASSERT_EQ(iterations, info.StepLength * 4);
-        ASSERT_EQ(static_cast<SubType>(delta.getRe()), 26.0);
+        ASSERT_EQ(iterations, info.StepLength);
+        ASSERT_EQ(static_cast<SubType>(delta.getRe()), 1.0);
     }
 }
 
@@ -145,7 +145,7 @@ struct EvaluationReference {
     bool m_Valid = true;
     bool m_Initialize = false;
     ATInfo<uint64_t, double, double> m_Initialization =
-        MakeInitialization<uint64_t, double, double>(100, 5);
+        MakeInitialization<uint64_t, double, double>(1, 5);
     std::vector<EvaluationStage> m_Stages;
     std::vector<EvaluationStep> m_Steps;
     std::vector<EvaluationRequest> m_Requests;
@@ -287,8 +287,15 @@ TEST(LAInitialization_ImmediateEscapeAndCoordinateTransforms)
     uint64_t iterations = 0;
     FloatComplex<double> delta;
     info.InitializePixel(true, 100, {}, {}, iterations, delta);
-    ASSERT_EQ(iterations, uint64_t{1});
-    ASSERT_EQ(delta.getRe(), 100.0);
+    ASSERT_EQ(iterations, uint64_t{0});
+    ASSERT_EQ(delta.getRe(), 0.0);
+    // Transformed 26 decodes to 13/8, so all four returns fit. Only
+    // the transformed domain prevents the next update in this example.
+    info.RefC = {1, 0};
+    info.InvZCoeff = {1.0 / 16, 0};
+    info.InitializePixel(true, 100, {}, {}, iterations, delta);
+    ASSERT_EQ(iterations, uint64_t{4});
+    ASSERT_EQ(delta.getRe(), 13.0 / 8);
     info.CCoeff = {2, 0};
     info.RefC = {1, 1};
     const auto parameter = info.getC({0.5, 0});
@@ -311,8 +318,8 @@ TEST(LAInitialization_PrecisionConversionPreservesOutputs)
     uint64_t iterations = 0;
     HDRFloatComplex<float> delta;
     converted.InitializePixel(true, 100, {}, {}, iterations, delta);
-    ASSERT_EQ(iterations, uint64_t{20});
-    ASSERT_EQ(static_cast<float>(delta.getRe()), 26.0);
+    ASSERT_EQ(iterations, uint64_t{5});
+    ASSERT_EQ(static_cast<float>(delta.getRe()), 1.0);
 }
 
 TEST(LAInitialization_MetadataRoundTripKeepsLegacyFields)
@@ -338,8 +345,8 @@ TEST(LAInitialization_MetadataRoundTripKeepsLegacyFields)
     uint64_t iterations = 0;
     HDRFloatComplex<double> delta;
     restored.InitializePixel(true, 100, {}, {}, iterations, delta);
-    ASSERT_EQ(iterations, uint64_t{20});
-    ASSERT_EQ(static_cast<double>(delta.getRe()), 26.0);
+    ASSERT_EQ(iterations, uint64_t{5});
+    ASSERT_EQ(static_cast<double>(delta.getRe()), 1.0);
     std::filesystem::remove(path);
 }
 
@@ -369,8 +376,8 @@ TEST(LAEvaluation_InitializationRestoresAbsoluteValueAndPeriodFallback)
         const auto result = EvaluateReference(reference, 12, {}, maxReference, 7, reads);
         ASSERT_EQ(result.m_Iterations, uint64_t{5});
         ASSERT_EQ(result.m_ReferenceIteration, uint64_t{0});
-        ASSERT_EQ(result.m_Delta.getRe(), 100.0);
-        ASSERT_EQ(result.m_Z.getRe(), 107.0);
+        ASSERT_EQ(result.m_Delta.getRe(), 1.0);
+        ASSERT_EQ(result.m_Z.getRe(), 8.0);
         ASSERT_EQ(reads, uint64_t{1});
     }
 }
@@ -379,7 +386,8 @@ TEST(LAEvaluation_UnusableStepMapsIntoFinerStage)
 {
     EvaluationReference reference;
     reference.m_Stages = {{10, 10, false}, {20, 10, false}};
-    reference.m_Steps = {{0, 3, true, {}, {}}, {2, 0, false, {2, 1}, {3, -1}}, {0, 7, true, {}, {}}};
+    reference.m_Steps = {
+        {0, 3, true, {}, {}}, {2, 0, false, {0.5, 0.25}, {0.75, -0.25}}, {0, 7, true, {}, {}}};
     uint64_t reads = 0;
     const auto result = EvaluateReference(reference, 100, {}, 8, 0, reads);
     ASSERT_EQ(reference.m_Requests.size(), size_t{3});
@@ -390,9 +398,9 @@ TEST(LAEvaluation_UnusableStepMapsIntoFinerStage)
     ASSERT_EQ(reference.m_Requests[2].m_Iterations, uint64_t{2});
     ASSERT_EQ(result.m_Iterations, uint64_t{2});
     ASSERT_EQ(result.m_ReferenceIteration, uint64_t{7});
-    ASSERT_EQ(result.m_Delta.getRe(), 2.0);
-    ASSERT_EQ(result.m_Delta.getIm(), 1.0);
-    ASSERT_EQ(result.m_Z.getRe(), 5.0);
+    ASSERT_EQ(result.m_Delta.getRe(), 0.5);
+    ASSERT_EQ(result.m_Delta.getIm(), 0.25);
+    ASSERT_EQ(result.m_Z.getRe(), 1.25);
     ASSERT_EQ(result.m_Z.getIm(), 0.0);
     ASSERT_EQ(reads, uint64_t{0});
 }
@@ -401,7 +409,7 @@ TEST(LAEvaluation_InvalidStageFallsBackAndBudgetStopsDescent)
 {
     EvaluationReference reference;
     reference.m_Stages = {{10, 10, false}, {20, 10, true}};
-    reference.m_Steps = {{2, 0, false, {1, 0}, {2, 0}}};
+    reference.m_Steps = {{2, 0, false, {1, 0}, {0.5, 0}}};
     uint64_t reads = 0;
     const auto result = EvaluateReference(reference, 2, {}, 8, 0, reads);
     ASSERT_EQ(reference.m_Requests.size(), size_t{1});
@@ -409,7 +417,7 @@ TEST(LAEvaluation_InvalidStageFallsBackAndBudgetStopsDescent)
     ASSERT_EQ(result.m_Iterations, uint64_t{2});
     ASSERT_EQ(result.m_ReferenceIteration, uint64_t{0});
     ASSERT_EQ(result.m_Delta.getRe(), 1.0);
-    ASSERT_EQ(result.m_Z.getRe(), 3.0);
+    ASSERT_EQ(result.m_Z.getRe(), 1.5);
 
     reference.m_Requests.clear();
     reference.m_Stages[1].m_Invalid = false;
@@ -418,15 +426,33 @@ TEST(LAEvaluation_InvalidStageFallsBackAndBudgetStopsDescent)
     ASSERT_EQ(reference.m_Requests[0].m_LAIndex, uint64_t{20});
 }
 
+TEST(LAEvaluation_BoundaryFallsBackBeforeCommit)
+{
+    EvaluationReference reference;
+    reference.m_Stages = {{10, 10, false}, {20, 10, false}};
+    // The coarse proposal lands at +2. Retry the original state in the finer stage.
+    reference.m_Steps = {
+        {2, 3, false, {1, 0}, {1, 0}}, {1, 0, false, {0.5, 0}, {0.5, 0}}, {0, 7, true, {}, {}}};
+    uint64_t reads = 0;
+    const auto result = EvaluateReference(reference, 2, {}, 8, 0, reads);
+    ASSERT_EQ(reference.m_Requests.size(), size_t{3});
+    ASSERT_EQ(reference.m_Requests[1].m_Index, uint64_t{3});
+    ASSERT_EQ(reference.m_Requests[1].m_Iterations, uint64_t{0});
+    ASSERT_EQ(reference.m_Requests[1].m_Delta.getRe(), 0.0);
+    ASSERT_EQ(result.m_Iterations, uint64_t{1});
+    ASSERT_EQ(result.m_Z.getRe(), 1.0);
+}
+
 TEST(LAEvaluation_RebasesOnMagnitudeAndStageEnd)
 {
     for (const bool stageEnd : {false, true}) {
         EvaluationReference reference;
         reference.m_Stages = {{10, stageEnd ? uint64_t{1} : uint64_t{10}, false}};
-        reference.m_Steps = {{2, 0, false, {4, 0}, {stageEnd ? 3.0 : -3.0, 0}}, {0, 2, true, {}, {}}};
+        reference.m_Steps = {{2, 0, false, {1, 0}, {stageEnd ? 0.75 : -0.75, 0}}, {0, 2, true, {}, {}}};
         uint64_t reads = 0;
         const auto result = EvaluateReference(reference, 100, {}, 8, 0, reads);
-        const double expected = stageEnd ? 7.0 : 1.0;
+        const double expected = stageEnd ? 1.75 : 0.25;
+        ASSERT_EQ(reference.m_Requests.size(), size_t{2});
         ASSERT_EQ(reference.m_Requests[1].m_Index, uint64_t{0});
         ASSERT_EQ(reference.m_Requests[1].m_Delta.getRe(), expected);
         ASSERT_EQ(result.m_Iterations, uint64_t{2});
@@ -453,15 +479,15 @@ TEST(LAEvaluation_ZeroBudgetDoesNotReadSteps)
 TEST(LAEvaluation_CpuStrictBailoutBoundary)
 {
     const auto check = []<class Mantissa>() {
-        constexpr Mantissa radius = 16;
+        constexpr Mantissa radius = 2;
         const auto escapes = [](Mantissa real) {
             const HDRFloatComplex<Mantissa> value{HDRFloat<Mantissa>{real}, HDRFloat<Mantissa>{0}};
             auto squared = value.norm_squared();
             HdrReduce(squared);
-            return HdrCompareToBothPositiveReducedGT(squared, HDRFloat<Mantissa>{256});
+            return !WithinPixelBailout(squared);
         };
         ASSERT_FALSE(escapes(std::nextafter(radius, Mantissa{0})));
-        ASSERT_FALSE(escapes(radius));
+        ASSERT_TRUE(escapes(radius));
         ASSERT_TRUE(escapes(std::nextafter(radius, std::numeric_limits<Mantissa>::infinity())));
     };
     check.template operator()<float>();

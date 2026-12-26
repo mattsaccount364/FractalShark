@@ -81,6 +81,8 @@ struct Program {
     std::vector<Statement> Init;
     std::vector<Statement> Step;
     Expression Continue;
+    // An explicit comparison retains the formula language's inclusive step count.
+    bool DefaultContinuation{};
 };
 
 struct Example {

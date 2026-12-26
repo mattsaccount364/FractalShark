@@ -34,7 +34,7 @@ def Pair.bin (p : Pair) (f : Mantissa) := max (p.x.bin f) (p.y.bin f)
 
 def accept (f : Mantissa) (z d : Pair) (cursor last : ℕ) : Bool :=
   decide (cursor + 1 < last) && valid f z.x (-1) && valid f z.y (-1) &&
-  valid f d.x 0 && valid f d.y 0 && decide (z.bin f ≤ 2 ∧ d.bin f + 3 ≤ z.bin f)
+  valid f d.x 0 && valid f d.y 0 && decide (z.bin f ≤ -1 ∧ d.bin f + 3 ≤ z.bin f)
 
 theorem range {f : Mantissa} {w : Field} {l : ℤ} (ok : valid f w l) (hl : -1 ≤ l) :
     0 < w.raw ∧ w.raw < 2*bias f+1 ∧ -67108865 ≤ w.bin f ∧ w.bin f ≤ 3 ∧
@@ -223,7 +223,7 @@ On a hit its advanced state is precisely the unscreened continuation.
 The rewind case is ruled out even when the original comparison is rounded. -/
 theorem same_successor (w : Inputs p a dc) (s : ScalarRebase.State p)
     (h : (policy w).take s = true) {α : Type} (rewind advanced : α) :
-    a.normSq (evaluated a dc s) ≤ 256 ∧
+    a.normSq (evaluated a dc s) < 4 ∧
     (if shouldRebase a dc s then rewind else advanced) = advanced ∧
     (commit a dc s).cursor.val = s.cursor.val+1 ∧
     (commit a dc s).delta = nextDelta a dc s := by

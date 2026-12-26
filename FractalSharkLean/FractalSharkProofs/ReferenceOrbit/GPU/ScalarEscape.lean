@@ -161,7 +161,7 @@ def run (format : Mantissa) (real imag measure : Contraction) :
   | 0, z => some ⟨[z], false⟩
   | fuel + 1, z => do
     let (next, norm) ← attempt format real imag measure z
-    if norm > 256 then
+    if norm ≥ 4 then
       pure ⟨[z], true⟩
     else
       let rest ← run format real imag measure fuel next
@@ -194,14 +194,14 @@ set_option maxRecDepth 30000 in
 set_option maxHeartbeats 0 in
 theorem double_escapes (real imag measure : Contraction) :
     Checked (run .binary64 real imag measure 50 (0, 0))
-      (fun t => t.completed = 48 ∧ t.escaped = true) := by
+      (fun t => t.completed = 46 ∧ t.escaped = true) := by
   cases real <;> cases imag <;> cases measure <;> decide +kernel
 
 set_option maxRecDepth 30000 in
 set_option maxHeartbeats 0 in
 theorem float_escapes_later (real imag measure : Contraction) :
     Checked (run .binary32 real imag measure 60 (0, 0))
-      (fun t => 54 ≤ t.completed ∧ t.completed ≤ 56 ∧ t.escaped = true) := by
+      (fun t => 52 ≤ t.completed ∧ t.completed ≤ 53 ∧ t.escaped = true) := by
   cases real <;> cases imag <;> cases measure <;> decide +kernel
 
 end FractalSharkProofs.ReferenceOrbit.GPU.ScalarEscape

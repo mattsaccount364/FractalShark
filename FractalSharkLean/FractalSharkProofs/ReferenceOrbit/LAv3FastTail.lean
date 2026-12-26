@@ -18,11 +18,11 @@ def Bin (x : ℂ) (e : ℤ) : Prop :=
 
 /-- A zero is recognized by its mantissa, independently of its exponent. -/
 def Screen (z d : ℂ) (e : ℤ) : Prop :=
-  Bin z e ∧ e ≤ 2 ∧ (d = 0 ∨ ∃ f, Bin d f ∧ f+3 ≤ e)
+  Bin z e ∧ e ≤ -1 ∧ (d = 0 ∨ ∃ f, Bin d f ∧ f+3 ≤ e)
 
 theorem window {z d : ℂ} {e : ℤ} (pass : Screen z d e) :
     let u := (2:ℝ)^e
-    0 < u ∧ u ≤ 4 ∧ u ≤ chebyshev z ∧ chebyshev z ≤ 2*u ∧ chebyshev d ≤ u/4 := by
+    0 < u ∧ u ≤ 1/2 ∧ u ≤ chebyshev z ∧ chebyshev z ≤ 2*u ∧ chebyshev d ≤ u/4 := by
   obtain ⟨⟨lo,hi⟩,top,gap⟩ := pass
   refine ⟨by positivity, ?_, lo, ?_, ?_⟩
   · exact (zpow_le_zpow_right₀ (by norm_num : (1:ℝ) ≤ 2) top).trans (by norm_num)
@@ -65,7 +65,7 @@ theorem exact_accuracy (z d : ℂ) (u : ℝ) (hu : 0 ≤ u) : Accuracy exact z d
 
 theorem safe {a : Arithmetic} {z d : ℂ} {e : ℤ}
     (pass : Screen z d e) (ok : Accuracy a z d (2^e)) :
-    a.normSq (a.reconstruct z d) ≤ 256 ∧ a.normSq d ≤ a.normSq (a.reconstruct z d) := by
+    a.normSq (a.reconstruct z d) < 4 ∧ a.normSq d ≤ a.normSq (a.reconstruct z d) := by
   let u := (2:ℝ)^e
   let x := a.reconstruct z d
   let err := x-(z+d)
@@ -108,7 +108,7 @@ def loop (q : Policy p a dc) : ℕ → ScalarRebase.State p → Result p
   | n+1,s =>
     if h : q.take s = true then
       loop q n ⟨s.iteration+1, ⟨s.cursor.val+1,(q.proof s h).1⟩, nextDelta a dc s⟩
-    else if 256 < a.normSq (evaluated a dc s) then .escape s (evaluated a dc s)
+    else if 4 ≤ a.normSq (evaluated a dc s) then .escape s (evaluated a dc s)
     else loop q n (commit a dc s)
 
 /-- Equality of full finite runs, including the final state or attempted
@@ -125,7 +125,7 @@ theorem identical (q : Policy p a dc) (n : ℕ) (s : ScalarRebase.State p) :
       have hs := safe test ok
       have hn : ¬shouldRebase a dc s :=
         not_or_intro (not_lt.mpr hs.2) live.ne
-      have go : ¬a.normSq (evaluated a dc s) > 256 := not_lt.mpr hs.1
+      have go : ¬a.normSq (evaluated a dc s) ≥ 4 := not_le.mpr hs.1
       rw [ite_eq_right go, ih, commit, dite_eq_right hn]
     next => simp only [ih]
 

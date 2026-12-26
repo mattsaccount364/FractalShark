@@ -131,15 +131,16 @@ def table : Recipe ref where
   payload _ _ := ⟨0,⟨1,1⟩,1/2,1,0⟩
   prepare := exactPrepared
 
-def init (cap : ℕ) := Online.startPixel (fun x => x^2+1/2) Complex.normSq id
+def init (cap : ℕ) := Online.startPixel (fun x => x^2+1/2)
+  (LAv2AT.trialMeasure (fun x => x^2+1/2) id Complex.normSq Complex.normSq (1/8)) id
   true 1 cap 0 0 1 (1/8) (fun _ _ => false)
 
 theorem first (n : ℕ) : init (n+2) = ⟨1,1/2⟩ := by
   rw [init,Online.initialize_eq _ _ _ _ _ _ _ _ _ _ _ (by simp)]
   simp only [LAv2AT.initializePixel,Nat.div_one]
   have eligible : LAv2AT.eligible true 1 0 1 := by norm_num [LAv2AT.eligible,chebyshev]
-  rw [ite_eq_left eligible,LAv2AT.run]
-  norm_num [LAv2AT.run,Complex.normSq_apply]
+  rw [ite_eq_left eligible,LAv2AT.trial_step]
+  norm_num [LAv2AT.trial_step,Complex.normSq_apply]
 
 def run (n : ℕ) := Pipeline.traverse table (1/2) 0 (n+3) (by decide) ideal (init (n+3))
   (by rw [first]; dsimp; omega)
@@ -178,7 +179,7 @@ theorem handoff (n : ℕ) :
       have start : s.state.iteration = 1 ∧ s.state.delta = 1/2 := by
         rcases hs.2 with h' | h'
         · exact ⟨h'.1,h'.2.1⟩
-        have small : chebyshev (exactPrepared s.state) < 1/2 := allowed.2.2
+        have small : chebyshev (exactPrepared s.state) < 1/2 := allowed.2.2.1
         norm_num [exactPrepared,prepare,zero,h'.2,chebyshev] at small
       simp only [Pipeline.accept,finish,or_true,decide_true,Block.commit,Bool.true_eq_false,
         dite_false,ite_true]
@@ -200,10 +201,16 @@ theorem handoff (n : ℕ) :
       rcases hs.2 with h' | h'
       · exfalso
         apply denied
-        refine ⟨by rw [len,h'.1]; omega,?_,?_⟩
+        refine ⟨by rw [len,h'.1]; omega,?_,?_,?_⟩
         · change chebyshev 0 < 1; norm_num [chebyshev]
         · change chebyshev (exactPrepared s.state) < 1/2
           norm_num [exactPrepared,prepare,zero,h'.2.1,chebyshev]
+        · have z : s.state.cursor.val = 0 := Nat.eq_zero_of_le_zero (Nat.le_of_lt_succ s.state.cursor.isLt)
+          have last : spanSample ref s.state.cursor (table.entry s.level s.slot).length = 1/2 := by
+            rw [len,show s.state.cursor = ⟨0,by decide⟩ from Fin.ext z]; rfl
+          rw [last]
+          change Complex.normSq (1/2 + (exactPrepared s.state * 1 + 0 * 1)) < 4
+          norm_num [exactPrepared,prepare,zero,h'.2.1,Complex.normSq_apply]
       exact h'
   have final : phase (run n).1 := invariant table (1/2) 0 (n+3) ideal beginAt enough phase keep
     (n+3+table.height) beginAt (.nil beginAt) ⟨le_rfl,enough,.inl rfl⟩

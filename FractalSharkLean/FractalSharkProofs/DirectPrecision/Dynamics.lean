@@ -13,9 +13,9 @@ namespace FractalSharkProofs.DirectPrecision
 
 open ReferenceOrbit
 
-def radius : ℝ := 16
+def radius : ℝ := 2
 
-def Good (z : Option ℂ) : Prop := ∃ w, z = some w ∧ ‖w‖ ≤ radius
+def Good (z : Option ℂ) : Prop := ∃ w, z = some w ∧ ‖w‖ < radius
 
 /-- The first attempted update that overflows or leaves the closed bailout
     disk preempts the count increment. A missing count denotes overflow. -/
@@ -143,51 +143,13 @@ theorem cusp_certificate (z : ℕ → Option ℂ) (cap : ℕ) {d : ℝ}
   apply outcome_of_good
   intro j hj
   obtain ⟨w, hw, _, hsize⟩ := distance (j + 1) (by omega)
-  exact ⟨w, hw, (Complex.norm_le_abs_re_add_abs_im w).trans (hsize.trans (by norm_num [radius]))⟩
+  exact ⟨w, hw, (Complex.norm_le_abs_re_add_abs_im w).trans_lt (hsize.trans_lt (by norm_num [radius]))⟩
 
-/-- Past radius two, a positive radial surplus grows by at least four
-    per step. `a` already deducts the local rounding residual. -/
-theorem exterior_event (z : ℕ → Option ℂ) (c : ℂ) {a eta : ℝ} (k : ℕ)
-    (ha : 0 < a) (hr : 2 ≤ ‖c‖) (hs : a + eta ≤ ‖c‖ * (‖c‖ - 2))
-    (hfirst : z 1 = some c)
-    (hstep : ∀ j w v, 1 ≤ j → z j = some w → ‖w‖ ≤ radius →
-      z (j + 1) = some v → ‖v - (w ^ 2 + c)‖ ≤ eta)
-    (hdeadline : radius < a * 4 ^ k) : ∃ j < k + 2, ¬ Good (z (j + 1)) := by
-  by_contra hn
-  push Not at hn
-  have grow : ∀ i ≤ k, ∃ w, z (i + 2) = some w ∧ ‖w‖ ≤ radius ∧
-      ‖c‖ + a * 4 ^ i ≤ ‖w‖ := by
-    have step {j : ℕ} {w v : ℂ} (hj : 1 ≤ j) (hw : z j = some w) (hwr : ‖w‖ ≤ radius)
-        (hv : z (j + 1) = some v) (hcr : ‖c‖ ≤ ‖w‖) :
-        4 * (‖w‖ - ‖c‖) + a ≤ ‖v‖ - ‖c‖ := by
-      have hlocal := hstep j w v hj hw hwr hv
-      have ht := norm_sub_le (w ^ 2 + c) c
-      rw [add_sub_cancel_right, Complex.norm_pow] at ht
-      have hu := norm_add_le v ((w ^ 2 + c) - v)
-      rw [show v + (w ^ 2 + c - v) = w ^ 2 + c by ring, norm_sub_rev] at hu
-      have hprod := mul_nonneg (sub_nonneg.mpr hcr) (show 0 ≤ ‖w‖ + ‖c‖ - 4 by linarith)
-      nlinarith only [hlocal, ht, hu, hprod, hs]
-    intro i
-    induction i with
-    | zero =>
-      intro _
-      obtain ⟨w, hw, hwr⟩ := hn 0 (by omega)
-      obtain ⟨v, hv, hvr⟩ := hn 1 (by omega)
-      have h : w = c := Option.some.inj (hw.symm.trans hfirst)
-      subst w
-      refine ⟨v, hv, hvr, ?_⟩
-      have hb := step (by decide : 1 ≤ 1) hfirst hwr hv le_rfl
-      simpa only [pow_zero, mul_one] using (show ‖c‖ + a ≤ ‖v‖ by linarith)
-    | succ i ih =>
-      intro hi
-      obtain ⟨w, hw, hwr, hl⟩ := ih (by omega)
-      obtain ⟨v, hv, hvr⟩ := hn (i + 2) (by omega)
-      have hcr : ‖c‖ ≤ ‖w‖ := by linarith [show 0 ≤ a * 4 ^ i by positivity]
-      have hb := step (by omega : 1 ≤ i + 2) hw hwr hv hcr
-      refine ⟨v, hv, hvr, ?_⟩
-      rw [pow_succ]
-      nlinarith only [hb, hl, show 0 < a from ha]
-  obtain ⟨w, _, hwr, hl⟩ := grow k le_rfl
-  linarith [norm_nonneg c]
+/-- The first candidate already fails for exterior parameters. -/
+theorem exterior_event (z : ℕ → Option ℂ) (c : ℂ) (k : ℕ)
+    (hr : 2 ≤ ‖c‖) (hfirst : z 1 = some c) :
+    ∃ j < k + 2, ¬ Good (z (j + 1)) := by
+  refine ⟨0,by omega,?_⟩
+  simpa [Good,radius,hfirst] using hr
 
 end FractalSharkProofs.DirectPrecision

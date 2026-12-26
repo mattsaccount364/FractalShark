@@ -33,7 +33,8 @@ theorem enabled (stage : ℝ) (row : Row) (left : ℕ) (dc prepared : ℂ) :
   split_ifs <;> simp_all [not_lt,not_le]
 
 /-- Applies to every attempted action in a generated traversal. No
-missing or zero-length entry can masquerade as an offset rejection. -/
+missing or zero-length entry can masquerade as an offset rejection.
+A row passing the input gates may still descend on an endpoint failure. -/
 theorem cause {r : Pipeline.Recipe p} {s t : Location r.table}
     (h : LAv2Handoff.Transition r.table anchor dc cap s t)
     (live : s.level ≤ r.height) (positive : 0 < s.level) :
@@ -42,7 +43,9 @@ theorem cause {r : Pipeline.Recipe p} {s t : Location r.table}
     0 < row.length ∧
     ((why = .accepted ∧ t.level = s.level ∧
       t.state.iteration = s.state.iteration+row.length) ∨
-     (why ≠ .accepted ∧ s.level = t.level+1 ∧ t.state = s.state)) := by
+     ((why ≠ .accepted ∨ ∃ trial : Block s.state row anchor dc,
+         trial.prepared = r.prepare s.state ∧ 4 ≤ Complex.normSq trial.reconstructed) ∧
+       s.level = t.level+1 ∧ t.state = s.state)) := by
   intro row why
   have slot := (Pipeline.source r s).1
   have lookup : r.table.row s.level s.slot = some row := by
@@ -53,17 +56,19 @@ theorem cause {r : Pipeline.Recipe p} {s t : Location r.table}
     enabled]
   cases h with
   | skipStage down _ bad same =>
-    exact .inr ⟨fun ok => (not_lt.mpr bad) ok.2.1,down,same⟩
+    exact .inr ⟨.inl (fun ok => (not_lt.mpr bad) ok.2.1),down,same⟩
   | fallback v down hv _ _ bad _ same =>
     have eq : v = row := Option.some.inj (hv.symm.trans lookup)
     subst v
     refine .inr ⟨?_,down,same⟩
-    rintro ⟨fuel,_,off,prep⟩
-    have len : 0 < row.length := Nat.succ_pos _
-    rcases bad with h|h|h
-    · omega
-    · exact (not_lt.mpr h) off
-    · exact (not_lt.mpr h) prep
+    rcases bad with h | h | h | h
+    · left
+      rintro ⟨fuel,_,off,prep⟩
+      have len : 0 < row.length := Nat.succ_pos _
+      omega
+    · exact .inl fun ok => (not_lt.mpr h) ok.2.2.1
+    · exact .inl fun ok => (not_lt.mpr h) ok.2.2.2
+    · exact .inr h
   | accepted v b _ same hv fits stage off prep _ _ _ _ out =>
     have eq : v = row := Option.some.inj (hv.symm.trans lookup)
     subst v

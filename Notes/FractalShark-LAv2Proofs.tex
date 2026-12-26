@@ -279,7 +279,7 @@ updates is therefore
 \end{equation}
 The same bound holds at every prefix and bounds the Euclidean displacement
 error. \code{LAv2Acceptance.stage0\_no\_escape} shows that a reconstructed
-LA value of magnitude at most $16-2^{-24}$ lies on the safe side of the
+LA value of magnitude strictly below $2-2^{-24}$ lies on the safe side of the
 strict bailout after accounting for the exact error. A skip is safe when
 this margin holds at each covered update
 (\cref{subsec:reference-orbit-proof-escape-count}).
@@ -542,7 +542,7 @@ at every row and a maximum polynomial value within budget. It bounds
 every ideal prefix and carried state. Stage rejection and fallback keep
 the same state. The scalar handoff uses the final endpoint allowance.
 The separate bailout condition requires each ideal magnitude plus the
-budget to be at most $16$ as in
+budget to be strictly below $2$ as in
 \cref{subsec:reference-orbit-proof-escape-count}.
 
 The offline \code{cpu-render-check --la-transfer} mode takes a budget
@@ -610,7 +610,7 @@ implies all three domain restrictions. \code{RowData.sound} uses
 that implication before induction, so the nonlinear bound is valid
 throughout the jump. \code{walk\_sound} composes accepted jumps and
 unchanged states on descent. It also excludes a missed bailout if
-each ideal magnitude plus the budget is at most 16.
+each ideal magnitude plus the budget is strictly below two.
 \code{scalar\_handoff} allows twice the modulus bound when entering
 the existing componentwise scalar model. The walk assumes that the
 caller supplies the correct row, cursor and committed state.
@@ -743,7 +743,7 @@ reconstruction term if the result resets.
 \item Positive slack remains, \(X(s')\le R\), and both stored
 thresholds are at most the calculated limits for this visit.
 \item For every skipped position \(k\), the ideal intermediate
-value satisfies \(|I_k|+X(s')\le16\).
+value satisfies \(|I_k|+X(s')<2\).
 \end{enumerate}
 Nonnegative weights bound the form by its corner value.
 \code{AdaptiveBudget.contract} and \code{accepted\_block} then

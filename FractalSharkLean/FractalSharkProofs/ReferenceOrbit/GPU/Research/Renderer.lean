@@ -37,7 +37,7 @@ theorem directed (f : Format) (x : ℚ) :
   refine ⟨(le_div_iff₀ h).mp (Int.floor_le _), ?_⟩
   simpa only [add_mul,one_mul] using (div_lt_iff₀ h).mp (Int.lt_floor_add_one (x/f.spacing x))
 
--- The direct double-float kernel tests only square heads. A decision is
+-- A hypothetical shortcut testing only square heads would be
 -- stable if the signed tail and final addition residual fit the margin.
 theorem head_guard (h tail ε : ℚ) (margin : |tail| ≤ ε)
     (away : h+ε < 4 ∨ 4 ≤ h-ε) : h < 4 ↔ h+tail < 4 := by

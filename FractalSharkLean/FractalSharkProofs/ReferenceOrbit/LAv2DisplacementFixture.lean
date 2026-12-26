@@ -156,8 +156,8 @@ set_option maxHeartbeats 1000000 in
 theorem zero_offset_counts :
     ((ScalarRebase.direct (affine endpointNarrow).intercept 27 0).1,
       (ScalarRebase.direct (affine endpointNarrow).intercept 27 0).2.isSome) = (27, false) ∧
-    ((ScalarRebase.direct (affine endpointWide).intercept 27 0).1,
-      (ScalarRebase.direct (affine endpointWide).intercept 27 0).2.isSome) = (26, true) := by
+    ((ScalarRebase.direct (affine endpointWide).intercept 25 0).1,
+      (ScalarRebase.direct (affine endpointWide).intercept 25 0).2.isSome) = (24, true) := by
   have hn : (affine endpointNarrow).intercept = narrowParameter.value := by
     apply Complex.ext <;> norm_num [affine, Point.mul, scaleZ, endpointNarrow,
       narrowParameter, Parameter.value]
@@ -168,14 +168,23 @@ theorem zero_offset_counts :
   exact ⟨result_correct _ _ false _ (by decide) (by decide +kernel),
     result_correct _ _ true _ (by decide) (by decide +kernel)⟩
 
-def boundaryParameter : Point := ⟨0, 1 + 32214119 * grid 50⟩
+def imaginaryParameter : Point := ⟨0, 1 + 32214119 * grid 50⟩
+
+set_option maxRecDepth 30000 in
+set_option maxHeartbeats 1000000 in
+theorem imaginary_exact_count :
+    ((ScalarRebase.direct imaginaryParameter.value 23 0).1,
+      (ScalarRebase.direct imaginaryParameter.value 23 0).2.isSome) = (22, true) :=
+  result_correct _ _ true _ (by decide) (by decide +kernel)
+
+def boundaryParameter : Point := ⟨1 - grid 26, 0⟩
 
 set_option maxRecDepth 30000 in
 set_option maxHeartbeats 1000000 in
 theorem boundary_exact_count :
-    ((ScalarRebase.direct boundaryParameter.value 24 0).1,
-      (ScalarRebase.direct boundaryParameter.value 24 0).2.isSome) = (23, true) :=
-  result_correct _ _ true _ (by decide) (by decide +kernel)
+    ((ScalarRebase.direct boundaryParameter.value 2 0).1,
+      (ScalarRebase.direct boundaryParameter.value 2 0).2.isSome) = (2, false) :=
+  result_correct _ _ false _ (by decide) (by decide +kernel)
 
 /-- Rational evaluator for the same nearest-even operation on a known grid. -/
 def roundGrid (x unit : ℚ) : ℚ :=
@@ -194,11 +203,11 @@ theorem roundGrid_value (x unit : ℚ) :
   simp only [← hmid, Rat.cast_lt, Rat.cast_inj]
   split <;> push_cast <;> rfl
 
-def boundaryCandidate32 : Point := ⟨-12194822 * grid 20, -11522209 * grid 20⟩
-def boundaryCandidate64 : Point := ⟨-6547045455859196 * grid 49, -6185938821114744 * grid 49⟩
+def boundaryCandidate32 : Point := ⟨16777216 * grid 23, 0 * grid 23⟩
+def boundaryCandidate64 : Point := ⟨9007199053414401 * grid 52, 0 * grid 52⟩
 
-/-- The grids are the spacings in the binades containing the two squared
-    components and their sum. The list covers separate products and both
+/-- The grids are the spacings in the binades containing the nonzero square
+    and the sum. Zero is exact on either grid. The list covers separate products and both
     choices for contracting one of the products with the sum. -/
 def measuredNorms (z : Point) (xGrid yGrid sumGrid : ℚ) : List ℚ :=
   let xx := z.x ^ 2
@@ -210,25 +219,25 @@ def measuredNorms (z : Point) (xGrid yGrid sumGrid : ℚ) : List ℚ :=
     roundGrid (xRounded + yy) sumGrid]
 
 def boundaryMeasures32 : List ℚ :=
-  measuredNorms boundaryCandidate32 (grid 16) (grid 17) (grid 15)
+  measuredNorms boundaryCandidate32 (grid 21) (grid 21) (grid 21)
 
 def boundaryMeasures64 : List ℚ :=
-  measuredNorms boundaryCandidate64 (grid 45) (grid 46) (grid 44)
+  measuredNorms boundaryCandidate64 (grid 51) (grid 51) (grid 51)
 
 theorem boundary_measurements :
-    boundaryMeasures32 = [256, 256, 256] ∧ ∀ m ∈ boundaryMeasures64, 256 < m := by
+    boundaryMeasures32 = [4, 4, 4] ∧ ∀ m ∈ boundaryMeasures64, m < 4 := by
   constructor
   · decide +kernel
   · simp only [boundaryMeasures64, measuredNorms, List.mem_cons, List.not_mem_nil, or_false]
     intro m h
     rcases h with h | h | h <;> rw [h] <;> decide +kernel
 
-/-- With 23 accepted updates and one attempt left, all three measurements
+/-- With one accepted update and one attempt left, all three measurements
     select the same count within each format. -/
 theorem boundary_counts :
-    let committed (m : ℚ) : ℕ := if 256 < m then 23 else 24
-    boundaryMeasures32.map committed = [24, 24, 24] ∧
-      boundaryMeasures64.map committed = [23, 23, 23] := by
+    let committed (m : ℚ) : ℕ := if m < 4 then 2 else 1
+    boundaryMeasures32.map committed = [1, 1, 1] ∧
+      boundaryMeasures64.map committed = [2, 2, 2] := by
   decide +kernel
 
 set_option maxRecDepth 30000 in
@@ -236,35 +245,35 @@ set_option maxHeartbeats 1000000 in
 /-- Both candidates represent the same exact orbit endpoint, rounded directly
     on the component grids. This isolates the comparison from earlier steps. -/
 theorem boundary_candidate_rounding :
-    let z := orbit boundaryParameter.value 24
-    SampleConversion.nearestEven z.re (grid 20) = boundaryCandidate32.value.re ∧
-    SampleConversion.nearestEven z.im (grid 20) = boundaryCandidate32.value.im ∧
-    SampleConversion.nearestEven z.re (grid 49) = boundaryCandidate64.value.re ∧
-    SampleConversion.nearestEven z.im (grid 49) = boundaryCandidate64.value.im := by
+    let z := orbit boundaryParameter.value 2
+    SampleConversion.nearestEven z.re (grid 23) = boundaryCandidate32.value.re ∧
+    SampleConversion.nearestEven z.im (grid 23) = boundaryCandidate32.value.im ∧
+    SampleConversion.nearestEven z.re (grid 52) = boundaryCandidate64.value.re ∧
+    SampleConversion.nearestEven z.im (grid 52) = boundaryCandidate64.value.im := by
   dsimp only
-  let trace := fixtureTrace boundaryParameter 24 Point.zero true
+  let trace := fixtureTrace boundaryParameter 2 Point.zero false
   let last := lastCandidate trace Point.zero
   let bound := grid 64
-  have hchecked : ∃ out, check boundaryParameter 24 trace = .ok out ∧
-      (out.count, out.escaped) = (23, true) ∧ out.stateError ≤ bound := by
-    have hc : (match check boundaryParameter 24 trace with
-        | .ok out => decide ((out.count, out.escaped) = (23, true) ∧ out.stateError ≤ bound)
+  have hchecked : ∃ out, check boundaryParameter 2 trace = .ok out ∧
+      (out.count, out.escaped) = (2, false) ∧ out.stateError ≤ bound := by
+    have hc : (match check boundaryParameter 2 trace with
+        | .ok out => decide ((out.count, out.escaped) = (2, false) ∧ out.stateError ≤ bound)
         | .error _ => false) = true := by decide +kernel
-    cases he : check boundaryParameter 24 trace with
+    cases he : check boundaryParameter 2 trace with
     | ok out => exact ⟨out, rfl, of_decide_eq_true (by simpa only [he] using hc)⟩
     | error failure => simp only [he, Bool.false_eq_true] at hc
   obtain ⟨out, hout, hresult, herror⟩ := hchecked
-  have hc := checkFrom_state_le boundaryParameter 24 0 Point.zero 0 trace out
+  have hc := checkFrom_state_le boundaryParameter 2 0 Point.zero 0 trace out
     (by simp [orbit]) hout
   have hcount := congrArg Prod.fst hresult
   have hescape := congrArg Prod.snd hresult
   simp only at hcount hescape
-  have hbound : norm1 (last.value - orbit boundaryParameter.value 24) ≤ (bound : ℝ) := by
+  have hbound : norm1 (last.value - orbit boundaryParameter.value 2) ≤ (bound : ℝ) := by
     have hcast : (out.stateError : ℝ) ≤ (bound : ℝ) := by exact_mod_cast herror
-    exact (by simpa only [hcount, hescape, ↓reduceIte] using hc : _ ≤ _).trans hcast
-  have hre : |last.value.re - (orbit boundaryParameter.value 24).re| ≤ (bound : ℝ) :=
+    exact (by simpa only [hcount, hescape, Bool.false_eq_true, ↓reduceIte, Nat.add_zero] using hc : _ ≤ _).trans hcast
+  have hre : |last.value.re - (orbit boundaryParameter.value 2).re| ≤ (bound : ℝ) :=
     (le_add_of_nonneg_right (abs_nonneg _)).trans hbound
-  have him : |last.value.im - (orbit boundaryParameter.value 24).im| ≤ (bound : ℝ) :=
+  have him : |last.value.im - (orbit boundaryParameter.value 2).im| ≤ (bound : ℝ) :=
     (le_add_of_nonneg_left (abs_nonneg _)).trans hbound
   have enclosure (x : ℚ) (exact : ℝ) (bits : ℕ) (k : ℤ)
       (hnear : |(x : ℝ) - exact| ≤ (bound : ℝ))
@@ -281,9 +290,9 @@ theorem boundary_candidate_rounding :
     apply rounds_to_grid _ _ _ (by exact_mod_cast grid_pos bits)
     · linarith only [hlo', (abs_le.mp hnear).2]
     · linarith only [hhi', (abs_le.mp hnear).1]
-  exact ⟨enclosure last.x _ 20 (-12194822) hre (by decide +kernel) (by decide +kernel),
-    enclosure last.y _ 20 (-11522209) him (by decide +kernel) (by decide +kernel),
-    enclosure last.x _ 49 (-6547045455859196) hre (by decide +kernel) (by decide +kernel),
-    enclosure last.y _ 49 (-6185938821114744) him (by decide +kernel) (by decide +kernel)⟩
+  exact ⟨enclosure last.x _ 23 16777216 hre (by decide +kernel) (by decide +kernel),
+    enclosure last.y _ 23 0 him (by decide +kernel) (by decide +kernel),
+    enclosure last.x _ 52 9007199053414401 hre (by decide +kernel) (by decide +kernel),
+    enclosure last.y _ 52 0 him (by decide +kernel) (by decide +kernel)⟩
 
 end FractalSharkProofs.ReferenceOrbit.LAv2DisplacementFixture

@@ -1,4 +1,5 @@
 #pragma once
+#include "PixelEscape.h"
 
 namespace FractalShark {
 
@@ -56,8 +57,6 @@ ScaledLess(dblflt a, dblflt b)
     return a.head < b.head || (a.head == b.head && a.tail < b.tail);
 }
 
-inline constexpr float ScaledBailoutSquared = 256.0f;
-
 template <typename IterType, class T>
 __global__ void
 mandel_1x_float_perturb_scaled(IterType *OutputIterMatrix,
@@ -107,8 +106,6 @@ mandel_1x_float_perturb_scaled(IterType *OutputIterMatrix,
     const float w2threshold = exp(log(largeMantissa) / 2);
     IterType MaxRefIteration = PerturbFloat.GetCountOrbitEntries() - 1;
 
-    const T bailoutSquared{ScaledBailoutSquared};
-
     while (iter < maxIterations) {
         const GPUReferenceIter<float, PerturbExtras::Bad> *curFloatIter =
             PerturbFloat.ScaledOnlyGetIter(RefIteration);
@@ -156,7 +153,7 @@ mandel_1x_float_perturb_scaled(IterType *OutputIterMatrix,
 
             // Reject an escaping candidate before either reset, even if
             // cancellation makes |Z + delta| smaller than |delta|.
-            if (!(normSquared <= ScaledBailoutSquared))
+            if (!WithinPixelBailout(normSquared))
                 break;
             const bool rebase = RefIteration == MaxRefIteration || normSquared < normDeltaSubN;
             if (rebase || w2 >= w2threshold) {
@@ -212,7 +209,7 @@ mandel_1x_float_perturb_scaled(IterType *OutputIterMatrix,
 
             // Compare with a reduced 256, including equality. HDR zero can
             // retain a noncanonical exponent after cancellation.
-            if (!HdrCompareToBothPositiveReducedLE(normSquared, bailoutSquared)) {
+            if (!WithinPixelBailout(normSquared)) {
                 break;
             }
 
@@ -354,8 +351,7 @@ mandel_2x_float_perturb_scaled(
 
             // Reject an escaping candidate before either reset, even if
             // cancellation makes |Z + delta| smaller than |delta|.
-            if (!(normSquared.head < ScaledBailoutSquared ||
-                  (normSquared.head == ScaledBailoutSquared && normSquared.tail <= 0)))
+            if (!WithinPixelBailout(normSquared.head, normSquared.tail))
                 break;
             const bool rebase =
                 RefIteration == MaxRefIteration || ScaledLess(normSquared, normDeltaSubN);
@@ -401,7 +397,7 @@ mandel_2x_float_perturb_scaled(
 
             const double normSquared = tempZX * tempZX + tempZY * tempZY;
 
-            if (!(normSquared <= ScaledBailoutSquared)) {
+            if (!WithinPixelBailout(normSquared)) {
                 break;
             }
 

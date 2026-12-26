@@ -223,7 +223,7 @@ CompareWithDirect(const Fractal &fractal, const FractalShark::CpuRenderTrace &tr
     const auto &view = fractal.GetPtz();
     const auto dx = (view.GetMaxX() - view.GetMinX()) / HighPrecision{trace.m_Columns};
     const auto dy = (view.GetMaxY() - view.GetMinY()) / HighPrecision{trace.m_Rows};
-    const HighPrecision bailout{256};
+    const HighPrecision bailout{4};
     const HighPrecision two{2};
     const auto &buffer = fractal.GetCurIters();
     for (uint64_t y = 0; y < trace.m_Rows; ++y) {
@@ -236,7 +236,7 @@ CompareWithDirect(const Fractal &fractal, const FractalShark::CpuRenderTrace &tr
                 auto nextX = xValue * xValue - yValue * yValue + cx;
                 yValue = two * xValue * yValue + cy;
                 xValue = std::move(nextX);
-                if (xValue * xValue + yValue * yValue > bailout) {
+                if (xValue * xValue + yValue * yValue >= bailout) {
                     break;
                 }
             }
@@ -325,7 +325,7 @@ TEST(CpuProof_NativeLaATAndBla)
     Configure(fractal, RenderAlgorithmEnum::Cpu64PerturbedBLA, MakeView(center, BinaryRadius(80)));
     ASSERT_TRUE(HasJump(Render(fractal, "cpu-proof-bla64"), FractalShark::CpuTraceEvent::Kind::BLA));
 
-    // The exact real pixel at -2 is bounded, while pixels further left escape.
+    // Equality rejects -2 immediately. Nearby points to the right can reach the cap.
     Configure(fractal,
               RenderAlgorithmEnum::Cpu64PerturbedBLAV2HDR,
               MakeView(HighPrecision{-2}, BinaryRadius(12)));
@@ -369,7 +369,8 @@ TEST(CpuProof_LaTransfer)
         ASSERT_TRUE(covered);
     };
     // Small nonzero offsets reject the coarse row while retaining several fine jumps.
-    exercise(MakeView(HighPrecision{-2}, BinaryRadius(140)), "cpu-proof-la-expand", false);
+    // Use an expanding real orbit with enough margin for the trace enclosure.
+    exercise(MakeView(HighPrecision{-1.5}, BinaryRadius(45)), "cpu-proof-la-expand", false);
     exercise(
         MakeView(HighPrecision{0}, HighPrecision{1}, BinaryRadius(90)), "cpu-proof-la-rotate", false);
     // The grid straddles the period-two center, allowing cancellation at a return.

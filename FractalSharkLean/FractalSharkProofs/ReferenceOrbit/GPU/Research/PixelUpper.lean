@@ -195,16 +195,10 @@ theorem norm {x y k r : ℕ} (hx : x < 2^28*2^k) (hy : y < 2^28*2^k)
   rw [mul_pow] at a b ⊢
   omega
 
-/-- A strict test on squared values in any common positive unit.
-Equality cannot certify escape. -/
+/-- Equality in the lower bound certifies a failed pixel candidate. -/
 theorem outside {m radius scale : ℝ} (hm : 0 ≤ m) (hr : 0 ≤ radius)
     (hs : 0 < scale) :
-    ((16+radius)*scale)^2 < (m*scale)^2 ↔ 16+radius < m := by
-  constructor
-  · intro h
-    by_contra! le
-    exact (not_lt.mpr (pow_le_pow_left₀ (by positivity) (mul_le_mul_of_nonneg_right le hs.le) 2)) h
-  · intro h
-    exact pow_lt_pow_left₀ (mul_lt_mul_of_pos_right h hs) (by positivity) (by decide)
+    ((2+radius)*scale)^2 ≤ (m*scale)^2 ↔ 2+radius ≤ m := by
+  rw [sq_le_sq₀ (by positivity) (by positivity), mul_le_mul_iff_left₀ hs]
 
 end FractalSharkProofs.ReferenceOrbit.GPU.Research.PixelUpper

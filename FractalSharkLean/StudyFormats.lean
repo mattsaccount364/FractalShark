@@ -49,16 +49,20 @@ def liftPair (p : Parameter) : Option (Pair × Pair) := do
 
 def pairValue (p : Pair × Pair) : Parameter := ⟨DoubleFloat.value p.1,DoubleFloat.value p.2⟩
 
-def pairStep (f : Bool) (c z : Pair × Pair) : Option (Bool × Pair × Pair) := do
+def pairStep (f : Bool) (c z : Pair × Pair) : Option (Pair × Pair) := do
   let xx ← DoubleFloat.square f z.1
   let yy ← DoubleFloat.square f z.2
   let xy ← DoubleFloat.mul f z.1 z.2
   let twice := DoubleFloat.Pair.mk (← DoubleFloat.times f xy.hi 2) (← DoubleFloat.times f xy.lo 2)
-  return ((← DoubleFloat.plus f xx.hi yy.hi) < 4,
-    ← DoubleFloat.add f (← DoubleFloat.sub f xx yy) c.1,← DoubleFloat.add f twice c.2)
+  return (← DoubleFloat.add f (← DoubleFloat.sub f xx yy) c.1,← DoubleFloat.add f twice c.2)
+
+-- Test the candidate directly. A rejected point needs no further recurrence.
+def pairInside (f : Bool) (z : Pair × Pair) : Option Bool := do
+  let norm ← DoubleFloat.add f (← DoubleFloat.square f z.1) (← DoubleFloat.square f z.2)
+  return decide (DoubleFloat.value norm < 4)
 
 def record (s : Direct) (next ideal : Parameter) (inside : Bool) (i : Nat) : Direct :=
-  if !inside then {s with escape := i-1} else
+  if !inside then {s with escape := i} else
   let e := Attribution.upper (ReturnMap.sub next ideal)
   ⟨next, if s.first == 0 && e > 1/2^16 then i else s.first,0,max e s.worst⟩
 
@@ -88,13 +92,12 @@ def run (n : Nat) : IO Unit := do
         let f := if j % 2 == 0 then single else double
         let p := roundParam f c
         let z := s.point
-        let magnitude := f.round (f.round (z.x*z.x) + f.round (z.y*z.y))
-        let inside := if j < 2 then decide (magnitude ≤ 4) else decide (magnitude < 4)
         let some y := if j < 2 then f.step p z else some (device f p z)
           | throw (IO.userError "overflow")
-        states := states.set! j (record s y w.z inside (k+1))
+        states := states.set! j (record s y w.z (f.round (f.round (y.x*y.x) + f.round (y.y*y.y)) < 4) (k+1))
       else
-        let some (inside,xy) := pairStep (j == 5) pc pairs[j-4]! | throw (IO.userError "pair")
+        let some xy := pairStep (j == 5) pc pairs[j-4]! | throw (IO.userError "pair")
+        let some inside := pairInside (j == 5) xy | throw (IO.userError "pair norm")
         pairs := pairs.set! (j-4) xy
         states := states.set! j (record s (pairValue xy) w.z inside (k+1))
   IO.println s!"View5 samples={n} witness radius bin={bin w.e}"
@@ -103,7 +106,7 @@ def run (n : Nat) : IO Unit := do
   for (name,j) in ["CPU_HDR32_mantissa","CPU64","GPU32rd","GPU64rd","GPU2x32","GPU2x32ftz"].zipIdx do
     let s := states[j]!
     let observed := if s.escape == 0 then "no exit observed" else
-      s!"exitIndex={s.escape} publishedCount={if j < 2 then s.escape-1 else s.escape}"
+      s!"exitIndex={s.escape} publishedCount={s.escape-1}"
     IO.println s!"{name} firstL1Above2^-16={s.first} {observed} largestL1Bin={bin s.worst}"
 -- Isolate the effect of storage on feedback by projecting both the
 -- reference and each new delta to one of three HDR formats. Between
@@ -193,12 +196,12 @@ def certificates : IO Unit := do
             | throw (IO.userError "nonfinite direct")
           z := next
           let sq := f.round (f.round (z.x*z.x)+f.round (z.y*z.y))
-          escaped := if j < 2 then decide (4 < sq) else decide (4 ≤ sq)
+          escaped := decide (4 ≤ sq)
         else if j < 6 then
-          let some (_,next) := pairStep (j == 5) pc pair | throw (IO.userError "pair update")
+          let some next := pairStep (j == 5) pc pair | throw (IO.userError "pair update")
           pair := next
           z := pairValue next
-          let some (inside,_) := pairStep (j == 5) pc pair | throw (IO.userError "pair test")
+          let some inside := pairInside (j == 5) pair | throw (IO.userError "pair test")
           escaped := !inside
         else
           let save := storeHDR (j%3)
@@ -212,7 +215,7 @@ def certificates : IO Unit := do
           let some after := save ref | throw (IO.userError "new reference")
           let some out := save (ReturnMap.add after δ) | throw (IO.userError "reconstruct")
           z := out
-          escaped := ReturnMap.normSq z > 256
+          escaped := ReturnMap.normSq z ≥ 4
         events := events.push (ReplayMargin.Sample.mk z escaped)
         if escaped then break
       if ← certify rule c limit events then ok := ok+1

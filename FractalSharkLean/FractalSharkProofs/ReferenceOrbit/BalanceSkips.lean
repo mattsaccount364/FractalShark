@@ -105,7 +105,7 @@ noncomputable section
 /-- An enclosed exact return map can settle an entire tile at once.
 Only the physical return states must fit, even for a partial last lap. -/
 theorem disk {c center : ℂ} {r : ℝ} {L : ℕ} (pos : 0 < L)
-    (initial : ‖center‖ ≤ r) (inside : ‖center‖+r ≤ 16)
+    (initial : ‖center‖ ≤ r) (inside : ‖center‖+r < 2)
     (closed : ∀ i, ‖orbit c i - center‖ ≤ r → ‖orbit c (i+L)-center‖ ≤ r)
     (cap : ℕ) : outcome c cap = (cap,false) := by
   have returns (k : ℕ) : ‖orbit c (k*L) - center‖ ≤ r := by
@@ -113,7 +113,7 @@ theorem disk {c center : ℂ} {r : ℝ} {L : ℕ} (pos : 0 < L)
     | zero => simpa [orbit] using initial
     | succ k ih => rw [Nat.succ_mul]; exact closed _ ih
   have far := returns cap
-  have ok : ‖orbit c (cap*L)‖ ≤ 16 := by
+  have ok : ‖orbit c (cap*L)‖ < 2 := by
     linarith only [far,inside,norm_sub_norm_le (orbit c (cap*L)) center]
   have safe := Window.safePrefix ok
   have count := Escape.direct_after_safe_prefix c cap 0 0 (by
@@ -138,9 +138,9 @@ theorem noReset {z d out : ℂ} {rounding : ℝ}
 -- A refinement of the exponent-only test. A mantissa check is required
 -- in the extra interval. No claim that its implementation costs zero.
 theorem wider {a : Arithmetic} {z d : ℂ} {u : ℝ}
-    (hp : 0 < u) (hu : u ≤ 4) (lo : u ≤ chebyshev z) (hi : chebyshev z ≤ 2*u)
+    (hp : 0 < u) (hu : u ≤ 1/2) (lo : u ≤ chebyshev z) (hi : chebyshev z ≤ 2*u)
     (hd : chebyshev d ≤ 9*u/32) (ok : FastTail.Accuracy a z d u) :
-    a.normSq (a.reconstruct z d) ≤ 256 ∧ a.normSq d ≤ a.normSq (a.reconstruct z d) := by
+    a.normSq (a.reconstruct z d) < 4 ∧ a.normSq d ≤ a.normSq (a.reconstruct z d) := by
   let x := a.reconstruct z d
   have err : chebyshev (x-(z+d)) ≤ u/8 := ok.add
   have low : 19*u/32 ≤ chebyshev x := by
@@ -184,7 +184,7 @@ theorem chunk (w : ScalarScreen.Inputs p a dc) (s : ScalarRebase.State p) (n res
   | succ n ih =>
     obtain ⟨eq,cur⟩ := ih (rest+1) (fun j hj => hit j (by omega))
     obtain ⟨go,_,next,_⟩ := ScalarScreen.same_successor w _ (hit n (by omega)) () ()
-    rw [show n+1+rest = n+(rest+1) by omega,eq,ScalarRebase.run,ite_eq_right (not_lt.mpr go),advance,next,cur]
+    rw [show n+1+rest = n+(rest+1) by omega,eq,ScalarRebase.run,ite_eq_right (not_le.mpr go),advance,next,cur]
     simp [Nat.add_assoc]
 
 end

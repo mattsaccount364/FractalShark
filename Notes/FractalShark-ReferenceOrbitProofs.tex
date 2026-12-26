@@ -17,10 +17,10 @@ unchecked during rendering.
 For a parameter \(c\in\mathbb C\), define
 \(z_0(c)=0\) and \(z_{i+1}(c)=z_i(c)^2+c\). Fix the iteration limit
 \(N\in\mathbb N\). The paths considered here compare the squared
-magnitude with \(256\), so define
+magnitude with \(4\), so define
 \begin{equation}
  \begin{split}
- S(c,N)&=\{k\in\{1,\ldots,N\}: |z_k(c)|^2>256\},\\
+ S(c,N)&=\{k\in\{1,\ldots,N\}: |z_k(c)|^2\ge4\},\\
  D(c,N)&=
  \begin{cases}
   (N,\mathrm{false}) & S(c,N)=\varnothing,\\
@@ -30,9 +30,9 @@ magnitude with \(256\), so define
  \label{eq:verification-target}
 \end{equation}
 The first component counts completed, nonescaping updates. For example,
-\(c=16\) gives \(z_1=16\), \(z_2=272\). Equality at the first test
-allows the update to commit. Thus \(D(16,1)=(1,\mathrm{false})\)
-and \(D(16,2)=(1,\mathrm{true})\). Reaching the limit says nothing
+at \(c=1\) the candidates are \(1,2\). Equality at the second test
+stops the loop. Thus \(D(1,1)=(1,\mathrm{false})\)
+and \(D(1,2)=(1,\mathrm{true})\). Reaching the limit says nothing
 about escape after the limit. The Lean definition \code{LAv3.outcome}
 uses the recursive direct evaluator to express this convention.
 
@@ -94,10 +94,9 @@ escape even when they choose different rows or reference orbits.
 
 Two examples help distinguish the proof obligations. Near \(c_\star=-1\)
 the reference \(0,-1,0\) can be used repeatedly. A bound for a single
-row must survive the next visit. Near \(c_\star=-2\) the reference
-\(0,-2,2\) permits a small but nonzero error before a repelling
-trajectory. There the argument must resolve a particular escaping
-attempt. Both examples are worked out in \cref{subsec:iteration-examples}.
+row must survive the next visit. Near \(c_\star=17/64\) a two-step jump omits the
+square of the parameter displacement. Despite that nonzero error,
+the proof resolves the first rejected candidate at attempt 23. Both examples are worked out in \cref{subsec:iteration-examples}.
 
 \paragraph{Reading a checked claim.}
 An algebraic identity may hold for every represented input interpreted

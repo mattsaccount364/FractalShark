@@ -61,6 +61,34 @@ An orbit can reach radius two and remain bounded, as the counterexample
 in \cref{sec:real-form} shows.
 
 
+\paragraph{What the iteration buffer records.}
+Coloring needs a reproducible convention for the last credited
+update. In a standard Mandelbrot pixel loop, let $n$ be the current
+count and $s_{n+1}$ the measured squared magnitude of the next
+absolute candidate, in the kernel's working arithmetic. The rule in
+\code{PixelEscape.h} is
+\begin{equation}
+ n<N,\qquad s_{n+1}\ \text{finite},\qquad s_{n+1}<
+ \code{PixelBailoutSquared}=4 .
+ \label{eq:pixel-bailout}
+\end{equation}
+A passing update earns one count. The first failing attempt earns
+zero and ends the scalar loop. At $c=1$ the first two candidates
+are $1$ and $2$, giving count one for any positive budget.
+At $c=-2$ the bounded orbit $0,-2,2,2,\ldots$ receives count zero.
+Equality therefore stops the renderer without proving mathematical
+divergence under \eqref{eq:strict-escape}.
+
+Direct batches deliberately credit complete groups
+(\cref{sec:chunking}). Explicit custom predicates retain their own
+stopping and counting convention. A successful approximation can
+credit several updates at once. Agreement with scalar counting then
+requires evidence for the skipped states, and LA-only modes can
+report a partial count at handoff (\cref{subsec:pixel-route-coverage}).
+Reference termination and the validity tests for transformed
+coordinates govern which data are available to a pixel. They do
+not define its escape radius.
+
 \subsection*{System architecture}
 \label{sec:system-architecture}
 

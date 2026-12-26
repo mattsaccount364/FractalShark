@@ -314,17 +314,22 @@ The bailout threshold is evaluated in low precision using
   \label{eq:bailout-test}
 \end{equation}
 
-which matches the code's use of \code{TwoFiftySix} and avoids a high-precision
-norm each step.  Here \(\hat{x}_n\) and \(\hat{y}_n\) are the low-precision
-shadows of the orbit state captured \emph{before} the high-precision recurrence
-update (i.e.\ they represent the current \(z_n\), not the just-computed
-\(z_{n+1}\)).  The sum \(\hat{z}_n + \hat{c}\) is therefore a cheap proxy that
-avoids re-extracting a low-precision snapshot after the update.
-The proxy is not the next iterate: for $c=1$ and $z_n=2$,
-$z_n+c=3$, whereas $z_{n+1}=5$.  Its threshold is an application termination
-convention for reference generation, distinct from the mathematical escape
-radius and the final pixel bailout.  Consequently, reference and pixel loops
-need not terminate at the same index.
+where $\hat z_n$ is the reduced sample of the current state before
+the high-precision recurrence and $\hat c$ is the reduced parameter.
+The single-threaded and multithreaded MPIR paths and the GPU producer
+reuse these values for the publication decision. The reuse paths that
+already reconstruct an absolute sample test its squared magnitude
+against 256 directly. Neither rule determines a pixel count.
+
+Using the available shadow avoids another high-precision norm or
+a second extraction of the updated state. Adding $\hat c$ costs two
+component additions compared with testing the shadow itself. The
+sum is a proxy retained for the publication convention. For example,
+at $c=1$ and $z_n=2$ it gives $3$ while $z_{n+1}=5$.
+The looser limit can supply more samples for nearby pixels at the cost
+of additional reference work and storage. A shorter prefix can force
+earlier rebasing or shorter approximation spans. Pixel consumption
+still uses \eqref{eq:pixel-bailout} at every tested physical endpoint.
 
 \subsection{View-dependent near-return checking}
 \label{subsec:ref-orbit-periodicity}

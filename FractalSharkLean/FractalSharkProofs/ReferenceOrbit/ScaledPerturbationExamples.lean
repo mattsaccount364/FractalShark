@@ -33,30 +33,30 @@ def pairStep (q : ℚ) (w : Pair) : Option Pair := do
   square false (← mul false u s)
 
 /-- A two-attempt cap. The second step is evaluated only when the first
-has passed the inclusive test and rebased. -/
+has passed the strict continuation test and rebased. -/
 def twoSteps {α : Type} (step : ℚ → α → Option α) (zero one : α)
     (accepted : α → Bool) (q : ℚ) : Option ℕ := do
   if !(accepted (← step q zero)) then return 0
   return if accepted (← step q one) then 2 else 1
 
-def count1x32 := twoSteps singleStep 0 1 (fun m => decide (m ≤ 256))
-def count2x32 := twoSteps pairStep ⟨0, 0⟩ ⟨1, 0⟩ (fun m => le m ⟨256, 0⟩)
+def count1x32 := twoSteps singleStep 0 1 (fun m => decide (m < 4))
+def count2x32 := twoSteps pairStep ⟨0, 0⟩ ⟨1, 0⟩ (fun m => less m ⟨4, 0⟩)
 
 set_option maxRecDepth 12000
 set_option maxHeartbeats 6000000
 
-/-- Rounding the scale loses the positive gap. Even with the correct
+/-- Rounding the scale loses the negative gap. Even with the correct
 comparison and ordering, a one-word result can differ from direct iteration. -/
 theorem single_examples :
-    singleStep (16 + 1 / 2^24) 0 = some 256 ∧
-    count1x32 (16 + 1 / 2^24) = some 1 ∧ count1x32 16 = some 1 ∧
-    count1x32 17 = some 0 ∧ count1x32 1 = some 2 := by decide +kernel
+    singleStep (2 - 1 / 2^24) 0 = some 4 ∧
+    count1x32 (2 - 1 / 2^24) = some 0 ∧ count1x32 2 = some 0 ∧
+    count1x32 17 = some 0 ∧ count1x32 1 = some 1 := by decide +kernel
 
 theorem pair_examples :
-    pairStep (16 - 1 / 2^24) ⟨0, 0⟩ = some ⟨256, -1 / 2^19⟩ ∧
-    pairStep (16 + 1 / 2^24) ⟨0, 0⟩ = some ⟨256, 1 / 2^19⟩ ∧
-    count2x32 (16 - 1 / 2^24) = some 1 ∧ count2x32 16 = some 1 ∧
-    count2x32 (16 + 1 / 2^24) = some 0 := by decide +kernel
+    pairStep (2 - 1 / 2^24) ⟨0, 0⟩ = some ⟨4 - 1 / 2^22, 0⟩ ∧
+    pairStep (2 + 1 / 2^24) ⟨0, 0⟩ = some ⟨4, 1 / 2^22⟩ ∧
+    count2x32 (2 - 1 / 2^24) = some 1 ∧ count2x32 2 = some 0 ∧
+    count2x32 (2 + 1 / 2^24) = some 0 := by decide +kernel
 
 /-- At a reset, take Z = 0, w = 1, S = 2^-300 and q = S^2. Both terms
 of the normalized update are S. The wide step retains their sum and the

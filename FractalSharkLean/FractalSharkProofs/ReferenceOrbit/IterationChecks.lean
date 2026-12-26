@@ -43,7 +43,8 @@ namespace FractalSharkProofs.ReferenceOrbit
 #print axioms FullIteration.Examples.parabolic
 #print axioms FullIteration.Examples.misiurewicz
 #print axioms FullIteration.Examples.minibrot
-#print axioms FullIteration.Examples.equality_continues
+#print axioms LAv2AT.trial_step
+#print axioms FullIteration.Examples.equality_stops
 #print axioms FullIteration.Examples.corrected_escape
 #print axioms FullIteration.cause
 #print axioms FullIteration.local_opportunity

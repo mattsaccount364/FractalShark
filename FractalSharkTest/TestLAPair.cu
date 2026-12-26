@@ -309,8 +309,7 @@ TraceTransition(Orbit &orbit, unsigned cursor, T ox, T oy, T a, T b, Transition 
     const T ty = w.zy + ny;
     const T norm = HdrReduce(tx.square() + ty.square());
     const T delta = HdrReduce(nx.square() + ny.square());
-    const bool within =
-        norm.getMantissa() == PairMantissa{0.0f} || norm.compareToBothPositiveReduced(T{256.0f}) <= 0;
+    const bool within = WithinPixelBailout(norm);
     output = {Capture(ox),
               Capture(oy),
               Capture(a),

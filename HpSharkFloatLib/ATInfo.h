@@ -1,4 +1,5 @@
 #pragma once
+#include "PixelEscape.h"
 
 #include <complex>
 #include <fstream>
@@ -237,16 +238,25 @@ ATInfo<IterType, HDRFloat, SubType>::PerformAT(IterType maxIterations,
             }
         }
 
-        z = z * z + c;
-        if constexpr (requires { observer.AtReturn(i * StepLength, StepLength, getDZ(z)); }) {
-            observer.AtReturn(i * StepLength, StepLength, getDZ(z));
+        // SqrEscapeRadius bounds the input in transformed coordinates. Only
+        // the decoded endpoint decides whether to credit this entire return.
+        // Leave z and i untouched on failure so LA can refine the same span.
+        const auto candidate = z * z + c;
+        const auto physical = getDZ(candidate);
+        auto squared = physical.norm_squared();
+        HdrReduce(squared);
+        if (!WithinPixelBailout(squared))
+            break;
+        z = candidate;
+        deltaZ = physical;
+        if constexpr (requires { observer.AtReturn(i * StepLength, StepLength, physical); }) {
+            observer.AtReturn(i * StepLength, StepLength, physical);
         } else if constexpr (requires { observer.SkipReturns(i, ATMaxIt, z); }) {
             // LA v3 only. Ordinary observers still receive every logical return.
             i += observer.SkipReturns(i + 1, ATMaxIt, z);
         }
     }
 
-    deltaZ = getDZ(z);
     iterations = i * StepLength;
 }
 

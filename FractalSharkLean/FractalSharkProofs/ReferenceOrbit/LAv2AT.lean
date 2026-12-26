@@ -63,7 +63,14 @@ theorem prepared_lt_of_margin {a w : ℂ} {measured error radius threshold : ℝ
   refine prepared_le_at_radius ha hnorm ?_
   rw [mul_comm, div_mul_cancel₀ _ (Complex.normSq_pos.mpr ha).ne']
 
-/-- The loop measures before updating and returns the last retained state.
+/-- Model the two native guards with a single stop test. The sentinel is
+only a logical rejection, never a computed floating-point magnitude. The
+second measurement is on getDZ(candidate), in physical pixel coordinates. -/
+noncomputable def trialMeasure (step decode : ℂ → ℂ) (domain squared : ℂ → ℝ)
+    (radius : ℝ) (w : ℂ) : ℝ :=
+  if squared (decode (step w)) < 4 then domain w else radius + 1
+
+/-- The generic loop tests admission and returns the last retained state.
     The count is the number of completed transformed updates. -/
 noncomputable def run (step : ℂ → ℂ) (measure : ℂ → ℝ) (radius : ℝ) : ℕ → ℂ → ℕ × ℂ
   | 0, w => (0, w)
@@ -71,6 +78,20 @@ noncomputable def run (step : ℂ → ℂ) (measure : ℂ → ℝ) (radius : ℝ
     if radius < measure w then (0, w) else
       let rest := run step measure radius fuel (step w)
       (rest.1 + 1, rest.2)
+
+/-- A rejected candidate consumes no return and leaves the previous state
+available to LA. The transformed input may equal its validity limit. -/
+theorem trial_step (step decode : ℂ → ℂ) (domain squared : ℂ → ℝ) (radius : ℝ)
+    (fuel : ℕ) (w : ℂ) :
+    run step (trialMeasure step decode domain squared radius) radius (fuel + 1) w =
+      if radius < domain w then (0, w) else
+      if 4 ≤ squared (decode (step w)) then (0, w) else
+        let rest := run step (trialMeasure step decode domain squared radius) radius fuel (step w)
+        (rest.1 + 1, rest.2) := by
+  rw [run]
+  by_cases h : squared (decode (step w)) < 4
+  · simp only [trialMeasure, h, not_le.mpr h, ite_true, ite_false]
+  · simp [trialMeasure, h, le_of_not_gt h]
 
 theorem run_count_le (step : ℂ → ℂ) (measure : ℂ → ℝ) (radius : ℝ) (fuel : ℕ) (w : ℂ) :
     (run step measure radius fuel w).1 ≤ fuel := by
@@ -138,6 +159,12 @@ structure Arithmetic (m : Model) where
   decode : ℂ → ℂ
   decodeError : ℂ → ℝ
   decode_le : ∀ w, norm1 (decode w - w * inverse) ≤ decodeError w
+
+/-- Supply this arithmetic to initializePixel, RunMargins and the buffer
+theorems. The same gate also drives online cycle detection in LA v3. -/
+noncomputable def Arithmetic.guarded {m : Model} (a : Arithmetic m)
+    (squared : ℂ → ℝ) (radius : ℝ) : Arithmetic m :=
+  {a with measure := trialMeasure a.step a.decode a.measure squared radius}
 
 noncomputable def Arithmetic.decodeBound {m : Model} (a : Arithmetic m) (w : ℂ) : ℝ :=
   a.decodeError w + norm1 w * a.inverseError

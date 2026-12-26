@@ -23,14 +23,14 @@ private def runShort (rebase : Bool) (cap : Nat) :=
 #guard runShort false 2 == .count 2
 #guard runShort false 8 == .stopped "prefix_exhausted" 2
 #guard (generate view workFormat 8 2 false).stop == "work_limit"
-#guard checkTile (.exact 64) directProgram (point 2 0) 8 8 == .count 2
-#guard checkTile (.exact 64) directProgram (point 16 0) 8 8 == .count 1
+#guard checkTile (.exact 64) directProgram (point 2 0) 8 8 == .count 0
+#guard checkTile (.exact 64) directProgram (point 1 0) 8 8 == .count 1
 #guard checkTile (.exact 64) directProgram (point 0 0) 8 2 == .stopped "work_limit" 2
 
 -- Every tested pixel follows its own escape path, with the same stored samples.
 private def escapeAt (x : Rat) := checkPerturb workFormat (short.deliver workFormat) true (point (x+1) 0) 8 8
-#guard escapeAt 2 == .count 2
-#guard escapeAt 16 == .count 1
+#guard escapeAt 2 == .count 0
+#guard escapeAt 1 == .count 1
 #guard escapeAt 17 == .count 0
 
 #guard (Cli.sweepBits "p" "16..24/4,20,25" 3 64).toOption == some [16,20,24,25]

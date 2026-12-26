@@ -22,7 +22,7 @@ open GPU.Research.BuilderAccuracy
 -- The direct audit and the row diagnostic must refer to precisely the
 -- same five observations. A duplicated control cannot replace a failure.
 def witnesses : List (ℕ × ℕ × ℕ) :=
-  [(185,10,490099),(96,61,515592),(185,245,492389),(96,194,528596),(0,0,484125)]
+  [(185,10,490096),(96,61,515590),(185,245,492387),(96,194,528594),(0,0,484123)]
 
 def preset := FractalSharkProofs.ReferenceOrbit.LAv3.Viewport.preset
 
@@ -38,7 +38,7 @@ def coordinate (a : Array ℚ) (x y : Nat) : Parameter :=
 def lower (s : Nat) (z : Point) : Nat :=
   Nat.sqrt ((z.x.natAbs >>> s)^2 + (z.y.natAbs >>> s)^2)
 
-def replay (c : Parameter) (p stop : Nat) : IO (Nat × Nat × Nat × Nat) := do
+def replay (c : Parameter) (p stop : Nat) : IO (Nat × Nat × Nat) := do
   if p < 80 then throw (IO.userError "grid")
   let k := encode p c
   let mut z := zero
@@ -46,7 +46,6 @@ def replay (c : Parameter) (p stop : Nat) : IO (Nat × Nat × Nat × Nat) := do
   let mut s := 0
   let mut r := 0
   let mut peak := 0
-  let mut old := stop
   let mut uncertain := stop
   for i in [:stop] do
     -- Euclidean radius in units of 2^-p. The upward rounding of the
@@ -60,13 +59,10 @@ def replay (c : Parameter) (p stop : Nat) : IO (Nat × Nat × Nat × Nat) := do
     lo := lower s z
     let low := lo <<< s
     let high := (lo+3) <<< s
-    if old == stop then
-      if low ≥ (2 <<< p)+r then old := i
-      else if high+r ≥ (2 <<< p) then uncertain := min uncertain i
-    if low > (16 <<< p)+r then return (old,i,uncertain,peak)
-    if high+r > (16 <<< p) then uncertain := min uncertain i
-    if r.log2 > p+8 then return (old,stop,uncertain,peak)
-  return (old,stop,uncertain,peak)
+    if low ≥ (2 <<< p)+r then return (i,uncertain,peak)
+    if high+r ≥ (2 <<< p) then uncertain := min uncertain i
+    if r.log2 > p+8 then return (stop,uncertain,peak)
+  return (stop,uncertain,peak)
 
 -- Pair observations by physical lane. Check both files independently of
 -- their timing fields. Counts are the number of committed safe advances.
@@ -133,7 +129,7 @@ def iterateReturn (p k period stop : Nat) (center c : Point) (r : Return) : IO (
   let mut x := zero
   let mut e := 0
   let mut n := 0
-  let limit : Nat := 16 <<< p
+  let limit : Nat := 2 <<< p
   while n+period ≤ stop do
     let u := upperPoint x
     if (u+e)^2 > (1 <<< (2*p-k) : Nat) || upperPoint dc > (1 <<< (p-k) : Nat) then break
@@ -141,7 +137,7 @@ def iterateReturn (p k period stop : Nat) (center c : Point) (r : Return) : IO (
     let b := narrow (p-k) (cmul r.b dc)
     let next : Point := ⟨r.q.x+a.x+b.x,r.q.y+a.y+b.y⟩
     let err := r.err + ((upperPoint r.a*(2*u+e)*e) >>> (2*p-k)) + 5
-    if upperPoint next + err > limit then break
+    if upperPoint next + err ≥ limit then break
     x := next
     e := err
     n := n+period
@@ -153,9 +149,9 @@ def iterateReturn (p k period stop : Nat) (center c : Point) (r : Return) : IO (
   for i in [n:checked] do
     e := (((2*upperPoint x+e)*e) >>> p)+5
     x := update p c x
-    if upperPoint x+e > limit then
+    if upperPoint x+e ≥ limit then
       let s := (size x).log2 - 80
-      if (lower s x <<< s) > limit+e then return (i,stop)
+      if (lower s x <<< s) ≥ limit+e then return (i,stop)
       return (stop,i)
   -- The first unchecked index cannot certify an entire requested cap.
   return (stop,checked)
@@ -264,7 +260,7 @@ def checkBuilders (view p : Nat) (folder native : Option String) (strict : Bool)
     let (count,clear) ← match model with
       | some r => iterateReturn p scale (entries-1) cap center (encode p c) r
       | none => do
-        let (_,n,u,_) ← replay c p cap
+        let (n,u,_) ← replay c p cap
         pure (n,u)
     let verdict := classify cap cap count clear
     IO.println s!"view={view} grid={p} pixel=({x},{y}) direct={repr verdict}"
@@ -346,7 +342,7 @@ def compareRaster (dir : String) (id p budget : Nat) : IO Unit := do
     let (k,uncertain) ← match model with
       | some r => iterateReturn p k period stop center (encode p target) r
       | none => do
-        let (_,i,u,_) ← replay target p stop
+        let (i,u,_) ← replay target p stop
         pure (i,u)
     let decision := classify budget stop k uncertain
     let verdict := if decision == .unresolved then 3 else if k == m then 0
@@ -390,7 +386,7 @@ def resumeAt (refs : Array Point) (k : Point) (p stop : ℕ) (cut : Cut) : ℕ :
   let mut z : Point := ⟨r.x+d.x,r.y+d.y⟩
   for i in [cut.n:stop] do
     z := update p k z
-    if square z > (256 <<< (2*p) : ℕ) then return i
+    if square z ≥ (4 <<< (2*p) : ℕ) then return i
   return stop
 
 -- Compare the ordinary row with its quadratic correction and a scalar
@@ -769,7 +765,7 @@ def trial (p cap : Nat) (refs : Array Point) (book : Archive) (seed : Seed)
     if reset then resets := resets+1
     used := {used with accepted := used.accepted+1, squares := used.squares+sq.toNat}
   -- A limited suffix is deliberately unresolved if it cannot reach
-  -- either a strict escape or the true frame cap. It never re-enters LA.
+  -- either a rejected candidate or the true frame cap. It never re-enters LA.
   let bits := if plan.accurateTail then 0 else plan.bits
   let offset := if plan.accurateTail then seed.exact else dc
   let mut count := pos.count
@@ -781,7 +777,7 @@ def trial (p cap : Nat) (refs : Array Point) (book : Archive) (seed : Seed)
     let step := trim bits (plus (prepare p bits refs[cursor]! delta) offset)
     let z := trim bits (plus (trim bits refs[cursor+1]!) step)
     used := {used with tail := used.tail+1}
-    if square z > (256 <<< (2*p) : Nat) then
+    if square z ≥ (4 <<< (2*p) : Nat) then
       escaped := true
       break
     count := count+1
@@ -886,7 +882,7 @@ def holdout (source : String) (book : Archive) (refs : Array Point) (p cap : Nat
       -- begin at z0 and derive their own finite-precision offset.
       let seed : Seed := ⟨x,y,0,zero,exact,exact,#[]⟩
       let runs := heldPlans.map (trial p cap refs book seed false)
-      let (_,n,u,_) ← replay c p cap
+      let (n,u,_) ← replay c p cap
       if classify cap cap n u == .unresolved then throw (IO.userError s!"unclear pixel {x},{y}")
       let left := read a i
       let right := read b i
@@ -1147,7 +1143,7 @@ def checkRows (path : String) (p : ℕ) (mode : RowMode) : IO Unit := do
         let norm := scalar a 14
         let diff := scalar a 16
         let out := add (mul delta (add (two reference) delta)) dc
-        escaped := norm > 256
+        escaped := norm ≥ 4
         let reset := !escaped && n+1 < cap && (norm < diff || cursor+1 ≥ entries-1)
         unless a[18]! == (if reset then 1 else 0) && a[19]! == (if escaped then 1 else 0) &&
             close result out (mag delta*(2*mag reference+mag delta)+mag dc) &&
@@ -1281,14 +1277,14 @@ def main (args : List String) : IO Unit := do
   if rest.length > 1 || count == 0 || count > PixelStudy.witnesses.length ||
       lines.length != PixelStudy.witnesses.length then throw (IO.userError "expected five witnesses")
   for l in lines.take count, witness in PixelStudy.witnesses do
-    let some [x,y,p,old,new,old2,new2] := (l.trimAscii.toString.splitOn " ").mapM String.toNat?
+    let some [x,y,p,countAtP,guarded] := (l.trimAscii.toString.splitOn " ").mapM String.toNat?
       | throw (IO.userError "witness")
-    if p != 2752 || (x,y,new) != witness || old != old2 || new != new2 then
+    if p != 2752 || (x,y,countAtP) != witness || countAtP != guarded then
       throw (IO.userError "inconsistent MPIR pair")
     for g in [p,p+256] do
-      let stop := new+32
-      let (u,v,uncertain,peak) ← PixelStudy.replay (PixelStudy.coordinate a x y) g stop
-      let ok := u == old && v == new && uncertain == stop
-      IO.println s!"{x},{y} p={g} old={u}/{old} current={v}/{new} firstAmbiguous={if uncertain == stop then none else some uncertain} peakBits={peak} match={ok}"
+      let stop := countAtP+32
+      let (v,uncertain,peak) ← PixelStudy.replay (PixelStudy.coordinate a x y) g stop
+      let ok := v == countAtP && uncertain == stop
+      IO.println s!"{x},{y} p={g} count={v}/{countAtP} firstAmbiguous={if uncertain == stop then none else some uncertain} peakBits={peak} match={ok}"
       (← IO.getStdout).flush
       if !ok then throw (IO.userError "unresolved pixel")

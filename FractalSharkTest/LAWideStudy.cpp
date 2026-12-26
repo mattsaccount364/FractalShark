@@ -249,7 +249,8 @@ Rebuild(const NativeTable &source,
 
 // Retain the View 11 direct-iteration labels and the View 14
 // high-precision safe-prefix replay labels from the geometry audit.
-// These are scoring data only and never reach the kernel.
+// These archived radius-16 scores never reach the kernel and cannot validate
+// current radius-two counts. Use LA_HostDirectControls for live witnesses.
 std::vector<Probe>
 Held(unsigned view)
 {

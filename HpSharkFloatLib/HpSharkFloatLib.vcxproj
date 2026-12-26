@@ -12,6 +12,7 @@
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="ATInfo.h" />
+    <ClInclude Include="PixelEscape.h" />
     <ClInclude Include="OrbitDevice.h" />
     <ClInclude Include="OrbitRecurrence_cu.h" />
     <ClInclude Include="DirectConvolutionSession.h" />

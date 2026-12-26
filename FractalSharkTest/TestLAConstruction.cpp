@@ -356,7 +356,7 @@ ReplayDirect(const Fractal &fractal,
                 xx.mulFrom(real, real);
                 yy.mulFrom(imag, imag);
                 sum.addFrom(xx, yy);
-                if (mpf_cmp_ui(sum.backend(), 256) > 0) {
+                if (mpf_cmp_ui(sum.backend(), PixelBailoutSquared) >= 0) {
                     results[i] = n + 1;
                     break;
                 }
@@ -623,7 +623,7 @@ template <class Sample, class Mantissa> class Panel {
             HdrReduce(value);
             return value;
         };
-        const Sample bailout{256};
+        const Sample bailout{4};
         while (trace.m_Count < m_Cap) {
             if (trace.m_Attempts == m_Limit) {
                 trace.m_Open = true;
@@ -644,9 +644,9 @@ template <class Sample, class Mantissa> class Panel {
             const auto square = norm(zx, zy);
             observe(trace.m_Attempts - 1, index, x, y, square);
             if constexpr (std::is_same_v<Sample, Mantissa>) {
-                if (!(square <= bailout))
+                if (!(square < bailout))
                     break;
-            } else if (square.getMantissa() != 0 && square.compareToBothPositiveReduced(bailout) > 0) {
+            } else if (square.getMantissa() != 0 && square.compareToBothPositiveReduced(bailout) >= 0) {
                 break;
             }
             if (HdrCompareToBothPositiveReducedLT(square, norm(x, y)) || index >= last) {
@@ -829,7 +829,7 @@ public:
                                     Sample deltaNorm = x.square() + y.square();
                                     HdrReduce(deltaNorm);
                                     ASSERT_TRUE(norm.getMantissa() != 0);
-                                    ASSERT_TRUE(norm.compareToBothPositiveReduced(Sample{256}) <= 0);
+                                    ASSERT_TRUE(norm.compareToBothPositiveReduced(Sample{4}) < 0);
                                     ASSERT_TRUE(!HdrCompareToBothPositiveReducedLT(norm, deltaNorm));
                                     ++pass.m_Hits;
                                     runs += run == 0;
@@ -1128,7 +1128,7 @@ public:
                                    auto sq = x.square() + y.square();
                                    HdrReduce(sq);
                                    ASSERT_TRUE(norm.getMantissa() != 0 &&
-                                               norm.compareToBothPositiveReduced(Sample{256}) <= 0 &&
+                                               norm.compareToBothPositiveReduced(Sample{4}) < 0 &&
                                                !HdrCompareToBothPositiveReducedLT(norm, sq));
                                }
                                lane.m_Screen.push_back(hit);
@@ -1516,7 +1516,7 @@ public:
         // The very deep preset has over twenty thousand coordinate bits.
         const auto limit =
             std::min(m_Cap, HighPrecision::defaultPrecisionInBits() > 4096 ? 1024u : directLimit);
-        const HighPrecision two{2}, bailout{256};
+        const HighPrecision two{2}, bailout{4};
         for (size_t warp = 0; warp < Warps(); ++warp) {
             const auto [x, y] = m_First[warp];
             const auto cx = box.GetMinX() + dx * HighPrecision{x};
@@ -1527,7 +1527,7 @@ public:
                 const auto next = real * real - imag * imag + cx;
                 imag = two * real * imag + cy;
                 real = next;
-                if (real * real + imag * imag > bailout)
+                if (real * real + imag * imag >= bailout)
                     break;
             }
             const auto &lane = m_Baseline[m_Bounds[warp]];
@@ -3200,7 +3200,7 @@ CheckScalarBins()
                 H delta = b.square() + c.square();
                 HdrReduce(norm);
                 HdrReduce(delta);
-                ASSERT_TRUE(norm.compareToBothPositiveReduced(H{256}) <= 0);
+                ASSERT_TRUE(norm.compareToBothPositiveReduced(H{4}) < 0);
                 ASSERT_TRUE(norm.compareToBothPositiveReduced(delta) >= 0);
             }
         }

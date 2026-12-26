@@ -443,7 +443,9 @@ A red star identifies a separate calculation such as a high-resolution export.
           \item \emph{Iteration Precision} (radio group submenu) sets
           how many recurrence updates the kernel performs between
           escape checks (\cref{sec:chunking}). Larger groups can reduce
-          loop overhead but give coarser escape counts. To investigate
+          loop overhead but give coarser escape counts. A group that
+          starts below the limit always finishes and counts in full.
+          For example, a limit of ten can give twelve at 2x. To investigate
           bands of equal color near a boundary, compare the same view
           at 1x before changing the arithmetic precision.
             \begin{itemize}
@@ -847,7 +849,6 @@ updates in \eqref{eq:direct-x} and \eqref{eq:direct-y}.
 z = 0:
 x = real(z), y = imag(z)
 z = (x*x - y*y, 2*x*y) + c
-|z| < 4
 \end{lstlisting}
 The colon ends the optional initialization. The initial value of \(z\)
 defaults to zero. Both \code{pixel} and \code{c} denote the complex pixel
@@ -857,14 +858,24 @@ in order, so a temporary variable can retain the previous value of \(z\).
 Initialize a complex temporary with \code{(0,0)}. A semicolon or two
 slashes start a comment extending to the end of the line.
 
-The last comparison means \emph{continue} and runs after each step.
-The default comparison keeps iterating while the squared magnitude
-\(\lvert z\rvert^2\) is below four. The vertical bars in the source
-denote that squared magnitude. Use \code{cabs(z)} for the magnitude and
-\code{abs(z)} to take the absolute value of each component separately.
-A nonfinite component of \(z\) or the iteration limit also ends the loop.
-The count includes the last step. The renderer always tests each step,
-independently of the low-zoom iteration precision setting.
+When the final comparison is omitted, the generated kernel uses
+\eqref{eq:pixel-bailout}. It credits each finite candidate whose
+squared magnitude is strictly below 4 and stops before counting a failure.
+The Mandelbrot preset uses this default. In a delta formula the
+default checks the reconstructed \(z\). The low-zoom batch setting
+does not apply to formulas.
+
+An explicit final comparison means \emph{continue}. It runs after
+the step, and the count includes the step that makes it false.
+For example, \code{n < 3} allows four steps with a sufficient limit
+because \code{n} starts at zero. Lean's \code{DirectEscape.explicit\_credit}
+proves this one-count difference for the same sequence of Boolean
+decisions when a test fails, with no difference at exhaustion.
+The proof assumes that sequence and does not interpret the formula.
+The vertical bars in formula source denote squared magnitude.
+Use \code{cabs(z)} for the magnitude and \code{abs(z)} for the
+componentwise absolute value. The iteration limit and nonfinite
+state checks still apply. Handwritten PTX controls its own loop.
 
 For example, the following formula chooses one of two updates according
 to the sign of the real component.

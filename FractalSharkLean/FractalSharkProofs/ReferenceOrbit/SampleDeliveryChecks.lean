@@ -51,8 +51,8 @@ example : SimpleReplay.upperBound (fun j => 2 * j) 6 0 6 = 4 := by
     have h := hr.2.2.2 3 (by omega) (by decide)
     omega
 
-example : (256 : ℝ) ≤ 256 ∧ (256 : ℝ) ≤ 256 :=
-  Escape.continue_of_upper (by norm_num : |(256 : ℝ) - 256| ≤ 0) (by norm_num)
+example : 4 ≤ (4 : ℝ) ∧ 4 ≤ (4 : ℝ) :=
+  Escape.escape_of_lower (by norm_num : |(4 : ℝ) - 4| ≤ 0) (by norm_num)
 
 example : LAv2Table.entryCursor 0 5 = none := by simp
 example : LAv2Table.entryCursor 3 0 = none := by simp
@@ -60,8 +60,8 @@ example : LAv2Table.entryCursor 3 0 = none := by simp
 /-- A two-update LA model can predict a small endpoint despite crossing
 the bailout threshold at its first exact iterate. -/
 theorem endpoint_alone_misses_escape :
-    Complex.normSq (LAv2Handoff.idealValue (orbit (-1 / 2)) 0 (35 / 2) 2) ≤ 256 ∧
-    256 < Complex.normSq (orbit (17 : ℂ) 1) := by
+    Complex.normSq (LAv2Handoff.idealValue (orbit (-1 / 2)) 0 (35 / 2) 2) < 4 ∧
+    4 ≤ Complex.normSq (orbit (17 : ℂ) 1) := by
   have hend : LAv2Handoff.idealValue (orbit (-1 / 2)) 0 (35 / 2) 2 = (-1 / 4 : ℂ) := by
     simp only [LAv2Handoff.idealValue, LAv2Handoff.linearDelta, LAv2Handoff.coefficients,
       LAv2Handoff.Coefficients.evaluate, LAv2Handoff.prepare, orbit]

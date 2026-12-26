@@ -128,7 +128,7 @@ theorem restart {z x a : ℂ} {e : ℝ} (h : ‖z-x‖ ≤ e) :
 theorem sparse {c x y : ℂ} {i cap : ℕ} {e f : ℝ}
     (inCap : i+1 ≤ cap)
     (hx : ‖x-orbit c i‖ ≤ e) (hy : ‖y-orbit c (i+1)‖ ≤ f)
-    (safe : ‖x‖+e ≤ 16) (escaped : 16+f < ‖y‖) :
+    (safe : ‖x‖+e < 2) (escaped : 2+f ≤ ‖y‖) :
     outcome c cap = (i,true) := by
   obtain ⟨lo,hi,k⟩ := Window.bracket inCap (Nat.lt_succ_self i)
     (Window.inside hx safe) (Window.escaped hy escaped)

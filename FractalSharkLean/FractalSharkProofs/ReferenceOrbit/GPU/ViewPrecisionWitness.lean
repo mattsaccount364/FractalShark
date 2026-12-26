@@ -148,7 +148,7 @@ def ScalarSample.Valid (s : ScalarSample) (cap : ℕ) : Prop :=
   0 < s.candidateCursor ∧ s.candidateCursor < s.referenceSize ∧
   isFiniteBinary64 s.offsetWords.1 ∧ isFiniteBinary64 s.offsetWords.2 ∧
   isFiniteBinary64 s.normWord ∧ 0 ≤ s.norm ∧
-  s.accepted = decide (s.norm ≤ 256) ∧
+  s.accepted = decide (s.norm < 4) ∧
   s.completed = s.beforeGuard + (if s.accepted then 1 else 0)
 
 def view26Cap : ℕ := 500000000
@@ -175,8 +175,8 @@ theorem view26_cap_escape :
     view26Float.x = view26Double.x ∧ view26Float.y = view26Double.y ∧
     view26Float.referenceSize = view26Double.referenceSize ∧
     view26Float.handoff = view26Double.handoff ∧
-    view26Float.norm ≤ 256 ∧ view26Float.completed = view26Cap ∧
-    256 < view26Double.norm ∧ view26Double.completed < view26Cap := by
+    view26Float.norm < 4 ∧ view26Float.completed = view26Cap ∧
+    4 ≤ view26Double.norm ∧ view26Double.completed < view26Cap := by
   unfold ScalarSample.Valid isFiniteBinary64
   decide +kernel
 

@@ -165,7 +165,7 @@ theorem adaptive_acceptance_correct (d : RowData) (y : ℕ → ℂ)
     (time : t.iteration = s.iteration+d.length)
     (h : d.Contract y target t.value ‖prepare (spanSample p s.cursor 0) s.delta‖ ‖dc‖)
     (room : floorCost d.maximum x < budget) (domain : budget ≤ d.R)
-    (margin : ∀ k ≤ d.length, ‖y k‖ + budget ≤ 16)
+    (margin : ∀ k ≤ d.length, ‖y k‖ + budget < 2)
     (cost : b.preparationError ≤ fee)
     (accept : let m := shift d.maximum x d.P d.C budget
               let lim := limits d.P d.C fee m m

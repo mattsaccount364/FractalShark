@@ -1,5 +1,6 @@
 #pragma once
 #include "LAstep.h"
+#include "PixelEscape.h"
 
 #include <bit>
 #include <type_traits>
@@ -182,11 +183,22 @@ Traverse(const TableType &table, I limit, const Complex &dc, I &count, I &cursor
                 break;
             }
 
+            // Trial evaluation must not commit count, cursor or cycle state.
+            // An escaping endpoint descends to the first child of this row.
+            const auto nextDelta = row.Evaluate(step.newDzDeep, dc);
+            const auto endpoint = table.Row(stage, slot + 1).getRef();
+            const auto value = endpoint + nextDelta;
+            auto squared = value.norm_squared();
+            HdrReduce(squared);
+            if (!WithinPixelBailout(squared)) {
+                if constexpr (requires { table.RejectDelta(); })
+                    table.RejectDelta();
+                slot = info.NextStageLAIndex;
+                break;
+            }
             count += length;
-            delta = row.Evaluate(step.newDzDeep, dc);
+            delta = nextDelta;
             ++slot;
-            const auto endpoint = table.Row(stage, slot).getRef();
-            const auto value = endpoint + delta;
             auto norm = value.chebychevNorm();
             auto deltaNorm = delta.chebychevNorm();
             // Execution.screen uses the actual reconstructed norms, including
@@ -270,9 +282,9 @@ Classify(const HDRFloat<M> &zx, const HDRFloat<M> &zy, const HDRFloat<M> &dx, co
     const int ex = zx.getExp() + bx, ey = zy.getExp() + by;
     const int e = ex > ey ? ex : ey;
     const int f = dx.getExp() > dy.getExp() ? dx.getExp() : dy.getExp();
-    // With u=2^e <= 4, |Z|_inf is in [u,2u) and |delta|_inf < u/4.
+    // With u=2^e <= 1/2, |Z|_inf is in [u,2u) and |delta|_inf < u/4.
     // FastTail.safe leaves rounding margins for both squared norm decisions.
-    if (e > 2)
+    if (e > -1)
         return Decision::Large;
     return f + 3 <= e ? Decision::Skip : Decision::Close;
 }
@@ -299,7 +311,7 @@ template <class Base> struct WithPairScreen : Base {
         const int ex = zx.getExp() + x, ey = zy.getExp() + y;
         const int e = ex > ey ? ex : ey;
         const int f = dx.getExp() > dy.getExp() ? dx.getExp() : dy.getExp();
-        return e <= 2 && f + 3 <= e;
+        return e <= -1 && f + 3 <= e;
     }
 };
 
@@ -315,10 +327,8 @@ ScalarTail(Orbit &orbit,
            T &deltaX,
            T &deltaY)
 {
-    using SubType = typename Orbit::SubType;
     constexpr bool isHdr = Orbit::IsHDR;
     constexpr bool canScreen = std::is_same_v<T, HDRFloat<float>> || std::is_same_v<T, HDRFloat<double>>;
-    const T bailoutSquared{256.0f};
     // Scalar resets only rewind decompression. No lane can reenter the
     // hierarchy while its neighbors are executing the perturbation loop.
     if (count < limit) {
@@ -371,15 +381,7 @@ ScalarTail(Orbit &orbit,
             } else {
                 normSquared = {tempZX * tempZX + tempZY * tempZY};
             }
-            const bool withinBailout = [&] {
-                if constexpr (isHdr) {
-                    return normSquared.getMantissa() == SubType{0} ||
-                           normSquared.compareToBothPositiveReduced(bailoutSquared) <= 0;
-                } else {
-                    return normSquared <= bailoutSquared;
-                }
-            }();
-            if (withinBailout) {
+            if (WithinPixelBailout(normSquared)) {
                 T deltaNormSquared;
                 if constexpr (isHdr) {
                     deltaNormSquared = {HdrReduce(deltaX.square() + deltaY.square())};

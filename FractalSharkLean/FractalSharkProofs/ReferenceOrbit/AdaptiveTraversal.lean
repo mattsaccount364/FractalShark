@@ -32,7 +32,7 @@ def admissible (target : ℂ) (d : Box) (x y : ℝ) (b : Block s row anchor dc)
   ‖s.value‖ ≤ d.entry ∧ y ≤ d.R ∧
   b.preparationError ≤ d.fee ∧
   b.endpointError + (if reset then b.reconstructionError else 0) ≤ d.charge ∧
-  (∀ k ≤ row.length, ‖idealValue (spanSample p s.cursor) s.delta dc k‖ + y ≤ 16) ∧
+  (∀ k ≤ row.length, ‖idealValue (spanSample p s.cursor) s.delta dc k‖ + y < 2) ∧
   floorCost w.maximum x < y ∧ row.preparedThreshold ≤ lim.prepared ∧
   row.offsetThreshold ≤ lim.offset
 

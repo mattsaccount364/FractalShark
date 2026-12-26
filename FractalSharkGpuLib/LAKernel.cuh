@@ -1,4 +1,5 @@
 #pragma once
+#include "PixelEscape.h"
 
 namespace FractalShark {
 
@@ -90,7 +91,6 @@ mandel_1xHDR_float_perturb_lav2(IterType *OutputIterMatrix,
             if (iter >= maxIterations)
                 return;
 
-            const T bailoutSquared{256.0f};
             typename GPUPerturbSingleResults<IterType, T, PExtras>::SeqWorkspace workspace{Perturb,
                                                                                            RefIteration};
 
@@ -157,16 +157,7 @@ mandel_1xHDR_float_perturb_lav2(IterType *OutputIterMatrix,
                     normSquared = {tempZX * tempZX + tempZY * tempZY};
                 }
 
-                const bool withinBailout = [&] {
-                    if constexpr (IsHDR) {
-                        // A zero mantissa can retain an exponent from the operation that made it.
-                        return normSquared.getMantissa() == SubType{0} ||
-                               normSquared.compareToBothPositiveReduced(bailoutSquared) <= 0;
-                    } else {
-                        return normSquared <= bailoutSquared;
-                    }
-                }();
-                if (withinBailout) {
+                if (WithinPixelBailout(normSquared)) {
                     T DeltaNormSquared;
                     if constexpr (IsHDR) {
                         DeltaNormSquared = {HdrReduce(DeltaSubNX.square() + DeltaSubNY.square())};

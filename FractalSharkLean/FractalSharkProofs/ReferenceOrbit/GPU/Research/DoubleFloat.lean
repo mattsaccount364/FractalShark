@@ -133,9 +133,9 @@ theorem separated (a b : Pair) (h : a.hi = b.hi ∨ |a.lo|+|b.lo| < |a.hi-b.hi|)
 
 theorem bailout :
     let a : Pair := ⟨1,0⟩
-    let b : Pair := ⟨256,0⟩
-    less a b = true ∧ (!less a b) = false ∧ le a b = true ∧ le b b = true ∧
-    le ⟨256,1/2^20⟩ b = false ∧ le ⟨256,-1/2^20⟩ b = true := by decide +kernel
+    let b : Pair := ⟨4,0⟩
+    less a b = true ∧ less b b = false ∧
+    less ⟨4,1/2^24⟩ b = false ∧ less ⟨4,-1/2^24⟩ b = true := by decide +kernel
 
 -- The exact signed error of every rounded multiply is the sum of the
 -- residual FMA errors and the final renormalization error. No assumption

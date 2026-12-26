@@ -6,6 +6,7 @@
 #include "Exceptions.h"
 #include "MenuState.h"
 #include "MenuTree.h"
+#include "PixelEscape.h"
 #include "RenderTestCatalog.h"
 #include "RenderTestSupport.h"
 #include "RenderThreadPool.h"
@@ -43,8 +44,25 @@ TEST(CustomFormula_FileReload)
     ASSERT_THROWS(Formula::ReadFileText(path), FractalSharkSeriousException);
 }
 
+TEST(PixelEscape_Boundary)
+{
+    ASSERT_TRUE(WithinPixelBailout(std::nextafter(4., 0.)));
+    ASSERT_FALSE(WithinPixelBailout(4.));
+    ASSERT_FALSE(WithinPixelBailout(std::nextafter(4., 5.)));
+    ASSERT_FALSE(WithinPixelBailout(std::numeric_limits<float>::infinity()));
+    ASSERT_FALSE(WithinPixelBailout(std::numeric_limits<double>::quiet_NaN()));
+    ASSERT_TRUE(WithinPixelBailout(4.f, -0x1p-22f));
+    ASSERT_FALSE(WithinPixelBailout(4.f, 0x1p-22f));
+    ASSERT_FALSE(WithinPixelBailout(HDRFloat<float>{4.f}));
+    ASSERT_TRUE(WithinPixelBailout(HDRFloat<float>{40, 0.f}));
+    ASSERT_FALSE(WithinPixelBailout(HDRFloat<double>{5.}));
+}
+
 TEST(CustomFormula_Language)
 {
+    ASSERT_TRUE(Formula::Parse(Formula::ExampleText(0)).DefaultContinuation);
+    ASSERT_TRUE(Formula::Parse("dz=dc", Formula::Section::Delta).DefaultContinuation);
+    ASSERT_FALSE(Formula::Parse("z=c\n|z|<=256").DefaultContinuation);
     for (size_t index = 0; index < Formula::Examples().size(); ++index) {
         const auto program = Formula::Parse(Formula::ExampleText(index));
         ASSERT_FALSE(program.Step.empty());
@@ -339,7 +357,7 @@ ReferenceCount(size_t x, size_t y, size_t side, uint64_t limit)
         v = (xy + xy) + b;
         const volatile T u2 = u * u, v2 = v * v;
         if (!(u2 + v2 < T(4)))
-            return n;
+            return n - 1;
     }
     return limit;
 }
@@ -384,6 +402,11 @@ CheckFormula(Formula::Precision precisionMode, IterTypeEnum bits, const std::str
                           (wide || pair) ? ReferenceCount<double>(x, y, side, cap)
                                          : ReferenceCount<float>(x, y, side, cap));
     });
+    render("z=17", [](const auto &pixels) { ASSERT_EQ(pixels.GetItersArrayValSlow(0, 0), 0u); });
+    render("z=17\n|z|<=256",
+           [](const auto &pixels) { ASSERT_EQ(pixels.GetItersArrayValSlow(0, 0), 1u); });
+    render("z=2", [](const auto &pixels) { ASSERT_EQ(pixels.GetItersArrayValSlow(0, 0), 0u); });
+    render("z=1", [](const auto &pixels) { ASSERT_EQ(pixels.GetItersArrayValSlow(0, 0), 48u); });
     const auto active = f.GetRenderAlgorithm();
     const MenuState menu(f);
     ASSERT_EQ(menu.GetRadioSelection(RadioGroup::RenderAlgorithm),
@@ -602,7 +625,10 @@ CheckFormula(Formula::Precision precisionMode, IterTypeEnum bits, const std::str
         if (!pair || Formula::Parse(Formula::ExampleText(i)).PairError.empty())
             render(Formula::ExampleText(i), [&](const auto &pixels) {
                 const auto value = pixels.GetItersArrayValSlow(37, 25);
-                ASSERT_TRUE(value > 0 && value <= cap);
+                // A default rule may reject the very first candidate.
+                ASSERT_TRUE(value <= cap);
+                if (!Formula::Parse(Formula::ExampleText(i)).DefaultContinuation)
+                    ASSERT_TRUE(value > 0);
                 if (Formula::Examples()[i].Name == "Blaschke Beast Julia") {
                     // The inner basin settles quickly. The other takes longer
                     // than this short render's cap, even at single precision.
@@ -747,11 +773,97 @@ RealAxisCount(const HighPrecision &c, uint64_t limit)
     HighPrecision z{0};
     for (uint64_t count = 0; count < limit; ++count) {
         z = z * z + c;
-        if (z * z > HighPrecision{256})
+        if (z * z >= HighPrecision{4})
             return count;
     }
     return limit;
 }
+
+// Integer samples give exact boundary cases in every working format. Direct
+// CUDA maps its bottom-up sample to the opposite output row from the CPU.
+void
+CheckEscapeCounts(RenderAlgorithmEnum algorithm, bool gpu, bool chunked, const std::string &name)
+{
+    ScopedDirectory directory{name};
+    MPIRPrecision precision(512);
+    constexpr size_t side = 64;
+    Fractal f(side, side, nullptr, false, UINT64_MAX, true, gpu ? GpuMode::Auto : GpuMode::Disabled);
+    f.GetRenderPool()->Drain();
+    f.ResetDimensions(side, side, 1);
+    f.SetResultsAutosave(AddPointOptions::DontSave);
+    f.SetOfflineView(PointZoomBBConverter{HighPrecision{-32},
+                                          HighPrecision{-32},
+                                          HighPrecision{32},
+                                          HighPrecision{32},
+                                          PointZoomBBConverter::TestMode::Enabled});
+    ASSERT_TRUE(f.SetRenderAlgorithm(GetRenderAlgorithmTupleEntry(algorithm)));
+    const bool bla = GetRenderAlgorithmTupleEntry(algorithm).RequiresReferencePoints;
+    if (bla)
+        f.SetPerturbationAlg(RefOrbitCalc::PerturbationAlg::ST);
+    unsigned frame = 0;
+    for (auto bits : {IterTypeEnum::Bits32, IterTypeEnum::Bits64}) {
+        for (unsigned k : {1u, 4u, 8u, 16u}) {
+            if (k != 1 && !chunked)
+                continue;
+            for (unsigned limit : {1u, 4u, 10u}) {
+                f.GetRenderPool()->Drain();
+                if (bla)
+                    f.ClearPerturbationResults(RefOrbitCalc::PerturbationResultType::All);
+                f.SetIterType(bits);
+                f.SetIterationPrecision(k);
+                f.SetNumIterations<uint64_t>(limit);
+                f.ForceRecalc();
+                f.CalcFractal(true);
+                ASSERT_FALSE(f.GetStopCalculating());
+                ASSERT_TRUE(f.GetRenderAlgorithm().Algorithm == algorithm);
+                const auto &pixels = f.GetCurIters();
+                for (int c : {-2, 0, 1, 2, 16, 17}) {
+                    auto expected = RealAxisCount(HighPrecision{c}, limit);
+                    if (k > 1) {
+                        // The first failed candidate belongs to the counted group.
+                        const auto attempted = expected < limit ? expected + 1 : limit;
+                        expected = (attempted + k - 1) / k * k;
+                    }
+                    ASSERT_EQ(pixels.GetItersArrayValSlow(c + 32, gpu && !bla ? 31 : 32), expected);
+                }
+                const auto file = L"direct-" + std::to_wstring(frame++) + L".png";
+                ASSERT_EQ(f.SaveCurrentFractal(file, false, SaveOverwritePolicy::SkipExisting), 0);
+                f.CleanupThreads(true);
+                ASSERT_TRUE(std::filesystem::is_regular_file(file));
+            }
+        }
+    }
+}
+
+const bool pixelEscapeRegistered = [] {
+    for (auto algorithm : {RenderAlgorithmEnum::CpuHigh,
+                           RenderAlgorithmEnum::Cpu64,
+                           RenderAlgorithmEnum::CpuHDR32,
+                           RenderAlgorithmEnum::CpuHDR64,
+                           RenderAlgorithmEnum::Gpu1x32,
+                           RenderAlgorithmEnum::Gpu1x64,
+                           RenderAlgorithmEnum::Gpu2x32,
+                           RenderAlgorithmEnum::Gpu2x64,
+                           RenderAlgorithmEnum::Gpu4x32,
+                           RenderAlgorithmEnum::Gpu4x64,
+                           RenderAlgorithmEnum::GpuHDRx32,
+                           RenderAlgorithmEnum::Cpu64PerturbedBLA,
+                           RenderAlgorithmEnum::Cpu32PerturbedBLAHDR,
+                           RenderAlgorithmEnum::Cpu64PerturbedBLAHDR,
+                           RenderAlgorithmEnum::Gpu1x64PerturbedBLA,
+                           RenderAlgorithmEnum::GpuHDRx32PerturbedBLA,
+                           RenderAlgorithmEnum::GpuHDRx64PerturbedBLA}) {
+        const auto entry = GetRenderAlgorithmTupleEntry(algorithm);
+        const bool gpu = entry.Gpu == RequiresGpu::Yes;
+        const bool chunked =
+            algorithm == RenderAlgorithmEnum::Gpu1x32 || algorithm == RenderAlgorithmEnum::Gpu1x64 ||
+            algorithm == RenderAlgorithmEnum::Gpu2x32 || algorithm == RenderAlgorithmEnum::GpuHDRx32;
+        const auto name = std::string{"PixelEscape_"} + entry.AlgorithmStr;
+        TestFramework::RegisterCase(
+            name, [=] { CheckEscapeCounts(algorithm, gpu, chunked, name); }, gpu, "", false);
+    }
+    return true;
+}();
 
 void
 CheckScaledCounts(RenderAlgorithmEnum algorithm, IterTypeEnum bits, const std::string &name)
@@ -784,7 +896,18 @@ CheckScaledCounts(RenderAlgorithmEnum algorithm, IterTypeEnum bits, const std::s
             const auto pitch = view.GetDeltaX(side, 1);
             for (size_t x = 0; x < side; ++x) {
                 const auto c = view.GetMinX() + pitch * HighPrecision{x};
-                ASSERT_EQ(counts.GetItersArrayValSlow(x, side / 2), RealAxisCount(c, limit));
+                const auto im = (view.GetMinY() + view.GetMaxY()) / HighPrecision{2};
+                HighPrecision zx{0}, zy{0};
+                uint64_t accepted = 0;
+                while (accepted < limit) {
+                    const HighPrecision next = zx * zx - zy * zy + c;
+                    zy = HighPrecision{2} * zx * zy + im;
+                    zx = next;
+                    if (zx * zx + zy * zy >= HighPrecision{4})
+                        break;
+                    ++accepted;
+                }
+                ASSERT_EQ(counts.GetItersArrayValSlow(x, side / 2), accepted);
             }
         }
         const auto filename = L"scaled-" + std::to_wstring(frame++) + L".png";
@@ -806,26 +929,33 @@ CheckScaledCounts(RenderAlgorithmEnum algorithm, IterTypeEnum bits, const std::s
     setView(8, 0, HighPrecision{1} / HighPrecision{32});
     check(8, 12, true);
     // With anchor +1 the sample -17 escapes despite |-17| < |-18|.
-    // Both signs of 16 pass at equality. The sample 0 rebases to zero.
+    // Both signs of 2 stop at equality. The sample 0 rebases to zero.
     setView(40, 1, HighPrecision{20});
     check(40, 2, false);
     // Z[1] = 1 has a zero imaginary part and selects the wide fallback.
     setView(8, 1, HighPrecision{1} / HighPrecision{2});
-    check(8, 2, true);
+    check(8, 2, false);
     // View 7 used to lose a square of offsets whose squares round to zero.
     fractal.GetRenderPool()->Drain();
     fractal.View(7, false);
     fractal.ResetDimensions(40, 40, 1);
     check(40, 1, true);
 
-    // At a pitch of 2^-600 the left neighbor of -2 escapes after 302
-    // accepted updates. A blanket replacement of tiny offsets by zero fails.
+    // At c=i the critical orbit enters a two-cycle strictly inside radius
+    // two. At pitch 2^-600 the two neighbors escape after 482 accepted steps.
+    // Losing a tiny displacement would instead exhaust the budget.
     {
         MPIRPrecision deepPrecision(1024);
         HighPrecision radius{1};
         mpf_div_2exp(radius.backend(), radius.backend(), 599);
-        setView(4, -2, radius);
-        check(4, 320, false);
+        fractal.GetRenderPool()->Drain();
+        fractal.ResetDimensions(4, 4, 1);
+        fractal.SetOfflineView(PointZoomBBConverter{-radius,
+                                                    HighPrecision{1} - radius,
+                                                    radius,
+                                                    HighPrecision{1} + radius,
+                                                    PointZoomBBConverter::TestMode::Enabled});
+        check(4, 600, false);
     }
 
     if (algorithm == RenderAlgorithmEnum::Gpu2x32PerturbedScaled) {
@@ -833,7 +963,7 @@ CheckScaledCounts(RenderAlgorithmEnum algorithm, IterTypeEnum bits, const std::s
         // the squared norm determines which side of the bailout they occupy.
         const auto gap = HighPrecision{1} / HighPrecision{1 << 24};
         for (int sign : {-1, 1}) {
-            setView(4, 0, HighPrecision{2} * (HighPrecision{16} + HighPrecision{sign} * gap));
+            setView(4, 0, HighPrecision{2} * (HighPrecision{2} + HighPrecision{sign} * gap));
             check(4, 2, false);
         }
     }
@@ -935,7 +1065,7 @@ Calculate(Fractal &fractal, const RenderCase &test)
         (test.Reference == RefOrbitCalc::PerturbationAlg::ST ||
          test.Reference == RefOrbitCalc::PerturbationAlg::MT)) {
         const auto &iters = fractal.GetCurIters();
-        ASSERT_EQ(iters.GetItersArrayValSlow(0, 0), uint64_t{77'496});
+        ASSERT_EQ(iters.GetItersArrayValSlow(0, 0), uint64_t{77'494});
         ASSERT_NE(iters.GetItersArrayValSlow(0, 0),
                   iters.GetItersArrayValSlow(MatrixDimension() / 2, MatrixDimension() / 2));
     }

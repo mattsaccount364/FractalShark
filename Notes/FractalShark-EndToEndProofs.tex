@@ -114,7 +114,7 @@ A \code{FullIteration.Checkpoint} at displacement \(d\) carries
 \begin{equation}
  \boxed{\begin{gathered}
  i\le N,\qquad \|Z_j+d-z_i(c)\|_1\le E,\\
- |z_k(c)|^2\le256\quad(1\le k\le i).
+ |z_k(c)|^2<4\quad(1\le k\le i).
  \end{gathered}}
  \label{eq:consumer-checkpoint}
 \end{equation}
@@ -149,7 +149,7 @@ test gives \(i+L\le N\). For each \(1\le k\le L\),
 \eqref{eq:verification-row-budget} gives
 \[
  |z_{i+k}(c)|\le |I_k|+|z_{i+k}(c)-I_k|
-                 \le |I_k|+B_k\le16 .
+                 \le |I_k|+B_k<2 .
 \]
 Every index through \(i+L\) is therefore covered either by the old
 history or by this inequality. Add the coefficient and evaluation
@@ -192,8 +192,7 @@ reverse triangle inequality gives
 \[
  |z_{i+1}(c)|\ge |z_i(c)|^2-|c|.
 \]
-When \(|c|\le2\), a magnitude above \(16\) therefore remains above
-\(16\). When \(|c|>2\), start with \(|z_1|=|c|\). If
+When \(|c|\le2\), a magnitude of at least two therefore stays at least two. When \(|c|>2\), start with \(|z_1|=|c|\). If
 \(|z_i|\ge |c|\), the lower bound is at least
 \(|z_i|(|z_i|-1)>|z_i|\). Induction proves the same persistence.
 The initial value \(z_0=0\) matters for this second argument.
@@ -205,8 +204,8 @@ suppose \(|w-z_i(c)|\le E\). The tests proved by \code{inside}
 and \code{escaped} are
 \begin{equation}
  \begin{aligned}
- |w|+E\le16 &\ \Longrightarrow\ |z_k(c)|\le16\quad(0\le k\le i),\\
- |w|>16+E &\ \Longrightarrow\ |z_i(c)|>16 .
+ |w|+E<2 &\ \Longrightarrow\ |z_k(c)|<2\quad(0\le k\le i),\\
+ |w|\ge2+E &\ \Longrightarrow\ |z_i(c)|\ge2 .
  \end{aligned}
  \label{eq:proof-window}
 \end{equation}
@@ -242,7 +241,7 @@ accounting and the remaining scalar comparisons are still required.
 
 \paragraph{A return disk.}
 Suppose the disk of center \(u\) and radius \(r\) contains zero,
-\(|u|+r\le16\), and every exact iterate in it returns to it after
+\(|u|+r<2\), and every exact iterate in it returns to it after
 \(L>0\) steps. Induction encloses the iterate at \(NL\), which is
 at least as late as \(N\). Applying \eqref{eq:proof-window} there
 proves the cap result even if \(L\) does not divide \(N\).
@@ -603,7 +602,7 @@ Return \(k\le m\) & \(2k\) & 0 & \(2^{-48}\) &
  \(d_{k}=-2d_{k-1}^2-q\) for \(k\ge1\). Both exact tests continue.\\
 Even limit & \(N\) & 0 & \(2^{-48}\) & No further read.\\
 Odd limit & \(N-1\) & 0 & \(2^{-48}\) & One attempt remains.
- Its magnitude is at most \(1+2^{-50}+2^{-26}<16\).\\
+ Its magnitude is at most \(1+2^{-50}+2^{-26}<2\).\\
 \hline
 \end{tabularx}
 \end{center}
@@ -633,26 +632,42 @@ linear rows, inactive AT and an exact scalar suffix. It discharges
 the numerical conditions on a region of positive area without
 assuming the answer at any sample.
 
-\paragraph{Repulsion at \(-2\).}
-The packed reference gives \(0,-2,2\). With \(q=-2^{-30}\),
-\(c=-2+q\), the first preparation is zero and
-\((A_2,B_2)=(-4,-3)\). The first jump therefore gives
-\(w_2=2-3q\). Direct expansion gives
+\paragraph{A packed exterior pixel.}
+For the dyadic anchor \(a=17/64\), the producer supplies the prefix
+\(0,a,a^2+a=1377/4096\). With \(q=-2^{-30}\) and \(c=a+q\), the
+first preparation is zero and \(B_2=2a+1=49/32\). The first jump gives
 \[
- z_2=(-2+q)^2-2+q=2-3q+q^2,\qquad
- w_2-z_2=-2^{-60}.
+ w_2=1377/4096+(49/32)q,\qquad z_2=w_2+q^2.
 \]
-The sentinel resets the cursor. Preparing \(w_2\) at zero produces
-\(w_2^2>4\), which fails the strict threshold \(2^{-23}\).
-The generated traversal therefore descends to raw slot zero at
-time two. For the remaining real states, each nonnegative interval
-\([l,u]\) maps into \([l^2+c,u^2+c]\).
-\code{EscapeBand.encloses} checks rational enclosures for both
-trajectories from their distinct starting values. Through time 17
-the upper endpoints are at most 16. At time 18 the lower endpoint
-exceeds 16. Thus \code{packed\_escape} proves that for every
-\(N\ge18\) both executions store 17 and signal escape despite the
-nonzero omission.
+The endpoint passes \eqref{eq:pixel-bailout} and the sentinel resets
+the cursor. The next preparation \(w_2^2\) exceeds \(17/2^{30}\),
+so the traversal descends to raw slot zero at time two.
+For both trajectories the nonnegative interval \([l,u]\) maps
+into \([l^2+c,u^2+c]\). Starting with \([w_2,z_2]\),
+\code{EscapeBand.encloses} checks rational bounds through time 23.
+Every upper endpoint through time 22 lies below two. The last lower
+endpoint is at least two. Hence \code{packed\_escape} proves count
+22 and escape for every \(N\ge23\) despite a nonzero omission of
+\(2^{-60}\). The suffix uses exact arithmetic.
+
+\paragraph{A failed trial preserves the handoff.}
+Theorem \code{LAv2AT.trial\_step} evaluates the transformed domain
+test and the physical test in \cref{sec:attractor-transform}.
+With \code{Arithmetic.guarded}, the measure supplied to the generic
+loop rejects a trial whenever the measured squared magnitude of the
+decoded candidate reaches four. Either failure returns zero additional
+steps and the original state. Only a successful return can contribute
+to a cycle. The domain, decoder and squared measurement functions must
+model the represented operations. A zero-count handoff assumes the
+initial decoded zero equals the caller's fallback.
+
+In \code{Pipeline.next} a reconstructed LA endpoint must pass
+\eqref{eq:pixel-bailout} before an accepted transition. The fallback
+keeps the original state and selects the finer slot. The reset-cycle
+model tests the same condition in \code{edge}. These comparisons use
+the exact norm of the represented endpoint, so a rounded norm requires
+agreement at the boundary. The independent conditions on skipped
+interiors and arithmetic errors still apply.
 
 \paragraph{A live transform, accepted row and scalar suffix.}
 \code{ActiveExample.pixel} uses a one-step reference
@@ -680,15 +695,143 @@ The example uses controlled gates. It does not claim that the
 production selector chooses this transform.
 
 \paragraph{Other branches.}
-The exact scalar viewport at \(0,1\) returns counts 4 and 3 at
-limit 4. The equality case \(c=16\) was derived in
+The exact scalar viewport at \(0,1\) returns counts 4 and 1 at
+limit 4. The equality case \(c=1\) was derived in
 \cref{subsec:proof-roadmap}. At \(c=1/4\) the disk of radius
 \(1/2\) is invariant since \(|z^2+1/4|\le1/2\) there.
 At \(c=\mathrm i\) the orbit repeats from index two. At a
 period-three center \(c^3+2c^2+c+1=0\), the identity
-\(c(c+1)^2=-1\) implies \(|c|\le2\) and the third iterate vanishes.
+\(c(c+1)^2=-1\) implies \(|c|<2\). The third iterate vanishes, so \(|z_2|^2=|c|<2\).
 The corresponding scalar proofs apply to all finite limits.
 Finally \code{corrected\_escape} adds \(2^{-10}\) to the first
 published sample at \(-1\). Its nonzero residual still leaves
 enough margin to certify an immediate escape at target 17
 with count zero.
+
+\subsection{Comparing reference producers across pixel routes}
+\label{subsec:pixel-route-coverage}
+
+Two renderers can use different reference centers, compression
+policies and jump lengths for the same sample. Comparing their
+internal states would require matching unrelated cursors. Instead
+\code{PixelRoutes} connects each renderer separately to the direct
+outcome $D(c,N)$ of \eqref{eq:verification-target}. The comparison
+requires a common exact pixel parameter $c$ and budget $N$.
+
+\paragraph{Delivered samples.}
+Let $C$ be the anchor and $Z_j$ the value the consumer actually reads.
+Each publication supplies $Z_0=0$ and bounds $b_j$ such that
+\[
+ \|Z_{j+1}-(Z_j^2+C)\|_1\le b_j .
+\]
+Here $\|x+iy\|_1=|x|+|y|$. The theorem \code{cpu} uses the
+initial copy error and each MPIR update bound to obtain this
+inequality. Its input is a certified MPIR prefix, as supplied by
+the single-threaded and multithreaded models. The GPU constructor
+uses the rounded dispatch model. The theorem
+\code{Publication.switch\_gpu} transports the trajectory equality
+for the two multiplication schedules through a common decoder.
+It assumes the same issued jobs and observation policy.
+For dynamic MT9, \code{Publication.dynamic} transfers the converted
+values only at published indices covered by the acceptance checks.
+
+Conversion, reuse and replay can change both ends of an interval.
+If the original value is $X_j$ and the change has norm at most
+$d_j$, the added residual allowance is at most
+\[
+ d_{j+1}+(2\|X_j\|_1+d_j)d_j .
+\]
+The bound follows by expanding the square and applying the triangle
+inequality. The definition \code{delivered} obtains the changes from
+the component conversions. The definition \code{reused} combines
+generation and storage errors. For compressed data,
+\code{Publication.replay} requires bounds on the values read after
+decompression and any waypoint corrections. All subsequent evidence
+refers to that delivered prefix.
+
+\paragraph{Which loops complete the pixel.}
+The two counter widths give the following inventory. Each row counts
+arithmetic and reference storage variants for both widths together.
+The disk persistence setting leaves the consumer unchanged.
+\begin{center}
+\begin{tabular}{lr}
+\hline
+Pixel route & Configurations \\
+\hline
+CPU LA~v2 full & 8 \\
+CUDA LA~v2 full, perturbation-only and LA-only & $24+24+24$ \\
+CUDA LA~v3 & 24 \\
+CPU and CUDA BLA~v1 & $6+6$ \\
+CUDA scaled perturbation & 6 \\
+\hline
+Total & 122 \\
+\hline
+\end{tabular}
+\end{center}
+The theorems \code{inventory\_checked} and \code{covered} prove
+distinctness and exhaustiveness for the modeled route type. There
+are 61 routes per width. Nine LA~v3 configurations use the screened
+tail (\cref{subsec:la-v3-fast-tail}). The native
+\code{RenderCoverage\_Inventory} test checks the family counts
+against the render catalog. The enumeration does not verify the
+compiled dispatch.
+
+For a live reference with at least one successor, \code{pixel}
+consumes the evidence for the selected loop. Perturbation-only
+execution starts at zero. Full LA execution uses the certified seed,
+possibly obtained from AT, checks all skipped iterates and passes the
+remaining budget to the scalar or screened tail
+(\cref{subsec:full-iteration-result}). BLA~v1 and scaled execution
+use their own jump and normalization obligations
+(\cref{sec:bilinear-approx,subsec:proof-scaled-perturbation}).
+Each complete path yields the count and escape flag of $D(c,N)$.
+The 24 LA-only configurations end at the handoff. The proof removes
+their safe prefix from the direct recurrence, so the handoff count
+is at most the direct count. A false flag there records that no
+escape was reported in the prefix. It says nothing about the suffix.
+
+\paragraph{From a pixel to the array.}
+The theorem \code{agree} equates any two certified complete results
+by transitivity through $D(c,N)$. For $b$-bit words,
+$N<2^b$ and a row stride at least the sample width, \code{frame}
+proves that each modeled write preserves its count and distinct
+samples have distinct addresses. The theorem
+\code{Publication.buffers} equates the addressed words of two
+complete renders even with different producers and word widths.
+It assumes the stated writes, finite arithmetic bounds, correct
+mapping of each sample and evidence at every visited decision.
+Padding, native memory synchronization, palette conversion and
+PNG encoding lie outside the conclusion.
+
+\paragraph{A rounded publication.}
+The example \code{RoundedExample} uses the two samples
+$0,1/2+2^{-27}$ from a host prefix and a GPU terminal near-return.
+Theorems \code{narrow} and \code{both} verify the common conversion
+to $[0,1/2]$ in binary32. The residual at the original anchor is
+$-2^{-27}$. The definitions \code{cpuDelivery} and
+\code{gpuDelivery} certify this same delivered reference. With the
+delivered center $1/2$, zero offset and target $1/2$, the controlled
+AT and row example of \cref{subsec:iteration-examples} hands off
+at iteration two with displacement $3/4$. The theorem \code{stored}
+proves the direct outcome for every budget $N\ge3$ fitting 32 bits
+and preservation of the count in both word widths. At $N=7$,
+\code{seven} checks both delivery bounds and evaluates the exact
+recurrence independently. The fifth candidate fails, so both
+widths store four. The reference conversion rounds to binary32.
+The subsequent traversal uses exact arithmetic and
+controlled gates, and the terminal GPU prefix issues no multiplication
+job. General longer runs require the local bounds above.
+
+\paragraph{Independent replay of decisions.}
+For a finite sequence of decoded states, \code{ReplayMargin}
+propagates the measured recurrence defect from one sample to the
+next. A replay accepts only separated decisions under
+\eqref{eq:pixel-bailout}, including points supplied for the
+interiors of skips. A successful replay implies the direct outcome
+and a lossless store when the cap fits. A zero-error observation at
+radius two stops. Positive uncertainty spanning the threshold
+is inconclusive. For a leading component $h$ with omitted magnitude
+bounded by $\epsilon$, \code{Renderer.head\_guard} suffices when
+$h+\epsilon<4$ or $h-\epsilon\ge4$.
+The counterexample $h=4$ with tail $-2^{-25}$ explains the
+full expansion comparison in \cref{sec:mandel-base-kernels}.

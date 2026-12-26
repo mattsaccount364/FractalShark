@@ -50,12 +50,12 @@ theorem comparison_error (w z : ℂ) {measured stateError measurementError : ℝ
   exact (abs_add_le _ _).trans (add_le_add hsq hmeasured)
 
 theorem continue_of_upper {measured exactMag bound : ℝ} (h : |measured - exactMag| ≤ bound)
-    (upper : measured + bound ≤ 256) : measured ≤ 256 ∧ exactMag ≤ 256 := by
+    (upper : measured + bound < 4) : measured < 4 ∧ exactMag < 4 := by
   have hn := (abs_nonneg _).trans h
   exact ⟨by linarith only [upper, hn], by linarith only [(abs_le.mp h).1, upper]⟩
 
 theorem escape_of_lower {measured exactMag bound : ℝ} (h : |measured - exactMag| ≤ bound)
-    (lower : 256 < measured - bound) : 256 < measured ∧ 256 < exactMag := by
+    (lower : 4 ≤ measured - bound) : 4 ≤ measured ∧ 4 ≤ exactMag := by
   have hn := (abs_nonneg _).trans h
   exact ⟨by linarith only [lower, hn], by linarith only [(abs_le.mp h).2, lower]⟩
 
@@ -66,12 +66,12 @@ inductive Tail {p : Prefix} (a : Arithmetic) (offset c : ℂ) : ℕ → State p 
   | continued {fuel s} (bound : ℝ)
       (herror : |a.normSq (evaluated a offset s) -
         Complex.normSq (orbit c (s.iteration + 1))| ≤ bound)
-      (hupper : a.normSq (evaluated a offset s) + bound ≤ 256)
+      (hupper : a.normSq (evaluated a offset s) + bound < 4)
       (rest : Tail a offset c fuel (commit a offset s)) : Tail a offset c (fuel + 1) s
   | escaped {fuel s} (bound : ℝ)
       (herror : |a.normSq (evaluated a offset s) -
         Complex.normSq (orbit c (s.iteration + 1))| ≤ bound)
-      (hlower : 256 < a.normSq (evaluated a offset s) - bound) : Tail a offset c (fuel + 1) s
+      (hlower : 4 ≤ a.normSq (evaluated a offset s) - bound) : Tail a offset c (fuel + 1) s
 
 theorem Tail.count_agrees {p : Prefix} {a : Arithmetic} {offset c : ℂ} {fuel : ℕ}
     {s : State p} (cert : Tail a offset c fuel s) :
@@ -81,7 +81,7 @@ theorem Tail.count_agrees {p : Prefix} {a : Arithmetic} {offset c : ℂ} {fuel :
   | done => rfl
   | @continued fuel s bound he hu rest ih =>
     have h := continue_of_upper he hu
-    simp only [run, direct, ite_eq_right (not_lt_of_ge h.1), ite_eq_right (not_lt_of_ge h.2)]
+    simp only [run, direct, ite_eq_right (not_le_of_gt h.1), ite_eq_right (not_le_of_gt h.2)]
     simpa only [commit_iteration] using ih
   | escaped _ he hl =>
     have h := escape_of_lower he hl
@@ -98,13 +98,13 @@ theorem attempted_uncertainty_le {p : Prefix} {a : Arithmetic} {anchor offset c 
 
 /-- An enclosure inside the bailout disk makes a skipped update safe. -/
 theorem no_escape_of_enclosure {approximate exact : ℂ} {error : ℝ}
-    (hdist : ‖approximate - exact‖ ≤ error) (hwithin : ‖approximate‖ + error ≤ 16) :
-    Complex.normSq exact ≤ 256 := by
+    (hdist : ‖approximate - exact‖ ≤ error) (hwithin : ‖approximate‖ + error < 2) :
+    Complex.normSq exact < 4 := by
   have ht := norm_sub_norm_le exact approximate
   rw [norm_sub_rev] at ht
-  have hnorm : ‖exact‖ ≤ 16 := by linarith only [ht, hdist, hwithin]
-  rw [Complex.normSq_eq_norm_sq, show (256 : ℝ) = 16 ^ 2 by norm_num]
-  exact pow_le_pow_left₀ (norm_nonneg _) hnorm _
+  have hnorm : ‖exact‖ < 2 := by linarith only [ht, hdist, hwithin]
+  rw [Complex.normSq_eq_norm_sq, show (4 : ℝ) = 2 ^ 2 by norm_num]
+  exact pow_lt_pow_left₀ hnorm (norm_nonneg _) (by decide)
 
 /-- Every evaluated point represented by an accepted block must fit
 inside the bailout disk, including the block endpoint. -/
@@ -116,8 +116,8 @@ theorem block_no_escape {p : Prefix} {s : State p} {row : LAv2Handoff.Row}
     {incoming : ℝ} (hin : norm1 (s.value - orbit c s.iteration) ≤ incoming)
     {k : ℕ} (hk : k ≤ row.length)
     (hwithin : ‖LAv2Handoff.idealValue (LAv2Handoff.spanSample p s.cursor) s.delta offset k‖ +
-      b.intermediateBound c referenceBudget stageThreshold incoming k ≤ 16) :
-    Complex.normSq (orbit c (s.iteration + k)) ≤ 256 :=
+      b.intermediateBound c referenceBudget stageThreshold incoming k < 2) :
+    Complex.normSq (orbit c (s.iteration + k)) < 4 :=
   no_escape_of_enclosure ((Complex.norm_le_abs_re_add_abs_im _).trans
     (b.intermediate_le referenceBudget href stageThreshold hc hin hk)) hwithin
 
@@ -130,7 +130,7 @@ def TraceSafe {p : Prefix} {table : LAv2Handoff.Table p} {anchor offset : ℂ} {
   | .nil _ => True
   | @LAv2Handoff.Trace.snoc _ _ _ _ _ _ mid _ previous _ =>
     TraceSafe c previous ∧ ∀ n, mid.state.iteration < n → n ≤ t.state.iteration →
-      Complex.normSq (orbit c n) ≤ 256
+      Complex.normSq (orbit c n) < 4
 
 /-- The numerical input to each accepted skip is the bound propagated
 through the preceding trace. Descent alone attempts no iteration. -/
@@ -144,7 +144,7 @@ def stepMargins {p : Prefix} {table : LAv2Handoff.Table p} {anchor offset : ℂ}
     ∀ k, 1 ≤ k → k ≤ row.length →
       ‖LAv2Handoff.idealValue (LAv2Handoff.spanSample p s.state.cursor) s.state.delta offset k‖ +
         entry.intermediateBound c referenceBudget (min (table.stageThreshold s.level) row.offsetThreshold)
-          incoming k ≤ 16
+          incoming k < 2
 
 theorem step_no_escape {p : Prefix} {table : LAv2Handoff.Table p} {anchor offset c : ℂ}
     {limit : ℕ} {s t : LAv2Handoff.Location table}
@@ -153,7 +153,7 @@ theorem step_no_escape {p : Prefix} {table : LAv2Handoff.Table p} {anchor offset
     (href : ∀ r, norm1 (p.residual anchor r) ≤ referenceBudget r)
     {incoming : ℝ} (hin : norm1 (s.state.value - orbit c s.state.iteration) ≤ incoming)
     (margins : stepMargins step c referenceBudget incoming) :
-    ∀ n, s.state.iteration < n → n ≤ t.state.iteration → Complex.normSq (orbit c n) ≤ 256 := by
+    ∀ n, s.state.iteration < n → n ≤ t.state.iteration → Complex.normSq (orbit c n) < 4 := by
   intro n hlo hhi
   cases step with
   | skipStage _ _ _ heq => rw [heq] at hhi; omega
@@ -194,7 +194,7 @@ theorem TraceMargins.safe {p : Prefix} {table : LAv2Handoff.Table p} {anchor off
 theorem TraceSafe.prefix {p : Prefix} {table : LAv2Handoff.Table p} {anchor offset c : ℂ}
     {limit : ℕ} {s t : LAv2Handoff.Location table}
     {tr : LAv2Handoff.Trace table anchor offset limit s t} (safe : TraceSafe c tr) :
-    ∀ n, s.state.iteration < n → n ≤ t.state.iteration → Complex.normSq (orbit c n) ≤ 256 := by
+    ∀ n, s.state.iteration < n → n ≤ t.state.iteration → Complex.normSq (orbit c n) < 4 := by
   induction tr with
   | nil => intro n h1 h2; omega
   | @snoc mid t previous _ ih =>
@@ -205,17 +205,17 @@ theorem TraceSafe.prefix {p : Prefix} {table : LAv2Handoff.Table p} {anchor offs
     · exact safe.2 n (by omega) h2
 
 theorem direct_after_safe_prefix (c : ℂ) (skipped fuel start : ℕ)
-    (safe : ∀ k, 1 ≤ k → k ≤ skipped → Complex.normSq (orbit c (start + k)) ≤ 256) :
+    (safe : ∀ k, 1 ≤ k → k ≤ skipped → Complex.normSq (orbit c (start + k)) < 4) :
     direct c (skipped + fuel) start = direct c fuel (start + skipped) := by
   induction skipped generalizing start with
   | zero => simp
   | succ k ih =>
     have hfirst := safe 1 le_rfl (by omega)
-    have hrest : ∀ j, 1 ≤ j → j ≤ k → Complex.normSq (orbit c (start + 1 + j)) ≤ 256 := by
+    have hrest : ∀ j, 1 ≤ j → j ≤ k → Complex.normSq (orbit c (start + 1 + j)) < 4 := by
       intro j hj hk
       rw [show start + 1 + j = start + (j + 1) by omega]
       exact safe _ (by omega) (by omega)
-    rw [show k + 1 + fuel = k + fuel + 1 by omega, direct, ite_eq_right (not_lt_of_ge hfirst),
+    rw [show k + 1 + fuel = k + fuel + 1 by omega, direct, ite_eq_right (not_le_of_gt hfirst),
       ih (start + 1) hrest, show start + 1 + k = start + (k + 1) by omega]
 
 /-- End-to-end escape-count agreement, including a budget exhausted by LA.

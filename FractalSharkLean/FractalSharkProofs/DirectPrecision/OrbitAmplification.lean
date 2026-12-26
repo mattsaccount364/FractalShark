@@ -11,29 +11,33 @@ namespace FractalSharkProofs.DirectPrecision.OrbitAmplification
 
 open ReferenceOrbit PrecisionEstimate ReturnMap
 
-def allowance (growth : ℕ) : ℚ := pow2 (-(growth : ℤ) - 1)
-def width (growth : ℕ) : ℕ := growth + 15
+/-- With δ = 2⁻¹⁰ the certified disk reserves 5δ for the error in
+the next squared iterate and the local residual. -/
+def allowance (growth : ℕ) : ℚ := pow2 (-(growth : ℤ) - 10)
+def width (growth : ℕ) : ℕ := growth + 24
 
 theorem allowance_pos (growth : ℕ) : 0 < allowance growth := pow2_pos _
 
-theorem allowance_le (growth : ℕ) : allowance growth ≤ 1 / 2 := by
-  have h : pow2 (-(growth : ℤ) - 1) ≤ pow2 (-1) :=
+theorem allowance_le (growth : ℕ) : allowance growth ≤ 1 / 1024 := by
+  have h : pow2 (-(growth : ℤ) - 10) ≤ pow2 (-10) :=
     zpow_le_zpow_right₀ (by norm_num : (1 : ℚ) ≤ 2) (by omega)
   exact h.trans (by norm_num [pow2])
 
 def insideDisk (b : Region) : Bool :=
-  decide (b.x.magnitude ^ 2 + b.y.magnitude ^ 2 < (4 : ℚ))
+  decide (b.x.magnitude ^ 2 + b.y.magnitude ^ 2 < (2 - 5 / 1024 : ℚ)^2)
 
 theorem norm_of_insideDisk {b : Region} {c : Parameter} (hc : b.Contains c)
-    (h : insideDisk b = true) : ‖c.value‖ < 2 := by
+    (h : insideDisk b = true) : ‖c.value‖ < 2 - 5/1024 := by
   have hx := Interval.abs_le_magnitude hc.1
   have hy := Interval.abs_le_magnitude hc.2
   have hx' := pow_le_pow_left₀ (abs_nonneg _) hx 2
   have hy' := pow_le_pow_left₀ (abs_nonneg _) hy 2
   rw [sq_abs] at hx' hy'
-  have hd : (b.x.magnitude : ℝ)^2 + (b.y.magnitude : ℝ)^2 < 4 := by
-    exact_mod_cast (of_decide_eq_true h :
-      b.x.magnitude ^ 2 + b.y.magnitude ^ 2 < (4 : ℚ))
+  have hd : (b.x.magnitude : ℝ)^2 + (b.y.magnitude : ℝ)^2 < (2 - 5/1024)^2 := by
+    have hs := (Rat.cast_lt (K := ℝ)).mpr (of_decide_eq_true h :
+      b.x.magnitude ^ 2 + b.y.magnitude ^ 2 < (2 - 5 / 1024 : ℚ)^2)
+    push_cast at hs
+    exact hs
   have hsq := Complex.normSq_eq_norm_sq c.value
   rw [Complex.normSq_apply, ← pow_two, ← pow_two] at hsq
   nlinarith only [hx', hy', hd, hsq, norm_nonneg c.value]
@@ -104,7 +108,7 @@ theorem format_residual {b : Region} (hb : insideDisk b = true)
   let v := pow2 f.emin
   have hx : 0 ≤ b.x.magnitude := by unfold Interval.magnitude; positivity
   have hy : 0 ≤ b.y.magnitude := by unfold Interval.magnitude; positivity
-  have hs : b.x.magnitude ^ 2 + b.y.magnitude ^ 2 < (4 : ℚ) := of_decide_eq_true hb
+  have hs : b.x.magnitude ^ 2 + b.y.magnitude ^ 2 < (2 - 5 / 1024 : ℚ)^2 := of_decide_eq_true hb
   have hm : 0 ≤ m := add_nonneg hx hy
   have hm4 : m ≤ 4 := by
     change b.x.magnitude + b.y.magnitude ≤ 4
@@ -163,7 +167,7 @@ theorem format_residual {b : Region} (hb : insideDisk b = true)
 /-- Cap exhaustion and a witnessed exact escape both end the prefix needed
 for a comparison. The count convention excludes the escaping update. -/
 def Covers (c : ℂ) (cap horizon : ℕ) : Prop :=
-  cap ≤ horizon ∨ (0 < horizon ∧ radius < ‖orbit c horizon‖)
+  cap ≤ horizon ∨ (0 < horizon ∧ radius ≤ ‖orbit c horizon‖)
 
 def Close (c : ℂ) (w : ℕ → Option ℂ) (horizon : ℕ) (d : ℝ) : Prop :=
   ∀ n ≤ horizon, (∀ j < n, Good (w j)) →
@@ -172,7 +176,7 @@ def Close (c : ℂ) (w : ℕ → Option ℂ) (horizon : ℕ) (d : ℝ) : Prop :=
 private theorem state_at_count {w : ℕ → Option ℂ} {cap count : ℕ}
     (h : outcome w cap = some count) :
     (∀ j < count, Good (w (j + 1))) ∧
-      (count < cap → ∃ v, w (count + 1) = some v ∧ radius < ‖v‖) := by
+      (count < cap → ∃ v, w (count + 1) = some v ∧ radius ≤ ‖v‖) := by
   classical
   unfold outcome at h
   split at h
@@ -188,36 +192,36 @@ private theorem state_at_count {w : ℕ → Option ℂ} {cap count : ℕ}
       · intro _
         have hbad := (Nat.find_spec hex).2
         rw [hs] at hbad
-        exact ⟨v, he ▸ hs, lt_of_not_ge (fun hv => hbad ⟨v, rfl, hv⟩)⟩
+        exact ⟨v, he ▸ hs, le_of_not_gt (fun hv => hbad ⟨v, rfl, hv⟩)⟩
   · rename_i hn
     cases h
     exact ⟨fun j hj => Classical.not_not.mp (fun hb => hn ⟨j,hj,hb⟩), fun hb => by omega⟩
 
 private theorem close_escape_next {c u v : ℂ} {eta : ℚ} {w : ℕ → Option ℂ} {j : ℕ}
-    (step : Step w c eta) (hc : ‖c‖ < 2) (he : (eta : ℝ) ≤ 1/2)
-    (hu : radius < ‖u‖) (hv : w j = some v) (hvr : ‖v‖ ≤ radius)
-    (hd : ‖v - u‖ ≤ 1/2) : ¬ Good (w (j + 1)) := by
+    (step : Step w c eta) (hc : ‖c‖ < 2 - 5/1024) (he : (eta : ℝ) ≤ 1/1024)
+    (hu : radius ≤ ‖u‖) (hv : w j = some v) (hvr : ‖v‖ < radius)
+    (hd : ‖v - u‖ ≤ 1/1024) : ¬ Good (w (j + 1)) := by
   obtain ⟨q,hq,hres⟩ := step j v hv hvr
   have hr := norm_sub_rev v u
-  have hv15 : 15 < ‖v‖ := by
+  have hvLower : 2 - 1/1024 ≤ ‖v‖ := by
     have ht := norm_add_le (u - v) v
     rw [sub_add_cancel] at ht
     rw [← hr] at ht
-    change 16 < ‖u‖ at hu
+    change 2 ≤ ‖u‖ at hu
     linarith
   have ht := norm_sub_le (v^2 + c) c
   rw [add_sub_cancel_right, Complex.norm_pow] at ht
   have hh := norm_add_le (v^2 + c - q) q
   rw [sub_add_cancel, norm_sub_rev] at hh
-  have hb : radius < ‖q‖ := by
-    nlinarith only [ht, hh, hres, hc, he, hv15, sq_nonneg (‖v‖ - 15),
-      show radius = 16 from rfl]
+  have hb : radius ≤ ‖q‖ := by
+    nlinarith only [ht, hh, hres, hc, he, hvLower, sq_nonneg (‖v‖ - (2 - 1/1024)),
+      show radius = 2 from rfl]
   rw [hq]
-  simpa [Good] using hb.not_ge
+  simpa [Good] using hb.not_gt
 
 theorem escape_within_one {c : ℂ} {w : ℕ → Option ℂ} {cap horizon : ℕ} {eta : ℚ}
-    (hc : ‖c‖ < 2) (heta : eta ≤ 1/2) (initial : w 0 = some 0) (step : Step w c eta)
-    (cover : Covers c cap horizon) (close : Close c w horizon (1/2)) :
+    (hc : ‖c‖ < 2 - 5/1024) (heta : eta ≤ 1/1024) (initial : w 0 = some 0) (step : Step w c eta)
+    (cover : Covers c cap horizon) (close : Close c w horizon (1/1024)) :
     ∃ a b, outcome (fun n => some (orbit c n)) cap = some a ∧ outcome w cap = some b ∧
       a ≤ b + 1 ∧ b ≤ a + 1 := by
   let z := fun n => some (orbit c n)
@@ -237,7 +241,7 @@ theorem escape_within_one {c : ℂ} {w : ℕ → Option ℂ} {cap horizon : ℕ}
     · omega
     · have hbad : ¬ Good (z ((horizon - 1) + 1)) := by
         rw [show horizon - 1 + 1 = horizon by omega]
-        simpa [Good, z] using bad.not_ge
+        simpa [Good, z] using bad.not_gt
       by_cases h : horizon ≤ cap
       · have hh := count_le_of_bad (by omega : horizon - 1 < cap) hbad ha
         omega
@@ -254,7 +258,7 @@ theorem escape_within_one {c : ℂ} {w : ℕ → Option ℂ} {cap horizon : ℕ}
     obtain ⟨v,hv,hd⟩ := close (b+1) hh hl
     have hv' : v = u := Option.some.inj (hv.symm.trans hu)
     have hgood := has.1 b (by omega)
-    have hnorm : ‖orbit c (b+1)‖ ≤ radius := by simpa [Good,z] using hgood
+    have hnorm : ‖orbit c (b+1)‖ < radius := by simpa [Good,z] using hgood
     have hbad := close_escape_next exactStep hc (by norm_num) hur
       (rfl : z (b+1) = some (orbit c (b+1))) hnorm
       (by rwa [hv', norm_sub_rev] at hd)
@@ -271,8 +275,8 @@ theorem escape_within_one {c : ℂ} {w : ℕ → Option ℂ} {cap horizon : ℕ}
     have hu' : orbit c (a+1) = u := Option.some.inj hu
     obtain ⟨v,hv,hd⟩ := close (a+1) hh hl
     obtain ⟨v',hv',hvr⟩ := hbs.1 a (by omega)
-    have hnorm : ‖v‖ ≤ radius := (Option.some.inj (hv'.symm.trans hv)) ▸ hvr
-    have he : (eta : ℝ) ≤ ((1 / 2 : ℚ) : ℝ) := by exact_mod_cast heta
+    have hnorm : ‖v‖ < radius := (Option.some.inj (hv'.symm.trans hv)) ▸ hvr
+    have he : (eta : ℝ) ≤ ((1 / 1024 : ℚ) : ℝ) := by exact_mod_cast heta
     norm_num at he
     have hbad := close_escape_next step hc he hur hv hnorm (hu' ▸ hd)
     have hle := count_le_of_bad (by omega : a + 1 < cap) hbad hb
@@ -344,15 +348,15 @@ structure Trace (c : Parameter) (cap : ℕ) where
   covers : finish ≠ .referenceUncertain → Covers c.value cap profile.magnitudes.size
 
 theorem proven_escape {r : Parameter} {z : ℂ} {d : ℚ}
-    (h : ‖r.value-z‖ ≤ d) (hb : (16+d)^2 < normSq r) : radius < ‖z‖ := by
+    (h : ‖r.value-z‖ ≤ d) (hb : (2+d)^2 ≤ normSq r) : radius ≤ ‖z‖ := by
   have hnon : 0 ≤ (d : ℝ) := (norm_nonneg _).trans h
-  have hs : (16+(d : ℝ))^2 < ‖r.value‖^2 := by
+  have hs : (2+(d : ℝ))^2 ≤ ‖r.value‖^2 := by
     rw [← normSq_eq]
     exact_mod_cast hb
-  have hlt := (sq_lt_sq₀ (by positivity : (0 : ℝ) ≤ 16+d) (norm_nonneg _)).mp hs
+  have hlt := (sq_le_sq₀ (by positivity : (0 : ℝ) ≤ 2+d) (norm_nonneg _)).mp hs
   have ht := norm_add_le (r.value-z) z
   rw [sub_add_cancel] at ht
-  linarith [show radius = 16 from rfl]
+  linarith [show radius = 2 from rfl]
 
 /-- Work is linear in the number of updates and the loop stores only an
 outward-rounded magnitude per update. The constant parameter is quantized once. -/
@@ -396,7 +400,7 @@ def collect (g : Grid) (c anchor : Parameter) (cap : ℕ)
       apply hh.trans
       exact_mod_cast g.le_up ((2*m+d)*d+2*g.slack)
     if 1/16 < error then ⟨profile, .referenceUncertain, fun h => False.elim (h rfl)⟩
-    else if h : (16+error)^2 < normSq next then
+    else if h : (2+error)^2 ≤ normSq next then
       ⟨profile, .escaped, fun _ => Or.inr
         ⟨by simp [profile, Profile.push], proven_escape nextEnclosed h⟩⟩
     else collect g c anchor cap anchorError fuel profile next error nextEnclosed (by
@@ -410,11 +414,11 @@ def trace (g : Grid) (c : Parameter) (cap : ℕ) : Trace c cap :=
 /-- Early exit keeps a failed trial from constructing very large radii.
 The initial, intermediate, and final states all satisfy the same budget. -/
 def passes (g : Grid) (budget : ℚ) : List ℚ → ℚ → Bool
-  | [], d => decide (d ≤ 1/2)
-  | m :: ms, d => if d ≤ 1/2 then passes g budget ms (nextRadius g budget m d) else false
+  | [], d => decide (d ≤ 1/1024)
+  | m :: ms, d => if d ≤ 1/1024 then passes g budget ms (nextRadius g budget m d) else false
 
 private theorem passes_current {g : Grid} {budget d : ℚ} {ms : List ℚ}
-    (h : passes g budget ms d = true) : d ≤ 1/2 := by
+    (h : passes g budget ms d = true) : d ≤ 1/1024 := by
   cases ms <;> simp [passes] at h
   · simpa using h
   · simpa using h.1
@@ -444,13 +448,13 @@ private theorem passes_prefix (g : Grid) (c : ℂ) (w : ℕ → Option ℂ) (ms 
     (hd : 0 ≤ d) (hp : passes g budget ms d = true)
     (hm : ∀ i (hi : i < ms.length), ‖orbit c (j+i)‖ ≤ (ms[i] : ℚ))
     (hl : ∀ i < k, Good (w (j+i))) (hk : k ≤ ms.length) :
-    ∃ v', w (j+k) = some v' ∧ ‖v'-orbit c (j+k)‖ ≤ scale * (1/2) := by
+    ∃ v', w (j+k) = some v' ∧ ‖v'-orbit c (j+k)‖ ≤ scale * (1/1024) := by
   induction ms generalizing j k v d with
   | nil =>
     have : k = 0 := by simp at hk; omega
     subst k
     have h := passes_current hp
-    have hh : (d : ℝ) ≤ ((1 / 2 : ℚ) : ℝ) := by exact_mod_cast h
+    have hh : (d : ℝ) ≤ ((1 / 1024 : ℚ) : ℝ) := by exact_mod_cast h
     norm_num at hh
     exact ⟨v, by simpa only [Nat.add_zero] using hv,
       by simpa only [Nat.add_zero] using he.trans (mul_le_mul_of_nonneg_left hh hs)⟩
@@ -459,10 +463,10 @@ private theorem passes_prefix (g : Grid) (c : ℂ) (w : ℕ → Option ℂ) (ms 
     cases k with
     | zero =>
       refine ⟨v, by simpa using hv, ?_⟩
-      have hh : (d : ℝ) ≤ ((1/2 : ℚ) : ℝ) := by exact_mod_cast hd'
+      have hh : (d : ℝ) ≤ ((1/1024 : ℚ) : ℝ) := by exact_mod_cast hd'
       simpa using he.trans (mul_le_mul_of_nonneg_left hh hs)
     | succ k =>
-      have hgood : ‖v‖ ≤ radius := by simpa [hv, Good] using hl 0 (by omega)
+      have hgood : ‖v‖ < radius := by simpa [hv, Good] using hl 0 (by omega)
       obtain ⟨next, hnext, hres⟩ := step j v hv hgood
       have hnorm : ‖orbit c j‖ ≤ (m : ℝ) := by
         have hh := hm 0 (by simp)
@@ -489,7 +493,7 @@ theorem Profile.close_of_passes {c : Parameter} (profile : Profile c) (g : Grid)
     (hp : passes g (allowance growth) profile.magnitudes.toList 0 = true)
     {w : ℕ → Option ℂ} {eta : ℚ} (he : 0 ≤ eta) (hle : eta ≤ allowance growth)
     (step : Step w c.value eta) (initial : w 0 = some 0) :
-    Close c.value w profile.magnitudes.size ((eta / allowance growth : ℚ) * (1/2 : ℝ)) := by
+    Close c.value w profile.magnitudes.size ((eta / allowance growth : ℚ) * (1/1024 : ℝ)) := by
   let ratio : ℚ := eta / allowance growth
   have hpos := allowance_pos growth
   have hs : (0 : ℝ) ≤ ratio := by exact_mod_cast div_nonneg he hpos.le
@@ -509,7 +513,7 @@ through the first attempted bailout, even to a state on the last update. -/
 def Amplification (c : ℂ) (cap growth : ℕ) : Prop :=
   ∃ horizon, Covers c cap horizon ∧ ∀ (w : ℕ → Option ℂ) (eta : ℚ),
     0 ≤ eta → eta ≤ allowance growth → w 0 = some 0 → Step w c eta →
-    Close c w horizon ((eta / allowance growth : ℚ) * (1/2 : ℝ))
+    Close c w horizon ((eta / allowance growth : ℚ) * (1/1024 : ℝ))
 
 theorem assumed_count {b : Region} {c : Parameter} {cap e p growth : ℕ}
     (hb : insideDisk b = true) (hc : b.Contains c) (he : 5 ≤ e) (hp : width growth ≤ p)
@@ -535,7 +539,7 @@ def calibrate {c : Parameter} {cap : ℕ} (g : Grid) (t : Trace c cap) : Option 
   if t.finish == .referenceUncertain then none else
   let ms := t.profile.magnitudes.toList
   let test := fun bits => passes g (allowance bits) ms 0
-  let limit := g.fractionBits - 33
+  let limit := g.fractionBits - 42
   if test limit then
     let bits := bisectWidth (limit.log2 + 1) test 0 limit
     if test bits then some bits else none
@@ -604,7 +608,7 @@ theorem calibrate_minimum {c : Parameter} {cap growth : ℕ} {g : Grid} {t : Tra
       passes g (allowance i) t.profile.magnitudes.toList 0 ≠ true := by
   let ms := t.profile.magnitudes.toList
   let test := fun bits => passes g (allowance bits) ms 0
-  let limit := g.fractionBits - 33
+  let limit := g.fractionBits - 42
   have hnn : ∀ m ∈ ms, 0 ≤ m := by
     intro m hm
     obtain ⟨i, hi, he⟩ := List.mem_iff_getElem.mp hm
@@ -615,7 +619,7 @@ theorem calibrate_minimum {c : Parameter} {cap growth : ℕ} {g : Grid} {t : Tra
     exact_mod_cast h''
   have mono (i j : ℕ) (hle : i ≤ j) (ht : test i = true) : test j = true := by
     have hle' : allowance j ≤ allowance i := zpow_le_zpow_right₀ (by norm_num : (1 : ℚ) ≤ 2)
-      (show -(j : ℤ)-1 ≤ -(i : ℤ)-1 by omega)
+      (show -(j : ℤ)-10 ≤ -(i : ℤ)-10 by omega)
     exact passes_mono (g := g) (u := 0) (v := 0) hle' hnn le_rfl (allowance_pos j).le le_rfl ht
   have hf := (calibrate_sound h).1
   simp only [calibrate, beq_iff_eq, ite_eq_right hf] at h

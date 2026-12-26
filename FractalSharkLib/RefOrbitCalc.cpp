@@ -862,6 +862,10 @@ RefOrbitCalc::AddPerturbationReferencePointST(const FractalShark::RefOrbitDecisi
             // Publish nextY without copying its limbs.
             mpf_swap(zy, temp2Mpf);
 
+            // Publication can continue past the center pixel's bailout. Nearby pixels
+            // can still use those samples. Reuse the pre-update shadow here to avoid
+            // another MPIR extraction or a high-precision norm. |Z+c|² > 256 is a
+            // conservative publication proxy, not |Z²+c|² or the pixel test.
             T tempZX = doubleZx + cxCast;
             T tempZY = doubleZy + cyCast;
             T znSize = tempZX * tempZX + tempZY * tempZY;
@@ -1212,6 +1216,8 @@ RefOrbitCalc::AddPerturbationReferencePointSTReuse(const FractalShark::RefOrbitD
             }
         }
 
+        // Reuse already reconstructed the absolute shadow. Its norm (without
+        // adding c again) controls reference length, independent of pixel escape.
         if (HdrCompareToBothPositiveReducedGT(znSize, TwoFiftySix)) {
             break;
         }
@@ -1725,6 +1731,8 @@ RefOrbitCalc::AddPerturbationReferencePointMT3Reuse(const FractalShark::RefOrbit
         normDeltaSubN = tempDeltaSubNXLow * tempDeltaSubNXLow + tempDeltaSubNYLow * tempDeltaSubNYLow;
         HdrReduce(normDeltaSubN);
 
+        // As in single-threaded reuse, this is the reconstructed reference
+        // norm. Preserve its longer prefix even when a pixel has already stopped.
         if (HdrCompareToBothPositiveReducedGT(znSize, Low256)) {
             break;
         }
@@ -2149,7 +2157,9 @@ RefOrbitCalc::AddPerturbationReferencePointMT3(const FractalShark::RefOrbitDecis
                 }
                 progress.Observe(i, *results, zx);
 
-                // Note: not T.
+                // Use the delayed control samples already returned by the workers.
+                // The |Z+c|² > 256 publication test uses SubType to avoid another
+                // MPIR read. An earlier pixel bailout does not truncate this prefix.
                 const SubType tempZX = (SubType)doubleZx + (SubType)cxCast;
                 const SubType tempZY = (SubType)doubleZy + (SubType)cyCast;
                 znSize = tempZX * tempZX + tempZY * tempZY;
@@ -2655,7 +2665,9 @@ RefOrbitCalc::AddPerturbationReferencePointMT9Karatsuba(const FractalShark::RefO
         const T cyCast = ConvertMT9Coordinate<T, SubType>(cyMpf.backend());
         const T highOne{1.0};
         const T highTwo{2.0};
-        // Match MT3: escape is tested against radius 16, and Bad uses float-normal range.
+        // Match MT3's |Z+c|² > 256 test on the existing control samples. It
+        // terminates publication only. Testing this proxy against 4 would even
+        // truncate the bounded c=-1 orbit at Z=-1. Bad uses float-normal range.
         const SubType escapeNormSquared = static_cast<SubType>(256);
         const T smallFloat{static_cast<SubType>(1.1754944e-38)};
         const SubType glitch = static_cast<SubType>(0.0000001);

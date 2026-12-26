@@ -676,7 +676,7 @@ example :
 #print axioms PixelWitness.gridStep
 #print axioms PixelWitness.inflate
 #print axioms PixelWitness.earliest
-#print axioms PixelWitness.legacy
+#print axioms PixelWitness.boundary
 #print axioms PixelWitness.commonError
 #print axioms PixelWitness.rebase
 

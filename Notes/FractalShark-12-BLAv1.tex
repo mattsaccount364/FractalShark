@@ -374,21 +374,20 @@ reconstructed state becomes the new displacement at $r=0$, leaving
 $n$ unchanged. The order of the remaining tests affects the count.
 
 \paragraph{Bailout at a block boundary.}
-The CPU and native-double CUDA paths reconstruct each accepted
-endpoint. A squared norm above 256 breaks the inner BLA loop
-\emph{after} the block length has been credited. Control then reaches
-the individual-update path if budget remains. On that path a squared
-norm above 256 ends the pixel before the individual update is counted.
-A block-end test therefore cannot locate the first escaped iterate
-inside a block.
+The CPU and both CUDA paths evaluate the proposed displacement in
+temporary storage. They reconstruct the absolute endpoint and apply
+\eqref{eq:pixel-bailout} before committing the block. On rejection the
+scalar path resumes at the original cursor with the original count
+and displacement. On acceptance both indices advance by the length
+of the jump, with a possible reset of $r$ to zero. The HDR CUDA
+loop attempts an individual update before searching for jumps.
+The CPU and native-double CUDA loops search first. In all three
+paths a failing scalar attempt ends the pixel without credit,
+including at the last readable reference entry.
 
-The HDR CUDA path starts with an individual update and requires a
-squared norm \emph{strictly below} 256 to count it. It can then
-chain blocks using only the displacement norm for lookup. At the
-last reference entry it reconstructs the endpoint and rebases.
-Interior block endpoints do not receive the native-double bailout
-test. Both the placement of the test and the treatment of equality
-matter when comparing counts across these kernels.
+An endpoint test alone cannot locate the first escape within a
+block. Agreement with scalar iteration requires an enclosure of
+the intermediate states as well as the evaluated endpoint.
 
 \paragraph{Worked count and reference-index trace.}
 Consider the validity pattern in \cref{fig:bla-v1-hierarchy}, a reference long
@@ -443,7 +442,7 @@ GPU performance also depends on table traffic and how consistently neighboring
 threads choose the same path. Those costs explain why both the reference and
 the pixel domain matter when comparing acceleration methods.
 
-\paragraph{Checked CPU BLA bounds.}
+\paragraph{Checked BLA bounds.}
 \code{BLAv1.coefficients\_merge} proves the affine merge formula and
 \code{BLAv1.merged\_radius\_safe} bounds the two child inputs when the
 stored radius satisfies the transport inequality. The lookup model
@@ -452,9 +451,17 @@ The state enclosure charges an omitted square at every BLA update.
 \code{BLAv1.observed\_endpoint\_le} adds the allowance for the represented
 table coefficients and the rounded jump evaluation at the native endpoint.
 \code{BLAv1.no\_escape} checks that the exact iterate stays in the bailout
-disk at all consumed positions, including the endpoint. The CPU trace
-checker uses the recorded scalar outcomes and treats a BLA endpoint
-bailout without a certified continuation as inconclusive.
+disk at all consumed positions, including the endpoint. The theorem
+\code{BLAv1.window\_valid} supplies each residual from the readable
+window of the delivered reference. Given the incoming state bound,
+\code{BLAv1.Run.correct} inducts over exhaustion, scalar failure,
+scalar continuation and accepted jumps. A jump requires a positive
+length, strict budget fit, a passing represented endpoint and
+the enclosure of all consumed positions. On a miss, including a
+rejected endpoint, the scalar evidence starts from the unchanged
+state. The theorem proves the resulting count and escape flag agree
+with direct iteration. It assumes the lookup outcomes and local
+arithmetic bounds. It does not verify the native table search.
 
 \subsection{Limits that motivate LA~v2}
 

@@ -859,7 +859,7 @@ ReplayPixels(GPUPerturbSingleResults<uint32_t, T, PerturbExtras::Disable> orbit,
     if (n < limit) {
         typename decltype(orbit)::SeqWorkspace work{orbit, cursor};
         T x = delta.getRe(), y = delta.getIm();
-        const T bailout{256.f};
+        const T bailout{4.f};
         while (n < limit) {
             const T a = x, b = y;
             const auto sx = work.zx * T{2} + a;
@@ -874,7 +874,7 @@ ReplayPixels(GPUPerturbSingleResults<uint32_t, T, PerturbExtras::Disable> orbit,
             const T norm{HdrReduce(zx.square() + zy.square())};
             if (trace.OldEscape == limit && !HdrCompareToBothPositiveReducedLT<T, 256>(norm))
                 trace.OldEscape = n;
-            if (norm.getMantissa() != M{0} && norm.compareToBothPositiveReduced(bailout) > 0)
+            if (norm.getMantissa() != M{0} && norm.compareToBothPositiveReduced(bailout) >= 0)
                 break;
             ++n;
             const T offset{HdrReduce(x.square() + y.square())};

@@ -820,15 +820,24 @@ ld.param.u64 %ptr,[outputPtr];
         if (delta)
             m_Pixel = {Add(m_Next.X, z.X), Add(m_Next.Y, z.Y)};
         auto continuePredicate = Eval(m_Program.Continue).X.Head;
-        m_Code += "add." + m_IterationType + " %count,%count,1;\nsetp.lt.and." + m_IterationType +
-                  " %p,%count,%limit," + continuePredicate + ";\n";
-        const auto &test = m_Program.Continue;
-        if (delta || !((test.Op == "<" || test.Op == "<=") && test.Args[0].Op == "norm" &&
-                       test.Args[0].Args[0].Op == "slot" && test.Args[0].Args[0].Slot == 0 &&
-                       test.Args[1].Op == "literal")) {
-            const auto &pixel = delta ? m_Pixel : z;
-            for (const auto &component : {pixel.X.Head, pixel.Y.Head})
-                m_Code += "testp.finite." + m_FloatType + " %q," + component + ";\nand.pred %p,%p,%q;\n";
+        if (m_Program.DefaultContinuation) {
+            // Test the candidate (including the successor reference for delta programs)
+            // before committing it. An ordered norm comparison rejects NaN and infinity.
+            m_Code += "@!" + continuePredicate + " bra done;\nadd." + m_IterationType +
+                      " %count,%count,1;\nsetp.lt." + m_IterationType + " %p,%count,%limit;\n";
+        } else {
+            // Explicit tests observe n before the increment and count the stopping step.
+            m_Code += "add." + m_IterationType + " %count,%count,1;\nsetp.lt.and." + m_IterationType +
+                      " %p,%count,%limit," + continuePredicate + ";\n";
+            const auto &test = m_Program.Continue;
+            if (delta || !((test.Op == "<" || test.Op == "<=") && test.Args[0].Op == "norm" &&
+                           test.Args[0].Args[0].Op == "slot" && test.Args[0].Args[0].Slot == 0 &&
+                           test.Args[1].Op == "literal")) {
+                const auto &pixel = delta ? m_Pixel : z;
+                for (const auto &component : {pixel.X.Head, pixel.Y.Head})
+                    m_Code +=
+                        "testp.finite." + m_FloatType + " %q," + component + ";\nand.pred %p,%p,%q;\n";
+            }
         }
         if (delta) {
             m_Code += "@!%p bra done;\nsetp.eq.u64 %q,%cur,%last;\n";

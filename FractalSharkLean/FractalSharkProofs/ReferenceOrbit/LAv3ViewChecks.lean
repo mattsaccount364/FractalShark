@@ -119,7 +119,7 @@ def scan (v : View) (bits split stop : Nat) : Scan := Id.run do
     let a := all.a.upper
     let b := all.b.upper
     let m := z.upper + up ((a+b)*P)
-    safe := safe && decide (m+R ≤ 16*unit)
+    safe := safe && decide (m+R < 2*unit)
     last := last.next (2*m+R) a b
     if k == split then
       junction := z
@@ -127,7 +127,7 @@ def scan (v : View) (bits split stop : Nat) : Scan := Id.run do
     if k > split then right := right.extend z
     all := all.extend z
     z := (z.mul z).add c
-  safe := safe && decide (z.upper+up ((all.a.upper+all.b.upper)*P)+R ≤ 16*unit)
+  safe := safe && decide (z.upper+up ((all.a.upper+all.b.upper)*P)+R < 2*unit)
   return ⟨left,right,junction,peak.join last,last,safe⟩
 
 def Scan.coarse (s : Scan) : Int :=
@@ -250,7 +250,8 @@ def expected : List (List (Nat × Nat × Nat × Bool × Int × Int × Int × Int
   unless observed == expected do throw (IO.userError s!"LA v3 view mismatch {repr observed}")
   let expanding : View := ⟨0,2^140,-2*2^140-1,-1,-2*2^140+1,1⟩
   let s := scan expanding 24 64 65
-  unless s.margin && power s.peak.v ≤ unit*2^253 && power s.peak.f ≤ unit/2^46 do
+  -- At c = -2 even the first candidate fails the physical margin.
+  unless !s.margin && power s.peak.v ≤ unit*2^253 && power s.peak.f ≤ unit/2^46 do
     throw (IO.userError "expanding certificate exceeded its bounds")
 
 -- A budget that admits the zero-input state can reject an incoming error.

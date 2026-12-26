@@ -155,7 +155,9 @@ def Generated.fallback_step {p : ScalarRebase.Prefix} {t : LAv2Handoff.Table p}
     (hgate : LAv2Handoff.chebyshev offset < t.stageThreshold s.level)
     (hunusable : limit < s.state.iteration + row.length ∨
       row.offsetThreshold ≤ LAv2Handoff.chebyshev offset ∨
-      row.preparedThreshold ≤ LAv2Handoff.chebyshev (t.prepared s.state))
+      row.preparedThreshold ≤ LAv2Handoff.chebyshev (t.prepared s.state) ∨
+      ∃ trial : LAv2Handoff.Block s.state row anchor offset,
+        trial.prepared = t.prepared s.state ∧ 4 ≤ Complex.normSq trial.reconstructed)
     (hremaining : s.state.iteration < limit) :
     Σ next, LAv2Handoff.Transition t anchor offset limit s next := by
   rw [g.count s.level hmax] at hslot

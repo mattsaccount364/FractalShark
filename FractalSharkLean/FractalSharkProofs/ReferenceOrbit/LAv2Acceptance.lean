@@ -258,8 +258,8 @@ theorem stage0_no_escape (sample : ℕ → ℂ) (anchor delta offset : ℂ) {tai
     (href : ∀ k, k < tail + 1 → sample (k + 1) = sample k ^ 2 + anchor)
     (hbounded : ∀ k, 1 ≤ k → k < tail + 1 → ‖sample k‖ ≤ 2)
     {length : ℕ} (hprefix : length ≤ tail + 1)
-    (hmargin : ‖idealValue sample delta offset length‖ + shortRowTolerance ≤ 16) :
-    Complex.normSq (exactValue sample delta offset length) ≤ 256 :=
+    (hmargin : ‖idealValue sample delta offset length‖ + shortRowTolerance < 2) :
+    Complex.normSq (exactValue sample delta offset length) < 4 :=
   Escape.no_escape_of_enclosure ((Complex.norm_le_abs_re_add_abs_im _).trans
     (stage0_norm1_error_le sample anchor delta offset hshort haccept href hbounded hprefix))
     hmargin

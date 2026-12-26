@@ -1,4 +1,5 @@
 #pragma once
+#include "PixelEscape.h"
 
 #include "HDRFloatComplex.h"
 
@@ -93,12 +94,23 @@ __forceinline
                 break;
             }
 
+            // A failing endpoint cannot locate the first failed iteration.
+            // Descend at the original cursor, before recording a consumed row.
+            const auto nextDelta = step.Evaluate(deltaC);
+            const auto endpoint = step.getZ(nextDelta);
+            auto squared = endpoint.norm_squared();
+            HdrReduce(squared);
+            if (!WithinPixelBailout(squared)) {
+                referenceIteration = step.nextStageLAindex;
+                break;
+            }
+
             if constexpr (requires { observer.LaInput(deltaZ, step.newDzDeep); }) {
                 observer.LaInput(deltaZ, step.newDzDeep);
             }
             iterations += step.step;
-            deltaZ = step.Evaluate(deltaC);
-            z = step.getZ(deltaZ);
+            deltaZ = nextDelta;
+            z = endpoint;
             if constexpr (requires { observer.LaJump(currentStage, j, iterations, step.step, z); }) {
                 observer.LaJump(currentStage, j, iterations - step.step, step.step, z);
             }

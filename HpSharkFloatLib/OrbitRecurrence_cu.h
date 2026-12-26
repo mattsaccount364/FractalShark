@@ -187,6 +187,10 @@ CheckPeriodicity(HpSharkReferenceResults<SharkFloatParams> *SharkRestrict combo,
         const Hdr dx = combo->DzdcX;
         combo->DzdcX = Hdr{2.0f} * (zx * combo->DzdcX - zy * combo->DzdcY) + Hdr{1.0f};
         combo->DzdcY = Hdr{2.0f} * (zx * combo->DzdcY + zy * dx);
+        // The leader already has the HDR shadow for publication. Using it avoids
+        // a full-precision norm before the grid can proceed. Match the CPU's
+        // |Z+c|² > 256 publication proxy. This is not the next iterate or a pixel
+        // decision. Nearby pixels can still need samples after the center stops.
         const Hdr cx = ToNormalizedHDRFloat(combo->CReal);
         const Hdr cy = ToNormalizedHDRFloat(combo->CImag);
         const Hdr tx = zx + cx;

@@ -24,7 +24,7 @@ theorem accepted_block (ref : GPU.Residual p anchor) (b : Block s row anchor dc)
     (hP : 0 < P) (hC : 0 < C) (hR : 0 < R) (domain : budget ≤ R)
     (cost : b.preparationError ≤ fee)
     (deliveryCost : b.endpointError + (if reset then b.reconstructionError else 0) ≤ charge)
-    (margin : ∀ k ≤ row.length, ‖idealValue (spanSample p s.cursor) s.delta dc k‖ + budget ≤ 16)
+    (margin : ∀ k ≤ row.length, ‖idealValue (spanSample p s.cursor) s.delta dc k‖ + budget < 2)
     (offset : chebyshev dc < row.offsetThreshold) :
     let d := data (s := s) (row := row) (dc := dc) ref target P C R entry charge
     let lim := chosen d x budget fee
@@ -93,27 +93,25 @@ first update is exact and the error at time two is the offset squared.
 This is a local guarantee only. Later visits have incoming error. -/
 theorem widened {q : ℂ} (gate : chebyshev q < (chosen box 0 (1/2^24) 0).offset) :
     ‖PeriodTwo.jump 0 q - orbit (-1+q) 2‖ ≤ 1/2^24 ∧
-    Complex.normSq (orbit (-1+q) 1) ≤ 256 ∧ Complex.normSq (orbit (-1+q) 2) ≤ 256 := by
+    Complex.normSq (orbit (-1+q) 1) < 4 ∧ Complex.normSq (orbit (-1+q) 2) < 4 := by
   rw [thresholds.1] at gate
   have bound : ‖q‖ ≤ 1/2^13 :=
     (Complex.norm_le_abs_re_add_abs_im _).trans ((norm1_le_twice_chebyshev _).trans
       (by change chebyshev q < 1/2^14 at gate; linarith))
-  have small : ‖-1+q‖ ≤ 2 := (norm_add_le _ _).trans (by rw [norm_neg,norm_one]; linarith)
+  have small : ‖-1+q‖ ≤ 3/2 := (norm_add_le _ _).trans (by rw [norm_neg,norm_one]; linarith)
   have h2 : orbit (-1+q) 2 = PeriodTwo.jump 0 q + q^2 := by
     simpa only [orbit,zero_pow (by decide : 2 ≠ 0),zero_add] using PeriodTwo.returned q 0
   have le : ‖q^2‖ ≤ 1/2^26 := by
     rw [norm_pow]
     exact (pow_le_pow_left₀ (norm_nonneg _) bound 2).trans (by norm_num)
-  have small₂ : ‖orbit (-1+q) 2‖ ≤ 6 := by
-    rw [orbit]
-    apply (norm_add_le _ _).trans
-    rw [norm_pow,orbit,orbit,zero_pow (by decide : 2 ≠ 0),zero_add]
-    exact (add_le_add (pow_le_pow_left₀ (norm_nonneg _) small 2) small).trans (by norm_num)
+  have small₂ : ‖orbit (-1+q) 2‖ ≤ 1 := by
+    rw [show orbit (-1+q) 2 = q^2 - q by norm_num [orbit]; ring]
+    exact (norm_sub_le _ _).trans (by linarith)
   rw [Complex.normSq_eq_norm_sq,Complex.normSq_eq_norm_sq]
-  refine ⟨?_,?_,(pow_le_pow_left₀ (norm_nonneg _) small₂ 2).trans (by norm_num)⟩
+  refine ⟨?_,?_,(pow_le_pow_left₀ (norm_nonneg _) small₂ 2).trans_lt (by norm_num)⟩
   · rw [h2,sub_add_cancel_left,norm_neg]; linarith
   · rw [orbit,orbit,zero_pow (by decide : 2 ≠ 0),zero_add]
-    exact (pow_le_pow_left₀ (norm_nonneg _) small 2).trans (by norm_num)
+    exact (pow_le_pow_left₀ (norm_nonneg _) small 2).trans_lt (by norm_num)
 
 theorem additional_offset :
     let q : ℂ := 1/2^15

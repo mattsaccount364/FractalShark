@@ -220,8 +220,9 @@ still move the trajectory to a different input
 An interior pixel can spend nearly its entire budget applying a
 single transform. For a fixed pixel, each successful return is a
 deterministic operation on a finite representation. If a complete
-state recurs, the intervening transitions have already passed the
-domain check. Repeating them in the same arithmetic gives the same
+state recurs, each intervening transition has passed the transformed
+input check and the physical endpoint test in \eqref{eq:pixel-bailout}.
+Repeating those transitions in the same arithmetic gives the same
 states and decisions.
 
 The transform loop of \cref{sec:attractor-transform} can omit
@@ -303,8 +304,10 @@ interpretation and value of the cursor. The stored
 \code{NextStageLAIndex} identifies the child starting at the same
 boundary, or the uncompressed sample index \(r\) at Stage~0.
 
-Acceptance advances \(n\) by \(\ell\) and reconstructs the absolute
-value with the next reference. At the terminal entry, or when
+The row reconstructs the absolute endpoint with the next reference
+and tests \eqref{eq:pixel-bailout}. Rejection descends without
+changing the count, displacement or cursor. Only acceptance advances
+\(n\) by \(\ell\). At the terminal entry, or when
 \(\|\Delta z_{\rm out}\|_\infty>\|z_{\rm out}\|_\infty\), the
 renderer stores \(z_{\rm out}\) as the displacement from zero
 and restarts that stage at slot zero. Every accepted row consumes
@@ -345,7 +348,7 @@ The handoff in \cref{fig:la-v3-descent} initializes a sequential
 reader at the raw cursor, including for a compressed reference.
 \code{ScalarTail} performs the perturbation update, consumes the
 successor sample, and reconstructs the candidate. A squared magnitude
-above 256 terminates the pixel without crediting the attempt.
+of at least four terminates the pixel without crediting the attempt.
 Otherwise the count advances by one. If work remains, a rebase
 occurs when the reconstructed squared
 magnitude falls below that of the displacement or when the reader
@@ -373,15 +376,15 @@ use the ordinary decision path.
 Let $Z$ be the loaded successor and $u$ the new deviation. For
 nonzero supported components let $e$ and $f$ denote the largest
 decoded binary exponents of the reference and deviation components.
-With $a=2^e$, the tests $e\le2$ and $f+3\le e$ imply
+With $a=2^e$, the tests $e\le-1$ and $f+3\le e$ imply
 \[
  a\le\|Z\|_\infty<2a,\quad
- \|u\|_\infty<2^{f+1}\le a/4,\quad a\le4 .
+ \|u\|_\infty<2^{f+1}\le a/4,\quad a\le1/2 .
 \]
 The triangle inequalities give $3a/4<\|Z+u\|_\infty<9a/4$.
 Thus the exact squared norm exceeds $9a^2/16$, whereas
 $|u|^2<a^2/8$. The reconstructed squared norm is also less
-than $2(9a/4)^2\le162<256$. Both decisions have slack. A failed
+than $2(9a/4)^2\le81/32<4$. Both decisions have slack. A failed
 screen merely requests the ordinary comparisons.
 
 The criterion and rounding assumptions appear in

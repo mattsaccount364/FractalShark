@@ -52,7 +52,7 @@ def see (s : Stats) (next w : Point) (r g i : Nat) : Stats :=
   let d := distance next w
   let first := if s.first == 0 && d > 2*r then i else s.first
   let rel := if size w > r && d > 0 then ((d+2*r).log2 : Int)+1-(size w-r).log2 else s.relative
-  let esc := if s.escape == 0 && square next > (4 <<< (2*g)) then i else s.escape
+  let esc := if s.escape == 0 && square next ≥ (4 <<< (2*g)) then i else s.escape
   ⟨next, first, max s.peak (d+2*r), d+2*r, max s.relative rel, esc⟩
 
 -- Force the endpoint comparison through the same independent witness.

@@ -121,9 +121,8 @@ The bailout test is then performed on
 \[
 |z|^2 = x^2 + y^2,
 \]
-with a squared bailout threshold of~256 in this CUDA entry point.
-The loop accepts a finite candidate with $|z|^2\le256$, including
-equality. The corresponding radius is 16. The HDR path reduces the
+using \eqref{eq:pixel-bailout}. The loop accepts a finite candidate
+with $|z|^2<4$ and stops at equality. The HDR path reduces the
 squared norm and accounts for zero mantissas before ordering the
 operands by exponent and significand. Only an accepted update advances
 the stored count. The loop checks the budget before reading another
@@ -221,7 +220,7 @@ that path when the narrow scale is zero. At \(z^\star=0\) the linear
 term vanishes, so losing both \(S u^2\) and \(\Delta c/S\) could otherwise
 leave the displacement stuck at zero.
 
-The loop stops before counting an attempt with \(|z'|^2>256\), even
+The loop applies \eqref{eq:pixel-bailout} before crediting a step, even
 at the last reference entry. The two-word comparison uses the low
 word to break ties. An accepted rebase as in \cref{sec:perturb-only-rebase}
 stores \(z'\) relative to zero. Otherwise the displacement is \(S u'\).

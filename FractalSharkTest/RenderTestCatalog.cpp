@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <array>
 #include <set>
+#include <string_view>
 
 namespace FractalShark::Tests {
 
@@ -275,10 +276,30 @@ TEST(RenderCoverage_Inventory)
             ASSERT_FALSE(test.DisabledReason.empty());
         }
     }
+    // Mirror PixelRoutes.inventory_checked. Each counter width selects a distinct
+    // route. Saving the resulting reference to disk does not change that route.
+    size_t cpuFull = 0, gpuFull = 0, perturbOnly = 0, laOnly = 0, v3 = 0, bla = 0, scaled = 0;
     for (const auto &algorithm : RenderAlgorithms) {
         if (algorithm.Algorithm != RenderAlgorithmEnum::MAX) {
             ASSERT_TRUE(algorithms.contains(algorithm.Algorithm));
             for (const auto bits : {IterTypeEnum::Bits32, IterTypeEnum::Bits64}) {
+                const std::string_view name{algorithm.AlgorithmStr};
+                if (IsLAv3(algorithm.Algorithm))
+                    ++v3;
+                else if (name.ends_with("LAv2PO"))
+                    ++perturbOnly;
+                else if (name.ends_with("LAv2LAO"))
+                    ++laOnly;
+                else if (name.ends_with("LAv2"))
+                    ++gpuFull;
+                else if (name.ends_with("BLAV2HDR"))
+                    ++cpuFull;
+                else if (name.ends_with("Scaled"))
+                    ++scaled;
+                else if (name.ends_with("BLA") || name.ends_with("BLAHDR"))
+                    ++bla;
+                else
+                    ASSERT_FALSE(algorithm.RequiresReferencePoints);
                 for (const auto storage :
                      {AddPointOptions::DontSave, AddPointOptions::EnableWithoutSave}) {
                     ASSERT_TRUE(std::any_of(
@@ -291,6 +312,13 @@ TEST(RenderCoverage_Inventory)
             }
         }
     }
+    ASSERT_EQ(cpuFull, size_t{8});
+    ASSERT_EQ(gpuFull, size_t{24});
+    ASSERT_EQ(perturbOnly, size_t{24});
+    ASSERT_EQ(laOnly, size_t{24});
+    ASSERT_EQ(v3, size_t{24});
+    ASSERT_EQ(bla, size_t{12});
+    ASSERT_EQ(scaled, size_t{6});
     for (int backend = 0;
          backend <= static_cast<int>(RefOrbitCalc::PerturbationAlg::MTPeriodicity9Karatsuba);
          ++backend) {

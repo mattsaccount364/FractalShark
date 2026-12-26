@@ -336,7 +336,7 @@ def advance (t : Table) (c : Config) (input : Point) (initial : WarpLane)
       probe := 0
       let value := t.orbit[i]!.add p next
       sq := value.sq p
-      if sq > 256 then
+      if !(sq < 4) then
         finished := true
         break
       count := count+1
@@ -364,7 +364,7 @@ def advance (t : Table) (c : Config) (input : Point) (initial : WarpLane)
       let next := if eligible then (e.a.mul p prepared).add p (e.b.mul p q) else default
       let value := if eligible then t.orbit[i+r.len]!.add p next else default
       if eligible then marks := List.cons (mark .delivery) marks
-      let mut ok := eligible
+      let mut ok := eligible && value.sq p < 4
       if ok && e.fused then
         audits := audits+1
         let out := if value.norm < next.norm || i+r.len == last then value.grid
@@ -449,15 +449,17 @@ def advance (t : Table) (c : Config) (input : Point) (initial : WarpLane)
         let w := (t.rows.back!)[0]!.a.mul p d
         if w.sq p ≤ encode t.data.radius then
           let a := castPoint p ((prod p t.data.slope initial.q).add t.data.intercept)
-          d := ((w.mul p w).add p (encodePoint a)).mul p (encodePoint t.data.inverse)
-          count := count+last
-          marks := List.cons ⟨clock,segment,tick,0,.transformHit,0,false,false,.initial,0⟩ marks
-          signature := fingerprint signature d count 0
-          level := top
-          enter := true
-          hits := hits+1
-          skipped := skipped+last
-          continue
+          let trial := ((w.mul p w).add p (encodePoint a)).mul p (encodePoint t.data.inverse)
+          if trial.sq p < 4 then
+            d := trial
+            count := count+last
+            marks := List.cons ⟨clock,segment,tick,0,.transformHit,0,false,false,.initial,0⟩ marks
+            signature := fingerprint signature d count 0
+            level := top
+            enter := true
+            hits := hits+1
+            skipped := skipped+last
+            continue
       let depth := c.depthAt clock
       if depth == 0 || (!scalar && (!c.full clock || (c.afterReset && !recovered) ||
           !(window.live c.limits && credit.active) || level == top)) then continue

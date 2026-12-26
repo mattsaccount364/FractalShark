@@ -15,7 +15,7 @@ structure Seed (target : ℂ) (limit : ℕ) where
   error : ℝ
   fuel : value.iterations ≤ limit
   state : norm1 (value.delta - orbit target value.iterations) ≤ error
-  safe : ∀ k, 0 < k → k ≤ value.iterations → Complex.normSq (orbit target k) ≤ 256
+  safe : ∀ k, 0 < k → k ≤ value.iterations → Complex.normSq (orbit target k) < 4
 
 /-- No AT does not require a fictitious nonzero coefficient. -/
 def fresh (target : ℂ) (limit : ℕ) : Seed target limit :=
@@ -66,7 +66,7 @@ structure Checkpoint (p : Prefix) (target : ℂ) (limit : ℕ) where
   error : ℝ
   fuel : state.iteration ≤ limit
   close : norm1 (state.value - orbit target state.iteration) ≤ error
-  safe : ∀ k, 0 < k → k ≤ state.iteration → Complex.normSq (orbit target k) ≤ 256
+  safe : ∀ k, 0 < k → k ≤ state.iteration → Complex.normSq (orbit target k) < 4
 
 def start (live : 0 < p.last) (seed : Seed target limit) : Checkpoint p target limit :=
   ⟨⟨seed.value.iterations,⟨0,live⟩,seed.value.delta⟩,seed.error,seed.fuel,by

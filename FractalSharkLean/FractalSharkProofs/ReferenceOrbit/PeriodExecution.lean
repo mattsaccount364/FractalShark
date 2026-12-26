@@ -102,7 +102,18 @@ theorem stable (last : p.sample ⟨2,by omega⟩ = 0) {q : ℂ} (hq : ‖q‖ �
   next denied =>
     have bad : cap < 2*n+2 := by
       by_contra! enough
-      exact denied ⟨by change (r.entry s.level s.slot).length ≤ _; omega,off,valid⟩
+      apply denied
+      refine ⟨by change (r.entry s.level s.slot).length ≤ _; omega,off,valid,?_⟩
+      have endpt : spanSample p s.state.cursor (r.entry s.level s.slot).length = 0 := by
+        rw [len,spanSample,dite_eq_left (by omega)]
+        exact (congrArg p.sample (Fin.ext (show s.state.cursor.val+2 = 2 by omega))).trans last
+      rw [endpt]
+      change Complex.normSq (0 + payload.stored.evaluate (exactPrepared s.state) q) < 4
+      rw [zero_add]
+      rw [prep,delta,Complex.normSq_eq_norm_sq]
+      have hnext := (PeriodTwo.global (err := fun _ => 0) hq (by intro; norm_num [B]) (n+1)).1
+      rw [iterate,add_zero] at hnext
+      exact (pow_le_pow_left₀ (norm_nonneg _) hnext 2).trans_lt (by norm_num [R])
     refine ⟨?_,?_,n,?_,?_,fun _ => bad⟩ <;>
       simp only [Generated.fallback_step] <;> first | exact cursor | exact iter | exact delta |
         change (r.entry s.level s.slot).nextStageIndex = 0; rw [lvl,slot]; rfl
@@ -135,10 +146,10 @@ theorem tail {q : ℂ} (hq : ‖q‖ ≤ Q) (cap : ℕ) (s : ScalarRebase.State 
     (first : p.sample s.cursor.succ = -1) (zero : p.sample s.cursor.castSucc = 0)
     (pos : s.iteration = 2*(cap/2)) (delta : ‖s.delta‖ ≤ R) :
     FullIteration.observe (ScalarRebase.run exact q (cap-s.iteration) s) = (cap,false) := by
-  have size : ‖evaluated exact q s‖ ≤ 16 := by
-    change ‖p.sample s.cursor.succ + deltaStep (p.sample s.cursor.castSucc) s.delta q‖ ≤ _
+  have size : ‖evaluated exact q s‖ < 2 := by
+    change ‖p.sample s.cursor.succ + deltaStep (p.sample s.cursor.castSucc) s.delta q‖ < _
     rw [first,zero,deltaStep,mul_zero,zero_add]
-    apply (norm_add_le _ _).trans
+    apply (norm_add_le _ _).trans_lt
     rw [norm_neg,norm_one]
     have h := norm_add_le (s.delta*s.delta) q
     rw [Complex.norm_mul] at h
@@ -146,10 +157,10 @@ theorem tail {q : ℂ} (hq : ‖q‖ ≤ Q) (cap : ℕ) (s : ScalarRebase.State 
     unfold R at h2
     unfold Q at hq
     linarith
-  have safe : ¬256 < exact.normSq (evaluated exact q s) := by
-    change ¬256 < Complex.normSq _
+  have safe : ¬4 ≤ exact.normSq (evaluated exact q s) := by
+    change ¬4 ≤ Complex.normSq _
     rw [Complex.normSq_eq_norm_sq]
-    exact not_lt.mpr ((pow_le_pow_left₀ (norm_nonneg _) size 2).trans (by norm_num))
+    exact not_le.mpr ((pow_lt_pow_left₀ size (norm_nonneg _) (by decide : (2:ℕ) ≠ 0)).trans_le (by norm_num))
   rcases show cap-s.iteration=0 ∨ cap-s.iteration=1 by omega with h|h
   · rw [h]
     exact Prod.ext (show s.iteration = cap by omega) rfl

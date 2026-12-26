@@ -7,53 +7,44 @@ between decisions lets a long orbit pay for one branch per group.
 A sample that escapes near the start of a group still incurs the
 remaining updates, and its reported count can change.
 
-The source contains cases for \(k=1,2,4,8,16\). The low-zoom
-menu entries labeled 1x, 2x, 3x and 4x dispatch \(k=1,4,8,16\),
-respectively. The control changes the frequency of observation
-while retaining the selected arithmetic type.
-Only the native float and double, two-float, and HDR direct launches
-use this menu setting. The two-double and both four-component kernels
-advance one recurrence per loop.
+The low-zoom menu entries 1x, 2x, 3x and 4x dispatch
+$k=1,4,8,16$, respectively, for native float and double, two-float
+and HDR direct CUDA launches. The two-double and four-component
+kernels always take unit steps. At $k=1$ a failed candidate earns
+zero by \eqref{eq:pixel-bailout}.
 
-\paragraph{Delay in observing escape.}
-Suppose the selected bailout first holds after update $m>0$ and
-continues to hold at the next chunk boundary. Provided the budget
-allows that boundary and arithmetic remains usable, the first
-observation occurs at
+\paragraph{Complete groups.}
+For $k>1$, \code{DirectCount} starts a group whenever $n<N$,
+performs all $k$ recurrences and adds $k$ to $n$. Only then does
+it inspect the new squared norm. A failing endpoint retains its
+group's credit. If the first failing candidate is $m$ and the
+failure persists through its group endpoint, the observed count
+for a sufficient budget is
 \[
- m_k=k\left\lceil\frac{m}{k}\right\rceil,\qquad
- 0\le m_k-m\le k-1 .
+ m_k=k\left\lceil\frac{m}{k}\right\rceil,\qquad 0\le m_k-m\le k-1.
 \]
-Indeed, writing $m=qk+r$ with $0\le r<k$ gives delay zero for $r=0$
-and $k-r$ otherwise. The bound concerns two observations using the
-same predicate. It excludes changes caused by a different bailout,
-overflow within the chunk, or a different convention for storing the
-count.
-
-\paragraph{Worked chunk example.}
-For $c=1$, the exact orbit begins $0,1,2,5,26$. The first strict
-escape occurs at $m=3$, and a check after four updates observes it at
-$m_4=4$. A native loop that stops on equality would have stopped at
-$m=2$ with unit checks. With four updates per check it also returns
-four, a delay of two relative to its own unit-step result. A first
-escape time suitable for smooth coloring (\cref{subsec:smooth-coloring})
-requires observing the relevant step or reconstructing it within the
-last chunk.
+The comparison with the unit count $m-1$ therefore differs by
+one to $k$ updates. For $c=1$, update two reaches 2 and update four reaches 26, so the
+unit count is one and a group of four returns four. An endpoint
+alone cannot locate the first failing step for smooth coloring
+(\cref{subsec:smooth-coloring}).
 
 \paragraph{Budget alignment.}
-For a requested budget $N$, the native \code{mandel\_1x\_float} and
-\code{mandel\_1x\_double} kernels subtract $k-1$ from the loop limit.
-When $N\ge k-1$, the integer entry test $n<N-(k-1)$ is equivalent to
-$n+k\le N$. With no bailout the loop completes $k\lfloor N/k\rfloor$
-updates. The two-float and HDR chunked loops instead test $n<N$
-before each complete group, giving $k\lceil N/k\rceil$ updates when
-the counter does not overflow. For $N=10$ and $k=4$, the respective
-counts are 8 and 12. Both give 12 for $N=12$. The subtraction argument
-requires a representable adjusted limit, since unsigned subtraction
-can wrap for smaller budgets.
+When all endpoints pass, $k\lceil N/k\rceil$ is the first multiple
+of $k$ at least $N$. Overshoot is at most $k-1$ even for $0<N<k$.
+A limit of ten with groups of four gives twelve. A zero limit starts
+no work. Public limits leave room for fifteen extra updates in the
+unsigned counter. A defensive saturation check handles an otherwise
+unrepresentable addition outside that range.
 
-Chunking saves loop control while executing all \(k\) recurrences.
-Perturbation lowers the arithmetic cost of a recurrence, and block
-maps can replace many recurrences with one evaluation
-(\cref{sec:perturbation-concept,sec:approx-accel}). Both rely on
-representing small offsets efficiently.
+\paragraph{Checked batch counts.}
+Lean's \code{DirectEscape.group\_bounds} inducts over complete
+groups with an arbitrary Boolean observation at each endpoint.
+For $k>1$ and $N+k\le2^b$, \code{stored} proves that the $b$-bit
+store preserves the multiple of $k$, that every earlier positive
+boundary passed, and that a result below $N$ failed at its endpoint.
+The theorem \code{rounded\_limit} gives the all-passing formula,
+and \code{examples} checks short, empty and interrupted runs.
+The endpoint observations are inputs to the proof. It makes no
+assumption about escape between observations and gives no guarantee
+of equality to unit counts.

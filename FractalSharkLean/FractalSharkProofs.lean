@@ -205,4 +205,7 @@ public import FractalSharkProofs.ReferenceOrbit.IterationExamples
 public import FractalSharkProofs.ReferenceOrbit.BalanceSkips
 public import FractalSharkProofs.ReferenceOrbit.ResetBounds
 
+public import FractalSharkProofs.ReferenceOrbit.PixelProducers
+public import FractalSharkProofs.ReferenceOrbit.DirectEscape
+
 /-! Public entry point for the FractalShark proof library. -/

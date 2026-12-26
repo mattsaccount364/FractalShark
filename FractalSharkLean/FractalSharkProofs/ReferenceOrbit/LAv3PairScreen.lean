@@ -60,14 +60,14 @@ theorem box (x y : Component) (hx : x.valid) (hy : y.valid) :
         (zpow_le_zpow_right₀ (by norm_num) (le_max_right _ _)) (by norm_num)))
 
 structure Pass (z d : ℂ) (e : ℤ) : Prop where
-  hi : e ≤ 2
+  hi : e ≤ -1
   fields : ∃ x y a b : Component, x.valid ∧ y.valid ∧ a.valid ∧ b.valid ∧
     a.bin = 0 ∧ b.bin = 0 ∧ e = max x.scale y.scale ∧ max a.exp b.exp + 3 ≤ e ∧
     z = combine x y ∧ d = combine a b
 
 theorem window {z d : ℂ} {e : ℤ} (h : Pass z d e) :
     let u := (2:ℝ)^e
-    0 < u ∧ u ≤ 4 ∧ 999/1000*u ≤ chebyshev z ∧
+    0 < u ∧ u ≤ 1/2 ∧ 999/1000*u ≤ chebyshev z ∧
     chebyshev z ≤ 2001/1000*u ∧ chebyshev d ≤ 251/1000*u := by
   obtain ⟨top,x,y,a,b,hx,hy,ha,hb,ba,bb,rfl,gap,rfl,rfl⟩ := h
   obtain ⟨l,r⟩ := box x y hx hy
@@ -125,7 +125,7 @@ theorem local_budget {a : Arithmetic} {z d : ℂ} {e : ℤ} (pass : Pass z d e)
 on these four stored pairs. No accuracy of the incoming orbit is assumed. -/
 theorem margins {a : Arithmetic} {z d : ℂ} {e : ℤ}
     (pass : Pass z d e) (ok : Accuracy a z d (2^e)) :
-    a.normSq (a.reconstruct z d) ≤ 192 ∧
+    a.normSq (a.reconstruct z d) < 4 ∧
     3 * a.normSq d < 2 * a.normSq (a.reconstruct z d) ∧
     0 < a.normSq (a.reconstruct z d) := by
   let u := (2:ℝ)^e
@@ -213,7 +213,7 @@ def loop (q : Policy p a dc) : ℕ → ScalarRebase.State p → Result p
   | n+1,s =>
     if h : q.take s = true then
       loop q n ⟨s.iteration+1, ⟨s.cursor.val+1,(q.proof s h).1⟩, nextDelta a dc s⟩
-    else if 256 < a.normSq (evaluated a dc s) then .escape s (evaluated a dc s)
+    else if 4 ≤ a.normSq (evaluated a dc s) then .escape s (evaluated a dc s)
     else loop q n (commit a dc s)
 
 /-- Includes an arbitrary handoff after AT and LA, a zero budget, the
@@ -230,7 +230,7 @@ theorem identical (q : Policy p a dc) (n : ℕ) (s : ScalarRebase.State p) :
       obtain ⟨cap,gap,pos⟩ := margins test ok
       have hn : ¬shouldRebase a dc s :=
         not_or_intro (not_lt.mpr (by unfold evaluated; linarith only [gap,pos])) live.ne
-      have go : ¬a.normSq (evaluated a dc s) > 256 := by
+      have go : ¬a.normSq (evaluated a dc s) ≥ 4 := by
         unfold evaluated
         linarith only [cap]
       rw [ite_eq_right go, ih, commit, dite_eq_right hn]

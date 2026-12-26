@@ -110,7 +110,7 @@ theorem comparison_error (v : Observation) {target : ℂ} {bound : ℚ}
 def agreesWithMeasurement (v : Observation) : Bool :=
   match v.measured with
   | none => !v.escaped
-  | some observed => v.escaped == decide (256 < observed)
+  | some observed => v.escaped == decide (4 ≤ observed)
 
 /-- Fuel counts original iterations, including virtual iterations within
     AT, LA, and BLA returns. The attempted escaping iterate is not committed. -/
@@ -123,8 +123,8 @@ def checkFrom (c : Point) : ℕ → ℕ → Point → ℚ → List Observation �
     if !agreesWithMeasurement v then .error (.invalid n)
     else if v.escaped then
       if !rest.isEmpty then .error (.invalid n)
-      else if 256 < m - u then .ok ⟨n, true, e⟩ else .error (.inconclusive n)
-    else if m + u ≤ 256 then checkFrom c fuel (n + 1) v.candidate e rest
+      else if 4 ≤ m - u then .ok ⟨n, true, e⟩ else .error (.inconclusive n)
+    else if m + u < 4 then checkFrom c fuel (n + 1) v.candidate e rest
     else .error (.inconclusive n)
   | _, n, _, _, _ => .error (.invalid n)
 
@@ -154,8 +154,8 @@ theorem checkFrom_correct (c : Point) (fuel n : ℕ) (previous : Point) (incomin
       change (if !agreesWithMeasurement v then .error (.invalid n)
         else if v.escaped then
           if !rest.isEmpty then .error (.invalid n)
-          else if 256 < m - u then .ok ⟨n, true, e⟩ else .error (.inconclusive n)
-        else if m + u ≤ 256 then checkFrom c fuel (n + 1) v.candidate e rest
+          else if 4 ≤ m - u then .ok ⟨n, true, e⟩ else .error (.inconclusive n)
+        else if m + u < 4 then checkFrom c fuel (n + 1) v.candidate e rest
         else .error (.inconclusive n)) = .ok out at checked
       split at checked
       · cases checked
@@ -174,7 +174,7 @@ theorem checkFrom_correct (c : Point) (fuel n : ℕ) (previous : Point) (incomin
           split at checked
           · rename_i hupper
             have hcontinue := (Escape.continue_of_upper hu (by exact_mod_cast hupper)).2
-            simp only [ScalarRebase.direct, ite_eq_right (not_lt_of_ge hcontinue)]
+            simp only [ScalarRebase.direct, ite_eq_right (not_le_of_gt hcontinue)]
             exact ih (n + 1) v.candidate e rest he checked
           · cases checked
 

@@ -95,13 +95,27 @@ def next (op : Ops) (s : Location r.table) (active : Active r dc cap s) (pos : 0
     have lookup : r.table.row s.level s.slot = some row := by
       simp [Recipe.table,slot,pos,live,row]
     by_cases gate : row.length ≤ cap - s.state.iteration ∧
-        chebyshev dc < row.offsetThreshold ∧ chebyshev (r.prepare s.state) < row.preparedThreshold
-    · exact accept r anchor dc cap op s row pos live lookup (by omega) stage gate.2.1 gate.2.2
+        chebyshev dc < row.offsetThreshold ∧ chebyshev (r.prepare s.state) < row.preparedThreshold ∧
+        Complex.normSq (op.add (spanSample p s.state.cursor row.length)
+          (op.evaluate row (r.prepare s.state) dc)) < 4
+    · exact accept r anchor dc cap op s row pos live lookup (by omega) stage gate.2.1 gate.2.2.1
     · refine r.generated.fallback_step s pos live slot lookup stage ?_ left
       by_cases h : row.length ≤ cap - s.state.iteration
       · right
         by_cases he : chebyshev dc < row.offsetThreshold
-        · exact .inr (le_of_not_gt fun x => gate ⟨h,he,x⟩)
+        · right
+          by_cases hp : chebyshev (r.prepare s.state) < row.preparedThreshold
+          · -- An out-of-disk trial is discarded at the original cursor, even at a stage end.
+            have fits : s.state.cursor.val + row.length ≤ p.last := by
+              obtain ⟨found,eq,len,_,_⟩ := r.generated.rows _ _ pos live slot
+              have er : found = row := Option.some.inj (eq.symm.trans lookup)
+              subst found
+              change row.length = (r.cuts s.level).cut (s.slot+1) - (r.cuts s.level).cut s.slot at len
+              rw [(source r s).2,len,Nat.add_sub_of_le ((r.cuts s.level).adjacent _ slot).le]
+              exact (r.cuts s.level).at_le_last slot
+            exact .inr ⟨observe r anchor dc op s.state row fits hp, rfl,
+              le_of_not_gt fun ok => gate ⟨h,he,hp,ok⟩⟩
+          · exact .inl (le_of_not_gt hp)
         · exact .inl (le_of_not_gt he)
       · left; omega
   · have origin : s.slot = 0 := active.2.2.resolve_right (not_or_intro pos.ne' stage)

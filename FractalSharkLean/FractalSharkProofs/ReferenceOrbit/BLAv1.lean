@@ -119,16 +119,16 @@ theorem no_escape (sample : ℕ → ℂ) (anchor delta offset c : ℂ) (refBudge
     (href : ∀ k, k < length → norm1 (referenceResidual sample anchor k) ≤ refBudget k)
     (hin : norm1 (sample 0 + delta - orbit c start) ≤ incoming)
     (margins : ∀ k, 0 < k → k ≤ length →
-      ‖value sample delta offset k‖ + bound sample anchor delta offset c refBudget incoming k ≤ 16) :
-    ∀ k, 0 < k → k ≤ length → Complex.normSq (orbit c (start + k)) ≤ 256 := by
+      ‖value sample delta offset k‖ + bound sample anchor delta offset c refBudget incoming k < 2) :
+    ∀ k, 0 < k → k ≤ length → Complex.normSq (orbit c (start + k)) < 4 := by
   intro k hpos hk
   have h := (Complex.norm_le_abs_re_add_abs_im _).trans
     (bound_le sample anchor delta offset c refBudget start k (fun j hj => href j (hj.trans_le hk)) hin)
   have ht := norm_sub_norm_le (orbit c (start + k)) (value sample delta offset k)
   rw [norm_sub_rev] at ht
-  have hb : ‖orbit c (start + k)‖ ≤ 16 := by linarith only [h, ht, margins k hpos hk]
-  rw [Complex.normSq_eq_norm_sq, show (256 : ℝ) = 16 ^ 2 by norm_num]
-  exact pow_le_pow_left₀ (Complex.norm_nonneg _) hb 2
+  have hb : ‖orbit c (start + k)‖ < 2 := by linarith only [h, ht, margins k hpos hk]
+  rw [Complex.normSq_eq_norm_sq, show (4 : ℝ) = 2 ^ 2 by norm_num]
+  exact pow_lt_pow_left₀ hb (Complex.norm_nonneg _) (by decide)
 
 /-- A finite table row and its rounded evaluation contribute an independent
     endpoint error on top of the residuals of the omitted scalar steps. -/

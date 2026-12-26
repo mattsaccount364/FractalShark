@@ -107,7 +107,7 @@ theorem delivered (ok : r.Valid g s.iteration)
 
 def checkpoint {cap : ℕ} (fit : s.iteration ≤ cap) (ok : r.Valid g s.iteration)
     (out : s.value = r.sample s.iteration + r.delta s.iteration)
-    (safe : ‖s.value‖ + r.endpoint g s.iteration ≤ 16) : Checkpoint p r.target cap := by
+    (safe : ‖s.value‖ + r.endpoint g s.iteration < 2) : Checkpoint p r.target cap := by
   have d := r.delivered s g ok out
   refine ⟨s,2*r.endpoint g s.iteration,fit,?_,fun i _ hi => Window.safePrefix
     (Window.inside d safe) i hi⟩
@@ -117,7 +117,7 @@ def checkpoint {cap : ℕ} (fit : s.iteration ≤ cap) (ok : r.Valid g s.iterati
 theorem render {cap : ℕ} {a : Arithmetic} {dc anchor : ℂ} (ref : GPU.Residual p anchor)
     (screen : ScalarScreen.Inputs p a dc) (fit : s.iteration ≤ cap) (ok : r.Valid g s.iteration)
     (out : s.value = r.sample s.iteration + r.delta s.iteration)
-    (safe : ‖s.value‖ + r.endpoint g s.iteration ≤ 16)
+    (safe : ‖s.value‖ + r.endpoint g s.iteration < 2)
     (tail : checked (scalarBudget ref a dc) (r.checkpoint s g fit ok out safe)) :
     observe (FastTail.loop (ScalarScreen.policy screen) (cap-s.iteration) s) = outcome r.target cap := by
   rw [ScalarScreen.same_tail]

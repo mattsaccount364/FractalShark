@@ -251,10 +251,10 @@ theorem Format.step_certificate (f : Format) (c z : Parameter) {cap : ℚ}
   have hsmall : e ≤ m / 8 := hfit.1
   have he : 0 ≤ e := f.error_nonneg (by linarith)
   have hx : |z.x| ≤ 16 := by
-    have h : |(z.x : ℝ)| ≤ 16 := (Complex.abs_re_le_norm z.value).trans hz
+    have h : |(z.x : ℝ)| ≤ 16 := (Complex.abs_re_le_norm z.value).trans (hz.trans (by norm_num [radius]))
     exact_mod_cast h
   have hy : |z.y| ≤ 16 := by
-    have h : |(z.y : ℝ)| ≤ 16 := (Complex.abs_im_le_norm z.value).trans hz
+    have h : |(z.y : ℝ)| ≤ 16 := (Complex.abs_im_le_norm z.value).trans (hz.trans (by norm_num [radius]))
     exact_mod_cast h
   have hprod : ∀ {u v : ℚ}, |u| ≤ 16 → |v| ≤ 16 → |u * v| ≤ 256 := by
     intro u v hu hv

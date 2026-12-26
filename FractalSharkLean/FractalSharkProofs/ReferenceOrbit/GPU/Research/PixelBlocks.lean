@@ -8,7 +8,7 @@ import Mathlib.Tactic.FieldSimp
 
 /-! Independent disk oracle in TestLAAccuracy. A span proves every
 strictly positive prefix through its endpoint stays in the closed
-radius-16 disk. An overlapping final test gives no certificate. -/
+open radius-2 disk. An overlapping final test gives no certificate. -/
 @[expose] public section
 namespace FractalSharkProofs.ReferenceOrbit.GPU.Research.PixelBlocks
 
@@ -49,7 +49,7 @@ theorem product {x y : ℂ} {a b c : Ball} (hx : a.has x) (hy : b.has y)
 
 def safePath (c : ℂ) : ℕ → ℂ → ℂ → Prop
   | 0, x, y => x = y
-  | n+1, x, y => ‖x^2+c‖ ≤ 16 ∧ safePath c n (x^2+c) y
+  | n+1, x, y => ‖x^2+c‖ < 2 ∧ safePath c n (x^2+c) y
 
 theorem append {c x y z : ℂ} {n m : ℕ}
     (l : safePath c n x y) (r : safePath c m y z) : safePath c (n+m) x z := by
@@ -87,7 +87,7 @@ def valid (b : Block) (k : ℝ) (C z w : ℂ) (n : ℕ) :=
 
 theorem leaf {b : Block} {C z w : ℂ} {k : ℝ}
     (a : ‖2*z-b.A.center‖ + b.domain ≤ b.A.radius) (one : b.B.has 1)
-    (res : ‖z^2+C-w‖ ≤ b.E) (safe : ‖w‖ + image b k b.domain ≤ 16) :
+    (res : ‖z^2+C-w‖ ≤ b.E) (safe : ‖w‖ + image b k b.domain < 2) :
     valid b k C z w 1 := by
   intro d dc hd hc
   let t := (z+d)^2+(C+dc)-w
@@ -99,7 +99,7 @@ theorem leaf {b : Block} {C z w : ℂ} {k : ℝ}
   refine ⟨t,?_,r⟩
   have eq : (z+d)^2+(C+dc) = w+t := by dsimp [t]; ring
   rw [safePath,safePath,eq]
-  exact ⟨(norm_add_le _ _).trans ((add_le_add (le_refl _) (bound r hd hc)).trans safe),rfl⟩
+  exact ⟨lt_of_le_of_lt ((norm_add_le _ _).trans (add_le_add (le_refl _) (bound r hd hc))) safe,rfl⟩
 
 -- Composition domains are tested on a full disk, including parameter
 -- offset and the left residual. A test on the midpoint alone is unsafe.
@@ -174,7 +174,7 @@ def point (c : ℂ) : ℕ → ℂ → ℂ
   | n+1, z => point c n (z^2+c)
 
 theorem checked {c x y : ℂ} {n : ℕ} (p : safePath c n x y) :
-    point c n x = y ∧ ∀ i < n, ‖(point c i x)^2+c‖ ≤ 16 := by
+    point c n x = y ∧ ∀ i < n, ‖(point c i x)^2+c‖ < 2 := by
   induction n generalizing x with
   | zero => exact ⟨p,by simp⟩
   | succ n ih =>
@@ -186,11 +186,15 @@ theorem checked {c x y : ℂ} {n : ℕ} (p : safePath c n x y) :
     · exact b i (Nat.lt_of_succ_lt_succ hi)
 
 theorem firstEscape {c x y : ℂ} {n : ℕ} {b : Ball} (p : safePath c n x y)
-    (inside : b.has (y^2+c)) (outside : 16+b.radius < ‖b.center‖) :
-    (∀ i < n, ‖(point c i x)^2+c‖ ≤ 16) ∧ 16 < ‖(point c n x)^2+c‖ := by
+    (inside : b.has (y^2+c)) (outside : 2+b.radius ≤ ‖b.center‖) :
+    (∀ i < n, ‖(point c i x)^2+c‖ < 2) ∧ 2 ≤ ‖(point c n x)^2+c‖ := by
   obtain ⟨a,before⟩ := checked p
   rw [a]
-  exact ⟨before,Renderer.outside inside outside⟩
+  refine ⟨before,?_⟩
+  have u := norm_add_le (b.center - (y^2+c)) (y^2+c)
+  rw [sub_add_cancel,norm_sub_rev] at u
+  unfold Ball.has at inside
+  linarith
 
 theorem coordinate (lo hi i w : ℚ) (hw : 0 < w) :
     (lo+hi)/2 + (hi-lo)*(2*i-w)/(2*w) = lo+(hi-lo)/w*i := by

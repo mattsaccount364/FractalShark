@@ -50,20 +50,20 @@ theorem inflate (u r scale : ℕ) (pos : 0 < scale) :
   rw [add_mul (_ / _) 5 scale,mul_comm (_ / _)]
   omega
 
--- Returned index is the first passing test in the new predicate.
-theorem earliest (z copy : ℕ → ℂ) (e : ℕ → ℝ) (k : ℕ) (t : ℝ)
-    (err : ∀ i ≤ k, ‖z i-copy i‖ ≤ e i)
-    (before : ∀ i < k, ‖copy i‖ + e i ≤ t) (after : t+e k < ‖copy k‖) :
-    (∀ i < k, ‖z i‖ ≤ t) ∧ t < ‖z k‖ :=
-  ⟨fun i h => Renderer.inside (err i h.le) (before i h),
-    Renderer.outside (err k le_rfl) after⟩
-
-theorem legacy (z copy : ℂ) (e t : ℝ) (err : ‖z-copy‖ ≤ e) :
+theorem boundary (z copy : ℂ) (e t : ℝ) (err : ‖z-copy‖ ≤ e) :
     (‖copy‖ + e < t → ‖z‖ < t) ∧ (t+e ≤ ‖copy‖ → t ≤ ‖z‖) := by
   have h := norm_sub_norm_le z copy
   have j := norm_sub_norm_le copy z
   rw [norm_sub_rev] at j
   constructor <;> intro <;> linarith
+
+-- Equality belongs to the first rejected candidate, including at index zero.
+theorem earliest (z copy : ℕ → ℂ) (e : ℕ → ℝ) (k : ℕ) (t : ℝ)
+    (err : ∀ i ≤ k, ‖z i-copy i‖ ≤ e i)
+    (before : ∀ i < k, ‖copy i‖ + e i < t) (after : t+e k ≤ ‖copy k‖) :
+    (∀ i < k, ‖z i‖ < t) ∧ t ≤ ‖z k‖ :=
+  ⟨fun i h => (boundary _ _ _ t (err i h.le)).1 (before i h),
+    (boundary _ _ _ t (err k le_rfl)).2 after⟩
 
 -- An identical pixel across traversal variants may still be wrong.
 -- A shared error survives every downstream equivalence proof.

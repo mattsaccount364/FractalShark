@@ -212,7 +212,7 @@ theorem Phase.enclose_step (g : Grid) (anchor : Parameter) (p : Phase)
 /-- A step of either exact iteration or a rounded format whose intermediate
     range has been checked. The residual includes any initial coordinate cast. -/
 def Step (z : ℕ → Option ℂ) (c : ℂ) (eta : ℚ) : Prop :=
-  ∀ j w, z j = some w → ‖w‖ ≤ radius →
+  ∀ j w, z j = some w → ‖w‖ < radius →
     ∃ v, z (j + 1) = some v ∧ ‖v - (w ^ 2 + c)‖ ≤ (eta : ℝ)
 
 def tail (g : Grid) (anchor : Parameter) : ℕ → Phase → List Phase
@@ -266,10 +266,10 @@ def scan (g : Grid) (s d eta : ℚ) (escape : Bool) (p : Phase) (error : ℚ) :
   | [] =>
     let gap := p.deviation s d error
     if escape then
-      if 0 ≤ gap ∧ (3 + gap) ^ 2 ≤ normSq p.q then some error else none
-    else if p.qNorm + gap ≤ 16 then some error else none
+      if 0 ≤ gap ∧ (2 + gap) ^ 2 ≤ normSq p.q then some error else none
+    else if p.qNorm + gap < 2 then some error else none
   | q :: ps =>
-    if p.qNorm + p.deviation s d error ≤ 16 then
+    if p.qNorm + p.deviation s d error < 2 then
       scan g s d eta escape q (p.nextError g s d eta error) ps
     else none
 
@@ -283,7 +283,7 @@ theorem scan_sound {g : Grid} {anchor : Parameter} {p : Phase} {ps : List Phase}
     (∀ i < ps.length, Good (z (start + i))) ∧
     ∃ v, z (start + ps.length) = some v ∧
       ‖v - (final p ps).model initial offset‖ ≤ (e₁ : ℝ) ∧
-      (if escape then 3 ≤ ‖v‖ else ‖v‖ ≤ radius) := by
+      (if escape then 2 ≤ ‖v‖ else ‖v‖ < radius) := by
   induction path generalizing start w error with
   | nil p =>
     refine ⟨by simp, w, by simpa using hw, ?_⟩
@@ -294,10 +294,10 @@ theorem scan_sound {g : Grid} {anchor : Parameter} {p : Phase} {ps : List Phase}
       · rename_i h
         cases hscan
         refine ⟨herror, ?_⟩
-        have hq : (3 + (p.deviation s d e₁ : ℝ)) ^ 2 ≤ ‖p.q.value‖ ^ 2 := by
+        have hq : (2 + (p.deviation s d e₁ : ℝ)) ^ 2 ≤ ‖p.q.value‖ ^ 2 := by
           rw [← normSq_eq]
           exact_mod_cast h.2
-        have hq' : 3 + (p.deviation s d e₁ : ℝ) ≤ ‖p.q.value‖ :=
+        have hq' : 2 + (p.deviation s d e₁ : ℝ) ≤ ‖p.q.value‖ :=
           le_of_pow_le_pow_left₀ (by decide) (norm_nonneg _) hq
         have ht' := (abs_le.mp (abs_norm_sub_norm_le p.q.value w)).2
         rw [norm_sub_rev] at ht'
@@ -309,7 +309,7 @@ theorem scan_sound {g : Grid} {anchor : Parameter} {p : Phase} {ps : List Phase}
       · rename_i h
         cases hscan
         refine ⟨herror, ?_⟩
-        have h' : (p.qNorm : ℝ) + p.deviation s d e₁ ≤ 16 := by exact_mod_cast h
+        have h' : (p.qNorm : ℝ) + p.deviation s d e₁ < 2 := by exact_mod_cast h
         have htri := (abs_le.mp (abs_norm_sub_norm_le w p.q.value)).2
         unfold radius
         linarith only [hg, h', htri, p.q_bound]
@@ -318,8 +318,8 @@ theorem scan_sound {g : Grid} {anchor : Parameter} {p : Phase} {ps : List Phase}
     simp only [scan] at hscan
     split at hscan
     · rename_i hp
-      have h' : (p.qNorm : ℝ) + p.deviation s d error ≤ 16 := by exact_mod_cast hp
-      have hsafe : ‖w‖ ≤ radius := by
+      have h' : (p.qNorm : ℝ) + p.deviation s d error < 2 := by exact_mod_cast hp
+      have hsafe : ‖w‖ < radius := by
         have ht := (abs_le.mp (abs_norm_sub_norm_le w p.q.value)).2
         unfold radius
         linarith only [p.norm_deviation hs hd herror, h', ht, p.q_bound]
@@ -357,12 +357,12 @@ def Trail.check (t : Trail) (r d eta : ℚ) (escape : Bool := false) : Option �
 
 theorem Trail.check_sound (t : Trail) {r d eta error : ℚ} {escape : Bool}
     (checked : t.check r d eta escape = some error) {z : ℕ → Option ℂ}
-    {offset initial : ℂ} {n : ℕ} (hstart : z n = some initial) (hsafe : ‖initial‖ ≤ radius)
+    {offset initial : ℂ} {n : ℕ} (hstart : z n = some initial) (hsafe : ‖initial‖ < radius)
     (hr : ‖initial‖ ≤ (r : ℝ)) (hd : ‖offset‖ ≤ (d : ℝ))
     (step : Step z (t.anchor.value + offset) eta) :
     (∀ i, 0 < i → i < t.length → Good (z (n + i))) ∧
     ∃ v, z (n + t.length) = some v ∧ ‖v - t.last.model initial offset‖ ≤ (error : ℝ) ∧
-      (if escape then 3 ≤ ‖v‖ else ‖v‖ ≤ radius) := by
+      (if escape then 2 ≤ ‖v‖ else ‖v‖ < radius) := by
   obtain ⟨w, hw, hlocal⟩ := step n initial hstart hsafe
   have hfirst : ‖w - t.first.model initial offset‖ ≤ (eta : ℝ) := by
     rw [t.first_eq]

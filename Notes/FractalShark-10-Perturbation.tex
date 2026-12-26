@@ -312,13 +312,11 @@ for an orbit starting at zero uses the strict condition
 \[
 |z_n|^2 > 4.
 \]
-Equality alone is insufficient: at $c=-2$, the orbit is $0,-2,2,2,\ldots$ and
-remains bounded despite reaching radius~2. Implementations may choose a larger
-bailout to support their coloring and count conventions. In particular, the
-LA~v2 and LA~v3 perturbation tails use squared radius~256
-(\cref{sec:perturb-only-reconstruct,subsec:la-v3-renderer}).
-The implemented threshold and the treatment of the escaping update
-both matter when comparing counts.
+Equality alone is insufficient because the orbit at $c=-2$ stays
+bounded. The scalar perturbation loops instead apply
+\eqref{eq:pixel-bailout} to the reconstructed successor. The absolute
+orbit determines the count even if the next operation would rebase
+the displacement (\cref{sec:perturb-only-reconstruct,subsec:la-v3-renderer}).
 
 \subsection{Numerical stability and rebasing}
 

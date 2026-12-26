@@ -1,6 +1,7 @@
 #include "stdafx.h"
 #include "CustomFormula.h"
 #include "Exceptions.h"
+#include "PixelEscape.h"
 #include "PointZoomBBConverter.h"
 #include "RenderAlgorithm.h"
 
@@ -22,6 +23,7 @@ constexpr std::string_view Guide =
 ; Before ':' runs once per pixel. Otherwise z starts at 0.
 ; Write a step (even just z^2 + c). Last comparison means continue
 ; after this step. Default is |z| < 4. Use commas or new lines.
+; Only explicit tests count the stopping step.
 ; |z| = squared magnitude, cabs(z) = magnitude, abs(z) folds both parts.
 ; + - * / ^   pi e   (x,y)   real imag flip conj sqr sqrt pow
 ; Complex powers take integer constants. Real functions (angles in radians)
@@ -32,7 +34,7 @@ constexpr std::string_view Guide =
 
 )";
 constexpr Example Samples[] = {
-    {"Mandelbrot", "z = 0:\nz = z^2 + c\n|z| < 4", "dz = 0:\ndz = dz*(2*ref + dz) + dc"},
+    {"Mandelbrot", "z = 0:\nz = z^2 + c", "dz = 0:\ndz = dz*(2*ref + dz) + dc"},
     {"Julia", "z = pixel:\nz = z^2 + (-0.8, 0.156)", "dz = dc:\ndz = dz*(2*ref + dz)"},
     {"Burning Ship", "abs(z)^2 + c", "q = diffabs(ref, dz)\ndz = q*(2*abs(ref) + q) + dc"},
     {"Tricorn", "conj(z)^2 + c", "dz = conj(dz*(2*ref + dz)) + dc"},
@@ -218,7 +220,8 @@ public:
             Error("Assign " + Target() + " or write an iteration expression");
         if (m_Program.Context != Section::Reference && m_Program.Continue.Op.empty()) {
             Expression norm{"norm", Type::Real, {{Delta() ? "z" : "slot", Type::ComplexNumber}}};
-            m_Program.Continue = {"<", Type::Predicate, {std::move(norm), Literal(4)}};
+            m_Program.DefaultContinuation = true;
+            m_Program.Continue = {"<", Type::Predicate, {std::move(norm), Literal(PixelBailoutSquared)}};
         }
         return std::move(m_Program);
     }
@@ -748,7 +751,8 @@ Editor::SelectExample(size_t index)
     Reference += example.Body.substr(0, example.Body.find("\n|z|"));
     Delta = R"(; dz starts at 0. dc = pixel - refc. ref and refnext are orbit samples.
 ; z = ref + dz at step entry. The final test sees refnext + updated dz.
-; Default continue test is |z| < 4 (squared magnitude). n = steps taken.
+; Default is |z| < 4 (squared magnitude). n = steps taken.
+; Only explicit tests count the stopping step.
 ; Direct math and if/elseif/else/endif available. diffabs(a,b) = abs(a+b)-abs(a).
 )";
     Delta += example.Delta;

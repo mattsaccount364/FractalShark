@@ -25,7 +25,7 @@ def Guards (b : ErrorBudget (p := p) a anchor offset) (c : ℂ) :
     let z := evaluated a offset s
     ∃ mu : ℝ, |a.normSq z - Complex.normSq z| ≤ mu ∧
       let u := Escape.uncertainty z (b.beforeReconstruct c s e + b.reconstruct s) mu
-      256 < a.normSq z - u ∨ (a.normSq z + u ≤ 256 ∧
+      4 ≤ a.normSq z - u ∨ (a.normSq z + u < 4 ∧
         Guards b c fuel (commit a offset s) (b.carried c s e))
 
 theorem guards_tail {b : ErrorBudget (p := p) a anchor offset} {n : ℕ} {s : ScalarRebase.State p} {e : ℝ}
@@ -47,7 +47,7 @@ def outcome (c : ℂ) (cap : ℕ) :=
 /-- Initialization can be the empty prefix or any certified sequence
 of AT returns. An accepted row may resume at any aligned origin. -/
 theorem count_agrees {i cap : ℕ} {start : ℂ} {budget x e : ℝ} {s : ScalarRebase.State p}
-    (early : ∀ k, 1 ≤ k → k ≤ i → Complex.normSq (orbit target k) ≤ 256)
+    (early : ∀ k, 1 ≤ k → k ≤ i → Complex.normSq (orbit target k) < 4)
     (hin : ‖start-orbit target i‖ ≤ x)
     (w : Walk target budget i start x s.iteration s.value e)
     (within : s.iteration ≤ cap)
@@ -61,8 +61,8 @@ theorem count_agrees {i cap : ℕ} {start : ℂ} {budget x e : ℝ} {s : ScalarR
     rw [Nat.zero_add]
     by_cases hki : k ≤ i
     · exact early k hk hki
-    · rw [Complex.normSq_eq_norm_sq,show (256:ℝ) = 16^2 by norm_num]
-      exact pow_le_pow_left₀ (norm_nonneg _) (hs k (by omega) hlast) 2)
+    · rw [Complex.normSq_eq_norm_sq,show (4:ℝ) = 2^2 by norm_num]
+      exact pow_lt_pow_left₀ (hs k (by omega) hlast) (norm_nonneg _) (by decide))
   rw [Nat.add_sub_of_le within,Nat.zero_add] at h
   have h1 : norm1 (s.value-orbit target s.iteration) ≤ 2*e := by
     unfold norm1
@@ -124,7 +124,7 @@ theorem aligned_savings {m wins rows checks test row common : ℕ}
 /-- Replay from a validated checkpoint. Discard the uncertain suffix,
 including its count. The new tail may use a different arithmetic. -/
 theorem recover {s : ScalarRebase.State p} {cap : ℕ} {e : ℝ}
-    (safe : ∀ k, 1 ≤ k → k ≤ s.iteration → Complex.normSq (orbit target k) ≤ 256)
+    (safe : ∀ k, 1 ≤ k → k ≤ s.iteration → Complex.normSq (orbit target k) < 4)
     (hin : ‖s.value-orbit target s.iteration‖ ≤ e)
     (within : s.iteration ≤ cap) {b : ErrorBudget (p := p) a anchor offset}
     (g : Guards b target (cap-s.iteration) s (2*e)) :

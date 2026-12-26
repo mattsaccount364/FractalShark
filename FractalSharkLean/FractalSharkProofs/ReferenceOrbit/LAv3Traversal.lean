@@ -103,13 +103,13 @@ inductive Walk (target : ℂ) (budget : ℝ) : ℕ → ℂ → ℝ → ℕ → �
   | jump {i y x j e out p q carry} (d : RowData) (z : ℕ → ℂ)
       (prev : Walk target budget i y x j (z 0) e)
       (h : d.Contract z target out p q) (ok : d.maximum.eval e p q ≤ budget)
-      (hr : budget ≤ d.R) (margin : ∀ k ≤ d.length, ‖z k‖ + budget ≤ 16)
+      (hr : budget ≤ d.R) (margin : ∀ k ≤ d.length, ‖z k‖ + budget < 2)
       (rounded : d.endpoint.eval e p q ≤ carry) (within : carry ≤ budget) :
       Walk target budget i y x (j+d.length) out carry
 
 theorem walk_sound {target y t : ℂ} {budget x e : ℝ} {i j : ℕ}
     (w : Walk target budget i y x j t e) (hin : ‖y-orbit target i‖ ≤ x) :
-    ‖t-orbit target j‖ ≤ e ∧ ∀ n, i < n → n ≤ j → ‖orbit target n‖ ≤ 16 := by
+    ‖t-orbit target j‖ ≤ e ∧ ∀ n, i < n → n ≤ j → ‖orbit target n‖ < 2 := by
   induction w with
   | start => exact ⟨hin,fun _ _ _ => by omega⟩
   | descend _ ih => exact ih

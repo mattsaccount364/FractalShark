@@ -1,6 +1,6 @@
 module
 public import FractalSharkProofs.ReferenceOrbit.GPU.Research.PixelWitness
-public import FractalSharkProofs.ReferenceOrbit.LAv3Escape
+public import FractalSharkProofs.ReferenceOrbit.IterationBuffer
 import Mathlib.Tactic.Linarith
 import Mathlib.Tactic.NormNum
 import Mathlib.Tactic.Positivity
@@ -67,21 +67,18 @@ theorem propagate (g : DirectPrecision.ReturnMap.Grid) (c x y : Parameter) (i : 
 inductive Rule | cpu | gpu | perturb
   deriving DecidableEq
 
-def radius (r : Rule) : ℚ := if r = .perturb then 16 else 2
-def strict (r : Rule) := decide (r = .gpu)
+-- The route records provenance, not a different radius or an offset in
+-- the stored count. Coarse direct groups have a separate observation model.
+def radius (_ : Rule) : ℚ := 2
 
--- GPU direct tests <4 on the previous point. CPU direct continues at
--- equality. LA and perturbation reject only above squared magnitude 256.
 def margin (r : Rule) (s : Sample) (e : ℚ) : Bool :=
   let t := radius r
   let v := normSq s.point
-  if s.escaped then
-    if strict r then decide ((t+e)^2 ≤ v) else decide ((t+e)^2 < v)
-  else
-    decide (e ≤ t) && (if strict r then decide (v < (t-e)^2) else decide (v ≤ (t-e)^2))
+  if s.escaped then decide ((t+e)^2 ≤ v)
+  else decide (e < t) && decide (v < (t-e)^2)
 
 noncomputable def escapes (r : Rule) (z : ℂ) : Prop :=
-  if strict r then (radius r : ℝ)^2 ≤ Complex.normSq z else (radius r : ℝ)^2 < Complex.normSq z
+  (radius r : ℝ)^2 ≤ Complex.normSq z
 
 theorem decision (r : Rule) (s : Sample) (z : ℂ) (e : ℚ)
     (close : ‖z-s.point.value‖ ≤ (e:ℝ)) (pass : margin r s e = true) :
@@ -98,22 +95,14 @@ theorem decision (r : Rule) (s : Sample) (z : ℂ) (e : ℚ)
   unfold margin at pass
   unfold escapes
   rw [Complex.normSq_eq_norm_sq]
-  cases hs : s.escaped <;> cases hr : strict r <;>
-    simp only [hs,hr,Bool.false_eq_true,ite_false,ite_true,Bool.and_eq_true,decide_eq_true_eq,
-      false_iff,true_iff,not_lt,not_le] at pass ⊢
+  cases hs : s.escaped <;>
+    simp only [hs,Bool.false_eq_true,ite_false,ite_true,Bool.and_eq_true,decide_eq_true_eq,
+      false_iff,true_iff,not_le] at pass ⊢
   · obtain ⟨he,hv⟩ := pass
-    have p : (e:ℝ) ≤ radius r := by exact_mod_cast he
-    have u : (normSq s.point : ℝ) ≤ ((radius r:ℝ)-e)^2 := by exact_mod_cast hv
-    have i : ‖s.point.value‖ ≤ (radius r:ℝ)-e := by nlinarith
-    exact pow_le_pow_left₀ hz (by linarith) 2
-  · obtain ⟨he,hv⟩ := pass
-    have p : (e:ℝ) ≤ radius r := by exact_mod_cast he
+    have p : (e:ℝ) < radius r := by exact_mod_cast he
     have u : (normSq s.point : ℝ) < ((radius r:ℝ)-e)^2 := by exact_mod_cast hv
     have i : ‖s.point.value‖ < (radius r:ℝ)-e := by nlinarith
     exact pow_lt_pow_left₀ (by linarith) hz (by decide)
-  · have u : ((radius r:ℝ)+e)^2 < (normSq s.point : ℝ) := by exact_mod_cast pass
-    have i : (radius r:ℝ)+e < ‖s.point.value‖ := by nlinarith
-    exact pow_lt_pow_left₀ (by linarith) t.le (by decide)
   · have u : ((radius r:ℝ)+e)^2 ≤ (normSq s.point : ℝ) := by exact_mod_cast pass
     have i : (radius r:ℝ)+e ≤ ‖s.point.value‖ := by nlinarith
     exact pow_le_pow_left₀ t.le (by linarith) 2
@@ -158,46 +147,42 @@ theorem sound {g : DirectPrecision.ReturnMap.Grid} {r : Rule} {c x : Parameter}
           exact ih err ok
       · simp [m] at ok
 
-theorem scalar (c : ℂ) (n i : ℕ) :
-    ideal .perturb c n i = ((ScalarRebase.direct c n i).1,(ScalarRebase.direct c n i).2.isSome) := by
+theorem scalar (r : Rule) (c : ℂ) (n i : ℕ) :
+    ideal r c n i = ((ScalarRebase.direct c n i).1,(ScalarRebase.direct c n i).2.isSome) := by
   classical
   induction n generalizing i with
   | zero => rfl
   | succ n ih =>
-    change (if escapes .perturb (orbit c (i+1)) then (i,true) else ideal .perturb c n (i+1)) = _
+    change (if escapes r (orbit c (i+1)) then (i,true) else ideal r c n (i+1)) = _
     rw [ScalarRebase.direct,ih]
-    norm_num [escapes,radius,strict]
+    norm_num [escapes,radius]
     split <;> rfl
 
-theorem pixel {g : DirectPrecision.ReturnMap.Grid} {c : Parameter}
+theorem pixel {r : Rule} {g : DirectPrecision.ReturnMap.Grid} {c : Parameter}
     {ss : List Sample} {cap : ℕ} {ans : ℕ × Bool}
-    (ok : replay g .perturb c ss cap 0 ⟨0,0⟩ 0 = some ans) :
+    (ok : replay g r c ss cap 0 ⟨0,0⟩ 0 = some ans) :
     ans = LAv3.outcome c.value cap := by
   rw [sound (by simp [orbit,Parameter.value]; rfl) ok,scalar]
   rfl
 
--- Direct GPU counts z₀ before the first attempted iterate. Clamp the
--- additional count at the iteration limit. This projection applies only
--- to unit-stride kernels, not an unrolled bailout group.
-def returned (r : Rule) (limit n : ℕ) := min limit (n+(strict r).toNat)
-
 theorem stored {g : DirectPrecision.ReturnMap.Grid} {r : Rule} {c : Parameter}
     {ss : List Sample} {cap bits : ℕ} {ans : ℕ × Bool}
     (width : cap < 2^bits) (ok : replay g r c ss cap 0 ⟨0,0⟩ 0 = some ans) :
-    returned r cap ans.1 % 2^bits = returned r cap (ideal r c.value cap 0).1 := by
-  have eq := sound (by simp [orbit,Parameter.value]; rfl) ok
-  rw [eq]
-  exact Nat.mod_eq_of_lt ((min_le_left _ _).trans_lt width)
+    ans.1 % 2^bits = (LAv3.outcome c.value cap).1 := by
+  rw [pixel ok]
+  apply Nat.mod_eq_of_lt
+  have h := (FullIteration.direct_fits c.value cap 0).1
+  rw [Nat.zero_add] at h
+  exact h.trans_lt width
 
--- A high-word test at equality can be right for one decision rule
--- and wrong for the other. A nonzero error overlapping equality is
--- insufficient even when the claimed boolean happens to be right.
-theorem boundaries :
-    margin .cpu ⟨⟨2,0⟩,false⟩ 0 = true ∧
-    margin .gpu ⟨⟨2,0⟩,true⟩ 0 = true ∧
-    margin .perturb ⟨⟨16,0⟩,false⟩ 0 = true ∧
-    margin .perturb ⟨⟨16,0⟩,false⟩ (1/2^53) = false ∧
-    margin .gpu ⟨⟨2,0⟩,true⟩ (1/2^48) = false := by
-  norm_num [margin,radius,strict,normSq]
+-- Equality stops on every route. Uncertainty overlapping the
+-- boundary leaves the certificate inconclusive.
+theorem boundaries (r : Rule) :
+    margin r ⟨⟨1,0⟩,false⟩ 0 = true ∧
+    margin r ⟨⟨2,0⟩,false⟩ 0 = false ∧
+    margin r ⟨⟨2,0⟩,true⟩ 0 = true ∧
+    margin r ⟨⟨2,0⟩,false⟩ (1/2^53) = false ∧
+    margin r ⟨⟨17,0⟩,true⟩ 0 = true := by
+  norm_num [margin,radius,normSq]
 
 end FractalSharkProofs.ReferenceOrbit.GPU.Research.ReplayMargin

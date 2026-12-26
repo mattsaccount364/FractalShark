@@ -58,12 +58,12 @@ theorem scalar {z p c grid next : ℂ} {r s unit : ℝ} (close : ‖z-p‖ ≤ r
 -- arbitrary member z,c. The host bounds the sums over all members by
 -- coefficient magnitudes weighted by U^a V^b for each retained term.
 inductive Return (z c : ℂ) : ℕ → ℂ → ℝ → Prop
-  | first (safe : ‖z^2+c‖ ≤ 16) : Return z c 1 (z^2+c) 0
+  | first (safe : ‖z^2+c‖ < 2) : Return z c 1 (z^2+c) 0
   | push {n d : ℕ} {r r' : ℝ} {p : Fin (d+1) → ℂ} {b : Fin (d+1) → ℝ}
       (before : Return z c n (∑ i, p i) r)
       (major : ∀ i, ‖p i‖ ≤ b i)
       (tail : (2*(∑ i, b i)+r)*r + omitted b ≤ r')
-      (safe : ‖kept p+c‖ + r' ≤ 16) :
+      (safe : ‖kept p+c‖ + r' < 2) :
       Return z c (n+1) (kept p+c) r'
 
 theorem sound {z c p : ℂ} {n : ℕ} {r : ℝ} (w : Return z c n p r) :
@@ -78,7 +78,7 @@ theorem sound {z c p : ℂ} {n : ℕ} {r : ℝ} (w : Return z c n p r) :
       rw [add_sub_add_right_eq_sub]
       exact square p b major
     have close := (propagate hx size lost).trans tail
-    have bound : ‖x^2+c‖ ≤ 16 := Renderer.inside close safe
+    have bound : ‖x^2+c‖ < 2 := lt_of_le_of_lt (Renderer.inside close le_rfl) safe
     exact ⟨_,append path (show safePath c 1 x (x^2+c) from ⟨bound,rfl⟩),close⟩
 
 -- Horner evaluation encloses the retained polynomial. Its radius and
@@ -97,20 +97,20 @@ theorem chain {start z c p : ℂ} {m n : ℕ} {r : ℝ} {eval output : Ball}
 -- Two successful passes on the same exact pixel cannot disagree even
 -- when they partition the walk differently or one is entirely scalar.
 def Decided (c : ℂ) (cap count : ℕ) :=
-  count ≤ cap ∧ (∀ i < count, ‖(point c i 0)^2+c‖ ≤ 16) ∧
-    (count < cap → 16 < ‖(point c count 0)^2+c‖)
+  count ≤ cap ∧ (∀ i < count, ‖(point c i 0)^2+c‖ < 2) ∧
+    (count < cap → 2 ≤ ‖(point c count 0)^2+c‖)
 
 theorem agree {c : ℂ} {cap a b : ℕ} (ha : Decided c cap a) (hb : Decided c cap b) : a = b := by
   rcases lt_trichotomy a b with lt | eq | gt
-  · exact False.elim ((ha.2.2 (lt.trans_le hb.1)).not_ge (hb.2.1 a lt))
+  · exact False.elim ((ha.2.2 (lt.trans_le hb.1)).not_gt (hb.2.1 a lt))
   · exact eq
-  · exact False.elim ((hb.2.2 (gt.trans_le ha.1)).not_ge (ha.2.1 b gt))
+  · exact False.elim ((hb.2.2 (gt.trans_le ha.1)).not_gt (ha.2.1 b gt))
 
 theorem capped {c y : ℂ} {cap : ℕ} (all : safePath c cap 0 y) : Decided c cap cap :=
   ⟨le_rfl,(checked all).2,fun h => (Nat.lt_irrefl _ h).elim⟩
 
 theorem escaped {c x : ℂ} {cap n : ℕ} {b : Ball} (before : safePath c n 0 x)
-    (last : b.has (x^2+c)) (outside : 16+b.radius < ‖b.center‖) (lt : n < cap) :
+    (last : b.has (x^2+c)) (outside : 2+b.radius ≤ ‖b.center‖) (lt : n < cap) :
     Decided c cap n :=
   ⟨lt.le,(firstEscape before last outside).1,fun _ => (firstEscape before last outside).2⟩
 

@@ -36,7 +36,8 @@ def edge (level : ℕ) (x : Point p) : Option (ℕ × Point p) :=
   let row := r.entry level x.slot
   let a := r.prepare (x.atTime 0)
   if chebyshev dc < r.gate level ∧ chebyshev dc < row.offsetThreshold ∧
-      chebyshev a < row.preparedThreshold then
+      chebyshev a < row.preparedThreshold ∧
+      Complex.normSq (op.add (spanSample p x.cursor row.length) (op.evaluate row a dc)) < 4 then
     some (row.length,emit r op dc level x row a)
   else none
 
@@ -125,7 +126,9 @@ theorem retime (indep : Independent r) (anchor : ℂ) (s : Location r.table)
   by_cases stage : chebyshev dc < r.gate s.level
   · simp only [stage,true_and,dite_true]
     by_cases gates : chebyshev dc < (r.entry s.level s.slot).offsetThreshold ∧
-        chebyshev (r.prepare s.state) < (r.entry s.level s.slot).preparedThreshold
+        chebyshev (r.prepare s.state) < (r.entry s.level s.slot).preparedThreshold ∧
+        Complex.normSq (op.add (spanSample p s.state.cursor (r.entry s.level s.slot).length)
+          (op.evaluate (r.entry s.level s.slot) (r.prepare s.state) dc)) < 4
     · have hp : 0 < (r.entry s.level s.slot).length := Nat.succ_pos _
       simp only [gates,ite_true,and_true,hp,true_and]
       split

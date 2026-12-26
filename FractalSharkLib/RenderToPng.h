@@ -45,6 +45,7 @@ struct RenderRequest {
 
     RenderAlgorithm Algorithm; // mandatory
     std::filesystem::path FormulaFile;
+    bool FormulaPerturbation{};
     std::optional<RefOrbitCalc::PerturbationAlg> Perturbation;
 
     // Discard cached references for this render; later requests may reuse the new orbits.

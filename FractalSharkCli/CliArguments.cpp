@@ -95,6 +95,7 @@ PrintUsage()
     PrintRenderAlgorithms("                      ");
     std::cout
         << "                    AutoSelect chooses the per-pixel algorithm automatically\n"
+           "  --formula-mode direct|perturbation    Default direct, requires --formula\n"
            "  --formula FILE    Required with Gpu1x32Custom or Gpu1x64Custom (single render only)\n"
            "  --iterations N    Maximum iterations: integer 1-18446744073709551615\n"
            "                    Omit to use the view's iteration count\n"
@@ -311,6 +312,14 @@ ParseArgs(int argc, char *argv[], CliArgs &a, std::ostream &errorOut)
             if (!v)
                 return false;
             a.RenderAlgorithm = v;
+        } else if (arg == "--formula-mode") {
+            const auto *value = expectValue(i, "--formula-mode");
+            if (!value ||
+                (std::string_view(value) != "direct" && std::string_view(value) != "perturbation")) {
+                errorOut << "Expected --formula-mode direct or perturbation\n";
+                return false;
+            }
+            a.FormulaMode = value;
         } else if (arg == "--formula") {
             const auto *value = expectValue(i, "--formula");
             if (!value || !*value)
@@ -489,6 +498,10 @@ ValidateRenderArgs(const CliArgs &args, std::string &error, bool fromClient)
         error = "--no-gpu is a server startup option; put it on --server";
         return false;
     }
+    if (!args.FormulaMode.empty() && args.FormulaFile.empty()) {
+        error = "--formula-mode requires --formula FILE";
+        return false;
+    }
     const auto selected = ParseRenderAlgorithm(args.RenderAlgorithm);
     if (selected &&
         (IsCustomFormula(selected->Algorithm) != !args.FormulaFile.empty() ||
@@ -524,10 +537,10 @@ ValidateServerArgs(const CliArgs &args, std::string &error)
         error = "server --width and --height must be positive";
         return false;
     }
-    if (!args.FormulaFile.empty() || !args.RenderAlgorithm.empty() || args.Source != ViewSource::None ||
-        !args.OutFile.empty() || args.Console || args.Color || args.Iterations != 0 ||
-        args.Antialiasing != 0 || !args.PerturbationAlg.empty() || args.ClearReferenceOrbits ||
-        !args.PaletteMapFile.empty() || args.PaletteDepth.has_value() ||
+    if (!args.FormulaMode.empty() || !args.FormulaFile.empty() || !args.RenderAlgorithm.empty() ||
+        args.Source != ViewSource::None || !args.OutFile.empty() || args.Console || args.Color ||
+        args.Iterations != 0 || args.Antialiasing != 0 || !args.PerturbationAlg.empty() ||
+        args.ClearReferenceOrbits || !args.PaletteMapFile.empty() || args.PaletteDepth.has_value() ||
         args.LocationIndex != SIZE_MAX) {
         error = "server accepts only --endpoint, --width, --height, --commit-cap-bytes, --no-gpu, and "
                 "--quiet";
@@ -547,11 +560,12 @@ ValidateShutdownArgs(const CliArgs &args, std::string &error)
         error = "--no-gpu is a server startup option; put it on --server";
         return false;
     }
-    if (!args.FormulaFile.empty() || !args.RenderAlgorithm.empty() || args.Source != ViewSource::None ||
-        !args.OutFile.empty() || args.Console || args.Color || args.WidthSet || args.HeightSet ||
-        args.Iterations != 0 || args.Antialiasing != 0 || args.CommitCapBytes != UINT64_MAX ||
-        !args.PerturbationAlg.empty() || args.ClearReferenceOrbits || !args.PaletteMapFile.empty() ||
-        args.PaletteDepth.has_value() || args.LocationIndex != SIZE_MAX) {
+    if (!args.FormulaMode.empty() || !args.FormulaFile.empty() || !args.RenderAlgorithm.empty() ||
+        args.Source != ViewSource::None || !args.OutFile.empty() || args.Console || args.Color ||
+        args.WidthSet || args.HeightSet || args.Iterations != 0 || args.Antialiasing != 0 ||
+        args.CommitCapBytes != UINT64_MAX || !args.PerturbationAlg.empty() ||
+        args.ClearReferenceOrbits || !args.PaletteMapFile.empty() || args.PaletteDepth.has_value() ||
+        args.LocationIndex != SIZE_MAX) {
         error = "--shutdown cannot be combined with render arguments";
         return false;
     }
@@ -573,11 +587,11 @@ ValidateBatchArgs(const CliArgs &args, std::string &error)
         error = "--endpoint requires --connect";
         return false;
     }
-    if (!args.FormulaFile.empty() || !args.RenderAlgorithm.empty() || args.Source != ViewSource::None ||
-        !args.OutFile.empty() || args.Console || args.Color || args.WidthSet || args.HeightSet ||
-        args.Iterations != 0 || args.Antialiasing != 0 || args.CommitCapBytes != UINT64_MAX ||
-        args.GpuRuntimeMode == GpuMode::Disabled || !args.PerturbationAlg.empty() ||
-        !args.PaletteMapFile.empty() || args.PaletteDepth.has_value() ||
+    if (!args.FormulaMode.empty() || !args.FormulaFile.empty() || !args.RenderAlgorithm.empty() ||
+        args.Source != ViewSource::None || !args.OutFile.empty() || args.Console || args.Color ||
+        args.WidthSet || args.HeightSet || args.Iterations != 0 || args.Antialiasing != 0 ||
+        args.CommitCapBytes != UINT64_MAX || args.GpuRuntimeMode == GpuMode::Disabled ||
+        !args.PerturbationAlg.empty() || !args.PaletteMapFile.empty() || args.PaletteDepth.has_value() ||
         args.LocationIndex != SIZE_MAX || args.Quiet) {
         error = "render options for --batch belong in the batch file";
         return false;

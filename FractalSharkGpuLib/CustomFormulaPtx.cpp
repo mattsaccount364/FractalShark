@@ -307,6 +307,18 @@ template <typename T> class Generator {
         return Scalar(Choose(Test("eq", b.X, K(0)), K(1), Choose(Test("lt", a.X, K(0)), negative, v)));
     }
 
+    // Keep d intact when x+d rounds to x. Across a fold the correction
+    // is +/- (2*x+d), arranged to avoid overflow in the intermediate sum.
+    std::string
+    DiffAbs(const std::string &x, const std::string &d)
+    {
+        auto sum = Add(x, d);
+        auto positive = Test("ge", x, K(0));
+        auto stays = Test("ge", sum, K(0));
+        auto crossing = Add(x, sum);
+        return Choose(positive, Choose(stays, d, Neg(crossing)), Choose(stays, crossing, Neg(d)));
+    }
+
     Value
     Eval(const Expression &expr)
     {
@@ -315,6 +327,16 @@ template <typename T> class Generator {
             return Scalar(K(expr.Literal));
         if (op == "slot")
             return m_Slots[expr.Slot];
+        if (op == "z")
+            return {"%zx", "%zy"};
+        if (op == "ref")
+            return {"%rx", "%ry"};
+        if (op == "refnext")
+            return {"%nx", "%ny"};
+        if (op == "refc")
+            return {"%rcx", "%rcy"};
+        if (op == "dc")
+            return {"%cx", "%cy"};
         if (op == "pixel")
             return {"%cx", "%cy"};
         if (op == "index")
@@ -367,6 +389,8 @@ template <typename T> class Generator {
             return Scalar(Round(op == "floor" ? "rmi" : op == "ceil" ? "rpi" : "rni", a.X));
 
         const auto b = Eval(expr.Args.at(1));
+        if (op == "diffabs")
+            return {DiffAbs(a.X, b.X), complex ? DiffAbs(a.Y, b.Y) : K(0)};
         if (op == "pair")
             return {a.X, b.X};
         if (op == "+")
@@ -440,12 +464,17 @@ public:
     {
         // CUDA owns launch geometry and passes padded pitch in elements.
         // All address arithmetic after the two-dimensional bounds check is 64 bit.
+        const bool delta = m_Program.Context == Section::Delta;
+        const auto stride = std::to_string(2 * sizeof(T));
+        const auto extra = delta ? ", .param .u64 orbit, .param .u64 last, .param ." + m_F +
+                                       " refX, .param ." + m_F + " refY, .param .u64 failure"
+                                 : "";
         m_Header = ".visible .entry formula" + m_I.substr(1) +
                    "(.param .u64 outputPtr, .param .u32 width, .param .u32 height, .param .u32 pitch, "
                    ".param ." +
                    m_F + " originX, .param ." + m_F + " originY, .param ." + m_F + " deltaX, .param ." +
-                   m_F + " deltaY, .param ." + m_I +
-                   " limit) {\n"
+                   m_F + " deltaY, .param ." + m_I + " limit" + extra +
+                   ") {\n"
                    ".reg .u32 %x,%y,%w,%h,%pitch,%a,%b;\n.reg .u64 %offset,%ptr;\n.reg .pred %p,%q;\n"
                    ".reg ." +
                    m_I + " %count,%limit;\n.reg ." + m_F + " %cx,%cy,%dx,%dy,%tx,%ty;\n";
@@ -493,19 +522,68 @@ ld.param.u64 %ptr,[outputPtr];
         const auto &z = m_Slots.front();
         m_Code =
             "mov." + m_F + " " + z.X + "," + K(0) + ";\nmov." + m_F + " " + z.Y + "," + K(0) + ";\n";
+        if (delta) {
+            m_Header += ".reg .u64 %start,%cur,%last,%failure;\n.reg ." + m_F +
+                        " %rx,%ry,%nx,%ny,%sx,%sy,%rcx,%rcy,%zx,%zy;\n";
+            m_Code += "ld.param.u64 %start,[orbit];\nld.param.u64 %last,[last];\nld.param.u64 "
+                      "%failure,[failure];\n"
+                      "ld.param." +
+                      m_F + " %rcx,[refX];\nld.param." + m_F +
+                      " %rcy,[refY];\n"
+                      "mov.u64 %cur,%start;\nld.global.v2." +
+                      m_F +
+                      " {%sx,%sy},[%start];\n"
+                      "mov." +
+                      m_F + " %rx,%sx;\nmov." + m_F + " %ry,%sy;\n";
+        }
         Block(m_Program.Init);
         m_Code += "setp.eq." + m_I + " %p,%limit,0;\n@%p bra done;\nstep:\n";
+        // The pixel snapshot is immutable throughout the handwritten step.
+        // After advancing dz, the continue predicate sees the new pixel.
+        const auto reconstruct = [&](const std::string &x, const std::string &y) {
+            m_Code += "add.rn." + m_F + " %zx," + x + "," + z.X + ";\nadd.rn." + m_F + " %zy," + y +
+                      "," + z.Y + ";\n";
+            m_Expressions.clear();
+        };
+        if (delta) {
+            m_Code += "add.u64 %cur,%cur," + stride + ";\nld.global.v2." + m_F + " {%nx,%ny},[%cur];\n";
+            reconstruct("%rx", "%ry");
+        }
         Block(m_Program.Step);
+        if (delta)
+            reconstruct("%nx", "%ny");
         const auto keep = Eval(m_Program.Continue).X;
         m_Code +=
             "add." + m_I + " %count,%count,1;\nsetp.lt.and." + m_I + " %p,%count,%limit," + keep + ";\n";
         // A bounded norm comparison already rejects NaN and infinity.
         const auto &test = m_Program.Continue;
-        if (!((test.Op == "<" || test.Op == "<=") && test.Args[0].Op == "norm" &&
-              test.Args[0].Args[0].Op == "slot" && test.Args[0].Args[0].Slot == 0 &&
-              test.Args[1].Op == "literal")) {
-            for (const auto &component : {z.X, z.Y})
+        if (delta || !((test.Op == "<" || test.Op == "<=") && test.Args[0].Op == "norm" &&
+                       test.Args[0].Args[0].Op == "slot" && test.Args[0].Args[0].Slot == 0 &&
+                       test.Args[1].Op == "literal")) {
+            for (const auto &component :
+                 {delta ? std::string("%zx") : z.X, delta ? std::string("%zy") : z.Y})
                 m_Code += "testp.finite." + m_F + " %q," + component + ";\nand.pred %p,%p,%q;\n";
+        }
+        if (delta) {
+            // Only a pixel that needs another step can exhaust the sequence.
+            // Keep the pixel counter independent from the reference cursor.
+            m_Code += "@!%p bra done;\nsetp.eq.u64 %q,%cur,%last;\n";
+            if (m_Program.Rebasable) {
+                const Value restart{Add(Sub("%nx", "%sx"), z.X), Add(Sub("%ny", "%sy"), z.Y)};
+                auto smaller = Test("lt", Magnitude(restart), Magnitude(z));
+                m_Code += "or.pred %q,%q," + smaller +
+                          ";\n@!%q bra advance;\n"
+                          "mov." +
+                          m_F + " " + z.X + "," + restart.X + ";\nmov." + m_F + " " + z.Y + "," +
+                          restart.Y +
+                          ";\n"
+                          "mov.u64 %cur,%start;\nmov." +
+                          m_F + " %rx,%sx;\nmov." + m_F + " %ry,%sy;\nbra step;\nadvance:\n";
+            } else {
+                m_Code +=
+                    "@!%q bra advance;\natom.global.exch.b32 %a,[%failure],1;\nbra done;\nadvance:\n";
+            }
+            m_Code += "mov." + m_F + " %rx,%nx;\nmov." + m_F + " %ry,%ny;\n";
         }
         return m_Header + setup + m_Init + m_Code + "@%p bra step;\ndone:\nst.global." + m_I +
                " [%ptr],%count;\nret;\n}\n";
@@ -517,6 +595,8 @@ template <typename T>
 std::string
 GeneratePtx(const Program &program)
 {
+    if (program.Context == Section::Reference)
+        throw FractalSharkSeriousException("MPIR reference programs cannot be launched as GPU kernels");
     return ".version 8.0\n.target sm_75\n.address_size 64\n\n" + Generator<T>(program, false).Build() +
            Generator<T>(program, true).Build();
 }

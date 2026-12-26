@@ -899,7 +899,7 @@ ImGuiOverlay::RenderFormula()
     auto &draft = m_FormulaDraft;
     const auto load = [this](const std::filesystem::path &path) {
         try {
-            m_FormulaDraft.Source = Formula::ReadFileText(path);
+            m_FormulaDraft.Load(Formula::ReadFileText(path));
             m_FormulaDraft.Path = path;
             m_FormulaError.clear();
         } catch (const std::exception &error) {
@@ -913,8 +913,7 @@ ImGuiOverlay::RenderFormula()
             size_t index = 0;
             for (const auto &example : Formula::Examples()) {
                 if (ImGui::Selectable(example.Name.data())) {
-                    draft.Source = Formula::ExampleText(index);
-                    draft.Path.clear();
+                    draft.SelectExample(index);
                     m_FormulaError.clear();
                 }
                 ++index;
@@ -937,12 +936,24 @@ ImGuiOverlay::RenderFormula()
         ImGui::Checkbox("Double precision (FP64)", &draft.UseDouble);
         // ImGui owns the editing buffer while focused. Strip spare capacity
         // before parsing so the formula always has the same length as on disk.
-        draft.Source.resize(Formula::MaxSourceBytes + 1, '\0');
-        ImGui::InputTextMultiline("##formula",
-                                  draft.Source.data(),
-                                  draft.Source.size(),
-                                  ImVec2(-1, -3 * ImGui::GetFrameHeightWithSpacing()));
-        draft.Source.resize(std::char_traits<char>::length(draft.Source.c_str()));
+        ImGui::Checkbox("Perturbation", &draft.Perturbation);
+        auto edit = [](const char *label, std::string &text, float height) {
+            text.resize(Formula::MaxSourceBytes + 1, '\0');
+            ImGui::InputTextMultiline(label, text.data(), text.size(), ImVec2(-1, height));
+            text.resize(std::char_traits<char>::length(text.c_str()));
+        };
+        const float footer = 3 * ImGui::GetFrameHeightWithSpacing();
+        if (draft.Perturbation) {
+            const float height = std::max(
+                70.0f,
+                (ImGui::GetContentRegionAvail().y - footer - 2 * ImGui::GetFrameHeightWithSpacing()) *
+                    0.5f);
+            ImGui::TextUnformatted("Reference (MPIR)");
+            edit("##reference", draft.Reference, height);
+            ImGui::TextUnformatted("Delta (GPU)");
+            edit("##delta", draft.Delta, height);
+        } else
+            edit("##formula", draft.Source, -footer);
         if (ImGui::Button("Apply")) {
             try {
                 m_ApplyFormula(draft);

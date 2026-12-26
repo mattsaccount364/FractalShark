@@ -331,26 +331,49 @@ MainWindow::OnCustomFormula()
         auto &draft = state->Draft;
         const auto edit = GetDlgItem(dialog, IDC_FORMULA_SOURCE);
         const auto examples = GetDlgItem(dialog, IDC_FORMULA_EXAMPLES);
-        const auto show = [&] {
+        const auto reference = GetDlgItem(dialog, IDC_FORMULA_REFERENCE);
+        const auto delta = GetDlgItem(dialog, IDC_FORMULA_DELTA);
+        const auto toggle = [&] {
+            ShowWindow(edit, draft.Perturbation ? SW_HIDE : SW_SHOW);
+            for (auto control : {reference,
+                                 delta,
+                                 GetDlgItem(dialog, IDC_FORMULA_REFERENCE_LABEL),
+                                 GetDlgItem(dialog, IDC_FORMULA_DELTA_LABEL)})
+                ShowWindow(control, draft.Perturbation ? SW_SHOW : SW_HIDE);
+        };
+        const auto displayDraft = [](HWND control, const std::string &text) {
             // A native multiline EDIT expects CRLF, including for pasted
             // examples originating from the shared LF-only collection.
             std::wstring display;
-            for (wchar_t ch : Platform::Utf8ToWide(draft.Source)) {
+            for (wchar_t ch : Platform::Utf8ToWide(text)) {
                 if (ch == L'\r')
                     continue;
                 if (ch == L'\n')
                     display += L'\r';
                 display += ch;
             }
-            SetWindowTextW(edit, display.c_str());
+            SetWindowTextW(control, display.c_str());
+        };
+        // Hiding controls leaves all three native edit buffers intact.
+        const auto show = [&] {
+            displayDraft(edit, draft.Source);
+            displayDraft(reference, draft.Reference);
+            displayDraft(delta, draft.Delta);
+            CheckDlgButton(
+                dialog, IDC_FORMULA_PERTURB, draft.Perturbation ? BST_CHECKED : BST_UNCHECKED);
+            toggle();
             EnableWindow(GetDlgItem(dialog, IDC_FORMULA_RELOAD), !draft.Path.empty());
             SetDlgItemTextW(dialog, IDC_FORMULA_ERROR, L"");
         };
         try {
             if (message == WM_INITDIALOG) {
-                SendMessageW(edit, EM_SETLIMITTEXT, 2 * Formula::MaxSourceBytes, 0);
-                SendMessageW(
-                    edit, WM_SETFONT, reinterpret_cast<WPARAM>(GetStockObject(ANSI_FIXED_FONT)), TRUE);
+                for (auto control : {edit, reference, delta}) {
+                    SendMessageW(control, EM_SETLIMITTEXT, 2 * Formula::MaxSourceBytes, 0);
+                    SendMessageW(control,
+                                 WM_SETFONT,
+                                 reinterpret_cast<WPARAM>(GetStockObject(ANSI_FIXED_FONT)),
+                                 TRUE);
+                }
                 ComboBox_AddString(examples, L"Examples...");
                 for (const auto &sample : Formula::Examples())
                     ComboBox_AddString(examples, Platform::Utf8ToWide(sample.Name).c_str());
@@ -358,7 +381,7 @@ MainWindow::OnCustomFormula()
                 CheckDlgButton(
                     dialog, IDC_FORMULA_DOUBLE, draft.UseDouble ? BST_CHECKED : BST_UNCHECKED);
                 show();
-                SetFocus(edit);
+                SetFocus(draft.Perturbation ? reference : edit);
                 return FALSE;
             }
             if (message == WM_CLOSE) {
@@ -368,10 +391,16 @@ MainWindow::OnCustomFormula()
             if (message != WM_COMMAND)
                 return FALSE;
             switch (LOWORD(wParam)) {
+                case IDC_FORMULA_PERTURB:
+                    if (HIWORD(wParam) == BN_CLICKED) {
+                        draft.Perturbation =
+                            IsDlgButtonChecked(dialog, IDC_FORMULA_PERTURB) == BST_CHECKED;
+                        toggle();
+                    }
+                    return TRUE;
                 case IDC_FORMULA_EXAMPLES:
                     if (HIWORD(wParam) == CBN_SELCHANGE && ComboBox_GetCurSel(examples) > 0) {
-                        draft.Source = Formula::ExampleText(ComboBox_GetCurSel(examples) - 1);
-                        draft.Path.clear();
+                        draft.SelectExample(ComboBox_GetCurSel(examples) - 1);
                         show();
                         ComboBox_SetCurSel(examples, 0);
                     }
@@ -387,17 +416,23 @@ MainWindow::OnCustomFormula()
                                               L"Load Formula",
                                               L"");
                     if (!path.empty()) {
-                        draft.Source = Formula::ReadFileText(path);
+                        draft.Load(Formula::ReadFileText(path));
                         draft.Path = path;
                         show();
                     }
                     return TRUE;
                 }
                 case IDOK: {
-                    std::wstring source(GetWindowTextLengthW(edit) + 1, L'\0');
-                    source.resize(GetWindowTextW(edit, source.data(), static_cast<int>(source.size())));
-                    std::erase(source, L'\r');
-                    draft.Source = Platform::WideToUtf8(source);
+                    auto read = [](HWND control) {
+                        std::wstring source(GetWindowTextLengthW(control) + 1, L'\0');
+                        source.resize(
+                            GetWindowTextW(control, source.data(), static_cast<int>(source.size())));
+                        std::erase(source, L'\r');
+                        return Platform::WideToUtf8(source);
+                    };
+                    draft.Source = read(edit);
+                    draft.Reference = read(reference);
+                    draft.Delta = read(delta);
                     draft.UseDouble = IsDlgButtonChecked(dialog, IDC_FORMULA_DOUBLE) == BST_CHECKED;
                     state->Owner.ApplyFormula(draft);
                     EndDialog(dialog, IDOK);
@@ -410,7 +445,7 @@ MainWindow::OnCustomFormula()
         } catch (const std::exception &e) {
             // Preserve the user's draft and keep exceptions inside the window callback.
             SetDlgItemTextW(dialog, IDC_FORMULA_ERROR, Platform::Utf8ToWide(e.what()).c_str());
-            SetFocus(edit);
+            SetFocus(draft.Perturbation ? reference : edit);
             return TRUE;
         }
         return FALSE;

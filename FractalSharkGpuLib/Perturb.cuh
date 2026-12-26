@@ -129,9 +129,12 @@ public:
         }
     }
 
-    // const GPUReferenceIter<T, PExtras>* GetFullOrbit() const {
-    //     return m_FullOrbit;
-    // }
+    // Borrowed by runtime generated PTX on this renderer's compute stream.
+    const GPUReferenceIter<Type, PExtras> *
+    GetFullOrbit() const
+    {
+        return FullOrbit;
+    }
 
     CUDA_CRAP
     IterType

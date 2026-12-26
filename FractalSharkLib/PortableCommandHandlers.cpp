@@ -870,7 +870,7 @@ PortableCommandHandlers::ApplyFormula(Formula::Editor draft)
 {
     // Validate both generated entry points before moving library ownership
     // to the render queue. A failed edit leaves the previous draft active.
-    auto kernel = Formula::Compile(draft.Source, draft.UseDouble);
+    auto kernel = Formula::Compile(draft);
     GetFractal().EnqueueFormula(std::move(kernel));
     m_FormulaEditor = std::move(draft);
 }

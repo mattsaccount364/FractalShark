@@ -41,7 +41,13 @@ public:
     static uint32_t TestCudaIsWorking();
 
     template <typename IterType, class T>
-    uint32_t RenderFormula(const Formula::Kernel &kernel, T cx, T cy, T dx, T dy, IterType limit);
+    uint32_t RenderFormula(const Formula::Kernel &kernel,
+                           T cx,
+                           T cy,
+                           T dx,
+                           T dy,
+                           IterType limit,
+                           const GPUPerturbResults<IterType, T, PerturbExtras::Disable> *reference);
 
     template <typename IterType, class T>
     uint32_t Render(RenderAlgorithm algorithm,
@@ -119,7 +125,8 @@ public:
                               bool expectedReuse);
 
     template <typename IterType, class T1, class SubType, PerturbExtras PExtras, class T2>
-    uint32_t InitializePerturb(size_t GenerationNumber1,
+    uint32_t InitializePerturb(bool custom,
+                               size_t generation1,
                                const GPUPerturbResults<IterType, T1, PExtras> *Perturb1,
                                size_t GenerationNumber2,
                                const GPUPerturbResults<IterType, T2, PExtras> *Perturb2,
@@ -261,6 +268,8 @@ private:
     std::condition_variable *m_ComputeDoneCV{nullptr};
 
     PerturbResultsCollection m_PerturbResults;
+    bool m_CustomUpload{};
+    size_t m_UploadCounterBytes{};
 };
 
 } // namespace FractalShark

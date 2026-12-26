@@ -1541,7 +1541,21 @@ RenderThreadPool::RunCalcFractal(Fractal *fractal,
     CalcContext ctx{item.Ptz, workerIters, item.ResetStopCalculatingBeforeRender};
     {
         RefOrbitCalc::ProgressScope progress(fractal->m_RefOrbit, sink ? &*sink : nullptr);
-        fractal->CalcFractal(rendererIdx, false, ctx);
+        ctx.Progress = sink ? &*sink : nullptr;
+        // Arithmetic and storage failures in an editable formula reject this
+        // frame only. The author can correct the formula in the same session.
+        if (IsCustomFormula(item.Algorithm.Algorithm)) {
+            try {
+                fractal->CalcFractal(rendererIdx, false, ctx);
+                if (item.Facts.FormulaPerturbation)
+                    item.Facts.FormulaDetails = fractal->m_FormulaRefOrbit.GetSomeDetails();
+            } catch (const std::exception &error) {
+                FractalShark::Log::WriteException("Custom formula render", error, __FILE__, __LINE__);
+                ctx.Failed = true;
+            }
+        } else {
+            fractal->CalcFractal(rendererIdx, false, ctx);
+        }
     }
     if (ctx.Failed)
         return CalcRenderResult::Failed;
@@ -2541,6 +2555,8 @@ RenderThreadPool::RememberDirectIters(std::optional<size_t> orbitGeneration)
                             false,
                             std::move(facts)};
     RememberSettings(view);
+    if (view.Facts.FormulaPerturbation)
+        view.Facts.FormulaDetails = m_Fractal->m_FormulaRefOrbit.GetSomeDetails();
     if (orbitGeneration) {
         RefOrbitDetails orbit;
         m_Fractal->GetSomeDetails(orbit);

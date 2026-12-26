@@ -40,6 +40,7 @@ struct CliArgs {
 
     std::string RenderAlgorithm;
     std::string FormulaFile;
+    std::string FormulaMode;
     std::string PerturbationAlg; // empty => unspecified
     bool ClearReferenceOrbits = false;
     std::string PaletteMapFile;

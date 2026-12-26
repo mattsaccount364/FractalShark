@@ -11,6 +11,7 @@
 #include "Environment.h"
 #include "Fractal.h"
 #include "RefOrbitBackendPolicy.h"
+#include "RefOrbitPublication.h"
 
 #include "BLAS.h"
 #include "CpuRenderTrace.h"
@@ -211,8 +212,9 @@ Fractal::Fractal(int width,
                  uint64_t commitLimitInBytes,
                  bool hostOwnedGlPresentation,
                  GpuMode gpuMode)
-    : m_RefOrbit{*this, commitLimitInBytes}, m_CommitLimitInBytes{commitLimitInBytes},
-      m_HostOwnedGlPresentation{hostOwnedGlPresentation}, m_GpuMode{gpuMode}
+    : m_RefOrbit{*this, commitLimitInBytes}, m_FormulaRefOrbit{commitLimitInBytes},
+      m_CommitLimitInBytes{commitLimitInBytes}, m_HostOwnedGlPresentation{hostOwnedGlPresentation},
+      m_GpuMode{gpuMode}
 {
     Initialize(width, height, nativeWindow, UseSensoCursor, gpuMode);
 }
@@ -916,6 +918,7 @@ Fractal::SetReferencePrecisionOverride(uint64_t bits)
 {
     if (bits != m_RefOrbit.GetReferencePrecisionOverride()) {
         m_RefOrbit.SetReferencePrecisionOverride(bits);
+        m_FormulaRefOrbit.ClearPerturbationResults();
         ForceRecalc();
     }
 }
@@ -930,6 +933,8 @@ void
 Fractal::ClearPerturbationResults(RefOrbitCalc::PerturbationResultType type)
 {
     m_RefOrbit.ClearPerturbationResults(type);
+    if (type != RefOrbitCalc::PerturbationResultType::LAOnly)
+        m_FormulaRefOrbit.ClearPerturbationResults();
 }
 
 void
@@ -2185,7 +2190,11 @@ void
 Fractal::CalcGpuFractal(RendererIndex idx, [[maybe_unused]] bool drawFractal, CalcContext &ctx)
 {
     T cx2{}, cy2{}, dx2{}, dy2{};
-    FillGpuCoords<T>(cx2, cy2, dx2, dy2, ctx);
+    const auto algorithm = AlgorithmForView(ctx.Ptz);
+    const auto limit = GetNumIterations<IterType>();
+    const bool perturb = IsCustomFormula(algorithm.Algorithm) && m_Formula->Reference;
+    if (!perturb)
+        FillGpuCoords<T>(cx2, cy2, dx2, dy2, ctx);
 
     uint32_t err = InitializeGPUMemory(idx, true, ctx.ItersMemory);
     if (err) {
@@ -2197,11 +2206,47 @@ Fractal::CalcGpuFractal(RendererIndex idx, [[maybe_unused]] bool drawFractal, Ca
     auto &renderer = GetRenderer(idx);
     if (!ctx.Export)
         m_BenchmarkData.m_PerPixel.StartTimer();
-    const auto algorithm = AlgorithmForView(ctx.Ptz);
-    const auto limit = GetNumIterations<IterType>();
     if constexpr (std::is_same_v<T, float> || std::is_same_v<T, double>) {
-        if (IsCustomFormula(algorithm.Algorithm)) {
-            err = renderer.RenderFormula(*m_Formula, cx2, cy2, dx2, dy2, limit);
+        if (perturb) {
+            const auto &view = ctx.Ptz;
+            const auto &target = ctx.ItersMemory;
+            auto project = [](const HighPrecision &value) {
+                return ProjectOrbitSample<T>(value.backend()).Published;
+            };
+            dx2 = project(view.GetDeltaX(target.m_OutputWidth, target.m_Antialiasing));
+            dy2 = project(view.GetDeltaY(target.m_OutputHeight, target.m_Antialiasing));
+            if (!dx2 || !dy2 || !std::isfinite(dx2) || !std::isfinite(dy2))
+                throw FractalSharkSeriousException(
+                    sizeof(T) == sizeof(float)
+                        ? "Pixel spacing exceeds FP32 delta range. Select FP64 or zoom out."
+                        : "Pixel spacing exceeds FP64 delta range. Zoom out.");
+            Formula::OrbitRequest request{*m_Formula->Reference,
+                                          view,
+                                          limit,
+                                          GetReferencePrecisionOverride(),
+                                          GetResultsAutosave(),
+                                          ctx.Progress};
+            const auto *orbit = m_FormulaRefOrbit.GetAndCreateUsefulPerturbationResults<T>(request);
+            if (!orbit || GetStopCalculating())
+                return;
+            // Subtract in MPIR before rounding. The cached reference can be
+            // off-center after panning, and adjacent absolute pixels may coincide in T.
+            cx2 = project(view.GetMinX() - orbit->X);
+            cy2 = project(view.GetMinY() - orbit->Y);
+            auto refX = project(orbit->X), refY = project(orbit->Y);
+            if (!std::isfinite(cx2) || !std::isfinite(cy2) || !std::isfinite(refX) ||
+                !std::isfinite(refY))
+                throw FractalSharkSeriousException("Reference coordinates outside selected range");
+            const auto size = static_cast<IterType>(
+                std::min<size_t>(orbit->Samples.size(), std::numeric_limits<IterType>::max()));
+            GPUPerturbResults<IterType, T, PerturbExtras::Disable> samples{
+                size, size, refX, refY, orbit->Samples.data(), 0};
+            err = renderer.InitializePerturb<IterType, T, T, PerturbExtras::Disable, T>(
+                true, orbit->Generation, &samples, 0, nullptr, nullptr);
+            if (!err)
+                err = renderer.RenderFormula(*m_Formula, cx2, cy2, dx2, dy2, limit, &samples);
+        } else if (IsCustomFormula(algorithm.Algorithm)) {
+            err = renderer.RenderFormula<IterType, T>(*m_Formula, cx2, cy2, dx2, dy2, limit, nullptr);
         } else {
             err = renderer.Render(algorithm, cx2, cy2, dx2, dy2, limit, m_IterationPrecision);
         }
@@ -3172,7 +3217,7 @@ Fractal::CalcGpuPerturbationFractalLAv2(RendererIndex idx,
 
     auto &renderer = GetRenderer(idx);
     err = renderer.InitializePerturb<IterType, T, SubType, PExtras, T>(
-        results->GetUploadGeneration(), &gpuResults, 0, nullptr, results->GetLaReference());
+        false, results->GetUploadGeneration(), &gpuResults, 0, nullptr, results->GetLaReference());
     if (err) {
         ctx.Failed = true;
         MessageBoxCudaError(err, __FILE__, __LINE__);
@@ -3633,9 +3678,13 @@ Fractal::LoadRefOrbit(RecommendedSettings *oldSettings,
 }
 
 void
-Fractal::SetResultsAutosave(AddPointOptions Enable)
+Fractal::SetResultsAutosave(AddPointOptions enable)
 {
-    m_RefOrbit.SetOptions(Enable);
+    // Custom samples are always session-local. Switching between the two
+    // file-backed settings leaves the same temporary mapping eligible.
+    if ((enable == AddPointOptions::DontSave) != (GetResultsAutosave() == AddPointOptions::DontSave))
+        m_FormulaRefOrbit.ClearPerturbationResults();
+    m_RefOrbit.SetOptions(enable);
 }
 
 AddPointOptions
@@ -3741,7 +3790,12 @@ Fractal::CaptureRenderFacts(const PointZoomBBConverter &ptz, RenderAlgorithm alg
     facts.PaletteDepth = GetPaletteDepth();
     facts.PolicyBits = GetPrecision(ptz, false);
     facts.CoordinateBits = ptz.GetMinX().precisionInBits();
-    if (algorithm.RequiresReferencePoints) {
+    if (IsCustomFormula(algorithm.Algorithm) && m_Formula && m_Formula->Reference) {
+        facts.FormulaPerturbation = true;
+        facts.ReferencePlan.Requested = RefOrbitBackend::ST;
+        facts.ReferencePlan.Backend = RefOrbitBackend::ST;
+        facts.ReferencePlan.RequestedBits = GetReferencePrecisionOverride();
+    } else if (algorithm.RequiresReferencePoints) {
         facts.ReferencePlan = m_RefOrbit.GetBackendDecision();
         IterateRenderAlgs([&](auto index) {
             constexpr auto candidate = std::get<index.value>(RenderAlgorithmsTuple);
@@ -3830,8 +3884,9 @@ Fractal::FormatRenderDetails(const PresentedViewState &view,
     s = setupSS(reducedPrecZF);
     const auto zoomFactorStr = std::string(s.begin(), s.end());
 
-    const std::string reference = settingsOnly      ? facts.ReferencePlan.PlannedName()
-                                  : facts.Reference ? facts.Reference->GeneratorName()
+    const std::string reference = facts.FormulaPerturbation ? "Custom MPIR (single-threaded)"
+                                  : settingsOnly            ? facts.ReferencePlan.PlannedName()
+                                  : facts.Reference         ? facts.Reference->GeneratorName()
                                   : facts.Algorithm.RequiresReferencePoints ? "Unavailable"
                                                                             : "Not used";
     shortStr = includeClipboardNotice ? "This text is copied to clipboard.\r\n" : "";
@@ -3844,6 +3899,11 @@ Fractal::FormatRenderDetails(const PresentedViewState &view,
                     settingsOnly ? " (fresh estimate)" : "",
                     reference,
                     FractalShark::RefOrbitBackendPolicy::DisplayName(facts.ReferencePlan.Requested));
+    if (IsCustomFormula(facts.Algorithm.Algorithm)) {
+        shortStr +=
+            facts.FormulaPerturbation ? "Formula mode = Perturbation\r\n" : "Formula mode = Direct\r\n";
+        shortStr += facts.FormulaDetails;
+    }
     if (facts.Recolored)
         shortStr += "Recolored from retained iterations\r\n";
     if (facts.Progressive)

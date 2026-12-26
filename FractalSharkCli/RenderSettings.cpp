@@ -39,6 +39,7 @@ BuildRenderRequest(const CliArgs &args,
         return 2;
     }
     req.FormulaFile = args.FormulaFile;
+    req.FormulaPerturbation = args.FormulaMode == "perturbation";
     req.Algorithm = *parsedAlg;
     req.Iterations = args.Iterations;
     req.Antialiasing = args.Antialiasing;

@@ -177,7 +177,13 @@ Kernel::Entry(bool wide) const
 
 template <typename IterType, class T>
 uint32_t
-GPURenderer::RenderFormula(const Formula::Kernel &kernel, T cx, T cy, T dx, T dy, IterType limit)
+GPURenderer::RenderFormula(const Formula::Kernel &kernel,
+                           T cx,
+                           T cy,
+                           T dx,
+                           T dy,
+                           IterType limit,
+                           const GPUPerturbResults<IterType, T, PerturbExtras::Disable> *reference)
 {
     if (!MemoryInitialized() || kernel.UsesDouble() != std::is_same_v<T, double> ||
         sizeof(IterType) != m_IterTypeSize)
@@ -186,22 +192,86 @@ GPURenderer::RenderFormula(const Formula::Kernel &kernel, T cx, T cy, T dx, T dy
     // ConvertLocToIndex, and include any supersampling in the logical extents.
     uint32_t pitch = w_block * NB_THREADS_W;
     std::vector<void *> args{&OutputIterMatrix, &m_Width, &m_Height, &pitch, &cx, &cy, &dx, &dy, &limit};
-    return cudaLaunchKernel(kernel.Entry(sizeof(IterType) == sizeof(uint64_t)),
-                            dim3(w_block, h_block),
-                            dim3(NB_THREADS_W, NB_THREADS_H),
-                            args.data(),
-                            0,
-                            m_ComputeStream);
+    const GPUReferenceIter<T, PerturbExtras::Disable> *base{}, *last{};
+    T refX{}, refY{};
+    uint32_t *failure = nullptr;
+    if (reference) {
+        auto *device = m_PerturbResults.GetPtr1<IterType, T, PerturbExtras::Disable>();
+        if (!device || !reference->GetUncompressedSize())
+            return cudaErrorInvalidValue;
+        base = device->GetFullOrbit();
+        last = base + (reference->GetUncompressedSize() - 1);
+        refX = reference->GetOrbitXLow();
+        refY = reference->GetOrbitYLow();
+        args.insert(args.end(), {&base, &last, &refX, &refY, &failure});
+        // Only a short, stateful orbit needs a device-to-host error flag.
+        if (!kernel.Rebasable && limit >= reference->GetUncompressedSize()) {
+            auto result = cudaMallocAsync(&failure, sizeof(*failure), m_ComputeStream);
+            if (result != cudaSuccess)
+                return result;
+            result = cudaMemsetAsync(failure, 0, sizeof(*failure), m_ComputeStream);
+            if (result != cudaSuccess) {
+                cudaFreeAsync(failure, m_ComputeStream);
+                return result;
+            }
+        }
+    }
+    auto status = cudaLaunchKernel(kernel.Entry(sizeof(IterType) == sizeof(uint64_t)),
+                                   dim3(w_block, h_block),
+                                   dim3(NB_THREADS_W, NB_THREADS_H),
+                                   args.data(),
+                                   0,
+                                   m_ComputeStream);
+    if (failure) {
+        uint32_t exhausted{};
+        if (status == cudaSuccess)
+            status = cudaMemcpyAsync(
+                &exhausted, failure, sizeof(exhausted), cudaMemcpyDeviceToHost, m_ComputeStream);
+        const auto released = cudaFreeAsync(failure, m_ComputeStream);
+        const auto completed = cudaStreamSynchronize(m_ComputeStream);
+        if (status == cudaSuccess)
+            status = released;
+        if (status == cudaSuccess)
+            status = completed;
+        if (status == cudaSuccess && exhausted)
+            throw FractalSharkSeriousException("Reference ended before pixel convergence. Cannot rebase "
+                                               "a time-dependent or stateful recurrence.");
+    }
+    return status;
 }
 
 template uint32_t GPURenderer::RenderFormula(
-    const Formula::Kernel &, float, float, float, float, uint32_t);
+    const Formula::Kernel &,
+    float,
+    float,
+    float,
+    float,
+    uint32_t,
+    const GPUPerturbResults<uint32_t, float, PerturbExtras::Disable> *);
 template uint32_t GPURenderer::RenderFormula(
-    const Formula::Kernel &, double, double, double, double, uint32_t);
+    const Formula::Kernel &,
+    double,
+    double,
+    double,
+    double,
+    uint32_t,
+    const GPUPerturbResults<uint32_t, double, PerturbExtras::Disable> *);
 template uint32_t GPURenderer::RenderFormula(
-    const Formula::Kernel &, float, float, float, float, uint64_t);
+    const Formula::Kernel &,
+    float,
+    float,
+    float,
+    float,
+    uint64_t,
+    const GPUPerturbResults<uint64_t, float, PerturbExtras::Disable> *);
 template uint32_t GPURenderer::RenderFormula(
-    const Formula::Kernel &, double, double, double, double, uint64_t);
+    const Formula::Kernel &,
+    double,
+    double,
+    double,
+    double,
+    uint64_t,
+    const GPUPerturbResults<uint64_t, double, PerturbExtras::Disable> *);
 
 GPURenderer::GPURenderer() { ClearLocals(); }
 
@@ -517,7 +587,8 @@ template uint32_t GPURenderer::InitializeMemory<uint64_t>(
 
 template <typename IterType, class T1, class SubType, PerturbExtras PExtras, class T2>
 uint32_t
-GPURenderer::InitializePerturb(size_t generation1,
+GPURenderer::InitializePerturb(bool custom,
+                               size_t generation1,
                                const GPUPerturbResults<IterType, T1, PExtras> *first,
                                size_t generation2,
                                const GPUPerturbResults<IterType, T2, PExtras> *second,
@@ -528,7 +599,8 @@ GPURenderer::InitializePerturb(size_t generation1,
 
     // Each renderer owns one upload. The host assigns a new ID whenever
     // rows change, even if the underlying orbit has never moved.
-    if (generation1 == m_PerturbResults.GetHostGenerationNumber1() &&
+    if (custom == m_CustomUpload && m_UploadCounterBytes == sizeof(IterType) &&
+        generation1 == m_PerturbResults.GetHostGenerationNumber1() &&
         generation2 == m_PerturbResults.GetHostGenerationNumber2() &&
         (!table || generation1 == m_PerturbResults.GetHostLaGenerationNumber1()))
         return cudaSuccess;
@@ -570,6 +642,8 @@ GPURenderer::InitializePerturb(size_t generation1,
         if (const auto error = copies.Finish(cudaSuccess))
             return error;
 
+        m_CustomUpload = custom;
+        m_UploadCounterBytes = sizeof(IterType);
         m_PerturbResults.SetPtr1(generation1, std::move(orbit1));
         if (orbit2)
             m_PerturbResults.SetPtr2(generation2, std::move(orbit2));
@@ -585,7 +659,8 @@ GPURenderer::InitializePerturb(size_t generation1,
 
 #define DefineInitializePerturb(IterType, T1, SubType, PExtras, T2)                                     \
     template uint32_t GPURenderer::InitializePerturb<IterType, T1, SubType, PExtras, T2>(               \
-        size_t GenerationNumber1,                                                                       \
+        bool custom,                                                                                    \
+        size_t generation1,                                                                             \
         const GPUPerturbResults<IterType, T1, PExtras> *Perturb1,                                       \
         size_t GenerationNumber2,                                                                       \
         const GPUPerturbResults<IterType, T2, PExtras> *Perturb2,                                       \

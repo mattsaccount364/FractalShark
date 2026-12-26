@@ -21,6 +21,7 @@ struct CalcContext;
 
 } // namespace FractalShark
 #include "CudaDblflt.h"
+#include "CustomFormulaMpir.h"
 #include "FeatureFinderMode.h"
 #include "HDRFloat.h"
 #include "HighPrecision.h"
@@ -520,6 +521,7 @@ private:
 
     // Member Variables
     RefOrbitCalc m_RefOrbit;
+    Formula::MpirRefOrbitCalc m_FormulaRefOrbit;
     // Worker-owned display state. The Mandelbrot view and iteration storage
     // remain untouched during orbit navigation, including client resizes.
     std::optional<FractalShark::ReferenceOrbitView> m_OrbitView;

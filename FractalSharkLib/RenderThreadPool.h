@@ -117,6 +117,8 @@ struct RenderFacts {
     RenderAlgorithm Algorithm;
     IterTypeEnum IterType{};
     bool AutoPixels{};
+    bool FormulaPerturbation{};
+    std::string FormulaDetails;
     FractalShark::RefOrbitDecision ReferencePlan;
     std::optional<RefOrbitDetails> Reference;
     std::optional<LAParameters> Table;

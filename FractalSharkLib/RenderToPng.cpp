@@ -98,8 +98,11 @@ RenderToPng(const RenderRequest &req,
     if (IsCustomFormula(req.Algorithm.Algorithm)) {
         if (req.FormulaFile.empty() || fractal.GpuBypassed())
             return fail("Custom rendering requires a formula file and an active NVIDIA GPU", 2);
-        fractal.InstallFormula(Formula::Compile(Formula::ReadFileText(req.FormulaFile),
-                                                req.Algorithm == RenderAlgorithmEnum::Gpu1x64Custom));
+        Formula::Editor draft;
+        draft.Load(Formula::ReadFileText(req.FormulaFile));
+        draft.UseDouble = req.Algorithm == RenderAlgorithmEnum::Gpu1x64Custom;
+        draft.Perturbation = req.FormulaPerturbation;
+        fractal.InstallFormula(Formula::Compile(draft));
     } else if (!fractal.SetRenderAlgorithm(req.Algorithm)) {
         std::ostringstream message;
         message << "RenderToPng: SetRenderAlgorithm failed for "

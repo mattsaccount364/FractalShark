@@ -883,8 +883,64 @@ range and finer coordinate spacing. Both modes use round-to-nearest
 arithmetic. Transcendental functions are approximations. Double-precision
 trigonometric reduction is limited to arguments of magnitude at most
 \(2^{48}\) radians. Boundary pixels can differ from built-in algorithms.
-Custom formulas use direct iteration, so deep zooms eventually map
-adjacent pixels to the same coordinate.
+In direct mode, deep zooms eventually map adjacent pixels to the same
+coordinate. For a recurrence with a known perturbation equation, select
+\emph{Perturbation} to edit a reference and a delta. Switching modes
+preserves the three drafts. Selecting an example or loading a file replaces
+them. An unsectioned file or an example without a pair selects direct mode.
+
+\paragraph{Handwritten perturbation.}
+For the cubic recurrence, write a single file with the following sections.
+\begin{lstlisting}
+[direct]
+z = z^3 + c
+|z| < 4
+
+[reference]
+z = z^3 + c
+
+[delta]
+dz = dz*(3*ref^2 + dz*(3*ref + dz)) + dc
+|z| < 4
+\end{lstlisting}
+Let \(C\) denote the reference coordinate and \(Z_n\) its orbit after
+\(n\) steps. Write \(c=C+\delta c\) and \(z_n=Z_n+\delta z_n\).
+Expanding the cube and canceling the shared term \(Z_n^3\) gives
+the delta recurrence above. The GPU can thus start from small offsets
+even when FP64 would round \(c\) and \(C\) to the same value.
+The compiler checks syntax and types. The author must ensure that the
+three equations agree, including the initial values and any branch changes.
+
+The reference uses \code{c} or \code{pixel} for \(C\). One CPU thread
+evaluates it in MPIR using the viewport precision or the reference precision
+override. Use decimal constants, arithmetic, integer powers, square roots,
+conjugation, component extraction, folds and conditionals. A final comparison
+is optional and stops reference generation when false. Without it the orbit
+runs to the requested length or the selected sample format's range limit.
+
+The delta uses \code{refc} for \(C\), \code{dc} for \(\delta c\), and
+\code{ref} and \code{refnext} for \(Z_n\) and \(Z_{n+1}\).
+Initialize \code{dz} before the colon if needed. It defaults to zero.
+For a Julia set starting at the pixel, use \code{z = pixel:} in the
+reference and \code{dz = dc:} in the delta. During the step, \code{z}
+holds the reconstructed pixel at entry. The final comparison sees
+\code{refnext + dz} after the update. Use \code{diffabs(a,d)} for
+the componentwise change in absolute value, including sign crossings.
+The Barnsley example compares the reference and pixel separately.
+
+The most recent compatible reference stays available while its point is
+inside the view. A miss starts at the viewport center. Increasing the
+iteration limit extends an unfinished sequence from its MPIR state.
+Both auto-save settings use temporary file-backed storage for custom
+samples. Disabling auto-save uses RAM. Clear All releases the cache.
+Render details identify the reference point, precision and reuse status.
+
+A pixel may restart at the first reference sample with an adjusted
+delta when that reduces its magnitude or when the sequence runs out.
+Updates that depend on the iteration number or carry additional mutable
+state disable this restart. If a pixel still needs another sample, the
+render then fails. FP32 and FP64 also limit the smallest usable pixel
+spacing. Select FP64 or reduce the zoom when the spacing underflows.
 
 \subsubsection{Recalculation Commands}
 \label{subsec:recalculation-commands}
@@ -1282,6 +1338,9 @@ API names differ from the descriptive labels in the graphical menu.
 \begin{lstlisting}
 FractalSharkCli --builtin-view 0 --render-algorithm Gpu1x64Custom --formula julia.txt --out julia.png
 \end{lstlisting}
+  \item[\code{-{}-formula-mode direct|perturbation}]
+    Choose a mode for \code{-{}-formula}. Direct is the default.
+    Perturbation requires both the reference and delta sections in the file.
   \item[\code{-{}-iterations N}]
     Override the iteration count.  If omitted, the view source's
     default is used.

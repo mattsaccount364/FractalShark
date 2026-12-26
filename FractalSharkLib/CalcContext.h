@@ -5,6 +5,7 @@
 namespace FractalShark {
 
 struct ItersMemoryContainer;
+struct OrbitProgressSink;
 class PointZoomBBConverter;
 
 // Per-call context for CalcFractal, bundling mutable state that
@@ -22,6 +23,7 @@ struct CalcContext {
     bool Export = false;
     bool Failed = false;
     std::optional<size_t> OrbitGeneration{};
+    const OrbitProgressSink *Progress{};
 };
 
 } // namespace FractalShark

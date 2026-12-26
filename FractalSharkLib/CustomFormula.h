@@ -13,6 +13,7 @@ namespace FractalShark::Formula {
 // come from our editor. Only the renderer can introduce a loop or a memory access.
 inline constexpr size_t MaxSourceBytes = 16384;
 
+enum class Section { Direct, Reference, Delta };
 enum class Type { Real, ComplexNumber, Predicate };
 
 struct Expression {
@@ -23,6 +24,8 @@ struct Expression {
     double Literal{};
     size_t Slot{};
     size_t Depth{1};
+    // Retain the original decimal for the high-precision reference.
+    std::string Decimal{};
 };
 
 struct Statement {
@@ -35,7 +38,9 @@ struct Statement {
 };
 
 struct Program {
-    std::vector<Type> Slots{Type::ComplexNumber}; // Slot zero is always z.
+    std::vector<Type> Slots{Type::ComplexNumber}; // Slot zero is z or dz.
+    Section Context{Section::Direct};
+    bool Rebasable{true};
     std::vector<Statement> Init;
     std::vector<Statement> Step;
     Expression Continue;
@@ -44,12 +49,19 @@ struct Program {
 struct Example {
     std::string_view Name;
     std::string_view Body;
+    std::string_view Delta{};
 };
 
 std::span<const Example> Examples();
 std::string ExampleText(size_t index);
 std::string ReadFileText(const std::filesystem::path &path);
 Program Parse(std::string_view source);
+Program Parse(std::string_view source, Section context);
+
+struct ReferenceProgram {
+    std::string Source;
+    Program Code;
+};
 template <typename T> std::string GeneratePtx(const Program &program);
 
 // The application owns one loaded library for both iteration widths. The
@@ -65,6 +77,8 @@ public:
     ~Kernel();
     Kernel(const Kernel &) = delete;
     Kernel &operator=(const Kernel &) = delete;
+    std::unique_ptr<ReferenceProgram> Reference;
+    bool Rebasable{};
     const void *Entry(bool wide) const;
 
 private:
@@ -78,9 +92,16 @@ std::unique_ptr<Kernel> Compile(std::string_view source, bool useDouble);
 // The UI keeps the last accepted draft and its reload path independently of
 // the worker-owned CUDA library.
 struct Editor {
-    std::string Source = ExampleText(0);
+    Editor();
+    void Load(std::string_view text);
+    void SelectExample(size_t index);
+    std::string Source;
+    std::string Reference;
+    std::string Delta;
+    bool Perturbation{};
     std::filesystem::path Path;
     bool UseDouble{};
 };
 
+std::unique_ptr<Kernel> Compile(const Editor &editor);
 } // namespace FractalShark::Formula

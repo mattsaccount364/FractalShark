@@ -1,5 +1,7 @@
+#include "AbortMonitor.h"
 #include "ConsoleLog.h"
 #include "CustomFormula.h"
+#include "CustomFormulaMpir.h"
 #include "Environment.h"
 #include "Exceptions.h"
 #include "MenuState.h"
@@ -88,6 +90,153 @@ TEST(CustomFormula_Language)
     ASSERT_THROWS(Formula::Parse(std::string(100, '-') + "c"), FractalSharkSeriousException);
 }
 
+TEST(CustomFormula_Sections)
+{
+    Formula::Editor draft;
+    const auto source = draft.Source;
+    draft.Perturbation = true;
+    ASSERT_FALSE(draft.Reference.empty());
+    ASSERT_FALSE(draft.Delta.empty());
+    draft.Perturbation = false;
+    ASSERT_EQ(draft.Source, source);
+    draft.Perturbation = true;
+    draft.Load("; file\r\n[direct]\r\nz^3+c\r\n[reference]\r\nz^3+c\r\n[delta]\r\ndz=dc");
+    ASSERT_TRUE(draft.Perturbation);
+    ASSERT_EQ(draft.Delta, "dz=dc");
+    for (auto invalid : {"[delta]\ndz=0",
+                         "[direct]\nz\n[reference]\nz",
+                         "[direct]\nz\n[direct]\nz",
+                         "[bogus]",
+                         "z\n[direct]\nz"})
+        ASSERT_THROWS(draft.Load(invalid), FractalSharkSeriousException);
+    ASSERT_EQ(draft.Delta, "dz=dc");
+    draft.Load("z*z+c");
+    ASSERT_FALSE(draft.Perturbation);
+    ASSERT_TRUE(draft.Reference.empty() && draft.Delta.empty());
+    draft.Perturbation = true;
+    ASSERT_THROWS(Formula::Compile(draft), FractalSharkSeriousException);
+    for (auto invalid :
+         {"ref=dz", "refnext=dz", "z=0", "dc=0", "dz=c", "dz=refnext:\ndz=dc", "dz=real()"})
+        ASSERT_THROWS(Formula::Parse(invalid, Formula::Section::Delta), FractalSharkSeriousException);
+    for (auto invalid : {"sin(real(z))", "z^2.5", "pow(real(z),c)", "z=dc", "z=diffabs(z,z)"})
+        ASSERT_THROWS(Formula::Parse(invalid, Formula::Section::Reference),
+                      FractalSharkSeriousException);
+    ASSERT_FALSE(Formula::Parse("t=0:\nt=t+1\ndz=dz+t", Formula::Section::Delta).Rebasable);
+    ASSERT_FALSE(Formula::Parse("z=z+n", Formula::Section::Reference).Rebasable);
+    ASSERT_TRUE(Formula::Parse("dz=dz+dc\nn<3", Formula::Section::Delta).Rebasable);
+    size_t paired = 0;
+    for (size_t index = 0; index < Formula::Examples().size(); ++index) {
+        draft.SelectExample(index);
+        if (draft.Delta.empty())
+            continue;
+        ++paired;
+        ASSERT_TRUE(Formula::Parse(draft.Reference, Formula::Section::Reference).Rebasable);
+        auto program = Formula::Parse(draft.Delta, Formula::Section::Delta);
+        ASSERT_TRUE(program.Rebasable);
+        ASSERT_TRUE(Formula::GeneratePtx<float>(program).contains("ld.global.v2.f32"));
+        ASSERT_TRUE(Formula::GeneratePtx<double>(program).contains("ld.global.v2.f64"));
+    }
+    ASSERT_EQ(paired, 8u);
+}
+
+TEST(CustomFormula_Mpir)
+{
+    MPIRPrecision precision(512);
+    const PointZoomBBConverter view{
+        HighPrecision{0}, HighPrecision{0}, HighPrecision{1}, PointZoomBBConverter::TestMode::Enabled};
+    Formula::MpirRefOrbitCalc calc(UINT64_MAX);
+    auto evaluate = [&](std::string source) {
+        Formula::ReferenceProgram program{source, Formula::Parse(source, Formula::Section::Reference)};
+        Formula::OrbitRequest request{program, view, 1, 256, AddPointOptions::DontSave, nullptr};
+        return calc.GetAndCreateUsefulPerturbationResults<double>(request)->Samples[1];
+    };
+    ASSERT_NEAR(evaluate("(1.00000000000000000000000001-1)*1e26").x, 1.0, 1e-13);
+    ASSERT_NEAR(evaluate("1e400*1e-400").x, 1.0, 1e-14);
+    auto root = evaluate("sqrt((-3,-4))");
+    ASSERT_NEAR(root.x, 1.0, 1e-14);
+    ASSERT_NEAR(root.y, -2.0, 1e-14);
+    auto inverse = evaluate("conj((2,1))^-1");
+    ASSERT_NEAR(inverse.x, 0.4, 1e-14);
+    ASSERT_NEAR(inverse.y, 0.2, 1e-14);
+    auto fold = evaluate("z=(-1,-2):\nz=abs(z)^2 + flip(3)");
+    ASSERT_EQ(fold.x, -3.0);
+    ASSERT_EQ(fold.y, 7.0);
+    // Neither the false branch nor the short-circuited terms may evaluate 1/0.
+    auto value = evaluate("if (n<0 && 1/0<1)\nz=1/0\nelseif (n==0 || 1/0<1)\nif "
+                          "(|z|==0)\nz=(3,4)\nendif\nelse\nz=sqrt(-1)\nendif");
+    ASSERT_EQ(value.x, 3.0);
+    ASSERT_EQ(value.y, 4.0);
+    ASSERT_THROWS(evaluate("z=1/z"), FractalSharkSeriousException);
+    ASSERT_THROWS(evaluate("sqrt(-1)"), FractalSharkSeriousException);
+}
+
+TEST(CustomFormula_Cache)
+{
+    RenderTests::ScopedDirectory directory("CustomFormula_Cache");
+    MPIRPrecision precision(512);
+    const PointZoomBBConverter view{HighPrecision{-1},
+                                    HighPrecision{-1},
+                                    HighPrecision{1},
+                                    HighPrecision{1},
+                                    PointZoomBBConverter::TestMode::Enabled};
+    const auto edge = view.Panned(HighPrecision{1}, HighPrecision{0});
+    const auto outside = view.Panned(HighPrecision{2}, HighPrecision{0});
+    Formula::MpirRefOrbitCalc calc(UINT64_MAX);
+    std::string source = "t=0:\nt=t+1\nz=z+t+n";
+    Formula::ReferenceProgram program{source, Formula::Parse(source, Formula::Section::Reference)};
+    Formula::OrbitRequest request{program, view, 4, 256, AddPointOptions::EnableWithSave, nullptr};
+    const auto *orbit = calc.GetAndCreateUsefulPerturbationResults<float>(request);
+    auto generation = orbit->Generation;
+    ASSERT_TRUE(calc.GetSomeDetails().contains("temporary mapped file"));
+    ASSERT_EQ(orbit->Samples.size(), 5u);
+    ASSERT_EQ(orbit->Samples[4].x, 16.0f);
+    ASSERT_FALSE(calc.GetUsefulPerturbationResults<double>(request));
+    Formula::OrbitRequest moved{program, edge, 2, 256, request.Storage, nullptr};
+    ASSERT_EQ(calc.GetAndCreateUsefulPerturbationResults<float>(moved)->Generation, generation);
+    ASSERT_TRUE(calc.GetSomeDetails().contains("reused"));
+    moved.Limit = 7;
+    {
+        AbortMonitor abort(false);
+        abort.SetStopCalculating(true);
+        ASSERT_FALSE(calc.GetAndCreateUsefulPerturbationResults<float>(moved));
+        ASSERT_EQ(calc.GetUsefulPerturbationResults<float>(request)->Generation, generation);
+        abort.ResetStopCalculating();
+    }
+    orbit = calc.GetAndCreateUsefulPerturbationResults<float>(moved);
+    ASSERT_TRUE(orbit->Generation > generation);
+    ASSERT_EQ(orbit->Samples[7].x, 49.0f);
+    ASSERT_EQ(orbit->X, HighPrecision{0});
+    ASSERT_TRUE(calc.GetSomeDetails().contains("extended"));
+    // Cross a mapping growth boundary. The old prefix is still intact.
+    moved.Limit = 1u << 17;
+    orbit = calc.GetAndCreateUsefulPerturbationResults<float>(moved);
+    ASSERT_EQ(orbit->Samples[4].x, 16.0f);
+    ASSERT_EQ(orbit->Samples.back().x, static_cast<float>(moved.Limit * moved.Limit));
+    Formula::OrbitRequest miss{program, outside, 1, 256, request.Storage, nullptr};
+    ASSERT_FALSE(calc.GetUsefulPerturbationResults<float>(miss));
+    request.OverrideBits = 320;
+    ASSERT_FALSE(calc.GetUsefulPerturbationResults<float>(request));
+    request.Storage = AddPointOptions::DontSave;
+    generation = calc.GetAndCreateUsefulPerturbationResults<float>(request)->Generation;
+    ASSERT_TRUE(calc.GetSomeDetails().contains("RAM"));
+    calc.ClearPerturbationResults();
+    ASSERT_TRUE(calc.GetSomeDetails().empty());
+    ASSERT_TRUE(calc.GetAndCreateUsefulPerturbationResults<float>(request)->Generation > generation);
+    // A failed extension leaves the last complete prefix and checkpoint intact.
+    source = "z=z+1/(5-n)";
+    program = {source, Formula::Parse(source, Formula::Section::Reference)};
+    ASSERT_FALSE(calc.GetUsefulPerturbationResults<float>(request));
+    generation = calc.GetAndCreateUsefulPerturbationResults<float>(request)->Generation;
+    request.Limit = 6;
+    ASSERT_THROWS(calc.GetAndCreateUsefulPerturbationResults<float>(request),
+                  FractalSharkSeriousException);
+    request.Limit = 4;
+    ASSERT_EQ(calc.GetAndCreateUsefulPerturbationResults<float>(request)->Generation, generation);
+    request.Limit = 5;
+    ASSERT_NEAR(
+        calc.GetAndCreateUsefulPerturbationResults<float>(request)->Samples[5].x, 137.0 / 60, 1e-6);
+}
+
 namespace RenderTests {
 namespace {
 // An exactly representable square view makes the reference independent of
@@ -126,9 +275,15 @@ CheckFormula(bool wide, IterTypeEnum bits, const std::string &name)
     f.SetNumIterations<uint64_t>(cap);
     f.SetResultsAutosave(AddPointOptions::DontSave);
     int frame = 0;
-    const auto render = [&](std::string_view source, auto check) {
+    const auto render = [&](const auto &source, auto check) {
         f.GetRenderPool()->Drain();
-        f.InstallFormula(Formula::Compile(source, wide));
+        if constexpr (std::is_same_v<std::decay_t<decltype(source)>, RenderAlgorithmEnum>) {
+            ASSERT_TRUE(f.SetRenderAlgorithm(GetRenderAlgorithmTupleEntry(source)));
+            f.ForceRecalc();
+        } else if constexpr (std::is_same_v<std::decay_t<decltype(source)>, Formula::Editor>)
+            f.InstallFormula(Formula::Compile(source));
+        else
+            f.InstallFormula(Formula::Compile(source, wide));
         f.CalcFractal(true);
         check(f.GetCurIters());
         const auto file = std::to_wstring(++frame) + L".png";
@@ -174,6 +329,103 @@ CheckFormula(bool wide, IterTypeEnum bits, const std::string &name)
     render("z = (floor(1.2)+ceil(0.1)+round(2.6),clamp(4,1,2))\nreal(z)==5 && imag(z)==2 && n<3", count);
     render("z = (1+1e-12)-1\nreal(z)>0 && n<3",
            [&](const auto &pixels) { ASSERT_EQ(pixels.GetItersArrayValSlow(0, 0), wide ? 4u : 1u); });
+    // Compare paired presets on a short dyadic grid before roundoff can
+    // dominate trajectories. All four precision/counter combinations use it.
+    f.SetNumIterations<uint64_t>(5);
+    Formula::Editor draft;
+    draft.UseDouble = wide;
+    // Both calculators can issue generation one. Exercise the same renderer
+    // with a zero Mandelbrot reference and a constant nonzero custom orbit.
+    f.SetPerturbationAlg(RefOrbitCalc::PerturbationAlg::ST);
+    const auto builtin =
+        wide ? RenderAlgorithmEnum::Gpu1x64PerturbedLAv2PO : RenderAlgorithmEnum::Gpu1x32PerturbedLAv2PO;
+    const auto checkCenter = [](const auto &pixels) {
+        ASSERT_EQ(pixels.GetItersArrayValSlow(side / 2, side / 2 - 1), 5u);
+    };
+    render(builtin, checkCenter);
+    draft.Perturbation = true;
+    draft.Reference = "z=1:\nz=1";
+    draft.Delta = "dz=0\nreal(z)<1";
+    render(draft, [](const auto &pixels) { ASSERT_EQ(pixels.GetItersArrayValSlow(0, 0), 1u); });
+    render(builtin, checkCenter);
+    for (size_t i = 0; i < Formula::Examples().size(); ++i) {
+        draft.SelectExample(i);
+        if (draft.Delta.empty())
+            continue;
+        std::vector<uint64_t> expected;
+        draft.Perturbation = false;
+        render(draft, [&](const auto &pixels) {
+            for (size_t y = 0; y < side; ++y)
+                for (size_t x = 0; x < side; ++x)
+                    expected.push_back(pixels.GetItersArrayValSlow(x, y));
+        });
+        draft.Perturbation = true;
+        render(draft, [&](const auto &pixels) {
+            size_t differences = 0;
+            for (size_t y = 0; y < side; ++y)
+                for (size_t x = 0; x < side; ++x)
+                    differences += pixels.GetItersArrayValSlow(x, y) != expected[y * side + x];
+            // Allow single-precision boundary pixels.
+            ASSERT_TRUE(differences <= 2);
+        });
+    }
+    // One reference step, repeated rebases, and a nonzero initial orbit.
+    draft.Perturbation = true;
+    draft.Reference = "z=1:\nz=z+1\nreal(z)<2";
+    draft.Delta = "dz=0:\ndz=dz\nreal(z)<5";
+    render(draft, count);
+    draft.Delta = "t=0:\nt=t+1\ndz=dz+t\nn<4";
+    f.InstallFormula(Formula::Compile(draft));
+    ASSERT_THROWS(f.CalcFractal(true), FractalSharkSeriousException);
+    // A short orbit with state is fine when the first pixel test terminates.
+    draft.Delta = "t=0:\nt=t+1\ndz=dz+t\nn<0";
+    render(draft, [](const auto &pixels) { ASSERT_EQ(pixels.GetItersArrayValSlow(0, 0), 1u); });
+
+    std::string summary, details;
+    f.GetRenderDetails(summary, details, false);
+    ASSERT_TRUE(summary.contains("Custom reference = reused"));
+    f.ClearPerturbationResults(RefOrbitCalc::PerturbationResultType::All);
+    render(draft, [](const auto &pixels) { ASSERT_EQ(pixels.GetItersArrayValSlow(0, 0), 1u); });
+    f.GetRenderDetails(summary, details, false);
+    ASSERT_TRUE(summary.contains("Custom reference = generated"));
+
+    // Below binary64 pixel spacing around -2, use an independent MPIR
+    // recurrence. A radius-16 test permits the tiny delta to grow before
+    // comparing the reconstructed pixel, avoiding equality at radius two.
+    f.SetNumIterations<uint64_t>(60);
+    HighPrecision radius{1};
+    mpf_div_2exp(radius.backend(), radius.backend(), 72);
+    f.SetOfflineView(PointZoomBBConverter{HighPrecision{-2} - radius,
+                                          -radius,
+                                          HighPrecision{-2} + radius,
+                                          radius,
+                                          PointZoomBBConverter::TestMode::Enabled});
+    draft.Reference = "z^2+c";
+    draft.Delta = "dz=dz*(2*ref+dz)+dc\n|z|<=256";
+    render(draft, [&](const auto &pixels) {
+        const auto &view = f.GetPtz();
+        for (size_t x = 0; x < side; ++x) {
+            auto c = view.GetMinX() + view.GetDeltaX(side, 1) * HighPrecision{x};
+            HighPrecision z{0};
+            uint64_t steps = 0;
+            while (steps < 60 && z * z <= HighPrecision{256}) {
+                z = z * z + c;
+                ++steps;
+            }
+            ASSERT_EQ(pixels.GetItersArrayValSlow(x, side / 2 - 1), steps);
+        }
+    });
+    // A selected native format cannot represent every viewport. Reject it
+    // before starting the reference, and leave the last rendered counts intact.
+    const auto retained = f.GetCurIters().GetItersArrayValSlow(0, 0);
+    HighPrecision tiny{1};
+    mpf_div_2exp(tiny.backend(), tiny.backend(), wide ? 1100 : 160);
+    f.SetOfflineView(
+        PointZoomBBConverter{-tiny, -tiny, tiny, tiny, PointZoomBBConverter::TestMode::Enabled});
+    ASSERT_THROWS(f.CalcFractal(true), FractalSharkSeriousException);
+    ASSERT_EQ(f.GetCurIters().GetItersArrayValSlow(0, 0), retained);
+    f.View(0, false);
+    f.SetNumIterations<uint64_t>(cap);
     f.ResetDimensions(19, 13, 2);
     for (size_t i = 1; i < Formula::Examples().size(); ++i)
         render(Formula::ExampleText(i), [&](const auto &pixels) {
@@ -193,6 +445,14 @@ CheckFormula(bool wide, IterTypeEnum bits, const std::string &name)
                 ASSERT_TRUE(settled && stillMoving);
             }
         });
+    // A reference arithmetic error is recoverable at the worker boundary.
+    // It must neither replace the last frame nor stop the next queued edit.
+    const auto previous = f.GetCurIters().GetItersArrayValSlow(0, 0);
+    draft.Reference = "z=1/z";
+    draft.Delta = "dz=dc";
+    f.EnqueueFormula(Formula::Compile(draft)).Wait();
+    f.GetRenderPool()->Drain();
+    ASSERT_EQ(f.GetCurIters().GetItersArrayValSlow(0, 0), previous);
     f.EnqueueFormula(Formula::Compile("z=c\nn < 2", wide)).Wait();
     f.GetRenderPool()->Drain();
     ASSERT_EQ(f.GetCurIters().GetItersArrayValSlow(0, 0), 3u);

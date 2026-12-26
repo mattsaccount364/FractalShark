@@ -178,14 +178,4 @@ Session<P>::Advance(uint64_t count)
                                     .count();
     return s.State.OutputIterCount == count;
 }
-
-template <class P>
-void
-Session<P>::InvokeRenderChunk(uint64_t count)
-requires(!P::EnableNewtonRaphson)
-{
-    const bool complete = Advance(count);
-    if (!complete && m_Storage->State.PeriodicityStatus == PeriodicityResult::Continue)
-        throw FractalShark::FractalSharkSeriousException("Column render failed to advance");
-}
 } // namespace HpShark::DirectConvolution

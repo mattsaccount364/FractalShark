@@ -23,7 +23,6 @@ target_sources(FractalSharkGpuLib PRIVATE
     GpuSaveEncoder.h
     PngHuffman.cuh
     CustomFormulaPtx.cpp
-    Main.cpp
 )
 
 # The unoptimized CUB lookahead scan overflows the device stack on SM 120.

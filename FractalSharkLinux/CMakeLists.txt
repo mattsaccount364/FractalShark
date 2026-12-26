@@ -148,20 +148,13 @@ target_include_directories(FractalShark PRIVATE
 find_package(X11 REQUIRED)
 find_package(OpenGL REQUIRED COMPONENTS OpenGL GLX)
 
-find_library(FRACTALSHARK_LINUX_XEXT_LIBRARY NAMES Xext libXext.so.6 REQUIRED)
-
-if(NOT OPENGL_glx_LIBRARY)
-    message(FATAL_ERROR "FractalShark requires GLX.")
-endif()
-
 target_link_libraries(FractalShark PRIVATE
     FractalSharkLib
     FractalSharkGpuLib
     FractalSharkPlatform
     X11::X11
-    ${FRACTALSHARK_LINUX_XEXT_LIBRARY}
     OpenGL::GL
-    ${OPENGL_glx_LIBRARY}
+    OpenGL::GLX
 )
 
 # ImGui itself emits some warnings under -Wpedantic; keep the rest of the tree

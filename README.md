@@ -256,7 +256,7 @@ For Linux:
 Linux is a fully supported platform and uses the same renderer and portable command implementation as Windows.
 
 1. Use an x86_64 Ubuntu or Ubuntu-compatible environment.
-2. Install Git LFS, CMake 3.20 or newer, Clang, a GCC/G++ CUDA host compiler, `make`, `binutils` (for `objcopy`), the NVIDIA CUDA Toolkit, `libgmp-dev`, `libgl-dev`, `libglx-dev`, `libglu1-mesa-dev`, and `libx11-dev`. The CI build uses Clang 18, G++ 13, and CUDA 13.5.0.
+2. Install Git LFS, CMake 3.20 or newer, `clang-18`, `g++-13` for the CUDA host compiler, `make`, `binutils` (for `objcopy`), the NVIDIA CUDA Toolkit, `libgmp-dev`, `libgl-dev`, `libglx-dev`, `libglu1-mesa-dev`, and `libx11-dev`. The CI build uses CUDA 13.5.0.
    The GUI configure step fetches Dear ImGui v1.91.5 from GitHub, so network access is required unless the dependency is already available to CMake.
 3. Run `git lfs pull` after cloning if Git LFS did not materialize the assets automatically.
 4. Run `./build_linux.sh`. The script prefers `/usr/local/cuda-13.5/bin/nvcc` when installed. To select a different toolkit, run `CUDACXX=/usr/local/cuda-13.3/bin/nvcc ./build_linux.sh`, for example. When switching toolkits, remove `CMakeCache.txt` and `CMakeFiles/` from each existing build directory before rerunning the script so CMake detects the new compiler.

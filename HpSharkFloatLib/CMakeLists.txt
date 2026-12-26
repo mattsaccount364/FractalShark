@@ -61,7 +61,6 @@ if(WIN32)
     target_sources(HpSharkFloatLib PRIVATE
         ../FractalSharkWin32/VectorsWin32.cpp
         ../FractalSharkWin32/MpirSerialization.cpp
-        WorkaroundVcxAnnoyingCudaBug.cpp
     )
 else()
     target_sources(HpSharkFloatLib PRIVATE

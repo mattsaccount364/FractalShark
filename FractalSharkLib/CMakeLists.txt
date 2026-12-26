@@ -79,13 +79,7 @@ target_link_libraries(FractalSharkLib PUBLIC HpSharkFloatLib)
 
 # OpenGL + GLU (gluOrtho2D used by OpenGLContext.cpp)
 find_package(OpenGL REQUIRED COMPONENTS OpenGL)
-target_link_libraries(FractalSharkLib PUBLIC OpenGL::GL)
-if(TARGET OpenGL::GLU)
-    target_link_libraries(FractalSharkLib PUBLIC OpenGL::GLU)
-else()
-    find_library(GLU_LIBRARY GLU REQUIRED)
-    target_link_libraries(FractalSharkLib PUBLIC ${GLU_LIBRARY})
-endif()
+target_link_libraries(FractalSharkLib PUBLIC OpenGL::GL OpenGL::GLU)
 
 # Outward error bounds require binary64 operation ordering without fast-math rewrites.
 if(MSVC)

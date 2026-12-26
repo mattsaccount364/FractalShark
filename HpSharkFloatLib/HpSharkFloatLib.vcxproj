@@ -122,7 +122,6 @@
     <ClCompile Include="MpirOrbitEval.cpp" />
     <ClCompile Include="..\FractalSharkWin32\MpirSerialization.cpp" />
     <ClCompile Include="..\FractalSharkWin32\VectorsWin32.cpp" />
-    <ClCompile Include="WorkaroundVcxAnnoyingCudaBug.cpp" />
   </ItemGroup>
   <ItemGroup>
     <CudaCompile Include="Instantiation\SharkExplicitInstantiate_HpSharkFloat_Conversions_P.cu" />

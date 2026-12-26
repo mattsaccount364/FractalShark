@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Exceptions.h"
 #include "GpuPrecisionDispatch.h"
 #include "HpSharkFloat.h"
 #include "LaunchParams.h"
@@ -160,8 +161,17 @@ public:
     Session &operator=(const Session &) = delete;
     Endpoint<P> &GetResults();
     bool Advance(uint64_t count);
-    void InvokeRenderChunk(uint64_t count)
-    requires(!P::EnableNewtonRaphson);
+
+    // Clang and NVCC can mangle the requires clause differently. Keep this
+    // wrapper visible to the caller so only unconstrained methods cross the CUDA boundary.
+    void
+    InvokeRenderChunk(uint64_t count)
+    requires(!P::EnableNewtonRaphson)
+    {
+        if (!Advance(count) && GetResults().PeriodicityStatus == PeriodicityResult::Continue)
+            throw FractalShark::FractalSharkSeriousException("Column render failed to advance");
+    }
+
     // The compact endpoint has already been read back by Advance.
     void
     Publish()

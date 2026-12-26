@@ -82,7 +82,6 @@
   </ItemGroup>
   <ItemGroup>
     <ClCompile Include="CustomFormulaPtx.cpp" />
-    <ClCompile Include="Main.cpp" />
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="AntialiasingKernel.cuh" />

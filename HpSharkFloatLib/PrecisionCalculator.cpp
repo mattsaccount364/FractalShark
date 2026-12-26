@@ -31,8 +31,12 @@ GetPrecision(const HighPrecision &minX,
              const HighPrecision &maxY,
              bool requiresReuse)
 {
-    const auto deltaX = abs(maxX - minX);
-    const auto deltaY = abs(maxY - minY);
+    // The differences already own storage at the precision of their left
+    // operands. Taking their magnitudes in place keeps the same rounding.
+    auto deltaX = maxX - minX;
+    auto deltaY = maxY - minY;
+    mpf_abs(deltaX.backend(), deltaX.backend());
+    mpf_abs(deltaY.backend(), deltaY.backend());
 
     return GetPrecision(deltaX, deltaY, requiresReuse);
 }

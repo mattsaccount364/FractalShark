@@ -1,5 +1,16 @@
 #include "PointZoomBBConverter.h"
 
+// Define FRACTALSHARK_VIEW_DEBUG_STRINGS=1 to inspect coordinates in a
+// Release debugger, or =0 to disable them even in Debug. The strings stay
+// in the class layout so this switch is local to this translation unit.
+#ifndef FRACTALSHARK_VIEW_DEBUG_STRINGS
+#if defined(_DEBUG) || (!defined(_MSC_VER) && !defined(NDEBUG))
+#define FRACTALSHARK_VIEW_DEBUG_STRINGS 1
+#else
+#define FRACTALSHARK_VIEW_DEBUG_STRINGS 0
+#endif
+#endif
+
 namespace FractalShark {
 
 namespace {
@@ -51,8 +62,10 @@ PointZoomBBConverter::PointZoomBBConverter(HighPrecision ptX,
     m_MaxY = ptY + (HighPrecision{Factor} / m_ZoomFactor);
     m_Radius = (m_MaxY - m_MinY) / HighPrecision{2};
 
-    auto deltaY = m_MaxY - m_MinY;
+#if FRACTALSHARK_VIEW_DEBUG_STRINGS
+    const auto deltaY = m_MaxY - m_MinY;
     SetDebugStrings(&deltaY);
+#endif
 }
 
 PointZoomBBConverter::PointZoomBBConverter(
@@ -61,26 +74,11 @@ PointZoomBBConverter::PointZoomBBConverter(
       m_PtY{(minY + maxY) / HighPrecision(2)}, m_Radius{(maxY - minY) / HighPrecision(2)},
       m_Test{testMode}
 {
-    auto deltaY = m_MaxY - m_MinY;
-
-    SetDebugStrings(&deltaY);
-
-    if (/*deltaX == 0 || */ deltaY == HighPrecision{0}) {
+    const auto deltaY = m_MaxY - m_MinY;
+    if (mpf_sgn(deltaY.backend()) == 0)
         m_ZoomFactor = HighPrecision{1};
-
-        SetDebugStrings(&deltaY);
-
-        return;
-    }
-
-    // auto zf1 = HighPrecision{ Factor } / deltaX * 4;
-    auto zf2 = HighPrecision{Factor} / deltaY * HighPrecision{2};
-    // auto zf3 = HighPrecision{ Factor } / (m_MaxX - m_PtX) * 4;
-    // auto zf4 = HighPrecision{ Factor } / (m_MaxY - m_PtY) * 4;
-    // m_ZoomFactor = std::min(std::min(zf1, zf2), std::min(zf3, zf4));
-    // m_ZoomFactor = std::min(zf1, zf2);
-    m_ZoomFactor = zf2;
-
+    else
+        m_ZoomFactor = HighPrecision{Factor} / deltaY * HighPrecision{2};
     SetDebugStrings(&deltaY);
 }
 
@@ -149,8 +147,9 @@ PointZoomBBConverter::SetPrecision(uint64_t precInBits)
 }
 
 void
-PointZoomBBConverter::SetDebugStrings(const HighPrecision *deltaY)
+PointZoomBBConverter::SetDebugStrings([[maybe_unused]] const HighPrecision *deltaY)
 {
+#if FRACTALSHARK_VIEW_DEBUG_STRINGS
     if (m_Test == TestMode::Enabled) {
         if (m_MinX.precisionInBits() < 1000)
             m_MinXStr = m_MinX.str();
@@ -171,6 +170,7 @@ PointZoomBBConverter::SetDebugStrings(const HighPrecision *deltaY)
         if (deltaY != nullptr && deltaY->precisionInBits() < 1000)
             m_DeltaYStr = deltaY->str();
     }
+#endif
 }
 
 bool
@@ -347,7 +347,7 @@ PointZoomBBConverter::SquareAspectRatio(size_t scrnWidth, size_t scrnHeight)
     HighPrecision deltaY{HighPrecision::SetPrecision::True, prec};
     deltaY.subFrom(m_MaxY, m_MinY);
 
-    if (deltaY == HighPrecision{0}) {
+    if (mpf_sgn(deltaY.backend()) == 0) {
         m_ZoomFactor = HighPrecision{1};
     } else {
         m_ZoomFactor.divFrom(HighPrecision{Factor}, deltaY);
@@ -378,15 +378,26 @@ PointZoomBBConverter::YFromScreenToCalc(HighPrecision y, size_t scrnHeight, size
 HighPrecision
 PointZoomBBConverter::XFromCalcToScreen(HighPrecision x, size_t scrnWidth) const
 {
-    HighPrecision highWidth(scrnWidth);
-    return HighPrecision{(x - m_MinX) * (highWidth / (m_MaxX - m_MinX))};
+    // The input is an owned copy. Keep the scale at the default precision
+    // and the projected coordinate at the precision of x, as before.
+    HighPrecision scale(scrnWidth);
+    scale /= m_MaxX - m_MinX;
+    x -= m_MinX;
+    x *= scale;
+    return x;
 }
 
 HighPrecision
 PointZoomBBConverter::YFromCalcToScreen(HighPrecision y, size_t scrnHeight) const
 {
+    // Y multiplies before dividing and flips at the screen height. Preserve
+    // that order and the precision of each intermediate.
     HighPrecision highHeight(scrnHeight);
-    return HighPrecision{highHeight - (y - m_MinY) * highHeight / (m_MaxY - m_MinY)};
+    y -= m_MinY;
+    y *= highHeight;
+    y /= m_MaxY - m_MinY;
+    highHeight -= y;
+    return highHeight;
 }
 
 PointZoomBBConverter
@@ -409,13 +420,17 @@ PointZoomBBConverter::Panned(const HighPrecision &dx, const HighPrecision &dy) c
 HighPrecision
 PointZoomBBConverter::GetDeltaX(size_t scrnWidth, size_t antialiasing) const
 {
-    return (m_MaxX - m_MinX) / (HighPrecision)(scrnWidth * antialiasing);
+    auto step = m_MaxX - m_MinX;
+    step /= HighPrecision{scrnWidth * antialiasing};
+    return step;
 }
 
 HighPrecision
 PointZoomBBConverter::GetDeltaY(size_t scrnHeight, size_t antialiasing) const
 {
-    return (m_MaxY - m_MinY) / (HighPrecision)(scrnHeight * antialiasing);
+    auto step = m_MaxY - m_MinY;
+    step /= HighPrecision{scrnHeight * antialiasing};
+    return step;
 }
 
 void
@@ -461,11 +476,13 @@ PointZoomBBConverter::ZoomDivisor(double divisor)
     // zoomFactor ∝ 1/deltaY, deltaY shrinks by Factor => zoomFactor grows
     m_ZoomFactor *= hf;
 
+#if FRACTALSHARK_VIEW_DEBUG_STRINGS
     if (m_Test == TestMode::Enabled) {
         HighPrecision deltaY{HighPrecision::SetPrecision::True, prec};
         deltaY.subFrom(m_MaxY, m_MinY);
         SetDebugStrings(&deltaY);
     }
+#endif
 }
 
 } // namespace FractalShark

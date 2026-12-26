@@ -3404,10 +3404,11 @@ RefOrbitCalc::GetSomeDetails(RefOrbitDetails &details) const
 {
     std::lock_guard lk(m_PerturbationMutex);
 
-    details = {};
-
+    // Both branches replace the entire snapshot. Reset only on a cache
+    // miss so a hit needs no throwaway high-precision zoom object.
     auto lambda = [&](auto &&arg) {
         if (arg == nullptr) {
+            details = {};
             return;
         }
 
@@ -3463,7 +3464,7 @@ RefOrbitCalc::GetSomeDetails(RefOrbitDetails &details) const
                    orbitMilliseconds,
                    LAMilliseconds,
                    LASize,
-                   algStr,
+                   std::move(algStr),
                    arg->GetHiZoomFactor()};
         details.Generator = origin.Generator;
         details.Generation = arg->GetGenerationNumber();

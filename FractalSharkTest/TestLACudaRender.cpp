@@ -15,6 +15,7 @@
 #include "RenderToPng.h"
 #include "ScopedMpir.h"
 #include "TestFramework.h"
+#include "heap_allocator/include/HeapCpp.h"
 
 #include <algorithm>
 #include <bit>
@@ -271,16 +272,30 @@ ReadNativePixels(Fractal &fractal)
     return counts;
 }
 
+struct FrameHeapCalls {
+    HeapCallCounts Before;
+    HeapCallCounts Prepared;
+    HeapCallCounts Done;
+};
+
 NativeFrame
-CaptureNativeFrame(Fractal &fractal)
+CaptureNativeFrame(Fractal &fractal, FrameHeapCalls *calls)
 {
     fractal.GetRenderPool()->Drain();
     fractal.ForceRecalc();
+    // Isolate the render from fixture allocations (PNG, raw pixels, logs).
+    // Workers are drained, so these deltas include all parallel preparation.
+    if (calls)
+        calls->Before = GlobalHeap().GetCallCounts();
     const auto start = std::chrono::steady_clock::now();
     fractal.PrepareReferenceForCurrentView();
     const auto prepared = std::chrono::steady_clock::now();
+    if (calls)
+        calls->Prepared = GlobalHeap().GetCallCounts();
     fractal.CalcFractal(true);
     const auto done = std::chrono::steady_clock::now();
+    if (calls)
+        calls->Done = GlobalHeap().GetCallCounts();
     const auto nanos = [](auto interval) -> uint64_t {
         return std::chrono::duration_cast<std::chrono::nanoseconds>(interval).count();
     };
@@ -371,14 +386,14 @@ CheckAutoRendering()
         fractal.SetOfflineView(box);
         fractal.SetNumIterations<uint64_t>(2048);
         ASSERT_TRUE(fractal.GetRenderAlgorithm() == expected);
-        const auto automatic = CaptureNativeFrame(fractal);
+        const auto automatic = CaptureNativeFrame(fractal, nullptr);
         std::string summary;
         std::string details;
         fractal.GetRenderDetails(summary, details, false);
         ASSERT_TRUE(
             summary.contains(IsLAv3(expected) ? "LA construction = v3" : "LA construction = none"));
         choose(expected);
-        ASSERT_TRUE(CaptureNativeFrame(fractal).Counts == automatic.Counts);
+        ASSERT_TRUE(CaptureNativeFrame(fractal, nullptr).Counts == automatic.Counts);
     };
     for (const auto width : {IterTypeEnum::Bits32, IterTypeEnum::Bits64}) {
         fractal.SetIterType(width);
@@ -396,13 +411,13 @@ CheckAutoRendering()
         fractal.ResetDimensions(side, side, 1);
         fractal.SetNumIterations<uint64_t>(100'000);
         choose(RenderAlgorithmEnum::GpuHDRx32PerturbedLAv3);
-        const auto explicitV3 = CaptureNativeFrame(fractal);
+        const auto explicitV3 = CaptureNativeFrame(fractal, nullptr);
         ASSERT_TRUE(std::ranges::min(explicitV3.Counts) != std::ranges::max(explicitV3.Counts));
         choose(RenderAlgorithmEnum::GpuHDRx32PerturbedLAv2);
-        CaptureNativeFrame(fractal);
+        CaptureNativeFrame(fractal, nullptr);
         choose(RenderAlgorithmEnum::AUTO);
         ASSERT_TRUE(fractal.GetRenderAlgorithm() == RenderAlgorithmEnum::GpuHDRx32PerturbedLAv3);
-        ASSERT_TRUE(CaptureNativeFrame(fractal).Counts == explicitV3.Counts);
+        ASSERT_TRUE(CaptureNativeFrame(fractal, nullptr).Counts == explicitV3.Counts);
         RefOrbitDetails details;
         fractal.GetSomeDetails(details);
         ASSERT_TRUE(details.LASize > 0);
@@ -459,7 +474,7 @@ CompareNativeRenderers(unsigned view)
                 ASSERT_TRUE(fractal.SetRenderAlgorithm(selected));
                 fractal.ClearPerturbationResults(RefOrbitCalc::PerturbationResultType::All);
                 for (const bool warm : {false, true}) {
-                    const auto frame = CaptureNativeFrame(fractal);
+                    const auto frame = CaptureNativeFrame(fractal, nullptr);
                     ASSERT_TRUE(fractal.GetRenderAlgorithm() == algorithm);
                     RefOrbitDetails details;
                     fractal.GetSomeDetails(details);
@@ -484,7 +499,7 @@ CompareNativeRenderers(unsigned view)
         }
         ASSERT_TRUE(fractal.SetRenderAlgorithm(GetRenderAlgorithmTupleEntry(RenderAlgorithmEnum::AUTO)));
         if (fractal.GetRenderAlgorithm() == v3)
-            ASSERT_TRUE(CaptureNativeFrame(fractal).Counts == newPixels);
+            ASSERT_TRUE(CaptureNativeFrame(fractal, nullptr).Counts == newPixels);
     };
     pair(RenderAlgorithmEnum::GpuHDRx32PerturbedLAv2, RenderAlgorithmEnum::GpuHDRx32PerturbedLAv3);
     pair(RenderAlgorithmEnum::GpuHDRx64PerturbedLAv2, RenderAlgorithmEnum::GpuHDRx64PerturbedLAv3);
@@ -493,14 +508,11 @@ CompareNativeRenderers(unsigned view)
     ASSERT_TRUE(timings.good());
 }
 
-// An explicit opt-in keeps the high-period measurement out of normal render
-// regressions. The timed path includes table preparation and synchronized
-// readback. PNG output and count comparisons run after the timer stops.
+// Profile the native Auto route from reference preparation through synchronized
+// readback. Only the LA table is invalidated between the three rebuilds.
 void
-ProfileView10()
+ProfileAutoView(unsigned view, uint32_t expectedLimit)
 {
-    if (!BenchmarkRequested("FS_LA_VIEW10"))
-        return;
     const auto &options = TestFramework::CurrentOptions();
     ASSERT_FALSE(options.OutputDirectory.empty());
     const auto directory = std::filesystem::absolute(options.OutputDirectory);
@@ -512,18 +524,28 @@ ProfileView10()
     ASSERT_FALSE(camera.GpuBypassed());
     camera.SetResultsAutosave(AddPointOptions::DontSave);
     camera.SetPerturbationAlg(RefOrbitCalc::PerturbationAlg::Auto);
-    camera.View(10, false);
+    camera.View(view, false);
     camera.ResetDimensions(LAStudy::Width, LAStudy::Height, 1);
     ASSERT_TRUE(camera.SetRenderAlgorithm(GetRenderAlgorithmTupleEntry(RenderAlgorithmEnum::AUTO)));
     ASSERT_TRUE(camera.GetRenderAlgorithm() == RenderAlgorithmEnum::GpuHDRx32PerturbedLAv3);
     ASSERT_TRUE(camera.GetIterType() == IterTypeEnum::Bits32);
-    ASSERT_EQ(camera.GetNumIterations<uint32_t>(), 2'147'483'646u);
-    std::ofstream log{directory / "view10-frame.txt"};
+    ASSERT_EQ(camera.GetNumIterations<uint32_t>(), expectedLimit);
+    const auto stem = "view" + std::to_string(view);
+    std::ofstream log{directory / (stem + "-frame.txt")};
+    // Keep the native frame file compatible with the View 10 Lean checks.
+    std::ofstream heap{directory / (stem + "-heap.txt")};
+    heap << "mode prepareAlloc prepareFree renderAlloc renderFree\n";
     log << "mode prepareNs renderNs totalNs pixelMs generation entries period rows crc\n";
     std::vector<uint64_t> expected;
     size_t generation = 0;
     const auto capture = [&](const char *mode) {
-        auto frame = CaptureNativeFrame(camera);
+        FrameHeapCalls calls{};
+        auto frame = CaptureNativeFrame(camera, &calls);
+        heap << mode << ' ' << calls.Prepared.Allocations - calls.Before.Allocations << ' '
+             << calls.Prepared.Frees - calls.Before.Frees << ' '
+             << calls.Done.Allocations - calls.Prepared.Allocations << ' '
+             << calls.Done.Frees - calls.Prepared.Frees << std::endl;
+        ASSERT_TRUE(heap.good());
         RefOrbitDetails details;
         camera.GetSomeDetails(details);
         ASSERT_TRUE(details.Generation && details.LASize && details.InternalPeriodMaybeZero);
@@ -532,7 +554,7 @@ ProfileView10()
         if (expected.empty()) {
             generation = details.Generation;
             expected = std::move(frame.Counts);
-            std::ofstream raw{directory / "view10-counts.bin", std::ios::binary};
+            std::ofstream raw{directory / (stem + "-counts.bin"), std::ios::binary};
             raw.write(reinterpret_cast<const char *>(expected.data()), bytes);
             raw.close();
             ASSERT_TRUE(raw.good());
@@ -558,7 +580,24 @@ ProfileView10()
 
 // CUDA render fixtures use Release because the Debug GPU PNG encoder can fail in CUB scan.
 const bool registered = [] {
-    TestFramework::RegisterCase("CudaLA_ProfileView10", ProfileView10, true, "", true);
+    TestFramework::RegisterCase(
+        "CudaLA_ProfileView5",
+        [] {
+            if (BenchmarkRequested("FS_LA_VIEW5"))
+                ProfileAutoView(5, 4'718'592u);
+        },
+        true,
+        "",
+        true);
+    TestFramework::RegisterCase(
+        "CudaLA_ProfileView10",
+        [] {
+            if (BenchmarkRequested("FS_LA_VIEW10"))
+                ProfileAutoView(10, 2'147'483'646u);
+        },
+        true,
+        "",
+        true);
     TestFramework::RegisterCase("CudaLARender_Auto", CheckAutoRendering, true, "", true);
     TestFramework::RegisterCase(
         "CudaLARender_CachedHierarchy",
@@ -1100,7 +1139,7 @@ PairNative(unsigned view, const std::filesystem::path &directory)
             const bool newest = block < 0 ? rank != 0 : (rank == 1 || rank == 2) != bool(block & 1);
             auto &fractal = newest ? *v3 : *v2;
             auto &expected = newest ? b : a;
-            auto frame = CaptureNativeFrame(fractal);
+            auto frame = CaptureNativeFrame(fractal, nullptr);
             ASSERT_EQ(frame.Counts.size(), size_t(LAStudy::Width) * LAStudy::Height);
             RefOrbitDetails details;
             fractal.GetSomeDetails(details);
@@ -1564,7 +1603,7 @@ TEST(LAAccuracy_NativePairReplay)
 
 // Compare the existing traversal policies on the full Auto workload.
 // Device-event timings here exclude upload and readback. The separate
-// ProfileView10 fixture measures the complete native frame.
+// ProfileAutoView fixture measures the complete native frame.
 TEST(CudaLA_Panel10)
 {
     if (!BenchmarkRequested("FS_LA_VIEW10"))

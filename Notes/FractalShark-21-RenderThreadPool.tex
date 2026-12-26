@@ -598,9 +598,13 @@ and counts even if the calculation stops or the file write fails.
 
 For GPU iteration with device coloring,
 \code{CalcFractalTypedIter} synchronizes the compute stream, calls
-\code{RenderCurrent} with a host iteration destination and no color
-destination, and synchronizes again. A stopped render can return
-before this readback. CPU iteration already writes host memory.
+\code{RenderCurrent} with only a host iteration destination, and
+synchronizes again. A nonprogressive request for counts alone copies
+the block-padded sample grid directly. It skips color mapping,
+antialiasing, and the reduction of iteration statistics. The PNG worker
+uses the same transfer because the encoder colors the samples later.
+Display frames still request colors and statistics. A stopped render
+can return before readback. CPU iteration already writes host memory.
 
 Max and FilamentTip autozoom read the published iteration array,
 enqueue the next view as a nonsupersedable command, and wait for it

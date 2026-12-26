@@ -126,6 +126,41 @@ SaveCpuOracle(Fractal &fractal, const std::filesystem::path &path)
 }
 
 void
+CheckQueuedPngCounts()
+{
+    // Exercise both consumers of the counts-only GPU transfer on a grid
+    // whose padded device stride differs from the output width.
+    PngSaveDirectory directory;
+    constexpr unsigned width = 23;
+    constexpr unsigned height = 15;
+    Fractal fractal{width, height, nullptr, false, UINT64_MAX, true, GpuMode::Auto};
+    fractal.GetRenderPool()->Drain();
+    fractal.View(0, false);
+    ASSERT_TRUE(fractal.SetRenderAlgorithm(GetRenderAlgorithmTupleEntry(RenderAlgorithmEnum::Gpu1x32)));
+    for (const auto bits : {IterTypeEnum::Bits32, IterTypeEnum::Bits64}) {
+        fractal.SetIterType(bits);
+        fractal.ResetDimensions(width, height, 3);
+        fractal.SetNumIterations<uint64_t>(97);
+        fractal.ForceRecalc();
+        fractal.CalcFractal(true);
+        const auto direct = directory.File(L"direct.png");
+        ASSERT_EQ(fractal.SaveCurrentFractal(direct.wstring(), true, SaveOverwritePolicy::SkipExisting),
+                  0);
+        ASSERT_TRUE(fractal.CleanupThreads(true));
+        const auto queued = directory.File(L"queued.png");
+        auto completion = fractal.EnqueueRenderToPng(
+            "queued count readback",
+            [](Fractal &target) { target.ForceRecalc(); },
+            queued.wstring(),
+            SaveOverwritePolicy::SkipExisting,
+            [] { return false; });
+        ASSERT_TRUE(completion.get().Outcome == SaveOutcome::Written);
+        fractal.GetRenderPool()->Drain();
+        ASSERT_TRUE(DecodeSavedPng(queued, width, height) == DecodeSavedPng(direct, width, height));
+    }
+}
+
+void
 CheckIsolatedExport(GpuMode mode, RenderAlgorithmEnum algorithm)
 {
     PngSaveDirectory directory;
@@ -724,6 +759,7 @@ const bool registered = [] {
     if (Platform::EnvironmentVariable("FRACTALSHARK_TEST_16K"))
         TestFramework::RegisterCase(
             "CudaPngSave_ProductionExport", CheckProductionExport, true, "", false);
+    TestFramework::RegisterCase("CudaPngSave_QueuedCounts", CheckQueuedPngCounts, true, "", false);
     TestFramework::RegisterCase(
         "CudaPngSave_IsolatedSquareExport",
         [] { CheckIsolatedExport(GpuMode::Auto, RenderAlgorithmEnum::Gpu1x32); },

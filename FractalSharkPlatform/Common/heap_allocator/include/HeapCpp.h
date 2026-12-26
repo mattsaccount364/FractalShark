@@ -25,6 +25,13 @@ struct HeapBackingDiagnostics {
     intptr_t FileHandle;
 };
 
+// Cumulative process-wide counts of successful custom heap operations.
+// Equal cost per call in diagnostics, independent of allocation size.
+struct HeapCallCounts {
+    size_t Allocations;
+    size_t Frees;
+};
+
 struct HeapAllocationDiagnostics {
     void *ReturnedUser;
     size_t RequestedSize;
@@ -77,6 +84,7 @@ public:
     size_t GetUserSize(void *ptr, const char *operation);
     HeapAllocationDiagnostics GetAllocationDiagnostics(void *ptr);
     HeapBackingDiagnostics GetBackingDiagnostics() const;
+    HeapCallCounts GetCallCounts() const;
 
 private:
     // Returns the bin index for a given allocation size.

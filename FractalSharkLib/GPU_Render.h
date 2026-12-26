@@ -145,6 +145,9 @@ public:
     static const int32_t NB_THREADS_H_AA = 8;
 
 public:
+    // A non-progressive request for iterations alone copies the padded
+    // count buffer without producing colors or statistics. As with full
+    // extraction, the caller must synchronize before using the host buffer.
     template <typename IterType>
     uint32_t RenderCurrent(IterType numIterations,
                            IterType *iterBuffer,

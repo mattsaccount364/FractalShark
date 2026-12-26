@@ -1,6 +1,8 @@
 #include "FeatureFinder.h"
 #include "FeatureSummary.h"
 #include "PointZoomBBConverter.h"
+#include "PrecisionCalculator.h"
+#include "ScopedMpir.h"
 #include "TestFramework.h"
 
 // ---------------------------------------------------------------------------
@@ -263,6 +265,41 @@ TEST(CoordinateRoundtrip_WithAntialiasing)
 // ---------------------------------------------------------------------------
 // Delta calculations
 // ---------------------------------------------------------------------------
+
+TEST(ViewportArithmeticKeepsOperandPrecision)
+{
+    // Exercise non-integral scales with a point of higher precision than
+    // the viewport. Reordering the products or changing the precision of
+    // the final Y subtraction can move a marker across a pixel boundary.
+    MPIRPrecision precision{192};
+    const PointZoomBBConverter view{HighPrecision{-3},
+                                    HighPrecision{-2},
+                                    HighPrecision{4},
+                                    HighPrecision{11},
+                                    PointZoomBBConverter::TestMode::Enabled};
+    HighPrecision point{HighPrecision::SetPrecision::True, 384};
+    mpf_set_ui(point.backend(), 1);
+    point /= HighPrecision{11};
+    const HighPrecision width{1919};
+    const HighPrecision height{1079};
+    const auto dx = view.GetMaxX() - view.GetMinX();
+    const auto dy = view.GetMaxY() - view.GetMinY();
+    const auto same = [](const HighPrecision &actual, const HighPrecision &expected) {
+        ASSERT_EQ(actual.precisionInBits(), expected.precisionInBits());
+        ASSERT_TRUE(actual == expected);
+    };
+    same(view.XFromCalcToScreen(point, 1919), (point - view.GetMinX()) * (width / dx));
+    same(view.YFromCalcToScreen(point, 1079), height - (point - view.GetMinY()) * height / dy);
+    for (const size_t aa : {1u, 2u, 3u, 4u}) {
+        same(view.GetDeltaX(1919, aa), dx / HighPrecision{1919 * aa});
+        same(view.GetDeltaY(1079, aa), dy / HighPrecision{1079 * aa});
+    }
+    for (bool reuse : {false, true}) {
+        ASSERT_EQ(PrecisionCalculator::GetPrecision(
+                      view.GetMaxX(), view.GetMaxY(), view.GetMinX(), view.GetMinY(), reuse),
+                  PrecisionCalculator::GetPrecision(dx, dy, reuse));
+    }
+}
 
 TEST(GetDeltaXY)
 {

@@ -963,6 +963,16 @@ HeapCpp::Contract(size_t actual_size)
     return true;
 }
 
+HeapCallCounts
+HeapCpp::GetCallCounts() const
+{
+    // Snapshot both existing counters under the allocator lock. No
+    // allocation, heap traversal or additional work on the hot path.
+    std::lock_guard lock(*Mutex);
+    assert(Initialized);
+    return {Stats.Allocations, Stats.Frees};
+}
+
 size_t
 HeapCpp::CountAllocations() const
 {

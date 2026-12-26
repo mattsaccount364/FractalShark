@@ -975,22 +975,28 @@ Fractal::ResetNumIterations()
 RenderAlgorithmEnum
 Fractal::ResolveAutoRenderAlgorithm(const HighPrecision &zoomFactor, bool gpuAvailable)
 {
+    // Compare the original binary64 cutoffs directly against the MPIR zoom.
+    // Converting the zoom to double instead would lose the distinction just
+    // below a cutoff. Constructing an mpf for each cutoff costs a heap call.
+    constexpr double directLimit = 1e4;
+    constexpr double perturbationLimit = 1e9;
+    constexpr double hdrLimit = 1e34;
     if (!gpuAvailable) {
-        if (zoomFactor < HighPrecision{1e9})
+        if (mpf_cmp_d(zoomFactor.backend(), perturbationLimit) < 0)
             return RenderAlgorithmEnum::Cpu64;
-        if (zoomFactor < HighPrecision{1e34})
+        if (mpf_cmp_d(zoomFactor.backend(), hdrLimit) < 0)
             return RenderAlgorithmEnum::Cpu64PerturbedBLA;
         return RenderAlgorithmEnum::Cpu64PerturbedBLAV2HDR;
     }
 
-    if (zoomFactor < HighPrecision{1e4})
+    if (mpf_cmp_d(zoomFactor.backend(), directLimit) < 0)
         return RenderAlgorithmEnum::Gpu1x32;
     // The legacy PO renderer consumes only the orbit. Avoid building a table here.
-    if (zoomFactor < HighPrecision{1e9})
+    if (mpf_cmp_d(zoomFactor.backend(), perturbationLimit) < 0)
         return RenderAlgorithmEnum::Gpu1x32PerturbedLAv2PO;
     // Match the range transition for location-only imports. HDR extends the exponent
     // range while retaining a single-precision significand.
-    if (zoomFactor < HighPrecision{1e34})
+    if (mpf_cmp_d(zoomFactor.backend(), hdrLimit) < 0)
         return RenderAlgorithmEnum::Gpu1x32PerturbedLAv3;
     return RenderAlgorithmEnum::GpuHDRx32PerturbedLAv3;
 }
@@ -1812,13 +1818,12 @@ Fractal::CalcFractalTypedIter(RendererIndex idx, bool drawFractal, CalcContext &
     // back with the final colors, after releasing the calculation lock.
     if (drawFractal && !algorithm.UseLocalColor) {
         auto &renderer = GetRenderer(idx);
-        ReductionResults reduction;
         auto result = renderer.SyncComputeStream();
         if (!result)
             result = renderer.RenderCurrent<IterType>(GetNumIterations<IterType>(),
                                                       ctx.ItersMemory.GetIters<IterType>(),
                                                       nullptr,
-                                                      &reduction,
+                                                      nullptr,
                                                       false);
         if (!result)
             result = renderer.SyncComputeStream();
@@ -2141,9 +2146,8 @@ Fractal::FillGpuCoords(T &cx2, T &cy2, T &dx2, T &dy2, const CalcContext &ctx)
     FillCoord(srcDx, dx2);
     FillCoord(srcDy, dy2);
 
-    const HighPrecision zero{0};
-    const bool lostDx = srcDx != zero && IsRenderCoordinateZero(dx2);
-    const bool lostDy = srcDy != zero && IsRenderCoordinateZero(dy2);
+    const bool lostDx = mpf_sgn(srcDx.backend()) != 0 && IsRenderCoordinateZero(dx2);
+    const bool lostDy = mpf_sgn(srcDy.backend()) != 0 && IsRenderCoordinateZero(dy2);
     if (lostDx || lostDy) {
         throw std::range_error(std::string{GetRenderAlgorithmName()} +
                                " cannot represent this viewport's pixel spacing. Select the "

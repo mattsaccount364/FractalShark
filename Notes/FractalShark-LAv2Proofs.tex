@@ -170,6 +170,18 @@ builder, independently of the numerical error of either traversal.
 The \code{view10} mode of \code{StudyHost.lean} separately compares
 native stage and row fields, metadata and full iteration buffers.
 
+The \code{view5} mode checks the native Auto path at $3840\times2160$
+with one sample per pixel. Each capture starts with an empty reference
+cache. Three frames rebuild the LA table on the same orbit, and a final
+frame reuses both. The native fixture compares every frame with its
+initial buffer before writing the timing record. The Lean checker
+verifies the sequence, stable reference generation within each capture,
+orbit and table sizes, and checksums. Across captures it compares all
+$8{,}294{,}400$ counts, each widened to 64 bits, and requires the exact
+file length. The comparison assumes faithful capture and serialization.
+It establishes equality for these recorded frames only, independently
+of the measured execution times.
+
 \subsection{CPU LA~v2 handoff error}
 \label{subsec:reference-orbit-proof-la-handoff}
 

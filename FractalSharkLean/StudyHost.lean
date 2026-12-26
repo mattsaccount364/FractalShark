@@ -156,11 +156,13 @@ private def identical (a b : FilePath) (size : Nat) : IO Unit := do
     offset := offset + x.size
   ensure (offset == size) s!"{a} expected {size} bytes, got {offset}"
 
-private def frameRows (dir : FilePath) : IO Nat := do
-  let frames ← read (dir / "view10-frame.txt")
+-- Only compare generations within a process. The independent runs must
+-- agree on shape and CRC, then we compare the complete uncolored buffers.
+private def frameShape (dir : FilePath) (stem : String) : IO (Array String) := do
+  let frames ← read (dir / (stem ++ "-frame.txt"))
     "mode prepareNs renderNs totalNs pixelMs generation entries period rows crc"
   let modes := #["cold", "rebuild", "rebuild", "rebuild", "resident"]
-  ensure (frames.size == modes.size) "incomplete View 10 capture"
+  ensure (frames.size == modes.size) s!"incomplete {stem} capture"
   let mut times := #[]
   for i in [:frames.size] do
     let row := frames[i]!
@@ -170,11 +172,25 @@ private def frameRows (dir : FilePath) : IO Nat := do
     ensure (total == (← nat row[1]!) + (← nat row[2]!)) "invalid frame timing"
     if row[0]! == "rebuild" then times := times.push (total : ℚ)
   IO.println s!"{dir} median rebuild through readback {⌊median times/1000⌋} us"
-  nat (frames[0]!)[8]!
+  let shape := frames[0]!.extract 6 10
+  for field in shape.extract 0 3 do
+    ensure ((← nat field) > 0) s!"empty {stem} reference or table"
+  return shape
+
+-- NativeFrame widens each iteration count to a little-endian UInt64. The
+-- fixture checks every rebuild and resident frame against its cold buffer.
+def view5 (baseline : FilePath) (candidates : List FilePath) : IO Unit := do
+  ensure (!candidates.isEmpty) "expected View 5 comparison captures"
+  let shape ← frameShape baseline "view5"
+  for candidate in candidates do
+    ensure (shape == (← frameShape candidate "view5")) s!"changed View 5 shape or CRC at {candidate}"
+    identical (baseline / "view5-counts.bin") (candidate / "view5-counts.bin") (8 * 3840 * 2160)
+  IO.println s!"View 5 matched all 3840 x 2160 pixel counts across {candidates.length + 1} captures"
 
 def view10 (oldHost newHost oldFrame newFrame : FilePath) : IO Unit := do
-  let rows ← frameRows oldFrame
-  ensure (rows > 0 && rows == (← frameRows newFrame)) "changed frame table size"
+  let shape ← frameShape oldFrame "view10"
+  ensure (shape == (← frameShape newFrame "view10")) "changed View 10 shape or CRC"
+  let rows ← nat shape[2]!
   for name in ["v3-mt", "v3-st", "v2-mt"] do
     let metadata ← IO.FS.readBinFile (oldHost / (name ++ ".metadata"))
     ensure (metadata.size > 0 && metadata ==
@@ -202,6 +218,8 @@ def view10 (oldHost newHost oldFrame newFrame : FilePath) : IO Unit := do
 end StudyHost
 
 def main (args : List String) : IO Unit := do
+  if let "view5" :: baseline :: candidates := args then
+    return ← StudyHost.view5 baseline candidates
   if let ["view10", a, b, c, d] := args then
     return ← StudyHost.view10 a b c d
   let mode :: dirs := args | throw (IO.userError "expected roots or tables and capture directories")

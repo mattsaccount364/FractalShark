@@ -992,6 +992,12 @@ GPURenderer::RenderCurrent(IterType numIterations,
 
     cudaStream_t stream = progressive ? m_DisplayStream : m_ComputeStream;
 
+    // Direct renders and PNG exports only need the original sample grid.
+    // Keep the usual padded transfer and stream ordering, but skip the
+    // color and reduction kernels when neither output was requested.
+    if (!progressive && iterBuffer && !colorBuffer && !reductionResults)
+        return ExtractItersAndColors<IterType>(iterBuffer, nullptr, nullptr, stream);
+
     // Basic grayscale has no lookup table. A full render after a palette
     // change must use the same mode as recoloring the retained counts.
     const auto mode = Pals.local_palIters == 0 ? FractalShark::ColoringMode::BasicGrayscale

@@ -2318,19 +2318,20 @@ RenderThreadPool::RenderWorkerItem(RenderWorkItem &item,
         if (!item.Png->CpuEncoder) {
             // Synchronize only this renderer, outside the calculation lock, so
             // the other three renderer streams can be submitted concurrently.
+            // The PNG encoder colors the retained counts with its own palette.
+            // No renderer colors or summary statistics are consumed here.
             auto error = renderer.SyncComputeStream();
-            ReductionResults reduction;
             if (!error) {
                 error = item.IterType == IterTypeEnum::Bits32
                             ? renderer.RenderCurrent<uint32_t>(static_cast<uint32_t>(item.NumIterations),
                                                                workerIters.GetIters<uint32_t>(),
                                                                nullptr,
-                                                               &reduction,
+                                                               nullptr,
                                                                false)
                             : renderer.RenderCurrent<uint64_t>(static_cast<uint64_t>(item.NumIterations),
                                                                workerIters.GetIters<uint64_t>(),
                                                                nullptr,
-                                                               &reduction,
+                                                               nullptr,
                                                                false);
             }
             if (!error) {

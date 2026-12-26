@@ -3,6 +3,8 @@
 #include "HighPrecision.h"
 #include "RefOrbitBackendPolicy.h"
 
+#include <utility>
+
 namespace FractalShark {
 
 struct RefOrbitDetails {
@@ -62,8 +64,8 @@ struct RefOrbitDetails {
           IntermediateCompressionErrorExp{IntermediateCompressionErrorExp},
           DeltaIntermediatePrecision{DeltaIntermediatePrecision},
           ExtraIntermediatePrecision{ExtraIntermediatePrecision}, OrbitMilliseconds{OrbitMilliseconds},
-          LAMilliseconds{LAMilliseconds}, LASize{LASize}, PerturbationAlg{PerturbationAlg},
-          ZoomFactor{ZoomFactor}
+          LAMilliseconds{LAMilliseconds}, LASize{LASize}, PerturbationAlg{std::move(PerturbationAlg)},
+          ZoomFactor{std::move(ZoomFactor)}
     {
     }
 };

@@ -43,11 +43,19 @@ CheckGpuColors(uint32_t antialiasing, const std::string &caseId)
                       algorithm, -2.0f, -1.5f, 3.0f / sampleWidth, 3.0f / sampleHeight, iterations, 1)),
                   0u);
         ASSERT_EQ(renderer.SyncComputeStream(), 0u);
+        // The direct/PNG path consumes only counts. A second extraction of
+        // the same device frame also requests the UI colors and statistics.
+        std::vector<IterType> countsOnly(iterBuffer.size());
+        ASSERT_EQ(
+            renderer.RenderCurrent<IterType>(iterations, countsOnly.data(), nullptr, nullptr, false),
+            0u);
+        ASSERT_EQ(renderer.SyncComputeStream(), 0u);
         ReductionResults reduction;
         ASSERT_EQ(renderer.RenderCurrent<IterType>(
                       iterations, iterBuffer.data(), colors.data(), &reduction, false),
                   0u);
         ASSERT_EQ(renderer.SyncComputeStream(), 0u);
+        ASSERT_TRUE(countsOnly == iterBuffer);
         ASSERT_EQ(reduction.Min,
                   static_cast<uint64_t>(*std::min_element(iterBuffer.begin(), iterBuffer.end())));
         ASSERT_EQ(reduction.Max,

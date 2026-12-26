@@ -355,19 +355,16 @@ SplashWindow::PaintOnce()
     if (!hwnd)
         return;
 
-    static thread_local std::mt19937 rng{std::random_device{}()};
-    static thread_local std::uniform_int_distribution<int> dist(0, 3);
-
-    const std::array<LPCWSTR, 4> resources = {
-        MAKEINTRESOURCE(IDB_PNG_SPLASH1),
-        MAKEINTRESOURCE(IDB_PNG_SPLASH2),
-        MAKEINTRESOURCE(IDB_PNG_SPLASH3),
-        MAKEINTRESOURCE(IDB_PNG_SPLASH4),
+    static constexpr std::array splashIds{
+        IDB_PNG_SPLASH1,
+        IDB_PNG_SPLASH2,
+        IDB_PNG_SPLASH3,
+        IDB_PNG_SPLASH4,
+        IDB_PNG_SPLASH5,
     };
-
-    LPCWSTR resStr = resources[(size_t)dist(rng)];
-
-    HRSRC hRes = FindResource(HInst, resStr, L"PNG");
+    static thread_local std::mt19937 rng{std::random_device{}()};
+    std::uniform_int_distribution<size_t> chooseImage(0, splashIds.size() - 1);
+    HRSRC hRes = FindResourceW(HInst, MAKEINTRESOURCEW(splashIds[chooseImage(rng)]), L"PNG");
     if (!hRes)
         return;
 

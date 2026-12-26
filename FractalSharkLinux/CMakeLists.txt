@@ -20,6 +20,7 @@ set(FRACTALSHARK_LINUX_SPLASH_IMAGE_NAMES
     "Chatgpt Fractal Shark.png"
     PrecisionShark.png
     FractalShark2.png
+    FractalShark3.png
 )
 
 if(NOT CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64)$")
@@ -81,10 +82,15 @@ function(fractalshark_add_embedded_splash_image image_name image_symbol)
     set(generated_splash_source "${generated_splash_source}" PARENT_SCOPE)
 endfunction()
 
-fractalshark_add_embedded_splash_image("FractalShark.png" "FractalShark_png")
-fractalshark_add_embedded_splash_image("Chatgpt Fractal Shark.png" "Chatgpt_Fractal_Shark_png")
-fractalshark_add_embedded_splash_image("PrecisionShark.png" "PrecisionShark_png")
-fractalshark_add_embedded_splash_image("FractalShark2.png" "FractalShark2_png")
+# Derive the linked objects and the runtime selection table from the same list.
+set(splash_entries "")
+foreach(image_name IN LISTS FRACTALSHARK_LINUX_SPLASH_IMAGE_NAMES)
+    string(MAKE_C_IDENTIFIER "${image_name}" image_symbol)
+    fractalshark_add_embedded_splash_image("${image_name}" "${image_symbol}")
+    set(symbol "fractalshark_splash_${image_symbol}")
+    string(APPEND splash_entries
+        "    {\"${image_name}\", SpanFromSymbols(${symbol}_start, ${symbol}_end)},\n")
+endforeach()
 
 string(APPEND generated_splash_source
     "}\n\nnamespace FractalShark::Linux {\n\nnamespace {\n\n"
@@ -98,15 +104,8 @@ string(APPEND generated_splash_source
 
 list(LENGTH FRACTALSHARK_LINUX_SPLASH_IMAGE_NAMES image_count)
 string(APPEND generated_splash_source
-    "const std::array<EmbeddedSplashImage, ${image_count}> kEmbeddedSplashImages{{\n")
-
-string(APPEND generated_splash_source
-    "    {\"FractalShark.png\", SpanFromSymbols(fractalshark_splash_FractalShark_png_start, fractalshark_splash_FractalShark_png_end)},\n"
-    "    {\"Chatgpt Fractal Shark.png\", SpanFromSymbols(fractalshark_splash_Chatgpt_Fractal_Shark_png_start, fractalshark_splash_Chatgpt_Fractal_Shark_png_end)},\n"
-    "    {\"PrecisionShark.png\", SpanFromSymbols(fractalshark_splash_PrecisionShark_png_start, fractalshark_splash_PrecisionShark_png_end)},\n"
-    "    {\"FractalShark2.png\", SpanFromSymbols(fractalshark_splash_FractalShark2_png_start, fractalshark_splash_FractalShark2_png_end)},\n")
-
-string(APPEND generated_splash_source
+    "const std::array<EmbeddedSplashImage, ${image_count}> kEmbeddedSplashImages{{\n"
+    "${splash_entries}"
     "}};\n\n"
     "} // namespace\n\n"
     "std::span<const EmbeddedSplashImage>\n"

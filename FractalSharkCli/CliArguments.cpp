@@ -94,6 +94,11 @@ PrintUsage()
            "                    Decimal exponents may use e, E, or @\n"
            "\n"
            "Rendering:\n"
+           "  --lossless-orbit[=fma|fma-bitmap|fixed]  Exact references for raw LA v2, PO or LA v3\n"
+           "  --la-storage dense|deduplicated        LA v2/v3 row storage (default dense)\n"
+           "                        FMA is the default. Fixed point can use fewer bytes\n"
+           "  --la-acceptance standard|relaxed\n"
+           "  --la-grouping default|fine|medium|compact  LA v2/v3 step size\n"
            "  --render-algorithm NAME\n"
            "                    Required per-pixel algorithm; valid case-sensitive names:\n";
     PrintRenderAlgorithms("                      ");
@@ -312,6 +317,56 @@ ParseArgs(int argc, char *argv[], CliArgs &a, std::ostream &errorOut)
                 return false;
             }
             a.HeightSet = true;
+        } else if (arg == "--lossless-orbit" || arg == "--lossless-orbit=fma") {
+            a.LosslessOrbit = Lossless::Predictor::Fma;
+        } else if (arg == "--lossless-orbit=fma-bitmap") {
+            a.LosslessOrbit = Lossless::Predictor::FmaBitmap;
+        } else if (arg == "--lossless-orbit=fixed") {
+            a.LosslessOrbit = Lossless::Predictor::Fixed;
+        } else if (arg.starts_with("--lossless-orbit=")) {
+            errorOut << "Expected --lossless-orbit with fma, fma-bitmap or fixed\n";
+            return false;
+        } else if (arg == "--la-storage") {
+            const auto *value = expectValue(i, "--la-storage");
+            if (!value)
+                return false;
+            if (std::string_view{value} == "dense")
+                a.LAStorage = LAParameters::Storage::Dense;
+            else if (std::string_view{value} == "deduplicated")
+                a.LAStorage = LAParameters::Storage::Deduplicated;
+            else {
+                errorOut << "Expected --la-storage dense or deduplicated\n";
+                return false;
+            }
+        } else if (arg == "--la-acceptance") {
+            const auto *value = expectValue(i, "--la-acceptance");
+            if (!value)
+                return false;
+            if (std::string_view{value} == "standard")
+                a.LAAcceptance = LAParameters::Acceptance::Standard;
+            else if (std::string_view{value} == "relaxed")
+                a.LAAcceptance = LAParameters::Acceptance::Relaxed;
+            else {
+                errorOut << "Expected --la-acceptance standard or relaxed\n";
+                return false;
+            }
+        } else if (arg == "--la-grouping") {
+            const auto *value = expectValue(i, "--la-grouping");
+            if (!value)
+                return false;
+            const std::string_view option{value};
+            if (option == "default")
+                a.LAGrouping = LAParameters::Grouping::Default;
+            else if (option == "fine")
+                a.LAGrouping = LAParameters::Grouping::Fine;
+            else if (option == "medium")
+                a.LAGrouping = LAParameters::Grouping::Medium;
+            else if (option == "compact")
+                a.LAGrouping = LAParameters::Grouping::Compact;
+            else {
+                errorOut << "Expected --la-grouping default, fine, medium or compact\n";
+                return false;
+            }
         } else if (arg == "--render-algorithm") {
             auto v = expectValue(i, "--render-algorithm");
             if (!v)
@@ -520,6 +575,24 @@ ValidateRenderArgs(const CliArgs &args, std::string &error, bool fromClient)
                 "\n(run --list-render-algorithms for valid names)";
         return false;
     }
+    if (args.LosslessOrbit && !SupportsLosslessOrbit(selected->Algorithm)) {
+        error = "--lossless-orbit requires a raw LA v2, LA v3 or perturbation-only algorithm";
+        return false;
+    }
+    if (args.LAGrouping || args.LAStorage || args.LAAcceptance) {
+        bool hasTable = false;
+        IterateRenderAlgs([&](auto index) {
+            constexpr auto candidate = std::get<index.value>(RenderAlgorithmsTuple);
+            if (selected->Algorithm == candidate.Algorithm)
+                hasTable = RequiresLATable(candidate.Algorithm, candidate.LAv2);
+        });
+        if (!hasTable) {
+            error = args.LAGrouping  ? "--la-grouping requires an LA table"
+                    : args.LAStorage ? "--la-storage requires an LA table"
+                                     : "--la-acceptance requires an LA table";
+            return false;
+        }
+    }
     if (!args.PerturbationAlg.empty() &&
         !FractalShark::RefOrbitBackendPolicy::Parse(args.PerturbationAlg)) {
         error = "unknown perturbation algorithm: " + args.PerturbationAlg;
@@ -546,7 +619,8 @@ ValidateServerArgs(const CliArgs &args, std::string &error)
     if (!args.FormulaMode.empty() || !args.FormulaFile.empty() || !args.RenderAlgorithm.empty() ||
         args.Source != ViewSource::None || !args.OutFile.empty() || args.Console || args.Color ||
         args.Iterations != 0 || args.Antialiasing != 0 || !args.PerturbationAlg.empty() ||
-        args.ClearReferenceOrbits || !args.PaletteMapFile.empty() || args.PaletteDepth.has_value() ||
+        args.ClearReferenceOrbits || args.LosslessOrbit || args.LAGrouping || args.LAStorage ||
+        args.LAAcceptance || !args.PaletteMapFile.empty() || args.PaletteDepth.has_value() ||
         args.LocationIndex != SIZE_MAX) {
         error = "server accepts only --endpoint, --width, --height, --commit-cap-bytes, --no-gpu, and "
                 "--quiet";
@@ -570,7 +644,8 @@ ValidateShutdownArgs(const CliArgs &args, std::string &error)
         args.Source != ViewSource::None || !args.OutFile.empty() || args.Console || args.Color ||
         args.WidthSet || args.HeightSet || args.Iterations != 0 || args.Antialiasing != 0 ||
         args.CommitCapBytes != UINT64_MAX || !args.PerturbationAlg.empty() ||
-        args.ClearReferenceOrbits || !args.PaletteMapFile.empty() || args.PaletteDepth.has_value() ||
+        args.ClearReferenceOrbits || args.LosslessOrbit || args.LAGrouping || args.LAStorage ||
+        args.LAAcceptance || !args.PaletteMapFile.empty() || args.PaletteDepth.has_value() ||
         args.LocationIndex != SIZE_MAX) {
         error = "--shutdown cannot be combined with render arguments";
         return false;
@@ -597,7 +672,8 @@ ValidateBatchArgs(const CliArgs &args, std::string &error)
         args.Source != ViewSource::None || !args.OutFile.empty() || args.Console || args.Color ||
         args.WidthSet || args.HeightSet || args.Iterations != 0 || args.Antialiasing != 0 ||
         args.CommitCapBytes != UINT64_MAX || args.GpuRuntimeMode == GpuMode::Disabled ||
-        !args.PerturbationAlg.empty() || !args.PaletteMapFile.empty() || args.PaletteDepth.has_value() ||
+        !args.PerturbationAlg.empty() || args.LosslessOrbit || args.LAGrouping || args.LAStorage ||
+        args.LAAcceptance || !args.PaletteMapFile.empty() || args.PaletteDepth.has_value() ||
         args.LocationIndex != SIZE_MAX || args.Quiet) {
         error = "render options for --batch belong in the batch file";
         return false;

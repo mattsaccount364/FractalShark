@@ -59,6 +59,10 @@ enum class RadioGroup : uint16_t {
     GpuAntialiasing,
     IterationPrecision,
     LaThreading,
+    LaAcceptance,
+    LaGrouping,
+    OrbitStorage,
+    LaStorage,
     PerturbationMode,
     PaletteType,
     PaletteBitDepth,
@@ -131,6 +135,18 @@ struct Node final {
     RadioGroup adornGroup;
     CommandEffect legendEffect{CommandEffect::Missing};
 };
+
+// A group can span several nested menus, and one menu may contain multiple
+// groups. Determine membership by command, never by sibling index or range.
+inline bool
+IsMenuItemChecked(const Node &node, const IMenuState &state)
+{
+    if (node.checkKind == CheckKind::Toggle)
+        return state.IsChecked(node.id);
+    if (node.checkKind == CheckKind::Radio)
+        return node.id != 0 && state.GetRadioSelection(node.radioGroup) == node.id;
+    return false;
+}
 
 // Both presenters use the same silhouettes and RGB colors. Coordinates
 // run from -1 to +1 in the icon square with positive Y pointing down.
@@ -326,7 +342,7 @@ ReferenceOrbitChoice(RefOrbitBackend backend)
     const auto label = RefOrbitBackendPolicy::MenuLabel(backend);
     const auto command = RefOrbitBackendPolicy::MenuCommand(backend);
     if (backend == RefOrbitBackend::MTPeriodicity5)
-        return Item(label, command, Rule::EnableIfPerturbationAvailable);
+        return Radio(label, command, RadioGroup::PerturbationMode, Rule::EnableIfPerturbationAvailable);
     return Radio(label,
                  command,
                  RadioGroup::PerturbationMode,

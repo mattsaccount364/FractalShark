@@ -7,6 +7,7 @@
 #include "Introspection.h"
 #include "LAInfoDeep.h"
 #include "LAInfoI.h"
+#include "LARowStorage.h"
 #include "LAstep.h"
 #include "Vectors.h"
 #include <cmath>
@@ -45,6 +46,9 @@ struct LAConstructionStudy {
     uint64_t Transform{};
     size_t Ranges{};
     size_t CopiedRows{};
+    size_t MergeBatches{};
+    // Allow a small fixture to exercise the same staged release as large tables.
+    size_t MergeRowLimit{SIZE_MAX};
     bool Identical{true};
 };
 
@@ -88,7 +92,6 @@ private:
                              PExtras>;
 
     static const int lowBound = 64;
-    static const int periodDivisor;
 
 public:
     LAReference() = delete;
@@ -142,16 +145,27 @@ public:
     bool
     MatchesConstruction(const LAParameters &parameters, bool useLAv3, bool smallExponents) const
     {
-        return m_UseLAv3 == useLAv3 && m_UseSmallExponents == smallExponents &&
-               m_LAParameters == parameters;
+        if (m_UseLAv3 != useLAv3 || m_UseSmallExponents != smallExponents)
+            return false;
+        // Default and the corresponding explicit divisor describe the same
+        // table. For a large reference this distinction can save a complete
+        // rebuild and re-upload in either renderer.
+        constexpr bool waypoints = PExtras == PerturbExtras::SimpleCompression;
+        if (m_LAParameters.PeriodDivisor(waypoints) != parameters.PeriodDivisor(waypoints))
+            return false;
+        auto comparable = parameters;
+        comparable.SetGrouping(m_LAParameters.GetGrouping());
+        return m_LAParameters == comparable;
     }
 
     bool
     WriteMetadata(std::ofstream &metafile) const
     {
-        metafile << "LAReference:" << std::endl;
+        metafile << std::dec << "LAReference:" << std::endl;
         metafile << "Construction: " << (m_UseLAv3 ? 3 : 2) << ' ' << m_UseSmallExponents << ' '
                  << static_cast<int>(m_LAParameters.GetThreading()) << std::endl;
+        metafile << "RowStorage: " << static_cast<int>(m_LAParameters.GetStorage()) << ' '
+                 << LogicalRows() << ' ' << m_Index.RecordWords() << std::endl;
         metafile << "AddPointOptions: " << static_cast<uint64_t>(m_AddPointOptions) << std::endl;
         metafile << "UseAT(bool): " << static_cast<uint64_t>(m_UseAT) << std::endl;
         metafile << "LAStageCount: " << static_cast<uint64_t>(m_LAStageCount) << std::endl;
@@ -166,7 +180,7 @@ public:
     }
 
     bool
-    ReadMetadata(std::ifstream &metafile)
+    ReadMetadata(std::ifstream &metafile, size_t orbitCount)
     {
         std::string descriptorJunk;
 
@@ -182,6 +196,20 @@ public:
         m_UseLAv3 = version == 3;
         m_UseSmallExponents = smallExponents != 0;
         m_LAParameters.SetThreading(static_cast<LAParameters::LAThreadingAlgorithm>(threading));
+
+        int storage;
+        size_t logical, records;
+        if (!(metafile >> std::dec >> descriptorJunk >> storage >> logical >> records) ||
+            descriptorJunk != "RowStorage:" ||
+            (storage != static_cast<int>(LAParameters::Storage::Dense) &&
+             storage != static_cast<int>(LAParameters::Storage::Deduplicated)))
+            return false;
+        m_LAParameters.SetStorage(static_cast<LAParameters::Storage>(storage));
+        if (UsesDeduplication()) {
+            if (!m_Index.Open(m_LAs.GetFilename(), logical, records, m_LAs.GetSize()))
+                return false;
+        } else if (records || logical != m_LAs.GetSize())
+            return false;
 
         auto convert = []<typename T>(const std::string &str) {
             return static_cast<T>(std::stoll(str));
@@ -224,11 +252,19 @@ public:
             return false;
         }
 
-        return m_AT.ReadMetadata(metafile) && ValidateTables();
+        return m_AT.ReadMetadata(metafile) && ValidateTablesForOrbit(orbitCount);
     }
 
     bool
     ValidateTables() const
+    {
+        return ValidateTablesForOrbit(0);
+    }
+
+    // A zero count is used by isolated table checks. On a native cache
+    // load the logical reference length is available, including z[0].
+    bool
+    ValidateTablesForOrbit(size_t orbitCount) const
     {
         if (m_LAStageCount > MaxLAStages || m_LAStageCount > m_LAStages.GetSize()) {
             return false;
@@ -238,13 +274,51 @@ public:
             const auto &descriptor = m_LAStages[stage];
             const size_t index = descriptor.LAIndex;
             const size_t count = descriptor.MacroItCount;
-            if (index != nextIndex || index >= m_LAs.GetSize() || count == 0 ||
-                count >= m_LAs.GetSize() - index) {
+            if (index != nextIndex || index >= LogicalRows() || count == 0 ||
+                count >= LogicalRows() - index) {
                 return false;
+            }
+            if (m_Index.RecordWords()) {
+                // A valid address alone is insufficient. A fallback into the
+                // wrong child still addresses memory but changes the pixel.
+                // Verify every parent covers a consecutive sequence of whole
+                // child rows. Each level is read at most twice, with O(1)
+                // scratch, even for a large mapped sidecar.
+                const size_t childBase = stage ? m_LAStages[stage - 1].LAIndex : 0;
+                const size_t children =
+                    stage ? m_LAStages[stage - 1].MacroItCount
+                          : (orbitCount ? orbitCount - 1 : (std::numeric_limits<IterType>::max)());
+                const auto directory = m_Index.View();
+                size_t child = 0;
+                for (size_t offset = 0; offset < count; ++offset) {
+                    const auto location = directory.Locate(index + offset);
+                    const auto &info = m_LAs[location.Physical].LAi;
+                    if (!info.StepLength || child >= children ||
+                        location.Next(info.NextStageLAIndex) != child)
+                        return false;
+                    if (!stage) {
+                        if (info.StepLength > children - child)
+                            return false;
+                        child += info.StepLength;
+                    } else {
+                        size_t remaining = info.StepLength;
+                        while (remaining) {
+                            if (child >= children)
+                                return false;
+                            const auto length = Payload(childBase + child).LAi.StepLength;
+                            if (!length || length > remaining)
+                                return false;
+                            remaining -= length;
+                            ++child;
+                        }
+                    }
+                }
+                if ((stage || orbitCount) && child != children)
+                    return false;
             }
             nextIndex = index + count + 1;
         }
-        return !m_IsValid || m_LAStageCount != 0;
+        return !m_IsValid || (m_LAStageCount != 0 && nextIndex == LogicalRows());
     }
 
     template <class OtherT, class Other>
@@ -268,6 +342,7 @@ public:
         m_IsValid = other.m_IsValid;
         m_LAParameters = other.m_LAParameters;
 
+        m_Index.Copy(other.m_Index, m_AddPointOptions, m_LAs.GetFilename());
         m_LAs.MutableResize(other.m_LAs.GetSize());
 
         // Split other.m_LAs across multiple threads.
@@ -341,6 +416,41 @@ public:
         return m_LAStageCount;
     }
 
+    using Row = LAInfoDeep<IterType, Float, SubType, PExtras>;
+    bool
+    UsesDeduplication() const
+    {
+        return m_LAParameters.GetStorage() == LAParameters::Storage::Deduplicated;
+    }
+    size_t
+    LogicalRows() const
+    {
+        return UsesDeduplication() ? m_Index.Logical() : m_LAs.GetSize();
+    }
+    const LA::RowIndex<IterType> &
+    GetRowIndex() const
+    {
+        return m_Index;
+    }
+    // Materialize metadata only for host inspection. Per-pixel preparation
+    // keeps the address of the physical coefficient row through evaluation.
+    Row
+    LogicalRow(size_t index) const
+    {
+        const auto location = m_Index.View().Locate(index);
+        Row result;
+        result = m_LAs[location.Physical];
+        result.LAi.NextStageLAIndex = location.Next(result.LAi.NextStageLAIndex);
+        return result;
+    }
+    const Row &
+    Payload(size_t index) const
+    {
+        return m_LAs[m_Index.View().Locate(index).Physical];
+    }
+
+    // Physical storage, including any dense pages. Indexed clients should
+    // use LogicalRows and LogicalRow for logical iteration.
     GrowableVector<LAInfoDeep<IterType, Float, SubType, PExtras>> &
     GetLAs()
     {
@@ -378,6 +488,7 @@ private:
     static constexpr int MaxLAStages = 1024;
     GrowableVector<LAInfoDeep<IterType, Float, SubType, PExtras>> m_LAs;
     GrowableVector<LAStageInfo<IterType, Float>> m_LAStages;
+    LA::RowIndex<IterType> m_Index;
 
     BenchmarkData m_BenchmarkDataLA;
     LAConstructionStudy *m_Study{};
@@ -389,36 +500,80 @@ private:
     class ConstructionTable {
         GrowableVector<LAInfoDeep<IterType, Float, SubType, PExtras>> &m_Rows;
         GrowableVector<LAConstructionInfo<Float>> m_Info;
+        using Writer = LA::RowWriter<IterType, Row>;
+        std::unique_ptr<LA::RowIndex<IterType>> m_ScratchIndex;
+        std::unique_ptr<Writer> m_Writer;
 
     public:
+        // Grow both stores by about 256 MiB in total. Use the same budget
+        // for duplicate rows during the parallel stage-zero merge.
+        static constexpr size_t GrowthRows =
+            256 * 1024 * 1024 /
+            (sizeof(LAInfoDeep<IterType, Float, SubType, PExtras>) + sizeof(LAConstructionInfo<Float>));
+
         ConstructionTable(GrowableVector<LAInfoDeep<IterType, Float, SubType, PExtras>> &rows,
                           AddPointOptions options,
-                          const std::wstring &filename)
+                          const std::wstring &filename,
+                          bool indexed,
+                          LA::RowIndex<IterType> *output)
             : m_Rows{rows},
               m_Info{options == AddPointOptions::DontSave ? options : AddPointOptions::EnableWithoutSave,
                      filename.c_str()}
         {
+            if (indexed) {
+                if (!output)
+                    m_ScratchIndex = std::make_unique<LA::RowIndex<IterType>>();
+                m_Writer = std::make_unique<Writer>(rows,
+                                                    output ? *output : *m_ScratchIndex,
+                                                    output ? Writer::MainSlots : Writer::WorkerSlots);
+            }
+        }
+        bool
+        Indexed() const
+        {
+            return m_Writer != nullptr;
+        }
+        void
+        Seal()
+        {
+            if (m_Writer) {
+                m_Writer->Seal();
+                m_Writer.reset();
+            }
+            m_Info.CloseMapping();
         }
         ConstructionTable(ConstructionTable &&) = default;
         ConstructionTable(const ConstructionTable &) = delete;
         size_t
         GetSize() const
         {
-            return m_Rows.GetSize();
+            return m_Info.GetSize();
         }
         ConstructionEntry
         operator[](size_t index) const
         {
+            if (m_Writer)
+                return {m_Writer->Read(index), m_Info[index]};
             return {m_Rows[index], m_Info[index]};
         }
         void
         PushBack(const ConstructionEntry &entry)
         {
+            if (m_Info.GetSize() == (std::numeric_limits<IterType>::max)())
+                throw FractalSharkSeriousException("Too many logical LA rows for iteration width");
+            if (m_Writer) {
+                // Construction minima are per occurrence. They are never
+                // folded into the reusable coefficient key.
+                if (m_Info.GetSize() == m_Info.GetCapacity()) {
+                    constexpr size_t chunk = 4 * 1024 * 1024 / sizeof(LAConstructionInfo<Float>);
+                    m_Info.MutableReserveKeepFileSize(m_Info.GetSize() + chunk);
+                }
+                m_Writer->Push(entry);
+                m_Info.PushBack(entry.m_Construction);
+                return;
+            }
             if (m_Rows.GetSize() == m_Rows.GetCapacity()) {
-                constexpr size_t growth = 256 * 1024 * 1024 /
-                                          (sizeof(LAInfoDeep<IterType, Float, SubType, PExtras>) +
-                                           sizeof(LAConstructionInfo<Float>));
-                m_Rows.MutableReserveKeepFileSize(m_Rows.GetSize() + growth);
+                m_Rows.MutableReserveKeepFileSize(m_Rows.GetSize() + GrowthRows);
             }
             if (m_Info.GetCapacity() < m_Rows.GetCapacity()) {
                 m_Info.MutableReserveKeepFileSize(m_Rows.GetCapacity());
@@ -429,14 +584,30 @@ private:
         void
         PopBack()
         {
-            m_Rows.PopBack();
+            if (m_Writer)
+                m_Writer->Pop();
+            else
+                m_Rows.PopBack();
             m_Info.PopBack();
         }
         void
         ResizeBoth(size_t size)
         {
+            if (m_Writer)
+                return;
             m_Rows.MutableResize(size);
             m_Info.MutableResize(size);
+        }
+
+        // Only worker scratch tables can be consumed this way. The main
+        // table owns the canonical rows needed by all subsequent stages.
+        void
+        ReleaseScratch()
+        {
+            m_Writer.reset();
+            m_ScratchIndex.reset();
+            m_Rows.CloseMapping();
+            m_Info.CloseMapping();
         }
 
         // Keep the coefficient and construction metadata at the same offset.
@@ -445,6 +616,13 @@ private:
         {
             if (other.GetSize() == 0)
                 return;
+            if (m_Writer) {
+                if (GetSize() != begin)
+                    throw FractalSharkSeriousException("LA worker merge out of order");
+                for (size_t i = 0; i < other.GetSize(); ++i)
+                    PushBack(other[i]);
+                return;
+            }
             std::memcpy(m_Rows.GetData() + begin,
                         other.m_Rows.GetData(),
                         other.GetSize() * sizeof(LAInfoDeep<IterType, Float, SubType, PExtras>));
@@ -456,6 +634,18 @@ private:
         bool
         MatchesAt(const ConstructionTable &other, size_t begin) const
         {
+            if (m_Writer) {
+                for (size_t i = 0; i < other.GetSize(); ++i) {
+                    const auto left = (*this)[begin + i];
+                    const auto right = other[i];
+                    if (LA::PayloadKey::Read(left) != LA::PayloadKey::Read(right) ||
+                        left.LAi.NextStageLAIndex != right.LAi.NextStageLAIndex ||
+                        LA::PayloadKey::Field(left.m_Construction.MinMag) !=
+                            LA::PayloadKey::Field(right.m_Construction.MinMag))
+                        return false;
+                }
+                return true;
+            }
             return other.GetSize() == 0 ||
                    (std::memcmp(
                         m_Rows.GetData() + begin,
@@ -499,7 +689,7 @@ private:
                              size_t workers);
 
     IterType LAsize();
-    static IterType CalculatePeriod(IterType maxRefIteration, double ratio, IterType stepLength);
+    IterType CalculatePeriod(IterType maxRefIteration, double ratio, IterType stepLength) const;
     template <typename PerturbType>
     bool InitializeOrbitStage(const LAParametersRuntime<Float> &parameters,
                               const PerturbationResults<IterType, PerturbType, PExtras> &results,
@@ -599,7 +789,8 @@ public:
               IterType maxIterations)
     {
         const IterType entryIndex = laIndex + stageIteration;
-        const auto &laEntry = m_LAs[entryIndex];
+        const auto location = m_Index.View().Locate(entryIndex);
+        const auto &laEntry = m_LAs[location.Physical];
         const LAInfoI<IterType> &metadata = laEntry.GetLAi();
         LAstep<IterType, Float, SubType, PExtras> step;
 
@@ -611,7 +802,7 @@ public:
             step = laEntry.Prepare(deltaZ);
             if (!step.unusable) {
                 step.LAjdeep = &laEntry;
-                step.Refp1Deep = (FloatComplexT)m_LAs[entryIndex + 1].getRef();
+                step.Refp1Deep = (FloatComplexT)Payload(entryIndex + 1).getRef();
                 step.step = metadata.StepLength;
             }
         } else {
@@ -619,7 +810,7 @@ public:
             step.unusable = true;
         }
 
-        step.nextStageLAindex = metadata.NextStageLAIndex;
+        step.nextStageLAindex = location.Next(metadata.NextStageLAIndex);
         return step;
     }
 };

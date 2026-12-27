@@ -170,6 +170,169 @@ finite comparison arithmetic with supplied allowances. It applies to
 HDRx32, HDRx64, float, and double and covers the simple encoder and
 runtime decompressor.
 
+\subsection{Lossless delivery through the iteration plane}
+\label{subsec:proof-lossless-delivery}
+
+A compression error bound alone cannot guarantee that a threshold test takes the
+same branch. Even one changed low bit can change a jump or a bailout. The lossless
+path in \cref{sec:lossless-runtime} therefore has a different specification from
+\cref{subsec:reference-orbit-proof-simple-replay}. Let $S$ be the sequence of
+reference samples \emph{after} ordinary conversion and before optional conversion
+to paired floats. Each component is a 32- or 64-bit word, together with its stored
+32-bit exponent in HDR mode. For each raster sample the observable result is the
+entire 32- or 64-bit iteration counter before coloring. Both input and output
+equalities below compare words. For example, the two signs of zero are distinct.
+
+\paragraph{Corrections and replay.}
+In the \code{Lossless} namespace,
+\code{restore\_delta}, \code{range32}, and \code{range64} establish the modular
+word arithmetic and biased range tests of \eqref{eq:orbit-word-correction}.
+\code{code\_correct} and \code{correction\_exact} recover both ordered lanes
+from the short code, the wide escape, or the literal words, including the
+otherwise ambiguous escape patterns. In either masked mode a missing
+correction means that \emph{both} predicted words match.
+\code{mask\_read} and \code{mask\_count} relate the selected bit and preceding
+set bits to the correction stream. The anchor has no correction. The separate
+\code{product\_halves} lemma relates the signed halves of the fixed-point
+product to the shifts in \eqref{eq:orbit-fixed-prediction}.
+
+The proof of \code{replay} proceeds along a block. Given identical incoming
+predictor states, both sides produce the same proposal. Restoring the words
+gives the original pair, so the state update uses identical inputs at the next
+step. The argument applies to FMA, FMA with a bitmap, and fixed point with a
+bitmap even when every prediction misses. The HDR lemmas \code{hdr32},
+\code{hdr64}, and \code{point\_exact} discharge the inverse conversion on the
+admitted layouts. A block that fails the round trip or the size test carries
+literal samples. Consequently \code{block\_exact} covers the whole input
+domain, including short final blocks and exceptional words.
+
+\paragraph{Access and sharing.}
+\code{atBlock\_exact} and \code{physical\_exact} recover a physical sample by
+replaying a prefix, with at most $B-1$ transitions for a block of $B$ samples
+(\code{bounded\_replay}). A match proposal may be poor or a hash may collide.
+\code{intern\_exact} uses the equality check on a proposed reference and
+\code{resolve\_pending} accounts for an unfinished match. \code{seek\_exact}
+and \code{advance\_exact} cover binary search and cursor advance through the
+resulting spans. For an upload conversion $f$ and a logical index $j$,
+\code{readOrbit\_exact} establishes
+\[
+  \operatorname{read}(j)=\operatorname{lookup}(\operatorname{map}(f,S),j).
+\]
+Both sides report absence outside the sequence.
+\code{stagePhysical\_exact} first proves that a direct upload can populate
+its dictionary by decoding just the physical entries. The result covers
+both packed and direct access. \code{paired\_exact} applies the same
+conversion to the recovered binary64 word, preserving both output lanes.
+The proofs require no optimality property of the match finder.
+
+\paragraph{Logical LA rows.}
+Write a row as $(P_j,\ell_j)$, where $P_j$ contains the reference, both
+coefficients, the two thresholds, and the step length. The lower-stage link
+$\ell_j$ belongs to occurrence $j$. As explained in
+\cref{subsec:la-row-sharing}, two equal payloads can have different links.
+\code{one\_partition} and \code{partition\_fits} justify the 32-bit relative
+identifier for a 4096-row page within its partition. \code{link\_exact}
+recovers either counter width. \code{row\_exact}, \code{row\_pair}, and
+\code{logicalRows\_exact} give the original logical rows, including the
+successor across a page boundary. \code{merge\_exact} preserves the sequence
+through worker merge. During construction an induction over the modeled
+operations preserves published rows, stage descriptors, and construction
+scratch values (\code{construction\_exact}). Equal payloads need not share
+a construction minimum.
+
+\paragraph{End-to-end statement.}
+For fixed arithmetic, camera, iteration cap, LA version, grouping and
+construction policy, let $R$ denote the modeled renderer and $D$ a choice
+of Dense or Lossless deduplication. The theorem
+\code{Lossless.\allowbreak rendered\_words\_exact} establishes the list equality
+\begin{equation}
+  \label{eq:lossless-render-equality}
+  R_{\mathrm{lossless},D}(S)=R_{\mathrm{raw},\mathrm{Dense}}(S).
+\end{equation}
+The proof supplies identical reads to construction, then uses identical
+logical rows and orbit reads throughout the modeled transform, stage trials,
+lower-stage fallback, endpoint lookup, and scalar tail. Deterministic updates
+therefore produce the same counter at every raster offset. The conclusion
+includes LA~v2 and LA~v3 and applies independently to each arithmetic policy.
+The specializations \code{Native.rendered32} and \code{Native.rendered64}
+supply the actual field layouts, the integer model of the rounded predictor
+operations, and the permissible block sizes. The latter also instantiates
+the paired split for the two-float target. The statements quantify over
+both 32- and 64-bit counters, every per-block normalization and literal
+decision, and all three selectable predictors.
+For a simple waypoint reader, \code{waypoint\_rows\_exact} compares the two
+row layouts using that same reader on both sides. Its approximation error
+relative to $S$ still belongs to \cref{subsec:reference-orbit-proof-simple-replay}.
+
+\paragraph{Executable checks and scope.}
+The \code{LosslessArithmetic} and \code{LosslessWire} modules also provide
+an independent decoder using integer arithmetic on dyadic values. The
+\code{lossless-check} executable reads captured words, offsets, spans,
+row directories, and both complete iteration planes. It checks the
+published samples, logical payloads and links, stage descriptors, and the
+recorded control transitions for the first raster sample. It also checks
+that following each link yields a sequence of complete children with
+exactly the parent step length. The CUDA inspection pass reads the
+uploaded stage descriptors, uses device readers and evaluates a scalar
+tail without screening. The iteration
+planes come from the ordinary render paths. Negative checks alter individual
+fields to exercise rejection. These are finite implementation checks.
+Equation~\eqref{eq:lossless-render-equality} is a theorem about the bit-level
+model with common deterministic arithmetic and construction operations.
+It assumes faithful execution, valid storage, and the same source samples
+and settings. It does not verify a compiler, a CUDA scheduling decision,
+the accuracy of the approximation itself, or equality between different
+groupings, precision choices, or orbit generators.
+
+\subsection{Exact Imagina interchange}
+\label{subsec:exact-imagina-proof}
+
+An exact save crosses two additional boundaries before the renderer
+can apply \eqref{eq:lossless-render-equality}. The reader must find the
+recovery block after a variable-length preview and recover unaligned
+64-bit words from individual bytes. The \code{LosslessImagina} module
+models the framing in \cref{subsec:exact-imagina}. Let $P$ be the
+conventional byte sequence with its reserved word marked, $W$ the
+list of metadata and packed stream words, and $B(W)$ the encoding
+of the block identifier, version and $W$. Each word contributes eight
+bytes in increasing order of significance. The locator contains the
+footer tag and the two byte counts $|P|$ and $|B(W)|$. The digest
+covers their concatenation with the preview and block.
+
+\code{Interchange.join\_octets} identifies the source bit of each
+position after shifts and masks. Induction in \code{read\_emit}
+then decodes an arbitrary word list while leaving any following bytes
+untouched. In particular \code{counted\_preview} shows that a reader
+consuming $|P|$ bytes sees exactly $P$. For lengths below $2^{64}$,
+\code{recover\_assemble} splits off the last eight digest bytes and
+the preceding 24 locator bytes. The stored offset skips $P$ exactly,
+so \code{read\_emit} recovers $W$. The theorem uses any common
+deterministic digest function. \code{digest\_rejected} proves
+rejection if the stored digest differs from the computed one. A
+collision can still pass that check.
+
+The representation premise of \code{file\_to\_pixels} relates the
+interpretation of $W$ to the physical dictionary and occurrence
+indices produced by the chosen interning strategy. Given that premise,
+the recovered source reader and uploaded reader supply the same words
+as the raw reference $S$. The renderer theorem yields equal counter
+planes with common settings, deterministic operations and the same
+target conversion. \code{recovered\_input} also proves that sequential
+expansion supplies $S$ to any deterministic consumer. For a simple
+waypoint compressor $C$ the conclusion is $C(S)$, including the
+compressor's own approximation error.
+
+The executable checker tests the representation premise on the
+recorded cases. It parses the conventional counted arrays, verifies the
+byte offset, checks the digest with a separate bit-at-a-time recurrence,
+and compares predictor fields, words, offsets and spans with the
+native reader's trace. Every recovered logical sample is compared with
+the raw readback. The proof assumes a conforming counted preview reader,
+correct interpretation of coordinate metadata and packed arrays, and
+the arithmetic and execution assumptions of
+\eqref{eq:lossless-render-equality}. File system behavior, the C++
+parser and third-party software remain outside the model.
+
 \subsection{Reference reuse and Imagina replay}
 \label{subsec:proof-reference-reuse}
 

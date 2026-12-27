@@ -80,7 +80,7 @@ public:
     void OnSaveRefOrbitText() override;
     void OnSaveRefOrbitTextSimple() override;
     void OnSaveRefOrbitTextMax() override;
-    void OnSaveRefOrbitImagMax() override;
+    void OnSaveRefOrbitImag(CompressToDisk compression) override;
     void OnDiffRefOrbitImagMax() override;
     void OnLoadLocation() override;
     void OnLoadEnterLocation() override;

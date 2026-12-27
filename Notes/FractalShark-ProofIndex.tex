@@ -224,6 +224,32 @@ executable entry points.
   \code{SimpleReplay.\allowbreak Cache.\allowbreak sequential\_\allowbreak read},
   \code{SimpleReplay.\allowbreak encoder\_\allowbreak segment\_\allowbreak matches},
   \code{SimpleReplay.\allowbreak skipped\_\allowbreak decoded\_\allowbreak error\_\allowbreak le}.
+\item[Lossless orbit and LA delivery.] Exact sample words, construction, and the complete iteration plane.
+  See \cref{subsec:proof-lossless-delivery} and \eqref{eq:lossless-render-equality}.
+
+  Modules \code{LosslessWords}, \code{LosslessBlocks}, \code{LosslessAccess},
+  \code{LosslessSharing}, \code{LosslessRows}, \code{LosslessRenderer},
+  \code{LosslessArithmetic}, \code{LosslessWire}, \code{LosslessImagina},
+  and \code{LosslessChecks}.
+
+  Results in \code{Lossless} include
+  \code{correction\_exact}, \code{product\_halves}, \code{point\_exact},
+  \code{block\_exact}, \code{mask\_count}, \code{bounded\_replay},
+  \code{physical\_exact}, \code{intern\_exact}, \code{resolve\_pending},
+  \code{seek\_exact}, \code{advance\_exact}, \code{stagePhysical\_exact},
+  \code{readOrbit\_exact},
+  \code{paired\_exact}, \code{partition\_fits}, \code{link\_exact},
+  \code{row\_pair}, \code{logicalRows\_exact}, \code{merge\_exact},
+  \code{construction\_exact}, \code{storage\_exact},
+  \code{waypoint\_rows\_exact}, \code{rendered\_words\_exact},
+  \code{Native.rendered32}, and \code{Native.rendered64}.
+\item[Exact Imagina interchange.] \Cref{subsec:exact-imagina-proof}
+  relates byte serialization, counted preview reads, and recovered
+  iteration planes. The \code{LosslessImagina} module defines
+  \code{Interchange.join\_octets}, \code{read\_emit},
+  \code{counted\_preview}, \code{recover\_assemble},
+  \code{digest\_rejected}, \code{recovered\_input}, and
+  \code{file\_to\_pixels}.
 \item[Reuse and import.] Intermediate reads, regenerated orbit bounds, and the residual after Imagina cursor advance or correction.
   See \cref{subsec:proof-reference-reuse}.
 

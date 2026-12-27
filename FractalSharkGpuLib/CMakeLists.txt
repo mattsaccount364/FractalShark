@@ -6,6 +6,7 @@ target_sources(FractalSharkGpuLib PRIVATE
     ScaledKernels.cu
     PaletteGenerationGpu.cu
     CompressedOrbit.h
+    LosslessOrbit.cuh
     GPU_LAv3Reference.h
     GPU_RenderLAv3.cuh
     LAv3Step.h

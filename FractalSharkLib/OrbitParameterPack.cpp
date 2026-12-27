@@ -1,4 +1,5 @@
 #include "stdafx.h"
+#include "ExactImagina.h"
 #include "OrbitParameterPack.h"
 
 namespace FractalShark {

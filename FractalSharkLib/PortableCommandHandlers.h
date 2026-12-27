@@ -17,6 +17,7 @@
 namespace FractalShark {
 
 class Fractal;
+enum class CompressToDisk;
 enum class FeatureFinderMode;
 enum class NRInnerLoopBackend;
 enum class RenderAlgorithmEnum : uint32_t;
@@ -69,7 +70,7 @@ protected:
     virtual void OnSaveRefOrbitText() = 0;
     virtual void OnSaveRefOrbitTextSimple() = 0;
     virtual void OnSaveRefOrbitTextMax() = 0;
-    virtual void OnSaveRefOrbitImagMax() = 0;
+    virtual void OnSaveRefOrbitImag(CompressToDisk compression) = 0;
     virtual void OnDiffRefOrbitImagMax() = 0;
     virtual void OnLoadLocation() = 0;
     virtual void OnLoadEnterLocation() = 0;

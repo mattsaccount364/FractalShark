@@ -29,6 +29,7 @@ import FractalSharkProofs.ReferenceOrbit.LAv3AutoChecks
 import FractalSharkProofs.ReferenceOrbit.LAv3DecisionChecks
 import FractalSharkProofs.ReferenceOrbit.LAv2StageAcceptanceChecks
 import FractalSharkProofs.ReferenceOrbit.CpuRenderChecks
+import FractalSharkProofs.ReferenceOrbit.LosslessChecks
 import FractalSharkProofs.ReferenceOrbit.GPU.Checks
 import FractalSharkProofs.ReferenceOrbit.GPU.PTXChecks
 import FractalSharkProofs.ReferenceOrbit.GPU.Research.Checks

@@ -38,6 +38,10 @@ ExecuteServerRender(const CliArgs &args,
         errorOut << "error: " << error << "\n";
         return rc;
     }
+    // Each IPC request has the same LA defaults as a single render.
+    // Do this before the preset and explicit command-line overrides.
+    fractal.GetRenderPool()->Drain();
+    fractal.GetLAParameters() = LAParameters{};
     req.PngCompletion = PngCompletionMode::Background;
 
     return ExecuteRenderRequest(args, req, fractal, out, errorOut, nullptr);
@@ -269,7 +273,8 @@ RunCli(int argc, char *argv[])
             args.HeightSet || args.Iterations != 0 || args.Antialiasing != 0 ||
             !args.FormulaMode.empty() || !args.FormulaFile.empty() || !args.RenderAlgorithm.empty() ||
             !args.PerturbationAlg.empty() || !args.OutFile.empty() || args.Console || args.Color ||
-            args.ClearReferenceOrbits || !args.PaletteMapFile.empty() || args.PaletteDepth ||
+            args.ClearReferenceOrbits || args.LosslessOrbit || args.LAGrouping || args.LAStorage ||
+            args.LAAcceptance || !args.PaletteMapFile.empty() || args.PaletteDepth ||
             args.LocationIndex != SIZE_MAX || args.Quiet) {
             FractalShark::Log::Write(
                 "Movie mode is standalone; put render settings in --movie-config", __FILE__, __LINE__);

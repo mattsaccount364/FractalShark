@@ -97,6 +97,7 @@
     <ClInclude Include="BLAKernels.cuh" />
     <ClInclude Include="DisabledKernels.cuh" />
     <ClInclude Include="LAKernel.cuh" />
+    <ClInclude Include="LosslessOrbit.cuh" />
     <ClInclude Include="GPU_LAv3Reference.h" />
     <ClInclude Include="GPU_RenderLAv3.cuh" />
     <ClInclude Include="CompressedOrbit.h" />

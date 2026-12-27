@@ -25,7 +25,7 @@ public:
     ~StorageFiles()
     {
         for (const char *suffix :
-             {".LAs", ".LAStages", ".FullOrbit", ".met", ".parameters", ".construction"}) {
+             {".LAs", ".LAs.index", ".LAStages", ".FullOrbit", ".met", ".parameters", ".construction"}) {
             std::error_code error;
             std::filesystem::remove(m_Base.string() + suffix, error);
         }
@@ -308,7 +308,7 @@ TEST(LAStorage_NativeCacheRoundTripAndRangeValidation)
     LAReference<uint32_t, HDRFloat<float>, float, PerturbExtras::Disable> loaded{
         AddPointOptions::OpenExistingWithSave, rows, stages};
     std::ifstream metadata(files.m_Base.string() + ".met");
-    ASSERT_TRUE(loaded.ReadMetadata(metadata));
+    ASSERT_TRUE(loaded.ReadMetadata(metadata, orbit.GetCountOrbitEntries()));
     ASSERT_TRUE(loaded.MatchesConstruction(settings, true, false));
     ASSERT_FALSE(loaded.MatchesConstruction(settings, false, false));
     ASSERT_FALSE(loaded.MatchesConstruction(settings, true, true));
@@ -408,12 +408,13 @@ TEST(LAStorage_LoadEvictsOnlyConfirmedObsoleteCacheBundles)
         L".met",
         "stale\n1\nuint64_t\nHDRFloat<double>\nPerturbExtras::SimpleCompression\nPrecisionInBits: 64\n");
     for (const auto *file : {&obsolete, &compressed}) {
-        for (const auto *suffix : {L".FullOrbit", L".LAs", L".LAStages"}) {
+        for (const auto *suffix : {L".FullOrbit", L".LAs", L".LAs.index", L".LAStages"}) {
             write(*file, suffix, "old");
         }
     }
     write(unrelated, L".met", "stale\nunrelated metadata\n");
     write(unrelated, L".LAs", "unrelated companion");
+    write(unrelated, L".LAs.index", "unrelated index");
     write(blocked, L".met", staleHeader);
     write(blocked, L".FullOrbit", "old");
     // A directory is outside the file-only cleanup contract. Retain the marker for retry.
@@ -435,7 +436,7 @@ TEST(LAStorage_LoadEvictsOnlyConfirmedObsoleteCacheBundles)
         fractal.LoadPerturbationOrbits();
     }
     for (const auto *file : {&obsolete, &compressed}) {
-        for (const auto *suffix : {L".met", L".FullOrbit", L".LAs", L".LAStages"}) {
+        for (const auto *suffix : {L".met", L".FullOrbit", L".LAs", L".LAs.index", L".LAStages"}) {
             ASSERT_FALSE(std::filesystem::exists(file->m_Base.wstring() + suffix));
         }
     }
@@ -445,6 +446,7 @@ TEST(LAStorage_LoadEvictsOnlyConfirmedObsoleteCacheBundles)
     ASSERT_EQ(unchanged.GetCountOrbitEntries(), uint32_t{1});
     ASSERT_TRUE(std::filesystem::exists(unrelated.m_Base.wstring() + L".met"));
     ASSERT_TRUE(std::filesystem::exists(unrelated.m_Base.wstring() + L".LAs"));
+    ASSERT_TRUE(std::filesystem::exists(unrelated.m_Base.wstring() + L".LAs.index"));
     ASSERT_TRUE(std::filesystem::exists(blocked.m_Base.wstring() + L".met"));
     ASSERT_TRUE(std::filesystem::exists(blocked.m_Base.wstring() + L".FullOrbit"));
     ASSERT_TRUE(std::filesystem::is_directory(blocked.m_Base.wstring() + L".LAs"));

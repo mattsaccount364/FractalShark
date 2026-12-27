@@ -136,8 +136,11 @@ elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux")
         "${FRACTALSHARK_EMBEDDED_IMAGINA_SOURCE}"
     )
     find_package(X11 REQUIRED)
-    find_package(OpenGL REQUIRED COMPONENTS OpenGL GLX)
-    target_link_libraries(FractalSharkPlatform PUBLIC X11::X11 OpenGL::GL OpenGL::GLX ${CMAKE_DL_LIBS})
+    # OpenGL::GL supplies GLX via libGL or the GLVND pair. The separate
+    # OpenGL::GLX target requires GLVND development libraries, even when
+    # FindOpenGL reports the GLX component on a legacy libGL installation.
+    find_package(OpenGL REQUIRED)
+    target_link_libraries(FractalSharkPlatform PUBLIC X11::X11 OpenGL::GL ${CMAKE_DL_LIBS})
 else()
     message(FATAL_ERROR "FractalSharkPlatform supports only Windows and Linux.")
 endif()

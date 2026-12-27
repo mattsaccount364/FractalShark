@@ -3176,7 +3176,16 @@ CheckScalarBins()
     const auto skip = [](H zx, H zy, H x, H y) {
         return FractalShark::LAv3::Classify(zx, zy, x, y) == FractalShark::LAv3::Decision::Skip;
     };
-    const H z{3, M{-0.5}}, d{-1, M{1.875}}, small{-120, M{1}};
+    // The fast tail requires e <= -1 and f <= e - 3. Check the
+    // boundary in the frexp representation and retain the old large
+    // reference as an explicit rejection case.
+    const H z{0, M{-0.5}}, d{-4, M{1.875}}, small{-120, M{1}};
+    ASSERT_TRUE(FractalShark::LAv3::Classify(H{3, M{-0.5}}, small, H{-1, M{1.875}}, small) ==
+                FractalShark::LAv3::Decision::Large);
+    ASSERT_TRUE(FractalShark::LAv3::Classify(H{1, M{-0.5}}, small, d, small) ==
+                FractalShark::LAv3::Decision::Large);
+    ASSERT_TRUE(FractalShark::LAv3::Classify(z, small, H{-3, M{1}}, small) ==
+                FractalShark::LAv3::Decision::Close);
     ASSERT_TRUE(skip(z, small, d, small));
     ASSERT_FALSE(skip(z, small, H{0, M{1}}, small));
     ASSERT_FALSE(skip(H{3, M{1}}, z, d, small));
@@ -3189,12 +3198,12 @@ CheckScalarBins()
 
     // Exercise signed cancellation, exact bin edges, alignment on both
     // sides of the cutoff, and the lowest permitted stored exponent.
-    for (int e : {2, 0, -1000, -(1 << 26) + 120}) {
+    for (int e : {2, 0, -1, -1000, -(1 << 26) + 120}) {
         for (int gap : {2, 3, 4, 119, 120}) {
             for (M m : {M{-1}, M{1}, std::nextafter(M{2}, M{1})}) {
                 const H a{e, m}, b{e - gap, -m}, c{e - gap, m};
-                ASSERT_EQ(skip(a, b, b, c), gap >= 3);
-                if (gap < 3)
+                ASSERT_EQ(skip(a, b, b, c), e <= -1 && gap >= 3);
+                if (e > -1 || gap < 3)
                     continue;
                 H norm = (a + b).square() + (b + c).square();
                 H delta = b.square() + c.square();

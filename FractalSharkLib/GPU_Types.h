@@ -174,6 +174,10 @@ template <typename IterType, typename Type, PerturbExtras PExtras> class GPUPert
 
 template <typename IterType, class T, class SubType> class GPU_LAReference;
 
+namespace Lossless {
+class Upload;
+}
+
 struct PerturbResultsCollection {
 private:
     // The CUDA translation unit owns the complete types and their stream-bound destructors.
@@ -203,6 +207,8 @@ public:
     template <typename IterType, typename Type, PerturbExtras PExtras>
     GPUPerturbSingleResults<IterType, Type, PExtras> *GetPtr2();
 
+    void SetLossless(size_t generation, std::unique_ptr<Lossless::Upload> orbit);
+    const Lossless::Upload *GetLossless() const;
     size_t GetHostGenerationNumber1() const;
     size_t GetHostGenerationNumber2() const;
     size_t GetHostLaGenerationNumber1() const;

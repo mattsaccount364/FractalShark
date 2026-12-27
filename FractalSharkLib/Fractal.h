@@ -16,7 +16,8 @@
 
 namespace FractalShark::Tests {
 class FractalSaveTestAccess;
-}
+class LosslessTraceAccess;
+} // namespace FractalShark::Tests
 
 namespace FractalShark {
 
@@ -29,6 +30,7 @@ struct CalcContext;
 #include "HDRFloat.h"
 #include "HighPrecision.h"
 #include "ItersMemoryContainer.h"
+#include "LosslessOrbit.h"
 #include "RefOrbitCalc.h"
 #include "WPngImage/WPngImage.hh"
 
@@ -69,6 +71,7 @@ class Fractal {
 public:
     // TODO get rid of this junk:
     friend class Tests::FractalSaveTestAccess;
+    friend class Tests::LosslessTraceAccess;
     friend class BenchmarkData;
     friend class AutoZoomer;
     friend class RenderThreadPool;
@@ -145,6 +148,26 @@ public:
     static RenderAlgorithmEnum ResolveAutoRenderAlgorithm(const HighPrecision &zoomFactor,
                                                           bool gpuAvailable);
     RenderAlgorithm GetRenderAlgorithm() const;
+
+    // Raw LA v2 and LA v3 share the lossless preference. Explicit RC
+    // algorithms continue to use the runtime lossy waypoint reader.
+    void SetLosslessOrbit(bool enabled);
+    bool
+    GetLosslessOrbit() const
+    {
+        return m_LosslessOrbit;
+    }
+    bool
+    UsesLosslessOrbit() const
+    {
+        return GetLosslessOrbit() && SupportsLosslessOrbit(GetRenderAlgorithm().Algorithm);
+    }
+    void SetLosslessOptions(Lossless::Options options);
+    const Lossless::Options &
+    GetLosslessOptions() const
+    {
+        return m_LosslessOptions;
+    }
     [[nodiscard]] bool SetRenderAlgorithm(RenderAlgorithm alg);
     // Call directly only after draining, or from an exclusive render command.
     void InstallFormula(std::unique_ptr<Formula::Kernel> kernel);
@@ -587,7 +610,12 @@ private:
 
     // Render algorithm
     RenderAlgorithm m_RenderAlgorithm;
+    // A lossless block directory lives outside GPUReferenceIter. Keep the
+    // exact sample ABI and its PerturbExtras::Disable instantiations.
+    bool m_LosslessOrbit{};
+    Lossless::Options m_LosslessOptions{};
     RenderAlgorithm AlgorithmForView(const PointZoomBBConverter &view) const;
+    bool ApplyRenderAlgorithm(RenderAlgorithm algorithm, bool keepImportedReference);
 
     FractalPalette m_Palette;
 

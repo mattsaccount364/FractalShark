@@ -762,13 +762,13 @@ compression and gives the measured encoding costs. The checks in
 Interchanging reference orbits with Imagina allows a second renderer
 to reuse an expensive calculation or to compare the underlying data.
 For example, export an Imagina-compatible max-compressed orbit, load it
-with \emph{Use Saved}, and recalculate the restored view. To compare two
+with \emph{saved precision}, and recalculate the restored view. To compare two
 exports, use \emph{Diff Imagina Orbits}. Matching colors alone can hide
 differences in orbit samples.
 
 The 32-byte header contains four 64-bit fields. They hold a magic
 number, a reserved value, and byte offsets to the location and
-reference sections. The binary writer uses the Imagina magic number
+reference sections. The ordinary writer uses the Imagina magic number
 for a double subtype and the \FractalShark{} marker for a float
 subtype. The location stores a wide-range half-height $h$, a 64-bit
 iteration limit, and two arbitrary-precision coordinates. The reader
@@ -825,27 +825,136 @@ maximal-compression waypoints and the separate rebase stream
 hierarchy from the restored orbit (\cref{sec:la-stage-hierarchy}).
 The binary file supplies no precomputed table of LA rows.
 
-The four save choices are uncompressed text, simple compression,
-max compression, and Imagina-compatible max compression. The last
-choice uses Imagina's binary layout. Both import modes restore the
-saved location and iteration limit. Their difference lies in how
-the loader chooses a representation.
+\subsubsection{Optional exact reference}
+\label{subsec:exact-imagina}
+
+A renderer that uses an orbit repeatedly may need its original
+published bits, including the exponent of each HDR component.
+The ordinary max-compressed stream can discard those bits.
+\emph{Save Imagina with exact orbit} therefore writes a complete
+conventional binary64 file followed by a separate recovery block.
+Imagina reads the conventional location and reference. Its bundled
+reader ignores the reserved word, consumes two counted vectors and
+stops. A reader that requires a zero reserved word or rejects
+trailing bytes may require an ordinary save.
+
+The standard signature applies even when the source is binary32.
+For that case the max compressor widens samples as its two cursors
+read them, performs prediction at binary64 precision and preserves
+the original binary32 words separately. A paired renderer uses the
+binary64 generation that supplied the split in
+\cref{sec:lossless-runtime}. The writer requires that generation to
+be available. Simple waypoints, a conventional max import and a
+subsequent precision conversion cannot certify the original words.
+The native reference cache retains the source-fidelity flag through
+copies and reloads. No LA rows or continuation checkpoints enter the
+interchange stream.
+
+\paragraph{Wire representation.}
+Each numeric word in the extension is a little-endian 64-bit value.
+The reserved header word contains \code{0x5443415845534646}. The
+byte offset $o$ of the extension immediately follows the counted
+rebase vector. The extension consists of the following records in
+order.
+\begin{enumerate}
+  \item A 19-word header starts with \code{0x544942524f534646},
+    version~1 and a flags word. Bits 0 through 3 select HDR,
+    binary32, 64-bit counters and paired delivery, respectively.
+    The next six words hold camera precision in bits, pixel limit,
+    reference iteration limit excluding $z_0$, internal period
+    (zero if unknown), and the generation radius as a binary64
+    significand and signed exponent.
+  \item The remaining ten header words store the predictor number
+    (0 for FMA, 2 for fixed point with a bitmap, 3 for FMA with
+    a bitmap), block capacity, logical sample count, physical
+    sample count, span count, payload word count, and the two
+    components each of the binary64 and fixed-point predictor centers.
+    Binary32 centers use their exact binary64 embeddings.
+  \item Six coordinate records give the reference point, lower
+    viewport corner and upper viewport corner in real then imaginary
+    order. Each contains the precision in bits, signed exponent
+    in base $2^{64}$, signed limb count and that many limbs in
+    increasing order of significance. The absolute count determines
+    the record length. The sign of the count determines the sign of
+    the value. Saving the camera separately accommodates an off-center
+    reference.
+  \item The three arrays in \cref{sec:lossless-runtime} contain the
+    packed payload, block offsets including their final sentinel,
+    and pairs of span starts. A raw reference passes once through the
+    fixed-point bitmap encoder with 64 samples per block. A reference
+    already packed supplies its arrays directly.
+\end{enumerate}
+A 32-byte footer contains \code{0x444e455846534646}, $o$, the
+extension byte length $\ell$, and a CRC-64/ECMA-182 of every preceding
+byte, including the first three footer words. The exact writer zeroes
+the alignment gap between the four Boolean fields and the AT data
+in the Imagina header so that padding cannot change the checksum.
+The reader requires
+$o+\ell+32$ to equal the file size. It checks both markers, the
+version, size bounds, directories, initial zero and checksum before
+publishing the new reference. Either surviving marker suffices to
+reject an incomplete extension. A failed load retains the current
+view. The writer publishes a completed temporary file in a single
+replacement. The checksum detects accidental corruption and supplies
+no authentication.
+
+\paragraph{Construction and memory.}
+Imagina places the counts of waypoints and rebases before the
+respective arrays. To obtain both counts without buffering a long
+orbit on the heap, the exact writer stages those arrays in two
+temporary file mappings. Each array has at most one entry per source
+sample. The writer reserves the address range in advance and extends
+each file only as entries arrive. The space on disk can still be
+substantial. In particular, widening rounded binary32 samples to
+binary64 may trigger a waypoint on nearly every iteration. The
+writer emits the final counts and arrays in order so the checksum
+covers each byte once.
+
+The reader streams through the preview for the checksum and binds the
+three packed arrays in a temporary file mapping. It can adopt that mapping
+directly when the requested layout matches. Repacking keeps one
+source mapping and one output under construction. A raw destination
+allocates the entire uncompressed array at its validated sample count.
+The mapping may exceed physical RAM when disk space and virtual
+address space permit. For a simple waypoint
+destination the reader expands each sample in sequence and presents
+it to the runtime compressor. The temporary storage in these paths
+excludes a second full uncompressed preview.
+An ordinary reader may have to materialize its entire reference.
+For example, the historical View~27 count of
+$28\,311\,731\,137$ samples would require about $844$~GiB at
+32 bytes per expanded complex sample, before LA construction.
+The estimate describes the conventional reader's storage model.
+Compatibility of the byte layout alone provides no memory guarantee.
+
+\subsubsection{Loading policy}
+Both import commands restore the saved location and pixel limit and
+detect an exact extension automatically. For a conventional file they
+use the existing max decompressor and its correction workspace before
+any optional lossless repacking.
 \begin{description}
-  \item[Use Saved] The loader recommends an uncompressed GPU LA~v3
-    renderer matching the saved significand and exponent range
-    (\cref{subsec:la-v3-selection}).
-    For a location without a reference, the file signature determines
-    the significand and the zoom threshold $10^{34}$ selects the
-    extended exponent range.
-    The iteration limit selects the counter width independently.
-    The application warns if the renderer is unavailable. The GUI
-    restores an existing Auto selection after loading, so subsequent
-    frames continue to follow \cref{subsec:auto-algorithm}.
-  \item[Match] With an explicit renderer, the loader converts the
-    samples for its numeric type, compression policy, and current
-    counter width. With automatic rendering, the loader uses
-    \emph{Use Saved}.
+  \item[Saved precision] The loader recommends a GPU LA~v3 renderer
+    matching the saved significand, exponent range and, where
+    recorded, paired delivery (\cref{subsec:la-v3-selection}). An
+    exact file explicitly records the iteration width. Conventional
+    files derive it from the iteration limit. For a location alone
+    the signature determines the significand and the zoom threshold
+    $10^{34}$ selects the extended exponent range. The current
+    uncompressed or lossless storage preference remains in effect.
+    CPU-only sessions select the corresponding LA~v2 renderer for
+    HDR binary32 and HDR binary64 sources. The application warns if
+    the renderer is unavailable. The GUI restores an existing Auto
+    selection after loading, so subsequent frames follow
+    \cref{subsec:auto-algorithm}.
+  \item[Current renderer] An explicit renderer determines the numeric
+    type, counter width and storage. For example, selecting RC
+    produces a lossy runtime orbit even when the input was exact.
+    Automatic rendering follows the saved precision policy.
 \end{description}
+The imported generation takes precedence over other eligible
+references. Changing the renderer or zoom can require a fresh
+reference. The console reports the selected representation and
+whether the loader expanded, adopted, repacked or converted it.
 A manual precision override still permits restoration of the view.
 The imported samples lack the current session's precision information,
 so the renderer computes a fresh reference under the override
@@ -916,9 +1025,9 @@ prose.
 
 The renderer, CLI and tests need the same operating-system services as
 the desktop application (\cref{sec:fractalshark-cli}). Portable consumers
-use the common interfaces in \code{FractalSharkPlatform}. The build
-selects native implementations from \code{FractalSharkWin32} or
-\code{FractalSharkLinux}. Desktop startup and event loops are linked
+use the common interfaces in \code{FractalSharkPlatform}. Each target
+links its native implementation from either \code{FractalSharkWin32}
+or \code{FractalSharkLinux}. Desktop startup and event loops are linked
 only into the corresponding desktop application.
 
 The \code{FractalShark} namespace owns shared numeric types such as

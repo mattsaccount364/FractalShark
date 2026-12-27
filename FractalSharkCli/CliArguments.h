@@ -1,5 +1,6 @@
 #pragma once
 #include "BatchCompletion.h"
+#include "LosslessOrbit.h"
 #include "MovieRunner.h"
 #include <iosfwd>
 #include <string_view>
@@ -43,6 +44,10 @@ struct CliArgs {
     std::string FormulaMode;
     std::string PerturbationAlg; // empty => unspecified
     bool ClearReferenceOrbits = false;
+    std::optional<Lossless::Predictor> LosslessOrbit;
+    std::optional<LAParameters::Grouping> LAGrouping;
+    std::optional<LAParameters::Storage> LAStorage;
+    std::optional<LAParameters::Acceptance> LAAcceptance;
     std::string PaletteMapFile;
     std::optional<uint32_t> PaletteDepth;
 

@@ -198,9 +198,9 @@ BuildCases()
             Append(cases, test, "GpuReference");
         }
     }
-    for (const auto preset : {LAParameters::LADefaults::MaxAccuracy,
-                              LAParameters::LADefaults::MaxPerf,
-                              LAParameters::LADefaults::MinMemory}) {
+    for (const auto preset : {RenderTests::RenderCase::LASetting::Standard,
+                              RenderTests::RenderCase::LASetting::Relaxed,
+                              RenderTests::RenderCase::LASetting::AdjustedDetector}) {
         for (const auto threading : {LAParameters::LAThreadingAlgorithm::SingleThreaded,
                                      LAParameters::LAThreadingAlgorithm::MultiThreaded}) {
             RenderCase test;
@@ -233,7 +233,7 @@ BuildCases()
         test.View = 27;
         test.Bits = IterTypeEnum::Bits64;
         test.Compression = compression;
-        test.LA = LAParameters::LADefaults::MaxPerf;
+        test.LA = RenderTests::RenderCase::LASetting::Relaxed;
         Append(cases, test, "HardView");
     }
     return cases;
@@ -367,9 +367,9 @@ TEST(RenderCoverage_Inventory)
             }
         }
     }
-    for (const auto preset : {LAParameters::LADefaults::MaxAccuracy,
-                              LAParameters::LADefaults::MaxPerf,
-                              LAParameters::LADefaults::MinMemory}) {
+    for (const auto preset : {RenderTests::RenderCase::LASetting::Standard,
+                              RenderTests::RenderCase::LASetting::Relaxed,
+                              RenderTests::RenderCase::LASetting::AdjustedDetector}) {
         for (const auto threading : {LAParameters::LAThreadingAlgorithm::SingleThreaded,
                                      LAParameters::LAThreadingAlgorithm::MultiThreaded}) {
             requireCase([&](const auto &test) {

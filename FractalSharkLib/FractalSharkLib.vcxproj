@@ -45,6 +45,8 @@
     <ClInclude Include="Introspection.h" />
     <ClInclude Include="ItersMemoryContainer.h" />
     <ClInclude Include="LAReference.h" />
+    <ClInclude Include="LARowDirectory.h" />
+    <ClInclude Include="LARowStorage.h" />
     <ClInclude Include="LAv3Construction.h" />
     <ClInclude Include="CommandCatalog.h" />
     <ClInclude Include="About.h" />
@@ -60,6 +62,8 @@
     <ClInclude Include="NewtonCertificate.h" />
     <ClInclude Include="OrbitEndpointEvaluator.h" />
     <ClInclude Include="OrbitParameterPack.h" />
+    <ClInclude Include="Crc64Ecma.h" />
+    <ClInclude Include="ExactImagina.h" />
     <ClInclude Include="PerturbationResults.h" />
     <ClInclude Include="PerturbationResultsHelpers.h" />
     <ClInclude Include="PaletteGeneration.h" />
@@ -83,6 +87,9 @@
     <ClInclude Include="RefOrbitKaratsuba.h" />
     <ClInclude Include="RefOrbitPrecision.h" />
     <ClInclude Include="RefOrbitPrecisionStats.h" />
+    <ClInclude Include="LosslessOrbit.h" />
+    <ClInclude Include="RefOrbitUpload.h" />
+    <ClInclude Include="LosslessOrbitBuilder.h" />
     <ClInclude Include="RefOrbitPublication.h" />
     <ClInclude Include="RefOrbitCalcTemplates.h" />
     <ClInclude Include="RefOrbitDetails.h" />
@@ -129,6 +136,8 @@
     <ClCompile Include="NewtonCertificate.cpp" />
     <ClCompile Include="OrbitEndpointEvaluator.cpp" />
     <ClCompile Include="OrbitParameterPack.cpp" />
+    <ClCompile Include="ExactImagina.cpp" />
+    <ClCompile Include="LosslessOrbitBuilder.cpp" />
     <ClCompile Include="PerturbationResults.cpp" />
     <ClCompile Include="PaletteGenerationCpu.cpp" />
     <ClCompile Include="FractalPalette.cpp" />

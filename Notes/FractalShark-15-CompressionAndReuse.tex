@@ -18,7 +18,10 @@ consumers.
 \begin{enumerate}
   \item \textbf{Orbit storage} for perturbation use (\code{PExtras}):
   \begin{itemize}
-    \item \code{Disable}: store every \((\hat{x}_n,\hat{y}_n)\) uncompressed.
+    \item \code{Disable} exposes each exact pair \((\hat{x}_n,\hat{y}_n)\).
+          Storage defaults to an uncompressed array. The lossless option
+          uses indexed blocks of corrected samples and preserves the
+          same sample layout for consumers (\cref{sec:lossless-runtime}).
     \item \code{SimpleCompression}: store a compressed subset of iterations using an error exponent
           determined by \code{Fractal::CompressionError}.
     \item \code{MaxCompression}: store the Imagina-compatible compressed
@@ -386,6 +389,172 @@ the MPIR objects that depend on it. The shared synchronization and allocation
 principles in \cref{subsec:ref-orbit-cpu-principles} apply to these workers as
 well as to direct authoritative generation.
 
+\subsection{Lossless runtime storage}
+\label{sec:lossless-runtime}
+
+The reference producer in \cref{sec:ref-orbit-calc} publishes a
+reduced pair $(\hat{x}_n,\hat{y}_n)$ after each high-precision step.
+A pixel may request a distant index after an LA skip and then walk
+the reference one sample at a time. The lossless mode preserves the
+published words for both access patterns. The guarantee begins at
+publication. Rounding in the producer, the LA approximation and
+Imagina interchange have their own accuracy limits.
+
+\paragraph{Independent blocks and bit corrections.}
+The CPU accepts the zero sample and subsequent samples in order.
+A physical block holds at most $B$ samples, where $B$ is $32$, $64$
+or $128$ and the menu selects $64$. Its first pair is an absolute
+anchor. Let $w$ denote the source word width in bits, either $32$ or
+$64$, and let $U_w$ reinterpret a floating-point word as an unsigned
+integer. The two FMA modes use the published first iterate $(c_x,c_y)$
+and the previous corrected pair $(x,y)$ at that width. Their predictions
+are
+\begin{equation}
+ \label{eq:orbit-fma-prediction}
+ p_x=\operatorname{fma}(x,x,\operatorname{fma}(-y,y,c_x)),
+ \qquad p_y=\operatorname{fma}(x+x,y,c_y).
+\end{equation}
+The order of the fused operations matters. A different contraction
+or a flushed binary32 subnormal can change a low bit. The CUDA
+predictor specifies round-to-nearest operations even when other
+kernel operations permit faster arithmetic.
+
+For each coordinate $a$ with prediction $p$ the writer records
+\begin{equation}
+ \label{eq:orbit-word-correction}
+ d=(U_w(a)-U_w(p))\bmod 2^w,\qquad
+ U_w(a)=(U_w(p)+d)\bmod 2^w .
+\end{equation}
+The subtraction is on the bit patterns, including the sign bit.
+The smallest code places signed four-bit corrections for $x$ and $y$
+in the low and high nibbles of one byte. The reserved byte
+\code{0x88} introduces two signed bytes. The reserved pair
+\code{0x80 0x80} selects a full pair from the end of the block.
+The writer grows the correction bytes forward and the exceptions
+backward. The reader therefore needs two cursors and no per-exception
+offsets. Blocks begin on eight-byte boundaries. A candidate at
+least as large as the literal sample payload becomes a literal block.
+
+\paragraph{When the bitmap helps.}
+Plain FMA emits a byte even for $(d_x,d_y)=(0,0)$. In FMA with a
+bitmap, bit $i-1$ represents the transition to slot $i$, starting
+with the low bit of the first mask word. A cleared bit omits both
+corrections. A set bit selects exactly the same code as in the plain
+mode. Testing the two words separately would lose the one-byte
+common case. If a block contains $H$ exact pair predictions, its
+saving before rounding to eight bytes is
+\[
+ H-8\lceil B/64\rceil \quad\text{bytes}.
+\]
+At $B=64$ the unpadded saving is positive for at least nine exact
+pairs among $63$ transitions. The alignment and literal decision
+can erase a small gain. Avoiding a byte fetch can help a sequential
+reader, while the mask test and divergent lane decisions can cost
+time. The choice consequently depends on both the orbit and the
+pixel access pattern.
+
+\paragraph{Fixed-point prediction with a bitmap.}
+A second way to increase the number of exact hits is to preserve
+guard bits in each component. The signed 64-bit predictor uses a
+grid of spacing $2^{-61}$ and an independently rounded
+high-precision center $(C_x,C_y)$ in grid units. Let $X,Y$ denote the
+integer state initialized from the anchor. With $R_s(t)=
+\lfloor(t+2^{s-1})/2^s\rfloor$ on signed products, the update is
+\begin{equation}
+ \label{eq:orbit-fixed-prediction}
+ X'=R_{61}((X+Y)(X-Y))+C_x,\qquad Y'=R_{60}(XY)+C_y .
+\end{equation}
+The implementation takes both halves of the product, uses word
+arithmetic on the grid and projects the result directly to the
+source precision. A changed coordinate moves the state toward the
+edge of the corrected rounding interval facing the prediction.
+The adjustment leaves two grid units of margin, accounts for the
+smaller spacing below a power of two and falls back to a rounded
+grid value for narrow intervals. A magnitude above two resets that
+coordinate's predictor state on correction. An exact prediction
+keeps all its guard bits. The bitmap and \eqref{eq:orbit-word-correction}
+recover the actual published pair even when the grid is a poor model.
+
+\paragraph{HDR and paired samples.}
+For an HDR mantissa with exponent field $b$ and separate signed
+exponent $e$, the predictive word replaces $b$ by $b+e$.
+A block flag distinguishes mantissas in $[1,2)$ from those in
+$[1/2,1)$ in absolute value. The reader restores the appropriate
+field and recovers $e$ by subtraction. Both signs of zero retain their
+sign bit and use the canonical zero exponent. Noncanonical zeros,
+mixed conventions, unrepresentable exponent sums and unsafe predictive
+magnitudes select a literal block. Its exponent word packs the two
+original 32-bit fields. Binary32 stores both mantissas in one word.
+Binary64 uses two. Thus folding is reversible even when different
+stored HDR pairs represent the same numerical value.
+
+The CUDA 2x32 variants recover the binary64 source before performing
+the same head, residual and two-sum operations as the raw conversion
+in \cref{sec:la-dp-conversion}. A direct dictionary performs that
+conversion once per physical sample. Its packed counterpart performs
+it on demand. The associated LA hierarchy is constructed at source
+precision and converted in bounded chunks at upload.
+
+\paragraph{Exact shared intervals.}
+A near return can reproduce the beginning of the orbit exactly at
+publication precision. The writer compares the next 256 samples
+with the prefix beginning at index~1 and extends a match only while
+every field agrees. A partial match remains readable during
+construction. When a later match crosses an earlier shared interval,
+the writer records the corresponding physical addresses directly.
+The resulting sorted array of $(\text{logical start},\text{physical
+start})$ pairs requires no recursive replay. A failure link for each prefix length
+identifies the longest proper prefix that is also a suffix. After a
+mismatch the writer emits only the unmatched part and retains that
+suffix. At the end of construction it emits any unresolved prefix.
+The writer retains one partial block, a fixed prefix and cursors in addition to the
+encoded streams. The intermediate-precision reuse trajectory
+has a separate memory cost.
+
+For $P$ physical samples, $S$ spans and $W$ payload words, the
+three streams occupy
+\[
+ 8\bigl(W+\lceil P/B\rceil+1+2S\bigr)\ \text{bytes}.
+\]
+The expression includes block padding, the end offset and the span
+map. It excludes allocation slack and the LA tables. With no sharing,
+$S=0$ and the logical index directly selects a block. Otherwise a
+binary search locates the containing span. A seek replays at most
+$B-1$ transitions, and an ordinary sequential advance performs one
+transition. At a span boundary the reader may need a new block seek.
+For extensive sharing the GPU can keep a typed dictionary of the
+physical samples and the same span map. The default selects that
+path at eight or more logical samples per physical sample and can
+fall back to the packed stream when device memory is scarce.
+For a device sample width of $b$ bytes, the preferred direct upload
+uses $bP+16S$ bytes. The render details distinguish that estimate
+from the actual size of the compressed host streams. A device
+allocation failure can also lead to a page-locked host allocation.
+The details also report actual CUDA allocation bytes separately for
+the device and mapped host, with distinct orbit and LA totals.
+The separate LA table can dominate both quantities
+(\cref{subsec:la-row-sharing}).
+
+When $S=0$ the CUDA launcher specializes each selectable predictor
+for identical logical and physical indices. The reader uses the same
+block decoder and omits the span search. A direct dictionary
+requires only the span lookup and one typed load. Neither reader
+expands a repeated logical interval into a second array.
+
+Both LA~v2 and LA~v3 can use these reads. The LA~v2
+perturbation-only variant also supports them without an LA table.
+An explicit RC selection continues to use simple lossy waypoints.
+The assumptions and bit-level equivalence theorem appear in
+\cref{subsec:proof-lossless-delivery}.
+
+Native caches preserve this representation. The ordinary Imagina
+writer passes reconstructed samples to the lossy max compressor.
+On conventional import, correction precedes any lossless packing
+of the resulting approximation. The optional exact command records
+a self-contained packed reference after the Imagina data. Its reader
+can skip the max decompression workspace entirely
+(\cref{subsec:exact-imagina}).
+
 \subsection{Reference Compression}
 \label{sec:ref-compression-zhuoran}
 
@@ -427,7 +596,7 @@ two out of every three would exhaust the saving. The model excludes
 alignment, headers, separate rebase records, and temporary storage
 required by the reader.
 
-Two final-orbit formats must be distinguished.  \code{Simple\allowbreak Compression} uses
+Two waypoint formats must be distinguished.  \code{Simple\allowbreak Compression} uses
 \code{Runtime\allowbreak Decompressor}: it stores reduced values of type~\code{T}, supports
 binary-search anchoring for random access, and maintains two cached states for
 sequential access.  \code{Max\allowbreak Compression} uses \code{CompressMax}: it begins in

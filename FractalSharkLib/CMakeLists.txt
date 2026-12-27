@@ -36,6 +36,8 @@ target_sources(FractalSharkLib PRIVATE
     ImaginaOrbit.cpp
     ItersMemoryContainer.cpp
     LAReference.cpp
+    LARowDirectory.h
+    LARowStorage.h
     LAv3Construction.h
     CpuRenderTrace.h
     MenuState.cpp
@@ -43,6 +45,13 @@ target_sources(FractalSharkLib PRIVATE
     NewtonCertificate.cpp
     OrbitEndpointEvaluator.cpp
     OrbitParameterPack.cpp
+    Crc64Ecma.h
+    ExactImagina.h
+    ExactImagina.cpp
+    LosslessOrbit.h
+    RefOrbitUpload.h
+    LosslessOrbitBuilder.h
+    LosslessOrbitBuilder.cpp
     PerturbationResults.cpp
     PngParallelSave.cpp
     SaveFileTransaction.cpp

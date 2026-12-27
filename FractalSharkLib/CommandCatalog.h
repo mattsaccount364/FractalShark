@@ -227,6 +227,7 @@ enum class FractalCommand : uint32_t {
     SaveRefOrbitTextSimple = 40811,
     SaveRefOrbitTextMax = 40812,
     SaveRefOrbitImagMax = 40813,
+    SaveRefOrbitImagExact = 40814,
 
     BenchmarkFull = 40820,
     BenchmarkInt = 40821,
@@ -244,9 +245,18 @@ enum class FractalCommand : uint32_t {
 
     LaMultithreaded = 41010,
     LaSinglethreaded = 41011,
-    LaSettings1 = 41012,
-    LaSettings2 = 41013,
-    LaSettings3 = 41014,
+    LaStandard = 41012,
+    LaRelaxed = 41013,
+    LaDefault = 41014,
+    LaFine = 41015,
+    LaMedium = 41016,
+    LaCompact = 41017,
+    OrbitRaw = 41018,
+    OrbitLossless = 41019,
+    OrbitLosslessFixed = 41020,
+    OrbitLosslessBitmap = 41021,
+    LaDense = 41022,
+    LaDeduplicated = 41023,
 
     AlgCpuHigh = 41100,
     AlgCpu1x64 = 41101,    // IDM_ALG_CPU_1_64

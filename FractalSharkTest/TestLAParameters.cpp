@@ -67,38 +67,50 @@ TEST(LAParam_AdjustPeriodDetection)
 }
 
 // ---------------------------------------------------------------------------
-// SetDefaults variants
+// Independent acceptance and grouping
 // ---------------------------------------------------------------------------
 
-TEST(LAParam_SetDefaults_MaxAccuracy)
+TEST(LAParam_Standard)
 {
     LAParameters p;
-    p.AdjustLAThresholdScaleExponent(100); // perturb first
-    p.SetDefaults(LAParameters::LADefaults::MaxAccuracy);
+    p.AdjustLAThresholdScaleExponent(100);
+    ASSERT_FALSE(p.MatchesAcceptance(LAParameters::Acceptance::Standard));
+    ASSERT_FALSE(p.MatchesAcceptance(LAParameters::Acceptance::Relaxed));
+    p.SetAcceptance(LAParameters::Acceptance::Standard);
+    ASSERT_TRUE(p.MatchesAcceptance(LAParameters::Acceptance::Standard));
     ASSERT_EQ(p.GetLAThresholdScaleExp(), -24);
     ASSERT_EQ(p.GetLAThresholdCScaleExp(), -24);
 }
 
-TEST(LAParam_SetDefaults_MaxPerf)
+TEST(LAParam_Relaxed)
 {
     LAParameters p;
-    p.SetDefaults(LAParameters::LADefaults::MaxPerf);
-    // MaxPerf adds +12 to threshold scale exponents
+    p.SetAcceptance(LAParameters::Acceptance::Relaxed);
+    ASSERT_TRUE(p.MatchesAcceptance(LAParameters::Acceptance::Relaxed));
+    // Relaxed adds +12 to threshold scale exponents
     ASSERT_EQ(p.GetLAThresholdScaleExp(), -24 + 12);
     ASSERT_EQ(p.GetLAThresholdCScaleExp(), -24 + 12);
     // Period detection unchanged from defaults
     ASSERT_EQ(p.GetStage0PeriodDetectionThreshold2Exp(), -6);
 }
 
-TEST(LAParam_SetDefaults_MinMemory)
+TEST(LAParam_GroupingIsIndependent)
 {
-    LAParameters p;
-    p.SetDefaults(LAParameters::LADefaults::MinMemory);
-    // MinMemory adds +3 to period detection threshold2 exponents
-    ASSERT_EQ(p.GetStage0PeriodDetectionThreshold2Exp(), -6 + 3);
-    ASSERT_EQ(p.GetPeriodDetectionThreshold2Exp(), -3 + 3);
-    // Threshold scales unchanged
-    ASSERT_EQ(p.GetLAThresholdScaleExp(), -24);
+    LAParameters parameters;
+    ASSERT_EQ(parameters.PeriodDivisor(false), 2);
+    ASSERT_EQ(parameters.PeriodDivisor(true), 8);
+    parameters.AdjustStage0PeriodDetectionThreshold2Exponent(1);
+    parameters.SetGrouping(LAParameters::Grouping::Medium);
+    parameters.SetAcceptance(LAParameters::Acceptance::Relaxed);
+    ASSERT_EQ(parameters.PeriodDivisor(true), 4);
+    ASSERT_EQ(parameters.PeriodDivisor(false), 4);
+    ASSERT_EQ(parameters.GetStage0PeriodDetectionThreshold2Exp(), -5);
+    parameters.SetGrouping(LAParameters::Grouping::Compact);
+    ASSERT_EQ(parameters.GetLAThresholdScaleExp(), -12);
+    ASSERT_EQ(parameters.PeriodDivisor(false), 8);
+    parameters.SetGrouping(LAParameters::Grouping::Fine);
+    ASSERT_EQ(parameters.PeriodDivisor(true), 2);
+    ASSERT_EQ(parameters.GetPeriodDetectionThreshold2Exp(), -3);
 }
 
 // ---------------------------------------------------------------------------

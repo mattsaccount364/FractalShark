@@ -31,7 +31,7 @@ GetViewPreset(size_t view,
     result.compressionErrorExpLow = defaultCompressionExpLow;
     result.compressionErrorExpIntermediate = defaultCompressionExpIntermediate;
     result.iterType = IterTypeEnum::Bits32;
-    result.setLADefaultsMaxPerf = false;
+    result.useRelaxedLAAcceptance = false;
     result.warningMessage = L"";
 
     result.minX.precisionInBits(FractalLimits::MaxPrecisionLame);
@@ -1926,7 +1926,7 @@ GetViewPreset(size_t view,
                 HighPrecision{"0."
                               "2588437605781938517662916915477487152993485711486090409203404273708109"
                               "26544385191871426814029226476053584030974625928"};
-            result.setLADefaultsMaxPerf = true;
+            result.useRelaxedLAAcceptance = true;
             result.compressionErrorExpLow = 20;
             result.iterType = IterTypeEnum::Bits64;
 

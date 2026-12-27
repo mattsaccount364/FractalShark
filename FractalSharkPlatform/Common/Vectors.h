@@ -113,6 +113,16 @@ public:
     // The GetCapacity method returns the capacity of the vector.
     size_t GetCapacity() const;
 
+    // Both native backends reserve one stable view for a growing vector.
+    // An open, read-only mapping instead spans the original file.
+    size_t
+    GetGrowthLimitBytes() const
+    {
+        if (m_AddPointOptions == AddPointOptions::OpenExistingWithSave)
+            return m_CapacityInElts * sizeof(EltT);
+        return m_OverrideViewSizeBytes ? m_OverrideViewSizeBytes : m_PhysicalMemoryCapacityKB * 1024;
+    }
+
     // The GetSize method returns the size of the vector.
     size_t GetSize() const;
 

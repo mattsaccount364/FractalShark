@@ -40,29 +40,23 @@ ElapsedNs(std::chrono::steady_clock::time_point start)
 }
 } // namespace
 
-// Imagina uses 4 for this periodDivisor number instead.
-// Smaller = generally better perf, but more memory usage.
-// Larger = generally worse perf, but less memory usage.  The idea is that if compression
-// is enabled, then the priority is to reduce memory usage, so we want to use a larger
-// number here.
-
-template <typename IterType, class Float, class SubType, PerturbExtras PExtras>
-const int LAReference<IterType, Float, SubType, PExtras>::periodDivisor =
-    PExtras == PerturbExtras::SimpleCompression ? 8 : 2;
-
 template <typename IterType, class Float, class SubType, PerturbExtras PExtras>
 IterType
 LAReference<IterType, Float, SubType, PExtras>::LAsize()
 {
-    return (IterType)m_LAs.GetSize();
+    return static_cast<IterType>(LogicalRows());
 }
 
 template <typename IterType, class Float, class SubType, PerturbExtras PExtras>
 IterType
 LAReference<IterType, Float, SubType, PExtras>::CalculatePeriod(IterType maxRefIteration,
                                                                 double ratio,
-                                                                IterType stepLength)
+                                                                IterType stepLength) const
 {
+    // Both builders synthesize the target span the same way. The version's
+    // detection exponents still decide where actual rows can end earlier.
+    constexpr bool waypoints = PExtras == PerturbExtras::SimpleCompression;
+    const int periodDivisor = m_LAParameters.PeriodDivisor(waypoints);
     const double nthRoot = std::round(std::log2(static_cast<double>(maxRefIteration)) / periodDivisor);
     return stepLength * static_cast<IterType>(std::round(std::pow(ratio, 1.0 / nthRoot)));
 }
@@ -187,6 +181,22 @@ requires(PExtras != PerturbExtras::MaxCompression)
         PeriodBegin = 0;
         PeriodEnd = Period;
     }
+
+    // No accepted step of this stage can cover more than Period
+    // samples. Fail before launching workers when even the minimum row
+    // count (including the sentinel) exceeds the reserved address range.
+    // Paging can help with residency, never with a too-small mapping.
+    const uint64_t minimumRows = 2 + (static_cast<uint64_t>(maxRefIteration) - 1) / Period;
+    constexpr size_t rowBytes = sizeof(LAInfoDeep<IterType, Float, SubType, PExtras>);
+    // Indexed storage may fit even when the hypothetical dense table
+    // cannot be mapped. Its actual stores enforce their own growth limits.
+    if (!constructionTable.Indexed() && minimumRows > m_LAs.GetGrowthLimitBytes() / rowBytes)
+        throw FractalSharkSeriousException(std::format(
+            "LA stage 0 requires at least {} rows of {} bytes each, exceeding the {} byte mapping. "
+            "Select a larger LA step size or a perturbation-only renderer.",
+            minimumRows,
+            rowBytes,
+            m_LAs.GetGrowthLimitBytes()));
 
     return true;
 }
@@ -337,7 +347,11 @@ requires(PExtras != PerturbExtras::MaxCompression)
     for (size_t k = 0; k < ThreadCount; k++) {
         std::wstring filename = L"LAsPerThread" + std::to_wstring(k) + L".dat";
         rowsPerThread.emplace_back(OptionsToUse, filename.c_str());
-        LAsPerThread.emplace_back(rowsPerThread.back(), OptionsToUse, filename + L".construction");
+        LAsPerThread.emplace_back(rowsPerThread.back(),
+                                  OptionsToUse,
+                                  filename + L".construction",
+                                  constructionTable.Indexed(),
+                                  nullptr);
     }
 
     for (size_t threadIndex = 0; threadIndex < StartIndexPromise.size(); threadIndex++) {
@@ -717,29 +731,60 @@ requires(PExtras != PerturbExtras::MaxCompression)
             }
         }
 
-        // Resolve overlaps in the original order before committing both
-        // arrays once. Offsets are prefix sums, so copy order is immaterial.
-        if (!ranges.empty()) {
+        // Offsets already reflect the original overlap policy. Grow the
+        // destination only through the next batch, join its writers, then
+        // release both arrays of each consumed worker. At most one growth
+        // increment (or one larger indivisible worker range) needs copying
+        // space, even for file-backed tables larger than available RAM.
+        if (m_Study) {
+            m_Study->MergeBatches = 0;
+            m_Study->Verification = 0;
+            m_Study->CopiedRows = 0;
+        }
+        const auto batchLimit = m_Study ? std::min(m_Study->MergeRowLimit, ConstructionTable::GrowthRows)
+                                        : ConstructionTable::GrowthRows;
+        for (size_t first = 0; first < ranges.size();) {
+            size_t last = first;
+            size_t rows = 0;
+            do {
+                const auto count = LAsPerThread[ranges[last].Worker].GetSize();
+                if (last != first && rows + count > batchLimit)
+                    break;
+                rows += count;
+                ++last;
+            } while (last < ranges.size());
+            constructionTable.ResizeBoth(ranges[first].Begin + rows);
             constexpr size_t rowsPerCopyWorker = 65536;
-            const size_t copies = std::clamp(
-                (end - constructionTable.GetSize()) / rowsPerCopyWorker, size_t{1}, ranges.size());
-            constructionTable.ResizeBoth(end);
+            // Dense ranges are disjoint. Indexed ranges must enter a single
+            // ordered dictionary so later workers can reuse earlier payloads.
+            const size_t copies = constructionTable.Indexed()
+                                      ? 1
+                                      : std::clamp(rows / rowsPerCopyWorker, size_t{1}, last - first);
             RunPartitions(team, copies, [&](size_t worker) {
-                for (size_t k = worker; k < ranges.size(); k += copies) {
+                for (size_t k = first + worker; k < last; k += copies) {
                     const auto &range = ranges[k];
                     constructionTable.CopyAt(LAsPerThread[range.Worker], range.Begin);
                 }
             });
+
+            if (m_Study) {
+                const auto verify = std::chrono::steady_clock::now();
+                ++m_Study->MergeBatches;
+                m_Study->CopiedRows += rows;
+                for (size_t k = first; k < last; ++k) {
+                    const auto &range = ranges[k];
+                    m_Study->Identical &=
+                        constructionTable.MatchesAt(LAsPerThread[range.Worker], range.Begin);
+                }
+                m_Study->Verification += ElapsedNs(verify);
+            }
+            for (size_t k = first; k < last; ++k)
+                LAsPerThread[ranges[k].Worker].ReleaseScratch();
+            first = last;
         }
         if (m_Study) {
-            m_Study->Merge = ElapsedNs(start);
+            m_Study->Merge = ElapsedNs(start) - m_Study->Verification;
             m_Study->Ranges = ranges.size();
-            for (const auto &range : ranges) {
-                m_Study->CopiedRows += LAsPerThread[range.Worker].GetSize();
-                m_Study->Identical &=
-                    constructionTable.MatchesAt(LAsPerThread[range.Worker], range.Begin);
-            }
-            m_Study->Verification = ElapsedNs(start) - m_Study->Merge;
         }
         constructionTable.PushBack(LastLAPerThread[lastThreadToAdd]);
     }
@@ -774,10 +819,61 @@ LAReference<IterType, Float, SubType, PExtras>::ComposePlannedStage(
     const size_t childBase = children.LAIndex;
     const IterType count = children.MacroItCount;
     std::vector<LAInfoI<IterType>> plan;
-    plan.reserve((count - seed.m_LAI.NextStageLAIndex) / 2 + 1);
+    constexpr size_t batchRows = 16384;
+    plan.reserve(table.Indexed() ? batchRows : (count - seed.m_LAI.NextStageLAIndex) / 2 + 1);
+    auto planningStart = start;
+    if (m_Study)
+        ++m_Study->ParallelStages;
+    const auto commit = [&](IterType stop) {
+        const size_t output = table.GetSize();
+        std::vector<ConstructionEntry> parents;
+        if (table.Indexed())
+            parents.resize(plan.size());
+        else
+            table.ResizeBoth(output + plan.size());
+        // Split by child work, rounding up to a whole parent. Long spans can
+        // leave an empty partition. Never split or reassociate a rounded fold.
+        const auto batchWorkers = std::min(workers, plan.size());
+        const auto boundary = [&](size_t worker) -> size_t {
+            const size_t first = plan.front().NextStageLAIndex;
+            const size_t target = first + (stop - first) * worker / batchWorkers;
+            return std::lower_bound(
+                       plan.begin(),
+                       plan.end(),
+                       target,
+                       [](const auto &span, size_t child) { return span.NextStageLAIndex < child; }) -
+                   plan.begin();
+        };
+        if (m_Study) {
+            m_Study->Planning += ElapsedNs(planningStart);
+            m_Study->PeakStageWorkers = std::max(m_Study->PeakStageWorkers, batchWorkers);
+        }
+        RunPartitions(team, batchWorkers, [&](size_t worker) {
+            const auto end = boundary(worker + 1);
+            for (size_t k = boundary(worker); k < end; ++k) {
+                auto child = plan[k].NextStageLAIndex;
+                const auto limit = k + 1 == plan.size() ? stop : plan[k + 1].NextStageLAIndex;
+                auto parent = table[childBase + child];
+                while (++child < limit) {
+                    parent = parent.Composite(parameters, table[childBase + child]);
+                }
+                parent.SetLAi(plan[k]);
+                if (table.Indexed())
+                    parents[k] = parent;
+                else
+                    table.StoreAt(output + k, parent);
+            }
+        });
+        for (const auto &parent : parents)
+            table.PushBack(parent);
+        plan.clear();
+        if (m_Study)
+            planningStart = std::chrono::steady_clock::now();
+    };
     {
-        const auto *rows = m_LAs.GetData() + childBase;
-        const auto *info = table.Info() + childBase;
+        // Pending rows can straddle stages. Reacquire child values after
+        // each commit rather than retaining pointers to the mutable tail.
+        const auto childRow = [&](size_t child) { return table[childBase + child]; };
         auto first = seed.m_LAI.NextStageLAIndex;
         auto time = seed.m_Index;
         auto begin = seed.m_PeriodBegin;
@@ -786,68 +882,44 @@ LAReference<IterType, Float, SubType, PExtras>::ComposePlannedStage(
         while (nextChild < count) {
             const auto index = nextChild++;
             Float combined;
-            const bool detected = ConstructionEntry::CompositeMinimum(
-                parameters, minimum, rows[index].Ref.chebychevNorm(), info[index].MinMag, combined);
+            const auto current = childRow(index);
+            const bool detected = ConstructionEntry::CompositeMinimum(parameters,
+                                                                      minimum,
+                                                                      current.Ref.chebychevNorm(),
+                                                                      current.m_Construction.MinMag,
+                                                                      combined);
             if (!detected && time < deadline) {
                 minimum = combined;
-                time += rows[index].LAi.StepLength;
+                time += current.LAi.StepLength;
                 continue;
             }
 
             plan.push_back({time - begin, first});
+            if (table.Indexed() && plan.size() == batchRows)
+                commit(index);
             first = index;
             begin = time;
             deadline = begin + seed.m_Period;
-            minimum = info[index].MinMag;
-            time += rows[index].LAi.StepLength;
+            minimum = current.m_Construction.MinMag;
+            time += current.LAi.StepLength;
 
             // Look ahead using the rejected composite's minimum. A failed
             // lookahead forces a two-child seed, even across the deadline.
             if (nextChild < count) {
-                const auto magnitude = rows[nextChild].Ref.chebychevNorm();
+                const auto next = childRow(nextChild);
+                const auto magnitude = next.Ref.chebychevNorm();
                 if (!ConstructionEntry::DetectMinimum(parameters, combined, magnitude)) {
                     ConstructionEntry::CompositeMinimum(
-                        parameters, minimum, magnitude, info[nextChild].MinMag, minimum);
-                    time += rows[nextChild++].LAi.StepLength;
+                        parameters, minimum, magnitude, next.m_Construction.MinMag, minimum);
+                    time += next.LAi.StepLength;
+                    ++nextChild;
                 }
             }
         }
         plan.push_back({time - begin, first});
     }
 
-    const size_t output = table.GetSize();
-    table.ResizeBoth(output + plan.size());
-    // Split by child work, rounding up to a whole parent. Long spans can
-    // leave an empty partition. Never split or reassociate a rounded fold.
-    workers = std::min(workers, plan.size());
-    const auto boundary = [&](size_t worker) -> size_t {
-        const size_t first = plan.front().NextStageLAIndex;
-        const size_t target = first + (count - first) * worker / workers;
-        return std::lower_bound(
-                   plan.begin(),
-                   plan.end(),
-                   target,
-                   [](const auto &span, size_t child) { return span.NextStageLAIndex < child; }) -
-               plan.begin();
-    };
-    if (m_Study) {
-        m_Study->Planning += ElapsedNs(start);
-        ++m_Study->ParallelStages;
-        m_Study->PeakStageWorkers = std::max(m_Study->PeakStageWorkers, workers);
-    }
-    RunPartitions(team, workers, [&](size_t worker) {
-        const auto end = boundary(worker + 1);
-        for (size_t k = boundary(worker); k < end; ++k) {
-            auto child = plan[k].NextStageLAIndex;
-            const auto limit = k + 1 == plan.size() ? count : plan[k + 1].NextStageLAIndex;
-            auto parent = table[childBase + child];
-            while (++child < limit) {
-                parent = parent.Composite(parameters, table[childBase + child]);
-            }
-            parent.SetLAi(plan[k]);
-            table.StoreAt(output + k, parent);
-        }
-    });
+    commit(count);
 }
 
 template <typename IterType, class Float, class SubType, PerturbExtras PExtras>
@@ -936,7 +1008,6 @@ LAReference<IterType, Float, SubType, PExtras>::CreateNewLAStage(
             break;
         }
         LA = NewLA;
-        PrevStageLAIj = &m_LAs[PrevStageLAIndex + j].GetLAi();
         i += PrevStageLAIj->StepLength;
     }
     m_LAStageCount++;
@@ -1163,9 +1234,9 @@ RefinePairedTransform(
     // The first transition contributes A=B=1. Sample length is the
     // endpoint used for RefC, so it must not be multiplied into A or B.
     CompensatedCoefficient a, b;
-    const auto &data = orbit.GetOrbitData();
+    RuntimeDecompressor reader{orbit};
     for (IterType i = 1; i < at.StepLength; ++i) {
-        const HDRFloatComplex<double> z{data[i].x, data[i].y};
+        const auto z = orbit.GetComplex(reader, i);
         if (!a.Step(z, false) || !b.Step(z, true))
             return;
     }
@@ -1199,6 +1270,7 @@ LAReference<IterType, Float, SubType, PExtras>::GenerateApproximationData(
 requires(PExtras != PerturbExtras::MaxCompression)
 {
     m_UseSmallExponents = UseSmallExponents;
+    m_Index = {};
     m_LAs.MutableResize(0);
     m_LAStages.MutableResize(0);
     if (PerturbationResults.GetCountOrbitEntries() <= 1) {
@@ -1219,7 +1291,7 @@ requires(PExtras != PerturbExtras::MaxCompression)
     };
 
     ConstructionTable constructionTable{
-        m_LAs, m_AddPointOptions, m_LAs.GetFilename() + L".construction"};
+        m_LAs, m_AddPointOptions, m_LAs.GetFilename() + L".construction", UsesDeduplication(), &m_Index};
     const LAParametersRuntime<Float> parameters{m_LAParameters};
     bool PeriodDetected;
     if (m_LAParameters.GetThreading() == LAParameters::LAThreadingAlgorithm::MultiThreaded) {
@@ -1234,7 +1306,7 @@ requires(PExtras != PerturbExtras::MaxCompression)
         m_Study->StageZero = lap();
     auto finish = [&]() {
         for (IterType stage = 0; stage < m_LAStageCount; ++stage) {
-            m_LAStages[stage].LAThresholdC = m_LAs[m_LAStages[stage].LAIndex].LAThresholdC;
+            m_LAStages[stage].LAThresholdC = Payload(m_LAStages[stage].LAIndex).LAThresholdC;
         }
         m_LAStages.MutableResize(m_LAStageCount);
         m_LAs.Trim();
@@ -1242,6 +1314,7 @@ requires(PExtras != PerturbExtras::MaxCompression)
     };
 
     if (!PeriodDetected) {
+        constructionTable.Seal();
         finish();
         return;
     }
@@ -1253,8 +1326,9 @@ requires(PExtras != PerturbExtras::MaxCompression)
             break;
     }
 
+    constructionTable.Seal();
     for (IterType stage = 0; stage < m_LAStageCount; ++stage) {
-        m_LAStages[stage].LAThresholdC = m_LAs[m_LAStages[stage].LAIndex].LAThresholdC;
+        m_LAStages[stage].LAThresholdC = Payload(m_LAStages[stage].LAIndex).LAThresholdC;
     }
     if (m_Study)
         m_Study->Composition = lap();
@@ -1268,9 +1342,9 @@ requires(PExtras != PerturbExtras::MaxCompression)
             m_AT.StepLength <= maxRefIteration) {
             for (auto stage = m_LAStageCount; stage > 0;) {
                 const auto index = m_LAStages[--stage].LAIndex;
-                const auto &row = m_LAs[index];
+                const auto &row = Payload(index);
                 if (row.GetLAi().StepLength == m_AT.StepLength && row.ZCoeff == m_AT.ZCoeff) {
-                    RefinePairedTransform(PerturbationResults, row, m_LAs[index + 1], radius, m_AT);
+                    RefinePairedTransform(PerturbationResults, row, Payload(index + 1), radius, m_AT);
                     break;
                 }
             }
@@ -1343,9 +1417,9 @@ LAReference<IterType, Float, SubType, PExtras>::CreateATFromLA(Float radius, boo
     for (auto Stage = m_LAStageCount; Stage > 0;) {
         Stage--;
         IterType LAIndex = m_LAStages[Stage].LAIndex;
-        m_LAs[LAIndex].CreateAT(
-            m_AT, m_LAs[LAIndex + 1], UseSmallExponents, m_LAStages[Stage].LAThresholdC);
-        m_AT.StepLength = m_LAs[LAIndex].GetLAi().StepLength;
+        auto row = LogicalRow(LAIndex);
+        row.CreateAT(m_AT, Payload(LAIndex + 1), UseSmallExponents, m_LAStages[Stage].LAThresholdC);
+        m_AT.StepLength = row.GetLAi().StepLength;
         if (m_AT.StepLength > 0 && m_AT.Usable(SqrRadius)) {
             m_UseAT = true;
             return;

@@ -57,7 +57,6 @@ private:
     static bool InsertPopupAtEnd(HMENU menu, const Node &n, HMENU popup, const IMenuState &state);
 
     static UINT GetEnabledState(const Node &n, const IMenuState &state) noexcept;
-    static bool IsCheckedNow(const Node &n, const IMenuState &state);
 
     static void BuildPopupLabel(const Node &n,
                                 const IMenuState &state,

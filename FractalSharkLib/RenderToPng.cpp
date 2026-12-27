@@ -86,6 +86,18 @@ RenderToPng(const RenderRequest &req,
         return fail(std::string{"RenderToPng: could not build view: "} + exception.what(), 2);
     }
 
+    // Explicit settings win over any view-specific acceptance selection.
+    if (req.LAAcceptance)
+        fractal.GetLAParameters().SetAcceptance(*req.LAAcceptance);
+    fractal.GetLAParameters().SetStorage(req.LAStorage.value_or(LAParameters::Storage::Dense));
+    if (req.LAGrouping)
+        fractal.GetLAParameters().SetGrouping(*req.LAGrouping);
+    if (req.LosslessOrbit && !SupportsLosslessOrbit(req.Algorithm.Algorithm))
+        return fail("The requested renderer does not support lossless orbit storage", 2);
+    if (req.LosslessOrbit)
+        fractal.SetLosslessOptions({*req.LosslessOrbit});
+    fractal.SetLosslessOrbit(req.LosslessOrbit.has_value());
+
     if (req.Iterations != 0) {
         fractal.SetNumIterations<uint64_t>(req.Iterations);
     }

@@ -327,7 +327,7 @@ struct LinuxMainWindow : FractalShark::PortableCommandHandlers {
     void OnSaveRefOrbitText() override;
     void OnSaveRefOrbitTextSimple() override;
     void OnSaveRefOrbitTextMax() override;
-    void OnSaveRefOrbitImagMax() override;
+    void OnSaveRefOrbitImag(FractalShark::CompressToDisk compression) override;
     void OnDiffRefOrbitImagMax() override;
     void OnLoadLocation() override;
     void OnLoadEnterLocation() override;
@@ -1340,9 +1340,9 @@ LinuxMainWindow::OnSaveRefOrbitTextMax()
 }
 
 void
-LinuxMainWindow::OnSaveRefOrbitImagMax()
+LinuxMainWindow::OnSaveRefOrbitImag(FractalShark::CompressToDisk compression)
 {
-    DoSaveRefOrbit(FractalShark::CompressToDisk::MaxCompressionImagina);
+    DoSaveRefOrbit(compression);
 }
 
 void
@@ -1471,7 +1471,9 @@ LinuxMainWindow::DoLoadRefOrbitImag(FractalShark::ImaginaSettings settings)
     for (const std::filesystem::path &file : imagFiles) {
         labels.push_back(file.filename().string());
     }
-    labels.push_back("Load from file...");
+    labels.push_back(settings == FractalShark::ImaginaSettings::UseSaved
+                         ? "Load from file (saved precision)..."
+                         : "Load from file (current renderer)...");
 
     RequestPick("Loading a reference orbit",
                 "Load reference orbit (.im)",

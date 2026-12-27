@@ -3,12 +3,12 @@
 
 namespace FractalShark {
 
-template <typename IterType, class T, class SubType, LAv2Mode Mode, PerturbExtras PExtras>
+template <typename IterType, class T, class SubType, LAv2Mode Mode, class Orbit>
 __global__ void
 //__launch_bounds__(NB_THREADS_W * NB_THREADS_H, 2)
 mandel_1xHDR_float_perturb_lav2(IterType *OutputIterMatrix,
                                 AntialiasedColors OutputColorMatrix,
-                                GPUPerturbSingleResults<IterType, T, PExtras> Perturb,
+                                Orbit Perturb,
                                 GPU_LAReference<IterType, T, SubType> LaReference, // "copy"
                                 int width,
                                 int height,
@@ -91,8 +91,7 @@ mandel_1xHDR_float_perturb_lav2(IterType *OutputIterMatrix,
             if (iter >= maxIterations)
                 return;
 
-            typename GPUPerturbSingleResults<IterType, T, PExtras>::SeqWorkspace workspace{Perturb,
-                                                                                           RefIteration};
+            typename Orbit::SeqWorkspace workspace{Perturb, RefIteration};
 
             while (iter < maxIterations) {
                 const T DeltaSubNXOrig{DeltaSubNX};

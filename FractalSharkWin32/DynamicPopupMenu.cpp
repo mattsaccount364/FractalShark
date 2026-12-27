@@ -10,8 +10,6 @@
 #include <type_traits>
 #include <utility> // std::exchange
 
-#include "resource.h"
-
 namespace FractalShark::Win32 {
 
 // -------------------- UniqueHMenu --------------------
@@ -37,8 +35,8 @@ UniqueHMenu::reset(HMENU h) noexcept
     h_ = h;
 }
 
-// Native menus borrow the bitmap and draw their own checks, radio buttons and
-// selection backgrounds. Keep a small cache for each DPI used by the UI thread.
+// Native menus borrow the action bitmap. Keep a small cache for each DPI
+// used by the UI thread. Selection is independent of the command effect.
 HBITMAP
 DynamicPopupMenu::SymbolBitmap(const MenuSymbol &symbol)
 {
@@ -106,24 +104,6 @@ DynamicPopupMenu::GetEnabledState(const Node &n, const IMenuState &state) noexce
     const bool enabled =
         state.IsEnabled(n.enableRule) && (n.kind != Kind::Item || state.CommandEnabled(n.id));
     return enabled ? MFS_ENABLED : MFS_DISABLED;
-}
-
-bool
-DynamicPopupMenu::IsCheckedNow(const Node &n, const IMenuState &state)
-{
-    switch (n.checkKind) {
-        case CheckKind::Toggle:
-            return state.IsChecked(n.id);
-
-        case CheckKind::Radio: {
-            const UINT sel = state.GetRadioSelection(n.radioGroup);
-            return (sel != 0 && sel == n.id);
-        }
-
-        case CheckKind::None:
-        default:
-            return false;
-    }
 }
 
 void
@@ -240,7 +220,8 @@ DynamicPopupMenu::InsertItemAtEnd(HMENU menu, const Node &n, const IMenuState &s
 
     UINT stateFlags = GetEnabledState(n, state);
 
-    if (IsCheckedNow(n, state)) {
+    const bool checked = IsMenuItemChecked(n, state);
+    if (checked) {
         stateFlags |= MFS_CHECKED;
     }
 
@@ -250,10 +231,15 @@ DynamicPopupMenu::InsertItemAtEnd(HMENU menu, const Node &n, const IMenuState &s
 
     mii.fState = stateFlags;
 
-    const auto label = state.GetCommandLabel(n.id);
-    const std::wstring_view text = label.empty() ? n.text : std::wstring_view(label);
-    // InsertMenuItemW uses non-const pointer type; Windows won't modify it.
-    mii.dwTypeData = const_cast<wchar_t *>(text.data());
+    auto text = state.GetCommandLabel(n.id);
+    if (text.empty())
+        text.assign(n.text);
+    // Themed Windows menus can share the check gutter with hbmpItem. Render
+    // the circle in the menu font so it follows DPI, contrast, disabled and
+    // hover colors. Keep MFT_RADIOCHECK and MFS_CHECKED for accessibility.
+    if (n.checkKind == CheckKind::Radio)
+        text.insert(0, checked ? L"\u25cf\u2002" : L"\u25cb\u2002");
+    mii.dwTypeData = text.data();
     mii.cch = static_cast<UINT>(text.size());
 
     const UINT pos = GetMenuItemCountSafe(menu);
@@ -346,6 +332,21 @@ DynamicPopupMenu::InsertNodeAtEnd(HMENU menu, const Node &n, const IMenuState &s
 bool
 DynamicPopupMenu::BuildMenuTree(HMENU parent, std::span<const Node> nodes, const IMenuState &state)
 {
+    // Suppress a second system dot on themes that allocate two gutters.
+    // Scope this style to the immediate menu, leaving toggle checks alone.
+    for (const Node &node : nodes) {
+        if (node.checkKind == CheckKind::Radio) {
+            MENUINFO info{};
+            info.cbSize = sizeof(info);
+            info.fMask = MIM_STYLE;
+            if (!::GetMenuInfo(parent, &info))
+                return false;
+            info.dwStyle |= MNS_NOCHECK;
+            if (!::SetMenuInfo(parent, &info))
+                return false;
+            break;
+        }
+    }
     for (const Node &n : nodes) {
         if (!InsertNodeAtEnd(parent, n, state)) {
             return false;
@@ -395,8 +396,7 @@ DynamicPopupMenu::BuildPopupContents(HMENU popup, const IMenuState &state)
 {
 #include "MenuTreeDef.h"
 
-    return BuildMenuTree(
-        popup, std::initializer_list<Node>(menu, menu + (sizeof(menu) / sizeof(menu[0]))), state);
+    return BuildMenuTree(popup, menu, state);
 }
 
 } // namespace FractalShark::Win32

@@ -82,6 +82,7 @@ EffectOf(FractalCommand command) noexcept
         case FractalCommand::SaveRefOrbitTextSimple:
         case FractalCommand::SaveRefOrbitTextMax:
         case FractalCommand::SaveRefOrbitImagMax:
+        case FractalCommand::SaveRefOrbitImagExact:
         case FractalCommand::DiffRefOrbitImagMax:
         case FractalCommand::CurrentSettings:
             return CommandEffect::Plain;
@@ -166,9 +167,18 @@ EffectOf(FractalCommand command) noexcept
         case FractalCommand::OverrideReferenceOrbitPrecision:
         case FractalCommand::LaMultithreaded:
         case FractalCommand::LaSinglethreaded:
-        case FractalCommand::LaSettings1:
-        case FractalCommand::LaSettings2:
-        case FractalCommand::LaSettings3:
+        case FractalCommand::LaStandard:
+        case FractalCommand::LaRelaxed:
+        case FractalCommand::LaDefault:
+        case FractalCommand::LaFine:
+        case FractalCommand::LaMedium:
+        case FractalCommand::LaCompact:
+        case FractalCommand::LaDense:
+        case FractalCommand::LaDeduplicated:
+        case FractalCommand::OrbitRaw:
+        case FractalCommand::OrbitLossless:
+        case FractalCommand::OrbitLosslessBitmap:
+        case FractalCommand::OrbitLosslessFixed:
         case FractalCommand::IterationPrecision4x:
         case FractalCommand::IterationPrecision3x:
         case FractalCommand::IterationPrecision2x:
@@ -808,7 +818,10 @@ PortableCommandHandlers::ExecuteCommand(FractalCommand cmd)
             OnSaveRefOrbitTextMax();
             return;
         case FractalCommand::SaveRefOrbitImagMax:
-            OnSaveRefOrbitImagMax();
+            OnSaveRefOrbitImag(CompressToDisk::MaxCompressionImagina);
+            return;
+        case FractalCommand::SaveRefOrbitImagExact:
+            OnSaveRefOrbitImag(CompressToDisk::ExactImagina);
             return;
         case FractalCommand::DiffRefOrbitImagMax:
             OnDiffRefOrbitImagMax();
@@ -845,19 +858,59 @@ PortableCommandHandlers::ExecuteCommand(FractalCommand cmd)
                 f.GetLAParameters().SetThreading(LAParameters::LAThreadingAlgorithm::SingleThreaded);
             });
             return;
-        case FractalCommand::LaSettings1:
-            QueueEdit(GetFractal(), cmd, "set LA maximum accuracy defaults", [](Fractal &f) {
-                f.GetLAParameters().SetDefaults(LAParameters::LADefaults::MaxAccuracy);
+        case FractalCommand::LaStandard:
+            QueueEdit(GetFractal(), cmd, "select Standard (default)", [](Fractal &f) {
+                f.GetLAParameters().SetAcceptance(LAParameters::Acceptance::Standard);
             });
             return;
-        case FractalCommand::LaSettings2:
-            QueueEdit(GetFractal(), cmd, "set LA maximum performance defaults", [](Fractal &f) {
-                f.GetLAParameters().SetDefaults(LAParameters::LADefaults::MaxPerf);
+        case FractalCommand::LaRelaxed:
+            QueueEdit(GetFractal(), cmd, "select Relaxed (may reduce accuracy)", [](Fractal &f) {
+                f.GetLAParameters().SetAcceptance(LAParameters::Acceptance::Relaxed);
             });
             return;
-        case FractalCommand::LaSettings3:
-            QueueEdit(GetFractal(), cmd, "set LA minimum memory defaults", [](Fractal &f) {
-                f.GetLAParameters().SetDefaults(LAParameters::LADefaults::MinMemory);
+        case FractalCommand::LaDefault:
+            QueueEdit(GetFractal(), cmd, "select Renderer default", [](Fractal &f) {
+                f.GetLAParameters().SetGrouping(LAParameters::Grouping::Default);
+            });
+            return;
+        case FractalCommand::LaFine:
+            QueueEdit(GetFractal(), cmd, "select Fine", [](Fractal &f) {
+                f.GetLAParameters().SetGrouping(LAParameters::Grouping::Fine);
+            });
+            return;
+        case FractalCommand::LaMedium:
+            QueueEdit(GetFractal(), cmd, "select Medium", [](Fractal &f) {
+                f.GetLAParameters().SetGrouping(LAParameters::Grouping::Medium);
+            });
+            return;
+        case FractalCommand::LaCompact:
+            QueueEdit(GetFractal(), cmd, "select Compact", [](Fractal &f) {
+                f.GetLAParameters().SetGrouping(LAParameters::Grouping::Compact);
+            });
+            return;
+        case FractalCommand::LaDense:
+        case FractalCommand::LaDeduplicated:
+            QueueEdit(GetFractal(), cmd, "select LA row storage", [cmd](Fractal &f) {
+                f.GetLAParameters().SetStorage(cmd == FractalCommand::LaDense
+                                                   ? LAParameters::Storage::Dense
+                                                   : LAParameters::Storage::Deduplicated);
+            });
+            return;
+        case FractalCommand::OrbitRaw:
+            QueueEdit(GetFractal(), cmd, "select Uncompressed (default)", [](Fractal &f) {
+                f.SetLosslessOrbit(false);
+            });
+            return;
+        case FractalCommand::OrbitLossless:
+        case FractalCommand::OrbitLosslessBitmap:
+        case FractalCommand::OrbitLosslessFixed:
+            QueueEdit(GetFractal(), cmd, "select lossless orbit predictor", [cmd](Fractal &f) {
+                const auto method =
+                    cmd == FractalCommand::OrbitLosslessFixed    ? Lossless::Predictor::Fixed
+                    : cmd == FractalCommand::OrbitLosslessBitmap ? Lossless::Predictor::FmaBitmap
+                                                                 : Lossless::Predictor::Fma;
+                f.SetLosslessOptions({method});
+                f.SetLosslessOrbit(true);
             });
             return;
 

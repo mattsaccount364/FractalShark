@@ -159,18 +159,6 @@ MenuLabel(const Node &node, const IMenuState &state)
     return StripMenuMnemonics(WideToUtf8(label));
 }
 
-bool
-IsNodeChecked(const Node &node, const IMenuState &state)
-{
-    if (node.checkKind == CheckKind::Toggle) {
-        return state.IsChecked(node.id);
-    }
-    if (node.checkKind == CheckKind::Radio) {
-        return state.GetRadioSelection(node.radioGroup) == node.id;
-    }
-    return false;
-}
-
 // Reserve a small gutter in the existing ImGui item. Drawing into the item
 // after its background keeps the glyph visible on hover without changing input.
 void
@@ -215,14 +203,29 @@ RenderContextMenuNodes(std::span<const Node> nodes, const IMenuState &state, Fra
                 const auto *symbol = SymbolFor(node, state);
                 const auto origin = ImGui::GetCursorScreenPos();
                 const int size = static_cast<int>(ImGui::GetFontSize() * .85f);
-                if (symbol)
-                    label.insert(0, static_cast<size_t>(size / ImGui::CalcTextSize(" ").x) + 2, ' ');
+                const bool radio = node.checkKind == CheckKind::Radio;
+                // Allocate separate spaces for the action and the radio mark.
+                // ImGui's built-in check remains reserved for independent toggles.
+                const int slots = (symbol ? 1 : 0) + (radio ? 1 : 0);
+                const float gap = ImGui::CalcTextSize(" ").x;
+                if (slots)
+                    label.insert(0, slots * (static_cast<size_t>(size / gap) + 2), ' ');
                 const bool enabled = state.IsEnabled(node.enableRule) && state.CommandEnabled(node.id);
-                const bool checked = IsNodeChecked(node, state);
-                const bool clicked = ImGui::MenuItem(label.c_str(), nullptr, checked, enabled);
-                if (symbol && ImGui::IsItemVisible()) {
+                const bool checked = IsMenuItemChecked(node, state);
+                const bool clicked = ImGui::MenuItem(label.c_str(), nullptr, checked && !radio, enabled);
+                if (slots && ImGui::IsItemVisible()) {
                     const auto center = (ImGui::GetItemRectMin().y + ImGui::GetItemRectMax().y) * .5f;
-                    DrawMenuSymbol(*symbol, {origin.x, center - size * .5f}, size, enabled);
+                    if (symbol)
+                        DrawMenuSymbol(*symbol, {origin.x, center - size * .5f}, size, enabled);
+                    if (radio) {
+                        const auto color =
+                            ImGui::GetColorU32(enabled ? ImGuiCol_Text : ImGuiCol_TextDisabled);
+                        const ImVec2 pos{origin.x + (symbol ? size + gap : 0.f) + size * .5f, center};
+                        auto *draw = ImGui::GetWindowDrawList();
+                        draw->AddCircle(pos, size * .39f, color);
+                        if (checked)
+                            draw->AddCircleFilled(pos, size * .24f, color);
+                    }
                 }
                 if (clicked && node.id) {
                     command = CommandFromIdm(node.id);

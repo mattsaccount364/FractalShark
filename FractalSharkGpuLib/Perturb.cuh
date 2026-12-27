@@ -213,6 +213,12 @@ public:
         }
     }
 
+    size_t
+    StorageBytes(bool host) const
+    {
+        return AllocHost == host ? OrbitSize * sizeof(*FullOrbit) : 0;
+    }
+
     CUDA_CRAP
     const GPUReferenceIter<Type, PExtras> *
     ScaledOnlyGetIter(IterType index) const

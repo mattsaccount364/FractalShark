@@ -19,6 +19,14 @@ private:
 public:
     using TemplateSubType = SubType;
 
+    // Inspection of native words must not normalize the individual coordinates.
+    template <class Visitor>
+    decltype(auto)
+    VisitStored(Visitor visitor) const
+    {
+        return visitor(mantissaReal, mantissaImag, exp);
+    }
+
     friend class HDRFloatComplex<float>;
     friend class HDRFloatComplex<double>;
     friend class HDRFloatComplex<CudaDblflt<MattDblflt>>;

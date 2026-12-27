@@ -2,6 +2,7 @@
 
 #include "HDRFloat.h"
 #include "HDRFloatComplex.h"
+#include "LosslessOrbit.h"
 
 namespace FractalShark {
 
@@ -42,6 +43,19 @@ public:
     }
 
     RuntimeDecompressor(const RuntimeDecompressor &other) = default;
+
+    void
+    ReadLossless(size_t index, T &x, T &y)
+    {
+        const auto sample = results.GetLossless()->Read(m_Cursor, index);
+        if constexpr (Lossless::SingleSource<T>) {
+            Lossless::Publish(Lossless::RestoreSingle(sample.X), sample.Ex, x);
+            Lossless::Publish(Lossless::RestoreSingle(sample.Y), sample.Ey, y);
+        } else {
+            Lossless::Publish(sample.X, sample.Ex, x);
+            Lossless::Publish(sample.Y, sample.Ey, y);
+        }
+    }
 
     void
     GetCompressedComplex(size_t uncompressedIndex, T &outX, T &outY) const
@@ -184,6 +198,7 @@ private:
     };
 
     const PerturbationResults<IterType, T, PExtras> &results;
+    Lossless::Cursor m_Cursor{};
     mutable CachedIter<T> CachedIter1;
     mutable CachedIter<T> CachedIter2;
 };

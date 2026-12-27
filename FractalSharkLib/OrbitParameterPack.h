@@ -10,6 +10,10 @@
 
 namespace FractalShark {
 
+namespace ExactImagina {
+struct Recovery;
+}
+
 struct OrbitParameterPack {
     enum class IncludedOrbit { NoOrbit, OrbitIncluded };
 
@@ -21,6 +25,7 @@ struct OrbitParameterPack {
     bool extendedRange;
     IncludedOrbit m_OrbitType;
     std::unique_ptr<std::ifstream> file;
+    std::unique_ptr<ExactImagina::Recovery> Exact;
 
     template <typename IterType>
     IterType

@@ -268,8 +268,9 @@ semantics (\cref{subsec:la-v3-row,subsec:la-v3-cache}).
 The row limit accompanies the coefficients on the CPU, on the GPU, and in
 the native cache. The metadata records the LA version, the
 small-exponent AT request and the construction threading mode alongside
-the effective parameters. All sample types use native cache format
-\code{0.55}. The format covers the orbit and both LA tables.
+the effective parameters and the selected row storage. The
+native cache version covers the orbit and all LA files, including the
+optional occurrence directory (\cref{subsec:la-row-sharing}).
 The loader discards confirmed obsolete bundles before mapping their
 binary tables and regenerates missing data on demand. Binary64 samples
 are rounded to nearest, ties to even, before any split into paired
@@ -836,16 +837,43 @@ k=\operatorname{round}\!\left(
 h=s\,\operatorname{round}\!\left(\rho^{1/k}\right),
 \label{eq:la-synthetic-span}
 \end{equation}
-where $d=2$ for uncompressed references and $d=8$ for simple
-compression. The larger compression divisor generally gives larger
-target spans and fewer entries, trading finer fallback granularity
-for reduced table memory. At stage~0, $s=1$ and $\rho=n_{\mathrm{ref}}$ for both
+where $d$ is the divisor selected by \emph{LA step size} in both
+LA~v2 and LA~v3. Fine, Medium, and Compact
+use $d=2,4,8$, respectively. The renderer default selects Fine for
+uncompressed and lossless references and Compact for simple waypoint
+compression. A larger $d$ usually produces longer spans and fewer
+rows. Earlier detected boundaries can still split those spans. The
+first detected period, when at most~64, takes precedence over
+synthetic grouping.
+
+Acceptance controls the two displacement thresholds independently
+of grouping. Standard sets both base exponents to $-24$, and Relaxed
+sets them to $-12$. Neither selection changes the detection exponents.
+Two renders with the same reference samples can take different skips
+when either grouping or acceptance changes. A comparison of exact
+storage modes therefore holds both settings fixed. LA~v3 applies
+its own adjustments to the detection exponents before construction
+(\cref{tab:la-v3-versions}). An explicit step size and a renderer
+default that produce the same $d$ allow reuse of the same table
+when all other construction settings match.
+
+At stage~0, $s=1$ and $\rho=n_{\mathrm{ref}}$ for both
 the no-boundary fallback and the oversized-span restart. At a higher
 stage, $s$ is the first entry's step length in the preceding stage.
 The fallback uses $\rho=n_{\mathrm{ref}}/s$; subdivision of an
 oversized detected span~$h_{\mathrm{det}}$ uses
 $\rho=h_{\mathrm{det}}/s$. Both roundings in
 \eqref{eq:la-synthetic-span} are part of the construction rule.
+
+An initial target of $h$ steps requires at least
+$\lceil n_{\mathrm{ref}}/h\rceil+1$ rows including the terminal entry.
+The dense builder compares that lower bound in bytes with the
+reserved mapping before it launches stage~0 workers. A logical
+row count alone gives no such lower bound on the payload array
+when rows can be shared (\cref{subsec:la-row-sharing}). Passing the check leaves
+the cost of extra detected splits and higher stages open. A file
+mapping can page out inactive rows, but its address range remains
+finite.
 
 \code{CreateNewLAStage} composes consecutive entries from the
 preceding stage. The step lengths add, while the new
@@ -892,9 +920,25 @@ starting boundaries for worker ranges, and assembles contiguous,
 non-overlapping entry sequences before adding the terminal reference.
 Small workloads use the single-threaded path. For the selected worker
 ranges, a prefix sum of their row counts fixes each destination in both
-the row array and the construction minima. The builder resizes the two
-arrays once, copies disjoint ranges concurrently for large outputs, and
-waits for completion before appending the last row and terminal reference.
+the row array and the construction minima. Holding every worker range
+until the entire destination has been populated would nearly double
+the live data at a large merge. The builder therefore grows both arrays
+in batches. A batch contains up to approximately $256$~MiB of rows and
+construction minima, or one worker range if that range alone is larger.
+For dense storage the builder copies disjoint ranges concurrently.
+For indexed storage it reads the logical rows of each range in order,
+allowing later ranges to share earlier payloads. Both paths release
+the consumed mappings before growing the next batch. The final row and terminal reference follow the last batch.
+
+The merge bounds the overlap of worker storage with the growing table.
+The final dense table still needs a slot per logical occurrence.
+For a first-stage target of $h$ reference iterations per row, at least
+$\lceil n_{\mathrm{ref}}/h\rceil$ rows and one terminal entry are needed.
+If a dense row array alone cannot fit its reserved address range,
+the builder reports the required minimum before dispatching workers.
+Detected returns, subsequent stages and the GPU copy can add
+substantial storage beyond that minimum.
+
 The reference calculator retains the LA workers for later stages and
 subsequent table builds (\cref{subsec:compute-worker-lifetime}).
 Replacing the table releases its row storage independently of the
@@ -1089,6 +1133,126 @@ one accepted span of 64 followed by 16 scalar updates represents
 the same 80 updates as ten spans of eight. The two paths differ
 in table reads, nonlinear terms retained, and scalar work. Counting
 accepted rows alone could obscure all three differences.
+
+\subsection{Lossless row sharing for both LA versions}
+\label{subsec:la-row-sharing}
+
+The coefficients in \cref{sec:la-coeff-model} depend on reference
+values. The fallback link depends on where the row occurs. For
+example, two stage~0 rows beginning at orbit indices $7$ and $107$
+may cover identical sequences of published words. Sharing their
+coefficients is safe only if a failed trial still returns the correct
+starting index. The storage setting is independent of orbit storage,
+grouping and acceptance. Dense storage is the default. Either LA
+version can use lossless deduplication with a raw reference, a lossless
+reference or RC. In the RC case the dense control uses the same
+waypoints.
+
+\paragraph{Which fields may be shared?}
+A key consists of the reference, both complex coefficients, both
+thresholds and the step length. Equality compares the stored fields
+bit for bit, including shared HDR exponents, signed zeros and both
+binary32 lanes of a paired value. It ignores structure padding and
+the occurrence's \code{NextStageLAIndex}. A hash proposes a candidate.
+The writer compares the complete key before using its physical ID.
+Collisions and evictions can reduce reuse. They cannot change an
+accepted key. The construction minimum remains separate and belongs
+to the logical occurrence throughout composition.
+
+\paragraph{Addressing and fallback.}
+Each page covers up to $4096$ consecutive logical rows. Its two
+64-bit fields give a physical base and either a record offset in
+32-bit words or an all-ones dense marker. A dense page uses the base
+plus the slot number. An indexed page stores a 32-bit payload ID and
+the occurrence's 32- or 64-bit fallback link at each slot. A partition
+starts every $2^{32}$ logical rows and resets the physical base.
+At most one new physical row can be emitted per occurrence, so the
+relative ID fits in 32 bits even in a 64-bit render.
+
+For example, a rejection at logical index $j$ uses the link for
+$j$ even if its payload was first encountered in an earlier stage.
+The endpoint is always the reference at logical index $j+1$.
+It can cross a page boundary or be the terminal row. Advancing a
+physical pointer by one would give an incorrect endpoint. LA~v2
+and LA~v3 therefore resolve both logical addresses independently.
+CPU evaluation and CUDA retain the physical coefficient row through
+the trial. LA~v3 loads the occurrence link on descent. A completely
+dense table needs no directory.
+
+\paragraph{Incremental construction.}
+The writer holds one unresolved page, which permits retraction of
+the newest row during initial period discovery. A provisional map
+covers that page. A separate bounded candidate table covers committed
+payloads in the current partition. A page uses the indexed layout
+only if its new payload rows, records and descriptor are smaller
+than its dense payload. Otherwise its rows are appended intact.
+The main candidate table holds at most $2^{20}$ slots and each
+worker table holds $2^{16}$. The ordered stage~0 merge described in
+\cref{sec:la-stage-hierarchy} repeats the exact comparison across
+worker boundaries. Parallel higher-stage composition commits up
+to $16384$ planned parents per batch, preserving the child fold
+order. The builder requires no complete dense temporary hierarchy.
+It does retain construction minima, worker mappings and scratch.
+Changing the storage setting invalidates the hierarchy and its
+upload independently of the source orbit.
+
+\paragraph{Cost model.}
+Let $L$ count logical rows including terminals, $P$ physical payloads,
+$J$ occurrences on indexed pages, $r$ bytes per physical row and
+$b$ bytes per iteration counter. For a table with indexed pages
+the live row and directory payload occupies
+\begin{equation}
+ \label{eq:la-shared-bytes}
+ rP+(4+b)J+16\lceil L/4096\rceil\quad\text{bytes}.
+\end{equation}
+Stage descriptors are additional. A fully dense table uses $rL$
+bytes. A mixed layout still pays the descriptor cost for dense pages.
+CUDA can place the directory and rows independently in device or
+mapped host memory. Host mapping saves device capacity but retains
+a page-locked allocation and can expose the latency of the host link
+on a dependent read. The original CPU mapping, an old hierarchy
+during replacement, and conversion buffers can coexist with that
+allocation.
+
+\paragraph{Sizing a long reference.}
+A useful scale example comes from the reported View~27 render with
+$28\,311\,731\,137$ reference samples, $362\,970\,913$ waypoint
+records and $426\,635\,659$ LA rows. The sample count includes the
+origin and differs from the pixel iteration limit. At $32$ bytes
+per waypoint, the old reference alone accounts for about
+$10.82$~GiB. Each additional bit per logical orbit sample costs
+$3.30$~GiB. For the same row count with 64-bit counters, a
+$120$-byte HDR binary64 source row and a $104$-byte paired CUDA row
+would require $47.68$ and $41.32$~GiB respectively in dense form.
+The $16$-byte source construction minima alone add $6.36$~GiB while
+live. These minima can be released before the per-pixel upload.
+
+Let $b$ denote the total encoded orbit bits per logical sample,
+including the block offsets and span directory. The footprint of
+one packed copy at that length is $3.296b$~GiB. The historical
+waypoint stream corresponds to $b=3.28$. At $b=8$, for example,
+a single packed copy would occupy $26.37$~GiB. A nominal $32$~GiB
+device would have only $5.63$~GiB left for the hierarchy, the
+frame, and all other allocations. At $b=14$ the orbit would occupy
+$46.14$~GiB. If both the orbit and the dense paired hierarchy
+required mapped copies, their allocations plus the host orbit
+and source table would total about $181.29$~GiB before scratch
+buffers. The examples concern the packed path. A direct upload
+depends on the physical dictionary length instead, as described
+in \cref{sec:lossless-runtime}.
+
+If every page were indexed and five percent of the rows needed
+distinct stored payloads, \eqref{eq:la-shared-bytes} would give
+about $13.99$~GiB for the two tables together. The two occurrence
+streams already account for about $9.54$~GiB of that amount. The
+assumed reuse fraction is a sizing parameter, not a measurement.
+Changing from RC to an exact reference can also change $L$,
+particularly with the default LA~v2 grouping. A $128$~GB host
+budget must cover host-resident buffers and any mapped CUDA
+allocations. File-backed storage can page out inactive data, whereas
+frequently accessed pinned pages must remain resident. These counts
+alone cannot certify that the complete render will fit or predict
+its paging rate. Compact grouping remains an explicit choice.
 
 \subsection{Optional Approximation Transform (AT)}
 \label{sec:attractor-transform}

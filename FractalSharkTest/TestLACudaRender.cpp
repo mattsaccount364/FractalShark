@@ -6,6 +6,7 @@
 #include "Fractal.h"
 #include "LAStudy.h"
 #include "LAv3Construction.h"
+#include "LosslessTraceRunner.h"
 #include "OrbitProgress.h"
 #include "PerturbationResults.h"
 #include "PixelEscape.h"
@@ -578,8 +579,584 @@ ProfileAutoView(unsigned view, uint32_t expectedLimit)
     capture("resident");
 }
 
+template <class F>
+void
+BuildLosslessUpload(Lossless::Options settings, bool extended, int repetitions)
+{
+    Lossless::Orbit orbit{settings,
+                          extended,
+                          std::is_same_v<F, float>,
+                          HighPrecision{-0.125},
+                          HighPrecision{0.25},
+                          AddPointOptions::DontSave,
+                          L""};
+    std::vector<Lossless::Sample> samples;
+    const auto append = [&](Lossless::Sample sample) {
+        orbit.Append(sample);
+        samples.push_back(sample);
+    };
+    const auto point = [=](F x, F y) {
+        int32_t ex{}, ey{};
+        if (extended) {
+            x = Lossless::Unfold(x, ex, false);
+            y = Lossless::Unfold(y, ey, false);
+        }
+        auto sample = Lossless::Sample::Capture(x, y);
+        sample.Ex = ex;
+        sample.Ey = ey;
+        return sample;
+    };
+    append(point(0.0, 0.0));
+    for (int run = 0; run < repetitions; ++run) {
+        F x = -0.125, y = 0.25;
+        for (int i = 0; i < 517; ++i) {
+            // Include an escaping pair inside a predictive block and
+            // verify both the exception and its subsequent transition.
+            append(i == 260 ? point(5.125, -0.375) : point(x, y));
+            const auto next = std::fma(x, x, std::fma(-y, y, F{-0.125}));
+            y = std::fma(x + x, y, F{0.25});
+            x = Lossless::Format<F>::Decode(Lossless::Bits(next) + (i % 17 == 2 ? 1 : 0));
+        }
+        append(point(-0.0, static_cast<F>(0.125 + run * 0.03125)));
+    }
+    if (extended) {
+        append({1.125, -1.375, -120000, 23000});
+        append({-0.0, 0.0, INT32_MIN, INT32_MAX});
+    } else {
+        append(point(static_cast<F>(0x1.000001p-118), static_cast<F>(-0x1.4p-140)));
+        append(point(static_cast<F>(0x1p-149), static_cast<F>(-0x1p-149)));
+    }
+    orbit.Seal();
+    LAStudy::CheckLosslessWords(orbit.GetView(), samples);
+}
+
+void
+CheckLosslessUploads()
+{
+    for (const auto options :
+         {Lossless::Options{Lossless::Predictor::Fma, Lossless::Dictionary::Packed, 64},
+          Lossless::Options{Lossless::Predictor::FmaBitmap, Lossless::Dictionary::Packed, 128},
+          Lossless::Options{Lossless::Predictor::Wide, Lossless::Dictionary::Packed, 32},
+          Lossless::Options{Lossless::Predictor::Fixed, Lossless::Dictionary::Packed, 128},
+          Lossless::Options{Lossless::Predictor::Fma, Lossless::Dictionary::Direct, 64},
+          Lossless::Options{}}) {
+        for (bool extended : {false, true}) {
+            BuildLosslessUpload<double>(options, extended, 10);
+            BuildLosslessUpload<float>(options, extended, 10);
+            if (options.Method != Lossless::Predictor::Wide) {
+                BuildLosslessUpload<double>(options, extended, 1);
+                BuildLosslessUpload<float>(options, extended, 1);
+            }
+        }
+    }
+}
+
+void
+CompareLosslessFrames(Fractal &camera,
+                      unsigned view,
+                      RenderAlgorithmEnum algorithm,
+                      IterTypeEnum width,
+                      LAParameters::Grouping grouping,
+                      RefOrbitCalc::PerturbationAlg backend,
+                      uint64_t limit)
+{
+    camera.GetRenderPool()->Drain();
+    camera.View(view, false);
+    camera.ResetDimensions(80, 48, 1);
+    camera.SetPerturbationAlg(backend);
+    camera.SetIterType(width);
+    camera.SetNumIterations<uint64_t>(limit);
+    auto &parameters = camera.GetLAParameters();
+    parameters.SetGrouping(grouping);
+    parameters.SetStorage(LAParameters::Storage::Dense);
+    ASSERT_TRUE(camera.SetRenderAlgorithm(GetRenderAlgorithmTupleEntry(algorithm)));
+    camera.ClearPerturbationResults(RefOrbitCalc::PerturbationResultType::All);
+    camera.SetLosslessOrbit(false);
+    const auto raw = CaptureNativeFrame(camera, nullptr);
+    RefOrbitDetails original;
+    camera.GetSomeDetails(original);
+    ASSERT_FALSE(original.LosslessOrbit);
+    ASSERT_TRUE(original.UncompressedIters > 256);
+    // Changing storage at the same location must invalidate the LA
+    // hierarchy without changing the source orbit or its generation.
+    const auto compareStorage = [&](const RefOrbitDetails &dense) {
+        if (!dense.LASize)
+            return;
+        ASSERT_FALSE(dense.LADeduplicated);
+        ASSERT_EQ(dense.LAPhysicalRows, dense.LASize);
+        ASSERT_EQ(dense.LAIndexBytes, 0u);
+        parameters.SetStorage(LAParameters::Storage::Deduplicated);
+        const auto indexed = CaptureNativeFrame(camera, nullptr);
+        RefOrbitDetails detail;
+        camera.GetSomeDetails(detail);
+        ASSERT_TRUE(detail.LADeduplicated);
+        ASSERT_TRUE(detail.LosslessOrbit == dense.LosslessOrbit);
+        ASSERT_EQ(detail.LASize, dense.LASize);
+        ASSERT_TRUE(detail.LABytes <= dense.LADenseBytes);
+        ASSERT_TRUE(detail.LAPhysicalRows <= detail.LASize);
+        if (GetRenderAlgorithmTupleEntry(algorithm).Gpu == RequiresGpu::Yes) {
+            ASSERT_TRUE(detail.Upload.Generation != 0);
+            ASSERT_TRUE(detail.Upload.DeviceLABytes + detail.Upload.MappedLABytes > 0);
+            ASSERT_TRUE(detail.Upload.DeviceOrbitBytes + detail.Upload.MappedOrbitBytes > 0);
+        }
+        ASSERT_TRUE(raw.Counts == indexed.Counts);
+        ASSERT_TRUE(raw.Counts == CaptureNativeFrame(camera, nullptr).Counts);
+        parameters.SetStorage(LAParameters::Storage::Dense);
+    };
+    compareStorage(original);
+    // A predictor switch at a fixed location must never reuse a stale
+    // CPU reference, typed GPU dictionary or table from the prior mode.
+    auto priorGeneration = original.Generation;
+    for (auto method :
+         {Lossless::Predictor::Fma, Lossless::Predictor::FmaBitmap, Lossless::Predictor::Fixed}) {
+        camera.SetLosslessOptions({method});
+        camera.SetLosslessOrbit(true);
+        const auto packed = CaptureNativeFrame(camera, nullptr);
+        RefOrbitDetails details;
+        camera.GetSomeDetails(details);
+        ASSERT_TRUE(details.LosslessOrbit);
+        ASSERT_TRUE(details.OrbitPredictor == method);
+        ASSERT_TRUE(details.Generation != priorGeneration);
+        priorGeneration = details.Generation;
+        ASSERT_TRUE(details.Generator == original.Generator);
+        ASSERT_EQ(details.UncompressedIters, original.UncompressedIters);
+        ASSERT_EQ(details.InternalPeriodMaybeZero, original.InternalPeriodMaybeZero);
+        ASSERT_EQ(details.LASize, original.LASize);
+        ASSERT_TRUE(details.OrbitBytes < original.OrbitBytes);
+        if (view == 28)
+            ASSERT_TRUE(details.SharedSpans > 0);
+        if (GetRenderAlgorithmTupleEntry(algorithm).Gpu != RequiresGpu::Yes) {
+            ASSERT_FALSE(details.DirectDictionary);
+            ASSERT_EQ(details.PreferredUploadBytes, 0u);
+        } else if (view == 28) {
+            ASSERT_TRUE(details.DirectDictionary);
+            const auto sampleBytes = original.OrbitBytes / original.UncompressedIters;
+            ASSERT_EQ(
+                details.PreferredUploadBytes,
+                details.CompressedIters * sampleBytes + 2 * sizeof(uint64_t) * details.SharedSpans);
+            ASSERT_TRUE(details.PreferredUploadBytes < original.OrbitBytes);
+        } else {
+            ASSERT_EQ(details.PreferredUploadBytes, details.OrbitBytes);
+        }
+        ASSERT_TRUE(raw.Counts == packed.Counts);
+        compareStorage(details);
+        ASSERT_TRUE(raw.Counts == CaptureNativeFrame(camera, nullptr).Counts);
+    }
+    camera.SetLosslessOrbit(false);
+    ASSERT_TRUE(raw.Counts == CaptureNativeFrame(camera, nullptr).Counts);
+}
+
+TEST(LosslessOrbit_CpuRenderParity)
+{
+    RenderDirectory directory;
+    MPIRPrecision precision{256};
+    Fractal camera{80, 48, nullptr, false, UINT64_MAX, true, GpuMode::Disabled};
+    camera.GetRenderPool()->Drain();
+    camera.SetResultsAutosave(AddPointOptions::DontSave);
+    for (const auto algorithm :
+         {RenderAlgorithmEnum::Cpu32PerturbedBLAV2HDR, RenderAlgorithmEnum::Cpu64PerturbedBLAV2HDR}) {
+        CompareLosslessFrames(camera,
+                              5,
+                              algorithm,
+                              IterTypeEnum::Bits32,
+                              LAParameters::Grouping::Default,
+                              RefOrbitCalc::PerturbationAlg::STPeriodicity,
+                              24000);
+        CompareLosslessFrames(camera,
+                              28,
+                              algorithm,
+                              IterTypeEnum::Bits64,
+                              LAParameters::Grouping::Compact,
+                              RefOrbitCalc::PerturbationAlg::STPeriodicity,
+                              200000);
+    }
+}
+
+void
+CheckLosslessFrames()
+{
+    RenderDirectory directory;
+    MPIRPrecision precision{256};
+    Fractal camera{80, 48, nullptr, false, UINT64_MAX, true, GpuMode::Auto};
+    camera.GetRenderPool()->Drain();
+    ASSERT_FALSE(camera.GpuBypassed());
+    camera.SetResultsAutosave(AddPointOptions::EnableWithoutSave);
+    // Plain 2x32 inherits float's exponent range. View 5 pixel spacing
+    // is below that range even at this small resolution.
+    const auto supportedView = [](RenderAlgorithmEnum algorithm) {
+        return (algorithm == RenderAlgorithmEnum::Gpu1x32PerturbedLAv2 ||
+                algorithm == RenderAlgorithmEnum::Gpu1x32PerturbedLAv2PO ||
+                algorithm == RenderAlgorithmEnum::Gpu1x32PerturbedLAv2LAO ||
+                algorithm == RenderAlgorithmEnum::Gpu1x32PerturbedLAv3 ||
+                algorithm == RenderAlgorithmEnum::Gpu2x32PerturbedLAv3 ||
+                algorithm == RenderAlgorithmEnum::Gpu2x32PerturbedLAv2 ||
+                algorithm == RenderAlgorithmEnum::Gpu2x32PerturbedLAv2PO ||
+                algorithm == RenderAlgorithmEnum::Gpu2x32PerturbedLAv2LAO)
+                   ? 25u
+                   : 5u;
+    };
+    constexpr auto cpu = RefOrbitCalc::PerturbationAlg::STPeriodicity;
+    constexpr auto native = LAParameters::Grouping::Default;
+    constexpr auto compact = LAParameters::Grouping::Compact;
+    for (auto algorithm : {RenderAlgorithmEnum::Gpu1x32PerturbedLAv2,
+                           RenderAlgorithmEnum::GpuHDRx32PerturbedLAv2,
+                           RenderAlgorithmEnum::Gpu1x32PerturbedLAv3,
+                           RenderAlgorithmEnum::GpuHDRx32PerturbedLAv3,
+                           RenderAlgorithmEnum::Gpu1x64PerturbedLAv3,
+                           RenderAlgorithmEnum::Gpu2x32PerturbedLAv3,
+                           RenderAlgorithmEnum::GpuHDRx64PerturbedLAv3,
+                           RenderAlgorithmEnum::GpuHDRx2x32PerturbedLAv3,
+                           RenderAlgorithmEnum::Gpu1x64PerturbedLAv2,
+                           RenderAlgorithmEnum::Gpu2x32PerturbedLAv2,
+                           RenderAlgorithmEnum::GpuHDRx64PerturbedLAv2,
+                           RenderAlgorithmEnum::GpuHDRx2x32PerturbedLAv2}) {
+        CompareLosslessFrames(
+            camera, supportedView(algorithm), algorithm, IterTypeEnum::Bits32, native, cpu, 120000);
+        CompareLosslessFrames(
+            camera, supportedView(algorithm), algorithm, IterTypeEnum::Bits64, compact, cpu, 120000);
+    }
+    for (auto algorithm : {RenderAlgorithmEnum::Gpu1x32PerturbedLAv2PO,
+                           RenderAlgorithmEnum::GpuHDRx32PerturbedLAv2PO,
+                           RenderAlgorithmEnum::Gpu1x32PerturbedLAv2LAO,
+                           RenderAlgorithmEnum::GpuHDRx32PerturbedLAv2LAO,
+                           RenderAlgorithmEnum::Gpu1x64PerturbedLAv2PO,
+                           RenderAlgorithmEnum::Gpu2x32PerturbedLAv2PO,
+                           RenderAlgorithmEnum::GpuHDRx64PerturbedLAv2PO,
+                           RenderAlgorithmEnum::GpuHDRx2x32PerturbedLAv2PO,
+                           RenderAlgorithmEnum::Gpu1x64PerturbedLAv2LAO,
+                           RenderAlgorithmEnum::Gpu2x32PerturbedLAv2LAO,
+                           RenderAlgorithmEnum::GpuHDRx64PerturbedLAv2LAO,
+                           RenderAlgorithmEnum::GpuHDRx2x32PerturbedLAv2LAO})
+        CompareLosslessFrames(
+            camera, supportedView(algorithm), algorithm, IterTypeEnum::Bits32, native, cpu, 8192);
+    // A short prefix of this repeating orbit already qualifies for direct
+    // lookup. Verify the renderer and cache on both GPU sample layouts.
+    CompareLosslessFrames(camera,
+                          28,
+                          RenderAlgorithmEnum::GpuHDRx64PerturbedLAv2,
+                          IterTypeEnum::Bits32,
+                          native,
+                          cpu,
+                          200000);
+    CompareLosslessFrames(camera,
+                          28,
+                          RenderAlgorithmEnum::GpuHDRx2x32PerturbedLAv2,
+                          IterTypeEnum::Bits64,
+                          compact,
+                          cpu,
+                          200000);
+    CompareLosslessFrames(camera,
+                          28,
+                          RenderAlgorithmEnum::GpuHDRx2x32PerturbedLAv3,
+                          IterTypeEnum::Bits64,
+                          native,
+                          cpu,
+                          200000);
+    CompareLosslessFrames(camera,
+                          5,
+                          RenderAlgorithmEnum::GpuHDRx2x32PerturbedLAv2,
+                          IterTypeEnum::Bits64,
+                          LAParameters::Grouping::Medium,
+                          RefOrbitCalc::PerturbationAlg::GpuDirect,
+                          24000);
+    CompareLosslessFrames(camera,
+                          5,
+                          RenderAlgorithmEnum::GpuHDRx64PerturbedLAv2,
+                          IterTypeEnum::Bits32,
+                          native,
+                          RefOrbitCalc::PerturbationAlg::GPU,
+                          4096);
+
+    // RC is lossy by design. Compare against a dense RC table built from
+    // the same waypoints, never against a different reference trajectory.
+    camera.View(28, false);
+    camera.SetNumIterations<uint64_t>(200000);
+    camera.SetPerturbationAlg(cpu);
+    camera.SetLosslessOrbit(true);
+    for (auto algorithm : {RenderAlgorithmEnum::GpuHDRx2x32PerturbedRCLAv2,
+                           RenderAlgorithmEnum::GpuHDRx2x32PerturbedRCLAv3}) {
+        ASSERT_TRUE(camera.SetRenderAlgorithm(GetRenderAlgorithmTupleEntry(algorithm)));
+        ASSERT_FALSE(camera.UsesLosslessOrbit());
+        camera.GetLAParameters().SetStorage(LAParameters::Storage::Dense);
+        const auto baseline = CaptureNativeFrame(camera, nullptr);
+        camera.GetLAParameters().SetStorage(LAParameters::Storage::Deduplicated);
+        ASSERT_TRUE(baseline.Counts == CaptureNativeFrame(camera, nullptr).Counts);
+        RefOrbitDetails details;
+        camera.GetSomeDetails(details);
+        ASSERT_FALSE(details.LosslessOrbit);
+        ASSERT_TRUE(details.LADeduplicated);
+    }
+}
+
+void
+CheckGpuLosslessTraces()
+{
+    const auto output = LosslessTrace::TraceDirectory();
+    RenderDirectory workingDirectory;
+    MPIRPrecision precision{256};
+    Fractal camera{12, 8, nullptr, false, UINT64_MAX, true, GpuMode::Auto};
+    camera.GetRenderPool()->Drain();
+    ASSERT_FALSE(camera.GpuBypassed());
+    LosslessTrace::Check<true, false, PerturbExtras::Disable, uint32_t, float, float, float, float>(
+        camera, output, RenderAlgorithmEnum::Gpu1x32PerturbedLAv2, 25, 8192);
+    LosslessTrace::Check<true, false, PerturbExtras::Disable, uint64_t, double, double, double, double>(
+        camera, output, RenderAlgorithmEnum::Gpu1x64PerturbedLAv2, 5, 8192);
+    LosslessTrace::Check<true,
+                         false,
+                         PerturbExtras::Disable,
+                         uint32_t,
+                         double,
+                         double,
+                         CudaDblflt<MattDblflt>,
+                         CudaDblflt<MattDblflt>>(
+        camera, output, RenderAlgorithmEnum::Gpu2x32PerturbedLAv2, 25, 8192);
+    LosslessTrace::Check<true,
+                         false,
+                         PerturbExtras::Disable,
+                         uint32_t,
+                         HDRFloat<float>,
+                         float,
+                         HDRFloat<float>,
+                         float>(camera, output, RenderAlgorithmEnum::GpuHDRx32PerturbedLAv2, 5, 8192);
+    LosslessTrace::Check<true,
+                         false,
+                         PerturbExtras::Disable,
+                         uint64_t,
+                         HDRFloat<double>,
+                         double,
+                         HDRFloat<double>,
+                         double>(camera, output, RenderAlgorithmEnum::GpuHDRx64PerturbedLAv2, 5, 8192);
+    LosslessTrace::Check<true,
+                         false,
+                         PerturbExtras::Disable,
+                         uint32_t,
+                         HDRFloat<double>,
+                         double,
+                         HDRFloat<CudaDblflt<MattDblflt>>,
+                         CudaDblflt<MattDblflt>>(
+        camera, output, RenderAlgorithmEnum::GpuHDRx2x32PerturbedLAv2, 28, 40000);
+    LosslessTrace::Check<true,
+                         false,
+                         PerturbExtras::SimpleCompression,
+                         uint64_t,
+                         HDRFloat<double>,
+                         double,
+                         HDRFloat<double>,
+                         double>(
+        camera, output, RenderAlgorithmEnum::GpuHDRx64PerturbedRCLAv2, 28, 40000);
+    LosslessTrace::Check<true, true, PerturbExtras::Disable, uint32_t, float, float, float, float>(
+        camera, output, RenderAlgorithmEnum::Gpu1x32PerturbedLAv3, 25, 8192);
+    LosslessTrace::Check<true, true, PerturbExtras::Disable, uint64_t, double, double, double, double>(
+        camera, output, RenderAlgorithmEnum::Gpu1x64PerturbedLAv3, 5, 8192);
+    LosslessTrace::Check<true,
+                         true,
+                         PerturbExtras::Disable,
+                         uint32_t,
+                         double,
+                         double,
+                         CudaDblflt<MattDblflt>,
+                         CudaDblflt<MattDblflt>>(
+        camera, output, RenderAlgorithmEnum::Gpu2x32PerturbedLAv3, 25, 8192);
+    LosslessTrace::Check<true,
+                         true,
+                         PerturbExtras::Disable,
+                         uint32_t,
+                         HDRFloat<float>,
+                         float,
+                         HDRFloat<float>,
+                         float>(camera, output, RenderAlgorithmEnum::GpuHDRx32PerturbedLAv3, 5, 8192);
+    LosslessTrace::Check<true,
+                         true,
+                         PerturbExtras::Disable,
+                         uint64_t,
+                         HDRFloat<double>,
+                         double,
+                         HDRFloat<double>,
+                         double>(camera, output, RenderAlgorithmEnum::GpuHDRx64PerturbedLAv3, 5, 8192);
+    LosslessTrace::Check<true,
+                         true,
+                         PerturbExtras::Disable,
+                         uint32_t,
+                         HDRFloat<double>,
+                         double,
+                         HDRFloat<CudaDblflt<MattDblflt>>,
+                         CudaDblflt<MattDblflt>>(
+        camera, output, RenderAlgorithmEnum::GpuHDRx2x32PerturbedLAv3, 28, 40000);
+    LosslessTrace::Check<true,
+                         true,
+                         PerturbExtras::SimpleCompression,
+                         uint64_t,
+                         HDRFloat<double>,
+                         double,
+                         HDRFloat<double>,
+                         double>(
+        camera, output, RenderAlgorithmEnum::GpuHDRx64PerturbedRCLAv3, 28, 40000);
+}
+
+void
+MeasureLosslessFrames()
+{
+    if (!BenchmarkRequested("FS_LOSSLESS_BENCH"))
+        return;
+    RenderDirectory directory;
+    MPIRPrecision precision{256};
+    Fractal camera{256, 144, nullptr, false, UINT64_MAX, true, GpuMode::Auto};
+    camera.GetRenderPool()->Drain();
+    ASSERT_FALSE(camera.GpuBypassed());
+    camera.SetResultsAutosave(AddPointOptions::DontSave);
+    camera.SetPerturbationAlg(RefOrbitCalc::PerturbationAlg::STPeriodicity);
+    const bool longRun = BenchmarkRequested("FS_LOSSLESS_LONG");
+    const auto grouping = BenchmarkRequested("FS_LOSSLESS_COMPACT") ? LAParameters::Grouping::Compact
+                                                                    : LAParameters::Grouping::Fine;
+
+    if (BenchmarkRequested("FS_LOSSLESS_DEDUP"))
+        camera.GetLAParameters().SetStorage(LAParameters::Storage::Deduplicated);
+
+    // Warm the renderer and upload, then time complete resident frames.
+    // Each measurement uses the same LA policy as the raw control.
+    const auto run = [&](unsigned view,
+                         RenderAlgorithmEnum exact,
+                         RenderAlgorithmEnum rc,
+                         uint32_t limit) {
+        camera.View(view, false);
+        camera.SetIterType(IterTypeEnum::Bits32);
+        camera.ResetDimensions(256, 144, 1);
+        camera.SetNumIterations<uint32_t>(limit);
+        camera.GetLAParameters().SetGrouping(grouping);
+        std::vector<uint64_t> expected;
+        const auto measure = [&](const char *name,
+                                 RenderAlgorithmEnum algorithm,
+                                 bool lossless,
+                                 Lossless::Options options) {
+            camera.ClearPerturbationResults(RefOrbitCalc::PerturbationResultType::All);
+            ASSERT_TRUE(camera.SetRenderAlgorithm(GetRenderAlgorithmTupleEntry(algorithm)));
+            camera.SetLosslessOptions(options);
+            camera.SetLosslessOrbit(lossless);
+            const auto cold = CaptureNativeFrame(camera, nullptr);
+            if (expected.empty())
+                expected = cold.Counts;
+            if (algorithm == exact)
+                ASSERT_TRUE(expected == cold.Counts);
+            RefOrbitDetails detail;
+            camera.GetSomeDetails(detail);
+            ASSERT_TRUE(detail.LosslessOrbit == lossless);
+            ASSERT_TRUE(!lossless || detail.OrbitPredictor == options.Method);
+            std::vector<uint64_t> durations;
+            for (unsigned i = 0; i < 5; ++i) {
+                const auto warm = CaptureNativeFrame(camera, nullptr);
+                ASSERT_TRUE(cold.Counts == warm.Counts);
+                durations.push_back(warm.RenderNs);
+            }
+            std::sort(durations.begin(), durations.end());
+            const auto hits = LosslessTraceAccess::CountPredictions(camera);
+            FractalShark::Log::LogLine(__FILE__, __LINE__)
+                << "LosslessBench view=" << view << " algorithm=" << camera.GetRenderAlgorithmName()
+                << " codec=" << name << " block=" << options.BlockSize << " cap=" << limit
+                << " samples=" << detail.UncompressedIters << " physical=" << detail.CompressedIters
+                << " bytes=" << detail.OrbitBytes << " predicted=" << hits.Predicted
+                << " exact_xy=" << hits.BothExact
+                << " upload=" << (lossless ? detail.PreferredUploadBytes : detail.OrbitBytes)
+                << " direct=" << detail.DirectDictionary << " rows=" << detail.LASize
+                << " stored=" << detail.LAPhysicalRows << " la_bytes=" << detail.LABytes
+                << " index_bytes=" << detail.LAIndexBytes << " device_la=" << detail.Upload.DeviceLABytes
+                << " mapped_la=" << detail.Upload.MappedLABytes
+                << " device_orbit=" << detail.Upload.DeviceOrbitBytes
+                << " mapped_orbit=" << detail.Upload.MappedOrbitBytes
+                << " divisor=" << camera.GetLAParameters().PeriodDivisor(algorithm == rc) << " escaped="
+                << std::count_if(cold.Counts.begin(),
+                                 cold.Counts.end(),
+                                 [limit](uint64_t count) { return count < limit; })
+                << " prepare_us=" << cold.PrepareNs / 1000 << " cold_us=" << cold.RenderNs / 1000
+                << " median_us=" << durations[durations.size() / 2] / 1000;
+        };
+        measure("raw", exact, false, {});
+        measure("RC", rc, false, {});
+        if (grouping != LAParameters::Grouping::Compact &&
+            exact != RenderAlgorithmEnum::Gpu1x64PerturbedLAv2PO &&
+            exact != RenderAlgorithmEnum::GpuHDRx2x32PerturbedLAv2PO) {
+            camera.GetLAParameters().SetGrouping(LAParameters::Grouping::Default);
+            measure("RC-default", rc, false, {});
+            camera.GetLAParameters().SetGrouping(grouping);
+        }
+        measure("auto", exact, true, {});
+        if (longRun && !BenchmarkRequested("FS_LOSSLESS_ALL")) {
+            measure(
+                "fixed", exact, true, {Lossless::Predictor::Fixed, Lossless::Dictionary::Automatic, 64});
+            return;
+        }
+        for (auto block : {32u, 64u, 128u}) {
+            measure("fma", exact, true, {Lossless::Predictor::Fma, Lossless::Dictionary::Packed, block});
+            measure("fma-bitmap",
+                    exact,
+                    true,
+                    {Lossless::Predictor::FmaBitmap, Lossless::Dictionary::Packed, block});
+            if (block == 64 || BenchmarkRequested("FS_LOSSLESS_ALL")) {
+                measure("wide",
+                        exact,
+                        true,
+                        {Lossless::Predictor::Wide, Lossless::Dictionary::Packed, block});
+                measure("fixed",
+                        exact,
+                        true,
+                        {Lossless::Predictor::Fixed, Lossless::Dictionary::Packed, block});
+            }
+        }
+        // Forced direct is meaningful only when the input has spans.
+        RefOrbitDetails last;
+        camera.GetSomeDetails(last);
+        if (last.SharedSpans)
+            measure("direct", exact, true, {Lossless::Predictor::Fma, Lossless::Dictionary::Direct, 64});
+    };
+    if (BenchmarkRequested("FS_LOSSLESS_ALL")) {
+        run(5,
+            RenderAlgorithmEnum::GpuHDRx32PerturbedLAv2,
+            RenderAlgorithmEnum::GpuHDRx32PerturbedRCLAv2,
+            120000);
+        run(25,
+            RenderAlgorithmEnum::Gpu1x32PerturbedLAv3,
+            RenderAlgorithmEnum::Gpu1x32PerturbedRCLAv3,
+            120000);
+        run(28,
+            RenderAlgorithmEnum::GpuHDRx2x32PerturbedLAv3,
+            RenderAlgorithmEnum::GpuHDRx2x32PerturbedRCLAv3,
+            200000);
+    }
+    run(5,
+        RenderAlgorithmEnum::Gpu1x64PerturbedLAv2,
+        RenderAlgorithmEnum::Gpu1x64PerturbedRCLAv2,
+        longRun ? 4'718'592u : 120000u);
+    run(5,
+        RenderAlgorithmEnum::GpuHDRx64PerturbedLAv2,
+        RenderAlgorithmEnum::GpuHDRx64PerturbedRCLAv2,
+        longRun ? 4'718'592u : 120000u);
+    run(25,
+        RenderAlgorithmEnum::Gpu2x32PerturbedLAv2,
+        RenderAlgorithmEnum::Gpu2x32PerturbedRCLAv2,
+        longRun ? 1'000'000u : 120000u);
+    run(5,
+        RenderAlgorithmEnum::GpuHDRx2x32PerturbedLAv2,
+        RenderAlgorithmEnum::GpuHDRx2x32PerturbedRCLAv2,
+        longRun ? 4'718'592u : 120000u);
+    run(5,
+        RenderAlgorithmEnum::Gpu1x64PerturbedLAv2PO,
+        RenderAlgorithmEnum::Gpu1x64PerturbedRCLAv2PO,
+        longRun ? 65'536u : 8192u);
+    run(5,
+        RenderAlgorithmEnum::GpuHDRx2x32PerturbedLAv2PO,
+        RenderAlgorithmEnum::GpuHDRx2x32PerturbedRCLAv2PO,
+        longRun ? 65'536u : 8192u);
+    run(28,
+        RenderAlgorithmEnum::GpuHDRx2x32PerturbedLAv2,
+        RenderAlgorithmEnum::GpuHDRx2x32PerturbedRCLAv2,
+        longRun ? 128'000'000u : 200000u);
+}
+
 // CUDA render fixtures use Release because the Debug GPU PNG encoder can fail in CUB scan.
 const bool registered = [] {
+    TestFramework::RegisterCase("LosslessOrbit_CudaTraceReplay", CheckGpuLosslessTraces, true, "", true);
+    TestFramework::RegisterCase("LosslessOrbit_CudaWords", CheckLosslessUploads, true, "", false);
+    TestFramework::RegisterCase("LosslessOrbit_RenderParity", CheckLosslessFrames, true, "", true);
+    TestFramework::RegisterCase("LosslessOrbit_Benchmark", MeasureLosslessFrames, true, "", true);
     TestFramework::RegisterCase(
         "CudaLA_ProfileView5",
         [] {

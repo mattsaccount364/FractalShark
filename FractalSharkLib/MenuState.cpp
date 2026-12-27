@@ -220,6 +220,40 @@ MenuState::GetRadioSelection(RadioGroup group) const
                     return IDM_ITERATIONPRECISION_1X;
             }
 
+        case RG::LaStorage:
+            return IdmFromCommand(m_Fractal.GetLAParameters().GetStorage() ==
+                                          LAParameters::Storage::Dense
+                                      ? FractalCommand::LaDense
+                                      : FractalCommand::LaDeduplicated);
+        case RG::OrbitStorage:
+            if (!m_Fractal.GetLosslessOrbit())
+                return IdmFromCommand(FractalCommand::OrbitRaw);
+            if (m_Fractal.GetLosslessOptions().Method == Lossless::Predictor::FmaBitmap)
+                return IdmFromCommand(FractalCommand::OrbitLosslessBitmap);
+            return IdmFromCommand(m_Fractal.GetLosslessOptions().Method == Lossless::Predictor::Fixed
+                                      ? FractalCommand::OrbitLosslessFixed
+                                      : FractalCommand::OrbitLossless);
+        case RG::LaAcceptance: {
+            // The manual shortcuts can leave both named settings unselected.
+            const auto &la = m_Fractal.GetLAParameters();
+            if (la.MatchesAcceptance(LAParameters::Acceptance::Standard))
+                return IdmFromCommand(FractalCommand::LaStandard);
+            if (la.MatchesAcceptance(LAParameters::Acceptance::Relaxed))
+                return IdmFromCommand(FractalCommand::LaRelaxed);
+            return 0;
+        }
+        case RG::LaGrouping:
+            switch (m_Fractal.GetLAParameters().GetGrouping()) {
+                case LAParameters::Grouping::Default:
+                    return IdmFromCommand(FractalCommand::LaDefault);
+                case LAParameters::Grouping::Fine:
+                    return IdmFromCommand(FractalCommand::LaFine);
+                case LAParameters::Grouping::Medium:
+                    return IdmFromCommand(FractalCommand::LaMedium);
+                case LAParameters::Grouping::Compact:
+                    return IdmFromCommand(FractalCommand::LaCompact);
+            }
+            return 0;
         case RG::LaThreading:
             return m_Fractal.GetLAParameters().GetThreading() ==
                            LAParameters::LAThreadingAlgorithm::MultiThreaded

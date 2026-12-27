@@ -12,6 +12,7 @@
 #include "RefOrbitPrecision.h"
 #include "RefOrbitPublication.h"
 
+#include "ExactImagina.h"
 #include "Exceptions.h"
 #include "ImaginaOrbit.h"
 #include "LAReference.h"
@@ -22,6 +23,7 @@
 #include "PrecisionCalculator.h"
 #include "RecommendedSettings.h"
 #include "RenderAlgorithm.h"
+#include "SaveFileTransaction.h"
 #include "ScopedMpir.h"
 
 #include "DirectConvolutionSession.h"
@@ -32,6 +34,7 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <chrono>
 #include <cmath>
 #include <fstream>
 #include <iomanip>
@@ -96,10 +99,12 @@ RemoveObsoleteNativeOrbitCache(const std::filesystem::path &metadata)
         path.replace_extension(GetFileExtension(type));
         return path;
     };
-    const std::array paths{sibling(GrowableVectorTypes::GPUReferenceIter),
-                           sibling(GrowableVectorTypes::LAInfoDeep),
-                           sibling(GrowableVectorTypes::LAStageInfo),
-                           metadata};
+    const std::array paths{
+        sibling(GrowableVectorTypes::GPUReferenceIter),
+        sibling(GrowableVectorTypes::LAInfoDeep),
+        sibling(GrowableVectorTypes::LAStageInfo),
+        std::filesystem::path{sibling(GrowableVectorTypes::LAInfoDeep)}.concat(".index"),
+        metadata};
 
     for (const auto &path : paths) {
         std::error_code error;
@@ -249,14 +254,7 @@ public:
         const auto completed = static_cast<uint64_t>(results.GetCountOrbitEntries()) - 1;
         const auto limbs =
             static_cast<uint32_t>((static_cast<uint64_t>(mpf_get_prec(working)) + 31) / 32);
-        m_Progress->Batch(
-            std::span{results.GetOrbitData(), results.GetCompressedOrUncompressedOrbitSize()},
-            m_Backend,
-            limbs,
-            completed,
-            m_Limit,
-            completed >= m_Limit,
-            now);
+        m_Progress->BatchOrbit(results, m_Backend, limbs, completed, m_Limit, completed >= m_Limit, now);
     }
 
 private:
@@ -339,15 +337,18 @@ FindCachedReference(Calculator &cache,
         auto *candidate = entry(i);
         if (!candidate || !eligible(*candidate))
             continue;
-        // Authoritative reuse applies its own offset/precision tests.
-        // Render references favor depth, then the most recent insertion.
+        if (!cache.template IsPerturbationResultUsefulHere<IterType, T, Authoritative, extras>(i,
+                                                                                               decision))
+            continue;
         if constexpr (!Authoritative) {
+            if (cache.IsPreferredImport(candidate->GetGenerationNumber(),
+                                        candidate->GetConversionSourceGeneration()))
+                return candidate;
+            // Other eligible references favor depth, then the latest insertion.
             if (selected && candidate->GetHiZoomFactor() < selected->GetHiZoomFactor())
                 continue;
         }
-        if (cache.template IsPerturbationResultUsefulHere<IterType, T, Authoritative, extras>(i,
-                                                                                              decision))
-            selected = candidate;
+        selected = candidate;
     }
     return selected;
 }
@@ -510,6 +511,15 @@ RefOrbitCalc::GetLastConst() const
 
 // External orbit-inspection callers need emitted definitions in optimized builds;
 // internal uses alone can be entirely inlined and leave these specializations unexported.
+// Imagina imports can select 32-bit counters for plain and extended-range samples.
+template PerturbationResults<uint32_t, float, PerturbExtras::Disable> *RefOrbitCalc::
+    GetLast<uint32_t, float, PerturbExtras::Disable>();
+template PerturbationResults<uint32_t, double, PerturbExtras::Disable> *RefOrbitCalc::
+    GetLast<uint32_t, double, PerturbExtras::Disable>();
+template PerturbationResults<uint32_t, HDRFloat<double>, PerturbExtras::Disable> *RefOrbitCalc::
+    GetLast<uint32_t, HDRFloat<double>, PerturbExtras::Disable>();
+template PerturbationResults<uint32_t, HDRFloat<float>, PerturbExtras::Disable> *RefOrbitCalc::
+    GetLast<uint32_t, HDRFloat<float>, PerturbExtras::Disable>();
 template PerturbationResults<uint64_t, float, PerturbExtras::Disable> *RefOrbitCalc::
     GetLast<uint64_t, float, PerturbExtras::Disable>();
 template PerturbationResults<uint64_t, double, PerturbExtras::Disable> *RefOrbitCalc::
@@ -519,6 +529,8 @@ template PerturbationResults<uint64_t, HDRFloat<double>, PerturbExtras::Disable>
 template PerturbationResults<uint64_t, HDRFloat<float>, PerturbExtras::Disable> *RefOrbitCalc::
     GetLast<uint64_t, HDRFloat<float>, PerturbExtras::Disable>();
 // Replay inspection uses the compressed variant of each supported CPU sample type.
+template PerturbationResults<uint32_t, HDRFloat<double>, PerturbExtras::SimpleCompression> *
+RefOrbitCalc::GetLast<uint32_t, HDRFloat<double>, PerturbExtras::SimpleCompression>();
 template PerturbationResults<uint64_t, float, PerturbExtras::SimpleCompression> *RefOrbitCalc::
     GetLast<uint64_t, float, PerturbExtras::SimpleCompression>();
 template PerturbationResults<uint64_t, double, PerturbExtras::SimpleCompression> *RefOrbitCalc::
@@ -684,6 +696,10 @@ RefOrbitCalc::InitResults(const FractalShark::RefOrbitDecision &decision,
                           const HighPrecision &initY)
 {
 
+    if constexpr (std::remove_reference_t<PerturbationResultsType>::CanStoreLossless) {
+        if (m_Fractal.UsesLosslessOrbit())
+            results.EnableLossless(m_Fractal.GetLosslessOptions(), initX, initY);
+    }
     results.InitResults(Reuse,
                         initX,
                         initY,
@@ -916,7 +932,8 @@ RefOrbitCalc::AddPerturbationReferencePointST(const FractalShark::RefOrbitDecisi
 
         results->template CompleteResults<Reuse>(
             bumpAllocator ? bumpAllocator->GetAllocated(bumpAllocator->GetAllocatorIndex()) : nullptr);
-        m_GuessReserveSize = results->GetCompressedOrUncompressedOrbitSize();
+        m_GuessReserveSize =
+            results->GetLossless() ? 0 : results->GetCompressedOrUncompressedOrbitSize();
 
     } // End of scope for allocators.
 }
@@ -1264,7 +1281,7 @@ RefOrbitCalc::AddPerturbationReferencePointSTReuse(const FractalShark::RefOrbitD
     mpf_clear(temp2Mpf);
 
     results->template CompleteResults<ReuseMode::DontSaveForReuse>(nullptr);
-    m_GuessReserveSize = results->GetCompressedOrUncompressedOrbitSize();
+    m_GuessReserveSize = results->GetLossless() ? 0 : results->GetCompressedOrUncompressedOrbitSize();
 
     return true;
 }
@@ -1766,7 +1783,7 @@ RefOrbitCalc::AddPerturbationReferencePointMT3Reuse(const FractalShark::RefOrbit
     workers.Wait();
 
     results->template CompleteResults<ReuseMode::DontSaveForReuse>(nullptr);
-    m_GuessReserveSize = results->GetCompressedOrUncompressedOrbitSize();
+    m_GuessReserveSize = results->GetLossless() ? 0 : results->GetCompressedOrUncompressedOrbitSize();
 
     return true;
 }
@@ -2226,7 +2243,8 @@ RefOrbitCalc::AddPerturbationReferencePointMT3(const FractalShark::RefOrbitDecis
         }
 
         results->template CompleteResults<Reuse>(std::move(reusedAllocator));
-        m_GuessReserveSize = results->GetCompressedOrUncompressedOrbitSize();
+        m_GuessReserveSize =
+            results->GetLossless() ? 0 : results->GetCompressedOrUncompressedOrbitSize();
 
     } // End of scope for boundedAllocator and bumpAllocator
 }
@@ -2651,7 +2669,7 @@ RefOrbitCalc::AddPerturbationReferencePointMT9Karatsuba(const FractalShark::RefO
         results->SetBad(false);
     }
     results->template CompleteResults<ReuseMode::DontSaveForReuse>(nullptr);
-    m_GuessReserveSize = results->GetCompressedOrUncompressedOrbitSize();
+    m_GuessReserveSize = results->GetLossless() ? 0 : results->GetCompressedOrUncompressedOrbitSize();
     PushbackResults(std::move(newArray));
     if constexpr (DynamicPrecision) {
         m_LastDynamicPrecisionStats->GenerationNumber = results->GetGenerationNumber();
@@ -2792,14 +2810,13 @@ RefOrbitCalc::AddPerturbationReferencePointGPU(const FractalShark::RefOrbitDecis
                 if (progress) {
                     // The append above already owns the complete host prefix. No
                     // extra device reads or synchronization for either product.
-                    progress->Batch(std::span{results->GetOrbitData(),
-                                              results->GetCompressedOrUncompressedOrbitSize()},
-                                    progressBackend,
-                                    effectivePrecisionLimbs,
-                                    totalExecutedIters,
-                                    numIters,
-                                    terminal,
-                                    std::chrono::steady_clock::now());
+                    progress->BatchOrbit(*results,
+                                         progressBackend,
+                                         effectivePrecisionLimbs,
+                                         totalExecutedIters,
+                                         numIters,
+                                         terminal,
+                                         std::chrono::steady_clock::now());
                 }
                 if (terminal) {
                     break;
@@ -2807,13 +2824,13 @@ RefOrbitCalc::AddPerturbationReferencePointGPU(const FractalShark::RefOrbitDecis
             }
 
             if (combo.PeriodicityStatus == HpShark::PeriodicityResult::PeriodFound) {
-                results->SetPeriodMaybeZero(
-                    static_cast<IterType>(results->GetCompressedOrUncompressedOrbitSize()));
+                results->SetPeriodMaybeZero(results->GetCountOrbitEntries());
             } else {
                 results->SetPeriodMaybeZero(0);
             }
 
-            m_GuessReserveSize = results->GetCompressedOrUncompressedOrbitSize();
+            m_GuessReserveSize =
+                results->GetLossless() ? 0 : results->GetCompressedOrUncompressedOrbitSize();
         };
         if constexpr (SharkFloatParams::GlobalNumUint32 <= HpShark::DirectConvolution::MaxActive) {
             const auto plan = HpShark::DirectConvolution::Session<SharkFloatParams>::Select(
@@ -2861,6 +2878,16 @@ RefOrbitCalc::IsPerturbationResultUsefulHere(size_t i,
     const auto *results = GetEltConst<IterType, T, PExtras>(i);
     if (results == nullptr) {
         return false;
+    }
+
+    // An exact payload has its own cache identity. Never treat an empty
+    // raw vector as a hit for a different renderer or predictor. Reusable
+    // high precision checkpoints are independent of public sample storage.
+    if constexpr (!Authoritative && PExtras == PerturbExtras::Disable) {
+        const auto *encoded = results->GetLossless();
+        if (m_Fractal.UsesLosslessOrbit() != (encoded != nullptr) ||
+            (encoded && encoded->GetOptions() != m_Fractal.GetLosslessOptions()))
+            return false;
     }
 
     if (decision.RequestedBits != 0) {
@@ -2917,7 +2944,10 @@ RefOrbitCalc::GetUsefulPerturbationResults() const
     std::lock_guard lk(m_PerturbationMutex);
 
     m_GenerationBeforeLookup = m_GenerationNumber;
-    const RequestedHierarchy request{Ex, !std::is_same_v<T, ConvertTType>, m_Fractal.GetLAParameters()};
+    const bool paired =
+        !std::is_same_v<T, ConvertTType> ||
+        (m_Fractal.UsesLosslessOrbit() && UsesPairedOrbit(m_Fractal.GetRenderAlgorithm().Algorithm));
+    const RequestedHierarchy request{Ex, paired, m_Fractal.GetLAParameters()};
     const auto decision = GetBackendDecision();
     const auto *resultsExisting = FindCachedReference<IterType, ConvertTType, false, PExtras>(
         *this, m_C.size(), decision, [&](const auto &entry) { return request.Matches(entry); });
@@ -2952,7 +2982,11 @@ RefOrbitCalc::GetAndCreateUsefulPerturbationResults(const PointZoomBBConverter &
     bool added = false;
 
     constexpr bool useV3 = Ex == Extras::IncludeLAv3;
-    const RequestedHierarchy request{Ex, UsingDblflt, m_Fractal.GetLAParameters()};
+    // A packed paired render uploads a converted hierarchy directly from
+    // the source. It needs exactly the raw paired acceptance and AT policy.
+    const bool paired = UsingDblflt || (m_Fractal.UsesLosslessOrbit() &&
+                                        UsesPairedOrbit(m_Fractal.GetRenderAlgorithm().Algorithm));
+    const RequestedHierarchy request{Ex, paired, m_Fractal.GetLAParameters()};
 
     const auto decision = GetBackendDecision();
     if (FractalShark::RefOrbitBackendPolicy::RequiresReuse(decision.Backend)) {
@@ -2995,7 +3029,11 @@ RefOrbitCalc::GetAndCreateUsefulPerturbationResults(const PointZoomBBConverter &
         // table nor the original double orbit. Only a rebuild needs both.
         auto *ready = FindCachedReference<IterType, ConvertTType, false, PExtras>(
             *this, m_C.size(), decision, [&](const auto &entry) { return request.Matches(entry); });
-        if (ready && (!results || ready->GetHiZoomFactor() >= results->GetHiZoomFactor())) {
+        const bool preferredSource = results && IsPreferredImport(results->GetGenerationNumber(), 0);
+        if (ready &&
+            (!results ||
+             (preferredSource ? ready->GetConversionSourceGeneration() == results->GetGenerationNumber()
+                              : ready->GetHiZoomFactor() >= results->GetHiZoomFactor()))) {
             m_LastUsedRefOrbit = ready;
             return ready;
         }
@@ -3059,8 +3097,7 @@ RefOrbitCalc::GetAndCreateUsefulPerturbationResults(const PointZoomBBConverter &
                 tableStorage(optionsToUse, added),
                 results->GenFilename(GrowableVectorTypes::LAInfoDeep, L"", true),
                 results->GenFilename(GrowableVectorTypes::LAStageInfo, L"", true));
-            table->GenerateApproximationData(
-                m_LaWorkers, *results, results->GetMaxRadius(), UsingDblflt);
+            table->GenerateApproximationData(m_LaWorkers, *results, results->GetMaxRadius(), paired);
             results->SetLaReference(std::move(table), GetNextGenerationNumber());
         }
     }
@@ -3197,6 +3234,7 @@ void
 RefOrbitCalc::ClearPerturbationResultsLocked()
 {
     m_C.clear();
+    m_PreferredImport = 0;
 
     ResetGuess();
 
@@ -3400,6 +3438,15 @@ RefOrbitCalc::GetPerturbationAlgStr() const
 }
 
 void
+RefOrbitCalc::RecordUpload(RefOrbitUpload upload)
+{
+    // No renderer pointers escape the owning worker. Join to the CPU
+    // snapshot by upload generation, which changes when the rows change.
+    std::lock_guard lock(m_PerturbationMutex);
+    m_LastUpload = upload;
+}
+
+void
 RefOrbitCalc::GetSomeDetails(RefOrbitDetails &details) const
 {
     std::lock_guard lk(m_PerturbationMutex);
@@ -3417,7 +3464,7 @@ RefOrbitCalc::GetSomeDetails(RefOrbitDetails &details) const
 
         if (arg->GetLaReference() != nullptr) {
             LAMilliseconds = arg->GetLaReference()->GetBenchmarkLA().GetDeltaInMs();
-            LASize = arg->GetLaReference()->GetLAs().GetSize();
+            LASize = arg->GetLaReference()->LogicalRows();
         }
 
         int64_t deltaPrecisionCached = 0;
@@ -3466,6 +3513,47 @@ RefOrbitCalc::GetSomeDetails(RefOrbitDetails &details) const
                    LASize,
                    std::move(algStr),
                    arg->GetHiZoomFactor()};
+        if (const auto *table = arg->GetLaReference()) {
+            details.LADeduplicated = table->UsesDeduplication();
+            details.LAPhysicalRows = table->GetLAs().GetSize();
+            details.LAIndexedPages = table->GetRowIndex().IndexedPages();
+            details.LAIndexBytes = table->GetRowIndex().WordCount() * sizeof(uint32_t);
+            const auto rowBytes = sizeof(*table->GetLAs().GetData());
+            const auto stageBytes =
+                table->GetLAStages().GetSize() * sizeof(*table->GetLAStages().GetData());
+            details.LABytes = details.LAPhysicalRows * rowBytes + details.LAIndexBytes + stageBytes;
+            details.LADenseBytes = LASize * rowBytes + stageBytes;
+        }
+        const auto *encoded = arg->GetLossless();
+        details.LosslessOrbit = encoded != nullptr;
+        details.OrbitBytes = encoded ? encoded->GetView().Bytes()
+                                     : details.CompressedIters * sizeof(*arg->GetOrbitData());
+        using Result = std::remove_pointer_t<std::decay_t<decltype(arg)>>;
+        details.RawOrbitBytes = details.UncompressedIters *
+                                sizeof(GPUReferenceIter<typename Result::Type, PerturbExtras::Disable>);
+        details.SharedSpans = encoded ? encoded->GetView().SpanCount : 0;
+        if (encoded) {
+            details.OrbitPredictor = encoded->GetOptions().Method;
+            const auto renderer = m_Fractal.GetRenderAlgorithm();
+            if (renderer.Gpu == RequiresGpu::Yes && SupportsLosslessOrbit(renderer.Algorithm)) {
+                const auto &view = encoded->GetView();
+                // Paired renderers keep the source precision on the host,
+                // but a direct GPU dictionary already contains split pairs.
+                const size_t entryBytes =
+                    UsesPairedOrbit(renderer.Algorithm)
+                        ? (view.Extended
+                               ? sizeof(GPUReferenceIter<HDRFloat<CudaDblflt<MattDblflt>>,
+                                                         PerturbExtras::Disable>)
+                               : sizeof(
+                                     GPUReferenceIter<CudaDblflt<MattDblflt>, PerturbExtras::Disable>))
+                        : sizeof(*arg->GetOrbitData());
+                details.PreferredUploadBytes = view.PreferredUploadBytes(entryBytes);
+                details.DirectDictionary = view.PrefersDirect();
+            }
+        }
+        if (m_LastUpload.Generation == arg->GetUploadGeneration() &&
+            m_Fractal.GetRenderAlgorithm().Gpu == RequiresGpu::Yes)
+            details.Upload = m_LastUpload;
         details.Generator = origin.Generator;
         details.Generation = arg->GetGenerationNumber();
         details.Imported = imported;
@@ -3483,10 +3571,126 @@ RefOrbitCalc::GetSomeDetails(RefOrbitDetails &details) const
                   static_cast<size_t>(RenderAlgorithmEnum::MAX) + 1);
 }
 
+namespace {
+
+// Scratch mappings must never be named after a user's interchange file.
+// The sequence also disambiguates two live Fractal instances in this process.
+std::wstring
+InterchangeScratch()
+{
+    static std::atomic<uint64_t> sequence{};
+    return L"FractalShark-IM-" + std::to_wstring(FractalShark::Platform::CurrentProcessId()) + L"-" +
+           std::to_wstring(sequence.fetch_add(1)) + L".tmp";
+}
+
+template <typename IterType, class T>
+void
+SaveExactReference(const Fractal &fractal,
+                   const PerturbationResults<IterType, T, PerturbExtras::Disable> &results,
+                   bool paired,
+                   size_t generation,
+                   const std::wstring &filename)
+{
+    if (!results.HasExactSource() || !results.HasOrbit() || results.GetCountOrbitEntries() < 2)
+        throw FractalSharkSeriousException(
+            "Exact save requires an original raw or lossless orbit. Recalculate the reference first.");
+    const auto error = fractal.GetCompressionErrorExp(Fractal::CompressionError::Low);
+    const auto limit = fractal.GetNumIterationsRT();
+    ExactImagina::Metadata info{results.GetHiX(),
+                                results.GetHiY(),
+                                fractal.GetMinX(),
+                                fractal.GetMinY(),
+                                fractal.GetMaxX(),
+                                fractal.GetMaxY(),
+                                Imagina::HRReal{results.GetMaxRadius()},
+                                fractal.GetPrecision(),
+                                limit,
+                                results.GetMaxIterations() - 1,
+                                results.GetPeriodMaybeZero(),
+                                sizeof(IterType) == 8,
+                                paired};
+    FractalShark::Log::LogLine(__FILE__, __LINE__)
+        << "[Imagina] Saving exact " << (results.IsHDR ? "HDR " : "")
+        << (paired                      ? "2x32 (binary64 source)"
+            : Lossless::SingleSource<T> ? "float"
+                                        : "double")
+        << ", " << sizeof(IterType) * 8 << "-bit counters, " << results.GetCountOrbitEntries()
+        << " samples, generation " << results.GetGenerationNumber()
+        << ". Building binary64 Imagina preview with max compression, error exponent " << error;
+
+    // The location is small and variable in length. Stage just this record
+    // so the standard offsets are known before hashing the first byte.
+    std::ostringstream location(std::ios::binary | std::ios::out);
+    location.write(reinterpret_cast<const char *>(&info.Radius), sizeof(info.Radius));
+    location.write(reinterpret_cast<const char *>(&info.ReferenceLimit), sizeof(info.ReferenceLimit));
+    results.SaveOrbitLocation(location);
+    if (!location)
+        throw FractalSharkSeriousException("Could not encode Imagina location");
+    const Imagina::IMFileHeader header{Imagina::IMMagicNumber,
+                                       ExactImagina::Marker,
+                                       sizeof(Imagina::IMFileHeader),
+                                       sizeof(Imagina::IMFileHeader) + location.view().size()};
+    const Imagina::ReferenceHeader reference{results.IsHDR};
+
+    // Preserve the existing stream verbatim. A raw reference needs only a
+    // forward pass into a temporary file-backed dictionary, never a second
+    // uncompressed orbit. The runtime upload policy is local to the reader.
+    const auto *packed = results.GetLossless();
+    std::unique_ptr<Lossless::Orbit> temporary;
+    if (!packed) {
+        temporary = std::make_unique<Lossless::Orbit>(
+            Lossless::Options{Lossless::Predictor::Fixed, Lossless::Dictionary::Automatic, 64},
+            results.IsHDR,
+            Lossless::SingleSource<T>,
+            info.X,
+            info.Y,
+            AddPointOptions::EnableWithoutSave,
+            InterchangeScratch());
+        RuntimeDecompressor<IterType, T, PerturbExtras::Disable> reader{results};
+        for (IterType i = 0; i < results.GetCountOrbitEntries(); ++i) {
+            T x{}, y{};
+            results.GetComplex(reader, i, x, y);
+            temporary->Append(Lossless::Sample::Capture(x, y));
+        }
+        temporary->Seal();
+        packed = temporary.get();
+    }
+    const auto &view = packed->GetView();
+    FractalShark::Log::LogLine(__FILE__, __LINE__)
+        << "[Imagina] " << (temporary ? "Packed raw samples" : "Reusing packed samples") << " with "
+        << ExactImagina::PredictorName(view.Settings.Method) << ", block " << view.Settings.BlockSize
+        << ", " << view.PhysicalCount << " physical samples, " << view.Bytes() << " bytes.";
+    const auto save = SaveFileTransaction::Write(
+        filename, SaveOverwritePolicy::ReplaceExisting, [&](std::ostream &file) {
+            ExactImagina::Write(file, info, view, [&](std::ostream &out) {
+                out.write(reinterpret_cast<const char *>(&header), sizeof(header));
+                out.write(location.view().data(), static_cast<std::streamsize>(location.view().size()));
+                out.write(reinterpret_cast<const char *>(&reference), sizeof(reference));
+                const auto waypoints =
+                    results.WriteImaginaPreview(out, error, generation, InterchangeScratch());
+                FractalShark::Log::LogLine(__FILE__, __LINE__)
+                    << "[Imagina] Wrote " << waypoints
+                    << " preview waypoints. Appending exact recovery block and CRC-64 footer.";
+            });
+        });
+    if (!save.Succeeded())
+        throw FractalSharkSeriousException(save.Diagnostic);
+}
+
+} // namespace
+
 void
 RefOrbitCalc::SaveOrbit(CompressToDisk desiredCompression, std::wstring filename) const
 {
     std::lock_guard lk(m_PerturbationMutex);
+    const auto start = std::chrono::steady_clock::now();
+    const bool exact = desiredCompression == CompressToDisk::ExactImagina;
+    const bool imagina = exact || desiredCompression == CompressToDisk::MaxCompressionImagina;
+    if (imagina)
+        FractalShark::Log::LogLine(__FILE__, __LINE__)
+            << (exact ? L"[Imagina] Save with exact orbit: " : L"[Imagina] Ordinary save: ") << filename;
+    if (exact && IsCustomFormula(m_Fractal.GetRenderAlgorithm().Algorithm))
+        throw FractalSharkSeriousException("Exact Imagina save requires a Mandelbrot reference");
 
     auto resultsSaver = [this, &filename](const auto &resultsToSave) {
         const auto compressedResults = resultsToSave->Compress(
@@ -3554,6 +3758,30 @@ RefOrbitCalc::SaveOrbit(CompressToDisk desiredCompression, std::wstring filename
             } else {
                 throw FractalSharkSeriousException("Currently unsupported type 1");
             }
+        } else if (desiredCompression == CompressToDisk::ExactImagina) {
+            if constexpr (StrippedType2::CanStoreLossless) {
+                const bool paired = UsesPairedOrbit(m_Fractal.GetRenderAlgorithm().Algorithm) &&
+                                    !Lossless::SingleSource<typename StrippedType2::Type>;
+                SaveExactReference(m_Fractal, *results, paired, GetNextGenerationNumber(), filename);
+            } else if constexpr (StrippedType2::Is2X32 && PExtras == PerturbExtras::Disable) {
+                // A numerically nearby double orbit cannot stand in for the
+                // original generation used to split this particular pair.
+                using Source = std::conditional_t<StrippedType2::IsHDR, HDRFloat<double>, double>;
+                const auto source = results->GetConversionSourceGeneration();
+                for (size_t i = 0; i < m_C.size(); ++i) {
+                    const auto *entry = GetEltConst<IterType, Source, PerturbExtras::Disable>(i);
+                    if (entry && source && entry->GetGenerationNumber() == source) {
+                        SaveExactReference(m_Fractal, *entry, true, GetNextGenerationNumber(), filename);
+                        return;
+                    }
+                }
+                throw FractalSharkSeriousException(
+                    "Exact save needs the original binary64 reference for this 2x32 orbit.");
+            } else {
+                throw FractalSharkSeriousException(
+                    "Exact save cannot recover discarded RC samples. Use ordinary Save or render with "
+                    "raw or lossless storage.");
+            }
         } else if (desiredCompression == CompressToDisk::MaxCompressionImagina) {
             if constexpr (!Introspection::IsDblFlt<std::remove_cvref_t<decltype(*results)>>() &&
                           PExtras != PerturbExtras::Bad) {
@@ -3563,10 +3791,15 @@ RefOrbitCalc::SaveOrbit(CompressToDisk desiredCompression, std::wstring filename
                 if constexpr (StrippedType2::IsHDR) {
                     const auto *relatedResults =
                         GetUsefulPerturbationResultsConst<IterType, HDRFloat<double>, false, PExtras>();
+                    if (!relatedResults)
+                        throw FractalSharkSeriousException(
+                            "Imagina save requires the HDR double source.");
                     SaveOrbitResults(*relatedResults, filename);
                 } else {
                     const auto *relatedResults =
                         GetUsefulPerturbationResultsConst<IterType, double, false, PExtras>();
+                    if (!relatedResults)
+                        throw FractalSharkSeriousException("Imagina save requires the double source.");
                     SaveOrbitResults(*relatedResults, filename);
                 }
             } else {
@@ -3581,9 +3814,18 @@ RefOrbitCalc::SaveOrbit(CompressToDisk desiredCompression, std::wstring filename
     std::visit(lambda, m_LastUsedRefOrbit);
 
     if (lastOrbitNull) {
-        // Save location only, no orbit.
+        if (exact)
+            throw FractalSharkSeriousException("No reference available for exact Imagina save.");
+        FractalShark::Log::Write("[Imagina] Saving location only.", __FILE__, __LINE__);
         SaveOrbitResults(filename);
     }
+    if (imagina)
+        FractalShark::Log::LogLine(__FILE__, __LINE__)
+            << "[Imagina] Save complete in "
+            << std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() -
+                                                                     start)
+                   .count()
+            << " ms.";
 }
 
 void
@@ -3684,6 +3926,11 @@ RefOrbitCalc::SaveOrbitResults(const PerturbationResults<IterType, T, PExtras> &
         file.write(reinterpret_cast<const char *>(&referenceHeader), sizeof(referenceHeader));
     }
 
+    FractalShark::Log::LogLine(__FILE__, __LINE__)
+        << "[Imagina] Ordinary " << (results.IsHDR ? "HDR " : "")
+        << (std::is_same_v<ResultsSubType, float> ? "FractalShark float" : "binary64") << ", "
+        << results.GetCountOrbitEntries() << " samples, " << compressedResults->GetCompressedOrbitSize()
+        << " lossy max waypoints.";
     compressedResults->SaveOrbitBin(file);
 
     file.seekp(0);
@@ -3691,7 +3938,9 @@ RefOrbitCalc::SaveOrbitResults(const PerturbationResults<IterType, T, PExtras> &
     fileHeader.LocationOffset = locationOffset;
 
     file.write(reinterpret_cast<const char *>(&fileHeader), sizeof(fileHeader));
-    file.flush();
+    file.close();
+    if (!file)
+        throw FractalSharkSeriousException("Failed to write Imagina reference");
 }
 
 void
@@ -3742,7 +3991,129 @@ RefOrbitCalc::SaveOrbitResults(std::wstring imagFilename) const
     orbitY.SaveToStream(file);
 
     file.close();
+    if (!file)
+        throw FractalSharkSeriousException("Failed to write Imagina location");
 }
+
+namespace {
+
+// Same-format publication is a word copy, including noncanonical HDR zeros.
+// Conversion is requested only by "current renderer". Apply the exponent
+// before narrowing to a fixed-range scalar to avoid premature underflow.
+template <class T>
+T
+ConvertRecoveredValue(double value, int32_t exponent, bool extended, bool single)
+{
+    constexpr bool hdr = std::is_same_v<T, HDRFloat<float>> || std::is_same_v<T, HDRFloat<double>>;
+    if constexpr (!hdr) {
+        if (extended)
+            return static_cast<T>(std::ldexp(value, exponent));
+    }
+    const auto mantissa = [&]() {
+        if constexpr (Lossless::SingleSource<T>)
+            return single ? Lossless::RestoreSingle(value) : static_cast<float>(value);
+        else
+            return value;
+    }();
+    T result{};
+    if constexpr (hdr) {
+        if (!extended) {
+            result = T{mantissa};
+            HdrReduce(result);
+            return result;
+        }
+    }
+    Lossless::Publish(mantissa, exponent, result);
+    return result;
+}
+
+template <typename IterType, class T, PerturbExtras Extras>
+std::unique_ptr<PerturbationResults<IterType, T, Extras>>
+RecoverReference(ExactImagina::Recovery &recovery,
+                 size_t generation,
+                 bool packed,
+                 const Lossless::Options &options,
+                 int32_t error)
+{
+    using Results = PerturbationResults<IterType, T, Extras>;
+    const auto &info = recovery.Info;
+    const auto &view = recovery.Packed->GetView();
+    if (view.Count - 1 > Fractal::GetMaxIterations<IterType>())
+        throw FractalSharkSeriousException(
+            "The reference is too long for the current counter width. Load with saved precision.");
+    const auto limit = static_cast<IterType>(
+        std::min<uint64_t>(info.ReferenceLimit, Fractal::GetMaxIterations<IterType>()));
+    const bool sameWords = view.Single == Lossless::SingleSource<T> && view.Extended == Results::IsHDR;
+    auto results = std::make_unique<Results>(AddPointOptions::EnableWithoutSave, generation);
+    constexpr bool rc = Extras == PerturbExtras::SimpleCompression;
+    const bool adopt = !rc && packed && sameWords && view.Settings == options;
+    FractalShark::Log::LogLine(__FILE__, __LINE__)
+        << "[Imagina] " << (sameWords ? "Keeping " : "Converting samples to ")
+        << (Results::IsHDR ? "HDR " : "") << (Lossless::SingleSource<T> ? "float" : "double") << ", "
+        << sizeof(IterType) * 8 << "-bit counters. "
+        << (rc       ? "Expanding samples in order into lossy RC waypoints."
+            : adopt  ? "Adopting the packed reference directly."
+            : packed ? "Repacking into the selected lossless codec."
+                     : "Expanding the complete raw reference.");
+    if constexpr (Results::CanStoreLossless) {
+        if (!packed) {
+            constexpr uint64_t stride = sizeof(GPUReferenceIter<T, Extras>);
+            if (view.Count > static_cast<uint64_t>(INT64_MAX) / stride)
+                throw FractalSharkSeriousException("The raw reference exceeds the addressable size.");
+            FractalShark::Log::LogLine(__FILE__, __LINE__)
+                << "[Imagina] Requested raw sample array: " << view.Count * stride << " bytes.";
+        }
+        if (packed && !adopt) {
+            FractalShark::Log::LogLine(__FILE__, __LINE__)
+                << "[Imagina] Repacking with " << ExactImagina::PredictorName(options.Method)
+                << ", block " << options.BlockSize;
+            results->EnableLossless(options, info.X, info.Y);
+        }
+    }
+    const auto radius = ConvertRecoveredValue<T>(
+        info.Radius.getMantissa(), static_cast<int32_t>(info.Radius.getExp()), true, false);
+    // Raw output has a known final length. Size its file once, including
+    // z0, so a second sample never triggers a 256 MiB vector growth. RC
+    // has an unknown waypoint count. A packed import needs at most z0.
+    constexpr size_t initialWaypoints = 4096;
+    const size_t reserve = rc ? std::min<size_t>(initialWaypoints, view.Count) : packed ? 1 : view.Count;
+    results->InitResults(
+        RefOrbitCalc::ReuseMode::DontSaveForReuse, info.X, info.Y, radius, limit, reserve);
+    results->SetPeriodMaybeZero(static_cast<IterType>(info.Period));
+    if (!sameWords)
+        results->MarkApproximate();
+
+    // InitResults has installed z0. The extension reader has already checked
+    // its word representation. A direct adoption transfers ownership of the
+    // entire mapping, otherwise one cursor supplies all subsequent samples.
+    const auto expand = [&](auto append) {
+        Lossless::Cursor cursor{};
+        for (IterType i = 1; i < view.Count; ++i) {
+            const auto sample = recovery.Packed->Read(cursor, i);
+            append(i,
+                   ConvertRecoveredValue<T>(sample.X, sample.Ex, view.Extended, view.Single),
+                   ConvertRecoveredValue<T>(sample.Y, sample.Ey, view.Extended, view.Single));
+        }
+    };
+    if constexpr (rc) {
+        RefOrbitCompressor<IterType, T, Extras> compressor(*results, error);
+        expand([&](IterType i, const T &x, const T &y) {
+            compressor.MaybeAddCompressedIteration({x, y, i});
+        });
+        FractalShark::Log::LogLine(__FILE__, __LINE__)
+            << "[Imagina] RC error exponent " << error << ", " << results->GetCompressedOrbitSize()
+            << " runtime waypoints. Original sample bits are no longer recoverable from RC.";
+    } else {
+        if (adopt)
+            results->AdoptImportedOrbit(std::move(recovery.Packed));
+        else
+            expand([&](IterType, const T &x, const T &y) { results->AddUncompressedIteration({x, y}); });
+    }
+    results->template CompleteResults<RefOrbitCalc::ReuseMode::DontSaveForReuse>(nullptr);
+    return results;
+}
+
+} // namespace
 
 // Definition must precede LoadOrbit (its caller) so clang can implicitly
 // instantiate it at the call site. MSVC accepts the reverse order; clang
@@ -3756,6 +4127,14 @@ RefOrbitCalc::LoadOrbitConvert(CompressToDisk compression,
 
     OrbitParameterPack params{};
     LoadOrbitConstInternal(params, compression, imagFilename, recommendedSettings);
+    if (params.Exact) {
+        return RecoverReference<DestIterType, DestT, DestPExtras>(
+            *params.Exact,
+            GetNextGenerationNumber(),
+            m_Fractal.UsesLosslessOrbit(),
+            m_Fractal.GetLosslessOptions(),
+            m_Fractal.GetCompressionErrorExp(Fractal::CompressionError::Low));
+    }
 
     // Depending on the header, read the rest of the file and determine the type
     // Extended range implies the use of high precision types
@@ -3768,6 +4147,12 @@ RefOrbitCalc::LoadOrbitConvert(CompressToDisk compression,
                 AddPointOptions::EnableWithoutSave, GetNextGenerationNumber());
 
         const auto saturatedIterationLimit = params.GetSaturatedIterationCount<LDestIterType>();
+        FractalShark::Log::LogLine(__FILE__, __LINE__)
+            << "[Imagina] Current renderer requests " << sizeof(LDestIterType) * 8 << "-bit counters, "
+            << (LPExtrasDest == PerturbExtras::SimpleCompression ? "lossy RC waypoints"
+                : m_Fractal.UsesLosslessOrbit() ? "lossless packing after max correction"
+                                                : "raw storage")
+            << ".";
 
         results->LoadOrbitBin(std::move(params.orbitX),
                               std::move(params.orbitY),
@@ -3777,6 +4162,10 @@ RefOrbitCalc::LoadOrbitConvert(CompressToDisk compression,
 
         auto decompressedResults = results->template DecompressMax<LPExtrasDest>(
             m_Fractal.GetCompressionErrorExp(Fractal::CompressionError::Low), GetNextGenerationNumber());
+        if constexpr (PerturbationResults<LDestIterType, LT, LPExtrasDest>::CanStoreLossless) {
+            if (m_Fractal.UsesLosslessOrbit())
+                decompressedResults->PackImportedOrbit(m_Fractal.GetLosslessOptions());
+        }
         return decompressedResults;
     };
 
@@ -3800,21 +4189,39 @@ RefOrbitCalc::LoadOrbit(ImaginaSettings imaginaSettings,
 {
     std::lock_guard lk(m_PerturbationMutex);
 
+    const auto start = std::chrono::steady_clock::now();
+    FractalShark::Log::LogLine(__FILE__, __LINE__)
+        << (imaginaSettings == ImaginaSettings::UseSaved ? L"[Imagina] Load with saved precision: "
+                                                         : L"[Imagina] Load for current renderer: ")
+        << imagFilename;
     auto lambda = [&](auto &ptr) -> const PerturbationResultsBase * {
         const auto *retval = ptr.get();
         // Location-only files have no orbit to publish. Do not insert a null
         // reference into the cache traversed by subsequent render requests.
         if (retval == nullptr) {
+            m_PreferredImport = 0;
             ResetLastUsedOrbit();
             return nullptr;
         }
+        // Publish only after decoding, conversion and allocation have all succeeded.
+        m_C.push_back(std::move(ptr));
         if (GetReferencePrecisionOverride() == 0) {
+            m_PreferredImport = retval->GetGenerationNumber();
             m_LastUsedRefOrbit = retval;
         } else {
             // The restored view stays usable but the imported orbit lacks manual precision provenance.
+            FractalShark::Log::Write(
+                "[Imagina] Manual reference precision requires recalculation.", __FILE__, __LINE__);
+            m_PreferredImport = 0;
             ResetLastUsedOrbit();
         }
-        m_C.push_back(std::move(ptr));
+        FractalShark::Log::LogLine(__FILE__, __LINE__)
+            << "[Imagina] Loaded generation " << retval->GetGenerationNumber() << " with "
+            << retval->GetCountOrbitEntries() << " samples in "
+            << std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() -
+                                                                     start)
+                   .count()
+            << " ms.";
         return retval;
     };
 
@@ -3853,6 +4260,8 @@ RefOrbitCalc::LoadOrbit(ImaginaSettings imaginaSettings,
         };
 
         switch (renderAlg.Algorithm) {
+            case RenderAlgorithmEnum::Cpu64PerturbedBLAV2HDR:
+            case RenderAlgorithmEnum::Cpu64PerturbedRCBLAV2HDR:
             case RenderAlgorithmEnum::GpuHDRx64PerturbedLAv3:
             case RenderAlgorithmEnum::GpuHDRx64PerturbedLAv2:
             case RenderAlgorithmEnum::GpuHDRx64PerturbedLAv2PO:
@@ -3889,6 +4298,8 @@ RefOrbitCalc::LoadOrbit(ImaginaSettings imaginaSettings,
             case RenderAlgorithmEnum::Gpu2x32PerturbedRCLAv2LAO:
                 return helperT.template operator()<double>();
 
+            case RenderAlgorithmEnum::Cpu32PerturbedBLAV2HDR:
+            case RenderAlgorithmEnum::Cpu32PerturbedRCBLAV2HDR:
             case RenderAlgorithmEnum::GpuHDRx32PerturbedLAv3:
             case RenderAlgorithmEnum::GpuHDRx32PerturbedLAv2:
             case RenderAlgorithmEnum::GpuHDRx32PerturbedLAv2PO:
@@ -3930,7 +4341,11 @@ RefOrbitCalc::LoadOrbitConst(CompressToDisk compression,
     LoadOrbitConstInternal(params, compression, imagFilename, &settings);
 
     const auto load = [&]<RenderAlgorithmEnum Algorithm>() -> AwesomeVariantUniquePtr {
-        settings.SetRenderAlgorithm(GetRenderAlgorithmTupleEntry(Algorithm));
+        const bool paired = params.Exact && params.Exact->Info.Paired;
+        settings.SetRenderAlgorithm(GetRenderAlgorithmTupleEntry(
+            paired ? (params.extendedRange ? RenderAlgorithmEnum::GpuHDRx2x32PerturbedLAv3
+                                           : RenderAlgorithmEnum::Gpu2x32PerturbedLAv3)
+                   : Algorithm));
         if (params.m_OrbitType != OrbitParameterPack::IncludedOrbit::OrbitIncluded)
             return {};
 
@@ -3938,6 +4353,14 @@ RefOrbitCalc::LoadOrbitConst(CompressToDisk compression,
         // Use the recommended renderer's scalar for both decompression and subsequent reuse.
         const auto decode = [&]<typename IterType>() -> AwesomeVariantUniquePtr {
             using T = typename RenderAlgorithmCompileTime<Algorithm>::MainType;
+            if (params.Exact) {
+                return RecoverReference<IterType, T, PerturbExtras::Disable>(
+                    *params.Exact,
+                    GetNextGenerationNumber(),
+                    m_Fractal.GetLosslessOrbit(),
+                    m_Fractal.GetLosslessOptions(),
+                    m_Fractal.GetCompressionErrorExp(Fractal::CompressionError::Low));
+            }
             auto results =
                 std::make_unique<PerturbationResults<IterType, T, PerturbExtras::MaxCompression>>(
                     AddPointOptions::EnableWithoutSave, GetNextGenerationNumber());
@@ -3946,9 +4369,17 @@ RefOrbitCalc::LoadOrbitConst(CompressToDisk compression,
                                   static_cast<IterType>(params.iterationLimit),
                                   params.halfH,
                                   *params.file);
-            return results->template DecompressMax<PerturbExtras::Disable>(
+            auto decoded = results->template DecompressMax<PerturbExtras::Disable>(
                 m_Fractal.GetCompressionErrorExp(Fractal::CompressionError::Low),
                 GetNextGenerationNumber());
+            if (m_Fractal.GetLosslessOrbit()) {
+                FractalShark::Log::LogLine(__FILE__, __LINE__)
+                    << "[Imagina] Packing the corrected approximation with "
+                    << ExactImagina::PredictorName(m_Fractal.GetLosslessOptions().Method)
+                    << ". The original sample bits remain unavailable.";
+                decoded->PackImportedOrbit(m_Fractal.GetLosslessOptions());
+            }
+            return decoded;
         };
         if (settings.GetIterType() == IterTypeEnum::Bits64)
             return decode.template operator()<uint64_t>();
@@ -3956,7 +4387,8 @@ RefOrbitCalc::LoadOrbitConst(CompressToDisk compression,
     };
 
     // LoadOrbitConstInternal has validated both supported file signatures.
-    const bool isDouble = params.fileHeader.Magic == Imagina::IMMagicNumber;
+    const bool isDouble = params.Exact ? !params.Exact->Packed->GetView().Single
+                                       : params.fileHeader.Magic == Imagina::IMMagicNumber;
     if (params.extendedRange) {
         if (isDouble)
             return load.operator()<RenderAlgorithmEnum::GpuHDRx64PerturbedLAv3>();
@@ -3994,6 +4426,32 @@ RefOrbitCalc::LoadOrbitConstInternal(OrbitParameterPack &params,
     if (!*file ||
         (fileHeader.Magic != Imagina::IMMagicNumber && fileHeader.Magic != Imagina::SharksMagicNumber)) {
         throw FractalSharkSeriousException("Invalid file format");
+    }
+
+    params.Exact = ExactImagina::TryRead(
+        *file, fileHeader, m_Fractal.GetLosslessOptions().Upload, InterchangeScratch());
+    if (params.Exact) {
+        const auto &info = params.Exact->Info;
+        const auto &view = params.Exact->Packed->GetView();
+        params.fileHeader = fileHeader;
+        params.extendedRange = view.Extended;
+        params.iterationLimit = info.Limit;
+        params.m_OrbitType = OrbitParameterPack::IncludedOrbit::OrbitIncluded;
+        if (recommendedSettings) {
+            *recommendedSettings = RecommendedSettings{
+                info.Precision, info.MinX, info.MinY, info.MaxX, info.MaxY, {}, info.Limit};
+            recommendedSettings->OverrideIterType(info.WideCounters ? IterTypeEnum::Bits64
+                                                                    : IterTypeEnum::Bits32);
+        }
+        FractalShark::Log::LogLine(__FILE__, __LINE__)
+            << "[Imagina] CRC-64 verified. Read exact " << (view.Extended ? "HDR " : "")
+            << (info.Paired   ? "2x32 (binary64 source)"
+                : view.Single ? "float"
+                              : "double")
+            << ", " << (info.WideCounters ? 64 : 32) << "-bit counters, " << view.Count << " samples, "
+            << view.Bytes() << " packed bytes, " << ExactImagina::PredictorName(view.Settings.Method)
+            << ", block " << view.Settings.BlockSize << ". Skipped Imagina max decompression.";
+        return;
     }
 
     // Seek to the location offset to read precision information
@@ -4058,6 +4516,12 @@ RefOrbitCalc::LoadOrbitConstInternal(OrbitParameterPack &params,
         }
     }
 
+    FractalShark::Log::LogLine(__FILE__, __LINE__)
+        << "[Imagina] Conventional " << (extendedRange ? "HDR " : "")
+        << (fileHeader.Magic == Imagina::IMMagicNumber ? "double" : "FractalShark float")
+        << ", iteration limit " << iterationLimit
+        << (fileHeader.ReferenceOffset ? ". Expanding lossy max-compressed reference."
+                                       : ". Location only.");
     params = OrbitParameterPack(std::move(fileHeader),
                                 std::move(orbitX),
                                 std::move(orbitY),
@@ -4174,6 +4638,10 @@ RefOrbitCalc::ProjectOrbit(FractalShark::ReferenceOrbitView &image) const
                         return false;
                     using Results = typename std::decay_t<decltype(result)>::element_type;
                     constexpr auto extras = Results::LocalPExtras;
+                    if (const auto *encoded = result->GetLossless()) {
+                        density.AddLossless(*encoded, 0);
+                        return encoded->Count() != 0;
+                    }
                     const auto *data = result->GetOrbitData();
                     if (!data)
                         return false;

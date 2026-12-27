@@ -1216,6 +1216,55 @@ IsLAv3(RenderAlgorithmEnum algorithm)
     return algorithm >= RenderAlgorithmEnum::Gpu1x32PerturbedLAv3 &&
            algorithm <= RenderAlgorithmEnum::GpuHDRx64PerturbedRCLAv3;
 }
+// The lossless setting only overrides raw LA v2 and LA v3 storage. RC renderers
+// always use the waypoint implementation, including after a UI mode change.
+constexpr bool
+SupportsLosslessOrbit(RenderAlgorithmEnum algorithm)
+{
+    switch (algorithm) {
+        case RenderAlgorithmEnum::Cpu64PerturbedBLAV2HDR:
+        case RenderAlgorithmEnum::Cpu32PerturbedBLAV2HDR:
+        case RenderAlgorithmEnum::Gpu1x32PerturbedLAv2:
+        case RenderAlgorithmEnum::Gpu1x32PerturbedLAv2PO:
+        case RenderAlgorithmEnum::Gpu1x32PerturbedLAv2LAO:
+        case RenderAlgorithmEnum::GpuHDRx32PerturbedLAv2:
+        case RenderAlgorithmEnum::GpuHDRx32PerturbedLAv2PO:
+        case RenderAlgorithmEnum::GpuHDRx32PerturbedLAv2LAO:
+        case RenderAlgorithmEnum::Gpu1x32PerturbedLAv3:
+        case RenderAlgorithmEnum::GpuHDRx32PerturbedLAv3:
+        case RenderAlgorithmEnum::Gpu1x64PerturbedLAv3:
+        case RenderAlgorithmEnum::GpuHDRx64PerturbedLAv3:
+        case RenderAlgorithmEnum::Gpu2x32PerturbedLAv3:
+        case RenderAlgorithmEnum::GpuHDRx2x32PerturbedLAv3:
+        case RenderAlgorithmEnum::Gpu1x64PerturbedLAv2:
+        case RenderAlgorithmEnum::Gpu1x64PerturbedLAv2PO:
+        case RenderAlgorithmEnum::Gpu1x64PerturbedLAv2LAO:
+        case RenderAlgorithmEnum::Gpu2x32PerturbedLAv2:
+        case RenderAlgorithmEnum::Gpu2x32PerturbedLAv2PO:
+        case RenderAlgorithmEnum::Gpu2x32PerturbedLAv2LAO:
+        case RenderAlgorithmEnum::GpuHDRx64PerturbedLAv2:
+        case RenderAlgorithmEnum::GpuHDRx64PerturbedLAv2PO:
+        case RenderAlgorithmEnum::GpuHDRx64PerturbedLAv2LAO:
+        case RenderAlgorithmEnum::GpuHDRx2x32PerturbedLAv2:
+        case RenderAlgorithmEnum::GpuHDRx2x32PerturbedLAv2PO:
+        case RenderAlgorithmEnum::GpuHDRx2x32PerturbedLAv2LAO:
+            return true;
+        default:
+            return false;
+    }
+}
+
+constexpr bool
+UsesPairedOrbit(RenderAlgorithmEnum algorithm)
+{
+    return (algorithm >= RenderAlgorithmEnum::Gpu2x32PerturbedLAv2 &&
+            algorithm <= RenderAlgorithmEnum::Gpu2x32PerturbedLAv2LAO) ||
+           (algorithm >= RenderAlgorithmEnum::GpuHDRx2x32PerturbedLAv2 &&
+            algorithm <= RenderAlgorithmEnum::GpuHDRx2x32PerturbedLAv2LAO) ||
+           algorithm == RenderAlgorithmEnum::Gpu2x32PerturbedLAv3 ||
+           algorithm == RenderAlgorithmEnum::GpuHDRx2x32PerturbedLAv3;
+}
+
 constexpr bool
 RequiresLATable(RenderAlgorithmEnum algorithm, LAv2Mode mode)
 {

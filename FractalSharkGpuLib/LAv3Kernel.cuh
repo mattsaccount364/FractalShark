@@ -16,10 +16,10 @@ struct RenderPolicyFor<uint32_t,
 
 namespace FractalShark {
 
-template <class IterType, class T, class SubType, PerturbExtras Extras, class Policy>
+template <class IterType, class T, class SubType, PerturbExtras Extras, class Policy, class Orbit>
 __global__ void
 mandel_1xHDR_float_perturb_lav3(IterType *output,
-                                GPUPerturbSingleResults<IterType, T, Extras> orbit,
+                                Orbit orbit,
                                 GPU_LAReference<IterType, T, SubType> reference,
                                 int width,
                                 int height,

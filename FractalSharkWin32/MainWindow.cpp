@@ -231,9 +231,9 @@ MainWindow::OnSaveRefOrbitTextMax()
     MenuSaveImag(CompressToDisk::MaxCompression);
 }
 void
-MainWindow::OnSaveRefOrbitImagMax()
+MainWindow::OnSaveRefOrbitImag(CompressToDisk compression)
 {
-    MenuSaveImag(CompressToDisk::MaxCompressionImagina);
+    MenuSaveImag(compression);
 }
 void
 MainWindow::OnDiffRefOrbitImagMax()
@@ -1863,9 +1863,11 @@ MainWindow::MenuLoadImagDyn(ImaginaSettings loadSettings)
     }
 
     if (loadSettings == ImaginaSettings::ConvertToCurrent) {
-        AppendLocation(ImaginaMenu, IDM_LOAD_IMAGINA_DLG, L"Load from file (Match)...", state);
+        AppendLocation(
+            ImaginaMenu, IDM_LOAD_IMAGINA_DLG, L"Load from file (current renderer)...", state);
     } else if (loadSettings == ImaginaSettings::UseSaved) {
-        AppendLocation(ImaginaMenu, IDM_LOAD_IMAGINA_DLG_SAVED, L"Load from file (Use Saved)...", state);
+        AppendLocation(
+            ImaginaMenu, IDM_LOAD_IMAGINA_DLG_SAVED, L"Load from file (saved precision)...", state);
     } else {
     }
 

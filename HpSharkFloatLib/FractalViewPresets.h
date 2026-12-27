@@ -17,7 +17,7 @@ struct ViewPresetResult {
     int32_t compressionErrorExpLow;
     int32_t compressionErrorExpIntermediate;
     IterTypeEnum iterType;
-    bool setLADefaultsMaxPerf;
+    bool useRelaxedLAAcceptance;
     std::wstring warningMessage;
 };
 

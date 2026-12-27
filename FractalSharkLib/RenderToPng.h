@@ -50,6 +50,10 @@ struct RenderRequest {
 
     // Discard cached references for this render; later requests may reuse the new orbits.
     bool ClearReferenceOrbits = false;
+    std::optional<Lossless::Predictor> LosslessOrbit;
+    std::optional<LAParameters::Grouping> LAGrouping;
+    std::optional<LAParameters::Storage> LAStorage;
+    std::optional<LAParameters::Acceptance> LAAcceptance;
 
     // Output path; .png is appended only when its filename has no extension.
     // If empty, PNG output is skipped (useful when the caller only wants

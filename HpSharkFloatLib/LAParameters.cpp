@@ -91,7 +91,12 @@ LAParameters::ReadMetadata(std::ifstream &metafile)
     ret &=
         ReadLine(metafile, m_Stage0PeriodDetectionThresholdExponent, "Stage0PeriodDetectionThreshold:");
     ret &= ReadLine(metafile, m_PeriodDetectionThresholdExponent, "PeriodDetectionThreshold:");
-    if (!ret) {
+    int32_t grouping{};
+    ret &= ReadLine(metafile, grouping, "Grouping:");
+    m_Grouping = static_cast<Grouping>(grouping);
+    if (!ret || !metafile ||
+        (m_Grouping != Grouping::Default && m_Grouping != Grouping::Fine &&
+         m_Grouping != Grouping::Medium && m_Grouping != Grouping::Compact)) {
         return false;
     }
 
@@ -113,6 +118,7 @@ LAParameters::WriteMetadata(std::ofstream &metafile) const
     metafile << "Stage0PeriodDetectionThreshold(exp2): " << m_Stage0PeriodDetectionThresholdExponent
              << std::endl;
     metafile << "PeriodDetectionThreshold(exp2): " << m_PeriodDetectionThresholdExponent << std::endl;
+    metafile << "Grouping: " << static_cast<int32_t>(m_Grouping) << std::endl;
     return true;
 }
 
@@ -250,44 +256,12 @@ LAParameters::GetThreading() const
 }
 
 void
-LAParameters::SetDefaults(LADefaults defaults)
+LAParameters::SetAcceptance(Acceptance value)
 {
-    switch (defaults) {
-        case LADefaults::MaxAccuracy:
-            m_DetectionMethod = DefaultDetectionMethod;
-            m_LAThresholdScaleExponent = DefaultLAThresholdScaleExponent;
-            m_LAThresholdCScaleExponent = DefaultLAThresholdCScaleExponent;
-            m_Stage0PeriodDetectionThreshold2Exponent = DefaultStage0PeriodDetectionThreshold2Exponent;
-            m_PeriodDetectionThreshold2Exponent = DefaultPeriodDetectionThreshold2Exponent;
-            m_Stage0PeriodDetectionThresholdExponent = DefaultStage0PeriodDetectionThresholdExponent;
-            m_PeriodDetectionThresholdExponent = DefaultPeriodDetectionThresholdExponent;
-            break;
-
-        case LADefaults::MaxPerf:
-            m_DetectionMethod = DefaultDetectionMethod;
-            m_LAThresholdScaleExponent = DefaultLAThresholdScaleExponent + 12;
-            m_LAThresholdCScaleExponent = DefaultLAThresholdCScaleExponent + 12;
-            m_Stage0PeriodDetectionThreshold2Exponent = DefaultStage0PeriodDetectionThreshold2Exponent;
-            m_PeriodDetectionThreshold2Exponent = DefaultPeriodDetectionThreshold2Exponent;
-            m_Stage0PeriodDetectionThresholdExponent = DefaultStage0PeriodDetectionThresholdExponent;
-            m_PeriodDetectionThresholdExponent = DefaultPeriodDetectionThresholdExponent;
-            break;
-
-        case LADefaults::MinMemory:
-            m_DetectionMethod = DefaultDetectionMethod;
-            m_LAThresholdScaleExponent = DefaultLAThresholdScaleExponent;
-            m_LAThresholdCScaleExponent = DefaultLAThresholdCScaleExponent;
-            m_Stage0PeriodDetectionThreshold2Exponent =
-                DefaultStage0PeriodDetectionThreshold2Exponent + 3;
-            m_PeriodDetectionThreshold2Exponent = DefaultPeriodDetectionThreshold2Exponent + 3;
-            m_Stage0PeriodDetectionThresholdExponent = DefaultStage0PeriodDetectionThresholdExponent;
-            m_PeriodDetectionThresholdExponent = DefaultPeriodDetectionThresholdExponent;
-            break;
-
-        default:
-            break;
-    }
-
+    // The detector, grouping and threading remain independent.
+    const auto shift = AcceptanceShift(value);
+    m_LAThresholdScaleExponent = DefaultLAThresholdScaleExponent + shift;
+    m_LAThresholdCScaleExponent = DefaultLAThresholdCScaleExponent + shift;
     PopulateFloatsFromExponents();
 }
 

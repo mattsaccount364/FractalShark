@@ -12,11 +12,65 @@
 #include "PerturbationResults.h"
 #include "PrecisionCalculator.h"
 
+#include <algorithm>
 #include <chrono>
+#include <cstddef>
 #include <filesystem>
+#include <limits>
 #include <map>
 
 namespace FractalShark {
+
+namespace {
+
+// File offsets on both supported platforms are signed. A known sample
+// count can require a larger virtual mapping than the physical RAM limit
+// used for ordinary, open-ended orbit calculations.
+template <class Entry>
+size_t
+InterchangeMappingBytes(size_t count)
+{
+    if (count > static_cast<size_t>(INT64_MAX) / sizeof(Entry))
+        throw FractalSharkSeriousException("Imagina orbit exceeds the supported mapping size.");
+    return count * sizeof(Entry);
+}
+
+} // namespace
+
+// Imagina stores each count before its data. The exact writer hashes the
+// preview as it writes it, so it cannot patch either count afterwards.
+// Buffer only the two output streams on disk. In particular, a binary32
+// source widened to binary64 can produce almost one waypoint per sample.
+struct ImaginaPreviewScratch {
+    ImaginaPreviewScratch(const std::wstring &name, size_t count)
+        : Name(name), Count(count), Rebases(AddPointOptions::EnableWithoutSave,
+                                            (name + L".rebases").c_str(),
+                                            InterchangeMappingBytes<IterTypeFull>(count))
+    {
+    }
+
+    const std::wstring Name;
+    const size_t Count;
+    GrowableVector<IterTypeFull> Rebases;
+
+    // Reserve the address range once. Grow each backing file geometrically
+    // in small increments, capped at the number of source iterations.
+    template <class Entry>
+    void
+    Append(GrowableVector<Entry> &stream, const Entry &value) const
+    {
+        const auto capacity = stream.GetCapacity();
+        if (capacity == stream.GetSize()) {
+            if (capacity >= Count)
+                throw FractalSharkSeriousException("Too many Imagina preview entries.");
+            constexpr size_t initial = 1024;
+            constexpr size_t maxGrowth = (8u << 20) / sizeof(Entry);
+            const auto growth = std::min(Count - capacity, std::clamp(capacity, initial, maxGrowth));
+            stream.MutableReserveKeepFileSize(capacity + growth);
+        }
+        stream.PushBack(value);
+    }
+};
 
 const HighPrecision &
 PerturbationResultsBase::GetHiX() const
@@ -312,7 +366,6 @@ requires Introspection::TestPExtras<PExtras>::value
     m_MetaFileHandle = FractalShark::Platform::InvalidHandle;
 
     m_FullOrbit = {GetRefOrbitOptions(), GenFilename(GrowableVectorTypes::GPUReferenceIter).c_str()};
-    m_FullOrbit.MutableResize(other.m_FullOrbit.GetSize(), 0);
     m_UncompressedItersInOrbit = other.m_UncompressedItersInOrbit;
 
     m_AuthoritativePrecisionInBits = other.m_AuthoritativePrecisionInBits;
@@ -320,6 +373,7 @@ requires Introspection::TestPExtras<PExtras>::value
     // Equal zoom is insufficient to pair a hierarchy with converted
     // samples. Only the source of this specific conversion may supply it.
     m_ConversionSourceGeneration = other.GetGenerationNumber();
+    m_ExactSource = other.HasExactSource() && PExtras == PerturbExtras::Disable;
 
     // TODO: for reuse case, we don't copy the allocations.  This is a bug
     // but we shouldn't hit it in practice?  I think?
@@ -328,7 +382,16 @@ requires Introspection::TestPExtras<PExtras>::value
     m_ReuseIndices = {};
     m_ReuseAllocations = nullptr;
 
-    CopyFullOrbitVector<IncludeLA, Other, PExtrasOther>(team, other);
+    if (const auto *encoded = other.GetLossless()) {
+        if constexpr (CanStoreLossless && std::is_same_v<T, Other>) {
+            m_Lossless =
+                encoded->Copy(GetRefOrbitOptions(), GenFilename(GrowableVectorTypes::GPUReferenceIter));
+        } else {
+            throw FractalSharkSeriousException("Use the source precision for a lossless reference copy");
+        }
+    } else {
+        CopyFullOrbitVector<IncludeLA, Other, PExtrasOther>(team, other);
+    }
 
     m_BenchmarkOrbit = other.m_BenchmarkOrbit;
 
@@ -417,10 +480,10 @@ InstantiateCopyPerturbationResultsNoLA(HDRFloat<float>,
 InstantiateCopyPerturbationResultsNoLA(double, HDRFloat<double>, PerturbExtras::Bad, PerturbExtras::Bad);
 
 template <typename IterType, class T, PerturbExtras PExtras>
-template <PerturbExtras OtherBad>
+template <typename OtherT, PerturbExtras OtherBad>
 void
 PerturbationResults<IterType, T, PExtras>::CopySettingsWithoutOrbit(
-    const PerturbationResults<IterType, T, OtherBad> &other)
+    const PerturbationResults<IterType, OtherT, OtherBad> &other)
 {
 
     this->m_OrbitX = other.GetHiX();
@@ -429,10 +492,17 @@ PerturbationResults<IterType, T, PExtras>::CopySettingsWithoutOrbit(
     m_OrbitXStr = other.GetHiXStr();
     m_OrbitYStr = other.GetHiYStr();
     m_ZoomFactorStr = other.GetZoomFactorStr();
-    m_OrbitXLow = other.GetOrbitXLow();
-    m_OrbitYLow = other.GetOrbitYLow();
-    m_ZoomFactorLow = other.GetZoomFactorLow();
-    m_MaxRadius = other.GetMaxRadius();
+    if constexpr (std::is_same_v<T, OtherT>) {
+        m_OrbitXLow = other.GetOrbitXLow();
+        m_OrbitYLow = other.GetOrbitYLow();
+        m_ZoomFactorLow = other.GetZoomFactorLow();
+    } else {
+        // Imagina starts its recurrence from the original binary64 center.
+        m_OrbitXLow = T{this->m_OrbitX};
+        m_OrbitYLow = T{this->m_OrbitY};
+        m_ZoomFactorLow = T{this->m_ZoomFactor};
+    }
+    m_MaxRadius = static_cast<T>(other.GetMaxRadius());
     SetMaxIterationsSaturate<IterType>(other.GetMaxIterations());
     m_PeriodMaybeZero = other.GetPeriodMaybeZero();
     m_CompressionErrorExp = other.GetCompressionErrorExp();
@@ -441,6 +511,8 @@ PerturbationResults<IterType, T, PExtras>::CopySettingsWithoutOrbit(
     m_BaseFilename = GenBaseFilename(m_GenerationNumber);
     m_MetaFileHandle = FractalShark::Platform::InvalidHandle;
 
+    m_Lossless.reset();
+    m_ExactSource = other.HasExactSource() && PExtras == PerturbExtras::Disable;
     m_FullOrbit = {};                // Note: not copied
     m_UncompressedItersInOrbit = {}; // Note: not copied
 
@@ -493,7 +565,7 @@ requires(PExtras != PerturbExtras::MaxCompression)
     // Write a version number
     metafile << Version << std::endl;
 
-    metafile << m_FullOrbit.GetSize() << std::endl;
+    metafile << GetCompressedOrUncompressedOrbitSize() << std::endl;
 
     if constexpr (std::is_same<IterType, uint32_t>::value) {
         metafile << "uint32_t" << std::endl;
@@ -549,6 +621,10 @@ requires(PExtras != PerturbExtras::MaxCompression)
     metafile << "IntermediateCompressionErrorExponent_exp2: " << m_IntermediateCompressionErrorExp
              << std::endl;
     metafile << "UncompressedIterationsInOrbit: " << GetCountOrbitEntries() << std::endl;
+    metafile << "ExactSource: " << static_cast<int>(m_ExactSource) << std::endl;
+    metafile << "Lossless: " << static_cast<int>(m_Lossless != nullptr) << std::endl;
+    if (m_Lossless)
+        m_Lossless->WriteMetadata(metafile);
 
     if constexpr (Introspection::TestPExtras<PExtras>::value) {
         if (m_LaReference != nullptr && m_LaReference->IsValid()) {
@@ -782,6 +858,28 @@ requires Introspection::TestPExtras<PExtras>::value
         m_UncompressedItersInOrbit = (IterType)std::stoll(uncompressedItersInOrbitStr);
     }
 
+    // HDR readers leave std::hex set for the component words. All sizes
+    // and offsets in the reference directory are written in decimal.
+    unsigned exact{}, encoded{};
+    if (!(metafile >> std::dec >> descriptorJunk >> exact) || descriptorJunk != "ExactSource:" ||
+        exact > 1 || (exact && PExtras != PerturbExtras::Disable))
+        return false;
+    m_ExactSource = exact != 0;
+    if (!(metafile >> descriptorJunk >> encoded) || descriptorJunk != "Lossless:" || encoded > 1)
+        return false;
+    if (encoded) {
+        if constexpr (CanStoreLossless) {
+            m_Lossless = Lossless::Orbit::Open(metafile,
+                                               TemplateHelpers::IsHDR,
+                                               Lossless::SingleSource<T>,
+                                               m_UncompressedItersInOrbit,
+                                               GenFilename(GrowableVectorTypes::GPUReferenceIter));
+            if (!m_Lossless || m_Lossless->PhysicalCount() != sz)
+                return false;
+        } else {
+            return false;
+        }
+    }
     MapExistingFiles();
 
     if (m_LaReference != nullptr) {
@@ -793,7 +891,7 @@ requires Introspection::TestPExtras<PExtras>::value
         metafile >> std::ws;
         if (metafile.peek() == std::char_traits<char>::eof()) {
             m_LaReference = nullptr;
-        } else if (!m_LaReference->ReadMetadata(metafile)) {
+        } else if (!m_LaReference->ReadMetadata(metafile, m_UncompressedItersInOrbit)) {
             m_LaReference = nullptr;
             return false;
         }
@@ -805,7 +903,8 @@ requires Introspection::TestPExtras<PExtras>::value
 
     // Sometimes the mapped file is a bit bigger.  Just set it to the right
     // number of elements.
-    m_FullOrbit.MutableResize(sz, sz);
+    if (!m_Lossless)
+        m_FullOrbit.MutableResize(sz, sz);
 
     metafile.close();
     return true;
@@ -883,11 +982,18 @@ PerturbationResults<IterType, T, PExtras>::InitResults(RefOrbitCalc::ReuseMode R
 
     const size_t ReserveSize = (GuessReserveSize != 0) ? GuessReserveSize : 1'000'000;
 
-    // Do not resize prematurely -- file-backed vectors only resize when needed.
-    m_FullOrbit.MutableResize(ReserveSize, 0);
-
-    // Add an empty entry at the start
-    m_FullOrbit.PushBack({});
+    // The compressed writer starts with the exact same z0 representation
+    // as the ordinary vector, including the HDR zero exponents.
+    if (!m_Lossless) {
+        if (GetRefOrbitOptions() == AddPointOptions::EnableWithoutSave &&
+            ReserveSize > m_FullOrbit.GetGrowthLimitBytes() / sizeof(GPUReferenceIter<T, PExtras>)) {
+            RecreateFullOrbitVector(InterchangeMappingBytes<GPUReferenceIter<T, PExtras>>(ReserveSize));
+        }
+        m_FullOrbit.MutableResize(ReserveSize, 0);
+        m_FullOrbit.PushBack({});
+    } else if constexpr (CanStoreLossless) {
+        m_Lossless->Append(Lossless::Sample::Capture(T{}, T{}));
+    }
     m_UncompressedItersInOrbit = 1;
 
     if (Reuse == RefOrbitCalc::ReuseMode::SaveForReuse1 ||
@@ -918,7 +1024,10 @@ template <RefOrbitCalc::ReuseMode Reuse>
 void
 PerturbationResults<IterType, T, PExtras>::CompleteResults(std::unique_ptr<ThreadMemory> allocatorIfAny)
 {
-    m_FullOrbit.Trim();
+    if (m_Lossless)
+        m_Lossless->Seal();
+    else
+        m_FullOrbit.Trim();
 
     if constexpr (Reuse == RefOrbitCalc::ReuseMode::SaveForReuse1 ||
                   Reuse == RefOrbitCalc::ReuseMode::SaveForReuse2 ||
@@ -987,6 +1096,8 @@ template <typename IterType, class T, PerturbExtras PExtras>
 size_t
 PerturbationResults<IterType, T, PExtras>::GetCompressedOrUncompressedOrbitSize() const
 {
+    if (m_Lossless)
+        return m_Lossless->PhysicalCount();
 
     if constexpr (PExtras == PerturbExtras::SimpleCompression) {
         assert(m_FullOrbit.GetSize() <= m_UncompressedItersInOrbit);
@@ -1011,6 +1122,10 @@ template <typename IterType, class T, PerturbExtras PExtras>
 IterType
 PerturbationResults<IterType, T, PExtras>::GetCountOrbitEntries() const
 {
+    if (m_Lossless) {
+        assert(m_Lossless->Count() == m_UncompressedItersInOrbit);
+        return m_UncompressedItersInOrbit;
+    }
     if constexpr (PExtras == PerturbExtras::SimpleCompression ||
                   PExtras == PerturbExtras::MaxCompression) {
         assert(m_FullOrbit.GetSize() <= m_UncompressedItersInOrbit);
@@ -1029,8 +1144,15 @@ requires(PExtras == PerturbExtras::Disable || PExtras == PerturbExtras::Bad)
 
     static_assert(PExtras == PerturbExtras::Disable || PExtras == PerturbExtras::Bad, "!");
 
+    if constexpr (CanStoreLossless) {
+        if (m_Lossless) {
+            m_Lossless->Append(Lossless::Sample::Capture(result.x, result.y));
+            ++m_UncompressedItersInOrbit;
+            return;
+        }
+    }
     m_FullOrbit.PushBack(result);
-    m_UncompressedItersInOrbit++;
+    ++m_UncompressedItersInOrbit;
 }
 
 template <typename IterType, class T, PerturbExtras PExtras>
@@ -1041,29 +1163,8 @@ requires(PExtras == PerturbExtras::Disable || PExtras == PerturbExtras::Bad)
 {
     static_assert(PExtras == PerturbExtras::Disable || PExtras == PerturbExtras::Bad, "!");
 
-    if (count == 0)
-        return;
-
-    // If your container supports reserving, do it once.
-    // If not, delete this block.
-    if constexpr (requires {
-                      m_FullOrbit.Reserve(size_t{});
-                      m_FullOrbit.Size();
-                  }) {
-        m_FullOrbit.Reserve(m_FullOrbit.Size() + count);
-    }
-
-    // Best case: your container has an AppendRange(ptr, count).
-    if constexpr (requires { m_FullOrbit.AppendRange(iters, count); }) {
-        m_FullOrbit.AppendRange(iters, count);
-    } else {
-        // Fallback: still "bulk" from the callsite, and only increments the counter once.
-        for (size_t i = 0; i < count; ++i) {
-            m_FullOrbit.PushBack(iters[i]);
-        }
-    }
-
-    m_UncompressedItersInOrbit += count;
+    for (size_t i = 0; i < count; ++i)
+        AddUncompressedIteration(iters[i]);
 }
 
 template <typename IterType, class T, PerturbExtras PExtras>
@@ -1263,11 +1364,10 @@ PerturbationResults<IterType, T, PExtras>::GetUncompressedReuseEntries(size_t un
 template <typename IterType, class T, PerturbExtras PExtras>
 std::unique_ptr<PerturbationResults<IterType, T, PerturbExtras::SimpleCompression>>
 PerturbationResults<IterType, T, PExtras>::Compress(int32_t compressionErrorExpParam,
-                                                    size_t new_generation_number) const
+                                                    size_t newGenerationNumber) const
 requires(PExtras == PerturbExtras::Disable && !Introspection::IsTDblFlt<T>())
 {
 
-    constexpr bool DisableCompression = false;
     const auto Two = T{2.0f};
 
     // Note: the compression error used here is 10^compressionErrorExpParam.
@@ -1278,45 +1378,38 @@ requires(PExtras == PerturbExtras::Disable && !Introspection::IsTDblFlt<T>())
 
     auto compressed =
         std::make_unique<PerturbationResults<IterType, T, PerturbExtras::SimpleCompression>>(
-            GetRefOrbitOptions(), new_generation_number);
+            GetRefOrbitOptions(), newGenerationNumber);
     compressed->CopySettingsWithoutOrbit(*this);
     compressed->m_UncompressedItersInOrbit = GetCountOrbitEntries();
 
     assert(GetCountOrbitEntries() > 1);
 
-    if constexpr (DisableCompression) {
-        for (size_t i = 0; i < GetCountOrbitEntries(); i++) {
-            compressed->FullOrbit.PushBack({m_FullOrbit[i].x, m_FullOrbit[i].y, i});
+    RuntimeDecompressor reader{*this};
+    T zx{}, zy{};
+    for (size_t i = 0; i < GetCountOrbitEntries(); ++i) {
+        T x, y;
+        GetComplex(reader, i, x, y);
+        auto errX = zx - x;
+        auto errY = zy - y;
+
+        auto normZ = x * x + y * y;
+        HdrReduce(normZ);
+
+        auto err = (errX * errX + errY * errY) * CompressionError;
+        HdrReduce(err);
+
+        if (HdrCompareToBothPositiveReducedGE(err, normZ)) {
+            zx = x;
+            zy = y;
+
+            compressed->m_FullOrbit.PushBack({x, y, i});
         }
 
-        return compressed;
-    } else {
-        T zx{};
-        T zy{};
-
-        for (size_t i = 0; i < GetCountOrbitEntries(); i++) {
-            auto errX = zx - m_FullOrbit[i].x;
-            auto errY = zy - m_FullOrbit[i].y;
-
-            auto norm_z = m_FullOrbit[i].x * m_FullOrbit[i].x + m_FullOrbit[i].y * m_FullOrbit[i].y;
-            HdrReduce(norm_z);
-
-            auto err = (errX * errX + errY * errY) * CompressionError;
-            HdrReduce(err);
-
-            if (HdrCompareToBothPositiveReducedGE(err, norm_z)) {
-                zx = m_FullOrbit[i].x;
-                zy = m_FullOrbit[i].y;
-
-                compressed->m_FullOrbit.PushBack({m_FullOrbit[i].x, m_FullOrbit[i].y, i});
-            }
-
-            auto zx_old = zx;
-            zx = zx * zx - zy * zy + m_OrbitXLow;
-            HdrReduce(zx);
-            zy = Two * zx_old * zy + m_OrbitYLow;
-            HdrReduce(zy);
-        }
+        auto oldX = zx;
+        zx = zx * zx - zy * zy + m_OrbitXLow;
+        HdrReduce(zx);
+        zy = Two * oldX * zy + m_OrbitYLow;
+        HdrReduce(zy);
     }
 
     return compressed;
@@ -1368,13 +1461,77 @@ requires(PExtras == PerturbExtras::SimpleCompression && !Introspection::IsTDblFl
 template <typename IterType, class T, PerturbExtras PExtras>
 std::unique_ptr<PerturbationResults<IterType, T, PerturbExtras::SimpleCompression>>
 PerturbationResults<IterType, T, PExtras>::CompressMax(int32_t compressionErrorExpParam,
-                                                       size_t new_generation_number,
+                                                       size_t newGenerationNumber,
                                                        bool includeDummy) const
 requires(!Introspection::IsTDblFlt<T>())
 {
+    return CompressMaxAs<T>(compressionErrorExpParam, newGenerationNumber, includeDummy, nullptr);
+}
 
-    // Testing
-    static constexpr bool DisableCompression = false;
+namespace {
+
+template <typename IterType, class T>
+void
+WriteImaginaReferenceHeader(
+    std::ostream &out,
+    const PerturbationResults<IterType, T, PerturbExtras::SimpleCompression> &reference,
+    CompressToDisk format)
+{
+    const auto &x = reference.GetHiX();
+    const auto &y = reference.GetHiY();
+    const Imagina::HRReal precision{-static_cast<int64_t>(x.precisionInBits()), 2};
+    const Imagina::ReferenceTrivialContent content{
+        precision, {}, Imagina::HRReal{reference.GetMaxRadius()}};
+    out.write(reinterpret_cast<const char *>(&content), sizeof(content));
+
+    // Imagina counts the last orbit index, excluding the initial zero.
+    // Preserve its existing iteration-limit convention on both paths.
+    Imagina::LAReferenceTrivialContent laContent{{static_cast<double>(x), static_cast<double>(y)},
+                                                 reference.GetCountOrbitEntries() - 1,
+                                                 reference.GetMaxIterations() - 2,
+                                                 false,
+                                                 false,
+                                                 reference.GetPeriodMaybeZero() != 0,
+                                                 false,
+                                                 {},
+                                                 {}};
+    if (format == CompressToDisk::ExactImagina) {
+        // The CRC covers the native preview, including the alignment gap
+        // after its four bools. Do not hash indeterminate stack bytes.
+        constexpr size_t flagsEnd = offsetof(Imagina::LAReferenceTrivialContent, UseAT) + sizeof(bool);
+        constexpr size_t atStart = offsetof(Imagina::LAReferenceTrivialContent, AT);
+        static_assert(flagsEnd <= atStart);
+        auto *bytes = reinterpret_cast<std::byte *>(&laContent);
+        std::fill(bytes + flagsEnd, bytes + atStart, std::byte{});
+    }
+    out.write(reinterpret_cast<const char *>(&laContent), sizeof(laContent));
+}
+
+} // namespace
+
+template <typename IterType, class T, PerturbExtras PExtras>
+size_t
+PerturbationResults<IterType, T, PExtras>::WriteImaginaPreview(std::ostream &out,
+                                                               int32_t error,
+                                                               size_t generation,
+                                                               const std::wstring &scratch) const
+requires(CanStoreLossless)
+{
+    ImaginaPreviewScratch storage{scratch, GetCountOrbitEntries()};
+    const auto preview = CompressMaxAs<PreviewType>(error, generation, false, &storage);
+    WriteImaginaReferenceHeader(out, *preview, CompressToDisk::ExactImagina);
+    preview->WriteImaginaArrays(out, {storage.Rebases.GetData(), storage.Rebases.GetSize()});
+    return preview->GetCompressedOrbitSize();
+}
+
+template <typename IterType, class Source, PerturbExtras PExtras>
+template <class T>
+std::unique_ptr<PerturbationResults<IterType, T, PerturbExtras::SimpleCompression>>
+PerturbationResults<IterType, Source, PExtras>::CompressMaxAs(int32_t compressionErrorExpParam,
+                                                              size_t newGenerationNumber,
+                                                              bool includeDummy,
+                                                              ImaginaPreviewScratch *preview) const
+{
 
     // The idea behind MaxIntermediateOrbitCompressor<IterType, T, PExtras>::MaybeAddCompressedIteration
     // is to use "max compression" on the intermediate orbit to limit memory usage.
@@ -1392,38 +1549,55 @@ requires(!Introspection::IsTDblFlt<T>())
 
     // Here we take the square root of the provided compression error.
     // We're using Chebyshev norm instead of regular Euclidean as with simple compression.
-    m_CompressionErrorExp = compressionErrorExpParam;
-    auto compErr = std::sqrt(std::pow(10, m_CompressionErrorExp));
+    // The export setting belongs to the new waypoint stream. Writing a
+    // preview must leave the active reference's provenance unchanged.
+    auto compErr = std::sqrt(std::pow(10, compressionErrorExpParam));
     const auto CompressionError = static_cast<T>(compErr);
 
     auto compressed =
         std::make_unique<PerturbationResults<IterType, T, PerturbExtras::SimpleCompression>>(
-            GetRefOrbitOptions(), new_generation_number);
+            GetRefOrbitOptions(), newGenerationNumber);
     compressed->CopySettingsWithoutOrbit(*this);
+    compressed->m_CompressionErrorExp = compressionErrorExpParam;
     compressed->m_UncompressedItersInOrbit = GetCountOrbitEntries();
 
     assert(GetCountOrbitEntries() > 1);
 
-    if constexpr (DisableCompression) {
-        for (size_t i = 0; i < GetCompressedOrbitSize(); i++) {
-            compressed->FullOrbit.PushBack({m_FullOrbit[i].x, m_FullOrbit[i].y, i});
-        }
-
-        return compressed;
+    using Waypoint = GPUReferenceIter<T, PerturbExtras::SimpleCompression>;
+    if (preview) {
+        compressed->m_FullOrbit = {AddPointOptions::EnableWithoutSave,
+                                   preview->Name.c_str(),
+                                   InterchangeMappingBytes<Waypoint>(preview->Count)};
     }
+    const auto addWaypoint = [&](const Waypoint &waypoint) {
+        if (preview)
+            preview->Append(compressed->m_FullOrbit, waypoint);
+        else
+            compressed->m_FullOrbit.PushBack(waypoint);
+    };
+
+    // Keep both cursors in the source representation. Only the two values
+    // used by this predictor step are widened for Imagina's binary64 reader.
+    const auto readSample =
+        [this](RuntimeDecompressor<IterType, Source, PExtras> &reader, size_t index, T &x, T &y) {
+            Source sourceX{}, sourceY{};
+            this->GetComplex(reader, index, sourceX, sourceY);
+            x = static_cast<T>(sourceX);
+            y = static_cast<T>(sourceY);
+        };
 
     auto normZ = [](T x, T y) -> T {
-        // auto norm_z = x * x + y * y;
-        auto norm_z = HdrMaxReduced(HdrAbs(x), HdrAbs(y));
-        HdrReduce(norm_z);
-        return norm_z;
+        // auto sampleNorm = x * x + y * y;
+        auto sampleNorm = HdrMaxReduced(HdrAbs(x), HdrAbs(y));
+        HdrReduce(sampleNorm);
+        return sampleNorm;
     };
 
     auto normZTimesT = [](T x, T y, T t) -> T {
-        // auto norm_z = (x * x + y * y) * t;
-        auto norm_z = (HdrMaxReduced(HdrAbs(x), HdrAbs(y))) * t;
-        HdrReduce(norm_z);
-        return norm_z;
+        // auto sampleNorm = (x * x + y * y) * t;
+        auto sampleNorm = (HdrMaxReduced(HdrAbs(x), HdrAbs(y))) * t;
+        HdrReduce(sampleNorm);
+        return sampleNorm;
     };
 
     const auto threshold2 = CompressionError;
@@ -1432,12 +1606,12 @@ requires(!Introspection::IsTDblFlt<T>())
     T constant2{(T)0x1.000001p0};
     HdrReduce(constant2);
 
-    T zx{m_OrbitXLow};
-    T zy{m_OrbitYLow};
+    T zx{compressed->m_OrbitXLow};
+    T zy{compressed->m_OrbitYLow};
 
     // Having two of these is critical for perf unless we make the cache in each bigger.
-    RuntimeDecompressor<IterType, T, PExtras> PerThreadCompressionHelperI{*this};
-    RuntimeDecompressor<IterType, T, PExtras> PerThreadCompressionHelperJ{*this};
+    RuntimeDecompressor<IterType, Source, PExtras> PerThreadCompressionHelperI{*this};
+    RuntimeDecompressor<IterType, Source, PExtras> PerThreadCompressionHelperJ{*this};
 
     std::map<uint64_t, uint64_t> PathCounts;
 
@@ -1445,14 +1619,14 @@ requires(!Introspection::IsTDblFlt<T>())
     for (; i < GetCountOrbitEntries(); i++) {
 
         T outX, outY;
-        GetComplex(PerThreadCompressionHelperI, i, outX, outY);
-        const auto norm_z = normZ(outX, outY);
+        readSample(PerThreadCompressionHelperI, i, outX, outY);
+        const auto sampleNorm = normZ(outX, outY);
 
-        if (HdrCompareToBothPositiveReducedLT(norm_z, constant1)) {
+        if (HdrCompareToBothPositiveReducedLT(sampleNorm, constant1)) {
             zx = outX;
             zy = outY;
 
-            compressed->m_FullOrbit.PushBack({outX, outY, i, true});
+            addWaypoint({outX, outY, i, true});
 
             if constexpr (TrackPathsTaken) {
                 PathCounts[__LINE__]++;
@@ -1465,12 +1639,12 @@ requires(!Introspection::IsTDblFlt<T>())
                 PathCounts[__LINE__]++;
             }
 
-            if (HdrCompareToBothPositiveReducedGE(err, norm_z)) {
+            if (HdrCompareToBothPositiveReducedGE(err, sampleNorm)) {
                 // else if (std::norm(z - Z[i]) * Threshold2 > std::norm(Z[i]))
                 zx = outX;
                 zy = outY;
 
-                compressed->m_FullOrbit.PushBack({outX, outY, i, false});
+                addWaypoint({outX, outY, i, false});
 
                 if constexpr (TrackPathsTaken) {
                     PathCounts[__LINE__]++;
@@ -1479,10 +1653,10 @@ requires(!Introspection::IsTDblFlt<T>())
         }
 
         // z = z * z + c;
-        const auto zx_old = zx;
-        zx = zx * zx - zy * zy + m_OrbitXLow;
+        const auto oldX = zx;
+        zx = zx * zx - zy * zy + compressed->m_OrbitXLow;
         HdrReduce(zx);
-        zy = Two * zx_old * zy + m_OrbitYLow;
+        zy = Two * oldX * zy + compressed->m_OrbitYLow;
         HdrReduce(zy);
 
         if constexpr (TrackPathsTaken) {
@@ -1507,12 +1681,12 @@ requires(!Introspection::IsTDblFlt<T>())
 
     T outXi, outYi;
     T outXj, outYj;
-    GetComplex(PerThreadCompressionHelperI, 0, outXi, outYi);
+    readSample(PerThreadCompressionHelperI, 0, outXi, outYi);
 
-    const auto dzX_old = dzX;
+    const auto initialDeltaX = dzX;
     dzX = Two * outXi * dzX - Two * outYi * dzY + dzX * dzX - dzY * dzY;
     HdrReduce(dzX);
-    dzY = Two * outXi * dzY + Two * outYi * dzX_old + Two * dzX_old * dzY;
+    dzY = Two * outXi * dzY + Two * outYi * initialDeltaX + Two * initialDeltaX * dzY;
     HdrReduce(dzY);
 
     i++;
@@ -1525,8 +1699,8 @@ requires(!Introspection::IsTDblFlt<T>())
     }
 
     for (; i < GetCountOrbitEntries(); i++, j++) {
-        GetComplex(PerThreadCompressionHelperI, i, outXi, outYi);
-        GetComplex(PerThreadCompressionHelperJ, j, outXj, outYj);
+        readSample(PerThreadCompressionHelperI, i, outXi, outYi);
+        readSample(PerThreadCompressionHelperJ, j, outXj, outYj);
 
         if constexpr (TrackPathsTaken) {
             PathCounts[__LINE__]++;
@@ -1540,13 +1714,13 @@ requires(!Introspection::IsTDblFlt<T>())
             JIndexes.push_back(j);
         }
 
-        const auto norm_z_orig = normZ(zx, zy);
-        const auto norm_dz_orig = normZTimesT(dzX, dzY, constant2);
+        const auto originalNormZ = normZ(zx, zy);
+        const auto originalNormDelta = normZTimesT(dzX, dzY, constant2);
 
         const auto err = normZTimesT(zx - outXi, zy - outYi, threshold2);
 
         const bool condition1 = j >= PrevWayPointIteration;
-        const bool condition2 = HdrCompareToBothPositiveReducedGE(err, norm_z_orig);
+        const bool condition2 = HdrCompareToBothPositiveReducedGE(err, originalNormZ);
 
         if (condition1 || condition2) {
             PrevWayPointIteration = i;
@@ -1559,25 +1733,25 @@ requires(!Introspection::IsTDblFlt<T>())
                 PathCounts[__LINE__]++;
             }
 
-            const auto norm_z = normZ(zx, zy);
-            const auto norm_dz = normZ(dzX, dzY);
-            if (HdrCompareToBothPositiveReducedLT(norm_z, norm_dz) || (i - j) * 4 < i) {
+            const auto sampleNorm = normZ(zx, zy);
+            const auto deltaNorm = normZ(dzX, dzY);
+            if (HdrCompareToBothPositiveReducedLT(sampleNorm, deltaNorm) || (i - j) * 4 < i) {
                 dzX = zx;
                 dzY = zy;
                 j = 0;
-                compressed->m_FullOrbit.PushBack({dzX, dzY, i, true});
+                addWaypoint({dzX, dzY, i, true});
 
                 if constexpr (TrackPathsTaken) {
                     PathCounts[__LINE__]++;
                 }
             } else {
-                compressed->m_FullOrbit.PushBack({dzX, dzY, i, false});
+                addWaypoint({dzX, dzY, i, false});
 
                 if constexpr (TrackPathsTaken) {
                     PathCounts[__LINE__]++;
                 }
             }
-        } else if (HdrCompareToBothPositiveReducedLT(norm_z_orig, norm_dz_orig)) {
+        } else if (HdrCompareToBothPositiveReducedLT(originalNormZ, originalNormDelta)) {
             dzX = zx;
             dzY = zy;
             j = 0;
@@ -1586,21 +1760,15 @@ requires(!Introspection::IsTDblFlt<T>())
                 PathCounts[__LINE__]++;
             }
 
-            const auto rebaseSize = compressed->m_Rebases.size();
-            const auto fullOrbitSize = compressed->GetCompressedOrbitSize();
-            if (rebaseSize != 0 && compressed->m_Rebases[rebaseSize - 1] >
-                                       compressed->m_FullOrbit[fullOrbitSize - 1].u.f.CompressionIndex) {
-                compressed->m_Rebases[rebaseSize - 1] = i;
-
-                if constexpr (TrackPathsTaken) {
-                    PathCounts[__LINE__]++;
-                }
+            // Only the latest rebase since the preceding waypoint survives.
+            // The first loop always emits a waypoint before entering this loop.
+            const auto last = compressed->m_FullOrbit.Back().u.f.CompressionIndex;
+            if (!preview) {
+                compressed->AddUncompressedRebase(i, last);
+            } else if (preview->Rebases.GetSize() && preview->Rebases.Back() > last) {
+                preview->Rebases.Back() = i;
             } else {
-                compressed->m_Rebases.push_back(i);
-
-                if constexpr (TrackPathsTaken) {
-                    PathCounts[__LINE__]++;
-                }
+                preview->Append(preview->Rebases, i);
             }
         }
 
@@ -1622,24 +1790,24 @@ requires(!Introspection::IsTDblFlt<T>())
         // HdrReduce(dzY);
 
         // Reacquire index j because j changes above
-        GetComplex(PerThreadCompressionHelperJ, j, outXj, outYj);
+        readSample(PerThreadCompressionHelperJ, j, outXj, outYj);
 
-        // const auto dzX_old = dzX;
+        // const auto initialDeltaX = dzX;
         // dzX = Two * outXi * dzX - Two * outYi * dzY + dzX * dzX - dzY * dzY;
         // HdrReduce(dzX);
-        // dzY = Two * outXi * dzY + Two * outYi * dzX_old + Two * dzX_old * dzY;
+        // dzY = Two * outXi * dzY + Two * outYi * initialDeltaX + Two * initialDeltaX * dzY;
         // HdrReduce(dzY);
 
-        const auto dzX_old2 = dzX;
+        const auto previousDeltaX = dzX;
         dzX = Two * outXj * dzX - Two * outYj * dzY + dzX * dzX - dzY * dzY;
         HdrReduce(dzX);
-        dzY = Two * outXj * dzY + Two * outYj * dzX_old2 + Two * dzX_old2 * dzY;
+        dzY = Two * outXj * dzY + Two * outYj * previousDeltaX + Two * previousDeltaX * dzY;
         HdrReduce(dzY);
 
-        // auto zx_old = zx;
-        // zx = zx * zx - zy * zy + m_OrbitXLow;
+        // auto oldX = zx;
+        // zx = zx * zx - zy * zy + compressed->m_OrbitXLow;
         // HdrReduce(zx);
-        // zy = Two * zx_old * zy + m_OrbitYLow;
+        // zy = Two * oldX * zy + compressed->m_OrbitYLow;
         // HdrReduce(zy);
 
         if constexpr (TrackPathsTaken) {
@@ -1666,7 +1834,7 @@ requires(!Introspection::IsTDblFlt<T>())
         std::ofstream myfile;
 
         // Append the generation number to the filename
-        std::wstring filename = L"paths_taken_" + std::to_wstring(new_generation_number) + L".txt";
+        std::wstring filename = L"paths_taken_" + std::to_wstring(newGenerationNumber) + L".txt";
 
         myfile.open(FractalShark::Platform::ToFsPath(filename));
         for (const auto &[key, value] : PathCounts) {
@@ -2026,10 +2194,18 @@ InstantiateDecompressMax(float, PerturbExtras::MaxCompression, PerturbExtras::Di
     out << "m_UncompressedItersInOrbit: " << GetCountOrbitEntries() << std::endl;
     out << "m_AuthoritativePrecisionInBits: " << m_AuthoritativePrecisionInBits << std::endl;
 
-    // Write out all values in m_FullOrbit:
-    for (size_t i = 0; i < GetCompressedOrUncompressedOrbitSize(); i++) {
-        out << "m_FullOrbit[" << i << "].x: " << HdrToString<false>(m_FullOrbit[i].x) << std::endl;
-        out << "m_FullOrbit[" << i << "].y: " << HdrToString<false>(m_FullOrbit[i].y) << std::endl;
+    RuntimeDecompressor reader{*this};
+    const auto size = m_Lossless ? GetCountOrbitEntries() : m_FullOrbit.GetSize();
+    for (size_t i = 0; i < size; ++i) {
+        T x{}, y{};
+        if constexpr (CanStoreLossless) {
+            GetComplex(reader, i, x, y);
+        } else {
+            x = m_FullOrbit[i].x;
+            y = m_FullOrbit[i].y;
+        }
+        out << "m_FullOrbit[" << i << "].x: " << HdrToString<false>(x) << std::endl;
+        out << "m_FullOrbit[" << i << "].y: " << HdrToString<false>(y) << std::endl;
 
         if constexpr (PExtras == PerturbExtras::SimpleCompression) {
             out << "m_FullOrbit[" << i << "].CompressionIndex: " << m_FullOrbit[i].u.f.CompressionIndex
@@ -2065,36 +2241,19 @@ InstantiateDecompressMax(float, PerturbExtras::MaxCompression, PerturbExtras::Di
 
 template <typename IterType, class T, PerturbExtras PExtras>
 void
-PerturbationResults<IterType, T, PExtras>::SaveOrbitBin(std::ofstream &out) const
+PerturbationResults<IterType, T, PExtras>::SaveOrbitBin(std::ostream &out) const
 requires(PExtras == PerturbExtras::SimpleCompression && !Introspection::IsTDblFlt<T>())
 {
+    WriteImaginaReferenceHeader(out, *this, CompressToDisk::MaxCompressionImagina);
+    WriteImaginaArrays(out, m_Rebases);
+}
 
-    // This is basically how Imagina stores it so we'll just match it.  TODO Why *16?
-    // Are we just counting bits differently or something?  We don't have pow2 either
-    // Imagina::HRReal prec{ pow2(-double(m_OrbitX.precisionInBits())) * 16.0_hr };
-    Imagina::HRReal prec{-static_cast<int64_t>(this->m_OrbitX.precisionInBits()), 2};
-    Imagina::HRReal maxRadius{m_MaxRadius};
-    Imagina::ReferenceTrivialContent content = {prec, {}, maxRadius};
-
-    out.write(reinterpret_cast<const char *>(&content), sizeof(content));
-
-    // Note: m_FullOrbit.size() is the number of iterations in the compressed orbit.
-    // Instead, we need to write out the number of iterations in the
-    // decompressed orbit, which is m_UncompressedItersInOrbit.
-    std::complex<double> refc{static_cast<double>(this->m_OrbitX), static_cast<double>(this->m_OrbitY)};
-    Imagina::LAReferenceTrivialContent laContent{
-        refc,
-        m_UncompressedItersInOrbit - 1, // TODO -1?
-        GetMaxIterations() - 2,         // TODO -2
-        {},                             // DoublePrecisionPT
-        {},                             // DirectEvaluate
-        m_PeriodMaybeZero != 0,
-        {}, // UseAT
-        {}, // AT
-        {}  // LAStageCount
-    };
-
-    out.write(reinterpret_cast<const char *>(&laContent), sizeof(laContent));
+template <typename IterType, class T, PerturbExtras PExtras>
+void
+PerturbationResults<IterType, T, PExtras>::WriteImaginaArrays(
+    std::ostream &out, std::span<const IterTypeFull> rebases) const
+requires(PExtras == PerturbExtras::SimpleCompression && !Introspection::IsTDblFlt<T>())
+{
 
     size_t orbitSize = GetCompressedOrbitSize();
     out.write(reinterpret_cast<const char *>(&orbitSize), sizeof(orbitSize));
@@ -2139,14 +2298,20 @@ requires(PExtras == PerturbExtras::SimpleCompression && !Introspection::IsTDblFl
     }
 
     // Save rebases
-    size_t rebaseSize = m_Rebases.size();
+    const size_t rebaseSize = rebases.size();
     out.write(reinterpret_cast<const char *>(&rebaseSize), sizeof(rebaseSize));
-    out.write(reinterpret_cast<const char *>(m_Rebases.data()), rebaseSize * sizeof(IterTypeFull));
+    constexpr size_t recordsPerWrite = (1u << 20) / sizeof(IterTypeFull);
+    while (out && !rebases.empty()) {
+        const auto chunk = rebases.first(std::min(recordsPerWrite, rebases.size()));
+        out.write(reinterpret_cast<const char *>(chunk.data()),
+                  static_cast<std::streamsize>(chunk.size_bytes()));
+        rebases = rebases.subspan(chunk.size());
+    }
 }
 
 template <typename IterType, class T, PerturbExtras PExtras>
 void
-PerturbationResults<IterType, T, PExtras>::SaveOrbitLocation(std::ofstream &file) const
+PerturbationResults<IterType, T, PExtras>::SaveOrbitLocation(std::ostream &file) const
 {
     this->m_OrbitX.SaveToStream(file);
     file.flush();
@@ -2295,7 +2460,8 @@ requires(!Introspection::IsTDblFlt<T>())
         throw FractalSharkSeriousException("Error diffing orbits: failed to open output file");
     }
 
-    if (m_FullOrbit.GetSize() != other.m_FullOrbit.GetSize()) {
+    const size_t count = CanStoreLossless ? GetCountOrbitEntries() : m_FullOrbit.GetSize();
+    if (count != (CanStoreLossless ? other.GetCountOrbitEntries() : other.m_FullOrbit.GetSize())) {
         FractalShark::Log::LogLine(__FILE__, __LINE__) << L"Orbit sizes are different.";
         return;
     }
@@ -2307,15 +2473,26 @@ requires(!Introspection::IsTDblFlt<T>())
 
     out << "Bound: " << strBound << std::endl;
 
-    for (size_t i = 0; i < m_FullOrbit.GetSize(); i++) {
-        T diffX = m_FullOrbit[i].x - other.m_FullOrbit[i].x;
+    RuntimeDecompressor left{*this}, right{other};
+    for (size_t i = 0; i < count; ++i) {
+        T lx, ly, rx, ry;
+        if constexpr (CanStoreLossless) {
+            GetComplex(left, i, lx, ly);
+            other.GetComplex(right, i, rx, ry);
+        } else {
+            lx = m_FullOrbit[i].x;
+            ly = m_FullOrbit[i].y;
+            rx = other.m_FullOrbit[i].x;
+            ry = other.m_FullOrbit[i].y;
+        }
+        T diffX = lx - rx;
         diffX = HdrAbs(diffX);
         HdrReduce(diffX);
 
         // TODO: we're relying on implicit conversion of HDROrder::Left/Right
         // Try T-->auto and watch it not compile.  This order left/right thing
         // could probably be improved.
-        T diffY = m_FullOrbit[i].y - other.m_FullOrbit[i].y;
+        T diffY = ly - ry;
         diffY = HdrAbs(diffY);
         HdrReduce(diffY);
 
@@ -2376,7 +2553,8 @@ requires Introspection::TestPExtras<PExtras>::value
     assert(m_LaReference == nullptr);
     assert(m_FullOrbit.GetCapacity() == 0);
 
-    m_FullOrbit = {GetRefOrbitOptions(), GenFilename(GrowableVectorTypes::GPUReferenceIter).c_str()};
+    if (!m_Lossless)
+        m_FullOrbit = {GetRefOrbitOptions(), GenFilename(GrowableVectorTypes::GPUReferenceIter).c_str()};
 
     const auto laInfoFilename = GenFilename(GrowableVectorTypes::LAInfoDeep);
     const auto laStageFilename = GenFilename(GrowableVectorTypes::LAStageInfo);

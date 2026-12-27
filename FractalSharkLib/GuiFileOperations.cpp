@@ -2,6 +2,7 @@
 
 #include "GuiFileOperations.h"
 
+#include "ConsoleLog.h"
 #include "Exceptions.h"
 #include "Fractal.h"
 #include "RecommendedSettings.h"
@@ -164,10 +165,13 @@ LoadReferenceOrbit(Fractal &fractal,
                            [compression, settings, filename = std::move(filename)](Fractal &f) {
                                RecommendedSettings recommended{};
                                f.LoadRefOrbit(&recommended, compression, settings, filename);
-                               if (recommended.GetRenderAlgorithm() == RenderAlgorithmEnum::AUTO &&
-                                   !f.SetRenderAlgorithm(recommended.GetRenderAlgorithm())) {
-                                   throw FractalSharkSeriousException(
-                                       "Failed to restore the reference-orbit render algorithm");
+                               if (recommended.GetRenderAlgorithm() == RenderAlgorithmEnum::AUTO) {
+                                   if (!f.SetRenderAlgorithm(recommended.GetRenderAlgorithm()))
+                                       throw FractalSharkSeriousException(
+                                           "Failed to restore the reference-orbit render algorithm");
+                                   FractalShark::Log::LogLine(__FILE__, __LINE__)
+                                       << "[Imagina] Restored Auto. The next frame uses "
+                                       << f.GetRenderAlgorithmName() << ".";
                                }
                            });
 }

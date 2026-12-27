@@ -998,7 +998,15 @@ Configure(Fractal &fractal, const RenderCase &test, size_t view)
     fractal.SetIterationPrecision(test.Step);
     fractal.SetCompressionErrorExp(Fractal::CompressionError::Low, test.Compression);
     fractal.SetResultsAutosave(test.Storage);
-    fractal.GetLAParameters().SetDefaults(test.LA);
+    auto &settings = fractal.GetLAParameters();
+    settings = LAParameters{};
+    if (test.LA == decltype(test.LA)::Relaxed)
+        settings.SetAcceptance(LAParameters::Acceptance::Relaxed);
+    if (test.LA == decltype(test.LA)::AdjustedDetector) {
+        // Keep the original pixel oracle for the manual +3 detector adjustment.
+        settings.AdjustStage0PeriodDetectionThreshold2Exponent(3);
+        settings.AdjustPeriodDetectionThreshold2Exponent(3);
+    }
     fractal.GetLAParameters().SetThreading(test.Threading);
     fractal.SetPerturbationAlg(test.Reference);
     if (IsCustomFormula(test.Algorithm.Algorithm))

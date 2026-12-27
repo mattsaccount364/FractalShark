@@ -75,7 +75,20 @@ TEST(MenuPolicy_CatalogCoverage)
         if (!fixed.contains(entry.id))
             shortcuts.insert(entry.id);
     }
-    ASSERT_EQ(fixed.size(), size_t{235});
+    ASSERT_EQ(fixed.size(), size_t{245});
+    ASSERT_TRUE(fixed.contains(FractalCommand::SaveRefOrbitImagExact));
+    ASSERT_TRUE(EffectOf(FractalCommand::SaveRefOrbitImagExact) == CommandEffect::Plain);
+    // A shortcut entry alone does not make a choice available in the
+    // shared Windows/Linux menu. All six storage choices are deferred.
+    for (auto choice : {FractalCommand::OrbitRaw,
+                        FractalCommand::OrbitLossless,
+                        FractalCommand::OrbitLosslessBitmap,
+                        FractalCommand::OrbitLosslessFixed,
+                        FractalCommand::LaDense,
+                        FractalCommand::LaDeduplicated}) {
+        ASSERT_TRUE(fixed.contains(choice));
+        ASSERT_TRUE(EffectOf(choice) == CommandEffect::Deferred);
+    }
     ASSERT_TRUE(fixed.contains(FractalCommand::About));
     ASSERT_TRUE(EffectOf(FractalCommand::About) == CommandEffect::Plain);
     ASSERT_EQ(IdmFromCommand(FractalCommand::About), uint32_t{IDM_ABOUT});
@@ -296,6 +309,8 @@ TEST(MenuState_OrbitAndNewtonChoices)
         const auto *entry = FindMenuNode(orbitMenu->kids, FractalShark::IdmFromCommand(option.Command));
         ASSERT_TRUE(entry &&
                     entry->text == FractalShark::RefOrbitBackendPolicy::MenuLabel(option.Value));
+        ASSERT_TRUE(entry->checkKind == CheckKind::Radio);
+        ASSERT_TRUE(entry->radioGroup == RadioGroup::PerturbationMode);
     }
     const auto pixelAlgorithm = state.GetRadioSelection(FractalShark::RadioGroup::RenderAlgorithm);
     for (const auto &[mode, command] :
@@ -313,6 +328,90 @@ TEST(MenuState_OrbitAndNewtonChoices)
     fractal.SetPerturbationAlg(RefOrbitCalc::PerturbationAlg::Auto);
     ASSERT_EQ(reference(), static_cast<uint32_t>(IDM_PERTURBATION_AUTO));
     ASSERT_EQ(nr(), static_cast<uint32_t>(IDM_NR_INNERLOOP_AUTO));
+}
+
+TEST(MenuState_SharedRadioGroupsAndFileCommands)
+{
+#include "MenuTreeDef.h"
+    Fractal fractal{32, 32, nullptr, false, UINT64_MAX, true, GpuMode::Disabled};
+    const MenuState state{fractal};
+    std::set<RadioGroup> groups, selected;
+    const auto visit = [&](const auto &self, std::span<const Node> items) -> void {
+        bool hasToggle = false;
+        bool hasRadio = false;
+        for (const auto &node : items) {
+            if (node.kind == Kind::Popup)
+                self(self, node.kids);
+            if (node.checkKind == CheckKind::Toggle)
+                hasToggle = true;
+            if (node.checkKind != CheckKind::Radio)
+                continue;
+            hasRadio = true;
+            ASSERT_TRUE(node.radioGroup != RadioGroup::None && node.id);
+            groups.insert(node.radioGroup);
+            if (IsMenuItemChecked(node, state))
+                ASSERT_TRUE(selected.insert(node.radioGroup).second);
+        }
+        // Native radio menus own their check gutter. A toggle must still
+        // have a native check, so keep it in a separate menu.
+        ASSERT_FALSE(hasToggle && hasRadio);
+    };
+    visit(visit, menu);
+    ASSERT_EQ(groups.size(), size_t{15});
+    ASSERT_TRUE(groups == selected);
+    const auto root = std::span<const Node>{menu};
+    bool found = false;
+    for (size_t i = 1; i < root.size(); ++i) {
+        if (root[i].text != L"LA Parameters")
+            continue;
+        ASSERT_TRUE(root[i - 1].text == L"Choose Render Algorithm");
+        ASSERT_TRUE(FindMenuNode(root[i].kids, IdmFromCommand(FractalCommand::LaCompact)));
+        ASSERT_TRUE(FindMenuNode(root[i].kids, IdmFromCommand(FractalCommand::LaDeduplicated)));
+        found = true;
+    }
+    ASSERT_TRUE(found);
+    const auto *saved = FindMenuNode(root, IDM_LOAD_REFORBIT_IMAG_MAX_SAVED);
+    const auto *current = FindMenuNode(root, IDM_LOAD_REFORBIT_IMAG_MAX);
+    ASSERT_TRUE(saved && current && saved->text == L"Load Imagina (saved precision)...");
+    ASSERT_TRUE(current->text == L"Load Imagina (current renderer)...");
+    ASSERT_TRUE(saved + 1 == current);
+}
+
+TEST(MenuState_ExactStorageAndIndependentLAControls)
+{
+    Fractal fractal{32, 32, nullptr, false, UINT64_MAX, true, GpuMode::Disabled};
+    FractalShark::MenuState state{fractal};
+    const auto selected = [&](RadioGroup group, FractalCommand command) {
+        ASSERT_EQ(state.GetRadioSelection(group), IdmFromCommand(command));
+        ASSERT_TRUE(EffectOf(command) == CommandEffect::Deferred);
+    };
+    selected(RadioGroup::LaStorage, FractalCommand::LaDense);
+    selected(RadioGroup::OrbitStorage, FractalCommand::OrbitRaw);
+    selected(RadioGroup::LaGrouping, FractalCommand::LaDefault);
+    selected(RadioGroup::LaAcceptance, FractalCommand::LaStandard);
+    fractal.SetLosslessOrbit(true);
+    ASSERT_TRUE(fractal.SetRenderAlgorithm(
+        GetRenderAlgorithmTupleEntry(RenderAlgorithmEnum::Cpu64PerturbedBLAV2HDR)));
+    ASSERT_TRUE(fractal.UsesLosslessOrbit());
+    fractal.GetLAParameters().SetGrouping(LAParameters::Grouping::Compact);
+    fractal.GetLAParameters().SetAcceptance(LAParameters::Acceptance::Relaxed);
+    selected(RadioGroup::OrbitStorage, FractalCommand::OrbitLossless);
+    selected(RadioGroup::LaGrouping, FractalCommand::LaCompact);
+    selected(RadioGroup::LaAcceptance, FractalCommand::LaRelaxed);
+    fractal.GetLAParameters().SetStorage(LAParameters::Storage::Deduplicated);
+    fractal.SetLosslessOptions({Lossless::Predictor::FmaBitmap});
+    selected(RadioGroup::OrbitStorage, FractalCommand::OrbitLosslessBitmap);
+    selected(RadioGroup::LaStorage, FractalCommand::LaDeduplicated);
+    fractal.SetLosslessOptions({Lossless::Predictor::Fixed});
+    selected(RadioGroup::OrbitStorage, FractalCommand::OrbitLosslessFixed);
+    ASSERT_TRUE(fractal.UsesLosslessOrbit());
+    ASSERT_TRUE(fractal.SetRenderAlgorithm(
+        GetRenderAlgorithmTupleEntry(RenderAlgorithmEnum::Cpu64PerturbedRCBLAV2HDR)));
+    ASSERT_FALSE(fractal.UsesLosslessOrbit());
+    selected(RadioGroup::LaStorage, FractalCommand::LaDeduplicated);
+    selected(RadioGroup::OrbitStorage, FractalCommand::OrbitLosslessFixed);
+    fractal.GetLAParameters().AdjustLAThresholdCScaleExponent(-1);
+    ASSERT_EQ(state.GetRadioSelection(RadioGroup::LaAcceptance), 0u);
 }
 
 TEST(MenuState_RadioGroupsFollowFractalState)

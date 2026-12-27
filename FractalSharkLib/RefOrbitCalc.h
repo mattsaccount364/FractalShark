@@ -9,6 +9,7 @@ struct OrbitProgressSink;
 #include "HDRFloat.h"
 #include "RefOrbitBackendPolicy.h"
 #include "RefOrbitPrecisionStats.h"
+#include "RefOrbitUpload.h"
 #include "RenderOverlaySnapshot.h"
 #include "Vectors.h"
 #include <array>
@@ -45,7 +46,13 @@ class RefOrbitMT9DiagnosticObserver;
 
 namespace FractalShark {
 
+namespace Tests {
+class LosslessTraceAccess;
+}
+
 class RefOrbitCalc {
+    friend class Tests::LosslessTraceAccess;
+
 public:
     using AwesomeVariant = std::variant<
         const PerturbationResults<uint32_t, double, PerturbExtras::Disable> *,
@@ -242,6 +249,14 @@ public:
     template <typename IterType, class T, PerturbExtras PExtras>
     const PerturbationResults<IterType, T, PExtras> *GetEltConst(size_t i) const;
 
+    // Called under the calculator lock after all ordinary eligibility
+    // checks. A user-selected file takes precedence over cached copies.
+    bool
+    IsPreferredImport(size_t generation, size_t source) const
+    {
+        return m_PreferredImport && (m_PreferredImport == generation || m_PreferredImport == source);
+    }
+
     void SetOptions(AddPointOptions options);
     AddPointOptions GetOptions() const;
 
@@ -294,6 +309,7 @@ public:
     void SaveAllOrbits();
     void LoadAllOrbits();
 
+    void RecordUpload(RefOrbitUpload upload);
     void GetSomeDetails(RefOrbitDetails &details) const;
     void SaveOrbit(CompressToDisk compression, std::wstring filename) const;
     void DiffOrbit(CompressToDisk compression,
@@ -490,6 +506,7 @@ private:
     mutable size_t m_GenerationNumber;
     // A new materialization (LA or 2x32) can still use a cached source orbit.
     mutable size_t m_GenerationBeforeLookup{};
+    size_t m_PreferredImport{};
 
     size_t m_NumCpuCores;
     bool m_HyperthreadingEnabled;
@@ -504,6 +521,7 @@ private:
     // (GetUsefulPerturbationResultsMutable, GetUsefulPerturbationResultsConst,
     // PushbackResults) are always called within a locked scope.
     mutable std::mutex m_PerturbationMutex;
+    RefOrbitUpload m_LastUpload{};
     // Written under the cache lock on the render queue, also read by the GUI dialog.
     std::atomic<uint64_t> m_ReferencePrecisionOverride{};
 

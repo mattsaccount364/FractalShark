@@ -22,10 +22,10 @@ FractalShark is a C++23/CUDA Mandelbrot renderer. Keep changes in the owning sub
 Common commands:
 
 - Windows build: `C:\Progra~1\PowerShell\7\pwsh.exe -NoProfile -ExecutionPolicy Bypass -File .\tools\build_windows.ps1 -Configuration Debug`.
-- `Debug\FractalSharkTest.exe`: main Windows CPU tests.
+- `Release\FractalSharkTest.exe`: main Windows CPU tests.
 - `./build_linux.sh`: preferred Linux build; configures and builds Debug and Release with `--parallel`.
 - `cmake --build build-debug --parallel`: incremental Linux Debug build. Use `build-release` for Release.
-- `./build-debug/FractalSharkTest/FractalSharkTest`: portable Linux tests.
+- `./build-release/FractalSharkTest/FractalSharkTest`: portable Linux tests.
 - `lake build` from `FractalSharkLean/`: Lean library and proof checks.
 
 Windows development targets Visual Studio 2026, CUDA Toolkit, MPIR, and bundled YASM tooling. Use
@@ -153,7 +153,12 @@ macros. Register new test files in both CMake and Visual Studio project files wh
 cover the project. `HpSharkFloatTest` requires real CUDA hardware and is not expected to run on hosted
 CI.
 
-Allow at least 30 minutes before timing out a full `FractalSharkTest`, especially for Windows Debug or
+Debug builds are allowed. Run unit tests in Release by default on both Windows and Linux.
+Do not run Debug unit tests, including filtered tests, without explicit user authorization.
+A request for a Debug build alone does not authorize Debug tests. When explicitly requested,
+allow at least 8 hours for the combined Debug build and unit tests.
+
+Allow at least 30 minutes before timing out a full Release `FractalSharkTest`, especially during
 parallel host validation. If a test times out, terminate it explicitly before retrying.
 
 `FractalSharkTest` owns render regression tests. GPU cases require `--use-gpu`. Render fixtures must

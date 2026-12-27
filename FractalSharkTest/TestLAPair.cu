@@ -588,11 +588,7 @@ public:
         const auto start = std::chrono::steady_clock::now();
         ASSERT_EQ(cudaEventRecord(m_Begin.Handle, stream), cudaSuccess);
         if (c.Traversal == 2) {
-            mandel_1xHDR_float_perturb_lav2<unsigned,
-                                            PairNumber,
-                                            PairMantissa,
-                                            LAv2Mode::Full,
-                                            PerturbExtras::Disable>
+            mandel_1xHDR_float_perturb_lav2<unsigned, PairNumber, PairMantissa, LAv2Mode::Full>
                 <<<m_Grid, m_Block, 0, stream>>>(m_Device.Data,
                                                  AntialiasedColors{},
                                                  *m_Orbit,
@@ -1423,7 +1419,7 @@ MeasureVersions(const Panel<T, M> &p,
     VersionStore<T, M> versions{source, converted, producer.Handle, queue};
     const auto run = [&](bool old, const Samples &samples, const TableType &table) {
         if (old) {
-            mandel_1xHDR_float_perturb_lav2<unsigned, T, M, LAv2Mode::Full, PerturbExtras::Disable>
+            mandel_1xHDR_float_perturb_lav2<unsigned, T, M, LAv2Mode::Full>
                 <<<grid, block, 0, queue>>>(device.Data,
                                             AntialiasedColors{},
                                             samples,

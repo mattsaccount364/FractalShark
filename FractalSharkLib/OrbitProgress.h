@@ -75,19 +75,74 @@ public:
           bool terminal,
           std::chrono::steady_clock::time_point now)
     {
+        Update(prefix.size(),
+               backend,
+               activeLimbs,
+               completed,
+               limit,
+               terminal,
+               now,
+               [&](OrbitDensity &density, size_t start) {
+                   return density.AddSamples(prefix.subspan(start));
+               });
+    }
+
+    template <class Results>
+    void
+    BatchOrbit(const Results &results,
+               OrbitProgressBackend backend,
+               uint32_t activeLimbs,
+               uint64_t completed,
+               uint64_t limit,
+               bool terminal,
+               std::chrono::steady_clock::time_point now)
+    {
+        if (const auto *encoded = results.GetLossless()) {
+            Update(encoded->Count(),
+                   backend,
+                   activeLimbs,
+                   completed,
+                   limit,
+                   terminal,
+                   now,
+                   [&](OrbitDensity &density, size_t start) {
+                       return density.AddLossless(*encoded, start);
+                   });
+        } else {
+            Batch(std::span{results.GetOrbitData(), results.GetCompressedOrUncompressedOrbitSize()},
+                  backend,
+                  activeLimbs,
+                  completed,
+                  limit,
+                  terminal,
+                  now);
+        }
+    }
+
+private:
+    template <class Consume>
+    void
+    Update(size_t size,
+           OrbitProgressBackend backend,
+           uint32_t activeLimbs,
+           uint64_t completed,
+           uint64_t limit,
+           bool terminal,
+           std::chrono::steady_clock::time_point now,
+           Consume consume)
+    {
         if (!m_Sink.Width || !m_Sink.Height ||
             m_Sink.Width > SIZE_MAX / sizeof(Color16) / m_Sink.Height || now < m_NextUpdate ||
-            completed <= m_Completed || prefix.empty() || prefix.size() < m_Consumed ||
-            (terminal && !m_Density) || !m_Sink.Current())
+            completed <= m_Completed || !size || size < m_Consumed || (terminal && !m_Density) ||
+            !m_Sink.Current())
             return;
         if (!m_Density)
             Initialize();
-        const auto incoming = prefix.subspan(m_Consumed);
         // Simple compression may advance many logical iterations without
         // storing a new absolute waypoint. Update the count without adding
         // another hit or inventing an endpoint for that interval.
-        const auto endpoint = m_Density->AddSamples(incoming);
-        m_Consumed = prefix.size();
+        const auto endpoint = consume(*m_Density, m_Consumed);
+        m_Consumed = size;
         m_Completed = completed;
         m_NextUpdate = now + Interval;
         if (m_Sink.Current()) {
@@ -98,7 +153,6 @@ public:
         }
     }
 
-private:
     void Initialize();
     const OrbitProgressSink &m_Sink;
     std::chrono::steady_clock::time_point m_NextUpdate;

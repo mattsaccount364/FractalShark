@@ -1,6 +1,8 @@
 add_executable(FractalSharkTest)
 if(WIN32)
-    target_sources(FractalSharkTest PRIVATE ../FractalSharkWin32/NativeTests.cpp)
+    target_sources(FractalSharkTest PRIVATE ../FractalSharkWin32/NativeTests.cpp
+                                           ../FractalSharkWin32/DynamicPopupMenu.cpp)
+    target_link_libraries(FractalSharkTest PRIVATE user32 gdi32)
 else()
     target_sources(FractalSharkTest PRIVATE ../FractalSharkLinux/NativeTests.cpp)
 endif()
@@ -9,6 +11,7 @@ target_sources(FractalSharkTest PRIVATE
     main.cpp
     ../FractalSharkCli/MoviePath.cpp
     ../FractalSharkCli/ViewInput.cpp
+    ../FractalSharkCli/CliArguments.cpp
     GpuTestRuntime.cpp
     RenderTestSupport.cpp
     RenderTestCatalog.cpp
@@ -21,6 +24,8 @@ target_sources(FractalSharkTest PRIVATE
     TestLAEvaluation.cpp
     TestCpuRenderProof.cpp
     QuadraticStudy.h
+    LosslessTrace.h
+    LosslessTraceRunner.h
     TestLAConstruction.cpp
     TestLAAccuracy.cpp
     TestLAStorage.cpp
@@ -32,6 +37,7 @@ target_sources(FractalSharkTest PRIVATE
     TestHDRFloatComplex.cpp
     TestHighPrecisionStrings.cpp
     TestLAParameters.cpp
+    TestLosslessOrbit.cpp
     MenuStateTest.cpp
     TestMpirOrbitEval.cpp
     TestRefOrbitKaratsuba.cpp
@@ -87,6 +93,8 @@ add_executable(FractalSharkCudaTest
     main.cpp
     GpuTestRuntime.cpp
     QuadraticStudy.h
+    LosslessTrace.h
+    LosslessTraceRunner.h
     TestLAUpload.cu
     TestLAPair.cu
     LAWideStudy.cpp

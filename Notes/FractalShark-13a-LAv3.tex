@@ -415,8 +415,10 @@ Switching from LA~v2 to LA~v3 can be much cheaper than generating
 a new high-precision orbit. A host cache lookup first checks whether
 a reference has suitable geometry, coverage, precision and storage.
 A separate test compares the attached hierarchy's version, effective
-parameters and small-exponent AT policy with the request. A suitable
-orbit can survive a table miss. The host constructs the replacement
+parameters and small-exponent AT policy with the request. The storage key distinguishes
+dense and deduplicated LA rows. The orbit key distinguishes the
+three exact predictors in \cref{sec:lossless-runtime} and the raw
+and RC representations. A suitable orbit can survive a table miss. The host constructs the replacement
 before detaching the previous table and keeps at most one hierarchy
 attached to a retained orbit. An earlier saved snapshot keeps its
 original fields.
@@ -518,6 +520,20 @@ the available implementations. Both GPU versions support plain and
 HDR binary32, binary64 and \(2\times32\), with 32- or 64-bit
 iteration counts and optional reference compression. The arithmetic
 format and the counter width control different quantities.
+A non-RC renderer can use any of the three lossless orbit modes.
+In particular, the paired lossless path builds the hierarchy from
+the binary64 source and converts its physical rows during upload.
+The shared \emph{LA step size} control sets the synthetic span
+divisor in \eqref{eq:la-synthetic-span}. Fine, Medium, and Compact
+select $2$, $4$, and $8$. The default selects Fine for exact
+references and Compact for simple waypoint references. LA~v3
+retains the detection adjustments in \cref{tab:la-v3-settings},
+so the same divisor can produce different stage boundaries in
+the two renderers.
+The independent row storage choice in \cref{subsec:la-row-sharing}
+applies to both versions. The trial endpoint and fallback still
+refer to logical indices, so row sharing preserves the accepted
+steps and any subsequent scalar work.
 
 \begin{table}[!htbp]
 \centering
@@ -535,8 +551,9 @@ Property & LA~v2 & LA~v3 \\
 \hline
 Row model & Nonlinear preparation and two input tests
  & Same formula and tests \\
-Grouping & Configured detection exponents
+Boundary detection & Configured detection exponents
  & Method~1 shifts of \(+4,-2\) \\
+Synthetic spans & Shared step-size divisor & Shared step-size divisor \\
 Transform & Optional first-row AT
  & Optional AT with guarded refinement and cycle skipping \\
 Evaluation & CPU and GPU full paths, plus separate GPU phases

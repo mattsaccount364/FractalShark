@@ -7,6 +7,7 @@
 #define GPGPU_RENDER_GPU_HPP
 
 #include "GPU_Types.h"
+#include "RefOrbitUpload.h"
 namespace FractalShark {
 
 template <typename I, class T, PerturbExtras Extras> class BLAS;
@@ -36,6 +37,13 @@ uint32_t GeneratePaletteGpu(PaletteSource source, Color16 *destination, cudaStre
 
 class GPURenderer {
 public:
+    // Called by the owning render worker immediately after initialization.
+    RefOrbitUpload
+    GetReferenceUpload() const
+    {
+        return m_ReferenceUpload;
+    }
+
     GPURenderer();
     ~GPURenderer();
 
@@ -132,6 +140,12 @@ public:
                                size_t GenerationNumber2,
                                const GPUPerturbResults<IterType, T2, PExtras> *Perturb2,
                                const LAReference<IterType, T1, SubType, PExtras> *LaReferenceHost);
+
+    template <class I, class Target, class TargetSub, class Source, class SourceSub>
+    uint32_t InitializeLossless(size_t generation,
+                                const Lossless::View &view,
+                                I period,
+                                const LAReference<I, Source, SourceSub, PerturbExtras::Disable> *table);
 
     template <typename IterType> void ClearMemory();
 
@@ -274,6 +288,7 @@ private:
     PerturbResultsCollection m_PerturbResults;
     bool m_CustomUpload{};
     size_t m_UploadCounterBytes{};
+    RefOrbitUpload m_ReferenceUpload{};
 };
 
 } // namespace FractalShark

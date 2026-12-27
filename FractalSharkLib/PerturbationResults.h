@@ -6,16 +6,20 @@
 #include "GPU_Types.h"
 #include "HighPrecision.h"
 #include "Introspection.h"
+#include "LosslessOrbitBuilder.h"
 #include "PerturbationResultsHelpers.h"
 #include "RefOrbitCalc.h"
 #include "ScopedMpir.h"
 #include "Vectors.h"
 
 #include <array>
+#include <span>
 #include <type_traits>
 #include <vector>
 
 namespace FractalShark {
+
+struct ImaginaPreviewScratch;
 
 template <typename Type, PerturbExtras PExtras> class GPUReferenceIter;
 
@@ -32,7 +36,7 @@ template <typename IterType, class T, PerturbExtras PExtras> class MaxIntermedia
 class PerturbationResultsBase {
 public:
     // One format covers the native orbit and both LA tables for all sample types.
-    static constexpr const char *Version = "0.55";
+    static constexpr const char *Version = "0.58";
 
     const HighPrecision &GetHiX() const;
     const HighPrecision &GetHiY() const;
@@ -156,8 +160,8 @@ public:
                                  const PerturbationResults<IterType, Other, PExtrasOther> &other)
     requires Introspection::TestPExtras<PExtras>::value;
 
-    template <PerturbExtras OtherBad>
-    void CopySettingsWithoutOrbit(const PerturbationResults<IterType, T, OtherBad> &other);
+    template <typename OtherT, PerturbExtras OtherBad>
+    void CopySettingsWithoutOrbit(const PerturbationResults<IterType, OtherT, OtherBad> &other);
 
     void WriteMetadata() const
     requires(PExtras != PerturbExtras::MaxCompression);
@@ -175,32 +179,119 @@ public:
     bool ReadMetadata()
     requires Introspection::TestPExtras<PExtras>::value;
 
+    static constexpr bool CanStoreLossless =
+        PExtras == PerturbExtras::Disable &&
+        (Lossless::SingleSource<T> || std::is_same_v<T, double> || std::is_same_v<T, HDRFloat<double>>);
+
     void
-    GetComplex(RuntimeDecompressor<IterType, T, PExtras> &PerThreadCompressionHelper,
-               size_t uncompressed_index,
-               T &outX,
-               T &outY) const
+    EnableLossless(Lossless::Options options, const HighPrecision &cx, const HighPrecision &cy)
+    requires(CanStoreLossless)
+    {
+        if (m_UncompressedItersInOrbit || m_Lossless)
+            throw FractalSharkSeriousException("Reference storage must be selected before construction");
+        m_Lossless =
+            std::make_unique<Lossless::Orbit>(options,
+                                              TemplateHelpers::IsHDR,
+                                              Lossless::SingleSource<T>,
+                                              cx,
+                                              cy,
+                                              GetRefOrbitOptions(),
+                                              GenFilename(GrowableVectorTypes::GPUReferenceIter));
+    }
+
+    // Imagina correction revisits prior samples. Finish that existing
+    // operation on its temporary mapping, then release the mapping once
+    // the corrected imported words have been encoded.
+    void
+    PackImportedOrbit(Lossless::Options options)
+    requires(CanStoreLossless)
+    {
+        auto orbit = std::make_unique<Lossless::Orbit>(
+            options,
+            TemplateHelpers::IsHDR,
+            Lossless::SingleSource<T>,
+            GetHiX(),
+            GetHiY(),
+            AddPointOptions::EnableWithoutSave,
+            GenFilename(GrowableVectorTypes::GPUReferenceIter) + L".import");
+        for (size_t i = 0; i < m_FullOrbit.GetSize(); ++i)
+            orbit->Append(Lossless::Sample::Capture(m_FullOrbit[i].x, m_FullOrbit[i].y));
+        orbit->Seal();
+        m_Lossless = std::move(orbit);
+        m_FullOrbit = {};
+    }
+
+    const Lossless::Orbit *
+    GetLossless() const
+    {
+        return m_Lossless.get();
+    }
+
+    // A lossless representation of a corrected Imagina approximation still
+    // lacks the original sample words. Keep that distinction across copies,
+    // renderer conversions and native cache round trips.
+    bool
+    HasExactSource() const
+    {
+        return m_ExactSource;
+    }
+    void
+    MarkApproximate()
+    {
+        m_ExactSource = false;
+    }
+
+    // InitResults installed the metadata and initial zero. Replace that
+    // placeholder with the entire validated, immutable stream including z0.
+    void
+    AdoptImportedOrbit(std::unique_ptr<Lossless::Orbit> orbit)
+    requires(CanStoreLossless)
+    {
+        const auto &view = orbit->GetView();
+        if (m_UncompressedItersInOrbit != 1 || view.Single != Lossless::SingleSource<T> ||
+            view.Extended != TemplateHelpers::IsHDR || view.Count > std::numeric_limits<IterType>::max())
+            throw FractalSharkSeriousException("Mismatched exact reference representation");
+        m_UncompressedItersInOrbit = static_cast<IterType>(view.Count);
+        m_Lossless = std::move(orbit);
+        m_FullOrbit = {};
+    }
+    bool
+    HasOrbit() const
+    {
+        return m_Lossless ? m_Lossless->Count() != 0 : GetOrbitData() != nullptr;
+    }
+
+    void
+    GetComplex(RuntimeDecompressor<IterType, T, PExtras> &reader, size_t index, T &outX, T &outY) const
     requires(!Introspection::IsTDblFlt<T>())
     {
-
+        if constexpr (CanStoreLossless) {
+            if (m_Lossless)
+                return reader.ReadLossless(index, outX, outY);
+        }
         if constexpr (PExtras == PerturbExtras::Disable || PExtras == PerturbExtras::Bad) {
-            outX = m_FullOrbit[uncompressed_index].x;
-            outY = m_FullOrbit[uncompressed_index].y;
+            outX = m_FullOrbit[index].x;
+            outY = m_FullOrbit[index].y;
         } else {
-            PerThreadCompressionHelper.GetCompressedComplex(uncompressed_index, outX, outY);
+            reader.GetCompressedComplex(index, outX, outY);
         }
     }
 
     template <class U = SubType>
     HDRFloatComplex<U>
-    GetComplex(RuntimeDecompressor<IterType, T, PExtras> &PerThreadCompressionHelper,
-               size_t uncompressed_index) const
+    GetComplex(RuntimeDecompressor<IterType, T, PExtras> &reader, size_t index) const
     {
-
+        if constexpr (CanStoreLossless) {
+            if (m_Lossless) {
+                T x, y;
+                reader.ReadLossless(index, x, y);
+                return {x, y};
+            }
+        }
         if constexpr (PExtras == PerturbExtras::Disable || PExtras == PerturbExtras::Bad) {
-            return {m_FullOrbit[uncompressed_index].x, m_FullOrbit[uncompressed_index].y};
+            return {m_FullOrbit[index].x, m_FullOrbit[index].y};
         } else {
-            return PerThreadCompressionHelper.template GetCompressedComplex<U>(uncompressed_index);
+            return reader.template GetCompressedComplex<U>(index);
         }
     }
 
@@ -319,8 +410,17 @@ public:
     requires(PExtras == PerturbExtras::SimpleCompression && !Introspection::IsTDblFlt<T>());
 
     std::unique_ptr<PerturbationResults<IterType, T, PerturbExtras::SimpleCompression>> CompressMax(
-        int32_t compressionErrorExpParam, size_t new_generation_number, bool includeDummy) const
+        int32_t compressionErrorExpParam, size_t newGenerationNumber, bool includeDummy) const
     requires(!Introspection::IsTDblFlt<T>());
+
+    using PreviewType = std::conditional_t<TemplateHelpers::IsHDR, HDRFloat<double>, double>;
+    // Write both standard counted arrays, using delete-on-close mappings
+    // for the intermediate waypoints and rebases. Return the waypoint count.
+    size_t WriteImaginaPreview(std::ostream &out,
+                               int32_t error,
+                               size_t generation,
+                               const std::wstring &scratch) const
+    requires(CanStoreLossless);
 
     template <PerturbExtras PExtrasDest>
     std::unique_ptr<PerturbationResults<IterType, T, PExtrasDest>> DecompressMax(
@@ -328,9 +428,9 @@ public:
     requires(PExtras == PerturbExtras::MaxCompression && !Introspection::IsTDblFlt<T>());
 
     void SaveOrbit(std::wstring filename) const;
-    void SaveOrbitBin(std::ofstream &file) const
+    void SaveOrbitBin(std::ostream &file) const
     requires(PExtras == PerturbExtras::SimpleCompression && !Introspection::IsTDblFlt<T>());
-    void SaveOrbitLocation(std::ofstream &file) const;
+    void SaveOrbitLocation(std::ostream &file) const;
     void LoadOrbitBin(HighPrecision orbitX,
                       HighPrecision orbitY,
                       IterType fileProvidedIters,
@@ -350,6 +450,16 @@ public:
     void SetIntermediateCachedPrecision(int64_t deltaPrecision, int64_t extraPrecision);
 
 private:
+    template <class Output>
+    std::unique_ptr<PerturbationResults<IterType, Output, PerturbExtras::SimpleCompression>>
+    CompressMaxAs(int32_t error,
+                  size_t generation,
+                  bool includeDummy,
+                  ImaginaPreviewScratch *preview) const;
+
+    void WriteImaginaArrays(std::ostream &out, std::span<const IterTypeFull> rebases) const
+    requires(PExtras == PerturbExtras::SimpleCompression && !Introspection::IsTDblFlt<T>());
+
     void RecreateFullOrbitVector(size_t overrideViewSize);
 
     void CloseMetaFileIfOpen() const;
@@ -374,6 +484,8 @@ private:
     mutable void *m_MetaFileHandle;
 
     GrowableVector<GPUReferenceIter<T, PExtras>> m_FullOrbit;
+    std::unique_ptr<Lossless::Orbit> m_Lossless;
+    bool m_ExactSource{PExtras == PerturbExtras::Disable};
     std::vector<IterTypeFull> m_Rebases;
     IterType m_UncompressedItersInOrbit;
     const size_t m_GenerationNumber;

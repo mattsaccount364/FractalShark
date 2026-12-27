@@ -114,6 +114,11 @@ private:
 
     GPU_LAInfoDeep<IterType, Float, SubType> *__restrict__ LAs;
     size_t NumLAs;
+    // Directory words form a separately placed allocation. Keeping them on
+    // the device is useful even when the coefficients require host mapping.
+    LA::RowDirectory<IterType> m_Directory{};
+    size_t m_IndexWords{};
+    bool m_HostIndex{};
 
     LAStageInfo<IterType, Float> *__restrict__ LAStages;
     size_t NumLAStages;
@@ -129,7 +134,27 @@ public:
     CUDA_CRAP const GPU_LAInfoDeep<IterType, Float, SubType> &
     GetRow(IterType index) const
     {
-        return LAs[index];
+        return LAs[m_Directory.Locate(index).Physical];
+    }
+
+    CUDA_CRAP const LAStageInfo<IterType, Float> &
+    GetStage(IterType index) const
+    {
+        return LAStages[index];
+    }
+
+    CUDA_CRAP IterType
+    NextAt(IterType index, IterType denseNext) const
+    {
+        return m_Directory.Locate(index).Next(denseNext);
+    }
+
+    size_t
+    StorageBytes(bool host) const
+    {
+        return (AllocHostLA == host ? NumLAs * sizeof(*LAs) : 0) +
+               (AllocHostLAStages == host ? NumLAStages * sizeof(*LAStages) : 0) +
+               (m_HostIndex == host ? m_IndexWords * sizeof(uint32_t) : 0);
     }
 
     CUDA_CRAP bool
@@ -166,13 +191,6 @@ public:
     {
         m_AT.InitializePixel(
             isValid && m_UseAT, limit, dc, HDRFloatComplex{Float{0}, Float{0}}, count, delta, observer);
-    }
-
-    // Borrow the uploaded rows for LA v3, including each stage's endpoint sentinel.
-    CUDA_CRAP const GPU_LAInfoDeep<IterType, Float, SubType> *
-    Rows() const
-    {
-        return LAs;
     }
 
     CUDA_CRAP bool IsLAStageInvalid(IterType stageIndex, HDRFloatComplex dc) const;
@@ -213,6 +231,26 @@ GPU_LAReference<IterType, Float, SubType>::GPU_LAReference<T2, SubType2, OtherPE
         return;
     }
 
+    const auto &index = other.GetRowIndex();
+    if (index.WordCount()) {
+        uint32_t *words{};
+        const auto bytes = index.WordCount() * sizeof(uint32_t);
+        m_Err = location == LA::StorageLocation::Host ? cudaErrorMemoryAllocation
+                                                      : cudaMallocAsync(&words, bytes, stream);
+        if (m_Err == cudaErrorMemoryAllocation) {
+            if (location != LA::StorageLocation::Host)
+                cudaGetLastError();
+            m_Err = cudaMallocHost(&words, bytes);
+            m_HostIndex = true;
+        }
+        if (m_Err != cudaSuccess)
+            return;
+        m_IndexWords = index.WordCount();
+        m_Directory = {words, words + index.RecordWords()};
+        m_Err = cudaMemcpyAsync(words, index.View().Records, bytes, cudaMemcpyDefault, stream);
+        if (m_Err != cudaSuccess)
+            return;
+    }
     GPU_LAInfoDeep<IterType, Float, SubType> *tempLAs{};
     LAStageInfo<IterType, Float> *tempLAStages{};
 
@@ -222,6 +260,10 @@ GPU_LAReference<IterType, Float, SubType>::GPU_LAReference<T2, SubType2, OtherPE
                 ? cudaErrorMemoryAllocation
                 : cudaMallocAsync(&tempLAs, LAMemToAllocate, stream);
     if (m_Err != cudaSuccess) {
+        if (m_Err != cudaErrorMemoryAllocation)
+            return;
+        if (location != LA::StorageLocation::Host)
+            cudaGetLastError();
         AllocHostLA = true;
         m_Err = cudaMallocHost(&tempLAs, LAMemToAllocate);
         if (m_Err != cudaSuccess) {
@@ -238,6 +280,10 @@ GPU_LAReference<IterType, Float, SubType>::GPU_LAReference<T2, SubType2, OtherPE
                 ? cudaErrorMemoryAllocation
                 : cudaMallocAsync(&tempLAStages, LAStageMemoryToAllocate, stream);
     if (m_Err != cudaSuccess) {
+        if (m_Err != cudaErrorMemoryAllocation)
+            return;
+        if (location != LA::StorageLocation::Host)
+            cudaGetLastError();
         AllocHostLAStages = true;
         m_Err = cudaMallocHost(&tempLAStages, LAStageMemoryToAllocate);
         if (m_Err != cudaSuccess) {
@@ -299,8 +345,14 @@ template <typename IterType, class Float, class SubType>
 GPU_LAReference<IterType, Float, SubType>::~GPU_LAReference()
 {
     if (m_Owned) {
-        if (AllocHostLA || AllocHostLAStages) {
+        if (AllocHostLA || AllocHostLAStages || m_HostIndex) {
             cudaStreamSynchronize(m_Stream);
+        }
+        if (auto *words = const_cast<uint32_t *>(m_Directory.Records)) {
+            if (m_HostIndex)
+                cudaFreeHost(words);
+            else
+                cudaFreeAsync(words, m_Stream);
         }
         if (LAs != nullptr) {
             if (AllocHostLA) {
@@ -344,6 +396,9 @@ GPU_LAReference<IterType, Float, SubType>::GPU_LAReference(GPU_LAReference &&oth
     m_Owned = other.m_Owned;
     LAs = other.LAs;
     NumLAs = other.NumLAs;
+    m_Directory = other.m_Directory;
+    m_IndexWords = other.m_IndexWords;
+    m_HostIndex = other.m_HostIndex;
     LAStages = other.LAStages;
     NumLAStages = other.NumLAStages;
     AllocHostLA = other.AllocHostLA;
@@ -358,6 +413,9 @@ GPU_LAReference<IterType, Float, SubType>::GPU_LAReference(GPU_LAReference &&oth
     other.m_Owned = false;
     other.LAs = nullptr;
     other.NumLAs = 0;
+    other.m_Directory = {};
+    other.m_IndexWords = 0;
+    other.m_HostIndex = false;
     other.LAStages = nullptr;
     other.NumLAStages = 0;
     other.AllocHostLA = false;
@@ -369,8 +427,9 @@ template <typename IterType, class Float, class SubType>
 __host__
 GPU_LAReference<IterType, Float, SubType>::GPU_LAReference(const GPU_LAReference &other)
     : m_UseAT{other.m_UseAT}, m_AT{other.m_AT}, LAStageCount{other.LAStageCount}, isValid{other.isValid},
-      m_Err{cudaSuccess}, m_Owned{false}, LAs{other.LAs}, NumLAs{other.NumLAs}, LAStages{other.LAStages},
-      NumLAStages{other.NumLAStages}, AllocHostLA{other.AllocHostLA},
+      m_Err{cudaSuccess}, m_Owned{false}, LAs{other.LAs}, NumLAs{other.NumLAs},
+      m_Directory{other.m_Directory}, m_IndexWords{other.m_IndexWords}, m_HostIndex{other.m_HostIndex},
+      LAStages{other.LAStages}, NumLAStages{other.NumLAStages}, AllocHostLA{other.AllocHostLA},
       AllocHostLAStages{other.AllocHostLAStages}, m_Stream{other.m_Stream}
 {
 }
@@ -380,21 +439,21 @@ CUDA_CRAP bool
 GPU_LAReference<IterType, Float, SubType>::IsLAStageInvalid(IterType stageIndex,
                                                             HDRFloatComplex dc) const
 {
-    return FractalShark::LA::IsThresholdExceeded(dc, LAStages[stageIndex].LAThresholdC);
+    return FractalShark::LA::IsThresholdExceeded(dc, GetStage(stageIndex).LAThresholdC);
 }
 
 template <typename IterType, class Float, class SubType>
 CUDA_CRAP IterType
 GPU_LAReference<IterType, Float, SubType>::getLAIndex(IterType CurrentLAStage) const
 {
-    return LAStages[CurrentLAStage].LAIndex;
+    return GetStage(CurrentLAStage).LAIndex;
 }
 
 template <typename IterType, class Float, class SubType>
 CUDA_CRAP IterType
 GPU_LAReference<IterType, Float, SubType>::getMacroItCount(IterType CurrentLAStage) const
 {
-    return LAStages[CurrentLAStage].MacroItCount;
+    return GetStage(CurrentLAStage).MacroItCount;
 }
 
 template <typename IterType, class Float, class SubType>
@@ -407,7 +466,8 @@ GPU_LAReference<IterType, Float, SubType>::getLA(IterType laIndex,
                                                  IterType maxIterations) const
 {
     const IterType entryIndex = laIndex + stageIteration;
-    const auto &entry = LAs[entryIndex];
+    const auto location = m_Directory.Locate(entryIndex);
+    const auto &entry = LAs[location.Physical];
     const LAInfoI<IterType> &metadata = entry.GetLAi();
     GPU_LAstep<IterType, Float, SubType> las;
     const bool usable = iterations + metadata.StepLength <= maxIterations &&
@@ -416,12 +476,12 @@ GPU_LAReference<IterType, Float, SubType>::getLA(IterType laIndex,
         las = entry.Prepare(deltaZ);
         if (!las.unusable) {
             las.LAjdeep = &entry;
-            las.Refp1Deep = LAs[entryIndex + 1].getRef();
+            las.Refp1Deep = GetRow(entryIndex + 1).getRef();
             las.step = metadata.StepLength;
         }
     }
 
-    las.nextStageLAindex = metadata.NextStageLAIndex;
+    las.nextStageLAindex = location.Next(metadata.NextStageLAIndex);
 
     return las;
 }

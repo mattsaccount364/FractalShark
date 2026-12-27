@@ -467,7 +467,7 @@ protected:
     {
     }
     void
-    OnSaveRefOrbitImagMax() override
+    OnSaveRefOrbitImag(FractalShark::CompressToDisk) override
     {
     }
     void

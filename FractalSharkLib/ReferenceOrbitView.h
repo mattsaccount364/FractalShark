@@ -1,5 +1,7 @@
 #pragma once
+
 #include "GPU_Types.h"
+#include "LosslessOrbit.h"
 #include "PointZoomBBConverter.h"
 
 #include <algorithm>
@@ -76,6 +78,22 @@ public:
         std::optional<size_t> endpoint;
         for (const auto &sample : samples.subspan(skip))
             endpoint = AddSample(sample);
+        return endpoint;
+    }
+
+    // Read only the newly published interval, including the unflushed tail
+    // of a live builder. No expanded staging buffer is needed for previews.
+    template <class Orbit>
+    std::optional<size_t>
+    AddLossless(const Orbit &orbit, uint64_t start)
+    {
+        Lossless::Cursor cursor;
+        std::optional<size_t> endpoint;
+        for (auto i = start; i < orbit.Count(); ++i) {
+            const auto point = orbit.Read(cursor, i);
+            endpoint =
+                AddPoint({point.X, point.Ex}, {point.Y, point.Ey}, orbit.Count() - i <= RecentLimit);
+        }
         return endpoint;
     }
 

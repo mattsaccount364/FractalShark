@@ -23,7 +23,8 @@ struct RenderCase {
     uint32_t Step = 1;
     uint64_t IterationLimit = 0;
     int32_t Compression = 20;
-    LAParameters::LADefaults LA = LAParameters::LADefaults::MaxAccuracy;
+    enum class LASetting { Standard, Relaxed, AdjustedDetector };
+    LASetting LA = LASetting::Standard;
     LAParameters::LAThreadingAlgorithm Threading = LAParameters::LAThreadingAlgorithm::MultiThreaded;
     ImaginaSettings LoadSettings = ImaginaSettings::ConvertToCurrent;
     std::wstring Fixture;

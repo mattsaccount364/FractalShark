@@ -140,7 +140,7 @@ CaptureCpuLaTable(FractalShark::CpuRenderTrace &trace,
         record.m_Threshold = FractalShark::CpuTraceNumber::Capture(stage.LAThresholdC);
         record.m_Rows.reserve(stage.MacroItCount + 1);
         for (IterType slot = 0; slot <= stage.MacroItCount; ++slot) {
-            const auto &row = reference.GetLAs()[stage.LAIndex + slot];
+            const auto row = reference.LogicalRow(stage.LAIndex + slot);
             const auto &index = row.GetLAi();
             record.m_Rows.push_back({index.StepLength,
                                      index.NextStageLAIndex,
@@ -767,8 +767,8 @@ Fractal::View(size_t view, bool includeMsgBox)
     SetIterType(preset.iterType);
     SetNumIterations<IterTypeFull>(preset.numIterations);
 
-    if (preset.setLADefaultsMaxPerf) {
-        m_LAParameters.SetDefaults(LAParameters::LADefaults::MaxPerf);
+    if (preset.useRelaxedLAAcceptance) {
+        m_LAParameters.SetAcceptance(LAParameters::Acceptance::Relaxed);
     }
 
     PointZoomBBConverter convert{
@@ -1001,6 +1001,26 @@ Fractal::ResolveAutoRenderAlgorithm(const HighPrecision &zoomFactor, bool gpuAva
     return RenderAlgorithmEnum::GpuHDRx32PerturbedLAv3;
 }
 
+void
+Fractal::SetLosslessOrbit(bool enabled)
+{
+    if (enabled == GetLosslessOrbit())
+        return;
+    m_LosslessOrbit = enabled;
+    m_RefOrbit.ResetLastUsedOrbit();
+    ForceRecalc();
+}
+
+void
+Fractal::SetLosslessOptions(Lossless::Options options)
+{
+    if (m_LosslessOptions == options)
+        return;
+    m_LosslessOptions = options;
+    m_RefOrbit.ResetLastUsedOrbit();
+    ForceRecalc();
+}
+
 RenderAlgorithm
 Fractal::GetRenderAlgorithm() const
 {
@@ -1044,6 +1064,12 @@ Fractal::EnqueueFormula(std::unique_ptr<Formula::Kernel> kernel)
 bool
 Fractal::SetRenderAlgorithm(RenderAlgorithm alg)
 {
+    return ApplyRenderAlgorithm(alg, false);
+}
+
+bool
+Fractal::ApplyRenderAlgorithm(RenderAlgorithm alg, bool keepImportedReference)
+{
     if (IsCustomFormula(alg.Algorithm) &&
         (m_BypassGpu || !m_Formula || Formula::Algorithm(m_Formula->Requested) != alg.Algorithm))
         return false;
@@ -1060,7 +1086,11 @@ Fractal::SetRenderAlgorithm(RenderAlgorithm alg)
     }
 
     m_RenderAlgorithm = alg;
-    m_RefOrbit.ResetLastUsedOrbit();
+    // An ordinary switch invalidates the previous selection. A saved-
+    // precision load already installed a reference for this algorithm.
+    // Keep it available for inspection or re-export before the first frame.
+    if (!keepImportedReference || !ret)
+        m_RefOrbit.ResetLastUsedOrbit();
     return ret;
 }
 
@@ -1251,6 +1281,17 @@ Fractal::PrepareReferenceForCurrentView()
                                         : RequiresLATable(candidate.Algorithm, candidate.LAv2)
                                             ? RefOrbitCalc::Extras::IncludeLAv2
                                             : RefOrbitCalc::Extras::None;
+                    if constexpr (UsesPairedOrbit(candidate.Algorithm) &&
+                                  !candidate.RequiresCompression) {
+                        if (UsesLosslessOrbit()) {
+                            m_RefOrbit.GetAndCreateUsefulPerturbationResults<IterType,
+                                                                             PreparedType,
+                                                                             PreparedSubtype,
+                                                                             extras,
+                                                                             la>(m_Ptz);
+                            return;
+                        }
+                    }
                     m_RefOrbit.GetAndCreateUsefulPerturbationResults<IterType,
                                                                      PreparedType,
                                                                      PreparedSubtype,
@@ -2814,7 +2855,7 @@ Fractal::CalcCpuPerturbationFractalLAV2(CalcContext &ctx)
     if (GetStopCalculating())
         return;
 
-    if (results->GetLaReference() == nullptr || results->GetOrbitData() == nullptr) {
+    if (results->GetLaReference() == nullptr || !results->HasOrbit()) {
         FractalShark::Log::LogLine(__FILE__, __LINE__) << L"Oops - a null pointer deref";
         ctx.Failed = true;
         return;
@@ -3077,68 +3118,82 @@ Fractal::CalcGpuPerturbationFractalLAv2(RendererIndex idx,
                                       ? RefOrbitCalc::Extras::IncludeLAv2
                                       : RefOrbitCalc::Extras::None;
 
-    const PerturbationResults<IterType, T, PExtras> *results =
-        m_RefOrbit.GetUsefulPerturbationResults<IterType,
-                                                ConditionalT,
-                                                ConditionalSubType,
-                                                PExtras,
-                                                RefOrbitMode,
-                                                T>();
-
-    // TODO pass perturb results via InitializeGPUMemory
-    // Currently: keep this up here so it frees existing memory
-    // before generating the new orbit.
-    auto err = InitializeGPUMemory(idx, results != nullptr, ctx.ItersMemory);
-    if (err) {
-        ctx.Failed = true;
-        MessageBoxCudaError(err, __FILE__, __LINE__);
-        return;
-    }
-
-    results = m_RefOrbit.GetAndCreateUsefulPerturbationResults<IterType,
-                                                               ConditionalT,
-                                                               ConditionalSubType,
-                                                               PExtras,
-                                                               RefOrbitMode,
-                                                               T>(ctx.Ptz);
-    if (results)
-        ctx.OrbitGeneration = results->GetGenerationNumber();
-
-    if (GetStopCalculating())
-        return;
-
-    // Perturbation-only rendering can operate without a hierarchy.
-    if ((RefOrbitMode != RefOrbitCalc::Extras::None && results->GetLaReference() == nullptr) ||
-        results->GetOrbitData() == nullptr) {
-        FractalShark::Log::LogLine(__FILE__, __LINE__) << L"Oops - a null pointer deref";
-        ctx.Failed = true;
-        return;
-    }
-
-    GPUPerturbResults<IterType, T, PExtras> gpuResults{
-        (IterType)results->GetCompressedOrUncompressedOrbitSize(),
-        results->GetCountOrbitEntries(),
-        results->GetOrbitXLow(),
-        results->GetOrbitYLow(),
-        results->GetOrbitData(),
-        results->GetPeriodMaybeZero()};
-
     auto &renderer = GetRenderer(idx);
-    err = renderer.InitializePerturb<IterType, T, SubType, PExtras, T>(
-        false, results->GetUploadGeneration(), &gpuResults, 0, nullptr, results->GetLaReference());
-    if (err) {
-        ctx.Failed = true;
-        MessageBoxCudaError(err, __FILE__, __LINE__);
+    const auto prepare = [&]<bool Encoded>() {
+        // The paired raw mode keeps its converted cache. Encoded mode
+        // instead streams conversion from the exact double source during
+        // upload, avoiding a second full orbit and host hierarchy.
+        using HostType = std::conditional_t<Encoded, ConditionalT, T>;
+        const auto *cached = m_RefOrbit.GetUsefulPerturbationResults<IterType,
+                                                                     ConditionalT,
+                                                                     ConditionalSubType,
+                                                                     PExtras,
+                                                                     RefOrbitMode,
+                                                                     HostType>();
+        auto error = InitializeGPUMemory(idx, cached != nullptr, ctx.ItersMemory);
+        if (error) {
+            ctx.Failed = true;
+            MessageBoxCudaError(error, __FILE__, __LINE__);
+            return false;
+        }
+        const auto *results = m_RefOrbit.GetAndCreateUsefulPerturbationResults<IterType,
+                                                                               ConditionalT,
+                                                                               ConditionalSubType,
+                                                                               PExtras,
+                                                                               RefOrbitMode,
+                                                                               HostType>(ctx.Ptz);
+        if (GetStopCalculating())
+            return false;
+        if (!results || !results->HasOrbit() ||
+            (RefOrbitMode != RefOrbitCalc::Extras::None && !results->GetLaReference()) ||
+            Encoded != (results->GetLossless() != nullptr)) {
+            FractalShark::Log::Write("Missing orbit or LA table for GPU rendering", __FILE__, __LINE__);
+            ctx.Failed = true;
+            return false;
+        }
+        ctx.OrbitGeneration = results->GetGenerationNumber();
+        if constexpr (Encoded) {
+            error = renderer.InitializeLossless<IterType, T, SubType, ConditionalT, ConditionalSubType>(
+                results->GetUploadGeneration(),
+                results->GetLossless()->GetView(),
+                results->GetPeriodMaybeZero(),
+                results->GetLaReference());
+        } else {
+            GPUPerturbResults<IterType, T, PExtras> gpuResults{
+                static_cast<IterType>(results->GetCompressedOrUncompressedOrbitSize()),
+                results->GetCountOrbitEntries(),
+                results->GetOrbitXLow(),
+                results->GetOrbitYLow(),
+                results->GetOrbitData(),
+                results->GetPeriodMaybeZero()};
+            error = renderer.InitializePerturb<IterType, T, SubType, PExtras, T>(
+                false,
+                results->GetUploadGeneration(),
+                &gpuResults,
+                0,
+                nullptr,
+                results->GetLaReference());
+        }
+        if (error) {
+            ctx.Failed = true;
+            MessageBoxCudaError(error, __FILE__, __LINE__);
+            return false;
+        }
+        m_RefOrbit.RecordUpload(renderer.GetReferenceUpload());
+        renderer.ClearMemory<IterType>();
+        HighPrecision centerX = results->GetHiX() - ctx.Ptz.GetMinX();
+        HighPrecision centerY = results->GetHiY() - ctx.Ptz.GetMaxY();
+        FillCoord(centerX, centerX2);
+        FillCoord(centerY, centerY2);
+        return true;
+    };
+    if constexpr (SupportsLosslessOrbit(RenderAlg::Algorithm)) {
+        if (!(UsesLosslessOrbit() ? prepare.template operator()<true>()
+                                  : prepare.template operator()<false>()))
+            return;
+    } else if (!prepare.template operator()<false>()) {
         return;
     }
-
-    renderer.ClearMemory<IterType>();
-
-    HighPrecision centerX = results->GetHiX() - ctx.Ptz.GetMinX();
-    HighPrecision centerY = results->GetHiY() - ctx.Ptz.GetMaxY();
-
-    FillCoord(centerX, centerX2);
-    FillCoord(centerY, centerY2);
 
     if (!ctx.Export)
         m_BenchmarkData.m_PerPixel.StartTimer();
@@ -3533,13 +3588,11 @@ Fractal::LoadRefOrbit(RecommendedSettings *oldSettings,
 
     RecommendedSettings recommendedSettings{};
 
-    // If the render algorithm is set to AUTO, then
-    // use the saved settings.  The concept of "Auto"
-    // seems to imply that we choose the best settings.
-    if (m_RenderAlgorithm == RenderAlgorithmEnum::AUTO) {
-        if (imaginaSettings != ImaginaSettings::UseSaved) {
-            imaginaSettings = ImaginaSettings::UseSaved;
-        }
+    // Auto has no fixed destination format. Keep the existing import
+    // policy and let the UI restore Auto after applying the location.
+    if (m_RenderAlgorithm == RenderAlgorithmEnum::AUTO && imaginaSettings != ImaginaSettings::UseSaved) {
+        FractalShark::Log::Write("[Imagina] Auto uses saved precision for import.", __FILE__, __LINE__);
+        imaginaSettings = ImaginaSettings::UseSaved;
     }
 
     // Store the old algorithm so we can restore it later.
@@ -3563,7 +3616,14 @@ Fractal::LoadRefOrbit(RecommendedSettings *oldSettings,
     m_RefOrbit.LoadOrbit(imaginaSettings, compression, renderAlg, filename, &recommendedSettings);
 
     if (imaginaSettings == ImaginaSettings::UseSaved) {
-        const bool success = SetRenderAlgorithm(recommendedSettings.GetRenderAlgorithm());
+        auto saved = recommendedSettings.GetRenderAlgorithm();
+        // In CPU-only mode the HDR LA v2 renderers consume exactly the
+        // same reference words as their GPU counterparts.
+        if (m_BypassGpu && saved.Algorithm == RenderAlgorithmEnum::GpuHDRx64PerturbedLAv3)
+            saved = GetRenderAlgorithmTupleEntry(RenderAlgorithmEnum::Cpu64PerturbedBLAV2HDR);
+        if (m_BypassGpu && saved.Algorithm == RenderAlgorithmEnum::GpuHDRx32PerturbedLAv3)
+            saved = GetRenderAlgorithmTupleEntry(RenderAlgorithmEnum::Cpu32PerturbedBLAV2HDR);
+        const bool success = ApplyRenderAlgorithm(saved, true);
         if (!success) {
             FractalShark::Log::LogLine(__FILE__, __LINE__)
                 << L"Warning: saved render algorithm is not supported on this system.";
@@ -3572,8 +3632,13 @@ Fractal::LoadRefOrbit(RecommendedSettings *oldSettings,
         SetIterType(recommendedSettings.GetIterType());
     }
 
-    // This will force it to fit but it should
-    SetNumIterations<IterTypeFull>(recommendedSettings.GetNumIterations());
+    const auto requestedLimit = recommendedSettings.GetNumIterations();
+    const auto actualLimit = std::min<IterTypeFull>(requestedLimit, GetMaxIterationsRT());
+    if (actualLimit != requestedLimit)
+        FractalShark::Log::LogLine(__FILE__, __LINE__)
+            << "[Imagina] Clamping " << requestedLimit << " iterations to " << actualLimit
+            << " for the current counter width.";
+    SetNumIterations<IterTypeFull>(actualLimit);
 
     const auto &ptz = recommendedSettings.GetPointZoomBBConverter();
     m_Ptz = ptz;
@@ -3581,6 +3646,10 @@ Fractal::LoadRefOrbit(RecommendedSettings *oldSettings,
     // A different counter width, renderer or precision can require a fresh orbit.
     // In that case the calculator must start at the newly loaded center.
     m_RefOrbit.ResetGuess();
+    FractalShark::Log::LogLine(__FILE__, __LINE__)
+        << "[Imagina] Restored view with " << GetRenderAlgorithmName() << ", "
+        << (GetIterType() == IterTypeEnum::Bits32 ? 32 : 64) << "-bit counters and " << actualLimit
+        << " iterations per pixel.";
 
     ChangedMakeDirty();
 }
@@ -3871,24 +3940,41 @@ Fractal::FormatRenderDetails(const PresentedViewState &view,
             threadingStr = "Unknown";
         }
 
-        laParametersStr = std::string("LA construction = ") + (useV3 ? "v3" : "v2") + "\r\n" +
-                          std::string("Detection method = ") +
-                          std::to_string(laParameters.GetDetectionMethod()) + "\r\n" +
-                          std::string("Threshold scale = ") +
-                          std::to_string(laParameters.GetLAThresholdScaleExp()) + "\r\n" +
-                          std::string("Threshold C scale = ") +
-                          std::to_string(laParameters.GetLAThresholdCScaleExp()) + "\r\n" +
-                          std::string("Stage 0 period detection threshold 2 = ") +
-                          std::to_string(laParameters.GetStage0PeriodDetectionThreshold2Exp()) + "\r\n" +
-                          std::string("Period detection threshold 2 = ") +
-                          std::to_string(laParameters.GetPeriodDetectionThreshold2Exp()) + "\r\n" +
-                          std::string("Stage 0 period detection threshold = ") +
-                          std::to_string(laParameters.GetStage0PeriodDetectionThresholdExp()) + "\r\n" +
-                          std::string("Period detection threshold = ") +
-                          std::to_string(laParameters.GetPeriodDetectionThresholdExp()) + "\r\n" +
-                          std::string("LA Threading: ") + threadingStr + "\r\n";
-        if (facts.Reference)
-            laParametersStr += std::format("LA size: {}\r\n", facts.Reference->LASize);
+        laParametersStr =
+            std::string("LA construction = ") + (useV3 ? "v3" : "v2") + "\r\n" +
+            std::string("LA step size divisor = ") +
+            std::to_string(laParameters.PeriodDivisor(facts.Algorithm.RequiresCompression)) + "\r\n" +
+            std::string("LA row storage = ") +
+            (laParameters.GetStorage() == LAParameters::Storage::Dense ? "dense"
+                                                                       : "lossless deduplication") +
+            "\r\n" + std::string("Detection method = ") +
+            std::to_string(laParameters.GetDetectionMethod()) + "\r\n" +
+            std::string("Threshold scale = ") + std::to_string(laParameters.GetLAThresholdScaleExp()) +
+            "\r\n" + std::string("Threshold C scale = ") +
+            std::to_string(laParameters.GetLAThresholdCScaleExp()) + "\r\n" +
+            std::string("Stage 0 period detection threshold 2 = ") +
+            std::to_string(laParameters.GetStage0PeriodDetectionThreshold2Exp()) + "\r\n" +
+            std::string("Period detection threshold 2 = ") +
+            std::to_string(laParameters.GetPeriodDetectionThreshold2Exp()) + "\r\n" +
+            std::string("Stage 0 period detection threshold = ") +
+            std::to_string(laParameters.GetStage0PeriodDetectionThresholdExp()) + "\r\n" +
+            std::string("Period detection threshold = ") +
+            std::to_string(laParameters.GetPeriodDetectionThresholdExp()) + "\r\n" +
+            std::string("LA Threading: ") + threadingStr + "\r\n";
+        if (facts.Reference) {
+            const auto &reference = *facts.Reference;
+            laParametersStr += std::format("LA size: {}\r\n", reference.LASize);
+            if (reference.LASize)
+                laParametersStr +=
+                    std::format("LA storage = {}\r\nPhysical rows = {}\r\n"
+                                "Indexed pages = {}\r\nIndex bytes = {}\r\nLA bytes = {} (dense {})\r\n",
+                                reference.LADeduplicated ? "Lossless deduplication" : "Dense",
+                                reference.LAPhysicalRows,
+                                reference.LAIndexedPages,
+                                reference.LAIndexBytes,
+                                reference.LABytes,
+                                reference.LADenseBytes);
+        }
     }
 
     if (!view.OrbitView)
@@ -3916,21 +4002,56 @@ Fractal::FormatRenderDetails(const PresentedViewState &view,
             return stored ? std::to_string(static_cast<double>(orbit.UncompressedIters) / stored)
                           : std::string{"n/a"};
         };
+        shortStr += std::format("\r\nAdditional details:\r\nPerturbationAlg = {}\r\n"
+                                "InternalPeriodIfAny = {}\r\nActualPeriodIfAny = {}\r\n",
+                                orbit.PerturbationAlg,
+                                orbit.InternalPeriodMaybeZero,
+                                orbit.InternalPeriodMaybeZero ? orbit.InternalPeriodMaybeZero - 1 : 0);
+        if (orbit.Upload.Generation) {
+            const auto &upload = orbit.Upload;
+            shortStr += std::format("CUDA orbit bytes (device / mapped host) = {} / {}\r\n"
+                                    "CUDA LA bytes (device / mapped host) = {} / {}\r\n",
+                                    upload.DeviceOrbitBytes,
+                                    upload.MappedOrbitBytes,
+                                    upload.DeviceLABytes,
+                                    upload.MappedLABytes);
+            if (orbit.LosslessOrbit)
+                shortStr += std::format("CUDA orbit lookup = {}\r\n",
+                                        upload.Direct ? "Direct dictionary" : "Packed blocks");
+        }
+        if (orbit.LosslessOrbit) {
+            const auto predictor = orbit.OrbitPredictor == Lossless::Predictor::FmaBitmap
+                                       ? "FMA + bitmap"
+                                   : orbit.OrbitPredictor == Lossless::Predictor::Fixed ? "fixed point"
+                                   : orbit.OrbitPredictor == Lossless::Predictor::Wide  ? "wide FMA"
+                                                                                        : "FMA";
+            shortStr += std::format("Lossless predictor = {}\r\nLossless reference bytes = {}\r\n"
+                                    "Physical samples = {}\r\nUncompressedIters = {}\r\n"
+                                    "Shared spans = {}\r\nBits per sample = {:.3f}\r\n"
+                                    "Compression ratio (bytes) = {:.3f}\r\n",
+                                    predictor,
+                                    orbit.OrbitBytes,
+                                    orbit.CompressedIters,
+                                    orbit.UncompressedIters,
+                                    orbit.SharedSpans,
+                                    8.0 * orbit.OrbitBytes / orbit.UncompressedIters,
+                                    static_cast<double>(orbit.RawOrbitBytes) / orbit.OrbitBytes);
+            if (orbit.PreferredUploadBytes)
+                shortStr += std::format("Preferred GPU orbit bytes = {} ({})\r\n",
+                                        orbit.PreferredUploadBytes,
+                                        orbit.DirectDictionary ? "direct dictionary" : "packed blocks");
+        } else {
+            shortStr += std::format("CompressedIters = {}\r\nUncompressedIters = {}\r\n"
+                                    "Compression ratio = {}\r\nCompression error exp = {}\r\n",
+                                    orbit.CompressedIters,
+                                    orbit.UncompressedIters,
+                                    ratio(orbit.CompressedIters),
+                                    orbit.CompressionErrorExp);
+        }
         shortStr +=
-            std::format("\r\nAdditional details:\r\nPerturbationAlg = {}\r\n"
-                        "InternalPeriodIfAny = {}\r\nActualPeriodIfAny = {}\r\n"
-                        "CompressedIters = {}\r\nUncompressedIters = {}\r\n"
-                        "Compression ratio = {}\r\nCompression error exp = {}\r\n"
-                        "CompressedIntermediateIters = {}\r\nReuse compression error exp = {}\r\n"
+            std::format("CompressedIntermediateIters = {}\r\nReuse compression error exp = {}\r\n"
                         "Reuse compression ratio = {}\r\nDeltaIntermediatePrecision = {}\r\n"
                         "ExtraIntermediatePrecision = {}\r\n",
-                        orbit.PerturbationAlg,
-                        orbit.InternalPeriodMaybeZero,
-                        orbit.InternalPeriodMaybeZero ? orbit.InternalPeriodMaybeZero - 1 : 0,
-                        orbit.CompressedIters,
-                        orbit.UncompressedIters,
-                        ratio(orbit.CompressedIters),
-                        orbit.CompressionErrorExp,
                         orbit.CompressedIntermediateIters,
                         orbit.IntermediateCompressionErrorExp,
                         ratio(orbit.CompressedIntermediateIters),

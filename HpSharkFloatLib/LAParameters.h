@@ -12,7 +12,11 @@ public:
 
     enum class LAThreadingAlgorithm { SingleThreaded, MultiThreaded };
 
-    enum class LADefaults { MaxAccuracy, MaxPerf, MinMemory };
+    // Acceptance controls the two numerical displacement gates. Grouping only
+    // changes the target span when LA v2 or v3 has to synthesize a period.
+    enum class Acceptance { Standard, Relaxed };
+    enum class Storage : int32_t { Dense, Deduplicated };
+    enum class Grouping : int32_t { Default = 0, Fine = 2, Medium = 4, Compact = 8 };
 
     CUDA_CRAP int GetDetectionMethod() const;
     CUDA_CRAP float GetLAThresholdScale() const;
@@ -39,8 +43,43 @@ public:
     CUDA_CRAP void SetThreading(LAThreadingAlgorithm algorithm);
     CUDA_CRAP LAThreadingAlgorithm GetThreading() const;
 
-    CUDA_CRAP void SetDefaults(LADefaults defaults);
-    CUDA_CRAP LADefaults GetDefaults() const;
+    void SetAcceptance(Acceptance value);
+    bool
+    MatchesAcceptance(Acceptance value) const
+    {
+        const auto shift = AcceptanceShift(value);
+        return m_LAThresholdScaleExponent == DefaultLAThresholdScaleExponent + shift &&
+               m_LAThresholdCScaleExponent == DefaultLAThresholdCScaleExponent + shift;
+    }
+    void
+    SetGrouping(Grouping value)
+    {
+        m_Grouping = value;
+    }
+    Grouping
+    GetGrouping() const
+    {
+        return m_Grouping;
+    }
+    // A representation choice. The runtime detector does not see this field.
+    void
+    SetStorage(Storage storage)
+    {
+        m_Storage = storage;
+    }
+    Storage
+    GetStorage() const
+    {
+        return m_Storage;
+    }
+    int32_t
+    PeriodDivisor(bool simpleCompression) const
+    {
+        const auto resolved = m_Grouping == Grouping::Default
+                                  ? (simpleCompression ? Grouping::Compact : Grouping::Fine)
+                                  : m_Grouping;
+        return static_cast<int32_t>(resolved);
+    }
 
     bool ReadMetadata(std::ifstream &metafile);
     bool WriteMetadata(std::ofstream &metafile) const;
@@ -67,6 +106,15 @@ private:
     int32_t m_PeriodDetectionThresholdExponent;
 
     LAThreadingAlgorithm m_ThreadingAlgorithm;
+    Grouping m_Grouping{Grouping::Default};
+    Storage m_Storage{Storage::Dense};
+
+    // Relaxed accepts displacements 4096 times as large as standard.
+    static constexpr int32_t
+    AcceptanceShift(Acceptance value)
+    {
+        return value == Acceptance::Relaxed ? 12 : 0;
+    }
 
     static constexpr int32_t DefaultDetectionMethod = 1;
     static constexpr int32_t DefaultLAThresholdScaleExponent = -24;

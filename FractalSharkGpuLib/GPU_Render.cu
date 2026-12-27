@@ -133,6 +133,7 @@ ConvertLocToIndex(size_t X, size_t Y, size_t OriginalWidth)
 #include "DisabledKernels.cuh"
 #include "GPU_RenderLAv3.cuh"
 #include "LAKernel.cuh"
+#include "LosslessOrbit.cuh"
 #include "LowPrecisionKernels.cuh"
 #include "Perturb.cuh"
 #include "PerturbResultsCollection.cuh"
@@ -571,6 +572,7 @@ GPURenderer::ResetMemory(ResetLocals locals,
     }
 
     if (perturb == ResetPerturb::Yes) {
+        m_ReferenceUpload = {};
         m_PerturbResults.DeleteAll();
     }
 
@@ -812,6 +814,134 @@ template uint32_t GPURenderer::InitializeMemory<uint32_t>(
 template uint32_t GPURenderer::InitializeMemory<uint64_t>(
     uint32_t, uint32_t, uint32_t, PaletteSource, uint32_t, PaletteMapping, uint64_t, uint64_t, bool);
 
+template <class I, class Target, class TargetSub, class Source, class SourceSub>
+uint32_t
+GPURenderer::InitializeLossless(size_t generation,
+                                const Lossless::View &view,
+                                I period,
+                                const LAReference<I, Source, SourceSub, PerturbExtras::Disable> *table)
+{
+    if (!m_ComputeStream || !generation || view.Count > (std::numeric_limits<I>::max)())
+        return cudaErrorInvalidValue;
+
+    // A double and a paired PO launch can share the same source generation.
+    // Their device dictionaries and LA rows have different scalar layouts.
+    const auto *existing = m_PerturbResults.GetLossless();
+    if (existing && existing->Matches<Target>(view.Extended) && m_UploadCounterBytes == sizeof(I) &&
+        generation == m_PerturbResults.GetHostGenerationNumber1() &&
+        (!table || generation == m_PerturbResults.GetHostLaGenerationNumber1()))
+        return cudaSuccess;
+
+    m_PerturbResults.DeleteAll();
+    const auto upload = [&]() -> uint32_t {
+        auto storage = std::make_unique<Lossless::Upload>(m_ComputeStream);
+        std::unique_ptr<GPU_LAReference<I, Target, TargetSub>> rows;
+        // Host data and temporary conversion buffers remain live until the
+        // stream finishes, including on a failed allocation or transfer.
+        PendingRendererWork copies(m_ComputeStream);
+        if (const auto error = storage->Initialize<Target>(view, period, SIZE_MAX))
+            return error;
+        if (table) {
+            rows = std::make_unique<GPU_LAReference<I, Target, TargetSub>>(*table, m_ComputeStream);
+            if (const auto error = rows->CheckValid())
+                return error;
+        }
+        if (const auto error = copies.Finish(cudaSuccess))
+            return error;
+        m_CustomUpload = false;
+        m_UploadCounterBytes = sizeof(I);
+        m_ReferenceUpload = {generation,
+                             storage->StorageBytes(false),
+                             storage->StorageBytes(true),
+                             rows ? rows->StorageBytes(false) : 0,
+                             rows ? rows->StorageBytes(true) : 0,
+                             storage->Direct()};
+        m_PerturbResults.SetLossless(generation, std::move(storage));
+        if (rows)
+            m_PerturbResults.SetLaReference1(generation, std::move(rows));
+        return cudaSuccess;
+    };
+    const auto result = upload();
+    if (result != cudaSuccess)
+        ResetMemory(ResetLocals::Yes, ResetPalettes::Yes, ResetPerturb::Yes, ResetStreams::Destroy);
+    return result;
+}
+
+template uint32_t GPURenderer::InitializeLossless<uint32_t, float, float, float, float>(
+    size_t,
+    const Lossless::View &,
+    uint32_t,
+    const LAReference<uint32_t, float, float, PerturbExtras::Disable> *);
+template uint32_t GPURenderer::
+    InitializeLossless<uint32_t, HDRFloat<float>, float, HDRFloat<float>, float>(
+        size_t,
+        const Lossless::View &,
+        uint32_t,
+        const LAReference<uint32_t, HDRFloat<float>, float, PerturbExtras::Disable> *);
+template uint32_t GPURenderer::InitializeLossless<uint64_t, float, float, float, float>(
+    size_t,
+    const Lossless::View &,
+    uint64_t,
+    const LAReference<uint64_t, float, float, PerturbExtras::Disable> *);
+template uint32_t GPURenderer::
+    InitializeLossless<uint64_t, HDRFloat<float>, float, HDRFloat<float>, float>(
+        size_t,
+        const Lossless::View &,
+        uint64_t,
+        const LAReference<uint64_t, HDRFloat<float>, float, PerturbExtras::Disable> *);
+template uint32_t GPURenderer::InitializeLossless<uint32_t, double, double, double, double>(
+    size_t,
+    const Lossless::View &,
+    uint32_t,
+    const LAReference<uint32_t, double, double, PerturbExtras::Disable> *);
+template uint32_t GPURenderer::
+    InitializeLossless<uint32_t, CudaDblflt<MattDblflt>, CudaDblflt<MattDblflt>, double, double>(
+        size_t,
+        const Lossless::View &,
+        uint32_t,
+        const LAReference<uint32_t, double, double, PerturbExtras::Disable> *);
+template uint32_t GPURenderer::
+    InitializeLossless<uint32_t, HDRFloat<double>, double, HDRFloat<double>, double>(
+        size_t,
+        const Lossless::View &,
+        uint32_t,
+        const LAReference<uint32_t, HDRFloat<double>, double, PerturbExtras::Disable> *);
+template uint32_t GPURenderer::InitializeLossless<uint32_t,
+                                                  HDRFloat<CudaDblflt<MattDblflt>>,
+                                                  CudaDblflt<MattDblflt>,
+                                                  HDRFloat<double>,
+                                                  double>(
+    size_t,
+    const Lossless::View &,
+    uint32_t,
+    const LAReference<uint32_t, HDRFloat<double>, double, PerturbExtras::Disable> *);
+template uint32_t GPURenderer::InitializeLossless<uint64_t, double, double, double, double>(
+    size_t,
+    const Lossless::View &,
+    uint64_t,
+    const LAReference<uint64_t, double, double, PerturbExtras::Disable> *);
+template uint32_t GPURenderer::
+    InitializeLossless<uint64_t, CudaDblflt<MattDblflt>, CudaDblflt<MattDblflt>, double, double>(
+        size_t,
+        const Lossless::View &,
+        uint64_t,
+        const LAReference<uint64_t, double, double, PerturbExtras::Disable> *);
+template uint32_t GPURenderer::
+    InitializeLossless<uint64_t, HDRFloat<double>, double, HDRFloat<double>, double>(
+        size_t,
+        const Lossless::View &,
+        uint64_t,
+        const LAReference<uint64_t, HDRFloat<double>, double, PerturbExtras::Disable> *);
+template uint32_t GPURenderer::InitializeLossless<uint64_t,
+                                                  HDRFloat<CudaDblflt<MattDblflt>>,
+                                                  CudaDblflt<MattDblflt>,
+                                                  HDRFloat<double>,
+                                                  double>(
+    size_t,
+    const Lossless::View &,
+    uint64_t,
+    const LAReference<uint64_t, HDRFloat<double>, double, PerturbExtras::Disable> *);
+
 template <typename IterType, class T1, class SubType, PerturbExtras PExtras, class T2>
 uint32_t
 GPURenderer::InitializePerturb(bool custom,
@@ -826,7 +956,8 @@ GPURenderer::InitializePerturb(bool custom,
 
     // Each renderer owns one upload. The host assigns a new ID whenever
     // rows change, even if the underlying orbit has never moved.
-    if (custom == m_CustomUpload && m_UploadCounterBytes == sizeof(IterType) &&
+    if (!m_PerturbResults.GetLossless() && custom == m_CustomUpload &&
+        m_UploadCounterBytes == sizeof(IterType) &&
         generation1 == m_PerturbResults.GetHostGenerationNumber1() &&
         generation2 == m_PerturbResults.GetHostGenerationNumber2() &&
         (!table || generation1 == m_PerturbResults.GetHostLaGenerationNumber1()))
@@ -871,6 +1002,12 @@ GPURenderer::InitializePerturb(bool custom,
 
         m_CustomUpload = custom;
         m_UploadCounterBytes = sizeof(IterType);
+        m_ReferenceUpload = {generation1,
+                             orbit1->StorageBytes(false),
+                             orbit1->StorageBytes(true),
+                             rows ? rows->StorageBytes(false) : 0,
+                             rows ? rows->StorageBytes(true) : 0,
+                             false};
         m_PerturbResults.SetPtr1(generation1, std::move(orbit1));
         if (orbit2)
             m_PerturbResults.SetPtr2(generation2, std::move(orbit2));
@@ -1585,7 +1722,7 @@ template uint32_t GPURenderer::Render(RenderAlgorithm algorithm,
 template <typename IterType, class T, class SubType, LAv2Mode Mode, PerturbExtras PExtras>
 uint32_t
 GPURenderer::RenderPerturbLAv2(
-    RenderAlgorithm algorithm, T cx, T cy, T dx, T dy, T centerX, T centerY, IterType n_iterations)
+    RenderAlgorithm algorithm, T cx, T cy, T dx, T dy, T centerX, T centerY, IterType iterations)
 {
     uint32_t result = cudaSuccess;
 
@@ -1593,21 +1730,45 @@ GPURenderer::RenderPerturbLAv2(
         return cudaSuccess;
     }
 
-    dim3 nb_blocks(w_block, h_block, 1);
-    dim3 threads_per_block(NB_THREADS_W, NB_THREADS_H, 1);
-
-    auto *cudaResults = m_PerturbResults.GetPtr1<IterType, T, PExtras>();
-    if (!cudaResults) {
-        return FractalSharkError::Error6;
-    }
+    dim3 grid(w_block, h_block, 1);
+    dim3 block(NB_THREADS_W, NB_THREADS_H, 1);
 
     auto *laReferenceCuda = m_PerturbResults.GetLaReference1<IterType, T, SubType>();
-    if (!cudaResults) {
-        return FractalSharkError::Error7;
+    if constexpr (Mode != LAv2Mode::PO) {
+        if (!laReferenceCuda)
+            return FractalSharkError::Error7;
     }
 
-    GPU_LAReference<IterType, T, SubType> local_la_copy{
+    GPU_LAReference<IterType, T, SubType> localTable{
         laReferenceCuda != nullptr ? *laReferenceCuda : GPU_LAReference<IterType, T, SubType>{}};
+
+    // Keep storage dispatch outside the pixel loop. The readers
+    // share the LA traversal and perturbation arithmetic unchanged.
+    if constexpr (PExtras == PerturbExtras::Disable) {
+        if (const auto *upload = m_PerturbResults.GetLossless()) {
+            upload->Dispatch<IterType, T>([&](const auto &reader) {
+                mandel_1xHDR_float_perturb_lav2<IterType, T, SubType, Mode>
+                    <<<grid, block, 0, m_ComputeStream>>>(static_cast<IterType *>(OutputIterMatrix),
+                                                          OutputColorMatrix,
+                                                          reader,
+                                                          localTable,
+                                                          m_Width,
+                                                          m_Height,
+                                                          m_Antialiasing,
+                                                          cx,
+                                                          cy,
+                                                          dx,
+                                                          dy,
+                                                          centerX,
+                                                          centerY,
+                                                          iterations);
+            });
+            return cudaGetLastError();
+        }
+    }
+    auto *cudaResults = m_PerturbResults.GetPtr1<IterType, T, PExtras>();
+    if (!cudaResults)
+        return FractalSharkError::Error6;
 
     if ((algorithm == RenderAlgorithmEnum::Gpu1x32PerturbedLAv2) ||
         (algorithm == RenderAlgorithmEnum::Gpu1x32PerturbedLAv2PO) ||
@@ -1619,20 +1780,20 @@ GPURenderer::RenderPerturbLAv2(
         if constexpr (EnableGpu1x32PerturbedLAv2 && std::is_same_v<float, T>) {
 
             mandel_1xHDR_float_perturb_lav2<IterType, float, float, Mode>
-                <<<DEFAULT_KERNEL_LAUNCH_PARAMS>>>(static_cast<IterType *>(OutputIterMatrix),
-                                                   OutputColorMatrix,
-                                                   *cudaResults,
-                                                   local_la_copy,
-                                                   m_Width,
-                                                   m_Height,
-                                                   m_Antialiasing,
-                                                   cx,
-                                                   cy,
-                                                   dx,
-                                                   dy,
-                                                   centerX,
-                                                   centerY,
-                                                   n_iterations);
+                <<<grid, block, 0, m_ComputeStream>>>(static_cast<IterType *>(OutputIterMatrix),
+                                                      OutputColorMatrix,
+                                                      *cudaResults,
+                                                      localTable,
+                                                      m_Width,
+                                                      m_Height,
+                                                      m_Antialiasing,
+                                                      cx,
+                                                      cy,
+                                                      dx,
+                                                      dy,
+                                                      centerX,
+                                                      centerY,
+                                                      iterations);
         }
     } else if ((algorithm == RenderAlgorithmEnum::Gpu2x32PerturbedLAv2) ||
                (algorithm == RenderAlgorithmEnum::Gpu2x32PerturbedLAv2PO) ||
@@ -1651,26 +1812,23 @@ GPURenderer::RenderPerturbLAv2(
             CudaDblflt<dblflt> centerX2{centerX};
             CudaDblflt<dblflt> centerY2{centerY};
 
-            mandel_1xHDR_float_perturb_lav2<IterType,
-                                            CudaDblflt<dblflt>,
-                                            CudaDblflt<dblflt>,
-                                            Mode,
-                                            PExtras><<<DEFAULT_KERNEL_LAUNCH_PARAMS>>>(
+            mandel_1xHDR_float_perturb_lav2<IterType, CudaDblflt<dblflt>, CudaDblflt<dblflt>, Mode>
+                <<<grid, block, 0, m_ComputeStream>>>(
 
-                static_cast<IterType *>(OutputIterMatrix),
-                OutputColorMatrix,
-                *cudaResults,
-                local_la_copy,
-                m_Width,
-                m_Height,
-                m_Antialiasing,
-                cx2,
-                cy2,
-                dx2,
-                dy2,
-                centerX2,
-                centerY2,
-                n_iterations);
+                    static_cast<IterType *>(OutputIterMatrix),
+                    OutputColorMatrix,
+                    *cudaResults,
+                    localTable,
+                    m_Width,
+                    m_Height,
+                    m_Antialiasing,
+                    cx2,
+                    cy2,
+                    dx2,
+                    dy2,
+                    centerX2,
+                    centerY2,
+                    iterations);
         }
     } else if ((algorithm == RenderAlgorithmEnum::Gpu1x64PerturbedLAv2) ||
                (algorithm == RenderAlgorithmEnum::Gpu1x64PerturbedLAv2PO) ||
@@ -1681,13 +1839,13 @@ GPURenderer::RenderPerturbLAv2(
 
         if constexpr (EnableGpu1x64PerturbedLAv2 && std::is_same_v<double, T>) {
 
-            mandel_1xHDR_float_perturb_lav2<IterType, double, double, Mode, PExtras>
-                <<<DEFAULT_KERNEL_LAUNCH_PARAMS>>>(
+            mandel_1xHDR_float_perturb_lav2<IterType, double, double, Mode>
+                <<<grid, block, 0, m_ComputeStream>>>(
 
                     static_cast<IterType *>(OutputIterMatrix),
                     OutputColorMatrix,
                     *cudaResults,
-                    local_la_copy,
+                    localTable,
                     m_Width,
                     m_Height,
                     m_Antialiasing,
@@ -1697,7 +1855,7 @@ GPURenderer::RenderPerturbLAv2(
                     dy,
                     centerX,
                     centerY,
-                    n_iterations);
+                    iterations);
         }
     } else if ((algorithm == RenderAlgorithmEnum::GpuHDRx32PerturbedLAv2) ||
                (algorithm == RenderAlgorithmEnum::GpuHDRx32PerturbedLAv2PO) ||
@@ -1708,13 +1866,13 @@ GPURenderer::RenderPerturbLAv2(
 
         if constexpr (EnableGpuHDRx32PerturbedLAv2 && std::is_same_v<HDRFloat<float>, T>) {
 
-            mandel_1xHDR_float_perturb_lav2<IterType, HDRFloat<float>, float, Mode, PExtras>
-                <<<DEFAULT_KERNEL_LAUNCH_PARAMS>>>(
+            mandel_1xHDR_float_perturb_lav2<IterType, HDRFloat<float>, float, Mode>
+                <<<grid, block, 0, m_ComputeStream>>>(
 
                     static_cast<IterType *>(OutputIterMatrix),
                     OutputColorMatrix,
                     *cudaResults,
-                    local_la_copy,
+                    localTable,
                     m_Width,
                     m_Height,
                     m_Antialiasing,
@@ -1724,7 +1882,7 @@ GPURenderer::RenderPerturbLAv2(
                     dy,
                     centerX,
                     centerY,
-                    n_iterations);
+                    iterations);
         }
     } else if ((algorithm == RenderAlgorithmEnum::GpuHDRx64PerturbedLAv2) ||
                (algorithm == RenderAlgorithmEnum::GpuHDRx64PerturbedLAv2PO) ||
@@ -1735,13 +1893,13 @@ GPURenderer::RenderPerturbLAv2(
 
         if constexpr (EnableGpuHDRx64PerturbedLAv2 && std::is_same_v<HDRFloat<double>, T>) {
 
-            mandel_1xHDR_float_perturb_lav2<IterType, HDRFloat<double>, double, Mode, PExtras>
-                <<<DEFAULT_KERNEL_LAUNCH_PARAMS>>>(
+            mandel_1xHDR_float_perturb_lav2<IterType, HDRFloat<double>, double, Mode>
+                <<<grid, block, 0, m_ComputeStream>>>(
 
                     static_cast<IterType *>(OutputIterMatrix),
                     OutputColorMatrix,
                     *cudaResults,
-                    local_la_copy,
+                    localTable,
                     m_Width,
                     m_Height,
                     m_Antialiasing,
@@ -1751,7 +1909,7 @@ GPURenderer::RenderPerturbLAv2(
                     dy,
                     centerX,
                     centerY,
-                    n_iterations);
+                    iterations);
         }
     } else if ((algorithm == RenderAlgorithmEnum::GpuHDRx2x32PerturbedLAv2) ||
                (algorithm == RenderAlgorithmEnum::GpuHDRx2x32PerturbedLAv2PO) ||
@@ -1774,13 +1932,12 @@ GPURenderer::RenderPerturbLAv2(
             mandel_1xHDR_float_perturb_lav2<IterType,
                                             HDRFloat<CudaDblflt<dblflt>>,
                                             CudaDblflt<dblflt>,
-                                            Mode,
-                                            PExtras><<<DEFAULT_KERNEL_LAUNCH_PARAMS>>>(
+                                            Mode><<<grid, block, 0, m_ComputeStream>>>(
 
                 static_cast<IterType *>(OutputIterMatrix),
                 OutputColorMatrix,
                 *cudaResults,
-                local_la_copy,
+                localTable,
                 m_Width,
                 m_Height,
                 m_Antialiasing,
@@ -1790,7 +1947,7 @@ GPURenderer::RenderPerturbLAv2(
                 dy2,
                 centerX2,
                 centerY2,
-                n_iterations);
+                iterations);
         }
     }
 

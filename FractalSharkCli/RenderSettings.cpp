@@ -45,6 +45,10 @@ BuildRenderRequest(const CliArgs &args,
     req.Antialiasing = args.Antialiasing;
     req.Quiet = args.Quiet;
     req.ClearReferenceOrbits = args.ClearReferenceOrbits;
+    req.LosslessOrbit = args.LosslessOrbit;
+    req.LAGrouping = args.LAGrouping;
+    req.LAStorage = args.LAStorage;
+    req.LAAcceptance = args.LAAcceptance;
     req.PreserveIterationBuffer = args.Console;
 
     std::optional<SavedLocation> loc;

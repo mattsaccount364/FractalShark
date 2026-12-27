@@ -593,7 +593,14 @@ enum class IterTypeEnum : int { Bits32 = 0, Bits64 = 1 };
 
 enum class PerturbExtras { Disable, Bad, SimpleCompression, MaxCompression };
 
-enum class CompressToDisk { Disable, SimpleCompression, MaxCompression, MaxCompressionImagina };
+// Both Imagina formats use the same reader. The exact variant is opt-in on write.
+enum class CompressToDisk {
+    Disable,
+    SimpleCompression,
+    MaxCompression,
+    MaxCompressionImagina,
+    ExactImagina
+};
 
 enum class ImaginaSettings { ConvertToCurrent, UseSaved, Max };
 

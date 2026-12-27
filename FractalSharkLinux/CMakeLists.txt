@@ -146,7 +146,8 @@ target_include_directories(FractalShark PRIVATE
 )
 
 find_package(X11 REQUIRED)
-find_package(OpenGL REQUIRED COMPONENTS OpenGL GLX)
+# Match the platform library's libGL/GLVND selection for X11 contexts.
+find_package(OpenGL REQUIRED)
 
 target_link_libraries(FractalShark PRIVATE
     FractalSharkLib
@@ -154,7 +155,6 @@ target_link_libraries(FractalShark PRIVATE
     FractalSharkPlatform
     X11::X11
     OpenGL::GL
-    OpenGL::GLX
 )
 
 # ImGui itself emits some warnings under -Wpedantic; keep the rest of the tree

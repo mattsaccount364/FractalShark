@@ -1,7 +1,9 @@
 #pragma once
 
 #include "HighPrecision.h"
+#include "LosslessOrbit.h"
 #include "RefOrbitBackendPolicy.h"
+#include "RefOrbitUpload.h"
 
 #include <utility>
 
@@ -11,6 +13,18 @@ struct RefOrbitDetails {
     uint64_t InternalPeriodMaybeZero;
     uint64_t CompressedIters;
     uint64_t UncompressedIters;
+    // Used payload bytes, including the lossless block and span directories.
+    // The allocator's reserve and temporary construction state are excluded.
+    uint64_t OrbitBytes{};
+    uint64_t RawOrbitBytes{};
+    uint64_t SharedSpans{};
+    bool LosslessOrbit{};
+    Lossless::Predictor OrbitPredictor{};
+    // Planned device payload excludes the LA table. CUDA may retry with
+    // packed blocks if the preferred direct dictionary does not fit.
+    uint64_t PreferredUploadBytes{};
+    bool DirectDictionary{};
+    RefOrbitUpload Upload{};
     uint64_t CompressedIntermediateIters;
     int32_t CompressionErrorExp;
     int32_t IntermediateCompressionErrorExp;
@@ -19,6 +33,8 @@ struct RefOrbitDetails {
     uint64_t OrbitMilliseconds;
     uint64_t LAMilliseconds;
     uint64_t LASize;
+    bool LADeduplicated{};
+    uint64_t LAPhysicalRows{}, LAIndexedPages{}, LAIndexBytes{}, LABytes{}, LADenseBytes{};
     std::string PerturbationAlg;
     HighPrecision ZoomFactor;
     // Independent of the current selection and the lifetime of the cache.

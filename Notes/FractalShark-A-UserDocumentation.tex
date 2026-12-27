@@ -405,22 +405,6 @@ A red star identifies a separate calculation such as a high-resolution export.
       $10^9$, \emph{1x64 CPU -- Perturbation BLA} below $10^{34}$, and
       \emph{HDRx64 CPU -- Perturbation LA~v2} at deeper zooms.
 
-      \item \emph{LA Parameters} controls table construction for both
-        LA versions. The presets set the base exponents. LA~v3 then
-        adjusts its two detection exponents without changing the
-        selected settings (\cref{tab:la-v3-settings}).
-        \begin{itemize}
-          \item \emph{Multithreaded (Default)} and \emph{Single Threaded}
-          choose how the CPU builds the table.
-          \item \emph{Max Accuracy (Default)} restores the conservative
-          acceptance and detection settings.
-          \item \emph{Max Performance (Accuracy Loss)} raises both
-          acceptance exponents by 12. Larger permitted displacements
-          can allow longer skips and can also introduce visible errors.
-          \item \emph{Min Memory} raises the two method~1 detection
-          exponents by 3. The effect on table size depends on the orbit.
-        \end{itemize}
-
       \item \emph{CPU-Only} (submenu): CPU renderers and CPU-driven perturbation variants.
         \begin{itemize}
           \item \emph{Very High Precision CPU} (radio)
@@ -546,6 +530,52 @@ A red star identifies a separate calculation such as a high-resolution export.
         hold the numeric type and compression setting fixed. See
         \cref{subsec:la-v3-construction-policy,subsec:la-v3-renderer}
         for the change in grouping and the return to individual updates.
+    \end{itemize}
+
+  \item \emph{LA Parameters} separates the choice of reference
+    storage from table construction. Keep the same acceptance and
+    step size when comparing uncompressed and lossless images.
+    \begin{itemize}
+      \item \emph{Multithreaded (Default)} and \emph{Single-threaded}
+      choose how the CPU builds the table.
+      \item \emph{LA acceptance} sets both displacement exponents.
+      Standard uses $-24$. Relaxed uses $-12$, allowing longer
+      skips that can introduce visible errors. The detection
+      settings remain unchanged. LA~v3 applies its own detection
+      adjustments (\cref{tab:la-v3-settings}).
+      \item \emph{LA step size} controls the target length of
+      synthetic spans in LA~v2 and LA~v3 (\eqref{eq:la-synthetic-span}). Fine, Medium,
+      and Compact use divisors 2, 4, and 8. Coarser spans can
+      reduce table memory and change the pixel counts. The renderer
+      default uses Fine for all exact storage modes and Compact
+      for RC. View~27 selects Relaxed acceptance and leaves
+      step size to the user. The two LA versions retain their own
+      rules for detecting earlier boundaries.
+      \item \emph{Exact orbit storage} defaults to Uncompressed.
+      The three Lossless choices reproduce the same published
+      samples (\cref{sec:lossless-runtime}). Start with FMA
+      for a simple decoder. FMA + bitmap skips the correction
+      when both coordinates are predicted exactly. Fixed point
+      + bitmap uses extra integer arithmetic to improve prediction.
+      The smallest stream depends on the reference. The CPU HDRx32
+      and HDRx64 LA~v2 paths and the CUDA float, double and 2x32
+      paths support these choices. CUDA coverage includes HDR,
+      LA~v2, its perturbation-only and LA-only variants, and
+      LA~v3. Explicit RC renderers keep their lossy waypoints.
+      The exact storage preference persists across renderer changes.
+      \item \emph{LA row storage} defaults to Dense.
+      Select \emph{Lossless deduplication} to share equal coefficient
+      rows while keeping each fallback link
+      (\cref{subsec:la-row-sharing}). The selection applies to
+      LA~v2 and LA~v3, including RC. It can save substantial memory
+      on repeating trajectories. A table with little exact reuse
+      can retain dense pages and still take longer to build.
+      Perturbation-only modes have no table to share.
+      \item Render details distinguish the logical row count,
+      the number of stored rows, the index size and the actual
+      CUDA payloads in device and mapped host memory. Mapped
+      allocations use host memory in addition to the original
+      CPU data. The byte counts exclude temporary buffers.
     \end{itemize}
 
   \item \emph{Iterations} (submenu): Adjusts the iteration limit and iteration counter width.
@@ -732,10 +762,10 @@ A red star identifies a separate calculation such as a high-resolution export.
       encoding preserves the RGB8 values obtained by rounding the original
       RGB16 samples.
 
-      The movie uses the selected colors throughout playback and on
-      resume. The keys \code{palette-type}, \code{palette-depth},
-      \code{palette-aux-depth}, and \code{palette-rotation} record the
-      palette and its frozen phase. A fit adds \code{palette-fit-low} and
+      The movie keeps the selected colors when playback resumes.
+      The INI records the palette in \code{palette-type}, its depths in
+      \code{palette-depth} and \code{palette-aux-depth}, and the frozen
+      phase in \code{palette-rotation}. A fit adds \code{palette-fit-low} and
       \code{palette-fit-high} in iteration counts. Random stores ten RGB16
       triplets in \code{palette-stops}. Custom stores a copy of the RGB8
       entries in \code{palette.map} beside the INI. The job remains usable
@@ -775,10 +805,18 @@ A red star identifies a separate calculation such as a high-resolution export.
       \item \emph{Save Reference Orbit as Text} (command): Saves the reference orbit in text form.
       \item \emph{Save Compressed Orbit as Text (simple)} (command)
       \item \emph{Save Compressed Orbit as Text (max)} (command)
-      \item \emph{Save Compressed Orbit (Imagina/max)} (command): Saves the
-      reference orbit in Imagina's file format with maximum compression,
-      suitable for import into Imagina or later reload via
-      \emph{Load~$\to$~Load Imagina Orbit}.
+      \item \emph{Save Imagina Orbit...} writes the ordinary
+      max-compressed file. It can save a location alone and remains
+      available for lossy RC orbits. The ordinary binary32 variant
+      uses a \FractalShark{} signature.
+      \item \emph{Save Imagina with exact orbit...} writes an Imagina
+      binary64 preview and a lossless copy of the published samples.
+      It requires a raw or lossless reference. For a paired render,
+      the original binary64 source must still be available. Repacking
+      an old lossy import cannot recover the missing bits. Recalculate
+      with exact storage before using this command. Keep the original
+      file when editing in Imagina, which can discard the extension
+      when it saves its own copy.
 
       \item \emph{Benchmark (5x, full recalc)} (command): Runs 5 full
       recalculation passes using all perturbation result types and reports
@@ -798,16 +836,21 @@ A red star identifies a separate calculation such as a high-resolution export.
       \item \emph{Load Location...} (command): Loads a previously saved location/view.
       \item \emph{Enter Location} (command): Manually enters a location/view
       via a dialog where the user enters the real part, imaginary part, and zoom level.
-      \item \emph{Load Imagina Orbit (Match)...} restores the saved
-      view and iteration limit while converting the orbit to the
-      selected renderer's representation. Select a specific renderer
-      first. With \emph{Auto}, loading follows \emph{Use Saved}.
-      \item \emph{Load Imagina Orbit (Use Saved)...} also uses the
-      matching uncompressed LA~v3 GPU renderer for the saved scalar
-      format and chooses the counter width from the iteration limit.
-      The GUI restores an existing \emph{Auto} selection for subsequent
-      frames. See
-      \cref{subsec:imagina-format} for the effect of a precision override.
+      \item \emph{Load Imagina (saved precision)...} selects the
+      saved sample type. An exact file includes the counter width and
+      identifies paired samples. The current exact storage preference
+      controls memory use. Uncompressed expands the whole orbit.
+      Select a lossless codec first for a long reference.
+      \item \emph{Load Imagina (current renderer)...} keeps the
+      selected renderer and counter width. For example, an HDR float
+      RC renderer rounds a saved HDR double reference to float and
+      builds lossy runtime waypoints from the recovered samples.
+      Both commands detect exact data automatically. A damaged
+      extension stops the load and leaves the current view intact.
+      The console reports the format, conversion and storage decision.
+      With \emph{Auto}, loading follows saved precision and the GUI
+      restores Auto for subsequent frames. See
+      \cref{subsec:imagina-format} for manual precision overrides.
     \end{itemize}
 
   Imagina is a separate Mandelbrot rendering application.  \FractalShark{}
@@ -1395,6 +1438,28 @@ API names differ from the descriptive labels in the graphical menu.
     \code{Gpu1x32PerturbedLAv3}, \code{CpuHigh}).  Run \code{-{}-list-render-algorithms} to see all
     valid names.
 
+  \item[\code{-{}-lossless-orbit}]
+    Enable exact block storage for a supported non-RC renderer,
+    for example \code{GpuHDRx2x32PerturbedLAv3}. The flag alone
+    selects FMA. The explicit values are \code{fma},
+    \code{fma-bitmap} and \code{fixed}. Use an equals sign, as in
+    \code{-{}-lossless-orbit=fma-bitmap}.
+  \item[\code{-{}-la-storage dense|deduplicated}]
+    Choose the LA table layout independently of orbit storage.
+    Both LA versions accept this option, including RC algorithms.
+    Dense is the default. For example, to combine the two independent
+    settings on a paired renderer, use
+\begin{lstlisting}
+FractalSharkCli --builtin-view 5 --render-algorithm GpuHDRx2x32PerturbedLAv3 --lossless-orbit=fixed --la-storage deduplicated --out paired.png
+\end{lstlisting}
+  \item[\code{-{}-la-acceptance standard|relaxed}]
+    Set both LA displacement thresholds after applying the view preset.
+    The renderer must use an LA table.
+  \item[\code{-{}-la-grouping default|fine|medium|compact}]
+    Choose the LA~v2 or LA~v3 step size independently of storage
+    and acceptance. Compact is an explicit memory-saving choice
+    for exact references. Perturbation-only renderers do not build a
+    table and reject the LA table options.
   \item[\code{-{}-formula FILE}]
     Supply a plain text formula for one standalone GPU render as described in
     \cref{sec:custom-formulas}. Choose \code{GpuAutoCustom} for automatic

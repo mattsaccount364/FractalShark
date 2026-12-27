@@ -40,6 +40,8 @@ public import FractalSharkProofs.ReferenceOrbit.LAv2Derivatives
 public import FractalSharkProofs.ReferenceOrbit.LAv2AT
 public import FractalSharkProofs.ReferenceOrbit.Reuse
 public import FractalSharkProofs.ReferenceOrbit.CpuArithmetic
+public import FractalSharkProofs.ReferenceOrbit.LosslessWire
+public import FractalSharkProofs.ReferenceOrbit.LosslessImagina
 public import FractalSharkProofs.ReferenceOrbit.ATEscape
 public import FractalSharkProofs.ReferenceOrbit.LAv2DisplacementFixture
 public import FractalSharkProofs.ReferenceOrbit.BLAv1

@@ -156,6 +156,14 @@ Traverse(const TableType &table, I limit, const Complex &dc, I &count, I &cursor
             const auto &row = table.Row(stage, slot);
             const auto &info = row.GetLAi();
             const I length = info.StepLength;
+            // The representative row carries a step length shared by all
+            // occurrences. Only a descent needs the occurrence-specific link.
+            const auto fallback = [&]() -> I {
+                if constexpr (requires { table.Fallback(stage, slot, info.NextStageLAIndex); })
+                    return table.Fallback(stage, slot, info.NextStageLAIndex);
+                else
+                    return info.NextStageLAIndex;
+            };
             // The diagnostics table observes the same row fetch as the
             // renderer. The ordinary table has no instrumentation methods.
             if constexpr (requires { table.Attempt(stage, slot); })
@@ -165,7 +173,7 @@ Traverse(const TableType &table, I limit, const Complex &dc, I &count, I &cursor
                 FractalShark::LA::IsThresholdExceeded(dc, row.LAThresholdC)) {
                 if constexpr (requires { table.RejectLimit(true); })
                     table.RejectLimit(!length || length > limit - count);
-                slot = info.NextStageLAIndex;
+                slot = fallback();
                 break;
             }
             const auto step = [&] {
@@ -179,7 +187,7 @@ Traverse(const TableType &table, I limit, const Complex &dc, I &count, I &cursor
             if (step.unusable) {
                 if constexpr (requires { table.RejectDelta(); })
                     table.RejectDelta();
-                slot = info.NextStageLAIndex;
+                slot = fallback();
                 break;
             }
 
@@ -193,7 +201,7 @@ Traverse(const TableType &table, I limit, const Complex &dc, I &count, I &cursor
             if (!WithinPixelBailout(squared)) {
                 if constexpr (requires { table.RejectDelta(); })
                     table.RejectDelta();
-                slot = info.NextStageLAIndex;
+                slot = fallback();
                 break;
             }
             count += length;

@@ -1,5 +1,6 @@
 #include "../FractalSharkGpuLib/CompressedOrbit.h"
 #include "../FractalSharkGpuLib/LAv3Step.h"
+#include "ConsoleLog.h"
 #include "Fractal.h"
 #include "LAReference.h"
 #include "LAv3Construction.h"
@@ -11,6 +12,7 @@
 #include "TestFramework.h"
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <bit>
 #include <chrono>
@@ -1626,17 +1628,17 @@ std::vector<uint64_t>
 TableWords(const Table &table)
 {
     const auto &stages = table.GetLAStages();
-    const auto &rows = table.GetLAs();
-    std::vector<uint64_t> words{stages.GetSize(), rows.GetSize()};
-    words.reserve(2 + 4 * stages.GetSize() + 18 * rows.GetSize());
+    const auto count = table.LogicalRows();
+    std::vector<uint64_t> words{stages.GetSize(), count};
+    words.reserve(2 + 4 * stages.GetSize() + 18 * count);
     for (size_t i = 0; i < stages.GetSize(); ++i) {
         const auto &stage = stages[i];
         words.push_back(stage.LAIndex);
         words.push_back(stage.MacroItCount);
         EncodeScalar(words, stage.LAThresholdC);
     }
-    for (size_t i = 0; i < rows.GetSize(); ++i) {
-        const auto &row = rows[i];
+    for (size_t i = 0; i < count; ++i) {
+        const auto row = table.LogicalRow(i);
         EncodeComplex(words, row.Ref);
         EncodeComplex(words, row.ZCoeff);
         EncodeComplex(words, row.CCoeff);
@@ -1900,6 +1902,232 @@ CheckHierarchyLifetime()
 }
 
 } // namespace
+
+// Estimate row reuse apart from orbit compression. Full rows include
+// absolute next-stage links, which usually differ even for an exactly
+// repeating return. A second count keeps those links in a separate stream.
+// Sorting the bounded test fixture avoids treating a hash collision as proof.
+TEST(LosslessOrbit_IndependentLAGrouping)
+{
+    RenderTests::ScopedDirectory directory{"LosslessOrbit_IndependentLAGrouping"};
+    MPIRPrecision restore{HighPrecision::defaultPrecisionInBits()};
+    Fractal camera{96, 60, nullptr, false, UINT64_MAX, true, GpuMode::Disabled};
+    camera.GetRenderPool()->Drain();
+    camera.SetResultsAutosave(AddPointOptions::DontSave);
+    const bool measure = Platform::EnvironmentVariable("FS_LOSSLESS_BENCH") == "1";
+    if (measure) {
+        // Project large 64-bit references from row counts without allocating
+        // a large fixture. Report the actual layout, including ABI padding.
+        FractalShark::Log::LogLine(__FILE__, __LINE__)
+            << "LosslessLayout source_row="
+            << sizeof(LAInfoDeep<uint64_t, HDRFloat<double>, double, PerturbExtras::Disable>)
+            << " paired_row="
+            << sizeof(LAInfoDeep<uint64_t,
+                                 HDRFloat<CudaDblflt<MattDblflt>>,
+                                 CudaDblflt<MattDblflt>,
+                                 PerturbExtras::Disable>)
+            << " construction=" << sizeof(LAConstructionInfo<HDRFloat<double>>)
+            << " source_sample=" << sizeof(GPUReferenceIter<HDRFloat<double>, PerturbExtras::Disable>)
+            << " paired_sample="
+            << sizeof(GPUReferenceIter<HDRFloat<CudaDblflt<MattDblflt>>, PerturbExtras::Disable>)
+            << " paired_waypoint="
+            << sizeof(
+                   GPUReferenceIter<HDRFloat<CudaDblflt<MattDblflt>>, PerturbExtras::SimpleCompression>);
+    }
+    for (unsigned view : {5u, 28u}) {
+        camera.View(view, false);
+        camera.SetIterType(IterTypeEnum::Bits32);
+        // Four stage-zero workers on the longer fixture exercise the
+        // bounded merge on hosts with enough hardware threads.
+        const auto longer = measure && Platform::EnvironmentVariable("FS_LOSSLESS_LONG") == "1";
+        const uint32_t view28Limit = longer ? 1'000'000u : 200'000u;
+        camera.SetNumIterations<uint32_t>(view == 28 ? view28Limit : 18'000u);
+        ASSERT_TRUE(camera.SetRenderAlgorithm(
+            GetRenderAlgorithmTupleEntry(RenderAlgorithmEnum::Cpu64PerturbedBLAV2HDR)));
+        RefOrbitCalc cache{camera, UINT64_MAX};
+        cache.SetOptions(AddPointOptions::DontSave);
+        cache.SetPerturbationAlg(RefOrbitCalc::PerturbationAlg::STPeriodicity);
+        const auto fetch = [&](bool encoded) {
+            camera.SetLosslessOrbit(encoded);
+            return cache.GetAndCreateUsefulPerturbationResults<uint32_t,
+                                                               HDRFloat<double>,
+                                                               double,
+                                                               PerturbExtras::Disable,
+                                                               RefOrbitCalc::Extras::IncludeLAv2>(
+                camera.GetPtz());
+        };
+        for (auto grouping : {LAParameters::Grouping::Fine,
+                              LAParameters::Grouping::Medium,
+                              LAParameters::Grouping::Compact}) {
+            camera.GetLAParameters().SetGrouping(grouping);
+            const auto *raw = fetch(false);
+            const auto *packed = fetch(true);
+            ASSERT_TRUE(raw && packed && !raw->GetLossless() && packed->GetLossless());
+            const auto &table = *packed->GetLaReference();
+            const auto words = TableWords(table);
+            ASSERT_TRUE(words == TableWords(*raw->GetLaReference()));
+            if (view == 28 && grouping == LAParameters::Grouping::Fine) {
+                for (auto storage : {AddPointOptions::DontSave, AddPointOptions::EnableWithoutSave}) {
+                    LAConstructionStudy study{};
+                    study.MergeRowLimit = 1;
+                    LAReference<uint32_t, HDRFloat<double>, double, PerturbExtras::Disable> staged{
+                        camera.GetLAParameters(), storage, L"staged.LAs", L"staged.LAStages"};
+                    staged.ObserveConstruction(&study);
+                    staged.GenerateApproximationData(*packed, packed->GetMaxRadius(), false);
+                    ASSERT_TRUE(staged.ValidateTables());
+                    ASSERT_TRUE(words == TableWords(staged));
+                    ASSERT_TRUE(study.Identical);
+                    ASSERT_EQ(study.Ranges, study.MergeBatches);
+                    if (std::thread::hardware_concurrency() >= 4)
+                        ASSERT_TRUE(study.MergeBatches > 1);
+                }
+            }
+            if (!measure)
+                continue;
+            constexpr size_t rowWords = 18;
+            const size_t first = 2 + 4 * table.GetLAStages().GetSize();
+            const auto count = table.GetLAs().GetSize();
+            // Count again after the normal conversion for the paired
+            // upload. Two unequal double coefficients can share a pair.
+            const auto measureRows = [&](const std::vector<uint64_t> &fields) {
+                ASSERT_EQ(fields.size(), first + rowWords * count);
+                std::vector<std::array<uint64_t, rowWords>> rows(count);
+                for (size_t i = 0; i < count; ++i)
+                    std::copy_n(fields.data() + first + rowWords * i, rowWords, rows[i].begin());
+                const auto distinct = [&]() {
+                    std::sort(rows.begin(), rows.end());
+                    size_t unique = 0;
+                    for (size_t i = 0; i < count; ++i)
+                        unique += !i || rows[i] != rows[i - 1];
+                    return unique;
+                };
+                const auto full = distinct();
+                for (auto &row : rows)
+                    row.back() = 0;
+                return std::pair{full, distinct()};
+            };
+            const auto [full, withoutLink] = measureRows(words);
+            PairTable pair{AddPointOptions::DontSave, L"", L""};
+            pair.CopyLAReference(table);
+            const auto [pairedFull, pairedWithoutLink] = measureRows(TableWords(pair));
+            ASSERT_TRUE(pairedFull <= full && pairedWithoutLink <= withoutLink);
+            const auto &storage = packed->GetLossless()->GetView();
+            FractalShark::Log::LogLine(__FILE__, __LINE__)
+                << "LosslessRows view=" << view << " divisor=" << static_cast<int>(grouping)
+                << " samples=" << storage.Count << " physical=" << storage.PhysicalCount
+                << " spans=" << storage.SpanCount << " bytes=" << storage.Bytes() << " rows=" << count
+                << " distinct=" << full << " distinct_without_link=" << withoutLink
+                << " paired_distinct=" << pairedFull << " paired_without_link=" << pairedWithoutLink;
+        }
+    }
+}
+
+// Compare the published field words, including terminal rows and the
+// representation-specific shared exponent of each stored complex. A paired
+// conversion must retain the very same logical order as its dense control.
+TEST(LosslessRows_ConstructionAndCache)
+{
+    RenderTests::ScopedDirectory directory{"LosslessRows_ConstructionAndCache"};
+    MPIRPrecision precision{256};
+    Fractal camera{32, 24, nullptr, false, UINT64_MAX, true, GpuMode::Disabled};
+    camera.GetRenderPool()->Drain();
+    camera.SetResultsAutosave(AddPointOptions::DontSave);
+    camera.View(28, false);
+    camera.SetIterType(IterTypeEnum::Bits32);
+    camera.SetNumIterations<uint32_t>(200000);
+    camera.SetLosslessOrbit(true);
+    camera.SetLosslessOptions({Lossless::Predictor::FmaBitmap});
+    ASSERT_TRUE(camera.SetRenderAlgorithm(
+        GetRenderAlgorithmTupleEntry(RenderAlgorithmEnum::Cpu64PerturbedBLAV2HDR)));
+    RefOrbitCalc cache{camera, UINT64_MAX};
+    cache.SetOptions(AddPointOptions::DontSave);
+    cache.SetPerturbationAlg(RefOrbitCalc::PerturbationAlg::STPeriodicity);
+    const auto *orbit =
+        cache.GetAndCreateUsefulPerturbationResults<uint32_t,
+                                                    HDRFloat<double>,
+                                                    double,
+                                                    PerturbExtras::Disable,
+                                                    RefOrbitCalc::Extras::IncludeLAv2>(camera.GetPtz());
+    ASSERT_TRUE(orbit && orbit->GetLossless());
+    using Table = LAReference<uint32_t, HDRFloat<double>, double, PerturbExtras::Disable>;
+    const auto check = [](const auto &dense, const auto &indexed) {
+        ASSERT_TRUE(dense.IsValid() && indexed.IsValid() && indexed.ValidateTables());
+        ASSERT_FALSE(dense.UsesDeduplication());
+        ASSERT_TRUE(indexed.UsesDeduplication());
+        ASSERT_TRUE(TableWords(dense) == TableWords(indexed));
+        ASSERT_EQ(dense.LogicalRows(), indexed.LogicalRows());
+        ASSERT_TRUE(indexed.GetLAs().GetSize() < indexed.LogicalRows());
+        ASSERT_TRUE(indexed.GetRowIndex().IndexedPages() != 0);
+        for (size_t i = 0; i < dense.LogicalRows(); ++i) {
+            const auto &row = dense.GetLAs()[i];
+            const auto actual = indexed.LogicalRow(i);
+            ASSERT_TRUE(LA::PayloadKey::Read(actual) == LA::PayloadKey::Read(row));
+            ASSERT_EQ(actual.LAi.NextStageLAIndex, row.LAi.NextStageLAIndex);
+        }
+    };
+    for (bool v3 : {false, true}) {
+        for (auto threading : {LAParameters::LAThreadingAlgorithm::SingleThreaded,
+                               LAParameters::LAThreadingAlgorithm::MultiThreaded}) {
+            auto options =
+                v3 ? LAv3::ConstructionParameters(camera.GetLAParameters()) : camera.GetLAParameters();
+            options.SetThreading(threading);
+            Table dense{options, v3, AddPointOptions::DontSave, L"", L""};
+            dense.GenerateApproximationData(*orbit, orbit->GetMaxRadius(), false);
+            PairTable pair{AddPointOptions::DontSave, L"", L""};
+            pair.CopyLAReference(dense);
+            options.SetStorage(LAParameters::Storage::Deduplicated);
+            ASSERT_FALSE(dense.MatchesConstruction(options, v3, false));
+            const auto prefix = std::to_wstring(static_cast<int>(threading)) + (v3 ? L"-3" : L"-2");
+            const auto rows = prefix + L".LAs";
+            const auto stages = prefix + L".LAStages";
+            const std::filesystem::path metadata = prefix + L".met";
+            {
+                Table indexed{options, v3, AddPointOptions::EnableWithSave, rows, stages};
+                LAConstructionStudy study{};
+                study.MergeRowLimit = 1;
+                indexed.ObserveConstruction(&study);
+                indexed.GenerateApproximationData(*orbit, orbit->GetMaxRadius(), false);
+                check(dense, indexed);
+                // A corrupt parent can still point at a valid child ID. The
+                // child partition must cover the exact same scalar interval.
+                ASSERT_TRUE(indexed.GetLAStageCount() > 1);
+                const auto parent = indexed.GetLAStages()[1].LAIndex;
+                const auto where = indexed.GetRowIndex().View().Locate(parent);
+                auto &length = indexed.GetLAs()[where.Physical].LAi.StepLength;
+                const auto saved = length;
+                ++length;
+                ASSERT_FALSE(indexed.ValidateTablesForOrbit(orbit->GetCountOrbitEntries()));
+                length = saved;
+                ASSERT_TRUE(indexed.ValidateTablesForOrbit(orbit->GetCountOrbitEntries()));
+                PairTable converted{AddPointOptions::DontSave, L"", L""};
+                converted.CopyLAReference(indexed);
+                check(pair, converted);
+                std::ofstream file{metadata};
+                ASSERT_TRUE(indexed.WriteMetadata(file));
+            }
+            {
+                Table mapped{AddPointOptions::OpenExistingWithSave, rows, stages};
+                std::ifstream file{metadata};
+                ASSERT_TRUE(mapped.ReadMetadata(file, orbit->GetCountOrbitEntries()));
+                ASSERT_TRUE(mapped.MatchesConstruction(options, v3, false));
+                check(dense, mapped);
+                ASSERT_FALSE(mapped.ValidateTablesForOrbit(orbit->GetCountOrbitEntries() + 1));
+            }
+            // Corrupt the first stage-zero link, leaving all payload IDs intact.
+            {
+                std::fstream links{std::filesystem::path{rows + L".index"},
+                                   std::ios::binary | std::ios::in | std::ios::out};
+                links.seekp(sizeof(uint32_t));
+                const uint32_t wrong = UINT32_MAX;
+                links.write(reinterpret_cast<const char *>(&wrong), sizeof(wrong));
+                ASSERT_TRUE(links.good());
+            }
+            Table invalid{AddPointOptions::OpenExistingWithSave, rows, stages};
+            std::ifstream file{metadata};
+            ASSERT_FALSE(invalid.ReadMetadata(file, orbit->GetCountOrbitEntries()));
+        }
+    }
+}
 
 // Exercise the real autosave and explicit-save lifetime. The first bundle
 // is still mapped when its replacement is built. Closing both calculators

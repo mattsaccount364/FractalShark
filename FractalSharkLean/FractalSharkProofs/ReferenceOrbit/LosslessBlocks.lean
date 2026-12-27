@@ -296,10 +296,10 @@ def adjust (op : Arithmetic w) (q : BitVec 64) (predict actual : BitVec w) : Bit
   else if op.greater predict actual then center+off else center-off
 
 def start (op : Arithmetic w) (m : Method) (a : Pair w) : State w :=
-  ⟨a,if m = .fixed then ⟨op.quantize a.x,op.quantize a.y⟩ else ⟨0,0⟩⟩
+  ⟨a,if m = .fixedBitmap then ⟨op.quantize a.x,op.quantize a.y⟩ else ⟨0,0⟩⟩
 
 def predict (op : Arithmetic w) (m : Method) (s : State w) : State w :=
-  if m = .fixed then
+  if m = .fixedBitmap then
     let x := s.q.x
     let y := s.q.y
     let a := product 61 (x+y) (x-y) + op.fixedCenter.x
@@ -312,7 +312,7 @@ def predict (op : Arithmetic w) (m : Method) (s : State w) : State w :=
        op.fma (op.twice x) y op.center.y⟩,s.q⟩
 
 def correct (op : Arithmetic w) (m : Method) (p : State w) (a : Pair w) : State w :=
-  if m = .fixed then
+  if m = .fixedBitmap then
     ⟨a,⟨adjust op p.q.x p.xy.x a.x,adjust op p.q.y p.xy.y a.y⟩⟩
   else ⟨a,p.q⟩
 

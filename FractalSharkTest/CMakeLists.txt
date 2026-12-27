@@ -12,6 +12,8 @@ target_sources(FractalSharkTest PRIVATE
     ../FractalSharkCli/MoviePath.cpp
     ../FractalSharkCli/ViewInput.cpp
     ../FractalSharkCli/CliArguments.cpp
+    ../FractalSharkCli/BatchFile.cpp
+    ../FractalSharkCli/RenderSettings.cpp
     GpuTestRuntime.cpp
     RenderTestSupport.cpp
     RenderTestCatalog.cpp
@@ -24,8 +26,8 @@ target_sources(FractalSharkTest PRIVATE
     TestLAEvaluation.cpp
     TestCpuRenderProof.cpp
     QuadraticStudy.h
-    LosslessTrace.h
-    LosslessTraceRunner.h
+    OrbitStorageTrace.h
+    OrbitStorageTraceRunner.h
     TestLAConstruction.cpp
     TestLAAccuracy.cpp
     TestLAStorage.cpp
@@ -37,7 +39,7 @@ target_sources(FractalSharkTest PRIVATE
     TestHDRFloatComplex.cpp
     TestHighPrecisionStrings.cpp
     TestLAParameters.cpp
-    TestLosslessOrbit.cpp
+    TestOrbitStorage.cpp
     MenuStateTest.cpp
     TestMpirOrbitEval.cpp
     TestRefOrbitKaratsuba.cpp
@@ -93,8 +95,8 @@ add_executable(FractalSharkCudaTest
     main.cpp
     GpuTestRuntime.cpp
     QuadraticStudy.h
-    LosslessTrace.h
-    LosslessTraceRunner.h
+    OrbitStorageTrace.h
+    OrbitStorageTraceRunner.h
     TestLAUpload.cu
     TestLAPair.cu
     LAWideStudy.cpp

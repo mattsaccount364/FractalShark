@@ -18,10 +18,11 @@ Either engine can be selected explicitly or through the compatible-format
 \code{Auto} policy in \cref{subsec:ref-orbit-pipeline}. The stored-output
 type \code{T} may be
 \code{HDRFloat<float>}, \code{HDRFloat<double>}, or
-\code{HDRFloat<CudaDblflt<dblflt>>}.  The CUDA path forces
-\code{PExtras::Disable} and \code{ReuseMode::DontSaveForReuse}; neither produces
-a compressed or intermediate-reuse orbit.  These are policy constraints of the
-CUDA application path.
+\code{HDRFloat<CudaDblflt<dblflt>>}. Each batch of projected samples
+passes in order to the host builder in \cref{subsec:orbit-storage}.
+All five orbit methods preserve their state across batch boundaries.
+The CUDA producers use \code{ReuseMode::DontSaveForReuse} and omit
+the intermediate-precision trajectory of \cref{subsec:ref-orbit-reuse}.
 
 \paragraph{State extraction and logging.}
 

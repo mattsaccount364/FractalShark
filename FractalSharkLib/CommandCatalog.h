@@ -247,14 +247,14 @@ enum class FractalCommand : uint32_t {
     LaSinglethreaded = 41011,
     LaStandard = 41012,
     LaRelaxed = 41013,
-    LaDefault = 41014,
     LaFine = 41015,
     LaMedium = 41016,
     LaCompact = 41017,
-    OrbitRaw = 41018,
-    OrbitLossless = 41019,
-    OrbitLosslessFixed = 41020,
-    OrbitLosslessBitmap = 41021,
+    OrbitUncompressed = 41018,
+    OrbitLossyRC = 41019,
+    OrbitLosslessFma = 41020,
+    OrbitLosslessFmaBitmap = 41021,
+    OrbitLosslessFixedBitmap = 41024,
     LaDense = 41022,
     LaDeduplicated = 41023,
 
@@ -267,10 +267,8 @@ enum class FractalCommand : uint32_t {
     AlgCpu1x32PerturbBlaHdr = 41111, // IDM_ALG_CPU_1_32_PERTURB_BLA_HDR
     AlgCpu1x64PerturbBlaHdr = 41112, // IDM_ALG_CPU_1_64_PERTURB_BLA_HDR
 
-    AlgCpu1x32PerturbBlav2Hdr = 41120,   // IDM_ALG_CPU_1_32_PERTURB_BLAV2_HDR
-    AlgCpu1x64PerturbBlav2Hdr = 41121,   // IDM_ALG_CPU_1_64_PERTURB_BLAV2_HDR
-    AlgCpu1x32PerturbRcBlav2Hdr = 41122, // IDM_ALG_CPU_1_32_PERTURB_RC_BLAV2_HDR
-    AlgCpu1x64PerturbRcBlav2Hdr = 41123, // IDM_ALG_CPU_1_64_PERTURB_RC_BLAV2_HDR
+    AlgCpu1x32PerturbBlav2Hdr = 41120, // IDM_ALG_CPU_1_32_PERTURB_BLAV2_HDR
+    AlgCpu1x64PerturbBlav2Hdr = 41121, // IDM_ALG_CPU_1_64_PERTURB_BLAV2_HDR
 
     IterationPrecision4x = 41200,
     IterationPrecision3x = 41201,
@@ -308,27 +306,6 @@ enum class FractalCommand : uint32_t {
     AlgGpuHdr2x32PerturbLav2Po = 41334,
     AlgGpuHdr64PerturbLav2Po = 41335,
 
-    AlgGpu1x32PerturbRcLav2 = 41340,
-    AlgGpu2x32PerturbRcLav2 = 41341,
-    AlgGpu1x64PerturbRcLav2 = 41342,
-    AlgGpuHdr32PerturbRcLav2 = 41343,
-    AlgGpuHdr2x32PerturbRcLav2 = 41344,
-    AlgGpuHdr64PerturbRcLav2 = 41345,
-
-    AlgGpu1x32PerturbRcLav2Po = 41350,
-    AlgGpu2x32PerturbRcLav2Po = 41351,
-    AlgGpu1x64PerturbRcLav2Po = 41352,
-    AlgGpuHdr32PerturbRcLav2Po = 41353,
-    AlgGpuHdr2x32PerturbRcLav2Po = 41354,
-    AlgGpuHdr64PerturbRcLav2Po = 41355,
-
-    AlgGpu1x32PerturbRcLav2Lao = 41360,
-    AlgGpu2x32PerturbRcLav2Lao = 41361,
-    AlgGpu1x64PerturbRcLav2Lao = 41362,
-    AlgGpuHdr32PerturbRcLav2Lao = 41363,
-    AlgGpuHdr2x32PerturbRcLav2Lao = 41364,
-    AlgGpuHdr64PerturbRcLav2Lao = 41365,
-
     AlgGpu1x32PerturbLav2 = 41400,
     AlgGpu2x32PerturbLav2 = 41401,
     AlgGpu1x64PerturbLav2 = 41402,
@@ -336,17 +313,11 @@ enum class FractalCommand : uint32_t {
     AlgGpuHdr2x32PerturbLav2 = 41404,
     AlgGpuHdr64PerturbLav2 = 41405,
     AlgGpu1x32PerturbLav3 = 41410,
-    AlgGpu1x32PerturbRcLav3 = 41411,
     AlgGpu2x32PerturbLav3 = 41412,
-    AlgGpu2x32PerturbRcLav3 = 41413,
     AlgGpu1x64PerturbLav3 = 41414,
-    AlgGpu1x64PerturbRcLav3 = 41415,
     AlgGpuHdr32PerturbLav3 = 41416,
-    AlgGpuHdr32PerturbRcLav3 = 41417,
     AlgGpuHdr2x32PerturbLav3 = 41418,
-    AlgGpuHdr2x32PerturbRcLav3 = 41419,
     AlgGpuHdr64PerturbLav3 = 41420,
-    AlgGpuHdr64PerturbRcLav3 = 41421,
 
     // ---- Synthetic Shortcut Commands ----
     AutoZoomFeatureWithCheckpointSave = 42000,

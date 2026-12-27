@@ -12,13 +12,13 @@
 #include "KernelInvokeReferenceSetup.h"
 #include "LAReference.h"
 #include "LAStudy.h"
-#include "LosslessTrace.h"
+#include "OrbitStorageTrace.h"
 #include "PerturbationResultsHelpers.h"
 #include "QuadraticStudy.h"
 #include "TestFramework.h"
 
 // Perturb.cuh consumes the orbit descriptor and type traits above.
-#include "../FractalSharkGpuLib/LosslessOrbit.cuh"
+#include "../FractalSharkGpuLib/OrbitStorageBlocks.cuh"
 #include "../FractalSharkGpuLib/Perturb.cuh"
 
 #include <algorithm>
@@ -361,7 +361,7 @@ CUDA_CRAP uint64_t
 ComponentBits(const T &value, int32_t &exponent)
 {
     if constexpr (std::is_same_v<T, double> || std::is_same_v<T, float>) {
-        return Lossless::Bits(value);
+        return OrbitStorage::Blocks::Bits(value);
     } else if constexpr (std::is_same_v<T, CudaDblflt<MattDblflt>>) {
 #if defined(__CUDA_ARCH__)
         return __float_as_uint(value.d.head) |
@@ -387,9 +387,11 @@ CaptureFields(const T &x, const T &y)
     return words;
 }
 
-template <class I, class T, Lossless::Access Path>
+template <class I, class T, class Path>
 __global__ void
-ReadLosslessSamples(Lossless::Reader<I, T, Path> reader, SampleWords *random, SampleWords *sequential)
+ReadOrbitBlockSamples(OrbitStorage::Blocks::Reader<I, T, Path> reader,
+                      SampleWords *random,
+                      SampleWords *sequential)
 {
     const auto lane = static_cast<I>(blockIdx.x * blockDim.x + threadIdx.x);
     const auto count = reader.GetCountOrbitEntries();
@@ -404,7 +406,7 @@ ReadLosslessSamples(Lossless::Reader<I, T, Path> reader, SampleWords *random, Sa
     const I first = lane * length;
     if (first >= count)
         return;
-    typename Lossless::Reader<I, T, Path>::SeqWorkspace workspace{reader, first};
+    typename OrbitStorage::Blocks::Reader<I, T, Path>::SeqWorkspace workspace{reader, first};
     for (I i = first; i < first + length && i < count; ++i) {
         if (i != first)
             reader.GetIterSeq(workspace);
@@ -414,15 +416,16 @@ ReadLosslessSamples(Lossless::Reader<I, T, Path> reader, SampleWords *random, Sa
 
 template <class I, class T>
 void
-CheckLosslessDevice(const Lossless::View &view, const std::vector<Lossless::Sample> &samples)
+CheckOrbitBlocksDevice(const OrbitStorage::Blocks::View &view,
+                       const std::vector<OrbitStorage::Blocks::Sample> &samples)
 {
     constexpr bool extended = !std::is_same_v<T, double> && !std::is_same_v<T, float> &&
                               !std::is_same_v<T, CudaDblflt<MattDblflt>>;
     std::vector<SampleWords> expected;
     for (const auto &sample : samples) {
         if constexpr (std::is_same_v<T, HDRFloat<float>>) {
-            const T x{sample.Ex, Lossless::RestoreSingle(sample.X)};
-            const T y{sample.Ey, Lossless::RestoreSingle(sample.Y)};
+            const T x{sample.Ex, OrbitStorage::Blocks::RestoreSingle(sample.X)};
+            const T y{sample.Ey, OrbitStorage::Blocks::RestoreSingle(sample.Y)};
             expected.push_back(CaptureFields(x, y));
         } else if constexpr (extended) {
             const T x{HDRFloat<double>{sample.Ex, sample.X}};
@@ -439,7 +442,7 @@ CheckLosslessDevice(const Lossless::View &view, const std::vector<Lossless::Samp
     using Entry = GPUReferenceIter<T, PerturbExtras::Disable>;
     const bool smallerPacked = view.Bytes() < view.PreferredUploadBytes(sizeof(Entry));
     const auto check = [&](size_t deviceBytes, bool direct, bool host) {
-        Lossless::Upload upload{stream.m_Stream};
+        OrbitStorage::Blocks::Upload upload{stream.m_Stream};
         ASSERT_EQ(upload.Initialize<T>(view, 0, deviceBytes), cudaSuccess);
         ASSERT_TRUE(upload.Direct() == direct);
         ASSERT_TRUE(upload.OnHost() == host);
@@ -449,7 +452,7 @@ CheckLosslessDevice(const Lossless::View &view, const std::vector<Lossless::Samp
         const auto count = expected.size();
         TestDeviceBuffer<SampleWords> jumps(count), runs(count);
         upload.Dispatch<I, T>([&](const auto &reader) {
-            ReadLosslessSamples<<<static_cast<unsigned>((count + 63) / 64), 64, 0, stream.m_Stream>>>(
+            ReadOrbitBlockSamples<<<static_cast<unsigned>((count + 63) / 64), 64, 0, stream.m_Stream>>>(
                 reader, jumps.m_Data, runs.m_Data);
         });
         ASSERT_EQ(cudaGetLastError(), cudaSuccess);
@@ -478,19 +481,20 @@ CheckLosslessDevice(const Lossless::View &view, const std::vector<Lossless::Samp
 } // namespace
 
 void
-LAStudy::CheckLosslessWords(const Lossless::View &view, const std::vector<Lossless::Sample> &samples)
+LAStudy::CheckOrbitBlockWords(const OrbitStorage::Blocks::View &view,
+                              const std::vector<OrbitStorage::Blocks::Sample> &samples)
 {
     if (view.Single) {
         if (view.Extended)
-            CheckLosslessDevice<uint64_t, HDRFloat<float>>(view, samples);
+            CheckOrbitBlocksDevice<uint64_t, HDRFloat<float>>(view, samples);
         else
-            CheckLosslessDevice<uint32_t, float>(view, samples);
+            CheckOrbitBlocksDevice<uint32_t, float>(view, samples);
     } else if (view.Extended) {
-        CheckLosslessDevice<uint64_t, HDRFloat<double>>(view, samples);
-        CheckLosslessDevice<uint64_t, HDRFloat<CudaDblflt<MattDblflt>>>(view, samples);
+        CheckOrbitBlocksDevice<uint64_t, HDRFloat<double>>(view, samples);
+        CheckOrbitBlocksDevice<uint64_t, HDRFloat<CudaDblflt<MattDblflt>>>(view, samples);
     } else {
-        CheckLosslessDevice<uint32_t, double>(view, samples);
-        CheckLosslessDevice<uint32_t, CudaDblflt<MattDblflt>>(view, samples);
+        CheckOrbitBlocksDevice<uint32_t, double>(view, samples);
+        CheckOrbitBlocksDevice<uint32_t, CudaDblflt<MattDblflt>>(view, samples);
     }
 }
 
@@ -502,7 +506,7 @@ namespace {
 // plus one aggregate transform and one scalar-tail record.
 template <class I, class T, class M> struct TraceJumps {
     const GPU_LAReference<I, T, M> &source;
-    LosslessTrace::Event *Events;
+    OrbitStorageTrace::Event *Events;
     I *Size;
     mutable I Current{}, Pending{};
 
@@ -528,7 +532,7 @@ template <class I, class T, class M> struct TraceJumps {
     Accepted(I stage, bool) const
     {
         const auto length = Row(stage, Pending).GetLAi().StepLength;
-        Events[(*Size)++] = {LosslessTrace::Kind::Jump, Current, length, stage, Pending};
+        Events[(*Size)++] = {OrbitStorageTrace::Kind::Jump, Current, length, stage, Pending};
         Current += length;
     }
 
@@ -536,7 +540,7 @@ template <class I, class T, class M> struct TraceJumps {
     __device__ void
     LaJump(I stage, I slot, I begin, I length, const Complex &) const
     {
-        Events[(*Size)++] = {LosslessTrace::Kind::Jump, begin, length, stage, slot};
+        Events[(*Size)++] = {OrbitStorageTrace::Kind::Jump, begin, length, stage, slot};
     }
 };
 
@@ -567,8 +571,9 @@ TraceAccess(Orbit orbit,
             T centerX,
             T centerY,
             I limit,
-            LosslessTrace::Point *samples,
-            LosslessTrace::Event *events,
+            OrbitStorageTrace::Point *samples,
+            OrbitStorageTrace::Point *sequential,
+            OrbitStorageTrace::Event *events,
             I *size)
 {
     const auto index = static_cast<I>(blockIdx.x * blockDim.x + threadIdx.x);
@@ -578,6 +583,21 @@ TraceAccess(Orbit orbit,
     orbit.GetIterRandom(index, x, y);
     const auto sample = CaptureFields(x, y);
     samples[index] = {sample.X, sample.Y, sample.Ex, sample.Ey};
+
+    // Cross at least one maximum-size block boundary in a full run. Start
+    // subsequent cursors off the block grid, as after a real LA jump.
+    constexpr I run = 133;
+    const I count = orbit.GetCountOrbitEntries();
+    if (index <= (count - 1) / run) {
+        const I start = index * run;
+        typename Orbit::SeqWorkspace cursor{orbit, start};
+        for (I offset = 0; offset < run && offset < count - start; ++offset) {
+            if (offset)
+                orbit.GetIterSeq(cursor);
+            const auto next = CaptureFields(cursor.zx, cursor.zy);
+            sequential[start + offset] = {next.X, next.Y, next.Ex, next.Ey};
+        }
+    }
     if (index)
         return;
 
@@ -590,7 +610,7 @@ TraceAccess(Orbit orbit,
     table->InitializePixel(limit, dc, n, delta);
     *size = 0;
     if (n)
-        events[(*size)++] = {LosslessTrace::Kind::Transform, 0, n, 0, 0};
+        events[(*size)++] = {OrbitStorageTrace::Kind::Transform, 0, n, 0, 0};
     TraceJumps<I, T, M> probe{*table, events, size, n};
     if (third) {
         FractalShark::LAv3::Traverse<FractalShark::LAv3::ClassicPolicy>(
@@ -624,19 +644,19 @@ TraceAccess(Orbit orbit,
     // including those an optimized LA v3 kernel can prove unnecessary.
     FractalShark::LAv3::ScalarTail<FractalShark::LAv3::UnscreenedTailPolicy>(
         orbit, limit, ox, oy, n, cursor, dx, dy);
-    events[(*size)++] = {LosslessTrace::Kind::Tail, begin, n - begin, 0, start};
+    events[(*size)++] = {OrbitStorageTrace::Kind::Tail, begin, n - begin, 0, start};
 }
 
 } // namespace
 
 template <class I, class Source, class Target, class Mantissa, PerturbExtras Extras>
 void
-LosslessTrace::ReadDevice(const DeviceInput<I, Source, Extras> &result,
-                          bool third,
-                          Target centerX,
-                          Target centerY,
-                          I limit,
-                          Readback &output)
+OrbitStorageTrace::ReadDevice(const DeviceInput<I, Source, Extras> &result,
+                              bool third,
+                              Target centerX,
+                              Target centerY,
+                              I limit,
+                              Readback &output)
 {
     using Table = GPU_LAReference<I, Target, Mantissa>;
     using Row = GPU_LAInfoDeep<I, Target, Mantissa>;
@@ -672,7 +692,8 @@ LosslessTrace::ReadDevice(const DeviceInput<I, Source, Extras> &result,
                               cudaMemcpyDeviceToHost,
                               stream.m_Stream),
               cudaSuccess);
-    TestDeviceBuffer<Point> points(count);
+    TestDeviceBuffer<Point> points(count), runs(count);
+    std::vector<Point> sequential(count);
     TestDeviceBuffer<Event> events(limit + 2);
     TestDeviceBuffer<I> eventCount;
     output.Samples.resize(count);
@@ -687,10 +708,17 @@ LosslessTrace::ReadDevice(const DeviceInput<I, Source, Extras> &result,
                                          centerY,
                                          limit,
                                          points.m_Data,
+                                         runs.m_Data,
                                          events.m_Data,
                                          eventCount.m_Data);
         ASSERT_EQ(cudaGetLastError(), cudaSuccess);
         I size{};
+        ASSERT_EQ(cudaMemcpyAsync(sequential.data(),
+                                  runs.m_Data,
+                                  count * sizeof(Point),
+                                  cudaMemcpyDeviceToHost,
+                                  stream.m_Stream),
+                  cudaSuccess);
         ASSERT_EQ(cudaMemcpyAsync(output.Samples.data(),
                                   points.m_Data,
                                   count * sizeof(Point),
@@ -720,11 +748,12 @@ LosslessTrace::ReadDevice(const DeviceInput<I, Source, Extras> &result,
         }
     }
     if (const auto *encoded = result.Encoded) {
-        Lossless::Upload upload{stream.m_Stream};
+        OrbitStorage::Blocks::Upload upload{stream.m_Stream};
         ASSERT_EQ(upload.Initialize<Target>(*encoded, result.Period, SIZE_MAX), cudaSuccess);
         upload.Dispatch<I, Target>(launch);
     }
     ASSERT_TRUE(!output.Samples.empty());
+    ASSERT_TRUE(output.Samples == sequential);
     for (const auto &stage : stages)
         output.Stages.push_back(
             {stage.LAIndex, stage.MacroItCount, LA::PayloadKey::Field(stage.LAThresholdC)});
@@ -733,86 +762,138 @@ LosslessTrace::ReadDevice(const DeviceInput<I, Source, Extras> &result,
         output.Rows.push_back({LA::PayloadKey::Read(row), row.LAi.NextStageLAIndex});
 }
 
-template void LosslessTrace::ReadDevice<uint32_t, float, float, float, PerturbExtras::Disable>(
-    const LosslessTrace::DeviceInput<uint32_t, float, PerturbExtras::Disable> &,
+template void OrbitStorageTrace::ReadDevice<uint32_t, float, float, float, PerturbExtras::Disable>(
+    const OrbitStorageTrace::DeviceInput<uint32_t, float, PerturbExtras::Disable> &,
     bool,
     float,
     float,
     uint32_t,
-    LosslessTrace::Readback &);
-template void LosslessTrace::ReadDevice<uint64_t, double, double, double, PerturbExtras::Disable>(
-    const LosslessTrace::DeviceInput<uint64_t, double, PerturbExtras::Disable> &,
+    OrbitStorageTrace::Readback &);
+template void OrbitStorageTrace::
+    ReadDevice<uint32_t, float, float, float, PerturbExtras::SimpleCompression>(
+        const OrbitStorageTrace::DeviceInput<uint32_t, float, PerturbExtras::SimpleCompression> &,
+        bool,
+        float,
+        float,
+        uint32_t,
+        OrbitStorageTrace::Readback &);
+template void OrbitStorageTrace::ReadDevice<uint64_t, double, double, double, PerturbExtras::Disable>(
+    const OrbitStorageTrace::DeviceInput<uint64_t, double, PerturbExtras::Disable> &,
     bool,
     double,
     double,
     uint64_t,
-    LosslessTrace::Readback &);
-template void LosslessTrace::
+    OrbitStorageTrace::Readback &);
+template void OrbitStorageTrace::
+    ReadDevice<uint64_t, double, double, double, PerturbExtras::SimpleCompression>(
+        const OrbitStorageTrace::DeviceInput<uint64_t, double, PerturbExtras::SimpleCompression> &,
+        bool,
+        double,
+        double,
+        uint64_t,
+        OrbitStorageTrace::Readback &);
+template void OrbitStorageTrace::
     ReadDevice<uint32_t, double, CudaDblflt<MattDblflt>, CudaDblflt<MattDblflt>, PerturbExtras::Disable>(
-        const LosslessTrace::DeviceInput<uint32_t, double, PerturbExtras::Disable> &,
+        const OrbitStorageTrace::DeviceInput<uint32_t, double, PerturbExtras::Disable> &,
         bool,
         CudaDblflt<MattDblflt>,
         CudaDblflt<MattDblflt>,
         uint32_t,
-        LosslessTrace::Readback &);
-template void LosslessTrace::ReadDevice<uint32_t,
-                                        CudaDblflt<MattDblflt>,
-                                        CudaDblflt<MattDblflt>,
-                                        CudaDblflt<MattDblflt>,
-                                        PerturbExtras::Disable>(
-    const LosslessTrace::DeviceInput<uint32_t, CudaDblflt<MattDblflt>, PerturbExtras::Disable> &,
+        OrbitStorageTrace::Readback &);
+template void OrbitStorageTrace::ReadDevice<uint32_t,
+                                            CudaDblflt<MattDblflt>,
+                                            CudaDblflt<MattDblflt>,
+                                            CudaDblflt<MattDblflt>,
+                                            PerturbExtras::Disable>(
+    const OrbitStorageTrace::DeviceInput<uint32_t, CudaDblflt<MattDblflt>, PerturbExtras::Disable> &,
     bool,
     CudaDblflt<MattDblflt>,
     CudaDblflt<MattDblflt>,
     uint32_t,
-    LosslessTrace::Readback &);
-template void LosslessTrace::
+    OrbitStorageTrace::Readback &);
+template void OrbitStorageTrace::ReadDevice<uint32_t,
+                                            CudaDblflt<MattDblflt>,
+                                            CudaDblflt<MattDblflt>,
+                                            CudaDblflt<MattDblflt>,
+                                            PerturbExtras::SimpleCompression>(
+    const OrbitStorageTrace::
+        DeviceInput<uint32_t, CudaDblflt<MattDblflt>, PerturbExtras::SimpleCompression> &,
+    bool,
+    CudaDblflt<MattDblflt>,
+    CudaDblflt<MattDblflt>,
+    uint32_t,
+    OrbitStorageTrace::Readback &);
+template void OrbitStorageTrace::
     ReadDevice<uint32_t, HDRFloat<float>, HDRFloat<float>, float, PerturbExtras::Disable>(
-        const LosslessTrace::DeviceInput<uint32_t, HDRFloat<float>, PerturbExtras::Disable> &,
+        const OrbitStorageTrace::DeviceInput<uint32_t, HDRFloat<float>, PerturbExtras::Disable> &,
         bool,
         HDRFloat<float>,
         HDRFloat<float>,
         uint32_t,
-        LosslessTrace::Readback &);
-template void LosslessTrace::
+        OrbitStorageTrace::Readback &);
+template void OrbitStorageTrace::
+    ReadDevice<uint32_t, HDRFloat<float>, HDRFloat<float>, float, PerturbExtras::SimpleCompression>(
+        const OrbitStorageTrace::DeviceInput<uint32_t, HDRFloat<float>, PerturbExtras::SimpleCompression>
+            &,
+        bool,
+        HDRFloat<float>,
+        HDRFloat<float>,
+        uint32_t,
+        OrbitStorageTrace::Readback &);
+template void OrbitStorageTrace::
     ReadDevice<uint64_t, HDRFloat<double>, HDRFloat<double>, double, PerturbExtras::Disable>(
-        const LosslessTrace::DeviceInput<uint64_t, HDRFloat<double>, PerturbExtras::Disable> &,
+        const OrbitStorageTrace::DeviceInput<uint64_t, HDRFloat<double>, PerturbExtras::Disable> &,
         bool,
         HDRFloat<double>,
         HDRFloat<double>,
         uint64_t,
-        LosslessTrace::Readback &);
-template void LosslessTrace::ReadDevice<uint32_t,
-                                        HDRFloat<double>,
-                                        HDRFloat<CudaDblflt<MattDblflt>>,
-                                        CudaDblflt<MattDblflt>,
-                                        PerturbExtras::Disable>(
-    const LosslessTrace::DeviceInput<uint32_t, HDRFloat<double>, PerturbExtras::Disable> &,
+        OrbitStorageTrace::Readback &);
+template void OrbitStorageTrace::ReadDevice<uint64_t,
+                                            HDRFloat<double>,
+                                            HDRFloat<double>,
+                                            double,
+                                            PerturbExtras::SimpleCompression>(
+    const OrbitStorageTrace::DeviceInput<uint64_t, HDRFloat<double>, PerturbExtras::SimpleCompression> &,
+    bool,
+    HDRFloat<double>,
+    HDRFloat<double>,
+    uint64_t,
+    OrbitStorageTrace::Readback &);
+template void OrbitStorageTrace::ReadDevice<uint32_t,
+                                            HDRFloat<double>,
+                                            HDRFloat<CudaDblflt<MattDblflt>>,
+                                            CudaDblflt<MattDblflt>,
+                                            PerturbExtras::Disable>(
+    const OrbitStorageTrace::DeviceInput<uint32_t, HDRFloat<double>, PerturbExtras::Disable> &,
     bool,
     HDRFloat<CudaDblflt<MattDblflt>>,
     HDRFloat<CudaDblflt<MattDblflt>>,
     uint32_t,
-    LosslessTrace::Readback &);
-template void LosslessTrace::ReadDevice<uint32_t,
-                                        HDRFloat<CudaDblflt<MattDblflt>>,
-                                        HDRFloat<CudaDblflt<MattDblflt>>,
-                                        CudaDblflt<MattDblflt>,
-                                        PerturbExtras::Disable>(
-    const LosslessTrace::DeviceInput<uint32_t, HDRFloat<CudaDblflt<MattDblflt>>, PerturbExtras::Disable>
-        &,
+    OrbitStorageTrace::Readback &);
+template void OrbitStorageTrace::ReadDevice<uint32_t,
+                                            HDRFloat<CudaDblflt<MattDblflt>>,
+                                            HDRFloat<CudaDblflt<MattDblflt>>,
+                                            CudaDblflt<MattDblflt>,
+                                            PerturbExtras::Disable>(
+    const OrbitStorageTrace::
+        DeviceInput<uint32_t, HDRFloat<CudaDblflt<MattDblflt>>, PerturbExtras::Disable> &,
     bool,
     HDRFloat<CudaDblflt<MattDblflt>>,
     HDRFloat<CudaDblflt<MattDblflt>>,
     uint32_t,
-    LosslessTrace::Readback &);
-template void LosslessTrace::
-    ReadDevice<uint64_t, HDRFloat<double>, HDRFloat<double>, double, PerturbExtras::SimpleCompression>(
-        const LosslessTrace::DeviceInput<uint64_t, HDRFloat<double>, PerturbExtras::SimpleCompression> &,
-        bool,
-        HDRFloat<double>,
-        HDRFloat<double>,
-        uint64_t,
-        LosslessTrace::Readback &);
+    OrbitStorageTrace::Readback &);
+template void OrbitStorageTrace::ReadDevice<uint32_t,
+                                            HDRFloat<CudaDblflt<MattDblflt>>,
+                                            HDRFloat<CudaDblflt<MattDblflt>>,
+                                            CudaDblflt<MattDblflt>,
+                                            PerturbExtras::SimpleCompression>(
+    const OrbitStorageTrace::
+        DeviceInput<uint32_t, HDRFloat<CudaDblflt<MattDblflt>>, PerturbExtras::SimpleCompression> &,
+    bool,
+    HDRFloat<CudaDblflt<MattDblflt>>,
+    HDRFloat<CudaDblflt<MattDblflt>>,
+    uint32_t,
+    OrbitStorageTrace::Readback &);
 
 TEST(CudaLA_ScalarScreen)
 {

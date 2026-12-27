@@ -97,7 +97,7 @@ public:
                bool terminal,
                std::chrono::steady_clock::time_point now)
     {
-        if (const auto *encoded = results.GetLossless()) {
+        if (const auto *encoded = results.GetBlocks()) {
             Update(encoded->Count(),
                    backend,
                    activeLimbs,
@@ -106,7 +106,7 @@ public:
                    terminal,
                    now,
                    [&](OrbitDensity &density, size_t start) {
-                       return density.AddLossless(*encoded, start);
+                       return density.AddOrbitBlocks(*encoded, start);
                    });
         } else {
             Batch(std::span{results.GetOrbitData(), results.GetCompressedOrUncompressedOrbitSize()},

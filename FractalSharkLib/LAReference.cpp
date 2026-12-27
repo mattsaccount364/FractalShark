@@ -55,8 +55,7 @@ LAReference<IterType, Float, SubType, PExtras>::CalculatePeriod(IterType maxRefI
 {
     // Both builders synthesize the target span the same way. The version's
     // detection exponents still decide where actual rows can end earlier.
-    constexpr bool waypoints = PExtras == PerturbExtras::SimpleCompression;
-    const int periodDivisor = m_LAParameters.PeriodDivisor(waypoints);
+    const int periodDivisor = m_LAParameters.PeriodDivisor();
     const double nthRoot = std::round(std::log2(static_cast<double>(maxRefIteration)) / periodDivisor);
     return stepLength * static_cast<IterType>(std::round(std::pow(ratio, 1.0 / nthRoot)));
 }
@@ -67,7 +66,7 @@ typename LAReference<IterType, Float, SubType, PExtras>::ConstructionEntry
 LAReference<IterType, Float, SubType, PExtras>::MakeOrbitEntry(
     const LAParametersRuntime<Float> &parameters,
     const PerturbationResults<IterType, PerturbType, PExtras> &results,
-    RuntimeDecompressor<IterType, Float, PExtras> &decompressor,
+    OrbitStorage::Reader<IterType, Float, PExtras> &decompressor,
     IterType index,
     bool appendNext)
 {
@@ -85,7 +84,7 @@ LAReference<IterType, Float, SubType, PExtras>::InitializeOrbitStage(
     const LAParametersRuntime<Float> &parameters,
     const PerturbationResults<IterType, PerturbType, PExtras> &PerturbationResults,
     IterType maxRefIteration,
-    RuntimeDecompressor<IterType, Float, PExtras> &decompressor,
+    OrbitStorage::Reader<IterType, Float, PExtras> &decompressor,
     OrbitStageState &state,
     ConstructionTable &constructionTable)
 requires(PExtras != PerturbExtras::MaxCompression)
@@ -213,7 +212,7 @@ requires(PExtras != PerturbExtras::MaxCompression)
 {
 
     auto compressionHelper{
-        std::make_unique<RuntimeDecompressor<IterType, Float, PExtras>>(PerturbationResults)};
+        std::make_unique<OrbitStorage::Reader<IterType, Float, PExtras>>(PerturbationResults)};
 
     OrbitStageState state{};
     if (!InitializeOrbitStage(parameters,
@@ -316,7 +315,7 @@ requires(PExtras != PerturbExtras::MaxCompression)
     }
 
     auto compressionHelper{
-        std::make_unique<RuntimeDecompressor<IterType, Float, PExtras>>(PerturbationResults)};
+        std::make_unique<OrbitStorage::Reader<IterType, Float, PExtras>>(PerturbationResults)};
 
     OrbitStageState state{};
     if (!InitializeOrbitStage(parameters,
@@ -388,7 +387,7 @@ requires(PExtras != PerturbExtras::MaxCompression)
         FractalShark::Platform::SetCurrentThreadName(L"LAReference Starter Thread");
 
         auto compressionHelper{
-            std::make_unique<RuntimeDecompressor<IterType, Float, PExtras>>(PerturbationResults)};
+            std::make_unique<OrbitStorage::Reader<IterType, Float, PExtras>>(PerturbationResults)};
 
         const auto threadBoundary = maxRefIteration / ThreadCount;
 
@@ -479,7 +478,7 @@ requires(PExtras != PerturbExtras::MaxCompression)
         FractalShark::Platform::SetCurrentThreadName(
             (L"LAReference Worker Thread " + std::to_wstring(ThreadID)).c_str());
         auto compressionHelper{
-            std::make_unique<RuntimeDecompressor<IterType, Float, PExtras>>(PerturbationResults)};
+            std::make_unique<OrbitStorage::Reader<IterType, Float, PExtras>>(PerturbationResults)};
 
         size_t NextThread = ThreadID + 1;
         const auto LastThread = ThreadCount - 1;
@@ -952,7 +951,7 @@ LAReference<IterType, Float, SubType, PExtras>::CreateNewLAStage(
     IterType Period = 0;
 
     auto compressionHelper{
-        std::make_unique<RuntimeDecompressor<IterType, Float, PExtras>>(PerturbationResults)};
+        std::make_unique<OrbitStorage::Reader<IterType, Float, PExtras>>(PerturbationResults)};
 
     if (PrevStage > MaxLAStages) {
         FractalShark::Log::LogLine(__FILE__, __LINE__) << L"Too many stages :(";
@@ -1222,19 +1221,18 @@ struct CompensatedCoefficient {
     }
 };
 
-template <typename IterType>
+template <typename IterType, PerturbExtras Layout>
 void
-RefinePairedTransform(
-    const PerturbationResults<IterType, HDRFloat<double>, PerturbExtras::Disable> &orbit,
-    LAInfoDeep<IterType, HDRFloat<double>, double, PerturbExtras::Disable> row,
-    const LAInfoDeep<IterType, HDRFloat<double>, double, PerturbExtras::Disable> &next,
-    HDRFloat<double> radius,
-    ATInfo<IterType, HDRFloat<double>, double> &at)
+RefinePairedTransform(const PerturbationResults<IterType, HDRFloat<double>, Layout> &orbit,
+                      LAInfoDeep<IterType, HDRFloat<double>, double, Layout> row,
+                      const LAInfoDeep<IterType, HDRFloat<double>, double, Layout> &next,
+                      HDRFloat<double> radius,
+                      ATInfo<IterType, HDRFloat<double>, double> &at)
 {
     // The first transition contributes A=B=1. Sample length is the
     // endpoint used for RefC, so it must not be multiplied into A or B.
     CompensatedCoefficient a, b;
-    RuntimeDecompressor reader{orbit};
+    OrbitStorage::Reader reader{orbit};
     for (IterType i = 1; i < at.StepLength; ++i) {
         const auto z = orbit.GetComplex(reader, i);
         if (!a.Step(z, false) || !b.Step(z, true))
@@ -1333,7 +1331,7 @@ requires(PExtras != PerturbExtras::MaxCompression)
     if (m_Study)
         m_Study->Composition = lap();
     CreateATFromLA(radius, UseSmallExponents);
-    if constexpr (PExtras == PerturbExtras::Disable && std::is_same_v<Float, HDRFloat<double>> &&
+    if constexpr (std::is_same_v<Float, HDRFloat<double>> &&
                   std::is_same_v<PerturbType, HDRFloat<double>>) {
         // Only the HDR double source for the paired renderer uses small
         // exponents here. Follow the same longest-first selection order

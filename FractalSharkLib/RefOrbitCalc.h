@@ -7,6 +7,7 @@ struct OrbitProgressSink;
 } // namespace FractalShark
 
 #include "HDRFloat.h"
+#include "OrbitStorage.h"
 #include "RefOrbitBackendPolicy.h"
 #include "RefOrbitPrecisionStats.h"
 #include "RefOrbitUpload.h"
@@ -47,11 +48,11 @@ class RefOrbitMT9DiagnosticObserver;
 namespace FractalShark {
 
 namespace Tests {
-class LosslessTraceAccess;
+class OrbitStorageTraceAccess;
 }
 
 class RefOrbitCalc {
-    friend class Tests::LosslessTraceAccess;
+    friend class Tests::OrbitStorageTraceAccess;
 
 public:
     using AwesomeVariant = std::variant<
@@ -328,8 +329,11 @@ public:
                                              std::wstring imagFilename,
                                              RecommendedSettings *recommendedSettings);
 
+    // A comparison passes no runtime storage request and reads the saved
+    // precision directly. Interactive loads pass the selected storage.
     RefOrbitCalc::AwesomeVariantUniquePtr LoadOrbitConst(CompressToDisk compression,
                                                          std::wstring imagFilename,
+                                                         std::optional<OrbitStorage::Options> request,
                                                          RecommendedSettings *recommendedSettings) const;
 
     // Caller holds the calculation lock; collection also locks orbit storage.
@@ -354,18 +358,13 @@ private:
     void ClearPerturbationResultsLocked();
     static constexpr size_t MaxStoredOrbits = 64;
 
-    template <typename DestIterType, class DestT, PerturbExtras DestPExtras>
-    RefOrbitCalc::AwesomeVariantUniquePtr LoadOrbitConvert(CompressToDisk compression,
-                                                           std::wstring imagFilename,
-                                                           RecommendedSettings *recommendedSettings);
+    template <typename IterType, class T>
+    AwesomeVariantUniquePtr DecodeOrbit(OrbitParameterPack &params, OrbitStorage::Options options) const;
 
     void LoadOrbitConstInternal(OrbitParameterPack &orbitParameterPack,
                                 CompressToDisk compression,
                                 std::wstring imagFilename,
                                 RecommendedSettings *recommendedSettings) const;
-
-    bool RequiresCompression(RenderAlgorithm renderAlg) const;
-    // bool IsThisPerturbationArrayUsed(void *check) const;
 
     template <typename IterType, class T, PerturbExtras PExtras>
     const PerturbationResults<IterType, T, PExtras> *GetPerturbationResults(size_t index) const;
@@ -375,22 +374,30 @@ private:
               class SubType,
               bool Periodicity,
               BenchmarkMode BenchmarkState,
-              ReuseMode Reuse>
-    bool AddPerturbationReferencePointSTReuse(const FractalShark::RefOrbitDecision &decision,
-                                              const PointZoomBBConverter &ptz,
-                                              HighPrecision initX,
-                                              HighPrecision initY);
+              ReuseMode Reuse,
+              PerturbExtras PExtras,
+              PerturbExtras Anchor>
+    bool AddPerturbationReferencePointSTReuse(
+        const FractalShark::RefOrbitDecision &decision,
+        const PointZoomBBConverter &ptz,
+        HighPrecision initX,
+        HighPrecision initY,
+        const PerturbationResults<IterType, T, Anchor> *existingResults);
 
     template <typename IterType,
               class T,
               class SubType,
               bool Periodicity,
               BenchmarkMode BenchmarkState,
-              ReuseMode Reuse>
-    bool AddPerturbationReferencePointMT3Reuse(const FractalShark::RefOrbitDecision &decision,
-                                               const PointZoomBBConverter &ptz,
-                                               HighPrecision initX,
-                                               HighPrecision initY);
+              ReuseMode Reuse,
+              PerturbExtras PExtras,
+              PerturbExtras Anchor>
+    bool AddPerturbationReferencePointMT3Reuse(
+        const FractalShark::RefOrbitDecision &decision,
+        const PointZoomBBConverter &ptz,
+        HighPrecision initX,
+        HighPrecision initY,
+        const PerturbationResults<IterType, T, Anchor> *existingResults);
 
     template <typename IterType,
               class T,
@@ -472,12 +479,11 @@ private:
     void InitAllocatorsIfNeeded(std::unique_ptr<MPIRBoundedAllocator> &boundedAllocator,
                                 std::unique_ptr<MPIRBumpAllocator> &bumpAllocator);
 
-    template <typename IterType, class T>
-    bool GetReuseResults(
-        const HighPrecision &cx,
-        const HighPrecision &cy,
-        const PerturbationResults<IterType, T, PerturbExtras::Disable> &existingAuthoritativeResults,
-        PerturbationResults<IterType, T, PerturbExtras::Disable> *&outResults);
+    template <typename IterType, class T, PerturbExtras Anchor, PerturbExtras PExtras>
+    bool GetReuseResults(const HighPrecision &cx,
+                         const HighPrecision &cy,
+                         const PerturbationResults<IterType, T, Anchor> &existingAuthoritativeResults,
+                         PerturbationResults<IterType, T, PExtras> &outResults);
 
     void GetEstimatedPrecision(uint64_t authoritativePrecisionInBits,
                                int64_t &deltaPrecision,
@@ -500,7 +506,17 @@ private:
 
     AddPointOptions m_RefOrbitOptions;
 
+    // Never reserve a raw orbit's high water mark for a sparse RC vector.
+    // A packed store grows its own streams so its vector count is zero.
     size_t m_GuessReserveSize;
+    PerturbExtras m_ReserveLayout{PerturbExtras::Disable};
+    template <class Results>
+    void
+    RememberReservation(const Results &results)
+    {
+        m_ReserveLayout = Results::LocalPExtras;
+        m_GuessReserveSize = results.VectorEntryCount();
+    }
 
     size_t GetNextGenerationNumber() const;
     mutable size_t m_GenerationNumber;

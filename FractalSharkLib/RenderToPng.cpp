@@ -62,6 +62,9 @@ RenderToPng(const RenderRequest &req,
     fractal.ResetDimensions(static_cast<size_t>(req.Width), static_cast<size_t>(req.Height), UINT32_MAX);
     fractal.SetIterType(IterTypeEnum::Bits64);
 
+    // A reused batch or server renderer must not leak a preceding image's
+    // acceptance preset. A built-in view may supply its own default below.
+    fractal.GetLAParameters().SetAcceptance(LAParameters::Acceptance::Standard);
     try {
         switch (req.ViewSource) {
             case RenderRequest::ViewSourceKind::Builtin:
@@ -90,13 +93,7 @@ RenderToPng(const RenderRequest &req,
     if (req.LAAcceptance)
         fractal.GetLAParameters().SetAcceptance(*req.LAAcceptance);
     fractal.GetLAParameters().SetStorage(req.LAStorage.value_or(LAParameters::Storage::Dense));
-    if (req.LAGrouping)
-        fractal.GetLAParameters().SetGrouping(*req.LAGrouping);
-    if (req.LosslessOrbit && !SupportsLosslessOrbit(req.Algorithm.Algorithm))
-        return fail("The requested renderer does not support lossless orbit storage", 2);
-    if (req.LosslessOrbit)
-        fractal.SetLosslessOptions({*req.LosslessOrbit});
-    fractal.SetLosslessOrbit(req.LosslessOrbit.has_value());
+    fractal.GetLAParameters().SetGrouping(req.LAGrouping.value_or(LAParameters::Grouping::Fine));
 
     if (req.Iterations != 0) {
         fractal.SetNumIterations<uint64_t>(req.Iterations);
@@ -122,7 +119,13 @@ RenderToPng(const RenderRequest &req,
         return fail(message.str(), 1);
     }
 
+    // Resolve Auto with this request's bounds, after both the view and
+    // renderer are installed. A reused server must not inherit a previous choice.
+    fractal.SetOrbitStorage({req.Storage});
+
     if (!req.Quiet) {
+        if (fractal.GetOrbitStorage().Method != req.Storage)
+            out << "Using uncompressed orbit storage for " << fractal.GetRenderAlgorithmName() << ".\n";
         out << "Rendering " << req.Width << "x" << req.Height << " pixels with "
             << (req.Algorithm.AlgorithmStr ? req.Algorithm.AlgorithmStr : "<null>") << "...\n";
         out.flush();

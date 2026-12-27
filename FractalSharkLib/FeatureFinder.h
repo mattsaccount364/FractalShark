@@ -56,7 +56,9 @@ std::string ComputeNRCheckpointPreviewZoom(const DiagnosticState &diag,
 void DeleteNRCheckpoint();
 
 template <typename IterType, class T, PerturbExtras PExtras> class PerturbationResults;
-template <typename IterType, class T, PerturbExtras PExtras> class RuntimeDecompressor;
+namespace OrbitStorage {
+template <typename IterType, class T, PerturbExtras PExtras> class Reader;
+}
 template <typename IterType, class Float, class SubType, PerturbExtras PExtras> class LAReference;
 
 class FeatureSummary;
@@ -107,12 +109,12 @@ public:
 
     bool FindPeriodicPoint(IterType maxIters,
                            const PerturbationResults<IterType, T, PExtras> &results,
-                           RuntimeDecompressor<IterType, T, PExtras> &dec,
+                           OrbitStorage::Reader<IterType, T, PExtras> &dec,
                            FeatureSummary &feature) const;
 
     bool FindPeriodicPoint(IterType maxIters,
                            const PerturbationResults<IterType, T, PExtras> &results,
-                           RuntimeDecompressor<IterType, T, PExtras> &dec,
+                           OrbitStorage::Reader<IterType, T, PExtras> &dec,
                            LAReference<IterType, T, SubType, PExtras> &laRef,
                            FeatureSummary &feature) const;
 
@@ -146,7 +148,7 @@ private:
     struct PTEvaluator {
         const FeatureFinder *self;
         const PerturbationResults<IterType, T, PExtras> *results;
-        RuntimeDecompressor<IterType, T, PExtras> *dec;
+        OrbitStorage::Reader<IterType, T, PExtras> *dec;
 
         template <bool FindPeriod>
         bool Eval(const C &c,
@@ -165,7 +167,7 @@ private:
     struct LAEvaluator {
         const FeatureFinder *self;
         const PerturbationResults<IterType, T, PExtras> *results;
-        RuntimeDecompressor<IterType, T, PExtras> *dec;
+        OrbitStorage::Reader<IterType, T, PExtras> *dec;
         LAReference<IterType, T, SubType, PExtras> *laRef;
 
         template <bool FindPeriod>
@@ -203,7 +205,7 @@ private:
 
     template <bool FindPeriod>
     bool Evaluate_PT(const PerturbationResults<IterType, T, PExtras> &results,
-                     RuntimeDecompressor<IterType, T, PExtras> &dec,
+                     OrbitStorage::Reader<IterType, T, PExtras> &dec,
                      const HighPrecision &cXHp,
                      const HighPrecision &cYHp,
                      T R,

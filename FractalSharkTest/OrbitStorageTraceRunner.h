@@ -3,8 +3,8 @@
 #include "CpuRenderTrace.h"
 #include "Environment.h"
 #include "Fractal.h"
-#include "LosslessOrbitBuilder.h"
-#include "LosslessTrace.h"
+#include "OrbitStorageBlockBuilder.h"
+#include "OrbitStorageTrace.h"
 #include "PerturbationResults.h"
 #include "RefOrbitDetails.h"
 #include "RenderThreadPool.h"
@@ -21,7 +21,7 @@ namespace FractalShark::Tests {
 
 // Inspect the exact cache entry used for the completed frame, including
 // the paired raw conversion. Never construct another orbit as an oracle.
-class LosslessTraceAccess {
+class OrbitStorageTraceAccess {
 public:
     template <class I, class Source, class Mantissa, class Host, PerturbExtras Extras, bool Third>
     static const auto *
@@ -48,20 +48,20 @@ public:
         std::scoped_lock lock{cache.m_PerturbationMutex};
         PredictionCounts counts;
         const auto count = [&](const auto *result) {
-            const auto *orbit = result ? result->GetLossless() : nullptr;
+            const auto *orbit = result ? result->GetBlocks() : nullptr;
             if (!orbit)
                 return;
             const auto &view = orbit->GetView();
-            if (!Lossless::HasMask(view.Settings.Method))
+            if (!OrbitStorage::Blocks::HasMask(view.Settings.Method))
                 return;
             const uint64_t blockSize = view.Settings.BlockSize;
-            const uint64_t pairWords =
-                view.Single ? Lossless::Format<float>::PairWords : Lossless::Format<double>::PairWords;
+            const uint64_t pairWords = view.Single ? OrbitStorage::Blocks::Format<float>::PairWords
+                                                   : OrbitStorage::Blocks::Format<double>::PairWords;
             for (uint64_t i = 0; i < view.Blocks(); ++i) {
                 const uint64_t offset = view.Offsets[i];
-                if (offset & Lossless::LiteralBlock)
+                if (offset & OrbitStorage::Blocks::LiteralBlock)
                     continue;
-                const auto *mask = view.Words + (offset & Lossless::OffsetMask) + pairWords;
+                const auto *mask = view.Words + (offset & OrbitStorage::Blocks::OffsetMask) + pairWords;
                 const uint64_t predicted = std::min(blockSize, view.PhysicalCount - i * blockSize) - 1;
                 uint64_t misses{};
                 for (uint64_t word = 0; word < (blockSize + 63) / 64; ++word)
@@ -85,7 +85,7 @@ public:
     }
 };
 
-namespace LosslessTrace {
+namespace OrbitStorageTrace {
 
 inline std::filesystem::path
 TraceDirectory()
@@ -93,7 +93,7 @@ TraceDirectory()
     const auto &options = TestFramework::CurrentOptions();
     if (!options.ExportCpuProofTraces || options.OutputDirectory.empty())
         return {};
-    const auto path = std::filesystem::absolute(options.OutputDirectory) / "lossless";
+    const auto path = std::filesystem::absolute(options.OutputDirectory) / "orbit-storage";
     std::filesystem::create_directories(path);
     return path;
 }
@@ -192,7 +192,7 @@ public:
           const Readback &candidate)
     {
         static_assert(std::endian::native == std::endian::little);
-        Word(0x46534c4c); // FSLL
+        Word(0x46534f53); // FSOS
         Word(device);
         Word(third ? 3 : 2);
         Word(extended);
@@ -202,22 +202,51 @@ public:
         Word(limit);
         Word(width);
         Word(height);
-        if (const auto *orbit = result.GetLossless()) {
+        if (const auto *orbit = result.GetBlocks()) {
             const auto &v = orbit->GetView();
-            Word(1 + static_cast<uint32_t>(v.Settings.Method));
+            // Replay tags are part of the test protocol, independent of both
+            // the application enum and Imagina's extension tags.
+            switch (v.Settings.Method) {
+                case OrbitStorage::Mode::LosslessFma:
+                    Word(2);
+                    break;
+                case OrbitStorage::Mode::LosslessFmaBitmap:
+                    Word(3);
+                    break;
+                case OrbitStorage::Mode::LosslessFixedBitmap:
+                    Word(4);
+                    break;
+                default:
+                    throw FractalSharkSeriousException("Invalid packed trace method");
+            }
             Word(device && v.PrefersDirect());
             Word(v.Settings.BlockSize);
             Word(v.PhysicalCount);
-            Word(single ? Lossless::Bits(v.C.SingleX) : Lossless::Bits(v.C.X));
-            Word(single ? Lossless::Bits(v.C.SingleY) : Lossless::Bits(v.C.Y));
+            Word(single ? OrbitStorage::Blocks::Bits(v.C.SingleX) : OrbitStorage::Blocks::Bits(v.C.X));
+            Word(single ? OrbitStorage::Blocks::Bits(v.C.SingleY) : OrbitStorage::Blocks::Bits(v.C.Y));
             Word(static_cast<uint64_t>(v.C.FixedX));
             Word(static_cast<uint64_t>(v.C.FixedY));
             Array(v.Words, v.WordCount());
             Array(v.Offsets, v.Blocks() + 1);
             Array(v.Spans, 2 * v.SpanCount);
         } else {
-            // RC only contributes a dense vs indexed row comparison.
-            Word(0);
+            // Capture the physical backing independently of the two rendered
+            // frames. For RC only retained samples have original word values.
+            constexpr bool rc = Extras == PerturbExtras::SimpleCompression;
+            Word(rc ? 1 : 0);
+            const auto count = result.GetCompressedOrUncompressedOrbitSize();
+            Word(count);
+            for (size_t index = 0; index < count; ++index) {
+                const auto &point = result.GetOrbitData()[index];
+                if constexpr (rc)
+                    Word(point.u.f.CompressionIndex);
+                const auto x = LA::PayloadKey::Field(point.x);
+                const auto y = LA::PayloadKey::Field(point.y);
+                Word(x.Value);
+                Word(y.Value);
+                Word(std::bit_cast<uint32_t>(x.Exponent) |
+                     (uint64_t{std::bit_cast<uint32_t>(y.Exponent)} << 32));
+            }
         }
 
         const auto &table = *result.GetLaReference();
@@ -258,19 +287,35 @@ ReadCounts(Fractal &camera, Readback &frame)
             frame.Counts.push_back(pixels.GetItersArrayValSlow(x, y));
 }
 
-template <class I, class T>
+template <class I, class T, PerturbExtras Extras>
 void
-ReadHost(const PerturbationResults<I, T, PerturbExtras::Disable> &result,
-         const CpuRenderTrace &trace,
-         Readback &out)
+ReadHost(const PerturbationResults<I, T, Extras> &result, const CpuRenderTrace &trace, Readback &out)
 {
-    RuntimeDecompressor reader{result};
+    OrbitStorage::Reader reader{result};
     for (I i = 0; i < result.GetCountOrbitEntries(); ++i) {
         T x{}, y{};
         result.GetComplex(reader, i, x, y);
-        out.Samples.push_back(
-            {Lossless::Bits(x.getMantissa()), Lossless::Bits(y.getMantissa()), x.getExp(), y.getExp()});
+        out.Samples.push_back({OrbitStorage::Blocks::Bits(x.getMantissa()),
+                               OrbitStorage::Blocks::Bits(y.getMantissa()),
+                               x.getExp(),
+                               y.getExp()});
     }
+    // Read back in descending order with the pixel worker cursor. This
+    // exercises seeks independently of the construction reader's forward pass.
+    OrbitStorage::Visit(result.GetOrbitStorage().Method, [&]<OrbitStorage::Mode Method>() {
+        if constexpr (OrbitStorage::Layout<Method> == Extras) {
+            OrbitStorage::View<Method, I, T> random{result};
+            for (I i = result.GetCountOrbitEntries(); i > 0; --i) {
+                T x{}, y{};
+                random.Read(i - 1, x, y);
+                const Point sample{OrbitStorage::Blocks::Bits(x.getMantissa()),
+                                   OrbitStorage::Blocks::Bits(y.getMantissa()),
+                                   x.getExp(),
+                                   y.getExp()};
+                ASSERT_TRUE(sample == out.Samples[i - 1]);
+            }
+        }
+    });
     const auto &table = *result.GetLaReference();
     for (size_t i = 0; i < table.LogicalRows(); ++i) {
         const auto row = table.LogicalRow(i);
@@ -303,11 +348,11 @@ template <bool Device,
           class Target,
           class M>
 void
-Check(Fractal &camera,
-      const std::filesystem::path &directory,
-      RenderAlgorithmEnum algorithm,
-      unsigned view,
-      I limit)
+CheckLayout(Fractal &camera,
+            const std::filesystem::path &directory,
+            RenderAlgorithmEnum algorithm,
+            unsigned view,
+            I limit)
 {
     constexpr bool paired = !std::is_same_v<Target, Source>;
     constexpr bool single = std::is_same_v<S, float>;
@@ -324,28 +369,24 @@ Check(Fractal &camera,
     ASSERT_TRUE(camera.SetRenderAlgorithm(GetRenderAlgorithmTupleEntry(algorithm)));
     camera.ClearPerturbationResults(RefOrbitCalc::PerturbationResultType::All);
     Readback baseline;
-    const auto capture = [&]<bool Indexed>(Lossless::Predictor method) {
-        using Host = std::conditional_t<Indexed, Source, Target>;
+    const auto capture = [&]<bool Indexed, bool Packed>(OrbitStorage::Options options) {
+        // Paired raw/RC references are converted before upload. Packed
+        // references retain the source words until the device reader runs.
+        using Host = std::conditional_t<Packed, Source, Target>;
+        ASSERT_TRUE(OrbitStorage::IsPacked(options.Method) == Packed);
         camera.GetRenderPool()->Drain();
         camera.GetLAParameters().SetStorage(Indexed ? LAParameters::Storage::Deduplicated
                                                     : LAParameters::Storage::Dense);
-        // Exercise each mask capacity and force the direct path on a
-        // repeating example without requiring a long orbit.
-        const auto block = method == Lossless::Predictor::Fma     ? 32u
-                           : method == Lossless::Predictor::Fixed ? 64u
-                                                                  : 128u;
-        const auto upload = view == 28 && method == Lossless::Predictor::Fixed
-                                ? Lossless::Dictionary::Direct
-                                : Lossless::Dictionary::Packed;
-        camera.SetLosslessOptions({method, upload, block});
-        camera.SetLosslessOrbit(Indexed);
+        camera.SetOrbitStorage(options);
+        ASSERT_TRUE(camera.GetOrbitStorage() == options);
         camera.ForceRecalc();
         camera.PrepareReferenceForCurrentView();
         const auto filename = std::string(GetRenderAlgorithmTupleEntry(algorithm).AlgorithmStr) + "-" +
-                              std::to_string(view) + "-" +
-                              std::to_string(static_cast<unsigned>(method)) + ".fsll";
+                              std::to_string(view) + "-" + OrbitStorage::Describe(options.Method).Key +
+                              (options.Upload == OrbitStorage::Dictionary::Direct ? "-direct" : "") +
+                              ".fsos";
         size_t importedGeneration{};
-        if constexpr (Indexed && !rc) {
+        if constexpr (Packed) {
             // The companion file lets Lean compare the actual on-disk
             // recovery stream to the words served to both renderers.
             // With tracing disabled the scoped test directory owns the file.
@@ -355,7 +396,7 @@ Check(Fractal &camera,
                 nullptr, CompressToDisk::MaxCompressionImagina, ImaginaSettings::ConvertToCurrent, path);
             RefOrbitDetails details{};
             camera.GetSomeDetails(details);
-            ASSERT_TRUE(details.Imported && details.LosslessOrbit);
+            ASSERT_TRUE(details.Imported && details.Storage == options.Method);
             importedGeneration = details.Generation;
             ASSERT_TRUE(importedGeneration != 0);
         }
@@ -368,20 +409,20 @@ Check(Fractal &camera,
         }
         Readback frame;
         ReadCounts(camera, frame);
-        const auto *result = LosslessTraceAccess::Lookup<I, Source, S, Host, Extras, Third>(camera);
+        const auto *result = OrbitStorageTraceAccess::Lookup<I, Source, S, Host, Extras, Third>(camera);
         ASSERT_TRUE(result && result->GetLaReference());
-        if constexpr (Indexed && !rc)
+        if constexpr (Packed)
             ASSERT_EQ(result->GetGenerationNumber(), importedGeneration);
-        ASSERT_TRUE((result->GetLossless() != nullptr) == (Indexed && !rc));
+        ASSERT_TRUE((result->GetBlocks() != nullptr) == (Packed));
         const auto &table = *result->GetLaReference();
         ASSERT_TRUE(table.UsesDeduplication() == Indexed);
         ASSERT_TRUE(table.ValidateTablesForOrbit(result->GetCountOrbitEntries()));
         if constexpr (Device) {
-            const auto cx = LosslessTraceAccess::Center<Target>(
+            const auto cx = OrbitStorageTraceAccess::Center<Target>(
                 camera, result->GetHiX() - camera.GetPtz().GetMinX());
-            const auto cy = LosslessTraceAccess::Center<Target>(
+            const auto cy = OrbitStorageTraceAccess::Center<Target>(
                 camera, result->GetHiY() - camera.GetPtz().GetMaxY());
-            const auto *encoded = result->GetLossless();
+            const auto *encoded = result->GetBlocks();
             const DeviceInput<I, Host, Extras> input{
                 *result->GetLaReference(),
                 result->GetCountOrbitEntries(),
@@ -436,13 +477,42 @@ Check(Fractal &camera,
         } else
             baseline = std::move(frame);
     };
-    capture.template operator()<false>(Lossless::Predictor::Fma);
-    capture.template operator()<true>(Lossless::Predictor::Fma);
-    if constexpr (!rc) {
-        capture.template operator()<true>(Lossless::Predictor::FmaBitmap);
-        capture.template operator()<true>(Lossless::Predictor::Fixed);
+    if constexpr (rc) {
+        // The reference is identical across the two row layouts. RC makes
+        // no promise of equality with the uncompressed source.
+        capture.template operator()<false, false>({OrbitStorage::Mode::LossyRC});
+        capture.template operator()<true, false>({OrbitStorage::Mode::LossyRC});
+    } else {
+        capture.template operator()<false, false>({});
+        capture.template operator()<true, false>({});
+        // Exercise every mask capacity as well as both CUDA upload policies.
+        capture.template operator()<true, true>(
+            {OrbitStorage::Mode::LosslessFma, OrbitStorage::Dictionary::Packed, 32});
+        capture.template operator()<true, true>(
+            {OrbitStorage::Mode::LosslessFmaBitmap, OrbitStorage::Dictionary::Packed, 128});
+        capture.template operator()<true, true>(
+            {OrbitStorage::Mode::LosslessFixedBitmap, OrbitStorage::Dictionary::Packed, 64});
+        if constexpr (Device)
+            capture.template operator()<true, true>(
+                {OrbitStorage::Mode::LosslessFixedBitmap, OrbitStorage::Dictionary::Direct, 64});
     }
 }
 
-} // namespace LosslessTrace
+// Use precisely the same camera, counter width, iteration budget and
+// arithmetic for both physical layouts and all five methods.
+template <bool Device, bool Third, class I, class Source, class S, class Target, class M>
+void
+Check(Fractal &camera,
+      const std::filesystem::path &directory,
+      RenderAlgorithmEnum algorithm,
+      unsigned view,
+      I limit)
+{
+    CheckLayout<Device, Third, PerturbExtras::Disable, I, Source, S, Target, M>(
+        camera, directory, algorithm, view, limit);
+    CheckLayout<Device, Third, PerturbExtras::SimpleCompression, I, Source, S, Target, M>(
+        camera, directory, algorithm, view, limit);
+}
+
+} // namespace OrbitStorageTrace
 } // namespace FractalShark::Tests

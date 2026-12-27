@@ -45,8 +45,7 @@ using Complex = Row::HDRFloatComplex;
 // Keep the historical walker ID for archived controls. ID 6 is the
 // paired screen plus exact AT recurrence used by the renderer.
 constexpr int RendererCode = 6;
-using NativePolicy =
-    FractalShark::LAv3::RenderPolicyFor<uint32_t, PairNumber, PairMantissa, PerturbExtras::Disable>;
+using NativePolicy = FractalShark::LAv3::RenderPolicyFor<uint32_t, PairNumber, PairMantissa>;
 
 constexpr int Warp = 32;
 constexpr int BlockWidth = GPURenderer::NB_THREADS_W;
@@ -1387,7 +1386,7 @@ MeasureVersions(const Panel<T, M> &p,
 {
     using TableType = GPU_LAReference<uint32_t, T, M>;
     using Samples = GPUPerturbSingleResults<uint32_t, T, PerturbExtras::Disable>;
-    using Policy = FractalShark::LAv3::RenderPolicyFor<unsigned, T, M, PerturbExtras::Disable>;
+    using Policy = FractalShark::LAv3::RenderPolicyFor<unsigned, T, M>;
     Stream producer, reader;
     const auto queue = reader.Handle;
     const dim3 grid{Width / BlockWidth, Height / BlockHeight};

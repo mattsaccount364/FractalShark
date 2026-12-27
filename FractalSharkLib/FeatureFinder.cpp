@@ -1967,7 +1967,7 @@ template <bool FindPeriod>
 bool
 FeatureFinder<IterType, T, PExtras>::Evaluate_PT(
     const PerturbationResults<IterType, T, PExtras> &results,
-    RuntimeDecompressor<IterType, T, PExtras> &dec,
+    OrbitStorage::Reader<IterType, T, PExtras> &dec,
     const HighPrecision &cXHp,
     const HighPrecision &cYHp,
     T R,
@@ -2500,7 +2500,7 @@ bool
 FeatureFinder<IterType, T, PExtras>::FindPeriodicPoint(
     IterType maxIters,
     const PerturbationResults<IterType, T, PExtras> &results,
-    RuntimeDecompressor<IterType, T, PExtras> &dec,
+    OrbitStorage::Reader<IterType, T, PExtras> &dec,
     FeatureSummary &feature) const
 {
     return FindPeriodicPoint_Common(maxIters, feature, PTEvaluator{this, &results, &dec});
@@ -2512,7 +2512,7 @@ bool
 FeatureFinder<IterType, T, PExtras>::FindPeriodicPoint(
     IterType maxIters,
     const PerturbationResults<IterType, T, PExtras> &results,
-    RuntimeDecompressor<IterType, T, PExtras> &dec,
+    OrbitStorage::Reader<IterType, T, PExtras> &dec,
     LAReference<IterType, T, SubType, PExtras> &laRef,
     FeatureSummary &feature) const
 {

@@ -1,7 +1,7 @@
 #pragma once
 #include "BatchCompletion.h"
-#include "LosslessOrbit.h"
 #include "MovieRunner.h"
+#include "OrbitStorage.h"
 #include <iosfwd>
 #include <string_view>
 #include <vector>
@@ -44,7 +44,7 @@ struct CliArgs {
     std::string FormulaMode;
     std::string PerturbationAlg; // empty => unspecified
     bool ClearReferenceOrbits = false;
-    std::optional<Lossless::Predictor> LosslessOrbit;
+    std::optional<OrbitStorage::Mode> Storage;
     std::optional<LAParameters::Grouping> LAGrouping;
     std::optional<LAParameters::Storage> LAStorage;
     std::optional<LAParameters::Acceptance> LAAcceptance;

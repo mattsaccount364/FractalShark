@@ -16,7 +16,7 @@
 
 namespace FractalShark::Tests {
 class FractalSaveTestAccess;
-class LosslessTraceAccess;
+class OrbitStorageTraceAccess;
 } // namespace FractalShark::Tests
 
 namespace FractalShark {
@@ -30,7 +30,7 @@ struct CalcContext;
 #include "HDRFloat.h"
 #include "HighPrecision.h"
 #include "ItersMemoryContainer.h"
-#include "LosslessOrbit.h"
+#include "OrbitStorageLayout.h"
 #include "RefOrbitCalc.h"
 #include "WPngImage/WPngImage.hh"
 
@@ -71,7 +71,7 @@ class Fractal {
 public:
     // TODO get rid of this junk:
     friend class Tests::FractalSaveTestAccess;
-    friend class Tests::LosslessTraceAccess;
+    friend class Tests::OrbitStorageTraceAccess;
     friend class BenchmarkData;
     friend class AutoZoomer;
     friend class RenderThreadPool;
@@ -149,24 +149,13 @@ public:
                                                           bool gpuAvailable);
     RenderAlgorithm GetRenderAlgorithm() const;
 
-    // Raw LA v2 and LA v3 share the lossless preference. Explicit RC
-    // algorithms continue to use the runtime lossy waypoint reader.
-    void SetLosslessOrbit(bool enabled);
-    bool
-    GetLosslessOrbit() const
+    // The effective selection is always valid for the resolved renderer.
+    // Interactive Auto transitions to a direct renderer discard the choice.
+    void SetOrbitStorage(OrbitStorage::Options options);
+    const OrbitStorage::Options &
+    GetOrbitStorage() const
     {
-        return m_LosslessOrbit;
-    }
-    bool
-    UsesLosslessOrbit() const
-    {
-        return GetLosslessOrbit() && SupportsLosslessOrbit(GetRenderAlgorithm().Algorithm);
-    }
-    void SetLosslessOptions(Lossless::Options options);
-    const Lossless::Options &
-    GetLosslessOptions() const
-    {
-        return m_LosslessOptions;
+        return m_OrbitStorage;
     }
     [[nodiscard]] bool SetRenderAlgorithm(RenderAlgorithm alg);
     // Call directly only after draining, or from an exclusive render command.
@@ -612,8 +601,8 @@ private:
     RenderAlgorithm m_RenderAlgorithm;
     // A lossless block directory lives outside GPUReferenceIter. Keep the
     // exact sample ABI and its PerturbExtras::Disable instantiations.
-    bool m_LosslessOrbit{};
-    Lossless::Options m_LosslessOptions{};
+    OrbitStorage::Options m_OrbitStorage{};
+    void NormalizeOrbitStorage();
     RenderAlgorithm AlgorithmForView(const PointZoomBBConverter &view) const;
     bool ApplyRenderAlgorithm(RenderAlgorithm algorithm, bool keepImportedReference);
 

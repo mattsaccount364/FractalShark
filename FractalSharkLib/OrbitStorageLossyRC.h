@@ -1,14 +1,15 @@
 #pragma once
 
 #include "HDRFloat.h"
+#include "OrbitStorage.h"
 
-namespace FractalShark {
+namespace FractalShark::OrbitStorage {
 
 // Simple compression stores z0 followed by strictly increasing absolute waypoints.
 // The cursor always holds the current logical sample and the first unread physical
 // slot. That slot may equal the allocation length for an arbitrarily long suffix.
 // Build the same implementation for CUDA and for the bounds-checked CPU replay.
-template <typename I, class T> struct CompressedOrbitCursor {
+template <typename I, class T> struct Cursor<Mode::LossyRC, I, T> {
     I NextSlot{};
     I Index{};
     T zx{}, zy{};
@@ -69,4 +70,4 @@ template <typename I, class T> struct CompressedOrbitCursor {
     }
 };
 
-} // namespace FractalShark
+} // namespace FractalShark::OrbitStorage

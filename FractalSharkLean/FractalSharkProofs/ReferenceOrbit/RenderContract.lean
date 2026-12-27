@@ -16,7 +16,7 @@ variable {p : Prefix} {c : ℂ}
 
 /-- Copy every (s+1)-st entry, including zero. A final partial segment
 is read by the same binary predecessor search as every interior segment. -/
-def encode (p : Prefix) (s : ℕ) : SimpleReplay.Table where
+def encode (p : Prefix) (s : ℕ) : SimpleReplay.Table ℂ 0 where
   last := p.last
   count := p.last/(s+1)+1
   positive := Nat.succ_pos _

@@ -1,13 +1,16 @@
 module
 
 import FractalSharkProofs.ReferenceOrbit.LosslessImagina
+import FractalSharkProofs.ReferenceOrbit.OrbitStorageMode
 
-/-! Independent replay of the native LosslessTrace fixtures. Input is the
+open FractalSharkProofs.ReferenceOrbit.OrbitStorage
+
+/-! Independent replay of the native OrbitStorageTrace fixtures. Input is the
 field stream from the test executables and each exact Imagina companion. -/
 open FractalSharkProofs.ReferenceOrbit.Lossless
 open FractalSharkProofs.ReferenceOrbit.Lossless.Native
 
-namespace LosslessCheck
+namespace OrbitStorageCheck
 
 structure Input where
   bytes : ByteArray
@@ -50,19 +53,36 @@ structure Header where
   rows : Nat
 
 def header : Read Header := do
-  if (← word) != 0x46534c4c then throw "expected FSLL"
+  if (← word) != 0x46534f53 then throw "expected FSOS"
   return ⟨← bit,← word,← bit,← bit,← word,← word,← word,← word,← word⟩
 
-def orbit : Read (Option Wire) := do
+inductive Backing where
+  | uncompressed (data : Array Point)
+  | lossyRC (points : Array (Nat × Point))
+  | lossless (blocks : Wire)
+
+def Backing.mode : Backing → Mode
+  | .uncompressed _ => .uncompressed
+  | .lossyRC _ => .lossyRC
+  | .lossless b => .lossless b.method
+
+def Backing.blocks : Backing → Option Wire
+  | .lossless b => some b
+  | _ => none
+
+def point : Read Point := do
+  return ⟨← word,← word,← word⟩
+
+def orbit : Read Backing := do
   let tag ← word
-  if tag = 0 then return none
+  if tag = 0 then return .uncompressed (← array point)
+  if tag = 1 then return .lossyRC (← array (do return (← word,← point)))
   let m ← match tag with
-    | 1 => pure Method.fma
-    | 2 => pure Method.wide
-    | 3 => pure Method.fixed
-    | 4 => pure Method.fmaBitmap
+    | 2 => pure Method.fma
+    | 3 => pure Method.fmaBitmap
+    | 4 => pure Method.fixedBitmap
     | _ => throw "unknown predictor"
-  return some ⟨m,← bit,← word,← word,← word,← word,← word,← word,
+  return .lossless ⟨m,← bit,← word,← word,← word,← word,← word,← word,
     ← array word,← array word,← array word⟩
 
 /-- Three triples of words for the complex fields, two pairs for the
@@ -100,7 +120,7 @@ structure Frame where
   counts : Array Nat
 
 def frame : Read Frame := do
-  let samples ← array (do return (⟨← word,← word,← word⟩ : Point))
+  let samples ← array point
   let rows ← array entry
   let levels ← array (do return (⟨← word,← word,← word,← word⟩ : Level))
   let events ← array (do return (⟨← word,← word,← word,← word,← word⟩ : Jump))
@@ -108,7 +128,7 @@ def frame : Read Frame := do
 
 structure Trace where
   config : Header
-  wire : Option Wire
+  backing : Backing
   recordWords : Nat
   directory : Array Nat
   physical : Array Entry
@@ -243,7 +263,7 @@ def wordAt (data : ByteArray) (pos : Nat) : Except String Nat := do
 layout, then compare every predictor word, offset, and span in the actual
 appended block to the independently replayed runtime reference. -/
 def Trace.checkFile (t : Trace) (data : ByteArray) : Except String Unit := do
-  let some wire := t.wire | throw "RC control has no exact interchange file"
+  let some wire := t.backing.blocks | throw "expected a packed trace"
   let c := t.config
   let atByte := wordAt data
   let footer := data.size - 32
@@ -270,7 +290,7 @@ def Trace.checkFile (t : Trace) (data : ByteArray) : Except String Unit := do
     (← field 2) == flags && (← field 4) == c.limit && (← field 11) == t.dense.samples.size)
     "incorrect source type or count"
   let tag := match wire.method with
-    | .fma => 0 | .wide => 1 | .fixed => 2 | .fmaBitmap => 3
+    | .fma => 0 | .fixedBitmap => 2 | .fmaBitmap => 3
   ensure ((← field 9) == tag && (← field 10) == wire.blockSize && (← field 12) == wire.physical &&
     2*(← field 13) == wire.spans.size && (← field 14) == wire.words.size) "incorrect stream directory"
   let widen := fun n => if c.source == 64 then n else
@@ -291,6 +311,22 @@ def Trace.checkFile (t : Trace) (data : ByteArray) : Except String Unit := do
       k := k+1
   ensure (offset+8*k == footer) "trailing exact data"
 
+/-- The dense baseline is the original for all exact modes, and RC replay
+for the lossy mode. Compare independently serialized storage at every index
+for which it retains the input words, including both signed HDR exponents. -/
+def Backing.verify (data : Backing) (c : Header) (baseline : Array Point) : Except String Unit := do
+  match data with
+  | .uncompressed xs =>
+    ensure (xs == baseline) "raw vector differs from rendered samples"
+  | .lossyRC points =>
+    ensure (!points.isEmpty) "missing RC origin"
+    let mut next := 0
+    for (index,z) in points do
+      ensure (if next == 0 then index == 0 else next ≤ index) "unordered RC waypoints"
+      ensure ((← item baseline index) == z) "RC waypoint differs from rendered sample"
+      next := index+1
+  | .lossless wire => wire.verify c.source c.hdr c.paired baseline
+
 def Trace.verify (t : Trace) : Except String Unit := do
   let c := t.config
   ensure ((c.version == 2 || c.version == 3) && (c.gpu || c.version == 2) &&
@@ -298,7 +334,7 @@ def Trace.verify (t : Trace) : Except String Unit := do
     (!c.paired || c.source == 64)) "unsupported layout"
   ensure (t.observed.samples.size > 1 && t.dense.samples == t.observed.samples)
     "native reader differs from baseline"
-  if let some wire := t.wire then wire.verify c.source c.hdr c.paired t.dense.samples
+  t.backing.verify c t.dense.samples
   t.checkRows
   t.checkCounts
 
@@ -308,7 +344,7 @@ structure Coverage where
   bits : Nat
   paired : Bool
   hdr : Bool
-  mode : Option Method
+  mode : Mode
   indexed : Bool
   direct : Bool
   counter : Nat
@@ -316,8 +352,8 @@ structure Coverage where
 
 def Trace.coverage (t : Trace) : Coverage :=
   let c := t.config
-  ⟨c.gpu,c.version,c.source,c.paired,c.hdr,t.wire.map Wire.method,t.recordWords > 0,
-    t.wire.any Wire.direct,c.counter⟩
+  ⟨c.gpu,c.version,c.source,c.paired,c.hdr,t.backing.mode,t.recordWords > 0,
+    t.backing.blocks.any Wire.direct,c.counter⟩
 
 def complete (cases : Array Coverage) : Except String Unit := do
   for gpu in [false,true] do
@@ -327,19 +363,17 @@ def complete (cases : Array Coverage) : Except String Unit := do
         if paired && !gpu then continue
         for hdr in [false,true] do
           if !hdr && !gpu then continue
-          for mode in [Method.fma,Method.fmaBitmap,Method.fixed] do
+          for mode in methods do
             unless cases.any (fun c => c.gpu == gpu && c.version == version && c.bits == bits &&
-              c.paired == paired && c.hdr == hdr && c.mode == some mode) do
+              c.paired == paired && c.hdr == hdr && c.mode == mode) do
               throw s!"missing version {version} on GPU={gpu} {bits}-bit paired={paired} HDR={hdr} {repr mode}"
       let group := cases.filter fun c => c.gpu == gpu && c.version == version
-      unless group.any (fun c => c.indexed && c.mode.isSome) do
+      unless group.any (fun c => c.indexed) do
         throw s!"no physical row reuse for version {version} GPU={gpu}"
       for bits in [32,64] do
-        unless group.any (fun c => c.counter == bits && c.mode.isSome) do
+        unless group.any (fun c => c.counter == bits) do
           throw s!"missing {bits}-bit counters for version {version} GPU={gpu}"
       if gpu then
-        unless group.any (fun c => c.mode.isNone && c.bits == 64 && c.hdr && !c.paired) do
-          throw s!"missing RC control for version {version}"
         unless group.any (fun c => c.direct) do
           throw s!"missing direct dictionary for version {version}"
 
@@ -361,16 +395,20 @@ def negative (t : Trace) : Except String Unit := do
     let word ← item t.directory 1
     let link := {t with directory := t.directory.setIfInBounds 1 (word ^^^ 1)}
     ensure (!link.checkRows.isOk) "accepted corrupt fallback link"
-  if let some s := t.wire then
-    let corrupt := {s with offsets := s.offsets.setIfInBounds 0 1}
-    let c := t.config
-    ensure (!(corrupt.verify c.source c.hdr c.paired t.dense.samples).isOk)
-      "accepted corrupt block offset"
+  let badBacking ← match t.backing with
+    | .uncompressed xs => do
+      let first ← item xs 0
+      pure (Backing.uncompressed (xs.setIfInBounds 0 {first with e := first.e ^^^ 1}))
+    | .lossyRC points => do
+      let first ← item points 0
+      pure (Backing.lossyRC (points.setIfInBounds 0 (0,{first.2 with x := first.2.x ^^^ 1})))
+    | .lossless s => pure (Backing.lossless {s with offsets := s.offsets.setIfInBounds 0 1})
+  ensure (!(badBacking.verify t.config t.dense.samples).isOk) "accepted corrupt physical orbit"
 
 def run (data : ByteArray) (companion : Option ByteArray) (mutate : Bool) : Except String (Coverage × Nat) := do
   let (t,_) ← trace.run ⟨data,0⟩
   t.verify
-  if t.wire.isSome then
+  if t.backing.blocks.isSome then
     let some file := companion | throw "missing exact Imagina companion"
     t.checkFile file
     if mutate then
@@ -380,7 +418,7 @@ def run (data : ByteArray) (companion : Option ByteArray) (mutate : Bool) : Exce
   if mutate then negative t
   return (t.coverage,t.dense.counts.size)
 
-end LosslessCheck
+end OrbitStorageCheck
 
 public def main (args : List String) : IO UInt32 := do
   let mut paths := #[]
@@ -389,10 +427,10 @@ public def main (args : List String) : IO UInt32 := do
     let path := System.FilePath.mk arg
     if ← path.isDir then
       for file in ← path.readDir do
-        if file.path.extension == some "fsll" then paths := paths.push file.path
+        if file.path.extension == some "fsos" then paths := paths.push file.path
     else paths := paths.push path
   if paths.isEmpty then
-    IO.eprintln "Usage: lossless-check [--require-all] [--negative] DIRECTORY|FILE.fsll ..."
+    IO.eprintln "Usage: orbit-storage-check [--require-all] [--negative] DIRECTORY|FILE.fsos ..."
     return 1
   let mut cases := #[]
   let mut pixels := 0
@@ -400,7 +438,7 @@ public def main (args : List String) : IO UInt32 := do
     let data ← IO.FS.readBinFile path
     let im := System.FilePath.mk (path.toString ++ ".im")
     let companion ← if ← im.pathExists then some <$> IO.FS.readBinFile im else pure none
-    match LosslessCheck.run data companion (args.contains "--negative") with
+    match OrbitStorageCheck.run data companion (args.contains "--negative") with
     | .error msg =>
       IO.eprintln s!"{path}: {msg}"
       return 1
@@ -409,8 +447,8 @@ public def main (args : List String) : IO UInt32 := do
       pixels := pixels+n
       IO.println s!"verified {path} ({n} pixels)"
   if args.contains "--require-all" then
-    if let .error msg := LosslessCheck.complete cases then
+    if let .error msg := OrbitStorageCheck.complete cases then
       IO.eprintln msg
       return 1
-  IO.println s!"checked {cases.size} raw/candidate trace pairs and {pixels} pixel counts"
+  IO.println s!"checked {cases.size} dense/candidate trace pairs and {pixels} pixel counts"
   return 0

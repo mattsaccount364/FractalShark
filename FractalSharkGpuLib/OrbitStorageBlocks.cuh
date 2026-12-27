@@ -1,18 +1,18 @@
 #pragma once
 
 #include "GPU_ReferenceIter.h"
-#include "LosslessOrbit.h"
+#include "OrbitStorageLosslessBlocks.h"
 
 #include <algorithm>
 #include <limits>
 #include <memory>
 
-namespace FractalShark::Lossless {
+namespace FractalShark::OrbitStorage::Blocks {
 
 // Kernels receive a borrowed descriptor. Keeping the owner and allocator
 // state out of the kernel argument also leaves the existing RC ABI alone.
-template <class I, class T, Access Path> struct Reader {
-    static constexpr bool Direct = Path == Access::Direct;
+template <class I, class T, class Path> struct Reader {
+    static constexpr bool Direct = std::is_same_v<Path, Access::Direct>;
     static constexpr bool IsHDR = std::is_same_v<T, HDRFloat<float>> ||
                                   std::is_same_v<T, HDRFloat<double>> ||
                                   std::is_same_v<T, HDRFloat<CudaDblflt<MattDblflt>>>;
@@ -202,16 +202,21 @@ public:
     void
     Dispatch(Launch &&launch) const
     {
-        if (m_Direct)
-            launch(Reader<I, T, Access::Direct>{m_View, static_cast<I>(m_Period)});
-        else if (!m_View.SpanCount && m_View.Settings.Method == Predictor::Fma)
-            launch(Reader<I, T, Access::LinearFma>{m_View, static_cast<I>(m_Period)});
-        else if (!m_View.SpanCount && m_View.Settings.Method == Predictor::FmaBitmap)
-            launch(Reader<I, T, Access::LinearFmaBitmap>{m_View, static_cast<I>(m_Period)});
-        else if (!m_View.SpanCount && m_View.Settings.Method == Predictor::Fixed)
-            launch(Reader<I, T, Access::LinearFixed>{m_View, static_cast<I>(m_Period)});
-        else
-            launch(Reader<I, T, Access::Packed>{m_View, static_cast<I>(m_Period)});
+        const auto period = static_cast<I>(m_Period);
+        if (m_Direct) {
+            launch(Reader<I, T, Access::Direct>{m_View, period});
+        } else if (m_View.SpanCount) {
+            launch(Reader<I, T, Access::Packed>{m_View, period});
+        } else {
+            Visit(m_View.Settings.Method, [&]<Mode Method>() {
+                if constexpr (IsPacked(Method)) {
+                    using Path = Access::Predictive<Method, Access::Address::Linear>;
+                    launch(Reader<I, T, Path>{m_View, period});
+                } else {
+                    throw FractalSharkSeriousException("Expected a packed CUDA orbit");
+                }
+            });
+        }
     }
 
 private:
@@ -268,4 +273,4 @@ private:
     size_t m_Bytes{};
 };
 
-} // namespace FractalShark::Lossless
+} // namespace FractalShark::OrbitStorage::Blocks

@@ -50,10 +50,6 @@ FeatureFinderOrchestrator::TryFindPeriodicPointIterType(size_t scrnX,
         case RenderAlgorithmEnum::Gpu1x32PerturbedLAv2:
         case RenderAlgorithmEnum::Gpu1x32PerturbedLAv2PO:
         case RenderAlgorithmEnum::Gpu1x32PerturbedLAv2LAO:
-        case RenderAlgorithmEnum::Gpu1x32PerturbedRCLAv3:
-        case RenderAlgorithmEnum::Gpu1x32PerturbedRCLAv2:
-        case RenderAlgorithmEnum::Gpu1x32PerturbedRCLAv2PO:
-        case RenderAlgorithmEnum::Gpu1x32PerturbedRCLAv2LAO:
             TryFindPeriodicPointTemplate<IterType,
                                          RenderAlgorithmCompileTime<RenderAlgorithmEnum::Gpu1x32>>(
                 scrnX, scrnY, mode);
@@ -68,18 +64,10 @@ FeatureFinderOrchestrator::TryFindPeriodicPointIterType(size_t scrnX,
         case RenderAlgorithmEnum::Gpu2x32PerturbedLAv2:
         case RenderAlgorithmEnum::Gpu2x32PerturbedLAv2PO:
         case RenderAlgorithmEnum::Gpu2x32PerturbedLAv2LAO:
-        case RenderAlgorithmEnum::Gpu2x32PerturbedRCLAv3:
-        case RenderAlgorithmEnum::Gpu2x32PerturbedRCLAv2:
-        case RenderAlgorithmEnum::Gpu2x32PerturbedRCLAv2PO:
-        case RenderAlgorithmEnum::Gpu2x32PerturbedRCLAv2LAO:
         case RenderAlgorithmEnum::Gpu1x64PerturbedLAv3:
         case RenderAlgorithmEnum::Gpu1x64PerturbedLAv2:
         case RenderAlgorithmEnum::Gpu1x64PerturbedLAv2PO:
         case RenderAlgorithmEnum::Gpu1x64PerturbedLAv2LAO:
-        case RenderAlgorithmEnum::Gpu1x64PerturbedRCLAv3:
-        case RenderAlgorithmEnum::Gpu1x64PerturbedRCLAv2:
-        case RenderAlgorithmEnum::Gpu1x64PerturbedRCLAv2PO:
-        case RenderAlgorithmEnum::Gpu1x64PerturbedRCLAv2LAO:
             TryFindPeriodicPointTemplate<IterType,
                                          RenderAlgorithmCompileTime<RenderAlgorithmEnum::Cpu64>>(
                 scrnX, scrnY, mode);
@@ -88,7 +76,6 @@ FeatureFinderOrchestrator::TryFindPeriodicPointIterType(size_t scrnX,
         case RenderAlgorithmEnum::CpuHDR32:
         case RenderAlgorithmEnum::Cpu32PerturbedBLAHDR:
         case RenderAlgorithmEnum::Cpu32PerturbedBLAV2HDR:
-        case RenderAlgorithmEnum::Cpu32PerturbedRCBLAV2HDR:
         case RenderAlgorithmEnum::GpuHDRx32:
         case RenderAlgorithmEnum::GpuHDRx32PerturbedScaled:
         case RenderAlgorithmEnum::GpuHDRx32PerturbedBLA:
@@ -96,17 +83,12 @@ FeatureFinderOrchestrator::TryFindPeriodicPointIterType(size_t scrnX,
         case RenderAlgorithmEnum::GpuHDRx32PerturbedLAv2:
         case RenderAlgorithmEnum::GpuHDRx32PerturbedLAv2PO:
         case RenderAlgorithmEnum::GpuHDRx32PerturbedLAv2LAO:
-        case RenderAlgorithmEnum::GpuHDRx32PerturbedRCLAv3:
-        case RenderAlgorithmEnum::GpuHDRx32PerturbedRCLAv2:
-        case RenderAlgorithmEnum::GpuHDRx32PerturbedRCLAv2PO:
-        case RenderAlgorithmEnum::GpuHDRx32PerturbedRCLAv2LAO:
             TryFindPeriodicPointTemplate<IterType,
                                          RenderAlgorithmCompileTime<RenderAlgorithmEnum::CpuHDR32>>(
                 scrnX, scrnY, mode);
             break;
 
         case RenderAlgorithmEnum::Cpu64PerturbedBLAV2HDR:
-        case RenderAlgorithmEnum::Cpu64PerturbedRCBLAV2HDR:
         case RenderAlgorithmEnum::CpuHDR64:
         case RenderAlgorithmEnum::Cpu64PerturbedBLAHDR:
         case RenderAlgorithmEnum::GpuHDRx64PerturbedBLA:
@@ -114,18 +96,10 @@ FeatureFinderOrchestrator::TryFindPeriodicPointIterType(size_t scrnX,
         case RenderAlgorithmEnum::GpuHDRx2x32PerturbedLAv2:
         case RenderAlgorithmEnum::GpuHDRx2x32PerturbedLAv2PO:
         case RenderAlgorithmEnum::GpuHDRx2x32PerturbedLAv2LAO:
-        case RenderAlgorithmEnum::GpuHDRx2x32PerturbedRCLAv3:
-        case RenderAlgorithmEnum::GpuHDRx2x32PerturbedRCLAv2:
-        case RenderAlgorithmEnum::GpuHDRx2x32PerturbedRCLAv2PO:
-        case RenderAlgorithmEnum::GpuHDRx2x32PerturbedRCLAv2LAO:
         case RenderAlgorithmEnum::GpuHDRx64PerturbedLAv3:
         case RenderAlgorithmEnum::GpuHDRx64PerturbedLAv2:
         case RenderAlgorithmEnum::GpuHDRx64PerturbedLAv2PO:
         case RenderAlgorithmEnum::GpuHDRx64PerturbedLAv2LAO:
-        case RenderAlgorithmEnum::GpuHDRx64PerturbedRCLAv3:
-        case RenderAlgorithmEnum::GpuHDRx64PerturbedRCLAv2:
-        case RenderAlgorithmEnum::GpuHDRx64PerturbedRCLAv2PO:
-        case RenderAlgorithmEnum::GpuHDRx64PerturbedRCLAv2LAO:
             TryFindPeriodicPointTemplate<IterType,
                                          RenderAlgorithmCompileTime<RenderAlgorithmEnum::CpuHDR64>>(
                 scrnX, scrnY, mode);
@@ -153,12 +127,9 @@ FeatureFinderOrchestrator::TryFindPeriodicPointTemplate(size_t scrnX,
     // The render type determines mantissa precision, but not the exponent range
     // needed by a search that can converge on a deeper feature.
     using SearchT = HDRFloat<SubType>;
-    if (m_Fractal.GetRenderAlgorithm().RequiresCompression) {
-        TryFindPeriodicPointSearch<IterType, SearchT, PerturbExtras::SimpleCompression>(
-            scrnX, scrnY, mode);
-    } else {
-        TryFindPeriodicPointSearch<IterType, SearchT, PerturbExtras::Disable>(scrnX, scrnY, mode);
-    }
+    OrbitStorage::VisitLayout(m_Fractal.GetOrbitStorage().Method, [&]<PerturbExtras Layout>() {
+        TryFindPeriodicPointSearch<IterType, SearchT, Layout>(scrnX, scrnY, mode);
+    });
 }
 
 template <typename IterType, typename T, PerturbExtras PExtras>
@@ -189,7 +160,7 @@ FeatureFinderOrchestrator::TryFindPeriodicPointSearch(size_t scrnX, size_t scrnY
     radius /= HighPrecision{24};
 
     PerturbationResults<IterType, T, PExtras> *results = nullptr;
-    std::unique_ptr<RuntimeDecompressor<IterType, T, PExtras>> decompressor;
+    std::unique_ptr<OrbitStorage::Reader<IterType, T, PExtras>> decompressor;
     if (baseMode == FeatureFinderMode::PT || baseMode == FeatureFinderMode::LA) {
         if (baseMode == FeatureFinderMode::LA) {
             results = m_Fractal.m_RefOrbit
@@ -210,7 +181,7 @@ FeatureFinderOrchestrator::TryFindPeriodicPointSearch(size_t scrnX, size_t scrnY
         }
         if (!results || m_Fractal.GetStopCalculating())
             return;
-        decompressor = std::make_unique<RuntimeDecompressor<IterType, T, PExtras>>(*results);
+        decompressor = std::make_unique<OrbitStorage::Reader<IterType, T, PExtras>>(*results);
     }
 
     auto runOne = [&](size_t px, size_t py) {

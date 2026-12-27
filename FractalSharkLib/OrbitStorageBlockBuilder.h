@@ -1,13 +1,13 @@
 #pragma once
 
-#include "LosslessOrbit.h"
+#include "OrbitStorageLosslessBlocks.h"
 #include "Vectors.h"
 
 #include <iosfwd>
 #include <memory>
 #include <string>
 
-namespace FractalShark::Lossless {
+namespace FractalShark::OrbitStorage::Blocks {
 
 // Single-writer while building, immutable after Seal. The decoded storage type
 // matches the producer. Paired kernels use a binary64 source. Conversion happens only
@@ -75,4 +75,4 @@ private:
     std::unique_ptr<Scratch> m_Scratch;
 };
 
-} // namespace FractalShark::Lossless
+} // namespace FractalShark::OrbitStorage::Blocks

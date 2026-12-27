@@ -1,5 +1,6 @@
 module
 public import FractalSharkProofs.ReferenceOrbit.PixelLoops
+public import FractalSharkProofs.ReferenceOrbit.OrbitStorage
 public import FractalSharkProofs.ReferenceOrbit.EscapeWindow
 public import FractalSharkProofs.ReferenceOrbit.LAv3PairDispatch
 public import FractalSharkProofs.ReferenceOrbit.SampleConversion
@@ -57,8 +58,8 @@ inductive Mode | full | perturb | laOnly | v3 deriving DecidableEq
 inductive Legacy | double | hdr32 | hdr64 deriving DecidableEq
 inductive ScaleMode | single | pair | hdr32 deriving DecidableEq
 inductive Route
-  | cpuV2 (wide compressed longCount : Bool)
-  | cuda (mode : Mode) (format : PairDispatch.Route)
+  | cpuV2 (wide : Bool) (storage : OrbitStorage.Mode) (longCount : Bool)
+  | cuda (mode : Mode) (storage : OrbitStorage.Mode) (format : PairDispatch.Route)
   | bla (gpu longCount : Bool) (format : Legacy)
   | scaled (longCount : Bool) (format : ScaleMode)
   deriving DecidableEq
@@ -66,13 +67,14 @@ inductive Route
 def inventory : List Route :=
   (do
     let w ← [false,true]
-    let r ← [false,true]
+    let r ← OrbitStorage.methods
     let b ← [false,true]
     return Route.cpuV2 w r b) ++
   (do
     let m ← [Mode.full,.perturb,.laOnly,.v3]
-    let f ← PairDispatch.cases24
-    return Route.cuda m f) ++
+    let r ← OrbitStorage.methods
+    let f ← PairDispatch.formats
+    return Route.cuda m r f) ++
   (do
     let g ← [false,true]
     let b ← [false,true]
@@ -86,33 +88,45 @@ def inventory : List Route :=
 inductive Kind | plain | linear | screened | partialLA | bla | scaled deriving DecidableEq
 
 def Route.kind : Route → Kind
-  | .cpuV2 .. | .cuda .full _ => .linear
-  | .cuda .perturb _ => .plain
-  | .cuda .laOnly _ => .partialLA
-  | .cuda .v3 f => if PairDispatch.screen f then .screened else .linear
+  | .cpuV2 .. | .cuda .full _ _ => .linear
+  | .cuda .perturb _ _ => .plain
+  | .cuda .laOnly _ _ => .partialLA
+  | .cuda .v3 _ f => if PairDispatch.screen f then .screened else .linear
   | .bla .. => .bla
   | .scaled .. => .scaled
 
 def Route.bits (r : Route) : ℕ :=
   let long := match r with
-    | .cuda _ f => f.longCount
+    | .cuda _ _ f => f.longCount
     | .cpuV2 _ _ b | .bla _ b _ | .scaled b _ => b
   if long then 64 else 32
 
-set_option maxRecDepth 4096 in
-set_option maxHeartbeats 4000000 in
+/-- Neither the path through the kernel nor its counter width depends on
+the representation used to read a reference. -/
+theorem same_dispatch (m : Mode) (f : PairDispatch.Route) (a b : OrbitStorage.Mode) :
+    (Route.cuda m a f).kind = (Route.cuda m b f).kind ∧
+    (Route.cuda m a f).bits = (Route.cuda m b f).bits := by
+  cases m <;> exact ⟨rfl,rfl⟩
+
+-- 2 CPU and 24 CUDA renderers × 2 counters × 5 storage choices.
+-- The 18 BLA and scaled paths have no selectable storage.
+set_option maxRecDepth 8192 in
+set_option maxHeartbeats 8000000 in
 theorem inventory_checked :
-    inventory.length = 122 ∧ inventory.Nodup ∧
-    (inventory.filter (fun r => r.kind = .partialLA)).length = 24 ∧
-    (inventory.filter (fun r => r.kind = .screened)).length = 9 ∧
-    (inventory.filter (fun r => r.bits = 32)).length = 61 := by decide +kernel
+    inventory.length = 278 ∧ inventory.Nodup ∧
+    (inventory.filter (fun r => r.kind = .partialLA)).length = 60 ∧
+    (inventory.filter (fun r => r.kind = .screened)).length = 25 ∧
+    (inventory.filter (fun r => r.bits = 32)).length = 139 := by decide +kernel
 
 theorem covered (r : Route) : r ∈ inventory := by
   cases r with
-  | cpuV2 x y z => cases x <;> cases y <;> cases z <;> decide
-  | cuda m f =>
+  | cpuV2 x y z =>
+    have h := OrbitStorage.covered y
+    cases x <;> cases z <;> simp [inventory,List.mem_flatMap,h]
+  | cuda m y f =>
     have h := PairDispatch.covered f
-    cases m <;> simp [inventory,List.mem_flatMap,h]
+    have k := OrbitStorage.covered y
+    cases m <;> simp [inventory,List.mem_flatMap,h,k]
   | bla g b f => cases g <;> cases b <;> cases f <;> decide
   | scaled b f => cases b <;> cases f <;> decide
 

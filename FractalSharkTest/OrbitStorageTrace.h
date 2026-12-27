@@ -2,13 +2,13 @@
 
 #include "GPU_ReferenceIter.h"
 #include "LAReference.h"
-#include "LosslessOrbit.h"
+#include "OrbitStorageLosslessBlocks.h"
 #include "PerturbationResultsHelpers.h"
 
 #include <cstdint>
 #include <vector>
 
-namespace FractalShark::Tests::LosslessTrace {
+namespace FractalShark::Tests::OrbitStorageTrace {
 
 // Record objects by scalar fields. Object padding and host/device addresses
 // are deliberately absent. Paired words store the head in the low lane.
@@ -54,7 +54,7 @@ template <class I, class Source, PerturbExtras Extras> struct DeviceInput {
     I Count, Stored, Period;
     Source X, Y;
     const GPUReferenceIter<Source, Extras> *Data;
-    const Lossless::View *Encoded;
+    const OrbitStorage::Blocks::View *Encoded;
 };
 
 // CUDA exports come from production readers and the actual CUDA LA
@@ -67,4 +67,4 @@ void ReadDevice(const DeviceInput<I, Source, Extras> &result,
                 I limit,
                 Readback &output);
 
-} // namespace FractalShark::Tests::LosslessTrace
+} // namespace FractalShark::Tests::OrbitStorageTrace

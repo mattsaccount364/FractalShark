@@ -11,6 +11,7 @@
 #include "Exceptions.h"
 #include "Fractal.h"
 #include "MenuState.h"
+#include "OrbitStorageCommands.h"
 #include "RefOrbitCalc.h"
 #include "RenderAlgorithm.h"
 #include "RenderBenchmark.h"
@@ -49,7 +50,8 @@ EffectOf(FractalCommand command) noexcept
 {
     if (command >= FractalCommand::StandardView && command <= FractalCommand::View40)
         return CommandEffect::Render;
-    if (TryFindAlgForCommand(command) || RefOrbitBackendPolicy::FromCommand(command))
+    if (TryFindAlgForCommand(command) || RefOrbitBackendPolicy::FromCommand(command) ||
+        OrbitStorage::FromCommand(command))
         return CommandEffect::Deferred;
     for (const auto &choice : FeatureAutoZoomChoices)
         if (choice.Command == command)
@@ -169,16 +171,11 @@ EffectOf(FractalCommand command) noexcept
         case FractalCommand::LaSinglethreaded:
         case FractalCommand::LaStandard:
         case FractalCommand::LaRelaxed:
-        case FractalCommand::LaDefault:
         case FractalCommand::LaFine:
         case FractalCommand::LaMedium:
         case FractalCommand::LaCompact:
         case FractalCommand::LaDense:
         case FractalCommand::LaDeduplicated:
-        case FractalCommand::OrbitRaw:
-        case FractalCommand::OrbitLossless:
-        case FractalCommand::OrbitLosslessBitmap:
-        case FractalCommand::OrbitLosslessFixed:
         case FractalCommand::IterationPrecision4x:
         case FractalCommand::IterationPrecision3x:
         case FractalCommand::IterationPrecision2x:
@@ -326,6 +323,13 @@ PortableCommandHandlers::ExecuteCommand(FractalCommand cmd)
     // Algorithm-selection commands first; they all share OnSetAlgorithm.
     if (const auto *alg = TryFindAlgForCommand(cmd); alg != nullptr) {
         OnSetAlgorithm(*alg);
+        return;
+    }
+
+    if (const auto method = OrbitStorage::FromCommand(cmd)) {
+        QueueEdit(GetFractal(), cmd, "select orbit storage", [selected = *method](Fractal &f) {
+            f.SetOrbitStorage({selected});
+        });
         return;
     }
 
@@ -868,11 +872,6 @@ PortableCommandHandlers::ExecuteCommand(FractalCommand cmd)
                 f.GetLAParameters().SetAcceptance(LAParameters::Acceptance::Relaxed);
             });
             return;
-        case FractalCommand::LaDefault:
-            QueueEdit(GetFractal(), cmd, "select Renderer default", [](Fractal &f) {
-                f.GetLAParameters().SetGrouping(LAParameters::Grouping::Default);
-            });
-            return;
         case FractalCommand::LaFine:
             QueueEdit(GetFractal(), cmd, "select Fine", [](Fractal &f) {
                 f.GetLAParameters().SetGrouping(LAParameters::Grouping::Fine);
@@ -894,23 +893,6 @@ PortableCommandHandlers::ExecuteCommand(FractalCommand cmd)
                 f.GetLAParameters().SetStorage(cmd == FractalCommand::LaDense
                                                    ? LAParameters::Storage::Dense
                                                    : LAParameters::Storage::Deduplicated);
-            });
-            return;
-        case FractalCommand::OrbitRaw:
-            QueueEdit(GetFractal(), cmd, "select Uncompressed (default)", [](Fractal &f) {
-                f.SetLosslessOrbit(false);
-            });
-            return;
-        case FractalCommand::OrbitLossless:
-        case FractalCommand::OrbitLosslessBitmap:
-        case FractalCommand::OrbitLosslessFixed:
-            QueueEdit(GetFractal(), cmd, "select lossless orbit predictor", [cmd](Fractal &f) {
-                const auto method =
-                    cmd == FractalCommand::OrbitLosslessFixed    ? Lossless::Predictor::Fixed
-                    : cmd == FractalCommand::OrbitLosslessBitmap ? Lossless::Predictor::FmaBitmap
-                                                                 : Lossless::Predictor::Fma;
-                f.SetLosslessOptions({method});
-                f.SetLosslessOrbit(true);
             });
             return;
 

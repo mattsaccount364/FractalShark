@@ -115,6 +115,7 @@ struct RenderPngWork {
 struct RenderFacts {
     uint64_t PaletteRotation{};
     RenderAlgorithm Algorithm;
+    OrbitStorage::Mode Storage{};
     IterTypeEnum IterType{};
     bool AutoPixels{};
     bool FormulaPerturbation{};

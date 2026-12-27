@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <filesystem>
 #include <iostream>
+#include <sstream>
 
 namespace FractalShark::Cli {
 
@@ -45,7 +46,7 @@ BuildRenderRequest(const CliArgs &args,
     req.Antialiasing = args.Antialiasing;
     req.Quiet = args.Quiet;
     req.ClearReferenceOrbits = args.ClearReferenceOrbits;
-    req.LosslessOrbit = args.LosslessOrbit;
+    req.Storage = args.Storage.value_or(OrbitStorage::Mode::Uncompressed);
     req.LAGrouping = args.LAGrouping;
     req.LAStorage = args.LAStorage;
     req.LAAcceptance = args.LAAcceptance;
@@ -162,6 +163,18 @@ BuildMovieSettings(const MovieConfig &config, uint64_t commitCapBytes)
             throw FractalSharkSeriousException("Invalid movie antialiasing");
         args.Antialiasing = static_cast<uint32_t>(aa);
     }
+    // Use the same vocabulary and invalid-value diagnostics for images,
+    // batches, server requests and persistent movie settings.
+    std::vector<std::string> choices;
+    for (const auto *key : {"orbit-storage", "la-grouping", "la-storage", "la-acceptance"}) {
+        if (const auto value = values.find(key); value != values.end()) {
+            choices.emplace_back(std::string("--") + key);
+            choices.emplace_back(value->second);
+        }
+    }
+    std::ostringstream errors;
+    if (!ParseArgs(choices, args, errors))
+        throw FractalSharkSeriousException(errors.str());
     args.RenderAlgorithm = values.at("render-algorithm");
     args.PerturbationAlg = values.at("perturbation-alg");
     if (config.Keyframes.empty()) {

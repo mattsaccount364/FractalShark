@@ -53,6 +53,8 @@
   <ItemGroup>
     <ClCompile Include="..\FractalSharkCli\ViewInput.cpp" />
     <ClCompile Include="..\FractalSharkCli\CliArguments.cpp" />
+    <ClCompile Include="..\FractalSharkCli\BatchFile.cpp" />
+    <ClCompile Include="..\FractalSharkCli\RenderSettings.cpp" />
     <ClCompile Include="..\FractalSharkCli\MoviePath.cpp" />
     <ClCompile Include="main.cpp" />
     <ClCompile Include="GpuTestRuntime.cpp" />
@@ -68,8 +70,8 @@
     <ClCompile Include="TestLAEvaluation.cpp" />
     <ClCompile Include="TestCpuRenderProof.cpp" />
     <ClInclude Include="QuadraticStudy.h" />
-    <ClInclude Include="LosslessTrace.h" />
-    <ClInclude Include="LosslessTraceRunner.h" />
+    <ClInclude Include="OrbitStorageTrace.h" />
+    <ClInclude Include="OrbitStorageTraceRunner.h" />
     <ClCompile Include="TestLAConstruction.cpp" />
     <ClCompile Include="TestLAAccuracy.cpp" />
     <ClCompile Include="TestLAStorage.cpp" />
@@ -85,7 +87,7 @@
     <ClCompile Include="TestHDRFloatComplex.cpp" />
     <ClCompile Include="TestHighPrecisionStrings.cpp" />
     <ClCompile Include="TestLAParameters.cpp" />
-    <ClCompile Include="TestLosslessOrbit.cpp" />
+    <ClCompile Include="TestOrbitStorage.cpp" />
     <ClCompile Include="MenuStateTest.cpp" />
     <ClCompile Include="TestMpirOrbitEval.cpp" />
     <ClCompile Include="TestRefOrbitKaratsuba.cpp" />

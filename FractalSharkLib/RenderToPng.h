@@ -50,7 +50,7 @@ struct RenderRequest {
 
     // Discard cached references for this render; later requests may reuse the new orbits.
     bool ClearReferenceOrbits = false;
-    std::optional<Lossless::Predictor> LosslessOrbit;
+    OrbitStorage::Mode Storage{OrbitStorage::Mode::Uncompressed};
     std::optional<LAParameters::Grouping> LAGrouping;
     std::optional<LAParameters::Storage> LAStorage;
     std::optional<LAParameters::Acceptance> LAAcceptance;

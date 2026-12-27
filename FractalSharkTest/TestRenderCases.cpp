@@ -1000,6 +1000,7 @@ Configure(Fractal &fractal, const RenderCase &test, size_t view)
     fractal.SetResultsAutosave(test.Storage);
     auto &settings = fractal.GetLAParameters();
     settings = LAParameters{};
+    settings.SetGrouping(test.StepSize);
     if (test.LA == decltype(test.LA)::Relaxed)
         settings.SetAcceptance(LAParameters::Acceptance::Relaxed);
     if (test.LA == decltype(test.LA)::AdjustedDetector) {
@@ -1013,6 +1014,8 @@ Configure(Fractal &fractal, const RenderCase &test, size_t view)
         fractal.InstallFormula(
             Formula::Compile(Formula::ExampleText(0), Formula::FromAlgorithm(test.Algorithm.Algorithm)));
     ASSERT_TRUE(fractal.SetRenderAlgorithm(test.Algorithm));
+    fractal.SetOrbitStorage({test.Orbit});
+    ASSERT_TRUE(fractal.GetOrbitStorage().Method == test.Orbit);
     ASSERT_TRUE(fractal.GetIterType() == test.Bits);
     ASSERT_EQ(fractal.GetGpuAntialiasing(), test.Antialiasing);
     ASSERT_EQ(fractal.GetIterationPrecision(), test.Step);
@@ -1237,15 +1240,13 @@ Execute(const RenderCase &test)
             // The second camera is much deeper. A replay that overestimates its
             // source precision can yield a uniform frame. Reject that outcome
             // even when generating replacement checksums.
-            if (test.Algorithm.Algorithm == RenderAlgorithmEnum::Gpu1x64PerturbedLAv2 ||
-                test.Algorithm.Algorithm == RenderAlgorithmEnum::Gpu1x64PerturbedRCLAv2) {
+            if (test.Algorithm.Algorithm == RenderAlgorithmEnum::Gpu1x64PerturbedLAv2) {
                 // Both deep views exceed the range of these two original non-HDR selections.
                 // Check the explicit renderer's range guard, then exercise reuse with its HDR variant.
                 ASSERT_THROWS(fractal.CalcFractal(true), std::range_error);
                 auto hdrTest = test;
-                hdrTest.Algorithm = GetRenderAlgorithmTupleEntry(
-                    test.Algorithm.RequiresCompression ? RenderAlgorithmEnum::GpuHDRx64PerturbedRCLAv2
-                                                       : RenderAlgorithmEnum::GpuHDRx64PerturbedLAv2);
+                hdrTest.Algorithm =
+                    GetRenderAlgorithmTupleEntry(RenderAlgorithmEnum::GpuHDRx64PerturbedLAv2);
                 Configure(fractal, hdrTest, test.View);
                 ASSERT_TRUE(Render(fractal, hdrTest, test.Name + "_HdrOriginal"));
                 Configure(fractal, hdrTest, 12);

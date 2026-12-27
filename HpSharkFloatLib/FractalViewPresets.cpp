@@ -1881,7 +1881,7 @@ GetViewPreset(size_t view,
             result.warningMessage =
                 L"Warning: This is a very large image.  It will take a long time to render.";
 
-            // This text is copied to clipboard.Using "GpuHDRx2x32PerturbedRCLAv2"
+            // Historical render used GpuHDRx2x32PerturbedLAv2 with lossy RC.
             //     Antialiasing : 1
             //     Palette depth : 8
             //     Coordinate precision = 107;

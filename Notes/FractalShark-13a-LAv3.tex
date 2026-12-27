@@ -180,7 +180,7 @@ finest. Changing the boundaries can change the selected span
 
 \paragraph{Why revisit one row?}
 The first row may have accumulated rounding error through several
-levels of composition. For an uncompressed HDR \(2\times32\)
+levels of composition. For an HDR \(2\times32\)
 target, LA~v3 revisits the selected first block on the host when
 \(1<\ell\) and its samples are available. In the notation of \eqref{eq:at-return-map}, let
 \(z_j^\star\) denote the binary64 HDR samples that supplied the
@@ -227,7 +227,7 @@ states and decisions.
 
 The transform loop of \cref{sec:attractor-transform} can omit
 complete cycles of its finite arithmetic for plain and HDR binary32
-and binary64. The uncompressed HDR \(2\times32\) renderer with a 32-bit
+and binary64. The HDR \(2\times32\) renderer with a 32-bit
 iteration counter also uses this rule. The first checkpoint
 follows 256 successful returns. Each subsequent accepted return
 compares the transformed state with that checkpoint. At powers of
@@ -398,7 +398,7 @@ path, which also handles the final reference sample. The optimization
 preserves the decisions of the scalar evaluator under the stated
 assumptions. Errors accumulated before handoff remain possible.
 
-For uncompressed HDR \(2\times32\) and a 32-bit iteration counter, the same
+For HDR \(2\times32\) and a 32-bit iteration counter, the same
 exponent separation can also avoid both squared norms. The separate
 \code{SkipPair} guard checks the stored leading words, nonzero
 normalization bins and low-word magnitudes before comparing
@@ -415,10 +415,10 @@ Switching from LA~v2 to LA~v3 can be much cheaper than generating
 a new high-precision orbit. A host cache lookup first checks whether
 a reference has suitable geometry, coverage, precision and storage.
 A separate test compares the attached hierarchy's version, effective
-parameters and small-exponent AT policy with the request. The storage key distinguishes
-dense and deduplicated LA rows. The orbit key distinguishes the
-three exact predictors in \cref{sec:lossless-runtime} and the raw
-and RC representations. A suitable orbit can survive a table miss. The host constructs the replacement
+parameters and small-exponent AT policy with the request. The LA key
+distinguishes dense and deduplicated rows. The orbit key distinguishes
+the five methods and their applicable settings (\cref{subsec:orbit-storage}).
+A suitable orbit can survive a table miss. The host constructs the replacement
 before detaching the previous table and keeps at most one hierarchy
 attached to a retained orbit. An earlier saved snapshot keeps its
 original fields.
@@ -518,15 +518,14 @@ uses the ordinary row gates. The input-dependent certificates of
 \Cref{tab:la-v3-versions} separates the mathematical choices from
 the available implementations. Both GPU versions support plain and
 HDR binary32, binary64 and \(2\times32\), with 32- or 64-bit
-iteration counts and optional reference compression. The arithmetic
-format and the counter width control different quantities.
-A non-RC renderer can use any of the three lossless orbit modes.
-In particular, the paired lossless path builds the hierarchy from
-the binary64 source and converts its physical rows during upload.
+iteration counts. Each combination accepts all five methods in
+\cref{subsec:orbit-storage}. The arithmetic format and the counter
+width determine which arithmetic shortcuts are available. Switching
+storage leaves those rules unchanged. A paired renderer can build
+its hierarchy from a binary64 source and convert rows for upload.
 The shared \emph{LA step size} control sets the synthetic span
 divisor in \eqref{eq:la-synthetic-span}. Fine, Medium, and Compact
-select $2$, $4$, and $8$. The default selects Fine for exact
-references and Compact for simple waypoint references. LA~v3
+select $2$, $4$, and $8$. The default is Fine for every method. LA~v3
 retains the detection adjustments in \cref{tab:la-v3-settings},
 so the same divisor can produce different stage boundaries in
 the two renderers.

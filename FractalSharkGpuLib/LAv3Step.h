@@ -32,9 +32,9 @@ template <class Base> struct WithResetCycle : Base {
 using ResetCyclePolicy = WithResetCycle<ClassicPolicy>;
 using ResetCarryPolicy = WithResetCycle<CarryReferencePolicy>;
 
-// Match the renderer's existing dispatch, including HDR and compression.
-// Only specialize supported combinations after a differential render test.
-template <class I, class T, class S, auto Extras> struct RenderPolicyFor : ClassicPolicy {};
+// Screening and AT cycle detection depend on counter width and arithmetic.
+// They consume the same logical positions for every storage layout.
+template <class I, class T, class S> struct RenderPolicyFor : ClassicPolicy {};
 
 // Compare the entire transformed representation before decoding. Floating
 // equality would conflate signed zeros, and a decoded value loses low bits.

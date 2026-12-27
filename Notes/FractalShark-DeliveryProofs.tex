@@ -170,18 +170,59 @@ finite comparison arithmetic with supplied allowances. It applies to
 HDRx32, HDRx64, float, and double and covers the simple encoder and
 runtime decompressor.
 
-\subsection{Lossless delivery through the iteration plane}
+\subsection{Orbit storage through the iteration plane}
 \label{subsec:proof-lossless-delivery}
 
-A compression error bound alone cannot guarantee that a threshold test takes the
-same branch. Even one changed low bit can change a jump or a bailout. The lossless
-path in \cref{sec:lossless-runtime} therefore has a different specification from
-\cref{subsec:reference-orbit-proof-simple-replay}. Let $S$ be the sequence of
+A one-bit difference can change a jump or a bailout. The five methods in
+\cref{subsec:orbit-storage} therefore need a common comparison that states
+which input each reader must recover. Let $S$ be the sequence of
 reference samples \emph{after} ordinary conversion and before optional conversion
 to paired floats. Each component is a 32- or 64-bit word, together with its stored
 32-bit exponent in HDR mode. For each raster sample the observable result is the
 entire 32- or 64-bit iteration counter before coloring. Both input and output
 equalities below compare words. For example, the two signs of zero are distinct.
+
+\paragraph{One contract for five readers.}
+In the namespace \code{OrbitStorage}, \code{covered} checks the method
+list. The theorem \code{transitions} distinguishes a persistent interactive
+reset from an independent per-frame choice. In the latter case a supported
+frame recovers the job's requested method after any sequence of earlier
+frames. The theorem \code{saved\_is\_exact} checks the selection for saved
+precision when an exact extension is present. An RC request then takes the
+file's lossless method. An existing exact request survives unchanged.
+These statements model the policy given the renderer's support decision
+and an already validated file method.
+
+A \code{Plan} provides $S$, a block codec and a strictly ordered
+waypoint table starting at the origin. The table has the same logical
+length as $S$ and every retained pair is the corresponding member of
+$S$. There are separate readers for table construction and for pixels.
+A pixel reader may apply a conversion $f$, such as splitting doubles
+into pairs of floats. Define the comparison sequences for a method $m$
+by
+\[
+ (A_m,P_m)=
+ \begin{cases}
+  (\operatorname{replay}(W,g),\operatorname{replay}(f(W),h))
+      & \text{for Lossy RC},\\
+  (S,f(S)) & \text{otherwise}.
+ \end{cases}
+\]
+Here $W$ contains the retained indices and values, $f$ acts only on
+values, and $g$ and $h$ are the deterministic recurrence steps at the
+two precisions. Each replay starts at zero and advances in order.
+Conversion need not commute with recurrence. For example, advancing
+from a converted waypoint can differ from converting the result of
+a source-precision step.
+
+The theorem \code{serial\_valid} preserves the next unread waypoint
+through a sequential traversal. The theorem \code{seek\_eq\_sequential}
+relates a binary search and replay to that traversal for each arithmetic
+separately. The theorem \code{waypoint} recovers the stored words at a
+retained index, with $f$ applied for the pixel reader. Between waypoints
+the relevant accuracy bound is in \cref{subsec:reference-orbit-proof-simple-replay}.
+For uncompressed storage the comparison is direct. For the three packed
+methods the following lemmas justify equality at every index.
 
 \paragraph{Corrections and replay.}
 In the \code{Lossless} namespace,
@@ -260,17 +301,46 @@ operations, and the permissible block sizes. The latter also instantiates
 the paired split for the two-float target. The statements quantify over
 both 32- and 64-bit counters, every per-block normalization and literal
 decision, and all three selectable predictors.
-For a simple waypoint reader, \code{waypoint\_rows\_exact} compares the two
-row layouts using that same reader on both sides. Its approximation error
-relative to $S$ still belongs to \cref{subsec:reference-orbit-proof-simple-replay}.
+The common theorem \code{OrbitStorage.samples} supplies $(A_m,P_m)$
+for arbitrary queries, including absence outside the reference.
+\code{OrbitStorage.pixels} then compares the entire iteration plane
+against dense rows built and rendered from those sequences.
+\code{OrbitStorage.exact\_modes} specializes the result to every
+$m$ other than Lossy RC, yielding the same reads and pixel counts as
+uncompressed storage. \code{OrbitStorage.row\_storage} equates dense
+and deduplicated rendering for every $m$, including RC. Equality for
+RC holds relative to sequential replay of the same waypoints.
+The theorem makes no claim of equality with $S$ between waypoints.
+
+\paragraph{When can a lossy stream happen to be exact?}
+Let $S_n$ denote the published pair at index $n$. At each omitted
+index $n+1$, test the two word equalities
+\[
+  S_{n+1}=g(S_n),\qquad f(S_{n+1})=h(f(S_n)).
+\]
+Each comparison starts from the preceding \emph{published} pair.
+The theorem \code{seek\_gap} establishes that the RC reader advances
+exactly once across such an edge. Hence the first equality is necessary
+for construction reads to match $S$. It is sufficient by induction
+from the stored origin, since a retained waypoint restores the required
+words directly. The same argument applies to the converted pixel
+reader. Theorems \code{seek\_eq\_list\_iff} and \code{rc\_reads\_iff}
+prove the equivalence for one reader and both readers, respectively.
+Under these two tests \code{rc\_pixels\_of\_gaps} gives the uncompressed
+iteration plane even for Lossy RC. Equal iteration counts alone do
+not imply that either test passed. A change in a low bit can leave all
+the decisions for a particular image unchanged.
 
 \paragraph{Executable checks and scope.}
 The \code{LosslessArithmetic} and \code{LosslessWire} modules also provide
 an independent decoder using integer arithmetic on dyadic values. The
-\code{lossless-check} executable reads captured words, offsets, spans,
-row directories, and both complete iteration planes. It checks the
-published samples, logical payloads and links, stage descriptors, and the
-recorded control transitions for the first raster sample. It also checks
+\code{orbit-storage-check} executable checks native captures from
+each method. It compares the uncompressed array directly, checks the
+RC origin, ordering and retained values, or decodes the packed words,
+offsets and spans. The native runs compare arbitrary access with
+sequential access. The checker compares their samples and complete
+iteration planes, logical row payloads and links, stage descriptors
+and recorded control transitions for the first raster sample. It also checks
 that following each link yields a sequence of complete children with
 exactly the parent step length. The CUDA inspection pass reads the
 uploaded stage descriptors, uses device readers and evaluates a scalar

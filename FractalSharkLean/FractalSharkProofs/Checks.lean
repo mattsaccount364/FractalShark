@@ -216,6 +216,7 @@ namespace FractalSharkProofs.ReferenceOrbit
 #print axioms PixelRoutes.cpu
 #print axioms PixelRoutes.delivered
 #print axioms PixelRoutes.reused
+#print axioms PixelRoutes.same_dispatch
 #print axioms PixelRoutes.inventory_checked
 #print axioms PixelRoutes.covered
 #print axioms PixelRoutes.pixel

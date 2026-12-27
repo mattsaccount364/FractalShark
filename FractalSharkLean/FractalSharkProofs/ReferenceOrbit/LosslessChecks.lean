@@ -2,6 +2,7 @@ module
 
 import FractalSharkProofs.ReferenceOrbit.LosslessWire
 import FractalSharkProofs.ReferenceOrbit.LosslessImagina
+import FractalSharkProofs.ReferenceOrbit.OrbitStorage
 meta import FractalSharkProofs.ReferenceOrbit.LosslessWire
 
 /-! Independent word fixtures. They include examples where two separate
@@ -33,8 +34,8 @@ private def expected : Array Point :=
 
 #guard ((fixture .fma).verify 64 false false expected).isOk
 #guard ((fixture .fmaBitmap).verify 64 false false expected).isOk
-#guard ((fixture .fixed).verify 64 false false expected).isOk
-#guard ({fixture .fixed with words := #[0,0,2,0]}.verify 64 false false expected).isOk == false
+#guard ((fixture .fixedBitmap).verify 64 false false expected).isOk
+#guard ({fixture .fixedBitmap with words := #[0,0,2,0]}.verify 64 false false expected).isOk == false
 #guard ({fixture .fmaBitmap with words := #[0,0,6,1]}.verify 64 false false expected).isOk == false
 
 end FractalSharkProofs.ReferenceOrbit.Lossless.Native
@@ -67,3 +68,22 @@ namespace FractalSharkProofs.ReferenceOrbit.Lossless
 #print axioms Interchange.recovered_input
 
 end FractalSharkProofs.ReferenceOrbit.Lossless
+
+namespace FractalSharkProofs.ReferenceOrbit.OrbitStorage
+
+#print axioms covered
+#print axioms transitions
+#print axioms saved_is_exact
+#print axioms serial_valid
+#print axioms seek_eq_sequential
+#print axioms samples
+#print axioms waypoint
+#print axioms seek_gap
+#print axioms seek_eq_list_iff
+#print axioms rc_reads_iff
+#print axioms rc_pixels_of_gaps
+#print axioms pixels
+#print axioms exact_modes
+#print axioms row_storage
+
+end FractalSharkProofs.ReferenceOrbit.OrbitStorage

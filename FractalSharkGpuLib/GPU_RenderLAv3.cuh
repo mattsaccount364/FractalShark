@@ -1,6 +1,6 @@
 #pragma once
 #include "LAv3Kernel.cuh"
-#include "LosslessOrbit.cuh"
+#include "OrbitStorageBlocks.cuh"
 
 // Compiled in the renderer translation unit alongside the typed orbit
 // collection accessors and the padded output index calculation.
@@ -34,7 +34,7 @@ GPURenderer::RenderPerturbLAv3(T dx, T dy, T centerX, T centerY, I limit)
                                                       limit);
         };
         if constexpr (Extras == PerturbExtras::Disable) {
-            if (const auto *upload = m_PerturbResults.GetLossless()) {
+            if (const auto *upload = m_PerturbResults.GetBlocks()) {
                 upload->Dispatch<I, T>(launch);
                 return cudaGetLastError();
             }
@@ -45,7 +45,7 @@ GPURenderer::RenderPerturbLAv3(T dx, T dy, T centerX, T centerY, I limit)
         launch(*raw);
         return cudaGetLastError();
     };
-    using RenderPolicy = FractalShark::LAv3::RenderPolicyFor<I, T, S, Extras>;
+    using RenderPolicy = FractalShark::LAv3::RenderPolicyFor<I, T, S>;
     static_assert(!RenderPolicy::ScreenTraversal || std::is_same_v<T, HDRFloat<float>> ||
                   std::is_same_v<T, HDRFloat<double>>);
     static_assert((!RenderPolicy::DetectReset && !RenderPolicy::CarryReference) ||

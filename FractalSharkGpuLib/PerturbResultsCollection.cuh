@@ -30,7 +30,7 @@ struct PerturbResultsCollection::InternalResults {
         std::unique_ptr<GPU_LAReference<I, HDRFloat<CudaDblflt<MattDblflt>>, CudaDblflt<MattDblflt>>>>;
     std::tuple<Orbits<uint32_t>, Orbits<uint64_t>> m_Orbits;
     std::tuple<References<uint32_t>, References<uint64_t>> m_References;
-    std::unique_ptr<Lossless::Upload> m_Lossless;
+    std::unique_ptr<OrbitStorage::Blocks::Upload> m_Blocks;
     size_t m_GenerationNumber{};
     size_t m_LaGenerationNumber{};
 
@@ -53,7 +53,7 @@ struct PerturbResultsCollection::InternalResults {
     Reset()
     {
         m_GenerationNumber = m_LaGenerationNumber = 0;
-        m_Lossless.reset();
+        m_Blocks.reset();
         m_Orbits = decltype(m_Orbits){};
         m_References = decltype(m_References){};
     }
@@ -72,16 +72,17 @@ PerturbResultsCollection::DeleteAll()
 }
 
 void
-PerturbResultsCollection::SetLossless(size_t generation, std::unique_ptr<Lossless::Upload> orbit)
+PerturbResultsCollection::SetOrbitBlocks(size_t generation,
+                                         std::unique_ptr<OrbitStorage::Blocks::Upload> orbit)
 {
-    m_Results1->m_Lossless = std::move(orbit);
+    m_Results1->m_Blocks = std::move(orbit);
     m_Results1->m_GenerationNumber = generation;
 }
 
-const Lossless::Upload *
-PerturbResultsCollection::GetLossless() const
+const OrbitStorage::Blocks::Upload *
+PerturbResultsCollection::GetBlocks() const
 {
-    return m_Results1->m_Lossless.get();
+    return m_Results1->m_Blocks.get();
 }
 
 size_t

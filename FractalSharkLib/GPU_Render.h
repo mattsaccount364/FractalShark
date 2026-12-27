@@ -142,10 +142,11 @@ public:
                                const LAReference<IterType, T1, SubType, PExtras> *LaReferenceHost);
 
     template <class I, class Target, class TargetSub, class Source, class SourceSub>
-    uint32_t InitializeLossless(size_t generation,
-                                const Lossless::View &view,
-                                I period,
-                                const LAReference<I, Source, SourceSub, PerturbExtras::Disable> *table);
+    uint32_t InitializeOrbitBlocks(
+        size_t generation,
+        const OrbitStorage::Blocks::View &view,
+        I period,
+        const LAReference<I, Source, SourceSub, PerturbExtras::Disable> *table);
 
     template <typename IterType> void ClearMemory();
 

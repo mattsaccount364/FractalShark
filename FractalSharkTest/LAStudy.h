@@ -1,7 +1,7 @@
 #pragma once
 #include "GPU_ReferenceIter.h"
 #include "LAReference.h"
-#include "LosslessOrbit.h"
+#include "OrbitStorageLosslessBlocks.h"
 #include <filesystem>
 #include <vector>
 
@@ -10,7 +10,8 @@
 namespace FractalShark::Tests {
 
 namespace LAStudy {
-void CheckLosslessWords(const Lossless::View &view, const std::vector<Lossless::Sample> &samples);
+void CheckOrbitBlockWords(const OrbitStorage::Blocks::View &view,
+                          const std::vector<OrbitStorage::Blocks::Sample> &samples);
 
 template <class T, class M> struct Panel {
     const LAReference<uint32_t, T, M, PerturbExtras::Disable> &Table;

@@ -26,8 +26,8 @@ name = "cpu-render-check"
 root = "CpuRenderCheck"
 
 [[lean_exe]]
-name = "lossless-check"
-root = "LosslessCheck"
+name = "orbit-storage-check"
+root = "OrbitStorageCheck"
 
 [[lean_exe]]
 name = "la-construction-check"

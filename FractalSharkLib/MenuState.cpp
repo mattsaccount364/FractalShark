@@ -6,6 +6,7 @@
 #include "Exceptions.h"
 #include "Fractal.h"
 #include "LAParameters.h"
+#include "OrbitStorageCommands.h"
 #include "RefOrbitBackendPolicy.h"
 
 #include <array>
@@ -44,6 +45,9 @@ bool
 MenuState::CommandEnabled(uint32_t command) const noexcept
 {
     const bool orbitView = m_Fractal.OrbitViewRequested();
+    if (const auto method = OrbitStorage::FromCommand(static_cast<FractalCommand>(command)))
+        return !orbitView && (*method == OrbitStorage::Mode::Uncompressed ||
+                              SupportsOrbitStorage(m_Fractal.GetRenderAlgorithm().Algorithm));
     switch (static_cast<FractalCommand>(command)) {
         // Periodic-point search is derived specifically for z^2+c. Movie
         // configurations and saved reference orbits also have no formula payload.
@@ -226,13 +230,10 @@ MenuState::GetRadioSelection(RadioGroup group) const
                                       ? FractalCommand::LaDense
                                       : FractalCommand::LaDeduplicated);
         case RG::OrbitStorage:
-            if (!m_Fractal.GetLosslessOrbit())
-                return IdmFromCommand(FractalCommand::OrbitRaw);
-            if (m_Fractal.GetLosslessOptions().Method == Lossless::Predictor::FmaBitmap)
-                return IdmFromCommand(FractalCommand::OrbitLosslessBitmap);
-            return IdmFromCommand(m_Fractal.GetLosslessOptions().Method == Lossless::Predictor::Fixed
-                                      ? FractalCommand::OrbitLosslessFixed
-                                      : FractalCommand::OrbitLossless);
+            for (const auto &entry : OrbitStorage::Commands)
+                if (entry.Method == m_Fractal.GetOrbitStorage().Method)
+                    return IdmFromCommand(entry.Id);
+            return 0;
         case RG::LaAcceptance: {
             // The manual shortcuts can leave both named settings unselected.
             const auto &la = m_Fractal.GetLAParameters();
@@ -244,8 +245,6 @@ MenuState::GetRadioSelection(RadioGroup group) const
         }
         case RG::LaGrouping:
             switch (m_Fractal.GetLAParameters().GetGrouping()) {
-                case LAParameters::Grouping::Default:
-                    return IdmFromCommand(FractalCommand::LaDefault);
                 case LAParameters::Grouping::Fine:
                     return IdmFromCommand(FractalCommand::LaFine);
                 case LAParameters::Grouping::Medium:

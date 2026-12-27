@@ -31,7 +31,7 @@ def Residual.convert (h : Residual p c) (read : Fin (p.last+1) → ℂ)
     fun i => delivered_residual (le i.castSucc) (le i.succ) (h.valid i)
       (by rw [sub_self,norm1_zero])⟩
 
-def Residual.replay (d : Device c) (n : ℕ) {t : SimpleReplay.Table} (copy : Copied d n t) :
+def Residual.replay (d : Device c) (n : ℕ) {t : SimpleReplay.Table ℂ 0} (copy : Copied d n t) :
     Residual (replayed d n t copy) c := by
   refine ⟨fun _ => 0, fun i => ?_⟩
   change norm1 (t.read _ (i.val+1) - (t.read _ i.val ^ 2 + c)) ≤ 0

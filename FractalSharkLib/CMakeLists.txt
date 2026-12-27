@@ -48,10 +48,21 @@ target_sources(FractalSharkLib PRIVATE
     Crc64Ecma.h
     ExactImagina.h
     ExactImagina.cpp
-    LosslessOrbit.h
+    OrbitStorage.h
+    OrbitStorageCommands.h
+    OrbitStorageLayout.h
+    OrbitStorageReader.h
+    OrbitStorageUncompressed.h
+    OrbitStorageLossyRC.h
+    OrbitStorageWords.h
+    OrbitStorageLosslessFma.h
+    OrbitStorageLosslessFmaBitmap.h
+    OrbitStorageLosslessFixedBitmap.h
+    OrbitStorageLosslessBlocks.h
     RefOrbitUpload.h
-    LosslessOrbitBuilder.h
-    LosslessOrbitBuilder.cpp
+    OrbitStorageBlockBuilder.h
+    OrbitStorageBuilder.h
+    OrbitStorageBlockBuilder.cpp
     PerturbationResults.cpp
     PngParallelSave.cpp
     SaveFileTransaction.cpp

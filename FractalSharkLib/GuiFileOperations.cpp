@@ -163,16 +163,9 @@ LoadReferenceOrbit(Fractal &fractal,
 {
     fractal.EnqueueCommand("load reference orbit",
                            [compression, settings, filename = std::move(filename)](Fractal &f) {
-                               RecommendedSettings recommended{};
-                               f.LoadRefOrbit(&recommended, compression, settings, filename);
-                               if (recommended.GetRenderAlgorithm() == RenderAlgorithmEnum::AUTO) {
-                                   if (!f.SetRenderAlgorithm(recommended.GetRenderAlgorithm()))
-                                       throw FractalSharkSeriousException(
-                                           "Failed to restore the reference-orbit render algorithm");
-                                   FractalShark::Log::LogLine(__FILE__, __LINE__)
-                                       << "[Imagina] Restored Auto. The next frame uses "
-                                       << f.GetRenderAlgorithmName() << ".";
-                               }
+                               // Saved precision selects its own renderer. The current-renderer
+                               // command retains Auto and resolves it using the imported bounds.
+                               f.LoadRefOrbit(nullptr, compression, settings, filename);
                            });
 }
 

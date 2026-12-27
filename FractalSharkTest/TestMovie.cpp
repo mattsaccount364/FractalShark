@@ -1,6 +1,8 @@
 #include "ConsoleLog.h"
 #include "Environment.h"
 #include "Fractal.h"
+#include "FractalSharkCli/BatchFile.h"
+#include "FractalSharkCli/CliArguments.h"
 #include "FractalSharkCli/MovieJob.h"
 #include "FractalSharkCli/MovieRunner.h"
 #include "FractalSharkCli/MovieVideo.h"
@@ -65,6 +67,10 @@ CheckGeneratedMovieComments(const std::string &ini)
     ASSERT_FALSE(ini.contains("\n\n\n"));
     for (const std::string_view key : {"render-algorithm",
                                        "perturbation-alg",
+                                       "orbit-storage",
+                                       "la-grouping",
+                                       "la-acceptance",
+                                       "la-storage",
                                        "render-order",
                                        "video-profile",
                                        "video-preset",
@@ -178,6 +184,118 @@ TEST(MovieExport_CapturesViewAndPalette)
         current.SetPaletteAuxDepth(0);
     });
     ASSERT_NE(FractalShark::CaptureMovieConfiguration(fractal).Ini, configuration.Ini);
+}
+
+TEST(OrbitStorage_MovieAndBatchSettings)
+{
+    MPIRPrecision restorePrecision{HighPrecision::defaultPrecisionInBits()};
+    MovieTestDirectory directory;
+    Fractal fractal(40, 24, nullptr, false, UINT64_MAX, true, GpuMode::Disabled);
+    bool selected = false;
+    fractal
+        .EnqueueMutation("prepare storage export",
+                         [&selected](Fractal &current) {
+                             current.View(5, false);
+                             selected = current.SetRenderAlgorithm(GetRenderAlgorithmTupleEntry(
+                                 RenderAlgorithmEnum::Cpu64PerturbedBLAV2HDR));
+                             current.GetLAParameters().SetGrouping(LAParameters::Grouping::Medium);
+                             current.GetLAParameters().SetStorage(LAParameters::Storage::Deduplicated);
+                             current.GetLAParameters().SetAcceptance(LAParameters::Acceptance::Relaxed);
+                         })
+        .Wait();
+    ASSERT_TRUE(selected &&
+                fractal.GetRenderAlgorithm().Algorithm == RenderAlgorithmEnum::Cpu64PerturbedBLAV2HDR);
+    std::string batchText = "[defaults]\nbuiltin-view=5\nout={name}.png\n"
+                            "render-algorithm=Cpu64PerturbedBLAV2HDR\n"
+                            "la-storage=deduplicated\nla-grouping=medium\n"
+                            "la-acceptance=relaxed\norbit-storage=lossy-rc\n";
+    const auto check = [](const RenderRequest &request, OrbitStorage::Mode method) {
+        ASSERT_TRUE(request.Storage == method);
+        ASSERT_TRUE(request.LAGrouping == LAParameters::Grouping::Medium);
+        ASSERT_TRUE(request.LAStorage == LAParameters::Storage::Deduplicated);
+        ASSERT_TRUE(request.LAAcceptance == LAParameters::Acceptance::Relaxed);
+    };
+    for (const auto &entry : OrbitStorage::Methods) {
+        fractal
+            .EnqueueMutation(
+                "switch storage",
+                [method = entry.Method](Fractal &current) { current.SetOrbitStorage({method}); })
+            .Wait();
+        const auto configuration = CaptureMovieConfiguration(fractal);
+        const auto output = BuildMovieCommandExport(
+            directory.Path / (std::string(entry.Key) + ".ini"), "cli", MovieCommandShell::Posix);
+        SaveMovieConfiguration(output, configuration);
+        auto config = Cli::MovieConfig::Load(output.ConfigurationPath);
+        ASSERT_EQ(config.Values.at("orbit-storage"), entry.Key);
+        check(Cli::BuildMovieSettings(config, UINT64_MAX).Request, entry.Method);
+        config.Values["orbit-storage"] = "unknown";
+        ASSERT_THROWS(Cli::BuildMovieSettings(config, UINT64_MAX), FractalSharkSeriousException);
+
+        batchText += std::string("[image ") + entry.Key + "]\n";
+        if (entry.Method != OrbitStorage::Mode::LossyRC)
+            batchText += std::string("orbit-storage=") + entry.Key + "\n";
+    }
+    const auto file = directory.Path / "batch.ini";
+    Cli::WriteMovieText(file, batchText);
+    Cli::BatchFile batch;
+    std::string error;
+    ASSERT_TRUE(Cli::LoadBatchFile(file, batch, error));
+    ASSERT_EQ(batch.Images.size(), OrbitStorage::Methods.size());
+    for (size_t i = 0; i < batch.Images.size(); ++i) {
+        const auto &image = batch.Images[i];
+        ASSERT_TRUE(image.Error.empty());
+        Cli::CliArgs args;
+        std::ostringstream errors;
+        ASSERT_TRUE(Cli::ParseArgs(image.Arguments, args, errors));
+        ASSERT_TRUE(Cli::ValidateRenderArgs(args, error, false));
+        RenderRequest request;
+        ASSERT_EQ(Cli::BuildRenderRequest(args, request, error, 16, 16, UINT64_MAX), 0);
+        check(request, OrbitStorage::Methods[i].Method);
+    }
+}
+
+TEST(OrbitStorage_MovieAutoTransitionsAndResume)
+{
+    // Three frames cross CPU direct, BLA and LA. Searching for anchors
+    // visits them out of order. A direct frame must not clear the job choice.
+    MPIRPrecision restorePrecision{HighPrecision::defaultPrecisionInBits()};
+    for (const auto order : MovieRenderOrders) {
+        MovieTestDirectory directory;
+        const auto file = directory.Config(std::string("video-profile=png-only\nrender-order=") +
+                                           std::string(order) + "\norbit-storage=lossless-fma-bitmap\n");
+        auto contents = Cli::ReadMovieText(file);
+        contents.replace(contents.find("zoom=16"), 7, "zoom=1e40");
+        contents.replace(contents.find("zoom-per-frame=2"), 16, "zoom-per-frame=1e20");
+        Cli::WriteMovieText(file, contents);
+        const auto job = directory.Path / "job";
+        const auto request = [](const Cli::MovieConfig &config) {
+            const auto settings = Cli::BuildMovieSettings(config, UINT64_MAX);
+            ASSERT_TRUE(settings.Request.Algorithm.Algorithm == RenderAlgorithmEnum::AUTO);
+            ASSERT_TRUE(settings.Request.Storage == OrbitStorage::Mode::LosslessFmaBitmap);
+            return settings;
+        };
+        ASSERT_EQ(Cli::RunMovie(job, file, GpuMode::Disabled, UINT64_MAX, request), 0);
+        const auto references = [&]() {
+            size_t plain = 0, packed = 0;
+            for (const auto &entry : std::filesystem::directory_iterator(job)) {
+                if (entry.path().extension() != ".met")
+                    continue;
+                const auto metadata = Cli::ReadMovieText(entry.path());
+                plain += metadata.contains("OrbitStorage: uncompressed");
+                packed += metadata.contains("OrbitStorage: lossless-fma-bitmap");
+            }
+            return std::pair{plain, packed};
+        };
+        const auto before = references();
+        ASSERT_TRUE(before.first > 0 && before.second > 0);
+        {
+            Cli::MovieJob state(job, {});
+            const auto deep = order == "wide-to-deep" ? 2u : 0u;
+            std::filesystem::remove(state.FramePath(deep));
+        }
+        ASSERT_EQ(Cli::RunMovie(job, {}, GpuMode::Disabled, UINT64_MAX, request), 0);
+        ASSERT_TRUE(references() == before);
+    }
 }
 
 TEST(MovieExport_OwnsCustomMapAndValidatesFit)

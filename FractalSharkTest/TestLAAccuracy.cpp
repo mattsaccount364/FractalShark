@@ -1,9 +1,9 @@
-#include "../FractalSharkGpuLib/CompressedOrbit.h"
 #include "../FractalSharkGpuLib/LAv3Step.h"
 #include "ConsoleLog.h"
 #include "Fractal.h"
 #include "LAReference.h"
 #include "LAv3Construction.h"
+#include "OrbitStorageLossyRC.h"
 #include "PerturbationResults.h"
 #include "PointZoomBBConverter.h"
 #include "RenderTestSupport.h"
@@ -1808,6 +1808,11 @@ CheckHierarchyLifetime()
     camera.GetRenderPool()->Drain();
     camera.SetResultsAutosave(AddPointOptions::DontSave);
     camera.View(5, false);
+    // Both the native and converted lookups must request the same storage
+    // as the source. A different method intentionally misses the cache.
+    ASSERT_TRUE(camera.SetRenderAlgorithm(
+        GetRenderAlgorithmTupleEntry(RenderAlgorithmEnum::Cpu64PerturbedBLAV2HDR)));
+    camera.SetOrbitStorage({OrbitStorage::VectorMethod<extras>});
     camera.SetIterType(sizeof(IterType) == 4 ? IterTypeEnum::Bits32 : IterTypeEnum::Bits64);
     camera.SetNumIterations<IterType>(18'000);
     constexpr auto v2 = RefOrbitCalc::Extras::IncludeLAv2;
@@ -1907,14 +1912,14 @@ CheckHierarchyLifetime()
 // absolute next-stage links, which usually differ even for an exactly
 // repeating return. A second count keeps those links in a separate stream.
 // Sorting the bounded test fixture avoids treating a hash collision as proof.
-TEST(LosslessOrbit_IndependentLAGrouping)
+TEST(OrbitStorage_IndependentLAGrouping)
 {
-    RenderTests::ScopedDirectory directory{"LosslessOrbit_IndependentLAGrouping"};
+    RenderTests::ScopedDirectory directory{"OrbitStorage_IndependentLAGrouping"};
     MPIRPrecision restore{HighPrecision::defaultPrecisionInBits()};
     Fractal camera{96, 60, nullptr, false, UINT64_MAX, true, GpuMode::Disabled};
     camera.GetRenderPool()->Drain();
     camera.SetResultsAutosave(AddPointOptions::DontSave);
-    const bool measure = Platform::EnvironmentVariable("FS_LOSSLESS_BENCH") == "1";
+    const bool measure = Platform::EnvironmentVariable("FS_ORBIT_STORAGE_BENCH") == "1";
     if (measure) {
         // Project large 64-bit references from row counts without allocating
         // a large fixture. Report the actual layout, including ABI padding.
@@ -1939,7 +1944,7 @@ TEST(LosslessOrbit_IndependentLAGrouping)
         camera.SetIterType(IterTypeEnum::Bits32);
         // Four stage-zero workers on the longer fixture exercise the
         // bounded merge on hosts with enough hardware threads.
-        const auto longer = measure && Platform::EnvironmentVariable("FS_LOSSLESS_LONG") == "1";
+        const auto longer = measure && Platform::EnvironmentVariable("FS_ORBIT_STORAGE_LONG") == "1";
         const uint32_t view28Limit = longer ? 1'000'000u : 200'000u;
         camera.SetNumIterations<uint32_t>(view == 28 ? view28Limit : 18'000u);
         ASSERT_TRUE(camera.SetRenderAlgorithm(
@@ -1948,7 +1953,8 @@ TEST(LosslessOrbit_IndependentLAGrouping)
         cache.SetOptions(AddPointOptions::DontSave);
         cache.SetPerturbationAlg(RefOrbitCalc::PerturbationAlg::STPeriodicity);
         const auto fetch = [&](bool encoded) {
-            camera.SetLosslessOrbit(encoded);
+            camera.SetOrbitStorage(
+                {encoded ? OrbitStorage::Mode::LosslessFma : OrbitStorage::Mode::Uncompressed});
             return cache.GetAndCreateUsefulPerturbationResults<uint32_t,
                                                                HDRFloat<double>,
                                                                double,
@@ -1962,7 +1968,7 @@ TEST(LosslessOrbit_IndependentLAGrouping)
             camera.GetLAParameters().SetGrouping(grouping);
             const auto *raw = fetch(false);
             const auto *packed = fetch(true);
-            ASSERT_TRUE(raw && packed && !raw->GetLossless() && packed->GetLossless());
+            ASSERT_TRUE(raw && packed && !raw->GetBlocks() && packed->GetBlocks());
             const auto &table = *packed->GetLaReference();
             const auto words = TableWords(table);
             ASSERT_TRUE(words == TableWords(*raw->GetLaReference()));
@@ -2011,7 +2017,7 @@ TEST(LosslessOrbit_IndependentLAGrouping)
             pair.CopyLAReference(table);
             const auto [pairedFull, pairedWithoutLink] = measureRows(TableWords(pair));
             ASSERT_TRUE(pairedFull <= full && pairedWithoutLink <= withoutLink);
-            const auto &storage = packed->GetLossless()->GetView();
+            const auto &storage = packed->GetBlocks()->GetView();
             FractalShark::Log::LogLine(__FILE__, __LINE__)
                 << "LosslessRows view=" << view << " divisor=" << static_cast<int>(grouping)
                 << " samples=" << storage.Count << " physical=" << storage.PhysicalCount
@@ -2035,10 +2041,9 @@ TEST(LosslessRows_ConstructionAndCache)
     camera.View(28, false);
     camera.SetIterType(IterTypeEnum::Bits32);
     camera.SetNumIterations<uint32_t>(200000);
-    camera.SetLosslessOrbit(true);
-    camera.SetLosslessOptions({Lossless::Predictor::FmaBitmap});
     ASSERT_TRUE(camera.SetRenderAlgorithm(
         GetRenderAlgorithmTupleEntry(RenderAlgorithmEnum::Cpu64PerturbedBLAV2HDR)));
+    camera.SetOrbitStorage({OrbitStorage::Mode::LosslessFmaBitmap});
     RefOrbitCalc cache{camera, UINT64_MAX};
     cache.SetOptions(AddPointOptions::DontSave);
     cache.SetPerturbationAlg(RefOrbitCalc::PerturbationAlg::STPeriodicity);
@@ -2048,7 +2053,7 @@ TEST(LosslessRows_ConstructionAndCache)
                                                     double,
                                                     PerturbExtras::Disable,
                                                     RefOrbitCalc::Extras::IncludeLAv2>(camera.GetPtz());
-    ASSERT_TRUE(orbit && orbit->GetLossless());
+    ASSERT_TRUE(orbit && orbit->GetBlocks());
     using Table = LAReference<uint32_t, HDRFloat<double>, double, PerturbExtras::Disable>;
     const auto check = [](const auto &dense, const auto &indexed) {
         ASSERT_TRUE(dense.IsValid() && indexed.IsValid() && indexed.ValidateTables());
@@ -2307,7 +2312,7 @@ CheckCompressedCursor()
         }
         CheckedWaypoints<T> table{points.data(), points.size()};
         const auto stored = static_cast<I>(points.size());
-        FractalShark::CompressedOrbitCursor<I, T> cursor;
+        FractalShark::OrbitStorage::Cursor<FractalShark::OrbitStorage::Mode::LossyRC, I, T> cursor;
         for (I start = entries; start > 0; --start) {
             cursor.Seek(table, stored, entries, start - 1, cx, cy);
             for (I i = start - 1; i < entries; ++i) {
@@ -2339,7 +2344,7 @@ CheckCompressedCursor()
             return m_Point(slot);
         }
     };
-    FractalShark::CompressedOrbitCursor<I, T> cursor;
+    FractalShark::OrbitStorage::Cursor<FractalShark::OrbitStorage::Mode::LossyRC, I, T> cursor;
     cursor.Seek(Dense{virtualTable}, count, count, count - 1, cx, cy);
     ASSERT_EQ(cursor.NextSlot, count);
     ASSERT_EQ(cursor.Index, count - 1);
@@ -2378,9 +2383,10 @@ TraceCompressedOrbit(std::ostream &out, unsigned view, IterType cappedAt)
     ASSERT_EQ(descriptor.GetUncompressedSize(), count);
     const auto *points = descriptor.GetFullOrbit();
     ASSERT_EQ(points[0].u.f.CompressionIndex, 0ull);
-    RuntimeDecompressor<IterType, HDRFloat<T>, extras> reader{*source};
+    OrbitStorage::Reader<IterType, HDRFloat<T>, extras> reader{*source};
     CheckedWaypoints<HDRFloat<T>> table{points, static_cast<size_t>(stored)};
-    FractalShark::CompressedOrbitCursor<IterType, HDRFloat<T>> cursor;
+    FractalShark::OrbitStorage::Cursor<FractalShark::OrbitStorage::Mode::LossyRC, IterType, HDRFloat<T>>
+        cursor;
     cursor.Seek(
         table, static_cast<IterType>(stored), count, 0, source->GetOrbitXLow(), source->GetOrbitYLow());
     size_t afterLast = 0;
@@ -2390,7 +2396,7 @@ TraceCompressedOrbit(std::ostream &out, unsigned view, IterType cappedAt)
         cursor.Advance(
             table, static_cast<IterType>(stored), source->GetOrbitXLow(), source->GetOrbitYLow());
         HDRFloat<T> actualX, actualY;
-        reader.GetCompressedComplex(i, actualX, actualY);
+        reader.Read(i, actualX, actualY);
         ASSERT_EQ(cursor.Index, i);
         ASSERT_TRUE(cursor.zx.getExp() == actualX.getExp() && cursor.zy.getExp() == actualY.getExp());
         ASSERT_TRUE(cursor.zx.getMantissa() == actualX.getMantissa() &&

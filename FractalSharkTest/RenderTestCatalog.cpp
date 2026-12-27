@@ -17,6 +17,10 @@ struct AlgorithmViews {
     std::vector<size_t> Basic;
     std::vector<size_t> Reference;
     bool Reuse;
+    // These are inputs to existing checksum fixtures. Explicit step sizes
+    // preserve their original table construction across storage choices.
+    OrbitStorage::Mode Orbit{OrbitStorage::Mode::Uncompressed};
+    LAParameters::Grouping StepSize{LAParameters::Grouping::Fine};
 };
 
 const AlgorithmViews OriginalViews[] = {
@@ -29,7 +33,10 @@ CaseName(const RenderCase &test, std::string_view family)
     const std::string prefix = test.Reference == RefOrbitCalc::PerturbationAlg::MTPeriodicity9Karatsuba
                                    ? "RefOrbitKaratsuba_"
                                    : "RenderGolden_";
-    return prefix + std::string{family} + "_" + test.Algorithm.AlgorithmStr + "_View" +
+    const auto storage = SupportsOrbitStorage(test.Algorithm.Algorithm)
+                             ? "_" + std::string(OrbitStorage::Describe(test.Orbit).Key)
+                             : std::string{};
+    return prefix + std::string{family} + "_" + test.Algorithm.AlgorithmStr + storage + "_View" +
            std::to_string(test.View) + "_Bits" + (test.Bits == IterTypeEnum::Bits32 ? "32" : "64") +
            "_Store" + std::to_string(static_cast<int>(test.Storage)) + "_Ref" +
            std::to_string(static_cast<int>(test.Reference)) + "_AA" + std::to_string(test.Antialiasing) +
@@ -61,8 +68,7 @@ BuildCases()
         auto views = entry.Basic;
         const auto algorithm = GetRenderAlgorithmTupleEntry(entry.Algorithm);
         const std::string name = algorithm.AlgorithmStr;
-        if (IsLAv3(entry.Algorithm) || name.find("LAv2") != std::string::npos ||
-            name.find("BLAV2") != std::string::npos) {
+        if (SupportsOrbitStorage(entry.Algorithm)) {
             const size_t meaningfulView = name.starts_with("Gpu1x32") || name.starts_with("Gpu2x32") ? 9
                                           : name.starts_with("GpuHDR")                               ? 11
                                                                                                      : 5;
@@ -76,6 +82,8 @@ BuildCases()
                      {AddPointOptions::DontSave, AddPointOptions::EnableWithoutSave}) {
                     RenderCase test;
                     test.Algorithm = algorithm;
+                    test.Orbit = entry.Orbit;
+                    test.StepSize = entry.StepSize;
                     test.AutoGpu = entry.Algorithm == RenderAlgorithmEnum::AUTO;
                     test.View = view;
                     test.Bits = bits;
@@ -95,6 +103,8 @@ BuildCases()
                 RenderCase test;
                 test.Kind = Scenario::ReferenceSave;
                 test.Algorithm = algorithm;
+                test.Orbit = entry.Orbit;
+                test.StepSize = entry.StepSize;
                 test.View = view;
                 test.Bits = IterTypeEnum::Bits64;
                 test.LoadSettings = settings;
@@ -105,6 +115,8 @@ BuildCases()
                     RenderCase test;
                     test.Kind = Scenario::Compression;
                     test.Algorithm = algorithm;
+                    test.Orbit = entry.Orbit;
+                    test.StepSize = entry.StepSize;
                     test.View = view;
                     test.Bits = IterTypeEnum::Bits64;
                     test.Compression = compression;
@@ -116,6 +128,8 @@ BuildCases()
             RenderCase test;
             test.Kind = Scenario::Reuse;
             test.Algorithm = algorithm;
+            test.Orbit = entry.Orbit;
+            test.StepSize = entry.StepSize;
             test.View = 14;
             test.Antialiasing = 4;
             test.Reference = RefOrbitCalc::PerturbationAlg::MTPeriodicity3PerturbMTHighMTMed3;
@@ -229,7 +243,9 @@ BuildCases()
     for (int32_t compression = 18; compression <= 22; ++compression) {
         RenderCase test;
         test.Kind = Scenario::HardView;
-        test.Algorithm = GetRenderAlgorithmTupleEntry(RenderAlgorithmEnum::GpuHDRx2x32PerturbedRCLAv2);
+        test.Algorithm = GetRenderAlgorithmTupleEntry(RenderAlgorithmEnum::GpuHDRx2x32PerturbedLAv2);
+        test.Orbit = OrbitStorage::Mode::LossyRC;
+        test.StepSize = LAParameters::Grouping::Compact;
         test.View = 27;
         test.Bits = IterTypeEnum::Bits64;
         test.Compression = compression;
@@ -276,8 +292,8 @@ TEST(RenderCoverage_Inventory)
             ASSERT_FALSE(test.DisabledReason.empty());
         }
     }
-    // Mirror PixelRoutes.inventory_checked. Each counter width selects a distinct
-    // route. Saving the resulting reference to disk does not change that route.
+    // Arithmetic routes are independent of the five storage choices.
+    // Each counter width selects a distinct route in PixelRoutes.
     size_t cpuFull = 0, gpuFull = 0, perturbOnly = 0, laOnly = 0, v3 = 0, bla = 0, scaled = 0;
     for (const auto &algorithm : RenderAlgorithms) {
         if (algorithm.Algorithm != RenderAlgorithmEnum::MAX) {
@@ -312,11 +328,11 @@ TEST(RenderCoverage_Inventory)
             }
         }
     }
-    ASSERT_EQ(cpuFull, size_t{8});
-    ASSERT_EQ(gpuFull, size_t{24});
-    ASSERT_EQ(perturbOnly, size_t{24});
-    ASSERT_EQ(laOnly, size_t{24});
-    ASSERT_EQ(v3, size_t{24});
+    ASSERT_EQ(cpuFull, size_t{4});
+    ASSERT_EQ(gpuFull, size_t{12});
+    ASSERT_EQ(perturbOnly, size_t{12});
+    ASSERT_EQ(laOnly, size_t{12});
+    ASSERT_EQ(v3, size_t{12});
     ASSERT_EQ(bla, size_t{12});
     ASSERT_EQ(scaled, size_t{6});
     for (int backend = 0;
@@ -391,8 +407,8 @@ TEST(RenderCoverage_Inventory)
             for (const auto mode : {ImaginaSettings::ConvertToCurrent, ImaginaSettings::UseSaved}) {
                 requireCase([&](const auto &test) {
                     return test.Kind == RenderTests::Scenario::ReferenceSave &&
-                           test.Algorithm.Algorithm == entry.Algorithm && test.View == view &&
-                           test.LoadSettings == mode;
+                           test.Algorithm.Algorithm == entry.Algorithm && test.Orbit == entry.Orbit &&
+                           test.View == view && test.LoadSettings == mode;
                 });
             }
             if (view == 5) {
@@ -400,7 +416,7 @@ TEST(RenderCoverage_Inventory)
                     requireCase([&](const auto &test) {
                         return test.Kind == RenderTests::Scenario::Compression &&
                                test.Algorithm.Algorithm == entry.Algorithm &&
-                               test.Compression == compression;
+                               test.Orbit == entry.Orbit && test.Compression == compression;
                     });
                 }
             }
@@ -408,7 +424,7 @@ TEST(RenderCoverage_Inventory)
         if (entry.Reuse) {
             requireCase([&](const auto &test) {
                 return test.Kind == RenderTests::Scenario::Reuse &&
-                       test.Algorithm.Algorithm == entry.Algorithm;
+                       test.Algorithm.Algorithm == entry.Algorithm && test.Orbit == entry.Orbit;
             });
         }
     }

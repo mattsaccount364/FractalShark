@@ -133,8 +133,8 @@ ConvertLocToIndex(size_t X, size_t Y, size_t OriginalWidth)
 #include "DisabledKernels.cuh"
 #include "GPU_RenderLAv3.cuh"
 #include "LAKernel.cuh"
-#include "LosslessOrbit.cuh"
 #include "LowPrecisionKernels.cuh"
+#include "OrbitStorageBlocks.cuh"
 #include "Perturb.cuh"
 #include "PerturbResultsCollection.cuh"
 #include "ReductionKernels.cuh"
@@ -816,17 +816,18 @@ template uint32_t GPURenderer::InitializeMemory<uint64_t>(
 
 template <class I, class Target, class TargetSub, class Source, class SourceSub>
 uint32_t
-GPURenderer::InitializeLossless(size_t generation,
-                                const Lossless::View &view,
-                                I period,
-                                const LAReference<I, Source, SourceSub, PerturbExtras::Disable> *table)
+GPURenderer::InitializeOrbitBlocks(
+    size_t generation,
+    const OrbitStorage::Blocks::View &view,
+    I period,
+    const LAReference<I, Source, SourceSub, PerturbExtras::Disable> *table)
 {
     if (!m_ComputeStream || !generation || view.Count > (std::numeric_limits<I>::max)())
         return cudaErrorInvalidValue;
 
     // A double and a paired PO launch can share the same source generation.
     // Their device dictionaries and LA rows have different scalar layouts.
-    const auto *existing = m_PerturbResults.GetLossless();
+    const auto *existing = m_PerturbResults.GetBlocks();
     if (existing && existing->Matches<Target>(view.Extended) && m_UploadCounterBytes == sizeof(I) &&
         generation == m_PerturbResults.GetHostGenerationNumber1() &&
         (!table || generation == m_PerturbResults.GetHostLaGenerationNumber1()))
@@ -834,7 +835,7 @@ GPURenderer::InitializeLossless(size_t generation,
 
     m_PerturbResults.DeleteAll();
     const auto upload = [&]() -> uint32_t {
-        auto storage = std::make_unique<Lossless::Upload>(m_ComputeStream);
+        auto storage = std::make_unique<OrbitStorage::Blocks::Upload>(m_ComputeStream);
         std::unique_ptr<GPU_LAReference<I, Target, TargetSub>> rows;
         // Host data and temporary conversion buffers remain live until the
         // stream finishes, including on a failed allocation or transfer.
@@ -856,7 +857,7 @@ GPURenderer::InitializeLossless(size_t generation,
                              rows ? rows->StorageBytes(false) : 0,
                              rows ? rows->StorageBytes(true) : 0,
                              storage->Direct()};
-        m_PerturbResults.SetLossless(generation, std::move(storage));
+        m_PerturbResults.SetOrbitBlocks(generation, std::move(storage));
         if (rows)
             m_PerturbResults.SetLaReference1(generation, std::move(rows));
         return cudaSuccess;
@@ -867,78 +868,78 @@ GPURenderer::InitializeLossless(size_t generation,
     return result;
 }
 
-template uint32_t GPURenderer::InitializeLossless<uint32_t, float, float, float, float>(
+template uint32_t GPURenderer::InitializeOrbitBlocks<uint32_t, float, float, float, float>(
     size_t,
-    const Lossless::View &,
+    const OrbitStorage::Blocks::View &,
     uint32_t,
     const LAReference<uint32_t, float, float, PerturbExtras::Disable> *);
 template uint32_t GPURenderer::
-    InitializeLossless<uint32_t, HDRFloat<float>, float, HDRFloat<float>, float>(
+    InitializeOrbitBlocks<uint32_t, HDRFloat<float>, float, HDRFloat<float>, float>(
         size_t,
-        const Lossless::View &,
+        const OrbitStorage::Blocks::View &,
         uint32_t,
         const LAReference<uint32_t, HDRFloat<float>, float, PerturbExtras::Disable> *);
-template uint32_t GPURenderer::InitializeLossless<uint64_t, float, float, float, float>(
+template uint32_t GPURenderer::InitializeOrbitBlocks<uint64_t, float, float, float, float>(
     size_t,
-    const Lossless::View &,
+    const OrbitStorage::Blocks::View &,
     uint64_t,
     const LAReference<uint64_t, float, float, PerturbExtras::Disable> *);
 template uint32_t GPURenderer::
-    InitializeLossless<uint64_t, HDRFloat<float>, float, HDRFloat<float>, float>(
+    InitializeOrbitBlocks<uint64_t, HDRFloat<float>, float, HDRFloat<float>, float>(
         size_t,
-        const Lossless::View &,
+        const OrbitStorage::Blocks::View &,
         uint64_t,
         const LAReference<uint64_t, HDRFloat<float>, float, PerturbExtras::Disable> *);
-template uint32_t GPURenderer::InitializeLossless<uint32_t, double, double, double, double>(
+template uint32_t GPURenderer::InitializeOrbitBlocks<uint32_t, double, double, double, double>(
     size_t,
-    const Lossless::View &,
+    const OrbitStorage::Blocks::View &,
     uint32_t,
     const LAReference<uint32_t, double, double, PerturbExtras::Disable> *);
 template uint32_t GPURenderer::
-    InitializeLossless<uint32_t, CudaDblflt<MattDblflt>, CudaDblflt<MattDblflt>, double, double>(
+    InitializeOrbitBlocks<uint32_t, CudaDblflt<MattDblflt>, CudaDblflt<MattDblflt>, double, double>(
         size_t,
-        const Lossless::View &,
+        const OrbitStorage::Blocks::View &,
         uint32_t,
         const LAReference<uint32_t, double, double, PerturbExtras::Disable> *);
 template uint32_t GPURenderer::
-    InitializeLossless<uint32_t, HDRFloat<double>, double, HDRFloat<double>, double>(
+    InitializeOrbitBlocks<uint32_t, HDRFloat<double>, double, HDRFloat<double>, double>(
         size_t,
-        const Lossless::View &,
+        const OrbitStorage::Blocks::View &,
         uint32_t,
         const LAReference<uint32_t, HDRFloat<double>, double, PerturbExtras::Disable> *);
-template uint32_t GPURenderer::InitializeLossless<uint32_t,
-                                                  HDRFloat<CudaDblflt<MattDblflt>>,
-                                                  CudaDblflt<MattDblflt>,
-                                                  HDRFloat<double>,
-                                                  double>(
+template uint32_t GPURenderer::InitializeOrbitBlocks<uint32_t,
+                                                     HDRFloat<CudaDblflt<MattDblflt>>,
+                                                     CudaDblflt<MattDblflt>,
+                                                     HDRFloat<double>,
+                                                     double>(
     size_t,
-    const Lossless::View &,
+    const OrbitStorage::Blocks::View &,
     uint32_t,
     const LAReference<uint32_t, HDRFloat<double>, double, PerturbExtras::Disable> *);
-template uint32_t GPURenderer::InitializeLossless<uint64_t, double, double, double, double>(
+template uint32_t GPURenderer::InitializeOrbitBlocks<uint64_t, double, double, double, double>(
     size_t,
-    const Lossless::View &,
+    const OrbitStorage::Blocks::View &,
     uint64_t,
     const LAReference<uint64_t, double, double, PerturbExtras::Disable> *);
 template uint32_t GPURenderer::
-    InitializeLossless<uint64_t, CudaDblflt<MattDblflt>, CudaDblflt<MattDblflt>, double, double>(
+    InitializeOrbitBlocks<uint64_t, CudaDblflt<MattDblflt>, CudaDblflt<MattDblflt>, double, double>(
         size_t,
-        const Lossless::View &,
+        const OrbitStorage::Blocks::View &,
         uint64_t,
         const LAReference<uint64_t, double, double, PerturbExtras::Disable> *);
 template uint32_t GPURenderer::
-    InitializeLossless<uint64_t, HDRFloat<double>, double, HDRFloat<double>, double>(
+    InitializeOrbitBlocks<uint64_t, HDRFloat<double>, double, HDRFloat<double>, double>(
         size_t,
-        const Lossless::View &,
+        const OrbitStorage::Blocks::View &,
         uint64_t,
         const LAReference<uint64_t, HDRFloat<double>, double, PerturbExtras::Disable> *);
-template uint32_t GPURenderer::InitializeLossless<uint64_t,
-                                                  HDRFloat<CudaDblflt<MattDblflt>>,
-                                                  CudaDblflt<MattDblflt>,
-                                                  HDRFloat<double>,
-                                                  double>(
+template uint32_t GPURenderer::InitializeOrbitBlocks<uint64_t,
+                                                     HDRFloat<CudaDblflt<MattDblflt>>,
+                                                     CudaDblflt<MattDblflt>,
+                                                     HDRFloat<double>,
+                                                     double>(
     size_t,
-    const Lossless::View &,
+    const OrbitStorage::Blocks::View &,
     uint64_t,
     const LAReference<uint64_t, HDRFloat<double>, double, PerturbExtras::Disable> *);
 
@@ -956,7 +957,7 @@ GPURenderer::InitializePerturb(bool custom,
 
     // Each renderer owns one upload. The host assigns a new ID whenever
     // rows change, even if the underlying orbit has never moved.
-    if (!m_PerturbResults.GetLossless() && custom == m_CustomUpload &&
+    if (!m_PerturbResults.GetBlocks() && custom == m_CustomUpload &&
         m_UploadCounterBytes == sizeof(IterType) &&
         generation1 == m_PerturbResults.GetHostGenerationNumber1() &&
         generation2 == m_PerturbResults.GetHostGenerationNumber2() &&
@@ -1745,7 +1746,7 @@ GPURenderer::RenderPerturbLAv2(
     // Keep storage dispatch outside the pixel loop. The readers
     // share the LA traversal and perturbation arithmetic unchanged.
     if constexpr (PExtras == PerturbExtras::Disable) {
-        if (const auto *upload = m_PerturbResults.GetLossless()) {
+        if (const auto *upload = m_PerturbResults.GetBlocks()) {
             upload->Dispatch<IterType, T>([&](const auto &reader) {
                 mandel_1xHDR_float_perturb_lav2<IterType, T, SubType, Mode>
                     <<<grid, block, 0, m_ComputeStream>>>(static_cast<IterType *>(OutputIterMatrix),
@@ -1772,10 +1773,7 @@ GPURenderer::RenderPerturbLAv2(
 
     if ((algorithm == RenderAlgorithmEnum::Gpu1x32PerturbedLAv2) ||
         (algorithm == RenderAlgorithmEnum::Gpu1x32PerturbedLAv2PO) ||
-        (algorithm == RenderAlgorithmEnum::Gpu1x32PerturbedLAv2LAO) ||
-        (algorithm == RenderAlgorithmEnum::Gpu1x32PerturbedRCLAv2) ||
-        (algorithm == RenderAlgorithmEnum::Gpu1x32PerturbedRCLAv2PO) ||
-        (algorithm == RenderAlgorithmEnum::Gpu1x32PerturbedRCLAv2LAO)) {
+        (algorithm == RenderAlgorithmEnum::Gpu1x32PerturbedLAv2LAO)) {
 
         if constexpr (EnableGpu1x32PerturbedLAv2 && std::is_same_v<float, T>) {
 
@@ -1797,10 +1795,7 @@ GPURenderer::RenderPerturbLAv2(
         }
     } else if ((algorithm == RenderAlgorithmEnum::Gpu2x32PerturbedLAv2) ||
                (algorithm == RenderAlgorithmEnum::Gpu2x32PerturbedLAv2PO) ||
-               (algorithm == RenderAlgorithmEnum::Gpu2x32PerturbedLAv2LAO) ||
-               (algorithm == RenderAlgorithmEnum::Gpu2x32PerturbedRCLAv2) ||
-               (algorithm == RenderAlgorithmEnum::Gpu2x32PerturbedRCLAv2PO) ||
-               (algorithm == RenderAlgorithmEnum::Gpu2x32PerturbedRCLAv2LAO)) {
+               (algorithm == RenderAlgorithmEnum::Gpu2x32PerturbedLAv2LAO)) {
 
         if constexpr (EnableGpu2x32PerturbedLAv2 && std::is_same_v<CudaDblflt<MattDblflt>, T>) {
 
@@ -1832,10 +1827,7 @@ GPURenderer::RenderPerturbLAv2(
         }
     } else if ((algorithm == RenderAlgorithmEnum::Gpu1x64PerturbedLAv2) ||
                (algorithm == RenderAlgorithmEnum::Gpu1x64PerturbedLAv2PO) ||
-               (algorithm == RenderAlgorithmEnum::Gpu1x64PerturbedLAv2LAO) ||
-               (algorithm == RenderAlgorithmEnum::Gpu1x64PerturbedRCLAv2) ||
-               (algorithm == RenderAlgorithmEnum::Gpu1x64PerturbedRCLAv2PO) ||
-               (algorithm == RenderAlgorithmEnum::Gpu1x64PerturbedRCLAv2LAO)) {
+               (algorithm == RenderAlgorithmEnum::Gpu1x64PerturbedLAv2LAO)) {
 
         if constexpr (EnableGpu1x64PerturbedLAv2 && std::is_same_v<double, T>) {
 
@@ -1859,10 +1851,7 @@ GPURenderer::RenderPerturbLAv2(
         }
     } else if ((algorithm == RenderAlgorithmEnum::GpuHDRx32PerturbedLAv2) ||
                (algorithm == RenderAlgorithmEnum::GpuHDRx32PerturbedLAv2PO) ||
-               (algorithm == RenderAlgorithmEnum::GpuHDRx32PerturbedLAv2LAO) ||
-               (algorithm == RenderAlgorithmEnum::GpuHDRx32PerturbedRCLAv2) ||
-               (algorithm == RenderAlgorithmEnum::GpuHDRx32PerturbedRCLAv2PO) ||
-               (algorithm == RenderAlgorithmEnum::GpuHDRx32PerturbedRCLAv2LAO)) {
+               (algorithm == RenderAlgorithmEnum::GpuHDRx32PerturbedLAv2LAO)) {
 
         if constexpr (EnableGpuHDRx32PerturbedLAv2 && std::is_same_v<HDRFloat<float>, T>) {
 
@@ -1886,10 +1875,7 @@ GPURenderer::RenderPerturbLAv2(
         }
     } else if ((algorithm == RenderAlgorithmEnum::GpuHDRx64PerturbedLAv2) ||
                (algorithm == RenderAlgorithmEnum::GpuHDRx64PerturbedLAv2PO) ||
-               (algorithm == RenderAlgorithmEnum::GpuHDRx64PerturbedLAv2LAO) ||
-               (algorithm == RenderAlgorithmEnum::GpuHDRx64PerturbedRCLAv2) ||
-               (algorithm == RenderAlgorithmEnum::GpuHDRx64PerturbedRCLAv2PO) ||
-               (algorithm == RenderAlgorithmEnum::GpuHDRx64PerturbedRCLAv2LAO)) {
+               (algorithm == RenderAlgorithmEnum::GpuHDRx64PerturbedLAv2LAO)) {
 
         if constexpr (EnableGpuHDRx64PerturbedLAv2 && std::is_same_v<HDRFloat<double>, T>) {
 
@@ -1913,10 +1899,7 @@ GPURenderer::RenderPerturbLAv2(
         }
     } else if ((algorithm == RenderAlgorithmEnum::GpuHDRx2x32PerturbedLAv2) ||
                (algorithm == RenderAlgorithmEnum::GpuHDRx2x32PerturbedLAv2PO) ||
-               (algorithm == RenderAlgorithmEnum::GpuHDRx2x32PerturbedLAv2LAO) ||
-               (algorithm == RenderAlgorithmEnum::GpuHDRx2x32PerturbedRCLAv2) ||
-               (algorithm == RenderAlgorithmEnum::GpuHDRx2x32PerturbedRCLAv2PO) ||
-               (algorithm == RenderAlgorithmEnum::GpuHDRx2x32PerturbedRCLAv2LAO)) {
+               (algorithm == RenderAlgorithmEnum::GpuHDRx2x32PerturbedLAv2LAO)) {
 
         if constexpr (EnableGpuHDRx2x32PerturbedLAv2 &&
                       std::is_same_v<HDRFloat<CudaDblflt<MattDblflt>>, T>) {

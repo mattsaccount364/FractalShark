@@ -839,9 +839,9 @@ h=s\,\operatorname{round}\!\left(\rho^{1/k}\right),
 \end{equation}
 where $d$ is the divisor selected by \emph{LA step size} in both
 LA~v2 and LA~v3. Fine, Medium, and Compact
-use $d=2,4,8$, respectively. The renderer default selects Fine for
-uncompressed and lossless references and Compact for simple waypoint
-compression. A larger $d$ usually produces longer spans and fewer
+use $d=2,4,8$, respectively. Fine is the default for all five
+representations in \cref{subsec:orbit-storage}.
+A larger $d$ usually produces longer spans and fewer
 rows. Earlier detected boundaries can still split those spans. The
 first detected period, when at most~64, takes precedence over
 synthetic grouping.
@@ -1246,8 +1246,8 @@ distinct stored payloads, \eqref{eq:la-shared-bytes} would give
 about $13.99$~GiB for the two tables together. The two occurrence
 streams already account for about $9.54$~GiB of that amount. The
 assumed reuse fraction is a sizing parameter, not a measurement.
-Changing from RC to an exact reference can also change $L$,
-particularly with the default LA~v2 grouping. A $128$~GB host
+Even at a fixed divisor, the different words from Lossy RC can change
+boundary detection and therefore $L$. A $128$~GB host
 budget must cover host-resident buffers and any mapped CUDA
 allocations. File-backed storage can page out inactive data, whereas
 frequently accessed pinned pages must remain resident. These counts
@@ -1350,7 +1350,7 @@ $\lVert\cdot\rVert_\infty$ is the Chebyshev norm. The cap is
 selected scalar family, including HDR arithmetic when that family
 requires it (\cref{sec:la-dp-conversion}).
 
-For uncompressed HDR \(2\times32\) evaluation, LA~v3 can refine
+For HDR \(2\times32\) evaluation, LA~v3 can refine
 the selected row's transform coefficients on the host before conversion
 (\cref{subsec:la-v3-paired-at}).
 

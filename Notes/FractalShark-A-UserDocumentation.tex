@@ -329,9 +329,6 @@ A red star identifies a separate calculation such as a high-resolution export.
     \item[HDR] High Dynamic Range: the type is wrapped in
     \code{HDRFloat} (\cref{sec:hdr-float}) for extended exponent range,
     required at deep zooms.
-    \item[RC] Reference Compression. A smaller orbit can fit in
-    less memory, but the reader has to reconstruct omitted samples
-    (\cref{sec:ref-compression-zhuoran}).
     \item[Perturbation / Perturb] Shares a high-precision orbit so
     each pixel can work with a small offset (\cref{sec:perturbation-concept}).
     \item[BLA] Bilinear Approximation v1 uses a binary hierarchy
@@ -350,11 +347,10 @@ A red star identifies a separate calculation such as a high-resolution export.
     isolate approximation or scalar perturbation. Auto also uses
     perturbation alone at moderate zoom.
   \end{description}
-  For example, \emph{HDRx2x32 GPU -- RC LA~v2} uses the full GPU
-  LA~v2 path with a two-float mantissa, extended exponent range
-  and reference compression. To compare LA versions, keep the
-  view, sample grid, iteration limit, number format and compression
-  setting the same.
+  For example, \emph{HDRx2x32 GPU -- LA~v2} uses a two-float
+  mantissa and an extended exponent range. Select \emph{Orbit storage}
+  separately. To compare LA versions, keep the view, sample grid,
+  iteration limit, number format and storage settings the same.
 
   CPU API identifiers such as \code{Cpu64PerturbedBLAV2HDR} use the
   historical \code{BLAV2} spelling for the same LA~v2 method. The
@@ -418,8 +414,6 @@ A red star identifies a separate calculation such as a high-resolution export.
 
           \item \emph{HDRx32 CPU -- Perturbation LA~v2} (radio)
           \item \emph{HDRx64 CPU -- Perturbation LA~v2} (radio)
-          \item \emph{HDRx32 RC CPU -- Perturbation LA~v2} (radio)
-          \item \emph{HDRx64 RC CPU -- Perturbation LA~v2} (radio)
         \end{itemize}
 
       \item \emph{Low-Zoom Depth} (submenu): GPU renderers intended for relatively modest zoom depths and lower precision requirements.
@@ -483,36 +477,6 @@ A red star identifies a separate calculation such as a high-resolution export.
           \item \emph{HDRx64 GPU -- Perturb only} (radio)
         \end{itemize}
 
-      \item \emph{Reference Compression} (submenu): Algorithms using reference-orbit compression as part of the perturbation pipeline.
-        \begin{itemize}
-          \item \emph{1x32 GPU -- RC LA~v2} (radio)
-          \item \emph{2x32 GPU -- RC LA~v2} (radio)
-          \item \emph{1x64 GPU -- RC LA~v2} (radio)
-          \item \emph{HDRx32 GPU -- RC LA~v2} (radio)
-          \item \emph{HDRx2x32 GPU -- RC LA~v2} (radio)
-          \item \emph{HDRx64 GPU -- RC LA~v2} (radio)
-
-          \item \emph{Perturbation Only} (submenu): Reference-compressed perturbation-only variants.
-            \begin{itemize}
-              \item \emph{1x32 GPU -- RC Perturb Only} (radio)
-              \item \emph{2x32 GPU -- RC Perturb Only} (radio)
-              \item \emph{1x64 GPU -- RC Perturb Only} (radio)
-              \item \emph{HDRx32 GPU -- RC Perturb Only} (radio)
-              \item \emph{HDRx2x32 GPU -- RC Perturb Only} (radio)
-              \item \emph{HDRx64 GPU -- RC Perturb Only} (radio)
-            \end{itemize}
-
-          \item \emph{LA Only} (submenu): Reference-compressed LA-only variants.
-            \begin{itemize}
-              \item \emph{1x32 GPU -- RC LA~v2 -- LA only} (radio)
-              \item \emph{2x32 GPU -- RC LA~v2 -- LA only} (radio)
-              \item \emph{1x64 GPU -- RC LA~v2 -- LA only} (radio)
-              \item \emph{HDRx32 GPU -- RC LA~v2 -- LA only} (radio)
-              \item \emph{HDRx2x32 GPU -- RC LA~v2 -- LA only} (radio)
-              \item \emph{HDRx64 GPU -- RC LA~v2 -- LA only} (radio)
-            \end{itemize}
-        \end{itemize}
-
       \item \emph{LA~v2 (Full Pipeline)} (radio entries): Main LA~v2 renderers combining LA, perturbation, and reference handling.
         \begin{itemize}
           \item \emph{1x32 GPU -- LA~v2} (radio)
@@ -525,16 +489,40 @@ A red star identifies a separate calculation such as a high-resolution export.
 
       \item \emph{LAv3} (submenu) selects the combined LA~v3 GPU path
         explicitly. Choose among 1x32, 2x32, 1x64, HDRx32, HDRx2x32,
-        and HDRx64. The nested \emph{Reference Compression} menu offers
-        the corresponding six RC variants. To compare LA~v2 and LA~v3,
-        hold the numeric type and compression setting fixed. See
+        and HDRx64. To compare LA~v2 and LA~v3, hold the numeric type
+        and orbit storage fixed. See
         \cref{subsec:la-v3-construction-policy,subsec:la-v3-renderer}
         for the change in grouping and the return to individual updates.
     \end{itemize}
 
-  \item \emph{LA Parameters} separates the choice of reference
-    storage from table construction. Keep the same acceptance and
-    step size when comparing uncompressed and lossless images.
+  \item \emph{Orbit storage} selects how each pixel reads the reference
+    (\cref{subsec:orbit-storage}). Choose a renderer first, then select
+    one of the following radio buttons.
+    \begin{itemize}
+      \item \emph{Uncompressed} (default) keeps every pair in an array.
+      \item \emph{Lossy RC} saves selected waypoints and recalculates
+      the samples between them. A smaller orbit can come at the cost of
+      different pixel counts.
+      \item \emph{Lossless FMA} corrects a fused floating-point prediction
+      at each step.
+      \item \emph{Lossless FMA bitmap} skips correction bytes whenever
+      both predictions are exact.
+      \item \emph{Lossless fixed bitmap} uses a fixed-point predictor
+      with extra precision and the same bitmap idea.
+    \end{itemize}
+    The lossless choices reproduce the uncompressed sample bits. The
+    smallest stream depends on the view. All five choices are available
+    with CPU HDRx32 and HDRx64 LA~v2 and with GPU LA~v2 and LA~v3,
+    including the LA~v2 perturbation-only and LA-only variants.
+    The GPU supports float, double and 2x32 with or without HDR.
+    Selecting an unsupported renderer resets the choice to Uncompressed.
+    The same reset occurs when Auto switches to such a renderer.
+    Returning to a supported renderer leaves Uncompressed selected
+    until another choice is made.
+
+  \item \emph{LA Parameters} controls how the renderer constructs and
+    stores the approximation table. Keep the same acceptance and step
+    size when comparing orbit storage methods.
     \begin{itemize}
       \item \emph{Multithreaded (Default)} and \emph{Single-threaded}
       choose how the CPU builds the table.
@@ -546,23 +534,10 @@ A red star identifies a separate calculation such as a high-resolution export.
       \item \emph{LA step size} controls the target length of
       synthetic spans in LA~v2 and LA~v3 (\eqref{eq:la-synthetic-span}). Fine, Medium,
       and Compact use divisors 2, 4, and 8. Coarser spans can
-      reduce table memory and change the pixel counts. The renderer
-      default uses Fine for all exact storage modes and Compact
-      for RC. View~27 selects Relaxed acceptance and leaves
-      step size to the user. The two LA versions retain their own
-      rules for detecting earlier boundaries.
-      \item \emph{Exact orbit storage} defaults to Uncompressed.
-      The three Lossless choices reproduce the same published
-      samples (\cref{sec:lossless-runtime}). Start with FMA
-      for a simple decoder. FMA + bitmap skips the correction
-      when both coordinates are predicted exactly. Fixed point
-      + bitmap uses extra integer arithmetic to improve prediction.
-      The smallest stream depends on the reference. The CPU HDRx32
-      and HDRx64 LA~v2 paths and the CUDA float, double and 2x32
-      paths support these choices. CUDA coverage includes HDR,
-      LA~v2, its perturbation-only and LA-only variants, and
-      LA~v3. Explicit RC renderers keep their lossy waypoints.
-      The exact storage preference persists across renderer changes.
+      reduce table memory and change pixel counts. Fine is the
+      default for all five orbit storage methods. View~27 selects
+      Relaxed acceptance and leaves step size to the user. Each LA
+      version retains its own rules for detecting earlier boundaries.
       \item \emph{LA row storage} defaults to Dense.
       Select \emph{Lossless deduplication} to share equal coefficient
       rows while keeping each fallback link
@@ -837,20 +812,20 @@ A red star identifies a separate calculation such as a high-resolution export.
       \item \emph{Enter Location} (command): Manually enters a location/view
       via a dialog where the user enters the real part, imaginary part, and zoom level.
       \item \emph{Load Imagina (saved precision)...} selects the
-      saved sample type. An exact file includes the counter width and
-      identifies paired samples. The current exact storage preference
-      controls memory use. Uncompressed expands the whole orbit.
-      Select a lossless codec first for a long reference.
-      \item \emph{Load Imagina (current renderer)...} keeps the
-      selected renderer and counter width. For example, an HDR float
-      RC renderer rounds a saved HDR double reference to float and
-      builds lossy runtime waypoints from the recovered samples.
-      Both commands detect exact data automatically. A damaged
+      saved sample type. An exact file also identifies paired samples
+      and the counter width. Uncompressed expands the whole reference,
+      which can require considerable memory. A selected lossless method
+      keeps the samples packed. If Lossy RC was selected, loading an
+      exact file switches the visible choice to the file's lossless
+      method so the saved bits survive.
+      \item \emph{Load Imagina (current renderer)...} keeps the renderer
+      and counter width. Auto resolves the renderer at the loaded zoom.
+      For example, HDR float with Lossy RC decodes an exact HDR double
+      file, rounds the samples to float and builds lossy waypoints as
+      it goes. Both commands detect exact data automatically. A damaged
       extension stops the load and leaves the current view intact.
       The console reports the format, conversion and storage decision.
-      With \emph{Auto}, loading follows saved precision and the GUI
-      restores Auto for subsequent frames. See
-      \cref{subsec:imagina-format} for manual precision overrides.
+      See \cref{subsec:imagina-format} for manual precision overrides.
     \end{itemize}
 
   Imagina is a separate Mandelbrot rendering application.  \FractalShark{}
@@ -1156,8 +1131,10 @@ keys primarily differ by which cached perturbation result class is cleared
 before forcing recomputation.)
 
 \paragraph{Reference compression tuning.}
-These keys clear cached perturbation results and adjust compression error
-exponents for the next calculation.
+These keys clear cached perturbation results and adjust error exponents
+for the next calculation. The low-precision setting controls Lossy RC.
+The intermediate setting controls compressed reuse for a nearby zoom.
+Neither changes the fidelity of the three lossless methods.
 \begin{itemize}
   \item \code{e}: Clear all perturbation results, reset compression error exponents to defaults.
   \item \code{q}: Clear all perturbation results; \emph{increase} intermediate compression error
@@ -1438,28 +1415,26 @@ API names differ from the descriptive labels in the graphical menu.
     \code{Gpu1x32PerturbedLAv3}, \code{CpuHigh}).  Run \code{-{}-list-render-algorithms} to see all
     valid names.
 
-  \item[\code{-{}-lossless-orbit}]
-    Enable exact block storage for a supported non-RC renderer,
-    for example \code{GpuHDRx2x32PerturbedLAv3}. The flag alone
-    selects FMA. The explicit values are \code{fma},
-    \code{fma-bitmap} and \code{fixed}. Use an equals sign, as in
-    \code{-{}-lossless-orbit=fma-bitmap}.
+  \item[\code{-{}-orbit-storage METHOD}]
+    Select \code{uncompressed} (default), \code{lossy-rc},
+    \code{lossless-fma}, \code{lossless-fma-bitmap} or
+    \code{lossless-fixed-bitmap}. Specify the renderer separately.
+    Unsupported renderers use uncompressed storage.
   \item[\code{-{}-la-storage dense|deduplicated}]
     Choose the LA table layout independently of orbit storage.
-    Both LA versions accept this option, including RC algorithms.
-    Dense is the default. For example, to combine the two independent
-    settings on a paired renderer, use
+    Both LA versions accept this option. Dense is the default.
+    For example, the following command combines lossless orbit
+    storage and shared LA rows on a paired renderer.
 \begin{lstlisting}
-FractalSharkCli --builtin-view 5 --render-algorithm GpuHDRx2x32PerturbedLAv3 --lossless-orbit=fixed --la-storage deduplicated --out paired.png
+FractalSharkCli --builtin-view 5 --render-algorithm GpuHDRx2x32PerturbedLAv3 --orbit-storage lossless-fixed-bitmap --la-storage deduplicated --out paired.png
 \end{lstlisting}
   \item[\code{-{}-la-acceptance standard|relaxed}]
     Set both LA displacement thresholds after applying the view preset.
     The renderer must use an LA table.
-  \item[\code{-{}-la-grouping default|fine|medium|compact}]
-    Choose the LA~v2 or LA~v3 step size independently of storage
-    and acceptance. Compact is an explicit memory-saving choice
-    for exact references. Perturbation-only renderers do not build a
-    table and reject the LA table options.
+  \item[\code{-{}-la-grouping fine|medium|compact}]
+    Choose the LA~v2 or LA~v3 step size independently of storage and
+    acceptance. Fine is the default. Compact can reduce memory use.
+    Perturbation-only renderers have no table and reject LA table options.
   \item[\code{-{}-formula FILE}]
     Supply a plain text formula for one standalone GPU render as described in
     \cref{sec:custom-formulas}. Choose \code{GpuAutoCustom} for automatic
@@ -1568,7 +1543,8 @@ magnification, or pause to show a detail. The CLI accepts the fixed-center
 configuration exported from the GUI (\cref{sec:ui-popup-menu}) and also
 accepts a path of named keyframes. To create a path, put shared rendering
 settings in \code{[movie]} and list the views in playback order.
-For example, save the following as \code{tour.ini}.
+For example, save the following as \code{tour.ini} beside a
+\code{locations.txt} file saved by the GUI.
 
 \begin{lstlisting}
 [movie]
@@ -1599,7 +1575,8 @@ frames = 120
 The words \code{detail} and \code{destination} are unique labels chosen
 by the author. Either section can give decimal coordinates, zoom and an
 iteration limit, or select a saved view. A relative locations path starts
-in the directory of the INI file. A saved view supplies its iteration
+in the directory of the INI file. The location index starts at zero
+and defaults to the last entry. A saved view supplies its iteration
 limit unless the section sets \code{iterations} explicitly. The output
 dimensions remain common to the movie.
 
@@ -1628,6 +1605,11 @@ FractalSharkCli --movie tour.movie
 
 The first command creates a job with a snapshot of the resolved views.
 The second resumes it even if the original locations file has changed.
+The \code{[movie]} section accepts \code{orbit-storage},
+\code{la-grouping}, \code{la-acceptance} and \code{la-storage}.
+Auto resolves the requested orbit storage independently for each frame.
+A frame that needs uncompressed storage has no effect on the next frame.
+The same rule applies when frames render out of order or resume midway.
 The \code{png-only} profile writes numbered frames. Video profiles use
 the encoder and checkpoint mechanism described in \cref{sec:ui-popup-menu}.
 
@@ -1643,7 +1625,9 @@ an existing file may contain an incomplete or older render.
 The batch file contains an optional
 \code{[defaults]} section followed by one or more uniquely named
 \code{[image NAME]} sections. Each setting uses \code{key = value}; keys are
-the render option names without their leading dashes. Image settings override
+the render option names without their leading dashes. For example,
+\code{orbit-storage = lossy-rc} in \code{[defaults]} selects waypoints
+for supported renderers throughout the batch. Image settings override
 defaults. An empty value clears an inherited optional setting. Boolean values
 are \code{true} or \code{false}. Lines beginning with \code{\#} or
 \code{;} are comments. Names contain letters, digits, underscores, or hyphens.

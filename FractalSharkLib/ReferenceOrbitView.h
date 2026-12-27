@@ -1,7 +1,7 @@
 #pragma once
 
 #include "GPU_Types.h"
-#include "LosslessOrbit.h"
+#include "OrbitStorageLosslessBlocks.h"
 #include "PointZoomBBConverter.h"
 
 #include <algorithm>
@@ -85,9 +85,9 @@ public:
     // of a live builder. No expanded staging buffer is needed for previews.
     template <class Orbit>
     std::optional<size_t>
-    AddLossless(const Orbit &orbit, uint64_t start)
+    AddOrbitBlocks(const Orbit &orbit, uint64_t start)
     {
-        Lossless::Cursor cursor;
+        OrbitStorage::Blocks::Cursor cursor;
         std::optional<size_t> endpoint;
         for (auto i = start; i < orbit.Count(); ++i) {
             const auto point = orbit.Read(cursor, i);

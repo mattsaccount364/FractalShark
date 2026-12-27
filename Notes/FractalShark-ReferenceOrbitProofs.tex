@@ -172,13 +172,14 @@ checks the examples and reports the axiom dependencies of the main theorems.
 The umbrella import is \code{FractalSharkProofs}. The limb model is also
 available through \code{FractalSharkProofs.MPIR}.
 
-\paragraph{Exact storage and native replay.}
+\paragraph{Orbit storage and native replay.}
 The equivalence results in \cref{subsec:proof-lossless-delivery}
 use the same deterministic rounded operation on both sides of a
 storage change. They assume the same producer, word widths,
 normalization, center, LA parameters, construction decisions for
-identical numerical inputs, and pixel geometry. CUDA and CPU
-comparisons each use a raw control on that same backend. They
+identical numerical inputs, and pixel geometry. Each comparison uses the
+same backend. The three lossless readers use an uncompressed control.
+Lossy RC uses a sequential waypoint control. The comparisons
 require the specified operation order and round-to-nearest behavior,
 including non-flushed subnormal inputs for the binary32 predictor
 and paired conversion. The integer model assumes two's-complement
@@ -188,22 +189,22 @@ compiler, physical memory, scheduling and the CUDA runtime.
 To exercise native correspondence, build the Release test targets
 and run the following commands from the repository root. The second
 test requires a CUDA device. Both tests write their field streams
-under the same output directory. For each exact case, the test saves
-and reloads the reference before rendering and writes a companion
-\code{.fsll.im} file. The checker can also take one \code{.fsll}
-file with its companion alongside it, without the coverage requirement.
-The RC controls use only the field stream.
+under the same output directory. Each packed case includes a companion
+\code{.fsos.im} file saved and reloaded before rendering. Uncompressed
+and Lossy RC cases use the field stream alone. A single \code{.fsos}
+path with its companion where applicable is sufficient to replay one
+case without requesting complete coverage.
 \begin{lstlisting}
-Release\FractalSharkTest.exe --filter LosslessOrbit_CpuTraceReplay --export-cpu-proof-traces --output-dir Release/proof
-Release\FractalSharkCudaTest.exe --filter LosslessOrbit_CudaTraceReplay --use-gpu --export-cpu-proof-traces --output-dir Release/proof
+Release\FractalSharkTest.exe --filter OrbitStorage_CpuTraceReplay --export-cpu-proof-traces --output-dir Release/proof
+Release\FractalSharkCudaTest.exe --filter OrbitStorage_CudaTraceReplay --use-gpu --export-cpu-proof-traces --output-dir Release/proof
 cd FractalSharkLean
-lake build lossless-check
-lake exe lossless-check --require-all --negative ../Release/proof/lossless
+lake build orbit-storage-check
+lake exe orbit-storage-check --require-all --negative ../Release/proof/orbit-storage
 \end{lstlisting}
-The coverage option requires the three predictors for both CPU
-formats and for every CUDA layout on each LA version, plus an RC
-control for each CUDA version. Both counter widths, genuine indexed
-pages, and the CUDA direct dictionary must be exercised. Negative
+The coverage option requires all five methods for both CPU formats and
+every CUDA layout on each LA version. Each backend and version must
+exercise both counter widths and genuinely indexed rows. Each CUDA
+version also needs a direct dictionary. Negative
 checks alter copies of selected count, payload, ID, link and offset
 fields in memory. They also corrupt the exact marker and truncate a
 copy of the file (\cref{subsec:exact-imagina-proof}).

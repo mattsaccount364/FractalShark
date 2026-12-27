@@ -56,9 +56,9 @@ This implementation is **CUDA-only**; on CPUs, native 64-bit floating-point arit
 
 ### 6. Reference orbit compression and on-the-fly decompression
 
-FractalShark supports **reference orbit compression**.
+FractalShark supports both **lossless and lossy reference orbit compression** and decompresses samples on demand during rendering.
 
-This idea was first implemented in Imagina for saving and loading reference orbits. FractalShark extends Zhuoran’s approach to **runtime per-pixel rendering**, decompressing reference orbit segments on demand during rendering.  In one high-period test case (period 600,000,000), this reduced memory usage by multiple gigabytes; the exact savings depend on the orbit and compression settings.  (See FractalShark.pdf §16 for compression details.)  FractalShark's reference orbit compression allows it to save/load Imagina-compatible save files, which include the compressed reference orbit and allow for a compact representation of a point of interest. The file format is described in Appendix B.8.
+The runtime approach builds on Zhuoran’s work in Imagina. FractalShark can also save and load Imagina-compatible files with embedded reference orbits.
 
 ### 7. Feature Finder / periodic point detection
 
@@ -113,49 +113,7 @@ The document is a work in progress — some sections are still being revised and
 - Right-click and choose **About FractalShark…** for the version and build information. **Copy Diagnostics** copies the version, commit, platform, compiler and hardware details for a bug report. On the command line, use `FractalSharkCli --version` or `FractalSharkCli --help`.
 - Right-click to get a pop-up menu. Some of the options are buggy and will just crash/misbehave but most of the basic things should be fine.
 - Left-click/drag to zoom in on a box. Alternatively, use hot keys: `z` to zoom in at mouse cursor, `shift+Z` to zoom out a bit, `b` to go back, `-` to decrease iterations, or `=` to increase iterations by 24×.
-- To set the reference orbit precision in bits, choose `Perturbation → Override Reference Orbit Precision…`. Enter `0` to restore automatic precision.
-- Look at the FractalShark.pdf distributed with newer releases. The user guide is Appendix A; look in the table of contents. The rest of it you can ignore unless you're motivated.
-
-## Rendering a path of views from the CLI
-
-Save the following as `tour.ini` beside a GUI-saved `locations.txt`. The first command creates a job. The second resumes it from the saved configuration.
-
-```sh
-FractalSharkCli --movie tour.movie --movie-config tour.ini
-FractalSharkCli --movie tour.movie
-```
-
-```ini
-[movie]
-width = 1280
-height = 720
-render-algorithm = Cpu64
-video-profile = png-only
-zoom-per-frame = 1.02
-
-[keyframe overview]
-center-x = -0.5
-center-y = 0
-zoom = 1
-iterations = 128
-
-[keyframe detail]
-center-x = -0.75
-center-y = 0.1
-zoom = 100
-iterations = 500
-
-[keyframe destination]
-locations = locations.txt
-location-index = 0
-frames = 120
-```
-
-Keyframe names are labels. File order defines playback. Any view can use direct coordinates and iterations or a saved location (zero-based index, last by default). Relative location paths start at the INI directory. The job stores the resolved views so later edits to the locations file do not change a resumed movie.
-
-The first view adds one frame. Each subsequent view adds the number of frames needed to reach it at the specified zoom rate, including one frame for an unchanged zoom. Set `frames` on the arriving view to override that duration. For a pan, keep the zoom fixed and change the center. For a hold, repeat the same view. The GUI's single-view exports continue to support both render orders.
-
-For independent stills use `FractalSharkCli --batch images.ini --skip-existing`. Add `--connect` to use a running CLI server. Existing PNG files are skipped before rendering or submission, without checking their contents.
+- Appendix A of [the manual](https://github.com/mattsaccount364/FractalShark/releases/latest/download/FractalShark.pdf) covers the controls, batch rendering, and making movies from the command line.
 
 ## Can I use CPU-only rendering and try it without an NVIDIA card?
 
@@ -271,65 +229,10 @@ Linux is a fully supported platform and uses the same renderer and portable comm
 3. Run `git lfs pull` after cloning if Git LFS did not materialize the assets automatically.
 4. Run `./build_linux.sh`. The script prefers `/usr/local/cuda-13.5/bin/nvcc` when installed. To select a different toolkit, run `CUDACXX=/usr/local/cuda-13.3/bin/nvcc ./build_linux.sh`, for example. When switching toolkits, remove `CMakeCache.txt` and `CMakeFiles/` from each existing build directory before rerunning the script so CMake detects the new compiler.
 5. Build outputs go to `build-debug/` and `build-release/`.
-6. Run the portable tests with `./build-debug/FractalSharkTest/FractalSharkTest`.
+6. Run the portable tests with `./build-release/FractalSharkTest/FractalSharkTest`.
 7. The Linux GUI binary is `build-release/FractalSharkLinux/FractalShark` after a Release build.
 
-The test runner supports exact names and case-sensitive wildcards (`*` and `?`). Repeat
-`--filter` to include multiple groups; `--exclude` takes precedence. With no arguments,
-CPU cases run and GPU cases are skipped unless `--use-gpu` is supplied. Quote patterns so the
-shell does not expand them:
-
-```powershell
-.\Debug\FractalSharkTest.exe --list-tests --filter "*LA*"
-.\Debug\FractalSharkTest.exe --filter "LA*" --filter "HDRFloat*" --fail-fast
-.\Debug\FractalSharkTest.exe --exclude "RenderGolden_*"
-.\Release\FractalSharkTest.exe --use-gpu --filter "RenderGolden_*"
-```
-
-`--list-tests` lists selected names without running tests. Invalid arguments and empty selections
-return exit code 2; test failures return 1. GPU opt-in requires working CUDA hardware and fails
-if initialization fails. Builds require the CUDA toolkit and link the static CUDA runtime.
-
-The former GUI `CrummyTest` suite now lives in `FractalSharkTest`. Its render matrix covers concrete
-algorithms and AUTO selection, 32/64-bit iteration buffers, storage, reference backends and reuse,
-compression levels 1–20, all six embedded Imagina fixtures, LA settings, precision steps, GPU coloring
-and reductions, and all twelve GPU reference precision buckets for float, double, and double-float.
-The `MTPeriodicity5` selection currently delegates to MT3; it has no separate kernel to cover.
-The two legacy non-HDR deep reuse selections check range rejection before rendering with their HDR variants.
-Additional deep float LA probes use a 50,000-iteration limit; intermediate reference reuse probes use
-500,000 iterations and verify both pixel variation and actual reference reuse.
-The render matrix uses 256×256 pixels in every build. Resize cases exercise their full original
-dimension sequences. Deep View 14 to View 12 transitions calculate and reuse references directly.
-Imagina comparisons render the built-in location before loading each fixture's saved settings.
-The three scaled GPU modes also check raw escape counts with both iteration widths, including
-zero displacement, the bailout boundary, and offsets whose squares underflow binary64.
-`RenderCoverage_Inventory` checks that required registrations are present. View 10, View 27, the
-billion-element vector stress test and the documented broken
-MTMed4 backend remain disabled with `INCOMPLETE` checksum placeholders. Disabled cases never execute
-and are counted separately from passed tests.
-
-Renders retain PNGs and orbit files beneath `validation-render-goldens/<platform>-<configuration>/`
-in unique run directories; `--output-dir PATH` changes the root. `artifacts.tsv` maps render IDs to PNGs,
-`checksums.tsv` records candidate CRC-64 values, and `provenance.txt` identifies the build and GPU.
-PNG filenames identify each frame, such as `render-<id>.png`, `Original-<id>.png`,
-`ReusedAfterZoom-<id>.png`, or `Frame0-<id>.png`. Multi-frame cases retain each rendered image.
-Goldens hash decoded RGBA16 PNG bytes in big-endian channel order; reference bucket tests hash their
-canonical reference text, and the shared orbit fixture hashes its serialized bytes.
-Release builds on both platforms check the same Windows Release goldens. Debug builds skip CRC
-baseline tests. Missing goldens and checksum mismatches fail ordinary runs, including differences
-caused by toolchain or CUDA math settings.
-Platform/configuration names in output paths and manifests identify the producing build only.
-
-The separate `FractalSharkCudaTest` executable uses the same options and exercises LA uploads, device lookups,
-and raw iteration regression renders in full, LA-only, and compressed modes;
-running it requires CUDA hardware. It is not part of the portable CPU test run.
-
-LA runtime rows use the same compact layout on the CPU and GPU. For HDR-float with 32-bit indices,
-rows occupy 60 bytes and stage descriptors occupy 16 bytes. Matching-type GPU uploads retain the
-bulk copy with compile-time layout checks. Each row retains its own `LAThresholdC`, and each
-stage caches its first row's threshold for early rejection. Only construction needs `MinMag`.
-
-Native orbit and LA caches now use format `0.55` for all sample types. FractalShark discards confirmed obsolete caches on load and rebuilds them as needed. Imagina files are unaffected.
+For render regression tests, CUDA checks, and troubleshooting, see the [engineering reference](Notes/FractalShark-B-EngineeringReference.tex) in Appendix B of the manual.
 
 If the Linux splash screen is missing in a local source build, check `file Pics/FractalShark.png`.  It should report PNG image data; `ASCII text` means Git LFS assets were not materialized, so run `git lfs pull`.
 

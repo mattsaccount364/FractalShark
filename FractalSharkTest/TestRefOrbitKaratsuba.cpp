@@ -1003,9 +1003,13 @@ TEST(RefOrbitKaratsuba_StartupStorageModes)
         const uint64_t expectedCount = cancelBeforeStartup ? 1 : std::max(uint64_t{1}, limit);
         ASSERT_EQ(results->GetCountOrbitEntries(), expectedCount);
         ASSERT_EQ(results->GetPeriodMaybeZero(), uint64_t{0});
+        // Only RC consumes a runtime error bound. No bound is attached
+        // to an exact sample or to scaled arithmetic's underflow flags.
         ASSERT_EQ(results->GetCompressionErrorExp(),
-                  fractal.GetCompressionErrorExp(Fractal::CompressionError::Low));
-        RuntimeDecompressor<uint64_t, HDRFloat<double>, extras> decompressor{*results};
+                  extras == PerturbExtras::SimpleCompression
+                      ? fractal.GetCompressionErrorExp(Fractal::CompressionError::Low)
+                      : 0);
+        OrbitStorage::Reader<uint64_t, HDRFloat<double>, extras> decompressor{*results};
         for (size_t index = 0; index < expectedCount; ++index) {
             HDRFloat<double> x, y;
             results->GetComplex(decompressor, index, x, y);
@@ -1053,7 +1057,7 @@ TEST(RefOrbitKaratsuba_StartupStorageModes)
     const auto *compressed = generateWaypoints.template operator()<PerturbExtras::SimpleCompression>();
     ASSERT_EQ(compressed->GetCountOrbitEntries(), waypointIterations);
     ASSERT_TRUE(compressed->GetCompressedOrbitSize() > 1);
-    RuntimeDecompressor<uint64_t, HDRFloat<double>, PerturbExtras::SimpleCompression> decompressor{
+    OrbitStorage::Reader<uint64_t, HDRFloat<double>, PerturbExtras::SimpleCompression> decompressor{
         *compressed};
     for (size_t index = 0; index < waypointIterations; ++index) {
         HDRFloat<double> x, y;
@@ -1338,7 +1342,7 @@ TEST(RefOrbitSimpleReplayLookupOrder)
         for (uint64_t j = 0; j < limit / 2; ++j) {
             ASSERT_EQ(result->GetOrbitData()[j].u.f.CompressionIndex, 2 * j);
         }
-        RuntimeDecompressor<uint64_t, Sample, storage> cached{*result};
+        OrbitStorage::Reader<uint64_t, Sample, storage> cached{*result};
         const auto asDouble = [](const Sample &value) {
             if constexpr (std::is_floating_point_v<Sample>) {
                 return static_cast<double>(value);
@@ -1348,7 +1352,7 @@ TEST(RefOrbitSimpleReplayLookupOrder)
         };
         const std::array<uint64_t, 12> reads{0, 1, 2, 2, 7, 8, 7, 3, 4, 10, 11, 0};
         for (const auto n : reads) {
-            RuntimeDecompressor<uint64_t, Sample, storage> fresh{*result};
+            OrbitStorage::Reader<uint64_t, Sample, storage> fresh{*result};
             Sample cachedX, cachedY, freshX, freshY;
             result->GetComplex(cached, n, cachedX, cachedY);
             result->GetComplex(fresh, n, freshX, freshY);
@@ -1600,37 +1604,25 @@ TEST(RefOrbitAuto_LogicalProcessorEligibility)
 TEST(RefOrbitAuto_GpuTypeAndFormatCompatibility)
 {
     // Exercise the whole catalog against a concrete supported set, including CPU HDR consumers.
-    // Plain types, scaled bookkeeping, and compressed double-float conversion use CPU dynamic MT9.
+    // Plain types and scaled bookkeeping use CPU dynamic MT9.
     const std::array supported{RenderAlgorithmEnum::Cpu32PerturbedBLAHDR,
                                RenderAlgorithmEnum::Cpu64PerturbedBLAHDR,
                                RenderAlgorithmEnum::Cpu32PerturbedBLAV2HDR,
                                RenderAlgorithmEnum::Cpu64PerturbedBLAV2HDR,
-                               RenderAlgorithmEnum::Cpu32PerturbedRCBLAV2HDR,
-                               RenderAlgorithmEnum::Cpu64PerturbedRCBLAV2HDR,
                                RenderAlgorithmEnum::GpuHDRx32PerturbedBLA,
                                RenderAlgorithmEnum::GpuHDRx64PerturbedBLA,
                                RenderAlgorithmEnum::GpuHDRx32PerturbedLAv2,
                                RenderAlgorithmEnum::GpuHDRx32PerturbedLAv2PO,
                                RenderAlgorithmEnum::GpuHDRx32PerturbedLAv2LAO,
-                               RenderAlgorithmEnum::GpuHDRx32PerturbedRCLAv2,
-                               RenderAlgorithmEnum::GpuHDRx32PerturbedRCLAv2PO,
-                               RenderAlgorithmEnum::GpuHDRx32PerturbedRCLAv2LAO,
                                RenderAlgorithmEnum::GpuHDRx2x32PerturbedLAv2,
                                RenderAlgorithmEnum::GpuHDRx2x32PerturbedLAv2PO,
                                RenderAlgorithmEnum::GpuHDRx2x32PerturbedLAv2LAO,
                                RenderAlgorithmEnum::GpuHDRx64PerturbedLAv2,
                                RenderAlgorithmEnum::GpuHDRx64PerturbedLAv2PO,
                                RenderAlgorithmEnum::GpuHDRx64PerturbedLAv2LAO,
-                               RenderAlgorithmEnum::GpuHDRx64PerturbedRCLAv2,
-                               RenderAlgorithmEnum::GpuHDRx64PerturbedRCLAv2PO,
-                               RenderAlgorithmEnum::GpuHDRx64PerturbedRCLAv2LAO,
-                               // v3 consumes the same reference formats as full v2. As with
-                               // v2, converting a compressed double-float orbit requires CPU.
                                RenderAlgorithmEnum::GpuHDRx32PerturbedLAv3,
-                               RenderAlgorithmEnum::GpuHDRx32PerturbedRCLAv3,
                                RenderAlgorithmEnum::GpuHDRx2x32PerturbedLAv3,
-                               RenderAlgorithmEnum::GpuHDRx64PerturbedLAv3,
-                               RenderAlgorithmEnum::GpuHDRx64PerturbedRCLAv3};
+                               RenderAlgorithmEnum::GpuHDRx64PerturbedLAv3};
     for (const auto &renderer : RenderAlgorithms) {
         const bool compatible =
             std::find(supported.begin(), supported.end(), renderer.Algorithm) != supported.end();
@@ -2371,7 +2363,8 @@ TEST(RefOrbit_SavedRendererRecommendations)
             ASSERT_TRUE(orbit != nullptr);
             calculator.SaveOrbitResults(*orbit, L"stored.im");
             RecommendedSettings settings;
-            const auto recommended = calculator.LoadOrbitConst(compression, L"stored.im", &settings);
+            const auto recommended = calculator.LoadOrbitConst(
+                compression, L"stored.im", fractal.GetOrbitStorage(), &settings);
             ASSERT_TRUE(settings.GetRenderAlgorithm() == expected);
             ASSERT_TRUE(settings.GetIterType() == width);
             ASSERT_EQ(settings.GetNumIterations(), limit);
@@ -2381,14 +2374,16 @@ TEST(RefOrbit_SavedRendererRecommendations)
                     &recommended);
             ASSERT_TRUE(decoded && *decoded);
             // DiffOrbit omits settings and still needs the right component and counter widths.
-            const auto forDiff = calculator.LoadOrbitConst(compression, L"stored.im", nullptr);
+            const auto forDiff =
+                calculator.LoadOrbitConst(compression, L"stored.im", std::nullopt, nullptr);
             ASSERT_EQ(recommended.index(), forDiff.index());
             ASSERT_TRUE(std::visit([](const auto &value) { return value != nullptr; }, forDiff));
 
             // Save the imported reference again. The internal initial z=0 entry must
             // neither lower the iteration limit nor switch the counter on the next load.
             calculator.SaveOrbitResults(**decoded, L"again.im");
-            const auto again = calculator.LoadOrbitConst(compression, L"again.im", &settings);
+            const auto again = calculator.LoadOrbitConst(
+                compression, L"again.im", fractal.GetOrbitStorage(), &settings);
             ASSERT_EQ(settings.GetNumIterations(), limit);
             ASSERT_TRUE(settings.GetIterType() == width);
             ASSERT_TRUE(settings.GetRenderAlgorithm() == expected);
@@ -2409,7 +2404,8 @@ TEST(RefOrbit_SavedRendererRecommendations)
     RefOrbitCalc calculator(fractal, UINT64_MAX);
     calculator.SaveOrbitResults(L"location.im");
     RecommendedSettings settings;
-    const auto location = calculator.LoadOrbitConst(compression, L"location.im", &settings);
+    const auto location =
+        calculator.LoadOrbitConst(compression, L"location.im", fractal.GetOrbitStorage(), &settings);
     ASSERT_TRUE(settings.GetIterType() == IterTypeEnum::Bits64);
     ASSERT_TRUE(settings.GetRenderAlgorithm() == RenderAlgorithmEnum::Gpu1x64PerturbedLAv3);
     ASSERT_TRUE(std::visit([](const auto &value) { return value == nullptr; }, location));
@@ -2436,13 +2432,26 @@ TEST(RefOrbit_SavedRendererRecommendations)
         file.write(reinterpret_cast<const char *>(&noRoom), sizeof(noRoom));
         ASSERT_TRUE(file.good());
     }
-    ASSERT_THROWS(calculator.LoadOrbitConst(compression, L"stored.im", &settings),
-                  FractalSharkSeriousException);
+    ASSERT_THROWS(
+        calculator.LoadOrbitConst(compression, L"stored.im", fractal.GetOrbitStorage(), &settings),
+        FractalSharkSeriousException);
+
+    // Converting to a smaller counter must not silently turn a malformed
+    // reference into an apparently valid, saturated one.
+    fractal.SetIterType(IterTypeEnum::Bits32);
+    ASSERT_THROWS(
+        calculator.LoadOrbit(ImaginaSettings::ConvertToCurrent,
+                             compression,
+                             GetRenderAlgorithmTupleEntry(RenderAlgorithmEnum::Cpu64PerturbedBLAV2HDR),
+                             L"stored.im",
+                             &settings),
+        FractalSharkSeriousException);
+    fractal.SetIterType(IterTypeEnum::Bits64);
 
     // A location beyond the binary64 exponent range must retain its own exponent.
     fractal.View(11, false);
     calculator.SaveOrbitResults(L"deep.im");
-    (void)calculator.LoadOrbitConst(compression, L"deep.im", &settings);
+    (void)calculator.LoadOrbitConst(compression, L"deep.im", fractal.GetOrbitStorage(), &settings);
     ASSERT_TRUE(settings.GetRenderAlgorithm() == RenderAlgorithmEnum::GpuHDRx64PerturbedLAv3);
     const auto &zoom = settings.GetPointZoomBBConverter().GetZoomFactor();
     const auto ratio = zoom / fractal.GetPtz().GetZoomFactor();
@@ -2456,8 +2465,9 @@ TEST(RefOrbit_SavedRendererRecommendations)
         file.write(reinterpret_cast<const char *>(&zero), sizeof(zero));
         ASSERT_TRUE(file.good());
     }
-    ASSERT_THROWS(calculator.LoadOrbitConst(compression, L"deep.im", &settings),
-                  FractalSharkSeriousException);
+    ASSERT_THROWS(
+        calculator.LoadOrbitConst(compression, L"deep.im", fractal.GetOrbitStorage(), &settings),
+        FractalSharkSeriousException);
 }
 
 TEST(RefOrbitKaratsuba_CompressionExportsAndImaginaRoundtrip)
@@ -3753,11 +3763,15 @@ TEST(RefOrbitDynamicPrecision_StartupStorageAndPeriodicity)
         const auto *results = calculator.GetLast<uint64_t, HDRFloat<double>, extras>();
         ASSERT_EQ(results->GetCountOrbitEntries(),
                   cancelled ? uint64_t{1} : std::max(uint64_t{1}, limit));
+        // Only RC consumes a runtime error bound. No bound is attached
+        // to an exact sample or to scaled arithmetic's underflow flags.
         ASSERT_EQ(results->GetCompressionErrorExp(),
-                  fractal.GetCompressionErrorExp(Fractal::CompressionError::Low));
+                  extras == PerturbExtras::SimpleCompression
+                      ? fractal.GetCompressionErrorExp(Fractal::CompressionError::Low)
+                      : 0);
         ASSERT_EQ(results->GetPeriodMaybeZero(), uint64_t{0});
         if (limit > 1 && !cancelled) {
-            RuntimeDecompressor<uint64_t, HDRFloat<double>, extras> decompressor{*results};
+            OrbitStorage::Reader<uint64_t, HDRFloat<double>, extras> decompressor{*results};
             HDRFloat<double> x, y;
             results->GetComplex(decompressor, 1, x, y);
             ASSERT_NEAR(static_cast<double>(x), -0.1, 1e-15);

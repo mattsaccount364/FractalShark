@@ -1,5 +1,7 @@
 #pragma once
-#include "CompressedOrbit.h"
+#include "OrbitStorageLayout.h"
+#include "OrbitStorageLossyRC.h"
+#include "OrbitStorageUncompressed.h"
 
 #include <limits>
 
@@ -150,42 +152,33 @@ public:
         return PeriodMaybeZero;
     }
 
+    // Only the physical layout is a kernel template argument here. Both
+    // paths use the same cursor calls, with no storage switch per sample.
+    static constexpr auto Method = OrbitStorage::VectorMethod<PExtras>;
+
+    struct SeqWorkspace : OrbitStorage::Cursor<Method, IterType, Type> {
+        CUDA_CRAP
+        SeqWorkspace(const GPUPerturbSingleResults &results, IterType start)
+        {
+            this->Seek(results.FullOrbit,
+                       results.OrbitSize,
+                       results.UncompressedItersInOrbit,
+                       start,
+                       results.OrbitXLow,
+                       results.OrbitYLow);
+        }
+
+        SeqWorkspace() = default;
+    };
+
     CUDA_CRAP
     void
     GetIterRandom(IterType index, Type &x, Type &y) const
     {
-        if constexpr (PExtras == PerturbExtras::Disable || PExtras == PerturbExtras::Bad) {
-            x = FullOrbit[index].x;
-            y = FullOrbit[index].y;
-        } else {
-            FractalShark::CompressedOrbitCursor<IterType, Type> cursor;
-            cursor.Seek(FullOrbit, OrbitSize, UncompressedItersInOrbit, index, OrbitXLow, OrbitYLow);
-            x = cursor.zx;
-            y = cursor.zy;
-        }
+        const SeqWorkspace cursor{*this, index};
+        x = cursor.zx;
+        y = cursor.zy;
     }
-
-    struct SeqWorkspace : FractalShark::CompressedOrbitCursor<IterType, Type> {
-        CUDA_CRAP
-        SeqWorkspace(const GPUPerturbSingleResults &results, IterType start)
-        {
-            if constexpr (PExtras == PerturbExtras::Disable || PExtras == PerturbExtras::Bad) {
-                this->Index = start;
-                this->zx = results.FullOrbit[start].x;
-                this->zy = results.FullOrbit[start].y;
-            } else {
-                this->Seek(results.FullOrbit,
-                           results.OrbitSize,
-                           results.UncompressedItersInOrbit,
-                           start,
-                           results.OrbitXLow,
-                           results.OrbitYLow);
-            }
-        }
-
-        CUDA_CRAP
-        SeqWorkspace() = default;
-    };
 
     // Returns the value multiplied by two
     CUDA_CRAP
@@ -201,16 +194,7 @@ public:
     void
     GetIterSeq(SeqWorkspace &workspace) const
     {
-        if constexpr (PExtras == PerturbExtras::Disable || PExtras == PerturbExtras::Bad) {
-            ++workspace.Index;
-            workspace.zx = FullOrbit[workspace.Index].x;
-            workspace.zy = FullOrbit[workspace.Index].y;
-        } else if constexpr (PExtras == PerturbExtras::SimpleCompression) {
-            workspace.Advance(FullOrbit, OrbitSize, OrbitXLow, OrbitYLow);
-        } else {
-            // This is a bug, we should never get here
-            workspace = {};
-        }
+        workspace.Advance(FullOrbit, OrbitSize, OrbitXLow, OrbitYLow);
     }
 
     size_t

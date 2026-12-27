@@ -97,19 +97,18 @@ TEST(LAParam_Relaxed)
 TEST(LAParam_GroupingIsIndependent)
 {
     LAParameters parameters;
-    ASSERT_EQ(parameters.PeriodDivisor(false), 2);
-    ASSERT_EQ(parameters.PeriodDivisor(true), 8);
+    ASSERT_EQ(parameters.PeriodDivisor(), 2);
+    ASSERT_TRUE(parameters.GetGrouping() == LAParameters::Grouping::Fine);
     parameters.AdjustStage0PeriodDetectionThreshold2Exponent(1);
     parameters.SetGrouping(LAParameters::Grouping::Medium);
     parameters.SetAcceptance(LAParameters::Acceptance::Relaxed);
-    ASSERT_EQ(parameters.PeriodDivisor(true), 4);
-    ASSERT_EQ(parameters.PeriodDivisor(false), 4);
+    ASSERT_EQ(parameters.PeriodDivisor(), 4);
     ASSERT_EQ(parameters.GetStage0PeriodDetectionThreshold2Exp(), -5);
     parameters.SetGrouping(LAParameters::Grouping::Compact);
     ASSERT_EQ(parameters.GetLAThresholdScaleExp(), -12);
-    ASSERT_EQ(parameters.PeriodDivisor(false), 8);
+    ASSERT_EQ(parameters.PeriodDivisor(), 8);
     parameters.SetGrouping(LAParameters::Grouping::Fine);
-    ASSERT_EQ(parameters.PeriodDivisor(true), 2);
+    ASSERT_EQ(parameters.PeriodDivisor(), 2);
     ASSERT_EQ(parameters.GetPeriodDetectionThreshold2Exp(), -3);
 }
 

@@ -139,6 +139,21 @@ SerializeMovieConfiguration(Fractal &fractal)
     WriteMovieSetting(output, "video-fps", MovieVideoSettings::DefaultFps);
     WriteMovieSetting(output, "render-algorithm", "AutoSelect");
     WriteMovieSetting(output, "perturbation-alg", "Auto");
+    WriteMovieSetting(
+        output, "orbit-storage", OrbitStorage::Describe(fractal.GetOrbitStorage().Method).Key);
+    const auto &la = fractal.GetLAParameters();
+    const auto grouping = la.GetGrouping();
+    WriteMovieSetting(output,
+                      "la-grouping",
+                      grouping == LAParameters::Grouping::Compact  ? "compact"
+                      : grouping == LAParameters::Grouping::Medium ? "medium"
+                                                                   : "fine");
+    WriteMovieSetting(output,
+                      "la-storage",
+                      la.GetStorage() == LAParameters::Storage::Dense ? "dense" : "deduplicated");
+    WriteMovieSetting(output,
+                      "la-acceptance",
+                      la.MatchesAcceptance(LAParameters::Acceptance::Relaxed) ? "relaxed" : "standard");
     WriteMovieSetting(output, "render-order", MovieRenderOrders.front());
     WriteMovieSetting(output, "video-profile", DefaultMovieVideoProfile.Name);
     WriteMovieSetting(output, "video-preset", DefaultMovieVideoProfile.Preset);
@@ -230,6 +245,19 @@ MovieIniComments(std::string_view key)
                 comments << '\n';
             }
         }
+    } else if (key == "orbit-storage") {
+        comments
+            << "# Per-pixel reference storage. Frames without a compatible reader use uncompressed.\n";
+        for (const auto &method : OrbitStorage::Methods) {
+            choice(method.Key);
+            comments << '\n';
+        }
+    } else if (key == "la-grouping") {
+        comments << "# LA step size. Choose fine (default), medium or compact.\n";
+    } else if (key == "la-storage") {
+        comments << "# LA row storage. Choose dense (default) or deduplicated.\n";
+    } else if (key == "la-acceptance") {
+        comments << "# LA accuracy gates. Choose standard (default) or relaxed.\n";
     } else if (key == "perturbation-alg") {
         comments << "# Algorithm for generating reference orbits when the renderer uses perturbation.\n"
                     "# Auto chooses based on required precision and available hardware.\n";

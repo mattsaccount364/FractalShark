@@ -224,10 +224,16 @@ executable entry points.
   \code{SimpleReplay.\allowbreak Cache.\allowbreak sequential\_\allowbreak read},
   \code{SimpleReplay.\allowbreak encoder\_\allowbreak segment\_\allowbreak matches},
   \code{SimpleReplay.\allowbreak skipped\_\allowbreak decoded\_\allowbreak error\_\allowbreak le}.
-\item[Lossless orbit and LA delivery.] Exact sample words, construction, and the complete iteration plane.
+\item[Orbit storage and LA delivery.] Reader identity, construction and the complete iteration plane.
   See \cref{subsec:proof-lossless-delivery} and \eqref{eq:lossless-render-equality}.
 
-  Modules \code{LosslessWords}, \code{LosslessBlocks}, \code{LosslessAccess},
+Modules \code{OrbitStorageMode} and \code{OrbitStorage} prove
+\code{covered}, \code{transitions}, \code{saved\_is\_exact},
+\code{serial\_valid}, \code{seek\_eq\_sequential}, \code{seek\_waypoint},
+\code{waypoint}, \code{seek\_gap}, \code{seek\_eq\_list\_iff},
+\code{rc\_reads\_iff}, \code{samples}, \code{pixels}, \code{exact\_modes},
+\code{rc\_pixels\_of\_gaps} and \code{row\_storage} in namespace \code{OrbitStorage}.
+The packed representation uses modules \code{LosslessWords}, \code{LosslessBlocks}, \code{LosslessAccess},
   \code{LosslessSharing}, \code{LosslessRows}, \code{LosslessRenderer},
   \code{LosslessArithmetic}, \code{LosslessWire}, \code{LosslessImagina},
   and \code{LosslessChecks}.
@@ -1628,8 +1634,9 @@ executable entry points.
   Under \code{LAv3},
   \code{PairDispatch} proves \code{routes}, \code{covered}, \code{plainSound},
   \code{plainReplay}, \code{transition}, \code{noWrap}, \code{headRange},
-  \code{valid}, \code{admitted} and \code{exponents} for the type matrix,
-  finite heads and bounded cycle counters.
+\code{valid}, \code{admitted} and \code{exponents} for the twelve arithmetic
+configurations, finite heads and bounded cycle counters. The same arithmetic
+rules apply to all five orbit storage choices (\cref{subsec:la-v3-selection}).
   \code{TailStream} proves \code{hasLatest}, \code{initialized},
   \code{nextSlot}, \code{gap}, \code{advance}, \code{readIndex}, \code{many},
   \code{midpoint}, \code{upper\_correct}, \code{searched\_span},
@@ -1757,7 +1764,7 @@ executable entry points.
   Module \code{PixelLoops} proves \code{BLAv1.window\_valid},
   \code{BLAv1.Run.correct} and \code{ScaledPerturbation.local\_margins}.
   Module \code{PixelRoutes} checks \code{cpu}, \code{delivered},
-  \code{reused}, \code{inventory\_checked}, \code{covered},
+\code{reused}, \code{same\_dispatch}, \code{inventory\_checked}, \code{covered},
   \code{pixel}, \code{agree} and \code{frame}.
   In \code{PixelProducers}, namespace \code{Publication} proves
   \code{switch\_gpu}, \code{dynamic} and \code{buffers}.

@@ -38,7 +38,7 @@ theorem paired_exact (c : Codec 64) (u : Upload) (op : SplitOps)
   readOrbit_exact _ _ _ _ _ _
 
 inductive Grouping where
-  | standard | fine | medium | compact
+  | fine | medium | compact
   deriving DecidableEq, Repr, Inhabited
 
 inductive Version where
@@ -54,7 +54,6 @@ structure Settings (i : Nat) where
   path : Path
   grouping : Grouping
   budget : BitVec i
-  usingRC : Bool
 
 structure Stage (w : Nat) where
   base : Nat

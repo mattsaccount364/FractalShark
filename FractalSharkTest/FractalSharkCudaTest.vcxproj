@@ -64,8 +64,8 @@
     <ClCompile Include="TestPngSave.cpp" />
     <ClCompile Include="TestGpuRecolor.cpp" />
     <ClInclude Include="QuadraticStudy.h" />
-    <ClInclude Include="LosslessTrace.h" />
-    <ClInclude Include="LosslessTraceRunner.h" />
+    <ClInclude Include="OrbitStorageTrace.h" />
+    <ClInclude Include="OrbitStorageTraceRunner.h" />
     <CudaCompile Include="TestLAUpload.cu" />
     <CudaCompile Include="TestLAPair.cu" />
     <CudaCompile Include="TestDirectConvolution.cu" />

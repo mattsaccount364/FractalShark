@@ -95,8 +95,8 @@ LAParameters::ReadMetadata(std::ifstream &metafile)
     ret &= ReadLine(metafile, grouping, "Grouping:");
     m_Grouping = static_cast<Grouping>(grouping);
     if (!ret || !metafile ||
-        (m_Grouping != Grouping::Default && m_Grouping != Grouping::Fine &&
-         m_Grouping != Grouping::Medium && m_Grouping != Grouping::Compact)) {
+        (m_Grouping != Grouping::Fine && m_Grouping != Grouping::Medium &&
+         m_Grouping != Grouping::Compact)) {
         return false;
     }
 

@@ -33,6 +33,8 @@ struct GoldenCase {
     size_t BuiltinView;
     const char *AlgorithmName;
     uint32_t Antialiasing;
+    OrbitStorage::Mode Orbit{OrbitStorage::Mode::Uncompressed};
+    LAParameters::Grouping StepSize{LAParameters::Grouping::Fine};
 };
 const GoldenCase kCases[] = {
     {"view0-cpu64", 0, "Cpu64", 1},
@@ -45,8 +47,18 @@ const GoldenCase kCases[] = {
     {"view5-cpu32-bla-hdr", 5, "Cpu32PerturbedBLAHDR", 1},
     {"view5-cpu64-bla-hdr", 5, "Cpu64PerturbedBLAHDR", 1},
     {"view5-cpu64-bla-v2", 5, "Cpu64PerturbedBLAV2HDR", 1},
-    {"view5-cpu32-rc-bla-v2", 5, "Cpu32PerturbedRCBLAV2HDR", 1},
-    {"view5-cpu64-rc-bla-v2", 5, "Cpu64PerturbedRCBLAV2HDR", 1},
+    {"view5-cpu32-rc-bla-v2",
+     5,
+     "Cpu32PerturbedBLAV2HDR",
+     1,
+     OrbitStorage::Mode::LossyRC,
+     LAParameters::Grouping::Compact},
+    {"view5-cpu64-rc-bla-v2",
+     5,
+     "Cpu64PerturbedBLAV2HDR",
+     1,
+     OrbitStorage::Mode::LossyRC,
+     LAParameters::Grouping::Compact},
 };
 
 void
@@ -62,6 +74,8 @@ RunGoldenCase(const GoldenCase &test)
     request.ViewSource = RenderRequest::ViewSourceKind::Builtin;
     request.BuiltinView = test.BuiltinView;
     request.Algorithm = *algorithm;
+    request.Storage = test.Orbit;
+    request.LAGrouping = test.StepSize;
     request.Antialiasing = test.Antialiasing;
     request.OutPngBasename = L"legacy";
     request.Quiet = true;

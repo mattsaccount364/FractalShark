@@ -19,31 +19,29 @@ inductive Mantissa where
 structure Route where
   longCount : Bool
   hdr : Bool
-  compressed : Bool
   kind : Mantissa
   deriving Repr, DecidableEq
 
-def cases24 : List Route := do
+def formats : List Route := do
   let long ← [false,true]
   let hdr ← [false,true]
-  let compressed ← [false,true]
   let k ← [Mantissa.single,.double,.pair]
-  return ⟨long,hdr,compressed,k⟩
+  return ⟨long,hdr,k⟩
 
 def special (r : Route) : Bool :=
-  r.kind == .pair && r.hdr && !r.longCount && !r.compressed
+  r.kind == .pair && r.hdr && !r.longCount
 
 def cycle (r : Route) : Bool := r.kind != .pair || special r
 def screen (r : Route) : Bool := r.hdr && cycle r
 
 theorem routes :
-    cases24.length = 24 ∧ cases24.Nodup ∧
-    (cases24.filter cycle).length = 17 ∧ (cases24.filter screen).length = 9 ∧
-    cases24.filter special = [⟨false,true,false,.pair⟩] := by decide +kernel
+    formats.length = 12 ∧ formats.Nodup ∧
+    (formats.filter cycle).length = 9 ∧ (formats.filter screen).length = 5 ∧
+    formats.filter special = [⟨false,true,.pair⟩] := by decide +kernel
 
-theorem covered (r : Route) : r ∈ cases24 := by
-  rcases r with ⟨a,b,c,d⟩
-  cases a <;> cases b <;> cases c <;> cases d <;> decide
+theorem covered (r : Route) : r ∈ formats := by
+  rcases r with ⟨a,b,c⟩
+  cases a <;> cases b <;> cases c <;> decide
 
 /-- A hypothetical plain paired checkpoint has no shared exponent.
 Injecting a constant exponent compares exactly the four raw words. -/

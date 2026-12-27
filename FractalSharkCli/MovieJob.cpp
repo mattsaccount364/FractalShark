@@ -499,6 +499,10 @@ MovieConfig::Load(const std::filesystem::path &path)
                                       "antialiasing",
                                       "render-algorithm",
                                       "perturbation-alg",
+                                      "orbit-storage",
+                                      "la-grouping",
+                                      "la-storage",
+                                      "la-acceptance",
                                       "palette-type",
                                       "palette-stops",
                                       "palette-aux-depth",
@@ -747,6 +751,10 @@ MovieConfig::Load(const std::filesystem::path &path)
     }
     config.Values.try_emplace("render-algorithm", "AutoSelect");
     config.Values.try_emplace("perturbation-alg", "Auto");
+    config.Values.try_emplace("orbit-storage", "uncompressed");
+    config.Values.try_emplace("la-grouping", "fine");
+    config.Values.try_emplace("la-storage", "dense");
+    config.Values.try_emplace("la-acceptance", "standard");
     if (config.Values.contains("palette-map")) {
         config.Values["palette-map"] =
             std::filesystem::absolute(path.parent_path() / config.Values.at("palette-map"))

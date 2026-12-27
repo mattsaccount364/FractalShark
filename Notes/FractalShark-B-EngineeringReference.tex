@@ -302,25 +302,26 @@ controls the precision of the per-pixel inner loop.
 \subsubsection{Perturbation extras (\code{PExtras})}
 \label{subsec:template-pextras}
 
-The \code{Perturb\-Extras} enumeration is a compile-time flag attached to
-every \code{Perturbation\-Results} instantiation.  It controls whether
-the orbit stores auxiliary data beyond the orbit values themselves:
-
+The \code{PerturbExtras} argument to \code{PerturbationResults}
+determines which auxiliary fields a physical entry can carry.
+\code{OrbitStorage::Layout} maps rendering choices to entry types
+once at dispatch (\cref{subsec:orbit-storage}).
 \begin{itemize}
-  \item \code{Disable}---store only the orbit; no extra bookkeeping.
-  \item \code{Bad}---record \emph{glitch} information (iterations where
-        the perturbation approximation loses accuracy) alongside the
-        orbit, enabling downstream glitch-correction passes.
-  \item \code{SimpleCompression} and \code{MaxCompression}---store the
-        metadata required for reference-orbit compression
-        (\cref{sec:ref-compression-zhuoran}).
+  \item \code{Disable} supplies a plain coordinate pair. Uncompressed
+        storage places the pair in an array. The three lossless
+        writers encode the same fields in blocks.
+  \item \code{SimpleCompression} adds a logical iteration index to
+        each retained Lossy RC waypoint.
+  \item \code{Bad} supplies the diagnostic flag for scaled arithmetic.
+  \item \code{MaxCompression} supplies index and rebase information
+        for Imagina interchange (\cref{subsec:imagina-format}).
 \end{itemize}
-
-\noindent
-Making this a template parameter rather than a run-time flag eliminates
-the storage overhead of the auxiliary arrays in the common case where
-they are not needed, and allows the compiler to elide the associated
-bookkeeping code entirely.
+The shared method catalog in \code{OrbitStorage.h} defines the
+interactive names and command-line keys. Each method has a matching
+\code{OrbitStorage} header. A builder consumes published samples,
+a reader can inspect a growing result, and a cursor retains the
+state for consecutive reads. CPU and CUDA specialization keeps
+virtual calls out of the per-pixel loop.
 
 
 \subsubsection{Instantiation combinatorics}
@@ -939,17 +940,20 @@ any optional lossless repacking.
     exact file explicitly records the iteration width. Conventional
     files derive it from the iteration limit. For a location alone
     the signature determines the significand and the zoom threshold
-    $10^{34}$ selects the extended exponent range. The current
-    uncompressed or lossless storage preference remains in effect.
-    CPU-only sessions select the corresponding LA~v2 renderer for
-    HDR binary32 and HDR binary64 sources. The application warns if
-    the renderer is unavailable. The GUI restores an existing Auto
-    selection after loading, so subsequent frames follow
-    \cref{subsec:auto-algorithm}.
-  \item[Current renderer] An explicit renderer determines the numeric
-    type, counter width and storage. For example, selecting RC
-    produces a lossy runtime orbit even when the input was exact.
-    Automatic rendering follows the saved precision policy.
+    $10^{34}$ selects the extended exponent range. A selected
+    uncompressed or lossless method remains in effect. For an exact
+    file opened with Lossy RC selected, the loader adopts the file's
+    lossless method and block size and updates the visible selection.
+    The recovered words therefore survive the import. CPU-only
+    sessions use LA~v2 for HDR binary32 and HDR binary64 sources.
+    The application warns if the renderer is unavailable.
+  \item[Current renderer] The renderer determines the target arithmetic
+    and retains its counter width. The chosen orbit storage applies
+    after numeric conversion. For example, Lossy RC consumes recovered
+    pairs in order and keeps selected waypoints even when the input
+    was exact. Auto resolves the renderer at the imported magnification
+    (\cref{subsec:auto-algorithm}). An unsupported renderer resets
+    storage to Uncompressed.
 \end{description}
 The imported generation takes precedence over other eligible
 references. Changing the renderer or zoom can require a fresh

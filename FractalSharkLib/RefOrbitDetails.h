@@ -1,7 +1,7 @@
 #pragma once
 
 #include "HighPrecision.h"
-#include "LosslessOrbit.h"
+#include "OrbitStorage.h"
 #include "RefOrbitBackendPolicy.h"
 #include "RefOrbitUpload.h"
 
@@ -18,8 +18,7 @@ struct RefOrbitDetails {
     uint64_t OrbitBytes{};
     uint64_t RawOrbitBytes{};
     uint64_t SharedSpans{};
-    bool LosslessOrbit{};
-    Lossless::Predictor OrbitPredictor{};
+    OrbitStorage::Mode Storage{};
     // Planned device payload excludes the LA table. CUDA may retry with
     // packed blocks if the preferred direct dictionary does not fit.
     uint64_t PreferredUploadBytes{};

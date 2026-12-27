@@ -5,8 +5,9 @@
 #include "FractalSharkCli/CliArguments.h"
 #include "LAReference.h"
 #include "LAv3Construction.h"
-#include "LosslessOrbitBuilder.h"
-#include "LosslessTraceRunner.h"
+#include "OrbitStorageBlockBuilder.h"
+#include "OrbitStorageLayout.h"
+#include "OrbitStorageTraceRunner.h"
 #include "PerturbationResults.h"
 #include "RecommendedSettings.h"
 #include "ReferenceOrbitView.h"
@@ -34,18 +35,18 @@ namespace {
 // Build a predictable stream with both reserved escape codes, wide values,
 // carries across binades and signed zeros. Every expected value comes from
 // the original words, never from decoding another compressed representation.
-std::vector<Lossless::Sample>
+std::vector<OrbitStorage::Blocks::Sample>
 MakeSamples(bool extended)
 {
     const auto wrap = [extended](double x, double y) {
-        Lossless::Sample value{x, y};
+        OrbitStorage::Blocks::Sample value{x, y};
         if (extended) {
-            value.X = Lossless::Unfold(x, value.Ex);
-            value.Y = Lossless::Unfold(y, value.Ey);
+            value.X = OrbitStorage::Blocks::Unfold(x, value.Ex);
+            value.Y = OrbitStorage::Blocks::Unfold(y, value.Ey);
         }
         return value;
     };
-    std::vector<Lossless::Sample> samples{wrap(0.0, 0.0)};
+    std::vector<OrbitStorage::Blocks::Sample> samples{wrap(0.0, 0.0)};
     constexpr double cx = -0.125, cy = 0.25;
     double x = cx, y = cy;
     for (uint32_t i = 1; i < 800; ++i) {
@@ -54,8 +55,8 @@ MakeSamples(bool extended)
         y = std::fma(x + x, y, cy);
         x = next;
         const int delta = i % 31 == 3 ? -8 : i % 31 == 6 ? -128 : i % 31 == 9 ? 127 : 0;
-        x = Lossless::Number(Lossless::Bits(x) + delta);
-        y = Lossless::Number(Lossless::Bits(y) + delta);
+        x = OrbitStorage::Blocks::Number(OrbitStorage::Blocks::Bits(x) + delta);
+        y = OrbitStorage::Blocks::Number(OrbitStorage::Blocks::Bits(y) + delta);
     }
 
     // A short false candidate, a shared prefix, then a longer match that
@@ -80,26 +81,27 @@ MakeSamples(bool extended)
         samples.push_back({1.0, -1.5, -1022, 1023});
     } else {
         samples.push_back({-0.0, std::numeric_limits<double>::denorm_min()});
-        samples.push_back(
-            {std::numeric_limits<double>::infinity(), Lossless::Number(0xfff8000000000312ull)});
+        samples.push_back({std::numeric_limits<double>::infinity(),
+                           OrbitStorage::Blocks::Number(0xfff8000000000312ull)});
     }
     appendPrefix(87);
     return samples;
 }
 
 void
-CheckStream(const Lossless::Orbit &orbit, const std::vector<Lossless::Sample> &expected)
+CheckStream(const OrbitStorage::Blocks::Orbit &orbit,
+            const std::vector<OrbitStorage::Blocks::Sample> &expected)
 {
     const auto &view = orbit.GetView();
     ASSERT_EQ(view.Count, expected.size());
     ASSERT_TRUE(view.PhysicalCount < 1500);
     ASSERT_TRUE(view.SpanCount > 2);
     ASSERT_TRUE(view.Bytes() < 4 * view.Count);
-    Lossless::Cursor sequential;
+    OrbitStorage::Blocks::Cursor sequential;
     for (size_t i = 0; i < expected.size(); ++i)
         ASSERT_TRUE(orbit.Read(sequential, i) == expected[i]);
     std::mt19937_64 random{1234};
-    Lossless::Cursor jumps;
+    OrbitStorage::Blocks::Cursor jumps;
     for (size_t i = 0; i < 4096; ++i) {
         const auto index = random() % expected.size();
         ASSERT_TRUE(orbit.Read(jumps, index) == expected[index]);
@@ -107,23 +109,25 @@ CheckStream(const Lossless::Orbit &orbit, const std::vector<Lossless::Sample> &e
         if (index + 1 < expected.size())
             ASSERT_TRUE(orbit.Read(jumps, index + 1) == expected[index + 1]);
     }
-    ASSERT_TRUE(orbit.Read(jumps, view.Count) == Lossless::Sample{});
+    ASSERT_TRUE(orbit.Read(jumps, view.Count) == OrbitStorage::Blocks::Sample{});
 }
 } // namespace
 
-TEST(LosslessOrbit_CliSelection)
+TEST(OrbitStorage_CliSelection)
 {
     std::ostringstream errors;
     std::string validation;
-    const auto request = [&](const char *algorithm, const char *predictor) {
+    for (const auto &entry : OrbitStorage::Methods) {
         Cli::CliArgs args;
+        ASSERT_FALSE(args.Storage.has_value());
         ASSERT_TRUE(Cli::ParseArgs({"--builtin-view",
                                     "5",
                                     "--out",
                                     "test.png",
                                     "--render-algorithm",
-                                    algorithm,
-                                    predictor,
+                                    "GpuHDRx64PerturbedLAv3",
+                                    "--orbit-storage",
+                                    entry.Key,
                                     "--la-grouping",
                                     "medium",
                                     "--la-storage",
@@ -131,46 +135,20 @@ TEST(LosslessOrbit_CliSelection)
                                    args,
                                    errors));
         ASSERT_TRUE(Cli::ValidateRenderArgs(args, validation, false));
+        ASSERT_TRUE(args.Storage == entry.Method);
         ASSERT_TRUE(args.LAGrouping == LAParameters::Grouping::Medium);
         ASSERT_TRUE(args.LAStorage == LAParameters::Storage::Deduplicated);
-        return args.LosslessOrbit;
-    };
-    ASSERT_TRUE(request("GpuHDRx32PerturbedLAv2", "--lossless-orbit") == Lossless::Predictor::Fma);
-    ASSERT_TRUE(request("Gpu1x64PerturbedLAv3", "--lossless-orbit=fma") == Lossless::Predictor::Fma);
-    ASSERT_TRUE(request("Gpu2x32PerturbedLAv2", "--lossless-orbit=fma-bitmap") ==
-                Lossless::Predictor::FmaBitmap);
-    ASSERT_TRUE(request("GpuHDRx2x32PerturbedLAv3", "--lossless-orbit=fixed") ==
-                Lossless::Predictor::Fixed);
-
-    // RC already specifies the orbit. The row representation remains free.
-    Cli::CliArgs rc;
-    ASSERT_TRUE(!rc.LAStorage && !rc.LosslessOrbit);
-    ASSERT_TRUE(Cli::ParseArgs({"--builtin-view",
-                                "5",
-                                "--out",
-                                "test.png",
-                                "--render-algorithm",
-                                "GpuHDRx64PerturbedRCLAv3",
-                                "--la-storage",
-                                "dense"},
-                               rc,
-                               errors));
-    ASSERT_TRUE(rc.LAStorage == LAParameters::Storage::Dense);
-    ASSERT_TRUE(Cli::ValidateRenderArgs(rc, validation, false));
-    rc.LAStorage = LAParameters::Storage::Deduplicated;
-    rc.LAGrouping = LAParameters::Grouping::Compact;
-    ASSERT_TRUE(Cli::ValidateRenderArgs(rc, validation, false));
-    rc.LosslessOrbit = Lossless::Predictor::Fma;
-    ASSERT_FALSE(Cli::ValidateRenderArgs(rc, validation, false));
-    rc.RenderAlgorithm = "Gpu1x64PerturbedLAv2PO";
-    ASSERT_FALSE(Cli::ValidateRenderArgs(rc, validation, false));
-    rc.LAStorage.reset();
-    ASSERT_FALSE(Cli::ValidateRenderArgs(rc, validation, false));
-    rc.LAGrouping.reset();
-    ASSERT_TRUE(Cli::ValidateRenderArgs(rc, validation, false));
+        args.RenderAlgorithm = "Gpu1x64PerturbedLAv2PO";
+        ASSERT_FALSE(Cli::ValidateRenderArgs(args, validation, false));
+        args.LAStorage.reset();
+        ASSERT_FALSE(Cli::ValidateRenderArgs(args, validation, false));
+        args.LAGrouping.reset();
+        ASSERT_TRUE(Cli::ValidateRenderArgs(args, validation, false));
+    }
 
     Cli::CliArgs invalid;
-    ASSERT_FALSE(Cli::ParseArgs({"--lossless-orbit=unknown"}, invalid, errors));
+    ASSERT_FALSE(Cli::ParseArgs({"--orbit-storage", "unknown"}, invalid, errors));
+    ASSERT_FALSE(Cli::ParseArgs({"--la-grouping", "default"}, invalid, errors));
     ASSERT_FALSE(Cli::ParseArgs({"--la-storage", "unknown"}, invalid, errors));
     Cli::CliArgs batch;
     batch.BatchPath = "test.txt";
@@ -179,23 +157,22 @@ TEST(LosslessOrbit_CliSelection)
     ASSERT_FALSE(Cli::ValidateBatchArgs(batch, validation));
 }
 
-TEST(LosslessOrbit_StreamingRandomSequentialAndAliases)
+TEST(OrbitStorage_StreamingRandomSequentialAndAliases)
 {
     for (bool extended : {false, true}) {
         const auto expected = MakeSamples(extended);
-        for (auto method : {Lossless::Predictor::Fma,
-                            Lossless::Predictor::Wide,
-                            Lossless::Predictor::Fixed,
-                            Lossless::Predictor::FmaBitmap}) {
+        for (auto method : {OrbitStorage::Mode::LosslessFma,
+                            OrbitStorage::Mode::LosslessFixedBitmap,
+                            OrbitStorage::Mode::LosslessFmaBitmap}) {
             for (auto block : {32u, 64u, 128u}) {
-                Lossless::Orbit orbit{{method, Lossless::Dictionary::Automatic, block},
-                                      extended,
-                                      false,
-                                      HighPrecision{-0.125},
-                                      HighPrecision{0.25},
-                                      AddPointOptions::DontSave,
-                                      L""};
-                Lossless::Cursor live;
+                OrbitStorage::Blocks::Orbit orbit{{method, OrbitStorage::Dictionary::Automatic, block},
+                                                  extended,
+                                                  false,
+                                                  HighPrecision{-0.125},
+                                                  HighPrecision{0.25},
+                                                  AddPointOptions::DontSave,
+                                                  L""};
+                OrbitStorage::Blocks::Cursor live;
                 for (size_t i = 0; i < expected.size(); ++i) {
                     orbit.Append(expected[i]);
                     ASSERT_TRUE(orbit.Read(live, i) == expected[i]);
@@ -217,32 +194,32 @@ TEST(LosslessOrbit_StreamingRandomSequentialAndAliases)
     }
 }
 
-TEST(LosslessOrbit_Binary32StorageAndExceptionalWords)
+TEST(OrbitStorage_Binary32StorageAndExceptionalWords)
 {
     for (bool extended : {false, true}) {
         auto expected = MakeSamples(extended);
         for (auto &value : expected) {
-            value.X = Lossless::ExpandSingle(static_cast<float>(value.X));
-            value.Y = Lossless::ExpandSingle(static_cast<float>(value.Y));
+            value.X = OrbitStorage::Blocks::ExpandSingle(static_cast<float>(value.X));
+            value.Y = OrbitStorage::Blocks::ExpandSingle(static_cast<float>(value.Y));
         }
         // Test native binary32 fields, including signaling NaNs, both zero
         // signs and a change of HDR normalization partway through a block.
-        expected.push_back(Lossless::Sample::Capture(std::bit_cast<float>(0xff800123u),
-                                                     std::bit_cast<float>(0x00000001u)));
-        expected.push_back(Lossless::Sample::Capture(std::bit_cast<float>(0x7fc01234u), -0.f));
-        for (auto method : {Lossless::Predictor::Fma,
-                            Lossless::Predictor::FmaBitmap,
-                            Lossless::Predictor::Fixed,
-                            Lossless::Predictor::Wide}) {
+        expected.push_back(OrbitStorage::Blocks::Sample::Capture(std::bit_cast<float>(0xff800123u),
+                                                                 std::bit_cast<float>(0x00000001u)));
+        expected.push_back(
+            OrbitStorage::Blocks::Sample::Capture(std::bit_cast<float>(0x7fc01234u), -0.f));
+        for (auto method : {OrbitStorage::Mode::LosslessFma,
+                            OrbitStorage::Mode::LosslessFmaBitmap,
+                            OrbitStorage::Mode::LosslessFixedBitmap}) {
             for (auto block : {32u, 64u, 128u}) {
-                Lossless::Orbit orbit{{method, Lossless::Dictionary::Packed, block},
-                                      extended,
-                                      true,
-                                      HighPrecision{-0.125},
-                                      HighPrecision{0.25},
-                                      AddPointOptions::DontSave,
-                                      L""};
-                Lossless::Cursor live;
+                OrbitStorage::Blocks::Orbit orbit{{method, OrbitStorage::Dictionary::Packed, block},
+                                                  extended,
+                                                  true,
+                                                  HighPrecision{-0.125},
+                                                  HighPrecision{0.25},
+                                                  AddPointOptions::DontSave,
+                                                  L""};
+                OrbitStorage::Blocks::Cursor live;
                 for (size_t i = 0; i < expected.size(); ++i) {
                     orbit.Append(expected[i]);
                     ASSERT_TRUE(orbit.Read(live, i) == expected[i]);
@@ -260,70 +237,84 @@ TEST(LosslessOrbit_Binary32StorageAndExceptionalWords)
     std::mt19937 random{1952};
     for (unsigned i = 0; i < 32768; ++i) {
         const auto bits = static_cast<uint32_t>(random());
-        const auto carried = Lossless::ExpandSingle(std::bit_cast<float>(bits));
-        ASSERT_EQ(std::bit_cast<uint32_t>(Lossless::RestoreSingle(carried)), bits);
+        const auto carried = OrbitStorage::Blocks::ExpandSingle(std::bit_cast<float>(bits));
+        ASSERT_EQ(std::bit_cast<uint32_t>(OrbitStorage::Blocks::RestoreSingle(carried)), bits);
     }
 }
 
-TEST(LosslessOrbit_EscapeTail)
+TEST(OrbitStorage_EscapeTail)
 {
     // A short reference can fit in a single block. The final few points
     // frequently leave [-2, 2] before the producer stops.
-    for (const auto method :
-         {Lossless::Predictor::Fma, Lossless::Predictor::Fixed, Lossless::Predictor::FmaBitmap}) {
-        Lossless::Orbit orbit{{method, Lossless::Dictionary::Packed, 64},
-                              true,
-                              false,
-                              HighPrecision{0},
-                              HighPrecision{0},
-                              AddPointOptions::DontSave,
-                              L""};
-        std::vector<Lossless::Sample> expected;
+    for (const auto method : {OrbitStorage::Mode::LosslessFma,
+                              OrbitStorage::Mode::LosslessFixedBitmap,
+                              OrbitStorage::Mode::LosslessFmaBitmap}) {
+        OrbitStorage::Blocks::Orbit orbit{{method, OrbitStorage::Dictionary::Packed, 64},
+                                          true,
+                                          false,
+                                          HighPrecision{0},
+                                          HighPrecision{0},
+                                          AddPointOptions::DontSave,
+                                          L""};
+        std::vector<OrbitStorage::Blocks::Sample> expected;
         for (size_t i = 0; i < 59; ++i) {
-            Lossless::Sample sample;
-            sample.X = Lossless::Unfold(i < 56 ? 0.0 : (i - 55) * 2.125, sample.Ex);
-            sample.Y = Lossless::Unfold(i < 56 ? 0.0 : -0.375, sample.Ey);
+            OrbitStorage::Blocks::Sample sample;
+            sample.X = OrbitStorage::Blocks::Unfold(i < 56 ? 0.0 : (i - 55) * 2.125, sample.Ex);
+            sample.Y = OrbitStorage::Blocks::Unfold(i < 56 ? 0.0 : -0.375, sample.Ey);
             orbit.Append(sample);
             expected.push_back(sample);
         }
         orbit.Seal();
-        ASSERT_TRUE(orbit.GetView().Bytes() < expected.size() * sizeof(Lossless::Sample) / 2);
-        Lossless::Cursor cursor;
+        ASSERT_TRUE(orbit.GetView().Bytes() <
+                    expected.size() * sizeof(OrbitStorage::Blocks::Sample) / 2);
+        OrbitStorage::Blocks::Cursor cursor;
         for (size_t i = 0; i < expected.size(); ++i)
             ASSERT_TRUE(orbit.Read(cursor, i) == expected[i]);
     }
 }
 
-TEST(LosslessOrbit_BlockBoundariesAndLargeLogicalIndices)
+TEST(OrbitStorage_BlockBoundariesAndLargeLogicalIndices)
 {
     for (unsigned size : {1u, 2u, 31u, 32u, 33u, 63u, 64u, 65u, 127u, 128u, 129u, 255u, 256u, 257u}) {
-        Lossless::Orbit orbit{
-            {}, false, false, HighPrecision{0}, HighPrecision{0}, AddPointOptions::DontSave, L""};
+        OrbitStorage::Blocks::Orbit orbit{{OrbitStorage::Mode::LosslessFma},
+                                          false,
+                                          false,
+                                          HighPrecision{0},
+                                          HighPrecision{0},
+                                          AddPointOptions::DontSave,
+                                          L""};
         for (unsigned i = 0; i < size; ++i)
             orbit.Append({i % 2 ? -0.0 : 0.0, 0.0});
         orbit.Seal();
         ASSERT_EQ(orbit.GetView().SpanCount, 0u);
-        Lossless::Cursor cursor;
+        OrbitStorage::Blocks::Cursor cursor;
         for (unsigned i = size; i; --i)
-            ASSERT_EQ(Lossless::Bits(orbit.Read(cursor, i - 1).X), (i - 1) % 2 ? Lossless::Sign : 0u);
+            ASSERT_EQ(OrbitStorage::Blocks::Bits(orbit.Read(cursor, i - 1).X),
+                      (i - 1) % 2 ? OrbitStorage::Blocks::Sign : 0u);
     }
     // Exercise 64-bit mapping and physical offsets without constructing a
     // large orbit. Only the final two logical ranges are dereferenced.
     constexpr uint64_t first = (uint64_t{1} << 33) + 55;
     const uint64_t spans[]{0, 0, first, 1, first + 3, 0};
-    const uint64_t words[]{
-        Lossless::Bits(-0.0), 0, Lossless::Bits(1.0), 0, Lossless::Bits(2.0), 0, Lossless::Bits(3.0), 0};
-    const uint64_t offsets[]{Lossless::LiteralBlock, 8};
-    const Lossless::View view{words, offsets, spans, first + 4, 4, 3};
-    Lossless::Cursor cursor;
+    const uint64_t words[]{OrbitStorage::Blocks::Bits(-0.0),
+                           0,
+                           OrbitStorage::Blocks::Bits(1.0),
+                           0,
+                           OrbitStorage::Blocks::Bits(2.0),
+                           0,
+                           OrbitStorage::Blocks::Bits(3.0),
+                           0};
+    const uint64_t offsets[]{OrbitStorage::Blocks::LiteralBlock, 8};
+    const OrbitStorage::Blocks::View view{words, offsets, spans, first + 4, 4, 3};
+    OrbitStorage::Blocks::Cursor cursor;
     ASSERT_EQ(cursor.Read(view, first).X, 1.0);
     ASSERT_EQ(cursor.Read(view, first + 1).X, 2.0);
     ASSERT_EQ(cursor.Read(view, first + 2).X, 3.0);
-    ASSERT_EQ(Lossless::Bits(cursor.Read(view, first + 3).X), Lossless::Sign);
+    ASSERT_EQ(OrbitStorage::Blocks::Bits(cursor.Read(view, first + 3).X), OrbitStorage::Blocks::Sign);
     ASSERT_EQ(cursor.Read(view, first + 1).X, 2.0);
 }
 
-TEST(LosslessOrbit_MapsAndValidatesNativeStreams)
+TEST(OrbitStorage_MapsAndValidatesNativeStreams)
 {
     const auto expected = MakeSamples(true);
     const auto path =
@@ -341,13 +332,14 @@ TEST(LosslessOrbit_MapsAndValidatesNativeStreams)
 
     std::stringstream metadata;
     {
-        Lossless::Orbit orbit{{Lossless::Predictor::Fixed, Lossless::Dictionary::Packed, 128},
-                              true,
-                              false,
-                              HighPrecision{-0.125},
-                              HighPrecision{0.25},
-                              AddPointOptions::EnableWithSave,
-                              path.wstring()};
+        OrbitStorage::Blocks::Orbit orbit{
+            {OrbitStorage::Mode::LosslessFixedBitmap, OrbitStorage::Dictionary::Packed, 128},
+            true,
+            false,
+            HighPrecision{-0.125},
+            HighPrecision{0.25},
+            AddPointOptions::EnableWithSave,
+            path.wstring()};
         for (const auto &sample : expected)
             orbit.Append(sample);
         orbit.Seal();
@@ -356,17 +348,19 @@ TEST(LosslessOrbit_MapsAndValidatesNativeStreams)
     }
     {
         // Native HDR metadata finishes its previous field in hexadecimal.
-        auto loaded =
-            Lossless::Orbit::Open(metadata >> std::hex, true, false, expected.size(), path.wstring());
+        auto loaded = OrbitStorage::Blocks::Orbit::Open(
+            metadata >> std::hex, true, false, expected.size(), path.wstring());
         ASSERT_TRUE(loaded != nullptr);
         CheckStream(*loaded, expected);
     }
     // A malformed directory must be rejected before the CUDA upload.
     std::stringstream invalid{"400 99999999 4 64 0 0 0 0 0 0"};
-    ASSERT_FALSE(Lossless::Orbit::Open(invalid, true, false, expected.size(), path.wstring()));
+    ASSERT_FALSE(
+        OrbitStorage::Blocks::Orbit::Open(invalid, true, false, expected.size(), path.wstring()));
     std::stringstream truncated{metadata.str()};
     std::filesystem::resize_file(path, 16);
-    ASSERT_FALSE(Lossless::Orbit::Open(truncated, true, false, expected.size(), path.wstring()));
+    ASSERT_FALSE(
+        OrbitStorage::Blocks::Orbit::Open(truncated, true, false, expected.size(), path.wstring()));
 }
 
 namespace {
@@ -467,31 +461,19 @@ TEST(LosslessRows_PagesAndMappedSidecars)
     ASSERT_EQ(slot.Next(0), (uint64_t{19} << 32) + 5);
 }
 
-TEST(LosslessOrbit_CpuTraceReplay)
+TEST(OrbitStorage_CpuTraceReplay)
 {
-    const auto output = LosslessTrace::TraceDirectory();
-    RenderTests::ScopedDirectory directory{"LosslessOrbit_CpuTraceReplay"};
+    const auto output = OrbitStorageTrace::TraceDirectory();
+    RenderTests::ScopedDirectory directory{"OrbitStorage_CpuTraceReplay"};
     MPIRPrecision precision{256};
     Fractal camera{12, 8, nullptr, false, UINT64_MAX, true, GpuMode::Disabled};
-    LosslessTrace::Check<false,
-                         false,
-                         PerturbExtras::Disable,
-                         uint32_t,
-                         HDRFloat<float>,
-                         float,
-                         HDRFloat<float>,
-                         float>(camera, output, RenderAlgorithmEnum::Cpu32PerturbedBLAV2HDR, 5, 8192);
-    LosslessTrace::Check<false,
-                         false,
-                         PerturbExtras::Disable,
-                         uint64_t,
-                         HDRFloat<double>,
-                         double,
-                         HDRFloat<double>,
-                         double>(camera, output, RenderAlgorithmEnum::Cpu64PerturbedBLAV2HDR, 28, 40000);
+    OrbitStorageTrace::Check<false, false, uint32_t, HDRFloat<float>, float, HDRFloat<float>, float>(
+        camera, output, RenderAlgorithmEnum::Cpu32PerturbedBLAV2HDR, 5, 8192);
+    OrbitStorageTrace::Check<false, false, uint64_t, HDRFloat<double>, double, HDRFloat<double>, double>(
+        camera, output, RenderAlgorithmEnum::Cpu64PerturbedBLAV2HDR, 28, 40000);
 }
 
-TEST(LosslessOrbit_NativeCpuBackends)
+TEST(OrbitStorage_NativeCpuBackends)
 {
     MPIRPrecision precision{256};
     Fractal fractal{8, 8, nullptr, false, UINT64_MAX, true, GpuMode::Disabled};
@@ -503,8 +485,8 @@ TEST(LosslessOrbit_NativeCpuBackends)
     RefOrbitCalc calculator{fractal, UINT64_MAX};
     calculator.SetOptions(AddPointOptions::DontSave);
     const auto check = [&]<class T>() {
-        const auto build = [&](bool packed) {
-            fractal.SetLosslessOrbit(packed);
+        const auto build = [&](OrbitStorage::Mode method) {
+            fractal.SetOrbitStorage({method});
             return calculator.GetAndCreateUsefulPerturbationResults<uint64_t,
                                                                     T,
                                                                     double,
@@ -512,35 +494,35 @@ TEST(LosslessOrbit_NativeCpuBackends)
                                                                     RefOrbitCalc::Extras::IncludeLAv2>(
                 fractal.GetPtz());
         };
-        const auto *raw = build(false);
-        ASSERT_TRUE(raw && raw->GetOrbitData() && !raw->GetLossless());
+        const auto *raw = build(OrbitStorage::Mode::Uncompressed);
+        ASSERT_TRUE(raw && raw->GetOrbitData() && !raw->GetBlocks());
         const auto count = raw->GetCountOrbitEntries();
         ASSERT_TRUE(count > 256);
-        for (auto method :
-             {Lossless::Predictor::Fma, Lossless::Predictor::Fixed, Lossless::Predictor::FmaBitmap}) {
-            fractal.SetLosslessOptions({method});
-            const auto *packed = build(true);
-            ASSERT_TRUE(packed && !packed->GetOrbitData() && packed->GetLossless());
-            ASSERT_TRUE(packed->GetLossless()->GetOptions().Method == method);
+        for (auto method : {OrbitStorage::Mode::LosslessFma,
+                            OrbitStorage::Mode::LosslessFixedBitmap,
+                            OrbitStorage::Mode::LosslessFmaBitmap}) {
+            const auto *packed = build(method);
+            ASSERT_TRUE(packed && !packed->GetOrbitData() && packed->GetBlocks());
+            ASSERT_TRUE(packed->GetBlocks()->GetOptions().Method == method);
             ASSERT_EQ(count, packed->GetCountOrbitEntries());
             ASSERT_EQ(raw->GetPeriodMaybeZero(), packed->GetPeriodMaybeZero());
             ASSERT_EQ(raw->GetLaReference()->GetLAs().GetSize(),
                       packed->GetLaReference()->GetLAs().GetSize());
-            RuntimeDecompressor reader{*packed};
+            OrbitStorage::Reader reader{*packed};
             for (size_t i = 0; i < count; ++i) {
                 T x, y;
                 packed->GetComplex(reader, i, x, y);
                 const auto &entry = raw->GetOrbitData()[i];
-                ASSERT_TRUE(Lossless::Sample::Capture(x, y) ==
-                            Lossless::Sample::Capture(entry.x, entry.y));
+                ASSERT_TRUE(OrbitStorage::Blocks::Sample::Capture(x, y) ==
+                            OrbitStorage::Blocks::Sample::Capture(entry.x, entry.y));
             }
             OrbitDensity flat{64, 64, -2, 2, 4, 4}, compressed{64, 64, -2, 2, 4, 4};
             flat.AddSamples(std::span{raw->GetOrbitData(), static_cast<size_t>(count)});
-            compressed.AddLossless(*packed->GetLossless(), 0);
+            compressed.AddOrbitBlocks(*packed->GetBlocks(), 0);
             ASSERT_TRUE(flat.SameCounts(compressed));
-            ASSERT_TRUE(packed == build(true));
+            ASSERT_TRUE(packed == build(method));
         }
-        ASSERT_TRUE(raw == build(false));
+        ASSERT_TRUE(raw == build(OrbitStorage::Mode::Uncompressed));
         calculator.ClearPerturbationResults(RefOrbitCalc::PerturbationResultType::All);
     };
     for (const auto algorithm :
@@ -557,7 +539,7 @@ TEST(LosslessOrbit_NativeCpuBackends)
 // Reuse keeps its intermediate MPIR trajectory independent of the
 // published per-pixel words. Exercise both the original and replay writer
 // while changing storage across the two generations of the same cache.
-TEST(LosslessOrbit_IntermediateReplay)
+TEST(OrbitStorage_IntermediateReplay)
 {
     MPIRPrecision restore{HighPrecision::defaultPrecisionInBits()};
     Fractal camera{8, 8, nullptr, false, UINT64_MAX, true, GpuMode::Disabled};
@@ -580,45 +562,99 @@ TEST(LosslessOrbit_IntermediateReplay)
 
     for (const auto backend : {RefOrbitCalc::PerturbationAlg::MTPeriodicity3PerturbMTHighSTMed,
                                RefOrbitCalc::PerturbationAlg::MTPeriodicity3PerturbMTHighMTMed3}) {
-        std::vector<Lossless::Sample> expected;
-        for (unsigned mode = 0; mode < 4; ++mode) {
+        std::vector<OrbitStorage::Blocks::Sample> expectedExact, expectedRC;
+        for (const auto &anchor : OrbitStorage::Methods) {
             ASSERT_TRUE(camera.RecenterViewCalc(wide));
             RefOrbitCalc cache{camera, UINT64_MAX};
             cache.SetPerturbationAlg(backend);
             cache.SetReferencePrecisionOverride(512);
-            const auto fetch = [&](bool packed) {
-                camera.SetLosslessOrbit(packed);
+            cache.SetOptions(AddPointOptions::DontSave);
+            const auto fetch = [&]<PerturbExtras Layout>() {
                 return cache.GetAndCreateUsefulPerturbationResults<uint64_t,
                                                                    HDRFloat<double>,
                                                                    double,
-                                                                   PerturbExtras::Disable,
+                                                                   Layout,
                                                                    RefOrbitCalc::Extras::None>(
                     camera.GetPtz());
             };
-            const bool packedSource = (mode & 1) != 0;
-            const bool packedReplay = (mode & 2) != 0;
-            const auto *source = fetch(packedSource);
-            ASSERT_TRUE(source && source->GetAuthoritativePrecisionInBits());
-            ASSERT_TRUE((source->GetLossless() != nullptr) == packedSource);
-            ASSERT_TRUE(source->GetPeriodMaybeZero() >= 5);
+            camera.SetOrbitStorage({anchor.Method});
+            OrbitStorage::VisitLayout(anchor.Method, [&]<PerturbExtras Layout>() {
+                const auto *source = fetch.template operator()<Layout>();
+                ASSERT_TRUE(source && source->GetAuthoritativePrecisionInBits());
+                ASSERT_TRUE(source->GetOrbitStorage().Method == anchor.Method);
+                ASSERT_TRUE(source->GetPeriodMaybeZero() >= 5);
+            });
             ASSERT_TRUE(camera.RecenterViewCalc(narrow));
             cache.ResetGuess(nearby, imaginary);
-            const auto *result = fetch(packedReplay);
-            ASSERT_TRUE(result && result != source);
-            ASSERT_TRUE((result->GetLossless() != nullptr) == packedReplay);
-            ASSERT_TRUE(result->GetReferencePrecisionKey().ReplayAnchorBits > 0);
-            std::vector<Lossless::Sample> samples;
-            RuntimeDecompressor reader{*result};
-            for (size_t i = 0; i < result->GetCountOrbitEntries(); ++i) {
-                HDRFloat<double> x, y;
-                result->GetComplex(reader, i, x, y);
-                samples.push_back(Lossless::Sample::Capture(x, y));
+            // Only the independent intermediate stream contributes to replay.
+            // An RC per-pixel anchor must not degrade its exact destinations.
+            for (const auto &output : OrbitStorage::Methods) {
+                camera.SetOrbitStorage({output.Method});
+                OrbitStorage::VisitLayout(output.Method, [&]<PerturbExtras Layout>() {
+                    const auto *result = fetch.template operator()<Layout>();
+                    ASSERT_TRUE(result && result->GetOrbitStorage().Method == output.Method);
+                    ASSERT_TRUE(result->GetReferencePrecisionKey().ReplayAnchorBits > 0);
+                    std::vector<OrbitStorage::Blocks::Sample> samples;
+                    OrbitStorage::Reader reader{*result};
+                    for (size_t i = 0; i < result->GetCountOrbitEntries(); ++i) {
+                        HDRFloat<double> x, y;
+                        result->GetComplex(reader, i, x, y);
+                        samples.push_back(OrbitStorage::Blocks::Sample::Capture(x, y));
+                    }
+                    auto &expected = OrbitStorage::IsExact(output.Method) ? expectedExact : expectedRC;
+                    if (expected.empty())
+                        expected = samples;
+                    ASSERT_TRUE(!expected.empty() && expected == samples);
+                });
             }
-            if (!mode)
-                expected = samples;
-            ASSERT_TRUE(!expected.empty() && expected == samples);
         }
     }
+}
+
+TEST(OrbitStorage_CacheIdentityAndErrorBound)
+{
+    MPIRPrecision restore{HighPrecision::defaultPrecisionInBits()};
+    Fractal camera{8, 8, nullptr, false, UINT64_MAX, true, GpuMode::Disabled};
+    camera.GetRenderPool()->Drain();
+    camera.View(5, false);
+    camera.SetIterType(IterTypeEnum::Bits64);
+    camera.SetNumIterations<uint64_t>(2048);
+    ASSERT_TRUE(camera.SetRenderAlgorithm(
+        GetRenderAlgorithmTupleEntry(RenderAlgorithmEnum::Cpu64PerturbedBLAV2HDR)));
+    RefOrbitCalc cache{camera, UINT64_MAX};
+    cache.SetOptions(AddPointOptions::DontSave);
+    cache.SetPerturbationAlg(RefOrbitCalc::PerturbationAlg::STPeriodicity);
+    const auto fetch = [&](OrbitStorage::Options options) {
+        camera.SetOrbitStorage(options);
+        return OrbitStorage::VisitLayout(options.Method, [&]<PerturbExtras Layout>() {
+            const auto *result =
+                cache.GetAndCreateUsefulPerturbationResults<uint64_t,
+                                                            HDRFloat<double>,
+                                                            double,
+                                                            Layout,
+                                                            RefOrbitCalc::Extras::None>(camera.GetPtz());
+            ASSERT_TRUE(result);
+            ASSERT_TRUE(result->GetOrbitStorage() == OrbitStorage::Normalize(options));
+            ASSERT_TRUE(result->HasExactSource() == OrbitStorage::IsExact(options.Method));
+            return result->GetGenerationNumber();
+        });
+    };
+    std::vector<size_t> generations;
+    for (const auto &entry : OrbitStorage::Methods) {
+        camera.SetCompressionErrorExp(Fractal::CompressionError::Low, 18);
+        const auto first = fetch({entry.Method});
+        ASSERT_TRUE(std::ranges::find(generations, first) == generations.end());
+        generations.push_back(first);
+        const auto differentBlock = fetch({entry.Method, OrbitStorage::Dictionary::Automatic, 32});
+        ASSERT_TRUE((differentBlock != first) == OrbitStorage::IsPacked(entry.Method));
+        const auto differentUpload = fetch({entry.Method, OrbitStorage::Dictionary::Packed, 64});
+        ASSERT_TRUE((differentUpload != first) == OrbitStorage::IsPacked(entry.Method));
+        camera.SetCompressionErrorExp(Fractal::CompressionError::Low, 26);
+        ASSERT_TRUE((fetch({entry.Method}) == first) == OrbitStorage::IsExact(entry.Method));
+    }
+    camera.SetCompressionErrorExp(Fractal::CompressionError::Low, 18);
+    for (size_t i = 0; i < OrbitStorage::Methods.size(); ++i)
+        ASSERT_EQ(fetch({OrbitStorage::Methods[i].Method}), generations[i]);
 }
 
 // Exercise existing Imagina files independently of FractalShark's writer.
@@ -626,9 +662,9 @@ TEST(LosslessOrbit_IntermediateReplay)
 // ConvertToCurrent must encode the final, corrected samples without another
 // rounding step. The plain double destination names a CUDA renderer only to
 // select that layout. Reading and comparing the two streams is CPU-only.
-TEST(LosslessOrbit_ExistingImagina)
+TEST(OrbitStorage_ExistingImagina)
 {
-    RenderTests::ScopedDirectory directory{"LosslessOrbit_ExistingImagina"};
+    RenderTests::ScopedDirectory directory{"OrbitStorage_ExistingImagina"};
     MPIRPrecision precision{256};
     Fractal camera{32, 32, nullptr, false, UINT64_MAX, true, GpuMode::Disabled};
     camera.GetRenderPool()->Drain();
@@ -661,29 +697,29 @@ TEST(LosslessOrbit_ExistingImagina)
             return typed;
         };
 
-        camera.SetLosslessOrbit(false);
+        camera.SetOrbitStorage({});
         // Imagina supplies binary64. CPU binary32 uses the existing import
         // conversion on both sides so only runtime storage differs.
-        const auto *raw = load(Lossless::SingleSource<T> ? ImaginaSettings::ConvertToCurrent
-                                                         : ImaginaSettings::UseSaved);
-        ASSERT_TRUE(!raw->GetLossless() && raw->GetOrbitData() && raw->GetCountOrbitEntries() > 1);
-        camera.SetLosslessOrbit(true);
-        for (auto method :
-             {Lossless::Predictor::Fma, Lossless::Predictor::Fixed, Lossless::Predictor::FmaBitmap}) {
-            camera.SetLosslessOptions({method});
+        const auto *raw = load(OrbitStorage::Blocks::SingleSource<T> ? ImaginaSettings::ConvertToCurrent
+                                                                     : ImaginaSettings::UseSaved);
+        ASSERT_TRUE(!raw->GetBlocks() && raw->GetOrbitData() && raw->GetCountOrbitEntries() > 1);
+        for (auto method : {OrbitStorage::Mode::LosslessFma,
+                            OrbitStorage::Mode::LosslessFixedBitmap,
+                            OrbitStorage::Mode::LosslessFmaBitmap}) {
+            camera.SetOrbitStorage({method});
             const auto *encoded = load(ImaginaSettings::ConvertToCurrent);
-            ASSERT_TRUE(encoded->GetLossless() && !encoded->GetOrbitData());
-            ASSERT_TRUE(encoded->GetLossless()->GetOptions().Method == method);
+            ASSERT_TRUE(encoded->GetBlocks() && !encoded->GetOrbitData());
+            ASSERT_TRUE(encoded->GetBlocks()->GetOptions().Method == method);
             ASSERT_EQ(encoded->GetMaxIterations(), raw->GetMaxIterations());
             ASSERT_EQ(encoded->GetPeriodMaybeZero(), raw->GetPeriodMaybeZero());
             ASSERT_EQ(encoded->GetCountOrbitEntries(), raw->GetCountOrbitEntries());
-            RuntimeDecompressor cursor{*encoded};
+            OrbitStorage::Reader cursor{*encoded};
             for (uint32_t i = 0; i < raw->GetCountOrbitEntries(); ++i) {
                 const auto &entry = raw->GetOrbitData()[i];
                 T x, y;
                 encoded->GetComplex(cursor, i, x, y);
-                ASSERT_TRUE(Lossless::Sample::Capture(x, y) ==
-                            Lossless::Sample::Capture(entry.x, entry.y));
+                ASSERT_TRUE(OrbitStorage::Blocks::Sample::Capture(x, y) ==
+                            OrbitStorage::Blocks::Sample::Capture(entry.x, entry.y));
             }
         }
     };
@@ -694,9 +730,9 @@ TEST(LosslessOrbit_ExistingImagina)
                                                RenderAlgorithmEnum::Cpu32PerturbedBLAV2HDR);
 }
 
-TEST(LosslessOrbit_NativeHierarchyAndImagina)
+TEST(OrbitStorage_NativeHierarchyAndImagina)
 {
-    RenderTests::ScopedDirectory directory{"LosslessOrbit_NativeHierarchyAndImagina"};
+    RenderTests::ScopedDirectory directory{"OrbitStorage_NativeHierarchyAndImagina"};
     MPIRPrecision precision{256};
     Fractal camera{64, 48, nullptr, false, UINT64_MAX, true, GpuMode::Disabled};
     camera.GetRenderPool()->Drain();
@@ -705,7 +741,7 @@ TEST(LosslessOrbit_NativeHierarchyAndImagina)
     camera.SetNumIterations<uint32_t>(18000);
     ASSERT_TRUE(camera.SetRenderAlgorithm(
         GetRenderAlgorithmTupleEntry(RenderAlgorithmEnum::Cpu64PerturbedBLAV2HDR)));
-    camera.SetLosslessOrbit(true);
+    camera.SetOrbitStorage({OrbitStorage::Mode::LosslessFma});
     auto &parameters = camera.GetLAParameters();
     const auto v3 = LAv3::ConstructionParameters(parameters);
     const auto &box = camera.GetPtz();
@@ -724,22 +760,22 @@ TEST(LosslessOrbit_NativeHierarchyAndImagina)
                                                   RefOrbitCalc::Extras::IncludeLAv2>();
     };
     const auto samples = [](const auto &result) {
-        std::vector<Lossless::Sample> values;
-        RuntimeDecompressor reader{result};
+        std::vector<OrbitStorage::Blocks::Sample> values;
+        OrbitStorage::Reader reader{result};
         for (uint32_t i = 0; i < result.GetCountOrbitEntries(); ++i) {
             HDRFloat<double> x, y;
             result.GetComplex(reader, i, x, y);
-            values.push_back(Lossless::Sample::Capture(x, y));
+            values.push_back(OrbitStorage::Blocks::Sample::Capture(x, y));
         }
         return values;
     };
-    std::vector<Lossless::Sample> expected;
+    std::vector<OrbitStorage::Blocks::Sample> expected;
     {
         RefOrbitCalc writer{camera, UINT64_MAX};
         writer.SetOptions(AddPointOptions::EnableWithSave);
         writer.SetPerturbationAlg(RefOrbitCalc::PerturbationAlg::STPeriodicity);
         const auto *source = fetch(writer);
-        ASSERT_TRUE(source && source->GetLossless() && source->GetLaReference()->ValidateTables());
+        ASSERT_TRUE(source && source->GetBlocks() && source->GetLaReference()->ValidateTables());
         expected = samples(*source);
         const auto generation = source->GetUploadGeneration();
         const auto rows = source->GetLaReference()->GetLAs().GetSize();
@@ -750,7 +786,7 @@ TEST(LosslessOrbit_NativeHierarchyAndImagina)
         writer.SaveOrbit(CompressToDisk::MaxCompressionImagina, L"exact.im");
         parameters.SetGrouping(LAParameters::Grouping::Compact);
         ASSERT_TRUE(v3 != LAv3::ConstructionParameters(parameters));
-        ASSERT_EQ(LAv3::ConstructionParameters(parameters).PeriodDivisor(false), 8);
+        ASSERT_EQ(LAv3::ConstructionParameters(parameters).PeriodDivisor(), 8);
         ASSERT_TRUE(lookup(writer) == nullptr);
         ASSERT_TRUE(fetch(writer) == source);
         ASSERT_TRUE(source->GetUploadGeneration() != generation);
@@ -762,27 +798,28 @@ TEST(LosslessOrbit_NativeHierarchyAndImagina)
         RefOrbitCalc reader{camera, UINT64_MAX};
         reader.SetPerturbationAlg(RefOrbitCalc::PerturbationAlg::STPeriodicity);
         reader.LoadAllOrbits();
-        for (auto grouping : {LAParameters::Grouping::Compact, LAParameters::Grouping::Default}) {
+        for (auto grouping : {LAParameters::Grouping::Compact, LAParameters::Grouping::Fine}) {
             parameters.SetGrouping(grouping);
             const auto *loaded = lookup(reader);
             ASSERT_TRUE(loaded);
-            ASSERT_TRUE(loaded->GetLossless());
+            ASSERT_TRUE(loaded->GetBlocks());
             ASSERT_TRUE(loaded->GetLaReference() && loaded->GetLaReference()->ValidateTables());
             ASSERT_TRUE(samples(*loaded) == expected);
         }
-        camera.SetLosslessOrbit(false);
+        camera.SetOrbitStorage({});
         ASSERT_TRUE(!lookup(reader));
         const auto *raw = fetch(reader);
-        ASSERT_TRUE(raw && !raw->GetLossless() && samples(*raw) == expected);
+        ASSERT_TRUE(raw && !raw->GetBlocks() && samples(*raw) == expected);
         reader.SaveOrbit(CompressToDisk::MaxCompressionImagina, L"raw.im");
     }
 
     // Compare the actual corrected interchange samples. Imagina max is
     // independently lossy, so the pre-export reference is not the oracle.
     camera.SetIterType(IterTypeEnum::Bits64);
-    std::vector<Lossless::Sample> imported;
+    std::vector<OrbitStorage::Blocks::Sample> imported;
     for (bool encoded : {false, true}) {
-        camera.SetLosslessOrbit(encoded);
+        camera.SetOrbitStorage(
+            {encoded ? OrbitStorage::Mode::LosslessFma : OrbitStorage::Mode::Uncompressed});
         RefOrbitCalc reader{camera, UINT64_MAX};
         const auto *base = reader.LoadOrbit(ImaginaSettings::ConvertToCurrent,
                                             CompressToDisk::MaxCompressionImagina,
@@ -792,7 +829,7 @@ TEST(LosslessOrbit_NativeHierarchyAndImagina)
         ASSERT_TRUE(base);
         const auto *loaded = reader.GetLast<uint64_t, HDRFloat<double>, PerturbExtras::Disable>();
         ASSERT_TRUE(base == loaded);
-        ASSERT_TRUE((loaded->GetLossless() != nullptr) == encoded);
+        ASSERT_TRUE((loaded->GetBlocks() != nullptr) == encoded);
         if (!encoded)
             imported = samples(*loaded);
         else
@@ -830,15 +867,15 @@ WriteInterchange(const std::filesystem::path &path, const std::vector<char> &dat
 }
 
 template <class Result>
-std::vector<Lossless::Sample>
+std::vector<OrbitStorage::Blocks::Sample>
 PublishedWords(const Result &result)
 {
-    std::vector<Lossless::Sample> expected;
-    RuntimeDecompressor cursor{result};
+    std::vector<OrbitStorage::Blocks::Sample> expected;
+    OrbitStorage::Reader cursor{result};
     for (size_t i = 0; i < result.GetCountOrbitEntries(); ++i) {
         typename Result::Type x{}, y{};
         result.GetComplex(cursor, i, x, y);
-        expected.push_back(Lossless::Sample::Capture(x, y));
+        expected.push_back(OrbitStorage::Blocks::Sample::Capture(x, y));
     }
     return expected;
 }
@@ -856,14 +893,15 @@ TEST(ExactImagina_PrecisionStorageAndStandardPreview)
     camera.View(25, false);
     ASSERT_TRUE(camera.SetRenderAlgorithm(
         GetRenderAlgorithmTupleEntry(RenderAlgorithmEnum::Cpu64PerturbedBLAV2HDR)));
-    const auto check = [&]<class I, class T>(bool packed, Lossless::Predictor method) {
-        using Mantissa = std::conditional_t<Lossless::SingleSource<T>, float, double>;
+    const auto check = [&]<class I, class T>(bool packed, OrbitStorage::Mode method) {
+        using Mantissa = std::conditional_t<OrbitStorage::Blocks::SingleSource<T>, float, double>;
         constexpr auto width = sizeof(I) == 8 ? IterTypeEnum::Bits64 : IterTypeEnum::Bits32;
         constexpr auto extras = PerturbExtras::Disable;
         camera.SetIterType(width);
         camera.SetNumIterations<I>(2048);
-        camera.SetLosslessOrbit(packed);
-        camera.SetLosslessOptions({method, Lossless::Dictionary::Packed, 64});
+        camera.SetOrbitStorage(packed
+                                   ? OrbitStorage::Options{method, OrbitStorage::Dictionary::Packed, 64}
+                                   : OrbitStorage::Options{});
         RefOrbitCalc cache{camera, UINT64_MAX};
         cache.SetOptions(AddPointOptions::DontSave);
         cache.SetPerturbationAlg(RefOrbitCalc::PerturbationAlg::STPeriodicity);
@@ -877,7 +915,7 @@ TEST(ExactImagina_PrecisionStorageAndStandardPreview)
         };
         const auto *source = fetch();
         ASSERT_TRUE(source && source->HasExactSource() && source->GetCountOrbitEntries() > 128);
-        ASSERT_TRUE((source->GetLossless() != nullptr) == packed);
+        ASSERT_TRUE((source->GetBlocks() != nullptr) == packed);
         const auto expected = PublishedWords(*source);
         const auto referenceLimit = source->GetMaxIterations();
         const auto period = source->GetPeriodMaybeZero();
@@ -885,8 +923,9 @@ TEST(ExactImagina_PrecisionStorageAndStandardPreview)
         const auto y = source->GetHiY();
         cache.SaveOrbit(CompressToDisk::MaxCompressionImagina, L"ordinary.im");
         const auto legacy = ReadInterchange("ordinary.im");
-        ASSERT_EQ(InterchangeWord(legacy, 0),
-                  Lossless::SingleSource<T> ? Imagina::SharksMagicNumber : Imagina::IMMagicNumber);
+        ASSERT_EQ(
+            InterchangeWord(legacy, 0),
+            OrbitStorage::Blocks::SingleSource<T> ? Imagina::SharksMagicNumber : Imagina::IMMagicNumber);
         ASSERT_EQ(InterchangeWord(legacy, 8), 0u);
         cache.SaveOrbit(CompressToDisk::ExactImagina, L"saved.im");
         const auto data = ReadInterchange("saved.im");
@@ -907,7 +946,7 @@ TEST(ExactImagina_PrecisionStorageAndStandardPreview)
             data.begin() + padding, data.begin() + atStart, [](char byte) { return byte == 0; }));
         // The binary64 preview and ordinary writer must produce identical
         // counted arrays. Skip native Imagina structs with ABI padding.
-        if constexpr (!Lossless::SingleSource<T>) {
+        if constexpr (!OrbitStorage::Blocks::SingleSource<T>) {
             constexpr size_t prefix = sizeof(Imagina::ReferenceHeader) +
                                       sizeof(Imagina::ReferenceTrivialContent) +
                                       sizeof(Imagina::LAReferenceTrivialContent);
@@ -925,12 +964,14 @@ TEST(ExactImagina_PrecisionStorageAndStandardPreview)
         // Keep the original entry in the cache and demand the just-loaded
         // generation. A cache hit on the original would be a vacuous test.
         for (unsigned target = 0; target < 3; ++target) {
-            camera.SetLosslessOrbit(target != 0);
-            const auto requested = target == 2 ? Lossless::Predictor::FmaBitmap
+            const auto requested = target == 2 ? OrbitStorage::Mode::LosslessFmaBitmap
                                    : packed    ? method
-                                               : Lossless::Predictor::Fixed;
-            camera.SetLosslessOptions(
-                {requested, Lossless::Dictionary::Automatic, target == 2 ? 32u : 64u});
+                                               : OrbitStorage::Mode::LosslessFixedBitmap;
+            camera.SetOrbitStorage(target == 0
+                                       ? OrbitStorage::Options{}
+                                       : OrbitStorage::Options{requested,
+                                                               OrbitStorage::Dictionary::Automatic,
+                                                               target == 2 ? 32u : 64u});
             RecommendedSettings recommendation;
             const auto *base = cache.LoadOrbit(ImaginaSettings::UseSaved,
                                                CompressToDisk::MaxCompressionImagina,
@@ -947,10 +988,10 @@ TEST(ExactImagina_PrecisionStorageAndStandardPreview)
             ASSERT_EQ(loaded->GetMaxIterations(), referenceLimit);
             ASSERT_EQ(loaded->GetPeriodMaybeZero(), period);
             ASSERT_TRUE(PublishedWords(*loaded) == expected);
-            ASSERT_TRUE((loaded->GetLossless() != nullptr) == (target != 0));
+            ASSERT_TRUE((loaded->GetBlocks() != nullptr) == (target != 0));
             ASSERT_TRUE((loaded->GetOrbitData() != nullptr) == (target == 0));
             if (target)
-                ASSERT_TRUE(loaded->GetLossless()->GetOptions() == camera.GetLosslessOptions());
+                ASSERT_TRUE(loaded->GetBlocks()->GetOptions() == camera.GetOrbitStorage());
             ASSERT_TRUE(fetch() == loaded);
         }
 
@@ -967,17 +1008,17 @@ TEST(ExactImagina_PrecisionStorageAndStandardPreview)
                                            nullptr);
         using Preview = typename PerturbationResults<I, T, extras>::PreviewType;
         const auto *approximation = cache.GetLast<uint32_t, Preview, extras>();
-        ASSERT_TRUE(base && base == approximation && approximation->GetLossless());
+        ASSERT_TRUE(base && base == approximation && approximation->GetBlocks());
         ASSERT_EQ(approximation->GetCountOrbitEntries(), expected.size());
         ASSERT_FALSE(approximation->HasExactSource());
         ASSERT_THROWS(cache.SaveOrbit(CompressToDisk::ExactImagina, L"saved.im"),
                       FractalSharkSeriousException);
         ASSERT_TRUE(ReadInterchange("saved.im") == data);
     };
-    check.template operator()<uint32_t, float>(false, Lossless::Predictor::Fixed);
-    check.template operator()<uint64_t, HDRFloat<float>>(true, Lossless::Predictor::Fma);
-    check.template operator()<uint32_t, double>(true, Lossless::Predictor::FmaBitmap);
-    check.template operator()<uint64_t, HDRFloat<double>>(true, Lossless::Predictor::Fixed);
+    check.template operator()<uint32_t, float>(false, OrbitStorage::Mode::LosslessFixedBitmap);
+    check.template operator()<uint64_t, HDRFloat<float>>(true, OrbitStorage::Mode::LosslessFma);
+    check.template operator()<uint32_t, double>(true, OrbitStorage::Mode::LosslessFmaBitmap);
+    check.template operator()<uint64_t, HDRFloat<double>>(true, OrbitStorage::Mode::LosslessFixedBitmap);
 }
 
 TEST(ExactImagina_DamagePreservesViewAndReference)
@@ -992,7 +1033,11 @@ TEST(ExactImagina_DamagePreservesViewAndReference)
     camera.SetNumIterations<uint32_t>(2048);
     ASSERT_TRUE(camera.SetRenderAlgorithm(
         GetRenderAlgorithmTupleEntry(RenderAlgorithmEnum::Cpu64PerturbedBLAV2HDR)));
-    camera.SetLosslessOrbit(true);
+    // The method and block size must come from the file when the interactive
+    // storage is RC at load time. A fixed FMA default would fail this check.
+    const OrbitStorage::Options saved{
+        OrbitStorage::Mode::LosslessFmaBitmap, OrbitStorage::Dictionary::Automatic, 32};
+    camera.SetOrbitStorage(saved);
     camera.SetPerturbationAlg(RefOrbitCalc::PerturbationAlg::STPeriodicity);
     ASSERT_THROWS(camera.SaveRefOrbit(CompressToDisk::ExactImagina, L"missing.im"),
                   FractalSharkSeriousException);
@@ -1061,7 +1106,8 @@ TEST(ExactImagina_DamagePreservesViewAndReference)
     // before the GUI requests a frame. An immediate second export exercises
     // that lifetime and the CPU-only renderer resolution.
     ASSERT_TRUE(camera.SetRenderAlgorithm(
-        GetRenderAlgorithmTupleEntry(RenderAlgorithmEnum::Cpu32PerturbedRCBLAV2HDR)));
+        GetRenderAlgorithmTupleEntry(RenderAlgorithmEnum::Cpu32PerturbedBLAV2HDR)));
+    camera.SetOrbitStorage({OrbitStorage::Mode::LossyRC});
     camera.SetIterType(IterTypeEnum::Bits64);
     camera.LoadRefOrbit(
         nullptr, CompressToDisk::MaxCompressionImagina, ImaginaSettings::UseSaved, L"good.im");
@@ -1069,7 +1115,8 @@ TEST(ExactImagina_DamagePreservesViewAndReference)
     ASSERT_TRUE(camera.GetRenderAlgorithm().Algorithm == RenderAlgorithmEnum::Cpu64PerturbedBLAV2HDR);
     RefOrbitDetails imported{};
     camera.GetSomeDetails(imported);
-    ASSERT_TRUE(imported.Imported && imported.LosslessOrbit);
+    ASSERT_TRUE(imported.Imported && imported.Storage == saved.Method);
+    ASSERT_TRUE(camera.GetOrbitStorage() == saved);
     camera.SaveRefOrbit(CompressToDisk::ExactImagina, L"again.im");
     // Matching storage and settings must reproduce even the preview's
     // padding, the file offsets and the checksum.
@@ -1113,12 +1160,12 @@ TEST(ExactImagina_PairedSourceAndCurrentRenderer)
                                L"paired.im",
                                &recommendation);
     };
-    camera.SetLosslessOrbit(true);
-    const auto *base = load(ImaginaSettings::UseSaved, RenderAlgorithmEnum::Cpu32PerturbedRCBLAV2HDR);
+    camera.SetOrbitStorage({OrbitStorage::Mode::LosslessFma});
+    const auto *base = load(ImaginaSettings::UseSaved, RenderAlgorithmEnum::Cpu32PerturbedBLAV2HDR);
     ASSERT_TRUE(recommendation.GetRenderAlgorithm().Algorithm ==
                 RenderAlgorithmEnum::GpuHDRx2x32PerturbedLAv3);
     const auto *restored = cache.GetLast<uint32_t, Source, raw>();
-    ASSERT_TRUE(base && base == restored && restored->GetLossless());
+    ASSERT_TRUE(base && base == restored && restored->GetBlocks());
     ASSERT_TRUE(PublishedWords(*restored) == expected);
 
     // Convert the exact input into binary32, changing the counter width at
@@ -1127,23 +1174,26 @@ TEST(ExactImagina_PairedSourceAndCurrentRenderer)
     const auto *narrowed =
         load(ImaginaSettings::ConvertToCurrent, RenderAlgorithmEnum::Cpu32PerturbedBLAV2HDR);
     const auto *single = cache.GetLast<uint64_t, HDRFloat<float>, raw>();
-    ASSERT_TRUE(narrowed && narrowed == single && single->GetLossless() && !single->HasExactSource());
+    ASSERT_TRUE(narrowed && narrowed == single && single->GetBlocks() && !single->HasExactSource());
     const auto values = PublishedWords(*single);
     ASSERT_EQ(values.size(), expected.size());
     for (size_t i = 0; i < values.size(); ++i) {
         ASSERT_EQ(values[i].Ex, expected[i].Ex);
         ASSERT_EQ(values[i].Ey, expected[i].Ey);
-        ASSERT_EQ(Lossless::Bits(values[i].X),
-                  Lossless::Bits(Lossless::ExpandSingle(static_cast<float>(expected[i].X))));
-        ASSERT_EQ(Lossless::Bits(values[i].Y),
-                  Lossless::Bits(Lossless::ExpandSingle(static_cast<float>(expected[i].Y))));
+        ASSERT_EQ(OrbitStorage::Blocks::Bits(values[i].X),
+                  OrbitStorage::Blocks::Bits(
+                      OrbitStorage::Blocks::ExpandSingle(static_cast<float>(expected[i].X))));
+        ASSERT_EQ(OrbitStorage::Blocks::Bits(values[i].Y),
+                  OrbitStorage::Blocks::Bits(
+                      OrbitStorage::Blocks::ExpandSingle(static_cast<float>(expected[i].Y))));
     }
 
     // An RC request receives the existing forward compressor's waypoints.
     // Reading the Imagina approximation first would change those words.
     camera.SetIterType(IterTypeEnum::Bits32);
     ASSERT_TRUE(camera.SetRenderAlgorithm(
-        GetRenderAlgorithmTupleEntry(RenderAlgorithmEnum::Cpu64PerturbedRCBLAV2HDR)));
+        GetRenderAlgorithmTupleEntry(RenderAlgorithmEnum::Cpu64PerturbedBLAV2HDR)));
+    camera.SetOrbitStorage({OrbitStorage::Mode::LossyRC});
     const auto *lossy = load(ImaginaSettings::ConvertToCurrent, camera.GetRenderAlgorithm().Algorithm);
     const auto *waypoints = cache.GetLast<uint32_t, Source, rc>();
     ASSERT_TRUE(lossy && lossy == waypoints && !waypoints->HasExactSource());
@@ -1156,7 +1206,8 @@ TEST(ExactImagina_PairedSourceAndCurrentRenderer)
         const auto &a = ordinary->GetOrbitData()[i];
         const auto &b = waypoints->GetOrbitData()[i];
         ASSERT_TRUE(a.u.f.CompressionIndex == b.u.f.CompressionIndex);
-        ASSERT_TRUE(Lossless::Sample::Capture(a.x, a.y) == Lossless::Sample::Capture(b.x, b.y));
+        ASSERT_TRUE(OrbitStorage::Blocks::Sample::Capture(a.x, a.y) ==
+                    OrbitStorage::Blocks::Sample::Capture(b.x, b.y));
     }
     ASSERT_THROWS(cache.SaveOrbit(CompressToDisk::ExactImagina, L"rc-exact.im"),
                   FractalSharkSeriousException);
@@ -1175,12 +1226,10 @@ TEST(LosslessRows_StepSizeBothRenderers)
     camera.SetIterType(IterTypeEnum::Bits32);
     camera.SetNumIterations<uint32_t>(18000);
     auto &parameters = camera.GetLAParameters();
-    const auto check = [&]<RefOrbitCalc::Extras Mode, PerturbExtras Extras>(bool packed) {
-        constexpr bool rc = Extras == PerturbExtras::SimpleCompression;
-        ASSERT_TRUE(camera.SetRenderAlgorithm(
-            GetRenderAlgorithmTupleEntry(rc ? RenderAlgorithmEnum::Cpu64PerturbedRCBLAV2HDR
-                                            : RenderAlgorithmEnum::Cpu64PerturbedBLAV2HDR)));
-        camera.SetLosslessOrbit(packed);
+    ASSERT_TRUE(camera.SetRenderAlgorithm(
+        GetRenderAlgorithmTupleEntry(RenderAlgorithmEnum::Cpu64PerturbedBLAV2HDR)));
+    const auto check = [&]<RefOrbitCalc::Extras Mode, PerturbExtras Extras>(OrbitStorage::Mode method) {
+        camera.SetOrbitStorage({method});
         RefOrbitCalc cache{camera, UINT64_MAX};
         cache.SetOptions(AddPointOptions::DontSave);
         cache.SetPerturbationAlg(RefOrbitCalc::PerturbationAlg::STPeriodicity);
@@ -1197,7 +1246,8 @@ TEST(LosslessRows_StepSizeBothRenderers)
         const auto *result = fetch();
         ASSERT_TRUE(result && result->GetLaReference() && result->GetLaReference()->ValidateTables());
         const auto generation = result->GetUploadGeneration();
-        parameters.SetGrouping(rc ? LAParameters::Grouping::Compact : LAParameters::Grouping::Fine);
+        ASSERT_TRUE(result->GetOrbitStorage().Method == method);
+        parameters.SetGrouping(LAParameters::Grouping::Fine);
         ASSERT_TRUE(lookup() == result && fetch() == result);
         ASSERT_EQ(result->GetUploadGeneration(), generation);
         for (auto grouping : {LAParameters::Grouping::Medium,
@@ -1224,12 +1274,12 @@ TEST(LosslessRows_StepSizeBothRenderers)
     };
     constexpr auto v2 = RefOrbitCalc::Extras::IncludeLAv2;
     constexpr auto v3 = RefOrbitCalc::Extras::IncludeLAv3;
-    for (const auto packed : {false, true}) {
-        check.template operator()<v2, PerturbExtras::Disable>(packed);
-        check.template operator()<v3, PerturbExtras::Disable>(packed);
+    for (const auto &entry : OrbitStorage::Methods) {
+        OrbitStorage::VisitLayout(entry.Method, [&]<PerturbExtras Extras>() {
+            check.template operator()<v2, Extras>(entry.Method);
+            check.template operator()<v3, Extras>(entry.Method);
+        });
     }
-    check.template operator()<v2, PerturbExtras::SimpleCompression>(false);
-    check.template operator()<v3, PerturbExtras::SimpleCompression>(false);
 }
 
 } // namespace FractalShark::Tests

@@ -5,6 +5,7 @@
 #include "FractalViewPresets.h"
 #include "MenuState.h"
 #include "MenuTree.h"
+#include "OrbitStorageCommands.h"
 #include "RenderAlgorithm.h"
 #include "ScopedMpir.h"
 
@@ -75,17 +76,16 @@ TEST(MenuPolicy_CatalogCoverage)
         if (!fixed.contains(entry.id))
             shortcuts.insert(entry.id);
     }
-    ASSERT_EQ(fixed.size(), size_t{245});
+    ASSERT_EQ(fixed.size(), size_t{219});
     ASSERT_TRUE(fixed.contains(FractalCommand::SaveRefOrbitImagExact));
     ASSERT_TRUE(EffectOf(FractalCommand::SaveRefOrbitImagExact) == CommandEffect::Plain);
     // A shortcut entry alone does not make a choice available in the
-    // shared Windows/Linux menu. All six storage choices are deferred.
-    for (auto choice : {FractalCommand::OrbitRaw,
-                        FractalCommand::OrbitLossless,
-                        FractalCommand::OrbitLosslessBitmap,
-                        FractalCommand::OrbitLosslessFixed,
-                        FractalCommand::LaDense,
-                        FractalCommand::LaDeduplicated}) {
+    // shared Windows/Linux menu. All five alternatives use the same effect.
+    for (const auto &entry : OrbitStorage::Commands) {
+        ASSERT_TRUE(fixed.contains(entry.Id));
+        ASSERT_TRUE(EffectOf(entry.Id) == CommandEffect::Deferred);
+    }
+    for (auto choice : {FractalCommand::LaDense, FractalCommand::LaDeduplicated}) {
         ASSERT_TRUE(fixed.contains(choice));
         ASSERT_TRUE(EffectOf(choice) == CommandEffect::Deferred);
     }
@@ -234,8 +234,7 @@ TEST(MenuState_ZoomMovieExportIsAvailableInSharedMenu)
 TEST(MenuState_LAv3AlgorithmCommands)
 {
 #include "MenuTreeDef.h"
-    size_t plain = 0;
-    size_t compressed = 0;
+    size_t renderers = 0;
     for (const auto &algorithm : RenderAlgorithms) {
         if (!IsLAv3(algorithm.Algorithm)) {
             continue;
@@ -247,14 +246,10 @@ TEST(MenuState_LAv3AlgorithmCommands)
         ASSERT_TRUE(node != nullptr);
         ASSERT_TRUE(node->radioGroup == FractalShark::RadioGroup::RenderAlgorithm);
         ASSERT_TRUE(node->enableRule == FractalShark::Rule::EnableIfGpuActive);
-        if (algorithm.RequiresCompression) {
-            ++compressed;
-        } else {
-            ++plain;
-        }
+        ASSERT_TRUE(SupportsOrbitStorage(algorithm.Algorithm));
+        ++renderers;
     }
-    ASSERT_EQ(plain, size_t{6});
-    ASSERT_EQ(compressed, size_t{6});
+    ASSERT_EQ(renderers, size_t{6});
 }
 
 TEST(MenuState_RepaintingReflectsFractalState)
@@ -364,7 +359,11 @@ TEST(MenuState_SharedRadioGroupsAndFileCommands)
     for (size_t i = 1; i < root.size(); ++i) {
         if (root[i].text != L"LA Parameters")
             continue;
-        ASSERT_TRUE(root[i - 1].text == L"Choose Render Algorithm");
+        ASSERT_TRUE(i >= 2 && root[i - 2].text == L"Choose Render Algorithm");
+        ASSERT_TRUE(root[i - 1].text == L"Orbit storage");
+        ASSERT_EQ(root[i - 1].kids.size(), OrbitStorage::Methods.size());
+        for (const auto &entry : OrbitStorage::Commands)
+            ASSERT_TRUE(FindMenuNode(root[i - 1].kids, IdmFromCommand(entry.Id)));
         ASSERT_TRUE(FindMenuNode(root[i].kids, IdmFromCommand(FractalCommand::LaCompact)));
         ASSERT_TRUE(FindMenuNode(root[i].kids, IdmFromCommand(FractalCommand::LaDeduplicated)));
         found = true;
@@ -377,7 +376,7 @@ TEST(MenuState_SharedRadioGroupsAndFileCommands)
     ASSERT_TRUE(saved + 1 == current);
 }
 
-TEST(MenuState_ExactStorageAndIndependentLAControls)
+TEST(MenuState_OrbitStorageAndIndependentLAControls)
 {
     Fractal fractal{32, 32, nullptr, false, UINT64_MAX, true, GpuMode::Disabled};
     FractalShark::MenuState state{fractal};
@@ -386,30 +385,45 @@ TEST(MenuState_ExactStorageAndIndependentLAControls)
         ASSERT_TRUE(EffectOf(command) == CommandEffect::Deferred);
     };
     selected(RadioGroup::LaStorage, FractalCommand::LaDense);
-    selected(RadioGroup::OrbitStorage, FractalCommand::OrbitRaw);
-    selected(RadioGroup::LaGrouping, FractalCommand::LaDefault);
+    selected(RadioGroup::OrbitStorage, FractalCommand::OrbitUncompressed);
+    selected(RadioGroup::LaGrouping, FractalCommand::LaFine);
     selected(RadioGroup::LaAcceptance, FractalCommand::LaStandard);
-    fractal.SetLosslessOrbit(true);
     ASSERT_TRUE(fractal.SetRenderAlgorithm(
         GetRenderAlgorithmTupleEntry(RenderAlgorithmEnum::Cpu64PerturbedBLAV2HDR)));
-    ASSERT_TRUE(fractal.UsesLosslessOrbit());
+    for (const auto &entry : OrbitStorage::Commands) {
+        ASSERT_TRUE(state.CommandEnabled(IdmFromCommand(entry.Id)));
+        ASSERT_TRUE(OrbitStorage::FromCommand(entry.Id) == entry.Method);
+        fractal.SetOrbitStorage({entry.Method});
+        selected(RadioGroup::OrbitStorage, entry.Id);
+        selected(RadioGroup::LaGrouping, FractalCommand::LaFine);
+        selected(RadioGroup::LaStorage, FractalCommand::LaDense);
+    }
     fractal.GetLAParameters().SetGrouping(LAParameters::Grouping::Compact);
     fractal.GetLAParameters().SetAcceptance(LAParameters::Acceptance::Relaxed);
-    selected(RadioGroup::OrbitStorage, FractalCommand::OrbitLossless);
+    fractal.GetLAParameters().SetStorage(LAParameters::Storage::Deduplicated);
+    fractal.SetOrbitStorage({OrbitStorage::Mode::LossyRC});
+    selected(RadioGroup::OrbitStorage, FractalCommand::OrbitLossyRC);
     selected(RadioGroup::LaGrouping, FractalCommand::LaCompact);
     selected(RadioGroup::LaAcceptance, FractalCommand::LaRelaxed);
-    fractal.GetLAParameters().SetStorage(LAParameters::Storage::Deduplicated);
-    fractal.SetLosslessOptions({Lossless::Predictor::FmaBitmap});
-    selected(RadioGroup::OrbitStorage, FractalCommand::OrbitLosslessBitmap);
     selected(RadioGroup::LaStorage, FractalCommand::LaDeduplicated);
-    fractal.SetLosslessOptions({Lossless::Predictor::Fixed});
-    selected(RadioGroup::OrbitStorage, FractalCommand::OrbitLosslessFixed);
-    ASSERT_TRUE(fractal.UsesLosslessOrbit());
-    ASSERT_TRUE(fractal.SetRenderAlgorithm(
-        GetRenderAlgorithmTupleEntry(RenderAlgorithmEnum::Cpu64PerturbedRCBLAV2HDR)));
-    ASSERT_FALSE(fractal.UsesLosslessOrbit());
-    selected(RadioGroup::LaStorage, FractalCommand::LaDeduplicated);
-    selected(RadioGroup::OrbitStorage, FractalCommand::OrbitLosslessFixed);
+
+    ASSERT_TRUE(fractal.SetRenderAlgorithm(GetRenderAlgorithmTupleEntry(RenderAlgorithmEnum::Cpu64)));
+    for (const auto &entry : OrbitStorage::Commands) {
+        ASSERT_EQ(state.CommandEnabled(IdmFromCommand(entry.Id)),
+                  entry.Method == OrbitStorage::Mode::Uncompressed);
+        fractal.SetOrbitStorage({entry.Method});
+        selected(RadioGroup::OrbitStorage, FractalCommand::OrbitUncompressed);
+    }
+    // Auto resolves with each viewport mutation, including navigating back.
+    ASSERT_TRUE(fractal.SetRenderAlgorithm(GetRenderAlgorithmTupleEntry(RenderAlgorithmEnum::AUTO)));
+    fractal.View(5, false);
+    ASSERT_TRUE(SupportsOrbitStorage(fractal.GetRenderAlgorithm().Algorithm));
+    fractal.SetOrbitStorage({OrbitStorage::Mode::LosslessFixedBitmap});
+    selected(RadioGroup::OrbitStorage, FractalCommand::OrbitLosslessFixedBitmap);
+    fractal.View(0, false);
+    selected(RadioGroup::OrbitStorage, FractalCommand::OrbitUncompressed);
+    fractal.View(5, false);
+    selected(RadioGroup::OrbitStorage, FractalCommand::OrbitUncompressed);
     fractal.GetLAParameters().AdjustLAThresholdCScaleExponent(-1);
     ASSERT_EQ(state.GetRadioSelection(RadioGroup::LaAcceptance), 0u);
 }

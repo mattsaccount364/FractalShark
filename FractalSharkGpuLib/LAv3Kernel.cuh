@@ -6,10 +6,8 @@ namespace FractalShark::LAv3 {
 // The paired renderer uses raw five-word checkpoints for AT cycles
 // and the separate paired scalar guard. No per-pixel policy switch.
 template <>
-struct RenderPolicyFor<uint32_t,
-                       HDRFloat<CudaDblflt<MattDblflt>>,
-                       CudaDblflt<MattDblflt>,
-                       PerturbExtras::Disable> : WithPairScreen<ClassicPolicy> {
+struct RenderPolicyFor<uint32_t, HDRFloat<CudaDblflt<MattDblflt>>, CudaDblflt<MattDblflt>>
+    : WithPairScreen<ClassicPolicy> {
     using TransformObserver = AtCycle<uint32_t, HDRFloatComplex<CudaDblflt<MattDblflt>>>;
 };
 } // namespace FractalShark::LAv3

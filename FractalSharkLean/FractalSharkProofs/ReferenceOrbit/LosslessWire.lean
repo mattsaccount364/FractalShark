@@ -63,10 +63,8 @@ def Wire.corrections (s : Wire) (w first stop n : Nat) : Except String (Stream w
   let mut literals := 0
   for j in [:n] do
     if s.method.masked && !flags.getD j false then continue
-    let mut wide := s.method == .wide
-    if !wide then
-      wide := (← s.byte cursor) == widen
-      cursor := cursor + 1
+    let wide := (← s.byte cursor) == widen
+    cursor := cursor + 1
     if wide then
       let x ← s.byte cursor
       let y ← s.byte (cursor+1)

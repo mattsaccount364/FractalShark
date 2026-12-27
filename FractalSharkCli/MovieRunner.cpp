@@ -86,6 +86,9 @@ public:
             PointZoomBBConverter view(
                 std::move(x), std::move(y), std::move(zoom), PointZoomBBConverter::TestMode::Disabled);
             fractal.SetOfflineView(view);
+            // A frame can be visited during anchor selection, out of order
+            // or after resume. Resolve the job request afresh at each zoom.
+            fractal.SetOrbitStorage({m_Target.Storage});
             fractal.SetNumIterations<uint64_t>(IterationsAt(index));
         };
         if (m_Path) {
@@ -106,7 +109,7 @@ RenderAlgorithmEnum
 MovieReferenceType(const RenderAlgorithm &algorithm)
 {
     // Auto's perturbation-only and full LA float modes consume the same
-    // uncompressed float reference. Prepare it at the deepest of both ranges.
+    // float reference in the job storage. Prepare it at the deepest of both ranges.
     if (algorithm == RenderAlgorithmEnum::Gpu1x32PerturbedLAv2PO) {
         return RenderAlgorithmEnum::Gpu1x32PerturbedLAv3;
     }
@@ -267,6 +270,10 @@ RunMovieJob(MovieJob &job,
     if (!fractal.SetRenderAlgorithm(target.Algorithm)) {
         throw FractalSharkSeriousException("Movie render algorithm is unavailable");
     }
+    auto &parameters = fractal.GetLAParameters();
+    parameters.SetGrouping(target.LAGrouping.value_or(LAParameters::Grouping::Fine));
+    parameters.SetStorage(target.LAStorage.value_or(LAParameters::Storage::Dense));
+    parameters.SetAcceptance(target.LAAcceptance.value_or(LAParameters::Acceptance::Standard));
     ApplyMoviePalette(fractal.GetPalette(), job.Config());
     fractal.ResetDimensions(static_cast<size_t>(target.Width),
                             static_cast<size_t>(target.Height),

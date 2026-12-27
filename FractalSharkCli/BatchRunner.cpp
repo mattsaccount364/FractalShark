@@ -22,7 +22,7 @@ ResetBatchRenderSettings(Fractal &fractal)
     fractal.DefaultCompressionErrorExp(Fractal::CompressionError::Low);
     fractal.DefaultCompressionErrorExp(Fractal::CompressionError::Intermediate);
     fractal.GetLAParameters() = LAParameters{};
-    fractal.SetLosslessOrbit(false);
+    fractal.SetOrbitStorage({});
     fractal.SetPerturbationAlg(RefOrbitCalc::PerturbationAlg::Auto);
     if (fractal.GetPaletteType() != FractalPaletteType::Default) {
         fractal.UsePaletteType(FractalPaletteType::Default);

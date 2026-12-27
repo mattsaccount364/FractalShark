@@ -71,10 +71,11 @@ requirements.
   \item \code{IterType} is the iteration index type (\code{uint32\_t} or \code{uint64\_t}).
   \item \code{T} is the low-precision numeric type used for downstream perturbation math (e.g.\ \code{float},
         \code{double}, \code{HDRFloat<...>}).
-  \item \code{PExtras} selects the storage format for per-iteration orbit data:
-        uncompressed (\code{Disable}), lightweight waypoint compression
-        (\code{SimpleCompression}), Imagina-compatible maximal compression
-        (\code{MaxCompression}), or diagnostic bookkeeping (\code{Bad}).
+  \item \code{PExtras} describes the fields of a physical entry
+        (\cref{subsec:template-pextras}). Lossy RC carries an index.
+        Uncompressed and all three packed methods publish plain pairs.
+        The orbit storage selection in \cref{subsec:orbit-storage}
+        determines how the pairs are retained.
 \end{itemize}
 
 The two precisions have different jobs: MPIR or \code{HpSharkFloat} resolves
@@ -186,11 +187,11 @@ value. Fixed and dynamic MT9 have separate enum values and selection names.
 
 A wider product helps only if the GPU can supply the reference
 format that the pixel kernel needs. The render catalog admits
-compatible HDR consumers on either processor. Scaled HDR rendering
-requires additional diagnostic data, and compressed double-float
-rendering lacks a conversion from plain to compressed storage before
-the change of precision. Both cases keep reference generation on the
-CPU in Auto.
+compatible HDR consumers on either processor. Scaled HDR requires
+additional diagnostic data and keeps reference generation on the CPU
+in Auto. A paired LA renderer can use a binary64 source with any
+of the five storage methods. Conversion takes place downstream of
+the reference producer.
 
 The GPU must also have room for every significant word. The largest
 bucket holds \(524{,}288\) 32-bit words. If the viewport estimate

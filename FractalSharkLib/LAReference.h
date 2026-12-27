@@ -52,7 +52,9 @@ struct LAConstructionStudy {
     bool Identical{true};
 };
 
-template <typename IterType, class T, PerturbExtras PExtras> class RuntimeDecompressor;
+namespace OrbitStorage {
+template <typename IterType, class T, PerturbExtras PExtras> class Reader;
+}
 
 template <typename IterType, class T, PerturbExtras PExtras> class PerturbationResults;
 
@@ -145,17 +147,8 @@ public:
     bool
     MatchesConstruction(const LAParameters &parameters, bool useLAv3, bool smallExponents) const
     {
-        if (m_UseLAv3 != useLAv3 || m_UseSmallExponents != smallExponents)
-            return false;
-        // Default and the corresponding explicit divisor describe the same
-        // table. For a large reference this distinction can save a complete
-        // rebuild and re-upload in either renderer.
-        constexpr bool waypoints = PExtras == PerturbExtras::SimpleCompression;
-        if (m_LAParameters.PeriodDivisor(waypoints) != parameters.PeriodDivisor(waypoints))
-            return false;
-        auto comparable = parameters;
-        comparable.SetGrouping(m_LAParameters.GetGrouping());
-        return m_LAParameters == comparable;
+        return m_UseLAv3 == useLAv3 && m_UseSmallExponents == smallExponents &&
+               m_LAParameters == parameters;
     }
 
     bool
@@ -694,7 +687,7 @@ private:
     bool InitializeOrbitStage(const LAParametersRuntime<Float> &parameters,
                               const PerturbationResults<IterType, PerturbType, PExtras> &results,
                               IterType maxRefIteration,
-                              RuntimeDecompressor<IterType, Float, PExtras> &decompressor,
+                              OrbitStorage::Reader<IterType, Float, PExtras> &decompressor,
                               OrbitStageState &state,
                               ConstructionTable &constructionTable)
     requires(PExtras != PerturbExtras::MaxCompression);
@@ -702,7 +695,7 @@ private:
     template <typename PerturbType>
     ConstructionEntry MakeOrbitEntry(const LAParametersRuntime<Float> &parameters,
                                      const PerturbationResults<IterType, PerturbType, PExtras> &results,
-                                     RuntimeDecompressor<IterType, Float, PExtras> &decompressor,
+                                     OrbitStorage::Reader<IterType, Float, PExtras> &decompressor,
                                      IterType index,
                                      bool appendNext);
 

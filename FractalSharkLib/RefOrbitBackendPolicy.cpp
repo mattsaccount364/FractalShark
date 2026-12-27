@@ -41,15 +41,11 @@ constexpr auto AutoGpuReferenceCompatible = [] {
                     std::is_same_v<typename RenderAlg::OriginatingType, HDRFloat<double>> ||
                     std::is_same_v<typename RenderAlg::OriginatingType,
                                    HDRFloat<CudaDblflt<MattDblflt>>>;
-                constexpr bool hdrDoubleFloat =
-                    std::is_same_v<typename RenderAlg::MainType, HDRFloat<CudaDblflt<MattDblflt>>>;
-                // GPU generation publishes plain entries. Scaled rendering requires Bad
-                // bookkeeping; compressed double-float rendering lacks plain-to-compressed
-                // materialization before conversion. Both must use CPU generation in Auto.
+                // All runtime storage builders consume the same batches of
+                // projected samples. Scaled arithmetic needs extra flags.
                 compatible[static_cast<size_t>(RenderAlg::Algorithm)] =
                     RenderAlg::RequiresReferencePoints && hdrReference &&
-                    RenderAlg::Algorithm != RenderAlgorithmEnum::GpuHDRx32PerturbedScaled &&
-                    !(hdrDoubleFloat && RenderAlg::RequiresCompression);
+                    RenderAlg::Algorithm != RenderAlgorithmEnum::GpuHDRx32PerturbedScaled;
             };
             (populate(renderAlgorithms), ...);
         },

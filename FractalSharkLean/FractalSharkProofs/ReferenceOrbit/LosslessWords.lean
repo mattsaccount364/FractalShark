@@ -10,10 +10,10 @@ the binary sign bit does not invoke a floating-point comparison. -/
 namespace FractalSharkProofs.ReferenceOrbit.Lossless
 
 inductive Method where
-  | fma | fmaBitmap | fixed | wide
+  | fma | fmaBitmap | fixedBitmap
   deriving DecidableEq, Repr, Inhabited
 
-def Method.masked (m : Method) : Bool := m == .fixed || m == .fmaBitmap
+def Method.masked (m : Method) : Bool := m == .fixedBitmap || m == .fmaBitmap
 
 structure Pair (w : Nat) where
   x : BitVec w
@@ -95,52 +95,48 @@ theorem wide_correct (p a : Pair w) (s : Stream w) :
     simp [popWide,h.2,h.1,restore_delta]
   · simp [popWide]
 
-def putCode (m : Method) (p a : Pair w) (s : Stream w) : Stream w :=
-  if m = .wide then putWide p a s
+/-- The three methods share the byte code and its wide escape. A bitmap,
+when present, belongs to the method above the byte stream. -/
+def putCode (p a : Pair w) (s : Stream w) : Stream w :=
+  let b := small (delta p a)
+  if b ≠ widen ∧ shortDelta w b = delta p a then
+    {s with bytes := b :: s.bytes}
   else
-    let b := small (delta p a)
-    if b ≠ widen ∧ shortDelta w b = delta p a then
-      {s with bytes := b :: s.bytes}
-    else
-      let wide := putWide p a s
-      {wide with bytes := widen :: wide.bytes}
+    let wide := putWide p a s
+    {wide with bytes := widen :: wide.bytes}
 
-def popCode (m : Method) (p : Pair w) (s : Stream w) : Option (Pair w × Stream w) :=
-  if m = .wide then popWide p s
-  else
-    match s.bytes with
-    | [] => none
-    | b :: rest =>
-      if b = widen then popWide p {s with bytes := rest}
-      else some (restore p (shortDelta w b), {s with bytes := rest})
+def popCode (p : Pair w) (s : Stream w) : Option (Pair w × Stream w) :=
+  match s.bytes with
+  | [] => none
+  | b :: rest =>
+    if b = widen then popWide p {s with bytes := rest}
+    else some (restore p (shortDelta w b), {s with bytes := rest})
 
-theorem code_correct (m : Method) (p a : Pair w) (s : Stream w) :
-    popCode m p (putCode m p a s) = some (a,s) := by
-  by_cases hw : m = .wide
-  · simp [putCode,popCode,hw,wide_correct]
-  simp only [putCode,ite_eq_right hw]
+theorem code_correct (p a : Pair w) (s : Stream w) :
+    popCode p (putCode p a s) = some (a,s) := by
+  simp only [putCode]
   split
   · rename_i h
-    simp [popCode,hw,h.1,h.2,restore_delta]
-  · simp [popCode,hw]
+    simp [popCode,h.1,h.2,restore_delta]
+  · simp [popCode]
     exact wide_correct p a s
 
 def put (m : Method) (p a : Pair w) (s : Stream w) : Stream w :=
   if m.masked then
     if p = a then {s with mask := false :: s.mask}
-    else {putCode m p a s with mask := true :: s.mask}
-  else putCode m p a s
+    else {putCode p a s with mask := true :: s.mask}
+  else putCode p a s
 
 def pop (m : Method) (p : Pair w) (s : Stream w) : Option (Pair w × Stream w) :=
   if m.masked then
     match s.mask with
     | [] => none
     | false :: bits => some (p,{s with mask := bits})
-    | true :: bits => popCode m p {s with mask := bits}
-  else popCode m p s
+    | true :: bits => popCode p {s with mask := bits}
+  else popCode p s
 
-theorem code_mask (m : Method) (p a : Pair w) (s : Stream w) :
-    (putCode m p a s).mask = s.mask := by
+theorem code_mask (p a : Pair w) (s : Stream w) :
+    (putCode p a s).mask = s.mask := by
   unfold putCode putWide
   dsimp only
   repeat' first | rfl | split
@@ -150,8 +146,8 @@ theorem correction_exact (m : Method) (p a : Pair w) (s : Stream w) :
   by_cases hm : m.masked = true
   · by_cases h : p = a
     · simp [put,pop,hm,h]
-    · have hr : {putCode m p a s with mask := s.mask} = putCode m p a s := by
-        rw [← code_mask m p a s]
+    · have hr : {putCode p a s with mask := s.mask} = putCode p a s := by
+        rw [← code_mask p a s]
       simp [put,pop,hm,h,hr,code_correct]
   · simp [put,pop,hm,code_correct]
 

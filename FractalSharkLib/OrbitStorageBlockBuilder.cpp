@@ -1,5 +1,5 @@
 #include "stdafx.h"
-#include "LosslessOrbitBuilder.h"
+#include "OrbitStorageBlockBuilder.h"
 
 #include "RefOrbitPublication.h"
 
@@ -9,21 +9,13 @@
 #include <istream>
 #include <ostream>
 
-namespace FractalShark::Lossless {
+namespace FractalShark::OrbitStorage::Blocks {
 namespace {
-constexpr uint32_t MaxBlock = 128;
 constexpr uint32_t PrefixLength = 256;
 // With |x|, |y| and |c| at most 2^511, even 2*x*y + c stays finite
 // in binary64. The last few escaping samples can exceed radius two and
 // should not force an entire otherwise predictable block to literals.
 constexpr double MaxPredictiveMagnitude = 0x1p511;
-
-bool
-ValidOptions(Options options)
-{
-    return (options.BlockSize == 32 || options.BlockSize == 64 || options.BlockSize == MaxBlock) &&
-           options.Method <= Predictor::FmaBitmap && options.Upload <= Dictionary::Direct;
-}
 
 // GrowableVector normally grows by 256 MiB. These are three independent
 // streams, two of which can be tiny even on very large orbits.
@@ -125,7 +117,7 @@ SetCenter(View &view, const Sample &sample)
 } // namespace
 
 struct Orbit::Scratch {
-    std::array<Sample, MaxBlock> Tail{};
+    std::array<Sample, MaxBlockSize> Tail{};
     uint32_t Used{};
 
     // Delay a possible prefix match until it pays for a span. Pending values
@@ -154,12 +146,12 @@ Orbit::Orbit(Options options,
              const std::wstring &filename)
     : Orbit(storage, filename)
 {
-    if (!ValidOptions(options))
+    if (!ValidBlockOptions(options))
         throw FractalSharkSeriousException("Invalid lossless reference settings");
     m_View.Settings = options;
     m_View.Extended = extended;
     m_View.Single = single;
-    if (options.Method == Predictor::Fixed) {
+    if (options.Method == Mode::LosslessFixedBitmap) {
         m_View.C.FixedX = FixedCenter(cx);
         m_View.C.FixedY = FixedCenter(cy);
     }
@@ -281,11 +273,11 @@ Orbit::PackBlock()
     const auto method = settings.Method;
     // Even the most expensive transition needs only 3 control bytes and
     // 2 literal words. The header occupies at most 4 words.
-    std::array<uint64_t, 3 * MaxBlock + 4> buffer{};
+    std::array<uint64_t, 3 * MaxBlockSize + 4> buffer{};
     auto tail = buffer.size();
     auto *bytes = reinterpret_cast<uint8_t *>(buffer.data());
     constexpr auto pairWords = Format<F>::PairWords;
-    size_t next = pairWords * 8 + (HasMask(method) ? ((settings.BlockSize + 63) / 64) * 8 : 0);
+    size_t next = (pairWords + MaskWords(method, settings.BlockSize)) * sizeof(uint64_t);
     int normalization = -1;
     Decoded<F> first;
     if (!FoldSample(scratch.Tail.front(), m_View.Extended, normalization, first))
@@ -309,13 +301,11 @@ Orbit::PackBlock()
         state.Correct(sample.X, sample.Y, method);
         // Adding the sign bias modulo 2^64 tests both bounds at once.
         const auto small = static_cast<uint8_t>((dx & 15) | (dy << 4));
-        if (method != Predictor::Wide) {
-            if (dx + 8 < 16 && dy + 8 < 16 && small != Widen) {
-                bytes[next++] = small;
-                continue;
-            }
-            bytes[next++] = Widen;
+        if (dx + 8 < 16 && dy + 8 < 16 && small != Widen) {
+            bytes[next++] = small;
+            continue;
         }
+        bytes[next++] = Widen;
         const auto wide = static_cast<uint16_t>((dx & 255) | (dy << 8));
         if (dx + 128 < 256 && dy + 128 < 256 && wide != Literal) {
             bytes[next++] = static_cast<uint8_t>(wide);
@@ -489,13 +479,13 @@ Orbit::Open(std::istream &in, bool extended, bool single, uint64_t count, const 
     unsigned method{}, upload{};
     if (!(in >> std::dec >> view.PhysicalCount >> words >> view.SpanCount >> view.Settings.BlockSize >>
           method >> upload >> x >> y >> view.C.FixedX >> view.C.FixedY) ||
-        method > static_cast<unsigned>(Predictor::FmaBitmap) ||
+        method > UINT8_MAX || !IsPacked(static_cast<Mode>(method)) ||
         upload > static_cast<unsigned>(Dictionary::Direct))
         return nullptr;
     view.Count = count;
     view.Extended = extended;
     view.Single = single;
-    view.Settings.Method = static_cast<Predictor>(method);
+    view.Settings.Method = static_cast<Mode>(method);
     view.Settings.Upload = static_cast<Dictionary>(upload);
     view.C.X = Number(x);
     view.C.Y = Number(y);
@@ -509,7 +499,7 @@ Orbit::ReadPacked(
     const uint64_t size = bytes / sizeof(uint64_t);
     // Bound each summand by file length before adding. Block flags live in
     // the high bits of offsets, so a directory can never span those bits.
-    if (bytes % sizeof(uint64_t) || !ValidOptions(metadata.Settings) || !metadata.PhysicalCount ||
+    if (bytes % sizeof(uint64_t) || !ValidBlockOptions(metadata.Settings) || !metadata.PhysicalCount ||
         metadata.PhysicalCount > metadata.Count || metadata.PhysicalCount / 32 > size || words > size ||
         words > OffsetMask || metadata.SpanCount > size / 2 || metadata.SpanCount > metadata.Count ||
         words + metadata.Blocks() + 1 + 2 * metadata.SpanCount != size)
@@ -538,7 +528,7 @@ Orbit::BindStreams(uint64_t words)
     auto &view = m_View;
     const auto size = m_Words.GetSize();
     const auto x = Bits(view.C.X), y = Bits(view.C.Y);
-    if (!ValidOptions(view.Settings) || !view.PhysicalCount || view.PhysicalCount > view.Count ||
+    if (!ValidBlockOptions(view.Settings) || !view.PhysicalCount || view.PhysicalCount > view.Count ||
         (x & ~Sign) > Bits(MaxPredictiveMagnitude) || (y & ~Sign) > Bits(MaxPredictiveMagnitude) ||
         words > size || view.SpanCount > size / 2 || view.PhysicalCount / 32 > size ||
         words + view.Blocks() + 1 + 2 * view.SpanCount > size)
@@ -609,7 +599,7 @@ Orbit::Validate() const
                 continue;
             if (byte >= limit)
                 return false;
-            if (view.Settings.Method == Predictor::Wide || data[byte++] == Widen) {
+            if (data[byte++] == Widen) {
                 if (limit - byte < 2)
                     return false;
                 if (data[byte] == static_cast<uint8_t>(Literal) && data[byte + 1] == (Literal >> 8)) {
@@ -625,4 +615,4 @@ Orbit::Validate() const
     }
     return true;
 }
-} // namespace FractalShark::Lossless
+} // namespace FractalShark::OrbitStorage::Blocks

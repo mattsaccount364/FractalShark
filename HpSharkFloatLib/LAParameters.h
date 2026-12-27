@@ -16,7 +16,7 @@ public:
     // changes the target span when LA v2 or v3 has to synthesize a period.
     enum class Acceptance { Standard, Relaxed };
     enum class Storage : int32_t { Dense, Deduplicated };
-    enum class Grouping : int32_t { Default = 0, Fine = 2, Medium = 4, Compact = 8 };
+    enum class Grouping : int32_t { Fine = 2, Medium = 4, Compact = 8 };
 
     CUDA_CRAP int GetDetectionMethod() const;
     CUDA_CRAP float GetLAThresholdScale() const;
@@ -73,12 +73,9 @@ public:
         return m_Storage;
     }
     int32_t
-    PeriodDivisor(bool simpleCompression) const
+    PeriodDivisor() const
     {
-        const auto resolved = m_Grouping == Grouping::Default
-                                  ? (simpleCompression ? Grouping::Compact : Grouping::Fine)
-                                  : m_Grouping;
-        return static_cast<int32_t>(resolved);
+        return static_cast<int32_t>(m_Grouping);
     }
 
     bool ReadMetadata(std::ifstream &metafile);
@@ -106,7 +103,7 @@ private:
     int32_t m_PeriodDetectionThresholdExponent;
 
     LAThreadingAlgorithm m_ThreadingAlgorithm;
-    Grouping m_Grouping{Grouping::Default};
+    Grouping m_Grouping{Grouping::Fine};
     Storage m_Storage{Storage::Dense};
 
     // Relaxed accepts displacements 4096 times as large as standard.

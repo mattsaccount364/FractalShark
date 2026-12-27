@@ -13,7 +13,7 @@ reduced-arithmetic step on both sides of the encoder/decoder boundary. -/
 
 namespace FractalSharkProofs.ReferenceOrbit.SimpleReplay
 
-/-- RuntimeDecompressor's binary search expressed with an exclusive upper
+/-- The Lossy RC cursor's binary search expressed with an exclusive upper
 bound. The returned boundary is the first index after the predecessor. -/
 def upperBound (atIndex : ℕ → ℕ) (target lo hi : ℕ) : ℕ :=
   if lo < hi then
@@ -64,22 +64,27 @@ theorem upperBound_spec (atIndex : ℕ → ℕ) (target count lo hi : ℕ)
 termination_by hi - lo
 decreasing_by all_goals omega
 
-structure Table where
+/-- The directory and recurrence do not inspect coordinates. A word-level
+instance can therefore keep the actual origin, including signed zeros and
+its HDR exponents. The numerical error bounds below use complex values. -/
+structure Table (α : Type) (seed : α) where
   last : ℕ
   count : ℕ
   positive : 0 < count
   index : ℕ → ℕ
-  value : ℕ → ℂ
+  value : ℕ → α
   first : index 0 = 0
-  origin : value 0 = 0
+  origin : value 0 = seed
   ordered : StrictMono index
   inRange : ∀ j, j < count → index j ≤ last
 
-def Table.Covers (t : Table) (waypoint sample : ℕ) : Prop :=
+variable {α : Type} {seed : α}
+
+def Table.Covers (t : Table α seed) (waypoint sample : ℕ) : Prop :=
   waypoint < t.count ∧ t.index waypoint ≤ sample ∧
     (waypoint + 1 < t.count → sample < t.index (waypoint + 1))
 
-theorem Table.cover_unique (t : Table) {i j n : ℕ}
+theorem Table.cover_unique (t : Table α seed) {i j n : ℕ}
     (hi : t.Covers i n) (hj : t.Covers j n) : i = j := by
   rcases hi with ⟨hic, hil, hih⟩
   rcases hj with ⟨hjc, hjl, hjh⟩
@@ -91,54 +96,52 @@ theorem Table.cover_unique (t : Table) {i j n : ℕ}
     omega
   omega
 
-def Table.predecessor (t : Table) (n : ℕ) : ℕ := upperBound t.index n 0 t.count - 1
+def Table.predecessor (t : Table α seed) (n : ℕ) : ℕ := upperBound t.index n 1 t.count - 1
 
-theorem Table.predecessor_covers (t : Table) (n : ℕ) : t.Covers (t.predecessor n) n := by
-  let out := upperBound t.index n 0 t.count
-  have spec : 0 ≤ out ∧ out ≤ t.count ∧ (∀ j, j < out → t.index j ≤ n) ∧
+theorem Table.predecessor_covers (t : Table α seed) (n : ℕ) : t.Covers (t.predecessor n) n := by
+  let out := upperBound t.index n 1 t.count
+  have left : ∀ j, j < 1 → t.index j ≤ n := by
+    intro j hj
+    rw [show j = 0 by omega, t.first]
+    omega
+  have spec : 1 ≤ out ∧ out ≤ t.count ∧ (∀ j, j < out → t.index j ≤ n) ∧
       (∀ j, out ≤ j → j < t.count → n < t.index j) :=
-    upperBound_spec t.index n t.count 0 t.count t.ordered (Nat.zero_le _) le_rfl
-      (fun j hj => False.elim (Nat.not_lt_zero j hj)) (fun _ hj hk => False.elim ((not_lt_of_ge hj) hk))
-  have hp : 0 < out := by
-    by_contra h
-    have hz : out = 0 := by omega
-    have hn := spec.2.2.2 0 (by omega) t.positive
-    rw [t.first] at hn
-    exact Nat.not_lt_zero n hn
+    upperBound_spec t.index n t.count 1 t.count t.ordered t.positive le_rfl left
+      (fun _ hj hk => False.elim ((not_lt_of_ge hj) hk))
   change out - 1 < t.count ∧ t.index (out - 1) ≤ n ∧
     (out - 1 + 1 < t.count → n < t.index (out - 1 + 1))
   exact ⟨by omega, spec.2.2.1 _ (by omega), fun hj => spec.2.2.2 _ (by omega) hj⟩
 
-def advance (step : ℂ → ℂ) (z : ℂ) : ℕ → ℂ
+def advance (step : α → α) (z : α) : ℕ → α
   | 0 => z
   | n + 1 => step (advance step z n)
 
-def Table.replay (t : Table) (step : ℂ → ℂ) (waypoint sample : ℕ) : ℂ :=
+def Table.replay (t : Table α seed) (step : α → α) (waypoint sample : ℕ) : α :=
   advance step (t.value waypoint) (sample - t.index waypoint)
 
-def Table.read (t : Table) (step : ℂ → ℂ) (sample : ℕ) : ℂ :=
+def Table.read (t : Table α seed) (step : α → α) (sample : ℕ) : α :=
   t.replay step (t.predecessor sample) sample
 
-structure Cache where
+structure Cache (α : Type) where
   waypoint : ℕ
   sample : ℕ
-  value : ℂ
+  value : α
 
-def Cache.Valid (cache : Cache) (t : Table) (step : ℂ → ℂ) : Prop :=
+def Cache.Valid (cache : Cache α) (t : Table α seed) (step : α → α) : Prop :=
   t.Covers cache.waypoint cache.sample ∧ cache.value = t.replay step cache.waypoint cache.sample
 
-theorem Cache.hit {t : Table} {step : ℂ → ℂ} {cache : Cache} (h : cache.Valid t step) :
+theorem Cache.hit {t : Table α seed} {step : α → α} {cache : Cache α} (h : cache.Valid t step) :
     cache.value = t.read step cache.sample := by
   rw [h.2, Table.read, t.cover_unique h.1 (t.predecessor_covers _)]
 
 /-- The sequential path either advances the cached value or loads the next
 waypoint. The caller can try either cache slot first. -/
-def Cache.next (t : Table) (step : ℂ → ℂ) (cache : Cache) : Cache :=
+def Cache.next (t : Table α seed) (step : α → α) (cache : Cache α) : Cache α :=
   if cache.waypoint + 1 < t.count ∧ t.index (cache.waypoint + 1) ≤ cache.sample + 1 then
     ⟨cache.waypoint + 1, cache.sample + 1, t.value (cache.waypoint + 1)⟩
   else ⟨cache.waypoint, cache.sample + 1, step cache.value⟩
 
-theorem Cache.next_valid {t : Table} {step : ℂ → ℂ} {cache : Cache} (h : cache.Valid t step) :
+theorem Cache.next_valid {t : Table α seed} {step : α → α} {cache : Cache α} (h : cache.Valid t step) :
     (cache.next t step).Valid t step := by
   obtain ⟨⟨hc, hlo, hhi⟩, hvalue⟩ := h
   unfold Cache.next
@@ -164,7 +167,7 @@ theorem Cache.next_valid {t : Table} {step : ℂ → ℂ} {cache : Cache} (h : c
         show cache.sample + 1 - t.index cache.waypoint =
           cache.sample - t.index cache.waypoint + 1 by omega, advance]
 
-theorem Cache.sequential_read {t : Table} {step : ℂ → ℂ} {cache : Cache}
+theorem Cache.sequential_read {t : Table α seed} {step : α → α} {cache : Cache α}
     (h : cache.Valid t step) : (cache.next t step).value = t.read step (cache.sample + 1) := by
   have hindex : (cache.next t step).sample = cache.sample + 1 := by
     unfold Cache.next
@@ -173,7 +176,7 @@ theorem Cache.sequential_read {t : Table} {step : ℂ → ℂ} {cache : Cache}
 
 /-- Between two corrections the compressor's post-check replay state
 matches the decoder, by induction from the stored payload. -/
-theorem encoder_segment_matches (t : Table) (step : ℂ → ℂ) (simulated : ℕ → ℂ)
+theorem encoder_segment_matches (t : Table α seed) (step : α → α) (simulated : ℕ → α)
     (j n : ℕ) (h : t.Covers j n) (seed : simulated (t.index j) = t.value j)
     (between : ∀ i, t.index j ≤ i → i < n → simulated (i + 1) = step (simulated i)) :
     simulated n = t.read step n := by

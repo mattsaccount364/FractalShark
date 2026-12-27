@@ -239,8 +239,8 @@ open GPU.Dispatch GPU.WholeOrbit
 independent of the recurrence used between waypoints. On a hit the
 advanced cache remains valid at the committed, nonterminal index. -/
 theorem compressed_successor (w : Inputs p a dc) (s : ScalarRebase.State p)
-    (h : (policy w).take s = true) (t : SimpleReplay.Table) (step : ℂ → ℂ)
-    (c : SimpleReplay.Cache) (valid : c.Valid t step) (atCursor : c.sample = s.cursor.val)
+    (h : (policy w).take s = true) (t : SimpleReplay.Table ℂ 0) (step : ℂ → ℂ)
+    (c : SimpleReplay.Cache ℂ) (valid : c.Valid t step) (atCursor : c.sample = s.cursor.val)
     (read : ∀ i, p.sample i = t.read step i.val) :
     (c.next t step).Valid t step ∧
     (c.next t step).sample = (commit a dc s).cursor.val ∧
@@ -253,7 +253,7 @@ theorem compressed_successor (w : Inputs p a dc) (s : ScalarRebase.State p)
   · rw [SimpleReplay.Cache.sequential_read valid,atCursor,read]
     rfl
 
-theorem compressed_pixel {anchor : ℂ} (d : Device anchor) (fuel : ℕ) (t : SimpleReplay.Table)
+theorem compressed_pixel {anchor : ℂ} (d : Device anchor) (fuel : ℕ) (t : SimpleReplay.Table ℂ 0)
     (copy : Copied d fuel t) (live : 0 < t.last) (pixel : ℂ) (cap : ℕ)
     (w : Inputs (replayed d fuel t copy) scalar (pixel-anchor)) :
     (loop (policy w) cap ⟨0,⟨0,live⟩,0⟩).observed = direct pixel cap 0 := by

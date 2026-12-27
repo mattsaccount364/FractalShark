@@ -83,11 +83,11 @@ theorem backends (cut : ℕ) (r : Request l) (pos : 0 < l) (fit : r.s ≤ 25) :
 variable (d : Device c) (fuel : ℕ)
 
 /-- Copy arbitrary waypoints from the actual GPU output list. -/
-def Copied (t : SimpleReplay.Table) : Prop :=
+def Copied (t : SimpleReplay.Table ℂ 0) : Prop :=
   t.last = (render d fuel).exit.published ∧
   ∀ j, j < t.count → (0 :: (render d fuel).entries)[t.index j]? = some (t.value j)
 
-theorem decompressed {t : SimpleReplay.Table} (copy : Copied d fuel t) (i : ℕ) (hi : i ≤ t.last) :
+theorem decompressed {t : SimpleReplay.Table ℂ 0} (copy : Copied d fuel t) (i : ℕ) (hi : i ≤ t.last) :
     t.read (SingleThreaded.exactStep c) i = orbit c i := by
   have h := t.predecessor_covers i
   refine (SimpleReplay.encoder_segment_matches t _ (orbit c) _ i h ?_ ?_).symm
@@ -97,13 +97,13 @@ theorem decompressed {t : SimpleReplay.Table} (copy : Copied d fuel t) (i : ℕ)
   · intro k _ _
     rw [SingleThreaded.exactStep_eq, orbit]
 
-theorem sequential {t : SimpleReplay.Table} (copy : Copied d fuel t)
-    (cache : SimpleReplay.Cache) (valid : cache.Valid t (SingleThreaded.exactStep c))
+theorem sequential {t : SimpleReplay.Table ℂ 0} (copy : Copied d fuel t)
+    (cache : SimpleReplay.Cache ℂ) (valid : cache.Valid t (SingleThreaded.exactStep c))
     (next : cache.sample + 1 ≤ t.last) :
     (cache.next t (SingleThreaded.exactStep c)).value = orbit c (cache.sample+1) := by
   rw [SimpleReplay.Cache.sequential_read valid, decompressed d fuel copy _ next]
 
-def replayed (t : SimpleReplay.Table) (copy : Copied d fuel t) : ScalarRebase.Prefix :=
+def replayed (t : SimpleReplay.Table ℂ 0) (copy : Copied d fuel t) : ScalarRebase.Prefix :=
   ⟨t.last, fun i => t.read (SingleThreaded.exactStep c) i.val,
     decompressed d fuel copy 0 (Nat.zero_le _)⟩
 
@@ -120,7 +120,7 @@ def scalar : ScalarRebase.Arithmetic := ⟨components, (· + ·), Complex.normSq
 
 /-- The sample location is arbitrary. Both escape attempt and count
 are preserved through the decoder, rewinds and workspace changes. -/
-theorem compressed_pixel (t : SimpleReplay.Table) (copy : Copied d fuel t)
+theorem compressed_pixel (t : SimpleReplay.Table ℂ 0) (copy : Copied d fuel t)
     (live : 0 < t.last) (pixel : ℂ) (cap : ℕ) :
     (ScalarRebase.run scalar (pixel-c) cap
       (⟨0, ⟨0,live⟩, 0⟩ : ScalarRebase.State (replayed d fuel t copy))).observed =

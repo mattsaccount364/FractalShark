@@ -115,7 +115,7 @@ CaptureCpuReference(FractalShark::CpuRenderTrace &trace,
     trace.m_Max = {CaptureMpirForTrace(view.GetMaxX()), CaptureMpirForTrace(view.GetMaxY())};
     trace.m_Anchor = {CaptureMpirForTrace(results.GetHiX()), CaptureMpirForTrace(results.GetHiY())};
     trace.m_Pixels.resize(columns * rows);
-    RuntimeDecompressor<IterType, T, PExtras> reader{results};
+    OrbitStorage::Reader<IterType, T, PExtras> reader{results};
     const auto count = results.GetCountOrbitEntries();
     trace.m_Reference.reserve(count);
     for (size_t index = 0; index < count; ++index) {
@@ -789,6 +789,7 @@ Fractal::SquareCurrentView()
         return;
     }
     m_Ptz.SquareAspectRatio(m_ScrnWidth, m_ScrnHeight);
+    NormalizeOrbitStorage();
     m_ChangedWindow = true;
     CleanupThreads(false);
 }
@@ -801,6 +802,7 @@ Fractal::Back()
 {
     if (!m_PrevPtz.empty()) {
         m_Ptz = m_PrevPtz.back();
+        NormalizeOrbitStorage();
         SetPrecision();
         m_RefOrbit.ResetGuess();
 
@@ -1002,23 +1004,26 @@ Fractal::ResolveAutoRenderAlgorithm(const HighPrecision &zoomFactor, bool gpuAva
 }
 
 void
-Fractal::SetLosslessOrbit(bool enabled)
+Fractal::SetOrbitStorage(OrbitStorage::Options options)
 {
-    if (enabled == GetLosslessOrbit())
+    const auto selected = SupportsOrbitStorage(GetRenderAlgorithm().Algorithm)
+                              ? OrbitStorage::Normalize(options)
+                              : OrbitStorage::Options{};
+    if (m_OrbitStorage == selected)
         return;
-    m_LosslessOrbit = enabled;
+    m_OrbitStorage = selected;
     m_RefOrbit.ResetLastUsedOrbit();
     ForceRecalc();
 }
 
 void
-Fractal::SetLosslessOptions(Lossless::Options options)
+Fractal::NormalizeOrbitStorage()
 {
-    if (m_LosslessOptions == options)
-        return;
-    m_LosslessOptions = options;
-    m_RefOrbit.ResetLastUsedOrbit();
-    ForceRecalc();
+    // Apply this at the mutation boundary. A getter must never mutate the
+    // selection, and zooming back in cannot restore a hidden old preference.
+    if (m_OrbitStorage.Method != OrbitStorage::Mode::Uncompressed &&
+        !SupportsOrbitStorage(GetRenderAlgorithm().Algorithm))
+        SetOrbitStorage({});
 }
 
 RenderAlgorithm
@@ -1086,6 +1091,7 @@ Fractal::ApplyRenderAlgorithm(RenderAlgorithm alg, bool keepImportedReference)
     }
 
     m_RenderAlgorithm = alg;
+    NormalizeOrbitStorage();
     // An ordinary switch invalidates the previous selection. A saved-
     // precision load already installed a reference for this algorithm.
     // Keep it available for inspection or re-export before the first frame.
@@ -1274,30 +1280,27 @@ Fractal::PrepareReferenceForCurrentView()
                         typename DoubleTo2x32Converter<OrbitType, OrbitSubtype>::ConditionalT;
                     using PreparedSubtype =
                         typename DoubleTo2x32Converter<OrbitType, OrbitSubtype>::ConditionalSubType;
-                    constexpr auto extras = candidate.RequiresCompression
-                                                ? PerturbExtras::SimpleCompression
-                                                : PerturbExtras::Disable;
                     constexpr auto la = IsLAv3(candidate.Algorithm) ? RefOrbitCalc::Extras::IncludeLAv3
                                         : RequiresLATable(candidate.Algorithm, candidate.LAv2)
                                             ? RefOrbitCalc::Extras::IncludeLAv2
                                             : RefOrbitCalc::Extras::None;
-                    if constexpr (UsesPairedOrbit(candidate.Algorithm) &&
-                                  !candidate.RequiresCompression) {
-                        if (UsesLosslessOrbit()) {
-                            m_RefOrbit.GetAndCreateUsefulPerturbationResults<IterType,
-                                                                             PreparedType,
-                                                                             PreparedSubtype,
-                                                                             extras,
-                                                                             la>(m_Ptz);
-                            return;
-                        }
-                    }
-                    m_RefOrbit.GetAndCreateUsefulPerturbationResults<IterType,
-                                                                     PreparedType,
-                                                                     PreparedSubtype,
-                                                                     extras,
-                                                                     la,
-                                                                     OrbitType>(m_Ptz);
+                    // Keep the method through dispatch. Raw and packed inputs
+                    // share a plain entry type but have different host types
+                    // for 2x32. Only vector inputs own a converted host array.
+                    const auto build = [&]<OrbitStorage::Mode Method>() {
+                        using HostType =
+                            std::conditional_t<OrbitStorage::IsPacked(Method), PreparedType, OrbitType>;
+                        m_RefOrbit.GetAndCreateUsefulPerturbationResults<IterType,
+                                                                         PreparedType,
+                                                                         PreparedSubtype,
+                                                                         OrbitStorage::Layout<Method>,
+                                                                         la,
+                                                                         HostType>(m_Ptz);
+                    };
+                    if constexpr (SupportsOrbitStorage(candidate.Algorithm))
+                        OrbitStorage::Visit(m_OrbitStorage.Method, build);
+                    else
+                        build.template operator()<OrbitStorage::Mode::Uncompressed>();
                 }
             }
         });
@@ -1463,18 +1466,6 @@ Fractal::CalcFractalTypedIter(RendererIndex idx, bool drawFractal, CalcContext &
         case RenderAlgorithmEnum::Cpu32PerturbedBLAHDR:
             CalcCpuPerturbationFractalBLA<IterType, HDRFloat<float>, float>(ctx);
             break;
-        case RenderAlgorithmEnum::Cpu32PerturbedBLAV2HDR:
-            CalcCpuPerturbationFractalLAV2<IterType, float, PerturbExtras::Disable>(ctx);
-            break;
-        case RenderAlgorithmEnum::Cpu32PerturbedRCBLAV2HDR:
-            CalcCpuPerturbationFractalLAV2<IterType, float, PerturbExtras::SimpleCompression>(ctx);
-            break;
-        case RenderAlgorithmEnum::Cpu64PerturbedBLAV2HDR:
-            CalcCpuPerturbationFractalLAV2<IterType, double, PerturbExtras::Disable>(ctx);
-            break;
-        case RenderAlgorithmEnum::Cpu64PerturbedRCBLAV2HDR:
-            CalcCpuPerturbationFractalLAV2<IterType, double, PerturbExtras::SimpleCompression>(ctx);
-            break;
         case RenderAlgorithmEnum::Cpu64:
             CalcCpuHDR<IterType, double, double>(ctx);
             break;
@@ -1552,304 +1543,31 @@ Fractal::CalcFractalTypedIter(RendererIndex idx, bool drawFractal, CalcContext &
             CalcGpuPerturbationFractalBLA<IterType, HDRFloat<double>, double>(idx, drawFractal, ctx);
             break;
 
-            // LAV2
-
-        case RenderAlgorithmEnum::Gpu1x32PerturbedLAv3:
-            CalcGpuPerturbationFractalLAv2<
-                IterType,
-                RenderAlgorithmCompileTime<RenderAlgorithmEnum::Gpu1x32PerturbedLAv3>,
-                PerturbExtras::Disable>(idx, drawFractal, ctx);
-            break;
-        case RenderAlgorithmEnum::Gpu1x32PerturbedLAv2:
-            CalcGpuPerturbationFractalLAv2<
-                IterType,
-                RenderAlgorithmCompileTime<RenderAlgorithmEnum::Gpu1x32PerturbedLAv2>,
-                PerturbExtras::Disable>(idx, drawFractal, ctx);
-            break;
-        case RenderAlgorithmEnum::Gpu1x32PerturbedLAv2PO:
-            CalcGpuPerturbationFractalLAv2<
-                IterType,
-                RenderAlgorithmCompileTime<RenderAlgorithmEnum::Gpu1x32PerturbedLAv2PO>,
-                PerturbExtras::Disable>(idx, drawFractal, ctx);
-            break;
-        case RenderAlgorithmEnum::Gpu1x32PerturbedLAv2LAO:
-            CalcGpuPerturbationFractalLAv2<
-                IterType,
-                RenderAlgorithmCompileTime<RenderAlgorithmEnum::Gpu1x32PerturbedLAv2LAO>,
-                PerturbExtras::Disable>(idx, drawFractal, ctx);
-            break;
-        case RenderAlgorithmEnum::Gpu1x32PerturbedRCLAv3:
-            CalcGpuPerturbationFractalLAv2<
-                IterType,
-                RenderAlgorithmCompileTime<RenderAlgorithmEnum::Gpu1x32PerturbedRCLAv3>,
-                PerturbExtras::SimpleCompression>(idx, drawFractal, ctx);
-            break;
-        case RenderAlgorithmEnum::Gpu1x32PerturbedRCLAv2:
-            CalcGpuPerturbationFractalLAv2<
-                IterType,
-                RenderAlgorithmCompileTime<RenderAlgorithmEnum::Gpu1x32PerturbedRCLAv2>,
-                PerturbExtras::SimpleCompression>(idx, drawFractal, ctx);
-            break;
-        case RenderAlgorithmEnum::Gpu1x32PerturbedRCLAv2PO:
-            CalcGpuPerturbationFractalLAv2<
-                IterType,
-                RenderAlgorithmCompileTime<RenderAlgorithmEnum::Gpu1x32PerturbedRCLAv2PO>,
-                PerturbExtras::SimpleCompression>(idx, drawFractal, ctx);
-            break;
-        case RenderAlgorithmEnum::Gpu1x32PerturbedRCLAv2LAO:
-            CalcGpuPerturbationFractalLAv2<
-                IterType,
-                RenderAlgorithmCompileTime<RenderAlgorithmEnum::Gpu1x32PerturbedRCLAv2LAO>,
-                PerturbExtras::SimpleCompression>(idx, drawFractal, ctx);
-            break;
-
-        case RenderAlgorithmEnum::Gpu2x32PerturbedLAv3:
-            CalcGpuPerturbationFractalLAv2<
-                IterType,
-                RenderAlgorithmCompileTime<RenderAlgorithmEnum::Gpu2x32PerturbedLAv3>,
-                PerturbExtras::Disable>(idx, drawFractal, ctx);
-            break;
-        case RenderAlgorithmEnum::Gpu2x32PerturbedLAv2:
-            CalcGpuPerturbationFractalLAv2<
-                IterType,
-                RenderAlgorithmCompileTime<RenderAlgorithmEnum::Gpu2x32PerturbedLAv2>,
-                PerturbExtras::Disable>(idx, drawFractal, ctx);
-            break;
-        case RenderAlgorithmEnum::Gpu2x32PerturbedLAv2PO:
-            CalcGpuPerturbationFractalLAv2<
-                IterType,
-                RenderAlgorithmCompileTime<RenderAlgorithmEnum::Gpu2x32PerturbedLAv2PO>,
-                PerturbExtras::Disable>(idx, drawFractal, ctx);
-            break;
-        case RenderAlgorithmEnum::Gpu2x32PerturbedLAv2LAO:
-            CalcGpuPerturbationFractalLAv2<
-                IterType,
-                RenderAlgorithmCompileTime<RenderAlgorithmEnum::Gpu2x32PerturbedLAv2LAO>,
-                PerturbExtras::Disable>(idx, drawFractal, ctx);
-            break;
-        case RenderAlgorithmEnum::Gpu2x32PerturbedRCLAv3:
-            CalcGpuPerturbationFractalLAv2<
-                IterType,
-                RenderAlgorithmCompileTime<RenderAlgorithmEnum::Gpu2x32PerturbedRCLAv3>,
-                PerturbExtras::SimpleCompression>(idx, drawFractal, ctx);
-            break;
-        case RenderAlgorithmEnum::Gpu2x32PerturbedRCLAv2:
-            CalcGpuPerturbationFractalLAv2<
-                IterType,
-                RenderAlgorithmCompileTime<RenderAlgorithmEnum::Gpu2x32PerturbedRCLAv2>,
-                PerturbExtras::SimpleCompression>(idx, drawFractal, ctx);
-            break;
-        case RenderAlgorithmEnum::Gpu2x32PerturbedRCLAv2PO:
-            CalcGpuPerturbationFractalLAv2<
-                IterType,
-                RenderAlgorithmCompileTime<RenderAlgorithmEnum::Gpu2x32PerturbedRCLAv2PO>,
-                PerturbExtras::SimpleCompression>(idx, drawFractal, ctx);
-            break;
-        case RenderAlgorithmEnum::Gpu2x32PerturbedRCLAv2LAO:
-            CalcGpuPerturbationFractalLAv2<
-                IterType,
-                RenderAlgorithmCompileTime<RenderAlgorithmEnum::Gpu2x32PerturbedRCLAv2LAO>,
-                PerturbExtras::SimpleCompression>(idx, drawFractal, ctx);
-            break;
-
-        case RenderAlgorithmEnum::Gpu1x64PerturbedLAv3:
-            CalcGpuPerturbationFractalLAv2<
-                IterType,
-                RenderAlgorithmCompileTime<RenderAlgorithmEnum::Gpu1x64PerturbedLAv3>,
-                PerturbExtras::Disable>(idx, drawFractal, ctx);
-            break;
-        case RenderAlgorithmEnum::Gpu1x64PerturbedLAv2:
-            CalcGpuPerturbationFractalLAv2<
-                IterType,
-                RenderAlgorithmCompileTime<RenderAlgorithmEnum::Gpu1x64PerturbedLAv2>,
-                PerturbExtras::Disable>(idx, drawFractal, ctx);
-            break;
-        case RenderAlgorithmEnum::Gpu1x64PerturbedLAv2PO:
-            CalcGpuPerturbationFractalLAv2<
-                IterType,
-                RenderAlgorithmCompileTime<RenderAlgorithmEnum::Gpu1x64PerturbedLAv2PO>,
-                PerturbExtras::Disable>(idx, drawFractal, ctx);
-            break;
-        case RenderAlgorithmEnum::Gpu1x64PerturbedLAv2LAO:
-            CalcGpuPerturbationFractalLAv2<
-                IterType,
-                RenderAlgorithmCompileTime<RenderAlgorithmEnum::Gpu1x64PerturbedLAv2LAO>,
-                PerturbExtras::Disable>(idx, drawFractal, ctx);
-            break;
-        case RenderAlgorithmEnum::Gpu1x64PerturbedRCLAv3:
-            CalcGpuPerturbationFractalLAv2<
-                IterType,
-                RenderAlgorithmCompileTime<RenderAlgorithmEnum::Gpu1x64PerturbedRCLAv3>,
-                PerturbExtras::SimpleCompression>(idx, drawFractal, ctx);
-            break;
-        case RenderAlgorithmEnum::Gpu1x64PerturbedRCLAv2:
-            CalcGpuPerturbationFractalLAv2<
-                IterType,
-                RenderAlgorithmCompileTime<RenderAlgorithmEnum::Gpu1x64PerturbedRCLAv2>,
-                PerturbExtras::SimpleCompression>(idx, drawFractal, ctx);
-            break;
-        case RenderAlgorithmEnum::Gpu1x64PerturbedRCLAv2PO:
-            CalcGpuPerturbationFractalLAv2<
-                IterType,
-                RenderAlgorithmCompileTime<RenderAlgorithmEnum::Gpu1x64PerturbedRCLAv2PO>,
-                PerturbExtras::SimpleCompression>(idx, drawFractal, ctx);
-            break;
-        case RenderAlgorithmEnum::Gpu1x64PerturbedRCLAv2LAO:
-            CalcGpuPerturbationFractalLAv2<
-                IterType,
-                RenderAlgorithmCompileTime<RenderAlgorithmEnum::Gpu1x64PerturbedRCLAv2LAO>,
-                PerturbExtras::SimpleCompression>(idx, drawFractal, ctx);
-            break;
-
-        case RenderAlgorithmEnum::GpuHDRx32PerturbedLAv3:
-            CalcGpuPerturbationFractalLAv2<
-                IterType,
-                RenderAlgorithmCompileTime<RenderAlgorithmEnum::GpuHDRx32PerturbedLAv3>,
-                PerturbExtras::Disable>(idx, drawFractal, ctx);
-            break;
-        case RenderAlgorithmEnum::GpuHDRx32PerturbedLAv2:
-            CalcGpuPerturbationFractalLAv2<
-                IterType,
-                RenderAlgorithmCompileTime<RenderAlgorithmEnum::GpuHDRx32PerturbedLAv2>,
-                PerturbExtras::Disable>(idx, drawFractal, ctx);
-            break;
-        case RenderAlgorithmEnum::GpuHDRx32PerturbedLAv2PO:
-            CalcGpuPerturbationFractalLAv2<
-                IterType,
-                RenderAlgorithmCompileTime<RenderAlgorithmEnum::GpuHDRx32PerturbedLAv2PO>,
-                PerturbExtras::Disable>(idx, drawFractal, ctx);
-            break;
-        case RenderAlgorithmEnum::GpuHDRx32PerturbedLAv2LAO:
-            CalcGpuPerturbationFractalLAv2<
-                IterType,
-                RenderAlgorithmCompileTime<RenderAlgorithmEnum::GpuHDRx32PerturbedLAv2LAO>,
-                PerturbExtras::Disable>(idx, drawFractal, ctx);
-            break;
-        case RenderAlgorithmEnum::GpuHDRx32PerturbedRCLAv3:
-            CalcGpuPerturbationFractalLAv2<
-                IterType,
-                RenderAlgorithmCompileTime<RenderAlgorithmEnum::GpuHDRx32PerturbedRCLAv3>,
-                PerturbExtras::SimpleCompression>(idx, drawFractal, ctx);
-            break;
-        case RenderAlgorithmEnum::GpuHDRx32PerturbedRCLAv2:
-            CalcGpuPerturbationFractalLAv2<
-                IterType,
-                RenderAlgorithmCompileTime<RenderAlgorithmEnum::GpuHDRx32PerturbedRCLAv2>,
-                PerturbExtras::SimpleCompression>(idx, drawFractal, ctx);
-            break;
-        case RenderAlgorithmEnum::GpuHDRx32PerturbedRCLAv2PO:
-            CalcGpuPerturbationFractalLAv2<
-                IterType,
-                RenderAlgorithmCompileTime<RenderAlgorithmEnum::GpuHDRx32PerturbedRCLAv2PO>,
-                PerturbExtras::SimpleCompression>(idx, drawFractal, ctx);
-            break;
-        case RenderAlgorithmEnum::GpuHDRx32PerturbedRCLAv2LAO:
-            CalcGpuPerturbationFractalLAv2<
-                IterType,
-                RenderAlgorithmCompileTime<RenderAlgorithmEnum::GpuHDRx32PerturbedRCLAv2LAO>,
-                PerturbExtras::SimpleCompression>(idx, drawFractal, ctx);
-            break;
-
-        case RenderAlgorithmEnum::GpuHDRx2x32PerturbedLAv3:
-            CalcGpuPerturbationFractalLAv2<
-                IterType,
-                RenderAlgorithmCompileTime<RenderAlgorithmEnum::GpuHDRx2x32PerturbedLAv3>,
-                PerturbExtras::Disable>(idx, drawFractal, ctx);
-            break;
-        case RenderAlgorithmEnum::GpuHDRx2x32PerturbedLAv2:
-            CalcGpuPerturbationFractalLAv2<
-                IterType,
-                RenderAlgorithmCompileTime<RenderAlgorithmEnum::GpuHDRx2x32PerturbedLAv2>,
-                PerturbExtras::Disable>(idx, drawFractal, ctx);
-            break;
-        case RenderAlgorithmEnum::GpuHDRx2x32PerturbedLAv2PO:
-            CalcGpuPerturbationFractalLAv2<
-                IterType,
-                RenderAlgorithmCompileTime<RenderAlgorithmEnum::GpuHDRx2x32PerturbedLAv2PO>,
-                PerturbExtras::Disable>(idx, drawFractal, ctx);
-            break;
-        case RenderAlgorithmEnum::GpuHDRx2x32PerturbedLAv2LAO:
-            CalcGpuPerturbationFractalLAv2<
-                IterType,
-                RenderAlgorithmCompileTime<RenderAlgorithmEnum::GpuHDRx2x32PerturbedLAv2LAO>,
-                PerturbExtras::Disable>(idx, drawFractal, ctx);
-            break;
-        case RenderAlgorithmEnum::GpuHDRx2x32PerturbedRCLAv3:
-            CalcGpuPerturbationFractalLAv2<
-                IterType,
-                RenderAlgorithmCompileTime<RenderAlgorithmEnum::GpuHDRx2x32PerturbedRCLAv3>,
-                PerturbExtras::SimpleCompression>(idx, drawFractal, ctx);
-            break;
-        case RenderAlgorithmEnum::GpuHDRx2x32PerturbedRCLAv2:
-            CalcGpuPerturbationFractalLAv2<
-                IterType,
-                RenderAlgorithmCompileTime<RenderAlgorithmEnum::GpuHDRx2x32PerturbedRCLAv2>,
-                PerturbExtras::SimpleCompression>(idx, drawFractal, ctx);
-            break;
-        case RenderAlgorithmEnum::GpuHDRx2x32PerturbedRCLAv2PO:
-            CalcGpuPerturbationFractalLAv2<
-                IterType,
-                RenderAlgorithmCompileTime<RenderAlgorithmEnum::GpuHDRx2x32PerturbedRCLAv2PO>,
-                PerturbExtras::SimpleCompression>(idx, drawFractal, ctx);
-            break;
-        case RenderAlgorithmEnum::GpuHDRx2x32PerturbedRCLAv2LAO:
-            CalcGpuPerturbationFractalLAv2<
-                IterType,
-                RenderAlgorithmCompileTime<RenderAlgorithmEnum::GpuHDRx2x32PerturbedRCLAv2LAO>,
-                PerturbExtras::SimpleCompression>(idx, drawFractal, ctx);
-            break;
-
-        case RenderAlgorithmEnum::GpuHDRx64PerturbedLAv3:
-            CalcGpuPerturbationFractalLAv2<
-                IterType,
-                RenderAlgorithmCompileTime<RenderAlgorithmEnum::GpuHDRx64PerturbedLAv3>,
-                PerturbExtras::Disable>(idx, drawFractal, ctx);
-            break;
-        case RenderAlgorithmEnum::GpuHDRx64PerturbedLAv2:
-            CalcGpuPerturbationFractalLAv2<
-                IterType,
-                RenderAlgorithmCompileTime<RenderAlgorithmEnum::GpuHDRx64PerturbedLAv2>,
-                PerturbExtras::Disable>(idx, drawFractal, ctx);
-            break;
-        case RenderAlgorithmEnum::GpuHDRx64PerturbedLAv2PO:
-            CalcGpuPerturbationFractalLAv2<
-                IterType,
-                RenderAlgorithmCompileTime<RenderAlgorithmEnum::GpuHDRx64PerturbedLAv2PO>,
-                PerturbExtras::Disable>(idx, drawFractal, ctx);
-            break;
-        case RenderAlgorithmEnum::GpuHDRx64PerturbedLAv2LAO:
-            CalcGpuPerturbationFractalLAv2<
-                IterType,
-                RenderAlgorithmCompileTime<RenderAlgorithmEnum::GpuHDRx64PerturbedLAv2LAO>,
-                PerturbExtras::Disable>(idx, drawFractal, ctx);
-            break;
-        case RenderAlgorithmEnum::GpuHDRx64PerturbedRCLAv3:
-            CalcGpuPerturbationFractalLAv2<
-                IterType,
-                RenderAlgorithmCompileTime<RenderAlgorithmEnum::GpuHDRx64PerturbedRCLAv3>,
-                PerturbExtras::SimpleCompression>(idx, drawFractal, ctx);
-            break;
-        case RenderAlgorithmEnum::GpuHDRx64PerturbedRCLAv2:
-            CalcGpuPerturbationFractalLAv2<
-                IterType,
-                RenderAlgorithmCompileTime<RenderAlgorithmEnum::GpuHDRx64PerturbedRCLAv2>,
-                PerturbExtras::SimpleCompression>(idx, drawFractal, ctx);
-            break;
-        case RenderAlgorithmEnum::GpuHDRx64PerturbedRCLAv2PO:
-            CalcGpuPerturbationFractalLAv2<
-                IterType,
-                RenderAlgorithmCompileTime<RenderAlgorithmEnum::GpuHDRx64PerturbedRCLAv2PO>,
-                PerturbExtras::SimpleCompression>(idx, drawFractal, ctx);
-            break;
-        case RenderAlgorithmEnum::GpuHDRx64PerturbedRCLAv2LAO:
-            CalcGpuPerturbationFractalLAv2<
-                IterType,
-                RenderAlgorithmCompileTime<RenderAlgorithmEnum::GpuHDRx64PerturbedRCLAv2LAO>,
-                PerturbExtras::SimpleCompression>(idx, drawFractal, ctx);
-            break;
         default:
-            ctx.Failed = true;
-            return;
+            if (!SupportsOrbitStorage(algorithm.Algorithm)) {
+                ctx.Failed = true;
+                return;
+            }
+            // One dispatch per frame. Kernel types, precision and LA
+            // version are renderer properties independent of storage.
+            IterateRenderAlgs([&](auto index) {
+                constexpr auto candidate = std::get<index.value>(RenderAlgorithmsTuple);
+                using Algorithm = std::remove_cv_t<decltype(candidate)>;
+                if constexpr (SupportsOrbitStorage(candidate.Algorithm)) {
+                    if (candidate.Algorithm != algorithm.Algorithm)
+                        return;
+                    OrbitStorage::VisitLayout(m_OrbitStorage.Method, [&]<PerturbExtras Layout>() {
+                        if constexpr (candidate.Gpu == RequiresGpu::Yes)
+                            CalcGpuPerturbationFractalLAv2<IterType, Algorithm, Layout>(
+                                idx, drawFractal, ctx);
+                        else
+                            CalcCpuPerturbationFractalLAV2<IterType,
+                                                           typename Algorithm::SubType,
+                                                           Layout>(ctx);
+                    });
+                }
+            });
+            break;
     }
 
     if (ctx.Failed || GetStopCalculating())
@@ -2393,7 +2111,7 @@ Fractal::CalcCpuPerturbationFractal(CalcContext &ctx)
     auto oneThread = [&]() {
         FractalShark::Platform::SetCurrentThreadName(L"CalcCpuPerturbationFractal thread");
         auto compressionHelper{
-            std::make_unique<RuntimeDecompressor<IterType, double, PerturbExtras::Disable>>(*results)};
+            std::make_unique<OrbitStorage::Reader<IterType, double, PerturbExtras::Disable>>(*results)};
 
         for (size_t y = 0; y < ctx.ItersMemory.m_Height; y++) {
             if (atomics[y] != 0) {
@@ -2666,7 +2384,7 @@ Fractal::CalcCpuPerturbationFractalBLA(CalcContext &ctx)
         // bool periodicity_should_break = false;
 
         auto compressionHelper{
-            std::make_unique<RuntimeDecompressor<IterType, T, PerturbExtras::Disable>>(*results)};
+            std::make_unique<OrbitStorage::Reader<IterType, T, PerturbExtras::Disable>>(*results)};
 
         for (size_t y = 0; y < ctx.ItersMemory.m_Height; y++) {
             if (atomics[y] != 0) {
@@ -2855,8 +2573,8 @@ Fractal::CalcCpuPerturbationFractalLAV2(CalcContext &ctx)
     if (GetStopCalculating())
         return;
 
-    if (results->GetLaReference() == nullptr || !results->HasOrbit()) {
-        FractalShark::Log::LogLine(__FILE__, __LINE__) << L"Oops - a null pointer deref";
+    if (!results || !results->GetLaReference() || !results->HasOrbit()) {
+        FractalShark::Log::LogLine(__FILE__, __LINE__) << L"Missing orbit or LA table for CPU rendering";
         ctx.Failed = true;
         return;
     }
@@ -2892,10 +2610,18 @@ Fractal::CalcCpuPerturbationFractalLAV2(CalcContext &ctx)
     std::deque<std::atomic_uint64_t> atomics;
     atomics.resize(ctx.ItersMemory.m_Height);
 
-    auto oneThread = [&]<bool Capture>() {
+    const IterType maxRefIteration = results->GetCountOrbitEntries() - 1;
+    const IterType period = results->GetPeriodMaybeZero();
+    const IterType limit = GetNumIterations<IterType>();
+    auto oneThread = [&]<OrbitStorage::Mode Method, bool Capture>() {
         FractalShark::Platform::SetCurrentThreadName(L"CalcCpuPerturbationFractalLAV2 thread");
 
-        auto compressionHelper{std::make_unique<RuntimeDecompressor<IterType, T, PExtras>>(*results)};
+        OrbitStorage::View<Method, IterType, T> orbit{*results};
+        const auto readOrbit = [&](IterType index) {
+            T x, y;
+            orbit.Read(index, x, y);
+            return TComplex{x, y};
+        };
 
         for (size_t y = 0; y < ctx.ItersMemory.m_Height; y++) {
             if (atomics[y] != 0) {
@@ -2926,17 +2652,13 @@ Fractal::CalcCpuPerturbationFractalLAV2(CalcContext &ctx)
 
                 IterType iterations = 0;
                 IterType RefIteration = 0;
-                const IterType MaxRefIteration = (IterType)results->GetCountOrbitEntries() - 1;
                 TComplex complex0{};
-                const auto readOrbit = [&](IterType index) {
-                    return results->template GetComplex<SubType>(*compressionHelper, index);
-                };
                 auto advance = [&](auto &observer) {
                     AdvanceCpuLaPixel(LaReference,
-                                      GetNumIterations<IterType>(),
+                                      limit,
                                       DeltaSub0,
-                                      MaxRefIteration,
-                                      results->GetPeriodMaybeZero(),
+                                      maxRefIteration,
+                                      period,
                                       readOrbit,
                                       iterations,
                                       RefIteration,
@@ -2957,13 +2679,12 @@ Fractal::CalcCpuPerturbationFractalLAV2(CalcContext &ctx)
 
                 T normSquared{};
 
-                if (iterations < GetNumIterations<IterType>()) {
+                if (iterations < limit) {
                     normSquared = complex0.norm_squared();
                 }
 
-                for (; iterations < GetNumIterations<IterType>(); iterations++) {
-                    auto curIter =
-                        results->template GetComplex<SubType>(*compressionHelper, RefIteration);
+                for (; iterations < limit; iterations++) {
+                    auto curIter = readOrbit(RefIteration);
                     curIter = curIter * T(2);
                     curIter = curIter + DeltaSubN;
                     DeltaSubN = DeltaSubN * curIter;
@@ -2972,8 +2693,7 @@ Fractal::CalcCpuPerturbationFractalLAV2(CalcContext &ctx)
 
                     RefIteration++;
 
-                    complex0 = results->template GetComplex<SubType>(*compressionHelper, RefIteration) +
-                               DeltaSubN;
+                    complex0 = readOrbit(RefIteration) + DeltaSubN;
                     HdrReduce(complex0);
 
                     normSquared = complex0.norm_squared();
@@ -2999,7 +2719,7 @@ Fractal::CalcCpuPerturbationFractalLAV2(CalcContext &ctx)
                     }
 
                     if (HdrCompareToBothPositiveReducedLT(normSquared, DeltaNormSquared) ||
-                        (RefIteration >= MaxRefIteration)) {
+                        (RefIteration >= maxRefIteration)) {
                         DeltaSubN = complex0;
                         RefIteration = 0;
                     }
@@ -3008,8 +2728,7 @@ Fractal::CalcCpuPerturbationFractalLAV2(CalcContext &ctx)
                 ctx.ItersMemory.GetItersArray<IterType>()[y][x] = static_cast<IterType>(iterations);
                 if constexpr (Capture) {
                     observed->m_Count = ctx.ItersMemory.GetItersArray<IterType>()[y][x];
-                    observed->m_Complete =
-                        observed->m_Escaped || iterations == GetNumIterations<IterType>();
+                    observed->m_Complete = observed->m_Escaped || iterations == limit;
                 }
             }
         }
@@ -3018,11 +2737,15 @@ Fractal::CalcCpuPerturbationFractalLAV2(CalcContext &ctx)
     if (!ctx.Export)
         m_BenchmarkData.m_PerPixel.StartTimer();
 
-    m_CpuPixelWorkers.Run(numThreads, [&](size_t) {
-        if (proofTrace != nullptr)
-            oneThread.template operator()<true>();
-        else
-            oneThread.template operator()<false>();
+    OrbitStorage::Visit(results->GetOrbitStorage().Method, [&]<OrbitStorage::Mode Method>() {
+        if constexpr (OrbitStorage::Layout<Method> == PExtras) {
+            m_CpuPixelWorkers.Run(numThreads, [&](size_t) {
+                if (proofTrace)
+                    oneThread.template operator()<Method, true>();
+                else
+                    oneThread.template operator()<Method, false>();
+            });
+        }
     });
 }
 
@@ -3146,18 +2869,19 @@ Fractal::CalcGpuPerturbationFractalLAv2(RendererIndex idx,
             return false;
         if (!results || !results->HasOrbit() ||
             (RefOrbitMode != RefOrbitCalc::Extras::None && !results->GetLaReference()) ||
-            Encoded != (results->GetLossless() != nullptr)) {
+            Encoded != (results->GetBlocks() != nullptr)) {
             FractalShark::Log::Write("Missing orbit or LA table for GPU rendering", __FILE__, __LINE__);
             ctx.Failed = true;
             return false;
         }
         ctx.OrbitGeneration = results->GetGenerationNumber();
         if constexpr (Encoded) {
-            error = renderer.InitializeLossless<IterType, T, SubType, ConditionalT, ConditionalSubType>(
-                results->GetUploadGeneration(),
-                results->GetLossless()->GetView(),
-                results->GetPeriodMaybeZero(),
-                results->GetLaReference());
+            error =
+                renderer.InitializeOrbitBlocks<IterType, T, SubType, ConditionalT, ConditionalSubType>(
+                    results->GetUploadGeneration(),
+                    results->GetBlocks()->GetView(),
+                    results->GetPeriodMaybeZero(),
+                    results->GetLaReference());
         } else {
             GPUPerturbResults<IterType, T, PExtras> gpuResults{
                 static_cast<IterType>(results->GetCompressedOrUncompressedOrbitSize()),
@@ -3187,9 +2911,9 @@ Fractal::CalcGpuPerturbationFractalLAv2(RendererIndex idx,
         FillCoord(centerY, centerY2);
         return true;
     };
-    if constexpr (SupportsLosslessOrbit(RenderAlg::Algorithm)) {
-        if (!(UsesLosslessOrbit() ? prepare.template operator()<true>()
-                                  : prepare.template operator()<false>()))
+    if constexpr (PExtras == PerturbExtras::Disable) {
+        if (!(OrbitStorage::IsPacked(m_OrbitStorage.Method) ? prepare.template operator()<true>()
+                                                            : prepare.template operator()<false>()))
             return;
     } else if (!prepare.template operator()<false>()) {
         return;
@@ -3588,13 +3312,6 @@ Fractal::LoadRefOrbit(RecommendedSettings *oldSettings,
 
     RecommendedSettings recommendedSettings{};
 
-    // Auto has no fixed destination format. Keep the existing import
-    // policy and let the UI restore Auto after applying the location.
-    if (m_RenderAlgorithm == RenderAlgorithmEnum::AUTO && imaginaSettings != ImaginaSettings::UseSaved) {
-        FractalShark::Log::Write("[Imagina] Auto uses saved precision for import.", __FILE__, __LINE__);
-        imaginaSettings = ImaginaSettings::UseSaved;
-    }
-
     // Store the old algorithm so we can restore it later.
     if (oldSettings) {
         // Store "RenderAlgorithm::AUTO" if applicable.
@@ -3607,13 +3324,18 @@ Fractal::LoadRefOrbit(RecommendedSettings *oldSettings,
                                            GetNumIterations<IterTypeFull>()};
 
         oldSettings->OverrideIterType(GetIterType());
+        oldSettings->Storage = m_OrbitStorage;
     }
 
-    auto renderAlg = imaginaSettings == ImaginaSettings::UseSaved
-                         ? GetRenderAlgorithmTupleEntry(RenderAlgorithmEnum::MAX)
-                         : GetRenderAlgorithm();
-
-    m_RefOrbit.LoadOrbit(imaginaSettings, compression, renderAlg, filename, &recommendedSettings);
+    // For current-renderer loads Auto resolves against the file's bounds.
+    // Failure leaves both the visible selection and the current view intact.
+    const auto *imported = m_RefOrbit.LoadOrbit(
+        imaginaSettings, compression, m_RenderAlgorithm, filename, &recommendedSettings);
+    if (imported) {
+        // This reference has just become the preferred cache entry. The
+        // ordinary interactive setter would discard that association.
+        m_OrbitStorage = recommendedSettings.Storage;
+    }
 
     if (imaginaSettings == ImaginaSettings::UseSaved) {
         auto saved = recommendedSettings.GetRenderAlgorithm();
@@ -3642,6 +3364,7 @@ Fractal::LoadRefOrbit(RecommendedSettings *oldSettings,
 
     const auto &ptz = recommendedSettings.GetPointZoomBBConverter();
     m_Ptz = ptz;
+    NormalizeOrbitStorage();
     // Keep the imported orbit, but discard the previous viewport's reference guess.
     // A different counter width, renderer or precision can require a fresh orbit.
     // In that case the calculator must start at the newly loaded center.
@@ -3759,6 +3482,8 @@ Fractal::CaptureRenderFacts(const PointZoomBBConverter &ptz, RenderAlgorithm alg
     RenderFacts facts;
     facts.PaletteRotation = m_Palette.GetPaletteRotation();
     facts.Algorithm = algorithm;
+    facts.Storage = SupportsOrbitStorage(algorithm.Algorithm) ? m_OrbitStorage.Method
+                                                              : OrbitStorage::Mode::Uncompressed;
     facts.IterType = GetIterType();
     facts.AutoPixels = m_RenderAlgorithm.Algorithm == RenderAlgorithmEnum::AUTO;
     facts.Width = GetRenderWidth();
@@ -3942,9 +3667,8 @@ Fractal::FormatRenderDetails(const PresentedViewState &view,
 
         laParametersStr =
             std::string("LA construction = ") + (useV3 ? "v3" : "v2") + "\r\n" +
-            std::string("LA step size divisor = ") +
-            std::to_string(laParameters.PeriodDivisor(facts.Algorithm.RequiresCompression)) + "\r\n" +
-            std::string("LA row storage = ") +
+            std::string("LA step size divisor = ") + std::to_string(laParameters.PeriodDivisor()) +
+            "\r\n" + std::string("LA row storage = ") +
             (laParameters.GetStorage() == LAParameters::Storage::Dense ? "dense"
                                                                        : "lossless deduplication") +
             "\r\n" + std::string("Detection method = ") +
@@ -3977,6 +3701,8 @@ Fractal::FormatRenderDetails(const PresentedViewState &view,
         }
     }
 
+    if (!view.OrbitView && SupportsOrbitStorage(facts.Algorithm.Algorithm))
+        shortStr += std::format("Orbit storage = {}\r\n", OrbitStorage::Describe(facts.Storage).Name);
     if (!view.OrbitView)
         shortStr += "\r\nLA parameters:\r\n" + laParametersStr;
     if (!settingsOnly && !view.OrbitView && !facts.Progressive) {
@@ -4015,37 +3741,28 @@ Fractal::FormatRenderDetails(const PresentedViewState &view,
                                     upload.MappedOrbitBytes,
                                     upload.DeviceLABytes,
                                     upload.MappedLABytes);
-            if (orbit.LosslessOrbit)
+            if (OrbitStorage::IsPacked(orbit.Storage))
                 shortStr += std::format("CUDA orbit lookup = {}\r\n",
                                         upload.Direct ? "Direct dictionary" : "Packed blocks");
         }
-        if (orbit.LosslessOrbit) {
-            const auto predictor = orbit.OrbitPredictor == Lossless::Predictor::FmaBitmap
-                                       ? "FMA + bitmap"
-                                   : orbit.OrbitPredictor == Lossless::Predictor::Fixed ? "fixed point"
-                                   : orbit.OrbitPredictor == Lossless::Predictor::Wide  ? "wide FMA"
-                                                                                        : "FMA";
-            shortStr += std::format("Lossless predictor = {}\r\nLossless reference bytes = {}\r\n"
-                                    "Physical samples = {}\r\nUncompressedIters = {}\r\n"
-                                    "Shared spans = {}\r\nBits per sample = {:.3f}\r\n"
-                                    "Compression ratio (bytes) = {:.3f}\r\n",
-                                    predictor,
-                                    orbit.OrbitBytes,
-                                    orbit.CompressedIters,
-                                    orbit.UncompressedIters,
-                                    orbit.SharedSpans,
+        shortStr += std::format("Reference bytes = {}\r\nPhysical samples = {}\r\n"
+                                "UncompressedIters = {}\r\n",
+                                orbit.OrbitBytes,
+                                orbit.CompressedIters,
+                                orbit.UncompressedIters);
+        if (orbit.OrbitBytes && orbit.UncompressedIters)
+            shortStr += std::format("Bits per sample = {:.3f}\r\nCompression ratio (bytes) = {:.3f}\r\n",
                                     8.0 * orbit.OrbitBytes / orbit.UncompressedIters,
                                     static_cast<double>(orbit.RawOrbitBytes) / orbit.OrbitBytes);
+        if (OrbitStorage::IsPacked(orbit.Storage)) {
+            shortStr += std::format("Shared spans = {}\r\n", orbit.SharedSpans);
             if (orbit.PreferredUploadBytes)
                 shortStr += std::format("Preferred GPU orbit bytes = {} ({})\r\n",
                                         orbit.PreferredUploadBytes,
                                         orbit.DirectDictionary ? "direct dictionary" : "packed blocks");
-        } else {
-            shortStr += std::format("CompressedIters = {}\r\nUncompressedIters = {}\r\n"
-                                    "Compression ratio = {}\r\nCompression error exp = {}\r\n",
+        } else if (orbit.Storage == OrbitStorage::Mode::LossyRC) {
+            shortStr += std::format("Waypoints = {}\r\nCompression error exp = {}\r\n",
                                     orbit.CompressedIters,
-                                    orbit.UncompressedIters,
-                                    ratio(orbit.CompressedIters),
                                     orbit.CompressionErrorExp);
         }
         shortStr +=

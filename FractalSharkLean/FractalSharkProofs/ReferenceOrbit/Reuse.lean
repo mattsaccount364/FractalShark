@@ -37,15 +37,15 @@ def readIndex (action : Read) (current : ℕ) : ℕ :=
   | .next => current + 1
   | .reset => 0
 
-def read (table : SimpleReplay.Table) (step : ℂ → ℂ)
-    (cache : SimpleReplay.Cache) (action : Read) : SimpleReplay.Cache :=
+def read (table : SimpleReplay.Table ℂ 0) (step : ℂ → ℂ)
+    (cache : SimpleReplay.Cache ℂ) (action : Read) : SimpleReplay.Cache ℂ :=
   match action with
   | .hit => cache
   | .next => cache.next table step
   | .reset => ⟨0, 0, 0⟩
 
-theorem read_valid (table : SimpleReplay.Table) (step : ℂ → ℂ)
-    (cache : SimpleReplay.Cache) (action : Read) (h : cache.Valid table step) :
+theorem read_valid (table : SimpleReplay.Table ℂ 0) (step : ℂ → ℂ)
+    (cache : SimpleReplay.Cache ℂ) (action : Read) (h : cache.Valid table step) :
     (read table step cache action).Valid table step ∧
       (read table step cache action).sample = readIndex action cache.sample := by
   cases action with
@@ -64,8 +64,8 @@ theorem read_valid (table : SimpleReplay.Table) (step : ℂ → ℂ)
       simpa only [table.first] using table.ordered (show (0 : ℕ) < 1 by decide)
     · simp [SimpleReplay.Table.replay, SimpleReplay.advance, table.origin]
 
-theorem read_matches (table : SimpleReplay.Table) (step : ℂ → ℂ)
-    (cache : SimpleReplay.Cache) (action : Read) (h : cache.Valid table step) :
+theorem read_matches (table : SimpleReplay.Table ℂ 0) (step : ℂ → ℂ)
+    (cache : SimpleReplay.Cache ℂ) (action : Read) (h : cache.Valid table step) :
     (read table step cache action).value = table.read step (readIndex action cache.sample) := by
   obtain ⟨hv, hi⟩ := read_valid table step cache action h
   rw [← hi]

@@ -1,46 +1,78 @@
 \section{Compression and Reference Orbit Reuse Modes}
 \label{subsec:ref-orbit-compression-reuse}
 
-Consider two renders during a zoom. In the first, a large reference
-may exceed the available memory. Storing selected samples as
-waypoints reduces the space required, but a reader must reconstruct
-the missing values. If the complete orbit fits in memory and many
-readers revisit the same interval, storing it once can save repeated
-reconstruction.
+A reference can outgrow memory long before a render exhausts its
+iteration limit. Three consumers need different information from that
+reference. A pixel needs fast access to a published sample, a later zoom
+can benefit from extra precision, and an interchange file must be readable
+by another application. Each has its own storage decision.
 
-In the next render the center may move. A sufficiently accurate
-trajectory retained from the first render can supply a new reference
-by perturbation, saving a second sequence of wide products
-(\cref{sec:ref-orbit-calc}). Keeping that extra trajectory itself
-consumes memory. The two decisions therefore have different
-consumers.
+\subsection{Orbit storage for rendering}
+\label{subsec:orbit-storage}
 
-\begin{enumerate}
-  \item \textbf{Orbit storage} for perturbation use (\code{PExtras}):
-  \begin{itemize}
-    \item \code{Disable} exposes each exact pair \((\hat{x}_n,\hat{y}_n)\).
-          Storage defaults to an uncompressed array. The lossless option
-          uses indexed blocks of corrected samples and preserves the
-          same sample layout for consumers (\cref{sec:lossless-runtime}).
-    \item \code{SimpleCompression}: store a compressed subset of iterations using an error exponent
-          determined by \code{Fractal::CompressionError}.
-    \item \code{MaxCompression}: store the Imagina-compatible compressed
-          representation used by \code{CompressMax}.
-    \item \code{Bad}: store orbit values plus underflow/diagnostic flags.
-  \end{itemize}
-  \item \textbf{Reuse storage} for intermediate-precision regeneration (\code{ReuseMode}):
-  \begin{itemize}
-    \item \code{SaveForReuse1/2}: store uncompressed \code{mpf\_t} reuse entries.
-    \item \code{SaveForReuse3}: store an intermediate-compressed reuse stream.
-    \item \code{SaveForReuse4}: currently unsupported; the implementation
-          reaches an assertion instead of producing a reuse stream.
-  \end{itemize}
-\end{enumerate}
+Let $N$ count the published coordinate pairs
+$(\hat{x}_n,\hat{y}_n)$, including the origin. A perturbation loop
+typically consumes consecutive pairs. An LA skip can move the reader
+to an arbitrary index. The renderer selects the arithmetic and
+\code{OrbitStorage::Mode} selects one of five ways to supply those
+pairs to both kinds of reads.
 
-The first choice determines what a pixel reader can recover. The
-second determines what a future reference generator can recover.
-A compressed pixel stream alone need not carry the precision required
-to regenerate a nearby reference.
+\begin{description}
+  \item[Uncompressed] Store each pair and index it directly. A sample
+    width of $b$ bytes gives a payload of $Nb$ bytes. These words
+    define the reference for bitwise comparisons.
+  \item[Lossy RC] Store the origin and selected absolute waypoints.
+    For $K$ retained pairs of $b_{\rm RC}$ bytes each, including their
+    index fields, the payload is $Kb_{\rm RC}$ bytes. A seek locates
+    the last preceding waypoint by binary search and replays the
+    recurrence. The error test determines the gaps between waypoints
+    (\cref{sec:refcomp-runtime-access}).
+  \item[Lossless FMA] Start each block with an absolute pair. Predict
+    the next pair with fused operations and record a correction for
+    every transition.
+  \item[Lossless FMA bitmap] Use the same prediction. One bit per
+    transition indicates whether the pair needs any correction.
+  \item[Lossless fixed bitmap] Retain extra prediction bits on a
+    fixed-point grid. A bitmap again marks corrections. Literal
+    encoding handles inputs outside the predictor's range.
+\end{description}
+
+For all three packed methods, a seek within a physical block of
+capacity $B$ requires at most $B-1$ transitions. Shared intervals can
+add a search over spans. Sequential reads retain the corrected state.
+\Cref{sec:lossless-runtime} accounts for the anchors, offsets, spans and
+padding. Ratios measured in samples alone omit these costs. For example,
+a stream of $L$ bytes costs $8L/N$ bits per logical pair regardless of
+the number of stored records.
+
+\paragraph{Construction and replay.}
+The single-threaded, pipelined and GPU producers in
+\cref{sec:ref-orbit-calc} publish samples in logical order.
+\code{OrbitStorage::Builder} consumes each successor once and retains
+its state across batches. The packed writer buffers a bounded tail
+alongside its growing output. The waypoint writer retains a prediction
+and emits an absolute pair when its error test fires. Neither requires
+a temporary array of all $N$ uncompressed pairs. A reader can inspect
+the growing reference. Once sealed, a typed view and cursor keep
+method selection outside the pixel loop. The cache distinguishes
+methods and their applicable settings, including the RC error exponent
+or the packed block size and upload policy.
+
+The three lossless methods recover every published word, including HDR
+exponents. They preserve any prior rounding or import error as well.
+Lossy RC instead guarantees that a seek agrees with a sequential replay
+of the same waypoints under the same arithmetic. The two statements
+lead to different pixel comparisons in \cref{subsec:proof-lossless-delivery}.
+Changing orbit storage alone leaves the LA step size, acceptance
+thresholds and row storage unchanged (\cref{subsec:la-row-sharing}).
+
+\paragraph{Separate consumers.}
+A nearby zoom can regenerate a reference from an intermediate trajectory
+(\cref{subsec:ref-orbit-reuse}). The \code{ReuseMode} selection controls
+that trajectory independently of the five pixel representations. An
+Imagina file uses its own maximum compression algorithm and can carry an
+optional exact extension (\cref{subsec:imagina-format,subsec:exact-imagina}).
+Neither interchange nor reuse adds a sixth pixel storage method.
 
 \subsection{Reuse-based orbit regeneration}
 \label{subsec:ref-orbit-reuse}
@@ -221,10 +253,9 @@ potentially impacting performance.
 \subsubsection{SaveForReuse Modes}
 
 The selections in \cref{tab:reference-backends} distinguish reuse storage
-from the arithmetic backend. MT9 currently uses \code{DontSaveForReuse}:
-it can publish uncompressed or waypoint-compressed downstream samples and
-use the existing Imagina interchange path, but it does not create the extra
-high-precision reuse stream consumed by the medium-reference backends.
+from the arithmetic backend. MT9 uses \code{DontSaveForReuse}. It can
+publish any of the five pixel representations and use Imagina interchange
+without constructing the additional high-precision reuse stream.
 
 Both \code{SaveForReuse1} and \code{SaveForReuse2} store the same uncompressed
 MPIR reuse-entry format.  They differ in execution strategy.
@@ -395,7 +426,7 @@ well as to direct authoritative generation.
 The reference producer in \cref{sec:ref-orbit-calc} publishes a
 reduced pair $(\hat{x}_n,\hat{y}_n)$ after each high-precision step.
 A pixel may request a distant index after an LA skip and then walk
-the reference one sample at a time. The lossless mode preserves the
+the reference one sample at a time. All three lossless methods preserve the
 published words for both access patterns. The guarantee begins at
 publication. Rounding in the producer, the LA approximation and
 Imagina interchange have their own accuracy limits.
@@ -543,7 +574,7 @@ expands a repeated logical interval into a second array.
 
 Both LA~v2 and LA~v3 can use these reads. The LA~v2
 perturbation-only variant also supports them without an LA table.
-An explicit RC selection continues to use simple lossy waypoints.
+Lossy RC uses the waypoint reader described in \cref{sec:refcomp-runtime-access}.
 The assumptions and bit-level equivalence theorem appear in
 \cref{subsec:proof-lossless-delivery}.
 
@@ -555,7 +586,7 @@ a self-contained packed reference after the Imagina data. Its reader
 can skip the max decompression workspace entirely
 (\cref{subsec:exact-imagina}).
 
-\subsection{Reference Compression}
+\subsection{Lossy RC and Imagina interchange}
 \label{sec:ref-compression-zhuoran}
 
 Zhuoran developed the reference-compression idea for saving orbit files
@@ -906,9 +937,9 @@ for both patterns. A cached reader avoids a fresh search on each
 sequential step, and a binary search bounds the cost of locating a
 new anchor after a jump.
 
-For the CPU simple format, \cref{subsec:reference-orbit-proof-simple-replay}
-shows that both access paths reconstruct the same sample and bounds
-the error allowed by the rounded waypoint placement test.
+The CPU and CUDA cursors implement the same search and advance
+algorithm. \Cref{subsec:reference-orbit-proof-simple-replay} establishes
+the replay invariant and analyzes the rounded waypoint placement test.
 
 \paragraph{Random access via waypoint search.}
 The compressed reference orbit is stored as a strictly increasing sequence of
@@ -932,27 +963,25 @@ low-precision recurrence forward from that anchor for
   \qquad t = i_{k^\star}, \dots, n-1,
   \label{eq:replay-recurrence}
 \end{equation}
-with the same reduction/normalization operations used during compression.
-Replaying from a waypoint provides random access for linear approximation
-and analysis routines that must probe isolated iteration indices.
+using the reduction operations of the selected reader. A converted
+waypoint and a recurrence at another precision can each change a low bit.
+The equality of access paths holds for a fixed conversion and recurrence.
 
 \paragraph{Sequential access via cached linear scans.}
-In contrast, perturbation pipelines typically consume the reference orbit in
-monotone order.  Repeating a binary search for every \(n+1\) would be wasteful,
-so the decompressor maintains a small cache of recently reconstructed states,
-including both their uncompressed and compressed indices.  When a request
-targets the immediate successor of a cached iteration, the decompressor advances
-the state in-place:
+An RC cursor records the current logical index, the reconstructed pair
+and the first unread physical slot. The slot can equal $K$ throughout
+a long suffix after the last waypoint. Checking the physical bound
+before loading a waypoint makes a sentinel unnecessary. For a request
+at the immediate successor the cursor applies one of two rules.
 \begin{itemize}
   \item If the next uncompressed index lies strictly between two waypoints, a
         single recurrence step is performed.
   \item If the next index coincides with a waypoint, the cached state is replaced
         by the stored waypoint value and the compressed index is advanced.
 \end{itemize}
-A dual-entry cache tolerates minor access jitter by retaining both the most
-recent and the previously-recent state; exact cache hits are returned
-immediately, and near-sequential requests avoid both binary search and replay
-from older anchors.
+The CPU cache retains two cursor states. A repeated query can return
+either cached pair and a successor can advance from either state.
+A CUDA thread carries its own cursor for a sequential traversal.
 
 \paragraph{Combined complexity and practical behavior.}
 Over $m$ consecutive successors the cache advances $m$ times,

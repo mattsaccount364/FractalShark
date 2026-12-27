@@ -174,7 +174,7 @@ template <typename IterType, typename Type, PerturbExtras PExtras> class GPUPert
 
 template <typename IterType, class T, class SubType> class GPU_LAReference;
 
-namespace Lossless {
+namespace OrbitStorage::Blocks {
 class Upload;
 }
 
@@ -207,8 +207,8 @@ public:
     template <typename IterType, typename Type, PerturbExtras PExtras>
     GPUPerturbSingleResults<IterType, Type, PExtras> *GetPtr2();
 
-    void SetLossless(size_t generation, std::unique_ptr<Lossless::Upload> orbit);
-    const Lossless::Upload *GetLossless() const;
+    void SetOrbitBlocks(size_t generation, std::unique_ptr<OrbitStorage::Blocks::Upload> orbit);
+    const OrbitStorage::Blocks::Upload *GetBlocks() const;
     size_t GetHostGenerationNumber1() const;
     size_t GetHostGenerationNumber2() const;
     size_t GetHostLaGenerationNumber1() const;

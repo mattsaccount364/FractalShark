@@ -187,6 +187,7 @@ public:
         uint32_t ActiveLimbs{};
         uint32_t StorageLimbs{};
         std::optional<FractalShark::RefOrbitDynamicPrecisionStats> Dynamic{};
+        std::optional<FractalShark::RefOrbitReturnMapStats> ReturnMap{};
     };
 
     static constexpr uint64_t ReferenceReusePaddingBits =
@@ -399,6 +400,17 @@ private:
         HighPrecision initY,
         const PerturbationResults<IterType, T, Anchor> *existingResults);
 
+    template <class Engine,
+              typename IterType,
+              class T,
+              class SubType,
+              PerturbExtras PExtras,
+              BenchmarkMode BenchmarkState>
+    void AddPerturbationReferencePointReturnMap(const FractalShark::RefOrbitDecision &decision,
+                                                const PointZoomBBConverter &ptz,
+                                                const HighPrecision &cx,
+                                                const HighPrecision &cy);
+
     template <typename IterType,
               class T,
               class SubType,
@@ -452,7 +464,7 @@ private:
               RefOrbitCalc::BenchmarkMode BenchmarkState,
               PerturbExtras PExtras,
               RefOrbitCalc::ReuseMode Reuse>
-    void AddPerturbationReferencePointGPU(const FractalShark::RefOrbitDecision &decision,
+    bool AddPerturbationReferencePointGPU(const FractalShark::RefOrbitDecision &decision,
                                           const PointZoomBBConverter &ptz,
                                           HighPrecision cx,
                                           HighPrecision cy);

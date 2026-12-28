@@ -1800,6 +1800,9 @@ TEST(NewtonRefinement_CpuGuardedResume)
         ASSERT_TRUE(ReadFullNRCheckpoint(state));
         ASSERT_TRUE(state.phase == NRCheckpointPhase::Main && state.innerIteration == 1);
         ASSERT_TRUE(run() && feature.IsRefined());
+        ASSERT_EQ(feature.IsCertified(), backend == NRInnerLoopBackend::CpuCertifiedReturnMap);
+        if (feature.IsCertified())
+            ASSERT_TRUE(std::string_view(feature.GetCertificate()->Fallback) == "partial checkpoint");
         ASSERT_TRUE(ReadFullNRCheckpoint(state));
         ASSERT_TRUE(state.phase == NRCheckpointPhase::Complete && !state.innerIteration);
         ASSERT_TRUE(state.diag.valid && !state.diag.activePrecisionBits);
@@ -1817,7 +1820,9 @@ TEST(NewtonRefinement_CpuGuardedResume)
     // The remaining parameter error is about 2^-362. One Newton
     // correction suffices at the guarded target of 640 bits.
     const std::string close = "1 -1" + std::string(108, '0') + "1";
-    for (const auto backend : {NRInnerLoopBackend::CpuST, NRInnerLoopBackend::CpuMT}) {
+    for (const auto backend : {NRInnerLoopBackend::CpuST,
+                               NRInnerLoopBackend::CpuMT,
+                               NRInnerLoopBackend::CpuCertifiedReturnMap}) {
         const auto hit = resume(backend, close, guarded, close);
         ASSERT_EQ(hit.iteration, 1u);
         ASSERT_FALSE(hit.diag.wantHalley);
@@ -2549,7 +2554,7 @@ ReplayNewtonEndpoint(const std::filesystem::path &path,
 // viewport center is not itself a refinement seed. Run the expensive
 // search only in the expanded Newton suite.
 void
-CheckView31Refinement()
+CheckView31Refinement(NRInnerLoopBackend backend)
 {
     constexpr mp_bitcnt_t reportedBits = 5010;
     constexpr uint64_t period = 452276;
@@ -2577,9 +2582,10 @@ CheckView31Refinement()
     const auto bits = feature.GetCandidate()->mpfPrecBits;
     ASSERT_TRUE(bits >= reportedBits);
     const FeatureFinder<uint64_t, HDRFloat<double>, PerturbExtras::Disable> finder;
-    ASSERT_TRUE(finder.RefinePeriodicPoint_HighPrecision(
-        feature, NRInnerLoopBackend::Auto, false, NRCheckpointSavePolicy::Save));
+    ASSERT_TRUE(
+        finder.RefinePeriodicPoint_HighPrecision(feature, backend, false, NRCheckpointSavePolicy::Save));
     ASSERT_TRUE(feature.IsRefined());
+    ASSERT_EQ(feature.IsCertified(), backend == NRInnerLoopBackend::CpuCertifiedReturnMap);
     ASSERT_EQ(feature.GetPeriod(), period);
     NRCheckpointData complete{};
     ASSERT_TRUE(ReadFullNRCheckpoint(complete));
@@ -2614,7 +2620,7 @@ CheckView31Refinement()
     // Separate the numerical result from the cost of proving uniqueness.
     // Use the same root and the same input radius in both checks. A wide
     // disk may include several centers, even when the local disk isolates
-    // the desired one. Run neither proof from the application.
+    // the desired one. The manual backend only promises local isolation.
     const auto &candidate = *feature.GetCandidate();
     ScopedMpfComplex seed{bits};
     mpf_set(seed.Value.re, candidate.cX_hp.backend());
@@ -2807,7 +2813,7 @@ CheckNewtonRefinementStudy(NRInnerLoopBackend backend)
         if (!expanded)
             return;
         if (!compareBackends) {
-            CheckView31Refinement();
+            CheckView31Refinement(NRInnerLoopBackend::Auto);
             compare(2, 512, "-0.9999", "0", "0.01", -6);
         }
         compare(43, 512, "-0.7431325047313953", "0.1317911288697174", "1e-12", -40);
@@ -3703,6 +3709,15 @@ TEST(NewtonCertificate_AutoWithoutCuda)
 }
 
 TEST(NewtonCertificate_MpirCenters) { CheckNewtonRefinementStudy(NRInnerLoopBackend::CpuST); }
+
+// Opt in to the actual PT scan without also running the timing sweeps.
+TEST(CertifiedReturnMap_NewtonView31)
+{
+    if (Platform::EnvironmentVariable("FS_NEWTON_STUDY")) {
+        RenderTests::ScopedDirectory scratch{"CertifiedReturnMap_NewtonView31"};
+        CheckView31Refinement(NRInnerLoopBackend::CpuCertifiedReturnMap);
+    }
+}
 
 TEST(NewtonCertificate_EndpointReplay)
 {

@@ -210,6 +210,30 @@ HpSharkReferenceOneShotRequiredStage()
 
 } // namespace NTT
 
+// Non-owning view of one capture batch. Each row stores two exponent/sign
+// tags (2 * frexp exponent + sign) followed by X and Y, each a normalized
+// little-endian magnitude times 2^(exponent - 32*Words). Width is uniform
+// within a session and never exceeds the active limbs. A zero leading word
+// is a range-stop marker, never an exact zero.
+struct CaptureWindow {
+    static constexpr int MinimumExponent = -(1 << 26);
+    static constexpr int MaximumExponent = 2;
+    uint32_t *Data{};
+    uint32_t Words{};
+
+    CUDA_CRAP_BOTH uint32_t *
+    Row(size_t index) const
+    {
+        return Data + 2 * (Words + 1) * index;
+    }
+
+    size_t
+    Bytes(size_t count) const
+    {
+        return 2 * (Words + 1) * count * sizeof(uint32_t);
+    }
+};
+
 template <class SharkFloatParams> struct HpSharkReferenceResults {
     // The double and paired render paths both start with a binary64 projection.
     // Of 64 leading bits, 53 are retained. The low twelve include the parity bit.
@@ -240,6 +264,10 @@ template <class SharkFloatParams> struct HpSharkReferenceResults {
     alignas(16) typename SharkFloatParams::ReferenceIterT OutputIters[MaxOutputIters];
 
     alignas(16) HpShark::NTT::HpSharkReferenceWorkspace<SharkFloatParams> *Workspace;
+
+    // Only the hybrid NTT specialization writes here. The host allocates
+    // one batch lazily and owns it until the session shuts down.
+    CaptureWindow DeviceCapture{};
 
     // Host-side lifecycle state. Device code never dereferences these members.
     alignas(16) HpSharkReferenceResults<SharkFloatParams> *DeviceResults;

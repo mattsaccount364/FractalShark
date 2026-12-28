@@ -20,9 +20,11 @@ in two phases, following the approach of Imagina~\cite{Imagina}.
   the renderer's native floating-point type~$T$ (which may be \code{float},
   \code{double}, or \code{HDRFloat}).
 \item \textbf{Phase~B (MPF refinement).}
-  Polish the candidate to arbitrary precision using GMP \code{mpf\_t}
-  arithmetic, employing a mixed Newton--Halley iteration with precision
-  management modeled after Imagina.
+  Polish the candidate at high precision. The ordinary solver uses
+  mixed Newton--Halley iteration with precision management modeled
+  after Imagina. The manual return-map solver estimates Newton
+  corrections and checks the final center separately
+  (\cref{sec:newton-return-maps}).
 \end{enumerate}
 Phase~A can use direct iteration, perturbation or LA~v2 to find a
 candidate before committing to the wider arithmetic of Phase~B.
@@ -131,13 +133,15 @@ search disk or with a zero scale denominator. An accepted
 the working precision requested for Phase~B.
 
 \paragraph{Phase~B: MPF refinement (\code{RefinePeriodicPoint\_HighPrecision}).}
-The method retrieves the candidate from \code{FeatureSummary}, converts
-its coordinates to GMP \code{mpf\_t} at the candidate's stored precision,
-and calls the Imagina-style mixed Newton--Halley polisher described in
-\cref{subsec:ff-newton,subsec:ff-halley,subsec:ff-mixed-prec}.  On
-acceptance the caller publishes the refined coordinates and period
-and marks the candidate as refined. The displayed residual and intrinsic
-radius retain their Phase~A values.
+The method retrieves the candidate from \code{FeatureSummary} and
+selects a solver before reading a checkpoint. The ordinary path
+converts the coordinates to GMP \code{mpf\_t} at the stored precision
+and calls the mixed Newton--Halley polisher in
+\cref{subsec:ff-newton,subsec:ff-halley,subsec:ff-mixed-prec}.
+The return-map path has its own acceptance rule
+(\cref{subsec:newton-return-acceptance}). On success, the caller
+publishes the refined coordinates and period. The residual and
+intrinsic radius retain their Phase~A values.
 
 \paragraph{Parallel orbit evaluation.}
 The high-precision forward evaluation
@@ -534,9 +538,9 @@ guides scheduling and gives no bound on Newton iterations.
 On the CPU branch, a machine with at
 least three logical processors uses CPU MT for $w\geq1{,}024$ or
 for $w\geq192$ and $p\geq2{,}048$. Other cases use CPU ST.
-All refinement routes use the numerical final correction in
-\cref{subsec:ff-mixed-prec}. The test suite can independently enclose
-a root using \cref{subsec:proof-stored-correction}.
+Auto and the direct CPU and GPU routes use the numerical final
+correction in \cref{subsec:ff-mixed-prec}. The manual CPU experiment
+in \cref{sec:newton-return-maps} requires an independent root check.
 
 A forced backend bypasses this whole-solve choice. GPU Auto applies
 \cref{subsec:gpu-product-routing} separately to each endpoint at its
@@ -947,7 +951,7 @@ raises the derivative floor as well. For example, $P_c=49{,}152$
 and $E_{\rm scale}=0$ require $12{,}232$ derivative bits before
 the coordinate cap. A fixed 256-bit slope in such a solve can limit
 the gain to roughly 256 bits per step and exhaust the 32-step budget.
-The checked bounds on this rule appear in \cref{subsec:proof-interactive-newton}.
+The precision limits are analyzed in \cref{subsec:proof-interactive-newton}.
 
 The CPU evaluators use $P_d$ for the copy of $z$, its doubling,
 the four derivative products, and their pairwise sums or differences.
@@ -1045,9 +1049,9 @@ correction. Exhausting 32 main steps without a successful guarded
 step or a convergence trigger rejects the attempt. The last evaluation requests
 $P_c+128$ bits for both the orbit and slope, retaining $P_c$ at the
 GPU storage ceiling if four more words do not fit. The quotient uses
-$P_c$ bits. The same subtraction and disk checks apply. No independent
-disk scan or automatic second solve runs during interactive zoom,
-Feature AutoZoom, or checkpoint resume.
+$P_c$ bits. The same subtraction and disk checks apply. The ordinary
+backends finish here during interactive zoom, Feature AutoZoom, and
+checkpoint resume.
 
 The equation $F(c)=z_p(c)=0$ also holds at a center whose least period
 divides $p$. For example, $c=-1$ satisfies both $z_2=0$ and $z_4=0$.
@@ -1186,8 +1190,9 @@ step qualifies. Ordinary slopes are at most $P_c$, so the two
 cases use distinct widths. A zero inner index denotes a completed
 outer step and the solver advances to the next outer iteration. A final-phase
 record bypasses the main loop. An out-of-disk saved parameter is
-rejected before evaluating an orbit. A complete record receives one
-fresh guarded evaluation at its stored parameter. Its derivative must
+rejected before evaluating an orbit. In the ordinary backends a
+complete record receives one fresh guarded evaluation at its stored
+parameter. Its derivative must
 be nonzero and the computed correction must satisfy
 $|F/F'|^2\,2^{2P_c}\leq 1$. The check keeps the saved coordinate and
 file unchanged. In an endpoint call,
@@ -1205,22 +1210,11 @@ Cancellation prevents publication of a newly refined candidate.
 With checkpoint preservation selected, an earlier file can still
 refer to an earlier calculation.
 
-\paragraph{Checked endpoint evaluation and resume.}
-\code{FeatureEndpoint.exact\_derivatives} identifies the first and
-second complex parameter derivatives computed by the exact model of
-\code{EvaluateCriticalOrbitAndDerivsST}. Each step uses the previous
-orbit and derivative values. \code{FeatureEndpoint.prefix\_bound\_le}
-encloses all three mixed-precision outputs from local arithmetic
-residuals. The residuals include the copy to derivative precision and
-the extended-exponent conversions used in the second-derivative update.
-
-\code{FeatureEndpoint.checkpoint\_resume} proves that the fresh branch
-uses the zero state and the positive resume branch uses the supplied
-state at that index. Given a faithful restoration of the represented
-state and the same candidate, precision, and deterministic step,
-resuming agrees with uninterrupted evaluation at any common completed
-index. A progress checkpoint before body $k$ describes the state after
-$k$ completed steps.
+The direct evaluator requires the restored orbit and both derivatives
+to describe the same completed step (\cref{subsec:proof-feature-endpoint}).
+The return-map solver uses these rules for partial checkpoints and
+rechecks a completed coordinate independently
+(\cref{subsec:newton-return-acceptance}).
 
 \subsection{Threading model}
 \label{subsec:ff-threading}
@@ -1258,6 +1252,6 @@ inner loop to the Direct Convolution or NTT kernel described in
 updates. At a chunk boundary the host may save the completed
 state and resume at the same index.
 
-The next part examines how the reference arithmetic, published
-samples and endpoint errors affect the renderer and the solver,
-beginning with \cref{sec:reference-orbit-proofs}.
+For long periods, repeating the full orbit can dominate refinement.
+\Cref{sec:newton-return-maps} shows how a CPU solver can estimate
+the endpoint and slope from shorter returns.

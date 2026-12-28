@@ -32,14 +32,52 @@ and row \(r\) is
   c_{r,k}=(x_{\min}+k h_x)+\mathrm i(y_{\max}-r h_y).
 \]
 Here \(W,H\) are sample-grid dimensions, including supersampling
-when used. Let \(\widetilde c_\star\) be the represented reference
+when used. Since \(y_{\max}=y_{\min}+Hh_y\), the theorem
+\code{CpuPixelOffset.screenSample\_eq} identifies the lower-left
+coordinates of the same point as \((k,H-r)\). Row zero lies on
+the top edge. Let \(\widetilde c_\star\) be the represented reference
 anchor and \(\widehat{\Delta c}_{r,k}\) the computed sample offset.
 \code{CpuPixelOffset.offset\_error\_le} bounds
 \(\lVert \widetilde c_\star+\widehat{\Delta c}_{r,k}-c_{r,k}\rVert_1
 \le E_x+E_y\), where \(E_x,E_y\) are the respective axis
 allowances for the pitch and anchor differences and the sample
-arithmetic. The vertical sign follows from increasing row
-indices downward (\cref{sec:mapping}).
+arithmetic. Each allowance includes MPIR subtraction of the span
+and the anchor displacement, division, conversion and reduction,
+index conversion and the final multiply and subtract. The proof
+uses the represented viewport and anchor of \cref{sec:mapping},
+exact positive integer extents at division and the local arithmetic
+contracts for the executed operations.
+
+\subsection{Direct escape decisions and grouped counts}
+\label{subsec:proof-direct-counts}
+
+The reference for an escape count depends on when the kernel
+credits an update (\cref{sec:mandel-base-kernels,sec:chunking}).
+For individual steps, \code{DirectEscape.analytic\_test} equates
+the open disk of radius two to \eqref{eq:pixel-bailout}. Given a
+finite measurement \(s\) with \(\bigl|s-|z|^2\bigr|\le e\),
+either \(s+e<4\) certifies continuation or \(s-e\ge4\) certifies
+termination. Induction on the remaining budget in
+\code{unit\_correct} gives the direct count and escape flag if
+one of the margins holds at each attempted step. The proof takes
+the error bounds for the actual operation order as inputs.
+
+An explicit continuation predicate in a user formula credits the
+first failed step. For the same Boolean sequence,
+\code{explicit\_credit} gives the individual count plus one on
+failure, with no extra credit at exhaustion. The statement assumes
+the observations and leaves the interpretation of the formula to
+the evaluator.
+
+For groups of \(k>1\) updates, \code{group\_bounds} inducts over
+the group endpoints. Let \(N\) be the limit and \(n\) the returned
+count. Every positive boundary before \(n\) passed, and \(n<N\)
+implies a failure at \(n\). Since \(k\mid n\) and \(n<N+k\),
+\code{stored} proves that a \(b\)-bit store preserves \(n\) when
+\(N+k\le2^b\). If all endpoints pass, \code{rounded\_limit} gives
+\(n=k\lceil N/k\rceil\). The theorem \code{examples} checks short,
+empty and interrupted runs. The endpoint observations leave the
+interior of a group unconstrained.
 
 \subsection{One scalar attempt}
 \label{subsec:proof-scalar-identity}
@@ -186,6 +224,38 @@ The guarantee is conditional on the measured HDR values, their local
 arithmetic allowances, and the margins above. The model covers the CPU
 HDRx32 and HDRx64 paths with Approximation Transform inactive. The
 renderer uses its existing gates and bailout comparison at runtime.
+
+\subsection{Escape counts across BLA~v1 jumps}
+\label{subsec:proof-bla-counts}
+
+A BLA~v1 jump must fit the table and preserve the count across
+the whole span (\cref{sec:bilinear-approx}).
+The theorem \code{BLAv1.coefficients\_merge} establishes the
+affine composition. For a left child \(A\delta+B\Delta c\),
+let \(R\) bound the input and \(C\) the pixel offset.
+If \(R\) fits the left radius and \(|A|R+|B|C\) fits the right
+radius, \code{merged\_radius\_safe} places both child inputs in
+their respective disks. The alignment result
+\code{rowStart\_aligned} uses slot \(j\) at level \(\ell\)
+starting at \(1+j2^\ell\). The actual length must also fit the
+readable window (\code{readable\_span}), even for a short last row.
+
+For a given incoming state error, \code{BLAv1.bound\_le} charges
+the omitted square on each step. The delivered reference supplies
+its adjacent residuals through \code{BLAv1.window\_valid}.
+A norm plus its error strictly below two at every consumed
+position, including the endpoint, gives \code{BLAv1.no\_escape}.
+The theorem \code{observed\_endpoint\_le} adds the errors of the
+stored coefficients and rounded jump evaluation at handoff.
+
+In \code{BLAv1.Run.correct}, an accepted jump has positive length,
+fits strictly inside the iteration budget, passes the represented
+endpoint test and satisfies the interior and endpoint bounds.
+A miss, including a rejected endpoint, starts the scalar attempt
+from the unchanged state. Induction over accepted jumps, scalar
+steps and termination gives the direct count and escape flag.
+The argument assumes the lookup outcomes and local arithmetic
+bounds. The native table search lies outside the model.
 
 \subsection{Scale changes and GPU escape counts}
 \label{subsec:proof-scaled-perturbation}

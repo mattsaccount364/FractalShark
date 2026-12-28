@@ -953,7 +953,7 @@ __maxnreg__(HpShark::RegisterLimit)
     HpShark::OrbitArithmetic::MattsCudaAssert(workspace->ValidPlanMask == fullPlanMask);
 }
 
-template <class SharkFloatParams>
+template <class SharkFloatParams, bool capture>
 __global__ void
 __maxnreg__(HpShark::RegisterLimit)
     HpSharkReferenceGpuLoop(HpSharkReferenceResults<SharkFloatParams> *SharkRestrict combo,
@@ -1032,7 +1032,17 @@ __maxnreg__(HpShark::RegisterLimit)
         // A fused matrix step publishes the next plan alongside its normalized
         // output. First steps and nonmatrix transitions keep the probe barrier.
         const auto prepare = [&](HpSharkIterationSlot<SharkFloatParams> &slot, uint64_t iteration) {
-            HpShark::OrbitArithmetic::CheckPeriodicity<SharkFloatParams>(combo, iteration);
+            if constexpr (capture) {
+                // Only the CPU can decide to publish or stop a hybrid orbit.
+                // Include the last probe that lies outside the safe input
+                // range so the CPU can recover it, if needed.
+                if (HpShark::OrbitArithmetic::EndCapture(*combo)) {
+                    ++combo->OutputIterCount;
+                    combo->PeriodicityStatus = PeriodicityResult::Escaped;
+                }
+            } else {
+                HpShark::OrbitArithmetic::CheckPeriodicity<SharkFloatParams>(combo, iteration);
+            }
             if (combo->PeriodicityStatus == PeriodicityResult::Continue)
                 ReferenceDetail::PrepareReferenceIteration<SharkFloatParams>(
                     slot, combo, block.dim_threads().x);
@@ -1046,7 +1056,9 @@ __maxnreg__(HpShark::RegisterLimit)
                     prepare(current, iteration);
                 grid.sync();
             }
-            if constexpr (HpSharkReferenceResults<SharkFloatParams>::PublishesBinary64) {
+            if constexpr (capture) {
+                HpShark::OrbitArithmetic::CaptureLeadingPair(*combo, combo->DeviceCapture, iteration);
+            } else if constexpr (HpSharkReferenceResults<SharkFloatParams>::PublishesBinary64) {
                 if (HpShark::OrbitArithmetic::OwnsPublication())
                     ReferenceDetail::RepairTransformPublication(combo, current);
             }
@@ -1155,15 +1167,25 @@ template <class SharkFloatParams>
 void
 ComputeHpSharkReferenceGpuLoop(const HpShark::LaunchParams &launchParams,
                                cudaStream_t &stream,
-                               void *kernelArgs[])
+                               void *kernelArgs[],
+                               bool capture)
 {
+    // Do not add branches to the regular loop. Query the specialization
+    // that will actually launch for occupancy and dynamic shared memory.
+    auto kernel = HpSharkReferenceGpuLoop<SharkFloatParams, false>;
+    if constexpr (SharkFloatParams::EnablePeriodicity &&
+                  std::is_same_v<typename SharkFloatParams::SubType, double>) {
+        if (capture)
+            kernel = HpSharkReferenceGpuLoop<SharkFloatParams, true>;
+    } else if (capture) {
+        throw FractalShark::FractalSharkSeriousException("Unsupported transform capture family");
+    }
     int device = 0;
     const cudaError_t getDevice = cudaGetDevice(&device);
     ReferenceLaunchDetail::CheckCuda(getDevice, "cudaGetDevice for HpSharkReferenceGpuLoop");
 
     cudaFuncAttributes functionAttributes{};
-    const cudaError_t getFunctionAttributes =
-        cudaFuncGetAttributes(&functionAttributes, HpSharkReferenceGpuLoop<SharkFloatParams>);
+    const cudaError_t getFunctionAttributes = cudaFuncGetAttributes(&functionAttributes, kernel);
     ReferenceLaunchDetail::CheckCuda(getFunctionAttributes,
                                      "cudaFuncGetAttributes(HpSharkReferenceGpuLoop)");
 
@@ -1198,18 +1220,26 @@ ComputeHpSharkReferenceGpuLoop(const HpShark::LaunchParams &launchParams,
         throw FractalShark::FractalSharkSeriousException(message.str());
     }
 
-    const cudaError_t attribute = cudaFuncSetAttribute(HpSharkReferenceGpuLoop<SharkFloatParams>,
-                                                       cudaFuncAttributeMaxDynamicSharedMemorySize,
-                                                       sharedMemoryBytes);
+    const cudaError_t attribute =
+        cudaFuncSetAttribute(kernel, cudaFuncAttributeMaxDynamicSharedMemorySize, sharedMemoryBytes);
     ReferenceLaunchDetail::CheckCuda(attribute, "cudaFuncSetAttribute(HpSharkReferenceGpuLoop)");
 
     HpShark::LaunchParams resolved{launchParams};
     if (resolved.NumBlocks == 0) {
         HpShark::CudaLaunchConfig config;
+        if (capture && ReferencePacking<SharkFloatParams>::Balanced) {
+            // A balanced capture has at most 2^15 slots on the short matrix
+            // path. Beyond one block per 256 slots, extra resident blocks
+            // mainly participate in grid barriers. Cap the occupancy search
+            // at ten warps for this variant. Device limits may reduce either
+            // dimension and all transform and carry passes use grid strides.
+            constexpr int slotsPerBlock = 256;
+            constexpr int warpSizeLimit = 10 * 32;
+            config.maxBlocks = ReferencePacking<SharkFloatParams>::BalancedLengthLimit / slotsPerBlock;
+            config.blockSizeLimit = warpSizeLimit;
+        }
         const cudaError_t result =
-            config.compute(reinterpret_cast<const void *>(HpSharkReferenceGpuLoop<SharkFloatParams>),
-                           sharedMemoryBytes,
-                           resolved);
+            config.compute(reinterpret_cast<const void *>(kernel), sharedMemoryBytes, resolved);
         ReferenceLaunchDetail::CheckCuda(result, "LaunchConfig.compute(HpSharkReferenceGpuLoop)");
     } else {
         int maxThreadsPerBlock = 0;
@@ -1230,13 +1260,12 @@ ComputeHpSharkReferenceGpuLoop(const HpShark::LaunchParams &launchParams,
     }
 
     kernelArgs[2] = &sharedMemoryBytes;
-    const cudaError_t launch =
-        cudaLaunchCooperativeKernel(reinterpret_cast<void *>(HpSharkReferenceGpuLoop<SharkFloatParams>),
-                                    dim3(resolved.NumBlocks),
-                                    dim3(resolved.ThreadsPerBlock),
-                                    kernelArgs,
-                                    sharedMemoryBytes,
-                                    stream);
+    const cudaError_t launch = cudaLaunchCooperativeKernel(reinterpret_cast<void *>(kernel),
+                                                           dim3(resolved.NumBlocks),
+                                                           dim3(resolved.ThreadsPerBlock),
+                                                           kernelArgs,
+                                                           sharedMemoryBytes,
+                                                           stream);
     ReferenceLaunchDetail::CheckLaunch(launch, "HpSharkReferenceGpuLoop", resolved);
     const cudaError_t immediate = cudaGetLastError();
     ReferenceLaunchDetail::CheckCuda(immediate,

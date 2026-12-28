@@ -71,20 +71,40 @@ The base LA step applies the prepared input to the state coefficient
 and adds a contribution from the parameter coefficient. A composed
 entry inserts the appropriate derivative factor at the next
 reference boundary (\cref{sec:la-composite,sec:la-derivatives}).
-\code{LAv2Coefficients.block\_coefficients\_le} carries forward
-the allowances on the stored coefficient products and sums.
+Starting from the exact seed \((1,1)\),
+\code{LAv2Coefficients.Build.bound\_le} follows the supplied
+\code{Step} and \code{Composite} construction trace. Both junction
+products and their reductions precede multiplication by the right
+state coefficient. The theorem charges the local multiplication
+and addition allowances against the exact linear tail on the same
+samples. The result \code{block\_coefficients\_le} supplies both
+coefficient errors to the handoff.
+
+For a fixed row and reference,
 \code{LAv2Derivatives.evaluate\_hasDerivAt} differentiates the
-modeled evaluation, and \code{block\_endpoint\_error\_le}
-transports its derivative error to the endpoint. The derivative
-proof uses the linear product difference and a local residual,
-as in \cref{subsec:proof-feature-endpoint}.
+evaluation with unit parameter forcing for \code{dzdc} and zero
+forcing for \code{dzdz}. Scaling the parameter derivative scales
+its forcing. A fixed rebase preserves the derivative. Dropping
+a displacement square introduces the derivative residual
+\(-2\Delta z\,\partial\Delta z/\partial c\).
+The theorem \code{block\_endpoint\_error\_le} propagates the
+state and derivative errors together, including the coefficient
+and evaluation allowances, to compare with direct iteration over
+the same span at the same parameter.
 
 \code{CpuArithmetic} supplies local bounds for modeled alignment,
 multiplication, division with a positive denominator margin, and
 square root on its stated domain. For a stored result \(v\) of
 an exact operation \(f\) on represented operands \(a,b\), the
 arithmetic charge bounds \(\lVert v-f(a,b)\rVert\) in the norm
-of the corresponding theorem. Discrepancies already present in
+of the corresponding theorem. For finite normalized HDR operands,
+the binary32 or binary64 mantissa represents a value scaled by an
+exact power of two. Alignment charges a dropped operand separately
+from rounding an aligned sum or difference. Product, quotient and
+square-root bounds scale the nearest-even mantissa error by the
+result exponent. Comparing exponents first preserves order for
+positive normalized operands. The model assumes supported exponent
+and mantissa ranges and excludes clamping. Discrepancies already present in
 the operands are propagated separately. The proof uses the
 operation order, mantissa and exponent contracts, and any
 additional local allowances supplied for that path. These

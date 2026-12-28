@@ -1,4 +1,5 @@
 #include "../KernelInvokeReferencePerf_cu.h"
+#include "../OrbitDevice.h"
 
 #define ExplicitlyInstantiate(SharkFloatParams)                                                         \
     template std::unique_ptr<HpSharkReferenceResults<SharkFloatParams>>                                 \
@@ -23,7 +24,7 @@
     template void InvokeHpSharkReferenceKernel<SharkFloatParams>(                                       \
         const HpShark::LaunchParams &launchParams,                                                      \
         HpSharkReferenceResults<SharkFloatParams> &results,                                             \
-        uint64_t numIters);                                                                             \
+        uint64_t numIters, CaptureWindow *capture);                                                     \
     template void ShutdownHpSharkReferenceKernel<SharkFloatParams>(                                     \
         const HpShark::LaunchParams &launchParams,                                                      \
         HpSharkReferenceResults<SharkFloatParams> &results,                                             \
@@ -33,5 +34,18 @@
 namespace HpShark::NTT {
 #include "Slots.inc"
 } // namespace HpShark::NTT
+
+#undef ExplicitlyInstantiate
+
+// Bind the same checkpoint operations for Direct and NTT. Only the CUDA
+// translation unit needs the definition of the device transfer functions.
+#define ExplicitlyInstantiate(SharkFloatParams)                                                         \
+    template void DownloadCaptureState(HpSharkReferenceResults<SharkFloatParams> &);                   \
+    template void UploadCaptureState(HpSharkReferenceResults<SharkFloatParams> &);                     \
+    /* end */
+
+namespace HpShark::OrbitArithmetic {
+#include "Slots.inc"
+} // namespace HpShark::OrbitArithmetic
 
 #undef ExplicitlyInstantiate

@@ -1,0 +1,499 @@
+\section{Return Maps for Reference Orbit Generation}
+\label{sec:ref-orbit-return-maps}
+
+Suppose the critical orbit comes close to zero after \(p\) updates
+and the viewport test in \cref{subsec:ref-orbit-periodicity} calls
+for more samples. How much work must the generator repeat over
+the next \(p\) updates? A \emph{return map} predicts the next
+endpoint from the first passage. The renderer still needs every
+intervening sample.
+
+The two generators considered here aim to reproduce the output
+of ST + Periodicity. \code{CertifiedReturnMap} observes two or
+three passages on the CPU and keeps a full-precision state for
+replay (\cref{subsec:ref-orbit-certified-map}). \code{HybridReturnMap}
+retains a bounded copy of one GPU passage
+(\cref{subsec:ref-orbit-hybrid}). The retained data determine
+how each generator can recover when the map fails.
+
+\subsection{Rebasing a reference on its own prefix}
+\label{subsec:ref-orbit-self-rebase}
+
+Fix the parameter \(c_\star\) and write \(f(z)=z^2+c_\star\).
+In exact arithmetic let \(z_j^\star=f^j(0)\) and let \(u\) be a
+later state close to zero. Rebasing at the critical point means
+representing \(u\) as \(z_0^\star+u\). For the next passage let
+\(\delta_j=f^j(u)-z_j^\star\). Subtracting the two recurrences gives
+\begin{equation}
+ \delta_0=u,\qquad \delta_1=u^2,\qquad
+ \delta_{j+1}=(2z_j^\star+\delta_j)\delta_j,\qquad
+ f^p(u)=z_p^\star+\delta_p .
+ \label{eq:ref-return-displacement}
+\end{equation}
+For example, \(|u|=2^{-80}\) gives \(|\delta_1|=2^{-160}\).
+The next several samples may lie in exactly the same rounding intervals
+as the first passage. Farther along, the factors \(2z_j^\star+\delta_j\)
+can amplify the displacement enough to change a word. The generator
+therefore treats the \(p-1\) interior positions and the endpoint
+separately. The index \(p\) measures a block length in original
+iterations. A useful block need not be a period.
+
+The parameter offset in \eqref{eq:perturbation_exact} is zero here.
+Intermediate reference reuse (\cref{subsec:ref-orbit-reuse}) changes
+the parameter and requires a previously saved anchor. Pixel rebasing
+(\cref{sec:perturb-only-rebase}) changes the reference index for one
+pixel. Here the generator uses the prefix of the very orbit it is
+building, before any pixel consumes it. A small return alone
+authorizes neither a repeated sample nor an early stop.
+
+\paragraph{Why only even powers appear.}
+The first square gives the same result for \(u\) and \(-u\).
+The next square introduces the fourth power,
+\[
+ f(u)=c_\star+u^2,\qquad
+ f^2(u)=\underbrace{c_\star^2+c_\star}_{z_2^\star}+2c_\star u^2+u^4 .
+\]
+Each subsequent square doubles the degree and produces only even
+powers. After \(p\ge1\) iterations the exact return is
+\begin{equation}
+ f^p(u)=z_p^\star+\sum_{k=1}^{2^{p-1}} A_k u^{2k},
+ \label{eq:ref-return-even}
+\end{equation}
+where the coefficients \(A_k\) depend on \(p\) and \(c_\star\).
+The degree in \(u\) is \(2^p\). A 32-step block already has
+over two billion possible nonconstant terms.
+
+Near zero a few terms can suffice. At \(|u|=2^{-80}\), the
+magnitudes of \(u^2,u^4,u^6\) are \(2^{-160},2^{-320},2^{-480}\).
+Once the coefficients are available, evaluating a short polynomial
+costs the same number of products whether the block spans 32 steps
+or several thousand. The coefficients can grow and the terms can
+cancel, so the generator must bound the effect of the omitted
+powers on each projected sample.
+
+\paragraph{Which samples have to agree?}
+Let \(S_j\) be the state produced by the finite, factored ST recurrence
+in \cref{subsec:ref-orbit-st} at the selected precision \(P\) in bits,
+after rounding to whole MPIR limbs. Each component has two projections.
+The \emph{control} value drives the derivative, periodicity and bailout
+tests. The \emph{published} value goes to the storage builder. For
+example, truncating to binary64 and rounding to the nearest binary64
+number can choose adjacent values. Copying just the published value
+could change the stopping index.
+
+Both generators use a separate CPU loop with the stopping
+rules of ST + Periodicity. The loop submits the published pair,
+tests the control pair against the current derivative and viewport
+radius, and, if iteration continues, updates the derivative and tests
+\eqref{eq:bailout-test}. It performs that work even at a repeated
+interior position. A stop can occur anywhere inside a block. Reusing
+the old derivative would lose the sensitivity accumulated since the
+previous passage.
+
+The tests below enclose each possible ST value and check that its
+projections stay fixed across the enclosure. A radius that reaches
+a conversion boundary is inconclusive, even if the actual words
+happen to agree. One test for an entire disk of block inputs can
+serve many visits to an interior position. The saved work consists
+of high-precision updates and repeated conversion checks. Emitting
+the logical samples still takes work proportional to their number.
+
+\begin{figure}[!htbp]
+\centering
+\begin{tikzpicture}[x=2.85cm,y=0.90cm,font=\small,
+  direct/.style={draw=blue!55!black,fill=blue!8},
+  capture/.style={draw=orange!70!black,fill=orange!17},
+  reuse/.style={draw=teal!65!black,fill=teal!10}]
+  \foreach \i/\marktext in {0/0,1/p,2/2p,3/3p,4/4p}{
+    \draw[gray!55,densely dashed] (\i,0.16) -- (\i,-3.28);
+    \node[above] at (\i,0.16) {\(\marktext\)};
+  }
+  \node[anchor=east] at (-0.06,0.47) {Sample index};
+  \foreach \y/\route in {0/CPU closed,1/CPU fitted,2/Hybrid}{
+    \node[anchor=east,font=\small\bfseries] at (-0.06,{-0.52-1.12*\y}) {\route};
+  }
+  \draw[direct] (0,-0.12) rectangle (2,-0.92) node[midway] {Two MPIR blocks};
+  \draw[reuse] (2,-0.12) rectangle (4,-0.92) node[midway] {Repeat through endpoint};
+  \draw[direct] (0,-1.24) rectangle (3,-2.04) node[midway] {Three MPIR blocks};
+  \draw[reuse] (3,-1.24) rectangle (4,-2.04) node[midway] {CPU fit};
+  \draw[capture] (0,-2.36) rectangle (1,-3.16) node[midway] {GPU prefix};
+  \draw[reuse] (1,-2.36) rectangle (4,-3.16) node[midway] {CPU return polynomial};
+  \foreach \x/\y in {2/-0.52,3/-1.64,1/-2.76}
+    \fill[black] (\x,\y) circle[radius=2.2pt];
+\end{tikzpicture}
+\caption[Direct work before return-map reuse]{The first four blocks
+of three successful calculations with the same block length \(p\).
+A dot marks the last directly computed endpoint used to start
+reuse. Each row supplies all \(4p\) successors of the shared zero.
+The fitted and hybrid rows repeat interiors and evaluate new
+endpoints. The closed row can also repeat each endpoint.}
+\label{fig:ref-return-blocks}
+\end{figure}
+
+\subsection{Certified rebasing on the CPU}
+\label{subsec:ref-orbit-certified-map}
+
+The \code{CertifiedReturnMap} generator spends two or three blocks on
+direct MPIR arithmetic to avoid later full-width products
+(\cref{fig:ref-return-blocks}). It considers a new nonzero minimum
+below \(2^{-53}\) in magnitude at an index \(p\ge32\). The working
+precision must be at least 128 bits, the iteration budget must
+accommodate four blocks, and the projected template must fit in
+\(64\,\mathrm{MiB}\). The filters limit the cost of an attempt.
+Direct generation continues if no candidate qualifies.
+
+\paragraph{Can the whole block repeat?}
+Write \(r_i=S_{ip}\). If the upper estimate of \(|r_1|\) lies in
+\([2^e,2^{e+1})\), set \(U=2^{e+2}\). The second direct block
+starts at \(r_1\) and supplies the template \(S_{p+j}\) for
+\(1\le j<p\). For any other input \(|u|\le U\), the first
+difference before rounding is \(u^2-r_1^2\), of magnitude at most
+\(2U^2\). The calculator propagates this bound through the block,
+including the rounding of both ST trajectories. Each interior disk
+must preserve both projections of its template entry. If a position
+fails, the direct orbit remains available for a closer return.
+
+Let \(R\) be the resulting endpoint radius about \(r_2\).
+If \(|r_2|+R<U\) and every point in the endpoint disk gives the
+same control and published words as \(r_2\), the output of the
+block is again a valid input. The same argument then applies on
+every subsequent visit. Even distinct MPIR states whose rounded
+interpolation nodes coincide can satisfy this test.
+
+\paragraph{When the endpoint moves.}
+If \(r_2\) lies inside the domain but the disk cannot close, the
+calculator obtains a third direct return \(r_3\). Given three
+in-domain returns, it fits a quadratic \(Q\) in \(t=(u/U)^2\)
+using the normalized input and output pairs
+\[
+ (0,r_1/U),\quad ((r_1/U)^2,r_2/U),\quad ((r_2/U)^2,r_3/U).
+\]
+The prediction \(UQ(t)\) replaces a full block of ST products.
+For \(Q(t)=q_0+q_1t+q_2t^2\), undoing the normalization gives
+\[
+ UQ\bigl((u/U)^2\bigr)=Uq_0+\frac{q_1}{U}u^2+\frac{q_2}{U^3}u^4 .
+\]
+A quadratic fit in the squared input therefore represents a quartic
+in the entering state. Its coefficients come from three measured
+returns and can differ from the first coefficients of the exact
+expansion in \eqref{eq:ref-return-even}.
+
+The fit uses integer real and imaginary components on a common
+binary grid. Closely spaced knots can amplify the residual at the
+three nodes. The calculator accounts for that amplification, the
+omitted terms, grid rounding and the incoming uncertainty before
+accepting the next endpoint (\cref{subsec:proof-certified-map}).
+
+The calculator checks the endpoint before using the first interior
+sample. It starts with 128 fractional bits and doubles that width up
+to \(\min(512,P)\). Widening the grid reduces the rounding allowance
+while keeping the same polynomial degree. Each retry starts the
+endpoint chain at \(r_3\). On a final failure after \(k\) accepted blocks,
+the calculator replays \(kp\) direct updates from \(r_3\) and continues
+with ST arithmetic. The earlier control tests and storage writes
+stand. A late replay can cost nearly as much as the work it replaces.
+
+By default one thread advances the direct prefix. With
+\code{FS\_RETURN\_MAP\_THREADS=3}, two workers compute the real and
+imaginary updates from an immutable pair while the caller checks
+the current sample. Both workers park before the first shortcut.
+The factorization and doubling order remain those of ST.
+
+\subsection{GPU prefix and CPU continuation}
+\label{subsec:ref-orbit-hybrid}
+
+At great depth even a second full-width block can be costly.
+\code{HybridReturnMap} builds a polynomial from a single passage
+by expanding \eqref{eq:ref-return-displacement} along a captured
+GPU prefix. The GPU performs the wide products. The CPU checks
+the captured values against bounds for ST, constructs the polynomial
+and handles the stopping decisions. No second ST orbit runs alongside
+the GPU. Once a usable block is found, the GPU session ends.
+
+\paragraph{A bounded capture.}
+Let \(P\) be the ST precision in bits after whole-limb rounding.
+The GPU uses at least \(P\) active bits and the product policy of
+\cref{subsec:gpu-product-routing}. A capture specialization of Direct
+Convolution or NTT reads the normalized state before the next product.
+The first warp copies the leading \(W=768\) bits of each coordinate,
+with separate signs and exponents. A coordinate occupies 24 little-endian
+32-bit words and one signed 32-bit tag \(2e+s\). The magnitude integer
+\(w\) represents the value \((-1)^s w\,2^{e-W}\), with \(s\in\{0,1\}\).
+A pair occupies 200 bytes. A full batch transfers a count and
+1,024 pairs, or \(200\,\mathrm{KiB}\) of sample data. The full-width
+state stays on the GPU. A short NTT batch also reports its stopping
+status so the CPU can identify the first unusable sample.
+A zero high word signals an unusable capture. A range guard stops
+speculative GPU arithmetic before the next unsafe input. The CPU
+can discard any unused suffix of the last batch.
+
+The retained prefix includes its captured pairs, error bounds and both
+projections in the target type. Their combined capacity, including
+the host staging batch, is limited to \(64\,\mathrm{MiB}\).
+The GPU workspace, small arithmetic scratch and the chosen output
+storage are separate. Once the prefix fills, a run without a useful
+return can still stream further GPU batches through the CPU checks.
+No second, full-width reference array is required.
+
+\paragraph{Different exponents in the two coordinates.}
+Write \(G_j\) for the GPU state, \(H_j\) for its captured center and
+\(E_j\) for an upper bound on \(|G_j-S_j|\). Dropping bits below
+the window costs at most \(q_x=2^{e_x-W}\) and \(q_y=2^{e_y-W}\)
+in the two coordinates. The CPU tests the real projection with
+radius \(E_j+q_x\) and the imaginary projection with radius
+\(E_j+q_y\). When one coordinate is tiny, the other coordinate's
+truncation can exceed the entire width of a rounding interval
+for the smaller one. Keeping the radii separate avoids that charge.
+
+For the block and tail calculations, one disk must enclose both
+components. The triangle inequality gives the common radius and
+magnitude bound
+\[
+ \varepsilon_j=E_j+q_x+q_y,\qquad L_j=|H_j|+\varepsilon_j .
+\]
+The test \(L_j<4\) places both trajectories in the working domain.
+With \(S_1=c_\star\), the local allowance \(\sigma=2^{12-P}\)
+covers the initial GPU conversion and the difference of the local
+rounding errors on each step. Since
+\(G_j^2-S_j^2=(2S_j+(G_j-S_j))(G_j-S_j)\), the update is
+\begin{equation}
+ E_1=\sigma,\qquad E_{j+1}=(2L_j+E_j)E_j+\sigma .
+ \label{eq:hybrid-gpu-error}
+\end{equation}
+The GPU advances its full state. Feeding the transfer error back
+into \(E_{j+1}\) would repeatedly charge bits discarded only on
+the host. For the conversion checks of
+\cref{subsec:ref-orbit-dynamic-certificate}, the CPU first estimates
+the gap from the leading 85 bits and uses a full MPIR calculation
+when the estimate is inconclusive.
+
+\paragraph{One-block construction.}
+The generator considers new minima of \(L_j\) below \(2^{-53}\) at indices
+\(p\ge32\) within the retained prefix. For \(e=\lfloor\log_2 L_p\rfloor\),
+the work filter \(P+2e\le W+120\) skips shallow returns whose squared
+scale is far from the working precision. The extra 120 bits correspond
+to the ordinary reference precision margin. A candidate triggers a pass
+over the prefix only if another sample is requested. These choices
+control work. The enclosure and conversion checks establish acceptance.
+
+For a later block starting at a return \(u\), set \(t=u^2\).
+Let \(X_j\) denote the corresponding ST sample and
+\(D_j=X_j-S_j\). A trial disk \(|u|\le M\) bounds the entry variable
+by \(U=M^2\). Here \(U\) bounds a squared magnitude. The generator tracks
+\begin{equation}
+ |D_j-(a_j+b_j t)t|\le B_j|t|+F_j,\qquad
+ (a_1,b_1,B_1,F_1)=(1,0,0,\sigma).
+ \label{eq:hybrid-fit}
+\end{equation}
+The term \(B_j|t|\) scales with the squared magnitude of the input.
+The floor \(F_j\) covers independent rounding even arbitrarily close
+to zero. Inserting the polynomial into \eqref{eq:ref-return-displacement}
+and collecting powers of \(t\) gives the updates before rounding
+\[
+ a_{j+1}=2H_j a_j,\qquad b_{j+1}=2H_j b_j+a_j^2 .
+\]
+The term \(a_j^2\) comes from squaring the leading displacement.
+For sufficiently small returns the generator includes this effect
+in the error bound, keeps \(b_j=0\) and allows more drift relative
+to the first return (\cref{tab:hybrid-return-orders}). Otherwise it
+computes the quartic correction. CPU arithmetic uses the captured
+width plus one MPIR limb for alignment and accounts for rounding
+at each operation.
+
+\begin{table}[!htbp]
+\centering
+\caption[Polynomial orders in the hybrid generator]{Hybrid
+displacement from \(H_p\) for \(|u|\le M\). The exponent
+\(e=\lfloor\log_2 L_p\rfloor\) of the first return selects
+the initial degree and disk.}
+\label{tab:hybrid-return-orders}
+\smallskip
+\renewcommand{\arraystretch}{1.15}
+\begin{tabular*}{\linewidth}{@{\extracolsep{\fill}}llll@{}}
+\hline
+Degree in \(u\) & Powers retained & When used & Input radius \(M\) \\
+\hline
+Two   & \(u^2\)             & \(e\le-384\) & \(2^{\lceil 2e/3\rceil}\) \\
+Four  & \(u^2,u^4\)         & \(e>-384\)   & \(2^{e+2}\) \\
+Eight & \(u^2,u^4,u^6,u^8\) & One tail retry & Same as initial fit \\
+\hline
+\end{tabular*}
+\end{table}
+
+For each \(1\le j<p\), the generator checks the disk about \(H_j\)
+with radius \(\varepsilon_j+(|a_j|+|b_j|U+B_j)U+F_j\).
+Once every such disk preserves both projections, every accepted
+block can reuse the first \(p-1\) projected pairs. At position \(p\)
+the CPU evaluates \(H_p+(a_p+b_p t)t\) with the current return and
+checks its error before starting the block. A partial final block
+still requires an in-domain input, but no endpoint evaluation.
+\Cref{subsec:proof-hybrid-return} derives the bounds and explains
+why repeating a projected sample preserves the ST stopping decisions.
+
+\paragraph{Individual steps after the last block.}
+If the next input disk leaves the trial domain or its endpoint cannot
+be certified, the CPU retains the last accepted return. Starting with
+\(S_0=H_0=0\), it advances a displacement \(d\) by
+\(d'=(2H_j+d)d\) and projects \(H_{j+1}+d'\) after checking its radius.
+Whenever the reconstructed state is smaller than the displacement
+in the estimated norm, or the template ends, the next step uses that
+state as its displacement from zero. The rebase carries its entire
+error bound forward.
+
+\paragraph{When more bits cannot resolve a sample.}
+Squaring the quartic displacement in \eqref{eq:ref-return-displacement}
+gives, with \(t=u^2\),
+\[
+ (a_jt+b_jt^2)^2=a_j^2u^4+2a_jb_ju^6+b_j^2u^8 .
+\]
+The quartic calculation retains the first term and bounds the
+other two. When the real parts of \(H_p\) and the displacement
+nearly cancel, an omitted term can determine the sign of the sum.
+More precision reduces rounding error, but even exact evaluation
+of the quartic omits that term. Raising the degree includes it.
+
+An endpoint can pass both projection tests and still leave a later
+sample ambiguous. The tail can amplify the endpoint error just as
+the orbit approaches zero and conversion intervals narrow. A better
+starting value for the tail can resolve the later comparison.
+
+\filbreak
+\paragraph{A second pass for a difficult tail sample.}
+On the first failed tail check after a polynomial endpoint, the CPU
+refits the retained block once through degree eight in \(u\).
+With \(t=u^2\), the recurrence before rounding is
+\begin{equation}
+ \begin{aligned}
+ P_j(t)&=\sum_{i=1}^{4} a_{j,i}t^i,\qquad P_1(t)=t,\\
+ a_{j+1,i}&=2H_j a_{j,i}+\sum_{k=1}^{i-1}a_{j,k}a_{j,i-k}.
+ \end{aligned}
+ \label{eq:hybrid-octic}
+\end{equation}
+The empty sum for \(i=1\) is zero. Computing the coefficients in
+descending order preserves every lower coefficient until its last use.
+A uniform bound on \(|D_j-P_j(t)|\) for \(|t|\le U\) includes the
+omitted products, finite ST rounding, the uncertainty in \(H_j\)
+and the errors of the coefficient operations. The CPU evaluates the
+result by Horner's rule with the full input disk at each return.
+\Cref{subsec:proof-hybrid-return} derives the enclosure.
+
+After \(p-1\) coefficient updates the CPU restarts at \(H_p\)
+with radius \(\varepsilon_p\). It reconstructs the \(n\) accepted
+polynomial endpoints to reach \((n+1)p\), repeats the \(m\)
+accepted tail steps by perturbation and tests the pending sample
+at \((n+1)p+m+1\). The reconstruction must stay in bounds.
+It leaves stored samples and the derivative untouched. Conversion
+checks resume at the pending sample.
+
+\paragraph{View~15.}
+In the 1,024-bit HDR binary64 comparison, the CPU retains a GPU
+block of \(p=8{,}571\) steps. After \(n=57\) further blocks it starts
+the tail at \(58p=497{,}118\). The first \(m=51{,}887\) tail samples
+pass. At the next close return,
+\[
+ 497{,}118+51{,}887+1=549{,}006,
+\]
+the quartic calculation can no longer settle the signs of the two
+components. The degree-eight retry resolves the sample from the
+retained block, without another GPU capture or a full ST replay.
+The comparison through 600,000 steps requires just that one retry.
+
+A higher order cannot remove the independent rounding allowance
+of the ST orbit. In the 384-bit HDR binary64 comparison the retry
+at the same index remains inconclusive. The generator discards
+the attempt as described in \cref{subsec:return-map-delivery}.
+
+\subsection{Which orbit reaches the renderer?}
+\label{subsec:return-map-delivery}
+
+The CPU can replay from a full-precision checkpoint. After capture
+the hybrid retains only a bounded copy of the GPU prefix. A projected
+pair alone cannot restart the ST recurrence at the same index.
+
+\paragraph{Before capture.}
+Both generators accept native and HDR binary32 and binary64
+source samples. Scaled references requiring extra glitch flags use
+ST + Periodicity. The hybrid takes the same CPU route if the GPU is
+bypassed or the requested width exceeds device storage
+(\cref{subsec:reference-precision-override}).
+
+\paragraph{During capture and continuation.}
+An inconclusive interior test leaves the GPU running in search of a
+closer return. If a later block drifts outside the domain, the CPU
+tries individual steps. Only a terminal failure, such as unavailable
+capture, a rejected GPU sample or an unresolved tail after any
+available retry, discards the entire provisional orbit.
+
+For example, in View~30 the imaginary seed lies just below one.
+A capture of 768 leading ones gives \(1-2^{-768}\). The clipping
+allowance alone reaches one. The first check fails even though
+both seed projections match ST. A zero seed component also precludes
+capture. The replacement starts at \(z_0=0\) with fresh storage and
+derivative state.
+\begin{itemize}
+ \item Native float and double use ST + Periodicity.
+ \item HDR float and double use ordinary GPU Direct Convolution or NTT
+       (\cref{subsec:gpu-product-routing}). GPU rounding and stopping
+       decisions apply. Agreement with ST is no longer guaranteed.
+\end{itemize}
+Cancellation launches no replacement. The cache records both the
+requested backend and the actual generator. On restart, Render
+Details identifies the first rejected index, component, reason and
+discarded milliseconds. The total orbit time includes that cost.
+
+\paragraph{Storage and accuracy.}
+A completed CPU calculation and a successful hybrid calculation
+preserve the control and published words of ST + Periodicity at
+the same parameter and precision, subject to the arithmetic and
+conversion assumptions in
+\cref{subsec:proof-certified-map,subsec:proof-hybrid-return}.
+The comparison ends at the input to the five storage methods in
+\cref{subsec:orbit-storage}. Lossy RC retains its reconstruction
+error. Equal projected words imply neither identical high-precision
+states nor an exact period.
+
+\subsection{Comparing the work on a deep reference}
+\label{subsec:return-map-example}
+
+The View~29 comparison requests all \(19p=1{,}004{,}321\) updates
+with \(p=52{,}859\), \(P=2{,}560\) bits and HDR binary64 samples,
+independently of the viewport stopping test. The fitted CPU path
+uses three blocks for its anchors. The hybrid uses one block for
+both the template and the coefficients.
+
+\begin{table}[!htbp]
+\centering
+\caption[Return-map work on View~29]{Logical successors of \(z_0\)
+in the View~29 sample comparison. Each reused block contributes
+\(p-1\) repeated interiors and one evaluated endpoint. GPU batch
+overrun, coefficient construction and storage costs are excluded.}
+\label{tab:return-map-work}
+\smallskip
+\begin{tabular}{lrrr}
+\hline
+Generator & Direct samples & Repeated interiors & New endpoints \\
+\hline
+ST & \(19p\) & \(0\) & \(0\) \\
+CPU fitted & \(3p\) & \(16(p-1)\) & \(16\) \\
+Hybrid & \(p\) & \(18(p-1)\) & \(18\) \\
+\hline
+\end{tabular}
+\end{table}
+
+Render Details counts the last two columns of
+\cref{tab:return-map-work} together as \code{reused}. For the hybrid
+row that gives \(18p=951{,}462\) samples. In a completed return-map
+run, \code{direct}, \code{reused} and \code{tail} together count all
+delivered successors of \(z_0\). The \code{replayed} counter records
+extra CPU work from a checkpoint. The log's \code{gpu\_samples}
+can include unused samples in the last batch.
+
+The hybrid saves \(2p=105{,}718\) direct samples relative to the fitted
+CPU path. Transferring and retaining the captured words and bounds
+costs time and memory. A short run, a long tail or a late restart can
+erase the saving.
+
+Feature Finder changes \(c_\star\) to make a chosen return vanish
+(\cref{sec:feature-finder}). Reusing a block across those changes
+requires its response to a parameter displacement
+(\cref{sec:newton-return-maps}).

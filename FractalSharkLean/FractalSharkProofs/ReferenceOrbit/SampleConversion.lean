@@ -232,17 +232,27 @@ private theorem rounded_on_side {x y q : ℝ} {s : ℕ}
       simp only [a'.not_gt,b'.not_gt,a'.ne',b'.ne',false_and,false_or,ite_false]
   simp only [rounded,h,sign]
 
+/-- Inputs to the word encoder. Numeric equality alone would discard the
+sign of underflow and the exponent of an unreduced HDR mantissa. Retain
+the MPIR zero branch, sign, original binade, leading 53 bits and the two
+projections. Encoding and HDR normalization can be performed afterwards. -/
+abbrev ProjectionKey := Bool × Option (ℤ × ℤ) × Option ℝ × Option ℝ
+
+noncomputable def key (f : Format) (x : ℝ) : ProjectionKey :=
+  (decide (x < 0), if x = 0 then none else
+    some (exponent x, ⌊|x| / (2 : ℝ) ^ (exponent x - 53)⌋), project f x)
+
 /-- The unsplit bin suffices for the control, including any coarser
 extraction grid. The double publication additionally needs the common
 side of its midpoint and the normal-grid check from SupportsConversion. -/
-theorem bin_constant (f : Format) (bin : MT9.ConversionBin) {x y : ℝ}
+theorem bin_key_constant (f : Format) (bin : MT9.ConversionBin) {x y : ℝ}
     (normalized : bin.normalized) (hx : bin.contains x) (hy : bin.contains y)
     (sign : x < 0 ↔ y < 0)
     (guard : f.narrows = false →
       f.extractionShift (exponent x) = exponent x - 53 ∧
       ((|x| < bin.midpoint ∧ |y| < bin.midpoint) ∨
         (bin.midpoint < |x| ∧ bin.midpoint < |y|))) :
-    project f x = project f y := by
+    key f x = key f y := by
   obtain ⟨s, e, hslo, hshi, hlo, hhi⟩ := normalized
   let q : ℝ := (2 : ℝ) ^ (e - 53)
   have hq : 0 < q := zpow_pos (by norm_num) _
@@ -302,8 +312,21 @@ theorem bin_constant (f : Format) (bin : MT9.ConversionBin) {x y : ℝ}
       simp only [extract,h,Bool.false_eq_true,ite_false,Format.extractionUnit,scale]
       exact rounded_on_side hq (floorBase x hx) (floorBase y hy) sign side
     · simpa only [extract,h,ite_true] using controlEq
-  simp only [project,control,convert,ite_eq_right (nz x hx),ite_eq_right (nz y hy),
-    band x hx,band y hy,controlEq,storedEq]
+  have leading : ⌊|x| / (2 : ℝ) ^ (e - 53)⌋ = ⌊|y| / (2 : ℝ) ^ (e - 53)⌋ :=
+    (floorBase x hx).trans (floorBase y hy).symm
+  simp only [key, project, control, convert, ite_eq_right (nz x hx), ite_eq_right (nz y hy),
+    band x hx, band y hy, leading, controlEq, storedEq, sign]
+
+theorem bin_constant (f : Format) (bin : MT9.ConversionBin) {x y : ℝ}
+    (normalized : bin.normalized) (hx : bin.contains x) (hy : bin.contains y)
+    (sign : x < 0 ↔ y < 0)
+    (guard : f.narrows = false →
+      f.extractionShift (exponent x) = exponent x - 53 ∧
+      ((|x| < bin.midpoint ∧ |y| < bin.midpoint) ∨
+        (bin.midpoint < |x| ∧ bin.midpoint < |y|))) :
+    project f x = project f y := by
+  exact congrArg (fun k : ProjectionKey => k.2.2)
+    (bin_key_constant f bin normalized hx hy sign guard)
 
 /-- The certificate observes a normalized control bin. For a 64-bit
 sample its two tested gaps are those of the selected half-bin. -/
@@ -316,21 +339,25 @@ inductive Certified (f : Format) (x y E : ℝ) : Prop where
       (low : E < |x| - (if f.narrows then bin else bin.half upper).lower)
       (high : E < (if f.narrows then bin else bin.half upper).upper - |x|)
 
-theorem accepted_component_eq {f : Format} {x y E : ℝ} (h : Certified f x y E) :
-    project f x = project f y := by
+theorem accepted_key_eq {f : Format} {x y E : ℝ} (h : Certified f x y E) :
+    key f x = key f y := by
   cases h with
   | exact hz hb =>
     have he := abs_le.mp hb
-    exact congrArg (project f) (by linarith only [hz,he.1,he.2])
+    exact congrArg (key f) (by linarith only [hz,he.1,he.2])
   | axis hx hy => rw [hx,hy]
   | bracket bin upper norm bound scale lo hi =>
     cases hn : f.narrows
     · simp only [hn,Bool.false_eq_true,ite_false] at lo hi
       obtain ⟨hx,hy,hs,side⟩ := MT9.half_bin_stable bound lo hi
-      exact bin_constant f bin norm hx hy hs (fun h => ⟨scale h,side⟩)
+      exact bin_key_constant f bin norm hx hy hs (fun h => ⟨scale h,side⟩)
     · simp only [hn,ite_true] at lo hi
       obtain ⟨hx,hy,hs⟩ := MT9.conversion_bin_stable bound lo hi
-      exact bin_constant f bin norm hx hy hs (by simp [hn])
+      exact bin_key_constant f bin norm hx hy hs (by simp [hn])
+
+theorem accepted_component_eq {f : Format} {x y E : ℝ} (h : Certified f x y E) :
+    project f x = project f y :=
+  congrArg (fun k : ProjectionKey => k.2.2) (accepted_key_eq h)
 
 /-- Equality covers both observables on both coordinates, even when a
 rounded value carries to a new binade. -/

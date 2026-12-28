@@ -11,6 +11,9 @@ namespace HpShark::DirectConvolution {
 enum class Alignment { Common, Separate };
 enum class Component : int { Real, Imag, SlopeReal, SlopeImag };
 
+// Each warp owns one product column. A wider block lets the two
+// normalization blocks finish a mid-sized active window in one tile.
+constexpr int CaptureThreads = 2 * Threads;
 constexpr int WordBits = 32;
 constexpr int Stride = MaxActive + AlignmentWords;
 constexpr unsigned AllLanes = 0xffffffffu;
@@ -63,7 +66,7 @@ Accumulate(Column &sum, uint32_t x, uint32_t y)
 
 // Reduce unsigned products before attaching their signs. Every lane
 // participates, including lanes with no products in a short column.
-template <ReferenceConsumer consumer>
+template <bool compact>
 __device__ inline Column
 SumWarp(Column value)
 {
@@ -78,7 +81,7 @@ SumWarp(Column value)
     }
     return value;
 #else
-    if constexpr (consumer == ReferenceConsumer::Render) {
+    if constexpr (!compact) {
         // A sum of 32 16-bit fields fits in one register. The top limb
         // never overflows under the signed column bound above.
         const uint32_t low = __reduce_add_sync(AllLanes, value.Low & 65535u);
@@ -308,7 +311,7 @@ struct InputPair {
 
 // Reuse the carry scratch until the grid publishes the product columns.
 // The caller must synchronize the block before reading either span.
-template <class P>
+template <bool capture = false, class P>
 __device__ inline InputPair
 StagePair(const HpSharkFloat<P> &x,
           const HpSharkFloat<P> &y,
@@ -318,10 +321,11 @@ StagePair(const HpSharkFloat<P> &x,
           Alignment mode,
           uint64_t *shared)
 {
+    constexpr int lanes = capture ? CaptureThreads : Threads;
     const int length = active + AlignmentWords;
     auto *xs = reinterpret_cast<uint32_t *>(shared);
     auto *ys = xs + length;
-    for (int i = threadIdx.x; i < length; i += Threads) {
+    for (int i = threadIdx.x; i < length; i += lanes) {
         xs[i] = Aligned(x, i, active, xShift);
         ys[i] = Aligned(y, i, active, yShift);
     }
@@ -333,17 +337,19 @@ StagePair(const HpSharkFloat<P> &x,
 // contiguous spans occupy 8 * (active + AlignmentWords) bytes, less than
 // the carry scratch reused after that barrier. Both increasing i and
 // decreasing j visit consecutive 32-bit banks within each warp.
-template <class P>
+template <bool capture, class P>
 __device__ inline InputPair
 StageInputs(const Endpoint<P> &state,
             Snapshot &slot,
             int active,
             uint64_t *shared,
             ConstantWindow real,
-            ConstantWindow imag)
+            ConstantWindow imag,
+            int &origin)
 {
     const int length = active + AlignmentWords;
     const int z = Common(state.ZReal, state.ZImag, int(P::GlobalNumUint32) - active);
+    origin = 2 * z;
     const int xShift = Displacement(state.ZReal, z, active);
     const int yShift = Displacement(state.ZImag, z, active);
     const bool fits = max(xShift, yShift) <= AlignmentWords * WordBits &&
@@ -352,11 +358,12 @@ StageInputs(const Endpoint<P> &state,
     const int x = ActiveBase(state.ZReal, active);
     const int y = ActiveBase(state.ZImag, active);
     const auto mode = fits ? Alignment::Common : Alignment::Separate;
-    const auto inputs = StagePair(
+    const auto inputs = StagePair<capture>(
         state.ZReal, state.ZImag, fits ? xShift : x & 31, fits ? yShift : y & 31, active, mode, shared);
-    if (blockIdx.x == 0 && threadIdx.x == 0) {
-        // Only the origin and layout survive the convolution. The saved
-        // columns already include the signs of the component products.
+    if ((!capture || !fits) && blockIdx.x == 0 && threadIdx.x == 0) {
+        // A capture never revisits an older bank. Keep the common
+        // origin in each block and only save a separate word layout.
+        // Ordinary render probes can still repair the preceding step.
         slot.Mode = mode;
         slot.StateExponent = z;
         slot.XWord = x >> 5;
@@ -367,7 +374,7 @@ StageInputs(const Endpoint<P> &state,
 
 // A render warp forms both outputs from the same four limbs. Newton
 // assigns separate warps to the components of the orbit and derivative.
-template <ReferenceConsumer consumer, Component C, Alignment Mode, class Inputs>
+template <ReferenceConsumer consumer, Component C, Alignment Mode, bool capture = false, class Inputs>
 __device__ inline void
 Convolve(const Inputs &s, Column *dest, Column *second, int column, int length)
 {
@@ -405,11 +412,15 @@ Convolve(const Inputs &s, Column *dest, Column *second, int column, int length)
             Accumulate(b, s.Y[i], s.Dx[j]);
         }
     }
-    a = SumWarp<consumer>(a);
+    // Cross products use both off-diagonal orders but never more
+    // than length unsigned products before doubling. The same 24-bit
+    // fields therefore suffice for all three capture reductions.
+    constexpr bool compact = consumer == ReferenceConsumer::Newton || capture;
+    a = SumWarp<compact>(a);
     if constexpr (C != Component::Imag)
-        b = SumWarp<consumer>(b);
+        b = SumWarp<compact>(b);
     if constexpr (consumer == ReferenceConsumer::Render)
-        cross = SumWarp<consumer>(cross);
+        cross = SumWarp<compact>(cross);
     if (lane == 0) {
         if constexpr (square) {
             a = Plus(a, a);
@@ -474,12 +485,12 @@ Compose(uint32_t next, uint32_t prev)
     return a | (b << 2) | (c << 4);
 }
 
-template <bool newton>
+template <bool skipConstant>
 __device__ inline uint32_t
 Prefix(uint32_t map, int count)
 {
     const int lane = threadIdx.x % Warp;
-    if constexpr (newton) {
+    if constexpr (skipConstant) {
         // If all participating transfers ignore their inputs, each prefix
         // is its final map. In a scan of warp summaries only count lanes vote.
         const bool constant = (map & 15u) == (map >> 2);
@@ -619,7 +630,7 @@ LoadWord(const Column *source, int index, int width)
     return source && unsigned(index) < unsigned(width) ? source[index] : Column{};
 }
 
-template <class P, Alignment Mode, bool splitSlope>
+template <class P, Alignment Mode, bool splitSlope, bool capture = false>
 __device__ inline void
 Finish(Component component,
        const Snapshot &s,
@@ -633,6 +644,9 @@ Finish(Component component,
        HpSharkFloat<P> &output,
        uint64_t *shared)
 {
+    constexpr int lanes = capture ? CaptureThreads : Threads;
+    constexpr int warps = lanes / Warp;
+    static_assert(warps <= Warp && !(warps & (warps - 1)));
     const auto *columns = work.Columns + stream * MaxColumns;
     const int t = threadIdx.x;
     const int warp = t / Warp;
@@ -654,27 +668,28 @@ Finish(Component component,
     // Warp exchange always uses the same block-owned shared slots,
     // even when the exact digits need a longer global stream.
     auto *highs = reinterpret_cast<int64_t *>(shared + productPairs);
-    auto *maps = reinterpret_cast<uint32_t *>(highs + Warps);
+    auto *maps = reinterpret_cast<uint32_t *>(highs + warps);
     static_assert(!splitSlope || P::EnableNewtonRaphson);
-    // Render shares the inter-tile carry and reduces extrema on each tile.
-    // Newton keeps the carry and extrema in registers until the final tile.
-    constexpr bool newton = P::EnableNewtonRaphson;
+    // The capture producer and derivative kernel both consume the exact
+    // normalized result. Carry tile summaries in registers on these paths.
+    // Regular render publication retains its original shared-memory scan.
+    constexpr bool registers = P::EnableNewtonRaphson || capture;
     __shared__ Width width;
     __shared__ int64_t renderHigh;
     __shared__ int renderBit;
     if (t == 0) {
         width = {pairs, 0, 0};
-        if constexpr (!newton) {
+        if constexpr (!registers) {
             renderHigh = 0;
             renderBit = 0;
         }
     }
-    if constexpr (!newton)
+    if constexpr (!registers)
         __syncthreads();
     Width local{pairs, 0, 0};
     int64_t incomingHigh = 0;
     int incomingBit = 0;
-    for (int start = 0; start < pairs; start += Threads) {
+    for (int start = 0; start < pairs; start += lanes) {
         const int i = start + t;
         Column even{};
         Column odd{};
@@ -717,34 +732,34 @@ Finish(Component component,
         // previous tile's maps before any thread can overwrite them.
         __syncthreads();
         if (lane == 0)
-            previous = warp ? highs[warp - 1] : (newton ? incomingHigh : renderHigh);
-        const int bit = newton ? incomingBit : renderBit;
-        if constexpr (newton) {
+            previous = warp ? highs[warp - 1] : (registers ? incomingHigh : renderHigh);
+        const int bit = registers ? incomingBit : renderBit;
+        if constexpr (registers) {
             if (t == 0)
-                incomingHigh = highs[Warps - 1];
+                incomingHigh = highs[warps - 1];
         }
         const uint64_t adjusted = low + uint64_t(previous);
         const int carry = int(adjusted < low) - int(previous < 0);
-        const uint32_t prefix = Prefix<newton>(Map(adjusted, carry), Warp);
+        const uint32_t prefix = Prefix<registers>(Map(adjusted, carry), Warp);
         const uint32_t earlier = __shfl_up_sync(AllLanes, prefix, 1);
         if (lane == Warp - 1)
             maps[warp] = prefix;
         // Publish the warp transfers and finish all reads of highs.
         __syncthreads();
         int before;
-        if constexpr (newton) {
+        if constexpr (registers) {
             // Every warp scans the same eight transfers, avoiding a shared
             // writeback and a separate barrier for the next tile's carry.
-            const uint32_t map = Prefix<newton>(lane < Warps ? maps[lane] : Identity, Warps);
-            const uint32_t prior = __shfl_sync(AllLanes, map, (warp + Warps - 1) % Warps);
-            const uint32_t total = __shfl_sync(AllLanes, map, Warps - 1);
+            const uint32_t map = Prefix<registers>(lane < warps ? maps[lane] : Identity, warps);
+            const uint32_t prior = __shfl_sync(AllLanes, map, (warp + warps - 1) % warps);
+            const uint32_t total = __shfl_sync(AllLanes, map, warps - 1);
             before = warp ? Apply(prior, bit) : bit;
             incomingBit = Apply(total, bit);
         } else {
             // Warp zero computes the block prefix once for all render warps.
             if (warp == 0) {
-                const uint32_t map = Prefix<newton>(lane < Warps ? maps[lane] : Identity, Warps);
-                if (lane < Warps)
+                const uint32_t map = Prefix<registers>(lane < warps ? maps[lane] : Identity, warps);
+                if (lane < warps)
                     maps[lane] = map;
             }
             __syncthreads();
@@ -754,7 +769,7 @@ Finish(Component component,
         const uint64_t digit = adjusted + uint64_t(extra);
         if (i < pairs)
             digits[i] = digit;
-        if constexpr (newton) {
+        if constexpr (registers) {
             // Each lane visits increasing indices. Padded lanes leave
             // their extrema unchanged, including on the final short tile.
             if (i < pairs && digit) {
@@ -768,14 +783,14 @@ Finish(Component component,
                       {i < pairs && digit ? i : pairs,
                        i < pairs && digit ? i + 1 : 0,
                        i < pairs && ~digit ? i + 1 : 0});
-            if (t == Threads - 1) {
+            if (t == lanes - 1) {
                 renderHigh = high;
                 renderBit = Apply(prefix, before);
             }
             __syncthreads(); // Publish the carry and extrema before another tile or normalization.
         }
     }
-    if constexpr (newton) {
+    if constexpr (registers) {
         Summarize(width, local);
         __syncthreads(); // Publish all digits and the final extrema to normalization.
     }
@@ -792,10 +807,10 @@ Finish(Component component,
         output.Exponent = height ? origin + offset : ZeroExponent;
         output.SetNegative(negative);
     }
-    for (int i = storage - required + t; i < storage; i += Threads)
+    for (int i = storage - required + t; i < storage; i += lanes)
         output.Digits[i] = mag.At(offset + i * WordBits);
 
-    if constexpr (!P::EnableNewtonRaphson && HpSharkReferenceResults<P>::PublishesBinary64) {
+    if constexpr (!capture && !P::EnableNewtonRaphson && HpSharkReferenceResults<P>::PublishesBinary64) {
         // A partial step normally omits storage-required low digits.
         // Complete just the ambiguous components from the same immutable
         // signed magnitude. The next probe then sees the same suffix as a
@@ -811,17 +826,18 @@ Finish(Component component,
 
 // Each warp owns one column in both streams, including the padding.
 // The imaginary stream immediately follows the real stream in each bank.
-template <Alignment Mode>
+template <Alignment Mode, bool capture>
 __device__ inline void
 FormColumns(Workspace &work, const InputPair &s, int active, int firstStream)
 {
     const int length = active + AlignmentWords;
+    constexpr int lanes = capture ? CaptureThreads : Threads;
     const int span = ColumnCount(active);
     const int rank = (blockIdx.x * blockDim.x + threadIdx.x) / Warp;
     auto *target = work.Columns + firstStream * MaxColumns;
     auto *second = work.Second + firstStream * MaxColumns;
-    for (int i = rank; i < span; i += Warps * int(gridDim.x))
-        Convolve<ReferenceConsumer::Render, Component::Real, Mode>(
+    for (int i = rank; i < span; i += (lanes / Warp) * int(gridDim.x))
+        Convolve<ReferenceConsumer::Render, Component::Real, Mode, capture>(
             s, target, second, RenderColumn(i, span), length);
 }
 
@@ -928,9 +944,9 @@ CompleteStep(cooperative_groups::grid_group &grid,
 
 // Reserve exchange slots for each warp in addition to the digit pairs.
 __host__ inline size_t
-SharedBytes(int active)
+SharedBytes(int active, int warps)
 {
-    return (active + AlignmentWords + 2 + Warps) * sizeof(uint64_t) + Warps * sizeof(uint32_t);
+    return (active + AlignmentWords + 2 + warps) * sizeof(uint64_t) + warps * sizeof(uint32_t);
 }
 
 } // namespace HpShark::DirectConvolution

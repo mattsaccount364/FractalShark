@@ -60,6 +60,8 @@
     <ClInclude Include="MenuState.h" />
     <ClInclude Include="OpenGLContext.h" />
     <ClInclude Include="NewtonCertificate.h" />
+    <ClInclude Include="NewtonReturnMap.h" />
+    <ClInclude Include="NewtonTemporaries.h" />
     <ClInclude Include="OrbitEndpointEvaluator.h" />
     <ClInclude Include="OrbitParameterPack.h" />
     <ClInclude Include="Crc64Ecma.h" />
@@ -86,6 +88,8 @@
     <ClInclude Include="RefOrbitCalc.h" />
     <ClInclude Include="RefOrbitKaratsuba.h" />
     <ClInclude Include="RefOrbitPrecision.h" />
+    <ClInclude Include="CertifiedReturnMap.h" />
+    <ClInclude Include="HybridReturnMap.h" />
     <ClInclude Include="RefOrbitPrecisionStats.h" />
     <ClInclude Include="OrbitStorage.h" />
     <ClInclude Include="OrbitStorageCommands.h" />
@@ -102,6 +106,12 @@
     <ClInclude Include="OrbitStorageBlockBuilder.h" />
     <ClInclude Include="OrbitStorageBuilder.h" />
     <ClInclude Include="RefOrbitPublication.h" />
+    <ClInclude Include="ReturnMapDriver.h" />
+    <ClInclude Include="HybridTrajectory.h" />
+    <ClInclude Include="HybridPolynomial.h" />
+    <ClInclude Include="HybridCapture.h" />
+    <ClInclude Include="HybridArithmetic.h" />
+    <ClInclude Include="ReturnMapStorage.h" />
     <ClInclude Include="RefOrbitCalcTemplates.h" />
     <ClInclude Include="RefOrbitDetails.h" />
     <ClInclude Include="RenderAlgorithm.h" />
@@ -145,6 +155,7 @@
     <ClCompile Include="MenuState.cpp" />
     <ClCompile Include="OpenGLContext.cpp" />
     <ClCompile Include="NewtonCertificate.cpp" />
+    <ClCompile Include="NewtonReturnMap.cpp" />
     <ClCompile Include="OrbitEndpointEvaluator.cpp" />
     <ClCompile Include="OrbitParameterPack.cpp" />
     <ClCompile Include="ExactImagina.cpp" />
@@ -159,6 +170,12 @@
     <ClCompile Include="RefOrbitCalc.cpp" />
     <ClCompile Include="RefOrbitKaratsuba.cpp" />
     <ClCompile Include="RefOrbitPrecision.cpp">
+      <FloatingPointModel>Strict</FloatingPointModel>
+    </ClCompile>
+    <ClCompile Include="CertifiedReturnMap.cpp">
+      <FloatingPointModel>Strict</FloatingPointModel>
+    </ClCompile>
+    <ClCompile Include="HybridReturnMap.cpp">
       <FloatingPointModel>Strict</FloatingPointModel>
     </ClCompile>
     <ClCompile Include="RenderAlgorithm.cpp" />

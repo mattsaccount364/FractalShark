@@ -3,8 +3,10 @@
 #include "HighPrecision.h"
 #include "OrbitStorage.h"
 #include "RefOrbitBackendPolicy.h"
+#include "RefOrbitPrecisionStats.h"
 #include "RefOrbitUpload.h"
 
+#include <optional>
 #include <utility>
 
 namespace FractalShark {
@@ -51,6 +53,7 @@ struct RefOrbitDetails {
     uint64_t ReplayAnchorBits{};
     uint32_t ActiveLimbs{};
     uint32_t StorageLimbs{};
+    std::optional<RefOrbitReturnMapStats> ReturnMap;
 
     RefOrbitDetails()
         : InternalPeriodMaybeZero{}, CompressedIters{}, UncompressedIters{},

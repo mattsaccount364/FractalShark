@@ -253,6 +253,11 @@ FeatureFinderOrchestrator::ZoomToFoundFeature(FeatureSummary &feature,
 {
     if (m_Fractal.GetStopCalculating())
         return false;
+    // Pair the status with the latest refinement attempt. Never infer
+    // verification from a menu setting or a saved numerical answer.
+    m_LastVerifiedCenter.reset();
+    if (m_NRInnerLoopBackend == NRInnerLoopBackend::CpuCertifiedReturnMap && !feature.HasCandidate())
+        return false;
     // If we only have a candidate, refine now
     if (feature.HasCandidate()) {
         ScopedBenchmarkStopper stopper(m_Fractal.m_BenchmarkData.m_FeatureFinderHP);
@@ -273,6 +278,8 @@ FeatureFinderOrchestrator::ZoomToFoundFeature(FeatureSummary &feature,
         }
     }
 
+    if (const auto &verified = feature.GetCertificate())
+        m_LastVerifiedCenter = Newton::VerifiedCenter{feature.GetPeriod(), verified->GoalBits};
     const size_t featurePrec = feature.GetPrecision();
     if (featurePrec > m_Fractal.GetPrecision()) {
         m_Fractal.SetPrecision(featurePrec);

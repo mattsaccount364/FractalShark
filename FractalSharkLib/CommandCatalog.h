@@ -99,6 +99,7 @@ enum class FractalCommand : uint32_t {
     NrInnerLoopAuto = 40121,
     NrInnerLoopGpuDirect = 40122,
     NrInnerLoopGpuNtt = 40123,
+    NrInnerLoopCertifiedReturnMap = 40124,
 
     // ---- Built-In Views ----
     StandardView = 40200, // IDM_STANDARDVIEW
@@ -179,6 +180,9 @@ enum class FractalCommand : uint32_t {
     PerturbationMultithread9KaratsubaPeriodicity = 40522,
     PerturbationMultithread9KaratsubaDynamicPrecision = 40523,
     PerturbationGpuDirect = 40524,
+    PerturbationCertifiedReturnMap = 40525,
+    PerturbationHybridReturnMap = 40526,
+    PerturbationAdaptiveReturnMap = 40527,
 
     PerturbationLoad = 40530,
     PerturbationSave = 40531,

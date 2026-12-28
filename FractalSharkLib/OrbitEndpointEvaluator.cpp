@@ -66,6 +66,7 @@ EvaluateCriticalOrbitAndDerivs(Platform::TaskWorkers &workers,
 
     switch (backend) {
         case NRInnerLoopBackend::Auto:
+        case NRInnerLoopBackend::CpuCertifiedReturnMap:
             // Candidate selection must precede checkpoint loading. Changing
             // CPU/GPU mid-orbit would invalidate the saved arithmetic state.
             throw FractalSharkSeriousException("Unresolved Newton backend");

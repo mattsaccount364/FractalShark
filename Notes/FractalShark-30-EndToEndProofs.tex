@@ -466,7 +466,8 @@ propagates through each prepared block, and the scalar proof
 uses the squared-norm margin in
 \cref{subsec:reference-orbit-proof-escape-count}. Exhausting
 the limit during AT or LA leaves zero further updates for the
-later stages.
+later stages. The theorem \code{ATEscape.count\_agrees} combines
+a certified AT prefix with the LA and scalar checks in either case.
 
 The indexing result \code{index\_injective} covers the padded row
 stride used by \code{ConvertLocToIndex}. The theorem \code{viewport\_counts}
@@ -840,3 +841,46 @@ bounded by $\epsilon$, \code{Renderer.head\_guard} suffices when
 $h+\epsilon<4$ or $h-\epsilon\ge4$.
 The counterexample $h=4$ with tail $-2^{-25}$ explains the
 full expansion comparison in \cref{sec:mandel-base-kernels}.
+
+\subsection{Cached tables and incremental orbit previews}
+\label{subsec:proof-cache-and-preview}
+
+A renderer can reuse a completed reference, whereas a preview
+can observe an orbit still under construction. The two readers
+in \cref{subsec:la-v3-cache,subsec:reference-orbit-display}
+therefore require different invariants.
+
+\paragraph{One orbit and its attached table.}
+For a sound pair of converted samples and rows,
+\code{LAv3.HostCache.prepared} preserves the source generation
+and samples and supplies the rows for the requested settings.
+A table hit needs no source lookup. On a miss, \code{orphan}
+excludes rebuilding from a different source, even if the converted
+samples coincide. The proof assumes a complete settings key and
+deterministic construction.
+
+Detaching and rebuilding the same hierarchy leaves the orbit
+identity unchanged. The theorem \code{detach\_rebuild} gives
+strictly increasing upload serials through both changes.
+By uniqueness of issued serials, \code{drawable} identifies a
+successful device result with the requested host image.
+A failed transfer to a stale slot yields no drawable result
+(\code{failed}). The argument assumes serialized host access,
+nonwrapping serials and reliable completion status.
+
+\paragraph{A growing sequence of samples.}
+Let \(H(L)\) count the accepted projections of a physical sample
+list \(L\) at each display pixel. The results
+\code{ReferenceOrbitView.conservation} and \code{reorder} show
+that the total counts each accepted projection once and that
+permuting the list leaves the histogram unchanged. For a stable
+prefix \(L\) and suffix \(S\), \code{append\_hits} gives
+\(H(L\mathbin{+\!\!+}S)=H(L)+H(S)\), where \(+\!\!+\) denotes
+list concatenation. Induction over batches in \code{batch\_fold}
+allows skipped observations. A compressed reference can advance
+logically with an empty physical suffix (\code{sparse\_tick}).
+The cursor in \code{stable\_tick} uses the physical length, so a
+change of address leaves the argument intact. With a representable
+prefix length, \code{counter\_bound} excludes overflow of any
+64-bit visit count. The model assumes stable projections and an
+append-only prefix between observations.

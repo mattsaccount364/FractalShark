@@ -117,11 +117,13 @@ coordinates. See \cref{subsec:reference-orbit-display} for the ordering of
 queued changes.
 
 \paragraph{Watching a reference build.}
-During an interactive render, CPU ST, MT3, MT9, GPU Direct Convolution
-and GPU NTT can show the same density automatically. After half a
+During an interactive render, CPU ST, MT3, MT9, both return-map
+generators, GPU Direct Convolution and GPU NTT can show the same
+density automatically. After half a
 second, the next eligible update fills the window at native resolution
 with the orbit so far. The CPU adapts its sampling interval to the
-cost per iteration. The GPU updates between completed batches. The
+cost per iteration, including when it delivers return-map samples.
+The ordinary GPU methods update between completed batches. The
 live caption shows the backend, active limb count,
 and completed iterations against the requested limit. Small windows
 show only the progress bar. A period or escape can end the orbit early.
@@ -232,7 +234,7 @@ A red star identifies a separate calculation such as a high-resolution export.
           canceled scan retains the previous features.
           \item \emph{Resume NR Refinement} continues a compatible
           partial orbit from its saved position. A completed checkpoint
-          receives one fresh numerical check at the saved parameter.
+          receives a fresh check at the saved parameter using the selected mode.
           A failed check leaves the current view in place. See
           \cref{subsec:ff-checkpoint} for the resume conditions.
         \item \emph{NR Inner Loop} starts in \emph{Auto (CPU or GPU)}.
@@ -244,6 +246,16 @@ A red star identifies a separate calculation such as a high-resolution export.
         bits including room in storage for four additional guard words.
         The outer correction remains on the host
         (\cref{subsec:ff-inner-gpu,subsec:gpu-product-routing}).
+        \emph{CPU Certified Return Map (Experimental)} is manual only.
+        It estimates Newton steps from close returns, even when the
+        return length does not divide the proposed period. A separate
+        check verifies the final location and least period. The solver
+        can also try direct CPU refinement from the original seed.
+        If the check fails on the final candidate, the view stays in
+        place. The search region can contain several centers. Render
+        Details shows the certified least period and absolute error
+        bound for the last successful check. See
+        \cref{sec:newton-return-maps}.
     \end{itemize}
       With one feature, a line connects the search origin to the detected
       point. With several features, filled circles mark their positions.
@@ -637,6 +649,26 @@ A red star identifies a separate calculation such as a high-resolution export.
       See \cref{subsec:ref-orbit-mt9,subsec:ref-orbit-dynamic-precision} for
       the numerical contracts and the scope of the sample certificate.
 
+      \item \emph{MPIR + Certified Return Map (Experimental)} uses
+      the CPU to repeat stretches of a new reference after a close
+      return to zero. If a check fails, it can resume direct work
+      from a saved state. The \code{replayed} count measures direct
+      steps repeated to catch up with the last accepted block. The
+      samples agree with ST + Periodicity. Select
+      \code{CertifiedReturnMap} manually
+      (\cref{subsec:ref-orbit-certified-map}).
+
+      \item \emph{GPU + CPU Certified Return Map (Experimental)}
+      starts on the GPU and can continue on the CPU. Try it on a
+      deep view with many close returns. A successful run preserves
+      ST + Periodicity samples. If the checks ultimately fail, the
+      program discards the attempt and starts over from zero. Native
+      references use ST + Periodicity for the restart. HDR references
+      use ordinary GPU Direct Convolution or NTT, with GPU rounding.
+      Render Details identifies the generator that finished and the
+      time spent on a discarded attempt. Select \code{HybridReturnMap}
+      manually (\cref{subsec:ref-orbit-hybrid,subsec:return-map-delivery}).
+
       \item \emph{GPU Direct Convolution} computes both parts of each
       product column in one warp, reusing the input words. It avoids
       transform setup and supports up to \(4{,}096\) active 32-bit words.
@@ -715,6 +747,14 @@ A red star identifies a separate calculation such as a high-resolution export.
   reference generator, precision and source. A palette change keeps the
   origin of the underlying iterations. During a live preview the report
   instead describes the in-progress orbit.
+
+  For completed return-map runs, the report shows the CPU fit width
+  or GPU capture method and width when applicable. Check the
+  \code{reused} count to see how many samples the block supplied,
+  including its endpoints. A nonzero block size alone does not mean
+  the program reused it. On a hybrid restart, the report gives the
+  first rejected sample, the reason and the discarded time
+  (\cref{subsec:return-map-delivery,subsec:return-map-example}).
 
   \item \emph{Show Current Settings} describes the most recently applied
   configuration. The reference estimate assumes a fresh build. It
@@ -886,10 +926,9 @@ does not apply to formulas.
 An explicit final comparison means \emph{continue}. It runs after
 the step, and the count includes the step that makes it false.
 For example, \code{n < 3} allows four steps with a sufficient limit
-because \code{n} starts at zero. Lean's \code{DirectEscape.explicit\_credit}
-proves this one-count difference for the same sequence of Boolean
-decisions when a test fails, with no difference at exhaustion.
-The proof assumes that sequence and does not interpret the formula.
+because \code{n} starts at zero. For the same sequence of test
+results the two conventions give equal counts if the limit is
+reached without a failure (\cref{subsec:proof-direct-counts}).
 The vertical bars in formula source denote squared magnitude.
 Use \code{cabs(z)} for the magnitude and \code{abs(z)} for the
 componentwise absolute value. The iteration limit and nonfinite
@@ -1456,7 +1495,10 @@ FractalSharkCli --builtin-view 0 --render-algorithm Gpu1x64Custom --formula juli
   \item[\code{-{}-perturbation-alg NAME}]
     Reference-orbit algorithm. Canonical selection strings are listed below;
     \cref{tab:reference-backends} explains their actual dispatch.
-    GPU reference generation requires CUDA and an HDR perturbation render algorithm.
+    \code{GPU} and \code{GPUDirect} require CUDA and an HDR perturbation
+    renderer. The manual \code{HybridReturnMap} choice can also use a
+    GPU prefix for native float and double references. With GPU bypass
+    enabled, it uses ST + Periodicity (\cref{subsec:return-map-delivery}).
     Fixed and dynamic MT9 are separate explicit selections. Auto uses
     dynamic MT9 when the CPU selection reaches the nine-thread band.
     \code{GPU} forces NTT. \code{GPUDirect} forces Direct Convolution.
@@ -1477,8 +1519,10 @@ MTPeriodicity3PerturbMTHighMTMed4
 MTPeriodicity5
 MTPeriodicity9Karatsuba
 MTPeriodicity9KaratsubaDynamicPrecision
+CertifiedReturnMap
 GPU
 GPUDirect
+HybridReturnMap
 \end{lstlisting}
 \end{minipage}
 \par

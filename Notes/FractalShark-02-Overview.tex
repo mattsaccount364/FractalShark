@@ -26,8 +26,11 @@ need a great many of them. Linear approximation lets each pixel
 replace a sequence of steps with a jump. When jumps cover most of
 the image's work, constructing the shared orbit can become the
 slowest part of the render. Here the GPU faces a different problem.
-Each update needs its predecessor, so parallelism must come from
-the arithmetic \emph{within} an update.
+Direct evaluation needs the result of each preceding update, so
+the GPU distributes the arithmetic within an update. Repeated
+close approaches to zero offer another opportunity. A return map
+can replace many full-precision updates during construction of
+a single reference (\cref{sec:ref-orbit-return-maps}).
 
 \paragraph{Reading the notes.}
 The discussion assumes elementary calculus, complex arithmetic and
@@ -52,7 +55,9 @@ the parameter plane. Centering on a point, zooming at the cursor or
 returning to a previous view changes which samples are needed.
 Feature Finder can locate a nearby periodic center using orbit
 values and derivatives, saving repeated searches by eye
-(\cref{sec:feature-finder}).
+(\cref{sec:feature-finder}). A related return map can estimate
+how the endpoint moves as the search changes the parameter
+(\cref{sec:newton-return-maps}).
 
 \paragraph{Two choices behind a render.}
 The pixel algorithm determines what each thread does with a

@@ -360,8 +360,8 @@ stored inputs; it does not bound propagated orbit-state error or certify periodi
 Ordinary \code{mpf\_mul} can clip inputs differently, so exact split assembly
 need not be bitwise identical to MT3. Fixed split buffers accommodate zero and
 one-limb inputs, including values produced by cancellation during the orbit.
-The Lean proofs bound the split buffers, justify the worker handoff, and
-propagate the final product rounding through the orbit
+The buffer sizes, handoff ordering and propagation of product rounding
+are analyzed together
 (\cref{subsec:reference-orbit-proof-mt9-exact,subsec:reference-orbit-proof-mt9-precision}).
 The caller therefore uses the split backend unconditionally. A zero product
 is stored in canonical MPIR form with both \code{\_mp\_size} and
@@ -449,12 +449,11 @@ Two mathematical arguments have different roles. Parameter sensitivity predicts
 a working precision likely to be economical. An independent enclosure of the
 difference from fixed MT9 certifies equal conversions to the configured
 full-precision MT9 calculation using the same copied coordinates.
-The precision proposal is heuristic; the acceptance condition has a proof under
-the arithmetic assumptions stated below. In particular, the proof applies to
-any permitted sequence of working precisions, including one selected with an
-inaccurate derivative.
+The precision proposal is heuristic. The conversion check applies to
+any permitted sequence of working precisions, including one selected
+with an inaccurate derivative.
 
-The formal results in \cref{subsec:reference-orbit-proof-mt9-viewport}
+The bounds in \cref{subsec:reference-orbit-proof-mt9-viewport}
 relate dynamic working precision to the accuracy the viewport requires.
 The calculator bounds the fixed orbit's error against the mathematical
 orbit. Combining that bound with the propagated difference enclosure
@@ -596,9 +595,9 @@ At $c_\star=-1/2$, an existing state perturbation is transported from step
 $1$ to step $2$ with linear factor $-1$, while $d_2^\star/d_1^\star=0$.
 An arbitrary sequence of rounding residuals therefore cannot be identified
 with one common parameter displacement throughout the orbit.
-The derivative-centered proof in \cref{subsec:reference-orbit-proof-mt9-dynamic}
-tracks a common signed residual through the derivative and encloses the
-remaining residuals separately. It includes the quadratic term and uses
+The derivative-centered bounds in \cref{subsec:reference-orbit-proof-mt9-dynamic}
+track a common signed residual through the derivative and enclose the
+remaining residuals separately. The analysis includes the quadratic term and uses
 the smaller of the resulting bound and the original disk.
 
 \paragraph{The implemented schedule.}
@@ -626,7 +625,7 @@ Raising a subsequent request restores arithmetic capacity; the precision change
 alone does not restore discarded state or reduce the fixed-MT9 difference enclosure.
 Later recurrence updates can contract that enclosure, as described below.
 
-\subsubsection{A schedule-independent enclosure proof}
+\subsubsection{A schedule-independent enclosure}
 \label{subsec:ref-orbit-dynamic-enclosure}
 
 The implemented certificate compares two finite-precision algorithms, rather
@@ -778,19 +777,15 @@ supported range and invalid bounds fail the certificate and produce diagnostic
 warnings; they cannot silently turn into zero within the enclosure. These
 arithmetic hypotheses are part of the certificate.
 
-\paragraph{Enclosure proposition and proof.}
-For any permitted sequence of working precisions, suppose that both algorithms
-use identical copied coordinates, state clipping is enclosed as above, every
-local residual bound is sound, and every bound operation rounds outward without an undetected
-range failure. Then $|\widetilde z_n^\star-z_n^{\mathrm F}|\le E_n$ at every
-certified state. Identical initialization and the common full-precision prefix
-prove the base case. The triangle
-inequality preserves it during state clipping. Equation~\eqref{eq:dynamic-disk-inequality}
-and outward evaluation prove the induction step. Neither derivative accuracy,
-monotonic derivative growth, nor omission of the nonlinear term is needed.
-The result is an arithmetic enclosure theorem, conditional on the stated
-primitive bounds and floating-point behavior; it is not a claim of formal
-verification of the machine code.
+\paragraph{Independence from the schedule.}
+The common full-precision prefix starts with zero difference. At each
+later step the calculator first accounts for state clipping, then
+applies \eqref{eq:dynamic-disk-inequality}. With identical copied
+coordinates, valid local residual bounds and outward rounding within
+range, the resulting radius satisfies
+$|\widetilde z_n^\star-z_n^{\mathrm F}|\le E_n$. The derivative
+can shrink or be poorly estimated without affecting that argument
+(\cref{subsec:reference-orbit-proof-mt9-dynamic}).
 
 \subsubsection{Conversion certificates and diagnostic warnings}
 \label{subsec:ref-orbit-dynamic-certificate}
@@ -869,20 +864,14 @@ Production stops at the first rejected boundary; diagnostic replay evaluates bot
 boundaries and components without changing counters, failure history, or worst-margin
 records. The fast certificate remains independent of diagnostic replay.
 
-\paragraph{Accepted-sample theorem.}
-Under the enclosure proposition's hypotheses and the supported conversion
-semantics, every component accepted by the conversion test equals the
-conversion of fixed MT9 at the configured precision and identical copied
-coordinates. Containment in the selected interval certifies both
-the control and the published sample, with the exact-zero cases above.
-The theorem holds for
-any allowed precision schedule. An approximate derivative can affect the
-amount of work or the likelihood of rejection, but cannot invalidate an
-accepted sample when the theorem's hypotheses hold.
-
-When all control conversions agree, the prefix theorem also gives the
-same modeled near-return or bailout result under common shadow arithmetic
-and cancellation decisions (\cref{subsec:reference-orbit-proof-mt9-certificate}).
+\paragraph{What a successful check establishes.}
+For a valid enclosure, containment in the appropriate conversion
+interval gives the same component as fixed MT9, including the
+exact-zero cases above. The test covers the control and published
+samples. The precision schedule can affect the work and the likelihood
+of rejection. When all control conversions agree, common arithmetic
+and cancellation decisions also give the same near-return or bailout
+result (\cref{subsec:reference-orbit-proof-mt9-certificate}).
 
 Each sampled state is checked before it supplies input to the existing
 publication, periodicity, or escape pipeline. An ambiguous conversion, unsupported
@@ -892,8 +881,8 @@ index, full and working precision, error budgets, limiting component and boundar
 headroom, sample type, and exact finite source coordinates. Later checks continue,
 but do not emit additional warnings.
 The same dynamic attempt continues and publishes its samples normally,
-including samples that could not be certified. The theorem therefore applies
-only to components whose checks pass, rather than to every published sample.
+including samples that could not be certified. Only components
+whose checks pass carry the equivalence guarantee.
 Cancellation retains the existing prefix behavior; unrelated exceptions propagate
 through the existing application boundary.
 

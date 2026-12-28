@@ -75,6 +75,21 @@ to both coordinates under the checks of
 subnormal rounding estimate remains valid even where MT9 declines
 to certify a conversion.
 
+\paragraph{Equality before word encoding.}
+The hybrid storage comparison in \cref{subsec:proof-hybrid-return}
+also needs the sign of a value that underflows and the original
+exponent of an HDR component. Equal numerical projections alone
+can lose that information. For nonzero \(x\), the key in
+\code{SampleConversion} retains the sign, the binade exponent
+\(e\), the integer \(\lfloor |x|/2^{e-53}\rfloor\) and both
+projections. Zero has its own branch. Given the same sign and a
+common normalized bin, \code{bin\_key\_constant} proves equality
+of these keys, with the normal extraction grid and common strict
+midpoint side required for double publication.
+The theorem \code{accepted\_key\_eq} extends the result to every
+accepted conversion, including exact equality. A deterministic
+encoder and HDR normalization then receive identical inputs.
+
 \subsection{When a binary64 sample needs the lower words}
 \label{subsec:proof-window-publication}
 

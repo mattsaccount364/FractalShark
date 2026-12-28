@@ -55,6 +55,21 @@ publication models. The renderer's use of the published data is a
 separate argument for the LA~v2 trace and the generated LA~v3
 traversal (\cref{subsec:cuda-la-v2-buffer-proof,subsec:la-v3-pipeline}).
 
+\paragraph{The prelaunch cost decision.}
+A separate result concerns selection between the two products
+(\cref{subsec:gpu-product-routing}). Write \(w\) for the active
+width in 32-bit words and \(w_0\) for the sustained cutoff of
+the selected consumer. For \(w_0<w\le4{,}096\),
+\code{GPU.Research.ColumnRouting.\allowbreak price\_width} makes
+the extra cost \(e\) a positive integer in nanoseconds per step.
+With \(n\) updates remaining and preparation credit \(C\) in
+nanoseconds, \code{threshold} proves that Direct is selected exactly
+when fresh tables are required and \(ne<C\). Integer division gives
+the equivalent test \(n\le\lfloor(C-1)/e\rfloor\), so a tie favors
+the NTT. The result uses the policy's prices. Any claim about
+elapsed time also needs the measured cost inequalities of
+\code{fresh\_wins} and adequate cooperative launch capacity.
+
 \subsection{Preserving a signed product through the Direct carry scan}
 \label{subsec:proof-column-scan}
 

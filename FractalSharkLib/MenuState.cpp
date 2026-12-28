@@ -333,6 +333,8 @@ MenuState::GetRadioSelection(RadioGroup group) const
                     return IDM_NR_INNERLOOP_CPU;
                 case NRInnerLoopBackend::CpuST:
                     return IDM_NR_INNERLOOP_CPUST;
+                case NRInnerLoopBackend::CpuCertifiedReturnMap:
+                    return IDM_NR_INNERLOOP_CERTIFIED_RETURN_MAP;
                 default:
                     return IDM_NR_INNERLOOP_AUTO;
             }

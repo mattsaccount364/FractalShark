@@ -3,6 +3,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <optional>
 
 #include "FeatureFinderMode.h"
 #include "HDRFloat.h"
@@ -60,8 +61,8 @@ public:
                       int scaleExp2_for_mpf,
                       mp_bitcnt_t mpfPrecBits);
 
+    // Replacing a seed must also invalidate any previous certificate.
     const PeriodicPointCandidate *GetCandidate() const;
-    PeriodicPointCandidate *GetCandidate();
 
     // Accessors
     const HighPrecision &GetRadius() const;
@@ -89,8 +90,22 @@ public:
     HighPrecision ComputeZoomFactor(const PointZoomBBConverter &ptz) const;
     void SetRefined();
     bool IsRefined() const;
+    bool
+    IsCertified() const
+    {
+        return m_Certificate.has_value();
+    }
+    const std::optional<Newton::ReturnMapStats> &
+    GetCertificate() const
+    {
+        return m_Certificate;
+    }
 
 private:
+    // Only the solver can associate a successful check with a stored point.
+    template <class IterType, class T, PerturbExtras PExtras> friend class FeatureFinder;
+    void SetCertified(const Newton::ReturnMapStats &stats);
+
     HighPrecision Radius; // search radius
     HighPrecision OrigX;
     HighPrecision OrigY;
@@ -110,6 +125,7 @@ private:
     IterTypeFull NumIterationsAtFind{};
 
     bool Refined{false};
+    std::optional<Newton::ReturnMapStats> m_Certificate;
 };
 
 } // namespace FractalShark

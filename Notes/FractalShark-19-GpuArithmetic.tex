@@ -107,14 +107,14 @@ Rendering prices a fresh session. A Newton workspace can already
 hold compatible tables for the device, width and launch geometry.
 Such a hit removes the preparation credit. Above \(w_0\), the extra
 cost \(e=(w-w_0)s\) is a positive integer in nanoseconds per step.
-For fresh tables, \code{ColumnRouting.threshold} gives the exact test
+For fresh tables the integer prices give the equivalent tests
 \[
  n e < C \quad\Longleftrightarrow\quad n e \le C-1
  \quad\Longleftrightarrow\quad n\le\lfloor(C-1)/e\rfloor .
 \]
 The last form avoids multiplying a 64-bit budget and assigns a tie
-to the transform. The proof checks the decision for the stated prices.
-Those prices include carries and synchronization on one device, so the
+to the transform (\cref{subsec:reference-orbit-proof-gpu}).
+The prices include carries and synchronization on one device, so the
 threshold need not minimize elapsed time on another device.
 
 \paragraph{A break-even calculation.}
@@ -146,7 +146,7 @@ exponent gap changes the alignment of the columns within Direct
 
 \paragraph{Publishing a rendering sample.}
 \label{par:gpu-orbit-publication}
-The next high-precision step and the low-precision renderer have
+In ordinary GPU generation the high-precision step and the renderer have
 different input requirements. Periodicity, escape and derivative
 tests retain their leading 64-bit projection. For binary64 and
 paired output the reference kernel corrects the provisional sample
@@ -1499,12 +1499,12 @@ parallel.
 
 In the allowed carry range a limb's transfer is constant or rises by one at
 a single threshold. Each byte stores the initial output and threshold, with
-\code{0xff} reserved for the identity map. The Lean proofs check that the
-byte applies the Euclidean carry rule and that composition applies the
-earlier transfer followed by the later transfer. The signed positional
+\code{0xff} reserved for the identity map. Each byte implements the
+Euclidean carry rule. Composition applies the earlier transfer followed
+by the later one. The signed positional
 identity includes the final carry at the weight just beyond the emitted
 words, so negative cancellation and sign extension enter the same
-conservation equation (\cref{subsec:reference-orbit-proof-gpu}).
+conservation equation (\cref{subsec:reference-orbit-proof-fused-carry}).
 
 Normalization determines the sign, extracts the magnitude, finds the highest
 nonzero digit, writes the fixed \code{GlobalNumUint32}-limb storage bucket, and
@@ -1665,3 +1665,7 @@ and shutdown use the
 \code{PrepareHpShark\allowbreak ReferenceTables},
 \code{InvokeHpShark\allowbreak ReferenceKernel}, and
 \code{ShutdownHpShark\allowbreak ReferenceKernel} interfaces.
+
+Both product engines can also supply a bounded prefix to the CPU.
+\Cref{sec:ref-orbit-return-maps} considers when that prefix suffices
+to replace later wide products with a return map.

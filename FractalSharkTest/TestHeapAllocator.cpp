@@ -3,10 +3,13 @@
 
 #include "heap_allocator/include/HeapCpp.h"
 
+#include <array>
+#include <barrier>
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
 #include <new>
+#include <thread>
 
 namespace FractalShark {
 
@@ -52,6 +55,39 @@ HeapTestAssertBytes(const void *ptr, size_t size, unsigned char value)
     for (size_t i = 0; i < size; ++i) {
         ASSERT_EQ(bytes[i], value);
     }
+}
+
+TEST(HeapAllocationCountDuringCoalescing)
+{
+    // Repeat the exit diagnostic while a second caller splits and rejoins
+    // adjacent blocks. Stable live allocations guarantee a lower bound even
+    // if the two threads make progress at completely different rates.
+    constexpr size_t liveBlocks = 32;
+    constexpr size_t rounds = 64;
+    auto &heap = GlobalHeap();
+    std::array<void *, liveBlocks> live{};
+    for (auto &entry : live)
+        entry = heap.Allocate(128);
+
+    std::barrier start{2};
+    std::jthread writer([&] {
+        for (size_t i = 0; i < rounds; ++i) {
+            start.arrive_and_wait();
+            auto *a = heap.Allocate(256);
+            auto *b = heap.Allocate(512);
+            heap.Deallocate(a);
+            heap.Deallocate(b);
+        }
+    });
+    bool valid = true;
+    for (size_t i = 0; i < rounds; ++i) {
+        start.arrive_and_wait();
+        valid &= heap.CountAllocations() >= liveBlocks;
+    }
+    writer.join();
+    for (auto *entry : live)
+        heap.Deallocate(entry);
+    ASSERT_TRUE(valid);
 }
 
 TEST(HeapCAllocationApisUseGlobalHeap)

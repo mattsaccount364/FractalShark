@@ -37,14 +37,8 @@ no work. Public limits leave room for fifteen extra updates in the
 unsigned counter. A defensive saturation check handles an otherwise
 unrepresentable addition outside that range.
 
-\paragraph{Checked batch counts.}
-Lean's \code{DirectEscape.group\_bounds} inducts over complete
-groups with an arbitrary Boolean observation at each endpoint.
-For $k>1$ and $N+k\le2^b$, \code{stored} proves that the $b$-bit
-store preserves the multiple of $k$, that every earlier positive
-boundary passed, and that a result below $N$ failed at its endpoint.
-The theorem \code{rounded\_limit} gives the all-passing formula,
-and \code{examples} checks short, empty and interrupted runs.
-The endpoint observations are inputs to the proof. It makes no
-assumption about escape between observations and gives no guarantee
-of equality to unit counts.
+For a $b$-bit unsigned counter, the condition $N+k\le 2^b$ leaves
+room for the largest possible count $N+k-1$. Under that condition a
+stored result below $N$ identifies a failing group endpoint. The
+count gives no information about the individual tests within the
+group (\cref{subsec:proof-direct-counts}).

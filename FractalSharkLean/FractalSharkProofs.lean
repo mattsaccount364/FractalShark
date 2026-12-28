@@ -6,6 +6,10 @@ public import FractalSharkProofs.PerturbSweep
 public import FractalSharkProofs.DirectPrecision.OrbitAmplification
 
 public import FractalSharkProofs.ReferenceOrbit.SingleThreaded.Schedule
+public import FractalSharkProofs.ReferenceOrbit.CertifiedReturnMap
+public import FractalSharkProofs.ReferenceOrbit.HybridReturnMap
+public import FractalSharkProofs.ReferenceOrbit.AdaptiveReturnMap
+public import FractalSharkProofs.ReferenceOrbit.ReturnMapWork
 public import FractalSharkProofs.ReferenceOrbit.MT3.Precision
 public import FractalSharkProofs.ReferenceOrbit.MT3.Mailbox
 public import FractalSharkProofs.ReferenceOrbit.MT9.FixedAllowance

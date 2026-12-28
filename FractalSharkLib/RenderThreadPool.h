@@ -2,6 +2,7 @@
 
 #include "BenchmarkData.h"
 #include "FeatureAutoZoomPlayback.h"
+#include "FeatureFinderMode.h"
 #include "GPU_Types.h"
 #include "ItersMemoryContainer.h"
 #include "LAParameters.h"
@@ -127,6 +128,7 @@ struct RenderFacts {
     uint32_t Antialiasing{}, PaletteDepth{};
     uint64_t CoordinateBits{}, PolicyBits{};
     uint64_t OverallMs{}, PixelMs{}, SaveMs{}, LoadMs{}, FeatureMs{}, RefinementMs{};
+    std::optional<Newton::VerifiedCenter> LastVerifiedCenter;
     bool Recolored{};
     bool Progressive{};
 };

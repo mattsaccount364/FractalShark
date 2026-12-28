@@ -225,5 +225,140 @@ of least period \(p\), with
 Consequently two certified runs with the same seed, squared radius
 and period identify the same root. Their returned coordinates differ
 by at most the sum of their tolerances (\code{StoredCorrection.agreement}).
-The interactive path uses the numerical stopping rule in
-\cref{subsec:proof-interactive-newton} without this independent scan.
+The ordinary interactive backends use the numerical stopping rule in
+\cref{subsec:proof-interactive-newton}. The manual return experiment
+checks a smaller disk and therefore has a local uniqueness guarantee.
+
+\subsection{Reusing derivatives and certifying a local center}
+\label{subsec:proof-return-newton}
+
+The manual solver in \cref{sec:newton-return-maps} separates the
+cost of estimating \(F/F'\) from the evidence for a root. The
+theorems below belong to \code{CertifiedReturnMap}. The displacement
+law of \cref{subsec:proof-certified-map} also gives the derivative
+change \(2(z+\delta)\eta+2\delta D\) for orbit difference
+\(\delta\), slope difference \(\eta\) and original slope \(D\).
+Even a very small displacement can matter when \(D\) is large.
+
+\paragraph{A block at a fixed parameter.}
+For a return \(u(c)\) with derivative \(D\), \code{entry\_derivative}
+gives \(t'=2uD/U^2\) at fixed \(U\). Set
+\(H_0(c,t)=U^2t+c\) and \(H_{k+1}(c,t)=H_k(c,t)^2+c\).
+Theorem \code{block\_partials} checks both analytic partial
+derivatives of every \(H_k\). For \(u=z_n(c)\) and \(U\ne0\),
+\code{block\_slope} proves
+\[
+ H_k(c,t)=z_{n+1+k}(c),\qquad
+ \partial_c H_k+\partial_t H_k\,t'=\partial_c z_{n+1+k}(c).
+\]
+Thus the two derivative terms apply at any split of the exact orbit.
+The theorem
+\code{moving\_horner} differentiates \(a(c)+b(c)t(c)\) as
+\(a'+b't+bt'\). The subtraction and restoration in
+\eqref{eq:ff-map-deriv} consequently reproduce the supplied total
+derivative at a knot in exact arithmetic (\code{knot\_slope}).
+These identities do not bound extrapolation or MPIR rounding.
+If the orbit and slope estimates have errors bounded by \(e_z,e_D\),
+\code{correction\_bound} gives a conditional quotient error of
+\[
+ \frac{e_z+|z/D|e_D}{|D|-e_D},\qquad e_D<|D|.
+\]
+The denominator margin explains why merely choosing a fixed slope
+width cannot certify a correction.
+
+\paragraph{A block shared across parameters.}
+The second estimator in \cref{subsec:newton-return-shift} uses
+\(t=u^2\) without normalization, with \(q=c-a\) measuring the
+shift from an anchor \(a\). Write \(Z_j=z_j(a)\) and use the
+polynomial \(P_j\) of \eqref{eq:newton-shifted-map}. At \(j=1\),
+\(Z_1+P_1=a+t+q=t+c\) and both partial derivatives are one.
+At the next step the partials obey
+\[
+ \partial_q P_{j+1}=2(Z_j+P_j)\partial_q P_j+1,\qquad
+ \partial_t P_{j+1}=2(Z_j+P_j)\partial_t P_j .
+\]
+By induction, \code{shifted\_jet} identifies \(Z_{k+1}+P_{k+1}\)
+and these two derivatives with \(H_k\) and its partials for \(U=1\).
+Thus row zero already consumes one iteration. For an entrance
+\(u=z_n(c)\), \code{shifted\_block} recovers the state and total
+slope at \(n+k+1\) using \eqref{eq:newton-shifted-slope}.
+
+In the truncated calculation, \code{coefficient\_product} adds
+the exponents of \(t\) and \(q\) separately. Group the terms of
+degree \(i\) into \(V_i\). At degree two, for example, the terms
+omitted from \((V_1+V_2)^2\) are \(2V_1V_2+V_2^2\).
+The theorem \code{truncation} checks the corresponding differences
+for degrees two, four and five. The lemma \code{term\_slope}
+differentiates each retained monomial without division, including
+at \(q=0\) or \(u=0\). These algebraic identities give no numerical
+bound on the sum of the discarded terms.
+
+\paragraph{A variable handoff.}
+For any base value \(Z\), \code{shifted\_tail\_step} substitutes
+\(\delta=X-Z\) in \eqref{eq:newton-shifted-tail}. Adding the
+displacement to \(Z^2+a\) gives \(X^2+c\), and the slope becomes
+\(2XD+1\). The base can therefore change on any step.
+The theorems \code{tail\_run} and \code{block\_and\_tail} extend
+the identity over the remaining interval. For a block of length
+\(m=k+1\), \code{repeated\_shift} gives the exact state and slope
+at \(bm\) after \(b\) complete blocks. Whenever \(bm\le p\),
+\code{complete\_shift} reaches iteration \(p\) by taking \(p-bm\)
+more steps. The proof includes \(b=0\) and a zero-length tail.
+It applies to the full exact map. The native estimator also incurs
+truncation and finite arithmetic errors.
+
+\paragraph{Proposal decisions.}
+In the squared version of \eqref{eq:newton-return-comparison},
+\code{slope\_veto} rules out a pair whose squared slope difference
+exceeds \(2^{-32}|D_h|^2\), even if both corrections vanish.
+The theorem \code{agreement\_needs\_check} exhibits the other
+limit of the test. Two copies of any estimate agree, yet publication
+without a successful independent check fails. In the retry model,
+\code{fresh\_on\_failure} reduces a rejected reuse to a fresh
+estimate at the unchanged current parameter.
+
+\paragraph{Independent isolation and publication.}
+Let \(y\) be the proposed dyadic, \(p\) the requested period,
+\(\varepsilon=2^{-P_c}\) the absolute tolerance and
+\(\rho=2\varepsilon\) the local isolation radius. The independent
+checker represents the center orbit and slope on a grid of spacing
+\(2^{-(P_c+384)}\). It encloses the center error, the orbit error
+on the whole local disk, and the error of every secant there.
+The secant recurrence follows by factoring a difference of squares.
+A positive remaining slope margin and a residual within that margin
+times \(\varepsilon\) imply the contraction and self-map conditions
+of \cref{subsec:proof-feature-center}. The disk must also exclude all
+proper-divisor zeros.
+
+Theorem \code{pipeline\_eq} equates the successive integer steps to
+an ordered list of rows from the old center and slope. Each row supplies
+the two upper norms, its absolute index and the lower bound used at
+divisors. Theorem \code{consume\_append} permits any subdivision,
+including a shorter final batch. The three error bounds must pass
+unchanged across each boundary. The theorem \code{integer\_root}
+uses \code{IntegerScan.refinement} and \code{FinalAcceptance.reduce}
+to recover the full-norm disk test after an accepted integer scan.
+The argument covers both 128 retained norm bits and full norms.
+
+By \code{certified\_root}, the accepted coordinate satisfies
+\(|F(y)/F'(y)|\le\varepsilon\) and lies within \(\varepsilon\) of
+a unique zero in the local disk, of least period \(p\).
+The seed-distance check from \cref{subsec:proof-stored-correction}
+also places that zero inside the original search disk. Other roots
+can exist elsewhere in that larger region.
+
+The theorem \code{publication\_gate} requires a successful check,
+successful storage of the candidate and no cancellation. It returns
+the checked coordinate and forbids a new completion write for an
+existing complete checkpoint. Combining that gate with
+\code{integer\_root}, \code{published\_root} gives the correction,
+distance, least-period and local uniqueness guarantees for every
+published result with \(p>0\). The same conclusion holds for a
+proposal, a direct recovery and a rechecked completed checkpoint
+(\cref{subsec:newton-return-acceptance}).
+
+The proofs assume exact encoding of the dyadics, the stated outward
+rounding, successful terminal comparisons and ordered delivery of
+coherent rows. They do not verify native synchronization or file I/O,
+predict whether a proposal converges, or identify the same root
+across disjoint local disks.

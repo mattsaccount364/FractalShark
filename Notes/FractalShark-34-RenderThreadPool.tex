@@ -408,8 +408,7 @@ elsewhere. The renderer adds visits to integral counters before color
 conversion, avoiding the saturation of repeated color additions.
 Each accepted projection increments exactly one cell. The sum of
 the counters therefore equals the number of accepted samples in
-any visit order, provided the counts fit in 64 bits
-(\code{ReferenceOrbitView.conservation} and \code{reorder}).
+any visit order, provided the counts fit in 64 bits.
 
 For example, a projected horizontal coordinate of $-0.2$ lies
 outside the viewport. Truncating first would misclassify it as column
@@ -483,8 +482,11 @@ plain density layer.
 The interactive worker attaches one scoped observer to the reference
 builder. GPU Direct Convolution and GPU NTT offer the prefix after
 each cooperative batch has returned, without an additional device
-copy or synchronization. The CPU ST, MT3 and MT9 producers offer the
-stable prefix after appending results. Only the producer inspects
+copy or synchronization. ST, MT3, MT9 and the two return-map
+generators report progress from the CPU as they append results.
+During a hybrid attempt the preview can therefore show a prefix
+that the calculator later discards (\cref{subsec:return-map-delivery}).
+Only the producer inspects
 the growing storage. A callback obtains the current pointer each
 time because appending can relocate it.
 
@@ -501,7 +503,7 @@ counter may advance without a new waypoint. The caption then advances
 while no hit or new endpoint is drawn. The cursor counts physical
 entries. For an append-only sequence, adding the suffix after that
 cursor gives the same histogram as projecting the entire prefix,
-even across skipped callbacks (\code{ReferenceOrbitView.append\_hits}).
+even across skipped callbacks (\cref{subsec:proof-cache-and-preview}).
 
 Many successive batches can end on the same display pixel. Each
 publication records the last projected address in an eight-slot

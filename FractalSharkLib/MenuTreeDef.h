@@ -105,6 +105,9 @@ static const ::FractalShark::Node menu[] = {
                                   ::FractalShark::RadioGroup::NRInnerLoopBackend),
             ::FractalShark::Radio(L"NR Inner Loop: CPU ST",
                                   ::FractalShark::FractalCommand::NrInnerLoopCpuSt,
+                                  ::FractalShark::RadioGroup::NRInnerLoopBackend),
+            ::FractalShark::Radio(L"NR Inner Loop: CPU Certified Return Map (Experimental)",
+                                  ::FractalShark::FractalCommand::NrInnerLoopCertifiedReturnMap,
                                   ::FractalShark::RadioGroup::NRInnerLoopBackend))),
     FS_POPUP0(
         L"Built-In Views",
@@ -519,6 +522,7 @@ static const ::FractalShark::Node menu[] = {
         ::FractalShark::ReferenceOrbitChoice(::FractalShark::RefOrbitBackend::MTPeriodicity9Karatsuba),
         ::FractalShark::ReferenceOrbitChoice(
             ::FractalShark::RefOrbitBackend::MTPeriodicity9KaratsubaDynamicPrecision),
+        ::FractalShark::ReferenceOrbitChoice(::FractalShark::RefOrbitBackend::CertifiedReturnMap),
         ::FractalShark::ReferenceOrbitChoice(
             ::FractalShark::RefOrbitBackend::MTPeriodicity3PerturbMTHighSTMed),
         ::FractalShark::ReferenceOrbitChoice(
@@ -531,6 +535,8 @@ static const ::FractalShark::Node menu[] = {
             ::FractalShark::RefOrbitBackend::MTPeriodicity3PerturbMTHighMTMed4),
         ::FractalShark::ReferenceOrbitChoice(::FractalShark::RefOrbitBackend::MTPeriodicity5),
         ::FractalShark::ReferenceOrbitChoice(::FractalShark::RefOrbitBackend::GpuDirect),
+        ::FractalShark::ReferenceOrbitChoice(::FractalShark::RefOrbitBackend::HybridReturnMap),
+        ::FractalShark::ReferenceOrbitChoice(::FractalShark::RefOrbitBackend::AdaptiveReturnMap),
         ::FractalShark::ReferenceOrbitChoice(::FractalShark::RefOrbitBackend::GPU),
 
         ::FractalShark::Sep(),

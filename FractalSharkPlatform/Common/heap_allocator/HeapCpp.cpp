@@ -345,6 +345,40 @@ HeapCpp::HeapCpp()
     // may be used before its static constructor is called.
 }
 
+// Traversal depends on the same boundary tags as allocation and coalescing.
+// The caller holds the heap lock until it has read the last block.
+static size_t
+CountAllocationsLocked(const heap_t &heap)
+{
+    size_t count = 0;
+
+    uintptr_t currentAddress = heap.start;
+
+    while (currentAddress < heap.end) {
+        const auto *currentNode = reinterpret_cast<const node_t *>(currentAddress);
+
+        // Validate node before trusting actual_size for traversal
+        if (currentNode->hole == 0 && currentNode->magic != node_t::Magic) {
+            HeapPanic("CountAllocations: corrupt allocated node");
+        }
+        if (currentNode->hole == 1 && currentNode->magic != node_t::ClearedMagic) {
+            HeapPanic("CountAllocations: corrupt free node");
+        }
+        if (currentNode->actual_size == 0 ||
+            currentAddress + sizeof(node_t) + currentNode->actual_size + sizeof(footer_t) > heap.end) {
+            HeapPanic("CountAllocations: actual_size out of range");
+        }
+
+        if (currentNode->hole == 0) {
+            count++;
+        }
+
+        currentAddress += sizeof(node_t) + currentNode->actual_size + sizeof(footer_t);
+    }
+
+    return count;
+}
+
 HeapCpp::~HeapCpp()
 {
     static bool destroyed = false;
@@ -353,24 +387,28 @@ HeapCpp::~HeapCpp()
     }
     destroyed = true;
 
-    // So this is pretty excellent.  We don't want to touch anything here,
-    // because this heap may still be used after it's destroyed.
-
-    auto totalAllocs = CountAllocations();
+    // A driver thread or a late static destructor can still allocate or
+    // free. A walk racing a free can see an absorbed node between reading
+    // its predecessor's old size and inspecting the next header. Take one
+    // consistent snapshot, then release the lock before logging.
+    size_t totalAllocs;
+    StatsCollection stats;
+    {
+        std::lock_guard lock(*Mutex);
+        totalAllocs = CountAllocationsLocked(Heap);
+        stats = Stats;
+    }
 
     DebugOutputStat("Total allocations remaining = ", totalAllocs);
-    DebugOutputStat("BytesAllocated = ", Stats.BytesAllocated);
-    DebugOutputStat("BytesFreed = ", Stats.BytesFreed);
-    DebugOutputStat("Delta bytes allocated = ", Stats.BytesAllocated - Stats.BytesFreed);
-    DebugOutputStat("Allocations = ", Stats.Allocations);
-    DebugOutputStat("Frees = ", Stats.Frees);
-    DebugOutputStat("Delta allocations = ", Stats.Allocations - Stats.Frees);
+    DebugOutputStat("BytesAllocated = ", stats.BytesAllocated);
+    DebugOutputStat("BytesFreed = ", stats.BytesFreed);
+    DebugOutputStat("Delta bytes allocated = ", stats.BytesAllocated - stats.BytesFreed);
+    DebugOutputStat("Allocations = ", stats.Allocations);
+    DebugOutputStat("Frees = ", stats.Frees);
+    DebugOutputStat("Delta allocations = ", stats.Allocations - stats.Frees);
 
-    Mutex->~mutex();
-
-    // Growable->Clear();
-    // std::destroy_at(Growable);
-    // Initialized = false;
+    // The placement-constructed mutex has the same process lifetime as
+    // the backing store. Late allocator calls still need both of them.
 }
 
 static inline void
@@ -976,33 +1014,8 @@ HeapCpp::GetCallCounts() const
 size_t
 HeapCpp::CountAllocations() const
 {
-    size_t count = 0;
-
-    uintptr_t current_address = Heap.start;
-
-    while (current_address < Heap.end) {
-        node_t *current_node = reinterpret_cast<node_t *>(current_address);
-
-        // Validate node before trusting actual_size for traversal
-        if (current_node->hole == 0 && current_node->magic != node_t::Magic) {
-            HeapPanic("CountAllocations: corrupt allocated node");
-        }
-        if (current_node->hole == 1 && current_node->magic != node_t::ClearedMagic) {
-            HeapPanic("CountAllocations: corrupt free node");
-        }
-        if (current_node->actual_size == 0 ||
-            current_address + sizeof(node_t) + current_node->actual_size + sizeof(footer_t) > Heap.end) {
-            HeapPanic("CountAllocations: actual_size out of range");
-        }
-
-        if (current_node->hole == 0) {
-            count++;
-        }
-
-        current_address += sizeof(node_t) + current_node->actual_size + sizeof(footer_t);
-    }
-
-    return count;
+    std::lock_guard lock(*Mutex);
+    return CountAllocationsLocked(Heap);
 }
 
 bool

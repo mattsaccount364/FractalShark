@@ -24,7 +24,15 @@ class DebugGpuCombo;
 } // namespace HpShark
 
 namespace HpShark {
+struct CaptureWindow;
 template <class SharkFloatParams> struct HpSharkReferenceResults;
+
+// The CPU orchestrator sees typed states but has no dependency on CUDA
+// runtime headers. Both product engines checkpoint the same device layout.
+namespace OrbitArithmetic {
+template <class Results> void DownloadCaptureState(Results &state);
+template <class Results> void UploadCaptureState(Results &state);
+} // namespace OrbitArithmetic
 
 namespace NTT {
 
@@ -89,7 +97,8 @@ std::unique_ptr<HpSharkReferenceResults<SharkFloatParams>> InitHpSharkReferenceK
 template <class SharkFloatParams>
 void InvokeHpSharkReferenceKernel(const HpShark::LaunchParams &launchParams,
                                   HpSharkReferenceResults<SharkFloatParams> &results,
-                                  uint64_t numIters);
+                                  uint64_t numIters,
+                                  CaptureWindow *capture);
 
 template <class SharkFloatParams>
 void ShutdownHpSharkReferenceKernel(const HpShark::LaunchParams &launchParams,
@@ -167,7 +176,16 @@ public:
     void
     InvokeChunk(uint64_t numIters)
     {
-        InvokeHpSharkReferenceKernel<SharkFloatParams>(m_LaunchParams, *m_Results, numIters);
+        InvokeHpSharkReferenceKernel<SharkFloatParams>(m_LaunchParams, *m_Results, numIters, nullptr);
+    }
+
+    // Only the requested windows and their count cross back to the
+    // host. Use DownloadCaptureState for an explicit batch checkpoint.
+    size_t
+    Capture(uint64_t count, CaptureWindow *output)
+    {
+        InvokeHpSharkReferenceKernel<SharkFloatParams>(m_LaunchParams, *m_Results, count, output);
+        return static_cast<size_t>(m_Results->OutputIterCount);
     }
 
     HpSharkReferenceResults<SharkFloatParams> &

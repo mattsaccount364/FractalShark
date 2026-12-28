@@ -7,7 +7,12 @@ GPU update can save the entire remaining sequence of large products,
 carry scans and sample writes
 (\cref{subsec:ref-orbit-periodicity,subsec:gpu-direct,subsec:fused-ntt-reference-step}).
 
-For \(z_{n+1}=z_n^2+c\), both GPU engines keep the full-precision
+The following schedule applies to ordinary GPU reference generation.
+In the hybrid mode of \cref{subsec:ref-orbit-hybrid}, the device
+captures leading words in batches and the CPU makes the stopping
+decisions. A device range guard can end a speculative batch early.
+
+For \(z_{n+1}=z_n^2+c\), both ordinary GPU engines keep the full-precision
 state \(z_n\) for arithmetic and use a reduced copy for output,
 near-return detection and escape testing. Comparing the reduced
 values is inexpensive. Communicating the decision costs a grid

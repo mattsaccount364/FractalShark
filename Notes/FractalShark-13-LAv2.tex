@@ -684,16 +684,11 @@ junction square. Fine evaluation is closer to exact perturbation in this
 example, but still omits squares inside each two-update entry. Coarsening saves
 one block evaluation while changing which nonlinear terms survive.
 
-\paragraph{Checked coefficient construction.}
-\code{LAv2Coefficients.Build.bound\_le} follows the finite arithmetic
-of \code{LAConstructionEntry::Step} and \code{Composite} from the
-exact coefficient seed $(1,1)$. The composition model includes the two
-intermediate junction products and their reductions before multiplication
-by the right-hand Z coefficient. Given a construction trace over the
-supplied samples and local multiply and add allowances, the theorem
-bounds each stored coefficient against the exact linear tail for that span.
-\code{LAv2Coefficients.block\_coefficients\_le} supplies the two bounds
-to the existing handoff model.
+Even when the omitted square is negligible, rounding at the junction
+can change the result. The two intermediate products are reduced
+before multiplication by the next state coefficient. The resulting
+coefficient errors enter the block separately from the error of
+evaluating it (\cref{subsec:proof-row-algebra}).
 
 \paragraph{Threshold propagation during composition.}
 The two rows measure their prepared inputs at different reference
@@ -761,10 +756,8 @@ span or a synthetic target span; it need not be a proven dynamical
 period. Near a periodic mini-copy, such boundaries often follow the
 orbit's return structure. Validity thresholds still determine whether
 a particular pixel can use those blocks.
-The CPU table and scalar-entry invariants are checked in Lean under the
-construction contract described in \cref{subsec:reference-orbit-proof-la-table}.
-The orbit and escape guarantees for a traversal are given in
-\cref{subsec:reference-orbit-proof-la-handoff,subsec:reference-orbit-proof-escape-count}.
+The conditions for a valid scalar handoff and a matching escape
+count appear in \cref{subsec:reference-orbit-proof-la-table,subsec:reference-orbit-proof-la-handoff,subsec:reference-orbit-proof-escape-count}.
 
 \paragraph{Boundary detection.}
 Stage~0 appends raw orbit updates through the construction entry's
@@ -1282,10 +1275,10 @@ reference-orbit lookups. Such a map can be useful near a mini-Mandelbrot
 copy, where many original iterations describe one local return. The
 LA-derived approximation makes that local return inexpensive to
 evaluate, subject to its transformed-domain and parameter checks.
-The formal verification follows these checks and the inverse
-transform in \cref{subsec:proof-at-initialization}. For the effect
-of storing the coefficients in different formats, see
-\cref{subsec:la-v2-signed-displacement}.
+The inverse transform converts the last accepted state back to
+the original units (\cref{subsec:proof-at-initialization}).
+Storing the coefficients in different formats can shift the
+result (\cref{subsec:la-v2-signed-displacement}).
 
 \paragraph{Deriving the transformed recurrence.}
 The first entry starts at $z_0^\star=0$, so Prepare is simply $z^2$.
@@ -1469,31 +1462,14 @@ even $(13/8)^2<4$. The values illustrate evaluation of supplied AT
 parameters; candidate construction and reference usability remain
 separate requirements.
 
-\paragraph{Checked AT initialization.}
-\code{LAv2AT.conjugacy} proves the exact transformation for the supplied
-first row, with zero entry reference and nonzero \code{ZCoeff} for
-the inverse map. \code{LAv2AT.initialize\_iterations\_le} models the
-pre-update test and bounds the returned original iteration count by the
-original budget. The exact squared-radius cap yields a weak Prepare
-bound. Equality can occur, as with $A=4$, $w=4$, and Prepare threshold
-$1$. \code{LAv2AT.prepared\_lt\_of\_margin} gives the strict bound when
-the measured squared radius plus its rounding allowance is strictly
-below $|A|^2$ times the Prepare threshold.
-
-\code{LAv2AT.trace\_after\_initialize\_le} uses the block enclosure for
-each completed transformed return. It includes errors in the transformed
-parameter, square and add, coefficient construction, and final inverse
-map. The resulting state bound seeds ordinary LA traversal at reference
-index zero with the original iteration count already advanced. The proof
-assumes the supplied row and endpoint samples, a compatible traversal
-boundary, and the local finite arithmetic allowances.
-
-\code{ATEscape.initial\_safe} extends the state enclosure to every original
-iterate consumed by a completed transformed return. The check uses the
-original bailout radius even when the native control flow uses a different
-transformed radius. \code{ATEscape.count\_agrees} combines a certified AT
-prefix with the LA and scalar escape checks, including a fully consumed
-iteration budget.
+\paragraph{Equality at the transformed radius.}
+At reference zero the prepared input is $(w/A)^2$. For $A=4$ and
+$w=4$ its magnitude is exactly one. An AT radius of four admits
+the state, but an ordinary Prepare threshold of one rejects it.
+A strict comparison after a change of scale requires room for
+measurement error as well as the change in test convention.
+The handoff and the original bailout tests are analyzed in
+\cref{subsec:proof-at-initialization,subsec:cuda-la-v2-buffer-proof}.
 
 \paragraph{Significance.}
 When the map remains applicable, AT replaces roughly $\ell$ original
@@ -1605,19 +1581,13 @@ where $q'_x = 2\,q_x$ and $q'_y = 2\,q_y$ absorb the factor of~$2$.
 These expressions expand the same chain-rule complex products into
 real and imaginary components.
 
-\paragraph{Checked derivative error.}
-\code{LAv2Derivatives.evaluate\_hasDerivAt} proves the helper formulas
-for a fixed row and reference, with unit parameter forcing for
-\code{dzdc} and zero forcing for \code{dzdz}. The scaled parameter
-derivative obeys the same chain rule with its forcing scaled. Changing
-the reference by a fixed constant during rebasing preserves that derivative.
-Each linearized tail step omits a square of the displacement, which
-contributes the signed derivative residual
-$-2\Delta z\,\partial\Delta z/\partial c$. The theorem
-\code{LAv2Derivatives.block\_endpoint\_error\_le} propagates that error
-alongside the state enclosure and includes the stored coefficient and
-runtime arithmetic allowances. Its comparison is with direct iteration
-over the selected span at the same parameter.
+\paragraph{Derivative error.}
+Rebasing by a fixed reference changes the displacement by a constant
+and preserves its derivative. By contrast, omitting the square
+$(\Delta z)^2$ in a linearized tail step changes the derivative by
+$-2\Delta z\,\partial\Delta z/\partial c$. The accumulated derivative
+error therefore depends on both the state and its sensitivity
+(\cref{subsec:proof-row-algebra}).
 
 \subsection{Comparison with BLA~v1}
 \label{sec:la-vs-bla}

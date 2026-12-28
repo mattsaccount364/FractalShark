@@ -22,6 +22,7 @@ FeatureSummary::SetFound(const HighPrecision &foundX,
                          const HighPrecision &intrinsicRadius)
 {
     Refined = false;
+    m_Certificate.reset();
     FoundX = foundX;
     FoundY = foundY;
     Period = period;
@@ -38,6 +39,7 @@ FeatureSummary::SetFound(const HighPrecision &foundX,
 void
 FeatureSummary::ClearCandidate()
 {
+    m_Certificate.reset();
     m_candidate = nullptr;
 }
 
@@ -52,6 +54,7 @@ FeatureSummary::SetCandidate(std::unique_ptr<PeriodicPointCandidate> cand)
 {
     // A certificate belongs to one seed, period, search radius and goal.
     Refined = false;
+    m_Certificate.reset();
     m_candidate = std::move(cand);
 }
 
@@ -79,12 +82,6 @@ FeatureSummary::SetCandidate(const HighPrecision &candidateX,
 
 const PeriodicPointCandidate *
 FeatureSummary::GetCandidate() const
-{
-    return m_candidate.get();
-}
-
-PeriodicPointCandidate *
-FeatureSummary::GetCandidate()
 {
     return m_candidate.get();
 }
@@ -343,6 +340,14 @@ FeatureSummary::ComputeZoomFactor(const PointZoomBBConverter &ptz) const
 void
 FeatureSummary::SetRefined()
 {
+    m_Certificate.reset();
+    Refined = true;
+}
+
+void
+FeatureSummary::SetCertified(const Newton::ReturnMapStats &stats)
+{
+    m_Certificate = stats;
     Refined = true;
 }
 

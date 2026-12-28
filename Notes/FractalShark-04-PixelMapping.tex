@@ -210,21 +210,11 @@ approximately $33{,}230.3$ bits. The estimate concerns local spacing.
 It omits rounding in the map and amplification in later orbit updates
 (\cref{subsec:viewport-resolution,par:precision-heuristics}).
 
-\paragraph{Checked CPU LA~v2 offset.}
-For a calculation grid with $N_x$ columns and $N_y$ rows,
-\code{CpuPixelOffset.screenSample\_eq} identifies the exact CPU sample at
-screen coordinates $(x,y)$ with lower-left grid coordinates $(x,N_y-y)$.
-Row zero uses the upper viewport edge. The CPU renderer forms the offset by
-scaling the signed pitches by the indices and subtracting the reference
-anchor relative to the same corner.
-
-\code{CpuPixelOffset.offset\_error\_le} bounds the discrepancy
-$\lVert c_\star+\widehat{\Delta c}-c\rVert_1$ used by the LA and scalar
-perturbation enclosures. The proof uses the modeled MPIR subtraction
-bound for both the span and the anchor displacement. The axis budget
-also includes local allowances for division, conversion and reduction,
-conversion of the index to the mantissa type, and the final multiply
-and subtract. It assumes that the positive grid extents reach the
-divisions as exact integers and that the represented arithmetic satisfies
-the supplied local contracts. The target sample uses the represented
-viewport bounds and reference anchor.
+\paragraph{CPU LA~v2 offset.}
+The CPU samples row zero at the upper edge. In units of the positive
+pitches in \eqref{eq:sample-pitches}, the position of screen sample
+$(x,y)$ relative to the lower left is $(x,N_y-y)$. The CPU forms
+the offset by subtracting the reference anchor relative to the same
+corner. Rounding in the pitches, index products and subtraction can
+therefore affect the parameter supplied to every later iteration
+(\cref{subsec:proof-la-inputs}).

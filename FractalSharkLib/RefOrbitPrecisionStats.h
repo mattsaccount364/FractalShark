@@ -1,8 +1,59 @@
 #pragma once
 
 #include <cstdint>
+#include <limits>
+#include <optional>
 
 namespace FractalShark {
+
+// Counts are logical samples, excluding the synthetic zero. Recovery is
+// additional arithmetic and never a second publication of those samples.
+struct RefOrbitReturnMapStats {
+    uint64_t Block{};
+    uint64_t Direct{};
+    uint64_t Repeated{};
+    uint64_t Endpoints{};
+    // Hybrid only. GpuSamples includes unused speculative samples at a
+    // batch boundary. Tail counts individually certified perturbation steps.
+    uint64_t GpuSamples{};
+    uint64_t Tail{};
+    uint64_t Rebases{};
+    uint64_t Replayed{};
+    uint64_t Retries{};
+    // One-based first unpublishable sample, or zero on completed attempts.
+    // Restart counters describe discarded work, never the replacement stream.
+    uint64_t FailureIndex{};
+    uint64_t DiscardedMilliseconds{};
+    const char *FailureComponent{"none"};
+    const char *FailureBoundary{"none"};
+    double FailureGapLog2{std::numeric_limits<double>::quiet_NaN()};
+    double FailureErrorLog2{std::numeric_limits<double>::quiet_NaN()};
+    // Only Z1 has a free, exact ST comparison (the input coordinates).
+    std::optional<bool> SeedProjectionMatches;
+    uint32_t FractionBits{};
+    // The requested precision is an upper target, not the width of every
+    // product. Actual widths include the minimum supported GPU bucket.
+    uint32_t MinimumBits{};
+    uint32_t MaximumBits{};
+    uint32_t MinimumCaptureBits{};
+    uint32_t MaximumCaptureBits{};
+    uint32_t FitBits{};
+    uint32_t Terms{};
+    uint32_t Levels{};
+    uint64_t CpuSteps{};
+    uint64_t DirectSteps{};
+    uint64_t TransformSteps{};
+    uint64_t PrecisionDrops{};
+    uint64_t PrecisionRises{};
+    uint64_t BackendChanges{};
+    uint64_t CheckpointRestores{};
+    uint64_t ScratchBytes{};
+    bool Adaptive{};
+    double MinimumHeadroom{std::numeric_limits<double>::infinity()};
+    bool Parallel{};
+    bool Transform{};
+    const char *Reason{"no eligible return"};
+};
 
 enum class RefOrbitPrecisionFailure { None, AmbiguousSample, UnsupportedConversion, InvalidBound };
 

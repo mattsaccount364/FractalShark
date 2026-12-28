@@ -98,6 +98,15 @@ GPU generation uses the fused \code{HpSharkFloat} recurrence. On the
 CPU, fixed and dynamic MT9 illustrate how a single product engine can
 support two precision policies.
 
+\code{ReturnMapDriver.h} feeds the CPU stopping tests and storage
+builder for both generators in \cref{sec:ref-orbit-return-maps}.
+\code{CertifiedReturnMap.cpp} owns the CPU template and checkpoints.
+\code{HybridReturnMap.cpp} manages GPU capture and CPU continuation.
+\code{RefOrbitCalc.cpp} owns the provisional result and any restart.
+For Feature Finder, \code{NewtonReturnMap.cpp} proposes a center
+and \code{NewtonCertificate.cpp} checks it independently
+(\cref{sec:newton-return-maps}).
+
 \emph{Products and storage.}
 \code{RefOrbit\allowbreak Karatsuba\allowbreak ProductsT<\allowbreak DynamicPrecision>}
 owns eight persistent workers, operand snapshots, and buffers for

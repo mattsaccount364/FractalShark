@@ -707,12 +707,18 @@ RefOrbitPrecisionSchedule::CertifyComponent(mpf_srcptr value,
                                             RefOrbitSampleFormat format,
                                             CertificationRecord &record)
 {
-    if (TryCertifyComponentFast(value, format, record)) {
+    int64_t exponent{};
+    RefOrbitErrorBound gap;
+    if (TryCertifyComponentFast(value, format, m_Error, exponent, gap)) {
+        if (m_Error.IsZero())
+            RecordCertificationStatus(record, RefOrbitErrorBudgetStatus::Exact);
+        else
+            RecordCertification(record, m_Error, gap, exponent, true);
         ++m_Stats.FastCertifiedComponents;
         return RefOrbitPrecisionFailure::None;
     }
     ++m_Stats.RegularCertificationComponents;
-    const auto certificate = EvaluateComponent(value, format, false);
+    const auto certificate = EvaluateComponent(value, format, false, m_Error);
     if (certificate.Status != RefOrbitErrorBudgetStatus::Bounded) {
         RecordCertificationStatus(record, certificate.Status);
         return certificate.Status == RefOrbitErrorBudgetStatus::Exact ? RefOrbitPrecisionFailure::None
@@ -738,7 +744,9 @@ RefOrbitPrecisionSchedule::CertifyComponent(mpf_srcptr value,
 bool
 RefOrbitPrecisionSchedule::TryCertifyComponentFast(mpf_srcptr value,
                                                    RefOrbitSampleFormat format,
-                                                   CertificationRecord &record)
+                                                   RefOrbitErrorBound radius,
+                                                   int64_t &exponent,
+                                                   RefOrbitErrorBound &gap)
 {
     // The bit layout below is deliberately restricted to the supported x64 limb
     // representation. Other layouts retain the original MPIR conversion certificate.
@@ -754,16 +762,14 @@ RefOrbitPrecisionSchedule::TryCertifyComponentFast(mpf_srcptr value,
         const int shift = size == 0 ? 0 : std::countl_zero(high);
         // HasBoundableExponent leaves enough int64_t room for normalization and
         // the additional 85-bit shift, even at the supported exponent endpoints.
-        const int64_t exponent = size == 0 ? 0 : static_cast<int64_t>(value->_mp_exp) * WordBits - shift;
+        exponent = size == 0 ? 0 : static_cast<int64_t>(value->_mp_exp) * WordBits - shift;
         if (!SupportsConversion(value, exponent, format)) {
             return false;
         }
         // Preserve conversion restrictions even when the state has exact zero
         // error. Such supported checks need neither gap extraction nor MPIR calls.
-        if (m_Error.IsZero()) {
-            RecordCertificationStatus(record, RefOrbitErrorBudgetStatus::Exact);
+        if (radius.IsZero())
             return true;
-        }
         if (size == 0) {
             return false;
         }
@@ -795,21 +801,17 @@ RefOrbitPrecisionSchedule::TryCertifyComponentFast(mpf_srcptr value,
         // in the selected cell are at least min(local,mask-local)*q. That coefficient
         // converts to double exactly; HDR normalization preserves the exact dyadic
         // lower bound. Upward-rounded multiplication would be unsound here.
-        const auto gap =
-            RefOrbitErrorBound::Normalize(static_cast<double>(coefficient),
-                                          exponent - DoubleSignificandBits - FastCertificateTailBits);
-        if (!RefOrbitErrorBound::Less(m_Error, gap)) {
-            return false;
-        }
-        RecordCertification(record, m_Error, gap, exponent, true);
-        return true;
+        gap = RefOrbitErrorBound::Normalize(static_cast<double>(coefficient),
+                                            exponent - DoubleSignificandBits - FastCertificateTailBits);
+        return RefOrbitErrorBound::Less(radius, gap);
     }
 }
 
 RefOrbitPrecisionSchedule::ComponentCertificate
 RefOrbitPrecisionSchedule::EvaluateComponent(mpf_srcptr value,
                                              RefOrbitSampleFormat format,
-                                             bool detailed)
+                                             bool detailed,
+                                             RefOrbitErrorBound radius)
 {
     ComponentCertificate result;
     double mantissa = 0.0;
@@ -821,7 +823,7 @@ RefOrbitPrecisionSchedule::EvaluateComponent(mpf_srcptr value,
         result.Status = RefOrbitErrorBudgetStatus::UnsupportedConversion;
         return result;
     }
-    if (m_Error.IsZero()) {
+    if (radius.IsZero()) {
         return result;
     }
     if (value->_mp_size == 0) {
@@ -865,7 +867,7 @@ RefOrbitPrecisionSchedule::EvaluateComponent(mpf_srcptr value,
         mpf_sub(m_Gap.Get(), larger, smaller);
         boundary.Gap = mpf_sgn(m_Gap.Get()) > 0 ? RefOrbitErrorBound::FromMpfLower(m_Gap.Get())
                                                 : RefOrbitErrorBound{};
-        boundary.Comparison = RefOrbitErrorBound::Add(m_Error, boundary.Rounding);
+        boundary.Comparison = RefOrbitErrorBound::Add(radius, boundary.Rounding);
         ++result.GapCount;
         // Production stops at the first rejected boundary. Diagnostic replay
         // evaluates both, but never changes records, counters, or failure history.
@@ -874,6 +876,51 @@ RefOrbitPrecisionSchedule::EvaluateComponent(mpf_srcptr value,
         }
     }
     return result;
+}
+
+bool
+RefOrbitPrecisionSchedule::CertifyCoordinate(mpf_srcptr value,
+                                             RefOrbitSampleFormat format,
+                                             RefOrbitErrorBound radius,
+                                             double &minimumHeadroom)
+{
+    if (!radius.IsFinite())
+        return false;
+    // The same 85 leading bits certify most captured and repeated
+    // samples. Record a conservative margin, falling through to the
+    // complete MPIR gaps whenever either boundary could be touched.
+    int64_t exponent{};
+    RefOrbitErrorBound gap;
+    if (TryCertifyComponentFast(value, format, radius, exponent, gap)) {
+        if (!radius.IsZero())
+            minimumHeadroom = std::min(minimumHeadroom, gap.Log2() - radius.Log2());
+        return true;
+    }
+    const auto component = EvaluateComponent(value, format, false, radius);
+    if (component.Status == RefOrbitErrorBudgetStatus::Exact)
+        return true;
+    if (component.Status != RefOrbitErrorBudgetStatus::Bounded)
+        return false;
+    for (size_t i = 0; i < component.GapCount; ++i) {
+        const auto &boundary = component.Gaps[i];
+        // Logarithms are diagnostics only. Equal bounds include the
+        // conversion boundary and must fail even if it rounds our way.
+        if (!RefOrbitErrorBound::Less(boundary.Comparison, boundary.Gap))
+            return false;
+        minimumHeadroom = std::min(minimumHeadroom, boundary.Gap.Log2() - boundary.Comparison.Log2());
+    }
+    return true;
+}
+
+bool
+RefOrbitPrecisionSchedule::CertifyDisk(mpf_srcptr x,
+                                       mpf_srcptr y,
+                                       RefOrbitSampleFormat format,
+                                       RefOrbitErrorBound radius,
+                                       double &minimumHeadroom)
+{
+    return CertifyCoordinate(x, format, radius, minimumHeadroom) &&
+           ((m_RealAxis && mpf_sgn(y) == 0) || CertifyCoordinate(y, format, radius, minimumHeadroom));
 }
 
 bool
@@ -956,10 +1003,20 @@ RefOrbitPrecisionSchedule::DescribeWorstCertification() const
 RefOrbitCertificationDiagnostics
 RefOrbitPrecisionSchedule::DescribeCertification(mpf_srcptr x, mpf_srcptr y, RefOrbitSampleFormat format)
 {
+    return DescribeProjection(x, y, format, m_Error, m_Error);
+}
+
+RefOrbitCertificationDiagnostics
+RefOrbitPrecisionSchedule::DescribeProjection(mpf_srcptr x,
+                                              mpf_srcptr y,
+                                              RefOrbitSampleFormat format,
+                                              RefOrbitErrorBound xError,
+                                              RefOrbitErrorBound yError)
+{
     RefOrbitCertificationDiagnostics result;
     result.Real.StateIteration = result.Imaginary.StateIteration = m_Stats.Steps + 1;
-    result.AccumulatedErrorBoundLog2 = m_Error.Log2();
-    if (!m_Error.IsFinite()) {
+    result.AccumulatedErrorBoundLog2 = std::max(xError.Log2(), yError.Log2());
+    if (!xError.IsFinite() || !yError.IsFinite()) {
         result.Failure = RefOrbitPrecisionFailure::InvalidBound;
         result.HeadroomBits = std::numeric_limits<double>::quiet_NaN();
         result.Real.Status = result.Imaginary.Status = RefOrbitErrorBudgetStatus::InvalidBound;
@@ -972,9 +1029,10 @@ RefOrbitPrecisionSchedule::DescribeCertification(mpf_srcptr x, mpf_srcptr y, Ref
     // the other component's budget is still evaluated for diagnostic completeness.
     bool aggregateComplete = false;
     for (int component = 0; component < 2; ++component) {
+        const auto radius = component == 0 ? xError : yError;
         const auto certificate = component == 1 && m_RealAxis && y->_mp_size == 0
                                      ? ComponentCertificate{}
-                                     : EvaluateComponent(component == 0 ? x : y, format, true);
+                                     : EvaluateComponent(component == 0 ? x : y, format, true, radius);
         const char *componentName = component == 0 ? "real" : "imaginary";
         auto &budget = component == 0 ? result.Real : result.Imaginary;
         budget.Status = certificate.Status;
@@ -985,13 +1043,14 @@ RefOrbitPrecisionSchedule::DescribeCertification(mpf_srcptr x, mpf_srcptr y, Ref
             if (!aggregateComplete) {
                 const bool unsupported =
                     certificate.Status == RefOrbitErrorBudgetStatus::UnsupportedConversion;
+                result.AccumulatedErrorBoundLog2 = radius.Log2();
                 result.Component = componentName;
                 result.Boundary = unsupported ? "none" : "zero";
                 result.Failure = unsupported ? RefOrbitPrecisionFailure::UnsupportedConversion
                                              : RefOrbitPrecisionFailure::AmbiguousSample;
                 result.GapRoundingBoundLog2 = -std::numeric_limits<double>::infinity();
                 result.ComparisonErrorBoundLog2 =
-                    unsupported ? std::numeric_limits<double>::quiet_NaN() : m_Error.Log2();
+                    unsupported ? std::numeric_limits<double>::quiet_NaN() : radius.Log2();
                 result.GapLowerBoundLog2 = result.HeadroomBits =
                     unsupported ? std::numeric_limits<double>::quiet_NaN()
                                 : -std::numeric_limits<double>::infinity();
@@ -1020,6 +1079,7 @@ RefOrbitPrecisionSchedule::DescribeCertification(mpf_srcptr x, mpf_srcptr y, Ref
                     status, m_Stats.Steps + 1, boundary.Comparison, boundary.Gap, certificate.Exponent);
             }
             if (!aggregateComplete && headroom < result.HeadroomBits) {
+                result.AccumulatedErrorBoundLog2 = radius.Log2();
                 result.Component = componentName;
                 result.Boundary = boundary.Midpoint ? "rounding_midpoint"
                                   : index == 0      ? "lower_magnitude"

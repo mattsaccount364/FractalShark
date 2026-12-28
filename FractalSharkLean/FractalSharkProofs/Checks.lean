@@ -4,6 +4,10 @@ import FractalSharkProofs
 import FractalSharkProofs.DirectPrecision.Checks
 import FractalSharkProofs.PerturbSweepChecks
 import FractalSharkProofs.ReferenceOrbit.Checks
+import FractalSharkProofs.ReferenceOrbit.CertifiedReturnMapChecks
+import FractalSharkProofs.ReferenceOrbit.HybridReturnMapChecks
+import FractalSharkProofs.ReferenceOrbit.AdaptiveReturnMapChecks
+import FractalSharkProofs.ReferenceOrbit.ReturnMapWorkChecks
 import FractalSharkProofs.ReferenceOrbit.ResetChecks
 import FractalSharkProofs.ReferenceOrbit.MT9.Checks
 import FractalSharkProofs.ReferenceOrbit.PrecisionEstimate.Checks

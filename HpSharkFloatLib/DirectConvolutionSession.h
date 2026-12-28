@@ -141,6 +141,7 @@ public:
         int Blocks{};
         size_t Shared{};
         const void *Kernel{};
+        bool Capture{};
     };
 
 private:
@@ -148,6 +149,13 @@ private:
 
 public:
     static Plan Select(uint32_t active, uint64_t remaining, OrbitTables tables, OrbitProduct requested);
+    // Capture uses its own occupancy query. The CPU owns *all* stopping
+    // decisions, including when it discards the unused end of a batch.
+    // Capture returns the window count. Full endpoints stay on the
+    // device until an explicit DownloadCaptureState at a batch boundary.
+    static Plan SelectCapture(uint32_t active);
+    size_t Capture(uint64_t count, CaptureWindow *output);
+
     // Only explicit Newton comparisons use the staged kernel.
     static Plan SelectStagedNewton(uint32_t active)
     requires(P::EnableNewtonRaphson);

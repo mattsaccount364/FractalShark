@@ -121,12 +121,27 @@ constexpr std::array<RefOrbitBackendOption, static_cast<size_t>(RefOrbitBackend:
      "MT9 + Periodicity + Karatsuba + Dynamic Precision",
      FractalCommand::PerturbationMultithread9KaratsubaDynamicPrecision,
      OrbitProgressBackend::CpuMT9},
+    {RefOrbitBackend::CertifiedReturnMap,
+     "CertifiedReturnMap",
+     "MPIR + Certified Return Map (Experimental)",
+     FractalCommand::PerturbationCertifiedReturnMap,
+     OrbitProgressBackend::CpuReturnMap},
     {RefOrbitBackend::GPU, "GPU", "GPU NTT", FractalCommand::PerturbationGpu, OrbitProgressBackend::Ntt},
     {RefOrbitBackend::GpuDirect,
      "GPUDirect",
      "GPU Direct Convolution",
      FractalCommand::PerturbationGpuDirect,
      OrbitProgressBackend::Direct},
+    {RefOrbitBackend::HybridReturnMap,
+     "HybridReturnMap",
+     "GPU + CPU Certified Return Map (Experimental)",
+     FractalCommand::PerturbationHybridReturnMap,
+     OrbitProgressBackend::HybridReturnMap},
+    {RefOrbitBackend::AdaptiveReturnMap,
+     "AdaptiveReturnMap",
+     "GPU + CPU Adaptive Return Map (Experimental)",
+     FractalCommand::PerturbationAdaptiveReturnMap,
+     OrbitProgressBackend::AdaptiveReturnMap},
 }};
 
 constexpr std::optional<RefOrbitBackend>
@@ -244,7 +259,7 @@ RefOrbitBackendPolicy::IsMt9(RefOrbitBackend backend)
 bool
 RefOrbitBackendPolicy::IsGpu(RefOrbitBackend backend)
 {
-    return backend == RefOrbitBackend::GPU || backend == RefOrbitBackend::GpuDirect;
+    return backend == RefOrbitBackend::GPU || backend == RefOrbitBackend::GpuDirect || IsHybrid(backend);
 }
 
 bool
@@ -258,7 +273,9 @@ RefOrbitBackendPolicy::InvalidatesCache(RefOrbitBackend previous, RefOrbitBacken
 {
     // Comparing forced GPU kernels or MT9 modes requires a fresh orbit,
     // including when the previous producer was chosen by Auto.
-    const auto needsFresh = [](RefOrbitBackend backend) { return IsGpu(backend) || IsMt9(backend); };
+    const auto needsFresh = [](RefOrbitBackend backend) {
+        return IsGpu(backend) || IsMt9(backend) || backend == RefOrbitBackend::CertifiedReturnMap;
+    };
     return previous != next && (needsFresh(previous) || needsFresh(next));
 }
 
@@ -296,6 +313,12 @@ RefOrbitBackendPolicy::ProgressCaption(OrbitProgressBackend progress)
             return "CPU MT3";
         case OrbitProgressBackend::CpuMT9:
             return "CPU MT9";
+        case OrbitProgressBackend::CpuReturnMap:
+            return "CPU Certified Return Map";
+        case OrbitProgressBackend::HybridReturnMap:
+            return "GPU + CPU Certified Return Map";
+        case OrbitProgressBackend::AdaptiveReturnMap:
+            return "GPU + CPU Adaptive Return Map";
         case OrbitProgressBackend::Direct:
             return "GPU DIRECT CONVOLUTION";
         case OrbitProgressBackend::Ntt:
@@ -387,6 +410,17 @@ RefOrbitBackendPolicy::ResolveAuto(uint64_t precisionBits,
     return RefOrbitBackend::MTPeriodicity9KaratsubaDynamicPrecision;
 }
 
+HpShark::OrbitProduct
+RefOrbitBackendPolicy::HybridProduct(uint32_t activeLimbs)
+{
+    // The first batch and every resumed batch use the same precision
+    // crossover, regardless of run length or transform setup time.
+    return activeLimbs <= HpShark::DirectConvolution::Policy::Render.SustainedWords &&
+                   activeLimbs <= HpShark::DirectConvolution::MaxActive
+               ? HpShark::OrbitProduct::Complete
+               : HpShark::OrbitProduct::Transform;
+}
+
 RefOrbitDecision
 RefOrbitBackendPolicy::PlanGpu(RefOrbitBackend requested,
                                uint64_t requestedBits,
@@ -407,7 +441,12 @@ RefOrbitBackendPolicy::PlanGpu(RefOrbitBackend requested,
     if (!IsGpu(eligible))
         return {requested, requestedBits, eligible, std::nullopt};
 
+    // The hybrid compares against the actual MPIR precision (whole limbs).
+    // Its GPU prefix must have at least that many significant bits.
+    const bool hybrid = IsHybrid(requested);
     const bool direct = requested == RefOrbitBackend::GpuDirect;
+    if (hybrid && bits > AutoGpuMaximumPrecisionBits)
+        return {requested, requestedBits, RefOrbitBackend::STPeriodicity, std::nullopt};
     RefOrbitGpuPlan plan{automatic ? HpShark::OrbitProduct::Automatic
                          : direct  ? HpShark::OrbitProduct::Complete
                                    : HpShark::OrbitProduct::Transform};
@@ -415,11 +454,14 @@ RefOrbitBackendPolicy::PlanGpu(RefOrbitBackend requested,
         (direct && bits > uint64_t{HpShark::DirectConvolution::MaxActive} * GpuReferenceLimbBits))
         return {requested, requestedBits, requested, plan};
 
-    const auto limbs = (bits + GpuReferenceLimbBits - 1) / GpuReferenceLimbBits;
+    const auto paddedBits = hybrid ? (bits + GMP_NUMB_BITS - 1) / GMP_NUMB_BITS * GMP_NUMB_BITS : bits;
+    const auto limbs = (paddedBits + GpuReferenceLimbBits - 1) / GpuReferenceLimbBits;
     plan.StorageLimbs = HpShark::RoundToSupportedLimbCount(limbs);
     plan.ActiveLimbs = HpShark::GetReferenceEffectivePrecisionLimbs(limbs, plan.StorageLimbs);
     auto backend = requested;
-    if (automatic) {
+    if (hybrid) {
+        plan.Arithmetic = HybridProduct(plan.ActiveLimbs);
+    } else if (automatic) {
         const auto product =
             HpShark::DirectConvolution::Policy::Select(HpShark::ReferenceConsumer::Render,
                                                        plan.ActiveLimbs,
@@ -446,6 +488,8 @@ RefOrbitBackendPolicy::Resolve(RefOrbitBackend requested,
                               fractal.GetRenderAlgorithm(),
                               logicalProcessorCount);
     }
+    if (IsHybrid(backend) && fractal.GpuBypassed())
+        return {requested, requestedBits, RefOrbitBackend::STPeriodicity, std::nullopt};
     if (IsGpu(backend))
         return PlanGpu(requested,
                        requestedBits,
@@ -478,7 +522,7 @@ RefOrbitBackendPolicy::Description()
         << "                    GPU priority starts at " << AutoGpuWithMt9Bits
         << " bits with MT9 available or " << AutoGpuPrecisionBits << " bits otherwise,\n"
         << "                    up to " << AutoGpuMaximumPrecisionBits << " bits inclusive.\n"
-        << "                    GPU backends require CUDA and a compatible HDR perturbation renderer.\n"
+        << "                    GPU and GPUDirect require CUDA and an HDR perturbation renderer.\n"
         << "                    Auto prefers Direct through " << rate.SustainedWords
         << " active 32-bit limbs. Up to " << HpShark::DirectConvolution::MaxActive << " limbs,\n"
         << "                    it prefers Direct when (limbs - " << rate.SustainedWords
@@ -490,7 +534,14 @@ RefOrbitBackendPolicy::Description()
         << "                    " << dynamic << " adjusts working precision.\n"
         << "                    Failed certification checks warn and continue.\n"
         << "                    " << Describe(RefOrbitBackend::GPU).Name << " forces NTT. "
-        << Describe(RefOrbitBackend::GpuDirect).Name << " forces Direct Convolution.\n";
+        << Describe(RefOrbitBackend::GpuDirect).Name << " forces Direct Convolution.\n"
+        << "                    " << Describe(RefOrbitBackend::HybridReturnMap).Name
+        << " checks ST control and published words at variable precision.\n"
+        << "                    " << Describe(RefOrbitBackend::AdaptiveReturnMap).Name
+        << " permits bounded rounding differences (one sample ULP).\n"
+        << "                    Both can use CPU, Direct and NTT during the same reference.\n"
+        << "                    Failed certificates restart on ordinary Direct or NTT where supported\n"
+        << "                    (GPU rounding), or ST when ordinary GPU generation is unavailable.\n";
     return policy.str();
 }
 

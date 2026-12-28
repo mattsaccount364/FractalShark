@@ -72,6 +72,52 @@ executable entry points.
   \code{SingleThreaded.\allowbreak exactStep\_\allowbreak eq},
   \code{SingleThreaded.\allowbreak prefix\_\allowbreak error\_\allowbreak le},
   \code{SingleThreaded.\allowbreak step\_\allowbreak error}.
+
+\item[CPU reference return maps.] Closed blocks, fitted endpoints,
+  conversion equivalence and replay from a direct checkpoint.
+  See \cref{subsec:proof-certified-map}.
+
+  Modules \code{CertifiedReturnMap}, \code{CertifiedReturnMapChecks}.
+
+  Results \code{lost\_digit}, \code{no\_word\_predictor},
+  \code{rebase}, \code{displacement}, \code{add\_ball}, \code{mul\_ball},
+  \code{twice}, \code{first\_disk},
+  \code{advance}, \code{polynomial\_part}, \code{step\_noise},
+  \code{pair\_noise}, \code{interior}, \code{enclose\_step},
+  \code{prefix\_enclosure}, \code{closed\_block},
+  \code{coefficient\_bounds}, \code{interpolation},
+  \code{weight\_bound}, \code{interpolation\_bound}, \code{slope\_bound},
+  \code{clip\_grid}, \code{horner\_grid}, \code{node\_error},
+  \code{square\_disk}, \code{endpoint\_error}, \code{same\_exit},
+  \code{replay}.
+
+\item[Hybrid reference generation.] Leading-word capture, one-block
+  coefficients, degree-eight reconstruction, individual perturbation
+  and ST stream equality on success. A failed attempt can give way
+  to a complete restart with a different producer.
+  See \cref{subsec:proof-hybrid-return}.
+
+  Modules \code{HybridReturnMap}, \code{HybridReturnMapChecks}.
+
+  Results \code{discard\_low}, \code{signed\_window}, \code{complex\_window},
+  \code{window\_radii}, \code{touches\_upper}, \code{clipped\_seed},
+  \code{sub\_ball},
+  \code{st\_noise}, \code{gpu\_noise}, \code{relative\_norm},
+  \code{wide\_store}, \code{parameter\_load},
+  \code{fused\_grid\_noise}, \code{direct\_step},
+  \code{direct\_prefix}, \code{entry\_disk}, \code{initial},
+  \code{shape}, \code{interior\_disk}, \code{remainder\_product},
+  \code{quadratic\_rest}, \code{quartic\_rest}, \code{fit\_step},
+  \code{displacement\_noise}, \code{trained\_fit}, \code{horner},
+  \code{uncertain\_square}, \code{endpoint}, \code{octic\_terms},
+  \code{octic\_size}, \code{octic\_omitted}, \code{octic\_round},
+  \code{octic\_step}, \code{octic\_refit}, \code{octic\_stage},
+  \code{octic\_horner}, \code{octic\_endpoint}, \code{tail\_step},
+  \code{tail\_output}, \code{gate\_certified}, \code{rebuilt\_disk},
+  \code{rebuilt\_step}, \code{retry\_probe}, \code{same\_stream},
+  \code{private\_prefix}, \code{whole\_commit}, \code{whole\_restart},
+  \code{certified\_commit}.
+
 \item[MT3 workers and rounding.] Expanded recurrence, intermediate allowances, overlap, payload visibility, and buffer reuse.
   See \cref{subsec:reference-orbit-proof-mt3-exact,subsec:reference-orbit-proof-mt3-precision}.
 
@@ -217,6 +263,8 @@ executable entry points.
   \code{SampleConversion.\allowbreak accepted\_\allowbreak sample\_\allowbreak eq},
   \code{SampleConversion.\allowbreak accepted\_\allowbreak component\_\allowbreak eq},
   \code{SampleConversion.\allowbreak bin\_\allowbreak constant},
+  \code{SampleConversion.\allowbreak bin\_\allowbreak key\_\allowbreak constant},
+  \code{SampleConversion.\allowbreak accepted\_\allowbreak key\_\allowbreak eq},
   \code{SampleConversion.\allowbreak narrow\_\allowbreak unchanged},
   \code{SampleConversion.\allowbreak rounded\_\allowbreak error},
   \code{SampleConversion.\allowbreak convert\_\allowbreak error},
@@ -569,6 +617,22 @@ The packed representation uses modules \code{LosslessWords}, \code{LosslessBlock
   \code{GPU.\allowbreak Refinement.\allowbreak quotient\_\allowbreak error},
   \code{GPU.\allowbreak Refinement.\allowbreak refinement\_\allowbreak floor},
   \code{GPU.\allowbreak Refinement.\allowbreak root\_\allowbreak in\_\allowbreak disk}.
+
+\item[Newton return maps.] Interpolation, parameter shifts, variable
+  tails, proposal checks and independent certification of a stored
+  center. See \cref{subsec:proof-return-newton}.
+
+  Modules \code{CertifiedReturnMap}, \code{CertifiedReturnMapChecks}.
+
+  Results \code{entry\_derivative}, \code{block\_partials},
+  \code{block\_slope}, \code{moving\_horner}, \code{knot\_slope},
+  \code{correction\_bound}, \code{shifted\_jet}, \code{shifted\_block},
+  \code{coefficient\_product}, \code{truncation}, \code{term\_slope},
+  \code{shifted\_tail\_step}, \code{tail\_run}, \code{block\_and\_tail},
+  \code{repeated\_shift}, \code{complete\_shift}, \code{slope\_veto},
+  \code{agreement\_needs\_check}, \code{fresh\_on\_failure},
+  \code{certified\_root}, \code{consume\_append}, \code{pipeline\_eq},
+  \code{integer\_root}, \code{publication\_gate}, \code{published\_root}.
 \end{description}
 
 \subsection{Rendering and precision witnesses}
@@ -588,7 +652,9 @@ The packed representation uses modules \code{LosslessWords}, \code{LosslessBlock
   \code{CpuArithmetic.\allowbreak divide\_\allowbreak error},
   \code{CpuArithmetic.\allowbreak multiply\_\allowbreak error},
   \code{CpuArithmetic.\allowbreak sqrt\_\allowbreak error},
+  \code{CpuPixelOffset.\allowbreak screenSample\_\allowbreak eq},
   \code{CpuPixelOffset.\allowbreak offset\_\allowbreak error\_\allowbreak le},
+  \code{LAv2Coefficients.\allowbreak Build.\allowbreak bound\_\allowbreak le},
   \code{LAv2Coefficients.\allowbreak block\_\allowbreak coefficients\_\allowbreak le},
   \code{LAv2Derivatives.\allowbreak block\_\allowbreak endpoint\_\allowbreak error\_\allowbreak le},
   \code{LAv2Derivatives.\allowbreak evaluate\_\allowbreak hasDerivAt}.
@@ -819,12 +885,16 @@ The packed representation uses modules \code{LosslessWords}, \code{LosslessBlock
   \code{GPU.\allowbreak Raster.\allowbreak stored\_\allowbreak count\_\allowbreak agrees},
   \code{GPU.\allowbreak Raster.\allowbreak viewport\_\allowbreak counts}.
 \item[Captured CPU counts.] BLA omission residuals and rational verification of native captures through the reported count and bailout state.
-  See \cref{subsec:reference-orbit-proof-escape-count}.
+  See \cref{subsec:proof-bla-counts,subsec:reference-orbit-proof-escape-count}.
 
   Modules \code{BLAv1},
   \code{RenderTrace}.
 
-  Results \code{BLAv1.\allowbreak bound\_\allowbreak le},
+  Results \code{BLAv1.\allowbreak coefficients\_\allowbreak merge},
+  \code{BLAv1.\allowbreak merged\_\allowbreak radius\_\allowbreak safe},
+  \code{BLAv1.\allowbreak rowStart\_\allowbreak aligned},
+  \code{BLAv1.\allowbreak readable\_\allowbreak span},
+  \code{BLAv1.\allowbreak bound\_\allowbreak le},
   \code{BLAv1.\allowbreak no\_\allowbreak escape},
   \code{BLAv1.\allowbreak observed\_\allowbreak endpoint\_\allowbreak le},
   \code{RenderTrace.\allowbreak check\_\allowbreak correct},
@@ -1521,7 +1591,7 @@ The packed representation uses modules \code{LosslessWords}, \code{LosslessBlock
   and independent pixel panels.
 
 \item[Cooperative arithmetic selection.]
-  \Cref{subsec:gpu-product-routing}. \code{GPU.Research.ColumnRouting}
+  \Cref{subsec:reference-orbit-proof-gpu}. \code{GPU.Research.ColumnRouting}
   proves \code{eligible}, \code{price\_width}, \code{threshold},
   \code{fresh\_wins} and \code{reused} for the prelaunch product choice
   and its conditional cost. \code{render\_dispatch} checks the unpadded
@@ -1681,7 +1751,7 @@ rules apply to all five orbit storage choices (\cref{subsec:la-v3-selection}).
   physical counts.
 
 \item[Generation and upload accounting.]
-  \Cref{subsec:la-v3-cache}. Under \code{LAv3},
+  \Cref{subsec:proof-cache-and-preview}. Under \code{LAv3},
   \code{HostCache} proves \code{coverage}, \code{prepared},
   \code{orphan}, \code{issue}, \code{unique}, \code{replace},
   \code{drawable}, \code{failed} and \code{detach\_rebuild}
@@ -1752,7 +1822,7 @@ rules apply to all five orbit storage choices (\cref{subsec:la-v3-selection}).
   Module \code{IterationChecks} audits these connections.
 
 \item[Escape decisions and complete batches.]
-  \Cref{sec:mandel-base-kernels,sec:chunking,subsec:pixel-route-coverage}.
+  \Cref{subsec:proof-direct-counts,subsec:pixel-route-coverage}.
   Module \code{DirectEscape} proves \code{unit\_correct},
   \code{analytic\_test}, \code{explicit\_credit}, \code{group\_bounds},
   \code{stored}, \code{rounded\_limit} and \code{examples}.
@@ -1760,7 +1830,7 @@ rules apply to all five orbit storage choices (\cref{subsec:la-v3-selection}).
   leading-component results indexed under \code{GPU.Research}.
 
 \item[Producer and pixel route coverage.]
-  \Cref{sec:bilinear-approx,subsec:proof-scaled-perturbation,subsec:pixel-route-coverage}.
+  \Cref{subsec:proof-bla-counts,subsec:proof-scaled-perturbation,subsec:pixel-route-coverage}.
   Module \code{PixelLoops} proves \code{BLAv1.window\_valid},
   \code{BLAv1.Run.correct} and \code{ScaledPerturbation.local\_margins}.
   Module \code{PixelRoutes} checks \code{cpu}, \code{delivered},
@@ -1854,7 +1924,7 @@ rules apply to all five orbit storage choices (\cref{subsec:la-v3-selection}).
   \code{view5\_limit} and \code{view14\_limit}.
 
 \item[Endpoint and display coordinates.]
-  \Cref{subsec:qa-endpoint,subsec:reference-orbit-display}. Module
+  \Cref{subsec:qa-endpoint,subsec:proof-cache-and-preview}. Module
   \code{EndpointDisk} checks \code{zero}, \code{difference},
   \code{inverse} and \code{pixels}. Module \code{QuadraticEndpoint}
   proves \code{orbit\_delta}, \code{endpoint} and \code{matching\_pixel}.

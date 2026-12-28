@@ -46,8 +46,9 @@ a stream of $L$ bytes costs $8L/N$ bits per logical pair regardless of
 the number of stored records.
 
 \paragraph{Construction and replay.}
-The single-threaded, pipelined and GPU producers in
-\cref{sec:ref-orbit-calc} publish samples in logical order.
+The producers in \cref{sec:ref-orbit-calc} publish samples in
+logical order. A return map also supplies every sample, including
+the interiors of repeated blocks (\cref{subsec:return-map-delivery}).
 \code{OrbitStorage::Builder} consumes each successor once and retains
 its state across batches. The packed writer buffers a bounded tail
 alongside its growing output. The waypoint writer retains a prediction
@@ -278,21 +279,13 @@ MPIR compressor at a fixed extra precision and preserves monotone decompression
 semantics.  \code{SaveForReuse4} is broken and must not be presented as an
 available maximal intermediate compressor.
 
-\paragraph{Checked intermediate reuse.}
-\code{Reuse.copied\_reuse\_error\_le} bounds the MPIR assignment used by
-modes 1 and 2 at the indexed snapshot published by the producer.
-\code{Reuse.read\_matches} covers repeated, consecutive, and reset-to-zero
-reads of an ordered intermediate MPIR waypoint stream. The native writer
-and reader multiply the imaginary component by two at different points.
-\code{Reuse.segment\_error\_le} therefore allows separate MPIR residuals
-for the two traces. At a skipped waypoint, the rounded compression
-comparison bounds the writer's distance from the reduced payload. The
-decoder drift and the authoritative-to-intermediate copy contribute
-additional terms. \code{Reuse.Regeneration.bound\_le} carries the error
-through medium-reference generation and its rebases. The downstream bound
-combines regenerated state and delivered sample errors to enclose the
-stored reference residual. The model assumes finite MPIR operations and
-the recorded waypoint and cursor contracts.
+\paragraph{Sources of reconstruction error.}
+The MPIR writer and reader multiply the imaginary component by two
+at different points. Rounding can therefore differ between the two
+traces. At a skipped waypoint, the compression comparison limits
+the writer's distance from its payload. The copy to intermediate
+precision, drift of the reader and subsequent regeneration each
+contribute additional error (\cref{subsec:proof-reference-reuse}).
 
 \subsubsection{CPU execution phases and thread ownership}
 \label{subsec:ref-orbit-reuse-execution}
@@ -575,8 +568,8 @@ expands a repeated logical interval into a second array.
 Both LA~v2 and LA~v3 can use these reads. The LA~v2
 perturbation-only variant also supports them without an LA table.
 Lossy RC uses the waypoint reader described in \cref{sec:refcomp-runtime-access}.
-The assumptions and bit-level equivalence theorem appear in
-\cref{subsec:proof-lossless-delivery}.
+The conditions for bitwise agreement with the raw reader appear
+in \cref{subsec:proof-lossless-delivery}.
 
 Native caches preserve this representation. The ordinary Imagina
 writer passes reconstructed samples to the lossy max compressor.
@@ -895,20 +888,17 @@ simple format uses the squared Euclidean test in \eqref{eq:relerr-test}.
     \end{enumerate}
 \end{enumerate}
 
-\paragraph{Checked maximal replay.}
-\code{ImaginaReplay.Cursor.advance\_residual} shows how the residual of an
-already materialized sample enters the self-referenced update. The
-cursor type restricts each read to an earlier index. A reset preserves the
-reconstructed value because sample zero is zero. In the backward correction
-model, the sensitivity is the product of the old segment factors and a
-nonzero sensitivity is required to divide. The theorem
-\code{ImaginaReplay.corrected\_residual\_le} includes corrections at both
-ends of an adjacent sample pair, including the quadratic term at the
-first endpoint. The resulting residual is relative to the imported anchor
-and final materialized samples.
-The CPU trace checker checks the two sentinel-terminated sequences, the
-phase switch and replay cursor, each rounded correction denominator, and
-the correspondence between imported and rendered samples.
+\paragraph{Correction and replay.}
+Every advancing reference read uses an earlier materialized sample.
+A reset to index zero preserves the reconstructed value because
+the first reference sample is zero. Backward correction divides
+by the sensitivity of the old segment and requires a nonzero
+denominator. Correcting both ends of a step changes its residual,
+including a quadratic contribution from the first endpoint
+(\cref{subsec:proof-reference-reuse}).
+The CPU trace checker checks the two sentinel-terminated sequences,
+the phase switch and replay cursor, each rounded correction denominator,
+and the correspondence between imported and rendered samples.
 
 \subsubsection{Practical tradeoffs}
 

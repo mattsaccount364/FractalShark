@@ -36,11 +36,23 @@ enum class RefOrbitBackend {
     MTPeriodicity9Karatsuba,
     MTPeriodicity9KaratsubaDynamicPrecision,
     GpuDirect,
+    CertifiedReturnMap,
+    HybridReturnMap,
+    AdaptiveReturnMap,
     // Catalog validation checks every contiguous value before Count.
     Count
 };
 
-enum class OrbitProgressBackend { Direct, Ntt, CpuST, CpuMT3, CpuMT9 };
+enum class OrbitProgressBackend {
+    Direct,
+    Ntt,
+    CpuST,
+    CpuMT3,
+    CpuMT9,
+    CpuReturnMap,
+    HybridReturnMap,
+    AdaptiveReturnMap
+};
 
 // Only concrete producers can report progress. Auto resolves before publication.
 struct RefOrbitBackendOption {
@@ -89,6 +101,12 @@ public:
     static const char *GeneratorName(RefOrbitBackend generator);
     static bool IsMt9(RefOrbitBackend backend);
     static bool IsGpu(RefOrbitBackend backend);
+    static constexpr bool
+    IsHybrid(RefOrbitBackend backend)
+    {
+        return backend == RefOrbitBackend::HybridReturnMap ||
+               backend == RefOrbitBackend::AdaptiveReturnMap;
+    }
     static bool RequiresReuse(RefOrbitBackend backend);
     static bool InvalidatesCache(RefOrbitBackend previous, RefOrbitBackend next);
     static bool MatchesProducer(RefOrbitBackend planned, RefOrbitBackend producer);
@@ -103,6 +121,7 @@ public:
                                        const RenderAlgorithm &renderAlgorithm,
                                        size_t logicalProcessorCount);
     static RefOrbitBackend ApplyPrecisionOverride(RefOrbitBackend backend, uint64_t bits);
+    static HpShark::OrbitProduct HybridProduct(uint32_t activeLimbs);
     static RefOrbitDecision PlanGpu(RefOrbitBackend requested,
                                     uint64_t requestedBits,
                                     uint64_t defaultBits,

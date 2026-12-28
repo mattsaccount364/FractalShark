@@ -34,6 +34,13 @@ public:
     bool IsZero() const;
     bool IsFinite() const;
     double Log2() const;
+    // Exact exponent for finite positive bounds. Unlike a logarithm,
+    // this cannot round a value just below a power of two onto that power.
+    int64_t
+    BinaryExponent() const
+    {
+        return m_Value.getExp();
+    }
 
 private:
     friend class RefOrbitPrecisionSchedule;
@@ -166,6 +173,17 @@ public:
                      mpf_srcptr cx,
                      mpf_srcptr cy);
     bool Certify(mpf_srcptr x, mpf_srcptr y, RefOrbitSampleFormat format);
+    // Test an independently supplied absolute error disk without advancing
+    // the MT9 schedule or changing its error history and diagnostics.
+    bool CertifyCoordinate(mpf_srcptr value,
+                           RefOrbitSampleFormat format,
+                           RefOrbitErrorBound radius,
+                           double &minimumHeadroom);
+    bool CertifyDisk(mpf_srcptr x,
+                     mpf_srcptr y,
+                     RefOrbitSampleFormat format,
+                     RefOrbitErrorBound radius,
+                     double &minimumHeadroom);
     const RefOrbitDynamicPrecisionStats &GetStats() const;
     // Difference from fixed MT9, including state clipping and transported residuals.
     RefOrbitErrorBound GetError() const;
@@ -177,6 +195,14 @@ public:
     RefOrbitCertificationDiagnostics DescribeCertification(mpf_srcptr x,
                                                            mpf_srcptr y,
                                                            RefOrbitSampleFormat format);
+
+    // On-demand replay of the same boundary checks for two projected windows.
+    // The GPU's full-state error is shared, but window clipping scales separately.
+    RefOrbitCertificationDiagnostics DescribeProjection(mpf_srcptr x,
+                                                        mpf_srcptr y,
+                                                        RefOrbitSampleFormat format,
+                                                        RefOrbitErrorBound xError,
+                                                        RefOrbitErrorBound yError);
 
     static RefOrbitErrorBound CopyError(mpf_srcptr source, mpf_srcptr destination);
     static RefOrbitErrorBound ProductError(mpf_srcptr product);
@@ -226,10 +252,15 @@ private:
                                               RefOrbitSampleFormat format,
                                               CertificationRecord &record);
     // A false fast result is inconclusive; only the regular certificate may reject.
-    bool TryCertifyComponentFast(mpf_srcptr value,
-                                 RefOrbitSampleFormat format,
-                                 CertificationRecord &record);
-    ComponentCertificate EvaluateComponent(mpf_srcptr value, RefOrbitSampleFormat format, bool detailed);
+    static bool TryCertifyComponentFast(mpf_srcptr value,
+                                        RefOrbitSampleFormat format,
+                                        RefOrbitErrorBound radius,
+                                        int64_t &exponent,
+                                        RefOrbitErrorBound &gap);
+    ComponentCertificate EvaluateComponent(mpf_srcptr value,
+                                           RefOrbitSampleFormat format,
+                                           bool detailed,
+                                           RefOrbitErrorBound radius);
     RefOrbitComponentErrorBudget DescribeBudget(RefOrbitErrorBudgetStatus status,
                                                 uint64_t stateIteration,
                                                 RefOrbitErrorBound comparison,

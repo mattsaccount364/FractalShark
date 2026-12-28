@@ -6,6 +6,7 @@
 #include "HighPrecision.h"
 
 #include <memory>
+#include <optional>
 #include <vector>
 
 namespace FractalShark {
@@ -66,6 +67,12 @@ public:
         return m_FeatureSummaries;
     }
 
+    std::optional<Newton::VerifiedCenter>
+    GetLastVerifiedCenter() const
+    {
+        return m_LastVerifiedCenter;
+    }
+
 private:
     // Dispatch TryFindPeriodicPoint across the render-algorithm switch
     // for a given IterType (uint32_t or uint64_t).
@@ -85,6 +92,7 @@ private:
     Platform::TaskWorkers m_NewtonWorkers;
     std::vector<std::unique_ptr<FeatureSummary>> m_FeatureSummaries;
     NRInnerLoopBackend m_NRInnerLoopBackend = NRInnerLoopBackend::Auto;
+    std::optional<Newton::VerifiedCenter> m_LastVerifiedCenter;
 };
 
 } // namespace FractalShark

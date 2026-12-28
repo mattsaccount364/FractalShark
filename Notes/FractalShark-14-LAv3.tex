@@ -432,9 +432,7 @@ them. Reuse of a converted orbit for this operation requires matching
 source provenance (\cref{sec:la-dp-conversion}). In particular, two
 binary64 samples can round to the same pair. Comparing the stored
 pairs cannot identify the original input to the builder.
-\code{HostCache.prepared} and \code{orphan} require the matching
-source generation on a table miss. The argument assumes complete
-settings keys and deterministic construction.
+A table miss therefore calls for the matching source generation.
 
 For example, consider switching from LA~v2 to LA~v3 and back.
 The orbit can keep its identity through both changes, while each
@@ -442,10 +440,8 @@ replacement of the table receives a fresh upload serial. Returning
 to the old settings cannot make an earlier upload current again.
 On a device miss the renderer copies the orbit and table together.
 It drains pending copies before publishing the new image or
-releasing its storage after a failure. Under serialized host access,
-nonwrapping serials and reliable completion status,
-\code{HostCache.detach\_rebuild}, \code{drawable} and \code{failed}
-justify reuse of a matching upload and exclusion of a partial one.
+releasing its storage after a failure. A partial upload remains
+unavailable to the renderer (\cref{subsec:proof-cache-and-preview}).
 
 \filbreak
 \subsection{Interpreting accuracy and cost}

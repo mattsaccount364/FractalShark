@@ -3514,6 +3514,10 @@ Fractal::CaptureRenderFacts(const PointZoomBBConverter &ptz, RenderAlgorithm alg
     facts.LoadMs = GetBenchmark().m_RefOrbitLoad.GetDeltaInMs();
     facts.FeatureMs = GetBenchmark().m_FeatureFinder.GetDeltaInMs();
     facts.RefinementMs = GetBenchmark().m_FeatureFinderHP.GetDeltaInMs();
+    // The first snapshot is taken during pool construction, before
+    // construction of the feature finder. Later frames own a value copy.
+    if (m_FeatureOrchestrator)
+        facts.LastVerifiedCenter = m_FeatureOrchestrator->GetLastVerifiedCenter();
     return facts;
 }
 
@@ -3716,6 +3720,11 @@ Fractal::FormatRenderDetails(const PresentedViewState &view,
                                 facts.LoadMs,
                                 facts.FeatureMs,
                                 facts.RefinementMs);
+        if (const auto &root = facts.LastVerifiedCenter)
+            shortStr += std::format("Last Newton result = certified least period {}, "
+                                    "absolute error <= 2^-{}\r\n",
+                                    root->Period,
+                                    root->GoalBits);
     }
     if (facts.Reference) {
         const auto &orbit = *facts.Reference;

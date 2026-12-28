@@ -8,6 +8,53 @@
 // probe, sample rounding and second derivative independent of how Z was formed.
 namespace HpShark::OrbitArithmetic {
 
+// One warp reads a variable number of stripes while Z is still immutable.
+// Both engines finish staging before overwriting the normalized endpoint.
+// The active prefix is contiguous at the high end of the storage bucket.
+template <class P>
+__device__ inline void
+CaptureLeading(const HpSharkFloat<P> &value, uint32_t *tag, uint32_t *digits, uint32_t words)
+{
+    constexpr int storage = P::GlobalNumUint32;
+    const uint32_t lane = threadIdx.x;
+    for (uint32_t i = lane; i < words; i += 32)
+        digits[i] = value.Digits[storage - words + i];
+    if (lane == 0) {
+        const int exponent = value.Exponent + storage * 32;
+        *tag = 2u * uint32_t(exponent) + uint32_t(value.GetNegative());
+    }
+}
+
+template <class P>
+__device__ inline bool
+EndCapture(const HpSharkFloat<P> &value)
+{
+    // Leave escape/period testing to the host. Stop speculative work at
+    // zero, unsupported exponents or the boundary of the radius-four disk.
+    constexpr int storage = P::GlobalNumUint32;
+    const int exponent = value.Exponent + storage * 32;
+    return value.Digits[storage - 1] == 0 || exponent < CaptureWindow::MinimumExponent ||
+           exponent > CaptureWindow::MaximumExponent;
+}
+
+template <class P>
+__device__ inline bool
+EndCapture(const HpSharkReferenceResults<P> &state)
+{
+    return EndCapture(state.ZReal) || EndCapture(state.ZImag);
+}
+
+template <class P>
+__device__ inline void
+CaptureLeadingPair(const HpSharkReferenceResults<P> &state, CaptureWindow window, size_t index)
+{
+    if (blockIdx.x == 0 && threadIdx.x < 32) {
+        auto *row = window.Row(index);
+        CaptureLeading(state.ZReal, row, row + 2, window.Words);
+        CaptureLeading(state.ZImag, row + 1, row + 2 + window.Words, window.Words);
+    }
+}
+
 #if defined(_DEBUG) || defined(__CUDACC_DEBUG__)
 static __device__ SharkForceInlineReleaseOnly void
 MattsCudaAssert(bool cond)

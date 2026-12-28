@@ -1,0 +1,361 @@
+\section{Formal Verification of Reference Orbits}
+\label{sec:reference-orbit-proofs}
+
+A renderer can replace a million updates with a single jump.
+Which facts about the skipped updates would establish that the
+pixel receives the same escape count? Repeating every update to
+find out would forfeit the saving. The proofs instead identify
+conditions on the shared reference, the approximation and the
+escape decision that suffice for one sample at a finite limit.
+A viewport claim requires those conditions at every sample.
+Some conditions are assumptions of the analysis and remain
+unchecked during rendering.
+
+\subsection{The question answered by the verification}
+\label{subsec:proof-roadmap}
+
+For a parameter \(c\in\mathbb C\), define
+\(z_0(c)=0\) and \(z_{i+1}(c)=z_i(c)^2+c\). Fix the iteration limit
+\(N\in\mathbb N\). The paths considered here compare the squared
+magnitude with \(4\), so define
+\begin{equation}
+ \begin{split}
+ S(c,N)&=\{k\in\{1,\ldots,N\}: |z_k(c)|^2\ge4\},\\
+ D(c,N)&=
+ \begin{cases}
+  (N,\mathrm{false}) & S(c,N)=\varnothing,\\
+  (\min S(c,N)-1,\mathrm{true}) & \text{otherwise}.
+ \end{cases}
+ \end{split}
+ \label{eq:verification-target}
+\end{equation}
+The first component counts completed, nonescaping updates. For example,
+at \(c=1\) the candidates are \(1,2\). Equality at the second test
+stops the loop. Thus \(D(1,1)=(1,\mathrm{false})\)
+and \(D(1,2)=(1,\mathrm{true})\). Reaching the limit says nothing
+about escape after the limit. The Lean definition \code{LAv3.outcome}
+uses the recursive direct evaluator to express this convention.
+
+\paragraph{The claim for a sample.}
+Under the arithmetic, indexing and decision conditions developed below,
+the computed pair equals \(D(c,N)\). If \(N<2^b\), conversion to an
+unsigned \(b\)-bit word preserves the count. The raster result then
+identifies the word at the sample's address, assuming that the specified
+store takes place. The argument ends before color mapping and frame
+publication. A separate inverse argument in \cref{sec:proof-stability}
+addresses how far a parameter might move to match a single endpoint.
+
+\begin{figure}[htbp]
+\centering
+\begin{tikzpicture}[
+  box/.style={draw,rounded corners=2pt,align=center,font=\small,
+    minimum height=9mm,text width=43mm,inner sep=3pt},
+  link/.style={-{Latex[length=2mm]},thick},font=\footnotesize]
+  \node[box] (cpu) at (-3.25,0) {MPIR arithmetic\\and CPU workers};
+  \node[box] (gpu) at (3.25,0) {Packed products, carries\\and GPU publication};
+  \node[box,text width=60mm] (read) at (0,-1.7)
+    {Readable reference pairs\\and local defects \(\rho_j\)};
+  \node[box] (seed) at (0,-3.45) {Initial state\\fresh or decoded AT};
+  \node[box] (row) at (0,-5.15) {Accepted rows\\and descent};
+  \node[box] (tail) at (0,-6.85) {Scalar attempts\\and rebasing};
+  \node[box,text width=57mm] (out) at (0,-8.55)
+    {Direct result \(D(c,N)\)\\and the stored count};
+  \node[box,text width=32mm] (param) at (-5,-3.45)
+    {Pixel parameter\\and offset error};
+  \draw[link] (cpu.south) -- (read.north west);
+  \draw[link] (gpu.south) -- (read.north east);
+  \draw[link] (read) -- (seed);
+  \draw[link] (param) -- (seed);
+  \draw[link] (seed) -- (row);
+  \draw[link] (row) -- (tail);
+  \draw[link] (tail) -- (out);
+  \draw[link] (seed.east) -- ++(1,0) |- (tail.east);
+  \node[anchor=west,align=left] at (3.55,-5.15) {scalar-only\\continuation};
+  \draw[link] (row.west) -- ++(-1,0) |- (out.west);
+  \node[anchor=east,align=right] at (-3.55,-6.85) {limit\\reached};
+\end{tikzpicture}
+\caption[Dependencies of the sample proof]{The two producers supply
+alternative reference streams. Every continuation uses the same
+physical count and history of safe tests. An empty phase preserves both.}
+\label{fig:proof-dependencies}
+\end{figure}
+
+\paragraph{How the argument is organized.}
+The two producer proofs in \cref{sec:proof-cpu-reference,sec:gpu-reference-orbit-proofs}
+start at different arithmetic primitives. Both must justify the values
+available to the consumer. Delivery in \cref{sec:proof-delivery}
+explains how conversion and compression affect neighboring values.
+The scalar proof in \cref{sec:proof-scalar-chain} supplies the induction
+step for a single attempt. The row and transform proofs in
+\cref{sec:la-v2-proofs,sec:proof-transform} replace several such
+attempts at a time. The composition in \cref{sec:proof-complete-render}
+explains why individually correct phases can agree on the first
+escape even when they choose different rows or reference orbits.
+
+The return maps have two different targets. For reference
+generation, \cref{subsec:proof-certified-map,subsec:proof-hybrid-return}
+compare a successful shortcut with the finite ST sample stream and
+identify which result survives a restart. For Newton refinement,
+\cref{subsec:proof-return-newton} establishes the properties of the
+center accepted by an independent scan. That conclusion does not
+require a certified sequence of Newton corrections.
+
+Two examples help distinguish the proof obligations. Near \(c_\star=-1\)
+the reference \(0,-1,0\) can be used repeatedly. A bound for a single
+row must survive the next visit. Near \(c_\star=17/64\) a two-step jump omits the
+square of the parameter displacement. Despite that nonzero error,
+the proof resolves the first rejected candidate at attempt 23. Both examples are worked out in \cref{subsec:iteration-examples}.
+
+\paragraph{Reading a checked claim.}
+An algebraic identity may hold for every represented input interpreted
+as a complex number. A numerical enclosure additionally needs bounds
+on the operations that produced those inputs. An execution theorem
+also needs the indicated indexing, branch and store conditions.
+For each of the following proofs the source correspondence concerns
+the specified mathematical model of those operations. Lean checks the
+deduction from the premises. Compiler lowering, runtime scheduling and
+the truth of a supplied local allowance on hardware require independent
+evidence. The index in \cref{subsec:reference-orbit-proof-index} links
+the statements to code. A check on captured inputs establishes a
+result for those inputs. Applying it to another render requires checking
+the same hypotheses there.
+
+\subsection{Common arithmetic model and notation}
+\label{subsec:proof-common-model}
+
+\paragraph{Notation.}
+The reference parameter \(c_\star=c_{\star,x}+i\,c_{\star,y}\)
+is the anchor in the parameter plane. Its critical orbit
+\(z_n^\star=x_n^\star+i\,y_n^\star\) starts at zero and updates by
+\(z_{n+1}^\star=(z_n^\star)^2+c_\star\).
+The derivative \(d_n\) is taken with respect to the parameter.
+The symbol \(\hat z_n\) denotes the reduced-precision shadow,
+which can serve as the delivered sample. See
+\cref{tab:notation-general,tab:notation-components,tab:notation-reference-orbit}.
+The index \(n\) counts mathematical iterates from \(z_0^\star=0\), and \(j\)
+counts loop bodies from zero. The fixed-precision proofs use the following
+notation for the internal orbit and its errors.
+
+\begin{center}
+\begin{tabularx}{\linewidth}{@{}l>{\raggedright\arraybackslash}X@{}}
+\(z_n^{\mathrm{MPIR}},\ \widetilde c_\star\) & Internal MPIR iterate and working
+parameter. At a selected sample, \(z_n^{\mathrm{MPIR}}\) supplies the
+high-precision value \(z_n^{\mathrm{HP}}\) before conversion to \(\hat z_n\). \\
+\(\lVert z\rVert_1,\ s_n\) & Componentwise norm
+\(\lVert z\rVert_1=|\Re z|+|\Im z|\) and state size
+\(s_n=\lVert z_n^{\mathrm{MPIR}}\rVert_1\). \\
+\(P,\ u\) & Effective MPIR precision in bits and error unit \(u=2^{-P}\).
+The symbol \(p\) denotes the period. \\
+\(\varepsilon_n,\ \delta\) & State error
+\(\varepsilon_n=z_n^{\mathrm{MPIR}}-z_n^\star\) and parameter discrepancy
+\(\delta=\lVert\widetilde c_\star-c_\star\rVert_1\). \\
+\(\rho_n,\ \tau_n\) & Local arithmetic residual
+\(\rho_n=z_{n+1}^{\mathrm{MPIR}}-((z_n^{\mathrm{MPIR}})^2+\widetilde c_\star)\)
+and its bound in the componentwise norm. \\
+\(E_n^{\mathrm{orb}}\) & Bound on \(\lVert\varepsilon_n\rVert_1\).
+For MT9, \(F_n\) denotes the calculator's bound for fixed precision and
+\(E_n\) denotes the Euclidean radius enclosing the difference between
+dynamic and fixed precision. \\
+\end{tabularx}
+\end{center}
+
+The symbols \(\varepsilon_n\), \(\rho_n\), and \(\tau_n\) serve the same roles
+in the MT9 analysis. When simple compression is involved, \(s_n^{\mathrm{conv}}\)
+denotes the converted sample before compression and \(\hat z_n\) is the sample
+the consumer reads, as in \cref{eq:decompress-replay}. The replay error \(e_n\)
+measures the difference between those two values. In the renderer proofs,
+\(z_n(c)\) is the exact pixel orbit, \(\Delta c=c-c_\star\) is the exact
+pixel offset, and \(w_n\) is the reconstructed pixel iterate.
+When an enclosure uses a dyadic grid, its endpoints are integer
+multiples of a spacing \(2^{-k}\), with \(k\) a nonnegative
+integer. They can be stored and compared exactly as rational
+numbers (\cref{sec:notation}).
+
+The standalone library is in \code{FractalSharkLean}. With Elan installed,
+run \code{lake build} from that directory. The toolchain file and Lake manifest pin
+Lean and Mathlib. A first build needs network access to resolve dependencies.
+\code{lake exe cache get} downloads precompiled Mathlib artifacts. Lake keeps
+build products in the package's \code{.lake} directory. The default build
+checks the examples and reports the axiom dependencies of the main theorems.
+The umbrella import is \code{FractalSharkProofs}. The limb model is also
+available through \code{FractalSharkProofs.MPIR}.
+
+\paragraph{Orbit storage and native replay.}
+The equivalence results in \cref{subsec:proof-lossless-delivery}
+use the same deterministic rounded operation on both sides of a
+storage change. They assume the same producer, word widths,
+normalization, center, LA parameters, construction decisions for
+identical numerical inputs, and pixel geometry. Each comparison uses the
+same backend. The three lossless readers use an uncompressed control.
+Lossy RC uses a sequential waypoint control. The comparisons
+require the specified operation order and round-to-nearest behavior,
+including non-flushed subnormal inputs for the binary32 predictor
+and paired conversion. The integer model assumes two's-complement
+lanes, representable counts and valid allocations. It abstracts the
+compiler, physical memory, scheduling and the CUDA runtime.
+
+To exercise native correspondence, build the Release test targets
+and run the following commands from the repository root. The second
+test requires a CUDA device. Both tests write their field streams
+under the same output directory. Each packed case includes a companion
+\code{.fsos.im} file saved and reloaded before rendering. Uncompressed
+and Lossy RC cases use the field stream alone. A single \code{.fsos}
+path with its companion where applicable is sufficient to replay one
+case without requesting complete coverage.
+\begin{lstlisting}
+Release\FractalSharkTest.exe --filter OrbitStorage_CpuTraceReplay --export-cpu-proof-traces --output-dir Release/proof
+Release\FractalSharkCudaTest.exe --filter OrbitStorage_CudaTraceReplay --use-gpu --export-cpu-proof-traces --output-dir Release/proof
+cd FractalSharkLean
+lake build orbit-storage-check
+lake exe orbit-storage-check --require-all --negative ../Release/proof/orbit-storage
+\end{lstlisting}
+The coverage option requires all five methods for both CPU formats and
+every CUDA layout on each LA version. Each backend and version must
+exercise both counter widths and genuinely indexed rows. Each CUDA
+version also needs a direct dictionary. Negative
+checks alter copies of selected count, payload, ID, link and offset
+fields in memory. They also corrupt the exact marker and truncate a
+copy of the file (\cref{subsec:exact-imagina-proof}).
+The test protocol contains no cache version or Imagina header.
+
+The CPU pixel, coefficient, derivative, and transform models use
+componentwise absolute bounds on represented arithmetic. The MPIR
+subtraction contracts apply to the pitch and anchor differences in the
+pixel map. Operations with separately supplied allowances are modeled by
+their finite results and local residuals. Source correspondence assumes
+that the recorded operands and operation order match the implementation,
+that integer extents and indices fit the source interfaces, and that the
+local bounds cover the applicable mantissa and exponent range.
+
+\paragraph{Three measures of a complex value.}
+For \(u=x+\mathrm i y\), let
+\(\|u\|_\infty=\max(|x|,|y|)\),
+\(|u|=\sqrt{x^2+y^2}\) and \(\|u\|_1=|x|+|y|\).
+The inclusions used when a gate, an enclosure and a bailout test
+employ different measures follow from
+\[
+ \|u\|_\infty\le |u|\le\|u\|_1\le2\|u\|_\infty.
+\]
+The middle inequality follows by squaring both sides and comparing
+the nonnegative cross term \(2|xy|\). For \(v=a+\mathrm i b\),
+\[
+ \|uv\|_1=|xa-yb|+|xb+ya|
+ \le (|x|+|y|)(|a|+|b|)=\|u\|_1\|v\|_1.
+\]
+Consequently a bound on each component costs at most a factor of two
+when entering the one-norm analysis. A one-norm bound already bounds
+the modulus. Multiplying two component bounds without a conversion
+can miss a factor of two, as \((1+\mathrm i)^2=2\mathrm i\) illustrates.
+
+\paragraph{One calculation used throughout.}
+Let \(w\) denote a computed state, \(z\) its exact counterpart,
+\(e=w-z\) and \(\|e\|_1\le E\). Suppose the represented update is
+\(w'=w^2+\widetilde c+r\), while \(z'=z^2+c\). Then
+\begin{align}
+ w'-z'&=w^2-(w-e)^2+(\widetilde c-c)+r \notag\\
+      &=2we-e^2+(\widetilde c-c)+r, \notag\\
+ \|w'-z'\|_1&\le(2\|w\|_1+E)E+
+             \|\widetilde c-c\|_1+\|r\|_1.
+ \label{eq:verification-propagation}
+\end{align}
+The coefficient uses the known state \(w\). Writing the identity
+around \(z\) instead gives \(2ze+e^2\). Both forms retain the
+quadratic remainder. The primitive \code{square\_error\_of\_le}
+uses the former. The proofs below differ chiefly in the source
+of \(r\), the state they carry forward and the decision made from it.
+
+\subsection{How to read an error budget}
+\label{subsec:proof-error-budget}
+
+The purpose of an error budget is to turn local rounding rules
+into a guarantee at the point where an algorithm consumes a value.
+Use the following distinctions when interpreting the bounds in the
+rest of the verification sections.
+
+\begin{description}
+\item[Local allowance.] A primitive or one update charges an
+  absolute bound for the arithmetic it performs on represented
+  inputs. In the orbit recurrence, \(\tau_n\) is the bound for
+  update \(n\) to \(n+1\). A copied working parameter can also
+  differ from the exact parameter by \(\delta\).
+\item[Propagated allowance.] \(E_n^{\mathrm{orb}}\) bounds the
+  total state discrepancy after \(n\) updates. Each new step can
+  amplify the existing error, as specified in
+  \eqref{eq:reference-orbit-proof-orbit-bound}. The budget thus
+  depends on the sizes of the visited states and on the length
+  of the finite prefix. The dynamic MT9 argument also tracks
+  the extra drift from its fixed-precision baseline.
+\item[Delivery and replay.] If an internal sample has error at
+  most \(E_n^{\mathrm{orb}}\) and conversion incurs at most
+  \(C_n\), the delivered sample differs from the exact iterate
+  by at most \(E_n^{\mathrm{orb}}+C_n\). A sample reconstructed
+  from a waypoint adds its own allowance. A residual budget
+  answers a different question by checking two adjacent stored
+  samples against one step of the recurrence.
+\item[Consumer margin.] Divide an absolute coordinate bound by
+  a positive sample pitch to express it in sample units. To
+  certify a branch, instead compare the relevant error budget
+  with the gap in that branch's operands. For example, a bound on
+  the squared norm can certify which side of the bailout
+  threshold an exact iterate lies on. That bound has units of
+  squared magnitude.
+\end{description}
+
+Each inequality is a sufficient condition. If the budget exceeds
+the allowed tolerance, the check leaves the conclusion unresolved.
+The View~26 and View~28 results demonstrate particular precision
+effects using their own assumptions and data
+(\cref{subsec:plain-la-v2-precision,subsec:proof-view28}).
+
+\subsection{MPIR arithmetic assumptions}
+\label{subsec:reference-orbit-proof-mpir}
+
+All three CPU backends rely on the same limb representation. The primitive
+contracts establish which operations preserve a value exactly and how much
+rounding an operation can introduce. They supply the starting bounds for
+every CPU precision result in this section.
+
+The Lean model describes the
+\href{https://github.com/BrianGladman/mpir/tree/dc82b0475dea84d5338356e49176c40be03a5bdf}{MPIR revision pinned by the Windows x64 build}.
+For signed mantissa $m$, used limb count $\ell$, and MPIR exponent $e$, the
+represented value is $mB^{e-\ell}$ with limb radix $B=2^{64}$. If
+$t=\code{\_mp\_prec}$, then the object has room for $t+1$ limbs, reports
+$P=64(t-1)$ bits, and yields the error unit $u=2^{-P}$.
+The normalized limb model also proves that a represented zero has no
+occupied limbs. That conclusion concerns valid modeled objects.
+The correspondence to C is established by source inspection. It assumes valid
+initialized objects, supported aliasing, exact low-level limb arithmetic, and
+exponent and size calculations within range. The working parameter, live
+coordinates, and scratch objects use a common default precision.
+
+\begin{itemize}
+\item Initialization yields zero. Assignment and non-aliased negation retain
+      up to $t+1$ limbs. In-place negation changes the sign. Swap exchanges
+      the values and their precision metadata.
+\item Whole-limb shifts retain up to $t+1$ input limbs. Other power-of-two
+      shifts retain $t$ input limbs and reserve space for a carry.
+      Multiplication retains up to $t$ limbs from each input and $t+1$
+      limbs of the normalized product.
+\item Same-sign addition aligns both operands at a shared exponent, discards
+      low limbs, and retains the carry. Subtraction accounts for common
+      leading limbs, borrow chains through zero and maximal limbs, and
+      normalization of a surviving tail. The theorem quantifies over the
+      limb boundary selected by the source branch.
+\item Division prepares a dividend of $t+\ell_v$ limbs using the full
+      divisor of length $\ell_v$. Integer division truncates the signed
+      quotient on the grid $B^{e_u-e_v-t}$, which is preserved when the
+      leading zero quotient limb is removed.
+\end{itemize}
+
+The assignment error is bounded by $u|a|$, and equal-precision assignment
+preserves the value. The sum and difference errors are bounded by
+$2u\max(|a|,|b|)$, the product error by $3u|ab|$, and the error of a
+power-of-two shift by $u|2^k a|$. The Lean routine contracts are reusable
+independently of the orbit proofs.
+The theorem \code{MPIR.add\_aligned\_bounds} also gives exact addition
+when both represented values are on the retained limb grid, including
+operands stored with trailing zero limbs.
+For a nonzero divisor, \code{MPIR.div\_error} adds one quotient grid unit
+to $u|a|/|b|$, which accounts for dividend truncation. A zero dividend
+returns exact zero. \code{CpuPixelOffset.AxisTrace.division\_le} uses this
+contract for the calculation-grid stride.

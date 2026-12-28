@@ -18,6 +18,8 @@
 #include "LAInfoDeep.h"
 #include "LAReference.h"
 #include "MpirOrbitEval.h"
+#include "NewtonReturnMap.h"
+#include "NewtonTemporaries.h"
 #include "OrbitEndpointEvaluator.h"
 #include "PerturbationResults.h"
 
@@ -1100,41 +1102,7 @@ DeleteNRCheckpoint()
 //   err = |step|^4 * |d2|^2 / |dzdc|^2
 //   stop when −ilogb(err) ≥ 2 * coord_prec
 // ------------------------------------------------------------
-namespace {
-
-// The checkpoint reader, writer and backend can all fail after allocation.
-// Keep each group of equal-precision temporaries alive until its last user
-// (in particular the checkpoint writer) has stopped, including on exception.
-template <class Value, size_t Count> struct NewtonTemporaries {
-    std::array<Value, Count> m_Values;
-
-    explicit NewtonTemporaries(mp_bitcnt_t bits)
-    {
-        for (auto &value : m_Values) {
-            if constexpr (std::is_same_v<Value, mpf_complex>)
-                mpf_complex_init(value, bits);
-            else
-                mpf_init2(value, bits);
-        }
-    }
-
-    ~NewtonTemporaries()
-    {
-        for (auto &value : m_Values) {
-            if constexpr (std::is_same_v<Value, mpf_complex>)
-                mpf_complex_clear(value);
-            else
-                mpf_clear(value);
-        }
-    }
-
-    NewtonTemporaries(const NewtonTemporaries &) = delete;
-    NewtonTemporaries &operator=(const NewtonTemporaries &) = delete;
-};
-
-} // namespace
-
-template <typename IterType, typename T>
+template <typename IterType, typename T, typename OnComplete>
 static inline NRPolishResult
 RefinePeriodicPoint(Platform::TaskWorkers &workers,
                     mpf_complex &cCoord,        // coordPrec in/out
@@ -1147,7 +1115,8 @@ RefinePeriodicPoint(Platform::TaskWorkers &workers,
                     NRInnerLoopBackend backend,
                     mpf_t intrinsicRadiusMpf,
                     uint64_t numIterationsAtFind,
-                    NRCheckpointSavePolicy checkpointSavePolicy)
+                    NRCheckpointSavePolicy checkpointSavePolicy,
+                    OnComplete &&onComplete)
 {
     const bool gpu = FractalShark::Newton::IsGpu(backend);
     // A full-precision derivative alone cannot recover low bits lost in
@@ -1567,7 +1536,7 @@ RefinePeriodicPoint(Platform::TaskWorkers &workers,
         return {NRPolishStatus::Cancelled, it};
     if (save) {
         diagState.activePrecisionBits = gpu ? coordPrec : 0;
-        checkpointWriter.TriggerWrite(snapshot(NRCheckpointPhase::Complete, 0));
+        onComplete(checkpointWriter, snapshot(NRCheckpointPhase::Complete, 0));
     }
     return {NRPolishStatus::Accepted, it};
 }
@@ -1619,25 +1588,172 @@ FeatureFinder<IterType, T, PExtras>::RefinePeriodicPoint_WithMPF(
     mpf_set(sqrRadiusMpf, sqrRadiusHp.backend());
     mpf_set(intrinsicRadiusMpf, (mpf_srcptr)intrinsicRadius.backend());
 
-    const auto result =
-        RefinePeriodicPoint<IterType, T>(m_NewtonWorkers ? *m_NewtonWorkers : m_StandaloneWorkers,
-                                         c,
-                                         c0,
-                                         sqrRadiusMpf,
-                                         static_cast<uint64_t>(period),
-                                         coordPrec,
-                                         scaleExp2ForDeriv,
-                                         MaxPolishIterations,
-                                         backend,
-                                         intrinsicRadiusMpf,
-                                         numIterationsAtFind,
-                                         checkpointSavePolicy);
+    const auto result = RefinePeriodicPoint<IterType, T>(
+        m_NewtonWorkers ? *m_NewtonWorkers : m_StandaloneWorkers,
+        c,
+        c0,
+        sqrRadiusMpf,
+        static_cast<uint64_t>(period),
+        coordPrec,
+        scaleExp2ForDeriv,
+        MaxPolishIterations,
+        backend,
+        intrinsicRadiusMpf,
+        numIterationsAtFind,
+        checkpointSavePolicy,
+        [](CheckpointWriter &writer, const NRCheckpointParams &params) { writer.TriggerWrite(params); });
     if (result.status == NRPolishStatus::Accepted) {
         cXHp = HighPrecision{c.re};
         cYHp = HighPrecision{c.im};
     }
 
     return result;
+}
+
+// The manual backend owns a solve, including when and how a numerical
+// answer becomes visible. Ordinary polish never allocates proposal state or
+// checks a certificate. Its recovery specialization writes genuine partial
+// MPIR checkpoints but leaves publication of a complete answer to this owner.
+template <typename IterType, typename T>
+static bool
+RefineCertifiedReturnMap(Platform::TaskWorkers &workers,
+                         FeatureSummary &feature,
+                         const PeriodicPointCandidate &candidate,
+                         NRCheckpointSavePolicy checkpointSavePolicy,
+                         Newton::ReturnMapStats &stats)
+{
+    const auto period = candidate.period;
+    const auto bits = candidate.mpfPrecBits;
+    const auto scale = candidate.scaleExp2_for_mpf;
+    if (!period || period > std::numeric_limits<IterType>::max() || !bits || bits > MaxPolishBits ||
+        mpf_sgn(candidate.sqrRadius_hp.backend()) <= 0)
+        return false;
+    ValidateExistingNRCheckpointPhase();
+
+    const auto width = GuardedPolishBits(bits, false);
+    NewtonTemporaries<mpf_complex, 2> coordinates{bits};
+    auto &[position, seed] = coordinates.m_Values;
+    NewtonTemporaries<mpf_t, 2> radii{bits};
+    auto &[squared, intrinsic] = radii.m_Values;
+    mpf_set(seed.re, candidate.cX_hp.backend());
+    mpf_set(seed.im, candidate.cY_hp.backend());
+    mpf_set(squared, candidate.sqrRadius_hp.backend());
+    mpf_set(intrinsic, feature.GetIntrinsicRadius().backend());
+    const auto findIterations = feature.GetNumIterationsAtFind();
+
+    // A saved position is only a proposal. In particular we never reuse a
+    // polynomial endpoint as an MPIR checkpoint. The direct solver below owns
+    // the width, phase and index tests for resuming a genuine partial orbit.
+    uint32_t iteration{};
+    InnerLoopCheckpointData saved{};
+    bool loaded{};
+    {
+        NewtonTemporaries<mpf_complex, 2> checkpoint{width};
+        auto &[z, d] = checkpoint.m_Values;
+        HDRFloat<double> d2x{}, d2y{};
+        DiagnosticState diagnostics{};
+        loaded = TryReadNRCheckpointWithInner(
+            position, seed, squared, period, bits, iteration, saved, z, d, d2x, d2y, diagnostics);
+    }
+    const bool complete = loaded && saved.phase == NRCheckpointPhase::Complete;
+    stats.GoalBits = bits;
+    const auto check = [&] {
+        return Newton::CheckReturnMapProposal(workers, position, seed, squared, period, stats);
+    };
+
+    bool verified = false;
+    if (complete) {
+        // A completed file carries no proof. Recheck exactly the saved
+        // parameter and leave the file untouched even on rejection.
+        stats.Fallback = "completed checkpoint";
+        verified = check() == Newton::Certificate::Verified;
+        if (!verified)
+            return false;
+    } else if (!loaded) {
+        constexpr mp_bitcnt_t minimumSlope = 256;
+        const int exponent = std::max(approx_ilogb_mpf(seed.re), approx_ilogb_mpf(seed.im));
+        const auto slopeCap = ChooseDerivPrec_ImaginaStyle(bits, scale, exponent, minimumSlope);
+        if (Newton::ProposeReturnMap(workers,
+                                     position,
+                                     seed,
+                                     squared,
+                                     period,
+                                     width,
+                                     slopeCap,
+                                     scale,
+                                     MaxPolishIterations,
+                                     stats)) {
+            const auto verdict = check();
+            if (verdict == Newton::Certificate::Cancelled)
+                return false;
+            verified = verdict == Newton::Certificate::Verified;
+            if (verified)
+                iteration = stats.ProposalSteps;
+            else
+                stats.Fallback = "proposal not certified";
+        }
+    } else {
+        stats.Fallback = "partial checkpoint";
+    }
+
+    // An accelerated proposal has no direct convergence history. For
+    // recovery preserve the solver's measured diagnostics by value, never
+    // the pointers into its temporary MPIR storage. The completion callback
+    // is resolved at compile time and is outside the ordinary solver loop.
+    DiagnosticState completion{};
+    completion.targetExp = 2 * static_cast<int>(bits);
+    if (!verified) {
+        if (AbortMonitor::GetStopCalculatingGlobal())
+            return false;
+        // Recovery starts with the original seed and only the normal reader
+        // may replace it with a matching checkpoint. No proposal state leaks in.
+        mpf_complex_set(position, seed);
+        const auto backend =
+            Newton::SelectBackend(period, bits, false, Platform::LogicalProcessorCount());
+        Log::LogLine(__FILE__, __LINE__) << "Newton return map using direct MPIR, " << stats.Fallback;
+        const auto direct = RefinePeriodicPoint<IterType, T>(
+            workers,
+            position,
+            seed,
+            squared,
+            period,
+            bits,
+            scale,
+            MaxPolishIterations,
+            backend,
+            intrinsic,
+            findIterations,
+            checkpointSavePolicy,
+            [&](CheckpointWriter &, const NRCheckpointParams &params) { completion = params.diag; });
+        if (direct.status != NRPolishStatus::Accepted || check() != Newton::Certificate::Verified)
+            return false;
+        iteration = direct.iterations;
+    }
+
+    // The proof belongs to these exact dyadics, including any occupied guard
+    // limbs. Ensure the public storage preserves them before committing.
+    const HighPrecision x{position.re}, y{position.im};
+    if (mpf_cmp(x.backend(), position.re) || mpf_cmp(y.backend(), position.im) ||
+        AbortMonitor::GetStopCalculatingGlobal())
+        return false;
+
+    if (!complete && checkpointSavePolicy == NRCheckpointSavePolicy::Save) {
+        // Only a complete coordinate is durable here. At index zero the
+        // genuine critical orbit and its derivatives are all zero.
+        NewtonTemporaries<mpf_t, 1> initial{width};
+        const auto &zero = initial.m_Values.front();
+        CheckpointWriter writer{checkpointSavePolicy};
+        writer.WriteAndWait(
+            {position.re, position.im,    seed.re, seed.im,   squared,
+             intrinsic,   period,         bits,    iteration, NRCheckpointPhase::Complete,
+             scale,       findIterations, 0,       zero,      zero,
+             zero,        zero,           width,   {},        {},
+             completion});
+    }
+    if (AbortMonitor::GetStopCalculatingGlobal())
+        return false;
+    feature.SetFound(x, y, period, feature.GetResidual2(), feature.GetIntrinsicRadius());
+    return true;
 }
 
 // Periodicity state for periodic-point detection
@@ -2531,7 +2647,24 @@ FeatureFinder<IterType, T, PExtras>::RefinePeriodicPoint_HighPrecision(
     if (!cand)
         return false;
 
-    // Already refined (e.g. from a previous pass); no need to redo
+    // Select the solver once. A numerical result from an ordinary pass
+    // cannot satisfy the independent manual checker.
+    if (backend == NRInnerLoopBackend::CpuCertifiedReturnMap) {
+        if (AbortMonitor::GetStopCalculatingGlobal())
+            return false;
+        if (feature.IsCertified())
+            return true;
+        Newton::ReturnMapStats stats{};
+        if (!RefineCertifiedReturnMap<IterType, T>(
+                m_NewtonWorkers ? *m_NewtonWorkers : m_StandaloneWorkers,
+                feature,
+                *cand,
+                checkpointSavePolicy,
+                stats))
+            return false;
+        feature.SetCertified(stats);
+        return true;
+    }
     if (feature.IsRefined())
         return true;
 

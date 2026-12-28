@@ -136,12 +136,9 @@ and compares the positive exponents and mantissas in order
 an earlier operation left a stale exponent. Nonfinite components
 invalidate the measurement.
 
-\paragraph{Checked unit steps.}
-In Lean, \code{DirectEscape.analytic\_test} relates the analytic
-radius 2 to \eqref{eq:pixel-bailout}. At each attempt let $e$
-bound the absolute error of $s$ against the exact squared magnitude.
-Either $s+e<4$ certifies continuation or $s-e\ge4$ certifies
-termination. Induction in \code{DirectEscape.unit\_correct} then
-gives the direct count and escape flag for the whole remaining
-budget. The proof requires finite measurements and bounds for the
-actual operation order. A bound that straddles 4 is inconclusive.
+\paragraph{Sensitivity at the bailout radius.}
+Suppose $s$ is the measured squared magnitude and $e$ bounds its
+absolute error. The test in \eqref{eq:pixel-bailout} agrees with exact
+iteration if $s+e<4$ or $s-e\ge4$. In the first case the kernel credits
+the update. In the second it stops. When the interval straddles 4,
+rounding alone can change the count (\cref{subsec:proof-direct-counts}).

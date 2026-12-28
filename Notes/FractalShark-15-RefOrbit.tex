@@ -31,9 +31,9 @@ If a computed state differs from the true state by $e_n$, the next
 error before fresh rounding is $(2z_n+e_n)e_n$. Even a well-resolved
 coordinate can therefore generate a poorly resolved trajectory.
 The viewport-based precision rule in \cref{par:precision-heuristics}
-provides guard bits. The Lean results in \cref{sec:reference-orbit-proofs}
-connect the CPU recurrence, published samples, and MPIR precision to
-the sample spacing under explicit assumptions.
+provides guard bits. The accuracy of the published samples also
+depends on the recurrence and the final conversion
+(\cref{sec:proof-cpu-reference,sec:proof-delivery}).
 
 \paragraph{Where parallelism enters.}
 Doubling the length of an orbit adds dependent updates. Doubling
@@ -46,6 +46,11 @@ the growing set of coefficient products or transform operations
 across a grid (\cref{subsec:gpu-reference-parallelism}). A long
 orbit of narrow operands offers no comparable increase in
 parallelism per step.
+
+A reference with several close approaches to zero can sometimes
+avoid entire runs of wide products. The return maps in
+\cref{sec:ref-orbit-return-maps} exploit that structure while
+still supplying each requested sample.
 
 Storage grows with the number of published samples. At 16 bytes per
 entry, \(10^9\) entries require 16 decimal GB before approximation
@@ -159,6 +164,10 @@ value. Fixed and dynamic MT9 have separate enum values and selection names.
 \code{ST} & Factored MPIR recurrence, no periodicity. \\
 \code{MT} & MT3 expanded recurrence, no periodicity. \\
 \code{STPeriodicity} & ST with periodicity. \\
+\code{CertifiedReturnMap} & Manual CPU rebasing with ST + Periodicity
+  projections (\cref{subsec:ref-orbit-certified-map}). \\
+\code{HybridReturnMap} & Manual GPU prefix and CPU continuation.
+  Rejection restarts the orbit (\cref{subsec:return-map-delivery}). \\
 \code{MTPeriodicity3} & Two square workers plus caller, with periodicity. \\
 \code{MTPeriodicity3\-PerturbMTHigh\-STMed} & ST authoritative generation,
   \code{SaveForReuse3}; single-threaded medium reference. \\
@@ -217,10 +226,15 @@ For a nonzero request \(b\), an ordinary CPU reference uses fixed MPIR
 precision; the library rounds the request up to its minimum and whole
 limbs. For example, on a 64-bit-limb build a request of 214 bits uses a
 width of 256 bits. If the selected CPU backend is dynamic MT9,
-its fixed-width implementation computes the reference. Backends with
-authoritative orbit reuse request \(b+680\) bits for the authoritative
-orbit, preserving the difference between the automatic reuse and
-ordinary guards. Intermediate replay continues to request 800 bits.
+its fixed-width implementation computes the reference. For the
+return maps in \cref{sec:ref-orbit-return-maps}, the rounded width
+sets the ST comparison precision. Hybrid capture uses at least
+that many active bits. A replacement orbit follows its own
+generator's precision policy (\cref{subsec:return-map-delivery}).
+Backends with authoritative orbit reuse request \(b+680\) bits
+for the authoritative orbit, preserving the difference between
+the automatic reuse and ordinary guards. Intermediate replay
+continues to request 800 bits.
 Auto still uses the viewport estimate to decide GPU eligibility.
 If the GPU qualifies, the arithmetic choice uses the requested
 working width, rounded up to the supported limb window. An override
@@ -255,10 +269,9 @@ MPIR/GMP~\cite{MPIR_Library} \code{mpf\_t} for the recurrence, while
 simultaneously emitting a low-precision shadow copy
 \((\hat{x}_n,\hat{y}_n)\in T^2\) for downstream work (compression,
 bailout checks, periodicity tests).
-The exact and finite-precision proofs in
-\cref{subsec:reference-orbit-proof-st-exact,subsec:reference-orbit-proof-st-precision}
-identify the reference state behind each shadow and bound the accumulated
-MPIR error.
+The shadow belongs to the state entering each update. Its error
+depends on both the accumulated MPIR error and conversion to \(T\)
+(\cref{subsec:reference-orbit-proof-st-precision,subsec:reference-orbit-proof-sample-conversion}).
 
 \paragraph{State and initialization.}
 

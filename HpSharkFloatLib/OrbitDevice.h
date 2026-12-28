@@ -43,5 +43,31 @@ AllocateDevice(size_t bytes, const char *operation)
     return CudaDevicePtr<T>{static_cast<T *>(devicePointer)};
 }
 
+// Capture batches probe Z before advancing. After a complete batch the two
+// device components are the *next* unconsumed Z. Transfer only those fields:
+// a session owns its original c, stream, workspace and active-width tables.
+// Never round-trip the kernel's pointers or derivative through a checkpoint.
+template <class Results>
+void
+DownloadCaptureState(Results &state)
+{
+    const auto *device = state.DeviceResults;
+    CheckCuda(cudaMemcpy(&state.ZReal, &device->ZReal, sizeof(state.ZReal), cudaMemcpyDeviceToHost),
+              "cudaMemcpy(capture real checkpoint)");
+    CheckCuda(cudaMemcpy(&state.ZImag, &device->ZImag, sizeof(state.ZImag), cudaMemcpyDeviceToHost),
+              "cudaMemcpy(capture imaginary checkpoint)");
+}
+
+template <class Results>
+void
+UploadCaptureState(Results &state)
+{
+    auto *device = state.DeviceResults;
+    CheckCuda(cudaMemcpy(&device->ZReal, &state.ZReal, sizeof(state.ZReal), cudaMemcpyHostToDevice),
+              "cudaMemcpy(resume capture real)");
+    CheckCuda(cudaMemcpy(&device->ZImag, &state.ZImag, sizeof(state.ZImag), cudaMemcpyHostToDevice),
+              "cudaMemcpy(resume capture imaginary)");
+}
+
 } // namespace OrbitArithmetic
 } // namespace HpShark

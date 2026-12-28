@@ -170,9 +170,30 @@ template <class SharkFloatParams>
 void
 InvokeHpSharkReferenceKernel(const HpShark::LaunchParams &launchParams,
                              HpSharkReferenceResults<SharkFloatParams> &combo,
-                             uint64_t numIters)
+                             uint64_t numIters,
+                             CaptureWindow *capture)
 {
     auto *deviceResults = combo.DeviceResults;
+    if (capture) {
+        constexpr auto capacity = HpSharkReferenceResults<SharkFloatParams>::MaxOutputIters;
+        if (!numIters || numIters > capacity)
+            throw FractalShark::FractalSharkSeriousException("Invalid transform capture length");
+        if (!capture->Data || !capture->Words || capture->Words > SharkFloatParams::GlobalNumUint32)
+            throw FractalShark::FractalSharkSeriousException("Invalid transform capture width");
+        if (!combo.DeviceCapture.Data) {
+            auto allocation = HpShark::OrbitArithmetic::AllocateDevice<uint32_t>(
+                capture->Bytes(capacity), "cudaMalloc(transform capture)");
+            const CaptureWindow window{allocation.get(), capture->Words};
+            HpShark::OrbitArithmetic::CheckCuda(
+                cudaMemcpy(
+                    &deviceResults->DeviceCapture, &window, sizeof(window), cudaMemcpyHostToDevice),
+                "cudaMemcpy(transform capture address)");
+            combo.DeviceCapture = {allocation.release(), capture->Words};
+        } else if (combo.DeviceCapture.Words != capture->Words) {
+            throw FractalShark::FractalSharkSeriousException(
+                "Transform capture width changed in session");
+        }
+    }
     auto *referenceWorkspace = combo.Workspace;
     void *referenceWorkspaceStorage = combo.OwnedWorkspaceStorage;
     const size_t ownedWorkspaceStorageBytes = combo.OwnedWorkspaceStorageBytes;
@@ -186,8 +207,46 @@ InvokeHpSharkReferenceKernel(const HpShark::LaunchParams &launchParams,
             throw FractalShark::FractalSharkSeriousException(oss.str());
         }
     }
-    ComputeHpSharkReferenceGpuLoop<SharkFloatParams>(
-        launchParams, *reinterpret_cast<cudaStream_t *>(&combo.Stream), combo.KernelArgs);
+    ComputeHpSharkReferenceGpuLoop<SharkFloatParams>(launchParams,
+                                                     *reinterpret_cast<cudaStream_t *>(&combo.Stream),
+                                                     combo.KernelArgs,
+                                                     capture != nullptr);
+
+    if (capture) {
+        // Neither the full-width checkpoint nor the ordinary sample
+        // array is a CPU input. At the largest bucket the four coordinates
+        // alone would cost 8 MiB per batch. Keep the session device-resident.
+        HpShark::OrbitArithmetic::CheckCuda(cudaMemcpy(&combo.OutputIterCount,
+                                                       &deviceResults->OutputIterCount,
+                                                       sizeof(combo.OutputIterCount),
+                                                       cudaMemcpyDeviceToHost),
+                                            "cudaMemcpy(transform capture length)");
+        const auto written = combo.OutputIterCount;
+        if (written > numIters)
+            throw FractalShark::FractalSharkSeriousException("Invalid transform capture count");
+        if (written)
+            HpShark::OrbitArithmetic::CheckCuda(cudaMemcpy(capture->Data,
+                                                           combo.DeviceCapture.Data,
+                                                           capture->Bytes(written),
+                                                           cudaMemcpyDeviceToHost),
+                                                "cudaMemcpy(transform capture)");
+        if (written < numIters) {
+            // A range stop already includes the failed probe. Only an
+            // unsupported alignment needs an extra marker for ST replay.
+            HpShark::OrbitArithmetic::CheckCuda(cudaMemcpy(&combo.PeriodicityStatus,
+                                                           &deviceResults->PeriodicityStatus,
+                                                           sizeof(combo.PeriodicityStatus),
+                                                           cudaMemcpyDeviceToHost),
+                                                "cudaMemcpy(transform capture stop)");
+            if (combo.PeriodicityStatus == PeriodicityResult::Unknown) {
+                std::fill_n(capture->Row(written), 2 * (capture->Words + 1), 0u);
+                ++combo.OutputIterCount;
+            }
+        }
+        if (!combo.OutputIterCount)
+            throw FractalShark::FractalSharkSeriousException("Transform capture made no progress");
+        return;
+    }
 
     {
         cudaError_t res = cudaMemcpy(&combo,
@@ -213,6 +272,8 @@ ShutdownHpSharkReferenceKernel(const HpShark::LaunchParams &launchParams,
                                HpSharkReferenceResults<SharkFloatParams> &combo,
                                DebugGpuCombo *debugCombo)
 {
+    HpShark::CudaDevicePtr<uint32_t> capture{combo.DeviceCapture.Data};
+    combo.DeviceCapture = {};
     if (debugCombo != nullptr) {
         if constexpr (HpShark::DebugChecksums) {
             constexpr size_t debugStateCount = static_cast<size_t>(DebugStatePurpose::NumPurposes);

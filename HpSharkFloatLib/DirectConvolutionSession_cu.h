@@ -7,13 +7,14 @@
 #include <chrono>
 
 namespace HpShark::DirectConvolution {
-template <class P>
+template <class P, bool capture>
 __global__ void Render(Endpoint<P> *state,
                        Workspace *work,
                        int active,
                        int count,
                        ConstantWindow real,
-                       ConstantWindow imag);
+                       ConstantWindow imag,
+                       CaptureWindow points);
 template <class P> __global__ void Newton(Endpoint<P> *state, Workspace *work, int active, int count);
 
 template <class P> struct Session<P>::Storage {
@@ -27,6 +28,9 @@ template <class P> struct Session<P>::Storage {
     Endpoint<P> State{};
     CudaDevicePtr<Endpoint<P>> Device;
     CudaDevicePtr<Workspace> Work;
+    CudaDevicePtr<uint32_t> Points;
+    uint32_t Words{};
+    bool Capturing{};
 
     Storage(const LaunchParams &launch, const Plan &plan)
         : Launch{launch}, Active{plan.Active}, Shared{plan.Shared},
@@ -35,12 +39,13 @@ template <class P> struct Session<P>::Storage {
           Work{HpShark::OrbitArithmetic::AllocateDevice<Workspace>(sizeof(Workspace),
                                                                    "cudaMalloc(column workspace)")}
     {
+        Capturing = plan.Capture;
     }
 };
 
-template <class P>
+template <class P, int lanes>
 typename Session<P>::Plan
-Session<P>::DeviceCapacity(uint32_t active, const void *kernel)
+CapacityForColumns(uint32_t active, const void *kernel)
 {
     static_assert(P::GlobalNumUint32 <= MaxActive);
     if (active <= P::GlobalNumUint32 / 2 || active > P::GlobalNumUint32)
@@ -60,12 +65,19 @@ Session<P>::DeviceCapacity(uint32_t active, const void *kernel)
     HpShark::OrbitArithmetic::CheckCuda(
         cudaDeviceGetAttribute(&sms, cudaDevAttrMultiProcessorCount, deviceId),
         "cudaDeviceGetAttribute(columns)");
-    const auto shared = SharedBytes(int(active));
+    const auto shared = SharedBytes(int(active), lanes / Warp);
     int occupancy{};
     HpShark::OrbitArithmetic::CheckCuda(
-        cudaOccupancyMaxActiveBlocksPerMultiprocessor(&occupancy, kernel, Threads, shared),
+        cudaOccupancyMaxActiveBlocksPerMultiprocessor(&occupancy, kernel, lanes, shared),
         "cudaOccupancyMaxActiveBlocksPerMultiprocessor(columns)");
     return {int(active), sms * occupancy, shared, kernel};
+}
+
+template <class P>
+typename Session<P>::Plan
+Session<P>::DeviceCapacity(uint32_t active, const void *kernel)
+{
+    return CapacityForColumns<P, Threads>(active, kernel);
 }
 
 template <class P>
@@ -84,7 +96,7 @@ Session<P>::Select(uint32_t active, uint64_t remaining, OrbitTables tables, Orbi
     if constexpr (P::EnableNewtonRaphson)
         plan = DeviceCapacity(active, reinterpret_cast<const void *>(Newton<P>));
     else
-        plan = DeviceCapacity(active, reinterpret_cast<const void *>(Render<P>));
+        plan = DeviceCapacity(active, reinterpret_cast<const void *>(Render<P, false>));
     plan.Blocks = ResidentBlocks(plan.Active, consumer, plan.Blocks);
     if (plan.Blocks)
         return plan;
@@ -92,6 +104,50 @@ Session<P>::Select(uint32_t active, uint64_t remaining, OrbitTables tables, Orbi
         throw FractalShark::FractalSharkSeriousException(
             "Insufficient cooperative capacity for GPU Direct Convolution");
     return {};
+}
+
+template <class P>
+typename Session<P>::Plan
+Session<P>::SelectCapture(uint32_t active)
+{
+    // The captured integers do not depend on the renderer's publication
+    // type. Instantiate just one family, even for float and double-float.
+    if constexpr (!P::EnableNewtonRaphson && std::is_same_v<typename P::SubType, double>) {
+        auto plan = CapacityForColumns<P, CaptureThreads>(
+            active, reinterpret_cast<const void *>(Render<P, true>));
+        constexpr int warps = CaptureThreads / Warp;
+        plan.Blocks = std::min(plan.Blocks, (ColumnCount(plan.Active) + warps - 1) / warps);
+        if (plan.Blocks < 2)
+            return {};
+        plan.Capture = true;
+        return plan;
+    }
+    return {};
+}
+
+template <class P>
+size_t
+Session<P>::Capture(uint64_t count, CaptureWindow *output)
+{
+    auto &s = *m_Storage;
+    if (!s.Capturing || !output || !output->Data || !output->Words ||
+        output->Words > static_cast<uint32_t>(s.Active))
+        throw FractalShark::FractalSharkSeriousException("Invalid column capture buffer");
+    if (!s.Points) {
+        s.Points = HpShark::OrbitArithmetic::AllocateDevice<uint32_t>(
+            output->Bytes(HpSharkReferenceResults<P>::MaxOutputIters), "cudaMalloc(column capture)");
+        s.Words = output->Words;
+    } else if (s.Words != output->Words) {
+        throw FractalShark::FractalSharkSeriousException("Column capture width changed in session");
+    }
+    Advance(count);
+    const size_t written = s.State.OutputIterCount;
+    if (!written || written > count)
+        throw FractalShark::FractalSharkSeriousException("Invalid column capture length");
+    HpShark::OrbitArithmetic::CheckCuda(
+        cudaMemcpy(output->Data, s.Points.get(), output->Bytes(written), cudaMemcpyDeviceToHost),
+        "cudaMemcpy(column capture)");
+    return written;
 }
 
 template <class P>
@@ -150,13 +206,15 @@ Session<P>::Advance(uint64_t count)
     auto *work = s.Work.get();
     // The CUDA runtime consumes the parameter count of the selected entry
     // point. Both Newton kernels use only the common four-argument prefix.
-    void *args[]{&device, &work, &s.Active, &steps, &s.Real, &s.Imag};
+    CaptureWindow points{s.Points.get(), s.Words};
+    void *args[]{&device, &work, &s.Active, &steps, &s.Real, &s.Imag, &points};
     auto *observer = s.Launch.Measurements;
     std::chrono::steady_clock::time_point begin;
     if (observer)
         begin = std::chrono::steady_clock::now();
     HpShark::OrbitArithmetic::CheckCuda(
-        cudaLaunchCooperativeKernel(s.Kernel, s.Blocks, Threads, args, s.Shared, nullptr),
+        cudaLaunchCooperativeKernel(
+            s.Kernel, s.Blocks, s.Capturing ? CaptureThreads : Threads, args, s.Shared, nullptr),
         "cudaLaunchCooperativeKernel(columns)");
     // The blocking endpoint copy below also waits for the kernel. Only an
     // instrumented solve needs an explicit boundary to time the two separately.
@@ -169,9 +227,19 @@ Session<P>::Advance(uint64_t count)
         ++observer->Chunks;
         begin = finished;
     }
-    HpShark::OrbitArithmetic::CheckCuda(
-        cudaMemcpy(&s.State, device, sizeof(s.State), cudaMemcpyDeviceToHost),
-        "cudaMemcpy(column endpoint)");
+    if (points.Data) {
+        // A capture session resumes from the device state. Only the
+        // credited length is needed to download the projected batch.
+        HpShark::OrbitArithmetic::CheckCuda(cudaMemcpy(&s.State.OutputIterCount,
+                                                       &device->OutputIterCount,
+                                                       sizeof(s.State.OutputIterCount),
+                                                       cudaMemcpyDeviceToHost),
+                                            "cudaMemcpy(column capture length)");
+    } else {
+        HpShark::OrbitArithmetic::CheckCuda(
+            cudaMemcpy(&s.State, device, sizeof(s.State), cudaMemcpyDeviceToHost),
+            "cudaMemcpy(column endpoint)");
+    }
     if (observer)
         observer->ProgressNs += std::chrono::duration_cast<std::chrono::nanoseconds>(
                                     std::chrono::steady_clock::now() - begin)

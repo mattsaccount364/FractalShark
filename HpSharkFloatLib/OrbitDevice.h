@@ -1,6 +1,8 @@
 #pragma once
 
 #include "Exceptions.h"
+#include "Logging.h"
+
 #include <cuda_runtime.h>
 #include <memory>
 #include <sstream>
@@ -10,12 +12,23 @@
 namespace HpShark {
 
 struct CudaDeviceDeleter {
+    // cudaFree can surface earlier asynchronous failures. Destructors
+    // must report them without interrupting release of the other buffers.
+    static void
+    Release(void *pointer, const char *operation) noexcept
+    {
+        if (pointer) {
+            const auto result = cudaFree(pointer);
+            if (result != cudaSuccess)
+                LogCudaError(operation, static_cast<uint32_t>(result), __FILE__, __LINE__);
+        }
+    }
+
     template <typename T>
     void
     operator()(T *pointer) const noexcept
     {
-        if (pointer != nullptr)
-            cudaFree(pointer);
+        Release(pointer, "cudaFree(orbit device buffer)");
     }
 };
 

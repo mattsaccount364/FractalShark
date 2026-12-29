@@ -292,17 +292,30 @@ ReturnMapDetails(const RefOrbitReturnMapStats &stats)
             << "-" << stats.MaximumBits << " bits, capture " << stats.MinimumCaptureBits << "-"
             << stats.MaximumCaptureBits << " bits, " << stats.CpuSteps << " CPU / " << stats.DirectSteps
             << " Direct / " << stats.TransformSteps << " NTT, " << stats.BackendChanges << " switches, "
-            << stats.Levels << " map levels, " << stats.CheckpointRestores << " restores, ";
+            << stats.Levels << " polynomial levels (" << stats.ShorterFits << " shorter fits), "
+            << stats.CheckpointRestores << " restores, ";
     else if (stats.FractionBits)
         out << "fit " << stats.FractionBits << " bits, ";
     if (stats.Block) {
         out << "block size " << stats.Block;
         if (stats.Levels)
             out << ", " << stats.Terms << " terms at up to " << stats.FitBits << " bits";
-    } else
-        out << "no reusable block";
-    out << ", " << stats.Direct << " direct, " << stats.Repeated + stats.Endpoints << " reused, "
+    } else if (stats.InterpolationBlocks)
+        out << stats.InterpolationBlocks << " interpolated jumps, longest " << stats.LongestJump;
+    else
+        out << (stats.PrefixSamples ? "no polynomial block" : "no reusable block");
+    out << ", " << stats.Direct << " ordinary steps";
+    if (stats.PrefixSamples)
+        out << " (" << stats.PrefixSamples << " projections reused in " << stats.PrefixRuns << " runs, "
+            << stats.PrefixFast << " fast checks, longest " << stats.LongestPrefix << " after Z"
+            << stats.LongestPrefixStart << ")";
+    out << ", " << stats.Repeated << " block interiors, " << stats.Endpoints << " endpoints, "
         << stats.Tail << " tail, " << stats.Replayed << " replayed";
+    if (stats.Adaptive)
+        out << ", " << stats.GpuSamples << " GPU samples including lookahead, " << stats.SparseAnchors
+            << " wide anchors (" << stats.SparseBytes << " bytes), " << stats.InterpolationRows
+            << " interpolated interiors, " << stats.InterpolationRejected << "/"
+            << stats.InterpolationAttempts << " trials rejected";
     if (std::string_view{stats.Reason} != "none" &&
         std::string_view{stats.Reason} != "no eligible return")
         out << ", " << stats.Reason;
@@ -316,7 +329,9 @@ ReportReturnMap(const RefOrbitReturnMapStats &stats)
     Log::LogLine(__FILE__, __LINE__)
         << (stats.Adaptive ? "Adaptive" : "Certified") << " return map p=" << stats.Block
         << " direct=" << stats.Direct << " repeated=" << stats.Repeated
-        << " endpoints=" << stats.Endpoints
+        << " endpoints=" << stats.Endpoints << " prefix_samples=" << stats.PrefixSamples
+        << " prefix_fast=" << stats.PrefixFast << " prefix_runs=" << stats.PrefixRuns
+        << " longest_prefix=" << stats.LongestPrefix << " after=" << stats.LongestPrefixStart
         << " prefix=" << (stats.GpuSamples ? (stats.Transform ? "NTT" : "Direct") : "MPIR")
         << " gpu_samples=" << stats.GpuSamples << " tail=" << stats.Tail << " rebases=" << stats.Rebases
         << " retries=" << stats.Retries << " replayed=" << stats.Replayed
@@ -327,9 +342,15 @@ ReportReturnMap(const RefOrbitReturnMapStats &stats)
         << " ntt=" << stats.TransformSteps << " drops=" << stats.PrecisionDrops
         << " rises=" << stats.PrecisionRises << " switches=" << stats.BackendChanges
         << " restores=" << stats.CheckpointRestores << " levels=" << stats.Levels
-        << " fit_bits=" << stats.FitBits << " terms=" << stats.Terms
-        << " scratch_bytes=" << stats.ScratchBytes << " parallel=" << stats.Parallel
-        << " status=" << stats.Reason;
+        << " shorter_fits=" << stats.ShorterFits << " fit_bits=" << stats.FitBits
+        << " terms=" << stats.Terms << " scratch_bytes=" << stats.ScratchBytes
+        << " anchors=" << stats.SparseAnchors << " anchor_bytes=" << stats.SparseBytes
+        << " trials=" << stats.InterpolationAttempts << " rejected=" << stats.InterpolationRejected
+        << " jumps=" << stats.InterpolationBlocks << " skipped=" << stats.InterpolationRows
+        << " longest_jump=" << stats.LongestJump << " parallel=" << stats.Parallel << " status="
+        << (stats.PrefixSamples && std::string_view{stats.Reason} == "no eligible return"
+                ? "projection reuse only"
+                : stats.Reason);
 }
 
 // Local to one generation, including a failed reuse attempt. Only the

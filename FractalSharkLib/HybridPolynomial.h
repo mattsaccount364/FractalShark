@@ -11,6 +11,7 @@ namespace FractalShark::ReturnMap {
 // Bits[k] counts significant bits, not an absolute fixed-point position.
 struct FitPlan {
     static constexpr size_t MaxTerms = 4;
+    size_t Length{};
     size_t Terms{};
     bool FullWidth{};
     std::array<uint32_t, MaxTerms> Bits{};
@@ -25,6 +26,23 @@ struct FitPlan {
 class PrecisionHints {
 public:
     explicit PrecisionHints(uint32_t full) : m_Full(full) {}
+
+    RefOrbitErrorBound
+    Gain() const
+    {
+        return m_Gain;
+    }
+
+    // Proposal only. The interpolation proof independently scans the
+    // projected prefix and can reject even a new record return.
+    std::optional<int64_t>
+    RecordScale(RefOrbitErrorBound z) const
+    {
+        if (!m_Usable || !RefOrbitErrorBound::Less(z, m_Best) || m_Nonlinear.IsZero() ||
+            !m_Nonlinear.IsFinite())
+            return std::nullopt;
+        return m_Nonlinear.BinaryExponent() + 1;
+    }
 
     void
     Observe(RefOrbitErrorBound z)
@@ -60,30 +78,81 @@ public:
         return !gain.IsFinite() || m_Full - gain.BinaryExponent() > active + Allowance(index);
     }
 
+    // An origin return at i need not follow the prefix for all i steps.
+    // Retain the nonlinearity *before* each smaller record return q. A
+    // jump from i uses that prefix's response but the current input and
+    // gain. This also permits a non-record return, or one past limit/2.
+    template <bool Adaptive>
     std::optional<FitPlan>
-    Candidate(uint64_t index, RefOrbitErrorBound z)
+    Candidate(size_t index, uint64_t remaining, RefOrbitErrorBound z, bool wideHistory)
     {
-        if (index < MinimumBlock || !m_Usable || !RefOrbitErrorBound::Less(z, m_Best) || z.IsZero() ||
+        if (index < MinimumBlock || remaining < MinimumBlock || !m_Usable || z.IsZero() ||
+            !RefOrbitErrorBound::Less(z, RefOrbitErrorBound::PowerOfTwo(-MinimumDepth)) ||
             m_Nonlinear.IsZero() || !m_Nonlinear.IsFinite())
             return std::nullopt;
-        m_Best = z;
+        const bool record = RefOrbitErrorBound::Less(z, m_Best);
+        const auto logL = m_Nonlinear.BinaryExponent() + 1;
+        const auto level = std::bit_width(index) - 1;
+        if (record) {
+            m_Best = z;
+            if constexpr (Adaptive) {
+                if (!m_Prefixes[level].Tried)
+                    m_Prefixes[level] = {index, logL, false};
+            }
+        }
+
         const auto gain = Sum(RefOrbitErrorBound::PowerOfTwo(0), Product(Twice(z), m_Gain));
         if (!gain.IsFinite())
             return std::nullopt;
         const auto exponent = z.BinaryExponent();
-        const auto logL = m_Nonlinear.BinaryExponent() + 1;
-        const auto contraction = -(logL + 2 * (exponent + 1));
-        if (contraction <= 0)
-            return std::nullopt;
-
         // Perturbations start at u², so only P+2 log2 |u|-log2 G
         // relative bits are needed to aim at the original absolute scale.
-        // Do not send a GPU-sized polynomial to the single CPU thread.
+        // Wide returns keep the recurrence and can reuse projections.
         const auto leading =
             Budget(m_Full + 2 * (exponent + 1) - gain.BinaryExponent() + Allowance(index));
         if (leading >= FitCeiling)
             return std::nullopt;
+        if (record && index <= remaining && logL + 2 * (exponent + 1) < 0) {
+            if constexpr (Adaptive)
+                m_Prefixes[level].Tried = true;
+            return Plan(index, logL, exponent, leading);
+        }
+
+        if constexpr (Adaptive) {
+            // A speculative partial fit must not materialize a long
+            // high-precision history just to train a short prefix. Try
+            // at most one shortened fit per scale, longest viable first.
+            if (!wideHistory)
+                return std::nullopt;
+            for (auto n = level + 1; n > 0; --n) {
+                auto &prefix = m_Prefixes[n - 1];
+                if (!prefix.Length || prefix.Tried || prefix.Length >= index ||
+                    prefix.Length > remaining)
+                    continue;
+                const auto contraction = -(prefix.LogL + 2 * (exponent + 1));
+                if (contraction <= 0 ||
+                    (leading + contraction - 1) / contraction > int64_t(FitPlan::MaxTerms))
+                    continue;
+                prefix.Tried = true;
+                return Plan(prefix.Length, prefix.LogL, exponent, leading);
+            }
+        }
+        return std::nullopt;
+    }
+
+private:
+    struct Prefix {
+        size_t Length{};
+        int64_t LogL{};
+        bool Tried{};
+    };
+
+    FitPlan
+    Plan(size_t length, int64_t logL, int64_t exponent, uint32_t leading) const
+    {
+        const auto contraction = -(logL + 2 * (exponent + 1));
         FitPlan plan;
+        plan.Length = length;
         const auto terms = static_cast<size_t>((leading + contraction - 1) / contraction);
         // If even degree eight may not cover the entire future trajectory,
         // use the cheaper quartic for now. An actual failed tail probe
@@ -101,7 +170,6 @@ public:
         return plan;
     }
 
-private:
     static int64_t
     Allowance(uint64_t index)
     {
@@ -118,6 +186,10 @@ private:
             static_cast<uint32_t>(m_Full),
             WholeLimbs(static_cast<uint32_t>(std::clamp<int64_t>(proposed, sampleBits, m_Full))));
     }
+    // One slot per binary length scale bounds the sum of speculative
+    // shortened training lengths by a geometric series, even on a long
+    // orbit with a near return at almost every sample.
+    std::array<Prefix, std::numeric_limits<size_t>::digits> m_Prefixes{};
     int64_t m_Full;
     bool m_Usable{true};
     RefOrbitErrorBound m_Gain = RefOrbitErrorBound::PowerOfTwo(0);
@@ -139,8 +211,8 @@ public:
         RefOrbitErrorBound Error;
     };
 
-    LinearSeries(const TemplateHistory &history, uint32_t width, uint32_t capacity)
-        : m_History(history), m_A(width), m_H(capacity), m_TwoH(width), m_Math(width)
+    LinearSeries(const TemplateHistory &history, size_t length, uint32_t width, uint32_t capacity)
+        : m_History(history), m_Length(length), m_A(width), m_H(capacity), m_TwoH(width), m_Math(width)
     {
         mpf_set_ui(m_A.X, 1);
         for (auto &entry : m_Tiles)
@@ -166,7 +238,7 @@ private:
     void
     Prepare(size_t first)
     {
-        const auto end = std::min(first + TileSize, m_History.Size() - 1);
+        const auto end = std::min(first + TileSize, m_Length - 1);
         if (first >= end)
             return;
         m_Batch.emplace(
@@ -187,6 +259,7 @@ private:
     }
 
     const TemplateHistory &m_History;
+    const size_t m_Length;
     Pair m_A, m_H, m_TwoH;
     Arithmetic m_Math;
     std::array<std::optional<Entry>, 2 * TileSize> m_Tiles;

@@ -3,6 +3,7 @@
 
 #include "AbortMonitor.h"
 #include "ConsoleLog.h"
+#include "HybridInterpolation.h"
 #include "HybridTrajectory.h"
 #include "OrbitStorageWords.h"
 
@@ -35,8 +36,13 @@ public:
           m_NextDelta(WorkBits())
     {
         m_Stats.Adaptive = Adaptive;
-        if (DeferTraining())
+        if (DeferTraining()) {
             m_Probe.emplace();
+            // At least a prefix, a second traversal and a target are
+            // needed. The ordinary CPU polynomial remains first choice.
+            if (limit >= 3 * SparseReturns::MinimumLength)
+                m_Sparse.emplace(m_Full, gpu.StorageLimbs * GpuLimbBits, format, m_Stats);
+        }
         if (!Trajectory<Adaptive>::Supported(cx, cy, gpu)) {
             m_Stats.Reason = "capture unavailable or unsupported seed";
             m_Stats.FailureIndex = 1;
@@ -48,7 +54,9 @@ public:
     {
         m_Trajectory.Drain();
         auto stats = m_Stats;
-        stats.ScratchBytes = m_History.Bytes() + (m_Probe ? m_Probe->Bytes() : 0);
+        if (m_Sparse)
+            stats.SparseBytes = m_Sparse->Bytes();
+        stats.ScratchBytes = m_History.Bytes() + (m_Probe ? m_Probe->Bytes() : 0) + stats.SparseBytes;
         return stats;
     }
 
@@ -67,8 +75,39 @@ public:
             if (!Train(plan) && m_Cancelled)
                 return CancelledSample();
         }
+        if constexpr (Adaptive) {
+            if (m_MaybeJump) {
+                m_MaybeJump = false;
+                m_JumpLength = m_Sparse->Prepare(
+                    index - 1, m_Limit - index + 1, *m_Probe, m_Hints.Gain(), m_Cancelled);
+                if (m_Cancelled)
+                    return CancelledSample();
+                if (m_JumpLength) {
+                    // Only now discard the old cursor. A rejected trial
+                    // has not even waited for the speculative GPU batch.
+                    m_Trajectory.Stop();
+                    m_NoMoreFits = true;
+                    m_ResumeJump = false;
+                    m_JumpOffset = 0;
+                    m_Stats.Reason = "none";
+                }
+            }
+            if (m_JumpLength)
+                return EmitJump(index);
+            if (m_ResumeJump) {
+                // Chains of shorter maps need no intermediate GPU seed.
+                // Resume exactly once when the current chain ends.
+                m_ResumeJump = false;
+                if (!m_Trajectory.Resume(index - 1,
+                                         m_Sparse->Endpoint(),
+                                         m_Sparse->EndpointError(),
+                                         m_Hints.NextBits(index - 1)))
+                    return Reject(index, "cannot resume interpolated endpoint");
+            }
+        }
         if (m_Phase == Phase::Blocks) {
-            if (m_Offset != 0 || PrepareBlock(m_Limit - index + 1))
+            if (m_Offset != 0 || std::exchange(m_PreparedEndpoint, false) ||
+                PrepareBlock(m_Limit - index + 1))
                 return EmitBlock();
 
             // If the next ordinary step still needs GPU precision, avoid a
@@ -234,39 +273,105 @@ private:
         return Inside(Sum(center.Norm(), radius)) && CheckProjections(center, radius, radius);
     }
 
-    // Probing needs only the already issued sample bits. After promotion
-    // there is one wide history row per logical index, including repeats,
-    // so a later map can use earlier levels without recursive lookup.
+    // Keep the prediction one observation behind the current sample.
+    // The first nonlinear term of the new return belongs to the *next*
+    // prefix, even when this word came from a shorter repeated run.
     void
+    Consider(uint64_t index, RefOrbitErrorBound z)
+    {
+        if (!m_NoMoreFits)
+            m_Pending = m_Hints.Candidate<Adaptive>(index, m_Limit - index, z, !m_Probe);
+        m_Hints.Observe(z);
+    }
+
+    // After promotion there is a wide row at every logical index. Before
+    // promotion only the projected words are needed, even for a nested run.
+    std::optional<size_t>
     Record(uint64_t index, const Pair &point, RefOrbitErrorBound radius)
     {
         const auto norm = point.Norm();
         const auto z = Sum(norm, radius);
+        std::optional<size_t> source;
         if constexpr (Adaptive) {
-            if (m_NoMoreFits) {
-                m_Hints.Observe(z);
-                return;
-            }
             if (m_Probe)
-                m_Probe->Append(Words(point.X, point.Y).Published);
-            else
+                source = m_Probe->Append(Words(point.X, point.Y).Published, z, m_Stats);
+            else if (!m_NoMoreFits)
                 m_History.Append(point, radius, norm);
         } else {
             m_History.Append(point, radius, norm);
         }
-        // Training revisits the entire prefix. If even the requested
-        // limit cannot reach another endpoint, finish the current stage.
-        // A map already trained can still serve any final partial block.
-        if (index <= m_Limit - index)
-            m_Pending = m_Hints.Candidate(index, z);
+        Consider(index, z);
+        return source;
+    }
+
+    Reference::Sample
+    EmitJump(uint64_t index)
+    {
+        if (++m_JumpOffset < m_JumpLength) {
+            const auto offset = m_JumpOffset - 1;
+            const auto word = m_Probe->Get(offset);
+            const auto z = m_Sparse->InteriorUpper(word);
+            m_Probe->AppendJump(word, z, m_Stats);
+            m_Hints.Observe(z);
+            ++m_Stats.Repeated;
+            ++m_Stats.InterpolationRows;
+            return {Reference::Source::Repeat, offset, nullptr, nullptr};
+        }
+        const auto &point = m_Sparse->Endpoint();
+        const auto error = m_Sparse->EndpointError();
+        const auto z = Sum(point.Norm(), error);
+        m_Probe->AppendJump(Words(point.X, point.Y).Published, z, m_Stats);
         m_Hints.Observe(z);
+        ++m_Stats.Endpoints;
+        ++m_Stats.InterpolationBlocks;
+        m_Stats.LongestJump = std::max<uint64_t>(m_Stats.LongestJump, m_JumpLength);
+        m_JumpLength = 0;
+        m_Sparse->Record(index, point, error, std::nullopt);
+        m_ResumeJump = m_MaybeJump = true;
+        return {Reference::Source::Endpoint, 0, point.X, point.Y};
+    }
+
+    void
+    CaptureAnchor(uint64_t index, RefOrbitErrorBound z)
+    {
+        if constexpr (Adaptive) {
+            if (!m_Sparse || index < SparseReturns::MinimumLength ||
+                !RefOrbitErrorBound::Less(z, RefOrbitErrorBound::PowerOfTwo(-MinimumDepth)))
+                return;
+            auto &point = m_Sparse->Anchor();
+            RefOrbitErrorBound radius;
+            if (m_Trajectory.ReadAnchor(index, point, radius)) {
+                m_Sparse->Record(
+                    index, point, radius, m_NoMoreFits ? std::nullopt : m_Hints.RecordScale(z));
+                m_MaybeJump = true;
+            }
+        }
     }
 
     Reference::Sample
     Ordinary(uint64_t index)
     {
-        if (!m_Trajectory.Prepare(index, m_Hints.NextBits(index - 1), m_H))
+        if (!m_Trajectory.Prepare(
+                index, m_Hints.NextBits(index - 1), m_Probe ? &*m_Probe : nullptr, m_H))
             return Reject(index, "recurrence stage unavailable");
+
+        if constexpr (Adaptive) {
+            if (m_Probe && m_Probe->Active()) {
+                const auto expected = m_Probe->Expected();
+                RefOrbitErrorBound z;
+                if (m_Trajectory.Match(index, m_Format, expected, z)) {
+                    CaptureAnchor(index, z);
+                    m_Trajectory.Accept(index, z, m_Hints);
+                    ++m_Stats.Direct;
+                    ++m_Stats.PrefixFast;
+                    // 5/8 ULP leaves more than half a bit of headroom.
+                    m_Stats.MinimumHeadroom = std::min(m_Stats.MinimumHeadroom, 0.5);
+                    const auto source = m_Probe->Append(expected, z, m_Stats);
+                    Consider(index, z);
+                    return {Reference::Source::Repeat, *source, nullptr, nullptr};
+                }
+            }
+        }
 
         RefOrbitErrorBound xError, yError, radius;
         for (;;) {
@@ -274,6 +379,11 @@ private:
                 return Reject(index, "invalid recurrence capture");
             const auto z = Sum(m_H.Norm(), radius);
             if (Inside(z) && CheckProjections(m_H, xError, yError)) {
+                if constexpr (Adaptive) {
+                    if (m_Sparse && !m_NoMoreFits)
+                        m_Sparse->CheckMargin(index, m_H, xError, yError, Words(m_H.X, m_H.Y).Published);
+                    CaptureAnchor(index, z);
+                }
                 m_Trajectory.Accept(index, z, m_Hints);
                 break;
             }
@@ -289,7 +399,8 @@ private:
             ClearProbe();
         }
         ++m_Stats.Direct;
-        Record(index, m_H, radius);
+        if (const auto source = Record(index, m_H, radius))
+            return {Reference::Source::Repeat, *source, nullptr, nullptr};
         return {Reference::Source::Record, static_cast<size_t>(index - 1), m_H.X, m_H.Y};
     }
 
@@ -310,7 +421,7 @@ private:
         const PrecisionHints full(m_Full);
         const auto fill = [&] {
             for (size_t j = 0; j < p; ++j) {
-                if (StopRequested(j) || !scan.Prepare(j + 1, m_Full, m_H))
+                if (StopRequested(j) || !scan.Prepare(j + 1, m_Full, nullptr, m_H))
                     return false;
                 RefOrbitErrorBound x, y, radius;
                 if (!scan.Read(j + 1, m_H, x, y, radius))
@@ -325,6 +436,11 @@ private:
         };
         const bool trained = fill();
         scan.Drain();
+        if (m_Sparse) {
+            m_Stats.SparseBytes = m_Sparse->Bytes();
+            m_Sparse.reset();
+            m_MaybeJump = false;
+        }
         m_Probe.reset();
         // Every larger prefix contains this same discrepancy. A failed
         // promotion leaves the original recurrence intact. Never try to
@@ -349,13 +465,14 @@ private:
                 return false;
             }
         }
-        const auto p = m_History.Size();
+        const auto start = m_History.Size();
+        const auto p = plan.Length;
         auto map = std::make_unique<ReturnPolynomial>(plan, m_Noise);
         const auto saved = m_Stats;
         std::unique_ptr<LinearSeries> series;
         if (plan.Terms > 1 && p >= BatchSize && plan.Bits.front() >= FitCeiling / 4) {
-            series =
-                std::make_unique<LinearSeries>(m_History, plan.Bits.front() + GMP_NUMB_BITS, WorkBits());
+            series = std::make_unique<LinearSeries>(
+                m_History, p, plan.Bits.front() + GMP_NUMB_BITS, WorkBits());
             m_Stats.Parallel = true;
         }
         for (size_t j = 0; j + 1 < p; ++j) {
@@ -374,9 +491,32 @@ private:
             }
             m_History.SetVariation(j, variation);
         }
-        m_BaseError = m_History.Load(p - 1, m_Base);
-        m_Return.Set(m_Base);
-        m_ReturnError = m_BaseError;
+        // For a shorter map, H_p is the constant term, but the incoming
+        // state is H_start. Verify the *first* endpoint while the old
+        // recurrence or tail is still intact. A rejected trial changes
+        // neither its cursor nor its retry seed.
+        if (p < start) {
+            Pair base(WorkBits()), endpoint(WorkBits());
+            const auto baseError = m_History.Load(p - 1, base);
+            const auto seedError = m_History.Load(start - 1, m_H);
+            RefOrbitErrorBound radius;
+            if (!map->Step(base, baseError, m_H, seedError, endpoint, radius) ||
+                !Accept(endpoint, radius)) {
+                m_Stats = saved;
+                return false;
+            }
+            m_Base.Set(base);
+            m_BaseError = baseError;
+            m_Return.Set(endpoint);
+            m_ReturnError = radius;
+            m_PreparedEndpoint = true;
+            ++m_Stats.ShorterFits;
+        } else {
+            m_BaseError = m_History.Load(p - 1, m_Base);
+            m_Return.Set(m_Base);
+            m_ReturnError = m_BaseError;
+        }
+        m_LevelStart = start;
         m_Map = std::move(map);
         m_Trajectory.Stop();
         m_Stats.Block = p;
@@ -389,7 +529,7 @@ private:
         // logging the much more frequent individual recurrence steps.
         auto log = Log::LogLine(__FILE__, __LINE__);
         log << (Adaptive ? "Adaptive" : "Certified") << " return map level=" << m_Stats.Levels
-            << " block=" << p << " log2_domain=" << plan.Domain.BinaryExponent()
+            << " block=" << p << " start=" << start << " log2_domain=" << plan.Domain.BinaryExponent()
             << " coefficient_bits=" << plan.Bits.front();
         for (size_t k = 1; k < plan.Terms; ++k)
             log << "," << plan.Bits[k];
@@ -471,8 +611,9 @@ private:
             if (!map.Advance(m_H, epsilon, nullptr))
                 return false;
         }
-        m_Return.Set(m_Base);
-        m_ReturnError = m_BaseError;
+        // The retry starts at the same input as the original fit. For
+        // a shortened prefix this is a different row from the map base.
+        m_ReturnError = m_History.Load(m_LevelStart - 1, m_Return);
         for (uint64_t k = 0; k < m_LevelEndpoints; ++k) {
             RefOrbitErrorBound radius;
             if (StopRequested(k) ||
@@ -572,14 +713,18 @@ private:
     RefOrbitGpuPlan m_Gpu;
     bool m_NoMoreFits{};
     Trajectory<Adaptive> m_Trajectory;
-    std::optional<ScratchRows<OrbitStorage::Blocks::Sample>> m_Probe;
+    std::optional<ProjectionPrefix> m_Probe;
+    std::optional<SparseReturns> m_Sparse;
+    size_t m_JumpLength{}, m_JumpOffset{};
+    bool m_MaybeJump{}, m_ResumeJump{};
     TemplateHistory m_History;
     Arithmetic m_Math;
     Pair m_H, m_Base, m_Return, m_Output, m_TwoH, m_Temp, m_Delta, m_NextDelta;
     RefOrbitErrorBound m_BaseError, m_ReturnError, m_DeltaError, m_StateNorm, m_OutputRadius;
     std::unique_ptr<ReturnPolynomial> m_Map;
     std::optional<FitPlan> m_Pending;
-    size_t m_Offset{};
+    size_t m_Offset{}, m_LevelStart{};
+    bool m_PreparedEndpoint{};
     uint64_t m_LevelTail{}, m_LevelEndpoints{};
     Phase m_Phase{Phase::Ordinary};
     bool m_Cancelled{}, m_RetriedTail{};

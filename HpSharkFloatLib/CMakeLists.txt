@@ -49,6 +49,7 @@ target_sources(HpSharkFloatLib PRIVATE
     MpirComplex.cpp
     MpirOrbitEval.cpp
     NewtonProgress.h
+    AdaptiveNewton.h
     PointZoomBBConverter.cpp
     PrecisionCalculator.cpp
     AbortMonitor.cpp

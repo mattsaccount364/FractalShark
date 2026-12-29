@@ -43,6 +43,8 @@ target_sources(FractalSharkTest PRIVATE
     MenuStateTest.cpp
     TestMpirOrbitEval.cpp
     TestRefOrbitKaratsuba.cpp
+    ReturnMapFixture.h
+    TestAdaptiveNewton.cpp
     TestCertifiedReturnMap.cpp
     TestPointZoomBBConverter.cpp
     TestPrecisionCalculator.cpp

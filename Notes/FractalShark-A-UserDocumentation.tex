@@ -117,7 +117,7 @@ coordinates. See \cref{subsec:reference-orbit-display} for the ordering of
 queued changes.
 
 \paragraph{Watching a reference build.}
-During an interactive render, CPU ST, MT3, MT9, both return-map
+During an interactive render, CPU ST, MT3, MT9, all three return-map
 generators, GPU Direct Convolution and GPU NTT can show the same
 density automatically. After half a
 second, the next eligible update fills the window at native resolution
@@ -232,11 +232,12 @@ A red star identifies a separate calculation such as a high-resolution export.
           all found-feature lines and circles and redraws the window.
           Press \code{Ctrl+Alt} to stop a search or refinement. A
           canceled scan retains the previous features.
-          \item \emph{Resume NR Refinement} continues a compatible
-          partial orbit from its saved position. A completed checkpoint
-          receives a fresh check at the saved parameter using the selected mode.
-          A failed check leaves the current view in place. See
-          \cref{subsec:ff-checkpoint} for the resume conditions.
+        \item \emph{Resume NR Refinement} continues a compatible
+          partial orbit. Choose the adaptive mode to resume
+          \code{nr\_adaptive\_checkpoint.bin}. The other modes
+          read \code{nr\_checkpoint.txt}. A completed checkpoint
+          receives a fresh check at the saved coordinate. A failed
+          check leaves the view in place (\cref{subsec:ff-checkpoint}).
         \item \emph{NR Inner Loop} starts in \emph{Auto (CPU or GPU)}.
         The period, precision, and available hardware determine the backend.
         \emph{CPU ST} and \emph{CPU MT} select serial or multithreaded
@@ -246,16 +247,16 @@ A red star identifies a separate calculation such as a high-resolution export.
         bits including room in storage for four additional guard words.
         The outer correction remains on the host
         (\cref{subsec:ff-inner-gpu,subsec:gpu-product-routing}).
-        \emph{CPU Certified Return Map (Experimental)} is manual only.
-        It estimates Newton steps from close returns, even when the
-        return length does not divide the proposed period. A separate
-        check verifies the final location and least period. The solver
-        can also try direct CPU refinement from the original seed.
-        If the check fails on the final candidate, the view stays in
-        place. The search region can contain several centers. Render
-        Details shows the certified least period and absolute error
-        bound for the last successful check. See
-        \cref{sec:newton-return-maps}.
+        \emph{GPU + CPU Adaptive Return Map (Experimental)} is
+        a manual choice for refining a feature. It can skip repeated
+        stretches of the orbit during Newton and Halley corrections.
+        It also works with the CPU alone. A final ordinary pass
+        checks the stored coordinate and looks for shorter periods.
+        The check is numerical. Several centers may lie in the
+        search region. Render Details shows the actual CPU, Direct
+        and NTT work, accepted skips, training and retries.
+        A large skip count can still mean a costly search if many
+        fits are needed. See \cref{sec:newton-return-maps}.
     \end{itemize}
       With one feature, a line connects the search origin to the detected
       point. With several features, filled circles mark their positions.
@@ -659,15 +660,26 @@ A red star identifies a separate calculation such as a high-resolution export.
       (\cref{subsec:ref-orbit-certified-map}).
 
       \item \emph{GPU + CPU Certified Return Map (Experimental)}
-      starts on the GPU and can continue on the CPU. Try it on a
-      deep view with many close returns. A successful run preserves
-      ST + Periodicity samples. If the checks ultimately fail, the
-      program discards the attempt and starts over from zero. Native
-      references use ST + Periodicity for the restart. HDR references
-      use ordinary GPU Direct Convolution or NTT, with GPU rounding.
-      Render Details identifies the generator that finished and the
-      time spent on a discarded attempt. Select \code{HybridReturnMap}
-      manually (\cref{subsec:ref-orbit-hybrid,subsec:return-map-delivery}).
+      uses the GPU for wide arithmetic and the CPU to check the
+      words and fit return maps. Choose \code{HybridReturnMap}
+      when a successful hybrid run should give the same samples
+      and stopping decision as ST + Periodicity.
+
+      \item \emph{GPU + CPU Adaptive Return Map (Experimental)}
+      accepts less than one ULP of error per coordinate relative
+      to the finite ST value before conversion. It can skip long
+      blocks by interpolating between earlier returns. Choose
+      \code{AdaptiveReturnMap} to try it. The rounded sample also
+      drives stopping, so the period and pixels can differ.
+
+      Both hybrid choices are manual. A failed proposal usually
+      leaves the ordinary calculation running. If the program
+      cannot establish a required sample after local recovery, it
+      discards the attempt and starts at zero. Native references
+      restart with ST + Periodicity. HDR references restart on
+      ordinary GPU Direct Convolution or NTT, with GPU rounding.
+      Check Render Details for the generator that actually finished
+      (\cref{subsec:ref-orbit-hybrid,subsec:return-map-delivery}).
 
       \item \emph{GPU Direct Convolution} computes both parts of each
       product column in one warp, reusing the input words. It avoids
@@ -748,13 +760,16 @@ A red star identifies a separate calculation such as a high-resolution export.
   origin of the underlying iterations. During a live preview the report
   instead describes the in-progress orbit.
 
-  For completed return-map runs, the report shows the CPU fit width
-  or GPU capture method and width when applicable. Check the
-  \code{reused} count to see how many samples the block supplied,
-  including its endpoints. A nonzero block size alone does not mean
-  the program reused it. On a hybrid restart, the report gives the
-  first rejected sample, the reason and the discarded time
-  (\cref{subsec:return-map-delivery,subsec:return-map-example}).
+  For a hybrid run, check the arithmetic and capture widths
+  separately. The CPU checks the leading bits it captures while
+  the GPU can keep a much wider state. A \emph{projection reused}
+  still counts as an ordinary step. A successful jump replaces
+  wide arithmetic for its block interiors and endpoint. The
+  \emph{GPU samples including lookahead} count also covers work
+  discarded at a jump, recapture and local restores. A long
+  repeated prefix can therefore coexist with zero skipped steps.
+  A whole restart reports the rejected sample, reason and
+  discarded time (\cref{subsec:return-map-delivery,subsec:return-map-example}).
 
   \item \emph{Show Current Settings} describes the most recently applied
   configuration. The reference estimate assumes a fresh build. It
@@ -1496,9 +1511,10 @@ FractalSharkCli --builtin-view 0 --render-algorithm Gpu1x64Custom --formula juli
     Reference-orbit algorithm. Canonical selection strings are listed below;
     \cref{tab:reference-backends} explains their actual dispatch.
     \code{GPU} and \code{GPUDirect} require CUDA and an HDR perturbation
-    renderer. The manual \code{HybridReturnMap} choice can also use a
-    GPU prefix for native float and double references. With GPU bypass
-    enabled, it uses ST + Periodicity (\cref{subsec:return-map-delivery}).
+    renderer. Both manual hybrids, \code{HybridReturnMap} and
+    \code{AdaptiveReturnMap}, can also use the GPU for native
+    float and double references. With GPU bypass enabled they
+    use ST + Periodicity (\cref{subsec:return-map-delivery}).
     Fixed and dynamic MT9 are separate explicit selections. Auto uses
     dynamic MT9 when the CPU selection reaches the nine-thread band.
     \code{GPU} forces NTT. \code{GPUDirect} forces Direct Convolution.
@@ -1523,6 +1539,7 @@ CertifiedReturnMap
 GPU
 GPUDirect
 HybridReturnMap
+AdaptiveReturnMap
 \end{lstlisting}
 \end{minipage}
 \par

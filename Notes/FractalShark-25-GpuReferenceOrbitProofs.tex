@@ -811,6 +811,13 @@ errors or corrections are still required. The residual interface
 therefore permits the same pixel proof to consume these streams
 without presuming exact compression or an identical stopping index.
 
+For a hybrid reference, an ordinary GPU stretch can end at a
+transfer to the CPU. The next state can also come from a checked
+return map. The composition in \cref{subsec:proof-hybrid-pipeline}
+attaches the error of the published sample to the same consumer
+interface in either case. A discarded prefix on a GPU restart
+supplies no bounds to the replacement run.
+
 \subsection{Stopping and resuming the rounded computation}
 \label{subsec:proof-rounded-resume}
 

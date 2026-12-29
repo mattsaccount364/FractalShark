@@ -1,3 +1,4 @@
+#include "AdaptiveNewton.h"
 #include "KernelHpSharkNewton.h"
 #include "NewtonTransform_cu.h"
 
@@ -1041,12 +1042,13 @@ __maxnreg__(HpShark::RegisterLimit)
     HpShark::OrbitArithmetic::MattsCudaAssert(workspace->ValidPlanMask == fullPlanMask);
 }
 
-template <class SharkFloatParams>
+template <class SharkFloatParams, class... Windows>
 __global__ void
 __maxnreg__(HpShark::RegisterLimit)
     HpSharkNewtonGpuLoop(HpSharkNewtonResults<SharkFloatParams> *SharkRestrict combo,
                          uint64_t *SharkRestrict tempData,
-                         uint32_t sharedMemoryBytes)
+                         uint32_t sharedMemoryBytes,
+                         Windows... windows)
 {
     cooperative_groups::grid_group grid = cooperative_groups::this_grid();
     cooperative_groups::thread_block block = cooperative_groups::this_thread_block();
@@ -1113,6 +1115,10 @@ __maxnreg__(HpShark::RegisterLimit)
         grid.sync();
         if (leader)
             ++combo->OutputIterCount;
+        if constexpr (sizeof...(Windows) != 0) {
+            if ((HpShark::OrbitArithmetic::ObserveNewton(*combo, uint32_t(iteration), windows) || ...))
+                break;
+        }
     }
 
     StoreReferenceDebugValueBatch<SharkFloatParams>(debugStates,
@@ -1188,7 +1194,7 @@ ComputeHpSharkNewtonSetup(const HpShark::LaunchParams &launchParams,
                                   "cudaDeviceSynchronize() after HpSharkNewtonSetupKernel");
 }
 
-template <class SharkFloatParams>
+template <class SharkFloatParams, class... Windows>
 void
 ComputeHpSharkNewtonGpuLoop(const HpShark::LaunchParams &launchParams,
                             cudaStream_t &stream,
@@ -1200,7 +1206,7 @@ ComputeHpSharkNewtonGpuLoop(const HpShark::LaunchParams &launchParams,
 
     cudaFuncAttributes functionAttributes{};
     const cudaError_t getFunctionAttributes =
-        cudaFuncGetAttributes(&functionAttributes, HpSharkNewtonGpuLoop<SharkFloatParams>);
+        cudaFuncGetAttributes(&functionAttributes, HpSharkNewtonGpuLoop<SharkFloatParams, Windows...>);
     NewtonLaunchDetail::CheckCuda(getFunctionAttributes, "cudaFuncGetAttributes(HpSharkNewtonGpuLoop)");
 
     int maxSharedMemory = 0;
@@ -1234,18 +1240,19 @@ ComputeHpSharkNewtonGpuLoop(const HpShark::LaunchParams &launchParams,
         throw FractalShark::FractalSharkSeriousException(message.str());
     }
 
-    const cudaError_t attribute = cudaFuncSetAttribute(HpSharkNewtonGpuLoop<SharkFloatParams>,
-                                                       cudaFuncAttributeMaxDynamicSharedMemorySize,
-                                                       sharedMemoryBytes);
+    const cudaError_t attribute =
+        cudaFuncSetAttribute(HpSharkNewtonGpuLoop<SharkFloatParams, Windows...>,
+                             cudaFuncAttributeMaxDynamicSharedMemorySize,
+                             sharedMemoryBytes);
     NewtonLaunchDetail::CheckCuda(attribute, "cudaFuncSetAttribute(HpSharkNewtonGpuLoop)");
 
     HpShark::LaunchParams resolved{launchParams};
     if (resolved.NumBlocks == 0) {
         HpShark::CudaLaunchConfig config;
-        const cudaError_t result =
-            config.compute(reinterpret_cast<const void *>(HpSharkNewtonGpuLoop<SharkFloatParams>),
-                           sharedMemoryBytes,
-                           resolved);
+        const cudaError_t result = config.compute(
+            reinterpret_cast<const void *>(HpSharkNewtonGpuLoop<SharkFloatParams, Windows...>),
+            sharedMemoryBytes,
+            resolved);
         NewtonLaunchDetail::CheckCuda(result, "LaunchConfig.compute(HpSharkNewtonGpuLoop)");
     } else {
         int maxThreadsPerBlock = 0;
@@ -1265,13 +1272,13 @@ ComputeHpSharkNewtonGpuLoop(const HpShark::LaunchParams &launchParams,
     }
 
     kernelArgs[2] = &sharedMemoryBytes;
-    const cudaError_t launch =
-        cudaLaunchCooperativeKernel(reinterpret_cast<void *>(HpSharkNewtonGpuLoop<SharkFloatParams>),
-                                    dim3(resolved.NumBlocks),
-                                    dim3(resolved.ThreadsPerBlock),
-                                    kernelArgs,
-                                    sharedMemoryBytes,
-                                    stream);
+    const cudaError_t launch = cudaLaunchCooperativeKernel(
+        reinterpret_cast<void *>(HpSharkNewtonGpuLoop<SharkFloatParams, Windows...>),
+        dim3(resolved.NumBlocks),
+        dim3(resolved.ThreadsPerBlock),
+        kernelArgs,
+        sharedMemoryBytes,
+        stream);
     NewtonLaunchDetail::CheckLaunch(launch, "HpSharkNewtonGpuLoop", resolved);
     const cudaError_t immediate = cudaGetLastError();
     NewtonLaunchDetail::CheckCuda(immediate, "cudaGetLastError() after HpSharkNewtonGpuLoop launch");

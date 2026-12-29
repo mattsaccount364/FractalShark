@@ -1106,7 +1106,8 @@ CheckCuda(cudaError_t result, const char *SharkRestrict operation)
     if (result == cudaSuccess)
         return;
     std::ostringstream message;
-    message << operation << " failed: " << cudaGetErrorString(result);
+    message << operation << " failed: " << cudaGetErrorString(result) << " (code "
+            << static_cast<int>(result) << ")";
     throw FractalShark::FractalSharkSeriousException(message.str());
 }
 
@@ -1119,7 +1120,8 @@ CheckLaunch(cudaError_t result,
         return;
     std::ostringstream message;
     message << "cudaLaunchCooperativeKernel(" << kernelName << ") failed: " << cudaGetErrorString(result)
-            << " | blocks=" << resolved.NumBlocks << " threads=" << resolved.ThreadsPerBlock;
+            << " (code " << static_cast<int>(result) << ") | blocks=" << resolved.NumBlocks
+            << " threads=" << resolved.ThreadsPerBlock;
     throw FractalShark::FractalSharkSeriousException(message.str());
 }
 

@@ -5,6 +5,7 @@
 #include "NewtonProgress.h"
 
 #include <atomic>
+#include <bit>
 #include <chrono>
 #include <format>
 #include <iomanip>
@@ -83,19 +84,70 @@ EvaluateCriticalOrbitAndDerivsMT(const mpf_complex &cCoord,
                                             progressContext);
 }
 
-uint64_t
-EvaluateCriticalOrbitAndDerivsMT(Platform::TaskWorkers &team,
-                                 const mpf_complex &cCoord,
-                                 uint64_t period,
-                                 mpf_complex &zCoord,
-                                 mpf_complex &dzdcDeriv,
-                                 HDRFloat<double> &d2rHdr,
-                                 HDRFloat<double> &d2iHdr,
-                                 mp_bitcnt_t derivPrec,
-                                 mp_bitcnt_t coordPrec,
-                                 uint64_t startIter,
-                                 void (*onProgress)(uint64_t, void *),
-                                 void *progressContext)
+// Match the CUDA observation exactly. A binary64 conversion would
+// discard eleven bits of the normalized leading word. Only occupied
+// limbs belong to the number, and the sign is irrelevant to a norm.
+static HpShark::NewtonHead
+ObserveComponent(mpf_srcptr value)
+{
+    static_assert(GMP_NUMB_BITS == std::numeric_limits<uint64_t>::digits);
+    const int64_t size = value->_mp_size;
+    const auto count = size < 0 ? -size : size;
+    if (!count)
+        return {};
+
+    const uint64_t high = value->_mp_d[count - 1];
+    const auto shift = std::countl_zero(high);
+    uint64_t leading = high << shift;
+    if (shift && count > 1)
+        leading |= uint64_t{value->_mp_d[count - 2]} >> (GMP_NUMB_BITS - shift);
+
+    // The consumer rejects exponents outside its signed 32-bit range.
+    // Reject before converting a potentially much larger GMP limb index
+    // to bits so the conversion itself cannot overflow on Linux.
+    const int64_t exponent = value->_mp_exp;
+    if (exponent > INT32_MAX || exponent < INT32_MIN)
+        return {leading, exponent};
+    return {leading, exponent * GMP_NUMB_BITS - shift};
+}
+
+static bool
+ObserveNewtonStep(HpShark::NewtonWindow window,
+                  uint64_t done,
+                  const mpf_complex &z,
+                  const mpf_complex &d,
+                  const HDRFloat<double> &qx,
+                  const HDRFloat<double> &qy)
+{
+    const auto x = ObserveComponent(z.re);
+    const auto y = ObserveComponent(z.im);
+    window.Rows[done - 1] = {x,
+                             y,
+                             ObserveComponent(d.re),
+                             ObserveComponent(d.im),
+                             qx.getMantissa(),
+                             qy.getMantissa(),
+                             qx.getExp(),
+                             qy.getExp()};
+    return done >= window.First && (!x.Leading || x.Exponent <= window.ReturnExponent) &&
+           (!y.Leading || y.Exponent <= window.ReturnExponent);
+}
+
+template <bool Observe>
+static uint64_t
+RunNewtonMT(Platform::TaskWorkers &team,
+            const mpf_complex &cCoord,
+            uint64_t period,
+            mpf_complex &zCoord,
+            mpf_complex &dzdcDeriv,
+            HDRFloat<double> &d2rHdr,
+            HDRFloat<double> &d2iHdr,
+            mp_bitcnt_t derivPrec,
+            mp_bitcnt_t coordPrec,
+            uint64_t startIter,
+            void (*onProgress)(uint64_t, void *),
+            void *progressContext,
+            HpShark::NewtonWindow observation)
 {
     // The batch releases every borrowed pointer before scratch destruction,
     // including when a progress callback unwinds this evaluation.
@@ -317,6 +369,11 @@ EvaluateCriticalOrbitAndDerivsMT(Platform::TaskWorkers &team,
         mpf_add(zCoord.im, tmpZCoord.im, cCoord.im);
 
         itersCompleted = i + 1;
+        if constexpr (Observe) {
+            if (ObserveNewtonStep(
+                    observation, itersCompleted - startIter, zCoord, dzdcDeriv, localD2r, localD2i))
+                break;
+        }
     }
 
     d2rHdr = HDRFloat<double>(localD2r);
@@ -332,18 +389,20 @@ EvaluateCriticalOrbitAndDerivsMT(Platform::TaskWorkers &team,
 // Same math as MT but all multiplies sequential (no worker threads).
 // ============================================================
 
-uint64_t
-EvaluateCriticalOrbitAndDerivsST(const mpf_complex &cCoord,
-                                 uint64_t period,
-                                 mpf_complex &zCoord,
-                                 mpf_complex &dzdcDeriv,
-                                 HDRFloat<double> &d2rHdr,
-                                 HDRFloat<double> &d2iHdr,
-                                 mp_bitcnt_t derivPrec,
-                                 mp_bitcnt_t coordPrec,
-                                 uint64_t startIter,
-                                 void (*onProgress)(uint64_t, void *),
-                                 void *progressContext)
+template <bool Observe>
+static uint64_t
+RunNewtonST(const mpf_complex &cCoord,
+            uint64_t period,
+            mpf_complex &zCoord,
+            mpf_complex &dzdcDeriv,
+            HDRFloat<double> &d2rHdr,
+            HDRFloat<double> &d2iHdr,
+            mp_bitcnt_t derivPrec,
+            mp_bitcnt_t coordPrec,
+            uint64_t startIter,
+            void (*onProgress)(uint64_t, void *),
+            void *progressContext,
+            HpShark::NewtonWindow observation)
 {
     // Scratch temporaries
     mpf_complex zDeriv, tmpBDeriv, tmpZCoord;
@@ -473,6 +532,11 @@ EvaluateCriticalOrbitAndDerivsST(const mpf_complex &cCoord,
         mpf_add(zCoord.im, tiC, cCoord.im);
 
         itersCompleted = i + 1;
+        if constexpr (Observe) {
+            if (ObserveNewtonStep(
+                    observation, itersCompleted - startIter, zCoord, dzdcDeriv, localD2r, localD2i))
+                break;
+        }
     }
 
     d2rHdr = HDRFloat<double>(localD2r);
@@ -491,6 +555,83 @@ EvaluateCriticalOrbitAndDerivsST(const mpf_complex &cCoord,
     mpf_complex_clear(tmpZCoord);
 
     return itersCompleted;
+}
+
+uint64_t
+EvaluateCriticalOrbitAndDerivsMT(Platform::TaskWorkers &team,
+                                 const mpf_complex &cCoord,
+                                 uint64_t period,
+                                 mpf_complex &zCoord,
+                                 mpf_complex &dzdcDeriv,
+                                 HDRFloat<double> &d2rHdr,
+                                 HDRFloat<double> &d2iHdr,
+                                 mp_bitcnt_t derivPrec,
+                                 mp_bitcnt_t coordPrec,
+                                 uint64_t startIter,
+                                 void (*onProgress)(uint64_t, void *),
+                                 void *progressContext)
+{
+    return RunNewtonMT<false>(team,
+                              cCoord,
+                              period,
+                              zCoord,
+                              dzdcDeriv,
+                              d2rHdr,
+                              d2iHdr,
+                              derivPrec,
+                              coordPrec,
+                              startIter,
+                              onProgress,
+                              progressContext,
+                              {});
+}
+
+uint64_t
+EvaluateCriticalOrbitAndDerivsST(const mpf_complex &cCoord,
+                                 uint64_t period,
+                                 mpf_complex &zCoord,
+                                 mpf_complex &dzdcDeriv,
+                                 HDRFloat<double> &d2rHdr,
+                                 HDRFloat<double> &d2iHdr,
+                                 mp_bitcnt_t derivPrec,
+                                 mp_bitcnt_t coordPrec,
+                                 uint64_t startIter,
+                                 void (*onProgress)(uint64_t, void *),
+                                 void *progressContext)
+{
+    return RunNewtonST<false>(cCoord,
+                              period,
+                              zCoord,
+                              dzdcDeriv,
+                              d2rHdr,
+                              d2iHdr,
+                              derivPrec,
+                              coordPrec,
+                              startIter,
+                              onProgress,
+                              progressContext,
+                              {});
+}
+
+uint64_t
+EvaluateObservedNewton(Platform::TaskWorkers &team,
+                       bool parallel,
+                       const mpf_complex &c,
+                       uint64_t end,
+                       mpf_complex &z,
+                       mpf_complex &d,
+                       HDRFloat<double> &qx,
+                       HDRFloat<double> &qy,
+                       mp_bitcnt_t slopeBits,
+                       mp_bitcnt_t coordBits,
+                       uint64_t start,
+                       HpShark::NewtonWindow window)
+{
+    if (parallel)
+        return RunNewtonMT<true>(
+            team, c, end, z, d, qx, qy, slopeBits, coordBits, start, nullptr, nullptr, window);
+    return RunNewtonST<true>(
+        c, end, z, d, qx, qy, slopeBits, coordBits, start, nullptr, nullptr, window);
 }
 
 } // namespace FractalShark

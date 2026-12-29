@@ -16,6 +16,22 @@ struct RefOrbitReturnMapStats {
     // Hybrid only. GpuSamples includes unused speculative samples at a
     // batch boundary. Tail counts individually certified perturbation steps.
     uint64_t GpuSamples{};
+    // A prefix match reuses a projection while the ordinary recurrence
+    // advances. These are subsets of Direct, never polynomial skips.
+    uint64_t PrefixSamples{};
+    uint64_t PrefixFast{};
+    uint64_t PrefixRuns{};
+    uint64_t LongestPrefix{};
+    uint64_t LongestPrefixStart{};
+    // Interpolation counts are subsets of Repeated and Endpoints.
+    // GpuSamples also charges discarded lookahead at successful jumps.
+    uint64_t SparseAnchors{};
+    uint64_t InterpolationAttempts{};
+    uint64_t InterpolationBlocks{};
+    uint64_t InterpolationRows{};
+    uint64_t LongestJump{};
+    uint64_t InterpolationRejected{};
+    uint64_t SparseBytes{};
     uint64_t Tail{};
     uint64_t Rebases{};
     uint64_t Replayed{};
@@ -40,6 +56,7 @@ struct RefOrbitReturnMapStats {
     uint32_t FitBits{};
     uint32_t Terms{};
     uint32_t Levels{};
+    uint32_t ShorterFits{}; // Polynomial levels starting beyond the end of their template.
     uint64_t CpuSteps{};
     uint64_t DirectSteps{};
     uint64_t TransformSteps{};

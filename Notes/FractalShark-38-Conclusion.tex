@@ -120,9 +120,13 @@ set of parameter combinations (\cref{sec:engineering-reference}).
 The Feature Finder uses the same arithmetic to evaluate derivatives
 and refine candidate centers (\cref{sec:feature-finder}).
 A return map can reduce the number of wide products in either
-calculation. Rendering needs the interior samples, while a Newton
-correction needs the endpoint and its slope
-(\cref{sec:ref-orbit-return-maps,sec:newton-return-maps}).
+calculation. A hybrid reference can fit a short polynomial or
+interpolate earlier endpoints. Rendering needs the interior
+samples, while a Newton correction needs the endpoint and its
+slope (\cref{sec:ref-orbit-return-maps,sec:newton-return-maps}).
+The return depth, amplification along the prefix and separation
+of observations jointly determine which shortcuts are usable
+(\cref{subsec:proof-return-geometry,subsec:proof-interpolated-return}).
 For large trajectories, sparse waypoints, reference reuse, and file-backed
 vectors exchange computation, storage, and replay costs
 (\cref{subsec:ref-orbit-compression-reuse,sec:disk_backed_growable_vectors}).

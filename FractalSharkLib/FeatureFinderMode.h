@@ -17,45 +17,59 @@ enum class FeatureFinderMode {
 
 // GPU chooses the arithmetic per precision pass. Global Auto resolves
 // once per candidate, before opening a checkpoint or choosing a slope.
-enum class NRInnerLoopBackend { GPU, CpuMT, CpuST, Auto, GpuDirect, GpuNtt, CpuCertifiedReturnMap };
+enum class NRInnerLoopBackend { GPU, CpuMT, CpuST, Auto, GpuDirect, GpuNtt, AdaptiveReturnMap };
 
 } // namespace FractalShark
 
 namespace FractalShark::Newton {
-// Value-only summary for a presented frame. The search owns the seed,
-// MPIR values and all proposal diagnostics.
-struct VerifiedCenter {
-    uint64_t Period;
-    uint64_t GoalBits;
+// This value-only record can be copied to a presented frame. Physical work
+// counts every attempt. Skips count only committed main-pass intervals.
+// The final unaccelerated scan is included in the three hardware totals.
+struct AdaptiveStats {
+    uint64_t Period{};
+    uint64_t GoalBits{};
+    uint64_t CpuSteps{};
+    uint64_t DirectSteps{};
+    uint64_t NttSteps{};
+    uint64_t ValidationSteps{};
+    uint64_t TrainingSteps{};
+    uint64_t TrainingProducts{};
+    uint64_t TableDivisions{};
+    uint64_t TableTerms{};
+    uint64_t EnvelopeSteps{};
+    uint64_t ReplayedSteps{};
+    uint64_t ResumedAt{};
+    uint64_t Skipped{};
+    uint64_t Jumps{};
+    uint64_t PolynomialJumps{};
+    uint64_t InterpolationJumps{};
+    uint64_t ShiftedJumps{};
+    uint64_t ShortestBlock{};
+    uint64_t LongestBlock{};
+    uint64_t PeakBytes{};
+    uint64_t RejectedJumps{};
+    uint64_t CheckedDivisors{};
+    uint32_t MainPasses{};
+    uint32_t ValidationPasses{};
+    uint32_t HalleySteps{};
+    uint32_t NewtonSteps{};
+    uint32_t Restores{};
+    uint32_t FreshPasses{};
+    uint32_t WidthChanges{};
+    uint32_t MinBits{};
+    uint32_t MaxBits{};
+    uint32_t MaxNodes{};
+    uint32_t MaxDegree{};
+    uint32_t Levels{};
+
+    uint64_t
+    Updates() const
+    {
+        return CpuSteps + DirectSteps + NttSteps;
+    }
 };
 
-// Recorded only with an independently verified result. DirectSteps
-// counts MPIR anchor iterations, separate from fallback and integer scans.
-struct ReturnMapStats {
-    uint64_t Block{};
-    uint64_t DirectSteps{};
-    // Successful high-order estimates count each logical step once.
-    // Construction and comparison work is separate from the verifier.
-    uint64_t BlockApplications{};
-    uint64_t TailSteps{};
-    uint64_t LastTail{};
-    uint64_t PeakTemplateBytes{};
-    uint32_t TemplatesBuilt{};
-    uint32_t ReusedSteps{};
-    uint32_t ReuseFailures{};
-    uint32_t DegreeRetries{};
-    uint32_t MaxDegree{};
-    uint64_t GoalBits{};
-    uint64_t FirstSlope{};
-    uint64_t LastSlope{};
-    uint64_t CertificateMilliseconds{};
-    uint32_t MaxAnchors{};
-    uint32_t ProposalSteps{};
-    uint32_t CertificateAttempts{};
-    bool Parallel{};
-    bool ParallelCheck{};
-    const char *Fallback{"none"}; // Static diagnostic string.
-};
+inline constexpr char AdaptiveCheckpointName[] = "nr_adaptive_checkpoint.bin";
 
 constexpr bool
 IsGpu(NRInnerLoopBackend backend)

@@ -508,194 +508,494 @@ do not verify the native memory model or assert equality of internal
 MPIR limbs. The guarantee concerns both observable projections of the
 finite ST orbit.
 
-\subsection{Certifying a GPU prefix and CPU continuation}
+\subsection{Certifying mixed recurrence and fitted blocks}
 \label{subsec:proof-hybrid-return}
 
-A GPU sample can have the correct leading bits while its next square
-crosses a rounding boundary. The proof for \code{HybridReturnMap}
-therefore starts with the state entering the product. It then bounds
-the error of the CPU copy and of each subsequent shortcut. The target
-is the finite ST computation at the same precision and parameter
-(\cref{subsec:ref-orbit-st,subsec:ref-orbit-hybrid}).
+The CPU receives only part of a device state. If the next product
+were judged by that copy alone, the lost suffix could change the
+outcome. The proofs for \code{HybridReturnMap} and
+\code{AdaptiveReturnMap} track the unprojected state first, then
+the transmitted coordinates and finally the samples delivered to
+the observer of \cref{subsec:ref-orbit-hybrid}. The comparison is
+with the finite ST recurrence at the original precision \(P\).
 
-\paragraph{Local error and capture.}
-Let \(P\) be the ST precision, \(\eta=2^{-P}\) its error unit, and
-\(\sigma=4096\eta\). On the open disk of radius four, with
-\(\lVert c\rVert_1\le8\), the ST local bound from
-\cref{subsec:proof-certified-map} is at most
-\((64\cdot16+16)\eta\). The lemma \code{st\_noise} allows two ST steps
-to round independently. The lemma \code{gpu\_noise} combines one such
-step with a GPU parameter error of at most \(16\eta\) and a fused
-product error of at most \(64\eta\). Subtracting two local errors
-costs at most the sum of their radii (\code{sub\_ball}).
-Either comparison costs less than \(\sigma\).
+\paragraph{One error unit for two grids.}
+Put \(h=\min(P,q)\), \(\eta=2^{-h}\), where \(q\) is the active
+arithmetic width. On \(|S|\le4\), with \(\lVert c_\star\rVert_1\le8\),
+the local ST bound from \cref{subsec:proof-certified-map} is
+at most \((64\cdot16+16)2^{-P}\). In \code{AdaptiveReturnMap},
+\code{mixed\_noise} permits a second product error of
+\(1040\eta\) and a parameter copy error of \(16\eta\).
+Adding the three bounds gives less than \(4096\eta\). The lemma
+\code{cpu\_stage} supplies the second product from a reduced MPIR
+step under the same magnitude assumptions. A comparison of two
+ST passages uses \(\nu=4096\cdot 2^{-P}\) for their difference.
 
-The theorem \code{fused\_grid\_noise} derives both GPU allowances
-for the fused arithmetic in \cref{subsec:gpu-direct,subsec:fused-ntt-reference-step}.
-It uses the \code{OutputGrid} model. For each nonzero real component
-\(x\), a normalized grid retaining at least \(P\) bits has unit at
-most \(2\eta|x|\). Zero is exact on every positive grid. Truncation
-toward zero cannot increase a component magnitude. By squaring the
-component bounds and adding, \code{relative\_norm} and
-\code{wide\_store} give, for the grid projection \(Q\),
+The theorem \code{gpu\_stage} uses the fused arithmetic of
+\cref{subsec:gpu-direct,subsec:fused-ntt-reference-step}. For
+each nonzero real component \(x\), a normalized grid retaining at
+least \(h\) bits has unit at most \(2\eta|x|\). Zero is exact and
+truncation toward zero cannot increase a component magnitude.
+Squaring component bounds and adding gives the two estimates of
+\code{wide\_store} for a grid projection \(Q\),
 \[
  |Q(z)|\le |z|,\qquad |Q(z)-z|\le 2\eta |z|.
 \]
-For \(|c|\le4\), \code{parameter\_load} applies the estimate to the
-storage bucket and then to the active precision, costing at most
-\(8\eta+8\eta\). The result \(c_G\) satisfies \(|c_G|\le4\).
-For \(|G|\le4\), the exact fused output has
-\(|G^2+c_G|\le20\), so its truncation costs at most \(40\eta\).
-The device assumptions are the grid widths and correct formation
-of the signed fused result before truncation.
+For \(|c_\star|\le4\), \code{parameter\_load} applies the estimate
+to the storage bucket and then to the active precision, costing
+at most \(8\eta+8\eta\). The stored \(c_G\) satisfies \(|c_G|\le4\).
+For \(|G|\le4\) the exact fused output has \(|G^2+c_G|\le20\),
+so truncation costs at most \(40\eta\). Direct Convolution and
+NTT have the same obligations to form the signed output and supply
+the required grid widths. At full width \code{fused\_grid\_noise}
+gives the original special case.
 
-For the transfer to the CPU, \code{discard\_low} and
-\code{signed\_window} bound the loss after dropping low integer bits
-and applying the component's scale and sign. Factoring
-\(G^2-S^2=(2S+(G-S))(G-S)\) gives \eqref{eq:hybrid-gpu-error}.
-The lemmas \code{direct\_step} and \code{direct\_prefix} propagate
-the full state error by induction. Only the sample being checked
-pays for capture.
-
-For a common clipping allowance \(q\), \code{complex\_window}
-bounds the complex loss by \(2q\). The actual coordinates can
-have very different exponents. Let \(|G-S|\le E\) and let \(q_x,q_y\)
-bound the respective errors of the captured center \(H\) relative
-to \(G\). By the triangle inequality, \code{window\_radii} gives
+Factoring \(G^2-S^2=(2S+(G-S))(G-S)\) gives
+\eqref{eq:hybrid-gpu-error}. The lemmas \code{checkpoint} and
+\code{staged\_prefix} propagate the enclosure through transfers
+and changes of width. For capture, \code{discard\_low} and
+\code{signed\_window} bound the loss after dropping low integer
+bits and applying the coordinate sign and scale. With the notation
+of \cref{subsec:ref-orbit-hybrid}, \code{window\_radii} gives
 \[
- \begin{aligned}
-  |\Re(H-S)|&\le E+q_x,&|\Im(H-S)|&\le E+q_y,\\
-  |H-S|&\le E+q_x+q_y .
- \end{aligned}
+ |\Re(H-S)|\le E+\kappa_x,\quad
+ |\Im(H-S)|\le E+\kappa_y,\quad
+ |H-S|\le E+\kappa_x+\kappa_y .
 \]
 The first two inequalities serve the projection tests separately.
-The last supplies one disk for a complex recurrence.
+The last supplies a disk for a complex recurrence. The layout
+lemmas \code{fields} and \code{capture\_column} bound the model's
+coordinate accesses. Neither verifies device synchronization.
 
-Even identical words can fail a strict gap test. A window of
-768 leading ones just below one represents \(1-u\), \(u=2^{-768}\).
-A radius of at least \(u\) touches the upper boundary
-(\code{touches\_upper}). For \(0<v\le u\le 2^{-53}\),
+\paragraph{Why a correct value can fail certification.}
+A window of \(W\) leading ones just below one represents \(1-u\)
+with \(u=2^{-W}\). A radius of at least \(u\) touches the upper
+boundary (\code{touches\_upper}). For \(0<v\le u\le 2^{-53}\),
 \code{clipped\_seed} places \(1-u\) and \(1-v\) in the same final
 control interval below one and proves equal HDR binary32 projection
 keys. A radius reaching one still fails to establish that every
-possible source lies in that interval.
+possible source lies in that interval. A wider capture can resolve
+a clipping ambiguity. Inherited state error may still prevent
+a strict certificate.
 
-\paragraph{A block valid throughout an input disk.}
-Use the notation of \eqref{eq:hybrid-fit}, omitting the subscript \(j\)
-on the current row. A return estimate \(r\) with error \(E\) passes
-when \(|r|+E<M\). The lemma \code{entry\_disk} gives
-\(|t|=|u|^2\le U=M^2\). Let \(A,Q\) bound \(|a|,|b|\), let
-\(Z\ge |S|\), and let \(\varepsilon\) bound \(|H-S|\).
-Set \(K=A+QU+B\). The lemmas \code{shape} and \code{interior\_disk}
-give \(|D|\le K|t|+F\) and hence
-\(|X-H|\le \varepsilon+KU+F\).
-
-By \code{displacement\_noise}, the next displacement is
-\((2S+D)D\) plus local error of magnitude at most \(\sigma\).
-Let \(\alpha,\beta\) bound the coefficient rounding errors.
-For a quadratic in \(u\), the omitted nonlinear term is \(D^2\).
-It has magnitude at most \(N|t|+F^2\) with \(N=K(KU+2F)\).
-For a quartic in \(u\), factor the remaining term as
+\paragraph{Fitting arbitrary retained orders.}
+Use the notation of \eqref{eq:hybrid-fit-error} and
+\eqref{eq:hybrid-fit}, omitting the subscript \(j\). The proof
+in \code{AdaptiveReturnMap} applies to the shared fit in both
+hybrids. A return estimate \(r\) with error \(E\) passing
+\(|r|+E<M\) gives \(|t|\le U=M^2\). Write \(P(t)\) locally for
+the stored polynomial, \(Z\ge |S|\) and \(\epsilon\ge|H-S|\).
+For coefficient errors \(\rho_i\) define
 \[
- D^2-a^2t^2=(D-at)(D+at),\qquad
- L=B+QU,\quad J=K+A,\quad N=LJU+(L+J)F .
+ A=\sum_i |a_i|U^{i-1},\qquad
+ J=\sum_{i+k>m}|a_i||a_k|U^{i+k-2},\qquad
+ \rho=\sum_i\rho_i U^{i-1}.
 \]
-The two factors are bounded by \(L|t|+F\) and \(J|t|+F\).
-The lemmas \code{remainder\_product}, \code{quadratic\_rest} and
-\code{quartic\_rest} collect the terms using \(|t|^2\le U|t|\).
-The resulting update in \code{fit\_step} is
-\[
- \begin{aligned}
- B'&=2ZB+2\varepsilon(A+QU)+\alpha+\beta U+N,\\
- F'&=2ZF+F^2+\sigma .
- \end{aligned}
-\]
-The first term of \(B'\) propagates the previous residual. The second
-accounts for multiplying coefficients by \(H\) in place of \(S\).
-The first displacement is \(u^2\) plus the local error.
-The lemma \code{initial} therefore starts the induction at
-\(a=1,b=B=0,F=\sigma\). The theorem \code{trained\_fit} proves
-\eqref{eq:hybrid-fit} for a chain of such rows with outward bounds.
+The second sum ranges over ordered pairs of retained indices.
+For \(|t|\le U\), \code{size\_bound} gives \(|P(t)|\le A|t|\).
+The convolution split in \code{advance\_error} bounds the effect
+of omitted products and rounded coefficients by
+\((JU+\rho)|t|\). A product uses two copies of \(t\), one of
+which costs at most \(U\). The second remains in the residual.
 
-\paragraph{Endpoint, tail and delivery.}
-For a rounded square \(w\) of \(r\) with rounding bound \(\rho\),
-\code{uncertain\_square} gives
-\(|t-w|\le(2|r|+E)E+\rho\). The lemma \code{horner} bounds the
-rounded evaluation of \((a+bt)t\). The theorem \code{endpoint}
-adds the captured base error, \(B(|r|+E)^2+F\), and final addition
-rounding. A rejected estimate cannot serve as the next input.
-
-In the tail, write \(d\) for the computed displacement and \(D=X-S\)
-for the actual displacement. The identity
-\[
- (2S+D)D-(2H+d)d
- =\bigl(2X-(D-d)\bigr)(D-d)+2(S-H)d
-\]
-yields \code{tail\_step}. The theorem \code{tail\_output} bounds
-the reconstructed sum and retains that bound when the next template
-index becomes zero. If the enclosure no longer settles the
-conversion, a fresh estimate of the last return can reduce the
-initial error of the tail.
-
-\paragraph{Reconstructing a more accurate return.}
-The retry in \cref{subsec:ref-orbit-hybrid} has to recover the ST
-state within a certified radius before it can continue. Prior
-projections alone do not constrain all subsequent digits, as the
-example in \cref{subsec:proof-certified-map} shows. The retry therefore
-builds \eqref{eq:hybrid-octic} from the captured block. Write \(P\)
-for the current polynomial, with coefficients \(a_i\), and
-\(L_i=|a_i|U^i\) for \(i=1,\ldots,4\). The lemmas
-\code{octic\_terms} and \code{octic\_size} give
-\(|P(t)|\le L=\sum_i L_i\) when \(|t|\le U\).
-The terms discarded from \(P^2\) have powers of \(t\) strictly
-above four. Grouping the products containing \(a_4\), then the
-remaining ones containing \(a_3\), gives the bound in
-\code{octic\_omitted},
-\[
- J=L_4\bigl(2(L_1+L_2+L_3)+L_4\bigr)+L_3(2L_2+L_3).
-\]
-For coefficient error bounds \(\rho_i\), the lemma
-\code{octic\_round} bounds the effect of arithmetic by
-\(\rho=\sum_i\rho_i U^i\).
-
-Let \(R\) bound \(|D-P(t)|\) uniformly on the disk, starting at
-\(R=\sigma\). The displacement recurrence and its polynomial
-approximation differ before rounding by
+The identity
 \[
  (2S+D)D-(2H+P)P
- =\bigl(2(S+P)+(D-P)\bigr)(D-P)+2(S-H)P .
+   =\bigl(2S+2P+(D-P)\bigr)(D-P)+2(S-H)P
 \]
-With \(Z\ge|S|\) and \(\varepsilon\ge|S-H|\), the theorem
-\code{octic\_step} thus permits the update
+then gives the update in \code{fit\_step},
+\begin{equation}
+\begin{aligned}
+ B'&=\bigl[2(Z+F)+(2A+B)U\bigr]B
+        +2(\epsilon+F)A+\rho+JU,\\
+ F'&=(2Z+F)F+\nu .
+\end{aligned}
+\label{eq:hybrid-proof-fit}
+\end{equation}
+The floor accounts for independent rounding even at \(t=0\).
+The lemmas \code{trained} and \code{variation} propagate the
+invariant and give the interior radius
+\(\epsilon+(A+B)U+F\).
+The separate \code{HybridReturnMap} lemmas \code{trained\_fit}
+and \code{octic\_refit} also cover quadratic and quartic
+specializations and a uniform degree-eight enclosure.
+\Cref{eq:hybrid-proof-fit} describes the weighted calculation
+used at every retained order, including recovery.
+
+The model checks the three-real-product identity, the square
+identity, operand clipping and the weighted sum of distinct
+rounding allowances. It assumes the reported local bounds enclose
+the primitive operations and that the retained convolution matches
+\eqref{eq:hybrid-fit}. The lemma \code{linear\_tile} justifies
+using an independently generated linear sequence when its rows
+and errors agree. Thread communication remains an implementation
+assumption.
+
+\paragraph{Endpoints, tails and nested levels.}
+For the rounded square \(w\) of \(r\) with rounding allowance
+\(\rho_0\), \code{uncertain\_square} gives
+\(\delta=(2|r|+E)E+\rho_0\ge|t-w|\). For ideal and computed
+Horner accumulators \(Y,y\), use
+\(Yt-yw=(Y-y)t+y(t-w)\). A bound \(e\) on \(|Y-y|\)
+advances to \(e(|r|+E)^2+|y|\delta+\lambda\), where \(\lambda\)
+pays for local rounding. The theorem \code{endpoint} includes
+the captured constant, residual \(B(|r|+E)^2+F\), and final
+addition. \code{endpoint\_chain} and \code{shortened\_chain}
+keep the map base at \(p\) and allow an input at \(s\ge p\).
+A repeated interior used as a future training row must carry
+the enlarged disk (\code{nested\_disk}, \code{nested\_keys}).
+\code{promoted\_repeat} checks when the recaptured word can
+stand for a previously issued word.
+
+For a tail displacement \(d\) approximating \(D=X-S\), use
 \[
- R'=\bigl(2(Z+L)+R\bigr)R+2\varepsilon L+J+\rho+\sigma .
+ (2S+D)D-(2H+d)d
+ =\bigl(2X-(D-d)\bigr)(D-d)+2(S-H)d .
 \]
-Induction in \code{octic\_refit} preserves the enclosure through
-the captured block. The constant allowance also covers \(t=0\).
+The lemmas \code{tail\_step}, \code{tail\_output} and
+\code{rebuilt\_step} propagate the displacement and the sum,
+allowing a rebase. For the original case \(s=p\),
+\code{retry\_probe} proves agreement of the two projections
+at \((n+1)p+m_0+1\) after \(n\) completed blocks and \(m_0\)
+silent tail steps. Translating the block origin puts the pending
+sample at \(s+np+m_0+1\). The analogous \code{bounded\_retry}
+requires the Adaptive tests only at the new probe. The silent
+steps can use different rebase positions because the proof
+needs only the rebuilt state for the next probe.
 
-For a Horner stage let \(Y,y\) be the ideal and computed
-accumulators, \(e\ge|Y-y|\), \(T\ge|t|\) and \(\delta\ge|t-w|\).
-From \(Yt-yw=(Y-y)t+y(t-w)\), a stage with local rounding
-bound \(\lambda\) has error at most \(eT+|y|\delta+\lambda\).
-The lemmas \code{octic\_stage} and \code{octic\_horner} apply
-this rule through addition of \(H_p\). The input-square bound
-comes from \code{uncertain\_square}. The theorem
-\code{octic\_endpoint} adds the base error \(\varepsilon_p\)
-and the uniform residual to the evaluation bound.
+\subsection{What a reduced precision guarantees}
+\label{subsec:proof-adaptive-accuracy}
 
-\paragraph{Resuming at the pending sample.}
-Starting at the captured \(p\)th sample, \code{rebuilt\_disk}
-propagates the enclosure through \(n\) completed blocks to
-index \((n+1)p\). The lemma \code{rebuilt\_step} tracks both the
-displacement and the reconstructed sum, including a possible
-rebase at each step. After \(m\) silent tail steps and one new
-probe, \code{retry\_probe} proves agreement of both component
-projections at index \((n+1)p+m+1\) under the two conversion
-gates. The proof permits different rebase decisions during
-reconstruction. No conversion premise is needed for the silent
-steps, whose original publications remain in place.
+Choosing a width and accepting its result are different problems.
+The first concerns the extra error introduced by reduced products.
+The second concerns the actual conversion of a particular coordinate.
+The proofs use the gain in \eqref{eq:hybrid-gain} and the sample
+test in \eqref{eq:hybrid-sample}.
 
-\paragraph{Publication or complete restart.}
+\paragraph{Minimum widths.}
+For a whole-limb candidate \(q\), \code{ReturnMapAccuracy.covers\_iff}
+characterizes the proposal exactly. Either \(q\ge P\), or
+\(q\ge54\) and \(q+b_j\ge P+2w_j\). Thus the rounded proposal is
+the least whole-limb width satisfying this rule for limb-aligned
+\(P\). The forecast of \cref{subsec:hybrid-width} can only increase
+a reduction request (\code{preview\_range}, \code{preview\_step}).
+No prediction of the next return is necessary for that property.
+
+The allowance itself admits a different inverse. For any integer
+\(k\), \code{noise\_iff} and \code{noise\_lt\_iff} give
+\[
+ \sigma(q)\le2^{-k}\ \Longleftrightarrow\ \min(P,q)\ge k+12,
+ \qquad
+ \sigma(q)<2^{-k}\ \Longleftrightarrow\ \min(P,q)\ge k+13.
+\]
+For example, if the distance to the emitted word, inherited
+transport and component clipping leave at least \(2^{-k}\) of
+one guaranteed spacing, \code{next\_word} certifies the strict
+test at \(k+13\) or more bits on both grids. The binade lower
+bound must hold as well. The inverse concerns the conservative
+allowance. A particular product may have zero error.
+
+\paragraph{Summing the reduction cost.}
+Let \(q_j\) be the actual width for the step after row \(j\),
+\(\widehat q_j=\max(q_j,q_{\rm req})\), and
+\(r(x)=2^{\max(P-x,0)}\). The extra linear cost, normalized by the
+gain in the request, satisfies
+\begin{equation}
+ 0\le c_j=\frac{r(\widehat q_j)-1}{g_j}\le4^{-w_j}.
+ \label{eq:hybrid-charge}
+\end{equation}
+At full width the numerator vanishes. At a reduction the proposal
+gives \(P-\widehat q_j\le b_j-2w_j\) and \(2^{b_j}\le g_j\).
+A batch running too narrow owes an additional
+\(\nu(r(q_j)-r(\widehat q_j))\). The proof keeps that excess
+explicit even if a restore will usually avoid it.
+
+The step function \(w_j\) permits an exact finite sum. Define
+\[
+ T(j)=\frac{\tfrac32\,2^{w_j}-(j+1)}{4^{w_j}} .
+\]
+Subtracting consecutive values, including at a power of two,
+gives \(T(j)-T(j+1)=4^{-w_{j+1}}\). Hence
+\code{charge\_sum} and \code{tail\_budget} prove
+\[
+ \sum_{j=s+1}^{s+n}c_j\le T(s)-T(s+n)<T(s),\qquad
+ T(0)=\tfrac12,\quad T(2^k-1)=2^{-k-1}.
+\]
+A reduction halfway through a long orbit has a much smaller
+remaining allowance than one near the start.
+
+More precisely, for \(n\) steps starting at index \(s+1\), let
+\(G_i=g_{s+i}\), use a linear transport factor \(a_i\ge0\)
+with \(G_{i+1}\ge1+a_iG_i\), and let \(R_i\) cover additional
+uncertainty. Assume the initial error is at most \(G_0\nu+R_0\).
+At each step the reserve must cover the transported old reserve,
+the excess above, and all remaining terms, including the square
+of the previous error in \eqref{eq:hybrid-gpu-error}.
+The induction in \code{interval\_bill} and \code{interval\_budget}
+bounds the final error by
+\[
+ \left(1+\sum_{j=s+1}^{s+n}c_j\right)G_n\nu+R_n
+ <\tfrac32 G_n\nu+R_n .
+\]
+The factor \(3/2\) concerns the linear contribution alone. A large
+reserve, a narrow capture or a close boundary can still cause a
+retry. The estimate works after an interpolated endpoint if its
+incoming uncertainty is included in the initial bound.
+
+\paragraph{From a finite check to a word guarantee.}
+In \code{ReturnMapCertificates}, \code{measured\_gate} uses the
+actual subtraction result and its rounding bound, a lower bound
+on the captured magnitude and a conservative binade crossing
+test. It implies the abstract envelope in \code{AdaptiveReturnMap}.
+The lemma \code{checked\_component} compares the emitted value
+\(v\) with any actual coordinate \(y\) in that disk. The crossing
+case accounts for the smaller spacing even when the test is
+conservative. The fast check gives \(5/8\) ULP and still costs
+less than \(21/32\) ULP after a permitted interior displacement
+(\code{matched}, \code{shifted}). The separate \code{Reserved}
+case reuses the regular check with an enlarged radius.
+
+Let \(\lambda=2^{1-d}\). A zero component is exact. Every nonzero
+coordinate satisfies \(|v-y|<\lambda|y|\), including when native
+spacing is affected by underflow. The proof uses an unrestricted
+exponent for the bound and rejects lossy conversion to zero.
+The sign therefore agrees. Squaring and adding gives
+\begin{equation}
+ S_j=0\ \Longrightarrow\ v_j=0,\qquad
+ S_j\ne0\ \Longrightarrow\ |v_j-S_j|<\lambda |S_j|.
+ \label{eq:hybrid-relative}
+\end{equation}
+There is no extra factor of \(\sqrt2\) in \code{published\_relative}.
+For a common nonnegative threshold \(D\), \code{comparison} proves
+agreement of the strict norm comparisons whenever \(|v_j|\)
+lies outside \([(1-\lambda)D,(1+\lambda)D]\).
+The actual periodicity test also updates its derivative from
+the words. The two runs need not have a common threshold.
+
+\subsection{Which parameters permit long copies?}
+\label{subsec:proof-return-geometry}
+
+A sequence of zooms near miniature copies of the Mandelbrot set
+suggests several return lengths. Proximity in the picture only
+helps insofar as the critical orbit at the final parameter still
+approaches zero at those lengths. The proofs in
+\code{ReturnMapGeometry} quantify both the opportunity and the
+obstruction.
+
+\paragraph{Travel away from a center.}
+Let \(Z_j(a)\) be the exact critical orbit at parameter \(a\)
+and \(d_j(a)\) its complex parameter derivative. Suppose
+\(Z_p(a)=0\), with no requirement that \(p\) be the least period.
+For a finite trace at \(c_\star\) with local residual at most
+\(\nu\), choose \(b\ge|c_\star-a|\). Set \(D_0=N_0=0\) and
+\begin{align*}
+ D_{j+1}&=(2|Z_j(a)|+D_j)D_j+b+\nu,\\
+ N_{j+1}&=2|Z_j(a)|N_j+D_j^2+\nu .
+\end{align*}
+Subtracting the two orbits yields \(D_j\) as a displacement bound.
+Subtracting also \(d_j(a)(c_\star-a)\) cancels the first-order
+parameter term, giving \(N_j\). The theorem \code{center\_band}
+therefore gives
+\begin{equation}
+ |d_p(a)|\,|c_\star-a|-N_p\le |S_p|\le
+ \min\{D_p,\,|d_p(a)|\,|c_\star-a|+N_p\}.
+ \label{eq:hybrid-center-band}
+\end{equation}
+A large derivative can make even a tiny parameter offset too large
+for the chosen input disk (\code{outside\_disk}).
+
+For successive zoom targets \(c_0,\ldots,c_m=c_\star\), let
+\(a_i\) be a center with return length \(p_i\). A possible distance
+allowance for that center is
+\[
+ b_i=|c_i-a_i|+\sum_{j=i}^{m-1}|c_{j+1}-c_j|.
+\]
+The triangle inequality and \code{several\_returns} give all the
+successful upper bounds from \eqref{eq:hybrid-center-band} on
+the \emph{same} final trace. Period divisibility is unnecessary.
+A path along a miniature's boundary can retain earlier returns
+or lose them as travel and sensitivity grow. The theorem takes
+the centers and periods as inputs. It does not identify them from
+the accepted lengths in \cref{subsec:return-map-example}.
+
+\paragraph{Amplification inside a block.}
+For an exact orbit, subtracting the squares at an offset \(s\)
+and at the origin gives \code{exact\_growth},
+\[
+ |Z_{s+j}-Z_j|=|Z_s|^2\prod_{k=1}^{j-1}|Z_{s+k}+Z_k|,\qquad j\ge1.
+\]
+A return of size at most \(2^{-k}\) supplies at most \(2^{-2k}\)
+at the first square (\code{return\_bits}). The product can
+consume that advantage well before the endpoint.
+
+For the finite scan of \eqref{eq:hybrid-scan}, let
+\(a_j=2H_j^++V_j\), \(D_1'=V_1-R\) and
+\(D_{j+1}'=a_jD_j'+(V_{j+1}-a_j V_j)\).
+The differences here describe the proof, with outward slack
+included. No subtraction of nearly equal bounds is required
+in the program. The lemmas \code{growth} and \code{safe\_iff}
+give an exact test for all the scan's interior margins \(m_j\),
+\begin{equation}
+ (\forall\,1\le j<p,\ V_j<m_j)\quad\Longleftrightarrow\quad
+ \left(\forall\,1\le j<p,\ R\prod_{i=1}^{j-1}a_i<m_j-D_j'\right).
+ \label{eq:hybrid-margin}
+\end{equation}
+If the drift alone exhausts the margin, a deeper return cannot
+rescue that scan. \code{interior\_from\_center} combines a small
+return at \(s\), a sufficient squared-input radius and reserved
+prefix words to certify all \(p-1\) interiors. The endpoint
+evaluation still has to succeed.
+
+\subsection{Verifying an interpolated jump}
+\label{subsec:proof-interpolated-return}
+
+A jump has to justify a state at an index for which no wide product
+was performed. The proof starts with the last enclosed state and
+a finite local recurrence contract. It must recover both the
+skipped sample bounds and the error of the state used to resume.
+The construction in \cref{subsec:hybrid-jumps} imposes three
+separate obligations.
+
+\paragraph{A usable observation.}
+In \code{ReturnMapAnchors}, \code{selected} and \code{keeps\_first}
+model a scan that keeps the first minimum of the larger component
+exponent. For normalized components with a common exponent offset,
+\code{factor\_two} proves that the chosen maximum component magnitude
+is less than twice that of any candidate. The squared magnitude
+is within a factor of four. The scan need not find the Euclidean
+minimum. The access checks in \code{read\_iff} and \code{pair\_iff}
+require the correct consumed row and the prescribed index difference.
+A whole 64-bit limb capture loses at most one 32-bit word of the
+wide grid (\code{wide\_width}). Any missing suffix still needs
+a radius. \code{capture\_layout} in \code{InterpolatedReturnMap}
+separates the wide anchor and tagged ordinary rows.
+
+Let \(t\) approximate the square of a measured starting state \(r\)
+with uncertainty \(a\). For square rounding \(\rho\),
+\(\delta=\rho+(2|r|+a)a\) bounds \(|t-S_s^2|\).
+The guard \(|t|+\delta<R/2\) controls both inputs.
+Induction using \eqref{eq:hybrid-scan} gives
+\[
+ |S_{s+j}-S_j|\le V_j,\qquad
+ |F_j(t)-S_{s+j}|\le A_j\delta+B_j .
+\]
+For the first inequality, the two finite trajectories pay two
+local noise terms. For the second, one state follows an exact
+polynomial and both lie in the disk of radius \(H_j^++V_j\).
+Their sum bounds the multiplier of their difference. The theorem
+\code{Scanned.disks} proves these statements with outward slack.
+Thus \code{ReturnMapNodes.observation} justifies the ordinate
+radius in \cref{subsec:hybrid-jumps}, even when the observed
+endpoint came from an earlier jump with its own enclosure.
+
+\paragraph{A small analytic remainder.}
+In \code{InterpolatedReturnMap}, \code{Weighted} bounds a polynomial
+by charging its constants their magnitudes, its input \(R\),
+and its sums and products the sums and products of the charges.
+The resulting bound applies at every \(|t|\le R\).
+Writing \(F_j-S_j\) as a displacement and using its recurrence
+shows that \(V_j\) is also a valid charge. For a node \(a\),
+\code{Weighted.divide} constructs
+\(f(t)=f(a)+(t-a)q(t)\) by induction on the expression.
+For a product one can use
+\(f(t)g(t)-f(a)g(a)=(f(t)-f(a))g(t)+f(a)(g(t)-g(a))\).
+The quotient's charge is at most the original charge divided by
+\(R-|a|\) for \(|a|<R\).
+
+Peeling off all nodes \(X\) gives \code{radial\_remainder} in
+\code{ReturnMapNodes}. For a charge \(V_p\) on \(F_p-S_p\)
+and interpolation operator \(I_X\) with at least one node,
+\[
+ |F_p(t)-I_X F_p(t)|\le
+    V_p\prod_{x\in X}\frac{|t-x|}{R-|x|}.
+\]
+The constant cancels because the weights sum to one. Replacing
+all the denominators by \(R/2\) yields the implemented
+\eqref{eq:hybrid-remainder}. If \(2|t-x|\,2^{b_x}\le R\), the
+node contributes at least \(b_x\) bits of reduction in that
+bound. The theorem \code{gained\_bits} adds these bits across
+the nodes. \code{added\_budget} and \code{candidate\_count}
+charge all remaining data and evaluation costs separately.
+
+\paragraph{Conditioning and checked arithmetic.}
+Suppose \(n\ge1\) nodes lie within \(H\) of the target and are
+pairwise separated by at least \(\Delta>0\). With ordinate
+uncertainty at most \(\epsilon\) and evaluation rounding bounded
+by \(r_{\rm eval}\), \code{conditioned\_endpoint} gives
+\begin{equation}
+ E_{\rm out}\le r_{\rm eval}
+ + n(H/\Delta)^{n-1}\epsilon
+ + V_p(2H/R)^n
+ + A_p\delta+B_p .
+ \label{eq:hybrid-conditioned}
+\end{equation}
+Each product of \(n-1\) ratios gives the weight bound.
+For two distinct nodes \(a,b\), \code{crowded\_pair} shows that
+the magnitude of the weight at \(a\) exceeds \(K\) exactly when
+\(|t-b|>K|a-b|\). A new observation can improve the analytic
+bound while making the numerical result worse.
+
+The implementation uses individual product and residual bounds.
+For a term \(N/D\) in \eqref{eq:hybrid-interpolate}, let \(N_0,D_0\)
+be computed centers with radii \(e_N,e_D\).
+If a component of \(D_0\) has magnitude at least \(2b\) and
+\(e_D<b\), then \(|D|>b>0\). In particular repeated nodes
+cannot pass the denominator check (\code{distinct}). For any
+proposed quotient \(q\), \code{checked\_term} gives
+\[
+ |N/D-q|\le
+ \frac{|N_0-D_0q|+e_N+e_D|q|}{b}.
+\]
+The computed residual must include the rounding of the product
+and subtraction. \code{ReturnMapCertificates.evaluated} combines
+the outward remainder product, initial copy and individual
+corrections in their evaluation order. A correctly rounded complex
+division is unnecessary.
+
+\paragraph{From the local check to a chain.}
+In \code{ReturnMapChain}, \code{st\_source} derives the local
+residual premise from \code{SingleThreaded.Step}. It requires
+only \(1040\cdot2^{-P}\) per ST step under the magnitude bounds.
+\code{Jump.extend} obtains these local premises through the skipped
+region by induction. At each interior its enclosure keeps the next
+source state in the radius-four domain. \code{Jump.certify} proves
+the copied words satisfy the sample contract, the endpoint is
+enclosed, and its error is below the admitted new-error budget
+plus transport. The target state for each omitted iteration need
+never be an input certificate.
+
+For repeated applications, suppose the measured input norms are
+bounded by \(U\), the squared-input sensitivity by \(A\), and the
+sum of new errors, square rounding after transport, and floor
+by \(C\). A radius \(e\) then advances to at most
+\(C+A(2U+e)e\). For \(A,C>0\), \code{ReturnMapReuse.invariant\_iff}
+proves
+\begin{equation}
+ \exists\, e\ge0,\quad C+A(2U+e)e\le e
+ \quad\Longleftrightarrow\quad
+ 2AU<1\quad\text{and}\quad 4AC\le(1-2AU)^2.
+ \label{eq:hybrid-invariant}
+\end{equation}
+Completing the square gives both implications. The equivalence
+concerns this scalar upper estimate. It cannot rule out a more
+accurate trajectory. Under the domain, margin, trapping, arithmetic
+and output tests, \code{sustained} constructs a chain of any
+admitted finite length with a common radius. When only a transient
+bound \(e_i\le B\) is available for \(i<k\), \code{finite\_chain}
+gives \(e_k\le L^k e_0+C\sum_{i<k}L^i\), \(L=A(2U+B)\).
+The latter can explain a finite run of successes even when the
+uniform test fails.
+
+\subsection{Delivery and work over many blocks}
+\label{subsec:proof-hybrid-work}
+
+A successful local bound must survive changes of width, cancellation
+and the observer's choice of the final index. The accounting must
+also distinguish a cheaper projection from a missing wide product.
+\Cref{subsec:return-map-delivery,subsec:return-map-example} describe
+the corresponding implementation and counters.
+
+\paragraph{Two end-to-end contracts.}
 The caller in \cref{subsec:return-map-delivery} has to deliver one
 coherent orbit even when a late sample fails. The lemma
 \code{gate\_certified} combines a component bound with the strict
@@ -727,6 +1027,314 @@ contract, faithful indexing and transfer, correct MPIR primitive
 bounds and outward evaluation of the radii. It leaves native memory
 management, scheduling and device operations outside the proof.
 A lossy encoder still has its own reconstruction error.
+
+For the Certified hybrid, \code{ReturnMapChain.certified\_mixed}
+incorporates ordinary coordinate enclosures and certified nested
+history into that result. For Adaptive, \code{adaptive\_stopped}
+runs the observer on the rounded words themselves. The theorem
+\code{Walk.certified} proves the Adaptive bounds by induction over
+ordinary steps, transfers, silent replay and jumps of potentially
+different lengths. \code{Walk.after\_replay} permits a new enclosing
+state at the same logical index. Given arithmetic and indexing
+evidence at each transition and coverage through the observer's last
+probe, \code{Walk.stopped} returns the fold over precisely the
+visited prefix, or no result on cancellation. All consumed rows
+satisfy the component bound and \eqref{eq:hybrid-relative}.
+The stop may lie inside the last jump. The proof does not assert
+that Adaptive makes the ST stopping decision or produces the
+same image.
+
+\paragraph{A count of device steps.}
+Let \(o\) count ordinary advances, \(s\) the lengths of completed
+jumps summed over a walk, and \(B\) the batch capacity. A cut can
+discard up to two batches. At \(p\ge16B\) per jump, the total
+charged cuts \(c\) satisfy \(8c\le s\). In \code{ReturnMapChain},
+\code{Walk.counts} gives a final index \(o+s\).
+If the device issues at most \(o+c+x\) samples, including other
+work \(x\) such as restores, then \(8x<7s\) suffices for strictly
+fewer than \(o+s\) device samples (\code{Walk.strict\_saving}).
+For a prefix of length \(p\) and \(k\) additional equal jumps,
+\code{ReturnMapReuse.factor\_saving} gives a factor of at least
+\(q\) in sample count if \(k\ge2q\), \(p\ge2q(2B+h)\) and
+other work is at most \(kh\). Partial blocks and work after the
+last consumed sample require their own accounting. None of these
+bounds prices CPU interpolation or predicts runtime.
+
+\paragraph{Conditional complexity of fitted levels.}
+The module \code{ReturnMapWork} separately prices a fitted hierarchy.
+A level of length \(p\) with \(r\) completed endpoints trains for
+at most \(16p\) product units and evaluates at most \(10r\) units,
+including a single degree-eight recovery. Among productive levels,
+each prefix and one complete return fit before the next training
+horizon. Consequently \(l\) levels with lengths at least \(p_0\)
+require \(2^l p_0\le N\) samples (\code{productive\_depth}).
+The training lengths form a geometric sum even when the periods
+do not divide one another. The separate \code{shorter\_training\_work}
+bound charges one trial per binary length scale. Unsuccessful
+training, transfers, retries, tail and other speculative work
+must enter the bill.
+
+Let \(W,F,E\) price fixed delivery per sample, a wide step and
+one endpoint product respectively. Suppose all productive lengths
+are between \(p_0\) and \(p_1\), geometrically separated, and the
+remaining wide work is at most \(Kp_1\) units. If
+\(kp_1\le N\), \(kW\le F\), and \(kE\le p_0 F\), the theorem
+\code{Trace.scaled} gives
+\[
+ k\,\mathrm{work}\le (K+43)NF .
+\]
+The proof sums the level costs and charges \(NW\) even when
+every sample repeats. \code{captured\_order} includes an additional
+prefix scan and bounded batch interruptions. \code{promoted\_scale}
+permits full-price endpoints given enough outer repetitions
+and a sufficiently long outer period.
+
+For a family with \(k\) growing without bound and fixed \(K\),
+\code{strict\_order} gives \(o(NF)\) work.
+For example, \code{doubled\_depth} allows precision \(2n\), any
+step cost at least linear in precision, bounded per-word cost,
+\(p_0\ge n\) and \(N\ge n p_1\) under the remaining geometric
+and extra-work assumptions. In the explicit two-level model
+with \(N=n^3\) and quadratic price, \code{quadratic\_rates}
+bounds the work by \(176n^4\) against \(4n^5\).
+\code{fixed\_parent} gives another regime with cheaper endpoint
+work. These are conditional complexity statements. The zoom
+exponent alone supplies none of the required return geometry.
+The model also proves a delivery floor, the cost of a full
+restart, and the lack of a saving when every update is ordinary.
+
+\subsection{How much error can a future return tolerate?}
+\label{subsec:proof-return-horizon}
+
+A proposed endpoint can satisfy the renderer's immediate precision
+test and still be too inaccurate for the rest of the reference.
+There are two useful questions. Given bounds on the remaining
+passage, how accurate must the endpoint be? After a particular
+continuation, how much did its initial error actually grow?
+\code{ReturnMapHorizon} answers both. The first calculation needs
+information about the future. The native generator checks the
+local allowance in \eqref{eq:hybrid-continuation} and carries its
+radius forward as that information becomes available.
+
+\paragraph{A backward allowance.}
+Consider a stage that admits an absolute input error \(r<h\) and
+bounds its output error by \(Gr+L\), with \(G,L\ge0\). The cap
+\(h\) must imply the required domain, word and decision tests.
+For one ordinary step with nominal input \(x\), the identity
+\((x+e)^2-x^2=(2x+e)e\) permits \(G=2|x|+h\), with \(L\)
+covering the independent residual. For an interpolated block
+with entrance magnitude at most \(U\) and sensitivity \(A\)
+to the squared entrance, \(G=A(2U+h)\) suffices. Its residual
+must cover all remaining endpoint errors and the stage must
+justify every interior test.
+
+Given a strict output limit \(b\), define the admissible input
+limit by
+\begin{equation}
+ B(b)=
+ \begin{cases}
+   \min\{h,(b-L)/G\},&G>0,\\
+   h,&G=0,\ L<b,\\
+   0,&G=0,\ L\ge b .
+ \end{cases}
+ \label{eq:return-backward-limit}
+\end{equation}
+For \(r\ge0\), the inequality \(r<B(b)\) is equivalent to
+both \(r<h\) and \(Gr+L<b\). In particular, an independent loss
+can exhaust a budget even at zero input error. Apply
+\eqref{eq:return-backward-limit} in reverse stage order to obtain
+\(B_{\rm path}(b)\). Suppose a proposed endpoint already carries
+error \(e\), incurs new error \(a\), and has local cap \(g\).
+By \code{endpoint\_iff}, the exact condition on the \emph{bounds} is
+\[
+ a<\min\{g,B_{\rm path}(b)\}-e .
+\]
+An exhausted allowance makes that certificate inconclusive.
+Overestimates in \(G,L\) or \(e\) can exclude a valid endpoint.
+
+For example, suppose \(e+2^{-k}\le B_{\rm path}(b)\) and the
+only new error is the two-width noise of
+\cref{subsec:proof-adaptive-accuracy}. Then at least \(k+13\)
+bits in \emph{each} width suffice for the entire stated path
+(\code{future\_bits}). Narrowing just one width can spend all the
+remaining margin. The thirteen bits follow from the particular
+noise bound. They are not a general guard-bit rule.
+
+\paragraph{Nested passages.}
+For a path \(P\) of stages, forward propagation has the form
+\(F_P(r)=(\prod_{j\in P}G_j)r+F_P(0)\). At fixed final limit
+\(b\), the whole passage can be summarized by that gain,
+independent loss \(F_P(0)\) and input cap \(B_P(b)\).
+The theorem \code{summary\_iff} proves the same set of admissible
+nonnegative radii as the expanded path. \code{Passage.complete}
+carries the conjunction of the original guards through any
+parenthesization. Thus a previously checked jump can be part
+of a longer argument when its input bound and all its row
+obligations hold. A change to the final limit can require a new
+backward pass. A remembered pair of endpoints alone supplies
+none of the missing interior obligations.
+
+\paragraph{Measuring amplification.}
+For two subsequent sequences \(x_i,y_i\), set \(d_i=y_i-x_i\).
+Suppose \(|d_{i+1}-(y_i+x_i)d_i|\le l_i\). Put
+\(S_n=\prod_{i<n}|y_i+x_i|\), \(E_0=0\), and
+\(E_{i+1}=|y_i+x_i|E_i+l_i\). Applying both triangle inequalities
+at each step yields the two-sided bound
+\[
+ \bigl|\,|d_n|-S_n|d_0|\,\bigr|\le E_n .
+\]
+If \(S_n|d_0|>a|x_n|+E_n\), even favorable rounding within
+the allowances cannot reduce the final error to \(a|x_n|\).
+For two exact continuations at the same parameter, the residuals
+vanish and \code{relative\_identity} gives, for nonzero
+\(x_0,x_n\),
+\begin{equation}
+ \frac{|d_n|}{|x_n|}=\frac{|d_0|}{|x_0|}
+       \,S_n\,\frac{|x_0|}{|x_n|}.
+ \label{eq:hybrid-relative-amplification}
+\end{equation}
+A very small final return can therefore dominate the relative
+error even when the absolute amplification is moderate.
+
+\paragraph{No fixed number of matching words is sufficient.}
+At \(c=-2\) the exact critical orbit is fixed at \(2\) from
+index two onward. Write \(s=2^{-51}\) for the upward binary64
+spacing there. For any \(N\ge0\), start a second continuation
+at \(2+d_0\) with \(d_0=3s/(4\cdot4^N)\). Now
+\(d_{i+1}=(4+d_i)d_i\). Induction gives
+\(a_i\le d_i\le a_i/(1-a_i)\) for \(a_i=4^i d_0<1\).
+Before \(N\) the deviation lies below the midpoint \(s/2\).
+At \(N\) it lies strictly between \(s/2\) and \(s\).
+\code{ReturnMapDelayed.arbitrary\_delay} proves equality for
+all \(N\) earlier real HDR binary64 conversions and a difference
+on the next one, using the conversion model itself. The imaginary
+parts remain zero. The example perturbs an endpoint of the same
+recurrence. It illustrates why a finite run of successful sample
+comparisons cannot replace a continuation error bound.
+
+\subsection{A delayed disagreement in a deep reference}
+\label{subsec:proof-return-replay}
+
+The fixed-point example in \cref{subsec:proof-return-horizon}
+has no small final return. A short prefix of View~32 exhibits
+both amplification mechanisms in \eqref{eq:hybrid-relative-amplification}.
+The independent checker uses the exact decimal parameter of
+\code{LargeCoords32.h}. It compares real and imaginary parts
+separately under the HDR binary64 model of
+\cref{subsec:proof-hybrid-return}. The test concerns a block fitted
+to a prefix. It is separate from the sparse interpolation schedule
+of \cref{subsec:hybrid-jumps}.
+
+\paragraph{What can be copied?}
+For a return at index \(s\), compare \(z_{s+j}\) with \(z_j\),
+starting at \(j=1\). \code{ReturnMapReplay.probe\_ok} requires
+the first differing pair as well as all the preceding matches.
+The positions in the last column of \cref{tab:return-replay-copies}
+are therefore exact for this model. For example, two entrances
+with very different magnitudes can lead to the same number of
+matching words. The most restrictive interior in the prefix
+controls the available length.
+
+\begin{table}[!htbp]
+\centering
+\caption[Copyable prefixes at four early returns]{A comparison
+against the start of the critical orbit for View~32. The exponent
+column is \(\lfloor\log_2 |z_s|\rfloor\). A matching pair means
+both converted components agree. No assertion is made about
+how many of these positions are profitable to skip.}
+\label{tab:return-replay-copies}
+\smallskip
+\begin{tabular}{rrrr}
+\hline
+Return \(s\) & Exponent & Matching pairs & First different index\\
+\hline
+1,058 & \(-670\) & 807 & 1,866\\
+1,901 & \(-2{,}150\) & 1,900 & 3,802\\
+8,861 & \(-2{,}245\) & 1,900 & 10,762\\
+17,726 & \(-3{,}531\) & 8,860 & 26,587\\
+\hline
+\end{tabular}
+\end{table}
+
+\paragraph{What must be reconstructed?}
+Let \(s=17{,}726\), \(p=8{,}861\) and \(t=z_s^2\). The first
+new state is \(c+t\). Expand in \(t\) about the old orbit.
+After the first step set \((A,B,H)=(1,0,0)\). Subsequent updates
+use the old values throughout,
+\[
+ A'=2z_j A,\qquad B'=2z_j B+A^2,\qquad H'=2z_j H+2AB .
+\]
+Write \(P=z_j+At+Bt^2+Ht^3\). If the exact state is
+\(P+t^4D\), the next remainder coefficient is
+\[
+ D'=(2P+t^4D)D+B^2+2AH+2BHt+H^2t^2 .
+\]
+Starting with \(D=0\), expansion of the square proves the
+identity at every step (\code{ReturnMapSeries.expansion}).
+No division by \(t\) is needed. The recurrence also holds in
+the derivative algebra of \cref{subsec:proof-newton-jet}.
+
+At \(s+p=26{,}587\) start three continuations, retaining degrees
+one, two and three in \(t\). All three agree with the direct HDR
+binary64 projections from that endpoint through \(35{,}451\).
+At \(35{,}452\) only degree three still agrees. The checker
+proves the row-by-row implication \code{ReturnMapReplay.verified}
+for any successful input. In \cref{tab:return-replay-loss},
+each entry \(k\) means the relative error lies strictly between
+\(2^k\) and \(2^{k+1}\).
+
+\begin{table}[!htbp]
+\centering
+\caption[Loss of accuracy after a jump]{Binary exponents of the
+relative error of the three continuations for the View~32 prefix.
+Order is measured in the squared return, so the cubic has degree
+six in the incoming state.}
+\label{tab:return-replay-loss}
+\smallskip
+\begin{tabular}{lrrr}
+\hline
+Position & Linear & Quadratic & Cubic\\
+\hline
+Endpoint \(26{,}587\) & \(-2{,}249\) & \(-4{,}497\) & \(-6{,}746\)\\
+Next return \(35{,}452\) & \(3{,}555\) & \(1{,}307\) & \(-942\)\\
+\hline
+\end{tabular}
+\end{table}
+
+The absolute error grows by a factor between \(2^{2585}\)
+and \(2^{2586}\) in all three cases. At the same time the
+reference magnitude decreases by a factor between \(2^{3218}\)
+and \(2^{3219}\). The strict relative loss from the table
+is between \(5{,}803\) and \(5{,}805\) bits
+(\code{ReturnMapMagnitude.replay\_loss}). A check of the
+projected endpoint alone would accept all three.
+
+\paragraph{What is checked?}
+The grid unit is \(1/U\), with \(U=2^{32768}\). Rounding both
+decimal components down and adding two grid units of Euclidean
+radius encloses the exact input. Each disk has integer midpoint
+coordinates and radius \(e\) in grid units. For two disks, let
+\(a,b\) be upper bounds on the norms of their integer centers.
+The product radius is
+\[
+ \left\lceil\frac{a e_2+e_1(b+e_2)}{U}\right\rceil+2 .
+\]
+The final two units pay for the product grid rounding.
+\code{ReturnMapBall} proves the upper norms from outward rounding
+of the leading 32 bits and proves enclosure under the integer
+operations. Addition adds the radii.
+
+For each coordinate, \code{ReturnMapWord} requires the entire
+interval to occupy one supported binade and to lie strictly
+inside one rounding cell. Equality at a midpoint cannot pass.
+For magnitude ratios, \code{ReturnMapMagnitude} checks proposed
+integer square roots by squaring the adjacent integers. It then
+compares upper and lower bounds by cross multiplication.
+An unresolved inequality gives no certificate.
+\Cref{subsec:proof-common-model} describes the executable check
+and its trust boundary. The real-arithmetic experiment identifies
+the effect of truncation. The corresponding finite MPIR regression
+in \cref{sec:testing} checks a separate implementation contract.
 
 \subsection{A single tolerance check for a finite prefix}
 \label{subsec:reference-orbit-proof-tolerance}

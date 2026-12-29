@@ -1,5 +1,6 @@
 #pragma once
 
+#include "AdaptiveNewton.h"
 #include "ConsoleLog.h"
 #include "DirectConvolutionSession.h"
 #include "Exceptions.h"
@@ -494,6 +495,170 @@ EvaluateCriticalOrbitAndDerivs_GPU(const mpf_t cReal,
                                                                 shouldAbort,
                                                                 onProgress,
                                                                 progressContext);
+}
+
+// An observed run has one owner for its device state, table preparation
+// and narrow buffer. Keeping the active trajectory live across chunks is
+// important at the upper buckets, where the endpoint alone costs megabytes.
+template <class P> struct AdaptiveNewtonSession<P>::Storage {
+    static constexpr bool SupportsDirect = P::GlobalNumUint32 <= DirectConvolution::MaxActive;
+    LaunchParams Launch{0, 0};
+    std::unique_ptr<NTT::ReferencePreparedTables<P>> Prepared;
+    std::unique_ptr<NTT::GpuNewtonSession<P>> Transform;
+    std::unique_ptr<std::conditional_t<SupportsDirect, DirectConvolution::Session<P>, std::nullptr_t>>
+        Direct;
+    CudaDevicePtr<NewtonObservation> Rows;
+
+    HpSharkNewtonResults<P> &
+    State()
+    {
+        if constexpr (SupportsDirect) {
+            if (Direct)
+                return Direct->GetResults();
+        }
+        return Transform->GetResults();
+    }
+
+    void
+    Advance(uint32_t count, NewtonWindow window)
+    {
+        if constexpr (SupportsDirect) {
+            if (Direct) {
+                Direct->AdvanceAdaptiveNewton(count, window);
+                return;
+            }
+        }
+        auto &state = State();
+        uint64_t limit = count;
+        OrbitArithmetic::CheckCuda(
+            cudaMemcpy(
+                &state.DeviceResults->MaxRuntimeIters, &limit, sizeof(limit), cudaMemcpyHostToDevice),
+            "cudaMemcpy(Adaptive Newton length)");
+        void *arguments[]{&state.DeviceResults, &state.DeviceDebugStorage, nullptr, &window};
+        auto stream = reinterpret_cast<cudaStream_t>(state.Stream);
+        NTT::ComputeHpSharkNewtonGpuLoop<P, NewtonWindow>(Launch, stream, arguments);
+    }
+};
+
+template <class P>
+AdaptiveNewtonSession<P>::AdaptiveNewtonSession(
+    const mpf_t cx, const mpf_t cy, uint32_t active, uint64_t remaining, OrbitProduct product)
+    : m_Storage(std::make_unique<Storage>())
+{
+    auto &s = *m_Storage;
+    auto x = std::make_unique<HpSharkFloat<P>>();
+    auto y = std::make_unique<HpSharkFloat<P>>();
+    x->MpfToHpGpu(cx, InjectNoiseInLowOrder::Disable);
+    y->MpfToHpGpu(cy, InjectNoiseInLowOrder::Disable);
+    s.Rows = OrbitArithmetic::AllocateDevice<NewtonObservation>(
+        sizeof(NewtonObservation) * HpSharkNewtonResults<P>::ChunkIterations,
+        "cudaMalloc(Adaptive Newton rows)");
+    if (product == OrbitProduct::Automatic)
+        product = DirectConvolution::Policy::Select(
+            ReferenceConsumer::Newton, active, remaining, OrbitTables::Fresh);
+    if constexpr (Storage::SupportsDirect) {
+        if (product == OrbitProduct::Complete) {
+            const auto plan = DirectConvolution::Session<P>::SelectAdaptiveNewton(active);
+            if (plan.Blocks) {
+                s.Direct = std::make_unique<DirectConvolution::Session<P>>(
+                    s.Launch, typename P::Float{}, *x, *y, plan);
+                return;
+            }
+        }
+    }
+    s.Prepared = NTT::PrepareHpSharkReferenceTables<P>(s.Launch, *x, *y, active);
+    s.Transform = std::make_unique<NTT::GpuNewtonSession<P>>(s.Launch, *x, *y, *s.Prepared);
+}
+
+template <class P> AdaptiveNewtonSession<P>::~AdaptiveNewtonSession() = default;
+
+template <class P>
+OrbitProduct
+AdaptiveNewtonSession<P>::Product() const
+{
+    return m_Storage->Transform ? OrbitProduct::Transform : OrbitProduct::Complete;
+}
+
+template <class P>
+void
+AdaptiveNewtonSession<P>::Restore(uint64_t index, NewtonEndpoint point)
+{
+    auto &state = m_Storage->State();
+    // Session creation supplies the zero input. An explicit zero restore
+    // also discards an earlier tentative suffix, including its derivatives.
+    if (index) {
+        state.ZReal.MpfToHpGpu(point.X, InjectNoiseInLowOrder::Disable);
+        state.ZImag.MpfToHpGpu(point.Y, InjectNoiseInLowOrder::Disable);
+        state.DzdcReal.MpfToHpGpu(point.Dx, InjectNoiseInLowOrder::Disable);
+        state.DzdcImag.MpfToHpGpu(point.Dy, InjectNoiseInLowOrder::Disable);
+        state.D2Real = typename P::Float{point.Qx};
+        state.D2Imag = typename P::Float{point.Qy};
+    } else {
+        const auto zero = std::make_unique<HpSharkFloat<P>>();
+        state.ZReal = state.ZImag = state.DzdcReal = state.DzdcImag = *zero;
+        state.D2Real = state.D2Imag = typename P::Float{};
+    }
+    state.Status = NewtonPlanStatus::Ready;
+    state.OutputIterCount = 0;
+    const auto bytes =
+        reinterpret_cast<uintptr_t>(&state.Workspace) - reinterpret_cast<uintptr_t>(&state.ZReal);
+    OrbitArithmetic::CheckCuda(
+        cudaMemcpy(&state.DeviceResults->ZReal, &state.ZReal, bytes, cudaMemcpyHostToDevice),
+        "cudaMemcpy(Adaptive Newton restore)");
+}
+
+template <class P>
+uint32_t
+AdaptiveNewtonSession<P>::Advance(uint32_t count,
+                                  uint32_t first,
+                                  int32_t returnExponent,
+                                  NewtonObservation *host)
+{
+    if (!count || count > HpSharkNewtonResults<P>::ChunkIterations || !host)
+        throw FractalShark::FractalSharkSeriousException("Invalid Adaptive Newton observation batch");
+    auto &s = *m_Storage;
+    s.Advance(count, {s.Rows.get(), first, returnExponent});
+    auto &state = s.State();
+    // Status and count share a short contiguous span with curvature.
+    // A failed plan must never appear to be an intentional short batch.
+    const auto bytes =
+        reinterpret_cast<uintptr_t>(&state.MaxRuntimeIters) - reinterpret_cast<uintptr_t>(&state.Status);
+    OrbitArithmetic::CheckCuda(
+        cudaMemcpy(&state.Status, &state.DeviceResults->Status, bytes, cudaMemcpyDeviceToHost),
+        "cudaMemcpy(Adaptive Newton progress)");
+    if (state.Status != NewtonPlanStatus::Ready || !state.OutputIterCount ||
+        state.OutputIterCount > count)
+        throw FractalShark::FractalSharkSeriousException(
+            "Adaptive Newton GPU plan failed or made invalid progress");
+    const auto written = uint32_t(state.OutputIterCount);
+    OrbitArithmetic::CheckCuda(
+        cudaMemcpy(host, s.Rows.get(), written * sizeof(NewtonObservation), cudaMemcpyDeviceToHost),
+        "cudaMemcpy(Adaptive Newton rows)");
+    if (written < count) {
+        const auto &last = host[written - 1];
+        if (written < first || (last.X.Leading && last.X.Exponent > returnExponent) ||
+            (last.Y.Leading && last.Y.Exponent > returnExponent))
+            throw FractalShark::FractalSharkSeriousException("Incomplete Adaptive Newton GPU batch");
+    }
+    return written;
+}
+
+template <class P>
+void
+AdaptiveNewtonSession<P>::Download(NewtonEndpoint point)
+{
+    auto &state = m_Storage->State();
+    const auto bytes =
+        reinterpret_cast<uintptr_t>(&state.Workspace) - reinterpret_cast<uintptr_t>(&state.ZReal);
+    OrbitArithmetic::CheckCuda(
+        cudaMemcpy(&state.ZReal, &state.DeviceResults->ZReal, bytes, cudaMemcpyDeviceToHost),
+        "cudaMemcpy(Adaptive Newton endpoint)");
+    state.ZReal.HpGpuToMpf(point.X);
+    state.ZImag.HpGpuToMpf(point.Y);
+    state.DzdcReal.HpGpuToMpf(point.Dx);
+    state.DzdcImag.HpGpuToMpf(point.Dy);
+    point.Qx = FractalShark::HDRFloat<double>{state.D2Real};
+    point.Qy = FractalShark::HDRFloat<double>{state.D2Imag};
 }
 
 } // namespace HpShark

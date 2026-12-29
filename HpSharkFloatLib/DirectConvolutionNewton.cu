@@ -1,3 +1,4 @@
+#include "AdaptiveNewton.h"
 #include "DirectConvolutionSession_cu.h"
 #include "OrbitRecurrence_cu.h"
 
@@ -6,9 +7,10 @@ namespace HpShark::DirectConvolution {
 // register file. Launch planning checks actual residency at the active width.
 constexpr int CaptureRegisterLimit = 64;
 
-template <class P>
+template <class P, class... Windows>
 __global__ void
-__maxnreg__(CaptureRegisterLimit) Newton(Endpoint<P> *state, Workspace *work, int active, int count)
+__maxnreg__(CaptureRegisterLimit)
+    Newton(Endpoint<P> *state, Workspace *work, int active, int count, Windows... windows)
 {
     extern __shared__ uint64_t scratch[];
     auto grid = cooperative_groups::this_grid();
@@ -23,11 +25,43 @@ __maxnreg__(CaptureRegisterLimit) Newton(Endpoint<P> *state, Workspace *work, in
             HpShark::OrbitArithmetic::UpdateD2<P>(state);
         Capture<P>(*state, slot, active);
         grid.sync();
-        const int required = step + 1 == count ? int(P::GlobalNumUint32) : active;
+        // Any observed step can terminate a batch. Clear inactive words
+        // there too, so downloading a short endpoint never copies stale data.
+        const int required = sizeof...(Windows) || step + 1 == count ? int(P::GlobalNumUint32) : active;
         CompleteStep<P>(grid, *state, *work, slot, active, required, scratch);
         if (leader)
             ++state->OutputIterCount;
+        if constexpr (sizeof...(Windows) != 0) {
+            if ((HpShark::OrbitArithmetic::ObserveNewton(*state, uint32_t(step), windows) || ...))
+                break;
+        }
     }
+}
+
+template <class P>
+typename Session<P>::Plan
+Session<P>::SelectAdaptiveNewton(uint32_t active)
+requires(P::EnableNewtonRaphson)
+{
+    auto plan = DeviceCapacity(active, reinterpret_cast<const void *>(Newton<P, NewtonWindow>));
+    plan.Blocks = ResidentBlocks(plan.Active, ReferenceConsumer::Newton, plan.Blocks);
+    return plan;
+}
+
+template <class P>
+void
+Session<P>::AdvanceAdaptiveNewton(uint32_t count, NewtonWindow window)
+requires(P::EnableNewtonRaphson)
+{
+    auto &s = *m_Storage;
+    int steps = int(count);
+    auto *device = s.Device.get();
+    auto *work = s.Work.get();
+    void *args[]{&device, &work, &s.Active, &steps, &window};
+    HpShark::OrbitArithmetic::CheckCuda(
+        cudaLaunchCooperativeKernel(s.Kernel, s.Blocks, Threads, args, s.Shared, nullptr),
+        "cudaLaunchCooperativeKernel(Adaptive Newton columns)");
+    // The common capture owner waits for progress before reading any row.
 }
 
 // Let Z = X + iY and D = U + iV. Every block holds just two aligned

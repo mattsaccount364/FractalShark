@@ -1,6 +1,7 @@
 #include "../KernelInvokeNewton_cu.h"
 
 #define ExplicitlyInstantiate(SharkFloatParams)                                                         \
+    template class AdaptiveNewtonSession<SharkFloatParams>;                                            \
     template class HpShark::NTT::GpuNewtonSession<SharkFloatParams>;                                    \
     template uint64_t EvaluateCriticalOrbitAndDerivs_GPU<SharkFloatParams>(                             \
         const mpf_t,                                                                                    \

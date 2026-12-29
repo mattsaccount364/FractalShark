@@ -137,7 +137,10 @@ MenuState::IsEnabled(Rule rule) const noexcept
 
         case Rule::EnableIfNRCheckpointExists: {
             std::error_code error;
-            return std::filesystem::exists("nr_checkpoint.txt", error);
+            const auto path = m_Fractal.GetNRInnerLoopBackend() == NRInnerLoopBackend::AdaptiveReturnMap
+                                  ? Newton::AdaptiveCheckpointName
+                                  : "nr_checkpoint.txt";
+            return std::filesystem::exists(path, error);
         }
 
         case Rule::EnableIfCustomPaletteLoaded:
@@ -333,8 +336,8 @@ MenuState::GetRadioSelection(RadioGroup group) const
                     return IDM_NR_INNERLOOP_CPU;
                 case NRInnerLoopBackend::CpuST:
                     return IDM_NR_INNERLOOP_CPUST;
-                case NRInnerLoopBackend::CpuCertifiedReturnMap:
-                    return IDM_NR_INNERLOOP_CERTIFIED_RETURN_MAP;
+                case NRInnerLoopBackend::AdaptiveReturnMap:
+                    return IDM_NR_INNERLOOP_ADAPTIVE_RETURN_MAP;
                 default:
                     return IDM_NR_INNERLOOP_AUTO;
             }

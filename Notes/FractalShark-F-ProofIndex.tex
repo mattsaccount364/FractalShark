@@ -91,11 +91,11 @@ executable entry points.
   \code{square\_disk}, \code{endpoint\_error}, \code{same\_exit},
   \code{replay}.
 
-\item[Hybrid reference generation.] Leading-word capture, one-block
+\item[Certified hybrid generation.] Leading-word capture, one-block
   coefficients, degree-eight reconstruction, individual perturbation
   and ST stream equality on success. A failed attempt can give way
   to a complete restart with a different producer.
-  See \cref{subsec:proof-hybrid-return}.
+  See \cref{subsec:proof-hybrid-return,subsec:proof-hybrid-work}.
 
   Modules \code{HybridReturnMap}, \code{HybridReturnMapChecks}.
 
@@ -117,6 +117,259 @@ executable entry points.
   \code{rebuilt\_step}, \code{retry\_probe}, \code{same\_stream},
   \code{private\_prefix}, \code{whole\_commit}, \code{whole\_restart},
   \code{certified\_commit}.
+
+\item[Hybrid arithmetic and nested blocks.] Width proposals, variable-grid noise,
+  capture layout, weighted convolution, endpoint chains, silent recovery and
+  the distinct exact and bounded publication contracts.
+  See \cref{subsec:proof-hybrid-return,subsec:proof-adaptive-accuracy,subsec:proof-hybrid-work}.
+
+  Modules \code{AdaptiveReturnMap}, \code{AdaptiveReturnMapChecks}.
+
+  Results \code{Predictor.\allowbreak guarded\_\allowbreak step},
+  \code{Predictor.\allowbreak preview\_\allowbreak range},
+  \code{Predictor.\allowbreak preview\_\allowbreak step},
+  \code{Predictor.\allowbreak preview\_\allowbreak gain},
+  \code{Predictor.\allowbreak excess\_\allowbreak nonneg},
+  \code{Predictor.\allowbreak excess\_\allowbreak zero},
+  \code{Predictor.\allowbreak guarded\_\allowbreak run}, \code{mixed\_\allowbreak noise},
+  \code{cpu\_\allowbreak stage}, \code{gpu\_\allowbreak stage}, \code{checkpoint},
+  \code{staged\_\allowbreak prefix}, \code{capture\_\allowbreak column},
+  \code{clipped\_\allowbreak product}, \code{scalar\_\allowbreak factors},
+  \code{gauss\_\allowbreak product}, \code{gauss\_\allowbreak square},
+  \code{scaled\_\allowbreak bound}, \code{size\_\allowbreak bound},
+  \code{split\_\allowbreak product}, \code{omitted\_\allowbreak bound},
+  \code{advance\_\allowbreak error}, \code{fit\_\allowbreak step}, \code{variation},
+  \code{horner}, \code{endpoint}, \code{trained}, \code{endpoint\_\allowbreak chain},
+  \code{shortened\_\allowbreak chain}, \code{prefix\_\allowbreak addresses},
+  \code{shorter\_\allowbreak training\_\allowbreak work}, \code{leading\_\allowbreak upper},
+  \code{prefix\_\allowbreak distance}, \code{prefix\_\allowbreak word},
+  \code{Issued.\allowbreak bound}, \code{bounded\_\allowbreak retry},
+  \code{nested\_\allowbreak disk}, \code{nested\_\allowbreak keys},
+  \code{Evidence.\allowbreak bounds}, \code{exact\_\allowbreak stream},
+  \code{spacing\_\allowbreak lower}, \code{binade\_\allowbreak floor},
+  \code{checked\_\allowbreak word}, \code{promoted\_\allowbreak repeat},
+  \code{linear\_\allowbreak tile}, \code{adaptive\_\allowbreak commit},
+  \code{adaptive\_\allowbreak stopped}.
+
+\item[Precision and component accuracy.] Least proposed limb width,
+  inverse noise threshold, finite reduction budget, component signs, relative
+  pair error and separated comparisons.
+  See \cref{subsec:proof-adaptive-accuracy}.
+
+  Modules \code{ReturnMapAccuracy}, \code{ReturnMapAccuracyChecks}.
+
+  Results \code{covers\_\allowbreak iff}, \code{noise\_\allowbreak factor},
+  \code{noise\_\allowbreak iff}, \code{noise\_\allowbreak lt\_\allowbreak iff},
+  \code{narrow\_\allowbreak charge}, \code{unspent\_\allowbreak positive}, \code{spend},
+  \code{charge\_\allowbreak sum}, \code{half\_\allowbreak budget},
+  \code{tail\_\allowbreak budget}, \code{debit\_\allowbreak bounds},
+  \code{debit\_\allowbreak full}, \code{interval\_\allowbreak bill},
+  \code{interval\_\allowbreak budget}, \code{Component.\allowbreak weaken},
+  \code{checked\_\allowbreak component}, \code{window\_\allowbreak shift}, \code{matched},
+  \code{shifted}, \code{reserved\_\allowbreak component}, \code{components},
+  \code{unit\_\allowbreak range}, \code{Component.\allowbreak relative},
+  \code{Component.\allowbreak sign}, \code{pair\_\allowbreak relative},
+  \code{published\_\allowbreak relative}, \code{comparison}, \code{next\_\allowbreak word}.
+
+\item[Geometry of a return.] Parameter travel, center sensitivity,
+  critical squaring, growth along a passage and interior word eligibility.
+  See \cref{subsec:proof-return-geometry}.
+
+  Modules \code{ReturnMapGeometry}, \code{ReturnMapGeometryChecks}.
+
+  Results \code{Trace.\allowbreak exact}, \code{Trace.\allowbreak restrict},
+  \code{near\_\allowbreak parameter}, \code{center\_\allowbreak band},
+  \code{travel\_\allowbreak bound}, \code{several\_\allowbreak returns},
+  \code{prefix\_\allowbreak identity}, \code{exact\_\allowbreak growth},
+  \code{Scanned.\allowbreak disks}, \code{observed\_\allowbreak square}, \code{growth},
+  \code{safe\_\allowbreak iff}, \code{loss\_\allowbreak floor}, \code{enough\_\allowbreak room},
+  \code{Scanned.\allowbreak visit}, \code{invariant\_\allowbreak returns},
+  \code{interior\_\allowbreak from\_\allowbreak center}, \code{outside\_\allowbreak disk},
+  \code{return\_\allowbreak bits}.
+
+\item[Interpolating a long passage.] Weighted polynomial division,
+  finite disk scan, arithmetic enclosures, projected margins, commit indices
+  and the cost of discarded batches.
+  See \cref{subsec:proof-interpolated-return,subsec:proof-hybrid-work}.
+
+  Modules \code{InterpolatedReturnMap}, \code{InterpolatedReturnMapChecks}.
+
+  Results \code{Weighted.\allowbreak at\_\allowbreak point}, \code{Weighted.\allowbreak divide},
+  \code{weights\_\allowbreak one}, \code{centered}, \code{peel}, \code{remainder},
+  \code{squared\_\allowbreak input}, \code{first\_\allowbreak step},
+  \code{Disk.\allowbreak advance}, \code{Disk.\allowbreak ordinate},
+  \code{Disk.\allowbreak resume}, \code{enclosed\_\allowbreak product},
+  \code{enclosed\_\allowbreak difference}, \code{Product.\allowbreak bound},
+  \code{residual\_\allowbreak bound}, \code{denominator}, \code{quotient},
+  \code{checked\_\allowbreak term}, \code{term}, \code{centered\_\allowbreak zero},
+  \code{Accumulate.\allowbreak bound}, \code{endpoint\_\allowbreak error},
+  \code{Reserved.\allowbreak shift}, \code{upper}, \code{Reserved.\allowbreak magnitude},
+  \code{Published.\allowbreak bound}, \code{endpoint}, \code{commit},
+  \code{capture\_\allowbreak layout}, \code{rejected}, \code{committed\_\allowbreak indices},
+  \code{cut\_\allowbreak cost}, \code{charged\_\allowbreak cuts},
+  \code{gpu\_\allowbreak saving}.
+
+\item[Selecting wide anchors.] Exponent ties, approximation factor,
+  consumed positions, exact offsets and retained whole limbs.
+  See \cref{subsec:proof-interpolated-return}.
+
+  Modules \code{ReturnMapAnchors}, \code{ReturnMapAnchorsChecks}.
+
+  Results \code{max\_\allowbreak exponent}, \code{keeps\_\allowbreak first}, \code{selected},
+  \code{factor\_\allowbreak two}, \code{unique\_\allowbreak anchor},
+  \code{read\_\allowbreak iff}, \code{pair\_\allowbreak iff}, \code{wide\_\allowbreak width}.
+
+\item[Observation accuracy and separation.] Radial remainder, bits
+  per node, growth of weights, and transport to fixed input squares.
+  See \cref{subsec:proof-interpolated-return}.
+
+  Modules \code{ReturnMapNodes}, \code{ReturnMapNodesChecks}.
+
+  Results \code{radial\_\allowbreak remainder}, \code{at\_\allowbreak node},
+  \code{square\_\allowbreak gap}, \code{squared\_\allowbreak cluster},
+  \code{gained\_\allowbreak bits}, \code{uniform\_\allowbreak bits},
+  \code{weight\_\allowbreak norm}, \code{condition\_\allowbreak bound},
+  \code{data\_\allowbreak bound}, \code{uniform\_\allowbreak data},
+  \code{conditioned\_\allowbreak endpoint}, \code{added\_\allowbreak budget},
+  \code{candidate\_\allowbreak count}, \code{better\_\allowbreak remainder},
+  \code{crowded\_\allowbreak pair}, \code{observation}.
+
+\item[Arithmetic of a jump.] Measured projection error,
+  upper magnitude, distinct nodes and accumulated residual checks.
+  See \cref{subsec:proof-adaptive-accuracy,subsec:proof-interpolated-return}.
+
+  Modules \code{ReturnMapCertificates}, \code{ReturnMapCertificatesChecks}.
+
+  Results \code{measured\_\allowbreak gate}, \code{prefix\_\allowbreak upper},
+  \code{component\_\allowbreak lower}, \code{distinct}, \code{Remainder.\allowbreak bound},
+  \code{Evaluation.\allowbreak separate}, \code{evaluated}.
+
+\item[Mixed reference walks.] Finite ST source, validity through
+  skipped rows, transfers and replay, work accounting and delivery through
+  a stop inside a jump.
+  See \cref{subsec:proof-interpolated-return,subsec:proof-hybrid-work}.
+
+  Modules \code{ReturnMapChain}, \code{ReturnMapChainChecks}.
+
+  Results \code{Transfer.\allowbreak valid}, \code{Ordinary.\allowbreak valid},
+  \code{Output.\allowbreak publish}, \code{Jump.\allowbreak certify},
+  \code{st\_\allowbreak source}, \code{Source.\allowbreak advance}, \code{shorten},
+  \code{Jump.\allowbreak extend}, \code{Walk.\allowbreak certified},
+  \code{Walk.\allowbreak counts}, \code{Walk.\allowbreak strict\_\allowbreak saving},
+  \code{Walk.\allowbreak stopped}, \code{Walk.\allowbreak after\_\allowbreak replay},
+  \code{certified\_\allowbreak mixed}.
+
+\item[Sustained reuse.] Existence of an invariant error radius,
+  transient growth, repeated admissible jumps and GPU sample savings.
+  See \cref{subsec:proof-interpolated-return,subsec:proof-hybrid-work}.
+
+  Modules \code{ReturnMapReuse}, \code{ReturnMapReuseChecks}.
+
+  Results \code{carry\_\allowbreak mono}, \code{square\_\allowbreak balance},
+  \code{invariant\_\allowbreak iff}, \code{finite\_\allowbreak chain},
+  \code{entry\_\allowbreak bound}, \code{sustained}, \code{gpu\_\allowbreak work},
+  \code{factor\_\allowbreak saving}.
+
+\item[Cost of nested fits.] Training, replay and delivery charges,
+  finite break-even tests, conditional asymptotic improvements and the cost
+  of an ordinary trace.
+  See \cref{subsec:proof-hybrid-work}.
+
+  Modules \code{ReturnMapWork}, \code{ReturnMapWorkChecks}.
+
+  Results \code{product\_\allowbreak cap}, \code{coefficient\_\allowbreak saving},
+  \code{Stage.\allowbreak account}, \code{Stage.\allowbreak faster\_\allowbreak iff},
+  \code{productive\_\allowbreak depth}, \code{Level.\allowbreak training\_\allowbreak bound},
+  \code{Level.\allowbreak evaluation\_\allowbreak bound}, \code{nested\_\allowbreak cost},
+  \code{productive\_\allowbreak coverage}, \code{productive\_\allowbreak cost},
+  \code{Trace.\allowbreak promoted\_\allowbreak scale},
+  \code{Trace.\allowbreak promoted\_\allowbreak order},
+  \code{Trace.\allowbreak output\_\allowbreak floor},
+  \code{Trace.\allowbreak restart\_\allowbreak floor}, \code{Trace.\allowbreak finite},
+  \code{Trace.\allowbreak scaled}, \code{Trace.\allowbreak strict},
+  \code{Trace.\allowbreak capture\_\allowbreak cost},
+  \code{Trace.\allowbreak Saving.\allowbreak withCapture},
+  \code{Trace.\allowbreak captured\_\allowbreak order},
+  \code{Trace.\allowbreak strict\_\allowbreak order},
+  \code{Trace.\allowbreak doubled\_\allowbreak depth},
+  \code{Trace.\allowbreak fixed\_\allowbreak parent},
+  \code{Trace.\allowbreak sample\_\allowbreak count},
+  \code{Trace.\allowbreak quadratic\_\allowbreak rates},
+  \code{Trace.\allowbreak quadratic\_\allowbreak order},
+  \code{Trace.\allowbreak no\_\allowbreak reuse}.
+
+\item[Future accuracy after a return.] Backward budgets, composable passage summaries, sufficient precision and failure tests.
+  See \cref{subsec:proof-return-horizon}.
+
+  Modules \code{ReturnMapHorizon}, \code{ReturnMapHorizonChecks}.
+
+  Results \code{Stage.\allowbreak nonneg}, \code{Stage.\allowbreak monotone},
+  \code{Stage.\allowbreak admit}, \code{budget\_\allowbreak iff},
+  \code{forward\_\allowbreak append}, \code{backward\_\allowbreak append},
+  \code{forward\_\allowbreak nonneg}, \code{forward\_\allowbreak mono},
+  \code{admitted\_\allowbreak end}, \code{possible\_\allowbreak iff}, \code{affine},
+  \code{endpoint\_\allowbreak iff}, \code{future\_\allowbreak bits},
+  \code{Passage.\allowbreak complete}, \code{ordinary}, \code{ordinary\_\allowbreak passage},
+  \code{map\_\allowbreak passage}, \code{summarized}, \code{summary\_\allowbreak iff},
+  \code{two\_\allowbreak sided}, \code{relative\_\allowbreak obstruction},
+  \code{relative\_\allowbreak identity}.
+
+\item[Delayed disagreement.] Identical early projections can precede a different decision arbitrarily far down the same recurrence.
+  See \cref{subsec:proof-return-horizon}.
+
+  Modules \code{ReturnMapDelayed}, \code{ReturnMapDelayedChecks}.
+
+  Results \code{critical}, \code{same\_\allowbreak map}, \code{bracket},
+  \code{upper\_\allowbreak cell}, \code{terminal\_\allowbreak scale},
+  \code{identical\_\allowbreak before}, \code{different\_\allowbreak at},
+  \code{arbitrary\_\allowbreak delay}.
+
+\item[Complex disk arithmetic.] Outward integer products, accumulated radii and component bounds.
+  See \cref{subsec:proof-return-replay}.
+
+  Modules \code{ReturnMapBall}, \code{ReturnMapBallChecks}.
+
+  Results \code{origin\_\allowbreak ok}, \code{identity\_\allowbreak ok},
+  \code{plus\_\allowbreak ok}, \code{upper\_\allowbreak ok}, \code{quantized}, \code{charged},
+  \code{times\_\allowbreak ok}, \code{sq\_\allowbreak ok}, \code{components},
+  \code{scaled\_\allowbreak value}, \code{component\_\allowbreak error}.
+
+\item[HDR sample cells.] Unique normalized words from strict interior tests and their exact comparison.
+  See \cref{subsec:proof-return-replay}.
+
+  Modules \code{ReturnMapWord}, \code{ReturnMapWordChecks}.
+
+  Results \code{rounded\_\allowbreak grid}, \code{nearest}, \code{on\_\allowbreak grid},
+  \code{sound}, \code{pair\_\allowbreak sound}, \code{read\_\allowbreak injective},
+  \code{compare}.
+
+\item[Polynomial return and continuation.] Cubic expansion with a factored remainder, training and propagation in a commutative ring.
+  See \cref{subsec:proof-return-replay}.
+
+  Modules \code{ReturnMapSeries}, \code{ReturnMapSeriesChecks}.
+
+  Results \code{follow\_\allowbreak orbit}, \code{shift}, \code{base}, \code{expansion},
+  \code{coefficient\_\allowbreak step}, \code{evaluate}, \code{trained},
+  \code{step\_\allowbreak ok}, \code{continued}.
+
+\item[A projection replay.] A successful scan locates the first mismatching pair and checks the continuations against the direct sequence.
+  See \cref{subsec:proof-return-replay}.
+
+  Modules \code{ReturnMapReplay}, \code{ReturnMapReplayChecks}.
+
+  Results \code{agrees\_\allowbreak ok}, \code{copies\_\allowbreak ok},
+  \code{pattern\_\allowbreak ok}, \code{scan\_\allowbreak ok}, \code{replay\_\allowbreak ok},
+  \code{encode\_\allowbreak ok}, \code{verified}, \code{probe\_\allowbreak ok}.
+
+\item[Quantifying amplification.] Checked binary brackets separate absolute growth and shrinking return magnitude.
+  See \cref{subsec:proof-return-replay}.
+
+  Modules \code{ReturnMapMagnitude}, \code{ReturnMapMagnitudeChecks}.
+
+  Results \code{difference\_\allowbreak ok}, \code{mid\_\allowbreak square}, \code{bound},
+  \code{dyadic}, \code{bracket\_\allowbreak ok}, \code{relative\_\allowbreak ok},
+  \code{row\_\allowbreak ok}, \code{locate\_\allowbreak ok}, \code{split},
+  \code{lost\_\allowbreak bits}, \code{replay\_\allowbreak loss}.
 
 \item[MT3 workers and rounding.] Expanded recurrence, intermediate allowances, overlap, payload visibility, and buffer reuse.
   See \cref{subsec:reference-orbit-proof-mt3-exact,subsec:reference-orbit-proof-mt3-precision}.
@@ -618,7 +871,7 @@ The packed representation uses modules \code{LosslessWords}, \code{LosslessBlock
   \code{GPU.\allowbreak Refinement.\allowbreak refinement\_\allowbreak floor},
   \code{GPU.\allowbreak Refinement.\allowbreak root\_\allowbreak in\_\allowbreak disk}.
 
-\item[Newton return maps.] Interpolation, parameter shifts, variable
+\item[Newton identities and isolated centers.] Interpolation, parameter shifts, variable
   tails, proposal checks and independent certification of a stored
   center. See \cref{subsec:proof-return-newton}.
 
@@ -633,6 +886,288 @@ The packed representation uses modules \code{LosslessWords}, \code{LosslessBlock
   \code{agreement\_needs\_check}, \code{fresh\_on\_failure},
   \code{certified\_root}, \code{consume\_append}, \code{pipeline\_eq},
   \code{integer\_root}, \code{publication\_gate}, \code{published\_root}.
+
+\item[Adaptive error transport.] Component disks for an ordinary recurrence, observation, representation change, and rollback.
+  See \cref{subsec:proof-newton-adaptive}.
+
+  Modules \code{NewtonAdaptiveTransport}, \code{NewtonAdaptiveChecks}.
+
+  Results \code{Radii.\allowbreak refl}, \code{Radii.\allowbreak Holds.\allowbreak widen},
+  \code{Radii.\allowbreak Holds.\allowbreak transfer},
+  \code{Radii.\allowbreak Holds.\allowbreak weighted}, \code{unweight}, \code{actual}, \code{pair},
+  \code{square\_\allowbreak disk}, \code{ordinary}, \code{quotient}, \code{stored}, \code{head},
+  \code{resume}.
+
+\item[Trained blocks.] Conservation of low degrees, total coefficient mass, and the analytic tail of a skipped block.
+  See \cref{subsec:proof-newton-adaptive}.
+
+  Modules \code{NewtonAdaptivePolynomial}, \code{NewtonAdaptiveChecks}.
+
+  Results \code{scalar\_\allowbreak mul}, \code{scalar\_\allowbreak add},
+  \code{Term.\allowbreak eval\_\allowbreak join}, \code{Term.\allowbreak degree\_\allowbreak join},
+  \code{Term.\allowbreak mass\_\allowbreak join}, \code{Term.\allowbreak mass\_\allowbreak pos},
+  \code{mass\_\allowbreak pos}, \code{val\_\allowbreak cross}, \code{mass\_\allowbreak cross},
+  \code{cut\_\allowbreak cross}, \code{power}, \code{monomial}, \code{truncation},
+  \code{train\_\allowbreak eq}, \code{mass\_\allowbreak bound}, \code{identity}, \code{skipped}.
+
+\item[Entrance and parameter terms.] Pure entrance evaluation, omitted mixed derivatives and the quadratic translation at a new parameter.
+  See \cref{subsec:proof-newton-adaptive}.
+
+  Modules \code{NewtonAdaptiveAxes}, \code{NewtonAdaptiveChecks}.
+
+  Results \code{mixed\_\allowbreak term}, \code{mixed}, \code{no\_\allowbreak constant},
+  \code{entrance}, \code{predict\_\allowbreak add}, \code{constant}, \code{origin},
+  \code{predict\_\allowbreak term}, \code{predict\_\allowbreak triangle}, \code{shift},
+  \code{power\_\allowbreak z}, \code{axis\_\allowbreak z}, \code{separate}.
+
+\item[Adaptive interpolation.] Division of triples with an uncertain scalar pivot and evaluation of the checked diagonal.
+  See \cref{subsec:proof-newton-adaptive}.
+
+  Modules \code{NewtonAdaptiveTable}, \code{NewtonAdaptiveChecks}.
+
+  Results \code{difference}, \code{fold}, \code{channel}, \code{Triangular.\allowbreak solve},
+  \code{Diagonal.\allowbreak distinct}, \code{Diagonal.\allowbreak correct}.
+
+\item[Chained adaptive jumps.] Observation labels, analytic domains and the retained endpoint after ordinary steps, jumps and restarts.
+  See \cref{subsec:proof-newton-adaptive}.
+
+  Modules \code{NewtonAdaptivePath}, \code{NewtonAdaptiveChecks}.
+
+  Results \code{magnitude\_\allowbreak pos}, \code{tube}, \code{gain\_\allowbreak eq}, \code{label},
+  \code{entrance}, \code{Trained.\allowbreak sound}, \code{EntranceFit.\allowbreak sound},
+  \code{half\_\allowbreak bound}, \code{Interpolated.\allowbreak sound}, \code{fresh},
+  \code{Path.\allowbreak sound}, \code{Path.\allowbreak account}, \code{Path.\allowbreak restart}.
+
+\item[Precision of the continuation.] Envelopes through skipped interiors, backward amplification of channel errors and sufficient dyadic widths and degrees.
+  See \cref{subsec:proof-newton-adaptive-precision}.
+
+  Modules \code{NewtonAdaptivePrecision}, \code{NewtonAdaptiveChecks}.
+
+  Results \code{difference}, \code{extend}, \code{envelope\_\allowbreak ge}, \code{observation},
+  \code{price}, \code{positive}, \code{Stretch.\allowbreak input}, \code{Stretch.\allowbreak attach},
+  \code{sufficient\_\allowbreak width}, \code{continuation}, \code{rates},
+  \code{no\_\allowbreak curvature}, \code{degree}.
+
+\item[Corrections at stored precision.] Newton and Halley divisor margins, displacement errors and the extra conditions required for convergence.
+  See \cref{subsec:proof-newton-adaptive}.
+
+  Modules \code{NewtonAdaptiveCorrection}, \code{NewtonAdaptiveChecks}.
+
+  Results \code{divisor}, \code{halley\_\allowbreak margin}, \code{Delivered.\allowbreak sound},
+  \code{allowance}, \code{bridge}, \code{advance}.
+
+\item[Guarded numerical acceptance.] Positive restart, coverage of every proper divisor and conditions for turning a measured residual into a mathematical bound.
+  See \cref{subsec:proof-newton-adaptive}.
+
+  Modules \code{NewtonAdaptivePublication}, \code{NewtonAdaptiveChecks}.
+
+  Results \code{divisors}, \code{Scan.\allowbreak same}, \code{Scan.\allowbreak coverage},
+  \code{Published.\allowbreak numerical}, \code{Local.\allowbreak path},
+  \code{small\_\allowbreak value}, \code{Published.\allowbreak residual},
+  \code{Published.\allowbreak isolated}.
+
+\item[Adaptive scheduling and costs.] Bounded retries, charged work, geometric limits on training and the number of archived visits.
+  See \cref{subsec:proof-newton-adaptive-work}.
+
+  Modules \code{NewtonAdaptiveWork}, \code{NewtonAdaptiveChecks}.
+
+  Results \code{decreases}, \code{attempts}, \code{bounded}, \code{publication\_\allowbreak gate},
+  \code{accounting}, \code{scans}, \code{break\_\allowbreak even}, \code{archive}, \code{cheaper},
+  \code{Levels.\allowbreak sum}, \code{Levels.\allowbreak total}, \code{sub\_\allowbreak cost},
+  \code{Fits.\allowbreak limit}, \code{Levels.\allowbreak training}.
+
+\item[Adaptive refinement from seed to result.] Concrete quotient residuals, accepted corrections and the independent terminal scan of the final coordinate.
+  See \cref{subsec:proof-newton-adaptive}.
+
+  Modules \code{NewtonAdaptiveSolver}, \code{NewtonAdaptiveChecks}.
+
+  Results \code{top\_\allowbreak ok}, \code{bottom\_\allowbreak ok}, \code{update},
+  \code{Run.\allowbreak contract}, \code{end\_\allowbreak to\_\allowbreak end}.
+
+\item[The return with derivatives.] Algebra of second-order triples, arbitrary block lengths and rebasing.
+  See \cref{subsec:proof-newton-jet}.
+
+  Modules \code{NewtonHybridJet}, \code{NewtonHybridJetChecks}.
+
+  Results \code{same}, \code{nilpotent}, \code{reciprocal\_\allowbreak mul},
+  \code{unit\_\allowbreak iff}, \code{add\_\allowbreak data}, \code{mul\_\allowbreak data},
+  \code{sub\_\allowbreak data}, \code{sub\_\allowbreak value}, \code{step\_\allowbreak eq},
+  \code{square\_\allowbreak data}, \code{response\_\allowbreak zero},
+  \code{response\_\allowbreak exact}, \code{run\_\allowbreak exact},
+  \code{whole\_\allowbreak derivatives}, \code{rebase}, \code{fixed\_\allowbreak shift},
+  \code{at\_\allowbreak return}, \code{curvature\_\allowbreak matters}.
+
+\item[Sensitivity of a return.] Weighted component bounds, squaring near zero and separation for division.
+  See \cref{subsec:proof-newton-jet}.
+
+  Modules \code{NewtonHybridNorm}, \code{NewtonHybridNormChecks}.
+
+  Results \code{nonneg}, \code{zero}, \code{on\_\allowbreak scalar}, \code{one},
+  \code{parameter}, \code{opposite}, \code{value}, \code{slope}, \code{curvature},
+  \code{triangle}, \code{sub}, \code{symm}, \code{via}, \code{add\_\allowbreak error},
+  \code{product}, \code{scaling}, \code{square}, \code{critical},
+  \code{square\_\allowbreak error}, \code{diagonal}, \code{precondition},
+  \code{Separator.\allowbreak residual}, \code{Separator.\allowbreak observed},
+  \code{from\_\allowbreak components}, \code{components}, \code{separation\_\allowbreak iff}.
+
+\item[Interpolation with derivatives.] Sample dependence and the product estimate for the centered remainder.
+  See \cref{subsec:proof-newton-table}.
+
+  Modules \code{NewtonHybridInterpolation}, \code{NewtonHybridInterpolationChecks}.
+
+  Results \code{Weighted.\allowbreak at\_\allowbreak point}, \code{Weighted.\allowbreak divide},
+  \code{from\_\allowbreak samples}, \code{peel}, \code{factor\_\allowbreak nonneg},
+  \code{remainder}, \code{translate}, \code{centered}, \code{geometric}, \code{linear}.
+
+\item[Transport across a block.] Uniform control over an entrance disk and a neighborhood of parameters.
+  See \cref{subsec:proof-newton-table}.
+
+  Modules \code{NewtonHybridTube}, \code{NewtonHybridTubeChecks}.
+
+  Results \code{parameter\_\allowbreak change}, \code{Tube.\allowbreak weighted},
+  \code{Tube.\allowbreak bounded}, \code{Tube.\allowbreak magnitude},
+  \code{Tube.\allowbreak move}, \code{Tube.\allowbreak observation}, \code{enter},
+  \code{Tube.\allowbreak excludes}, \code{exact\_\allowbreak tube}.
+
+\item[A finite table.] Divided-difference and evaluation residuals, guard bits and total endpoint error.
+  See \cref{subsec:proof-newton-table}.
+
+  Modules \code{NewtonHybridTable}, \code{NewtonHybridTableChecks}.
+
+  Results \code{Table.\allowbreak pairwise}, \code{Table.\allowbreak check},
+  \code{Table.\allowbreak endpoint}, \code{exact\_\allowbreak table},
+  \code{Uniform.\allowbreak budget}, \code{Uniform.\allowbreak bits}.
+
+\item[Checked trajectories.] Composition of ordinary steps, transfers, archived returns and retries.
+  See \cref{subsec:proof-newton-reuse}.
+
+  Modules \code{NewtonHybridTrace}, \code{NewtonHybridTraceChecks}.
+
+  Results \code{Good.\allowbreak save}, \code{Good.\allowbreak forget},
+  \code{Good.\allowbreak reduce}, \code{Jump.\allowbreak certify}, \code{one\_\allowbreak step},
+  \code{Walk.\allowbreak sound}, \code{Walk.\allowbreak count}, \code{Walk.\allowbreak retry},
+  \code{Walk.\allowbreak next\_\allowbreak parameter}, \code{Walk.\allowbreak derivatives}.
+
+\item[Repeated visits.] A one-node test, repeated jumps and the distinction between an exact return and least period.
+  See \cref{subsec:proof-newton-reuse}.
+
+  Modules \code{NewtonHybridRepeat}, \code{NewtonHybridRepeatChecks}.
+
+  Results \code{single}, \code{renew}, \code{advance}, \code{zero\_\allowbreak transport},
+  \code{hit}, \code{slope\_\allowbreak shift}, \code{squared\_\allowbreak shift},
+  \code{calibrated}, \code{at\_\allowbreak center}, \code{primitive\_\allowbreak guard}.
+
+\item[Parameter changes.] Quadratic prediction, cubic tails and error propagation using observations.
+  See \cref{subsec:proof-newton-reuse}.
+
+  Modules \code{NewtonHybridShift}, \code{NewtonHybridShiftChecks}.
+
+  Results \code{predicted}, \code{translate\_\allowbreak error},
+  \code{predict\_\allowbreak size}, \code{defect}, \code{cube},
+  \code{defect\_\allowbreak bound}, \code{Tail.\allowbreak error},
+  \code{Tail.\allowbreak transfer}, \code{Tail.\allowbreak save},
+  \code{Tail.\allowbreak residual}, \code{spill\_\allowbreak bound},
+  \code{of\_\allowbreak observations}.
+
+\item[A delivered correction.] Newton and Halley residuals, orders of improvement and separate component allowances.
+  See \cref{subsec:proof-newton-solve}.
+
+  Modules \code{NewtonHybridCorrection}, \code{NewtonHybridCorrectionChecks}.
+
+  Results \code{local\_\allowbreak model}, \code{first\_\allowbreak order}, \code{cancellation},
+  \code{second\_\allowbreak order}, \code{lower}, \code{cleared}, \code{newton}, \code{halley},
+  \code{quadratic}, \code{cubic}, \code{halley\_\allowbreak allocation}.
+
+\item[Root isolation from a trajectory.] Derivative variation over a whole disk, contraction and proper-divisor tests.
+  See \cref{subsec:proof-newton-solve}.
+
+  Modules \code{NewtonHybridIsolation}, \code{NewtonHybridIsolationChecks}.
+
+  Results \code{slope\_\allowbreak bound}, \code{exclude}, \code{contraction},
+  \code{isolate\_\allowbreak disk}, \code{isolate}.
+
+\item[Mixed refinement steps.] One isolated center and a checked gain for successive rounded updates.
+  See \cref{subsec:proof-newton-solve}.
+
+  Modules \code{NewtonHybridSolve}, \code{NewtonHybridSolveChecks}.
+
+  Results \code{Step.\allowbreak advance}, \code{sufficient}, \code{Run.\allowbreak accuracy},
+  \code{verified}.
+
+\item[Work of a hybrid search.] Equivalence of prepared and direct tables, setup costs and conditions for a strict asymptotic saving.
+  See \cref{subsec:proof-newton-work}.
+
+  Modules \code{NewtonHybridWork}, \code{NewtonHybridWorkChecks}.
+
+  Results \code{Prepared.\allowbreak count}, \code{Prepared.\allowbreak evaluate},
+  \code{cached\_\allowbreak iff}, \code{triangle\_\allowbreak count},
+  \code{saved\_\allowbreak cells}, \code{full\_\allowbreak count},
+  \code{break\_\allowbreak even}, \code{scaled}, \code{strict\_\allowbreak order},
+  \code{validation\_\allowbreak floor}, \code{example\_\allowbreak saving},
+  \code{example\_\allowbreak order}.
+
+\item[A direct comparison of proposals.] Both derivatives of the moving return, continuation and correction ratios.
+  See \cref{subsec:proof-newton-jump}.
+
+  Modules \code{NewtonHybridReplay}, \code{NewtonHybridReplayChecks}.
+
+  Results \code{add\_\allowbreak ok}, \code{mul\_\allowbreak ok}, \code{pow\_\allowbreak ok},
+  \code{fit\_\allowbreak ok}, \code{estimate\_\allowbreak ok}, \code{continue\_\allowbreak ok},
+  \code{follow\_\allowbreak exact}, \code{base\_\allowbreak exact},
+  \code{sample\_\allowbreak ok}, \code{newton\_\allowbreak ok}, \code{halley\_\allowbreak ok},
+  \code{cross\_\allowbreak ok}, \code{comparison\_\allowbreak ok},
+  \code{Faithful.\allowbreak add}, \code{Faithful.\allowbreak mul},
+  \code{Faithful.\allowbreak sq}, \code{Faithful.\allowbreak twice}, \code{moving},
+  \code{Faithful.\allowbreak more}, \code{coefficients},
+  \code{forecast\_\allowbreak derivatives}.
+
+\item[A fourth-order remainder bound.] Training a scalar enclosure in the triple algebra and evaluating it at a smaller radius.
+  See \cref{subsec:proof-newton-jump}.
+
+  Modules \code{NewtonHybridMajorant}, \code{NewtonHybridMajorantChecks}.
+
+  Results \code{mass\_\allowbreak nonneg}, \code{mass\_\allowbreak step}, \code{advance},
+  \code{initial}, \code{fourth\_\allowbreak power}, \code{skip}.
+
+\item[Retaining unequal derivative widths.] Signed truncation and its cost through training and ordinary updates.
+  See \cref{subsec:proof-newton-jump}.
+
+  Modules \code{NewtonHybridTrim}, \code{NewtonHybridTrimChecks}.
+
+  Results \code{fits}, \code{widths}, \code{component}, \code{trim\_\allowbreak ok},
+  \code{retain\_\allowbreak ok}, \code{row\_\allowbreak ok}, \code{continue\_\allowbreak ok}.
+
+\item[A jump with no interior witness.] A dyadic error ledger and independent relative bounds for two corrections.
+  See \cref{subsec:proof-newton-jump}.
+
+  Modules \code{NewtonHybridJump}, \code{NewtonHybridJumpChecks}.
+
+  Results \code{unit\_\allowbreak pos}, \code{weight\_\allowbreak pos}, \code{ceiling},
+  \code{shift\_\allowbreak bound}, \code{magnitude\_\allowbreak ok},
+  \code{major\_\allowbreak ok}, \code{charge}, \code{start\_\allowbreak ok},
+  \code{push\_\allowbreak ok}, \code{train\_\allowbreak ok}, \code{grow\_\allowbreak ok},
+  \code{enclose\_\allowbreak ok}, \code{scale\_\allowbreak ok}, \code{jump\_\allowbreak ok},
+  \code{point\_\allowbreak ok}, \code{below\_\allowbreak ok}, \code{certified}, \code{both}.
+
+\item[Centers near a reference parameter.] Distance brackets, least period and evaluation of two proposals against a common root.
+  See \cref{subsec:proof-newton-disks}.
+
+  Modules \code{NewtonHybridCenters}, \code{NewtonHybridCentersChecks}.
+
+  Results \code{widen\_\allowbreak ok}, \code{prefix\_\allowbreak ok},
+  \code{scan\_\allowbreak ok}, \code{band}, \code{uniform\_\allowbreak disk}, \code{frozen},
+  \code{annulus}, \code{within\_\allowbreak ok}, \code{corrects},
+  \code{same\_\allowbreak center}.
+
+\item[Finite corrected coordinates.] Checked realized steps and an exclusion of every common dyadic grid below a certified width.
+  See \cref{subsec:proof-newton-stored}.
+
+  Modules \code{NewtonHybridStored}, \code{NewtonHybridStoredChecks}.
+
+  Results \code{stride\_\allowbreak ok}, \code{wire\_\allowbreak ok},
+  \code{accurate\_\allowbreak ok}, \code{validates\_\allowbreak ok}, \code{gap\_\allowbreak le},
+  \code{lattice}, \code{tight\_\allowbreak ok}, \code{resolution},
+  \code{stored\_\allowbreak jump}.
 \end{description}
 
 \subsection{Rendering and precision witnesses}
@@ -1003,6 +1538,12 @@ The packed representation uses modules \code{LosslessWords}, \code{LosslessBlock
   exposes the library. \code{FractalSharkProofs.\allowbreak Checks} assembles the
   check drivers and supplies arithmetic and serial examples
   (\cref{subsec:reference-orbit-proof-mpir,subsec:reference-orbit-proof-st-precision}).
+\item[Return-map study.] \code{StudyReturnMap.lean} exercises
+  the centers, projected samples, correction enclosures and the
+  continuation past an approximate endpoint for a View~32 prefix.
+  The optional modes and execution assumptions appear in
+  \cref{subsec:proof-common-model}. See
+  \cref{subsec:proof-return-replay,subsec:proof-newton-jump,subsec:proof-newton-disks}.
 \item[Reference check drivers.] \code{Checks} within \code{ReferenceOrbit}
   exercises viewport bounds, early stops, worker schedules, and signed
   displacement (\cref{subsec:reference-orbit-proof-viewport,subsec:reference-orbit-proof-periodicity,subsec:reference-orbit-proof-mt3-exact,subsec:la-v2-signed-displacement}).
@@ -1828,6 +2369,54 @@ rules apply to all five orbit storage choices (\cref{subsec:la-v3-selection}).
   \code{stored}, \code{rounded\_limit} and \code{examples}.
   The same scalar threshold enters the decision replay and
   leading-component results indexed under \code{GPU.Research}.
+
+\item[Hybrid reference publication.] Word equality or a per-coordinate bound from accepted moves, including period and stop information.
+  See \cref{subsec:proof-hybrid-pipeline}.
+
+  Modules \code{HybridPublication}, \code{HybridPublicationChecks}.
+
+  Results \code{fromSteps}, \code{Publication.\allowbreak numeric}, \code{member},
+  \code{Strict.\allowbreak agree}, \code{Strict.\allowbreak converted}, \code{issued},
+  \code{walked}, \code{adaptive\_\allowbreak charge}, \code{Accepted.\allowbreak cost},
+  \code{Accepted.\allowbreak origin}, \code{Accepted.\allowbreak exit},
+  \code{Publication.\allowbreak read}, \code{Strict.\allowbreak packed},
+  \code{commit\_\allowbreak eq}, \code{Strict.\allowbreak builder},
+  \code{Publication.\allowbreak complete}, \code{Publication.\allowbreak period}.
+
+\item[Hybrid delivery.] Storage readers, conversions, adjacent-row access and the cost of delivering each reference.
+  See \cref{subsec:proof-hybrid-pipeline}.
+
+  Modules \code{HybridDelivery}, \code{HybridDeliveryChecks}.
+
+  Results \code{Upload.\allowbreak numeric}, \code{Packet.\allowbreak length},
+  \code{Packet.\allowbreak last}, \code{Packet.\allowbreak read},
+  \code{Packet.\allowbreak origin}, \code{Packet.\allowbreak access},
+  \code{Packet.\allowbreak extent}, \code{Upload.\allowbreak first},
+  \code{Upload.\allowbreak direct}, \code{Upload.\allowbreak unchanged},
+  \code{Upload.\allowbreak reader}, \code{Upload.\allowbreak edge}, \code{controlled},
+  \code{exact\_\allowbreak plane}, \code{certified\_\allowbreak plane},
+  \code{certified\_\allowbreak choice}.
+
+\item[Hybrids through the pixel pipeline.] Complete results, remaining work at a handoff and replacement of a failed run.
+  See \cref{subsec:proof-hybrid-pipeline}.
+
+  Modules \code{HybridPipeline}, \code{HybridPipelineChecks}.
+
+  Results \code{word\_\allowbreak size}, \code{frame}, \code{Plane.\allowbreak complete},
+  \code{valid\_\allowbreak index}, \code{Plane.\allowbreak evidence},
+  \code{Plane.\allowbreak fits}, \code{Plane.\allowbreak stored},
+  \code{Result.\allowbreak full}, \code{Result.\allowbreak handoff},
+  \code{Plane.\allowbreak compare}, \code{Result.\allowbreak compare}, \code{restart},
+  \code{assembled}, \code{resets}.
+
+\item[A boundary example.] Adjacent words can satisfy the allowed accuracy and still change a branch.
+  See \cref{subsec:proof-hybrid-pipeline}.
+
+  Modules \code{HybridExample}, \code{HybridExampleChecks}.
+
+  Results \code{certified}, \code{adaptive}, \code{high\_\allowbreak word}, \code{strict},
+  \code{converted}, \code{upper}, \code{raised}, \code{adjacent}, \code{centered},
+  \code{same\_\allowbreak count}, \code{opposite\_\allowbreak decisions}, \code{raster}.
 
 \item[Producer and pixel route coverage.]
   \Cref{subsec:proof-bla-counts,subsec:proof-scaled-perturbation,subsec:pixel-route-coverage}.

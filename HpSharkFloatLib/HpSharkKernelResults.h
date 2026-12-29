@@ -220,17 +220,28 @@ struct CaptureWindow {
     static constexpr int MaximumExponent = 2;
     uint32_t *Data{};
     uint32_t Words{};
+    // Adaptive can request a single wide sample per batch. The prefix
+    // holds its zero-based row, maximum component exponent, and the same
+    // two-tag layout as a normal row. A zero width leaves the layout of
+    // all other captures unchanged. Prefetch owns a separate host copy.
+    uint32_t AnchorWords{};
+
+    CUDA_CRAP_BOTH size_t
+    PrefixWords() const
+    {
+        return AnchorWords ? 4 + 2 * AnchorWords : 0;
+    }
 
     CUDA_CRAP_BOTH uint32_t *
     Row(size_t index) const
     {
-        return Data + 2 * (Words + 1) * index;
+        return Data + PrefixWords() + 2 * (Words + 1) * index;
     }
 
     size_t
     Bytes(size_t count) const
     {
-        return 2 * (Words + 1) * count * sizeof(uint32_t);
+        return (PrefixWords() + 2 * (Words + 1) * count) * sizeof(uint32_t);
     }
 };
 

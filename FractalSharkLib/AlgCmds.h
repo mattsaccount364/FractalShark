@@ -49,7 +49,7 @@
 #define IDM_NR_INNERLOOP_AUTO 40121
 #define IDM_NR_INNERLOOP_GPU_DIRECT 40122
 #define IDM_NR_INNERLOOP_GPU_NTT 40123
-#define IDM_NR_INNERLOOP_CERTIFIED_RETURN_MAP 40124
+#define IDM_NR_INNERLOOP_ADAPTIVE_RETURN_MAP 40124
 
 //
 // ---------------------------------------------------------------------------

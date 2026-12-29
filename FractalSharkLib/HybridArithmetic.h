@@ -139,6 +139,14 @@ public:
     }
 
     static RefOrbitErrorBound
+    Subtract(Pair &out, const Pair &left, const Pair &right)
+    {
+        const auto x = Combine<true>(out.X, left.X, right.X);
+        const auto y = Combine<true>(out.Y, left.Y, right.Y);
+        return Sum(x, y);
+    }
+
+    static RefOrbitErrorBound
     Double(Pair &out, const Pair &source)
     {
         return Add(out, source, source);

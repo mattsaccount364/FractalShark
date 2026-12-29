@@ -91,6 +91,8 @@
     <ClCompile Include="MenuStateTest.cpp" />
     <ClCompile Include="TestMpirOrbitEval.cpp" />
     <ClCompile Include="TestRefOrbitKaratsuba.cpp" />
+    <ClInclude Include="ReturnMapFixture.h" />
+    <ClCompile Include="TestAdaptiveNewton.cpp" />
     <ClCompile Include="TestCertifiedReturnMap.cpp" />
     <ClCompile Include="TestMpirSerialization.cpp" />
     <ClCompile Include="TestPointZoomBBConverter.cpp" />

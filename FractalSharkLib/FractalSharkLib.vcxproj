@@ -60,7 +60,11 @@
     <ClInclude Include="MenuState.h" />
     <ClInclude Include="OpenGLContext.h" />
     <ClInclude Include="NewtonCertificate.h" />
-    <ClInclude Include="NewtonReturnMap.h" />
+    <ClInclude Include="NewtonAdaptive.h" />
+    <ClInclude Include="NewtonAdaptiveMaps.h" />
+    <ClInclude Include="NewtonAdaptiveMath.h" />
+    <ClInclude Include="NewtonAdaptiveState.h" />
+    <ClInclude Include="NewtonAdaptiveTrajectory.h" />
     <ClInclude Include="NewtonTemporaries.h" />
     <ClInclude Include="OrbitEndpointEvaluator.h" />
     <ClInclude Include="OrbitParameterPack.h" />
@@ -108,6 +112,7 @@
     <ClInclude Include="RefOrbitPublication.h" />
     <ClInclude Include="ReturnMapDriver.h" />
     <ClInclude Include="HybridTrajectory.h" />
+    <ClInclude Include="HybridInterpolation.h" />
     <ClInclude Include="HybridPolynomial.h" />
     <ClInclude Include="HybridCapture.h" />
     <ClInclude Include="HybridArithmetic.h" />
@@ -155,7 +160,10 @@
     <ClCompile Include="MenuState.cpp" />
     <ClCompile Include="OpenGLContext.cpp" />
     <ClCompile Include="NewtonCertificate.cpp" />
-    <ClCompile Include="NewtonReturnMap.cpp" />
+    <ClCompile Include="NewtonAdaptive.cpp" />
+    <ClCompile Include="NewtonAdaptiveCheckpoint.cpp" />
+    <ClCompile Include="NewtonAdaptiveMaps.cpp" />
+    <ClCompile Include="NewtonAdaptiveTrajectory.cpp" />
     <ClCompile Include="OrbitEndpointEvaluator.cpp" />
     <ClCompile Include="OrbitParameterPack.cpp" />
     <ClCompile Include="ExactImagina.cpp" />
@@ -176,6 +184,9 @@
       <FloatingPointModel>Strict</FloatingPointModel>
     </ClCompile>
     <ClCompile Include="HybridReturnMap.cpp">
+      <FloatingPointModel>Strict</FloatingPointModel>
+    </ClCompile>
+    <ClCompile Include="HybridInterpolation.cpp">
       <FloatingPointModel>Strict</FloatingPointModel>
     </ClCompile>
     <ClCompile Include="RenderAlgorithm.cpp" />

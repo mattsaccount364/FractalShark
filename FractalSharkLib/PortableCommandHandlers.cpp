@@ -69,7 +69,7 @@ EffectOf(FractalCommand command) noexcept
         case FractalCommand::NrInnerLoopGpu:
         case FractalCommand::NrInnerLoopCpu:
         case FractalCommand::NrInnerLoopCpuSt:
-        case FractalCommand::NrInnerLoopCertifiedReturnMap:
+        case FractalCommand::NrInnerLoopAdaptiveReturnMap:
         case FractalCommand::NrInnerLoopAuto:
         case FractalCommand::NrInnerLoopGpuDirect:
         case FractalCommand::NrInnerLoopGpuNtt:
@@ -570,8 +570,8 @@ PortableCommandHandlers::ExecuteCommand(FractalCommand cmd)
         case FractalCommand::NrInnerLoopCpuSt:
             OnNrInnerLoop(NRInnerLoopBackend::CpuST);
             return;
-        case FractalCommand::NrInnerLoopCertifiedReturnMap:
-            OnNrInnerLoop(NRInnerLoopBackend::CpuCertifiedReturnMap);
+        case FractalCommand::NrInnerLoopAdaptiveReturnMap:
+            OnNrInnerLoop(NRInnerLoopBackend::AdaptiveReturnMap);
             return;
 
         // ---- Built-In Views ----

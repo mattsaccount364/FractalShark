@@ -301,9 +301,10 @@ PrepareHpSharkReferenceTables(const HpShark::LaunchParams &launchParams,
     else
         ComputeHpSharkReferenceSetup<SharkFloatParams>(launchParams, stream, kernelArgs);
 
-    HpShark::OrbitArithmetic::CheckCuda(cudaFree(tempDataOwner.get()),
+    // If cudaFree reports an earlier failure, unwinding must not
+    // attempt to release the same scratch allocation a second time.
+    HpShark::OrbitArithmetic::CheckCuda(cudaFree(tempDataOwner.release()),
                                         "cudaFree(Reference setup debug scratch)");
-    tempDataOwner.release();
     return prepared;
 }
 

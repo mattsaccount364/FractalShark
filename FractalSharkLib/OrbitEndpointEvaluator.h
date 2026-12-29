@@ -85,6 +85,24 @@ uint64_t EvaluateCriticalOrbitAndDerivs(Platform::TaskWorkers &workers,
                                         void (*onProgress)(uint64_t, void *),
                                         void *progressCtx);
 
+// Returns the executed engine even when automatic GPU selection falls
+// back from a complete product to a transform.
+uint64_t EvaluateCriticalOrbitAndDerivsTracked(Platform::TaskWorkers &workers,
+                                               HpShark::RefinementWorkspace &workspace,
+                                               NRInnerLoopBackend backend,
+                                               const mpf_complex &c,
+                                               uint64_t period,
+                                               mpf_complex &z,
+                                               mpf_complex &dzdc,
+                                               HDRFloat<double> &d2r,
+                                               HDRFloat<double> &d2i,
+                                               mp_bitcnt_t coordPrec,
+                                               mp_bitcnt_t derivPrec,
+                                               uint64_t startIter,
+                                               void (*onProgress)(uint64_t, void *),
+                                               void *progressCtx,
+                                               NRInnerLoopBackend &actual);
+
 uint64_t EvaluateCriticalOrbitAndDerivs(NRInnerLoopBackend backend,
                                         const mpf_complex &c,
                                         uint64_t period,

@@ -22,9 +22,9 @@ in two phases, following the approach of Imagina~\cite{Imagina}.
 \item \textbf{Phase~B (MPF refinement).}
   Polish the candidate at high precision. The ordinary solver uses
   mixed Newton--Halley iteration with precision management modeled
-  after Imagina. The manual return-map solver estimates Newton
-  corrections and checks the final center separately
-  (\cref{sec:newton-return-maps}).
+  after Imagina. The manual adaptive solver can skip blocks
+  in a Newton or Halley pass. It checks the final stored
+  coordinate separately (\cref{sec:newton-return-maps}).
 \end{enumerate}
 Phase~A can use direct iteration, perturbation or LA~v2 to find a
 candidate before committing to the wider arithmetic of Phase~B.
@@ -539,8 +539,10 @@ On the CPU branch, a machine with at
 least three logical processors uses CPU MT for $w\geq1{,}024$ or
 for $w\geq192$ and $p\geq2{,}048$. Other cases use CPU ST.
 Auto and the direct CPU and GPU routes use the numerical final
-correction in \cref{subsec:ff-mixed-prec}. The manual CPU experiment
-in \cref{sec:newton-return-maps} requires an independent root check.
+correction in \cref{subsec:ff-mixed-prec}. The adaptive solver
+makes the scheduling choice at each change of working width and
+checks all divisors in an ordinary final scan
+(\cref{subsec:newton-return-acceptance}).
 
 A forced backend bypasses this whole-solve choice. GPU Auto applies
 \cref{subsec:gpu-product-routing} separately to each endpoint at its
@@ -1107,10 +1109,11 @@ exponent to choose the refinement precision in
 \subsection{Checkpoint and resume}
 \label{subsec:ff-checkpoint}
 
-High-precision Newton--Raphson refinement can require minutes to hours
-at extreme periods, because each outer step evaluates the critical orbit
-for $p$~iterations at the current working precision.  With saving enabled, periodic snapshots in
-\code{nr\_checkpoint.txt} limit the amount of work lost on interruption.
+At extreme periods, each ordinary correction may require a long
+traversal. The ordinary backends in this subsection use
+\code{nr\_checkpoint.txt}. The adaptive backend has a separate
+binary checkpoint (\cref{subsec:newton-return-acceptance}).
+The selected mode determines which file the resume command reads.
 The checkpoint-preserving command leaves an existing file intact.
 The save policy controls writing independently of the compatibility
 test for reading a checkpoint.
@@ -1212,8 +1215,8 @@ refer to an earlier calculation.
 
 The direct evaluator requires the restored orbit and both derivatives
 to describe the same completed step (\cref{subsec:proof-feature-endpoint}).
-The return-map solver uses these rules for partial checkpoints and
-rechecks a completed coordinate independently
+The adaptive solver also restores the error bounds of a partial
+trajectory and rechecks the coordinate of a completed file
 (\cref{subsec:newton-return-acceptance}).
 
 \subsection{Threading model}
@@ -1253,5 +1256,6 @@ updates. At a chunk boundary the host may save the completed
 state and resume at the same index.
 
 For long periods, repeating the full orbit can dominate refinement.
-\Cref{sec:newton-return-maps} shows how a CPU solver can estimate
-the endpoint and slope from shorter returns.
+\Cref{sec:newton-return-maps} describes how the adaptive solver
+combines these engines with shorter returns to advance the value,
+slope and curvature.

@@ -92,13 +92,25 @@ attempts at a time. The composition in \cref{sec:proof-complete-render}
 explains why individually correct phases can agree on the first
 escape even when they choose different rows or reference orbits.
 
-The return maps have two different targets. For reference
-generation, \cref{subsec:proof-certified-map,subsec:proof-hybrid-return}
-compare a successful shortcut with the finite ST sample stream and
-identify which result survives a restart. For Newton refinement,
-\cref{subsec:proof-return-newton} establishes the properties of the
-center accepted by an independent scan. That conclusion does not
-require a certified sequence of Newton corrections.
+The return maps have distinct targets. For reference generation,
+\cref{subsec:proof-certified-map,subsec:proof-hybrid-return,subsec:proof-hybrid-work}
+relate the Certified modes to the finite ST sample stream. The
+Adaptive result bounds each coordinate before storage and gives
+a separate stopping contract. \Cref{subsec:proof-return-geometry,subsec:proof-interpolated-return}
+derive conditions for skipping long passages. The continuation
+argument in \cref{subsec:proof-return-horizon} shows why accurate
+interior samples alone cannot authorize a restart at the endpoint.
+\Cref{subsec:proof-hybrid-pipeline} carries the two publication
+contracts through the same storage and pixel interfaces as the
+ordinary producers.
+
+For Newton refinement, \cref{subsec:proof-return-newton} establishes
+the properties of the center accepted by an independent scan. That
+conclusion does not require a certified sequence of Newton corrections.
+The separate study in \cref{subsec:proof-newton-jet,subsec:proof-newton-solve}
+bounds the corrections themselves. The numerical checks in
+\cref{subsec:proof-return-replay,subsec:proof-newton-jump,subsec:proof-newton-disks}
+illustrate the difference on a common input.
 
 Two examples help distinguish the proof obligations. Near \(c_\star=-1\)
 the reference \(0,-1,0\) can be used repeatedly. A bound for a single
@@ -179,6 +191,28 @@ build products in the package's \code{.lake} directory. The default build
 checks the examples and reports the axiom dependencies of the main theorems.
 The umbrella import is \code{FractalSharkProofs}. The limb model is also
 available through \code{FractalSharkProofs.MPIR}.
+
+\paragraph{Optional numerical check for return maps.}
+From the same directory, run
+\code{lake env lean --run StudyReturnMap.lean} after the build.
+The driver reads the two decimal literals in
+\code{HpSharkFloatLib/LargeCoords32.h} from the parent tree. It
+checks a prefix only. Appending \code{--jump} tests the mixed-precision
+corrections and their stored coordinates without generating the
+skipped interval. Appending
+\code{--centers} runs only the independent parameter-disk scans.
+The default invocation also compares all three polynomial orders
+against direct enclosures and tests the corrections against a common
+center, including the lower bound on the output width in
+\cref{subsec:proof-newton-stored}. A failed comparison or
+unresolved enclosure fails the check.
+
+The kernel verifies implications from the integer tests in the library.
+Execution on a large input additionally relies on the file contents,
+decimal parser and faithful execution of Lean integer arithmetic.
+The driver reports the results of those tests. It does not make a
+native computation an axiom, reduce the entire preset in the kernel
+or substitute an ideal real trajectory for a finite MPIR or GPU run.
 
 \paragraph{Orbit storage and native replay.}
 The equivalence results in \cref{subsec:proof-lossless-delivery}

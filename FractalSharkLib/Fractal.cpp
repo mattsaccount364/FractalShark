@@ -3517,7 +3517,7 @@ Fractal::CaptureRenderFacts(const PointZoomBBConverter &ptz, RenderAlgorithm alg
     // The first snapshot is taken during pool construction, before
     // construction of the feature finder. Later frames own a value copy.
     if (m_FeatureOrchestrator)
-        facts.LastVerifiedCenter = m_FeatureOrchestrator->GetLastVerifiedCenter();
+        facts.LastAdaptiveNewton = m_FeatureOrchestrator->GetLastAdaptiveNewton();
     return facts;
 }
 
@@ -3720,11 +3720,50 @@ Fractal::FormatRenderDetails(const PresentedViewState &view,
                                 facts.LoadMs,
                                 facts.FeatureMs,
                                 facts.RefinementMs);
-        if (const auto &root = facts.LastVerifiedCenter)
-            shortStr += std::format("Last Newton result = certified least period {}, "
-                                    "absolute error <= 2^-{}\r\n",
-                                    root->Period,
-                                    root->GoalBits);
+        if (const auto &nr = facts.LastAdaptiveNewton) {
+            shortStr +=
+                std::format("Last Newton result = GPU + CPU Adaptive Return Map, period {}, "
+                            "guarded numerical check, {}-bit target\r\n"
+                            "Newton / Halley corrections = {} / {}, {} main and {} validation passes\r\n"
+                            "Newton work = {} CPU / {} Direct / {} NTT ({} validation, {} replayed), "
+                            "{} training steps, {} training products, {} envelope steps\r\n"
+                            "Newton skips = {} in {} blocks ({} polynomial, {} interpolated, "
+                            "{} shifted), lengths {}-{}, {} levels, degree {}, {} nodes\r\n"
+                            "Newton precision = {}-{} bits, {} changes, {} restores, {} fresh passes, "
+                            "{} rejected jumps, {} proper divisor checks, {} map bytes\r\n",
+                            nr->Period,
+                            nr->GoalBits,
+                            nr->NewtonSteps,
+                            nr->HalleySteps,
+                            nr->MainPasses,
+                            nr->ValidationPasses,
+                            nr->CpuSteps,
+                            nr->DirectSteps,
+                            nr->NttSteps,
+                            nr->ValidationSteps,
+                            nr->ReplayedSteps,
+                            nr->TrainingSteps,
+                            nr->TrainingProducts,
+                            nr->EnvelopeSteps,
+                            nr->Skipped,
+                            nr->Jumps,
+                            nr->PolynomialJumps,
+                            nr->InterpolationJumps,
+                            nr->ShiftedJumps,
+                            nr->ShortestBlock,
+                            nr->LongestBlock,
+                            nr->Levels,
+                            nr->MaxDegree,
+                            nr->MaxNodes,
+                            nr->MinBits,
+                            nr->MaxBits,
+                            nr->WidthChanges,
+                            nr->Restores,
+                            nr->FreshPasses,
+                            nr->RejectedJumps,
+                            nr->CheckedDivisors,
+                            nr->PeakBytes);
+        }
     }
     if (facts.Reference) {
         const auto &orbit = *facts.Reference;

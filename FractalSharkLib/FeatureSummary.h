@@ -61,7 +61,7 @@ public:
                       int scaleExp2_for_mpf,
                       mp_bitcnt_t mpfPrecBits);
 
-    // Replacing a seed must also invalidate any previous certificate.
+    // Replacing a seed must also invalidate any previous adaptive result.
     const PeriodicPointCandidate *GetCandidate() const;
 
     // Accessors
@@ -91,20 +91,20 @@ public:
     void SetRefined();
     bool IsRefined() const;
     bool
-    IsCertified() const
+    IsAdaptive() const
     {
-        return m_Certificate.has_value();
+        return m_AdaptiveStats.has_value();
     }
-    const std::optional<Newton::ReturnMapStats> &
-    GetCertificate() const
+    const std::optional<Newton::AdaptiveStats> &
+    GetAdaptiveStats() const
     {
-        return m_Certificate;
+        return m_AdaptiveStats;
     }
 
 private:
     // Only the solver can associate a successful check with a stored point.
     template <class IterType, class T, PerturbExtras PExtras> friend class FeatureFinder;
-    void SetCertified(const Newton::ReturnMapStats &stats);
+    void SetAdaptive(const Newton::AdaptiveStats &stats);
 
     HighPrecision Radius; // search radius
     HighPrecision OrigX;
@@ -125,7 +125,7 @@ private:
     IterTypeFull NumIterationsAtFind{};
 
     bool Refined{false};
-    std::optional<Newton::ReturnMapStats> m_Certificate;
+    std::optional<Newton::AdaptiveStats> m_AdaptiveStats;
 };
 
 } // namespace FractalShark

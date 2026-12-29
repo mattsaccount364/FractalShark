@@ -3,6 +3,7 @@
 #include "DirectConvolutionSession.h"
 #include "HybridArithmetic.h"
 #include "KernelInvoke.h"
+#include "OrbitStorageWords.h"
 #include "RefOrbitBackendPolicy.h"
 #include "TaskWorkers.h"
 
@@ -58,6 +59,207 @@ TransformLength(uint32_t storage, uint32_t bits)
     return length;
 }
 
+// A later near-zero return can follow only a *part* of the original
+// orbit. Track that prefix independently of the polynomial fit. Keep one
+// issued pair per index (including earlier repeats) so restarting at any
+// later return still takes a single lookup. The first differing pair is
+// itself eligible to start the next run.
+class ProjectionPrefix {
+public:
+    size_t
+    Size() const
+    {
+        return m_Words.Size();
+    }
+
+    size_t
+    Bytes() const
+    {
+        return m_Words.Bytes();
+    }
+
+    OrbitStorage::Blocks::Sample
+    Get(size_t index) const
+    {
+        return m_Words.Get(index);
+    }
+
+    bool
+    Active() const
+    {
+        return m_Anchor != 0;
+    }
+
+    OrbitStorage::Blocks::Sample
+    Expected() const
+    {
+        return Get(Size() - m_Anchor);
+    }
+
+    // Only at a proposed GPU downshift, look through the batch about
+    // to run and the one it can queue. For G' = 1 + 2|Z|G the cumulative
+    // product of 2|Z| predicts how much of the current gain can disappear.
+    // Keep that many extra bits for a contraction inside either batch.
+    // Never lower a request or increase it past the current grid here.
+    // The forecast is optional. The running state, error and all restore
+    // tests remain independent of whether the prefix actually continues.
+    uint32_t
+    GuardReduction(uint32_t requested, uint32_t active, uint64_t remaining) const
+    {
+        if (!Active() || requested >= active)
+            return requested;
+        const auto offset = Size() - m_Anchor;
+        const auto history = m_Anchor - 1 - offset;
+        const auto count = std::min<uint64_t>({remaining, history, 2 * BatchSize});
+        auto factor = RefOrbitErrorBound::PowerOfTwo(0);
+        int64_t extra = 0;
+        for (size_t j = 0; j < count; ++j) {
+            const auto word = Get(offset + j);
+            const auto x = RefOrbitErrorBound::FromProjection(word.X, word.Ex);
+            const auto y = RefOrbitErrorBound::FromProjection(word.Y, word.Ey);
+            factor = Product(factor, Twice(RefOrbitErrorBound::Norm(x, y)));
+            if (factor.IsZero() || !factor.IsFinite())
+                return active;
+            extra = std::max(extra, -factor.BinaryExponent());
+            if (extra >= active - requested)
+                return active;
+        }
+        return std::min(active, WholeLimbs(requested + static_cast<uint32_t>(extra)));
+    }
+
+    // The source is frozen at the start of the run. Never accept a
+    // prediction solely because its previous neighbors agreed. The caller
+    // supplies either a newly checked word or a successful capture check.
+    std::optional<size_t>
+    Append(const OrbitStorage::Blocks::Sample &word, RefOrbitErrorBound z, RefOrbitReturnMapStats &stats)
+    {
+        return Observe(word, z, stats, true);
+    }
+
+    // Preserve the logical prefix across an actual jump. A matched row
+    // in this interval did not also require an ordinary GPU projection.
+    void
+    AppendJump(const OrbitStorage::Blocks::Sample &word,
+               RefOrbitErrorBound z,
+               RefOrbitReturnMapStats &stats)
+    {
+        Observe(word, z, stats, false);
+    }
+
+private:
+    std::optional<size_t>
+    Observe(const OrbitStorage::Blocks::Sample &word,
+            RefOrbitErrorBound z,
+            RefOrbitReturnMapStats &stats,
+            bool ordinary)
+    {
+        const size_t index = Size() + 1;
+        std::optional<size_t> source;
+        if (Active() && word == Expected()) {
+            const size_t length = index - m_Anchor;
+            source = length - 1;
+            stats.PrefixSamples += ordinary;
+            if (length == 1)
+                ++stats.PrefixRuns;
+            if (length > stats.LongestPrefix) {
+                stats.LongestPrefix = length;
+                stats.LongestPrefixStart = m_Anchor;
+            }
+            if (length == m_Anchor - 1)
+                m_Anchor = 0;
+        } else {
+            m_Anchor = 0;
+        }
+        m_Words.Append(word);
+        if (!Active() && index >= MinimumBlock && !z.IsZero() &&
+            RefOrbitErrorBound::Less(z, RefOrbitErrorBound::PowerOfTwo(-MinimumDepth)))
+            m_Anchor = index;
+        return source;
+    }
+
+public:
+    // Capture both components without constructing MPIR values. The
+    // recurrence still advances at the selected width. Its own leading
+    // words (never the lower precision template) bound the next error.
+    static bool
+    Check(const HpShark::CaptureWindow &window,
+          size_t row,
+          RefOrbitSampleFormat format,
+          const OrbitStorage::Blocks::Sample &word,
+          RefOrbitErrorBound error,
+          RefOrbitErrorBound &z)
+    {
+        if (window.Words < 2 || !window.Data)
+            return false;
+        const auto *data = window.Row(row);
+        RefOrbitErrorBound x, y;
+        if (!CheckComponent(data[0], data + window.Words, format, word.X, word.Ex, error, x) ||
+            !CheckComponent(data[1], data + 2 * window.Words, format, word.Y, word.Ey, error, y))
+            return false;
+        z = Sum(RefOrbitErrorBound::Norm(x, y), error);
+        return Inside(z);
+    }
+
+private:
+    static bool
+    CheckComponent(uint32_t tag,
+                   const uint32_t *top,
+                   RefOrbitSampleFormat format,
+                   double word,
+                   int32_t scale,
+                   RefOrbitErrorBound error,
+                   RefOrbitErrorBound &upper)
+    {
+        const int32_t exponent = std::bit_cast<int32_t>(tag) >> 1;
+        const uint64_t leading = (uint64_t(top[1]) << 32) | top[0];
+        if (!(leading & OrbitPublication::Sign) || exponent < HpShark::CaptureWindow::MinimumExponent ||
+            exponent > HpShark::CaptureWindow::MaximumExponent)
+            return false;
+
+        const bool single =
+            format == RefOrbitSampleFormat::Native32 || format == RefOrbitSampleFormat::Hdr32;
+        const int digits =
+            single ? std::numeric_limits<float>::digits : std::numeric_limits<double>::digits;
+        const auto raw = std::bit_cast<uint64_t>(word);
+        const auto field =
+            static_cast<int>((raw & ~OrbitPublication::Sign) >> OrbitPublication::FractionBits);
+        if ((raw >> 63) != (tag & 1u) || !field || field == 2 * OrbitPublication::Bias + 1 ||
+            int64_t(scale) + field - OrbitPublication::Bias + 1 != exponent)
+            return false;
+        // Subnormals, binade carries and exact powers of two take the
+        // ordinary check, which knows the smaller spacing across a boundary.
+        if ((format == RefOrbitSampleFormat::Native32 &&
+             exponent < std::numeric_limits<float>::min_exponent) ||
+            (format == RefOrbitSampleFormat::Native64 &&
+             exponent < std::numeric_limits<double>::min_exponent))
+            return false;
+
+        // In units of 2^(exponent-64), the unseen suffix is strictly
+        // smaller than one. Compare integer distances in this binade.
+        // Leave one binary64 quantum for the intermediate conversion to
+        // float. A midpoint always takes the normal path. An interior
+        // word is at least one ULP from either binade edge. The half-ULP
+        // capture test plus 1/8 ULP of propagated error therefore keeps
+        // the finite ST value in the same binade and within 5/8 ULP.
+        const uint64_t unit = uint64_t{1} << (64 - digits);
+        const uint64_t expected =
+            OrbitPublication::Sign | ((raw & OrbitPublication::Fraction) << OrbitPublication::GuardBits);
+        if (expected == OrbitPublication::Sign || (expected & (unit - 1)) != 0)
+            return false;
+        const auto distance = leading < expected ? expected - leading : leading - expected;
+        const auto guard = single ? uint64_t{1} << OrbitPublication::GuardBits : 0;
+        if (distance >= unit / 2 - guard ||
+            !RefOrbitErrorBound::Less(error,
+                                      RefOrbitErrorBound::PowerOfTwo(int64_t(exponent) - digits - 3)))
+            return false;
+        upper = RefOrbitErrorBound::FromLeadingUpper(leading, exponent);
+        return true;
+    }
+
+    ScratchRows<OrbitStorage::Blocks::Sample> m_Words;
+    size_t m_Anchor{};
+};
+
 // Only the projected batch stays in host staging memory. A full-precision
 // checkpoint is copied explicitly at a batch boundary. Both kernels present
 // Z before the update, so a batch starting at i leaves the device at i+count.
@@ -73,7 +275,12 @@ public:
     }
 
     bool
-    Start(RefOrbitGpuPlan gpu, mpf_srcptr cx, mpf_srcptr cy, const Pair *state, uint32_t captureBits)
+    Start(RefOrbitGpuPlan gpu,
+          mpf_srcptr cx,
+          mpf_srcptr cy,
+          const Pair *state,
+          uint32_t captureBits,
+          bool sparse)
     {
         Stop();
         if (!HpShark::IsSupportedLimbCount(gpu.StorageLimbs) || !ValidSeed(cx) || !ValidSeed(cy) ||
@@ -119,7 +326,10 @@ public:
                 HpShark::OrbitArithmetic::UploadCaptureState(endpoint);
             });
         }
-        m_Buffer.resize(2 * (m_Words + 1) * BatchSize);
+        // Capture complete MPIR limbs. A final unpaired GPU word, if
+        // present, is included in the coordinate-local clip bound.
+        m_AnchorWords = sparse ? (gpu.ActiveLimbs & ~1u) : 0;
+        m_Buffer.resize(Window().Bytes(BatchSize) / sizeof(uint32_t));
         return true;
     }
 
@@ -158,7 +368,7 @@ public:
             m_Workers,
             1,
             [this, count](size_t) {
-                HpShark::CaptureWindow next{m_Spare.data(), m_Words};
+                HpShark::CaptureWindow next{m_Spare.data(), m_Words, m_AnchorWords};
                 Visit([&](auto &session) { m_Ready = session.Capture(count, &next); });
             },
             nullptr);
@@ -226,6 +436,17 @@ public:
                                                                     : ProductRoute::Direct;
     }
 
+    bool
+    Match(uint64_t index,
+          RefOrbitSampleFormat format,
+          const OrbitStorage::Blocks::Sample &word,
+          RefOrbitErrorBound error,
+          RefOrbitErrorBound &z)
+    {
+        return index >= First() && index < End() &&
+               ProjectionPrefix::Check(Window(), index - First(), format, word, error, z);
+    }
+
     const char *
     Read(uint64_t index, Pair &out, RefOrbitErrorBound &clipX, RefOrbitErrorBound &clipY)
     {
@@ -233,11 +454,28 @@ public:
             throw FractalSharkSeriousException("Invalid hybrid capture cursor");
         const auto *row = Window().Row(index - m_First);
         out.Target(WindowBits() + GMP_NUMB_BITS);
-        if (!DecodeComponent(out.X, row[0], row + 2, clipX))
+        if (!DecodeComponent(out.X, row[0], row + 2, m_Words, clipX))
             return "real capture";
-        if (!DecodeComponent(out.Y, row[1], row + 2 + m_Words, clipY))
+        if (!DecodeComponent(out.Y, row[1], row + 2 + m_Words, m_Words, clipY))
             return "imaginary capture";
         return nullptr;
+    }
+
+    // Called only for a row already checked by the ordinary path. Never
+    // import prefetched, rejected or out-of-range state as training data.
+    bool
+    ReadAnchor(uint64_t index, Pair &out, RefOrbitErrorBound &radius) const
+    {
+        if (!m_AnchorWords || index < First() || index >= End() || index - First() != m_Buffer[0])
+            return false;
+        const auto *row = m_Buffer.data() + 2;
+        RefOrbitErrorBound x, y;
+        out.Target(m_AnchorWords * GpuLimbBits + GMP_NUMB_BITS);
+        if (!DecodeComponent(out.X, row[0], row + 2, m_AnchorWords, x) ||
+            !DecodeComponent(out.Y, row[1], row + 2 + m_AnchorWords, m_AnchorWords, y))
+            return false;
+        radius = Sum(radius, Sum(x, y));
+        return radius.IsFinite();
     }
 
     void
@@ -269,24 +507,25 @@ private:
     HpShark::CaptureWindow
     Window()
     {
-        return {m_Buffer.data(), m_Words};
+        return {m_Buffer.data(), m_Words, m_AnchorWords};
     }
 
-    bool
-    DecodeComponent(mpf_ptr out, uint32_t tag, const uint32_t *words, RefOrbitErrorBound &clip) const
+    static bool
+    DecodeComponent(
+        mpf_ptr out, uint32_t tag, const uint32_t *words, uint32_t width, RefOrbitErrorBound &clip)
     {
         static_assert(std::endian::native == std::endian::little && GMP_NUMB_BITS == 64);
         const int exponent = std::bit_cast<int32_t>(tag) >> 1;
-        if (!(words[m_Words - 1] >> 31) || exponent < HpShark::CaptureWindow::MinimumExponent ||
+        if (!(words[width - 1] >> 31) || exponent < HpShark::CaptureWindow::MinimumExponent ||
             exponent > HpShark::CaptureWindow::MaximumExponent)
             return false;
         // Exact normalized dyadic import. The preceding allocation owns an
         // extra limb for the unaligned shift on either platform.
-        const int n = static_cast<int>(m_Words / 2);
-        std::memcpy(out->_mp_d, words, m_Words * sizeof(uint32_t));
+        const int n = static_cast<int>(width / 2);
+        std::memcpy(out->_mp_d, words, width * sizeof(uint32_t));
         out->_mp_size = (tag & 1u) ? -n : n;
         out->_mp_exp = n;
-        const int64_t shift = int64_t(WindowBits()) - exponent;
+        const int64_t shift = int64_t(width) * GpuLimbBits - exponent;
         mpf_div_2exp(out, out, static_cast<mp_bitcnt_t>(shift));
         clip = RefOrbitErrorBound::PowerOfTwo(-shift);
         return true;
@@ -314,6 +553,7 @@ private:
     RefOrbitGpuPlan m_Gpu{};
     std::vector<uint32_t> m_Buffer;
     uint32_t m_Words{};
+    uint32_t m_AnchorWords{};
     uint64_t m_First{};
     size_t m_Count{};
     std::vector<uint32_t> m_Spare;

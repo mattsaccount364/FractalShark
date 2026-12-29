@@ -46,27 +46,31 @@ EvaluateCriticalOrbitAndDerivs(NRInnerLoopBackend backend,
                                           progressCtx);
 }
 
-uint64_t
-EvaluateCriticalOrbitAndDerivs(Platform::TaskWorkers &workers,
-                               HpShark::RefinementWorkspace &workspace,
-                               NRInnerLoopBackend backend,
-                               const mpf_complex &c,
-                               uint64_t period,
-                               mpf_complex &z,
-                               mpf_complex &dzdc,
-                               HDRFloat<double> &d2r,
-                               HDRFloat<double> &d2i,
-                               mp_bitcnt_t coordPrec,
-                               mp_bitcnt_t derivPrec,
-                               uint64_t startIter,
-                               void (*onProgress)(uint64_t, void *),
-                               void *progressCtx)
+// A tracked pass exposes the product that actually ran after cooperative
+// eligibility checks. Ordinary solves keep the uninstrumented specialization.
+template <bool Track>
+static uint64_t
+RunEndpoint(Platform::TaskWorkers &workers,
+            HpShark::RefinementWorkspace &workspace,
+            NRInnerLoopBackend backend,
+            const mpf_complex &c,
+            uint64_t period,
+            mpf_complex &z,
+            mpf_complex &dzdc,
+            HDRFloat<double> &d2r,
+            HDRFloat<double> &d2i,
+            mp_bitcnt_t coordPrec,
+            mp_bitcnt_t derivPrec,
+            uint64_t startIter,
+            void (*onProgress)(uint64_t, void *),
+            void *progressCtx,
+            NRInnerLoopBackend *actual)
 {
     uint64_t completed = 0;
 
     switch (backend) {
         case NRInnerLoopBackend::Auto:
-        case NRInnerLoopBackend::CpuCertifiedReturnMap:
+        case NRInnerLoopBackend::AdaptiveReturnMap:
             // Candidate selection must precede checkpoint loading. Changing
             // CPU/GPU mid-orbit would invalidate the saved arithmetic state.
             throw FractalSharkSeriousException("Unresolved Newton backend");
@@ -87,7 +91,7 @@ EvaluateCriticalOrbitAndDerivs(Platform::TaskWorkers &workers,
                     launchParams.Arithmetic = HpShark::OrbitProduct::Complete;
                 auto *study = FractalShark::ScopedNewtonStudy::Current();
                 HpShark::NewtonPassMeasurements measurements{};
-                if (study)
+                if (study || Track)
                     launchParams.Measurements = &measurements;
                 const auto start =
                     study ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
@@ -107,6 +111,11 @@ EvaluateCriticalOrbitAndDerivs(Platform::TaskWorkers &workers,
                     AbortMonitor::GetStopCalculatingGlobal,
                     onProgress,
                     progressCtx);
+                if constexpr (Track) {
+                    *actual = measurements.Arithmetic == HpShark::OrbitProduct::Complete
+                                  ? NRInnerLoopBackend::GpuDirect
+                                  : NRInnerLoopBackend::GpuNtt;
+                }
                 if (study) {
                     const auto elapsed = std::chrono::steady_clock::now() - start;
                     study->Record(measurements,
@@ -149,6 +158,74 @@ EvaluateCriticalOrbitAndDerivs(Platform::TaskWorkers &workers,
     }
 
     return completed;
+}
+
+uint64_t
+EvaluateCriticalOrbitAndDerivs(Platform::TaskWorkers &workers,
+                               HpShark::RefinementWorkspace &workspace,
+                               NRInnerLoopBackend backend,
+                               const mpf_complex &c,
+                               uint64_t period,
+                               mpf_complex &z,
+                               mpf_complex &dzdc,
+                               HDRFloat<double> &d2r,
+                               HDRFloat<double> &d2i,
+                               mp_bitcnt_t coordPrec,
+                               mp_bitcnt_t derivPrec,
+                               uint64_t startIter,
+                               void (*onProgress)(uint64_t, void *),
+                               void *progressCtx)
+{
+    return RunEndpoint<false>(workers,
+                              workspace,
+                              backend,
+                              c,
+                              period,
+                              z,
+                              dzdc,
+                              d2r,
+                              d2i,
+                              coordPrec,
+                              derivPrec,
+                              startIter,
+                              onProgress,
+                              progressCtx,
+                              nullptr);
+}
+
+uint64_t
+EvaluateCriticalOrbitAndDerivsTracked(Platform::TaskWorkers &workers,
+                                      HpShark::RefinementWorkspace &workspace,
+                                      NRInnerLoopBackend backend,
+                                      const mpf_complex &c,
+                                      uint64_t period,
+                                      mpf_complex &z,
+                                      mpf_complex &dzdc,
+                                      HDRFloat<double> &d2r,
+                                      HDRFloat<double> &d2i,
+                                      mp_bitcnt_t coordPrec,
+                                      mp_bitcnt_t derivPrec,
+                                      uint64_t startIter,
+                                      void (*onProgress)(uint64_t, void *),
+                                      void *progressCtx,
+                                      NRInnerLoopBackend &actual)
+{
+    actual = backend;
+    return RunEndpoint<true>(workers,
+                             workspace,
+                             backend,
+                             c,
+                             period,
+                             z,
+                             dzdc,
+                             d2r,
+                             d2i,
+                             coordPrec,
+                             derivPrec,
+                             startIter,
+                             onProgress,
+                             progressCtx,
+                             &actual);
 }
 
 } // namespace FractalShark

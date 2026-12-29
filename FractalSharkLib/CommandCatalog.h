@@ -99,7 +99,7 @@ enum class FractalCommand : uint32_t {
     NrInnerLoopAuto = 40121,
     NrInnerLoopGpuDirect = 40122,
     NrInnerLoopGpuNtt = 40123,
-    NrInnerLoopCertifiedReturnMap = 40124,
+    NrInnerLoopAdaptiveReturnMap = 40124,
 
     // ---- Built-In Views ----
     StandardView = 40200, // IDM_STANDARDVIEW

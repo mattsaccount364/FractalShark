@@ -52,6 +52,26 @@ CaptureLeadingPair(const HpSharkReferenceResults<P> &state, CaptureWindow window
         auto *row = window.Row(index);
         CaptureLeading(state.ZReal, row, row + 2, window.Words);
         CaptureLeading(state.ZImag, row + 1, row + 2 + window.Words, window.Words);
+        if (window.AnchorWords) {
+            // Choose the smallest max norm to within one binade. Only
+            // lane zero touches the index and score. Both products have
+            // a grid barrier before changing Z. Start each launch from
+            // its own first row, including after a restore or short batch.
+            int save = 0;
+            if (threadIdx.x == 0) {
+                const int score = max(state.ZReal.Exponent, state.ZImag.Exponent);
+                if (index == 0 || score < static_cast<int>(window.Data[1])) {
+                    window.Data[0] = static_cast<uint32_t>(index);
+                    window.Data[1] = static_cast<uint32_t>(score);
+                    save = 1;
+                }
+            }
+            if (__shfl_sync(0xffffffffu, save, 0)) {
+                auto *wide = window.Data + 2;
+                CaptureLeading(state.ZReal, wide, wide + 2, window.AnchorWords);
+                CaptureLeading(state.ZImag, wide + 1, wide + 2 + window.AnchorWords, window.AnchorWords);
+            }
+        }
     }
 }
 

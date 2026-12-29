@@ -62,6 +62,45 @@ theorem guarded_step {p j b q : ℕ} {G : ℝ} (gain : (2:ℝ)^b ≤ G)
     _ ≤ (2:ℝ)^b := pow_le_pow_right₀ (by norm_num) headroom
     _ ≤ G := gain
 
+/-- A projection forecast may keep some extra bits at a grid change.
+The speculative forecast never overrides an increase. With no usable
+forecast the scheduler can simply keep the original request. -/
+def previewBits (requested active extra : ℕ) : ℕ :=
+  if active ≤ requested then requested
+  else min active (((requested + extra + 63) / 64) * 64)
+
+theorem preview_range (requested active extra : ℕ) :
+    requested ≤ previewBits requested active extra ∧
+    previewBits requested active extra ≤ max requested active := by
+  unfold previewBits
+  split <;> omega
+
+/-- Even a wrong prefix forecast leaves the current proposal's local
+noise guarantee intact. Future steps still require their own checks. -/
+theorem preview_step {p j b active extra : ℕ} {G : ℝ} (gain : (2:ℝ)^b ≤ G) :
+    (2:ℝ)^(p - previewBits (proposedBits p j b) active extra) ≤ 1 + G / ((j:ℝ)+1)^2 :=
+  guarded_step gain (preview_range _ _ _).1
+
+/-- Motivation for the forecast in ProjectionPrefix::GuardReduction.
+For a proposed sequence of nonnegative factors aᵢ = 2|Zᵢ|, retaining
+k bits covers a gain drop by a factor of at most 2^k if the product of
+the factors is at least 2^(-k). The hypothesis concerns the forecast.
+There is no assumption that subsequent states repeat those factors. -/
+theorem preview_gain (a G : ℕ → ℝ) (n k : ℕ) (init : 0 ≤ G 0)
+    (nonneg : ∀ i, 0 ≤ a i) (step : ∀ i, G (i+1) = 1 + a i * G i)
+    (kept : 1 ≤ (2:ℝ)^k * ∏ j ∈ Finset.range n, a j) :
+    G 0 ≤ (2:ℝ)^k * G n := by
+  have growth (i : ℕ) : (∏ j ∈ Finset.range i, a j) * G 0 ≤ G i := by
+    induction i with
+    | zero => simp
+    | succ i ih =>
+      rw [Finset.prod_range_succ, mul_comm _ (a i), mul_assoc, step i]
+      exact (mul_le_mul_of_nonneg_left ih (nonneg i)).trans
+        (le_add_of_nonneg_left (by norm_num))
+  have h := mul_le_mul_of_nonneg_right kept init
+  rw [one_mul, mul_assoc] at h
+  exact h.trans (mul_le_mul_of_nonneg_left (growth n) (by positivity))
+
 /-- A prefetched batch may temporarily be narrower than a fresh proposal.
 Keep that excess explicit rather than assuming the proposal was followed. -/
 def excess (p j b q : ℕ) : ℝ :=
@@ -458,12 +497,12 @@ theorem trained {t : ℂ} {U : ℝ} {n : ℕ} (ht : ‖t‖ ≤ U)
 /-- Cover a sequence of endpoint evaluations, including a silent refit. The fit
 must cover any true input in the checked domain. The entering uncertainty is
 already charged in the Horner estimate for the uncertain square. -/
-theorem endpoint_chain {st r polynomial : ℕ → ℂ} {h : ℂ} {ε M : ℝ} {n : ℕ}
+theorem endpoint_chain {st r polynomial : ℕ → ℂ} {h reference : ℂ} {ε M : ℝ} {n : ℕ}
     {radius b floor evaluation : ℕ → ℝ}
-    (base : ‖h-st 0‖ ≤ ε) (seed : ‖r 0-st 0‖ ≤ radius 0)
+    (base : ‖h-reference‖ ≤ ε) (seed : ‖r 0-st 0‖ ≤ radius 0)
     (inside : ∀ i < n, ‖r i‖+radius i < M)
     (fitted : ∀ i < n, ‖(st i)^2‖ ≤ M^2 →
-      ‖(st (i+1)-st 0)-polynomial i‖ ≤ b i*‖(st i)^2‖+floor i)
+      ‖(st (i+1)-reference)-polynomial i‖ ≤ b i*‖(st i)^2‖+floor i)
     (evaluated : ∀ i < n, ‖h+polynomial i-r (i+1)‖ ≤ evaluation i)
     (up : ∀ i < n, ε+(evaluation i+(b i*‖(st i)^2‖+floor i)) ≤ radius (i+1)) :
     ∀ i ≤ n, ‖r i-st i‖ ≤ radius i := by
@@ -476,6 +515,47 @@ theorem endpoint_chain {st r polynomial : ℕ → ℂ} {h : ℂ} {ε M : ℝ} {n
     rw [norm_sub_rev] at prev
     have ht := entry_disk prev (inside i hi)
     simpa using (endpoint base (fitted i hi ht) (evaluated i hi)).trans (up i hi)
+
+/-- A partial prefix has two different anchors. H encloses the constant
+term at the end of the *source* prefix q, while the seed is the true
+state at the current position start. Neither a divisor relation nor an
+equality of the two states is required. Retrying from the same seed
+preserves the bound for any replacement fitting/evaluation budgets. -/
+theorem shortened_chain {st r polynomial : ℕ → ℂ} {h : ℂ} {ε M : ℝ}
+    {n start q : ℕ} {radius b floor evaluation : ℕ → ℝ}
+    (base : ‖h-st q‖ ≤ ε) (seed : ‖r 0-st start‖ ≤ radius 0)
+    (inside : ∀ i < n, ‖r i‖+radius i < M)
+    (fitted : ∀ i < n, ‖(st (start+i*q))^2‖ ≤ M^2 →
+      ‖(st (start+(i+1)*q)-st q)-polynomial i‖ ≤ b i*‖(st (start+i*q))^2‖+floor i)
+    (evaluated : ∀ i < n, ‖h+polynomial i-r (i+1)‖ ≤ evaluation i)
+    (up : ∀ i < n, ε+(evaluation i+(b i*‖(st (start+i*q))^2‖+floor i)) ≤ radius (i+1)) :
+    ∀ i ≤ n, ‖r i-st (start+i*q)‖ ≤ radius i := by
+  exact endpoint_chain (st := fun i => st (start+i*q)) (polynomial := polynomial)
+    (b := b) (floor := floor) (evaluation := evaluation) base
+    (by simpa using seed) inside fitted evaluated up
+
+/-- Absolute tape addresses, with zero omitted from the tape. The last
+interior precedes the new endpoint. Failing the first check at j leaves
+the ordinary row at precisely the index where publication must resume. -/
+theorem prefix_addresses {start q j : ℕ} (past : q ≤ start)
+    (inside : 0 < j ∧ j < q) :
+    j - 1 < start ∧ j - 1 < start + j - 1 ∧ start + j < start + q ∧
+    start + (j - 1) + 1 = start + j := by omega
+
+/-- One attempted shorter fit per occupied binary length scale. Charging
+even unsuccessful fits in full, the total of their scanned lengths is
+less than twice the next power of two. Earlier levels need no rescans
+at all if a projected word matches the current capture window. -/
+theorem shorter_training_work (length : ℕ → ℕ) (levels : ℕ)
+    (cap : ∀ k < levels, length k < 2^(k+1)) :
+    ∑ k ∈ Finset.range levels, length k < 2^(levels+1) := by
+  induction levels with
+  | zero => simp
+  | succ n ih =>
+    rw [Finset.sum_range_succ, pow_succ _ (n+1)]
+    have prev := ih (fun k h => cap k (by omega))
+    have last := cap n (by omega)
+    omega
 
 /-- A mapped history row can refer to another copy. The offset is always earlier.
 The original center and projected words survive, while the new displacement must
@@ -626,6 +706,104 @@ theorem checked_word {f : SampleConversion.Format} {x y E word : ℝ}
     rw [show word-x+(x-y) = word-y by ring] at h
     exact (h.trans_lt evidence.distance).trans_le (spacing_lower (binade_floor evidence disk))
 
+/-- The first 53 significant bits of the 64-bit leading window plus
+one unit enclose the window and the part below it. The common positive
+scale is 2^(exponent-64). This bound, not the historical word, is used
+to propagate the error to the next stage. -/
+theorem leading_upper (n : ℕ) {tail scale : ℝ} (small : tail < 1) (pos : 0 < scale) :
+    ((n:ℝ)+tail)*scale < ((↑(n / 2048) : ℝ)+1)*2048*scale := by
+  apply mul_lt_mul_of_pos_right _ pos
+  have hi : (n:ℝ) + 1 ≤ ((↑(n / 2048) : ℝ)+1)*2048 := by
+    exact_mod_cast (show n+1 ≤ (n/2048+1)*2048 by omega)
+  linarith
+
+/-- A successful integer comparison in ProjectionPrefix::CheckComponent.
+The two significands have been aligned to the same sign and binade.
+The half-spacing is 2^(63-digits) window units. An exact power of two,
+a native subnormal or an ambiguous midpoint takes the general path.
+The optional binary32 conversion guard only strengthens the strict test. -/
+structure PrefixWindow (f : SampleConversion.Format) (g E word : ℝ) where
+  e : ℤ
+  m : ℕ
+  n : ℕ
+  half : ℕ
+  scale : ℝ
+  sign : ℝ
+  positive : 0 < scale
+  signed : |sign| = 1
+  stored : word = sign * m * scale
+  clipped : |sign * n * scale - g| ≤ scale
+  units : (2:ℝ)^(e-digits f) = 2 * half * scale
+  interior : (2:ℝ)^(e-1) + 2^(e-digits f) ≤ |word|
+  near : m < n + half ∧ n < m + half
+  small : E < (2:ℝ)^(e-digits f) / 8
+
+/-- A strict integer half-spacing check pays for the entire clipped
+suffix, even when that suffix nearly reaches the next integer. -/
+theorem prefix_distance {f : SampleConversion.Format} {g E word : ℝ}
+    (w : PrefixWindow f g E word) :
+    |word-g| ≤ (2:ℝ)^(w.e-digits f)/2 := by
+  have window : |(w.m:ℝ)-w.n| + 1 ≤ w.half := by
+    have first : (w.m:ℝ) + 1 ≤ w.n + (w.half:ℝ) := by
+      exact_mod_cast Nat.succ_le_of_lt w.near.1
+    have second : (w.n:ℝ) + 1 ≤ w.m + (w.half:ℝ) := by
+      exact_mod_cast Nat.succ_le_of_lt w.near.2
+    rw [← le_sub_iff_add_le, abs_le]
+    constructor <;> linarith
+  have head : |word-w.sign*w.n*w.scale| = |(w.m:ℝ)-w.n| * w.scale := by
+    have h := congrArg (fun a : ℝ => |a - w.sign * w.n * w.scale|) w.stored
+    rw [h, ← sub_mul, ← mul_sub, abs_mul, abs_mul, w.signed, one_mul, abs_of_pos w.positive]
+  have sum := abs_add_le (word-w.sign*w.n*w.scale) (w.sign*w.n*w.scale-g)
+  rw [sub_add_sub_cancel, head] at sum
+  rw [w.units]
+  linarith only [sum, w.clipped, mul_le_mul_of_nonneg_right window w.positive.le]
+
+/-- A checked prefix may originate at any earlier index. Its agreement
+with the *current* capture, rather than the quality of that earlier fit,
+gives a strict 5/8-ULP bound and keeps the ST coordinate in the binade. -/
+theorem prefix_word {f : SampleConversion.Format} {g E word y : ℝ}
+    (w : PrefixWindow f g E word) (disk : |g-y| ≤ E) :
+    |word-y| < 5/8 * spacing f y := by
+  have tri := (abs_add_le (word-g) (g-y)).trans (add_le_add (prefix_distance w) disk)
+  rw [sub_add_sub_cancel] at tri
+  have dist : |word-y| < 5/8 * (2:ℝ)^(w.e-digits f) := by
+    linarith only [tri, w.small]
+  have pos : 0 < (2:ℝ)^(w.e-digits f) := by positivity
+  have lower : (2:ℝ)^(w.e-1) ≤ |y| := by
+    have move := abs_add_le (word-y) y
+    rw [sub_add_cancel] at move
+    linarith only [pos, w.interior, dist, move]
+  have ypos : 0 < |y| := (zpow_pos (by norm_num) _).trans_le lower
+  have log := (Int.zpow_le_iff_le_log (by decide : (1:ℕ) < 2) ypos).mp lower
+  have safe : w.e ≤ SampleConversion.exponent y := by
+    unfold SampleConversion.exponent
+    omega
+  exact dist.trans_le (mul_le_mul_of_nonneg_left (spacing_lower safe) (by norm_num))
+
+/-- A sample can come from a regular capture, a polynomial or tail,
+or a checked leading window. The latter still requires a bound on the
+actual running state. No assumption of a repeated state is needed. -/
+inductive Issued (f : SampleConversion.Format) (st : ℕ → ℂ) (i : ℕ)
+    (center word : ℂ) (rx ry : ℝ) : Prop where
+  | ordinary (sample : Evidence st i center rx ry)
+      (x : Bounded f center.re rx word.re) (y : Bounded f center.im ry word.im)
+  | matched (stage : ‖center - st i‖ ≤ min rx ry)
+      (x : PrefixWindow f center.re rx word.re) (y : PrefixWindow f center.im ry word.im)
+
+theorem Issued.bound {f : SampleConversion.Format} {st : ℕ → ℂ} {i : ℕ}
+    {center word : ℂ} {rx ry : ℝ} (row : Issued f st i center word rx ry) :
+    |word.re-(st i).re| < spacing f (st i).re ∧
+    |word.im-(st i).im| < spacing f (st i).im := by
+  cases row with
+  | ordinary sample x y =>
+    exact ⟨(checked_word x sample.bounds.1).2, (checked_word y sample.bounds.2).2⟩
+  | matched stage x y =>
+    have hx : |center.re-(st i).re| ≤ rx := by simpa using (Complex.abs_re_le_norm _).trans (stage.trans (min_le_left _ _))
+    have hy : |center.im-(st i).im| ≤ ry := by simpa using (Complex.abs_im_le_norm _).trans (stage.trans (min_le_right _ _))
+    constructor
+    · linarith only [prefix_word x hx, abs_nonneg (word.re-(st i).re)]
+    · linarith only [prefix_word y hy, abs_nonneg (word.im-(st i).im)]
+
 /-- A retry reconstructs exactly the old number of tail steps without replacing
 their words. Only the next sample needs the publication gate, even if the new
 tail uses different rebase positions from the first one. -/
@@ -736,9 +914,7 @@ theorem adaptive_stopped {Storage : Type} (f : SampleConversion.Format) (mode : 
     (ordinary : Producer → Option (Storage × LoopExit)) (selected : Producer)
     (ok : ∀ i ∈ (run .singleThreaded mode
       (MT9.shadowChecksFromSamples (roundedPair word) abort near deriv bail) limit).samples
-        .singleThreaded, Evidence st i (center i) (rx i) (ry i) ∧
-      Bounded f (center i).re (rx i) (word i).re ∧
-      Bounded f (center i).im (ry i) (word i).im) :
+        .singleThreaded, Issued f st i (center i) (word i) (rx i) (ry i)) :
     let stop := run .singleThreaded mode
       (MT9.shadowChecksFromSamples (roundedPair word) abort near deriv bail) limit
     let indices := stop.samples .singleThreaded
@@ -749,17 +925,15 @@ theorem adaptive_stopped {Storage : Type} (f : SampleConversion.Format) (mode : 
     ∀ i ∈ indices, |(word i).re-(st i).re| < spacing f (st i).re ∧
       |(word i).im-(st i).im| < spacing f (st i).im := by
   intro stop indices words terminal
-  obtain ⟨commit, bound⟩ := adaptive_commit f st center word rx ry indices push initial
-    ordinary selected stop ok
   constructor
   · unfold terminal
     split
     · rw [private_prefix]
       rfl
     · rw [List.append_nil]
-      exact commit
+      exact whole_commit ..
   · intro i hi
-    exact (bound i hi).2.2
+    exact (ok i hi).bound
 
 end
 end FractalSharkProofs.ReferenceOrbit.AdaptiveReturnMap

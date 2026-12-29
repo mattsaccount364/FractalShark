@@ -67,10 +67,10 @@ public:
         return m_FeatureSummaries;
     }
 
-    std::optional<Newton::VerifiedCenter>
-    GetLastVerifiedCenter() const
+    std::optional<Newton::AdaptiveStats>
+    GetLastAdaptiveNewton() const
     {
-        return m_LastVerifiedCenter;
+        return m_LastAdaptiveNewton;
     }
 
 private:
@@ -92,7 +92,7 @@ private:
     Platform::TaskWorkers m_NewtonWorkers;
     std::vector<std::unique_ptr<FeatureSummary>> m_FeatureSummaries;
     NRInnerLoopBackend m_NRInnerLoopBackend = NRInnerLoopBackend::Auto;
-    std::optional<Newton::VerifiedCenter> m_LastVerifiedCenter;
+    std::optional<Newton::AdaptiveStats> m_LastAdaptiveNewton;
 };
 
 } // namespace FractalShark

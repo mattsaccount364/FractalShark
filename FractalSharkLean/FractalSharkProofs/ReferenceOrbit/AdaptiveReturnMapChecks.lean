@@ -32,6 +32,9 @@ example (limbs : ℕ) : 2*(limbs+1)*4 = 8+8*limbs := by omega
 
 -- One bit less (or more) than a whole limb boundary must not lower the
 -- proposed width below it. Small gains and late stages can clamp to p.
+example : Predictor.previewBits 960 1024 1 = 1024 := by decide
+example : Predictor.previewBits 960 1024 128 = 1024 := by decide
+example : Predictor.previewBits 1024 960 128 = 1024 := by decide
 example : Predictor.proposedBits 1024 15 8 = 1024 := by decide
 example : Predictor.proposedBits 1024 15 71 = 1024 := by decide
 example : Predictor.proposedBits 1024 15 72 = 960 := by decide
@@ -40,6 +43,9 @@ example : Predictor.proposedBits 1024 15 2048 = 64 := by decide
 example : Predictor.excess 1024 15 72 960 = 0 := Predictor.excess_zero (by decide)
 
 #print axioms Predictor.guarded_step
+#print axioms Predictor.preview_range
+#print axioms Predictor.preview_step
+#print axioms Predictor.preview_gain
 #print axioms Predictor.excess_nonneg
 #print axioms Predictor.excess_zero
 #print axioms Predictor.guarded_run
@@ -63,7 +69,22 @@ example : Predictor.excess 1024 15 72 960 = 0 := Predictor.excess_zero (by decid
 #print axioms horner
 #print axioms endpoint
 #print axioms trained
+-- A mismatching endpoint is read at the same logical cursor. The
+-- measured 4,538,868-word interior does not require a divisor period.
+example : 4538868 - 1 < 13610031 ∧
+    4538868 - 1 < 13610031 + 4538868 - 1 ∧
+    13610031 + 4538868 < 13610031 + 4538869 ∧
+    13610031 + (4538868 - 1) + 1 = 13610031 + 4538868 :=
+  prefix_addresses (by decide) (by decide)
+
 #print axioms endpoint_chain
+#print axioms shortened_chain
+#print axioms prefix_addresses
+#print axioms shorter_training_work
+#print axioms leading_upper
+#print axioms prefix_distance
+#print axioms prefix_word
+#print axioms Issued.bound
 #print axioms bounded_retry
 #print axioms nested_disk
 #print axioms nested_keys

@@ -6266,11 +6266,11 @@ inline constexpr std::array<GoldenChecksum, 2599> GoldenChecksums{{
     {"RefOrbitKaratsuba_ReferenceBackend_Cpu64PerturbedBLAV2HDR_uncompressed_View5_Bits32_Store0_Ref12_"
      "AA1_Step1_"
      "Comp20_LA0_Threads1_Load0",
-     "f18753ed4cfdc552"},
+     "ac4d745e9d080441"},
     {"RefOrbitKaratsuba_ReferenceBackend_Cpu64PerturbedBLAV2HDR_uncompressed_View5_Bits64_Store0_Ref12_"
      "AA1_Step1_"
      "Comp20_LA0_Threads1_Load0",
-     "f18753ed4cfdc552"},
+     "ac4d745e9d080441"},
     {"RenderGolden_Basic_Gpu1x32PerturbedLAv3_uncompressed_View0_Bits32_Store0_Ref2_AA1_Step1_Comp20_"
      "LA0_Threads1_"
      "Load0",

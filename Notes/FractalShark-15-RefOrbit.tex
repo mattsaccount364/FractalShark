@@ -166,8 +166,10 @@ value. Fixed and dynamic MT9 have separate enum values and selection names.
 \code{STPeriodicity} & ST with periodicity. \\
 \code{CertifiedReturnMap} & Manual CPU rebasing with ST + Periodicity
   projections (\cref{subsec:ref-orbit-certified-map}). \\
-\code{HybridReturnMap} & Manual GPU prefix and CPU continuation.
-  Rejection restarts the orbit (\cref{subsec:return-map-delivery}). \\
+\code{HybridReturnMap} & Manual GPU + CPU Certified. Both ST
+  projections must agree (\cref{subsec:hybrid-words}). \\
+\code{AdaptiveReturnMap} & Manual GPU + CPU Adaptive. Bounded
+  word error and sparse jumps (\cref{subsec:hybrid-jumps}). \\
 \code{MTPeriodicity3} & Two square workers plus caller, with periodicity. \\
 \code{MTPeriodicity3\-PerturbMTHigh\-STMed} & ST authoritative generation,
   \code{SaveForReuse3}; single-threaded medium reference. \\
@@ -228,8 +230,9 @@ limbs. For example, on a 64-bit-limb build a request of 214 bits uses a
 width of 256 bits. If the selected CPU backend is dynamic MT9,
 its fixed-width implementation computes the reference. For the
 return maps in \cref{sec:ref-orbit-return-maps}, the rounded width
-sets the ST comparison precision. Hybrid capture uses at least
-that many active bits. A replacement orbit follows its own
+sets the ST comparison precision. Each hybrid can vary the
+arithmetic and capture widths independently of that target
+(\cref{subsec:hybrid-width}). A replacement orbit follows its own
 generator's precision policy (\cref{subsec:return-map-delivery}).
 Backends with authoritative orbit reuse request \(b+680\) bits
 for the authoritative orbit, preserving the difference between

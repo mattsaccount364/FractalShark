@@ -1666,6 +1666,7 @@ and shutdown use the
 \code{InvokeHpShark\allowbreak ReferenceKernel}, and
 \code{ShutdownHpShark\allowbreak ReferenceKernel} interfaces.
 
-Both product engines can also supply a bounded prefix to the CPU.
-\Cref{sec:ref-orbit-return-maps} considers when that prefix suffices
-to replace later wide products with a return map.
+Both product engines can also supply leading windows and occasional
+wide anchors to the CPU. \Cref{sec:ref-orbit-return-maps} explains
+how the CPU checks that data and when a verified block can replace
+the next group of wide products.

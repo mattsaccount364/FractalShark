@@ -226,15 +226,20 @@ Consequently two certified runs with the same seed, squared radius
 and period identify the same root. Their returned coordinates differ
 by at most the sum of their tolerances (\code{StoredCorrection.agreement}).
 The ordinary interactive backends use the numerical stopping rule in
-\cref{subsec:proof-interactive-newton}. The manual return experiment
-checks a smaller disk and therefore has a local uniqueness guarantee.
+\cref{subsec:proof-interactive-newton}. The adaptive solver has
+the numerical scan of \cref{subsec:newton-return-acceptance}.
+The independent verifier can instead establish uniqueness on a
+smaller disk surrounding a stored result. The scope of that
+claim is local to the chosen disk.
 
 \subsection{Reusing derivatives and certifying a local center}
 \label{subsec:proof-return-newton}
 
-The manual solver in \cref{sec:newton-return-maps} separates the
-cost of estimating \(F/F'\) from the evidence for a root. The
-theorems below belong to \code{CertifiedReturnMap}. The displacement
+The identities used for return maps can be studied separately
+from the decision to accept a center. The following results in
+\code{CertifiedReturnMap} include an independent integer test
+used in regression checks. That test establishes a stronger
+conclusion than the adaptive publication rule. The displacement
 law of \cref{subsec:proof-certified-map} also gives the derivative
 change \(2(z+\delta)\eta+2\delta D\) for orbit difference
 \(\delta\), slope difference \(\eta\) and original slope \(D\).
@@ -254,9 +259,10 @@ derivatives of every \(H_k\). For \(u=z_n(c)\) and \(U\ne0\),
 Thus the two derivative terms apply at any split of the exact orbit.
 The theorem
 \code{moving\_horner} differentiates \(a(c)+b(c)t(c)\) as
-\(a'+b't+bt'\). The subtraction and restoration in
-\eqref{eq:ff-map-deriv} consequently reproduce the supplied total
-derivative at a knot in exact arithmetic (\code{knot\_slope}).
+\(a'+b't+bt'\). If a knot carries a total slope, subtracting
+the motion term \(H'(t)t'\) to obtain the fixed-input slope
+and adding it back at evaluation recovers the supplied total
+slope (\code{knot\_slope}).
 These identities do not bound extrapolation or MPIR rounding.
 If the orbit and slope estimates have errors bounded by \(e_z,e_D\),
 \code{correction\_bound} gives a conditional quotient error of
@@ -267,10 +273,11 @@ The denominator margin explains why merely choosing a fixed slope
 width cannot certify a correction.
 
 \paragraph{A block shared across parameters.}
-The second estimator in \cref{subsec:newton-return-shift} uses
-\(t=u^2\) without normalization, with \(q=c-a\) measuring the
-shift from an anchor \(a\). Write \(Z_j=z_j(a)\) and use the
-polynomial \(P_j\) of \eqref{eq:newton-shifted-map}. At \(j=1\),
+The shifted estimator in \cref{subsec:newton-return-shift} uses
+\(t=u^2\) without normalization. Write \(q=c-a\) for the constant
+component of the shift triple \(b\), \(Z_j=z_j(a)\) for the base
+orbit and \(P_j\) for the polynomial of
+\eqref{eq:newton-shifted-map}. At \(j=1\),
 \(Z_1+P_1=a+t+q=t+c\) and both partial derivatives are one.
 At the next step the partials obey
 \[
@@ -295,7 +302,7 @@ bound on the sum of the discarded terms.
 
 \paragraph{A variable handoff.}
 For any base value \(Z\), \code{shifted\_tail\_step} substitutes
-\(\delta=X-Z\) in \eqref{eq:newton-shifted-tail}. Adding the
+\(\delta=X-Z\) into \(\delta'=(2Z+\delta)\delta+(c-a)\). Adding the
 displacement to \(Z^2+a\) gives \(X^2+c\), and the slope becomes
 \(2XD+1\). The base can therefore change on any step.
 The theorems \code{tail\_run} and \code{block\_and\_tail} extend
@@ -307,17 +314,20 @@ more steps. The proof includes \(b=0\) and a zero-length tail.
 It applies to the full exact map. The native estimator also incurs
 truncation and finite arithmetic errors.
 
-\paragraph{Proposal decisions.}
-In the squared version of \eqref{eq:newton-return-comparison},
+\paragraph{The limits of comparing estimates.}
+In a model comparing a lower and a higher degree,
 \code{slope\_veto} rules out a pair whose squared slope difference
-exceeds \(2^{-32}|D_h|^2\), even if both corrections vanish.
+exceeds \(2^{-32}|D_h|^2\), where \(D_h\) is the higher-degree
+estimate, even if both corrections vanish.
 The theorem \code{agreement\_needs\_check} exhibits the other
 limit of the test. Two copies of any estimate agree, yet publication
 without a successful independent check fails. In the retry model,
 \code{fresh\_on\_failure} reduces a rejected reuse to a fresh
-estimate at the unchanged current parameter.
+estimate at the unchanged current parameter. The adaptive solver
+uses propagated bounds and a quotient residual, as detailed in
+\cref{subsec:proof-newton-adaptive}.
 
-\paragraph{Independent isolation and publication.}
+\paragraph{Independent isolation and publication model.}
 Let \(y\) be the proposed dyadic, \(p\) the requested period,
 \(\varepsilon=2^{-P_c}\) the absolute tolerance and
 \(\rho=2\varepsilon\) the local isolation radius. The independent
@@ -330,8 +340,11 @@ times \(\varepsilon\) imply the contraction and self-map conditions
 of \cref{subsec:proof-feature-center}. The disk must also exclude all
 proper-divisor zeros.
 
-Theorem \code{pipeline\_eq} equates the successive integer steps to
-an ordered list of rows from the old center and slope. Each row supplies
+The test code evaluates the integer recurrence in order. Lean
+also models a possible subdivision of that calculation into
+batches. Theorem \code{pipeline\_eq} equates the successive integer
+steps to an ordered list of rows from the old center and slope.
+Each row supplies
 the two upper norms, its absolute index and the lower bound used at
 divisors. Theorem \code{consume\_append} permits any subdivision,
 including a shorter final batch. The three error bounds must pass
@@ -347,18 +360,1087 @@ The seed-distance check from \cref{subsec:proof-stored-correction}
 also places that zero inside the original search disk. Other roots
 can exist elsewhere in that larger region.
 
-The theorem \code{publication\_gate} requires a successful check,
-successful storage of the candidate and no cancellation. It returns
-the checked coordinate and forbids a new completion write for an
-existing complete checkpoint. Combining that gate with
-\code{integer\_root}, \code{published\_root} gives the correction,
-distance, least-period and local uniqueness guarantees for every
-published result with \(p>0\). The same conclusion holds for a
-proposal, a direct recovery and a rechecked completed checkpoint
-(\cref{subsec:newton-return-acceptance}).
+In the integer verification model, \code{publication\_gate}
+requires a successful interval check, successful storage of the
+candidate and no cancellation. It returns the checked coordinate
+and forbids a new completion write for an existing complete
+checkpoint. Combining that gate with \code{integer\_root},
+\code{published\_root} gives the correction, distance, least-period
+and local uniqueness guarantees for every result passing this
+stronger gate with \(p>0\). The interactive Adaptive solver uses
+the numerical scan of \cref{subsec:proof-newton-adaptive}. Its
+success alone does not supply the premises of the integer model.
 
 The proofs assume exact encoding of the dyadics, the stated outward
 rounding, successful terminal comparisons and ordered delivery of
 coherent rows. They do not verify native synchronization or file I/O,
 predict whether a proposal converges, or identify the same root
 across disjoint local disks.
+
+\subsection{Preserving derivatives through a hybrid return}
+\label{subsec:proof-newton-jet}
+
+A period search needs a value and derivatives at a specified
+index. Unlike the renderer, it can skip an interval without
+writing a sample for every interior index. The difficulty lies in
+propagating the derivatives accurately through the jump. At
+\(c=-1\), for example, rows 1 and 3 both have value \(-1\) and
+slope \(1\), but their second derivatives are \(0\) and \(2\).
+\code{NewtonHybridJet.curvature\_matters} checks this example.
+An exact match of the first two entries could still change a
+Halley correction.
+
+The following results give the algebra and error estimates behind
+\cref{sec:newton-return-maps}. They also describe sufficient
+conditions for convergence and isolation beyond those required by
+the interactive solver. \Cref{subsec:proof-newton-adaptive}
+connects the estimates to the three separate error radii, retries
+and guarded scan in the implementation. The reference generator
+in \cref{subsec:proof-hybrid-return} has a different output contract.
+
+\paragraph{Carrying the parameter through a block.}
+Recall the derivatives of \cref{subsec:proof-feature-endpoint}.
+Write \(J_i(c)=(z_i,d_i,q_i)\), with \(q_i=d_i^{(2)}\).
+Identify a triple \(x=(z,d,q)\) with
+\(z+d\epsilon+q\epsilon^2/2\), discarding powers of \(\epsilon\)
+above two. Addition acts componentwise. Multiplication gives a
+commutative ring with
+\[
+ (z,d,q)(w,e,f)=(zw,dw+ze,qw+2de+zf).
+\]
+In particular
+\(x^2=(z^2,2zd,2d^2+2zq)\). The parameter enters as
+\(v_c=(c,1,0)\), so \(J_{i+1}=J_i^2+v_c\) updates all three
+entries with the old state. Ordinary complex constants embed as
+\((z,0,0)\).
+
+For a block of \(L=k+1\) steps, put \(t=J_s^2\). The first
+step is already included in \(F_0(c,t)=v_c+t\), and
+\(F_{i+1}=F_i^2+v_c\). Then \(F_k(c,t)=J_{s+L}(c)\).
+The theorems \code{response\_exact}, \code{run\_exact} and
+\code{whole\_derivatives} prove the identity, its composition
+over an arbitrary list of lengths and its interpretation as the
+first two derivatives of the critical orbit. A final short block
+works even when \(L\) fails to divide the requested period.
+For a prefix based at a computed state, \code{rebase} includes
+the discrepancy of that state from its own recurrence.
+
+\paragraph{The cost of a small return.}
+A small value can hide large derivatives. For a parameter scale
+\(r>0\), measure all three components in units of the orbit value,
+\begin{equation}
+ W_r(x)=|z|+r|d|+\tfrac12 r^2|q| .
+ \label{eq:newton-hybrid-norm}
+\end{equation}
+Here \(|\cdot|\) denotes complex modulus. The product rule makes
+\(W_r\) submultiplicative. The omitted terms in the product of the
+two nonnegative sums can only increase the bound. Thus an error
+at most \(e\) in \(W_r\) bounds the three absolute errors by
+\(e,e/r,2e/r^2\). The converse uses the weighted \emph{sum} of
+three individual allowances. In particular, spending each of the
+three maxima independently would exceed the original budget.
+
+At an exact return \(z=0\), squaring leaves
+\(W_r(x^2)=(r|d|)^2\). The scalar displacement has vanished
+but the sensitivity of the return survives in the curvature.
+\code{NewtonHybridNorm.critical} gives that equality. At a
+near-return, \code{square\_error} bounds the uncertainty of
+a computed entrance \(t\) by
+\begin{equation}
+ E=W_r(t-x^2)+(2W_r(x)+e)e
+ \quad\text{when}\quad W_r(x-J_s)\le e.
+ \label{eq:newton-hybrid-entrance}
+\end{equation}
+The first term charges the actual squaring and conversion. A
+smaller \(r\) can admit a block while leaving fewer useful bits in
+the derivatives. The correction itself must still pass its check.
+
+\subsection{Learning a return from earlier visits}
+\label{subsec:proof-newton-table}
+
+The interpolation in \cref{subsec:proof-interpolated-return}
+uses input and endpoint pairs from earlier visits. For the triples
+of \cref{eq:newton-hybrid-norm}, a table of such pairs has three
+sources of error. It approximates the analytic function, uses
+imperfect observations and arithmetic, and evaluates at an
+uncertain input. The following bounds keep the three contributions
+separate.
+
+\paragraph{A common domain.}
+Let \(R\) bound the size of a squared entrance. Let the parameters
+of the observations and the target lie within distance \(D\)
+of \(c\). A sequence of approximate triples \(h_i\), indexed
+from the first step of the block, need not satisfy the exact
+recurrence. Compute nonnegative allowances satisfying
+\begin{align}
+ M_0 &\ge R+W_r(v_c-h_0)+D, \notag\\
+ M_{i+1} &\ge (2W_r(h_i)+M_i)M_i
+         +W_r(h_i^2+v_c-h_{i+1})+D .
+ \label{eq:newton-hybrid-tube}
+\end{align}
+For each allowed parameter \(a\), the centered polynomial
+\(F_i(a,t)-h_i\) has a bound \(M_i\) on its coefficient mass
+at radius \(R\). One can form the bound without expanding the
+polynomial. A constant costs its norm, the variable costs \(R\),
+and sums and products add and multiply their respective bounds.
+Expanding about \(h_i\) gives \eqref{eq:newton-hybrid-tube}.
+\code{NewtonHybridTube.Tube.weighted} also implies a uniform
+value enclosure. In particular, a lower bound on the value
+component exceeding \(M_i\) excludes zero at that index.
+
+A nearby parameter changes every update. For two entrances at
+distance at most \(E\) in \(W_r\) and parameters separated by
+\(\Delta\), the endpoint discrepancy is bounded by
+\[
+ T_0(E,\Delta)=E+\Delta,\qquad
+ T_{i+1}(E,\Delta)=2(W_r(h_i)+M_i)T_i(E,\Delta)+\Delta .
+\]
+The estimate follows by factoring the difference of two squares.
+For a stored visit, treat its input label as exact and charge the
+input error through \(T_k\), along with the parameter change.
+Add the error in the stored output. The resulting allowance bounds
+the ordinate of the target function at that label. Both inputs,
+including their uncertainty, must fit the common domain.
+
+\paragraph{Approximation and arithmetic.}
+Let \(y_1,\ldots,y_m\) be the labels with \(m>0\) and
+\(W_r(y_i)<R\). The value components must be pairwise distinct.
+A triple is invertible precisely when its constant component is
+nonzero. A difference in slopes alone cannot supply a divisor.
+At a fixed parameter \(a\), Newton interpolation starts at the
+first ordinate and recurses on divided differences. Only the
+listed observations enter the result, as proved by
+\code{NewtonHybridInterpolation.\allowbreak from\_samples}.
+Factoring out one \(t-y_i\)
+from the residual costs at most \(1/(R-W_r(y_i))\) in the
+coefficient bound. Induction and removal of the common offset
+\(h_k\) give the following complete endpoint error, checked by
+\code{NewtonHybridTable.Table.endpoint},
+\begin{equation}
+  v + M_k\prod_{i=1}^{m}
+       \frac{W_r(t-y_i)}{R-W_r(y_i)}
+    + T_k(E,0) .
+ \label{eq:newton-hybrid-table}
+\end{equation}
+Here \(W_r(t)+E\le R\) and \(v\) covers observations and
+evaluation. If every fraction is at most \(u<1\), the middle
+term is at most \(M_k u^m\). Adding a close node can still
+increase \(v\) through an ill-conditioned division.
+
+For example, let \(l=y_i-y_j\) and establish a lower bound
+\(W_r(lx)\ge bW_r(x)\) with \(b>0\). Subtracting the size of
+the derivative terms from the modulus of the constant term
+gives one such test. An approximate inverse \(P\) supplies another
+when \(W_r(1-Pl)<1\) and \(bW_r(P)\le 1-W_r(1-Pl)\).
+\code{NewtonHybridNorm.separation\_iff} characterizes when a
+positive bound exists. For a proposed divided difference \(Q\)
+of observed ordinates \(g_i,g_j\) with errors \(e_i,e_j\), an
+allowance \(e'\) suffices when
+\[
+ W_r\bigl(lQ-(g_i-g_j)\bigr)+e_i+e_j\le b e'.
+\]
+The backward evaluation multiplies each inherited allowance by
+\(W_r(t-y_j)\) and adds the ordinate error and the actual local
+evaluation residual.
+
+An explicit guard-bit rule follows. Let all input errors and
+division and evaluation residuals be at most \(2^{-P}\), all
+separations at least \(b\), and all target distances at most \(U\).
+Set
+\[
+ G_0=0,\qquad G_{i+1}=2+U\max(1,3/b)G_i .
+\]
+The factor three pays for two input errors and a division residual.
+The two additive units pay for the leading ordinate and the final
+evaluation at that level. If \(G_m\le2^g\) and \(P\ge g+j\),
+\code{Uniform.bits} bounds \(v\) by \(2^{-j}\). The other terms of
+\eqref{eq:newton-hybrid-table} still need separate allocations.
+
+\subsection{Which endpoints can be used again?}
+\label{subsec:proof-newton-reuse}
+
+The adaptive solver combines jumps of different lengths with
+ordinary steps and retries. Requiring a second full evaluation
+for each observation would remove much of the potential saving.
+\code{NewtonHybridTrace.Walk} records
+a parameter, index, triple and allowance for each retained state.
+A visit requires a checked pair separated by the claimed block
+length at the same source parameter. A jump can use a previous
+jump as a source once its endpoint has been saved. All errors in
+that endpoint enter the new table through
+\eqref{eq:newton-hybrid-entrance} and \eqref{eq:newton-hybrid-table}.
+There is no recursive assumption that a chain of approximations
+is exact.
+
+\code{Walk.sound} proves the archive and the live state valid by
+induction. An ordinary CPU or GPU step pays for the discrepancy
+from \(x^2+v_c\) and incoming error. A change of representation
+pays for the difference between the two triples. The count proof
+adds one for each ordinary step and the actual length for each
+jump. Neither a transfer nor a save advances the orbit.
+\code{Walk.derivatives} recovers both derivative bounds at the
+resulting index. At index zero, a run starts with the zero triple.
+A positive restart uses a verified mark for that parameter and
+index. A rejected attempt contributes no unchecked data.
+Changing the parameter starts a fresh orbit, although the old
+marks can still supply observations after transport. A reduction
+in the derivative weight preserves the old weighted bound.
+
+\paragraph{A repeatable jump.}
+With one observation the interpolation is constant. If \(y\)
+is its label, all other costs together leave \(\eta\) of the
+allowed error, and
+\[
+  M_k W_r(t-y)\le \eta (R-W_r(y)),
+\]
+the same observed output suffices. \code{NewtonHybridRepeat.single}
+proves the test with the complete observation and entrance charges.
+If applying the jump returns the same stored triple and a bound
+within the starting allowance, \code{renew} repeats it as many
+times as needed. Those hypotheses concern the whole triple and
+its enclosure.
+
+At an exact center with \(z_L=0\), the slopes at \(L\) and
+\(2L\) agree. Squaring their triples eliminates the two curvature
+entries and retains the same \(2d_L^2\) in both. Thus the squared
+entrances coincide. The constructive proof \code{at\_center}
+uses two marks and \(2L\) ordinary updates to reach \(2L+mL\)
+with \(mL\) updates skipped. The example at \(-1\) reaches index
+\(2{,}004\) with four ordinary updates. The example certifies no
+new period. At a root of \emph{least} period \(p\), an earlier
+exact return with \(0<s<p\) is impossible
+(\code{primitive\_guard}). Useful intermediate returns for such
+a search normally have nonzero displacement.
+
+\paragraph{A change of parameter.}
+As the outer solver converges, the same portion of the orbit
+may be useful at several successive parameters. In addition to
+transport through a table, \code{NewtonHybridShift} checks direct
+prediction from a saved triple. For a displacement \(\Delta=b-a\)
+the prediction is
+\[
+ P_\Delta(x)=(z+d\Delta+q\Delta^2/2,\ d+q\Delta,\ q).
+\]
+Use \(R\) here for the old parameter scale, with
+\(|\Delta|+r\le R\) for the new scale \(r\).
+For \(x_i=J_i(a)\), one choice of nonnegative cubic tail bounds
+starts at \(B_0=0\) and satisfies
+\begin{equation}
+ B_{i+1}\ge
+   (2W_R(x_i)+B_iR^3)B_i+
+   |d_i|\,|q_i|+\tfrac14 R|q_i|^2 .
+ \label{eq:newton-hybrid-tail}
+\end{equation}
+The last two terms bound the cubic and quartic products lost
+on squaring the quadratic prediction. If a stored triple \(x\)
+has error \(e\) at index \(s\) in \(W_R\) and a machine supplies
+\(y\), \code{Tail.transfer} gives
+\[
+ W_r(y-J_s(b))\le
+ W_r(y-P_\Delta(x))+e+B_s(|\Delta|+r)^3 .
+\]
+The first term includes evaluation and delivery. The last term
+uses the actual displacement. A smaller displacement can justify
+reuse even when a bound priced at the edge of the disk would fail.
+
+Exact interior triples are unnecessary for the scalar majorant.
+For an observed triple \(\hat x=(\hat z,\hat d,\hat q)\)
+with error \(e_i\), replace \(W_R(x_i)\) by
+\(W_R(\hat x)+e_i\). After multiplying
+\eqref{eq:newton-hybrid-tail} by \(R^3\), evaluate the last two
+terms with the observed derivatives and add
+\[
+  2\bigl(R|\hat d|+R^2|\hat q|/2\bigr)e_i+e_i^2 .
+\]
+\code{spill\_bound} and \code{of\_observations} prove sufficiency.
+The observations may themselves be enclosures such as
+\eqref{eq:newton-hybrid-tube}. Any pass needed to establish those
+bounds still contributes to the work.
+
+\subsection{From an approximate endpoint to a center}
+\label{subsec:proof-newton-solve}
+
+A useful error target for the inner calculation depends on how the
+outer solver will use the result. The quotient bounds in
+\cref{subsec:proof-feature-quotient} compare two corrections.
+The next argument bounds the distance to one fixed root after
+several rounded corrections, even when the method changes.
+
+\paragraph{Charging the step actually taken.}
+Let \(a\) be the current parameter, \(c_0\) a root of the requested
+orbit equation, \(u=a-c_0\), and \(|u|\le R\). Suppose the triple
+\(x=(z,d,q)\) at the target \(p\) has error at most \(e\)
+in \(W_R\). The tail in \eqref{eq:newton-hybrid-tail} implies
+\[
+  |P(u)|\le\delta,\qquad
+  P(w)=z-dw+qw^2/2,\qquad \delta=e+B_p R^3 .
+\]
+The sign accounts for the displacement from \(a\) to \(c_0\).
+Use \(w=a-a_{\mathrm{next}}\), including the actual rounding of
+the next parameter, and form the cleared residuals
+\[
+  N(w)=dw-z,\qquad H(w)=(2d^2-zq)w-2dz .
+\]
+Their values at the desired step satisfy
+\begin{align*}
+ |N(u)| &\le A=\delta+|q|R^2/2,\\
+ H(u)&=quN(u)-2dP(u),\\
+ |H(u)| &\le C=|q|RA+2|d|\delta .
+\end{align*}
+The cancellation in the middle line accounts for Halley's extra
+order. Subtraction at \(w\) and \(u\) leaves just a divisor times
+\(w-u\). For positive certified lower bounds \(b_N\le|d|\)
+and \(b_H\le|2d^2-zq|\), the respective guarantees are
+\[
+ |a_{\mathrm{next}}-c_0|\le
+ \frac{|N(w)|+A}{b_N}
+ \qquad\text{or}\qquad
+ |a_{\mathrm{next}}-c_0|\le
+ \frac{|H(w)|+C}{b_H}.
+\]
+No exact machine division is assumed. A small denominator can
+prevent the conclusion even with an accurate endpoint.
+
+The theorems \code{NewtonHybridCorrection.\allowbreak quadratic}
+and \code{cubic} give the constants when the error and step residual
+scale as \(R^2\) or \(R^3\), respectively. For example, with
+\(e\le F R^3\), \code{halley\_allocation} yields
+\[
+  |\Delta z|\le F R^3,\qquad
+  |\Delta d|\le F R^2,\qquad
+  |\Delta q|\le 2 F R .
+\]
+These are consequences of one weighted bound. They explain why
+retaining equal precision in all three entries can waste work.
+The relative widths also depend on the component magnitudes.
+
+\paragraph{Establishing the root.}
+The preceding estimates would be conditional on finding a root.
+To remove that assumption, take a trial disk of radius \(D\)
+around \(a\) and allow a derivative scale \(r>0\) with \(D+r\le R\).
+Shifting the predicted derivative to any point of the disk
+bounds its deviation from \(d\) by
+\[
+ V\ge |q|D+(e+B_p R^3)/r .
+\]
+If \(V<|d|\) and \(|z|+e\le (|d|-V)D\), the map
+\(b\mapsto b-z_p(b)/d\) has contraction factor at most
+\(V/|d|\) and maps the disk into itself. The inverse is fixed
+only for the existence proof. The solver may keep changing its
+denominator. \code{NewtonHybridIsolation.isolate\_disk} yields
+a unique zero there after checking the disk hypotheses.
+\code{isolate} obtains the hypotheses from the hybrid trajectory.
+For a least-period claim both require \(p>0\) and exclusion of
+every proper positive divisor, as in \cref{subsec:proof-feature-center}.
+One can exclude a divisor with the uniform orbit enclosure or a
+shifted triple whose value remains separated from zero.
+
+\paragraph{A sequence of rounded steps.}
+Measure the current distance by \(\rho 2^{-n}\), where \(\rho\)
+is a fixed parameter scale. For an order-\(j\) step bounded by
+\(K R^j\), \(K\rho^{j-1}\le1\) suffices to advance the target
+from \(n\) to \(jn\). \code{NewtonHybridSolve.verified} starts
+with the isolated least-period root and bounds the final error by
+\[
+ \rho\,2^{-n\prod_i j_i},\qquad j_i\in\{2,3\}.
+\]
+Each accepted step needs the corresponding residual and radius
+check. A rejected Halley proposal followed by a successful Newton
+step earns a factor of two. The proof assumes no convergence rate
+outside the certified disks.
+
+For a small example, let \(p=2\), \(a=-15/16\),
+\(R=1/4\), \(D=r=1/8\) and \(V=1/4\). The checked Newton and
+Halley proposals give \(-257/256\) and
+\(-16{,}777{,}217/16{,}777{,}216\), respectively.
+With \(\rho=1/2\) and \(n=2\) the certified radius goes from
+\(1/8\) to \(1/32\) to \(1/8192\).
+\code{NewtonHybridSolveChecks} proves the final claim without
+being given the root or assuming that either quotient was exact.
+
+\subsection{A correction without evaluating the skipped interval}
+\label{subsec:proof-newton-jump}
+
+The example in \cref{tab:return-replay-loss} tests a solver more
+severely than a comparison at the jump itself. A quadratic proposal
+has thousands of good bits at the endpoint, yet its subsequent
+value error overwhelms the next return. Two different checks help
+determine which quantities need precision. The first compares
+against an independently evaluated trajectory. The second bounds
+the error using only the training passage, the entrance and the
+continuation.
+
+\paragraph{Differentiating the entire proposal.}
+Use the View~32 input, \(s=17{,}726\), block length
+\(L=8{,}861\) and final index \(p=35{,}452\) of
+\cref{subsec:proof-return-replay}. Replace every scalar in the
+coefficient and remainder recurrences there by a triple as in
+\cref{subsec:proof-newton-jet}. In particular the squared entrance,
+the old prefix and all fitted coefficients vary with \(c\).
+Holding any one of them fixed could produce a correct value with
+an incorrect derivative. \code{NewtonHybridReplay.forecast\_derivatives}
+identifies the derivatives of each proposed continuation.
+The direct and approximate values and derivatives have separate
+integer disk enclosures.
+
+For nonzero corrections \(N/D\) and an approximation
+\(\hat N/\hat D\) with nonzero denominator, the relative error is
+\begin{equation}
+ \frac{|\hat N D-N\hat D|}{|N\hat D|}.
+ \label{eq:newton-hybrid-relative}
+\end{equation}
+Here \(N,D\) denote a numerator and denominator, independent of
+the earlier cleared residual notation. The Newton pair is
+\((z,d)\), and the Halley pair is \((2zd,2d^2-zq)\).
+The integer comparisons in \code{comparison\_ok} separate the
+denominators from zero and test \eqref{eq:newton-hybrid-relative}
+without computing either quotient. At the final return, the
+absolute binary exponents of the direct slope and curvature are
+\(11{,}264\) and \(22{,}528\). The magnitudes of both direct
+corrections lie strictly between \(2^{-16727}\) and \(2^{-16726}\).
+
+\begin{table}[!htbp]
+\centering
+\caption[Errors in the two corrections]{Relative errors at index
+\(35{,}452\) in the independent comparison. Each entry \(j\) denotes
+the open interval \((2^j,2^{j+1})\). Degree refers to the polynomial
+in the squared entrance.}
+\label{tab:newton-hybrid-replay}
+\smallskip
+\begin{tabular}{lrrr}
+\hline
+Quantity & Linear & Quadratic & Cubic\\
+\hline
+Value & \(3{,}555\) & \(1{,}307\) & \(-942\)\\
+First derivative & \(-1{,}908\) & \(-4{,}156\) & \(-6{,}405\)\\
+Second derivative & \(-1{,}908\) & \(-4{,}157\) & \(-6{,}406\)\\
+Newton correction & \(3{,}555\) & \(1{,}307\) & \(-942\)\\
+Halley correction & \(3{,}555\) & \(1{,}307\) & \(-942\)\\
+\hline
+\end{tabular}
+\end{table}
+
+The quadratic continuation in \cref{tab:newton-hybrid-replay}
+retains more than \(4{,}155\) relative bits in the slope. Both
+corrections still fail by a large factor. Conversely, the cubic
+gives more than \(941\) relative bits in both corrections without
+requiring the slope and curvature to be equally accurate. The
+entries are strict brackets, so equal exponents need not mean
+identical corrections.
+
+\paragraph{A bound formed on the training passage.}
+A solver cannot afford to run the direct comparison on each jump.
+Write the exact return as
+\[
+ J_L+A t+B t^2+H t^3+t^4 D(t)
+\]
+in the triple algebra, with \(t=J_s^2\). The remainder need not
+be approximated by a single Taylor coefficient. It includes all
+higher orders. For a trial radius \(R\) with \(W_r(t)\le R\), bound
+the following nonnegative sum as the coefficients evolve,
+\[
+ W_r(A)R+W_r(B)R^2+W_r(H)R^3+W_r(D(t))R^4 .
+\]
+At the first row \(A=1\) and the other terms vanish. Start with
+\(M_0=R\). The square expansion in
+\cref{subsec:proof-return-replay} and submultiplicativity give
+\[
+ M_{i+1}\ge \bigl(2W_r(J_{i+1})+M_i\bigr)M_i,
+ \qquad 0\le i<L-1.
+\]
+\code{NewtonHybridMajorant.mass\_step} accounts for all products
+in the sum. In particular, no lower bound on the actual
+displacement is required. Once the new entrance is known, a
+successful test \(W_r(t)\le R\,2^{-g}\) gives
+\begin{equation}
+ W_r(t^4D(t))\le M_{L-1}\,2^{-4g}.
+ \label{eq:newton-hybrid-cubic}
+\end{equation}
+The check uses the same bound through the whole block. It
+does not take an observed error at the predicted endpoint
+as an input.
+
+\paragraph{Finite working widths.}
+The executable \code{NewtonHybridJump.jump} starts with the
+outward integer operations in \cref{subsec:proof-return-replay}.
+It rounds the scalar recurrence upwards and checks the entrance
+with its uncertainty included. If the right side of
+\eqref{eq:newton-hybrid-cubic} is \(E\), the three endpoint
+radii grow by at least \(E,E/r,2E/r^2\) respectively.
+All three radii then propagate through the remaining ordinary
+steps. The induction \code{jump\_ok} establishes containment at
+the requested final index.
+
+The value stays on the grid with \(32{,}768\) fractional bits.
+The check can trim each complex derivative to its own width
+after every update, including changes to the fitted coefficients.
+For midpoint integers \(X,Y\), let \(l\) be the larger of their
+absolute bit lengths, taking one bit at zero. With retention width
+\(w\), discard \(j=\max(0,l-w)\) low bits from each component
+toward zero. A common shift preserves the scale of the pair.
+When \(j>0\) add \(2\cdot2^j\) grid units to the radius.
+\code{NewtonHybridTrim.widths} proves the two retained magnitudes
+fit. The component and disk bounds include the discarded parts.
+The experiment uses full integer intermediates. The smaller
+retained widths alone establish no cost for a native product.
+
+For this prefix use \(R=2^{-4815}\), \(g=2245\), \(r=2^{-12000}\)
+and retention widths \(1{,}024\) for the slope and \(256\) for
+the curvature. The values are trial inputs for the example.
+The checker must still validate them. The first \(8{,}861\)
+ordinary positions train the map, and \(8{,}865\) further
+positions reach the entrance. The cubic then supplies index
+\(26{,}587\), with \(8{,}865\) ordinary positions remaining.
+The jump calculation visits \(26{,}591\) ordinary positions
+and skips \(8{,}861\). It pays separately for coefficient
+updates, enclosures and verification.
+
+The proposed step is the ratio of two disk centers.
+\code{NewtonHybridJump.\allowbreak both} checks both denominators, rules
+out a zero target and uses \eqref{eq:newton-hybrid-relative}.
+Both relative errors are below \(2^{-931}\) in this test.
+The conclusion concerns the exact ratios of represented centers.
+A finite division and storage of the updated parameter would
+require additional allowances. The check described next also
+visits the omitted interval, independently of this bound.
+
+\subsection{How close is the input to actual centers?}
+\label{subsec:proof-newton-disks}
+
+Several small critical values suggest opportunities for repeated
+blocks. They do not identify the periods of nearby centers.
+The parameter derivative may be small or the proposed period
+may be a multiple of a shorter one. For each return, the
+independent check \code{NewtonHybridCenters} tests the converse
+question to the forward estimates of
+\cref{subsec:proof-return-geometry}.
+
+Let \(a\) be the exact decimal parameter and \(D=2^{-h}\) a trial
+radius. At each index track three disks. The first encloses the
+value at \(a\). The second encloses all values for \(|b-a|\le D\).
+The third encloses all corresponding derivatives, using the
+second disk in \(d'=2zd+1\). Only the last two recurrences use
+the widened input. The point residual would otherwise pay for
+parameter variation twice. At each proper positive divisor of
+\(p\), the second disk must exclude zero. \code{prefix\_ok} and
+\code{scan\_ok} verify the index, enclosures and divisor checks.
+
+At \(p\), write the derivative disk as midpoint \(m\) and radius
+\(e\). The integer test uses lower and upper bounds on moduli,
+including the point uncertainty, to check
+\[
+  (|m|+e)D/2 < |z_p(a)| < (|m|-e)D .
+\]
+The right inequality gives the contraction of
+\cref{subsec:proof-newton-solve}. For its unique root \(c_0\),
+the frozen correction satisfies
+\[
+ |a-z_p(a)/m-c_0|\le (e/|m|)|a-c_0|.
+\]
+The triangle inequality in both directions now gives
+\[
+ (|m|-e)|a-c_0|\le |z_p(a)|
+       \le (|m|+e)|a-c_0| .
+\]
+Hence \(D/2<|a-c_0|<D\). The theorem \code{annulus} proves both
+strict bounds, uniqueness among the zeros of \(z_p\) in the
+closed disk and least period \(p\).
+
+\begin{table}[!htbp]
+\centering
+\caption[Nearby centers for View~32]{Certified distances from the
+View~32 coordinate. Each row concerns a different critical orbit
+equation. The center is unique for that equation in the stated
+outer disk.}
+\label{tab:newton-hybrid-centers}
+\smallskip
+\begin{tabular}{rrr}
+\hline
+Least period & Lower distance & Upper distance\\
+\hline
+\(1{,}058\)  & \(2^{-2337}\) & \(2^{-2336}\)\\
+\(1{,}901\)  & \(2^{-4488}\) & \(2^{-4487}\)\\
+\(8{,}861\)  & \(2^{-7060}\) & \(2^{-7059}\)\\
+\(17{,}726\) & \(2^{-10924}\) & \(2^{-10923}\)\\
+\(35{,}452\) & \(2^{-16727}\) & \(2^{-16726}\)\\
+\hline
+\end{tabular}
+\end{table}
+
+The disjoint distance intervals in \cref{tab:newton-hybrid-centers}
+give concrete evidence of several nearby centers at different
+scales. Each can help explain a near-return. The estimates do
+not establish a genealogy of minibrots, force a particular
+sequence of accepted jumps or identify the full reference period.
+A zoom near the perimeter of one component may leave the entire
+useful neighborhood of an earlier center. The forward bounds must
+still cover the accumulated motion and the growth after each return.
+
+For the last row, \code{corrects} compares any proposed fraction
+with the frozen correction using a cleared residual. In the
+integer replay, the difference is less than \(2^{-931}D\)
+and \(e/|m|<2^{-931}\). The theorem \code{same\_center} therefore
+places both Newton and Halley proposals from
+\cref{subsec:proof-newton-jump} within
+\(2\cdot2^{-931}D=2^{-17656}\) of the \emph{same}
+period-\(35{,}452\) center. The starting distance exceeded
+\(2^{-16727}\). The gain exceeds \(929\) bits in this single
+correction, before any final storage rounding. The numerical
+specialization has the execution assumptions of
+\cref{subsec:proof-common-model}.
+
+\subsection{Which corrected coordinates can actually be stored?}
+\label{subsec:proof-newton-stored}
+
+For a correction of magnitude about \(2^{-16727}\) applied to a
+parameter of order one, accuracy in the fraction does not imply
+accuracy in the stored difference. Even the exact quotient can
+disappear on subtraction. For example, subtract \(1/256\) from
+one and store the result on a grid with seven fractional bits.
+The result is halfway between two grid points. Rounding the tie
+upward restores the old parameter and loses the entire correction.
+Eight fractional bits suffice in that example.
+
+\paragraph{The realized displacement.}
+Let \(b\) be the delivered pair of signed integers interpreted on
+a common grid of spacing \(2^{-t}\), and \(a\) the original exact
+parameter. Generate a proposal by clearing the complex denominator
+with its conjugate, subtracting on a common scale, then rounding
+each resulting rational component to that grid. The verifier can
+accept a candidate from any method. For the exact numerator \(N\)
+and denominator \(D\) of either correction, test
+\[
+ D\ne0,\qquad
+ 2^k\bigl|(a-b)D-N\bigr|<|N|.
+\]
+The input enclosure covers the original decimal parameter.
+The displacement \(a-b\) includes the errors from division,
+subtraction and storage. In \code{NewtonHybridStored}, the theorem
+\code{stored\_jump} bounds its relative error by less than
+\(2^{-k}\) from the jump enclosures and these integer tests
+alone. A vanishing target or a lost
+correction cannot pass. The independent test \code{validates\_ok}
+uses the same displacement with the derivative disk of
+\cref{subsec:proof-newton-disks}.
+
+\paragraph{A lower bound on the width.}
+Suppose an independently checked, finer point \(A\) lies within
+\(E\) of the isolated root \(c_0\). To decide whether an absolute
+goal \(G\) is possible, use exact integer distances on the working
+grid. A proposed point \(b\) passes if \(|b-A|+E<G\).
+For the next coarser grid let \(l\) be its spacing in working
+grid units. If an integer coordinate \(X\) of \(A\) has
+Euclidean remainder \(u\) modulo \(l\), its distance to every
+multiple of \(l\) is at least \(\min(u,l-u)\), also for
+negative \(X\). Combine the two lower bounds by the Euclidean
+norm and convert back to parameter units. If that distance exceeds
+\(G+E\), every point on the coarser grid lies outside the goal.
+All still coarser grids are subsets of it.
+\code{lattice}, \code{tight\_ok} and \code{resolution} prove
+the exclusion and the successful upper bound for the same root.
+An inconclusive test on either side gives no sharp threshold.
+
+For the period-\(35{,}452\) example, storing each coordinate
+with \(17{,}664\) fractional bits retains a relative error below
+\(2^{-931}\) in each of the two realized corrections. Both stored
+points lie within \(G=2^{-17656}\) of the same root.
+A second calculation with \(17{,}696\) fractional bits certifies
+\(E=2^{-17665}\). For this input and goal the least common width
+is \(17{,}656\) fractional bits. The integer exclusion applies
+even to an ideal solver choosing the best possible output point.
+The result concerns a fixed absolute grid for both coordinates.
+It gives no minimum for variable exponents, internal products,
+or the precision needed at other views.
+
+\subsection{When a hybrid search saves work}
+\label{subsec:proof-newton-work}
+
+The jump count is only the first term in a cost comparison. In
+particular, a solver that verifies each proposal by repeating
+every step at full price cannot outrun a single full pass on that
+basis. The work model separates the cost of preparing a table
+from that of using it.
+
+\code{NewtonHybridWork.cached\_iff} factors the proof of a
+checked table in \cref{subsec:proof-newton-table} into preparation
+and evaluation. Preparation keeps the leading coefficient, node and
+error of every divided-difference row. At fixed nodes, ordinates,
+allowances and scale the \(m(m-1)/2\) checked divisions occur
+once. Each subsequent target requires \(m\) evaluations in
+reverse order. A change of parameter still requires the transport
+and domain checks. If the observations cease to meet the stored
+allowances, the cached proof no longer applies.
+
+Let \(o\) count ordinary steps and let \(n\) successful visits
+each skip \(L\) steps. Use nonnegative integer costs \(F\) per
+ordinary wide update, \(S\) per skipped position for any remaining
+scan, \(D\) per prepared division and \(A\) per evaluation term.
+Collect extra work such as failed attempts, transfers, preparation
+outside the table, and final validation in \(X\). The two prices
+are
+\begin{align*}
+ W_{\mathrm{direct}}&=(o+nL)F,\\
+ W_{\mathrm{setup}}&=oF+\tfrac12m(m-1)D+X,\\
+ W_{\mathrm{hybrid}}&=W_{\mathrm{setup}}+n(mA+LS).
+\end{align*}
+\code{full\_count} connects \(o+nL\) to a completed trajectory.
+\code{break\_even} compares the avoided \(nLF\) with all costs
+beyond \(oF\).
+
+As in \cref{subsec:proof-hybrid-work}, an asymptotic claim needs
+an explicit family of workloads. If \(k\le n\),
+\(W_{\mathrm{setup}}\le KLF\), \(kmA\le LF\) and \(kS\le F\),
+then
+\[
+ k W_{\mathrm{hybrid}}\le(K+2)W_{\mathrm{direct}} .
+\]
+For fixed \(K\) and \(k\) tending to infinity,
+\code{strict\_order} gives
+\(W_{\mathrm{hybrid}}=o(W_{\mathrm{direct}})\).
+For example, take \(L=km+m^2\), \(o=2L\), \(n=k\),
+\(F=D=A=k\), \(S=1\) and \(X=Lk\). The proof
+\code{example\_order} charges two calibration passages and
+one full validation passage. The gain requires enough later uses
+to amortize them. In contrast, \code{validation\_floor} proves
+\(W_{\mathrm{direct}}\le W_{\mathrm{hybrid}}\) if the additional
+work alone includes the entire direct computation.
+
+The model predicts neither how often a particular search will
+pass these checks nor the price of a GPU update at a given width.
+In particular a larger zoom exponent alone implies no saving.
+Useful inputs combine repeated, well-conditioned entrances,
+sufficient accuracy at the next difficult return, and enough
+successful reuse to pay for setup and validation.
+
+\subsection{The adaptive solver from observations to publication}
+\label{subsec:proof-newton-adaptive}
+
+The solver of \cref{sec:newton-return-maps} combines three kinds
+of arithmetic. A CPU or GPU recurrence advances the wide state.
+The host may replace an interval by evaluating a polynomial or
+an interpolation table. A separate ordinary traversal decides
+whether the stored coordinate passes the numerical tests.
+The verification follows the information crossing each of these
+boundaries. It uses the arithmetic assumptions of
+\cref{subsec:proof-common-model} and the triple algebra of
+\cref{subsec:proof-newton-jet}.
+
+\paragraph{Three independent disks.}
+For a computed triple \(x\), an exact triple \(y\), and radii
+\(e=(e_z,e_D,e_Q)\), \code{Radii.Holds} means
+\[
+  |x_z-y_z|\le e_z,\quad |x_D-y_D|\le e_D,\quad |x_Q-y_Q|\le e_Q .
+\]
+In \code{NewtonAdaptiveTransport}, \code{ordinary} proves
+\eqref{eq:newton-adaptive-errors} by expanding the differences
+of products around the old estimates. The result assumes a
+bound on each represented magnitude and on the discrepancy of
+the computed update from an exact update of the represented
+inputs. \code{head} justifies replacing a missing suffix by one
+unit of its leading word. \code{resume} composes the saved
+enclosure with any additional conversion loss. A transfer can
+widen a radius without moving the orbit. The weighted norm
+and the inverse component bounds of \cref{subsec:newton-return-shift}
+follow from \code{Radii.Holds.weighted} and \code{unweight}.
+
+\paragraph{What the fitted polynomial omits.}
+\code{NewtonAdaptivePolynomial} represents a term by a complex
+coefficient and two natural exponents. Multiplication adds both
+exponents. Once a term exceeds the chosen total degree, multiplying
+by future terms cannot recover a lower degree. Thus
+\code{train\_eq} proves that discarding high powers on every
+iteration gives the same retained evaluation as filtering at the
+end in exact arithmetic. \code{identity} identifies the complete
+series with the response in \eqref{eq:newton-shifted-map}.
+Theorems \code{mass\_bound}, \code{truncation} and \code{skipped}
+combine the bound \(M_m\rho^{d+1}\) with a separate allowance for
+coefficient formation and evaluation. They require no sampled
+values from the skipped interval.
+
+The cheaper cases need separate reasoning.
+In \code{NewtonAdaptiveAxes}, \code{shift} identifies the
+quadratic parameter translation with the degree-two response at
+zero entrance. \code{entrance} bounds the terms containing both
+variables. \code{axis\_z} shows that every mixed term has value
+zero at the original parameter. \code{separate} consequently
+charges the mixed error \(M_m\rho\sigma\) only to \(D,Q\).
+The conclusion for the value depends on exact equality of the
+two parameters. A merely small shift does not suffice.
+
+\paragraph{Reusing an observed response.}
+\code{NewtonAdaptivePath.tube} derives the common domain of
+\cref{subsec:proof-newton-table} from \eqref{eq:newton-map-mass}.
+The lemmas \code{entrance}, \code{gain\_eq} and \code{label}
+account for squaring an uncertain entrance and moving an
+ordinate to a fixed label. In \code{NewtonAdaptivePrecision},
+\code{difference} bounds a skipped interior by the propagated
+variation, and \code{extend} obtains its absolute upper magnitude
+from a previously checked path. \code{envelope\_ge} replaces
+the exact magnitudes in the gain by those upper magnitudes.
+The resulting \code{observation} justifies charging \(K_m\eta_i\)
+to the error of an archived ordinate. The domain must cover
+both the exact input and the uncertainty about its label.
+
+\code{NewtonAdaptiveTable.Triangular.solve} bounds the three
+scalar divisions of a triple quotient. Only the constant
+denominator needs a positive lower bound. The terms containing
+the computed value or slope enter later residuals. Given an
+accepted diagonal, \code{Diagonal.distinct} proves that all
+nodes are distinct. With valid ordinate bounds,
+\code{Diagonal.correct} encloses the Newton interpolation value. The lemma
+\code{NewtonAdaptivePath.half\_bound} then supplies the factor
+of two in \eqref{eq:newton-interpolation-remainder}. Together
+these results give \code{Interpolated.sound}.
+
+The inductive relation \code{Path} describes the retained
+trajectory for one parameter. A step is an ordinary recurrence,
+a conversion, a trained two-variable jump, an entrance-only jump
+or a table jump. The three jump theorems apply to the entire
+incoming disk and allow a different derivative weight at each
+block. \code{Path.sound} encloses \(J_i(c)\) at the resulting
+index, even after chained jumps. A fresh path starts at zero.
+\code{Path.restart} starts a suffix at the saved index with
+the previous error plus the conversion error. A failed suffix
+contributes no endpoint to that proof.
+
+\paragraph{The actual stored displacement.}
+Let \(N,H\) denote the numerator and divisor of the selected
+correction in \cref{subsec:newton-return-acceptance}.
+The theorem \code{NewtonAdaptiveCorrection.divisor} obtains
+a positive lower bound by retaining half a nonzero component's
+leading power when the uncertainty fits in the other half.
+The Halley gate yields the explicit margin
+\[
+ |2D^2-zQ|\ \ge\ 2|D|^2-|z||Q|\ >\ \tfrac{127}{64}L_D^2 .
+\]
+The computed denominator still has to pass the disk test.
+For a stored trial quotient \(v\) and an exact endpoint \(J\),
+the solver needs an upper bound on
+\(|N(J)-H(J)v|\) and a lower bound on \(|H(J)|\).
+The theorems \code{top\_ok}, \code{bottom\_ok} and \code{update}
+in \code{NewtonAdaptiveSolver} give one explicit sufficient
+check. With bounds \(\Delta_N,\Delta_H\) obtained from the
+three component radii at the computed endpoint \(x\), use
+\[
+ E=|N(x)-H(x)v|+\Delta_N+\Delta_H|v|,
+ \qquad L=|H(x)|-\Delta_H>0 .
+\]
+For Newton, \(\Delta_N=e_z,\ \Delta_H=e_D\). For Halley
+the bounds expand the products \(2zD\), \(2D^2\) and \(zQ\).
+Any outward bounds meeting the same residual and separation
+conditions can be substituted.
+
+Theorem \code{Delivered.sound} bounds the error of \(c-y\)
+by \(|(c-y)-v|+E/L\). Therefore \code{allowance} gives the
+maximum of the absolute target and \(|v|/2^{16}\) under the
+threshold of \eqref{eq:newton-stored-step}. A much stronger
+claim, a distance bound to a zero after the correction, follows
+from \code{bridge} and \code{advance} only with the local
+Taylor and root hypotheses of \cref{subsec:proof-newton-solve}.
+
+\paragraph{What a successful scan guarantees.}
+The final scan uses the computed squared magnitudes at the
+stored parameter \(y\). In \code{NewtonAdaptivePublication},
+the theorem \code{divisors} proves that enumerating both factors
+for \(j\le p/j\) covers exactly the positive divisors. Theorems \code{Scan.same} and \code{Scan.coverage}
+handle a fresh or resumed ordinary scan. A positive restart
+requires a coherent saved state and earlier successful checks.
+The boundary at the restart index belongs to the new scan.
+
+\code{Published.numerical} establishes the measured radius
+test, nonzero final slope, \eqref{eq:newton-guard} on the
+represented squared magnitudes and rejection of the small-return
+predicate at every proper divisor. For the entire solver,
+\code{NewtonAdaptiveSolver.end\_to\_end} connects these facts
+at the \emph{last} stored parameter with the displacement bounds
+for all retained adaptive corrections. An ordinary correction
+requires a new scan too. No estimate from a discarded trial,
+or from a successful test at a different coordinate, can supply
+the last comparison. The theorem allows any ordinary engine
+whose steps and conversions match the modeled sequence.
+
+To obtain a statement about the mathematical orbit, let \(V,S\)
+be the computed squared magnitudes for value and slope and assume
+\(|x_z|^2\le V+u\), \(S\le |x_D|^2+v\). With coherent local
+bounds along the guarded path and \(e_D<|x_D|\),
+\code{Published.residual} gives
+\[
+ \left|\frac{F(y)}{F'(y)}\right|
+ \le\frac{\sqrt{(|x_D|^2+v)2^{-2P_c}+u}+e_z}{|x_D|-e_D}.
+\]
+\code{Published.isolated} additionally needs a uniform derivative
+bound, a self-map estimate and exclusions over a whole disk
+at the proper divisors. It then establishes a locally unique
+root of least period \(p\). The runtime comparison records no
+such neighborhood evidence. The arithmetic envelopes, directed
+rounding of native bounds, integrity of restored state, and
+coherent delivery of CPU or GPU observations remain assumptions.
+The model does not verify machine instructions, file I/O or
+the event that the solver converges.
+
+\subsection{How much precision must survive a jump?}
+\label{subsec:proof-newton-adaptive-precision}
+
+The two questions at a block boundary differ. The first asks
+how many bits the block delivers. The second asks how much
+subsequent arithmetic can amplify its error. The example in
+\cref{subsec:proof-newton-jump} shows why a test at the block
+exit alone can be misleading. \code{NewtonAdaptivePrecision}
+supplies sufficient conditions for both questions.
+
+\paragraph{Degree and accuracy at the exit.}
+For the fit in \eqref{eq:newton-map-mass}, suppose the mass
+satisfies \(M_m\le 2^A\) and the normalized input
+\(0\le\rho\le2^{-h}\). For an absolute tail target \(2^{-b}\),
+\code{degree} proves
+\[
+  h(d+1)\ge A+b \quad\Longrightarrow\quad
+       M_m\rho^{d+1}\le 2^{-b}.
+\]
+Here \(d\) counts total degree in the squared entrance and
+the parameter shift. A near return improves \(h\) only to the
+extent that the derivatives and the shift also fit in the
+weighted domain. The estimate excludes fitting and evaluation
+roundoff.
+
+\paragraph{Propagation through the remaining steps.}
+A precise way to account for the future effect of an error
+is to propagate a weight on each component backward. For
+an ordinary step in \eqref{eq:newton-adaptive-errors}, let
+\(e\) be the incoming vector of radii and \(\delta\) the vector
+of local allowances. Define
+\[
+ B=\begin{pmatrix}
+  2A_z+e_z&0&0\\
+  2A_D&2(A_z+e_z)&0\\
+  2A_Q&2(2A_D+e_D)&2(A_z+e_z)
+ \end{pmatrix}.
+\]
+The old errors occur in the matrix itself, so
+\(e^+=Be+\delta\) retains the quadratic terms. For any
+nonnegative output weights \(v\), theorems \code{price} and
+\code{positive} give
+\[
+ v\cdot e^+=(B^{\mathsf T}v)\cdot e + v\cdot\delta,
+ \qquad B^{\mathsf T}v\ge0 .
+\]
+Choosing \(v=(1,0,0)\) at the endpoint measures the final value
+error. Choosing \((0,1,0)\) measures the slope error. By
+\code{no\_curvature}, both tests keep zero weight on curvature
+all the way back through an ordinary stretch.
+
+Theorems \code{Stretch.input} and \code{Stretch.attach}
+compose these identities with a retained path. Let \(v_i\)
+denote the weights at the start of a stretch of \(n\le2^k\)
+updates, and let \(v_f\) denote the final weights. Assume an
+allowance \(\alpha\ge0\) for each local error measured using
+the weights at the output of its step. Then \code{continuation}
+bounds the weighted error in the actual final triple by
+\[
+  v_i\cdot e_i+2^k\alpha .
+\]
+The first term charges the initial error, including any jump.
+For instance, if a value error can grow by a factor \(2^{200}\),
+retaining 100 absolute bits at the end can require 300 bits at
+the jump before paying for later rounding.
+
+\paragraph{Converting an error budget to widths.}
+Suppose a channel has local error at most \(2^{a-w}\) at
+width \(w\) bits and its downstream weight is at most \(2^g\).
+Theorem \code{sufficient\_width} bounds the weighted contribution
+by \(2^{-b-k}\) whenever \(w\ge b+k+g+a\). For the native
+allowances of \cref{subsec:newton-adaptive-width}, put
+\[
+ G_w=v_z+(1+A_D)v_D,\qquad
+ G_Q=(A_z A_Q+A_D^2)v_Q .
+\]
+If these are bounded by \(2^g,2^j\), respectively, \code{rates}
+splits a local budget equally between the wide and HDR terms.
+Sufficient widths in bits are \(w\ge b+k+g+13\) for value and
+slope and \(h\ge b+k+j+9\) for curvature. A channel with zero
+weight costs nothing. The estimate concerns the nominal local
+allowances. Outward rounding of radii and changes of representation
+must be included separately whenever they increase the charge.
+
+These results apply to a witnessed continuation. A different
+choice of width can change the orbit observations and hence the
+bounds themselves. The implementation has no advance knowledge
+of the future weights. It proposes widths from the observed
+slope, checks the forward disks and can reject a suffix when
+the estimate proves inadequate.
+
+\subsection{Retained work, retries and the cost of training}
+\label{subsec:proof-newton-adaptive-work}
+
+The general comparison in \cref{subsec:proof-newton-work}
+concerns a family of workloads. The implementation also needs
+a finite accounting rule for one search, including the work
+discarded by retries. The following results are in
+\code{NewtonAdaptiveWork}.
+
+\paragraph{Progress at a fixed coordinate.}
+Give the initial mapped pass rank six, a rollback with a fresh
+family still available rank five, a fresh family rank four and
+a rollback without another rebuild rank three. The ordinary
+fallback, validation and completion have ranks two, one and
+zero. If \(n\) corrections remain, \code{decreases} shows that
+\(6n+\mathrm{rank}\) decreases strictly on each modeled
+transition. Repeating validation after a correction consumes
+one correction. \code{bounded} permits at most 198 transitions
+from a fresh invocation. \code{publication\_gate} requires the
+last transition to come from validation. The bound excludes
+interruption followed by a new invocation, and gives no time
+limit on one pass.
+
+\paragraph{Accounting for rollback.}
+For a path resumed at index \(s\), \code{Path.account} adds its
+ordinary count \(o\) and its retained skipped length \(\ell\)
+to obtain \(s+o+\ell=p\). Summing over \(m\) main evaluations,
+\code{accounting} gives
+\[
+  N_{\rm executed}+N_{\rm skipped}+\sum s
+       = mp + N_{\rm discarded}.
+\]
+The executed count includes ordinary attempts that were later
+discarded. The replay counter in Render Details counts positions
+traversed again, including an ordinary update replacing a failed
+jump. That counter need not equal \(N_{\rm discarded}\).
+The theorem \code{scans} charges the ordinary validation suffix
+after any saved prefix. If each ordinary step has equal cost
+\(F\) and both alternatives pay the same validation cost,
+\code{break\_even} requires
+\[
+  N_{\rm discarded}F + X < N_{\rm skipped}F
+\]
+for a saving, where \(X\) includes training, bounds, transfers
+and map evaluations. Varying engine prices require a separate
+cost model.
+
+\paragraph{A geometric bound on training.}
+Let \(L\) be the longest selected block in one family. At most
+one length belongs to each binary interval, so the sum of the
+shorter lengths is below \(2L\). Since \(L\le p/2\),
+\code{Levels.total} bounds the sum of all lengths by \(3p/2\).
+The theorem \code{archive} counts at most one shared zero and
+sixteen wide observations per active length. The scalar prefix
+can still occupy storage proportional to \(p\).
+
+Each training attempt raises its degree limit for that family
+and choice of variables. Theorem \code{cheaper} checks the
+product counts of \cref{tab:newton-return-orders} through
+degree five. Even attempting every entrance degree and every
+two-variable degree from two through five costs at most
+\(33+132=165\) scalar complex products per training index
+(\code{Fits.limit}). Thus \code{Levels.training} bounds the
+total number of such products by \(495p/2\) for a family,
+including unsuccessful attempts under the same limits.
+The bound is deliberately conservative. New families pay again.
+The bound is linear in the period and says nothing about the
+bit cost of one product.
+
+The examples in \code{NewtonAdaptiveChecks} replay the integer
+work totals of the native View~15, 28 and 31 regressions and
+the \(35{,}452\)-step prefix of View~32. They check a restart
+exactly at a proper divisor and distinguish a jump length from
+a divisor. The counts do not constitute a proof of the floating
+point contents of those runs.

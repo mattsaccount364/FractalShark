@@ -99,13 +99,25 @@ CPU, fixed and dynamic MT9 illustrate how a single product engine can
 support two precision policies.
 
 \code{ReturnMapDriver.h} feeds the CPU stopping tests and storage
-builder for both generators in \cref{sec:ref-orbit-return-maps}.
+builder for all three generators in \cref{sec:ref-orbit-return-maps}.
 \code{CertifiedReturnMap.cpp} owns the CPU template and checkpoints.
-\code{HybridReturnMap.cpp} manages GPU capture and CPU continuation.
+\code{HybridReturnMap.cpp} instantiates the exact and bounded
+sample policies. \code{HybridTrajectory.h} selects a recurrence
+and restores batches. \code{HybridCapture.h} owns device capture
+and prefix lookup. \code{HybridArithmetic.h} supplies arithmetic
+bounds. \code{HybridPolynomial.h} trains CPU polynomials, and
+\code{HybridInterpolation.cpp} verifies sparse endpoint jumps.
 \code{RefOrbitCalc.cpp} owns the provisional result and any restart.
-For Feature Finder, \code{NewtonReturnMap.cpp} proposes a center
-and \code{NewtonCertificate.cpp} checks it independently
-(\cref{sec:newton-return-maps}).
+For Feature Finder, \code{NewtonAdaptive.cpp} owns the adaptive
+Newton and Halley loop and its ordinary validation pass.
+\code{NewtonAdaptiveTrajectory.cpp} advances CPU and GPU stages
+through the observed forms of the endpoint evaluators.
+\code{NewtonAdaptiveMath.h} carries three error disks.
+\code{NewtonAdaptiveMaps.cpp} fits, checks and chains jumps.
+\code{NewtonAdaptiveCheckpoint.cpp} stores the partial trajectory
+and rollback state. The integer checks in \code{NewtonCertificate.cpp}
+provide independent evidence for test cases
+(\cref{sec:newton-return-maps,subsec:proof-return-newton}).
 
 \emph{Products and storage.}
 \code{RefOrbit\allowbreak Karatsuba\allowbreak ProductsT<\allowbreak DynamicPrecision>}

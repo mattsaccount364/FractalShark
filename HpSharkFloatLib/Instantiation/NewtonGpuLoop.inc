@@ -3,6 +3,8 @@
 #define ExplicitlyInstantiate(SharkFloatParams)                                                         \
     template void ComputeHpSharkNewtonGpuLoop<SharkFloatParams>(                                        \
         const HpShark::LaunchParams &launchParams, cudaStream_t &stream, void *kernelArgs[]);           \
+    template void ComputeHpSharkNewtonGpuLoop<SharkFloatParams, HpShark::NewtonWindow>(                \
+        const HpShark::LaunchParams &launchParams, cudaStream_t &stream, void *kernelArgs[]);           \
     template void ComputeHpSharkNewtonSetup<SharkFloatParams>(                                          \
         const HpShark::LaunchParams &launchParams, cudaStream_t &stream, void *kernelArgs[]);           \
     /* end */

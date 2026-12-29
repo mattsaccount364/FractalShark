@@ -8,6 +8,10 @@
 #include <memory>
 #include <type_traits>
 
+namespace HpShark {
+struct NewtonWindow;
+}
+
 namespace HpShark::DirectConvolution {
 // Through the last bucket whose carry pairs fit the portable
 // 48-KiB dynamic shared-memory limit without an opt-in allocation.
@@ -155,6 +159,12 @@ public:
     // device until an explicit DownloadCaptureState at a batch boundary.
     static Plan SelectCapture(uint32_t active);
     size_t Capture(uint64_t count, CaptureWindow *output);
+
+    // Separate cooperative launch shape for the observed Newton specialization.
+    static Plan SelectAdaptiveNewton(uint32_t active)
+    requires(P::EnableNewtonRaphson);
+    void AdvanceAdaptiveNewton(uint32_t count, NewtonWindow window)
+    requires(P::EnableNewtonRaphson);
 
     // Only explicit Newton comparisons use the staged kernel.
     static Plan SelectStagedNewton(uint32_t active)

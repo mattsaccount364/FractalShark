@@ -1,327 +1,442 @@
-\section{Return Maps for Newton--Raphson Refinement}
+\section{Adaptive Return Maps for Newton--Raphson Refinement}
 \label{sec:newton-return-maps}
 
-For a candidate period \(p\), each Newton step in
-\eqref{eq:ff-newton-step} needs the endpoint \(F(c)=z_p(c)\)
-and its slope \(F'(c)\). If a block of length \(m\) brings the
-critical orbit close to zero, a small number of block evaluations
-can estimate both quantities. Here \(p\) is the requested period
-and \(m\) is the length of the shorter return, measured in original
-iterations.
+A search for a center of period \(p\) solves \(F(c)=z_p(c)=0\).
+Each Newton or Halley correction ordinarily needs a new traversal
+of the critical orbit. For example, six corrections of a period
+\(898{,}520\) candidate would require \(5{,}391{,}120\) updates
+before a separate final check. Repeated passages close to the
+critical point provide an opportunity to reduce that work.
 
-Two differences from \cref{sec:ref-orbit-return-maps} determine the
-algorithm. An endpoint suffices for a Newton step, so the solver can
-skip the interior samples altogether. The next step changes \(c\),
-so a block evaluated at the previous parameter needs a correction
-before it can be used again.
+The manual \emph{GPU + CPU Adaptive Return Map (Experimental)}
+option replaces Phase~B of \cref{subsec:ff-design}. Phase~A still
+supplies the period, seed, search radius and target precision.
+Auto retains its ordinary endpoint evaluators. The adaptive solver
+uses CPU arithmetic alone when CUDA is unavailable.
 
-Selecting \emph{CPU Certified Return Map (Experimental)} changes
-all of Phase~B in \cref{subsec:ff-design}. The CPU estimates each
-Newton correction without certifying the intermediate orbit.
-An independent check of the final coordinate establishes the
-nearby center and its least period. The solver needs neither a
-cached rendering reference nor a GPU. Auto selects one of the
-ordinary endpoint evaluators.
+Two properties distinguish refinement from the reference generator
+of \cref{sec:ref-orbit-return-maps}. The solver can skip interior
+samples entirely, since only the endpoint and its derivatives enter a
+correction. The next correction changes \(c\), so reuse must account
+for motion of both the initial state and the parameter. A tolerance
+on the projected rendering samples would give no such control.
 
-\subsection{Interpolation when the block divides the period}
-\label{subsec:ff-certified-map}
+\subsection{Following the moving entrance}
+\label{subsec:newton-moving-entrance}
 
-If \(m\) divides \(p\), the endpoint follows an integer number
-of returns. The solver can interpolate at one fixed parameter and
-start a fresh interpolation at the next one. Only \(m\) carries
-between Newton steps on this route.
-
-For a fresh candidate the solver visits divisors \(32\le m\le p/16\)
-in increasing order, extending one direct MPIR prefix until
-\(0<|z_m|<2^{-53}\). The sixteen-block minimum leaves at least half
-the trajectory available to skip even with eight anchors. Let
-\(u_j=z_{jm}\) and \(D_j=\partial_c z_{jm}\) be the successive
-returns and their total derivatives. Each pass fixes a power of two
-\(U\) at least twice the magnitude of the first return and sets
-\(t_j=(u_j/U)^2\). Squaring follows from
-\(f_c(u)-f_c(0)=u^2\), as in \eqref{eq:ref-return-even}.
-Newton divided differences give a polynomial \(H\) with
-\(H(t_j)=u_{j+1}\). Only the input is normalized. With \(n\)
-distinct nodes the degree is at most \(n-1\) in \(t\) and
-\(2(n-1)\) in \(u\).
-
-Copying a previous slope would omit the motion of the entering state.
-The slope polynomial \(J\) fits the part due to the parameter at a
-fixed input. With \(H'\) denoting the derivative in \(t\), the
-interpolation data and the prediction are
-\begin{equation}\label{eq:ff-map-deriv}
-\begin{aligned}
- J(t_j)&=D_{j+1}-H'(t_j)\,2u_jD_j/U^2,\\
- t&=(u/U)^2,\qquad u_{\rm next}=H(t),\\
- D_{\rm next}&=J(t)+H'(t)\,2uD/U^2.
-\end{aligned}
-\end{equation}
-The evaluator computes \(H\) and \(H'\) together by Horner's rule.
-Each fit starts its prediction at the last of its own direct
-returns. The direct MPIR segments use the CPU choices of
-\cref{subsec:ff-inner-gpu} at their own widths and lengths.
-
-\paragraph{Comparing two estimates.}
-The solver first computes four returns and compares a three-anchor
-fit with a four-anchor fit. Let \(D_l,D_h\) be the estimated slopes
-at iteration \(p\) and \(s_l,s_h\) the corresponding complex Newton
-corrections, with \(h\) denoting the fit with more anchors. For a
-target of \(P_c\) coordinate bits, both tests must pass
+The first task is to retain enough information to evaluate either
+\eqref{eq:ff-newton-step} or \eqref{eq:ff-halley-step}. Write the
+value, first derivative and true second derivative at index \(i\)
+as a triple \(J_i=(z_i,D_i,Q_i)\). Starting at \(J_0=(0,0,0)\),
+one ordinary update at fixed \(c\) uses the old values throughout,
 \begin{equation}
- \begin{aligned}
-  |D_h-D_l|&\le 2^{-16}|D_h|,\\
-  |s_h-s_l|&\le \max\bigl(2^{-16}|s_h|,\,2^{-(P_c+8)}\bigr).
- \end{aligned}
- \label{eq:newton-return-comparison}
+ \label{eq:newton-jet-step}
+ J_{i+1}=\bigl(z_i^2+c,\;2z_iD_i+1,\;2(D_i^2+z_iQ_i)\bigr).
 \end{equation}
-A tiny correction can hide a poor slope, so only the correction
-has an absolute tolerance. The implementation compares squared
-magnitudes. On disagreement the solver extends the same prefix to
-eight returns and compares seven anchors with eight. A passing
-pair supplies \(s_h\). A colliding node, an out-of-domain input,
-a singular quotient or disagreement after eight anchors ends the
-divisor shortcut.
+The same triple can be written as the polynomial
+\(z_i+D_i\epsilon+Q_i\epsilon^2/2\) with all powers above two
+discarded. Multiplying these polynomials differentiates products
+twice by the ordinary product rule. The factor \(1/2\) matters
+because the third component stores a derivative.
 
-\paragraph{View~28.}
-For \(p=898{,}520\) and \(m=16{,}045\), the orbit contains 56
-complete blocks. In the 512-bit comparison the fit reaches eight
-anchors. Extending the prefix from four to eight costs another
-\(4m\) updates. The eight-anchor estimate starts at \(8m=128{,}360\)
-and uses 48 more block evaluations to reach \(p\). The next
-parameter needs new anchors, even if its correction is very small.
+Suppose the current entrance is \(u=z_s(c)\). On the first step
+of a block the displacement from the start of the critical orbit
+is \(u^2\), as in \eqref{eq:ref-return-even}. Its triple is
+\begin{equation}
+ \label{eq:newton-inlet}
+ t=J_s^2=\bigl(u^2,\;2uD_s,\;2(D_s^2+uQ_s)\bigr).
+\end{equation}
+A return with \(|u|\le 2^{-h}\) saves \(2h\) bits of absolute
+scale in the value. The second derivative can remain large even
+at \(u=0\). Copying the derivatives of a previous passage could
+therefore spoil a correction even when the two values agree.
+
+\paragraph{Blocks at several lengths.}
+An observation can introduce a block of length \(m\) if
+\(32\le m\le\lfloor p/2\rfloor\) and its nonzero upper magnitude
+is below \(2^{-53}\). The solver examines at most one new length
+per binary interval \([2^j,2^{j+1})\) for a given family of maps.
+The magnitude filter limits discovery work. The error tests below
+determine whether a block can be used. A poor first length can
+exclude a better one in the same interval.
+
+At a small entrance the solver tries the longest available block
+that fits in the remaining interval, then shorter lengths. A jump
+advances exactly \(m\) indices. Its endpoint can immediately start
+another jump of any available length. If no block qualifies,
+ordinary updates resume from the current triple. The process ends
+at index \(p\), including any final interval too short for a jump.
+For instance, View~15 has a candidate
+\(p=549{,}006=64\cdot8{,}571+462\). A traversal with 60 jumps of
+length \(8{,}571\) still owes \(34{,}746\) ordinary updates.
+The remainder \(462\) alone would miss four whole blocks.
 
 \subsection{Reusing a block as the parameter moves}
 \label{subsec:newton-return-shift}
 
-A useful near return can fall between divisors of \(p\). When the
-initial search finds no eligible divisor, the solver starts a fresh
-scan from zero and examines every eligible index. It retains one
-MPIR block \(Z_j=z_j(a)\), \(0\le j\le m\), at an anchor parameter
-\(a\). The scan uses the same length and magnitude filters as the
-divisor search, subject to a \(64\,\mathrm{MiB}\) limit on the
-template including its coordinate storage. The scan stops if a
-component reaches magnitude four.
-
-\paragraph{Separating the two displacements.}
-Let \(u\) be the entering state at the current parameter \(c\).
-The block must account for both \(t=u^2\) and \(q=c-a\). The
-first step gives \(u^2+c=Z_1+t+q\). Subtracting the anchored
-recurrence on later steps gives the exact displacement polynomial
+A block is more useful if its coefficients survive another
+correction. Let \(a\) be the parameter of the training passage,
+\(Z_j=z_j(a)\) its scalar prefix and \(b=(c-a,1,0)\) the triple
+of the parameter shift. Writing the response as \(Z_j+P_j\)
+gives the exact identities
 \begin{equation}
- P_1(t,q)=t+q,\qquad
- P_{j+1}(t,q)=2Z_jP_j(t,q)+P_j(t,q)^2+q .
  \label{eq:newton-shifted-map}
+ P_1=t+b,\qquad P_{j+1}=2Z_jP_j+P_j^2+b .
 \end{equation}
-Thus \(Z_m+P_m(t,q)\) gives the next return. At \(q=0\) the same
-identity underlies \eqref{eq:ref-return-displacement}. Even at
-\(q=0\) the partial derivative with respect to \(q\) matters.
-For \(D=\partial u/\partial c\), the anchor stays fixed and
-\(\partial q/\partial c=1\), so
+The first row consumes one iteration. With \(t\) from
+\eqref{eq:newton-inlet}, the triple \(Z_m+P_m(t,b)\) equals
+\(J_{s+m}(c)\). In particular its slope is
 \begin{equation}
- D_{\rm next}=\partial_q P_m(t,q)+2uD\,\partial_t P_m(t,q).
  \label{eq:newton-shifted-slope}
+ D_{s+m}=\partial_bP_m(t_0,b_0)
+           +\partial_tP_m(t_0,b_0)\,2uD_s,
+ \qquad t_0=u^2,\quad b_0=c-a .
 \end{equation}
-At the first step \(u=D=0\), the unit coefficient of \(q\) supplies
-the initial slope of one.
+The second derivative follows from the same triple arithmetic.
+The term \(t b\) illustrates why even a zero parameter shift
+needs care. Its value vanishes at \(c=a\), but its derivative
+there is \(u^2\).
 
-\paragraph{How a mixed term changes the slope.}
-Since \(Z_1=a\), the second step of \eqref{eq:newton-shifted-map}
-gives
+\paragraph{A common domain for values and derivatives.}
+To compare different units, choose a positive power of two \(r\)
+in parameter units and measure a triple by
 \[
+ W_r(z,D,Q)=|z|+r|D|+\tfrac12r^2|Q|.
+\]
+A smaller \(r\) makes a large slope less expensive in this norm.
+Converting a remainder \(E\) back to the individual components
+then costs \(E,E/r,2E/r^2\). Choosing a tiny \(r\) cannot establish
+an accurate slope for free. The solver starts from the larger
+value displacement and reduces \(r\) as needed for the two
+derivative terms of the entrance.
+
+Let \(R>0\) be a proposed power-of-two radius in the input
+variables. For \(W_r(t),W_r(b)\le R\), use upper bounds
+\(U_j\ge|Z_j|\) to propagate
+\begin{equation}
+ \label{eq:newton-map-mass}
  \begin{aligned}
- P_2(t,q)&=2a(t+q)+(t+q)^2+q\\
-         &=2at+(2a+1)q+t^2+2tq+q^2 .
+ M_1&=2R, & M_{j+1}&=(2U_j+M_j)M_j+R,\\
+ K_1&=1,  & K_{j+1}&=2(U_j+M_j)K_j .
  \end{aligned}
-\]
-The mixed term \(2tq\) changes the coefficient of \(t\) as the
-parameter moves. At the anchor \(q=0\) the term vanishes for
-every input, yet its contribution to \(\partial_q P_2(t,0)\)
-is \(2t\). Dropping it would give exactly the same two-step
-endpoint at the anchor while losing \(2u^2\) from the slope
-in \eqref{eq:newton-shifted-slope}. The difference matters on
-later blocks, which can start at \(u\ne0\). Even an accurate
-endpoint can then give a poor Newton correction \(F/F'\).
+\end{equation}
+Taking absolute values in \eqref{eq:newton-shifted-map} shows
+that \(M_j\) bounds the sum of all coefficient magnitudes weighted
+by \(R\) to their total degree. Factoring a difference of squares
+shows that \(K_j\) bounds amplification of a change in the entrance
+at fixed parameter. The implementation estimates \(R\) from
+prefix growth and the sizes of earlier returns, then checks this
+recurrence. It rejects unusable bounds.
 
-\paragraph{The cost of a higher degree.}
-The hybrid generator in \cref{tab:hybrid-return-orders} counts
-powers of \(u\). Here the solver retains monomials \(t^i q^j\)
-of \emph{total degree} \(1\le i+j\le d\). For example,
-\(t^5=u^{10}\) and \(t^2q^3=u^4q^3\) both have degree five
-in \(t,q\). The constant \(Z_m\) is stored separately.
-There are \(k+1\) ways to split degree \(k\) between the two
-variables, so the number of active complex coefficients is
-\[
- N(d)=\sum_{k=1}^d(k+1)=\frac{d(d+3)}{2}.
-\]
-The solver reserves space for twenty coefficients. Starting
-at low degree saves arithmetic on every step of the fit and
-every subsequent block evaluation.
+The prefix stores upper magnitudes in a file-backed vector.
+A skipped interval can also supply such magnitudes for a longer
+block. At the training parameter, \(v_1\ge |u^2|\) and
+\(v_{j+1}=(2U_j+v_j)v_j\) give the bound \(U_j+v_j\) for the
+corresponding interior point. These scalar updates cost work but
+require no wide derivative traversal. They supply no interpolation
+observations. A changed parameter cannot extend the old prefix.
+
+\paragraph{Fitting only the required terms.}
+Write \(\rho=\max(W_r(t),W_r(b))/R\). The solver requires
+\(\rho<1/2\). At total degree \(d\), each discarded monomial
+has at least \(d+1\) powers of the inputs. The norm of the
+discarded sum is therefore at most \(M_m\rho^{d+1}\). Comparing
+this bound with the current absolute target scaled by an estimated
+slope proposes a degree through five. The solver checks the
+resulting error disks again using the actual endpoint.
+
+An unchanged parameter also permits a cheaper fit in \(t\) alone.
+The original wide endpoint triple already contains the pure
+parameter response through the second derivative. Write
+\(\sigma=W_r(b)/R\). Every omitted mixed term contains one factor
+of each input, so its share of the mass carries at least the
+reduction \(\rho\sigma\). Since \(b_0=0\), the solver adds
+\(M_m\rho\sigma\) only to the derivative budget, converting it
+with \(r\) as above. The value still pays for the omitted high
+powers of \(t\). A change of parameter requires a translated model.
 
 \begin{table}[!htbp]
 \centering
-\caption[Work to fit a shifted return map]{Complex products per
-step of \eqref{eq:newton-shifted-map}. Both estimates share one
-fit through degree \(d\). Each active coefficient multiplies
-\(2Z_j\) once. The square uses one product per unordered pair
-whose total degree is at most \(d\).}
+\caption[Training products for adaptive refinement]{Complex
+products per scalar training iteration. Each count includes one
+base square, multiplication of the active coefficients by \(2Z_j\),
+and one product for each distinct unordered pair in \(P_j^2\).
+A fit of length \(m\) takes \(m-1\) such iterations.}
 \label{tab:newton-return-orders}
 \smallskip
 \renewcommand{\arraystretch}{1.15}
-\begin{tabular}{@{}lrr@{}}
+\begin{tabular}{@{}lrrrrr@{}}
 \hline
-Degrees compared & Active coefficients \(N(d)\) & Products for \(P_j^2\) \\
+Total degree \(d\) & 1 & 2 & 3 & 4 & 5\\
 \hline
-1 and 2 &  5 &  3 \\
-3 and 4 & 14 & 23 \\
-4 and 5 & 20 & 45 \\
+Entrance only & 2 & 4 & 6 & 9 & 12\\
+Entrance and parameter & 3 & 9 & 19 & 38 & 66\\
 \hline
 \end{tabular}
 \end{table}
 
-The six new coefficients at degree five combine the two linear
-terms with the five quartic terms and the three quadratic terms
-with the four cubic terms. The square therefore costs
-\(2\cdot5+3\cdot4=22\) extra products per step
-(\cref{tab:newton-return-orders}). Each pair of distinct monomials
-occurs twice, so one multiplication and a doubling suffice.
-Updating higher degrees first preserves the factors from the
-previous step. The evaluator computes the polynomial and both
-partial derivatives together. Differentiating each monomial
-directly avoids division by \(t\) or \(q\) when either is zero.
+The CPU streams a scalar prefix at the fitting width, updating
+the coefficients in descending total degree to retain the old
+factors of each product. The two-variable fit starts at degree
+two so that the pure quadratic response is available. It is
+preferred when the full working width fits the CPU policy and
+mixed terms matter at the requested tolerance. Above that policy's
+width limit the solver can still try reduced-width coefficients.
+A fit that needs too many significant response bits is declined.
+Coefficient rounding and the analytic remainder enter separately.
+A failed degree cannot trigger repeated training at that degree
+on the same family and choice of variables.
 
-\paragraph{When to reuse the coefficients.}
-For \(e\) the binary exponent of the upper magnitude estimate of
-\(Z_m\), set \(U=2^{e+2}\). The solver tests \(|u|<U\) and
-\(|q|<U^2\). The squared scale follows from the two inputs to
-\(P_1\). The tests limit extrapolation. The discarded powers can
-still affect the Newton quotient.
+\paragraph{Starting a new parameter.}
+At \(s=0\) the solver first tries the shift obtained directly
+from the old wide endpoint \((Z_m,D_m,Q_m)\). Its predicted
+triple at \(b_0=c-a\) is
+\[
+ (Z_m+D_m b_0+Q_m b_0^2/2,\;D_m+Q_m b_0,\;Q_m).
+\]
+The missing terms start at total degree three in the shift
+triple. The same mass bound gives \(M_m\rho^3\) before conversion
+to component errors. A suitable two-variable fit can also supply
+a longer translation. If no initial jump succeeds, the solver
+starts a new family at \(c\). Every parameter change clears
+the interpolation observations.
 
-A new block starts with degrees one and two. Each estimate
-advances its own state and slope to iteration \(p\). The solver
-compares both the slopes and the Newton corrections using
-\eqref{eq:newton-return-comparison}. If either estimate fails
-or the pair disagrees, the solver tries degrees three and four,
-then four and five if necessary. Near a center, the cubic estimate
-can miss the tolerance even when the quartic is accurate.
-The last comparison checks the quartic without relying on the
-cubic. A passing pair supplies the higher-degree correction.
+\subsection{Interpolating earlier visits}
+\label{subsec:newton-visit-interpolation}
 
-Raising the degree recomputes the coefficients in \(m-1\) steps
-over the stored \(Z_j\). The anchor and its orbit stay fixed.
-Each new parameter within the domain starts at the highest degree
-already fitted for that block. Each block evaluation replaces
-\(m\) orbit and slope updates. Repeated blocks and later Newton
-steps can therefore repay the extra cost of a higher degree.
-Both estimates can still omit the same significant terms, so
-agreement alone cannot establish the accuracy of the final center.
+A passage that has already been evaluated can save the coefficient
+training in \cref{tab:newton-return-orders}. At fixed \(c\), the
+response of a length-\(m\) block is a function of its squared
+entrance \(t\). The solver schedules an observation of the pair
+\((J_s^2,J_{s+m})\) when it encounters a promising entrance. Both
+indices must have actual endpoints. A jump across a scheduled
+index leaves a hole. A jump \emph{to} the index can supply the
+endpoint together with its error disks.
 
-\filbreak
-\paragraph{Completing the remaining iterations.}
-Each estimate starts at \(u=D=0\). The solver applies complete
-blocks while they fit the remaining budget and the entering
-state lies in the input disk. After \(k\) blocks the remaining
-length is \(p-km\). Leaving the disk early can make that length
-much larger than \(p\bmod m\). If more than half the orbit remains,
-the estimate is abandoned to limit the cost of the comparison.
+\paragraph{Fixing a node.}
+Suppose the stored dyadic label \(x_i\) differs from the true
+entrance triple by at most \(\eta_i\) in \(W_r\). Moving the
+observed ordinate to that label adds \(K_m\eta_i\) to the
+ordinate error, by \eqref{eq:newton-map-mass}. The label can
+then be treated as exact. The solver retains at most eight
+scheduled pairs per length, including the one starting at zero.
+The wide observations use file-backed storage. Each pair belongs
+to the current \(c\).
 
-For the remaining steps, write \(X=Z_j+\delta\) for the current
-state. Starting at \(j=0\) with \(\delta=u\), the solver uses
+\paragraph{A divided difference of triples.}
+Newton interpolation requires division by differences of nodes.
+For \(A=B X\) in the triple arithmetic, the three equations are
+\[
+ B_0 X_0=A_0,\quad
+ B_0 X_1=A_1-B_1 X_0,\quad
+ B_0 X_2=A_2-2 B_1 X_1-B_2 X_0 .
+\]
+Only the constant component \(B_0\) must be separated from zero.
+The solver checks the residual of each scalar division and carries
+its uncertainty into the next equation. Colliding nodes cannot
+enter the table. A rejected node leaves the earlier diagonal
+available. At a fixed scale the solver extends this diagonal as
+new visits arrive. A change of \(r\) requires rechecking the
+labels and rebuilding the diagonal.
+
+At least two nodes are needed. The solver requires
+\(W_r(x_i)<R/2\) and charges the interpolation remainder
 \begin{equation}
- \delta'=(2Z_j+\delta)\delta+q,\qquad
- X'=Z_{j+1}+\delta',\qquad D'=2XD+1 .
- \label{eq:newton-shifted-tail}
+ \label{eq:newton-interpolation-remainder}
+ E_{\rm int}
+ = M_m\prod_i \frac{2 W_r(t-x_i)}{R} .
 \end{equation}
-At the end of the template, or when \(|X'|<|\delta'|\) in the
-estimated norm, the next step starts at \(j=0\) with displacement
-\(X'\). The slope \(D'\) and completed iteration count survive
-the rebase. The last state and slope supply the Newton quotient.
+The factor two replaces the denominator \(R-W_r(x_i)\) by a
+lower bound. A small product can make a useful jump even when
+a low-degree expansion at zero fails. The arithmetic errors
+of the table still count. Closely spaced nodes can make those
+errors large. The solver tries interpolation before training
+new coefficients. \Cref{subsec:proof-newton-table,subsec:proof-newton-adaptive}
+give the analytic and arithmetic arguments.
 
-\paragraph{View~15.}
-The 512-bit comparison uses \(m=8{,}571\) and
-\(p=549{,}006=64m+462\). The last estimate leaves the input
-disk early. Suppose, for example, that 58 blocks fit, as in
-the reference calculation of \cref{subsec:ref-orbit-hybrid}.
-Then \(p-58m=51{,}888\) individual steps remain. Taking only
-462 would lose six whole blocks. For every completed estimate,
-the length of the blocks plus the actual tail must equal \(p\).
+\subsection{Choosing precision and an engine}
+\label{subsec:newton-adaptive-width}
 
-The solver reaches degree five and reuses a block across Newton
-parameters. Across all proposal steps, the direct searches and
-template construction together take fewer than \(p\) orbit
-updates. That count excludes fitting the coefficients, evaluating
-the maps and advancing the tails. One independent check of the
-final candidate succeeds without a direct Newton solve.
+A usable jump needs enough precision for the next difficult
+return. The problem is visible even in a short prefix of View~32.
+The length \(8{,}861\) jump from index \(17{,}726\) lands at
+\(26{,}587\). Another \(8{,}865\) updates reach index \(35{,}452\).
+An accurate-looking endpoint can lose thousands of bits over
+that interval (\cref{subsec:proof-newton-jump}). The solver
+therefore retains separate absolute errors \(e_z,e_D,e_Q\)
+throughout the trajectory, including every ordinary tail.
+
+\paragraph{Width proposal.}
+Let \(P_c\) be the requested coordinate bits, \(B\) the width
+\(P_c+128\) rounded up to a host limb, and \(G\le P_c\) the
+current accuracy goal in parameter bits. The first goal uses
+the estimated local scale from \cref{subsec:ff-mixed-prec}
+with one spare limb. A seed already about halfway to the target
+uses the full goal. Later corrections predict the remaining
+displacement from their error and local curvature. The goal
+never decreases during refinement.
+
+For a training pass at the seed or a fresh retry, the width
+proposal starts at \(B\). For other mapped passes it starts at
+\(G\) plus one limb. The solver adds the bit length of \(p\)
+and subtracts the nonnegative leading exponent of
+\[
+  \min\bigl(A_D,\,1+2 A_z A_D\bigr),
+\]
+where \(A_z,A_D\) bound the magnitudes at the current boundary.
+The second term anticipates the sudden loss of slope near the
+critical point. For a zero gain the saving is zero. The proposal
+rounds to whole limbs with a floor of 256 bits subject to the
+cap \(B\). A request for additional bits takes effect at the
+boundary. A decrease must save more than one limb and more than
+one eighth of the current width to justify a session change.
+The slope is a forecast of useful precision. It cannot predict
+all later cancellations.
+
+\paragraph{Ordinary stretches.}
+At the start of a stage the remaining length, working width,
+available processors and CUDA availability feed the policy of
+\cref{subsec:ff-inner-gpu}. The CPU supports serial and
+multithreaded evaluation. A GPU stage uses the ordinary Direct
+Convolution or NTT product policy of \cref{subsec:gpu-product-routing}.
+The feature solver keeps the wide value and slope resident in
+a session. It observes batches of at most 1,024 updates, stopping
+early at a possible near return or a scheduled boundary. Each
+observation supplies leading words and exponents for the value
+and slope and an HDR curvature. The CPU processes the bounds
+and evaluates all maps. A transfer of the full triple is needed
+at a jump, a width change, a checkpoint or the end of the pass.
+
+\paragraph{Transporting errors.}
+Let \(A_z,A_D,A_Q\) bound the magnitudes of the represented
+components before the update. Let \(\delta_z,\delta_D,\delta_Q\)
+cover the local arithmetic and parameter conversion errors at that
+step. Factoring differences in \eqref{eq:newton-jet-step} gives
+\begin{equation}
+ \label{eq:newton-adaptive-errors}
+ \begin{aligned}
+ e_z^+ &= (2A_z+e_z)e_z+\delta_z,\\
+ e_D^+ &= 2\bigl((A_z+e_z)e_D+A_D e_z\bigr)+\delta_D,\\
+ e_Q^+ &= 2\bigl((A_z+e_z)e_Q+A_Q e_z+(2A_D+e_D)e_D\bigr)+\delta_Q .
+ \end{aligned}
+\end{equation}
+Curvature uncertainty can make Halley unsuitable while leaving
+Newton available. The estimates assume finite upper bounds and
+an orbit inside \(|z|<4\). At width \(w\) the implementation
+allows \(2^{12-w}\) for the value and \(2^{12-w}(1+A_D)\) for
+the slope. The curvature allowance is
+\(2^{8-h}(A_zA_Q+A_D^2)\) for an HDR significand of \(h\) bits
+(53 on the CPU, 24 in the device budget). Stage transfers have
+separate allowances. These local allowances are assumptions of
+the model in \cref{subsec:proof-newton-adaptive}. An increase
+in width does not erase earlier errors.
+
+A candidate jump must have finite disks and pass the magnitude
+test. With \(S=\max(1,|D|)\) using the computed upper magnitude
+of the slope center, the value error must be below \(S\,2^{-G}\)
+and the slope error below \(S/16\). These are admission tests.
+The final correction has its own denominator and error tests.
 
 \subsection{From an estimated correction to a stored center}
 \label{subsec:newton-return-acceptance}
 
-A good estimate can save repeated traversals of a long orbit.
-It cannot distinguish a root of least period \(p\) from one whose
-least period divides \(p\). At \(c=-1\), for example, \(z_4=0\)
-and \(z_2=0\). A request for period four must reject that center
-even if the computed Newton correction vanishes.
+The important error is the error in the parameter change that
+survives storage. For Newton use the numerator and denominator
+\((N,H)=(z,D)\). For Halley use \((2zD,2D^2-zQ)\).
+Both refer to index \(p\). A positive lower bound \(L_D\)
+for the slope is required. The solver tries Halley when
+\(|z||Q|<L_D^2/64\) using upper magnitudes and checks the
+computed denominator disk separately. An unsuitable Halley
+step leaves the Newton quotient available.
 
-\paragraph{Precision and progress.}
-The proposal uses \(P_c+128\) coordinate bits. The slope begins at
-\(\min(64,P_d)\) bits, with \(P_d\) from \eqref{eq:ff-deriv-prec}.
-For a nonzero correction \(s\) write \(e=\lfloor\log_2|s|^2\rfloor\).
-The next pass targets \(64+\max(0,2E_{\rm scale}-e)\) slope bits,
-rounded up to a machine limb, capped at \(P_d\) and never decreased.
-The exponent difference estimates the gain from a quadratic Newton
-step measured in the feature units of \cref{subsec:ff-mixed-prec}.
+\paragraph{The applied step.}
+For a trial quotient \(v\), a residual bound \(E\ge|N-Hv|\)
+and a positive lower bound \(L\le|H|\), the quotient error
+is at most \(E/L\). Let \(y\) be the proposed coordinate read
+back at \(P_c\) bits. The check for a mapped correction uses
+\begin{equation}
+ \label{eq:newton-stored-step}
+ |(c-y)-v|+E/L
+  < \max\bigl(2^{-P_c},\,2^{-16}L_v\bigr),
+\end{equation}
+where \(L_v\) is a conservative lower estimate of the step
+magnitude, or zero when unavailable. The proposed point and its
+stored representation must both lie in the original search
+disk. A nonzero requested update that disappears on storage
+cannot advance the search.
 
-The proposed coordinate must lie inside the search disk about the
-original seed. Until \(|s|\le 2^{-(P_c+8)}\), successive squared
-corrections must decrease in binary exponent. A failed estimate
-from a reused template, a stalled correction or a step outside
-the disk triggers one rebuild at the unchanged current parameter
-on the reuse path. The old template is released first. After at
-most 32 proposal steps the solver either has a candidate at the
-destination width or leaves the shortcut.
+\paragraph{Recovery at the same parameter.}
+The solver keeps a rollback state before a jump or an initial
+drop in precision. If a later bound fails, it can restore the
+saved triple and its errors and recompute the suffix at \(B\)
+without jumps. A failed translation or a low provisional goal
+can also trigger one fresh family at the current parameter and
+full goal. A remaining failure permits an ordinary guarded
+Newton evaluation from index zero at that parameter. An ordinary
+correction is a numerical proposal subject to the same final
+scan. Failure there can terminate the search. The solver permits
+at most 32 parameter updates.
 
-\filbreak
-\paragraph{Independent check.}
-Let \(y\) be the actual stored candidate, \(c_0\) the seed,
-\(R\) the search radius and \(\varepsilon=2^{-P_c}\) the requested
-absolute error in parameter units. An integer scan recomputes the
-orbit and derivative starting at zero, bounding errors over the
-disk \(|c-y|\le 2\varepsilon\). It checks exclusion at every
-proper divisor of \(p\) and reserves the error margin
-\(|y-c_0|+\varepsilon\le R\). Thus an accepted center lies within
-\(\varepsilon\) of \(y\), has least period \(p\), and is unique
-in the local disk. The original search disk can contain other
-centers. The arithmetic assumptions and the local isolation
-argument appear in \cref{subsec:proof-return-newton}.
+\paragraph{Independent final scan.}
+A small step or a favorable curvature forecast requests a new
+ordinary traversal at the stored \(y\) with both value and slope
+at \(B\) bits. The initial state is zero. No fit, saved speculative
+endpoint or interpolation value supplies part of that traversal.
+All the positive divisors of \(p\) are visited in increasing order
+on this one orbit. At each proper divisor a zero value or a
+nonzero slope with a small numerical residual rejects the
+candidate. At \(p\) the slope must be nonzero and the squared
+magnitudes computed by the implementation must satisfy
+\begin{equation}
+ \label{eq:newton-guard}
+ |z_p(y)|^2\,2^{2P_c}\le |D_p(y)|^2 .
+\end{equation}
+The same inequality defines a small residual at a shorter return.
+For example, at \(c=-1\) both \(z_4\) and \(z_2\) vanish. The
+test at \(2\) rejects a request for period four. A length used
+for jumping, such as \(8{,}861\) for \(p=35{,}452\), need not be
+a divisor. The half-period \(17{,}726\) must be tested.
 
-The check of a successful proposal costs a full \(p\)-step scan.
-The saving comes from avoiding such a scan at each Newton step.
-The first pass retains 128 bits for intermediate upper norms.
-With \code{FS\_RETURN\_MAP\_THREADS=3}, scans of at least 256 steps
-can overlap the bound updates on one helper with the caller's
-next 128 centers and derivatives. The buffers alternate in order.
-An inconclusive first pass retries serially with full-width norms.
-Neither pass uses the estimated block slopes as evidence.
+If the scan corrects the parameter, the next scan starts at
+zero at the new stored coordinate. Publication requires a
+successful scan and a final search-radius check. The result is
+a numerical center. The comparison alone establishes neither
+a bound on the distance to an exact zero nor uniqueness or
+least period in a neighborhood. Independent integer tests on
+selected examples establish stronger local conclusions under
+the conditions of \cref{subsec:proof-return-newton}.
 
-\paragraph{Recovery and checkpoints.}
-Periods shorter than \(32\cdot16=512\) go straight to ordinary
-CPU refinement. An unavailable or unsuccessful shortcut or an
-inconclusive proposal check also permits one direct CPU solve
-from the original seed. Its answer must pass the same independent
-check. A compatible partial checkpoint takes the ordinary resume
-path of \cref{subsec:ff-checkpoint}. Only a genuine direct state
-can resume a partial orbit. No fitted endpoint goes into that file.
+\paragraph{Interruption and restart.}
+The adaptive mode uses \code{nr\_adaptive\_checkpoint.bin}.
+The ordinary modes keep the format of \cref{subsec:ff-checkpoint}.
+The binary file records the original seed, radius, scale, period,
+requested bits, current coordinate, pass, accuracy goal, width,
+index, triple, enclosing radii, rollback state and progress through
+the divisor checks. It stores dyadic components as signed sizes,
+limb exponents and limbs. Nonzero radii round upward to powers
+of two. A size limit, layout checks and a CRC catch malformed
+or damaged records. A temporary file is renamed after writing.
 
-Before publication the solver copies the checked coordinate into
-the result type and compares both components with the original
-dyadic values. A change in either component prevents publication.
-A new completed checkpoint, when requested, records the verified
-coordinate at inner index zero. An existing completed checkpoint
-carries no certificate. The solver checks its saved coordinate
-anew and leaves the file unchanged, including on rejection.
-Cancellation stops the solve. A failed final check leaves the
-previous feature and view intact. Render Details reports the
-verified least period and absolute bound for a successful result.
+With saving enabled the solver records pass transitions and
+offers periodic snapshots at intervals of \(2^{19}\) updates,
+subject to batch and jump boundaries. A positive index continues
+the supplied triple. Index zero starts a fresh orbit. Restarting
+loses the observation history, which can reduce future reuse.
+A resumed validation must cover every preceding divisor and
+still test a boundary equal to the saved index. A completed
+file receives a new ordinary scan with no further correction
+or overwrite. The preserve-existing policy allows reads and
+suppresses writes. Cancellation or rejection prevents navigation
+to a newly proposed coordinate.
 
-The next part examines the arithmetic and delivery assumptions
-behind these and other numerical guarantees, beginning with
-\cref{sec:reference-orbit-proofs}.
+\paragraph{Reading the work counts.}
+Render Details lists the requested target, engine counts and
+precision range. Validation and replayed updates already appear
+in the CPU, Direct and NTT totals. A block contributes skips only
+when its enclosing pass is retained. Shifted jumps can also be
+polynomial jumps. Coefficient training, scalar bounds and table
+evaluation cost additional work. For View~28, a length of
+\(16{,}045\) fits 56 times in the period, but even a successful
+run still pays for its final ordinary scan. The accounting in
+\cref{subsec:proof-newton-adaptive-work} separates these costs
+from the updates that a jump actually avoids.

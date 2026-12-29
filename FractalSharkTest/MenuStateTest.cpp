@@ -80,11 +80,11 @@ TEST(MenuPolicy_CatalogCoverage)
     ASSERT_TRUE(fixed.contains(FractalCommand::PerturbationCertifiedReturnMap));
     ASSERT_TRUE(fixed.contains(FractalCommand::PerturbationHybridReturnMap));
     ASSERT_TRUE(fixed.contains(FractalCommand::PerturbationAdaptiveReturnMap));
-    ASSERT_TRUE(fixed.contains(FractalCommand::NrInnerLoopCertifiedReturnMap));
+    ASSERT_TRUE(fixed.contains(FractalCommand::NrInnerLoopAdaptiveReturnMap));
     ASSERT_TRUE(EffectOf(FractalCommand::PerturbationCertifiedReturnMap) == CommandEffect::Deferred);
     ASSERT_TRUE(EffectOf(FractalCommand::PerturbationHybridReturnMap) == CommandEffect::Deferred);
     ASSERT_TRUE(EffectOf(FractalCommand::PerturbationAdaptiveReturnMap) == CommandEffect::Deferred);
-    ASSERT_TRUE(EffectOf(FractalCommand::NrInnerLoopCertifiedReturnMap) == CommandEffect::Plain);
+    ASSERT_TRUE(EffectOf(FractalCommand::NrInnerLoopAdaptiveReturnMap) == CommandEffect::Plain);
     ASSERT_TRUE(fixed.contains(FractalCommand::SaveRefOrbitImagExact));
     ASSERT_TRUE(EffectOf(FractalCommand::SaveRefOrbitImagExact) == CommandEffect::Plain);
     // A shortcut entry alone does not make a choice available in the
@@ -290,7 +290,7 @@ TEST(MenuState_OrbitAndNewtonChoices)
     ASSERT_EQ(nr(), static_cast<uint32_t>(IDM_NR_INNERLOOP_AUTO));
     ASSERT_EQ(reference(), static_cast<uint32_t>(IDM_PERTURBATION_AUTO));
     ASSERT_FALSE(state.IsEnabled(FractalShark::Rule::EnableIfGpuActive));
-    const auto *manualNr = FindMenuNode(menu, IDM_NR_INNERLOOP_CERTIFIED_RETURN_MAP);
+    const auto *manualNr = FindMenuNode(menu, IDM_NR_INNERLOOP_ADAPTIVE_RETURN_MAP);
     ASSERT_TRUE(manualNr && manualNr->checkKind == CheckKind::Radio);
     ASSERT_TRUE(manualNr->radioGroup == RadioGroup::NRInnerLoopBackend);
     ASSERT_TRUE(state.IsEnabled(manualNr->enableRule));
@@ -299,7 +299,7 @@ TEST(MenuState_OrbitAndNewtonChoices)
           std::pair{NRInnerLoopBackend::GpuDirect, IDM_NR_INNERLOOP_GPU_DIRECT},
           std::pair{NRInnerLoopBackend::GpuNtt, IDM_NR_INNERLOOP_GPU_NTT},
           std::pair{NRInnerLoopBackend::CpuST, IDM_NR_INNERLOOP_CPUST},
-          std::pair{NRInnerLoopBackend::CpuCertifiedReturnMap, IDM_NR_INNERLOOP_CERTIFIED_RETURN_MAP},
+          std::pair{NRInnerLoopBackend::AdaptiveReturnMap, IDM_NR_INNERLOOP_ADAPTIVE_RETURN_MAP},
           std::pair{NRInnerLoopBackend::CpuMT, IDM_NR_INNERLOOP_CPU},
           std::pair{NRInnerLoopBackend::Auto, IDM_NR_INNERLOOP_AUTO}}) {
         fractal.SetNRInnerLoopBackend(mode);

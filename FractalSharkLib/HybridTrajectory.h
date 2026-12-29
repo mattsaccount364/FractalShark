@@ -44,6 +44,15 @@ public:
         m_Window = m_Cap;
     }
 
+    bool
+    ReadAnchor(uint64_t index, Pair &point, RefOrbitErrorBound &radius) const
+    {
+        // m_Error is the uncertainty of Z_index until Accept propagates
+        // it. Never substitute the narrow projection's clipping error.
+        radius = m_Error;
+        return m_Capture.Active() && m_Capture.ReadAnchor(index, point, radius);
+    }
+
     void
     Drain()
     {
@@ -85,7 +94,7 @@ public:
     // A contraction inside a batch can require an earlier increase. In
     // that case rebuild only this batch from its entry checkpoint.
     bool
-    Prepare(uint64_t index, uint32_t requested, Pair &scratch)
+    Prepare(uint64_t index, uint32_t requested, const ProjectionPrefix *prefix, Pair &scratch)
     {
         if (m_CpuPending) {
             m_CpuPending = false;
@@ -112,10 +121,28 @@ public:
                     QueueNext(index);
                 return true;
             }
+            if constexpr (Adaptive) {
+                // A covering grid costs no new setup. Consult the tape only
+                // when actually moving to a cheaper grid, never per sample.
+                if (prefix && requested < m_Capture.Bits() && !Covers(requested))
+                    requested = prefix->GuardReduction(
+                        requested, std::min(m_Full, m_Capture.Bits()), m_Limit - index + 1);
+            }
             if (CanRestore() || !Covers(requested))
                 m_Capture.Checkpoint(m_Anchor);
         }
         return StartBatch(index, requested, false);
+    }
+
+    // A miss falls through to Read on the very same row. No cursor,
+    // checkpoint or uncertainty is changed by a speculative comparison.
+    bool
+    Match(uint64_t index,
+          RefOrbitSampleFormat format,
+          const OrbitStorage::Blocks::Sample &word,
+          RefOrbitErrorBound &z)
+    {
+        return m_Capture.Active() && m_Capture.Match(index, format, word, m_Error, z);
     }
 
     bool
@@ -271,7 +298,12 @@ private:
         const bool covers = Covers(requested);
         m_AnchorError = m_Error;
         if (!covers) {
-            if (!m_Capture.Start(gpu, m_Cx, m_Cy, initial ? nullptr : &m_Anchor, m_Window))
+            if (!m_Capture.Start(gpu,
+                                 m_Cx,
+                                 m_Cy,
+                                 initial ? nullptr : &m_Anchor,
+                                 m_Window,
+                                 Adaptive && m_Window < m_Cap))
                 return false;
             // Transfer to a new grid can only add error, even when a
             // previous state is widened. Keep the incoming uncertainty.

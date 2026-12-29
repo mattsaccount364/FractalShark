@@ -18,6 +18,16 @@
 
 namespace HpShark::NTT {
 
+// Shared by exceptional setup rollback and normal session destruction.
+// A failed release must not mask a launch or transfer error.
+inline void
+DestroyReferenceStream(cudaStream_t stream) noexcept
+{
+    const auto result = cudaStreamDestroy(stream);
+    if (result != cudaSuccess)
+        LogCudaError("cudaStreamDestroy(reference)", static_cast<uint32_t>(result), __FILE__, __LINE__);
+}
+
 template <class SharkFloatParams>
 std::unique_ptr<HpSharkReferenceResults<SharkFloatParams>>
 InitHpSharkReferenceKernel(const HpShark::LaunchParams &launchParams,
@@ -95,9 +105,8 @@ InitHpSharkReferenceKernel(const HpShark::LaunchParams &launchParams,
     static_assert(sizeof(cudaStream_t) == sizeof(combo->Stream),
                   "cudaStream_t size mismatch with combo->Stream");
 
-    const auto destroyStream = [](cudaStream_t stream) { cudaStreamDestroy(stream); };
-    std::unique_ptr<std::remove_pointer_t<cudaStream_t>, decltype(destroyStream)> ownedStream(
-        nullptr, destroyStream);
+    std::unique_ptr<std::remove_pointer_t<cudaStream_t>, decltype(&DestroyReferenceStream)> ownedStream(
+        nullptr, &DestroyReferenceStream);
     if constexpr (HpShark::CustomStream) {
         cudaStream_t stream = nullptr;
         HpShark::OrbitArithmetic::CheckCuda(cudaStreamCreate(&stream), "cudaStreamCreate(reference)");
@@ -126,7 +135,14 @@ InitHpSharkReferenceKernel(const HpShark::LaunchParams &launchParams,
             (workingSetBytes < static_cast<size_t>(prop.persistingL2CacheMaxSize))
                 ? workingSetBytes
                 : static_cast<size_t>(prop.persistingL2CacheMaxSize);
-        cudaDeviceSetLimit(cudaLimitPersistingL2CacheSize, persistingSize);
+        // The L2 reservation is a cache hint. Keep the existing stream
+        // policy on unsupported devices, but make a rejected hint visible.
+        const auto limit = cudaDeviceSetLimit(cudaLimitPersistingL2CacheSize, persistingSize);
+        if (limit != cudaSuccess)
+            LogCudaError("cudaDeviceSetLimit(reference persisting L2)",
+                         static_cast<uint32_t>(limit),
+                         __FILE__,
+                         __LINE__);
 
         auto setAccess = [&](void *ptr, size_t numBytes) {
             cudaStreamAttrValue streamAttribute; // Stream level attributes data structure
@@ -178,18 +194,20 @@ InvokeHpSharkReferenceKernel(const HpShark::LaunchParams &launchParams,
         constexpr auto capacity = HpSharkReferenceResults<SharkFloatParams>::MaxOutputIters;
         if (!numIters || numIters > capacity)
             throw FractalShark::FractalSharkSeriousException("Invalid transform capture length");
-        if (!capture->Data || !capture->Words || capture->Words > SharkFloatParams::GlobalNumUint32)
+        if (!capture->Data || !capture->Words || capture->Words > SharkFloatParams::GlobalNumUint32 ||
+            capture->AnchorWords > SharkFloatParams::GlobalNumUint32)
             throw FractalShark::FractalSharkSeriousException("Invalid transform capture width");
         if (!combo.DeviceCapture.Data) {
             auto allocation = HpShark::OrbitArithmetic::AllocateDevice<uint32_t>(
                 capture->Bytes(capacity), "cudaMalloc(transform capture)");
-            const CaptureWindow window{allocation.get(), capture->Words};
+            const CaptureWindow window{allocation.get(), capture->Words, capture->AnchorWords};
             HpShark::OrbitArithmetic::CheckCuda(
                 cudaMemcpy(
                     &deviceResults->DeviceCapture, &window, sizeof(window), cudaMemcpyHostToDevice),
                 "cudaMemcpy(transform capture address)");
-            combo.DeviceCapture = {allocation.release(), capture->Words};
-        } else if (combo.DeviceCapture.Words != capture->Words) {
+            combo.DeviceCapture = {allocation.release(), capture->Words, capture->AnchorWords};
+        } else if (combo.DeviceCapture.Words != capture->Words ||
+                   combo.DeviceCapture.AnchorWords != capture->AnchorWords) {
             throw FractalShark::FractalSharkSeriousException(
                 "Transform capture width changed in session");
         }
@@ -284,72 +302,48 @@ ShutdownHpSharkReferenceKernel(const HpShark::LaunchParams &launchParams,
                            debugStateCount * sizeof(DebugStateRaw),
                            cudaMemcpyDeviceToHost);
             if (copyResult != cudaSuccess) {
-                std::ostringstream message;
-                message << "cudaMemcpy(reference checksum states D2H) failed: "
-                        << cudaGetErrorString(copyResult) << " (code " << static_cast<int>(copyResult)
-                        << ')';
-                throw FractalShark::FractalSharkSeriousException(message.str());
+                debugCombo->States.clear();
+                LogCudaError("cudaMemcpy(reference checksum states D2H)",
+                             static_cast<uint32_t>(copyResult),
+                             __FILE__,
+                             __LINE__);
             }
         }
 
         if constexpr (HpShark::DebugGlobalState) {
             debugCombo->MultiplyCounts.resize(SharkFloatParams::NumDebugMultiplyCounts);
-            cudaMemcpy(debugCombo->MultiplyCounts.data(),
-                       &combo.DeviceDebugStorage[HpShark::AdditionalDebugCountsOffset],
-                       SharkFloatParams::NumDebugMultiplyCounts * sizeof(DebugGlobalCountRaw),
-                       cudaMemcpyDeviceToHost);
+            const auto result =
+                cudaMemcpy(debugCombo->MultiplyCounts.data(),
+                           &combo.DeviceDebugStorage[HpShark::AdditionalDebugCountsOffset],
+                           SharkFloatParams::NumDebugMultiplyCounts * sizeof(DebugGlobalCountRaw),
+                           cudaMemcpyDeviceToHost);
+            if (result != cudaSuccess) {
+                debugCombo->MultiplyCounts.clear();
+                LogCudaError("cudaMemcpy(reference multiply counts D2H)",
+                             static_cast<uint32_t>(result),
+                             __FILE__,
+                             __LINE__);
+            }
         }
     }
 
-    if (combo.OwnedWorkspaceStorage != nullptr) {
-        cudaError_t cudaErr = cudaFree(combo.Workspace);
-        if (cudaErr != cudaSuccess) {
-            std::ostringstream oss;
-            oss << "cudaFree(Reference workspace descriptor) failed: " << cudaGetErrorString(cudaErr)
-                << " (code " << static_cast<int>(cudaErr) << ")";
-            throw FractalShark::FractalSharkSeriousException(oss.str());
-        }
-        combo.Workspace = nullptr;
-        cudaErr = cudaFree(combo.OwnedWorkspaceStorage);
-        if (cudaErr != cudaSuccess) {
-            std::ostringstream oss;
-            oss << "cudaFree(Reference workspace storage) failed: " << cudaGetErrorString(cudaErr)
-                << " (code " << static_cast<int>(cudaErr) << ")";
-            throw FractalShark::FractalSharkSeriousException(oss.str());
-        }
+    // GpuOrbitSession calls this from its destructor. Check every
+    // release independently, including after a prior CUDA failure.
+    // Only an owning session may free the workspace descriptor.
+    if (combo.OwnedWorkspaceStorage) {
+        CudaDeviceDeleter::Release(combo.Workspace, "cudaFree(reference workspace descriptor)");
+        CudaDeviceDeleter::Release(combo.OwnedWorkspaceStorage, "cudaFree(reference workspace storage)");
         combo.OwnedWorkspaceStorage = nullptr;
         combo.OwnedWorkspaceStorageBytes = 0;
-    } else {
-        combo.Workspace = nullptr;
     }
-
-    {
-        cudaError_t cudaErr = cudaFree(combo.DeviceResults);
-        if (cudaErr != cudaSuccess) {
-            std::ostringstream oss;
-            oss << "cudaFree failed: " << cudaGetErrorString(cudaErr) << " (code "
-                << static_cast<int>(cudaErr) << ")";
-            throw FractalShark::FractalSharkSeriousException(oss.str());
-        }
-    }
-    {
-        cudaError_t cudaErr = cudaFree(combo.DeviceDebugStorage);
-        if (cudaErr != cudaSuccess) {
-            std::ostringstream oss;
-            oss << "cudaFree failed: " << cudaGetErrorString(cudaErr) << " (code "
-                << static_cast<int>(cudaErr) << ")";
-            throw FractalShark::FractalSharkSeriousException(oss.str());
-        }
-    }
-
+    combo.Workspace = nullptr;
+    CudaDeviceDeleter::Release(combo.DeviceResults, "cudaFree(reference results)");
+    combo.DeviceResults = nullptr;
+    CudaDeviceDeleter::Release(combo.DeviceDebugStorage, "cudaFree(reference debug storage)");
+    combo.DeviceDebugStorage = nullptr;
     if constexpr (HpShark::CustomStream) {
-        auto &stream = *reinterpret_cast<cudaStream_t *>(&combo.Stream);
-        auto res = cudaStreamDestroy(stream); // Destroy the stream
-
-        if (res != cudaSuccess) {
-            LogCudaError(
-                "CUDA error in destroying stream", static_cast<uint32_t>(res), __FILE__, __LINE__);
-        }
+        DestroyReferenceStream(reinterpret_cast<cudaStream_t>(combo.Stream));
+        combo.Stream = 0;
     }
 }
 

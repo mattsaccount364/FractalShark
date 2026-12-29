@@ -3,9 +3,7 @@
 #include "NewtonCertificate.h"
 
 #include <algorithm>
-#include <array>
 #include <limits>
-#include <optional>
 
 namespace FractalShark::Newton {
 namespace {
@@ -198,7 +196,6 @@ Scan(const mpf_complex &candidate,
      mpf_srcptr searchRadiusSquared,
      Isolation isolation,
      mp_bitcnt_t retained,
-     Platform::TaskWorkers *workers,
      bool (*cancel)())
 {
     constexpr mp_bitcnt_t guard = 384;
@@ -211,7 +208,7 @@ Scan(const mpf_complex &candidate,
         return Certificate::Inconclusive;
     mpz_sub(delta.X, delta.X, c.X);
     mpz_sub(delta.Y, delta.Y, c.Y);
-    Integer one, radius, h, lower, u, a, b, residual;
+    Integer one, radius, h, lower, u, v, e, r, t, a, b, residual;
     mpz_setbit(one, bits);
     mpz_setbit(radius, guard + 1);
     NormUp(h, delta);
@@ -239,113 +236,35 @@ Scan(const mpf_complex &candidate,
                 mpz_set(radius, a);
         }
     }
-    // A row describes z_i and d_i before the center advances. A divisor
-    // bound belongs to that same index. Speculation can thus advance the
-    // independent center, never the causal order of radius updates.
-    struct Row {
-        Integer TwiceZ, D, DivisorLower;
-        mp_bitcnt_t ZShift{}, DShift{};
-        bool Divisor{};
-    };
-    struct Bounds {
-        Integer E, R, T, A, B;
-    };
-    std::optional<Bounds> bounds;
-    const auto prepare = [&](Row &row, uint64_t index) {
-        // Do not square an escaping integer through a speculative batch.
-        // A critical periodic orbit lies in |z| <= 2. While R <= 1, a
-        // component of the approximating center above 8 cannot certify it.
-        constexpr mp_bitcnt_t escapeBits = 3;
-        if (mpz_sizeinbase(z.X, 2) > bits + escapeBits || mpz_sizeinbase(z.Y, 2) > bits + escapeBits)
-            return false;
-        row.Divisor = index && period % index == 0;
-        if (row.Divisor)
-            Lower(row.DivisorLower, z);
-        row.ZShift = ScaledNorm(row.TwiceZ, z, scratch, retained);
-        row.DShift = ScaledNorm(row.D, d, scratch, retained);
-        mpz_mul_2exp(row.TwiceZ, row.TwiceZ, 1);
-        AdvanceCenter(z, d, c, one, bits, a, b, scratch);
-        return true;
-    };
-    const auto consume = [&](const Row &row) {
-        auto &[e, r, t, product, temp] = *bounds;
-        if (mpz_cmp(r, one) > 0 || (row.Divisor && mpz_cmp(row.DivisorLower, r) <= 0))
-            return false;
+    for (uint64_t i = 0; i < period; ++i) {
+        if (cancel && (i % 64 == 0) && cancel())
+            return Certificate::Cancelled;
+        if (mpz_cmp(r, one) > 0)
+            return Certificate::Inconclusive;
+        if (i && period % i == 0) {
+            Lower(lower, z);
+            if (mpz_cmp(lower, r) <= 0)
+                return Certificate::Inconclusive;
+        }
+        const auto zShift = ScaledNorm(u, z, scratch, retained);
+        const auto dShift = ScaledNorm(v, d, scratch, retained);
+        mpz_mul_2exp(u, u, 1);
+
         // t bounds all secants over the parameter disk. It consumes the
         // previous orbit radius r and derivative, before either advances.
-        ScaledProduct(product, row.D, r, row.DShift);
-        mpz_addmul(product, t, r);
-        mpz_mul_2exp(product, product, 1);
-        ScaledProduct(temp, row.TwiceZ, t, row.ZShift);
-        mpz_add(product, product, temp);
-        mpz_cdiv_q_2exp(t, product, bits);
+        ScaledProduct(a, v, r, dShift);
+        mpz_addmul(a, t, r);
+        mpz_mul_2exp(a, a, 1);
+        ScaledProduct(b, u, t, zShift);
+        mpz_add(a, a, b);
+        mpz_cdiv_q_2exp(t, a, bits);
         mpz_add_ui(t, t, 2);
-        AdvanceRadius(e, row.TwiceZ, row.ZShift, bits, product);
-        AdvanceRadius(r, row.TwiceZ, row.ZShift, bits, product);
+        AdvanceRadius(e, u, zShift, bits, a);
+        AdvanceRadius(r, u, zShift, bits, a);
         mpz_add(r, r, radius);
-        return true;
-    };
-    constexpr uint64_t cancelStride = 64;
-    if (!workers || !retained || period < 2 * CheckBatchSize) {
-        // Full-norm retries stay serial so the memory footprint of the
-        // queue never scales with the full coordinate width.
-        bounds.emplace();
-        Row row;
-        for (uint64_t i = 0; i < period; ++i) {
-            if (cancel && i % cancelStride == 0 && cancel())
-                return Certificate::Cancelled;
-            if (!prepare(row, i) || !consume(row))
-                return Certificate::Inconclusive;
-        }
-    } else {
-        // Only the caller writes rows. One persistent worker consumes
-        // the previous buffer and owns the five bound accumulators. The
-        // wait publishes its result before either buffer can be reused.
-        using BatchRows = std::array<Row, CheckBatchSize>;
-        std::array<BatchRows, 2> buffers;
-        auto *fill = &buffers[0];
-        auto *read = &buffers[1];
-        size_t ready = 0;
-        bool valid = true;
-        const auto process = [&](size_t) {
-            if (!bounds)
-                bounds.emplace();
-            for (size_t i = 0; i < ready; ++i) {
-                if (!consume((*read)[i])) {
-                    valid = false;
-                    return;
-                }
-            }
-        };
-        uint64_t index = 0;
-        while (index < period) {
-            const auto count = static_cast<size_t>(std::min<uint64_t>(period - index, CheckBatchSize));
-            Platform::TaskWorkers::Batch batch(*workers, ready ? 1 : 0, process, {});
-            Certificate status = Certificate::Verified;
-            for (size_t i = 0; i < count; ++i, ++index) {
-                if (cancel && index % cancelStride == 0 && cancel()) {
-                    status = Certificate::Cancelled;
-                    break;
-                }
-                if (!prepare((*fill)[i], index)) {
-                    status = Certificate::Inconclusive;
-                    break;
-                }
-            }
-            batch.Wait();
-            if (status != Certificate::Verified)
-                return status;
-            if (!valid)
-                return Certificate::Inconclusive;
-            std::swap(fill, read);
-            ready = count;
-        }
-        workers->Run(1, process);
-        if (!valid)
-            return Certificate::Inconclusive;
+
+        AdvanceCenter(z, d, c, one, bits, a, b, scratch);
     }
-    const auto &e = bounds->E;
-    const auto &t = bounds->T;
     Lower(lower, d);
     mpz_sub(lower, lower, t);
     if (mpz_sgn(lower.Value) <= 0)
@@ -605,16 +524,8 @@ Verify(const mpf_complex &candidate,
        bool (*cancel)())
 {
     // Independent full-width comparison for two proposed coordinates.
-    return Scan(candidate,
-                comparison,
-                period,
-                goal,
-                nullptr,
-                nullptr,
-                Isolation::RecoveredRoot,
-                0,
-                nullptr,
-                cancel);
+    return Scan(
+        candidate, comparison, period, goal, nullptr, nullptr, Isolation::RecoveredRoot, 0, cancel);
 }
 
 Certificate
@@ -637,38 +548,7 @@ VerifyRecoveryPair(const mpf_complex &candidate,
                 searchRadiusSquared,
                 Isolation::RecoveredRoot,
                 0,
-                nullptr,
                 cancel);
-}
-
-static Certificate
-CheckRefinement(Platform::TaskWorkers *workers,
-                const mpf_complex &candidate,
-                const mpf_complex &seed,
-                uint64_t period,
-                mp_bitcnt_t goal,
-                mpf_srcptr searchRadiusSquared,
-                Isolation isolation,
-                bool (*cancel)())
-{
-    // Only intermediate upper bounds are shortened. The center, proper
-    // divisors and final tests always use the original grid.
-    constexpr mp_bitcnt_t retainedBits = 128;
-    const auto result = Scan(candidate,
-                             candidate,
-                             period,
-                             goal,
-                             &seed,
-                             searchRadiusSquared,
-                             isolation,
-                             retainedBits,
-                             workers,
-                             cancel);
-    if (result != Certificate::Inconclusive)
-        return result;
-    // Retry the identical disk with full-width norms before giving up.
-    return Scan(
-        candidate, candidate, period, goal, &seed, searchRadiusSquared, isolation, 0, nullptr, cancel);
 }
 
 Certificate
@@ -680,20 +560,14 @@ VerifyRefinement(const mpf_complex &candidate,
                  Isolation isolation,
                  bool (*cancel)())
 {
-    return CheckRefinement(
-        nullptr, candidate, seed, period, goal, searchRadiusSquared, isolation, cancel);
-}
-
-Certificate
-VerifyReturnMap(Platform::TaskWorkers *workers,
-                const mpf_complex &candidate,
-                const mpf_complex &seed,
-                uint64_t period,
-                mp_bitcnt_t goal,
-                mpf_srcptr searchRadiusSquared,
-                bool (*cancel)())
-{
-    return CheckRefinement(
-        workers, candidate, seed, period, goal, searchRadiusSquared, Isolation::RecoveredRoot, cancel);
+    // Only intermediate upper bounds are shortened. The center, proper
+    // divisors and final tests always use the original grid.
+    constexpr mp_bitcnt_t retainedBits = 128;
+    const auto result = Scan(
+        candidate, candidate, period, goal, &seed, searchRadiusSquared, isolation, retainedBits, cancel);
+    if (result != Certificate::Inconclusive)
+        return result;
+    // Retry the identical disk before starting another GPU trajectory.
+    return Scan(candidate, candidate, period, goal, &seed, searchRadiusSquared, isolation, 0, cancel);
 }
 } // namespace FractalShark::Newton

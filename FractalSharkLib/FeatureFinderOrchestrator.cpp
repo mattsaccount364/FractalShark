@@ -4,6 +4,7 @@
 
 #include "ConsoleLog.h"
 #include "Fractal.h"
+#include "NewtonAdaptive.h"
 
 #include "BenchmarkData.h"
 #include "Exceptions.h"
@@ -254,9 +255,9 @@ FeatureFinderOrchestrator::ZoomToFoundFeature(FeatureSummary &feature,
     if (m_Fractal.GetStopCalculating())
         return false;
     // Pair the status with the latest refinement attempt. Never infer
-    // verification from a menu setting or a saved numerical answer.
-    m_LastVerifiedCenter.reset();
-    if (m_NRInnerLoopBackend == NRInnerLoopBackend::CpuCertifiedReturnMap && !feature.HasCandidate())
+    // adaptive work from the menu setting or a saved coordinate.
+    m_LastAdaptiveNewton.reset();
+    if (m_NRInnerLoopBackend == NRInnerLoopBackend::AdaptiveReturnMap && !feature.HasCandidate())
         return false;
     // If we only have a candidate, refine now
     if (feature.HasCandidate()) {
@@ -278,8 +279,7 @@ FeatureFinderOrchestrator::ZoomToFoundFeature(FeatureSummary &feature,
         }
     }
 
-    if (const auto &verified = feature.GetCertificate())
-        m_LastVerifiedCenter = Newton::VerifiedCenter{feature.GetPeriod(), verified->GoalBits};
+    m_LastAdaptiveNewton = feature.GetAdaptiveStats();
     const size_t featurePrec = feature.GetPrecision();
     if (featurePrec > m_Fractal.GetPrecision()) {
         m_Fractal.SetPrecision(featurePrec);
@@ -378,7 +378,8 @@ FeatureFinderOrchestrator::ResumeFromCheckpoint()
     FractalShark::Platform::WaitCursor waitCursor;
 
     NRCheckpointData ckpt;
-    if (!ReadFullNRCheckpoint(ckpt)) {
+    const bool adaptive = m_NRInnerLoopBackend == NRInnerLoopBackend::AdaptiveReturnMap;
+    if (!(adaptive ? Newton::ReadAdaptiveCheckpoint(ckpt) : ReadFullNRCheckpoint(ckpt))) {
         FractalShark::Log::LogLine(__FILE__, __LINE__) << "No valid NR checkpoint found.";
         return false;
     }
@@ -388,7 +389,7 @@ FeatureFinderOrchestrator::ResumeFromCheckpoint()
         << " iter=" << ckpt.iteration << " phase=" << NRCheckpointPhaseName(ckpt.phase)
         << " innerIter=" << ckpt.innerIteration;
 
-    // A completed file supplies a proposal, never a verified FeatureSummary.
+    // A completed file supplies a proposal. Phase B decides whether to publish it.
     // Phase B reopens it with the original seed and squared search radius.
     // The intrinsic radius controls only the destination zoom.
     auto fs = std::make_unique<FeatureSummary>(

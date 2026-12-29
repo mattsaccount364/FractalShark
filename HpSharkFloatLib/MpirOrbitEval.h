@@ -1,5 +1,6 @@
 #pragma once
 
+#include "AdaptiveNewton.h"
 #include "TaskWorkers.h"
 
 // Shared multi-threaded MPIR orbit evaluation with derivatives.
@@ -57,5 +58,20 @@ uint64_t EvaluateCriticalOrbitAndDerivsST(const mpf_complex &cCoord,
                                           uint64_t startIter,
                                           void (*onProgress)(uint64_t, void *),
                                           void *progressContext);
+
+// Adaptive consumes one leading-word record after each committed update.
+// The ordinary entry points instantiate the loops with observation removed.
+uint64_t EvaluateObservedNewton(Platform::TaskWorkers &team,
+                                bool parallel,
+                                const mpf_complex &c,
+                                uint64_t end,
+                                mpf_complex &z,
+                                mpf_complex &d,
+                                HDRFloat<double> &qx,
+                                HDRFloat<double> &qy,
+                                mp_bitcnt_t slopeBits,
+                                mp_bitcnt_t coordBits,
+                                uint64_t start,
+                                HpShark::NewtonWindow window);
 
 } // namespace FractalShark

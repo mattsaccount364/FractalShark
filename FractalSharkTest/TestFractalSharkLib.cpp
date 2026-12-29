@@ -14,6 +14,7 @@
 #include "GuiFileOperations.h"
 #include "ItersMemoryContainer.h"
 #include "MenuState.h"
+#include "NewtonAdaptive.h"
 #include "NewtonCertificate.h"
 #include "NewtonProgress.h"
 #include "OrbitDrawing.h"
@@ -1800,9 +1801,7 @@ TEST(NewtonRefinement_CpuGuardedResume)
         ASSERT_TRUE(ReadFullNRCheckpoint(state));
         ASSERT_TRUE(state.phase == NRCheckpointPhase::Main && state.innerIteration == 1);
         ASSERT_TRUE(run() && feature.IsRefined());
-        ASSERT_EQ(feature.IsCertified(), backend == NRInnerLoopBackend::CpuCertifiedReturnMap);
-        if (feature.IsCertified())
-            ASSERT_TRUE(std::string_view(feature.GetCertificate()->Fallback) == "partial checkpoint");
+        ASSERT_FALSE(feature.IsAdaptive());
         ASSERT_TRUE(ReadFullNRCheckpoint(state));
         ASSERT_TRUE(state.phase == NRCheckpointPhase::Complete && !state.innerIteration);
         ASSERT_TRUE(state.diag.valid && !state.diag.activePrecisionBits);
@@ -1820,9 +1819,7 @@ TEST(NewtonRefinement_CpuGuardedResume)
     // The remaining parameter error is about 2^-362. One Newton
     // correction suffices at the guarded target of 640 bits.
     const std::string close = "1 -1" + std::string(108, '0') + "1";
-    for (const auto backend : {NRInnerLoopBackend::CpuST,
-                               NRInnerLoopBackend::CpuMT,
-                               NRInnerLoopBackend::CpuCertifiedReturnMap}) {
+    for (const auto backend : {NRInnerLoopBackend::CpuST, NRInnerLoopBackend::CpuMT}) {
         const auto hit = resume(backend, close, guarded, close);
         ASSERT_EQ(hit.iteration, 1u);
         ASSERT_FALSE(hit.diag.wantHalley);
@@ -2585,10 +2582,20 @@ CheckView31Refinement(NRInnerLoopBackend backend)
     ASSERT_TRUE(
         finder.RefinePeriodicPoint_HighPrecision(feature, backend, false, NRCheckpointSavePolicy::Save));
     ASSERT_TRUE(feature.IsRefined());
-    ASSERT_EQ(feature.IsCertified(), backend == NRInnerLoopBackend::CpuCertifiedReturnMap);
+    ASSERT_EQ(feature.IsAdaptive(), backend == NRInnerLoopBackend::AdaptiveReturnMap);
+    if (feature.IsAdaptive()) {
+        const auto &stats = *feature.GetAdaptiveStats();
+        ASSERT_TRUE(stats.Skipped > period && stats.ShiftedJumps);
+        ASSERT_EQ(stats.ReplayedSteps, 0u);
+        ASSERT_EQ(stats.Updates() + stats.Skipped, period * stats.MainPasses + stats.ValidationSteps);
+        // Reuse the first family's coefficients on later corrections.
+        // Retraining all of them when c changes would double this work.
+        ASSERT_TRUE(stats.TrainingSteps < period / 4);
+    }
     ASSERT_EQ(feature.GetPeriod(), period);
     NRCheckpointData complete{};
-    ASSERT_TRUE(ReadFullNRCheckpoint(complete));
+    ASSERT_TRUE(feature.IsAdaptive() ? Newton::ReadAdaptiveCheckpoint(complete)
+                                     : ReadFullNRCheckpoint(complete));
     ASSERT_TRUE(complete.phase == NRCheckpointPhase::Complete);
     ASSERT_FALSE(complete.diag.fullPrecisionRecovery);
     ASSERT_EQ(complete.coord_prec, bits);
@@ -2620,7 +2627,7 @@ CheckView31Refinement(NRInnerLoopBackend backend)
     // Separate the numerical result from the cost of proving uniqueness.
     // Use the same root and the same input radius in both checks. A wide
     // disk may include several centers, even when the local disk isolates
-    // the desired one. The manual backend only promises local isolation.
+    // the desired one. The independent check below is stronger than the solver's stopping rule.
     const auto &candidate = *feature.GetCandidate();
     ScopedMpfComplex seed{bits};
     mpf_set(seed.Value.re, candidate.cX_hp.backend());
@@ -3711,11 +3718,12 @@ TEST(NewtonCertificate_AutoWithoutCuda)
 TEST(NewtonCertificate_MpirCenters) { CheckNewtonRefinementStudy(NRInnerLoopBackend::CpuST); }
 
 // Opt in to the actual PT scan without also running the timing sweeps.
-TEST(CertifiedReturnMap_NewtonView31)
+TEST(AdaptiveNewton_View31)
 {
     if (Platform::EnvironmentVariable("FS_NEWTON_STUDY")) {
-        RenderTests::ScopedDirectory scratch{"CertifiedReturnMap_NewtonView31"};
-        CheckView31Refinement(NRInnerLoopBackend::CpuCertifiedReturnMap);
+        RenderTests::ScopedDirectory scratch{"AdaptiveNewton_View31"};
+        std::filesystem::remove(Newton::AdaptiveCheckpointName);
+        CheckView31Refinement(NRInnerLoopBackend::AdaptiveReturnMap);
     }
 }
 

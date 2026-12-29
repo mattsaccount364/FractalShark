@@ -1,0 +1,859 @@
+#include "TestFramework.h"
+
+#include "AbortMonitor.h"
+#include "AdaptiveNewton.h"
+#include "ConsoleLog.h"
+#include "FeatureFinder.h"
+#include "FeatureSummary.h"
+#include "Fractal.h"
+#include "MenuState.h"
+#include "MpirOrbitEval.h"
+#include "NewtonAdaptiveTrajectory.h"
+#include "NewtonCertificate.h"
+#include "NewtonTemporaries.h"
+#include "OrbitEndpointEvaluator.h"
+#include "RenderTestSupport.h"
+#include "RenderThreadPool.h"
+#include "ReturnMapFixture.h"
+#include "ScopedMpir.h"
+
+#include <array>
+#include <cmath>
+#include <filesystem>
+#include <fstream>
+#include <iterator>
+#include <string>
+#include <vector>
+
+namespace FractalShark::Tests {
+namespace {
+
+constexpr uint32_t TestBits = 512;
+
+void
+SetReal(ReturnMap::JetDisk &value, double x)
+{
+    value.Set(0);
+    mpf_set_d(value.Center.X, x);
+}
+
+void
+ExpectReal(const ReturnMap::JetDisk &value, double expected)
+{
+    ASSERT_TRUE(!mpf_cmp_d(value.Center.X, expected));
+    ASSERT_TRUE(!mpf_sgn(value.Center.Y));
+    ASSERT_TRUE(RefOrbitErrorBound::Less(value.Error, RefOrbitErrorBound::PowerOfTwo(-400)));
+}
+
+// A small dyadic polynomial exactly separates true second derivatives
+// from divided Taylor coefficients. Its parameter derivative is nonzero
+// even at a zero entrance.
+TEST(AdaptiveNewton_MixedDerivativePolynomial)
+{
+    Newton::AdaptiveStats stats{};
+    ReturnMap::Jet base(TestBits);
+    ReturnMap::Jet entrance(TestBits), offset(TestBits), output(TestBits);
+    ReturnMap::DifferentialPolynomial fit(
+        TestBits, TestBits, ReturnMap::DifferentialPolynomial::Variables::EntranceAndParameter);
+    base.Zero();
+    ASSERT_TRUE(fit.Train(base.Z, 2, 2, stats));
+    SetReal(entrance.Z, 0.125);
+    SetReal(entrance.D, 0.5);
+    SetReal(entrance.Q, -2);
+    SetReal(offset.Z, -0.0625);
+    offset.D.Set(1);
+    offset.Q.Set(0);
+    fit.Evaluate(base, entrance, offset, output, stats);
+    // F=(t+b)^2+b, t+b=1/16, (t+b)'=3/2 and (t+b)''=-2.
+    ExpectReal(output.Z, -15.0 / 256);
+    ExpectReal(output.D, 19.0 / 16);
+    ExpectReal(output.Q, 17.0 / 4);
+    ASSERT_EQ(stats.MaxDegree, 2u);
+    ASSERT_EQ(stats.TrainingSteps, 1u);
+    ASSERT_TRUE(stats.TrainingProducts >= 5);
+}
+
+TEST(AdaptiveNewton_EntrancePolynomial)
+{
+    // Same polynomial as above at unchanged c. The old jet supplies
+    // 1 and 2 in D and Q. The missing 2*t*b contributes 1/4 to D and
+    // 2 to Q, so ignoring it would invalidate both derivative disks.
+    Newton::AdaptiveStats stats{};
+    ReturnMap::DifferentialPolynomial fit(
+        TestBits, TestBits, ReturnMap::DifferentialPolynomial::Variables::Entrance);
+    ReturnMap::Jet base(TestBits), entrance(TestBits), offset(TestBits), output(TestBits);
+    base.Zero();
+    base.D.Set(1);
+    base.Q.Set(2);
+    ASSERT_TRUE(fit.Train(base.Z, 2, 2, stats));
+    ASSERT_TRUE(fit.EntranceOnly());
+    SetReal(entrance.Z, 0.125);
+    SetReal(entrance.D, 0.5);
+    SetReal(entrance.Q, -2);
+    offset.Zero();
+    offset.D.Set(1);
+    fit.Evaluate(base, entrance, offset, output, stats);
+    ExpectReal(output.Z, 1.0 / 64);
+    ExpectReal(output.D, 9.0 / 8);
+    ExpectReal(output.Q, 2);
+    ASSERT_EQ(stats.TrainingProducts, 4u);
+    // r=1/8, R=1, M=6 bounds the full coefficient mass.
+    constexpr int scale = -3;
+    const auto bound = ReturnMap::Product(
+        RefOrbitErrorBound::FromProjection(6, 0),
+        ReturnMap::Product(entrance.Upper().Weight(scale), offset.Upper().Weight(scale)));
+    auto error = output.Errors();
+    error.ChargeDerivatives(bound, scale);
+    output.SetErrors(error);
+    ExpectReal(output.Z, 1.0 / 64);
+    ASSERT_TRUE(RefOrbitErrorBound::Less(RefOrbitErrorBound::PowerOfTwo(-2), output.D.Error));
+    ASSERT_TRUE(RefOrbitErrorBound::Less(RefOrbitErrorBound::PowerOfTwo(1), output.Q.Error));
+}
+
+TEST(AdaptiveNewton_InterpolationCollisionAndRemainder)
+{
+    Newton::AdaptiveStats stats{};
+    ReturnMap::DifferentialTable table(TestBits);
+    ReturnMap::Jet node(TestBits), image(TestBits), input(TestBits), estimate(TestBits);
+    // At b=0 the same F as above has Z=t^2, D=2t+1, Q=2 on constant nodes.
+    for (const double label : {0.0, 0.125, -0.125}) {
+        node.Zero();
+        SetReal(node.Z, label);
+        SetReal(image.Z, label * label);
+        SetReal(image.D, 2 * label + 1);
+        SetReal(image.Q, 2);
+        ASSERT_TRUE(table.Append(node, image, stats));
+    }
+    node.D.Set(1);
+    ASSERT_FALSE(table.Append(node, image, stats)); // equal value, different slope
+    ASSERT_EQ(table.Size(), 3u);
+    SetReal(input.Z, 0.0625);
+    SetReal(input.D, 0.5);
+    SetReal(input.Q, -2);
+    // Three nodes make the analytic remainder identically zero here.
+    ASSERT_TRUE(table.Evaluate(input, -6, 0, {}, estimate, stats));
+    ExpectReal(estimate.Z, 1.0 / 256);
+    ExpectReal(estimate.D, 19.0 / 16);
+    ExpectReal(estimate.Q, 17.0 / 4);
+    const auto mass = RefOrbitErrorBound::PowerOfTwo(0);
+    ASSERT_TRUE(table.Evaluate(input, -6, 0, mass, estimate, stats));
+    ASSERT_TRUE(!estimate.Z.Error.IsZero() && !estimate.D.Error.IsZero() && !estimate.Q.Error.IsZero());
+    input.Z.Set(1);
+    ASSERT_FALSE(table.Evaluate(input, -6, 0, mass, estimate, stats));
+}
+
+void
+SetPeriodTwo(Newton::AdaptiveState &state)
+{
+    auto &data = state.Data;
+    data.period = 2;
+    data.scaleExp2 = -3;
+    data.numIterationsAtFind = 1024;
+    mpf_set_si(data.c_re.backend(), -1);
+    mpf_set_si(data.cand_re.backend(), -1);
+    mpf_set_d(data.sqrRadius.backend(), 1.0 / 64);
+    mpf_set_d(data.intrinsicRadius.backend(), 1.0 / 8);
+    state.Goal = static_cast<uint32_t>(data.coord_prec);
+    state.Start(Newton::AdaptivePass::Mapped);
+}
+
+bool
+RefineTwo(FeatureSummary &feature, NRCheckpointSavePolicy policy)
+{
+    HighPrecision x{-1}, y{0}, radius{0.125};
+    feature.SetCandidate(x, y, 2, HDRFloat<double>{}, radius * radius, -3, TestBits);
+    const FeatureFinder<uint64_t, HDRFloat<double>, PerturbExtras::Disable> finder;
+    return finder.RefinePeriodicPoint_HighPrecision(
+        feature, NRInnerLoopBackend::AdaptiveReturnMap, false, policy);
+}
+
+std::string
+ReadBytes(const char *path)
+{
+    std::ifstream input(path, std::ios::binary);
+    ASSERT_TRUE(input.good());
+    return std::string(std::istreambuf_iterator<char>(input), std::istreambuf_iterator<char>{});
+}
+
+TEST(AdaptiveNewton_PartialAndRollback)
+{
+    RenderTests::ScopedDirectory scratch{"AdaptiveNewton_PartialAndRollback"};
+    MPIRPrecision precision{TestBits};
+    Newton::AdaptiveState state(TestBits);
+    SetPeriodTwo(state);
+    auto &data = state.Data;
+    std::ofstream("nr_checkpoint.txt", std::ios::binary) << "ordinary";
+    data.innerIteration = 1;
+    SetReal(state.Point.Z, -1);
+    state.Point.D.Set(1);
+    state.Point.Z.Error = RefOrbitErrorBound::PowerOfTwo(-600);
+    state.Point.Q.Error = RefOrbitErrorBound::PowerOfTwo(-120);
+    state.Mark();
+    Newton::WriteAdaptiveState(state, NRCheckpointSavePolicy::Save);
+    auto restored = Newton::LoadAdaptiveState();
+    ASSERT_TRUE(restored && restored->HasSafe);
+    ASSERT_EQ(restored->SafeIndex, 1u);
+    ASSERT_EQ(restored->Point.Z.Error.BinaryExponent(), -600);
+    ASSERT_EQ(restored->Safe.Q.Error.BinaryExponent(), -120);
+    const auto before = ReadBytes(Newton::AdaptiveCheckpointName);
+
+    FeatureSummary feature{
+        HighPrecision{-1}, HighPrecision{0}, HighPrecision{0.125}, FeatureFinderMode::Direct};
+    ASSERT_TRUE(RefineTwo(feature, NRCheckpointSavePolicy::PreserveExisting));
+    ASSERT_EQ(feature.GetAdaptiveStats()->ResumedAt, 1u);
+    ASSERT_EQ(feature.GetAdaptiveStats()->Restores, 0u);
+    ASSERT_EQ(feature.GetAdaptiveStats()->Updates(), 3u);
+    ASSERT_TRUE(ReadBytes(Newton::AdaptiveCheckpointName) == before);
+
+    // The last speculative advance kept the correct central value, but
+    // the slope disk contains zero. Retry from Z1, without evaluating Z1 again.
+    data.innerIteration = 2;
+    state.Point.Z.Set(0);
+    SetReal(state.Point.D, -1);
+    state.Point.D.Error = RefOrbitErrorBound::PowerOfTwo(1);
+    state.Point.Q.Set(2);
+    Newton::WriteAdaptiveState(state, NRCheckpointSavePolicy::Save);
+    ASSERT_TRUE(RefineTwo(feature, NRCheckpointSavePolicy::Save));
+    ASSERT_EQ(feature.GetAdaptiveStats()->ResumedAt, 2u);
+    ASSERT_EQ(feature.GetAdaptiveStats()->Restores, 1u);
+    ASSERT_EQ(feature.GetAdaptiveStats()->Updates(), 3u);
+    ASSERT_EQ(feature.GetAdaptiveStats()->ReplayedSteps, 1u);
+    ASSERT_EQ(feature.GetAdaptiveStats()->FreshPasses, 0u);
+    ASSERT_TRUE(ReadBytes("nr_checkpoint.txt") == "ordinary");
+    ASSERT_TRUE(Newton::LoadAdaptiveState()->Pass == Newton::AdaptivePass::Complete);
+}
+
+TEST(AdaptiveNewton_CheckpointIntegrity)
+{
+    RenderTests::ScopedDirectory scratch{"AdaptiveNewton_CheckpointIntegrity"};
+    MPIRPrecision precision{TestBits};
+    Newton::AdaptiveState state(TestBits);
+    SetPeriodTwo(state);
+    state.Start(Newton::AdaptivePass::Complete);
+    // A well-formed but wrong coordinate is never accepted, corrected,
+    // or rewritten in place when the file claims completion.
+    mpf_set_d(state.Data.c_re.backend(), -0.9375);
+    Newton::WriteAdaptiveState(state, NRCheckpointSavePolicy::Save);
+    const auto original = ReadBytes(Newton::AdaptiveCheckpointName);
+    FeatureSummary feature{
+        HighPrecision{-1}, HighPrecision{0}, HighPrecision{0.125}, FeatureFinderMode::Direct};
+    ASSERT_FALSE(RefineTwo(feature, NRCheckpointSavePolicy::Save));
+    ASSERT_FALSE(feature.IsRefined());
+    ASSERT_TRUE(ReadBytes(Newton::AdaptiveCheckpointName) == original);
+    auto damaged = original;
+    damaged[damaged.size() / 2] ^= 1;
+    std::ofstream(Newton::AdaptiveCheckpointName, std::ios::binary) << damaged;
+    NRCheckpointData data{};
+    ASSERT_FALSE(Newton::ReadAdaptiveCheckpoint(data));
+    ASSERT_FALSE(RefineTwo(feature, NRCheckpointSavePolicy::Save));
+    ASSERT_TRUE(ReadBytes(Newton::AdaptiveCheckpointName) == damaged);
+    std::filesystem::resize_file(Newton::AdaptiveCheckpointName, original.size() / 2);
+    ASSERT_FALSE(Newton::LoadAdaptiveState());
+
+    // Invalid indices remain invalid even with a freshly calculated CRC.
+    state.Data.innerIteration = 3;
+    Newton::WriteAdaptiveState(state, NRCheckpointSavePolicy::Save);
+    ASSERT_FALSE(Newton::LoadAdaptiveState());
+}
+
+TEST(AdaptiveNewton_ValidationResume)
+{
+    RenderTests::ScopedDirectory scratch{"AdaptiveNewton_ValidationResume"};
+    MPIRPrecision precision{TestBits};
+    Newton::AdaptiveState state(TestBits);
+    SetPeriodTwo(state);
+    state.Start(Newton::AdaptivePass::Validation);
+    state.Data.innerIteration = 1;
+    SetReal(state.Point.Z, -1);
+    state.Point.D.Set(1);
+    FeatureSummary feature{
+        HighPrecision{-1}, HighPrecision{0}, HighPrecision{0.125}, FeatureFinderMode::PT};
+    constexpr auto preserve = NRCheckpointSavePolicy::PreserveExisting;
+    // Immediately before and immediately after checking the boundary.
+    // Equal indices must recheck the divisor without repeating the step.
+    for (const uint64_t checked : {0, 1}) {
+        state.CheckedThrough = checked;
+        Newton::WriteAdaptiveState(state, NRCheckpointSavePolicy::Save);
+        ASSERT_TRUE(RefineTwo(feature, preserve));
+        const auto &stats = *feature.GetAdaptiveStats();
+        ASSERT_EQ(stats.ResumedAt, 1u);
+        ASSERT_EQ(stats.MainPasses, 0u);
+        ASSERT_EQ(stats.ValidationSteps, 1u);
+        ASSERT_EQ(stats.CheckedDivisors, 1u);
+    }
+    // A valid endpoint without the earlier proper-divisor check must
+    // never publish when resumed after that boundary.
+    state.Data.innerIteration = 2;
+    state.Point.Z.Set(0);
+    SetReal(state.Point.D, -1);
+    state.Point.Q.Set(2);
+    state.CheckedThrough = 0;
+    Newton::WriteAdaptiveState(state, NRCheckpointSavePolicy::Save);
+    ASSERT_FALSE(RefineTwo(feature, preserve));
+    ASSERT_FALSE(feature.IsAdaptive());
+    state.CheckedThrough = 2;
+    Newton::WriteAdaptiveState(state, NRCheckpointSavePolicy::Save);
+    ASSERT_FALSE(Newton::LoadAdaptiveState());
+}
+
+TEST(AdaptiveNewton_MenuAndResume)
+{
+    RenderTests::ScopedDirectory scratch{"AdaptiveNewton_MenuAndResume"};
+    MPIRPrecision precision{TestBits};
+    std::filesystem::remove(Newton::AdaptiveCheckpointName);
+    std::ofstream("nr_checkpoint.txt") << "ordinary untouched";
+    Fractal camera(96, 60, nullptr, false, UINT64_MAX, true, GpuMode::Disabled);
+    camera.GetRenderPool()->Drain();
+    MenuState menu(camera);
+    constexpr auto resume = Rule::EnableIfNRCheckpointExists;
+    ASSERT_TRUE(menu.IsEnabled(resume));
+    camera.SetNRInnerLoopBackend(NRInnerLoopBackend::AdaptiveReturnMap);
+    ASSERT_FALSE(menu.IsEnabled(resume));
+    ASSERT_FALSE(camera.ResumeNRFromCheckpoint());
+    Newton::AdaptiveState state(TestBits);
+    SetPeriodTwo(state);
+    state.Start(Newton::AdaptivePass::Complete);
+    Newton::WriteAdaptiveState(state, NRCheckpointSavePolicy::Save);
+    const auto original = ReadBytes(Newton::AdaptiveCheckpointName);
+    ASSERT_TRUE(menu.IsEnabled(resume));
+    ASSERT_TRUE(camera.ResumeNRFromCheckpoint());
+    const auto facts = camera.CaptureRenderFacts(camera.GetPtz(), camera.GetRenderAlgorithm());
+    ASSERT_TRUE(facts.LastAdaptiveNewton.has_value());
+    ASSERT_EQ(facts.LastAdaptiveNewton->ValidationSteps, 2u);
+    ASSERT_EQ(facts.LastAdaptiveNewton->MainPasses, 0u);
+    ASSERT_TRUE(ReadBytes(Newton::AdaptiveCheckpointName) == original);
+    ASSERT_TRUE(ReadBytes("nr_checkpoint.txt") == "ordinary untouched");
+    // Rejected navigation must restore the iteration limit and view.
+    const auto center = camera.GetPtz();
+    camera.SetNumIterations<uint32_t>(2048);
+    mpf_set_d(state.Data.c_re.backend(), -0.9375);
+    Newton::WriteAdaptiveState(state, NRCheckpointSavePolicy::Save);
+    ASSERT_FALSE(camera.ResumeNRFromCheckpoint());
+    ASSERT_EQ(camera.GetNumIterations<uint32_t>(), 2048u);
+    ASSERT_TRUE(camera.GetPtz().GetPtX() == center.GetPtX());
+    ASSERT_TRUE(camera.GetPtz().GetPtY() == center.GetPtY());
+    ASSERT_TRUE(camera.GetPtz().GetZoomFactor() == center.GetZoomFactor());
+    DeleteNRCheckpoint();
+    camera.SetNRInnerLoopBackend(NRInnerLoopBackend::Auto);
+    ASSERT_FALSE(menu.IsEnabled(resume));
+    camera.SetNRInnerLoopBackend(NRInnerLoopBackend::AdaptiveReturnMap);
+    ASSERT_TRUE(menu.IsEnabled(resume));
+}
+
+TEST(AdaptiveNewton_RejectsSingularAndOutside)
+{
+    RenderTests::ScopedDirectory scratch{"AdaptiveNewton_RejectsSingularAndOutside"};
+    MPIRPrecision precision{TestBits};
+    for (double seed : {-0.5, -0.875}) {
+        HighPrecision x{seed}, y{0}, radius{0.03125};
+        FeatureSummary feature{x, y, radius, FeatureFinderMode::Direct};
+        feature.SetCandidate(x, y, 2, HDRFloat<double>{}, radius * radius, -5, TestBits);
+        const FeatureFinder<uint64_t, HDRFloat<double>, PerturbExtras::Disable> finder;
+        ASSERT_FALSE(finder.RefinePeriodicPoint_HighPrecision(feature,
+                                                              NRInnerLoopBackend::AdaptiveReturnMap,
+                                                              false,
+                                                              NRCheckpointSavePolicy::PreserveExisting));
+        ASSERT_FALSE(feature.IsRefined() || feature.IsAdaptive());
+        ASSERT_TRUE(feature.GetFoundX() == x && feature.GetFoundY() == y);
+    }
+}
+
+// Observe a negative component with significant bits below binary64
+// and a second component in another limb. A batch boundary must change
+// neither wide state nor HDR curvature in the matching ordinary engine.
+TEST(AdaptiveNewton_CpuStages)
+{
+    Platform::TaskWorkers workers;
+    NewtonTemporaries<mpf_complex, 5> values(TestBits);
+    auto &[c, z, d, checkZ, checkD] = values.m_Values;
+    constexpr uint32_t length = 47;
+    std::array<HpShark::NewtonObservation, length> rows{};
+    for (const bool parallel : {false, true}) {
+        mpf_set_ui(c.im, 1);
+        mpf_div_2exp(c.im, c.im, 60);
+        mpf_set_d(c.re, 0.5);
+        mpf_add(c.re, c.re, c.im);
+        mpf_neg(c.re, c.re);
+        mpf_div_2exp(c.im, c.im, 5);
+        HDRFloat<double> qx{23.0}, qy{42.0}, checkX{}, checkY{};
+        const auto advance = [&](uint64_t start, uint64_t end, uint32_t first) {
+            return EvaluateObservedNewton(workers,
+                                          parallel,
+                                          c,
+                                          end,
+                                          z,
+                                          d,
+                                          qx,
+                                          qy,
+                                          TestBits,
+                                          TestBits,
+                                          start,
+                                          {rows.data(), first, -53});
+        };
+        mpf_set_ui(z.re, 91);
+        mpf_set_ui(d.im, 112);
+        ASSERT_EQ(advance(0, 1, 1), 1u);
+        constexpr uint64_t top = uint64_t{1} << 63;
+        ASSERT_EQ(rows.front().X.Leading, top + 16);
+        ASSERT_EQ(rows.front().X.Exponent, 0);
+        ASSERT_EQ(rows.front().Y.Leading, top);
+        ASSERT_EQ(rows.front().Y.Exponent, -64);
+        ASSERT_EQ(advance(1, length, length), length);
+        const auto backend = parallel ? NRInnerLoopBackend::CpuMT : NRInnerLoopBackend::CpuST;
+        ASSERT_EQ(EvaluateCriticalOrbitAndDerivs(backend,
+                                                 c,
+                                                 length,
+                                                 checkZ,
+                                                 checkD,
+                                                 checkX,
+                                                 checkY,
+                                                 TestBits,
+                                                 TestBits,
+                                                 0,
+                                                 nullptr,
+                                                 nullptr),
+                  length);
+        ASSERT_TRUE(!mpf_cmp(z.re, checkZ.re) && !mpf_cmp(z.im, checkZ.im));
+        ASSERT_TRUE(!mpf_cmp(d.re, checkD.re) && !mpf_cmp(d.im, checkD.im));
+        ASSERT_EQ(qx.getMantissa(), checkX.getMantissa());
+        ASSERT_EQ(qx.getExp(), checkX.getExp());
+        ASSERT_EQ(qy.getMantissa(), checkY.getMantissa());
+        ASSERT_EQ(qy.getExp(), checkY.getExp());
+
+        // First is relative to the new batch. Ignore the return at
+        // absolute index four, then stop exactly at index six.
+        mpf_set_si(c.re, -1);
+        mpf_set_ui(c.im, 0);
+        ASSERT_EQ(advance(0, length, 1), 2u);
+        ASSERT_EQ(advance(2, length, 3), 6u);
+        ASSERT_TRUE(!rows[3].X.Leading && !rows[3].Y.Leading);
+    }
+}
+
+void
+CheckGpuObservation(HpShark::OrbitProduct engine)
+{
+    constexpr uint32_t active = 384;
+    constexpr uint32_t width = active * 32;
+    NewtonTemporaries<mpf_complex, 3> values(width);
+    auto &[c, z, d] = values.m_Values;
+    mpf_set_si(c.re, -1);
+    HDRFloat<double> qx{}, qy{};
+    HpShark::NewtonEndpoint point{z.re, z.im, d.re, d.im, qx, qy};
+    HpShark::AdaptiveNewtonSession<HpShark::SharkParamsNR2> session(c.re, c.im, active, 128, engine);
+    ASSERT_TRUE(session.Product() == engine);
+    std::vector<HpShark::NewtonObservation> rows(8);
+    mpf_set_ui(z.re, 123); // A fresh start ignores all three components.
+    mpf_set_ui(d.re, 234);
+    qx = HDRFloat<double>{345.0};
+    session.Restore(0, point);
+    ASSERT_EQ(session.Advance(8, 1, -53, rows.data()), 2u);
+    ASSERT_TRUE(rows.front().X.Leading && rows.front().Dx.Leading);
+    ASSERT_FALSE(rows[1].X.Leading || rows[1].Y.Leading);
+    session.Download(point);
+    ASSERT_TRUE(!mpf_sgn(z.re) && !mpf_sgn(z.im));
+    ASSERT_TRUE(mpf_cmp_si(d.re, -1) == 0 && !mpf_sgn(d.im));
+    ASSERT_EQ(std::ldexp(qx.getMantissa(), qx.getExp()), 2.0);
+    // Deliberately disturb device state then restore from the endpoint.
+    ASSERT_EQ(session.Advance(1, 2, -53, rows.data()), 1u);
+    session.Restore(2, point);
+    ASSERT_EQ(session.Advance(8, 1, -53, rows.data()), 2u);
+    session.Download(point);
+    ASSERT_TRUE(!mpf_sgn(z.re) && !mpf_sgn(z.im));
+    ASSERT_TRUE(mpf_cmp_si(d.re, -1) == 0 && !mpf_sgn(d.im));
+    ASSERT_EQ(std::ldexp(qx.getMantissa(), qx.getExp()), -2.0);
+    // An uninterrupted resident run and a split run agree at Z4.
+    session.Restore(0, point);
+    ASSERT_EQ(session.Advance(4, 5, -53, rows.data()), 4u);
+    session.Download(point);
+    ASSERT_EQ(std::ldexp(qx.getMantissa(), qx.getExp()), -2.0);
+
+    // A complex handoff with six nonzero fields catches stale rows and
+    // order/sign errors hidden by a real period-two orbit.
+    mpf_set_d(z.re, 0.5);
+    mpf_set_d(z.im, -0.25);
+    mpf_set_d(d.re, 1.25);
+    mpf_set_d(d.im, -0.5);
+    qx = HDRFloat<double>{0.125};
+    qy = HDRFloat<double>{0.25};
+    session.Restore(7, point);
+    ASSERT_EQ(session.Advance(1, 1, -53, rows.data()), 1u);
+    session.Download(point);
+    ASSERT_TRUE(!mpf_cmp_d(z.re, -0.8125) && !mpf_cmp_d(z.im, -0.25));
+    ASSERT_TRUE(!mpf_cmp_d(d.re, 2.0) && !mpf_cmp_d(d.im, -1.125));
+    ASSERT_EQ(std::ldexp(qx.getMantissa(), qx.getExp()), 2.875);
+    ASSERT_EQ(std::ldexp(qy.getMantissa(), qy.getExp()), -2.3125);
+    ASSERT_TRUE(rows[0].X.Leading && rows[0].Y.Leading && rows[0].Dx.Leading && rows[0].Dy.Leading);
+
+    // With z = 1/2 + 2^-60 and c = -1 the next absolute value is
+    // 3/4 - 2^-60 - 2^-120. Even the last term changes the 64th bit.
+    mpf_set_ui(z.im, 1);
+    mpf_div_2exp(z.im, z.im, 60);
+    mpf_set_d(z.re, 0.5);
+    mpf_add(z.re, z.re, z.im);
+    mpf_set_ui(z.im, 0);
+    session.Restore(8, point);
+    ASSERT_EQ(session.Advance(1, 1, -53, rows.data()), 1u);
+    ASSERT_EQ(rows[0].X.Leading, (uint64_t{3} << 62) - 17);
+    ASSERT_EQ(rows[0].X.Exponent, 0);
+}
+
+void
+CheckGpuDirect()
+{
+    CheckGpuObservation(HpShark::OrbitProduct::Complete);
+}
+void
+CheckGpuNtt()
+{
+    CheckGpuObservation(HpShark::OrbitProduct::Transform);
+}
+
+void
+CheckNttSolve()
+{
+    RenderTests::ScopedDirectory scratch{"AdaptiveNewton_NttSolve"};
+    std::filesystem::remove(Newton::AdaptiveCheckpointName);
+    // At 6144 words even a one-step suffix clears Auto's work gate
+    // and exceeds Direct's storage ceiling. Exercise the whole policy,
+    // including the ordinary final pass and a saved positive index.
+    constexpr uint32_t bits = 6144 * 32;
+    MPIRPrecision precision{bits};
+    Newton::AdaptiveState state(bits);
+    SetPeriodTwo(state);
+    state.Data.innerIteration = 1;
+    SetReal(state.Point.Z, -1);
+    state.Point.D.Set(1);
+    Newton::WriteAdaptiveState(state, NRCheckpointSavePolicy::Save);
+    HighPrecision x{-1}, y{0}, radius{0.125};
+    FeatureSummary feature{x, y, radius, FeatureFinderMode::Direct};
+    feature.SetCandidate(x, y, 2, HDRFloat<double>{}, radius * radius, -3, bits);
+    const FeatureFinder<uint64_t, HDRFloat<double>, PerturbExtras::Disable> finder;
+    ASSERT_TRUE(finder.RefinePeriodicPoint_HighPrecision(
+        feature, NRInnerLoopBackend::AdaptiveReturnMap, true, NRCheckpointSavePolicy::PreserveExisting));
+    const auto &stats = *feature.GetAdaptiveStats();
+    ASSERT_EQ(stats.ResumedAt, 1u);
+    ASSERT_EQ(stats.NttSteps, 3u);
+    ASSERT_EQ(stats.ValidationSteps, 2u);
+    ASSERT_EQ(stats.Updates(), stats.NttSteps);
+    ASSERT_TRUE(feature.GetFoundX() == x && feature.GetFoundY() == y);
+}
+
+const bool nttSolve =
+    TestFramework::RegisterCase("AdaptiveNewton_NttSolve", CheckNttSolve, true, "", false);
+const bool gpuDirect =
+    TestFramework::RegisterCase("AdaptiveNewton_GpuDirect", CheckGpuDirect, true, "", false);
+const bool gpuNtt = TestFramework::RegisterCase("AdaptiveNewton_GpuNtt", CheckGpuNtt, true, "", false);
+
+} // namespace
+
+TEST(AdaptiveNewton_ManualSelection)
+{
+    for (const bool gpu : {false, true}) {
+        for (const auto bits : {256u, 512u, 4096u, 8192u, 32'768u, 1'000'000u}) {
+            ASSERT_TRUE(Newton::SelectBackend(898'520, bits, gpu, 16) !=
+                        NRInnerLoopBackend::AdaptiveReturnMap);
+        }
+    }
+}
+
+TEST(AdaptiveNewton_View28)
+{
+    RenderTests::ScopedDirectory scratch{"AdaptiveNewton_View28"};
+    std::filesystem::remove(Newton::AdaptiveCheckpointName);
+    DeleteNRCheckpoint();
+    constexpr mp_bitcnt_t bits = 512;
+    constexpr uint64_t block = 16'045;
+    constexpr uint64_t period = 56 * block;
+    constexpr int scale = -169;
+    MPIRPrecision restore{bits};
+    const auto [x, y] = ReturnCenter(28, bits, period);
+    HighPrecision radius{1};
+    mpf_div_2exp(radius.backend(), radius.backend(), -scale);
+    const auto squared = radius * radius;
+    const FeatureFinder<uint64_t, HDRFloat<double>, PerturbExtras::Disable> finder;
+    FeatureSummary direct{x, y, radius, FeatureFinderMode::PT};
+    FeatureSummary feature{x, y, radius, FeatureFinderMode::PT};
+    for (auto *target : {&direct, &feature})
+        target->SetCandidate(x, y, period, HDRFloat<double>{}, squared, scale, bits);
+
+    // A fresh CPU Auto solve and the experimental solve share neither an
+    // orbit nor a checkpoint. Both answers must enclose the same root.
+    ASSERT_TRUE(finder.RefinePeriodicPoint_HighPrecision(
+        feature, NRInnerLoopBackend::AdaptiveReturnMap, false, NRCheckpointSavePolicy::Save));
+    ASSERT_TRUE(feature.IsRefined() && feature.IsAdaptive());
+    const auto &stats = *feature.GetAdaptiveStats();
+    ASSERT_EQ(stats.GoalBits, bits);
+    ASSERT_TRUE(stats.MainPasses && stats.ValidationPasses && stats.CheckedDivisors);
+    ASSERT_TRUE(stats.LongestBlock >= block && stats.Jumps > 0);
+    ASSERT_TRUE(stats.ValidationSteps >= period);
+    ASSERT_EQ(stats.Updates(), stats.CpuSteps);
+    ASSERT_EQ(stats.ReplayedSteps, 0u);
+    ASSERT_EQ(stats.Updates() + stats.Skipped, period * stats.MainPasses + stats.ValidationSteps);
+    ASSERT_TRUE(stats.Skipped > period);
+    ASSERT_TRUE(stats.ShiftedJumps && stats.HalleySteps);
+    ASSERT_TRUE(stats.CpuSteps - stats.ValidationSteps < period * stats.MainPasses);
+    NRCheckpointData stored{};
+    ASSERT_TRUE(Newton::ReadAdaptiveCheckpoint(stored));
+    ASSERT_TRUE(stored.phase == NRCheckpointPhase::Complete && !stored.innerIteration);
+    ASSERT_EQ(stored.iteration, stats.HalleySteps + stats.NewtonSteps);
+    DeleteNRCheckpoint();
+    ASSERT_FALSE(std::filesystem::exists("nr_checkpoint.txt"));
+    ASSERT_TRUE(finder.RefinePeriodicPoint_HighPrecision(
+        direct, NRInnerLoopBackend::Auto, false, NRCheckpointSavePolicy::PreserveExisting));
+    ASSERT_FALSE(direct.IsAdaptive());
+
+    NewtonTemporaries<mpf_complex, 3> points(bits);
+    auto &[candidate, reference, seed] = points.m_Values;
+    mpf_set(candidate.re, feature.GetFoundX().backend());
+    mpf_set(candidate.im, feature.GetFoundY().backend());
+    mpf_set(reference.re, direct.GetFoundX().backend());
+    mpf_set(reference.im, direct.GetFoundY().backend());
+    mpf_set(seed.re, x.backend());
+    mpf_set(seed.im, y.backend());
+    ASSERT_TRUE(Newton::VerifyRecoveryPair(
+                    candidate, reference, seed, period, bits, squared.backend(), nullptr) ==
+                Newton::Certificate::Verified);
+    // The checkpoint carries the original MPIR dyadics including guard limbs.
+    ASSERT_TRUE(stored.c_re == feature.GetFoundX() && stored.c_im == feature.GetFoundY());
+    mpf_set(candidate.re, stored.c_re.backend());
+    mpf_set(candidate.im, stored.c_im.backend());
+    ASSERT_TRUE(Newton::VerifyRefinement(candidate,
+                                         seed,
+                                         period,
+                                         bits,
+                                         squared.backend(),
+                                         Newton::Isolation::RecoveredRoot,
+                                         nullptr) == Newton::Certificate::Verified);
+}
+
+TEST(AdaptiveNewton_NonDivisor)
+{
+    RenderTests::ScopedDirectory scratch{"AdaptiveNewton_NonDivisor"};
+    std::filesystem::remove(Newton::AdaptiveCheckpointName);
+    constexpr mp_bitcnt_t bits = 512;
+    constexpr uint64_t block = 8'571;
+    constexpr uint64_t period = View15TailProbe;
+    static_assert(period == 64 * block + 462);
+    MPIRPrecision precision{bits};
+    const auto [x, y] = ReturnCenter(15, bits, period);
+    HighPrecision radius{1};
+    constexpr int radiusBits = 300;
+    mpf_div_2exp(radius.backend(), radius.backend(), radiusBits);
+    const auto squared = radius * radius;
+    const FeatureFinder<uint64_t, HDRFloat<double>, PerturbExtras::Disable> finder;
+    FeatureSummary feature{x, y, radius, FeatureFinderMode::PT};
+    FeatureSummary direct{x, y, radius, FeatureFinderMode::PT};
+    for (auto *target : {&direct, &feature})
+        target->SetCandidate(x, y, period, HDRFloat<double>{}, squared, -radiusBits, bits);
+
+    constexpr auto preserve = NRCheckpointSavePolicy::PreserveExisting;
+    ASSERT_TRUE(finder.RefinePeriodicPoint_HighPrecision(
+        feature, NRInnerLoopBackend::AdaptiveReturnMap, false, preserve));
+    ASSERT_TRUE(feature.IsAdaptive());
+    const auto &stats = *feature.GetAdaptiveStats();
+    ASSERT_TRUE(stats.ValidationSteps >= period);
+    ASSERT_EQ(stats.Updates(), stats.CpuSteps);
+    ASSERT_EQ(stats.ReplayedSteps, 0u);
+    ASSERT_EQ(stats.Updates() + stats.Skipped, period * stats.MainPasses + stats.ValidationSteps);
+    ASSERT_TRUE(stats.Jumps > 0 && stats.LongestBlock >= block && stats.PeakBytes > 0);
+    // This seed can converge in one correction. Cross-parameter use
+    // is covered independently by the multi-correction View 28 solve.
+    ASSERT_TRUE(stats.Skipped >= 50 * block);
+    ASSERT_TRUE(stats.CpuSteps - stats.ValidationSteps < period);
+    ASSERT_FALSE(std::filesystem::exists(Newton::AdaptiveCheckpointName));
+
+    ASSERT_TRUE(
+        finder.RefinePeriodicPoint_HighPrecision(direct, NRInnerLoopBackend::Auto, false, preserve));
+    ASSERT_FALSE(direct.IsAdaptive());
+    ASSERT_FALSE(std::filesystem::exists("nr_checkpoint.txt"));
+    NewtonTemporaries<mpf_complex, 3> points(bits);
+    auto &[candidate, reference, seed] = points.m_Values;
+    mpf_set(candidate.re, feature.GetFoundX().backend());
+    mpf_set(candidate.im, feature.GetFoundY().backend());
+    mpf_set(reference.re, direct.GetFoundX().backend());
+    mpf_set(reference.im, direct.GetFoundY().backend());
+    mpf_set(seed.re, x.backend());
+    mpf_set(seed.im, y.backend());
+    ASSERT_TRUE(Newton::VerifyRecoveryPair(
+                    candidate, reference, seed, period, bits, squared.backend(), nullptr) ==
+                Newton::Certificate::Verified);
+}
+
+namespace {
+
+// Only the prefix with the delayed-amplification example. Its center
+// lies between 2^-16727 and 2^-16726 from the preset (integer replay).
+// Check the *solver* against Auto at the same target. No rendering or
+// timing of the 22-million-step reference orbit is involved.
+void
+CheckAdaptiveNewtonView32()
+{
+    RenderTests::ScopedDirectory scratch{"AdaptiveNewton_View32Prefix"};
+    std::filesystem::remove(Newton::AdaptiveCheckpointName);
+    DeleteNRCheckpoint();
+    constexpr mp_bitcnt_t bits = 17'664;
+    constexpr uint64_t period = 35'452;
+    constexpr int scale = -16'720;
+    MPIRPrecision precision{bits};
+    const auto [x, y] = ReturnCenter(32, bits, period);
+    HighPrecision radius{1};
+    mpf_div_2exp(radius.backend(), radius.backend(), -scale);
+    const auto squared = radius * radius;
+    FeatureSummary feature{x, y, radius, FeatureFinderMode::Direct};
+    FeatureSummary direct{x, y, radius, FeatureFinderMode::Direct};
+    for (auto *target : {&direct, &feature})
+        target->SetCandidate(x, y, period, HDRFloat<double>{}, squared, scale, bits);
+    const FeatureFinder<uint64_t, HDRFloat<double>, PerturbExtras::Disable> finder;
+    constexpr auto preserve = NRCheckpointSavePolicy::PreserveExisting;
+    ASSERT_TRUE(finder.RefinePeriodicPoint_HighPrecision(
+        feature, NRInnerLoopBackend::AdaptiveReturnMap, true, preserve));
+    const auto &stats = *feature.GetAdaptiveStats();
+    ASSERT_TRUE(stats.DirectSteps + stats.NttSteps > 0);
+    ASSERT_TRUE(stats.ValidationSteps >= period && stats.CheckedDivisors > 0);
+    ASSERT_TRUE(stats.Levels >= 2);
+    // The delayed-amplification block at 17726 advances to 26587.
+    // Give credit only for retained jumps and count every real update.
+    constexpr uint64_t block = 8861;
+    ASSERT_TRUE(stats.Skipped >= block && stats.LongestBlock >= block);
+    ASSERT_EQ(stats.ReplayedSteps, 0u);
+    ASSERT_EQ(stats.Updates() + stats.Skipped, period * stats.MainPasses + stats.ValidationSteps);
+    ASSERT_TRUE(stats.Updates() < 2 * period);
+    // A scalar fit here needs at most twelve complex products per
+    // training step through degree five, including its base recurrence.
+    ASSERT_TRUE(stats.TrainingSteps && stats.TrainingProducts <= 12 * stats.TrainingSteps);
+    ASSERT_TRUE(
+        finder.RefinePeriodicPoint_HighPrecision(direct, NRInnerLoopBackend::Auto, true, preserve));
+    NewtonTemporaries<mpf_complex, 3> points(bits);
+    auto &[candidate, reference, seed] = points.m_Values;
+    mpf_set(candidate.re, feature.GetFoundX().backend());
+    mpf_set(candidate.im, feature.GetFoundY().backend());
+    mpf_set(reference.re, direct.GetFoundX().backend());
+    mpf_set(reference.im, direct.GetFoundY().backend());
+    mpf_set(seed.re, x.backend());
+    mpf_set(seed.im, y.backend());
+    ASSERT_TRUE(Newton::VerifyRecoveryPair(
+                    candidate, reference, seed, period, bits, squared.backend(), nullptr) ==
+                Newton::Certificate::Verified);
+}
+
+const bool adaptiveNewtonView32 = TestFramework::RegisterCase(
+    "AdaptiveNewton_View32Prefix", CheckAdaptiveNewtonView32, true, "", false);
+
+} // namespace
+
+TEST(AdaptiveNewton_LeastPeriodAndCheckpoint)
+{
+    RenderTests::ScopedDirectory scratch{"AdaptiveNewton_LeastPeriodAndCheckpoint"};
+    std::filesystem::remove(Newton::AdaptiveCheckpointName);
+    DeleteNRCheckpoint();
+    constexpr mp_bitcnt_t bits = 512;
+    MPIRPrecision precision{bits};
+    const HighPrecision seed{-1}, zero{0}, radius{"0.125"};
+    const FeatureFinder<uint64_t, HDRFloat<double>, PerturbExtras::Disable> finder;
+    FeatureSummary feature{seed, zero, radius, FeatureFinderMode::Direct};
+    const auto stage = [&](uint64_t period) {
+        feature.SetCandidate(seed, zero, period, HDRFloat<double>{}, radius * radius, -3, bits);
+        ASSERT_FALSE(feature.IsAdaptive());
+    };
+    constexpr auto manual = NRInnerLoopBackend::AdaptiveReturnMap;
+    stage(2);
+    // A short period needs no return map. It still receives the guarded scan.
+    ASSERT_TRUE(
+        finder.RefinePeriodicPoint_HighPrecision(feature, manual, true, NRCheckpointSavePolicy::Save));
+    ASSERT_TRUE(feature.IsAdaptive());
+    ASSERT_EQ(feature.GetAdaptiveStats()->Jumps, 0u);
+    ASSERT_EQ(feature.GetAdaptiveStats()->ValidationSteps, 2u);
+    NRCheckpointData data{};
+    ASSERT_TRUE(Newton::ReadAdaptiveCheckpoint(data));
+    ASSERT_TRUE(data.phase == NRCheckpointPhase::Complete);
+    ASSERT_EQ(data.innerIteration, 0u);
+    ASSERT_TRUE(data.diag.activePrecisionBits > bits);
+    stage(2);
+    ASSERT_TRUE(
+        finder.RefinePeriodicPoint_HighPrecision(feature, manual, false, NRCheckpointSavePolicy::Save));
+    ASSERT_TRUE(feature.IsAdaptive());
+    ASSERT_EQ(feature.GetAdaptiveStats()->MainPasses, 0u);
+    ASSERT_EQ(feature.GetAdaptiveStats()->ValidationSteps, 2u);
+    feature.ClearCandidate();
+    ASSERT_FALSE(feature.IsAdaptive());
+    DeleteNRCheckpoint();
+
+    // F4(-1) vanishes but the least period is two. A previous numerical
+    // refinement, even a completed file, must not bypass divisor exclusion.
+    stage(4);
+    ASSERT_TRUE(finder.RefinePeriodicPoint_HighPrecision(
+        feature, NRInnerLoopBackend::CpuST, false, NRCheckpointSavePolicy::Save));
+    ASSERT_TRUE(feature.IsRefined());
+    ASSERT_FALSE(
+        finder.RefinePeriodicPoint_HighPrecision(feature, manual, false, NRCheckpointSavePolicy::Save));
+    ASSERT_FALSE(feature.IsAdaptive());
+    ASSERT_TRUE(ReadFullNRCheckpoint(data));
+    ASSERT_TRUE(data.phase == NRCheckpointPhase::Complete && data.period == 4);
+    DeleteNRCheckpoint();
+    stage(4);
+    ASSERT_FALSE(
+        finder.RefinePeriodicPoint_HighPrecision(feature, manual, false, NRCheckpointSavePolicy::Save));
+    ASSERT_FALSE(feature.IsRefined() || feature.IsAdaptive());
+    ASSERT_TRUE(Newton::ReadAdaptiveCheckpoint(data));
+    ASSERT_TRUE(data.phase != NRCheckpointPhase::Complete);
+    DeleteNRCheckpoint();
+}
+
+TEST(AdaptiveNewton_Cancellation)
+{
+    RenderTests::ScopedDirectory scratch{"AdaptiveNewton_Cancellation"};
+    std::filesystem::remove(Newton::AdaptiveCheckpointName);
+    DeleteNRCheckpoint();
+    MPIRPrecision precision{512};
+    const HighPrecision x{-1}, y{0}, radius{1};
+    const FeatureFinder<uint64_t, HDRFloat<double>, PerturbExtras::Disable> finder;
+    FeatureSummary feature{x, y, radius, FeatureFinderMode::Direct};
+    feature.SetCandidate(x, y, 2, HDRFloat<double>{}, radius * radius, 0, 512);
+    AbortMonitor monitor{false};
+    monitor.SetStopCalculating(true);
+    const bool accepted = finder.RefinePeriodicPoint_HighPrecision(
+        feature, NRInnerLoopBackend::AdaptiveReturnMap, false, NRCheckpointSavePolicy::Save);
+    monitor.ResetStopCalculating();
+    ASSERT_FALSE(accepted || feature.IsRefined() || feature.IsAdaptive());
+    ASSERT_FALSE(std::filesystem::exists(Newton::AdaptiveCheckpointName));
+    ASSERT_FALSE(std::filesystem::exists("nr_checkpoint.txt"));
+}
+
+TEST(AdaptiveNewton_PresentedStatistics)
+{
+    RenderTests::ScopedDirectory scratch{"AdaptiveNewton_PresentedStatistics"};
+    std::filesystem::remove(Newton::AdaptiveCheckpointName);
+    MPIRPrecision precision{512};
+    Fractal camera(32, 32, nullptr, false, UINT64_MAX, true, GpuMode::Disabled);
+    camera.GetRenderPool()->Drain();
+    camera.SetNRInnerLoopBackend(NRInnerLoopBackend::AdaptiveReturnMap);
+    const HighPrecision seed{-1}, zero{0}, radius{"0.125"};
+    FeatureSummary feature{seed, zero, radius, FeatureFinderMode::PT};
+    const auto snapshot = [&] {
+        return PresentedViewState{
+            camera.GetPtz(),
+            camera.GetNumIterationsRT(),
+            0,
+            false,
+            camera.CaptureRenderFacts(camera.GetPtz(), camera.GetRenderAlgorithm())};
+    };
+    const auto polish = [&] {
+        return camera.ZoomToFoundFeature(feature, nullptr, NRCheckpointSavePolicy::PreserveExisting);
+    };
+    ASSERT_FALSE(snapshot().Facts.LastAdaptiveNewton.has_value());
+    ASSERT_FALSE(polish());
+    feature.SetCandidate(seed, zero, 2, HDRFloat<double>{}, radius * radius, -3, 512);
+    ASSERT_TRUE(polish());
+    const auto frame = snapshot();
+    ASSERT_TRUE(frame.Facts.LastAdaptiveNewton.has_value());
+    feature.SetCandidate(seed, zero, 4, HDRFloat<double>{}, radius * radius, -3, 512);
+    ASSERT_FALSE(polish());
+    ASSERT_FALSE(snapshot().Facts.LastAdaptiveNewton.has_value());
+    // Formatting the original frame must not consult the current solver.
+    std::string summary, details;
+    Fractal::FormatRenderDetails(frame, false, false, summary, details);
+    ASSERT_TRUE(summary.contains("period 2, guarded numerical check, 512-bit target"));
+}
+
+} // namespace FractalShark::Tests

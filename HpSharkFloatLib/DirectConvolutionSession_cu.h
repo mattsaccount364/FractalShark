@@ -15,7 +15,8 @@ __global__ void Render(Endpoint<P> *state,
                        ConstantWindow real,
                        ConstantWindow imag,
                        CaptureWindow points);
-template <class P> __global__ void Newton(Endpoint<P> *state, Workspace *work, int active, int count);
+template <class P, class... Windows>
+__global__ void Newton(Endpoint<P> *state, Workspace *work, int active, int count, Windows... windows);
 
 template <class P> struct Session<P>::Storage {
     LaunchParams Launch;
@@ -30,6 +31,7 @@ template <class P> struct Session<P>::Storage {
     CudaDevicePtr<Workspace> Work;
     CudaDevicePtr<uint32_t> Points;
     uint32_t Words{};
+    uint32_t AnchorWords{};
     bool Capturing{};
 
     Storage(const LaunchParams &launch, const Plan &plan)
@@ -131,13 +133,15 @@ Session<P>::Capture(uint64_t count, CaptureWindow *output)
 {
     auto &s = *m_Storage;
     if (!s.Capturing || !output || !output->Data || !output->Words ||
-        output->Words > static_cast<uint32_t>(s.Active))
+        output->Words > static_cast<uint32_t>(s.Active) ||
+        output->AnchorWords > static_cast<uint32_t>(s.Active))
         throw FractalShark::FractalSharkSeriousException("Invalid column capture buffer");
     if (!s.Points) {
         s.Points = HpShark::OrbitArithmetic::AllocateDevice<uint32_t>(
             output->Bytes(HpSharkReferenceResults<P>::MaxOutputIters), "cudaMalloc(column capture)");
         s.Words = output->Words;
-    } else if (s.Words != output->Words) {
+        s.AnchorWords = output->AnchorWords;
+    } else if (s.Words != output->Words || s.AnchorWords != output->AnchorWords) {
         throw FractalShark::FractalSharkSeriousException("Column capture width changed in session");
     }
     Advance(count);
@@ -206,7 +210,7 @@ Session<P>::Advance(uint64_t count)
     auto *work = s.Work.get();
     // The CUDA runtime consumes the parameter count of the selected entry
     // point. Both Newton kernels use only the common four-argument prefix.
-    CaptureWindow points{s.Points.get(), s.Words};
+    CaptureWindow points{s.Points.get(), s.Words, s.AnchorWords};
     void *args[]{&device, &work, &s.Active, &steps, &s.Real, &s.Imag, &points};
     auto *observer = s.Launch.Measurements;
     std::chrono::steady_clock::time_point begin;

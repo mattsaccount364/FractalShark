@@ -128,7 +128,7 @@ struct RenderFacts {
     uint32_t Antialiasing{}, PaletteDepth{};
     uint64_t CoordinateBits{}, PolicyBits{};
     uint64_t OverallMs{}, PixelMs{}, SaveMs{}, LoadMs{}, FeatureMs{}, RefinementMs{};
-    std::optional<Newton::VerifiedCenter> LastVerifiedCenter;
+    std::optional<Newton::AdaptiveStats> LastAdaptiveNewton;
     bool Recolored{};
     bool Progressive{};
 };

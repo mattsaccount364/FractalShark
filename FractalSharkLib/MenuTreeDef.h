@@ -106,8 +106,8 @@ static const ::FractalShark::Node menu[] = {
             ::FractalShark::Radio(L"NR Inner Loop: CPU ST",
                                   ::FractalShark::FractalCommand::NrInnerLoopCpuSt,
                                   ::FractalShark::RadioGroup::NRInnerLoopBackend),
-            ::FractalShark::Radio(L"NR Inner Loop: CPU Certified Return Map (Experimental)",
-                                  ::FractalShark::FractalCommand::NrInnerLoopCertifiedReturnMap,
+            ::FractalShark::Radio(L"NR Inner Loop: GPU + CPU Adaptive Return Map (Experimental)",
+                                  ::FractalShark::FractalCommand::NrInnerLoopAdaptiveReturnMap,
                                   ::FractalShark::RadioGroup::NRInnerLoopBackend))),
     FS_POPUP0(
         L"Built-In Views",

@@ -5,6 +5,7 @@
 #include "RefOrbitPrecisionStats.h"
 
 #include <array>
+#include <cmath>
 #include <cstdint>
 #include <limits>
 #include <span>
@@ -25,6 +26,26 @@ public:
     static RefOrbitErrorBound LimbPower(int64_t exponent);
     static RefOrbitErrorBound FromMpfUpper(mpf_srcptr value);
     static RefOrbitErrorBound FromMpfLower(mpf_srcptr value);
+
+    // Magnitude of the stored dyadic itself. A projected word can
+    // suggest a future precision, but cannot bound a later orbit state.
+    static RefOrbitErrorBound
+    FromProjection(double mantissa, int32_t scale)
+    {
+        return Normalize(std::abs(mantissa), scale);
+    }
+
+    // A normalized capture denotes (leading + tail) * 2^(exponent - 64)
+    // with 0 <= tail < 1. Discard eleven bits before rounding up, so both
+    // the integer conversion and the increment are exact in binary64.
+    static RefOrbitErrorBound
+    FromLeadingUpper(uint64_t leading, int32_t exponent)
+    {
+        constexpr int digits = std::numeric_limits<double>::digits;
+        const double bound = static_cast<double>((leading >> (64 - digits)) + 1);
+        return Normalize(bound, int64_t(exponent) - digits);
+    }
+
     static RefOrbitErrorBound Add(RefOrbitErrorBound left, RefOrbitErrorBound right);
     static RefOrbitErrorBound Multiply(RefOrbitErrorBound left, RefOrbitErrorBound right);
     static RefOrbitErrorBound ScaleByPowerOfTwo(RefOrbitErrorBound value, int64_t shift);

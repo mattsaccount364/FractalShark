@@ -105,6 +105,91 @@ theorem Scan.coverage (s : Scan g c bits p) (pp : 0 < p) (hj : 0 < j) (div : j �
   · rw [← s.same h]
     exact s.now _ seen h
 
+/-- Operations on represented values at one CPU iteration. The first
+four products see the projected, doubled Z at the derivative width.
+The three coordinate products use Z directly. The final additions and
+the HDR curvature update retain their original evaluation order.
+No algebraic laws on rounded operations are assumed. -/
+structure CpuRow where
+  twiceSlope : ℝ → ℝ
+  mulD : ℝ → ℝ → ℝ
+  mulZ : ℝ → ℝ → ℝ
+  subZ : ℝ → ℝ → ℝ
+  twiceZ : ℝ → ℝ
+  addZ : ℝ → ℝ → ℝ
+  subD : ℝ → ℝ → ℝ
+  addD : ℝ → ℝ → ℝ
+  curvature : Jet → ℂ
+
+def CpuRow.serial (r : CpuRow) (c : ℂ) (x : Jet) : Jet :=
+  let a := r.twiceSlope x.z.re
+  let b := r.twiceSlope x.z.im
+  ⟨⟨r.addZ (r.subZ (r.mulZ x.z.re x.z.re) (r.mulZ x.z.im x.z.im)) c.re,
+     r.addZ (r.twiceZ (r.mulZ x.z.re x.z.im)) c.im⟩,
+   ⟨r.addD (r.subD (r.mulD x.d.re a) (r.mulD x.d.im b)) 1,
+     r.addD (r.mulD x.d.re b) (r.mulD x.d.im a)⟩, r.curvature x⟩
+
+/-- Worker result slots in RunNewtonMT, all from one old jet. -/
+def CpuRow.slot (r : CpuRow) (x : Jet) : ℕ → ℝ
+  | 0 => r.mulD x.d.re (r.twiceSlope x.z.re)
+  | 1 => r.mulD x.d.im (r.twiceSlope x.z.im)
+  | 2 => r.mulD x.d.re (r.twiceSlope x.z.im)
+  | 3 => r.mulD x.d.im (r.twiceSlope x.z.re)
+  | 4 => r.mulZ x.z.re x.z.re
+  | 5 => r.mulZ x.z.im x.z.im
+  | _ => r.mulZ x.z.re x.z.im
+
+/-- An empty order denotes the inline body. A worker batch must
+deliver every slot before the consumer reads it. As in the fit proof,
+the model presupposes exclusive writes and correct synchronization. -/
+structure CpuOrder where
+  writes : List ℕ
+  old : ℕ → ℝ
+  complete : writes ≠ [] → ∀ i, i < 7 → i ∈ writes
+
+def CpuRow.scheduled (r : CpuRow) (o : CpuOrder) (c : ℂ) (x : Jet) : Jet :=
+  if o.writes = [] then r.serial c x else
+    let v := NewtonAdaptivePolynomial.scatter (fun _ => o.old) (fun _ => r.slot x)
+      (o.writes.map (fun i => (0,i))) 0
+    ⟨⟨r.addZ (r.subZ (v 4) (v 5)) c.re, r.addZ (r.twiceZ (v 6)) c.im⟩,
+     ⟨r.addD (r.subD (v 0) (v 1)) 1, r.addD (v 2) (v 3)⟩, r.curvature x⟩
+
+theorem CpuRow.scheduled_eq (r : CpuRow) (o : CpuOrder) (c : ℂ) :
+    r.scheduled o c = r.serial c := by
+  funext x
+  unfold scheduled
+  split
+  · rfl
+  · rename_i h
+    have slotEq (i : ℕ) (hi : i < 7) :
+        NewtonAdaptivePolynomial.scatter (fun _ => o.old) (fun _ => r.slot x)
+          (o.writes.map (fun j => (0,j))) 0 i = r.slot x i :=
+      NewtonAdaptivePolynomial.scatter_hit _ _
+        (List.mem_map.mpr ⟨i,o.complete h i hi,rfl⟩)
+    dsimp only
+    rw [slotEq 4 (by decide), slotEq 5 (by decide), slotEq 6 (by decide),
+        slotEq 0 (by decide), slotEq 1 (by decide), slotEq 2 (by decide), slotEq 3 (by decide)]
+    rfl
+
+/-- Any sequence of serial and team spans also agrees on a partial
+evaluation, including a positive start restored from a checkpoint. -/
+theorem cpu_resume (rows : ℕ → CpuRow) (orders : ℕ → CpuOrder) (c : ℂ)
+    (saved : Jet) (start finish : ℕ) :
+    evaluate (fun i => (rows i).scheduled (orders i) c) Jet.zero saved start finish =
+      evaluate (fun i => (rows i).serial c) Jet.zero saved start finish := by
+  simp only [CpuRow.scheduled_eq]
+
+/-- All checks of a completed CPU guard hold on the uninterrupted
+serial reference at the same represented coordinate and widths. -/
+theorem Scan.cpu_serial (s : Scan g c bits p) (pp : 0 < p)
+    (rows : ℕ → CpuRow) (orders : ℕ → CpuOrder)
+    (host : ∀ i, g.step c i = (rows i).scheduled (orders i) c)
+    (hj : 0 < j) (div : j ∣ p) :
+    Test g bits p j (runSteps (fun i => (rows i).serial c) 0 j Jet.zero) := by
+  have steps : g.step c = fun i => (rows i).serial c :=
+    funext fun i => (host i).trans ((rows i).scheduled_eq _ _)
+  simpa only [Guard.atIndex, steps] using s.coverage pp hj div
+
 /-- The numerical contract is unconditional within the represented
 scan model, including positive resume and reloaded completed answers. -/
 theorem Published.numerical (w : Published g seed c radiusSq bits p) :

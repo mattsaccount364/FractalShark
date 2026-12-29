@@ -3,10 +3,10 @@
 #include "MpirComplex.h"
 #include <cstdint>
 
-namespace FractalShark::Newton {
+namespace FractalShark::Tests::NewtonCertificate {
 
-// Independent certificates for the test runner. Interactive refinement has
-// no dependency on this header. All precisions are absolute bits.
+// This test oracle checks solver outputs independently of the production
+// Newton and Halley acceptance logic. All precisions are absolute bits.
 // A successful result certifies a unique root of least period p on the disk
 // and bounds both distance and inverse-scaled residual for each candidate.
 enum class Certificate { Verified, Inconclusive, Cancelled };
@@ -16,9 +16,9 @@ Certificate Verify(const mpf_complex &candidate,
                    mp_bitcnt_t goal,
                    bool (*cancel)());
 
-// SearchRegion identifies the target throughout the original search.
-// RecoveredRoot alone proves local accuracy only. A recovered proposal
-// needs a common disk with a fresh reference before it can be published.
+// SearchRegion checks uniqueness across the entire search disk.
+// RecoveredRoot checks local accuracy only. VerifyRecoveryPair tests
+// whether a recovered center and a fresh reference share a root.
 enum class Isolation { SearchRegion, RecoveredRoot };
 Certificate VerifyRecoveryPair(const mpf_complex &candidate,
                                const mpf_complex &reference,
@@ -35,9 +35,9 @@ Certificate VerifyRefinement(const mpf_complex &candidate,
                              Isolation isolation,
                              bool (*cancel)());
 
-// A correcting scan can replace the final GPU pass only if its integer
-// enclosure proves uniqueness over the original search and certifies
-// the actual MPIR destination. Failure and cancellation are transactional.
+// Exercise an integer correcting scan in isolation. The test writes the
+// MPIR result only after proving uniqueness and accuracy. This experiment
+// does not replace validation in the production solver.
 inline constexpr mp_bitcnt_t CorrectionGuard = 64;
 Certificate CorrectAndVerify(mpf_complex &destination,
                              const mpf_complex &seed,
@@ -46,4 +46,4 @@ Certificate CorrectAndVerify(mpf_complex &destination,
                              mpf_srcptr squared,
                              bool (*cancel)());
 
-} // namespace FractalShark::Newton
+} // namespace FractalShark::Tests::NewtonCertificate

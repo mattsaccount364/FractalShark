@@ -400,8 +400,7 @@ private:
         HighPrecision initY,
         const PerturbationResults<IterType, T, Anchor> *existingResults);
 
-    template <class Engine,
-              typename IterType,
+    template <typename IterType,
               class T,
               class SubType,
               PerturbExtras PExtras,

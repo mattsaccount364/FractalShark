@@ -1,5 +1,5 @@
 #include "stdafx.h"
-#include "HybridReturnMap.h"
+#include "AdaptiveReturnMap.h"
 
 #include "AbortMonitor.h"
 #include "ConsoleLog.h"
@@ -19,31 +19,38 @@ namespace FractalShark::ReturnMap {
 // the decision to abandon this entire attempt for an ordinary GPU reference.
 // The proposed precision, polynomial degree and product route are never used
 // as evidence that a projected sample is safe.
-template <Accuracy Policy> class HybridEngine<Policy>::State {
+class AdaptiveReference::State {
 public:
     State(mpf_srcptr cx,
           mpf_srcptr cy,
           uint64_t limit,
           RefOrbitSampleFormat format,
-          const RefOrbitGpuPlan &gpu)
+          const RefOrbitDecision &decision,
+          Platform::TaskWorkers *workers)
         : m_Limit(limit), m_Format(format), m_Cx(cx), m_Cy(cy),
           m_Full(static_cast<uint32_t>(mpf_get_prec(cx))), m_Cap(std::min(m_Full, FitCeiling)),
-          m_Noise(StepNoise(m_Full)), m_Gate(MakeGate(m_Full, cx, cy)), m_Hints(m_Full), m_Gpu(gpu),
-          m_Trajectory(
-              cx, cy, limit, m_Full, m_Cap, DeferTraining() ? ProbeWindow() : m_Cap, gpu, m_Stats),
+          m_Noise(StepNoise(m_Full)), m_Hints(m_Full), m_Decision(decision), m_Workers(workers),
+          m_Trajectory(cx,
+                       cy,
+                       limit,
+                       m_Full,
+                       m_Cap,
+                       DeferTraining() ? ProbeWindow() : m_Cap,
+                       m_Decision,
+                       workers,
+                       m_Stats),
           m_Math(WorkBits()), m_H(WorkBits()), m_Base(WorkBits()), m_Return(WorkBits()),
           m_Output(WorkBits()), m_TwoH(WorkBits()), m_Temp(WorkBits()), m_Delta(WorkBits()),
           m_NextDelta(WorkBits())
     {
-        m_Stats.Adaptive = Adaptive;
         if (DeferTraining()) {
             m_Probe.emplace();
             // At least a prefix, a second traversal and a target are
             // needed. The ordinary CPU polynomial remains first choice.
             if (limit >= 3 * SparseReturns::MinimumLength)
-                m_Sparse.emplace(m_Full, gpu.StorageLimbs * GpuLimbBits, format, m_Stats);
+                m_Sparse.emplace(m_Full, m_Trajectory.StorageBits(), format, m_Stats);
         }
-        if (!Trajectory<Adaptive>::Supported(cx, cy, gpu)) {
+        if (!m_Trajectory.Supported()) {
             m_Stats.Reason = "capture unavailable or unsupported seed";
             m_Stats.FailureIndex = 1;
         }
@@ -60,11 +67,11 @@ public:
         return stats;
     }
 
-    Reference::Sample
+    Sample
     Next(uint64_t index)
     {
         if (m_Stats.FailureIndex)
-            return {Reference::Source::Restart, 0, nullptr, nullptr};
+            return {Source::Restart, 0, nullptr, nullptr};
         if (m_Cancelled)
             return CancelledSample();
         if (m_Pending) {
@@ -75,35 +82,33 @@ public:
             if (!Train(plan) && m_Cancelled)
                 return CancelledSample();
         }
-        if constexpr (Adaptive) {
-            if (m_MaybeJump) {
-                m_MaybeJump = false;
-                m_JumpLength = m_Sparse->Prepare(
-                    index - 1, m_Limit - index + 1, *m_Probe, m_Hints.Gain(), m_Cancelled);
-                if (m_Cancelled)
-                    return CancelledSample();
-                if (m_JumpLength) {
-                    // Only now discard the old cursor. A rejected trial
-                    // has not even waited for the speculative GPU batch.
-                    m_Trajectory.Stop();
-                    m_NoMoreFits = true;
-                    m_ResumeJump = false;
-                    m_JumpOffset = 0;
-                    m_Stats.Reason = "none";
-                }
-            }
-            if (m_JumpLength)
-                return EmitJump(index);
-            if (m_ResumeJump) {
-                // Chains of shorter maps need no intermediate GPU seed.
-                // Resume exactly once when the current chain ends.
+        if (m_MaybeJump) {
+            m_MaybeJump = false;
+            m_JumpLength =
+                m_Sparse->Prepare(index - 1, m_Limit - index + 1, *m_Probe, m_Hints.Gain(), m_Cancelled);
+            if (m_Cancelled)
+                return CancelledSample();
+            if (m_JumpLength) {
+                // Only now discard the old cursor. A rejected trial
+                // has not even waited for the speculative GPU batch.
+                m_Trajectory.Stop();
+                m_NoMoreFits = true;
                 m_ResumeJump = false;
-                if (!m_Trajectory.Resume(index - 1,
-                                         m_Sparse->Endpoint(),
-                                         m_Sparse->EndpointError(),
-                                         m_Hints.NextBits(index - 1)))
-                    return Reject(index, "cannot resume interpolated endpoint");
+                m_JumpOffset = 0;
+                m_Stats.Reason = "none";
             }
+        }
+        if (m_JumpLength)
+            return EmitJump(index);
+        if (m_ResumeJump) {
+            // Chains of shorter maps need no intermediate GPU seed.
+            // Resume exactly once when the current chain ends.
+            m_ResumeJump = false;
+            if (!m_Trajectory.Resume(index - 1,
+                                     m_Sparse->Endpoint(),
+                                     m_Sparse->EndpointError(),
+                                     m_Hints.NextBits(index - 1)))
+                return Reject(index, "cannot resume interpolated endpoint");
         }
         if (m_Phase == Phase::Blocks) {
             if (m_Offset != 0 || std::exchange(m_PreparedEndpoint, false) ||
@@ -114,10 +119,10 @@ public:
             // long MPIR perturbation at that width. The completed endpoint
             // is a checkpoint, even when it was produced by a smaller map.
             const auto bits = m_Hints.NextBits(index - 1);
-            if (RouteForBits(bits, false) != ProductRoute::Cpu &&
-                RouteForBits(m_Map->Plan().Bits.front(), true) != ProductRoute::Cpu) {
+            if (m_Trajectory.Route(bits, false) != ProductRoute::Cpu &&
+                m_Trajectory.Route(m_Map->Plan().Bits.front(), true) != ProductRoute::Cpu) {
                 if (!m_Trajectory.Resume(index - 1, m_Return, m_ReturnError, bits))
-                    return Reject(index, "cannot resume GPU recurrence");
+                    return Reject(index, "cannot resume recurrence");
                 m_Phase = Phase::Ordinary;
             } else {
                 BeginTail();
@@ -128,7 +133,7 @@ public:
                 ++m_Stats.Tail;
                 ++m_LevelTail;
                 Record(index, m_Output, m_OutputRadius);
-                return {Reference::Source::Direct, 0, m_Output.X, m_Output.Y};
+                return {Source::Direct, 0, m_Output.X, m_Output.Y};
             }
             if (m_Cancelled)
                 return CancelledSample();
@@ -144,7 +149,7 @@ private:
     bool
     DeferTraining() const
     {
-        return Adaptive && m_Full >= FitCeiling;
+        return m_Full >= FitCeiling;
     }
 
     uint32_t
@@ -166,18 +171,18 @@ private:
         return m_Cap + GMP_NUMB_BITS;
     }
 
-    static Reference::Sample
+    static Sample
     CancelledSample()
     {
-        return {Reference::Source::Cancelled, 0, nullptr, nullptr};
+        return {Source::Cancelled, 0, nullptr, nullptr};
     }
 
-    Reference::Sample
+    Sample
     Reject(uint64_t index, const char *reason)
     {
         m_Stats.FailureIndex = index;
         m_Stats.Reason = reason;
-        return {Reference::Source::Restart, 0, nullptr, nullptr};
+        return {Source::Restart, 0, nullptr, nullptr};
     }
 
     bool
@@ -197,62 +202,25 @@ private:
         m_Stats.FailureGapLog2 = m_Stats.FailureErrorLog2 = std::numeric_limits<double>::quiet_NaN();
     }
 
-    // Only the exact policy needs the full-width MPIR gap workspace.
-    static auto
-    MakeGate(uint32_t bits, mpf_srcptr cx, mpf_srcptr cy)
-    {
-        if constexpr (Adaptive)
-            return SampleEnvelope{};
-        else
-            return RefOrbitPrecisionSchedule{bits, cx, cy};
-    }
-
     // The state error bounds both coordinates. Capture truncation, however,
     // is relative to each independently normalized mantissa. A shared clip
     // can swamp the smaller component of a perfectly certifiable point.
     bool
     CheckProjections(const Pair &point, RefOrbitErrorBound xError, RefOrbitErrorBound yError)
     {
-        if constexpr (Adaptive) {
-            const bool x = m_Gate.Accept(point.X, m_Format, xError, m_Stats);
-            if (x && m_Gate.Accept(point.Y, m_Format, yError, m_Stats))
-                return true;
-            m_Stats.FailureComponent = x ? "imaginary" : "real";
-            return false;
-        } else {
-            if (m_Gate.CertifyCoordinate(point.X, m_Format, xError, m_Stats.MinimumHeadroom) &&
-                m_Gate.CertifyCoordinate(point.Y, m_Format, yError, m_Stats.MinimumHeadroom))
-                return true;
-
-            // Detail is off the fast path. Compare logs only for reporting,
-            // never for certification. A successful retry clears the probe.
-            const auto failure = m_Gate.DescribeProjection(point.X, point.Y, m_Format, xError, yError);
-            m_Stats.FailureComponent = failure.Component;
-            m_Stats.FailureBoundary = failure.Boundary;
-            m_Stats.FailureErrorLog2 = failure.ComparisonErrorBoundLog2;
-            m_Stats.FailureGapLog2 = failure.GapLowerBoundLog2;
-            return false;
-        }
+        const bool x = m_Gate.Accept(point.X, m_Format, xError, m_Stats);
+        if (x && m_Gate.Accept(point.Y, m_Format, yError, m_Stats))
+            return true;
+        m_Stats.FailureComponent = x ? "imaginary" : "real";
+        return false;
     }
 
-    // Comparing Z1 with c is a seed diagnostic. During adaptive promotion
-    // compare the published words only, since these also control stopping.
-    struct ProjectionWords {
-        OrbitStorage::Blocks::Sample Control, Published;
-        bool operator==(const ProjectionWords &) const = default;
-    };
-
-    ProjectionWords
+    OrbitStorage::Blocks::Sample
     Words(mpf_srcptr x, mpf_srcptr y) const
     {
-        const auto project = [x, y]<class T>() -> ProjectionWords {
-            const auto a = ProjectOrbitSample<T>(x);
-            const auto b = ProjectOrbitSample<T>(y);
-            const auto word = OrbitStorage::Blocks::Sample::Capture(a.Published, b.Published);
-            if constexpr (Adaptive)
-                return {word, word};
-            else
-                return {OrbitStorage::Blocks::Sample::Capture(a.Control, b.Control), word};
+        const auto project = [x, y]<class T>() {
+            return OrbitStorage::Blocks::Sample::Capture(ProjectOrbitSample<T>(x).Published,
+                                                         ProjectOrbitSample<T>(y).Published);
         };
         switch (m_Format) {
             case RefOrbitSampleFormat::Hdr32:
@@ -280,7 +248,7 @@ private:
     Consider(uint64_t index, RefOrbitErrorBound z)
     {
         if (!m_NoMoreFits)
-            m_Pending = m_Hints.Candidate<Adaptive>(index, m_Limit - index, z, !m_Probe);
+            m_Pending = m_Hints.Candidate(index, m_Limit - index, z, !m_Probe);
         m_Hints.Observe(z);
     }
 
@@ -292,19 +260,15 @@ private:
         const auto norm = point.Norm();
         const auto z = Sum(norm, radius);
         std::optional<size_t> source;
-        if constexpr (Adaptive) {
-            if (m_Probe)
-                source = m_Probe->Append(Words(point.X, point.Y).Published, z, m_Stats);
-            else if (!m_NoMoreFits)
-                m_History.Append(point, radius, norm);
-        } else {
+        if (m_Probe)
+            source = m_Probe->Append(Words(point.X, point.Y), z, m_Stats);
+        else if (!m_NoMoreFits)
             m_History.Append(point, radius, norm);
-        }
         Consider(index, z);
         return source;
     }
 
-    Reference::Sample
+    Sample
     EmitJump(uint64_t index)
     {
         if (++m_JumpOffset < m_JumpLength) {
@@ -315,12 +279,12 @@ private:
             m_Hints.Observe(z);
             ++m_Stats.Repeated;
             ++m_Stats.InterpolationRows;
-            return {Reference::Source::Repeat, offset, nullptr, nullptr};
+            return {Source::Repeat, offset, nullptr, nullptr};
         }
         const auto &point = m_Sparse->Endpoint();
         const auto error = m_Sparse->EndpointError();
         const auto z = Sum(point.Norm(), error);
-        m_Probe->AppendJump(Words(point.X, point.Y).Published, z, m_Stats);
+        m_Probe->AppendJump(Words(point.X, point.Y), z, m_Stats);
         m_Hints.Observe(z);
         ++m_Stats.Endpoints;
         ++m_Stats.InterpolationBlocks;
@@ -328,48 +292,43 @@ private:
         m_JumpLength = 0;
         m_Sparse->Record(index, point, error, std::nullopt);
         m_ResumeJump = m_MaybeJump = true;
-        return {Reference::Source::Endpoint, 0, point.X, point.Y};
+        return {Source::Endpoint, 0, point.X, point.Y};
     }
 
     void
     CaptureAnchor(uint64_t index, RefOrbitErrorBound z)
     {
-        if constexpr (Adaptive) {
-            if (!m_Sparse || index < SparseReturns::MinimumLength ||
-                !RefOrbitErrorBound::Less(z, RefOrbitErrorBound::PowerOfTwo(-MinimumDepth)))
-                return;
-            auto &point = m_Sparse->Anchor();
-            RefOrbitErrorBound radius;
-            if (m_Trajectory.ReadAnchor(index, point, radius)) {
-                m_Sparse->Record(
-                    index, point, radius, m_NoMoreFits ? std::nullopt : m_Hints.RecordScale(z));
-                m_MaybeJump = true;
-            }
+        if (!m_Sparse || index < SparseReturns::MinimumLength ||
+            !RefOrbitErrorBound::Less(z, RefOrbitErrorBound::PowerOfTwo(-MinimumDepth)))
+            return;
+        auto &point = m_Sparse->Anchor();
+        RefOrbitErrorBound radius;
+        if (m_Trajectory.ReadAnchor(index, point, radius)) {
+            m_Sparse->Record(index, point, radius, m_NoMoreFits ? std::nullopt : m_Hints.RecordScale(z));
+            m_MaybeJump = true;
         }
     }
 
-    Reference::Sample
+    Sample
     Ordinary(uint64_t index)
     {
         if (!m_Trajectory.Prepare(
                 index, m_Hints.NextBits(index - 1), m_Probe ? &*m_Probe : nullptr, m_H))
             return Reject(index, "recurrence stage unavailable");
 
-        if constexpr (Adaptive) {
-            if (m_Probe && m_Probe->Active()) {
-                const auto expected = m_Probe->Expected();
-                RefOrbitErrorBound z;
-                if (m_Trajectory.Match(index, m_Format, expected, z)) {
-                    CaptureAnchor(index, z);
-                    m_Trajectory.Accept(index, z, m_Hints);
-                    ++m_Stats.Direct;
-                    ++m_Stats.PrefixFast;
-                    // 5/8 ULP leaves more than half a bit of headroom.
-                    m_Stats.MinimumHeadroom = std::min(m_Stats.MinimumHeadroom, 0.5);
-                    const auto source = m_Probe->Append(expected, z, m_Stats);
-                    Consider(index, z);
-                    return {Reference::Source::Repeat, *source, nullptr, nullptr};
-                }
+        if (m_Probe && m_Probe->Active()) {
+            const auto expected = m_Probe->Expected();
+            RefOrbitErrorBound z;
+            if (m_Trajectory.Match(index, m_Format, expected, z)) {
+                CaptureAnchor(index, z);
+                m_Trajectory.Accept(index, z, m_Hints);
+                ++m_Stats.Direct;
+                ++m_Stats.PrefixFast;
+                // 5/8 ULP leaves more than half a bit of headroom.
+                m_Stats.MinimumHeadroom = std::min(m_Stats.MinimumHeadroom, 0.5);
+                const auto source = m_Probe->Append(expected, z, m_Stats);
+                Consider(index, z);
+                return {Source::Repeat, *source, nullptr, nullptr};
             }
         }
 
@@ -379,11 +338,9 @@ private:
                 return Reject(index, "invalid recurrence capture");
             const auto z = Sum(m_H.Norm(), radius);
             if (Inside(z) && CheckProjections(m_H, xError, yError)) {
-                if constexpr (Adaptive) {
-                    if (m_Sparse && !m_NoMoreFits)
-                        m_Sparse->CheckMargin(index, m_H, xError, yError, Words(m_H.X, m_H.Y).Published);
-                    CaptureAnchor(index, z);
-                }
+                if (m_Sparse && !m_NoMoreFits)
+                    m_Sparse->CheckMargin(index, m_H, xError, yError, Words(m_H.X, m_H.Y));
+                CaptureAnchor(index, z);
                 m_Trajectory.Accept(index, z, m_Hints);
                 break;
             }
@@ -400,13 +357,13 @@ private:
         }
         ++m_Stats.Direct;
         if (const auto source = Record(index, m_H, radius))
-            return {Reference::Source::Repeat, *source, nullptr, nullptr};
-        return {Reference::Source::Record, static_cast<size_t>(index - 1), m_H.X, m_H.Y};
+            return {Source::Repeat, *source, nullptr, nullptr};
+        return {Source::Direct, 0, m_H.X, m_H.Y};
     }
 
     // Before a useful return the bounded path needs only a renderer word
     // and guards. A map needs wider *state* samples. Materialize its first
-    // training prefix once on the original GPU grid, without publishing a
+    // training prefix once on the original full-width grid, without publishing a
     // second time or changing a stopping decision. A mismatch disqualifies
     // the fit. A verified prefix needs no remaining probe storage.
     bool
@@ -417,7 +374,7 @@ private:
         m_Trajectory.Drain();
         const auto p = m_Probe->Size();
         RefOrbitReturnMapStats scanStats;
-        Trajectory<true> scan(m_Cx, m_Cy, p, m_Full, m_Cap, m_Cap, m_Gpu, scanStats);
+        Trajectory scan(m_Cx, m_Cy, p, m_Full, m_Cap, m_Cap, m_Decision, m_Workers, scanStats);
         const PrecisionHints full(m_Full);
         const auto fill = [&] {
             for (size_t j = 0; j < p; ++j) {
@@ -427,7 +384,7 @@ private:
                 if (!scan.Read(j + 1, m_H, x, y, radius))
                     return false;
                 const auto z = Sum(m_H.Norm(), radius);
-                if (!Inside(z) || Words(m_H.X, m_H.Y).Published != m_Probe->Get(j))
+                if (!Inside(z) || Words(m_H.X, m_H.Y) != m_Probe->Get(j))
                     return false;
                 m_History.Append(m_H, radius, m_H.Norm());
                 scan.Accept(j + 1, z, full);
@@ -459,18 +416,17 @@ private:
     bool
     Train(const FitPlan &plan)
     {
-        if constexpr (Adaptive) {
-            if (!PrepareHistory()) {
-                m_Stats.Reason = "training prefix unavailable or changed words";
-                return false;
-            }
+        if (!PrepareHistory()) {
+            m_Stats.Reason = "training prefix unavailable or changed words";
+            return false;
         }
         const auto start = m_History.Size();
         const auto p = plan.Length;
         auto map = std::make_unique<ReturnPolynomial>(plan, m_Noise);
         const auto saved = m_Stats;
         std::unique_ptr<LinearSeries> series;
-        if (plan.Terms > 1 && p >= BatchSize && plan.Bits.front() >= FitCeiling / 4) {
+        if (m_Decision.Backend != RefOrbitBackend::AdaptiveCpuST && plan.Terms > 1 && p >= BatchSize &&
+            plan.Bits.front() >= FitCeiling / 4) {
             series = std::make_unique<LinearSeries>(
                 m_History, p, plan.Bits.front() + GMP_NUMB_BITS, WorkBits());
             m_Stats.Parallel = true;
@@ -528,8 +484,8 @@ private:
         // final details structure only has room for the last fit. Avoid
         // logging the much more frequent individual recurrence steps.
         auto log = Log::LogLine(__FILE__, __LINE__);
-        log << (Adaptive ? "Adaptive" : "Certified") << " return map level=" << m_Stats.Levels
-            << " block=" << p << " start=" << start << " log2_domain=" << plan.Domain.BinaryExponent()
+        log << "Adaptive return map level=" << m_Stats.Levels << " block=" << p << " start=" << start
+            << " log2_domain=" << plan.Domain.BinaryExponent()
             << " coefficient_bits=" << plan.Bits.front();
         for (size_t k = 1; k < plan.Terms; ++k)
             log << "," << plan.Bits[k];
@@ -558,7 +514,7 @@ private:
         return true;
     }
 
-    Reference::Sample
+    Sample
     EmitBlock()
     {
         if (++m_Offset == m_Stats.Block) {
@@ -568,11 +524,11 @@ private:
             const auto norm = m_Return.Norm();
             m_History.Append(m_Return, m_ReturnError, norm);
             m_Hints.Observe(Sum(norm, m_ReturnError));
-            return {Reference::Source::Endpoint, 0, m_Return.X, m_Return.Y};
+            return {Source::Endpoint, 0, m_Return.X, m_Return.Y};
         }
         ++m_Stats.Repeated;
         m_Hints.Observe(m_History.Repeat(m_Offset - 1));
-        return {Reference::Source::Repeat, m_Offset - 1, nullptr, nullptr};
+        return {Source::Repeat, m_Offset - 1, nullptr, nullptr};
     }
 
     void
@@ -647,7 +603,7 @@ private:
             ClearProbe();
         if (!m_Cancelled) {
             Log::LogLine(__FILE__, __LINE__)
-                << "Hybrid degree-eight retry index=" << index << " p=" << m_Stats.Block
+                << "Adaptive degree-eight retry index=" << index << " p=" << m_Stats.Block
                 << " endpoints=" << m_LevelEndpoints << " prior_tail=" << m_LevelTail
                 << " certified=" << certified;
         }
@@ -707,12 +663,13 @@ private:
     mpf_srcptr m_Cx, m_Cy;
     uint32_t m_Full, m_Cap;
     RefOrbitErrorBound m_Noise;
-    std::conditional_t<Adaptive, SampleEnvelope, RefOrbitPrecisionSchedule> m_Gate;
+    SampleEnvelope m_Gate;
     PrecisionHints m_Hints;
     RefOrbitReturnMapStats m_Stats;
-    RefOrbitGpuPlan m_Gpu;
+    RefOrbitDecision m_Decision;
+    Platform::TaskWorkers *m_Workers;
     bool m_NoMoreFits{};
-    Trajectory<Adaptive> m_Trajectory;
+    Trajectory m_Trajectory;
     std::optional<ProjectionPrefix> m_Probe;
     std::optional<SparseReturns> m_Sparse;
     size_t m_JumpLength{}, m_JumpOffset{};
@@ -730,33 +687,28 @@ private:
     bool m_Cancelled{}, m_RetriedTail{};
 };
 
-template <Accuracy Policy>
-HybridEngine<Policy>::HybridEngine(mpf_srcptr cx,
-                                   mpf_srcptr cy,
-                                   uint64_t limit,
-                                   RefOrbitSampleFormat format,
-                                   const RefOrbitGpuPlan &gpu)
-    : m_State(std::make_unique<State>(cx, cy, limit, format, gpu))
+AdaptiveReference::AdaptiveReference(mpf_srcptr cx,
+                                     mpf_srcptr cy,
+                                     uint64_t limit,
+                                     RefOrbitSampleFormat format,
+                                     const RefOrbitDecision &decision,
+                                     Platform::TaskWorkers *workers)
+    : m_State(std::make_unique<State>(cx, cy, limit, format, decision, workers))
 {
 }
 
-template <Accuracy Policy> HybridEngine<Policy>::~HybridEngine() = default;
+AdaptiveReference::~AdaptiveReference() = default;
 
-template <Accuracy Policy>
-Reference::Sample
-HybridEngine<Policy>::Next(uint64_t index)
+AdaptiveReference::Sample
+AdaptiveReference::Next(uint64_t index)
 {
     return m_State->Next(index);
 }
 
-template <Accuracy Policy>
 RefOrbitReturnMapStats
-HybridEngine<Policy>::Finish() const
+AdaptiveReference::Finish() const
 {
     return m_State->Finish();
 }
-
-template class HybridEngine<Accuracy::Exact>;
-template class HybridEngine<Accuracy::Bounded>;
 
 } // namespace FractalShark::ReturnMap

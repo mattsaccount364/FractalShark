@@ -45,6 +45,7 @@ import FractalSharkProofs.ReferenceOrbit.NewtonHybridJumpChecks
 import FractalSharkProofs.ReferenceOrbit.NewtonHybridCentersChecks
 import FractalSharkProofs.ReferenceOrbit.NewtonHybridStoredChecks
 import FractalSharkProofs.ReferenceOrbit.NewtonAdaptiveChecks
+import FractalSharkProofs.ReferenceOrbit.AdaptiveEnginesChecks
 import FractalSharkProofs.ReferenceOrbit.ReturnMapWorkChecks
 import FractalSharkProofs.ReferenceOrbit.ResetChecks
 import FractalSharkProofs.ReferenceOrbit.MT9.Checks

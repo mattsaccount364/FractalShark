@@ -1,8 +1,7 @@
 #pragma once
 
 #include "AbortMonitor.h"
-#include "CertifiedReturnMap.h"
-#include "HybridReturnMap.h"
+#include "AdaptiveReturnMap.h"
 #include "RefOrbitPublication.h"
 #include "ReturnMapStorage.h"
 
@@ -12,12 +11,12 @@
 
 namespace FractalShark::ReturnMap {
 
-// A record owns both projections. The control word drives periodicity and
-// bailout, while only the published word enters storage. Neither a waypoint
-// stream nor a lossless stream can serve as the control template.
+// Adaptive uses the same checked, rounded pair for stopping and publication.
+// Keep a single typed pair for absolute repeat offsets. It is independent
+// of the storage builder, which may discard samples or compress lossily.
 template <class T> struct Projection {
-    RefOrbitSample<T> X;
-    RefOrbitSample<T> Y;
+    T X;
+    T Y;
 };
 
 template <class T>
@@ -27,13 +26,11 @@ constexpr RefOrbitSampleFormat Format =
     : std::is_same_v<T, HDRFloat<double>> ? RefOrbitSampleFormat::Hdr64
                                           : RefOrbitSampleFormat::Hdr32;
 
-// This driver deliberately owns its own copy of ST's stopping rules. The two
-// engines are different instantiations. Ordinary ST never enters this loop.
-// An empty result means cancellation. A nonzero failure index requests a
-// fresh producer, before any part of this attempt becomes a cache entry.
-template <bool Benchmark, class Engine, class Results, class Builder, class Observer>
+// Ordinary ST never enters this loop. A failed attempt cannot publish a
+// partially filled orbit into the cache.
+template <bool Benchmark, class Results, class Builder, class Observer>
 std::optional<RefOrbitReturnMapStats>
-Generate(Engine &engine,
+Generate(AdaptiveReference &engine,
          Results &results,
          Builder &builder,
          const typename Results::Type &cx,
@@ -43,7 +40,6 @@ Generate(Engine &engine,
 {
     using T = typename Results::Type;
     ScratchRows<Projection<T>> projected;
-    constexpr bool hybrid = !std::is_same_v<Engine, Reference>;
 
     const T one{1.0}, two{2.0}, bailout{256.0};
     T dx{1}, dy{0};
@@ -52,39 +48,22 @@ Generate(Engine &engine,
             AbortMonitor::GetStopCalculatingGlobal())
             return std::nullopt;
         const auto sample = engine.Next(i + 1);
-        if (sample.From == Reference::Source::Cancelled)
+        if (sample.From == AdaptiveReference::Source::Cancelled)
             return std::nullopt;
-        if (sample.From == Reference::Source::Restart)
+        if (sample.From == AdaptiveReference::Source::Restart)
             return engine.Finish();
 
-        Projection<T> pair;
-        if (sample.From == Reference::Source::Repeat) {
-            pair = projected.Get(sample.Offset);
-        } else {
-            pair = {ProjectOrbitSample<T>(sample.X), ProjectOrbitSample<T>(sample.Y)};
-            if constexpr (std::is_same_v<Engine, AdaptiveReference>) {
-                // The bounded policy uses its checked rounded sample for
-                // both stopping and storage. ST keeps its truncated control.
-                pair.X.Control = pair.X.Published;
-                pair.Y.Control = pair.Y.Published;
-            }
-        }
-        if constexpr (hybrid) {
-            // A larger return can include interior repeats and endpoints
-            // from any earlier level. Offsets are absolute in this stream.
-            projected.Append(pair);
-        } else if (sample.From == Reference::Source::Record) {
-            if (!sample.Offset)
-                projected.Clear();
-            projected.Append(pair);
-        }
-
-        builder.Append(pair.X.Published, pair.Y.Published);
+        const auto pair = sample.From == AdaptiveReference::Source::Repeat
+                              ? projected.Get(sample.Offset)
+                              : Projection<T>{ProjectOrbitSample<T>(sample.X).Published,
+                                              ProjectOrbitSample<T>(sample.Y).Published};
+        projected.Append(pair);
+        builder.Append(pair.X, pair.Y);
         observe(i + 1);
-        T x = pair.X.Control, y = pair.Y.Control;
+        T x = pair.X, y = pair.Y;
 
-        // Match the ST derivative update, reduction order, strict inequality
-        // and count including z0. Benchmark probes skip the same update.
+        // Apply the usual derivative, period and bailout rules to the same
+        // rounded samples the caller has just committed to the builder.
         HdrReduce(dx);
         HdrReduce(dy);
         HdrReduce(x);

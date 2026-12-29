@@ -42,7 +42,6 @@ target_sources(FractalSharkLib PRIVATE
     CpuRenderTrace.h
     MenuState.cpp
     OpenGLContext.cpp
-    NewtonCertificate.cpp
     NewtonAdaptive.cpp
     NewtonAdaptiveCheckpoint.cpp
     NewtonAdaptiveMaps.cpp
@@ -82,8 +81,7 @@ target_sources(FractalSharkLib PRIVATE
     RefOrbitCalc.cpp
     RefOrbitKaratsuba.cpp
     RefOrbitPrecision.cpp
-    CertifiedReturnMap.cpp
-    HybridReturnMap.cpp
+    AdaptiveReturnMap.cpp
     HybridInterpolation.cpp
     HybridInterpolation.h
     RefOrbitPublication.h
@@ -91,8 +89,8 @@ target_sources(FractalSharkLib PRIVATE
     HybridTrajectory.h
     HybridPolynomial.h
     HybridCapture.h
-    HybridArithmetic.h
-    HybridReturnMap.h
+    ReturnMapArithmetic.h
+    AdaptiveReturnMap.h
     ReturnMapStorage.h
     RenderAlgorithm.cpp
     RenderThreadPool.cpp
@@ -126,7 +124,7 @@ target_link_libraries(FractalSharkLib PUBLIC OpenGL::GL OpenGL::GLU)
 
 # Outward error bounds require binary64 operation ordering without fast-math rewrites.
 if(MSVC)
-    set_source_files_properties(RefOrbitPrecision.cpp CertifiedReturnMap.cpp HybridReturnMap.cpp HybridInterpolation.cpp PROPERTIES COMPILE_OPTIONS "/fp:strict")
+    set_source_files_properties(RefOrbitPrecision.cpp AdaptiveReturnMap.cpp HybridInterpolation.cpp PROPERTIES COMPILE_OPTIONS "/fp:strict")
 else()
-    set_source_files_properties(RefOrbitPrecision.cpp CertifiedReturnMap.cpp HybridReturnMap.cpp HybridInterpolation.cpp PROPERTIES COMPILE_OPTIONS "-fno-fast-math;-ffp-contract=off")
+    set_source_files_properties(RefOrbitPrecision.cpp AdaptiveReturnMap.cpp HybridInterpolation.cpp PROPERTIES COMPILE_OPTIONS "-fno-fast-math;-ffp-contract=off")
 endif()

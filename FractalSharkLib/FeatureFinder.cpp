@@ -2501,16 +2501,20 @@ FeatureFinder<IterType, T, PExtras>::RefinePeriodicPoint_HighPrecision(
 
     // Adaptive owns Phase B, including its checkpoint and publication
     // check. A previous ordinary result has no adaptive validation scan.
-    if (backend == NRInnerLoopBackend::AdaptiveReturnMap) {
+    if (Newton::IsAdaptive(backend)) {
         if (AbortMonitor::GetStopCalculatingGlobal() ||
             cand->period > std::numeric_limits<IterType>::max())
             return false;
-        if (feature.IsAdaptive())
+        if (feature.IsAdaptive() && feature.GetAdaptiveStats()->Choice == backend) {
+            Log::LogLine(__FILE__, __LINE__)
+                << "Reusing " << Newton::BackendName(backend) << " validated Newton result.";
             return true;
+        }
         Newton::AdaptiveStats stats{};
         if (!Newton::RefineAdaptive(m_NewtonWorkers ? *m_NewtonWorkers : m_StandaloneWorkers,
                                     feature,
                                     *cand,
+                                    backend,
                                     gpuAvailable,
                                     checkpointSavePolicy,
                                     stats))
@@ -2518,7 +2522,7 @@ FeatureFinder<IterType, T, PExtras>::RefinePeriodicPoint_HighPrecision(
         feature.SetAdaptive(stats);
         return true;
     }
-    if (feature.IsRefined())
+    if (feature.IsRefined() && !feature.IsAdaptive())
         return true;
 
     HighPrecision cXHp = cand->cX_hp;
@@ -2554,6 +2558,9 @@ FeatureFinder<IterType, T, PExtras>::RefinePeriodicPoint_HighPrecision(
         return false;
     }
 
+    Log::LogLine(__FILE__, __LINE__)
+        << "Newton refinement " << (automatic ? "Auto selected " : "") << Newton::BackendName(backend)
+        << ", " << cand->mpfPrecBits << " target bits.";
     const NRPolishResult polish = RefinePeriodicPoint_WithMPF(cXHp,
                                                               cYHp,
                                                               period,

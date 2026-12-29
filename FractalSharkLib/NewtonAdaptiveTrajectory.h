@@ -5,6 +5,23 @@
 
 namespace FractalShark::Newton {
 
+// Apply the adaptive CPU crossover after choosing the ordinary engine.
+// The available span ends at the next forced stop in a guarded pass.
+NRInnerLoopBackend SelectAdaptiveTeam(NRInnerLoopBackend selected,
+                                      uint64_t steps,
+                                      uint32_t bits,
+                                      size_t logicalProcessors);
+
+// Re-evaluate Auto at each width. The guarded scan uses the whole
+// period for the ordinary crossover and only the span to the next divisor
+// for the adaptive product team. A manual choice bypasses both decisions.
+NRInnerLoopBackend SelectAdaptiveBackend(NRInnerLoopBackend choice,
+                                         uint64_t period,
+                                         uint64_t steps,
+                                         uint32_t bits,
+                                         bool gpuAvailable,
+                                         size_t logicalProcessors);
+
 // A suffix restore rolls back only logical credit. The hardware totals
 // include every step actually performed, including the abandoned work.
 struct BlockCredit {

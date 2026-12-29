@@ -45,8 +45,9 @@ enum class AdaptivePass : uint64_t {
 };
 
 struct AdaptiveState {
-    explicit AdaptiveState(uint32_t bits)
-        : Full(ReturnMap::WholeLimbs(bits + AdaptiveGuardBits)), Width(Full), Point(Full), Safe(Full)
+    AdaptiveState(uint32_t bits, NRInnerLoopBackend choice)
+        : Choice(choice), Full(ReturnMap::WholeLimbs(bits + AdaptiveGuardBits)), Width(Full),
+          Point(Full), Safe(Full)
     {
         Data.coord_prec = bits;
         for (auto *v : {&Data.c_re,
@@ -59,6 +60,7 @@ struct AdaptiveState {
     }
 
     NRCheckpointData Data{};
+    const NRInnerLoopBackend Choice;
     const uint32_t Full;
     uint32_t Width;
     uint32_t Goal{};
@@ -102,7 +104,7 @@ struct AdaptiveState {
     }
 };
 
-std::unique_ptr<AdaptiveState> LoadAdaptiveState();
+std::unique_ptr<AdaptiveState> LoadAdaptiveState(NRInnerLoopBackend choice);
 void WriteAdaptiveState(const AdaptiveState &state, NRCheckpointSavePolicy policy);
 
 } // namespace FractalShark::Newton

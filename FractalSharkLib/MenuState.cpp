@@ -137,9 +137,9 @@ MenuState::IsEnabled(Rule rule) const noexcept
 
         case Rule::EnableIfNRCheckpointExists: {
             std::error_code error;
-            const auto path = m_Fractal.GetNRInnerLoopBackend() == NRInnerLoopBackend::AdaptiveReturnMap
-                                  ? Newton::AdaptiveCheckpointName
-                                  : "nr_checkpoint.txt";
+            const auto choice = m_Fractal.GetNRInnerLoopBackend();
+            const auto path =
+                Newton::IsAdaptive(choice) ? Newton::AdaptiveCheckpointFor(choice) : "nr_checkpoint.txt";
             return std::filesystem::exists(path, error);
         }
 
@@ -323,24 +323,10 @@ MenuState::GetRadioSelection(RadioGroup group) const
                                                                    : IDM_64BIT_ITERATIONS;
 
         case RG::NRInnerLoopBackend:
-            switch (m_Fractal.GetNRInnerLoopBackend()) {
-                case NRInnerLoopBackend::Auto:
-                    return IDM_NR_INNERLOOP_AUTO;
-                case NRInnerLoopBackend::GpuDirect:
-                    return IDM_NR_INNERLOOP_GPU_DIRECT;
-                case NRInnerLoopBackend::GpuNtt:
-                    return IDM_NR_INNERLOOP_GPU_NTT;
-                case NRInnerLoopBackend::GPU:
-                    return IDM_NR_INNERLOOP_GPU;
-                case NRInnerLoopBackend::CpuMT:
-                    return IDM_NR_INNERLOOP_CPU;
-                case NRInnerLoopBackend::CpuST:
-                    return IDM_NR_INNERLOOP_CPUST;
-                case NRInnerLoopBackend::AdaptiveReturnMap:
-                    return IDM_NR_INNERLOOP_ADAPTIVE_RETURN_MAP;
-                default:
-                    return IDM_NR_INNERLOOP_AUTO;
-            }
+            for (const auto &entry : NewtonChoices)
+                if (entry.Backend == m_Fractal.GetNRInnerLoopBackend())
+                    return IdmFromCommand(entry.Command);
+            return 0;
 
         case RG::None:
         default:

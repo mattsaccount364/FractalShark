@@ -63,6 +63,26 @@ example : 583752 + 514260 = 2 * 549006 ∧ 60 * 8571 = 514260 ∧
 example : 1682551 + 1483381 = 7 * 452276 ∧
     33034 * (trainProducts false 3 + trainProducts false 4) +
     16522 * trainProducts false 4 + 4967 * trainProducts false 5 = 2838596 := by decide
+-- A degree-four stream can also supply the first two requests.
+-- Retaining the short degree-five pass gives a conservative comparison.
+example : 33034 * trainProducts false 4 + 4967 * trainProducts false 5 = 1583114 ∧
+    1583114 < 2838596 := by decide
+example : fitsWork 33034 (rowPrice 4 - rowPrice 3) 16522 (rowPrice 4) := by
+  unfold fitsWork
+  decide
+-- The degree-five request can also be deferred. The remaining
+-- triangle supplies two shorter prefixes without another traversal.
+example : 33034 * trainProducts false 4 = 1255292 ∧
+    1255292 < 1583114 ∧
+    1093836 + 216394 + 2*249429 = 4 * 452272 ∧
+    1702393 + 1463539 = 7 * 452276 := by decide
+example : [1,2,3,4,5].map (NewtonAdaptivePrecision.coefficientBits 5184) =
+    [4352,3520,2688,1856,1024] := by decide
+-- A length-138753 upgrade cannot pay for itself even if an entire
+-- 452272-step traversal were still available at seven products per row.
+example : ¬ fitsWork 138752 (rowPrice 5) 452272 7 := by
+  unfold fitsWork
+  decide
 example : 4870 + 49767 + 16267 = 2 * 35452 ∧
     1057 * (trainProducts true 4 + trainProducts true 5) +
     8860 * trainProducts true 4 = 101937 := by decide
@@ -101,9 +121,15 @@ example : Levels 16384 [8861,1058] :=
 #print axioms NewtonAdaptivePolynomial.monomial
 #print axioms NewtonAdaptivePolynomial.truncation
 #print axioms NewtonAdaptivePolynomial.train_eq
+#print axioms NewtonAdaptivePolynomial.stream_state
+#print axioms NewtonAdaptivePolynomial.shared_prefix
+#print axioms NewtonAdaptivePolynomial.same_rows
+#print axioms NewtonAdaptivePolynomial.scatter_hit
+#print axioms NewtonAdaptivePolynomial.parallel_rows
 #print axioms NewtonAdaptivePolynomial.mass_bound
 #print axioms NewtonAdaptivePolynomial.identity
 #print axioms NewtonAdaptivePolynomial.skipped
+#print axioms NewtonAdaptivePolynomial.shared_skipped
 
 #print axioms NewtonAdaptiveTable.difference
 #print axioms NewtonAdaptiveTable.fold
@@ -136,6 +162,7 @@ example : Levels 16384 [8861,1058] :=
 #print axioms NewtonAdaptivePath.half_bound
 #print axioms NewtonAdaptivePath.Interpolated.sound
 #print axioms NewtonAdaptivePath.fresh
+#print axioms NewtonAdaptivePath.Path.sharedJump
 #print axioms NewtonAdaptivePath.Path.sound
 #print axioms NewtonAdaptivePath.Path.account
 #print axioms NewtonAdaptivePath.Path.restart
@@ -151,6 +178,9 @@ example : Levels 16384 [8861,1058] :=
 #print axioms NewtonAdaptivePrecision.sufficient_width
 #print axioms NewtonAdaptivePrecision.continuation
 #print axioms NewtonAdaptivePrecision.rates
+#print axioms NewtonAdaptivePrecision.split_rates
+#print axioms NewtonAdaptivePrecision.coefficient_grid
+#print axioms NewtonAdaptivePrecision.coefficient_price
 #print axioms NewtonAdaptivePrecision.no_curvature
 #print axioms NewtonAdaptivePrecision.degree
 
@@ -164,6 +194,9 @@ example : Levels 16384 [8861,1058] :=
 #print axioms NewtonAdaptivePublication.divisors
 #print axioms NewtonAdaptivePublication.Scan.same
 #print axioms NewtonAdaptivePublication.Scan.coverage
+#print axioms NewtonAdaptivePublication.CpuRow.scheduled_eq
+#print axioms NewtonAdaptivePublication.cpu_resume
+#print axioms NewtonAdaptivePublication.Scan.cpu_serial
 #print axioms NewtonAdaptivePublication.Published.numerical
 #print axioms NewtonAdaptivePublication.Local.path
 #print axioms NewtonAdaptivePublication.small_value
@@ -179,11 +212,21 @@ example : Levels 16384 [8861,1058] :=
 #print axioms NewtonAdaptiveWork.break_even
 #print axioms NewtonAdaptiveWork.archive
 #print axioms NewtonAdaptiveWork.cheaper
+#print axioms NewtonAdaptiveWork.row_prices
+#print axioms NewtonAdaptiveWork.job_prices
+#print axioms NewtonAdaptiveWork.Assigned.gap
+#print axioms NewtonAdaptiveWork.Assigned.peak
+#print axioms NewtonAdaptiveWork.fitsWork_iff
+#print axioms NewtonAdaptiveWork.promotion
+#print axioms NewtonAdaptiveWork.shared_saves
+#print axioms NewtonAdaptiveWork.demand
 #print axioms NewtonAdaptiveWork.Levels.sum
 #print axioms NewtonAdaptiveWork.Levels.total
 #print axioms NewtonAdaptiveWork.sub_cost
 #print axioms NewtonAdaptiveWork.Fits.limit
 #print axioms NewtonAdaptiveWork.Levels.training
+#print axioms NewtonAdaptiveWork.Fits.promoted_limit
+#print axioms NewtonAdaptiveWork.Levels.promoted_training
 
 #print axioms NewtonAdaptiveSolver.top_ok
 #print axioms NewtonAdaptiveSolver.bottom_ok

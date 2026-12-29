@@ -1474,24 +1474,24 @@ TEST(NewtonCertificate_CriticalOrbitAndProperDivisors)
     SetComplex(center.Value, -1, 0);
     SetComplex(other.Value, -1, 0);
     const auto verify = [&](uint64_t period) {
-        return FractalShark::Newton::Verify(center.Value, other.Value, period, precision, nullptr);
+        return NewtonCertificate::Verify(center.Value, other.Value, period, precision, nullptr);
     };
-    ASSERT_TRUE(verify(2) == FractalShark::Newton::Certificate::Verified);
-    ASSERT_TRUE(verify(0) == FractalShark::Newton::Certificate::Inconclusive);
-    ASSERT_TRUE(verify(4) == FractalShark::Newton::Certificate::Inconclusive);
-    ASSERT_TRUE(verify(1) == FractalShark::Newton::Certificate::Inconclusive);
+    ASSERT_TRUE(verify(2) == NewtonCertificate::Certificate::Verified);
+    ASSERT_TRUE(verify(0) == NewtonCertificate::Certificate::Inconclusive);
+    ASSERT_TRUE(verify(4) == NewtonCertificate::Certificate::Inconclusive);
+    ASSERT_TRUE(verify(1) == NewtonCertificate::Certificate::Inconclusive);
     mpf_set_ui(other.Value.im, 1);
     mpf_div_2exp(other.Value.im, other.Value.im, precision + 4);
-    ASSERT_TRUE(verify(2) == FractalShark::Newton::Certificate::Verified);
+    ASSERT_TRUE(verify(2) == NewtonCertificate::Certificate::Verified);
     mpf_mul_2exp(other.Value.im, other.Value.im, 7);
-    ASSERT_TRUE(verify(2) == FractalShark::Newton::Certificate::Inconclusive);
+    ASSERT_TRUE(verify(2) == NewtonCertificate::Certificate::Inconclusive);
     SetComplex(center.Value, 0, 0);
     SetComplex(other.Value, 0, 0);
-    ASSERT_TRUE(verify(1) == FractalShark::Newton::Certificate::Verified);
-    ASSERT_TRUE(verify(2) == FractalShark::Newton::Certificate::Inconclusive);
-    ASSERT_TRUE(FractalShark::Newton::Verify(center.Value, other.Value, 1, precision, [] {
+    ASSERT_TRUE(verify(1) == NewtonCertificate::Certificate::Verified);
+    ASSERT_TRUE(verify(2) == NewtonCertificate::Certificate::Inconclusive);
+    ASSERT_TRUE(NewtonCertificate::Verify(center.Value, other.Value, 1, precision, [] {
                     return true;
-                }) == FractalShark::Newton::Certificate::Cancelled);
+                }) == NewtonCertificate::Certificate::Cancelled);
 }
 
 TEST(NewtonCertificate_EnclosedRoot)
@@ -1503,27 +1503,27 @@ TEST(NewtonCertificate_EnclosedRoot)
     mpf_set_ui(radius.Value.re, 1);
     mpf_div_2exp(radius.Value.re, radius.Value.re, 16);
     const auto check = [&](uint64_t period) {
-        return FractalShark::Newton::VerifyRefinement(center.Value,
-                                                      seed.Value,
-                                                      period,
-                                                      bits,
-                                                      radius.Value.re,
-                                                      FractalShark::Newton::Isolation::SearchRegion,
-                                                      nullptr);
+        return NewtonCertificate::VerifyRefinement(center.Value,
+                                                   seed.Value,
+                                                   period,
+                                                   bits,
+                                                   radius.Value.re,
+                                                   NewtonCertificate::Isolation::SearchRegion,
+                                                   nullptr);
     };
-    ASSERT_TRUE(check(2) == FractalShark::Newton::Certificate::Verified);
-    ASSERT_TRUE(check(4) == FractalShark::Newton::Certificate::Inconclusive);
+    ASSERT_TRUE(check(2) == NewtonCertificate::Certificate::Verified);
+    ASSERT_TRUE(check(4) == NewtonCertificate::Certificate::Inconclusive);
     // The coordinate is on the boundary. Its entire error ball must fit.
     mpf_set_d(seed.Value.im, 0x1p-8);
-    ASSERT_TRUE(check(2) == FractalShark::Newton::Certificate::Inconclusive);
-    ASSERT_TRUE(FractalShark::Newton::VerifyRefinement(center.Value,
-                                                       center.Value,
-                                                       2,
-                                                       bits,
-                                                       radius.Value.re,
-                                                       FractalShark::Newton::Isolation::SearchRegion,
-                                                       [] { return true; }) ==
-                FractalShark::Newton::Certificate::Cancelled);
+    ASSERT_TRUE(check(2) == NewtonCertificate::Certificate::Inconclusive);
+    ASSERT_TRUE(NewtonCertificate::VerifyRefinement(center.Value,
+                                                    center.Value,
+                                                    2,
+                                                    bits,
+                                                    radius.Value.re,
+                                                    NewtonCertificate::Isolation::SearchRegion,
+                                                    [] { return true; }) ==
+                NewtonCertificate::Certificate::Cancelled);
 }
 
 // A squared radius has twice the unit exponent of a coordinate. Low bits
@@ -1539,42 +1539,42 @@ TEST(NewtonCertificate_FractionalSquaredRadius)
     mpf_set_d(radius.Value.re, 0x1p-16);
     mpf_set_ui(radius.Value.im, 1);
     mpf_div_2exp(radius.Value.im, radius.Value.im, 2 * grid + 1);
-    const auto check = [&](FractalShark::Newton::Isolation isolation) {
-        return FractalShark::Newton::VerifyRefinement(
+    const auto check = [&](NewtonCertificate::Isolation isolation) {
+        return NewtonCertificate::VerifyRefinement(
             center.Value, seed.Value, 2, bits, radius.Value.re, isolation, nullptr);
     };
     const auto correct = [&] {
-        return FractalShark::Newton::CorrectAndVerify(
+        return NewtonCertificate::CorrectAndVerify(
             center.Value, seed.Value, 2, bits, radius.Value.re, nullptr);
     };
-    ASSERT_TRUE(check(FractalShark::Newton::Isolation::SearchRegion) ==
-                FractalShark::Newton::Certificate::Verified);
+    ASSERT_TRUE(check(NewtonCertificate::Isolation::SearchRegion) ==
+                NewtonCertificate::Certificate::Verified);
     mpf_add(radius.Value.re, radius.Value.re, radius.Value.im);
     ASSERT_TRUE(mpf_cmp_d(radius.Value.re, 0x1p-16) > 0);
-    ASSERT_TRUE(check(FractalShark::Newton::Isolation::SearchRegion) ==
-                FractalShark::Newton::Certificate::Verified);
-    ASSERT_TRUE(check(FractalShark::Newton::Isolation::RecoveredRoot) ==
-                FractalShark::Newton::Certificate::Verified);
-    ASSERT_TRUE(correct() == FractalShark::Newton::Certificate::Verified);
+    ASSERT_TRUE(check(NewtonCertificate::Isolation::SearchRegion) ==
+                NewtonCertificate::Certificate::Verified);
+    ASSERT_TRUE(check(NewtonCertificate::Isolation::RecoveredRoot) ==
+                NewtonCertificate::Certificate::Verified);
+    ASSERT_TRUE(correct() == NewtonCertificate::Certificate::Verified);
 
     // A center at distance 2^-8 leaves too little room for the accuracy disk.
     // Neither scanner may round the search disk outwards for containment.
     mpf_set_d(seed.Value.im, 0x1p-8);
-    ASSERT_TRUE(check(FractalShark::Newton::Isolation::RecoveredRoot) ==
-                FractalShark::Newton::Certificate::Inconclusive);
-    ASSERT_TRUE(correct() == FractalShark::Newton::Certificate::Inconclusive);
+    ASSERT_TRUE(check(NewtonCertificate::Isolation::RecoveredRoot) ==
+                NewtonCertificate::Certificate::Inconclusive);
+    ASSERT_TRUE(correct() == NewtonCertificate::Certificate::Inconclusive);
     // The fractional part is harmless only for a nonnegative squared
     // radius. A half-grid offset in the seed must still fail exact encoding.
     mpf_set_ui(seed.Value.im, 1);
     mpf_div_2exp(seed.Value.im, seed.Value.im, grid + 1);
-    ASSERT_TRUE(check(FractalShark::Newton::Isolation::RecoveredRoot) ==
-                FractalShark::Newton::Certificate::Inconclusive);
-    ASSERT_TRUE(correct() == FractalShark::Newton::Certificate::Inconclusive);
+    ASSERT_TRUE(check(NewtonCertificate::Isolation::RecoveredRoot) ==
+                NewtonCertificate::Certificate::Inconclusive);
+    ASSERT_TRUE(correct() == NewtonCertificate::Certificate::Inconclusive);
     mpf_set_ui(seed.Value.im, 0);
     mpf_neg(radius.Value.re, radius.Value.im);
-    ASSERT_TRUE(check(FractalShark::Newton::Isolation::SearchRegion) ==
-                FractalShark::Newton::Certificate::Inconclusive);
-    ASSERT_TRUE(correct() == FractalShark::Newton::Certificate::Inconclusive);
+    ASSERT_TRUE(check(NewtonCertificate::Isolation::SearchRegion) ==
+                NewtonCertificate::Certificate::Inconclusive);
+    ASSERT_TRUE(correct() == NewtonCertificate::Certificate::Inconclusive);
 }
 
 TEST(NewtonCertificate_CommonRecoveryDisk)
@@ -1587,30 +1587,30 @@ TEST(NewtonCertificate_CommonRecoveryDisk)
     // The search disk contains both roots of z_2. It cannot prove
     // uniqueness, even though both proposals agree on the period-two root.
     mpf_set_ui(squared.Value.re, 4);
-    ASSERT_TRUE(FractalShark::Newton::VerifyRefinement(point.Value,
-                                                       seed.Value,
-                                                       2,
-                                                       bits,
-                                                       squared.Value.re,
-                                                       FractalShark::Newton::Isolation::SearchRegion,
-                                                       nullptr) ==
-                FractalShark::Newton::Certificate::Inconclusive);
+    ASSERT_TRUE(NewtonCertificate::VerifyRefinement(point.Value,
+                                                    seed.Value,
+                                                    2,
+                                                    bits,
+                                                    squared.Value.re,
+                                                    NewtonCertificate::Isolation::SearchRegion,
+                                                    nullptr) ==
+                NewtonCertificate::Certificate::Inconclusive);
     const auto check = [&](uint64_t period, bool (*cancel)()) {
-        return FractalShark::Newton::VerifyRecoveryPair(
+        return NewtonCertificate::VerifyRecoveryPair(
             point.Value, reference.Value, seed.Value, period, bits, squared.Value.re, cancel);
     };
-    ASSERT_TRUE(check(2, nullptr) == FractalShark::Newton::Certificate::Verified);
-    ASSERT_TRUE(check(4, nullptr) == FractalShark::Newton::Certificate::Inconclusive);
-    ASSERT_TRUE(check(2, [] { return true; }) == FractalShark::Newton::Certificate::Cancelled);
+    ASSERT_TRUE(check(2, nullptr) == NewtonCertificate::Certificate::Verified);
+    ASSERT_TRUE(check(4, nullptr) == NewtonCertificate::Certificate::Inconclusive);
+    ASSERT_TRUE(check(2, [] { return true; }) == NewtonCertificate::Certificate::Cancelled);
     // Proximity alone is insufficient. A point within 2 epsilon of the
     // first must also pass its own residual bound at the requested goal.
     mpf_set_ui(reference.Value.im, 3);
     mpf_div_2exp(reference.Value.im, reference.Value.im, bits + 1);
-    ASSERT_TRUE(check(2, nullptr) == FractalShark::Newton::Certificate::Inconclusive);
+    ASSERT_TRUE(check(2, nullptr) == NewtonCertificate::Certificate::Inconclusive);
     mpf_div_2exp(reference.Value.im, reference.Value.im, 3);
-    ASSERT_TRUE(check(2, nullptr) == FractalShark::Newton::Certificate::Verified);
+    ASSERT_TRUE(check(2, nullptr) == NewtonCertificate::Certificate::Verified);
     SetComplex(seed.Value, 1, 0);
-    ASSERT_TRUE(check(2, nullptr) == FractalShark::Newton::Certificate::Inconclusive);
+    ASSERT_TRUE(check(2, nullptr) == NewtonCertificate::Certificate::Inconclusive);
 }
 
 TEST(NewtonCertificate_CompletedCheckpointRequiresVerification)
@@ -1811,9 +1811,9 @@ TEST(NewtonRefinement_CpuGuardedResume)
         mpf_set(actual.Value.re, feature.GetFoundX().backend());
         mpf_set(actual.Value.im, feature.GetFoundY().backend());
         SetComplex(root.Value, -1, 0);
-        ASSERT_TRUE(FractalShark::Newton::VerifyRecoveryPair(
+        ASSERT_TRUE(NewtonCertificate::VerifyRecoveryPair(
                         root.Value, actual.Value, root.Value, 2, bits, squared.backend(), nullptr) ==
-                    FractalShark::Newton::Certificate::Verified);
+                    NewtonCertificate::Certificate::Verified);
         return state;
     };
     // The remaining parameter error is about 2^-362. One Newton
@@ -1863,34 +1863,34 @@ TEST(NewtonCertificate_CorrectingScan)
     mpf_set_d(point.Value.im, -0x1p-357);
     mpf_complex_set(before.Value, point.Value);
     const auto check = [&](uint64_t period, bool (*cancel)()) {
-        return FractalShark::Newton::CorrectAndVerify(
+        return NewtonCertificate::CorrectAndVerify(
             point.Value, seed.Value, period, bits, squared.Value.re, cancel);
     };
     const auto unchanged = [&] {
         ASSERT_EQ(mpf_cmp(point.Value.re, before.Value.re), 0);
         ASSERT_EQ(mpf_cmp(point.Value.im, before.Value.im), 0);
     };
-    ASSERT_TRUE(check(0, nullptr) == FractalShark::Newton::Certificate::Inconclusive);
-    ASSERT_TRUE(check(4, nullptr) == FractalShark::Newton::Certificate::Inconclusive);
-    ASSERT_TRUE(check(2, [] { return true; }) == FractalShark::Newton::Certificate::Cancelled);
+    ASSERT_TRUE(check(0, nullptr) == NewtonCertificate::Certificate::Inconclusive);
+    ASSERT_TRUE(check(4, nullptr) == NewtonCertificate::Certificate::Inconclusive);
+    ASSERT_TRUE(check(2, [] { return true; }) == NewtonCertificate::Certificate::Cancelled);
     unchanged();
     mpf_set_d(seed.Value.im, 0x1p-8);
-    ASSERT_TRUE(check(2, nullptr) == FractalShark::Newton::Certificate::Inconclusive);
+    ASSERT_TRUE(check(2, nullptr) == NewtonCertificate::Certificate::Inconclusive);
     unchanged();
     mpf_set_ui(seed.Value.im, 0);
-    ASSERT_TRUE(check(2, nullptr) == FractalShark::Newton::Certificate::Verified);
+    ASSERT_TRUE(check(2, nullptr) == NewtonCertificate::Certificate::Verified);
     ASSERT_TRUE(mpf_cmp(point.Value.im, before.Value.im) != 0);
-    ASSERT_TRUE(FractalShark::Newton::Verify(point.Value, seed.Value, 2, bits, nullptr) ==
-                FractalShark::Newton::Certificate::Verified);
+    ASSERT_TRUE(NewtonCertificate::Verify(point.Value, seed.Value, 2, bits, nullptr) ==
+                NewtonCertificate::Certificate::Verified);
     // A center outside the small disk must fall back even if it is
     // in the original search region.
     ScopedMpfComplex tiny{64}, tinySeed{64};
     SetComplex(tiny.Value, -1, 0);
     SetComplex(tinySeed.Value, -1, 0);
     mpf_set_d(tiny.Value.im, 0x1p-32);
-    ASSERT_TRUE(FractalShark::Newton::CorrectAndVerify(
+    ASSERT_TRUE(NewtonCertificate::CorrectAndVerify(
                     tiny.Value, tinySeed.Value, 2, bits, squared.Value.re, nullptr) ==
-                FractalShark::Newton::Certificate::Inconclusive);
+                NewtonCertificate::Certificate::Inconclusive);
     ASSERT_EQ(mpf_cmp_d(tiny.Value.im, 0x1p-32), 0);
 }
 
@@ -1901,7 +1901,7 @@ TEST(NewtonCertificate_CorrectingScan)
 TEST(NewtonCertificate_ComplexConjugates)
 {
     constexpr mp_bitcnt_t goal = 512;
-    constexpr mp_bitcnt_t displacement = goal / 2 + FractalShark::Newton::CorrectionGuard + 32;
+    constexpr mp_bitcnt_t displacement = goal / 2 + NewtonCertificate::CorrectionGuard + 32;
     constexpr uint64_t period = 3;
     constexpr char real[] =
         "-0.1225611668766536199752455518207356540526966911136034280053580146769596724359594546308864"
@@ -1923,30 +1923,30 @@ TEST(NewtonCertificate_ComplexConjugates)
         mpf_add(point.Value.im, point.Value.im, scale.Value.im);
 
         const auto check = [&](uint64_t requested) {
-            return FractalShark::Newton::VerifyRefinement(point.Value,
-                                                          seed.Value,
-                                                          requested,
-                                                          goal,
-                                                          scale.Value.re,
-                                                          FractalShark::Newton::Isolation::SearchRegion,
-                                                          nullptr);
+            return NewtonCertificate::VerifyRefinement(point.Value,
+                                                       seed.Value,
+                                                       requested,
+                                                       goal,
+                                                       scale.Value.re,
+                                                       NewtonCertificate::Isolation::SearchRegion,
+                                                       nullptr);
         };
-        ASSERT_TRUE(check(period) == FractalShark::Newton::Certificate::Inconclusive);
-        ASSERT_TRUE(FractalShark::Newton::CorrectAndVerify(
+        ASSERT_TRUE(check(period) == NewtonCertificate::Certificate::Inconclusive);
+        ASSERT_TRUE(NewtonCertificate::CorrectAndVerify(
                         point.Value, seed.Value, period, goal, scale.Value.re, nullptr) ==
-                    FractalShark::Newton::Certificate::Verified);
-        ASSERT_TRUE(check(period) == FractalShark::Newton::Certificate::Verified);
-        ASSERT_TRUE(check(2 * period) == FractalShark::Newton::Certificate::Inconclusive);
-        ASSERT_TRUE(FractalShark::Newton::Verify(point.Value, seed.Value, period, goal, nullptr) ==
-                    FractalShark::Newton::Certificate::Verified);
+                    NewtonCertificate::Certificate::Verified);
+        ASSERT_TRUE(check(period) == NewtonCertificate::Certificate::Verified);
+        ASSERT_TRUE(check(2 * period) == NewtonCertificate::Certificate::Inconclusive);
+        ASSERT_TRUE(NewtonCertificate::Verify(point.Value, seed.Value, period, goal, nullptr) ==
+                    NewtonCertificate::Certificate::Verified);
         mpf_neg(seed.Value.im, seed.Value.im);
-        ASSERT_TRUE(check(period) == FractalShark::Newton::Certificate::Inconclusive);
+        ASSERT_TRUE(check(period) == NewtonCertificate::Certificate::Inconclusive);
         // Both conjugates solve the same period inside this wider
         // search. They cannot both belong to the same local root disk.
         mpf_set_ui(scale.Value.re, 4);
-        ASSERT_TRUE(FractalShark::Newton::VerifyRecoveryPair(
+        ASSERT_TRUE(NewtonCertificate::VerifyRecoveryPair(
                         point.Value, seed.Value, point.Value, period, goal, scale.Value.re, nullptr) ==
-                    FractalShark::Newton::Certificate::Inconclusive);
+                    NewtonCertificate::Certificate::Inconclusive);
     }
 }
 
@@ -2463,15 +2463,15 @@ ReplayNewtonEndpoint(const std::filesystem::path &path,
     ASSERT_TRUE(mpf_sgn(radius.backend()) > 0);
     const HighPrecision squared = radius * radius;
     const auto correct = [&](mpf_complex &point, bool (*cancel)()) {
-        return FractalShark::Newton::CorrectAndVerify(
+        return NewtonCertificate::CorrectAndVerify(
             point, seed.Value, period, goal, squared.backend(), cancel);
     };
-    const auto verify = [&](const mpf_complex &point, FractalShark::Newton::Isolation isolation) {
-        return FractalShark::Newton::VerifyRefinement(
+    const auto verify = [&](const mpf_complex &point, NewtonCertificate::Isolation isolation) {
+        return NewtonCertificate::VerifyRefinement(
             point, seed.Value, period, goal, squared.backend(), isolation, nullptr);
     };
     if (goal > source) {
-        ASSERT_TRUE(correct(proposal.Value, nullptr) == FractalShark::Newton::Certificate::Verified);
+        ASSERT_TRUE(correct(proposal.Value, nullptr) == NewtonCertificate::Certificate::Verified);
         mpf_set(comparison.Value.re, proposal.Value.re);
         mpf_set(comparison.Value.im, proposal.Value.im);
     }
@@ -2487,12 +2487,12 @@ ReplayNewtonEndpoint(const std::filesystem::path &path,
     // must both leave the caller's point untouched.
     restore(proposal.Value);
     ASSERT_TRUE(correct(destination.Value, [] { return true; }) ==
-                FractalShark::Newton::Certificate::Cancelled);
+                NewtonCertificate::Certificate::Cancelled);
     unchanged(proposal.Value);
     static thread_local uint64_t polls;
     polls = (period + 63) / 64;
     ASSERT_TRUE(correct(destination.Value, [] { return polls-- == 0; }) ==
-                FractalShark::Newton::Certificate::Cancelled);
+                NewtonCertificate::Certificate::Cancelled);
     unchanged(proposal.Value);
 
     const auto timed = [&](const char *name, const auto &prepare, const auto &invoke) {
@@ -2505,7 +2505,7 @@ ReplayNewtonEndpoint(const std::filesystem::path &path,
             const auto before = std::chrono::steady_clock::now();
             const auto result = invoke();
             elapsed += std::chrono::steady_clock::now() - before;
-            ASSERT_TRUE(result == FractalShark::Newton::Certificate::Verified);
+            ASSERT_TRUE(result == NewtonCertificate::Certificate::Verified);
             ++runs;
         } while (elapsed < std::chrono::milliseconds(12) && runs < 500);
         times << path.stem().string() << ' ' << period << ' ' << source << ' ' << goal << ' ' << name
@@ -2528,22 +2528,21 @@ ReplayNewtonEndpoint(const std::filesystem::path &path,
             mpf_add(destination.Value.im, destination.Value.im, shift.backend());
         },
         [&] { return correct(destination.Value, nullptr); });
-    ASSERT_TRUE(
-        FractalShark::Newton::Verify(destination.Value, comparison.Value, period, goal, nullptr) ==
-        FractalShark::Newton::Certificate::Verified);
+    ASSERT_TRUE(NewtonCertificate::Verify(destination.Value, comparison.Value, period, goal, nullptr) ==
+                NewtonCertificate::Certificate::Verified);
     timed(
         "region",
         [&] { restore(proposal.Value); },
-        [&] { return verify(destination.Value, FractalShark::Newton::Isolation::SearchRegion); });
+        [&] { return verify(destination.Value, NewtonCertificate::Isolation::SearchRegion); });
     timed(
         "recovered",
         [&] { restore(proposal.Value); },
-        [&] { return verify(destination.Value, FractalShark::Newton::Isolation::RecoveredRoot); });
+        [&] { return verify(destination.Value, NewtonCertificate::Isolation::RecoveredRoot); });
     unchanged(proposal.Value);
     // A correct endpoint for p cannot be certified as a least-period 2p root.
-    ASSERT_TRUE(FractalShark::Newton::CorrectAndVerify(
+    ASSERT_TRUE(NewtonCertificate::CorrectAndVerify(
                     destination.Value, seed.Value, period * 2, goal, squared.backend(), nullptr) ==
-                FractalShark::Newton::Certificate::Inconclusive);
+                NewtonCertificate::Certificate::Inconclusive);
     unchanged(proposal.Value);
 }
 
@@ -2588,13 +2587,14 @@ CheckView31Refinement(NRInnerLoopBackend backend)
         ASSERT_TRUE(stats.Skipped > period && stats.ShiftedJumps);
         ASSERT_EQ(stats.ReplayedSteps, 0u);
         ASSERT_EQ(stats.Updates() + stats.Skipped, period * stats.MainPasses + stats.ValidationSteps);
-        // Reuse the first family's coefficients on later corrections.
-        // Retraining all of them when c changes would double this work.
-        ASSERT_TRUE(stats.TrainingSteps < period / 4);
+        // The nested returns amortize a spare diagonal over the shorter
+        // prefixes. Count arithmetic work independently of machine speed.
+        ASSERT_TRUE(stats.SharedFits && stats.PromotedFits && stats.DeferredFits);
+        ASSERT_TRUE(stats.TrainingSteps < period / 8);
     }
     ASSERT_EQ(feature.GetPeriod(), period);
     NRCheckpointData complete{};
-    ASSERT_TRUE(feature.IsAdaptive() ? Newton::ReadAdaptiveCheckpoint(complete)
+    ASSERT_TRUE(feature.IsAdaptive() ? Newton::ReadAdaptiveCheckpoint(complete, backend)
                                      : ReadFullNRCheckpoint(complete));
     ASSERT_TRUE(complete.phase == NRCheckpointPhase::Complete);
     ASSERT_FALSE(complete.diag.fullPrecisionRecovery);
@@ -2632,16 +2632,16 @@ CheckView31Refinement(NRInnerLoopBackend backend)
     ScopedMpfComplex seed{bits};
     mpf_set(seed.Value.re, candidate.cX_hp.backend());
     mpf_set(seed.Value.im, candidate.cY_hp.backend());
-    const auto checkDisk = [&](FractalShark::Newton::Isolation isolation) {
-        return FractalShark::Newton::VerifyRefinement(
+    const auto checkDisk = [&](NewtonCertificate::Isolation isolation) {
+        return NewtonCertificate::VerifyRefinement(
             c.Value, seed.Value, period, bits, candidate.sqrRadius_hp.backend(), isolation, nullptr);
     };
-    const auto wide = checkDisk(FractalShark::Newton::Isolation::SearchRegion);
-    const auto local = checkDisk(FractalShark::Newton::Isolation::RecoveredRoot);
+    const auto wide = checkDisk(NewtonCertificate::Isolation::SearchRegion);
+    const auto local = checkDisk(NewtonCertificate::Isolation::RecoveredRoot);
     FractalShark::Log::LogLine(__FILE__, __LINE__)
-        << "View 31 verified on search disk=" << (wide == FractalShark::Newton::Certificate::Verified)
-        << ", local disk=" << (local == FractalShark::Newton::Certificate::Verified);
-    ASSERT_TRUE(local == FractalShark::Newton::Certificate::Verified);
+        << "View 31 verified on search disk=" << (wide == NewtonCertificate::Certificate::Verified)
+        << ", local disk=" << (local == NewtonCertificate::Certificate::Verified);
+    ASSERT_TRUE(local == NewtonCertificate::Certificate::Verified);
 }
 
 // The period-1024 regression runs on both MPIR backends in normal tests.
@@ -2704,8 +2704,8 @@ CheckNewtonRefinementStudy(NRInnerLoopBackend backend)
             run(selected == NRInnerLoopBackend::CpuST ? NRInnerLoopBackend::CpuMT
                                                       : NRInnerLoopBackend::CpuST,
                 cpu.Value);
-            ASSERT_TRUE(FractalShark::Newton::Verify(proposal.Value, cpu.Value, period, bits, nullptr) ==
-                        FractalShark::Newton::Certificate::Verified);
+            ASSERT_TRUE(NewtonCertificate::Verify(proposal.Value, cpu.Value, period, bits, nullptr) ==
+                        NewtonCertificate::Certificate::Verified);
             WriteRootEvidence(
                 directory, period, bits, selected, x, y, radius, proposal.Value, cpu.Value);
             return;
@@ -2716,8 +2716,8 @@ CheckNewtonRefinementStudy(NRInnerLoopBackend backend)
             // least period without enabling the optional timing trials.
             run(backend, proposal.Value);
             run(NRInnerLoopBackend::CpuST, cpu.Value);
-            ASSERT_TRUE(FractalShark::Newton::Verify(proposal.Value, cpu.Value, period, bits, nullptr) ==
-                        FractalShark::Newton::Certificate::Verified);
+            ASSERT_TRUE(NewtonCertificate::Verify(proposal.Value, cpu.Value, period, bits, nullptr) ==
+                        NewtonCertificate::Certificate::Verified);
             return;
         }
         if (compareBackends) {
@@ -2732,10 +2732,10 @@ CheckNewtonRefinementStudy(NRInnerLoopBackend backend)
             const auto timed = [&](NRInnerLoopBackend method) {
                 const auto elapsed = run(method, proposal.Value);
                 const auto start = std::chrono::steady_clock::now();
-                const auto verdict = FractalShark::Newton::VerifyRecoveryPair(
+                const auto verdict = NewtonCertificate::VerifyRecoveryPair(
                     proposal.Value, cpu.Value, origin.Value, period, bits, square.backend(), nullptr);
                 const auto check = std::chrono::steady_clock::now() - start;
-                ASSERT_TRUE(verdict == FractalShark::Newton::Certificate::Verified);
+                ASSERT_TRUE(verdict == NewtonCertificate::Certificate::Verified);
                 const auto micros = [](auto interval) {
                     return std::chrono::duration_cast<std::chrono::microseconds>(interval).count();
                 };
@@ -2763,8 +2763,8 @@ CheckNewtonRefinementStudy(NRInnerLoopBackend backend)
         // published coordinates of both CPU paths on one isolating disk.
         if (period == 1024) {
             run(NRInnerLoopBackend::CpuMT, cpu.Value);
-            ASSERT_TRUE(FractalShark::Newton::Verify(proposal.Value, cpu.Value, period, bits, nullptr) ==
-                        FractalShark::Newton::Certificate::Verified);
+            ASSERT_TRUE(NewtonCertificate::Verify(proposal.Value, cpu.Value, period, bits, nullptr) ==
+                        NewtonCertificate::Certificate::Verified);
         }
 
         // Compare both radius recurrences at the same MPIR endpoint, grid,
@@ -2775,23 +2775,23 @@ CheckNewtonRefinementStudy(NRInnerLoopBackend backend)
         const HighPrecision squared = radius * radius;
         const auto start = std::chrono::steady_clock::now();
         const auto exact =
-            FractalShark::Newton::Verify(proposal.Value, proposal.Value, period, bits, nullptr);
+            NewtonCertificate::Verify(proposal.Value, proposal.Value, period, bits, nullptr);
         const auto middle = std::chrono::steady_clock::now();
         const auto shortNorm =
-            FractalShark::Newton::VerifyRefinement(proposal.Value,
-                                                   seed.Value,
-                                                   period,
-                                                   bits,
-                                                   squared.backend(),
-                                                   FractalShark::Newton::Isolation::RecoveredRoot,
-                                                   nullptr);
+            NewtonCertificate::VerifyRefinement(proposal.Value,
+                                                seed.Value,
+                                                period,
+                                                bits,
+                                                squared.backend(),
+                                                NewtonCertificate::Isolation::RecoveredRoot,
+                                                nullptr);
         const auto end = std::chrono::steady_clock::now();
         FractalShark::Log::LogLine(__FILE__, __LINE__)
             << "MPIR certificate period=" << period << " bits=" << bits << " exact_us="
             << std::chrono::duration_cast<std::chrono::microseconds>(middle - start).count()
             << " bounded_us="
             << std::chrono::duration_cast<std::chrono::microseconds>(end - middle).count();
-        ASSERT_TRUE(exact == FractalShark::Newton::Certificate::Verified);
+        ASSERT_TRUE(exact == NewtonCertificate::Certificate::Verified);
         ASSERT_TRUE(shortNorm == exact);
     };
     if (wide && expanded && compareBackends) {
@@ -2994,20 +2994,19 @@ TEST(NewtonCheckpoint_FreshCpuReplay)
     // common local disk, including containment, all proper divisors and
     // the requested correction bound. Decimal round trips may change
     // low bits without changing the root.
-    const auto verdict =
-        FractalShark::Newton::VerifyRecoveryPair(resumed.Value,
-                                                 answer.Value,
-                                                 seed.Value,
-                                                 source.period,
-                                                 bits,
-                                                 source.sqrRadius.backend(),
-                                                 AbortMonitor::GetStopCalculatingGlobal);
+    const auto verdict = NewtonCertificate::VerifyRecoveryPair(resumed.Value,
+                                                               answer.Value,
+                                                               seed.Value,
+                                                               source.period,
+                                                               bits,
+                                                               source.sqrRadius.backend(),
+                                                               AbortMonitor::GetStopCalculatingGlobal);
     FractalShark::Log::LogLine(__FILE__, __LINE__)
         << "Independent common certificate verified="
-        << (verdict == FractalShark::Newton::Certificate::Verified)
-        << " cancelled=" << (verdict == FractalShark::Newton::Certificate::Cancelled)
+        << (verdict == NewtonCertificate::Certificate::Verified)
+        << " cancelled=" << (verdict == NewtonCertificate::Certificate::Cancelled)
         << " elapsed_s=" << seconds();
-    ASSERT_TRUE(verdict == FractalShark::Newton::Certificate::Verified);
+    ASSERT_TRUE(verdict == NewtonCertificate::Certificate::Verified);
 }
 
 // Use both an old rejected checkpoint and a known good completed file
@@ -3231,15 +3230,14 @@ CheckNewtonSeed(bool gpu)
     }
     // One independent interval orbit encloses both centers on a common
     // disk, excludes proper divisors and checks both final corrections.
-    const auto verdict =
-        FractalShark::Newton::VerifyRecoveryPair(proposal.Value,
-                                                 reference.Value,
-                                                 seed.Value,
-                                                 source.period,
-                                                 bits,
-                                                 source.sqrRadius.backend(),
-                                                 AbortMonitor::GetStopCalculatingGlobal);
-    ASSERT_TRUE(verdict == FractalShark::Newton::Certificate::Verified);
+    const auto verdict = NewtonCertificate::VerifyRecoveryPair(proposal.Value,
+                                                               reference.Value,
+                                                               seed.Value,
+                                                               source.period,
+                                                               bits,
+                                                               source.sqrRadius.backend(),
+                                                               AbortMonitor::GetStopCalculatingGlobal);
+    ASSERT_TRUE(verdict == NewtonCertificate::Certificate::Verified);
 }
 } // namespace
 
@@ -3436,25 +3434,26 @@ TEST(NewtonCertificate_WideMixedDerivative)
         ASSERT_EQ(feature.GetPeriod(), period);
         mpf_set(answer.re, feature.GetFoundX().backend());
         mpf_set(answer.im, feature.GetFoundY().backend());
-        ASSERT_TRUE(FractalShark::Newton::VerifyRefinement(answer,
-                                                           seed.Value,
-                                                           period,
-                                                           goal,
-                                                           squared.backend(),
-                                                           FractalShark::Newton::Isolation::SearchRegion,
-                                                           nullptr) ==
-                    FractalShark::Newton::Certificate::Verified);
+        ASSERT_TRUE(NewtonCertificate::VerifyRefinement(answer,
+                                                        seed.Value,
+                                                        period,
+                                                        goal,
+                                                        squared.backend(),
+                                                        NewtonCertificate::Isolation::SearchRegion,
+                                                        nullptr) ==
+                    NewtonCertificate::Certificate::Verified);
     };
     solve(NRInnerLoopBackend::CpuST, single.Value);
     solve(NRInnerLoopBackend::CpuMT, multi.Value);
-    ASSERT_TRUE(FractalShark::Newton::Verify(single.Value, multi.Value, period, goal, nullptr) ==
-                FractalShark::Newton::Certificate::Verified);
+    ASSERT_TRUE(NewtonCertificate::Verify(single.Value, multi.Value, period, goal, nullptr) ==
+                NewtonCertificate::Certificate::Verified);
 }
 
 TEST(OrbitDispatch_BackendCatalog)
 {
     const auto options = FractalShark::RefOrbitBackendPolicy::Catalog();
-    ASSERT_EQ(options.size(), static_cast<size_t>(FractalShark::RefOrbitBackend::Count));
+    constexpr size_t retiredIds = 2;
+    ASSERT_EQ(options.size() + retiredIds, static_cast<size_t>(FractalShark::RefOrbitBackend::IdLimit));
     for (const auto &option : options) {
         ASSERT_TRUE(FractalShark::RefOrbitBackendPolicy::Parse(option.Name) == option.Value);
         const auto command = FractalShark::RefOrbitBackendPolicy::MenuCommand(option.Value);

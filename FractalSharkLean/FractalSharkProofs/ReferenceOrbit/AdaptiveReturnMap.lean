@@ -171,16 +171,16 @@ end Predictor
 
 /-- The coarser grid covers both ST and the current stage. Unlike the fixed-width lemma,
 the proposed stage may use far fewer bits than the reference. -/
-theorem mixed_noise {p q : MPIR.Precision} {c x y : State p} {g next cg : ℂ}
+theorem mixed_noise {p : MPIR.Precision} {q : ℕ} {c x y : State p} {g next cg : ℂ}
     (runStep : SingleThreaded.Step c x y) (hc : norm1 c.value ≤ 8) (hx : ‖x.value‖ ≤ 4)
-    (coarse : p.errorUnit ≤ q.errorUnit)
-    (load : ‖cg-c.value‖ ≤ 16*q.errorUnit)
-    (product : ‖next-(g^2+cg)‖ ≤ 1040*q.errorUnit) :
-    ‖(next-g^2)-(y.value-x.value^2)‖ ≤ 2^12*q.errorUnit := by
+    (coarse : p.errorUnit ≤ unitAt q)
+    (load : ‖cg-c.value‖ ≤ 16*unitAt q)
+    (product : ‖next-(g^2+cg)‖ ≤ 1040*unitAt q) :
+    ‖(next-g^2)-(y.value-x.value^2)‖ ≤ 2^12*unitAt q := by
   rw [show (next-g^2)-(y.value-x.value^2) =
     (next-(g^2+cg)) + (cg-c.value) - (y.value-(x.value^2+c.value)) by ring]
   refine (sub_ball (add_ball product load) (step_noise runStep hx)).trans ?_
-  linarith only [mul_le_mul_of_nonneg_left hc p.errorUnit_pos.le, coarse, q.errorUnit_pos]
+  linarith only [mul_le_mul_of_nonneg_left hc p.errorUnit_pos.le, coarse, unitAt_pos q]
 
 /-- A reduced CPU recurrence, with each full and reduced step taken in its own MPIR model.
 The local bound includes the original parameter copied into the target arithmetic. -/
@@ -190,20 +190,22 @@ theorem cpu_stage {p q : MPIR.Precision} {c x y : State p} {cg g next : State q}
     (hx : ‖x.value‖ ≤ 4) (hg : ‖g.value‖ ≤ 4) (coarse : p.errorUnit ≤ q.errorUnit)
     (load : ‖cg.value-c.value‖ ≤ 16*q.errorUnit) :
     ‖(next.value-g.value^2)-(y.value-x.value^2)‖ ≤ 2^12*q.errorUnit := by
+  rw [← unitAt_host q] at coarse load ⊢
   apply mixed_noise full hc hx coarse load
+  rw [unitAt_host]
   refine (step_noise reduced hg).trans ?_
   linarith only [mul_le_mul_of_nonneg_left hc' q.errorUnit_pos.le]
 
-/-- Direct and transform products share the fused GPU grid contract. The stage grid,
-rather than the width of the original reference, controls the two parameter loads. -/
-theorem gpu_stage {p q : MPIR.Precision} {c x y : State p}
+/-- Direct and transform products share the fused GPU grid contract. The charged width
+in bits controls both parameter loads and includes odd active word counts. -/
+theorem gpu_stage {p : MPIR.Precision} {q : ℕ} {c x y : State p}
     {g : ℂ} {bucket active output : GPU.OutputGrid}
     (full : SingleThreaded.Step c x y) (hc : ‖c.value‖ ≤ 4)
-    (hx : ‖x.value‖ ≤ 4) (hg : ‖g‖ ≤ 4) (coarse : p.errorUnit ≤ q.errorUnit)
+    (hx : ‖x.value‖ ≤ 4) (hg : ‖g‖ ≤ 4) (coarse : p.errorUnit ≤ unitAt q)
     (hb : Wide q bucket c.value) (ha : Wide q active (bucket.store c.value))
     (ho : Wide q output (GPU.fusedOrbit (active.store (bucket.store c.value)) g)) :
     ‖(output.store (GPU.fusedOrbit (active.store (bucket.store c.value)) g)-g^2) -
-      (y.value-x.value^2)‖ ≤ 2^12*q.errorUnit := by
+      (y.value-x.value^2)‖ ≤ 2^12*unitAt q := by
   obtain ⟨cg,load⟩ := parameter_load hc hb ha
   have hc1 : norm1 c.value ≤ 8 := by
     unfold norm1
@@ -215,17 +217,17 @@ theorem gpu_stage {p q : MPIR.Precision} {c x y : State p}
   have size := add_ball (mul_ball hg hg) cg
   rw [← sq] at size
   linarith only [mul_le_mul_of_nonneg_left size (mul_nonneg (by norm_num : (0:ℝ) ≤ 2)
-    q.errorUnit_pos.le), q.errorUnit_pos]
+    (unitAt_pos q).le), unitAt_pos q]
 
 /-- Copying into a new grid is not an exact checkpoint reset. Each transfer of a
 radius-four center is charged even when the new stage has more significant bits. -/
-theorem checkpoint {q : MPIR.Precision} {s z : ℂ} {E : ℝ} {bucket active : GPU.OutputGrid}
+theorem checkpoint {q : ℕ} {s z : ℂ} {E : ℝ} {bucket active : GPU.OutputGrid}
     (prior : ‖z-s‖ ≤ E) (hz : ‖z‖ ≤ 4)
     (hb : Wide q bucket z) (ha : Wide q active (bucket.store z)) :
-    ‖active.store (bucket.store z)-s‖ ≤ E + 2^12*q.errorUnit := by
+    ‖active.store (bucket.store z)-s‖ ≤ E + 2^12*unitAt q := by
   rw [show active.store (bucket.store z)-s = (z-s)+(active.store (bucket.store z)-z) by ring]
   refine (add_ball prior (parameter_load hz hb ha).2).trans ?_
-  linarith only [q.errorUnit_pos]
+  linarith only [unitAt_pos q]
 
 /-- The trajectory can be an arbitrary mix of stages and transfers. The same result
 applies to a silent replay starting from a nonzero-radius checkpoint. Only the true

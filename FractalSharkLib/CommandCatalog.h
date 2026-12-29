@@ -93,13 +93,16 @@ enum class FractalCommand : uint32_t {
     FeatureFinderClear = 40113,                   // IDM_FEATUREFINDER_CLEAR
     AutoZoomFilament = 40114,                     // IDM_AUTOZOOM_FILAMENT
     FeatureFinderResume = 40115,                  // IDM_FEATUREFINDER_RESUME
-    NrInnerLoopGpu = 40116,                       // IDM_NR_INNERLOOP_GPU
     NrInnerLoopCpu = 40117,                       // IDM_NR_INNERLOOP_CPU
     NrInnerLoopCpuSt = 40118,                     // IDM_NR_INNERLOOP_CPUST
     NrInnerLoopAuto = 40121,
     NrInnerLoopGpuDirect = 40122,
     NrInnerLoopGpuNtt = 40123,
     NrInnerLoopAdaptiveReturnMap = 40124,
+    NrInnerLoopAdaptiveCpuST = 40125,
+    NrInnerLoopAdaptiveCpuMT = 40126,
+    NrInnerLoopAdaptiveGpuDirect = 40127,
+    NrInnerLoopAdaptiveGpuNtt = 40128,
 
     // ---- Built-In Views ----
     StandardView = 40200, // IDM_STANDARDVIEW
@@ -180,9 +183,11 @@ enum class FractalCommand : uint32_t {
     PerturbationMultithread9KaratsubaPeriodicity = 40522,
     PerturbationMultithread9KaratsubaDynamicPrecision = 40523,
     PerturbationGpuDirect = 40524,
-    PerturbationCertifiedReturnMap = 40525,
-    PerturbationHybridReturnMap = 40526,
     PerturbationAdaptiveReturnMap = 40527,
+    PerturbationAdaptiveCpuST = 40532,
+    PerturbationAdaptiveCpuMT3 = 40533,
+    PerturbationAdaptiveGpuDirect = 40534,
+    PerturbationAdaptiveGpuNtt = 40535,
 
     PerturbationLoad = 40530,
     PerturbationSave = 40531,

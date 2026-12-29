@@ -1,11 +1,11 @@
-#include "stdafx.h"
-#include "ConsoleLog.h"
 #include "NewtonCertificate.h"
+
+#include "ConsoleLog.h"
 
 #include <algorithm>
 #include <limits>
 
-namespace FractalShark::Newton {
+namespace FractalShark::Tests::NewtonCertificate {
 namespace {
 // Every value is an integer in units of 2^-bits. Products retain both
 // operands' fractional bits until their entire numerator has been formed.
@@ -570,4 +570,4 @@ VerifyRefinement(const mpf_complex &candidate,
     // Retry the identical disk before starting another GPU trajectory.
     return Scan(candidate, candidate, period, goal, &seed, searchRadiusSquared, isolation, 0, cancel);
 }
-} // namespace FractalShark::Newton
+} // namespace FractalShark::Tests::NewtonCertificate

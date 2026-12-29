@@ -54,7 +54,7 @@ constexpr auto AutoGpuReferenceCompatible = [] {
 }();
 
 // CLI and movie help enumerate this order. Every entry has a unique menu command.
-constexpr std::array<RefOrbitBackendOption, static_cast<size_t>(RefOrbitBackend::Count)> Backends{{
+constexpr auto Backends = std::to_array<RefOrbitBackendOption>({
     {RefOrbitBackend::Auto, "Auto", "Auto", FractalCommand::PerturbationAuto, std::nullopt},
     {RefOrbitBackend::ST,
      "ST",
@@ -121,28 +121,40 @@ constexpr std::array<RefOrbitBackendOption, static_cast<size_t>(RefOrbitBackend:
      "MT9 + Periodicity + Karatsuba + Dynamic Precision",
      FractalCommand::PerturbationMultithread9KaratsubaDynamicPrecision,
      OrbitProgressBackend::CpuMT9},
-    {RefOrbitBackend::CertifiedReturnMap,
-     "CertifiedReturnMap",
-     "MPIR + Certified Return Map (Experimental)",
-     FractalCommand::PerturbationCertifiedReturnMap,
-     OrbitProgressBackend::CpuReturnMap},
     {RefOrbitBackend::GPU, "GPU", "GPU NTT", FractalCommand::PerturbationGpu, OrbitProgressBackend::Ntt},
     {RefOrbitBackend::GpuDirect,
      "GPUDirect",
      "GPU Direct Convolution",
      FractalCommand::PerturbationGpuDirect,
      OrbitProgressBackend::Direct},
-    {RefOrbitBackend::HybridReturnMap,
-     "HybridReturnMap",
-     "GPU + CPU Certified Return Map (Experimental)",
-     FractalCommand::PerturbationHybridReturnMap,
-     OrbitProgressBackend::HybridReturnMap},
     {RefOrbitBackend::AdaptiveReturnMap,
      "AdaptiveReturnMap",
-     "GPU + CPU Adaptive Return Map (Experimental)",
+     "Auto - Adaptive (Experimental)",
      FractalCommand::PerturbationAdaptiveReturnMap,
      OrbitProgressBackend::AdaptiveReturnMap},
-}};
+    {RefOrbitBackend::AdaptiveCpuST,
+     "AdaptiveCpuST",
+     "CPU ST - Adaptive",
+     FractalCommand::PerturbationAdaptiveCpuST,
+     OrbitProgressBackend::AdaptiveCpuST},
+    {RefOrbitBackend::AdaptiveCpuMT3,
+     "AdaptiveCpuMT3",
+     "CPU MT3 - Adaptive",
+     FractalCommand::PerturbationAdaptiveCpuMT3,
+     OrbitProgressBackend::AdaptiveCpuMT3},
+    {RefOrbitBackend::AdaptiveGpuDirect,
+     "AdaptiveGpuDirect",
+     "GPU Direct - Adaptive",
+     FractalCommand::PerturbationAdaptiveGpuDirect,
+     OrbitProgressBackend::AdaptiveGpuDirect},
+    {RefOrbitBackend::AdaptiveGpuNtt,
+     "AdaptiveGpuNtt",
+     "GPU NTT - Adaptive",
+     FractalCommand::PerturbationAdaptiveGpuNtt,
+     OrbitProgressBackend::AdaptiveGpuNtt},
+});
+
+constexpr size_t BackendSlots = static_cast<size_t>(RefOrbitBackend::IdLimit);
 
 constexpr std::optional<RefOrbitBackend>
 FindByName(std::string_view name)
@@ -168,7 +180,9 @@ FindByCommand(FractalCommand command)
 consteval bool
 ValidCatalog()
 {
-    std::array<bool, Backends.size()> seen{};
+    std::array<bool, BackendSlots> seen{};
+    // Two retired IDs are deliberate holes. No catalog entry can reuse them.
+    seen[15] = seen[16] = true;
     for (const auto &option : Backends) {
         const auto index = static_cast<size_t>(option.Value);
         if (index >= seen.size() || seen[index] || option.Name.empty() ||
@@ -179,6 +193,9 @@ ValidCatalog()
             option.Progress.has_value() != (option.Value != RefOrbitBackend::Auto))
             return false;
     }
+    for (const bool exists : seen)
+        if (!exists)
+            return false;
     return !FindByName("") && !FindByName("Count") && !FindByName("UnknownReferenceAlgorithm");
 }
 static_assert(ValidCatalog());
@@ -224,7 +241,7 @@ RefOrbitBackendPolicy::MenuLabel(RefOrbitBackend backend)
     // The portable menu holds a view for its entire lifetime. The display
     // names are ASCII and only these two entries carry a menu-specific suffix.
     static const auto labels = [] {
-        std::array<std::wstring, Backends.size()> names;
+        std::array<std::wstring, BackendSlots> names;
         for (const auto &option : Backends) {
             const std::string_view name = option.DisplayName;
             names[static_cast<size_t>(option.Value)].assign(name.begin(), name.end());
@@ -259,7 +276,9 @@ RefOrbitBackendPolicy::IsMt9(RefOrbitBackend backend)
 bool
 RefOrbitBackendPolicy::IsGpu(RefOrbitBackend backend)
 {
-    return backend == RefOrbitBackend::GPU || backend == RefOrbitBackend::GpuDirect || IsHybrid(backend);
+    // This predicate controls availability in a CPU-only process.
+    return backend == RefOrbitBackend::GPU || backend == RefOrbitBackend::GpuDirect ||
+           backend == RefOrbitBackend::AdaptiveGpuDirect || backend == RefOrbitBackend::AdaptiveGpuNtt;
 }
 
 bool
@@ -274,7 +293,7 @@ RefOrbitBackendPolicy::InvalidatesCache(RefOrbitBackend previous, RefOrbitBacken
     // Comparing forced GPU kernels or MT9 modes requires a fresh orbit,
     // including when the previous producer was chosen by Auto.
     const auto needsFresh = [](RefOrbitBackend backend) {
-        return IsGpu(backend) || IsMt9(backend) || backend == RefOrbitBackend::CertifiedReturnMap;
+        return IsGpu(backend) || IsMt9(backend) || IsAdaptive(backend);
     };
     return previous != next && (needsFresh(previous) || needsFresh(next));
 }
@@ -299,7 +318,8 @@ RefOrbitBackendPolicy::ProgressGenerator(OrbitProgressBackend progress)
 {
     for (const auto &option : Backends)
         if (option.Progress == progress)
-            return IsGpu(option.Value) ? option.DisplayName : ProgressCaption(progress);
+            return IsGpu(option.Value) || IsAdaptive(option.Value) ? option.DisplayName
+                                                                   : ProgressCaption(progress);
     return "";
 }
 
@@ -313,12 +333,16 @@ RefOrbitBackendPolicy::ProgressCaption(OrbitProgressBackend progress)
             return "CPU MT3";
         case OrbitProgressBackend::CpuMT9:
             return "CPU MT9";
-        case OrbitProgressBackend::CpuReturnMap:
-            return "CPU Certified Return Map";
-        case OrbitProgressBackend::HybridReturnMap:
-            return "GPU + CPU Certified Return Map";
         case OrbitProgressBackend::AdaptiveReturnMap:
-            return "GPU + CPU Adaptive Return Map";
+            return "Auto - Adaptive";
+        case OrbitProgressBackend::AdaptiveCpuST:
+            return "CPU ST - Adaptive";
+        case OrbitProgressBackend::AdaptiveCpuMT3:
+            return "CPU MT3 - Adaptive";
+        case OrbitProgressBackend::AdaptiveGpuDirect:
+            return "GPU Direct - Adaptive";
+        case OrbitProgressBackend::AdaptiveGpuNtt:
+            return "GPU NTT - Adaptive";
         case OrbitProgressBackend::Direct:
             return "GPU DIRECT CONVOLUTION";
         case OrbitProgressBackend::Ntt:
@@ -428,7 +452,8 @@ RefOrbitBackendPolicy::PlanGpu(RefOrbitBackend requested,
                                uint64_t iterations)
 {
     const bool automatic = requested == RefOrbitBackend::Auto;
-    if (!automatic && !IsGpu(requested))
+    const bool adaptiveAuto = requested == RefOrbitBackend::AdaptiveReturnMap;
+    if (!automatic && !adaptiveAuto && !IsGpu(requested))
         throw FractalSharkSeriousException("Expected a GPU reference orbit request");
 
     // Check the width in bits before adding any rounding bias. Rounding to a
@@ -438,15 +463,12 @@ RefOrbitBackendPolicy::PlanGpu(RefOrbitBackend requested,
     // fallback as an automatic quote. A forced Direct request stays forced.
     const auto eligible = ApplyPrecisionOverride(automatic ? RefOrbitBackend::GPU : requested,
                                                  automatic ? bits : requestedBits);
-    if (!IsGpu(eligible))
+    if (!adaptiveAuto && !IsGpu(eligible))
         return {requested, requestedBits, eligible, std::nullopt};
 
-    // The hybrid compares against the actual MPIR precision (whole limbs).
-    // Its GPU prefix must have at least that many significant bits.
-    const bool hybrid = IsHybrid(requested);
-    const bool direct = requested == RefOrbitBackend::GpuDirect;
-    if (hybrid && bits > AutoGpuMaximumPrecisionBits)
-        return {requested, requestedBits, RefOrbitBackend::STPeriodicity, std::nullopt};
+    // The adaptive prefix must cover the actual (whole MPIR limb) precision.
+    const bool direct =
+        requested == RefOrbitBackend::GpuDirect || requested == RefOrbitBackend::AdaptiveGpuDirect;
     RefOrbitGpuPlan plan{automatic ? HpShark::OrbitProduct::Automatic
                          : direct  ? HpShark::OrbitProduct::Complete
                                    : HpShark::OrbitProduct::Transform};
@@ -454,12 +476,13 @@ RefOrbitBackendPolicy::PlanGpu(RefOrbitBackend requested,
         (direct && bits > uint64_t{HpShark::DirectConvolution::MaxActive} * GpuReferenceLimbBits))
         return {requested, requestedBits, requested, plan};
 
-    const auto paddedBits = hybrid ? (bits + GMP_NUMB_BITS - 1) / GMP_NUMB_BITS * GMP_NUMB_BITS : bits;
+    const auto paddedBits =
+        IsAdaptive(requested) ? (bits + GMP_NUMB_BITS - 1) / GMP_NUMB_BITS * GMP_NUMB_BITS : bits;
     const auto limbs = (paddedBits + GpuReferenceLimbBits - 1) / GpuReferenceLimbBits;
     plan.StorageLimbs = HpShark::RoundToSupportedLimbCount(limbs);
     plan.ActiveLimbs = HpShark::GetReferenceEffectivePrecisionLimbs(limbs, plan.StorageLimbs);
     auto backend = requested;
-    if (hybrid) {
+    if (adaptiveAuto) {
         plan.Arithmetic = HybridProduct(plan.ActiveLimbs);
     } else if (automatic) {
         const auto product =
@@ -488,9 +511,18 @@ RefOrbitBackendPolicy::Resolve(RefOrbitBackend requested,
                               fractal.GetRenderAlgorithm(),
                               logicalProcessorCount);
     }
-    if (IsHybrid(backend) && fractal.GpuBypassed())
-        return {requested, requestedBits, RefOrbitBackend::STPeriodicity, std::nullopt};
-    if (IsGpu(backend))
+    if (backend == RefOrbitBackend::AdaptiveReturnMap) {
+        const auto bits = requestedBits ? requestedBits : HighPrecision::defaultPrecisionInBits();
+        if (fractal.GpuBypassed() || bits > AutoGpuMaximumPrecisionBits) {
+            // Select the team once for the reference. Precision can still
+            // vary at every step without waking workers at each crossover.
+            constexpr size_t mt3Threads = 3;
+            const bool parallel =
+                bits >= AutoMultithreadPrecisionBits && logicalProcessorCount >= mt3Threads;
+            backend = parallel ? RefOrbitBackend::AdaptiveCpuMT3 : RefOrbitBackend::AdaptiveCpuST;
+        }
+    }
+    if (IsGpu(backend) || backend == RefOrbitBackend::AdaptiveReturnMap)
         return PlanGpu(requested,
                        requestedBits,
                        HighPrecision::defaultPrecisionInBits(),
@@ -508,40 +540,40 @@ RefOrbitBackendPolicy::Description()
     const auto mt9 = Describe(RefOrbitBackend::MTPeriodicity9Karatsuba).Name;
     const auto dynamic = Describe(RefOrbitBackend::MTPeriodicity9KaratsubaDynamicPrecision).Name;
     std::ostringstream policy;
-    policy
-        << "                    Auto uses estimated precision bits without reuse padding\n"
-        << "                      <" << AutoMultithreadPrecisionBits << "    "
-        << Describe(RefOrbitBackend::STPeriodicity).Name << "\n"
-        << "                      " << AutoMultithreadPrecisionBits << '-' << AutoReusePrecisionBits - 1
-        << "    " << mt3 << "\n"
-        << "                      " << AutoReusePrecisionBits << '-' << AutoKaratsubaPrecisionBits - 1
-        << "   " << Describe(RefOrbitBackend::MTPeriodicity3PerturbMTHighMTMed3).Name << "\n"
-        << "                      >=" << AutoKaratsubaPrecisionBits << "      " << dynamic << "\n"
-        << "                                  with at least " << AutoKaratsubaMinimumLogicalProcessors
-        << " logical processors, otherwise " << mt3 << "\n"
-        << "                    GPU priority starts at " << AutoGpuWithMt9Bits
-        << " bits with MT9 available or " << AutoGpuPrecisionBits << " bits otherwise,\n"
-        << "                    up to " << AutoGpuMaximumPrecisionBits << " bits inclusive.\n"
-        << "                    GPU and GPUDirect require CUDA and an HDR perturbation renderer.\n"
-        << "                    Auto prefers Direct through " << rate.SustainedWords
-        << " active 32-bit limbs. Up to " << HpShark::DirectConvolution::MaxActive << " limbs,\n"
-        << "                    it prefers Direct when (limbs - " << rate.SustainedWords
-        << ") * iterations * " << rate.ExtraWordNs << " < "
-        << HpShark::DirectConvolution::Policy::SetupCreditNs << " ns.\n"
-        << "                    Otherwise it uses NTT, including when Direct cannot launch.\n"
-        << "                    Explicit reference choices bypass Auto.\n"
-        << "                    " << mt9 << " uses eight workers plus the caller at fixed precision.\n"
-        << "                    " << dynamic << " adjusts working precision.\n"
-        << "                    Failed certification checks warn and continue.\n"
-        << "                    " << Describe(RefOrbitBackend::GPU).Name << " forces NTT. "
-        << Describe(RefOrbitBackend::GpuDirect).Name << " forces Direct Convolution.\n"
-        << "                    " << Describe(RefOrbitBackend::HybridReturnMap).Name
-        << " checks ST control and published words at variable precision.\n"
-        << "                    " << Describe(RefOrbitBackend::AdaptiveReturnMap).Name
-        << " permits bounded rounding differences (one sample ULP).\n"
-        << "                    Both can use CPU, Direct and NTT during the same reference.\n"
-        << "                    Failed certificates restart on ordinary Direct or NTT where supported\n"
-        << "                    (GPU rounding), or ST when ordinary GPU generation is unavailable.\n";
+    policy << "                    Auto uses estimated precision bits without reuse padding\n"
+           << "                      <" << AutoMultithreadPrecisionBits << "    "
+           << Describe(RefOrbitBackend::STPeriodicity).Name << "\n"
+           << "                      " << AutoMultithreadPrecisionBits << '-'
+           << AutoReusePrecisionBits - 1 << "    " << mt3 << "\n"
+           << "                      " << AutoReusePrecisionBits << '-' << AutoKaratsubaPrecisionBits - 1
+           << "   " << Describe(RefOrbitBackend::MTPeriodicity3PerturbMTHighMTMed3).Name << "\n"
+           << "                      >=" << AutoKaratsubaPrecisionBits << "      " << dynamic << "\n"
+           << "                                  with at least " << AutoKaratsubaMinimumLogicalProcessors
+           << " logical processors, otherwise " << mt3 << "\n"
+           << "                    GPU priority starts at " << AutoGpuWithMt9Bits
+           << " bits with MT9 available or " << AutoGpuPrecisionBits << " bits otherwise,\n"
+           << "                    up to " << AutoGpuMaximumPrecisionBits << " bits inclusive.\n"
+           << "                    GPU and GPUDirect require CUDA and an HDR perturbation renderer.\n"
+           << "                    Auto prefers Direct through " << rate.SustainedWords
+           << " active 32-bit limbs. Up to " << HpShark::DirectConvolution::MaxActive << " limbs,\n"
+           << "                    it prefers Direct when (limbs - " << rate.SustainedWords
+           << ") * iterations * " << rate.ExtraWordNs << " < "
+           << HpShark::DirectConvolution::Policy::SetupCreditNs << " ns.\n"
+           << "                    Otherwise it uses NTT, including when Direct cannot launch.\n"
+           << "                    Explicit reference choices bypass Auto.\n"
+           << "                    " << mt9
+           << " uses eight workers plus the caller at fixed precision.\n"
+           << "                    " << dynamic << " adjusts working precision.\n"
+           << "                    Failed certification checks warn and continue.\n"
+           << "                    " << Describe(RefOrbitBackend::GPU).Name << " forces NTT. "
+           << Describe(RefOrbitBackend::GpuDirect).Name << " forces Direct Convolution.\n"
+           << "                    AdaptiveReturnMap selects CPU, Direct or NTT at dynamic precision.\n"
+           << "                    On CPU-only systems it selects MT3 from "
+           << AutoMultithreadPrecisionBits << " bits with at least three logical processors, else ST.\n"
+           << "                    AdaptiveCpuST, AdaptiveCpuMT3, AdaptiveGpuDirect and AdaptiveGpuNtt\n"
+           << "                    pin the recurrence engine while retaining adaptive precision.\n"
+           << "                    Adaptive samples permit one ULP. Failed checks can restart on the\n"
+           << "                    ordinary engine. A forced engine cannot switch products.\n";
     return policy.str();
 }
 

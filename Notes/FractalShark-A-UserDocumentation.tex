@@ -233,28 +233,35 @@ A red star identifies a separate calculation such as a high-resolution export.
           Press \code{Ctrl+Alt} to stop a search or refinement. A
           canceled scan retains the previous features.
         \item \emph{Resume NR Refinement} continues a compatible
-          partial orbit. Choose the adaptive mode to resume
-          \code{nr\_adaptive\_checkpoint.bin}. The other modes
+          partial orbit. Select the same NR engine to resume an Adaptive
+          calculation. Each Adaptive choice has its own binary file
+          (\cref{subsec:newton-return-acceptance}). The ordinary choices
           read \code{nr\_checkpoint.txt}. A completed checkpoint
           receives a fresh check at the saved coordinate. A failed
           check leaves the view in place (\cref{subsec:ff-checkpoint}).
         \item \emph{NR Inner Loop} starts in \emph{Auto (CPU or GPU)}.
-        The period, precision, and available hardware determine the backend.
-        \emph{CPU ST} and \emph{CPU MT} select serial or multithreaded
-        CPU evaluation. \emph{GPU Auto} chooses the product on each pass.
-        \emph{GPU Direct Convolution} and \emph{GPU NTT} force that
-        arithmetic. Direct refinement supports up to $130{,}944$ requested
-        bits including room in storage for four additional guard words.
-        The outer correction remains on the host
-        (\cref{subsec:ff-inner-gpu,subsec:gpu-product-routing}).
-        \emph{GPU + CPU Adaptive Return Map (Experimental)} is
-        a manual choice for refining a feature. It can skip repeated
-        stretches of the orbit during Newton and Halley corrections.
-        It also works with the CPU alone. A final ordinary pass
+        Choose \emph{Auto -- Adaptive (Experimental)} to try skipping
+        blocks during high-precision Newton and Halley corrections.
+        It can run entirely on the CPU or choose the GPU for wide steps.
+        Both automatic choices use the candidate's target precision.
+        They can use different arithmetic widths and different engines
+        during the solve (\cref{subsec:newton-adaptive-width}).
+
+        For a controlled comparison choose \emph{CPU ST}, \emph{CPU MT},
+        \emph{GPU Direct Convolution} or \emph{GPU NTT} and then the
+        corresponding \emph{Adaptive} entry. The Adaptive choices keep
+        the selected engine through retries and validation. They can
+        still vary precision and skip steps. Direct refinement supports
+        up to \(130{,}944\) requested bits, allowing four more guard
+        words in storage. The outer correction and fitting run on
+        the CPU. Short fits and forced CPU ST fits use one thread.
+        Larger fits can use up to eight. The console shows progress
+        while the orbit index waits for a checked jump.
+        The initial feature search is unchanged. A final ordinary pass
         checks the stored coordinate and looks for shorter periods.
         The check is numerical. Several centers may lie in the
         search region. Render Details shows the actual CPU, Direct
-        and NTT work, accepted skips, training and retries.
+        and NTT work, accepted skips, shared fits, training and retries.
         A large skip count can still mean a costly search if many
         fits are needed. See \cref{sec:newton-return-maps}.
     \end{itemize}
@@ -650,36 +657,33 @@ A red star identifies a separate calculation such as a high-resolution export.
       See \cref{subsec:ref-orbit-mt9,subsec:ref-orbit-dynamic-precision} for
       the numerical contracts and the scope of the sample certificate.
 
-      \item \emph{MPIR + Certified Return Map (Experimental)} uses
-      the CPU to repeat stretches of a new reference after a close
-      return to zero. If a check fails, it can resume direct work
-      from a saved state. The \code{replayed} count measures direct
-      steps repeated to catch up with the last accepted block. The
-      samples agree with ST + Periodicity. Select
-      \code{CertifiedReturnMap} manually
-      (\cref{subsec:ref-orbit-certified-map}).
+      \item \emph{Auto -- Adaptive (Experimental)} tries to skip
+      reference calculations when the orbit comes close to zero
+      again. It can use earlier samples for the interior of a block
+      and evaluate its endpoint with a polynomial or interpolation.
+      It chooses ordinary steps by precision and can run with GPU
+      calculation bypassed. The CLI name is \code{AdaptiveReturnMap}.
 
-      \item \emph{GPU + CPU Certified Return Map (Experimental)}
-      uses the GPU for wide arithmetic and the CPU to check the
-      words and fit return maps. Choose \code{HybridReturnMap}
-      when a successful hybrid run should give the same samples
-      and stopping decision as ST + Periodicity.
+      \item \emph{CPU ST -- Adaptive}, \emph{CPU MT3 -- Adaptive},
+      \emph{GPU Direct -- Adaptive} and \emph{GPU NTT -- Adaptive}
+      keep one ordinary engine for comparison. Their CLI names are
+      \code{AdaptiveCpuST}, \code{AdaptiveCpuMT3},
+      \code{AdaptiveGpuDirect} and \code{AdaptiveGpuNtt}.
+      All keep the same precision adjustment and block checks.
+      Under CPU MT3 two workers square the components while the caller
+      computes the cross product. CPU ST also keeps fitting serial.
 
-      \item \emph{GPU + CPU Adaptive Return Map (Experimental)}
-      accepts less than one ULP of error per coordinate relative
-      to the finite ST value before conversion. It can skip long
-      blocks by interpolating between earlier returns. Choose
-      \code{AdaptiveReturnMap} to try it. The rounded sample also
-      drives stopping, so the period and pixels can differ.
-
-      Both hybrid choices are manual. A failed proposal usually
-      leaves the ordinary calculation running. If the program
-      cannot establish a required sample after local recovery, it
-      discards the attempt and starts at zero. Native references
-      restart with ST + Periodicity. HDR references restart on
-      ordinary GPU Direct Convolution or NTT, with GPU rounding.
-      Check Render Details for the generator that actually finished
-      (\cref{subsec:ref-orbit-hybrid,subsec:return-map-delivery}).
+      A successful Adaptive attempt bounds each coordinate error
+      before storage to less than one unit in the last place of the
+      finite ST value at the sample precision. The checked rounded
+      pair also drives stopping, so the period and pixels can differ.
+      Lossy storage can add further error. A rejected jump usually
+      leaves the ordinary calculation running. If local recovery
+      fails, a fresh ordinary reference starts at zero. A manual
+      choice requires the same engine and reports an error if that
+      engine cannot supply the replacement. Render Details identifies
+      the actual generator and distinguishes projection matches from
+      skipped products (\cref{subsec:ref-orbit-hybrid,subsec:return-map-delivery}).
 
       \item \emph{GPU Direct Convolution} computes both parts of each
       product column in one warp, reusing the input words. It avoids
@@ -1511,14 +1515,15 @@ FractalSharkCli --builtin-view 0 --render-algorithm Gpu1x64Custom --formula juli
     Reference-orbit algorithm. Canonical selection strings are listed below;
     \cref{tab:reference-backends} explains their actual dispatch.
     \code{GPU} and \code{GPUDirect} require CUDA and an HDR perturbation
-    renderer. Both manual hybrids, \code{HybridReturnMap} and
-    \code{AdaptiveReturnMap}, can also use the GPU for native
-    float and double references. With GPU bypass enabled they
-    use ST + Periodicity (\cref{subsec:return-map-delivery}).
+    renderer. The Adaptive choices can also generate native
+    float and double references. With GPU bypass enabled,
+    \code{AdaptiveReturnMap} selects serial or multithreaded CPU
+    generation. Forced Adaptive GPU choices require CUDA
+    (\cref{subsec:return-map-delivery}).
     Fixed and dynamic MT9 are separate explicit selections. Auto uses
     dynamic MT9 when the CPU selection reaches the nine-thread band.
     \code{GPU} forces NTT. \code{GPUDirect} forces Direct Convolution.
-    For the GPU Auto cutoff see \cref{subsec:gpu-product-routing}.
+    For the ordinary GPU crossover see \cref{subsec:gpu-product-routing}.
 \par\noindent
 \begin{minipage}{\linewidth}
 \begin{lstlisting}[language={}]
@@ -1535,11 +1540,13 @@ MTPeriodicity3PerturbMTHighMTMed4
 MTPeriodicity5
 MTPeriodicity9Karatsuba
 MTPeriodicity9KaratsubaDynamicPrecision
-CertifiedReturnMap
 GPU
 GPUDirect
-HybridReturnMap
 AdaptiveReturnMap
+AdaptiveCpuST
+AdaptiveCpuMT3
+AdaptiveGpuDirect
+AdaptiveGpuNtt
 \end{lstlisting}
 \end{minipage}
 \par

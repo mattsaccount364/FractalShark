@@ -199,6 +199,127 @@ theorem train_eq (a : ℂ) (d k : ℕ) : train a d k = cut d (terms a k) := by
     unfold cut at h ⊢
     rw [List.filter_append,List.filter_append,h]
 
+/-- Snapshot one earlier length while streaming a possibly larger
+triangle. The first return step is included in the initial coefficients,
+so a block of length m is captured at position m - 1. -/
+def stream (a : ℂ) (D pick : ℕ) : ℕ → List Term × Option (List Term)
+  | 0 => (train a D 0, if pick = 0 then some (train a D 0) else none)
+  | k+1 =>
+    let previous := stream a D pick k
+    let next := cut D (cross (⟨0,0,2*orbit a (k+1)⟩ :: previous.1) previous.1 ++ [⟨0,1,1⟩])
+    (next, if pick = k+1 then some next else previous.2)
+
+theorem stream_state (a : ℂ) (D pick k : ℕ) :
+    stream a D pick k =
+      (train a D k, if pick ≤ k then some (train a D pick) else none) := by
+  induction k with
+  | zero =>
+    by_cases h : pick = 0
+    · subst pick; simp [stream]
+    · simp [stream,h]
+  | succ k ih =>
+    by_cases h : pick = k+1
+    · subst pick; simp only [stream,ih,train,le_refl,ite_true]
+    · have same : pick ≤ k+1 ↔ pick ≤ k := by omega
+      simp only [stream,ih,train,h,ite_false,same]
+
+/-- A spare diagonal has no influence on any requested lower degree,
+even if the stream continues through many intervening return lengths. -/
+theorem shared_prefix (a : ℂ) {d D pick last : ℕ} (order : d ≤ D) (hit : pick ≤ last) :
+    (stream a D pick last).2.map (cut d) = some (train a d pick) := by
+  rw [stream_state, ite_eq_left hit]
+  simp only [Option.map_some, Option.some.injEq, train_eq]
+  generalize terms a pick = p
+  induction p with
+  | nil => rfl
+  | cons x p ih =>
+    by_cases h : x.degree ≤ D
+    · by_cases k : x.degree ≤ d <;> simp [cut, h, k] at ih ⊢ <;> exact ih
+    · have k : ¬x.degree ≤ d := fun le => h (le.trans order)
+      simp [cut, h, k] at ih ⊢
+      exact ih
+
+/-- The machine analogue uses an opaque row type (including centers
+and error bounds). At a fixed parameter and width, the step for degree
+k can read only old degrees 0 through k. The independent scalar orbit
+and any deterministic rounding operations may be included in step. -/
+def roundedRows {α : Type} (zero : α) (seed : ℕ → α)
+    (step : ℕ → (k : ℕ) → (Fin (k+1) → α) → α) (D : ℕ) : ℕ → ℕ → α
+  | 0, k => if k ≤ D then seed k else zero
+  | n+1, k => if k ≤ D then
+      step n k (fun i => roundedRows zero seed step D n i.val)
+    else zero
+
+theorem same_rows {α : Type} (zero : α) (seed : ℕ → α)
+    (step : ℕ → (k : ℕ) → (Fin (k+1) → α) → α)
+    {d D : ℕ} (order : d ≤ D) (n k : ℕ) (used : k ≤ d) :
+    roundedRows zero seed step D n k = roundedRows zero seed step d n k := by
+  induction n generalizing k with
+  | zero => simp [roundedRows,used,used.trans order]
+  | succ n ih =>
+    rw [roundedRows, roundedRows, ite_eq_left (used.trans order), ite_eq_left used]
+    apply congrArg (step n k)
+    funext i
+    exact ih i.val ((Nat.le_of_lt_succ i.isLt).trans used)
+
+/-- One job owns a complete rounded sum, including the radius. The job
+reads only cells of the preceding triangle. A univariate row has width
+one. A bivariate row k has width k+1. Row zero can include the scalar
+orbit advanced by the caller. -/
+abbrev CellStep (α : Type) (width : ℕ → ℕ) :=
+  ℕ → (k : ℕ) → ℕ → ((a : Fin (k+1)) → Fin (width a.val) → α) → α
+
+/-- A completed batch of writes into a distinct destination. The
+completion order may vary by iteration. Old scratch contents outside
+the written set are deliberately unspecified. -/
+def scatter {α : Type} (scratch compute : ℕ → ℕ → α) :
+    List (ℕ × ℕ) → ℕ → ℕ → α
+  | [], k, i => scratch k i
+  | cell :: rest, k, i =>
+      if cell = (k,i) then compute k i else scatter scratch compute rest k i
+
+theorem scatter_hit {α : Type} (scratch compute : ℕ → ℕ → α)
+    {jobs : List (ℕ × ℕ)} {k i : ℕ} (hit : (k,i) ∈ jobs) :
+    scatter scratch compute jobs k i = compute k i := by
+  induction jobs with
+  | nil => simp at hit
+  | cons cell rest ih =>
+    by_cases h : cell = (k,i)
+    · rw [scatter, ite_eq_left h]
+    · rw [scatter, ite_eq_right h]
+      exact ih ((List.mem_cons.mp hit).resolve_left (Ne.symm h))
+
+def serialStep {α : Type} {width : ℕ → ℕ} (op : CellStep α width)
+    (n k : ℕ) (old : Fin (k+1) → ℕ → α) (i : ℕ) : α :=
+  op n k i (fun a b => old a b.val)
+
+def parallelRows {α : Type} {width : ℕ → ℕ} (seed : ℕ → ℕ → α)
+    (op : CellStep α width) (scratch : ℕ → ℕ → ℕ → α)
+    (schedule : ℕ → List (ℕ × ℕ)) : ℕ → ℕ → ℕ → α
+  | 0 => seed
+  | n+1 => scatter (scratch n) (fun k i => op n k i
+      (fun a b => parallelRows seed op scratch schedule n a.val b.val)) (schedule n)
+
+/-- Any completion order that covers the retained triangle gives
+the serial words and radii at every snapshot. No coverage requirement
+is placed on a spare diagonal, even if it disappears partway through.
+The native caller must ensure exclusive writes and join each generation. -/
+theorem parallel_rows {α : Type} {width : ℕ → ℕ} (zero : ℕ → α)
+    (seed : ℕ → ℕ → α) (op : CellStep α width) (scratch : ℕ → ℕ → ℕ → α)
+    (schedule : ℕ → List (ℕ × ℕ)) {d : ℕ}
+    (cover : ∀ n k i, k ≤ d → i < width k → (k,i) ∈ schedule n)
+    (n k i : ℕ) (degree : k ≤ d) (term : i < width k) :
+    parallelRows seed op scratch schedule n k i =
+      roundedRows zero seed (serialStep op) d n k i := by
+  induction n generalizing k i with
+  | zero => simp [parallelRows, roundedRows, degree]
+  | succ n ih =>
+    rw [parallelRows, scatter_hit _ _ (cover n k i degree term),
+      roundedRows, ite_eq_left degree, serialStep]
+    apply congrArg (op n k i)
+    funext a b
+    exact ih a.val b.val ((Nat.le_of_lt_succ a.isLt).trans degree) b.isLt
+
 def magnitude (R : ℝ) (upper : ℕ → ℝ) : ℕ → ℝ
   | 0 => 2*R
   | k+1 => (2*upper (k+1)+magnitude R upper k)*magnitude R upper k+R
@@ -256,6 +377,24 @@ theorem skipped {a c : ℂ} {s k d : ℕ} {x : Jet} {E : ℝ}
   rw [add_sub_add_left_eq_sub,symm r]
   exact (truncation hr.le hR hρ unit inlet move d _).trans
     (mul_le_mul_of_nonneg_right total (by positivity))
+
+/-- Reusing an earlier snapshot, including on a later parameter c,
+does not borrow the enclosing block's domain, endpoint or error bound.
+All three hypotheses are local to the length k + 1 that was captured. -/
+theorem shared_skipped {a c : ℂ} {s k last d D : ℕ} {x : Jet} {E : ℝ}
+    (hr : 0 < r) (hR : 0 ≤ R) (hρ : 0 ≤ ρ) (unit : ρ ≤ 1)
+    (order : d ≤ D) (hit : k ≤ last)
+    (saved : (stream a D k last).2 = some p)
+    (inlet : size r ((exactJet c s)^2) ≤ R*ρ)
+    (move : size r (variableAt c-scalar a) ≤ R*ρ)
+    (total : mass R (terms a k) ≤ M)
+    (observed : size r (x - (scalar (orbit a (k+1)) +
+        val ((exactJet c s)^2) (variableAt c-scalar a) (cut d p))) ≤ E) :
+    (split r (E + M * ρ^(d+1))).Holds x (exactJet c (s+(k+1))) := by
+  have fit := shared_prefix a order hit
+  rw [saved,Option.map_some,Option.some.injEq] at fit
+  rw [fit] at observed
+  exact skipped hr hR hρ unit inlet move total observed
 
 end
 end FractalSharkProofs.ReferenceOrbit.NewtonAdaptivePolynomial

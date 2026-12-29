@@ -1,10 +1,10 @@
 #pragma once
 
 #include "DirectConvolutionSession.h"
-#include "HybridArithmetic.h"
 #include "KernelInvoke.h"
 #include "OrbitStorageWords.h"
 #include "RefOrbitBackendPolicy.h"
+#include "ReturnMapArithmetic.h"
 #include "TaskWorkers.h"
 
 #include <algorithm>
@@ -280,7 +280,8 @@ public:
           mpf_srcptr cy,
           const Pair *state,
           uint32_t captureBits,
-          bool sparse)
+          bool sparse,
+          bool forceDirect)
     {
         Stop();
         if (!HpShark::IsSupportedLimbCount(gpu.StorageLimbs) || !ValidSeed(cx) || !ValidSeed(cy) ||
@@ -309,6 +310,9 @@ public:
                 }
             }
             if (!Active()) {
+                if (forceDirect)
+                    throw FractalSharkSeriousException(
+                        "Insufficient cooperative capacity for Adaptive GPU Direct capture");
                 gpu.Arithmetic = HpShark::OrbitProduct::Transform;
                 launch.Arithmetic = gpu.Arithmetic;
                 m_Session.emplace<HpShark::NTT::GpuOrbitSession<P>>(

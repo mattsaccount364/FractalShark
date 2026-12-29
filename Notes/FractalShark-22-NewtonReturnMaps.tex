@@ -8,11 +8,13 @@ of the critical orbit. For example, six corrections of a period
 before a separate final check. Repeated passages close to the
 critical point provide an opportunity to reduce that work.
 
-The manual \emph{GPU + CPU Adaptive Return Map (Experimental)}
-option replaces Phase~B of \cref{subsec:ff-design}. Phase~A still
-supplies the period, seed, search radius and target precision.
-Auto retains its ordinary endpoint evaluators. The adaptive solver
-uses CPU arithmetic alone when CUDA is unavailable.
+Choosing \emph{Auto -- Adaptive (Experimental)} or one of the four
+manual Adaptive engines in \emph{NR Inner Loop} replaces Phase~B of
+\cref{subsec:ff-design}. Phase~A supplies the same period, seed,
+search radius and target precision. The default \emph{Auto} keeps
+the ordinary solver. Both families permit serial CPU, multithreaded
+CPU, GPU Direct Convolution and GPU NTT evaluation. The reference
+orbit menu independently selects the generator used for rendering.
 
 Two properties distinguish refinement from the reference generator
 of \cref{sec:ref-orbit-return-maps}. The solver can skip interior
@@ -187,6 +189,137 @@ Coefficient rounding and the analytic remainder enter separately.
 A failed degree cannot trigger repeated training at that degree
 on the same family and choice of variables.
 
+\paragraph{Precision of an individual diagonal.}
+Powers of a small input attenuate errors in high-order coefficients.
+Let \(W\) denote the scalar training width in bits and \(L\)
+the number of bits in one MPIR limb. The scalar orbit retains
+all \(W\) bits. For total degree \(k\), put \(a=k\) in a
+two-variable fit and \(a=k-1\) in an entrance-only fit, since
+the latter already discounts the first power in its choice of
+\(W\). Reserving two limbs leaves \(U=\max(0,W-2L)\) bits.
+The proposed diagonal width is
+\begin{equation}
+ \label{eq:newton-diagonal-grid}
+ w_k=\min\left(W,\ L\left\lceil
+       \frac{W-\lfloor aU/6\rfloor}{L}\right\rceil\right).
+\end{equation}
+The divisor six is the first omitted degree at the highest
+supported order. When \(U<12L\) the possible saving per power
+is less than two limbs. The solver then keeps the common width
+to avoid extra clipping work on short operands.
+
+For example, a two-variable fit at \(W=5{,}184\) and \(L=64\)
+uses widths \(4{,}352\), \(3{,}520\), \(2{,}688\) and \(1{,}856\)
+for its first four diagonals. The schedule depends on the power
+and the training grid, independently of the enclosing degree.
+Clipping, accumulated arithmetic error and the analytic remainder
+still enter the acceptance checks. The sufficient bound in
+\cref{subsec:proof-newton-adaptive-precision} explains when the
+input powers offset the precision reduction.
+
+\paragraph{Sharing work between nested lengths.}
+During training for a block of length \(m\), the recurrence
+in \eqref{eq:newton-shifted-map} passes through the coefficient
+triangles for every shorter length. If a shorter return of length
+\(\ell\) is already known, the solver can retain its triangle
+after \(\ell-1\) updates. The snapshot includes the error radius
+of every coefficient. It has its own storage, so the remaining
+\(m-\ell\) updates cannot overwrite it. A request can use the
+snapshot only in the same family, with the same variables and
+fitting width, at or below its available degree. Each active
+length retains its own constant endpoint, analytic domain,
+coefficient mass and sensitivity. No high-precision history of
+all the intermediate triangles is required.
+
+For example, a degree-four fit of length \(33{,}035\) also
+supplies a degree-four triangle at \(16{,}523\) if the shorter
+level has already been discovered. By
+\cref{tab:newton-return-orders}, a separate pass there would
+cost \(16{,}522\cdot38=627{,}836\) complex products.
+An order-three request can use the first three diagonals of
+either triangle. The analytic remainder then starts at order
+four, even though the stored triangle contains one more row.
+Once a request actually uses the fourth diagonal, the solver
+retains that accuracy on later visits to the same fit. Dropping
+it again could add another correction and full validation scan.
+All products contributing to a coefficient of degree \(k\)
+use input degrees at most \(k\). A failed speculative row can
+therefore be discarded without replaying the required rows.
+
+\paragraph{Parallel coefficient updates.}
+Successive iterations in \eqref{eq:newton-shifted-map} depend
+on each other. Within one iteration every coefficient depends
+only on the preceding triangle and \(2Z_j\). The serial path
+updates the triangle in decreasing total degree, so lower
+degrees still hold the old values when a product reads them.
+Fits with fewer than 512 updates or at most two computed
+degrees use that path. Longer fits can borrow the Newton
+worker group for the duration of training. The group contains
+at most eight threads including the caller.
+
+Each thread computes complete coefficients in a separate
+destination triangle. The caller publishes the old triangle
+and \(2Z_j\), handles its own coefficients and advances the
+scalar \(Z_j\). Each sum uses the same order of products and
+rounded additions as the serial path. Only after all threads
+finish can the caller swap the triangles, take a snapshot or
+discard a spare diagonal. Each thread has private scratch.
+The two triangles and scratch require storage independent
+of the block length.
+
+For \(t^i b^{k-i}\), there are
+\(q=(i+1)(k-i+1)-2\) ordered decompositions into two
+nonconstant factors. Exchanging factors makes a pair,
+except for a possible square. Including the product with
+\(2Z_j\), the job costs \(3+3\lfloor q/2\rfloor+2(q\bmod 2)\)
+real multiplications. For load balancing the solver multiplies
+that count by the square of the destination limb count from
+\eqref{eq:newton-diagonal-grid}. It charges the caller for the
+base square first, then assigns jobs in decreasing weight to
+the thread with the smallest accumulated weight. The work
+bound in \cref{subsec:proof-newton-adaptive-work} concerns those
+weights. Actual time also depends on MPIR's choice of
+multiplication method and the wait for each new triangle.
+
+\paragraph{Deciding when to train.}
+The time spent fitting a block can exceed the cost of the
+ordinary iterations it replaces. For scheduling, the solver
+assigns equal weight to real multiplications at all widths. A general
+complex product uses three, a square uses two, and an ordinary
+MPIR update of \(Z,D\) uses seven. If \(T_d\) denotes the
+two-variable count in \cref{tab:newton-return-orders}, the
+corresponding price per training update is
+\begin{equation}
+ \label{eq:newton-fit-price}
+ C_d=3T_d-1-\sum_{j=1}^{\lfloor d/2\rfloor}(j+1).
+\end{equation}
+The subtractions account for the base square and each
+coefficient that multiplies itself. Degrees two through five
+therefore cost \(24,54,108,192\) real products per row.
+
+Let \(N\) be the number of ordinary iterations remaining,
+including the proposed jump, and let \(h\) count the current
+request and previous cost deferrals at this length since the
+last fit. A two-variable request can proceed when
+\[
+ (m-1) C_d \le 7\max(N,hm).
+\]
+Otherwise the solver defers construction and continues trying
+shorter blocks or ordinary arithmetic. The next request can
+reconsider the decision. An entrance-only fit can run at a
+substantially smaller width and uses its separate precision
+policy. For a two-variable fit below degree five, the solver
+may compute one extra diagonal. With \(\ell\) the longest
+eligible shorter length awaiting a snapshot, the condition is
+\[
+ (m-1)(C_{d+1}-C_d)
+ \le \min\bigl((\ell-1)C_{d+1},\,7(N-m)\bigr).
+\]
+The estimate bounds the extra arithmetic relative to two
+possible uses. Neither use is certain. Multiplication widths,
+device costs, error propagation and realized reuse determine
+elapsed time. Only the numerical checks authorize a jump.
+
 \paragraph{Starting a new parameter.}
 At \(s=0\) the solver first tries the shift obtained directly
 from the old wide endpoint \((Z_m,D_m,Q_m)\). Its predicted
@@ -294,11 +427,22 @@ The slope is a forecast of useful precision. It cannot predict
 all later cancellations.
 
 \paragraph{Ordinary stretches.}
-At the start of a stage the remaining length, working width,
+An explicit \emph{CPU ST -- Adaptive}, \emph{CPU MT -- Adaptive},
+\emph{GPU Direct -- Adaptive} or \emph{GPU NTT -- Adaptive} selection
+fixes the ordinary recurrence engine. The selection applies to
+every attempt, including a fresh retry, a pass without jumps and
+the independent validation. The width proposal, jump acceptance and
+outer corrections remain adaptive. CPU ST also limits fitting to the
+calling thread. Forced GPU evaluation requires CUDA and room for
+\(B\) bits in the selected engine, even for a narrow first stage.
+The solver reports an unavailable forced product.
+
+For \emph{Auto -- Adaptive}, the remaining length, working width,
 available processors and CUDA availability feed the policy of
-\cref{subsec:ff-inner-gpu}. The CPU supports serial and
-multithreaded evaluation. A GPU stage uses the ordinary Direct
-Convolution or NTT product policy of \cref{subsec:gpu-product-routing}.
+\cref{subsec:ff-inner-gpu} at each stage. The guarded pass uses the
+whole period for this CPU versus GPU decision. On a GPU the product
+policy of \cref{subsec:gpu-product-routing} uses the actual span
+and the availability of compatible tables.
 The feature solver keeps the wide value and slope resident in
 a session. It observes batches of at most 1,024 updates, stopping
 early at a possible near return or a scheduled boundary. Each
@@ -306,6 +450,42 @@ observation supplies leading words and exponents for the value
 and slope and an HDR curvature. The CPU processes the bounds
 and evaluates all maps. A transfer of the full triple is needed
 at a jump, a width change, a checkpoint or the end of the pass.
+
+Auto -- Adaptive can enlist the existing seven multiplication workers
+earlier than Auto on a CPU stage. Three products update \(Z\)
+and four update \(D\), all from the same old triple. The caller
+advances \(Q\) while the workers compute the products. If the
+ordinary choice is serial, \code{SelectAdaptiveTeam} switches
+to this team when at least eight logical processors are available,
+the coordinate width is at least \(4{,}096\) bits and at least
+\(2{,}048\) steps remain. A mapped stage counts the remaining
+suffix, since the location of the next jump is unknown. A guarded
+scan counts only the steps to the next divisor check. The
+thresholds govern scheduling and leave the arithmetic widths
+and the GPU choice unchanged. The fit and the ordinary recurrence
+borrow the same workers at separate times.
+
+\paragraph{Comparing the two automatic choices.}
+For the same seed, the target \(P_c\) is the same. Ordinary Auto
+selects a CPU or GPU backend using \(p\) and \(P_c\) before refinement.
+Adaptive prices each mapped suffix at its current width and can promote
+a serial CPU span to the product team. For example, \(P_c=5{,}003\)
+gives \(B=5{,}184\) bits, or 162 words. With eight logical processors,
+ordinary Auto selects ST. Auto -- Adaptive can use the team on a
+2,048-step span and ST on a shorter span at the same width.
+A comparison of automatic choices measures the complete policies.
+Matching the manual engine across solvers holds the product fixed
+while allowing different widths, validation work and jump counts.
+
+In a speculative CPU stage the slope can use fewer bits than
+the coordinate. The solver takes the ordinary CPU estimate
+from \cref{subsec:ff-mixed-prec}, rounds it up to a whole limb
+and caps it at the current coordinate width. The slope products
+use a shorter projection of \(Z\), which also supplies the HDR
+input for curvature. The ordinary value recurrence retains its
+coordinate grid. The GPU, a fresh
+family retry and a restored suffix use the coordinate width for
+both channels. The independent final scan uses \(B\) for both.
 
 \paragraph{Transporting errors.}
 Let \(A_z,A_D,A_Q\) bound the magnitudes of the represented
@@ -322,9 +502,9 @@ step. Factoring differences in \eqref{eq:newton-jet-step} gives
 \end{equation}
 Curvature uncertainty can make Halley unsuitable while leaving
 Newton available. The estimates assume finite upper bounds and
-an orbit inside \(|z|<4\). At width \(w\) the implementation
-allows \(2^{12-w}\) for the value and \(2^{12-w}(1+A_D)\) for
-the slope. The curvature allowance is
+an orbit inside \(|z|<4\). At coordinate width \(w\) and slope
+width \(w_D\) the implementation allows \(2^{12-w}\) for the
+value and \(2^{12-w_D}(1+A_D)\) for the slope. The curvature allowance is
 \(2^{8-h}(A_zA_Q+A_D^2)\) for an HDR significand of \(h\) bits
 (53 on the CPU, 24 in the device budget). Stage transfers have
 separate allowances. These local allowances are assumptions of
@@ -406,9 +586,22 @@ least period in a neighborhood. Independent integer tests on
 selected examples establish stronger local conclusions under
 the conditions of \cref{subsec:proof-return-newton}.
 
+The scan validates the stored coordinate for Feature Finder.
+It produces no per-pixel reference array. A regular zoom to
+the accepted feature follows the renderer's normal reference
+selection and cache rules. A valid cached render orbit may
+therefore remain in use after a fresh numerical check.
+
 \paragraph{Interruption and restart.}
-The adaptive mode uses \code{nr\_adaptive\_checkpoint.bin}.
-The ordinary modes keep the format of \cref{subsec:ff-checkpoint}.
+Each Adaptive selection has a separate checkpoint. The automatic
+choice reads \code{nr\_adaptive\_\allowbreak checkpoint.bin}.
+A manual choice inserts \code{cpu\_st\_}, \code{cpu\_mt\_},
+\code{gpu\_direct\_} or \code{gpu\_ntt\_} before the last part
+of that name. For CPU MT the resulting file name is
+\code{nr\_adaptive\_\allowbreak cpu\_mt\_\allowbreak checkpoint.bin}.
+The ordinary choices share \code{nr\_checkpoint.txt}
+(\cref{subsec:ff-checkpoint}). A cached Adaptive result also
+requires the same selection.
 The binary file records the original seed, radius, scale, period,
 requested bits, current coordinate, pass, accuracy goal, width,
 index, triple, enclosing radii, rollback state and progress through
@@ -432,10 +625,18 @@ to a newly proposed coordinate.
 \paragraph{Reading the work counts.}
 Render Details lists the requested target, engine counts and
 precision range. Validation and replayed updates already appear
-in the CPU, Direct and NTT totals. A block contributes skips only
+in the CPU, Direct and NTT totals. Multithreaded CPU work is a
+subset of the CPU total. A block contributes skips only
 when its enclosing pass is retained. Shifted jumps can also be
 polynomial jumps. Coefficient training, scalar bounds and table
-evaluation cost additional work. For View~28, a length of
+evaluation cost additional work. A shared fit counts a snapshot
+adopted for evaluation. A promotion computes a spare diagonal,
+an upgrade requests higher degree, and a deferral postpones a
+fit on cost grounds. The peak fit thread count includes the
+caller and is zero when no fit ran. During a long fit the console
+reports the team size and progress in coefficient updates.
+The orbit index stays at the
+entrance until a jump succeeds. For View~28, a length of
 \(16{,}045\) fits 56 times in the period, but even a successful
 run still pays for its final ordinary scan. The accounting in
 \cref{subsec:proof-newton-adaptive-work} separates these costs

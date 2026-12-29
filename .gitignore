@@ -40,6 +40,8 @@ FractalShark/BenchmarkResults.txt
 FractalShark/nr_checkpoint.txt
 nr_adaptive_checkpoint.bin
 nr_adaptive_checkpoint.tmp
+nr_adaptive_*_checkpoint.bin
+nr_adaptive_*_checkpoint.tmp
 FractalShark/*.png
 Notes/FractalShark.bbl
 Notes/FractalShark.blg

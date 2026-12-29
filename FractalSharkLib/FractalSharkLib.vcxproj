@@ -59,7 +59,6 @@
     <ClInclude Include="MenuTreeDef.h" />
     <ClInclude Include="MenuState.h" />
     <ClInclude Include="OpenGLContext.h" />
-    <ClInclude Include="NewtonCertificate.h" />
     <ClInclude Include="NewtonAdaptive.h" />
     <ClInclude Include="NewtonAdaptiveMaps.h" />
     <ClInclude Include="NewtonAdaptiveMath.h" />
@@ -92,8 +91,7 @@
     <ClInclude Include="RefOrbitCalc.h" />
     <ClInclude Include="RefOrbitKaratsuba.h" />
     <ClInclude Include="RefOrbitPrecision.h" />
-    <ClInclude Include="CertifiedReturnMap.h" />
-    <ClInclude Include="HybridReturnMap.h" />
+    <ClInclude Include="AdaptiveReturnMap.h" />
     <ClInclude Include="RefOrbitPrecisionStats.h" />
     <ClInclude Include="OrbitStorage.h" />
     <ClInclude Include="OrbitStorageCommands.h" />
@@ -115,7 +113,7 @@
     <ClInclude Include="HybridInterpolation.h" />
     <ClInclude Include="HybridPolynomial.h" />
     <ClInclude Include="HybridCapture.h" />
-    <ClInclude Include="HybridArithmetic.h" />
+    <ClInclude Include="ReturnMapArithmetic.h" />
     <ClInclude Include="ReturnMapStorage.h" />
     <ClInclude Include="RefOrbitCalcTemplates.h" />
     <ClInclude Include="RefOrbitDetails.h" />
@@ -159,7 +157,6 @@
     <ClCompile Include="LAReference.cpp" />
     <ClCompile Include="MenuState.cpp" />
     <ClCompile Include="OpenGLContext.cpp" />
-    <ClCompile Include="NewtonCertificate.cpp" />
     <ClCompile Include="NewtonAdaptive.cpp" />
     <ClCompile Include="NewtonAdaptiveCheckpoint.cpp" />
     <ClCompile Include="NewtonAdaptiveMaps.cpp" />
@@ -180,10 +177,7 @@
     <ClCompile Include="RefOrbitPrecision.cpp">
       <FloatingPointModel>Strict</FloatingPointModel>
     </ClCompile>
-    <ClCompile Include="CertifiedReturnMap.cpp">
-      <FloatingPointModel>Strict</FloatingPointModel>
-    </ClCompile>
-    <ClCompile Include="HybridReturnMap.cpp">
+    <ClCompile Include="AdaptiveReturnMap.cpp">
       <FloatingPointModel>Strict</FloatingPointModel>
     </ClCompile>
     <ClCompile Include="HybridInterpolation.cpp">

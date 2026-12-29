@@ -8,17 +8,15 @@ the next \(p\) updates? A \emph{return map} predicts the next
 endpoint from the first passage. The renderer still needs every
 intervening sample.
 
-Three manual reference generators exploit the square at the critical
-point. The CPU option \code{CertifiedReturnMap} observes two or three
-passages with MPIR and retains a state for exact replay
-(\cref{subsec:ref-orbit-certified-map}). The two GPU + CPU options
-share a recurrence engine, described in \cref{subsec:ref-orbit-hybrid}.
-\code{HybridReturnMap} aims to reproduce the words of ST + Periodicity.
-\code{AdaptiveReturnMap} accepts a checked sample error and can also
-interpolate a long return from a handful of earlier visits.
-Neither the per-pixel renderer nor the choice of orbit storage selects
-a return map. Automatic reference selection leaves these experimental
-choices to the user.
+The Adaptive reference generator exploits the square at the critical
+point. It can reconstruct a block with a polynomial or interpolate
+its endpoint from earlier visits. The five selections in
+\cref{tab:reference-backends} share the same checks. They differ in
+how the generator executes the ordinary steps between shortcuts.
+The default \emph{Auto} uses the conventional generators. Choosing
+\emph{Auto -- Adaptive} opts into both return maps and automatic
+engine selection. The pixel renderer and orbit storage remain
+independent choices.
 
 \subsection{Rebasing a reference on its own prefix}
 \label{subsec:ref-orbit-self-rebase}
@@ -75,156 +73,87 @@ or several thousand. The coefficients can grow and the terms can
 cancel, so the generator must bound the effect of the omitted
 powers on each projected sample.
 
-\paragraph{Which samples have to agree?}
-Let \(S_j\) be the state produced by the finite, factored ST recurrence
-in \cref{subsec:ref-orbit-st} at the selected precision \(P\) in bits,
-after rounding to whole MPIR limbs. Each component has two projections.
-The \emph{control} value drives the derivative, periodicity and bailout
-tests. The \emph{published} value goes to the storage builder. For
-example, truncating to binary64 and rounding to the nearest binary64
-number can choose adjacent values. Copying just the published value
-could change the stopping index.
+\paragraph{Which values drive the renderer?}
+Let \(S_j\) denote the state of the finite, factored ST recurrence in
+\cref{subsec:ref-orbit-st} at precision \(P\) bits, rounded up to
+whole MPIR limbs. It provides a comparison for the accuracy analysis.
+Running that recurrence again to check every step would consume the
+very work that a map saves. Instead the engine encloses \(S_j\)
+using a computed center and an outward error bound.
 
-All three generators have a separate CPU driver for observation.
-It submits the published pair, compares the control pair with the
-current derivative and viewport radius, and, if iteration continues,
-updates the derivative and applies \eqref{eq:bailout-test}. A stop
-can occur anywhere inside a block. Reusing the old derivative would
-lose the sensitivity accumulated since the previous passage.
+Adaptive uses one rounded pair for both the storage builder and the
+stopping calculation. The host submits each pair, checks periodicity
+against the current derivative and viewport radius, and, if needed,
+updates the derivative and evaluates \eqref{eq:bailout-test}. A stop
+can occur inside a block. Copying an old derivative would lose
+sensitivity accumulated since the earlier passage. The component
+check in \cref{subsec:hybrid-words} permits adjacent rounded words,
+so the derivative, stopping index and pixels can differ from ST.
 
-The CPU and GPU + CPU \emph{Certified} choices check that both
-projections are fixed across the enclosure of \(S_j\). A failed
-check can mean that the interval reaches a rounding boundary even
-when the actual words agree. The \emph{Adaptive} choice uses a
-single rounded value for both decisions and publication. It checks
-the distance to \(S_j\) at the sample precision. Its derivative,
-stopping index and downstream pixels can differ from those of ST.
-The tests in \cref{subsec:hybrid-words} specify the two contracts.
-
-A single test for a disk of block inputs can serve many visits to
-an interior position. \Cref{fig:ref-return-blocks} illustrates three
-ways to obtain a usable disk. All still require a linear pass over
-the logical samples. The main saving comes from omitting products
-at the scale of the coordinate precision.
+\Cref{fig:ref-return-blocks} separates two kinds of reuse. Recognizing
+a familiar projected pair after computing a wide state saves work on
+the host. Avoiding a wide product requires a way to resume at the far
+end of the block. In either case the observer still has work linear
+in the number of published samples.
 
 \begin{figure}[!htbp]
 \centering
-\begin{tikzpicture}[x=2.85cm,y=0.90cm,font=\small,
-  direct/.style={draw=blue!55!black,fill=blue!8},
-  capture/.style={draw=orange!70!black,fill=orange!17},
+\begin{tikzpicture}[x=2.50cm,y=0.93cm,font=\small,
+  ordinary/.style={draw=blue!55!black,fill=blue!8},
   reuse/.style={draw=teal!65!black,fill=teal!10}]
   \foreach \i/\marktext in {0/0,1/p,2/2p,3/3p,4/4p}{
     \draw[gray!55,densely dashed] (\i,0.16) -- (\i,-3.28);
     \node[above] at (\i,0.16) {\(\marktext\)};
   }
   \node[anchor=east] at (-0.06,0.47) {Sample index};
-  \foreach \y/\route in {0/CPU closed,1/CPU fitted,2/Hybrid fit}{
+  \foreach \y/\route in {0/Projection reuse,1/Polynomial,2/Interpolation}{
     \node[anchor=east,font=\small\bfseries] at (-0.06,{-0.52-1.12*\y}) {\route};
   }
-  \draw[direct] (0,-0.12) rectangle (2,-0.92) node[midway] {Two MPIR blocks};
-  \draw[reuse] (2,-0.12) rectangle (4,-0.92) node[midway] {Repeat through endpoint};
-  \draw[direct] (0,-1.24) rectangle (3,-2.04) node[midway] {Three MPIR blocks};
-  \draw[reuse] (3,-1.24) rectangle (4,-2.04) node[midway] {CPU fit};
-  \draw[capture] (0,-2.36) rectangle (1,-3.16) node[midway] {GPU prefix};
-  \draw[reuse] (1,-2.36) rectangle (4,-3.16) node[midway] {CPU return polynomial};
-  \foreach \x/\y in {2/-0.52,3/-1.64,1/-2.76}
+  \draw[ordinary] (0,-0.12) rectangle (4,-0.92) node[midway] {Ordinary recurrence throughout};
+  \draw[ordinary] (0,-1.24) rectangle (1,-2.04) node[midway] {Prefix};
+  \draw[reuse] (1,-1.24) rectangle (4,-2.04) node[midway] {Evaluate fitted endpoints};
+  \draw[ordinary] (0,-2.36) rectangle (3,-3.16) node[midway] {Collect endpoint pairs};
+  \draw[reuse] (3,-2.36) rectangle (4,-3.16) node[midway] {Jump};
+  \foreach \x/\y in {2/-2.04,3/-2.04,4/-2.04,4/-3.16}
     \fill[black] (\x,\y) circle[radius=2.2pt];
 \end{tikzpicture}
-\caption[Direct work before return-map reuse]{The first four blocks
-of three successful calculations with the same block length \(p\).
-A dot marks the last directly computed endpoint used to start
-reuse. Each row supplies all \(4p\) successors of the shared zero.
-The fitted and hybrid rows repeat interiors and evaluate new
-endpoints. The closed row can also repeat each endpoint.}
+\caption[Ordinary work and checked returns]{Three possible ways to
+supply the same number of successors. Blue spans use ordinary
+arithmetic. Each dot ends a block whose interior samples can be
+copied after the new endpoint passes its checks. The example omits
+speculative batches. The number of observations before interpolation
+depends on the input.}
 \label{fig:ref-return-blocks}
 \end{figure}
 
-\subsection{Certified rebasing on the CPU}
-\label{subsec:ref-orbit-certified-map}
-
-The \code{CertifiedReturnMap} generator spends two or three blocks on
-direct MPIR arithmetic to avoid later full-width products
-(\cref{fig:ref-return-blocks}). It considers a new nonzero minimum
-below \(2^{-53}\) in magnitude at an index \(p\ge32\). The working
-precision must be at least 128 bits, the iteration budget must
-accommodate four blocks, and the projected template must fit in
-\(64\,\mathrm{MiB}\). The filters limit the cost of an attempt.
-Direct generation continues if no candidate qualifies.
-
-\paragraph{Can the whole block repeat?}
-Write \(r_i=S_{ip}\). If the upper estimate of \(|r_1|\) lies in
-\([2^e,2^{e+1})\), set \(U=2^{e+2}\). The second direct block
-starts at \(r_1\) and supplies the template \(S_{p+j}\) for
-\(1\le j<p\). For any other input \(|u|\le U\), the first
-difference before rounding is \(u^2-r_1^2\), of magnitude at most
-\(2U^2\). The calculator propagates this bound through the block,
-including the rounding of both ST trajectories. Each interior disk
-must preserve both projections of its template entry. If a position
-fails, the direct orbit remains available for a closer return.
-
-Let \(R\) be the resulting endpoint radius about \(r_2\).
-If \(|r_2|+R<U\) and every point in the endpoint disk gives the
-same control and published words as \(r_2\), the output of the
-block is again a valid input. The same argument then applies on
-every subsequent visit. Even distinct MPIR states whose rounded
-interpolation nodes coincide can satisfy this test.
-
-\paragraph{When the endpoint moves.}
-If \(r_2\) lies inside the domain but the disk cannot close, the
-calculator obtains a third direct return \(r_3\). Given three
-in-domain returns, it fits a quadratic \(Q\) in \(t=(u/U)^2\)
-using the normalized input and output pairs
-\[
- (0,r_1/U),\quad ((r_1/U)^2,r_2/U),\quad ((r_2/U)^2,r_3/U).
-\]
-The prediction \(UQ(t)\) replaces a full block of ST products.
-For \(Q(t)=q_0+q_1t+q_2t^2\), undoing the normalization gives
-\[
- UQ\bigl((u/U)^2\bigr)=Uq_0+\frac{q_1}{U}u^2+\frac{q_2}{U^3}u^4 .
-\]
-A quadratic fit in the squared input therefore represents a quartic
-in the entering state. Its coefficients come from three measured
-returns and can differ from the first coefficients of the exact
-expansion in \eqref{eq:ref-return-even}.
-
-The fit uses integer real and imaginary components on a common
-binary grid. Closely spaced knots can amplify the residual at the
-three nodes. The calculator accounts for that amplification, the
-omitted terms, grid rounding and the incoming uncertainty before
-accepting the next endpoint (\cref{subsec:proof-certified-map}).
-
-The calculator checks the endpoint before using the first interior
-sample. It starts with 128 fractional bits and doubles that width up
-to \(\min(512,P)\). Widening the grid reduces the rounding allowance
-while keeping the same polynomial degree. Each retry starts the
-endpoint chain at \(r_3\). On a final failure after \(k\) accepted blocks,
-the calculator replays \(kp\) direct updates from \(r_3\) and continues
-with ST arithmetic. The earlier control tests and storage writes
-stand. A late replay can cost nearly as much as the work it replaces.
-
-By default one thread advances the direct prefix. With
-\code{FS\_RETURN\_MAP\_THREADS=3}, two workers compute the real and
-imaginary updates from an immutable pair while the caller checks
-the current sample. Both workers park before the first shortcut.
-The factorization and doubling order remain those of ST.
-
-\subsection{Two hybrid generators and one stream of states}
+\subsection{One trajectory with four ordinary engines}
 \label{subsec:ref-orbit-hybrid}
 
 A reference at a million bits can require thousands of machine words
 per coordinate while its consumer needs only a significand and an
-exponent. The challenge is to retain enough information to continue
-at full depth. Rounding every state to its displayed value would
-destroy the low bits needed at a later close return.
+exponent. Rounding every state to its displayed value would destroy
+the low bits needed at a later close return. Each engine therefore
+advances an unprojected state. The host handles observation, fitting,
+interpolation, perturbation tails and acceptance for all four engines.
 
-The two hybrid choices instantiate the same engine with different
-sample tests. The GPU can execute ordinary wide steps with either
-product of \cref{subsec:gpu-product-routing}. A dedicated CPU
-recurrence takes over at small widths. The CPU also proposes return
-lengths, certifies the samples, builds maps, and runs the observer
-of \cref{subsec:ref-orbit-self-rebase}. The engine can return to
-ordinary arithmetic after a map. ST, MT3 and the ordinary GPU
-generator retain their own loops.
+\begin{description}
+\item[CPU ST.] The serial loop forms \((x+y)(x-y)\) and \((2x)y\)
+  before adding the corresponding components of \(c_\star\).
+  Selecting CPU ST explicitly also keeps coefficient training serial.
+\item[CPU MT3.] Two workers compute \(x^2\) and \(y^2\) while the
+  caller computes \(2(xy)+\Im c_\star\). After both workers finish,
+  the caller forms \(x^2-y^2+\Re c_\star\). The three products read
+  the same immutable pair. Rounding can differ from CPU ST.
+\item[GPU Direct and GPU NTT.] The device uses the selected product
+  of \cref{subsec:gpu-product-routing} for ordinary recurrence batches
+  and transfers leading words and occasional wide anchors to the host.
+\end{description}
+Both CPU formulas read the parameter at full precision and write to
+a second pair at the requested precision. Swapping pairs retains the
+previous state for a possible retry. The ordinary ST, MT3 and GPU
+generators have their own loops. An Adaptive engine override fixes
+the ordinary arithmetic throughout the attempt, including retries
+and recapture. It still permits a precision change or a checked jump.
 
 Three widths have different jobs.
 \begin{description}
@@ -273,14 +202,7 @@ every product.
 \label{subsec:hybrid-words}
 
 The test applies to each component of each requested sample,
-including a proposed endpoint. For the Certified hybrid the CPU
-requires every value in the enclosure to give the same truncated
-control and the same rounded publication under the actual conversion
-rules of \cref{subsec:proof-hybrid-return}. A large exponent gap,
-a power of two or a value close to a midpoint can make that difficult
-even when the GPU arithmetic is accurate.
-
-For Adaptive let \(h\) be a real captured coordinate, \(a\) its
+including a proposed endpoint. Let \(h\) be a real captured coordinate, \(a\) its
 error radius, and \(v\) the exact real value of the rounded word,
 including any HDR exponent. Let \(d\) be 24 or 53 significand bits
 and \(2^{e-1}\le |h|<2^e\). The engine requires the interval to
@@ -347,14 +269,21 @@ transfers, and departures from the suggested widths require their
 own allowances. The acceptance test always uses the actual errors.
 
 \paragraph{Where a step runs.}
-The current policy uses \(T=12{,}288\) bits, the sustained CPU to
-GPU crossover in \cref{subsec:gpu-product-routing}. A fresh stage
-below \(T\) uses the CPU, with a Direct Convolution start for the
-Certified hybrid at small \(P\). A resident device stage can shrink
-down to the smallest supported active grid before moving to the CPU.
-The first and subsequent GPU stages choose between Direct Convolution
-and NTT by the same active-limb rule. No stopwatch or view number
-enters the decision.
+When CUDA is available and the full width fits the device,
+\emph{Auto -- Adaptive} uses a CPU ST stage for a fresh request below
+\(T=12{,}288\) bits. A resident device stage can shrink to 129 active
+32-bit words before moving back to the CPU. A device request up to
+2,240 active words uses Direct Convolution when the cooperative
+launch is available. Larger widths use NTT. These decisions use
+precision and residency alone. The ordinary Auto policy in
+\cref{subsec:gpu-product-routing} also prices the length of the job.
+
+When GPU calculation is bypassed or the initial request exceeds
+524,288 device words, Auto -- Adaptive selects the CPU engine once
+for the reference. At 640 requested bits or more with at least
+three logical processors it uses MT3. Otherwise it uses ST. A later
+width reduction can then leave the workers in place. An explicit
+engine selection bypasses both crossovers.
 
 The requested width can change inside a batch of up to 1,024 states.
 Retaining a covering transform of the same length avoids rebuilding
@@ -376,8 +305,8 @@ restore. \Cref{subsec:return-map-delivery} distinguishes a local
 restore from discarding the orbit.
 
 \paragraph{How much travels to the CPU.}
-Let \(C=\min(P,T)\). The Certified hybrid requests a capture of
-\(C\) bits per component. Adaptive at \(P\ge T\) defers wide
+Let \(C=\min(P,T)\). Below \(T\) the engine keeps a wide
+training history from the start. At \(P\ge T\) it defers wide
 polynomial training. For a maximum of \(N\) requested updates,
 its initial request is
 \[
@@ -499,8 +428,10 @@ Substituting the stored polynomial in
  \label{eq:hybrid-fit}
 \end{equation}
 The CPU visits powers in descending order, preserving the old
-lower powers. For sufficiently long, wide fits a second thread
-can prepare the independent linear term in alternating tiles.
+lower powers. Except for forced CPU ST, a second thread can
+prepare the independent linear term in alternating tiles when there
+are at least two terms, \(p\ge1{,}024\) and the first coefficient
+requires at least \(T/4\) bits.
 The degree-eight case, also used in recovery, has endpoint form
 \begin{equation}
  H_p+t\bigl(a_{1,p}+t(a_{2,p}+t(a_{3,p}+t a_{4,p}))\bigr).
@@ -721,18 +652,25 @@ coordinate precision.
 A terminal failure, such as an unavailable capture, an unresolved
 full-width sample, or an exhausted tail retry, discards the entire
 hybrid attempt. The replacement starts at \(z_0=0\) with a fresh
-builder and derivative. Native binary32 and binary64 use ST +
-Periodicity. HDR binary32 and binary64 use ordinary GPU generation
-with its own Direct Convolution or NTT policy and rounding.
-A GPU replacement no longer has an ST certificate. Render Details
-and the log distinguish the requested backend from the actual
-generator and report the rejection index and cause. Failure to
-prove a projection is inconclusive about its actual value.
+builder and derivative. A forced ST or MT3 calculation restarts
+with its ordinary periodic counterpart. A forced GPU calculation
+keeps its product and requires an ordinary HDR output path for
+recovery. An unavailable forced engine or an unsupported output
+reports a failure. The generator cannot silently substitute another
+product for a manual comparison.
 
-Scaled references requiring additional glitch flags use ST +
-Periodicity. Bypassing GPU calculation or exceeding the available
-device precision also routes a hybrid request to the CPU
-(\cref{subsec:reference-precision-override}). Double-float consumers
+For Auto -- Adaptive with a GPU plan, HDR recovery uses the ordinary
+GPU product policy. Native binary32 and binary64 instead restart with
+ST + Periodicity. A CPU-only plan retains its chosen ST or MT3
+engine on restart. The replacement follows its own precision,
+rounding and stopping rules. Render Details and the log distinguish
+the selection from the actual generator and report the rejection
+index and cause. Failure to prove an enclosure says nothing definite
+about the accuracy of a discarded sample.
+
+Scaled references requiring extra glitch flags go directly to ST +
+Periodicity under Auto -- Adaptive. A forced Adaptive selection
+requires a supported sample format. Double-float consumers
 use the corresponding binary64 source before conversion. The
 guarantees here end at the source pairs submitted to the storage
 methods of \cref{subsec:orbit-storage}. Lossy RC still incurs its
@@ -740,15 +678,23 @@ own reconstruction error. No acceptance rule establishes the
 mathematical period of the parameter.
 
 \paragraph{Lifetime and space.}
-The two hybrid modes use file-backed growable vectors
+All five choices use file-backed growable vectors
 (\cref{sec:disk_backed_growable_vectors}) for orbit-scale projected
 pairs, training history and sparse records. Full-grid checkpoints
 and transfer windows cover a small number of batches. The linear
 coefficient worker uses two tiles. These limits on active scratch
-do not bound the file sizes. The driver may retain an addressable
-pair per logical index even for compressed output. Sparse anchor
-bytes are part of the reported scratch bytes. The output orbit,
-device workspace and LA tables are separate allocations.
+do not bound the file sizes. The driver retains one rounded pair at each
+logical successor for repeat lookups even with compressed output.
+While training is deferred, the probe stores two binary64 words and
+two 32-bit exponents per successor, a total of 24 bytes. It derives
+magnitudes from these words when forecasting a reduction.
+Promotion to a training history can cost much more. For example,
+two 12,288-bit significands occupy 3,072 bytes before any metadata
+or partially filled limbs. A repeated row can share earlier limbs.
+The reported scratch bytes count logical data, including sparse
+anchors. They measure neither peak allocation nor resident memory.
+The output orbit, device workspace and LA tables are separate
+allocations.
 
 \subsection{Counting the work saved by a return}
 \label{subsec:return-map-example}

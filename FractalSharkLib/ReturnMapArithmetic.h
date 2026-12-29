@@ -1,6 +1,6 @@
 #pragma once
 
-#include "CertifiedReturnMap.h"
+#include "RefOrbitPrecision.h"
 #include "RefOrbitPublication.h"
 #include "ReturnMapStorage.h"
 
@@ -12,6 +12,22 @@
 #include <limits>
 
 namespace FractalShark::ReturnMap {
+
+// Common proposal thresholds for reference and derivative maps. Neither
+// a small return nor its index is evidence of accuracy or periodicity.
+inline constexpr uint64_t MinimumBlock = 32;
+inline constexpr int MinimumDepth = 53;
+
+inline RefOrbitErrorBound
+Magnitude(mpf_srcptr x, mpf_srcptr y)
+{
+    // A zero coordinate contributes no error, even when the other
+    // component is far smaller than the least binary64 subnormal.
+    const auto component = [](mpf_srcptr value) {
+        return mpf_sgn(value) ? RefOrbitErrorBound::FromMpfUpper(value) : RefOrbitErrorBound{};
+    };
+    return RefOrbitErrorBound::Norm(component(x), component(y));
+}
 
 // All decisions use outward magnitudes. Logarithms below are solely work
 // proposals or diagnostics, never an acceptance test.

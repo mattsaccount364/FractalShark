@@ -5,11 +5,17 @@
 #include "DirectConvolutionSession.h"
 #include "Environment.h"
 #include "NewtonAdaptiveMaps.h"
+#include "ScopedMpir.h"
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <bit>
+#include <chrono>
+#include <immintrin.h>
 #include <limits>
+#include <optional>
+#include <vector>
 
 namespace FractalShark::ReturnMap {
 namespace {
@@ -34,8 +40,7 @@ public:
     State(uint32_t bits, uint32_t trainingBits, Variables variables)
         : Bits(bits), TrainingBits(trainingBits), EntranceOnly(variables == Variables::Entrance),
           Math(bits), Parameter(TrainingBits), Z(TrainingBits), Next(TrainingBits), Factor(TrainingBits),
-          Term(TrainingBits), SumTerm(TrainingBits), One(TrainingBits), Accumulator(bits), Row(bits),
-          ProductJet(bits)
+          One(TrainingBits), Accumulator(bits), Row(bits), ProductJet(bits)
     {
         if (!TrainingBits || TrainingBits > Bits)
             throw FractalSharkSeriousException("Invalid Newton coefficient precision");
@@ -49,22 +54,242 @@ public:
         return *Terms[k * (k + 1) / 2 + i];
     }
 
-    bool
-    Train(const JetDisk &base, uint64_t length, size_t degree, Newton::AdaptiveStats &stats)
+    // A degree-k response is attenuated by the kth power of the
+    // normalized input. Budget one sixth of the useful width per power
+    // since the first omitted term at maximum degree has power six.
+    // Entrance-only planning already discounts the leading power.
+    // Keep the same schedule for every length and requested degree, so
+    // a spare diagonal cannot alter an existing coefficient. This is a
+    // cost proposal only. JetMath charges clipping and rounding, and
+    // the actual disks still have to pass the endpoint and step checks.
+    uint32_t
+    CoefficientBits(size_t k) const
     {
-        Degree = 0;
-        if (!length || !degree || degree > MaxDegree)
-            return false;
-        for (size_t k = 1; k <= degree; ++k) {
+        constexpr uint32_t guard = 2 * GMP_NUMB_BITS;
+        const auto useful = TrainingBits - std::min(TrainingBits, guard);
+        // On short MPIR operands the extra clipping and error bookkeeping
+        // can dominate. Require at least a guard's worth of savings per
+        // power before switching away from the common grid.
+        if (useful / (MaxDegree + 1) < guard)
+            return TrainingBits;
+        const auto powers = k - (EntranceOnly ? 1 : 0);
+        const auto saved = static_cast<uint32_t>(powers * useful / (MaxDegree + 1));
+        return std::min(TrainingBits, WholeLimbs(TrainingBits - saved));
+    }
+
+    using Triangle = std::array<std::unique_ptr<JetDisk>, (MaxDegree + 1) * (MaxDegree + 2) / 2>;
+
+    struct Job {
+        size_t K, I;
+        uint64_t Weight;
+    };
+
+    // Each lane owns the complete sum for each of its monomials. Assigning
+    // individual products instead would change the order of rounded sums.
+    // All MPIR storage, including the scratch that swaps into a triangle,
+    // is allocated and destroyed on the caller's thread.
+    struct alignas(64) Lane {
+        explicit Lane(uint32_t bits) : Math(bits), Term(bits), Sum(bits) {}
+        std::atomic<uint64_t> Done{};
+        size_t Failure{};
+        uint64_t Products{};
+        uint64_t Weight{};
+        std::vector<Job> Jobs;
+        JetMath Math;
+        JetDisk Term, Sum;
+    };
+
+    // There are (i+1)*(k-i+1)-2 nonconstant ordered decompositions of
+    // t^i b^(k-i). Pair symmetric products. An odd count leaves one square.
+    // Weight the real products by limb pairs, just for load balancing.
+    static uint64_t
+    ProductWeight(uint32_t bits, size_t products)
+    {
+        const uint64_t limbs = WholeLimbs(bits) / GMP_NUMB_BITS;
+        return products * limbs * limbs;
+    }
+
+    static uint32_t
+    ThreadCount(uint64_t length, size_t degree, bool entranceOnly)
+    {
+        // Short prefixes and small triangles cannot amortize a worker
+        // handoff per iteration. Cap the team at the size of the existing
+        // seven-product Newton group plus its caller. Reserve a minimum
+        // of two jobs per lane on the dense triangle. A univariate fit
+        // has at most five, generally much wider, coefficients.
+        constexpr uint64_t minimumRows = 512;
+        constexpr uint32_t maxThreads = 8;
+        if (length <= minimumRows || degree <= 2)
+            return 1;
+        const auto useful = entranceOnly ? degree + 1 : (degree * (degree + 3) / 2 + 1) / 2;
+        return std::max(
+            1u,
+            std::min({Platform::LogicalProcessorCount(), maxThreads, static_cast<uint32_t>(useful)}));
+    }
+
+    void
+    Advance(Lane &lane, Triangle &destination, size_t degree)
+    {
+        lane.Failure = MaxDegree + 1;
+        lane.Products = 0;
+        for (const auto &[k, i, weight] : lane.Jobs) {
+            if (k > degree)
+                continue;
+            auto &out = *destination[k * (k + 1) / 2 + i];
+            auto &sum = lane.Sum;
+            auto &term = lane.Term;
+            sum.Center.Target(out.Center.Bits());
+            term.Center.Target(out.Center.Bits());
+            lane.Math.Multiply(sum, Factor, Coefficient(k, i));
+            ++lane.Products;
+            for (size_t a = 1; 2 * a <= k; ++a) {
+                const auto b = k - a;
+                const auto lo = i > b ? i - b : 0;
+                const auto hi = std::min(a, a == b ? i / 2 : i);
+                for (size_t h = lo; h <= hi; ++h) {
+                    lane.Math.Multiply(term, Coefficient(a, h), Coefficient(b, i - h));
+                    ++lane.Products;
+                    JetMath::Add(out, sum, term);
+                    if (a != b || 2 * h != i)
+                        JetMath::Add(sum, out, term);
+                    else
+                        sum.Swap(out);
+                }
+            }
+            if (k == 1 && !i)
+                JetMath::Add(out, sum, One);
+            else
+                out.Swap(sum);
+            if (!out.Error.IsFinite())
+                lane.Failure = std::min(lane.Failure, k);
+        }
+    }
+
+    // Dividing the triangle once per fit avoids per-row task submission
+    // and a shared work queue. Lane zero also computes the next scalar Z.
+    void
+    AssignJobs(std::span<std::unique_ptr<Lane>> lanes, size_t degree, Triangle &staged)
+    {
+        std::vector<Job> jobs;
+        for (size_t k = degree; k > 0; --k) {
+            const auto bits = CoefficientBits(k);
             for (size_t i = EntranceOnly ? k : 0; i <= k; ++i) {
-                auto &value = Terms[k * (k + 1) / 2 + i];
+                const auto index = k * (k + 1) / 2 + i;
+                auto &value = Terms[index];
                 if (!value)
                     value = std::make_unique<JetDisk>(TrainingBits);
+                value->Center.Target(bits);
                 value->Set(k == 1 ? 1 : 0);
+                if (lanes.size() > 1) {
+                    staged[index] = std::make_unique<JetDisk>(TrainingBits);
+                    staged[index]->Center.Target(bits);
+                }
+                const auto pairs = (i + 1) * (k - i + 1) - 2;
+                const auto products = 3 + 3 * (pairs / 2) + 2 * (pairs % 2);
+                jobs.push_back({k, i, ProductWeight(bits, products)});
             }
         }
+        if (lanes.size() == 1) {
+            // In place, decreasing degree preserves the previous inputs.
+            lanes.front()->Jobs = std::move(jobs);
+            return;
+        }
+        lanes.front()->Weight = ProductWeight(TrainingBits, 2);
+        std::stable_sort(
+            jobs.begin(), jobs.end(), [](const Job &a, const Job &b) { return a.Weight > b.Weight; });
+        for (auto job : jobs) {
+            auto &target =
+                **std::min_element(lanes.begin(), lanes.end(), [](const auto &a, const auto &b) {
+                    return a->Weight < b->Weight;
+                });
+            target.Weight += job.Weight;
+            target.Jobs.push_back(job);
+        }
+    }
+
+    // A snapshot owns its MPIR words. Scratch accumulators, including
+    // the scalar recurrence Z, never escape the advancing trainer.
+    std::unique_ptr<DifferentialPolynomial>
+    Snapshot(size_t degree)
+    {
+        auto fit = std::make_unique<DifferentialPolynomial>(
+            Bits, TrainingBits, EntranceOnly ? Variables::Entrance : Variables::EntranceAndParameter);
+        auto &target = *fit->m_State;
+        for (size_t k = 1; k <= degree; ++k) {
+            for (size_t i = EntranceOnly ? k : 0; i <= k; ++i) {
+                auto &term = target.Terms[k * (k + 1) / 2 + i];
+                term = std::make_unique<JetDisk>(TrainingBits);
+                term->Center.Target(CoefficientBits(k));
+                term->Assign(Coefficient(k, i));
+            }
+        }
+        target.Degree = degree;
+        return fit;
+    }
+
+    bool
+    Train(const JetDisk &base,
+          uint64_t length,
+          size_t required,
+          bool reserveNext,
+          std::span<Prefix> prefixes,
+          Platform::TaskWorkers *workers,
+          Newton::AdaptiveStats &stats)
+    {
+        Degree = 0;
+        if (!length || !required || required > MaxDegree || (reserveNext && required == MaxDegree))
+            return false;
+        uint64_t previous = 1;
+        for (const auto &prefix : prefixes) {
+            if (prefix.Length <= previous || prefix.Length >= length || prefix.Fit)
+                return false;
+            previous = prefix.Length;
+        }
+        size_t degree = required + reserveNext;
+        const auto count = workers ? ThreadCount(length, degree, EntranceOnly) : 1u;
+        stats.MaxFitThreads = std::max(stats.MaxFitThreads, count);
+        std::vector<std::unique_ptr<Lane>> lanes;
+        for (size_t n = 0; n < count; ++n)
+            lanes.push_back(std::make_unique<Lane>(TrainingBits));
+        Triangle staged;
+        AssignJobs(lanes, degree, staged);
         Parameter.Assign(base);
         Z.Assign(Parameter);
+        // One batch holds the same workers for the entire fit. Release the
+        // immutable triangle and 2Z once per row. Acquire each completion
+        // before swapping triangles, taking snapshots or changing degree.
+        // The stop sentinel cannot equal j, which is strictly below length.
+        constexpr auto stop = std::numeric_limits<uint64_t>::max();
+        alignas(64) std::atomic<uint64_t> published{};
+        std::optional<Platform::TaskWorkers::Batch> batch;
+        if (count > 1) {
+            batch.emplace(
+                *workers,
+                count - 1,
+                [&](size_t index) {
+                    MpirTlsScope tls(MpirTlsScope::Mode::Bounded);
+                    auto &lane = *lanes[index + 1];
+                    uint64_t seen = 0;
+                    for (;;) {
+                        const auto row = published.load(std::memory_order_acquire);
+                        if (row == stop)
+                            return;
+                        if (row == seen) {
+                            _mm_pause();
+                            continue;
+                        }
+                        Advance(lane, staged, degree);
+                        seen = row;
+                        lane.Done.store(row, std::memory_order_release);
+                    }
+                },
+                [&] { published.store(stop, std::memory_order_release); });
+        }
+        // Fitting does not advance the Newton iteration counter. Limit
+        // logging by elapsed time, independently of checkpoint cadence.
+        constexpr auto progressInterval = std::chrono::seconds{1};
+        constexpr uint64_t pollRows = 64;
+        auto nextProgress = std::chrono::steady_clock::now() + progressInterval;
         // D_1 = t+b. D_{j+1}=2Z_j D_j + D_j^2 + b.
         // Train by streaming one scalar prefix at the coefficient width.
         // There is no array of high-precision triples and no derivative
@@ -72,49 +297,62 @@ public:
         for (uint64_t j = 1; j < length; ++j) {
             if (Stopping(j) || !Inside(Z.Upper()))
                 return false;
-            JetMath::Add(Factor, Z, Z);
-            // Descending total degree keeps both factors of every product
-            // at the old index. Count symmetric off-diagonal entries twice.
-            for (size_t k = degree; k > 0; --k) {
-                for (size_t i = EntranceOnly ? k : 0; i <= k; ++i) {
-                    auto &out = Coefficient(k, i);
-                    Math.Multiply(SumTerm, Factor, out);
-                    ++stats.TrainingProducts;
-                    for (size_t a = 1; 2 * a <= k; ++a) {
-                        const auto b = k - a;
-                        const auto lo = i > b ? i - b : 0;
-                        const auto hi = std::min(a, a == b ? i / 2 : i);
-                        for (size_t h = lo; h <= hi; ++h) {
-                            Math.Multiply(Term, Coefficient(a, h), Coefficient(b, i - h));
-                            ++stats.TrainingProducts;
-                            JetMath::Add(out, SumTerm, Term);
-                            if (a != b || 2 * h != i)
-                                JetMath::Add(SumTerm, out, Term);
-                            else
-                                SumTerm.Swap(out);
-                        }
-                    }
-                    if (k == 1 && !i)
-                        JetMath::Add(out, SumTerm, One);
-                    else
-                        out.Swap(SumTerm);
-                    if (!out.Error.IsFinite())
-                        return false;
-                }
+            if (j % pollRows == 0 && std::chrono::steady_clock::now() >= nextProgress) {
+                Log::LogLine(__FILE__, __LINE__)
+                    << "Adaptive Newton fitting block " << length << ", degree " << degree << ", "
+                    << TrainingBits << " bits, " << count << " thread(s), " << (j - 1) << " / "
+                    << (length - 1) << " coefficient updates";
+                nextProgress = std::chrono::steady_clock::now() + progressInterval;
             }
+            JetMath::Add(Factor, Z, Z);
+            if (batch)
+                published.store(j, std::memory_order_release);
+            Advance(*lanes.front(), batch ? staged : Terms, degree);
             Math.Multiply(Next, Z, Z);
             JetMath::Add(Z, Next, Parameter);
-            ++stats.TrainingSteps;
             ++stats.TrainingProducts;
+            auto failed = MaxDegree + 1;
+            for (size_t n = 0; n < count; ++n) {
+                const auto &lane = *lanes[n];
+                while (n && lane.Done.load(std::memory_order_acquire) != j) {
+                    if (batch->Failed())
+                        batch->Wait();
+                    _mm_pause();
+                }
+                stats.TrainingProducts += lane.Products;
+                failed = std::min(failed, lane.Failure);
+            }
+            if (failed <= required)
+                return false;
+            // A bad spare diagonal cannot invalidate lower degrees. Its
+            // jobs are omitted from every subsequent row of this fit.
+            if (failed <= degree)
+                degree = required;
+            if (batch)
+                Terms.swap(staged);
+            ++stats.TrainingSteps;
+            if (!prefixes.empty() && prefixes.front().Length == j + 1) {
+                prefixes.front().Fit = Snapshot(degree);
+                prefixes = prefixes.subspan(1);
+            }
         }
+        if (batch)
+            batch->Wait();
         Degree = degree;
         stats.MaxDegree = std::max(stats.MaxDegree, uint32_t(degree));
         return true;
     }
 
     void
-    Evaluate(const Jet &base, const Jet &t, const Jet &b, Jet &out, Newton::AdaptiveStats &stats)
+    Evaluate(const Jet &base,
+             const Jet &t,
+             const Jet &b,
+             size_t degree,
+             Jet &out,
+             Newton::AdaptiveStats &stats)
     {
+        if (!degree || degree > Degree)
+            throw FractalSharkSeriousException("Invalid Newton polynomial evaluation degree");
         if (EntranceOnly) {
             // Evaluate just the pure powers of the squared entrance. The
             // old wide jet already includes every pure parameter term at
@@ -122,7 +360,7 @@ public:
             if (!b.Z.Upper().IsZero())
                 throw FractalSharkSeriousException("Cannot shift an entrance-only Newton fit");
             Accumulator.Zero();
-            for (size_t k = Degree; k > 0; --k) {
+            for (size_t k = degree; k > 0; --k) {
                 JetMath::Add(Row.Z, Accumulator.Z, Coefficient(k, k));
                 Row.D.Assign(Accumulator.D);
                 Row.Q.Assign(Accumulator.Q);
@@ -136,10 +374,10 @@ public:
         // Horner in b for a fixed power of t, then Horner in t. No division
         // by either input, including at the exact critical point.
         Accumulator.Zero();
-        for (size_t k = Degree + 1; k > 0; --k) {
+        for (size_t k = degree + 1; k > 0; --k) {
             const size_t i = k - 1;
             Row.Zero();
-            for (size_t h = Degree - i + 1; h > 0; --h) {
+            for (size_t h = degree - i + 1; h > 0; --h) {
                 const size_t total = i + h - 1;
                 Math.Multiply(ProductJet, Row, b);
                 JetMath::Add(Row.Z, ProductJet.Z, total ? Coefficient(total, i) : constant);
@@ -157,9 +395,9 @@ public:
     const bool EntranceOnly;
     size_t Degree{};
     JetMath Math;
-    JetDisk Parameter, Z, Next, Factor, Term, SumTerm, One;
+    JetDisk Parameter, Z, Next, Factor, One;
     Jet Accumulator, Row, ProductJet;
-    std::array<std::unique_ptr<JetDisk>, (MaxDegree + 1) * (MaxDegree + 2) / 2> Terms;
+    Triangle Terms;
 };
 
 DifferentialPolynomial::DifferentialPolynomial(uint32_t bits, uint32_t trainingBits, Variables variables)
@@ -171,15 +409,23 @@ bool
 DifferentialPolynomial::Train(const JetDisk &base,
                               uint64_t length,
                               size_t degree,
+                              bool reserveNext,
+                              std::span<Prefix> prefixes,
+                              Platform::TaskWorkers *workers,
                               Newton::AdaptiveStats &stats)
 {
-    return m_State->Train(base, length, degree, stats);
+    return m_State->Train(base, length, degree, reserveNext, prefixes, workers, stats);
 }
 void
 DifferentialPolynomial::Evaluate(
-    const Jet &base, const Jet &t, const Jet &b, Jet &out, Newton::AdaptiveStats &stats)
+    const Jet &base, const Jet &t, const Jet &b, size_t degree, Jet &out, Newton::AdaptiveStats &stats)
 {
-    m_State->Evaluate(base, t, b, out, stats);
+    m_State->Evaluate(base, t, b, degree, out, stats);
+}
+uint32_t
+DifferentialPolynomial::TrainingBits() const
+{
+    return m_State->TrainingBits;
 }
 size_t
 DifferentialPolynomial::Degree() const
@@ -196,7 +442,7 @@ DifferentialPolynomial::Bytes() const
 {
     const auto degree = m_State->Degree;
     const auto terms = m_State->EntranceOnly ? degree : degree * (degree + 3) / 2;
-    return sizeof(State) + (terms + 7) * DiskBytes(m_State->TrainingBits) +
+    return sizeof(State) + (terms + 5) * DiskBytes(m_State->TrainingBits) +
            19 * DiskBytes(m_State->Bits);
 }
 
@@ -372,6 +618,11 @@ struct DifferentialLevel {
     int64_t Domain;
     RefOrbitErrorBound Mass, Sensitivity;
     std::unique_ptr<DifferentialPolynomial> Polynomial;
+    // Do not replace an active fit with an unrequested snapshot. The
+    // required working width may differ at the shorter block.
+    std::unique_ptr<DifferentialPolynomial> Captured;
+    uint32_t Deferred{};
+    size_t ActiveDegree{};
     size_t AttemptedDegree{}, AttemptedEntranceDegree{};
     // Divided differences are valid only for the parameter, derivative
     // scale and visits used to build them. The Taylor model survives a shift.
@@ -382,6 +633,45 @@ struct DifferentialLevel {
     std::array<PendingVisit, DifferentialTable::MaxNodes> Schedule{};
     size_t Requested{}, Due{};
 };
+
+// Scalar MPIR products in a two-variable row. A complex square costs
+// two real products, a general multiply three. For the quadratic term
+// count pairs of distinct rows once, and the upper triangle within a row.
+// These counts schedule work only. Error disks decide every acceptance.
+constexpr uint32_t
+RowPrice(size_t degree)
+{
+    constexpr uint32_t square = 2;
+    constexpr uint32_t general = 3;
+    size_t cost = square; // scalar prefix recurrence
+    for (size_t k = 1; k <= degree; ++k) {
+        cost += general * (k + 1);
+        for (size_t a = 1; 2 * a <= k; ++a) {
+            const size_t b = k - a;
+            if (a == b)
+                cost += (a + 1) * square + general * a * (a + 1) / 2;
+            else
+                cost += general * (a + 1) * (b + 1);
+        }
+    }
+    return static_cast<uint32_t>(cost);
+}
+
+// Compare rows*price <= available*credit without overflowing on long
+// periods. Only the small remainders need to be multiplied.
+constexpr bool
+FitsWork(uint64_t rows, uint32_t price, uint64_t available, uint32_t credit)
+{
+    if (rows / credit != available / price)
+        return rows / credit < available / price;
+    return (rows % credit) * price <= (available % price) * credit;
+}
+
+// The ordinary MPIR step uses three products for Z and four for D.
+// This is a work estimate, not a prediction of a device's latency.
+constexpr uint32_t OrdinaryPrice = 7;
+static_assert(RowPrice(3) == 54 && RowPrice(4) == 108 && RowPrice(5) == 192);
+static_assert(FitsWork(UINT64_MAX, OrdinaryPrice, UINT64_MAX, OrdinaryPrice));
 
 RefOrbitErrorBound
 Larger(RefOrbitErrorBound a, RefOrbitErrorBound b)
@@ -425,9 +715,10 @@ Adequate(const Jet &value, uint32_t goal)
 
 class NewtonMaps::State {
 public:
-    State(uint32_t bits, uint64_t period, Newton::AdaptiveStats &stats)
-        : Bits(bits), Period(period), Stats(stats), Math(bits), Parameter(bits), Offset(bits),
-          Input(bits), Node(bits), Start(bits), Result(bits), Temporary(bits), Constant(bits)
+    State(uint32_t bits, uint64_t period, Platform::TaskWorkers &workers, Newton::AdaptiveStats &stats)
+        : Bits(bits), Period(period), Workers(workers), Stats(stats), Math(bits), Parameter(bits),
+          Offset(bits), Input(bits), Node(bits), Start(bits), Result(bits), Temporary(bits),
+          Constant(bits)
     {
     }
 
@@ -607,9 +898,106 @@ public:
         return out.Errors().Finite();
     }
 
+    // Materialize a model only if neither the active fit nor a compatible
+    // prefix can supply the requested coefficients. The caller has already
+    // checked the domain and the tail for the *current* entrance.
     bool
-    Polynomial(
-        DifferentialLevel &level, int64_t scale, RefOrbitErrorBound ratio, uint32_t goal, Jet &out)
+    Prepare(DifferentialLevel &level,
+            size_t requested,
+            uint32_t width,
+            bool entranceOnly,
+            uint64_t remaining)
+    {
+        auto &attempted = entranceOnly ? level.AttemptedEntranceDegree : level.AttemptedDegree;
+        if (level.Captured && level.Captured->EntranceOnly() == entranceOnly &&
+            level.Captured->TrainingBits() == width && level.Captured->Degree() >= requested) {
+            level.Polynomial = std::move(level.Captured);
+            level.Deferred = 0;
+            ++Stats.SharedFits;
+            return true;
+        }
+        if (requested <= attempted)
+            return false;
+
+        // A new high-degree fit can cost more than the entire remaining
+        // traversal, especially at a late tail or a shifted long return.
+        // Wait for a sufficient suffix or evidence of repeated demand.
+        // At most ceil(RowPrice(MaxDegree)/OrdinaryPrice) requests suffice,
+        // so the small credit below is bounded even on 64-bit orbits.
+        // Reduced-width single-variable fits have a different cost model.
+        const auto price = RowPrice(requested);
+        if (!entranceOnly && !FitsWork(level.Length - 1, price, remaining, OrdinaryPrice) &&
+            !FitsWork(level.Length - 1, price, level.Length, OrdinaryPrice * (1 + level.Deferred))) {
+            ++level.Deferred;
+            ++Stats.DeferredFits;
+            return false;
+        }
+
+        // Levels are in increasing binary intervals. Capture only actual
+        // return lengths in this family, never a per-iteration jet array.
+        std::vector<DifferentialPolynomial::Prefix> prefixes;
+        for (const auto &entry : Levels) {
+            if (!entry || entry->Mass.IsZero() || !entry->Mass.IsFinite())
+                continue;
+            if (entry->Length >= level.Length)
+                break;
+            if (entry->Polynomial || entry->Captured)
+                continue;
+            prefixes.push_back({entry->Length, nullptr});
+        }
+        bool reserveNext = false;
+        if (!entranceOnly && !prefixes.empty() && requested < DifferentialPolynomial::MaxDegree) {
+            // One extra diagonal is worthwhile only if it costs no more
+            // than a separate higher-order fit at the longest shorter
+            // prefix, and there is enough work left to recover the cost.
+            const auto higher = RowPrice(requested + 1);
+            const auto extra = higher - price;
+            reserveNext = FitsWork(level.Length - 1, extra, prefixes.back().Length - 1, higher) &&
+                          FitsWork(level.Length - 1, extra, remaining - level.Length, OrdinaryPrice);
+        }
+        if (attempted || (level.Polynomial && level.Polynomial->Degree() < requested) ||
+            (level.Captured && level.Captured->Degree() < requested))
+            ++Stats.DegreeUpgrades;
+        attempted = requested;
+        auto model = std::make_unique<DifferentialPolynomial>(
+            Bits,
+            width,
+            entranceOnly ? DifferentialPolynomial::Variables::Entrance
+                         : DifferentialPolynomial::Variables::EntranceAndParameter);
+        const bool study = Platform::EnvironmentVariable("FS_NEWTON_STUDY").has_value();
+        const auto start = std::chrono::steady_clock::now();
+        // ST is the serial control for both training and recurrence.
+        // Other modes still train short or narrow fits on the caller.
+        auto *fitWorkers = Stats.Choice == NRInnerLoopBackend::AdaptiveCpuST ? nullptr : &Workers;
+        const bool trained =
+            model->Train(Parameter, level.Length, requested, reserveNext, prefixes, fitWorkers, Stats);
+        if (study) {
+            const auto elapsed = std::chrono::steady_clock::now() - start;
+            Log::LogLine(__FILE__, __LINE__)
+                << "Newton fit length " << level.Length << (entranceOnly ? ", entrance" : ", bivariate")
+                << ", degree " << model->Degree() << " (requested " << requested
+                << "), training precision " << width << " bits, fit us="
+                << std::chrono::duration_cast<std::chrono::microseconds>(elapsed).count()
+                << ", success=" << trained << ", remaining=" << remaining;
+        }
+        if (!trained)
+            return false;
+        for (auto &prefix : prefixes)
+            Levels[std::bit_width(prefix.Length) - 1]->Captured = std::move(prefix.Fit);
+        Stats.PromotedFits += model->Degree() > requested;
+        level.Polynomial = std::move(model);
+        level.Captured.reset();
+        level.Deferred = 0;
+        return true;
+    }
+
+    bool
+    Polynomial(DifferentialLevel &level,
+               int64_t scale,
+               RefOrbitErrorBound ratio,
+               uint32_t goal,
+               uint64_t remaining,
+               Jet &out)
     {
         // A large incoming slope can dominate the original critical
         // derivative by thousands of bits. Discount a limb of that gain
@@ -650,9 +1038,6 @@ public:
                                   (Bits > maxFit || RefOrbitErrorBound::Less(mixed, tolerance));
         if (!level.Polynomial || degree > level.Polynomial->Degree() ||
             (!entranceOnly && level.Polynomial->EntranceOnly())) {
-            auto &attempted = entranceOnly ? level.AttemptedEntranceDegree : level.AttemptedDegree;
-            if (degree <= attempted)
-                return false;
             // A reduced-width scalar reference supplies the coefficients.
             // Cover the leading response, a domain-sized perturbation of
             // that reference and two guard limbs. Skip CPU fitting when
@@ -672,24 +1057,19 @@ public:
             // Full bivariate fits may be needed for later translates.
             // Their quadratic terms include the true second derivative.
             const size_t requested = entranceOnly ? degree : std::max<size_t>(degree, 2);
-            attempted = requested;
-            auto model = std::make_unique<DifferentialPolynomial>(
-                Bits,
-                width,
-                entranceOnly ? DifferentialPolynomial::Variables::Entrance
-                             : DifferentialPolynomial::Variables::EntranceAndParameter);
-            if (!model->Train(Parameter, level.Length, requested, Stats))
+            if (!Prepare(level, requested, width, entranceOnly, remaining))
                 return false;
-            if (Platform::EnvironmentVariable("FS_NEWTON_STUDY"))
-                Log::LogLine(__FILE__, __LINE__)
-                    << "Newton fit length " << level.Length
-                    << (entranceOnly ? ", entrance" : ", bivariate") << ", degree " << requested
-                    << ", training precision " << width << " bits";
-            level.Polynomial = std::move(model);
+            level.ActiveDegree = requested;
         }
-        while (degree++ < level.Polynomial->Degree())
+        // Activate the spare diagonal only on demand. Reuse that accuracy
+        // on later visits too. Discarding already requested terms here can
+        // leave the next correction just short of the final tolerance.
+        level.ActiveDegree = std::max(level.ActiveDegree, degree);
+        while (degree < level.ActiveDegree) {
+            ++degree;
             tail = Product(tail, ratio);
-        level.Polynomial->Evaluate(level.Base, Input, Offset, out, Stats);
+        }
+        level.Polynomial->Evaluate(level.Base, Input, Offset, degree, out, Stats);
         out.Charge(tail, scale);
         if (level.Polynomial->EntranceOnly()) {
             auto radii = out.Errors();
@@ -752,7 +1132,7 @@ public:
                 kind = JumpKind::Polynomial;
             else if (Interpolate(level, scale, out) && Adequate(out, goal))
                 kind = JumpKind::Interpolation;
-            else if (Polynomial(level, scale, ratio, goal, out) && Adequate(out, goal))
+            else if (Polynomial(level, scale, ratio, goal, Period - index, out) && Adequate(out, goal))
                 kind = JumpKind::Polynomial;
             Stats.PeakBytes = std::max<uint64_t>(Stats.PeakBytes, Bytes());
             if (kind != JumpKind::None) {
@@ -777,6 +1157,8 @@ public:
             bytes += sizeof(DifferentialLevel) + 3 * DiskBytes(Bits);
             if (entry->Polynomial)
                 bytes += entry->Polynomial->Bytes();
+            if (entry->Captured)
+                bytes += entry->Captured->Bytes();
             if (entry->Table)
                 bytes += entry->Table->Bytes();
         }
@@ -785,6 +1167,7 @@ public:
 
     uint32_t Bits;
     uint64_t Period;
+    Platform::TaskWorkers &Workers;
     Newton::AdaptiveStats &Stats;
     JetMath Math;
     JetDisk Parameter;
@@ -797,8 +1180,11 @@ public:
     bool Initialized{}, Shifted{};
 };
 
-NewtonMaps::NewtonMaps(uint32_t bits, uint64_t period, Newton::AdaptiveStats &stats)
-    : m_State(std::make_unique<State>(bits, period, stats))
+NewtonMaps::NewtonMaps(uint32_t bits,
+                       uint64_t period,
+                       Platform::TaskWorkers &workers,
+                       Newton::AdaptiveStats &stats)
+    : m_State(std::make_unique<State>(bits, period, workers, stats))
 {
 }
 NewtonMaps::~NewtonMaps() = default;

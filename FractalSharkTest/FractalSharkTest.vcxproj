@@ -92,8 +92,10 @@
     <ClCompile Include="TestMpirOrbitEval.cpp" />
     <ClCompile Include="TestRefOrbitKaratsuba.cpp" />
     <ClInclude Include="ReturnMapFixture.h" />
+    <ClInclude Include="NewtonCertificate.h" />
+    <ClCompile Include="NewtonCertificate.cpp" />
     <ClCompile Include="TestAdaptiveNewton.cpp" />
-    <ClCompile Include="TestCertifiedReturnMap.cpp" />
+    <ClCompile Include="TestAdaptiveReturnMap.cpp" />
     <ClCompile Include="TestMpirSerialization.cpp" />
     <ClCompile Include="TestPointZoomBBConverter.cpp" />
     <ClCompile Include="TestPrecisionCalculator.cpp" />

@@ -28,6 +28,7 @@
 
 #include "CommandCatalog.h"
 #include "FeatureAutoZoomPlayback.h"
+#include "FeatureFinderMode.h"
 #include "RefOrbitBackendPolicy.h"
 
 #include <array>
@@ -333,6 +334,51 @@ inline constexpr auto FeatureAutoZoomItems = [] {
     }
     return items;
 }();
+
+// One mapping for the radio mark and for dispatch in both native menus.
+// GPU product selection inside Auto is never a separate user request.
+struct NewtonMenuEntry {
+    NRInnerLoopBackend Backend;
+    FractalCommand Command;
+    std::wstring_view Label;
+};
+
+inline constexpr NewtonMenuEntry NewtonChoices[] = {
+    {NRInnerLoopBackend::Auto, FractalCommand::NrInnerLoopAuto, L"NR Inner Loop: Auto (CPU or GPU)"},
+    {NRInnerLoopBackend::CpuST, FractalCommand::NrInnerLoopCpuSt, L"NR Inner Loop: CPU ST"},
+    {NRInnerLoopBackend::CpuMT, FractalCommand::NrInnerLoopCpu, L"NR Inner Loop: CPU MT"},
+    {NRInnerLoopBackend::GpuDirect,
+     FractalCommand::NrInnerLoopGpuDirect,
+     L"NR Inner Loop: GPU Direct Convolution"},
+    {NRInnerLoopBackend::GpuNtt, FractalCommand::NrInnerLoopGpuNtt, L"NR Inner Loop: GPU NTT"},
+    {NRInnerLoopBackend::AdaptiveReturnMap,
+     FractalCommand::NrInnerLoopAdaptiveReturnMap,
+     L"NR Inner Loop: Auto - Adaptive (Experimental)"},
+    {NRInnerLoopBackend::AdaptiveCpuST,
+     FractalCommand::NrInnerLoopAdaptiveCpuST,
+     L"NR Inner Loop: CPU ST - Adaptive"},
+    {NRInnerLoopBackend::AdaptiveCpuMT,
+     FractalCommand::NrInnerLoopAdaptiveCpuMT,
+     L"NR Inner Loop: CPU MT - Adaptive"},
+    {NRInnerLoopBackend::AdaptiveGpuDirect,
+     FractalCommand::NrInnerLoopAdaptiveGpuDirect,
+     L"NR Inner Loop: GPU Direct - Adaptive"},
+    {NRInnerLoopBackend::AdaptiveGpuNtt,
+     FractalCommand::NrInnerLoopAdaptiveGpuNtt,
+     L"NR Inner Loop: GPU NTT - Adaptive"},
+};
+
+constexpr Node
+NewtonChoice(NRInnerLoopBackend backend)
+{
+    for (const auto &entry : NewtonChoices)
+        if (entry.Backend == backend)
+            return Radio(entry.Label,
+                         entry.Command,
+                         RadioGroup::NRInnerLoopBackend,
+                         Newton::IsGpu(backend) ? Rule::EnableIfGpuActive : Rule::Always);
+    return {};
+}
 
 // Keep menu order in the tree and share names and commands with the CLI
 // and dispatcher. MT5 retains its separate availability rule.

@@ -3,11 +3,9 @@
 #include "ReferenceOrbitView.h"
 
 #include "AbortMonitor.h"
-#include "CertifiedReturnMap.h"
+#include "AdaptiveReturnMap.h"
 #include "ConsoleLog.h"
-#include "Environment.h"
 #include "Fractal.h"
-#include "HybridReturnMap.h"
 #include "PerturbationResults.h"
 #include "RefOrbitCalc.h"
 #include "RefOrbitKaratsuba.h"
@@ -282,20 +280,18 @@ ReturnMapDetails(const RefOrbitReturnMapStats &stats)
 {
     std::ostringstream out;
     if (stats.FailureIndex) {
-        out << " [hybrid restart at Z" << stats.FailureIndex << ", " << stats.FailureComponent << ", "
+        out << " [adaptive restart at Z" << stats.FailureIndex << ", " << stats.FailureComponent << ", "
             << stats.Reason << ", discarded " << stats.DiscardedMilliseconds << " ms]";
         return out.str();
     }
     out << " [";
     if (stats.MaximumBits)
-        out << (stats.Adaptive ? "bounded to 1 ULP" : "ST words certified") << ", " << stats.MinimumBits
-            << "-" << stats.MaximumBits << " bits, capture " << stats.MinimumCaptureBits << "-"
-            << stats.MaximumCaptureBits << " bits, " << stats.CpuSteps << " CPU / " << stats.DirectSteps
-            << " Direct / " << stats.TransformSteps << " NTT, " << stats.BackendChanges << " switches, "
-            << stats.Levels << " polynomial levels (" << stats.ShorterFits << " shorter fits), "
-            << stats.CheckpointRestores << " restores, ";
-    else if (stats.FractionBits)
-        out << "fit " << stats.FractionBits << " bits, ";
+        out << "bounded to 1 ULP" << ", " << stats.MinimumBits << "-" << stats.MaximumBits
+            << " bits, capture " << stats.MinimumCaptureBits << "-" << stats.MaximumCaptureBits
+            << " bits, " << (stats.CpuSteps - stats.Mt3Steps) << " CPU ST / " << stats.Mt3Steps
+            << " MT3 / " << stats.DirectSteps << " Direct / " << stats.TransformSteps << " NTT, "
+            << stats.BackendChanges << " switches, " << stats.Levels << " polynomial levels ("
+            << stats.ShorterFits << " shorter fits), " << stats.CheckpointRestores << " restores, ";
     if (stats.Block) {
         out << "block size " << stats.Block;
         if (stats.Levels)
@@ -311,11 +307,10 @@ ReturnMapDetails(const RefOrbitReturnMapStats &stats)
             << stats.LongestPrefixStart << ")";
     out << ", " << stats.Repeated << " block interiors, " << stats.Endpoints << " endpoints, "
         << stats.Tail << " tail, " << stats.Replayed << " replayed";
-    if (stats.Adaptive)
-        out << ", " << stats.GpuSamples << " GPU samples including lookahead, " << stats.SparseAnchors
-            << " wide anchors (" << stats.SparseBytes << " bytes), " << stats.InterpolationRows
-            << " interpolated interiors, " << stats.InterpolationRejected << "/"
-            << stats.InterpolationAttempts << " trials rejected";
+    out << ", " << stats.GpuSamples << " GPU samples including lookahead, " << stats.SparseAnchors
+        << " wide anchors (" << stats.SparseBytes << " bytes), " << stats.InterpolationRows
+        << " interpolated interiors, " << stats.ScratchBytes << " scratch bytes, "
+        << stats.InterpolationRejected << "/" << stats.InterpolationAttempts << " trials rejected";
     if (std::string_view{stats.Reason} != "none" &&
         std::string_view{stats.Reason} != "no eligible return")
         out << ", " << stats.Reason;
@@ -327,18 +322,18 @@ void
 ReportReturnMap(const RefOrbitReturnMapStats &stats)
 {
     Log::LogLine(__FILE__, __LINE__)
-        << (stats.Adaptive ? "Adaptive" : "Certified") << " return map p=" << stats.Block
-        << " direct=" << stats.Direct << " repeated=" << stats.Repeated
-        << " endpoints=" << stats.Endpoints << " prefix_samples=" << stats.PrefixSamples
-        << " prefix_fast=" << stats.PrefixFast << " prefix_runs=" << stats.PrefixRuns
-        << " longest_prefix=" << stats.LongestPrefix << " after=" << stats.LongestPrefixStart
+        << "Adaptive return map p=" << stats.Block << " direct=" << stats.Direct
+        << " repeated=" << stats.Repeated << " endpoints=" << stats.Endpoints
+        << " prefix_samples=" << stats.PrefixSamples << " prefix_fast=" << stats.PrefixFast
+        << " prefix_runs=" << stats.PrefixRuns << " longest_prefix=" << stats.LongestPrefix
+        << " after=" << stats.LongestPrefixStart
         << " prefix=" << (stats.GpuSamples ? (stats.Transform ? "NTT" : "Direct") : "MPIR")
         << " gpu_samples=" << stats.GpuSamples << " tail=" << stats.Tail << " rebases=" << stats.Rebases
         << " retries=" << stats.Retries << " replayed=" << stats.Replayed
         << " bits=" << stats.FractionBits << " min_headroom_bits=" << stats.MinimumHeadroom
         << " arithmetic_bits=" << stats.MinimumBits << "-" << stats.MaximumBits
         << " capture_bits=" << stats.MinimumCaptureBits << "-" << stats.MaximumCaptureBits
-        << " cpu=" << stats.CpuSteps << " direct_gpu=" << stats.DirectSteps
+        << " cpu=" << stats.CpuSteps << " mt3=" << stats.Mt3Steps << " direct_gpu=" << stats.DirectSteps
         << " ntt=" << stats.TransformSteps << " drops=" << stats.PrecisionDrops
         << " rises=" << stats.PrecisionRises << " switches=" << stats.BackendChanges
         << " restores=" << stats.CheckpointRestores << " levels=" << stats.Levels
@@ -735,32 +730,20 @@ RefOrbitCalc::AddPerturbationReferencePoint(const FractalShark::RefOrbitDecision
     const auto &y = m_PerturbationGuessCalcY;
     // Select a concrete producer before entering any generation loop. Neither
     // ordinary ST nor ordinary GPU rendering owns experimental engine state.
-    if (decision.Backend == PerturbationAlg::CertifiedReturnMap ||
-        RefOrbitBackendPolicy::IsHybrid(decision.Backend)) {
+    if (RefOrbitBackendPolicy::IsAdaptive(decision.Backend)) {
+        if (RefOrbitBackendPolicy::IsGpu(decision.Backend) && m_Fractal.GpuBypassed())
+            throw FractalSharkSeriousException("Forced adaptive GPU generation requires CUDA");
+        if (decision.Gpu)
+            decision.Gpu->CheckWidth();
         if constexpr (PExtras != PerturbExtras::Bad &&
                       (std::is_same_v<T, float> || std::is_same_v<T, double> ||
                        std::is_same_v<T, HDRFloat<float>> || std::is_same_v<T, HDRFloat<double>>)) {
-            if (decision.Backend == PerturbationAlg::HybridReturnMap)
-                return AddPerturbationReferencePointReturnMap<ReturnMap::HybridReference,
-                                                              IterType,
-                                                              T,
-                                                              SubType,
-                                                              PExtras,
-                                                              BenchmarkState>(decision, ptz, x, y);
-            if (decision.Backend == PerturbationAlg::AdaptiveReturnMap)
-                return AddPerturbationReferencePointReturnMap<ReturnMap::AdaptiveReference,
-                                                              IterType,
-                                                              T,
-                                                              SubType,
-                                                              PExtras,
-                                                              BenchmarkState>(decision, ptz, x, y);
-            return AddPerturbationReferencePointReturnMap<ReturnMap::Reference,
-                                                          IterType,
-                                                          T,
-                                                          SubType,
-                                                          PExtras,
-                                                          BenchmarkState>(decision, ptz, x, y);
+            return AddPerturbationReferencePointReturnMap<IterType, T, SubType, PExtras, BenchmarkState>(
+                decision, ptz, x, y);
         } else {
+            if (decision.Requested != PerturbationAlg::AdaptiveReturnMap)
+                throw FractalSharkSeriousException(
+                    "This renderer cannot use a forced Adaptive reference");
             // Scaled renderers require the original per-sample glitch flags.
             const RefOrbitDecision direct{decision.Requested,
                                           decision.RequestedBits,
@@ -1108,8 +1091,7 @@ RefOrbitCalc::AddPerturbationReferencePointST(const FractalShark::RefOrbitDecisi
 // Keep speculative construction out of the ordinary ST loop. In particular,
 // a GPU prefix may have produced millions of samples before an uncertain
 // projection. Neither the cache nor the next producer may see that prefix.
-template <class Engine,
-          typename IterType,
+template <typename IterType,
           class T,
           class SubType,
           PerturbExtras PExtras,
@@ -1121,10 +1103,8 @@ RefOrbitCalc::AddPerturbationReferencePointReturnMap(const RefOrbitDecision &dec
                                                      const HighPrecision &cy)
 {
     constexpr auto reuse = ReuseMode::DontSaveForReuse;
-    constexpr bool hybrid = !std::is_same_v<Engine, ReturnMap::Reference>;
     constexpr bool benchmark = BenchmarkState == BenchmarkMode::Enable;
     constexpr auto format = ReturnMap::Format<T>;
-    constexpr auto projectionBytes = sizeof(ReturnMap::Projection<T>);
     const uint64_t limit = m_Fractal.GetNumIterations<IterType>();
     const auto start = std::chrono::steady_clock::now();
     uint64_t workingBits{};
@@ -1152,37 +1132,15 @@ RefOrbitCalc::AddPerturbationReferencePointReturnMap(const RefOrbitDecision &dec
                                   limit};
         OrbitStorage::Builder builder{*results,
                                       m_Fractal.GetCompressionErrorExp(Fractal::CompressionError::Low)};
-        const auto run = [&](Engine &engine) {
-            return ReturnMap::Generate<benchmark>(
-                engine,
-                *results,
-                builder,
-                ProjectBailoutCoordinate<T, SubType>(real),
-                ProjectBailoutCoordinate<T, SubType>(imag),
-                limit,
-                [&](uint64_t step) { progress.Observe(step, *results, real); });
-        };
-        std::optional<RefOrbitReturnMapStats> stats;
-        if constexpr (hybrid) {
-            Engine engine(real, imag, limit, format, *decision.Gpu);
-            stats = run(engine);
-        } else {
-            mpf_t x, y;
-            InitCpuReferenceOperands(bits, x, y);
-            MpfCleanup state(x, y);
-            mpf_set(x, real);
-            mpf_set(y, imag);
-            Engine engine(
-                real,
-                imag,
-                x,
-                y,
-                limit,
-                ReturnMap::TemplateByteLimit / projectionBytes,
-                format,
-                Platform::EnvironmentVariable("FS_RETURN_MAP_THREADS") == "3" ? &m_Mt3Workers : nullptr);
-            stats = run(engine);
-        }
+        ReturnMap::AdaptiveReference engine(real, imag, limit, format, decision, &m_Mt3Workers);
+        const auto stats = ReturnMap::Generate<benchmark>(
+            engine,
+            *results,
+            builder,
+            ProjectBailoutCoordinate<T, SubType>(real),
+            ProjectBailoutCoordinate<T, SubType>(imag),
+            limit,
+            [&](uint64_t step) { progress.Observe(step, *results, real); });
         if (!stats || AbortMonitor::GetStopCalculatingGlobal())
             return std::nullopt;
         if (stats->FailureIndex)
@@ -1192,7 +1150,7 @@ RefOrbitCalc::AddPerturbationReferencePointReturnMap(const RefOrbitDecision &dec
         origin.WorkingBits = workingBits;
         origin.Generator = decision.Backend;
         origin.ReturnMap = stats;
-        if constexpr (hybrid) {
+        if (decision.Gpu) {
             // A low-width adaptive run may never create a device session.
             // Report a GPU bucket only when the attempt actually used it.
             origin.ActiveLimbs = stats->GpuSamples ? decision.Gpu->ActiveLimbs : 0;
@@ -1208,60 +1166,72 @@ RefOrbitCalc::AddPerturbationReferencePointReturnMap(const RefOrbitDecision &dec
     };
 
     auto stats = attempt();
-    if constexpr (hybrid) {
-        // All capture, MPIR and mapped output state has been released. Restart
-        // the ordinary generator at z0 using the original coordinates, so its
-        // derivative, stopping decision and storage all refer to one stream.
-        if (!stats || !stats->FailureIndex || AbortMonitor::GetStopCalculatingGlobal())
-            return;
-        stats->DiscardedMilliseconds = std::chrono::duration_cast<std::chrono::milliseconds>(
-                                           std::chrono::steady_clock::now() - start)
-                                           .count();
-        constexpr bool gpuOutput =
-            std::is_same_v<T, HDRFloat<double>> || std::is_same_v<T, HDRFloat<float>>;
-        const auto replacement =
-            gpuOutput ? RefOrbitBackendPolicy::PlanGpu(PerturbationAlg::Auto,
-                                                       decision.RequestedBits,
-                                                       HighPrecision::defaultPrecisionInBits(),
-                                                       limit)
-                      : RefOrbitDecision{decision.Requested,
-                                         decision.RequestedBits,
-                                         PerturbationAlg::STPeriodicity,
-                                         std::nullopt};
-        if (stats->FailureBoundary != std::string_view{"none"})
-            Log::LogLine(__FILE__, __LINE__)
-                << "Hybrid " << stats->FailureComponent << " boundary=" << stats->FailureBoundary
-                << " log2_gap=" << stats->FailureGapLog2
-                << " log2_error_bound=" << stats->FailureErrorLog2;
-        if (stats->SeedProjectionMatches)
-            Log::LogLine(__FILE__, __LINE__)
-                << "Hybrid captured Z1 control and publication words "
-                << (*stats->SeedProjectionMatches ? "match" : "differ from") << " the ST seed";
+    // No unpublished rows, worker leases or sessions survive the attempt.
+    // Restarting a manual comparison must keep the chosen engine even if
+    // the ordinary generator uses a different rounding or stopping rule.
+    if (!stats || !stats->FailureIndex || AbortMonitor::GetStopCalculatingGlobal())
+        return;
+    stats->DiscardedMilliseconds =
+        std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - start)
+            .count();
+    constexpr bool gpuOutput = std::is_same_v<T, HDRFloat<double>> || std::is_same_v<T, HDRFloat<float>>;
+    auto replacement = decision;
+    if (RefOrbitBackendPolicy::IsGpu(decision.Backend)) {
+        if constexpr (!gpuOutput)
+            throw FractalSharkSeriousException(
+                "Adaptive GPU check failed and the pinned ordinary GPU engine requires HDR output");
+        replacement.Backend = decision.Backend == PerturbationAlg::AdaptiveGpuDirect
+                                  ? PerturbationAlg::GpuDirect
+                                  : PerturbationAlg::GPU;
+    } else if (decision.Gpu && gpuOutput) {
+        replacement = RefOrbitBackendPolicy::PlanGpu(PerturbationAlg::Auto,
+                                                     decision.RequestedBits,
+                                                     HighPrecision::defaultPrecisionInBits(),
+                                                     limit);
+    } else {
+        replacement.Backend = decision.Backend == PerturbationAlg::AdaptiveCpuMT3
+                                  ? PerturbationAlg::MTPeriodicity3
+                                  : PerturbationAlg::STPeriodicity;
+        replacement.Gpu.reset();
+    }
+    if (stats->FailureBoundary != std::string_view{"none"})
         Log::LogLine(__FILE__, __LINE__)
-            << "Hybrid reference rejected at Z" << stats->FailureIndex << " (" << stats->FailureComponent
-            << ", " << stats->Reason << ")"
-            << " working_bits=" << workingBits << " capture_bits=" << stats->FractionBits
-            << " gpu_samples=" << stats->GpuSamples << " discarded=" << stats->FailureIndex - 1
-            << " discarded_ms=" << stats->DiscardedMilliseconds << ". Restarting from Z0 with "
-            << replacement.PlannedName()
-            << (gpuOutput ? " (ordinary GPU rounding, ST equivalence no longer certified)." : ".");
+            << "Adaptive " << stats->FailureComponent << " boundary=" << stats->FailureBoundary
+            << " log2_gap=" << stats->FailureGapLog2 << " log2_error_bound=" << stats->FailureErrorLog2;
+    if (stats->SeedProjectionMatches)
+        Log::LogLine(__FILE__, __LINE__)
+            << "Adaptive captured Z1 publication words "
+            << (*stats->SeedProjectionMatches ? "match" : "differ from") << " the ST seed";
+    Log::LogLine(__FILE__, __LINE__)
+        << "Adaptive reference rejected at Z" << stats->FailureIndex << " (" << stats->FailureComponent
+        << ", " << stats->Reason << ")"
+        << " working_bits=" << workingBits << " capture_bits=" << stats->FractionBits
+        << " gpu_samples=" << stats->GpuSamples << " discarded=" << stats->FailureIndex - 1
+        << " discarded_ms=" << stats->DiscardedMilliseconds << ". Restarting from Z0 with "
+        << replacement.PlannedName() << " (ordinary arithmetic).";
+    if (replacement.Gpu) {
         if constexpr (gpuOutput) {
             if (!AddPerturbationReferencePointGPU<IterType, T, true, BenchmarkState, PExtras, reuse>(
                     replacement, ptz, cx, cy))
                 return;
-        } else {
-            AddPerturbationReferencePointST<IterType, T, SubType, true, BenchmarkState, PExtras, reuse>(
-                replacement, ptz, cx, cy);
         }
-        auto *completed = GetLast<IterType, T, PExtras>();
-        auto origin = completed->GetReferencePrecisionKey();
-        // Match subsequent manual lookups without renaming the actual generator.
-        origin.Backend = decision.Backend;
-        origin.ReturnMap = stats;
-        completed->SetReferencePrecisionKey(origin);
-        Log::LogLine(__FILE__, __LINE__) << "Hybrid replacement generated by "
-                                         << RefOrbitBackendPolicy::GeneratorName(origin.Generator);
+    } else if (replacement.Backend == PerturbationAlg::MTPeriodicity3) {
+        AddPerturbationReferencePointMT3<IterType, T, SubType, true, BenchmarkState, PExtras, reuse>(
+            replacement, ptz, cx, cy);
+    } else {
+        AddPerturbationReferencePointST<IterType, T, SubType, true, BenchmarkState, PExtras, reuse>(
+            replacement, ptz, cx, cy);
     }
+    if (AbortMonitor::GetStopCalculatingGlobal())
+        return;
+    auto *completed = GetLast<IterType, T, PExtras>();
+    auto origin = completed->GetReferencePrecisionKey();
+    // Match subsequent manual lookups without renaming the actual generator.
+    origin.Backend = decision.Backend;
+    origin.ReturnMap = stats;
+    completed->SetReferencePrecisionKey(origin);
+    Log::LogLine(__FILE__, __LINE__) << "Adaptive replacement generated by "
+                                     << RefOrbitBackendPolicy::GeneratorName(origin.Generator);
 }
 
 void
@@ -3184,11 +3154,9 @@ RefOrbitCalc::IsPerturbationResultUsefulHere(size_t i,
     const auto &key = results->GetReferencePrecisionKey();
     // A manual comparison must run the experimental producer even at the
     // default precision. A deliberately imported orbit has no producer.
-    const auto experimental = [](PerturbationAlg method) {
-        return method == PerturbationAlg::CertifiedReturnMap || RefOrbitBackendPolicy::IsHybrid(method);
-    };
     if (decision.RequestedBits != 0 || (key.Generator != PerturbationAlg::Auto &&
-                                        (experimental(decision.Backend) || experimental(key.Backend)))) {
+                                        (RefOrbitBackendPolicy::IsAdaptive(decision.Backend) ||
+                                         RefOrbitBackendPolicy::IsAdaptive(key.Backend)))) {
         if (key.RequestedBits != decision.RequestedBits || key.Backend != decision.Backend)
             return false;
     }
@@ -3777,7 +3745,8 @@ RefOrbitCalc::GetSomeDetails(RefOrbitDetails &details) const
         const auto &origin = arg->GetReferencePrecisionKey();
         const bool imported = origin.Generator == PerturbationAlg::Auto;
         std::string algStr = FractalShark::RefOrbitBackendPolicy::GeneratorName(origin.Generator);
-        if (FractalShark::RefOrbitBackendPolicy::IsGpu(origin.Generator)) {
+        if (origin.ActiveLimbs && (RefOrbitBackendPolicy::IsGpu(origin.Generator) ||
+                                   RefOrbitBackendPolicy::IsAdaptive(origin.Generator))) {
             using ResultT = std::remove_pointer_t<std::decay_t<decltype(arg)>>;
             using OrbitT = typename ResultT::Type;
             if constexpr (std::is_same_v<OrbitT, HDRFloat<float>>) {

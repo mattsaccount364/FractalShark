@@ -58,6 +58,7 @@ struct RefOrbitReturnMapStats {
     uint32_t Levels{};
     uint32_t ShorterFits{}; // Polynomial levels starting beyond the end of their template.
     uint64_t CpuSteps{};
+    uint64_t Mt3Steps{}; // Subset of CPU samples generated with the square workers.
     uint64_t DirectSteps{};
     uint64_t TransformSteps{};
     uint64_t PrecisionDrops{};
@@ -65,7 +66,6 @@ struct RefOrbitReturnMapStats {
     uint64_t BackendChanges{};
     uint64_t CheckpointRestores{};
     uint64_t ScratchBytes{};
-    bool Adaptive{};
     double MinimumHeadroom{std::numeric_limits<double>::infinity()};
     bool Parallel{};
     bool Transform{};

@@ -76,15 +76,17 @@ TEST(MenuPolicy_CatalogCoverage)
         if (!fixed.contains(entry.id))
             shortcuts.insert(entry.id);
     }
-    ASSERT_EQ(fixed.size(), size_t{223});
-    ASSERT_TRUE(fixed.contains(FractalCommand::PerturbationCertifiedReturnMap));
-    ASSERT_TRUE(fixed.contains(FractalCommand::PerturbationHybridReturnMap));
-    ASSERT_TRUE(fixed.contains(FractalCommand::PerturbationAdaptiveReturnMap));
-    ASSERT_TRUE(fixed.contains(FractalCommand::NrInnerLoopAdaptiveReturnMap));
-    ASSERT_TRUE(EffectOf(FractalCommand::PerturbationCertifiedReturnMap) == CommandEffect::Deferred);
-    ASSERT_TRUE(EffectOf(FractalCommand::PerturbationHybridReturnMap) == CommandEffect::Deferred);
-    ASSERT_TRUE(EffectOf(FractalCommand::PerturbationAdaptiveReturnMap) == CommandEffect::Deferred);
-    ASSERT_TRUE(EffectOf(FractalCommand::NrInnerLoopAdaptiveReturnMap) == CommandEffect::Plain);
+    ASSERT_EQ(fixed.size(), size_t{228});
+    for (const auto &entry : RefOrbitBackendPolicy::Catalog()) {
+        if (RefOrbitBackendPolicy::IsAdaptive(entry.Value)) {
+            ASSERT_TRUE(fixed.contains(entry.Command));
+            ASSERT_TRUE(EffectOf(entry.Command) == CommandEffect::Deferred);
+        }
+    }
+    for (const auto &entry : NewtonChoices) {
+        ASSERT_TRUE(fixed.contains(entry.Command));
+        ASSERT_TRUE(EffectOf(entry.Command) == CommandEffect::Plain);
+    }
     ASSERT_TRUE(fixed.contains(FractalCommand::SaveRefOrbitImagExact));
     ASSERT_TRUE(EffectOf(FractalCommand::SaveRefOrbitImagExact) == CommandEffect::Plain);
     // A shortcut entry alone does not make a choice available in the
@@ -290,21 +292,16 @@ TEST(MenuState_OrbitAndNewtonChoices)
     ASSERT_EQ(nr(), static_cast<uint32_t>(IDM_NR_INNERLOOP_AUTO));
     ASSERT_EQ(reference(), static_cast<uint32_t>(IDM_PERTURBATION_AUTO));
     ASSERT_FALSE(state.IsEnabled(FractalShark::Rule::EnableIfGpuActive));
-    const auto *manualNr = FindMenuNode(menu, IDM_NR_INNERLOOP_ADAPTIVE_RETURN_MAP);
-    ASSERT_TRUE(manualNr && manualNr->checkKind == CheckKind::Radio);
-    ASSERT_TRUE(manualNr->radioGroup == RadioGroup::NRInnerLoopBackend);
-    ASSERT_TRUE(state.IsEnabled(manualNr->enableRule));
-    for (const auto &[mode, command] :
-         {std::pair{NRInnerLoopBackend::GPU, IDM_NR_INNERLOOP_GPU},
-          std::pair{NRInnerLoopBackend::GpuDirect, IDM_NR_INNERLOOP_GPU_DIRECT},
-          std::pair{NRInnerLoopBackend::GpuNtt, IDM_NR_INNERLOOP_GPU_NTT},
-          std::pair{NRInnerLoopBackend::CpuST, IDM_NR_INNERLOOP_CPUST},
-          std::pair{NRInnerLoopBackend::AdaptiveReturnMap, IDM_NR_INNERLOOP_ADAPTIVE_RETURN_MAP},
-          std::pair{NRInnerLoopBackend::CpuMT, IDM_NR_INNERLOOP_CPU},
-          std::pair{NRInnerLoopBackend::Auto, IDM_NR_INNERLOOP_AUTO}}) {
-        fractal.SetNRInnerLoopBackend(mode);
-        ASSERT_EQ(nr(), static_cast<uint32_t>(command));
+    for (const auto &choice : NewtonChoices) {
+        const auto command = IdmFromCommand(choice.Command);
+        const auto *entry = FindMenuNode(menu, command);
+        ASSERT_TRUE(entry && entry->checkKind == CheckKind::Radio);
+        ASSERT_TRUE(entry->radioGroup == RadioGroup::NRInnerLoopBackend);
+        ASSERT_EQ(state.IsEnabled(entry->enableRule), !Newton::IsGpu(choice.Backend));
+        fractal.SetNRInnerLoopBackend(choice.Backend);
+        ASSERT_EQ(nr(), command);
     }
+    fractal.SetNRInnerLoopBackend(NRInnerLoopBackend::Auto);
     const FractalShark::Node *orbitMenu = nullptr;
     for (const auto &node : menu) {
         if (node.adornGroup == FractalShark::RadioGroup::PerturbationMode) {
@@ -321,16 +318,15 @@ TEST(MenuState_OrbitAndNewtonChoices)
         ASSERT_TRUE(entry->radioGroup == RadioGroup::PerturbationMode);
     }
     const auto pixelAlgorithm = state.GetRadioSelection(FractalShark::RadioGroup::RenderAlgorithm);
-    for (const auto &[mode, command] :
-         {std::pair{RefOrbitCalc::PerturbationAlg::GpuDirect, IDM_PERTURBATION_GPU_DIRECT},
-          std::pair{RefOrbitCalc::PerturbationAlg::HybridReturnMap, IDM_PERTURBATION_HYBRID_RETURN_MAP},
-          std::pair{RefOrbitCalc::PerturbationAlg::AdaptiveReturnMap,
-                    IDM_PERTURBATION_ADAPTIVE_RETURN_MAP},
-          std::pair{RefOrbitCalc::PerturbationAlg::GPU, IDM_PERTURBATION_GPU}}) {
+    for (const auto &option : RefOrbitBackendPolicy::Catalog()) {
+        const auto mode = option.Value;
+        if (!RefOrbitBackendPolicy::IsGpu(mode) && !RefOrbitBackendPolicy::IsAdaptive(mode))
+            continue;
+        const auto command = IdmFromCommand(option.Command);
         const auto *node = FindMenuNode(orbitMenu->kids, command);
         ASSERT_TRUE(node && node->checkKind == FractalShark::CheckKind::Radio);
         ASSERT_TRUE(node->radioGroup == FractalShark::RadioGroup::PerturbationMode);
-        ASSERT_TRUE(node->enableRule == FractalShark::Rule::EnableIfGpuActive);
+        ASSERT_EQ(state.IsEnabled(node->enableRule), !RefOrbitBackendPolicy::IsGpu(mode));
         fractal.SetPerturbationAlg(mode);
         ASSERT_EQ(reference(), static_cast<uint32_t>(command));
         ASSERT_EQ(nr(), static_cast<uint32_t>(IDM_NR_INNERLOOP_AUTO));

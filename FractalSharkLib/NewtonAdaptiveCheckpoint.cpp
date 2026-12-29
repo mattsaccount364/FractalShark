@@ -12,6 +12,28 @@
 #include <vector>
 
 namespace FractalShark::Newton {
+
+const char *
+AdaptiveCheckpointFor(NRInnerLoopBackend choice)
+{
+    // Keep Auto's existing filename and format. Every forced engine owns
+    // its own rollback state, even when Auto happened to use that engine.
+    switch (choice) {
+        case NRInnerLoopBackend::AdaptiveReturnMap:
+            return AdaptiveCheckpointName;
+        case NRInnerLoopBackend::AdaptiveCpuST:
+            return "nr_adaptive_cpu_st_checkpoint.bin";
+        case NRInnerLoopBackend::AdaptiveCpuMT:
+            return "nr_adaptive_cpu_mt_checkpoint.bin";
+        case NRInnerLoopBackend::AdaptiveGpuDirect:
+            return "nr_adaptive_gpu_direct_checkpoint.bin";
+        case NRInnerLoopBackend::AdaptiveGpuNtt:
+            return "nr_adaptive_gpu_ntt_checkpoint.bin";
+        default:
+            throw FractalSharkSeriousException("Expected an adaptive Newton engine");
+    }
+}
+
 namespace {
 
 // Private, x64 MPIR/GMP checkpoint. No raw structs, pointers or padding.
@@ -130,20 +152,22 @@ WriteAdaptiveState(const AdaptiveState &state, NRCheckpointSavePolicy policy)
     Encode(words, state.Safe);
     words.push_back(Crc64Ecma::Update(0, words.data(), words.size() * sizeof(uint64_t)));
 
-    constexpr char temporary[] = "nr_adaptive_checkpoint.tmp";
+    const auto *path = AdaptiveCheckpointFor(state.Choice);
+    auto temporary = std::filesystem::path(path);
+    temporary.replace_extension(".tmp");
     std::ofstream output(temporary, std::ios::binary | std::ios::trunc);
     output.write(reinterpret_cast<const char *>(words.data()),
                  static_cast<std::streamsize>(words.size() * sizeof(uint64_t)));
     output.close();
     if (!output)
         throw FractalSharkSeriousException("Could not write adaptive Newton checkpoint");
-    std::filesystem::rename(temporary, AdaptiveCheckpointName);
+    std::filesystem::rename(temporary, path);
 }
 
 std::unique_ptr<AdaptiveState>
-LoadAdaptiveState()
+LoadAdaptiveState(NRInnerLoopBackend choice)
 {
-    std::ifstream file(AdaptiveCheckpointName, std::ios::binary | std::ios::ate);
+    std::ifstream file(AdaptiveCheckpointFor(choice), std::ios::binary | std::ios::ate);
     if (!file)
         return {};
     const auto bytes = static_cast<std::streamoff>(file.tellg());
@@ -166,7 +190,7 @@ LoadAdaptiveState()
         words[12] > 1 || (!words[12] && words[11]) || words[13] > index)
         return {};
 
-    auto state = std::make_unique<AdaptiveState>(static_cast<uint32_t>(bits));
+    auto state = std::make_unique<AdaptiveState>(static_cast<uint32_t>(bits), choice);
     auto &d = state->Data;
     d.period = period;
     d.scaleExp2 = static_cast<int>(scale);
@@ -209,9 +233,9 @@ LoadAdaptiveState()
 }
 
 bool
-ReadAdaptiveCheckpoint(NRCheckpointData &out)
+ReadAdaptiveCheckpoint(NRCheckpointData &out, NRInnerLoopBackend choice)
 {
-    const auto state = LoadAdaptiveState();
+    const auto state = LoadAdaptiveState(choice);
     if (!state)
         return false;
     out = state->Data;

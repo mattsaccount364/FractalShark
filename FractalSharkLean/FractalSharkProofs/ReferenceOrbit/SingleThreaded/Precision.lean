@@ -14,7 +14,7 @@ namespace FractalSharkProofs.ReferenceOrbit.SingleThreaded
 
 /-- The imaginary update is built in scratch while both old coordinates are still live.
 The final swap publishes that scratch value exactly. -/
-structure Step {p : MPIR.Precision} (c old next : State p) : Prop where
+structure Step {p q r : MPIR.Precision} (c : State q) (old : State r) (next : State p) : Prop where
   run : ∃ (doubled imagProduct sum difference realProduct : Slot p),
     MPIR.Scale p 1 old.x.val doubled.val ∧
     MPIR.Mul p doubled.val old.y.val imagProduct.val ∧
@@ -94,8 +94,10 @@ private theorem imagStep_error {p : MPIR.Precision} {x y c doubled prod r : MPIR
 
 /-- One body incurs two factor errors in the real coordinate and one scaling error
 in the imaginary coordinate. The two coordinate bounds contribute 26 and 3 units
-of roundoff times the squared state size, rounded up to 32 here. -/
-theorem step_error {p : MPIR.Precision} {c old next : State p} (h : Step c old next) :
+of roundoff times the squared state size, rounded up to 32 here. All
+operations round at the destination width even on an Adaptive width change. -/
+theorem step_error {p q r : MPIR.Precision} {c : State q} {old : State r} {next : State p}
+    (h : Step c old next) :
     norm1 (next.value - (old.value ^ 2 + c.value)) ≤
       p.errorUnit * (32 * norm1 old.value ^ 2 + 2 * norm1 c.value) := by
   obtain ⟨doubled, imagProduct, sum, difference, realProduct,

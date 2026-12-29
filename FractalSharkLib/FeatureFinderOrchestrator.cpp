@@ -257,7 +257,7 @@ FeatureFinderOrchestrator::ZoomToFoundFeature(FeatureSummary &feature,
     // Pair the status with the latest refinement attempt. Never infer
     // adaptive work from the menu setting or a saved coordinate.
     m_LastAdaptiveNewton.reset();
-    if (m_NRInnerLoopBackend == NRInnerLoopBackend::AdaptiveReturnMap && !feature.HasCandidate())
+    if (Newton::IsAdaptive(m_NRInnerLoopBackend) && !feature.HasCandidate())
         return false;
     // If we only have a candidate, refine now
     if (feature.HasCandidate()) {
@@ -378,8 +378,9 @@ FeatureFinderOrchestrator::ResumeFromCheckpoint()
     FractalShark::Platform::WaitCursor waitCursor;
 
     NRCheckpointData ckpt;
-    const bool adaptive = m_NRInnerLoopBackend == NRInnerLoopBackend::AdaptiveReturnMap;
-    if (!(adaptive ? Newton::ReadAdaptiveCheckpoint(ckpt) : ReadFullNRCheckpoint(ckpt))) {
+    const bool adaptive = Newton::IsAdaptive(m_NRInnerLoopBackend);
+    if (!(adaptive ? Newton::ReadAdaptiveCheckpoint(ckpt, m_NRInnerLoopBackend)
+                   : ReadFullNRCheckpoint(ckpt))) {
         FractalShark::Log::LogLine(__FILE__, __LINE__) << "No valid NR checkpoint found.";
         return false;
     }

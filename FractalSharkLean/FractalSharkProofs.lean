@@ -18,6 +18,7 @@ public import FractalSharkProofs.ReferenceOrbit.ReturnMapReuse
 public import FractalSharkProofs.ReferenceOrbit.HybridPublication
 public import FractalSharkProofs.ReferenceOrbit.HybridDelivery
 public import FractalSharkProofs.ReferenceOrbit.HybridPipeline
+public import FractalSharkProofs.ReferenceOrbit.AdaptiveReferencePipeline
 public import FractalSharkProofs.ReferenceOrbit.HybridExample
 public import FractalSharkProofs.ReferenceOrbit.ReturnMapCertificates
 public import FractalSharkProofs.ReferenceOrbit.ReturnMapAnchors
@@ -56,6 +57,7 @@ public import FractalSharkProofs.ReferenceOrbit.NewtonAdaptiveCorrection
 public import FractalSharkProofs.ReferenceOrbit.NewtonAdaptivePublication
 public import FractalSharkProofs.ReferenceOrbit.NewtonAdaptiveWork
 public import FractalSharkProofs.ReferenceOrbit.NewtonAdaptiveSolver
+public import FractalSharkProofs.ReferenceOrbit.NewtonAdaptiveOptions
 public import FractalSharkProofs.ReferenceOrbit.ReturnMapWork
 public import FractalSharkProofs.ReferenceOrbit.MT3.Precision
 public import FractalSharkProofs.ReferenceOrbit.MT3.Mailbox

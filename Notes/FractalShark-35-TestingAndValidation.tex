@@ -39,8 +39,12 @@ checks the inputs to that stage.
 
 \paragraph{Testing a hybrid reference.}
 The return-map tests compare projections, storage, stopping,
-restoration and restart in \code{TestCertified\allowbreak ReturnMap.cpp}
-independently of the image checks. The long comparisons are
+restoration and restart in \code{TestAdaptive\allowbreak ReturnMap.cpp}
+independently of the image checks. A direct ST traversal provides
+the finite comparison values for individual component checks.
+The CPU cases exercise factored and parallel square products.
+The GPU cases distinguish an accepted jump from ordinary capture,
+and an ordinary replacement from the discarded attempt. The long comparisons are
 opt-in extensions to Release tests run with \code{-{}-use-gpu}.
 Setting \code{FS\_RETURN\_MAP\_LONG=1} extends the View~30 MPIR
 comparison to the full reference. For View~32,

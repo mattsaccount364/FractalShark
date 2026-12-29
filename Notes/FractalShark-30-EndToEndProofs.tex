@@ -845,7 +845,7 @@ full expansion comparison in \cref{sec:mandel-base-kernels}.
 \subsection{Hybrid references from the observer to the iteration array}
 \label{subsec:proof-hybrid-pipeline}
 
-The two hybrids can reach the same pixel through different
+Two Adaptive selections can reach the same pixel through different
 high-precision states, different stop indices and different
 reference readers. The end-to-end argument has two conclusions.
 A storage change that preserves the words preserves a deterministic
@@ -866,8 +866,10 @@ past the stop of an independently observed ST run.
 
 Let \(X_j\) denote this serial state, \(W_j\) the published
 complex word before compression, and \(s\) the last published
-index. Both drivers observe the ordered samples of
-\cref{subsec:hybrid-words}. A stop inside a nominal jump
+index. The Adaptive observer uses the ordered samples of
+\cref{subsec:hybrid-words}. A separate mathematical model
+retains the stronger two-projection contract discussed in
+\cref{subsec:proof-certified-map}. A stop inside a nominal jump
 publishes exactly \(0,\ldots,s\). The count includes the origin.
 A cancelled attempt supplies no publication. If an attempted hybrid
 is rejected, \code{HybridPipeline.restart} gives exactly the
@@ -875,7 +877,7 @@ ordinary producer's result after any downstream processing.
 The result then depends on the replacement producer's contract.
 
 \begin{itemize}
- \item For Certified, \code{Strict.agree} uses the two gates and
+ \item In the strict model, \code{Strict.agree} uses the two gates and
  their enclosure proofs at each visited index. It identifies the
  stop, derivative and ordered keys with those of ST. The keys
  include the sign, original exponent and leading bits used by
@@ -932,8 +934,8 @@ bound for any inexact conversion or replay. The waypoint
 threshold alone does not certify a one-ULP result.
 
 \paragraph{Two ways to finish the proof.}
-\code{certified\_plane} identifies raw ST and a successfully
-Certified render in any exact storage mode. The proof transports
+In the strict model, \code{certified\_plane} identifies raw ST
+and a successful exact-word render in any exact storage mode. The proof transports
 the encoder keys, both readers, all constructed rows and the
 bit-level iteration plane. \code{certified\_choice} includes
 Lossy RC when both sides use the same deterministic waypoint
@@ -964,10 +966,36 @@ counts and escape flags with any independently certified complete
 route at the same pixel and cap. None of these proofs certifies
 the native launch, buffer allocation, color mapping or a PNG.
 
+\paragraph{The five Adaptive choices.}
+The engine proof in \cref{subsec:proof-adaptive-engines} supplies
+both an enclosing state and a checked word for each reached index.
+In \code{AdaptiveReferencePipeline}, \code{Completed.rows} adds
+the shared zero and restricts this trajectory to the observer's
+actual stop. \code{Completed.publish} uses the original parameter
+limbs and finite ST recurrence of that same trajectory to construct
+the publication. The model requires a noncancelled result and
+coverage through the last observed row. An unused proposed suffix
+can extend beyond the stop.
+
+In the \code{AdaptiveReference} namespace, \code{auto}, \code{st},
+\code{mt3}, \code{direct} and \code{ntt} specialize \code{contract}
+to the automatic policy and four manual engines. The result combines
+the engine restriction, endpoint count, rounded stopping decision
+and strict component spacing bound. Theorem \code{end\_to\_end}
+carries the result through \code{Upload.reader}, the dense control
+comparison and \code{Plane.stored} for the chosen route. It requires
+a coherent packet and upload, arithmetic evidence for that control,
+the actual row policy, a sufficient stride and a faithful write.
+It never equates two independently rounded trajectories. On
+rejection, \code{AdaptiveReference.restart} instead proves that
+a manual request can publish only the matching ordinary engine's
+complete result. An unavailable engine or cancellation supplies
+no result.
+
 \paragraph{A one-ULP example.}
 \code{HybridExample} uses a finite parameter
 \(C=1/2+2^{-27}\) with zero imaginary part. An observer stops
-at the first nonzero sample. Certified delivers \(1/2\).
+at the first nonzero sample. The strict model delivers \(1/2\).
 An admissible Adaptive enclosure delivers \(1/2+2^{-24}\).
 Its distance from \(C\) is \(7/8\) of one binary32 spacing.
 These are adjacent words. For this two-entry reference, using

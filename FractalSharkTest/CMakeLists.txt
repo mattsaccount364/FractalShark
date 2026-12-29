@@ -44,8 +44,10 @@ target_sources(FractalSharkTest PRIVATE
     TestMpirOrbitEval.cpp
     TestRefOrbitKaratsuba.cpp
     ReturnMapFixture.h
+    NewtonCertificate.h
+    NewtonCertificate.cpp
     TestAdaptiveNewton.cpp
-    TestCertifiedReturnMap.cpp
+    TestAdaptiveReturnMap.cpp
     TestPointZoomBBConverter.cpp
     TestPrecisionCalculator.cpp
     TestGrowableVector.cpp

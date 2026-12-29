@@ -6,6 +6,7 @@
 #include "Environment.h"
 #include "GpuPrecisionDispatch.h"
 #include "HpSharkNewtonResults.h"
+#include "MpirComplex.h"
 #include "MpirOrbitEval.h"
 #include "NewtonAdaptiveTrajectory.h"
 #include "NewtonProgress.h"
@@ -16,6 +17,37 @@
 #include <utility>
 
 namespace FractalShark::Newton {
+
+NRInnerLoopBackend
+SelectAdaptiveTeam(NRInnerLoopBackend selected, uint64_t steps, uint32_t bits, size_t logicalProcessors)
+{
+    // Three products advance Z and four advance D. All seven have full
+    // width on the guarded pass. The three Z products alone can justify
+    // the team on a long speculative stage with a shorter slope. These
+    // are scheduling thresholds only. Keep the ordinary GPU decision,
+    // precision, recurrence and checkpoint arithmetic for either choice.
+    constexpr size_t fullTeam = 1 + 3 + 4; // caller and one worker per product
+    constexpr uint32_t parallelBits = 4096;
+    constexpr uint64_t parallelSteps = 2048;
+    if (selected == NRInnerLoopBackend::CpuST && logicalProcessors >= fullTeam && bits >= parallelBits &&
+        steps >= parallelSteps)
+        return NRInnerLoopBackend::CpuMT;
+    return selected;
+}
+
+NRInnerLoopBackend
+SelectAdaptiveBackend(NRInnerLoopBackend choice,
+                      uint64_t period,
+                      uint64_t steps,
+                      uint32_t bits,
+                      bool gpuAvailable,
+                      size_t logicalProcessors)
+{
+    if (choice != NRInnerLoopBackend::AdaptiveReturnMap)
+        return EngineChoice(choice);
+    return SelectAdaptiveTeam(
+        SelectBackend(period, bits, gpuAvailable, logicalProcessors), steps, bits, logicalProcessors);
+}
 
 void
 BlockCredit::Add(ReturnMap::NewtonJump jump)
@@ -47,12 +79,25 @@ PassWork::Count(AdaptiveStats &stats, NRInnerLoopBackend product, uint64_t from,
 {
     if (to < from || to > stats.Period)
         throw FractalSharkSeriousException("Invalid Newton progress");
-    if (product == NRInnerLoopBackend::GpuDirect)
-        stats.DirectSteps += to - from;
-    else if (product == NRInnerLoopBackend::GpuNtt)
-        stats.NttSteps += to - from;
-    else
-        stats.CpuSteps += to - from;
+    const auto requested = EngineChoice(stats.Choice);
+    if (requested != NRInnerLoopBackend::Auto && product != requested)
+        throw FractalSharkSeriousException("Adaptive Newton engine changed during a pinned solve");
+    switch (product) {
+        case NRInnerLoopBackend::GpuDirect:
+            stats.DirectSteps += to - from;
+            break;
+        case NRInnerLoopBackend::GpuNtt:
+            stats.NttSteps += to - from;
+            break;
+        case NRInnerLoopBackend::CpuMT:
+            stats.MtSteps += to - from;
+            [[fallthrough]];
+        case NRInnerLoopBackend::CpuST:
+            stats.CpuSteps += to - from;
+            break;
+        default:
+            throw FractalSharkSeriousException("Unresolved adaptive Newton product");
+    }
     if (from < HighWater)
         stats.ReplayedSteps += std::min(HighWater, to) - from;
     HighWater = std::max(HighWater, to);
@@ -64,6 +109,7 @@ namespace FractalShark::ReturnMap {
 namespace {
 
 constexpr uint32_t Batch = HpShark::HpSharkNewtonResults<HpShark::SharkParamsNR1>::ChunkIterations;
+constexpr uint32_t MinimumWorkingBits = 256;
 
 RefOrbitErrorBound
 MagnitudeHead(HpShark::NewtonHead value)
@@ -93,6 +139,7 @@ struct Transport {
     bool
     Advance(const HpShark::NewtonObservation &row,
             RefOrbitErrorBound noise,
+            RefOrbitErrorBound slopeNoise,
             RefOrbitErrorBound curvatureNoise)
     {
         const auto one = RefOrbitErrorBound::PowerOfTwo(0);
@@ -100,8 +147,11 @@ struct Transport {
         if (!Inside(z))
             return false;
         const auto zRadius = Sum(Product(Sum(Twice(Norm.Z), Error.Z), Error.Z), noise);
+        // The host can round Z onto a shorter grid for the four
+        // derivative products. Charge that grid without discounting any
+        // error already inherited from the full coordinate recurrence.
         const auto dRadius = Sum(Twice(Sum(Product(z, Error.D), Product(Norm.D, Error.Z))),
-                                 Product(noise, Sum(one, Norm.D)));
+                                 Product(slopeNoise, Sum(one, Norm.D)));
         const auto cross = Sum(Product(Norm.Q, Error.Z), Product(Sum(Twice(Norm.D), Error.D), Error.D));
         const auto qRadius = Sum(Twice(Sum(Product(z, Error.Q), cross)),
                                  Product(curvatureNoise, Sum(Product(Norm.Z, Norm.Q), Square(Norm.D))));
@@ -111,12 +161,29 @@ struct Transport {
     }
 };
 
+// Use the ordinary CPU solver's slope heuristic only on the speculative
+// attempt. A retry can recover precision even if the loss came entirely
+// from the derivative. No reduced-width state feeds the final scan.
+uint32_t
+HostSlopeBits(const Newton::AdaptiveState &state)
+{
+    if (state.Pass != Newton::AdaptivePass::Mapped)
+        return state.Width;
+    const auto &data = state.Data;
+    const auto exponent =
+        std::max(approx_ilogb_mpf(data.c_re.backend()), approx_ilogb_mpf(data.c_im.backend()));
+    const auto proposal =
+        ChooseDerivPrec_ImaginaStyle(data.coord_prec, data.scaleExp2, exponent, MinimumWorkingBits);
+    return std::min(state.Width, WholeLimbs(static_cast<uint32_t>(proposal)));
+}
+
 class HostStage {
 public:
     HostStage(Platform::TaskWorkers &workers,
               NRInnerLoopBackend backend,
               const Newton::AdaptiveState &state)
-        : Engine(backend), Team(workers), Width(state.Width), Values(Width)
+        : Engine(backend), SlopeBits(HostSlopeBits(state)), Team(workers), Width(state.Width),
+          Values(Width)
     {
         auto &c = Values.m_Values[0];
         mpf_set(c.re, state.Data.c_re.backend());
@@ -148,7 +215,7 @@ public:
                                                 d,
                                                 Qx,
                                                 Qy,
-                                                Width,
+                                                SlopeBits,
                                                 Width,
                                                 Index,
                                                 {rows, first, -MinimumDepth});
@@ -173,6 +240,7 @@ public:
 
     static constexpr int CurvatureBits = std::numeric_limits<double>::digits;
     const NRInnerLoopBackend Engine;
+    const uint32_t SlopeBits;
 
 private:
     Platform::TaskWorkers &Team;
@@ -187,16 +255,23 @@ private:
     HpShark::AdaptiveNewtonSession<P> Session;
 
 public:
-    explicit DeviceStage(const Newton::AdaptiveState &state)
+    DeviceStage(const Newton::AdaptiveState &state, NRInnerLoopBackend requested)
         : Session(
               state.Data.c_re.backend(),
               state.Data.c_im.backend(),
               HpShark::GetReferenceEffectivePrecisionLimbs((state.Width + 31) / 32, P::GlobalNumUint32),
               state.Data.period - state.Data.innerIteration,
-              HpShark::OrbitProduct::Automatic),
+              requested == NRInnerLoopBackend::GpuDirect ? HpShark::OrbitProduct::Complete
+              : requested == NRInnerLoopBackend::GpuNtt  ? HpShark::OrbitProduct::Transform
+                                                         : HpShark::OrbitProduct::Automatic),
           Engine(Session.Product() == HpShark::OrbitProduct::Complete ? NRInnerLoopBackend::GpuDirect
-                                                                      : NRInnerLoopBackend::GpuNtt)
+                                                                      : NRInnerLoopBackend::GpuNtt),
+          SlopeBits(state.Width)
     {
+        // Cooperative eligibility can change the product during session
+        // setup. Check it before the first upload or recurrence batch.
+        if (requested != NRInnerLoopBackend::GPU && requested != Engine)
+            throw FractalSharkSeriousException("Requested adaptive Newton GPU product unavailable");
     }
 
     void
@@ -219,6 +294,7 @@ public:
     // may disable Halley without losing the value or slope for Newton.
     static constexpr int CurvatureBits = std::numeric_limits<float>::digits;
     const NRInnerLoopBackend Engine;
+    const uint32_t SlopeBits;
 };
 
 // Precision is proposed from the observed amplification of an initial
@@ -230,7 +306,6 @@ Suggest(const Newton::AdaptiveState &state, const JetRadii &current)
 {
     if (state.Pass == Newton::AdaptivePass::Suffix || !current.Finite())
         return state.Full;
-    constexpr int64_t minimum = 256;
     // The first prefix is a reference for *later* parameters too.
     // A cheap first correction must not permanently limit the accuracy
     // of every future map to that correction's transient target.
@@ -245,7 +320,9 @@ Suggest(const Newton::AdaptiveState &state, const JetRadii &current)
     const auto after = Sum(RefOrbitErrorBound::PowerOfTwo(0), Product(Twice(current.Z), current.D));
     const auto gain = RefOrbitErrorBound::Less(current.D, after) ? current.D : after;
     const auto saved = gain.IsZero() ? 0 : std::max<int64_t>(0, gain.BinaryExponent());
-    return std::min(state.Full, WholeLimbs(static_cast<uint32_t>(std::max(minimum, required - saved))));
+    return std::min(
+        state.Full,
+        WholeLimbs(static_cast<uint32_t>(std::max<int64_t>(MinimumWorkingBits, required - saved))));
 }
 
 class Trajectory {
@@ -284,15 +361,16 @@ public:
         }
         const auto processors = Platform::LogicalProcessorCount();
         while (d.innerIteration < d.period && !AbortMonitor::GetStopCalculatingGlobal()) {
-            const auto engine = Newton::SelectBackend(
-                d.period - d.innerIteration, State.Width, gpuAvailable, processors);
+            const auto remaining = d.period - d.innerIteration;
+            const auto engine = Newton::SelectAdaptiveBackend(
+                State.Choice, remaining, remaining, State.Width, gpuAvailable, processors);
             Stats.MinBits = Stats.MinBits ? std::min(Stats.MinBits, State.Width) : State.Width;
             Stats.MaxBits = std::max(Stats.MaxBits, State.Width);
             auto result = Newton::PassResult::Retry;
             if (Newton::IsGpu(engine)) {
                 HpShark::DispatchByLimbCount<HpShark::SharkParamsNRFamily>(
                     HpShark::BitsToSupportedLimbCount(State.Width), [&]<class P>() {
-                        DeviceStage<P> stage(State);
+                        DeviceStage<P> stage(State, engine);
                         result = RunStage(stage);
                     });
             } else {
@@ -364,9 +442,10 @@ private:
         // Account for conversions at each stage entrance. After this
         // the session owns the live state until an explicit download.
         const auto noise = StepNoise(State.Width);
+        const auto slopeNoise = StepNoise(backend.SlopeBits);
         const auto qNoise = RefOrbitErrorBound::PowerOfTwo(3 - Backend::CurvatureBits);
         const JetRadii rounding{
-            Product(noise, T.Norm.Z), Product(noise, T.Norm.D), Product(qNoise, T.Norm.Q)};
+            Product(noise, T.Norm.Z), Product(slopeNoise, T.Norm.D), Product(qNoise, T.Norm.Q)};
         T.Norm = {Sum(T.Norm.Z, rounding.Z), Sum(T.Norm.D, rounding.D), Sum(T.Norm.Q, rounding.Q)};
         T.Error = {Sum(T.Error.Z, rounding.Z), Sum(T.Error.D, rounding.D), Sum(T.Error.Q, rounding.Q)};
     }
@@ -388,6 +467,7 @@ private:
     RunStage(Backend &backend)
     {
         const auto noise = StepNoise(State.Width);
+        const auto slopeNoise = StepNoise(backend.SlopeBits);
         // Includes both complex products, projection of Z and D, and
         // exponent alignment in the two HDR additions.
         const auto qNoise = RefOrbitErrorBound::PowerOfTwo(8 - Backend::CurvatureBits);
@@ -412,7 +492,7 @@ private:
                                                                 : Newton::PassResult::Rejected;
             }
             for (uint32_t i = 0; i < done; ++i) {
-                if (!T.Advance(Rows[i], noise, qNoise))
+                if (!T.Advance(Rows[i], noise, slopeNoise, qNoise))
                     return Newton::PassResult::Retry;
                 if (Mapped)
                     Maps.Observe(start + i + 1, Sum(T.Norm.Z, T.Error.Z));

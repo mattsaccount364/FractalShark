@@ -82,7 +82,6 @@ public:
     // Retain the nonlinearity *before* each smaller record return q. A
     // jump from i uses that prefix's response but the current input and
     // gain. This also permits a non-record return, or one past limit/2.
-    template <bool Adaptive>
     std::optional<FitPlan>
     Candidate(size_t index, uint64_t remaining, RefOrbitErrorBound z, bool wideHistory)
     {
@@ -95,10 +94,8 @@ public:
         const auto level = std::bit_width(index) - 1;
         if (record) {
             m_Best = z;
-            if constexpr (Adaptive) {
-                if (!m_Prefixes[level].Tried)
-                    m_Prefixes[level] = {index, logL, false};
-            }
+            if (!m_Prefixes[level].Tried)
+                m_Prefixes[level] = {index, logL, false};
         }
 
         const auto gain = Sum(RefOrbitErrorBound::PowerOfTwo(0), Product(Twice(z), m_Gain));
@@ -113,29 +110,25 @@ public:
         if (leading >= FitCeiling)
             return std::nullopt;
         if (record && index <= remaining && logL + 2 * (exponent + 1) < 0) {
-            if constexpr (Adaptive)
-                m_Prefixes[level].Tried = true;
+            m_Prefixes[level].Tried = true;
             return Plan(index, logL, exponent, leading);
         }
 
-        if constexpr (Adaptive) {
-            // A speculative partial fit must not materialize a long
-            // high-precision history just to train a short prefix. Try
-            // at most one shortened fit per scale, longest viable first.
-            if (!wideHistory)
-                return std::nullopt;
-            for (auto n = level + 1; n > 0; --n) {
-                auto &prefix = m_Prefixes[n - 1];
-                if (!prefix.Length || prefix.Tried || prefix.Length >= index ||
-                    prefix.Length > remaining)
-                    continue;
-                const auto contraction = -(prefix.LogL + 2 * (exponent + 1));
-                if (contraction <= 0 ||
-                    (leading + contraction - 1) / contraction > int64_t(FitPlan::MaxTerms))
-                    continue;
-                prefix.Tried = true;
-                return Plan(prefix.Length, prefix.LogL, exponent, leading);
-            }
+        // A speculative partial fit must not materialize a long
+        // high-precision history just to train a short prefix. Try
+        // at most one shortened fit per scale, longest viable first.
+        if (!wideHistory)
+            return std::nullopt;
+        for (auto n = level + 1; n > 0; --n) {
+            auto &prefix = m_Prefixes[n - 1];
+            if (!prefix.Length || prefix.Tried || prefix.Length >= index || prefix.Length > remaining)
+                continue;
+            const auto contraction = -(prefix.LogL + 2 * (exponent + 1));
+            if (contraction <= 0 ||
+                (leading + contraction - 1) / contraction > int64_t(FitPlan::MaxTerms))
+                continue;
+            prefix.Tried = true;
+            return Plan(prefix.Length, prefix.LogL, exponent, leading);
         }
         return std::nullopt;
     }

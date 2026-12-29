@@ -53,6 +53,9 @@ EffectOf(FractalCommand command) noexcept
     if (TryFindAlgForCommand(command) || RefOrbitBackendPolicy::FromCommand(command) ||
         OrbitStorage::FromCommand(command))
         return CommandEffect::Deferred;
+    for (const auto &choice : NewtonChoices)
+        if (choice.Command == command)
+            return CommandEffect::Plain;
     for (const auto &choice : FeatureAutoZoomChoices)
         if (choice.Command == command)
             return CommandEffect::Plain;
@@ -66,13 +69,6 @@ EffectOf(FractalCommand command) noexcept
         case FractalCommand::Minimize:
         case FractalCommand::CurPos:
         case FractalCommand::Exit:
-        case FractalCommand::NrInnerLoopGpu:
-        case FractalCommand::NrInnerLoopCpu:
-        case FractalCommand::NrInnerLoopCpuSt:
-        case FractalCommand::NrInnerLoopAdaptiveReturnMap:
-        case FractalCommand::NrInnerLoopAuto:
-        case FractalCommand::NrInnerLoopGpuDirect:
-        case FractalCommand::NrInnerLoopGpuNtt:
         case FractalCommand::PerturbationSave:
         case FractalCommand::PerturbAutosaveOnDelete:
         case FractalCommand::PerturbAutosaveOn:
@@ -334,6 +330,13 @@ PortableCommandHandlers::ExecuteCommand(FractalCommand cmd)
         return;
     }
 
+    for (const auto &choice : NewtonChoices) {
+        if (choice.Command == cmd) {
+            OnNrInnerLoop(choice.Backend);
+            return;
+        }
+    }
+
     // A backend change applies to the next render. Queue it with the
     // other mutations to avoid racing an in-flight reference calculation.
     if (const auto backend = RefOrbitBackendPolicy::FromCommand(cmd)) {
@@ -551,27 +554,6 @@ PortableCommandHandlers::ExecuteCommand(FractalCommand cmd)
             return;
         case FractalCommand::FeatureFinderResume:
             OnFeatureFinderResume();
-            return;
-        case FractalCommand::NrInnerLoopAuto:
-            OnNrInnerLoop(NRInnerLoopBackend::Auto);
-            return;
-        case FractalCommand::NrInnerLoopGpu:
-            OnNrInnerLoop(NRInnerLoopBackend::GPU);
-            return;
-        case FractalCommand::NrInnerLoopGpuDirect:
-            OnNrInnerLoop(NRInnerLoopBackend::GpuDirect);
-            return;
-        case FractalCommand::NrInnerLoopGpuNtt:
-            OnNrInnerLoop(NRInnerLoopBackend::GpuNtt);
-            return;
-        case FractalCommand::NrInnerLoopCpu:
-            OnNrInnerLoop(NRInnerLoopBackend::CpuMT);
-            return;
-        case FractalCommand::NrInnerLoopCpuSt:
-            OnNrInnerLoop(NRInnerLoopBackend::CpuST);
-            return;
-        case FractalCommand::NrInnerLoopAdaptiveReturnMap:
-            OnNrInnerLoop(NRInnerLoopBackend::AdaptiveReturnMap);
             return;
 
         // ---- Built-In Views ----

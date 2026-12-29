@@ -3,14 +3,78 @@
 #include "HybridPolynomial.h"
 
 #include <algorithm>
+#include <atomic>
+#include <immintrin.h>
 
 namespace FractalShark::ReturnMap {
 
-// Direct recurrence stages are private to the two hybrid producers. A
-// batch-entry checkpoint holds Z_first, not Z_(first-1). Its parameter
-// always comes from the original MPIR input. The clipped projection
-// window never feeds the ordinary recurrence.
-template <bool Adaptive> class Trajectory {
+// The two square jobs see a single immutable input pair. The caller
+// computes 2xy+c_y and joins both jobs before touching either operand.
+// Borrow the regular MT3 pool only while the adaptive trajectory runs.
+class AdaptiveSquares {
+public:
+    AdaptiveSquares(Platform::TaskWorkers &workers, const Pair &source, Pair &squares)
+        : m_Batch(
+              workers,
+              2,
+              [this, &source, &squares](size_t i) {
+                  MpirTlsScope tls(MpirTlsScope::Mode::Bounded);
+                  auto &request = m_Jobs[i].Pending;
+                  for (;;) {
+                      while (!request.load(std::memory_order_acquire)) {
+                          if (m_Stop.load(std::memory_order_acquire))
+                              return;
+                          _mm_pause();
+                      }
+                      const auto *input = i == 0 ? source.X : source.Y;
+                      mpf_mul(i == 0 ? squares.X : squares.Y, input, input);
+                      request.store(false, std::memory_order_release);
+                  }
+              },
+              [this] { m_Stop.store(true, std::memory_order_release); })
+    {
+    }
+
+    void
+    Start()
+    {
+        for (auto &job : m_Jobs)
+            job.Pending.store(true, std::memory_order_release);
+    }
+
+    void
+    Join()
+    {
+        for (auto &job : m_Jobs) {
+            while (job.Pending.load(std::memory_order_acquire)) {
+                if (m_Batch.Failed())
+                    m_Batch.Wait();
+                _mm_pause();
+            }
+        }
+    }
+
+    void
+    Finish()
+    {
+        m_Batch.Wait();
+    }
+
+private:
+    // Keep the two polling flags on disjoint cache lines.
+    static constexpr size_t CacheLineBytes = 64;
+    struct alignas(CacheLineBytes) Job {
+        std::atomic<bool> Pending{};
+    };
+    std::array<Job, 2> m_Jobs{};
+    std::atomic<bool> m_Stop{};
+    Platform::TaskWorkers::Batch m_Batch;
+};
+
+// GPU checkpoints hold Z_first for a batch. A CPU stage can roll back
+// the last product by exchanging its two ping-pong buffers. Neither
+// recurrence ever consumes a clipped projection as its next input.
+class Trajectory {
 public:
     Trajectory(mpf_srcptr cx,
                mpf_srcptr cy,
@@ -18,24 +82,57 @@ public:
                uint32_t full,
                uint32_t cap,
                uint32_t window,
-               const RefOrbitGpuPlan &gpu,
+               const RefOrbitDecision &decision,
+               Platform::TaskWorkers *workers,
                RefOrbitReturnMapStats &stats)
-        : m_Cx(cx), m_Cy(cy), m_Limit(limit), m_Full(full), m_Cap(cap), m_Window(window), m_Initial(gpu),
-          m_Stats(stats), m_Anchor(std::max(full, gpu.StorageLimbs * GpuLimbBits) + GMP_NUMB_BITS),
-          m_Staged(std::max(full, gpu.StorageLimbs * GpuLimbBits) + GMP_NUMB_BITS),
-          m_CpuNext(cap + GMP_NUMB_BITS), m_CpuTemp(cap + GMP_NUMB_BITS), m_Error(StepNoise(full)),
-          m_KeepSmallGpu(!Adaptive && full < FitCeiling)
+        : m_Cx(cx), m_Cy(cy), m_Limit(limit), m_Full(full), m_Cap(cap), m_Window(window),
+          m_Decision(decision), m_Workers(workers), m_Stats(stats),
+          m_Anchor(StorageBits() + GMP_NUMB_BITS), m_Staged(StorageBits() + GMP_NUMB_BITS),
+          m_CpuNext(StorageBits() + GMP_NUMB_BITS), m_CpuTemp(full + GMP_NUMB_BITS),
+          m_Error(StepNoise(full))
     {
+        if (decision.Backend == RefOrbitBackend::AdaptiveCpuMT3 && !workers)
+            throw FractalSharkSeriousException("Adaptive MT3 needs two square workers");
+        m_Anchor.Target(full);
         mpf_set(m_Anchor.X, cx);
         mpf_set(m_Anchor.Y, cy);
     }
 
-    static bool
-    Supported(mpf_srcptr cx, mpf_srcptr cy, const RefOrbitGpuPlan &gpu)
+    uint32_t
+    StorageBits() const
     {
-        return HpShark::IsSupportedLimbCount(gpu.StorageLimbs) &&
-               gpu.WorkingBits() >= mpf_get_prec(cx) && Capture::ValidSeed(cx) &&
-               Capture::ValidSeed(cy) && Inside(Magnitude(cx, cy));
+        return m_Decision.Gpu ? std::max(m_Full, m_Decision.Gpu->StorageLimbs * GpuLimbBits) : m_Full;
+    }
+
+    bool
+    Supported() const
+    {
+        if (!Inside(Magnitude(m_Cx, m_Cy)))
+            return false;
+        if (RefOrbitBackendPolicy::IsAdaptiveCpu(m_Decision.Backend))
+            return true;
+        const auto &gpu = m_Decision.Gpu;
+        return gpu && HpShark::IsSupportedLimbCount(gpu->StorageLimbs) && gpu->WorkingBits() >= m_Full &&
+               Capture::ValidSeed(m_Cx) && Capture::ValidSeed(m_Cy);
+    }
+
+    ProductRoute
+    Route(uint32_t bits, bool resident) const
+    {
+        // Only the automatic policy may cross from one engine to another.
+        switch (m_Decision.Backend) {
+            case RefOrbitBackend::AdaptiveCpuST:
+            case RefOrbitBackend::AdaptiveCpuMT3:
+                return ProductRoute::Cpu;
+            case RefOrbitBackend::AdaptiveGpuDirect:
+                return ProductRoute::Direct;
+            case RefOrbitBackend::AdaptiveGpuNtt:
+                return ProductRoute::Transform;
+            case RefOrbitBackend::AdaptiveReturnMap:
+                return RouteForBits(bits, resident);
+            default:
+                throw FractalSharkSeriousException("Invalid adaptive reference backend");
+        }
     }
 
     void
@@ -50,13 +147,23 @@ public:
         // m_Error is the uncertainty of Z_index until Accept propagates
         // it. Never substitute the narrow projection's clipping error.
         radius = m_Error;
-        return m_Capture.Active() && m_Capture.ReadAnchor(index, point, radius);
+        if (m_Capture.Active())
+            return m_Capture.ReadAnchor(index, point, radius);
+        // A near return on the CPU already has a wide state in memory.
+        // Copy it before accepting the row, while its error is still current.
+        point.Set(m_Anchor);
+        return radius.IsFinite();
     }
 
     void
     Drain()
     {
         m_Capture.Wait(m_Stats);
+        // Promotion scans and ordinary recovery can borrow the same pool.
+        if (m_Squares) {
+            m_Squares->Finish();
+            m_Squares.reset();
+        }
     }
 
     void
@@ -64,8 +171,7 @@ public:
     {
         Drain();
         m_Capture.Stop();
-        m_Widen = false;
-        m_CpuPending = false;
+        m_Widen = m_CpuUndo = m_CpuPending = false;
     }
 
     // Source for the next ordinary stretch following a completed block.
@@ -98,9 +204,10 @@ public:
     {
         if (m_CpuPending) {
             m_CpuPending = false;
-            if (requested >= FitCeiling)
+            if (Route(requested, false) != ProductRoute::Cpu)
                 return Resume(index - 1, m_Anchor, m_Error, requested);
             CpuAdvance(requested);
+            return true;
         }
         if (m_Widen && !Restore(index, scratch))
             return false;
@@ -121,13 +228,11 @@ public:
                     QueueNext(index);
                 return true;
             }
-            if constexpr (Adaptive) {
-                // A covering grid costs no new setup. Consult the tape only
-                // when actually moving to a cheaper grid, never per sample.
-                if (prefix && requested < m_Capture.Bits() && !Covers(requested))
-                    requested = prefix->GuardReduction(
-                        requested, std::min(m_Full, m_Capture.Bits()), m_Limit - index + 1);
-            }
+            // A covering grid costs no new setup. Consult the tape only
+            // when actually moving to a cheaper grid, never per sample.
+            if (prefix && requested < m_Capture.Bits() && !Covers(requested))
+                requested = prefix->GuardReduction(
+                    requested, std::min(m_Full, m_Capture.Bits()), m_Limit - index + 1);
             if (CanRestore() || !Covers(requested))
                 m_Capture.Checkpoint(m_Anchor);
         }
@@ -159,7 +264,7 @@ public:
                 return false;
             }
         } else {
-            h.Target(std::min(m_Anchor.Bits(), m_Cap + uint32_t(GMP_NUMB_BITS)));
+            h.Target(std::min(m_Anchor.Bits(), m_Window + uint32_t(GMP_NUMB_BITS)));
             clipX = RefOrbitPrecisionSchedule::CopyError(m_Anchor.X, h.X);
             clipY = RefOrbitPrecisionSchedule::CopyError(m_Anchor.Y, h.Y);
             mpf_set(h.X, m_Anchor.X);
@@ -176,7 +281,7 @@ public:
     bool
     CanRestore() const
     {
-        return m_Capture.Active() && m_Capture.Bits() < m_Full;
+        return m_Capture.Active() ? m_Capture.Bits() < m_Full : m_CpuUndo;
     }
 
     bool
@@ -184,6 +289,14 @@ public:
     {
         if (!CanRestore())
             return false;
+        if (!m_Capture.Active()) {
+            m_Anchor.Swap(m_CpuNext);
+            m_Error = m_AnchorError;
+            ++m_Stats.CheckpointRestores;
+            ++m_Stats.Replayed;
+            CpuAdvance(m_Full);
+            return true;
+        }
         const auto first = m_Capture.First();
         m_Error = m_AnchorError;
         Stop();
@@ -214,6 +327,8 @@ public:
             Propagate(z);
         } else {
             ++m_Stats.CpuSteps;
+            if (m_Decision.Backend == RefOrbitBackend::AdaptiveCpuMT3)
+                ++m_Stats.Mt3Steps;
             // A CPU stage has no speculative batch. Wait for the caller's
             // next request before multiplying a potentially terminal Z.
             m_CpuPending = true;
@@ -247,7 +362,7 @@ private:
     {
         if (!m_Capture.Active() || m_Capture.Bits() < requested)
             return false;
-        const auto route = m_KeepSmallGpu ? ProductRoute::Direct : RouteForBits(requested, true);
+        const auto route = Route(requested, true);
         if (route != m_Capture.Route())
             return false;
         const auto storage = HpShark::RoundToSupportedLimbCount(requested / GpuLimbBits);
@@ -264,8 +379,7 @@ private:
     void
     QueueNext(uint64_t index)
     {
-        if (!Adaptive || m_Capture.End() - index != BatchSize ||
-            m_Limit - (m_Capture.End() - 1) < BatchSize)
+        if (m_Capture.End() - index != BatchSize || m_Limit - (m_Capture.End() - 1) < BatchSize)
             return;
         if (CanRestore())
             m_Capture.Checkpoint(m_Staged);
@@ -276,19 +390,17 @@ private:
     StartBatch(uint64_t index, uint32_t requested, bool restoring)
     {
         const bool initial = index == 1 && !restoring;
-        auto route = RouteForBits(requested, m_Capture.Active());
-        if (m_KeepSmallGpu)
-            route = ProductRoute::Direct;
+        const auto route = Route(requested, m_Capture.Active());
         if (route == ProductRoute::Cpu) {
             Stop();
-            RecordWidth(requested, std::min(m_Anchor.Bits(), m_Cap), route);
+            RecordWidth(requested, std::min(m_Anchor.Bits(), m_Window), route);
             return true;
         }
         const auto limbs = requested / GpuLimbBits;
         const auto storage = HpShark::RoundToSupportedLimbCount(limbs);
         const auto active = HpShark::GetReferenceEffectivePrecisionLimbs(limbs, storage);
         const RefOrbitGpuPlan gpu =
-            initial ? m_Initial
+            initial ? *m_Decision.Gpu
                     : RefOrbitGpuPlan{route == ProductRoute::Direct ? HpShark::OrbitProduct::Complete
                                                                     : HpShark::OrbitProduct::Transform,
                                       active,
@@ -303,7 +415,8 @@ private:
                                  m_Cy,
                                  initial ? nullptr : &m_Anchor,
                                  m_Window,
-                                 Adaptive && m_Window < m_Cap))
+                                 m_Window < m_Cap,
+                                 m_Decision.Backend == RefOrbitBackend::AdaptiveGpuDirect))
                 return false;
             // Transfer to a new grid can only add error, even when a
             // previous state is widened. Keep the incoming uncertainty.
@@ -325,9 +438,9 @@ private:
         m_Error = Sum(transport, StepNoise(std::min(m_Full, m_Capture.Bits())));
     }
 
-    // Standalone hybrid recurrence at a proposed low width. Never call or
-    // branch inside ordinary ST, MT3 or MT9. Preserve the original parameter
-    // at full precision, especially for the first update after a return.
+    // MPIR destinations use the proposed width. All input limbs remain
+    // available until the step has finished, including both components
+    // of the original parameter. Widening cannot cancel earlier error.
     void
     CpuAdvance(uint32_t bits)
     {
@@ -335,30 +448,47 @@ private:
         const auto x = m_Anchor.X, y = m_Anchor.Y;
         m_CpuNext.Target(bits);
         m_CpuTemp.Target(bits);
-        mpf_add(m_CpuTemp.X, x, y);
-        mpf_sub(m_CpuTemp.Y, x, y);
-        mpf_mul(m_CpuNext.X, m_CpuTemp.X, m_CpuTemp.Y);
+        if (m_Decision.Backend == RefOrbitBackend::AdaptiveCpuMT3) {
+            if (!m_Squares)
+                m_Squares.emplace(*m_Workers, m_Anchor, m_CpuTemp);
+            m_Squares->Start();
+            mpf_mul(m_CpuNext.Y, x, y);
+            mpf_mul_ui(m_CpuNext.Y, m_CpuNext.Y, 2);
+            mpf_add(m_CpuNext.Y, m_CpuNext.Y, m_Cy);
+            m_Squares->Join();
+            mpf_sub(m_CpuNext.X, m_CpuTemp.X, m_CpuTemp.Y);
+        } else {
+            mpf_add(m_CpuTemp.X, x, y);
+            mpf_sub(m_CpuTemp.Y, x, y);
+            mpf_mul(m_CpuNext.X, m_CpuTemp.X, m_CpuTemp.Y);
+            mpf_mul_2exp(m_CpuTemp.X, x, 1);
+            mpf_mul(m_CpuNext.Y, m_CpuTemp.X, y);
+            mpf_add(m_CpuNext.Y, m_CpuNext.Y, m_Cy);
+        }
         mpf_add(m_CpuNext.X, m_CpuNext.X, m_Cx);
-        mpf_add(m_CpuTemp.X, x, x);
-        mpf_mul(m_CpuNext.Y, m_CpuTemp.X, y);
-        mpf_add(m_CpuNext.Y, m_CpuNext.Y, m_Cy);
-        m_Anchor.Set(m_CpuNext);
+        m_Anchor.Swap(m_CpuNext);
+        m_AnchorError = m_Error;
+        m_CpuUndo = bits < m_Full;
         m_Error = Sum(Product(Sum(Twice(z), m_Error), m_Error), StepNoise(bits));
+        RecordWidth(bits, std::min(bits, m_Window), ProductRoute::Cpu);
     }
 
     mpf_srcptr m_Cx, m_Cy;
     uint64_t m_Limit;
     uint32_t m_Full, m_Cap, m_Window;
-    RefOrbitGpuPlan m_Initial;
+    const RefOrbitDecision &m_Decision;
+    Platform::TaskWorkers *m_Workers;
     RefOrbitReturnMapStats &m_Stats;
     Capture m_Capture;
     Pair m_Anchor, m_Staged, m_CpuNext, m_CpuTemp;
     RefOrbitErrorBound m_Error, m_AnchorError;
-    const bool m_KeepSmallGpu;
+    bool m_CpuUndo{};
     bool m_Widen{};
     bool m_CpuPending{};
     ProductRoute m_LastRoute{};
     uint32_t m_LastBits{};
+    // Join before any pair borrowed by a worker is destroyed.
+    std::optional<AdaptiveSquares> m_Squares;
 };
 
 } // namespace FractalShark::ReturnMap

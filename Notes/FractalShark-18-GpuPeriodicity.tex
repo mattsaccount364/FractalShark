@@ -8,7 +8,7 @@ carry scans and sample writes
 (\cref{subsec:ref-orbit-periodicity,subsec:gpu-direct,subsec:fused-ntt-reference-step}).
 
 The following schedule applies to ordinary GPU reference generation.
-In both hybrid modes of \cref{subsec:ref-orbit-hybrid}, the device
+During an Adaptive GPU stage (\cref{subsec:ref-orbit-hybrid}), the device
 captures leading words in batches and the CPU makes the stopping
 decisions. A device range guard can end a speculative batch early.
 

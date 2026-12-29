@@ -22,7 +22,7 @@ in two phases, following the approach of Imagina~\cite{Imagina}.
 \item \textbf{Phase~B (MPF refinement).}
   Polish the candidate at high precision. The ordinary solver uses
   mixed Newton--Halley iteration with precision management modeled
-  after Imagina. The manual adaptive solver can skip blocks
+  after Imagina. The optional Adaptive solver can skip blocks
   in a Newton or Halley pass. It checks the final stored
   coordinate separately (\cref{sec:newton-return-maps}).
 \end{enumerate}
@@ -538,13 +538,15 @@ guides scheduling and gives no bound on Newton iterations.
 On the CPU branch, a machine with at
 least three logical processors uses CPU MT for $w\geq1{,}024$ or
 for $w\geq192$ and $p\geq2{,}048$. Other cases use CPU ST.
-Auto and the direct CPU and GPU routes use the numerical final
-correction in \cref{subsec:ff-mixed-prec}. The adaptive solver
-makes the scheduling choice at each change of working width and
-checks all divisors in an ordinary final scan
+The ordinary choices use the final correction in
+\cref{subsec:ff-mixed-prec}. \emph{Auto -- Adaptive} runs the
+policy again for each stage, with a separate CPU team threshold
+(\cref{subsec:newton-adaptive-width}). All Adaptive choices check
+the final stored coordinate at each positive divisor of \(p\)
 (\cref{subsec:newton-return-acceptance}).
 
-A forced backend bypasses this whole-solve choice. GPU Auto applies
+A forced engine bypasses automatic engine selection. When an
+automatic choice uses the GPU, it applies
 \cref{subsec:gpu-product-routing} separately to each endpoint at its
 active width, counting only the remaining iterations after a resume.
 GPU Direct Convolution reserves four guard words and accepts up to
@@ -1111,7 +1113,7 @@ exponent to choose the refinement precision in
 
 At extreme periods, each ordinary correction may require a long
 traversal. The ordinary backends in this subsection use
-\code{nr\_checkpoint.txt}. The adaptive backend has a separate
+\code{nr\_checkpoint.txt}. Each Adaptive choice has its own
 binary checkpoint (\cref{subsec:newton-return-acceptance}).
 The selected mode determines which file the resume command reads.
 The checkpoint-preserving command leaves an existing file intact.

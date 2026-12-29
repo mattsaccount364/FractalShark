@@ -36,11 +36,13 @@ enum class RefOrbitBackend {
     MTPeriodicity9Karatsuba,
     MTPeriodicity9KaratsubaDynamicPrecision,
     GpuDirect,
-    CertifiedReturnMap,
-    HybridReturnMap,
-    AdaptiveReturnMap,
-    // Catalog validation checks every contiguous value before Count.
-    Count
+    // Leave retired fixture IDs 15 and 16 unassigned.
+    AdaptiveReturnMap = 17,
+    AdaptiveCpuST,
+    AdaptiveCpuMT3,
+    AdaptiveGpuDirect,
+    AdaptiveGpuNtt,
+    IdLimit
 };
 
 enum class OrbitProgressBackend {
@@ -49,9 +51,11 @@ enum class OrbitProgressBackend {
     CpuST,
     CpuMT3,
     CpuMT9,
-    CpuReturnMap,
-    HybridReturnMap,
-    AdaptiveReturnMap
+    AdaptiveReturnMap,
+    AdaptiveCpuST,
+    AdaptiveCpuMT3,
+    AdaptiveGpuDirect,
+    AdaptiveGpuNtt
 };
 
 // Only concrete producers can report progress. Auto resolves before publication.
@@ -102,10 +106,17 @@ public:
     static bool IsMt9(RefOrbitBackend backend);
     static bool IsGpu(RefOrbitBackend backend);
     static constexpr bool
-    IsHybrid(RefOrbitBackend backend)
+    IsAdaptive(RefOrbitBackend backend)
     {
-        return backend == RefOrbitBackend::HybridReturnMap ||
-               backend == RefOrbitBackend::AdaptiveReturnMap;
+        return backend == RefOrbitBackend::AdaptiveReturnMap ||
+               backend == RefOrbitBackend::AdaptiveCpuST || backend == RefOrbitBackend::AdaptiveCpuMT3 ||
+               backend == RefOrbitBackend::AdaptiveGpuDirect ||
+               backend == RefOrbitBackend::AdaptiveGpuNtt;
+    }
+    static constexpr bool
+    IsAdaptiveCpu(RefOrbitBackend backend)
+    {
+        return backend == RefOrbitBackend::AdaptiveCpuST || backend == RefOrbitBackend::AdaptiveCpuMT3;
     }
     static bool RequiresReuse(RefOrbitBackend backend);
     static bool InvalidatesCache(RefOrbitBackend previous, RefOrbitBackend next);

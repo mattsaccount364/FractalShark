@@ -253,6 +253,26 @@ inductive Path (c : ℂ) (start : ℕ) : ℕ → ℕ → ℕ → Jet → Radii �
 
 theorem fresh (c : ℂ) : Path c 0 0 0 0 Jet.zero Radii.zero := .init (Radii.refl _)
 
+/-- A shared two-variable snapshot from parameter a can extend the path
+at a new parameter c. Keep the enclosing pass's length and order out of
+the logical step count, the local error budget and the downstream path. -/
+theorem Path.sharedJump {used computed last : ℕ} {p : List Term} {arithmetic : Radii}
+    (old : Path c start s d l x e) (domain : Domain a c k r R U)
+    (order : used ≤ computed) (hit : k ≤ last)
+    (saved : (stream a computed k last).2 = some p)
+    (nonnegative : 0 ≤ ρ) (small : ρ ≤ 1)
+    (inlet : ∀ t : Jet, e.Holds x t → size r (t^2) ≤ R*ρ)
+    (move : size r (variableAt c-scalar a) ≤ R*ρ)
+    (rounded : ∀ t : Jet, e.Holds x t → arithmetic.Holds y
+      (scalar (orbit a (k+1)) + val (t^2) (variableAt c-scalar a) (cut used p)))
+    (charged : (arithmetic.merge (split r (magnitude R U k * ρ^(used+1)))).Dom f) :
+    Path c start (s+(k+1)) d (l+(k+1)) y f := by
+  have same := shared_prefix a order hit
+  rw [saved,Option.map_some,Option.some.injEq] at same
+  rw [same] at rounded
+  exact .trainJump old
+    ⟨a,r,R,U,ρ,used,arithmetic,domain,nonnegative,small,inlet,move,rounded,charged⟩
+
 theorem Path.sound (p : Path c start s d l x e) : e.Holds x (exactJet c s) := by
   induction p with
   | init valid => exact valid

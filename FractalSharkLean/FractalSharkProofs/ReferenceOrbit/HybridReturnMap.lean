@@ -128,12 +128,23 @@ theorem gpu_noise {p : MPIR.Precision} {c x x' : State p} {g g' cg : ℂ}
   have h := mul_le_mul_of_nonneg_left hc p.errorUnit_pos.le
   linarith only [h, p.errorUnit_pos]
 
+/-- A GPU step can use an odd number of 32-bit words. Its grid is
+indexed directly by bits, even when no 64-bit MPIR width matches. -/
+def unitAt (bits : ℕ) : ℝ := (2 : ℝ) ^ (-(bits : ℤ))
+
+theorem unitAt_pos (bits : ℕ) : 0 < unitAt bits := by
+  unfold unitAt
+  positivity
+
+theorem unitAt_host (p : MPIR.Precision) : unitAt p.bits = p.errorUnit :=
+  p.errorUnit_eq.symm
+
 /-- Both coordinates use their own leading bit. At least P significant
 bits means that one grid unit costs at most 2^(1-P) times the magnitude.
 An exact zero can use any positive grid. -/
-def Wide (p : MPIR.Precision) (q : GPU.OutputGrid) (z : ℂ) : Prop :=
-  (z.re = 0 ∨ q.re ≤ 2*p.errorUnit*|z.re|) ∧
-  (z.im = 0 ∨ q.im ≤ 2*p.errorUnit*|z.im|)
+def Wide (bits : ℕ) (q : GPU.OutputGrid) (z : ℂ) : Prop :=
+  (z.re = 0 ∨ q.re ≤ 2*unitAt bits*|z.re|) ∧
+  (z.im = 0 ∨ q.im ≤ 2*unitAt bits*|z.im|)
 
 /-- The same relative bound on the components also bounds the complex
 norm. Squaring avoids a spurious factor of two at each truncation. -/
@@ -148,11 +159,11 @@ theorem relative_norm {z w : ℂ} {r : ℝ} (hr : 0 ≤ r)
     Complex.normSq_apply, Complex.normSq_apply]
   linarith only [a,b]
 
-theorem wide_store {p : MPIR.Precision} {q : GPU.OutputGrid} {z : ℂ}
-    (hq : Wide p q z) :
-    ‖q.store z‖ ≤ ‖z‖ ∧ ‖q.store z-z‖ ≤ 2*p.errorUnit*‖z‖ := by
-  have err (x u : ℝ) (pos : 0 < u) (wide : x = 0 ∨ u ≤ 2*p.errorUnit*|x|) :
-      |MPIR.truncate x u - x| ≤ 2*p.errorUnit*|x| := by
+theorem wide_store {bits : ℕ} {q : GPU.OutputGrid} {z : ℂ}
+    (hq : Wide bits q z) :
+    ‖q.store z‖ ≤ ‖z‖ ∧ ‖q.store z-z‖ ≤ 2*unitAt bits*‖z‖ := by
+  have err (x u : ℝ) (pos : 0 < u) (wide : x = 0 ∨ u ≤ 2*unitAt bits*|x|) :
+      |MPIR.truncate x u - x| ≤ 2*unitAt bits*|x| := by
     rcases wide with h | h
     · simp [h, MPIR.truncate]
     · exact (MPIR.truncate_bounds _ pos).2.trans h
@@ -163,23 +174,23 @@ theorem wide_store {p : MPIR.Precision} {q : GPU.OutputGrid} {z : ℂ}
       exact (MPIR.truncate_bounds _ q.re_pos).1
     · rw [one_mul]
       exact (MPIR.truncate_bounds _ q.im_pos).1
-  · exact relative_norm (mul_nonneg (by norm_num) p.errorUnit_pos.le)
+  · exact relative_norm (mul_nonneg (by norm_num) (unitAt_pos bits).le)
       (err _ _ q.re_pos hq.1) (err _ _ q.im_pos hq.2)
 
 /-- The bucket conversion and the active prefix may each truncate c.
 Both grids contract magnitude, so the second allowance uses the same
 radius as the first. -/
-theorem parameter_load {p : MPIR.Precision} {c : ℂ} {bucket active : GPU.OutputGrid}
-    (hc : ‖c‖ ≤ 4) (hb : Wide p bucket c) (ha : Wide p active (bucket.store c)) :
+theorem parameter_load {bits : ℕ} {c : ℂ} {bucket active : GPU.OutputGrid}
+    (hc : ‖c‖ ≤ 4) (hb : Wide bits bucket c) (ha : Wide bits active (bucket.store c)) :
     ‖active.store (bucket.store c)‖ ≤ 4 ∧
-    ‖active.store (bucket.store c)-c‖ ≤ 16*p.errorUnit := by
+    ‖active.store (bucket.store c)-c‖ ≤ 16*unitAt bits := by
   obtain ⟨b,be⟩ := wide_store hb
   obtain ⟨a,ae⟩ := wide_store ha
   refine ⟨a.trans (b.trans hc), ?_⟩
   rw [show active.store (bucket.store c)-c =
     (active.store (bucket.store c)-bucket.store c) + (bucket.store c-c) by ring]
   refine (add_ball ae be).trans ?_
-  have k := mul_nonneg (show (0:ℝ) ≤ 2 by norm_num) p.errorUnit_pos.le
+  have k := mul_nonneg (show (0:ℝ) ≤ 2 by norm_num) (unitAt_pos bits).le
   linarith only [mul_le_mul_of_nonneg_left (b.trans hc) k, mul_le_mul_of_nonneg_left hc k]
 
 /-- Discharge the two GPU inequalities in gpu_noise for the fused orbit
@@ -189,16 +200,18 @@ theorem fused_grid_noise {p : MPIR.Precision} {c x y : State p}
     {g : ℂ} {bucket active output : GPU.OutputGrid}
     (sx : SingleThreaded.Step c x y) (hc : ‖c.value‖ ≤ 4)
     (hx : ‖x.value‖ ≤ 4) (hg : ‖g‖ ≤ 4)
-    (hb : Wide p bucket c.value) (ha : Wide p active (bucket.store c.value))
-    (ho : Wide p output (GPU.fusedOrbit (active.store (bucket.store c.value)) g)) :
+    (hb : Wide p.bits bucket c.value) (ha : Wide p.bits active (bucket.store c.value))
+    (ho : Wide p.bits output (GPU.fusedOrbit (active.store (bucket.store c.value)) g)) :
     ‖(output.store (GPU.fusedOrbit (active.store (bucket.store c.value)) g)-g^2) -
       (y.value-x.value^2)‖ ≤ 2^12*p.errorUnit := by
   obtain ⟨cg,load⟩ := parameter_load hc hb ha
   have hc1 : norm1 c.value ≤ 8 := by
     unfold norm1
     linarith only [(Complex.abs_re_le_norm _).trans hc, (Complex.abs_im_le_norm _).trans hc]
+  rw [unitAt_host] at load
   apply gpu_noise sx hc1 hx load
   have h := (wide_store ho).2
+  rw [unitAt_host] at h
   rw [GPU.fusedOrbit_eq] at h ⊢
   refine h.trans ?_
   have size := add_ball (mul_ball hg hg) cg

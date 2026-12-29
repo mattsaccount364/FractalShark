@@ -2,6 +2,7 @@
 
 #include "AbortMonitor.h"
 #include "ConsoleLog.h"
+#include "DirectConvolutionSession.h"
 #include "Environment.h"
 #include "FeatureSummary.h"
 #include "NewtonAdaptive.h"
@@ -10,11 +11,43 @@
 #include "OrbitEndpointEvaluator.h"
 
 #include <algorithm>
+#include <chrono>
 #include <filesystem>
 #include <limits>
 #include <vector>
 
 namespace FractalShark::Newton {
+
+const char *
+BackendName(NRInnerLoopBackend choice)
+{
+    switch (choice) {
+        case NRInnerLoopBackend::Auto:
+            return "Auto";
+        case NRInnerLoopBackend::CpuST:
+            return "CPU ST";
+        case NRInnerLoopBackend::CpuMT:
+            return "CPU MT";
+        case NRInnerLoopBackend::GPU:
+            return "GPU (automatic product)";
+        case NRInnerLoopBackend::GpuDirect:
+            return "GPU Direct";
+        case NRInnerLoopBackend::GpuNtt:
+            return "GPU NTT";
+        case NRInnerLoopBackend::AdaptiveReturnMap:
+            return "Auto - Adaptive (Experimental)";
+        case NRInnerLoopBackend::AdaptiveCpuST:
+            return "CPU ST - Adaptive";
+        case NRInnerLoopBackend::AdaptiveCpuMT:
+            return "CPU MT - Adaptive";
+        case NRInnerLoopBackend::AdaptiveGpuDirect:
+            return "GPU Direct - Adaptive";
+        case NRInnerLoopBackend::AdaptiveGpuNtt:
+            return "GPU NTT - Adaptive";
+    }
+    throw FractalSharkSeriousException("Unknown Newton backend");
+}
+
 namespace {
 
 bool
@@ -93,8 +126,7 @@ Guarded(Platform::TaskWorkers &workers,
     const auto width = state.Full;
     stats.MaxBits = width;
     stats.MinBits = stats.MinBits ? std::min(stats.MinBits, width) : width;
-    const auto backend =
-        SelectBackend(data.period, width, gpuAvailable, Platform::LogicalProcessorCount());
+    const auto processors = Platform::LogicalProcessorCount();
     NewtonTemporaries<mpf_complex, 3> values(width);
     auto &[parameter, z, d] = values.m_Values;
     mpf_set(parameter.re, data.c_re.backend());
@@ -131,11 +163,13 @@ Guarded(Platform::TaskWorkers &workers,
         }
         if (end > data.innerIteration) {
             const auto start = data.innerIteration;
+            const auto engine = SelectAdaptiveBackend(
+                state.Choice, data.period, end - start, width, gpuAvailable, processors);
             NRInnerLoopBackend actual{};
             const auto done = EvaluateCriticalOrbitAndDerivsTracked(
                 workers,
                 workspace,
-                backend,
+                engine,
                 parameter,
                 end,
                 z,
@@ -197,10 +231,10 @@ Matching(const NRCheckpointData &a, const NRCheckpointData &b)
 }
 
 std::unique_ptr<AdaptiveState>
-Initial(const PeriodicPointCandidate &candidate, const FeatureSummary &feature)
+Initial(const PeriodicPointCandidate &candidate, const FeatureSummary &feature, AdaptiveStats &stats)
 {
     const auto bits = static_cast<uint32_t>(candidate.mpfPrecBits);
-    auto state = std::make_unique<AdaptiveState>(bits);
+    auto state = std::make_unique<AdaptiveState>(bits, stats.Choice);
     auto &data = state->Data;
     data.period = candidate.period;
     data.scaleExp2 = candidate.scaleExp2_for_mpf;
@@ -216,14 +250,16 @@ Initial(const PeriodicPointCandidate &candidate, const FeatureSummary &feature)
     // a low-order first fit may force a completely avoidable retry.
     const auto estimate = std::max<int64_t>(0, -int64_t(data.scaleExp2));
     state->Goal = 2 * estimate >= bits ? bits : Goal(bits, estimate);
-    if (std::filesystem::exists(AdaptiveCheckpointName)) {
-        auto saved = LoadAdaptiveState();
+    if (std::filesystem::exists(AdaptiveCheckpointFor(stats.Choice))) {
+        auto saved = LoadAdaptiveState(stats.Choice);
         if (!saved) {
             Log::LogLine(__FILE__, __LINE__) << "Invalid adaptive Newton checkpoint, file preserved.";
             return {};
         }
-        if (Matching(data, saved->Data))
+        if (Matching(data, saved->Data)) {
+            stats.Resumed = true;
             return saved;
+        }
     }
     return state;
 }
@@ -380,15 +416,36 @@ bool
 RefineAdaptive(Platform::TaskWorkers &workers,
                FeatureSummary &feature,
                const PeriodicPointCandidate &candidate,
+               NRInnerLoopBackend choice,
                bool gpuAvailable,
                NRCheckpointSavePolicy savePolicy,
                AdaptiveStats &stats)
 {
+    const bool study = Platform::EnvironmentVariable("FS_NEWTON_STUDY").has_value();
+    const auto started =
+        study ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
+    bool firstCorrection = true;
     if (!candidate.period || !candidate.mpfPrecBits ||
         candidate.mpfPrecBits > FractalLimits::MaxPrecisionBits ||
         mpf_sgn(candidate.sqrRadius_hp.backend()) <= 0 || Stopped())
         return false;
-    auto owner = Initial(candidate, feature);
+    // Pinning covers retries and the final guarded scan. Reject a width
+    // the selected product cannot finish before touching its checkpoint.
+    stats.Choice = choice;
+    if (IsGpu(choice)) {
+        const auto full =
+            ReturnMap::WholeLimbs(static_cast<uint32_t>(candidate.mpfPrecBits) + AdaptiveGuardBits);
+        const auto capacity = choice == NRInnerLoopBackend::AdaptiveGpuDirect
+                                  ? HpShark::DirectConvolution::MaxActive
+                                  : HpShark::MaxSupportedLimbCount;
+        if (!gpuAvailable || full > capacity * 32u) {
+            Log::LogLine(__FILE__, __LINE__)
+                << BackendName(choice) << " requires CUDA and at most " << capacity * 32u
+                << " guarded bits (requested " << full << ").";
+            return false;
+        }
+    }
+    auto owner = Initial(candidate, feature, stats);
     if (!owner)
         return false;
     auto &state = *owner;
@@ -398,13 +455,17 @@ RefineAdaptive(Platform::TaskWorkers &workers,
     stats.Period = data.period;
     stats.GoalBits = data.coord_prec;
     stats.ResumedAt = data.innerIteration;
+    Log::LogLine(__FILE__, __LINE__)
+        << "Newton refinement " << BackendName(choice) << ", " << data.coord_prec << " target / "
+        << state.Full << " guarded bits, " << (stats.Resumed ? "resuming " : "fresh, checkpoint ")
+        << AdaptiveCheckpointFor(choice);
     const bool completedFile = state.Pass == AdaptivePass::Complete;
     if (completedFile) {
         savePolicy = NRCheckpointSavePolicy::PreserveExisting;
         state.Start(AdaptivePass::Validation);
     }
 
-    ReturnMap::NewtonMaps maps(state.Full, data.period, stats);
+    ReturnMap::NewtonMaps maps(state.Full, data.period, workers, stats);
     ReturnMap::Corrector corrector(state.Full);
     HpShark::RefinementWorkspace workspace;
     PassWork work{};
@@ -442,11 +503,15 @@ RefineAdaptive(Platform::TaskWorkers &workers,
                 data.c_re, data.c_im, data.period, feature.GetResidual2(), feature.GetIntrinsicRadius());
             Log::LogLine(__FILE__, __LINE__)
                 << "Adaptive Newton accepted period " << data.period << " after a guarded scan at "
-                << state.Full << " bits, " << stats.CpuSteps << " CPU / " << stats.DirectSteps
-                << " Direct / " << stats.NttSteps << " NTT including " << stats.ValidationSteps
-                << " validation steps, " << stats.Skipped << " skipped in " << stats.Jumps << " jumps, "
-                << stats.TrainingSteps << " training steps (" << stats.TrainingProducts << " products), "
-                << stats.ReplayedSteps << " replayed.";
+                << state.Full << " bits, " << stats.CpuSteps - stats.MtSteps << " CPU ST / "
+                << stats.MtSteps << " CPU MT / " << stats.DirectSteps << " Direct / " << stats.NttSteps
+                << " NTT including " << stats.ValidationSteps << " validation steps, " << stats.Skipped
+                << " skipped in " << stats.Jumps << " jumps, " << stats.TrainingSteps
+                << " training steps (" << stats.TrainingProducts << " products), " << stats.ReplayedSteps
+                << " replayed, " << stats.ShiftedJumps << " shifted jumps, " << stats.SharedFits
+                << " shared fits, " << stats.PromotedFits << " promoted, " << stats.DegreeUpgrades
+                << " degree upgrades, " << stats.DeferredFits
+                << " deferred, peak fit threads=" << stats.MaxFitThreads << ".";
             return true;
         }
         if (completedFile)
@@ -486,6 +551,20 @@ RefineAdaptive(Platform::TaskWorkers &workers,
             continue;
         }
 
+        // Include failed fits and retries in latency. The first logged proposal
+        // can be rejected, so take the measurement after accepting the pass.
+        if (study && firstCorrection) {
+            const auto elapsed = std::chrono::steady_clock::now() - started;
+            Log::LogLine(__FILE__, __LINE__)
+                << "Adaptive Newton first correction us="
+                << std::chrono::duration_cast<std::chrono::microseconds>(elapsed).count();
+            firstCorrection = false;
+        }
+        if (study)
+            Log::LogLine(__FILE__, __LINE__)
+                << "Adaptive Newton accepted pass, " << work.Accepted.Skipped << " skipped in "
+                << work.Accepted.Jumps << " jumps, " << work.Accepted.Shifted
+                << " with an earlier parameter";
         work.Accepted.Commit(stats);
         work = {};
         // No speculative endpoint or derivative can feed the final scan.

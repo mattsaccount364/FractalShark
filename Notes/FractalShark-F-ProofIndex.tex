@@ -73,7 +73,7 @@ executable entry points.
   \code{SingleThreaded.\allowbreak prefix\_\allowbreak error\_\allowbreak le},
   \code{SingleThreaded.\allowbreak step\_\allowbreak error}.
 
-\item[CPU reference return maps.] Closed blocks, fitted endpoints,
+\item[Strict CPU model.] Closed blocks, fitted endpoints,
   conversion equivalence and replay from a direct checkpoint.
   See \cref{subsec:proof-certified-map}.
 
@@ -91,7 +91,7 @@ executable entry points.
   \code{square\_disk}, \code{endpoint\_error}, \code{same\_exit},
   \code{replay}.
 
-\item[Certified hybrid generation.] Leading-word capture, one-block
+\item[Strict hybrid model.] Leading-word capture, one-block
   coefficients, degree-eight reconstruction, individual perturbation
   and ST stream equality on success. A failed attempt can give way
   to a complete restart with a different producer.
@@ -103,7 +103,7 @@ executable entry points.
   \code{window\_radii}, \code{touches\_upper}, \code{clipped\_seed},
   \code{sub\_ball},
   \code{st\_noise}, \code{gpu\_noise}, \code{relative\_norm},
-  \code{wide\_store}, \code{parameter\_load},
+  \code{unitAt\_pos}, \code{unitAt\_host}, \code{wide\_store}, \code{parameter\_load},
   \code{fused\_grid\_noise}, \code{direct\_step},
   \code{direct\_prefix}, \code{entry\_disk}, \code{initial},
   \code{shape}, \code{interior\_disk}, \code{remainder\_product},
@@ -117,6 +117,33 @@ executable entry points.
   \code{rebuilt\_step}, \code{retry\_probe}, \code{same\_stream},
   \code{private\_prefix}, \code{whole\_commit}, \code{whole\_restart},
   \code{certified\_commit}.
+
+\item[Adaptive engine selection.] Manual selection, stage crossovers,
+  guarded widths and checkpoint identity for both consumers.
+  See \cref{subsec:proof-adaptive-engines,subsec:proof-newton-engines}.
+
+  Modules \code{AdaptiveEngines}, \code{AdaptiveEnginesChecks}.
+
+  Results \code{slot\_unique}, \code{guard\_width}, \code{pinned},
+  \code{direct\_capacity}, \code{cpu\_team}, \code{auto\_difference},
+  \code{Attempt.manual}, \code{trace\_pinned}.
+
+\item[Adaptive reference engines.] Finite ST source, MPIR operations on
+  different grids, two joined square workers, both GPU products, checked
+  blocks, perturbation tails and ordinary restart.
+  See \cref{subsec:proof-adaptive-engines,subsec:proof-hybrid-work}.
+
+  Modules \code{AdaptiveReferenceArithmetic}, \code{AdaptiveReferencePath},
+  \code{AdaptiveEnginesChecks}.
+
+  Results \code{team\_error}, \code{host\_error}, \code{coarser},
+  \code{host\_noise}, \code{st\_noise}, \code{mt3\_noise},
+  \code{device\_cover}, \code{Product.noise},
+  \code{Transition.manual}, \code{from\_center}, \code{Transition.ordinary},
+  \code{Serial.source}, \code{Fit.sound}, \code{Protected.sound},
+  \code{Tail.sound}, \code{Path.manual}, \code{Path.counts}, \code{Path.saving},
+  \code{Valid.extend}, \code{Valid.succ}, \code{Valid.fit},
+  \code{Path.valid}, \code{restart}.
 
 \item[Hybrid arithmetic and nested blocks.] Width proposals, variable-grid noise,
   capture layout, weighted convolution, endpoint chains, silent recovery and
@@ -908,7 +935,10 @@ The packed representation uses modules \code{LosslessWords}, \code{LosslessBlock
   \code{Term.\allowbreak mass\_\allowbreak join}, \code{Term.\allowbreak mass\_\allowbreak pos},
   \code{mass\_\allowbreak pos}, \code{val\_\allowbreak cross}, \code{mass\_\allowbreak cross},
   \code{cut\_\allowbreak cross}, \code{power}, \code{monomial}, \code{truncation},
-  \code{train\_\allowbreak eq}, \code{mass\_\allowbreak bound}, \code{identity}, \code{skipped}.
+  \code{train\_\allowbreak eq}, \code{stream\_\allowbreak state}, \code{shared\_\allowbreak prefix},
+  \code{same\_\allowbreak rows}, \code{scatter\_\allowbreak hit}, \code{parallel\_\allowbreak rows},
+  \code{mass\_\allowbreak bound}, \code{identity}, \code{skipped},
+  \code{shared\_\allowbreak skipped}.
 
 \item[Entrance and parameter terms.] Pure entrance evaluation, omitted mixed derivatives and the quadratic translation at a new parameter.
   See \cref{subsec:proof-newton-adaptive}.
@@ -936,6 +966,7 @@ The packed representation uses modules \code{LosslessWords}, \code{LosslessBlock
   Results \code{magnitude\_\allowbreak pos}, \code{tube}, \code{gain\_\allowbreak eq}, \code{label},
   \code{entrance}, \code{Trained.\allowbreak sound}, \code{EntranceFit.\allowbreak sound},
   \code{half\_\allowbreak bound}, \code{Interpolated.\allowbreak sound}, \code{fresh},
+  \code{Path.\allowbreak sharedJump},
   \code{Path.\allowbreak sound}, \code{Path.\allowbreak account}, \code{Path.\allowbreak restart}.
 
 \item[Precision of the continuation.] Envelopes through skipped interiors, backward amplification of channel errors and sufficient dyadic widths and degrees.
@@ -946,6 +977,8 @@ The packed representation uses modules \code{LosslessWords}, \code{LosslessBlock
   Results \code{difference}, \code{extend}, \code{envelope\_\allowbreak ge}, \code{observation},
   \code{price}, \code{positive}, \code{Stretch.\allowbreak input}, \code{Stretch.\allowbreak attach},
   \code{sufficient\_\allowbreak width}, \code{continuation}, \code{rates},
+  \code{split\_\allowbreak rates}, \code{coefficient\_\allowbreak grid},
+  \code{coefficient\_\allowbreak price},
   \code{no\_\allowbreak curvature}, \code{degree}.
 
 \item[Corrections at stored precision.] Newton and Halley divisor margins, displacement errors and the extra conditions required for convergence.
@@ -962,6 +995,8 @@ The packed representation uses modules \code{LosslessWords}, \code{LosslessBlock
   Modules \code{NewtonAdaptivePublication}, \code{NewtonAdaptiveChecks}.
 
   Results \code{divisors}, \code{Scan.\allowbreak same}, \code{Scan.\allowbreak coverage},
+  \code{CpuRow.\allowbreak scheduled\_\allowbreak eq}, \code{cpu\_\allowbreak resume},
+  \code{Scan.\allowbreak cpu\_\allowbreak serial},
   \code{Published.\allowbreak numerical}, \code{Local.\allowbreak path},
   \code{small\_\allowbreak value}, \code{Published.\allowbreak residual},
   \code{Published.\allowbreak isolated}.
@@ -974,7 +1009,11 @@ The packed representation uses modules \code{LosslessWords}, \code{LosslessBlock
   Results \code{decreases}, \code{attempts}, \code{bounded}, \code{publication\_\allowbreak gate},
   \code{accounting}, \code{scans}, \code{break\_\allowbreak even}, \code{archive}, \code{cheaper},
   \code{Levels.\allowbreak sum}, \code{Levels.\allowbreak total}, \code{sub\_\allowbreak cost},
-  \code{Fits.\allowbreak limit}, \code{Levels.\allowbreak training}.
+  \code{Fits.\allowbreak limit}, \code{Levels.\allowbreak training},
+  \code{row\_\allowbreak prices}, \code{job\_\allowbreak prices},
+  \code{Assigned.gap}, \code{Assigned.peak}, \code{fitsWork\_\allowbreak iff}, \code{promotion},
+  \code{shared\_\allowbreak saves}, \code{demand}, \code{Fits.\allowbreak promoted\_\allowbreak limit},
+  \code{Levels.\allowbreak promoted\_\allowbreak training}.
 
 \item[Adaptive refinement from seed to result.] Concrete quotient residuals, accepted corrections and the independent terminal scan of the final coordinate.
   See \cref{subsec:proof-newton-adaptive}.
@@ -983,6 +1022,20 @@ The packed representation uses modules \code{LosslessWords}, \code{LosslessBlock
 
   Results \code{top\_\allowbreak ok}, \code{bottom\_\allowbreak ok}, \code{update},
   \code{Run.\allowbreak contract}, \code{end\_\allowbreak to\_\allowbreak end}.
+
+\item[Adaptive Newton engine choices.] Checked jet operations,
+  resumed trajectories, retained corrections, discarded work and
+  the numerical scan for every selected engine.
+  See \cref{subsec:proof-newton-engines}.
+
+  Modules \code{NewtonAdaptiveOptions}, \code{AdaptiveEnginesChecks}.
+
+  Results \code{DeviceRow.holds}, \code{Local.holds},
+  \code{Receipt.pinned}, \code{Receipt.capacity}, \code{Trail.path},
+  \code{Trail.manual}, \code{Trail.restore}, \code{Guarded.row},
+  \code{Guarded.width}, \code{Guarded.sequence}, \code{Guarded.pinned},
+  \code{Solve.erase}, \code{Solve.guard}, \code{Solve.manual},
+  \code{end\_to\_end}, \code{auto}, \code{st}, \code{mt}, \code{direct}, \code{ntt}.
 
 \item[The return with derivatives.] Algebra of second-order triples, arbitrary block lengths and rebasing.
   See \cref{subsec:proof-newton-jet}.
@@ -2369,6 +2422,17 @@ rules apply to all five orbit storage choices (\cref{subsec:la-v3-selection}).
   \code{stored}, \code{rounded\_limit} and \code{examples}.
   The same scalar threshold enters the decision replay and
   leading-component results indexed under \code{GPU.Research}.
+
+\item[Adaptive reference choices through the iteration array.]
+  Manual or automatic generation through the actual observer, selected
+  readers, row storage and screen writes.
+  See \cref{subsec:proof-hybrid-pipeline}.
+
+  Modules \code{AdaptiveReferencePipeline}, \code{AdaptiveEnginesChecks}.
+
+  Results \code{Completed.rows}, \code{Completed.publish},
+  \code{Completed.respects}, \code{contract}, \code{auto}, \code{st},
+  \code{mt3}, \code{direct}, \code{ntt}, \code{end\_to\_end}.
 
 \item[Hybrid reference publication.] Word equality or a per-coordinate bound from accepted moves, including period and stop information.
   See \cref{subsec:proof-hybrid-pipeline}.

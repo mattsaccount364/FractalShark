@@ -190,6 +190,67 @@ theorem rates {u : Radii} {width h g j b k : ℤ}
   refine (add_le_add a d).trans_eq ?_
   rw [← two_mul, show -b-k = 1+ (-(b+1)-k) by omega,zpow_add₀ (by norm_num), zpow_one]
 
+/-- The speculative CPU stage can use a smaller derivative grid. Allow
+half the budget for Z and a quarter each for D and Q. The gains already
+include propagation along the remaining trajectory. -/
+def splitNominal (u : Radii) (width slope h : ℤ) : Radii :=
+  ⟨(2:ℝ)^(12-width), (2:ℝ)^(12-slope)*(1+u.d),
+    (2:ℝ)^(8-h)*(u.z*u.q+u.d^2)⟩
+
+theorem split_rates {u : Radii} {width slope h g i j b k : ℤ}
+    (value : 0 ≤ v.z ∧ v.z ≤ (2:ℝ)^g)
+    (deriv : 0 ≤ (1+u.d)*v.d ∧ (1+u.d)*v.d ≤ (2:ℝ)^i)
+    (curve : 0 ≤ curveGain u v ∧ curveGain u v ≤ (2:ℝ)^j)
+    (wide : b+k+g+13 ≤ width) (short : b+k+i+14 ≤ slope) (hdr : b+k+j+10 ≤ h) :
+    dot v (splitNominal u width slope h) ≤ (2:ℝ)^(-b-k) := by
+  have a := sufficient_width (width := width) (a := 12) (k := k) (b := b+1)
+    value.2 value.1 le_rfl (by omega)
+  have d := sufficient_width (width := slope) (a := 12) (k := k) (b := b+2)
+    deriv.2 deriv.1 le_rfl (by omega)
+  have q := sufficient_width (width := h) (a := 8) (k := k) (b := b+2)
+    curve.2 curve.1 le_rfl (by omega)
+  rw [show dot v (splitNominal u width slope h) = v.z * 2^(12-width) +
+    ((1+u.d)*v.d * 2^(12-slope) + curveGain u v * 2^(8-h)) by
+      unfold dot splitNominal curveGain; ring]
+  have halves (m : ℤ) : (2:ℝ)^(-(m+1)-k) + 2^(-(m+1)-k) = 2^(-m-k) := by
+    rw [← two_mul, show -m-k = 1+ (-(m+1)-k) by omega, zpow_add₀ (by norm_num), zpow_one]
+  refine (add_le_add a (add_le_add d q)).trans_eq ?_
+  rw [show b+2 = b+1+1 by omega, halves (b+1), halves b]
+
+/-- CoefficientBits on a 64-bit-limb host, after counting any
+leading power already paid for by the entrance-only planner. The
+working grid is rounded up, capped by its allocation. -/
+def coefficientBits (width powers : ℕ) : ℕ :=
+  if (width-128) / 6 < 128 then width
+  else min width (((width - powers * (width-128) / 6 + 63) / 64) * 64)
+
+theorem coefficient_grid {width powers h : ℕ}
+    (pos : 0 < width) (degreeBound : powers ≤ 5) (reserve : width-128 ≤ 6*h) :
+    0 < coefficientBits width powers ∧ coefficientBits width powers ≤ width ∧
+    width ≤ coefficientBits width powers + h*powers := by
+  have small := Nat.mul_le_mul degreeBound (Nat.sub_le width 128)
+  have enough := Nat.mul_le_mul_left powers reserve
+  rw [show powers * (6*h) = 6 * (h*powers) by ring] at enough
+  unfold coefficientBits
+  split <;> omega
+
+/-- Sufficient attenuation for a normalized homogeneous error on
+one diagonal. The premise on E must include the operations that
+produced it. A degree alone gives no such bound. -/
+theorem coefficient_price {width powers h : ℕ} {a : ℤ} {E ρ : ℝ}
+    (pos : 0 < width) (degreeBound : powers ≤ 5) (reserve : width-128 ≤ 6*h)
+    (ratio : 0 ≤ ρ ∧ ρ ≤ (2:ℝ)^(-(h:ℤ)))
+    (charge : E ≤ (2:ℝ)^(a-(coefficientBits width powers:ℤ))) :
+    E * ρ^powers ≤ (2:ℝ)^(a-(width:ℤ)) := by
+  have paid := (coefficient_grid pos degreeBound reserve).2.2
+  have exactPaid : (width:ℤ) ≤ (coefficientBits width powers:ℤ) + (h:ℤ)*powers := by
+    exact_mod_cast paid
+  refine (mul_le_mul charge (pow_le_pow_left₀ ratio.1 ratio.2 powers)
+    (pow_nonneg ratio.1 _) (by positivity)).trans ?_
+  rw [← zpow_natCast, ← zpow_mul, ← zpow_add₀ (by norm_num)]
+  apply zpow_le_zpow_right₀ (by norm_num)
+  linarith only [exactPaid]
+
 /-- Curvature cannot pollute an estimate of the value or first
 derivative during an ordinary stretch. -/
 theorem no_curvature (u e v : Radii) (h : v.q = 0) :

@@ -3721,48 +3721,59 @@ Fractal::FormatRenderDetails(const PresentedViewState &view,
                                 facts.FeatureMs,
                                 facts.RefinementMs);
         if (const auto &nr = facts.LastAdaptiveNewton) {
-            shortStr +=
-                std::format("Last Newton result = GPU + CPU Adaptive Return Map, period {}, "
-                            "guarded numerical check, {}-bit target\r\n"
-                            "Newton / Halley corrections = {} / {}, {} main and {} validation passes\r\n"
-                            "Newton work = {} CPU / {} Direct / {} NTT ({} validation, {} replayed), "
-                            "{} training steps, {} training products, {} envelope steps\r\n"
-                            "Newton skips = {} in {} blocks ({} polynomial, {} interpolated, "
-                            "{} shifted), lengths {}-{}, {} levels, degree {}, {} nodes\r\n"
-                            "Newton precision = {}-{} bits, {} changes, {} restores, {} fresh passes, "
-                            "{} rejected jumps, {} proper divisor checks, {} map bytes\r\n",
-                            nr->Period,
-                            nr->GoalBits,
-                            nr->NewtonSteps,
-                            nr->HalleySteps,
-                            nr->MainPasses,
-                            nr->ValidationPasses,
-                            nr->CpuSteps,
-                            nr->DirectSteps,
-                            nr->NttSteps,
-                            nr->ValidationSteps,
-                            nr->ReplayedSteps,
-                            nr->TrainingSteps,
-                            nr->TrainingProducts,
-                            nr->EnvelopeSteps,
-                            nr->Skipped,
-                            nr->Jumps,
-                            nr->PolynomialJumps,
-                            nr->InterpolationJumps,
-                            nr->ShiftedJumps,
-                            nr->ShortestBlock,
-                            nr->LongestBlock,
-                            nr->Levels,
-                            nr->MaxDegree,
-                            nr->MaxNodes,
-                            nr->MinBits,
-                            nr->MaxBits,
-                            nr->WidthChanges,
-                            nr->Restores,
-                            nr->FreshPasses,
-                            nr->RejectedJumps,
-                            nr->CheckedDivisors,
-                            nr->PeakBytes);
+            shortStr += std::format(
+                "Last Newton result = Adaptive, period {}, "
+                "guarded numerical check, {}-bit target\r\n"
+                "Newton / Halley corrections = {} / {}, {} main and {} validation passes\r\n"
+                "Newton selection = {}, {}\r\n"
+                "Newton work = {} CPU ST / {} CPU MT / {} Direct / {} NTT ({} validation, {} replayed), "
+                "{} training steps, {} training products, {} envelope steps\r\n"
+                "Newton fits = {} shared, {} promoted, {} degree upgrades, {} deferred, "
+                "{} peak threads\r\n"
+                "Newton skips = {} in {} blocks ({} polynomial, {} interpolated, "
+                "{} shifted), lengths {}-{}, {} levels, degree {}, {} nodes\r\n"
+                "Newton precision = {}-{} bits, {} changes, {} restores, {} fresh passes, "
+                "{} rejected jumps, {} proper divisor checks, {} map bytes\r\n",
+                nr->Period,
+                nr->GoalBits,
+                nr->NewtonSteps,
+                nr->HalleySteps,
+                nr->MainPasses,
+                nr->ValidationPasses,
+                Newton::BackendName(nr->Choice),
+                nr->Resumed ? "resumed" : "fresh",
+                nr->CpuSteps - nr->MtSteps,
+                nr->MtSteps,
+                nr->DirectSteps,
+                nr->NttSteps,
+                nr->ValidationSteps,
+                nr->ReplayedSteps,
+                nr->TrainingSteps,
+                nr->TrainingProducts,
+                nr->EnvelopeSteps,
+                nr->SharedFits,
+                nr->PromotedFits,
+                nr->DegreeUpgrades,
+                nr->DeferredFits,
+                nr->MaxFitThreads,
+                nr->Skipped,
+                nr->Jumps,
+                nr->PolynomialJumps,
+                nr->InterpolationJumps,
+                nr->ShiftedJumps,
+                nr->ShortestBlock,
+                nr->LongestBlock,
+                nr->Levels,
+                nr->MaxDegree,
+                nr->MaxNodes,
+                nr->MinBits,
+                nr->MaxBits,
+                nr->WidthChanges,
+                nr->Restores,
+                nr->FreshPasses,
+                nr->RejectedJumps,
+                nr->CheckedDivisors,
+                nr->PeakBytes);
         }
     }
     if (facts.Reference) {

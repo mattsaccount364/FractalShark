@@ -1157,6 +1157,53 @@ combine the bound \(M_m\rho^{d+1}\) with a separate allowance for
 coefficient formation and evaluation. They require no sampled
 values from the skipped interval.
 
+\paragraph{Snapshots of a longer fit.}
+To justify sharing coefficients in \cref{subsec:newton-return-shift},
+\code{stream\_state} identifies both the advancing triangle and
+the retained snapshot at an arbitrary earlier index. Theorem
+\code{shared\_prefix} shows that restricting a saved order-\(D\)
+triangle to order \(d\le D\) gives exactly the order-\(d\)
+training result for the shorter length. The theorem
+\code{shared\_skipped} then applies the same endpoint bound
+at the next parameter, using the shorter block's own
+\(M_m,\rho\) and evaluation error. The logical order \(d\)
+determines the exponent \(d+1\) in the remainder.
+For a full trajectory, \code{Path.sharedJump} takes the
+retained path at the new parameter, the saved triangle, and
+the shorter block's domain, input and rounding bounds.
+It substitutes the equivalent independently trained triangle
+into the ordinary polynomial rule. The resulting path adds
+exactly the shorter block length to the skipped count and
+leaves the ordinary count unchanged. The same \code{Path.sound}
+and \code{Path.account} theorems then apply through subsequent
+blocks and the correction. Training work is charged separately.
+
+The theorem \code{same\_rows} also covers deterministic rounded
+rows. Its abstract update for row \(k\) can read only the
+preceding iteration's rows zero through \(k\). Induction on
+the update count gives identical retained rows for any enclosing
+degree. The row type can include both stored words and radii.
+Application to MPIR requires the same initial state, arithmetic
+order, widths, and independent copies at each snapshot.
+The proof does not verify the native allocation or MPIR routines.
+
+Parallel fitting in \cref{subsec:newton-return-shift} adds a second
+question. A worker may finish any coefficient first. Does that
+order change the result seen by the next iteration?
+\code{scatter\_hit} models a completed set of writes into a
+separate triangle. Each covered destination has the result of
+its own computation, independently of the old scratch contents.
+\code{parallel\_rows} applies the result inductively at each
+iteration. Given a common seed and the same deterministic cell
+operation on the immutable previous triangle, every covered
+coefficient through the requested degree equals its serial
+counterpart at every snapshot. The spare diagonal can disappear
+between iterations. The row widths can represent either one
+entrance coefficient or all \(k+1\) coefficients of degree \(k\).
+The runtime must assign one writer per output, cover the retained
+triangle, keep inputs immutable and wait for each generation.
+Lean does not verify C++ synchronization or thread-local allocation.
+
 The cheaper cases need separate reasoning.
 In \code{NewtonAdaptiveAxes}, \code{shift} identifies the
 quadratic parameter translation with the degree-two response at
@@ -1247,6 +1294,28 @@ handle a fresh or resumed ordinary scan. A positive restart
 requires a coherent saved state and earlier successful checks.
 The boundary at the restart index belongs to the new scan.
 
+The CPU can switch between serial evaluation and seven workers
+as described in \cref{sec:newton-return-maps}. For a represented
+value \(Z=x+iy\) and slope \(D=a+ib\), let \(u,v\) be the two
+components of \(2Z\) after projection and doubling on the slope
+grid. The worker slots contain the rounded products
+\[
+ (au,\;bv,\;av,\;bu,\;x^2,\;y^2,\;xy).
+\]
+\code{CpuRow.scheduled\_eq} checks each slot against the serial
+expressions in \eqref{eq:newton-jet-step}. It uses the original
+order of additions, the old curvature inputs and explicit rounding
+operations on both grids. Any completion order covering all seven
+slots yields the same represented triple. Theorem \code{cpu\_resume}
+extends the equality across a sequence of team changes from a fresh
+start or a common saved state. Theorem \code{Scan.cpu\_serial}
+transfers every completed CPU divisor check to the uninterrupted
+serial trajectory at the same widths. The model assumes each
+worker reads the same old state, writes its own slot and finishes
+before consumption. It also requires identical scalar rounding
+and value-preserving copies of the represented results on the
+two paths. It makes no equality claim between CPU and GPU results.
+
 \code{Published.numerical} establishes the measured radius
 test, nonzero final slope, \eqref{eq:newton-guard} on the
 represented squared magnitudes and rejection of the small-return
@@ -1277,6 +1346,77 @@ rounding of native bounds, integrity of restored state, and
 coherent delivery of CPU or GPU observations remain assumptions.
 The model does not verify machine instructions, file I/O or
 the event that the solver converges.
+
+\subsection{What changes when the Newton engine is fixed?}
+\label{subsec:proof-newton-engines}
+
+A controlled comparison should keep the requested engine through
+an interrupted pass, a rejected jump and the final validation. The
+engine still evaluates variable-width states. The model therefore
+separates the selection for an ordinary span from the numerical
+evidence for its updates (\cref{subsec:newton-adaptive-width}).
+
+\paragraph{Engine selection and checkpoint identity.}
+The module \code{AdaptiveEngines} uses the same four engine names
+as in \cref{subsec:proof-adaptive-engines}, with the team now
+performing the seven products of \cref{subsec:proof-newton-adaptive}.
+For fixed stage inputs, \code{auto\_difference} proves that the
+extra team rule can only replace a serial CPU choice by the team,
+and only with at least eight logical processors, 4,096 bits and
+2,048 available steps. The theorem compares a common request.
+The two complete solvers can present different widths and spans.
+
+Let \(P_c\) denote the target bits. For the guarded width
+\(B=64\lceil(P_c+128)/64\rceil\), \code{guard\_width} proves
+\(P_c+128\le B<P_c+192\) and divisibility by 64. The Direct capacity
+test uses \(B\), so \code{direct\_capacity} gives
+\(P_c\le4096\cdot32-128=130{,}944\) on a successful forced request.
+The injectivity theorem \code{slot\_unique} separates the five
+checkpoint slots of \cref{subsec:newton-return-acceptance}. The
+proof assumes the caller maps those slots to the indicated files
+and checks the candidate and saved state.
+
+\paragraph{From one step to an accepted parameter.}
+In \code{NewtonAdaptiveOptions}, a \code{Receipt} links a stage to
+the returned engine and the solve's target precision.
+\code{Local.holds} converts each of the four implementations
+into an error bound for \eqref{eq:newton-jet-step}. The CPU case
+uses the serial rounding bound, with \code{CpuRow.scheduled\_eq}
+for the team. For both GPU products, suppose the component grid
+units for value and slope are \(a_x,a_y\) and \(b_x,b_y\), the
+represented parameter is \(\tilde c\), and the independent HDR
+curvature charge is \(e_Q\). Theorem \code{DeviceRow.holds} bounds
+the three local errors by
+\[
+ (a_x+a_y+|\tilde c-c|,\ b_x+b_y,\ e_Q).
+\]
+The parameter copy enters only the value update. The slope product
+keeps the unit addend. The two GPU cases require the actual fused
+expressions and output grids. The proof assumes the curvature bound
+and, for a CPU row, the supplied local rounding bounds.
+
+\code{Trail.path} composes those ordinary steps with changes of
+representation, full polynomial fits, entrance-only fits and
+interpolation. \code{Trail.restore} transports the saved jet's
+radii through a same-slot restore. \code{Solve.manual} includes
+the ordinary work of failed attempts and the final scan in the
+engine constraint. \code{Guarded.sequence} agrees with uninterrupted
+evaluation through each divisor, using the serial operation order
+for a CPU team and retaining the actual GPU grids. The specialized
+\code{Guarded.pinned} fixes the same engine at every row.
+
+Finally \code{Solve.erase} supplies the solver proof of
+\cref{subsec:proof-newton-adaptive} with an error-checked path for
+each accepted mapped correction. \code{end\_to\_end} and its
+specializations \code{auto}, \code{st}, \code{mt}, \code{direct}
+and \code{ntt} establish the radius and divisor checks, the
+displacement bounds of retained mapped corrections, matching
+checkpoint slot and full guarded width on the successful scan.
+The model retains the limits of 32 corrections and 198 controller
+transitions. It assumes faithful scheduling inputs, coherent saved
+prefixes, numerical enclosures and the stated acceptance checks.
+The result is conditional on a successful solve and makes no
+claim of convergence or equality between different engines.
 
 \subsection{How much precision must survive a jump?}
 \label{subsec:proof-newton-adaptive-precision}
@@ -1358,9 +1498,40 @@ If these are bounded by \(2^g,2^j\), respectively, \code{rates}
 splits a local budget equally between the wide and HDR terms.
 Sufficient widths in bits are \(w\ge b+k+g+13\) for value and
 slope and \(h\ge b+k+j+9\) for curvature. A channel with zero
-weight costs nothing. The estimate concerns the nominal local
+weight costs nothing.
+
+When the CPU narrows the derivative, \code{split\_rates}
+reserves half the budget for the value and one quarter each
+for the slope and curvature. Let \(2^{g_z},2^{g_D},2^j\)
+bound the three nonnegative weights \(v_z,(1+A_D)v_D,G_Q\),
+respectively. The sufficient widths become
+\[
+ w\ge b+k+g_z+13,\qquad
+ w_D\ge b+k+g_D+14,\qquad h\ge b+k+j+10 .
+\]
+The proof multiplies each channel's allowance by its weight and
+adds the three upper bounds. The estimate concerns the nominal local
 allowances. Outward rounding of radii and changes of representation
 must be included separately whenever they increase the charge.
+
+\paragraph{The discount for a small input.}
+For the training grid of \eqref{eq:newton-diagonal-grid},
+\code{coefficient\_grid} checks the integer rounding rule with
+64-bit limbs. For a positive training width \(W\), at most
+five discounted powers \(a\) and a nonnegative integer \(s\)
+with \(6s\ge\max(0,W-128)\), it gives \(0<w_k\le W\) and
+\(W-w_k\le as\). Suppose the normalized input ratio obeys
+\(0\le\rho\le 2^{-s}\) and an accumulated diagonal error
+before weighting satisfies \(E\le 2^{A-w_k}\).
+Theorem \code{coefficient\_price} then gives
+\[
+ E\rho^a \le 2^{A-w_k-as}\le 2^{A-W}.
+\]
+The estimate explains a possible saving in the multiplications.
+It requires a bound on the accumulated error and the actual
+input ratio. The schedule alone guarantees neither premise.
+The native evaluator propagates coefficient disks through the
+polynomial and charges the discarded tail separately.
 
 These results apply to a witnessed continuation. A different
 choice of width can change the orbit observations and hence the
@@ -1429,14 +1600,46 @@ Each training attempt raises its degree limit for that family
 and choice of variables. Theorem \code{cheaper} checks the
 product counts of \cref{tab:newton-return-orders} through
 degree five. Even attempting every entrance degree and every
-two-variable degree from two through five costs at most
+two-variable degree from two through five without promotion costs at most
 \(33+132=165\) scalar complex products per training index
 (\code{Fits.limit}). Thus \code{Levels.training} bounds the
 total number of such products by \(495p/2\) for a family,
 including unsuccessful attempts under the same limits.
-The bound is deliberately conservative. New families pay again.
+With a spare diagonal, \code{Fits.promoted\_limit} charges
+\(33+19+38+66+66=222\) complex products per index even if
+every eligible request tries a higher degree. Under the same
+one-attempt limit per requested degree,
+\code{Levels.promoted\_training} therefore bounds the cost by
+\(333p\) complex products. New families pay again.
 The bound is linear in the period and says nothing about the
 bit cost of one product.
+
+For the scheduling rule in \eqref{eq:newton-fit-price},
+\code{row\_prices} checks the four real product counts and
+\code{fitsWork\_iff} proves that comparing integer quotients
+and then cross-multiplying their small remainders implements
+the exact product comparison. Theorem \code{promotion} bounds
+the promoted cost by the two independent fits when both would
+be needed. If the larger order was required anyway,
+\code{shared\_saves} gives a strict saving for any nonempty
+avoided fit. Since \(28\cdot7\ge192\), \code{demand} ensures
+that the cost rule alone cannot defer a continuously requested
+two-variable fit for more than 27 consecutive requests. The
+degree, domain and numerical tests remain independent.
+
+For parallel fitting, \code{job\_prices} checks that the sum of
+the individual job prices and the base square agrees with the
+training loop for either variable set at every supported order.
+Let \(B\) bound the largest job weight and the initial scalar
+charge, and let \(W\) denote their total. Assigning each job to
+a least-loaded thread keeps the difference between any two
+loads at most \(B\) by \code{Assigned.gap}. Indeed, the chosen
+load starts at the minimum and rises by at most \(B\).
+Summing the inequalities against the other \(n-1\) threads
+gives \(nL\le W+(n-1)B\) for every thread load \(L\)
+by \code{Assigned.peak}. The bound concerns planned weights
+before any spare diagonal is dropped. It excludes stalls,
+memory traffic and scheduling delays.
 
 The examples in \code{NewtonAdaptiveChecks} replay the integer
 work totals of the native View~15, 28 and 31 regressions and

@@ -3,6 +3,8 @@
 #include "NewtonAdaptive.h"
 #include "NewtonAdaptiveMath.h"
 
+#include <span>
+
 namespace FractalShark::ReturnMap {
 
 // The input of a critical block is t = J_s^2. The other variable is
@@ -14,11 +16,33 @@ public:
 
     enum class Variables { Entrance, EntranceAndParameter };
 
+    // Increasing, strictly shorter lengths in the same training family.
+    // Only the coefficients and their radii are shared. The receiving
+    // level supplies its own constant jet, domain and remainder.
+    struct Prefix {
+        uint64_t Length;
+        std::unique_ptr<DifferentialPolynomial> Fit;
+    };
+
     DifferentialPolynomial(uint32_t bits, uint32_t trainingBits, Variables variables);
     ~DifferentialPolynomial();
-    bool Train(const JetDisk &base, uint64_t length, size_t degree, Newton::AdaptiveStats &stats);
-    void Evaluate(const Jet &base, const Jet &t, const Jet &b, Jet &out, Newton::AdaptiveStats &stats);
+    // Borrow the solver team only during training. A null team requests the
+    // serial arithmetic used for short fits and as a regression oracle.
+    bool Train(const JetDisk &base,
+               uint64_t length,
+               size_t degree,
+               bool reserveNext,
+               std::span<Prefix> prefixes,
+               Platform::TaskWorkers *workers,
+               Newton::AdaptiveStats &stats);
+    void Evaluate(const Jet &base,
+                  const Jet &t,
+                  const Jet &b,
+                  size_t degree,
+                  Jet &out,
+                  Newton::AdaptiveStats &stats);
     size_t Degree() const;
+    uint32_t TrainingBits() const;
     bool EntranceOnly() const;
     size_t Bytes() const;
 
@@ -62,7 +86,10 @@ struct NewtonJump {
 // polynomial and its original parameter survive a successful outer step.
 class NewtonMaps {
 public:
-    NewtonMaps(uint32_t bits, uint64_t period, Newton::AdaptiveStats &stats);
+    NewtonMaps(uint32_t bits,
+               uint64_t period,
+               Platform::TaskWorkers &workers,
+               Newton::AdaptiveStats &stats);
     ~NewtonMaps();
     void Begin(const JetDisk &parameter, bool rebuild);
     void Observe(uint64_t index, RefOrbitErrorBound upper);

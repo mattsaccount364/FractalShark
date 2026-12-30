@@ -76,13 +76,17 @@ and native OpenGL contexts.  Separate Win32 and Linux translation units provide
 the implementations described in \cref{subsec:platform-abstraction}.
 
 \paragraph{\code{HpSharkFloatLib}.}
-The high-precision GPU arithmetic library implements the limb-based
-\code{HpSharkFloat} representation, addition, Direct Convolution,
-NTT multiplication, normalization, periodicity support, and the GPU
-reference-orbit machinery.  It
-also contains the parameter families used to specialize those kernels.  The
-numeric representation and execution pipeline are documented in
-\cref{subsec:ref-orbit-gpu,subsec:hpfloat-model,sec:hp-add,subsec:gpu-direct,sec:ntt-multiply}.
+The high-precision GPU library implements \code{HpSharkFloat},
+addition, Direct Convolution, NTT multiplication, normalization,
+periodicity checks and the reference recurrence. The parameter
+families specialize these kernels for different widths.
+\Cref{subsec:ref-orbit-gpu,subsec:hpfloat-model,sec:hp-add,subsec:gpu-direct,sec:ntt-multiply}
+describe the representation and arithmetic.
+
+\code{RefOrbitPolynomialFit.cu} contains the independent kernel
+that fits one polynomial piece per block and the host function
+that checks the launch (\cref{subsec:hybrid-device-fit}). Neither
+ordinary product kernel needs the polynomial state.
 
 \paragraph{\code{FractalSharkLib}.}
 The core library owns portable fractal state and CPU-side orchestration.  Its
@@ -102,12 +106,39 @@ In the \code{RefOrbit} folder, \code{RefOrbitCalc.cpp} owns the
 provisional result and any restart. Its \code{GenerateAdaptiveRefOrbit}
 function passes each checked pair to the CPU stopping tests and the
 storage builder (\cref{sec:ref-orbit-return-maps}).
-\code{RefOrbitAdaptiveGenerator} coordinates the trajectory, return
-candidates and local recovery. \code{RefOrbitAdaptiveTrajectory.h}
-selects a recurrence and restores batches. \code{RefOrbitAdaptiveCapture.h}
-handles device capture and prefix lookup. \code{RefOrbitAdaptivePolynomial.h}
-trains CPU polynomials, and \code{RefOrbitAdaptiveInterpolation.cpp}
-verifies sparse endpoint jumps.
+\Cref{tab:adaptive-source-files} identifies the code that
+produces the pairs. The render worker handles a blocked restart
+without losing the previous published frame
+(\cref{subsec:return-map-delivery}).
+
+\begin{table}[!htbp]
+\centering
+\caption[Adaptive reference source files]{Host code in the
+\code{RefOrbit} directory of \code{FractalSharkLib}. The device
+fit and ordinary GPU kernels reside in \code{HpSharkFloatLib}.}
+\label{tab:adaptive-source-files}
+\smallskip
+\small
+\begin{tabularx}{\linewidth}{@{}l>{\raggedright\arraybackslash}X@{}}
+\hline
+Source & Responsibility\\
+\hline
+\code{RefOrbitAdaptiveGenerator.cpp} & Coordinates candidate pieces, workers and recovery.\\
+\code{RefOrbitAdaptiveTrajectory.h} & Fixes the target, selects engines and restores checkpoints.\\
+\code{RefOrbitMT2.h} & Computes the imaginary component alongside the caller.\\
+\code{RefOrbitAdaptiveCapture.h} & Checks both projected components.\\
+\code{RefOrbitAdaptiveRounding.h} & Tests exact recovery of the next input.\\
+\code{RefOrbitAdaptivePolynomial.h} & Updates coefficients and error bounds.\\
+\code{RefOrbitAdaptiveFit.cpp} & Plans CUDA fits and unpacks coefficients.\\
+\code{RefOrbitAdaptiveInterpolation.cpp} & Evaluates jumps from previous endpoint pairs.\\
+\hline
+\end{tabularx}
+\end{table}
+
+The high-precision launch loops use \code{Log::GpuProgress} to
+emit at most one progress dot every two seconds. A full diagnostic
+starts on a fresh line. The dots indicate activity and do not
+count kernel launches.
 
 In the \code{FeatureFinder} folder, \code{FeatureFinderAdaptive.h}
 exposes the refinement and checkpoint inspection operations.

@@ -46,6 +46,7 @@ BuildRenderRequest(const CliArgs &args,
     req.Antialiasing = args.Antialiasing;
     req.Quiet = args.Quiet;
     req.ClearReferenceOrbits = args.ClearReferenceOrbits;
+    req.AllowAdaptiveRestart = args.AllowAdaptiveRestart;
     req.Storage = args.Storage.value_or(RefOrbitStorageMode::Uncompressed);
     req.LAGrouping = args.LAGrouping;
     req.LAStorage = args.LAStorage;
@@ -131,6 +132,7 @@ BuildRenderRequest(const CliArgs &args,
             return 2;
     }
 
+    req.Perturbation = RefOrbitBackend::AdaptiveReturnMap;
     if (!args.PerturbationAlg.empty()) {
         auto perturbation = FractalShark::RefOrbitBackendPolicy::Parse(args.PerturbationAlg);
         if (!perturbation) {
@@ -177,6 +179,11 @@ BuildMovieSettings(const MovieConfig &config, uint64_t commitCapBytes)
         throw FractalSharkSeriousException(errors.str());
     args.RenderAlgorithm = values.at("render-algorithm");
     args.PerturbationAlg = values.at("perturbation-alg");
+    if (const auto setting = values.find("allow-adaptive-restart"); setting != values.end()) {
+        if (setting->second != "true" && setting->second != "false")
+            throw FractalSharkSeriousException("allow-adaptive-restart must be true or false");
+        args.AllowAdaptiveRestart = setting->second == "true";
+    }
     if (config.Keyframes.empty()) {
         args.CenterX = values.at("center-x");
         args.CenterY = values.at("center-y");
@@ -233,13 +240,6 @@ ExecuteRenderRequest(const CliArgs &args,
     // Tracked batch saves announce publication when their completion result is reported.
     if (!args.Quiet && !args.OutFile.empty() && !pngCompletion) {
         out << "Wrote " << args.OutFile << "\n";
-        out.flush();
-    }
-    if (!args.Quiet) {
-        std::string renderDetailsShort, renderDetailsLong;
-        fractal.GetRenderDetails(renderDetailsShort, renderDetailsLong, false);
-        std::erase(renderDetailsShort, '\r');
-        out << renderDetailsShort;
         out.flush();
     }
     return 0;

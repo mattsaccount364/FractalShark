@@ -10,13 +10,14 @@ intervening sample.
 
 The Adaptive reference generator exploits the square at the critical
 point. It can reconstruct a block with a polynomial or interpolate
-its endpoint from earlier visits. The five selections in
-\cref{tab:reference-backends} share the same checks. They differ in
-how the generator executes the ordinary steps between shortcuts.
-The default \emph{Auto} uses the conventional generators. Choosing
-\emph{Auto -- Adaptive} opts into both return maps and automatic
-engine selection. The pixel renderer and orbit storage remain
-independent choices.
+its endpoint from earlier visits. The six selections in
+\cref{tab:reference-backends} use the same acceptance rules.
+The experimental default, \emph{Auto -- Adaptive}, chooses the engine
+for ordinary steps. Five manual choices pin that engine. Ordinary
+\emph{Auto} remains available for a conventional calculation.
+Pixel rendering and orbit storage are independent choices.
+Adaptive builds a fresh trajectory when a new orbit is needed.
+Intermediate precision reuse has its own generators and controls.
 
 \subsection{Rebasing a reference on its own prefix}
 \label{subsec:ref-orbit-self-rebase}
@@ -74,12 +75,21 @@ cancel, so the generator must bound the effect of the omitted
 powers on each projected sample.
 
 \paragraph{Which values drive the renderer?}
-Let \(S_j\) denote the state of the finite, factored ST recurrence in
-\cref{subsec:ref-orbit-st} at precision \(P\) bits, rounded up to
-whole MPIR limbs. It provides a comparison for the accuracy analysis.
-Running that recurrence again to check every step would consume the
-very work that a map saves. Instead the engine encloses \(S_j\)
-using a computed center and an outward error bound.
+Let \(S_j\) be the \emph{finite} reference obtained by continuing
+the starting engine at its full working precision throughout.
+The target is fixed before the first row. CPU ST and MT2 use the
+factored recurrence in \cref{subsec:ref-orbit-st}. MT3 rounds two
+separate squares. GPU Direct and NTT use the fused GPU recurrence on
+the original active grid. A GPU available for fitting does not by
+itself select the GPU target. Even when an automatic stage later
+switches engines, the comparison stays with the original target.
+
+The algebraic identities of \eqref{eq:ref-return-displacement} hold
+over the complex numbers. Rounding at different places can change
+the last digits of a finite orbit. A later cancellation can expose
+those digits in the leading word. Agreement of thousands of previous
+words is therefore insufficient evidence for the next one.
+Adaptive encloses \(S_j\) without executing a second full recurrence.
 
 Adaptive uses one rounded pair for both the storage builder and the
 stopping calculation. The host submits each pair, checks periodicity
@@ -88,7 +98,8 @@ updates the derivative and evaluates \eqref{eq:bailout-test}. A stop
 can occur inside a block. Copying an old derivative would lose
 sensitivity accumulated since the earlier passage. The component
 check in \cref{subsec:hybrid-words} permits adjacent rounded words,
-so the derivative, stopping index and pixels can differ from ST.
+so the derivative, stopping index and pixels can differ from those
+of the full-width run.
 
 \Cref{fig:ref-return-blocks} separates two kinds of reuse. Recognizing
 a familiar projected pair after computing a wide state saves work on
@@ -126,20 +137,24 @@ depends on the input.}
 \label{fig:ref-return-blocks}
 \end{figure}
 
-\subsection{One trajectory with four ordinary engines}
+\subsection{One trajectory with five ordinary engines}
 \label{subsec:ref-orbit-hybrid}
 
 A reference at a million bits can require thousands of machine words
 per coordinate while its consumer needs only a significand and an
 exponent. Rounding every state to its displayed value would destroy
 the low bits needed at a later close return. Each engine therefore
-advances an unprojected state. The host handles observation, fitting,
-interpolation, perturbation tails and acceptance for all four engines.
+advances an unprojected state. The host coordinates observation,
+fitting, interpolation, perturbation tails and acceptance. Eligible
+coefficient products can also run on CUDA (\cref{subsec:hybrid-device-fit}).
 
 \begin{description}
 \item[CPU ST.] The serial loop forms \((x+y)(x-y)\) and \((2x)y\)
   before adding the corresponding components of \(c_\star\).
   CPU ST also keeps coefficient training and interpolation serial.
+\item[CPU MT2.] One worker evaluates the imaginary coordinate while
+  the caller evaluates the real coordinate. The operation order and
+  the precision of every temporary within each component agree with ST.
 \item[CPU MT3.] Two workers compute \(x^2\) and \(y^2\) while the
   caller computes \(2(xy)+\Im c_\star\). After both workers finish,
   the caller forms \(x^2-y^2+\Re c_\star\). The three products read
@@ -148,17 +163,18 @@ interpolation, perturbation tails and acceptance for all four engines.
   of \cref{subsec:gpu-product-routing} for ordinary recurrence batches
   and transfers leading words and occasional wide anchors to the host.
 \end{description}
-Both CPU formulas read the parameter at full precision and write to
+All CPU stages read the parameter at full precision and write to
 a second pair at the requested precision. Swapping pairs retains the
-previous state for a possible retry. The ordinary ST, MT3 and GPU
+previous state for a possible retry. The ordinary CPU and GPU
 generators have their own loops. An Adaptive engine override fixes
 the ordinary arithmetic throughout the attempt, including retries
 and recapture. It still permits a precision change or a checked jump.
 
 Three widths have different jobs.
 \begin{description}
-\item[Reference precision \(P\).] The precision of the finite ST
-  comparison, rounded to whole MPIR limbs. It stays fixed for the run.
+\item[Reference precision \(P\).] The requested full working width,
+  rounded to whole MPIR limbs. It stays fixed. A GPU plan can require
+  additional active limbs to meet its bucket constraint.
 \item[Arithmetic precision \(q\).] The width of an ordinary stage.
   It can decrease and increase. The active limbs determine arithmetic
   precision. A larger power-of-two allocation can serve many widths.
@@ -174,17 +190,23 @@ Let \(G_j\) denote the state on the current arithmetic grid,
 \(\lvert G_j-S_j\rvert\). In this section absolute values of
 complex differences denote Euclidean distances. The active disk is
 \(\lvert z\rvert<4\). For \(L_j\) an outward bound on
-\(\lvert S_j\rvert\), the engine uses
+\(\lvert S_j\rvert\), put \(s_j=1\) inside the disk. For an ordinary
+escape step outside it, take
+\(s_j=2^{\max(0,\lfloor\log_2 L_j\rfloor-1)}\). The transport rule is
 \begin{equation}
  \nu=2^{12-P},\quad \sigma(q)=2^{12-\min(P,q)},\qquad
- E_1=\nu,\qquad E_{j+1}=(2L_j+E_j)E_j+\sigma(q).
+ E_{j+1}\le (2L_j+E_j)E_j+\sigma(q)s_j^2 .
  \label{eq:hybrid-gpu-error}
 \end{equation}
 The first term bounds the difference of two squares. The second
-covers the local errors of both recurrences. Changing grids can
-add another rounding term. A wider grid reduces future rounding
-but cannot erase \(E_j\). The constants and arithmetic assumptions
-are derived in \cref{subsec:proof-hybrid-return}.
+allows for the local errors of both recurrences. The implementation
+rounds the right side outward and adds any transfer error separately.
+An identical full-width initial input has \(E_1=0\). Identical
+inputs on the same full-width engine stay identical, so the driver
+can keep zero without charging two independent roundings. Once the
+paths differ, widening alone cannot remove inherited uncertainty.
+\Cref{subsec:hybrid-rejoin,subsec:proof-hybrid-return} explain when
+the bound can return to zero and where the constants come from.
 
 For a coordinate with sign \(s\), exponent \(e\) and leading
 integer \(w\), the capture represents \((-1)^s w\,2^{e-W}\).
@@ -205,25 +227,32 @@ The test applies to each component of each requested sample,
 including a proposed endpoint. Let \(h\) be a real captured coordinate, \(a\) its
 error radius, and \(v\) the exact real value of the rounded word,
 including any HDR exponent. Let \(d\) be 24 or 53 significand bits
-and \(2^{e-1}\le |h|<2^e\). The engine requires the interval to
-exclude zero, the conversion to be finite and nonzero, and
+and \(2^{e-1}\le |h|<2^e\) for \(h\ne 0\). A nonzero HDR
+component must stay away from zero and convert to a finite nonzero
+word. Define the spacing floor \(\lambda\) to be zero for HDR,
+\(2^{-149}\) for native binary32 and \(2^{-1074}\) for native
+binary64. A nonzero word must satisfy
 \begin{equation}
- |v-h|+a<2^{e-d-\chi},\qquad
+ |v-h|+a<\max\{\lambda,2^{e-d-\chi}\},\qquad
  \chi=\begin{cases}
- 1 &\text{if the enclosure may reach the smaller binade},\\
+ 1 &\text{if the interval may reach a smaller binade},\\
  0 &\text{otherwise}.
  \end{cases}
  \label{eq:hybrid-sample}
 \end{equation}
-A zero center with zero uncertainty can be published directly.
-The distance calculation includes the error in subtracting the
-actual converted word. The test accounts for final narrowing
-and significand carry. The resulting error is strictly below one
-unit in the last place (ULP) of the finite ST coordinate at
-precision \(d\), with an unrestricted exponent. The quantity
-compared is the value \emph{before} ST converts it to a word.
-A zero or the sign of a nonzero component is preserved.
-\Cref{subsec:proof-adaptive-accuracy} derives the relative bound.
+The distance includes an allowance for the subtraction used to
+measure it. An exact zero with zero uncertainty can pass directly.
+For a real parameter, Adaptive keeps the full-width recurrence
+and disables map proposals. The invariant imaginary coordinate
+is then exactly zero without assigning a relative tolerance to it.
+A native zero due to underflow requires \(|h|+a<\lambda\). At a
+possible zero crossing the native path also requires \(a<\lambda\).
+Hence the error is strictly below one unit in the last place (ULP)
+of the \emph{unprojected} finite target component at the renderer's
+spacing. The statement is an absolute bound in the subnormal range.
+A relative bound there, or bit equality to the result of a second
+conversion, would be stronger and does not follow.
+\Cref{subsec:proof-adaptive-accuracy} derives the normal-range result.
 
 \paragraph{Checking a predicted copy.}
 After a near return, Adaptive compares new captures with the
@@ -255,12 +284,22 @@ bounds \(L_j\) of \eqref{eq:hybrid-gpu-error}, set
 \end{equation}
 The quantity \(w_j\) is the bit width of the integer \(j\).
 Let \(Q(x)\) clamp a proposed bit count to \([54,P]\) and round
-it up to a multiple of 64. The next request after row \(j\) is
+it up to a multiple of 64. The scheduler may reserve \(R\) bits
+against later cancellation. The next request after row \(j\) is
 \begin{equation}
- q_{\rm req}=Q(P-b_j+2w_j).
+ q_{\rm req}=Q(P-b_j+2w_j+R).
  \label{eq:hybrid-request}
 \end{equation}
 The conversion floor keeps a binary64 significand and a guard bit.
+The reserve is zero for deferred training. With full history and
+two nonzero parameter components, the planner compares the exponent
+of \(\nu\) with the finest MPIR alignment for subtraction against
+either component. It caps the positive gap at a whole-limb budget
+of \(\lfloor P/(16\cdot64)\rfloor\) limbs. A positive allowance,
+rounded up to a limb, plus one guard limb gives \(R\). Otherwise
+\(R=0\). The reserve delays some reductions while leaving \(P\)
+and the sample test unchanged.
+
 The \(2w_j\) term makes the normalized extra rounding allowances
 summable. A proof gives a total below one half of a normalized
 unit over any finite prefix starting at \(j=1\)
@@ -270,8 +309,10 @@ own allowances. The acceptance test always uses the actual errors.
 
 \paragraph{Where a step runs.}
 When CUDA is available and the full width fits the device,
-\emph{Auto -- Adaptive} uses a CPU ST stage for a fresh request below
-\(T=12{,}288\) bits. A resident device stage can shrink to 129 active
+\emph{Auto -- Adaptive} starts on the CPU below \(T=12{,}288\) bits.
+CPU stages use MT2 from 640 bits with at least two logical processors
+and workers available, and ST otherwise. A resident device stage can
+shrink to 129 active
 32-bit words before moving back to the CPU. A device request up to
 2,240 active words uses Direct Convolution when the cooperative
 launch is available. Larger widths use NTT. These decisions use
@@ -280,10 +321,10 @@ precision and residency alone. The ordinary Auto policy in
 
 When GPU calculation is bypassed or the initial request exceeds
 524,288 device words, Auto -- Adaptive selects the CPU engine once
-for the reference. At 640 requested bits or more with at least
-three logical processors it uses MT3. Otherwise it uses ST. A later
-width reduction can then leave the workers in place. An explicit
-engine selection bypasses both crossovers.
+for the reference. It applies the same 640-bit and two-processor
+test at the initial width. A later width reduction can then leave
+the worker in place. An explicit engine selection bypasses these
+crossovers. MT3 remains independently selectable.
 
 The requested width can change inside a batch of up to 1,024 states.
 Retaining a covering transform of the same length avoids rebuilding
@@ -353,7 +394,7 @@ is taken before processing the small return itself.
 For a nonzero return with \(e=\lfloor\log_2 L_s\rfloor\), the
 proposal uses
 \[
- q_1=Q(P+2(e+1)-b_s+2w_s),\qquad
+ q_1=Q(P+2(e+1)-b_s+2w_s+R),\qquad
  k=-\ell_p-2(e+1).
 \]
 The two copies of \(e+1\) come from squaring the displacement.
@@ -372,19 +413,19 @@ original cursor is still available.
 \begin{table}[!htbp]
 \centering
 \caption[Hybrid polynomial orders]{Products per coefficient update
-for a polynomial in \(t=u^2\). Equal cross products are doubled
-once. The table excludes enclosure arithmetic, endpoint evaluation
-and the observer.}
+with \(m\) active terms. Equal cross products are doubled once.
+The scalar column counts MPIR multiplies in the CPU fit. The counts
+exclude bound arithmetic, endpoint evaluation and the observer.}
 \label{tab:hybrid-return-orders}
 \smallskip
-\begin{tabular}{rrrr}
+\begin{tabular}{rrrrr}
 \hline
-Terms \(m\) & Degree in \(u\) & Linear products & Total complex products\\
+Terms \(m\) & Degree in \(u\) & Linear products & Complex products & CPU scalar products\\
 \hline
-1 & 2 & 1 & 1\\
-2 & 4 & 2 & 3\\
-3 & 6 & 3 & 5\\
-4 & 8 & 4 & 8\\
+1 & 2 & 1 & 1 & 3\\
+2 & 4 & 2 & 3 & 8\\
+3 & 6 & 3 & 5 & 14\\
+4 & 8 & 4 & 8 & 22\\
 \hline
 \end{tabular}
 \end{table}
@@ -427,11 +468,16 @@ Substituting the stored polynomial in
  \sum_{\substack{r+k=i\\r,k\ge 1}}a_{r,j}a_{k,j}.
  \label{eq:hybrid-fit}
 \end{equation}
-The CPU visits powers in descending order, preserving the old
-lower powers. Except for forced CPU ST, a second thread can
-prepare the independent linear term in alternating tiles when there
-are at least two terms, \(p\ge1{,}024\) and the first coefficient
-requires at least \(T/4\) bits.
+The CPU visits powers in descending order so a lower coefficient
+remains available in its old form. A general complex product needs
+three scalar multiplications and a complex square needs two. For
+instance, four terms require four linear products, two squares and
+two distinct cross products. The last column of
+\cref{tab:hybrid-return-orders} follows by counting those operations.
+A long, unshifted, single-piece fit can still prepare the independent
+linear term on a second thread in alternating tiles. It requires at
+least two terms, \(p\ge1{,}024\), \(q_1\ge T/4\) and a selection
+other than CPU ST.
 The degree-eight case, also used in recovery, has endpoint form
 \begin{equation}
  H_p+t\bigl(a_{1,p}+t(a_{2,p}+t(a_{3,p}+t a_{4,p}))\bigr).
@@ -453,6 +499,64 @@ input. When assembling a larger prefix the history retains the
 variation of each copied row. Assigning the original row's smaller
 radius to a later visit could invalidate a second level.
 
+\paragraph{Protecting a sensitive prefix.}
+A close return can place a tiny product across a rounding boundary
+when added to \(c_\star\). The resulting low bits can dominate the
+state much later. For a long candidate with a full
+history, Adaptive estimates how much of the next passage should
+use ordinary full-width steps before any approximation. An error
+injected at position \(j\) has approximate linear weight
+\(\prod_{i=j}^{p-1}2L_i\) at \(p\). A backward scan sums these
+weights from the endpoint until it reaches a fraction \(2^{-g}\)
+of the gain, with \(g\) the alignment reserve before adding the
+guard limb. The scan suggests a split \(k\). It does not certify
+the fit. Short, speculative or weakly amplified passages may keep
+the unshifted construction.
+
+On each traversal the engine generates and publishes the first \(k\)
+successors ordinarily. The local polynomial then starts with the
+\emph{measured} displacement \(S_{s+k}-S_k\), enclosed by subtracting
+the two computed centers and charging both radii and subtraction
+error. Its variable is already a displacement, so there is no second
+square. Starting at \(k\), the local map is initially the identity.
+Each of the remaining \(p-k\) updates uses \eqref{eq:hybrid-fit}.
+The argument disk must fit the trained domain. A miss leaves the
+ordinary state available at the split.
+
+\paragraph{Independent pieces and shared coefficients.}
+The same change of variable allows parallel training. At each cut
+the input is a disk of possible displacements from the old passage.
+A cheap scan propagates the proposed radii by
+\(\rho_{j+1}=(2L_j+\rho_j)\rho_j+\nu\). Given its own input
+domain, each piece can fit its local polynomial and check its
+interiors independently. An unsuitable bound can reduce the plan
+to a single piece. A multi-term fit can widen the proposed domain
+by budgeting an extra term, up to four. A wider trial still has
+to pass the checks.
+
+The planner normally targets about 256 updates per piece, with at
+most 256 such pieces and one extra split at a useful earlier return.
+It assigns at most 16 host workers and budgets about 512 rows per
+worker. CPU ST uses the caller alone. Each piece starts with one
+active power. As its estimate of nonlinear growth increases, it
+activates additional powers and raises their local precision. A
+term omitted today remains part of the remainder when the power
+becomes active later. For example, starting with only the linear
+term requires charging the missing \(a_1^2t^2\) on that very row.
+The degree-eight full-width recovery fit keeps all terms active.
+Shorter local expansions can save products even with one worker.
+
+Application proceeds in passage order. Each piece accepts a measured
+input disk, evaluates its polynomial with Horner's rule and passes
+the resulting displacement disk to the next piece. Only the final
+piece adds \(H_p\). Repeated addition and subtraction of a large
+base could lose the low digits just computed. If a previous return
+\(q\) lies between \(k\) and \(p\), the planner can cut at \(q\)
+and enlarge the proposed domains of the common pieces. A later
+length-\(q\) fit can then train just the missing beginning and use
+the existing pieces covering \([k,q)\). Ownership changes only
+after all joins and the first new endpoint pass. Equal lengths
+or similar inputs alone give no such permission.
 \paragraph{Leaving a fit.}
 If no further block passes and both the requested recurrence and
 the leading coefficient still justify GPU arithmetic, the engine
@@ -467,6 +571,65 @@ accepted tail rows without publishing. The next test concerns
 \(s+np+m_0+1\). Starting at \(p\) instead of \(s\) would retry a
 different problem for a shortened fit.
 
+\subsection{CUDA training of independent polynomial pieces}
+\label{subsec:hybrid-device-fit}
+
+The recurrence for a coefficient in \eqref{eq:hybrid-fit} needs the
+previous row. Different pieces, however, depend only on their old
+orbit rows and proposed domains. \code{RefOrbitPolynomialFit.cu} in
+\code{HpSharkFloatLib} uses this independence without changing either
+ordinary GPU product. A GPU-enabled plan can use it even when the
+recurrence runs on MT2. Explicit CPU selections keep fitting on the
+CPU. A batch needs at least 16 new pieces, at most 65,536 rows and
+a supported digit width. The CPU can retry a conservative fit with
+actual MPIR coefficient magnitudes if the proposed bounds fail.
+CUDA execution errors are reported separately.
+
+\paragraph{Deciding the grids before launch.}
+Let \(B=2^{24}\). A component occupies \(n\) signed digits on a
+grid with least unit \(B^\ell\). With a positive upper magnitude
+\(M_i\), choose
+\[
+ n=\left\lfloor\frac{\text{local width in bits}}{24}\right\rfloor,
+ \qquad
+ \ell=\left\lceil\frac{\lfloor\log_2 M_i\rfloor+3}{24}\right\rceil-n .
+\]
+The top boundary \(B^{\ell+n}\) exceeds four times the bound. A
+known zero needs no digits. The host uses upper bounds \(N_i\)
+on the input coefficients to plan the next row. Its proposal is
+\(M_i=2|H_j|N_i+\sum_{r+k=i}N_rN_k\), with \(r,k\ge1\).
+The triangle inequality loses possible cancellation but allows all
+offsets to be chosen in advance. With base unit \(b_H\) and output
+unit \(b_i\), the update charges
+\[
+  4b_H N_i+8b_i
+\]
+for clipping the two base components and folding the product.
+Clipping toward zero cannot enlarge the base norm. Consequently
+\(M_i+8b_i\) suffices as the next magnitude bound. These errors
+enter the same weighted remainder as the CPU errors. The host still
+checks every interior and evaluates the joins and endpoints.
+
+\paragraph{Work distribution and synchronization.}
+One launch handles a batch with one block per piece. A block walks
+its rows in order. Within a row, threads form signed 64-bit
+convolution columns for the active powers and both components.
+The width limit is 240 digits. Each warp produces up to 30 result
+digits. Two overlapping lanes recompute lower columns so every
+writer can read the previous one and two columns with warp
+shuffles. A digit combines the low part of its own column, the
+middle part of its predecessor and the high part of the next lower
+column. The top digit uses a centered residue. The effect of the
+omitted low columns is bounded in \cref{subsec:proof-device-fit}.
+
+Alternating shared-memory banks separate reads of the previous
+row from writes of the current one. All threads reach one block
+barrier per row, including warps with no output on that row.
+There is no grid barrier. The host uploads the planned rows and
+packed old orbit once per batch and reads back the final coefficients
+of each piece. A later return can create a new batch after the
+previous map has already been used. Its length, required rows and
+possible sharing depend on the intervening trajectory.
 \subsection{Long returns from sparse endpoint pairs}
 \label{subsec:hybrid-jumps}
 
@@ -624,11 +787,11 @@ target and read only the selected observations. Each can therefore
 form its numerator, denominator, quotient and residual bound
 independently. For example, six observations supply five such jobs
 because the zero node supplies the initial value \(y_0\). For a
-multi-term evaluation, CPU MT3 and both GPU engines use at most
+multi-term evaluation, CPU MT2, CPU MT3 and both GPU engines use at most
 \(\min(n-1,h)\) CPU threads including the caller, where \(h\) is the
 number of available logical processors. Auto -- Adaptive follows the
 selected engine. The GPU can continue its speculative batch while
-the CPU works. MT3 first releases its square workers for reuse.
+the CPU works. A parallel CPU stage first releases its product workers.
 
 Each thread preserves the factor order within a term and uses private
 MPIR temporaries. It writes the quotient and its radius into a slot
@@ -658,6 +821,50 @@ Only lengths verified against the original prefix are eligible
 after the first jump. Ordinary arithmetic resumes from the last
 enclosed endpoint when the chain ends.
 
+\subsection{Recovering the exact next input at a near return}
+\label{subsec:hybrid-rejoin}
+
+A small return creates a second opportunity besides a long block.
+Even if an endpoint differs from \(S_j\), its square may be too
+small to change any digit retained in the next addition of
+\(c_\star\). The relevant boundary is the alignment of the
+\emph{full-width next input}, much finer than a stored sample ULP.
+For example, an entire interval of positive products strictly
+inside \((3\cdot 2^a,4\cdot 2^a)\) has the same integer quotient
+after truncation at bit \(a\). An interval straddling \(4\cdot2^a\)
+does not have that guarantee, however small its radius.
+
+On resuming at full width, let \(u\) and \(r\) enclose the
+return and let \(s=2^{1+\lfloor\log_2(|u|+r)\rfloor}\).
+The CPU evaluates \(u^2\) with an extra limb. With square
+evaluation error \(b\), the pre-add product radius is
+\[
+ d=(2|u|+r)r+b+\nu s^2 .
+\]
+The last term scales with the square of the small input. Charging a
+fresh disk-wide allowance here can obscure exactly the bits needed
+to establish agreement. Both components must pass separately. For a
+nonzero center and positive radius \(d\), take
+\(l=1+\lfloor\log_2 d\rfloor\). Finding both a zero and a one in
+the magnitude bits \([l,a)\) witnesses clearance of at least \(2^l\)
+from both boundaries. The check also requires the appropriate
+sign and exponent separation.
+
+For ST, MT2 and MT3 the MPIR add and far-subtract branches can
+retain different numbers of limbs. Subtraction can retain one
+additional aligned limb. The test uses the branch selected by the
+signs. On the GPU the fixed addend can move down one binade. The
+test uses the finer active grid and charges the loss at the bottom
+of the storage bucket separately. Equality of the next active
+operands suffices even when unused storage digits differ. These
+are sufficient conditions proved in \cref{subsec:proof-adaptive-rejoin}.
+
+Only a successful full-width test on the target arithmetic can
+clear an inherited error by this rule. The old endpoint retains
+its own uncertainty. The driver saves either an exact state or an
+input that reproduces the exact successor after one transition.
+If a component is ambiguous, the previous bound continues to
+apply. A rounded renderer pair alone is never such a checkpoint.
 \subsection{Which orbit reaches the renderer?}
 \label{subsec:return-map-delivery}
 
@@ -678,24 +885,38 @@ They never submit an already accepted sample again. A projected
 word by itself is insufficient to initialize a continuation at
 coordinate precision.
 
-A terminal failure, such as an unavailable capture, an unresolved
-full-width sample, or an exhausted tail retry, discards the entire
-hybrid attempt. The replacement starts at \(z_0=0\) with a fresh
-builder and derivative. A forced ST or MT3 calculation restarts
-with its ordinary periodic counterpart. A forced GPU calculation
-keeps its product and requires an ordinary HDR output path for
-recovery. An unavailable forced engine or an unsupported output
-reports a failure. The generator cannot silently substitute another
-product for a manual comparison.
+If a sample still fails, the driver can restore the most recent
+usable exact checkpoint of \cref{subsec:hybrid-rejoin}. It silently
+advances the starting engine at full width to the pending row,
+disables further shortcuts and finishes ordinarily. Only one such
+repair is allowed. The derivative, storage stream and observer keep
+their accepted prefix. The console identifies the ordinary engine,
+index, retained rows and replay cost. Recovery near the beginning
+of a long block can cost more than the skipped work. Neither
+a checkpoint restore nor an ordinary continuation constitutes a
+restart from zero.
 
-For Auto -- Adaptive with a GPU plan, HDR recovery uses the ordinary
-GPU product policy. Native binary32 and binary64 instead restart with
-ST + Periodicity. A CPU-only plan retains its chosen ST or MT3
-engine on restart. The replacement follows its own precision,
-rounding and stopping rules. Render Details and the log distinguish
-the selection from the actual generator and report the rejection
-index and cause. Failure to prove an enclosure says nothing definite
-about the accuracy of a discarded sample.
+\paragraph{When the whole attempt would be lost.}
+A terminal failure can still occur, for instance when no exact
+checkpoint is available and the enclosure crosses zero. Failure
+to establish the bound says nothing definite about the accuracy of
+the rejected word. The default \emph{Fail on Adaptive restart}
+raises an exception at the replacement boundary. The interactive
+worker reports the failure and retains the last completed image.
+The user can select ordinary \emph{Auto} and retry. A command-line
+job reports failure. A cached ordinary replacement from an earlier
+permissive run cannot satisfy a strict Adaptive request.
+
+With the check disabled, a discarded attempt may restart at
+\(z_0=0\) with a fresh builder and derivative. ST, MT2 and MT3
+pins use the corresponding ordinary periodic generator. GPU pins
+retain the requested product and require ordinary HDR output.
+An automatic GPU start with HDR output uses the ordinary GPU
+product policy. CPU recovery otherwise uses the applicable
+periodic CPU generator. Replacement arithmetic and stopping
+follow that generator's policy. Render Details distinguishes the
+selection, producer and Adaptive outcome. The console identifies
+the rejected component and index and the cost of discarded work.
 
 Scaled references requiring extra glitch flags go directly to ST +
 Periodicity under Auto -- Adaptive. A forced Adaptive selection
@@ -707,11 +928,12 @@ own reconstruction error. No acceptance rule establishes the
 mathematical period of the parameter.
 
 \paragraph{Lifetime and space.}
-All five choices use file-backed growable vectors
+All six choices use file-backed growable vectors
 (\cref{sec:disk_backed_growable_vectors}) for orbit-scale projected
 pairs, training history and sparse records. Full-grid checkpoints
-and transfer windows cover a small number of batches. The linear
-coefficient worker uses two tiles. These limits on active scratch
+and transfer windows cover a small number of batches. A CUDA fit
+stages the current batch and returns one coefficient set per piece.
+The optional linear worker uses two tiles. The active scratch limits
 do not bound the file sizes. The driver retains one rounded pair at each
 logical successor for repeat lookups even with compressed output.
 While training is deferred, the probe stores two binary64 words and
@@ -731,14 +953,26 @@ allocations.
 The distinction between a projection match and a skipped recurrence
 matters most on a wide transform grid. Count delivered successors
 of \(z_0\). Each ordinary step includes its own projection, which
-may be a fast prefix match. A complete block of length \(p\)
-contributes \(p-1\) repeated interiors and one new endpoint.
-Tail steps use individual CPU perturbations. For a completed
-hybrid calculation these four disjoint counts add to the reference
+may be a fast prefix match. For a complete block of length \(p\)
+with \(k\) protected initial steps, count those \(k\) steps as
+ordinary. The map supplies \(p-k-1\) repeated interiors and one
+endpoint. An unshifted map uses \(k=0\). Tail steps use individual
+CPU perturbations. These four disjoint counts add to the reference
 length less one. A partial final block contributes only the
 positions reached before the stop.
 
-Render Details distinguishes proposed jumps from endpoint evaluations.
+Render Details also reports the physical work. Recapture, replay
+and unused GPU lookahead can all increase that work without
+publishing additional rows. The polynomial fitting timer covers
+the training call on the host, including planning inside that call,
+transfers, device work and verification. The trained-row count
+charges completed coefficient updates even in rejected attempts.
+CUDA rows are a subset of trained rows. Reused rows require no
+second update. The CPU scalar product count covers coefficient
+updates alone. It excludes joins, checks and device arithmetic.
+
+For interpolation, Render Details distinguishes proposed jumps
+from endpoint evaluations.
 The disk and node selection tests can reject a proposal before any
 quotient is needed. The evaluation count includes endpoints subsequently
 rejected by the continuation or sample checks. The reported milliseconds
@@ -752,8 +986,8 @@ obtain the total reference time.
 \caption[Examples of Adaptive return-map work]{Logical successor
 counts for HDR binary32 references with the fine LA~v3 step size.
 Only the last column counts device arithmetic, including unused
-batch suffixes, recapture and restored work. The table measures
-work, not elapsed time.}
+batch suffixes, recapture and restored work. The last column
+excludes CUDA coefficient fitting. Counts alone do not predict time.}
 \label{tab:return-map-work}
 \smallskip
 \small
@@ -766,10 +1000,81 @@ View & Ordinary & Interiors & Endpoints & Tail & GPU samples\\
 14 & 29,295 & 87,390 & 9 & 0 & 44,527\\
 30 & 669,772 & 0 & 0 & 0 & 673,792\\
 32 & 14,809,941 & 7,870,825 & 38 & 0 & 14,869,504\\
+35 & 147,354 & 304,914 & 8 & 0 & 0\\
 \hline
 \end{tabular}
 \end{table}
 
+\paragraph{Counting the cost of a fit.}
+View~35 is a near-center case at \(P=4{,}928\) bits. In the
+Auto -- Adaptive example the ordinary work uses MT2. Its 147,354
+successors include the seed and 40,320 protected steps. Eight
+accepted endpoints and 304,914 copied interiors replace 304,922
+ordinary steps, about \(67.4\%\) of the 452,276 successors.
+No accepted rows need replay. Four returns establish exact next
+inputs. The first two levels illustrate why sharing coefficients
+can reduce the work of fitting, while the final return illustrates
+why agreement with a particular finite trajectory matters.
+
+At this point the final HDR binary32 real component is so small
+that a difference in the rounding of an early operation can
+affect its leading digits. The ordinary ST and MT2 component
+multiplied by \(2^{2550}\) is approximately \(-0.82681\). The
+corresponding MT3 value is \(-0.83264\), and the two ordinary
+GPU products give \(-1.36835\). The regression in
+\cref{sec:testing} compares every Adaptive component with the
+appropriate ordinary calculation. These values alone do not rank
+the engines by distance from the mathematical orbit.
+
+\Cref{fig:hybrid-share} shows the first two lengths. The first
+block has length 52,859. A protected beginning of
+6,720 steps leaves 46,139 rows to fit. A shorter map of length
+26,427 reuses \(26{,}427-6{,}720=19{,}707\) of these rows after
+training 6,719 new rows. The final length of 1,661 adds 1,660.
+Thus training visits 54,518 rows. Two batches of 182 and 27 pieces
+place 52,858 rows on CUDA. The remaining seven pieces run on the
+CPU. The zero in the GPU column counts ordinary recurrence work
+only. The first two batches become available at different returns.
+
+\begin{figure}[!htbp]
+\centering
+\begin{tikzpicture}[x=0.86cm,y=0.84cm,font=\small,
+  work/.style={draw=blue!55!black,fill=blue!8},
+  shared/.style={draw=teal!70!black,fill=teal!13},
+  ordinary rows/.style={draw=black!60,fill=black!5}]
+  \foreach \x/\lab in {0/0,1.53/{6,720},6/{26,427},12/{52,859}}{
+    \draw[gray!60,densely dashed] (\x,0.12) -- (\x,-2.34);
+    \node[above] at (\x,0.12) {\lab};
+  }
+  \node[anchor=east] at (-0.1,0.42) {Prefix index};
+  \node[anchor=east] at (-0.1,-0.5) {First map};
+  \node[anchor=east] at (-0.1,-1.86) {Shorter map};
+  \draw[ordinary rows] (0,-0.1) rectangle (1.53,-0.9) node[midway,font=\scriptsize] {Ordinary};
+  \draw[shared] (1.53,-0.1) rectangle (6,-0.9) node[midway] {Train 19,707};
+  \draw[work] (6,-0.1) rectangle (12,-0.9) node[midway] {Train 26,432};
+  \draw[work] (0,-1.46) rectangle (1.53,-2.26) node[midway,font=\scriptsize] {Fit 6,719};
+  \draw[shared] (1.53,-1.46) rectangle (6,-2.26) node[midway] {Reuse 19,707};
+  \draw[->,teal!75!black,thick] (3.765,-0.92) -- (3.765,-1.44);
+\end{tikzpicture}
+\caption[Sharing a fitted interval on View 35]{The two maps use
+the same prefix coordinates. The shorter one can reuse the green
+interval after checking its new input. Its first square supplies
+the displacement at index one, leaving 6,719 coefficient updates
+before the join at 6,720.}
+\label{fig:hybrid-share}
+\end{figure}
+
+For comparison, the CPU MT3 fit on this schedule uses 891,846
+scalar products. Recomputing every row at four terms would take
+\(74{,}225\cdot22=1{,}632{,}950\). The displaced MT3 steps
+would use \(304{,}922\cdot3=914{,}766\) scalar products. Subtracting
+the coefficient products leaves a saving of just 22,920 products
+on this count. Many coefficients are substantially narrower than
+the orbit. Squares,
+mixed widths, serial joins and memory transfers also have different
+costs. \Cref{subsec:proof-adaptive-segments} checks the count
+identities for the stated schedule. Neither a skipped step nor
+a saved product is a measurement of wall time.
 \paragraph{Two types of hierarchy.}
 In \cref{tab:return-map-work}, View~14 uses nine blocks of
 length 9,711. View~12 additionally fits a block of length 116,694
@@ -802,7 +1107,7 @@ of least period \(35{,}452\). Those local results do not establish
 a family tree of miniature copies of the set.
 
 Of 853 trials, 38 passed. They cover 7,870,863 of 22,680,804
-logical updates. The log's \code{skipped} counts just the 7,870,825
+logical updates. The \emph{Block interiors} count covers the 7,870,825
 interiors. Including all emitted endpoints and subtracting 59,563
 extra device samples leaves 7,811,300 fewer GPU samples than one
 per update. A separate HDR binary64 comparison used 36 jumps and

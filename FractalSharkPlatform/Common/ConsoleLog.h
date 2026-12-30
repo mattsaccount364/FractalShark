@@ -14,6 +14,9 @@ std::string WideToUtf8(std::wstring_view value);
 
 void Write(std::string_view message, const char *file, int line) noexcept;
 
+// Successful reference and feature-finder batches share one progress line.
+void GpuProgress() noexcept;
+
 void WriteException(std::string_view context,
                     const std::exception &exception,
                     const char *file,

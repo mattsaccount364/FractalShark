@@ -84,6 +84,7 @@ EffectOf(FractalCommand command) noexcept
         case FractalCommand::SaveRefOrbitImagExact:
         case FractalCommand::DiffRefOrbitImagMax:
         case FractalCommand::CurrentSettings:
+        case FractalCommand::FailOnAdaptiveRestart:
             return CommandEffect::Plain;
         case FractalCommand::SquareView:
         case FractalCommand::Back:
@@ -498,6 +499,11 @@ PortableCommandHandlers::ExecuteCommand(FractalCommand cmd)
             return;
         case FractalCommand::SquareView:
             QueueEdit(GetFractal(), cmd, "square view", [](Fractal &f) { f.SquareCurrentView(); });
+            return;
+        case FractalCommand::FailOnAdaptiveRestart:
+            QueueEdit(GetFractal(), cmd, "toggle Adaptive restart policy", [](Fractal &f) {
+                f.SetFailOnAdaptiveRestart(!f.FailOnAdaptiveRestart());
+            });
             return;
         case FractalCommand::Repainting:
             OnRepainting();

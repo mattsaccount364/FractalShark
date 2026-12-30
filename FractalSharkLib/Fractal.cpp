@@ -50,6 +50,148 @@
 namespace FractalShark {
 
 namespace {
+// Keep the algorithm label stable for consumers of the details snapshot.
+// Counters describe the attempted Adaptive generation, never the ordinary
+// orbit that replaced it. Only a successful attempt has a sample bound.
+std::string
+FormatAdaptiveRefOrbitDetails(const RefOrbitReturnMapStats &stats)
+{
+    std::string info{"\r\nAdaptive reference orbit:\r\n"};
+    if (stats.FailureIndex) {
+        info += std::format("Result = Restarted from Z0 with ordinary arithmetic\r\n"
+                            "First rejected sample = Z{}\r\n"
+                            "Component = {}\r\n"
+                            "Reason = {}\r\n"
+                            "Discarded samples = {}\r\n"
+                            "Discarded time (ms) = {}\r\n",
+                            stats.FailureIndex,
+                            stats.FailureComponent,
+                            stats.Reason,
+                            stats.FailureIndex - 1,
+                            stats.DiscardedMilliseconds);
+        if (std::string_view{stats.FailureBoundary} != "none")
+            info +=
+                std::format("Boundary = {}\r\nGap (log2) = {:.3f}\r\nError bound (log2) = {:.3f}\r\n",
+                            stats.FailureBoundary,
+                            stats.FailureGapLog2,
+                            stats.FailureErrorLog2);
+        return info;
+    }
+
+    const auto mapped = stats.Repeated + stats.Endpoints;
+    const auto target = stats.GpuTarget ? "GPU fused" : stats.Mt3Steps ? "CPU MT3" : "CPU ST / MT2";
+    info += std::format("Result = Completed without restart\r\n"
+                        "Full-width target = {}\r\n"
+                        "Sample error bound = 1 ULP per component\r\n"
+                        "Working precision (bits, min / max) = {} / {}\r\n"
+                        "Capture precision (bits, min / max) = {} / {}\r\n"
+                        "Ordinary recurrence steps = {}\r\n"
+                        "Block interiors = {}\r\n"
+                        "Block endpoints = {}\r\n"
+                        "Perturbation tail steps = {}\r\n"
+                        "Replayed steps = {}\r\n",
+                        target,
+                        stats.MinimumBits,
+                        stats.MaximumBits,
+                        stats.MinimumCaptureBits,
+                        stats.MaximumCaptureBits,
+                        stats.Direct,
+                        stats.Repeated,
+                        stats.Endpoints,
+                        stats.Tail,
+                        stats.Replayed);
+    if (!mapped && !stats.Tail)
+        info += std::format("Block selection = {}\r\n", stats.Reason);
+    if (stats.CpuSteps)
+        info += std::format("CPU steps (ST / MT2 / MT3) = {} / {} / {}\r\n",
+                            stats.CpuSteps - stats.Mt2Steps - stats.Mt3Steps,
+                            stats.Mt2Steps,
+                            stats.Mt3Steps);
+    if (stats.CpuUpdates)
+        info += std::format("CPU recurrence updates including recovery = {}\r\n", stats.CpuUpdates);
+    if (stats.GpuSamples)
+        info += std::format("GPU steps (Direct / NTT) = {} / {}\r\n"
+                            "GPU samples including lookahead = {}\r\n",
+                            stats.DirectSteps,
+                            stats.TransformSteps,
+                            stats.GpuSamples);
+    info += std::format("Engine switches = {}\r\n"
+                        "Checkpoint restores = {}\r\n"
+                        "Ordinary continuations = {}\r\n"
+                        "Exact returns = {}\r\n"
+                        "Protected prefix steps = {}\r\n"
+                        "Scratch bytes = {}\r\n",
+                        stats.BackendChanges,
+                        stats.CheckpointRestores,
+                        stats.OrdinaryContinuations,
+                        stats.ExactReturns,
+                        stats.ProtectedSteps,
+                        stats.ScratchBytes);
+    // History recapture is already included in the physical CPU and
+    // GPU counts. Logical ordinary steps and skipped interiors count
+    // only the rows published to the renderer.
+    if (stats.HistoryCpuUpdates || stats.HistoryGpuSamples)
+        info += std::format("History scan (CPU updates / GPU samples) = {} / {}\r\n",
+                            stats.HistoryCpuUpdates,
+                            stats.HistoryGpuSamples);
+    if (stats.FitWork.Rows)
+        info += std::format("Polynomial fitting (ms) = {:.3f}\r\n"
+                            "Coefficient rows trained / reused = {} / {}\r\n"
+                            "CPU scalar products in coefficient updates = {}\r\n",
+                            stats.FitNanoseconds / 1.0e6,
+                            stats.FitWork.Rows,
+                            stats.FitWork.SharedRows,
+                            stats.FitWork.ScalarProducts);
+    if (stats.FitWork.DeviceRows)
+        info += std::format("CUDA coefficient rows / pieces = {} / {}\r\n",
+                            stats.FitWork.DeviceRows,
+                            stats.FitWork.DevicePieces);
+    if (stats.Levels)
+        info += std::format("Polynomial levels = {}\r\n"
+                            "Peak fitting threads = {}\r\n"
+                            "Shorter fits = {}\r\n"
+                            "Last polynomial block length = {}\r\n"
+                            "Last polynomial term limit = {}\r\n"
+                            "Last leading coefficient precision (bits) = {}\r\n",
+                            stats.Levels,
+                            stats.MaxFitThreads,
+                            stats.ShorterFits,
+                            stats.Block,
+                            stats.Terms,
+                            stats.FitBits);
+    if (stats.PrefixSamples)
+        info += std::format("Reused projections within ordinary steps = {}\r\n"
+                            "Fast projection checks = {}\r\n"
+                            "Projection runs = {}\r\n"
+                            "Longest projection run = {} after Z{}\r\n",
+                            stats.PrefixSamples,
+                            stats.PrefixFast,
+                            stats.PrefixRuns,
+                            stats.LongestPrefix,
+                            stats.LongestPrefixStart);
+    if (stats.SparseAnchors || stats.InterpolationAttempts)
+        info += std::format("Wide anchors = {}\r\n"
+                            "Anchor bytes = {}\r\n"
+                            "Interpolation trials (rejected / total) = {} / {}\r\n"
+                            "Interpolated jumps = {}\r\n"
+                            "Longest interpolated jump = {}\r\n"
+                            "Interpolated block interiors = {}\r\n"
+                            "Endpoint evaluations = {}\r\n"
+                            "Interpolation threads (max) = {}\r\n"
+                            "Endpoint evaluation time (ms) = {:.3f}\r\n",
+                            stats.SparseAnchors,
+                            stats.SparseBytes,
+                            stats.InterpolationRejected,
+                            stats.InterpolationAttempts,
+                            stats.InterpolationBlocks,
+                            stats.LongestJump,
+                            stats.InterpolationRows,
+                            stats.InterpolationEvaluations,
+                            stats.MaxInterpolationThreads,
+                            stats.InterpolationNanoseconds / 1.0e6);
+    return info;
+}
+
 // Compile the shared LA traversal separately so it does not increase register pressure
 // in the CPU perturbation loop. This call occurs once per pixel, before that loop.
 template <class Reference, typename IterType, class Complex, class OrbitReader, class Observer>
@@ -682,7 +824,7 @@ Fractal::InitialDefaultViewAndSettings(int width, int height)
 
     SetIterationPrecision(1);
 
-    m_RefOrbit.SetPerturbationAlg(RefOrbitCalc::PerturbationAlg::Auto);
+    m_RefOrbit.SetPerturbationAlg(RefOrbitCalc::PerturbationAlg::AdaptiveReturnMap);
     m_RefOrbit.ResetGuess();
 
     DefaultCompressionErrorExp(CompressionError::Low);
@@ -3527,7 +3669,7 @@ Fractal::CaptureRenderFacts(const PointZoomBBConverter &ptz, RenderAlgorithm alg
 std::string
 Fractal::AutoReferenceLabel() const
 {
-    return m_RenderPool ? m_RenderPool->AutoReferenceLabel() : "Auto (default)";
+    return m_RenderPool ? m_RenderPool->AutoReferenceLabel() : "Auto";
 }
 
 void
@@ -3786,6 +3928,8 @@ Fractal::FormatRenderDetails(const PresentedViewState &view,
             shortStr += std::format("Original RefOrbit build (ms) = {}\r\n", orbit.OrbitMilliseconds);
         if (facts.Table && !view.OrbitView)
             shortStr += std::format("LA generation time (ms) = {}\r\n", orbit.LAMilliseconds);
+        if (orbit.ReturnMap)
+            shortStr += FormatAdaptiveRefOrbitDetails(*orbit.ReturnMap);
         const auto ratio = [&](uint64_t stored) {
             return stored ? std::to_string(static_cast<double>(orbit.UncompressedIters) / stored)
                           : std::string{"n/a"};

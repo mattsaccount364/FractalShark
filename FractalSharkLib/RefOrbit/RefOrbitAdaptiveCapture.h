@@ -21,12 +21,62 @@ namespace FractalShark {
 
 // Measure the actual emitted dyadic sample, including a possible binade
 // carry and any double-to-float rounding. Its distance from the unrounded
-// finite ST coordinate is at most |sample - center| + coordinateRadius.
+// selected full-width coordinate is at most |sample - center| + coordinateRadius.
 // Compare with the smaller spacing if the enclosure crosses a power of
 // two. A disk that might contain zero cannot establish the sign or scale.
 class RefOrbitSampleEnvelope {
 public:
     RefOrbitSampleEnvelope() : m_Scratch(2 * GMP_NUMB_BITS) {}
+
+    // The same integer witness covers a word already on the prefix
+    // tape and a word just projected from MPIR. Normal interior samples
+    // need no scratch subtraction. A miss always uses the full gate.
+    static bool
+    Interior(uint64_t leading,
+             int64_t exponent,
+             bool negative,
+             RefOrbitSampleFormat format,
+             const HDRFloat<double> &word,
+             ReturnMapErrorBound error)
+    {
+        const bool single =
+            format == RefOrbitSampleFormat::Native32 || format == RefOrbitSampleFormat::Hdr32;
+        const int digits =
+            single ? std::numeric_limits<float>::digits : std::numeric_limits<double>::digits;
+        const auto raw = std::bit_cast<uint64_t>(word.getMantissa());
+        const auto field =
+            static_cast<int>((raw & ~RefOrbitPublication::Sign) >> RefOrbitPublication::FractionBits);
+        if (((raw >> 63) != 0) != negative || !field || field == 2 * RefOrbitPublication::Bias + 1 ||
+            int64_t(word.getExp()) + field - RefOrbitPublication::Bias + 1 != exponent)
+            return false;
+        // Subnormals, binade carries and exact powers of two take the
+        // ordinary check, which knows the smaller spacing across a boundary.
+        if ((format == RefOrbitSampleFormat::Native32 &&
+             exponent < std::numeric_limits<float>::min_exponent) ||
+            (format == RefOrbitSampleFormat::Native64 &&
+             exponent < std::numeric_limits<double>::min_exponent))
+            return false;
+
+        // In units of 2^(exponent-64), the unseen suffix is strictly
+        // smaller than one. Compare integer distances in this binade.
+        // Leave one binary64 quantum for the intermediate conversion to
+        // float. A midpoint always takes the normal path. An interior
+        // word is at least one ULP from either binade edge. The half-ULP
+        // capture test plus 1/8 ULP of propagated error therefore keeps
+        // the full-width target in the same binade and within 5/8 ULP.
+        const uint64_t unit = uint64_t{1} << (64 - digits);
+        const uint64_t expected = RefOrbitPublication::Sign | ((raw & RefOrbitPublication::Fraction)
+                                                               << RefOrbitPublication::GuardBits);
+        if (expected == RefOrbitPublication::Sign || (expected & (unit - 1)) != 0)
+            return false;
+        const auto distance = leading < expected ? expected - leading : leading - expected;
+        const auto guard = single ? uint64_t{1} << RefOrbitPublication::GuardBits : 0;
+        if (distance >= unit / 2 - guard ||
+            !ReturnMapErrorBound::Less(error,
+                                       ReturnMapErrorBound::PowerOfTwo(int64_t(exponent) - digits - 3)))
+            return false;
+        return true;
+    }
 
     bool
     Accept(mpf_srcptr center,
@@ -42,20 +92,20 @@ public:
             stats.FailureGapLog2 = gap.Log2();
             return false;
         };
-        const auto exponent = RefOrbitPublication::ReadLeadingBits(center).Exponent;
-        const auto magnitude = ReturnMapErrorBound::FromMpfLower(center);
-        if (!ReturnMapErrorBound::Less(radius, magnitude))
-            return fail("zero crossing", magnitude, radius);
-        const auto lower = ReturnMapErrorBound::PowerOfTwo(exponent - 1);
-        const bool crosses =
-            !ReturnMapErrorBound::Less(ReturnMapErrorBound::Add(lower, radius), magnitude);
         const bool narrow =
             format == RefOrbitSampleFormat::Native32 || format == RefOrbitSampleFormat::Hdr32;
+        const bool native =
+            format == RefOrbitSampleFormat::Native32 || format == RefOrbitSampleFormat::Native64;
         const int digits =
             narrow ? std::numeric_limits<float>::digits : std::numeric_limits<double>::digits;
+        const int64_t minSpacing = (narrow ? std::numeric_limits<float>::min_exponent
+                                           : std::numeric_limits<double>::min_exponent) -
+                                   digits;
+        const auto leading = RefOrbitPublication::ReadLeadingBits(center);
+        const auto exponent = leading.Exponent;
         if (exponent < std::numeric_limits<int32_t>::min() + digits ||
             exponent >= std::numeric_limits<int32_t>::max())
-            return fail("exponent range", magnitude, radius);
+            return fail("exponent range", ReturnMapErrorBound::FromMpfLower(center), radius);
 
         HDRFloat<double> sample;
         switch (format) {
@@ -73,8 +123,31 @@ public:
                 sample = HDRFloat<double>{0, ProjectRefOrbitSample<double>(center).Published};
                 break;
         }
-        if (!std::isfinite(sample.getMantissa()) || !sample.getMantissa())
+        if (center->_mp_size &&
+            Interior(leading.Window, exponent, center->_mp_size < 0, format, sample, radius)) {
+            // log2(8/5) > 1/2. Report a conservative lower bound.
+            stats.MinimumHeadroom = std::min(stats.MinimumHeadroom, 0.5);
+            return true;
+        }
+        const auto magnitude =
+            center->_mp_size ? ReturnMapErrorBound::FromMpfLower(center) : ReturnMapErrorBound{};
+        if (!ReturnMapErrorBound::Less(radius, magnitude) &&
+            (!native || !ReturnMapErrorBound::Less(radius, ReturnMapErrorBound::PowerOfTwo(minSpacing))))
+            return fail("zero crossing", magnitude, radius);
+        const auto lower = ReturnMapErrorBound::PowerOfTwo(exponent - 1);
+        const bool crosses =
+            !ReturnMapErrorBound::Less(ReturnMapErrorBound::Add(lower, radius), magnitude);
+        if (!std::isfinite(sample.getMantissa()) || (!native && !sample.getMantissa()))
             return fail("conversion range", magnitude, radius);
+        // Native spacing stops shrinking at the least subnormal. A zero
+        // produced by underflow still has to meet that same absolute bound.
+        if (!sample.getMantissa()) {
+            const auto distance = ReturnMapErrorBound::Add(
+                radius,
+                center->_mp_size ? ReturnMapErrorBound::FromMpfUpper(center) : ReturnMapErrorBound{});
+            const auto unit = ReturnMapErrorBound::PowerOfTwo(minSpacing);
+            return ReturnMapErrorBound::Less(distance, unit) || fail("native underflow", unit, distance);
+        }
         // The emitted significand fits exactly in two MPIR limbs.
         sample.StoreToMpf(m_Scratch.Real());
         const auto rounding =
@@ -86,7 +159,9 @@ public:
                                      m_Scratch.Imag()->_mp_size
                                          ? ReturnMapErrorBound::FromMpfUpper(m_Scratch.Imag())
                                          : ReturnMapErrorBound{}));
-        const auto ulp = ReturnMapErrorBound::PowerOfTwo(exponent - digits - int(crosses));
+        const int64_t spacing = exponent - digits - int(crosses);
+        const auto ulp =
+            ReturnMapErrorBound::PowerOfTwo(native ? std::max(spacing, minSpacing) : spacing);
         if (!ReturnMapErrorBound::Less(distance, ulp))
             return fail("renderer ULP", ulp, distance);
         stats.MinimumHeadroom = std::min(stats.MinimumHeadroom, ulp.Log2() - distance.Log2());
@@ -296,41 +371,7 @@ private:
             exponent > HpShark::CaptureWindow::MaximumExponent)
             return false;
 
-        const bool single =
-            format == RefOrbitSampleFormat::Native32 || format == RefOrbitSampleFormat::Hdr32;
-        const int digits =
-            single ? std::numeric_limits<float>::digits : std::numeric_limits<double>::digits;
-        const auto raw = std::bit_cast<uint64_t>(word.getMantissa());
-        const auto field =
-            static_cast<int>((raw & ~RefOrbitPublication::Sign) >> RefOrbitPublication::FractionBits);
-        if ((raw >> 63) != (tag & 1u) || !field || field == 2 * RefOrbitPublication::Bias + 1 ||
-            int64_t(word.getExp()) + field - RefOrbitPublication::Bias + 1 != exponent)
-            return false;
-        // Subnormals, binade carries and exact powers of two take the
-        // ordinary check, which knows the smaller spacing across a boundary.
-        if ((format == RefOrbitSampleFormat::Native32 &&
-             exponent < std::numeric_limits<float>::min_exponent) ||
-            (format == RefOrbitSampleFormat::Native64 &&
-             exponent < std::numeric_limits<double>::min_exponent))
-            return false;
-
-        // In units of 2^(exponent-64), the unseen suffix is strictly
-        // smaller than one. Compare integer distances in this binade.
-        // Leave one binary64 quantum for the intermediate conversion to
-        // float. A midpoint always takes the normal path. An interior
-        // word is at least one ULP from either binade edge. The half-ULP
-        // capture test plus 1/8 ULP of propagated error therefore keeps
-        // the finite ST value in the same binade and within 5/8 ULP.
-        const uint64_t unit = uint64_t{1} << (64 - digits);
-        const uint64_t expected = RefOrbitPublication::Sign | ((raw & RefOrbitPublication::Fraction)
-                                                               << RefOrbitPublication::GuardBits);
-        if (expected == RefOrbitPublication::Sign || (expected & (unit - 1)) != 0)
-            return false;
-        const auto distance = leading < expected ? expected - leading : leading - expected;
-        const auto guard = single ? uint64_t{1} << RefOrbitPublication::GuardBits : 0;
-        if (distance >= unit / 2 - guard ||
-            !ReturnMapErrorBound::Less(error,
-                                       ReturnMapErrorBound::PowerOfTwo(int64_t(exponent) - digits - 3)))
+        if (!RefOrbitSampleEnvelope::Interior(leading, exponent, (tag & 1u) != 0, format, word, error))
             return false;
         upper = ReturnMapErrorBound::FromLeadingUpper(leading, exponent);
         return true;
@@ -349,9 +390,9 @@ public:
     static bool
     ValidSeed(mpf_srcptr value)
     {
-        return mpf_sgn(value) != 0 &&
-               value->_mp_exp > HpShark::CaptureWindow::MinimumExponent / GMP_NUMB_BITS &&
-               value->_mp_exp <= 1;
+        return mpf_sgn(value) == 0 ||
+               (value->_mp_exp > HpShark::CaptureWindow::MinimumExponent / GMP_NUMB_BITS &&
+                value->_mp_exp <= 1);
     }
 
     bool
@@ -599,6 +640,12 @@ private:
         mpf_ptr out, uint32_t tag, const uint32_t *words, uint32_t width, ReturnMapErrorBound &clip)
     {
         static_assert(std::endian::native == std::endian::little && GMP_NUMB_BITS == 64);
+        // Zero has no leading bit. An all-zero row without its tag remains a stop marker.
+        if (tag == HpShark::CaptureWindow::ZeroTag) {
+            mpf_set_ui(out, 0);
+            clip = {};
+            return true;
+        }
         const int exponent = std::bit_cast<int32_t>(tag) >> 1;
         if (!(words[width - 1] >> 31) || exponent < HpShark::CaptureWindow::MinimumExponent ||
             exponent > HpShark::CaptureWindow::MaximumExponent)

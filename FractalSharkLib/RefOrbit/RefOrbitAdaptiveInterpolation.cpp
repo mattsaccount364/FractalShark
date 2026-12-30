@@ -679,7 +679,7 @@ public:
         // Most proposals fail before any wide quotients are needed. Keep
         // the MT3 square jobs live until a multi-term evaluation is certain.
         const auto start = std::chrono::steady_clock::now();
-        auto *workers = count > 1 && m_Trajectory ? m_Trajectory->BorrowInterpolationWorkers() : nullptr;
+        auto *workers = count > 1 && m_Trajectory ? m_Trajectory->BorrowMapWorkers() : nullptr;
         const auto result = InterpolateRefOrbitEndpoint(
             disk, {data.data(), count + 1}, m_Input, proposed, added, workers);
         const auto elapsed = std::chrono::steady_clock::now() - start;

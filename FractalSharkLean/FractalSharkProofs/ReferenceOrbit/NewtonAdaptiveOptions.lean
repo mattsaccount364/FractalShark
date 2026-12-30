@@ -159,7 +159,7 @@ structure Guarded (choice : Choice) (g : Guard) (c : ℂ) (bits p : ℕ) where
   gpu : Engine → ℕ → Jet → DeviceRow
   evaluated : ∀ i < p, g.step c i =
     match (request i).engine with
-    | .st => (cpu i).serial c
+    | .st | .mt2 => (cpu i).serial c
     | .team => (cpu i).scheduled (order i) c
     | .gpuDirect => fun x => (gpu .gpuDirect i x).run x
     | .ntt => fun x => (gpu .ntt i x).run x
@@ -168,7 +168,7 @@ structure Guarded (choice : Choice) (g : Guard) (c : ℂ) (bits p : ℕ) where
 associativity of the rounded operators. A GPU row keeps its actual grid. -/
 def Guarded.body (h : Guarded choice g c bits p) (engine : Engine) (i : ℕ) : Jet → Jet :=
   match engine with
-  | .st | .team => (h.cpu i).serial c
+  | .st | .mt2 | .team => (h.cpu i).serial c
   | .gpuDirect => fun x => (h.gpu .gpuDirect i x).run x
   | .ntt => fun x => (h.gpu .ntt i x).run x
 

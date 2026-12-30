@@ -1757,9 +1757,11 @@ separates the selection for an ordinary span from the numerical
 evidence for its updates (\cref{subsec:newton-adaptive-width}).
 
 \paragraph{Engine selection and checkpoint identity.}
-The module \code{AdaptiveEngines} uses the same four engine names
-as in \cref{subsec:proof-adaptive-engines}, with the team now
-performing the seven products of \cref{subsec:proof-newton-adaptive}.
+The module \code{AdaptiveEngines} shares the selection type of
+\cref{subsec:proof-adaptive-engines}. \code{NewtonStage.no\_mt2}
+excludes the reference-only MT2 choice for automatic and pinned
+Newton requests. Newton still has four engines, with the CPU
+team performing the seven products of \cref{subsec:proof-newton-adaptive}.
 For fixed stage inputs, \code{auto\_difference} proves that the
 extra team rule can only replace a serial CPU choice by the team,
 and only with at least eight logical processors, 4,096 bits and
@@ -1772,7 +1774,8 @@ Let \(P_c\) denote the target bits. For the guarded width
 test uses \(B\), so \code{direct\_capacity} gives
 \(P_c\le4096\cdot32-128=130{,}944\) on a successful forced request.
 The injectivity theorem \code{slot\_unique} separates the five
-checkpoint slots of \cref{subsec:newton-return-acceptance}. The
+checkpoint slots of \cref{subsec:newton-return-acceptance} from
+each other and from the unused reference-only tag. The
 proof assumes the caller maps those slots to the indicated files
 and checks the candidate and saved state.
 

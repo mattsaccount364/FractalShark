@@ -18,6 +18,8 @@
     <ClInclude Include="DirectConvolutionSession.h" />
     <ClInclude Include="DirectConvolutionSession_cu.h" />
     <ClInclude Include="DirectConvolution.cuh" />
+    <ClInclude Include="RefOrbitPolynomialFit.h" />
+    <CudaCompile Include="RefOrbitPolynomialFit.cu" />
     <CudaCompile Include="DirectConvolutionReference.cu" />
     <CudaCompile Include="DirectConvolutionFeatureFinder.cu" />
     <ClInclude Include="Exceptions.h" />

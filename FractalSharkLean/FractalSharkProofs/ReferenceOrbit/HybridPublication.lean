@@ -116,10 +116,14 @@ theorem walked {c : ℂ} {ν : ℝ} {batch ordinary skipped cuts n : ℕ}
       (.zero rfl rfl rfl) (.zero rfl rfl rfl))
   exact (walk.certified source last).2.2 i pos ((member.mp hi).trans endAt)
 
+open scoped Classical in
 def allowance (f : SampleConversion.Format) (m : Method) (x : ℂ) : ℝ :=
   match m with
   | .certified => SampleConversion.complexAllowance f x
-  | .adaptive => min (spacing f x.re + spacing f x.im) (ReturnMapAccuracy.unit f * norm1 x)
+  | .adaptive =>
+    let absolute := spacing f x.re + spacing f x.im
+    if ReturnMapAccuracy.Normal f x then min absolute (ReturnMapAccuracy.unit f * norm1 x)
+    else absolute
 
 theorem adaptive_charge {f : SampleConversion.Format} {i : ℕ} {a : ℂ}
     (h : Published f z i a) :
@@ -129,10 +133,13 @@ theorem adaptive_charge {f : SampleConversion.Format} {i : ℕ} {a : ℂ}
     rcases s.relative (by norm_num) with ⟨rfl',rfl''⟩ | rel
     · simp [rfl',rfl'']
     · simpa using rel.le
-  have c := ReturnMapAccuracy.components h
-  unfold allowance norm1
-  simp only [Complex.sub_re,Complex.sub_im,mul_add]
-  exact le_min (add_le_add h.bound.1.le h.bound.2.le) (add_le_add (cost c.1) (cost c.2))
+  have absolute := add_le_add h.bound.1.le h.bound.2.le
+  simp only [allowance,norm1,Complex.sub_re,Complex.sub_im,mul_add]
+  split
+  · rename_i normal
+    have c := ReturnMapAccuracy.components h normal
+    exact le_min absolute (add_le_add (cost c.1) (cost c.2))
+  · exact absolute
 
 theorem Accepted.cost (h : Accepted d z w method e) {i : ℕ} (hi : i ≤ e.entered) :
     norm1 (w i-z i) ≤ allowance d.format method (z i) := by
@@ -149,6 +156,7 @@ theorem Accepted.origin (h : Accepted d z w method e) (seed : z 0 = 0) : w 0 = 0
     simpa [Converts,seed,SampleConversion.convert_zero,Complex.ext_iff,eq_comm] using zero
   | adaptive rows =>
     have zero := ReturnMapAccuracy.published_relative (rows 0 (member.mpr (Nat.zero_le _)))
+      (by rw [seed]; exact ReturnMapAccuracy.normal_zero _)
     simpa [seed,not_lt_of_ge (norm_nonneg (w 0))] using zero
 
 def Driver.terminal (d : Driver) (z w : ℕ → ℂ) : Method → LoopExit
@@ -161,24 +169,34 @@ theorem Accepted.exit (h : Accepted d z w method e) :
   | certified h _ => exact h.agree.1
   | adaptive _ => rfl
 
-/-- Keep the serial reference *through the observed index*. Adaptive
-may require an extension beyond where a separate serial driver stops.
-Only an uncancelled result may enter the downstream interfaces. -/
+/-- The ordinary comparison is the first engine at full precision.
+Keep its per-step residual against the original coordinate. The MPIR
+constructor preserves the existing serial bound for certified traces. -/
+structure Reference (last : ℕ) where
+  anchor : ℂ
+  state : ℕ → ℂ
+  zero : state 0 = 0
+  errors : GPU.Residual ⟨last,fun i => state i.val,zero⟩ anchor
+
+def Reference.mpir {p : MPIR.Precision} {k : ℝ} {n : ℕ}
+    (x : MPIRViewportPrefix p k n) : Reference n :=
+  ⟨x.anchor,x.state,x.zero,PixelRoutes.cpu x⟩
+
+/-- Compare through the observed index, even when a separate driver
+would have stopped earlier. Only an uncancelled result is published. -/
 structure Publication where
   driver : Driver
   method : Method
   stop : LoopExit
-  precision : MPIR.Precision
-  coefficient : ℝ
-  serial : MPIRViewportPrefix precision coefficient stop.entered
+  reference : Reference stop.entered
   word : ℕ → ℂ
-  accepted : Accepted driver serial.state word method stop
+  accepted : Accepted driver reference.state word method stop
   commit : stop.reason ≠ .cancelled
 
 def Publication.numeric (r : Publication) : PixelRoutes.Publication :=
-  (PixelRoutes.Publication.mpir r.serial).replay (fun i => r.word i.val)
-    (r.accepted.origin r.serial.zero)
-    (fun i => allowance r.driver.format r.method (r.serial.state i.val))
+  (⟨r.reference.anchor,_,r.reference.errors⟩ : PixelRoutes.Publication).replay (fun i => r.word i.val)
+    (r.accepted.origin r.reference.zero)
+    (fun i => allowance r.driver.format r.method (r.reference.state i.val))
     (fun i => r.accepted.cost (Nat.le_of_lt_succ i.isLt))
 
 theorem Publication.read (r : Publication) (i : Fin (r.stop.entered+1)) :
@@ -199,10 +217,9 @@ def fromSteps {p : MPIR.Precision} (inputX inputY : MPIR.Limbs) (working : State
   driver := d
   method := method
   stop := e
-  precision := p
-  coefficient := 32
-  serial := MPIRViewportPrefix.fromStates inputX inputY working states (by norm_num)
-    copyX copyY zero hx hy (fun i lo hi => SingleThreaded.step_error (steps i lo hi))
+  reference := .mpir (MPIRViewportPrefix.fromStates (coefficient := 32)
+    inputX inputY working states (by norm_num) copyX copyY zero hx hy
+    (fun i lo hi => SingleThreaded.step_error (steps i lo hi)))
   word := w
   accepted := h
   commit := success

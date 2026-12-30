@@ -54,6 +54,7 @@ IsKnownKey(std::string_view key)
                                          "la-storage",
                                          "la-acceptance",
                                          "clear-reference-orbits",
+                                         "allow-adaptive-restart",
                                          "palette-map",
                                          "palette-depth",
                                          "console",
@@ -65,7 +66,8 @@ IsKnownKey(std::string_view key)
 bool
 IsBooleanKey(std::string_view key)
 {
-    return key == "console" || key == "color" || key == "quiet" || key == "clear-reference-orbits";
+    return key == "console" || key == "color" || key == "quiet" || key == "clear-reference-orbits" ||
+           key == "allow-adaptive-restart";
 }
 
 int

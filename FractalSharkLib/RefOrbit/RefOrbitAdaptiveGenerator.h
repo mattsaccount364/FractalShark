@@ -19,8 +19,9 @@ struct RefOrbitAdaptiveSample {
     mpf_srcptr Y;
 };
 
-// Independent of the ordinary ST/MT3/GPU publishing loops. A successful
-// attempt checks its rounded sample against the finite full-width ST state.
+// Independent of the ordinary publishing loops. Check projected words
+// against the finite full-width arithmetic of the starting engine even
+// after a change of precision, engine, or representation.
 class RefOrbitAdaptiveGenerator {
 public:
     RefOrbitAdaptiveGenerator(mpf_srcptr cx,

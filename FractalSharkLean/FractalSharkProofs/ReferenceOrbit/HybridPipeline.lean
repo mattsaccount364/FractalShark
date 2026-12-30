@@ -209,7 +209,7 @@ theorem assembled (d : Upload p) (m : OrbitStorage.Mode)
     (evidence : ∀ x y, (jobs x y).Evidence) (buffer : ℕ → ℕ)
     (writes : ∀ (x : Fin v.columns) (y : Fin v.rows),
       buffer (GPU.Raster.index stride y x) = (jobs x y).result.1 % 2^bits) :
-    r.stop = r.driver.terminal r.serial.state r.word r.method ∧
+    r.stop = r.driver.terminal r.reference.state r.word r.method ∧
     (∀ j : Fin (r.stop.entered+1), ((OrbitStorage.readers p.plan d.send m).pixel j.val).map
       d.decode = some ((d.numeric m).data.sample j)) ∧
     (∀ (x : Fin v.columns) (y : Fin v.rows),

@@ -11,6 +11,7 @@
 #include <iostream>
 #include <ostream>
 #include <sstream>
+#include <string>
 
 namespace FractalShark {
 
@@ -49,6 +50,7 @@ RenderToPng(const RenderRequest &req,
         return fail("RenderToPng: ViewSource must be set", 2);
     }
 
+    fractal.SetFailOnAdaptiveRestart(!req.AllowAdaptiveRestart);
     if (req.Perturbation.has_value()) {
         // View setup chooses precision from the reference backend's reuse requirements.
         // Apply this request's backend first so a preceding render cannot affect that choice.
@@ -139,6 +141,17 @@ RenderToPng(const RenderRequest &req,
         fractal.ForceRecalc();
     }
     fractal.CalcFractal(/*drawFractal=*/true);
+
+    // A PNG-only save can transfer the iteration buffer to the encoder and retire
+    // the published view. Capture actual reference work while this frame still
+    // owns its statistics, including adaptive skips, repairs and any restart.
+    if (!req.Quiet) {
+        std::string renderDetailsShort, renderDetailsLong;
+        fractal.GetRenderDetails(renderDetailsShort, renderDetailsLong, false);
+        std::erase(renderDetailsShort, '\r');
+        out << renderDetailsShort;
+        out.flush();
+    }
 
     if (!req.OutPngBasename.empty()) {
         if (req.PngCompletion == PngCompletionMode::Background && !pngCompletion) {

@@ -1,5 +1,6 @@
 #include "ConsoleLog.h"
 
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <iostream>
@@ -32,6 +33,9 @@ AppendUtf8(std::string &result, uint32_t codePoint)
         result.push_back(static_cast<char>(0x80 | (codePoint & 0x3F)));
     }
 }
+
+// Protected by LogMutex, including the newline before another diagnostic.
+bool progressLineOpen{};
 
 std::mutex &
 LogMutex()
@@ -68,11 +72,35 @@ WideToUtf8(std::wstring_view value)
 }
 
 void
+GpuProgress() noexcept
+{
+    // A completed batch can be very short. Throttle across all engines,
+    // render workers and prefetch threads, independent of kernel shape.
+    try {
+        constexpr auto interval = std::chrono::seconds{2};
+        std::lock_guard lock{LogMutex()};
+        const auto now = std::chrono::steady_clock::now();
+        static auto next = now;
+        if (now >= next) {
+            next = now + interval;
+            std::cerr.put('.');
+            progressLineOpen = true;
+        }
+    } catch (...) {
+        // Like Write, a diagnostic must never change the result of a GPU job.
+    }
+}
+
+void
 Write(std::string_view message, const char *file, int line) noexcept
 {
     try {
         const char *sourceFile = file == nullptr ? "<unknown>" : file;
         std::lock_guard lock{LogMutex()};
+        if (progressLineOpen) {
+            std::cerr.put('\n');
+            progressLineOpen = false;
+        }
         std::cerr << '[' << sourceFile << ':' << line << "] " << message << '\n';
     } catch (...) {
         // Logging is a noexcept sink and must not replace the failure it is reporting.

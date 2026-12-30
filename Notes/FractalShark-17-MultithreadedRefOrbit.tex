@@ -2,7 +2,8 @@
 \label{subsec:ref-orbit-mt}
 
 The serial CPU generator factors \(x_n^2-y_n^2\) and forms two
-large products per update (\cref{subsec:ref-orbit-st}). MT3
+large products per update (\cref{subsec:ref-orbit-st}). MT2
+can overlap these products without changing the factors. MT3
 deliberately forms three. Both squares and the cross product
 depend only on the old state, so they can run concurrently.
 The time spent waiting for the slowest product and assembling the
@@ -76,6 +77,35 @@ preallocation, stable ownership, and atomic polling are common performance
 principles across the threaded CPU algorithms, including reuse capture and
 medium-reference regeneration.
 
+\subsection{MT2 with the serial rounding order}
+\label{subsec:ref-orbit-mt2}
+
+A useful control for a return map is to change the amount of
+parallel work while retaining a known finite trajectory. For the
+same old pair \((x,y)\) and parameter \(c_\star\), MT2 computes
+\[
+ x'=(x+y)(x-y)+\Re c_\star,\qquad
+ y'=(2x)y+\Im c_\star .
+\]
+The caller copies \(2x\) into the independent destination for
+\(y'\) before publishing work. While the worker multiplies by the
+old \(y\) and adds \(\Im c_\star\), the caller computes \(x'\).
+The worker never rereads \(x\), and the caller keeps \(y\) and
+the parameter stable until the join. Each temporary has the same
+working width as its counterpart in ST. The shift precedes the
+product even though the reverse order would be algebraically valid.
+
+\code{RefOrbitMT2Worker} publishes work and completion through a
+release store and an acquire load in each direction. The caller and
+worker spin with a processor pause between handoffs. A batch owns
+the worker until the last join and shutdown. During Adaptive
+generation the driver can give the team back to polynomial fitting
+or interpolation between ordinary stretches. Ordinary
+\code{MTPeriodicity2} uses the same component split at fixed width
+with the serial sampling schedule. \Cref{subsec:proof-hybrid-return}
+explains why the two component expressions give the ST result under
+the stated MPIR assumptions. The expanded MT3 update is an equally
+valid independent target and can round differently.
 \subsection{MT3 authoritative recurrence and thread roles}
 \label{subsec:ref-orbit-mt3}
 

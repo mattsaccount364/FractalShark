@@ -92,10 +92,11 @@ attempts at a time. The composition in \cref{sec:proof-complete-render}
 explains why individually correct phases can agree on the first
 escape even when they choose different rows or reference orbits.
 
-For reference generation, \cref{subsec:proof-certified-map,subsec:proof-hybrid-return}
-derive bounds relative to the finite ST sample stream. Lean retains
-a strict conversion model to study when both ST projections agree.
-The application uses the Adaptive bound on each coordinate before
+For reference generation, \cref{subsec:proof-certified-map} retains
+a strict model of agreement with both ST projections.
+\Cref{subsec:proof-hybrid-return} uses the starting engine's finite
+full-width trajectory. Its ST instance also covers MT2. The
+application uses the Adaptive bound on each coordinate before
 storage and runs the observer on those rounded pairs. The proofs in
 \cref{subsec:proof-adaptive-engines,subsec:proof-hybrid-work}
 connect the selected engine and skipped steps to that contract.

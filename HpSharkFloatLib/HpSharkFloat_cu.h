@@ -159,6 +159,14 @@ void
 HpSharkFloat<SharkFloatParams>::MpfToHpGpu(const mpf_t mpfValue, InjectNoiseInLowOrder injectNoise)
 {
 
+    // Zero has no MPIR mantissa to copy. Use a neutral binary point so
+    // aligned products do not see a stale exponent from a reused slot.
+    if (mpf_sgn(mpfValue) == 0) {
+        memset(Digits, 0, sizeof(Digits));
+        Exponent = -static_cast<int>(SharkFloatParams::GlobalNumUint32 * 32u);
+        IsNegative = false;
+        return;
+    }
     // Get the absolute value of mpfValue
     mpf_t absValue;
     mpf_init2(absValue, HpSharkFloat<SharkFloatParams>::DefaultMpirBits);

@@ -855,26 +855,30 @@ additionally requires the decision bounds of
 two references even when their words differ.
 
 \paragraph{Constructing the publication.}
-\code{HybridPublication.fromSteps} takes the input limbs,
-the MPIR parameter and first-sample copies, and the finite ST
-updates through the index the hybrid observer reached.
-The first sample after zero copies the parameter. Each later
-update supplies the serial bound of \cref{subsec:pixel-route-coverage}.
-The required comparison sequence is the finite arithmetic
-trajectory continued as far as needed. Adaptive may need samples
-past the stop of an independently observed ST run.
+\code{HybridPublication.Reference} provides the parameter,
+zero origin, finite states and a residual allowance for each
+adjacent pair. \code{Reference.mpir} embeds the serial control.
+For Adaptive, \code{FullReference.reference} derives the same
+interface from the initial parameter limbs and the starting
+engine's seed and products. The Euclidean residual contributes
+at most twice its value to the component sum. The parameter
+copy contributes independently. \code{HybridPublication.fromSteps}
+uses the resulting reference through the observer's actual stop.
+The finite trajectory may extend past the stop of an independent
+ordinary run.
 
-Let \(X_j\) denote this serial state, \(W_j\) the published
+Let \(X_j\) denote the finite target state, \(W_j\) the published
 complex word before compression, and \(s\) the last published
 index. The Adaptive observer uses the ordered samples of
 \cref{subsec:hybrid-words}. A separate mathematical model
 retains the stronger two-projection contract discussed in
 \cref{subsec:proof-certified-map}. A stop inside a nominal jump
 publishes exactly \(0,\ldots,s\). The count includes the origin.
-A cancelled attempt supplies no publication. If an attempted hybrid
-is rejected, \code{HybridPipeline.restart} gives exactly the
-ordinary producer's result after any downstream processing.
-The result then depends on the replacement producer's contract.
+Cancellation supplies no publication. With restart blocked,
+\code{strict\_rejection} gives no result and preserves the old frame
+in the model. With replacement enabled, \code{HybridPipeline.restart}
+gives the ordinary producer's result after downstream processing.
+Only the replacement producer's contract applies in that case.
 
 \begin{itemize}
  \item In the strict model, \code{Strict.agree} uses the two gates and
@@ -892,11 +896,15 @@ The result then depends on the replacement producer's contract.
  \(s_x,s_y\) for the spacings at the two components of \(X_j\).
  By adding the component inequalities of
  \cref{subsec:proof-adaptive-accuracy} one obtains
+ \(\|W_j-X_j\|_1\le a_j\), where
  \[
-   \|W_j-X_j\|_1\le a_j,\qquad
-   a_j=\min\{s_x+s_y,\ u\|X_j\|_1\}.
+   a_j=\begin{cases}
+    \min\{s_x+s_y,\ u\|X_j\|_1\} &\text{if both components are in range},\\
+    s_x+s_y &\text{otherwise}.
+   \end{cases}
  \]
- The second term handles exact zero without an artificial charge.
+ The relative term vanishes at exact zero. Subnormal native
+ components can require the absolute allowance alone.
 \end{itemize}
 
 In either case the origin is derived to be zero. An adjacent pair
@@ -966,22 +974,25 @@ counts and escape flags with any independently certified complete
 route at the same pixel and cap. None of these proofs certifies
 the native launch, buffer allocation, color mapping or a PNG.
 
-\paragraph{The five Adaptive choices.}
-The engine proof in \cref{subsec:proof-adaptive-engines} supplies
-both an enclosing state and a checked word for each reached index.
-In \code{AdaptiveReferencePipeline}, \code{Completed.rows} adds
+\paragraph{The six Adaptive reference choices.}
+\Cref{subsec:proof-adaptive-engines} gives an enclosure and a
+checked word at each visited index. The module
+\code{AdaptiveReferencePipeline} connects those local guarantees
+to the published reference. Theorem \code{Completed.rows} adds
 the shared zero and restricts this trajectory to the observer's
-actual stop. \code{Completed.publish} uses the original parameter
-limbs and finite ST recurrence of that same trajectory to construct
-the publication. The model requires a noncancelled result and
+actual stop, including any remaining checked interiors of a
+partially consumed block. \code{Completed.publish} uses the
+starting engine's full-width trajectory to construct the
+publication. The model requires a noncancelled result and
 coverage through the last observed row. An unused proposed suffix
 can extend beyond the stop.
 
 In the \code{AdaptiveReference} namespace, \code{auto}, \code{st},
-\code{mt3}, \code{direct} and \code{ntt} specialize \code{contract}
-to the automatic policy and four manual engines. The result combines
-the engine restriction, endpoint count, rounded stopping decision
-and strict component spacing bound. Theorem \code{end\_to\_end}
+\code{mt2}, \code{mt3}, \code{direct} and \code{ntt} specialize
+\code{contract} to the automatic policy and five manual engines.
+The result combines the engine restriction, fixed initial target,
+logical count, rounded stopping decision and strict component
+spacing bound. Theorem \code{end\_to\_end}
 carries the result through \code{Upload.reader}, the dense control
 comparison and \code{Plane.stored} for the chosen route. It requires
 a coherent packet and upload, arithmetic evidence for that control,

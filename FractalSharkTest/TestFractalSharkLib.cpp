@@ -5477,6 +5477,48 @@ TEST(RenderDetails_RetainedBufferLifetime)
     ASSERT_TRUE(replacement->Facts.Algorithm.Algorithm == RenderAlgorithmEnum::Cpu64);
 }
 
+TEST(AdaptiveReturnMap_WorkerRecovery)
+{
+    Fractal fractal(32, 24, nullptr, false, UINT64_MAX, true, GpuMode::Disabled);
+    auto &pool = *fractal.GetRenderPool();
+    pool.Drain();
+    ASSERT_TRUE(fractal.SetRenderAlgorithm(GetRenderAlgorithmTupleEntry(RenderAlgorithmEnum::Cpu64)));
+    fractal.SetIterType(IterTypeEnum::Bits32);
+    fractal.SetNumIterations<uint32_t>(64);
+    fractal.CalcFractal(true);
+    const auto *image = fractal.GetCurIters().GetIters<uint32_t>();
+    ASSERT_TRUE(image != nullptr);
+    const auto first = image[0];
+
+    // A failed Adaptive job must report the exception to the headless
+    // submitter without publishing worker scratch or retiring the pool.
+    auto failed = fractal.EnqueueCommand(
+        "reject adaptive reference",
+        [](Fractal &) { throw AdaptiveRestartRequired("expected restart in worker recovery test"); },
+        true);
+    ASSERT_THROWS(failed.Wait(), AdaptiveRestartRequired);
+    pool.Drain();
+    ASSERT_TRUE(fractal.GetCurIters().GetIters<uint32_t>() == image);
+    ASSERT_EQ(image[0], first);
+
+    bool selected = false;
+    fractal
+        .EnqueueCommand(
+            "switch back to ordinary Auto",
+            [&selected](Fractal &current) {
+                current.SetPerturbationAlg(RefOrbitBackend::Auto);
+                current.ForceRecalc();
+                selected = true;
+            },
+            true)
+        .Wait();
+    pool.Drain();
+    ASSERT_TRUE(selected);
+    ASSERT_TRUE(fractal.GetRequestedPerturbationAlg() == RefOrbitBackend::Auto);
+    ASSERT_FALSE(RefOrbitBackendPolicy::IsAdaptive(fractal.GetPerturbationAlg()));
+    ASSERT_TRUE(fractal.GetCurIters().GetIters<uint32_t>() != nullptr);
+}
+
 TEST(RenderDetails_WorkerFailureRetiresRequest)
 {
     // The fatal-exception handler intentionally traps an attached debugger.

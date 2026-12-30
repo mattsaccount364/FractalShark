@@ -66,6 +66,9 @@ inductive Output (fmt : SampleConversion.Format) (x : Point) (word : ℂ) : Prop
   | capture (h : ℂ) (a b : ℝ) (cx : |h.re-x.value.re| ≤ a) (cy : |h.im-x.value.im| ≤ b)
       (real : Bounded fmt h.re (x.error+a) word.re)
       (imag : Bounded fmt h.im (x.error+b) word.im)
+  | components (h : ℂ) (a b : ℝ) (cx : |h.re-x.value.re| ≤ a) (cy : |h.im-x.value.im| ≤ b)
+      (real : RendererGate fmt h.re (x.error+a) word.re)
+      (imag : RendererGate fmt h.im (x.error+b) word.im)
   | fast (real : PrefixWindow fmt x.value.re x.error word.re)
       (imag : PrefixWindow fmt x.value.im x.error word.im)
   | project (real : Bounded fmt x.value.re x.error word.re)
@@ -76,6 +79,8 @@ theorem Output.publish {word : ℂ} (out : Output fmt x word) (state : x.valid z
   cases out with
   | capture h a b cx cy real imag =>
     exact .checked (.ordinary (.capture state cx cy) real imag)
+  | components h a b cx cy real imag =>
+    exact .checked (.mixed (.capture state cx cy) real imag)
   | fast real imag => exact .checked (.matched (by rw [min_self]; exact state) real imag)
   | project real imag => exact .checked (.ordinary (.mapped (.record state)) real imag)
 
@@ -326,7 +331,8 @@ theorem Walk.stopped {Storage : Type} (walk : Walk fmt c z w ν batch x ordinary
       (if stop.reason = .cancelled then none else some (words.foldl push initial, stop)) ∧
     (∀ i ∈ indices, |(w i).re-(z i).re| < spacing fmt (z i).re ∧
       |(w i).im-(z i).im| < spacing fmt (z i).im ∧
-      ((z i = 0 ∧ w i = 0) ∨ ‖w i-z i‖ < ReturnMapAccuracy.unit fmt * ‖z i‖)) := by
+      (ReturnMapAccuracy.Normal fmt (z i) →
+        (z i = 0 ∧ w i = 0) ∨ ‖w i-z i‖ < ReturnMapAccuracy.unit fmt * ‖z i‖)) := by
   intro stop indices words terminal
   constructor
   · unfold terminal

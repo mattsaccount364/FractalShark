@@ -186,8 +186,11 @@ enum class FractalCommand : uint32_t {
     PerturbationAdaptiveReturnMap = 40527,
     PerturbationAdaptiveCpuST = 40532,
     PerturbationAdaptiveCpuMT3 = 40533,
+    PerturbationAdaptiveCpuMT2 = 40538,
     PerturbationAdaptiveGpuDirect = 40534,
     PerturbationAdaptiveGpuNtt = 40535,
+    PerturbationMT2Periodicity = 40536,
+    FailOnAdaptiveRestart = 40537,
 
     PerturbationLoad = 40530,
     PerturbationSave = 40531,

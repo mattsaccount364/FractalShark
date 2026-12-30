@@ -173,7 +173,16 @@ TEST(PngSave_RenderToPngChecksWaitAndExposesBackgroundResults)
     const auto valid = directory.Path / "recovered.png";
     request.OutPngBasename = valid.wstring();
     request.PngCompletion = PngCompletionMode::Wait;
+    // The CLI transfers ownership to the encoder for PNG-only jobs. The report
+    // must describe the completed frame even when the buffer has been recycled.
+    ASSERT_TRUE(output.str().empty());
+    request.PreserveIterationBuffer = false;
+    request.Quiet = false;
     ASSERT_EQ(RenderToPng(request, fractal, &error, output, &completion), 0);
+    ASSERT_TRUE(output.str().contains("Reference orbit = "));
+    ASSERT_FALSE(output.str().contains("fresh estimate"));
+    request.Quiet = true;
+    request.PreserveIterationBuffer = true;
     ASSERT_FALSE(completion.valid());
     ASSERT_TRUE(std::filesystem::is_regular_file(valid));
     const auto original = ReadBytes(valid);

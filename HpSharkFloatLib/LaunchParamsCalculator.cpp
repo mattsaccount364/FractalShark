@@ -1,5 +1,4 @@
 #include "LaunchParamsCalculator.h"
-#include "ConsoleLog.h"
 #include "Environment.h"
 
 #include <algorithm>
@@ -145,11 +144,6 @@ CudaLaunchConfig::compute(const void *kernelFunc, size_t dynSmemBytes)
 
     blocks = chosenBlocks;
     status = cudaSuccess;
-
-    FractalShark::Log::LogLine(__FILE__, __LINE__)
-        << "CudaLaunchConfig: blocks=" << blocks << " threadsPerBlock=" << threadsPerBlock
-        << " blocksPerSM=" << blocksPerSM << " SMs=" << smCount
-        << " sharedMemBytes=" << dynamicSmemBytes;
 
     return status;
 }

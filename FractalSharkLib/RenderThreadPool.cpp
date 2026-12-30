@@ -137,7 +137,7 @@ void
 RenderJobHandle::Wait()
 {
     if (m_Future.valid()) {
-        m_Future.wait();
+        m_Future.get();
     }
 }
 
@@ -1042,7 +1042,7 @@ RenderThreadPool::AutoReferenceLabel() const
     std::lock_guard guard(m_LastPresentedViewMutex);
     if (!m_CurrentSettings ||
         m_CurrentSettings->Facts.ReferencePlan.Requested != FractalShark::RefOrbitBackend::Auto)
-        return "Auto (default)";
+        return "Auto";
     if (m_DisplayedProgress)
         return std::string("Auto (building: ") + m_DisplayedProgress->Generator() + ")";
     const auto &planned = m_CurrentSettings->Facts.ReferencePlan;
@@ -2744,6 +2744,24 @@ RenderThreadPool::WorkerLoop(size_t workerIndex)
                               std::numeric_limits<size_t>::max(),
                               __FILE__,
                               __LINE__);
+        } catch (const AdaptiveRestartRequired &error) {
+            // No frame was committed. Complete supplies a tombstone that
+            // removes the preview and restores the last presented texture.
+            // Movie and headless callers must receive failure, never an
+            // acknowledgement for a frame that was not produced.
+            Log::WriteException("Adaptive reference", error, __FILE__, __LINE__);
+            LogOperationEvent(item, "failed", std::numeric_limits<size_t>::max(), __FILE__, __LINE__);
+            if (item.Png && item.Png->Completion)
+                item.Png->Fail(std::current_exception());
+            if (item.CompletionPromise && !m_NativeWindow) {
+                item.CompletionPromise->set_exception(std::current_exception());
+                item.CompletionPromise.reset();
+            }
+            jobScope.Complete();
+            if (m_NativeWindow && !item.Png) {
+                const std::string message = error.what();
+                Platform::ShowWarning(std::wstring(message.begin(), message.end()).c_str());
+            }
         } catch (const std::exception &e) {
             LogOperationEvent(item, "failed", std::numeric_limits<size_t>::max(), __FILE__, __LINE__);
             if (item.WorkMode == RenderWorkMode::RenderToPng) {

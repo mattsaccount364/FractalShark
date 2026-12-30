@@ -39,7 +39,7 @@ PrintUsage()
            "                   --center-x X --center-y Y --zoom Z}\n"
            "                  [--iterations N] [--antialiasing N]\n"
            "                  [--perturbation-alg NAME] [--palette-map FILE] [--palette-depth BITS]\n"
-           "                  [--clear-reference-orbits]\n"
+           "                  [--clear-reference-orbits] [--allow-adaptive-restart]\n"
            "                  [--commit-cap-bytes N]\n"
            "                  [--no-gpu]\n"
            "                  [--quiet]\n"
@@ -81,7 +81,7 @@ PrintUsage()
            "                    Saved locations supply dimensions unless overridden;\n"
            "                    client defaults come from the server's startup dimensions\n"
            "                    Console-only output defaults to 80x40 if neither is set\n"
-           "  --builtin-view N  Non-negative preset index; built-in presets are 0-34\n"
+           "  --builtin-view N  Non-negative preset index; built-in presets are 0-35\n"
            "                    Other indices select the standard view (preset 0)\n"
            "  --locations FILE  Read a saved-location file containing view records\n"
            "  --location-index N\n"
@@ -129,7 +129,9 @@ PrintUsage()
     }
     std::cout
         << FractalShark::RefOrbitBackendPolicy::Description()
-        << "  --clear-reference-orbits\n"
+        << "  --allow-adaptive-restart\n"
+           "                    Allow an ordinary rebuild if Adaptive fails (default is to fail)\n"
+           "  --clear-reference-orbits\n"
            "                    Clear all cached reference orbits before each render\n"
            "                    Combine with --perturbation-alg GPU to force GPU recalculation\n"
            "                    With --batch, force clearing before every image\n"
@@ -170,7 +172,7 @@ PrintUsage()
                  "  render options. Batch summaries include render and CLI image times.\n"
                  "  Algorithm names and palette depths use the same choices listed above.\n"
                  "  Algorithm names are case-sensitive. The boolean keys console, color, quiet,\n"
-                 "  and clear-reference-orbits accept exactly true or false.\n"
+                 "  allow-adaptive-restart and clear-reference-orbits accept true or false.\n"
                  "  Use perturbation-alg = GPU and clear-reference-orbits = true in batch sections.\n"
                  "  The command-line clearing flag overrides clear-reference-orbits = false.\n";
 }
@@ -469,6 +471,8 @@ ParseArgs(int argc, char *argv[], CliArgs &a, std::ostream &errorOut)
             if (!v)
                 return false;
             a.PerturbationAlg = v;
+        } else if (arg == "--allow-adaptive-restart") {
+            a.AllowAdaptiveRestart = true;
         } else if (arg == "--clear-reference-orbits") {
             a.ClearReferenceOrbits = true;
         } else if (arg == "--palette-map") {
@@ -621,9 +625,9 @@ ValidateServerArgs(const CliArgs &args, std::string &error)
     if (!args.FormulaMode.empty() || !args.FormulaFile.empty() || !args.RenderAlgorithm.empty() ||
         args.Source != ViewSource::None || !args.OutFile.empty() || args.Console || args.Color ||
         args.Iterations != 0 || args.Antialiasing != 0 || !args.PerturbationAlg.empty() ||
-        args.ClearReferenceOrbits || args.Storage || args.LAGrouping || args.LAStorage ||
-        args.LAAcceptance || !args.PaletteMapFile.empty() || args.PaletteDepth.has_value() ||
-        args.LocationIndex != SIZE_MAX) {
+        args.ClearReferenceOrbits || args.AllowAdaptiveRestart || args.Storage || args.LAGrouping ||
+        args.LAStorage || args.LAAcceptance || !args.PaletteMapFile.empty() ||
+        args.PaletteDepth.has_value() || args.LocationIndex != SIZE_MAX) {
         error = "server accepts only --endpoint, --width, --height, --commit-cap-bytes, --no-gpu, and "
                 "--quiet";
         return false;
@@ -646,9 +650,9 @@ ValidateShutdownArgs(const CliArgs &args, std::string &error)
         args.Source != ViewSource::None || !args.OutFile.empty() || args.Console || args.Color ||
         args.WidthSet || args.HeightSet || args.Iterations != 0 || args.Antialiasing != 0 ||
         args.CommitCapBytes != UINT64_MAX || !args.PerturbationAlg.empty() ||
-        args.ClearReferenceOrbits || args.Storage || args.LAGrouping || args.LAStorage ||
-        args.LAAcceptance || !args.PaletteMapFile.empty() || args.PaletteDepth.has_value() ||
-        args.LocationIndex != SIZE_MAX) {
+        args.ClearReferenceOrbits || args.AllowAdaptiveRestart || args.Storage || args.LAGrouping ||
+        args.LAStorage || args.LAAcceptance || !args.PaletteMapFile.empty() ||
+        args.PaletteDepth.has_value() || args.LocationIndex != SIZE_MAX) {
         error = "--shutdown cannot be combined with render arguments";
         return false;
     }

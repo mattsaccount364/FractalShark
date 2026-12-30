@@ -499,6 +499,7 @@ MovieConfig::Load(const std::filesystem::path &path)
                                       "antialiasing",
                                       "render-algorithm",
                                       "perturbation-alg",
+                                      "allow-adaptive-restart",
                                       "orbit-storage",
                                       "la-grouping",
                                       "la-storage",
@@ -750,7 +751,8 @@ MovieConfig::Load(const std::filesystem::path &path)
         output->second = MoviePathUtf8(config.VideoOutput);
     }
     config.Values.try_emplace("render-algorithm", "AutoSelect");
-    config.Values.try_emplace("perturbation-alg", "Auto");
+    config.Values.try_emplace("perturbation-alg", "AdaptiveReturnMap");
+    config.Values.try_emplace("allow-adaptive-restart", "false");
     config.Values.try_emplace("orbit-storage", "uncompressed");
     config.Values.try_emplace("la-grouping", "fine");
     config.Values.try_emplace("la-storage", "dense");

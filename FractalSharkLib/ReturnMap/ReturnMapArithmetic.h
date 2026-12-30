@@ -211,6 +211,15 @@ public:
             {offset, x->_mp_exp, y->_mp_exp, x->_mp_size, y->_mp_size, value.Bits(), radius, norm, {}});
     }
 
+    // Read only the compact metadata during the reverse sensitivity
+    // pass. A long history keeps the MPIR limbs in a separate mapping.
+    ReturnMapErrorBound
+    Upper(size_t index) const
+    {
+        const auto row = m_Rows.Get(index);
+        return ReturnMapErrorBound::Add(row.Magnitude, row.Radius);
+    }
+
     // The template scan fills these bounds before any reuse. A later,
     // larger map verifies every row again with the enlarged radii.
     void

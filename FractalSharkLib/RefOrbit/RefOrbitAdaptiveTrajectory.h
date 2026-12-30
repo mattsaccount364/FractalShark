@@ -1,10 +1,13 @@
 #pragma once
 
+#include "AbortMonitor.h"
+#include "Environment.h"
 #include "RefOrbit/RefOrbitAdaptivePolynomial.h"
 
+#include "RefOrbit/RefOrbitAdaptiveRounding.h"
+#include "RefOrbit/RefOrbitMT2.h"
+
 #include <algorithm>
-#include <atomic>
-#include <immintrin.h>
 
 namespace FractalShark {
 
@@ -29,7 +32,10 @@ public:
                           _mm_pause();
                       }
                       const auto *input = i == 0 ? source.Real() : source.Imag();
-                      mpf_mul(i == 0 ? squares.Real() : squares.Imag(), input, input);
+                      // Match the ordinary MT3 job's explicit operand copy.
+                      auto *square = i == 0 ? squares.Real() : squares.Imag();
+                      mpf_set(square, input);
+                      mpf_mul(square, square, square);
                       request.store(false, std::memory_order_release);
                   }
               },
@@ -92,11 +98,16 @@ public:
         : m_Cx(cx), m_Cy(cy), m_Limit(limit), m_Full(full), m_Cap(cap), m_Window(window),
           m_Decision(decision), m_Workers(workers), m_Stats(stats),
           m_Anchor(StorageBits() + GMP_NUMB_BITS), m_Staged(StorageBits() + GMP_NUMB_BITS),
-          m_CpuNext(StorageBits() + GMP_NUMB_BITS), m_CpuTemp(full + GMP_NUMB_BITS),
-          m_Error(ReturnMapStepNoise(full))
+          m_CpuNext(StorageBits() + GMP_NUMB_BITS), m_CpuTemp(full + GMP_NUMB_BITS)
     {
-        if (decision.Backend == RefOrbitBackend::AdaptiveCpuMT3 && !workers)
-            throw FractalSharkSeriousException("Adaptive MT3 needs two square workers");
+        if ((decision.Backend == RefOrbitBackend::AdaptiveCpuMT2 ||
+             decision.Backend == RefOrbitBackend::AdaptiveCpuMT3) &&
+            !workers)
+            throw FractalSharkSeriousException("Parallel Adaptive needs CPU product workers");
+        // A GPU quote is not evidence of a GPU start. Auto can begin
+        // below its crossover. Freeze the target before the first row,
+        // even if a later stage runs on a different engine.
+        m_Stats.GpuTarget = Route(full, false) != RefOrbitProductRoute::Cpu;
         m_Anchor.SetWorkingBits(full);
         mpf_set(m_Anchor.Real(), cx);
         mpf_set(m_Anchor.Imag(), cy);
@@ -112,9 +123,11 @@ public:
     bool
     Supported() const
     {
-        if (!InsideReturnMapDisk(ReturnMapMagnitude(m_Cx, m_Cy)))
+        // A seed outside the training domain may still be an ordinary
+        // escaping orbit. Only the renderer decides its stopping row.
+        if (!ReturnMapMagnitude(m_Cx, m_Cy).IsFinite())
             return false;
-        if (RefOrbitBackendPolicy::IsAdaptiveCpu(m_Decision.Backend))
+        if (!m_Stats.GpuTarget)
             return true;
         const auto &gpu = m_Decision.Gpu;
         return gpu && HpShark::IsSupportedLimbCount(gpu->StorageLimbs) && gpu->WorkingBits() >= m_Full &&
@@ -127,6 +140,7 @@ public:
         // Only the automatic policy may cross from one engine to another.
         switch (m_Decision.Backend) {
             case RefOrbitBackend::AdaptiveCpuST:
+            case RefOrbitBackend::AdaptiveCpuMT2:
             case RefOrbitBackend::AdaptiveCpuMT3:
                 return RefOrbitProductRoute::Cpu;
             case RefOrbitBackend::AdaptiveGpuDirect:
@@ -140,6 +154,18 @@ public:
         }
     }
 
+    const char *
+    EngineName(RefOrbitProductRoute route, uint32_t bits) const
+    {
+        if (route == RefOrbitProductRoute::Direct)
+            return "GPU Direct";
+        if (route == RefOrbitProductRoute::Transform)
+            return "GPU NTT";
+        if (m_Decision.Backend == RefOrbitBackend::AdaptiveCpuMT3)
+            return "CPU MT3";
+        return ParallelCpu(bits) ? "CPU MT2" : "CPU ST";
+    }
+
     void
     RetainForFits()
     {
@@ -147,26 +173,46 @@ public:
     }
 
     bool
-    ReadAnchor(uint64_t index, ScopedMpirComplex &point, ReturnMapErrorBound &radius) const
+    ReadAnchor(uint64_t index, ScopedMpirComplex &point, ReturnMapErrorBound &radius)
     {
         // m_Error is the uncertainty of Z_index until Accept propagates
         // it. Never substitute the narrow projection's clipping error.
         radius = m_Error;
-        if (m_Capture.Active())
-            return m_Capture.ReadAnchor(index, point, radius);
+        if (m_Capture.Active()) {
+            if (!m_Capture.ReadAnchor(index, point, radius))
+                return false;
+            // Wide sparse anchors also protect the transition to an
+            // interpolated jump. Save only inputs with every active digit.
+            // The transport drops an odd low 32-bit limb when aligning to
+            // MPIR, in which case this is a fitting anchor only.
+            if (m_Error.IsZero() && m_Stats.GpuTarget &&
+                m_Capture.Bits() == m_Decision.Gpu->WorkingBits() &&
+                m_Capture.Bits() % GMP_NUMB_BITS == 0)
+                SaveExact(index, point, false);
+            return true;
+        }
+        if (m_Error.IsZero() && !m_Stats.GpuTarget)
+            SaveExact(index, m_Anchor, false);
         // A near return on the CPU already has a wide state in memory.
         // Copy it before accepting the row, while its error is still current.
         point.Set(m_Anchor);
         return radius.IsFinite();
     }
 
-    // Only a candidate that needs several independent terms borrows the pool.
-    // MT3 holds its batch lock between squares, even after both products finish.
-    // CpuAdvance reacquires those workers on the next ordinary CPU step.
-    Platform::TaskWorkers *
-    BorrowInterpolationWorkers()
+    bool
+    ParallelHostStage(uint32_t bits) const
     {
-        ReleaseSquareWorkers();
+        return Route(bits, false) == RefOrbitProductRoute::Cpu &&
+               (ParallelCpu(bits) || m_Decision.Backend == RefOrbitBackend::AdaptiveCpuMT3);
+    }
+
+    // MT2 and MT3 hold their batch lock between products. Give the team
+    // to the fitter or interpolator after joining, even if fitting fails.
+    // The next ordinary CPU step reacquires its own product workers.
+    Platform::TaskWorkers *
+    BorrowMapWorkers()
+    {
+        ReleaseProductWorkers();
         return m_Decision.Backend == RefOrbitBackend::AdaptiveCpuST ? nullptr : m_Workers;
     }
 
@@ -174,7 +220,7 @@ public:
     Drain()
     {
         m_Capture.Wait(m_Stats);
-        ReleaseSquareWorkers();
+        ReleaseProductWorkers();
     }
 
     void
@@ -200,12 +246,30 @@ public:
         ++m_Stats.CheckpointRestores;
         if (!StartBatch(index, requested, false))
             return false;
+        // Recover an exact finite state only if both product components
+        // land in the same cell on the original full-width grid. Widening
+        // alone never licenses resetting an inherited error.
+        const bool onTarget =
+            m_Capture.Active() ? m_Stats.GpuTarget && m_Capture.Bits() == m_Decision.Gpu->WorkingBits()
+                               : !m_Stats.GpuTarget && requested == m_Full;
+        const bool exact =
+            onTarget &&
+            RefOrbitAdaptiveRounding::SameNextInput(
+                center, error, m_Cx, m_Cy, m_Full, m_Stats.GpuTarget ? &*m_Decision.Gpu : nullptr);
         if (m_Capture.Active()) {
             if (m_Capture.End() == index + 1 && index < m_Limit)
                 return false;
             Propagate(ReturnMapErrorBound::Add(ReturnMapMagnitude(center), m_Error));
         } else {
             CpuAdvance(requested);
+        }
+        if (exact) {
+            ++m_Stats.ExactReturns;
+            m_Error = {};
+            if (m_Capture.Active())
+                SaveExact(index, center, true);
+            else
+                SaveExact(index + 1, m_Anchor, false);
         }
         return true;
     }
@@ -220,6 +284,8 @@ public:
             ScopedMpirComplex &scratch)
     {
         if (m_CpuPending) {
+            if (requested < m_Full && m_Error.IsZero())
+                RememberBeforeSkip(index - 1);
             m_CpuPending = false;
             if (Route(requested, false) != RefOrbitProductRoute::Cpu)
                 return Resume(index - 1, m_Anchor, m_Error, requested);
@@ -250,8 +316,11 @@ public:
             if (prefix && requested < m_Capture.Bits() && !Covers(requested))
                 requested = prefix->GuardReduction(
                     requested, std::min(m_Full, m_Capture.Bits()), m_Limit - index + 1);
-            if (CanRestore() || !Covers(requested))
+            if (CanRestore() || !Covers(requested)) {
                 m_Capture.Checkpoint(m_Anchor);
+                if (m_Stats.GpuTarget && m_Error.IsZero() && requested < m_Full)
+                    SaveExact(index, m_Anchor, false);
+            }
         }
         return StartBatch(index, requested, false);
     }
@@ -295,6 +364,68 @@ public:
         return true;
     }
 
+    // Keep one restart-independent checkpoint. On the CPU it is an
+    // exact state. A GPU seed can instead have a proved exact successor:
+    // re-uploading the same dyadic and consuming one fused step then
+    // recreates the active input words, including across a bucket change.
+    // Never label a replay from the initial parameter as a local repair.
+    uint64_t
+    RecoveryIndex() const
+    {
+        return m_ExactIndex ? m_ExactIndex + uint64_t(m_ExactAfterStep) : 0;
+    }
+
+    void
+    RememberBeforeSkip(uint64_t index)
+    {
+        if (!m_Error.IsZero() || index <= 1)
+            return;
+        if (m_CpuPending && !m_Stats.GpuTarget) {
+            SaveExact(index, m_Anchor, false);
+        } else if (m_Capture.Active() && m_Stats.GpuTarget &&
+                   m_Capture.WindowBits() == m_Decision.Gpu->WorkingBits() &&
+                   index >= m_Capture.First() && index < m_Capture.End()) {
+            // The retained input equals the whole active window. Its
+            // projection may still have a nonzero clipping radius.
+            ReturnMapErrorBound x, y;
+            if (!m_Capture.Read(index, m_CpuTemp, x, y))
+                SaveExact(index, m_CpuTemp, false);
+        }
+    }
+
+    bool
+    RestoreExact(uint64_t index, ScopedMpirComplex &scratch, bool &cancelled)
+    {
+        const auto first = RecoveryIndex();
+        if (!first || first > index)
+            return false;
+        Stop();
+        m_Anchor.Set(*m_ExactAnchor);
+        m_Error = {};
+        if (!StartBatch(m_ExactIndex, m_Full, true))
+            return false;
+        // StartBatch normally charges the upload. Here equality of the
+        // active window was checked at save time, either on the saved row
+        // itself or after its first fused step.
+        m_Error = {};
+        ++m_Stats.CheckpointRestores;
+        m_Stats.Replayed += uint64_t(m_ExactAfterStep);
+        for (auto j = first; j < index; ++j) {
+            if ((j & (AbortMonitor::AbortCheckInterval - 1)) == 0 &&
+                AbortMonitor::GetStopCalculatingGlobal()) {
+                cancelled = true;
+                return false;
+            }
+            if (!Prepare(j, m_Full, nullptr, scratch))
+                return false;
+            // Every replayed row has already passed the projection gate.
+            // Do not append, repeat the stopping test or count it twice.
+            m_CpuPending = !m_Capture.Active();
+            ++m_Stats.Replayed;
+        }
+        return true;
+    }
+
     bool
     CanRestore() const
     {
@@ -325,7 +456,7 @@ public:
             if (!Read(j, h, x, y, radius))
                 return false;
             const auto z = ReturnMapErrorBound::Add(ReturnMapMagnitude(h), radius);
-            if (!InsideReturnMapDisk(z))
+            if (!z.IsFinite())
                 return false;
             Propagate(z);
         }
@@ -346,6 +477,8 @@ public:
             ++m_Stats.CpuSteps;
             if (m_Decision.Backend == RefOrbitBackend::AdaptiveCpuMT3)
                 ++m_Stats.Mt3Steps;
+            else if (ParallelCpu(m_LastBits))
+                ++m_Stats.Mt2Steps;
             // A CPU stage has no speculative batch. Wait for the caller's
             // next request before multiplying a potentially terminal Z.
             m_CpuPending = true;
@@ -353,6 +486,18 @@ public:
     }
 
 private:
+    void
+    SaveExact(uint64_t index, const ScopedMpirComplex &state, bool afterStep)
+    {
+        if (index <= 1 || index <= m_ExactIndex)
+            return;
+        if (!m_ExactAnchor)
+            m_ExactAnchor.emplace(StorageBits() + GMP_NUMB_BITS);
+        m_ExactAnchor->Set(state);
+        m_ExactIndex = index;
+        m_ExactAfterStep = afterStep;
+    }
+
     void
     RecordWidth(uint32_t bits, uint32_t window, RefOrbitProductRoute route)
     {
@@ -428,6 +573,7 @@ private:
         const bool covers = Covers(requested);
         m_AnchorError = m_Error;
         if (!covers) {
+            ReleaseProductWorkers();
             if (!m_Capture.Start(gpu,
                                  m_Cx,
                                  m_Cy,
@@ -438,9 +584,14 @@ private:
                 return false;
             // Transfer to a new grid can only add error, even when a
             // previous state is widened. Keep the incoming uncertainty.
-            if (!initial)
-                m_Error = ReturnMapErrorBound::Add(
-                    m_Error, ReturnMapStepNoise(std::min(m_Capture.Bits(), m_Full)));
+            if (!initial) {
+                // Uploading a tiny endpoint loses bits relative to its
+                // magnitude, not to unit scale. Charging a unit-scale
+                // floor here can erase an entire protected prefix.
+                const auto transfer = ReturnMapErrorBound::ScaleByPowerOfTwo(
+                    ReturnMapMagnitude(m_Anchor), 3 - int64_t(m_Capture.Bits()));
+                m_Error = ReturnMapErrorBound::Add(m_Error, transfer);
+            }
         }
         RecordWidth(m_Capture.Bits(), m_Capture.WindowBits(), m_Capture.Route());
         const auto count = std::min<uint64_t>(RefOrbitCaptureBatchSize, m_Limit - index + 1);
@@ -450,21 +601,48 @@ private:
         return true;
     }
 
+    // A matching finite step has zero *comparison* error. Charge the
+    // difference of two rounded recurrences only after a change of grid,
+    // approximation, or arithmetic. The radius-four noise estimate scales
+    // quadratically along the remaining (ordinary-only) escape tail.
     void
-    Propagate(ReturnMapErrorBound z)
+    AdvanceError(ReturnMapErrorBound z, uint32_t bits, bool target)
     {
+        if (target && m_Error.IsZero())
+            return;
         const auto transport = ReturnMapErrorBound::Multiply(
             ReturnMapErrorBound::Add(ReturnMapErrorBound::Twice(z), m_Error), m_Error);
-        m_Error =
-            ReturnMapErrorBound::Add(transport, ReturnMapStepNoise(std::min(m_Full, m_Capture.Bits())));
+        const auto scale = z.IsZero() ? 0 : std::max<int64_t>(0, z.BinaryExponent() - 1);
+        const auto noise = ReturnMapErrorBound::ScaleByPowerOfTwo(
+            ReturnMapStepNoise(std::min(bits, m_Full)), 2 * scale);
+        m_Error = ReturnMapErrorBound::Add(transport, noise);
     }
 
     void
-    ReleaseSquareWorkers()
+    Propagate(ReturnMapErrorBound z)
+    {
+        AdvanceError(
+            z, m_Capture.Bits(), m_Stats.GpuTarget && m_Capture.Bits() == m_Decision.Gpu->WorkingBits());
+    }
+
+    bool
+    ParallelCpu(uint32_t bits) const
+    {
+        return m_Decision.Backend == RefOrbitBackend::AdaptiveCpuMT2 ||
+               (m_Decision.Backend == RefOrbitBackend::AdaptiveReturnMap && m_Workers &&
+                bits >= RefOrbitBackendPolicy::AdaptiveParallelBits && m_ParallelCapable);
+    }
+
+    void
+    ReleaseProductWorkers()
     {
         if (m_Squares) {
             m_Squares->Finish();
             m_Squares.reset();
+        }
+        if (m_ProductWorker) {
+            m_ProductWorker->Finish();
+            m_ProductWorker.reset();
         }
     }
 
@@ -474,7 +652,8 @@ private:
     void
     CpuAdvance(uint32_t bits)
     {
-        const auto z = ReturnMapErrorBound::Add(ReturnMapMagnitude(m_Anchor), m_Error);
+        ++m_Stats.CpuUpdates;
+        const bool target = !m_Stats.GpuTarget && bits == m_Full;
         const auto x = m_Anchor.Real(), y = m_Anchor.Imag();
         m_CpuNext.SetWorkingBits(bits);
         m_CpuTemp.SetWorkingBits(bits);
@@ -487,22 +666,38 @@ private:
             mpf_add(m_CpuNext.Imag(), m_CpuNext.Imag(), m_Cy);
             m_Squares->Join();
             mpf_sub(m_CpuNext.Real(), m_CpuTemp.Real(), m_CpuTemp.Imag());
+            mpf_add(m_CpuNext.Real(), m_CpuNext.Real(), m_Cx);
         } else {
+            const bool parallel = ParallelCpu(bits);
+            if (parallel) {
+                if (!m_ProductWorker)
+                    m_ProductWorker.emplace(*m_Workers);
+                m_ProductWorker->Start(m_CpuNext.Imag(), x, y, m_Cy);
+            } else {
+                ReleaseProductWorkers();
+            }
             mpf_add(m_CpuTemp.Real(), x, y);
             mpf_sub(m_CpuTemp.Imag(), x, y);
             mpf_mul(m_CpuNext.Real(), m_CpuTemp.Real(), m_CpuTemp.Imag());
-            mpf_mul_2exp(m_CpuTemp.Real(), x, 1);
-            mpf_mul(m_CpuNext.Imag(), m_CpuTemp.Real(), y);
-            mpf_add(m_CpuNext.Imag(), m_CpuNext.Imag(), m_Cy);
+            mpf_add(m_CpuNext.Real(), m_CpuNext.Real(), m_Cx);
+            if (parallel) {
+                m_ProductWorker->Join();
+            } else {
+                mpf_mul_2exp(m_CpuTemp.Real(), x, 1);
+                mpf_mul(m_CpuNext.Imag(), m_CpuTemp.Real(), y);
+                mpf_add(m_CpuNext.Imag(), m_CpuNext.Imag(), m_Cy);
+            }
         }
-        mpf_add(m_CpuNext.Real(), m_CpuNext.Real(), m_Cx);
         m_Anchor.Swap(m_CpuNext);
         m_AnchorError = m_Error;
         m_CpuUndo = bits < m_Full;
-        m_Error = ReturnMapErrorBound::Add(
-            ReturnMapErrorBound::Multiply(
-                ReturnMapErrorBound::Add(ReturnMapErrorBound::Twice(z), m_Error), m_Error),
-            ReturnMapStepNoise(bits));
+        // The old input still occupies the opposite ping-pong buffer.
+        // A full-width target step with no inherited error is identical
+        // by construction and needs no second MPIR norm calculation.
+        if (!target || !m_Error.IsZero()) {
+            const auto z = ReturnMapErrorBound::Add(ReturnMapMagnitude(m_CpuNext), m_Error);
+            AdvanceError(z, bits, target);
+        }
         RecordWidth(bits, std::min(bits, m_Window), RefOrbitProductRoute::Cpu);
     }
 
@@ -511,16 +706,21 @@ private:
     uint32_t m_Full, m_Cap, m_Window;
     const RefOrbitDecision &m_Decision;
     Platform::TaskWorkers *m_Workers;
+    const bool m_ParallelCapable{Platform::LogicalProcessorCount() >= 2};
     RefOrbitReturnMapStats &m_Stats;
     RefOrbitAdaptiveCapture m_Capture;
     ScopedMpirComplex m_Anchor, m_Staged, m_CpuNext, m_CpuTemp;
     ReturnMapErrorBound m_Error, m_AnchorError;
+    std::optional<ScopedMpirComplex> m_ExactAnchor;
+    uint64_t m_ExactIndex{};
+    bool m_ExactAfterStep{};
     bool m_CpuUndo{};
     bool m_Widen{};
     bool m_CpuPending{};
     RefOrbitProductRoute m_LastRoute{};
     uint32_t m_LastBits{};
     // Join before any pair borrowed by a worker is destroyed.
+    std::optional<RefOrbitMT2Worker> m_ProductWorker;
     std::optional<RefOrbitAdaptiveSquares> m_Squares;
 };
 

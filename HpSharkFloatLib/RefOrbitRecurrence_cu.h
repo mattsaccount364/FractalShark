@@ -21,7 +21,8 @@ CaptureLeading(const HpSharkFloat<P> &value, uint32_t *tag, uint32_t *digits, ui
         digits[i] = value.Digits[storage - words + i];
     if (lane == 0) {
         const int exponent = value.Exponent + storage * 32;
-        *tag = 2u * uint32_t(exponent) + uint32_t(value.GetNegative());
+        *tag = value.Digits[storage - 1] == 0 ? CaptureWindow::ZeroTag
+                                              : 2u * uint32_t(exponent) + uint32_t(value.GetNegative());
     }
 }
 
@@ -29,12 +30,12 @@ template <class P>
 __device__ inline bool
 EndCapture(const HpSharkFloat<P> &value)
 {
-    // Leave escape/period testing to the host. Stop speculative work at
-    // zero, unsupported exponents or the boundary of the radius-four disk.
+    // Zero is an ordinary input for both products. Speculate through
+    // the escape tail until the host has a conclusive bailout row.
     constexpr int storage = P::GlobalNumUint32;
     const int exponent = value.Exponent + storage * 32;
-    return value.Digits[storage - 1] == 0 || exponent < CaptureWindow::MinimumExponent ||
-           exponent > CaptureWindow::MaximumExponent;
+    return value.Digits[storage - 1] != 0 &&
+           (exponent < CaptureWindow::MinimumExponent || exponent > CaptureWindow::LastInputExponent);
 }
 
 template <class P>

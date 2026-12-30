@@ -76,7 +76,12 @@ TEST(MenuPolicy_CatalogCoverage)
         if (!fixed.contains(entry.id))
             shortcuts.insert(entry.id);
     }
-    ASSERT_EQ(fixed.size(), size_t{228});
+    ASSERT_EQ(fixed.size(), size_t{232});
+    ASSERT_TRUE(fixed.contains(FractalCommand::View35));
+    ASSERT_TRUE(fixed.contains(FractalCommand::PerturbationMT2Periodicity));
+    ASSERT_TRUE(EffectOf(FractalCommand::PerturbationMT2Periodicity) == CommandEffect::Deferred);
+    ASSERT_TRUE(fixed.contains(FractalCommand::FailOnAdaptiveRestart));
+    ASSERT_TRUE(EffectOf(FractalCommand::FailOnAdaptiveRestart) == CommandEffect::Plain);
     for (const auto &entry : RefOrbitBackendPolicy::Catalog()) {
         if (RefOrbitBackendPolicy::IsAdaptive(entry.Value)) {
             ASSERT_TRUE(fixed.contains(entry.Command));
@@ -290,7 +295,13 @@ TEST(MenuState_OrbitAndNewtonChoices)
         return state.GetRadioSelection(FractalShark::RadioGroup::PerturbationMode);
     };
     ASSERT_EQ(nr(), static_cast<uint32_t>(IDM_NR_INNERLOOP_AUTO));
-    ASSERT_EQ(reference(), static_cast<uint32_t>(IDM_PERTURBATION_AUTO));
+    ASSERT_EQ(reference(), static_cast<uint32_t>(FractalCommand::PerturbationAdaptiveReturnMap));
+    const auto restart = static_cast<uint32_t>(FractalCommand::FailOnAdaptiveRestart);
+    const auto *toggle = FindMenuNode(menu, restart);
+    ASSERT_TRUE(toggle && toggle->checkKind == CheckKind::Toggle);
+    ASSERT_TRUE(state.IsChecked(restart));
+    fractal.SetFailOnAdaptiveRestart(false);
+    ASSERT_FALSE(state.IsChecked(restart));
     ASSERT_FALSE(state.IsEnabled(FractalShark::Rule::EnableIfGpuActive));
     for (const auto &choice : FeatureFinderChoices) {
         const auto command = IdmFromCommand(choice.Command);
@@ -344,24 +355,22 @@ TEST(MenuState_SharedRadioGroupsAndFileCommands)
     const MenuState state{fractal};
     std::set<RadioGroup> groups, selected;
     const auto visit = [&](const auto &self, std::span<const Node> items) -> void {
-        bool hasToggle = false;
-        bool hasRadio = false;
         for (const auto &node : items) {
             if (node.kind == Kind::Popup)
                 self(self, node.kids);
-            if (node.checkKind == CheckKind::Toggle)
-                hasToggle = true;
+            if (node.checkKind == CheckKind::Toggle) {
+                // A mixed popup groups only its radio choices. Independent
+                // toggles retain their own check state on both platforms.
+                ASSERT_TRUE(node.radioGroup == RadioGroup::None && node.id);
+                ASSERT_EQ(IsMenuItemChecked(node, state), state.IsChecked(node.id));
+            }
             if (node.checkKind != CheckKind::Radio)
                 continue;
-            hasRadio = true;
             ASSERT_TRUE(node.radioGroup != RadioGroup::None && node.id);
             groups.insert(node.radioGroup);
             if (IsMenuItemChecked(node, state))
                 ASSERT_TRUE(selected.insert(node.radioGroup).second);
         }
-        // Native radio menus own their check gutter. A toggle must still
-        // have a native check, so keep it in a separate menu.
-        ASSERT_FALSE(hasToggle && hasRadio);
     };
     visit(visit, menu);
     ASSERT_EQ(groups.size(), size_t{15});
@@ -517,13 +526,14 @@ TEST(MenuState_WindowSizeCommandsAreActions)
     const FractalShark::Node *windowed = FindMenuNode(nodes, IDM_WINDOWED);
     const FractalShark::Node *windowedSquare = FindMenuNode(nodes, IDM_WINDOWED_SQ);
 
+    ASSERT_TRUE(FindMenuNode(nodes, IDM_VIEW35) != nullptr);
     ASSERT_TRUE(windowed != nullptr);
     ASSERT_TRUE(windowedSquare != nullptr);
     ASSERT_TRUE(windowed->checkKind == FractalShark::CheckKind::None);
     ASSERT_TRUE(windowedSquare->checkKind == FractalShark::CheckKind::None);
 }
 
-TEST(ViewPresets_LoadViews33And34)
+TEST(ViewPresets_LoadViews33To35)
 {
     MPIRPrecision restorePrecision{HighPrecision::defaultPrecisionInBits()};
 
@@ -538,6 +548,11 @@ TEST(ViewPresets_LoadViews33And34)
     ASSERT_TRUE(view33.minY < view33.maxY);
     ASSERT_TRUE(view34.minX < view34.maxX);
     ASSERT_TRUE(view34.minY < view34.maxY);
+    const ViewPresetResult view35 = GetViewPreset(35, 1, 0, 0);
+    ASSERT_EQ(view35.numIterations, 69'120'000ull);
+    ASSERT_EQ(view35.gpuAntialiasing, 4u);
+    ASSERT_TRUE(view35.minX < view35.maxX);
+    ASSERT_TRUE(view35.minY < view35.maxY);
 }
 
 } // namespace FractalShark::Tests

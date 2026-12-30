@@ -22,12 +22,15 @@ target_sources(FractalSharkLib PRIVATE
     FeatureFinder/RefOrbitEndpointEvaluator.h
 
     RefOrbit/RefOrbitAdaptiveCapture.h
+    RefOrbit/RefOrbitAdaptiveFit.cpp
     RefOrbit/RefOrbitAdaptiveGenerator.cpp
     RefOrbit/RefOrbitAdaptiveGenerator.h
     RefOrbit/RefOrbitAdaptiveInterpolation.cpp
     RefOrbit/RefOrbitAdaptiveInterpolation.h
     RefOrbit/RefOrbitAdaptivePolynomial.h
+    RefOrbit/RefOrbitAdaptiveRounding.h
     RefOrbit/RefOrbitAdaptiveTrajectory.h
+    RefOrbit/RefOrbitMT2.h
     RefOrbit/RefOrbitBackendPolicy.cpp
     RefOrbit/RefOrbitBackendPolicy.h
     RefOrbit/RefOrbitBlockCursor.h
@@ -140,6 +143,7 @@ target_link_libraries(FractalSharkLib PUBLIC OpenGL::GL OpenGL::GLU)
 # Outward error bounds require binary64 operation ordering without fast-math rewrites.
 set(return_map_sources
     RefOrbit/RefOrbitPrecision.cpp
+    RefOrbit/RefOrbitAdaptiveFit.cpp
     RefOrbit/RefOrbitAdaptiveGenerator.cpp
     RefOrbit/RefOrbitAdaptiveInterpolation.cpp
     ReturnMap/ReturnMapErrorBound.cpp

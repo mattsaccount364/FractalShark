@@ -136,10 +136,10 @@ theorem Upload.reader (d : Upload p) (m : OrbitStorage.Mode)
 theorem Upload.edge (d : Upload p) (m : OrbitStorage.Mode) (j : Fin r.stop.entered) :
     let u := d.word m j.val
     let e := d.charge m j.val
-    norm1 (d.word m (j.val+1)-(u^2+r.serial.anchor)) ≤
+    norm1 (d.word m (j.val+1)-(u^2+r.reference.anchor)) ≤
       d.charge m (j.val+1)+r.numeric.errors.bound j+(2*norm1 u+e)*e := by
   have h := (d.numeric m).errors.valid j
-  change norm1 (d.word m (j.val+1)-(d.word m j.val^2+r.serial.anchor)) ≤ _ + 0 at h
+  change norm1 (d.word m (j.val+1)-(d.word m j.val^2+r.reference.anchor)) ≤ _ + 0 at h
   rw [add_zero] at h
   exact h
 
@@ -170,7 +170,7 @@ theorem exact_plane (p : Packet r b) (renderer : Lossless.Renderer b i)
 equality can hold even at an unresolved numerical escape comparison.
 Only the arithmetic correctness proof requires margins. -/
 theorem certified_plane (p : Packet r b) {fast : ℕ → ℂ} {rx ry : ℕ → ℝ}
-    (h : Strict r.driver r.serial.state fast rx ry)
+    (h : Strict r.driver r.reference.state fast rx ry)
     (used : r.stop = r.driver.strict fast)
     (pack : HybridReturnMap.WordPair → Sample b)
     (physical : ∀ j ≤ r.stop.entered,
@@ -179,8 +179,8 @@ theorem certified_plane (p : Packet r b) {fast : ℕ → ℂ} {rx ry : ℕ → �
     {m : OrbitStorage.Mode} (rows : Lossless.Storage b i)
     (width : Lossless.Counter i) (exact : m ≠ .lossyRC) :
     OrbitStorage.draw p.plan renderer cfg rows m = Lossless.raw renderer cfg
-      ((Indices (r.driver.strict r.serial.state)).map
-        fun j => pack (HybridReturnMap.keys r.driver.format r.serial.state j)) := by
+      ((Indices (r.driver.strict r.reference.state)).map
+        fun j => pack (HybridReturnMap.keys r.driver.format r.reference.state j)) := by
   rw [exact_plane p renderer cfg rows width exact,← h.packed pack,← used]
   exact congrArg _ (List.map_congr_left fun j hj => physical j (member.mp hj))
 

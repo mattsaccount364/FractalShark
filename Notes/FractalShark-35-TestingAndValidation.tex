@@ -38,14 +38,28 @@ useful investigation starts at the first observable discrepancy and
 checks the inputs to that stage.
 
 \paragraph{Testing a hybrid reference.}
-The return-map tests compare projections, storage, stopping,
-restoration and restart in \code{TestAdaptive\allowbreak ReturnMap.cpp}
-independently of the image checks. A direct ST traversal provides
-the finite comparison values for individual component checks.
-The CPU cases exercise factored and parallel square products.
-The GPU cases distinguish an accepted jump from ordinary capture,
-and an ordinary replacement from the discarded attempt. The long comparisons are
-opt-in extensions to Release tests run with \code{-{}-use-gpu}.
+The cases in \code{TestRefOrbitAdaptive.cpp} check the actual
+projections, storage, stopping, checkpoint recovery and restart
+separately from the rendered image. View~35 at 4,928 bits distinguishes
+the starting engines even though the earlier HDR binary32 pairs
+agree. \code{AdaptiveReturnMap\_\allowbreak Period452276Cpu} and
+\code{AdaptiveReturnMap\_\allowbreak Period452276Gpu} compare both
+components throughout the orbit with their respective ordinary
+references. They align the HDR exponents, check the terminal return
+and period, require actual skipped work and exclude full restart
+and silent replay on this input. The CPU cases also cover a stop
+within a protected prefix. Agreement to within a spacing of a
+rounded control is a regression check. The strict bound against the
+finite unprojected state has separate arithmetic premises.
+
+\code{AdaptiveReturnMap\_\allowbreak DevicePolynomial} checks the
+CUDA coefficient calculations independently against a high-precision
+host calculation. The distinction matters because correctly rounded
+interiors alone give little information about subsequent endpoint
+error (\cref{subsec:proof-device-fit,subsec:proof-return-replay}).
+
+Longer comparisons are opt-in extensions to Release tests run with
+\code{-{}-use-gpu}.
 Setting \code{FS\_RETURN\_MAP\_LONG=1} extends the View~30 MPIR
 comparison to the full reference. For View~32,
 \code{FS\_RETURN\_MAP\_VIEW32\_WIDE=1} compares the fixed prefix
@@ -55,7 +69,7 @@ HDR binary64 references with Adaptive and ordinary GPU generation.
 It checks the period, counts, longest repeated run, presence of
 actual jumps, and every projected pair. It reports unequal pairs
 and permits adjacent values after aligning HDR exponents. The
-ordinary GPU comparison alone cannot establish the ST error bound
+ordinary GPU comparison alone cannot establish the unprojected bound
 of \cref{subsec:proof-adaptive-accuracy}.
 
 The Release test

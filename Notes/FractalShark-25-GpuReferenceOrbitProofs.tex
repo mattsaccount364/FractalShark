@@ -818,6 +818,80 @@ attaches the error of the published sample to the same consumer
 interface in either case. A discarded prefix on a GPU restart
 supplies no bounds to the replacement run.
 
+\subsection{A bounded signed convolution for polynomial fitting}
+\label{subsec:proof-device-fit}
+
+The fitting kernel in \cref{subsec:hybrid-device-fit} computes a
+sequence of approximate coefficients. A small error in each
+coefficient is acceptable if the absolute bound charged by the host
+covers it. The Lean modules \code{AdaptiveDeviceColumns} and
+\code{AdaptiveDeviceFit} derive that bound from finite digit lists.
+The link to the variable-order fit is in
+\cref{subsec:proof-adaptive-segments}.
+
+\paragraph{From digits to columns.}
+In radix \(B=2^{24}\) a digit list \(x\) with offset \(l_x\)
+denotes \(\sum_i x_i B^{l_x+i}\). For the product with \(y\)
+the digit pair \((i,j)\) contributes to column
+\(l_x+l_y+i+j\). Theorems \code{overlap\_iff} and
+\code{column\_value} identify the contributing range and regroup
+the finite sum. \code{Pair.exact} combines the signed real products
+for both complex components. \code{device\_convolution} checks
+the four coefficient expressions against \eqref{eq:hybrid-fit},
+including the factor two on distinct cross terms.
+
+A digit has magnitude at most \(3B\). Any scalar column uses
+at most ten signed products per input position and no more
+than 240 positions. Thus
+\[
+  10\cdot240\,(3B)^2 < 2^{63}.
+\]
+\code{column\_limit} and \code{Products.safe} bound the integer
+sums even before cancellation. The argument also bounds a partial
+sum under the same limit on its contributing pairs.
+
+\paragraph{Folding without a serial carry chain.}
+Measure column indices relative to the least output unit. Let
+\(c_i=l_i+B m_i+B^2 h_i\), with \(0\le l_i,m_i<B\) and signed
+\(h_i\), using Euclidean division. Output position \(i\)
+receives \(l_i+m_{i-1}+h_{i-2}\), centered modulo \(B\) at the
+top. The first two contributing columns have indices \(-2,-1\).
+\code{fold\_bound} restores the digit bound for the next row.
+\code{fold\_identity} and \code{encoded} express the retained
+integer modulo the high boundary. \code{Products.decompose}
+separates arbitrary discarded low columns and an integer multiple
+of that boundary. \code{tail\_small} bounds the low part. The
+host's grid choice (\code{grid\_fits}) puts the exact result within
+one quarter of the high boundary. With \code{represented\_small}
+the ambiguity in the high multiple disappears.
+\code{Window.error} and \code{Products.round} give an absolute
+error of at most three least units per real component.
+
+For output unit \(b_i\), the sum of the two component errors
+is therefore at most \(6b_i\), covered by \(8b_i\).
+\code{Columns.fold} and \code{Folded.next} give the next magnitude
+bound. Clipping a base component by at most \(b_H\) changes
+\(2H a_i\) by at most \(4 b_H |a_i|\) in complex norm. Theorems
+\code{Update.error} and \code{device\_coefficient} give the
+combined local bound. \code{FitRow.residual} carries it into the
+weighted remainder. The argument assumes the packed base actually
+satisfies the clipping bound, the host uses enclosing magnitudes
+and the returned digits are unpacked at the declared scale.
+
+\paragraph{Tile and buffer ownership.}
+For digit \(i\), \code{tile} identifies warp tile \(\lfloor i/30\rfloor\)
+and lane \(2+(i\bmod30)\), including the two lower sources.
+\code{writer} proves uniqueness and coverage for the widest
+active grid of that power. \code{bank}, \code{address\_bounds}
+and \code{address\_unique} separate the five slots in each of
+two alternating banks. \code{capacity} and \code{tiling} bound
+a block by 1,024 threads and 19,200 bytes of dynamic shared
+storage. \code{view35\_batches} checks the two eligible batches
+and the small host fit in \cref{subsec:return-map-example}.
+These facts concern indices and sizes. Correct launch dimensions,
+signed machine operations, warp participation, barrier ordering,
+successful transfers and resource availability remain assumptions.
+Neither launch latency nor throughput is a consequence of the proof.
 \subsection{Stopping and resuming the rounded computation}
 \label{subsec:proof-rounded-resume}
 

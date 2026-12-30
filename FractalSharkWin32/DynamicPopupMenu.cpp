@@ -237,8 +237,19 @@ DynamicPopupMenu::InsertItemAtEnd(HMENU menu, const Node &n, const IMenuState &s
     // Themed Windows menus can share the check gutter with hbmpItem. Render
     // the circle in the menu font so it follows DPI, contrast, disabled and
     // hover colors. Keep MFT_RADIOCHECK and MFS_CHECKED for accessibility.
-    if (n.checkKind == CheckKind::Radio)
+    if (n.checkKind == CheckKind::Radio) {
         text.insert(0, checked ? L"\u25cf\u2002" : L"\u25cb\u2002");
+    } else if (n.checkKind == CheckKind::Toggle) {
+        // MNS_NOCHECK applies to an entire popup. In a mixed menu the
+        // independent toggle needs a visible check of its own as well.
+        MENUINFO info{};
+        info.cbSize = sizeof(info);
+        info.fMask = MIM_STYLE;
+        if (!::GetMenuInfo(menu, &info))
+            return false;
+        if (info.dwStyle & MNS_NOCHECK)
+            text.insert(0, checked ? L"\u2611\u2002" : L"\u2610\u2002");
+    }
     mii.dwTypeData = text.data();
     mii.cch = static_cast<UINT>(text.size());
 
@@ -333,7 +344,7 @@ bool
 DynamicPopupMenu::BuildMenuTree(HMENU parent, std::span<const Node> nodes, const IMenuState &state)
 {
     // Suppress a second system dot on themes that allocate two gutters.
-    // Scope this style to the immediate menu, leaving toggle checks alone.
+    // Only mixed menus also require an explicit toggle marker.
     for (const Node &node : nodes) {
         if (node.checkKind == CheckKind::Radio) {
             MENUINFO info{};

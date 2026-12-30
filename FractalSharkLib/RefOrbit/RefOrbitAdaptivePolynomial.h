@@ -1,6 +1,7 @@
 #pragma once
 
 #include "RefOrbit/RefOrbitAdaptiveCapture.h"
+#include "RefOrbitPolynomialFit.h"
 #include "ScopedMpir.h"
 
 #include <optional>
@@ -13,8 +14,26 @@ struct RefOrbitFitPlan {
     static constexpr size_t MaxTerms = 4;
     size_t Length{};
     size_t Terms{};
+    int64_t NonlinearExponent{};
+    // A protected prefix evaluates the first Shift steps on the
+    // ordinary grid. The polynomial then uses t = X_shift - H_shift
+    // directly, instead of t = X_0 squared.
+    size_t Shift{};
+    ReturnMapErrorBound ShiftDomain;
+    ReturnMapErrorBound PrefixGain; // Before the return contracts the gain.
+    // An under-resolved polynomial keeps the original argument so its
+    // degree-eight retry can reconstruct the same level from the base.
+    bool Speculative{};
     bool FullWidth{};
     std::array<uint32_t, MaxTerms> Bits{};
+    ReturnMapErrorBound Domain;
+};
+
+// A long fit may contain the end of an earlier, shorter return.
+// End is its one-based index. The radius is a proposal for the shorter
+// map's *unsquared* argument. An empty proposal requests no sharing.
+struct RefOrbitSharedPrefix {
+    size_t End{};
     ReturnMapErrorBound Domain;
 };
 
@@ -26,6 +45,14 @@ struct RefOrbitFitPlan {
 class RefOrbitPrecisionHints {
 public:
     explicit RefOrbitPrecisionHints(uint32_t full) : m_Full(full) {}
+
+    // Reserve bits budgeted for later cancellation. This changes only
+    // proposals. Admission still uses outward bounds and actual words.
+    void
+    Reserve(uint32_t bits)
+    {
+        m_Reserve = bits;
+    }
 
     ReturnMapErrorBound
     Gain() const
@@ -80,6 +107,46 @@ public:
         // can wait for the next batch. A contraction may need c at full
         // width *on this very step*, even if much of Z is insignificant.
         return !gain.IsFinite() || m_Full - gain.BinaryExponent() > active + Allowance(index);
+    }
+
+    // For a long, repeatedly usable fit with parallel workers, one
+    // additional power can cover later, shallower returns. Recompute
+    // every width for that larger disk. A broader proposal still needs
+    // the full interior and endpoint checks.
+    void
+    WidenForReuse(RefOrbitFitPlan &plan) const
+    {
+        if (plan.Terms < 2 || plan.Terms == RefOrbitFitPlan::MaxTerms || plan.Speculative)
+            return;
+        const auto leading = plan.Bits.front();
+        const auto next = plan.Terms + 1;
+        const auto domain = DomainExponent(plan.NonlinearExponent, leading, next);
+        if (domain <= plan.Domain.BinaryExponent())
+            return;
+        plan.Terms = next;
+        plan.Domain = ReturnMapErrorBound::PowerOfTwo(domain);
+        SetWidths(plan, leading);
+    }
+
+    // A protected fit covers [k,p). The largest still-eligible earlier
+    // return q can later use [k,q) with a different starting displacement.
+    // Estimate its disk using the same suppression per retained power as
+    // Plan. No future parameter, period or engine-specific data are needed.
+    RefOrbitSharedPrefix
+    SharedPrefix(const RefOrbitFitPlan &plan) const
+    {
+        if (plan.Shift < 2 || plan.Terms < 2 || plan.Speculative)
+            return {};
+        for (auto n = std::bit_width(plan.Length); n > 0; --n) {
+            const auto &prefix = m_Prefixes[n - 1];
+            if (prefix.Tried || prefix.Length <= plan.Shift || prefix.Length >= plan.Length)
+                continue;
+            if (prefix.Length - plan.Shift < MinimumReturnMapBlock)
+                break;
+            const auto exponent = DomainExponent(prefix.LogL, plan.Bits.front(), plan.Terms);
+            return {prefix.Length, ReturnMapErrorBound::PowerOfTwo(exponent)};
+        }
+        return {};
     }
 
     // An origin return at i need not follow the prefix for all i steps.
@@ -147,36 +214,52 @@ private:
         bool Tried{};
     };
 
+    static int64_t
+    DomainExponent(int64_t logL, uint32_t leading, size_t terms)
+    {
+        const auto savings = static_cast<int64_t>((leading + terms - 1) / terms);
+        return -(logL + savings + 1) / 2;
+    }
+
     RefOrbitFitPlan
     Plan(size_t length, int64_t logL, int64_t exponent, uint32_t leading) const
     {
         const auto contraction = -(logL + 2 * (exponent + 1));
         RefOrbitFitPlan plan;
         plan.Length = length;
+        plan.PrefixGain = m_Gain;
+        plan.NonlinearExponent = logL;
         const auto terms = static_cast<size_t>((leading + contraction - 1) / contraction);
         // If even degree eight may not cover the entire future trajectory,
         // use the cheaper quartic for now. An actual failed tail probe
         // may later justify the full octic reconstruction.
-        plan.Terms = terms > RefOrbitFitPlan::MaxTerms ? 2 : std::max<size_t>(1, terms);
-        const auto savings = static_cast<int64_t>((leading + plan.Terms - 1) / plan.Terms);
+        plan.Speculative = terms > RefOrbitFitPlan::MaxTerms;
+        plan.Terms = plan.Speculative ? 2 : std::max<size_t>(1, terms);
         // Spread the precision across the fitted domain. Later powers
         // are suppressed by approximately (L |u|²)^(k-1). Keep a small
         // neighborhood of the measured return even for a speculative fit.
-        const auto domain = std::max(exponent + 2, -(logL + savings + 1) / 2);
+        const auto domain = std::max(exponent + 2, DomainExponent(logL, leading, plan.Terms));
         plan.Domain = ReturnMapErrorBound::PowerOfTwo(domain);
-        const auto drop = std::max<int64_t>(0, -logL - 2 * domain);
-        for (size_t k = 0; k < plan.Terms; ++k)
-            plan.Bits[k] = Budget(int64_t(leading) - static_cast<int64_t>(k) * drop);
+        SetWidths(plan, leading);
         return plan;
     }
 
-    static int64_t
-    Allowance(uint64_t index)
+    void
+    SetWidths(RefOrbitFitPlan &plan, uint32_t leading) const
+    {
+        const auto drop =
+            std::max<int64_t>(0, -plan.NonlinearExponent - 2 * plan.Domain.BinaryExponent());
+        for (size_t k = 0; k < plan.Terms; ++k)
+            plan.Bits[k] = Budget(int64_t(leading) - static_cast<int64_t>(k) * drop);
+    }
+
+    int64_t
+    Allowance(uint64_t index) const
     {
         // 2 ceil(log2(n+1)) makes the proposed extra per-step noise
         // decrease at least as fast as 1/(n+1)^2. Actual propagated
         // errors below are still checked independently on every use.
-        return 2 * std::bit_width(index);
+        return m_Reserve + 2 * std::bit_width(index);
     }
     uint32_t
     Budget(int64_t proposed) const
@@ -191,6 +274,7 @@ private:
     // orbit with a near return at almost every sample.
     std::array<Prefix, std::numeric_limits<size_t>::digits> m_Prefixes{};
     int64_t m_Full;
+    uint32_t m_Reserve{};
     bool m_Usable{true};
     ReturnMapErrorBound m_Gain = ReturnMapErrorBound::PowerOfTwo(0);
     ReturnMapErrorBound m_Slope = ReturnMapErrorBound::PowerOfTwo(0);
@@ -277,7 +361,8 @@ private:
 class RefOrbitReturnPolynomial {
 public:
     RefOrbitReturnPolynomial(const RefOrbitFitPlan &plan, ReturnMapErrorBound noise)
-        : m_Plan(plan), m_Noise(noise), m_Floor(noise), m_U(ReturnMapErrorBound::Square(plan.Domain)),
+        : m_Plan(plan), m_Noise(noise), m_Floor(plan.Shift ? ReturnMapErrorBound{} : noise),
+          m_U(plan.Shift ? plan.ShiftDomain : ReturnMapErrorBound::Square(plan.Domain)),
           m_Coefficients{ScopedMpirComplex(Width(0)),
                          ScopedMpirComplex(Width(1)),
                          ScopedMpirComplex(Width(2)),
@@ -285,8 +370,11 @@ public:
           m_Math(Width(0)), m_TwoH(Width(0)), m_Product(Width(0)), m_Accumulator(Width(0)),
           m_Sum(Width(0)), m_Square(Width(0))
     {
+        // The full-width recovery pass must retain every requested term.
+        // Otherwise zero slots are activated lazily as their scale grows.
+        m_Active = plan.FullWidth ? plan.Terms : 1;
         mpf_set_ui(m_Coefficients.front().Real(), 1);
-        m_Powers.front() = ReturnMapErrorBound::PowerOfTwo(0);
+        m_Powers.front() = m_Norms.front() = ReturnMapErrorBound::PowerOfTwo(0);
         for (size_t i = 1; i < m_Plan.Terms; ++i)
             m_Powers[i] = ReturnMapErrorBound::Multiply(m_Powers[i - 1], m_U);
     }
@@ -297,14 +385,30 @@ public:
         return m_Plan;
     }
 
+    size_t
+    ActiveTerms() const
+    {
+        return m_Active;
+    }
+
     // Compute the radius used when reusing the two recorded words.
     // Every coefficient here multiplies at least one power of t.
     ReturnMapErrorBound
     Variation()
     {
-        m_Slope = {};
-        for (size_t i = 0; i < m_Plan.Terms; ++i) {
+        for (size_t i = 0; i < m_Active; ++i)
             m_Norms[i] = ReturnMapMagnitude(m_Coefficients[i]);
+        return BoundedVariation();
+    }
+
+    // For device fits m_Norms is an upper envelope propagated without
+    // reading back individual coefficients. Either path must pass the
+    // same interior and endpoint gates.
+    ReturnMapErrorBound
+    BoundedVariation()
+    {
+        m_Slope = {};
+        for (size_t i = 0; i < m_Active; ++i) {
             m_Scaled[i] = ReturnMapErrorBound::Multiply(m_Norms[i], m_Powers[i]);
             m_Slope = ReturnMapErrorBound::Add(m_Slope, m_Scaled[i]);
         }
@@ -320,20 +424,10 @@ public:
         const auto z = ReturnMapErrorBound::Add(ReturnMapMagnitude(h), epsilon);
         const auto doubling = ReturnMapArithmetic::Double(m_TwoH, h);
         ReturnMapErrorBound rounding;
-        ReturnMapErrorBound omitted;
-        for (size_t i = 0; i < m_Plan.Terms; ++i)
-            for (size_t j = m_Plan.Terms - i - 1; j < m_Plan.Terms; ++j)
-                omitted = ReturnMapErrorBound::Add(
-                    omitted, ReturnMapErrorBound::Multiply(m_Scaled[i], m_Scaled[j]));
-
-        if (!z.IsZero())
-            m_LocalNonlinear = ReturnMapErrorBound::Add(
-                m_LocalNonlinear,
-                ReturnMapErrorBound::ScaleByPowerOfTwo(m_Norms.front(), -1 - z.BinaryExponent()));
-
+        const auto omitted = PrepareUpdate(z);
         // Descending order leaves the lower powers intact during
         // convolution. Equal cross products are doubled only once.
-        for (size_t power = m_Plan.Terms; power > 0; --power) {
+        for (size_t power = m_Active; power > 0; --power) {
             const size_t i = power - 1;
             if (!i && linearStep) {
                 rounding = ReturnMapErrorBound::Add(
@@ -365,6 +459,52 @@ public:
             m_Coefficients[i].Set(m_Accumulator);
         }
 
+        return ChargeUpdate(z, epsilon, omitted, rounding);
+    }
+
+    int
+    DeviceStride() const
+    {
+        return static_cast<int>(Width(0) / HpShark::RefOrbitFitDigit::Bits);
+    }
+    bool PlanDeviceRow(const ScopedMpirComplex &h,
+                       ReturnMapErrorBound epsilon,
+                       HpShark::RefOrbitFitRow &row,
+                       HpShark::RefOrbitFitDigit *base);
+    void SetDeviceCoefficients(const HpShark::RefOrbitFitRow &last,
+                               const HpShark::RefOrbitFitDigit *digits,
+                               int stride);
+
+private:
+    ReturnMapErrorBound
+    PrepareUpdate(ReturnMapErrorBound z)
+    {
+        ReturnMapErrorBound omitted;
+        if (!z.IsZero())
+            m_LocalNonlinear = ReturnMapErrorBound::Add(
+                m_LocalNonlinear,
+                ReturnMapErrorBound::ScaleByPowerOfTwo(m_Norms.front(), -1 - z.BinaryExponent()));
+
+        // The degree only grows within a piece. Its inactive coefficients,
+        // norms and weights are still zero. The omitted part of P^2 must
+        // use the *active* cutoff, even when we plan to use more powers
+        // later. Those older errors remain in the propagated remainder.
+        while (m_Active < m_Plan.Terms && ProposedBits(m_Active) > 0)
+            ++m_Active;
+        for (size_t i = 0; i < m_Active; ++i)
+            for (size_t j = m_Active - i - 1; j < m_Active; ++j)
+                omitted = ReturnMapErrorBound::Add(
+                    omitted, ReturnMapErrorBound::Multiply(m_Scaled[i], m_Scaled[j]));
+
+        return omitted;
+    }
+
+    bool
+    ChargeUpdate(ReturnMapErrorBound z,
+                 ReturnMapErrorBound epsilon,
+                 ReturnMapErrorBound omitted,
+                 ReturnMapErrorBound rounding)
+    {
         // (2S+D)D - (2H+P)P = (2S+D+P)(D-P) + 2(S-H)P.
         // Separate terms independent of t from those divisible by |t|.
         const auto propagation = ReturnMapErrorBound::Add(
@@ -384,6 +524,7 @@ public:
         return m_Remainder.IsFinite() && m_Floor.IsFinite();
     }
 
+public:
     // Evaluate only the new endpoint. All prior interiors have a separate
     // projection guarantee. The input's uncertainty flows through u² once.
     bool
@@ -396,27 +537,37 @@ public:
     {
         const auto r = ReturnMapMagnitude(center);
         const auto input = ReturnMapErrorBound::Add(r, error);
-        if (!ReturnMapErrorBound::Less(input, m_Plan.Domain))
+        if (!ReturnMapErrorBound::Less(input, m_Plan.Shift ? m_U : m_Plan.Domain))
             return false;
-        const auto squareError = m_Math.Multiply(m_Square, center, center);
-        const auto tError = ReturnMapErrorBound::Add(
-            squareError,
-            ReturnMapErrorBound::Multiply(ReturnMapErrorBound::Add(ReturnMapErrorBound::Twice(r), error),
-                                          error));
-        const auto tSize = ReturnMapErrorBound::Square(input);
-        m_Accumulator.Set(m_Coefficients[m_Plan.Terms - 1]);
+        auto tError = error;
+        auto tSize = input;
+        if (!m_Plan.Shift) {
+            const auto squareError = m_Math.Multiply(m_Square, center, center);
+            tError = ReturnMapErrorBound::Add(
+                squareError,
+                ReturnMapErrorBound::Multiply(
+                    ReturnMapErrorBound::Add(ReturnMapErrorBound::Twice(r), error), error));
+            tSize = ReturnMapErrorBound::Square(input);
+        }
+        const auto &argument = m_Plan.Shift ? center : m_Square;
+        m_Accumulator.Set(m_Coefficients[m_Active - 1]);
         m_Product.SetWorkingBits(Width(0));
         m_Sum.SetWorkingBits(Width(0));
         ReturnMapErrorBound evaluation;
-        for (size_t power = m_Plan.Terms; power > 0; --power) {
+        for (size_t power = m_Active; power > 0; --power) {
             const auto &constant = power == 1 ? base : m_Coefficients[power - 2];
-            const auto multiply = m_Math.Multiply(m_Product, m_Accumulator, m_Square);
-            const auto add = ReturnMapArithmetic::Add(m_Sum, m_Product, constant);
+            const auto multiply = m_Math.Multiply(m_Product, m_Accumulator, argument);
+            // The correction is small, H_p is not. A final sum in the
+            // leading coefficient's precision loses low bits of H_p
+            // which later returns may amplify by thousands of bits.
+            const auto add = ReturnMapArithmetic::Add(power == 1 ? out : m_Sum, m_Product, constant);
             evaluation = ReturnMapErrorBound::Add(
                 ReturnMapErrorBound::Add(
                     ReturnMapErrorBound::Multiply(evaluation, tSize),
                     ReturnMapErrorBound::Multiply(ReturnMapMagnitude(m_Accumulator), tError)),
                 ReturnMapErrorBound::Add(multiply, add));
+            if (power == 1)
+                break;
             m_Accumulator.Swap(m_Sum);
             // The accumulator initially had the narrowest coefficient's
             // precision. Its former buffer is now scratch for the next sum.
@@ -425,7 +576,6 @@ public:
         const auto residual =
             ReturnMapErrorBound::Add(ReturnMapErrorBound::Multiply(m_Remainder, tSize), m_Floor);
         radius = ReturnMapErrorBound::Add(baseError, ReturnMapErrorBound::Add(evaluation, residual));
-        out.Set(m_Accumulator);
         return InsideReturnMapDisk(ReturnMapErrorBound::Add(ReturnMapMagnitude(out), radius));
     }
 
@@ -438,24 +588,31 @@ private:
         return m_Plan.Bits[k] + GMP_NUMB_BITS;
     }
 
-    uint32_t
-    LocalWidth(size_t power) const
+    int64_t
+    ProposedBits(size_t power) const
     {
         // The higher coefficients grow during the scan. At row j their
         // contributions are suppressed by roughly (L_j U)^power. Use
         // only significant limbs of that contribution. Every product is
         // charged at its actual precision regardless of this prediction.
         if (m_Plan.FullWidth || !power || !m_LocalNonlinear.IsFinite() || m_LocalNonlinear.IsZero())
-            return Width(power);
+            return m_Plan.Bits[power];
         const auto scale =
             std::min<int64_t>(0, m_LocalNonlinear.BinaryExponent() + 1 + m_U.BinaryExponent());
-        const auto relative = int64_t(m_Plan.Bits.front()) + scale * int64_t(power);
+        return int64_t(m_Plan.Bits.front()) + scale * int64_t(power);
+    }
+
+    uint32_t
+    LocalWidth(size_t power) const
+    {
+        const auto relative = ProposedBits(power);
         return std::min(Width(power),
                         RoundToMpirLimbBits(static_cast<uint32_t>(std::max<int64_t>(1, relative))) +
                             uint32_t(GMP_NUMB_BITS));
     }
 
     RefOrbitFitPlan m_Plan;
+    size_t m_Active{};
     ReturnMapErrorBound m_LocalNonlinear;
     ReturnMapErrorBound m_Noise, m_Floor, m_U, m_Remainder, m_Slope;
     std::array<ReturnMapErrorBound, RefOrbitFitPlan::MaxTerms> m_Powers{}, m_Scaled{}, m_Norms{};

@@ -50,6 +50,7 @@ struct RenderRequest {
 
     // Discard cached references for this render; later requests may reuse the new orbits.
     bool ClearReferenceOrbits = false;
+    bool AllowAdaptiveRestart{};
     RefOrbitStorageMode Storage{RefOrbitStorageMode::Uncompressed};
     std::optional<LAParameters::Grouping> LAGrouping;
     std::optional<LAParameters::Storage> LAStorage;

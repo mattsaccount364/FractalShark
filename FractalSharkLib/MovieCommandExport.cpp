@@ -138,7 +138,11 @@ SerializeMovieConfiguration(Fractal &fractal)
     WriteMovieSetting(output, "video-gop-frames", MovieVideoSettings{}.GopFrames);
     WriteMovieSetting(output, "video-fps", MovieVideoSettings::DefaultFps);
     WriteMovieSetting(output, "render-algorithm", "AutoSelect");
-    WriteMovieSetting(output, "perturbation-alg", "Auto");
+    WriteMovieSetting(output,
+                      "perturbation-alg",
+                      RefOrbitBackendPolicy::Describe(fractal.GetRequestedPerturbationAlg()).Name);
+    WriteMovieSetting(
+        output, "allow-adaptive-restart", fractal.FailOnAdaptiveRestart() ? "false" : "true");
     WriteMovieSetting(
         output, "orbit-storage", DescribeRefOrbitStorage(fractal.GetOrbitStorage().Method).Key);
     const auto &la = fractal.GetLAParameters();
@@ -258,6 +262,8 @@ MovieIniComments(std::string_view key)
         comments << "# LA row storage. Choose dense (default) or deduplicated.\n";
     } else if (key == "la-acceptance") {
         comments << "# LA accuracy gates. Choose standard (default) or relaxed.\n";
+    } else if (key == "allow-adaptive-restart") {
+        comments << "# Set true to allow rebuilding from zero if Adaptive cannot validate a sample.\n";
     } else if (key == "perturbation-alg") {
         comments << "# Algorithm for generating reference orbits when the renderer uses perturbation.\n"
                     "# Auto chooses based on required precision and available hardware.\n";

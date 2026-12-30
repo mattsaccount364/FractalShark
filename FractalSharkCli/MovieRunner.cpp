@@ -264,6 +264,8 @@ RunMovieJob(MovieJob &job,
     std::filesystem::current_path(job.Directory());
     Fractal fractal(target.Width, target.Height, nullptr, false, commitCapBytes, true, gpuMode);
     fractal.SetIterType(IterTypeEnum::Bits64);
+    const auto initialBackend = fractal.GetRequestedPerturbationAlg();
+    fractal.SetFailOnAdaptiveRestart(!target.AllowAdaptiveRestart);
     if (target.Perturbation) {
         fractal.SetPerturbationAlg(*target.Perturbation);
     }
@@ -287,8 +289,12 @@ RunMovieJob(MovieJob &job,
     }
     const Timeline schedule(config, target, job.LaDepth());
     fractal.SetResultsAutosave(AddPointOptions::EnableWithSave);
-    // Explicit MT9 selection clears the loader's initial reference cache.
-    if (target.Perturbation && FractalShark::RefOrbitBackendPolicy::IsMt9(*target.Perturbation)) {
+    // The constructor opens the job's references before its requested
+    // backend is applied. A change of producer can evict them. The job
+    // configuration is fixed across resumes, so reopen the same job
+    // directory and leave compatibility checks to the reference cache.
+    if (FractalShark::RefOrbitBackendPolicy::InvalidatesCache(initialBackend,
+                                                              fractal.GetRequestedPerturbationAlg())) {
         fractal.LoadPerturbationOrbits();
     }
 

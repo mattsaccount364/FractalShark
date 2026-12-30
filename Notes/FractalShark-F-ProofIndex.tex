@@ -127,24 +127,85 @@ executable entry points.
 
   Results \code{slot\_unique}, \code{guard\_width}, \code{pinned},
   \code{direct\_capacity}, \code{cpu\_team}, \code{auto\_difference},
-  \code{Attempt.manual}, \code{trace\_pinned}.
+  \code{Attempt.manual}, \code{trace\_pinned},
+  \code{NewtonStage.no\_mt2}.
 
-\item[Adaptive reference engines.] Finite ST source, MPIR operations on
-  different grids, two joined square workers, both GPU products, checked
-  blocks, perturbation tails and ordinary restart.
+\item[Adaptive reference engines.] A fixed finite target,
+  serial and two-thread factored updates, the three-thread expanded
+  update, both fused GPU products, active precision and transport.
   See \cref{subsec:proof-adaptive-engines,subsec:proof-hybrid-work}.
 
   Modules \code{AdaptiveReferenceArithmetic}, \code{AdaptiveReferencePath},
   \code{AdaptiveEnginesChecks}.
 
-  Results \code{team\_error}, \code{host\_error}, \code{coarser},
-  \code{host\_noise}, \code{st\_noise}, \code{mt3\_noise},
-  \code{device\_cover}, \code{Product.noise},
-  \code{Transition.manual}, \code{from\_center}, \code{Transition.ordinary},
-  \code{Serial.source}, \code{Fit.sound}, \code{Protected.sound},
-  \code{Tail.sound}, \code{Path.manual}, \code{Path.counts}, \code{Path.saving},
-  \code{Valid.extend}, \code{Valid.succ}, \code{Valid.fit},
-  \code{Path.valid}, \code{restart}.
+  Results \code{TwoStep.serial}, \code{copied\_square},
+  \code{team\_error}, \code{host\_error}, \code{coarser},
+  \code{host\_noise}, \code{st\_noise}, \code{mt2\_noise},
+  \code{mt3\_against\_st}, \code{mt3\_noise}, \code{device\_cover},
+  \code{window\_cover}, \code{full\_window}, \code{Product.error},
+  \code{Product.scaled}, \code{Product.noise}, \code{Transition.manual},
+  \code{from\_center}, \code{Transition.ordinary}, \code{Seed.error},
+  \code{FullReference.stepBound}, \code{FullReference.source},
+  \code{FullReference.difference}, \code{FullReference.escape},
+  \code{FullReference.before}, \code{Protected.sound}, \code{Tail.sound},
+  \code{Path.target}, \code{Path.manual}, \code{Path.counts},
+  \code{Path.saving}, \code{Valid.extend}, \code{Valid.succ},
+  \code{Valid.fit}, \code{Valid.truncate}, \code{Path.valid}.
+
+\item[Exact continuation.] Agreement at the full-width successor,
+  silent repair, strict rejection and ordinary replacement.
+  See \cref{subsec:proof-adaptive-rejoin}.
+
+  Modules \code{AdaptiveReferenceRounding}, \code{AdaptiveReferencePath},
+  \code{AdaptiveEnginesChecks}.
+
+  Results \code{cell\_of\_bits}, \code{Cell.same}, \code{Cell.clear},
+  \code{Cell.compare}, \code{Cell.magnitude}, \code{Cell.coarsen},
+  \code{gpu\_range}, \code{Cell.gpu}, \code{cpu\_difference},
+  \code{cpu\_aligned}, \code{square\_window}, \code{PreAdd.error},
+  \code{PreAdd.window}, \code{Finish.same}, \code{Rejoin.equal},
+  \code{StepGuard.valid}, \code{Checkpoint.start}, \code{Checkpoint.replay},
+  \code{Path.repair}, \code{strict\_rejection}, \code{restart}.
+
+\item[Polynomial pieces and reuse.] Independent training, order
+  changes, protected cuts, repeated visits, joins and work.
+  See \cref{subsec:proof-adaptive-segments}.
+
+  Modules \code{AdaptiveReferenceSegments}, \code{AdaptiveReferencePath},
+  \code{AdaptiveReferencePipeline}, \code{AdaptiveEnginesChecks}.
+
+  Results \code{MapEntry.valid}, \code{zero\_extend},
+  \code{coefficient\_step}, \code{CoefficientTrace.valid},
+  \code{FitRow.norm}, \code{FitRow.residual}, \code{Scan.valid},
+  \code{Scan.interior}, \code{Training.reuse}, \code{FullReference.visit},
+  \code{TrainedCopy.protect}, \code{Path.trained}, \code{Path.trainedPrefix},
+  \code{Piece.valid}, \code{Pieces.valid}, \code{Fit.sound},
+  \code{segment\_disjoint}, \code{segment\_writes},
+  \code{fitProducts\_strict}, \code{fitProducts\_four},
+  \code{fitProducts\_counter}, \code{fitting\_cost}, \code{shared\_rows},
+  \code{view35\_counts}, \code{view35\_work}, \code{Completed.net},
+  \code{Completed.mt3\_cost}.
+
+\item[Device coefficient bounds.] Signed columns, redundant digits,
+  clipping, low guard columns, output grids and warp ownership.
+  See \cref{subsec:proof-device-fit}.
+
+  Modules \code{AdaptiveDeviceFit}, \code{AdaptiveDeviceColumns},
+  \code{AdaptiveReferenceSegments}, \code{AdaptiveEnginesChecks}.
+
+  Results in \code{DeviceFit} include \code{overlap\_iff},
+  \code{column\_value}, \code{column\_bound}, \code{column\_limit},
+  \code{Products.sound}, \code{Products.safe}, \code{Products.shift},
+  \code{Products.decompose}, \code{Products.round}, \code{Pair.exact},
+  \code{fold\_bound}, \code{fold\_identity}, \code{encoded},
+  \code{represented\_small}, \code{tail\_small}, \code{Window.error},
+  \code{top\_range}, \code{grid\_fits}, \code{Columns.fold},
+  \code{Folded.bound}, \code{Folded.next}, \code{Update.error},
+  \code{tile}, \code{writer}, \code{bank}, \code{address\_bounds},
+  \code{address\_unique}, \code{capacity}, \code{tiling},
+  \code{view35\_batches}. The link to the fit uses
+  \code{device\_convolution}, \code{device\_pairs}, \code{device\_change},
+  \code{device\_size} and \code{device\_coefficient}.
 
 \item[Hybrid arithmetic and nested blocks.] Width proposals, variable-grid noise,
   capture layout, weighted convolution, endpoint chains, silent recovery and
@@ -159,7 +220,8 @@ executable entry points.
   \code{Predictor.\allowbreak preview\_\allowbreak gain},
   \code{Predictor.\allowbreak excess\_\allowbreak nonneg},
   \code{Predictor.\allowbreak excess\_\allowbreak zero},
-  \code{Predictor.\allowbreak guarded\_\allowbreak run}, \code{mixed\_\allowbreak noise},
+  \code{Predictor.\allowbreak guarded\_\allowbreak run},
+  \code{native\_lower}, \code{RendererGate.bound}, \code{mixed\_\allowbreak noise},
   \code{cpu\_\allowbreak stage}, \code{gpu\_\allowbreak stage}, \code{checkpoint},
   \code{staged\_\allowbreak prefix}, \code{capture\_\allowbreak column},
   \code{clipped\_\allowbreak product}, \code{scalar\_\allowbreak factors},
@@ -194,7 +256,8 @@ executable entry points.
   \code{debit\_\allowbreak full}, \code{interval\_\allowbreak bill},
   \code{interval\_\allowbreak budget}, \code{Component.\allowbreak weaken},
   \code{checked\_\allowbreak component}, \code{window\_\allowbreak shift}, \code{matched},
-  \code{shifted}, \code{reserved\_\allowbreak component}, \code{components},
+  \code{shifted}, \code{reserved\_\allowbreak component},
+  \code{normal\_zero}, \code{renderer\_component}, \code{components},
   \code{unit\_\allowbreak range}, \code{Component.\allowbreak relative},
   \code{Component.\allowbreak sign}, \code{pair\_\allowbreak relative},
   \code{published\_\allowbreak relative}, \code{comparison}, \code{next\_\allowbreak word}.
@@ -272,7 +335,7 @@ executable entry points.
   \code{component\_\allowbreak lower}, \code{distinct}, \code{Remainder.\allowbreak bound},
   \code{Evaluation.\allowbreak separate}, \code{evaluated}.
 
-\item[Mixed reference walks.] Finite ST source, validity through
+\item[Mixed reference walks.] Finite comparison source, validity through
   skipped rows, transfers and replay, work accounting and delivery through
   a stop inside a jump.
   See \cref{subsec:proof-interpolated-return,subsec:proof-hybrid-work}.
@@ -2531,16 +2594,18 @@ rules apply to all five orbit storage choices (\cref{subsec:la-v3-selection}).
 
   Modules \code{AdaptiveReferencePipeline}, \code{AdaptiveEnginesChecks}.
 
-  Results \code{Completed.rows}, \code{Completed.publish},
-  \code{Completed.respects}, \code{contract}, \code{auto}, \code{st},
-  \code{mt3}, \code{direct}, \code{ntt}, \code{end\_to\_end}.
+  Results \code{FullReference.reference}, \code{Completed.rows},
+  \code{Completed.publish}, \code{Completed.respects}, \code{contract},
+  \code{auto}, \code{st}, \code{mt2}, \code{mt3}, \code{direct},
+  \code{ntt}, \code{end\_to\_end}.
 
 \item[Hybrid reference publication.] Word equality or a per-coordinate bound from accepted moves, including period and stop information.
   See \cref{subsec:proof-hybrid-pipeline}.
 
   Modules \code{HybridPublication}, \code{HybridPublicationChecks}.
 
-  Results \code{fromSteps}, \code{Publication.\allowbreak numeric}, \code{member},
+  Results \code{Reference.mpir}, \code{fromSteps},
+  \code{Publication.\allowbreak numeric}, \code{member},
   \code{Strict.\allowbreak agree}, \code{Strict.\allowbreak converted}, \code{issued},
   \code{walked}, \code{adaptive\_\allowbreak charge}, \code{Accepted.\allowbreak cost},
   \code{Accepted.\allowbreak origin}, \code{Accepted.\allowbreak exit},

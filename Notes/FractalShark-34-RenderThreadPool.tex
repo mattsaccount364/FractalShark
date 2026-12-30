@@ -482,13 +482,21 @@ plain density layer.
 The interactive worker attaches one scoped observer to the reference
 builder. GPU Direct Convolution and GPU NTT offer the prefix after
 each cooperative batch has returned, without an additional device
-copy or synchronization. ST, MT3, MT9 and the three return-map
+copy or synchronization. ST, MT2, MT3, MT9 and the Adaptive
 generators report progress from the CPU as they append results.
 During a hybrid attempt the preview can therefore show a prefix
 that the calculator later discards (\cref{subsec:return-map-delivery}).
 Only the producer inspects
 the growing storage. A callback obtains the current pointer each
 time because appending can relocate it.
+
+A blocked Adaptive restart throws \code{AdaptiveRestartRequired}.
+The worker completes the queue entry without publishing a new frame.
+The presenter drops the preview and restores the previous texture.
+A native window can display the diagnostic while the pool remains
+available for an ordinary retry. A pending PNG or headless request
+receives failure, so a missing frame cannot advance a movie checkpoint.
+A local recovery inside the generator never reaches this boundary.
 
 The first CPU probe follows 16 updates. For \(a\) advances over
 \(\Delta t\) milliseconds the next interval approximates

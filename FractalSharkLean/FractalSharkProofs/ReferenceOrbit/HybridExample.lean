@@ -56,9 +56,7 @@ def certified : Publication where
   driver := driver
   method := .certified
   stop := driver.strict host.state
-  precision := ⟨2,by decide⟩
-  coefficient := 32
-  serial := host
+  reference := .mpir host
   word := word low
   accepted := .certified strict (fun i _ => converted i)
   commit := by decide
@@ -85,9 +83,7 @@ def adaptive : Publication where
   driver := driver
   method := .adaptive
   stop := driver.bounded (word high)
-  precision := ⟨2,by decide⟩
-  coefficient := 32
-  serial := host
+  reference := .mpir host
   word := word high
   accepted := .adaptive (fun i _ => raised i)
   commit := by decide
@@ -114,11 +110,11 @@ theorem centered (r : Publication) (one : r.stop.entered = 1) (c : ℂ) (cap : �
       have n : i.val < r.stop.entered := i.isLt
       omega
     change r.word (i.val+1)-(r.word i.val^2+r.word 1) = 0
-    simp [left,r.accepted.origin r.serial.zero]
+    simp [left,r.accepted.origin r.reference.zero]
   have start : (⟨0,⟨0,by change 0 < r.stop.entered; omega⟩,0⟩ :
       ScalarRebase.State r.numeric.data).value = orbit c 0 := by
     change r.word 0+0 = 0
-    rw [r.accepted.origin r.serial.zero,add_zero]
+    rw [r.accepted.origin r.reference.zero,add_zero]
   unfold pixel FullIteration.observe outcome
   rw [ScalarRebase.run_exact (r.word 1) c exactEdge cap _ start]
 

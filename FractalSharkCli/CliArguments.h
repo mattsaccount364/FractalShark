@@ -44,6 +44,7 @@ struct CliArgs {
     std::string FormulaMode;
     std::string PerturbationAlg; // empty => unspecified
     bool ClearReferenceOrbits = false;
+    bool AllowAdaptiveRestart{};
     std::optional<RefOrbitStorageMode> Storage;
     std::optional<LAParameters::Grouping> LAGrouping;
     std::optional<LAParameters::Storage> LAStorage;

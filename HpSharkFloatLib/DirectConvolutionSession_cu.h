@@ -1,4 +1,5 @@
 #pragma once
+#include "ConsoleLog.h"
 #include "DirectConvolution.cuh"
 #include "DirectConvolutionSession.h"
 #include "RefOrbitDevice.h"
@@ -249,6 +250,8 @@ Session<P>::Advance(uint64_t count)
         observer->ProgressNs += std::chrono::duration_cast<std::chrono::nanoseconds>(
                                     std::chrono::steady_clock::now() - begin)
                                     .count();
+    if (s.State.OutputIterCount)
+        FractalShark::Log::GpuProgress();
     return s.State.OutputIterCount == count;
 }
 } // namespace HpShark::DirectConvolution

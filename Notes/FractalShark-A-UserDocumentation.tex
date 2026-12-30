@@ -117,7 +117,7 @@ coordinates. See \cref{subsec:reference-orbit-display} for the ordering of
 queued changes.
 
 \paragraph{Watching a reference build.}
-During an interactive render, CPU ST, MT3, MT9, all three return-map
+During an interactive render, CPU ST, MT2, MT3, MT9, the Adaptive
 generators, GPU Direct Convolution and GPU NTT can show the same
 density automatically. After half a
 second, the next eligible update fills the window at native resolution
@@ -202,8 +202,10 @@ A red star identifies a separate calculation such as a high-resolution export.
       which zooms by a factor of~16 each step. See \cref{par:autozoom} for details.
       \item \emph{Autozoom Filament Tip} (\code{S}, i.e.\ \code{Shift+s}) (command): Autozoom using the
       ``FilamentTip'' heuristic.
-      \item \emph{Feature Finder} (submenu): Locates nearby mini-Mandelbrot
-      nuclei (periodic points) using Newton's method and optionally zooms to
+    \end{itemize}
+
+  \item \emph{Feature Finder} is a top-level submenu. It locates nearby
+      mini-Mandelbrot nuclei (periodic points) and can zoom to
       them.  Three evaluation back-ends are available, each in a single-point
       and a whole-screen scan variant.  See
       \cref{sec:feature-finder} for the underlying algorithm.
@@ -269,17 +271,17 @@ A red star identifies a separate calculation such as a high-resolution export.
       point. With several features, filled circles mark their positions.
       A scan surveys the view, while a single-point search concentrates
       on the area near the cursor.
-\end{itemize}
 
   \item \emph{Built-In Views} (submenu): Loads a predefined view/location used
-  for demonstrations, debugging, or performance testing. There are 34 numbered
-  presets in addition to the standard view.
+  for demonstrations, debugging, or performance testing. There are 35 numbered
+  presets in addition to the standard view. View~35, \emph{Adaptive test},
+  is a period-452,276 near-center example (\cref{subsec:return-map-example}).
     \begin{itemize}
       \item \emph{Help} (command): Pops up a message box that simply says this
       submenu contains built-in test views.
       \item \emph{Standard View} (command): Loads the default starting view: the
       classic Mandelbrot.
-      \item \emph{\#1 -- \#34} (commands): Loads a specific predefined
+      \item \emph{\#1 -- \#35} (commands): Loads a specific predefined
       test view. Many entries encode expected precision limits, kernel behavior,
       or known failure cases in their label text.  Several views require intense
       computation and take a long time to render.  View \#27, for example, is a
@@ -602,7 +604,7 @@ A red star identifies a separate calculation such as a high-resolution export.
       \item \emph{Clear Perturbation References -- Med} (command): Clears medium-class cached references.
       \item \emph{Clear Perturbation References -- High} (command): Clears high-class cached references.
 
-      \item \emph{Auto (default)} (radio): Automatically selects the perturbation
+      \item \emph{Auto} selects a conventional reference-orbit
       algorithm using estimated precision bits. It selects ST below 640 bits,
       MT3 from 640 through 4,095 bits, and MT3 with compressed reference reuse
       from 4,096 through 8,191 bits. From 8,192 bits the CPU branch selects dynamic MT9
@@ -617,7 +619,7 @@ A red star identifies a separate calculation such as a high-resolution export.
       the requested iteration budget (\cref{subsec:gpu-product-routing}).
       Dynamic MT9 continues after a warning if it cannot certify agreement with fixed MT9.
       See \cref{subsec:ref-orbit-pipeline} for eligibility details.
-      Recommended for most use.
+      Choose this entry to compare a conventional calculation with Adaptive.
       \item \emph{Single Thread (ST)} (radio): Uses a single-threaded
       reference-orbit computation with no periodicity checking.
       \item \emph{Multi Thread (MT)} (radio): Uses a multithreaded
@@ -625,13 +627,14 @@ A red star identifies a separate calculation such as a high-resolution export.
       \item \emph{ST + Periodicity} (radio): Single-threaded reference-orbit
       computation that tests for a return near the critical point at the
       scale of the current view (\cref{subsec:ref-orbit-periodicity}).
-      \item \emph{MT2 + Periodicity} (radio): Multithreaded reference-orbit
-      computation with periodicity checking: two square workers plus the caller,
-      named MT3 in the implementation.
-      \item \emph{MT2 + Periodicity + Perturb ST} (radio): Despite the legacy
-      label, uses single-threaded authoritative generation and a single-threaded
-      medium reference, with compressed high-precision reuse data.
-      \item \emph{MT2 + Periodicity + Perturb MT v1--v4} (radio entries):
+      \item \emph{MT2 + Periodicity} runs the two ST components concurrently
+      on two threads with the same rounding order.
+      \item \emph{MT3 + Periodicity} runs two square workers alongside the
+      caller's cross product. Its real component can round differently.
+      \item \emph{MT3 + Periodicity + Perturb ST} uses single-threaded
+      authoritative generation and a single-threaded medium reference
+      with compressed high-precision reuse data.
+      \item \emph{MT3 + Periodicity + Perturb MT v1--v4} (radio entries):
       MT3 authoritative generation followed by medium-reference reuse.
       Versions v1--v2 store uncompressed reuse data; v3 compresses it.
       Version v2 moves reuse-entry storage to an additional worker relative to v1;
@@ -657,33 +660,46 @@ A red star identifies a separate calculation such as a high-resolution export.
       See \cref{subsec:ref-orbit-mt9,subsec:ref-orbit-dynamic-precision} for
       the numerical contracts and the scope of the sample certificate.
 
-      \item \emph{Auto -- Adaptive (Experimental)} tries to skip
-      reference calculations when the orbit comes close to zero
-      again. It can use earlier samples for the interior of a block
-      and evaluate its endpoint with a polynomial or interpolation.
-      It chooses ordinary steps by precision and can run with GPU
-      calculation bypassed. The CLI name is \code{AdaptiveReturnMap}.
+      \item \emph{Auto -- Adaptive (Experimental)} is the default
+      reference selection. It uses earlier samples to skip wide steps
+      when the orbit returns close to zero. It can fit a polynomial
+      or interpolate a new endpoint. It chooses ST, MT2, GPU Direct
+      or GPU NTT by width and availability. CUDA can train a batch
+      of polynomials even when the ordinary recurrence uses the CPU.
+      The CLI name is \code{AdaptiveReturnMap}. The separate
+      intermediate reuse modes do not participate.
 
-      \item \emph{CPU ST -- Adaptive}, \emph{CPU MT3 -- Adaptive},
-      \emph{GPU Direct -- Adaptive} and \emph{GPU NTT -- Adaptive}
-      keep one ordinary engine for comparison. Their CLI names are
-      \code{AdaptiveCpuST}, \code{AdaptiveCpuMT3},
+      \item \emph{CPU ST -- Adaptive}, \emph{CPU MT2 -- Adaptive},
+      \emph{CPU MT3 -- Adaptive}, \emph{GPU Direct -- Adaptive} and
+      \emph{GPU NTT -- Adaptive} keep one recurrence engine while
+      still varying its precision. Their names are
+      \code{AdaptiveCpuST}, \code{AdaptiveCpuMT2}, \code{AdaptiveCpuMT3},
       \code{AdaptiveGpuDirect} and \code{AdaptiveGpuNtt}.
-      All keep the same precision adjustment and block checks.
-      Under CPU MT3 two workers square the components while the caller
-      computes the cross product. CPU ST also keeps fitting serial.
+      CPU choices also keep fitting on the host. CPU ST uses one thread.
 
-      A successful Adaptive attempt bounds each coordinate error
-      before storage to less than one unit in the last place of the
-      finite ST value at the sample precision. The checked rounded
-      pair also drives stopping, so the period and pixels can differ.
-      Lossy storage can add further error. A rejected jump usually
-      leaves the ordinary calculation running. If local recovery
-      fails, a fresh ordinary reference starts at zero. A manual
-      choice requires the same engine and reports an error if that
-      engine cannot supply the replacement. Render Details identifies
-      the actual generator and distinguishes projection matches from
-      skipped products (\cref{subsec:ref-orbit-hybrid,subsec:return-map-delivery}).
+      A successful Adaptive attempt bounds each component's error
+      before storage to less than one unit in the last place at
+      renderer precision. The comparison uses the starting engine
+      at full width throughout. The published pair drives stopping,
+      so the period and pixels can differ. Lossy storage can add
+      further error (\cref{subsec:hybrid-words}).
+
+      \item \emph{Fail on Adaptive restart} is checked by default.
+      A declined jump or a local checkpoint repair leaves the
+      accepted prefix intact. If the generator would have to discard
+      the orbit and start over, it reports the failure and keeps the
+      last good image. Select ordinary \emph{Auto} to try again.
+      Clearing the check permits an ordinary replacement from zero
+      when available (\cref{subsec:return-map-delivery}). A pinned
+      engine must also support the replacement.
+
+      In Render Details, compare \emph{Reference selection} with
+      \emph{Reference orbit} and \emph{Reference source}. The
+      Adaptive section separates ordinary steps, skipped interiors,
+      endpoints, replay and polynomial work. A reused projection
+      can still require a full recurrence step. Check the CUDA
+      coefficient rows separately from the GPU recurrence samples
+      (\cref{subsec:return-map-example}).
 
       \item \emph{GPU Direct Convolution} computes both parts of each
       product column in one warp, reusing the input words. It avoids
@@ -1260,7 +1276,7 @@ These keys scale the maximum iteration count aggressively for quick exploration:
 These keys invoke the periodic-point (feature) finder at the current mouse
 position, or scan the entire viewport.  See \cref{sec:feature-finder}
 for how a starting point leads to a candidate period and \cref{sec:ui-popup-menu} for the
-corresponding menu items under \emph{Navigate $\to$ Feature Finder}.
+corresponding items in the top-level \emph{Feature Finder} menu.
 \begin{itemize}
   \item \code{n}: Search from the cursor using direct iteration.
   \item \code{N} (\code{Shift+n}): Scan the viewport on a $12\times12$ grid using direct iteration.
@@ -1512,8 +1528,9 @@ FractalSharkCli --builtin-view 0 --render-algorithm Gpu1x64Custom --formula juli
     Supersampling factor ($\ge 1$).
 
   \item[\code{-{}-perturbation-alg NAME}]
-    Reference-orbit algorithm. Canonical selection strings are listed below;
-    \cref{tab:reference-backends} explains their actual dispatch.
+    The default reference generator is \code{AdaptiveReturnMap}.
+    Select \code{Auto} for conventional generation. The canonical
+    names below have the behavior described in \cref{tab:reference-backends}.
     \code{GPU} and \code{GPUDirect} require CUDA and an HDR perturbation
     renderer. The Adaptive choices can also generate native
     float and double references. With GPU bypass enabled,
@@ -1531,6 +1548,7 @@ Auto
 ST
 MT
 STPeriodicity
+MTPeriodicity2
 MTPeriodicity3
 MTPeriodicity3PerturbMTHighSTMed
 MTPeriodicity3PerturbMTHighMTMed1
@@ -1544,12 +1562,21 @@ GPU
 GPUDirect
 AdaptiveReturnMap
 AdaptiveCpuST
+AdaptiveCpuMT2
 AdaptiveCpuMT3
 AdaptiveGpuDirect
 AdaptiveGpuNtt
 \end{lstlisting}
 \end{minipage}
 \par
+
+  \item[\code{-{}-allow-adaptive-restart}]
+    Allow a new ordinary orbit from zero if an Adaptive calculation
+    cannot complete. The default is to report failure. Local
+    checkpoint recovery remains enabled in either case.
+    The corresponding batch and movie setting is
+    \code{allow-adaptive-restart = true}. Orbit storage is
+    independent of both the generator and its restart policy.
 
   \item[\code{-{}-commit-cap-bytes N}]
     Memory cap for growable vectors (default unlimited). Set it when starting
@@ -1570,6 +1597,10 @@ AdaptiveGpuNtt
 
   \item[\code{-{}-quiet}]
     Suppress progress output and the rendering-details report.
+    By default the CLI reports the completed reference calculation
+    before handing the frame to the PNG encoder. A PNG-only request
+    includes the same Adaptive work counts as a console render.
+    The separate write confirmation indicates successful publication.
 \end{description}
 
 \subsubsection*{Persistent server}

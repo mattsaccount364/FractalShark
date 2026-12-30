@@ -13,11 +13,12 @@ namespace FractalSharkProofs.ReferenceOrbit.AdaptiveEngines
 open GPU.Research.ColumnRouting (direct sustained)
 
 inductive Engine where
-  | st | team | gpuDirect | ntt
+  | st | mt2 | team | gpuDirect | ntt
   deriving DecidableEq, Repr
 
-/-- The team means two square workers for reference generation, or the
-Newton product team for refinement. No other automatic policy is exposed. -/
+/-- MT2 runs the ST component schedule with an imaginary-product worker.
+The team is MT3 for references or the existing product team for Newton.
+Only reference construction exposes the MT2 selector. -/
 inductive Choice where
   | auto
   | pin (engine : Engine)
@@ -29,9 +30,10 @@ def slot : Choice → ℕ
   | .pin .team => 2
   | .pin .gpuDirect => 3
   | .pin .ntt => 4
+  | .pin .mt2 => 5
 
-/-- A table of five distinct checkpoint names is represented by its slots.
-An archive at a different slot cannot authorize a suffix or completed scan. -/
+/-- The five Newton checkpoint slots remain distinct, and the additional
+reference-only tag cannot authorize any Newton checkpoint. -/
 theorem slot_unique {a b : Choice} : slot a = slot b ↔ a = b := by
   cases a with
   | auto =>
@@ -60,6 +62,7 @@ structure Device where
 
 def force (device : Device) (bits : ℕ) : Engine → Option Engine
   | .st => some .st
+  | .mt2 => some .mt2
   | .team => some .team
   | .gpuDirect =>
     if device.cuda && device.cooperative && decide (bits ≤ 4096*32) then some .gpuDirect else none
@@ -91,9 +94,9 @@ structure ReferenceStage where
 
 def ReferenceStage.automatic (s : ReferenceStage) : Engine :=
   if !s.device.cuda || decide (524288*32 < s.full) then
-    if 640 ≤ s.full ∧ 3 ≤ s.device.threads then .team else .st
+    if 640 ≤ s.full ∧ 2 ≤ s.device.threads then .mt2 else .st
   else if (if s.resident then decide (words s.bits < 129) else decide (s.bits < 384*32)) then
-    .st
+    if 640 ≤ s.bits ∧ 2 ≤ s.device.threads then .mt2 else .st
   else if words s.bits ≤ sustained .render ∧ words s.bits ≤ 4096 ∧ s.device.cooperative then
     .gpuDirect
   else .ntt
@@ -102,8 +105,8 @@ def ReferenceStage.run (s : ReferenceStage) (choice : Choice) : Option Engine :=
   choose s.device s.full s.automatic choice
 
 theorem cpu_team (s : ReferenceStage) (off : s.device.cuda = false)
-    (width : 640 ≤ s.full) (workers : 3 ≤ s.device.threads) :
-    s.run .auto = some .team := by
+    (width : 640 ≤ s.full) (workers : 2 ≤ s.device.threads) :
+    s.run .auto = some .mt2 := by
   simp [ReferenceStage.run, choose, ReferenceStage.automatic, off, width, workers]
 
 /-- The ordinary Newton work gate uses the whole period on a guarded
@@ -133,7 +136,15 @@ def NewtonStage.automatic (s : NewtonStage) : Engine :=
   else s.ordinary
 
 def NewtonStage.run (s : NewtonStage) (choice : Choice) : Option Engine :=
-  choose s.device (guarded s.target) s.automatic choice
+  if choice = .pin .mt2 then none else choose s.device (guarded s.target) s.automatic choice
+
+theorem NewtonStage.no_mt2 (s : NewtonStage) (choice : Choice) :
+    s.run choice ≠ some .mt2 := by
+  cases choice with
+  | auto =>
+    simp only [run, choose, automatic, ordinary]
+    split_ifs <;> simp
+  | pin e => cases e <;> simp [run,choose,force]
 
 /-- A fair fixed-input comparison can differ by product-team promotion.
 Adaptive can independently choose a different stage width or period. -/
@@ -160,7 +171,12 @@ theorem Attempt.manual {a : Attempt} {e actual : Engine}
     (h : a.run (.pin e) = some actual) : actual = e := by
   cases a with
   | reference s => exact pinned (picked := s.automatic) h
-  | newton s => exact pinned (picked := s.automatic) h
+  | newton s =>
+    change s.run (.pin e) = some actual at h
+    unfold NewtonStage.run at h
+    split at h
+    · contradiction
+    · exact pinned (picked := s.automatic) h
   | recovery _ _ x => exact pinned (picked := x) h
 
 theorem trace_pinned {as : List Attempt} {es : List Engine} {e : Engine}

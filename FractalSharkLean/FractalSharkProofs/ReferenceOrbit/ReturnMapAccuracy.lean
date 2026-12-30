@@ -320,14 +320,47 @@ theorem reserved_component (ready : Reserved fmt x m w) (moved : |x-y| ≤ m) :
   | fast current gate margin =>
     exact (shifted gate current moved margin).weaken (by norm_num)
 
+/-- Relative accuracy is meaningful at a normal component and at exact
+zero. A native subnormal only has the absolute least-spacing guarantee.
+HDR components have no fixed underflow quantum. -/
+def InRange (fmt : SampleConversion.Format) (x : ℝ) : Prop :=
+  fmt.isHdr = true ∨ x = 0 ∨ nativeUnit fmt ≤ 2^(SampleConversion.exponent x - digits fmt)
+
+def Normal (fmt : SampleConversion.Format) (z : ℂ) : Prop :=
+  InRange fmt z.re ∧ InRange fmt z.im
+
+theorem normal_zero (f : SampleConversion.Format) : Normal f 0 :=
+  ⟨.inr (.inl rfl),.inr (.inl rfl)⟩
+
+theorem renderer_component (gate : RendererGate fmt g E w) (disk : |g-y| ≤ E)
+    (ok : InRange fmt y) : Component fmt 1 y w := by
+  cases gate with
+  | general h => exact checked_component h disk
+  | interior h => exact (matched h disk).weaken (by norm_num)
+  | native fixed grid distance =>
+    have close := (abs_add_le (w-g) (g-y)).trans_lt ((add_le_add le_rfl disk).trans_lt distance)
+    rw [sub_add_sub_cancel] at close
+    by_cases hy : y = 0
+    · rw [hy,sub_zero] at close
+      exact .inl ⟨hy,grid.resolve_right (not_le.mpr close)⟩
+    have lo : (2:ℝ)^(SampleConversion.exponent y-1) ≤ |y| := by
+      simpa [SampleConversion.exponent] using
+        Int.zpow_log_le_self (by decide : (1:ℕ) < 2) (abs_pos.mpr hy)
+    refine .inr ⟨_,lo,?_⟩
+    rw [one_mul]
+    exact close.trans_le ((ok.resolve_left (by simp [fixed])).resolve_left hy)
+
 /-- Uniform across all supported sample projections and all the ordinary,
 polynomial, tail, endpoint and interior routes to an accepted row. -/
-theorem components {st : ℕ → ℂ} {i : ℕ} {word : ℂ} (row : Published fmt st i word) :
+theorem components {st : ℕ → ℂ} {i : ℕ} {word : ℂ} (row : Published fmt st i word)
+    (normal : Normal fmt (st i)) :
     Component fmt 1 (st i).re word.re ∧ Component fmt 1 (st i).im word.im := by
   cases row with
   | checked sample =>
     cases sample with
     | ordinary h x y => exact ⟨checked_component x h.bounds.1, checked_component y h.bounds.2⟩
+    | mixed h x y =>
+      exact ⟨renderer_component x h.bounds.1 normal.1,renderer_component y h.bounds.2 normal.2⟩
     | @matched stage x y =>
       have a := (Complex.abs_re_le_norm _).trans (stage.trans (min_le_left _ _))
       have b := (Complex.abs_im_le_norm _).trans (stage.trans (min_le_right _ _))
@@ -408,18 +441,19 @@ theorem pair_relative {k : ℝ} {z v : ℂ} (pos : 0 < k)
   · exact .inr (combine (square hx).le (by simp [hy,hy']) (.inl (square hx)))
   · exact .inr (combine (square hx).le (square hy).le (.inl (square hx)))
 
-theorem published_relative {st : ℕ → ℂ} {i : ℕ} {word : ℂ} (row : Published fmt st i word) :
+theorem published_relative {st : ℕ → ℂ} {i : ℕ} {word : ℂ} (row : Published fmt st i word)
+    (normal : Normal fmt (st i)) :
     (st i = 0 ∧ word = 0) ∨ ‖word-st i‖ < unit fmt * ‖st i‖ := by
-  simpa using pair_relative (by norm_num : (0:ℝ) < 1) (components row).1 (components row).2
+  simpa using pair_relative (by norm_num : (0:ℝ) < 1) (components row normal).1 (components row normal).2
 
 /-- Sufficient separation for a strict comparison with a nonnegative
 norm threshold. The test uses only the published word. A threshold inside
 the band still needs a separate check, as does a computed derivative. -/
 theorem comparison {st : ℕ → ℂ} {i : ℕ} {word : ℂ} {T : ℝ}
-    (row : Published fmt st i word) (pos : 0 ≤ T)
+    (row : Published fmt st i word) (normal : Normal fmt (st i)) (pos : 0 ≤ T)
     (clear : ‖word‖ < (1 - unit fmt) * T ∨ (1 + unit fmt) * T < ‖word‖) :
     (‖word‖ < T ↔ ‖st i‖ < T) ∧ (T < ‖word‖ ↔ T < ‖st i‖) := by
-  rcases published_relative row with ⟨hz,hw⟩ | close
+  rcases published_relative row normal with ⟨hz,hw⟩ | close
   · simp [hz,hw]
   have up := norm_sub_norm_le word (st i)
   have down := norm_sub_norm_le (st i) word

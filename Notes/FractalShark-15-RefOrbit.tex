@@ -39,8 +39,9 @@ depends on the recurrence and the final conversion
 Doubling the length of an orbit adds dependent updates. Doubling
 the width of a significand exposes more independent work inside
 each update. For short operands the CPU can finish a product while
-a parallel implementation is still distributing the work. MT3
-overlaps whole products and MT9 subdivides them further
+a parallel implementation is still distributing the work. MT2
+overlaps the two factored components, MT3 overlaps three separate
+products and MT9 subdivides them further
 (\cref{subsec:ref-orbit-mt}). At greater widths a GPU can distribute
 the growing set of coefficient products or transform operations
 across a grid (\cref{subsec:gpu-reference-parallelism}). A long
@@ -103,8 +104,11 @@ on the active GPU before it can run. \code{RefOrbitCalc} carries one
 policy decision through cache lookup and construction.
 
 \begin{enumerate}
-  \item The policy resolves the requested setting. In
-        \code{Auto}, the estimated precision selects \code{STPeriodicity}
+  \item The policy resolves the requested setting. The default,
+        \emph{Auto -- Adaptive}, selects the ordinary stage by width
+        and residency and checks any proposed shortcuts
+        (\cref{subsec:hybrid-width}). In conventional \code{Auto},
+        the estimated precision selects \code{STPeriodicity}
         below $640$ bits, \code{MTPeriodicity3} from $640$ through $4{,}095$ bits,
         \code{MTPeriodicity3PerturbMTHighMTMed3} from $4{,}096$ through
         $8{,}191$ bits, and MT9 from $8{,}192$ bits when at least nine logical
@@ -142,8 +146,10 @@ triggers a diagnostic and a debug assertion.
 actual dispatch. A reuse selection controls reference generation and subsequent
 medium-precision reference construction, rather than selecting the per-pixel
 render algorithm. Reuse storage is described in \cref{subsec:ref-orbit-reuse}.
-The legacy menu label ``MT2'' counts the two square workers; the implementation
-name MT3 also counts the calling thread. Explicit selections bypass Auto.
+MT2 and MT3 count the caller as one participant. MT2 uses the
+ST arithmetic with one worker. MT3 uses two square workers
+(\cref{subsec:ref-orbit-mt2,subsec:ref-orbit-mt3}). Explicit engine
+selections bypass automatic routing.
 Every selection name in the catalog is accepted by
 \code{-{}-perturbation-alg}. The CLI parser and help share one catalog, whose
 compile-time checks require one unique, nonempty name for every algorithm enum
@@ -164,9 +170,11 @@ value. Fixed and dynamic MT9 have separate enum values and selection names.
 \code{ST} & Factored MPIR recurrence, no periodicity. \\
 \code{MT} & MT3 expanded recurrence, no periodicity. \\
 \code{STPeriodicity} & ST with periodicity. \\
-\code{AdaptiveReturnMap} & Auto -- Adaptive. Varies working precision and
+\code{MTPeriodicity2} & Factored ST update on two threads with periodicity. \\
+\code{AdaptiveReturnMap} & Auto -- Adaptive (experimental default). Varies working precision and
   selects ordinary arithmetic for each stage (\cref{subsec:hybrid-width}). \\
 \code{AdaptiveCpuST} & Adaptive with serial factored MPIR products and serial fitting. \\
+\code{AdaptiveCpuMT2} & Adaptive with the two-thread factored update. \\
 \code{AdaptiveCpuMT3} & Adaptive with two square workers and the caller's cross product. \\
 \code{AdaptiveGpuDirect} & Adaptive with Direct Convolution for ordinary steps. \\
 \code{AdaptiveGpuNtt} & Adaptive with NTT for ordinary steps. \\
@@ -230,7 +238,7 @@ limbs. For example, on a 64-bit-limb build a request of 214 bits uses a
 width of 256 bits. If the selected CPU backend is dynamic MT9,
 its fixed-width implementation computes the reference. For the
 return maps in \cref{sec:ref-orbit-return-maps}, the rounded width
-sets the ST comparison precision. Each Adaptive selection can vary the
+sets the full-width comparison for the starting engine. Adaptive can vary the
 arithmetic and capture widths independently of that target
 (\cref{subsec:hybrid-width}). A replacement orbit follows its own
 generator's precision policy (\cref{subsec:return-map-delivery}).
@@ -614,8 +622,8 @@ $(3/4-1/2)(3/4+1/2)=(1/4)(5/4)=5/16$; both give imaginary part
 $2(3/4)(1/2)=3/4$.  Equality of these exact results does not require the
 rounded intermediate products to agree for arbitrary finite-precision inputs.
 
-The authoritative single-threaded CPU path uses the factored schedule through
-\code{mpf\_mul}; \code{MT3} uses independent $x_n^2$ and
+The authoritative single-threaded CPU path and MT2 use the factored
+schedule through \code{mpf\_mul}. MT3 uses independent $x_n^2$ and
 $y_n^2$ workers and a main-thread cross product. MT9 instead reconstructs
 each of those three products from exact half-width integer products
 (\cref{subsec:ref-orbit-mt9}). Both cooperative GPU engines fuse the

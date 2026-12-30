@@ -42,6 +42,8 @@ enum class RefOrbitBackend {
     AdaptiveCpuMT3,
     AdaptiveGpuDirect,
     AdaptiveGpuNtt,
+    MTPeriodicity2,
+    AdaptiveCpuMT2,
     IdLimit
 };
 
@@ -49,6 +51,8 @@ enum class RefOrbitProgressBackend {
     Direct,
     Ntt,
     CpuST,
+    CpuMT2,
+    AdaptiveCpuMT2,
     CpuMT3,
     CpuMT9,
     AdaptiveReturnMap,
@@ -95,6 +99,8 @@ struct RefOrbitDecision {
 // storage families and device-specific cooperative launch checks.
 class RefOrbitBackendPolicy {
 public:
+    // Below this MPIR width the product rarely amortizes a worker handoff.
+    static constexpr uint32_t AdaptiveParallelBits = 640;
     static std::span<const RefOrbitBackendOption> Catalog();
     static const RefOrbitBackendOption &Describe(RefOrbitBackend backend);
     static std::optional<RefOrbitBackend> Parse(std::string_view name);
@@ -109,14 +115,16 @@ public:
     IsAdaptive(RefOrbitBackend backend)
     {
         return backend == RefOrbitBackend::AdaptiveReturnMap ||
-               backend == RefOrbitBackend::AdaptiveCpuST || backend == RefOrbitBackend::AdaptiveCpuMT3 ||
+               backend == RefOrbitBackend::AdaptiveCpuST || backend == RefOrbitBackend::AdaptiveCpuMT2 ||
+               backend == RefOrbitBackend::AdaptiveCpuMT3 ||
                backend == RefOrbitBackend::AdaptiveGpuDirect ||
                backend == RefOrbitBackend::AdaptiveGpuNtt;
     }
     static constexpr bool
     IsAdaptiveCpu(RefOrbitBackend backend)
     {
-        return backend == RefOrbitBackend::AdaptiveCpuST || backend == RefOrbitBackend::AdaptiveCpuMT3;
+        return backend == RefOrbitBackend::AdaptiveCpuST || backend == RefOrbitBackend::AdaptiveCpuMT2 ||
+               backend == RefOrbitBackend::AdaptiveCpuMT3;
     }
     static bool RequiresReuse(RefOrbitBackend backend);
     static bool InvalidatesCache(RefOrbitBackend previous, RefOrbitBackend next);

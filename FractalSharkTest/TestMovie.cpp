@@ -121,7 +121,8 @@ TEST(MovieExport_CapturesViewAndPalette)
     ASSERT_EQ(config.Values.at("antialiasing"), "3");
     ASSERT_EQ(config.Values.at("iterations"), "12345");
     ASSERT_EQ(config.Values.at("render-algorithm"), "AutoSelect");
-    ASSERT_EQ(config.Values.at("perturbation-alg"), "Auto");
+    ASSERT_EQ(config.Values.at("perturbation-alg"), "AdaptiveReturnMap");
+    ASSERT_EQ(config.Values.at("allow-adaptive-restart"), "false");
     ASSERT_EQ(config.Values.at("zoom-per-frame"), "1.02");
     ASSERT_EQ(config.WideIterations, 8192u);
     ASSERT_EQ(config.Video.Fps, 30u);
@@ -184,6 +185,55 @@ TEST(MovieExport_CapturesViewAndPalette)
         current.SetPaletteAuxDepth(0);
     });
     ASSERT_NE(FractalShark::CaptureMovieConfiguration(fractal).Ini, configuration.Ini);
+}
+
+TEST(AdaptiveReturnMap_MovieAndBatchPolicy)
+{
+    MPIRPrecision restorePrecision{HighPrecision::defaultPrecisionInBits()};
+    MovieTestDirectory directory;
+    Fractal fractal(40, 24, nullptr, false, UINT64_MAX, true, GpuMode::Disabled);
+    fractal
+        .EnqueueMutation("export restart opt-out",
+                         [](Fractal &current) {
+                             current.View(5, false);
+                             current.SetPerturbationAlg(RefOrbitBackend::AdaptiveCpuMT3);
+                             current.SetFailOnAdaptiveRestart(false);
+                         })
+        .Wait();
+    const auto output =
+        BuildMovieCommandExport(directory.Path / "adaptive.ini", "cli", MovieCommandShell::Posix);
+    SaveMovieConfiguration(output, CaptureMovieConfiguration(fractal));
+    auto config = Cli::MovieConfig::Load(output.ConfigurationPath);
+    const auto request = Cli::BuildMovieSettings(config, UINT64_MAX).Request;
+    ASSERT_TRUE(request.AllowAdaptiveRestart);
+    ASSERT_TRUE(request.Perturbation == RefOrbitBackend::AdaptiveCpuMT3);
+    config.Values["allow-adaptive-restart"] = "ignore";
+    ASSERT_THROWS(Cli::BuildMovieSettings(config, UINT64_MAX), FractalSharkSeriousException);
+
+    const auto file = directory.Path / "batch.ini";
+    Cli::WriteMovieText(file,
+                        "[defaults]\nbuiltin-view=5\nout={name}.png\n"
+                        "render-algorithm=Cpu64PerturbedBLAV2HDR\n"
+                        "[image strict]\n[image allow]\nallow-adaptive-restart=true\n"
+                        "perturbation-alg=AdaptiveCpuMT2\n[image ordinary]\n"
+                        "perturbation-alg=Auto\nallow-adaptive-restart=false\n");
+    Cli::BatchFile batch;
+    std::string error;
+    ASSERT_TRUE(Cli::LoadBatchFile(file, batch, error));
+    ASSERT_EQ(batch.Images.size(), 3u);
+    const RefOrbitBackend expected[] = {
+        RefOrbitBackend::AdaptiveReturnMap, RefOrbitBackend::AdaptiveCpuMT2, RefOrbitBackend::Auto};
+    for (size_t i = 0; i < batch.Images.size(); ++i) {
+        ASSERT_TRUE(batch.Images[i].Error.empty());
+        Cli::CliArgs args;
+        std::ostringstream errors;
+        ASSERT_TRUE(Cli::ParseArgs(batch.Images[i].Arguments, args, errors));
+        ASSERT_TRUE(Cli::ValidateRenderArgs(args, error, false));
+        RenderRequest image;
+        ASSERT_EQ(Cli::BuildRenderRequest(args, image, error, 16, 16, UINT64_MAX), 0);
+        ASSERT_EQ(image.AllowAdaptiveRestart, i == 1);
+        ASSERT_TRUE(image.Perturbation == expected[i]);
+    }
 }
 
 TEST(OrbitStorage_MovieAndBatchSettings)

@@ -782,6 +782,37 @@ theorem prefix_word {f : SampleConversion.Format} {g E word y : ℝ}
     omega
   exact dist.trans_le (mul_le_mul_of_nonneg_left (spacing_lower safe) (by norm_num))
 
+/-- Native spacing stops shrinking below the first normal binade.
+HDR has no such floor. An independent check on each component allows
+a fast interior real part and an underflowing imaginary part, for example. -/
+def nativeUnit (f : SampleConversion.Format) : ℝ :=
+  (2:ℝ)^(if f.narrows then (-149:ℤ) else -1074)
+
+theorem native_lower {f : SampleConversion.Format} (native : f.isHdr = false) (y : ℝ) :
+    nativeUnit f ≤ spacing f y := by
+  unfold nativeUnit spacing
+  split <;> simp only [SampleConversion.Format.narrowingUnit,
+    SampleConversion.Format.extractionUnit,SampleConversion.Format.narrowingShift,
+    SampleConversion.Format.extractionShift,native,Bool.false_eq_true,ite_false] <;>
+    apply zpow_le_zpow_right₀ (by norm_num) <;> omega
+
+inductive RendererGate (f : SampleConversion.Format) (x E word : ℝ) : Prop where
+  | general (gate : Bounded f x E word)
+  | interior (gate : PrefixWindow f x E word)
+  | native (fixed : f.isHdr = false) (lattice : word = 0 ∨ nativeUnit f ≤ |word|)
+      (distance : |word-x| + E < nativeUnit f)
+
+theorem RendererGate.bound {f : SampleConversion.Format} {x y E word : ℝ}
+    (gate : RendererGate f x E word) (disk : |x-y| ≤ E) :
+    |word-y| < spacing f y := by
+  cases gate with
+  | general h => exact (checked_word h disk).2
+  | interior h => linarith only [prefix_word h disk,abs_nonneg (word-y)]
+  | native fixed _ distance =>
+    have close := (abs_add_le (word-x) (x-y)).trans (add_le_add le_rfl disk)
+    rw [sub_add_sub_cancel] at close
+    exact (close.trans_lt distance).trans_le (native_lower fixed y)
+
 /-- A sample can come from a regular capture, a polynomial or tail,
 or a checked leading window. The latter still requires a bound on the
 actual running state. No assumption of a repeated state is needed. -/
@@ -789,6 +820,8 @@ inductive Issued (f : SampleConversion.Format) (st : ℕ → ℂ) (i : ℕ)
     (center word : ℂ) (rx ry : ℝ) : Prop where
   | ordinary (sample : Evidence st i center rx ry)
       (x : Bounded f center.re rx word.re) (y : Bounded f center.im ry word.im)
+  | mixed (sample : Evidence st i center rx ry)
+      (x : RendererGate f center.re rx word.re) (y : RendererGate f center.im ry word.im)
   | matched (stage : ‖center - st i‖ ≤ min rx ry)
       (x : PrefixWindow f center.re rx word.re) (y : PrefixWindow f center.im ry word.im)
 
@@ -799,6 +832,7 @@ theorem Issued.bound {f : SampleConversion.Format} {st : ℕ → ℂ} {i : ℕ}
   cases row with
   | ordinary sample x y =>
     exact ⟨(checked_word x sample.bounds.1).2, (checked_word y sample.bounds.2).2⟩
+  | mixed sample x y => exact ⟨x.bound sample.bounds.1,y.bound sample.bounds.2⟩
   | matched stage x y =>
     have hx : |center.re-(st i).re| ≤ rx := by simpa using (Complex.abs_re_le_norm _).trans (stage.trans (min_le_left _ _))
     have hy : |center.im-(st i).im| ≤ ry := by simpa using (Complex.abs_im_le_norm _).trans (stage.trans (min_le_right _ _))

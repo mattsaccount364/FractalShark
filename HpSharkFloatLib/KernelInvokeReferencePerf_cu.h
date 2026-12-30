@@ -1,5 +1,6 @@
 #pragma once
 
+#include "ConsoleLog.h"
 #include "Exceptions.h"
 #include "HpSharkFloat.h"
 #include "KernelHpSharkReferenceOrbit.h"
@@ -263,6 +264,7 @@ InvokeHpSharkReferenceKernel(const HpShark::LaunchParams &launchParams,
         }
         if (!combo.OutputIterCount)
             throw FractalShark::FractalSharkSeriousException("Transform capture made no progress");
+        FractalShark::Log::GpuProgress();
         return;
     }
 
@@ -278,6 +280,8 @@ InvokeHpSharkReferenceKernel(const HpShark::LaunchParams &launchParams,
             throw FractalShark::FractalSharkSeriousException(oss.str());
         }
     }
+    if (combo.OutputIterCount && combo.PeriodicityStatus != PeriodicityResult::Unknown)
+        FractalShark::Log::GpuProgress();
     // The device copy borrows the workspace. Keep ownership exclusively in the host session.
     combo.Workspace = referenceWorkspace;
     combo.OwnedWorkspaceStorage = referenceWorkspaceStorage;

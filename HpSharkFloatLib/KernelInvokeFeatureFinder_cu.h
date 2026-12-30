@@ -180,8 +180,10 @@ GpuFeatureFinderSession<P>::Advance(uint64_t count)
                                            "cudaMemcpy(Newton progress)");
     if (measurements)
         measurements->ProgressNs += timer.LapNs();
-    if (state.OutputIterCount == count)
+    if (state.OutputIterCount == count) {
+        FractalShark::Log::GpuProgress();
         return true;
+    }
 
     HpShark::RefOrbitArithmetic::CheckCuda(
         cudaMemcpy(&state.Status, &device->Status, sizeof(state.Status), cudaMemcpyDeviceToHost),
@@ -643,6 +645,7 @@ FeatureFinderAdaptiveSession<P>::Advance(uint32_t count,
             (last.Y.Leading && last.Y.Exponent > returnExponent))
             throw FractalShark::FractalSharkSeriousException("Incomplete Adaptive Newton GPU batch");
     }
+    FractalShark::Log::GpuProgress();
     return written;
 }
 

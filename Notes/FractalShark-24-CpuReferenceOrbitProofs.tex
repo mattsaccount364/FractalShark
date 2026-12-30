@@ -527,8 +527,10 @@ were judged by that copy alone, the lost suffix could change the
 outcome. The proofs for \code{HybridReturnMap} and
 \code{AdaptiveReturnMap} track the unprojected state first, then
 the transmitted coordinates and finally the samples delivered to
-the observer of \cref{subsec:ref-orbit-hybrid}. The comparison is
-with the finite ST recurrence at the original precision \(P\).
+the observer of \cref{subsec:ref-orbit-hybrid}. The original ST
+lemmas give one instance. The current comparison follows the
+full-width starting engine selected in \cref{subsec:proof-adaptive-engines}.
+Its finite trajectory remains fixed across changes of engine and width.
 
 \paragraph{One error unit for two grids.}
 Put \(h=\min(P,q)\), \(\eta=2^{-h}\), where \(q\) is the active
@@ -592,8 +594,8 @@ a strict certificate.
 \paragraph{Fitting arbitrary retained orders.}
 Use the notation of \eqref{eq:hybrid-fit-error} and
 \eqref{eq:hybrid-fit}, omitting the subscript \(j\). The proof
-in \code{AdaptiveReturnMap} applies to the fit used with all four
-ordinary engines. A return estimate \(r\) with error \(E\) passing
+in \code{AdaptiveReturnMap} applies to all five ordinary engines.
+A return estimate \(r\) with error \(E\) passing
 \(|r|+E<M\) gives \(|t|\le U=M^2\). Write \(P(t)\) locally for
 the stored polynomial, \(Z\ge |S|\) and \(\epsilon\ge|H-S|\).
 For coefficient errors \(\rho_i\) define
@@ -635,9 +637,10 @@ used at every retained order, including recovery.
 
 The model checks the three-real-product identity, the square
 identity, operand clipping and the weighted sum of distinct
-rounding allowances. It assumes the reported local bounds enclose
-the primitive operations and that the retained convolution matches
-\eqref{eq:hybrid-fit}. The lemma \code{linear\_tile} justifies
+rounding allowances. It assumes the primitive bounds for the CPU
+operations. \Cref{subsec:proof-adaptive-segments,subsec:proof-device-fit}
+connect the varying order and device columns to \eqref{eq:hybrid-fit}.
+The lemma \code{linear\_tile} justifies
 using an independently generated linear sequence when its rows
 and errors agree. Thread communication remains an implementation
 assumption.
@@ -674,6 +677,94 @@ requires the Adaptive tests only at the new probe. The silent
 steps can use different rebase positions because the proof
 needs only the rebuilt state for the next probe.
 
+\subsection{From trained pieces to the rows actually copied}
+\label{subsec:proof-adaptive-segments}
+
+A fit may have a different degree at every row. It may also have
+been built for a different return. The proof must justify reuse
+without assuming agreement of the skipped values. The local
+variable in \cref{subsec:hybrid-polynomial} is either \(u^2\)
+or the displacement at a cut in the old passage. Denote it by
+\(t\), with \(|t|\le U\). The following results are in
+\code{AdaptiveReferenceSegments} and \code{AdaptiveReferencePath}.
+
+\paragraph{Changing the number of powers.}
+\code{zero\_extend} permits a larger incoming polynomial when
+all newly active slots are zero. \code{CoefficientTrace.valid}
+accepts the bounded host calculation or the digit calculation
+in \cref{subsec:proof-device-fit}. \code{FitRow.norm} bounds
+the polynomial by \(A|t|\). \code{FitRow.residual} accounts for
+all omitted ordered pairs in the convolution at the new degree
+and all errors in the retained coefficients. Together these
+supply the hypotheses of \eqref{eq:hybrid-proof-fit}. Earlier
+omissions stay in \(B,F\). No estimate of how many terms ought
+to suffice is used in this implication.
+
+\paragraph{A new traversal of a stored fit.}
+A \code{Training} value contains the coefficient arrays, earlier
+states and per-row bounds. It contains no later trajectory.
+\code{Scan.valid} bounds the error through the last row and
+\code{Scan.interior} gives \(|D_j|\le(A_j+B_j)U+F_j\) on the
+interior. \code{Training.reuse} instantiates both bounds at a
+new input, conditional on the initial error and displacement law.
+
+For a finite target, \code{FullReference.stepBound} charges at
+most \(\nu/2\) to each full-width step inside the disk. The
+parameter cancels between passages. With \(D_j=S_{b+j}-S_{a+j}\),
+\code{FullReference.difference} gives
+\[
+ \left|D_{j+1}-(2S_{a+j}+D_j)D_j\right|\le\nu .
+\]
+\code{FullReference.visit} proves by induction that the displacement
+law and the interior bound hold together. At each row the upper
+bound on the old state plus the proposed displacement must be at
+most four. Hence both actual inputs are in the disk, which licenses
+the next use of the difference inequality. Initial membership and
+the fit's scalar bounds suffice. There is no premise that a direct
+calculation has already checked every copied displacement.
+
+\code{TrainedCopy.protect} combines this result with the old
+capture radius, the row's two renderer gates and the index of its
+piece. \code{Path.trained} accepts the resulting interiors in the
+ordinary trajectory proof. \code{Path.trainedPrefix} covers a stop
+among them. The mathematical target must extend far enough to
+analyze the fit. The renderer need not evaluate or publish the
+unused suffix. A new traversal must still prove membership at
+every join.
+
+\paragraph{Composition in passage order.}
+\code{MapEntry.valid} charges either the first square or subtraction
+of the measured old state at a protected cut. \code{Piece.valid}
+uses Horner's bound on the actual incoming disk. \code{Pieces.valid}
+composes the pieces in order with zero base at intermediate joins.
+Only the last one adds the old endpoint and its uncertainty.
+\code{Fit.sound} then gives the next state enclosure. Training may
+occur in another order because disjoint row writes commute
+(\code{segment\_writes}). The actual partition, buffer lifetime,
+worker joins and primitive error estimates remain implementation
+obligations.
+
+\paragraph{Counting work.}
+For \(1\le m\le4\), \code{fitProducts\_counter} checks the number
+of real CPU products per update in \cref{tab:hybrid-return-orders},
+\[
+  3m+2\lfloor m/2\rfloor+3\lfloor(m-1)^2/4\rfloor .
+\]
+The count increases strictly with the active order.
+\code{fitting\_cost} gives a sufficient condition against a
+three-product recurrence. For \(r>0\) trained rows and \(s\ge8r\)
+displaced updates, even \(22r<3s\). Sharing and delayed activation
+can give a saving sooner. For a completed path ending at or before
+the stop, \code{Completed.net} charges only observed rows of a
+last partial block. A strict saving in ordinary positions is
+equivalent to extra ordinary work being less than the displaced
+count. \code{Completed.mt3\_cost} removes the initial parameter
+load on both sides. For \(x\) extra advances and \(f\) training
+products the precise inequality is \(3x+f<3s\).
+\code{shared\_rows}, \code{view35\_counts} and \code{view35\_work}
+check the arithmetic of the example in \cref{subsec:return-map-example}.
+The counts are inputs. Lean does not measure the run or price
+different precisions, scheduling, joins or transfers.
 \subsection{What a reduced precision guarantees}
 \label{subsec:proof-adaptive-accuracy}
 
@@ -685,11 +776,13 @@ test in \eqref{eq:hybrid-sample}.
 
 \paragraph{Minimum widths.}
 For a whole-limb candidate \(q\), \code{ReturnMapAccuracy.covers\_iff}
-characterizes the proposal exactly. Either \(q\ge P\), or
-\(q\ge54\) and \(q+b_j\ge P+2w_j\). Thus the rounded proposal is
+characterizes the unreserved proposal. Either \(q\ge P\), or
+\(q\ge54\) and \(q+b_j\ge P+2w_j\). The rounded proposal is
 the least whole-limb width satisfying this rule for limb-aligned
-\(P\). The forecast of \cref{subsec:hybrid-width} can only increase
-a reduction request (\code{preview\_range}, \code{preview\_step}).
+\(P\). The extra nonnegative reserve \(R\) in
+\eqref{eq:hybrid-request} preserves this lower bound. The forecast
+can also increase a request (\code{preview\_range}, \code{preview\_step}).
+Neither proposal is an acceptance test.
 No prediction of the next return is necessary for that property.
 
 The allowance itself admits a different inverse. For any integer
@@ -766,11 +859,20 @@ less than \(21/32\) ULP after a permitted interior displacement
 (\code{matched}, \code{shifted}). The separate \code{Reserved}
 case reuses the regular check with an enlarged radius.
 
-Let \(\lambda=2^{1-d}\). A zero component is exact. Every nonzero
-coordinate satisfies \(|v-y|<\lambda|y|\), including when native
-spacing is affected by underflow. The proof uses an unrestricted
-exponent for the bound and rejects lossy conversion to zero.
-The sign therefore agrees. Squaring and adding gives
+Native subnormals need a separate argument. The predicate
+\code{RendererGate} permits an absolute test at the least subnormal
+spacing in addition to the ordinary and interior tests.
+\code{RendererGate.bound} proves the strict component bound using
+the larger of unrestricted and native minimum spacing.
+\code{ReturnMapAccuracy.\allowbreak renderer\_component} recovers
+the relative result when the target component is HDR, zero or in
+the native normal range. In particular, a native word rounded to
+zero can be a valid approximation to a tiny nonzero coordinate.
+
+Suppose both coordinates meet that range condition
+(\code{ReturnMapAccuracy.Normal}). Let \(\lambda=2^{1-d}\).
+A zero component is then exact. Every nonzero coordinate satisfies
+\(|v-y|<\lambda|y|\) and the sign agrees. Squaring and adding gives
 \begin{equation}
  S_j=0\ \Longrightarrow\ v_j=0,\qquad
  S_j\ne0\ \Longrightarrow\ |v_j-S_j|<\lambda |S_j|.
@@ -1005,14 +1107,17 @@ step. The problem is to keep a single comparison trajectory while
 the source, destination and parameter have different widths
 (\cref{subsec:ref-orbit-hybrid,subsec:hybrid-width}).
 The Lean module \code{AdaptiveEngines} distinguishes automatic
-selection from a fixed request for serial CPU, a CPU team, GPU Direct
+selection from a fixed request for ST, MT2, MT3, GPU Direct
 or GPU NTT. The scheduling inputs include available processors,
 CUDA and cooperative eligibility, reference width, stage width and
 residency. The model takes these inputs from the caller.
 
 For an automatic reference without CUDA, \code{cpu\_team} derives
-the MT3 route from at least 640 requested bits and three logical
-processors. For a manual selection, \code{pinned} proves that a
+the MT2 route from at least 640 requested bits and two logical
+processors. With CUDA, automatic CPU stages use the stage width.
+The separate \code{NewtonStage.no\_mt2} excludes this reference-only
+engine from Newton refinement. For a manual selection, \code{pinned}
+proves that a
 successful choice has exactly the requested engine. The list
 induction in \code{trace\_pinned} also allows retries and ordinary
 recovery. The implication holds for arbitrary changing widths.
@@ -1027,9 +1132,16 @@ The selector sees the requested width before MPIR rounds it to
 \(P\) bits. For example, requests for 639 and 640 bits give the same
 640-bit host grid but lie on opposite sides of the CPU team threshold.
 
-For \(a\) active 32-bit GPU words, \code{deviceWidth} uses
-\(q=\min(32a,P)\). If a proposed width \(b\le P\) fits in those words,
-\code{device\_cover} proves \(b\le q\le P\). The smallest device
+For a device request of \(b\) bits, put \(n=\lceil b/32\rceil\).
+The smallest supported power-of-two bucket \(D\) covering \(n\)
+has \(256\le D\le524{,}288\) words. Its active window is
+\(a=\min(D,\max(n,D/2+1))\). Theorems \code{window\_cover}
+and \code{full\_window} show coverage and recover the full charge
+at \(b=P\). Thus a 4,928-bit request uses 154 active words in
+a 256-word allocation. The unused 102 words provide no automatic
+increase in the guaranteed width. If a resident grid is retained,
+the proof uses the actual active words. With \(q=\min(32a,P)\),
+\code{device\_cover} proves \(b\le q\le P\) when the request fits.
 family permits 129 active words, or 4128 bits. Rounding that count up
 to 4160 bits would underestimate the local allowance by a factor of
 \(2^{32}\) when \(P\ge4160\). The grid estimates in
@@ -1042,26 +1154,34 @@ A CPU step can read an old grid of another width. The mixed-grid
 versions of \code{SingleThreaded.step\_error} and
 \code{expanded\_step\_error} use the destination rounding units
 for each primitive. In \code{AdaptiveReferenceArithmetic},
-\code{team\_error} applies the latter result to two joined squares
-and the caller's cross product, without another operand copy.
+\code{TwoStep.serial} identifies the joined MT2 operations with
+the serial expression. For MT3, \code{copied\_square} accounts
+for the operand copy before a worker square and \code{team\_error}
+combines both square workers with the caller's cross product.
 The local bounds are
 \[
  \|G'-(G^2+c_\star)\|_1 \le
  \eta\bigl(k\|G\|_1^2+2\|c_\star\|_1\bigr),\qquad
- k=\begin{cases}32&\text{for ST},\\9&\text{for MT3}.\end{cases}
+ k=\begin{cases}32&\text{for ST and MT2},\\11&\text{for MT3}.\end{cases}
 \]
 With \(|G|\le4\), \(\|G\|_1^2\le2|G|^2\le32\). For
 \(\|c_\star\|_1\le8\), \code{host\_error} therefore bounds the
-Euclidean residual by \(1040\eta\) or \(304\eta\).
-The comparison step at \(P\) bits contributes at most another
-\(1040\eta\) when \(|S_j|\le4\).
-Theorems \code{st\_noise} and \code{mt3\_noise} give the resulting
-\(2080\eta\) and \(1344\eta\) bounds on the difference of residuals.
+Euclidean residual by \(1040\eta\) or \(368\eta\).
+Adding the two local bounds for the same formula gives
+\(2080\eta\) for ST and MT2 (\code{st\_noise}, \code{mt2\_noise})
+and \(736\eta\) for MT3 (\code{mt3\_noise}). A comparison of
+MT3 with ST costs at most \(1408\eta\)
+(\code{mt3\_against\_st}). These are upper bounds. Their order
+does not determine which individual result is closer to the exact
+orbit.
 
 The relation \code{Product} associates each CPU formula with its
 rounded operands and results. For either GPU engine it requires the
 parameter loads and fused result grids from \cref{subsec:proof-hybrid-return}.
-Theorem \code{Product.noise} covers all four with \(4096\eta\).
+Theorem \code{Product.noise} covers any combination of target
+and ordinary engine with \(4096\eta\) in the disk.
+\code{Product.scaled} supplies the quadratic scale factor of
+\eqref{eq:hybrid-gpu-error} for larger operands.
 Theorem \code{Transition.ordinary} then charges both the local
 allowance and the inherited uncertainty in \eqref{eq:hybrid-gpu-error}.
 The worker proof requires distinct outputs, immutable inputs and
@@ -1069,9 +1189,12 @@ completion before consumption. The GPU proof requires the fused
 product contract. Neither establishes native synchronization.
 
 \paragraph{Combining ordinary work and shortcuts.}
-The trajectory proof starts with \code{Serial.source} in
-\code{AdaptiveReferencePath}. The theorem reconstructs the finite comparison from the parameter copy,
-the copy into \(S_1\) and the subsequent ST operations.
+The trajectory proof starts with \code{Seed.error} and
+\code{FullReference.source} in \code{AdaptiveReferencePath}.
+The target consists of the initial parameter copy, a host or
+device seed and the full-width operations of one engine.
+\code{Path.target} proves that the first engine fixes that choice,
+including when later stages use other products.
 Theorem \code{Path.valid} carries three facts by induction. The
 comparison recurrence satisfies its residual bound up to the
 current index, the unprojected endpoint disk contains that state,
@@ -1082,6 +1205,8 @@ and every issued component passes the spacing bound.
 An interpolation jump uses the checked block bounds of
 \cref{subsec:proof-interpolated-return}. A transfer adds rounding
 error at the same index. A replay must supply another enclosure there.
+\Cref{subsec:proof-adaptive-rejoin} derives the special case of zero
+radius after a verified return or replay.
 
 The proof requires sound fitted residuals, transported tail bounds,
 enclosing histories and actual conversion checks. A scheduler's
@@ -1095,6 +1220,58 @@ and \(x<k\), then \code{Path.saving} gives strictly fewer than
 belong in \(x\). A stop before the proposed endpoint requires
 accounting for the unused suffix as well.
 
+\subsection{Exact continuation and localized recovery}
+\label{subsec:proof-adaptive-rejoin}
+
+The test in \cref{subsec:hybrid-rejoin} needs a stronger conclusion
+than proximity of the current projection. The next finite input
+must be identical in both components before the inherited radius
+can be set to zero. \code{AdaptiveReferenceRounding} derives this
+conclusion for the alignments used at small returns.
+
+\paragraph{A common cell.}
+Let the product magnitude be \(n f+r\), with \(0\le r<f\), where
+\(f\) is a fine binary unit larger than the error radius. Let
+\(2^w f\) be the alignment of interest. If \(n\bmod 2^w\) is
+neither zero nor \(2^w-1\), the product has at least \(f\) of
+clearance on each side. \code{cell\_of\_bits} gives a strict
+cell. \code{Cell.same} and \code{Cell.coarsen} preserve the
+truncated value for either sign and for any aligned coarser grid.
+\code{square\_window} combines transport from the incoming disk
+with the computed square error, local arithmetic and any alignment
+loss. \code{PreAdd.error} and \code{PreAdd.window} specialize it
+to the modeled factored, expanded and GPU products.
+
+\code{cpu\_difference} and \code{cpu\_aligned} handle MPIR's extra
+aligned limb on far subtraction. On the GPU, \code{gpu\_range}
+bounds the possible exponent change and \code{Cell.gpu} treats
+the aligned addend and adjacent binade grids. \code{Finish.same}
+derives equality of a finished component. \code{Rejoin.equal}
+applies the result to the pair. The proof assumes correct extraction
+of the significant bits, the indicated MPIR alignment branches
+and the fused GPU grid contract. A different grid or an interval
+touching a boundary cannot invoke the result without new evidence.
+
+\paragraph{Resuming a finite trajectory.}
+\code{StepGuard.valid} allows transport, deterministic full-width
+arithmetic from an identical input, or the two successful component
+tests. \code{FullReference.escape} proves that a full-width target
+outside radius four stays outside under the stated parameter and
+product bounds. \code{FullReference.before} thus recovers the
+earlier bounded prefix from an in-disk endpoint.
+
+\code{Checkpoint.replay} recovers the target from an exact state or
+a saved input with a proved identical successor. \code{Path.repair}
+leaves the logical index, issued samples and engine trace unchanged
+and proves the replay from a usable checkpoint after the seed is
+shorter than recalculation from the seed. The bound concerns the
+suffix alone. A suitable checkpoint need not exist. For rejection
+with replacement disabled, \code{strict\_rejection} proves no
+publication and preservation of the prior frame in the model.
+The permissive \code{restart} result uses only the replacement
+producer. The proofs assume faithful control flow, accurate status
+and correct buffer ownership. They give no unconditional guarantee
+that an arbitrary parameter avoids a restart.
 \subsection{Delivery and work over many blocks}
 \label{subsec:proof-hybrid-work}
 
@@ -1126,9 +1303,9 @@ the computed stop. Combining the fold with \code{same\_stream},
 \code{certified\_commit} yields the ST storage and exit on success
 and no result on cancellation.
 
-By \code{whole\_restart}, rejection after any such prefix returns
-only the selected ordinary producer's result. Its storage and exit
-can both differ from ST on a GPU restart. Even unread events in a
+With replacement allowed, \code{whole\_restart} reduces rejection
+after any such prefix to the selected ordinary producer's result.
+Its storage and exit can differ from the attempted run. Even unread events in a
 speculative batch have no effect. Cancellation gives no result and
 launches no replacement. The model takes the selection and outcome
 of the ordinary producer as inputs. It assumes the GPU arithmetic
@@ -1148,10 +1325,10 @@ state at the same logical index. Given arithmetic and indexing
 evidence at each transition and coverage through the observer's last
 probe, \code{Walk.stopped} returns the fold over precisely the
 visited prefix, or no result on cancellation. All consumed rows
-satisfy the component bound and \eqref{eq:hybrid-relative}.
-The stop may lie inside the last jump. The proof does not assert
-that Adaptive makes the ST stopping decision or produces the
-same image.
+satisfy the component bound. The additional range condition in
+\cref{subsec:proof-adaptive-accuracy} gives \eqref{eq:hybrid-relative}.
+The stop may lie inside the last jump. The proof makes no claim of
+equal stopping decisions or pixels across independent runs.
 
 \paragraph{A count of device steps.}
 Let \(o\) count ordinary advances, \(s\) the lengths of completed

@@ -196,6 +196,16 @@ public:
 
     HighPrecision GetZoomFactor() const;
     void SetPerturbationAlg(RefOrbitCalc::PerturbationAlg alg);
+    void
+    SetFailOnAdaptiveRestart(bool fail) noexcept
+    {
+        m_RefOrbit.SetFailOnAdaptiveRestart(fail);
+    }
+    bool
+    FailOnAdaptiveRestart() const noexcept
+    {
+        return m_RefOrbit.FailOnAdaptiveRestart();
+    }
     RefOrbitCalc::PerturbationAlg GetPerturbationAlg() const;
     RefOrbitCalc::PerturbationAlg GetRequestedPerturbationAlg() const;
     void SetReferencePrecisionOverride(uint64_t bits);

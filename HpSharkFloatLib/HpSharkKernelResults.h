@@ -213,11 +213,16 @@ HpSharkReferenceOneShotRequiredStage()
 // Non-owning view of one capture batch. Each row stores two exponent/sign
 // tags (2 * frexp exponent + sign) followed by X and Y, each a normalized
 // little-endian magnitude times 2^(exponent - 32*Words). Width is uniform
-// within a session and never exceeds the active limbs. A zero leading word
-// is a range-stop marker, never an exact zero.
+// within a session and never exceeds the active limbs. An all-zero row
+// marks an unsupported step. Only ZeroTag denotes an exact device zero.
 struct CaptureWindow {
     static constexpr int MinimumExponent = -(1 << 26);
-    static constexpr int MaximumExponent = 2;
+    static constexpr uint32_t ZeroTag = 0x80000000u;
+    // At |component| >= 32 and |c| <= 4 the renderer already has a
+    // terminal sample. Retain that sample, but never square it. Squaring
+    // two components below 32 and adding c yields components below 2^12.
+    static constexpr int LastInputExponent = 5;
+    static constexpr int MaximumExponent = 12;
     uint32_t *Data{};
     uint32_t Words{};
     // Adaptive can request a single wide sample per batch. The prefix

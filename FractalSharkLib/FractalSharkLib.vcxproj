@@ -105,7 +105,9 @@
     <ClInclude Include="RefOrbit\RefOrbitBlockStore.h" />
     <ClInclude Include="RefOrbit\RefOrbitStorageBuilder.h" />
     <ClInclude Include="RefOrbit\RefOrbitPublication.h" />
+    <ClInclude Include="RefOrbit\RefOrbitAdaptiveRounding.h" />
     <ClInclude Include="RefOrbit\RefOrbitAdaptiveTrajectory.h" />
+    <ClInclude Include="RefOrbit\RefOrbitMT2.h" />
     <ClInclude Include="RefOrbit\RefOrbitAdaptiveInterpolation.h" />
     <ClInclude Include="RefOrbit\RefOrbitAdaptivePolynomial.h" />
     <ClInclude Include="RefOrbit\RefOrbitAdaptiveCapture.h" />
@@ -175,6 +177,9 @@
       <FloatingPointModel>Strict</FloatingPointModel>
     </ClCompile>
     <ClCompile Include="RefOrbit\RefOrbitPrecision.cpp">
+      <FloatingPointModel>Strict</FloatingPointModel>
+    </ClCompile>
+    <ClCompile Include="RefOrbit\RefOrbitAdaptiveFit.cpp">
       <FloatingPointModel>Strict</FloatingPointModel>
     </ClCompile>
     <ClCompile Include="RefOrbit\RefOrbitAdaptiveGenerator.cpp">

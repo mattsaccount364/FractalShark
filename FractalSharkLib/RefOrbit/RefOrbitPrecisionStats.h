@@ -6,6 +6,27 @@
 
 namespace FractalShark {
 
+// Arithmetic charged to polynomial training alone. Include completed
+// coefficient updates even on rejected attempts. A row transferred to
+// another level is counted as shared, never as a second update.
+struct RefOrbitFitWork {
+    uint64_t Rows{};
+    uint64_t ScalarProducts{}; // CPU coefficient updates only.
+    uint64_t DeviceRows{};
+    uint64_t DevicePieces{};
+    uint64_t SharedRows{};
+
+    void
+    ChargeRow(uint32_t terms)
+    {
+        // Three real products per linear complex term, two per square
+        // and three per distinct off-diagonal pair. The factor two on
+        // cross terms is an addition. Totals for 1..4 powers: 3,8,14,22.
+        ++Rows;
+        ScalarProducts += 3 * terms + 2 * (terms / 2) + 3 * (((terms - 1) * (terms - 1)) / 4);
+    }
+};
+
 // Counts are logical samples, excluding the synthetic zero. Recovery is
 // additional arithmetic and never a second publication of those samples.
 struct RefOrbitReturnMapStats {
@@ -60,15 +81,28 @@ struct RefOrbitReturnMapStats {
     uint32_t FitBits{};
     uint32_t Terms{};
     uint32_t Levels{};
-    uint32_t ShorterFits{}; // Polynomial levels starting beyond the end of their template.
+    uint32_t MaxFitThreads{};
+    uint64_t FitNanoseconds{}; // Wall time in all attempted fits, including declines and team joins.
+    uint32_t ShorterFits{};    // Polynomial levels starting beyond the end of their template.
+    RefOrbitFitWork FitWork;
+    // The engine split counts accepted logical samples. Physical CPU
+    // updates exclude the seed and include retries and history scans.
+    uint64_t CpuUpdates{};
+    uint64_t HistoryCpuUpdates{};
+    uint64_t HistoryGpuSamples{}; // Already included in GpuSamples.
     uint64_t CpuSteps{};
-    uint64_t Mt3Steps{}; // Subset of CPU samples generated with the square workers.
+    uint64_t Mt2Steps{}; // Subset computed with the ST-ordered imaginary product worker.
+    uint64_t Mt3Steps{}; // Subset computed with the two square workers.
     uint64_t DirectSteps{};
     uint64_t TransformSteps{};
     uint64_t PrecisionDrops{};
     uint64_t PrecisionRises{};
     uint64_t BackendChanges{};
     uint64_t CheckpointRestores{};
+    uint64_t ProtectedSteps{}; // Ordinary prefix steps before a shifted polynomial.
+    uint64_t ExactReturns{};   // Both next components proved in one target rounding cell.
+    uint64_t OrdinaryContinuations{};
+    bool GpuTarget{}; // Immutable comparison arithmetic of the first step.
     uint64_t ScratchBytes{};
     double MinimumHeadroom{std::numeric_limits<double>::infinity()};
     bool Parallel{};

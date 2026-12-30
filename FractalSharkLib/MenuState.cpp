@@ -158,6 +158,8 @@ MenuState::IsChecked(uint32_t commandId) const noexcept
     switch (commandId) {
         case IDM_REPAINTING:
             return m_Fractal.GetRepaint();
+        case static_cast<uint32_t>(FractalCommand::FailOnAdaptiveRestart):
+            return m_Fractal.FailOnAdaptiveRestart();
 
         default:
             return false;

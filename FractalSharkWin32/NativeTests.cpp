@@ -34,6 +34,7 @@ TEST(MenuState_WindowsNativeRadioIndicators)
     // Check the actual HMENU. A correct model alone would miss the themed
     // checkmark disappearing behind an action bitmap.
     size_t checked = 0;
+    bool sawRestart = false;
     const auto visit = [&](const auto &self, HMENU popup, std::span<const Node> nodes) -> void {
         ASSERT_TRUE(popup);
         ASSERT_EQ(::GetMenuItemCount(popup), static_cast<int>(nodes.size()));
@@ -61,11 +62,22 @@ TEST(MenuState_WindowsNativeRadioIndicators)
                 checked += selected;
             } else {
                 ASSERT_TRUE((item.fType & MFT_RADIOCHECK) == 0);
+                MENUINFO info{};
+                info.cbSize = sizeof(info);
+                info.fMask = MIM_STYLE;
+                ASSERT_TRUE(::GetMenuInfo(popup, &info));
+                if (info.dwStyle & MNS_NOCHECK)
+                    ASSERT_TRUE(text[0] == (selected ? L'\u2611' : L'\u2610'));
+                if (node.id == static_cast<uint32_t>(FractalCommand::FailOnAdaptiveRestart)) {
+                    ASSERT_TRUE(selected && text[0] == L'\u2611');
+                    sawRestart = true;
+                }
             }
         }
     };
     visit(visit, Win32::DynamicPopupMenu::GetPopup(root.get()), menu);
     ASSERT_EQ(checked, size_t{15});
+    ASSERT_TRUE(sawRestart);
 }
 
 TEST(HeapWindowsAlignedAllocCompatibility)

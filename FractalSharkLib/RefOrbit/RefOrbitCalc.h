@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Exceptions.h"
 #include "TaskWorkers.h"
 namespace FractalShark {
 struct RefOrbitDisplay;
@@ -50,6 +51,14 @@ namespace FractalShark {
 namespace Tests {
 class RefOrbitStorageTraceAccess;
 }
+
+// An exhausted adaptive attempt has already discarded its private output.
+// The render queue can reject this one operation and keep its last final frame.
+struct AdaptiveRestartRequired final : FractalSharkSeriousException {
+    explicit AdaptiveRestartRequired(const std::string &message) : FractalSharkSeriousException(message)
+    {
+    }
+};
 
 class RefOrbitCalc {
     friend class Tests::RefOrbitStorageTraceAccess;
@@ -218,6 +227,16 @@ public:
     };
 
     void SetPerturbationAlg(PerturbationAlg alg);
+    void
+    SetFailOnAdaptiveRestart(bool fail) noexcept
+    {
+        m_FailOnAdaptiveRestart.store(fail);
+    }
+    bool
+    FailOnAdaptiveRestart() const noexcept
+    {
+        return m_FailOnAdaptiveRestart.load();
+    }
     void SetReferencePrecisionOverride(uint64_t bits);
     uint64_t GetReferencePrecisionOverride() const;
     // Preserve the user's Auto checkmark independently of a specific
@@ -417,7 +436,8 @@ private:
               bool Periodicity,
               BenchmarkMode BenchmarkState,
               PerturbExtras PExtras,
-              ReuseMode Reuse>
+              ReuseMode Reuse,
+              bool Parallel>
     void AddPerturbationReferencePointST(const FractalShark::RefOrbitDecision &decision,
                                          const PointZoomBBConverter &ptz,
                                          HighPrecision initX,
@@ -503,6 +523,7 @@ private:
 
     // The popup can read the requested radio selection during a long build.
     std::atomic<PerturbationAlg> m_PerturbationAlg;
+    std::atomic<bool> m_FailOnAdaptiveRestart{true};
     std::optional<FractalShark::RefOrbitDynamicPrecisionStats> m_LastDynamicPrecisionStats;
     FractalShark::RefOrbitMT9DiagnosticObserver *m_MT9DiagnosticObserver{};
     // These teams survive cache invalidation, precision changes and LA-only

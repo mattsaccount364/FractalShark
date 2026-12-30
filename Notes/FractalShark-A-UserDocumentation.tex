@@ -368,9 +368,9 @@ A red star identifies a separate calculation such as a high-resolution export.
     \item[Scaled] An alternative perturbation formulation using a
     rescaled delta. The usable depth depends on sample spacing and the
     arithmetic selected (\cref{sec:perturb-only-scaled}).
-    \item[LA only / Perturb only] GPU modes of the LA~v2 kernel that
-    isolate approximation or scalar perturbation. Auto also uses
-    perturbation alone at moderate zoom.
+    \item[Perturb only] The GPU evaluates individual perturbation steps
+    without building a linear approximation table. Auto also uses
+    this mode at moderate zoom.
   \end{description}
   For example, \emph{HDRx2x32 GPU -- LA~v2} uses a two-float
   mantissa and an extended exponent range. Select \emph{Orbit storage}
@@ -482,16 +482,6 @@ A red star identifies a separate calculation such as a high-resolution export.
           \item \emph{HDRx64 GPU -- Perturbation BLA} (radio)
         \end{itemize}
 
-      \item \emph{LA Only (for testing)} (submenu): Test configurations that run only the linear-approximation portion of the pipeline.
-        \begin{itemize}
-          \item \emph{1x32 GPU -- LA~v2 -- LA only} (radio)
-          \item \emph{2x32 GPU -- LA~v2 -- LA only} (radio)
-          \item \emph{1x64 GPU -- LA~v2 -- LA only} (radio)
-          \item \emph{HDRx32 GPU -- LA~v2 -- LA only} (radio)
-          \item \emph{HDRx2x32 GPU -- LA~v2 -- LA only} (radio)
-          \item \emph{HDRx64 GPU -- LA~v2 -- LA only} (radio)
-        \end{itemize}
-
       \item \emph{Perturbation Only} (submenu): Test configurations that run only the perturbation portion of the pipeline.
         \begin{itemize}
           \item \emph{1x32 GPU -- Perturb only} (radio)
@@ -538,7 +528,7 @@ A red star identifies a separate calculation such as a high-resolution export.
     The lossless choices reproduce the uncompressed sample bits. The
     smallest stream depends on the view. All five choices are available
     with CPU HDRx32 and HDRx64 LA~v2 and with GPU LA~v2 and LA~v3,
-    including the LA~v2 perturbation-only and LA-only variants.
+    including the LA~v2 perturbation-only variant.
     The GPU supports float, double and 2x32 with or without HDR.
     Selecting an unsupported renderer resets the choice to Uncompressed.
     The same reset occurs when Auto switches to such a renderer.
@@ -1216,7 +1206,7 @@ results first.
   \item \code{o}: Force recalculation.
   \item \code{O} (\code{Shift+o}): Clear \emph{all} perturbation results, then recalculate.
   \item \code{p}: Force recalculation.
-  \item \code{P} (\code{Shift+p}): Clear \emph{LA-only} perturbation results, then recalculate.
+  \item \code{P} (\code{Shift+p}): Clear the LA tables, then recalculate.
 \end{itemize}
 (The in-application hotkey dialog groups \code{i/I}, \code{o/O},
 \code{p/P}, and \code{r/R} under ``Recalculating and Benchmarking'' with
@@ -1248,7 +1238,7 @@ orbit error, so it cannot guarantee a pixel's escape count.
 
 \paragraph{Linear approximation parameter tuning (powers-of-two adjustments).}
 These keys adjust linear-approximation thresholds and period-detection thresholds.
-After changing parameters, \FractalShark{} clears LA-only perturbation results and
+After changing parameters, \FractalShark{} clears the LA tables and
 uses the new thresholds on the next calculation.
 \begin{itemize}
   \item \code{h}: Increase LA threshold scale exponents (less accurate / faster per-pixel).
@@ -1316,10 +1306,10 @@ the change before assuming the shortcut failed.
 
 \subsubsection{Comparing rendering modes}
 
-At a depth where LA~v2 accepts many steps, try \emph{LA only} as a quick
-preview. Omitting the perturbation pass can preserve the broad outline
-while losing fine detail. Return to the full pipeline at the same view
-to see where the shorter steps matter (\cref{sec:la-v2-perturb}).
+To see how much work LA~v2 saves, compare it with \emph{Perturb only}
+using the same reference, sample precision and iteration limit. Both
+finish each pixel. A view with long jumps can take much longer to render
+with individual perturbation steps (\cref{sec:la-v2-perturb}).
 
 For a version comparison, choose the full LA~v2 and LA~v3 entries
 with the same precision, compression, iteration limit and sampling.

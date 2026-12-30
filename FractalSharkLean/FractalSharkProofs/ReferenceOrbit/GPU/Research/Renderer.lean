@@ -68,8 +68,8 @@ theorem prepare (a b z δ offset prep out : ℂ) :
     out-(a*(δ*(2*z+δ))+b*offset) =
       (out-(a*prep+b*offset))+a*(prep-δ*(2*z+δ)) := by ring
 
--- LA-only output has no scalar continuation. Perturbation-only uses an
--- empty prefix. In the combined case a handoff is charged exactly once.
+-- Perturbation-only uses an empty prefix. The combined case charges
+-- the approximation-to-perturbation handoff exactly once.
 theorem handoff (prefixErr copyErr gain tailErr : ℂ) (a b c d : ℝ)
     (hp : ‖prefixErr‖ ≤ a) (hc : ‖copyErr‖ ≤ b)
     (hg : ‖gain‖ ≤ c) (ht : ‖tailErr‖ ≤ d) :

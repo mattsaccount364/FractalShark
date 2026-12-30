@@ -310,32 +310,6 @@ static const ::FractalShark::Node menu[] = {
 
              FS_POPUP0(
                  L"LAv2",
-                 FS_POPUP0(
-                     L"LA Only (for testing)",
-                     ::FractalShark::Radio(L"1x32 GPU - LAv2 - LA only",
-                                           ::FractalShark::FractalCommand::AlgGpu1x32PerturbLav2Lao,
-                                           ::FractalShark::RadioGroup::RenderAlgorithm,
-                                           ::FractalShark::Rule::EnableIfGpuActive),
-                     ::FractalShark::Radio(L"2x32 GPU - LAv2 - LA only",
-                                           ::FractalShark::FractalCommand::AlgGpu2x32PerturbLav2Lao,
-                                           ::FractalShark::RadioGroup::RenderAlgorithm,
-                                           ::FractalShark::Rule::EnableIfGpuActive),
-                     ::FractalShark::Radio(L"1x64 GPU - LAv2 - LA only",
-                                           ::FractalShark::FractalCommand::AlgGpu1x64PerturbLav2Lao,
-                                           ::FractalShark::RadioGroup::RenderAlgorithm,
-                                           ::FractalShark::Rule::EnableIfGpuActive),
-                     ::FractalShark::Radio(L"HDRx32 GPU - LAv2 - LA only",
-                                           ::FractalShark::FractalCommand::AlgGpuHdr32PerturbLav2Lao,
-                                           ::FractalShark::RadioGroup::RenderAlgorithm,
-                                           ::FractalShark::Rule::EnableIfGpuActive),
-                     ::FractalShark::Radio(L"HDRx2x32 GPU - LAv2 - LA only",
-                                           ::FractalShark::FractalCommand::AlgGpuHdr2x32PerturbLav2Lao,
-                                           ::FractalShark::RadioGroup::RenderAlgorithm,
-                                           ::FractalShark::Rule::EnableIfGpuActive),
-                     ::FractalShark::Radio(L"HDRx64 GPU - LAv2 - LA only",
-                                           ::FractalShark::FractalCommand::AlgGpuHdr64PerturbLav2Lao,
-                                           ::FractalShark::RadioGroup::RenderAlgorithm,
-                                           ::FractalShark::Rule::EnableIfGpuActive)),
 
                  FS_POPUP0(
                      L"Perturbation Only",

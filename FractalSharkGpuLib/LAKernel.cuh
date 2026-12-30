@@ -33,9 +33,9 @@ mandel_1xHDR_float_perturb_lav2(IterType *OutputIterMatrix,
         return;
 
     size_t idx = ConvertLocToIndex(X, Y, width);
-    // if (OutputIterMatrix[idx] != 0) {
-    //     return;
-    // }
+    // Both public modes finish with perturbation. Invalid is only a host
+    // configuration sentinel and must never generate a kernel.
+    static_assert(Mode == LAv2Mode::Full || Mode == LAv2Mode::PO);
 
     IterType iter = 0;
     IterType RefIteration = 0;
@@ -59,7 +59,7 @@ mandel_1xHDR_float_perturb_lav2(IterType *OutputIterMatrix,
     DeltaSub0 = {DeltaReal, DeltaImaginary};
     DeltaSubN = {T(0), T(0)};
 
-    if constexpr (Mode == LAv2Mode::Full || Mode == LAv2Mode::LAO) {
+    if constexpr (Mode == LAv2Mode::Full) {
         TComplex complex0{};
         const auto readOrbit = [&](IterType index) {
             T real;
@@ -79,7 +79,7 @@ mandel_1xHDR_float_perturb_lav2(IterType *OutputIterMatrix,
                                        complex0);
     }
 
-    if constexpr (Mode == LAv2Mode::Full || Mode == LAv2Mode::PO) {
+    {
         DeltaSubNX = DeltaSubN.getRe();
         DeltaSubNY = DeltaSubN.getIm();
 
@@ -182,42 +182,6 @@ mandel_1xHDR_float_perturb_lav2(IterType *OutputIterMatrix,
 
         perturbLoop(maxIterations);
     }
-
-    // TODO
-    // This code is moved from an old 1x32 float perturb-only implementation.
-    // It'd be fun to hook this up again
-    //
-    //// Just finds the interesting Misiurewicz points.  Breaks so they're colored differently
-    // if constexpr (Periodic) {
-    //     auto n3 = maxRadiusSq * (dzdcX * dzdcX + dzdcY * dzdcY);
-    //     HdrReduce(n3);
-
-    //    if (HdrCompareToBothPositiveReducedGE(zn_size, n3)) {
-    //        // dzdc = dzdc * 2.0 * z + ScalingFactor;
-    //        // dzdc = dzdc * 2.0 * tempZ + ScalingFactor;
-    //        // dzdc = (dzdcX + dzdcY * i) * 2.0 * (tempZX + tempZY * i) + ScalingFactor;
-    //        // dzdc = (dzdcX * 2.0 + dzdcY * i * 2.0) * (tempZX + tempZY * i) + ScalingFactor;
-    //        // dzdc = (dzdcX * 2.0) * tempZX +
-    //        //        (dzdcX * 2.0) * (tempZY * i) +
-    //        //        (dzdcY * i * 2.0) * tempZX +
-    //        //        (dzdcY * i * 2.0) * tempZY * i
-    //        //
-    //        // dzdcX = (dzdcX * 2.0) * tempZX -
-    //        //         (dzdcY * 2.0) * tempZY
-    //        // dzdcY = (dzdcX * 2.0) * (tempZY) +
-    //        //         (dzdcY * 2.0) * tempZX
-    //        auto dzdcXOrig = dzdcX;
-    //        dzdcX = T(2.0f) * tempZX * dzdcX - T(2.0f) * tempZY * dzdcY + scalingFactor;
-    //        HdrReduce(dzdcX);
-
-    //        dzdcY = T(2.0f) * tempZY * dzdcXOrig + T(2.0f) * tempZX * dzdcY;
-    //        HdrReduce(dzdcY);
-    //    }
-    //    else {
-    //        //iter = maxIterations;
-    //        break;
-    //    }
-    //}
 
     OutputIterMatrix[idx] = iter;
 }

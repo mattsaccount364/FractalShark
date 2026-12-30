@@ -307,6 +307,17 @@ Equality is rejected. If no aligned retained map passes, the renderer
 performs an individual update using the exact perturbation recurrence
 and can attempt lookup again at the new reference position.
 
+The CUDA implementation specializes the arithmetic and the iteration
+counter width. The number of levels is common to a launch, so the host
+passes it with the table. Each thread block stages at most 32 level
+pointers in shared memory before any threads outside the image return.
+The final level has zero radius. For $L$ levels, the search therefore
+starts at the smaller of $L-2$ and the number of trailing zero bits
+of $r-1$. At $r=1$ every level is aligned and the row index is zero.
+If $L-2<2$ there is no stored candidate to check. The depth changes
+neither the strict inequality in \eqref{eq:bla-v1-lookup} nor the
+conditions for committing a jump in \cref{subsec:proof-bla-counts}.
+
 \begin{figure}[!htbp]
 \centering
 \begin{tikzpicture}[>=Stealth, x=0.58cm, y=1cm,

@@ -275,16 +275,6 @@
 #define IDM_ALG_GPU_HDR_64_PERTURB_BLA 41312
 
 //
-// LA-only (testing)
-//
-#define IDM_ALG_GPU_1_32_PERTURB_LAV2_LAO 41320
-#define IDM_ALG_GPU_2_32_PERTURB_LAV2_LAO 41321
-#define IDM_ALG_GPU_1_64_PERTURB_LAV2_LAO 41322
-#define IDM_ALG_GPU_HDR_32_PERTURB_LAV2_LAO 41323
-#define IDM_ALG_GPU_HDR_2X32_PERTURB_LAV2_LAO 41324
-#define IDM_ALG_GPU_HDR_64_PERTURB_LAV2_LAO 41325
-
-//
 // Perturbation-only
 //
 #define IDM_ALG_GPU_1_32_PERTURB_LAV2_PO 41330
@@ -357,22 +347,16 @@ inline constexpr int kMaxDynamic = 30;
     X(IDM_ALG_GPU_HDR_64_PERTURB_LAV3, RenderAlgorithmEnum::GpuHDRx64PerturbedLAv3)                     \
     X(IDM_ALG_GPU_1_32_PERTURB_LAV2, RenderAlgorithmEnum::Gpu1x32PerturbedLAv2)                         \
     X(IDM_ALG_GPU_1_32_PERTURB_LAV2_PO, RenderAlgorithmEnum::Gpu1x32PerturbedLAv2PO)                    \
-    X(IDM_ALG_GPU_1_32_PERTURB_LAV2_LAO, RenderAlgorithmEnum::Gpu1x32PerturbedLAv2LAO)                  \
     X(IDM_ALG_GPU_2_32_PERTURB_LAV2, RenderAlgorithmEnum::Gpu2x32PerturbedLAv2)                         \
     X(IDM_ALG_GPU_2_32_PERTURB_LAV2_PO, RenderAlgorithmEnum::Gpu2x32PerturbedLAv2PO)                    \
-    X(IDM_ALG_GPU_2_32_PERTURB_LAV2_LAO, RenderAlgorithmEnum::Gpu2x32PerturbedLAv2LAO)                  \
     X(IDM_ALG_GPU_1_64_PERTURB_LAV2, RenderAlgorithmEnum::Gpu1x64PerturbedLAv2)                         \
     X(IDM_ALG_GPU_1_64_PERTURB_LAV2_PO, RenderAlgorithmEnum::Gpu1x64PerturbedLAv2PO)                    \
-    X(IDM_ALG_GPU_1_64_PERTURB_LAV2_LAO, RenderAlgorithmEnum::Gpu1x64PerturbedLAv2LAO)                  \
     X(IDM_ALG_GPU_HDR_32_PERTURB_LAV2, RenderAlgorithmEnum::GpuHDRx32PerturbedLAv2)                     \
     X(IDM_ALG_GPU_HDR_32_PERTURB_LAV2_PO, RenderAlgorithmEnum::GpuHDRx32PerturbedLAv2PO)                \
-    X(IDM_ALG_GPU_HDR_32_PERTURB_LAV2_LAO, RenderAlgorithmEnum::GpuHDRx32PerturbedLAv2LAO)              \
     X(IDM_ALG_GPU_HDR_2X32_PERTURB_LAV2, RenderAlgorithmEnum::GpuHDRx2x32PerturbedLAv2)                 \
     X(IDM_ALG_GPU_HDR_2X32_PERTURB_LAV2_PO, RenderAlgorithmEnum::GpuHDRx2x32PerturbedLAv2PO)            \
-    X(IDM_ALG_GPU_HDR_2X32_PERTURB_LAV2_LAO, RenderAlgorithmEnum::GpuHDRx2x32PerturbedLAv2LAO)          \
     X(IDM_ALG_GPU_HDR_64_PERTURB_LAV2, RenderAlgorithmEnum::GpuHDRx64PerturbedLAv2)                     \
-    X(IDM_ALG_GPU_HDR_64_PERTURB_LAV2_PO, RenderAlgorithmEnum::GpuHDRx64PerturbedLAv2PO)                \
-    X(IDM_ALG_GPU_HDR_64_PERTURB_LAV2_LAO, RenderAlgorithmEnum::GpuHDRx64PerturbedLAv2LAO)
+    X(IDM_ALG_GPU_HDR_64_PERTURB_LAV2_PO, RenderAlgorithmEnum::GpuHDRx64PerturbedLAv2PO)
 
 namespace detail {
 

@@ -1,52 +1,52 @@
 #pragma once
 
-#include "BLA.h"
+#include "BLAS.h"
 #include <vector>
 
 namespace FractalShark {
 
-template <typename IterType, class T, PerturbExtras PExtras> class BLAS;
+// One pointer per level fits in the existing per-block shared directory.
+// BLAS::Init uses at most 32 levels for the supported GPU BLA v1 depths.
+inline constexpr uint32_t GpuBlaMaxLevels = 32;
 
-template <typename IterType, class T, class GPUBLA_TYPE, int32_t LM2> class GPU_BLAS {
+template <typename IterType, class T> class GPU_BLAS {
 public:
-    GPU_BLAS(const std::vector<std::vector<GPUBLA_TYPE>> &B, cudaStream_t stream);
+    GPU_BLAS(const std::vector<std::vector<BLA<T>>> &levels, cudaStream_t stream);
     ~GPU_BLAS();
 
+    // Kernel arguments borrow the upload. Only the host owner schedules frees.
     GPU_BLAS(const GPU_BLAS &other);
-
-    uint32_t CheckValid() const;
-
     GPU_BLAS(GPU_BLAS &&other) = delete;
     GPU_BLAS &operator=(const GPU_BLAS &other) = delete;
     GPU_BLAS &operator=(GPU_BLAS &&other) = delete;
 
-#ifdef __CUDA_ARCH__
-    CUDA_CRAP const GPUBLA_TYPE *LookupBackwards(const GPUBLA_TYPE *__restrict__ *altB,
-                                                 /*T* curBR2,*/
-                                                 // const GPUBLA_TYPE * __restrict__ nullBla,
-                                                 IterType m,
-                                                 T z2) const;
-#endif
-
-    static constexpr size_t m_NumLevels = LM2 + 2;
-
-    CUDA_CRAP GPUBLA_TYPE **
-    GetB() const
+    uint32_t
+    CheckValid() const
     {
-        return m_B;
+        return m_Err;
     }
 
-protected:
-    GPUBLA_TYPE *m_BMem;
-    GPUBLA_TYPE **m_B;
+#ifdef __CUDA_ARCH__
+    CUDA_CRAP const BLA<T> *LookupBackwards(const BLA<T> *__restrict__ *levels,
+                                            IterType cursor,
+                                            T deltaSquared) const;
 
-    static constexpr size_t BLA_STARTING_LEVEL = 3;
-    static constexpr size_t m_FirstLevel = BLA_STARTING_LEVEL - 1;
+    CUDA_CRAP void
+    CopyLevels(const BLA<T> *__restrict__ *levels) const
+    {
+        // The first warp can stage the whole directory in one coalesced read.
+        const auto thread = threadIdx.y * blockDim.x + threadIdx.x;
+        for (auto i = thread; i < m_LevelCount; i += blockDim.x * blockDim.y)
+            levels[i] = m_B[i];
+    }
+#endif
 
-    cudaError_t m_Err;
-
+private:
+    BLA<T> *m_BMem{};
+    BLA<T> **m_B{};
+    uint32_t m_LevelCount{};
+    cudaError_t m_Err{cudaSuccess};
     cudaStream_t m_Stream;
-
     const bool m_Owned;
 };
 

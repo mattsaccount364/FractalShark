@@ -26,7 +26,7 @@
 #include "HDRFloat.h"
 #include "HDRFloatComplex.h"
 
-#include "GPU_LAReference.h"
+#include "GPU_RenderOrbit.cuh"
 
 #include "GPU_LAInfoDeep.h"
 #include "LAReference.h"
@@ -77,20 +77,6 @@ private:
     cudaStream_t m_Stream;
 };
 } // namespace
-// #include <cuda/pipeline>
-// #include <cuda_pipeline.h>
-
-enum FractalSharkError : int32_t {
-    Error1 = 10000,
-    Error2,
-    Error3,
-    Error4,
-    Error5,
-    Error6,
-    Error7,
-    Error8,
-    Error9,
-};
 
 constexpr static bool Default = true;
 constexpr static bool ForceEnable = true;
@@ -107,23 +93,7 @@ constexpr static bool EnableGpu1x64PerturbedBLA = Default;
 constexpr static bool EnableGpuHDRx32PerturbedBLA = Default;
 constexpr static bool EnableGpuHDRx64PerturbedBLA = Default;
 
-constexpr static bool EnableGpu1x32PerturbedLAv2 = ForceEnable;
-constexpr static bool EnableGpu2x32PerturbedLAv2 = Default;
-constexpr static bool EnableGpu1x64PerturbedLAv2 = Default;
-constexpr static bool EnableGpuHDRx32PerturbedLAv2 = ForceEnable;
-constexpr static bool EnableGpuHDRx2x32PerturbedLAv2 = Default;
-constexpr static bool EnableGpuHDRx64PerturbedLAv2 = Default;
-
 #define DEFAULT_KERNEL_LAUNCH_PARAMS nb_blocks, threads_per_block, 0, m_ComputeStream
-
-__device__ size_t
-ConvertLocToIndex(size_t X, size_t Y, size_t OriginalWidth)
-{
-    auto RoundedBlocks =
-        OriginalWidth / GPURenderer::NB_THREADS_W + (OriginalWidth % GPURenderer::NB_THREADS_W != 0);
-    auto RoundedWidth = RoundedBlocks * GPURenderer::NB_THREADS_W;
-    return Y * RoundedWidth + X;
-}
 
 } // namespace FractalShark
 
@@ -131,15 +101,61 @@ ConvertLocToIndex(size_t X, size_t Y, size_t OriginalWidth)
 #include "BLA.cuh"
 #include "BLAKernels.cuh"
 #include "DisabledKernels.cuh"
-#include "GPU_RenderLAv3.cuh"
-#include "LAKernel.cuh"
 #include "LowPrecisionKernels.cuh"
-#include "Perturb.cuh"
 #include "PerturbResultsCollection.cuh"
 #include "ReductionKernels.cuh"
-#include "RefOrbitGpuBlocks.cuh"
 
 namespace FractalShark {
+
+PerturbResultsCollection::PerturbResultsCollection()
+    : m_Results1(std::make_unique<InternalResults>()), m_Results2(std::make_unique<InternalResults>())
+{
+}
+PerturbResultsCollection::~PerturbResultsCollection() { DeleteAll(); }
+void
+PerturbResultsCollection::DeleteAll()
+{
+    m_Results1->Reset();
+    m_Results2->Reset();
+}
+
+void
+PerturbResultsCollection::SetOrbitBlocks(size_t generation,
+                                         std::unique_ptr<RefOrbitGpuBlockUpload> orbit)
+{
+    m_Results1->m_Blocks = std::move(orbit);
+    m_Results1->m_GenerationNumber = generation;
+}
+
+const RefOrbitGpuBlockUpload *
+PerturbResultsCollection::GetBlocks() const
+{
+    return m_Results1->m_Blocks.get();
+}
+
+size_t
+PerturbResultsCollection::GetHostGenerationNumber1() const
+{
+    return m_Results1->m_GenerationNumber;
+}
+
+size_t
+PerturbResultsCollection::GetHostLaGenerationNumber1() const
+{
+    return m_Results1->m_LaGenerationNumber;
+}
+
+size_t
+PerturbResultsCollection::GetHostGenerationNumber2() const
+{
+    return m_Results2->m_GenerationNumber;
+}
+
+size_t
+PerturbResultsCollection::GetHostLaGenerationNumber2() const
+{
+    return m_Results2->m_LaGenerationNumber;
+}
 
 namespace Formula {
 namespace {
@@ -1720,422 +1736,6 @@ template uint32_t GPURenderer::Render(RenderAlgorithm algorithm,
                                       int iteration_precision);
 /////////////////////////////////////////////////////////
 
-template <typename IterType, class T, class SubType, LAv2Mode Mode, PerturbExtras PExtras>
-uint32_t
-GPURenderer::RenderPerturbLAv2(
-    RenderAlgorithm algorithm, T cx, T cy, T dx, T dy, T centerX, T centerY, IterType iterations)
-{
-    uint32_t result = cudaSuccess;
-
-    if (!MemoryInitialized()) {
-        return cudaSuccess;
-    }
-
-    dim3 grid(w_block, h_block, 1);
-    dim3 block(NB_THREADS_W, NB_THREADS_H, 1);
-
-    auto *laReferenceCuda = m_PerturbResults.GetLaReference1<IterType, T, SubType>();
-    if constexpr (Mode != LAv2Mode::PO) {
-        if (!laReferenceCuda)
-            return FractalSharkError::Error7;
-    }
-
-    GPU_LAReference<IterType, T, SubType> localTable{
-        laReferenceCuda != nullptr ? *laReferenceCuda : GPU_LAReference<IterType, T, SubType>{}};
-
-    // Keep storage dispatch outside the pixel loop. The readers
-    // share the LA traversal and perturbation arithmetic unchanged.
-    if constexpr (PExtras == PerturbExtras::Disable) {
-        if (const auto *upload = m_PerturbResults.GetBlocks()) {
-            upload->Dispatch<IterType, T>([&](const auto &reader) {
-                mandel_1xHDR_float_perturb_lav2<IterType, T, SubType, Mode>
-                    <<<grid, block, 0, m_ComputeStream>>>(static_cast<IterType *>(OutputIterMatrix),
-                                                          OutputColorMatrix,
-                                                          reader,
-                                                          localTable,
-                                                          m_Width,
-                                                          m_Height,
-                                                          m_Antialiasing,
-                                                          cx,
-                                                          cy,
-                                                          dx,
-                                                          dy,
-                                                          centerX,
-                                                          centerY,
-                                                          iterations);
-            });
-            return cudaGetLastError();
-        }
-    }
-    auto *cudaResults = m_PerturbResults.GetPtr1<IterType, T, PExtras>();
-    if (!cudaResults)
-        return FractalSharkError::Error6;
-
-    if ((algorithm == RenderAlgorithmEnum::Gpu1x32PerturbedLAv2) ||
-        (algorithm == RenderAlgorithmEnum::Gpu1x32PerturbedLAv2PO) ||
-        (algorithm == RenderAlgorithmEnum::Gpu1x32PerturbedLAv2LAO)) {
-
-        if constexpr (EnableGpu1x32PerturbedLAv2 && std::is_same_v<float, T>) {
-
-            mandel_1xHDR_float_perturb_lav2<IterType, float, float, Mode>
-                <<<grid, block, 0, m_ComputeStream>>>(static_cast<IterType *>(OutputIterMatrix),
-                                                      OutputColorMatrix,
-                                                      *cudaResults,
-                                                      localTable,
-                                                      m_Width,
-                                                      m_Height,
-                                                      m_Antialiasing,
-                                                      cx,
-                                                      cy,
-                                                      dx,
-                                                      dy,
-                                                      centerX,
-                                                      centerY,
-                                                      iterations);
-        }
-    } else if ((algorithm == RenderAlgorithmEnum::Gpu2x32PerturbedLAv2) ||
-               (algorithm == RenderAlgorithmEnum::Gpu2x32PerturbedLAv2PO) ||
-               (algorithm == RenderAlgorithmEnum::Gpu2x32PerturbedLAv2LAO)) {
-
-        if constexpr (EnableGpu2x32PerturbedLAv2 && std::is_same_v<CudaDblflt<MattDblflt>, T>) {
-
-            CudaDblflt<dblflt> cx2{cx};
-            CudaDblflt<dblflt> cy2{cy};
-            CudaDblflt<dblflt> dx2{dx};
-            CudaDblflt<dblflt> dy2{dy};
-
-            CudaDblflt<dblflt> centerX2{centerX};
-            CudaDblflt<dblflt> centerY2{centerY};
-
-            mandel_1xHDR_float_perturb_lav2<IterType, CudaDblflt<dblflt>, CudaDblflt<dblflt>, Mode>
-                <<<grid, block, 0, m_ComputeStream>>>(
-
-                    static_cast<IterType *>(OutputIterMatrix),
-                    OutputColorMatrix,
-                    *cudaResults,
-                    localTable,
-                    m_Width,
-                    m_Height,
-                    m_Antialiasing,
-                    cx2,
-                    cy2,
-                    dx2,
-                    dy2,
-                    centerX2,
-                    centerY2,
-                    iterations);
-        }
-    } else if ((algorithm == RenderAlgorithmEnum::Gpu1x64PerturbedLAv2) ||
-               (algorithm == RenderAlgorithmEnum::Gpu1x64PerturbedLAv2PO) ||
-               (algorithm == RenderAlgorithmEnum::Gpu1x64PerturbedLAv2LAO)) {
-
-        if constexpr (EnableGpu1x64PerturbedLAv2 && std::is_same_v<double, T>) {
-
-            mandel_1xHDR_float_perturb_lav2<IterType, double, double, Mode>
-                <<<grid, block, 0, m_ComputeStream>>>(
-
-                    static_cast<IterType *>(OutputIterMatrix),
-                    OutputColorMatrix,
-                    *cudaResults,
-                    localTable,
-                    m_Width,
-                    m_Height,
-                    m_Antialiasing,
-                    cx,
-                    cy,
-                    dx,
-                    dy,
-                    centerX,
-                    centerY,
-                    iterations);
-        }
-    } else if ((algorithm == RenderAlgorithmEnum::GpuHDRx32PerturbedLAv2) ||
-               (algorithm == RenderAlgorithmEnum::GpuHDRx32PerturbedLAv2PO) ||
-               (algorithm == RenderAlgorithmEnum::GpuHDRx32PerturbedLAv2LAO)) {
-
-        if constexpr (EnableGpuHDRx32PerturbedLAv2 && std::is_same_v<HDRFloat<float>, T>) {
-
-            mandel_1xHDR_float_perturb_lav2<IterType, HDRFloat<float>, float, Mode>
-                <<<grid, block, 0, m_ComputeStream>>>(
-
-                    static_cast<IterType *>(OutputIterMatrix),
-                    OutputColorMatrix,
-                    *cudaResults,
-                    localTable,
-                    m_Width,
-                    m_Height,
-                    m_Antialiasing,
-                    cx,
-                    cy,
-                    dx,
-                    dy,
-                    centerX,
-                    centerY,
-                    iterations);
-        }
-    } else if ((algorithm == RenderAlgorithmEnum::GpuHDRx64PerturbedLAv2) ||
-               (algorithm == RenderAlgorithmEnum::GpuHDRx64PerturbedLAv2PO) ||
-               (algorithm == RenderAlgorithmEnum::GpuHDRx64PerturbedLAv2LAO)) {
-
-        if constexpr (EnableGpuHDRx64PerturbedLAv2 && std::is_same_v<HDRFloat<double>, T>) {
-
-            mandel_1xHDR_float_perturb_lav2<IterType, HDRFloat<double>, double, Mode>
-                <<<grid, block, 0, m_ComputeStream>>>(
-
-                    static_cast<IterType *>(OutputIterMatrix),
-                    OutputColorMatrix,
-                    *cudaResults,
-                    localTable,
-                    m_Width,
-                    m_Height,
-                    m_Antialiasing,
-                    cx,
-                    cy,
-                    dx,
-                    dy,
-                    centerX,
-                    centerY,
-                    iterations);
-        }
-    } else if ((algorithm == RenderAlgorithmEnum::GpuHDRx2x32PerturbedLAv2) ||
-               (algorithm == RenderAlgorithmEnum::GpuHDRx2x32PerturbedLAv2PO) ||
-               (algorithm == RenderAlgorithmEnum::GpuHDRx2x32PerturbedLAv2LAO)) {
-
-        if constexpr (EnableGpuHDRx2x32PerturbedLAv2 &&
-                      std::is_same_v<HDRFloat<CudaDblflt<MattDblflt>>, T>) {
-
-            HDRFloat<CudaDblflt<dblflt>> cx2{cx};
-            HDRFloat<CudaDblflt<dblflt>> cy2{cy};
-            HDRFloat<CudaDblflt<dblflt>> dx2{dx};
-            HDRFloat<CudaDblflt<dblflt>> dy2{dy};
-
-            HDRFloat<CudaDblflt<dblflt>> centerX2{centerX};
-            HDRFloat<CudaDblflt<dblflt>> centerY2{centerY};
-
-            mandel_1xHDR_float_perturb_lav2<IterType,
-                                            HDRFloat<CudaDblflt<dblflt>>,
-                                            CudaDblflt<dblflt>,
-                                            Mode><<<grid, block, 0, m_ComputeStream>>>(
-
-                static_cast<IterType *>(OutputIterMatrix),
-                OutputColorMatrix,
-                *cudaResults,
-                localTable,
-                m_Width,
-                m_Height,
-                m_Antialiasing,
-                cx2,
-                cy2,
-                dx2,
-                dy2,
-                centerX2,
-                centerY2,
-                iterations);
-        }
-    }
-
-    return result;
-}
-
-////////////////////////////////////////////////////////
-
-#define InitializeRenderPerturbLAv2(IterType, T, SubType, Mode, PExtras)                                \
-    template uint32_t GPURenderer::RenderPerturbLAv2<IterType, T, SubType, Mode, PExtras>(              \
-        RenderAlgorithm algorithm,                                                                      \
-        T cx,                                                                                           \
-        T cy,                                                                                           \
-        T dx,                                                                                           \
-        T dy,                                                                                           \
-        T centerX,                                                                                      \
-        T centerY,                                                                                      \
-        IterType n_iterations);
-
-InitializeRenderPerturbLAv2(uint32_t, float, float, LAv2Mode::Full, PerturbExtras::Disable);
-InitializeRenderPerturbLAv2(uint32_t, float, float, LAv2Mode::PO, PerturbExtras::Disable);
-InitializeRenderPerturbLAv2(uint32_t, float, float, LAv2Mode::LAO, PerturbExtras::Disable);
-
-InitializeRenderPerturbLAv2(uint32_t, double, double, LAv2Mode::Full, PerturbExtras::Disable);
-InitializeRenderPerturbLAv2(uint32_t, double, double, LAv2Mode::PO, PerturbExtras::Disable);
-InitializeRenderPerturbLAv2(uint32_t, double, double, LAv2Mode::LAO, PerturbExtras::Disable);
-
-InitializeRenderPerturbLAv2(
-    uint32_t, CudaDblflt<MattDblflt>, CudaDblflt<MattDblflt>, LAv2Mode::Full, PerturbExtras::Disable);
-InitializeRenderPerturbLAv2(
-    uint32_t, CudaDblflt<MattDblflt>, CudaDblflt<MattDblflt>, LAv2Mode::PO, PerturbExtras::Disable);
-InitializeRenderPerturbLAv2(
-    uint32_t, CudaDblflt<MattDblflt>, CudaDblflt<MattDblflt>, LAv2Mode::LAO, PerturbExtras::Disable);
-
-InitializeRenderPerturbLAv2(uint32_t, HDRFloat<float>, float, LAv2Mode::Full, PerturbExtras::Disable);
-InitializeRenderPerturbLAv2(uint32_t, HDRFloat<float>, float, LAv2Mode::PO, PerturbExtras::Disable);
-InitializeRenderPerturbLAv2(uint32_t, HDRFloat<float>, float, LAv2Mode::LAO, PerturbExtras::Disable);
-
-InitializeRenderPerturbLAv2(uint32_t, HDRFloat<double>, double, LAv2Mode::Full, PerturbExtras::Disable);
-InitializeRenderPerturbLAv2(uint32_t, HDRFloat<double>, double, LAv2Mode::PO, PerturbExtras::Disable);
-InitializeRenderPerturbLAv2(uint32_t, HDRFloat<double>, double, LAv2Mode::LAO, PerturbExtras::Disable);
-
-InitializeRenderPerturbLAv2(uint32_t,
-                            HDRFloat<CudaDblflt<MattDblflt>>,
-                            CudaDblflt<MattDblflt>,
-                            LAv2Mode::Full,
-                            PerturbExtras::Disable);
-InitializeRenderPerturbLAv2(uint32_t,
-                            HDRFloat<CudaDblflt<MattDblflt>>,
-                            CudaDblflt<MattDblflt>,
-                            LAv2Mode::PO,
-                            PerturbExtras::Disable);
-InitializeRenderPerturbLAv2(uint32_t,
-                            HDRFloat<CudaDblflt<MattDblflt>>,
-                            CudaDblflt<MattDblflt>,
-                            LAv2Mode::LAO,
-                            PerturbExtras::Disable);
-
-InitializeRenderPerturbLAv2(uint64_t, float, float, LAv2Mode::Full, PerturbExtras::Disable);
-InitializeRenderPerturbLAv2(uint64_t, float, float, LAv2Mode::PO, PerturbExtras::Disable);
-InitializeRenderPerturbLAv2(uint64_t, float, float, LAv2Mode::LAO, PerturbExtras::Disable);
-
-InitializeRenderPerturbLAv2(uint64_t, double, double, LAv2Mode::Full, PerturbExtras::Disable);
-InitializeRenderPerturbLAv2(uint64_t, double, double, LAv2Mode::PO, PerturbExtras::Disable);
-InitializeRenderPerturbLAv2(uint64_t, double, double, LAv2Mode::LAO, PerturbExtras::Disable);
-
-InitializeRenderPerturbLAv2(
-    uint64_t, CudaDblflt<MattDblflt>, CudaDblflt<MattDblflt>, LAv2Mode::Full, PerturbExtras::Disable);
-InitializeRenderPerturbLAv2(
-    uint64_t, CudaDblflt<MattDblflt>, CudaDblflt<MattDblflt>, LAv2Mode::PO, PerturbExtras::Disable);
-InitializeRenderPerturbLAv2(
-    uint64_t, CudaDblflt<MattDblflt>, CudaDblflt<MattDblflt>, LAv2Mode::LAO, PerturbExtras::Disable);
-
-InitializeRenderPerturbLAv2(uint64_t, HDRFloat<float>, float, LAv2Mode::Full, PerturbExtras::Disable);
-InitializeRenderPerturbLAv2(uint64_t, HDRFloat<float>, float, LAv2Mode::PO, PerturbExtras::Disable);
-InitializeRenderPerturbLAv2(uint64_t, HDRFloat<float>, float, LAv2Mode::LAO, PerturbExtras::Disable);
-
-InitializeRenderPerturbLAv2(uint64_t, HDRFloat<double>, double, LAv2Mode::Full, PerturbExtras::Disable);
-InitializeRenderPerturbLAv2(uint64_t, HDRFloat<double>, double, LAv2Mode::PO, PerturbExtras::Disable);
-InitializeRenderPerturbLAv2(uint64_t, HDRFloat<double>, double, LAv2Mode::LAO, PerturbExtras::Disable);
-
-InitializeRenderPerturbLAv2(uint64_t,
-                            HDRFloat<CudaDblflt<MattDblflt>>,
-                            CudaDblflt<MattDblflt>,
-                            LAv2Mode::Full,
-                            PerturbExtras::Disable);
-InitializeRenderPerturbLAv2(uint64_t,
-                            HDRFloat<CudaDblflt<MattDblflt>>,
-                            CudaDblflt<MattDblflt>,
-                            LAv2Mode::PO,
-                            PerturbExtras::Disable);
-InitializeRenderPerturbLAv2(uint64_t,
-                            HDRFloat<CudaDblflt<MattDblflt>>,
-                            CudaDblflt<MattDblflt>,
-                            LAv2Mode::LAO,
-                            PerturbExtras::Disable);
-
-InitializeRenderPerturbLAv2(uint32_t, float, float, LAv2Mode::Full, PerturbExtras::SimpleCompression);
-InitializeRenderPerturbLAv2(uint32_t, float, float, LAv2Mode::PO, PerturbExtras::SimpleCompression);
-InitializeRenderPerturbLAv2(uint32_t, float, float, LAv2Mode::LAO, PerturbExtras::SimpleCompression);
-
-InitializeRenderPerturbLAv2(uint32_t, double, double, LAv2Mode::Full, PerturbExtras::SimpleCompression);
-InitializeRenderPerturbLAv2(uint32_t, double, double, LAv2Mode::PO, PerturbExtras::SimpleCompression);
-InitializeRenderPerturbLAv2(uint32_t, double, double, LAv2Mode::LAO, PerturbExtras::SimpleCompression);
-
-InitializeRenderPerturbLAv2(uint32_t,
-                            CudaDblflt<MattDblflt>,
-                            CudaDblflt<MattDblflt>,
-                            LAv2Mode::Full,
-                            PerturbExtras::SimpleCompression);
-InitializeRenderPerturbLAv2(uint32_t,
-                            CudaDblflt<MattDblflt>,
-                            CudaDblflt<MattDblflt>,
-                            LAv2Mode::PO,
-                            PerturbExtras::SimpleCompression);
-InitializeRenderPerturbLAv2(uint32_t,
-                            CudaDblflt<MattDblflt>,
-                            CudaDblflt<MattDblflt>,
-                            LAv2Mode::LAO,
-                            PerturbExtras::SimpleCompression);
-
-InitializeRenderPerturbLAv2(
-    uint32_t, HDRFloat<float>, float, LAv2Mode::Full, PerturbExtras::SimpleCompression);
-InitializeRenderPerturbLAv2(
-    uint32_t, HDRFloat<float>, float, LAv2Mode::PO, PerturbExtras::SimpleCompression);
-InitializeRenderPerturbLAv2(
-    uint32_t, HDRFloat<float>, float, LAv2Mode::LAO, PerturbExtras::SimpleCompression);
-
-InitializeRenderPerturbLAv2(
-    uint32_t, HDRFloat<double>, double, LAv2Mode::Full, PerturbExtras::SimpleCompression);
-InitializeRenderPerturbLAv2(
-    uint32_t, HDRFloat<double>, double, LAv2Mode::PO, PerturbExtras::SimpleCompression);
-InitializeRenderPerturbLAv2(
-    uint32_t, HDRFloat<double>, double, LAv2Mode::LAO, PerturbExtras::SimpleCompression);
-
-InitializeRenderPerturbLAv2(uint32_t,
-                            HDRFloat<CudaDblflt<MattDblflt>>,
-                            CudaDblflt<MattDblflt>,
-                            LAv2Mode::Full,
-                            PerturbExtras::SimpleCompression);
-InitializeRenderPerturbLAv2(uint32_t,
-                            HDRFloat<CudaDblflt<MattDblflt>>,
-                            CudaDblflt<MattDblflt>,
-                            LAv2Mode::PO,
-                            PerturbExtras::SimpleCompression);
-InitializeRenderPerturbLAv2(uint32_t,
-                            HDRFloat<CudaDblflt<MattDblflt>>,
-                            CudaDblflt<MattDblflt>,
-                            LAv2Mode::LAO,
-                            PerturbExtras::SimpleCompression);
-
-InitializeRenderPerturbLAv2(uint64_t, float, float, LAv2Mode::Full, PerturbExtras::SimpleCompression);
-InitializeRenderPerturbLAv2(uint64_t, float, float, LAv2Mode::PO, PerturbExtras::SimpleCompression);
-InitializeRenderPerturbLAv2(uint64_t, float, float, LAv2Mode::LAO, PerturbExtras::SimpleCompression);
-
-InitializeRenderPerturbLAv2(uint64_t, double, double, LAv2Mode::Full, PerturbExtras::SimpleCompression);
-InitializeRenderPerturbLAv2(uint64_t, double, double, LAv2Mode::PO, PerturbExtras::SimpleCompression);
-InitializeRenderPerturbLAv2(uint64_t, double, double, LAv2Mode::LAO, PerturbExtras::SimpleCompression);
-
-InitializeRenderPerturbLAv2(uint64_t,
-                            CudaDblflt<MattDblflt>,
-                            CudaDblflt<MattDblflt>,
-                            LAv2Mode::Full,
-                            PerturbExtras::SimpleCompression);
-InitializeRenderPerturbLAv2(uint64_t,
-                            CudaDblflt<MattDblflt>,
-                            CudaDblflt<MattDblflt>,
-                            LAv2Mode::PO,
-                            PerturbExtras::SimpleCompression);
-InitializeRenderPerturbLAv2(uint64_t,
-                            CudaDblflt<MattDblflt>,
-                            CudaDblflt<MattDblflt>,
-                            LAv2Mode::LAO,
-                            PerturbExtras::SimpleCompression);
-
-InitializeRenderPerturbLAv2(
-    uint64_t, HDRFloat<float>, float, LAv2Mode::Full, PerturbExtras::SimpleCompression);
-InitializeRenderPerturbLAv2(
-    uint64_t, HDRFloat<float>, float, LAv2Mode::PO, PerturbExtras::SimpleCompression);
-InitializeRenderPerturbLAv2(
-    uint64_t, HDRFloat<float>, float, LAv2Mode::LAO, PerturbExtras::SimpleCompression);
-
-InitializeRenderPerturbLAv2(
-    uint64_t, HDRFloat<double>, double, LAv2Mode::Full, PerturbExtras::SimpleCompression);
-InitializeRenderPerturbLAv2(
-    uint64_t, HDRFloat<double>, double, LAv2Mode::PO, PerturbExtras::SimpleCompression);
-InitializeRenderPerturbLAv2(
-    uint64_t, HDRFloat<double>, double, LAv2Mode::LAO, PerturbExtras::SimpleCompression);
-
-InitializeRenderPerturbLAv2(uint64_t,
-                            HDRFloat<CudaDblflt<MattDblflt>>,
-                            CudaDblflt<MattDblflt>,
-                            LAv2Mode::Full,
-                            PerturbExtras::SimpleCompression);
-InitializeRenderPerturbLAv2(uint64_t,
-                            HDRFloat<CudaDblflt<MattDblflt>>,
-                            CudaDblflt<MattDblflt>,
-                            LAv2Mode::PO,
-                            PerturbExtras::SimpleCompression);
-InitializeRenderPerturbLAv2(uint64_t,
-                            HDRFloat<CudaDblflt<MattDblflt>>,
-                            CudaDblflt<MattDblflt>,
-                            LAv2Mode::LAO,
-                            PerturbExtras::SimpleCompression);
-
 template <typename IterType, class T>
 uint32_t
 GPURenderer::RenderPerturbBLA(RenderAlgorithm algorithm,
@@ -2147,153 +1747,73 @@ GPURenderer::RenderPerturbBLA(RenderAlgorithm algorithm,
                               T dy,
                               T centerX,
                               T centerY,
-                              IterType n_iterations,
-                              int /*iteration_precision*/)
+                              IterType iterations,
+                              int /*iterationPrecision*/)
 {
-    uint32_t result = cudaSuccess;
-
-    if (!MemoryInitialized()) {
+    if (!MemoryInitialized())
         return cudaSuccess;
+
+    const bool enabled = (EnableGpu1x64PerturbedBLA && std::is_same_v<T, double> &&
+                          algorithm == RenderAlgorithmEnum::Gpu1x64PerturbedBLA) ||
+                         (EnableGpuHDRx32PerturbedBLA && std::is_same_v<T, HDRFloat<float>> &&
+                          algorithm == RenderAlgorithmEnum::GpuHDRx32PerturbedBLA) ||
+                         (EnableGpuHDRx64PerturbedBLA && std::is_same_v<T, HDRFloat<double>> &&
+                          algorithm == RenderAlgorithmEnum::GpuHDRx64PerturbedBLA);
+    if (!enabled)
+        return cudaErrorNotSupported;
+
+    GPUPerturbSingleResults<IterType, T, PerturbExtras::Disable> cudaResults(
+        perturb->GetCompressedSize(),
+        perturb->GetUncompressedSize(),
+        perturb->GetPeriodMaybeZero(),
+        perturb->GetOrbitXLow(),
+        perturb->GetOrbitYLow(),
+        perturb->GetFullOrbit(),
+        m_ComputeStream);
+    if (const auto result = cudaResults.CheckValid())
+        return result;
+
+    // Depth is uniform across the launch. Specialize the arithmetic and
+    // counter width only, and pass the level count with the table.
+    GPU_BLAS<IterType, T> table(blas->m_B, m_ComputeStream);
+    if (const auto result = table.CheckValid())
+        return result;
+    const dim3 grid(w_block, h_block);
+    const dim3 block(NB_THREADS_W, NB_THREADS_H);
+    auto *output = static_cast<IterType *>(OutputIterMatrix);
+    if constexpr (std::is_same_v<T, double>) {
+        mandel_1x_double_perturb_bla<IterType><<<grid, block, 0, m_ComputeStream>>>(output,
+                                                                                    OutputColorMatrix,
+                                                                                    cudaResults,
+                                                                                    table,
+                                                                                    m_Width,
+                                                                                    m_Height,
+                                                                                    cx,
+                                                                                    cy,
+                                                                                    dx,
+                                                                                    dy,
+                                                                                    centerX,
+                                                                                    centerY,
+                                                                                    iterations);
+    } else {
+        mandel_1xHDR_float_perturb_bla<IterType, T>
+            <<<grid, block, 0, m_ComputeStream>>>(output,
+                                                  OutputColorMatrix,
+                                                  cudaResults,
+                                                  table,
+                                                  m_Width,
+                                                  m_Height,
+                                                  cx,
+                                                  cy,
+                                                  dx,
+                                                  dy,
+                                                  centerX,
+                                                  centerY,
+                                                  iterations);
     }
-
-    dim3 nb_blocks(w_block, h_block, 1);
-    dim3 threads_per_block(NB_THREADS_W, NB_THREADS_H, 1);
-
-    if (algorithm == RenderAlgorithmEnum::GpuHDRx32PerturbedBLA) {
-        if constexpr (EnableGpuHDRx32PerturbedBLA && std::is_same_v<T, HDRFloat<float>>) {
-            GPUPerturbSingleResults<IterType, HDRFloat<float>, PerturbExtras::Disable> cudaResults(
-                perturb->GetCompressedSize(),
-                perturb->GetUncompressedSize(),
-                perturb->GetPeriodMaybeZero(),
-                perturb->GetOrbitXLow(),
-                perturb->GetOrbitYLow(),
-                perturb->GetFullOrbit(),
-                m_ComputeStream);
-
-            result = cudaResults.CheckValid();
-            if (result != 0) {
-                return result;
-            }
-
-            auto Run = [&]<int32_t LM2>() -> uint32_t {
-                GPU_BLAS<IterType, HDRFloat<float>, BLA<HDRFloat<float>>, LM2> gpu_blas(blas->m_B,
-                                                                                        m_ComputeStream);
-                result = gpu_blas.CheckValid();
-                if (result != 0) {
-                    return result;
-                }
-
-                mandel_1xHDR_float_perturb_bla<IterType, HDRFloat<float>, LM2>
-                    <<<DEFAULT_KERNEL_LAUNCH_PARAMS>>>(static_cast<IterType *>(OutputIterMatrix),
-                                                       OutputColorMatrix,
-                                                       cudaResults,
-                                                       gpu_blas,
-                                                       m_Width,
-                                                       m_Height,
-                                                       cx,
-                                                       cy,
-                                                       dx,
-                                                       dy,
-                                                       centerX,
-                                                       centerY,
-                                                       n_iterations);
-                return result;
-            };
-
-            LargeSwitch
-        }
-    } else if (algorithm == RenderAlgorithmEnum::GpuHDRx64PerturbedBLA) {
-        if constexpr (EnableGpuHDRx64PerturbedBLA && std::is_same_v<T, HDRFloat<double>>) {
-            GPUPerturbSingleResults<IterType, HDRFloat<double>, PerturbExtras::Disable> cudaResults(
-                perturb->GetCompressedSize(),
-                perturb->GetUncompressedSize(),
-                perturb->GetPeriodMaybeZero(),
-                perturb->GetOrbitXLow(),
-                perturb->GetOrbitYLow(),
-                perturb->GetFullOrbit(),
-                m_ComputeStream);
-
-            result = cudaResults.CheckValid();
-            if (result != 0) {
-                return result;
-            }
-
-            auto Run = [&]<int32_t LM2>() -> uint32_t {
-                GPU_BLAS<IterType, HDRFloat<double>, BLA<HDRFloat<double>>, LM2> gpu_blas(
-                    blas->m_B, m_ComputeStream);
-                result = gpu_blas.CheckValid();
-                if (result != 0) {
-                    return result;
-                }
-
-                mandel_1xHDR_float_perturb_bla<IterType, HDRFloat<double>, LM2>
-                    <<<DEFAULT_KERNEL_LAUNCH_PARAMS>>>(static_cast<IterType *>(OutputIterMatrix),
-                                                       OutputColorMatrix,
-                                                       cudaResults,
-                                                       gpu_blas,
-                                                       m_Width,
-                                                       m_Height,
-                                                       cx,
-                                                       cy,
-                                                       dx,
-                                                       dy,
-                                                       centerX,
-                                                       centerY,
-                                                       n_iterations);
-                return result;
-            };
-
-            LargeSwitch
-        }
-    } else if (algorithm == RenderAlgorithmEnum::Gpu1x64PerturbedBLA) {
-        if constexpr (EnableGpu1x64PerturbedBLA && std::is_same_v<T, double>) {
-            GPUPerturbSingleResults<IterType, double, PerturbExtras::Disable> cudaResults(
-                perturb->GetCompressedSize(),
-                perturb->GetUncompressedSize(),
-                perturb->GetPeriodMaybeZero(),
-                perturb->GetOrbitXLow(),
-                perturb->GetOrbitYLow(),
-                perturb->GetFullOrbit(),
-                m_ComputeStream);
-
-            result = cudaResults.CheckValid();
-            if (result != 0) {
-                return result;
-            }
-
-            auto Run = [&]<int32_t LM2>() -> uint32_t {
-                GPU_BLAS<IterType, double, BLA<double>, LM2> gpu_blas(blas->m_B, m_ComputeStream);
-                result = gpu_blas.CheckValid();
-                if (result != 0) {
-                    return result;
-                }
-
-                // doubleOnly
-                mandel_1x_double_perturb_bla<IterType, LM2>
-                    <<<DEFAULT_KERNEL_LAUNCH_PARAMS>>>(static_cast<IterType *>(OutputIterMatrix),
-                                                       OutputColorMatrix,
-                                                       cudaResults,
-                                                       gpu_blas,
-                                                       m_Width,
-                                                       m_Height,
-                                                       cx,
-                                                       cy,
-                                                       dx,
-                                                       dy,
-                                                       centerX,
-                                                       centerY,
-                                                       n_iterations);
-                return result;
-            };
-
-            LargeSwitch
-        }
-    }
-
-    return result;
+    return cudaGetLastError();
 }
 
-//////////////////////////////////////////////////////////
 template uint32_t GPURenderer::RenderPerturbBLA(
     RenderAlgorithm algorithm,
     const GPUPerturbResults<uint32_t, HDRFloat<float>, PerturbExtras::Disable> *perturb,
@@ -2304,8 +1824,8 @@ template uint32_t GPURenderer::RenderPerturbBLA(
     HDRFloat<float> dy,
     HDRFloat<float> centerX,
     HDRFloat<float> centerY,
-    uint32_t n_iterations,
-    int /*iteration_precision*/);
+    uint32_t iterations,
+    int /*iterationPrecision*/);
 
 template uint32_t GPURenderer::RenderPerturbBLA(
     RenderAlgorithm algorithm,
@@ -2317,8 +1837,8 @@ template uint32_t GPURenderer::RenderPerturbBLA(
     HDRFloat<double> dy,
     HDRFloat<double> centerX,
     HDRFloat<double> centerY,
-    uint32_t n_iterations,
-    int /*iteration_precision*/);
+    uint32_t iterations,
+    int /*iterationPrecision*/);
 
 template uint32_t GPURenderer::RenderPerturbBLA(
     RenderAlgorithm algorithm,
@@ -2330,8 +1850,8 @@ template uint32_t GPURenderer::RenderPerturbBLA(
     double dy,
     double centerX,
     double centerY,
-    uint32_t n_iterations,
-    int /*iteration_precision*/);
+    uint32_t iterations,
+    int /*iterationPrecision*/);
 //////////////////////////////////////////////////////////
 template uint32_t GPURenderer::RenderPerturbBLA(
     RenderAlgorithm algorithm,
@@ -2343,8 +1863,8 @@ template uint32_t GPURenderer::RenderPerturbBLA(
     HDRFloat<float> dy,
     HDRFloat<float> centerX,
     HDRFloat<float> centerY,
-    uint64_t n_iterations,
-    int /*iteration_precision*/);
+    uint64_t iterations,
+    int /*iterationPrecision*/);
 
 template uint32_t GPURenderer::RenderPerturbBLA(
     RenderAlgorithm algorithm,
@@ -2356,8 +1876,8 @@ template uint32_t GPURenderer::RenderPerturbBLA(
     HDRFloat<double> dy,
     HDRFloat<double> centerX,
     HDRFloat<double> centerY,
-    uint64_t n_iterations,
-    int /*iteration_precision*/);
+    uint64_t iterations,
+    int /*iterationPrecision*/);
 
 template uint32_t GPURenderer::RenderPerturbBLA(
     RenderAlgorithm algorithm,
@@ -2369,8 +1889,8 @@ template uint32_t GPURenderer::RenderPerturbBLA(
     double dy,
     double centerX,
     double centerY,
-    uint64_t n_iterations,
-    int /*iteration_precision*/);
+    uint64_t iterations,
+    int /*iterationPrecision*/);
 //////////////////////////////////////////////////////////
 
 template <typename IterType>

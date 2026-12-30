@@ -12,10 +12,20 @@ set(HPSHARK_EXPLICIT_CU_FILES
     ${HPSHARK_INST_DIR}/SharkExplicitInstantiate_HpSharkRefOrbit_Dbl.cu
     ${HPSHARK_INST_DIR}/SharkExplicitInstantiate_HpSharkRefOrbit_Dbf.cu
     ${HPSHARK_INST_DIR}/SharkExplicitInstantiate_RefOrbitGpuLoop_P.cu
+    ${HPSHARK_INST_DIR}/SharkExplicitInstantiate_RefOrbitGpuLoop_P_Slots5To8.cu
+    ${HPSHARK_INST_DIR}/SharkExplicitInstantiate_RefOrbitGpuLoop_P_Slots9To12.cu
     ${HPSHARK_INST_DIR}/SharkExplicitInstantiate_RefOrbitGpuLoop_NP.cu
+    ${HPSHARK_INST_DIR}/SharkExplicitInstantiate_RefOrbitGpuLoop_NP_Slots5To8.cu
+    ${HPSHARK_INST_DIR}/SharkExplicitInstantiate_RefOrbitGpuLoop_NP_Slots9To12.cu
     ${HPSHARK_INST_DIR}/SharkExplicitInstantiate_FeatureFinderGpuLoop.cu
+    ${HPSHARK_INST_DIR}/SharkExplicitInstantiate_FeatureFinderGpuLoop_Slots5To8.cu
+    ${HPSHARK_INST_DIR}/SharkExplicitInstantiate_FeatureFinderGpuLoop_Slots9To12.cu
     ${HPSHARK_INST_DIR}/SharkExplicitInstantiate_RefOrbitGpuLoop_Dbl.cu
+    ${HPSHARK_INST_DIR}/SharkExplicitInstantiate_RefOrbitGpuLoop_Dbl_Slots5To8.cu
+    ${HPSHARK_INST_DIR}/SharkExplicitInstantiate_RefOrbitGpuLoop_Dbl_Slots9To12.cu
     ${HPSHARK_INST_DIR}/SharkExplicitInstantiate_RefOrbitGpuLoop_Dbf.cu
+    ${HPSHARK_INST_DIR}/SharkExplicitInstantiate_RefOrbitGpuLoop_Dbf_Slots5To8.cu
+    ${HPSHARK_INST_DIR}/SharkExplicitInstantiate_RefOrbitGpuLoop_Dbf_Slots9To12.cu
     ${HPSHARK_INST_DIR}/SharkExplicitInstantiate_SharkNTT_Primitives_P.cu
     ${HPSHARK_INST_DIR}/SharkExplicitInstantiate_SharkNTT_Primitives_NP.cu
     ${HPSHARK_INST_DIR}/SharkExplicitInstantiate_SharkNTT_Primitives_FeatureFinder.cu

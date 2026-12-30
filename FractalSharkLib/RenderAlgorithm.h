@@ -18,7 +18,6 @@ enum class LAv2Mode {
     Invalid,
     Full,
     PO,
-    LAO,
 };
 
 // These should match the UI menu for sanity's sake
@@ -56,27 +55,21 @@ enum class RenderAlgorithmEnum : uint32_t {
 
     Gpu1x32PerturbedLAv2,
     Gpu1x32PerturbedLAv2PO,
-    Gpu1x32PerturbedLAv2LAO,
 
     Gpu2x32PerturbedLAv2,
     Gpu2x32PerturbedLAv2PO,
-    Gpu2x32PerturbedLAv2LAO,
 
     Gpu1x64PerturbedLAv2,
     Gpu1x64PerturbedLAv2PO,
-    Gpu1x64PerturbedLAv2LAO,
 
     GpuHDRx32PerturbedLAv2,
     GpuHDRx32PerturbedLAv2PO,
-    GpuHDRx32PerturbedLAv2LAO,
 
     GpuHDRx2x32PerturbedLAv2,
     GpuHDRx2x32PerturbedLAv2PO,
-    GpuHDRx2x32PerturbedLAv2LAO,
 
     GpuHDRx64PerturbedLAv2,
     GpuHDRx64PerturbedLAv2PO,
-    GpuHDRx64PerturbedLAv2LAO,
 
     Gpu1x32PerturbedLAv3,
     Gpu2x32PerturbedLAv3,
@@ -462,21 +455,6 @@ public:
     using SubType = float;
 };
 
-template <> class RenderAlgorithmCompileTime<RenderAlgorithmEnum::Gpu1x32PerturbedLAv2LAO> {
-public:
-    static constexpr RenderAlgorithmEnum Algorithm = RenderAlgorithmEnum::Gpu1x32PerturbedLAv2LAO;
-    static constexpr char AlgorithmStr[] = "Gpu1x32PerturbedLAv2LAO";
-    static constexpr wchar_t AlgorithmStrW[] = L"Gpu1x32PerturbedLAv2LAO";
-    static constexpr bool UseLocalColor = false;
-    static constexpr bool RequiresReferencePoints = true;
-    static constexpr LAv2Mode LAv2 = LAv2Mode::LAO;
-    static constexpr RequiresGpu Gpu = RequiresGpu::Yes;
-
-    using MainType = float;
-    using OriginatingType = MainType;
-    using SubType = float;
-};
-
 template <> class RenderAlgorithmCompileTime<RenderAlgorithmEnum::Gpu2x32PerturbedLAv2> {
 public:
     static constexpr RenderAlgorithmEnum Algorithm = RenderAlgorithmEnum::Gpu2x32PerturbedLAv2;
@@ -500,21 +478,6 @@ public:
     static constexpr bool UseLocalColor = false;
     static constexpr bool RequiresReferencePoints = true;
     static constexpr LAv2Mode LAv2 = LAv2Mode::PO;
-    static constexpr RequiresGpu Gpu = RequiresGpu::Yes;
-
-    using MainType = CudaDblflt<dblflt>;
-    using OriginatingType = double;
-    using SubType = CudaDblflt<dblflt>;
-};
-
-template <> class RenderAlgorithmCompileTime<RenderAlgorithmEnum::Gpu2x32PerturbedLAv2LAO> {
-public:
-    static constexpr RenderAlgorithmEnum Algorithm = RenderAlgorithmEnum::Gpu2x32PerturbedLAv2LAO;
-    static constexpr char AlgorithmStr[] = "Gpu2x32PerturbedLAv2LAO";
-    static constexpr wchar_t AlgorithmStrW[] = L"Gpu2x32PerturbedLAv2LAO";
-    static constexpr bool UseLocalColor = false;
-    static constexpr bool RequiresReferencePoints = true;
-    static constexpr LAv2Mode LAv2 = LAv2Mode::LAO;
     static constexpr RequiresGpu Gpu = RequiresGpu::Yes;
 
     using MainType = CudaDblflt<dblflt>;
@@ -552,21 +515,6 @@ public:
     using SubType = double;
 };
 
-template <> class RenderAlgorithmCompileTime<RenderAlgorithmEnum::Gpu1x64PerturbedLAv2LAO> {
-public:
-    static constexpr RenderAlgorithmEnum Algorithm = RenderAlgorithmEnum::Gpu1x64PerturbedLAv2LAO;
-    static constexpr char AlgorithmStr[] = "Gpu1x64PerturbedLAv2LAO";
-    static constexpr wchar_t AlgorithmStrW[] = L"Gpu1x64PerturbedLAv2LAO";
-    static constexpr bool UseLocalColor = false;
-    static constexpr bool RequiresReferencePoints = true;
-    static constexpr LAv2Mode LAv2 = LAv2Mode::LAO;
-    static constexpr RequiresGpu Gpu = RequiresGpu::Yes;
-
-    using MainType = double;
-    using OriginatingType = MainType;
-    using SubType = double;
-};
-
 template <> class RenderAlgorithmCompileTime<RenderAlgorithmEnum::GpuHDRx32PerturbedLAv2> {
 public:
     static constexpr RenderAlgorithmEnum Algorithm = RenderAlgorithmEnum::GpuHDRx32PerturbedLAv2;
@@ -590,21 +538,6 @@ public:
     static constexpr bool UseLocalColor = false;
     static constexpr bool RequiresReferencePoints = true;
     static constexpr LAv2Mode LAv2 = LAv2Mode::PO;
-    static constexpr RequiresGpu Gpu = RequiresGpu::Yes;
-
-    using MainType = HDRFloat<float>;
-    using OriginatingType = MainType;
-    using SubType = float;
-};
-
-template <> class RenderAlgorithmCompileTime<RenderAlgorithmEnum::GpuHDRx32PerturbedLAv2LAO> {
-public:
-    static constexpr RenderAlgorithmEnum Algorithm = RenderAlgorithmEnum::GpuHDRx32PerturbedLAv2LAO;
-    static constexpr char AlgorithmStr[] = "GpuHDRx32PerturbedLAv2LAO";
-    static constexpr wchar_t AlgorithmStrW[] = L"GpuHDRx32PerturbedLAv2LAO";
-    static constexpr bool UseLocalColor = false;
-    static constexpr bool RequiresReferencePoints = true;
-    static constexpr LAv2Mode LAv2 = LAv2Mode::LAO;
     static constexpr RequiresGpu Gpu = RequiresGpu::Yes;
 
     using MainType = HDRFloat<float>;
@@ -642,21 +575,6 @@ public:
     using SubType = CudaDblflt<dblflt>;
 };
 
-template <> class RenderAlgorithmCompileTime<RenderAlgorithmEnum::GpuHDRx2x32PerturbedLAv2LAO> {
-public:
-    static constexpr RenderAlgorithmEnum Algorithm = RenderAlgorithmEnum::GpuHDRx2x32PerturbedLAv2LAO;
-    static constexpr char AlgorithmStr[] = "GpuHDRx2x32PerturbedLAv2LAO";
-    static constexpr wchar_t AlgorithmStrW[] = L"GpuHDRx2x32PerturbedLAv2LAO";
-    static constexpr bool UseLocalColor = false;
-    static constexpr bool RequiresReferencePoints = true;
-    static constexpr LAv2Mode LAv2 = LAv2Mode::LAO;
-    static constexpr RequiresGpu Gpu = RequiresGpu::Yes;
-
-    using MainType = HDRFloat<CudaDblflt<dblflt>>;
-    using OriginatingType = HDRFloat<double>;
-    using SubType = CudaDblflt<dblflt>;
-};
-
 template <> class RenderAlgorithmCompileTime<RenderAlgorithmEnum::GpuHDRx64PerturbedLAv2> {
 public:
     static constexpr RenderAlgorithmEnum Algorithm = RenderAlgorithmEnum::GpuHDRx64PerturbedLAv2;
@@ -680,21 +598,6 @@ public:
     static constexpr bool UseLocalColor = false;
     static constexpr bool RequiresReferencePoints = true;
     static constexpr LAv2Mode LAv2 = LAv2Mode::PO;
-    static constexpr RequiresGpu Gpu = RequiresGpu::Yes;
-
-    using MainType = HDRFloat<double>;
-    using OriginatingType = HDRFloat<double>;
-    using SubType = double;
-};
-
-template <> class RenderAlgorithmCompileTime<RenderAlgorithmEnum::GpuHDRx64PerturbedLAv2LAO> {
-public:
-    static constexpr RenderAlgorithmEnum Algorithm = RenderAlgorithmEnum::GpuHDRx64PerturbedLAv2LAO;
-    static constexpr char AlgorithmStr[] = "GpuHDRx64PerturbedLAv2LAO";
-    static constexpr wchar_t AlgorithmStrW[] = L"GpuHDRx64PerturbedLAv2LAO";
-    static constexpr bool UseLocalColor = false;
-    static constexpr bool RequiresReferencePoints = true;
-    static constexpr LAv2Mode LAv2 = LAv2Mode::LAO;
     static constexpr RequiresGpu Gpu = RequiresGpu::Yes;
 
     using MainType = HDRFloat<double>;
@@ -762,7 +665,7 @@ public:
     static constexpr LAv2Mode LAv2 = LAv2Mode::Invalid;
 };
 
-// LA v3 shares reference construction, but has no LA-only or PT-only mode.
+// LA v3 always combines approximation and perturbation.
 constexpr bool
 IsLAv3(RenderAlgorithmEnum algorithm)
 {
@@ -778,7 +681,7 @@ SupportsOrbitStorage(RenderAlgorithmEnum algorithm)
     return algorithm == RenderAlgorithmEnum::Cpu32PerturbedBLAV2HDR ||
            algorithm == RenderAlgorithmEnum::Cpu64PerturbedBLAV2HDR ||
            (algorithm >= RenderAlgorithmEnum::Gpu1x32PerturbedLAv2 &&
-            algorithm <= RenderAlgorithmEnum::GpuHDRx64PerturbedLAv2LAO) ||
+            algorithm <= RenderAlgorithmEnum::GpuHDRx64PerturbedLAv2PO) ||
            IsLAv3(algorithm);
 }
 
@@ -786,9 +689,9 @@ constexpr bool
 UsesPairedOrbit(RenderAlgorithmEnum algorithm)
 {
     return (algorithm >= RenderAlgorithmEnum::Gpu2x32PerturbedLAv2 &&
-            algorithm <= RenderAlgorithmEnum::Gpu2x32PerturbedLAv2LAO) ||
+            algorithm <= RenderAlgorithmEnum::Gpu2x32PerturbedLAv2PO) ||
            (algorithm >= RenderAlgorithmEnum::GpuHDRx2x32PerturbedLAv2 &&
-            algorithm <= RenderAlgorithmEnum::GpuHDRx2x32PerturbedLAv2LAO) ||
+            algorithm <= RenderAlgorithmEnum::GpuHDRx2x32PerturbedLAv2PO) ||
            algorithm == RenderAlgorithmEnum::Gpu2x32PerturbedLAv3 ||
            algorithm == RenderAlgorithmEnum::GpuHDRx2x32PerturbedLAv3;
 }
@@ -796,7 +699,7 @@ UsesPairedOrbit(RenderAlgorithmEnum algorithm)
 constexpr bool
 RequiresLATable(RenderAlgorithmEnum algorithm, LAv2Mode mode)
 {
-    return IsLAv3(algorithm) || mode == LAv2Mode::Full || mode == LAv2Mode::LAO;
+    return IsLAv3(algorithm) || mode == LAv2Mode::Full;
 }
 
 constexpr bool
@@ -966,27 +869,21 @@ static constexpr std::array<RenderAlgorithm, static_cast<size_t>(RenderAlgorithm
 
         RenderAlgorithm{RenderAlgorithmCompileTime<RenderAlgorithmEnum::Gpu1x32PerturbedLAv2>{}},
         RenderAlgorithm{RenderAlgorithmCompileTime<RenderAlgorithmEnum::Gpu1x32PerturbedLAv2PO>{}},
-        RenderAlgorithm{RenderAlgorithmCompileTime<RenderAlgorithmEnum::Gpu1x32PerturbedLAv2LAO>{}},
 
         RenderAlgorithm{RenderAlgorithmCompileTime<RenderAlgorithmEnum::Gpu2x32PerturbedLAv2>{}},
         RenderAlgorithm{RenderAlgorithmCompileTime<RenderAlgorithmEnum::Gpu2x32PerturbedLAv2PO>{}},
-        RenderAlgorithm{RenderAlgorithmCompileTime<RenderAlgorithmEnum::Gpu2x32PerturbedLAv2LAO>{}},
 
         RenderAlgorithm{RenderAlgorithmCompileTime<RenderAlgorithmEnum::Gpu1x64PerturbedLAv2>{}},
         RenderAlgorithm{RenderAlgorithmCompileTime<RenderAlgorithmEnum::Gpu1x64PerturbedLAv2PO>{}},
-        RenderAlgorithm{RenderAlgorithmCompileTime<RenderAlgorithmEnum::Gpu1x64PerturbedLAv2LAO>{}},
 
         RenderAlgorithm{RenderAlgorithmCompileTime<RenderAlgorithmEnum::GpuHDRx32PerturbedLAv2>{}},
         RenderAlgorithm{RenderAlgorithmCompileTime<RenderAlgorithmEnum::GpuHDRx32PerturbedLAv2PO>{}},
-        RenderAlgorithm{RenderAlgorithmCompileTime<RenderAlgorithmEnum::GpuHDRx32PerturbedLAv2LAO>{}},
 
         RenderAlgorithm{RenderAlgorithmCompileTime<RenderAlgorithmEnum::GpuHDRx2x32PerturbedLAv2>{}},
         RenderAlgorithm{RenderAlgorithmCompileTime<RenderAlgorithmEnum::GpuHDRx2x32PerturbedLAv2PO>{}},
-        RenderAlgorithm{RenderAlgorithmCompileTime<RenderAlgorithmEnum::GpuHDRx2x32PerturbedLAv2LAO>{}},
 
         RenderAlgorithm{RenderAlgorithmCompileTime<RenderAlgorithmEnum::GpuHDRx64PerturbedLAv2>{}},
         RenderAlgorithm{RenderAlgorithmCompileTime<RenderAlgorithmEnum::GpuHDRx64PerturbedLAv2PO>{}},
-        RenderAlgorithm{RenderAlgorithmCompileTime<RenderAlgorithmEnum::GpuHDRx64PerturbedLAv2LAO>{}},
 
         RenderAlgorithm{RenderAlgorithmCompileTime<RenderAlgorithmEnum::Gpu1x32PerturbedLAv3>{}},
         RenderAlgorithm{RenderAlgorithmCompileTime<RenderAlgorithmEnum::Gpu2x32PerturbedLAv3>{}},
@@ -1034,27 +931,21 @@ using RenderAlgorithmsTupleT =
 
                RenderAlgorithmCompileTime<RenderAlgorithmEnum::Gpu1x32PerturbedLAv2>,
                RenderAlgorithmCompileTime<RenderAlgorithmEnum::Gpu1x32PerturbedLAv2PO>,
-               RenderAlgorithmCompileTime<RenderAlgorithmEnum::Gpu1x32PerturbedLAv2LAO>,
 
                RenderAlgorithmCompileTime<RenderAlgorithmEnum::Gpu2x32PerturbedLAv2>,
                RenderAlgorithmCompileTime<RenderAlgorithmEnum::Gpu2x32PerturbedLAv2PO>,
-               RenderAlgorithmCompileTime<RenderAlgorithmEnum::Gpu2x32PerturbedLAv2LAO>,
 
                RenderAlgorithmCompileTime<RenderAlgorithmEnum::Gpu1x64PerturbedLAv2>,
                RenderAlgorithmCompileTime<RenderAlgorithmEnum::Gpu1x64PerturbedLAv2PO>,
-               RenderAlgorithmCompileTime<RenderAlgorithmEnum::Gpu1x64PerturbedLAv2LAO>,
 
                RenderAlgorithmCompileTime<RenderAlgorithmEnum::GpuHDRx32PerturbedLAv2>,
                RenderAlgorithmCompileTime<RenderAlgorithmEnum::GpuHDRx32PerturbedLAv2PO>,
-               RenderAlgorithmCompileTime<RenderAlgorithmEnum::GpuHDRx32PerturbedLAv2LAO>,
 
                RenderAlgorithmCompileTime<RenderAlgorithmEnum::GpuHDRx2x32PerturbedLAv2>,
                RenderAlgorithmCompileTime<RenderAlgorithmEnum::GpuHDRx2x32PerturbedLAv2PO>,
-               RenderAlgorithmCompileTime<RenderAlgorithmEnum::GpuHDRx2x32PerturbedLAv2LAO>,
 
                RenderAlgorithmCompileTime<RenderAlgorithmEnum::GpuHDRx64PerturbedLAv2>,
                RenderAlgorithmCompileTime<RenderAlgorithmEnum::GpuHDRx64PerturbedLAv2PO>,
-               RenderAlgorithmCompileTime<RenderAlgorithmEnum::GpuHDRx64PerturbedLAv2LAO>,
 
                RenderAlgorithmCompileTime<RenderAlgorithmEnum::Gpu1x32PerturbedLAv3>,
                RenderAlgorithmCompileTime<RenderAlgorithmEnum::Gpu2x32PerturbedLAv3>,

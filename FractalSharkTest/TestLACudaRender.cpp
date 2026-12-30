@@ -793,12 +793,10 @@ CheckOrbitStorageFrames()
     const auto supportedView = [](RenderAlgorithmEnum algorithm) {
         return (algorithm == RenderAlgorithmEnum::Gpu1x32PerturbedLAv2 ||
                 algorithm == RenderAlgorithmEnum::Gpu1x32PerturbedLAv2PO ||
-                algorithm == RenderAlgorithmEnum::Gpu1x32PerturbedLAv2LAO ||
                 algorithm == RenderAlgorithmEnum::Gpu1x32PerturbedLAv3 ||
                 algorithm == RenderAlgorithmEnum::Gpu2x32PerturbedLAv3 ||
                 algorithm == RenderAlgorithmEnum::Gpu2x32PerturbedLAv2 ||
-                algorithm == RenderAlgorithmEnum::Gpu2x32PerturbedLAv2PO ||
-                algorithm == RenderAlgorithmEnum::Gpu2x32PerturbedLAv2LAO)
+                algorithm == RenderAlgorithmEnum::Gpu2x32PerturbedLAv2PO)
                    ? 25u
                    : 5u;
     };
@@ -824,16 +822,10 @@ CheckOrbitStorageFrames()
     }
     for (auto algorithm : {RenderAlgorithmEnum::Gpu1x32PerturbedLAv2PO,
                            RenderAlgorithmEnum::GpuHDRx32PerturbedLAv2PO,
-                           RenderAlgorithmEnum::Gpu1x32PerturbedLAv2LAO,
-                           RenderAlgorithmEnum::GpuHDRx32PerturbedLAv2LAO,
                            RenderAlgorithmEnum::Gpu1x64PerturbedLAv2PO,
                            RenderAlgorithmEnum::Gpu2x32PerturbedLAv2PO,
                            RenderAlgorithmEnum::GpuHDRx64PerturbedLAv2PO,
-                           RenderAlgorithmEnum::GpuHDRx2x32PerturbedLAv2PO,
-                           RenderAlgorithmEnum::Gpu1x64PerturbedLAv2LAO,
-                           RenderAlgorithmEnum::Gpu2x32PerturbedLAv2LAO,
-                           RenderAlgorithmEnum::GpuHDRx64PerturbedLAv2LAO,
-                           RenderAlgorithmEnum::GpuHDRx2x32PerturbedLAv2LAO})
+                           RenderAlgorithmEnum::GpuHDRx2x32PerturbedLAv2PO})
         CompareOrbitStorageFrames(
             camera, supportedView(algorithm), algorithm, IterTypeEnum::Bits32, native, cpu, 8192);
     // A short prefix of this repeating orbit already qualifies for direct
@@ -1109,25 +1101,8 @@ const bool registered = [] {
         "",
         true);
     TestFramework::RegisterCase(
-        "CudaLARender_LAOnly",
-        [] {
-            CheckRender(
-                "GpuHDRx32PerturbedLAv2LAO", RefOrbitStorageMode::Uncompressed, "0000000000000000");
-        },
-        true,
-        "",
-        true);
-    TestFramework::RegisterCase(
         "CudaLARender_LossyRCFull",
         [] { CheckRender("GpuHDRx32PerturbedLAv2", RefOrbitStorageMode::LossyRC, "fce327cad6f3d50d"); },
-        true,
-        "",
-        true);
-    TestFramework::RegisterCase(
-        "CudaLARender_LossyRCLAOnly",
-        [] {
-            CheckRender("GpuHDRx32PerturbedLAv2LAO", RefOrbitStorageMode::LossyRC, "0000000000000000");
-        },
         true,
         "",
         true);

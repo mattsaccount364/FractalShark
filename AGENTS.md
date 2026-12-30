@@ -32,18 +32,22 @@ Windows development targets Visual Studio 2026, CUDA Toolkit, MPIR, and bundled 
 `.github/workflows/build.yml` as the CI setup reference. Do not pass `/nologo` to MSBuild because this
 solution can interpret it as a directory path. Agent-run builds must use the wrapper above through
 `C:\Windows\System32\cmd.exe` with login disabled and the installed PowerShell 7 executable. Pass
-`-Configuration Release` for a Release build and `-FullRebuild` when CUDA or shared headers change;
-for example, use `-Configuration Debug -FullRebuild` or `-Configuration Release -FullRebuild`. The
-the wrapper always uses fully parallel MSBuild and disables node reuse; it builds the solution only and
-does not run tests.
+`-Configuration Release` for a Release build. When a full rebuild is required, use
+`-Configuration Debug -FullRebuild` and `-Configuration Release -FullRebuild`. The wrapper uses parallel
+MSBuild, disables node reuse and builds the solution without running tests.
 
 Linux build output belongs in persistent `build-debug/` and `build-release/` directories. Do not remove
 those artifacts after validation; leave binaries available for manual testing and incremental rebuilds.
 
 FractalShark has parallel Visual Studio and CMake build systems. When adding/removing source files,
 changing include paths, or changing compiler settings, update both systems when the project has a
-`CMakeLists.txt`. Header, CUDA source, or shared build-setting changes require full Windows Debug and
-Release rebuilds; `.cpp`-only changes may use incremental builds.
+`CMakeLists.txt`. Use full Windows Debug and Release rebuilds after toolchain, architecture, project
+or shared build-setting changes, and whenever dependency coverage is uncertain. Source and header
+changes (including `.cu`, `.cuh` and `.inc`) may use incremental builds with verified dependency tracking.
+Check that expected CUDA consumers rebuild and skipped files are unaffected. Windows NVCC records
+the headers it reads in each configuration's `*.cu.obj.d` files. Missing or invalid records force
+the affected sources to recompile. After changing tracking, verify a no-op build, a UI-only change,
+a transitive CUDA include change and missing or damaged records before relying on incremental builds.
 
 ## Required WSL Synchronization
 

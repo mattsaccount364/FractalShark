@@ -12,7 +12,7 @@ struct GoldenChecksum {
 };
 
 // Shared Windows Release baseline: CRC-64 of decoded RGBA16 PNG bytes or canonical reference text.
-inline constexpr std::array<GoldenChecksum, 2599> GoldenChecksums{{
+inline constexpr std::array<GoldenChecksum, 2479> GoldenChecksums{{
     {"RenderGolden_Antialiasing_Gpu1x32_View0_Bits32_Store0_Ref2_AA1_Step1_Comp20_LA0_Threads1_Load0",
      "1c7ed65ad0ad3996"},
     {"RenderGolden_Antialiasing_Gpu1x32_View0_Bits32_Store0_Ref2_AA2_Step1_Comp20_LA0_Threads1_Load0",
@@ -297,38 +297,6 @@ inline constexpr std::array<GoldenChecksum, 2599> GoldenChecksums{{
      "b1ef8ac69a9889a5"},
     {"RenderGolden_Basic_Gpu1x32Custom_View0_Bits64_Store2_Ref2_AA1_Step1_Comp20_LA0_Threads1_Load0",
      "b1ef8ac69a9889a5"},
-    {"RenderGolden_Basic_Gpu1x32PerturbedLAv2LAO_uncompressed_View0_Bits32_Store0_Ref2_AA1_Step1_Comp20_"
-     "LA0_Threads1_"
-     "Load0",
-     "554343e3db1ae089"},
-    {"RenderGolden_Basic_Gpu1x32PerturbedLAv2LAO_uncompressed_View0_Bits32_Store2_Ref2_AA1_Step1_Comp20_"
-     "LA0_Threads1_"
-     "Load0",
-     "554343e3db1ae089"},
-    {"RenderGolden_Basic_Gpu1x32PerturbedLAv2LAO_uncompressed_View0_Bits64_Store0_Ref2_AA1_Step1_Comp20_"
-     "LA0_Threads1_"
-     "Load0",
-     "554343e3db1ae089"},
-    {"RenderGolden_Basic_Gpu1x32PerturbedLAv2LAO_uncompressed_View0_Bits64_Store2_Ref2_AA1_Step1_Comp20_"
-     "LA0_Threads1_"
-     "Load0",
-     "554343e3db1ae089"},
-    {"RenderGolden_Basic_Gpu1x32PerturbedLAv2LAO_uncompressed_View9_Bits32_Store0_Ref2_AA1_Step1_Comp20_"
-     "LA0_Threads1_"
-     "Load0_Iters50000",
-     "57820dd8dc0a28e7"},
-    {"RenderGolden_Basic_Gpu1x32PerturbedLAv2LAO_uncompressed_View9_Bits32_Store2_Ref2_AA1_Step1_Comp20_"
-     "LA0_Threads1_"
-     "Load0_Iters50000",
-     "57820dd8dc0a28e7"},
-    {"RenderGolden_Basic_Gpu1x32PerturbedLAv2LAO_uncompressed_View9_Bits64_Store0_Ref2_AA1_Step1_Comp20_"
-     "LA0_Threads1_"
-     "Load0_Iters50000",
-     "57820dd8dc0a28e7"},
-    {"RenderGolden_Basic_Gpu1x32PerturbedLAv2LAO_uncompressed_View9_Bits64_Store2_Ref2_AA1_Step1_Comp20_"
-     "LA0_Threads1_"
-     "Load0_Iters50000",
-     "57820dd8dc0a28e7"},
     {"RenderGolden_Basic_Gpu1x32PerturbedLAv2PO_uncompressed_View0_Bits32_Store0_Ref2_AA1_Step1_Comp20_"
      "LA0_Threads1_"
      "Load0",
@@ -393,30 +361,6 @@ inline constexpr std::array<GoldenChecksum, 2599> GoldenChecksums{{
      "LA0_Threads1_"
      "Load0_Iters50000",
      "3813422f7ce746b6"},
-    {"RenderGolden_Basic_Gpu1x32PerturbedLAv2LAO_lossy-rc_View0_Bits32_Store0_Ref2_AA1_Step1_Comp20_LA0_"
-     "Threads1_Load0",
-     "554343e3db1ae089"},
-    {"RenderGolden_Basic_Gpu1x32PerturbedLAv2LAO_lossy-rc_View0_Bits32_Store2_Ref2_AA1_Step1_Comp20_LA0_"
-     "Threads1_Load0",
-     "554343e3db1ae089"},
-    {"RenderGolden_Basic_Gpu1x32PerturbedLAv2LAO_lossy-rc_View0_Bits64_Store0_Ref2_AA1_Step1_Comp20_LA0_"
-     "Threads1_Load0",
-     "554343e3db1ae089"},
-    {"RenderGolden_Basic_Gpu1x32PerturbedLAv2LAO_lossy-rc_View0_Bits64_Store2_Ref2_AA1_Step1_Comp20_LA0_"
-     "Threads1_Load0",
-     "554343e3db1ae089"},
-    {"RenderGolden_Basic_Gpu1x32PerturbedLAv2LAO_lossy-rc_View9_Bits32_Store0_Ref2_AA1_Step1_Comp20_LA0_"
-     "Threads1_Load0_Iters50000",
-     "9af09b1c8da12e1f"},
-    {"RenderGolden_Basic_Gpu1x32PerturbedLAv2LAO_lossy-rc_View9_Bits32_Store2_Ref2_AA1_Step1_Comp20_LA0_"
-     "Threads1_Load0_Iters50000",
-     "9af09b1c8da12e1f"},
-    {"RenderGolden_Basic_Gpu1x32PerturbedLAv2LAO_lossy-rc_View9_Bits64_Store0_Ref2_AA1_Step1_Comp20_LA0_"
-     "Threads1_Load0_Iters50000",
-     "9af09b1c8da12e1f"},
-    {"RenderGolden_Basic_Gpu1x32PerturbedLAv2LAO_lossy-rc_View9_Bits64_Store2_Ref2_AA1_Step1_Comp20_LA0_"
-     "Threads1_Load0_Iters50000",
-     "9af09b1c8da12e1f"},
     {"RenderGolden_Basic_Gpu1x32PerturbedLAv2PO_lossy-rc_View0_Bits32_Store0_Ref2_AA1_Step1_Comp20_LA0_"
      "Threads1_Load0",
      "e4f4515187411202"},
@@ -537,38 +481,6 @@ inline constexpr std::array<GoldenChecksum, 2599> GoldenChecksums{{
     {"RenderGolden_Basic_Gpu1x64PerturbedBLA_View5_Bits64_Store2_Ref2_AA1_Step1_Comp20_LA0_Threads1_"
      "Load0",
      "1bd52049deb5b3ee"},
-    {"RenderGolden_Basic_Gpu1x64PerturbedLAv2LAO_uncompressed_View0_Bits32_Store0_Ref2_AA1_Step1_Comp20_"
-     "LA0_Threads1_"
-     "Load0",
-     "554343e3db1ae089"},
-    {"RenderGolden_Basic_Gpu1x64PerturbedLAv2LAO_uncompressed_View0_Bits32_Store2_Ref2_AA1_Step1_Comp20_"
-     "LA0_Threads1_"
-     "Load0",
-     "554343e3db1ae089"},
-    {"RenderGolden_Basic_Gpu1x64PerturbedLAv2LAO_uncompressed_View0_Bits64_Store0_Ref2_AA1_Step1_Comp20_"
-     "LA0_Threads1_"
-     "Load0",
-     "554343e3db1ae089"},
-    {"RenderGolden_Basic_Gpu1x64PerturbedLAv2LAO_uncompressed_View0_Bits64_Store2_Ref2_AA1_Step1_Comp20_"
-     "LA0_Threads1_"
-     "Load0",
-     "554343e3db1ae089"},
-    {"RenderGolden_Basic_Gpu1x64PerturbedLAv2LAO_uncompressed_View5_Bits32_Store0_Ref2_AA1_Step1_Comp20_"
-     "LA0_Threads1_"
-     "Load0",
-     "aaa64f66346466c5"},
-    {"RenderGolden_Basic_Gpu1x64PerturbedLAv2LAO_uncompressed_View5_Bits32_Store2_Ref2_AA1_Step1_Comp20_"
-     "LA0_Threads1_"
-     "Load0",
-     "aaa64f66346466c5"},
-    {"RenderGolden_Basic_Gpu1x64PerturbedLAv2LAO_uncompressed_View5_Bits64_Store0_Ref2_AA1_Step1_Comp20_"
-     "LA0_Threads1_"
-     "Load0",
-     "aaa64f66346466c5"},
-    {"RenderGolden_Basic_Gpu1x64PerturbedLAv2LAO_uncompressed_View5_Bits64_Store2_Ref2_AA1_Step1_Comp20_"
-     "LA0_Threads1_"
-     "Load0",
-     "aaa64f66346466c5"},
     {"RenderGolden_Basic_Gpu1x64PerturbedLAv2PO_uncompressed_View0_Bits32_Store0_Ref2_AA1_Step1_Comp20_"
      "LA0_Threads1_"
      "Load0",
@@ -633,30 +545,6 @@ inline constexpr std::array<GoldenChecksum, 2599> GoldenChecksums{{
      "LA0_Threads1_"
      "Load0",
      "5889bcf28148f6d3"},
-    {"RenderGolden_Basic_Gpu1x64PerturbedLAv2LAO_lossy-rc_View0_Bits32_Store0_Ref2_AA1_Step1_Comp20_LA0_"
-     "Threads1_Load0",
-     "554343e3db1ae089"},
-    {"RenderGolden_Basic_Gpu1x64PerturbedLAv2LAO_lossy-rc_View0_Bits32_Store2_Ref2_AA1_Step1_Comp20_LA0_"
-     "Threads1_Load0",
-     "554343e3db1ae089"},
-    {"RenderGolden_Basic_Gpu1x64PerturbedLAv2LAO_lossy-rc_View0_Bits64_Store0_Ref2_AA1_Step1_Comp20_LA0_"
-     "Threads1_Load0",
-     "554343e3db1ae089"},
-    {"RenderGolden_Basic_Gpu1x64PerturbedLAv2LAO_lossy-rc_View0_Bits64_Store2_Ref2_AA1_Step1_Comp20_LA0_"
-     "Threads1_Load0",
-     "554343e3db1ae089"},
-    {"RenderGolden_Basic_Gpu1x64PerturbedLAv2LAO_lossy-rc_View5_Bits32_Store0_Ref2_AA1_Step1_Comp20_LA0_"
-     "Threads1_Load0",
-     "9a6a74feaeeedfeb"},
-    {"RenderGolden_Basic_Gpu1x64PerturbedLAv2LAO_lossy-rc_View5_Bits32_Store2_Ref2_AA1_Step1_Comp20_LA0_"
-     "Threads1_Load0",
-     "9a6a74feaeeedfeb"},
-    {"RenderGolden_Basic_Gpu1x64PerturbedLAv2LAO_lossy-rc_View5_Bits64_Store0_Ref2_AA1_Step1_Comp20_LA0_"
-     "Threads1_Load0",
-     "9a6a74feaeeedfeb"},
-    {"RenderGolden_Basic_Gpu1x64PerturbedLAv2LAO_lossy-rc_View5_Bits64_Store2_Ref2_AA1_Step1_Comp20_LA0_"
-     "Threads1_Load0",
-     "9a6a74feaeeedfeb"},
     {"RenderGolden_Basic_Gpu1x64PerturbedLAv2PO_lossy-rc_View0_Bits32_Store0_Ref2_AA1_Step1_Comp20_LA0_"
      "Threads1_Load0",
      "c4a07c667e68bfee"},
@@ -729,38 +617,6 @@ inline constexpr std::array<GoldenChecksum, 2599> GoldenChecksums{{
      "b14e452df6506a9d"},
     {"RenderGolden_Basic_Gpu2x32Custom_View0_Bits64_Store2_Ref2_AA1_Step1_Comp20_LA0_Threads1_Load0",
      "b14e452df6506a9d"},
-    {"RenderGolden_Basic_Gpu2x32PerturbedLAv2LAO_uncompressed_View0_Bits32_Store0_Ref2_AA1_Step1_Comp20_"
-     "LA0_Threads1_"
-     "Load0",
-     "554343e3db1ae089"},
-    {"RenderGolden_Basic_Gpu2x32PerturbedLAv2LAO_uncompressed_View0_Bits32_Store2_Ref2_AA1_Step1_Comp20_"
-     "LA0_Threads1_"
-     "Load0",
-     "554343e3db1ae089"},
-    {"RenderGolden_Basic_Gpu2x32PerturbedLAv2LAO_uncompressed_View0_Bits64_Store0_Ref2_AA1_Step1_Comp20_"
-     "LA0_Threads1_"
-     "Load0",
-     "554343e3db1ae089"},
-    {"RenderGolden_Basic_Gpu2x32PerturbedLAv2LAO_uncompressed_View0_Bits64_Store2_Ref2_AA1_Step1_Comp20_"
-     "LA0_Threads1_"
-     "Load0",
-     "554343e3db1ae089"},
-    {"RenderGolden_Basic_Gpu2x32PerturbedLAv2LAO_uncompressed_View9_Bits32_Store0_Ref2_AA1_Step1_Comp20_"
-     "LA0_Threads1_"
-     "Load0_Iters50000",
-     "467e196cf7246532"},
-    {"RenderGolden_Basic_Gpu2x32PerturbedLAv2LAO_uncompressed_View9_Bits32_Store2_Ref2_AA1_Step1_Comp20_"
-     "LA0_Threads1_"
-     "Load0_Iters50000",
-     "467e196cf7246532"},
-    {"RenderGolden_Basic_Gpu2x32PerturbedLAv2LAO_uncompressed_View9_Bits64_Store0_Ref2_AA1_Step1_Comp20_"
-     "LA0_Threads1_"
-     "Load0_Iters50000",
-     "467e196cf7246532"},
-    {"RenderGolden_Basic_Gpu2x32PerturbedLAv2LAO_uncompressed_View9_Bits64_Store2_Ref2_AA1_Step1_Comp20_"
-     "LA0_Threads1_"
-     "Load0_Iters50000",
-     "467e196cf7246532"},
     {"RenderGolden_Basic_Gpu2x32PerturbedLAv2PO_uncompressed_View0_Bits32_Store0_Ref2_AA1_Step1_Comp20_"
      "LA0_Threads1_"
      "Load0",
@@ -825,30 +681,6 @@ inline constexpr std::array<GoldenChecksum, 2599> GoldenChecksums{{
      "LA0_Threads1_"
      "Load0_Iters50000",
      "08777b4058bf7182"},
-    {"RenderGolden_Basic_Gpu2x32PerturbedLAv2LAO_lossy-rc_View0_Bits32_Store0_Ref2_AA1_Step1_Comp20_LA0_"
-     "Threads1_Load0",
-     "554343e3db1ae089"},
-    {"RenderGolden_Basic_Gpu2x32PerturbedLAv2LAO_lossy-rc_View0_Bits32_Store2_Ref2_AA1_Step1_Comp20_LA0_"
-     "Threads1_Load0",
-     "554343e3db1ae089"},
-    {"RenderGolden_Basic_Gpu2x32PerturbedLAv2LAO_lossy-rc_View0_Bits64_Store0_Ref2_AA1_Step1_Comp20_LA0_"
-     "Threads1_Load0",
-     "554343e3db1ae089"},
-    {"RenderGolden_Basic_Gpu2x32PerturbedLAv2LAO_lossy-rc_View0_Bits64_Store2_Ref2_AA1_Step1_Comp20_LA0_"
-     "Threads1_Load0",
-     "554343e3db1ae089"},
-    {"RenderGolden_Basic_Gpu2x32PerturbedLAv2LAO_lossy-rc_View9_Bits32_Store0_Ref2_AA1_Step1_Comp20_LA0_"
-     "Threads1_Load0_Iters50000",
-     "9af09b1c8da12e1f"},
-    {"RenderGolden_Basic_Gpu2x32PerturbedLAv2LAO_lossy-rc_View9_Bits32_Store2_Ref2_AA1_Step1_Comp20_LA0_"
-     "Threads1_Load0_Iters50000",
-     "9af09b1c8da12e1f"},
-    {"RenderGolden_Basic_Gpu2x32PerturbedLAv2LAO_lossy-rc_View9_Bits64_Store0_Ref2_AA1_Step1_Comp20_LA0_"
-     "Threads1_Load0_Iters50000",
-     "9af09b1c8da12e1f"},
-    {"RenderGolden_Basic_Gpu2x32PerturbedLAv2LAO_lossy-rc_View9_Bits64_Store2_Ref2_AA1_Step1_Comp20_LA0_"
-     "Threads1_Load0_Iters50000",
-     "9af09b1c8da12e1f"},
     {"RenderGolden_Basic_Gpu2x32PerturbedLAv2PO_lossy-rc_View0_Bits32_Store0_Ref2_AA1_Step1_Comp20_LA0_"
      "Threads1_Load0",
      "51255fd35bef4286"},
@@ -969,54 +801,6 @@ inline constexpr std::array<GoldenChecksum, 2599> GoldenChecksums{{
      "b1ef8ac69a9889a5"},
     {"RenderGolden_Basic_GpuAutoCustom_View0_Bits64_Store2_Ref2_AA1_Step1_Comp20_LA0_Threads1_Load0",
      "b1ef8ac69a9889a5"},
-    {"RenderGolden_Basic_GpuHDRx2x32PerturbedLAv2LAO_uncompressed_View0_Bits32_Store0_Ref2_AA1_Step1_"
-     "Comp20_LA0_"
-     "Threads1_Load0",
-     "554343e3db1ae089"},
-    {"RenderGolden_Basic_GpuHDRx2x32PerturbedLAv2LAO_uncompressed_View0_Bits32_Store2_Ref2_AA1_Step1_"
-     "Comp20_LA0_"
-     "Threads1_Load0",
-     "554343e3db1ae089"},
-    {"RenderGolden_Basic_GpuHDRx2x32PerturbedLAv2LAO_uncompressed_View0_Bits64_Store0_Ref2_AA1_Step1_"
-     "Comp20_LA0_"
-     "Threads1_Load0",
-     "554343e3db1ae089"},
-    {"RenderGolden_Basic_GpuHDRx2x32PerturbedLAv2LAO_uncompressed_View0_Bits64_Store2_Ref2_AA1_Step1_"
-     "Comp20_LA0_"
-     "Threads1_Load0",
-     "554343e3db1ae089"},
-    {"RenderGolden_Basic_GpuHDRx2x32PerturbedLAv2LAO_uncompressed_View10_Bits32_Store0_Ref2_AA1_Step1_"
-     "Comp20_LA0_"
-     "Threads1_Load0",
-     "INCOMPLETE"},
-    {"RenderGolden_Basic_GpuHDRx2x32PerturbedLAv2LAO_uncompressed_View10_Bits32_Store2_Ref2_AA1_Step1_"
-     "Comp20_LA0_"
-     "Threads1_Load0",
-     "INCOMPLETE"},
-    {"RenderGolden_Basic_GpuHDRx2x32PerturbedLAv2LAO_uncompressed_View10_Bits64_Store0_Ref2_AA1_Step1_"
-     "Comp20_LA0_"
-     "Threads1_Load0",
-     "INCOMPLETE"},
-    {"RenderGolden_Basic_GpuHDRx2x32PerturbedLAv2LAO_uncompressed_View10_Bits64_Store2_Ref2_AA1_Step1_"
-     "Comp20_LA0_"
-     "Threads1_Load0",
-     "INCOMPLETE"},
-    {"RenderGolden_Basic_GpuHDRx2x32PerturbedLAv2LAO_uncompressed_View11_Bits32_Store0_Ref2_AA1_Step1_"
-     "Comp20_LA0_"
-     "Threads1_Load0",
-     "5de4ff96ca9467be"},
-    {"RenderGolden_Basic_GpuHDRx2x32PerturbedLAv2LAO_uncompressed_View11_Bits32_Store2_Ref2_AA1_Step1_"
-     "Comp20_LA0_"
-     "Threads1_Load0",
-     "5de4ff96ca9467be"},
-    {"RenderGolden_Basic_GpuHDRx2x32PerturbedLAv2LAO_uncompressed_View11_Bits64_Store0_Ref2_AA1_Step1_"
-     "Comp20_LA0_"
-     "Threads1_Load0",
-     "5de4ff96ca9467be"},
-    {"RenderGolden_Basic_GpuHDRx2x32PerturbedLAv2LAO_uncompressed_View11_Bits64_Store2_Ref2_AA1_Step1_"
-     "Comp20_LA0_"
-     "Threads1_Load0",
-     "5de4ff96ca9467be"},
     {"RenderGolden_Basic_GpuHDRx2x32PerturbedLAv2PO_uncompressed_View0_Bits32_Store0_Ref2_AA1_Step1_"
      "Comp20_LA0_"
      "Threads1_Load0",
@@ -1113,54 +897,6 @@ inline constexpr std::array<GoldenChecksum, 2599> GoldenChecksums{{
      "Comp20_LA0_"
      "Threads1_Load0",
      "e43583c39e6a9ffe"},
-    {"RenderGolden_Basic_GpuHDRx2x32PerturbedLAv2LAO_lossy-rc_View0_Bits32_Store0_Ref2_AA1_Step1_Comp20_"
-     "LA0_"
-     "Threads1_Load0",
-     "554343e3db1ae089"},
-    {"RenderGolden_Basic_GpuHDRx2x32PerturbedLAv2LAO_lossy-rc_View0_Bits32_Store2_Ref2_AA1_Step1_Comp20_"
-     "LA0_"
-     "Threads1_Load0",
-     "554343e3db1ae089"},
-    {"RenderGolden_Basic_GpuHDRx2x32PerturbedLAv2LAO_lossy-rc_View0_Bits64_Store0_Ref2_AA1_Step1_Comp20_"
-     "LA0_"
-     "Threads1_Load0",
-     "554343e3db1ae089"},
-    {"RenderGolden_Basic_GpuHDRx2x32PerturbedLAv2LAO_lossy-rc_View0_Bits64_Store2_Ref2_AA1_Step1_Comp20_"
-     "LA0_"
-     "Threads1_Load0",
-     "554343e3db1ae089"},
-    {"RenderGolden_Basic_GpuHDRx2x32PerturbedLAv2LAO_lossy-rc_View10_Bits32_Store0_Ref2_AA1_Step1_"
-     "Comp20_LA0_"
-     "Threads1_Load0",
-     "INCOMPLETE"},
-    {"RenderGolden_Basic_GpuHDRx2x32PerturbedLAv2LAO_lossy-rc_View10_Bits32_Store2_Ref2_AA1_Step1_"
-     "Comp20_LA0_"
-     "Threads1_Load0",
-     "INCOMPLETE"},
-    {"RenderGolden_Basic_GpuHDRx2x32PerturbedLAv2LAO_lossy-rc_View10_Bits64_Store0_Ref2_AA1_Step1_"
-     "Comp20_LA0_"
-     "Threads1_Load0",
-     "INCOMPLETE"},
-    {"RenderGolden_Basic_GpuHDRx2x32PerturbedLAv2LAO_lossy-rc_View10_Bits64_Store2_Ref2_AA1_Step1_"
-     "Comp20_LA0_"
-     "Threads1_Load0",
-     "INCOMPLETE"},
-    {"RenderGolden_Basic_GpuHDRx2x32PerturbedLAv2LAO_lossy-rc_View11_Bits32_Store0_Ref2_AA1_Step1_"
-     "Comp20_LA0_"
-     "Threads1_Load0",
-     "04a0ad9aec7e8de2"},
-    {"RenderGolden_Basic_GpuHDRx2x32PerturbedLAv2LAO_lossy-rc_View11_Bits32_Store2_Ref2_AA1_Step1_"
-     "Comp20_LA0_"
-     "Threads1_Load0",
-     "04a0ad9aec7e8de2"},
-    {"RenderGolden_Basic_GpuHDRx2x32PerturbedLAv2LAO_lossy-rc_View11_Bits64_Store0_Ref2_AA1_Step1_"
-     "Comp20_LA0_"
-     "Threads1_Load0",
-     "04a0ad9aec7e8de2"},
-    {"RenderGolden_Basic_GpuHDRx2x32PerturbedLAv2LAO_lossy-rc_View11_Bits64_Store2_Ref2_AA1_Step1_"
-     "Comp20_LA0_"
-     "Threads1_Load0",
-     "04a0ad9aec7e8de2"},
     {"RenderGolden_Basic_GpuHDRx2x32PerturbedLAv2PO_lossy-rc_View0_Bits32_Store0_Ref2_AA1_Step1_Comp20_"
      "LA0_"
      "Threads1_Load0",
@@ -1325,54 +1061,6 @@ inline constexpr std::array<GoldenChecksum, 2599> GoldenChecksums{{
     {"RenderGolden_Basic_GpuHDRx32PerturbedBLA_View5_Bits64_Store2_Ref2_AA1_Step1_Comp20_LA0_Threads1_"
      "Load0",
      "1cf0625d7158a2bb"},
-    {"RenderGolden_Basic_GpuHDRx32PerturbedLAv2LAO_uncompressed_View0_Bits32_Store0_Ref2_AA1_Step1_"
-     "Comp20_LA0_"
-     "Threads1_Load0",
-     "554343e3db1ae089"},
-    {"RenderGolden_Basic_GpuHDRx32PerturbedLAv2LAO_uncompressed_View0_Bits32_Store2_Ref2_AA1_Step1_"
-     "Comp20_LA0_"
-     "Threads1_Load0",
-     "554343e3db1ae089"},
-    {"RenderGolden_Basic_GpuHDRx32PerturbedLAv2LAO_uncompressed_View0_Bits64_Store0_Ref2_AA1_Step1_"
-     "Comp20_LA0_"
-     "Threads1_Load0",
-     "554343e3db1ae089"},
-    {"RenderGolden_Basic_GpuHDRx32PerturbedLAv2LAO_uncompressed_View0_Bits64_Store2_Ref2_AA1_Step1_"
-     "Comp20_LA0_"
-     "Threads1_Load0",
-     "554343e3db1ae089"},
-    {"RenderGolden_Basic_GpuHDRx32PerturbedLAv2LAO_uncompressed_View10_Bits32_Store0_Ref2_AA1_Step1_"
-     "Comp20_LA0_"
-     "Threads1_Load0",
-     "INCOMPLETE"},
-    {"RenderGolden_Basic_GpuHDRx32PerturbedLAv2LAO_uncompressed_View10_Bits32_Store2_Ref2_AA1_Step1_"
-     "Comp20_LA0_"
-     "Threads1_Load0",
-     "INCOMPLETE"},
-    {"RenderGolden_Basic_GpuHDRx32PerturbedLAv2LAO_uncompressed_View10_Bits64_Store0_Ref2_AA1_Step1_"
-     "Comp20_LA0_"
-     "Threads1_Load0",
-     "INCOMPLETE"},
-    {"RenderGolden_Basic_GpuHDRx32PerturbedLAv2LAO_uncompressed_View10_Bits64_Store2_Ref2_AA1_Step1_"
-     "Comp20_LA0_"
-     "Threads1_Load0",
-     "INCOMPLETE"},
-    {"RenderGolden_Basic_GpuHDRx32PerturbedLAv2LAO_uncompressed_View11_Bits32_Store0_Ref2_AA1_Step1_"
-     "Comp20_LA0_"
-     "Threads1_Load0",
-     "5a1a68c9f628533b"},
-    {"RenderGolden_Basic_GpuHDRx32PerturbedLAv2LAO_uncompressed_View11_Bits32_Store2_Ref2_AA1_Step1_"
-     "Comp20_LA0_"
-     "Threads1_Load0",
-     "5a1a68c9f628533b"},
-    {"RenderGolden_Basic_GpuHDRx32PerturbedLAv2LAO_uncompressed_View11_Bits64_Store0_Ref2_AA1_Step1_"
-     "Comp20_LA0_"
-     "Threads1_Load0",
-     "5a1a68c9f628533b"},
-    {"RenderGolden_Basic_GpuHDRx32PerturbedLAv2LAO_uncompressed_View11_Bits64_Store2_Ref2_AA1_Step1_"
-     "Comp20_LA0_"
-     "Threads1_Load0",
-     "5a1a68c9f628533b"},
     {"RenderGolden_Basic_GpuHDRx32PerturbedLAv2PO_uncompressed_View0_Bits32_Store0_Ref2_AA1_Step1_"
      "Comp20_LA0_"
      "Threads1_Load0",
@@ -1485,54 +1173,6 @@ inline constexpr std::array<GoldenChecksum, 2599> GoldenChecksums{{
      "LA0_Threads1_"
      "Load0",
      "b15380b9fe208644"},
-    {"RenderGolden_Basic_GpuHDRx32PerturbedLAv2LAO_lossy-rc_View0_Bits32_Store0_Ref2_AA1_Step1_Comp20_"
-     "LA0_"
-     "Threads1_Load0",
-     "554343e3db1ae089"},
-    {"RenderGolden_Basic_GpuHDRx32PerturbedLAv2LAO_lossy-rc_View0_Bits32_Store2_Ref2_AA1_Step1_Comp20_"
-     "LA0_"
-     "Threads1_Load0",
-     "554343e3db1ae089"},
-    {"RenderGolden_Basic_GpuHDRx32PerturbedLAv2LAO_lossy-rc_View0_Bits64_Store0_Ref2_AA1_Step1_Comp20_"
-     "LA0_"
-     "Threads1_Load0",
-     "554343e3db1ae089"},
-    {"RenderGolden_Basic_GpuHDRx32PerturbedLAv2LAO_lossy-rc_View0_Bits64_Store2_Ref2_AA1_Step1_Comp20_"
-     "LA0_"
-     "Threads1_Load0",
-     "554343e3db1ae089"},
-    {"RenderGolden_Basic_GpuHDRx32PerturbedLAv2LAO_lossy-rc_View10_Bits32_Store0_Ref2_AA1_Step1_Comp20_"
-     "LA0_"
-     "Threads1_Load0",
-     "INCOMPLETE"},
-    {"RenderGolden_Basic_GpuHDRx32PerturbedLAv2LAO_lossy-rc_View10_Bits32_Store2_Ref2_AA1_Step1_Comp20_"
-     "LA0_"
-     "Threads1_Load0",
-     "INCOMPLETE"},
-    {"RenderGolden_Basic_GpuHDRx32PerturbedLAv2LAO_lossy-rc_View10_Bits64_Store0_Ref2_AA1_Step1_Comp20_"
-     "LA0_"
-     "Threads1_Load0",
-     "INCOMPLETE"},
-    {"RenderGolden_Basic_GpuHDRx32PerturbedLAv2LAO_lossy-rc_View10_Bits64_Store2_Ref2_AA1_Step1_Comp20_"
-     "LA0_"
-     "Threads1_Load0",
-     "INCOMPLETE"},
-    {"RenderGolden_Basic_GpuHDRx32PerturbedLAv2LAO_lossy-rc_View11_Bits32_Store0_Ref2_AA1_Step1_Comp20_"
-     "LA0_"
-     "Threads1_Load0",
-     "bb5c0129d9d35b90"},
-    {"RenderGolden_Basic_GpuHDRx32PerturbedLAv2LAO_lossy-rc_View11_Bits32_Store2_Ref2_AA1_Step1_Comp20_"
-     "LA0_"
-     "Threads1_Load0",
-     "bb5c0129d9d35b90"},
-    {"RenderGolden_Basic_GpuHDRx32PerturbedLAv2LAO_lossy-rc_View11_Bits64_Store0_Ref2_AA1_Step1_Comp20_"
-     "LA0_"
-     "Threads1_Load0",
-     "bb5c0129d9d35b90"},
-    {"RenderGolden_Basic_GpuHDRx32PerturbedLAv2LAO_lossy-rc_View11_Bits64_Store2_Ref2_AA1_Step1_Comp20_"
-     "LA0_"
-     "Threads1_Load0",
-     "bb5c0129d9d35b90"},
     {"RenderGolden_Basic_GpuHDRx32PerturbedLAv2PO_lossy-rc_View0_Bits32_Store0_Ref2_AA1_Step1_Comp20_"
      "LA0_"
      "Threads1_Load0",
@@ -1709,54 +1349,6 @@ inline constexpr std::array<GoldenChecksum, 2599> GoldenChecksums{{
     {"RenderGolden_Basic_GpuHDRx64PerturbedBLA_View5_Bits64_Store2_Ref2_AA1_Step1_Comp20_LA0_Threads1_"
      "Load0",
      "ce3c678a6198a762"},
-    {"RenderGolden_Basic_GpuHDRx64PerturbedLAv2LAO_uncompressed_View0_Bits32_Store0_Ref2_AA1_Step1_"
-     "Comp20_LA0_"
-     "Threads1_Load0",
-     "554343e3db1ae089"},
-    {"RenderGolden_Basic_GpuHDRx64PerturbedLAv2LAO_uncompressed_View0_Bits32_Store2_Ref2_AA1_Step1_"
-     "Comp20_LA0_"
-     "Threads1_Load0",
-     "554343e3db1ae089"},
-    {"RenderGolden_Basic_GpuHDRx64PerturbedLAv2LAO_uncompressed_View0_Bits64_Store0_Ref2_AA1_Step1_"
-     "Comp20_LA0_"
-     "Threads1_Load0",
-     "554343e3db1ae089"},
-    {"RenderGolden_Basic_GpuHDRx64PerturbedLAv2LAO_uncompressed_View0_Bits64_Store2_Ref2_AA1_Step1_"
-     "Comp20_LA0_"
-     "Threads1_Load0",
-     "554343e3db1ae089"},
-    {"RenderGolden_Basic_GpuHDRx64PerturbedLAv2LAO_uncompressed_View10_Bits32_Store0_Ref2_AA1_Step1_"
-     "Comp20_LA0_"
-     "Threads1_Load0",
-     "INCOMPLETE"},
-    {"RenderGolden_Basic_GpuHDRx64PerturbedLAv2LAO_uncompressed_View10_Bits32_Store2_Ref2_AA1_Step1_"
-     "Comp20_LA0_"
-     "Threads1_Load0",
-     "INCOMPLETE"},
-    {"RenderGolden_Basic_GpuHDRx64PerturbedLAv2LAO_uncompressed_View10_Bits64_Store0_Ref2_AA1_Step1_"
-     "Comp20_LA0_"
-     "Threads1_Load0",
-     "INCOMPLETE"},
-    {"RenderGolden_Basic_GpuHDRx64PerturbedLAv2LAO_uncompressed_View10_Bits64_Store2_Ref2_AA1_Step1_"
-     "Comp20_LA0_"
-     "Threads1_Load0",
-     "INCOMPLETE"},
-    {"RenderGolden_Basic_GpuHDRx64PerturbedLAv2LAO_uncompressed_View11_Bits32_Store0_Ref2_AA1_Step1_"
-     "Comp20_LA0_"
-     "Threads1_Load0",
-     "5de4ff96ca9467be"},
-    {"RenderGolden_Basic_GpuHDRx64PerturbedLAv2LAO_uncompressed_View11_Bits32_Store2_Ref2_AA1_Step1_"
-     "Comp20_LA0_"
-     "Threads1_Load0",
-     "5de4ff96ca9467be"},
-    {"RenderGolden_Basic_GpuHDRx64PerturbedLAv2LAO_uncompressed_View11_Bits64_Store0_Ref2_AA1_Step1_"
-     "Comp20_LA0_"
-     "Threads1_Load0",
-     "5de4ff96ca9467be"},
-    {"RenderGolden_Basic_GpuHDRx64PerturbedLAv2LAO_uncompressed_View11_Bits64_Store2_Ref2_AA1_Step1_"
-     "Comp20_LA0_"
-     "Threads1_Load0",
-     "5de4ff96ca9467be"},
     {"RenderGolden_Basic_GpuHDRx64PerturbedLAv2PO_uncompressed_View0_Bits32_Store0_Ref2_AA1_Step1_"
      "Comp20_LA0_"
      "Threads1_Load0",
@@ -1869,54 +1461,6 @@ inline constexpr std::array<GoldenChecksum, 2599> GoldenChecksums{{
      "LA0_Threads1_"
      "Load0",
      "3036a36bb06d6ae1"},
-    {"RenderGolden_Basic_GpuHDRx64PerturbedLAv2LAO_lossy-rc_View0_Bits32_Store0_Ref2_AA1_Step1_Comp20_"
-     "LA0_"
-     "Threads1_Load0",
-     "554343e3db1ae089"},
-    {"RenderGolden_Basic_GpuHDRx64PerturbedLAv2LAO_lossy-rc_View0_Bits32_Store2_Ref2_AA1_Step1_Comp20_"
-     "LA0_"
-     "Threads1_Load0",
-     "554343e3db1ae089"},
-    {"RenderGolden_Basic_GpuHDRx64PerturbedLAv2LAO_lossy-rc_View0_Bits64_Store0_Ref2_AA1_Step1_Comp20_"
-     "LA0_"
-     "Threads1_Load0",
-     "554343e3db1ae089"},
-    {"RenderGolden_Basic_GpuHDRx64PerturbedLAv2LAO_lossy-rc_View0_Bits64_Store2_Ref2_AA1_Step1_Comp20_"
-     "LA0_"
-     "Threads1_Load0",
-     "554343e3db1ae089"},
-    {"RenderGolden_Basic_GpuHDRx64PerturbedLAv2LAO_lossy-rc_View10_Bits32_Store0_Ref2_AA1_Step1_Comp20_"
-     "LA0_"
-     "Threads1_Load0",
-     "INCOMPLETE"},
-    {"RenderGolden_Basic_GpuHDRx64PerturbedLAv2LAO_lossy-rc_View10_Bits32_Store2_Ref2_AA1_Step1_Comp20_"
-     "LA0_"
-     "Threads1_Load0",
-     "INCOMPLETE"},
-    {"RenderGolden_Basic_GpuHDRx64PerturbedLAv2LAO_lossy-rc_View10_Bits64_Store0_Ref2_AA1_Step1_Comp20_"
-     "LA0_"
-     "Threads1_Load0",
-     "INCOMPLETE"},
-    {"RenderGolden_Basic_GpuHDRx64PerturbedLAv2LAO_lossy-rc_View10_Bits64_Store2_Ref2_AA1_Step1_Comp20_"
-     "LA0_"
-     "Threads1_Load0",
-     "INCOMPLETE"},
-    {"RenderGolden_Basic_GpuHDRx64PerturbedLAv2LAO_lossy-rc_View11_Bits32_Store0_Ref2_AA1_Step1_Comp20_"
-     "LA0_"
-     "Threads1_Load0",
-     "04a0ad9aec7e8de2"},
-    {"RenderGolden_Basic_GpuHDRx64PerturbedLAv2LAO_lossy-rc_View11_Bits32_Store2_Ref2_AA1_Step1_Comp20_"
-     "LA0_"
-     "Threads1_Load0",
-     "04a0ad9aec7e8de2"},
-    {"RenderGolden_Basic_GpuHDRx64PerturbedLAv2LAO_lossy-rc_View11_Bits64_Store0_Ref2_AA1_Step1_Comp20_"
-     "LA0_"
-     "Threads1_Load0",
-     "04a0ad9aec7e8de2"},
-    {"RenderGolden_Basic_GpuHDRx64PerturbedLAv2LAO_lossy-rc_View11_Bits64_Store2_Ref2_AA1_Step1_Comp20_"
-     "LA0_"
-     "Threads1_Load0",
-     "04a0ad9aec7e8de2"},
     {"RenderGolden_Basic_GpuHDRx64PerturbedLAv2PO_lossy-rc_View0_Bits32_Store0_Ref2_AA1_Step1_Comp20_"
      "LA0_"
      "Threads1_Load0",

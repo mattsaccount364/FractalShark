@@ -436,16 +436,17 @@ and is invoked once per combination immediately below its definition.
 The pattern confines the instantiation cost to a single translation
 unit while allowing other files to use only the declarations.
 
-The GPU arithmetic library keeps explicit definitions in twenty small
+The GPU arithmetic library keeps explicit definitions in thirty
 \code{.cu} translation units. Each selects one parameter family and
 one of six private operation lists under \code{Instantiation}. Each
 operation lists its signatures once. The common \code{Slots.inc} expands
-the list for the twelve slots of the selected family, using the same
-parameter types as dispatch. Together the units define 1,056 explicit
+the list for either all twelve slots or a group of four slots in the
+selected family, using the same parameter types as dispatch.
+Together the units define 1,056 explicit
 instantiations. A signature change requires editing just its operation
 list. Callers continue to use declarations.
-A batch such as \code{RefOrbitGpuLoop} compiles in a separate
-translation unit for each applicable parameter family. Rendering uses
+The \code{RefOrbitGpuLoop} and \code{FeatureFinderGpuLoop} batches
+each use three translation units per applicable parameter family. Rendering uses
 the periodic and nonperiodic float families and the double and
 double-float families. Newton refinement uses its own family.
 The split permits parallel compilation and bounds the amount of
@@ -756,12 +757,11 @@ change more frequently than this appendix.
 
 \subsubsection{Interpreting a kernel name}
 
-Start at the per-pixel launch in \code{GPU\_Render.cu} and inspect its
+Start at the per-pixel launch in \code{GPU\_RenderLAv2.cuh} and inspect its
 template arguments. In particular, the operation historically described
 as \code{mandel\_1x\_float\_perturb} uses the LA~v2 kernel with
 \code{LAv2Mode::PO}. That specialization omits the approximation pass.
-The \code{LAO} specialization omits the perturbation tail, and
-\code{Full} includes both. LA~v3 has a separate launch in
+The \code{Full} specialization includes both phases. LA~v3 has a separate launch in
 \code{GPU\_RenderLAv3.cuh}. Its combined kernel calls the shared
 AT initializer, then \code{Traverse} and \code{ScalarTail} from
 \code{LAv3Step.h}. \code{RenderPolicyFor} specializes the uncompressed
@@ -1051,6 +1051,31 @@ lists and settings. Projects that remain Windows-only do not have CMake targets;
 the Win32 GUI and native Linux GUI are intentionally separate applications over
 the same renderer and portable command contracts. Adding or removing a source
 file from a shared project therefore requires updating both build descriptions.
+
+The longest device compilations contain many independent template
+instantiations. The LA~v2 and LA~v3 launchers share their transformation
+code within each of two translation units, one per iteration counter
+width. Both draw their explicit instantiations from
+\code{GPU\_RenderLA.inc}. The NTT reference and feature finder loops
+divide each family of twelve precision slots into three groups of four.
+Both build systems can compile the groups concurrently
+with the usual device optimizations. The partition only selects which
+file emits each specialization. It adds no run-time dispatch and
+leaves the precision choices available to the renderer unchanged.
+Release builds also ask the CUDA packager to compress small device
+images in the GPU renderer library. Packaging runs after device code
+generation and retains the target architectures and PTX.
+
+CMake tracks CUDA inputs through the compiler dependency files. On
+Windows, \code{CudaAuto.targets} requests a configuration-specific
+dependency file from each NVCC compilation. MSBuild checks its source,
+included files and settings before reusing the object. A single pass
+through a project shares each input timestamp across all its consumers.
+The next pass reads fresh timestamps, including after a compilation.
+A missing or malformed dependency file forces that compilation to run again.
+Visual~Studio receives the dependencies in its read log after the
+build. Changes to build settings or the toolchain require a full
+rebuild of both configurations.
 
 The Linux target set comprises \code{FractalSharkPlatform},
 \code{FractalSharkLib}, \code{FractalSharkGpuLib},

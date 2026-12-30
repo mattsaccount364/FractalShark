@@ -1085,15 +1085,13 @@ The CPU LA~v2 renderer uses the full pipeline. The CUDA entry point
 \code{LAv2Mode} & AT and LA traversal & Perturbation tail \\
 \hline
 \code{Full} & Enabled when applicable & Enabled \\
-\code{LAO} & Enabled when applicable & Omitted \\
 \code{PO} & Omitted & Enabled \\
 \hline
 \end{tabular}
 \end{center}
-LAO writes the count reached by approximation alone. When approximation
-stops short, that count does not represent completion of the requested
-escape-time evaluation. PO initializes a zero delta and performs every
-update through the perturbation recurrence.
+Both modes finish the requested escape-time evaluation.
+\code{PO} initializes a zero delta and performs every update through
+the perturbation recurrence (\cref{sec:perturb-only-mode}).
 
 \subsection{Construction, storage, and evaluation costs}
 \label{subsec:la-row-costs}

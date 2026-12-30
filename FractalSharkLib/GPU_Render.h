@@ -105,12 +105,12 @@ public:
                               T dy,
                               T centerX,
                               T centerY,
-                              IterType n_iterations,
-                              int iteration_precision);
+                              IterType iterations,
+                              int iterationPrecision);
 
     template <typename IterType, class T, class SubType, LAv2Mode Mode, PerturbExtras PExtras>
     uint32_t RenderPerturbLAv2(
-        RenderAlgorithm algorithm, T cx, T cy, T dx, T dy, T centerX, T centerY, IterType n_iterations);
+        RenderAlgorithm algorithm, T cx, T cy, T dx, T dy, T centerX, T centerY, IterType iterations);
 
     template <class I, class T, class S, PerturbExtras Extras>
     uint32_t RenderPerturbLAv3(T dx, T dy, T centerX, T centerY, I limit);

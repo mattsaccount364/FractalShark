@@ -50,7 +50,6 @@ FeatureFinderOrchestrator::TryFindPeriodicPointIterType(size_t scrnX,
         case RenderAlgorithmEnum::Gpu1x32PerturbedLAv3:
         case RenderAlgorithmEnum::Gpu1x32PerturbedLAv2:
         case RenderAlgorithmEnum::Gpu1x32PerturbedLAv2PO:
-        case RenderAlgorithmEnum::Gpu1x32PerturbedLAv2LAO:
             TryFindPeriodicPointTemplate<IterType,
                                          RenderAlgorithmCompileTime<RenderAlgorithmEnum::Gpu1x32>>(
                 scrnX, scrnY, mode);
@@ -64,11 +63,9 @@ FeatureFinderOrchestrator::TryFindPeriodicPointIterType(size_t scrnX,
         case RenderAlgorithmEnum::Gpu2x32PerturbedLAv3:
         case RenderAlgorithmEnum::Gpu2x32PerturbedLAv2:
         case RenderAlgorithmEnum::Gpu2x32PerturbedLAv2PO:
-        case RenderAlgorithmEnum::Gpu2x32PerturbedLAv2LAO:
         case RenderAlgorithmEnum::Gpu1x64PerturbedLAv3:
         case RenderAlgorithmEnum::Gpu1x64PerturbedLAv2:
         case RenderAlgorithmEnum::Gpu1x64PerturbedLAv2PO:
-        case RenderAlgorithmEnum::Gpu1x64PerturbedLAv2LAO:
             TryFindPeriodicPointTemplate<IterType,
                                          RenderAlgorithmCompileTime<RenderAlgorithmEnum::Cpu64>>(
                 scrnX, scrnY, mode);
@@ -83,7 +80,6 @@ FeatureFinderOrchestrator::TryFindPeriodicPointIterType(size_t scrnX,
         case RenderAlgorithmEnum::GpuHDRx32PerturbedLAv3:
         case RenderAlgorithmEnum::GpuHDRx32PerturbedLAv2:
         case RenderAlgorithmEnum::GpuHDRx32PerturbedLAv2PO:
-        case RenderAlgorithmEnum::GpuHDRx32PerturbedLAv2LAO:
             TryFindPeriodicPointTemplate<IterType,
                                          RenderAlgorithmCompileTime<RenderAlgorithmEnum::CpuHDR32>>(
                 scrnX, scrnY, mode);
@@ -96,11 +92,9 @@ FeatureFinderOrchestrator::TryFindPeriodicPointIterType(size_t scrnX,
         case RenderAlgorithmEnum::GpuHDRx2x32PerturbedLAv3:
         case RenderAlgorithmEnum::GpuHDRx2x32PerturbedLAv2:
         case RenderAlgorithmEnum::GpuHDRx2x32PerturbedLAv2PO:
-        case RenderAlgorithmEnum::GpuHDRx2x32PerturbedLAv2LAO:
         case RenderAlgorithmEnum::GpuHDRx64PerturbedLAv3:
         case RenderAlgorithmEnum::GpuHDRx64PerturbedLAv2:
         case RenderAlgorithmEnum::GpuHDRx64PerturbedLAv2PO:
-        case RenderAlgorithmEnum::GpuHDRx64PerturbedLAv2LAO:
             TryFindPeriodicPointTemplate<IterType,
                                          RenderAlgorithmCompileTime<RenderAlgorithmEnum::CpuHDR64>>(
                 scrnX, scrnY, mode);

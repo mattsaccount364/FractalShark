@@ -59,11 +59,16 @@
     </Link>
     <CudaCompile>
       <Include>.\;..\HpSharkFloatLib;..\FractalSharkLib;..\FractalSharkPlatform\Common</Include>
+      <!-- The smaller renderer modules can fall below fatbinary's automatic
+           compression threshold. Pack their device images after code generation. -->
+      <AdditionalOptions>--fatbin-options=--compress-all %(AdditionalOptions)</AdditionalOptions>
       <CudaRuntime>Static</CudaRuntime>
     </CudaCompile>
   </ItemDefinitionGroup>
   <ItemGroup>
     <CudaCompile Include="GPU_Render.cu" />
+    <CudaCompile Include="GPU_RenderLA_32.cu" />
+    <CudaCompile Include="GPU_RenderLA_64.cu" />
     <!-- Match CUDA's default division, square root and gradual underflow on Linux. -->
     <CudaCompile Include="ScaledKernels.cu">
       <FastMath>false</FastMath>
@@ -99,7 +104,10 @@
     <ClInclude Include="LAKernel.cuh" />
     <ClInclude Include="RefOrbitGpuBlocks.cuh" />
     <ClInclude Include="GPU_LAv3Reference.h" />
+    <ClInclude Include="GPU_RenderOrbit.cuh" />
+    <ClInclude Include="GPU_RenderLAv2.cuh" />
     <ClInclude Include="GPU_RenderLAv3.cuh" />
+    <ClInclude Include="GPU_RenderLA.inc" />
     <ClInclude Include="LAv3Step.h" />
     <ClInclude Include="LAv3Kernel.cuh" />
     <ClInclude Include="LowPrecisionKernels.cuh" />

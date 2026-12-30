@@ -1,4 +1,7 @@
 #pragma once
+#include "Perturb.cuh"
+#include "RefOrbitGpuBlocks.cuh"
+
 #include <tuple>
 
 // Each type has a distinct slot. Keep orbit and LA generations independent and release
@@ -59,37 +62,6 @@ struct PerturbResultsCollection::InternalResults {
     }
 };
 
-PerturbResultsCollection::PerturbResultsCollection()
-    : m_Results1(std::make_unique<InternalResults>()), m_Results2(std::make_unique<InternalResults>())
-{
-}
-PerturbResultsCollection::~PerturbResultsCollection() { DeleteAll(); }
-void
-PerturbResultsCollection::DeleteAll()
-{
-    m_Results1->Reset();
-    m_Results2->Reset();
-}
-
-void
-PerturbResultsCollection::SetOrbitBlocks(size_t generation,
-                                         std::unique_ptr<RefOrbitGpuBlockUpload> orbit)
-{
-    m_Results1->m_Blocks = std::move(orbit);
-    m_Results1->m_GenerationNumber = generation;
-}
-
-const RefOrbitGpuBlockUpload *
-PerturbResultsCollection::GetBlocks() const
-{
-    return m_Results1->m_Blocks.get();
-}
-
-size_t
-PerturbResultsCollection::GetHostGenerationNumber1() const
-{
-    return m_Results1->m_GenerationNumber;
-}
 template <class I, class T, PerturbExtras E>
 GPUPerturbSingleResults<I, T, E> *
 PerturbResultsCollection::GetPtr1()
@@ -107,11 +79,6 @@ PerturbResultsCollection::SetPtr1(size_t generation,
     }
 }
 
-size_t
-PerturbResultsCollection::GetHostLaGenerationNumber1() const
-{
-    return m_Results1->m_LaGenerationNumber;
-}
 template <class I, class T, class E>
 GPU_LAReference<I, T, E> *
 PerturbResultsCollection::GetLaReference1()
@@ -129,11 +96,6 @@ PerturbResultsCollection::SetLaReference1(size_t generation,
     }
 }
 
-size_t
-PerturbResultsCollection::GetHostGenerationNumber2() const
-{
-    return m_Results2->m_GenerationNumber;
-}
 template <class I, class T, PerturbExtras E>
 GPUPerturbSingleResults<I, T, E> *
 PerturbResultsCollection::GetPtr2()
@@ -151,11 +113,6 @@ PerturbResultsCollection::SetPtr2(size_t generation,
     }
 }
 
-size_t
-PerturbResultsCollection::GetHostLaGenerationNumber2() const
-{
-    return m_Results2->m_LaGenerationNumber;
-}
 template <class I, class T, class E>
 GPU_LAReference<I, T, E> *
 PerturbResultsCollection::GetLaReference2()

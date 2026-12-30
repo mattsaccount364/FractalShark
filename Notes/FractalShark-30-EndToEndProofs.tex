@@ -760,12 +760,12 @@ The disk persistence setting leaves the consumer unchanged.
 Pixel route & Configurations \\
 \hline
 CPU LA~v2 full & 20 \\
-CUDA LA~v2 full, perturbation-only and LA-only & $60+60+60$ \\
+CUDA LA~v2 full and perturbation-only & $60+60$ \\
 CUDA LA~v3 & 60 \\
 CPU and CUDA BLA~v1 & $6+6$ \\
 CUDA scaled perturbation & 6 \\
 \hline
-Total & 278 \\
+Total & 218 \\
 \hline
 \end{tabular}
 \end{center}
@@ -774,7 +774,7 @@ widths and the five methods in \cref{subsec:orbit-storage}. BLA and
 scaled perturbation have no separate storage selection.
 The theorems \code{inventory\_checked} and \code{covered} prove
 distinctness and exhaustiveness for the modeled route type. There
-are 139 routes per width. Five arithmetic configurations use the
+are 109 routes per width. Five arithmetic configurations use the
 screened LA~v3 tail (\cref{subsec:la-v3-fast-tail}), giving 25 routes.
 The theorem \code{same\_dispatch} checks that a change of storage
 preserves the CUDA loop family and counter width. The native
@@ -790,11 +790,9 @@ remaining budget to the scalar or screened tail
 (\cref{subsec:full-iteration-result}). BLA~v1 and scaled execution
 use their own jump and normalization obligations
 (\cref{sec:bilinear-approx,subsec:proof-scaled-perturbation}).
-Each complete path yields the count and escape flag of $D(c,N)$.
-The 60 LA-only configurations end at the handoff. The proof removes
-their safe prefix from the direct recurrence, so the handoff count
-is at most the direct count. A false flag there records that no
-escape was reported in the prefix. It says nothing about the suffix.
+Under the corresponding arithmetic and escape hypotheses, every
+route yields the count and escape flag of $D(c,N)$. The state at the
+end of approximation is an input to the continuation proof.
 
 \paragraph{From a pixel to the array.}
 The theorem \code{agree} equates any two certified complete results
@@ -960,8 +958,9 @@ link must account for the actual operations. It supplies no
 expected escape count. The proof derives that the addressed word
 exists, transfers the evidence to packed or deduplicated storage,
 and proves \code{Plane.stored} for padded strides and both counter
-widths. A complete route returns \(D(c,N)\) and stores its count.
-An LA-only route retains just the safe handoff guarantee.
+widths. The result includes the budget bound \(N<2^b\), equality
+of the stored count and escape flag with \(D(c,N)\) at every sample,
+and injectivity of the raster addresses.
 The generic \code{frame} theorem also admits BLA and scaled
 jobs with the corresponding reader and arithmetic hypotheses.
 

@@ -5,7 +5,7 @@ namespace FractalShark {
 
 template <class HDRFloatType> struct SharedMemStruct {
     using GPUBLA_TYPE = BLA<HDRFloatType>;
-    const GPUBLA_TYPE *__restrict__ altB[32];
+    const GPUBLA_TYPE *__restrict__ altB[GpuBlaMaxLevels];
 };
 
 // A failed endpoint does not identify which update escaped. Keep the original
@@ -62,13 +62,13 @@ TryBlaJumps(Orbit &orbit,
     }
 }
 
-template <typename IterType, int32_t LM2>
+template <typename IterType>
 __global__ void
 mandel_1x_double_perturb_bla(
     IterType *OutputIterMatrix,
     AntialiasedColors OutputColorMatrix,
     GPUPerturbSingleResults<IterType, double, PerturbExtras::Disable> PerturbDouble,
-    GPU_BLAS<IterType, double, BLA<double>, LM2> doubleBlas,
+    GPU_BLAS<IterType, double> doubleBlas,
     int width,
     int height,
     double cx,
@@ -82,18 +82,9 @@ mandel_1x_double_perturb_bla(
     int X = blockIdx.x * blockDim.x + threadIdx.x;
     int Y = blockIdx.y * blockDim.y + threadIdx.y;
 
-    using GPUBLA_TYPE = BLA<double>;
-    char __shared__ SharedMem[sizeof(SharedMemStruct<double>)];
-    auto *shared = reinterpret_cast<SharedMemStruct<double> *>(SharedMem);
-
-    if (threadIdx.x == 0 && threadIdx.y == 0) {
-        GPUBLA_TYPE **elts = doubleBlas.GetB();
-
-        for (size_t i = 0; i < doubleBlas.m_NumLevels; i++) {
-            shared->altB[i] = elts[i];
-        }
-    }
-
+    __shared__ SharedMemStruct<double> directory;
+    auto *shared = &directory;
+    doubleBlas.CopyLevels(shared->altB);
     __syncthreads();
     if (X >= width || Y >= height)
         return;
@@ -164,14 +155,14 @@ mandel_1x_double_perturb_bla(
     OutputIterMatrix[idx] = iter;
 }
 
-template <typename IterType, class HDRFloatType, int32_t LM2>
+template <typename IterType, class HDRFloatType>
 __global__ void
 //__launch_bounds__(NB_THREADS_W * NB_THREADS_H, 2)
 mandel_1xHDR_float_perturb_bla(
     IterType *OutputIterMatrix,
     AntialiasedColors OutputColorMatrix,
     GPUPerturbSingleResults<IterType, HDRFloatType, PerturbExtras::Disable> Perturb,
-    GPU_BLAS<IterType, HDRFloatType, BLA<HDRFloatType>, LM2> blas,
+    GPU_BLAS<IterType, HDRFloatType> blas,
     int width,
     int height,
     const HDRFloatType cx,
@@ -185,18 +176,9 @@ mandel_1xHDR_float_perturb_bla(
     const int X = blockIdx.x * blockDim.x + threadIdx.x;
     const int Y = blockIdx.y * blockDim.y + threadIdx.y;
 
-    using GPUBLA_TYPE = BLA<HDRFloatType>;
-    char __shared__ SharedMem[sizeof(SharedMemStruct<HDRFloatType>)];
-    auto *shared = reinterpret_cast<SharedMemStruct<HDRFloatType> *>(SharedMem);
-
-    if (threadIdx.x == 0 && threadIdx.y == 0) {
-        GPUBLA_TYPE **elts = blas.GetB();
-
-        for (size_t i = 0; i < blas.m_NumLevels; i++) {
-            shared->altB[i] = elts[i];
-        }
-    }
-
+    __shared__ SharedMemStruct<HDRFloatType> directory;
+    auto *shared = &directory;
+    blas.CopyLevels(shared->altB);
     __syncthreads();
     if (X >= width || Y >= height)
         return;

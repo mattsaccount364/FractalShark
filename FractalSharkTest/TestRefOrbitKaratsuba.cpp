@@ -1614,13 +1614,10 @@ TEST(RefOrbitAuto_GpuTypeAndFormatCompatibility)
                                RenderAlgorithmEnum::GpuHDRx64PerturbedBLA,
                                RenderAlgorithmEnum::GpuHDRx32PerturbedLAv2,
                                RenderAlgorithmEnum::GpuHDRx32PerturbedLAv2PO,
-                               RenderAlgorithmEnum::GpuHDRx32PerturbedLAv2LAO,
                                RenderAlgorithmEnum::GpuHDRx2x32PerturbedLAv2,
                                RenderAlgorithmEnum::GpuHDRx2x32PerturbedLAv2PO,
-                               RenderAlgorithmEnum::GpuHDRx2x32PerturbedLAv2LAO,
                                RenderAlgorithmEnum::GpuHDRx64PerturbedLAv2,
                                RenderAlgorithmEnum::GpuHDRx64PerturbedLAv2PO,
-                               RenderAlgorithmEnum::GpuHDRx64PerturbedLAv2LAO,
                                RenderAlgorithmEnum::GpuHDRx32PerturbedLAv3,
                                RenderAlgorithmEnum::GpuHDRx2x32PerturbedLAv3,
                                RenderAlgorithmEnum::GpuHDRx64PerturbedLAv3};

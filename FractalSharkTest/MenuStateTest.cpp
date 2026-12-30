@@ -76,7 +76,7 @@ TEST(MenuPolicy_CatalogCoverage)
         if (!fixed.contains(entry.id))
             shortcuts.insert(entry.id);
     }
-    ASSERT_EQ(fixed.size(), size_t{232});
+    ASSERT_EQ(fixed.size(), size_t{226});
     ASSERT_TRUE(fixed.contains(FractalCommand::View35));
     ASSERT_TRUE(fixed.contains(FractalCommand::PerturbationMT2Periodicity));
     ASSERT_TRUE(EffectOf(FractalCommand::PerturbationMT2Periodicity) == CommandEffect::Deferred);

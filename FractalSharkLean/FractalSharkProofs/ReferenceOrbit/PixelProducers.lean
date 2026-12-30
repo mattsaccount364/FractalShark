@@ -60,7 +60,6 @@ theorem dynamic {prec : MPIR.Precision} {coeff : ℝ} {last : ℕ}
 
 theorem buffers (x y : Publication) (a b : Route) (view : Viewport) (cap stride : ℕ)
     (live : 0 < x.data.last) (other : 0 < y.data.last)
-    (full : a.kind ≠ .partialLA) (full' : b.kind ≠ .partialLA)
     (wide : view.columns ≤ stride) (fit : cap < 2^a.bits) (fit' : cap < 2^b.bits)
     (u v : Fin view.columns → Fin view.rows → ℕ × Bool)
     (left : ∀ (i : Fin view.columns) (j : Fin view.rows),
@@ -77,7 +76,7 @@ theorem buffers (x y : Publication) (a b : Route) (view : Viewport) (cap stride 
   intro i j
   rw [((frame a view stride wide fit u left first writes).1 i j).1,
       ((frame b view stride wide fit' v right second writes').1 i j).1,
-      agree full full' (left i j) (right i j)]
+      agree (left i j) (right i j)]
 
 end Publication
 

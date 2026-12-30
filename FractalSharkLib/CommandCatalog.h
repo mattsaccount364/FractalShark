@@ -304,13 +304,6 @@ enum class FractalCommand : uint32_t {
     AlgGpuHdr32PerturbBla = 41311,
     AlgGpuHdr64PerturbBla = 41312,
 
-    AlgGpu1x32PerturbLav2Lao = 41320,
-    AlgGpu2x32PerturbLav2Lao = 41321,
-    AlgGpu1x64PerturbLav2Lao = 41322,
-    AlgGpuHdr32PerturbLav2Lao = 41323,
-    AlgGpuHdr2x32PerturbLav2Lao = 41324,
-    AlgGpuHdr64PerturbLav2Lao = 41325,
-
     AlgGpu1x32PerturbLav2Po = 41330,
     AlgGpu2x32PerturbLav2Po = 41331,
     AlgGpu1x64PerturbLav2Po = 41332,

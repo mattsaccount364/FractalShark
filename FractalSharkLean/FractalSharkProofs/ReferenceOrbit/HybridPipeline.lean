@@ -19,7 +19,7 @@ packed renderer that is being verified. -/
 namespace FractalSharkProofs.ReferenceOrbit.HybridPipeline
 noncomputable section
 
-open PixelRoutes (Route Evidence Goal)
+open PixelRoutes (Route Evidence)
 open HybridDelivery (Packet Upload control)
 open HybridPublication (Publication)
 
@@ -35,7 +35,6 @@ def layout : Route → Option (Lossless.Version × Lossless.Path)
   | .cpuV2 .. => some (.cpu2,.full)
   | .cuda .full _ _ => some (.cuda2,.full)
   | .cuda .perturb _ _ => some (.cuda2,.perturbOnly)
-  | .cuda .laOnly _ _ => some (.cuda2,.laOnly)
   | .cuda .v3 _ _ => some (.cuda3,.full)
   | .bla .. | .scaled .. => none
 
@@ -43,13 +42,14 @@ theorem word_size (route : Route) : Lossless.Counter route.bits := by
   unfold Lossless.Counter PixelRoutes.Route.bits
   split <;> simp
 
-/-- These conditions already occur in the common producer comparison.
-An LA-only pass has a handoff, whereas complete routes have a first
-escape or a capped result. -/
+/-- The count fits the selected counter. Every sample yields the first
+escape or the capped result and has its own raster position. -/
 def Result (route : Route) (v : Viewport) (stride cap : ℕ)
     (flags : Fin v.columns → Fin v.rows → Bool) (buffer : ℕ → ℕ) : Prop :=
-  (∀ (x : Fin v.columns) (y : Fin v.rows), Goal route.kind (CpuPixelOffset.screenSample v x y) cap
-    (buffer (GPU.Raster.index stride y.val x.val), flags x y)) ∧
+  cap < 2^route.bits ∧
+  (∀ (x : Fin v.columns) (y : Fin v.rows),
+    (buffer (GPU.Raster.index stride y.val x.val), flags x y) =
+      LAv3.outcome (CpuPixelOffset.screenSample v x y) cap) ∧
   Function.Injective (fun xy : Fin v.columns × Fin v.rows => GPU.Raster.index stride xy.2 xy.1)
 
 theorem frame (d : Upload p) (route : Route) (v : Viewport) (stride cap : ℕ)
@@ -61,7 +61,7 @@ theorem frame (d : Upload p) (route : Route) (v : Viewport) (stride cap : ℕ)
       (jobs x y).1 % 2^route.bits) :
     Result route v stride cap (fun x y => (jobs x y).2) buffer := by
   have h := PixelRoutes.frame route v stride wide fit jobs checked buffer store
-  exact ⟨fun x y => (h.1 x y).2,h.2⟩
+  exact ⟨fit,fun x y => (h.1 x y).2,h.2⟩
 
 /-- The canonical count is the output of the dense bit model. Execution
 evidence connects its operators to the sampled arithmetic. This link
@@ -133,29 +133,21 @@ theorem Plane.stored (a : Plane d route v cap) (rows : Lossless.Storage b route.
   rw [write,Nat.mod_eq_of_lt (a.atSample rows x y).isLt]
 
 theorem Result.full {flags : Fin v.columns → Fin v.rows → Bool} {buffer : ℕ → ℕ}
-    (h : Result route v stride cap flags buffer) (done : route.kind ≠ .partialLA)
+    (h : Result route v stride cap flags buffer)
     (x : Fin v.columns) (y : Fin v.rows) :
     (buffer (GPU.Raster.index stride y x),flags x y) =
-      LAv3.outcome (CpuPixelOffset.screenSample v x y) cap := by
-  simpa only [Goal,ite_eq_right done] using h.1 x y
-
-theorem Result.handoff {flags : Fin v.columns → Fin v.rows → Bool} {buffer : ℕ → ℕ}
-    (h : Result route v stride cap flags buffer) (partialOnly : route.kind = .partialLA)
-    (x : Fin v.columns) (y : Fin v.rows) :
-    buffer (GPU.Raster.index stride y x) ≤
-      (LAv3.outcome (CpuPixelOffset.screenSample v x y) cap).1 ∧ flags x y = false := by
-  simpa only [Goal,ite_eq_left partialOnly] using h.1 x y
+      LAv3.outcome (CpuPixelOffset.screenSample v x y) cap :=
+  h.2.1 x y
 
 /-- The route can change as well as the producer. A numerical proof for
 each run is essential when even one published sample may differ. -/
 theorem Plane.compare {q : Publication} {w : ℕ} {other : Packet q w} {send : Upload other}
     {right : Route} (a : Plane d route v cap) (aRows : Lossless.Storage b route.bits)
     (b' : Plane send right v cap) (bRows : Lossless.Storage w right.bits)
-    (full : route.kind ≠ .partialLA) (full' : right.kind ≠ .partialLA)
     (x : Fin v.columns) (y : Fin v.rows) :
     ((a.atSample aRows x y).toNat, a.flags x y) =
       ((b'.atSample bRows x y).toNat, b'.flags x y) :=
-  PixelRoutes.agree full full' (a.evidence aRows x y) (b'.evidence bRows x y)
+  PixelRoutes.agree (a.evidence aRows x y) (b'.evidence bRows x y)
 
 /-- Common destination with MPIR, multithreaded and GPU references.
 The other delivery need not arise from a hybrid attempt. Strides
@@ -163,7 +155,6 @@ and iteration widths can differ on the two sides. -/
 theorem Result.compare {other : PixelRoutes.Publication} {route' : Route} {stride' : ℕ}
     {flags : Fin v.columns → Fin v.rows → Bool} {buffer : ℕ → ℕ}
     (h : Result route v stride cap flags buffer)
-    (full : route.kind ≠ .partialLA) (full' : route'.kind ≠ .partialLA)
     (live : 0 < other.data.last) (wide : v.columns ≤ stride') (fit : cap < 2^route'.bits)
     (jobs : Fin v.columns → Fin v.rows → ℕ × Bool)
     (proofs : ∀ (x : Fin v.columns) (y : Fin v.rows), Evidence other.errors live
@@ -174,10 +165,7 @@ theorem Result.compare {other : PixelRoutes.Publication} {route' : Route} {strid
     (buffer (GPU.Raster.index stride y x),flags x y) =
       (dst (GPU.Raster.index stride' y x),(jobs x y).2) := by
   have saved := (PixelRoutes.frame route' v stride' wide fit jobs proofs dst store).1 x y
-  rw [h.full full x y]
-  exact (show (dst (GPU.Raster.index stride' y x),(jobs x y).2) =
-    LAv3.outcome (CpuPixelOffset.screenSample v x y) cap by
-      simpa only [Goal,ite_eq_right full'] using saved.2).symm
+  exact (h.full x y).trans saved.2.symm
 
 open HybridReturnMap (Producer Event finish)
 

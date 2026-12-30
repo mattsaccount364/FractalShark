@@ -54,7 +54,7 @@ def reused (p : Prefix) (anchor : ℂ) (medium : ℕ → ℂ) (copy error : ℕ 
    fun i => Reuse.stored_residual_le p anchor _ _ i (storage i.castSucc) (storage i.succ)
       (generated i.val i.isLt.le) (generated (i.val+1) i.isLt)⟩
 
-inductive Mode | full | perturb | laOnly | v3 deriving DecidableEq
+inductive Mode | full | perturb | v3 deriving DecidableEq
 inductive Legacy | double | hdr32 | hdr64 deriving DecidableEq
 inductive ScaleMode | single | pair | hdr32 deriving DecidableEq
 inductive Route
@@ -71,7 +71,7 @@ def inventory : List Route :=
     let b ← [false,true]
     return Route.cpuV2 w r b) ++
   (do
-    let m ← [Mode.full,.perturb,.laOnly,.v3]
+    let m ← [Mode.full,.perturb,.v3]
     let r ← OrbitStorage.methods
     let f ← PairDispatch.formats
     return Route.cuda m r f) ++
@@ -85,12 +85,11 @@ def inventory : List Route :=
     let f ← [ScaleMode.single,.pair,.hdr32]
     return Route.scaled b f)
 
-inductive Kind | plain | linear | screened | partialLA | bla | scaled deriving DecidableEq
+inductive Kind | plain | linear | screened | bla | scaled deriving DecidableEq
 
 def Route.kind : Route → Kind
   | .cpuV2 .. | .cuda .full _ _ => .linear
   | .cuda .perturb _ _ => .plain
-  | .cuda .laOnly _ _ => .partialLA
   | .cuda .v3 _ f => if PairDispatch.screen f then .screened else .linear
   | .bla .. => .bla
   | .scaled .. => .scaled
@@ -108,15 +107,15 @@ theorem same_dispatch (m : Mode) (f : PairDispatch.Route) (a b : OrbitStorage.Mo
     (Route.cuda m a f).bits = (Route.cuda m b f).bits := by
   cases m <;> exact ⟨rfl,rfl⟩
 
--- 2 CPU and 24 CUDA renderers × 2 counters × 5 storage choices.
+-- 2 CPU and 18 CUDA renderers × 2 counters × 5 storage choices.
 -- The 18 BLA and scaled paths have no selectable storage.
 set_option maxRecDepth 8192 in
 set_option maxHeartbeats 8000000 in
 theorem inventory_checked :
-    inventory.length = 278 ∧ inventory.Nodup ∧
-    (inventory.filter (fun r => r.kind = .partialLA)).length = 60 ∧
+    inventory.length = 218 ∧ inventory.Nodup ∧
     (inventory.filter (fun r => r.kind = .screened)).length = 25 ∧
-    (inventory.filter (fun r => r.bits = 32)).length = 139 := by decide +kernel
+    (inventory.filter (fun r => r.bits = 32)).length = 109 ∧
+    (inventory.filter (fun r => r.bits = 64)).length = 109 := by decide +kernel
 
 theorem covered (r : Route) : r ∈ inventory := by
   cases r with
@@ -130,8 +129,7 @@ theorem covered (r : Route) : r ∈ inventory := by
   | bla g b f => cases g <;> cases b <;> cases f <;> decide
   | scaled b f => cases b <;> cases f <;> decide
 
--- A partial result is deliberately just a prefix length. The remaining
--- modes must produce the full outcome, including the final escape flag.
+-- Every renderer returns the full outcome, including the final escape flag.
 inductive Evidence (ref : Residual p anchor) (live : 0 < p.last)
     (c : ℂ) (cap : ℕ) : Kind → ℕ × Bool → Prop
   | plain (a : Arithmetic) (dc : ℂ)
@@ -149,9 +147,6 @@ inductive Evidence (ref : Residual p anchor) (live : 0 < p.last)
       (tail : checked (scalarBudget ref a dc) (descends ref dc r live op seed la)) :
       Evidence ref live c cap .screened (let s := (handoff ref dc r live op seed).1.state
         observe (FastTail.loop (ScalarScreen.policy w) (cap-s.iteration) s))
-  | partialLA (dc : ℂ) (r : Pipeline.Recipe p) (op : Pipeline.Ops) (seed : Seed c cap)
-      (la : Escape.TraceMargins c ref.bound seed.error (handoff ref dc r live op seed).2.val) :
-      Evidence ref live c cap .partialLA ((handoff ref dc r live op seed).1.state.iteration,false)
   | bla (a : Arithmetic) (dc : ℂ) (lookup) (out)
       (run : BLAv1.Run ref a dc c lookup cap ⟨0,⟨0,live⟩,0⟩ 0 out) :
       Evidence ref live c cap .bla out
@@ -162,22 +157,11 @@ inductive Evidence (ref : Residual p anchor) (live : 0 < p.last)
 
 variable {ref : Residual p anchor} {live : 0 < p.last} {out : ℕ × Bool} {k : Kind}
 
-def Goal (k : Kind) (c : ℂ) (cap : ℕ) (out : ℕ × Bool) : Prop :=
-  if k = .partialLA then out.1 ≤ (outcome c cap).1 ∧ out.2 = false else out = outcome c cap
-
-theorem pixel (h : Evidence ref live c cap k out) : Goal k c cap out := by
+theorem pixel (h : Evidence ref live c cap k out) : out = outcome c cap := by
   cases h with
   | plain a dc tail => exact perturbation_pixel_correct ref live a dc c cap tail
   | linear a dc r op s la tail => exact lav2_pixel_correct ref live r op s la tail
   | screened a dc r op s w la tail => exact (lav3_pixel_correct ref live r op s la w tail).1
-  | partialLA dc r op s la =>
-    let x := descends ref dc r live op s la
-    have skip := Escape.direct_after_safe_prefix c x.state.iteration (cap-x.state.iteration) 0
-      (by intro j hj hk; rw [Nat.zero_add]; exact x.safe j hj hk)
-    rw [Nat.add_sub_of_le x.fuel,Nat.zero_add] at skip
-    change x.state.iteration ≤ (direct c cap 0).1 ∧ false = false
-    rw [skip]
-    exact ⟨(Window.committed _ _ _).1,rfl⟩
   | bla a dc lookup out run =>
     exact run.correct (by simp [ScalarRebase.State.value,p.origin,orbit,norm1_zero])
   | scaled dc measure next scale steps =>
@@ -185,14 +169,10 @@ theorem pixel (h : Evidence ref live c cap k out) : Goal k c cap out := by
       (by simp [ScaledPerturbation.decode,ScalarRebase.State.value,p.origin,orbit,norm1_zero]))
 
 theorem agree {q : Prefix} {a : ℂ} {other : Residual q a} {ok : 0 < q.last}
-    {r t : Route} {v : ℕ × Bool} (full : r.kind ≠ .partialLA) (full' : t.kind ≠ .partialLA)
-    (left : Evidence ref live c cap r.kind out) (right : Evidence other ok c cap t.kind v) :
-    out = v := by
-  have h := pixel left
-  have h' := pixel right
-  rw [Goal,ite_eq_right full] at h
-  rw [Goal,ite_eq_right full'] at h'
-  exact h.trans h'.symm
+    {otherKind : Kind} {v : ℕ × Bool}
+    (left : Evidence ref live c cap k out) (right : Evidence other ok c cap otherKind v) :
+    out = v :=
+  (pixel left).trans (pixel right).symm
 
 theorem frame (r : Route) (v : Viewport) (stride : ℕ)
     (wide : v.columns ≤ stride) (fit : cap < 2^r.bits)
@@ -202,7 +182,7 @@ theorem frame (r : Route) (v : Viewport) (stride : ℕ)
     (writes : ∀ (x : Fin v.columns) (y : Fin v.rows),
       buffer (Raster.index stride y x) = (samples x y).1 % 2^r.bits) :
     (∀ (x : Fin v.columns) (y : Fin v.rows), let n := buffer (Raster.index stride y x)
-      n = (samples x y).1 ∧ Goal r.kind (CpuPixelOffset.screenSample v x y) cap (n,(samples x y).2)) ∧
+      n = (samples x y).1 ∧ (n,(samples x y).2) = outcome (CpuPixelOffset.screenSample v x y) cap) ∧
     Function.Injective (fun xy : Fin v.columns × Fin v.rows => Raster.index stride xy.2 xy.1) := by
   constructor
   · intro x y
@@ -210,10 +190,7 @@ theorem frame (r : Route) (v : Viewport) (stride : ℕ)
     have bound : (samples x y).1 ≤ cap := by
       have le := (direct_fits (CpuPixelOffset.screenSample v x y) cap 0).1
       rw [Nat.zero_add] at le
-      unfold Goal at h
-      split at h
-      · exact h.1.trans le
-      · rw [h]; exact le
+      rw [h]; exact le
     dsimp only
     rw [writes,Nat.mod_eq_of_lt (bound.trans_lt fit)]
     exact ⟨rfl,h⟩

@@ -239,14 +239,10 @@ The conditions for count agreement appear in \cref{subsec:proof-scaled-perturbat
 \subsection{Using \code{LAv2Mode} to select perturbation-only execution}
 \label{sec:perturb-only-mode}
 
-The kernel is structured as two compile-time phases:
-\begin{itemize}
-\item an LA~v2 phase guarded by \code{Mode == Full || Mode == LAO},
-\item a perturbation phase guarded by \code{Mode == Full || Mode == PO}.
-\end{itemize}
-Therefore, perturbation-only rendering is achieved by instantiating the kernel
-with a mode that includes only the perturbation path (e.g.\ \code{LAv2Mode::PO}).
-In this configuration:
+The CUDA kernel uses \code{LAv2Mode::Full} to include the initial
+approximation phase described in \cref{sec:la-v2-perturb}.
+Both modes finish the remaining budget through perturbation.
+With \code{LAv2Mode::PO}, execution starts directly at the initial state.
 \begin{itemize}
 \item \code{DeltaSub0} is computed from the pixel location,
 \item \code{DeltaSubN} remains initialized to \(\Delta z_0 = 0\),

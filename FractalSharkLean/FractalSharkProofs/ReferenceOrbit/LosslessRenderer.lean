@@ -46,7 +46,7 @@ inductive Version where
   deriving DecidableEq, Repr, Inhabited
 
 inductive Path where
-  | full | perturbOnly | laOnly
+  | full | perturbOnly
   deriving DecidableEq, Repr, Inhabited
 
 structure Settings (i : Nat) where
@@ -208,8 +208,7 @@ def pixel (op : Ops w i) (cfg : Settings i) (last : Nat) (read : OrbitReader w)
   let jump := if cfg.path = .perturbOnly then start else
     let atState := op.transform cfg stages scratch rows dc
     traverse op cfg dc rows (budget + stages.length) stages.reverse ⟨atState.1,0,atState.2⟩
-  let finish := if cfg.path = .laOnly then jump else
-    tail op cfg dc read last (budget-jump.count) jump
+  let finish := tail op cfg dc read last (budget-jump.count) jump
   BitVec.ofNat i finish.count
 
 /-- The source width is used for construction. A paired kernel may convert

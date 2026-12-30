@@ -294,7 +294,7 @@ TEST(RenderCoverage_Inventory)
     }
     // Arithmetic routes are independent of the five storage choices.
     // Each counter width selects a distinct route in PixelRoutes.
-    size_t cpuFull = 0, gpuFull = 0, perturbOnly = 0, laOnly = 0, v3 = 0, bla = 0, scaled = 0;
+    size_t cpuFull = 0, gpuFull = 0, perturbOnly = 0, v3 = 0, bla = 0, scaled = 0;
     for (const auto &algorithm : RenderAlgorithms) {
         if (algorithm.Algorithm != RenderAlgorithmEnum::MAX) {
             ASSERT_TRUE(algorithms.contains(algorithm.Algorithm));
@@ -304,8 +304,6 @@ TEST(RenderCoverage_Inventory)
                     ++v3;
                 else if (name.ends_with("LAv2PO"))
                     ++perturbOnly;
-                else if (name.ends_with("LAv2LAO"))
-                    ++laOnly;
                 else if (name.ends_with("LAv2"))
                     ++gpuFull;
                 else if (name.ends_with("BLAV2HDR"))
@@ -331,7 +329,6 @@ TEST(RenderCoverage_Inventory)
     ASSERT_EQ(cpuFull, size_t{4});
     ASSERT_EQ(gpuFull, size_t{12});
     ASSERT_EQ(perturbOnly, size_t{12});
-    ASSERT_EQ(laOnly, size_t{12});
     ASSERT_EQ(v3, size_t{12});
     ASSERT_EQ(bla, size_t{12});
     ASSERT_EQ(scaled, size_t{6});

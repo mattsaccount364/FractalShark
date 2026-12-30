@@ -5,4 +5,138 @@
   -->
   <Import Project="$(VCTargetsPath)\BuildCustomizations\CUDA $(CudaBuildCustomizationVersion).targets"
           Condition="'$(CudaBuildCustomizationPropsAvailable)'=='true' and Exists('$(VCTargetsPath)\BuildCustomizations\CUDA $(CudaBuildCustomizationVersion).targets')" />
+
+  <!-- Emit the include closure during the actual compile. A separate preprocessing
+       pass would duplicate work and could easily miss per-file compiler options. -->
+  <Target Name="FractalSharkCudaOptions" BeforeTargets="AddCudaCompileMetadata"
+          Condition="'@(CudaCompile)' != ''">
+    <ItemGroup>
+      <CudaCompile>
+        <AdditionalOptions>%(AdditionalOptions) -MD -MT fractalshark -MF &quot;%(CompileOut).d&quot;</AdditionalOptions>
+      </CudaCompile>
+    </ItemGroup>
+  </Target>
+
+  <!-- The NVIDIA VS include scanner can produce empty .deps files. Ask NVCC for
+       its actual preprocessed inputs, including headers reached through macros,
+       and check each closure before launching parallel CudaBuildCore jobs.
+       A missing input makes MSBuild rebuild even when the object already exists. -->
+  <UsingTask TaskName="FractalSharkCudaInputs" TaskFactory="RoslynCodeTaskFactory"
+             AssemblyFile="$(MSBuildToolsPath)\Microsoft.Build.Tasks.Core.dll">
+    <ParameterGroup>
+      <Source ParameterType="System.String" Required="true" />
+      <ObjectFile ParameterType="System.String" Required="true" />
+      <Settings ParameterType="Microsoft.Build.Framework.ITaskItem[]" Required="true" />
+      <PassId ParameterType="System.String" Required="true" />
+      <PublishLog ParameterType="System.Boolean" Required="true" />
+      <Rebuild ParameterType="System.Boolean" Output="true" />
+      <ReadLog ParameterType="System.String[]" Output="true" />
+    </ParameterGroup>
+    <Task>
+      <Using Namespace="System.Collections.Generic" />
+      <Using Namespace="System.IO" />
+      <Using Namespace="Microsoft.Build.Framework" />
+      <Code Type="Fragment" Language="cs"><![CDATA[
+        // MSBuild batches files in project order, before the parallel compiler jobs.
+        // Keep the original CUDA items intact. Only the filesystem probes are shared.
+        // A new project pass gets a new key, including after NVCC updates the files.
+        var engine = (IBuildEngine4)BuildEngine;
+        var lifetime = RegisteredTaskObjectLifetime.Build;
+        var stamps = (Dictionary<string, DateTime>)engine.GetRegisteredTaskObject(PassId, lifetime);
+        if (stamps == null) {
+            stamps = new Dictionary<string, DateTime>(StringComparer.OrdinalIgnoreCase);
+            engine.RegisterTaskObject(PassId, stamps, lifetime, false);
+        }
+        DateTime Stamp(string path) {
+            if (!stamps.TryGetValue(path, out var stamp)) {
+                stamp = File.Exists(path) ? File.GetLastWriteTimeUtc(path) : DateTime.MaxValue;
+                stamps.Add(path, stamp);
+            }
+            return stamp;
+        }
+
+        var inputs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        string file = ObjectFile + ".d";
+        // NVCC for Windows emits one path per line with a space and backslash
+        // for continuation. Reject truncated records and records for other sources.
+        const string prefix = "fractalshark : ";
+        string[] lines = File.Exists(file) ? File.ReadAllLines(file) : Array.Empty<string>();
+        bool valid = lines.Length > 1 && lines[0].StartsWith(prefix, StringComparison.Ordinal);
+        for (int i = 0; valid && i < lines.Length; ++i) {
+            string line = i == 0 ? lines[i].Substring(prefix.Length) : lines[i].TrimStart();
+            bool more = line.EndsWith(" \\", StringComparison.Ordinal);
+            string path = more ? line.Substring(0, line.Length - 2) : line;
+            path = path.Replace("\\ ", " ").Replace('/', '\\');
+            valid = more == (i + 1 < lines.Length) && Stamp(path) != DateTime.MaxValue;
+            if (valid)
+                inputs.Add(Path.GetFullPath(path));
+        }
+        valid &= inputs.Contains(Source);
+        foreach (var setting in Settings)
+            inputs.Add(setting.GetMetadata("FullPath"));
+        inputs.Add(file);
+
+        // Keep the potentially long header list out of the per-file child
+        // project's global properties. Use the same phony input convention
+        // as NVIDIA's Compile Selected Files when an object cannot be reused.
+        if (PublishLog) {
+            var log = new List<string>();
+            log.Add("^" + Source.ToUpperInvariant());
+            foreach (string input in inputs)
+                log.Add(input.ToUpperInvariant());
+            if (!valid)
+                log.Add((ObjectFile + ".rebuild").ToUpperInvariant());
+            ReadLog = log.ToArray();
+        } else {
+            var built = File.GetLastWriteTimeUtc(ObjectFile);
+            Rebuild = !valid;
+            foreach (string input in inputs)
+                Rebuild |= Stamp(input) > built;
+        }
+      ]]></Code>
+    </Task>
+  </UsingTask>
+
+  <Target Name="FractalSharkCudaSettings">
+    <PropertyGroup>
+      <_CudaInputPass>FractalShark.CudaInputs.$([System.Guid]::NewGuid())</_CudaInputPass>
+    </PropertyGroup>
+    <!-- Persist command-line overrides as well as the project and shared property files. -->
+    <WriteLinesToFile File="$(IntDir)FractalSharkCuda.settings" WriteOnlyWhenDifferent="true" Overwrite="true"
+                      Lines="$(CudaToolkitNvccPath);$(VCToolsVersion);$(WindowsTargetPlatformVersion);$(FractalSharkCudaCodeGeneration)" />
+    <ItemGroup>
+      <_CudaSettings Include="$(MSBuildProjectFullPath);$(IntDir)FractalSharkCuda.settings;$(CudaToolkitNvccPath)" />
+      <_CudaSettings Include="$(SolutionDir)Directory.FractalShark.props;$(SolutionDir)FractalShark.MsvcDefaults.props;$(SolutionDir)FractalShark.CudaDefaults.props;$(SolutionDir)CudaAuto.props;$(SolutionDir)CudaAuto.targets" />
+      <FileWrites Include="$(IntDir)FractalSharkCuda.settings;@(CudaCompile->'%(CompileOut).d')" />
+    </ItemGroup>
+  </Target>
+
+  <Target Name="FractalSharkCheckCudaInputs" BeforeTargets="CudaBuild"
+          DependsOnTargets="FractalSharkCudaSettings" Outputs="%(CudaCompile.CompileOut)"
+          Condition="'@(CudaCompile)' != ''">
+    <FractalSharkCudaInputs Source="%(CudaCompile.FullPath)" ObjectFile="%(CudaCompile.CompileOut)"
+                            PassId="$(_CudaInputPass).Check" PublishLog="false"
+                            Settings="@(_CudaSettings)" Condition="'%(CudaCompile.ExcludedFromBuild)' != 'true'">
+      <Output TaskParameter="Rebuild" PropertyName="_RebuildCudaSource" />
+    </FractalSharkCudaInputs>
+    <ItemGroup>
+      <CudaCompile Condition="'$(_RebuildCudaSource)' == 'true'">
+        <SelectedFilesDep>%(CompileOut).rebuild</SelectedFilesDep>
+      </CudaCompile>
+    </ItemGroup>
+  </Target>
+
+  <!-- Publish the new closure immediately for Visual Studio's up-to-date check.
+       Keep the vendor's compile/write logs and do not replace a project log with
+       a partial list during a Compile Selected Files operation. -->
+  <Target Name="FractalSharkWriteCudaInputs" AfterTargets="CudaBuild"
+          Condition="'@(CudaCompile)' != '' and '@(SelectedFiles)' == ''">
+    <FractalSharkCudaInputs Source="%(CudaCompile.FullPath)" ObjectFile="%(CudaCompile.CompileOut)"
+                            PassId="$(_CudaInputPass).Log" PublishLog="true"
+                            Settings="@(_CudaSettings)" Condition="'%(CudaCompile.ExcludedFromBuild)' != 'true'">
+      <Output TaskParameter="ReadLog" ItemName="_CudaReadLog" />
+    </FractalSharkCudaInputs>
+    <WriteLinesToFile File="$(CudaCompileReadTlogFile)" Lines="@(_CudaReadLog)" Encoding="Unicode"
+                      Overwrite="true" WriteOnlyWhenDifferent="true" />
+  </Target>
 </Project>

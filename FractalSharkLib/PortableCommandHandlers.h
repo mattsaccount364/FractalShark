@@ -13,6 +13,7 @@
 
 #include "CommandCatalog.h"
 #include "CustomFormula.h"
+#include "RenderDetails.h"
 
 namespace FractalShark {
 
@@ -53,7 +54,7 @@ protected:
     virtual void OnWindowed() = 0;
     virtual void OnWindowedSq() = 0;
     virtual void OnMinimize() = 0;
-    virtual void ShowRenderDetails(const char *title, const std::string &body) = 0;
+    virtual void ShowRenderDetails(const char *title, RenderDetailsReport report) = 0;
     // Host-driven presenters can display reference progress while the caller
     // waits for a specific recalculation. Win32 has its own GL thread.
     virtual void

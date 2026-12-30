@@ -837,7 +837,7 @@ MainWindow::InitInstance(HINSTANCE hInstance, int nCmdShow)
 
     // Create menu / popup (doesn't require the window to be shown)
     MenuState menuState(*gFractal);
-    gPopupMenu = DynamicPopupMenu::Create(menuState);
+    m_PopupMenu = DynamicPopupMenu::Create(menuState);
 
     // SetRenderAlgorithm: TODO kind of gross but it works, reset now that
     // gFractal exists.  If CPU-only is enforced, this will show the radio
@@ -1262,6 +1262,13 @@ MainWindow::WndProc(UINT message, WPARAM wParam, LPARAM lParam)
             return 0;
         }
 
+        case WM_MEASUREITEM:
+        case WM_DRAWITEM:
+        case WM_MENUCHAR:
+            if (const auto result = m_PopupMenu.HandleMessage(hWnd, message, wParam, lParam))
+                return *result;
+            return ::DefWindowProcW(hWnd, message, wParam, lParam);
+
         case WM_CONTEXTMENU: {
             // WM_CONTEXTMENU:
             //  - If invoked by mouse: lParam contains screen coords (x,y)
@@ -1279,9 +1286,9 @@ MainWindow::WndProc(UINT message, WPARAM wParam, LPARAM lParam)
 
             // Rebuild the menu each time so dynamic state (radio/toggles/enabled) is fresh.
             MenuState menuState(*gFractal);
-            gPopupMenu = DynamicPopupMenu::Create(menuState);
+            m_PopupMenu = DynamicPopupMenu::Create(menuState);
 
-            HMENU popup = DynamicPopupMenu::GetPopup(gPopupMenu.get());
+            HMENU popup = m_PopupMenu.GetPopup();
             if (!popup) {
                 return 0;
             }
@@ -1539,12 +1546,6 @@ MainWindow::MenuWindowed(bool square)
     }
     m_ChangingWindowMode = false;
     QueueClientResize();
-}
-
-void
-MainWindow::ShowRenderDetails(const char *title, const std::string &body)
-{
-    ::MessageBoxA(hWnd, body.c_str(), title, MB_OK | MB_APPLMODAL);
 }
 
 void

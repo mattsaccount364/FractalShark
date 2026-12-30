@@ -9,6 +9,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <iterator>
 #include <limits>
 #include <optional>
 #include <span>
@@ -383,6 +384,14 @@ public:
         m_Trajectory.Drain();
         auto stats = m_Stats;
         stats.FitWork = m_FitWork;
+        // The observer can stop after any word. Finalize a snapshot without
+        // committing a partial traversal to the live counters a second time.
+        stats.PolynomialLevels = m_PolynomialLevels;
+        if (!stats.PolynomialLevels.empty())
+            FinishLevel(stats.PolynomialLevels.back());
+        stats.InterpolationLengths = m_InterpolationLengths;
+        if (m_JumpLength && m_JumpOffset)
+            CountJump(stats.InterpolationLengths, m_JumpLength, m_JumpOffset);
         if (m_Sparse)
             stats.SparseBytes = m_Sparse->Bytes();
         stats.ScratchBytes = m_History.Bytes() + (m_Probe ? m_Probe->Bytes() : 0) + stats.SparseBytes;
@@ -664,6 +673,24 @@ private:
         return source;
     }
 
+    // Sparse returns store at most one length per binary scale. Fold
+    // repeated jumps into that small set only on completion or final stop.
+    static void
+    CountJump(std::vector<RefOrbitInterpolationLengthStats> &lengths,
+              uint64_t length,
+              uint64_t delivered)
+    {
+        auto row = std::find_if(lengths.begin(), lengths.end(), [length](const auto &entry) {
+            return entry.Length == length;
+        });
+        if (row == lengths.end()) {
+            lengths.push_back({length});
+            row = std::prev(lengths.end());
+        }
+        row->Applications += delivered == length;
+        row->Skipped += delivered;
+    }
+
     RefOrbitAdaptiveSample
     EmitJump(uint64_t index)
     {
@@ -684,6 +711,7 @@ private:
         m_Hints.Observe(z);
         ++m_Stats.Endpoints;
         ++m_Stats.InterpolationBlocks;
+        CountJump(m_InterpolationLengths, m_JumpLength, m_JumpOffset);
         m_Stats.LongestJump = std::max<uint64_t>(m_Stats.LongestJump, m_JumpLength);
         m_JumpLength = 0;
         m_Sparse->Record(index, point, error, std::nullopt);
@@ -966,6 +994,7 @@ private:
         };
         auto map = makeChain();
         const auto saved = m_Stats;
+        const auto beforeFit = m_FitWork;
         std::unique_ptr<RefOrbitLinearSeries> series;
         if (map->PieceCount() == 1 && !plan.Shift &&
             m_Decision.Backend != RefOrbitBackend::AdaptiveCpuST && plan.Terms > 1 &&
@@ -1031,7 +1060,7 @@ private:
         if (m_Phase == Phase::Ordinary)
             m_Trajectory.RememberBeforeSkip(start);
         m_Trajectory.Stop();
-        RecordMap();
+        RecordMap(beforeFit);
         m_Offset = m_LevelTail = m_LevelEndpoints = 0;
         m_RetriedTail = false;
         m_Phase = Phase::Blocks;
@@ -1039,7 +1068,20 @@ private:
     }
 
     void
-    RecordMap()
+    FinishLevel(RefOrbitPolynomialLevelStats &level) const
+    {
+        // Read the counters already maintained by the numerical path. The
+        // final block can stop before its endpoint, and a protected prefix
+        // can return to ordinary arithmetic without skipping anything.
+        level.Applications = m_LevelEndpoints;
+        level.Skipped =
+            m_Stats.Repeated - m_Stats.InterpolationRows - m_LevelFirstInterior + m_LevelEndpoints;
+        level.ProtectedSteps = m_Stats.ProtectedSteps - m_LevelFirstProtected;
+        level.Tail = m_LevelTail;
+    }
+
+    void
+    RecordMap(const RefOrbitFitWork &beforeFit)
     {
         const auto &plan = m_Map->Plan();
         const auto p = plan.Length;
@@ -1050,9 +1092,29 @@ private:
         m_Stats.FitBits = plan.Bits.front();
         m_Stats.Terms = static_cast<uint32_t>(plan.Terms);
         ++m_Stats.Levels;
-        // Retain the precision of each successful level in the log. The
-        // final details structure only has room for the last fit. Avoid
-        // logging the much more frequent individual recurrence steps.
+        if (!m_PolynomialLevels.empty())
+            FinishLevel(m_PolynomialLevels.back());
+        m_LevelFirstInterior = m_Stats.Repeated - m_Stats.InterpolationRows;
+        m_LevelFirstProtected = m_Stats.ProtectedSteps;
+
+        // Failed proposals and silent retry fits contribute to the global
+        // cost but must not become levels or be charged to a later fit.
+        auto &level = m_PolynomialLevels.emplace_back();
+        level.Start = start;
+        level.Length = p;
+        level.ProtectedPrefix = plan.Shift;
+        level.Pieces = static_cast<uint32_t>(m_Map->PieceCount());
+        level.Threads = static_cast<uint32_t>(m_Map->Threads());
+        level.Log2Domain = plan.Domain.BinaryExponent();
+        level.CoefficientBits = plan.Bits;
+        level.Terms = m_Stats.Terms;
+        level.Training = {m_FitWork.Rows - beforeFit.Rows,
+                          m_FitWork.ScalarProducts - beforeFit.ScalarProducts,
+                          m_FitWork.DeviceRows - beforeFit.DeviceRows,
+                          m_FitWork.DevicePieces - beforeFit.DevicePieces,
+                          m_FitWork.SharedRows - beforeFit.SharedRows};
+
+        // Keep console progress to one line per accepted level.
         auto log = Log::LogLine(__FILE__, __LINE__);
         log << "Adaptive return map level=" << m_Stats.Levels << " block=" << p << " start=" << start
             << " pieces=" << m_Map->PieceCount() << " threads=" << m_Map->Threads()
@@ -1268,6 +1330,10 @@ private:
     RefOrbitSampleEnvelope m_Gate;
     RefOrbitPrecisionHints m_Hints;
     RefOrbitFitWork m_FitWork;
+    // Keep the history out of speculative copies of m_Stats during training.
+    std::vector<RefOrbitPolynomialLevelStats> m_PolynomialLevels;
+    std::vector<RefOrbitInterpolationLengthStats> m_InterpolationLengths;
+    uint64_t m_LevelFirstInterior{}, m_LevelFirstProtected{};
     RefOrbitReturnMapStats m_Stats;
     RefOrbitDecision m_Decision;
     Platform::TaskWorkers *m_Workers;

@@ -108,6 +108,7 @@ target_sources(FractalSharkLib PRIVATE
     PngParallelSave.cpp
     RecommendedSettings.cpp
     RenderAlgorithm.cpp
+    RenderDetails.h
     RenderThreadPool.cpp
     RenderOverlaySnapshot.h
     RenderToPng.cpp

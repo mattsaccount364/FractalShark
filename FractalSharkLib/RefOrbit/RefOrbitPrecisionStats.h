@@ -1,8 +1,10 @@
 #pragma once
 
+#include <array>
 #include <cstdint>
 #include <limits>
 #include <optional>
+#include <vector>
 
 namespace FractalShark {
 
@@ -25,6 +27,28 @@ struct RefOrbitFitWork {
         ++Rows;
         ScalarProducts += 3 * terms + 2 * (terms / 2) + 3 * (((terms - 1) * (terms - 1)) / 4);
     }
+};
+
+// One record per installed polynomial, never per orbit sample. Start is the
+// index of the input Z, before the first application. Skipped includes the
+// endpoints and the delivered part of a last, possibly incomplete traversal.
+// ProtectedPrefix is the planned length per application. ProtectedSteps is
+// what the ordinary recurrence actually delivered across all applications.
+struct RefOrbitPolynomialLevelStats {
+    uint64_t Start{}, Length{}, ProtectedPrefix{};
+    uint64_t Applications{}, Skipped{}, ProtectedSteps{}, Tail{};
+    uint32_t Pieces{}, Threads{};
+    int64_t Log2Domain{};
+    // One coefficient per power of the squared input, through degree eight.
+    std::array<uint32_t, 4> CoefficientBits{};
+    uint32_t Terms{};
+    RefOrbitFitWork Training;
+};
+
+// Several sparse jumps can use the same prefix length. A partially delivered
+// jump earns credit for its visible interiors but no completed application.
+struct RefOrbitInterpolationLengthStats {
+    uint64_t Length{}, Applications{}, Skipped{};
 };
 
 // Counts are logical samples, excluding the synthetic zero. Recovery is
@@ -108,6 +132,10 @@ struct RefOrbitReturnMapStats {
     bool Parallel{};
     bool Transform{};
     const char *Reason{"no eligible return"};
+    // Populated at publication, alongside the aggregate counters. These travel
+    // with the generated reference and do not form part of the cache key.
+    std::vector<RefOrbitPolynomialLevelStats> PolynomialLevels;
+    std::vector<RefOrbitInterpolationLengthStats> InterpolationLengths;
 };
 
 enum class RefOrbitPrecisionFailure { None, AmbiguousSample, UnsupportedConversion, InvalidBound };

@@ -24,6 +24,7 @@
 
 #include "About.h"
 #include "CustomFormula.h"
+#include "RenderDetails.h"
 #include <X11/Xlib.h>
 
 struct ImGuiContext;
@@ -72,6 +73,7 @@ public:
     // "Close" button; this is the Linux equivalent of MessageBox(MB_OK).
     // If a previous modal is still open, the new request supersedes it.
     void RequestInfoModal(const char *title, const char *body);
+    void RequestInfoModal(const char *title, RenderDetailsReport report);
     // Read-only selectable text supports manual recovery if clipboard ownership fails.
     void RequestCopyableInfoModal(const char *title, const char *body);
 
@@ -193,6 +195,7 @@ private:
     std::string infoModalTitle_;
     std::string infoModalBody_;
     bool m_InfoModalCopyable = false;
+    std::optional<RenderDetailsReport> m_Details;
 
     // Open/save file dialog state.
     bool fileDlgRequested_ = false;

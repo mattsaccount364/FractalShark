@@ -41,6 +41,47 @@
 namespace FractalShark::Tests {
 namespace {
 
+// Reconcile the per-block breakdown with the counters checked against
+// the word oracle. Protected prefixes, rejected trials, physical recovery
+// work and an incomplete last block must not inflate completed applications.
+void
+CheckReturnMapBreakdown(const RefOrbitReturnMapStats &stats)
+{
+    ASSERT_EQ(stats.PolynomialLevels.size(), stats.Levels);
+    uint64_t endpoints{}, skipped{}, ordinary{}, tail{}, rows{}, device{}, shared{};
+    for (const auto &level : stats.PolynomialLevels) {
+        ASSERT_TRUE(level.Start && level.Length && level.Pieces && level.Threads);
+        ASSERT_TRUE(level.Terms > 0 && level.Terms <= level.CoefficientBits.size());
+        ASSERT_TRUE(level.ProtectedPrefix < level.Length);
+        ASSERT_TRUE(level.Training.DeviceRows <= level.Training.Rows);
+        endpoints += level.Applications;
+        skipped += level.Skipped;
+        ordinary += level.ProtectedSteps;
+        tail += level.Tail;
+        rows += level.Training.Rows;
+        device += level.Training.DeviceRows;
+        shared += level.Training.SharedRows;
+    }
+    ASSERT_EQ(ordinary, stats.ProtectedSteps);
+    ASSERT_EQ(tail, stats.Tail);
+    ASSERT_EQ(endpoints + stats.InterpolationBlocks, stats.Endpoints);
+    ASSERT_EQ(skipped + stats.InterpolationRows + stats.InterpolationBlocks,
+              stats.Repeated + stats.Endpoints);
+    // The aggregate training cost also includes abandoned fits.
+    ASSERT_TRUE(rows <= stats.FitWork.Rows && device <= stats.FitWork.DeviceRows);
+    ASSERT_EQ(shared, stats.FitWork.SharedRows);
+    uint64_t jumps{}, jumped{};
+    for (const auto &row : stats.InterpolationLengths) {
+        ASSERT_TRUE(row.Length > 0);
+        ASSERT_TRUE(row.Skipped >= row.Length * row.Applications);
+        ASSERT_TRUE(row.Skipped < row.Length * (row.Applications + 1));
+        jumps += row.Applications;
+        jumped += row.Skipped;
+    }
+    ASSERT_EQ(jumps, stats.InterpolationBlocks);
+    ASSERT_EQ(jumped, stats.InterpolationBlocks + stats.InterpolationRows);
+}
+
 // Reconstruct the actual renderer word as a dyadic and compare directly
 // with the independent full-width ST state. No propagated bounds, gap
 // comparisons, or predicted widths from the implementation enter this test.
@@ -120,6 +161,7 @@ CompareExpectedSamples(const HighPrecision &cx,
             ASSERT_EQ(index, expectedFailure);
             ASSERT_TRUE(!sample.X && !sample.Y);
             ASSERT_EQ(stats.FailureIndex, index);
+            CheckReturnMapBreakdown(stats);
             ASSERT_EQ(stats.Direct + stats.Repeated + stats.Endpoints + stats.Tail, index - 1);
             ASSERT_EQ(stats.Replayed, 0u);
             // A failed attempt is terminal, including if called again.
@@ -163,6 +205,7 @@ CompareExpectedSamples(const HighPrecision &cx,
     ASSERT_TRUE(stats.MinimumHeadroom > 0);
     ASSERT_EQ(stats.FailureIndex, 0u);
     ASSERT_EQ(stats.Direct + stats.Repeated + stats.Endpoints + stats.Tail, count);
+    CheckReturnMapBreakdown(stats);
     if (RefOrbitBackendPolicy::IsAdaptiveCpu(backend)) {
         ASSERT_EQ(stats.CpuSteps, stats.Direct);
         ASSERT_EQ(stats.Mt2Steps, backend == RefOrbitBackend::AdaptiveCpuMT2 ? stats.Direct : 0u);
@@ -234,6 +277,9 @@ TEST(AdaptiveReturnMap_ParallelAndReplay)
     ASSERT_EQ(stats.Block, block);
     ASSERT_EQ(stats.Endpoints, 3u);
     ASSERT_EQ(stats.Repeated, 3 * (block - 1) + 103);
+    ASSERT_EQ(stats.PolynomialLevels.size(), 1u);
+    ASSERT_EQ(stats.PolynomialLevels.front().Applications, 3u);
+    ASSERT_EQ(stats.PolynomialLevels.front().Skipped, 3 * block + 103);
 }
 
 TEST(AdaptiveReturnMap_ConversionBoundaries)
@@ -471,6 +517,12 @@ CheckAdaptivePeriod452276(bool gpu)
         ASSERT_EQ(stopped.ProtectedSteps, extra);
         ASSERT_EQ(stopped.Repeated + stopped.Endpoints + stopped.Replayed, 0u);
         ASSERT_EQ(stopped.Levels, 1u);
+        CheckReturnMapBreakdown(stopped);
+        ASSERT_EQ(stopped.PolynomialLevels.front().Start, firstReturn);
+        ASSERT_EQ(stopped.PolynomialLevels.front().ProtectedSteps, extra);
+        ASSERT_EQ(stopped.PolynomialLevels.front().Skipped, 0u);
+        ASSERT_EQ(stopped.PolynomialLevels.front().Applications, 0u);
+        CheckReturnMapBreakdown(engine.FinishRefOrbit());
     }
     const auto compare = [](double a, int32_t ea, double b, int32_t eb) {
         // Normalize each component independently, including a possible
@@ -515,12 +567,16 @@ CheckAdaptivePeriod452276(bool gpu)
                 ASSERT_TRUE(stats.Repeated > 0);
                 ASSERT_EQ(stats.Direct + stats.Repeated + stats.Endpoints + stats.Tail, period);
                 ASSERT_TRUE(stats.CpuSteps + stats.GpuSamples < period);
+                CheckReturnMapBreakdown(stats);
+                ASSERT_TRUE(!stats.PolynomialLevels.empty());
+                ASSERT_EQ(stats.PolynomialLevels.front().Length, 52'859u);
                 if (gpu) {
                     ASSERT_EQ(key.ActiveLimbs, 154u);
                     ASSERT_EQ(key.StorageLimbs, 256u);
                     ASSERT_EQ(stats.CpuSteps, 0u);
                     ASSERT_TRUE(stats.FitWork.DeviceRows > 0);
                     ASSERT_TRUE(stats.FitWork.DevicePieces > 1);
+                    ASSERT_TRUE(stats.PolynomialLevels.front().Training.DeviceRows > 0);
                 } else {
                     ASSERT_EQ(stats.FitWork.DeviceRows, 0u);
                     ASSERT_EQ(stats.GpuSamples, 0u);
@@ -2237,6 +2293,7 @@ CheckAdaptiveView32Orbit()
     ASSERT_EQ(result->GetCountOrbitEntries(), count + 1);
     ASSERT_EQ(result->GetPeriodMaybeZero(), full ? period + 1 : 0u);
     ASSERT_EQ(stats.Direct + stats.Repeated + stats.Endpoints + stats.Tail, count);
+    CheckReturnMapBreakdown(stats);
     ASSERT_TRUE(stats.TransformSteps > 0);
     ASSERT_TRUE(stats.PrefixFast > stats.Direct / 2);
     ASSERT_TRUE(stats.PrefixFast <= stats.PrefixSamples);

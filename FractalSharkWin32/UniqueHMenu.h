@@ -1,5 +1,7 @@
 #pragma once
 
+#include <utility>
+
 namespace FractalShark::Win32 {
 
 // RAII wrapper for HMENU.

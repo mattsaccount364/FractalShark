@@ -961,6 +961,31 @@ CPU perturbations. These four disjoint counts add to the reference
 length less one. A partial final block contributes only the
 positions reached before the stop.
 
+Render Details groups the interiors and endpoints as \emph{Return-map
+skips}. For \(N\) delivered successors, \(D\) ordinary steps and \(T\)
+individual tail steps, the skip percentage is \(100(N-D-T)/N\) when
+\(N>0\). An empty reference reports zero. The polynomial table has
+one row per installed level. Let \(a\) be its number of completed
+applications and \(r\) the number of delivered steps in the last
+incomplete application, with \(r=0\) if there is none. With the same
+prefix length \(k\) on each application, the row accounts for
+\[
+    a(p-k) + \max(0,r-k)
+\]
+skips. The generator uses the actual delivered interiors and endpoints
+so that a stop during the protected prefix gives no credit for the
+planned suffix. The interpolation table groups the same counts by
+length with \(k=0\). The tables together account for all \(N-D-T\)
+skips, including those delivered before a local recovery.
+
+The generator records the starting index, protected prefix, domain,
+coefficient widths and training work when it installs a polynomial.
+It closes the previous level using differences of the cumulative
+counters and closes the last level on a copy when taking the report.
+A rejected proposal creates no level. The additional storage depends
+on the number of levels and distinct jump lengths, independently of
+the number of samples within each block.
+
 Render Details also reports the physical work. Recapture, replay
 and unused GPU lookahead can all increase that work without
 publishing additional rows. The polynomial fitting timer covers

@@ -34,6 +34,7 @@
     <ClInclude Include="RefOrbit\RefOrbitDisplay.h" />
     <ClInclude Include="RefOrbit\RefOrbitDrawing.h" />
     <ClInclude Include="RefOrbit\RefOrbitProgress.h" />
+    <ClInclude Include="RenderDetails.h" />
     <ClInclude Include="RenderThreadPool.h" />
     <ClInclude Include="RenderBenchmark.h" />
     <ClInclude Include="GPU_BLAS.h" />

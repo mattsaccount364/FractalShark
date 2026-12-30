@@ -548,6 +548,14 @@ previous image still identifies a cached or loaded reference. The
 menu reads copies under the presentation-state lock and never waits
 for an orbit build to relinquish its cache lock.
 
+The reference record retains its original Adaptive work counts
+(\cref{subsec:return-map-example}) across cache hits and recoloring.
+The formatter emits each section once into the linear report and
+the appropriate display pane. The dialog retains the formatted
+snapshot, including a clipboard version with the location. Resizing
+the dialog or copying again requires no access to the worker or
+its orbit.
+
 \subsection{Queue Superseding and Generation Counter}
 
 A sequence number identifies a frame's position in presentation

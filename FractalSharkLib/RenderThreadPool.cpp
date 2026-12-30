@@ -1017,8 +1017,8 @@ RenderThreadPool::GetCurrentSettings() const
     return m_CurrentSettings;
 }
 
-void
-RenderThreadPool::DescribeDisplayed(std::string &body, std::string &clipboard) const
+RenderDetailsReport
+RenderThreadPool::DescribeDisplayed() const
 {
     std::optional<PresentedViewState> view;
     std::optional<FractalShark::RefOrbitProgressInfo> progress;
@@ -1028,12 +1028,14 @@ RenderThreadPool::DescribeDisplayed(std::string &body, std::string &clipboard) c
         if (!progress)
             view = m_LastPresentedView;
     }
-    body.clear();
-    clipboard.clear();
-    if (progress)
-        clipboard = body = progress->Description();
-    else if (view)
-        Fractal::FormatRenderDetails(*view, false, false, body, clipboard);
+    if (progress) {
+        RenderDetailsReport report;
+        report.Clipboard = report.Body = progress->Description();
+        return report;
+    }
+    if (view)
+        return Fractal::FormatRenderDetails(*view, false, false);
+    return {};
 }
 
 std::string

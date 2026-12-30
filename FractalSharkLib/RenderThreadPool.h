@@ -11,6 +11,7 @@
 #include "RefOrbit/RefOrbitDetails.h"
 #include "RefOrbit/RefOrbitProgress.h"
 #include "RenderAlgorithm.h"
+#include "RenderDetails.h"
 #include "RenderOverlaySnapshot.h"
 #include "SaveResult.h"
 
@@ -507,7 +508,7 @@ public:
 
     std::optional<PresentedViewState> GetLastPresentedView() const;
     std::optional<PresentedViewState> GetCurrentSettings() const;
-    void DescribeDisplayed(std::string &body, std::string &clipboard) const;
+    RenderDetailsReport DescribeDisplayed() const;
     std::string AutoReferenceLabel() const;
     std::future<std::optional<PresentedViewState>> RecalculateForDetails(
         std::string_view operationName, std::function<void(Fractal &)> command);

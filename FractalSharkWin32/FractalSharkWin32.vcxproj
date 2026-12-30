@@ -55,6 +55,7 @@
       <Optimization Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">Disabled</Optimization>
     </ClCompile>
     <ClCompile Include="AboutDialog.cpp" />
+    <ClCompile Include="RenderDetailsDialog.cpp" />
     <ClCompile Include="MainWindow.cpp" />
     <ClCompile Include="SplashWindow.cpp" />
     <ClCompile Include="StdAfx.cpp">

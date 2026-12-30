@@ -50,6 +50,97 @@
 namespace FractalShark {
 
 namespace {
+// Count only the samples delivered to the renderer. A reused projection
+// still advanced the ordinary recurrence. A perturbation tail advanced one
+// step at a time. Neither kind of work belongs in the return-map savings.
+std::string
+FormatReturnMapWork(const RefOrbitReturnMapStats &stats)
+{
+    const auto skipped = stats.Repeated + stats.Endpoints;
+    const auto interpolated = stats.InterpolationRows + stats.InterpolationBlocks;
+    const auto total = stats.Direct + skipped + stats.Tail;
+    const auto percent = [total](uint64_t steps) {
+        return total ? 100.0 * static_cast<double>(steps) / static_cast<double>(total) : 0.0;
+    };
+
+    std::string work = std::format("\r\nReference steps (excluding Z0) = {}\r\n"
+                                   "Ordinary recurrence steps = {} ({:.2f}%)\r\n"
+                                   "Return-map skips = {} ({:.2f}%)\r\n"
+                                   "Perturbation tail steps = {} ({:.2f}%)\r\n",
+                                   total,
+                                   stats.Direct,
+                                   percent(stats.Direct),
+                                   skipped,
+                                   percent(skipped),
+                                   stats.Tail,
+                                   percent(stats.Tail));
+    if (!skipped && stats.PolynomialLevels.empty() && stats.InterpolationLengths.empty())
+        return work;
+
+    work += std::format(
+        "Polynomial / interpolated skips = {} / {}\r\n", skipped - interpolated, interpolated);
+    if (!stats.PolynomialLevels.empty()) {
+        work += "\r\nPolynomial blocks:\r\n";
+        work +=
+            std::format("{:>5} {:>12} {:>12} {:>13}\r\n", "Level", "Length", "Applications", "Skipped");
+        size_t index = 0;
+        for (const auto &level : stats.PolynomialLevels)
+            work += std::format("{:>5} {:>12} {:>12} {:>13}\r\n",
+                                ++index,
+                                level.Length,
+                                level.Applications,
+                                level.Skipped);
+    }
+    if (!stats.InterpolationLengths.empty()) {
+        work += "\r\nInterpolated blocks:\r\n";
+        work += std::format("{:>12} {:>12} {:>13}\r\n", "Length", "Applications", "Skipped");
+        for (const auto &row : stats.InterpolationLengths)
+            work += std::format("{:>12} {:>12} {:>13}\r\n", row.Length, row.Applications, row.Skipped);
+    }
+    work += "Applications count completed blocks.\r\n"
+            "Skips include partial blocks and endpoints.\r\n"
+            "Protected steps count as ordinary steps.\r\n";
+    return work;
+}
+
+std::string
+FormatPolynomialFits(const RefOrbitReturnMapStats &stats)
+{
+    std::string info;
+    size_t index = 0;
+    for (const auto &level : stats.PolynomialLevels) {
+        const auto &fit = level.Training;
+        info += std::format("\r\nLevel {} starting at Z{} (length {})\r\n"
+                            "Protected prefix / total steps = {} / {}\r\n"
+                            "Tail steps = {}\r\n"
+                            "Pieces / fitting threads = {} / {}\r\n"
+                            "Training rows (CPU / CUDA / shared) = {} / {} / {}\r\n"
+                            "CUDA pieces = {}\r\n"
+                            "Domain (log2) = {}\r\n"
+                            "Coefficient bits = ",
+                            ++index,
+                            level.Start,
+                            level.Length,
+                            level.ProtectedPrefix,
+                            level.ProtectedSteps,
+                            level.Tail,
+                            level.Pieces,
+                            level.Threads,
+                            fit.Rows - fit.DeviceRows,
+                            fit.DeviceRows,
+                            fit.SharedRows,
+                            fit.DevicePieces,
+                            level.Log2Domain);
+        for (size_t term = 0; term < level.Terms; ++term) {
+            if (term)
+                info += ", ";
+            info += std::to_string(level.CoefficientBits[term]);
+        }
+        info += "\r\n";
+    }
+    return info;
+}
+
 // Keep the algorithm label stable for consumers of the details snapshot.
 // Counters describe the attempted Adaptive generation, never the ordinary
 // orbit that replaced it. Only a successful attempt has a sample bound.
@@ -84,21 +175,19 @@ FormatAdaptiveRefOrbitDetails(const RefOrbitReturnMapStats &stats)
                         "Full-width target = {}\r\n"
                         "Sample error bound = 1 ULP per component\r\n"
                         "Working precision (bits, min / max) = {} / {}\r\n"
-                        "Capture precision (bits, min / max) = {} / {}\r\n"
-                        "Ordinary recurrence steps = {}\r\n"
-                        "Block interiors = {}\r\n"
-                        "Block endpoints = {}\r\n"
-                        "Perturbation tail steps = {}\r\n"
-                        "Replayed steps = {}\r\n",
+                        "Capture precision (bits, min / max) = {} / {}\r\n",
                         target,
                         stats.MinimumBits,
                         stats.MaximumBits,
                         stats.MinimumCaptureBits,
-                        stats.MaximumCaptureBits,
-                        stats.Direct,
+                        stats.MaximumCaptureBits);
+    info += FormatReturnMapWork(stats);
+    info += std::format("\r\nExecution and recovery:\r\n"
+                        "Block interiors = {}\r\n"
+                        "Block endpoints = {}\r\n"
+                        "Replayed steps = {}\r\n",
                         stats.Repeated,
                         stats.Endpoints,
-                        stats.Tail,
                         stats.Replayed);
     if (!mapped && !stats.Tail)
         info += std::format("Block selection = {}\r\n", stats.Reason);
@@ -134,6 +223,8 @@ FormatAdaptiveRefOrbitDetails(const RefOrbitReturnMapStats &stats)
         info += std::format("History scan (CPU updates / GPU samples) = {} / {}\r\n",
                             stats.HistoryCpuUpdates,
                             stats.HistoryGpuSamples);
+    if (stats.FitWork.Rows || stats.Levels)
+        info += "\r\nPolynomial preparation:\r\n";
     if (stats.FitWork.Rows)
         info += std::format("Polynomial fitting (ms) = {:.3f}\r\n"
                             "Coefficient rows trained / reused = {} / {}\r\n"
@@ -159,8 +250,9 @@ FormatAdaptiveRefOrbitDetails(const RefOrbitReturnMapStats &stats)
                             stats.Block,
                             stats.Terms,
                             stats.FitBits);
+    info += FormatPolynomialFits(stats);
     if (stats.PrefixSamples)
-        info += std::format("Reused projections within ordinary steps = {}\r\n"
+        info += std::format("\r\nReused projections within ordinary steps = {}\r\n"
                             "Fast projection checks = {}\r\n"
                             "Projection runs = {}\r\n"
                             "Longest projection run = {} after Z{}\r\n",
@@ -170,7 +262,7 @@ FormatAdaptiveRefOrbitDetails(const RefOrbitReturnMapStats &stats)
                             stats.LongestPrefix,
                             stats.LongestPrefixStart);
     if (stats.SparseAnchors || stats.InterpolationAttempts)
-        info += std::format("Wide anchors = {}\r\n"
+        info += std::format("\r\nInterpolation:\r\nWide anchors = {}\r\n"
                             "Anchor bytes = {}\r\n"
                             "Interpolation trials (rejected / total) = {} / {}\r\n"
                             "Interpolated jumps = {}\r\n"
@@ -3677,23 +3769,32 @@ Fractal::GetRenderDetails(std::string &shortStr, std::string &longStr, bool incl
 {
     // Synchronous callers inspect the retained CPU buffer after Drain().
     // A new buffer can only describe current settings until its first render.
+    RenderDetailsReport report;
     if (m_RenderPool && m_RenderPool->m_PublishedView) {
-        FormatRenderDetails(
-            *m_RenderPool->m_PublishedView, false, includeClipboardNotice, shortStr, longStr);
-        return;
+        report = FormatRenderDetails(*m_RenderPool->m_PublishedView, false, includeClipboardNotice);
+    } else {
+        PresentedViewState view{
+            m_Ptz, GetNumIterationsRT(), 0, false, CaptureRenderFacts(m_Ptz, GetRenderAlgorithm())};
+        report = FormatRenderDetails(view, true, includeClipboardNotice);
     }
-    PresentedViewState view{
-        m_Ptz, GetNumIterationsRT(), 0, false, CaptureRenderFacts(m_Ptz, GetRenderAlgorithm())};
-    FormatRenderDetails(view, true, includeClipboardNotice, shortStr, longStr);
+    shortStr = std::move(report.Body);
+    longStr = std::move(report.Clipboard);
 }
 
-void
+RenderDetailsReport
 Fractal::FormatRenderDetails(const PresentedViewState &view,
                              bool settingsOnly,
-                             bool includeClipboardNotice,
-                             std::string &shortStr,
-                             std::string &longStr)
+                             bool includeClipboardNotice)
 {
+    // Format each field once. Preserve the linear order for CLI and clipboard
+    // consumers while grouping the same sections in the two dialog panes.
+    RenderDetailsReport report;
+    std::string section;
+    const auto finishSection = [&](std::string &pane) {
+        report.Body += section;
+        pane += section;
+        section.clear();
+    };
     const auto &facts = view.Facts;
     const auto &minX = view.Ptz.GetMinX();
     const auto &minY = view.Ptz.GetMinY();
@@ -3740,66 +3841,68 @@ Fractal::FormatRenderDetails(const PresentedViewState &view,
                                   : facts.Reference         ? facts.Reference->GeneratorName()
                                   : facts.Algorithm.RequiresReferencePoints ? "Unavailable"
                                                                             : "Not used";
-    shortStr = includeClipboardNotice ? "This text is copied to clipboard.\r\n" : "";
-    shortStr +=
-        std::format("Per-pixel algorithm = {}{}\r\n"
-                    "Reference orbit{} = {}\r\n"
-                    "Reference selection = {}\r\n",
-                    view.OrbitView ? "Reference orbit density" : facts.Algorithm.AlgorithmStr,
-                    !view.OrbitView && facts.AutoPixels ? " (Auto)" : "",
-                    settingsOnly ? " (fresh estimate)" : "",
-                    reference,
-                    FractalShark::RefOrbitBackendPolicy::DisplayName(facts.ReferencePlan.Requested));
+    section = includeClipboardNotice ? "This text is copied to clipboard.\r\n" : "";
+    section += std::format("Per-pixel algorithm = {}{}\r\n",
+                           view.OrbitView ? "Reference orbit density" : facts.Algorithm.AlgorithmStr,
+                           !view.OrbitView && facts.AutoPixels ? " (Auto)" : "");
+    finishSection(report.Rendering);
+    section += std::format("Reference orbit{} = {}\r\nReference selection = {}\r\n",
+                           settingsOnly ? " (fresh estimate)" : "",
+                           reference,
+                           RefOrbitBackendPolicy::DisplayName(facts.ReferencePlan.Requested));
+    finishSection(report.Reference);
     if (IsCustomFormula(facts.Algorithm.Algorithm)) {
-        shortStr +=
+        section +=
             facts.FormulaPerturbation ? "Formula mode = Perturbation\r\n" : "Formula mode = Direct\r\n";
-        shortStr += facts.FormulaDetails;
+        section += facts.FormulaDetails;
     }
     if (facts.Recolored)
-        shortStr += "Recolored from retained iterations\r\n";
+        section += "Recolored from retained iterations\r\n";
     if (facts.Progressive)
-        shortStr += "Rendering in progress\r\n";
+        section += "Rendering in progress\r\n";
+    finishSection(report.Rendering);
     if (facts.ReferencePlan.RequestedBits)
-        shortStr += std::format("Reference orbit precision requested = {} bits\r\n",
-                                facts.ReferencePlan.RequestedBits);
+        section += std::format("Reference orbit precision requested = {} bits\r\n",
+                               facts.ReferencePlan.RequestedBits);
     if (facts.Reference) {
         const auto &orbit = *facts.Reference;
-        shortStr += std::format("Reference source = {} (generation {})\r\n",
-                                orbit.Imported ? "Loaded"
-                                : orbit.Cached ? "Cached"
-                                               : "Generated",
-                                orbit.Generation);
+        section += std::format("Reference source = {} (generation {})\r\n",
+                               orbit.Imported ? "Loaded"
+                               : orbit.Cached ? "Cached"
+                                              : "Generated",
+                               orbit.Generation);
         if (orbit.WorkingBits)
-            shortStr += std::format("Reference working precision = {} bits\r\n", orbit.WorkingBits);
+            section += std::format("Reference working precision = {} bits\r\n", orbit.WorkingBits);
         if (orbit.ReplayAnchorBits)
-            shortStr += std::format("Replay anchor precision = {} bits\r\n", orbit.ReplayAnchorBits);
+            section += std::format("Replay anchor precision = {} bits\r\n", orbit.ReplayAnchorBits);
         if (orbit.ActiveLimbs)
-            shortStr += std::format("GPU precision = {} active / {} storage limbs (32-bit)\r\n",
-                                    orbit.ActiveLimbs,
-                                    orbit.StorageLimbs);
+            section += std::format("GPU precision = {} active / {} storage limbs (32-bit)\r\n",
+                                   orbit.ActiveLimbs,
+                                   orbit.StorageLimbs);
     }
-    shortStr += std::format("Iteration limit = {}\r\n"
-                            "Iteration counter = {} bits\r\n"
-                            "Dimensions: {} x {}\r\n"
-                            "Antialiasing: {}\r\n"
-                            "Sample dimensions: {} x {}\r\n"
-                            "Palette depth: {}\r\n"
-                            "Coordinate precision = {} bits\r\n",
-                            view.NumIterations,
-                            facts.IterType == IterTypeEnum::Bits32 ? 32 : 64,
-                            facts.Width,
-                            facts.Height,
-                            facts.Antialiasing,
-                            facts.Width * facts.Antialiasing,
-                            facts.Height * facts.Antialiasing,
-                            facts.PaletteDepth,
-                            facts.CoordinateBits);
+    finishSection(report.Reference);
+    section += std::format("Iteration limit = {}\r\n"
+                           "Iteration counter = {} bits\r\n"
+                           "Dimensions: {} x {}\r\n"
+                           "Antialiasing: {}\r\n"
+                           "Sample dimensions: {} x {}\r\n"
+                           "Palette depth: {}\r\n"
+                           "Coordinate precision = {} bits\r\n",
+                           view.NumIterations,
+                           facts.IterType == IterTypeEnum::Bits32 ? 32 : 64,
+                           facts.Width,
+                           facts.Height,
+                           facts.Antialiasing,
+                           facts.Width * facts.Antialiasing,
+                           facts.Height * facts.Antialiasing,
+                           facts.PaletteDepth,
+                           facts.CoordinateBits);
     if (facts.ReferencePlan.Requested == FractalShark::RefOrbitBackend::Auto &&
         facts.Algorithm.RequiresReferencePoints)
-        shortStr +=
+        section +=
             std::format("Auto view estimate = {} bits (before reuse padding)\r\n", facts.PolicyBits);
     if (settingsOnly)
-        shortStr += "Fresh estimate excludes cache hits and runtime capacity checks.\r\n";
+        section += "Fresh estimate excludes cache hits and runtime capacity checks.\r\n";
     std::string laParametersStr{"LA construction = none\r\n"};
     if (facts.Table && !view.OrbitView) {
         const auto &laParameters = *facts.Table;
@@ -3850,23 +3953,25 @@ Fractal::FormatRenderDetails(const PresentedViewState &view,
         }
     }
 
+    finishSection(report.Rendering);
     if (!view.OrbitView && SupportsOrbitStorage(facts.Algorithm.Algorithm))
-        shortStr += std::format("Orbit storage = {}\r\n", DescribeRefOrbitStorage(facts.Storage).Name);
+        section += std::format("Orbit storage = {}\r\n", DescribeRefOrbitStorage(facts.Storage).Name);
+    finishSection(report.Reference);
     if (!view.OrbitView)
-        shortStr += "\r\nLA parameters:\r\n" + laParametersStr;
+        section += "\r\nLA parameters:\r\n" + laParametersStr;
     if (!settingsOnly && !view.OrbitView && !facts.Progressive) {
-        shortStr += std::format("\r\nBenchmark data:\r\nOverall (ms) = {}\r\nPer pixel (ms) = {}\r\n"
-                                "Last RefOrbit save (ms) = {}\r\nLast RefOrbit load (ms) = {}\r\n"
-                                "Last Feature Finder time low-prec (ms) = {}\r\n"
-                                "Last Feature Finder time high-prec (ms) = {}\r\n",
-                                facts.OverallMs,
-                                facts.PixelMs,
-                                facts.SaveMs,
-                                facts.LoadMs,
-                                facts.FeatureMs,
-                                facts.RefinementMs);
+        section += std::format("\r\nBenchmark data:\r\nOverall (ms) = {}\r\nPer pixel (ms) = {}\r\n"
+                               "Last RefOrbit save (ms) = {}\r\nLast RefOrbit load (ms) = {}\r\n"
+                               "Last Feature Finder time low-prec (ms) = {}\r\n"
+                               "Last Feature Finder time high-prec (ms) = {}\r\n",
+                               facts.OverallMs,
+                               facts.PixelMs,
+                               facts.SaveMs,
+                               facts.LoadMs,
+                               facts.FeatureMs,
+                               facts.RefinementMs);
         if (const auto &nr = facts.LastAdaptiveFeatureFinder) {
-            shortStr += std::format(
+            section += std::format(
                 "Last Newton result = Adaptive, period {}, "
                 "guarded numerical check, {}-bit target\r\n"
                 "Newton / Halley corrections = {} / {}, {} main and {} validation passes\r\n"
@@ -3925,66 +4030,72 @@ Fractal::FormatRenderDetails(const PresentedViewState &view,
         const auto &orbit = *facts.Reference;
         // A stored build duration is not time spent regenerating a cache hit.
         if (!orbit.Imported)
-            shortStr += std::format("Original RefOrbit build (ms) = {}\r\n", orbit.OrbitMilliseconds);
+            section += std::format("Original RefOrbit build (ms) = {}\r\n", orbit.OrbitMilliseconds);
         if (facts.Table && !view.OrbitView)
-            shortStr += std::format("LA generation time (ms) = {}\r\n", orbit.LAMilliseconds);
+            section += std::format("LA generation time (ms) = {}\r\n", orbit.LAMilliseconds);
+    }
+    finishSection(report.Rendering);
+
+    if (facts.Reference) {
+        const auto &orbit = *facts.Reference;
         if (orbit.ReturnMap)
-            shortStr += FormatAdaptiveRefOrbitDetails(*orbit.ReturnMap);
+            section += FormatAdaptiveRefOrbitDetails(*orbit.ReturnMap);
         const auto ratio = [&](uint64_t stored) {
             return stored ? std::to_string(static_cast<double>(orbit.UncompressedIters) / stored)
                           : std::string{"n/a"};
         };
-        shortStr += std::format("\r\nAdditional details:\r\nPerturbationAlg = {}\r\n"
-                                "InternalPeriodIfAny = {}\r\nActualPeriodIfAny = {}\r\n",
-                                orbit.PerturbationAlg,
-                                orbit.InternalPeriodMaybeZero,
-                                orbit.InternalPeriodMaybeZero ? orbit.InternalPeriodMaybeZero - 1 : 0);
+        section += std::format("\r\nAdditional details:\r\nPerturbationAlg = {}\r\n"
+                               "InternalPeriodIfAny = {}\r\nActualPeriodIfAny = {}\r\n",
+                               orbit.PerturbationAlg,
+                               orbit.InternalPeriodMaybeZero,
+                               orbit.InternalPeriodMaybeZero ? orbit.InternalPeriodMaybeZero - 1 : 0);
         if (orbit.Upload.Generation) {
             const auto &upload = orbit.Upload;
-            shortStr += std::format("CUDA orbit bytes (device / mapped host) = {} / {}\r\n"
-                                    "CUDA LA bytes (device / mapped host) = {} / {}\r\n",
-                                    upload.DeviceOrbitBytes,
-                                    upload.MappedOrbitBytes,
-                                    upload.DeviceLABytes,
-                                    upload.MappedLABytes);
+            section += std::format("CUDA orbit bytes (device / mapped host) = {} / {}\r\n"
+                                   "CUDA LA bytes (device / mapped host) = {} / {}\r\n",
+                                   upload.DeviceOrbitBytes,
+                                   upload.MappedOrbitBytes,
+                                   upload.DeviceLABytes,
+                                   upload.MappedLABytes);
             if (IsPackedRefOrbit(orbit.Storage))
-                shortStr += std::format("CUDA orbit lookup = {}\r\n",
-                                        upload.Direct ? "Direct dictionary" : "Packed blocks");
+                section += std::format("CUDA orbit lookup = {}\r\n",
+                                       upload.Direct ? "Direct dictionary" : "Packed blocks");
         }
-        shortStr += std::format("Reference bytes = {}\r\nPhysical samples = {}\r\n"
-                                "UncompressedIters = {}\r\n",
-                                orbit.OrbitBytes,
-                                orbit.CompressedIters,
-                                orbit.UncompressedIters);
+        section += std::format("Reference bytes = {}\r\nPhysical samples = {}\r\n"
+                               "UncompressedIters = {}\r\n",
+                               orbit.OrbitBytes,
+                               orbit.CompressedIters,
+                               orbit.UncompressedIters);
         if (orbit.OrbitBytes && orbit.UncompressedIters)
-            shortStr += std::format("Bits per sample = {:.3f}\r\nCompression ratio (bytes) = {:.3f}\r\n",
-                                    8.0 * orbit.OrbitBytes / orbit.UncompressedIters,
-                                    static_cast<double>(orbit.RawOrbitBytes) / orbit.OrbitBytes);
+            section += std::format("Bits per sample = {:.3f}\r\nCompression ratio (bytes) = {:.3f}\r\n",
+                                   8.0 * orbit.OrbitBytes / orbit.UncompressedIters,
+                                   static_cast<double>(orbit.RawOrbitBytes) / orbit.OrbitBytes);
         if (IsPackedRefOrbit(orbit.Storage)) {
-            shortStr += std::format("Shared spans = {}\r\n", orbit.SharedSpans);
+            section += std::format("Shared spans = {}\r\n", orbit.SharedSpans);
             if (orbit.PreferredUploadBytes)
-                shortStr += std::format("Preferred GPU orbit bytes = {} ({})\r\n",
-                                        orbit.PreferredUploadBytes,
-                                        orbit.DirectDictionary ? "direct dictionary" : "packed blocks");
+                section += std::format("Preferred GPU orbit bytes = {} ({})\r\n",
+                                       orbit.PreferredUploadBytes,
+                                       orbit.DirectDictionary ? "direct dictionary" : "packed blocks");
         } else if (orbit.Storage == RefOrbitStorageMode::LossyRC) {
-            shortStr += std::format("Waypoints = {}\r\nCompression error exp = {}\r\n",
-                                    orbit.CompressedIters,
-                                    orbit.CompressionErrorExp);
+            section += std::format("Waypoints = {}\r\nCompression error exp = {}\r\n",
+                                   orbit.CompressedIters,
+                                   orbit.CompressionErrorExp);
         }
-        shortStr +=
-            std::format("CompressedIntermediateIters = {}\r\nReuse compression error exp = {}\r\n"
-                        "Reuse compression ratio = {}\r\nDeltaIntermediatePrecision = {}\r\n"
-                        "ExtraIntermediatePrecision = {}\r\n",
-                        orbit.CompressedIntermediateIters,
-                        orbit.IntermediateCompressionErrorExp,
-                        ratio(orbit.CompressedIntermediateIters),
-                        orbit.DeltaIntermediatePrecision,
-                        orbit.ExtraIntermediatePrecision);
+        section += std::format("CompressedIntermediateIters = {}\r\nReuse compression error exp = {}\r\n"
+                               "Reuse compression ratio = {}\r\nDeltaIntermediatePrecision = {}\r\n"
+                               "ExtraIntermediatePrecision = {}\r\n",
+                               orbit.CompressedIntermediateIters,
+                               orbit.IntermediateCompressionErrorExp,
+                               ratio(orbit.CompressedIntermediateIters),
+                               orbit.DeltaIntermediatePrecision,
+                               orbit.ExtraIntermediatePrecision);
     }
-    shortStr += std::format("ZoomFactor = {}\r\n\r\nSetNumIterations<IterTypeFull>({});\r\n",
-                            zoomFactorStr,
-                            view.NumIterations);
-    longStr = shortStr;
+    finishSection(report.Reference);
+    section += std::format("ZoomFactor = {}\r\n\r\nSetNumIterations<IterTypeFull>({});\r\n",
+                           zoomFactorStr,
+                           view.NumIterations);
+    finishSection(report.Rendering);
+    report.Clipboard = report.Body;
 
     // Put some extra information on the clipboard.
     auto tempStr = std::format("Bounding box:\r\n"
@@ -4003,7 +4114,8 @@ Fractal::FormatRenderDetails(const PresentedViewState &view,
                                smaxX,
                                smaxY);
 
-    longStr += tempStr;
+    report.Clipboard += tempStr;
+    return report;
 }
 
 AboutInfo

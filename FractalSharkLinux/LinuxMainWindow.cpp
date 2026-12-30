@@ -315,7 +315,7 @@ struct LinuxMainWindow : FractalShark::PortableCommandHandlers {
     void OnWindowed() override;
     void OnWindowedSq() override;
     void OnMinimize() override;
-    void ShowRenderDetails(const char *title, const std::string &body) override;
+    void ShowRenderDetails(const char *title, RenderDetailsReport report) override;
     void PumpDetailsWait() override;
     void OnExit() override;
 
@@ -941,10 +941,10 @@ LinuxMainWindow::OnMinimize()
 }
 
 void
-LinuxMainWindow::ShowRenderDetails(const char *title, const std::string &body)
+LinuxMainWindow::ShowRenderDetails(const char *title, RenderDetailsReport report)
 {
     RequireUiState(fractal && overlay, "Showing render details");
-    ShowInfo(title, body);
+    overlay->RequestInfoModal(title, std::move(report));
 }
 
 void

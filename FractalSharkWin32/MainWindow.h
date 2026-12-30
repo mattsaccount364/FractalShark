@@ -5,12 +5,12 @@
 #include <vector>
 
 #include "CommandDispatcher.h"
+#include "DynamicPopupMenu.h"
 #include "PortableCommandHandlers.h"
 namespace FractalShark {
 struct SavedLocation;
 }
 #include "SplashWindow.h"
-#include "UniqueHMenu.h"
 
 namespace FractalShark {
 
@@ -52,7 +52,7 @@ public:
     void OnWindowed() override;
     void OnWindowedSq() override;
     void OnMinimize() override;
-    void ShowRenderDetails(const char *title, const std::string &body) override;
+    void ShowRenderDetails(const char *title, RenderDetailsReport report) override;
     void OnExit() override;
 
     // Navigate
@@ -106,7 +106,7 @@ private:
     INT_PTR EditFormulaPtx(HWND parent, Formula::Editor &source);
     HINSTANCE hInst; // current instance
     LPCWSTR szWindowClass = L"FractalWindow";
-    UniqueHMenu gPopupMenu;
+    DynamicPopupMenu m_PopupMenu;
     bool gWindowed; // Says whether we are in windowed mode or not.
     HWND hWnd;
 

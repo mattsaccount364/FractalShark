@@ -934,6 +934,17 @@ PortableCommandHandlers::OnCenterViewClearPerturbation()
 }
 
 void
+RenderDetailsReport::CopyAll()
+{
+    if (!Platform::SetClipboardText(Clipboard))
+        CopyStatus = "Could not copy details to the clipboard.";
+    else if (Rendering.empty())
+        CopyStatus = "Progress copied to the clipboard.";
+    else
+        CopyStatus = "Details and coordinates copied to the clipboard.";
+}
+
+void
 PortableCommandHandlers::OnDetails(FractalCommand command)
 {
     auto *pool = GetFractal().GetRenderPool();
@@ -946,12 +957,11 @@ PortableCommandHandlers::OnDetails(FractalCommand command)
                         : displayed ? "Displayed Render Details"
                                     : "Recalculated Render Details";
     std::optional<PresentedViewState> view;
-    std::string body;
-    std::string clipboard;
+    RenderDetailsReport report;
     if (settings)
         view = pool->GetCurrentSettings();
     else if (displayed)
-        pool->DescribeDisplayed(body, clipboard);
+        report = pool->DescribeDisplayed();
     else {
         // Recalculation hotkeys request this exact calculation. Waiting for
         // the next swap can pick up an older frame or deadlock a host presenter.
@@ -969,18 +979,14 @@ PortableCommandHandlers::OnDetails(FractalCommand command)
         view = pending.get();
     }
 
-    if (!view && body.empty()) {
-        ShowRenderDetails(
-            title, displayed ? "No render has been displayed yet." : "Render details are unavailable.");
-        return;
-    }
     if (view)
-        Fractal::FormatRenderDetails(*view, settings, false, body, clipboard);
-    if (FractalShark::Platform::SetClipboardText(clipboard))
-        body += "\r\nDetails and coordinates copied to the clipboard.";
+        report = Fractal::FormatRenderDetails(*view, settings, false);
+    if (report.Body.empty())
+        report.Body =
+            displayed ? "No render has been displayed yet." : "Render details are unavailable.";
     else
-        body += "\r\nCould not copy details to the clipboard.";
-    ShowRenderDetails(title, body);
+        report.CopyAll();
+    ShowRenderDetails(title, std::move(report));
 }
 
 // ---- Help / Window --------------------------------------------------------

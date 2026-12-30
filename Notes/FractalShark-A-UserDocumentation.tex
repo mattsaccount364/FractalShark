@@ -159,6 +159,9 @@ checked. Selecting a different option automatically deselects the previous
 choice and triggers any necessary reconfiguration.
 
 The \emph{Menu Symbols} legend explains when an action changes the image.
+The selection mark and action symbol occupy separate positions. For
+example, the dot beside the chosen iteration width identifies the setting
+in use. The blue arrow beside it indicates when a change will take effect.
 An orange triangle indicates an immediate render, such as zooming or
 pressing \code{r}. A yellow clock marks iteration limits and antialiasing.
 These update automatically after a 200~ms pause. Repeated adjustments
@@ -780,6 +783,14 @@ A red star identifies a separate calculation such as a high-resolution export.
   origin of the underlying iterations. During a live preview the report
   instead describes the in-progress orbit.
 
+  In the resizable window, the left pane shows rendering settings, LA
+  parameters, timings and any Adaptive Feature Finder results. The right
+  pane shows how the reference orbit was generated and stored. Scroll
+  either pane independently or narrow the window to read a single column.
+  Select text to copy just part of the report. \emph{Copy All} also
+  includes the full-precision coordinates of the reported view, even if
+  another frame has finished in the meantime.
+
   For a hybrid run, check the arithmetic and capture widths
   separately. The CPU checks the leading bits it captures while
   the GPU can keep a much wider state. A \emph{projection reused}
@@ -788,6 +799,15 @@ A red star identifies a separate calculation such as a high-resolution export.
   \emph{GPU samples including lookahead} count also covers work
   discarded at a jump, recapture and local restores. A long
   repeated prefix can therefore coexist with zero skipped steps.
+
+  Read \emph{Return-map skips} for the count and percentage of ordinary
+  steps replaced by maps. The report counts each successor of \(z_0\)
+  once. The \emph{Polynomial blocks} table lists each fitted level and
+  the \emph{Interpolated blocks} table groups jumps by length.
+  \emph{Applications} counts completed blocks. \emph{Skipped} includes
+  the part of a final block actually used. A protected prefix still
+  uses ordinary arithmetic. The level details show where the fit began,
+  its coefficient precisions and the rows trained on each processor.
   A whole restart reports the rejected sample, reason and
   discarded time (\cref{subsec:return-map-delivery,subsec:return-map-example}).
 
@@ -1629,8 +1649,9 @@ outstanding saves before the server exits. A complete example appears in
 \code{tools/run\_cli\_server\_example.ps1}.
 
 After a successful non-quiet render, the CLI prints the GUI's
-\emph{Show Rendering Details} report without its clipboard notice. The
-report identifies the algorithm, settings, reference orbit, and timings.
+\emph{Show Displayed Render Details} report without its clipboard notice.
+The report includes the algorithm, settings, reference orbit, timings
+and any Adaptive block counts.
 \emph{Overall} measures fractal calculation and excludes saving. The
 client's frame time also covers the request, save submission, and response.
 Neither figure includes encoding that continues after the response.

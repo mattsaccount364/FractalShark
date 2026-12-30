@@ -423,11 +423,9 @@ public:
     // Current settings are a prediction. Displayed and recalculated views
     // are immutable frame records, including the reference actually used.
     RenderFacts CaptureRenderFacts(const PointZoomBBConverter &ptz, RenderAlgorithm algorithm) const;
-    static void FormatRenderDetails(const PresentedViewState &view,
-                                    bool settingsOnly,
-                                    bool includeClipboardNotice,
-                                    std::string &shortStr,
-                                    std::string &longStr);
+    static RenderDetailsReport FormatRenderDetails(const PresentedViewState &view,
+                                                   bool settingsOnly,
+                                                   bool includeClipboardNotice);
     std::string AutoReferenceLabel() const;
 
     GpuMode GetGpuMode() const;

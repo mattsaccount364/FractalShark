@@ -355,6 +355,14 @@ ImGuiOverlay::RequestInfoModal(const char *title, const char *body)
     infoModalTitle_ = title ? title : "";
     infoModalBody_ = body ? body : "";
     m_InfoModalCopyable = false;
+    m_Details.reset();
+}
+
+void
+ImGuiOverlay::RequestInfoModal(const char *title, RenderDetailsReport report)
+{
+    RequestInfoModal(title, "");
+    m_Details = std::move(report);
 }
 
 void
@@ -720,62 +728,119 @@ ImGuiOverlay::RenderAbout()
     ImGui::EndPopup();
 }
 
+namespace {
+
+// InputTextMultiline owns scrolling and selection for each pane independently.
+// Keep its ID stable while resizing, but use a different ID for the compact
+// layout so one pane's scroll position cannot hide the top of the full report.
+void
+RenderDetailsPanes(RenderDetailsReport &report)
+{
+    const auto &style = ImGui::GetStyle();
+    const auto em = ImGui::GetFontSize();
+    const auto available = ImGui::GetContentRegionAvail();
+    const auto spacing = style.ItemSpacing.x;
+    const auto lineHeight = ImGui::GetTextLineHeightWithSpacing();
+    const bool split = !report.Rendering.empty() && available.x >= 60 * em;
+    const auto width = split ? (available.x - spacing) * 0.5f : available.x;
+    // Leave space for the buttons and a separate status line on narrow displays.
+    const bool stackFooter = available.x < 39 * em && !report.CopyStatus.empty();
+    const auto footer = ImGui::GetFrameHeightWithSpacing() + (stackFooter ? lineHeight : 0.0f);
+    const auto height = std::max(em, available.y - footer - (split ? lineHeight : 0.0f));
+    const auto pane = [&](const char *id, const char *label, std::string &text) {
+        ImGui::BeginGroup();
+        if (label)
+            ImGui::TextColored(ImVec4(0.38f, 0.84f, 1, 1), "%s", label);
+        ImGui::InputTextMultiline(
+            id, text.data(), text.size() + 1, ImVec2(width, height), ImGuiInputTextFlags_ReadOnly);
+        ImGui::EndGroup();
+    };
+    if (split) {
+        pane("##rendering", "Rendering and timings", report.Rendering);
+        ImGui::SameLine();
+        pane("##reference", "Reference orbit", report.Reference);
+    } else {
+        pane("##details", nullptr, report.Body);
+    }
+
+    if (!report.Clipboard.empty()) {
+        if (ImGui::Button("Copy All"))
+            report.CopyAll();
+        ImGui::SameLine();
+    }
+    if (ImGui::Button("Close") || ImGui::IsKeyPressed(ImGuiKey_Escape))
+        ImGui::CloseCurrentPopup();
+    if (!report.CopyStatus.empty()) {
+        if (!stackFooter)
+            ImGui::SameLine();
+        ImGui::TextWrapped("%s", report.CopyStatus.c_str());
+    }
+}
+
+} // namespace
+
 void
 ImGuiOverlay::RenderInfoModal()
 {
-    // Requests may arrive between frames.  Split requested/open state so OpenPopup is issued once,
-    // while the event loop continues rendering until ImGui reports that the modal has closed.
+    if (!infoModalRequested_ && !infoModalOpen_)
+        return;
+    // The stable ID lets the visible title change when a later request
+    // supersedes the currently open message.
+    const std::string title =
+        (infoModalTitle_.empty() ? "Info" : infoModalTitle_) + "###FractalSharkInfoModal";
+    const auto *viewport = ImGui::GetMainViewport();
+    const auto center = viewport->GetWorkCenter();
     if (infoModalRequested_) {
-        ImGui::OpenPopup("FractalSharkInfoModal");
+        ImGui::OpenPopup(title.c_str());
         infoModalRequested_ = false;
         infoModalOpen_ = true;
-    }
-
-    if (infoModalOpen_) {
-        const ImGuiViewport *vp = ImGui::GetMainViewport();
-        if (vp) {
-            ImGui::SetNextWindowPos(
-                ImVec2(vp->WorkPos.x + vp->WorkSize.x * 0.5f, vp->WorkPos.y + vp->WorkSize.y * 0.5f),
-                ImGuiCond_Appearing,
-                ImVec2(0.5f, 0.5f));
-            ImGui::SetNextWindowSize(ImVec2(std::min(vp->WorkSize.x * 0.8f, 800.0f), 0.0f),
-                                     ImGuiCond_Appearing);
-        }
-        const char *title = infoModalTitle_.empty() ? "Info" : infoModalTitle_.c_str();
-        // Encode the popup-id name independently of the current title so a
-        // RequestInfoModal call mid-display doesn't dismiss the popup before
-        // the user closes it.
-        if (ImGui::BeginPopupModal(
-                "FractalSharkInfoModal", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
-            ImGui::TextUnformatted(title);
-            ImGui::Separator();
-            if (m_InfoModalCopyable) {
-                // Keep the command and its usage instructions visible at normal font sizes.
-                constexpr float copyableInfoVisibleLines = 14.0f;
-                ImGui::TextUnformatted("Select text and press Ctrl+C to copy.");
-                // ReadOnly keeps the std::string's fixed buffer valid while
-                // allowing text selection and horizontal scrolling of commands.
-                ImGui::InputTextMultiline(
-                    "##copyableInfo",
-                    infoModalBody_.data(),
-                    infoModalBody_.size() + 1,
-                    ImVec2(-1.0f, ImGui::GetTextLineHeightWithSpacing() * copyableInfoVisibleLines),
-                    ImGuiInputTextFlags_ReadOnly);
-            } else {
-                ImGui::PushTextWrapPos(0.0f);
-                ImGui::TextUnformatted(infoModalBody_.c_str());
-                ImGui::PopTextWrapPos();
-            }
-            ImGui::Separator();
-            if (ImGui::Button("Close", ImVec2(120, 0)) || ImGui::IsKeyPressed(ImGuiKey_Escape)) {
-                ImGui::CloseCurrentPopup();
-                infoModalOpen_ = false;
-            }
-            ImGui::EndPopup();
+        ImGui::SetNextWindowPos(center, ImGuiCond_Always, ImVec2(0.5f, 0.5f));
+        if (m_Details) {
+            const float em = ImGui::GetFontSize();
+            const bool compact = m_Details->Rendering.empty();
+            ImGui::SetNextWindowSize(ImVec2(compact ? 44 * em : 86 * em, compact ? 17 * em : 48 * em));
         } else {
-            // Popup got dismissed externally (e.g. by clicking elsewhere).
-            infoModalOpen_ = false;
+            ImGui::SetNextWindowSize(ImVec2(std::min(viewport->WorkSize.x * 0.8f, 800.0f), 0.0f));
         }
+    }
+    ImGuiWindowFlags flags = ImGuiWindowFlags_AlwaysAutoResize;
+    if (m_Details) {
+        const float em = ImGui::GetFontSize();
+        const ImVec2 maximum(viewport->WorkSize.x * 0.96f, viewport->WorkSize.y * 0.96f);
+        ImGui::SetNextWindowSizeConstraints(
+            ImVec2(std::min(26 * em, maximum.x), std::min(13 * em, maximum.y)), maximum);
+        flags = ImGuiWindowFlags_NoSavedSettings;
+    }
+    if (!ImGui::BeginPopupModal(title.c_str(), nullptr, flags)) {
+        infoModalOpen_ = false;
+        m_Details.reset();
+        return;
+    }
+    if (m_Details) {
+        RenderDetailsPanes(*m_Details);
+    } else {
+        if (m_InfoModalCopyable) {
+            constexpr float copyableInfoVisibleLines = 14.0f;
+            ImGui::TextUnformatted("Select text and press Ctrl+C to copy.");
+            ImGui::InputTextMultiline(
+                "##copyableInfo",
+                infoModalBody_.data(),
+                infoModalBody_.size() + 1,
+                ImVec2(-1.0f, ImGui::GetTextLineHeightWithSpacing() * copyableInfoVisibleLines),
+                ImGuiInputTextFlags_ReadOnly);
+        } else {
+            ImGui::PushTextWrapPos(0.0f);
+            ImGui::TextUnformatted(infoModalBody_.c_str());
+            ImGui::PopTextWrapPos();
+        }
+        ImGui::Separator();
+        if (ImGui::Button("Close", ImVec2(120, 0)) || ImGui::IsKeyPressed(ImGuiKey_Escape))
+            ImGui::CloseCurrentPopup();
+    }
+    ImGui::EndPopup();
+    if (!ImGui::IsPopupOpen(title.c_str())) {
+        infoModalOpen_ = false;
+        m_Details.reset();
     }
 }
 

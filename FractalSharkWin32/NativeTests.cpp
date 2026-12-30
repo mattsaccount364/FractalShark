@@ -22,6 +22,77 @@ CheckHeapBacking(const HeapBackingDiagnostics &diag)
     ASSERT_TRUE(FractalShark::Platform::FileSizeBytes(diag.Filename).has_value());
 }
 
+namespace {
+
+// Exercise the same Win32 messages sent by TrackPopupMenu, including the
+// selected row. A check state or a non-null bitmap alone cannot detect an
+// icon hidden by the native menu theme.
+void
+CheckSelectionDrawing(const Win32::DynamicPopupMenu &popup,
+                      const MENUITEMINFOW &item,
+                      const MenuSymbol *symbol)
+{
+    MEASUREITEMSTRUCT measure{};
+    measure.CtlType = ODT_MENU;
+    measure.itemID = item.wID;
+    measure.itemData = item.dwItemData;
+    ASSERT_TRUE(popup.HandleMessage(nullptr, WM_MEASUREITEM, 0, reinterpret_cast<LPARAM>(&measure)));
+    const int width = static_cast<int>(measure.itemWidth);
+    const int height = static_cast<int>(measure.itemHeight);
+    ASSERT_TRUE(width > 50 && height >= 14);
+
+    BITMAPINFO info{};
+    info.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+    info.bmiHeader.biWidth = width;
+    info.bmiHeader.biHeight = -height;
+    info.bmiHeader.biPlanes = 1;
+    info.bmiHeader.biBitCount = 32;
+    void *pixels = nullptr;
+    const auto image = ::CreateDIBSection(nullptr, &info, DIB_RGB_COLORS, &pixels, nullptr, 0);
+    const auto dc = ::CreateCompatibleDC(nullptr);
+    const auto old = ::SelectObject(dc, image);
+    DRAWITEMSTRUCT draw{};
+    draw.CtlType = ODT_MENU;
+    draw.itemID = item.wID;
+    draw.itemData = item.dwItemData;
+    draw.hDC = dc;
+    draw.rcItem = {0, 0, width, height};
+    const auto paint = [&](UINT state) {
+        draw.itemState = state;
+        const auto painted =
+            popup.HandleMessage(nullptr, WM_DRAWITEM, 0, reinterpret_cast<LPARAM>(&draw));
+        ::GdiFlush();
+        return painted.has_value();
+    };
+    // A null owner uses 96 DPI. Inspect only the two gutters, ignoring
+    // system font rasterization, anti-aliasing and the label's locale.
+    const auto *words = static_cast<const uint32_t *>(pixels);
+    const auto pixel = [&](int x, int y) { return words[y * width + x] & 0x00ffffffu; };
+    const bool unselected = paint(0);
+    const auto empty = pixel(14, height / 2);
+    const bool selected = paint(ODS_CHECKED);
+    bool mark = false;
+    bool icon = false;
+    HIGHCONTRASTW contrast{sizeof(HIGHCONTRASTW)};
+    ::SystemParametersInfoW(SPI_GETHIGHCONTRAST, sizeof(contrast), &contrast, 0);
+    for (int y = 0; y < height; ++y) {
+        if (std::abs(y - height / 2) <= 2 && pixel(14, y) != empty)
+            mark = true;
+        for (int x = 27; x < 41; ++x) {
+            if (symbol && pixel(x, y) != empty &&
+                ((contrast.dwFlags & HCF_HIGHCONTRASTON) || pixel(x, y) == symbol->Rgb))
+                icon = true;
+        }
+    }
+    ::SelectObject(dc, old);
+    ::DeleteDC(dc);
+    ::DeleteObject(image);
+    ASSERT_TRUE(unselected && selected && mark);
+    ASSERT_TRUE(!symbol || icon);
+}
+
+} // namespace
+
 TEST(MenuState_WindowsNativeRadioIndicators)
 {
 #include "MenuTreeDef.h"
@@ -30,11 +101,12 @@ TEST(MenuState_WindowsNativeRadioIndicators)
     fractal.GetLAParameters().SetStorage(LAParameters::Storage::Deduplicated);
     const MenuState state{fractal};
     const auto root = Win32::DynamicPopupMenu::Create(state);
-    ASSERT_TRUE(root.get());
+    ASSERT_TRUE(root.GetPopup());
     // Check the actual HMENU. A correct model alone would miss the themed
     // checkmark disappearing behind an action bitmap.
     size_t checked = 0;
     bool sawRestart = false;
+    bool sawMnemonic = false;
     const auto visit = [&](const auto &self, HMENU popup, std::span<const Node> nodes) -> void {
         ASSERT_TRUE(popup);
         ASSERT_EQ(::GetMenuItemCount(popup), static_cast<int>(nodes.size()));
@@ -42,6 +114,12 @@ TEST(MenuState_WindowsNativeRadioIndicators)
             const auto &node = nodes[i];
             if (node.kind == Kind::Popup)
                 self(self, ::GetSubMenu(popup, i), node.kids);
+            if (node.id == static_cast<uint32_t>(FractalCommand::ResetIterations)) {
+                const auto result = root.HandleMessage(
+                    nullptr, WM_MENUCHAR, MAKEWPARAM(L'F', MF_POPUP), reinterpret_cast<LPARAM>(popup));
+                ASSERT_TRUE(result && HIWORD(*result) == MNC_EXECUTE && LOWORD(*result) == i);
+                sawMnemonic = true;
+            }
             if (node.checkKind == CheckKind::None)
                 continue;
             MENUITEMINFOW item{};
@@ -49,35 +127,34 @@ TEST(MenuState_WindowsNativeRadioIndicators)
             wchar_t text[256]{};
             item.dwTypeData = text;
             item.cch = static_cast<UINT>(std::size(text));
-            item.fMask = MIIM_BITMAP | MIIM_ID | MIIM_STATE | MIIM_FTYPE | MIIM_STRING;
+            item.fMask = MIIM_DATA | MIIM_ID | MIIM_STATE | MIIM_FTYPE | MIIM_STRING;
             ASSERT_TRUE(::GetMenuItemInfoW(popup, i, TRUE, &item));
             ASSERT_EQ(item.wID, node.id);
             const bool selected = IsMenuItemChecked(node, state);
             ASSERT_TRUE(((item.fState & MFS_CHECKED) != 0) == selected);
-            if (SymbolFor(node, state))
-                ASSERT_TRUE(item.hbmpItem != nullptr);
+            ASSERT_TRUE((item.fType & MFT_OWNERDRAW) != 0 && item.dwItemData);
+            auto label = state.GetCommandLabel(node.id);
+            if (label.empty())
+                label.assign(node.text);
+            ASSERT_TRUE(label == text);
             if (node.checkKind == CheckKind::Radio) {
                 ASSERT_TRUE((item.fType & MFT_RADIOCHECK) != 0);
-                ASSERT_TRUE(text[0] == (selected ? L'\u25cf' : L'\u25cb'));
                 checked += selected;
+                if (selected)
+                    CheckSelectionDrawing(root, item, SymbolFor(node, state));
             } else {
                 ASSERT_TRUE((item.fType & MFT_RADIOCHECK) == 0);
-                MENUINFO info{};
-                info.cbSize = sizeof(info);
-                info.fMask = MIM_STYLE;
-                ASSERT_TRUE(::GetMenuInfo(popup, &info));
-                if (info.dwStyle & MNS_NOCHECK)
-                    ASSERT_TRUE(text[0] == (selected ? L'\u2611' : L'\u2610'));
                 if (node.id == static_cast<uint32_t>(FractalCommand::FailOnAdaptiveRestart)) {
-                    ASSERT_TRUE(selected && text[0] == L'\u2611');
+                    ASSERT_TRUE(selected);
+                    CheckSelectionDrawing(root, item, SymbolFor(node, state));
                     sawRestart = true;
                 }
             }
         }
     };
-    visit(visit, Win32::DynamicPopupMenu::GetPopup(root.get()), menu);
+    visit(visit, root.GetPopup(), menu);
     ASSERT_EQ(checked, size_t{15});
-    ASSERT_TRUE(sawRestart);
+    ASSERT_TRUE(sawRestart && sawMnemonic);
 }
 
 TEST(HeapWindowsAlignedAllocCompatibility)

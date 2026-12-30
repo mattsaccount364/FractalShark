@@ -5198,14 +5198,16 @@ TEST(ReferenceOrbitView_CpuPreviewInvalidation)
         frame.Progress->EnqueueGeneration = stamp;
         return frame;
     };
-    std::string details, clipboard;
-    pool.DescribeDisplayed(details, clipboard);
-    const auto rendered = details;
+    auto report = pool.DescribeDisplayed();
+    const auto rendered = report.Body;
+    ASSERT_TRUE(report.Rendering.contains("Benchmark data"));
     ASSERT_FALSE(rendered.empty());
     auto preview = makePreview(FractalShark::RefOrbitProgressBackend::CpuST, generation);
     ASSERT_TRUE(RenderOverlayTestAccess::PresentPreview(pool, preview));
-    pool.DescribeDisplayed(details, clipboard);
-    ASSERT_TRUE(details.contains("8192 / 16045"));
+    report = pool.DescribeDisplayed();
+    ASSERT_TRUE(report.Body.contains("8192 / 16045"));
+    ASSERT_TRUE(report.Rendering.empty() && report.Reference.empty());
+    ASSERT_EQ(report.Body, report.Clipboard);
     ASSERT_EQ(pool.GetLastPresentedView()->NumIterations, IterTypeFull{128});
     auto delayed = makePreview(FractalShark::RefOrbitProgressBackend::CpuST, generation);
     fractal
@@ -5221,22 +5223,22 @@ TEST(ReferenceOrbitView_CpuPreviewInvalidation)
     ASSERT_FALSE(RenderOverlayTestAccess::PresentPreview(pool, delayed));
     ASSERT_TRUE(delayed.Progress->Density.has_value());
     RenderOverlayTestAccess::CancelPreview(pool);
-    pool.DescribeDisplayed(details, clipboard);
-    ASSERT_EQ(details, rendered);
+    report = pool.DescribeDisplayed();
+    ASSERT_EQ(report.Body, rendered);
     for (auto backend : {FractalShark::RefOrbitProgressBackend::CpuMT3,
                          FractalShark::RefOrbitProgressBackend::CpuMT9}) {
         auto live = makePreview(backend, 0);
         const auto expected = live.Progress->Info.Description();
         ASSERT_TRUE(RenderOverlayTestAccess::PresentPreview(pool, live));
-        pool.DescribeDisplayed(details, clipboard);
-        ASSERT_EQ(details, expected);
+        report = pool.DescribeDisplayed();
+        ASSERT_EQ(report.Body, expected);
         auto interrupted = makePreview(backend, 0);
         abort.SetStopCalculating(true);
         ASSERT_FALSE(RenderOverlayTestAccess::PresentPreview(pool, interrupted));
         ASSERT_TRUE(interrupted.Progress->Density.has_value());
         RenderOverlayTestAccess::CancelPreview(pool);
-        pool.DescribeDisplayed(details, clipboard);
-        ASSERT_EQ(details, rendered);
+        report = pool.DescribeDisplayed();
+        ASSERT_EQ(report.Body, rendered);
         abort.ResetStopCalculating();
     }
     RenderFrame next{};
@@ -5247,14 +5249,89 @@ TEST(ReferenceOrbitView_CpuPreviewInvalidation)
     ASSERT_FALSE(fractal.OrbitViewRequested());
 }
 
+TEST(RenderDetails_AdaptiveBreakdown)
+{
+    Fractal fractal(32, 32, nullptr, false, UINT64_MAX, true, GpuMode::Disabled);
+    auto &pool = *fractal.GetRenderPool();
+    pool.Drain();
+    auto view = pool.RecalculateForDetails("report fixture", [](Fractal &f) { f.ForceRecalc(); }).get();
+    ASSERT_TRUE(view);
+    auto &reference = view->Facts.Reference.emplace();
+    reference.Cached = true;
+    auto &stats = reference.ReturnMap.emplace();
+    const auto empty = Fractal::FormatRenderDetails(*view, false, false);
+    ASSERT_TRUE(empty.Reference.contains("Return-map skips = 0 (0.00%)"));
+    ASSERT_FALSE(empty.Reference.contains("Polynomial blocks:"));
+
+    // A zoom near View 35. The two protected prefixes make the nominal
+    // lengths times the number of applications a substantial overestimate.
+    stats.Direct = 2'994'254;
+    stats.Tail = 242'480;
+    stats.Replayed = 81;
+    stats.GpuSamples = 4'000'000; // Physical lookahead must not enter the denominator.
+    const auto addLevel = [&](uint64_t start, uint64_t length, uint64_t prefix, uint64_t applications) {
+        auto &level = stats.PolynomialLevels.emplace_back();
+        level.Start = start;
+        level.Length = length;
+        level.ProtectedPrefix = prefix;
+        level.ProtectedSteps = prefix * applications;
+        level.Applications = applications;
+        level.Skipped = (length - prefix) * applications;
+        ++stats.Levels;
+        stats.ProtectedSteps += level.ProtectedSteps;
+        stats.Endpoints += applications;
+        stats.Repeated += level.Skipped - applications;
+    };
+    addLevel(52'859, 52'859, 6'720, 5);
+    addLevel(317'154, 26'427, 0, 1);
+    addLevel(370'013, 13'216, 0, 1);
+    addLevel(422'872, 1'661, 0, 1);
+    addLevel(452'276, 452'276, 264'345, 11);
+    addLevel(5'427'312, 6'608, 0, 1);
+    addLevel(5'453'739, 3'307, 0, 1);
+    auto &first = stats.PolynomialLevels.front();
+    first.Terms = 3;
+    first.CoefficientBits = {2880, 1920, 960};
+    first.Training = {52858, 0, 52858, 182, 0};
+    const auto summary = Fractal::FormatRenderDetails(*view, false, false);
+    ASSERT_TRUE(summary.Reference.contains("Reference source = Cached"));
+    ASSERT_TRUE(summary.Reference.contains("Reference steps (excluding Z0) = 5585889"));
+    ASSERT_TRUE(summary.Reference.contains("Ordinary recurrence steps = 2994254 (53.60%)"));
+    ASSERT_TRUE(summary.Reference.contains("Return-map skips = 2349155 (42.06%)"));
+    ASSERT_TRUE(summary.Reference.contains("Perturbation tail steps = 242480 (4.34%)"));
+    ASSERT_TRUE(summary.Reference.contains("Level 5 starting at Z452276"));
+    ASSERT_TRUE(summary.Reference.contains("2067241"));
+    ASSERT_TRUE(summary.Reference.contains("Training rows (CPU / CUDA / shared) = 0 / 52858 / 0"));
+    ASSERT_TRUE(summary.Reference.contains("Coefficient bits = 2880, 1920, 960"));
+    ASSERT_FALSE(summary.Rendering.contains("Return-map skips"));
+    ASSERT_TRUE(summary.Body.contains("Return-map skips = 2349155 (42.06%)"));
+    ASSERT_TRUE(summary.Clipboard.starts_with(summary.Body));
+    ASSERT_TRUE(summary.Clipboard.contains("Bounding box:"));
+    stats.InterpolationLengths.push_back({64, 2, 133}); // Two jumps and five interiors.
+    stats.InterpolationBlocks = 2;
+    stats.InterpolationRows = 131;
+    stats.Endpoints += 2;
+    stats.Repeated += 131;
+    const auto jumps = Fractal::FormatRenderDetails(*view, false, false);
+    ASSERT_TRUE(jumps.Reference.contains("Interpolated blocks:"));
+    ASSERT_TRUE(jumps.Reference.contains("Polynomial / interpolated skips = 2349155 / 133"));
+
+    // When the reference was replaced, the old attempt cannot claim
+    // any saved work or a one-ULP guarantee for the ordinary result.
+    stats.FailureIndex = 101;
+    const auto failed = Fractal::FormatRenderDetails(*view, false, false);
+    ASSERT_TRUE(failed.Reference.contains("Discarded samples = 100"));
+    ASSERT_FALSE(failed.Body.contains("Return-map skips"));
+    ASSERT_FALSE(failed.Clipboard.contains("1 ULP"));
+}
+
 TEST(RenderDetails_PresentedAndCurrent)
 {
     Fractal fractal(32, 32, nullptr, false, UINT64_MAX, true, GpuMode::Disabled);
     auto &pool = *fractal.GetRenderPool();
     pool.Drain();
-    std::string body, clipboard;
-    pool.DescribeDisplayed(body, clipboard);
-    ASSERT_TRUE(body.empty());
+    auto report = pool.DescribeDisplayed();
+    ASSERT_TRUE(report.Body.empty());
     ASSERT_TRUE(fractal.SetRenderAlgorithm(
         GetRenderAlgorithmTupleEntry(RenderAlgorithmEnum::Cpu64PerturbedBLA)));
     fractal.SetNumIterations<uint32_t>(128);
@@ -5298,13 +5375,22 @@ TEST(RenderDetails_PresentedAndCurrent)
         .Wait();
     const auto settings = pool.GetCurrentSettings();
     ASSERT_TRUE(settings && settings->NumIterations == 257 && !settings->Facts.Reference);
-    Fractal::FormatRenderDetails(*settings, true, false, body, clipboard);
-    ASSERT_TRUE(body.contains("fresh estimate") && !body.contains("Benchmark data"));
-    pool.DescribeDisplayed(body, clipboard);
-    ASSERT_TRUE(body.contains("Reference source = Cached") && body.contains("Iteration limit = 128"));
-    ASSERT_TRUE(body.contains("Reference orbit = ST + Periodicity"));
-    ASSERT_TRUE(body.contains("Reference selection = MT3 + Periodicity"));
-    ASSERT_TRUE(clipboard.contains("Bounding box"));
+    report = Fractal::FormatRenderDetails(*settings, true, false);
+    ASSERT_TRUE(report.Reference.contains("fresh estimate"));
+    ASSERT_FALSE(report.Rendering.contains("Benchmark data"));
+    ASSERT_TRUE(report.Body.contains("fresh estimate") && !report.Body.contains("Benchmark data"));
+    report = pool.DescribeDisplayed();
+    ASSERT_TRUE(report.Body.contains("Reference source = Cached") &&
+                report.Body.contains("Iteration limit = 128"));
+    ASSERT_TRUE(report.Body.contains("Reference orbit = ST + Periodicity"));
+    ASSERT_TRUE(report.Body.contains("Reference selection = MT3 + Periodicity"));
+    ASSERT_TRUE(report.Clipboard.starts_with(report.Body));
+    ASSERT_TRUE(report.Clipboard.contains("Bounding box"));
+    ASSERT_FALSE(report.Body.contains("Bounding box"));
+    ASSERT_TRUE(report.Rendering.contains("Iteration limit = 128"));
+    ASSERT_TRUE(report.Reference.contains("Reference source = Cached"));
+    ASSERT_TRUE(report.Reference.contains("Reference bytes = "));
+    ASSERT_FALSE(report.Reference.contains("Iteration limit = "));
     const FractalShark::MenuState menu(fractal);
     ASSERT_EQ(menu.GetRadioSelection(FractalShark::RadioGroup::PerturbationMode),
               uint32_t{IDM_PERTURBATION_AUTO});
@@ -5324,12 +5410,12 @@ TEST(RenderDetails_PresentedAndCurrent)
     ASSERT_TRUE(RenderOverlayTestAccess::PresentPreview(pool, preview));
     ASSERT_FALSE(fractal.OrbitViewRequested());
     ASSERT_TRUE(pool.AutoReferenceLabel().contains("building: GPU NTT"));
-    pool.DescribeDisplayed(body, clipboard);
-    ASSERT_TRUE(body.contains("GPU NTT") && body.contains("2048 / 16045"));
+    report = pool.DescribeDisplayed();
+    ASSERT_TRUE(report.Body.contains("GPU NTT") && report.Body.contains("2048 / 16045"));
     ASSERT_TRUE(pool.GetLastPresentedView()->NumIterations == 128);
     RenderOverlayTestAccess::CancelPreview(pool);
-    pool.DescribeDisplayed(body, clipboard);
-    ASSERT_TRUE(body.contains("Reference source = Cached"));
+    report = pool.DescribeDisplayed();
+    ASSERT_TRUE(report.Body.contains("Reference source = Cached"));
 
     fractal.EnqueuePaletteRecolor("keep original counts", [](Fractal &) {}).Wait();
     RenderFrame recolor{};
@@ -5341,8 +5427,8 @@ TEST(RenderDetails_PresentedAndCurrent)
     RenderFrame overlay{};
     overlay.ReplaceOverlay = true;
     RenderOverlayTestAccess::Present(pool, overlay);
-    pool.DescribeDisplayed(body, clipboard);
-    ASSERT_FALSE(body.empty());
+    report = pool.DescribeDisplayed();
+    ASSERT_FALSE(report.Body.empty());
     ASSERT_EQ(pool.GetLastPresentedView()->NumIterations, IterTypeFull{128});
 }
 
@@ -5465,8 +5551,9 @@ TEST(RenderDetails_RetainedBufferLifetime)
     ASSERT_TRUE(fractal.GetCurIters().GetIters<uint32_t>() == counts);
     fractal.GetRenderDetails(body, clipboard, false);
     ASSERT_TRUE(body.contains("Iteration counter = 32 bits") && body.contains("ST + Periodicity"));
-    pool.DescribeDisplayed(body, clipboard);
-    ASSERT_TRUE(body.contains("Iteration counter = 32 bits") && body.contains("ST + Periodicity"));
+    const auto displayed = pool.DescribeDisplayed();
+    ASSERT_TRUE(displayed.Rendering.contains("Iteration counter = 32 bits"));
+    ASSERT_TRUE(displayed.Reference.contains("ST + Periodicity"));
     const auto replacement =
         pool.RecalculateForDetails("new counters", [](Fractal &f) { f.ForceRecalc(); }).get();
     ASSERT_TRUE(replacement && !replacement->Facts.Reference);

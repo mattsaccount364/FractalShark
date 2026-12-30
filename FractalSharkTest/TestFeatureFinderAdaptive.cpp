@@ -1211,8 +1211,10 @@ TEST(AdaptiveNewton_PresentedStatistics)
     ASSERT_FALSE(polish());
     ASSERT_FALSE(snapshot().Facts.LastAdaptiveFeatureFinder.has_value());
     // Formatting the original frame must not consult the current solver.
-    std::string summary, details;
-    Fractal::FormatRenderDetails(frame, false, false, summary, details);
+    const auto report = Fractal::FormatRenderDetails(frame, false, false);
+    ASSERT_TRUE(report.Rendering.contains("Newton fits = "));
+    ASSERT_FALSE(report.Reference.contains("Newton fits = "));
+    const auto &summary = report.Body;
     ASSERT_TRUE(summary.contains("Last Newton result = Adaptive,"));
     ASSERT_TRUE(summary.contains("Newton fits = "));
     ASSERT_TRUE(summary.contains("period 2, guarded numerical check, 512-bit target"));

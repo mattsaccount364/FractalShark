@@ -427,7 +427,7 @@ protected:
     {
     }
     void
-    ShowRenderDetails(const char *, const std::string &) override
+    ShowRenderDetails(const char *, RenderDetailsReport) override
     {
     }
     void
